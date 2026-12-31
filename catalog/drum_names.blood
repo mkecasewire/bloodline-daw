@@ -1,0 +1,15 @@
+/// The drums that General MIDI has on each key.
+namespace catalog
+
+/// The key of the first of `GENERAL_DRUMS`.
+pub const GENERAL_DRUM_FIRST: u32 = 35
+
+/// The drums from key 35 to 81. `web/key-names.js` has the same as a list to choose.
+pub const GENERAL_DRUMS: [str; 47] = [
+    "Acoustic bass drum", "Bass drum", "Side stick", "Acoustic snare", "Hand clap", "Electric snare", "Low floor tom",
+    "Closed hi-hat", "High floor tom", "Pedal hi-hat", "Low tom", "Open hi-hat", "Low-mid tom", "High-mid tom", "Crash cymbal 1",
+    "High tom", "Ride cymbal 1", "Chinese cymbal", "Ride bell", "Tambourine", "Splash cymbal", "Cowbell", "Crash cymbal 2",
+    "Vibraslap", "Ride cymbal 2", "High bongo", "Low bongo", "Mute high conga", "Open high conga", "Low conga", "High timbale",
+    "Low timbale", "High agogo", "Low agogo", "Cabasa", "Maracas", "Short whistle", "Long whistle", "Short guiro", "Long guiro",
+    "Claves", "High wood block", "Low wood block", "Mute cuica", "Open cuica", "Mute triangle", "Open triangle",
+]
