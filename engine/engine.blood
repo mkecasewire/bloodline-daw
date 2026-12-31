@@ -859,6 +859,8 @@ fn Engine.land(mut e: Engine, to: Jump) {
         e.end_tail()
     } else if was_playing {
         e.stop_loops()
+        // A live input starts a tail too. Release the held note only when playback stops.
+        for u in mut e.units { if u.kind == catalog.SINGBACK { u.device.release_sing_back() } }
         e.tailing = e.sounds()
         e.tail = 0
         e.tail_from = 0
@@ -1134,10 +1136,6 @@ priv fn Engine.render_run(mut e: Engine, mut left: [f32], mut right: [f32]) {
             // So does noise that would go on in silence.
             if u.kind == catalog.WORN {
                 let _ = u.device.set(catalog.WORN_FOLLOW.to_u32(), if e.tailing { 1.0 } else { u.values[catalog.WORN_FOLLOW] })
-            }
-            // The pedal comes up, or its note would sing on.
-            if u.kind == catalog.SINGBACK {
-                let _ = u.device.set(catalog.SING_BACK_PEDAL, if e.tailing { 0.0 } else { u.values[catalog.SING_BACK_PEDAL.to_u64()] })
             }
             // So does a frozen moment.
             if u.kind == catalog.SPECTRAL {

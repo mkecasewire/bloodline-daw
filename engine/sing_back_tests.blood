@@ -42,3 +42,28 @@ test "a note that the pedal holds ends after a stop, and the next start holds on
     let (again, _) = render(mut e, 40_000, 128)
     assert loudest(again[36_000..]) > 0.1
 }
+
+test "Sing back holds a monitored note before playback and releases it on Stop" {
+    let note = Vec.from_fn(4000) { i => (0.4 * std.f64.sin(std.f64.TAU * 220.0 * i.to_f64() / RATE)).to_f32() }
+    for lane in [false, true] {
+        let words = with_devices(plan([1.0], []), [(5.0, 0.0, catalog.SINGBACK)])
+        words[settings_at(1) + catalog.SING_BACK_ONLY_PEDAL.to_u64()] = 1.0
+        if lane {
+            words[17] = 1.0
+            words[18] = 2.0
+            words.append_copy([1.0, 0.0, catalog.SING_BACK_PEDAL.to_f64(), 2.0, 0.0, 1.0, 90.0, 1.0])
+        } else { words[settings_at(1) + catalog.SING_BACK_PEDAL.to_u64()] = 1.0 }
+        let e = hearing(words)
+        for _ in 0..2 {
+            assert e.give_input(0, note, note)
+            let _ = render(mut e, 4000, 4000)
+        }
+        let (held, _) = render(mut e, 8000, 128)
+        assert loudest(held[7000..]) > 0.1
+        assert e.play(0.0)
+        let _ = render(mut e, 128, 128)
+        e.stop()
+        let (tail, _) = render(mut e, 24_000, 128)
+        assert loudest(tail[0..128]) > 0.1 && silent(tail[16_000..])
+    }
+}

@@ -348,9 +348,7 @@ priv fn automate_device(mut e: Engine, row: u64, param: u64) {
         let slot = e.current.slots[row]
         if slot == NO_UNIT { return }
         e.units[slot].values[param] = value
-        // After a stop a pedal that the song holds down is up, or its note would sing on.
-        let lifted = e.tailing && d.kind == catalog.SINGBACK && param == catalog.SING_BACK_PEDAL.to_u64()
-        let _ = e.units[slot].device.set(param.to_u32(), if lifted { 0.0 } else { value })
+        let _ = e.units[slot].device.set(param.to_u32(), value)
     }
 }
 

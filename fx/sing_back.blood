@@ -359,6 +359,20 @@ priv fn sing_back_listen(mut u: SingBack) {
 
 priv fn sing_back_hz(hz: f64) -> f64 { std.num.clamp(hz, SB_LOWEST_HZ, SB_HIGHEST_HZ) }
 
+/// Releases the note held by the pedal on Stop, leaving the pedal available for the next live note.
+pub fn Device.release_sing_back(mut d: Device) {
+    match move d.unit {
+        .SingBack(u) => {
+            if u.only_pedal {
+                if u.stage == .Singing { sing_back_end(mut u, u.fade_s) }
+                else if u.stage == .Catching { sing_back_rest(mut u) }
+            }
+            d.unit = .SingBack(move u)
+        }
+        other => { d.unit = move other }
+    }
+}
+
 /// Begins to fade.
 priv fn sing_back_end(mut u: SingBack, seconds: f64) {
     u.stage = .Fading
