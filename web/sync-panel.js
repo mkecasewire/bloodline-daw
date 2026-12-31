@@ -1,10 +1,13 @@
 // Connects web/midi-sync.js to the app's Preferences > Sync page and the audio transport.
 import { createMidiFollower, createMidiSender } from './midi-sync.js'
+import { outputDelay } from './output-time.js'
+import { DEFAULT_START, RATE_NAMES, createTimecodeFollower, createTimecodeSender, parseTime } from './timecode.js'
 import { lend, pull } from './wasm.js'
 
 export const SYNC_KEY = 'midi-sync'
 // The numbers of `app_sync`.
 export const SYNC_STATE = { off: 0, unavailable: 1, on: 2 }
+const NO_FULL = 'Without permission for all MIDI messages, timecode is sent only while the song plays.'
 const MIN_OFFSET = -100
 const MAX_OFFSET = 100
 const MOST_PORTS = 16
@@ -13,6 +16,15 @@ function clampOffset(value) {
   const n = Number(value)
   if (!Number.isFinite(n)) return 0
   return Math.max(MIN_OFFSET, Math.min(MAX_OFFSET, Math.round(n)))
+}
+
+/** The choices for MIDI timecode in what was saved: whether it leads instead of the clock, its rate and the start of the song. */
+function timecodeOf(raw) {
+  return {
+    timecode: raw?.timecode === true,
+    rate: RATE_NAMES[raw?.rate] ? Number(raw.rate) : 1,
+    start: typeof raw?.start === 'string' && parseTime(raw.start) ? raw.start : DEFAULT_START,
+  }
 }
 
 /** True when an input and an output refer to the same MIDI device (by id or case-insensitive name). */
@@ -26,18 +38,18 @@ export function sameDevice(a, b) {
 
 function loadSaved(settings) {
   const raw = settings?.get?.(SYNC_KEY)
-  if (!raw || typeof raw !== 'object') return { on: false, input: '', outputs: [] }
+  if (!raw || typeof raw !== 'object') return { on: false, input: '', outputs: [], ...timecodeOf() }
   const outputs = Array.isArray(raw.outputs)
     ? raw.outputs
         .filter((item) => item && typeof item.id === 'string' && item.id)
         .slice(0, MOST_PORTS)
         .map((item) => ({ id: item.id, offset: clampOffset(item.offset) }))
     : []
-  return { on: !!raw.on, input: typeof raw.input === 'string' ? raw.input : '', outputs }
+  return { on: !!raw.on, input: typeof raw.input === 'string' ? raw.input : '', outputs, ...timecodeOf(raw) }
 }
 
 /**
- * Manages MIDI clock sending and following.
+ * Manages sending and following MIDI clock or MIDI timecode.
  * Off by default and remembered in `settings`. Never requests MIDI until `enable()` is called
  * (or `resume()` finds permission was already granted while saved as on).
  */
@@ -45,7 +57,7 @@ export function createSyncPanel({
   settings,
   audio,
   getUi,
-  requestMidi = () => navigator.requestMIDIAccess?.(),
+  requestMidi = (options) => navigator.requestMIDIAccess?.(options),
   permissions = globalThis.navigator?.permissions,
   report = () => {},
   now = () => performance.now(),
@@ -55,6 +67,8 @@ export function createSyncPanel({
 }) {
   let saved = loadSaved(settings)
   let midi
+  // Whether the browser was asked for full frames of timecode, which are system exclusive messages.
+  let askedFull = false
   let state = SYNC_STATE.off
   let on = false
   let following = ''
@@ -66,6 +80,8 @@ export function createSyncPanel({
   let timer
   let lastBpm = 120
   let lastSeekSeconds = 0
+  // Where the start marker and the playhead of a song at rest were, and which of them moved last.
+  let restMarker, restHead, rest = 0
 
   function save() {
     settings?.set?.(SYNC_KEY, saved)
@@ -85,15 +101,16 @@ export function createSyncPanel({
   function readTransport() {
     const ui = getUi?.()
     if (ui?.exports?.app_transport_state) {
-      const data = new Float64Array(6)
+      const data = new Float64Array(7)
       const got = pull(ui.exports, Float64Array, (ptr, len) => ui.exports.app_transport_state(ui.handle, ptr, len))
       if (got.length >= 5) {
-        data.set(got.subarray(0, 6))
+        data.set(got.subarray(0, 7))
         if (data[1] > 0 && Number.isFinite(data[1])) lastBpm = data[1]
         return {
           playing: data[0] > 0.5,
           bpm: lastBpm,
           from: data[5],
+          marker: got.length > 6 ? data[6] : undefined,
           loop: data[2] > 0.5 && data[4] - data[3] >= 0.25 ? { start: data[3], end: data[4] } : undefined,
         }
       }
@@ -140,6 +157,31 @@ export function createSyncPanel({
     },
   }
 
+  // In seconds as they are heard. MIDI timecode counts time, whatever the tempo does.
+  const timePlayer = {
+    delay: () => outputDelay(audio.context()),
+    playing: () => !!audio.playhead().playing,
+    position: () => audio.playhead().position - timePlayer.delay(),
+    rest() {
+      const { marker } = readTransport()
+      const { position } = audio.playhead()
+      if (position !== restHead) rest = position
+      else if (marker !== undefined && marker !== restMarker) rest = marker
+      restHead = position
+      restMarker = marker
+      return rest
+    },
+    loopEnd() {
+      const { bpm, from, loop } = readTransport()
+      return loop ? ((loop.end - from) * 60) / bpm : Infinity
+    },
+    play: (seconds) => audio.play?.(seconds),
+    seek: (seconds) => audio.seek?.(seconds),
+    stop: () => audio.stop?.(),
+  }
+
+  const nameOf = (port) => (port.name || port.id).replaceAll('\n', ' ')
+
   function pushState() {
     const ui = getUi?.()
     if (!ui?.exports?.app_sync) return
@@ -157,7 +199,7 @@ export function createSyncPanel({
         offset: chosen ? chosen.offset : 0,
       }
     })
-    const payload = new TextEncoder().encode(JSON.stringify({ on, following, problem, inputs, outputs }))
+    const payload = new TextEncoder().encode(JSON.stringify({ on, following, problem, inputs, outputs, timecode: saved.timecode, rate: saved.rate, start: saved.start }))
     lend(ui.exports, [payload], (ptr, len) => ui.exports.app_sync(ui.handle, state, ptr, len))
     ui.wake?.()
   }
@@ -184,9 +226,11 @@ export function createSyncPanel({
     const wantedIn = saved.input ? inputs.find((port) => port.id === saved.input) : undefined
     if (wantedIn) {
       activeInput = wantedIn
-      following = (wantedIn.name || wantedIn.id).replaceAll('\n', ' ')
-      follower = createMidiFollower({
-        player,
+      following = nameOf(wantedIn)
+      follower = (saved.timecode ? createTimecodeFollower : createMidiFollower)({
+        player: saved.timecode ? timePlayer : player,
+        start: saved.start,
+        now,
         onProblem(message) {
           audio.stop?.()
           problem = message
@@ -202,7 +246,9 @@ export function createSyncPanel({
       .map((choice) => ({ port: outputs.find((port) => port.id === choice.id), offset: clampOffset(choice.offset) }))
       .filter((item) => item.port && (!activeInput || !sameDevice(item.port, activeInput)))
     if (activeOutputs.length > 0) {
-      sender = createMidiSender({ context: audio.context(), player, outputs: activeOutputs })
+      sender = saved.timecode
+        ? createTimecodeSender({ player: timePlayer, outputs: activeOutputs, rate: saved.rate, start: saved.start, full: midi.sysexEnabled !== false, now })
+        : createMidiSender({ context: audio.context(), player, outputs: activeOutputs })
     }
     if (sender || follower) {
       timer = setTimer(tick, pollMs)
@@ -215,7 +261,7 @@ export function createSyncPanel({
       if (follower) {
         const status = follower.update(now())
         if (status.locked && activeInput) {
-          const name = (activeInput.name || activeInput.id).replaceAll('\n', ' ')
+          const name = nameOf(activeInput) + (saved.timecode ? `, ${RATE_NAMES[status.rate]} frames a second` : '')
           if (following !== name || problem) {
             following = name
             problem = ''
@@ -231,6 +277,16 @@ export function createSyncPanel({
     }
   }
 
+  /** Asks for MIDI, for timecode with full frames. Without leave for those the rest still works. */
+  async function askMidi() {
+    askedFull = saved.timecode
+    if (saved.timecode) {
+      const access = await Promise.resolve(requestMidi({ sysex: true })).catch(() => null)
+      if (access) return access
+    }
+    return requestMidi()
+  }
+
   async function enable() {
     if (!requestMidi) {
       state = SYNC_STATE.unavailable
@@ -240,8 +296,8 @@ export function createSyncPanel({
       return false
     }
     try {
-      if (!midi) {
-        const access = await requestMidi()
+      if (!midi || (saved.timecode && !askedFull)) {
+        const access = await askMidi()
         if (!access) {
           state = SYNC_STATE.unavailable
           on = false
@@ -249,6 +305,7 @@ export function createSyncPanel({
           pushState()
           return false
         }
+        if (midi) midi.onstatechange = null
         midi = access
         midi.onstatechange = () => {
           if (!on) return
@@ -258,7 +315,7 @@ export function createSyncPanel({
       }
       state = SYNC_STATE.on
       on = true
-      problem = ''
+      problem = saved.timecode && midi.sysexEnabled === false ? NO_FULL : ''
       saved = { ...saved, on: true }
       save()
       rebuild()
@@ -301,9 +358,10 @@ export function createSyncPanel({
           .slice(0, MOST_PORTS)
           .map((item) => ({ id: item.id, offset: clampOffset(item.offset) }))
       : []
-    saved = { on: !!parsed.on, input: nextInput, outputs: nextOutputs }
+    saved = { on: !!parsed.on, input: nextInput, outputs: nextOutputs, ...timecodeOf(parsed) }
     save()
     if (!saved.on) return disable()
+    if (saved.timecode && !askedFull) return enable()
     problem = ''
     rebuild()
     pushState()
@@ -315,7 +373,7 @@ export function createSyncPanel({
       pushState()
       return false
     }
-    const answer = await permissions?.query?.({ name: 'midi' }).catch(() => null)
+    const answer = await permissions?.query?.(saved.timecode ? { name: 'midi', sysex: true } : { name: 'midi' }).catch(() => null)
     if (answer?.state === 'granted') return enable()
     pushState()
     return false

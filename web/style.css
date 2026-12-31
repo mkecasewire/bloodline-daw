@@ -18,7 +18,7 @@
 }
 :root[data-theme="contrast"] {
   color-scheme: dark;
-  --base: #000000; --field: #000000; --white: #000000; --button: #1a1a1a; --button-hover: #3a3a3a;
+  --base: #000000; --field: #000000; --white: #000000; --button: #333333; --button-hover: #4d4d4d;
   --button-edge: #ffffff; --text: #ffffff; --rule: #595959; --detail-rule: #ffffff; --soft-rule: #8c8c8c;
   --on: #0a4b9e; --on-edge: #9ccbff; --red: #a3152a; --row-picked: #333333; --outline: #ffffff;
   --white-ink: #ffffff; --dark-ink: #ffffff; --dim-text-ink: #e6e6e6; --link-ink: #9ccbff; --on-ink: #9ccbff;
