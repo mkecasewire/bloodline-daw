@@ -1,0 +1,716 @@
+/// "Open as the tracks of one song": recordings that belong together, one for each track, get names, colours, groups and one
+/// grid in one undo step. The host listens for the beats and the key and joins sides; see `web/song-files.js`.
+namespace app;
+
+/// Asks the host to do what `app_song_files_job` says.
+priv const SONG_FILES_JOB: u32 = 304
+priv const SONG_FILES_W: f64 = 640.0
+priv const SONG_FILES_ROW_H: f64 = 26.0
+// What is above and below the list.
+priv const SONG_FILES_TOP: f64 = 60.0
+priv const SONG_FILES_FOOT: f64 = 46.0
+// Loops and single sounds are shorter than this many seconds.
+priv const LONG_FILE_S: f64 = 40.0
+// The tracks of one song end within this part of its length.
+priv const SAME_LENGTH: f64 = 0.1
+priv const MIX_WORDS: [str; 6] = ["mix", "mixdown", "master", "premaster", "mastered", "reference"]
+// Fewer beats tell nothing sure.
+priv const FEWEST_BEATS: u64 = 8
+// A bar line this near to the beginning of the files, in beats, is meant to be there.
+priv const AT_START: f64 = 0.06
+// How far beats may lie from an even tempo, and how far a rounder tempo may take the last one, in seconds.
+priv const EVEN_S: f64 = 0.035
+priv const ROUND_S: f64 = 0.015
+
+/// What the offer and the window ask for.
+@derive(Copy)
+pub enum SongFilesMsg { Open, Dismiss, Tick { at: u64 }, Kind { at: u64 }, Set { what: SongFilesChoice }, Apply }
+
+/// What holds for all files together.
+@derive(Copy, Eq)
+pub enum SongFilesChoice { Join, Groups, Times, Grid, Key }
+
+// A file of the last import. A double has the id of the file with the same sound.
+@derive(std.Json)
+priv struct SongFile { id: u32, name: str, silent: bool = false, placed: bool = false }
+
+// A file, or two that are the left and right side of one track.
+priv struct SongFileRow { ids: Vec<u32>, name: str, kind: Option<TrackKind>, note: str, on: bool, silent: bool, pan: f64 = 0.0 }
+
+// Where the beats lie: the tempos, the beat on which the files begin, the beats in a bar and the second of the first bar line.
+priv struct SongGrid { tempos: Vec<session.TempoPoint>, start: f64, bar: u32, first: f64 }
+
+@derive(Copy)
+priv enum SongFilesRow { Title { at: u64 }, File { at: u64 }, Choice { what: SongFilesChoice }, Stays }
+
+/// The offer and the window. None of it is saved.
+pub struct SongFiles {
+    // The files of the last import, the clips it made of them, and whether they are still offered.
+    priv offered: Vec<SongFile> = []
+    priv laid: Vec<session.Clip> = []
+    priv wanted: bool = false
+    priv files: Vec<SongFile> = []
+    priv rows: Vec<SongFileRow> = []
+    priv join: bool = true
+    priv groups: bool = true
+    priv times: bool = true
+    priv grid: bool = true
+    priv key: bool = true
+    priv found: Option<SongGrid> = .None
+    priv tone: Option<session.SongKey> = .None
+    // Counts what the host was asked for: to listen, or to join sides.
+    priv turn: u32 = 0
+    priv listening: bool = false
+    priv making: bool = false
+    priv top: u64 = 0
+}
+
+// The offer
+
+/// Notes the audio files that came in together. Offers them as one song if they are several long ones of about the same length.
+priv fn Model.take_song_files(mut m: Model, move files: Vec<SongFile>) -> bool {
+    m.song_files.wanted = false
+    m.song_files.offered = []
+    m.song_files.laid = []
+    m.stale = true
+    if !looks_like_tracks(m, files) { return false }
+    let laid: Vec<session.Clip> = []
+    for f in files {
+        if !f.placed { continue }
+        // The newest whole clip of the file.
+        let newest: Option<session.Clip> = .None
+        for c in m.song.project().clips { if c.sample == f.id && c.offset == 0.0 && !laid.view_of().any({ x => x.id == c.id }) { newest = .Some(c.clone()) } }
+        if newest is .Some(c) { laid.push(c.clone()) }
+    }
+    m.song_files.laid = move laid
+    m.song_files.offered = move files
+    m.song_files.wanted = true
+    true
+}
+
+priv fn looks_like_tracks(m: Model, files: [SongFile]) -> bool {
+    let ends: Vec<f64> = []
+    let longest = 0.0f64
+    for f in files {
+        let .Some(s) = m.song.sample(f.id) else { return false }
+        if !s.complete() { return false }
+        let end = s.seconds()
+        ends.push(end)
+        longest = std.f64.max(longest, end)
+    }
+    let alike: Vec<u32> = []
+    let count: u64 = 0
+    for i in 0..files.len() {
+        if ends[i] < LONG_FILE_S || ends[i] < longest * (1.0 - SAME_LENGTH) { continue }
+        count += 1
+        if !alike.contains(files[i].id) { alike.push(files[i].id) }
+    }
+    alike.len() >= 3 && count * 4 >= files.len() * 3
+}
+
+/// Whether the status bar offers to open the files that just came in as the tracks of one song.
+pub fn Model.offers_song_files(m: Model) -> bool {
+    m.song_files.wanted && !m.clock.playing && !m.taking() && m.drag.is_none() && !(m.menu is .SongFiles)
+        && m.song_files.offered.view_of().all({ f => m.song.sample(f.id).is_some() })
+}
+
+/// What the offer says after the last message.
+pub fn Model.song_files_text(m: Model) -> str {
+    let what = "These ${m.song_files.offered.len()} files are about the same length."
+    if m.notice.is_empty() { what } else { "${m.notice}  $what" }
+}
+
+/// The buttons before the offer in the status bar, as wide as those of `recorded_buttons`.
+pub fn song_files_buttons(mut v: ui.View<Msg>, m: Model) {
+    let h = m.status_h()
+    v.row("song-files", ui.Box { w: px(OFFER_X), h: px(h), pad: ui.Insets { left: 12.0, top: ((h - 20.0) / 2.0).to_f32(), right: 0.0, bottom: 0.0 } }) { mut v =>
+        button(mut v, "open", "Open as the tracks of one song", .Plain, PUT_PLACE_W, 20.0, false, ask_song_files(.Open))
+        value_button(mut v, "close", "Leave the files as they are", "×", .Plain, CLOSE_W, 20.0, ui.Font.aligned(13.0, 0, .Center), ask_song_files(.Dismiss))
+    }
+}
+
+priv fn ask_song_files(msg: SongFilesMsg) -> Msg { Msg.SongFiles { msg } }
+
+/// Notes the audio files of one import: JSON with id, name without its ending, whether it is silent and whether a clip was made of it.
+/// True if they look like the tracks of one song, which is then offered in the status bar.
+@export("app_song_files")
+pub fn app_song_files(handle: u64, json: [u8]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let files = std.json.decode_bytes<Vec<SongFile>>(json) catch { std.json.Bad { .. } => return false }
+    s.model.take_song_files(move files)
+}
+
+// Names
+
+// "GuitarSolo_02" is three words. What is beside them only separates them.
+priv fn song_file_words(name: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let word = ""
+    let letters: u64 = 0
+    let small = false
+    for c in name.chars() {
+        let large = c >= 'A' && c <= 'Z'
+        let digit = is_digit(c)
+        let part = std.text.is_alphanumeric(c) || c == '#' || c == '\''
+        // Short ones stay whole: "M1", "TR808".
+        let turns = large && small || digit && letters >= 3
+        if (!part || turns) && !word.is_empty() { out.push(word); word = ""; letters = 0 }
+        if part { word.push_char(c) }
+        letters = if part && !digit { letters + 1 } else { 0 }
+        small = part && !digit && !large
+    }
+    if !word.is_empty() { out.push(word) }
+    out
+}
+
+priv fn only_numbers(words: [str]) -> bool { !words.any({ w => !is_number(w) || is_machine(w) }) }
+
+priv fn is_machine(word: str) -> bool { word == "808" || word == "909" }
+
+priv fn same_words(a: [str], b: [str]) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() { if std.text.lower(a[i]) != std.text.lower(b[i]) { return false } }
+    true
+}
+
+// A name without its first or last word.
+priv fn without_edge(words: Vec<str>, last: bool) -> Vec<str> { if last { words[0..words.len() - 1].to_vec() } else { words[1..].to_vec() } }
+
+// Takes "01" away in front if most names have such a number.
+priv fn drop_track_numbers(mut all: Vec<Vec<str>>) {
+    let count: u64 = 0
+    for w in all { if is_number(w[0]) && !is_machine(w[0]) { count += 1 } }
+    if count * 2 <= all.len() { return }
+    for w in mut all { if is_number(w[0]) && !is_machine(w[0]) && !only_numbers(w[1..]) { w = without_edge(w, false) } }
+}
+
+// Takes away the words at one end that all names share, such as the title of the song or its tempo.
+priv fn drop_shared_words(mut all: Vec<Vec<str>>, last: bool) {
+    let before = all.clone()
+    let gone = ""
+    loop {
+        let longer = [i for i in 0..all.len() if all[i].len() > 1]
+        if longer.len() < 3 || longer.len() * 3 < all.len() * 2 { break }
+        let word = edge_word(all[longer[0]], last)
+        if longer.view_of().any({ i => std.text.lower(edge_word(all[i], last)) != std.text.lower(word) }) { break }
+        let rest = [without_edge(all[i], last) for i in longer]
+        let known: u64 = 0
+        let bare: u64 = 0
+        for w in rest {
+            if kind_of_name(words_text(w)).is_some() { known += 1 }
+            if only_numbers(w) { bare += 1 }
+        }
+        // "Vox 1" and "Vox double" would lose what they are.
+        if bare * 2 > rest.len() || kind_of_name(word).is_some() && known * 2 <= rest.len() { break }
+        let left: u64 = 0
+        for i in longer { if only_numbers(without_edge(all[i], last)) { left += 1 } else { all[i] = without_edge(all[i], last) } }
+        gone = word
+        if left > 0 { break }
+    }
+    // The file with nothing but the title keeps all of it.
+    for i in 0..all.len() { if !gone.is_empty() && all[i].len() == 1 && std.text.lower(all[i][0]) == std.text.lower(gone) { all[i] = before[i].clone() } }
+}
+
+priv fn edge_word(words: Vec<str>, last: bool) -> str { if last { words[words.len() - 1].clone() } else { words[0].clone() } }
+
+priv fn words_text(words: [str]) -> str {
+    let out = ""
+    for w in words {
+        if !out.is_empty() { out.push(" ") }
+        out.push(w)
+    }
+    out
+}
+
+// 1 for the left side, 2 for the right one.
+priv fn side_of_words(words: Vec<str>) -> u64 {
+    if words.len() < 2 { return 0 }
+    match std.text.lower(words[words.len() - 1]) { "l" | "left" => 1, "r" | "right" => 2, _ => 0 }
+}
+
+priv fn starts_large(name: str) -> str {
+    let first = name.chars().next() ?? return name.clone()
+    let at = "${first}".len()
+    "${std.text.upper(name[0..at])}${name[at..]}"
+}
+
+// The rows of the window: what each file is called, which two are one track, and what speaks against a file.
+priv fn Model.song_file_rows(m: Model, files: [SongFile], join: bool) -> Vec<SongFileRow> {
+    let all: Vec<Vec<str>> = []
+    for f in files {
+        let words = song_file_words(f.name)
+        all.push(if words.is_empty() { [f.name.clone()] } else { words })
+    }
+    if all.is_empty() { return [] }
+    drop_track_numbers(mut all)
+    drop_shared_words(mut all, false)
+    drop_track_numbers(mut all)
+    drop_shared_words(mut all, true)
+    let sides: Vec<u64> = []
+    for w in mut all {
+        let side = side_of_words(w)
+        sides.push(side)
+        if side != 0 { w = without_edge(w, true) }
+    }
+    // What stands before the sides, such as "120bpm" in "Guitar 120bpm L".
+    drop_shared_words(mut all, true)
+    let out: Vec<(SongFileRow, Vec<str>)> = []
+    let used = [false for _ in files]
+    for i in 0..files.len() {
+        if used[i] { continue }
+        let f = files[i].clone()
+        let other = if sides[i] == 0 { Option<u64>.None } else {
+            (0..files.len()).to_vec().find_index({ k => k > i && !used[k] && sides[k] + sides[i] == 3 && same_words(all[i], all[k]) && m.can_join(f.id, files[k].id) })
+        }
+        let double = (0..i).to_vec().find_index({ k => files[k].id == f.id })
+        let row = SongFileRow { ids: [f.id], name: "", kind: .None, note: f.name.clone(), on: true, silent: f.silent }
+        let words = all[i].clone()
+        if other is .Some(k) && join {
+            used[k] = true
+            row.ids = if sides[i] == 1 { [f.id, files[k].id] } else { [files[k].id, f.id] }
+            row.silent = f.silent && files[k].silent
+            row.note = "Left and right become one stereo track"
+        } else if sides[i] != 0 {
+            words.push(if sides[i] == 1 { "L" } else { "R" })
+            if other.is_some() || (0..i).to_vec().find_index({ k => sides[k] + sides[i] == 3 && same_words(all[i], all[k]) && m.can_join(f.id, files[k].id) }).is_some() { row.pan = if sides[i] == 1 { -1.0 } else { 1.0 } }
+        }
+        let mix = words.view_of().any({ w => MIX_WORDS.any({ x => x == std.text.lower(w) }) })
+        if row.silent { row.note = "Silent: ${f.name}"; row.on = false }
+        else if double is .Some(k) { row.note = "The same sound as ${files[k].name}"; row.on = false }
+        else if mix && kind_of_name(words_text(words)).is_none() { row.note = "Perhaps the whole song: ${f.name}"; row.on = false }
+        out.push((row, words))
+    }
+    // "Kick 1" needs no number if there is no other kick.
+    let taken: Vec<str> = []
+    let rows: Vec<SongFileRow> = []
+    for i in 0..out.len() {
+        let words = out[i].1.clone()
+        if words.len() > 1 && is_number(words[words.len() - 1]) && !is_machine(words[words.len() - 1]) {
+            let short = without_edge(words, true)
+            let twin = false
+            for k in 0..out.len() {
+                let others = out[k].1.clone()
+                let bare = if others.len() > 1 && is_number(others[others.len() - 1]) { without_edge(others, true) } else { others.clone() }
+                if k != i && same_words(bare, short) { twin = true }
+            }
+            if !twin { words = short }
+        }
+        let row = out[i].0.clone()
+        row.name = free_name(starts_large(words_text(words)), taken)
+        taken.push(row.name.clone())
+        if kind_of_name(row.name) is .Some(x) { row.kind = .Some(x.0) }
+        rows.push(move row)
+    }
+    // In the order of the song, and those that nothing is known of last.
+    let sorted: Vec<SongFileRow> = []
+    for k in TRACK_KINDS { for r in rows { if r.kind == .Some(k) { sorted.push(r.clone()) } } }
+    for r in rows { if r.kind.is_none() { sorted.push(r.clone()) } }
+    sorted
+}
+
+// Two mono files of one rate that begin at the same time.
+priv fn Model.can_join(m: Model, a: u32, b: u32) -> bool {
+    a != b && m.song.sample(a) is .Some(x) && m.song.sample(b) is .Some(y) && x.channels == 1 && y.channels == 1 && x.rate == y.rate && recorded_at(m, a) == recorded_at(m, b)
+}
+
+// The grid
+
+// The numbers of `beats_finish` as a grid for a song in which files begin at second 0 of the recording that was listened to.
+priv fn song_grid(words: [f64]) -> Option<SongGrid> {
+    let .Some(b) = beats.Beats.from_words(words) else { return .None }
+    if b.times.len() < FEWEST_BEATS { return .None }
+    let d = beats.Draft.of(b)
+    let .Some(c) = d.counted() else { return .None }
+    let even = even_grid(d, c)
+    if even.is_some() { move even } else { moving_grid(d, c) }
+}
+
+// One tempo for all, as round as the beats allow.
+priv fn even_grid(d: beats.Draft, c: beats.Counted) -> Option<SongGrid> {
+    let n = d.marks.len()
+    let (x, y) = (0.0f64, 0.0f64)
+    for i in 0..n { x += c.at[i].to_f64(); y += d.marks[i].time }
+    x /= n.to_f64()
+    y /= n.to_f64()
+    let (xx, xy) = (0.0f64, 0.0f64)
+    for i in 0..n {
+        let far = c.at[i].to_f64() - x
+        xx += far * far
+        xy += far * (d.marks[i].time - y)
+    }
+    let step = xy / xx
+    if !(step > 0.0) { return .None }
+    let long = (c.at[n - 1] - c.at[0]).to_f64()
+    let bpm = 60.0 / step
+    for r in [1.0f64, 2.0, 10.0, 100.0] {
+        let round = std.f64.round(60.0 / step * r) / r
+        if round > 0.0 && (60.0 / round - step).abs() * long <= ROUND_S { bpm = round; break }
+    }
+    if bpm < session.MIN_BPM || bpm > session.MAX_BPM { return .None }
+    let beat = 60.0 / bpm
+    let zero = y - x * beat
+    let near: u64 = 0
+    for i in 0..n { if (d.marks[i].time - zero - c.at[i].to_f64() * beat).abs() <= EVEN_S { near += 1 } }
+    if near * 20 < n * 17 { return .None }
+    // Which count begins a bar is what most bars say.
+    let bar = d.usual.to_u64()
+    let votes: Vec<u64> = [0 for _ in 0..bar]
+    let places = d.places()
+    for i in 0..n { if places[i].0 == 0 { votes[c.at[i] % bar] += 1 } }
+    let best: u64 = 0
+    for i in 1..bar { if votes[i] > votes[best] { best = i } }
+    let bars = (zero / beat + best.to_f64()) / bar.to_f64()
+    let first = (bars - std.f64.floor(bars)) * bar.to_f64()
+    if first < AT_START || first > bar.to_f64() - AT_START { first = 0.0 }
+    .Some(SongGrid { tempos: [session.TempoPoint { beat: 0.0, bpm }], start: if first == 0.0 { 0.0 } else { bar.to_f64() - first }, bar: d.usual, first: first * beat })
+}
+
+// A song that was played without a click: as few tempos as keep its beats in place.
+priv fn moving_grid(d: beats.Draft, c: beats.Counted) -> Option<SongGrid> {
+    let times = d.every_count(c)
+    let bar = d.usual.to_f64()
+    let pickup = c.bars[0].0.to_f64()
+    for error in TEMPO_ERRORS_S {
+        let curve = beats.tempo_curve(times, error)
+        if curve.is_empty() || curve.len() > session.MAX_CHANGES || curve.any({ p => !(p.bpm >= session.MIN_BPM && p.bpm <= session.MAX_BPM) }) { continue }
+        let lead = std.f64.max(0.0, curve[0].time) * curve[0].bpm / 60.0
+        let line = std.f64.ceil((lead + pickup) / bar - AT_START / bar) * bar
+        let start = std.f64.max(0.0, line - pickup - lead)
+        let tempos: Vec<session.TempoPoint> = [session.TempoPoint { beat: 0.0, bpm: curve[0].bpm }]
+        for p in curve[1..] { tempos.push(session.TempoPoint { beat: start + lead + p.beat.to_f64(), bpm: p.bpm }) }
+        return .Some(SongGrid { tempos, start, bar: d.usual, first: times[c.bars[0].0] })
+    }
+    .None
+}
+
+// The window
+
+/// Handles one message.
+pub fn Model.on_song_files(mut m: Model, msg: SongFilesMsg) {
+    m.stale = true
+    if msg is .Open { m.open_song_files(); return }
+    if msg is .Dismiss { m.song_files.wanted = false; return }
+    if !(m.menu is .SongFiles) || m.song_files.making { return }
+    match msg {
+        .Tick { at } => if at < m.song_files.rows.len() { m.song_files.rows[at].on = !m.song_files.rows[at].on }
+        .Kind { at } => if at < m.song_files.rows.len() {
+            let k = if m.song_files.rows[at].kind is .Some(x) { (TRACK_KINDS.find_index({ y => y == x }) ?? 0) + 1 } else { 0 }
+            m.song_files.rows[at].kind = if k < TRACK_KINDS.len() { .Some(TRACK_KINDS[k]) } else { .None }
+        }
+        .Set { what } => match what {
+            .Join => {
+                m.song_files.join = !m.song_files.join
+                m.song_files.rows = m.song_file_rows(m.song_files.files, m.song_files.join)
+            }
+            .Groups => m.song_files.groups = !m.song_files.groups
+            .Times => m.song_files.times = !m.song_files.times
+            .Grid => m.song_files.grid = !m.song_files.grid
+            .Key => m.song_files.key = !m.song_files.key
+        }
+        .Apply => m.apply_song_files([])
+        .Open | .Dismiss => ()
+    }
+}
+
+priv fn Model.open_song_files(mut m: Model) {
+    m.finish_edit()
+    m.notice = ""
+    m.menu = .None
+    if m.taking() { m.notice = stop_first("open files as a song"); return }
+    let files = if m.song_files.wanted { m.song_files.offered.clone() } else {
+        m.song_files.laid = []
+        [SongFile { id: s.id, name: s.name.clone() } for s in m.song.samples() if s.complete() && !in_song(m, s.id)]
+    }
+    files.retain { f => m.song.sample(f.id).is_some() }
+    if files.len() < 2 { m.notice = "Drop a folder with one recording for each track first. Its files then wait in Project audio."; return }
+    let turn = m.song_files.turn
+    let (offered, laid, wanted) = (m.song_files.offered.clone(), m.song_files.laid.clone(), m.song_files.wanted)
+    m.song_files = SongFiles { offered, laid, wanted, rows: m.song_file_rows(files, true), files, turn }
+    m.menu = .SongFiles
+    m.song_files.listening = m.song_is_bare()
+    if m.song_files.listening { m.ask_song_files() }
+}
+
+priv fn Model.ask_song_files(mut m: Model) {
+    m.song_files.turn = std.u32.wrapping_add(m.song_files.turn, 1)
+    m.ask(SONG_FILES_JOB, 0.0)
+}
+
+// The clips that the import made of the files and nobody has changed.
+priv fn Model.laid_song_files(m: Model) -> Vec<u32> { [x.id for x in m.song_files.laid if m.song.clip(x.id) is .Some(c) && c == x] }
+
+// Whether nothing else is in the song, so that it can take the tempo and the key of the files.
+priv fn Model.song_is_bare(m: Model) -> bool { m.song.project().cells.is_empty() && m.song.project().clips.len() == m.laid_song_files().len() }
+
+// When each row begins, in seconds after the first one.
+priv fn Model.song_file_starts(m: Model) -> Vec<f64> {
+    let at: Vec<Option<f64>> = [if m.song_files.times { recorded_at(m, r.ids[0]) } else { .None } for r in m.song_files.rows]
+    let first = std.f64.INFINITY
+    for i in 0..at.len() { if m.song_files.rows[i].on && at[i] is .Some(x) { first = std.f64.min(first, x) } }
+    // A file that says nothing begins with the first one.
+    [if x is .Some(s) && s > first { s - first } else { 0.0 } for x in at]
+}
+
+priv fn Model.song_files_differ(m: Model) -> bool {
+    let at = [recorded_at(m, r.ids[0]) for r in m.song_files.rows if r.on]
+    at.view_of().any({ x => x.is_some() && x != at[0] }) || at.view_of().any({ x => x.is_none() }) && at.view_of().any({ x => (x ?? 0.0) > 0.0 })
+}
+
+priv fn SongFiles.waits(x: SongFiles) -> bool { x.listening && (x.grid || x.key) }
+
+@derive(std.Json)
+priv struct SongFileAt { id: u32, at: f64 }
+@derive(std.Json)
+priv struct SongFileSides { left: u32, right: u32, name: str }
+@derive(std.Json)
+priv struct SongFilesJob { turn: u32, make: bool, drums: Vec<SongFileAt>, all: Vec<SongFileAt>, tones: Vec<SongFileAt>, pairs: Vec<SongFileSides> }
+
+// What the host has to do, empty for nothing.
+fn Model.song_files_job(m: Model) -> str {
+    let x = m.song_files
+    if !(m.menu is .SongFiles) || !x.listening && !x.making { return "" }
+    let job = SongFilesJob { turn: x.turn, make: x.making, drums: [], all: [], tones: [], pairs: [] }
+    if x.making {
+        for r in x.rows { if r.on && r.ids.len() == 2 { job.pairs.push(SongFileSides { left: r.ids[0], right: r.ids[1], name: r.name.clone() }) } }
+        return std.json.encode(job)
+    }
+    let starts = m.song_file_starts()
+    for i in 0..x.rows.len() {
+        let r = x.rows[i].clone()
+        if !r.on { continue }
+        for id in r.ids {
+            job.all.push(SongFileAt { id, at: starts[i] })
+            if r.kind == .Some(.Drums) { job.drums.push(SongFileAt { id, at: starts[i] }) }
+            else if r.kind != .Some(.Effects) { job.tones.push(SongFileAt { id, at: starts[i] }) }
+        }
+    }
+    std.json.encode(job)
+}
+
+// The host is done: `ids` are the joined files, `words` the key, whether it is minor, how clear it and the next best are, and then the beats.
+fn Model.end_song_files_job(mut m: Model, ids: [u32], words: [f64]) -> bool {
+    if m.song_files_job().is_empty() { return false }
+    m.stale = true
+    if m.song_files.making {
+        let pairs: u64 = 0
+        for r in m.song_files.rows { if r.on && r.ids.len() == 2 { pairs += 1 } }
+        if ids.len() == pairs && ids.all({ id => m.song.sample(id) is .Some(s) && s.complete() }) { return m.apply_song_files(ids) }
+        m.song_files.making = false
+        m.notice = "Left and right could not be joined. Nothing was changed."
+        return false
+    }
+    m.song_files.listening = false
+    if words.len() < 4 { return true }
+    if words[0] >= 0.0 && words[0] < 12.0 && words[0] == std.f64.floor(words[0]) && words[2] - words[3] >= CLEARER / 4.0 {
+        m.song_files.tone = .Some(session.SongKey { tonic: words[0].to_u32(), scale: if words[1] == 1.0 { 1 } else { 0 } })
+    }
+    m.song_files.found = song_grid(words[4..])
+    true
+}
+
+/// Writes what the host has to do for the window as JSON if `out` is long enough; returns the bytes it needs, 0 for nothing.
+@export("app_song_files_job")
+pub fn app_song_files_job(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let len = out.len()
+    copy_text(s.model.song_files_job(), mut out[0..len])
+}
+
+/// Ends that job: with a stereo file for each pair of sides, or with the key and the beats that were found. False if there is
+/// none, or the song did not take the files.
+@export("app_song_files_done")
+pub fn app_song_files_done(handle: u64, ids: [u32], words: [f64]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.end_song_files_job(ids, words)
+}
+
+// Opens what is ticked. `joined` has a stereo file for each pair of sides; without them the host is asked first.
+priv fn Model.apply_song_files(mut m: Model, joined: [u32]) -> bool {
+    if m.song_files.waits() { return false }
+    let count: u64 = 0
+    let pairs = false
+    for r in m.song_files.rows { if r.on { count += 1; if r.ids.len() == 2 { pairs = true } } }
+    if count == 0 { m.notice = "Tick the files to open."; return false }
+    if pairs && joined.is_empty() {
+        m.song_files.making = true
+        m.song_files.listening = false
+        m.ask_song_files()
+        return false
+    }
+    m.song_files.making = false
+    m.menu = .None
+    m.show_lanes()
+    let bare = m.song_is_bare()
+    m.song.begin()
+    let done = m.put_song_files(joined, bare)
+    if done { m.song.commit() } else { m.song.cancel() }
+    m.prune()
+    m.check_keys()
+    if !done { m.clamp_view(); m.notice = "The song has no room for these files. Nothing was changed, and they are in Project audio."; return false }
+    m.song_files.wanted = false
+    let used: Vec<u32> = []
+    for r in m.song_files.rows { used.append_copy(r.ids) }
+    m.recorded.fresh.retain { id => !used.contains(id) }
+    if bare { m.fit() } else { m.clamp_view(); m.reveal_picked() }
+    let out = m.song_files.rows.len() - count
+    let left = if out == 0 { "" } else { " ${counted(out, "file")} left out, still in Project audio." }
+    m.notice = "Opened ${counted(count, "track")} as one song.$left Undo takes it back."
+    true
+}
+
+priv fn Model.put_song_files(mut m: Model, joined: [u32], bare: bool) -> bool {
+    let starts = m.song_file_starts()
+    // What the import had put into the song comes again on its own track.
+    let laid = m.laid_song_files()
+    let tracks = [c.track for c in m.song_files.laid if laid.contains(c.id)]
+    if !laid.is_empty() && !m.song.delete_clips(laid) { return false }
+    for x in m.song.messes() {
+        if x.kind != .Empty || !tracks.contains(x.track) { continue }
+        let .Some(t) = m.song.track(x.track) else { continue }
+        // One that was there before the import has another name.
+        if t.instrument.is_none() && t.effects.is_empty() && m.song_files.laid.view_of().any({ c => c.track == t.id && c.name == t.name }) && !m.song.delete_track(x.track) { return false }
+    }
+    let start = if bare { 0.0 } else { m.bars().beat_of(std.f64.floor(m.bars().bars(m.marker) + 1e-6)) }
+    if bare && m.song_files.grid && m.song_files.found is .Some(g) {
+        if !m.song.set_time(g.tempos.clone(), [session.Signature { bar: 0, beats: g.bar }]) { return false }
+        start = g.start
+    }
+    if bare && m.song_files.key && m.song_files.tone is .Some(k) && !m.song.set_song_key(.Some(k)) { return false }
+    let clips: Vec<u32> = []
+    // The stereo file for each row, in the order in which they were asked for.
+    let files: Vec<u32> = []
+    let next: u64 = 0
+    for r in m.song_files.rows {
+        if r.on && r.ids.len() == 2 { files.push(joined[next]); next += 1 } else { files.push(r.ids[0]) }
+    }
+    let kinds: Vec<Option<TrackKind>> = [Option.Some(k) for k in TRACK_KINDS]
+    kinds.push(.None)
+    for at in 0..kinds.len() {
+        let rows = [i for i in 0..files.len() if m.song_files.rows[i].on && m.song_files.rows[i].kind == kinds[at]]
+        let group: u32 = 0
+        if kinds[at] is .Some(k) && m.song_files.groups && rows.len() > 1 {
+            group = m.song.add_group(k.name()) ?? return false
+            if !m.song.set_track_colour(group, m.song_files_colour(k)) { return false }
+        }
+        for i in rows {
+            let r = m.song_files.rows[i].clone()
+            let track = m.song.add_track(r.name) ?? return false
+            if kinds[at] is .Some(k) && !m.song.set_track_colour(track, m.song_files_colour(k)) { return false }
+            if r.pan != 0.0 && !m.song.set_track_pan(track, r.pan) { return false }
+            if group != 0 && !m.song.set_track_group(track, group) { return false }
+            let beat = m.bpm().after(start, starts[i])
+            if !(beat <= session.MAX_BEATS) || !m.place_clip(files[i], .Some(track), beat) { return false }
+            clips.push(m.picked[0])
+        }
+    }
+    m.picked = move clips
+    true
+}
+
+// "Tidy up…" gives each kind the same colour.
+priv fn Model.song_files_colour(m: Model, k: TrackKind) -> u32 { m.tidy.colours[TRACK_KINDS.find_index({ y => y == k }) ?? 0] }
+
+// The list
+
+priv fn Model.song_files_list(m: Model) -> Vec<SongFilesRow> {
+    let out: Vec<SongFilesRow> = [.Title { at: 0 }]
+    for at in 0..m.song_files.rows.len() { out.push(.File { at }) }
+    out.push(.Title { at: 1 })
+    if !m.song_files.join || m.song_files.rows.view_of().any({ r => r.ids.len() == 2 }) { out.push(.Choice { what: .Join }) }
+    out.push(.Choice { what: .Groups })
+    if m.song_files_differ() { out.push(.Choice { what: .Times }) }
+    if m.song_is_bare() { out.push(.Choice { what: .Grid }); out.push(.Choice { what: .Key }) } else { out.push(.Stays) }
+    out
+}
+
+priv fn song_files_fit(m: Model) -> u64 { std.f64.clamp(std.f64.floor((m.h - 60.0 - SONG_FILES_TOP - SONG_FILES_FOOT) / SONG_FILES_ROW_H), 4.0, 24.0).to_u64() }
+
+/// Scrolls the list.
+pub fn Model.scroll_song_files(mut m: Model, rows: i64) {
+    m.song_files.top = std.num.min(scrolled(m.song_files.top, rows), std.u64.saturating_sub(m.song_files_list().len(), song_files_fit(m)))
+    m.stale = true
+}
+
+// What a choice is called, what was found for it, and whether it is ticked.
+priv fn Model.song_files_choice(m: Model, what: SongFilesChoice) -> (str, bool) {
+    let x = m.song_files
+    match what {
+        .Join => ("Two mono files called L and R become one stereo track", x.join)
+        .Groups => ("A group for each kind that has more than one track", x.groups)
+        .Times => ("Each file begins where it says that it was recorded", x.times)
+        .Grid => (if x.listening { "Tempo and bars: listening…" } else if x.found is .Some(g) { "Tempo and bars: ${grid_text(g)}" } else { "Tempo and bars: no clear beat was found, so the song keeps its own" }, x.grid && (x.listening || x.found.is_some()))
+        .Key => (if x.listening { "Key: listening…" } else if x.tone is .Some(k) { "Key: ${key_words(k)}" } else { "Key: none was clear" }, x.key && (x.listening || x.tone.is_some()))
+    }
+}
+
+priv fn grid_text(g: SongGrid) -> str {
+    let (low, high) = (g.tempos[0].bpm, g.tempos[0].bpm)
+    for p in g.tempos { low = std.f64.min(low, p.bpm); high = std.f64.max(high, p.bpm) }
+    let tempo = if g.tempos.len() == 1 { tempo_text(low) } else { "${short_number(low, 1)} to ${short_number(high, 1)} BPM in ${g.tempos.len()} steps" }
+    let first = if g.first < 0.005 { "at the start of the files" } else { "${short_number(g.first, 2)} s into the files" }
+    "$tempo, ${g.bar}/4, first bar $first"
+}
+
+/// Draws the window.
+pub fn draw_song_files(mut v: ui.View<Msg>, m: Model) {
+    let rows = m.song_files_list()
+    let shown = std.num.min(rows.len(), song_files_fit(m))
+    let top = std.num.min(m.song_files.top, rows.len() - shown)
+    let h = SONG_FILES_TOP + SONG_FILES_FOOT + SONG_FILES_ROW_H * shown.to_f64()
+    let ready = !m.song_files.making && !m.song_files.waits() && m.song_files.rows.view_of().any({ r => r.on })
+    panel(mut v, m, (m.w - SONG_FILES_W) / 2.0, (m.h - h) / 2.0, SONG_FILES_W, h) { mut v =>
+        v.stack("song-files", ui.Box { h: .Fill }) { mut v =>
+            write(mut v, "Open as the tracks of one song", 14.0, 10.0, 400.0, 18.0, TEXT, ui.Font.sized(14.0, ui.FACE_SEMIBOLD))
+            write(mut v, "No sound is stretched. Files without a tick stay in Project audio. One undo takes it all back.", 14.0, 32.0, SONG_FILES_W - 28.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
+            for i in 0..shown {
+                let pad = ui.Insets { left: 8.0, top: (SONG_FILES_TOP + SONG_FILES_ROW_H * i.to_f64()).to_f32(), right: 8.0, bottom: 0.0 }
+                v.col_ix(top + i, ui.Box { w: .Fill, h: .Fill, pad }) { mut v => song_files_row(mut v, m, rows[top + i]) }
+            }
+            placed(mut v, "foot", 14.0, h - 36.0) { mut v => v.row("box", ui.Box { w: px(SONG_FILES_W - 28.0), h: px(26.0), gap: 6.0 }) { mut v =>
+                if rows.len() > shown { whole_line(mut v, "more", "Rows ${top + 1} to ${top + shown} of ${rows.len()}. Scroll for the others.", 11.0, 0, DIM_TEXT) } else { v.space() }
+                button(mut v, "close", "Cancel", .Plain, 70.0, 26.0, false, Msg.Escape)
+                button(mut v, "apply", if m.song_files.making { "Joining left and right…" } else if m.song_files.waits() { "Listening…" } else { "Open as a song" }, if ready { .On } else { .Off }, 160.0, 26.0, false, ask_song_files(.Apply))
+            } }
+        }
+    }
+}
+
+priv fn song_files_tick(mut v: ui.View<Msg>, name: str, note: str, on: bool, w: f64, msg: SongFilesMsg) {
+    v.stack("tick", ui.Box { w: px(w), h: px(SONG_FILES_ROW_H) }) { mut v =>
+        block(mut v, 6.0, 7.0, 12.0, 12.0, rgb(if on { ON } else { DIM_TEXT }))
+        if !on { block(mut v, 7.0, 8.0, 10.0, 10.0, rgb(WHITE)) }
+        write(mut v, name, 28.0, 6.0, if note.is_empty() { w - 34.0 } else { 170.0 }, 14.0, TEXT, ui.Font.sized(11.0, 0))
+        if !note.is_empty() { write(mut v, note, 206.0, 6.0, w - 212.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0)) }
+        if on { placed(mut v, "mark", 6.0, 7.0) { mut v => icon_at(mut v, .Tick, 12.0, 12.0, WHITE) } }
+        let clear = invisible(mut v)
+        v.button_box("press", name, .Fill, .Fill, clear, ask_song_files(msg))
+        v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, note)
+    }
+}
+
+priv fn song_files_row(mut v: ui.View<Msg>, m: Model, row: SongFilesRow) {
+    let w = SONG_FILES_W - 16.0
+    match row {
+        .Title { at } => v.stack("title", ui.Box { w: px(w), h: px(SONG_FILES_ROW_H) }) { mut v =>
+            write(mut v, ["Tracks", "All together"][at], 6.0, 7.0, w - 12.0, 15.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
+        }
+        .File { at } => {
+            let r = m.song_files.rows[at].clone()
+            v.row("file", ui.Box { w: px(w), h: px(SONG_FILES_ROW_H), gap: 6.0, align: .Center }) { mut v =>
+                song_files_tick(mut v, r.name, r.note, r.on, w - 126.0, .Tick { at })
+                v.col("kind", coloured(120.0)) { mut v =>
+                    let kind = if r.kind is .Some(k) { k.name() } else { "No kind" }
+                    if r.kind is .Some(k) { block(mut v, 0.0, 0.0, 12.0, 22.0, track_colour(m.song_files_colour(k))) }
+                    value_button(mut v, "next", "Kind of ${r.name}: $kind", kind, .Plain, 108.0, 22.0, ui.Font.sized(11.0, 0), ask_song_files(.Kind { at }))
+                }
+            }
+        }
+        .Choice { what } => { let (text, on) = m.song_files_choice(what); song_files_tick(mut v, text, "", on, w, .Set { what }) }
+        .Stays => v.stack("stays", ui.Box { w: px(w), h: px(SONG_FILES_ROW_H) }) { mut v =>
+            write(mut v, "Something is in the song already: it keeps its tempo, bars and key, and the files begin at the bar of the start marker.", 28.0, 6.0, w - 34.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
+        }
+    }
+}

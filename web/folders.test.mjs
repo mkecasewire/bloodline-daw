@@ -25,6 +25,7 @@ async function dropped(list, point = [10, 20], cards = []) {
       did.imported.push(`lyrics ${file.name}`)
     },
     importFile: async ({ path }) => did.imported.push(path),
+    offerSong: (files) => did.offered = files,
   })
   const files = list.map(([path, content, lastModified = 0]) => Object.defineProperty(new File([content], path.split('/').at(-1), { lastModified }), 'webkitRelativePath', { value: path }))
   folders.start(files, point)
@@ -84,4 +85,15 @@ test('sounds that lie beside a Live preset are imported, and the preset is named
   // Something that cannot be imported does not keep the preset out.
   const alone = await dropped([['Pack/Kit.adg', preset], ['Pack/Read me.txt', 'Hello']])
   assert.deepEqual(alone.opened, [[['Pack/Kit.adg'], [10, 20]]])
+})
+
+test('the app learns which audio files came in together, with doubles, and everything else is imported and named as before', async () => {
+  const loud = Buffer.from('RIFF\0\0\0\0WAVE1')
+  const mixed = await dropped([['Song/01 Kick.wav', loud], ['Song/02 Bass.WAV', loud], ['Song/notes.txt', 'x'], ['Song/idea.mid', 'MThd'], ['Song/film.mp4', '\0\0\0\x20ftypisom']])
+  assert.deepEqual(mixed.imported, ['Song/01 Kick.wav', 'Song/02 Bass.WAV', 'Song/film.mp4'])
+  assert.match(mixed.shown[0], /Reused identical audio 2 times\.\nSong\/idea\.mid was skipped: a MIDI file\.\nSong\/notes\.txt was skipped: not audio or video\./)
+  assert.deepEqual(mixed.offered, [{ id: 1, name: '01 Kick', silent: true, placed: false }, { id: 1, name: '02 Bass', silent: true, placed: false }])
+  // Loose files still make clips where they were dropped.
+  const loose = await dropped([['Kick.wav', WAV]])
+  assert.equal(loose.offered[0].placed, true)
 })

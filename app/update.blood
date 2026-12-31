@@ -233,6 +233,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .Sheet { msg: asked } => if m.drag.is_none() { m.notice = ""; m.finish_edit(); on_sheet(mut m, asked) }
         .Heavy { msg: asked } => if m.drag.is_none() { m.on_heavy(asked) }
         .Tidy { msg: asked } => if m.drag.is_none() { m.on_tidy(asked) }
+        .SongFiles { msg: asked } => if m.drag.is_none() { m.on_song_files(asked) }
         .UndoSteps { msg: asked } => if m.drag.is_none() { m.on_steps(asked) }
         .FirstSteps { msg: asked } => if m.drag.is_none() { m.on_tour(asked) }
         .NoteCheck { msg: asked } => if m.drag.is_none() { m.on_note_check(asked) }

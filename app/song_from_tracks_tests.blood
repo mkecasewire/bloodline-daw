@@ -1,0 +1,159 @@
+/// Tests for opening the tracks of one song from its files, with real events. The test plays the host's part.
+namespace app;
+
+// Files of about 41 seconds as the host gives them, and what it says of them.
+priv fn song_file(mut r: Rig, name: str, seconds: f64) -> SongFile {
+    let n = (seconds * 8000.0).to_u64()
+    let id = r.m.song.begin_sample(name, 8000.0, 1, n) ?? 0
+    let data: Vec<f32> = [0.5f32 for _ in 0..n]
+    assert r.m.song.feed_sample(id, data, data)
+    SongFile { id, name: name.clone() }
+}
+
+priv fn song_folder(mut r: Rig, names: [str]) -> Vec<SongFile> {
+    let out: Vec<SongFile> = []
+    for name in names { out.push(song_file(mut r, name, 41.0)) }
+    out
+}
+
+// Beats at 120, 0.25 seconds after the start, with the first bar line on the second of them.
+priv fn song_beats() -> Vec<f64> {
+    let b = beats.Beats { times: [], place: [], beats_per_bar: 4, stretches: [] }
+    for i in 0..64 { b.times.push(0.25 + 0.5 * i.to_f64()); b.place.push(((i + 3) % 4).to_u32()) }
+    b.stretches.push(beats.Stretch { from: 0, count: 64, confidence: 1.0 })
+    // A minor.
+    let words: Vec<f64> = [9.0, 1.0, 0.9, 0.5]
+    words.append_copy(b.to_words())
+    words
+}
+
+const TYPICAL: [str; 8] = ["01 Night Drive - Kick 120bpm", "02 Night Drive - Snare Top 120bpm", "03 Night Drive - HiHat 120bpm", "04 Night Drive - Bass DI 120bpm", "05 Night Drive - Gtr L 120bpm", "06 Night Drive - Gtr R 120bpm", "07 Night Drive - LeadVox_01 120bpm", "08 Night Drive - Zither 120bpm"]
+
+priv fn song_file_names(r: Rig, names: [str]) -> Vec<str> {
+    let files = [SongFile { id: (i + 1000).to_u32(), name: names[i].clone() } for i in 0..names.len()]
+    [x.name for x in r.m.song_file_rows(files, true)]
+}
+
+priv fn track_outline(r: Rig) -> Vec<str> { ["${if t.kind == session.GROUP { "+" } else if t.group != 0 { "-" } else { "" }}${t.name}" for t in r.m.song.project().tracks] }
+
+test "eight files with typical names become the tracks of a song in one step" {
+    let r = Rig.empty()
+    let files = song_folder(mut r, TYPICAL)
+    assert r.m.take_song_files(files.clone()) && r.m.offers_song_files()
+    r.redraw()
+    r.click_on(0, "Open as the tracks of one song")
+    assert r.m.menu is .SongFiles && r.m.song.project().tracks.is_empty() && r.m.song_files_job().contains("\"make\":false,\"drums\":[{\"id\":${files[0].id},")
+    // The grid is not known yet.
+    r.click_on(0, "Listening…")
+    assert r.m.song.project().tracks.is_empty() && r.m.end_song_files_job([], song_beats())
+    r.redraw()
+    assert r.controls("Tempo and bars: 120 BPM, 4/4, first bar 0.75 s into the files").len() == 1 && r.controls("Key: A natural minor").len() + r.controls("Key: A minor").len() == 1
+    r.click_on(0, "Open as a song")
+    // Both sides of the guitar are joined first.
+    assert r.m.menu is .SongFiles && r.m.song_files_job().contains("\"pairs\":[{\"left\":${files[4].id},\"right\":${files[5].id},\"name\":\"Gtr\"}]")
+    let wide = song_file(mut r, "Gtr", 41.0).id
+    assert r.m.end_song_files_job([wide], []) && r.m.menu is .None
+    let p = r.m.song.project()
+    assert track_outline(r) == ["+Drums", "-Kick", "-Snare Top", "-Hi Hat", "Bass DI", "Gtr", "Lead Vox", "Zither"]
+    assert p.tracks[1].colour == p.tracks[0].colour && p.tracks[4].colour != p.tracks[1].colour
+    // A bar line of the song lies 0.75 seconds into the files, and nothing is stretched.
+    assert p.bpm.start() == 120.0 && p.clips.len() == 7 && p.clips.view_of().all({ c => c.start == 2.5 && c.tempo == 0.0 && c.dur == 41.0 }) && p.clips.view_of().any({ c => c.sample == wide })
+    assert r.m.song.song_key() == .Some(session.SongKey { tonic: 9, scale: 1 }) && !r.m.offers_song_files()
+    r.key(CTRL, 122.0)
+    assert r.m.song.project().tracks.is_empty() && r.m.song.project().clips.is_empty() && r.m.song.song_key().is_none() && files.view_of().all({ f => r.m.song.sample(f.id).is_some() })
+}
+
+test "names of files lose numbers and what they share, but not what they are" {
+    let r = Rig.empty()
+    assert song_file_names(r, ["Vox lead", "Vox double", "Vox adlib"]) == ["Vox lead", "Vox double", "Vox adlib"]
+    assert song_file_names(r, ["Audio 1", "Audio 2", "Audio 3"]) == ["Audio 1", "Audio 2", "Audio 3"]
+    assert song_file_names(r, ["1_kick_1", "2_kick_2", "3_808", "4_bass_4"]) == ["Kick 1", "Kick 2", "808", "Bass"]
+    assert song_file_names(r, ["Night Drive", "Night Drive drums", "Night Drive bass", "Night Drive keys"]) == ["Drums", "Bass", "Keys", "Night Drive"]
+    assert song_file_names(r, ["", "--", "Bass"]).len() == 3 && song_file_names(r, []).is_empty()
+}
+
+test "silent files, doubles and the whole mix are named and left out, and a tick brings them back" {
+    let r = Rig.empty()
+    let files = song_folder(mut r, ["Song Kick", "Song Bass", "Song Keys", "Song Pad", "Song Mixdown"])
+    files[3].silent = true
+    files.push(SongFile { id: files[1].id, name: "Song Bass copy" })
+    assert r.m.take_song_files(files)
+    r.m.on_song_files(.Open)
+    let _ = r.m.end_song_files_job([], [])
+    r.redraw()
+    assert [(x.name.clone(), x.on) for x in r.m.song_files.rows] == [("Kick", true), ("Bass", true), ("Bass copy", false), ("Keys", true), ("Pad", false), ("Mixdown", false)]
+    assert [x.note.clone() for x in r.m.song_files.rows if !x.on] == ["The same sound as Song Bass", "Silent: Song Pad", "Perhaps the whole song: Song Mixdown"]
+    r.click_on(0, "Pad")
+    r.click_on(0, "Open as a song")
+    assert track_outline(r) == ["Kick", "Bass", "+Chords", "-Keys", "-Pad"] && r.m.notice.contains("2 files left out, still in Project audio.")
+}
+
+test "files begin where they say that they were recorded, and sides stay apart on request" {
+    let r = Rig.empty()
+    let files = song_folder(mut r, ["Kick", "Bass", "Choir L", "Choir R"])
+    for i in 0..4 { r.m.recorded.at.insert(files[i].id, if i == 1 { 14.0 } else { 10.0 }) }
+    assert r.m.take_song_files(files)
+    r.m.on_song_files(.Open)
+    let _ = r.m.end_song_files_job([], [])
+    r.redraw()
+    r.click_on(0, "Two mono files called L and R become one stereo track")
+    r.click_on(0, "Open as a song")
+    let p = r.m.song.project()
+    assert track_outline(r) == ["Kick", "Bass", "+Voice", "-Choir L", "-Choir R"] && p.tracks[3].pan == -1.0 && p.tracks[4].pan == 1.0
+    // At 120 beats a minute.
+    assert [c.start for c in p.clips] == [0.0, 8.0, 0.0, 0.0]
+}
+
+test "only several long files of about one length are offered as a song" {
+    let r = Rig.empty()
+    let loops: Vec<SongFile> = []
+    for name in ["Kick", "Bass", "Keys"] { loops.push(song_file(mut r, name, 8.0)) }
+    assert !r.m.take_song_files(loops)
+    let album: Vec<SongFile> = []
+    for i in 0..4 { album.push(song_file(mut r, "Song $i", 41.0 + 12.0 * i.to_f64())) }
+    assert !r.m.take_song_files(album.clone()) && !r.m.take_song_files([album[0].clone(), album[0].clone(), album[0].clone()]) && !r.m.take_song_files([]) && !r.m.take_song_files([SongFile { id: 99, name: "" }])
+    r.redraw()
+    assert !r.m.offers_song_files() && r.controls("Open as the tracks of one song").is_empty()
+    // A person can still ask for it.
+    r.m.on_song_files(.Open)
+    assert r.m.menu is .SongFiles && r.m.song_files.rows.len() == 7
+}
+
+test "clips that the import made are taken over, and a song that has something keeps its tempo" {
+    let r = Rig.empty()
+    let files = song_folder(mut r, ["Kick", "Bass", "Keys"])
+    for f in mut files { assert r.m.import_end(f.id, -1.0, 0.0); f.placed = true }
+    assert r.m.take_song_files(files.clone())
+    r.m.on_song_files(.Open)
+    assert r.m.song_files.listening && r.m.end_song_files_job([], song_beats())
+    r.redraw()
+    r.click_on(0, "Open as a song")
+    assert track_outline(r) == ["Kick", "Bass", "Keys"] && r.m.song.project().clips.len() == 3
+    // Once more, beside what is there.
+    r.m.marker = 9.0
+    files.push(song_file(mut r, "Pad", 41.0))
+    for f in mut files { f.placed = false }
+    assert r.m.take_song_files(files)
+    r.m.on_song_files(.Open)
+    r.redraw()
+    r.click_on(0, "Open as a song")
+    assert r.m.song.project().clips.len() == 7 && r.m.song.project().clips[6].start == 8.0 && r.m.bpm().start() == 120.0
+}
+
+test "exports of the files of a song refuse what is damaged" {
+    let h = open_surface(1440.0, 900.0, false)
+    let no_bytes: Vec<u8> = []
+    assert !app_song_files(h, [1, 2]) && !app_song_files(h, std.bytes.of_str("[]")) && !app_song_files(0, no_bytes)
+    assert app_song_files_job(h, mut no_bytes) == 0 && !app_song_files_done(h, [1], [std.f64.NAN]) && close_surface(h)
+    let nan: Vec<f64> = [4.0, std.f64.NAN, 1.0]
+    assert song_grid(nan).is_none() && song_grid([]).is_none() && song_grid([4.0, 0.0]).is_none()
+}
+
+test "a song without a click gets as few tempos as keep its beats in place" {
+    let b = beats.Beats { times: [], place: [], beats_per_bar: 3, stretches: [] }
+    let t = 1.0
+    for i in 0..60 { b.times.push(t); b.place.push((i % 3).to_u32()); t += if i < 30 { 0.5 } else { 0.6 } }
+    b.stretches.push(beats.Stretch { from: 0, count: 60, confidence: 1.0 })
+    let g = song_grid(b.to_words()) ?? SongGrid { tempos: [], start: 0.0, bar: 0, first: 0.0 }
+    assert g.bar == 3 && g.first == 1.0 && g.tempos.len() >= 2 && g.tempos.len() <= 4 && (g.tempos[0].bpm - 120.0).abs() < 0.5 && (g.start - 1.0).abs() < 0.05
+}

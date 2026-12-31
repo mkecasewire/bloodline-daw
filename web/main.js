@@ -104,6 +104,7 @@ import { liveStems } from './stems.js'
 import { breathe, chunks, drainEffects, lend, mixPlan, planBpm, planSamples, pull } from './wasm.js'
 import { pieceName, zipFiles } from './export-zip.js'
 import { runTidyJob } from './tidy.js'
+import { runSongFilesJob } from './song-files.js'
 import { melody } from './listen.js'
 import { createZones } from './zones.js'
 import { exportFilename, loadExportPrefs, saveExportPrefs, tagsOf } from './wav.js'
@@ -148,6 +149,7 @@ const EFFECT = {
   measureFile: 15,
   mixJob: 250,
   tidyJob: 296,
+  songFilesJob: 304,
   watch: 227,
   lendSound: 280,
   viewMix: 232,
@@ -1849,6 +1851,8 @@ function perform(effect, argument) {
       return enqueue(async () => (await import('./mixes.js')).runMixJob(mixHost))
     case EFFECT.tidyJob:
       return enqueue(() => runTidyJob(tidyHost))
+    case EFFECT.songFilesJob:
+      return enqueue(() => runSongFilesJob(songFilesHost))
     case EFFECT.keepKeys:
       settings.set('shortcuts', new TextDecoder().decode(pull(ui.exports, Uint8Array, (ptr, length) => ui.exports.app_key_changes(ui.handle, ptr, length))))
       return listenForKeys()
@@ -2659,6 +2663,10 @@ const media = connectFolders({
   picker: document.getElementById('import-folder'),
   enqueue: (job) => enqueue(() => { problems.step('import'); return job() }),
   show, status, decode: audio.decode, loading: trackCard, openOurFile, openLiveSet, openPresets, openTracker, openVideo: (file) => film.open(file), importMidi, importScore, importGuitarPro, importLyrics, importFile,
+  offerSong(files) {
+    lend(ui.exports, [new TextEncoder().encode(JSON.stringify(files))], (ptr, length) => ui.exports.app_song_files(ui.handle, ptr, length))
+    ui.wake()
+  },
 })
 
 /** Feeding the last frame already fills Project audio. A point also places the sample on the lanes. */
@@ -4569,6 +4577,18 @@ const tidyHost = {
   keep: (id, sample) => store.putSample(id, sample),
   done(ids) {
     const taken = lend(ui.exports, [Uint32Array.from(ids)], (ptr, length) => ui.exports.app_tidy_done(ui.handle, ptr, length))
+    ui.wake()
+    return !!taken
+  },
+}
+
+/** What `runSongFilesJob` needs of the page. */
+const songFilesHost = {
+  ...tidyHost,
+  job: () => new TextDecoder().decode(pull(ui.exports, Uint8Array, (ptr, length) => ui.exports.app_song_files_job(ui.handle, ptr, length))),
+  key: (audio, signal) => harmony(audio, () => {}, signal),
+  done(ids, words = []) {
+    const taken = lend(ui.exports, [Uint32Array.from(ids), Float64Array.from(words)], (a, n, b, m) => ui.exports.app_song_files_done(ui.handle, a, n, b, m))
     ui.wake()
     return !!taken
   },

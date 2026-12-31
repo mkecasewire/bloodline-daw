@@ -95,6 +95,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .Heavy => draw_heavy(mut v, m)
         .UndoSteps => draw_undo_steps(mut v, m)
         .Tidy => draw_tidy(mut v, m)
+        .SongFiles => draw_song_files(mut v, m)
         .NoteCheck => draw_note_check(mut v, m)
         .Sampled => draw_sampled_menu(mut v, m)
         .ReaperSave => draw_reaper_save(mut v, m)

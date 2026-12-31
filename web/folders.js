@@ -1,9 +1,9 @@
 // Import loose files or the contents of a folder, one batch at a time.
-import { gather, decodeAll } from './gather.js'
+import { AUDIO_NAME, gather, decodeAll } from './gather.js'
 import { indexOf } from './live-sets.js'
 
 /** Connects the folder picker and drop target to the page's import queue. */
-export function connectFolders({ picker, enqueue, show, status, decode, loading, openOurFile, openLiveSet, openPresets, openTracker, openVideo, importMidi, importScore, importGuitarPro, importLyrics, importFile }) {
+export function connectFolders({ picker, enqueue, show, status, decode, loading, openOurFile, openLiveSet, openPresets, openTracker, openVideo, importMidi, importScore, importGuitarPro, importLyrics, importFile, offerSong = () => {} }) {
   const progress = (text) => status('\x1f' + text)
   const pending = new Set()
   picker.addEventListener('change', () => {
@@ -101,6 +101,7 @@ export function connectFolders({ picker, enqueue, show, status, decode, loading,
         if (midi.length + scores.length + lyrics.length && !sounds.length && !messages.length && !signal.aborted) return
         const ids = new Map()
         let duplicates = 0
+        const tracks = []
         const result = await decodeAll(sounds, {
           signal, decode,
           progress: ({ finished, total }) => progress(`Importing audio · ${finished} of ${total}`),
@@ -115,9 +116,13 @@ export function connectFolders({ picker, enqueue, show, status, decode, loading,
             })
             if (item.sameAs !== undefined) duplicates++
             else if (id) ids.set(item.index, id)
+            const one = ids.get(item.sameAs ?? item.index)
+            if (one && item.kind === 'audio') tracks.push({ id: one, name: item.file.name.replace(AUDIO_NAME, ''), silent: item.silent, placed: !!place })
           },
         })
         if (crash) throw crash
+        // Everything is imported as ever. The app only offers more if these are the tracks of one song.
+        if (!result.stopped) offerSong(tracks)
         const count = ids.size
         const summary = `${result.stopped ? 'Stopped. ' : ''}Imported ${count} ${count === 1 ? 'file' : 'files'}.`
         const reused = duplicates ? ` Reused identical audio ${duplicates} ${duplicates === 1 ? 'time' : 'times'}.` : ''
