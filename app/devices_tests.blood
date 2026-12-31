@@ -256,7 +256,7 @@ test "the panel follows the track that is clicked, and the main track has a chai
     press_on(mut r, "Effects of Main", 0)
     add_named(mut r, "Limiter")
     assert r.m.song.project().main_effects.len() == 1
-    press_on(mut r, "Close", 0)
+    press_on(mut r, "Close the effects", 0)
     assert r.m.dock.is_none()
 }
 

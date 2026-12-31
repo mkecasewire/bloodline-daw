@@ -246,7 +246,7 @@ priv fn draw_gamepad_panel(mut v: ui.View<Msg>, m: Model) {
         button(mut v, "learn", "Teach a button…", .Plain, 110.0, 24.0, false, Msg.Controllers { msg: .Pads })
         v.space()
         if m.last.some && !m.taking() { button(mut v, "last", "Keep what I just played", .Plain, 140.0, 24.0, false, Msg.KeepPlayed { act: .Ask }) }
-        button(mut v, "close", "Close", .Plain, 60.0, 24.0, false, Msg.Gamepad { msg: .Toggle })
+        close_button(mut v, "the game controller", "Close", 60.0, 24.0, Msg.Gamepad { msg: .Toggle })
     }
 }
 

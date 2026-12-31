@@ -361,7 +361,7 @@ priv fn view_buttons(mut v: ui.View<Msg>, m: Model) {
         }
         v.space()
         button(mut v, "again", "Start again", .Plain, 74.0, 22.0, false, Msg.MixView { msg: .Again })
-        button(mut v, "close", "Close", .Plain, 50.0, 22.0, false, Msg.MixView { msg: .Toggle })
+        close_button(mut v, "the meters", "Close", 50.0, 22.0, Msg.MixView { msg: .Toggle })
     }
     v.row("ears", ui.Box { w: .Fill, h: .Fill, gap: 8.0, pad: ui.Insets { left: 16.0, top: 364.0, right: 16.0, bottom: 0.0 } }) { mut v =>
         v.text_box("title", "Listen to", px(54.0), px(22.0), v.style(ui.Style { font: ui.Font.sized(11.0, 0), color: .Some(rgb(TEXT)) }))

@@ -740,7 +740,7 @@ pub fn draw_effects(mut v: ui.View<Msg>, m: Model) {
                         draw_compare(mut v, m, d)
                         draw_bend_button(mut v, m, d)
                         draw_add_layer(mut v, m, d)
-                        button(mut v, "close", "Close", .Plain, 64.0, 23.0, false, Msg.CloseEffects)
+                        close_button(mut v, if d.instrument { "the instrument" } else { "the effects" }, "Close", 64.0, 23.0, Msg.CloseEffects)
                     }
                 }
                 if d.instrument { v.on_input(|move e| { pointer(m, e, .InstrumentEdge) }) }

@@ -38,7 +38,7 @@ test "only the open effect is measured, and none once the panel is closed or sho
     assert r.m.effects.contains((WATCH, 0.0))
     press_on(mut r, switch_of(catalog.LIMITER, .None), 0)
     r.m.effects.clear()
-    press_on(mut r, "Close", 0)
+    press_on(mut r, "Close the effects", 0)
     assert r.m.effects == [(WATCH, 0.0)] && r.m.effect_meters.device == 0
 }
 

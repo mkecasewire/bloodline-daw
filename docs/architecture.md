@@ -2085,6 +2085,12 @@ is made once when the search opens; Enter on one tries and keeps it as that pane
 - `Model.say` announces a change. Nothing is said while the song plays, unless the person switched that on. A notice in the
   status bar is announced by itself.
 - Set `m.access.focus` to move the focus after a change. A control must keep its id while it has the focus.
+- A switch is named after what it switches, and its state is a state: `on_off_with` for a button with On or Off,
+  `setting_switch_name` ("Compressor, auto gain") and `device_switch` for effects. Tests find them with `switch_of`.
+- `step_app` (`app/focus_return.blood`) gives the focus back after Escape or a button named "Close…", "Cancel" or "Done": to the
+  control that opened the panel, or to the one that lay closest to it. A panel needs nothing for that. Where a message moves
+  the focus itself, that counts.
+- A panel that stays open beside others uses `close_button`, whose name says what it closes.
 - Commands with `reach: .Line` are the keys of automation lanes and level lines (`app/line_keys.blood`, `range_commands`). They
   work only there, so they may be the same as others. `Model.on_lane_key` announces what a key did in a lane and joins moves in a
   row into one undo step; `on_level_line` does both for the level line, whose element is drawn by `draw_level_keys`.

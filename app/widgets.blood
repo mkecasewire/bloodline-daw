@@ -128,6 +128,11 @@ pub fn device_switch(mut v: ui.View<Msg>, x: session.Device, look: Look, h: f64,
     on_off_with(mut v, "on", device_switch_name(device_name(x)), on, look, 44.0, h, Msg.Device { msg: .Switch { id: x.id } }) { mut v => v.describe(pressed(on), about) }
 }
 
+/// The button that closes a panel which stays open beside others. `text` is on it, and its name says what it closes.
+pub fn close_button(mut v: ui.View<Msg>, what: str, text: str, w: f64, h: f64, move msg: Msg) {
+    said_button(mut v, "close", "Close $what", text, .Plain, w, h, 0, "", move msg)
+}
+
 priv fn said_button(mut v: ui.View<Msg>, key: str, label: str, text: str, look: Look, w: f64, h: f64, flags: u8, value: str, move msg: Msg) {
     word_button(mut v, key, label, text, look, w, h, move msg) { mut v => v.describe(flags, value) }
 }

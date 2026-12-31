@@ -316,7 +316,7 @@ test "the buttons above a drum machine or a synth lie side by side, also at the 
         if both { r.press_button("Settings B") }
         let end = 0.0
         let ends: Vec<str> = []
-        for name in ["Notes", "Keyboard", "Make a sampled copy…", "Settings A", "Settings B", "Copy B to A", "Reset settings", "Add a layer", "Close"] {
+        for name in ["Notes", "Keyboard", "Make a sampled copy…", "Settings A", "Settings B", "Copy B to A", "Reset settings", "Add a layer", "Close the instrument"] {
             for (x, y, cw, _) in r.controls(name) {
                 if y < r.m.dock_top() || y > r.m.dock_top() + TABS_H { continue }
                 if x < end - 1.5 { ends.push("$name by ${end - x}") }
