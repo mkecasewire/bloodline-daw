@@ -168,11 +168,11 @@ instead, with every beat within 5 ms of its place. The list after the import say
 
 The strengths of the chains and of the recordings in a Simpler or Sampler become the borders between the
 [layers of the pad](drums.md). Where the recordings fade into each other, **Soft blend** is on for the pad. It reaches up to
-ten steps to each side of a border, even if the fade in Live is longer. A strength that nothing plays in Live stays silent.
+ten steps to each side of a border, or as wide as the layers if a fade in Live is longer than that. A strength that nothing plays in Live stays silent.
 
 - A pad plays one recording at a time. Where Live plays several together, you hear the loudest.
 - With more than eight layers, those with the most strengths stay, and the ones beside them fill the gaps.
-- All layers of a pad share the level, tuning and part of the loudest one.
+- Each layer keeps its level, pan and tuning. All layers of a pad share the part, decay and filter of the loudest one.
 
 The list after the import says where this makes a difference and names the first recordings that were left out.
 

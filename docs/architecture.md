@@ -367,6 +367,9 @@ Songs from before have 4 settings, or 13 with eight sliders; the count is what t
 - `session/pads.blood` has `copy_pad`, `swap_pads`, `clear_pad` and `rename_pad`, one undo step each. The first three take the settings,
   recordings, name, automation and motions of a pad along; a swap also takes what macros move. `Device.pad_names` (since version 93)
   has sixteen names, empty for a pad that is called after its sound, or none at all.
+- `Device.pad_borders` says at which strengths the eight layers of each pad play: none, or 128 numbers. Since version 140 the level in dB,
+  pan and tuning of each layer can follow, 384 numbers that add to the settings of the pad. The plan sends them as they are, after the
+  settings of the device. `catalog.valid_pad_borders` checks both, and `set_pad_borders`, `set_wide_blend` and `set_layer_mixes` change them.
 - `add_effect`, `copy_effect`, `reorder_effect`, `set_instrument`, `remove_device` and `set_device_on` are one undo step each.
 - `copy_effects`, `copy_instrument` and `copy_sound` (all devices of a track) take devices out of a song with their lanes, motions and
   the macros that move them. `paste_effects` and `move_effects` place all or none; `paste_sound` first takes away what is there. A

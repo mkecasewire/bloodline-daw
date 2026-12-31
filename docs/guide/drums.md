@@ -54,6 +54,12 @@ Normally harder hits choose higher layers. At first all share the strengths even
 the hardest, 127: drag a border in it to say from which strength the next layer plays. **From loudness** measures the
 recordings instead, puts them in order from quiet to loud and sets the borders to fit. With **Soft blend** on, two layers sound together
 near their border, so that a roll that grows louder does not jump from one to the other. **Evenly**, or a double-click on a border, brings the even shares back.
+
+**Levels…** above the strip opens the level, pan and tune of each layer. They add to those of the pad. Plus and minus move them, with
+**Shift** by a tenth, and a click on a number takes it back to 0. **Even out** listens to the recordings and sets their levels, so that they
+rise in even steps from the quietest to the loudest. With **Round robin** on, it makes all of them equally loud. While **Soft blend** is on,
+**Blend across whole layers** lets it reach further than ten steps to each side of a border: as wide as the narrower of the two layers.
+
 Changing the number of layers shares evenly as well. Turn on **Round robin** to cycle
 through the layers instead. Give two pads the same **Choke group** to let
 one hit cut off the other, as with a closed and open hi-hat. Pads of a group show its number in the same colour.
