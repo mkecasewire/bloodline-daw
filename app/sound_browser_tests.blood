@@ -314,3 +314,99 @@ test "no sounds are chosen during a take or on a frozen track, and another song 
     let _ = on(mut t.m, .Browse { msg: .Open }, ui.Cmds.new())
     assert !t.m.browse.open
 }
+
+test "shared stars keep both old lists and honour an unstar after a reload" {
+    let r = synth_rig()
+    save_as(mut r, "First", false)
+    save_as(mut r, "Second", false)
+    r.m.own.book.sounds[0].favourite = true
+    let first = r.m.own.book.sounds[0].id
+    let second = r.m.own.book.sounds[1].id
+    let old = std.json.encode(r.m.own.book).replace("\"shared_stars\":true,", "")
+    let factory = SoundOf.Factory { kind: catalog.SYNTH, index: 0 }
+    let marks = std.json.encode(SoundMarks { stars: [code_of(.Own { id: second }), code_of(factory)], used: [code_of(factory)] })
+    let other = synth_rig()
+    assert other.m.load_sound_marks(std.bytes.of_str(marks)) && other.m.load_sounds(std.bytes.of_str(old))
+    let cmds: ui.Cmds<Msg> = ui.Cmds.new()
+    other.m.on_browse(.Open, mut cmds)
+    other.redraw()
+    other.press_button("Group Favourites")
+    assert shown_names(other.m) == ["First", "Second", "Bass"]
+    other.press_button("Favourite: Second")
+    assert shown_names(other.m) == ["First", "Bass"]
+    other.key(0, 27.0)
+    other.m.on_my_sound(.ShowAll, mut cmds)
+    other.redraw()
+    other.press_button("Favourites")
+    assert sound_rows(other.m.own).len() == 1 && other.m.factory_stars().len() == 1
+    other.press_button("Favourite: Bass")
+    other.press_button("Favourite: First")
+    assert other.m.factory_stars().is_empty() && other.m.browse.used == [code_of(factory)]
+    other.m.on_my_sound(.Star { id: first }, mut cmds)
+    let again = synth_rig()
+    let book = std.json.encode(other.m.own.book)
+    assert again.m.load_sounds(std.bytes.of_str(book))
+    assert again.m.load_sound_marks(std.bytes.of_str(std.json.encode(SoundMarks { stars: [code_of(.Own { id: second })], used: [] })))
+    again.m.on_browse(.Open, mut cmds)
+    again.m.on_browse(.Group { at: FAVOURITES, stay: false }, mut cmds)
+    assert shown_names(again.m) == ["First"]
+}
+
+test "shared stars join details once and leave the library alone until Add" {
+    let r = synth_rig()
+    save_as(mut r, "Warm", false)
+    r.m.own.book.sounds[0].folder = "Slow keys"
+    r.m.own.book.sounds[0].tags = "low soft"
+    let incoming = r.m.chosen_book()
+    incoming.sounds[0].folder = "Evening"
+    incoming.sounds[0].tags = "Soft, quiet"
+    incoming.sounds[0].favourite = true
+    let file = sound_file_of(incoming)
+    assert offered(mut r, file)
+    assert !r.m.own.book.sounds[0].favourite
+    press_on(mut r, "Add 1 sound", 0)
+    let s = r.m.own.book.sounds[0].clone()
+    assert r.m.own.book.sounds.len() == 1 && s.folder == "Slow keys, Evening" && s.tags == "low soft quiet" && s.favourite
+    assert offered(mut r, file)
+    press_on(mut r, "Add 0 sounds", 0)
+    assert r.m.own.book.sounds == [s]
+    r.key(0, 27.0)
+    let cmds: ui.Cmds<Msg> = ui.Cmds.new()
+    r.m.on_browse(.Open, mut cmds)
+    search_for(mut r, "evening low quiet")
+    assert shown_names(r.m) == ["Warm"]
+}
+
+test "a saved macro needs consent in the library and finder and leaves other assignments alone" {
+    let r = synth_rig()
+    let track = r.m.song.project().tracks[0].id
+    let cutoff = session.Control { track, target: synth(r).id, param: catalog.SYNTH_CUTOFF }
+    let level = session.Control { param: catalog.SYNTH_LEVEL, ..cutoff }
+    let old = macro_control(track, 0)
+    assert r.m.song.move_by(cutoff, .None, .None) == .Some(old)
+    save_as(mut r, "Sweep", false)
+    let id = r.m.own.picked
+    assert r.m.song.move_by(level, .Some(0), .None) == .Some(old)
+    let before = r.m.song.save()
+    let cmds: ui.Cmds<Msg> = ui.Cmds.new()
+    for finder in [false, true] {
+        if finder {
+            r.m.on_browse(.Open, mut cmds)
+            r.redraw()
+            r.press_button("Sweep")
+            r.press_button("Use sound")
+            assert r.m.browse.asking && r.m.saved() == before
+        } else {
+            r.m.on_my_sound(.Use { id, here: false }, mut cmds)
+            r.redraw()
+            assert r.m.menu is .MySounds { view: .Macros { .. } } && r.m.song.save() == before
+            r.press_button("Cancel")
+            assert r.m.song.save() == before
+            r.m.on_my_sound(.Use { id, here: false }, mut cmds)
+            r.redraw()
+        }
+        r.press_button("Replace macros")
+        assert r.m.song.mover(level) == .Some(old) && r.m.song.mover(cutoff) == .Some(macro_control(track, 1))
+        assert r.m.song.undo() && r.m.song.save() == before
+    }
+}

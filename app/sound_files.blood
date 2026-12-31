@@ -17,6 +17,7 @@ priv struct Offered {
     sound: OwnSound
     /// It is here already, or stands in the file twice.
     have: bool
+    update: bool = false
     chosen: bool
 }
 
@@ -69,12 +70,20 @@ pub fn Model.offer_sounds(mut m: Model, json: [u8]) -> bool {
         return false
     }
     let theirs = SoundBook { version: BOOK_VERSION, sounds: [x.sound.clone() for x in offer.rows], samples: offer.samples.clone() }
-    for i in 0..offer.rows.len() {
-        let s = theirs.sounds[i].clone()
-        let have = m.own.book.sounds.view_of().any({ x => same_sound(m.own.book, x, theirs, s) })
-        for k in 0..i { if !have && same_sound(theirs, theirs.sounds[k], theirs, s) { have = true } }
-        offer.rows[i].have = have
-        offer.rows[i].chosen = !have
+    // Combine repeated rows of the file before comparing their details with the library.
+    offer.rows.clear()
+    for s in theirs.sounds {
+        if offer.rows.find_index({ row => same_sound(theirs, row.sound, theirs, s) }) is .Some(k) {
+            join_details(mut offer.rows[k].sound, s)
+        } else { offer.rows.push(Offered { sound: s.clone(), have: false, chosen: true }) }
+    }
+    for row in mut offer.rows {
+        if m.own.book.sounds.find_index({ x => same_sound(m.own.book, x, theirs, row.sound) }) is .Some(i) {
+            let existing = m.own.book.sounds[i].clone()
+            row.have = true
+            row.update = join_details(mut existing, row.sound)
+            row.chosen = row.update
+        }
     }
     m.finish_edit()
     m.cancel_drag()
@@ -95,7 +104,7 @@ pub fn Model.on_offer(mut m: Model, msg: OfferMsg) {
     let .Some(o) = std.mem.replace(mut m.own.offer, .None) else { return }
     match msg {
         .Tick { row } => if row < o.rows.len() { o.rows[row].chosen = !o.rows[row].chosen }
-        .All { on } => for x in mut o.rows { x.chosen = on && !x.have }
+        .All { on } => for x in mut o.rows { x.chosen = on && (!x.have || x.update) }
         .Turn { page } => o.page = page
         .Hear { row } => {
             if row >= o.rows.len() || o.heard == .Some(row) {
@@ -108,8 +117,9 @@ pub fn Model.on_offer(mut m: Model, msg: OfferMsg) {
             }
         }
         .Add => {
-            let new = [x.sound.clone() for x in o.rows if x.chosen]
-            if !new.is_empty() && m.add_sounds(new, SoundBook { version: BOOK_VERSION, sounds: [], samples: o.samples.clone() }) {
+            let new = [x.sound.clone() for x in o.rows if x.chosen && !x.update]
+            let updates = [x.sound.clone() for x in o.rows if x.chosen && x.update]
+            if (!new.is_empty() || !updates.is_empty()) && m.add_sounds(new, updates, SoundBook { version: BOOK_VERSION, sounds: [], samples: o.samples.clone() }) {
                 m.show_all_sounds()
                 m.ask(SOUND_FILE, KEEP_CHOSEN)
                 return
@@ -119,10 +129,52 @@ pub fn Model.on_offer(mut m: Model, msg: OfferMsg) {
     m.own.offer = .Some(o)
 }
 
+// Group names can contain spaces. Search words are separated by spaces or commas.
+priv fn joined_words(kept: str, incoming: str, groups: bool) -> str {
+    let separator = if groups { "," } else { " " }
+    let old = if groups { kept.clone() } else { kept.replace(",", " ") }
+    let extra = if groups { incoming.clone() } else { incoming.replace(",", " ") }
+    let seen = [part.trim().lower() for part in old.split(separator)]
+    let out = kept.clone()
+    for part in extra.split(separator) {
+        let word = part.trim()
+        if word.is_empty() || seen.contains(word.lower()) { continue }
+        seen.push(word.lower())
+        let gap = if out.is_empty() { "" } else if groups { ", " } else { " " }
+        out = "$out$gap$word"
+    }
+    out
+}
+
+priv fn join_details(mut s: OwnSound, other: OwnSound) -> bool {
+    let folder = joined_words(s.folder, other.folder, true)
+    let tags = joined_words(s.tags, other.tags, false)
+    let changed = s.folder != folder || s.tags != tags || (!s.favourite && other.favourite)
+    s.folder = folder
+    s.tags = tags
+    s.favourite = s.favourite || other.favourite
+    changed
+}
+
 // Adds sounds of a file, whose recordings the host then stores. False after a notice if there is no room.
-priv fn Model.add_sounds(mut m: Model, move new: Vec<OwnSound>, from: SoundBook) -> bool {
+priv fn Model.add_sounds(mut m: Model, move new: Vec<OwnSound>, updates: Vec<OwnSound>, from: SoundBook) -> bool {
     if m.own.book.sounds.len() + new.len() > MAX_SOUNDS { m.notice = "You can keep up to $MAX_SOUNDS sounds. Delete some first."; return false }
-    if !m.sounds_fit(std.json.encode(new).len()) { return false }
+    let changes: Vec<(u64, OwnSound)> = []
+    let bytes = std.json.encode(new).len()
+    for s in updates {
+        let .Some(i) = m.own.book.sounds.find_index({ x => same_sound(m.own.book, x, from, s) }) else {
+            m.notice = "Your sounds changed. Open the file again."
+            return false
+        }
+        let copy = m.own.book.sounds[i].clone()
+        let _ = join_details(mut copy, s)
+        bytes += std.json.encode(copy.folder).len() + std.json.encode(copy.tags).len()
+        changes.push((i, copy))
+    }
+    for s in new { if s.folder.len() > MAX_DETAILS || s.tags.len() > MAX_DETAILS { m.notice = "Too many groups or search words for “${s.name}”."; return false } }
+    for (_, s) in changes { if s.folder.len() > MAX_DETAILS || s.tags.len() > MAX_DETAILS { m.notice = "Too many groups or search words for “${s.name}”."; return false } }
+    if !m.sounds_fit(bytes) { return false }
+    for (i, s) in changes { m.own.book.sounds[i] = s.clone() }
     m.own.fresh.clear()
     let ids: Map<u32, u32> = Map.new()
     for s in mut new {
@@ -149,7 +201,7 @@ priv fn Model.add_sounds(mut m: Model, move new: Vec<OwnSound>, from: SoundBook)
         m.own.book.sounds.push(s.clone())
     }
     m.store_sounds()
-    m.notice = if new.len() == 1 { "Added 1 sound." } else { "Added ${new.len()} sounds." }
+    m.notice = if !updates.is_empty() { "Added ${new.len()} and updated ${updates.len()}." } else if new.len() == 1 { "Added 1 sound." } else { "Added ${new.len()} sounds." }
     true
 }
 
@@ -231,7 +283,7 @@ priv fn draw_sound_offer(mut v: ui.View<Msg>, m: Model) {
     let pages = std.num.max(1, rows_of(o.rows.len(), LIST_ROWS))
     let page = std.num.min(o.page, pages - 1)
     let chosen = [x.chosen for x in o.rows if x.chosen].len()
-    let new = [x.have for x in o.rows if !x.have].len()
+    let new = [x.have for x in o.rows if !x.have || x.update].len()
     panel(mut v, m, (m.w - BOOK_W) / 2.0, std.f64.max(40.0, (m.h - BOOK_H) / 2.0), BOOK_W, BOOK_H) { mut v =>
         v.col("sounds", ui.Box { h: .Fill, gap: 8.0, pad: ui.Insets.all(12.0) }) { mut v =>
             sound_heading(mut v, "Sounds in ${o.name}", w)
@@ -239,7 +291,7 @@ priv fn draw_sound_offer(mut v: ui.View<Msg>, m: Model) {
                 for i in page * LIST_ROWS..std.num.min(o.rows.len(), (page + 1) * LIST_ROWS) { v.row_ix(i, ui.Box { h: px(ITEM_H) }) { mut v =>
                     let s: view OwnSound = o.rows[i].sound
                     tick_box(mut v, s.name, o.rows[i].chosen, offer_msg(.Tick { row: i }))
-                    let text = "${s.name}, ${sound_type(s)}${if o.rows[i].have { " (you have it)" } else { "" }}"
+                    let text = "${s.name}, ${sound_type(s)}${if o.rows[i].update { " (join details)" } else if o.rows[i].have { " (you have it)" } else { "" }}"
                     item(mut v, "sound", text, w - 26.0 - 60.0, false, offer_msg(.Tick { row: i }))
                     let heard = o.heard == .Some(i)
                     button(mut v, "hear", if heard { "Stop" } else { "Listen" }, if heard { .On } else if can_hear(s) { .Plain } else { .Off }, 60.0, ITEM_H, false, offer_msg(.Hear { row: i }))

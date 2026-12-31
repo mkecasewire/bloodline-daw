@@ -16,6 +16,7 @@ priv const USED_LAST: u64 = 2
 priv const OWN_SOUNDS: u64 = 3
 priv const GROUP_COUNT: u64 = 18
 
+priv const OWN_CODE: u64 = 1000000000000000
 priv const MOST_STARS: u64 = 1000
 priv const MOST_USED: u64 = 30
 priv const MOST_PHRASE_NOTES: u64 = 400
@@ -34,7 +35,7 @@ priv const AROUND_H: f64 = 98.0
 pub enum SoundOf { Factory { kind: u32, index: u32 }, Own { id: u32 } }
 
 /// A sound in the list. `low` is what the search looks through, with the name up to `name_end`.
-pub struct ListedSound { pub of: SoundOf, pub name: str, pub kind: u32, pub group: u64, pub low: str, pub name_end: u64 }
+pub struct ListedSound { pub of: SoundOf, pub name: str, pub kind: u32, pub group: u64, pub low: str, pub name_end: u64, favourite: bool = false }
 
 @derive(std.Json)
 priv struct SoundMarks { stars: Vec<u64>, used: Vec<u64> }
@@ -47,6 +48,7 @@ pub struct SoundBrowser {
     pub picked: Option<SoundOf> = .None
     /// Enter asked whether work may be lost.
     pub asking: bool = false
+    pub macro_conflict: bool = false
     pub field: ui.TextField = ui.TextField {}
     /// The sounds of every instrument, not only of `kind`.
     pub all: bool = false
@@ -91,7 +93,7 @@ pub enum BrowseMsg {
 priv fn code_of(of: SoundOf) -> u64 {
     match of {
         .Factory { kind, index } => kind.to_u64() * 1000000 + index.to_u64()
-        .Own { id } => 1000000000000000 + id.to_u64()
+        .Own { id } => OWN_CODE + id.to_u64()
     }
 }
 
@@ -191,11 +193,7 @@ priv fn Model.in_sounds(mut m: Model, move msg: BrowseMsg, mut cmds: ui.Cmds<Msg
             cmds.focus(browser_id().child("head").child("search").child("text"))
         }
         .Star { at } => if at < m.browse.found.len() {
-            let code = code_of(m.browse.rows[m.browse.found[at]].of)
-            if m.browse.stars.contains(code) { m.browse.stars.retain { x => x != code } }
-            else if m.browse.stars.len() >= MOST_STARS { m.notice = "There is no room for more favourites." }
-            else { m.browse.stars.push(code) }
-            m.ask(STORE_SOUND_MARKS, 0.0)
+            m.toggle_sound_star(m.browse.rows[m.browse.found[at]].of)
             let (group, here) = (m.browse.group, m.browse.at)
             m.find_sounds()
             // A sound that has just lost its star stays chosen only where it still stands.
@@ -223,7 +221,7 @@ pub fn Model.work_in(m: Model, x: session.Device) -> (bool, bool) {
     (false, now is .Some(.Factory { .. }) && x.samples.view_of().any({ id => id != 0 }))
 }
 
-priv fn Model.open_sounds(mut m: Model, mut cmds: ui.Cmds<Msg>) {
+fn Model.open_sounds(mut m: Model, mut cmds: ui.Cmds<Msg>) {
     let .Some(d) = m.dock else { return }
     if !d.instrument { return }
     m.menu = .None
@@ -264,7 +262,12 @@ priv fn Model.open_sounds(mut m: Model, mut cmds: ui.Cmds<Msg>) {
 priv fn Model.list_sounds(mut m: Model) {
     let rows: Vec<ListedSound> = []
     for s in m.own.book.sounds {
-        if !s.chain && catalog.is_instrument(s.devices[0].kind) { rows.push(listed_sound(.Own { id: s.id }, s.name, s.devices[0].kind, OWN_SOUNDS)) }
+        if !s.chain && catalog.is_instrument(s.devices[0].kind) {
+            let row = listed_sound(.Own { id: s.id }, s.name, s.devices[0].kind, OWN_SOUNDS)
+            row.low = "${row.low} ${s.folder.lower()} ${s.tags.lower()}"
+            row.favourite = s.favourite
+            rows.push(row)
+        }
     }
     let kinds: Vec<u32> = [m.browse.kind]
     for k in catalog.INSTRUMENTS { if k != m.browse.kind && k != catalog.SAMPLER && k != catalog.GRANULAR { kinds.push(k) } }
@@ -295,7 +298,7 @@ pub fn Model.find_sounds(mut m: Model) {
         if !all && r.kind != m.browse.kind { continue }
         if !words.view_of().all({ w => r.low.contains(w) }) { continue }
         let code = code_of(r.of)
-        let star = m.browse.stars.contains(code)
+        let star = m.browse.starred(r)
         let used = m.browse.used.view_of().find_index({ x => x == code })
         counts[ALL_SOUNDS] += 1
         counts[r.group] += 1
@@ -337,13 +340,14 @@ pub fn Model.wheel_sounds(mut m: Model, dy: f64) -> bool {
 // Trying
 
 // Puts a sound of the list into the song in place of the one tried before, and lets it be heard.
-priv fn Model.try_sound(mut m: Model, at: u64) {
+fn Model.try_sound(mut m: Model, at: u64) {
     if at >= m.browse.found.len() || m.song.track(m.browse.dock.track).is_none() { return }
     let r: view ListedSound = m.browse.rows[m.browse.found[at]]
     let of = r.of
     let said = "${r.name}, ${group_name(r.group)}, ${catalog.kind_name(r.kind) ?? ""}"
     m.browse.at = .Some(at)
     m.browse.asking = false
+    m.browse.macro_conflict = false
     m.show_sound()
     if m.trying_sound() { m.song.restart() } else { m.song.begin() }
     m.browse.trying = true
@@ -390,7 +394,7 @@ priv fn Model.enter_sound(mut m: Model) {
     if m.browse.at.is_none() && !m.browse.field.value.trim().is_empty() && !m.browse.found.is_empty() { m.try_sound(0); return }
     if !m.trying_sound() { m.close_sounds(); return }
     let .Some(of) = m.browse.picked else { return }
-    if !m.browse.asking && m.loses_work(of) { m.browse.asking = true; return }
+    if !m.browse.asking && (m.browse.macro_conflict || m.loses_work(of)) { m.browse.asking = true; return }
     let code = code_of(of)
     let used: Vec<u64> = [code]
     for x in m.browse.used { if x != code && used.len() < MOST_USED { used.push(x) } }
@@ -496,6 +500,39 @@ pub fn Model.sound_phrase(m: Model) -> Vec<f64> {
 
 // The favourites
 
+priv fn SoundBrowser.starred(b: SoundBrowser, r: ListedSound) -> bool {
+    if r.of is .Own { .. } { r.favourite } else { b.stars.contains(code_of(r.of)) }
+}
+
+// Earlier versions kept a second set of stars in settings. Until a library write succeeds,
+// keep those settings intact so a failed write or a reload can still recover them.
+fn Model.read_old_stars(mut m: Model) {
+    if m.own.book.shared_stars {
+        m.browse.stars.retain { code => code < OWN_CODE }
+    } else {
+        for s in mut m.own.book.sounds { if m.browse.stars.contains(code_of(.Own { id: s.id })) { s.favourite = true } }
+    }
+    if m.browse.open { m.list_sounds(); m.find_sounds() }
+}
+
+fn Model.toggle_sound_star(mut m: Model, of: SoundOf) {
+    if of is .Own { id } {
+        let .Some(i) = m.own.book.sounds.find_index({ x => x.id == id }) else { return }
+        let on = !m.own.book.sounds[i].favourite
+        m.own.book.sounds[i].favourite = on
+        if m.browse.rows.find_index({ row => row.of == of }) is .Some(k) { m.browse.rows[k].favourite = on }
+        m.own.fresh.clear()
+        m.store_sounds()
+        m.ask(STORE_SOUNDS, 0.0)
+        return
+    }
+    let code = code_of(of)
+    if m.browse.stars.contains(code) { m.browse.stars.retain { x => x != code } }
+    else if m.browse.stars.len() >= MOST_STARS { m.notice = "There is no room for more favourites."; return }
+    else { m.browse.stars.push(code) }
+    m.ask(STORE_SOUND_MARKS, 0.0)
+}
+
 /// A deleted own sound leaves its marks, because a new one may get its number.
 pub fn Model.forget_sound(mut m: Model, id: u32) {
     let code = code_of(.Own { id })
@@ -512,6 +549,7 @@ pub fn Model.load_sound_marks(mut m: Model, json: [u8]) -> bool {
     if x.stars.len() > MOST_STARS || x.used.len() > MOST_USED { return false }
     m.browse.stars = x.stars.clone()
     m.browse.used = x.used.clone()
+    m.read_old_stars()
     m.stale = true
     true
 }
@@ -602,7 +640,7 @@ priv fn group_row(mut v: ui.View<Msg>, b: SoundBrowser, i: u64, h: f64) {
 priv fn sound_row(mut v: ui.View<Msg>, b: SoundBrowser, i: u64, w: f64) {
     let r: view ListedSound = b.rows[b.found[i]]
     let on = b.at == .Some(i)
-    let star = b.stars.contains(code_of(r.of))
+    let star = b.starred(r)
     v.row_ix(i, ui.Box { w: px(w), h: px(ITEM_H) }) { mut v =>
         v.stack("star", ui.Box { w: px(26.0), h: .Fill, pad: ui.Insets { left: 3.0, top: 1.0, right: 0.0, bottom: 0.0 } }) { mut v =>
             v.stack("icon", ui.Box { w: px(20.0), h: px(FILE_H) }) { mut v =>
@@ -632,7 +670,8 @@ priv fn sound_row(mut v: ui.View<Msg>, b: SoundBrowser, i: u64, w: f64) {
 
 priv fn sounds_foot(mut v: ui.View<Msg>, m: Model, w: f64) {
     let b = m.browse
-    let text = if b.asking { "Your changes or files will be lost." }
+    let text = if b.asking && b.macro_conflict { "Replace this sound and existing macro assignments?" }
+        else if b.asking { "Your changes or files will be lost." }
         else if b.trying && m.own.goal.is_some() { "Getting its recordings…" }
         else if !m.notice.is_empty() { m.notice.clone() }
         else if b.found.len() == 1 { "1 sound" } else { "${b.found.len()} sounds" }
@@ -641,7 +680,7 @@ priv fn sounds_foot(mut v: ui.View<Msg>, m: Model, w: f64) {
         v.space()
         if b.asking {
             button(mut v, "back", "Go back", .Plain, 80.0, 26.0, false, ask_sounds(move .Back))
-            button(mut v, "replace", "Replace sound", .On, 120.0, 26.0, false, ask_sounds(move .Enter))
+            button(mut v, "replace", if b.macro_conflict { "Replace macros" } else { "Replace sound" }, .On, 120.0, 26.0, false, ask_sounds(move .Enter))
         } else {
             if !b.trying {
                 button(mut v, "save", "Save sound…", if b.dock.device == 0 { .Off } else { .Plain }, 88.0, 26.0, false, Msg.MySound { msg: .Save { chain: false } })

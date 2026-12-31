@@ -102,6 +102,10 @@ To keep all effects of a track together, open **FX**, click **Chains** and choos
 Below your own chains stand the [ready ones](mixing.md) that come with Bloodline.
 
 Open [My sounds…](app) from the same lists or with **Ctrl+K**. Click a star to keep a favourite.
+The star works in **My sounds**, the Sounds list and **Find a sound**. Stars you gave in either
+list are kept. **Favourites** in My sounds also shows built-in sounds you starred in the finder.
+With an instrument open, click one to try it. Click its star to remove it from both lists.
+
 Choose **Rename** to change the name, group or search words. **Replace** keeps
 these details while updating the sound. Search for several words together, or choose **Favourites**.
 Sort by **Name**, **Date** (most recently added first) or **Group**.
@@ -111,6 +115,10 @@ one, or onto a launcher column to change the sound of that track. Motions that f
 start off. To use them, select the sound in [My sounds…](app), click **Follow** until it names the
 source in this song, then click **Use** with the destination instrument or effects open.
 
+If a saved macro would take over a setting from another macro, choose **Replace macros** to
+allow it. In the finder you can hear the change before deciding. **Cancel** leaves the song
+alone. **Undo** restores the old sound and its macro assignments together.
+
 Tick several sounds to group or delete them together. Ticks stay when you change pages or search.
 Your sounds live in this browser, so clearing site data erases them. To keep a copy, tick the sounds you want and
 click **Save 2 to a file…**, or however many you ticked. With nothing ticked, all of them go
@@ -118,8 +126,9 @@ into one file. Their recordings are always included.
 
 Click **Add from a file…** or drop the file on the page to bring sounds back, or to use them on
 another computer. A list shows what is inside. Click **Listen** to hear one, untick what you do
-not want and click **Add**. Sounds you already have are marked and start unticked. If a different
-sound of yours has the same name, the new one gets a number.
+not want and click **Add**. A sound marked **join details** adds its groups, search words and
+star to the copy you have. Untick it to keep your details as they are. Identical copies start
+unticked. If you deliberately tick one, or a different sound has the same name, the new copy gets a number.
 
 ## Playable loops
 
