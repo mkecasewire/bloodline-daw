@@ -400,6 +400,8 @@ pub enum Msg {
     ClipColour { colour: Option<u32> }
     /// Mutes the selected clips or the chosen cell, or lets them sound again.
     MuteClips
+    /// See `lock.blood`.
+    Lock { msg: LockMsg }
     Fade { msg: FadeMsg }
     ToggleMute { id: u32 }
     /// Opens or closes the effects of a track, or of the main track for 0.
@@ -966,6 +968,7 @@ pub struct Model {
     pub drums: DrumView = DrumView {}
     pub kits: FolderKits = FolderKits {}
     pub recorded: Recorded = Recorded {}
+    pub locked: LockOffer = LockOffer {}
     pub loudness: Option<Loudness> = .None
     pub effect_meters: EffectMeters = EffectMeters {}
     pub learning: NoiseLearning = NoiseLearning {}
