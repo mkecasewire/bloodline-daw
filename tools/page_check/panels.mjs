@@ -56,7 +56,7 @@ const settingsFile = `(async () => {
   dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }))
 })()`
 
-// Presses a button of the panel of the file of settings, waits until that is done, and closes it.
+// Presses a button of the panel of the file of settings, waits until that is done, and closes it. The theme of the page stays.
 const inSettingsPanel = (button) => `(async () => {
   const find = async (name) => {
     for (;;) {
@@ -65,7 +65,10 @@ const inSettingsPanel = (button) => `(async () => {
       await new Promise((done) => setTimeout(done, 20))
     }
   }
-  ;(await find('${button}')).click()
+  const go = await find('${button}')
+  const look = [...document.querySelectorAll('#settings-file label')].find((one) => one.textContent.startsWith('Colours'))
+  if (look) look.control.checked = false
+  go.click()
   ;(await find('Close')).click()
 })()`
 
