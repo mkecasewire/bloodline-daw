@@ -60,6 +60,13 @@ priv fn bass_keys(mut v: ui.View<Msg>, m: Model, steps: [BassStep], over: f64, a
             let y = 293.0 - std.f64.clamp((s.pitch.to_f64() - 24.0) * 0.55, 0.0, 20.0)
             block(mut v, x + 2.0, y, if s.slide { 56.0 } else { 45.0 }, 3.0, rgb(color))
         }
+    }
+    for i in 0..steps.len() {
+        if i >= 16 { break }
+        let x = 90.0 + i.to_f64() * 55.0 + (i / 4).to_f64() * 6.0
+        let live = active == i.to_i32()
+        let s = steps[i]
+        let accent = is_accent(s, over)
         let key = 100 + i * 5
         let col = std.f64.min(x, 932.0)
         let pitch = if s.on { m.tone(s.pitch) } else { "–" }
@@ -90,17 +97,6 @@ pub fn draw_bass_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     write(mut v, "BASS  /  16", 26.0, 14.0, 150.0, 22.0, BA_INK, ui.Font.sized(18.0, ui.FACE_BOLD))
     block(mut v, 146.0, 22.0, 510.0, 3.0, rgb(BA_INK))
     block(mut v, 146.0, 27.0, 86.0, 3.0, rgb(0xb94c28))
-    let knobs = [catalog.ACID_CUTOFF, catalog.ACID_RESONANCE, catalog.ACID_AMOUNT, catalog.ACID_DECAY, catalog.ACID_ACCENT, catalog.ACID_SLIDE,
-        catalog.ACID_SQUARE, catalog.ACID_TUNE, catalog.ACID_DRIVE, catalog.ACID_ACCENT_OVER, catalog.ACID_PRESSURE, catalog.ACID_LEVEL]
-    let labels = ["Cutoff", "Resonance", "Envelope", "Decay", "Accent", "Slide", "Square wave", "Tune", "Drive", "Accent over", "Pressure", "Level"]
-    for i in 0..knobs.len() {
-        let large = i < 6
-        let left = if large { 14.0 + 109.0 * i.to_f64() } else { 682.0 + 101.0 * (i % 3).to_f64() }
-        let top = if large { 45.0 } else if i < 9 { 19.0 } else { 100.0 }
-        at_place(mut v, 10 + i, left, top) { mut v =>
-            picture_knob(mut v, m, x, knobs[i], labels[i], "knob-black-64", if large { 86.0 } else { 40.0 }, if large { 109.0 } else { 99.0 }, BA_INK)
-        }
-    }
     block(mut v, 6.0, 190.0, 988.0, 294.0, rgb(BA_DARK))
     write(mut v, "PATTERN", 24.0, 204.0, 70.0, 18.0, BA_MINT, small)
     let clip = bass_clip(m, d.track)
@@ -113,8 +109,20 @@ pub fn draw_bass_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
         info = if steps.is_some() { c.name.clone() } else { NOT_STEPS }
     }
     write(mut v, info, 94.0, 204.0, 700.0, 18.0, BA_IVORY, ui.Font.sized(13.0, 0))
+    // Finish painting the face before opening the first child control.
+    bass_keys(mut v, m, steps ?? [], x.params[catalog.ACID_ACCENT_OVER.to_u64()], active)
     if steps.is_some() || (clip.is_none() && !m.launch.open) {
         bass_key(mut v, 1, 819.0, 199.0, 157.0, 29.0, "Another pattern", if steps.is_some() { "Another pattern" } else { "New pattern" }, BA_MINT, Msg.Bass { msg: .Another })
     }
-    bass_keys(mut v, m, steps ?? [], x.params[catalog.ACID_ACCENT_OVER.to_u64()], active)
+    let knobs = [catalog.ACID_CUTOFF, catalog.ACID_RESONANCE, catalog.ACID_AMOUNT, catalog.ACID_DECAY, catalog.ACID_ACCENT, catalog.ACID_SLIDE,
+        catalog.ACID_SQUARE, catalog.ACID_TUNE, catalog.ACID_DRIVE, catalog.ACID_ACCENT_OVER, catalog.ACID_PRESSURE, catalog.ACID_LEVEL]
+    let labels = ["Cutoff", "Resonance", "Envelope", "Decay", "Accent", "Slide", "Square wave", "Tune", "Drive", "Accent over", "Pressure", "Level"]
+    for i in 0..knobs.len() {
+        let large = i < 6
+        let left = if large { 14.0 + 109.0 * i.to_f64() } else { 682.0 + 101.0 * (i % 3).to_f64() }
+        let top = if large { 45.0 } else if i < 9 { 19.0 } else { 100.0 }
+        at_place(mut v, 10 + i, left, top) { mut v =>
+            picture_knob(mut v, m, x, knobs[i], labels[i], "knob-black-64", if large { 86.0 } else { 40.0 }, if large { 109.0 } else { 99.0 }, BA_INK)
+        }
+    }
 }
