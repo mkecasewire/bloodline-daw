@@ -2,26 +2,53 @@
 
 [First song and guide index](README.md) · [Writing notes](notes.md) · [Launching loops](launcher.md) · [Recording](recording.md)
 
-A template gives you a song to change instead of an empty page. In an empty song, choose one in
-the middle of the screen. At any other time, click the song's name at the top left and choose
-**Project › New from template…**. Bloodline asks before it replaces a song that has tracks.
+A template gives you a song to change instead of an empty page. In an empty song, choose one in the middle of the screen or
+click **More styles…** for all of them. At any other time, click the song's name at the top left and choose
+**Project › New from template…**. Bloodline asks before it replaces a song that has tracks and is not saved.
+
+Click **Listen** beside a template to hear its main part before you choose. Your own song stops for that and does not change.
 
 | Template | What you get |
 | --- | --- |
 | **Beat** | Eight bars of drums and bass that repeat, at 94 BPM |
-| **Song** | Sixteen bars of drums, bass and keys at 104 BPM, a track for your voice, two groups and a reverb |
+| **Song** | Sixteen bars of drums, bass and keys, a track for your voice, two groups and a reverb, at 104 BPM |
 | **Voice** | One track with effects that remove rumble, even out the level and soften sharp S sounds |
 | **Loops** | Five tracks and five rows in the clip launcher, all empty |
+| **House** | A steady kick, chord stabs that open up, an offbeat bass, a break and a melody, at 122 BPM |
+| **Techno** | A hard kick, a rumbling bass, an acid line and a stab with echoes, at 134 BPM |
+| **Trap** | A deep gliding bass, hats with rolls, dark bells and a choir, at 140 BPM |
+| **Drum and bass** | A fast broken beat, a sub bass, a growl and wide pads, at 174 BPM |
+| **Lo-fi** | Swinging drums, jazzy electric piano and a nylon guitar on a worn tape, at 76 BPM |
+| **Ambient** | Pads, a choir, a low drone and glass in a very large hall, without drums, at 72 BPM |
+| **Band** | Drums, bass and organ to play along to, and two armed tracks: a guitar with an amp and a voice, at 112 BPM |
+| **Podcast** | Two voices, opening music that goes down when somebody speaks, and a limiter, at 88 BPM |
 
-Press **Space** to hear **Beat** or **Song**.
+Press **Space** to hear the song. The names above the tracks, such as **Intro** and **Main part**, say where its parts begin.
+Each style has a key, groups for tracks that belong together and at least one return with reverb. Press **Ctrl+L** to
+repeat the main part while you try things.
 
 ## Make it yours
 
 - Double-click a clip to change its notes. The small keys on a track open its instrument.
+- Mute a track to hear what it does, then write your own part there.
 - For **Voice** and the voice track of **Song**, press **R** on the track to
   [record](recording.md). Click **FX** to change the effects.
 - In **Loops**, drop your own loops on the cells. The first one sets the tempo if Bloodline
   recognises it.
+
+## Play with the band
+
+**Band** asks for your microphone, because its tracks are ready to record. The guitar takes input 1 and the voice input 2. If
+your device has only one input, press **R** again on the track that you don't need. The amp shapes what you hear; the
+recording itself stays clean, so you can choose another amp later. Use headphones, or the band ends up in your recording.
+
+## Record a podcast
+
+1. Arm **Host**, and **Guest** if somebody sits beside you with a second microphone.
+2. Speak at a normal distance and keep the peaks around −12 dB. The effects bring speech to about −16 LUFS, which is
+   what many podcast services ask for. Check it with **Loudness**.
+3. The music goes down by itself while you speak and is gone when **Talk** begins. For music at the end, copy its clips there
+   and raise the volume line of **Music**.
 
 A template is an ordinary song once it is open: rename, move or delete anything. **Undo** right
 after choosing one leaves an empty song. Your old song is in **Project › Earlier versions…** if it was saved.
