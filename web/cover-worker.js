@@ -1,5 +1,6 @@
 // The "Cover a word…" tool of a clip: `coverClip` lays silence, a tone or something else over places, and its worker.
 import { alloc, instantiate, lend } from './wasm.js'
+import { fetchPart } from './late.js'
 
 const NONE = new Float32Array(0)
 const MUSIC = 4
@@ -108,7 +109,7 @@ function split(x, method, part, rate, channels, progress) {
 }
 
 async function load(name) {
-  const response = await fetch(new URL(`./${name}.wasm`, import.meta.url))
+  const response = await fetchPart(new URL(`./${name}.wasm`, import.meta.url))
   if (!response.ok) throw Error(`${name}.wasm could not be loaded (${response.status})`)
   return instantiate(new WebAssembly.Module(await response.arrayBuffer()))
 }

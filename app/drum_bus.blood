@@ -33,5 +33,5 @@ priv fn boom_button(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     let label = if key is .Some(k) { "Boom in ${m.tone(k.tonic.to_i32())}" } else { "Key of the song…" }
     let there = key is .Some(k) && boom_note(note, k.tonic) == note
     button(mut v, "boom", label, if there { .On } else { .Plain }, 104.0, 23.0, false, Msg.Device { msg: .TuneBoom })
-    v.describe(0, if key.is_some() { "Give Boom the nearest note of the key of the song" } else { "Boom can follow the key of the song. Choose one first." })
+    teach_title(mut v, m, .TuneBoom, 0, if key.is_some() { "Give Boom the nearest note of the key of the song" } else { "Boom can follow the key of the song. Choose one first." })
 }

@@ -7,6 +7,7 @@ import { evenPreviews } from './to-ears.js'
 import { createUploads } from './uploads.js'
 import { breathe, chunks, mixPlan, planMaterial, planPlaces, planSamples, samplesSoon, wholePlan } from './wasm.js'
 import { encodeWav, monoFiles, renderMix } from './wav.js'
+import { arrive, fetchPart, workerFault } from './late.js'
 
 // Samples read and decoded at the same time, as many as there are workers for it.
 const READERS = Math.min(4, Math.max(1, globalThis.navigator?.hardwareConcurrency || 4))
@@ -38,7 +39,7 @@ const NO_ENGINE = { code: 1, frame: -1, beat: 0 }
 let engineBytes
 /** The bytes of engine.wasm, fetched once. */
 export function loadEngine() {
-  engineBytes ??= fetch(new URL('./engine.wasm', import.meta.url)).then((response) => {
+  engineBytes ??= fetchPart(new URL('./engine.wasm', import.meta.url)).then((response) => {
     if (!response.ok) throw Error(`The audio engine could not be loaded (HTTP ${response.status})`)
     return response.arrayBuffer()
   })
@@ -59,7 +60,7 @@ async function decodeWithWorker(job, rate) {
   try {
     result = await new Promise((resolve, reject) => {
       worker.onmessageerror = () => reject(Error('a background task failed'))
-      worker.onerror = (event) => reject(Error(event.message?.replace(/^Uncaught Error: /, '') || 'a background task failed'))
+      worker.onerror = (event) => reject(Error(workerFault(event)))
       worker.onmessage = ({ data }) => resolve(data)
       worker.postMessage({ ...job, wasm, rate })
     })
@@ -262,6 +263,9 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
   // What gave way since the song was last at rest, so that each is said once.
   const gave = new Set()
 
+  // The driver can supply a song clock while the context still plays previews.
+  const clock = () => ensureContext()
+
   function ensureContext() {
     if (context) return context
     const made = (context = new AudioContext({ latencyHint: 'interactive', sampleRate: rate }))
@@ -319,7 +323,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     if (!target.audioWorklet) throw Error('Audio needs a secure address: use https or localhost')
     const parts = Promise.all([
       loadEngine(),
-      target.audioWorklet.addModule(new URL('./worklet.js', import.meta.url)),
+      arrive(() => target.audioWorklet.addModule(new URL('./worklet.js', import.meta.url))),
     ])
     // Whatever becomes of an output that was replaced meanwhile, the new one counts.
     const [wasm] = await parts.catch((error) => {
@@ -413,7 +417,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
       position = message.position
       made = message.made
       playing = message.playing
-      heardAt = performance.now()
+      heardAt = message.time ?? clock().currentTime
       onState(message)
     }
   }
@@ -520,6 +524,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     if (waitForRooms) soon.then(() => target.postMessage({ type: 'roomsReady', serial }))
   }
 
+  /** The audio thread keeps what still sounds with it until that ends. */
   function drop(id) {
     if (uploads.drop(id) && port && !failed) port.postMessage({ type: 'drop', id })
   }
@@ -749,6 +754,8 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
       port?.postMessage({ type: 'skipLate', on })
     },
 
+    clock,
+
     /** The AudioContext, for the recorder. */
     context: ensureContext,
 
@@ -876,7 +883,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     },
 
     /** Where the engine is in the song now, in seconds. What is heard may be a little behind. Without reports it stands still. */
-    playhead: () => ({ position: made + (playing ? Math.min(LONGEST_GUESS, (performance.now() - heardAt) / 1000) : 0), playing }),
+    playhead: () => ({ position: made + (playing ? Math.min(LONGEST_GUESS, Math.max(0, clock().currentTime - heardAt)) : 0), playing }),
 
     /** Sends a sample to the engine before a plan needs it. While the sound is off, nothing waits for that. */
     async provide(id) {
@@ -903,7 +910,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
 
     /** Forgets every sample, for a new project. */
     dropSamples() {
-      for (const id of uploads.ids()) port.postMessage({ type: 'drop', id })
+      for (const id of uploads.ids()) port.postMessage({ type: 'drop', id, now: true })
       uploads.clear()
     },
 
@@ -927,9 +934,9 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
       const kind = await sniffFormat(file)
       if (kind && typeof Worker !== 'undefined') {
         const rate = ensureContext().sampleRate
-        const result = await decodeWithWorker({ file }, rate).catch(() => ({ ok: false }))
+        const result = await decodeWithWorker({ file }, rate).catch((error) => ({ ok: false, fault: error.message }))
         if (result?.ok) return result.sample
-        if (kind === 'aiff') throw Error('it could not be read as AIFF')
+        if (kind === 'aiff') throw Error(result.fault ?? 'it could not be read as AIFF')
       }
       const channels = []
       let rate

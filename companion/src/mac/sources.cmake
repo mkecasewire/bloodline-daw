@@ -5,10 +5,10 @@ set(CMAKE_OBJCXX_STANDARD_REQUIRED ON)
 if(NOT CMAKE_OSX_DEPLOYMENT_TARGET)
   set(CMAKE_OSX_DEPLOYMENT_TARGET 11.0)
 endif()
-set(system_sources main.mm window.mm platform.mm plugin_window.mm files.mm)
+set(system_sources main.mm window.mm platform.mm plugin_window.mm files.mm clap_system.mm)
 set(system_kit public.sdk/source/vst/hosting/module_mac.mm)
 set_source_files_properties(${SDK}/public.sdk/source/vst/hosting/module_mac.mm src/mac/main.mm src/mac/window.mm src/mac/platform.mm
-  src/mac/plugin_window.mm src/mac/files.mm test/files_mac.mm test/answer_mac.mm test/rude.cpp
+  src/mac/plugin_window.mm src/mac/files.mm src/mac/clap_system.mm test/files_mac.mm test/answer_mac.mm test/rude.cpp
   PROPERTIES COMPILE_OPTIONS -fobjc-arc)
 set(system_definitions)
 set(system_libraries "-framework Cocoa")
@@ -25,10 +25,11 @@ if(TEST_PLUGIN)
 endif()
 
 # The companion also looks for plugins inside its own bundle, so nothing has to be installed for a test.
-function(finish_plugin plugin)
+function(finish_plugin plugin clap)
   set_source_files_properties(test/rude.cpp PROPERTIES LANGUAGE OBJCXX)
   set_target_properties(${plugin} PROPERTIES SUFFIX "" BUNDLE ON BUNDLE_EXTENSION vst3 MACOSX_BUNDLE_GUI_IDENTIFIER bloodline.test.rude
     LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/Bloodline Companion.app/Contents/VST3")
+  set_target_properties(${clap} PROPERTIES SUFFIX "" BUNDLE ON BUNDLE_EXTENSION clap MACOSX_BUNDLE_GUI_IDENTIFIER bloodline.test.clap)
   add_library(Answer SHARED test/answer_mac.mm)
   target_link_libraries(Answer PRIVATE ${system_libraries})
   set_target_properties(Answer PROPERTIES PREFIX "" SUFFIX ".dylib")

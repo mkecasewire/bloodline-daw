@@ -3,6 +3,7 @@ import { convert } from './audio.js'
 import { Engine } from './engine.js'
 import { toEars } from './to-ears.js'
 import { chunks, planSamples, planSeconds } from './wasm.js'
+import { workerFault } from './late.js'
 import { encodeFile, exportFilename, rateOf, resampleMix, tagsOf, turnedDown } from './wav.js'
 
 // Memory for each frame of a song at the busiest moment: 24 bytes in master.wasm, the mix twice, and room to spare.
@@ -56,7 +57,7 @@ export async function finishMix({ plan, span, rate, target, amount, sample }, { 
     else if (data.error) settle.reject(Error(data.error))
     else settle.resolve(data.result)
   }
-  worker.onerror = (event) => settle?.reject(Error(event.message || 'The mix could not be finished.'))
+  worker.onerror = (event) => settle?.reject(Error(workerFault(event)))
   /** Sends one message and waits for its answer, so that the worker never holds more than one piece. */
   const ask = (message, transfer = []) =>
     Promise.race([
@@ -91,13 +92,13 @@ export async function finishMix({ plan, span, rate, target, amount, sample }, { 
 
 /** The finished mix as a file, { mime, parts }. `settings` are those of `app_finish_file`, and `module` is `engine.wasm`. */
 export async function finishedFile(module, channels, rate, settings, picture) {
-  const { format, bitrate } = settings
+  const { format, bitrate, bits } = settings
   const written = rateOf(format, rate)
   const blocks = Array.from(chunks(channels), ({ parts }) => parts)
   const mix = await resampleMix({ blocks, frames: channels[0].length, peak: 1 }, rate, written)
   const { x } = new Engine(module, written)
   // Its peaks are under full level, so nothing is turned down.
-  return encodeFile(x, { ...mix, peak: 1 }, written, { format, bitrate, tags: tagsOf(settings, picture) })
+  return encodeFile(x, { ...mix, peak: 1 }, written, { format, bitrate, bits, tags: tagsOf(settings, picture) })
 }
 
 /** The channels of a compressed file, as a player hears them. */
