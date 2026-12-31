@@ -580,12 +580,12 @@ try {
     second: [secondSong, drumSteps, follow, writePan, captureCells, freeze, sameSound],
     third: [importSet, launchSet, changeSet, recordOver, sameSet],
   }
-  if (slow) await slow.prepare(page, url, () => box('Project menu'), steps[song])
-  for (step of song ? steps[song] : SONGS.flatMap((name) => steps[name])) {
+  let route = song ? steps[song] : SONGS.flatMap((name) => steps[name])
+  if (slow) route = await slow.prepare(page, url, () => box('Project menu'), route)
+  for (step of route) {
     if (slow) await slow.measure(page, step)
     else await step()
     console.log('Passed:', step.name)
-    if (slow?.only === step.name) break
   }
 } catch (error) {
   await mkdir(output, { recursive: true })
