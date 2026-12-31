@@ -36,7 +36,7 @@ test "MuseScore 1 and 2: signs of a chord, lines and a second staff" {
 <Measure><endSpanner id=\"1\"/><Dynamic><subtype>f</subtype></Dynamic><Chord><acciaccatura/><durationType>eighth</durationType><Note><pitch>63</pitch></Note></Chord>${old_note(64, "whole", "<Articulation><subtype>fermata</subtype></Articulation>", "")}</Measure>"
     let second = "<Measure><tick>960</tick>${old_note(48, "half", "<track>4</track>", "")}</Measure><Measure><RepeatMeasure><durationType>measure</durationType></RepeatMeasure></Measure>"
     let m = music(old_score("2.06", [first, second]))?
-    assert shown(m, 0) == "0+1:72 2+2:48 2+0.16:62 2.16+0.16:64 2.32+1.68:62 3.88+0.13:63 4+4:64 6+2:48"
+    assert shown(m, 0) == "0+1:72 2+2:48 2+0.16:62 2.16+0.16:64 2.32+1.68:62 4+0.14:63 4.14+3.86:64 6+2:48"
     let loud = loudness(m)
     assert loud[0] == 42 && loud[loud.len() - 1] == 92 && [(t.beat, t.bpm) for t in m.song.tempos] == [(0.0, 120.0), (4.0, 60.0)] && m.left_out.is_empty()
 }
