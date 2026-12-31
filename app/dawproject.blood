@@ -470,6 +470,9 @@ priv fn place_dawproject(mut m: Model, x: DawprojectImport, ids: [u32]) -> bool 
     let mix = dawproject_mix(p)
     let rows = [t.id for t in mix.tracks]
     let clips: Vec<session.Clip> = []
+    // All at once in the arrangement below: added one by one, each would check the whole song again.
+    let note_clips: Vec<session.Clip> = []
+    let lists: Vec<Vec<notes.Note>> = []
     for i in 0..p.tracks.len() {
         if p.tracks[i].kind != dawproject.TRACK { continue }
         for c in p.tracks[i].audio_clips {
@@ -482,6 +485,22 @@ priv fn place_dawproject(mut m: Model, x: DawprojectImport, ids: [u32]) -> bool 
                 id: 0, track: i.to_u32() + 1, sample: ids[fi], name: if c.name.trim().is_empty() { "Clip" } else { c.name.clone() }
                 start: c.start, offset: c.offset, dur, gain: clamp_gain(c.gain), fade_in: c.fade_in, fade_out: c.fade_out, tempo
             })
+        }
+        for nc in p.tracks[i].note_clips {
+            if !nc.dur.is_finite() || nc.dur <= 0.0 { continue }
+            let list: Vec<notes.Note> = []
+            for n in nc.notes {
+                if !n.time.is_finite() || !n.duration.is_finite() || n.time < 0.0 || n.duration <= 0.0 || n.time > session.MAX_BEATS || n.duration > session.MAX_BEATS { continue }
+                if n.key > 127 { continue }
+                let vel = if n.vel.is_finite() { std.f64.clamp(n.vel, 0.01, 1.0) } else { 0.8 }
+                list.push(notes.Note { start: n.time, length: n.duration, pitch: n.key.to_i32(), velocity: vel })
+            }
+            note_clips.push(session.Clip {
+                id: 0, track: i.to_u32() + 1, sample: lists.len().to_u32(), name: if nc.name.trim().is_empty() { "Notes" } else { nc.name.clone() }
+                start: nc.start, offset: if nc.offset.is_finite() { std.f64.clamp(nc.offset, 0.0, session.MAX_BEATS) } else { 0.0 }
+                dur: nc.dur, gain: 1.0, fade_in: 0.0, fade_out: 0.0, tempo: session.NOTE_TEMPO
+            })
+            lists.push(move list)
         }
     }
     // Tempo changes and time signatures come first: they say where recordings end.
@@ -505,6 +524,13 @@ priv fn place_dawproject(mut m: Model, x: DawprojectImport, ids: [u32]) -> bool 
     // Lists that a song cannot have leave the first tempo or signature.
     if session.Tempo.new(tempos.clone()).is_none() { tempos = [] }
     if !session.Meter.of(sigs.clone()).is_valid() { sigs = [] }
+    let tracks = mix.tracks.clone()
+    if x.parts.is_empty() {
+        for t in mut tracks {
+            // Without an instrument the notes would be silent. The ids lie above those that `dawproject_mix` gives.
+            if t.kind == session.TRACK && !p.tracks[t.id.to_u64() - 1].note_clips.is_empty() { t.instrument = .Some(session.new_device(0x40000000 + t.id, catalog.SYNTH)) }
+        }
+    }
     let arr = session.Arrangement {
         name: x.name.clone()
         bpm: base_bpm
@@ -515,10 +541,12 @@ priv fn place_dawproject(mut m: Model, x: DawprojectImport, ids: [u32]) -> bool 
         loop_start: 0.0
         loop_end: base.long() * 4.0
         master_gain: mix.main_gain
-        tracks: mix.tracks.clone()
+        tracks
         main_effects: mix.main_effects.clone()
         main_lanes: mix.main_lanes.clone()
         clips
+        notes: lists
+        note_clips
     }
     if !m.song.arrange(move arr) {
         m.song.cancel()
@@ -533,28 +561,11 @@ priv fn place_dawproject(mut m: Model, x: DawprojectImport, ids: [u32]) -> bool 
         for i in 0..mapped.len() { if mapped[i] != 0 { place_renoise(mut m, x, i, mapped[i], ids) } }
     }
 
-    // Place note clips.
-    for i in 0..p.tracks.len() {
-        let t = p.tracks[i]
-        let tid = mapped[i]
-        if tid == 0 || t.kind != dawproject.TRACK { continue }
-        for nc in t.note_clips {
-            if !nc.start.is_finite() || nc.start < 0.0 || nc.start > session.MAX_BEATS { continue }
-            if !nc.dur.is_finite() || nc.dur <= 0.0 { continue }
-            let xs: Vec<notes.Note> = []
-            for n in nc.notes {
-                if !n.time.is_finite() || !n.duration.is_finite() || n.time < 0.0 || n.duration <= 0.0 { continue }
-                if n.key > 127 { continue }
-                let vel = if n.vel.is_finite() { std.f64.clamp(n.vel, 0.01, 1.0) } else { 0.8 }
-                xs.push(notes.Note { start: n.time, length: n.duration, pitch: n.key.to_i32(), velocity: vel })
-            }
-            let hidden = if nc.offset.is_finite() { std.f64.clamp(nc.offset, 0.0, session.MAX_BEATS) } else { 0.0 }
-            let .Some(cid) = m.song.add_note_clip(tid, if nc.name.trim().is_empty() { "Notes" } else { nc.name.clone() }, nc.start, hidden + nc.dur, xs) else { continue }
-            if hidden > 0.0 { hide_dawproject_start(mut m, cid, nc.start, nc.start + hidden) }
-        }
-        // Without an instrument the notes would be silent.
-        if !t.note_clips.is_empty() && m.song.track(tid) is .Some(made) && made.instrument.is_none() {
-            let _ = m.song.set_instrument(tid, catalog.SYNTH)
+    // A Renoise instrument without a recording is no instrument.
+    if !x.parts.is_empty() {
+        for i in 0..p.tracks.len() {
+            if mapped[i] == 0 || p.tracks[i].kind != dawproject.TRACK || p.tracks[i].note_clips.is_empty() { continue }
+            if m.song.track(mapped[i]) is .Some(made) && made.instrument.is_none() { let _ = m.song.set_instrument(mapped[i], catalog.SYNTH) }
         }
     }
 
@@ -575,12 +586,6 @@ priv fn keeps_time(p: dawproject.Project, tempo: f64) -> bool {
     if tempo == 0.0 { return true }
     if tempo < session.MIN_BPM || tempo > session.MAX_BPM { return false }
     session.within_speeds(clamp_bpm(p.bpm) / tempo) && p.tempos.view_of().all({ t => session.within_speeds(clamp_bpm(t.bpm) / tempo) })
-}
-
-// The clip plays from what lies at `beat`, and stays at `start`.
-priv fn hide_dawproject_start(mut m: Model, id: u32, start: f64, beat: f64) {
-    if beat <= start || !m.song.trim_start(id, beat) { return }
-    if m.song.clip(id) is .Some(c) { let _ = m.song.move_clips([id], start - c.start, 0) }
 }
 
 priv fn dawproject_end_beat(p: session.Project) -> f64 {
