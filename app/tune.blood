@@ -128,8 +128,9 @@ priv fn run_tune(mut m: Model) {
 
 // The notes that the shown clip plays, from the first to before the second place. The others belong to other takes and clips.
 priv fn notes_shown(m: Model) -> (u64, u64) {
-    let dur = if shown_clip(m) is .Some(c) { c.dur } else { return (0, 0) }
     let all: view Vec<TuneNote> = m.tune.notes
+    if m.tool_parts.parts.is_empty() { return (0, all.len()) }
+    let dur = if shown_clip(m) is .Some(c) { c.dur } else { return (0, 0) }
     let first = all.find_index({ n => n.end > 0.0 }) ?? all.len()
     let end = all.find_index({ n => n.end > 0.0 && n.start >= dur }) ?? all.len()
     (first, end)
@@ -240,7 +241,7 @@ priv fn draw_tune_notes(mut v: ui.View<Msg>, m: Model) {
         block(mut v, 0.0, 0.0, TUNE_W, TUNE_H, rgb(FIELD))
         let (first, end) = notes_shown(m)
         if first >= end { return }
-        let dur = if shown_clip(m) is .Some(c) { c.dur } else { return }
+        let dur = if m.tool_parts.parts.is_empty() { std.f64.max(m.tool.dur, t.notes[end - 1].end) } else if shown_clip(m) is .Some(c) { c.dur } else { return }
         let long = dur > TUNE_PAGE * 1.25
         let wide = if long { TUNE_PAGE } else { std.f64.max(0.001, dur) }
         let from = if long { std.f64.floor(t.notes[t.picked].start / wide) * wide } else { 0.0 }
