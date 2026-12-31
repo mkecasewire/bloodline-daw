@@ -22,6 +22,8 @@ pub enum Topic {
     SendTo { to: u32 }
     ShowStrips, Narrow, Mixes
     LevelLine, FollowTempo, FileTempo, HalfTempo, DoubleTempo, Split, Duplicate, Delete, Takes
+    /// What shortens a list of sounds, and the favourites.
+    SoundFilter, SoundSearch, SoundStar
     /// The tabs over a panel, and the buttons that turn its pages.
     ClipTab, InstrumentTab, EffectsTab, NotesTab, Page, PadView
     // What is on a panel without being a setting.
@@ -208,6 +210,9 @@ priv fn clip_field_text(field: ClipField) -> str {
 
 priv fn control_text(topic: Topic) -> str {
     match topic {
+        .SoundFilter => "Shortens the list to one group, one kind of sound or your favourites. The sound you hear stays until you choose another."
+        .SoundSearch => "Shortens the list to sounds with these words in their name, group or kind. Enter goes on to the list, Escape clears the words."
+        .SoundStar => "Keeps the sound you hear among your favourites, here and under Find a sound. Press it again to take it out."
         .Volume => "How loud the track is in the song. Set the most important track first and fit the others to it; keep the meters below red."
         .MainVolume => "How loud the whole song is. Leave it at 0 dB, and turn the tracks down if the meters reach the top."
         .Pan => "Where the track sits between the left and right speaker. Keep bass, kick and voice in the middle, and spread the rest."

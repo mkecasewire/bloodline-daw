@@ -1,28 +1,151 @@
-/// The choice of a Drip Synth sound, its steps, and the credit.
+/// The list of the Drip Synth sounds, its keys and its tour, and the credit.
 namespace app;
 
 priv fn drip_now(r: Rig) -> f64 { if r.m.song.device(edited(r)) is .Some(x) { x.params[catalog.DRIP_SOUND.to_u64()] } else { -1.0 } }
 
-test "Drip Synth offers its sounds by group" {
+// A click on a control of the list. The title and the menu of a sound may have its name too, which stands before it.
+fn Rig.pick_drip(mut r: Rig, name: str) {
+    let all = r.controls(name)
+    let (x, y, w, h) = all[all.len() - 1]
+    r.click(0, x + w / 2.0, y + h / 2.0)
+}
+
+priv fn drip_name(place: u64) -> str { catalog.DRIP_SOUNDS[place].name.clone() }
+priv fn drip_number(place: u64) -> f64 { catalog.DRIP_SOUNDS[place].number.to_f64() }
+
+test "a kind, a group and words shorten the list of Drip Synth, and leave the sound alone" {
     let r = instrument_rig(catalog.DRIP)
-    r.m.menu = .DripSounds { bank: drip_bank(654.0), x: 100.0, y: 20.0 }
+    let before = r.m.song.save()
+    r.press_button("Bass")
+    let found = r.m.drip_found()
+    assert found.len() > 30 && found.len() < 200 && found.view_of().all({ i => catalog.DRIP_FAMILIES[catalog.DRIP_SOUNDS[i].family.to_u64()] == "Bass" })
+    for i in found[0..DRIP_COLUMNS * drip_rows(r.m)] { assert !r.controls(drip_name(i)).is_empty() }
+    r.press_button("Wave")
+    assert r.m.drip_found().view_of().all({ i => found.contains(i) && catalog.DRIP_BANKS[catalog.DRIP_SOUNDS[i].bank.to_u64()] == "Wave" })
+    r.m.drip.field.set("  GLASS fl")
     r.redraw()
-    let named = catalog.DRIP_SOUNDS[catalog.drip_place(654.0)]
-    assert named.number == 654
-    r.press_button(named.name)
-    assert drip_now(r) == 654.0 && choice_text(NoteNames {}, catalog.DRIP, catalog.DRIP_SOUND, 654.0) == named.name
-    // Another group shows its own sounds.
-    let first = catalog.DRIP_SOUNDS[0]
-    r.m.menu = .DripSounds { bank: drip_bank(654.0), x: 100.0, y: 20.0 }
+    assert [drip_name(i) for i in r.m.drip_found()] == ["Glass floor"]
+    // Escape takes the words away first, and closes the panel only when there are none.
+    r.tab_to("Search the sounds of Drip Synth")
+    r.key(0, 27.0)
+    assert r.m.drip.field.value.is_empty() && r.m.dock.is_some() && r.m.drip_found().len() > 1
+    assert r.m.song.save() == before
+    r.key(0, 27.0)
+    assert r.m.dock.is_none()
+}
+
+test "keys go from sound to sound of Drip Synth and stop at the ends of the list" {
+    let r = instrument_rig(catalog.DRIP)
+    r.press_button("Bass")
+    let found = r.m.drip_found()
+    let rows = drip_rows(r.m)
+    // Enter goes from the search to the first sound that fits.
+    r.tab_to("Search the sounds of Drip Synth")
+    r.key(0, 13.0)
+    assert drip_now(r) == drip_number(found[0])
+    r.key(0 && choice_text(NoteNames {}, catalog.DRIP, UP)
+    assert drip_now(r) == drip_number(found[0])
+    for i in 1..found.len() {
+        r.key(0, DOWN)
+        assert drip_now(r) == drip_number(found[i]) && r.controls(drip_name(found[i])).len() >= 2
+    }
+    r.key(0, DOWN)
+    r.key(0, RIGHT_KEY)
+    assert drip_now(r) == drip_number(found[found.len() - 1])
+    r.key(0, LEFT)
+    assert drip_now(r) == drip_number(found[found.len() - 1 - rows])
+    r.key(0, HOME)
+    r.key(0, RIGHT_KEY)
+    assert drip_now(r) == drip_number(found[rows])
+}
+
+test "one Undo takes back a tour through Drip Synth, and another list begins a new one" {
+    let r = instrument_rig(catalog.DRIP)
+    let id = edited(r)
+    assert r.m.song.set_device_param(id, catalog.DRIP_TONE, 0.3)
     r.redraw()
-    r.press_button(catalog.DRIP_BANKS[first.bank.to_u64()])
-    assert r.m.menu == .DripSounds { bank: first.bank, x: 100.0, y: 20.0 }
-    r.press_button(first.name)
-    assert drip_now(r) == first.number.to_f64()
-    // Every group fits into a small and a usual window.
-    for h in [420.0f64, 720.0] {
+    let before = r.m.song.save()
+    r.press_button("Pad")
+    r.pick_drip(drip_name(r.m.drip_found()[0]))
+    for _ in 0..5 { r.key(0, DOWN) }
+    let first = drip_now(r)
+    assert first == drip_number(r.m.drip_found()[5])
+    r.press_button("Bell")
+    r.pick_drip(drip_name(r.m.drip_found()[0]))
+    r.key(0, DOWN)
+    r.key(CTRL, 122.0)
+    assert drip_now(r) == first
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == before
+}
+
+test "a lane of the sound of Drip Synth keeps its say, and the list shows what plays" {
+    let r = instrument_rig(catalog.DRIP)
+    let of = r.m.setting_control(edited(r), catalog.DRIP_SOUND)
+    assert r.m.song.set_lane_points(of, [lane_point(0.0, 654.0)])
+    r.redraw()
+    assert !r.controls(drip_name(catalog.drip_place(654.0))).is_empty()
+    r.press_button("Bass")
+    let revision = r.m.song.revision()
+    r.pick_drip(drip_name(r.m.drip_found()[0]))
+    assert r.m.song.revision() == revision && r.m.notice.contains("Right-click")
+}
+
+test "the wheel turns the list of Drip Synth, and a click there does not move it" {
+    let r = instrument_rig(catalog.DRIP)
+    let (x, y) = (FILES_W + 40.0, r.m.dock_top() + TABS_H + TITLE_H + 80.0)
+    assert r.m.wheel(x, y, 0.0, 150.0, 0)
+    r.redraw()
+    let shown = 3 * drip_rows(r.m) + 1
+    assert r.controls(drip_name(0)).len() == 1 && !r.controls(drip_name(shown)).is_empty()
+    let before = r.controls(drip_name(shown))[0]
+    r.pick_drip(drip_name(shown))
+    assert drip_now(r) == drip_number(shown) && r.controls(drip_name(shown)).contains(before)
+}
+
+test "a kit of Drip Synth shows its drums instead of the envelope, and every part fits the window" {
+    let r = instrument_rig(catalog.DRIP)
+    let id = edited(r)
+    assert !r.controls("Attack").is_empty() && spoken_values(r).contains("As the sound")
+    let kit = catalog.DRIP_SOUNDS.find_index({ s => s.name.starts_with("Kit ") }) ?? 0
+    assert r.m.song.set_device_param(id, catalog.DRIP_SOUND, drip_number(kit))
+    r.redraw()
+    assert r.controls("Attack").is_empty()
+    for (w, h) in [(768.0f64, 500.0f64), (960.0, 600.0), (1024.0, 768.0), (1280.0, 720.0), (1440.0, 900.0)] {
+        r.m.w = w
         r.m.h = h
-        for bank in 0..catalog.DRIP_BANKS.len().to_u32() { assert drip_size(r.m, bank).1 <= h - 20.0 && drip_size(r.m, bank).0 <= 1280.0 }
+        for sound in [0u64, kit] {
+            assert r.m.song.set_device_param(id, catalog.DRIP_SOUND, drip_number(sound))
+            if r.m.song.device(id) is .Some(x) {
+                let all = r.m.drip_sections(x.to_owned())
+                assert all.view_of().any({ s => s.0 == "Drums on the keys" }) == (sound == kit)
+                for (_, wide) in all { assert wide <= w - FILES_W - 24.0 }
+            }
+        }
+        let (rows, _, _) = drip_drums(r.m)
+        assert rows.to_f64() * DRIP_DRUM_H <= r.m.section_room()
+        assert 2.0 * CHOICE_H + drip_rows(r.m).to_f64() * ITEM_H + 10.0 <= r.m.section_h()
+    }
+}
+
+test "a favourite of Drip Synth is one in Find a sound too" {
+    let r = instrument_rig(catalog.DRIP)
+    r.press_button("Favourite")
+    r.press_button("Favourites")
+    assert r.m.drip_found() == [0] && r.m.browse.stars == [code_of(drip_of(0))] && r.m.effects.contains((STORE_SOUND_MARKS, 0.0))
+    r.press_button("Favourite")
+    assert r.m.drip_found().is_empty() && r.m.browse.stars.is_empty()
+}
+
+test "every control beside the settings of Drip Synth is explained in two lines" {
+    let r = instrument_rig(catalog.DRIP)
+    r.m.w = 1024.0
+    r.m.explain.on = true
+    r.redraw()
+    for (name, topic) in [("Neon", Topic.SoundFilter), ("Organ", .SoundFilter), ("Favourites", .SoundFilter), ("Search the sounds of Drip Synth", .SoundSearch), ("Favourite", .SoundStar)] {
+        rest_on(mut r, name)
+        assert shown_text(r) == (r.m.explanation(topic) ?? "?")
+        assert in_lines(shown_text(r), r.m.w - 200.0 - r.m.explain_w()).len() <= 2
     }
 }
 
