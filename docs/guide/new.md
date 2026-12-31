@@ -10,10 +10,18 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 
 - **Start a song in five, six, seven or twelve.** Fifty new styles in 5/4, 6/8, 7/8 and 12/8, each with a quiet and a full version and its own
   fill. Those in the time signature of your song come first. [Ideas](app) Read more in [Ideas](ideas.md).
+- **Put the whole song into another key.** Open **Change the key of the song…** to move the key, chords, notes, key-following loops, and recordings together (keeping drums intact and voices natural), preview with **Listen**, and undo in one step. Read more in [Chords of the song](chords.md).
+- **Open sounds made for Vital.** Drop `.vital` files on a track or beside the tracks. A list says what comes in and what is
+  left out before anything changes. [Import sounds made for Vital…](app) Read more in [Instruments](instruments.md).
 - **Change the notes of several clips in one go.** Open a chord part and its bass line together: **Change all…** and **Quantise all**
   take every open clip, and the strip under the notes shows them all. Read more in [Notes](notes.md).
 - **Add a fill that fits your beat.** On a drum clip, choose from six fills made from its drums and its swing, once or every few
   bars, or leave all but the kick out for a moment. [Add a fill…](app) Read more in [Notes](notes.md).
+- **Move any setting with your hands.** Right-click a setting on a track with an instrument, choose **Move by itself** and
+  pick the modulation wheel, the pressure, the pedal, the pitch wheel, or the strength, key or a random value of each note.
+  Read more in [Automation](automation.md).
+- **Paste a folk tune and hear it.** Copy a tune in ABC notation from the web and press Ctrl+V in an empty song, or drop an `.abc` file.
+  Its chords can play along. [Paste a tune in ABC notation…](app) Read more in [Files and formats](files.md).
 - **Catch an idea on the phone.** Tap **Record an idea**, add layers with headphones and take the song to the computer.
   Read more in [Tablets, pens and phones](touch.md).
 - **Do what most tracks need in one effect.** **Channel strip** has a low cut, a gate, a compressor with one setting, four bands of tone,
@@ -89,6 +97,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   more, all equally long and loud, and a sing-along video if the words have times. Read more in [Export](export.md).
 - **Hold a chord with no hands.** The new effect **Hold** keeps notes after you let go, until the next chord or until you press their
   keys again, or adds a bass note to all you play. Read more in [Notes](notes.md).
+- **Open a session from Pro Tools, Logic, Cubase or Premiere.** Drop an AAF file on the window. Tracks, clips, fades, clip gain and the
+  recordings inside come along, and a preview shows what stays out. [Import AAF session…](app) Read more in [Files](files.md).
 - **Open scores of MuseScore as they are.** Drop a `.mscz` file of MuseScore 3 or 4 on the arrangement. Chord names, repeats, words
   and loudness come along, and a preview shows what stays out. [Import sheet music…](app) Read more in [Files](files.md).
 - **Make a beat in fewer clicks.** In **Steps**, drag along a row to fill it. Every row in view now takes clicks.
