@@ -64,13 +64,11 @@ export async function downloaded(desktop, files, signal) {
   return out
 }
 
-const isEmpty = (song) => !(song.seconds > 0)
-// Each local copy accounts for at most one row of this backup. Timestamps are
-// stored in milliseconds and lengths are written without rounding.
+// Each local copy accounts for at most one row of this backup. Zero seconds can mean
+// all the music is in launcher cells, so the last change must match even then.
 export function alreadyHere(rows, song, matched = new Set()) {
-  const here = rows.find(row => !matched.has(row) && row.name === song.name && (
-    isEmpty(song) ? isEmpty(row) : row.seconds === song.seconds && row.changed === song.changed
-  ))
+  const here = rows.find(row => !matched.has(row) && row.name === song.name &&
+    row.seconds === song.seconds && row.changed === song.changed)
   if (here) matched.add(here)
   return here
 }

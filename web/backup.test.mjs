@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { mainParts } from '../tools/main_parts.mjs'
 import { openStore } from './store.js'
+import { indexSong } from './song-search.js'
 import { addsLittle, isDue, readBackup, readSong, writeBackup } from './backup.js'
 import { pluginCopies } from './plugin-sounds.js'
 import downloads from '../desktop/downloads.cjs'
@@ -383,16 +384,23 @@ test('an empty Untitled does not hide a real Untitled, same backup twice doubles
   const emptyHere = [{ id: 1, name: 'Untitled', seconds: 0, changed: 5000 }]
   const realUntitled = { name: 'Untitled', seconds: 42, changed: 1000 }
   const secondUntitled = { name: 'Untitled', seconds: 80, changed: 2000 }
-  const emptyBackup = { name: 'Untitled', seconds: 0, changed: 3000 }
+  const { seconds } = indexSong({
+    project: { bpm: 120, tracks: [{ id: 1, name: 'Keys' }], clips: [], cells: [{ track: 1, clip: { name: 'Verse', dur: 4 } }] },
+    samples: [],
+  })
+  assert.equal(seconds, 0)
+  const launcherOnly = { name: 'Untitled', seconds, changed: 8000 }
 
   // A new app with one empty "Untitled" still ticks both real "Untitled" songs.
   assert.equal(alreadyHere(emptyHere, realUntitled), undefined)
   assert.equal(alreadyHere(emptyHere, secondUntitled), undefined)
-  // An empty song in the backup matches the empty song here.
-  assert.equal(alreadyHere(emptyHere, emptyBackup)?.id, 1)
+  // A launcher-only song also starts checked. A matching copy still counts.
+  assert.equal(alreadyHere(emptyHere, launcherOnly), undefined)
+  assert.equal(alreadyHere(emptyHere, { name: 'Untitled', seconds: 0, changed: 5000 })?.id, 1)
 
   // After bringing them once, bringing the same backup again matches each one and doubles nothing.
-  const afterFirst = [...emptyHere, { id: 2, ...realUntitled }, { id: 3, ...secondUntitled }]
+  const afterFirst = [...emptyHere, { id: 2, ...realUntitled }, { id: 3, ...secondUntitled }, { id: 4, ...launcherOnly }]
+  assert.equal(alreadyHere(afterFirst, launcherOnly)?.id, 4)
   assert.equal(alreadyHere(afterFirst, realUntitled)?.id, 2)
   assert.equal(alreadyHere(afterFirst, secondUntitled)?.id, 3)
 
