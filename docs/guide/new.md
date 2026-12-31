@@ -11,8 +11,21 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 - **Move any setting with your hands.** Right-click a setting on a track with an instrument, choose **Move by itself** and
   pick the modulation wheel, the pressure, the pedal, the pitch wheel, or the strength, key or a random value of each note.
   Read more in [Automation](automation.md).
+- **Use the keys you know from another program.** Start from those of Ableton Live, FL Studio, Logic, Cubase or REAPER,
+  and see first what changes. [Preferences: Keyboard](app) Read more in [Keyboard and mouse shortcuts](shortcuts.md).
+- **Choose the sound of a synth on your desk by its name.** Type names or open a list, and change the program within the song.
+  [Programs of the hardware synth…](app) Read more in [Choose an instrument](instruments.md).
 - **Write a second voice to a melody.** Bloodline adds one to three voices above or below it, a slow line or a bass that fits the
   chords of the song. [Write a second voice…](app) Read more in [Notes](notes.md).
+- **Move several tracks with one fader.** Select tracks anywhere in the song and choose [Link to a fader…](app). Their own faders
+  stay where they are. Read more in [Mixing](mixing.md).
+- **See where the fingers go.** The present and the next chord show as grips for guitar or ukulele, or on piano keys, also with a capo.
+  [Chords to play: guitar, ukulele and piano](app) Read more in [Chords of the song](chords.md).
+- **Drop a Live clip into your song.** An `.alc` file lands on a track or a launcher cell, or brings its instrument and effects
+  below the tracks. Tracks saved as a set can join the open song too. Read more in [From Ableton Live](ableton.md).
+- **See what makes an instrument special, and drag it.** Harmonics shows its tones as bars, Transitions the path of the sweep to its
+  beat, Phase synth its bent waves, Drone its slow layers, Accordion its reeds and Chip its wave to draw in. Their settings stand
+  in titled groups. [Instrument of the track](app) Read more in [Instruments](instruments.md).
 - **Make a wavetable from your own recording.** Drop a sung note or a WAV file of waves on an oscillator of the Wavetable, choose the part
   you like and play it. Read more in [Instruments](instruments.md).
 - **Hold a chord with no hands.** The new effect **Hold** keeps notes after you let go, until the next chord or until you press their
@@ -31,15 +44,14 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   [Play on a surface](app) Read more in [Play an instrument](playing.md).
 - **Give a pickup the sound of wood.** Add **Wooden body** under **Colour** to hear a guitar, a violin or another
   hollow instrument. See [Mixing](mixing.md).
-
 - **Name the keys of a drum plugin or an orchestra library.** Double-click a key in the note editor, use a ready list, or mark
   key switches, which then stay where they are when you transpose or quantise. [Name the keys…](app) Read more in [Notes](notes.md).
+- **Play the 90 instruments of Bloodsynth.** Choose **Bloodsynth** on an instrument track, a family and a sound. The sounds
+  are calculated, and come from Bloodsynth by The Emonad Foundation. Read more in [Choose an instrument](instruments.md).
 - **Let a melody answer itself.** The new effect **Canon** has up to three voices follow what you play: higher, lower, upside down or
   half as fast. Read more in [Notes](notes.md).
 - **Ask what is wrong.** Press **Ctrl+K** and type what you see or hear, such as "silent", "crackle", "late" or "gone". Thirty short
   answers say how to find the cause and what to press. Read more in [Questions and answers](questions.md).
-- **Play the 90 instruments of Bloodsynth.** Choose **Bloodsynth** on an instrument track and pick one under **Sound**. The sounds
-  are calculated, and come from Bloodsynth by The Emonad Foundation. Read more in [Choose an instrument](instruments.md).
 - **Add sung voices without words.** Open **Sounds** for forty single notes and twenty phrases that follow the tempo and the key.
   Read more in [Files](files.md).
 - **Keep one star for each sound.** Open [My sounds…](app) and choose **Favourites** to see

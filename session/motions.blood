@@ -53,7 +53,7 @@ fn Motion.is_whole(m: Motion) -> bool {
 }
 
 /// Whether a control can have a motion. The effects on notes work on whole notes, so theirs cannot, and neither can the crossfader.
-pub fn Session.can_swing(s: Session, id: Control) -> bool { !id.is_crossfader() && !on_notes(s.p, id) && !on_hardware(s.p, id) }
+pub fn Session.can_swing(s: Session, id: Control) -> bool { !id.is_crossfader() && s.p.link_of(id).is_none() && !on_notes(s.p, id) && !on_hardware(s.p, id) }
 
 /// The motion of a control. `.None` if it has none.
 pub fn Session.motion(s: Session, id: Control) -> Option<view Motion> {
