@@ -69,7 +69,7 @@ test "notes are added to a cell in each round, heard before they are stored, and
     // Beat 3 of the third round: 2 beats to its first end, two rounds, and 3 more.
     play_key(mut r, beat * 13.0, beat * 13.5, 50)
     assert r.m.song.project() == stored
-    let .Some((clip, xs)) = r.m.added_notes() else { assert false; return }
+    let (clip, xs) = r.m.added_notes()[0].clone()
     assert clip == id && xs.len() == 2 && (xs[1].start - 3.0).abs() < 0.0001 && (xs[1].length - 0.5).abs() < 0.0001
     r.m.record_cell(0)
     assert cell_asks(mut r) == [0.0, 1.0] && r.m.cell_done()
@@ -93,7 +93,7 @@ test "the round button ends adding notes also when one was played before a note 
     r.m.record_cell(0)
     assert r.m.cell_began(false)
     play_key(mut r, 0.2, 0.4, 50)
-    assert r.m.added_notes() is .Some((clip, xs)) && clip == id && xs.len() == 2
+    assert r.m.added_notes().len() == 1 && r.m.added_notes()[0].0 == id && r.m.added_notes()[0].1.len() == 2
     let now = r.m.song.revision()
     r.redraw()
     assert r.m.song.revision() == now
