@@ -20,7 +20,7 @@ pub const CANON_WAY: u32 = 3
 pub const CANON_FIT: u32 = 12
 
 /// Whether an effect on notes hears the key and the chords of the song.
-pub fn hears_song(kind: u32) -> bool { kind == NOTE_FOLLOW_CHORDS || kind == NOTE_CANON }
+pub fn hears_song(kind: u32) -> bool { kind == NOTE_FOLLOW_CHORDS || kind == NOTE_CANON || kind == NOTE_BASSPLAYER }
 
 priv fn canon_param(index: u32) -> Option<Param> {
     if index == CANON_FIT { return .Some(choice("Fit the chords", 1.0, 1.0)) }

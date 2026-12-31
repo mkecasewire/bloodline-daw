@@ -481,6 +481,7 @@ priv fn Effect.press(mut e: Effect, x: Event) {
         .FollowChords => e.press_fitting(v, x.frame)
         .Canon => e.press_canon(v, x.frame)
         .Hold => e.press_hold(v, x.frame)
+        .BassPlayer => e.press_bass(v, x.frame)
     }
 }
 
@@ -544,6 +545,7 @@ fn Effect.release(mut e: Effect, pitch: u32, frame: u64) {
     }
     if e.kind == .Human { e.touch_end(pitch, frame); return }
     if e.kind == .Hold { e.release_hold(pitch, frame); return }
+    if e.kind == .BassPlayer { e.release_bass(pitch, frame); return }
     let time = e.clock + frame.to_f64() * e.speed
     if e.kind == .Canon { e.lift_canon(pitch, time) }
     for i in 0..VOICES {
@@ -609,6 +611,7 @@ priv fn Effect.groove(e: Effect) -> f64 {
 priv fn Effect.step_time(e: Effect, step: f64) -> f64 {
     if e.kind == .Pattern { return e.pattern_time(step) }
     if e.kind == .Rhythm { return e.rhythm_time(step) }
+    if e.kind == .BassPlayer { return e.bass_time(step) }
     let odd = step - 2.0 * std.f64.floor(step / 2.0)
     let beat = (step + odd * e.value(ARP_SWING)) * step_beats(e.value(ARP_STEP), e.value(ARP_FEEL))
     let unit = e.groove()
@@ -623,6 +626,7 @@ priv fn Effect.step_time(e: Effect, step: f64) -> f64 {
 priv fn Effect.first_step(e: Effect, frame: u64) -> f64 {
     if e.kind == .Pattern { return e.first_pattern_step(frame) }
     if e.kind == .Rhythm { return e.first_rhythm_step(frame) }
+    if e.kind == .BassPlayer { return e.first_bass_step(frame) }
     if e.kind != .Arpeggiator { return 0.0 }
     let from = e.clock + frame.to_f64() * e.speed - ROUNDING
     // The groove makes a step up to a third of its note later.
@@ -634,6 +638,7 @@ priv fn Effect.first_step(e: Effect, frame: u64) -> f64 {
 priv fn Effect.play_step(mut e: Effect, step: f64, frame: u64) {
     if e.kind == .Pattern { e.play_pattern(step, frame); return }
     if e.kind == .Rhythm { e.play_rhythm(step, frame); return }
+    if e.kind == .BassPlayer { e.play_bass(step, frame); return }
     let start = e.step_time(step)
     e.end_all(frame)
     if !e.courses.is_empty() {

@@ -21,6 +21,9 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 - **Get drums, chords, a bass and a melody with a button.** Choose a style, listen, and add what you like as notes or
   audio. **More like this** changes a few accents, and **Surprise me** makes a new part. [Ideas](app) See [Ideas,
   drummer and drum steps](ideas.md).
+- **Hold chords, and a bass plays along.** Add **Notes › Bass player** to play roots, root and fifth, octaves, a
+  walking line, off-beats, with the kick or a held root in its own range, following the song's chords where known.
+  Turn on **Chords too** to let the held chord through. See [Effects on notes](note-effects.md).
 - **Let a drummer play through your song.** It follows the named parts, quiet in the verse and open in the chorus,
   with fills in between. Choose from 14 styles, and change the notes as you like. [Drummer…](app) See [Ideas, drummer
   and drum steps](ideas.md).

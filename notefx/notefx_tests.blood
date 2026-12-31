@@ -274,6 +274,7 @@ priv fn busy(kind: Kind) -> Effect {
         .Range => make(kind, [(RANGE_TRANSPOSE, 7.0), (RANGE_LOW, 30.0)])
         .Pass => make(kind, [(catalog.PASS_EVERY, 2.0), (catalog.PASS_MOST, 3.0), (catalog.PASS_HOLD, 1.0), (catalog.PASS_OTHERS, 40.0)])
         .Pattern => busy_pattern()
+        .BassPlayer => make(kind, [(catalog.BASS_STYLE, 4.0), (catalog.BASS_BUSY, 1.0), (catalog.BASS_CHORDS_TOO, 1.0)])
         _ => make(kind, [])
     }
 }

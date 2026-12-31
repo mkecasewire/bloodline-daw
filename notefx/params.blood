@@ -4,7 +4,7 @@ namespace notefx
 
 /// The effects. Whoever saves them in a project gives them numbers.
 @derive(Copy, Eq, Show)
-pub enum Kind { Arpeggiator, Chord, Scale, Echo, Strength, Length, Range, Random, Pass, Human, Pattern, Rhythm, FollowChords, Canon, Hold }
+pub enum Kind { Arpeggiator, Chord, Scale, Echo, Strength, Length, Range, Random, Pass, Human, Pattern, Rhythm, FollowChords, Canon, Hold, BassPlayer }
 
 /// The effect with a number of `catalog`.
 pub fn kind_of(code: u32) -> Option<Kind> { if KINDS.find_index({ k => k.code() == code }) is .Some(i) { .Some(KINDS[i]) } else { .None } }
@@ -27,11 +27,12 @@ pub fn Kind.code(kind: Kind) -> u32 {
         .FollowChords => catalog.NOTE_FOLLOW_CHORDS
         .Canon => catalog.NOTE_CANON
         .Hold => catalog.NOTE_HOLD
+        .BassPlayer => catalog.NOTE_BASSPLAYER
     }
 }
 
 /// Every kind, in menu order.
-pub const KINDS: [Kind; 15] = [.Arpeggiator, .Chord, .Scale, .Echo, .Strength, .Length, .Range, .Random, .Pattern, .Human, .Pass, .Rhythm, .FollowChords, .Canon, .Hold]
+pub const KINDS: [Kind; 16] = [.Arpeggiator, .Chord, .Scale, .Echo, .Strength, .Length, .Range, .Random, .Pattern, .Human, .Pass, .Rhythm, .FollowChords, .Canon, .Hold, .BassPlayer]
 
 /// 0 up, 1 down, 2 up and down, 3 as played, 4 random, 5 down and up, 6 from the outside in, 7 from the inside out, 8 all at once.
 pub const ARP_ORDER: u32 = 0
@@ -171,6 +172,7 @@ pub fn Kind.name(kind: Kind) -> str {
         .FollowChords => "Follow the chords"
         .Canon => "Canon"
         .Hold => "Hold"
+        .BassPlayer => "Bass player"
     }
 }
 
