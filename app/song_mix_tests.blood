@@ -101,3 +101,26 @@ test "a song that is too short for its joins is refused, and the song stays" {
     let _ = run_command(mut r.m, "Mix songs into a set…", ui.Cmds.new())
     assert r.m.effects.contains((360, 0.0))
 }
+
+test "a song that slides its tempo from its first bar begins after a cut where the one before ends" {
+    let r = Rig.new()
+    let (a, b) = (sample(mut r.m, "One", 50.0), sample(mut r.m, "Two", 50.0))
+    let set = SongMix { name: "Set", pieces: [mix_piece(a, "One", 120.0, 20, JOIN_CUT, 8), mix_piece(b, "Two", 120.0, 20, JOIN_BLEND, 0)] }
+    set.pieces[1].bpm = session.Tempo.new([tempo_at(0.0, 120.0, false), tempo_at(16.0, 140.0, true)]).get()?
+    // Not if the one before ends in the middle of a slide, or with another tempo, which Two would have to leave at once.
+    let bad = set.clone()
+    bad.pieces[0].bpm = session.Tempo.new([tempo_at(0.0, 100.0, false), tempo_at(64.0, 100.0, false), tempo_at(96.0, 140.0, true)]).get()?
+    assert !r.m.mix_songs(bad)
+    bad = set.clone()
+    bad.pieces[0].bpm = session.Tempo.steady(100.0)
+    assert !r.m.mix_songs(bad)
+    // A slide that ends with the song brings the set to the tempo of Two.
+    let slid = set.clone()
+    slid.pieces[0].bpm = session.Tempo.new([tempo_at(0.0, 100.0, false), tempo_at(64.0, 100.0, false), tempo_at(80.0, 120.0, true)]).get()?
+    assert r.m.mix_songs(slid)
+    assert r.m.song.project().bpm.points() == [tempo_at(0.0, 100.0, false), tempo_at(64.0, 100.0, false), tempo_at(80.0, 120.0, true), tempo_at(96.0, 140.0, true)]
+    assert r.m.mix_songs(set)
+    let p = r.m.song.project()
+    assert [(c.start, c.tempo) for c in p.clips if c.name == "Two"] == [(80.0, 0.0)]
+    assert p.bpm.between(0.0, 80.0) == 40.0 && p.bpm.at(88.0) == 130.0 && p.bpm.at(96.0) == 140.0
+}

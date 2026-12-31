@@ -134,7 +134,11 @@ pub fn Model.mix_songs(mut m: Model, x: SongMix) -> bool {
                 settled = together + slide
                 tempos.push(session.TempoPoint { beat: start + together, bpm: before.bpm })
                 tempos.push(session.TempoPoint { beat: start + settled, bpm: first, ramp: true })
-            } else if before.kind == JOIN_CUT { settled = 0.0 } else if leaves < together - SAME_BEAT { return false }
+            } else if before.kind == JOIN_CUT {
+                settled = 0.0
+                // A slide from the first beat begins here, not at the last tempo of the song before, unless that comes here itself.
+                if leaves < SAME_BEAT && tempos[tempos.len() - 1].beat < start - SAME_BEAT { tempos.push(session.TempoPoint { beat: start, bpm: first }) }
+            } else if leaves < together - SAME_BEAT { return false }
             if before.kind == JOIN_CUT { decks[deck].jump(start, 0.0) } else {
                 decks[deck].jump(start, NO_BASS_DB)
                 decks[deck].slide(start + together / 2.0, 0.0)
@@ -143,7 +147,7 @@ pub fn Model.mix_songs(mut m: Model, x: SongMix) -> bool {
             }
         }
         for t in own {
-            // The end of a slide has its point already, and so has the beginning of a song.
+            // The end of a slide has its point already, and so has the beginning of a song that needs one.
             if i == 0 || t.beat > settled + SAME_BEAT || (settled <= together && t.beat > 0.0 && t.beat >= settled - SAME_BEAT) { tempos.push(session.TempoPoint { beat: start + t.beat, ..t }) }
         }
         for g in p.meter.signatures() {

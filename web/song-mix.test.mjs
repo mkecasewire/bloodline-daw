@@ -155,6 +155,25 @@ test('a song that changes its tempo and its bars between the joins is heard as i
   assert.match(problem([tracks[0], { ...two, kind: 2, bars: 21, tempos: [{ beat: 0, bpm: 126 }, { beat: 80, bpm: 126 }, { beat: 88, bpm: 100, ramp: true }] }, tracks[2]]), /“Two” changes .* ends/)
 })
 
+test('a song that slides its tempo from its first bar begins after a cut where the one before ends', async () => {
+  const two = { ...track('Two', 120, 20), tempos: [{ beat: 0, bpm: 120 }, { beat: 16, bpm: 140, ramp: true }] }
+  const sounds = [120, 140].map((bpm) => sound(song(bpm, 20)))
+  const starts = async (tempos) => {
+    const one = { ...track('One', tempos[0].bpm, 20, 2), tempos }
+    assert.equal(problem([one, two]), undefined)
+    return (await makeSet(app, 'Set', [one, two], sounds, options)).starts
+  }
+  assert.deepEqual(await starts([{ beat: 0, bpm: 120 }]), [0, 40])
+  // The song before may slide until its end, or come to rest before it.
+  for (const beat of [80, 72]) {
+    const tempos = [{ beat: 0, bpm: 100 }, { beat: 64, bpm: 100 }, { beat, bpm: 120, ramp: true }]
+    assert.ok(Math.abs((await starts(tempos))[1] - beatSeconds(80, tempos)) < 1e-9)
+  }
+  const one = track('One', 100, 20, 2)
+  assert.match(problem([one, two]), /“Two” changes .* begins/)
+  assert.match(problem([{ ...one, tempos: [{ beat: 0, bpm: 100 }, { beat: 96, bpm: 140, ramp: true }] }, two]), /“One” changes .* ends/)
+})
+
 test('the basses change over at one moment, and both songs are loud beside it', async () => {
   const tone = (hz, bpm, bars) => Float32Array.from({ length: Math.round(bars * 240 / bpm * RATE) }, (_, i) => 0.2 * Math.sin(2 * Math.PI * hz * i / RATE))
   const tracks = [track('One', 120, 17, 1), track('Two', 120, 17)]
