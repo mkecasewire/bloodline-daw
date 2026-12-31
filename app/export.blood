@@ -134,6 +134,8 @@ pub struct ExportState {
     /// The artist and the album are remembered, unlike the others.
     pub artist: ui.TextField = ui.TextField {}
     pub album: ui.TextField = ui.TextField {}
+    // The remembered artist while that of the credits stands in its place, so that it is not carried into other songs.
+    priv own_artist: Option<str> = .None
     pub year: ui.TextField = ui.TextField {}
     pub key: ui.TextField = ui.TextField {}
     /// The name of the picture, which the host keeps.
@@ -188,6 +190,7 @@ priv struct SavedExportPrefs {
     film_plain: bool = false
     place: bool = true
     artist: str = ""
+    own_artist: Option<str> = .None
     album: str = ""
 }
 
@@ -232,9 +235,13 @@ priv struct ExportRequest {
     markers: Vec<ExportMarker>
     title: str
     artist: str
+    own_artist: Option<str>
     album: str
     year: str
     key: str
+    /// From the credits. The code belongs to the whole recording, so a part or a video goes without it.
+    composer: str
+    isrc: str
     bpm: f64
 }
 
@@ -260,6 +267,12 @@ pub fn Model.open_export(mut m: Model) {
         m.export_ui.episode.set("")
         m.export_ui.goal = .Off
         m.export_ui.titled = name.clone()
+    }
+    let credits = m.song.credits()
+    if m.export_ui.own_artist.clone() is .Some(own) { m.export_ui.artist.set(own); m.export_ui.own_artist = .None }
+    if !credits.artist.is_empty() {
+        m.export_ui.own_artist = .Some(m.export_ui.artist.value.clone())
+        m.export_ui.artist.set(credits.artist)
     }
     m.export_ui.ableton = false
     m.release.open = m.release.running
@@ -341,7 +354,8 @@ pub fn Model.load_export_prefs(mut m: Model, json: [u8]) -> bool {
     m.export_ui.with_film = saved.with_film
     m.export_ui.film_plain = saved.film_plain
     m.export_ui.no_place = !saved.place
-    m.export_ui.artist.set(saved.artist)
+    m.export_ui.artist.set(saved.own_artist.clone() ?? saved.artist)
+    m.export_ui.own_artist = .None
     m.export_ui.album.set(saved.album)
     m.stale = true
     true
@@ -553,6 +567,9 @@ priv fn clear_export_result(mut e: ExportState) {
         e.note = ""
     }
 }
+
+/// The artist that is remembered on this computer. That of the credits belongs to one song and goes only into its exported files.
+pub fn Model.known_artist(m: Model) -> str { m.export_ui.own_artist.clone() ?? m.export_ui.artist.value.clone() }
 
 /// Types into one of the details.
 pub fn Model.type_export(mut m: Model, field: ExportDetail, change: ui.FieldChange) {
@@ -840,12 +857,18 @@ pub fn Model.export_settings_json(m: Model) -> str {
         markers: [ExportMarker { name: x.name.clone(), s: session.beats_to_seconds(x.beat, m.bpm()) } for x in m.song.project().markers]
         title: m.export_ui.title.value.clone()
         artist: m.export_ui.artist.value.clone()
+        own_artist: m.export_ui.own_artist.clone()
         album: m.export_ui.album.value.clone()
         year: export_year(m.export_ui)
         key: export_key(m.export_ui)
+        composer: m.song.credits().composer()
+        isrc: m.export_isrc()
         bpm: steady_bpm(m, first, session.seconds_to_beats(end_s, m.bpm()))
     })
 }
+
+// The code that the files get, or nothing.
+priv fn Model.export_isrc(m: Model) -> str { if m.export_effective_range() is .Song && !m.export_is_film() && !m.export_ui.stems { m.song.credits().isrc_code() } else { "" } }
 
 /// Formats a byte count cleanly for display.
 pub fn format_bytes(bytes: u64) -> str {
@@ -1197,7 +1220,7 @@ pub fn draw_export(mut v: ui.View<Msg>, m: Model) {
 priv fn draw_details(mut v: ui.View<Msg>, m: Model) {
     let e = m.export_ui
     let speech = m.export_effective_range() is .Song && !m.export_is_film() && !e.dawproject
-    let h = if speech { 398.0 } else { 330.0 }
+    let h = if speech { 398.0 } else { 330.0 } + if m.song.credits().is_empty() { 0.0 } else { 24.0 }
     panel(mut v, m, (m.w - EXPORT_W) / 2.0, std.f64.max(40.0, (m.h - h) / 2.0), EXPORT_W, h) { mut v =>
         let pad = ui.Insets { left: 16.0, top: 14.0, right: 16.0, bottom: 14.0 }
         v.stack("dialog", ui.Box { w: .Fill, h: .Fill }) { mut v =>
@@ -1239,6 +1262,11 @@ priv fn draw_details(mut v: ui.View<Msg>, m: Model) {
                     v.text_box("name", e.picture, .Fill, px(16.0), label_style)
                 }
             }
+            let known: Vec<str> = []
+            let composer = m.song.credits().composer()
+            if !composer.is_empty() { known.push("Composer: $composer") }
+            if !m.export_isrc().is_empty() { known.push("ISRC: ${m.export_isrc()}") }
+            if !known.is_empty() { v.text_box("credits", "From Credits  \u{00b7}  ${std.text.join(known, "  \u{00b7}  ")}", .Fill, px(16.0), label_style) }
             v.space()
             v.row("buttons", ui.Box { h: px(26.0), gap: 8.0, align: .Center }) { mut v =>
                 line(mut v, "tempo", "A steady tempo is written too. Artist and album are remembered.", 11.0, 0, DIM_TEXT)
