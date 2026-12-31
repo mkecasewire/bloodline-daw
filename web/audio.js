@@ -266,7 +266,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
   const gave = new Set()
 
   // The driver can supply a song clock while the context still plays previews.
-  const clock = () => ensureContext()
+  const clock = () => driver?.clock ?? ensureContext()
 
   function ensureContext() {
     if (context) return context
@@ -288,7 +288,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     const back = why => {
       if (mine !== switchNumber) return
       useDriver(null)
-      report('The driver stopped, so sound is playing through the browser again.')
+      report(output ? 'The driver stopped, so sound is playing through the browser again.' : why)
       settings.onGone?.(why)
     }
     if (driver) {
@@ -953,7 +953,6 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     running: () => (driver?.clock ?? context)?.state === 'running' && !failed,
     useDriver,
     driver: () => driver,
-    clock: () => driver?.clock ?? ensureContext(),
 
     context: ensureContext,
 

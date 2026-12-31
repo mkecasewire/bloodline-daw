@@ -3,14 +3,19 @@ import { connectCompanion } from './companion.js'
 
 const HEAD = 48, BLOCK = 128
 const channels = count => Array.from({ length: count }, () => new Float32Array(BLOCK))
+const packetFrames = buffer => buffer * Math.ceil(BLOCK / buffer)
 const list = numbers => numbers.join(',') || '-'
 
 // Two late answers in ten seconds buy one buffer more for the rest of this run.
 export function driverMargin(rate, buffer) {
   const max = Math.floor(rate * 0.04)
+  // The driver has advanced by a packet already. A partial final block needs the next packet too.
+  const step = packetFrames(buffer)
+  const least = step % BLOCK ? 2 * step : step
+  if (least > max) throw Error('Choose a smaller driver buffer to fit the 40 ms margin.')
   let previous = -Infinity
   return {
-    frames: Math.ceil(rate * 0.008),
+    frames: Math.max(least, Math.ceil(rate * 0.008)),
     late(count, now) {
       if (count < 2 && now - previous > 10000) {
         previous = now
@@ -27,7 +32,7 @@ export function driverMargin(rate, buffer) {
 // Give exactly the same blocks to both processors. A packet need not end on a block boundary.
 // If it doesn't, finish the packet with the next inputs before sending it back.
 function renderDriver({ rate, buffer, inputs, outputs }, preview) {
-  const step = buffer * Math.ceil(BLOCK / buffer)
+  const step = packetFrames(buffer)
   const input = channels(inputs.length)
   const main = channels(2), song = channels(32), second = channels(2)
   const engineIn = [input], engineOut = [main, song, second]
@@ -111,12 +116,12 @@ async function start({ key, id, rate, buffer, inputs, outputs, beside }) {
   // The preview bridge is optional on builds that have only the engine.
   const bridge = await import('./beside.js').catch(() => null)
   if (bridge) preview = new bridge.BesideMixer(beside, rate)
-  const margin = driverMargin(rate, buffer)
+  let margin
   const onEvent = event => {
     if (event.event !== 'driver') return
     if (event.gone) return gone(Error(event.why || 'The driver stopped.'))
     if (event.reset) return postMessage({ type: 'reset' })
-    if (event.late > 0) {
+    if (margin && event.late > 0) {
       const frames = margin.late(event.late, performance.now())
       if (frames) page.driver(`margin ${frames}`).catch(gone)
       postMessage({ type: 'late', late: event.late, margin: margin.frames })
@@ -135,6 +140,7 @@ async function start({ key, id, rate, buffer, inputs, outputs, beside }) {
     inputs.some(i => i >= device.inputs.length) || outputs.some(i => i >= device.outputs.length)) {
     throw Error('These settings are not available on the driver.')
   }
+  margin = driverMargin(rate, buffer)
   render = renderDriver({ rate, buffer, inputs, outputs }, preview)
   const info = await page.driver(`start ${rate} ${buffer} ${margin.frames} ${list(inputs)} ${list(outputs)}`)
   if (info.rate !== rate || info.buffer !== buffer) throw Error('The driver changed its rate or buffer size.')

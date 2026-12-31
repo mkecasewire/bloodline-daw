@@ -23,12 +23,12 @@ test('driver margin needs two misses in ten seconds and stops at 40 ms', () => {
 })
 
 // Run the browser worker unchanged, using a spare local port instead of the companion's.
-function browserWorker(port) {
+function browserWorker(port, socket = `class extends WebSocket { constructor() { super('ws://127.0.0.1:${port}/') } }`) {
   return class {
     constructor(url) {
       const code = `
         import { parentPort } from 'node:worker_threads'
-        globalThis.WebSocket = class extends WebSocket { constructor() { super('ws://127.0.0.1:${port}/') } }
+        globalThis.WebSocket = ${socket}
         globalThis.postMessage = data => parentPort.postMessage(data)
         await import('${url}')
         parentPort.on('message', data => globalThis.onmessage({ data }))`
@@ -145,4 +145,31 @@ test('a lost driver opens a fresh browser engine and reports it once', async t =
   assert.ok(browser)
   assert.equal(notices.length, 1)
   assert.match(notices[0], /browser/)
+})
+
+test('a driver offering a buffer beyond the 40 ms limit leaves browser sound alone', async t => {
+  const { Worker, AudioContext } = globalThis
+  t.after(() => Object.assign(globalThis, { Worker, AudioContext }))
+  globalThis.AudioContext = class { addEventListener() {} }
+  globalThis.Worker = browserWorker(0, `class {
+    constructor() { queueMicrotask(() => this.onopen()) }
+    send(text) {
+      const [re, word, verb] = text.split(' ')
+      const reply = word === 'hello' ? { version: 1, paired: true, drivers: true }
+        : verb === 'open' ? { rates: [48000], buffers: [2048, 1000], listening: true, inputs: ['A', 'B'], outputs: ['A', 'B'] }
+        : { error: 'The worker should never start this driver.' }
+      queueMicrotask(() => this.onmessage({ data: JSON.stringify({ re: Number(re), ...reply }) }))
+    }
+    close() {}
+  }`)
+  const notices = []
+  const audio = createAudio({ report: text => notices.push(text) })
+  const previous = audio.context()
+  for (const buffer of [2048, 1000]) {
+    assert.equal(await audio.useDriver({ ...settings, buffer }), null)
+    assert.equal(audio.clock(), previous)
+    assert.match(notices.pop(), /smaller driver buffer/)
+  }
+  assert.equal(driverMargin(48000, 1024).frames, 1024)
+  assert.equal(driverMargin(48000, 480).frames, 960)
 })
