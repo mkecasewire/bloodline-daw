@@ -226,8 +226,8 @@ name if you want it. Any other change ends comparing too, and your song is as be
 
 Play the song and open an effect. The line above its controls shows what it does to the sound:
 
-- **Turns down** shows how much a compressor, limiter, gate, de-esser, multiband compressor, dynamic EQ, **Drum bus** or **Duck to the
-  beat** lowers the sound now. The mark, and the number after **most**, show the most of the last three seconds.
+- **Turns down** shows how much a compressor, limiter, gate, de-esser, multiband compressor, dynamic EQ, **Drum bus**, **Glue** or
+  **Duck to the beat** lowers the sound now. The mark, and the number after **most**, show the most of the last three seconds.
 - **In** and **Out** are the levels before and after the effect. After three seconds you also read how much louder or
   quieter the effect makes the sound.
 - **Match level** changes the output of the effect by that difference. Louder often seems better, so match the level first
@@ -287,6 +287,13 @@ In a narrow window some of the numbers are left out.
 | **Bass and air** | Add overtones that the sound does not have yet, so that a deep bass is heard on a phone and a dull recording opens up. |
 | **Width** | Make a mono sound wide so that nothing is lost on a phone, or tame one that is too wide. |
 | **Freeze and blur** | Hold a moment of the sound, smear it, or keep only its strongest tones. |
+| **Glue** | Hold drums, voices or the whole mix together. It turns loud moments down slowly and gently. |
+
+**Glue** belongs on a group or on **Main**. Lower **Threshold** until it turns down by 2 to 4 dB at the loudest moments. With
+**Release** on **Adaptive** it lets go quickly after a single hit and slowly after a long loud part. **At most** limits how far it
+goes. Raise **Less bass** if the kick pulls everything else down: it then hears less of what is below that frequency, but the bass
+itself stays. **Mid/side** treats the middle and the sides apart. **Colour** adds overtones while it turns down. It can follow
+another track, like the **Compressor**.
 
 **Mix** blends the original and processed sounds. On Chorus, Flanger and Phaser,
 turn on **Sync** to set the sweep in **Beats** instead of using **Rate**.

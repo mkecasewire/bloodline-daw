@@ -222,6 +222,9 @@ selected, only those change.
 Notes that would lie outside the clip or the keyboard are left out, and the panel says how many.
 **Vary a little** uses the same chances for the same **Seed**; change it for another version.
 
+To have all notes of a track fit the chords of the song while it plays, use the effect
+**Follow the chords**. See [Chords of the song](chords.md).
+
 ## Choose which notes play, or hold them
 
 Open **FX** on an instrument track, press **+ Add** and choose **Notes: Which notes**. It works for clips, the launcher and
@@ -260,6 +263,26 @@ These settings make the small differences:
 
 Keys that you play live are spread in the order you press them, as fast as a chord of four. If the next chord begins before a strum has
 ended, the notes that still wait play at once, so two chords never mix. All settings [can be automated](automation.md).
+
+## Play chords in a rhythm
+
+The effect on notes **Rhythm** plays the chords you hold in a rhythm, all their notes together. The notes in your clips stay long and
+easy to change.
+
+1. Open **FX** on the track, press **+ Add** and choose **Notes: Rhythm**.
+2. Choose a **Rhythm**, from **Offbeats** and **Reggae skank** to **Tresillo**, **Bossa nova** and **Two-step garage**. **Waltz** suits
+   bars of 3/4, **Six-eight** and **Twelve-beat bell** suit 6/8 and 12/8, and **Seven-eight** suits 7/8.
+3. **Length** makes the hits short or long. **Accents** says how much softer the other hits are, and **Swing** delays every
+   second step.
+4. **Bass** gives the lowest note a rhythm of its own, so that one chord plays the bass too. **Held** lets it sound
+   until you let go.
+
+**Spread evenly** puts a number of **Hits** over the **Steps** as evenly as it can: 3 over 8 is a tresillo. **Turn** begins any
+rhythm some steps later. For a rhythm of your own choose **Own steps**, set **Steps** and press the numbered
+buttons: each goes from **Off** to **Hit**, **Hold** and **Accent**. **Step** and **Feel** set how long one lasts.
+
+The steps count from the beginning of the song. Keys that you play live join a hit that already sounds, so you need not be
+exactly in time.
 
 ## Swing, or the feel of another clip
 

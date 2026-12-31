@@ -1,0 +1,187 @@
+/// A slow and gentle compressor for groups and the whole mix.
+///
+/// The peak level goes through a static curve with a soft knee, limited to the most it may turn down. The result is
+/// smoothed in dB, first by the release and then by the attack (the "smooth decoupled" detector of Giannoulis, Massberg
+/// and Reiss, JAES 2012). Both times are the time to cover 63% of the way.
+///
+/// The adaptive release falls quickly, but only to a share of a slow average of the reduction. A short peak hardly moves
+/// that average, so the sound is back at once; after a long loud part it comes back over seconds.
+///
+/// Both sides get the same gain, or the middle and the sides one each. The colour is one gain for both sides too,
+/// from their common power, so that it does not move anything to the side.
+namespace fx
+
+/// Width of the knee in dB, half of it on each side of the threshold.
+priv const GLUE_KNEE_DB: f64 = 6.0
+/// The adaptive release: its fast part, the average it falls back to, and how much of that counts.
+priv const GLUE_FAST_MS: f64 = 80.0
+priv const GLUE_SLOW_MS: f64 = 600.0
+priv const GLUE_SHARE: f64 = 0.7
+/// How far the colour bends at most, and the reduction in dB that brings half of it.
+priv const GLUE_BEND: f64 = 0.6
+priv const GLUE_PUSHED_DB: f64 = 6.0
+
+/// How much one part of the sound is turned down, in dB.
+@derive(Copy)
+priv struct GluePart {
+    /// After the release, the slow average of that, and after the attack.
+    held: f64 = 0.0
+    slow: f64 = 0.0
+    now: f64 = 0.0
+}
+
+priv struct BusGlue {
+    rate: f64
+    threshold: Glide = Glide {}
+    /// How many dB come off per dB above the threshold: 1 - 1/ratio.
+    slope: Glide = Glide {}
+    most: Glide = Glide {}
+    makeup: Glide = Glide {}
+    mix: Glide = Glide {}
+    /// 1 for the middle and the sides apart.
+    apart: Glide = Glide {}
+    colour: Glide = Glide {}
+    /// Peak level below which nothing is turned down.
+    open: f32 = 0.0
+    attack: f64 = 0.0
+    release: f64 = 0.0
+    /// `GLUE_SHARE`, or 0 with a fixed release.
+    share: f64 = 0.0
+    charge: f64
+    /// The low cut on what it hears, one filter for each channel.
+    low_cut: f64 = catalog.LOW_CUT_OFF
+    cuts: [Svf64; 2]
+    /// Left and right or the middle and the sides.
+    parts: [GluePart; 2]
+    frame: u64 = 0
+}
+
+priv fn new_bus_glue(rate: f64) -> BusGlue {
+    BusGlue { rate, charge: 1.0 - decay_of(GLUE_SLOW_MS, rate), parts: [GluePart {}; 2], cuts: [Svf64 {}; 2] }
+}
+
+priv fn bus_glue_set(mut u: BusGlue, index: u64, value: f64, snap: bool) {
+    let n = if snap { 0u64 } else { frames_in(GLIDE_S, u.rate) }
+    match index {
+        catalog.GLUE_THRESHOLD => glide_to(mut u.threshold, value, n)
+        catalog.GLUE_RATIO => glide_to(mut u.slope, 1.0 - 1.0 / catalog.GLUE_RATIOS[value.to_u64()], n)
+        catalog.GLUE_ATTACK => { u.attack = decay_of(catalog.GLUE_ATTACKS[value.to_u64()], u.rate) }
+        catalog.GLUE_RELEASE => {
+            let i = value.to_u64()
+            let adapts = i == catalog.GLUE_RELEASES.len()
+            u.release = decay_of(if adapts { GLUE_FAST_MS } else { catalog.GLUE_RELEASES[i] }, u.rate)
+            u.share = if adapts { GLUE_SHARE } else { 0.0 }
+        }
+        catalog.GLUE_MAKEUP => glide_to(mut u.makeup, db_to_gain(value), n)
+        catalog.GLUE_MIX => glide_to(mut u.mix, value / 100.0, n)
+        catalog.GLUE_MOST => glide_to(mut u.most, value, n)
+        catalog.GLUE_LOW_CUT => {
+            // Automation repeats values that stay the same.
+            if value == u.low_cut { return }
+            for f in mut u.cuts {
+                if u.low_cut == catalog.LOW_CUT_OFF { svf64_reset(mut f) }
+                svf64_tune(mut f, u.rate, value, std.f64.sqrt(0.5))
+            }
+            u.low_cut = value
+        }
+        catalog.GLUE_APART => glide_to(mut u.apart, value, n)
+        _ => glide_to(mut u.colour, value / 100.0, n)
+    }
+    u.find_open()
+}
+
+priv fn BusGlue.find_open(mut u: BusGlue) { u.open = db_to_gain(u.threshold.now - 0.5 * GLUE_KNEE_DB).to_f32() }
+
+priv fn bus_glue_reset(mut u: BusGlue) {
+    glide_to(mut u.threshold, u.threshold.target, 0)
+    glide_to(mut u.slope, u.slope.target, 0)
+    glide_to(mut u.most, u.most.target, 0)
+    glide_to(mut u.makeup, u.makeup.target, 0)
+    glide_to(mut u.mix, u.mix.target, 0)
+    glide_to(mut u.apart, u.apart.target, 0)
+    glide_to(mut u.colour, u.colour.target, 0)
+    for f in mut u.cuts { svf64_reset(mut f) }
+    u.find_open()
+    u.parts = [GluePart {}; 2]
+    u.frame = 0
+}
+
+priv fn bus_glue_reduction(u: BusGlue) -> f32 { std.num.max(u.parts[0].now, u.parts[1].now).to_f32() }
+
+/// The static curve: dB to take off at a peak level.
+@inline
+priv fn BusGlue.curve(u: BusGlue, peak: f32) -> f64 {
+    if peak <= u.open { return 0.0 }
+    let over = 6.020599913279624 * std.f32.log2(peak).to_f64() - u.threshold.now
+    let half = 0.5 * GLUE_KNEE_DB
+    let cut = if over >= half { over } else { std.num.max(0.0, over + half) * std.num.max(0.0, over + half) / (4.0 * half) }
+    std.num.min(u.most.now, u.slope.now * cut)
+}
+
+/// One frame of the release and the attack towards `want`.
+@inline
+priv fn glue_follow(mut p: GluePart, want: f64, attack: f64, release: f64, share: f64, charge: f64) {
+    p.slow += charge * (p.held - p.slow)
+    let rest = std.num.min(p.held, share * p.slow)
+    p.held = std.num.max(want, rest + release * (p.held - rest))
+    p.now = p.held + attack * (p.now - p.held)
+    if p.held < 1.0e-9 && p.slow < 1.0e-9 && p.now < 1.0e-9 { p = GluePart {} }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn bus_glue_process(mut u: BusGlue, mut left: [f32], mut right: [f32], key: Option<([f32], [f32])>) {
+    let limit = LARGEST_F32.to_f64()
+    let cuts = u.low_cut != catalog.LOW_CUT_OFF
+    for i in 0..left.len() {
+        if u.threshold.left > 0 || u.slope.left > 0 || u.most.left > 0 {
+            let _ = glide_next(mut u.threshold)
+            let _ = glide_next(mut u.slope)
+            let _ = glide_next(mut u.most)
+            u.find_open()
+        }
+        let makeup = glide_next(mut u.makeup)
+        let mix = glide_next(mut u.mix)
+        let apart = glide_next(mut u.apart)
+        let colour = glide_next(mut u.colour)
+
+        // What it hears: its own sound or that of another track.
+        let (x, y) = if key is .Some((a, b)) { (finite(a[i]), finite(b[i])) } else { (left[i], right[i]) }
+        let a = within(x, LOUDEST)
+        let b = within(y, LOUDEST)
+        if cuts {
+            a = svf64_step(mut u.cuts[0], a.to_f64()).2.to_f32()
+            b = svf64_step(mut u.cuts[1], b.to_f64()).2.to_f32()
+        }
+        let first = if apart < 1.0 { u.curve(std.num.max(a.abs(), b.abs())) } else { 0.0 }
+        let second = first
+        if apart > 0.0 {
+            first += apart * (u.curve(0.5 * (a + b).abs()) - first)
+            second += apart * (u.curve(0.5 * (a - b).abs()) - second)
+        }
+        glue_follow(mut u.parts[0], first, u.attack, u.release, u.share, u.charge)
+        glue_follow(mut u.parts[1], second, u.attack, u.release, u.share, u.charge)
+
+        u.frame += 1
+        if u.frame % 64 == 0 {
+            for f in mut u.cuts { svf64_flush(mut f) }
+        }
+        if mix == 0.0 { continue }
+
+        let (cut, other) = (u.parts[0].now, u.parts[1].now)
+        // 0.16609640474 = log2(10) / 20
+        let middle = audio.fast_exp2((cut * -0.16609640474).to_f32()).to_f64()
+        let sides = if other == cut { middle } else { audio.fast_exp2((other * -0.16609640474).to_f32()).to_f64() }
+        let (own, across) = (0.5 * (middle + sides), 0.5 * (middle - sides))
+        let (l, r) = (left[i].to_f64(), right[i].to_f64())
+        let (wet_l, wet_r) = (l * own + r * across, r * own + l * across)
+        let gain = makeup
+        let pushed = 0.5 * (cut + other)
+        if colour > 0.0 && pushed > 0.0 {
+            // x - bend * x^3 / (1 + x^2) for the same sound on both sides: odd overtones, and never more than comes in.
+            let power = 0.5 * (wet_l * wet_l + wet_r * wet_r)
+            gain *= 1.0 - GLUE_BEND * colour * pushed / (pushed + GLUE_PUSHED_DB) * power / (1.0 + power)
+        }
+        left[i] = std.num.clamp(l * (1.0 - mix) + wet_l * gain * mix, -limit, limit).to_f32()
+        right[i] = std.num.clamp(r * (1.0 - mix) + wet_r * gain * mix, -limit, limit).to_f32()
+    }
+}
