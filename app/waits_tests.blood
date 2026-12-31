@@ -30,6 +30,7 @@ test "the reason and the explanation fit into two lines of a window of 1,024" {
     let room = 1024.0 - 12.0 - 188.0 - SWITCH_ROOM
     let kinds: Vec<u32> = []
     for k in catalog.EFFECTS { kinds.push(k) }
+    for k in catalog.NOTE_EFFECTS { kinds.push(k) }
     for k in catalog.INSTRUMENTS { kinds.push(k) }
     let long: Vec<str> = []
     for kind in kinds {

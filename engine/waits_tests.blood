@@ -32,6 +32,7 @@ priv fn wait_set(mut effects: Vec<fx.Device>, mut players: Vec<synth.Instrument>
 
 // Both sides of what a device makes with some settings, which change at two times.
 priv fn wait_render(kind: u32, values: [f64], turn: Option<(u32, f64)>, change: Option<(u32, f64)>, sound: ([f32], [f32])) -> Vec<f32> {
+    if notefx.kind_of(kind) is .Some(k) { return wait_notes(k, values) }
     let left = sound.0.to_vec()
     let right = sound.1.to_vec()
     let effects: Vec<fx.Device> = []
@@ -62,6 +63,27 @@ priv fn wait_render(kind: u32, values: [f64], turn: Option<(u32, f64)>, change: 
     }
     for x in right { left.push(x) }
     left
+}
+
+// The notes that an effect on notes makes of three chords and a run in eight beats, four numbers for each.
+priv fn wait_notes(kind: notefx.Kind, values: [f64]) -> Vec<f32> {
+    let out: Vec<f32> = []
+    let .Some(e) = move notefx.Effect.new(kind, WAIT_RATE.to_f64()) else { return out }
+    for i in 0..values.len() { let _ = e.set(i.to_u32(), values[i]) }
+    let major = notefx.Harmony { chord: 0b10010001, scale: notefx.scale_bits(0, 0) }
+    if kind is .FollowChords | .Canon { let _ = e.follow([(notefx.SONG_HARMONY, [(0.0, major.word()), (2.0, notefx.Harmony { chord: 0b1000100001, root: 5, bass: 5, ..major }.word())])]) }
+    // Block, key, strength and whether it goes down.
+    let keys: [(u64, u32, f64, bool); 18] = [
+        (0, 48, 0.9, true), (0, 60, 0.5, true), (0, 64, 0.3, true), (0, 67, 0.8, true), (70, 48, 0.0, false), (70, 60, 0.0, false)
+        (75, 64, 0.0, false), (80, 67, 0.0, false), (100, 61, 0.2, true), (125, 61, 0.0, false), (125, 66, 0.7, true), (150, 66, 0.0, false)
+        (200, 41, 0.6, true), (200, 57, 1.0, true), (200, 72, 0.4, true), (260, 41, 0.0, false), (260, 57, 0.0, false), (300, 72, 0.0, false)
+    ]
+    for at in 0..400u64 {
+        let input = [notefx.Event { frame: 0, pitch: k.1, velocity: k.2, on: k.3 } for k in keys if k.0 == at]
+        assert e.process(input, notefx.Time { beat: at.to_f64() / 50.0, playing: true }, WAIT_BLOCK)
+        for x in e.events() { for n in [(at * WAIT_BLOCK + x.frame).to_f32(), x.pitch.to_f32(), x.velocity.to_f32(), if x.on { 1.0f32 } else { 0.0 }] { out.push(n) } }
+    }
+    out
 }
 
 // Another value of a setting, far enough from the old one to be heard.
@@ -103,6 +125,7 @@ priv fn wait_meet(kind: u32, ps: [catalog.Param], mut values: Vec<f64>, index: u
 }
 
 priv fn wait_apart(a: [f32], b: [f32]) -> f32 {
+    if a.len() != b.len() { return 1.0 }
     let most = 0.0f32
     for i in 0..a.len() { most = std.num.max(most, (a[i] - b[i]).abs()) }
     most
@@ -172,5 +195,12 @@ test "a setting of an instrument that waits for another is silent until then" {
     let list: Vec<u32> = []
     for k in catalog.INSTRUMENTS { list.push(k) }
     let faults = wait_faults(list, 3)
+    assert faults == ""
+}
+
+test "a setting of an effect on notes that waits for another is silent until then" {
+    let list: Vec<u32> = []
+    for k in catalog.NOTE_EFFECTS { list.push(k) }
+    let faults = wait_faults(list, 8)
     assert faults == ""
 }
