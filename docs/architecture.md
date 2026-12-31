@@ -3261,7 +3261,8 @@ alike_nearest(want: [f32], all: [f32], mut out: [f64]) -> u32                  p
   page itself only decodes. Closing the panel stops after the files under way.
 - Descriptions stay in the database `bloodline-alike-2`, a file by its path with size and date. It is described anew if those have changed,
   which is looked at once after its folder was read. Files of the companion app come whole, so what is kept for them stays.
-  **Raise the number in the name of the database when `alike/` describes sounds differently.**
+  **Raise the number in the name of the database when `alike/` describes sounds differently**, and put the last name into
+  `OLD_DATABASE`, which is deleted once the new one opens.
 - On a pad each choice is a wish with the goal `Similar`. Its recording goes on the pad in a trial (`Session.begin_trial`) that restarts for each,
   so "Keep it" makes one undo step, and closing the panel or moving something on a controller cancels. `Model.saved` leaves out what is
   being tried. After a sound that could not be had, the one on the pad is the chosen one again.
@@ -3344,7 +3345,7 @@ place in seconds of the clip. The worker repairs only the part the clip plays, s
 
 ```
 repair_tone(left: [f32], right: [f32], rate: u32, at: f64, hz: f64, mut out: [f64]) -> u32     finds and follows a tone
-repair_paint(mut left: [f32], mut right: [f32], rate: u32, points: [f64], partials: f64, gain: f64) -> u32    0 done, 1 refused, 2 too large
+repair_paint(mut left: [f32], mut right: [f32], rate: u32, points: [f64], partials: f64, gain: f64) -> u32    0 done, 1 refused, 2 too large, 3 far too loud
 ```
 
 The panel keeps a list of shapes, and every change starts the `paint` job with all of them. A shape has its points as

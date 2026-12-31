@@ -222,8 +222,8 @@ priv fn rest_paint(mut m: Model) {
 }
 
 /// Takes what became of the last shape: the overtones and the way of a tone, as `repair_tone` writes them but in seconds of the
-/// clip. Or one number: 0 for no tone there, -1 for a shape that is too large and -2 for one that changed nothing; such a shape
-/// is forgotten. False, changing nothing, unless the panel is open on this clip and every number makes sense.
+/// clip. Or one number: 0 for no tone there, -1 for a shape that is too large, -2 for one that changed nothing and
+/// -3 for a recording that is far too loud; such a shape is forgotten. False, changing nothing, unless the panel is open on this clip and every number makes sense.
 @export("app_paint_found")
 pub fn app_paint_found(handle: u64, clip: u32, words: [f64]) -> bool {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
@@ -239,6 +239,7 @@ priv fn take_paint_found(mut m: Model, clip: u32, words: [f64]) -> bool {
         let note = if words[0] == 0.0 { "No steady tone was found there. Zoom in and click right on its lowest line." }
             else if words[0] == -1.0 { "This shape is too large to work out at once. Draw it in parts, or less high." }
             else if words[0] == -2.0 { "Nothing there is louder than what is around it. To make it quieter, choose Turn down." }
+            else if words[0] == -3.0 { "This recording is far too loud to repair, by more than 100 dB. Bring it in again at a normal level." }
             else { return false }
         m.paint.steps.truncate(n - 1)
         // The result holds the shapes before it.

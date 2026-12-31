@@ -59,11 +59,12 @@ function findTone(x, [left, right = NONE], rate, at, hz) {
   }
 }
 
-// Writes the result over the channels: 0, or -1 if the place is too large and -2 if nothing changed.
+// Writes the result over the channels: 0, or -1 if the place is too large, -2 if nothing changed and -3 if the audio is far too loud.
 function paint(x, channels, rate, points, partials, gain) {
   return lend(x, [channels[0], channels[1] ?? NONE, points], (left, frames, right, other, at, count) => {
     const problem = x.repair_paint(left, frames, right, other, rate, at, count, partials, gain)
     if (problem === 2) return -1
+    if (problem === 3) return -3
     if (problem) throw Error('This place could not be worked on')
     let changed = false
     for (const [c, data] of channels.entries()) {
