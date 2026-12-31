@@ -62,14 +62,20 @@ priv fn deep_lows(xs: [f32], rate: f64) -> Vec<f32> {
     } for x in xs]
 }
 
-/// What the lows below 80 Hz gained at least, in dB, in any stretch of so many seconds in which there are some, and what they gained in all.
-priv fn deep_gained(before: [f32], after: [f32], rate: f64, stretch: f64) -> (f64, f64) {
+/// Every complete hit or note must keep at least its original power below 80 Hz. Also measure the weakest
+/// 50 ms of the transition from one sound to the next, and the gain across the whole phrase, in dB.
+priv fn deep_gained(before: [f32], after: [f32], rate: f64, every: f64) -> (f64, f64) {
     let (a, b) = (deep_lows(before, rate), deep_lows(after, rate))
-    let n = (stretch * rate).to_u64()
+    let each = (every * rate).to_u64()
+    for i in 0..a.len() / each {
+        let at = i * each
+        assert power(b[at..at + each]) >= power(a[at..at + each])
+    }
+    let n = (0.05 * rate).to_u64()
     let most = 0.0f64
     for i in 0..a.len() / n { most = std.num.max(most, power(a[i * n..i * n + n])) }
     let least = 100.0f64
-    for i in 0..4 * (a.len() / n) - 4 {
+    for i in 0..4 * (a.len() / n) - 3 {
         let at = i * n / 4
         let was = power(a[at..at + n])
         if was > 1.0e-4 * most { least = std.num.min(least, 10.0 * std.f64.log10(power(b[at..at + n]) / was)) }
@@ -104,6 +110,14 @@ test "a kick ends on its note, and outside the range nothing is added" {
         let (hz, rest) = deep_pitch(deep_plays(48_000.0, all, input)[14_400..], 48_000.0)
         assert std.f64.abs(hz - want) < 0.15 && rest < 0.03
     }
+    // Neither B0 below From nor D#2 above To may pull the tail outside the chosen range.
+    for note in [1.0f64, 17.0] {
+        let input = deep_kicks(48_000.0, 1.0, 1.0, 55.0, 0.05)
+        let settings = [(catalog.DEEP_WAY, catalog.DEEP_KICKS), (catalog.DEEP_NOTE, note), (catalog.DEEP_FALL, 2.0),
+            (catalog.DEEP_FROM, 40.0), (catalog.DEEP_TO, 65.0), (catalog.DEEP_LISTEN, 1.0)]
+        let (hz, _) = deep_pitch(deep_plays(48_000.0, settings, input)[14_400..], 48_000.0)
+        assert hz > 40.0 && hz < 65.0
+    }
     // Half of 41.2 Hz is below 30 Hz, and half of 196 Hz above 80 Hz.
     for hz in [41.2f64, 196.0] {
         let input = deep_notes(48_000.0, [hz, hz], 1.0)
@@ -123,17 +137,17 @@ test "the deep end does not cancel the lows of a kick or a bass" {
             if (every < 0.5 || rate != 48_000.0) && (note == 4.0 || last == 50.0) { continue }
             let input = deep_kicks(rate, 1.2, every, last, body)
             let out = deep_plays(rate, [(catalog.DEEP_WAY, catalog.DEEP_KICKS), (catalog.DEEP_LEVEL, 100.0), (catalog.DEEP_FALL, 0.6), (catalog.DEEP_NOTE, note), (catalog.DEEP_TO, 90.0)], input)
-            let (least, all) = deep_gained(input, out, rate, 0.05)
+            let (least, all) = deep_gained(input, out, rate, every)
             // Where hits follow fast, the old tone and the new kick share a few milliseconds.
-            assert least > if every < 0.5 { -0.6 } else { -0.3 }
+            assert least > if every < 0.5 { -0.45 } else { -0.2 }
             assert all > 4.5
         } } }
     }
     for way in [catalog.DEEP_OCTAVE, catalog.DEEP_SAME] { for low in [1.0f64, 0.3, 0.1] {
         let input = deep_notes(48_000.0, [41.2, 65.41, 82.41, 98.0, 110.0, 146.83, 55.0, 73.42], low)
         let out = deep_plays(48_000.0, [(catalog.DEEP_WAY, way), (catalog.DEEP_LEVEL, 100.0), (catalog.DEEP_TO, 100.0)], input)
-        let (least, all) = deep_gained(input, out, 48_000.0, 0.05)
-        assert least > -0.6 && all > 2.0
+        let (least, all) = deep_gained(input, out, 48_000.0, 0.5)
+        assert least > -0.45 && all > 2.0
     } }
 }
 

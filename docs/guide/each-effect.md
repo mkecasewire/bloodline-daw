@@ -284,8 +284,8 @@ A higher **Edge** makes them sharper. **Spare S sounds** holds the air back wher
 
 ## Deep end: put a low tone under a kick or a bass
 
-A thin kick or a bass that plays high can lack weight in a club. **Deep end** adds one pure tone below it, in step with the sound so
-that the two do not cancel. It is always in the middle.
+A thin kick or a bass that plays high can lack weight in a club. **Deep end** adds one pure tone in the middle.
+It follows the phase of the sound to reinforce the lows. They can dip briefly as one hit gives way to the next.
 
 1. Add **Deep end** under **Split, buses and more** and choose what it is **Made for**. **Bass, octave** follows the notes an octave lower,
    **Bass, same** follows them at their own pitch, and **Kicks** follows each hit.
@@ -294,7 +294,8 @@ that the two do not cancel. It is always in the middle.
 
 - **From** and **To** are the lowest and highest tone it may add. A note outside of them gets none. In **Bass, octave** a low E on a bass (41 Hz) would
   need 21 Hz, so nothing is added there; use **Bass, same** for such notes.
-- A kick that rings on by itself keeps its own note while it is loud. Raise **Fall** and **Deep tone** if the chosen note does not come through.
+- A kick that rings on by itself keeps its own note while it is loud. Choose an ending note inside the range or the tail will
+  stay at the pitch of the kick. Raise **Fall** and **Deep tone** if the chosen note does not come through.
 - It follows one note at a time. For chords, put it on the bass alone.
 
 **You may hear nothing at all.** Phones, laptops and small speakers cannot play these tones. Look at them instead: play the song with

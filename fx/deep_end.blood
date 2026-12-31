@@ -48,7 +48,7 @@ priv const DEEP_BASS_SEEN_S: f64 = 0.015
 priv const DEEP_FALLING_S: f64 = 0.015
 /// How fast the level of the sine follows, and how fast it makes way for a hit.
 priv const DEEP_EASE_S: f64 = 0.003
-priv const DEEP_HIT_EASE_S: f64 = 0.0015
+priv const DEEP_HIT_EASE_S: f64 = 0.0006
 /// A sound that gets this many times stronger than it was in the last moments, as a power, is a new hit or note. The old tone makes
 /// way for it, and a new one waits until its pitch and phase are clear.
 priv const DEEP_HIT: f64 = 3.0
@@ -341,7 +341,7 @@ priv fn deep_kick_tone(mut u: DeepEnd, awake: bool) -> (f64, f64) {
 
 /// Looks at the lows of this frame and says how the sine goes on until the next look.
 @budget(max_heap_allocs: 0)
-priv fn deep_look(mut u: DeepEnd, x: f64, level: f64) {
+priv fn deep_look(mut u: DeepEnd, x: f64, early: f64, level: f64) {
     svf64_flush(mut u.low1)
     svf64_flush(mut u.low2)
     let kicks = u.way == catalog.DEEP_KICKS
@@ -353,7 +353,10 @@ priv fn deep_look(mut u: DeepEnd, x: f64, level: f64) {
     u.power[1] = settle_f64(u.power[1] + share * (u.power[0] - u.power[1]))
     let loud = std.f64.sqrt(u.power[1])
     if u.power[0] < 1.5 * u.usual { u.armed = true }
-    if u.armed && u.power[0] > DEEP_HIT * u.usual && std.f64.sqrt(u.power[0]) > std.num.max(u.floor, 0.5 * u.now) {
+    // The first low pass hears a sharp attack before the slower power estimate. Fade the previous tone as soon as
+    // the new peak alone exceeds the threshold, so the tail is out of the way when the new lows arrive.
+    let attack = std.num.max(u.power[0], early * early)
+    if u.wait == 0 && u.armed && attack > DEEP_HIT * u.usual && std.f64.sqrt(attack) > std.num.max(u.floor, 0.5 * u.now) {
         u.armed = false
         u.wait = frames_in(DEEP_WAIT_S, 1.0 / look_s)
         u.hold = 0.0
@@ -373,7 +376,9 @@ priv fn deep_look(mut u: DeepEnd, x: f64, level: f64) {
     let bound = if octave { 1.0 } else if !awake { 0.0 }
         else { u.inside(own) * std.num.clamp((tone / std.num.max(std.num.max(u.now, loud * level), 1.0e-12) - 0.5) / 0.25, 0.0, 1.0) }
     let last = 440.0 * std.f64.pow(2.0, (u.note + catalog.DEEP_FIRST_KEY.to_f64() - 70.0) / 12.0)
-    let goal = if kicks && u.note > 0.0 { last + bound * (own - last) } else { own }
+    // An ending note outside the selected range leaves the tail at the pitch of the kick.
+    let tuned = kicks && u.note > 0.0 && u.inside(last) > 0.0
+    let goal = if tuned { last + bound * (own - last) } else { own }
 
     // How much is added: nothing outside the range, for what has no pitch, or for hits without a low tone.
     let clear = if !awake || u.wait > 0 { 0.0 } else if kicks { 
@@ -386,7 +391,7 @@ priv fn deep_look(mut u: DeepEnd, x: f64, level: f64) {
     if u.hold < DEEP_GONE { u.hold = 0.0 }
 
     // Where the sine goes. Outside the range an old tone ends at its own pitch.
-    let speed = if open > 0.0 || (kicks && u.note > 0.0) { TAU_F64 * goal } else { u.sine_step * u.rate }
+    let speed = if open > 0.0 || tuned { TAU_F64 * goal } else { u.sine_step * u.rate }
     let quiet = 1.0f64
     if octave {
         // Either half of a cycle of the bass will do for the start.
@@ -424,7 +429,7 @@ priv fn deep_end_process(mut u: DeepEnd, mut left: [f32], mut right: [f32]) {
         let level = glide_next(mut u.level)
         let listen = glide_next(mut u.listen)
         let mix = glide_next(mut u.mix)
-        if u.count == 0 { deep_look(mut u, low, level) }
+        if u.count == 0 { deep_look(mut u, low, once, level) }
         u.count = if u.count + 1 == u.hop { 0 } else { u.count + 1 }
         let tone = u.now * std.f64.cos(u.sine)
         u.sine += u.sine_step
