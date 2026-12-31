@@ -57,7 +57,7 @@ priv fn Model.played_track(mut m: Model, i: u64, to: Option<u32>) -> Option<u32>
     let line = sounds.PLAYED_LOOPS[i].clone()
     let kind = match line.voice { .Synth => catalog.SYNTH, .Fm => catalog.FM, .Kit => catalog.DRUM_SYNTH }
     let colour: u32 = match line.part { .Bass => 4, .Chords => 6, .Drums => 1, .Melody => 7, .Arpeggio => 3 }
-    let track = add_part(mut m, line.name, colour, PART_GAIN, kind, line.preset)
+    let track = add_part(mut m, line.name, colour, line.gain, kind, line.preset)
     match line.part {
         .Bass => add_device(mut m, track, catalog.COMPRESSOR, [(catalog.COMP_RATIO, 2.0), (catalog.COMP_THRESHOLD, -21.0)])
         .Chords => add_device(mut m, track, catalog.CHORUS, [(catalog.CHORUS_MIX, 19.0)])

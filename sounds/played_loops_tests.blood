@@ -6,6 +6,7 @@ test "forty playable loops have distinct names and every hit fits its two bars" 
     for i in 0..PLAYED_LOOPS.len() {
         let line = PLAYED_LOOPS[i].clone()
         for k in 0..i { assert line.name != PLAYED_LOOPS[k].name }
+        assert line.gain > 0.0 && line.gain <= 4.0
         let grid = line.steps.replace(" ", "")
         assert grid.len() == 32
         let allowed = if line.part is .Drums { "kKrsScho." } else { "123456789.-" }
