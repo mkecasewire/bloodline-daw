@@ -355,7 +355,7 @@ pub fn LaneKnob.value(k: LaneKnob, p: Option<catalog.Param>, up: f64) -> f64 {
 }
 
 // A switch or a choice has only whole values, between its points too.
-fn LaneKnob.settle(k: LaneKnob, value: f64) -> f64 { if k.param() is .Some(p) && p.whole { std.f64.round(value) } else { value } }
+fn LaneKnob.settle(k: LaneKnob, value: f64) -> f64 { if k.param() is .Some(p) { p.slider().fitted(value) } else { value } }
 
 // Whether a line that is straight in value is straight on the screen.
 fn LaneKnob.straight(k: LaneKnob, p: Option<catalog.Param>) -> bool {
@@ -1023,7 +1023,11 @@ priv fn command_lane(mut l: AutoLane, move msg: LaneMsg) {
             if l.moved(before, l.picked.clone(), by, 0.0) && l.span is .Some(s) { l.span = .Some((std.f64.max(0.0, s.0 + by), std.f64.min(session.MAX_BEATS, s.1 + by))) }
         }
         .Shift { up, fine } => {
-            let by: f64 = match l.knob.param() { .Some(p) if p.whole => 1.0 / (p.max - p.min), _ => if fine { 0.002 } else { 0.02 } }
+            let by: f64 = if l.knob.param() is .Some(p) && p.whole {
+                // The next number is further away beyond a gap.
+                let at = if l.lead() is .Some(ix) { l.list[ix].value } else { p.min }
+                std.f64.max(1.0, (p.slider().stepped(at, if up { 1.0 } else { -1.0 }) - at).abs()) / (p.max - p.min)
+            } else if fine { 0.002 } else { 0.02 }
             let way = if up { by } else { -by }
             if l.span is .Some(s) { l.lifted(before, s, way) } else { let _ = l.moved(before, l.picked.clone(), 0.0, way) }
         }

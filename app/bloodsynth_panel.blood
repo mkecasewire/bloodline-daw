@@ -1,8 +1,10 @@
 /// What only Bloodsynth has in its panel: the choice of its sounds by family, and the credit.
 namespace app;
 
-/// Opens a page in a new tab: that of Bloodsynth (0) or its licence (1).
-priv const BLOODSYNTH_PAGE: u32 = 300
+/// Opens a page in a new tab: that of Bloodsynth (0) or its licence (1), then that of Drip Synth (2) and its licence, notice and Apache licence.
+priv const CREDIT_PAGE: u32 = 300
+priv const DRIP_PAGE: u32 = 2
+priv const CREDIT_H: f64 = 30.0
 
 /// The sound that an instrument starts with. Bloodsynth starts with the first one that is built.
 priv fn first_offered(kind: u32) -> u32 {
@@ -56,11 +58,11 @@ priv fn bloodsynth_choices(mut v: ui.View<Msg>, m: Model, value: f64, item: |mut
 
 /// Who made the sounds, with the way to them and to their licence.
 priv fn bloodsynth_credit(mut v: ui.View<Msg>) {
-    v.row("credit", ui.Box { h: px(30.0), align: .Center, gap: 6.0 }) { mut v =>
+    v.row("credit", ui.Box { h: px(CREDIT_H), align: .Center, gap: 6.0 }) { mut v =>
         v.stack("text", ui.Box { w: px(282.0), h: px(16.0) }) { mut v =>
             write(mut v, "Sounds from Bloodsynth by The Emonad Foundation", 0.0, 1.0, 282.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
         }
-        button(mut v, "source", "Open Bloodsynth", .Plain, 112.0, 21.0, false, Msg.Instrument { msg: .Source { licence: false } })
-        button(mut v, "licence", "Licence", .Plain, 58.0, 21.0, false, Msg.Instrument { msg: .Source { licence: true } })
+        button(mut v, "source", "Open Bloodsynth", .Plain, 112.0, 21.0, false, Msg.Instrument { msg: .Source { page: 0 } })
+        button(mut v, "licence", "Licence", .Plain, 58.0, 21.0, false, Msg.Instrument { msg: .Source { page: 1 } })
     }
 }

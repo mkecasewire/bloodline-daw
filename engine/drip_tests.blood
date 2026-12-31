@@ -1,0 +1,45 @@
+/// Drip Synth in the engine: notes of the song and by hand, the tempo, Stop, automation of its sound and the memory it takes.
+namespace engine
+
+priv fn drip_words(settings: [(u32, f64)], written: [Placed]) -> Vec<f64> {
+    let words = with_devices(with_notes(plan([1.0], []), written), [(9.0, 0.0, catalog.DRIP)])
+    for (index, value) in settings { words[settings_at(1) + index.to_u64()] = value }
+    words
+}
+
+priv fn drip_player(settings: [(u32, f64)], written: [Placed]) -> Engine {
+    let e = open()
+    assert e.set_plan(drip_words(settings, written)) == PLAN_OK
+    e
+}
+
+test "Drip Synth plays the notes of the song and those by hand" {
+    let written = drip_player([(catalog.DRIP_SOUND, 654.0)], [note(100, 4000, 60)])
+    assert written.play(0.0)
+    let (l, _) = render(mut written, 4000, 128)
+    assert silent(l[0..100]) && loudest(l) > 0.01
+    let by_hand = drip_player([(catalog.DRIP_SOUND, 654.0)], [])
+    press(mut by_hand, 60)
+    let (h, _) = render(mut by_hand, 4000, 128)
+    assert loudest(h) > 0.01
+    assert by_hand.set_plan(drip_words([(catalog.DRIP_SOUND, 100.0)], [])) != PLAN_OK
+}
+
+test "Drip Synth is made only for a song that has it" {
+    let e = open()
+    assert !e.kit.any({ i => i.kind == synth.DRIP }) && e.players.is_empty()
+    assert e.set_plan(drip_words([], [])) == PLAN_OK && e.players.len() == 1
+    // Gone from the song, it is freed with the next plan.
+    assert e.set_plan(plan([1.0], [])) == PLAN_OK && e.set_plan(plan([1.0], [])) == PLAN_OK && e.players.is_empty()
+}
+
+test "Stop ends a long echo and an arpeggio of Drip Synth" {
+    let settings: [(u32, f64)] = [(catalog.DRIP_ECHO, 1.0), (catalog.DRIP_SPACE, 1.0), (catalog.DRIP_ARPEGGIO, 2.0)]
+    let e = drip_player(settings, [note(0, 2000, 60), note(0, 9000, 64)])
+    assert e.play(0.0)
+    let _ = render(mut e, 4000, 64)
+    assert sounds_for(mut e, 500)
+    e.stop()
+    let _ = render(mut e, 400, 64)
+    assert !e.is_ringing() && !sounds_for(mut e, 500)
+}

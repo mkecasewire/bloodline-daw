@@ -133,7 +133,7 @@ const EFFECT = {
   buildReaper: 153,
   saveReaper: 287,
   audacity: 290,
-  bloodsynthPage: 300,
+  creditPage: 300,
   chooseDawproject: 222,
   buildDawproject: 223,
   exportDawproject: 224,
@@ -1850,8 +1850,9 @@ function perform(effect, argument) {
       return enqueue(async () => measureFile(await finishedPlan()))
     case EFFECT.mixJob:
       return enqueue(async () => (await import('./mixes.js')).runMixJob(mixHost))
-    case EFFECT.bloodsynthPage:
-      return window.open(argument ? 'bloodsynth/LICENSE.txt' : 'https://github.com/LordEmonad/bloodsynth', '_blank', 'noopener')
+    case EFFECT.creditPage:
+      return window.open(['https://github.com/LordEmonad/bloodsynth', 'bloodsynth/LICENSE.txt', 'https://github.com/jondot/dripsynth',
+        'drip/LICENSE.txt', 'drip/NOTICE.txt', 'drip/LICENSE-Apache-2.0.txt'][argument], '_blank', 'noopener')
     case EFFECT.tidyJob:
       return enqueue(() => runTidyJob(tidyHost))
     case EFFECT.keepKeys:

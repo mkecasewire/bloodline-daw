@@ -29,5 +29,5 @@ test "Bloodsynth offers the built sounds only, by family, and names its makers" 
     r.redraw()
     r.press_button("Open Bloodsynth")
     r.press_button("Licence")
-    assert r.m.effects.contains((BLOODSYNTH_PAGE, 0.0)) && r.m.effects.contains((BLOODSYNTH_PAGE, 1.0))
+    assert r.m.effects.contains((CREDIT_PAGE, 0.0)) && r.m.effects.contains((CREDIT_PAGE, 1.0))
 }

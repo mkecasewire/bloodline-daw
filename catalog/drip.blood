@@ -51,7 +51,7 @@ pub const DRIP_LEVEL: u32 = 21
 
 /// The controls in saved order. Those from -1 to 1 change what the sound has: at 0 it is as its author made it.
 pub const DRIP_PARAMS: [Param; 22] = [
-    Param { name: "Sound", unit: "", min: 0.0, max: 753.0, default: 0.0, whole: true }
+    Param { name: "Sound", unit: "", min: 0.0, max: 753.0, default: 0.0, whole: true, gaps: true }
     Param { name: "Tone", unit: "", min: -1.0, max: 1.0, default: 0.0 }
     Param { name: "Resonance", unit: "", min: -1.0, max: 1.0, default: 0.0 }
     Param { name: "Morph", unit: "", min: -1.0, max: 1.0, default: 0.0 }
@@ -91,6 +91,38 @@ pub const DRIP_FAMILIES: [str; 12] = ["Bass", "Lead", "Pad", "Keys", "Pluck", "S
 
 /// A sound, its saved number, its place in `DRIP_BANKS` and in `DRIP_FAMILIES`.
 pub struct DripSound { pub number: u32, pub bank: u32, pub family: u32, pub name: str }
+
+/// The numbers that follow each other without a gap, from and to. Automation never lands between them.
+pub const DRIP_RUNS: [(f64, f64); 3] = [(0.0, 15.0), (272.0, 479.0), (601.0, 753.0)]
+
+/// The number of a sound that is nearest.
+pub fn nearest_drip(number: f64) -> f64 {
+    let best = DRIP_RUNS[0].0
+    for (first, last) in DRIP_RUNS {
+        let x = std.f64.clamp(number, first, last)
+        if (x - number).abs() < (best - number).abs() { best = x }
+    }
+    best
+}
+
+/// The number itself, or where the gap ends that it lies in.
+fn beyond_gap(number: f64, up: bool) -> f64 {
+    for i in 1..DRIP_RUNS.len() {
+        if number > DRIP_RUNS[i - 1].1 && number < DRIP_RUNS[i].0 { return if up { DRIP_RUNS[i].0 } else { DRIP_RUNS[i - 1].1 } }
+    }
+    number
+}
+
+/// The place in `DRIP_SOUNDS` of the sound with the nearest number.
+pub fn drip_place(number: f64) -> u64 {
+    let x = nearest_drip(number)
+    let before = 0.0f64
+    for (first, last) in DRIP_RUNS {
+        if x <= last { return (before + x - first).to_u64() }
+        before += last - first + 1.0
+    }
+    0
+}
 
 /// All sounds. Numbers in between are not free: they belong to sounds of Drip Synth that are not here.
 pub const DRIP_SOUNDS: [DripSound; 377] = [

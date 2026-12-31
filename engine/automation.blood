@@ -39,6 +39,8 @@ priv struct Lane {
     first: u64
     count: u64
     whole: bool = false
+    /// As in `catalog.Param`.
+    gaps: bool = false
     /// For a cell lane, its track and an optional independent repeat length in beats.
     owner: u64 = 0
     period: f64 = 0.0
@@ -107,6 +109,7 @@ priv fn read_automation(rows: [f64], data: [f64], tracks: u64, devices: [DeviceS
             min = p.min
             max = p.max
             lane.whole = p.whole
+            lane.gaps = p.gaps
         } else if what == LINES {
             if index >= clips || param != 0 { return .None }
         } else if what == CELL_LINES {
@@ -234,6 +237,12 @@ priv fn lane_value(points: [Point], time: f64) -> f64 {
                   std.num.min(a.value, b.value), std.num.max(a.value, b.value))
 }
 
+// The value that a setting has between two points: a whole one for a switch or a choice, and one that exists.
+priv fn Lane.settled(l: Lane, x: f64) -> f64 {
+    let y = if l.whole { std.f64.round(x) } else { x }
+    if l.gaps { catalog.nearest_drip(y) } else { y }
+}
+
 // The value of a lane at a second of the song.
 priv fn lane_now(all: [Point], l: Lane, time: f64) -> f64 {
     // A nanosecond more, so that no rounding holds a jump back for a step.
@@ -256,7 +265,7 @@ priv fn read_lanes(mut p: Plan, late: [u64], done: [u64], now: Moment) {
         if p.paced && row.what == 0 && i < p.tracks.len() { time = song_second(p.spare, beat_at(p.paces, time, 1.0).0) }
         let x = lane_now(p.points, row, time)
         if row.what == 1 {
-            p.params[p.devices[i].first + row.param] = if row.whole { std.f64.round(x) } else { x }
+            p.params[p.devices[i].first + row.param] = row.settled(x)
         } else if row.what == 2 {
             p.sends[i].gain = x.to_f32()
         } else if i == p.tracks.len() {
@@ -368,7 +377,7 @@ priv fn cell_automation(mut e: Engine, frames: u32) {
         let i = row.index
         if what == 1 {
             let slot = e.current.plan.devices[i].first + row.param
-            e.current.plan.params[slot] = if row.whole { std.f64.round(value) } else { value }
+            e.current.plan.params[slot] = row.settled(value)
         } else if what == 2 {
             e.current.plan.sends[i].gain = value.to_f32()
         } else {

@@ -52,10 +52,11 @@ struct Player {
     instrument: synth.Instrument
 }
 
-/// One instrument of each kind. Making a sampler takes longer than a block, copying one does not.
+/// One instrument of each kind. Making a sampler takes longer than a block, copying one does not. Drip Synth is left out, because it
+/// would keep 3.7 MB for songs without it.
 priv fn new_kit(rate: f32) -> Vec<synth.Instrument> {
     let kit: Vec<synth.Instrument> = []
-    for kind in synth.KINDS { if synth.Instrument.new(kind, rate) is .Some(i) { kit.push(move i) } }
+    for kind in synth.KINDS { if kind != synth.DRIP && synth.Instrument.new(kind, rate) is .Some(i) { kit.push(move i) } }
     kit
 }
 
@@ -89,7 +90,7 @@ priv fn read_notes(counts: [f64], words: [f64], tracks: [TrackSpec], rate: f64) 
 }
 
 /// Finds or makes the players of a new mix, and lets the tracks of `old` dip whose instrument or recording changes.
-priv fn prepare_players(mut m: Mix, old: Mix, mut players: Vec<Player>, kit: [synth.Instrument], pool: [Sample]) {
+priv fn prepare_players(mut m: Mix, old: Mix, mut players: Vec<Player>, kit: [synth.Instrument], pool: [Sample], rate: f32) {
     m.players = Vec.filled(m.strips.len(), NO_UNIT)
     for row in 0..m.plan.devices.len() {
         let d = m.plan.devices[row]
@@ -103,8 +104,8 @@ priv fn prepare_players(mut m: Mix, old: Mix, mut players: Vec<Player>, kit: [sy
                 continue
             }
         }
-        let .Some(k) = synth.KINDS.find_index({ x => x == d.kind }) else { continue }
-        let instrument = kit[k].duplicate()
+        let made = if kit.find_index({ x => x.kind == d.kind }) is .Some(k) { Option<synth.Instrument>.Some(kit[k].duplicate()) } else { synth.Instrument.new(d.kind, rate) }
+        let .Some(instrument) = move made else { continue }
         let values = m.plan.params[d.first..d.first + d.count].to_vec()
         for i in 0..d.count { let _ = instrument.set(i.to_u32(), values[i]) }
         let zones = m.plan.zones[row].clone()
@@ -224,7 +225,7 @@ priv fn Player.release_due(mut p: Player, now: u64) {
 
 /// Releases every written note and every drum hit that still rings; what is left is the instrument's own release.
 fn Player.release_all(mut p: Player) {
-    if p.soonest == NEVER && !catalog.is_drums(p.kind) && p.kind != synth.SAMPLED && p.kind != synth.BLOODSYNTH { return }
+    if p.soonest == NEVER && !catalog.is_drums(p.kind) && p.kind != synth.SAMPLED && p.kind != synth.BLOODSYNTH && p.kind != synth.DRIP { return }
     if p.live_keys > 0 {
         for key in 0..128u64 { if p.ends[key] > 0 { p.let_go(key) } }
         p.soonest = NEVER
@@ -233,7 +234,8 @@ fn Player.release_all(mut p: Player) {
     p.ends = [0; 128]
     p.bent = false
     p.soonest = NEVER
-    p.instrument.release_all()
+    // An arpeggio, an echo and a drone of Drip Synth would go on.
+    if p.kind == synth.DRIP { p.instrument.silence() } else { p.instrument.release_all() }
 }
 
 /// Fades everything out in 5 ms.
@@ -389,6 +391,10 @@ fn Engine.play_strip(mut e: Engine, i: u64, n: u64) {
     let woke = std.mem.replace(mut e.current.strips[i].resting, false)
     let slot = e.current.players[i]
     if slot == NO_UNIT { return }
+    if e.players[slot].kind == synth.DRIP {
+        let (beat, bpm) = beat_at(e.current.plan.paces, e.pos.to_f64(), e.rate)
+        e.players[slot].instrument.follow(bpm, e.playing, beat)
+    }
     if !e.playing {
         e.players[slot].sound(e.samples, mut e.mix_l[0..n], mut e.mix_r[0..n])
         return

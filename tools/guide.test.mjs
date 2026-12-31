@@ -88,12 +88,19 @@ test('unsupported Markdown, missing targets and unsafe links stop the build', (t
   }
 })
 
-test('the site brings the licence of Bloodsynth, also for use without the internet', (t) => {
+test('the site brings the licences of Bloodsynth and Drip Synth, also for use without the internet', (t) => {
   const { root, guide, build } = site(t)
   writeFileSync(join(guide, 'README.md'), '# Guide\n')
   mkdirSync(join(root, 'bloodsynth'))
-  cpSync(new URL('../bloodsynth/LICENSE', import.meta.url), join(root, 'bloodsynth/LICENSE'))
+  mkdirSync(join(root, 'drip'))
+  for (const file of ['bloodsynth/LICENSE', 'drip/LICENSE', 'drip/NOTICE', 'drip/LICENSE-Apache-2.0.txt']) cpSync(new URL('../' + file, import.meta.url), join(root, file))
   build()
-  assert.match(readFileSync(join(root, 'dist/bloodsynth/LICENSE.txt'), 'utf8'), /MIT License[^]*2026 The Emonad Foundation/)
-  assert.ok(readFileSync(join(root, 'dist/sw.js'), 'utf8').includes('"bloodsynth/LICENSE.txt"'))
+  const worker = readFileSync(join(root, 'dist/sw.js'), 'utf8')
+  for (const [file, text] of [
+    ['bloodsynth/LICENSE.txt', /MIT License[^]*2026 The Emonad Foundation/], ['drip/LICENSE.txt', /MIT License[^]*2026 Dotan J\. Nahum/],
+    ['drip/NOTICE.txt', /Copyright 2012-2013 Google Inc\./], ['drip/LICENSE-Apache-2.0.txt', /Apache License\s+Version 2\.0/],
+  ]) {
+    assert.match(readFileSync(join(root, 'dist', file), 'utf8'), text)
+    assert.ok(worker.includes(`"${file}"`), file)
+  }
 })

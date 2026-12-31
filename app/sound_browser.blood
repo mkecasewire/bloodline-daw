@@ -508,7 +508,9 @@ pub fn Model.sound_phrase(m: Model) -> Vec<f64> {
         }
     }
     let group = if m.browse.picked is .Some(.Factory { kind, index }) { catalog.sound_group(kind, index) } else { "Keys" }
-    for (start, length, pitch, velocity) in trial_phrase(group) { for x in [start, length, pitch, velocity] { out.push(x) } }
+    let phrase = trial_phrase(group)
+    if m.browse.picked is .Some(.Factory { kind, index }) && kind == catalog.DRIP { phrase = drip_phrase(index, phrase) }
+    for (start, length, pitch, velocity) in phrase { for x in [start, length, pitch, velocity] { out.push(x) } }
     out
 }
 

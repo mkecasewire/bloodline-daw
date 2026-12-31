@@ -22,7 +22,7 @@ pub fn Finger.is_valid(f: Finger) -> bool {
 pub fn Finger.is_resting(f: Finger) -> bool { f.bend == 0.0 && f.brightness == 0.0 && f.pressure == 0.0 }
 
 /// Whether each note of an instrument can bend on its own. The others have wheels for all of them only.
-pub fn bends_each(kind: u32) -> bool { kind == SYNTH || kind == FM || kind == WAVETABLE || kind == PHASEBEND || kind == SAMPLER }
+pub fn bends_each(kind: u32) -> bool { kind == SYNTH || kind == FM || kind == WAVETABLE || kind == PHASEBEND || kind == SAMPLER || kind == DRIP }
 
 // The finger on a voice: a straight line of 10 ms to where it went last, as the wheels move.
 @derive(Copy)
@@ -71,6 +71,7 @@ fn Touched.louder(t: Touched, press: Press) -> f64 { if press == .Level { 1.0 + 
 /// for a finger that is out of range, and for an instrument that bends all notes together.
 pub fn Instrument.touch(mut i: Instrument, pitch: u32, live: bool, f: Finger) -> bool {
     if !bends_each(i.kind) || !f.is_valid() { return false }
+    for d in mut i.drips { return d.touch(pitch, live, f.bend, f.brightness, f.pressure) }
     let seconds = i.values.wheels.seconds
     for n in mut i.notes.slots { if n.held && n.pitch == pitch && n.live == live { n.finger.move_to(f, seconds) } }
     true

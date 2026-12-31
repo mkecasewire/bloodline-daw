@@ -90,6 +90,7 @@ pub fn explain(kind: u32, index: u32) -> Option<str> {
         DRONE => pick(DRONE_TEXTS, i)
         PHASEBEND => explain_phase_bend(index)
         REEDBOX => pick(REEDBOX_TEXTS, i)
+        DRIP => pick(DRIP_TEXTS, i)
         BLOODSYNTH => pick(BLOODSYNTH_TEXTS, i)
         GRANULAR => pick(GRANULAR_TEXTS, i)
         SAMPLED => pick(SAMPLED_TEXTS, if i < 5 { i } else { 5 })
@@ -703,6 +704,30 @@ priv const BLOODSYNTH_TEXTS: [str; 10] = [
     "How the notes are played: as they are, cut short, with a strong start or softly.",
     "How much brighter a note gets when you play it harder. At 0 only the loudness changes; start at 0.65.",
     "On, a repeated note sounds slightly different four times in turn, as by a person. Off, every note is the same.",
+    LEVEL_TEXT,
+]
+priv const DRIP_TEXTS: [str; 22] = [
+    "Which of the 377 sounds plays. They stand in seven groups, from toy keys and game sounds to drums and thick basses.",
+    "Makes the sound darker or brighter than its author did. At 0 it is as it came; try 0.2 either way.",
+    "Makes the edge of the filter ring less or more. A little up adds bite; at 0 it is as it came.",
+    "Leans towards the first or the second half that a sound is made of. At 0 it is as it came; try both ends.",
+    "Makes notes begin faster or slower. Up swells in, down starts at once; at 0 it is as it came.",
+    "Makes notes fall sooner or later from their loud start. Down is short and plucked; at 0 it is as it came.",
+    "How loud a note stays while you hold the key, less or more than it came. All the way down it dies away by itself.",
+    "Makes notes end sooner or ring longer after you let go of the key. At 0 it is as it came.",
+    "Adds or takes away trembling of the pitch. Up sings more; at 0 it is as it came.",
+    "Makes the pitch slide faster or slower from one note to the next. You hear it most with one note at a time.",
+    "Moves all keys up or down by whole octaves. Drum kits stay where they are.",
+    "Whether several notes sound at once, or only the newest one, with or without a slide. The first choice leaves it to the sound.",
+    "What one key starts: a single note, or two, three or four that fit together. The first choice leaves it to the sound.",
+    "Plays the held keys one after another in time with the song, upwards, there and back or in any order.",
+    "Whether the sound goes through its echo, space and the rest. Off, you hear only the notes, which leaves more room in a full mix.",
+    "Makes the sound rougher and thicker, as an amplifier turned up. Below 0 it is cleaner than it came.",
+    "Makes it grainy like an early digital machine. Up hisses and buzzes; below 0 it is cleaner than it came.",
+    "Widens the sound with moving copies, in one of three ways. The first choice leaves it to the sound.",
+    "Lets the pitch drift like a worn tape. Up is seasick; below 0 it is steadier than it came.",
+    "Adds or takes away repeats of the sound, which follow the tempo of the song. At 0 it is as it came.",
+    "Puts it in a larger or smaller room. Up is far away and long; below 0 it is drier than it came.",
     LEVEL_TEXT,
 ]
 priv const STRUCK_TEXTS: [str; 16] = [

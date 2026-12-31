@@ -368,7 +368,7 @@ priv fn stairs(s: catalog.Slider, x: Moved, xs: [Point]) -> Vec<Point> {
         let (a, b) = (xs[i - 1], xs[i])
         let next = s.at(x.place(b.value))
         while now != next {
-            let new = if next > now { now + 1.0 } else { now - 1.0 }
+            let new = s.stepped(now, if next > now { 1.0 } else { -1.0 })
             let part = x.crossing(((now + new) / 2.0 - s.min) / whole, a.value, b.value)
             let beat = a.beat + (b.beat - a.beat) * part
             // Of several steps on one beat only the first and the last count.
