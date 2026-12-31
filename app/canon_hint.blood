@@ -1,0 +1,59 @@
+/// What the panel of Canon says while a voice that is half as fast takes no more notes of a line; see `notefx/canon.blood`.
+namespace app
+
+/// The line that is played by hand now, in beats: where it began and when its last key went up.
+@derive(Copy)
+pub struct CanonHand { on: bool = false, from: f64 = 0.0, up: f64 = 0.0, playing: bool = false }
+
+// The beat for keys played by hand. While the song stands still, time goes on at its tempo.
+priv fn Model.canon_beat(m: Model) -> f64 {
+    if m.clock.playing { m.playhead() } else { m.clock.now.to_f64() / 1000000000.0 * m.bpm().at(m.playhead()) / 60.0 }
+}
+
+/// Follows a key of the hand, which `held` has already. True if the panel of a canon is open and may have something else to say.
+pub fn Model.canon_key(mut m: Model, on: bool) -> bool {
+    let at = m.canon_beat()
+    let x = m.live_play.canon
+    let again = !x.on || m.clock.playing != x.playing || at < x.from
+    // Another key that is down keeps the line going.
+    let alone = m.live_play.held.count({ h => h }) <= 1
+    let from = if on && (again || (alone && at - x.up >= notefx.CANON_PAUSE)) { at } else { x.from }
+    m.live_play.canon = CanonHand { on: x.on || on, from, up: at, playing: m.clock.playing }
+    m.dock is .Some(d) && m.song.device(d.device) is .Some(e) && e.kind == catalog.NOTE_CANON
+}
+
+// The beats since the line began that is under a beat, if it still goes on there. `xs` are starts and ends of notes.
+priv fn canon_along(mut xs: Vec<(f64, f64)>, at: f64) -> f64 {
+    xs.sort_by { a, b => a.0.cmp(b.0) }
+    let (from, up) = (at, -std.f64.INFINITY)
+    for (start, end) in xs {
+        if start > at { break }
+        if start - up >= notefx.CANON_PAUSE { from = start }
+        up = std.f64.max(up, end)
+    }
+    if at - up >= notefx.CANON_PAUSE { 0.0 } else { at - from }
+}
+
+/// What to say about a canon on a track: which voices have all they take of the line that plays now, from its clips or by hand. Mostly nothing.
+pub fn Model.canon_hint(m: Model, track: u32, d: session.Device) -> str {
+    if !d.on { return "" }
+    let slow = ["${i + 1}" for i in 0..catalog.CANON_VOICES if d.params[(i * catalog.CANON_PARTS + catalog.CANON_WAY).to_u64()] == 2.0 && d.params[(i * catalog.CANON_PARTS + catalog.CANON_LEVEL).to_u64()] > 0.0]
+    if slow.is_empty() { return "" }
+    let along: f64 = 0.0
+    let p = m.playing(track)
+    if p.now >= 1.0 && m.song.cell_of(p.now.to_u32()) is .Some(c) && c.clip is .Some(x) {
+        along = canon_along([(n.start - x.offset, n.start + n.length - x.offset) for n in m.song.clip_notes(x.id) ?? [] if !n.mute && n.start >= x.offset - 0.000001 && n.start < x.offset + x.dur], p.progress * x.dur)
+    } else if p.now == 0.0 && m.clock.playing {
+        let at = m.playhead()
+        let xs: Vec<(f64, f64)> = []
+        for c in m.song.project().clips { if c.track == track && c.start <= at { for n in m.song.placed_notes(c) { xs.push((n.start, n.start + n.length)) } } }
+        along = canon_along(xs, at)
+    }
+    let h = m.live_play.canon
+    if h.on && h.playing == m.clock.playing && m.live_track() == track {
+        let at = m.canon_beat()
+        if m.live_play.held.any({ x => x }) || at - h.up < notefx.CANON_PAUSE { along = std.f64.max(along, at - h.from) }
+    }
+    if along < notefx.CANON_HALF { return "" }
+    "${if slow.len() == 1 { "Voice ${slow[0]} is half as fast and takes" } else { "Voices ${std.text.join(slow, " and ")} are half as fast and take" }} ${notefx.CANON_HALF.to_u32()} beats of a line. Pause for ${notefx.CANON_PAUSE.to_u32()} beats to begin a new one."
+}

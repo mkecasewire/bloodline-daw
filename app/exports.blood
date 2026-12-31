@@ -385,13 +385,13 @@ pub fn app_take(handle: u64, ids: [u32], offset: f64, pass: f64, takes: u32, tak
     kept
 }
 
-/// Places complete samples of one take that was cut off, each on a new track. It began at second `at` of the song; the rest is
-/// as for `app_take`. False if nothing was placed.
+/// Places complete samples of one take that was cut off, each on a new track. It began at second `at` of the song; `idea` is
+/// what `app_idea_track` said then, and that track goes if it is still empty. The rest is as for `app_take`. False if nothing was placed.
 @export("app_rescue")
-pub fn app_rescue(handle: u64, ids: [u32], at: f64, offset: f64, pass: f64, takes: u32, take: u32) -> bool {
+pub fn app_rescue(handle: u64, ids: [u32], at: f64, offset: f64, pass: f64, takes: u32, take: u32, idea: u32 = 0) -> bool {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
     defer { std.hot.box_put<State>(handle, move s) }
-    s.model.rescue(ids, at, offset, pass, takes, take)
+    s.model.rescue(ids, at, offset, pass, takes, take, idea)
 }
 
 /// Adds the parts of a MIDI file as tracks, where it was dropped or at the start marker for a negative x. The status bar
@@ -623,6 +623,8 @@ pub fn app_clip_replace(handle: u64, clip: u32, sample: u32, offset_s: f64, dur_
         else { take_result(mut s.model, clip, sample, offset_s, dur_s) }
     if !done { return false }
     close_tool(mut s.model)
+    // Tracks that are edited together have a recording each.
+    let _ = s.model.next_cut()
     s.model.prune()
     s.model.preview.clip = 0
     s.model.list_files()

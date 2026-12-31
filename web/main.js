@@ -3039,6 +3039,7 @@ function record(at) {
     const use = [...new Set(routes.flatMap(({ channels }) => channels))]
     const parts = routes.map(({ channels }) => channels.map((channel) => use.indexOf(channel)))
     const rate = audio.sampleRate()
+    const idea = ui.exports.app_idea_track(ui.handle)
     const songs = routes.flatMap(({ song }) => song ?? [])
     let delay = recordingDelay
     if (songs.length) {
@@ -3052,7 +3053,7 @@ function record(at) {
       marks,
       use,
       sound,
-      keep: { begin: (info) => store.rescue.begin({ ...info, at, track, parts }), piece: store.rescue.piece },
+      keep: { begin: (info) => store.rescue.begin({ ...info, at, track, parts, idea }), piece: store.rescue.piece },
     })
     take.parts = parts
     take.sound = sound
@@ -3148,7 +3149,7 @@ function tellCutOff() {
 /** Brings back what a crash or a reload cut off: sound on a track of its own, and notes on theirs. Or says how old the song is. */
 async function recover(starting = false) {
   if (starting) tellCutOff()
-  const { rate, played, loop, at, from, end, channels, parts, track, notes = [] } = (await store.rescue.read()) ?? {}
+  const { rate, played, loop, at, from, end, channels, parts, track, idea = 0, notes = [] } = (await store.rescue.read()) ?? {}
   const last = channels ? end : 0
   const sounds = channels && played < last
   if (!sounds && !notes.length) {
@@ -3177,7 +3178,7 @@ async function recover(starting = false) {
         made.push([await importSample(name, { rate, channels: sound }), { rate, channels: sound }])
       }
       const placed = lend(ui.exports, [Uint32Array.from(made, ([id]) => id)], (ptr, length) =>
-        ui.exports.app_rescue(ui.handle, ptr, length, at, found.offset, found.pass, found.takes, found.take))
+        ui.exports.app_rescue(ui.handle, ptr, length, at, found.offset, found.pass, found.takes, found.take, idea))
       if (!placed) {
         for (const [id] of made) ui.exports.app_import_cancel(ui.handle, id)
         throw Error('there is no room for it in the project')

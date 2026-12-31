@@ -170,7 +170,8 @@ Choose **Takes › Names, order and cuts** in the right-click menu.
 - **Hide** takes the lane of a take away. **Show** brings it back.
 - **Delete** removes a take for good, and **Delete hidden** all hidden ones at once. A take that plays in the song stays until you choose
   another one there. What stays becomes a new, shorter recording. **Undo** still needs the old one, so save the song, open it again and choose
-  **Remove unused audio files…** in the command search to free its space.
+  **Remove unused audio files…** in the command search to free its space. On tracks that are [edited together](arrangement.md) the take
+  goes from all of them, as one step to undo. If it plays on one of them, or their takes do not match, nothing is deleted.
 - **Blend at its start** and **Blend at its end** set how long the cut between the selected part and the next one blends: from no blend to
   300 milliseconds. A new cut has 10.
 

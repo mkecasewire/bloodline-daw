@@ -116,3 +116,54 @@ test "marks made while recording are on the takes when it ends" {
     assert r.m.take([recorded], 0.0, 4.0, 3, 2)
     assert marks_of(r) == "+4-6"
 }
+
+// The tied tracks "Voice" and "Room", with takes of the same rounds.
+priv fn tied_take_rig() -> (Rig, u32, u32) {
+    let (r, a) = take_rig()
+    let b = r.m.song.add_track("Room") ?? 0
+    let recorded = sample(mut r.m, "Room", 16.0)
+    assert r.m.song.begin_take(b, 0.0)
+    let none = session.PlayedNotes { start: 0.0, dur: 0.0, notes: [] }
+    let made = r.m.song.end_takes([recorded], 0.0, none, .Some(session.Takes { count: 4, take: 3, pass: 4.0 }))
+    assert r.m.song.join_tracks([a, b])
+    r.m.picked = [r.m.picked[0], made[0]]
+    r.redraw()
+    (r, a, b)
+}
+
+test "a take is deleted on all tracks edited together, once the last recording is made" {
+    let (r, a, b) = tied_take_rig()
+    let _ = on(mut r.m, .Takes { msg: .Panel }, ui.Cmds.new())
+    r.redraw()
+    let old = r.m.song.save()
+    r.press_button("Delete Take 2")
+    let first = r.m.tool.clip
+    assert job_request(r.m).contains("\"name\":\"Voice\"") && r.m.notice == "Deleting…" && r.m.picked.len() == 2
+    let one = sample(mut r.m, "Voice", 12.0)
+    assert take_result(mut r.m, first, one, 0.0, 4.0) && pieces_of(r, a) == "0-8:4"
+    close_tool(mut r.m)
+    assert r.m.next_cut() && job_request(r.m).contains("\"name\":\"Room\"") && r.m.tool.clip != first
+    let two = sample(mut r.m, "Room", 12.0)
+    assert take_result(mut r.m, r.m.tool.clip, two, 0.0, 4.0)
+    close_tool(mut r.m)
+    assert !r.m.next_cut() && pieces_of(r, a) == "0-8:3" && pieces_of(r, b) == "0-8:3"
+    r.redraw()
+    r.key(CTRL, 122.0)
+    assert pieces_of(r, a) == "0-8:4" && pieces_of(r, b) == "0-8:4"
+}
+
+test "a deletion of takes that is stopped halfway changes nothing and leaves no recording behind" {
+    let (r, a, b) = tied_take_rig()
+    let _ = on(mut r.m, .Takes { msg: .Delete { take: 1 } }, ui.Cmds.new())
+    let one = sample(mut r.m, "Voice", 12.0)
+    assert take_result(mut r.m, r.m.tool.clip, one, 0.0, 4.0)
+    close_tool(mut r.m)
+    assert r.m.next_cut()
+    cancel_tool(mut r.m)
+    assert r.m.song.sample(one).is_none() && !r.m.next_cut() && pieces_of(r, a) == "0-8:4" && pieces_of(r, b) == "0-8:4"
+    // Takes hidden on one track only stay.
+    let c = (r.m.song.clip(r.m.picked[0]) ?? return).to_owned()
+    assert r.m.song.show_takes(c.id, [0, 1, 3])
+    let _ = on(mut r.m, .Takes { msg: .DeleteHidden }, ui.Cmds.new())
+    assert r.m.notice.contains("still show") && job_request(r.m).is_empty()
+}
