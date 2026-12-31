@@ -1,0 +1,97 @@
+/// Sounds from the list that were on their way into the song when the page closed. The next page places them after all.
+namespace app;
+
+priv const MOST_COMING: u64 = 64
+
+/// Where a sound was going. `sound` is its key in the list, as for stars.
+@derive(Copy, Eq, std.Json)
+priv enum ComingTo { Lane, Cell, Slot }
+
+@derive(std.Json)
+priv struct Coming {
+    sound: str
+    to: ComingTo
+    tonic: Option<u32> = .None
+    track: Option<u32> = .None
+    row: Option<u32> = .None
+    beat: f64 = 0.0
+    /// Only while the track has no clips.
+    empty: bool = false
+    device: u32 = 0
+    pad: u32 = 0
+    layer: u32 = 0
+}
+
+priv fn Model.coming(m: Model, index: u64, tonic: Option<u32>, goal: BuiltinGoal) -> Option<Coming> {
+    let x = Coming { sound: m.sound_key(index), to: .Lane, tonic }
+    match goal {
+        .Lane { track, beat, empty } => { x.track = track; x.beat = beat; x.empty = empty }
+        .Cell { row, track } => { x.to = .Cell; x.row = row; x.track = track }
+        .Slot { dock } => { x.to = .Slot; x.track = .Some(dock.track); x.device = dock.device; x.pad = dock.pad; x.layer = dock.layer }
+        // Kits have a list of their own, and the rest belongs to a panel that is closed on the next page.
+        _ => return .None
+    }
+    if x.sound.is_empty() { .None } else { .Some(x) }
+}
+
+/// The sounds and phrases that are not placed yet, as JSON. Empty if there are none.
+pub fn Model.sounds_coming(m: Model) -> str {
+    let out: Vec<Coming> = []
+    for w in m.builtin.phrases.wishes { if m.coming(w.index, .None, w.goal) is .Some(x) { out.push(x) } }
+    for w in m.builtin.wishes { if m.coming(w.index, w.tonic, w.goal) is .Some(x) { out.push(x) } }
+    if out.is_empty() { "" } else { std.json.encode(out) }
+}
+
+/// Asks again for the sounds that `sounds_coming` gave the page before. A file of one's own can only be named, because the page
+/// may not read it again by itself. Returns how many are on their way.
+pub fn Model.finish_sounds(mut m: Model, json: [u8]) -> u32 {
+    let all = std.json.decode_bytes<Vec<Coming>>(json) catch { std.json.Bad { .. } => return 0 }
+    let count: u32 = 0
+    let gone: Vec<str> = []
+    let tonic = m.builtin.tonic
+    for x in all {
+        if count.to_u64() + gone.len() >= MOST_COMING { break }
+        if !(x.beat >= 0.0 && x.beat <= session.MAX_BEATS) || x.pad >= catalog.DRUM_PADS || x.layer >= catalog.PAD_LAYERS { continue }
+        if x.tonic is .Some(t) && t >= 12 { continue }
+        let .Some(index) = m.builtin.own.place_of(x.sound) else { gone.push(file_name(x.sound)); continue }
+        m.builtin.tonic = x.tonic
+        m.wish_builtin(index, match x.to {
+            .Lane => .Lane { track: x.track, beat: x.beat, empty: x.empty }
+            .Cell => .Cell { row: x.row, track: x.track }
+            .Slot => .Slot { dock: Dock { track: x.track ?? 0, device: x.device, pad: x.pad, layer: x.layer } }
+        })
+        count += 1
+    }
+    m.builtin.tonic = tonic
+    if !gone.is_empty() { m.notice = "The page closed before ${some_names(gone)} came into the song. Please add ${if gone.len() == 1 { "it" } else { "them" }} again." }
+    m.stale = true
+    count
+}
+
+/// Writes the sounds that are not placed yet as JSON, if `out` is long enough; returns the bytes it needs, 0 without any.
+@export("app_sounds_coming")
+pub fn app_sounds_coming(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let json = s.model.sounds_coming()
+    if out.len() >= json.len() { for i in 0..json.len() { out[i] = json.byte(i) } }
+    json.len().to_u32()
+}
+
+/// Has the sounds made and placed that were on their way when the page closed; returns how many.
+@export("app_sounds_finish")
+pub fn app_sounds_finish(handle: u64, json: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    if json.len() > 200000 { return 0 }
+    s.model.finish_sounds(json)
+}
+
+/// Does what Escape does. The page asks for it when the person cancels an import.
+@export("app_escape")
+pub fn app_escape(handle: u64) {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let _ = on(mut s.model, .Escape, ui.Cmds.new<Msg>())
+    s.model.stale = true
+}

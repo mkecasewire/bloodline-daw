@@ -170,6 +170,8 @@ pub fn Model.arm_along(mut m: Model, id: u32) {
     let should_arm = m.arms_more(id, chosen)
     let changed: u32 = 0
     let refused: Vec<str> = []
+    // Those that no input is left for.
+    let without: Vec<str> = []
     if should_arm {
         let added_audio = false
         let keys_taken = m.rec.keys is .Some(x) && chosen.contains(x)
@@ -196,7 +198,7 @@ pub fn Model.arm_along(mut m: Model, id: u32) {
                 added_audio = true
                 changed += 1
             } else {
-                refused.push(name)
+                without.push(name)
             }
         }
         if added_audio {
@@ -210,6 +212,7 @@ pub fn Model.arm_along(mut m: Model, id: u32) {
     if !should_arm || was_armed && changed == 0 {
         should_arm = false
         refused = []
+        without = []
         for tid in chosen {
             let .Some(t) = m.song.track(tid) else { continue }
             if !m.song.frozen_tracks(tid).is_empty() || t.kind != session.TRACK { continue }
@@ -225,11 +228,13 @@ pub fn Model.arm_along(mut m: Model, id: u32) {
 
     let word = if should_arm { "Armed" } else { "Disarmed" }
     let tracks_word = if changed == 1 { "1 track" } else { "$changed tracks" }
-    if refused.is_empty() {
+    if refused.is_empty() && without.is_empty() {
         m.say("$word $tracks_word.")
     } else {
-        let names = std.text.join(refused, ", ")
-        let msg = if changed == 0 { "Could not arm $names." } else { "$word $tracks_word. Could not arm $names." }
+        let parts: Vec<str> = if changed == 0 { [] } else { ["$word $tracks_word."] }
+        if !refused.is_empty() { parts.push("Could not arm ${std.text.join(refused, ", ")}.") }
+        if !without.is_empty() { parts.push("Could not arm ${std.text.join(without, ", ")}: this browser offers ${m.count_inputs()} of the device, and all are in use.") }
+        let msg = std.text.join(parts, " ")
         m.notice = msg.clone()
         m.say(msg)
     }
