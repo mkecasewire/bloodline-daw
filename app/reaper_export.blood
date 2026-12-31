@@ -148,7 +148,7 @@ pub fn Model.parts_apart(m: Model) -> Vec<str> {
 
 // All notes of a layer as one item, with the wheels that it has or takes. `.None` if it plays nothing.
 priv fn Model.layer_item(m: Model, p: session.Project, t: session.Track) -> Option<reaper.OutItem> {
-    let xs = m.song.layer_notes(t.id)
+    let xs = m.song.with_switches(t.id, m.song.layer_notes(t.id))
     if xs.is_empty() { return .None }
     let from: Vec<u32> = [t.id]
     for id in m.song.taken_from(t.id) { from.push(id) }
@@ -370,7 +370,7 @@ priv fn Model.reaper_item(m: Model, c: session.Clip, end: f64, into: (f64, f64, 
     let dur = std.f64.max(session.MIN_CLIP_S, bpm.between(c.start, end))
     if m.song.holds_notes(c) {
         let wheels = m.song.placed_wheels(c)
-        let part = part_for_reaper(m.song, c.track, [n for n in m.song.placed_notes(c) if n.start < end], c.start, end - c.start)
+        let part = part_for_reaper(m.song, c.track, m.song.with_switches(c.track, [n for n in m.song.placed_notes(c) if n.start < end]), c.start, end - c.start)
         part.bend = placed_from(wheels.bend, c.start)
         part.modulation = placed_from(wheels.modulation, c.start)
         part.pressure = placed_from(wheels.pressure, c.start)

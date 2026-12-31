@@ -301,6 +301,9 @@ class Player extends AudioWorkletProcessor {
         if (!message.streamOnly && x.bl_pedal(handle, track, value)) this.quiet = false
         return
       }
+      case 'control':
+        if (Number.isInteger(message.setting) && Number.isFinite(message.value)) this.played.get(message.track)?.stream.control(message.setting, message.value)
+        return
       case 'launch':
         this.launches.push(message)
         return

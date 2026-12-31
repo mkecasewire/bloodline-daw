@@ -522,3 +522,11 @@ test "a plan says at which strengths the layers of a pad play" {
     with[end + 1] = 128.0
     assert e.set_plan(with) == PLAN_DEVICE
 }
+
+test "a key switch for a plugin is silent here, and other strengths beyond the full one are refused" {
+    let e = open()
+    let at = Placed { track: 0, start: 100, end: 2000, pitch: 60 }
+    assert e.set_plan(organ([Placed { velocity: 2.0, ..at }])) == PLAN_OK && e.play(0.0)
+    let (l, _) = render(mut e, 3000, 128)
+    assert silent(l) && e.set_plan(organ([Placed { velocity: 1.5, ..at }])) == PLAN_NOTE
+}

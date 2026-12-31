@@ -946,6 +946,7 @@ const CALLS = {
     app_midi_outputs: ['h', 'channel', 'json'],
     app_programs_open: ['h', 'text'],
     app_hardware: ['h', 'out8'],
+    app_hand_style: ['h', 'id', 'out8'],
     app_live_sets: ['h', 'json'],
     app_live_summary: ['xml', 'json', 'out8'],
     app_sounds: ['h', 'out8'],
