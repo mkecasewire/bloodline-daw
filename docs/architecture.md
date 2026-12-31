@@ -1268,6 +1268,8 @@ app_file_ready(h)                                the host has a project file; as
 app_file_saved(h, revision: u64)                 a project file holds the project as it was at this `app_revision`
 app_export_formats(h, mask: u32)                 compressed formats the browser can write: bit 0 Opus, bit 1 AAC
 app_export_load(h, json: [u8]) -> bool           restores remembered export dialog choices; false leaves them untouched
+app_listening_info(h, mut out: [u8]) -> u32      request 258, the title, top-level groups, named parts and seconds as JSON
+app_listening_jump(h, seconds: f64) -> bool       moves the start marker to a note from a listener, refused while recording
 app_export_settings(h, mut out: [u8]) -> u32     JSON of current export choices and resolved range; writes only if `out` holds it
 app_export_state(h, state: u32, progress: f32, peak_db: f32, lufs: f32, bytes: u32, note: [u8])
                                                  state 0 idle/stopped, 1 running, 2 finished, 3 failed

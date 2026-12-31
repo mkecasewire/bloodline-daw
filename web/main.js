@@ -76,6 +76,7 @@ import { openStore, savedSampleIds, whyRefused } from './store.js'
 import { createSteps } from './steps.js'
 import { createStretches, stretchRows, workersFor } from './stretches.js'
 import { createSyncPanel } from './sync-panel.js'
+import { openListening } from './listening-page.js'
 import { openTuner } from './tuner-panel.js'
 import { createMidiOut } from './midi-out.js'
 import { breathe, chunks, drainEffects, lend, mixPlan, planBpm, planSamples, pull } from './wasm.js'
@@ -92,6 +93,7 @@ const EFFECT = {
   seek: 3,
   chooseFiles: 4,
   exportAudio: 5,
+  listeningPage: 258,
   demo: 6,
   newProject: 7,
   input: 8,
@@ -1340,6 +1342,15 @@ function perform(effect, argument) {
     case FOLDERS.stopImport: return media.stop()
     case EFFECT.chooseFiles:
       return picker.click()
+    case EFFECT.listeningPage: {
+      const { exports, handle } = ui
+      const bytes = pull(exports, Uint8Array, (...out) => exports.app_listening_info(handle, ...out))
+      return openListening(JSON.parse(new TextDecoder().decode(bytes)), store.song(), startExport, cancelExport, (seconds) => {
+        const ok = exports.app_listening_jump(handle, seconds)
+        ui.wake()
+        return ok
+      })
+    }
     case EFFECT.exportAudio: {
       const raw = readExportSettings()
       if (!raw.length) return
@@ -3450,7 +3461,7 @@ function stemsNote({ count, gain, missing, uneven, bare, plugins, frozen }) {
   return `${notes.join(' ')} ${exportNote(gain < 1 ? -20 * Math.log10(gain) : 0, missing)}`.trim()
 }
 
-async function startExport(settings) {
+async function startExport(settings, progress = null) {
   activeExport?.controller.abort()
   const controller = new AbortController()
   const job = { controller, worker: null }
@@ -3458,7 +3469,7 @@ async function startExport(settings) {
   problems.step('export')
   problems.playing(false)
   try {
-    sendExportState(1, 0.02, -200, -200, 0, 'Preparing…')
+    if (!settings.listening) sendExportState(1, 0.02, -200, -200, 0, 'Preparing…')
     // The place of the video and its file, as they are now.
     const shot = settings.film ? { file: film.file(), start: settings.start_s - film.at() } : null
     if (shot) Object.assign(settings, { format: settings.film, also: [] })
@@ -3502,6 +3513,7 @@ async function startExport(settings) {
       controller.signal.addEventListener('abort', stop, { once: true })
       worker.onmessage = ({ data }) => {
         if (data.type === 'progress') {
+          if (progress) return progress(data.value, data.stage)
           sendExportState(1, data.value * 0.95, -200, -200, 0, data.stage || 'Exporting…')
           if (stems && room !== workersFor(songPlaying)) worker.postMessage({ type: 'room', room: (room = workersFor(songPlaying)) })
         } else if (data.type === 'need') {
@@ -3525,6 +3537,11 @@ async function startExport(settings) {
     job.worker = null
     controller.signal.throwIfAborted()
 
+    if (settings.listening) {
+      const name = exportFilename(settings.name, 'wav').slice(0, -4)
+      download(answer.page, name + '.html')
+      return answer.page.size
+    }
     if (answer.type === 'stems') {
       const { file, name } = answer
       download(file, name)
@@ -3573,6 +3590,7 @@ async function startExport(settings) {
     sendExportState(2, 1, peakDb, lufs, blob.size, note)
     if (missing) show(`${missing} audio files are missing from storage and are silent in the export.`)
   } catch (error) {
+    if (settings.listening) throw error
     if (error?.name === 'AbortError' || controller.signal.aborted) {
       sendExportState(0, 0, -200, -200, 0, 'Export stopped.')
     } else {

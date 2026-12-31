@@ -79,6 +79,7 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Project, "Finish and share", "Finish for release…", "Finish for release…")
     (.Project, "Finish and share", "Export MIDI", "Export MIDI of the song")
     (.Project, "Finish and share", "Export sheet music", "Export sheet music of the song")
+    (.Project, "Finish and share", "A page to listen…", "A page to listen…")
     (.Project, "Finish and share", "Send tracks…", "Send tracks as a file…")
     (.Project, "", "Mixer", "Mixer or arrangement")
     (.Project, "", "Clip launcher", "Clip launcher or arrangement")
