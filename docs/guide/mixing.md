@@ -65,8 +65,8 @@ mute and effects to change them together.
 
 ## One fader for tracks that lie apart
 
-Tracks can move together without being in a group. Select them with **Ctrl-click** and choose **Link to a fader…** in a track
-menu. Type a name. A narrow strip at the right of the mixer turns all of them up or down by the same number of dB.
+Tracks can move together without being in a group. Select them with **Ctrl-click** and choose
+**Send and delay › Link to a fader…** in a track menu. Type a name. A narrow strip at the right of the mixer turns all of them up or down by the same number of dB.
 
 - The tracks' own faders stay where they are. A thin line on each shows where it is with the link, and the number beside it
   how much the link adds. A track may belong to several links, which add up.
