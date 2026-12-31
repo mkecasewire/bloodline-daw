@@ -97,6 +97,21 @@ cell and choose **Insert stop**.
 Moving the playhead or stopping returns every track to the song. An export contains the song
 without the launcher.
 
+## Give a cell its own start
+
+In **Details…**, open **Start / follow…**. Choose **Grid** for the setting at the top, **Now** for an immediate start,
+or a step from a sixteenth note to eight bars. The setting applies when you start the cell by itself. Launching a row
+still uses the grid.
+
+- **Press once** starts the cell each time.
+- **While held** plays until you release **Go**, the **L** key or the pad.
+- **Toggle** alternates between starting and stopping.
+- **Repeat held** restarts on the chosen step while held. With **Now**, it repeats in sixteenths.
+
+Use **Go on where it would be** to keep your place when switching loops on a track. Under the follow actions,
+**Play again** starts even a one-shot clip again. **Jump to row** and its − and + buttons choose a row by number,
+including one across a gap.
+
 ## Record a loop
 
 1. [Arm](recording.md) one or more tracks. Every empty cell of an armed track shows a round red button.

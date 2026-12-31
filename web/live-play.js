@@ -20,7 +20,7 @@ const SHORTEST_MS = 150
  * `chord` and `song` are for the chord pads, see `createChordPads`.
  * Create it before the UI host, so that a key that is a note never becomes a shortcut.
  */
-export function createLivePlay({ context, play, wheels, express = () => {}, pedal = () => {}, hardwarePedal = () => {}, onNote, onWheels, onFinger = () => {}, onKeys, onDevices, onGone = () => {}, report, taken, chord = () => 0, song = () => ({ playing: false, beat: 0, bpm: 120 }) }) {
+export function createLivePlay({ context, play, wheels, pedal = () => {}, express = () => {}, hardwarePedal = () => {}, onNote, onWheels, onFinger = () => {}, onKeys, onDevices, onGone = () => {}, report, taken, chord = () => 0, song = () => ({ playing: false, beat: 0, bpm: 120 }) }) {
   let track = 0
   // Whether its instrument bends each note on its own. For the others the wheels do what all fingers have in common.
   let separate = false
@@ -66,17 +66,21 @@ export function createLivePlay({ context, play, wheels, express = () => {}, peda
     onFinger({ pitch, ...finger, time })
   }
 
-  // One pedal can hold a note after another keyboard has lifted its own.
-  const pedals = new Set()
+  // All keyboards share the instrument's pedal. Lifting one leaves the others down.
+  const pedals = new Map()
+  // The same for hardware synths, which only hear of a pedal that goes down or up.
+  const pressed = new Set()
   function control({ type, value, time, deviceId, channel, down }) {
     if (type === 'sustain') {
       if (!track) return
-      pedal(track, value)
-      const id = `${deviceId}:${channel}`
-      const was = pedals.size > 0
-      if (down) pedals.add(id)
-      else pedals.delete(id)
-      if (was !== (pedals.size > 0)) hardwarePedal(track, !was)
+      const key = `${deviceId}:${channel}`
+      if (value) pedals.set(key, value)
+      else pedals.delete(key)
+      pedal(track, Math.max(0, ...pedals.values()))
+      const was = pressed.size > 0
+      if (down) pressed.add(key)
+      else pressed.delete(key)
+      if (was !== (pressed.size > 0)) hardwarePedal(track, !was)
       return
     }
     const wheel = { pitchBend: bend, modulation, pressure }[type]
@@ -87,6 +91,14 @@ export function createLivePlay({ context, play, wheels, express = () => {}, peda
   }
 
   function release(deviceId) {
+    // A half pedal below the sustain threshold gets no pedal-up event from note-input.
+    let lifted = false
+    for (const key of pedals.keys()) {
+      if (key.slice(0, key.lastIndexOf(':')) !== deviceId) continue
+      pedals.delete(key)
+      lifted = true
+    }
+    if (lifted) pedal(track, Math.max(0, ...pedals.values()))
     if (![bend, modulation, pressure].some((wheel) => wheel.device === deviceId)) return
     for (const wheel of [bend, modulation, pressure]) {
       if (wheel.device === deviceId) {

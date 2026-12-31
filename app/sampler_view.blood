@@ -589,7 +589,8 @@ priv fn draw_sample_block(mut v: ui.View<Msg>, m: Model, x: session.Device) {
 priv fn draw_sample_caption(mut v: ui.View<Msg>, m: Model, x: session.Device, w: f64) {
     let view_of: view SampleView = m.sample_view
     let whole = view_of.span >= 1.0
-    let buttons: f64 = if whole { 88.0 } else { 144.0 }
+    let sampler = x.kind == catalog.SAMPLER
+    let buttons: f64 = if whole { 88.0 } else { 144.0 } + if sampler { 74.0 } else { 0.0 }
     v.stack("caption", ui.Box { w: px(w), h: px(SAMPLE_CAPTION_H) }) { mut v =>
         let .Some(s) = m.song.sample(x.samples[0]) else {
             write(mut v, "Drop a file from Project audio on the picture, or choose one on the left.", 0.0, 5.0, w, 14.0, TEXT, ui.Font.sized(11.0, 0))
@@ -603,6 +604,7 @@ priv fn draw_sample_caption(mut v: ui.View<Msg>, m: Model, x: session.Device, w:
         write(mut v, hint, 176.0, 5.0, w - 176.0 - buttons - 8.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
         v.row("zoom", ui.Box { w: px(w), h: px(SAMPLE_CAPTION_H - 2.0), gap: 4.0, justify: .End }) { mut v =>
             let font = ui.Font.aligned(12.0, 0, .Center)
+            if sampler { button(mut v, "find", "Find loop", .Plain, 70.0, 20.0, false, .FindLoop) }
             if !whole {
                 value_button(mut v, "left", "Show earlier part", "\u{2039}", .Plain, 24.0, 20.0, font, Msg.Instrument { msg: .Zoom { way: .Left } })
                 value_button(mut v, "right", "Show later part", "\u{203A}", .Plain, 24.0, 20.0, font, Msg.Instrument { msg: .Zoom { way: .Right } })

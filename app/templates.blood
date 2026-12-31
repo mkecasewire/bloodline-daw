@@ -47,7 +47,7 @@ priv const HEAR_TEMPLATE: u32 = 238
 /// Handles what the list, the buttons of an empty song and the question ask for.
 pub fn Model.on_template(mut m: Model, msg: TemplateMsg) {
     match msg {
-        .Choose => m.menu = .Templates
+        .Choose => { m.menu = .Templates; m.templates.asking = .Nothing }
         .Ask { which } => if m.song.project().tracks.is_empty() || m.kept() { m.use_template(which) } else { m.menu = .UseTemplate { which } }
         .Make { which } => m.use_template(which)
         .Listen { which } => {
@@ -285,7 +285,9 @@ priv const LISTEN_W: f64 = 58.0
 /// The templates in the middle of the screen.
 priv fn draw_templates(mut v: ui.View<Msg>, m: Model) {
     let rows = (TEMPLATES.len() + 1) / 2
-    let (w, h) = (2.0 * CARD_W + 36.0, 88.0 + (CARD_H + 6.0) * rows.to_f64())
+    let w = 2.0 * CARD_W + 36.0
+    let own_w = w - 28.0
+    let h = 88.0 + (CARD_H + 6.0) * rows.to_f64() + m.own_templates_h(own_w)
     panel(mut v, m, (m.w - w) / 2.0, std.f64.max(0.0, (m.h - h) / 3.0), w, h) { mut v =>
         v.col("templates", ui.Box { h: .Fill, pad: ui.Insets.all(14.0), gap: 6.0 }) { mut v =>
             line(mut v, "title", "New song from a template", 13.0, ui.FACE_SEMIBOLD, TEXT)
@@ -294,8 +296,10 @@ priv fn draw_templates(mut v: ui.View<Msg>, m: Model) {
                     for i in 2 * y..std.num.min(2 * y + 2, TEMPLATES.len()) { v.col_ix(i, ui.Box { w: px(CARD_W) }) { mut v => template_card(mut v, m, TEMPLATES[i]) } }
                 }
             }
+            draw_own_templates(mut v, m, own_w)
             v.space()
-            v.row("bottom", ui.Box { h: px(26.0) }) { mut v =>
+            v.row("bottom", ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>
+                own_template_buttons(mut v)
                 v.space()
                 button(mut v, "cancel", "Cancel", .Plain, 80.0, 26.0, false, Msg.Escape)
             }
