@@ -86,7 +86,7 @@ test "blocks of 1, 64 and 4096 give the same, also beside another track" {
             let at = 0u64
             while at < l.len() {
                 let to = std.num.min(l.len(), at + block)
-                if keyed { d.process_keyed(mut l[at..to], mut r[at..to], music[at..to], music[at..to]) } else { d.process(mut l[at..to], mut r[at..to]) }
+                if keyed { d.process_keyed(mut l[at..to], mut r[at..to], music[at..to], music[at..to], true) } else { d.process(mut l[at..to], mut r[at..to]) }
                 at = to
             }
             results.push(l)
@@ -136,7 +136,7 @@ test "it keeps a voice above another track, only as loud as needed" {
         let d = device(LEVELLER, RATE, [(catalog.LVL_ABOVE, 8.0)])
         let (l, r) = (voice.clone(), voice.clone())
         let key = lvl_tone(10.0, music, 48_000.0)
-        for i in 0..l.len() / 480 { d.process_keyed(mut l[480 * i..480 * i + 480], mut r[480 * i..480 * i + 480], key[480 * i..480 * i + 480], key[480 * i..480 * i + 480]) }
+        for i in 0..l.len() / 480 { d.process_keyed(mut l[480 * i..480 * i + 480], mut r[480 * i..480 * i + 480], key[480 * i..480 * i + 480], key[480 * i..480 * i + 480], true) }
         assert std.f64.abs(lvl_loud(l[384_000..]) - want) < 0.5
     }
 }
