@@ -51,8 +51,9 @@ priv struct LoadingSound { name: str, loaded: multisample.Loaded, drums: bool = 
 // The bank of a SoundFont that has the drums.
 priv const DRUM_BANK: u16 = 128
 
-/// Settings of the file that are not played, for the instrument made from it. Kept until the page closes.
-priv struct LeftOutOf { device: u32, text: str }
+/// Settings of the file that are not played, for the instrument made from it, and the root keys that only its recordings name. Kept until
+/// the page closes.
+priv struct LeftOutOf { device: u32, text: str, roots: str = "" }
 
 pub struct SampledState {
     pub set: Option<SampledSet> = .None
@@ -222,6 +223,14 @@ priv fn sampled_track(m: Model) -> Option<u32> {
     if d.instrument && m.song.track(d.track) is .Some(t) && t.kind == session.TRACK { .Some(d.track) } else { .None }
 }
 
+// The root keys that came from the recordings and not from the program. Many programs write one key into every file without knowing its pitch.
+priv fn roots_text(roots: [(str, i32)]) -> str {
+    if roots.is_empty() { return "" }
+    let key = roots[0].1
+    if roots.len() > 1 && roots.all({ r => r.1 == key }) { return "${pitch_text(key)} in all ${roots.len()}, perhaps only a default" }
+    std.text.join(["${name} ${pitch_text(k)}" for (name, k) in roots], ", ")
+}
+
 /// Puts the loaded sound on the track whose instrument is open, or on a new one, as one undo step; or the sounds for the parts
 /// of a MIDI file on their tracks. `ids` has the sample of each recording, 0 for a missing one, whose zones are left out.
 /// `about` has three numbers for each: the frames per second of its own file, 0 if unknown, and the first and end frame of the
@@ -235,14 +244,24 @@ pub fn Model.add_sampled(mut m: Model, ids: [u32], about: [f64]) -> bool {
     let missing = [id for id in ids if id == 0].len()
     let made: Vec<PlacedSound> = []
     let from: u64 = 0
+    // What the recordings of each sound said of their root keys.
+    let said: Vec<str> = []
     for s in mut x.sounds {
         let to = from + s.loaded.instrument.recordings.len()
         let known = about.len() == 4 * count
+        let roots: Vec<(str, i32)> = []
         for z in mut s.loaded.instrument.zones {
             if !z.root_guessed || !known { continue }
             let root = about[3 * count + from + z.recording]
-            if root >= 0.0 && root <= 127.0 { z.root = root; z.root_guessed = false }
+            if root >= 0.0 && root <= 127.0 {
+                z.root = root
+                z.root_guessed = false
+                let name = s.loaded.instrument.recordings[z.recording].name.clone()
+                let key = std.f64.round(root).to_i32()
+                if !roots.view_of().any({ r => r.0 == name && r.1 == key }) { roots.push((name, key)) }
+            }
         }
+        said.push(roots_text(roots))
         if !s.loaded.instrument.zones.view_of().any({ z => z.root_guessed }) { s.loaded.left_out.retain({ l => l.name != multisample.NO_ROOT }) }
         made.push(place_zones(m, s.loaded, ids[from..to], about[3 * from..3 * to]))
         from = to
@@ -288,7 +307,7 @@ pub fn Model.add_sampled(mut m: Model, ids: [u32], about: [f64]) -> bool {
     }
     for (_, id, k) in done {
         let unused = [l.name.clone() for l in x.sounds[k].loaded.left_out]
-        if !unused.is_empty() { m.sampled.left_out.push(LeftOutOf { device: id, text: std.text.join(unused, ", ") }) }
+        if !unused.is_empty() || !said[k].is_empty() { m.sampled.left_out.push(LeftOutOf { device: id, text: std.text.join(unused, ", "), roots: said[k].clone() }) }
     }
     if !x.goals.is_empty() {
         let all = waiting_players(m).len()
@@ -436,12 +455,16 @@ priv fn sampled_strip(mut v: ui.View<Msg>, m: Model, x: session.Device) {
             return
         }
         if m.sampled.left_out.find_index({ l => l.device == x.id }) is .Some(k) {
-            write(mut v, "In the file, but not played:", 10.0, 64.0, w, 14.0, DIM_TEXT, small)
-            let y: f64 = 80.0
-            for text in lines_of(m.sampled.left_out[k].text, 30) {
-                if y + 15.0 > m.editor_h() - TABS_H { break }
-                write(mut v, text, 10.0, y, w, 14.0, DIM_TEXT, small)
-                y += 15.0
+            let y: f64 = 64.0
+            for (title, words) in [("In the file, but not played:", m.sampled.left_out[k].text.clone()), ("Root keys of the recordings:", m.sampled.left_out[k].roots.clone())] {
+                if words.is_empty() { continue }
+                let lines: Vec<str> = [title.clone()]
+                for text in lines_of(words, 30) { lines.push(text.clone()) }
+                for text in lines {
+                    if y + 15.0 > m.editor_h() - TABS_H { break }
+                    write(mut v, text, 10.0, y, w, 14.0, DIM_TEXT, small)
+                    y += 15.0
+                }
             }
         }
     }

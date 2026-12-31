@@ -34,10 +34,12 @@ priv const AT_START: f64 = 0.06
 // How far beats may lie from an even tempo, and how far a rounder tempo may take the last one, in seconds.
 priv const EVEN_S: f64 = 0.035
 priv const ROUND_S: f64 = 0.015
+// The beats in a bar that a person can choose. A short recording tells too little to be sure of three.
+priv const SONG_FILES_BARS: [u32; 3] = [3, 4, 6]
 
 /// What the offer and the window ask for.
 @derive(Copy)
-pub enum SongFilesMsg { Open, Dismiss, Tick { at: u64 }, Kind { at: u64 }, Set { what: SongFilesChoice }, Tempo { at: u64 }, Apply }
+pub enum SongFilesMsg { Open, Dismiss, Tick { at: u64 }, Kind { at: u64 }, Set { what: SongFilesChoice }, Tempo { at: u64 }, Bar { beats: u32 }, Apply }
 
 /// What holds for all files together.
 @derive(Copy, Eq)
@@ -58,7 +60,7 @@ priv struct SongFileRow { ids: Vec<u32>, at: Vec<u64>, name: str, kind: Option<T
 priv struct SongGrid { tempos: Vec<session.TempoPoint>, start: f64, bar: u32, first: f64 }
 
 @derive(Copy)
-priv enum SongFilesRow { Title { at: u64 }, File { at: u64 }, Choice { what: SongFilesChoice }, Tempos, Stays }
+priv enum SongFilesRow { Title { at: u64 }, File { at: u64 }, Choice { what: SongFilesChoice }, Tempos, Bars, Stays }
 
 /// The offer and the window. None of it is saved.
 pub struct SongFiles {
@@ -78,6 +80,10 @@ pub struct SongFiles {
     priv found: Option<SongGrid> = .None
     // What the beats can also be read as, the likeliest first. `found` is one of them.
     priv likely: Vec<SongGrid> = []
+    // The beats of each, which of them was taken, and the beats in a bar that a person chose for it, or 0.
+    priv heard: Vec<beats.Beats> = []
+    priv taken: u64 = 0
+    priv bar: u32 = 0
     priv tone: Option<session.SongKey> = .None
     priv unsure: bool = false
     // Counts what the host was asked for: to listen, or to join sides.
@@ -360,8 +366,14 @@ priv fn Model.can_join(m: Model, a: u32, b: u32) -> bool {
 // The numbers of `beats_finish` as a grid for a song in which files begin at second 0 of the recording that was listened to.
 priv fn song_grid(words: [f64]) -> Option<SongGrid> {
     let .Some(b) = beats.Beats.from_words(words) else { return .None }
+    song_grid_in(b, 0)
+}
+
+// That grid with so many beats in a bar, or 0 for as many as were heard.
+priv fn song_grid_in(b: beats.Beats, bar: u32) -> Option<SongGrid> {
     if b.times.len() < FEWEST_BEATS { return .None }
     let d = beats.Draft.of(b)
+    let _ = d.set_bar(.None, bar)
     let .Some(c) = d.counted() else { return .None }
     let even = even_grid(d, c)
     if even.is_some() { move even } else { moving_grid(d, c) }
@@ -454,10 +466,17 @@ pub fn Model.on_song_files(mut m: Model, msg: SongFilesMsg) {
             .Grid => m.song_files.grid = !m.song_files.grid
             .Key => m.song_files.key = !m.song_files.key
         }
-        .Tempo { at } => if at < m.song_files.likely.len() { m.song_files.found = .Some(m.song_files.likely[at].clone()); m.song_files.grid = true }
+        .Tempo { at } => if at < m.song_files.likely.len() { m.song_files.taken = at; m.take_song_grid(); m.song_files.grid = true }
+        .Bar { beats } => if SONG_FILES_BARS.any({ n => n == beats }) { m.song_files.bar = beats; m.take_song_grid(); m.song_files.grid = true }
         .Apply => { let _ = m.apply_song_files([]) }
         .Open | .Dismiss => ()
     }
+}
+
+// Makes the grid of the tempo and the bar that were chosen.
+priv fn Model.take_song_grid(mut m: Model) {
+    let x = m.song_files
+    m.song_files.found = if x.taken < x.heard.len() { song_grid_in(x.heard[x.taken], x.bar) } else { .None }
 }
 
 priv fn Model.open_song_files(mut m: Model) {
@@ -482,6 +501,8 @@ priv fn Model.listen_to_song_files(mut m: Model) {
     m.song_files.listening = true
     m.song_files.found = .None
     m.song_files.likely = []
+    m.song_files.heard = []
+    m.song_files.taken = 0
     m.song_files.tone = .None
     m.song_files.origin = m.song_files_origin()
     m.ask_song_files()
@@ -587,8 +608,8 @@ fn Model.end_song_files_job(mut m: Model, ids: [u32], words: [f64]) -> bool {
         m.song_files.unsure = !(words[2] - words[3] >= CLEARER / 4.0)
         if m.song_files.unsure { m.song_files.key = false }
     }
-    for b in beats.beats_from_words(words[4..]) { if song_grid(b.to_words()) is .Some(g) { m.song_files.likely.push(g.clone()) } }
-    m.song_files.found = if m.song_files.likely.is_empty() { Option.None } else { Option.Some(m.song_files.likely[0].clone()) }
+    for b in beats.beats_from_words(words[4..]) { if song_grid(b.to_words()) is .Some(g) { m.song_files.likely.push(g.clone()); m.song_files.heard.push(b.clone()) } }
+    m.take_song_grid()
     true
 }
 
@@ -705,7 +726,7 @@ priv fn Model.song_files_list(m: Model) -> Vec<SongFilesRow> {
     if !m.song_files.join || m.song_files.rows.view_of().any({ r => r.ids.len() == 2 }) { out.push(.Choice { what: .Join }) }
     out.push(.Choice { what: .Groups })
     if m.song_files_differ() { out.push(.Choice { what: .Times }) }
-    if m.song_is_bare() { out.push(.Choice { what: .Grid }); if m.song_files.likely.len() > 1 { out.push(.Tempos) }; out.push(.Choice { what: .Key }) } else { out.push(.Stays) }
+    if m.song_is_bare() { out.push(.Choice { what: .Grid }); if m.song_files.likely.len() > 1 { out.push(.Tempos) }; if m.song_files.found.is_some() { out.push(.Bars) }; out.push(.Choice { what: .Key }) } else { out.push(.Stays) }
     out
 }
 
@@ -803,8 +824,15 @@ priv fn song_files_row(mut v: ui.View<Msg>, m: Model, row: SongFilesRow) {
             line(mut v, "why", "It could be:", 11.0, 0, DIM_TEXT)
             for i in 0..m.song_files.likely.len() {
                 let g = m.song_files.likely[i].clone()
-                let on = m.song_files.grid && m.song_files.found is .Some(x) && x.tempos == g.tempos
+                let on = m.song_files.grid && m.song_files.taken == i
                 v.stack_ix(i, ui.Box { w: px(120.0), h: px(22.0) }) { mut v => button(mut v, "use", grid_tempo(g), if on { .On } else { .Plain }, 120.0, 22.0, on, ask_song_files(.Tempo { at: i })) }
+            }
+        }
+        .Bars => v.row("bars", ui.Box { w: px(w), h: px(SONG_FILES_ROW_H), gap: 6.0, align: .Center, pad: ui.Insets { left: 28.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+            line(mut v, "why", "Beats in a bar:", 11.0, 0, DIM_TEXT)
+            for n in SONG_FILES_BARS {
+                let on = m.song_files.grid && m.song_files.found is .Some(g) && g.bar == n
+                v.stack_at("count", n.to_u64(), ui.Box { w: px(28.0), h: px(22.0) }) { mut v => value_button(mut v, "use", "$n beats in a bar", "$n", if on { .On } else { .Plain }, 28.0, 22.0, ui.Font.aligned(11.0, 0, .Center), ask_song_files(.Bar { beats: n })) }
             }
         }
         .Stays => v.stack("stays", ui.Box { w: px(w), h: px(SONG_FILES_ROW_H) }) { mut v =>

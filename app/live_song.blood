@@ -8,6 +8,8 @@ pub struct LiveReport {
     pub left_out: Vec<str> = []
     /// Sentences that name tracks, each with the places of these in the song.
     pub on: Vec<(str, Vec<u64>)> = []
+    /// How far single notes bend was guessed, so a person can choose it.
+    pub bends_guessed: bool = false
 }
 
 // The end of a clip is within this many beats of a note that begins there.

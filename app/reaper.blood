@@ -14,11 +14,14 @@ pub struct ReaperImport {
     pub page: u64 = 0
     pub importing: bool = false
     pub read: u64 = 0
+    /// Whether how far single notes bend had to be guessed, and whether a person chose 2 semitones for them and not 48.
+    pub guessed: bool = false
+    pub narrow: bool = false
 }
 
 /// Actions of the project picker and the import summary.
 @derive(Copy, Eq)
-pub enum ReaperMsg { Choose, Ardour, Add { folder: bool }, Page { page: u64 }, Build }
+pub enum ReaperMsg { Choose, Ardour, Add { folder: bool }, Page { page: u64 }, Bends, Build }
 
 priv fn reaper_command(mut m: Model, msg: ReaperMsg) {
     if msg is .Choose { m.ask(151, 0.0); return }
@@ -27,6 +30,7 @@ priv fn reaper_command(mut m: Model, msg: ReaperMsg) {
     if !x.importing {
         match msg {
             .Page { page } => x.page = page
+            .Bends => if x.guessed { x.narrow = !x.narrow; x.foresee(m.vst) }
             .Add { folder } => m.ask(152, if folder { 1.0 } else { 0.0 })
             .Build => {
                 if m.taking() { m.notice = stop_first("import a project"); return }
@@ -62,15 +66,22 @@ pub fn Model.preview_set(mut m: Model, name: str, move set: reaper.Set, move rig
     m.cancel_drag()
     m.notice = ""
     let read = set.left_out.len()
-    // Made once without the recordings, only to say what will become of it.
-    let report = reaper_song(name, set, [1 for _ in set.files], [0.0 for _ in set.files], m.vst).1
-    for warning in reaper_limits(set) { set.left_out.push(warning.clone()) }
-    for text in report.changed { set.left_out.push(text.clone()) }
-    for text in report.left_out { if !set.left_out.contains(text) { set.left_out.push(text.clone()) } }
     let found = [false for _ in set.files]
-    m.reaper = .Some(ReaperImport { name: name.clone(), set, found, rights, read })
+    let x = ReaperImport { name: name.clone(), set, found, rights, read }
+    x.foresee(m.vst)
+    m.reaper = .Some(x)
     m.menu = .Reaper
     true
+}
+
+// Makes the song once without the recordings, only to say what will become of the project.
+priv fn ReaperImport.foresee(mut x: ReaperImport, vst: Vst) {
+    x.set.left_out = x.set.left_out[..x.read].to_vec()
+    let report = reaper_song(x.name, x.set, [1 for _ in x.set.files], [0.0 for _ in x.set.files], vst, x.narrow).1
+    x.guessed = report.bends_guessed
+    for warning in reaper_limits(x.set) { x.set.left_out.push(warning.clone()) }
+    for text in report.changed { x.set.left_out.push(text.clone()) }
+    for text in report.left_out { if !x.set.left_out.contains(text) { x.set.left_out.push(text.clone()) } }
 }
 
 /// Requested paths, in the order used by the file flags and sample ids.
@@ -143,6 +154,11 @@ priv fn draw_reaper(mut v: ui.View<Msg>, m: Model, x: ReaperImport) {
                 v.row("pages", ui.Box { pad, gap: 6.0 }) { mut v =>
                     if page > 0 { button(mut v, "prev", "Previous", .Plain, 80.0, 23.0, false, Msg.Reaper { msg: .Page { page: page - 1 } }) }
                     if page + 1 < pages { button(mut v, "next", "Next", .Plain, 80.0, 23.0, false, Msg.Reaper { msg: .Page { page: page + 1 } }) }
+                }
+            }
+            if x.guessed && !x.importing {
+                placed(mut v, "bends", w - 186.0, h - 94.0) { mut v =>
+                    button(mut v, "far", if x.narrow { "Bend by 48 semitones" } else { "Bend by 2 semitones" }, .Plain, 170.0, 23.0, false, Msg.Reaper { msg: .Bends })
                 }
             }
             let pad = ui.Insets { left: 16.0, top: (h - 39.0).to_f32(), right: 16.0, bottom: 0.0 }
@@ -271,7 +287,7 @@ priv fn place_reaper(mut m: Model, mut x: ReaperImport, ids: [u32]) -> bool {
     // What the preview said is said again by the song itself.
     let notes = std.mem.replace(mut x.set.left_out, [])
     x.set.left_out = notes[..x.read].to_vec()
-    let (song, report) = reaper_song(x.name, x.set, ids, lengths, m.vst)
+    let (song, report) = reaper_song(x.name, x.set, ids, lengths, m.vst, x.narrow)
     x.set.left_out = notes
     // As for Live, check all inputs and limits before resetting. Undo then returns to an empty song.
     if !m.song.reset(ids) { return false }

@@ -57,7 +57,8 @@ bottom offers **Open as the tracks of one song**. Nothing in the song changes be
 - Names lose their numbers and what all of them share, such as the title. The names tell which tracks are drums, bass, chords, melody,
   voice or effects. That gives them a colour, an order and a group. Click the kind at the right to change it.
 - Tempo, bars and key are found by listening. The grid moves to the music and nothing is stretched. Names
-  such as Kick, Snare and Bass help. If the tempo is wrong, for example half as fast, click another one beside **It could be**. Take the
+  such as Kick, Snare and Bass help. If the tempo is wrong, for example half as fast, click another one beside **It could be**. Click 3, 4 or 6 beside **Beats in a bar** if the
+  bars are wrong; a short recording in three is easily taken for four. Take the
   tick away if none is right. A key without a tick is only a guess. A song that has other clips already keeps its own.
 - Silent files, files with the same sound as another and what may be a mix of the whole song have no tick at first. Whatever has no
   tick stays in Project audio.

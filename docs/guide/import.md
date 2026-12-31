@@ -113,7 +113,9 @@ What comes along:
 - Audio items with their name, volume, pan, fades, loops, playback rate and pitch, also when they play backwards or
   only a part of a file. Where two items overlap at their ends, they cross over.
 - MIDI items with their notes, bend, modulation, pressure and pedal. Bends keep their range of up to 24 semitones, if the item says
-  how far they go; without a word it is two. Notes with a channel each (MPE) keep their own bends, slide and pressure. They play on the plugin of the track. Without
+  how far they go; without a word it is two. Notes with a channel each (MPE) keep their own bends, slide and pressure. If
+  such notes come without a word about MPE and how far they bend, 48 semitones is a guess. The list says so, and **Bend by 2 semitones** below
+  it changes that before you import. They play on the plugin of the track. Without
   one, a track with drums gets the drum machine and any other the Synth.
 - The tempo and its changes, time signatures such as 3/4 or 7/8, markers and regions.
 - Folders as groups, colours, volume, pan and mute with their automation, sends, and tracks that receive them.
