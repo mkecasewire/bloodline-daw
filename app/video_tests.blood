@@ -132,3 +132,12 @@ test "keys go from cut to cut, and the whole film comes into view" {
     r.run("Show the whole song")
     assert r.m.left == 0.0 && r.m.x_of(240.0) < r.m.timeline_w() && r.m.x_of(240.0) > 0.9 * r.m.timeline_w()
 }
+
+test "the window of the video waits while the preferences are open" {
+    let h = open_surface(1440.0, 900.0, false)
+    assert !app_video_covers(h)
+    let .Some(s) = std.hot.try_box_take<State>(h) else { assert false; return }
+    s.model.menu = .Preferences { page: .Keyboard }
+    std.hot.box_put<State>(h, move s)
+    assert app_video_covers(h) && close_surface(h)
+}

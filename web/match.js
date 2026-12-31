@@ -1,6 +1,6 @@
 // Matching a mix to a goal or a song file: measuring the file in pieces (never stored),
 // running the mix match in `match-worker.js`, and playing before/after at equal loudness.
-import { needsConversion } from './audio.js'
+import { convert } from './audio.js'
 import { createReferences } from './references.js'
 import { longest } from './master.js'
 import { chunks, instantiate, lend, planSamples, planSeconds, pull } from './wasm.js'
@@ -56,20 +56,6 @@ export function measureReference(referenceExports, rate, left, right = left) {
   }
 }
 
-async function atRate(sample, rate) {
-  if (!needsConversion(sample, rate)) return sample.channels
-  const { channels } = sample
-  const frames = Math.max(1, Math.round((channels[0].length * rate) / sample.rate))
-  const offline = new OfflineAudioContext(channels.length, frames, rate)
-  const buffer = offline.createBuffer(channels.length, channels[0].length, sample.rate)
-  channels.forEach((data, i) => buffer.copyToChannel(data, i))
-  const source = new AudioBufferSourceNode(offline, { buffer })
-  source.connect(offline.destination)
-  source.start()
-  const result = await offline.startRendering()
-  return channels.map((_, i) => result.getChannelData(i))
-}
-
 /**
  * Renders the plan and matches it in `match-worker.js`.
  * `goal` is 0..3 for presets or 4 for a measured `reference` profile (9 numbers).
@@ -108,7 +94,7 @@ export async function matchMix({ plan, rate, goal, reference = null, amount, sam
         missing++
         continue
       }
-      const channels = await atRate(stored, rate)
+      const { channels } = await convert(stored, rate)
       await ask({ type: 'begin', id, channels: channels.length, frames: channels[0].length })
       for (const { at, parts } of chunks(channels)) {
         const copies = parts.map((data) => data.slice())
