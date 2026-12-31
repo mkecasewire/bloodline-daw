@@ -290,6 +290,23 @@ priv fn note_starts(kind: u32) -> Vec<Start> {
             start("Small slips", [(0, 10.0), (2, 1.0), (3, 2.0)])
             start("Anything goes", [(0, 100.0), (1, 12.0), (2, 1.0), (3, 2.0)])
         ]
+        NOTE_HUMAN => [
+            start("Tight player", [(HUMAN_STRUM.to_u64(), 0.0), (HUMAN_LATE.to_u64(), 4.0), (HUMAN_STRENGTH.to_u64(), 6.0)])
+            start("Loose player", [(HUMAN_STRUM.to_u64(), 12.0), (HUMAN_LATE.to_u64(), 20.0), (HUMAN_STRENGTH.to_u64(), 20.0), (HUMAN_LENGTH.to_u64(), 12.0)])
+            start("Slow guitar strum", [(HUMAN_STRUM.to_u64(), 90.0), (HUMAN_LATE.to_u64(), 5.0)])
+            start("Strum that grows", [(HUMAN_STRUM.to_u64(), 40.0), (HUMAN_FASTER.to_u64(), 40.0), (HUMAN_GROW.to_u64(), 30.0)])
+            start("Drummer: two hands", [(HUMAN_STRUM.to_u64(), 0.0), (HUMAN_LEFT.to_u64(), 35.0)])
+            start("Only the strength", [(HUMAN_STRUM.to_u64(), 0.0), (HUMAN_LATE.to_u64(), 0.0), (HUMAN_STRENGTH.to_u64(), 25.0)])
+        ]
+        NOTE_PASS => [
+            start("Left hand: low keys", [(PASS_HIGH.to_u64(), 59.0)])
+            start("Right hand: high keys", [(PASS_LOW.to_u64(), 60.0)])
+            start("Only the highest note", [(PASS_ONLY.to_u64(), 1.0)])
+            start("Only the lowest note", [(PASS_ONLY.to_u64(), 2.0)])
+            start("Every second note", [(PASS_EVERY.to_u64(), 2.0)])
+            start("Without the softest", [(PASS_SOFTEST.to_u64(), 0.4)])
+            start("Hold to next chord", [(PASS_HOLD.to_u64(), 1.0)])
+        ]
         _ => []
     }
 }

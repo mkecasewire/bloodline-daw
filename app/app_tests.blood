@@ -3438,10 +3438,12 @@ test "each instrument takes a preset and a drag in one undo step each at 1280 by
         assert r.m.song.save() == first
 
         let .Some(p) = catalog.param(kind, index) else { assert false; return }
+        // The FM synth has a knob on its second page, which turns with a drag upwards.
+        if kind == catalog.FM { r.press_button("More") }
         let (x, y, w, h) = r.control(p.name)
         assert x >= 0.0 && x + w <= 1280.0 && y + h <= 720.0 - STATUS_H
-        // Voices has knobs, which turn upwards.
-        r.drag(0, (x + w / 2.0, y + 23.0), if kind == catalog.CHOIR { (x + w / 2.0, y - 300.0) } else { (x + w + 200.0, y + 23.0) })
+        // Voices and FM have knobs, which turn upwards.
+        r.drag(0, (x + w / 2.0, y + 23.0), if kind == catalog.CHOIR || kind == catalog.FM { (x + w / 2.0, y - 300.0) } else { (x + w + 200.0, y + 23.0) })
         assert r.m.song.device(id) is .Some(d) && d.params[index.to_u64()] == p.max
         r.key(CTRL, 122.0)
         assert r.m.song.save() == first
