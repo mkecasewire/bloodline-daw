@@ -250,3 +250,37 @@ test "a sound keeps its motions, but not what follows a track of the song" {
         assert json.contains(a) && !other.m.load_sounds(std.bytes.of_str(json.replace(a, b)))
     }
 }
+
+test "sound library finds a favourite among a thousand and groups or deletes just the ticked rows" {
+    let r = synth_rig()
+    save_as(mut r, "First", false)
+    let seed = r.m.own.book.sounds[0].clone()
+    r.m.own.book.sounds = [OwnSound { id: i + 1, name: "Sound $i", ..seed.clone() } for i in 0..1000u32]
+    let cmds: ui.Cmds<Msg> = ui.Cmds.new()
+    r.m.on_my_sound(.Star { id: 999 }, mut cmds)
+    r.m.on_my_sound(.Mark { id: 999 }, mut cmds)
+    r.m.on_my_sound(.Mark { id: 12 }, mut cmds)
+    r.m.on_my_sound(.GroupMarked, mut cmds)
+    r.m.own.name.set("Bells")
+    r.m.on_my_sound(.Keep, mut cmds)
+    r.m.on_my_sound(.Favourites, mut cmds)
+    r.m.own.search.set("bells sound")
+    let rows = sound_rows(r.m.own)
+    assert rows.len() == 1 && r.m.own.book.sounds[rows[0]].id == 999
+    assert r.m.chosen_book().sounds.len() == 2
+    r.m.on_my_sound(.Ask { what: .Delete }, mut cmds)
+    r.m.on_my_sound(.Sure, mut cmds)
+    assert r.m.own.book.sounds.len() == 998 && sound_rows(r.m.own).is_empty()
+}
+
+test "sound library drops between tracks and undoes the new track and sound together" {
+    let r = synth_rig()
+    save_as(mut r, "One", false)
+    assert r.m.song.add_track("Last").is_some()
+    r.redraw()
+    let before = r.m.song.save()
+    r.m.drop_own_sound(r.m.own.picked, r.m.timeline_x() + 10.0, r.m.lanes_y() + r.m.row_y(1) + 2.0)
+    assert r.m.song.project().tracks.len() == 3 && r.m.song.project().tracks[1].instrument.is_some()
+    let _ = r.m.song.undo()
+    assert r.m.song.save() == before
+}

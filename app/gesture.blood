@@ -162,6 +162,7 @@ priv fn press(mut m: Model, area: Area, t: Touch) {
         .Detail => m.grab_detail(t.x, t.y)
         .File { sample } => .File { sample }
         .Builtin { index } => .Builtin { index }
+        .OwnSound { id } => .OwnSound { id }
         .Head { id } => m.grab_head(id, t.y)
         .Fold { id } => .Fold { id }
         .Knob { knob } => .Knob { knob }
@@ -633,6 +634,7 @@ priv fn release(mut m: Model, t: Touch) {
         if d.grab is .Cell { .. } { m.reveal_picked() }
         if d.grab is .File { sample } { if m.launch.open { m.drop_in_grid(sample, t.x, t.y) } else { m.reveal_picked() } }
         if d.grab is .Builtin { index } { m.drop_builtin(d, index) }
+        if d.grab is .OwnSound { id } { m.drop_own_sound(id, t.x, t.y) }
         return
     }
     m.song.cancel()
@@ -643,6 +645,7 @@ priv fn click(mut m: Model, d: Drag, t: Touch) {
     match d.grab {
         .File { sample } => m.select_file(sample, true)
         .Builtin { index } => m.select_builtin(index)
+        .OwnSound { id } => m.use_sound(id, false)
         .Header { clip } => {
             if d.was_picked && (d.shift || d.copy) {
                 m.picked.retain { x => x != clip }

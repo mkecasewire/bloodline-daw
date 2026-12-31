@@ -284,3 +284,22 @@ test('a sound of an open file is played at the rate of the output, and one that 
   assert.equal(at.sounds.sample(id).channels.length, 2)
   assert.deepEqual([at.sounds.onPreview(5, false), at.sounds.onPreview(id, false), at.messages, at.sounds.playing()], [false, true, ['ended'], 0])
 })
+
+test('library details survive a stale window and a file round trip with the original recording', async () => {
+  fakeDisk()
+  const first = await withBell()
+  const second = page()
+  await second.sounds.start()
+  const saved = { ...bell.sounds[0], favourite: true, folder: 'Keys', tags: 'soft glass', description: 'Long release' }
+  first.change({ ...bell, sounds: [saved] })
+  await first.sounds.keep()
+  second.change({ ...bell, sounds: [{ ...bell.sounds[0], folder: 'Other' }] })
+  await second.sounds.keep()
+  assert.match(second.messages.pop(), /another tab/)
+  assert.deepEqual(second.list().sounds, [saved])
+  await second.sounds.save()
+  second.sounds.open(second.files[0])
+  await settled()
+  assert.deepEqual(second.offer[0].sounds, [saved])
+  assert.equal(second.offer[0].samples[0].name, 'bell')
+})
