@@ -97,6 +97,8 @@ test "every setting of every effect reaches both ends" {
         }
         // The levels of the noise are shown once it is not followed.
         if kind == catalog.LIVE_CLEAN { let _ = r.m.song.set_device_param(id, catalog.CLEAN_FOLLOW, 0.0); r.redraw() }
+        // The speed counts once the sound turns freely.
+        if kind == catalog.AROUND { let _ = r.m.song.set_device_param(id, catalog.AROUND_TURN, 1.0); let _ = r.m.song.set_device_param(id, catalog.AROUND_SYNC, 0.0); r.redraw() }
         if kind == catalog.DISTORTION {
             press_on(mut r, "Bands", 0)
             press_on(mut r, "Three", 0)
@@ -108,6 +110,7 @@ test "every setting of every effect reaches both ends" {
             if p.whole { continue }
             // The steps have lanes instead of sliders; see `step_effect_tests`.
             if kind == catalog.STEP_FX && i >= catalog.STEP_LEVELS { continue }
+            if kind == catalog.TAPS && i >= catalog.TAPS_TIMES { continue }
             if kind == catalog.EQUALISER && i.to_u64() % catalog.BAND_PARAMS == 1 { continue }
             // A cut has no gain, and a steep one no width.
             if kind == catalog.LARGE_EQ && r.m.song.device(id) is .Some(d) && large_idle(d.params, i.to_u64()) { continue }

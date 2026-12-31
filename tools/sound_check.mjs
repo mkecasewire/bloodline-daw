@@ -35,6 +35,10 @@ const songs = [
     effects: [{ id: 900, kind: 45, on: true, params: [18, 3, 0.3, 200, 16000, 0, 90, 100, 100, 100, 10, 80, 1] }],
     lanes: [{ target: 900, param: 0, points: [{ beat: 0, value: 0 }, { beat: 1, value: 24 }] }],
   }] },
+  { name: 'Around the head', live: true, project: { next_id: 1000 }, tracks: [{
+    effects: [{ id: 900, kind: 51, on: true, params: [30, 10, 2, 60, 1, 1, 0, 0.1, 0, 90] }],
+    lanes: [{ target: 900, param: 1, points: [{ beat: 0, value: -45 }, { beat: 1, value: 90 }] }],
+  }] },
   { name: 'Loop', live: true, project: { loop_on: true, loop_start: 0.25, loop_end: 0.75 } },
   { name: 'Metronome', live: true, project: { metronome: true }, tracks: [{ mute: true }] },
   { name: 'Tempo and signature changes', live: true, project: {
@@ -50,6 +54,18 @@ const songs = [
       params: [0, 2, 45, 0, 1.2, 45, 20, 60, ...Array.from({ length: 6 }, (_, i) => [48 + i, 0, 100, 20 * i]).flat()],
     }],
     lanes: [{ target: 900, param: 2, name: '', points: [{ beat: 0, value: 45, bend: 0 }, { beat: 1, value: 57, bend: 0 }] }],
+  }] },
+  // Eight echoes that move with the grid, through a change of tempo; the silent clip keeps the last ones in the song.
+  { name: 'Drawn echoes', live: true, seconds: 3, project: { next_id: 1000, bpm: [{ beat: 0, bpm: 120 }, { beat: 1, bpm: 90 }] }, tracks: [{
+    effects: [{ id: 900, kind: 52, on: true, params: [
+      0, 6, 50, 60, ...Array.from({ length: 16 }, (_, i) => 6 * (i + 1)), ...Array.from({ length: 16 }, (_, i) => i % 2 ? 0 : 70),
+      ...Array.from({ length: 16 }, (_, i) => 12 * i - 90), ...Array.from({ length: 16 }, (_, i) => 100 - 6 * i),
+    ] }],
+    lanes: [
+      { target: 900, param: 4, points: [{ beat: 0, value: 6 }, { beat: 1.5, value: 90 }] },
+      { target: 900, param: 20, points: [{ beat: 0, value: 0 }, { beat: 1, value: 100 }] },
+    ],
+    clips: [{}, { start: 4, gain: 0 }],
   }] },
   { name: 'Worn tape and vinyl', live: true, project: { next_id: 1000 }, tracks: [{
     effects: [{ id: 900, kind: 29, on: true, params: [2, 100, 10, 4, 60, 50, 60, 50, 0, 0.2, 30, 40, 40, 1, 100] }],
@@ -306,7 +322,8 @@ function stereo(frames) {
 
 // The default is the actual export, or 128-frame worklet playback for transport cases.
 // For the block-size test, drive the same engine directly with the corresponding plan.
-async function render(build, song, { plan, edit, samples }, block) {
+// `length` is that of the export, which goes on until the last sound has rung out.
+async function render(build, song, { plan, edit, samples }, block, length) {
   const { engine, wasm, Engine, wav } = build
   const e = new Engine(engine, song.rate)
   try {
@@ -314,7 +331,7 @@ async function render(build, song, { plan, edit, samples }, block) {
       assert(e.begin(id, channels.length, channels[0].length))
       for (const { at, parts } of wasm.chunks(channels)) assert(e.write(id, at, parts))
     }
-    const frames = song.live ? 32768 : Math.round(wasm.planSeconds(plan) * song.rate)
+    const frames = length ?? (song.live ? 32768 : Math.round(wasm.planSeconds(plan) * song.rate))
     assert(frames > 0 && frames <= 10 * song.rate, 'song outside the ten-second limit')
     if (!song.live && !block) {
       const mix = await wav.renderMix(e, plan, song.rate)
@@ -415,7 +432,7 @@ async function main() {
         row(song, repeat, 'Repeat failed')
       }
       for (const block of [64, 128, 4096]) {
-        const result = compare(after, await render(current, song, prepared, block))
+        const result = compare(after, await render(current, song, prepared, block, after[0].length))
         if (result.equal) continue
         equal = false
         const failed = result.invalid !== null || result.length || result.peak > 1e-6

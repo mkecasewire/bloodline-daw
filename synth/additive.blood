@@ -10,6 +10,9 @@ priv const ADDITIVE_TURN: f64 = 4_294_967_296.0
 struct Additive {
     rate: f64
     limit: f64
+    /// How far the air follows the noise in a frame, and the level of that.
+    airy: f32
+    lift: f32
     bank: Vec<simd<f32, 4>>
     voices: Vec<AdditiveVoice>
 }
@@ -59,6 +62,8 @@ fn Additive.new(rate: f64) -> Additive {
     Additive {
         rate
         limit: std.f64.min(0.5, 20_000.0 / rate)
+        airy: if rate_above(rate) == 1.0 { 0.35 } else { (1.0 - std.f64.pow(0.65, 1.0 / rate_above(rate))).to_f32() }
+        lift: noise_lift(rate)
         bank: move bank
         voices: Vec.filled(ADDITIVE_VOICES * 2, AdditiveVoice {})
     }
@@ -78,7 +83,7 @@ fn Additive.tick(mut d: Additive, mut notes: Notes, mut v: Values) {
     for k in 0..d.voices.len() {
         let n = notes.slots[k]
         if !n.used { continue }
-        v.enter(ADDITIVE, n.pitch, notes.ages[k])
+        v.enter(ADDITIVE, n.pitch, n.hit, notes.ages[k])
         d.voices[k].aim(n, v, d.rate, d.limit)
         v.leave()
     }
@@ -96,6 +101,7 @@ fn AdditiveVoice.aim(mut t: AdditiveVoice, n: Note, v: Values, rate: f64, limit:
     let mix = start + (1.0 - start) * wave * v.now(catalog.ADDITIVE_MOTION)
     t.cycle = std.f64.fract(t.cycle + dt * v.now(catalog.ADDITIVE_RATE))
     let bright = additive_blend(v, catalog.ADDITIVE_BRIGHT_A, catalog.ADDITIVE_BRIGHT_B, mix)
+    bright = toward(bright, n.finger.now.push())
     let tilt = additive_blend(v, catalog.ADDITIVE_EVEN_A, catalog.ADDITIVE_EVEN_B, mix).to_f32()
     let spread = additive_blend(v, catalog.ADDITIVE_SPREAD_A, catalog.ADDITIVE_SPREAD_B, mix)
     let comb = additive_blend(v, catalog.ADDITIVE_COMB_A, catalog.ADDITIVE_COMB_B, mix).to_f32()
@@ -130,11 +136,11 @@ fn AdditiveVoice.aim(mut t: AdditiveVoice, n: Note, v: Values, rate: f64, limit:
 fn Additive.render(mut d: Additive, mut notes: Notes, at: u64, mut left: [f32], mut right: [f32]) {
     for slot in 0..d.voices.len() {
         if !notes.slots[slot].used { continue }
-        additive_note(mut d.voices[slot], d.bank, mut notes.slots[slot], notes.fade_step, at, mut left, mut right)
+        additive_note(mut d.voices[slot], d.airy, d.lift, d.bank, mut notes.slots[slot], notes.fade_step, at, mut left, mut right)
     }
 }
 
-priv fn additive_note(mut t: AdditiveVoice, bank: [simd<f32, 4>], mut n: Note, fade: f64,
+priv fn additive_note(mut t: AdditiveVoice, airy: f32, lift: f32, bank: [simd<f32, 4>], mut n: Note, fade: f64,
                       at: u64, mut left: [f32], mut right: [f32]) {
     for k in 0..left.len() {
         let sum = std.simd.f32x4.splat(0.0)
@@ -149,7 +155,7 @@ priv fn additive_note(mut t: AdditiveVoice, bank: [simd<f32, 4>], mut n: Note, f
         }
         let root = audio.fast_sin01(t.root.to_f32() * (1.0 / 4_294_967_296.0))
         t.root = t.root.wrapping_add(t.stride)
-        t.air += 0.35 * (audio.rng_bipolar(mut t.seed) - t.air)
+        t.air += airy * (lift * audio.rng_bipolar(mut t.seed) - t.air)
         let tone = (root + t.noise * t.air) * t.level + std.simd.f32x4.reduce_add(sum * t.colour)
         let gain = n.step(t.amp, 1.0, fade) * (n.gain + n.gain_step * (at + k).to_f64())
         let x = tone * gain.to_f32()

@@ -61,46 +61,18 @@ pub fn Reader.place(r: Reader, clip: u32) -> Option<Place> {
 // The points of an envelope from the time `from` on. Live puts a first event long before the song, which holds the
 // value until the next one; it becomes a point at `from`. A curve becomes a few straight pieces.
 pub fn Reader.points(mut r: Reader, envelope: u32, from: f64) -> Vec<Point> {
-    let made: Vec<Point> = []
-    let last: Option<Point> = .None
-    let bend: Option<Bend> = .None
-    let events = r.events(envelope)
-    if events == 0 { return made }
-    let e = r.doc.first(events)
-    while e != 0 {
-        let node = e
-        e = r.doc.next(e)
-        let .Some(time) = r.doc.amount(node, "Time") else { continue }
-        let .Some(raw) = setting(r.doc.attr(node, "Value")) else { continue }
-        let p = Point { time, value: std.f64.clamp(raw, -1000000000.0, 1000000000.0) }
-        if time > FAR || (last is .Some(b) && time < b.time) { continue }
-        let way: Vec<Point> = []
-        let whole = 0.0f64
-        if last is .Some(b) && bend is .Some(x) && time > b.time && p.value != b.value {
-            x.split(b, p, 0.0, 1.0, 0, mut way)
-            whole = x.as_ours() ?? 0.0
-        }
-        let (at, count) = (made.len(), way.len())
-        way.push(p)
-        bend = r.bend(node)
-        for q in way {
-            let before = last
-            last = .Some(q)
-            if q.time < from { continue }
-            if r.points_read >= MAX_POINTS {
-                r.set.cut_short = true
-                return made
-            }
-            if made.is_empty() && q.time > from && before is .Some(b) {
-                r.points_read += 1
-                made.push(Point { time: from, value: b.value + (q.value - b.value) * ((from - b.time) / (q.time - b.time)) })
-            }
-            r.points_read += 1
-            made.push(q)
-        }
-        if whole != 0.0 && at > 0 { made[at - 1].bend = whole; made[at - 1].pieces = count.to_u32() }
+    let c = r.course_at(r.events(envelope), from)
+    let made = c.made
+    if c.held { return made }
+    let room = std.u64.saturating_sub(MAX_POINTS, r.points_read)
+    // The first point can bring one before it, which the limit does not stop.
+    if room == 1 && c.paired { room = 2 }
+    if made.len() > room {
+        r.set.cut_short = true
+        made.truncate(room)
+        for i in 0..made.len() { if made[i].pieces > 0 && i + made[i].pieces.to_u64() + 1 >= made.len() { made[i].bend = 0.0; made[i].pieces = 0 } }
     }
-    if made.is_empty() && last is .Some(b) { made.push(Point { time: from, value: b.value }) }
+    r.points_read += made.len()
     made
 }
 
@@ -179,7 +151,7 @@ fn Bend.split(c: Bend, a: Point, b: Point, t0: f64, t1: f64, depth: u32, mut way
 }
 
 // A switch counts as 1 or 0.
-priv fn setting(text: str) -> Option<f64> {
+fn setting(text: str) -> Option<f64> {
     if text == "true" { return .Some(1.0) }
     if text == "false" { return .Some(0.0) }
     number(text)
@@ -264,16 +236,20 @@ pub fn Reader.own_place(r: Reader, slot: u32, clip: Place) -> Option<Place> {
     .Some(Place { offset: from + ahead, loop_on: r.doc.on(node, "LoopOn") && to > from, loop_start: from, loop_end: to, ..clip })
 }
 
+// Whether an envelope is unlinked from its clip, and the loop of its own that it has then.
+fn Reader.runs(r: Reader, envelope: u32, place: Place) -> (bool, Option<Place>) {
+    let slot = r.doc.find(envelope, "LoopSlot/Value")
+    if slot != 0 && r.doc.first(slot) != 0 { (true, r.own_place(slot, place)) } else { (false, .None) }
+}
+
+fn first_beat(p: Place) -> f64 { std.f64.min(p.offset, p.loop_start) }
+
 // The envelopes of a clip that hold any point.
 pub fn Reader.envelopes(mut r: Reader, clip: u32, place: Place, targets: Vec<Target>) -> Vec<Envelope> {
     let made: Vec<Envelope> = []
     for e in r.doc.all(r.doc.find(clip, "Envelopes/Envelopes"), "ClipEnvelope") {
-        // Unlinked from the clip, it runs in a loop of its own.
-        let slot = r.doc.find(e, "LoopSlot/Value")
-        let unlinked = slot != 0 && r.doc.first(slot) != 0
-        let own: Option<Place> = if unlinked { r.own_place(slot, place) } else { .None }
-        let runs = own ?? place
-        let points = r.points(e, std.f64.min(runs.offset, runs.loop_start))
+        let (unlinked, own) = r.runs(e, place)
+        let points = r.points(e, first_beat(own ?? place))
         if points.is_empty() { continue }
         let id = r.doc.text(e, "EnvelopeTarget/PointeeId")
         let envelope = Envelope { target: "", relative: false, points, own }

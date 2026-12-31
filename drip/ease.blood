@@ -163,6 +163,8 @@ fn Engine.press(mut e: Engine, key: Key, note: i32, vel: f32) {
     b.key = key
     e.fingers.down[key.id] = b
     if b.n == 0 { return }
+    // A new chord begins its arpeggio anew.
+    if !e.clock_wanted() { e.running = 0 }
     e.keys[key.id] = v
     e.order[key.id] = e.clock
     if choice(e.target[P_ARP], 4) > 0 { return }

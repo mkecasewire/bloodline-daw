@@ -83,6 +83,17 @@ bass and melody follow your line. Choose **New ones** for ideas with chords of t
 
 With [lyrics](lyrics.md) in the song, **Lyrics: Sheet with words and chords…** in the search shows both on paper, for any key or capo.
 
+## Change the key of the song
+
+Press **Ctrl+K** and choose **Change the key of the song…** to move the key, chords, notes, layers and recordings of the song together, by semitones or to a target key.
+
+- Turn each track on or off in the list. Drums, frozen tracks and recordings without a pitch are off at first. Tracks that are off stay as they are.
+- **Unpitched stay** shows on a track with recordings that have no pitch, such as a drum loop. Press it to move them, too.
+- **Voice** keeps the tone of a voice, so that it doesn't sound like a chipmunk. The new audio is made in the background.
+- Key switches stay, and so do recordings on **Tape**. Notes that would leave the keyboard move by another octave. The panel names the tracks where this happens and those with notes that the instrument can't play.
+- Linked clips on tracks that are off no longer change together with those that move.
+- Press **Listen** to hear the new key from the start marker. The song itself, also as it is saved, only changes with **Change key**, in one step for **Undo**.
+
 ## Good to know
 
 - Clips in the launcher have no chords, because they have no fixed place in the song.

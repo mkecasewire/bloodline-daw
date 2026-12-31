@@ -21,6 +21,7 @@ pub fn effect_cost(kind: u32) -> u32 {
         REVERB => 23
         FLANGER => 23
         ECHO => 22
+        AROUND => 18
         RESONATORS => 18
         WARMTH => 23
         ROTARY => 18
@@ -52,6 +53,7 @@ pub fn effect_cost(kind: u32) -> u32 {
         LIMITER => 6
         STEP_FX => 5
         VOLUME_SHAPE => 5
+        TAPS => 11
         BITCRUSHER => 6
         DYNAMIC_EQ => 2
         _ => 1
