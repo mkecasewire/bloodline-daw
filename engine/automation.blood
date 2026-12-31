@@ -228,6 +228,8 @@ priv fn read_lanes(mut p: Plan, late: [u64], done: [u64], now: Moment) {
         k += 1
         if row.what >= WHEELS { break }
         let time = now.frame(lateness(p, late, done, row.what, i)).to_f64() / now.rate
+        // Lanes are stored in song seconds. A row advances through them by beat.
+        if p.paced && row.what == 0 && i < p.tracks.len() { time = song_second(p.spare, beat_at(p.paces, time, 1.0).0) }
         let x = lane_now(p.points, row, time)
         if row.what == 1 {
             p.params[p.devices[i].first + row.param] = if row.whole { std.f64.round(x) } else { x }

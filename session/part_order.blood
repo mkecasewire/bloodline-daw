@@ -1,0 +1,179 @@
+/// The named parts of the song in another order, on every track.
+namespace session
+
+/// Most parts that a song may have after `order_parts`.
+pub const MAX_ORDER: u64 = 2000
+
+// How long a sound fades at a border where the parts beside each other were not so before.
+priv const BORDER_FADE_S: f64 = 0.01
+
+/// One part of the song: from its marker to the next one.
+@derive(Eq)
+pub struct SongPart {
+    /// Its marker, or 0 for what comes before the first one.
+    pub marker: u32
+    pub name: str
+    pub colour: u32
+    pub from: f64
+    pub to: f64
+}
+
+// Beats `from` to `to` of the song, which go to beat `at`.
+@derive(Copy)
+priv struct Move { from: f64, to: f64, at: f64 }
+
+priv fn Move.beat(m: Move, beat: f64) -> f64 { m.at + (beat - m.from) }
+
+/// The parts from left to right, none if the song has no names. What comes before the first name is a part called Start. The
+/// last one ends with the song: on its last beat, or on the next bar line if a sound ends between two beats.
+pub fn Session.song_parts(s: Session) -> Vec<SongPart> {
+    let marks = s.p.markers.view_of()
+    let out: Vec<SongPart> = []
+    if marks.is_empty() { return out }
+    if marks[0].beat > TOUCH { out.push(SongPart { marker: 0, name: "Start", colour: 0, from: 0.0, to: marks[0].beat }) }
+    for i in 0..marks.len() {
+        let x: view Marker = marks[i]
+        let to = if i + 1 < marks.len() { marks[i + 1].beat } else { last_end(s.p, x.beat) }
+        out.push(SongPart { marker: x.id, name: x.name.clone(), colour: x.colour, from: x.beat, to })
+    }
+    out
+}
+
+priv fn last_end(p: Project, from: f64) -> f64 {
+    let meter = p.beats_per_bar.clone()
+    let end = p.length()
+    if end <= from + TOUCH { return from + meter.at(from) }
+    let whole = std.f64.round(end)
+    if (end - whole).abs() <= TOUCH && whole > from { return whole }
+    std.f64.max(end, meter.beat_of(std.f64.ceil(meter.bars(end) - TOUCH)))
+}
+
+/// Puts the parts in this order, as places in `song_parts`. One may come several times or not at all. Clips, automation,
+/// chords, names, tempos and time signatures go along, in one undo step; a video stays where it is. What was not next to each
+/// other before is cut at the border and faded there. Frozen tracks it changes are unfrozen. Refuses a take, a place that
+/// there is not, an empty order and a project over its limits.
+pub fn Session.order_parts(mut s: Session, order: [u64]) -> bool {
+    let parts = s.song_parts()
+    if s.take.is_some() || order.is_empty() || order.len() > MAX_ORDER || order.any({ i => i >= parts.len() }) { return false }
+    // Parts that stay side by side move as one. Automation goes on after the last part.
+    let moves: Vec<Move> = []
+    let at: f64 = 0.0
+    let next = parts.len()
+    for i in order {
+        if !moves.is_empty() && i == next { moves[moves.len() - 1].to = parts[i].to } else { moves.push(Move { from: parts[i].from, to: parts[i].to, at }) }
+        at += parts[i].to - parts[i].from
+        next = i + 1
+    }
+    let end = parts[parts.len() - 1].to
+    if next == parts.len() { moves[moves.len() - 1].to = std.f64.INFINITY } else { moves.push(Move { from: end, to: std.f64.INFINITY, at }) }
+    if at > MAX_BEATS { return false }
+    if moves.len() == 1 && moves[0].from == 0.0 { return true }
+
+    let before = s.p.clone()
+    let pieces = [(x.from, x.to, x.at - x.from) for x in moves]
+    s.p.bpm = before.bpm.pieced(pieces)
+    s.p.beats_per_bar = before.beats_per_bar.pieced(pieces)
+    if !s.p.bpm.is_valid() || !s.p.beats_per_bar.is_valid() || !order_lanes(mut s.p, moves) || !order_chords(mut s.p, before, moves) {
+        s.p = move before
+        return false
+    }
+    order_loop(mut s.p, moves)
+    order_markers(mut s.p, before, moves)
+    order_clips(mut s.p, before, moves)
+    thaw_changed(mut s.p, before)
+    finish(mut s, move before)
+}
+
+priv fn order_clips(mut p: Project, old: Project, moves: [Move]) {
+    let bpm = old.bpm.clone()
+    p.clips.clear()
+    for c in old.clips {
+        let last = c.end(bpm)
+        let used = false
+        for m in moves {
+            if last <= m.from + TOUCH || c.start >= m.to - TOUCH { continue }
+            let x = c.clone()
+            if c.start < m.from - TOUCH {
+                keep_tail(mut x, m.from, bpm)
+                x.fade_in = BORDER_FADE_S
+            }
+            if last > m.to + TOUCH {
+                keep_head(mut x, m.to, bpm)
+                x.fade_out = BORDER_FADE_S
+            }
+            fit_fades(mut x)
+            if x.dur < MIN_CLIP_S { continue }
+            x.start = m.beat(std.f64.max(x.start, m.from))
+            if used { x.id = new_id(mut p) }
+            used = true
+            p.clips.push(move x)
+        }
+    }
+}
+
+priv fn order_markers(mut p: Project, old: Project, moves: [Move]) {
+    let used: Vec<u32> = []
+    p.markers.clear()
+    for m in moves {
+        // What came before the first name would otherwise belong to the part that is now before it.
+        if m.from == 0.0 && m.at > 0.0 && old.markers[0].beat > TOUCH {
+            let id = new_id(mut p)
+            p.markers.push(Marker { id, beat: m.at, name: "Start", colour: 0 })
+        }
+        for x in old.markers {
+            if x.beat < m.from || x.beat >= m.to { continue }
+            let id = if has(used, x.id) { new_id(mut p) } else { x.id }
+            used.push(id)
+            p.markers.push(Marker { id, beat: m.beat(x.beat), ..x.clone() })
+        }
+    }
+}
+
+priv fn order_chords(mut p: Project, old: Project, moves: [Move]) -> bool {
+    p.chords.clear()
+    for m in moves {
+        for c in old.chords {
+            let (from, to) = (std.f64.max(c.beat, m.from), std.f64.min(c.end(), m.to))
+            push_piece(mut p.chords, c, m.beat(from), m.beat(to))
+        }
+    }
+    p.chords.is_empty() || p.chords[p.chords.len() - 1].end() <= MAX_BEATS + TOUCH
+}
+
+// False if a point would leave the timeline.
+priv fn order_lanes(mut p: Project, moves: [Move]) -> bool {
+    let fits = true
+    let old = p.clone()
+    each_lane(mut p) { id, mut l =>
+        if limits_of(old, id) is .Some(r) {
+            let xs = order_points(l.points, moves)
+            if xs[xs.len() - 1].beat > MAX_BEATS { fits = false }
+            l.points = tidy_points(r, xs)
+        }
+    }
+    each_original(mut p) { mut x =>
+        for l in mut x.lanes {
+            let xs = order_points(l.points, moves)
+            if xs[xs.len() - 1].beat > MAX_BEATS { fits = false }
+            l.points = tidy_points(ControlRange { min: 0.0, max: 1.0, whole: false }, xs)
+        }
+    }
+    fits
+}
+
+priv fn order_points(xs: [Point], moves: [Move]) -> Vec<Point> {
+    joined([[Point { beat: std.f64.min(m.beat(m.to), std.f64.max(m.at, m.beat(x.beat))), ..x }
+        for x in (if m.to < std.f64.INFINITY { piece(xs, m.from, m.to) } else { tail(xs, m.from) })] for m in moves])
+}
+
+// The loop goes along with what it holds. If that is no longer in one piece it stays on its beats.
+priv fn order_loop(mut p: Project, moves: [Move]) {
+    let (from, to) = (p.loop_start, p.loop_end)
+    for m in moves {
+        if from >= m.from - TOUCH && to <= m.to + TOUCH && m.beat(to) <= MAX_BEATS {
+            p.loop_start = std.f64.max(0.0, m.beat(from))
+            p.loop_end = m.beat(to)
+            return
+        }
+    }
+}

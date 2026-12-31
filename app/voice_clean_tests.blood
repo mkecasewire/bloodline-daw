@@ -1,0 +1,114 @@
+/// Drives "Tidy a voice…" with real events. The test plays the host's part.
+namespace app
+
+@derive(std.Json)
+priv struct VoiceAsked { name: str, hear: Vec<f64>, gains: Vec<f64>, leave: Vec<u64> }
+@derive(std.Json)
+priv struct VoiceRequest { tool: str, clip: u32, settings: VoiceAsked }
+
+priv fn voice_asked(r: Rig) -> VoiceAsked {
+    let none = VoiceRequest { tool: "", clip: 0, settings: VoiceAsked { name: "", hear: [], gains: [], leave: [] } }
+    let q = try { std.json.decode_bytes<VoiceRequest>(std.bytes.of_str(job_request(r.m)))? } catch { std.json.Bad { .. } => none }
+    assert q.tool == "voice"
+    q.settings.clone()
+}
+
+// The panel with a pop, a breath and a click found.
+priv fn voice_rig() -> Rig {
+    let r = Rig.new()
+    r.click(0, at(1.0), strip(0.0))
+    r.m.menu = .Lane { x: at(1.0), y: strip(0.0) }
+    r.redraw()
+    press_on(mut r, "Tidy a voice…", 0)
+    let (clip, dur) = (r.m.tool.clip, r.m.tool.dur)
+    assert take_voice_found(mut r.m, clip, [0.0, 0.0, dur * 0.1, dur * 0.15, 1.0, dur * 0.4, dur * 0.6, 2.0, dur * 0.8, dur * 0.801])
+    job_progress(mut r.m, 1.0)
+    r.redraw()
+    r
+}
+
+test "each kind has its strength, and breaths stay as quiet ones" {
+    let r = voice_rig()
+    let first = voice_asked(r)
+    assert first.gains.len() == 3 && std.f64.abs(first.gains[1] - 0.2512) < 0.001 && first.gains[0] < 0.1 && first.leave.is_empty()
+    assert first.hear.len() == 2 && first.hear[0] == 0.0 && first.hear[1] == r.m.tool.dur
+    let (x, y, w, h) = r.control("Breaths turned down")
+    r.m.effects.clear()
+    r.press(0, x + w * 0.5, y + h / 2.0)
+    r.move_to(0, x + w - 0.1, y + h / 2.0)
+    // The work waits until the pointer lets go.
+    assert r.m.effects.is_empty()
+    r.lift(0, x + w - 0.1, y + h / 2.0)
+    assert voice_asked(r).gains[1] == 0.0 && r.m.effects.view_of().any({ e => e == (67, 0.0) })
+    assert r.m.menu is .Voice && r.m.voice.marks.len() == 3
+}
+
+test "a mark that was clicked is left alone, and without any there is nothing to apply" {
+    let r = voice_rig()
+    let clip = r.m.tool.clip
+    let dur = r.m.tool.dur
+    press_on(mut r, "Breath at ${short_number(dur * 0.4, 2)} s", 0)
+    assert voice_asked(r).leave == [1u64]
+    // The marks come again with the next result.
+    assert take_voice_found(mut r.m, clip, [1.0, 0.0, dur * 0.1, dur * 0.15, 1.0, dur * 0.4, dur * 0.6, 2.0, dur * 0.8, dur * 0.801])
+    assert r.m.voice.unsure && r.m.voice.marks[1].kept && !r.m.voice.marks[0].kept
+    r.redraw()
+    press_on(mut r, "Pop at ${short_number(dur * 0.1, 2)} s", 0)
+    press_on(mut r, "Click at ${short_number(dur * 0.8, 2)} s", 0)
+    assert job_request(r.m) == "" && r.m.menu is .Voice && r.m.voice.marks.len() == 3
+    press_on(mut r, "Click at ${short_number(dur * 0.8, 2)} s", 0)
+    assert voice_asked(r).leave == [0u64, 1]
+}
+
+test "wrong marks are refused and change nothing" {
+    let r = voice_rig()
+    let clip = r.m.tool.clip
+    let nan = std.f64.NAN
+    for bad in [[0.0f64, 3.0, 0.1, 0.2], [2.0, 0.0, 0.1, 0.2], [0.0, 0.0, 0.2, 0.1], [0.0, 0.0, nan, 0.2], [0.0, 0.0, 0.1, 1.0e300], [nan, 0.0, 0.1, 0.2]] { assert !take_voice_found(mut r.m, clip, bad) }
+    assert !take_voice_found(mut r.m, clip, []) && !take_voice_found(mut r.m, clip, [0.0, 1.0]) && !take_voice_found(mut r.m, clip + 1, [0.0, 0.0, 0.1, 0.2])
+    assert r.m.voice.marks.len() == 3
+}
+
+test "a tidied voice is one undo step, and nothing stays when it is stopped in the middle" {
+    let r = voice_rig()
+    let clip = r.m.tool.clip
+    let dur = r.m.tool.dur
+    let before = r.m.song.project().clips.clone()
+    press_on(mut r, "See time closer", 0)
+    let part = voice_asked(r).hear
+    assert std.f64.abs(part[1] - part[0] - std.f64.max(dur / 2.0, std.f64.min(1.0, dur))) < 1.0e-6
+    job_progress(mut r.m, 0.4)
+    r.redraw()
+    r.m.effects.clear()
+    // Given up in the middle.
+    press_on(mut r, "Stop", 0)
+    assert r.m.effects == [(68, 0.0)] && r.m.menu is .Voice && r.m.song.project().clips == before
+    press_on(mut r, "Retry", 0)
+    job_progress(mut r.m, 1.0)
+    r.redraw()
+    press_on(mut r, "Apply", 0)
+    let made = sample(mut r.m, "Voice tidied up", dur)
+    assert r.m.song.replace_audio(clip, made, 0.0, dur)
+    job_progress(mut r.m, -1.0)
+    assert r.m.song.undo() && r.m.song.project().clips == before
+    on(mut r.m, .Voice { msg: .Open }, ui.Cmds.new())
+    assert r.m.menu is .Voice && r.m.voice.marks.is_empty()
+    on(mut r.m, .Escape, ui.Cmds.new())
+    assert r.m.menu is .None && r.m.tool.clip == 0 && r.m.song.project().clips == before
+}
+
+test "marks close together are one place to click, and come apart when the view is closer" {
+    let r = voice_rig()
+    let (clip, dur) = (r.m.tool.clip, r.m.tool.dur)
+    let near = dur * 0.5 + 0.02
+    assert take_voice_found(mut r.m, clip, [0.0, 2.0, dur * 0.5, dur * 0.5 + 0.002, 1.0, dur * 0.5, near, 2.0, near, near + 0.002, 2.0, dur * 0.9, dur * 0.9 + 0.002])
+    r.redraw()
+    press_on(mut r, "2 Clicks from ${short_number(dur * 0.5, 2)} s", 0)
+    // The breath between them is not one of them.
+    assert voice_asked(r).leave == [0u64, 2]
+    r.redraw()
+    press_on(mut r, "2 Clicks from ${short_number(dur * 0.5, 2)} s", 0)
+    assert voice_asked(r).leave.is_empty()
+    let close = voice_spots(r.m.voice.marks, [0u64, 1, 2, 3], dur * 0.5 - 0.1, 2000.0, 500.0)
+    assert close.len() == 4
+}
