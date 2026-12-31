@@ -35,9 +35,7 @@ priv fn pocket_lcd(mut v: ui.View<Msg>, m: Model, x: session.Device) {
         for k in 0..5 { block(mut v, left, 48.0 + 20.0 * k.to_f64(), 280.0, 1.0, rgb(0xa8c67c)) }
     }
     let drawn = x.params[catalog.CHIP_WAVE.to_u64()] == 3.0
-    if drawn {
-        at_place(mut v, 1, 36.0, 46.0) { mut v => newer_columns(mut v, m, x, catalog.CHIP_DRAWN, 32, 280.0, 88.0) }
-    } else {
+    if !drawn {
         let wave = chip_wave(x.params)
         for i in 0..64 {
             let y = std.f64.round(4.0 * wave[i * 4])
@@ -60,6 +58,9 @@ priv fn pocket_lcd(mut v: ui.View<Msg>, m: Model, x: session.Device) {
         let level = if t < a { t / a } else if t < d { 1.0 - (t - a) * (1.0 - s) / (d - a) } else if t <= 39.0 { s } else { s * std.f64.max(0.0, 1.0 - (t - 39.0) / r) }
         block(mut v, 636.0 + 5.0 * t, 128.0 - 5.0 * std.f64.round(16.0 * level), 5.0, 5.0, rgb(LCD_DARK))
     }
+    if drawn {
+        at_place(mut v, 1, 36.0, 46.0) { mut v => newer_columns(mut v, m, x, catalog.CHIP_DRAWN, 32, 280.0, 88.0) }
+    }
 }
 
 priv fn pocket_key(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u32, choice: u64, label: str, w: f64) {
@@ -70,6 +71,29 @@ priv fn pocket_key(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u32,
 pub fn draw_chip_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     block(mut v, 0.0, 0.0, 960.0, 520.0, rgb(0x353449))
     block(mut v, 0.0, 510.0, 960.0, 10.0, rgb(0x252538))
+    // The metal carries the labels only. Pictures over the dials would hide their motion arcs.
+    for i in 0..3 {
+        picture(mut v, "case-hammered-1", 0, 12.0 + 180.0 * i.to_f64(), 249.0, 180.0, 15.0)
+        picture(mut v, "case-hammered-1", 0, 12.0 + 180.0 * i.to_f64(), 363.0, 180.0, 15.0)
+    }
+    let switches: [(u32, str)] = [(catalog.CHIP_CLOCK, "60 Hz clock"), (catalog.CHIP_NOISE, "Short noise"), (catalog.CHIP_ONE_VOICE, "One voice")]
+    for i in 0..switches.len() {
+        let on = m.value_now(x, switches[i].0) != 0.0
+        let left = 24.0 + 171.0 * i.to_f64()
+        picture(mut v, "button-lamp-2", if on { 1 } else { 0 }, left + 5.0, 464.0, 32.0, 20.0)
+    }
+    let own = chip_owns_list(x.params)
+    if own {
+        for i in 0..3 {
+            let y = 250.0 + 84.0 * i.to_f64()
+            write(mut v, ["Pitch", "Level", "Width"][i], 554.0, y, 100.0, 14.0, POCKET_INK, ui.Font.sized(11.0, 0))
+        }
+    } else {
+        for i in 0..12 {
+            for j in 0..6 { block(mut v, 618.0 + 22.0 * i.to_f64(), 296.0 + 22.0 * j.to_f64(), 10.0, 10.0, rgb(0x242337)) }
+        }
+        write(mut v, "Choose Own to draw pitch, level and width.", 570.0, 452.0, 350.0, 18.0, POCKET_INK, ui.Font.aligned(12.0, 0, .Center))
+    }
     pocket_lcd(mut v, m, x)
     for i in 0..4 {
         let left = 16.0 + 64.0 * i.to_f64()
@@ -81,18 +105,12 @@ pub fn draw_chip_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
             pocket_key(mut v, m, x, catalog.CHIP_LIST, i, catalog.CHIP_LISTS[i], 92.0)
         }
     }
-    // The metal carries the labels only. Pictures over the dials would hide their motion arcs.
-    for i in 0..3 {
-        picture(mut v, "case-hammered-1", 0, 12.0 + 180.0 * i.to_f64(), 249.0, 180.0, 15.0)
-        picture(mut v, "case-hammered-1", 0, 12.0 + 180.0 * i.to_f64(), 363.0, 180.0, 15.0)
-    }
     let knobs: [(u32, str)] = [
         (catalog.CHIP_ATTACK, "Attack"), (catalog.CHIP_DECAY, "Decay"), (catalog.CHIP_SUSTAIN, "Sustain"), (catalog.CHIP_RELEASE, "Release")
         (catalog.CHIP_SMOOTH, "Smooth"), (catalog.CHIP_HOLD, "Hold step"), (catalog.CHIP_LEVEL, "Level")
         (catalog.CHIP_VIBRATO, "Vibrato"), (catalog.CHIP_VIBRATO_SPEED, "Speed"), (catalog.CHIP_VIBRATO_DELAY, "Delay")
         (catalog.CHIP_GLIDE, "Glide"), (catalog.CHIP_VELOCITY, "Velocity"), (catalog.CHIP_OWN_STEPS, "Steps"), (catalog.CHIP_OWN_BACK, "Repeat")
     ]
-    let own = chip_owns_list(x.params)
     for i in 0..knobs.len() {
         if !own && i >= 12 { continue }
         let (index, name) = knobs[i]
@@ -101,7 +119,6 @@ pub fn draw_chip_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
             picture_knob(mut v, m, x, index, name, "knob-black-64", if large { 56.0 } else { 36.0 }, 76.0, POCKET_INK)
         }
     }
-    let switches: [(u32, str)] = [(catalog.CHIP_CLOCK, "60 Hz clock"), (catalog.CHIP_NOISE, "Short noise"), (catalog.CHIP_ONE_VOICE, "One voice")]
     for i in 0..switches.len() {
         let (index, name) = switches[i]
         let left = 24.0 + 171.0 * i.to_f64()
@@ -109,19 +126,12 @@ pub fn draw_chip_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
         at_place(mut v, 60 + i, left, 458.0) { mut v =>
             button(mut v, "switch $index", name, if on { .On } else { .Plain }, 164.0, 32.0, false, Msg.Device { msg: .Set { index, value: if on { 0.0 } else { 1.0 } } })
         }
-        picture(mut v, "button-lamp-2", if on { 1 } else { 0 }, left + 5.0, 464.0, 32.0, 20.0)
     }
     if own {
         for i in 0..3 {
             let first = [catalog.CHIP_OWN_PITCH, catalog.CHIP_OWN_LEVEL, catalog.CHIP_OWN_PULSE][i]
             let y = 250.0 + 84.0 * i.to_f64()
-            write(mut v, ["Pitch", "Level", "Width"][i], 554.0, y, 100.0, 14.0, POCKET_INK, ui.Font.sized(11.0, 0))
             at_place(mut v, 70 + i, 554.0, y + 16.0) { mut v => newer_columns(mut v, m, x, first, 16, 380.0, 60.0) }
         }
-    } else {
-        for i in 0..12 {
-            for j in 0..6 { block(mut v, 618.0 + 22.0 * i.to_f64(), 296.0 + 22.0 * j.to_f64(), 10.0, 10.0, rgb(0x242337)) }
-        }
-        write(mut v, "Choose Own to draw pitch, level and width.", 570.0, 452.0, 350.0, 18.0, POCKET_INK, ui.Font.aligned(12.0, 0, .Center))
     }
 }

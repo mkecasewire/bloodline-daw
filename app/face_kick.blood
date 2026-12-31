@@ -83,23 +83,8 @@ pub fn draw_kick_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     let span = m.value_now(x, if level { catalog.KICK_LENGTH } else { catalog.KICK_FALL })
     write(mut v, "0 – ${short_number(span * 1000.0, 1)} ms", 300.0, 15.0, 114.0, 14.0, KICK_INK, ui.Font.aligned(11.0, 0, .Right))
     write(mut v, "CLICK", 542.0, 14.0, 180.0, 16.0, KICK_MINT, ui.Font.sized(12.0, ui.FACE_BOLD))
-    at_place(mut v, 1, 18.0, 39.0) { mut v => kick_scope(mut v, m, x) }
-    at_place(mut v, 2, 425.0, 56.0) { mut v => kick_buttons(mut v, m, x) }
     block(mut v, 18.0, 190.0, 505.0, 36.0, rgb(PANEL))
-    at_place(mut v, 3, 18.0, 193.0) { mut v =>
-        v.row("points", ui.Box { h: px(NUMBERED_H) }) { mut v =>
-            for i in 0..4u32 { readout(mut v, m, x, first + i, ["Place 1", "Height 1", "Place 2", "Height 2"][i.to_u64()], 101.0) }
-            readout(mut v, m, x, bend, "Roundness", 101.0)
-        }
-    }
-    at_place(mut v, 4, 542.0, 39.0) { mut v => kick_click_scope(mut v, m, x) }
-    at_place(mut v, 5, 542.0, 195.0) { mut v => choice_row(mut v, m, x, catalog.KICK_CLICK_KIND, [], 202.0) }
     picture(mut v, "case-felt-1", 0, 540.0, 113.0, 206.0, 15.0)
-    let click = [(catalog.KICK_CLICK, "Amount"), (catalog.KICK_CLICK_HZ, "Pitch"), (catalog.KICK_CLICK_TIME, "Length")]
-    for i in 0..click.len() {
-        let (index, name) = click[i]
-        at_place(mut v, 6 + i, 542.0 + 67.0 * i.to_f64(), 115.0) { mut v => picture_knob(mut v, m, x, index, name, "knob-black-64", 36.0, 67.0, KICK_INK) }
-    }
     block(mut v, 0.0, 239.0, 760.0, 1.0, rgb(KICK_EDGE))
     // Two separate pads of felt leave the divider and switch row clear.
     for i in 0..2 {
@@ -109,6 +94,25 @@ pub fn draw_kick_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
         picture(mut v, "case-felt-1", 0, 348.0 + 134.0 * i.to_f64(), 251.0, 134.0, 15.0)
     }
     block(mut v, 344.0, 249.0, 1.0, 105.0, rgb(KICK_EDGE))
+    for (index, left) in [(catalog.KICK_FOLLOW, 25.0f64), (catalog.KICK_STOP, 189.0)] {
+        picture(mut v, "switch-rocker-2", if m.value_now(x, index) != 0.0 { 1 } else { 0 }, left, 364.0, 13.0, 21.0)
+    }
+    write(mut v, "Drag the squares to shape the selected curve.", 362.0, 367.0, 378.0, 16.0, KICK_INK, ui.Font.aligned(11.0, 0, .Right))
+    at_place(mut v, 1, 18.0, 39.0) { mut v => kick_scope(mut v, m, x) }
+    at_place(mut v, 2, 425.0, 56.0) { mut v => kick_buttons(mut v, m, x) }
+    at_place(mut v, 3, 18.0, 193.0) { mut v =>
+        v.row("points", ui.Box { h: px(NUMBERED_H) }) { mut v =>
+            for i in 0..4u32 { readout(mut v, m, x, first + i, ["Place 1", "Height 1", "Place 2", "Height 2"][i.to_u64()], 101.0) }
+            readout(mut v, m, x, bend, "Roundness", 101.0)
+        }
+    }
+    at_place(mut v, 4, 542.0, 39.0) { mut v => kick_click_scope(mut v, m, x) }
+    at_place(mut v, 5, 542.0, 195.0) { mut v => choice_row(mut v, m, x, catalog.KICK_CLICK_KIND, [], 202.0) }
+    let click = [(catalog.KICK_CLICK, "Amount"), (catalog.KICK_CLICK_HZ, "Pitch"), (catalog.KICK_CLICK_TIME, "Length")]
+    for i in 0..click.len() {
+        let (index, name) = click[i]
+        at_place(mut v, 6 + i, 542.0 + 67.0 * i.to_f64(), 115.0) { mut v => picture_knob(mut v, m, x, index, name, "knob-black-64", 36.0, 67.0, KICK_INK) }
+    }
     let knobs: [(u32, str)] = [
         (catalog.KICK_TAIL, "Tail note"), (catalog.KICK_LENGTH, "Length"), (catalog.KICK_FROM, "Fall from"), (catalog.KICK_FALL, "Fall time")
         (catalog.KICK_FINE, "Fine tuning"), (catalog.KICK_TONE, "Brightness"), (catalog.KICK_DRIVE, "Drive"), (catalog.KICK_VELOCITY, "Velocity"), (catalog.KICK_LEVEL, "Level")
@@ -122,8 +126,4 @@ pub fn draw_kick_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     }
     at_place(mut v, 20, 20.0, 363.0) { mut v => synth_switch(mut v, m, x, catalog.KICK_FOLLOW, .Some("Follow the keys"), 156.0) }
     at_place(mut v, 21, 184.0, 363.0) { mut v => synth_switch(mut v, m, x, catalog.KICK_STOP, .Some("Stop with the key"), 156.0) }
-    for (index, left) in [(catalog.KICK_FOLLOW, 25.0f64), (catalog.KICK_STOP, 189.0)] {
-        picture(mut v, "switch-rocker-2", if m.value_now(x, index) != 0.0 { 1 } else { 0 }, left, 364.0, 13.0, 21.0)
-    }
-    write(mut v, "Drag the squares to shape the selected curve.", 362.0, 367.0, 378.0, 16.0, KICK_INK, ui.Font.aligned(11.0, 0, .Right))
 }
