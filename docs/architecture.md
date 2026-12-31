@@ -1794,6 +1794,10 @@ Request `272` opens the set list. The browser stores the order, transitions and 
 arrangement, then the render worker makes a stereo mix. The stage keeps the current mix and prepares one more.
 It schedules switches on the audio clock and leaves the song in the editor alone.
 
+`app/stage_view.blood` draws the large view of the editor's song in place of the whole page, so nothing else gets the pointer or
+a key. Request `330` tells `web/stage.js` that it opened (1) or closed (0). While it is open the screen stays awake, and the pad
+or pedal of the set list runs the command that goes on.
+
 `web/store.js` keeps every song in the database `bloodline`: its JSON, its history with the links to its audio, and its
 versions. The first song has the keys from before there were several (`current`, `history` and plain version numbers), so
 nothing was moved; the others have their number behind them (`current:2`). `songs` holds the list and which song was

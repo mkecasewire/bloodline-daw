@@ -10,6 +10,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 
 - **Use the keys you know from another program.** Start from those of Ableton Live, FL Studio, Logic, Cubase or REAPER,
   and see first what changes. [Preferences: Keyboard](app) Read more in [Keyboard and mouse shortcuts](shortcuts.md).
+- **Read the song from across the room.** The part, the bars left, the chords and the beat fill the window, for the stage or a
+  rehearsal. A pedal can go on to the next part or song. [Large view for the stage](app) Read more in [Launching loops](launcher.md).
 - **Choose the sound of a synth on your desk by its name.** Type names or open a list, and change the program within the song.
   [Programs of the hardware synth…](app) Read more in [Choose an instrument](instruments.md).
 - **Beatbox a drum part.** Record "boom ts ka ts", right-click the clip and choose **Turn into drums…**. Listen to each

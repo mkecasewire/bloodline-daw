@@ -3,6 +3,7 @@ namespace app;
 
 /// Draws the interface.
 pub fn draw(m: Model, mut v: ui.View<Msg>) {
+    if m.stage.on { draw_stage(mut v, m); return }
     v.key(.Escape, ui.Mods {}, Msg.Escape)
     hear_keys(mut v, m)
     let base = fill(mut v, BASE)

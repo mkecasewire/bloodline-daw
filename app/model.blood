@@ -321,6 +321,8 @@ pub enum Msg {
     Chords { msg: ChordMsg }
     /// For the words of the song; see `on_lyrics`.
     Lyrics { msg: LyricsMsg }
+    /// For the large view for the stage; see `on_stage`.
+    Stage { msg: StageMsg }
     CheckMix { action: CheckAction }
     Practice { action: PracticeAction }
     Clashes { action: ClashAction }
@@ -821,6 +823,7 @@ pub struct Model {
     pub layers: LayerPanel = LayerPanel {}
     pub notepad: Notepad = Notepad {}
     pub lyrics: LyricsView = LyricsView {}
+    pub stage: StageView = StageView {}
     pub mix_view: MixView = MixView {}
     pub finish: Finish = Finish {}
     /// The template that plays in the list of templates.
