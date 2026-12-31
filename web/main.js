@@ -238,6 +238,7 @@ const EFFECT = {
   takeFrom: 246,
   takeTo: 247,
   useKeys: 169,
+  repeat: 253,
   useMidi: 170,
   fingers: 260,
   storeSounds: 175,
@@ -586,6 +587,7 @@ const SILENCE = { rate: 48000, channels: [new Float32Array(1)] }
 const audioStore = { sample: (id) => trying.get(id) ?? ideas.sample(id) ?? builtin.sample(id) ?? beats.sample(id) ?? mySounds.sample(id) ?? clipJobs.audioStore.sample(id) }
 const audio = createAudio({
   store: audioStore, readPlan: enginePlan, onState, onPreview, report: show, processed: (id) => cellTake.sample(id) ?? stretches.sample(id) ?? pluginTracks.sample(id),
+  onHits: heardHits,
   onPlayed: (track) => pluginTracks.played(track),
   onLate: (device, times) => pluginTracks.late(device, times),
   onCells: (any) => pluginTracks.launcher(any),
@@ -896,7 +898,7 @@ let livePlugins = []
 let notesKept = 0
 const liveTake = createLiveTake({
   rate: audio.sampleRate,
-  send: (...note) => ui.exports.app_take_note(ui.handle, ...note),
+  send: (at, pitch, velocity, on, repeats) => ui.exports[repeats ? 'app_take_repeat' : 'app_take_note'](ui.handle, at, pitch, velocity, on),
   turn: (...wheels) => ui.exports.app_take_wheels(ui.handle, ...wheels),
   touch: (...finger) => ui.exports.app_take_finger(ui.handle, ...finger),
   now: () => audio.context().currentTime,
@@ -924,6 +926,24 @@ const midiOut = createMidiOut({
   missing: (text) => trouble('hardware', text),
 })
 const layerKeys = createLayerKeys()
+
+/** A note that was played by hand was heard. */
+function heard(note) {
+  liveTake.note(note)
+  lastPlayed.note(note, liveTake.active())
+}
+
+/** Keys that repeat played these. Synths outside the computer play them from here. */
+function heardHits(track, hits) {
+  if (!ui || appFailed) return
+  for (const { pitch, velocity, time } of hits) {
+    midiOut.play(track, pitch, velocity, velocity > 0, time)
+    for (const note of layerKeys.key(pitch, velocity, velocity > 0)) midiOut.play(...note, time)
+    heard({ type: velocity > 0 ? 'on' : 'off', pitch, velocity, time, track, repeats: true })
+  }
+  ui.wake()
+}
+
 /** Starts or ends a note on a track, wherever its instrument is. */
 function playNote(track, pitch, velocity, on) {
   const outside = midiOut.play(track, pitch, velocity, on)
@@ -937,6 +957,11 @@ const livePlay = createLivePlay({
   context: audio.context,
   pedal: (...step) => audio.pedal(...step),
   play: playNote,
+  repeat: {
+    step: audio.repeat,
+    key: (...key) => pluginTracks.play(...key, audio.repeatKey) || audio.repeatKey(...key),
+    press: audio.repeatPress,
+  },
   wheels(track, ...turn) {
     const outside = midiOut.wheels(track, ...turn)
     for (const layer of layerKeys.tracks()) midiOut.wheels(layer, ...turn) || (outside && audio.wheels(layer, ...turn))
@@ -946,10 +971,9 @@ const livePlay = createLivePlay({
   onNote(note) {
     ui.exports.app_live_note(ui.handle, note.pitch, note.type === 'on')
     ui.exports.app_step_note?.(ui.handle, note.pitch, note.velocity ?? 0, note.type === 'on')
-    liveTake.note(note)
-    lastPlayed.note(note, liveTake.active())
     ui.wake()
   },
+  onHeard: heard,
   onWheels(turned) {
     liveTake.wheels(turned)
     lastPlayed.wheels(turned)
@@ -1516,6 +1540,7 @@ function perform(effect, argument) {
     case EFFECT.checkMix: return startCheck()
     case EFFECT.stopCheck: return stopCheck()
     case EFFECT.soundNote: return livePlay.sound(argument < 0 ? null : argument >> 7, (argument & 127) / 127)
+    case EFFECT.repeat: return livePlay.repeat(argument)
     case EFFECT.hearChord:
       audio.resume()
       return playChord(argument)

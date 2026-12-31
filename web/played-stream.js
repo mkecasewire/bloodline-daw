@@ -84,7 +84,7 @@ export class PlayedStream {
     this.playing = false
     this.wait = lead
     this.asked = this.next = this.at = 0
-    this.notes = held.map((key) => ({ key, velocity: 0 }))
+    this.notes = held.map((key) => ({ at: 0, key, velocity: 0 }))
     this.held = new Set()
     // Where the hand has each wheel, and where the plugin has it: unknown for those that something else has moved.
     this.wheels = wheels && new Map([[BEND, 0.5], [MODULATION, 0], [PRESSURE, 0]])
@@ -103,9 +103,10 @@ export class PlayedStream {
     return this.asked - this.next + this.wait
   }
 
-  note(key, velocity, on) {
+  /** `at` is the frame in the next block. */
+  note(key, velocity, on, at = 0) {
     // Velocity 0 would let go.
-    this.notes.push({ key, velocity: on ? Math.max(velocity, 1 / 127) : 0 })
+    this.notes.push({ at, key, velocity: on ? Math.max(velocity, 1 / 127) : 0 })
     if (on) this.held.add(key)
     else this.held.delete(key)
     this.resting = this.tail = 0
@@ -159,8 +160,9 @@ export class PlayedStream {
     view.setFloat64(32, this.beatsPerBar, true)
     view.setUint32(40, moves.length, true)
     view.setUint32(44, notes.length, true)
-    for (const [i, { key, velocity }] of notes.entries()) {
+    for (const [i, { at, key, velocity }] of notes.entries()) {
       const place = HEAD + frames * 8 + i * NOTE
+      view.setUint32(place, at, true)
       view.setUint32(place + 4, key, true)
       view.setFloat32(place + 8, velocity, true)
     }
@@ -184,6 +186,8 @@ export class PlayedStream {
     this.playing = at !== undefined
     this.at = at === undefined ? this.at + frames : at + this.lead * frames
     if (this.asked - this.next < MOST_WAITING) this.ask(frames)
+    // They are late already.
+    else for (const note of this.notes) note.at = 0
     const here = !this.wait && this.answers.has(this.next)
     const data = here && this.answers.get(this.next)
     left.fill(0)
@@ -220,7 +224,7 @@ export class PlayedStream {
 
   /** Lets go of what is still down, wheels too. */
   end() {
-    this.notes = [...this.held].map((key) => ({ key, velocity: 0 }))
+    this.notes = [...this.held].map((key) => ({ at: 0, key, velocity: 0 }))
     this.turn(0, 0, 0)
     if (this.notes.length || [...(this.wheels ?? [])].some(([setting, value]) => this.known.get(setting) !== value)) this.ask(1)
     this.port.close()

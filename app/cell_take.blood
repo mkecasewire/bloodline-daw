@@ -127,7 +127,7 @@ pub fn Model.cell_take_text(m: Model) -> str {
 }
 
 /// A key during a recording into cells, as `take_note` gets it: in seconds from the first beat.
-pub fn Model.cell_note(mut m: Model, at: f64, pitch: u32, velocity: f64, on: bool) -> bool {
+pub fn Model.cell_note(mut m: Model, at: f64, pitch: u32, velocity: f64, on: bool, repeats: bool = false) -> bool {
     if m.cell_take.keys.is_none() || !(at.abs() <= LONGEST_TAKE) || pitch > 127 || !(velocity >= 0.0 && velocity <= 1.0) { return false }
     let key = pitch.to_i32()
     let ended = false
@@ -136,7 +136,7 @@ pub fn Model.cell_note(mut m: Model, at: f64, pitch: u32, velocity: f64, on: boo
     }
     if on {
         if m.cell_take.played.len() >= session.MAX_NOTES { return false }
-        m.cell_take.played.push(Played { from: at, pitch: key, velocity })
+        m.cell_take.played.push(Played { from: at, pitch: key, velocity, repeats })
     }
     // The next round plays it.
     if ended { m.stale = true }
@@ -152,14 +152,16 @@ priv fn taken_notes(m: Model, dur: f64, held: bool) -> Vec<notes.Note> {
         if p.to.is_none() && !held { continue }
         let to = p.to ?? LONGEST_TAKE
         let from = p.from * t.bpm / 60.0
-        if from < -EARLY { continue }
+        if from < -(if p.repeats { REPEAT_SLACK } else { EARLY }) { continue }
         let long = std.f64.max(notes.MIN_LENGTH, (to - p.from) * t.bpm / 60.0)
         let at = std.f64.max(0.0, from)
+        // A cell begins on a beat of the song.
+        if p.repeats { at = repeat_line(at) }
         if t.adds {
             at += t.phase
             at -= std.f64.floor(at / dur) * dur
         } else if at >= dur { continue }
-        if step > 0.0 { at = std.f64.round(at / step) * step }
+        if step > 0.0 && !p.repeats { at = std.f64.round(at / step) * step }
         if at >= dur { at = if t.adds { 0.0 } else { std.f64.max(0.0, dur - std.f64.max(step, notes.MIN_LENGTH)) } }
         let start = at + if t.adds { t.offset } else { 0.0 }
         out.push(notes.Note { start, length: std.f64.max(notes.MIN_LENGTH, std.f64.min(long, dur - at)), pitch: p.pitch, velocity: p.velocity })

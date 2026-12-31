@@ -413,6 +413,19 @@ test('a box is filled from its two corners, launches on the press alone, and sho
   assert.equal(settings.get('controllers').assignments.length, 0)
 })
 
+test('pads switch the repeating of held keys on and off and change its rate', async () => {
+  const { midi, asked, controls } = launcher()
+  const pads = midi.addInput('p', 'Pads')
+  for (const [name, number] of [['repeat', 20], ['slower', 21], ['faster', 22]]) {
+    await controls.learn(`pad.${name}`)
+    pads.send([0x90, number, 100])
+    pads.send([0x90, number, 0])
+  }
+  asked.length = 0
+  for (const number of [20, 21, 22]) pads.send([0x90, number, 100])
+  assert.deepEqual(asked, [[4, 11, 0, 0], [4, 12, 0, 0], [4, 13, 0, 0]])
+})
+
 test('two boxes keep their own pads, also after one was unplugged', async () => {
   const pad = (input, number, parameter) => ({ input, channel: 0, type: 'note', number, parameter, mode: 'button' })
   const { midi, asked, clock, controls } = launcher({ assignments: [pad('a', 36, 'pad.cell.0.0'), pad('b', 36, 'pad.row.1'), pad('b', 37, 'pad.halt')], surfaces: [] })

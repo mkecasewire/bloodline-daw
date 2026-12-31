@@ -15,6 +15,9 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 
 - **Drop a Live preset on a track.** Drop several together to choose sounds for **My sounds**.
   Read more in [From Ableton Live](ableton.md).
+- **Hold a pad and let it repeat.** For fast hi-hats and rolls, held keys and pads strike again from 1/4 to 1/64, also as triplets or
+  dotted, in time with the song. Press harder for louder hits, and record them exactly on the grid. [Repeat held keys](app) Read more
+  in [Play an instrument](playing.md).
 - **See and shape how clips blend.** The waves of a crossfade are as loud as they sound. Below the tracks you see how long it is, can
   type another length and choose its curve: equal loudness, straight or quick. Drag the line of any fade up or down to bend it.
   Blended clips now stay blended when the tempo changes. Read more in [The arrangement](arrangement.md).

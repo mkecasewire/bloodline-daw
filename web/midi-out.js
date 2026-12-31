@@ -527,16 +527,17 @@ export function createMidiOut({
       return !!track?.port && track.heard
     },
 
-    /** A note played by hand. False if the track has no hardware synth. */
-    play(id, pitch, velocity, on) {
+    /** A note played by hand, now or when `time` on the audio clock is heard. False if the track has no hardware synth. */
+    play(id, pitch, velocity, on, time) {
       const track = trackOf(id)
       if (!track) return false
       if (!key(pitch)) return true
+      const at = time === undefined ? now() : heardAt(time)
       if (on) {
         if (!track.heard) return true
         track.hands.add(pitch)
-        press(track, pitch, velocity, now())
-      } else if (track.hands.delete(pitch) && !track.playing?.held.has(pitch) && !track.next?.run?.held.has(pitch)) release(track, pitch, now())
+        press(track, pitch, velocity, at)
+      } else if (track.hands.delete(pitch) && !track.playing?.held.has(pitch) && !track.next?.run?.held.has(pitch)) release(track, pitch, at)
       return true
     },
 

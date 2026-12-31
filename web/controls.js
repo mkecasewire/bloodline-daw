@@ -51,13 +51,13 @@ const PRESS = {
 }
 
 /** The kinds of a press on the clip launcher; see `app_control_gesture`. */
-const PADS = { cell: 0, row: 1, stop: 2, stopAll: 3, backAll: 4, capture: 5, up: 6, down: 7, left: 8, right: 9 }
+const PADS = { cell: 0, row: 1, stop: 2, stopAll: 3, backAll: 4, capture: 5, up: 6, down: 7, left: 8, right: 9, repeat: 11, slower: 12, faster: 13 }
 /** The two buttons that go to other settings for the knobs. */
 const PAGES = { knobsBack: 0, knobsOn: 1 }
 const PAD_NAMES = {
   knobsBack: 'Knobs: previous settings', knobsOn: 'Knobs: next settings',
   stopAll: 'Stop grid', backAll: 'All back', capture: 'Capture', up: 'Pads up', down: 'Pads down', left: 'Pads left', right: 'Pads right',
-  play: 'Play', halt: 'Stop', record: 'Record', loop: 'Loop',
+  play: 'Play', halt: 'Stop', record: 'Record', loop: 'Loop', repeat: 'Repeat', slower: 'Repeat slower', faster: 'Repeat faster',
 }
 
 const realtime = {

@@ -1442,8 +1442,8 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
       }
     },
 
-    /** Plays a key by hand. False if the track has no instrument in the companion. */
-    play(id, pitch, velocity, on) {
+    /** Plays a key by hand, by `send`. False if the track has no instrument in the companion. */
+    play(id, pitch, velocity, on, send = audio.live) {
       if (on && !(byHand && mixing)) {
         byHand = mixing = true
         arrange()
@@ -1451,7 +1451,7 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
       const track = tracks.get(id)
       if (!track?.stages[0]?.instrument) return false
       if (on && !track.live && companion && usable(track.stages[0])) hand(id, track)
-      if (track.live) audio.live(id, pitch, velocity, on)
+      if (track.live) send(id, pitch, velocity, on)
       return true
     },
 

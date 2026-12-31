@@ -13,12 +13,18 @@ function rig(t) {
   names.forEach((name, i) => Object.defineProperty(globalThis, name, { configurable: true, value: globals[i] }))
   const played = []
   const notes = []
-  const seen = { keys: [], devices: [], problems: [], wheels: [], pedal: [], moves: [], gone: [] }
+  const seen = { keys: [], devices: [], problems: [], wheels: [], pedal: [], moves: [], gone: [], heard: [] }
   // The context's clock is a second behind that of the page.
   const context = { state: 'running', currentTime: 0, getOutputTimestamp: () => ({ contextTime: 1, performanceTime: 2000 }) }
   const live = createLivePlay({
     context,
     play: (...note) => played.push(note.join(' ')),
+    repeat: {
+      step: (beats) => played.push(`step ${beats}`),
+      key: (...note) => played.push(`repeat ${note.join(' ')}`),
+      press: (...press) => played.push(`press ${press.join(' ')}`),
+    },
+    onHeard: ({ type, pitch, velocity }) => seen.heard.push(`${type} ${pitch} ${velocity}`),
     wheels: (...values) => seen.wheels.push(values),
     pedal: (...values) => seen.pedal.push(values),
     onNote: (note) => notes.push(note),
@@ -183,4 +189,65 @@ test('a keyboard that goes with keys down leaves none sounding, is named once an
   assert.deepEqual(seen.gone, [['Keys'], []])
   again.onmidimessage({ data: [0x90, 60, 127], receivedTime: 2500 })
   assert.deepEqual(take(), ['7 60 1 true'])
+})
+
+test('held keys begin to repeat, follow the pressure of their own pad, and end with the switch', async (t) => {
+  const { live, midi, take, notes, seen } = rig(t)
+  await live.useMidi()
+  live.setTrack(3)
+  midi([0x90, 36, 127])
+  midi([0xd0, 127])
+  live.sound(70, 0.5)
+  take()
+  // The key that sounds ends, and goes on as one that repeats. The note of the editor stays.
+  live.repeat(0.25)
+  assert.deepEqual(take(), ['3 36 0 false', 'step 0.25', 'repeat 3 36 1 true'])
+  assert.deepEqual(seen.heard, ['on 36 1', 'off 36 0'])
+  // The pressure is no vibrato any more.
+  assert.deepEqual(seen.wheels, [[3, 0, 0, 1], [3, 0, 0, 0]])
+  midi([0x90, 42, 127])
+  live.repeat(0.5)
+  midi([0xa0, 42, 127])
+  midi([0xa0, 40, 127])
+  midi([0xd0, 0])
+  midi([0x80, 36, 0])
+  assert.deepEqual(take(), ['repeat 3 42 1 true', 'step 0.5', 'press 42 1', 'press 36 0', 'press 42 0', 'repeat 3 36 0 false'])
+  assert.equal(seen.wheels.length, 2)
+  live.repeat(0)
+  assert.deepEqual(take(), ['repeat 3 42 0 false', 'step 0'])
+  // Whoever plays the hits tells about them, but every key is told.
+  assert.equal(seen.heard.length, 2)
+  assert.deepEqual(notes.map(({ type, pitch }) => `${type} ${pitch}`), ['on 36', 'on 42', 'off 36'])
+  midi([0x80, 42, 0])
+  midi([0x90, 42, 127])
+  assert.deepEqual(take(), ['3 42 0 false', '3 42 1 true'])
+  // Another track lets go of what repeats.
+  live.repeat(1)
+  take()
+  live.setTrack(4)
+  assert.ok(take().includes('repeat 3 42 0 false'))
+})
+
+test('fingers that are told apart give only their pressure to keys that repeat', async (t) => {
+  const { live, midi, take, seen } = rig(t)
+  await live.useMidi()
+  live.setFingers('on')
+  live.setTrack(3)
+  midi([0x91, 60, 127])
+  midi([0xe1, 0, 96])
+  midi([0xd1, 127])
+  assert.ok(seen.wheels.at(-1)[1] > 0)
+  assert.equal(seen.wheels.at(-1)[3], 1)
+  take()
+  live.repeat(0.25)
+  // What the fingers did together is over.
+  assert.deepEqual(seen.wheels.at(-1), [3, 0, 0, 0])
+  assert.deepEqual(take(), ['3 60 0 false', 'step 0.25', 'repeat 3 60 1 true'])
+  const before = seen.wheels.length
+  midi([0xd1, 0])
+  midi([0xe1, 0, 32])
+  midi([0xd2, 127])
+  midi([0x92, 62, 127])
+  assert.deepEqual(take(), ['press 60 0', 'press 60 0', 'repeat 3 62 1 true', 'press 62 1'])
+  assert.equal(seen.wheels.length, before)
 })
