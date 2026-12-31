@@ -1,7 +1,7 @@
 namespace catalog
 
 test "instrument names and recording slots follow the saved codes" {
-    assert INSTRUMENTS == [101u32, 102, 103, 104, 105, 106, 107, 108, 109, 110, 112, 113, 114, 115, 116, 117, 118, 119, 120, 121, 122, 123, 124, 126, 128]
+    assert INSTRUMENTS == [101u32, 102, 103, 104, 105, 106, 107, 108, 109, 110, 112, 113, 114, 115, 116, 117, 118, 119, 120, 121, 122, 123, 124, 126, 127, 128]
     assert VECTOR == 128 && kind_name(VECTOR) == .Some("Four sounds") && sample_count(VECTOR) == 0
     assert param_count(VECTOR) == 54 && preset_count(VECTOR) == 18
     assert BLOODSYNTH == 124 && kind_name(BLOODSYNTH) == .Some("Bloodsynth") && sample_count(BLOODSYNTH) == 0
@@ -14,6 +14,7 @@ test "instrument names and recording slots follow the saved codes" {
     assert kind_name(STRINGS) == .Some("Strings") && kind_name(GRANULAR) == .Some("Granular")
     assert ADDITIVE == 116 && kind_name(ADDITIVE) == .Some("Harmonics") && sample_count(ADDITIVE) == 0
     assert param_count(ADDITIVE) == 18 && preset_count(ADDITIVE) == 24
+    assert KICK == 127 && kind_name(KICK) == .Some("Kick maker") && param_count(KICK) == 25 && preset_count(KICK) == 18 && sample_count(KICK) == 0
     assert DRONE == 121 && kind_name(DRONE) == .Some("Drone") && sample_count(DRONE) == 0
     assert param_count(DRONE) == 13 && preset_count(DRONE) == 24
     assert ACID == 112 && kind_name(ACID) == .Some("Bass line") && sample_count(ACID) == 0

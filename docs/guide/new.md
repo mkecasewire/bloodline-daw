@@ -8,6 +8,9 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 
 ## 31 December 2026
 
+- **Draw your own kick.** Choose **Kick maker** on an instrument track. Drag two points for how the pitch falls and two for how
+  the level falls, add a click, tune the end to the key of the song, and send the result to a drum pad. Read more in
+  [Choose an instrument](instruments.md).
 - **Send single tracks as MP3 or FLAC.** Every track on its own now comes in all formats of the whole mix.
   [Export song or tracks as WAV…](app) Read more in [Export](export.md).
 - **Run with film recorders, light desks and multitrack machines.** Send MIDI timecode or follow it, at 24, 25, 29.97 or 30 frames, with your own

@@ -35,6 +35,7 @@ const ONE_HIT = 'one hard hit, which reaches full level on a chord long before t
 export const ACCEPTED = {
   'Transitions: Steel gate': { least: -25.5, why: ONE_HIT },
   'Transitions: Back draft': { least: -25.5, why: ONE_HIT },
+  'Kick maker: Film impact': { least: -24.5, why: ONE_HIT },
   'Struck: Thunder plate': { least: -25.5, why: ONE_HIT },
   'Wavetable: Ribbon lead': { least: -22.7, why: CHORDS },
   'Wavetable: Wide anthem lead': { least: -23.4, why: CHORDS },

@@ -235,6 +235,7 @@ Click the small keys beside **FX** on a track to open its instrument. Click the 
 | **Drum machine** | 26 kits, from trap and brushes to hand percussion, or your own recordings on 16 pads, up to eight layers each |
 | **Drum synth** | Electronic kicks, snares, hats and more made from scratch, on 16 pads |
 | **Acoustic drums** | A drummer in a room, with sticks, brushes or mallets, made from scratch |
+| **Kick maker** | A kick drawn as two curves, with a click, in the key of the song |
 | **Granular** | Clouds of sound made from a recording |
 | **Drone** | One held note that keeps changing |
 | **Transitions** | Risers, falls, impacts and snare rolls that end on the beat |
