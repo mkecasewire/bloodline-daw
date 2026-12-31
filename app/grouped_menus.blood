@@ -62,9 +62,9 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Project, "Project", "Earlier versions…", "Earlier versions…")
     (.Project, "Project", "Add tracks from a file…", "Add tracks from a file…")
     (.Project, "Project", "What the import changed…", "What the import changed…")
+    (.Project, "Project", "Put files where recorded", "Put all files where they were recorded")
     (.Project, "Project", "Load the demo song", "Load the demo song")
     (.Project, "Project", "Tidy up…", "Tidy up…")
-    (.Project, "Project", "What is heavy?", "What is heavy?")
     (.Project, "Project", "First steps…", "First steps…")
     (.Project, "Play and write", "Ideas", "Ideas")
     (.Project, "Play and write", "Drummer…", "Drummer…")
@@ -92,6 +92,7 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Project, "Import", "Import tracker module…", "Import tracker module…")
     (.Project, "Finish and share", "Meters", "Meters")
     (.Project, "Finish and share", "First balance…", "First balance…")
+    (.Project, "Finish and share", "What is heavy?", "What is heavy?")
     (.Project, "Finish and share", "Check the mix", "Check the mix")
     (.Project, "Finish and share", "Reference songs…", "Reference songs…")
     (.Project, "Finish and share", "Find clashes…", "Find clashes…")
@@ -152,6 +153,7 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Clip, "Time", "Line up", "Line up")
     (.Clip, "Time", "Split at every…", "Split at every…")
     (.Clip, "Time", "Place clips…", "Place clips…")
+    (.Clip, "Time", "Put it where it was recorded", "Put clips where they were recorded")
     (.Clip, "Time", "Insert silence here", "Insert silence here")
     (.Clip, "Time", "Remove this time", "Remove this time")
     (.Clip, "Time", "Repeat this time", "Repeat this time")
@@ -310,6 +312,7 @@ priv fn clip_entry(m: Model, mut e: Entry) {
         "Keep only what plays" => if !(m.takes_track() is .Some(id) && m.shows_takes(id)) { e.why = "Show the takes of a clip first." }
         "Mark as good" | "Mark as bad" | "Use the best" | "Names, order and cuts" => if m.takes_track().is_none() { e.why = "Select a clip with several takes first." }
         "Groove…" => if e.why.is_empty() && !m.can_groove() { e.why = "Select notes or the pieces of a loop first." }
+        "Put it where it was recorded" => if !picks_recorded(m) { e.why = "Select a clip whose file says when it was recorded first." }
         "Line up" => if picked_audio_clips(m).len() < 2 { e.why = "Select two or more audio clips first." }
         "Even out…" => if picked_audio_clips(m).is_empty() { e.why = "Select audio clips first." }
         "Paste" => if m.clipboard.is_none() { e.why = "Copy clips or time first." }

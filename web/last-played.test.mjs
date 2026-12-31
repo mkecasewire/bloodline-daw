@@ -128,3 +128,9 @@ test('recorded notes are not remembered, nor those of another song', () => {
   x.key(5, 65, 1, true)
   assert.deepEqual(x.heard, [true, false])
 })
+
+test('hits of a held key that repeats are marked and end as they began', () => {
+  const x = memory()
+  for (const [type, time] of [['on', 1], ['off', 2]]) x.last.note({ type, pitch: 42, velocity: 0.5, time, track: 1, repeats: true })
+  assert.deepEqual(x.last.offer().events, [[1, 0, 170, 0.5], [0, 1, 170, 0]])
+})

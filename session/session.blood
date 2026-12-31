@@ -228,6 +228,8 @@ pub struct Session {
     priv texts: Vec<Text> = []
     // The project as it was when the open gesture began.
     priv base: Option<Project>
+    // First id reserved for temporary renders during practice, or zero outside practice.
+    priv practice_from: u32 = 0
     priv rev: u64
     priv material: u64 = 1
     priv take: Option<Take> = .None
@@ -301,6 +303,7 @@ priv fn replace_project(mut s: Session, move p: Project) {
     s.texts.clear()
     store_texts(mut s)
     s.base = .None
+    s.practice_from = 0
     s.renders.clear()
     s.named.clear()
     s.stretches.clear()
@@ -1125,6 +1128,16 @@ pub fn Session.begin(mut s: Session) {
     s.base = .Some(s.p.clone())
 }
 
+/// Opens a listening gesture. It needs pitch-preserving audio as the tempo changes, but neither
+/// the edits nor the renders belong in the song, even if another gesture takes over.
+pub fn Session.begin_practice(mut s: Session) {
+    s.begin()
+    s.practice_from = s.next_sample
+}
+
+/// Whether the open gesture is for practice.
+pub fn Session.practising(s: Session) -> bool { s.practice_from != 0 }
+
 /// Puts the project back to how it was at `begin` and keeps the gesture open. A drag calls this, then applies
 /// its whole movement so far, on every pointer move. False when no gesture is open.
 pub fn Session.restart(mut s: Session) -> bool {
@@ -1139,6 +1152,7 @@ pub fn Session.restart(mut s: Session) -> bool {
 
 /// Closes the gesture and records it as one undo step, if it changed anything.
 pub fn Session.commit(mut s: Session) {
+    if s.practising() { s.cancel(); return }
     let base = std.mem.replace(mut s.base, .None)
     if move base is .Some(b) {
         if s.p != b { record(mut s, move b) } else { sweep(mut s) }
@@ -1150,6 +1164,12 @@ pub fn Session.commit(mut s: Session) {
 pub fn Session.cancel(mut s: Session) {
     s.restart()
     s.base = .None
+    if s.practising() {
+        let first = s.practice_from
+        s.stretches.retain { x => x.id < first }
+        s.making.retain { w => w.what.id < first }
+        s.practice_from = 0
+    }
     resume_stretches(mut s)
 }
 

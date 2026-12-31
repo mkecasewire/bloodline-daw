@@ -8,6 +8,7 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 
 ## 31 December 2026
 
+- **Keep rack changes from Live.** Import a set with an automated chain selector to hear the same switches and blends.
 - **Print a score.** View the song or one part on A4 or Letter paper. [Show as sheet music](app) Read more in [Notes](notes.md).
 - **See when the audio engine is struggling.** Compare effects on your computer and freeze a track or turn off an effect.
   [What is heavy?](app) Read more in [Sound problems](sound.md).
@@ -16,6 +17,14 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 
 ## 30 December 2026
 
+- **Drop a Live preset on a track.** Drop several together to choose sounds for **My sounds**.
+  Read more in [From Ableton Live](ableton.md).
+- **Hold a pad and let it repeat.** For fast hi-hats and rolls, held keys and pads strike again from 1/4 to 1/64, also as triplets or
+  dotted, in time with the song. Press harder for louder hits, and record them exactly on the grid. [Repeat held keys](app) Read more
+  in [Play an instrument](playing.md).
+- **Ask what a knob does.** Point at a control of an effect, an instrument, the mixer or a clip, and the line at the bottom says what
+  you hear when it goes up, and where to start. Screen readers read it too. One click on **Explain** at the bottom right turns it off.
+  [Explain controls on or off](app) Read more in [Your first song](README.md).
 - **Get a first balance with one button.** Bloodline listens to each track, guesses what it is and proposes volumes, a few pans and low
   cuts. Correct the guesses, compare before and after at the same loudness, and take as much of it as you like. It is a start, not a
   mix. [First balance…](app) Read more in [Mixing](mixing.md).
@@ -95,6 +104,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 - **Tidy up a messy song.** One window lists empty tracks, clips that are never heard, effects that do nothing and more, and suggests names,
   colours and an order for the tracks. What you tick happens at once, and one undo brings it back. [Tidy up…](app)
   Read more in [Coming from Ableton Live](from-ableton.md).
+- **Take an arrangement to Ableton Live 12.** Save a set with its recordings and optional sound beside the notes.
+  [Export for Ableton Live…](app) Read about the limits in [Export](export.md).
 - **Mark the good takes.** Press **Y** or **N** while you listen or record, and the bar gets a mark for good or bad in its take. **Use the best**
   builds one take from the marks, with cuts at pauses. Takes can be named, sorted, hidden and deleted.
   [Names, order and cuts of takes](app) Read more in [Recording](recording.md).
@@ -147,6 +158,13 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 - **Write tablature for guitar and bass.** Choose a tuning, drum notation or words for a track in
   [Sheet music settings…](app). Read more in [Writing notes](notes.md).
 - **Make your own colours.** Open **Preferences › Appearance** for four ready themes (**Warm dark**, **Cool light**, **Soft evening**, **Stage black**) and custom palettes kept in your browser, with automatic readability adjustment and system high contrast winning. Read more in [First song](README.md).
+- **Practise along with a song.** Open **Practise…** from **Ctrl+K** to loop a stretch at 50–100% speed, step faster each round, quiet/mute/solo tracks, or lower a centred vocal—closing restores the song unchanged. Read more in [Practise](practice.md).
+- **Hand over files that know their place in the song.** Exported WAV files carry their time, the tempo, the named parts and the ends of
+  a loop, and AIFF is a new format. Read more in [Export](export.md).
+- **Put recordings where they were recorded.** If WAV files say when they were made, one click places them all at their time.
+  [Put all files where they were recorded](app) Read more in [Files](files.md).
+- **Change the notes of a loop.** Choose [Playable loops](app) in **Sounds**. Drag one below the tracks to keep its
+  instrument and effects, or onto an instrument track to use just its notes. Read more in [Sound](sound.md).
 - **Take a song to REAPER.** Tracks, groups, clips, notes, tempo, sends and automation of volume and pan go into one ZIP with all
   recordings. [Save as REAPER project…](app) Read more in [Export](export.md).
 - **Play a hardware synth through note effects.** Hold a chord to hear an arpeggio on the connected

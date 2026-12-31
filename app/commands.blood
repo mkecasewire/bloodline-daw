@@ -128,8 +128,10 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Add return", msg: .AddReturn },
         Command { name: "Clear solo on all tracks", msg: .ClearSolo },
         Command { name: "Import audio", msg: .Import },
+        Command { name: "Put all files where they were recorded", msg: .Recorded { act: .All }, lanes: true },
         Command { name: "Import a folder…", msg: .ImportFolder },
         Command { name: "Import MIDI", msg: .ImportMidi },
+        Command { name: "Export for Ableton Live…", msg: .ExportAct { act: .Ableton } },
         Command { name: "Import sheet music…", msg: .Score { msg: .Choose } },
         Command { name: "Import Guitar Pro…", msg: .ImportGuitarPro },
         Command { name: "Import from Ableton…", msg: .OpenLiveSet },
@@ -249,6 +251,7 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Drum steps", msg: .DrumSteps },
         Command { name: "Percussion beats", msg: .Find { msg: .Percussion } },
         Command { name: "Check the mix", msg: .CheckMix { action: .Open } },
+        Command { name: "Practise…", msg: .Practice { action: .Open } },
         Command { name: "Find clashes…", msg: .Clashes { action: .Open } },
         Command { name: "Ideas", msg: .Idea { action: .Toggle }, lanes: true },
         Command { name: "Drummer…", msg: .Drummer { msg: .Toggle }, lanes: true },
@@ -264,6 +267,7 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Lyrics: Save as text with chords", msg: .Lyrics { msg: .Save { kind: .Text } } },
         Command { name: "Lyrics: Delete all", msg: .Lyrics { msg: .DeleteAll } },
         Command { name: "Play an instrument", msg: .Live { msg: .Toggle } },
+        Command { name: "Repeat held keys", msg: .Live { msg: .Repeat { msg: .Toggle } } },
         Command { name: "Leave out effects that add delay while playing by hand", msg: .LeaveLate },
         Command { name: "MIDI keyboard: find fingers that bend their own note (MPE)", msg: .Live { msg: .Fingers { mode: 0 } } },
         Command { name: "MIDI keyboard: always bend each note on its own (MPE)", msg: .Live { msg: .Fingers { mode: 1 } } },
@@ -291,6 +295,7 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Knobs: previous settings", msg: .Controllers { msg: .Knobs { msg: .Turn { on: false } } } },
         Command { name: "Preferences: Sync", msg: .Preferences { page: .Sync } },
         Command { name: "Guide", msg: .Guide },
+        Command { name: "Explain controls on or off", msg: .Explain { msg: .Toggle } },
         Command { name: "What is new", msg: .News { read: true } },
         Command { name: "Keyboard and mouse shortcuts", msg: .Open { menu: .Keys } },
         Command { name: "Show the whole song", keys: "W", msg: .FitSong, lanes: true },
@@ -310,6 +315,7 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Follow the playhead: turn off", msg: .View { action: .Off } },
         Command { name: "Snap to the grid on or off", msg: .ToggleSnap },
         Command { name: "Level line over selected clips on or off", msg: .ToggleLevelLines, lanes: true },
+        Command { name: "Playable loops", msg: .Builtin { msg: .Played } },
         Command { name: "Built-in sounds", msg: .Builtin { msg: .Show { on: true } } },
         Command { name: "Phrases: chords, bass lines, melodies and drums", msg: .Builtin { msg: .Phrases } },
         Command { name: "Add a folder of sounds…", msg: .Builtin { msg: .Folders { msg: .Add } } },
@@ -400,6 +406,7 @@ priv fn clip_commands() -> Vec<Command> {
         Command { name: "Names, order and cuts of takes", msg: .Takes { msg: .Panel }, lanes: true },
         Command { name: "Keep only what plays of the takes", msg: .Takes { msg: .Keep }, needs: .Clips, lanes: true },
         Command { name: "Line up", msg: .Align { action: .Start }, needs: .Clips, lanes: true },
+        Command { name: "Put clips where they were recorded", msg: .Recorded { act: .Picked }, needs: .Clips, lanes: true },
         Command { name: "Rename clip", keys: "F2", msg: .Rename, lanes: true },
         Command { name: "Select all clips", keys: "Ctrl+A", msg: .SelectAll, lanes: true },
         Command { name: "Loop selection", keys: "Ctrl+L", msg: .LoopSelection, lanes: true },
@@ -747,7 +754,7 @@ pub fn run_command(mut m: Model, name: str, move cmds: ui.Cmds<Msg>) -> (bool, u
     (false, cmds)
 }
 
-// Closes the views that cover the arrangement.
+/// Closes the views that cover the arrangement.
 pub fn Model.show_lanes(mut m: Model) {
     m.mixer = false
     if m.launch.open { m.show_launcher(false) }

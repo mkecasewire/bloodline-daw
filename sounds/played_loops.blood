@@ -1,0 +1,116 @@
+/// Short parts to play together or take apart as notes. Each group of four shares its changes.
+namespace sounds
+
+/// A pitched line, triads, or hits on the pads of a kit.
+@derive(Copy, Eq)
+pub enum PlayedPart { Bass, Chords, Melody, Arpeggio, Drums }
+
+/// Which instrument's preset number to use.
+@derive(Copy, Eq)
+pub enum PlayedVoice { Synth, Fm, Kit }
+
+/// Each character is a sixteenth. Digits count from the tonic at 1, a dash holds and a dot rests.
+/// Drum letters are kick, snare, hat, open hat, clap and rim. Capitals add a closed hat.
+pub struct PlayedLoop {
+    pub name: str
+    pub part: PlayedPart
+    pub voice: PlayedVoice
+    pub preset: u32
+    /// Track gain for about -24 LUFS, measured in C major at 120 BPM with the instrument and its effect.
+    pub gain: f64
+    pub steps: str
+    /// How far into the next sixteenth to delay the off steps.
+    pub swing: f64 = 0.0
+}
+
+/// Original two-bar phrases, kept as scale degrees so even a change of mode fits.
+pub const PLAYED_LOOPS: [PlayedLoop; 40] = [
+    PlayedLoop { name: "House bass", part: .Bass, voice: .Synth, preset: 0, gain: 1.2673, steps: "..1- ..5. ..1- .3.. ..6- ..3. ..4- .5.." },
+    PlayedLoop { name: "House chords", part: .Chords, voice: .Synth, preset: 4, gain: 0.6940, steps: ".1-- ..1. ..1- ..1. .6-- ..6. .4-- ..4." },
+    PlayedLoop { name: "House arpeggio", part: .Arpeggio, voice: .Fm, preset: 3, gain: 0.6259, steps: "1.35 .835 1.53 8.5. 6.83 .386 4.68 5.7." },
+    PlayedLoop { name: "House drums", part: .Drums, voice: .Kit, preset: 2, gain: 0.9686, steps: "K.o. Kcoh K.o. Kco. K.o. Kco. K.o. Kcho" },
+
+    PlayedLoop { name: "Dub bass", part: .Bass, voice: .Synth, preset: 1, gain: 0.8234, steps: "1--- ..5- ..3- .5-. 4--- .6.. 5--. 2-..", swing: 0.17 },
+    PlayedLoop { name: "Dub chords", part: .Chords, voice: .Fm, preset: 0, gain: 0.3496, steps: "..1. ..1. ..1. ..1- ..4. ..4. ..5. ..5.", swing: 0.17 },
+    PlayedLoop { name: "Dub melody", part: .Melody, voice: .Synth, preset: 7, gain: 1.5455, steps: ".... 5-.3 2--. 1-.. .4-. 68-. .7-- .2..", swing: 0.17 },
+    PlayedLoop { name: "Dub drums", part: .Drums, voice: .Kit, preset: 1, gain: 1.1675, steps: "h.h. r.hh K.h. r.h. h.h. r.h. K.h. r.rk", swing: 0.17 },
+
+    PlayedLoop { name: "Breaks bass", part: .Bass, voice: .Fm, preset: 4, gain: 0.9035, steps: "1-.1 .8.. 1-.. .52. 3-.3 ..7. .55. 2--.", swing: 0.06 },
+    PlayedLoop { name: "Breaks chords", part: .Chords, voice: .Synth, preset: 7, gain: 0.9603, steps: "1--. ..1. .1-- .... 3--. ..3. 5.5. ....", swing: 0.06 },
+    PlayedLoop { name: "Breaks arpeggio", part: .Arpeggio, voice: .Synth, preset: 5, gain: 0.8577, steps: "1.5. 83.1 5.3. 8.5. 3.75 .3.7 52.7 5.2.", swing: 0.06 },
+    PlayedLoop { name: "Breaks drums", part: .Drums, voice: .Kit, preset: 8, gain: 1.0749, steps: "K.hk S.h. hkK. S.hs K.h. S.kh .hK. S.ks", swing: 0.06 },
+
+    PlayedLoop { name: "Lo-fi bass", part: .Bass, voice: .Synth, preset: 0, gain: 1.0574, steps: "6--- ..3. 6--. 5-.. 2--- .4.. 5-.2 .3..", swing: 0.25 },
+    PlayedLoop { name: "Lo-fi chords", part: .Chords, voice: .Fm, preset: 1, gain: 0.3535, steps: "6--- ---6 .6-- ..5. 2--- --2. 5--- .5..", swing: 0.25 },
+    PlayedLoop { name: "Lo-fi melody", part: .Melody, voice: .Fm, preset: 0, gain: 0.4578, steps: "..8- 65.. .38- .5.. 4-.. .26- .5.. 32..", swing: 0.25 },
+    PlayedLoop { name: "Lo-fi drums", part: .Drums, voice: .Kit, preset: 4, gain: 1.3621, steps: "K.hh S..h .kh. S.h. K..k Sh.h ..K. S.rh", swing: 0.25 },
+
+    PlayedLoop { name: "Disco bass", part: .Bass, voice: .Fm, preset: 5, gain: 0.9694, steps: "1.81 ..53 4.84 ..64 6.36 .68. 5.25 7.52" },
+    PlayedLoop { name: "Disco chords", part: .Chords, voice: .Synth, preset: 6, gain: 1.6313, steps: "..1- .1.. ..4- .4.. ..6. 6-.. ..5- .5.." },
+    PlayedLoop { name: "Disco melody", part: .Melody, voice: .Synth, preset: 2, gain: 1.3838, steps: "3.5- ..8. 6-4. .8-. 6.8- .63. 5--2 7..." },
+    PlayedLoop { name: "Disco drums", part: .Drums, voice: .Kit, preset: 0, gain: 0.9942, steps: "K.oh Kcoh K.oh Kcoh K.oh Kcoh K.oh Kcsh" },
+
+    PlayedLoop { name: "Garage bass", part: .Bass, voice: .Synth, preset: 1, gain: 0.9153, steps: ".1.. .1-- 3..5 -..3 .2-. .2.4 --6. 4.2.", swing: 0.29 },
+    PlayedLoop { name: "Garage chords", part: .Chords, voice: .Fm, preset: 0, gain: 0.3283, steps: "1... ..1- ...3 3... 2... ..2- .4.. ..4-", swing: 0.29 },
+    PlayedLoop { name: "Garage arpeggio", part: .Arpeggio, voice: .Fm, preset: 3, gain: 0.7456, steps: ".35. 8..3 .75. 3.5. .46. 9..4 .68. .4.6", swing: 0.29 },
+    PlayedLoop { name: "Garage drums", part: .Drums, voice: .Kit, preset: 5, gain: 1.3772, steps: "K..h S.oh .kh. S.hr .K.h Sko. h..k S.h.", swing: 0.29 },
+
+    PlayedLoop { name: "Ambient bass", part: .Bass, voice: .Synth, preset: 1, gain: 0.6663, steps: "1--- ---- ---- 5--- 4--- ---- 6--- ---5" },
+    PlayedLoop { name: "Ambient chords", part: .Chords, voice: .Synth, preset: 3, gain: 0.7608, steps: "1--- ---- ---- ---- 4--- ---- 6--- ----" },
+    PlayedLoop { name: "Ambient arpeggio", part: .Arpeggio, voice: .Fm, preset: 3, gain: 0.8816, steps: "1--. .5-. 3--- ..8- 4--. .8-. 6--- ..3-" },
+    PlayedLoop { name: "Ambient drums", part: .Drums, voice: .Kit, preset: 7, gain: 1.7814, steps: "k... ..h. .... r... k... h... ...r ..o." },
+
+    PlayedLoop { name: "Funk bass", part: .Bass, voice: .Synth, preset: 0, gain: 1.0863, steps: "1.1. .83. 5-.1 ..35 4.4. .68. 5..2 .7.2", swing: 0.12 },
+    PlayedLoop { name: "Funk chords", part: .Chords, voice: .Fm, preset: 0, gain: 0.3652, steps: "...1 .1.. .1.1 .... ...4 .4.. .5.5 ..5.", swing: 0.12 },
+    PlayedLoop { name: "Funk melody", part: .Melody, voice: .Synth, preset: 7, gain: 1.6754, steps: ".5.. 81.3 .5-. .3.. .6.. 84.6 .72. .5-.", swing: 0.12 },
+    PlayedLoop { name: "Funk drums", part: .Drums, voice: .Kit, preset: 0, gain: 1.1898, steps: "K.h. S.hk .hK. Sh.h K.hh S.h. k.hk S.hr", swing: 0.12 },
+
+    PlayedLoop { name: "Techno bass", part: .Bass, voice: .Fm, preset: 4, gain: 0.8805, steps: "1-1. 1.8. 1.11 .8.. 1-1. 1.8. 2.21 .2.." },
+    PlayedLoop { name: "Techno chords", part: .Chords, voice: .Synth, preset: 5, gain: 1.1700, steps: "1... .1.. ..1. ...1 1... .1.. 2... .2.." },
+    PlayedLoop { name: "Techno arpeggio", part: .Arpeggio, voice: .Synth, preset: 5, gain: 0.6936, steps: "1583 5815 3158 3538 1583 5815 2469 6424" },
+    PlayedLoop { name: "Techno drums", part: .Drums, voice: .Kit, preset: 3, gain: 0.8902, steps: "K.h. K.oh K.h. Kco. K.h. K.oh K.rh Kohc" },
+
+    PlayedLoop { name: "Trip hop bass", part: .Bass, voice: .Fm, preset: 5, gain: 1.0120, steps: "3--- --7. 3--. .2.. 6--- .3-. 2--. 5--.", swing: 0.2 },
+    PlayedLoop { name: "Trip hop chords", part: .Chords, voice: .Synth, preset: 4, gain: 0.5852, steps: "3--- ..3. ..3- .2.. 6--- ..6. 2--- 5--.", swing: 0.2 },
+    PlayedLoop { name: "Trip hop melody", part: .Melody, voice: .Fm, preset: 2, gain: 0.3594, steps: "..3- -.57 5--- .4.. .8-- 6.3. 2-4. .7--", swing: 0.2 },
+    PlayedLoop { name: "Trip hop drums", part: .Drums, voice: .Kit, preset: 4, gain: 1.5406, steps: "K..h .rh. S..h ..k. K.h. .h.k S.h. r.h.", swing: 0.2 },
+]
+
+/// One voice of a phrase, in sixteenths. Pitch is a zero-based scale degree, or the MIDI key of a drum.
+@derive(Copy)
+pub struct PlayedHit {
+    pub start: f64
+    pub length: f64
+    pub pitch: u64
+    pub velocity: f64
+}
+
+/// Reads the two bars, giving a held note the time up to the next swung step.
+pub fn played_hits(line: PlayedLoop) -> Vec<PlayedHit> {
+    let steps = line.steps.replace(" ", "")
+    let hits: Vec<PlayedHit> = []
+    for i in 0..steps.len() {
+        let mark = steps.byte(i)
+        if mark == '.' || mark == '-' { continue }
+        let start = i.to_f64() + if i % 2 == 1 { line.swing } else { 0.0 }
+        let velocity: f64 = if i % 4 == 0 { 0.85 } else if i % 2 == 0 { 0.74 } else { 0.66 }
+        if line.part is .Drums {
+            let pitch: u64 = match mark {
+                'k' | 'K' => 36, 'r' => 37, 's' | 'S' => 38, 'c' => 39, 'h' => 42, 'o' => 46
+                _ => continue
+            }
+            let hit = PlayedHit { start, length: 0.64, pitch, velocity }
+            hits.push(hit)
+            if mark == 'K' || mark == 'S' { hits.push(PlayedHit { pitch: 42, velocity: 0.5, ..hit }) }
+        } else if mark >= '1' && mark <= '9' {
+            let end = i + 1
+            while end < steps.len() && steps.byte(end) == '-' { end += 1 }
+            let stop = end.to_f64() + if end % 2 == 1 { line.swing } else { 0.0 }
+            let length = (stop - start) * 0.9
+            let degree = mark.to_u64() - 49
+            let voices: u64 = if line.part is .Chords { 3 } else { 1 }
+            for n in 0..voices { hits.push(PlayedHit { start, length, pitch: degree + n * 2, velocity }) }
+        }
+    }
+    hits
+}

@@ -111,6 +111,20 @@ another computer. A list shows what is inside. Click **Listen** to hear one, unt
 not want and click **Add**. Sounds you already have are marked and start unticked. If a different
 sound of yours has the same name, the new one gets a number.
 
+## Playable loops
+
+Click **Sounds** beside **Project audio**, then **Playable loops**. Or press **Ctrl+K** and type **Playable loops**.
+Try typing `house` in **Find sounds** for a bass, chords, an arpeggio and drums that go together.
+
+- Click one and press **Play preview**. It repeats for two bars at the tempo of the song. The pitches fit the key
+  of the song, or C major if you haven't chosen one. **Key of the loops** changes the root. Drums keep their pads.
+- Drag it below the tracks for a new track with its own instrument and effect. Double-click a note clip to
+  [change the notes](notes.md). Click the little keys on the track to [change the sound](instruments.md).
+- Drag it onto a track with an instrument to use the notes with that sound instead. As with other clips, it
+  replaces what it covers. **Undo** takes back the whole drop.
+- You can also drop it into an empty cell of the [launcher](launcher.md). To keep a loop as audio instead of
+  notes, [bounce it in place](mixing.md).
+
 ## Play a clip as an instrument
 
 Right-click an audio clip and choose **Sound › Play as instrument**. A new track below plays that part of

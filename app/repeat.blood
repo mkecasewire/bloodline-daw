@@ -1,0 +1,93 @@
+/// Note repeat for keys that are played by hand: how fast, and its line in the panel to play. The engine finds the places
+/// (`engine/repeat.blood`).
+namespace app;
+
+/// Whole, a third shorter, or half longer.
+@derive(Copy, Eq)
+pub enum RepeatFeel { Straight, Triplet, Dotted }
+
+/// How held keys repeat. None of it is in the project.
+@derive(Copy)
+pub struct Repeat {
+    pub on: bool = false
+    /// The place in `RATES`.
+    pub rate: u32 = 2
+    pub feel: RepeatFeel = .Straight
+}
+
+@derive(Copy, Eq)
+pub enum RepeatMsg {
+    Toggle
+    /// Chooses a rate, and switches it on.
+    Rate { rate: u32 }
+    /// Chooses triplets or dotted notes, or straight ones again.
+    Feel { feel: RepeatFeel }
+    Slower
+    Faster
+}
+
+priv const RATES: [str; 5] = ["1/4", "1/8", "1/16", "1/32", "1/64"]
+
+/// From one hit to the next, in beats.
+fn Repeat.beats(r: Repeat) -> f64 {
+    let straight = 1.0 / (1u32 << r.rate).to_f64()
+    straight * match r.feel { .Straight => 1.0, .Triplet => 2.0 / 3.0, .Dotted => 1.5 }
+}
+
+priv fn Repeat.name(r: Repeat) -> str {
+    "${RATES[r.rate.to_u64()]}${match r.feel { .Straight => "", .Triplet => " triplets", .Dotted => " dotted" }}"
+}
+
+/// Changes how held keys repeat, also while some are held.
+pub fn Model.on_repeat(mut m: Model, msg: RepeatMsg) {
+    let r = m.live_play.repeat
+    match msg {
+        .Toggle => r.on = !r.on
+        .Rate { rate } => {
+            r.rate = std.num.min(rate, RATES.len().to_u32() - 1)
+            r.on = true
+        }
+        .Feel { feel } => r.feel = if r.feel == feel { .Straight } else { feel }
+        .Slower => r.rate = std.u32.saturating_sub(r.rate, 1)
+        .Faster => r.rate = std.num.min(r.rate + 1, RATES.len().to_u32() - 1)
+    }
+    m.live_play.repeat = r
+    m.stale = true
+    // The panel shows it by itself.
+    if !m.live_play.on || !r.on { m.notice = if r.on { "Held keys repeat: ${r.name()}." } else { "Held keys do not repeat." } }
+    m.ask(REPEAT, if r.on { r.beats() } else { 0.0 })
+}
+
+/// What a number key does while the computer keys are notes.
+pub fn repeat_key(n: u32) -> Option<RepeatMsg> {
+    match n {
+        1 | 2 | 3 | 4 | 5 => .Some(.Rate { rate: n - 1 })
+        6 => .Some(.Feel { feel: .Triplet })
+        7 => .Some(.Feel { feel: .Dotted })
+        8 => .Some(.Toggle)
+        _ => .None
+    }
+}
+
+/// What a pad of a controller does, by its number in `web/controls.js`.
+fn repeat_pad(kind: u32) -> Option<RepeatMsg> {
+    match kind { 11 => .Some(.Toggle), 12 => .Some(.Slower), 13 => .Some(.Faster), _ => .None }
+}
+
+/// The line under the keys.
+fn draw_repeat(mut v: ui.View<Msg>, r: Repeat) {
+    let pad = ui.Insets { left: 16.0, top: REPEAT_Y.to_f32(), right: 16.0, bottom: 0.0 }
+    v.row("repeat", ui.Box { w: .Fill, h: .Fill, gap: 3.0, pad }) { mut v =>
+        rate_button(mut v, "on", "Repeat", r.on, 60.0, "Strikes held keys again and again, in time with the song. Key 8", .Toggle)
+        for i in 0..RATES.len() {
+            rate_button(mut v, RATES[i], RATES[i], r.on && r.rate.to_u64() == i, 40.0, "Key ${i + 1}", .Rate { rate: i.to_u32() })
+        }
+        rate_button(mut v, "triplet", "Triplet", r.feel is .Triplet, 52.0, "Three in the time of two. Key 6", .Feel { feel: .Triplet })
+        rate_button(mut v, "dotted", "Dotted", r.feel is .Dotted, 52.0, "Half as long again. Key 7", .Feel { feel: .Dotted })
+    }
+}
+
+priv fn rate_button(mut v: ui.View<Msg>, key: str, label: str, on: bool, w: f64, text: str, msg: RepeatMsg) {
+    button(mut v, key, label, if on { .On } else { .Plain }, w, 22.0, false, Msg.Live { msg: .Repeat { msg } })
+    v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, text)
+}

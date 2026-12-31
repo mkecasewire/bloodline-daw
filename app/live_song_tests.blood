@@ -318,3 +318,16 @@ test "a curve that bends one way comes in as one line, and one that bends both w
         assert std.f64.abs(curve_at(volume, 4.0 + 8.0 * (a * 0.35 + b * 0.73 + c), true) - want) < 0.0085
     }
 }
+
+test "a moving selector multiplies the volume of each chain and survives reopening" {
+    let a = chain_xml("0.5", "<Operator />").replace("</Branch>", "<BranchSelectorRange>${el("Max", "63")}</BranchSelectorRange></Branch>")
+    let b = chain_xml("0.75", "<Drift />").replace("</Branch>", "<BranchSelectorRange>${el("Min", "64")}</BranchSelectorRange></Branch>")
+    let rack = rack_xml("InstrumentGroupDevice", "$a$b").replace("<Branches>", "${knob_xml("ChainSelector", "0", "")}<Branches>")
+    let set = set_with("Two", rack, moves_xml("ChainSelector", [("0", "0"), ("4", "0"), ("4", "127")]), "")
+    set.unpack_racks(256)
+    let (s, _) = imported(set)?
+    let rows = s.project().tracks.clone()
+    assert rows.len() == 3 && rows[0].kind == session.GROUP
+    assert [(p.beat, p.value) for p in rows[1].lanes[0].points] == [(0.0, 0.5), (4.0, 0.5), (4.0, 0.0)]
+    assert [(p.beat, p.value) for p in rows[2].lanes[0].points] == [(0.0, 0.0), (4.0, 0.0), (4.0, 0.75)]
+}

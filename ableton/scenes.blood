@@ -17,6 +17,8 @@ pub struct Slot {
     pub stops: bool
     pub held: Held
     pub follow: Option<Follow> = .None
+    /// Share of this clip sent to the selected chain. Zero makes a stop on its track.
+    pub share: f64 = 1.0
     pub mode: u32 = 0
     pub timing: u32 = 0
     pub legato: bool = false
