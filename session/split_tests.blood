@@ -129,3 +129,10 @@ test "steps lead through the branches and out again" {
     steps_to(mut s, plugin, true, [(7, 0), (11, 1), (9, 2), (8, 2), (plugin, 0), (10, 0)])
     steps_to(mut s, plugin, false, [(plugin, 0), (7, 0), (11, 1), (9, 2), (8, 2), (10, 0)])
 }
+
+test "what someone who plays does not wait for is found in the branches too, also beside an effect that follows a track" {
+    let s = split_rack()
+    let comp = s.add_to_branch(7, 1, catalog.COMPRESSOR) ?? 0
+    let late = s.add_to_branch(7, 2, catalog.SPECTRAL) ?? 0
+    assert s.set_device_key(comp, 2, false) && s.left_out(48_000.0) == [late]
+}
