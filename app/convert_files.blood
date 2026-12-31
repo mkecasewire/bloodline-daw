@@ -259,7 +259,7 @@ pub fn draw_convert_files(mut v: ui.View<Msg>, m: Model) {
     let s: view ConvertFiles = m.convert
     let running = s.run is .Running
     let count = s.files.len()
-    let h = 438.0 + CONVERT_ROW_H * CONVERT_ROWS.to_f64()
+    let h = 400.0 + CONVERT_ROW_H * CONVERT_ROWS.to_f64()
     panel(mut v, m, (m.w - CONVERT_W) / 2.0, std.f64.max(8.0, (m.h - h) / 2.0), CONVERT_W, h) { mut v => v.stack("dialog", ui.Box { w: .Fill, h: .Fill }) { mut v =>
         // Clicks beside a field must not close the panel.
         v.rect("inside", ui.Box { w: .Fill, h: .Fill })
