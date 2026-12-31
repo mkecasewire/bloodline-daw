@@ -122,8 +122,8 @@ test "every sound of Drums peaks near -12 dBFS at its home key" {
     let odd = ""
     for n in 432..480u32 {
         let i = drums_with(n)
-        // The noise in many of them makes every hit a little different, so four count. The reverse hit and the riser take their time.
-        let slow = n == 477 || n == 479
+        // The noise in many of them makes every hit a little different, so four count. Crackles are rare, and two sounds rise slowly.
+        let slow = n == 476 || n == 477 || n == 479
         let sum = 0.0f32
         for _ in 0..4 {
             let _ = i.press(home_key(n), home_key(n).to_f64(), 0.8, false)
