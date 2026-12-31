@@ -4041,7 +4041,13 @@ ends the key when the window loses the focus or is hidden, and then waits for a 
   around each of them. It swaps what a surface has of its own: size, open panel, menu, what is under the pointer, drag, typing and focus. A new field of
   `Model` of that kind belongs in `Face` too. `m.face.front` says who is in front.
 - **Waking.** After a message, or when `m.stale` was set, the surface behind is drawn again with its next frame (`tell_other`, `app_face_waits`).
-  Only the page moves the clock.
+  The two surfaces consume their own redraw flags independently. Only the page moves the clock.
+  A detached face drains edits through the song's `update(true)`, which sends the changed plan without waiting for the
+  main page's animation frames. A retired frame cannot close a newer surface.
+- **Header and keys.** `app_face_selected` follows the chosen instrument unless pinned. With the face in front,
+  `app_face_info` gives the device, kind, track and names and `app_face_action` runs Browse (list, previous or next)
+  or Escape. The pointer keyboard uses `livePlay.press` with the face track while held. Played notes light its keys.
+  Geometry and the keys choice stay in `bloodline-face` by instrument kind. The page closes the face on song changes.
 - **A face** is `app/face_….blood`: `X_FACE`, the size it is drawn for, and `draw_x_face`. The page scales the whole of it, so places are fixed
   numbers. `app/face_kick.blood` is the example. An instrument without one gets all its settings as knobs. A face has its own colours in every
   theme: the colours of the theme are not applied in the window. Texts need 4.5 to 1 against their ground, as everywhere.

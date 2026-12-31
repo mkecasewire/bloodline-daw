@@ -31,6 +31,9 @@ pub struct FaceNow {
     pub front: bool = false
     /// Counts what was done, except for moves of the pointer.
     pub done: u64 = 0
+    pub waits: bool = false
+    pub last_head: u32 = 0
+    pub last_press: u64 = 0
 }
 
 /// Whether an instrument has a face of its own. Others show their settings as knobs.
@@ -182,6 +185,7 @@ pub fn picture_knob(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u32
 fn State.in_front(mut s: State, on: bool) -> bool {
     if s.model.face.front == on { return true }
     let .Some(f) = std.mem.replace(mut s.face, .None) else { return false }
+    std.mem.swap(mut s.model.face.waits, mut f.waits)
     std.mem.swap(mut s.surface, mut f.surface)
     std.mem.swap(mut s.model.w, mut f.w)
     std.mem.swap(mut s.model.h, mut f.h)
@@ -218,7 +222,10 @@ pub fn app_face_open(handle: u64, device: u32, width: f32, height: f32, reduced:
 pub fn app_face_close(handle: u64) -> bool {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
     defer { std.hot.box_put<State>(handle, move s) }
-    if s.model.drag.is_some() && s.model.face.front { s.model.song.commit() }
+    if s.in_front(true) {
+        if s.model.menu is .SoundBrowser { s.model.close_sounds() }
+        if s.model.drag.is_some() { s.model.song.commit() }
+    }
     s.in_front(false)
     s.model.face.device = 0
     std.mem.replace(mut s.face, .None).is_some()
@@ -248,7 +255,10 @@ pub fn app_face_size(handle: u64, device: u32) -> u32 {
 pub fn app_face_waits(handle: u64) -> bool {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
     defer { std.hot.box_put<State>(handle, move s) }
-    s.face is .Some(f) && f.waits
+    let .Some(f) = std.mem.replace(mut s.face, .None) else { return false }
+    let needed = std.mem.replace(mut f.waits, false)
+    s.face = .Some(f)
+    needed
 }
 
 /// Says that the surface behind has to be drawn again.
@@ -257,4 +267,66 @@ fn State.tell_other(mut s: State) {
     f.waits = true
     f.surface.win.invalidate()
     s.face = .Some(f)
+}
+
+/// A second press on the instrument button in a track head opens the larger window.
+pub fn Model.face_press(mut m: Model, track: u32) {
+    if track == m.face.last_head && std.u64.saturating_sub(m.clock.now, m.face.last_press) <= 450000000 {
+        m.face.last_head = 0
+        if m.song.track(track) is .Some(t) && t.instrument is .Some(x) && has_face(x.kind) { m.ask(FACE_HOST, x.id.to_f64()) }
+    } else {
+        m.face.last_head = track
+        m.face.last_press = m.clock.now
+    }
+}
+
+/// The selected track's built-in instrument, for a window that follows the selection.
+@export("app_face_selected")
+pub fn app_face_selected(handle: u64) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    if chosen_track(s.model) is .Some(track) && s.model.song.track(track) is .Some(t) && t.instrument is .Some(x) && has_face(x.kind) { x.id } else { 0 }
+}
+
+/// Device, kind, track and names, while the instrument window is in front.
+@export("app_face_info")
+pub fn app_face_info(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    if !s.model.face.front { return 0 }
+    let .Some(d) = s.model.dock else { return 0 }
+    let .Some(x) = s.model.song.device(d.device) else { return 0 }
+    let dev = x.to_owned()
+    give("${d.device} ${dev.kind} ${d.track}\n${device_name(dev)}\n${s.model.sound_label(dev)}", mut out)
+}
+
+/// The same sound controls as in the panel. Escape reports false if it is the window itself that should close.
+@export("app_face_action")
+pub fn app_face_action(handle: u64, action: u32) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    if !s.model.face.front { return false }
+    let msg: Msg = match action {
+        0 => .Browse { msg: .Open }
+        1 | 2 => .Browse { msg: .Skip { down: action == 2 } }
+        3 if !(s.model.menu is .None) || s.model.edit.is_some() || s.model.drag.is_some() => .Escape
+        _ => return false
+    }
+    if action != 3 && s.model.menu is .SoundBrowser { s.model.close_sounds() }
+    let _ = on(mut s.model, move msg, ui.Cmds.new())
+    s.model.stale = true
+    s.tell_other()
+    true
+}
+
+/// Keys C2 through C6 of the open instrument, including notes in the arrangement. The low bit is C2.
+@export("app_face_keys")
+pub fn app_face_keys(handle: u64) -> u64 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    if !s.model.face.front { return 0 }
+    let keys = s.model.sounding_keys()
+    let bits = 0u64
+    for i in 0..49u64 { bits = bits * 2 + if keys[84 - i] { 1 } else { 0 } }
+    bits
 }
