@@ -223,6 +223,7 @@ export const PANELS = [
   panel('remove a sound', audio, 'Remove a sound…'),
   panel('tidy a voice', audio, 'Tidy a voice…'),
   panel('draw the wave', audio, 'Draw the wave…'),
+  panel('cover a word', audio, 'Cover a word…', { click: 'Cover all in view' }),
   panel('upside down', audio, 'Turn upside down…'),
   panel('split into parts', audio, 'Split into parts…'),
   panel('web effect', audio, 'Web effect…'),
