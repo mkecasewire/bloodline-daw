@@ -247,7 +247,8 @@ export const PANELS = [
   { name: 'ardour session', open: [{ drop: fileURLToPath(new URL('../fuzz/sample.ardour', import.meta.url)) }], after: [] },
   { name: 'audacity project', open: [{ drop: fileURLToPath(new URL('../fuzz/sample.aup3', import.meta.url)) }], after: [] },
   ...['Equaliser', 'Equaliser 8', 'Compressor', 'Delay', 'Reverb', 'Room', 'Limiter', 'Saturator', 'Chorus', 'Flanger', 'Phaser', 'Bitcrusher', 'Gate', 'De-esser',
-    'Stereo tool', 'Transient shaper', 'Glitch', 'Dynamic EQ', 'Amp', 'Multiband compressor', 'Duck to the beat', 'Vocoder', 'Filter', 'Resonators', 'Echo', 'Space', 'Pitch and harmony', 'Shifter', 'Tremolo and pan', 'Rotating speaker', 'Drum bus', 'Grain cloud', 'Distortion', 'Vowels', 'Glue', 'Live tuning', 'Noise remover', 'Doubler', 'Make room', 'Clipper', 'Volume shape', 'Steady level', 'Worn tape and vinyl', 'Step effect', 'Bass and air', 'Freeze and blur', 'Width', 'Harshness', 'Wooden body', 'Around the head', 'Channel strip'].map((name) => effect(name)),
+    'Stereo tool', 'Transient shaper', 'Glitch', 'Dynamic EQ', 'Amp', 'Multiband compressor', 'Duck to the beat', 'Vocoder', 'Filter', 'Resonators', 'Echo', 'Space', 'Pitch and harmony', 'Shifter', 'Tremolo and pan', 'Rotating speaker', 'Drum bus', 'Grain cloud', 'Distortion', 'Vowels', 'Glue', 'Live tuning', 'Noise remover', 'Doubler', 'Make room', 'Clipper', 'Volume shape', 'Steady level', 'Worn tape and vinyl', 'Step effect', 'Bass and air', 'Freeze and blur', 'Width', 'Harshness', 'Wooden body', 'Around the head', 'Channel strip', 'Split'].map((name) => effect(name)),
+  { name: 'effect Split, four branches', open: [audio, 'Add effect: Split', { click: '+ Add', about: 'Add an effect to Above' }, { click: 'Delay' }, 'Add effect: Limiter', { click: 'Split', about: 'Effect' }, { click: 'Branches' }, { click: '4' }], after: [undo, undo, undo, undo] },
   { name: 'effect Noise remover, taught', open: [audio, 'Add effect: Noise remover', { click: 'On', about: 'Follow' }], after: [undo, undo] },
   // Last, as it leaves the list of sounds open in a narrow window.
   { name: 'phrases', open: ['Phrases: chords, bass lines, melodies and drums', { click: 'Slow tide' }], after: ['Project audio'] },
@@ -593,7 +594,7 @@ export function collectControls() {
       label.startsWith('Clip launcher.') ||
       /^(Track|Return|Strip) \d+\./.test(desc) ||
       /^Return \d+$/.test(label) ||
-      /^Effect \d+$/.test(desc) ||
+      /^Effect \d+(, in branch \d of the Split)?$/.test(desc) ||
       (!rawLabel.trim() && r.width > 120 && r.height <= 60)
     )
     const scrollClipped = inCanvas && !container && !!arrRect && arrRect.height > 0 &&

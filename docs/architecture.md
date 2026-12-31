@@ -230,7 +230,9 @@ slope over the 10 ms before it. The formulas are in `catalog/motion.blood`, for 
 other motions than the one before. [The design](design/modulators.md) has the reasons.
 
 A device is an effect (`role` 0) or an instrument (1). An effect that follows the sound of track row `k` has role `2 + 2k`
-to take it before the effects of that track and `3 + 2k` after them. Only kinds with `catalog.takes_key` may. `owner` is a track index, or `track_count` for the main track.
+to take it before the effects of that track and `3 + 2k` after them. Only kinds with `catalog.takes_key` may. One in branch `b`
+of a Split has `65536 b` added to its role, with `b` from 1 to 4. Such devices stand directly behind their Split (kind 55), branch by
+branch, and can be neither a Split nor an instrument. `owner` is a track index, or `track_count` for the main track.
 Devices are sorted by owner, the instrument first, then in chain order; one that is switched off is left out. Settings
 and sample ids follow in device order. Their number and ranges come from `catalog/`. Up to 512 devices, 16 effects in a
 chain, and one instrument on an ordinary track. In a whole plan the settings of an SF2 or SFZ instrument (110) are followed
@@ -290,7 +292,7 @@ Songs from before have 4 settings, or 13 with eight sliders; the count is what t
   clip can show after `keep_takes`; kept notes get a list of their own instead.
 - Deleting takes: `take_cut` says which parts of the recording stay, `web/takes-worker.js` writes them one after the other through the clip tools, and
   `drop_takes` moves the clips there. The old recording stays while the history uses it.
-- Saved files have version 110, and versions 1 to 105 still open. The number must rise with every new stored field, because
+- Saved files have version 111, and versions 1 to 110 still open. The number must rise with every new stored field, because
   unknown fields are skipped without an error. A file may have 112 MiB, and an import whose waveform would not fit is refused.
 - Version 50 has more settings for Synth, FM and Wavetable, at the end and at rest. `fill_instrument` adds them to older songs and saved sounds.
 - Since version 83 a cell can have `launch` settings for mode, timing and legato. Follow action 8 plays again and 9 through 72 jump to rows 1 through 64.
@@ -370,6 +372,21 @@ Songs from before have 4 settings, or 13 with eight sliders; the count is what t
 - `follow_choices` lists the tracks a motion can follow, without those that would send sound round in a circle. A motion ends
   with the track it follows. `can_start_with_notes` says whether a setting can move from the start of each note.
 
+**Branches of a Split** (version 111). `Project` and `Track` keep one flat list of effects. A Split is an effect like others, and what
+is in its branches follows directly behind it, sorted by `Device.branch` (1 to 4, 0 outside). So automation, macros, motions, keys
+and copies find these devices as they find all others, and each counts towards the 16 effects of a chain.
+
+- `session/split.blood` has the rules. `add_to_branch` and `move_to_branch` say which branch, `step_effect` goes a step up or down
+  through the branches, and every edit ends with `settle_branches`, which brings a chain back into order. An effect put between two
+  devices of a Split joins their branch. A Split, a plugin or an effect on notes goes behind them, and a file that has one inside is refused.
+- A Split that moves, is copied or is deleted takes its branches along. One that is **switched off takes them along too**: nothing
+  of it is heard and the plan leaves them out, because the effects of two branches in a row would sound like neither. `used_devices` is
+  the list of a chain without them. Devices in a branch that the Split does not use now stay in the song and are silent.
+- `engine/split.blood` runs the branches one after the other within `run_chain`, each on its own copy of the sound. `Fork` holds
+  back every branch until the latest, so the delay of a Split is that of its latest branch. The ranges of frequencies are the 24 dB
+  borders of `multiband/crossover.blood`. Their sum is flat, with the phase turned at the borders. A Split with nothing in it and
+  its levels at rest passes the sound on bit by bit. Overload (`engine/shed.blood`) never leaves out a Split.
+
 The saved kind numbers and parameter order are permanent. These devices use the existing device records
 without new project fields or a new plan version.
 
@@ -401,6 +418,7 @@ without new project fields or a new plan version.
 | 51 | Around the head | Direction, height, distance, room, turn, in time, every, speed, for speakers, mix |
 | 50 | Channel strip | Low cut, gate, compressor, gains of the four bands, warmth, level, mix, a switch for each of the six parts, tone first, speed, frequencies of the four bands |
 | 35 | Live tuning | Key, scale, speed, amount, leave alone, keep vibrato, formants, mix, then a switch for each note from C to B |
+| 55 | Split | Split by, branches, three borders, then volume, pan, mute and solo of each of the four branches |
 | 42 | Doubler | Copies, delay, spread, detune, width, wander, high cut, mix, low cut, uneven, speed |
 | 40 | Make room | Amount, threshold, attack, release, from, to, only the middle, listen, mix |
 | 106 | Organ | Nine drawbars, percussion, click, drive, rotor depth, speed, spin time, level |

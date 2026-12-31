@@ -11,6 +11,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 - **Put the whole song into another key.** Open **Change the key of the song…** to move the key, chords, notes, key-following loops, and recordings together (keeping drums intact and voices natural), preview with **Listen**, and undo in one step. Read more in [Chords of the song](chords.md).
 - **Open sounds made for Vital.** Drop `.vital` files on a track or beside the tracks. A list says what comes in and what is
   left out before anything changes. [Import sounds made for Vital…](app) Read more in [Instruments](instruments.md).
+- **Send a sound through several chains side by side.** Add **Split** to divide it by frequency, into middle and sides, left
+  and right, or whole copies, in up to four branches with their own effects. Read more in [Mixing](mixing.md).
 - **Change the notes of several clips in one go.** Open a chord part and its bass line together: **Change all…** and **Quantise all**
   take every open clip, and the strip under the notes shows them all. Read more in [Notes](notes.md).
 - **Add a fill that fits your beat.** On a drum clip, choose from six fills made from its drums and its swing, once or every few

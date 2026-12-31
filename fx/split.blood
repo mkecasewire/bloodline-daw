@@ -1,0 +1,208 @@
+/// Divides the sound into up to four branches and adds them up again. What runs in the branches is up to the caller.
+///
+/// Ranges of frequencies come from the crossovers of the multiband compressor, which add up to the same level at every
+/// frequency with the phase turned. A Split in which nothing is done gives the sound itself, so that it can stand in a chain
+/// without changing anything. With copies that would not be what the branches add up to.
+namespace fx
+
+/// Frames in one call of `Device.open`.
+pub const SPLIT_BLOCK: u64 = 64
+/// The way down, and the way up, when the sound is divided in another way.
+priv const SPLIT_EDGE_S: f64 = 0.01
+
+/// The sound of the branches, and what came in.
+pub struct Parts {
+    pub left: [[f32; 64]; 4] = [[0.0; 64]; 4]
+    pub right: [[f32; 64]; 4] = [[0.0; 64]; 4]
+    priv plain_l: [f32; 64] = [0.0; 64]
+    priv plain_r: [f32; 64] = [0.0; 64]
+}
+
+/// Silence in every branch.
+pub fn new_parts() -> Parts { Parts {} }
+
+priv struct Split {
+    rate: f64
+    values: [f64; 21]
+    /// How the sound is divided now. A change waits until the branches are silent.
+    by: f64
+    count: u64
+    borders: multiband.Crossover
+    /// Left and right of each branch.
+    levels: [[Glide; 2]; 4] = [[Glide {}; 2]; 4]
+    edge: Glide = Glide { now: 1.0, target: 1.0 }
+    /// How much of the sound that came in is heard instead of the sum.
+    plain: Glide = Glide {}
+    /// Something runs in the branches.
+    busy: bool = false
+}
+
+priv fn new_split(rate: f64) -> Split {
+    let u = Split { rate, values: [0.0; 21], by: catalog.BY_FREQUENCY, count: 2, borders: multiband.new_crossover() }
+    for i in 0..21u64 { if catalog.param(catalog.SPLIT, i.to_u32()) is .Some(p) { u.values[i] = p.default } }
+    split_arrive(mut u)
+    u
+}
+
+@budget(max_heap_allocs: 0)
+priv fn split_set(mut u: Split, index: u64, value: f64, snap: bool) {
+    u.values[index] = value
+    if snap { split_arrive(mut u); return }
+    split_aim(mut u, frames_in(GLIDE_S, u.rate))
+    if index >= catalog.SPLIT_BORDERS && index < catalog.SPLIT_FIRST && !split_waits(u) { split_tune(mut u, frames_in(GLIDE_S, u.rate)) }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn split_waits(u: Split) -> bool { u.by != u.values[catalog.SPLIT_BY] || u.count != catalog.split_branches(u.values) }
+
+// Finishes every move.
+@budget(max_heap_allocs: 0)
+priv fn split_arrive(mut u: Split) {
+    split_divide(mut u)
+    split_aim(mut u, 0)
+    u.edge = Glide { now: 1.0, target: 1.0 }
+}
+
+// Divides the sound as the settings say from now on.
+@budget(max_heap_allocs: 0)
+priv fn split_divide(mut u: Split) {
+    u.by = u.values[catalog.SPLIT_BY]
+    u.count = catalog.split_branches(u.values)
+    split_tune(mut u, 0)
+    u.borders.reset()
+}
+
+@budget(max_heap_allocs: 0)
+priv fn split_tune(mut u: Split, frames: u64) {
+    let at = catalog.SPLIT_BORDERS
+    let hz: [f64; 3] = [u.values[at], u.values[at + 1], u.values[at + 2]]
+    // Only the borders in use count, from low to high.
+    let used = if u.by == catalog.BY_FREQUENCY { u.count - 1 } else { 0 }
+    for i in 0..used { for k in i + 1..used { if hz[k] < hz[i] { let low = hz[k]; hz[k] = hz[i]; hz[i] = low } } }
+    for i in 0..3u64 { u.borders.tune(i, hz[i], u.rate, frames) }
+}
+
+// Sends the levels to where the settings have them.
+@budget(max_heap_allocs: 0)
+priv fn split_aim(mut u: Split, frames: u64) {
+    let same = u.values[catalog.SPLIT_BY] != catalog.BY_COPY && !u.busy
+    let used = catalog.split_branches(u.values)
+    for b in 0..catalog.SPLIT_MOST {
+        let db = u.values[catalog.split_param_of(b, catalog.SPLIT_VOLUME)]
+        let pan = u.values[catalog.split_param_of(b, catalog.SPLIT_PAN)]
+        let level = if !catalog.split_heard(u.values, b) || db <= catalog.SPLIT_SILENT { 0.0 } else { db_to_gain(db) }
+        let (l, r) = if pan == 0.0 { (1.0f32, 1.0f32) } else { audio.equal_power_pan((pan / 100.0).to_f32()) }
+        if b < used && (level != 1.0 || pan != 0.0) { same = false }
+        glide_to(mut u.levels[b][0], level * l.to_f64(), frames)
+        glide_to(mut u.levels[b][1], level * r.to_f64(), frames)
+    }
+    glide_to(mut u.plain, if same { 1.0 } else { 0.0 }, frames)
+    glide_to(mut u.edge, if split_waits(u) { 0.0 } else { 1.0 }, if frames == 0 { 0 } else { frames_in(SPLIT_EDGE_S, u.rate) })
+}
+
+@budget(max_heap_allocs: 0)
+priv fn split_busy(mut u: Split, busy: bool) {
+    if u.busy == busy { return }
+    // The engine changes what is in a chain only while the chain is silent.
+    u.busy = busy
+    split_aim(mut u, 0)
+}
+
+@budget(max_heap_allocs: 0)
+priv fn split_open(mut u: Split, left: [f32], right: [f32], mut to: Parts) {
+    for i in 0..left.len() {
+        if u.edge.target == 0.0 && u.edge.left == 0 {
+            split_divide(mut u)
+            glide_to(mut u.edge, 1.0, frames_in(SPLIT_EDGE_S, u.rate))
+        }
+        let edge = glide_next(mut u.edge)
+        let (l, r) = (finite(left[i]), finite(right[i]))
+        to.plain_l[i] = l
+        to.plain_r[i] = r
+        let (x, y) = (l.to_f64() * edge, r.to_f64() * edge)
+        let parts: [[f64; 2]; 4] = [[0.0; 2]; 4]
+        if u.by == catalog.BY_COPY {
+            for b in 0..u.count { parts[b] = [x, y] }
+        } else if u.by == catalog.BY_FREQUENCY {
+            let bands = u.borders.split(u.count - 1, x, y)
+            for b in 0..u.count { parts[b] = std.simd.f64x2.to_array(bands[b]) }
+        } else if u.by == catalog.BY_MIDDLE {
+            // The sides are one sound on both channels, so that effects treat them like any other.
+            parts[0] = [0.5 * (x + y); 2]
+            parts[1] = [0.5 * (x - y); 2]
+        } else {
+            parts[0][0] = x
+            parts[1][1] = y
+        }
+        for b in 0..4u64 {
+            to.left[b][i] = settle_f64(parts[b][0]).to_f32()
+            to.right[b][i] = settle_f64(parts[b][1]).to_f32()
+        }
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn split_close(mut u: Split, from: Parts, mut left: [f32], mut right: [f32]) {
+    let sides = u.by == catalog.BY_MIDDLE
+    for i in 0..left.len() {
+        let (l, r) = (0.0f64, 0.0f64)
+        for b in 0..4u64 {
+            let gl = glide_next(mut u.levels[b][0])
+            let gr = glide_next(mut u.levels[b][1])
+            l += from.left[b][i].to_f64() * gl
+            r += from.right[b][i].to_f64() * if sides && b == 1 { -gr } else { gr }
+        }
+        let plain = glide_next(mut u.plain)
+        if plain == 1.0 {
+            left[i] = from.plain_l[i]
+            right[i] = from.plain_r[i]
+        } else {
+            left[i] = finite((l + (from.plain_l[i].to_f64() - l) * plain).to_f32())
+            right[i] = finite((r + (from.plain_r[i].to_f64() - r) * plain).to_f32())
+        }
+    }
+}
+
+// Without anything in the branches.
+@budget(max_heap_allocs: 0)
+priv fn split_process(mut u: Split, mut left: [f32], mut right: [f32]) {
+    split_busy(mut u, false)
+    let parts = Parts {}
+    let at: u64 = 0
+    while at < left.len() {
+        let to = std.num.min(left.len(), at + SPLIT_BLOCK)
+        split_open(mut u, left[at..to], right[at..to], mut parts)
+        split_close(mut u, parts, mut left[at..to], mut right[at..to])
+        at = to
+    }
+}
+
+/// Divides a sound of at most `SPLIT_BLOCK` frames for the effects in the branches of a Split. `close` must follow with as
+/// many frames. False, with nothing done, for another kind.
+@budget(max_heap_allocs: 0)
+pub fn Device.open(mut d: Device, left: [f32], right: [f32], mut to: Parts) -> bool {
+    if left.len() > SPLIT_BLOCK || right.len() != left.len() { return false }
+    match move d.unit {
+        .Split(u) => {
+            split_busy(mut u, true)
+            split_open(mut u, left, right, mut to)
+            d.unit = .Split(move u)
+            d.fresh = false
+            true
+        }
+        other => { d.unit = move other; false }
+    }
+}
+
+/// Adds up the branches of a Split at their levels.
+@budget(max_heap_allocs: 0)
+pub fn Device.close(mut d: Device, from: Parts, mut left: [f32], mut right: [f32]) {
+    if left.len() > SPLIT_BLOCK || right.len() != left.len() { return }
+    match move d.unit {
+        .Split(u) => {
+            split_close(mut u, from, mut left, mut right)
+            d.unit = .Split(move u)
+        }
+        other => d.unit = move other
+    }
+}
