@@ -10,9 +10,11 @@ const CLIP_WORDS = 9
 const NOTE_WORDS = 4
 const LANE_WORDS = 4
 const POINT_WORDS = 2
-// What a lane moves, by its first word: those of the launcher's cells, and those whose times count from the start of a note.
-const CELL_LANES = [4, 7]
+// What a lane moves, by its first word: those of the launcher's cells, which from 8 on are what automation in a cell moves, and
+// those whose times count from the start of a note.
+const isCellLane = (what) => what === 4 || what === 7 || what >= 8
 const NOTE_LANES = 6
+const REPEATS = 2 ** 32
 const CELL_WORDS = 13
 const HEADER_WORDS = 20
 const TUNING_WORDS = 128
@@ -39,8 +41,21 @@ export function lend(x, arrays, use) {
   }
 }
 
-/** Reads from an export that returns the length it needs and writes only if the slice is long enough. */
-export function pull(x, Type, read) {
+/**
+ * Reads from an export that returns the length it needs and writes only if the slice is long enough. With a good `guess` of
+ * the length, one call is enough.
+ */
+export function pull(x, Type, read, guess = 0) {
+  if (guess) {
+    const bytes = guess * Type.BYTES_PER_ELEMENT
+    const ptr = alloc(x, bytes)
+    try {
+      const length = read(ptr, guess) >>> 0
+      if (length <= guess) return new Type(x.memory.buffer, ptr, length).slice()
+    } finally {
+      x.blood_free(ptr, bytes)
+    }
+  }
   const need = read(0, 0) >>> 0
   if (!need) return new Type(0)
   const bytes = need * Type.BYTES_PER_ELEMENT
@@ -78,6 +93,24 @@ export function* chunks(channels) {
 export const planBpm = (plan) => plan[1]
 export const planMaterial = (plan) => plan[13]
 export const wholePlan = (plan) => plan[14] > 0
+
+/** Built-in effect settings for a comparison away from the audio thread. Copy just the
+ * settings so the worker never has to receive the song, notes or sample tables. */
+export function planEffects(plan) {
+  const effects = []
+  const from = HEADER_WORDS + TRACK_WORDS * plan[8]
+  const end = from + DEVICE_WORDS * plan[9]
+  let offset = end
+  for (let at = from; at < end; at += DEVICE_WORDS) {
+    const count = plan[at + 4]
+    // Role 1 is an instrument. Higher numbers than 1 describe sidechains.
+    if (plan[at + 2] !== 1) {
+      effects.push({ id: plan[at], kind: plan[at + 3], values: plan.slice(offset, offset + count) })
+    }
+    offset += count
+  }
+  return effects
+}
 
 function deviceSamplesAt(plan) {
   return HEADER_WORDS + plan[8] * TRACK_WORDS + plan[9] * DEVICE_WORDS + plan[10]
@@ -202,14 +235,16 @@ export function planLanesEnd(plan) {
   let at = lanes + plan[17] * LANE_WORDS
   for (let i = lanes; i < lanes + plan[17] * LANE_WORDS; i += LANE_WORDS) {
     const next = at + plan[i + 3] * POINT_WORDS
-    if (plan[i] < NOTE_LANES) for (; at < next; at += POINT_WORDS) end = Math.max(end, plan[at])
+    // Where a lane repeats, only what comes before counts: the movement itself has no end.
+    if (plan[i + 2] >= REPEATS) end = Math.max(end, plan[at])
+    else if (plan[i] < NOTE_LANES) for (; at < next; at += POINT_WORDS) end = Math.max(end, plan[at])
     at = next
   }
   return end
 }
 
-/** The words of a plan without the lanes that move cells. */
-function withoutCellLanes(words) {
+/** The words of a plan with `place(what, index)` as what each lane moves, and without the lanes for which that is undefined. */
+export function placeLanes(words, place) {
   const lanes = notesAt(words) + words[16] * NOTE_WORDS
   const points = lanes + words[17] * LANE_WORDS
   const kept = [words.subarray(0, lanes)]
@@ -217,13 +252,13 @@ function withoutCellLanes(words) {
   let at = points
   for (let i = lanes; i < points; i += LANE_WORDS) {
     const next = at + words[i + 3] * POINT_WORDS
-    if (!CELL_LANES.includes(words[i])) {
-      kept.push(words.subarray(i, i + LANE_WORDS))
+    const index = place(words[i], words[i + 1])
+    if (index !== undefined) {
+      kept.push([words[i], index, words[i + 2], words[i + 3]])
       keptPoints.push(words.subarray(at, next))
     }
     at = next
   }
-  if (keptPoints.length === words[17]) return words
   const parts = [...kept, ...keptPoints, words.subarray(at)]
   const out = new Float64Array(parts.reduce((sum, part) => sum + part.length, 0))
   let to = 0
@@ -251,7 +286,7 @@ export function mixPlan(plan) {
   words[19] = 0
   words[3] = 0
   words[4] = 0
-  return withoutCellLanes(words)
+  return placeLanes(words, (what, index) => (isCellLane(what) ? undefined : index))
 }
 
 let resting = false

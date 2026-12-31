@@ -29,7 +29,7 @@ pub struct NotesPanel {
 /// The height of the notes panel; 0 when it is closed, or hidden by the mixer.
 pub fn Model.notes_h(m: Model) -> f64 {
     let shows = m.notes is .Some(n) && !m.mixer && n.cell == m.launch.open
-    if shows { m.notes_room() } else { 0.0 }
+    if shows || m.shows_cell_keys() { m.notes_room() } else { 0.0 }
 }
 
 priv fn Model.normal_notes(m: Model) -> f64 { if m.h < LOW_H { NOTES_LOW_H } else { NOTES_H } }
@@ -305,6 +305,7 @@ priv fn Model.follow_clips(mut m: Model) {
         n.roll.name = c.name.clone()
         n.roll.colour = c.colour ?? if m.song.track(c.track) is .Some(t) { t.colour } else { 0 }
         n.roll.meter = m.bars().to_owned()
+        n.roll.key_named = m.song.song_key()
         n.roll.lay_chords(m.song.chords())
         let picked = n.shown != shown
         if shown.len() > 1 && !picked { m.name_shown_keys(mut n.roll, c.track) } else { m.name_keys(mut n.roll, c.track) }
@@ -355,6 +356,7 @@ priv fn Model.sync_cell(m: Model, mut n: NotesPanel) -> bool {
         n.roll.name = x.name.clone()
         n.roll.colour = x.colour ?? if m.song.track(c.track) is .Some(t) { t.colour } else { 0 }
         n.roll.meter = m.bars().to_owned()
+        n.roll.key_named = m.song.song_key()
         n.roll.lay_chords([])
         n.roll.leave_out(m.silent_keys(c.track))
         n.roll.clip = n.clip
@@ -424,6 +426,7 @@ pub fn Model.wheel_notes(mut m: Model, x: f64, y: f64, dx: f64, dy: f64, mods: u
 /// Draws the panel, if it shows.
 pub fn draw_notes(mut v: ui.View<Msg>, m: Model) {
     if m.notes_h() == 0.0 { return }
+    if m.shows_cell_keys() { draw_cell_keys(mut v, m); return }
     let .Some(n) = m.notes else { return }
     let track = if m.song.clip(n.clip) is .Some(c) { c.track } else if m.song.cell_of(n.clip) is .Some(c) { c.track } else { return }
     let name = if m.song.track(track) is .Some(t) { t.name.clone() } else { "" }

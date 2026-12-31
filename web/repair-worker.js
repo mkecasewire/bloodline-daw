@@ -7,6 +7,7 @@ const KINDS = {
   hum: 'No mains hum was found in this clip',
   clicks: 'No clicks were found in this clip',
   pauses: 'Nothing in this clip is quiet enough. More strength also silences louder pauses',
+  room: 'This clip cannot be checked for room reflections',
   clipped: 'No clipped peaks were found in this clip',
 }
 const STEP = 65536
@@ -80,7 +81,7 @@ export function cleanClip(x, { settings, rate, channels, offset, dur }, progress
         data.set(part, at)
       }
     }
-    if (!changed) throw Error(nothing)
+    if (!changed && kind !== 'room') throw Error(nothing)
     // A clip that plays the whole recording needs no other copy of it.
     const result = { channels: input.map((data) => data.byteLength === data.buffer.byteLength ? data : data.slice()), offset: 0, dur: Math.min(dur, frames / rate) }
     if (info) {

@@ -98,38 +98,66 @@ priv fn choices(mut path: Vec<Candidate>, last: u64, d: [f64], rate: f64) {
     candidate(mut path, last, first, 0.0, 1.0 - total)
 }
 
+/// Follows the pitch of a recording, as far as it has come.
+priv struct Tracker {
+    // The analysis rate is near 12 kHz, after a low-pass.
+    step: u64
+    rate: f64
+    width: u64
+    span: u64
+    low: audio.CytomicSvf
+    heard: u64 = 0
+    xs: Vec<f32>
+    d: Vec<f64>
+    path: Vec<Candidate> = []
+    last: u64 = 0
+    frames: u64 = 0
+}
+
+pub fn Tracker.new(rate: f64) -> Tracker {
+    let step = std.num.max(1, std.f64.round(rate / 12_000.0).to_u64())
+    let slow = rate / step.to_f64()
+    let width = std.f64.round(0.026 * slow).to_u64()
+    let lags = (slow / 37.0).to_u64() + 2
+    let span = width + lags
+    Tracker {
+        step, rate: slow, width, span, low: audio.CytomicSvf.new_at_sr(3300.0, 0.7071, rate.to_f32())
+        xs: Vec.filled(span / 2, 0.0), d: Vec.filled(lags, 0.0)
+    }
+}
+
+/// Goes on as long as whole windows are there, or to the end of `samples` if they are `all`.
+pub fn Tracker.hear(mut t: Tracker, samples: [f32], all: bool) {
+    for i in t.heard..samples.len() {
+        let sample = t.low.step(.LowPass, samples[i])
+        if i % t.step == 0 { t.xs.push(sample) }
+    }
+    t.heard = samples.len()
+    if all { for _ in 0..t.span + 1 { t.xs.push(0.0) } }
+    let count = std.f64.ceil(samples.len().to_f64() * 100.0 / (t.rate * t.step.to_f64())).to_u64()
+    while t.frames < count {
+        let at = (t.frames.to_f64() * t.rate / 100.0).to_u64()
+        if at + t.span > t.xs.len() { return }
+        let first = t.path.len()
+        let xs = t.xs[at..at + t.span]
+        if xs.any({ x => x.abs() >= 1.0e-5 }) {
+            differences(xs, t.width, mut t.d)
+            choices(mut t.path, t.last, t.d, t.rate)
+        } else {
+            candidate(mut t.path, t.last, first, 0.0, 1.0)
+        }
+        t.last = first
+        t.frames += 1
+    }
+}
+
 /// One estimate per 10 ms, in seconds regardless of tempo. Confidence is the
 /// selected period's probability. An entirely unvoiced recording returns no curve.
 pub fn pitch_curve(r: Recording) -> Vec<Point> {
     if r.samples.is_empty() { return [] }
-    // Low-pass before decimation. Keep the analysis rate near 12 kHz.
-    let step = std.num.max(1, std.f64.round(r.rate / 12_000.0).to_u64())
-    let rate = r.rate / step.to_f64()
-    let width = std.f64.round(0.026 * rate).to_u64()
-    let lags = (rate / 37.0).to_u64() + 2
-    let span = width + lags
-    let xs: Vec<f32> = Vec.filled(span + r.samples.len() / step + 1, 0.0)
-    let low = audio.CytomicSvf.new_at_sr(3300.0, 0.7071, r.rate.to_f32())
-    for i in 0..r.samples.len() {
-        let sample = low.step(.LowPass, r.samples[i])
-        if i % step == 0 { xs[span / 2 + i / step] = sample }
-    }
-    let count = std.f64.ceil(r.samples.len().to_f64() * 100.0 / r.rate).to_u64()
-    let path: Vec<Candidate> = Vec.with_capacity(count * 2)
-    let d: Vec<f64> = Vec.filled(lags, 0.0)
-    let last: u64 = 0
-    for frame in 0..count {
-        let at = (frame.to_f64() * rate / 100.0).to_u64()
-        let first = path.len()
-        let frame_samples = xs[at..at + span]
-        if frame_samples.any({ x => x.abs() >= 1.0e-5 }) {
-            differences(frame_samples, width, mut d)
-            choices(mut path, last, d, rate)
-        } else {
-            candidate(mut path, last, first, 0.0, 1.0)
-        }
-        last = first
-    }
+    let t = r.pitch.clone() ?? Tracker.new(r.rate)
+    t.hear(r.samples, true)
+    let (path, last, count) = (t.path.view_of(), t.last, t.frames)
     // Viterbi traceback through actual candidate frequencies, without pitch bins.
     let best = last
     for i in last..path.len() { if path[i].score > path[best].score { best = i } }

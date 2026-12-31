@@ -9,6 +9,10 @@ pub const MAX_FRAMES: u64 = 2147483648
 pub const PEAK_FRAMES: u64 = 256
 // Most bytes all waveforms may take in a saved file, 27 hours at 48 kHz. The rest of `MAX_FILE` is for plugin settings and everything else.
 priv const MAX_PEAK_TEXT: u64 = 50331648
+// The most corrected beats in a project: 15 hours at 220 bpm.
+priv const MAX_KEPT_BEATS: u64 = 200000
+// Slack for the rounding of the ends of clips.
+priv const BEAT_SLACK_S: f64 = 0.001
 // Each coarser level covers this many peaks of the one below.
 priv const LEVEL_STEP: u64 = 4
 
@@ -28,12 +32,26 @@ pub struct Sample {
     pub rate: f64
     /// The tempo recognised in it, in beats per minute; 0 if none was.
     pub bpm: f64
+    /// The beats that a person corrected in it, in parts that are in order and do not overlap.
+    pub beats: Vec<BeatPart> = []
     priv fed: u64
     // Range of the peak being built.
     priv lo: f32
     priv hi: f32
     // Finest level first; each peak is two bytes, min then max, as signed 1/127ths.
     priv levels: Vec<Vec<u8>>
+}
+
+/// Corrected beats from one second of a recording to another. Clips of the same recording share them.
+@derive(Eq, std.Json)
+pub struct BeatPart {
+    pub from: f64
+    pub to: f64
+    /// Beats in a bar where nothing else is said.
+    pub usual: u32
+    /// For each beat its second in the recording, which rises, and a number: 1 if a person set it, 2 if it comes after a pause,
+    /// 4 if a person chose its bar, and 8 times the beats in a bar if that count begins with it.
+    pub beats: Vec<f64>
 }
 
 /// Length in seconds.
@@ -87,6 +105,18 @@ pub fn Session.begin_sample(mut s: Session, name: str, rate: f64, channels: u32,
         lo: std.f32.INFINITY, hi: std.f32.NEG_INFINITY, levels: [[]]
     })
     .Some(id)
+}
+
+/// Changes the expected length of an unfinished recording. At least one frame must still be due.
+pub fn Session.resize_recording(mut s: Session, id: u32, frames: u64) -> bool {
+    let .Some(k) = sample_index(s.samples, id) else { return false }
+    let x = s.samples[k]
+    if x.complete() || frames <= x.fed || !valid_format(x.channels, frames, x.rate) { return false }
+    let size = peak_text(frames)
+    for other in s.samples { if other.id != id { size += peak_text(other.frames) } }
+    if size > MAX_PEAK_TEXT { return false }
+    s.samples[k].frames = frames
+    true
 }
 
 /// Adds the next frames of a sample, in order. A mono sample ignores `right`. The revision changes when the last
@@ -148,6 +178,41 @@ pub fn Session.set_sample_bpm(mut s: Session, id: u32, bpm: f64) -> bool {
     if !within(bpm, MIN_BPM, MAX_BPM) { return false }
     s.samples[k].bpm = bpm
     if s.samples[k].complete() { s.rev += 1 }
+    true
+}
+
+/// Keeps the beats that a person corrected in a sample. They belong to the audio, so undo leaves them alone. False, changing
+/// nothing, for an unknown sample, for parts that no recording can have and for more than `MAX_KEPT_BEATS` in all samples.
+pub fn Session.set_sample_beats(mut s: Session, id: u32, parts: [BeatPart]) -> bool {
+    let .Some(k) = sample_index(s.samples, id) else { return false }
+    let count = kept_beats(parts)
+    for i in 0..s.samples.len() { if i != k { count += kept_beats(s.samples[i].beats) } }
+    if count > MAX_KEPT_BEATS || !valid_beats(parts, s.samples[k].seconds()) { return false }
+    s.samples[k].beats = parts.to_vec()
+    if s.samples[k].complete() { s.rev += 1 }
+    true
+}
+
+priv fn kept_beats(parts: [BeatPart]) -> u64 {
+    let count: u64 = 0
+    for x in parts { count += x.beats.len() / 2 }
+    count
+}
+
+fn valid_beats(parts: [BeatPart], seconds: f64) -> bool {
+    let end = -1.0
+    for x in parts {
+        if !(x.from >= 0.0 && x.from >= end && x.to > x.from && x.to <= seconds + BEAT_SLACK_S) || x.usual < 2 || x.usual > 7 { return false }
+        end = x.to
+        if x.beats.len() % 2 != 0 { return false }
+        let last = x.from - BEAT_SLACK_S
+        for i in 0..x.beats.len() / 2 {
+            let (at, word) = (x.beats[2 * i], x.beats[2 * i + 1])
+            if !(at >= last && at <= x.to + BEAT_SLACK_S) || (i > 0 && at == last) { return false }
+            last = at
+            if !within(word, 0.0, 63.0) || word != std.f64.floor(word) || word >= 8.0 && word < 16.0 { return false }
+        }
+    }
     true
 }
 

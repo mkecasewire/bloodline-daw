@@ -118,6 +118,7 @@ pub fn Model.blends_picked(m: Model) -> bool {
 pub fn Model.grab_ruler(m: Model, x: f64, y: f64) -> Grab {
     if m.reduced() { return .Ruler }
     let p = m.song.project()
+    if y >= LANES_Y { return .Ruler }
     if y - RULER_Y >= m.reach(LOOP_H, 20.0) { return if m.part_under(x) is .Some(id) { .Part { id } } else { .Ruler } }
     let from = m.x_of(p.loop_start) + m.timeline_x()
     let to = m.x_of(p.loop_end) + m.timeline_x()
@@ -185,6 +186,7 @@ priv fn press(mut m: Model, area: Area, t: Touch) {
         .Key => .Key
         .Source { from } => .Source { from }
         .Chords => m.grab_chords(t.x)
+        .Lyrics => m.grab_lyrics(t.x)
     }
     if !(area is .Chords) { m.chords.picked.clear() }
     if grab is .Head { id } | .Strip { id } && (t.shift || t.cmd) {
@@ -210,6 +212,7 @@ priv fn press(mut m: Model, area: Area, t: Touch) {
         if grab is .Band { id, band } { m.start_edit(.Setting { id, index: (band * catalog.BAND_PARAMS + catalog.BAND_FREQ).to_u32() }); return }
         if grab is .Part { id } { m.start_edit(.Part { id }); return }
         if area is .Chords { m.open_chord(m.beat_at(t.x), true); return }
+        if area is .Lyrics { m.open_lyrics(if grab is .Lyric { at } { .Some(at) } else { .None }); return }
         if grab is .Ruler && m.loop_part(m.beat_at(t.x)) { return }
         if area is .Map { m.fit(); return }
         if area is .Steps && m.draws_points() { m.drop_point(t); return }
@@ -429,6 +432,7 @@ priv fn apply(mut m: Model, d: Drag, t: Touch) {
         .Steps => m.drag_steps(if m.draws_points() { bend(d.steps, d.x, d.y, t) } else { d.steps.clone() })
         .NotePattern => m.put_pattern(d.steps, t)
         .Chord { .. } | .ChordEdge { .. } => m.drag_chord(d.grab, by, t.alt)
+        .Lyric { at } => m.drag_lyric(at, by, t.alt)
         .Lane => select_range(mut m, d, t)
         .Body { clip: _ } => select_range(mut m, d, t)
         .Tempo => if m.change_bpm(d.bpm.change(m.marker).bpm + std.f64.round((d.y - t.y) / 2.0)) { m.notice = "" }
@@ -470,7 +474,7 @@ priv fn Model.drag_scrolled(m: Model, s: f64) -> (f64, f64) {
     if !d.moved || !d.entered || m.launch.open || clip_to_sampler(m, d, d.at) { return (m.left, m.top) }
     let (sideways, updown) = match d.grab {
         .Header { .. } | .Body { .. } | .Lane | .File { .. } | .Builtin { .. } | .ChordPad { .. } | .Cell { .. } => (true, true)
-        .Edge { .. } | .Fade { .. } | .LoopBar | .LoopEnd { .. } | .Part { .. } | .Chord { .. } | .ChordEdge { .. } | .TakeLane { .. } | .Seam { .. } => (true, false)
+        .Edge { .. } | .Fade { .. } | .LoopBar | .LoopEnd { .. } | .Part { .. } | .Chord { .. } | .ChordEdge { .. } | .Lyric { .. } | .TakeLane { .. } | .Seam { .. } => (true, false)
         .Head { .. } => (false, true)
         _ => (false, false)
     }
@@ -565,6 +569,7 @@ priv fn ids_at_press(d: Drag, clip: u32) -> Vec<u32> {
 /// A beat on the grid, unless the grid is off or `free` ignores it.
 pub fn Model.snapped(m: Model, beat: f64, free: bool) -> f64 {
     if free || !m.snapping { return std.f64.max(0.0, beat) }
+    if m.near_cut(beat) is .Some(cut) { return cut }
     if m.seconds_snap_on() { snap_to_second(beat, m.bpm()) } else { m.lines().near(beat) }
 }
 
@@ -602,6 +607,7 @@ priv fn magnet(m: Model, d: Drag, ids: [u32], raw: f64, length: f64, home: f64, 
     try_snap(home, raw, reach, mut gap, mut best)
     try_snap(m.marker, raw, reach, mut gap, mut best)
     try_snap(m.marker - length, raw, reach, mut gap, mut best)
+    if m.near_cut(raw + length) is .Some(cut) { try_snap(cut - length, raw, reach, mut gap, mut best) }
     if !(d.grab is .Part { .. }) {
         for x in m.song.project().markers {
             if x.beat > hi { break }
@@ -683,7 +689,8 @@ priv fn click(mut m: Model, d: Drag, t: Touch) {
         // On a bent line one click is the first half of the two that make it straight.
         .BendLevel { clip, point } => if clip_of(d, clip) is .Some(c) && c.line[point].bend == 0.0 { let _ = add_dot(mut m, c, d.beat) }
         .Lane => place_marker(mut m, d, t)
-        .Ruler | .ChordLane => seek(mut m, d, t)
+        .Ruler | .ChordLane | .LyricLane => seek(mut m, d, t)
+        .Lyric { at } => m.go_to_lyric(at)
         .Chord { beat } => m.hear_chord_at(beat)
         .Part { id } => m.go_to_part(id)
         .Detail { clip: _ } => seek(mut m, d, t)
@@ -694,6 +701,7 @@ priv fn click(mut m: Model, d: Drag, t: Touch) {
             choose_track(mut m, id)
             if m.dock is .Some(x) && x.track != id { m.target_effects(id) }
         }
+        .Device { .. } if m.dock is .Some(x) && x.instrument => m.access.focus = .Some(handle_id())
         .Device { id } => if d.shift || d.copy { m.choose_effect(id, d.shift) } else { m.pick_device(id) }
         .StripEffect { track, id } => { m.target_effects(track); m.pick_device(id) }
         .Tempo => m.start_edit(.Tempo)
@@ -720,6 +728,7 @@ priv fn seek(mut m: Model, d: Drag, t: Touch) { m.mark(std.f64.min(session.MAX_B
 /// Puts the start marker at a beat, and during playback the playhead too.
 pub fn Model.mark(mut m: Model, beat: f64) {
     if m.taking() { m.notice = stop_first("move the playhead"); return }
+    m.strip.paused_from = .None
     m.marker = beat
     if m.clock.playing {
         let at = session.beats_to_seconds(m.marker, m.bpm())

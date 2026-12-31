@@ -279,6 +279,7 @@ function mappings(program, saved = [], knobs) {
     const learns = pending?.parameter.startsWith('pad.')
     if (!learns && (pending || !binding?.assignment.parameter.startsWith('pad.'))) return false
     if (!value) {
+      if (binding?.state.down && !learns) program.release?.(binding.assignment.parameter)
       if (binding) binding.state.down = false
     } else if (learns) {
       if (pending.parameter === FILL || pending.parameter === TEACH) corner({ input, channel, type, number })

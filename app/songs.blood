@@ -210,7 +210,7 @@ pub fn draw_songs(mut v: ui.View<Msg>, m: Model) {
             let hint = if state.busy { "Working…" }
                 else if state.list.is_none() { "Reading the songs…" }
                 else if state.asking is .Delete { .. } { "Delete this song with its earlier versions? You cannot undo this." }
-                else { "Search songs, tracks, clips, recordings, parts and words. Try bpm:120, key:Aminor or uses:piano." }
+                else { "Search songs, tracks, clips, recordings, parts and words. Try bpm:120, key:Aminor or uses:piano, and a copy takes them along." }
             label(mut v, "hint", hint, false)
             if state.list is .Some(list) && !state.busy {
                 song_search_field(mut v, state.filter)

@@ -1,5 +1,6 @@
 // All songs in one file, and back. The file is a tar archive, so that it can be written from front to back and read without
 // this app: each song is in it as an ordinary .bloodline file. See "Backups" in docs/architecture.md.
+import { pluginTags } from './plugin-tags.js'
 import { archive, deleteOldPacks, packFolder, PROJECT_ENTRY, unpackProject, writeArchive } from './bundle.js'
 
 export const BACKUP_FILE = /\.bloodbackup$/i
@@ -10,7 +11,9 @@ const SOUNDS = 'sounds.bloodsounds'
 const SETTINGS = 'settings.json'
 const END = 'end.json'
 const MAX_JSON = 1024 * 1024
-const MAX_ENTRIES = 100_000
+const MAX_ENTRIES = 1_000_000
+// In UTF-8, as in the app.
+const MAX_VERSION_NAME = 256
 // Sizes of the files when the browser cannot write to a place of the person's choice: from its private storage, or memory.
 const PART_ON_DISK = 1024 ** 3
 const PART_IN_MEMORY = 400 * 1024 ** 2
@@ -19,14 +22,17 @@ const encode = (value) => new TextEncoder().encode(JSON.stringify(value))
 const decoder = new TextDecoder()
 
 // What of the settings belongs to the person and not to this computer, and what each may be.
-const PERSONAL = { theme: 'string', size: 'number', carryLanes: 'boolean', notesHeight: 'number' }
+const PERSONAL = { theme: 'string', size: 'number', carryLanes: 'boolean', explain: 'boolean', notesHeight: 'number' }
 
 /** The settings that go into a backup, or that are taken from one. */
 export function personal(settings) {
-  return Object.fromEntries(Object.entries(PERSONAL).flatMap(([name, type]) => {
+  const kept = Object.fromEntries(Object.entries(PERSONAL).flatMap(([name, type]) => {
     const value = settings?.[name]
     return typeof value === type && (type !== 'number' || Number.isFinite(value)) && String(value).length < 100 ? [[name, value]] : []
   }))
+  const tags = pluginTags(settings?.pluginTags)
+  if (tags) kept.pluginTags = tags
+  return kept
 }
 
 function header(name, size, time) {
@@ -77,25 +83,65 @@ function createTar(put, time) {
 /**
  * Writes all `songs` (the rows of the store) into files that `open(number)` gives: `{ most, put(bytes, position), close(),
  * abort() }`. A new one begins once the next song would make it larger than `most`. `read(id)` gives `{ json, samples }` of
- * a song, one at a time, or undefined if it is gone. `sounds` is a Blob or null. `progress(done)` counts songs. Stops when
- * `signal` is aborted. Returns `{ files, saved, missing, failed }`: `missing` counts recordings, `failed` names songs.
+ * a song, one at a time, or undefined if it is gone. With `history`, the earlier versions go in as well: `versions(id)` gives
+ * those of a song and `audio(keys)` their recordings, as the store does. `sounds` is a Blob or null. `progress(done)` counts songs. Stops when
+ * `signal` is aborted. `templates` are rows with a name, and `template(id)` gives the file of one. Returns `{ files, saved,
+ * missing, failed, versions, lost }`: `missing` counts recordings, `failed` names
+ * songs and templates, `versions` counts those that went in and `lost` those that could not be read.
  */
-export async function writeBackup({ songs, read, sounds, settings, open, now = Date.now(), progress = () => {}, signal }) {
-  const result = { files: 0, saved: 0, missing: 0, failed: [] }
+export async function writeBackup({ songs, read, history, sounds, settings, templates = [], template, open, now = Date.now(), progress = () => {}, signal }) {
+  const result = { files: 0, saved: 0, missing: 0, failed: [], versions: 0, lost: 0 }
   let file = null
   let tar
   let count = 0
+  let kept = 0
+  let earlier = 0
   async function begin() {
     file = await open(++result.files)
     tar = createTar(file.put, now)
     count = 0
+    kept = 0
+    earlier = 0
     await tar.json(HEAD, { format: FORMAT, made: now })
   }
   async function finish() {
-    await tar.json(END, { songs: count })
+    await tar.json(END, { songs: count, templates: kept, versions: earlier })
     await tar.end()
     await file.close()
     file = null
+  }
+  async function room(size) {
+    if (!(count || kept) || tar.size() + size <= file.most) return
+    await finish()
+    await begin()
+  }
+  /** Each version has only the recordings that neither its song nor a version before it in the file has. */
+  async function addVersions(number, versions, inSong) {
+    // Where each recording is: 0 for the song or the number of a version, and its id there.
+    const places = new Map(inSong.map(([id, key]) => [key, [0, id]]))
+    let at = 0
+    for (const { time, name, json, links } of versions) {
+      signal?.throwIfAborted()
+      const fresh = new Map([...links].filter(([, key]) => !places.has(key)).map(([id, key]) => [key, id]))
+      let packed, audio
+      try {
+        audio = await history.audio(fresh.keys())
+        packed = archive(PROJECT_ENTRY, json, new Map([...audio].map(([key, sample]) => [fresh.get(key), sample])))
+      } catch (error) {
+        console.warn('An earlier version could not be backed up', error)
+        result.lost++
+        continue
+      }
+      at++
+      for (const key of audio.keys()) places.set(key, [at, fresh.get(key)])
+      const own = new Set([...audio.keys()].map((key) => fresh.get(key)))
+      const shared = [...links].filter(([id, key]) => !own.has(id) && places.has(key)).map(([id, key]) => [id, ...places.get(key)])
+      await tar.json(`songs/${number}.versions/${at}.json`, { time, name, shared })
+      await tar.archive(`songs/${number}.versions/${at}.bloodline`, packed)
+      result.missing += fresh.size - audio.size
+      result.versions++
+      earlier++
+    }
   }
   try {
     await begin()
@@ -104,7 +150,7 @@ export async function writeBackup({ songs, read, sounds, settings, open, now = D
     for (const [i, row] of songs.entries()) {
       signal?.throwIfAborted()
       progress(i)
-      const song = await read(row.id)
+      let song = await read(row.id)
       let packed
       try {
         if (!song) throw Error('it is gone')
@@ -113,16 +159,33 @@ export async function writeBackup({ songs, read, sounds, settings, open, now = D
         result.failed.push(`${row.name} (${error.message.replace(/\.$/, '')})`)
         continue
       }
-      if (count && tar.size() + packed.totalSize > file.most) {
-        await finish()
-        await begin()
-      }
+      const versions = history ? await history.versions(row.id) : []
+      await room(packed.totalSize + versions.reduce((sum, version) => sum + version.bytes, 0))
       const { name, changed, seconds, bytes } = row
       await tar.json(`songs/${i + 1}.json`, { name, changed, seconds, bytes })
       await tar.archive(`songs/${i + 1}.bloodline`, packed)
       result.missing += song.missing
       result.saved++
       count++
+      if (!versions.length) continue
+      const inSong = [...song.links].filter(([id]) => song.samples.has(id))
+      // Only one of them needs to be in memory, the song or a version.
+      song = packed = null
+      await addVersions(i + 1, versions, inSong)
+    }
+    for (const [i, { id, name }] of templates.entries()) {
+      signal?.throwIfAborted()
+      let blob
+      try {
+        blob = await template(id)
+      } catch (error) {
+        result.failed.push(`the template ${name} (${error.message.replace(/\.$/, '')})`)
+        continue
+      }
+      await room(blob.size)
+      await tar.json(`templates/${i + 1}.json`, { name })
+      await tar.blob(`templates/${i + 1}.bloodline`, blob)
+      kept++
     }
     signal?.throwIfAborted()
     await finish()
@@ -140,14 +203,28 @@ function number(bytes, at, length) {
   return /^[0-7]+$/.test(text) ? parseInt(text, 8) : NaN
 }
 
+/** What the backup says about a version. Anything may be in there. */
+function readRow(row) {
+  const time = Number.isFinite(row?.time) && row.time > 0 ? Math.min(row.time, Date.now()) : 0
+  let name = typeof row?.name === 'string' ? row.name.slice(0, MAX_VERSION_NAME).trim() : ''
+  while (new TextEncoder().encode(name).length > MAX_VERSION_NAME) name = name.slice(0, -1)
+  const shared = Array.isArray(row?.shared) ? row.shared.filter((x) => Array.isArray(x) && x.length === 3 && x.every((n) => Number.isSafeInteger(n) && n >= 0)) : []
+  return { time, name, shared }
+}
+
 /**
- * Reads what a backup holds, without the songs themselves: `{ made, complete, songs, sounds, settings }`. A song is
- * `{ name, changed, seconds, bytes, file }`, and `file` a part of the backup for `readSong`. What comes after damage or
- * the point where a file was cut off is missing, and then `complete` is false. Throws an Error to show if it is none.
+ * Reads what a backup holds, without the songs themselves: `{ made, complete, songs, templates, sounds, settings }`. A song
+ * is `{ name, changed, seconds, bytes, file, versions }`, and `file` a part of the backup for `readSong`. A template is `{ name, file }`.
+ * A version is `{ time, name, shared, file }`, the newest first. `shared` lists the recordings that are not in its file, as
+ * `[id, place, other]`: what `other` is in the version at that place, counted from 1, or in the song for 0. What comes after
+ * damage or the point where a file was cut off is missing, and then `complete` is false. Throws an Error to
+ * show if it is none.
  */
 export async function readBackup(blob) {
-  const found = { made: 0, complete: false, songs: [], sounds: null, settings: {} }
+  const found = { made: 0, complete: false, songs: [], templates: [], sounds: null, settings: {} }
   const rows = new Map()
+  const songs = new Map()
+  let earlier = 0
   let at = 0
   const json = async (size) => {
     if (size > MAX_JSON) throw damaged('a list is too large')
@@ -170,20 +247,36 @@ export async function readBackup(blob) {
       // Cut off here.
       if (at + BLOCK + size > blob.size) break
       const file = blob.slice(at + BLOCK, at + BLOCK + size)
+      const [, of, place, part] = name.match(/^songs\/(\d+)\.versions\/(\d+)\.(json|bloodline)$/) ?? []
       const [, id, kind] = name.match(/^songs\/(\d+)\.(json|bloodline)$/) ?? []
+      const [, template, piece] = name.match(/^templates\/(\d+)\.(json|bloodline)$/) ?? []
       if (kind === 'json') rows.set(id, await json(size))
       else if (kind) {
         const row = rows.get(id) ?? {}
         const amount = (value) => (Number.isFinite(value) && value >= 0 ? value : 0)
-        found.songs.push({ name: String(row.name ?? '').slice(0, 200) || 'Untitled', changed: amount(row.changed), seconds: amount(row.seconds), bytes: size, file })
-      } else if (name === SOUNDS) found.sounds = file
+        const song = { name: String(row.name ?? '').slice(0, 200) || 'Untitled', changed: amount(row.changed), seconds: amount(row.seconds), bytes: size, file, versions: [] }
+        found.songs.push(song)
+        songs.set(id, song)
+      } else if (part === 'json') rows.set(`${of}/${place}`, await json(size))
+      else if (part) {
+        const versions = songs.get(of)?.versions
+        // They are numbered from 1 without a gap, which `shared` counts on.
+        if (versions?.length !== Number(place) - 1) throw damaged('an earlier version')
+        versions.push({ ...readRow(rows.get(`${of}/${place}`)), file })
+        earlier++
+      } else if (piece === 'json') rows.set(`template ${template}`, await json(size))
+      else if (piece) found.templates.push({ name: String(rows.get(`template ${template}`)?.name ?? '').slice(0, 200) || 'Untitled', file })
+      else if (name === SOUNDS) found.sounds = file
       else if (name === SETTINGS) found.settings = personal(await json(size))
-      else if (name === END) found.complete = (await json(size)).songs === found.songs.length
+      else if (name === END) {
+        const { songs: all, templates = 0, versions = 0 } = await json(size)
+        found.complete = all === found.songs.length && templates === found.templates.length && versions === earlier
+      }
       at += BLOCK + padded(size)
     }
   } catch (error) {
     // Everything before the damage can still be used.
-    if (!found.songs.length && !found.sounds) {
+    if (!found.songs.length && !found.templates.length && !found.sounds) {
       throw error instanceof SyntaxError || at === 0 && /damaged/.test(error.message) ? Error('This file is not a Bloodline backup, or it is damaged.') : error
     }
   }
@@ -191,7 +284,7 @@ export async function readBackup(blob) {
   return found
 }
 
-/** One song of a backup, as `unpackProject` gives it. */
+/** One song of a backup, or one of its versions, as `unpackProject` gives it. */
 export const readSong = (song) => unpackProject(song.file)
 
 /** A file of the person's choice, or null where the browser does not offer that. Call it while handling a click. */
@@ -249,6 +342,9 @@ export function downloads(name, download) {
     }
   }
 }
+
+/** Whether earlier versions go into a backup unless the person decides: if they make it less than a tenth larger. */
+export const addsLittle = (versions, songs) => versions < songs / 10
 
 const DAY = 24 * 60 * 60 * 1000
 const REMIND_AFTER = 14 * DAY

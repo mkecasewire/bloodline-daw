@@ -1,0 +1,12 @@
+namespace app
+
+test "the set list leaves the song and a running performance alone" {
+    let r = Rig.new()
+    let before = r.m.song.revision()
+    r.m.clock.playing = true
+    r.m.launcher_act(.SetList)
+    assert r.m.effects.is_empty() && r.m.clock.playing && r.m.notice.contains("Stop playback")
+    r.m.clock.playing = false
+    r.m.launcher_act(.SetList)
+    assert r.m.effects.contains((272, 0.0)) && r.m.song.revision() == before
+}

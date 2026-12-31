@@ -1,11 +1,15 @@
-/// Finds keys, chords, notes and parts in recordings, away from the page. Builds `listen.wasm`.
+/// Finds keys, chords, notes, loops and parts in recordings, away from the page. Builds `listen.wasm`.
 namespace listen
 
 priv enum Source {
     Harmony(harmony.Analyzer)
     Notes(transcribe.Recording)
+    Held(Held)
     Ready(Vec<f64>)
 }
+
+// A whole recording, for loops.
+priv struct Held { rate: f32, left: Vec<f32> = [], right: Vec<f32> = [] }
 
 priv struct AnalysisJob {
     kind: u32
@@ -14,7 +18,7 @@ priv struct AnalysisJob {
     source: Source
 }
 
-/// Starts a key and chord (0), melody (1) or drum (2) job. Returns zero on failure.
+/// Starts a key and chord (0), melody (1), drum (2) or loop (4) job. Returns zero on failure.
 @export("listen_open")
 pub fn listen_open(kind: u32, rate: u32, channels: u32, frames: u32) -> u64 {
     if channels < 1 || channels > 2 || frames == 0 || frames > 100_000_000 { return 0 }
@@ -27,6 +31,10 @@ pub fn listen_open(kind: u32, rate: u32, channels: u32, frames: u32) -> u64 {
         1 | 2 => {
             let .Some(r) = move transcribe.Recording.new(rate.to_f32()) else { return 0 }
             .Notes(move r)
+        }
+        4 => {
+            if rate < 8000 || rate > 192000 { return 0 }
+            .Held(Held { rate: rate.to_f32() })
         }
         _ => { return 0 }
     }
@@ -54,8 +62,16 @@ pub fn listen_feed(h: u64, left: [f32], right: [f32]) -> bool {
         }
         .Notes(r) => {
             let ok = if job.stereo { r.stereo(left, right) } else { r.mono(left) }
+            if ok && job.kind == 1 { r.hear_pitch() }
+            if ok && job.kind == 2 { r.hear_drums() }
             job.source = .Notes(move r)
             ok
+        }
+        .Held(x) => {
+            for y in left { x.left.push(y) }
+            for y in right { x.right.push(y) }
+            job.source = .Held(move x)
+            true
         }
         .Ready(words) => {
             job.source = .Ready(move words)
@@ -65,6 +81,8 @@ pub fn listen_feed(h: u64, left: [f32], right: [f32]) -> bool {
     if accepted { job.remaining -= n }
     accepted
 }
+
+priv fn kind_word(kind: transcribe.Drum) -> f64 { match kind { .Kick => 0.0, .Snare => 1.0, .ClosedHat => 2.0, .OpenHat => 3.0, .Other => 4.0 } }
 
 // All times are seconds. The first word identifies the job, even when there are no events.
 priv fn analyse(kind: u32, source: Source) -> Vec<f64> {
@@ -114,15 +132,18 @@ priv fn analyse(kind: u32, source: Source) -> Vec<f64> {
             } else {
                 for hit in transcribe.drums(r, .None) {
                     words.push(hit.time)
-                    words.push(match hit.kind {
-                        .Kick => 0.0
-                        .Snare => 1.0
-                        .ClosedHat => 2.0
-                        .OpenHat => 3.0
-                        .Other => 4.0
-                    })
+                    words.push(kind_word(hit.kind))
                     words.push(hit.strength.to_f64())
                 }
+            }
+        }
+        .Held(x) => {
+            // The first frame of the sound, pitch in Hz, key and cents, then rows of start, end, blend and score.
+            if loops.find(x.rate, x.left, x.right) is .Some(found) {
+                words.push(found.start.to_f64())
+                let p = found.pitch ?? loops.Pitch { hz: 0.0, key: 0, cents: 0.0 }
+                words.append_copy([p.hz, p.key.to_f64(), p.cents])
+                for l in found.loops { words.append_copy([l.start.to_f64(), l.end.to_f64(), l.blend.to_f64(), l.score]) }
             }
         }
         .Ready(_) => ()

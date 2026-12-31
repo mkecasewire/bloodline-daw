@@ -53,6 +53,26 @@ If a part would be too loud, all are turned down by the same amount.
 Choose the main format, then add others beside **Also as**. All come from one mix and arrive in one ZIP.
 If you need only one format, leave **Also as** off and you get a plain file.
 
+## A set for Ableton Live 12
+
+Choose **Ableton Live…** in Export. Unzip the whole download and keep the `Samples/Imported` folder beside the `.als` file.
+The set contains the arrangement, notes, recordings, groups, returns, mix levels, volume, pan and send automation,
+tempo and time signature changes, and named parts. A track with both notes and recordings becomes two tracks.
+
+**Also as sound** adds a muted recording for each track with notes. To hear it, mute its original and turn the recording on.
+Otherwise choose instruments in Live. Bloodline leaves out devices, plugins, their automation, launcher cells and note
+expression. Curves become straight lines between points. If a recording is missing, restore it before exporting.
+
+Check the mix in Live. The set leaves out clip level lines and crossfades, so a clip you turned down with its
+level line may play louder. Volume and pan automation lanes carry over, but motions you set with
+**Move by itself** do not.
+
+If you transposed a recording with **Follow tempo** off, check its timing in Live. When the tempo changes
+during the clip, sounds within it may drift. To keep the original timing, choose **Every track on its own**
+for a ZIP of WAV files.
+
+This experimental export has not been tried in Live. Keep your original song.
+
 ## A video with your music
 
 If the song [has a video](files.md), turn on **With the video**. You get one file with the finished music under the picture.
@@ -65,6 +85,25 @@ If the song [has a video](files.md), turn on **With the video**. You get one fil
   picture with the sound. If the music is longer, most players keep showing the last picture.
 - A WebM recording in VP8, VP9 or AV1 stays a WebM. Its new sound is **Opus**. If the browser cannot make Opus,
   use another browser for the export. The video window hides while the export dialog is open and returns when you close it.
+
+## Files that know their place in the song
+
+WAV and AIFF files say where they belong, so nobody has to line them up by hand in a film editor or another studio.
+
+| Format | What it says |
+| --- | --- |
+| WAV | Where the file begins in the song, the tempo if it does not change, and the [named parts](arrangement.md) as markers |
+| AIFF | The named parts as markers |
+
+With the range **Loop**, both also hold the ends of the loop and the root of the key under **Title, artist, picture…**.
+
+- This also works for **Each part** and **Every track on its own**. The sound itself stays exactly the same.
+- In the other program, look for a command that places a file by its time stamp, often called "original time" or "BWF".
+- If a player or a sampler dislikes such a file, turn off **Place in the song** and export again.
+- An AIFF file holds up to 4 GB. A longer WAV file becomes an RF64 file, which most studio programs open. It needs much free
+  memory, and a ZIP holds only 4 GB.
+
+To bring such files back, see [Files and formats](files.md).
 
 ## Artist, title and picture
 
@@ -98,13 +137,36 @@ holds up to 4 GB.
 To keep editable tracks together, [send a tracks file](sharing.md). To keep the entire
 project, [save a copy](storage.md).
 
+## Give loops away as a pack
+
+Make a pack for other people, or for a sampler with pads: one ZIP with a WAV file for each loop.
+
+1. Right-click a clip and choose **Notes › Pack of loops…**, or open the project menu and choose **Finish and share › Pack of loops…**.
+2. Choose **Clips**, **Launcher** or **Named parts**, and click **In** beside what should stay out. If you selected clips first,
+   only those are in. A clip that repeats an earlier one on its track is listed once.
+3. Choose how the loops sound and what the files are called. The example shows the first name while you type.
+4. Fill in **Made by** and **Others may**. Both go into a text file in the ZIP.
+5. Click **Make the pack**.
+
+- Every file is exactly as long as its bars. A clip that ends early is filled with silence up to the end of the bar, or of the beat if it is
+  shorter than a bar. A launcher clip that repeats keeps its own length.
+- **Tails into the beginning** lets an echo or a reverb go on where the loop starts again. **Cut tails** ends it with the bar.
+- **Dry** leaves out the effects. The instrument stays. Clips and launcher clips come at full level, and named parts as in the mix.
+- `{name}`, `{tempo}`, `{key}` and `{number}` in the file names are filled in for each loop. The key is the one you gave
+  [the song](chords.md); drums have none. Equal names get a number.
+- **By kind** makes the folders Drums, Instruments, Recordings and Parts.
+- **MIDI too** puts the notes of a loop beside it.
+- The files also hold the tempo, the key and the ends of the loop, which many samplers read.
+
+A loop that is too loud for its file is turned down. A track with a VST3 plugin cannot be used directly: bounce the clip first.
+
 ## Take notes to another program
 
 Choose **Export MIDI** in the group for what you want to keep.
 
 | Open this menu | What you get |
 | --- | --- |
-| Project name › **Finish and share** | **Bloodline song.mid** with the song's note parts |
+| Project name › **Save and send** | **Bloodline song.mid** with the song's note parts |
 | Arrow by a track with notes › **Export** | **Bloodline track.mid** with one track at its place in the song |
 | Right-click selected note clips › **Notes** | **Bloodline clips.mid** with the selection starting at the beginning of the file |
 
@@ -126,7 +188,7 @@ Choose **DAWproject** in the export dialog to save a `.dawproject` archive that 
 
 ## Save as a REAPER project
 
-1. Open the project menu and choose **Finish and share › REAPER project…**, or search the commands for **Save as REAPER project…**.
+1. Open the project menu and choose **Save and send › REAPER project…**, or search the commands for **Save as REAPER project…**.
 2. Choose what to save as audio too, then click **Save**.
 3. Unpack the ZIP and open the `.rpp` file. Keep the folder `Media` beside it: the recordings are in there.
 

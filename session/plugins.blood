@@ -231,12 +231,17 @@ pub fn Session.set_cycle(mut s: Session, cell: u32, device: u32, sample: u32, se
     true
 }
 
+/// The ordinary tracks with a plugin in use. A launcher holds thousands of cells on few tracks, so look here before asking
+/// about each cell.
+pub fn Session.plugin_tracks(s: Session) -> Vec<u32> { [t.id for t in s.p.tracks if last_plugin(s.p, t.id).is_some()] }
+
 /// The cells on tracks with plugins as JSON, in the order of the project.
 pub fn Session.plugin_cells(s: Session) -> str {
     let rows: Vec<CellRow> = []
+    let tracks = s.plugin_tracks()
     for c in s.p.cells {
         let .Some(x) = c.clip else { continue }
-        if last_plugin(s.p, c.track).is_none() { continue }
+        if !tracks.contains(c.track) { continue }
         let playing = if s.pace > 0.0 { s.pace } else { s.p.bpm.start() }
         let row = row_tempo(s.p, c.row)
         let preferred = if row > 0.0 { row } else { playing }
@@ -350,7 +355,7 @@ pub fn Session.plugin_list(s: Session) -> str {
 priv fn list_plugins(s: Session, track: u32, chain: Vec<Device>, mut rows: Vec<PluginRow>) {
     if !chain.view_of().any({ d => runs(d) }) { return }
     let end = chain_end(s.p, track)
-    let lanes = if track_index(s.p, track) is .Some(i) { track_heard_lanes(s.p.tracks[i]) } else { heard_lanes(s.p.main_lanes, s.p.main_macros, s.p.main_effects) }
+    let lanes = if track_index(s.p, track) is .Some(i) { track_lanes_until(s.p.tracks[i], macro_end(s.p)) } else { main_heard_lanes(s.p) }
     let level = level_of(s.p, track)
     let bus = kind_of(s.p, track) != .Some(TRACK)
     for d in chain {
@@ -501,7 +506,7 @@ priv fn add_keys(p: Project, track: u32, mut made: Project) -> f64 {
 priv fn chain_input(s: Session, p: Project, track: u32, effects: Vec<Device>, after: Option<u32>, renders: Vec<Render>, delay: f64, mut out: [f64]) -> u64 {
     let end = chain_end(p, track)
     // Its own fader comes after the plugin.
-    let own = if track == 0 { heard_lanes(p.main_lanes, p.main_macros, p.main_effects) } else { track_heard_lanes(p.tracks[track_index(p, track) ?? return 0]) }
+    let own = if track == 0 { main_heard_lanes(p) } else { track_lanes_until(p.tracks[track_index(p, track) ?? return 0], macro_end(p)) }
     let lanes = [l.clone() for l in own if l.target != 0]
     let alone = empty_project()
     alone.bpm = p.bpm.clone()

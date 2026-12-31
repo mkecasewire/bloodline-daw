@@ -49,8 +49,8 @@ export function createAdvice({ outputs, say, renew, busy, blocked = waitsForClic
 
   /** Follows every check of `watchSound`: whether the clock `moves`, and for how many checks something `active` was silent. */
   function check({ context, moves, silent, active }) {
-    // Firefox lists no outputs, but knows how many channels the computer can play.
-    const none = outputs() === 0 || context.destination.maxChannelCount === 0
+    // Firefox suspends the clock without an output. WebKit can report zero channels even while playing.
+    const none = outputs() === 0 || (!moves && context.state === 'suspended' && context.destination.maxChannelCount === 0)
     const waiting = !moves && blocked(context)
     late = none || waiting || moves ? 0 : late + (active ? 1 : 0)
     if (none) {

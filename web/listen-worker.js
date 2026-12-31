@@ -16,7 +16,7 @@ function analyse(x, { kind, rate, channels, frames }) {
       if (!lend(x, input, (...args) => x.listen_feed(handle, ...args))) throw Error('Invalid audio samples')
       at += input[0].length
     }
-    // Transcription does most of its work at finish. Leave the last step for it.
+    // Finishing takes a moment too.
     const length = Math.min(CHUNK, frames - at)
     postMessage({ start: at, length, progress: 0.9 * at / frames })
     if (length) return
@@ -29,7 +29,13 @@ function analyse(x, { kind, rate, channels, frames }) {
           runnerUp: words[4] < 0 ? null : Array.from(words.subarray(4, 7)),
           chords: rows(words, 7, 4),
         }
-      : rows(words, 1, kind === 1 ? 5 : 3)
+      : kind === 4
+        ? {
+            start: words[1] ?? 0,
+            pitch: words[2] > 0 ? { hz: words[2], key: words[3], cents: words[4] } : null,
+            loops: rows(words, 5, 4),
+          }
+        : rows(words, 1, kind === 1 ? 5 : 3)
     postMessage({ result })
   }
 }
@@ -37,7 +43,7 @@ function analyse(x, { kind, rate, channels, frames }) {
 function separate(x, { method, rate, channels, frames }) {
   const handle = x.parts_open(method, rate, channels, frames)
   if (!handle) throw Error('Unsupported separation settings')
-  const result = Array.from({ length: method === 0 ? 3 : 2 }, () => ({
+  const result = Array.from({ length: method === 3 ? 4 : method === 0 ? 3 : 2 }, () => ({
     rate, channels: Array.from({ length: channels }, () => new Float32Array(frames)),
   }))
   let at = 0

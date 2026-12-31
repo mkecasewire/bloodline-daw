@@ -104,3 +104,24 @@ test "stopping or closing in the middle leaves nothing behind" {
     r.key(0, 27.0)
     assert r.m.menu is .None && job_request(r.m) == "" && r.m.song.project().clips == before
 }
+
+test "the strip shows the sound of a clip that starts later in the song" {
+    let r = Rig.new()
+    r.click(0, at(9.0), strip(0.0))
+    r.m.menu = .Lane { x: at(9.0), y: strip(0.0) }
+    r.redraw()
+    press_on(mut r, "Clean up…", 0)
+    let (x, y, w, h) = r.controls("Place that holds only noise")[0]
+    let ink = rgb(TEXT)
+    let wave: Vec<[f32; 4]> = []
+    for q in r.s.shell.core.fb.quads {
+        let q_rect = std.simd.f32x4.to_array(q.rect)
+        let colour = std.simd.f16x4.to_array(q.fill)
+        let inside = q_rect[0].to_f64() >= x - 1.0 && q_rect[1].to_f64() >= y && q_rect[1].to_f64() < y + h
+        if inside && colour[0] == ink.r.to_f16() && colour[1] == ink.g.to_f16() && colour[2] == ink.b.to_f16() { wave.push(q_rect) }
+    }
+    // The sample is equally loud everywhere, so its wave is as high at every place.
+    let wide = 0.0f64
+    for part in wave { if part[3].to_f64() > h / 6.0 { wide += part[2].to_f64() } }
+    assert wide > w * 0.95
+}

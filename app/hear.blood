@@ -69,9 +69,14 @@ pub fn Model.input_delay(mut m: Model, trip: f64, late: f64, measured: bool) -> 
 priv fn late_effects(m: Model) -> Vec<str> {
     let out: Vec<str> = []
     let p = m.song.project()
-    for t in p.tracks { if t.plays_frozen(p.bpm) { continue }; for d in t.effects { if d.on && catalog.looks_ahead(d.kind) { out.push("${catalog.kind_name(d.kind) ?? ""} on ${t.name}") } } }
-    for d in p.main_effects { if d.on && catalog.looks_ahead(d.kind) { out.push("${catalog.kind_name(d.kind) ?? ""} on Main") } }
+    for t in p.tracks { if t.plays_frozen(p.bpm) { continue }; for d in t.effects { if is_late(d) { out.push("${catalog.kind_name(d.kind) ?? ""} on ${t.name}") } } }
+    for d in p.main_effects { if is_late(d) { out.push("${catalog.kind_name(d.kind) ?? ""} on Main") } }
     out
+}
+
+// The noise remover has a way without delay.
+priv fn is_late(d: session.Device) -> bool {
+    d.on && catalog.looks_ahead(d.kind) && !(d.kind == catalog.LIVE_CLEAN && d.params[catalog.CLEAN_QUICK.to_u64()] != 0.0)
 }
 
 priv fn effect_list(names: Vec<str>) -> str {

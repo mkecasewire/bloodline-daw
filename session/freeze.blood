@@ -142,7 +142,7 @@ priv fn alone(p: Project, t: Track, move clips: Vec<Clip>, move effects: Vec<Dev
     made.clips = clips
     made.tracks = [Track {
         id: t.id, name: t.name.clone(), colour: 0, gain: 1.0, pan: 0.0, mute: false, solo: false
-        instrument: t.instrument.clone(), effects, lanes: [l.clone() for l in track_heard_lanes(t) if l.target != 0]
+        instrument: t.instrument.clone(), effects, lanes: [l.clone() for l in track_lanes_until(t, macro_end(p)) if l.target != 0]
     }]
     prune_lanes(mut made)
     made
@@ -429,7 +429,7 @@ priv fn song_of(p: Project, track: u32, ids: Vec<u32>) -> Project {
     for i in 0..song.tracks.len() {
         let t = song.tracks[i].clone()
         if !has(ids, t.id) { continue }
-        t.lanes = track_heard_lanes(t)
+        t.lanes = track_lanes_until(t, macro_end(p))
         t.macros = []
         t.effects.retain { d => d.on }
         if t.instrument is .Some(d) && !d.on { t.instrument = .None }
@@ -472,11 +472,12 @@ priv fn key_mark(p: Project, track: u32) -> u64 {
         x.colour = 0
         x.frozen = .None
         for y in mut x.sends { y.to = renamed(rows, y.to) }
-        for d in mut x.effects { d.key = renamed(rows, d.key); d.original = .None }
+        for d in mut x.effects { d.key = renamed(rows, d.key); d.original = .None; mark_plugin(mut d) }
         if x.instrument is .Some(d) {
             let old = Device { original: .None, ..d.clone() }
             // Songs were frozen before synths followed pressure, and as vibrato that changes nothing without any.
-            if catalog.pressure_setting(d.kind) == .Some(d.params.len().to_u32() - 1) && d.params[d.params.len() - 1] == 0.0 { old.params.truncate(d.params.len() - 1) }
+            if !d.params.is_empty() && catalog.pressure_setting(d.kind) == .Some(d.params.len().to_u32() - 1) && d.params[d.params.len() - 1] == 0.0 { old.params.truncate(d.params.len() - 1) }
+            mark_plugin(mut old)
             x.instrument = .Some(old)
         }
         rename_followed(mut x, rows)
@@ -488,6 +489,7 @@ priv fn key_mark(p: Project, track: u32) -> u64 {
     song.clips.sort_by { a, b => a.id.cmp(b.id) }
     for c in mut song.clips { c.id = 0; c.track = renamed(rows, c.track); c.name = ""; c.takes = .None; c.only = .None; c.colour = .None; c.link = .None }
     song.video = .None
+    song.lyrics.clear()
     // Without that, they change no sound.
     if chords { song.key = p.key; song.chords = p.chords.clone() }
     song.mixes = []
@@ -495,7 +497,7 @@ priv fn key_mark(p: Project, track: u32) -> u64 {
     song.last_mix = .None
     let text = std.json.encode(song)
     // Songs were frozen before there were these, so where they are not used they must not count.
-    for unused in [",\"original\":null", ",\"was_off\":true", ",\"was_off\":false", ",\"delay\":0.0", ",\"before\":false", ",\"throws\":0", ",\"macros\":[]", ",\"main_macros\":[]"] { text = std.text.replace(text, unused, "") }
+    for unused in [",\"original\":null", ",\"was_off\":true", ",\"was_off\":false", ",\"delay\":0.0", ",\"before\":false", ",\"throws\":0", ",\"stretch_mode\":0", ",\"macros\":[]", ",\"main_macros\":[]"] { text = std.text.replace(text, unused, "") }
     // JavaScript keeps numbers up to here exactly.
     std.num.max(std.hash.xxh64(std.bytes.of_str(text), 0) % 9_007_199_254_740_992, 1)
 }

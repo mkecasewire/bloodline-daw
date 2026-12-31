@@ -45,7 +45,19 @@ between copies, and speeding it up can make them overlap.
 ## Make a recording follow the tempo
 
 Select an audio clip and click **Follow tempo** at the bottom. The clip now keeps its length in
-bars when you change the tempo of the song, and its pitch stays the same.
+bars when you change the tempo of the song. To choose how it sounds, right-click one or more selected
+audio clips and open **Stretch**. In the launcher, open **Details…** on the cell.
+
+- **Full** suits mixes and chords. Older songs keep this setting.
+- **Drums** cuts and joins the sound between hits to keep the attacks sharp.
+- **Voice** moves the pitch of a single sung line while keeping the resonances of the singer's voice.
+- **Tape** makes the pitch follow the speed. Double the speed to hear it an octave higher.
+  Your separate **Pitch** setting takes effect again when you switch away from **Tape**.
+
+Bloodline suggests a setting for new recordings from the file name and the shape of the waveform.
+You can change it at any time. **Tempo and pitch…** and **Fit to the song** use that choice too.
+
+The fields under an audio clip work as follows.
 
 - **Clip tempo** is the tempo of the recording. Correct it if the clip drifts.
 - **Pitch** moves the clip up or down in semitones.
@@ -91,7 +103,15 @@ A recording played without a click speeds up and slows down. Right-click its cli
 - **Beats in a bar** takes 2 to 7. Click a line first to change it only from that bar on.
 - **Hear clicks** plays the recording with a click on every beat, a higher one where a bar begins.
 - **Undo** and **Redo** in the panel take back your corrections. The song stays as it is until
-  **Use this tempo** or **Apply**.
+  **Apply** or a button with **tempo** in its name.
+- Your corrections stay with the recording, also when you close the panel and in the saved song. Every clip of the
+  same recording shows them, and a piece of it shows its part. **Find again** forgets them and looks for the beats anew.
+- Beats that are very fast or slow can be set too, down to 20 a minute. The lines beside them follow in the same way.
+- **Tempo from this recording** lets the song follow the player: the recording stays as it is, and the song gets as many
+  tempo changes as it takes to keep every beat in its place. For a part of it, click its first line and then
+  hold **Shift** and click its last. Before and after, the song keeps its own tempo.
+- **Straighten with bars** also gives the song the bars of the recording when you straighten it, such as 4/4 and 3/4 in turn.
+  You can press it once you have said how the bars go. **Tempo from this recording** does that by itself.
 - **Use this tempo** sets the song to the average tempo and moves the clip onto a bar.
 - **Straighten** makes a new recording whose beats keep the song’s tempo. The pitch stays.
   Compare **Before** and **After**, then click **Apply**. **Undo** in the bar at the top brings the old one back.

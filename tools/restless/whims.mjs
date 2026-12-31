@@ -1,11 +1,41 @@
 // Chooses what the robot does next. It prefers what the screen offers, above all what has just appeared.
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { ALT, CTRL, SHIFT, SIZE } from './hands.mjs'
 
 // Names are read where they are written, so that new ones take part at once.
-const read = (file, pattern) => [...readFileSync(new URL('../../' + file, import.meta.url), 'utf8').matchAll(pattern)].map(([, name]) => name)
-const COMMANDS = read('app/commands.blood', /Command \{ name: "([^"$]+)"/g)
-const DEVICES = read('catalog/catalog.blood', /^ +[A-Z_]+ => \.Some\("([^"]+)"\)/gm)
+const source = (file) => readFileSync(new URL('../../' + file, import.meta.url), 'utf8')
+const names = (file, pattern, prefix = '') => [...source(file).matchAll(pattern)].map(([, name]) => prefix + name)
+const COMMANDS = [
+  ...['commands', 'line_keys', 'first_steps'].flatMap((file) => names(`app/${file}.blood`, /Command \{ name: "([^"$]+)"/g)),
+  ...names('app/line_keys.blood', /(?:point|bend_key)\("([^"]+)"/g, 'Point: '),
+  ...names('app/lane_range.blood', /on_range\("([^"]+)"/g, 'Automation: '),
+  ...names('app/first_steps.blood', /^ +\"(?:beat|sound|melody|mix)\" => \"([^"]+)\"/gm, 'First steps: '),
+  ...names('app/lane_range.blood', /\("([^"]+)", \.(?:RampUp|RampDown|Sine|Triangle|Steps)\)/g, 'Automation shape: '),
+  ...['Bars', 'Time', 'Both'].map((name) => 'Ruler: ' + name),
+  ...['Adaptive', 'Bar', '1/2', '1/4', '1/8', '1/16', 'Off'].map((name) => 'Grid: ' + name),
+  ...['3/4', '4/4', '7/8', '12/8'].map((name) => 'Time signature: ' + name),
+]
+// Songs that use what a robot seldom makes by itself: macros, cells with rules, tunings, layers, bent notes.
+const OLD_SONGS = readdirSync(new URL('../old_songs', import.meta.url)).filter((name) => name.endsWith('.bloodline')).map((name) => 'tools/old_songs/' + name)
+
+// Follow the same three lists as track_commands. Guessing the prefix used to ask for
+// instruments as effects and never tried a note effect with the right command.
+const catalog = source('catalog/catalog.blood')
+const labels = new Map([...catalog.matchAll(/^ +(\w+) => \.Some\("([^"]+)"\)/gm)].map(([, kind, label]) => [kind, label]))
+function devices(text, list, prefix) {
+  const row = text.match(new RegExp(`const ${list}: [^=]+ = \\[([^\\]]+)\\]`))
+  if (!row) throw Error('No catalog list for ' + list)
+  return row[1].match(/\w+/g).map((kind) => {
+    if (!labels.has(kind)) throw Error('No device name for ' + kind)
+    return prefix + labels.get(kind)
+  })
+}
+const DEVICES = [
+  ...devices(catalog, 'EFFECTS', 'Add effect: '),
+  ...devices(catalog, 'INSTRUMENTS', 'Use instrument: '),
+  ...devices(source('catalog/note_effects.blood'), 'NOTE_EFFECTS', 'Add effect on notes: '),
+  ...names('catalog/kits.blood', /Kit \{ name: "([^"]+)"/g, 'Use drum kit: '),
+]
 // These end what came before, so they come seldom.
 const ENDINGS = ['New project', 'Load the demo song']
 
@@ -25,12 +55,16 @@ export class Whims {
     this.seen = new Set()
   }
 
-  /** What a run begins with: an empty song, the demo song, or some tracks. */
+  /** What a run begins with: an empty song, the demo song, a kept song, a template, an Ableton set, or some tracks. */
   opening() {
     const { random: r } = this
+    if (r.chance(0.5)) return this.whole()
     const demo = [{ do: 'find', name: 'Load the demo song' }, { do: 'wait', ms: 20000, tracks: 4 }]
     return r.pick([
       [],
+      [{ do: 'find', name: 'Drum steps' }],
+      [{ do: 'find', name: 'Add instrument track' }, this.device(), { do: 'find', name: 'Clip launcher or arrangement' }],
+      [{ do: 'drop', file: 'notes.mid', x: 260, y: 140 }, { do: 'find', name: 'Check the notes…' }],
       demo,
       [...demo, { do: 'find', name: 'Add instrument track' }, { do: 'drop', file: 'notes.mid', x: 700, y: 400 }, this.device(), this.device()],
       [...demo, { do: 'click', on: 'Drums' }, this.device(), { do: 'click', on: 'Bass' }, this.device(), { do: 'find', name: 'Group track' }, { do: 'find', name: 'Add return' }],
@@ -39,9 +73,19 @@ export class Whims {
     ])
   }
 
+  /** A song that is there already. */
+  whole() {
+    const { random: r } = this
+    const there = { do: 'wait', ms: 8000, tracks: 1 }
+    return r.pick([
+      () => [{ do: 'drop', file: r.pick(OLD_SONGS), x: 500, y: 300 }, there],
+      () => [{ do: 'find', name: 'New from template…' }, { do: 'click', on: r.pick(['Beat', 'Song', 'Voice', 'Loops']) + ' template' }, there],
+      () => [{ do: 'drop', file: 'Harbour Project', x: 500, y: 300 }, { do: 'wait', ms: 3000 }, { do: 'click', on: 'Import' }, { do: 'wait', ms: 20000, tracks: 4 }],
+    ].flatMap((make, i) => Array(i ? 1 : 3).fill(make)))()
+  }
+
   device() {
-    const name = this.random.pick(DEVICES)
-    return { do: 'find', name: `${this.random.chance(0.7) ? 'Add effect' : 'Use instrument'}: ${name}` }
+    return { do: 'find', name: this.random.pick(DEVICES) }
   }
 
   command() {
@@ -58,7 +102,11 @@ export class Whims {
       const row = song.project.tracks.findIndex((track) => track.id === clip.track)
       // The name strip, an edge or the inside.
       const along = r.pick([0.02, 0.5, 0.98, r.below(100) / 100])
-      const x = lanes.x + (clip.start + (clip.dur * song.project.bpm / 60) * along - view[1]) * view[0]
+      // Notes use tempo 60 and beat-locked audio uses its source tempo. For free audio
+      // on a changing tempo, aim near the start using the local pace.
+      const bpm = song.project.bpm
+      const pace = clip.tempo || (Array.isArray(bpm) ? bpm.findLast((point) => point.beat <= clip.start)?.bpm ?? bpm[0].bpm : bpm)
+      const x = lanes.x + (clip.start + (clip.dur * pace / 60) * along - view[1]) * view[0]
       const y = lanes.y + row * lanes.row - view[2] + r.pick([7, 7, 25, 45, 62])
       if (x > lanes.x && x < size.w - 2 && y > lanes.y && y < size.h - 2) return { x: Math.round(x), y: Math.round(y) }
     }
@@ -71,12 +119,12 @@ export class Whims {
     let left = (this.random.below(1e6) / 1e6) * weights.reduce((sum, weight) => sum + weight, 0)
     const at = Math.max(0, weights.findIndex((weight) => (left -= weight) < 0))
     this.seen = new Set(controls.map(({ name }) => name))
-    const { name, field } = controls[at]
+    const { name, field, select } = controls[at]
     this.uses.set(name, (this.uses.get(name) ?? 0) + 1)
     // Without a name, only the place tells which one it was.
-    if (!name) return { x: Math.round(controls[at].x + controls[at].w / 2), y: Math.round(controls[at].y + controls[at].h / 2), field }
+    if (!name) return { x: Math.round(controls[at].x + controls[at].w / 2), y: Math.round(controls[at].y + controls[at].h / 2), field, select }
     const nth = controls.slice(0, at).filter((control) => control.name === name).length
-    return { on: name, field, ...(nth && { nth }) }
+    return { on: name, field, select, ...(nth && { nth }) }
   }
 
   mods() {
@@ -89,15 +137,17 @@ export class Whims {
     const { controls } = screen
     const kind = r.below(100)
     if (controls.length && kind < 46) {
-      const { field, ...where } = this.control(controls)
+      const { field, select, ...where } = this.control(controls)
       const click = { do: 'click', ...where }
+      if (select) return [click, { do: 'key', key: r.pick(['ArrowUp', 'ArrowDown', 'Home', 'End']) }, { do: 'key', key: 'Enter' }]
       if (field && r.chance(0.7)) return [click, { do: 'type', text: r.pick(TEXTS) }]
       if (r.chance(0.08)) click.button = 'right'
       else if (r.chance(0.08)) click.count = 2
       return [click]
     }
     if (controls.length && kind < 52) {
-      const { field, ...where } = this.control(controls)
+      const { field, select, ...where } = this.control(controls)
+      if (select) return [{ do: 'click', ...where }, { do: 'key', key: 'Escape' }]
       return [{ do: 'drag', ...where, dx: r.below(400) - 200, dy: r.below(200) - 100, ...(r.chance(0.3) && { mods: this.mods() }) }]
     }
     if (kind < 57) return [{ do: 'click', ...this.spot(screen), mods: this.mods(), count: r.pick([1, 1, 2]) }]

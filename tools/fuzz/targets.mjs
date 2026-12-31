@@ -211,7 +211,7 @@ function ableton(modules, seeds) {
   return {
     extension: 'xml',
     units: tags,
-    make: (r) => damageXml(r, LIVE),
+    make: (r) => damageXml(r, r.pick([LIVE, LIVE, '<Ableton><GroupDevicePreset><Device><Reverb/></Device></GroupDevicePreset></Ableton>'])),
     run(bytes, beat) {
       const app = new App(modules, beat)
       app.load(text.encode(seeds.projects[0]))
@@ -223,7 +223,11 @@ function ableton(modules, seeds) {
       check(app.call('app_live_sets', app.handle, text.encode(JSON.stringify(news))), 'app_live_sets: refuses what app_live_summary said')
       if (!app.call('app_live_open', app.handle, text.encode('Set'), bytes.slice())) {
         check(same(), 'app_live_open: a refused set changed the project')
-        return false
+        app.call('app_live_sound', text.encode('Sound'), bytes.slice(), new Uint8Array(4096))
+        if (!app.call('app_live_preset', app.handle, text.encode('Sound'), bytes.slice(), -1, -1)) {
+          check(same(), 'app_live_preset: a refused preset changed the project')
+          return false
+        }
       }
       const json = new Uint8Array(app.call('app_live_needs', app.handle, new Uint8Array(0)) >>> 0)
       app.call('app_live_needs', app.handle, json)
@@ -372,6 +376,11 @@ const CALLS = {
     bl_note_effects: ['h', 'words', 'out64'],
     bl_note_key: ['h', 'id', 'time', 'channel'],
     bl_note_keys: ['h', 'id', 'out64'],
+    bl_repeat: ['h', 'time'],
+    bl_repeat_key: ['h', 'id', 'time', 'channel'],
+    bl_repeat_press: ['h', 'id', 'time'],
+    bl_repeat_hits: ['h', 'frames', 'out64'],
+    bl_live_at: ['h', 'frames', 'id', 'id', 'time', 'channel'],
     bl_latency: ['h'],
     bl_shed: ['h', 'level'],
     bl_hear: ['h', 'channel', 'id'],
@@ -455,6 +464,7 @@ const CALLS = {
     app_import_begin: ['h', 'text', 'rate', 'channels', 'frames'],
     app_import_feed: ['h', 'id', 'f32', 'same'],
     app_import_tempo: ['h', 'id', 'bpm'],
+    app_import_recorded: ['h', 'id', 'time'],
     app_stretch_next: ['h', 'out64'],
     app_stretch_map: ['h', 'id', 'out64'],
     app_stretch_started: ['h', 'id', 'frames'],
@@ -473,6 +483,10 @@ const CALLS = {
     app_ride_levels: ['h', 'id', 'f32'],
     app_ride_song: ['h', 'f32', 'f32'],
     app_spectrum: ['h', 'out64'],
+    app_support_clips: ['h', 'out64'],
+    app_support_hits: ['h', 'id', 'map'],
+    app_support_fit: ['h', 'id', 'map'],
+    app_support_failed: ['h'],
     app_clip_replace: ['h', 'id', 'id', 'time', 'time'],
     app_listen: ['h', 'id', 'time', 'plan'],
     app_clip_trim: ['h', 'id', 'time', 'time'],
@@ -482,6 +496,7 @@ const CALLS = {
     app_voice_found: ['h', 'id', 'map'],
     app_paint_view: ['h', 'out64'],
     app_mix_check: ['h', 'time', 'text'],
+    app_start_levels: ['h', 'time', 'text'],
     app_clashes: ['h', 'json'],
     app_job_request: ['h', 'out8'],
     app_idea: ['h', 'time'],
@@ -505,15 +520,22 @@ const CALLS = {
     app_samples: ['h', 'json'],
     app_samples_marks: ['h', 'out8'],
     app_samples_marks_load: ['h', 'json'],
+    app_sound_phrase: ['h', 'out64'],
+    app_sound_marks: ['h', 'out8'],
+    app_sound_marks_load: ['h', 'json'],
     app_samples_heard: ['h', 'id', 'time', 'time'],
     app_samples_beat: ['h', 'time'],
     app_samples_unkeyed: ['h', 'id', 'time'],
     app_samples_key: ['h', 'id', 'channel', 'channel', 'time', 'time'],
     app_samples_shift: ['h', 'id'],
     app_clip_pitch: ['h', 'id', 'map'],
+    app_loop_source: ['h', 'id', 'out64'],
+    app_loop_found: ['h', 'id', 'map'],
     app_sample_wanted: ['h', 'out64'],
     app_sample_lent: ['h', 'id', 'frames', 'f32', 'same'],
     app_save: ['h', 'out8'],
+    app_save_apart: ['h', 'out8'],
+    app_setting: ['h', 'text', 'out8'],
     app_load: ['h', 'json'],
     app_demo: ['h', 'ids'],
     app_reaper_open: ['h', 'text', 'text'],
@@ -557,6 +579,8 @@ const CALLS = {
     app_zones_job: ['h', 'out8'],
     app_zones_done: ['h', 'id', 'words'],
     app_zones_sfz: ['h', 'out8'],
+    app_live_preset: ['h', 'text', 'xml', 'time', 'time'],
+    app_live_sound: ['text', 'xml', 'out8'],
     app_live_open: ['h', 'text', 'xml'],
     app_live_needs: ['h', 'out8'],
     app_live_report: ['h', 'out8'],
@@ -576,6 +600,8 @@ const CALLS = {
     app_midi_file: ['h', 'out8'],
     app_score_open: ['h', 'text', 'score', 'px', 'px'],
     app_sheet_file: ['h', 'out8'],
+    app_lyrics_open: ['h', 'lyricsname', 'lyrics'],
+    app_lyrics_file: ['h', 'out8'],
     app_tracks_json: ['h', 'out8'],
     app_tracks_open: ['h', 'text', 'json', 'ids'],
     app_tracks_audio: ['h', 'ids'],
@@ -591,16 +617,22 @@ const CALLS = {
     app_mix_done: ['h', 'f32'],
     app_versions: ['h', 'json'],
     app_version_name: ['h', 'out8'],
+    app_version_compare: ['h', 'id', 'json'],
     app_songs: ['h', 'json'],
     app_references: ['h', 'json'],
+    app_space: ['h', 'json'],
+    app_space_unused: ['h'],
     app_backup: ['h', 'text'],
     app_song_name: ['h', 'out8'],
-    app_appearance: ['h', 'channel', 'channel', 'percent'],
+    app_appearance: ['h', 'channel', 'channel', 'percent', 'channel', 'channel'],
     app_own_theme: ['h', 'json'],
     app_theme_text: ['h', 'channel', 'out8'],
     app_language: ['h', 'channel'],
     app_template: ['h', 'channel'],
     app_template_heard: ['h'],
+    app_own_templates: ['h', 'json'],
+    app_own_request: ['h', 'out8'],
+    app_own_make: ['h', 'text', 'channel'],
     app_companion: ['h', 'channel', 'frames', 'text'],
     app_system: ['h', 'channel'],
     app_controllers: ['h', 'channel', 'text'],
@@ -611,6 +643,8 @@ const CALLS = {
     app_sync_config: ['h', 'out8'],
     app_follow_tempo: ['h', 'bpm'],
     app_transport_state: ['h', 'out64'],
+    app_plugin_tags: ['h', 'out8'],
+    app_use_plugin_tags: ['h', 'json'],
     app_plugin_names: ['h', 'json'],
     app_midi_outputs: ['h', 'channel', 'json'],
     app_hardware: ['h', 'out8'],
@@ -626,6 +660,8 @@ const CALLS = {
     app_sounds_same: ['h', 'id', 'id'],
     app_sound_place: ['h', 'id', 'ids'],
     app_loading: ['h', 'channel', 'channel', 'channel', 'text'],
+    app_copied: ['h', 'out8'],
+    app_copied_place: ['h', 'ids'],
     app_plugin_list: ['h', 'out8'],
     app_plugin_input: ['h', 'id', 'out64'],
     app_plugin_key_input: ['h', 'id', 'out64'],
@@ -645,10 +681,15 @@ const CALLS = {
     app_track_views: ['h', 'out8'],
     app_use_track_views: ['h', 'json'],
     app_plugin_writes: ['h'],
+    app_plugin_stays: ['h', 'id', 'id'],
     app_plugin_turned: ['h', 'id', 'id', 'channel', 'time'],
     app_render_request: ['h', 'out8'],
     app_render_input: ['h', 'channel', 'out64'],
     app_render_done: ['h', 'ids'],
+    app_loop_pack_plan: ['h', 'out8'],
+    app_loop_pack_input: ['h', 'channel', 'out64'],
+    app_loop_pack_midi: ['h', 'channel', 'out8'],
+    app_loop_pack_state: ['h', 'channel', 'time', 'text'],
     app_copy_request: ['h', 'out8'],
     app_copy_notes: ['h', 'map', 'time'],
     app_copy_input: ['h', 'id', 'out64'],
@@ -695,6 +736,7 @@ const CALLS = {
     app_input_levels: ['h', 'f32'],
     app_input_delay: ['h', 'time', 'time', 'channel'],
     app_take_note: ['h', 'time', 'id', 'channel', 'channels'],
+    app_take_repeat: ['h', 'time', 'id', 'channel', 'channels'],
     app_take_wheels: ['h', 'time', 'time', 'time', 'time'],
     app_take_finger: ['h', 'time', 'channel', 'channel', 'time'],
     app_cell_take: ['h', 'out64'],
@@ -702,6 +744,7 @@ const CALLS = {
     app_cell_loop: ['h', 'ids', 'time'],
     app_cell_ids: ['h', 'ids'],
     app_cell_done: ['h'],
+    app_cell_frames: ['h', 'id', 'frames'],
     app_import_again: ['h', 'id'],
     app_take: ['h', 'ids', 'time', 'time', 'channels', 'channel'],
     app_last_played: ['h', 'channel'],
@@ -720,6 +763,7 @@ const CALLS = {
     app_held: ['h'],
     app_view: ['h', 'channel'],
     app_carry: ['h', 'channel'],
+    app_explain: ['h', 'channel'],
     app_clicks: ['h', 'out64'],
     app_use_clicks: ['h', 'time', 'channel', 'channels', 'channel'],
     app_notes_height: ['h', 'px'],
@@ -808,6 +852,8 @@ function argument(r, kind) {
   if (kind === 'json') return r.pick(['project', 'project', '"{}"', '"\\u0000"', '[255]'])
   if (kind === 'lmms') return r.pick(['lmms', 'lmms', '"<a/>"', '[255]'])
   if (kind === 'xml') return r.pick(['live', 'live', '"<a/>"', '[255]'])
+  if (kind === 'lyricsname') return r.pick(['"a.lrc"', '"a.srt"', '"a.srt"', '"a.txt"', '[255]'])
+  if (kind === 'lyrics') return JSON.stringify(randomLyrics(r)).replaceAll(' ', '\\u0020')
   if (kind === 'score') return r.pick(['sheet', 'sheet', '"<score-partwise/>"', '[255]'])
   if (kind === 'audacity') return r.pick(['packed', 'packed', '"<project/>"', '[0,2]'])
   if (kind === 'midi') return r.pick(['notes', 'notes', '"MThd"', '[255]'])
@@ -827,6 +873,13 @@ function argument(r, kind) {
   return Object.is(value, -0) ? '-0' : String(value)
 }
 
+/** Lines of LRC and SubRip files, some of them impossible. */
+function randomLyrics(r) {
+  const pieces = ['[00:01.50]', '[00:03]la la', '[99999999999:99.99]x', '[offset:-1e308]', '[offset:+500]', '[-1:00]x', '[00:NaN]', '[', ']', '1', '2',
+    '00:00:01,000 --> 00:00:02,500', '00:00:09,000 --> 00:00:01,000', '99999999999:00:00,000 --> 1:2:3,4', ' --> ', '<i>la</i>', '\u0634\u0645\u0633', '\u65e5', '\ufeff', '\0', '', '', 'la '.repeat(600)]
+  return Array.from({ length: r.below(30) }, () => r.pick(pieces) + (r.chance(0.2) ? r.pick(pieces) : '') + r.pick(['\n', '\n', '\r\n', '\r'])).join('')
+}
+
 let sines = new Float64Array(0)
 /** The first `length` values of a noise that is always the same. */
 function noise(length) {
@@ -835,7 +888,7 @@ function noise(length) {
 }
 
 // Whether a kind is an array; the others are numbers and handles.
-const isSlice = (kind) => /^(f32|i32|out|text|file|audio|header|bytes|levels|lines|scala|xml|score|lmms|module|midi|audacity|guitar|map|json|plan|ids|words|fit)/.test(kind)
+const isSlice = (kind) => /^(f32|i32|out|text|file|audio|header|bytes|levels|lines|scala|xml|score|lmms|module|midi|audacity|guitar|lyrics|map|json|plan|ids|words|fit)/.test(kind)
 
 /** The array for a token. `made` is what the encoder gave last: `header`, `taken` and the lengths of its frames in `sizes`. */
 function slice(kind, token, seeds, made) {
@@ -847,7 +900,7 @@ function slice(kind, token, seeds, made) {
     const size = made.sizes[made.frame++] ?? 0
     return made.taken.slice(made.at, (made.at += size))
   }
-  const Type = { file: Uint8Array, audio: Uint8Array, header: Uint8Array, bytes: Uint8Array, lines: Uint8Array, i32: Int32Array, outi32: Int32Array, fit: Int32Array, outu32: Uint32Array, text: Uint8Array, scala: Uint8Array, xml: Uint8Array, lmms: Uint8Array, score: Uint8Array, midi: Uint8Array, module: Uint8Array, audacity: Uint8Array, guitar: Uint8Array, map: Float64Array, words: Float64Array, json: Uint8Array, out8: Uint8Array, plan: Float64Array, out64: Float64Array, ids: Uint32Array }[kind] ?? Float32Array
+  const Type = { file: Uint8Array, audio: Uint8Array, header: Uint8Array, bytes: Uint8Array, lines: Uint8Array, i32: Int32Array, outi32: Int32Array, fit: Int32Array, outu32: Uint32Array, text: Uint8Array, lyricsname: Uint8Array, lyrics: Uint8Array, scala: Uint8Array, xml: Uint8Array, lmms: Uint8Array, score: Uint8Array, midi: Uint8Array, module: Uint8Array, audacity: Uint8Array, guitar: Uint8Array, map: Float64Array, words: Float64Array, json: Uint8Array, out8: Uint8Array, plan: Float64Array, out64: Float64Array, ids: Uint32Array }[kind] ?? Float32Array
   if (token === 'notes') return new Uint8Array(readFileSync(join(root, 'tools/fuzz/sample.mid')))
   if (token === 'guitar') return new Uint8Array(readFileSync(join(root, 'tools/fuzz/sample.gp5')))
   if (token === 'module') return new Uint8Array(readFileSync(join(root, 'tools/fuzz/sample.it')))

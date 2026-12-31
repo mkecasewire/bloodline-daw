@@ -11,6 +11,7 @@ pub enum FollowAct {
     Longer { up: bool }
     Rounds { on: bool }
     Tempo { bpm: f64 }
+    Start { settings: session.CellLaunch }
 }
 
 priv const STEPS: [(u32, str, str); 7] = [
@@ -45,6 +46,10 @@ pub fn Model.follow_act(mut m: Model, act: FollowAct) {
     }
     let row = m.launch.of_row
     let at = m.cursor_place() ?? return
+    if act is .Start { settings } {
+        let _ = m.song.set_cell_launch(at.row, at.track, settings)
+        return
+    }
     if act is .Tempo { bpm } {
         if !m.song.set_row_tempo(at.row, bpm) { m.notice = "A clip of the launcher cannot play at ${tempo_text(bpm)}: it would be too short, or stretched too far." }
         return
@@ -82,6 +87,8 @@ priv fn step_bars(beats: f64, bar: f64, up: bool) -> f64 {
 }
 
 priv fn step_name(step: u32) -> str {
+    if step == session.AGAIN { return "Again" }
+    if step >= session.JUMP_ROW { return "Row ${step - session.JUMP_ROW + 1}" }
     for (s, name, _) in STEPS { if s == step { return if s == session.STAY { "Play on" } else { name.clone() } } }
     ""
 }
@@ -128,7 +135,7 @@ pub fn draw_following(mut v: ui.View<Msg>, m: Model) {
     let then = m.follows(row)
     let t = then ?? session.Then { after: 1.0, first: session.STAY }
     let w: f64 = 476.0
-    let h: f64 = 176.0 + if then.is_some() { 66.0 } else { 0.0 } + if row { 48.0 } else { 0.0 }
+    let h: f64 = 176.0 + if then.is_some() { 66.0 } else { 0.0 } + if row { 80.0 } else { 128.0 }
     panel(mut v, m, (m.w - w) / 2.0, (m.h - h) / 2.0, w, h) { mut v =>
         v.stack("following", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             // A click inside must not close the panel.
@@ -136,9 +143,18 @@ pub fn draw_following(mut v: ui.View<Msg>, m: Model) {
             v.on_click(Msg.Tool { action: .Ignore })
             v.decorative()
             v.col("settings", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(14.0), gap: 8.0 }) { mut v =>
-                line(mut v, "name", if row { "What follows the row $name" } else { "What follows $name" }, 13.0, ui.FACE_SEMIBOLD, TEXT)
+                whole_line(mut v, "name", if row { "What follows the row $name" } else { "What follows $name" }, 13.0, ui.FACE_SEMIBOLD, TEXT)
                 line(mut v, "why", if row { "The next row starts with its Stops and its tempo. An empty row ends the block." } else { "Another cell of this track. An empty cell or a Stop ends the block." }, 11.0, 0, DIM_TEXT)
+                if !row && m.cursor_place() is .Some(p) && m.song.cell(p.row, p.track) is .Some(c) && c.clip is .Some(x) { draw_cell_launch_settings(mut v, x.launch ?? session.CellLaunch {}) }
                 steps_row(mut v, "first", "", t.first, false)
+                let k: u32 = if t.first >= session.JUMP_ROW { t.first - session.JUMP_ROW } else { 0 }
+                let last = m.song.project().rows.len().to_u32() - 1
+                v.row("jump", ui.Box { h: px(22.0), gap: 5.0 }) { mut v =>
+                    button(mut v, "again", "Play again", if t.first == session.AGAIN { .On } else { .Plain }, 88.0, 22.0, true, act_of(.First { step: session.AGAIN }))
+                    button(mut v, "prev", "−", .Plain, 24.0, 22.0, true, act_of(.First { step: session.JUMP_ROW + if k == 0 { last } else { k - 1 } }))
+                    button(mut v, "jump", "Jump to row ${k + 1}", if t.first >= session.JUMP_ROW { .On } else { .Plain }, 128.0, 22.0, true, act_of(.First { step: session.JUMP_ROW + k }))
+                    button(mut v, "next", "+", .Plain, 24.0, 22.0, true, act_of(.First { step: session.JUMP_ROW + if k >= last { 0 } else { k + 1 } }))
+                }
                 if then.is_some() {
                     v.row("when", ui.Box { h: px(24.0), gap: 8.0, align: .Center }) { mut v =>
                         line_at(mut v, "after", "After", 44.0)
@@ -170,6 +186,20 @@ pub fn draw_following(mut v: ui.View<Msg>, m: Model) {
             }
         }
     }
+}
+
+priv fn draw_cell_launch_settings(mut v: ui.View<Msg>, x: session.CellLaunch) {
+    group(mut v, "mode") { mut v =>
+        for (mode, name) in [(0u32, "Press once"), (1, "While held"), (2, "Toggle"), (3, "Repeat held")] {
+            button(mut v, name, name, if x.mode == mode { .On } else { .Plain }, 108.0, 22.0, true, act_of(.Start { settings: session.CellLaunch { mode, ..x } }))
+        }
+    }
+    group(mut v, "start") { mut v =>
+        for (timing, name) in [(0u32, "Grid"), (1, "Now"), (2, "1/16"), (3, "1/8"), (4, "1/4"), (5, "1/2"), (6, "1 bar"), (7, "2"), (8, "4"), (9, "8")] {
+            button(mut v, name, name, if x.timing == timing { .On } else { .Plain }, 43.0, 22.0, true, act_of(.Start { settings: session.CellLaunch { timing, ..x } }))
+        }
+    }
+    button(mut v, "legato", "Go on where it would be", if x.legato { .On } else { .Plain }, 200.0, 22.0, true, act_of(.Start { settings: session.CellLaunch { legato: !x.legato, ..x } }))
 }
 
 priv fn act_of(act: FollowAct) -> Msg { Msg.Launcher { act: .Follow { act } } }

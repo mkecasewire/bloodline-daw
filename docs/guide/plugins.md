@@ -50,6 +50,8 @@ Plugins must lie in `/Library/Audio/Plug-Ins/VST3`, where installers put them, o
 When you open a song, its plugins have to load first. A line on the Play button and the time display show how much is ready.
 
 - Press Play meanwhile, and the song starts by itself as soon as all is there. The box below the bar names the plugin that is loading.
+- A long song starts once the next part of every track is ready. The rest is made while you listen, first what you hear next. If you
+  jump far ahead during this time, some tracks may be silent there for a moment.
 - **Play now**, or Play once more, starts at once. Tracks whose plugins are not ready play without them until they are.
 - **Stop** or **Escape** ends the waiting.
 - A plugin that does not open within half a minute is named, and the song starts without it. It may be asking you something in a window of its own.
@@ -61,12 +63,26 @@ Without the companion nothing is waited for.
 
 1. Click **FX** on a track, group, return or **Main**, then **+ Add** and **VST3 plugin…**.
    **Connect** opens the Plugins preferences if you still need to pair.
-2. Type part of the name or maker to narrow the list. Use **More** and **Back**
+2. Type part of the name, maker, kind or a tag to narrow the list. Use **More** and **Back**
    to change pages. Click an effect to add it or **Cancel** to leave the list.
 3. Adjust the sound in the plugin’s own window. To get back to it, select the
    effect in the chain and click **Open its window**. The project remembers
    the settings. On Windows, **Space** also plays and pauses the song from there, unless you are typing in
    the plugin. Use **On** to bypass it or **Remove** to take it out of the chain.
+
+## Find and organise plugins
+
+Open **FX** from a track or its mixer strip, or use **Ctrl+K** and search for **Add effect: VST3 plugin…**.
+For a missing plugin, select **Choose…**, then **Browse VST3…**. For an instrument, open the list from its instrument panel.
+
+- Type one or more words, such as a maker and **delay**. Use the up and down arrows in the search field and press **Enter** to choose.
+- Click **By maker** or **By kind** to bring related plugins together. **By name** puts newer versions first.
+  To see the kinds that plugins report, update the companion.
+- Use **Star** to add a plugin to **Favourites**. Click **Starred** to take it off the list. **Last ten** shows recent choices.
+- Click **Tags…**, type your own words and press **Enter**. Clear the field and save to remove them.
+- Use **Hide** to shorten the list. To bring a plugin back, click **Hidden**, then **Show**.
+
+These choices belong to your browser. A new scan keeps them. They travel with your settings in a backup.
 
 ## Let a plugin listen to another track (sidechain)
 
@@ -99,6 +115,11 @@ Plugins also follow the tempo and time signature at every change in the song.
 You can also [play it by hand](playing.md), and it plays notes in the
 [clip launcher](launcher.md) once Bloodline has prepared the cell. An older companion only knows effects. If yours finds no
 instruments, get the newest one.
+
+Play with the sustain pedal on a MIDI keyboard to hear the instrument’s own pedal sound. Pitch bend,
+modulation and key pressure also reach the instrument. Each plugin decides which controls it uses.
+Note clips keep the wheels and pressure. They keep the pedal’s effect as longer notes, so a separate
+pedal noise you hear while playing is missing from the recording, freeze and export.
 
 To make a knob change during the song, click **Automate a setting…** beside the plugin. See
 [Automation](automation.md).

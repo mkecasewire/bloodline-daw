@@ -4,7 +4,7 @@ import { createEars } from './ears.js'
 
 const block = () => [Float32Array.of(0.5, 0.5, 0.5, 0.5), Float32Array.of(-0.25, -0.25, -0.25, -0.25)]
 const heard = (way) => {
-  const ears = createEars()
+  const ears = createEars(48000)
   ears.set(way)
   const first = block()
   ears.apply(...first)
@@ -19,7 +19,7 @@ test('each way gives both ears what it says', () => {
   assert.deepEqual(heard(2).next, [0.5, 0.5])
   assert.deepEqual(heard(3).next, [-0.25, -0.25])
   assert.deepEqual(heard(4).next, [0.375, 0.375])
-  assert.deepEqual(heard(9).next, [0.5, -0.25])
+  assert.deepEqual(heard(99).next, [0.5, -0.25])
 })
 
 test('a new way fades in, and stereo is the mix bit for bit', () => {

@@ -1,0 +1,22 @@
+/// The row of the Meters panel that plays the mix as a phone, a laptop, a kitchen radio, a car, a large room or one ear has it.
+/// `web/speakers.js` makes the sound, for the ears only.
+namespace app;
+
+/// The first place in `EARS`, after stereo, mono and the sides.
+pub const FIRST_SPEAKER: u64 = 5
+priv const SPEAKERS_Y: f64 = 392.0
+priv const SPEAKER_WIDTHS: [f64; 6] = [54.0, 58.0, 92.0, 44.0, 82.0, 62.0]
+
+/// Draws the buttons. Pressing the one that is on goes back to stereo.
+pub fn draw_speakers(mut v: ui.View<Msg>, m: Model) {
+    v.row("speakers", ui.Box { w: .Fill, h: .Fill, gap: 8.0, pad: ui.Insets { left: 16.0, top: SPEAKERS_Y.to_f32(), right: 16.0, bottom: 0.0 } }) { mut v =>
+        v.text_box("title", "As on", px(54.0), px(22.0), v.style(ui.Style { font: ui.Font.sized(11.0, 0), color: .Some(rgb(TEXT)) }))
+        group(mut v, "places") { mut v =>
+            for i in FIRST_SPEAKER..EARS.len() {
+                let on = m.mix_view.ears.to_u64() == i
+                button(mut v, EARS[i].0, EARS[i].0, if on { .Record } else { .Plain }, SPEAKER_WIDTHS[i - FIRST_SPEAKER], 22.0, true, Msg.MixView { msg: .Listen { ears: i.to_u32() } })
+                v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "For your ears only, never in an export")
+            }
+        }
+    }
+}

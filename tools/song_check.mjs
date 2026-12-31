@@ -310,12 +310,13 @@ async function exportMix() {
   const wav = await exported('Song.wav')
   assert.equal(wav.toString('latin1', 0, 4), 'RIFF')
   const rate = wav.readUInt32LE(24)
-  const frames = wav.readUInt32LE(40) / 6
+  const start = wav.indexOf('data', 36) + 8
+  const frames = wav.readUInt32LE(start - 4) / 6
   // Twelve bars at 120 BPM, and what still rings after them.
   assert(frames >= 24 * rate && frames < 40 * rate, `Expected 24 seconds or a little more, got ${frames / rate}`)
   for (let bar = 0; bar < 12; bar++) {
     let peak = 0
-    for (let i = bar * 2 * rate; i < (bar + 1) * 2 * rate; i++) peak = Math.max(peak, Math.abs(wav.readIntLE(44 + 6 * i, 3)))
+    for (let i = bar * 2 * rate; i < (bar + 1) * 2 * rate; i++) peak = Math.max(peak, Math.abs(wav.readIntLE(start + 6 * i, 3)))
     assert(peak > 1 << 16, `Expected sound in bar ${bar + 1}`)
   }
 }
@@ -503,7 +504,7 @@ async function importSet() {
   await page.drop(folder, 700, 300)
   // It has all its recordings beside it. With one missing, this button has another name.
   await click('Import')
-  const p = await stored('the set', p => p.tracks.length === 29)
+  const p = await stored('the set', p => p.tracks.length === 32)
   assert.deepEqual(p.markers.map(m => m.name), ['Intro', 'Verse', 'Hook'], 'Expected the locators as the parts of the song')
   assert.equal(p.rows.length, 3, 'Expected the scenes as rows of the launcher')
   await click('Close')
@@ -555,7 +556,7 @@ async function changeSet() {
 async function recordOver() {
   await press(LANES_X + SET_BAR * 10 + 2, LANES_Y - 8)
   // A bar of count-in comes first.
-  await record('Track 30', 4000)
+  await record('Track 33', 4000)
 }
 
 /** The imported song sounds the same once it is saved and opened again. Its parts come out one by one. */
@@ -567,7 +568,7 @@ async function sameSet() {
   await startOver()
   await page.drop(path, 700, 300)
   await box('Top Loop menu')
-  await stored('the set again', p => p.tracks.length === 30)
+  await stored('the set again', p => p.tracks.length === 33)
   const after = await exported('After set.wav', ['Whole mix', 'Whole song'])
   assert(before.length > 1e6 && before.equals(after), 'Expected the same sound after saving and opening')
 }

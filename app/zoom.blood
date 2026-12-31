@@ -52,6 +52,7 @@ pub fn Model.view_command(mut m: Model, action: ViewCommand) {
         .Pages | .Centre | .Off => {
             m.follow = !(action is .Off)
             m.centre_playhead = action is .Centre
+            if m.centre_playhead && m.prefs.calm { m.notice = "Less motion is on. Follow uses pages until you change it in Appearance." }
             m.follow_paused = false
             return
         }
@@ -81,13 +82,16 @@ pub fn Model.view_command(mut m: Model, action: ViewCommand) {
     m.follow_paused = true
 }
 
+/// Less motion temporarily replaces continuous scrolling with pages.
+pub fn Model.centres_playhead(m: Model) -> bool { m.centre_playhead && !m.prefs.calm }
+
 priv fn follow_menu(mut v: ui.View<Msg>, m: Model) {
     // Follow is the final 30 pixels of the 512-pixel transport, 384 pixels after the signature.
     let x = signature_x(mut v, m) + 384.0
     let w = 162.0
     panel(mut v, m, x, BAR_H, w, 3.0 * ITEM_H) { mut v =>
-        item(mut v, "pages", "Follow by pages", w, m.follow && !m.centre_playhead, Msg.View { action: .Pages })
-        item(mut v, "centre", "Centre the playhead", w, m.follow && m.centre_playhead, Msg.View { action: .Centre })
+        item(mut v, "pages", "Follow by pages", w, m.follow && !m.centres_playhead(), Msg.View { action: .Pages })
+        item(mut v, "centre", "Centre the playhead", w, m.follow && m.centres_playhead(), Msg.View { action: .Centre })
         item(mut v, "off", "Turn follow off", w, !m.follow, Msg.View { action: .Off })
     }
 }

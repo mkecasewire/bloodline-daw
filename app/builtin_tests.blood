@@ -29,14 +29,14 @@ priv fn look_for(mut r: Rig, text: str) {
 test "groups open and close, the filter finds by name and tag, and the wheel scrolls" {
     let r = Rig.new()
     r.press_button("Sounds")
-    assert r.m.builtin.rows.len() == 19 && r.controls("Kicks").len() == 1
+    assert r.m.builtin.rows.len() == 20 && r.controls("Kicks").len() == 1
     r.click(0, 60.0, row(0.0))
-    assert r.m.builtin.rows.len() == 65 && r.controls("Round Kick").len() == 1
-    assert r.m.wheel(20.0, row(3.0), 0.0, 50.0, 0) && r.m.builtin.top == if r.m.files_h() >= 65.0 * 24.0 { 0 } else { 2 }
+    assert r.m.builtin.rows.len() == 66 && r.controls("Round Kick").len() == 1
+    assert r.m.wheel(20.0, row(3.0), 0.0, 50.0, 0) && r.m.builtin.top == if r.m.files_h() >= 66.0 * 24.0 { 0 } else { 2 }
     r.m.builtin.top = 0
     r.redraw()
     r.click(0, 60.0, row(0.0))
-    assert r.m.builtin.rows.len() == 19
+    assert r.m.builtin.rows.len() == 20
     look_for(mut r, "acid")
     assert r.m.builtin.rows == [.Group { index: 6 }, .Sound { index: 41 }, .Group { index: 11 }, .Sound { index: 289 }]
     assert sounds.SOUNDS[289].name == "Foundry Bass"
@@ -162,4 +162,23 @@ test "a sound dragged onto a drum pad plays from it" {
     let id = hand_over(mut r, 1, 0.5)
     assert r.m.song.device(drums) is .Some(d) && d.samples[(2 * catalog.PAD_LAYERS).to_u64()] == id
     assert r.m.song.project().clips.is_empty()
+}
+
+test "every row of the list is drawn whole, whatever the height of the window" {
+    for tall in 0..24u64 {
+        let r = Rig.new()
+        r.m.h = 600.0 + tall.to_f64()
+        r.s = ui.web.Surface.open<Msg>(1440.0, r.m.h.to_f32(), false)
+        r.redraw()
+        r.press_button("Sounds")
+        r.click(0, 60.0, row(0.0))
+        let fit = r.m.files_fit()
+        assert fit > 3 && r.m.builtin.rows.len() > fit
+        let last = if r.m.builtin.rows[fit - 1] is .Sound { index } { index } else { 0 }
+        let next = if r.m.builtin.rows[fit] is .Sound { index } { index } else { 0 }
+        assert last > 0 && next > 0
+        assert r.controls(sounds.SOUNDS[last].name).len() == 1 && r.controls(sounds.SOUNDS[next].name).is_empty()
+        let (_, _, _, h) = r.controls(sounds.SOUNDS[last].name)[0]
+        assert h >= FILE_H - 1.0
+    }
 }

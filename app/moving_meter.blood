@@ -14,6 +14,8 @@ priv const METER_WIDE_MOST: f64 = 460.0
 priv const METER_CELL: f64 = 135.0
 priv const METER_CELL_SLIM: f64 = 118.0
 priv const METER_CURVE_W: f64 = 340.0
+// The equaliser with eight bands has more settings, so its curve may be a little narrower.
+priv const METER_LARGE_CURVE_W: f64 = 310.0
 
 priv const METER_TOP_DB: f64 = 6.0
 priv const METER_LOW_DB: f64 = -60.0
@@ -31,7 +33,7 @@ pub fn Model.moving_meter_w(m: Model) -> f64 {
     let .Some(found) = m.song.device(d.device) else { return 0.0 }
     if !catalog.is_effect(found.kind) { return 0.0 }
     let room = m.w - FILES_W - 24.0
-    if found.kind == catalog.EQUALISER { return if room - BAND_W - METER_BARS_W >= METER_CURVE_W { METER_BARS_W } else { 0.0 } }
+    if found.kind == catalog.EQUALISER || found.kind == catalog.LARGE_EQ { return if room - eq_width(found.kind) - METER_BARS_W >= (if found.kind == catalog.LARGE_EQ { METER_LARGE_CURVE_W } else { METER_CURVE_W }) { METER_BARS_W } else { 0.0 } }
     let kind = found.kind
     let n = m.column_count(found.to_owned()).to_f64()
     let wide = room - n * (CELL_W + CELL_GAP)

@@ -21,13 +21,15 @@ pub fn draw_heads(mut v: ui.View<Msg>, m: Model) {
                 button(mut v, "automation", "Automation", if on { .On } else { .Plain }, 78.0, 22.0, false, Msg.ToggleAutos)
                 v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Shows or hides the automation lanes")
                 draw_carry(mut v, m)
-                draw_write(mut v, m, 22.0)
+                draw_write(mut v, m, 22.0, m.w, LANES_Y)
             }
         }
         let rule = fill(mut v, RULE)
         v.rect("rule", ui.Box { h: px(1.0), style: rule })
+        draw_video_head(mut v, m)
         draw_chords_head(mut v, m)
         draw_views_head(mut v, m)
+        draw_lyrics_head(mut v, m)
         let clip = v.style(ui.Style { clip_children: true })
         v.stack("tracks", ui.Box { h: .Fill, style: clip }) { mut v =>
             let rows = m.rows()
@@ -72,6 +74,9 @@ priv fn draw_head(mut v: ui.View<Msg>, m: Model, row: Row) {
         }
         block(mut v, indent, 0.0, 7.0, tall, if audible { track_colour(t.colour) } else { ClipInks.of(track_colour(t.colour), true).head })
         block(mut v, 0.0, tall, m.heads_w(), 1.0, rgb(ROW_RULE))
+        // A strip at the edge of the lanes that is too thin to hit has no controls; a drag keeps what it holds.
+        let seen = std.f64.min(row.y + row.h, m.lanes_h()) - std.f64.max(row.y, 0.0)
+        if seen < 18.0 && m.drag.is_none() { return }
         // The whole header is the handle for selecting, renaming and reordering; its controls lie above it.
         let clear = invisible(mut v)
         v.button_box("grip", t.name, .Fill, .Fill, clear, Msg.Edit { what: .Track { id } })
@@ -92,7 +97,8 @@ priv fn draw_head(mut v: ui.View<Msg>, m: Model, row: Row) {
                             let hidden = if folded { m.autos_of(id).len() } else { 0 }
                             let status = if hidden > 0 { if hidden == 1 { "1 lane" } else { "$hidden lanes" } } else if t.kind != session.TRACK { kind } else if t.mute { "Muted" } else if !audible { "Silent" } else if t.frozen.is_none() { "" } else if t.plays_frozen(p.bpm) && !m.song.is_awake(t.id) { "Frozen" } else { "Live" }
                             let room = if status.is_empty() || narrow { wide } else { wide - 42.0 }
-                            write(mut v, t.name, 0.0, 4.0, room, 16.0, TEXT, ui.Font.sized(12.0, if chosen { ui.FACE_BOLD } else { ui.FACE_MEDIUM }))
+                            let name = if narrow && m.is_armed(id) { "R · ${t.name}" } else { t.name.clone() }
+                            write(mut v, name, 0.0, 4.0, room, 16.0, TEXT, ui.Font.sized(12.0, if chosen { ui.FACE_BOLD } else { ui.FACE_MEDIUM }))
                             if !narrow { write(mut v, status, wide - 38.0, 5.0, 38.0, 14.0, DIM_TEXT, ui.Font.aligned(10.5, 0, .Right)) }
                         }
                         if !m.reduced() { icon_button(mut v, "menu", "${t.name} menu", .Caret, .Bare, 18.0, 24.0, false, Msg.Open { menu: .Track { id } }) }

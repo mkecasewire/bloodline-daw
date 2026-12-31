@@ -347,7 +347,8 @@ test('Web MIDI explains permission refusal, missing browser support and insecure
   Object.defineProperty(globalThis, 'navigator', { configurable: true, value: {} })
   const second = setup()
   assert.equal(await second.input.connectMidi(), false)
-  assert.match(second.problems[0], /does not support MIDI/i)
+  assert.match(second.problems[0], /does not support MIDI.*draw notes.*computer keyboard/i)
+  assert.equal(explainMidiError({ name: 'NotSupportedError' }), second.problems[0])
 
   // Insecure context (HTTP).
   Object.defineProperty(globalThis, 'isSecureContext', { configurable: true, value: false })
@@ -905,6 +906,7 @@ test('in text fields only Ctrl+K reaches the app, and the list keys in a menu', 
 
 test('the value of a control can say that it is a slider or a clip', () => {
   assert.deepEqual(controlRole('\u0001slider\u000150\u0001C'), { kind: 'slider', now: '50', value: 'C' })
+  assert.deepEqual(controlRole('\u0001slider\u000150\u0001C\u0001Moves it.'), { kind: 'slider', now: '50', value: 'C', about: 'Moves it.' })
   assert.equal(controlRole('\u0001clip').kind, 'clip')
   assert.deepEqual(controlRole('Mute Bass'), { value: 'Mute Bass' })
   assert.deepEqual(controlRole(undefined), { value: undefined })

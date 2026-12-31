@@ -392,3 +392,34 @@ test "the launcher says when there are more tracks than it shows" {
     r.m.launch.grid.scroll(5000.0, 0.0)
     assert r.m.launcher_hint().contains(" to 14 of 14: ")
 }
+
+test "direct launches from the pointer and two pads keep their own release" {
+    let r = stage()
+    let row = row_id(r, 0)
+    let (a, b) = (track_id(r, 0), track_id(r, 1))
+    let clip = r.m.song.set_cell_sample(row, a, 1) ?? 0
+    let other = r.m.song.set_cell_sample(row, b, 1) ?? 0
+    assert r.m.song.set_cell_launch(row, a, session.CellLaunch { timing: 1, mode: 1 })
+    assert r.m.song.set_cell_launch(row, b, session.CellLaunch { timing: 2, mode: 3 })
+    r.redraw()
+    let (x, y) = go(0.0, 0.0)
+    r.click(0, x, y)
+    assert launches(mut r) == "0 $clip 2 1, 2 $a 2 1"
+    assert r.m.press_pad(0, 0, 0.0) && r.m.press_pad(0, 0, 1.0)
+    assert r.m.press_pad(10, 0, 1.0) && r.m.press_pad(10, 0, 0.0)
+    assert launches(mut r) == "0 $clip 2 1, 0 $other 2 18, 2 $b 2 2, 2 $a 2 1"
+}
+
+test "less motion keeps the launcher line steady while the clip plays" {
+    let r = stage()
+    r.drag(0, list_row(0.0), body(0.0, 0.0))
+    let id = r.m.launch.grid.cells[0].id
+    let track = track_id(r, 0)
+    r.m.prefs.calm = true
+    for progress in [0.0f64, 0.8] {
+        assert r.m.set_playing([track.to_f64(), id.to_f64(), progress, 0.0, 0.0, 0.0])
+        r.redraw()
+        assert r.m.launch.grid.cells[0].progress == 1.0 && r.m.launch.grid.tracks[0].progress == 1.0
+        assert r.m.playing(track).progress == progress
+    }
+}

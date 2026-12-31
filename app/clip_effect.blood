@@ -47,6 +47,7 @@ priv const EFFECT_COLUMN: f64 = 184.0
 priv fn effect_pages(e: ClipEffect) -> (u64, u64, u64) {
     match e.kind {
         catalog.EQUALISER => (0, catalog.BAND_PARAMS, catalog.BANDS)
+        catalog.LARGE_EQ => (0, 10, catalog.LARGE_BANDS)
         catalog.DYNAMIC_EQ => (0, catalog.DYNEQ_BAND_PARAMS, catalog.DYNEQ_BANDS)
         catalog.MULTIBAND => (catalog.MULTIBAND_GLOBALS, catalog.MULTIBAND_BAND_PARAMS, e.values[0].to_u64() + 1)
         catalog.RESONATORS => (catalog.RESON_FIRST, catalog.RESON_EACH, catalog.RESON_COUNT + 1)
@@ -61,6 +62,17 @@ priv fn shown_range(e: ClipEffect) -> (u64, u64) {
     if head > 0 && e.page == 0 { return (0, head) }
     let from = head + (e.page - if head > 0 { 1 } else { 0 }) * each
     (from, from + each)
+}
+
+// The setting at a place of `shown_range`. A page of the large equaliser has all that belongs to its band, and the general ones.
+priv fn page_setting(e: ClipEffect, i: u64) -> u64 {
+    if e.kind != catalog.LARGE_EQ { return i }
+    match i % 10 {
+        5 => catalog.LARGE_SLOPE + e.page
+        6 => catalog.LARGE_CHANNEL + e.page
+        7 | 8 | 9 => catalog.LARGE_MIX.to_u64() + i % 10 - 7
+        _ => e.page * catalog.BAND_PARAMS + i % 10
+    }
 }
 
 priv fn on_clip_effect(mut m: Model, move msg: ClipEffectMsg) {
@@ -287,7 +299,8 @@ priv fn effect_settings(mut v: ui.View<Msg>, e: ClipEffect, from: u64, to: u64) 
     v.col("settings", ui.Box { h: px(rows.to_f64() * EFFECT_ROW_H) }) { mut v =>
         for row in 0..rows { v.row_ix(row, ui.Box { h: px(EFFECT_ROW_H), gap: 20.0 }) { mut v =>
             for i in from + 2 * row..std.num.min(to, from + 2 * row + 2) {
-                if catalog.param(e.kind, i.to_u32()) is .Some(p) { clip_setting(mut v, e, i, p) }
+                let k = page_setting(e, i)
+                if catalog.param(e.kind, k.to_u32()) is .Some(p) { clip_setting(mut v, e, k, p) }
             }
         } }
     }

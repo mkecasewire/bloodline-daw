@@ -21,8 +21,9 @@ const STEP = 512
 
 /** The tempo changes and signatures of a plan, or undefined if it has none. The first ones then say it all. */
 export function clockOf(plan) {
+  // A tuning may still follow where the changes would begin.
+  if (plan[14] <= 1) return
   const at = changesAt(plan)
-  if (at === plan.length) return
   const paces = [{ beat: 0, second: 0, bpm: plan[1], rise: 0 }]
   const bars = [{ beat: 0, second: 0, beats: toldBeats(plan[2]) }]
   const [tempos, signatures] = plan.subarray(at, at + 2)
@@ -42,6 +43,13 @@ export function clockOf(plan) {
 // As in engine/tempo.blood.
 const secondOf = ({ beat: from, second, bpm, rise }, beat) => second + (rise ? (60 / rise) * Math.log1p((rise * (beat - from)) / bpm) : ((beat - from) * 60) / bpm)
 const beatOf = ({ beat, second, bpm, rise }, now) => beat + (rise ? (bpm / rise) * Math.expm1((rise * (now - second)) / 60) : ((now - second) * bpm) / 60)
+
+/** The first whole beat at or after this many seconds, including across a tempo change. */
+export function nextBeat(paces, seconds) {
+  const here = paces.findLast(pace => pace.second <= seconds)
+  const beat = Math.ceil(beatOf(here, seconds))
+  return secondOf(paces.findLast(pace => pace.beat <= beat), beat)
+}
 
 /** The rows for `frames` from frame `at` of the song on, as moves of a plugin. They go after all others. */
 export function clockIn(clock, at, frames, rate) {

@@ -166,7 +166,7 @@ For one audio clip, the menu has more:
 | --- | --- |
 | **Sound** | **Effect…** on just this clip, **Clean up…** for noise, hum, clicks and pauses, **Correct pitch…** for a voice, **Add backing voices…**, **Cut at hits…**, **New beat from this loop…**, **Play as instrument**, **Find key and chords** and **Split into parts…** |
 | **Edit audio** | Reverse, normalise, remove silence at the ends, make mono, swap left and right |
-| **Time** | **Tempo and pitch…**, **Fit to the song**, and **Beats…** to make a live recording keep time |
+| **Time** | **Tempo and pitch…**, **Fit to the song** (under **Stretch**), and **Beats…** to make a live recording keep time |
 | **Notes** | **Turn into notes…** writes notes from a melody or a beat |
 
 To add a track, use **Audio track**, **Instrument track** or **Return** below the tracks on the right. The small arrow beside a track name opens its menu, with its
@@ -312,10 +312,10 @@ Click **FX** on a track, a group, a return or **Main**, then **+ Add**. Sound ru
 | In the menu | Effects |
 | --- | --- |
 | At the top | Equaliser, Compressor, Delay, Reverb, Limiter, and **VST3 plugin…** |
-| **Loudness** | Gate, Transient shaper, Dynamic EQ, Multiband compressor, Duck to the beat, Drum bus, Glue, Harshness |
+| **Loudness** | Gate, Transient shaper, Dynamic EQ, Multiband compressor, Duck to the beat, Drum bus, Glue, Harshness, Make room |
 | **Colour** | Saturator, Distortion, Bitcrusher, Glitch, Amp, Resonators, Shifter, Worn tape and vinyl, Bass and air |
-| **Movement** | Chorus, Flanger, Phaser, Step effect, Volume shape |
-| **Space and voice** | Grain cloud, De-esser, Stereo tool, Room, Vocoder, Space, Freeze and blur, Pitch and harmony, Width, Live tuning |
+| **Movement** | Chorus, Flanger, Phaser, Step effect, Volume shape, Doubler |
+| **Space and voice** | Grain cloud, De-esser, Stereo tool, Room, Vocoder, Space, Freeze and blur, Pitch and harmony, Width, Live tuning, Noise remover |
 | **Notes** | Arpeggiator, Chord, Scale, Note echo, Step pattern, Human touch, Which notes, Rhythm, Follow the chords. **Single notes** has Velocity, Note length, Pitch, Random. These change notes before the instrument plays them. |
 
 - **On** switches an effect off for a moment, so you can compare. **A** and **B** hold two versions of its settings.
@@ -373,7 +373,7 @@ Your friend drops it on Bloodline, listens to it alone or with their song, and p
    **Open one set…** for a single `.als` file.
 2. If recordings are missing, the window names their folder. Click **Choose folder…**, and **Add folder…** for more. In Live,
    **File › Collect All and Save** puts them all in one place beforehand.
-3. Click **Import**, and read the list of what came in, what changed and what was left out. **Import › What the import changed…** opens it again.
+3. Click **Import**, and read the list of what came in, what changed and what was left out. **Project › What the import changed…** opens it again.
 
 Clips, warping, notes, tracks, groups, returns, automation, tempo changes, the Session View, racks and many of Live's devices come across. Instruments and effects of
 Live become the closest ones here, so they can sound different. VST3 plugins come back if the companion runs.

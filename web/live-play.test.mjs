@@ -13,14 +13,20 @@ function rig(t) {
   names.forEach((name, i) => Object.defineProperty(globalThis, name, { configurable: true, value: globals[i] }))
   const played = []
   const notes = []
-  const seen = { pedals: [], keys: [], devices: [], problems: [], wheels: [], pedal: [], moves: [], gone: [] }
+  const seen = { pedals: [], keys: [], devices: [], problems: [], wheels: [], pedal: [], moves: [], gone: [], heard: [] }
   // The context's clock is a second behind that of the page.
   const context = { state: 'running', currentTime: 0, getOutputTimestamp: () => ({ contextTime: 1, performanceTime: 2000 }) }
   const live = createLivePlay({
     context,
     play: (...note) => played.push(note.join(' ')),
-    wheels: (...values) => seen.wheels.push(values),
+    repeat: {
+      step: (beats) => played.push(`step ${beats}`),
+      key: (...note) => played.push(`repeat ${note.join(' ')}`),
+      press: (...press) => played.push(`press ${press.join(' ')}`),
+    },
+    onHeard: ({ type, pitch, velocity }) => seen.heard.push(`${type} ${pitch} ${velocity}`),
     pedal: (...values) => seen.pedal.push(values),
+    wheels: (...values) => seen.wheels.push(values),
     hardwarePedal: (...values) => seen.pedals.push(values),
     onNote: (note) => notes.push(note),
     onWheels: (move) => seen.moves.push(move),
@@ -97,6 +103,20 @@ test('a MIDI keyboard plays without the switch, with its pedal, and ends when it
   access.onstatechange({ timeStamp: 3000 })
   assert.deepEqual(take(), ['3 62 1 true', '3 62 0 false'])
   assert.deepEqual(seen.devices.at(-1), [])
+})
+
+test('the plugin gets pedal depth before the first key, and a release on blur or a change of track', async (t) => {
+  const { live, midi, seen, window } = rig(t)
+  live.setTrack(3)
+  await live.useMidi()
+  midi([0xb0, 64, 99])
+  midi([0xb1, 64, 127])
+  midi([0xb1, 64, 0])
+  window.dispatchEvent(new Event('blur'))
+  midi([0xb0, 64, 32])
+  live.setTrack(4)
+  assert.deepEqual(seen.pedal, [[3, 99 / 127], [3, 1], [3, 99 / 127], [3, 0], [3, 32 / 127], [3, 0]])
+  assert.deepEqual(seen.moves, [])
 })
 
 test('the wheels work before the first note, stay independent and reset on blur or a new track', async (t) => {
@@ -217,6 +237,67 @@ test('a key below an instrument is a played note, and ends when the window or th
     end()
     assert.equal(take().length, 1)
   }
+})
+
+test('held keys begin to repeat, follow the pressure of their own pad, and end with the switch', async (t) => {
+  const { live, midi, take, notes, seen } = rig(t)
+  await live.useMidi()
+  live.setTrack(3)
+  midi([0x90, 36, 127])
+  midi([0xd0, 127])
+  live.sound(70, 0.5)
+  take()
+  // The key that sounds ends, and goes on as one that repeats. The note of the editor stays.
+  live.repeat(0.25)
+  assert.deepEqual(take(), ['3 36 0 false', 'step 0.25', 'repeat 3 36 1 true'])
+  assert.deepEqual(seen.heard, ['on 36 1', 'off 36 0'])
+  // The pressure is no vibrato any more.
+  assert.deepEqual(seen.wheels, [[3, 0, 0, 1], [3, 0, 0, 0]])
+  midi([0x90, 42, 127])
+  live.repeat(0.5)
+  midi([0xa0, 42, 127])
+  midi([0xa0, 40, 127])
+  midi([0xd0, 0])
+  midi([0x80, 36, 0])
+  assert.deepEqual(take(), ['repeat 3 42 1 true', 'step 0.5', 'press 42 1', 'press 36 0', 'press 42 0', 'repeat 3 36 0 false'])
+  assert.equal(seen.wheels.length, 2)
+  live.repeat(0)
+  assert.deepEqual(take(), ['repeat 3 42 0 false', 'step 0'])
+  // Whoever plays the hits tells about them, but every key is told.
+  assert.equal(seen.heard.length, 2)
+  assert.deepEqual(notes.map(({ type, pitch }) => `${type} ${pitch}`), ['on 36', 'on 42', 'off 36'])
+  midi([0x80, 42, 0])
+  midi([0x90, 42, 127])
+  assert.deepEqual(take(), ['3 42 0 false', '3 42 1 true'])
+  // Another track lets go of what repeats.
+  live.repeat(1)
+  take()
+  live.setTrack(4)
+  assert.ok(take().includes('repeat 3 42 0 false'))
+})
+
+test('fingers that are told apart give only their pressure to keys that repeat', async (t) => {
+  const { live, midi, take, seen } = rig(t)
+  await live.useMidi()
+  live.setFingers('on')
+  live.setTrack(3)
+  midi([0x91, 60, 127])
+  midi([0xe1, 0, 96])
+  midi([0xd1, 127])
+  assert.ok(seen.wheels.at(-1)[1] > 0)
+  assert.equal(seen.wheels.at(-1)[3], 1)
+  take()
+  live.repeat(0.25)
+  // What the fingers did together is over.
+  assert.deepEqual(seen.wheels.at(-1), [3, 0, 0, 0])
+  assert.deepEqual(take(), ['3 60 0 false', 'step 0.25', 'repeat 3 60 1 true'])
+  const before = seen.wheels.length
+  midi([0xd1, 0])
+  midi([0xe1, 0, 32])
+  midi([0xd2, 127])
+  midi([0x92, 62, 127])
+  assert.deepEqual(take(), ['press 60 0', 'press 60 0', 'repeat 3 62 1 true', 'press 62 1'])
+  assert.equal(seen.wheels.length, before)
 })
 
 test('the hardware pedal follows all channels and lifts on blur', async (t) => {

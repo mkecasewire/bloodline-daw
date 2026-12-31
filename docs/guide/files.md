@@ -25,6 +25,20 @@ Watch **Importing** at the bottom left. Bloodline may set the tempo from the fir
 if the project is still at 120 BPM. If the estimate is wrong, **Undo** the tempo change
 to keep the clip. See [Time and tempo](time.md).
 
+## Put recordings where they were recorded
+
+Many recorders and studio programs write a time into their WAV files. If new files have one, the line at the bottom offers
+**Put them where they were recorded**. All go to their time at once, and one **Undo** takes it back.
+
+- Files that are not in the song yet get a track each. A clip that would cover another also gets a track of its own.
+- For one clip, right-click it and choose **Time › Put it where it was recorded**. For all files, choose
+  **Import › Put files where recorded** beside the project name.
+- Times of an hour or more come from a clock or a film. Then the first file goes to the start marker, and the others keep
+  their distance from it.
+- Bloodline knows the times until you close or reload the page or open another song.
+
+## Which files work
+
 WAV and AIFF files work in every browser. The browser decodes the rest: MP3 and FLAC work in Chromium. If it cannot
 read a file, try saving a mono or stereo WAV in the program that made it.
 
@@ -37,6 +51,16 @@ loop. Drag its title to move the window and its corner to resize it.
 - **Sound on a track** puts the sound of the video on a new track. The window itself is silent.
 - The cross hides the window. Press Ctrl+K and choose **Video** to show it again.
 - **Remove** takes the video out of the song. **Undo** brings it back.
+
+A strip under the ruler shows pictures as the browser reads them. Thin lines mark strong cuts. Click there to
+move the start marker, or drag a clip or part close to a cut to snap to it. Hold **Alt** to ignore snapping.
+The strip looks for cuts in the visible part. Quick flashes, subtle cuts and two cuts less than half a second apart can be missed.
+
+- Click the **fps** button until it matches the file. **Alt+,** and **Alt+.** step one picture back and forward.
+  The clock beside the pictures and the **Time** ruler show hours, minutes, seconds and frames, counting every frame.
+- **Mark this moment** lets you name a part at the marker, or at the playhead while playing.
+- In a song with one steady tempo, select a time range between two moments in the video. **Fit tempo** puts a whole beat
+  on each end. It can change the tempo between the start of the video and the first moment too. **Undo** takes it all back.
 
 The song remembers the name and start of the video, but a saved song file does not hold the pictures. This browser keeps
 the video if there is enough room. Otherwise the window asks for the file by name when you open the song. To put the finished music
@@ -93,7 +117,8 @@ Try "djembe" for a bass stroke and a slap, or "noise" for clicks, crackle and ro
 Search for "thunder" to find a swell and its matching impact. Place the end of the swell
 and the start of the impact on the same beat.
 
-A sound you place becomes a file in **Project audio**. If you change the tempo later, drag the
+[Playable loops](sound.md) are notes. Drag one below the tracks for a new instrument track or onto an instrument
+track to play the notes with that instrument. Other sounds become files in **Project audio**. If you change the tempo later, drag the
 loop in again to get it at the new tempo.
 
 ## Use your own sample folders

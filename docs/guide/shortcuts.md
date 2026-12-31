@@ -40,6 +40,7 @@ clip launcher stay as they are.
 | Ctrl+L | Loop the selected clips or time range. With neither selected, switch looping on or off. |
 | R | Open the [recording panel](recording.md). With it open, start or stop a take on an armed track. |
 | Shift+R | [Keep what you just played](recording.md), though nothing was recording. |
+| T | Begin the next line of the [lyrics](lyrics.md) at the playhead, or at the start marker while nothing plays. |
 | M | Switch between the arrangement and the mixer. |
 | G | Open the clip launcher or go back to the arrangement. |
 | 1 to 9, and 0 | With the launcher open, launch the first ten rows. If [pads](launcher.md) were moved down, count from their first row. |
@@ -54,7 +55,7 @@ For a whole track, click its name on the right.
 | Keys | What happens |
 | --- | --- |
 | Ctrl+A | Select all clips in the song. |
-| Ctrl+C or Ctrl+X | Copy or cut the selected clips or time range. |
+| Ctrl+C or Ctrl+X | Copy or cut the selected clips or time range. With only tracks selected, Ctrl+C copies the sound of the track. |
 | Ctrl+V | Paste at the start marker on the selected track. The marker moves to the end of the copy. |
 | Ctrl+D | Duplicate the selected clips, time range or track. |
 | Ctrl+Shift+D | Duplicate the selected clips or time range as linked copies, which change together. |
@@ -159,6 +160,9 @@ With the piano panel open, these keys use their physical positions. See
 | W E T Y U O P | Play black keys. |
 | Z or X | Move down or up an octave. |
 | C or V | Play softer or louder. |
+| 1 to 5 | Repeat held keys, from 1/4 to 1/64. |
+| 6 or 7 | Repeat in triplets or dotted. Press again for straight notes. |
+| 8 | Switch Repeat on or off. |
 | Esc | Close the panel and return to shortcuts. |
 
 ## Draw automation
@@ -204,7 +208,7 @@ These work in the [clip launcher](launcher.md).
 | X | Stop the track. |
 | B, Shift+B | Return the track, or all tracks, to the song. |
 | Enter | Open the details of the cell. |
-| Ctrl+C, Ctrl+V, Delete | Copy, paste or clear the cell. |
+| Ctrl+C, Ctrl+V, Delete | Copy, paste or clear the cell. After you copied an effect, an instrument or the sound of a track, Ctrl+V pastes it onto the track. |
 
 ## Use a screen reader
 
@@ -228,6 +232,7 @@ button or accepts a typed value. **Esc** cancels a typed change.
 | Tempo | Space or Enter opens the value for typing. |
 | Volume or pan | Up or Right raises the level or pans right. Down or Left does the reverse. Enter or double-click resets the slider. |
 | Effect name in the chain | Up and Down select effects. Ctrl+C, Ctrl+X, Ctrl+V and Ctrl+D copy, cut, paste and duplicate them. Ctrl-click and Shift-click select several. Delete or Backspace removes them. Shift+F10 opens the menu. |
+| Name of the track in the instrument tab | Ctrl+C, Ctrl+X, Ctrl+V and Ctrl+D copy, cut, paste and duplicate the instrument. Enter or Shift+F10 opens the menu. |
 | Instrument or effect slider | Use arrows to change it. Hold Shift while dragging or using arrows for finer steps. Enter or double-click lets you type. Home sets the minimum. |
 | Sampler handle | Left or Right moves one frame. Hold Shift for ten frames. Enter lets you type. Hold Alt while dragging to place it without snapping. |
 | Picture of a recording in an instrument | The wheel zooms. Shift and the wheel move along. |

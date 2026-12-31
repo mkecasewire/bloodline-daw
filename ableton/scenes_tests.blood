@@ -29,7 +29,7 @@ priv fn heard(s: Set, k: u64) -> (Clip, bool, Source) {
 }
 
 test "scenes and the clips in their slots" {
-    let own = "${v("LaunchMode", "1")}<FollowAction>${follow("false", "1", "4", "9", "true")}</FollowAction>"
+    let own = "${v("LaunchMode", "1")}${v("LaunchQuantisation", "12")}${v("Legato", "true")}<FollowAction>${follow("false", "1", "4", "9", "true")}</FollowAction>"
     // At the tempo of the set; at 100 bpm; a recording of 1.9 seconds in a loop of 2; one that ends by itself.
     let slots: Vec<str> = [
         slot("true", loops(("1", "3", "0"), "true", "4", "2", "88200", own)), slot("true", "")
@@ -40,6 +40,8 @@ test "scenes and the clips in their slots" {
     let s = read(std.bytes.of_str(session_set(std.text.join(slots, ""), "${scene("Verse &amp; hook", "true")}${scene("", "false")}")))?
     assert [x.name.clone() for x in s.scenes] == ["Verse & hook", ""] && [x.tempo for x in s.scenes] == [90.0, 0.0] && s.scenes[1].follow is .None
     assert s.scenes[0].follow == .Some(Follow { after: 2.0, rounds: true, first: .Stop, second: .Stay, chance: 0.0 })
+    let cell = s.tracks[0].slots[0]
+    assert cell.mode == 1 && cell.timing == 2 && cell.legato
     assert s.tracks[0].slots[0].follow is .None && s.tracks[0].slots.len() == 7 && s.files.len() == 3
     assert [x.stops for x in s.tracks[0].slots] == [true, true, false, false, true, true, true]
     let (a, once, plain) = heard(s, 0)

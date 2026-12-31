@@ -198,6 +198,7 @@ priv fn new_fm_preset(index: u32) -> Preset {
 /// Number of factory presets for this kind.
 pub fn preset_count(kind: u32) -> u32 {
     match kind {
+        LARGE_EQ => 6
         AMP => AMP_SOUNDS.len().to_u32()
         MULTIBAND => MULTIBAND_PRESET_COUNT
         VOCODER => VOCODER_SOUNDS.len().to_u32()
@@ -214,8 +215,11 @@ pub fn preset_count(kind: u32) -> u32 {
         DRUM_BUS => DRUM_BUS_SOUNDS.len().to_u32()
         GRAINS => GRAINS_SOUNDS.len().to_u32()
         DISTORTION => DISTORTION_SOUNDS.len().to_u32()
+        LIVE_CLEAN => CLEAN_SOUNDS.len().to_u32()
         VOWEL => VOWEL_SOUNDS.len().to_u32()
         VOLUME_SHAPE => VSHAPE_SOUNDS.len().to_u32()
+        DOUBLER => DOUBLER_SOUNDS.len().to_u32()
+        MAKE_ROOM => MAKE_ROOM_SOUNDS.len().to_u32()
         CLIPPER => CLIPPER_SOUNDS.len().to_u32()
         SURROUND_WIDTH => WIDTH_SOUNDS.len().to_u32()
         SOFTEN => SOFTEN_SOUNDS.len().to_u32()
@@ -260,6 +264,7 @@ pub fn preset(kind: u32, index: u32) -> Option<Preset> {
     if kind == CHIP { return .Some(chip_preset(index)) }
     if effect_preset_count(kind) > 0 { return preset_at(kind, index, 120.0) }
     let i = index.to_u64()
+    if kind == LARGE_EQ { return .Some(large_eq_preset(index)) }
     if kind == AMP {
         let p = AMP_SOUNDS[i]
         return .Some(Preset { name: p.name.clone(), values: p.values[0..p.values.len()].to_vec() })
@@ -292,6 +297,7 @@ pub fn preset(kind: u32, index: u32) -> Option<Preset> {
         let p = SHIFTER_SOUNDS[i]
         return .Some(Preset { name: p.name.clone(), values: p.values[0..p.values.len()].to_vec() })
     }
+    if kind == LIVE_CLEAN { return .Some(clean_sound(i)) }
     if kind == RESONATORS {
         let p = RESONATORS_SOUNDS[i]
         return .Some(filled(RESONATORS, p.name, p.values, []))
@@ -322,6 +328,14 @@ pub fn preset(kind: u32, index: u32) -> Option<Preset> {
     }
     if kind == DISTORTION {
         let p = DISTORTION_SOUNDS[i]
+        return .Some(Preset { name: p.name.clone(), values: p.values[0..p.values.len()].to_vec() })
+    }
+    if kind == DOUBLER {
+        let p = DOUBLER_SOUNDS[i]
+        return .Some(Preset { name: p.name.clone(), values: p.values[0..p.values.len()].to_vec() })
+    }
+    if kind == MAKE_ROOM {
+        let p = MAKE_ROOM_SOUNDS[i]
         return .Some(Preset { name: p.name.clone(), values: p.values[0..p.values.len()].to_vec() })
     }
     if kind == SURROUND_WIDTH {

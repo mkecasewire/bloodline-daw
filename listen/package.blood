@@ -2,6 +2,6 @@
 Package {
     name: "listen"
     caps: [.Fs]
-    deps: [Dep { name: "harmony", caps: [.Fs] }, Dep { name: "transcribe", caps: [.Fs] }, Dep { name: "separate", caps: [.Fs] }]
-    ffi: Ffi { symbols: ["listen_*", "parts_*"] }
+    deps: [Dep { name: "harmony", caps: [.Fs] }, Dep { name: "transcribe", caps: [.Fs] }, Dep { name: "loops", caps: [.Fs] }, Dep { name: "separate", caps: [.Fs] }]
+    ffi: Ffi { symbols: ["listen_*", "parts_*", "support_*"] }
 }

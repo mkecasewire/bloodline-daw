@@ -32,7 +32,7 @@ Open a panel with a button below, then use the controls in the song.
 - **Come back tomorrow.** Return to the same address in the same browser profile. Find other projects in
   [Songs…](app). Clearing site data can erase them, so keep a [backup](storage.md) too.
 - **Send it to a friend.** To listen, share the mix from your downloads. To edit together,
-  choose [Save a copy](app) and send the resulting `.bloodline` file. Your friend opens it with **Open file**.
+  choose **Save and send**, then [Save a copy](app), and send the resulting `.bloodline` file. Your friend opens it with **Open file**.
 
 ## 1. Start with an empty project
 
@@ -87,7 +87,7 @@ Press **Space** again to pause. Your notes may look different from the pictures.
 ## 9. Keep an editable copy
 
 Click the project name, choose **Project › Rename**, type a name and press **Enter**.
-Open the same menu and choose **Save a copy**. Keep the `.bloodline` download
+Open the same menu and choose **Save and send › Save a copy**. Keep the `.bloodline` download
 so you can change the individual parts later.
 
 ## 10. Make a file to share
@@ -110,6 +110,10 @@ A line with **›** in a menu opens more entries beside it, by pointing at it, c
 that as **Time › Groove…**. Up and Down go through a menu and **Left** goes back. A grey entry cannot be used now. Point at it,
 and the line at the bottom left says what it needs.
 
+Don't know what a control does? Open the effects or the instrument of a track, the mixer or a clip, and point at a
+control or go to it with **Tab**. The line at the bottom says what you hear when you turn it up, and where to start.
+Click **Explain** at the bottom right to turn that off, and click it again to bring it back.
+
 If the window is too bright or too small, click the gear at the top right and open **Appearance**.
 It has **Light**, **Dark**, **High contrast** and **The same as this computer**, four ready palettes
 (**Warm dark**, **Cool light**, **Soft evening** and **Stage black**), and sizes from 80% to 150%.
@@ -117,6 +121,14 @@ Choose a theme, then **Edit and share** to change the background, brightness, ac
 track colours. Copy the theme text to share it or paste a complete theme there. **Apply** keeps your colours
 in this browser. Bloodline adjusts colours when needed to keep text readable. The computer’s high contrast
 setting takes precedence while it is on.
+
+**Auto motion** follows your computer’s setting. Choose **Less motion** to follow playback by pages,
+stop scrolling as soon as you lift your finger and keep the loading wheel and launcher lines still.
+Choose **Full motion** to allow scrolling and animation again.
+
+An underline marks **R** (armed), **M** (muted) and **S** (solo) when on. An exclamation mark above
+the meters means the level went too high. In the launcher, **Live** has one line and **Next** has two.
+A striped edge marks a missing recording.
 
 | I want to… | Read |
 | --- | --- |
@@ -132,6 +144,7 @@ setting takes precedence while it is on.
 | Try loops against the song | [Launching loops](launcher.md) |
 | Write a melody or a beat | [Writing notes](notes.md) |
 | Find the chords of a song, or write some without knowing theory | [Chords of the song](chords.md) |
+| Write the words of a song and sing them from the screen | [Lyrics](lyrics.md) |
 | Play with a computer keyboard or MIDI controller | [Play an instrument](playing.md) |
 | Pick a sound or load a sample | [Instruments](instruments.md) |
 | Play an SF2 or SFZ instrument | [SF2 and SFZ instruments](soundfonts.md) |
@@ -141,6 +154,7 @@ setting takes precedence while it is on.
 | Use plugins from my Windows computer | [VST3 plugins](plugins.md) |
 | Export a mix, every track or a MIDI file | [Export](export.md) |
 | Adjust the loudness of a finished mix | [Finish for release](finish.md) |
+| Order songs and export them together | [Put together an album](album.md) |
 | Keep a song safe or go back to an earlier version | [Saving and backups](storage.md) |
 | Share editable parts of a song | [Swap tracks](sharing.md) |
 | Find out why a part is silent | [Sound problems](sound.md) |
@@ -155,7 +169,8 @@ setting takes precedence while it is on.
 - A VST3 plugin can [listen to one track](plugins.md). In a prepared launcher cell the sidechain repeats with the cell.
 - For hardware MIDI synths, [record the return](instruments.md) before exporting.
 - Encrypted instruments, equalisers, and effects set in the file in SF2/SFZ files are not supported.
-- Safari does not support Web MIDI. Firefox cannot keep added sample folders across restarts without the companion app.
+- Safari does not support Web MIDI. You can [draw notes in a clip](notes.md), [play with the computer keyboard](playing.md) or import a MIDI file.
+- Firefox cannot keep added sample folders across restarts without the companion app.
 - Screen reader announcements have not been tested with a real screen reader yet.
 - Ableton Live imports leave out some devices, groove randomisation, and some clip envelopes. See [From Ableton Live](ableton.md).
 - REAPER imports leave out effects and envelopes of single items, stretch markers, automation items and most of REAPER’s own effects. See [Files and formats](files.md).

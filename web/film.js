@@ -55,7 +55,7 @@ export function fitWindow({ x, y, w }, h, page) {
  * `app` has the functions for the video of the project: `read()` gives `{ name, size, at, place }` or null, `put(name,
  * size)`, `start(place)` and `sound(sample)` change it. `importSound(name, sample)` hands audio to the project.
  */
-export function createFilm({ app, files, settings, enqueue, importSound, report, status, onDone, shows = canShow, decode = extractAudio, makePlayer = createVideo }) {
+export function createFilm({ app, files, settings, enqueue, importSound, report, status, onDone, onFile = () => {}, shows = canShow, decode = extractAudio, makePlayer = createVideo }) {
   let film = null
   let key = ''
   let file = null
@@ -198,6 +198,7 @@ export function createFilm({ app, files, settings, enqueue, importSound, report,
         if (key !== now || file || !found) return
         file = found
         draw()
+        onFile()
       })
     }
     draw()
@@ -211,6 +212,7 @@ export function createFilm({ app, files, settings, enqueue, importSound, report,
     if (app.read()?.size !== chosen.size) throw Error(`“${chosen.name}” could not be added to the song. Stop recording and try again`)
     changed()
     file = chosen
+    onFile()
     closed = ''
     remember()
     draw()

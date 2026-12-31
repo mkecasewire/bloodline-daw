@@ -1,0 +1,54 @@
+/// Settings of Make room and sounds to start from. What it makes room for is the track that the effect follows.
+namespace catalog
+
+/// The most that a frequency is turned down.
+pub const MAKE_AMOUNT: u64 = 0
+/// How loud the other track must be somewhere before that is turned down.
+pub const MAKE_THRESHOLD: u64 = 1
+/// How fast it goes down.
+pub const MAKE_ATTACK: u64 = 2
+/// How fast it comes back.
+pub const MAKE_RELEASE: u64 = 3
+/// Nothing below this frequency is turned down.
+pub const MAKE_FROM: u64 = 4
+/// Nothing above this frequency is turned down.
+pub const MAKE_TO: u64 = 5
+/// Turns down only what is the same on both sides.
+pub const MAKE_MIDDLE: u64 = 6
+/// Plays only what is taken away.
+pub const MAKE_LISTEN: u64 = 7
+/// How much of that is taken away.
+pub const MAKE_MIX: u64 = 8
+/// Number of parameters.
+pub const MAKE_PARAMS: u64 = 9
+
+priv fn make_room_param(index: u32) -> Option<Param> {
+    match index.to_u64() {
+        MAKE_AMOUNT => .Some(knob("Amount", "dB", 0.0, 18.0, 8.0))
+        MAKE_THRESHOLD => .Some(knob("Threshold", "dB", -70.0, -10.0, -45.0))
+        MAKE_ATTACK => .Some(knob("Attack", "ms", 1.0, 200.0, 10.0))
+        MAKE_RELEASE => .Some(knob("Release", "ms", 20.0, 1000.0, 150.0))
+        MAKE_FROM => .Some(knob("From", "Hz", 20.0, 20_000.0, 150.0))
+        MAKE_TO => .Some(knob("To", "Hz", 20.0, 20_000.0, 12_000.0))
+        MAKE_MIDDLE => .Some(choice("Mid only", 1.0, 0.0))
+        MAKE_LISTEN => .Some(choice("Listen", 1.0, 0.0))
+        MAKE_MIX => .Some(knob("Mix", "%", 0.0, 100.0, 100.0))
+        _ => .None
+    }
+}
+
+/// A name and a value for every parameter, in index order.
+pub struct MakeRoomSound {
+    pub name: str
+    pub values: [f64; 9]
+}
+
+/// Six starting points: three for a voice that is sung, two for speech and one for a kick.
+pub const MAKE_ROOM_SOUNDS: [MakeRoomSound; 6] = [
+    MakeRoomSound { name: "Guitars behind a voice", values: [8.0, -45.0, 10.0, 150.0, 150.0, 12_000.0, 0.0, 0.0, 100.0] }
+    MakeRoomSound { name: "Hardly noticed", values: [4.0, -45.0, 25.0, 300.0, 250.0, 9000.0, 0.0, 0.0, 100.0] }
+    MakeRoomSound { name: "Wide sides stay", values: [10.0, -48.0, 10.0, 180.0, 150.0, 12_000.0, 1.0, 0.0, 100.0] }
+    MakeRoomSound { name: "Music under speech", values: [14.0, -52.0, 15.0, 500.0, 120.0, 12_000.0, 0.0, 0.0, 100.0] }
+    MakeRoomSound { name: "Only the consonants", values: [9.0, -48.0, 3.0, 80.0, 2000.0, 14_000.0, 0.0, 0.0, 100.0] }
+    MakeRoomSound { name: "Bass under a kick", values: [12.0, -30.0, 2.0, 90.0, 35.0, 180.0, 0.0, 0.0, 100.0] }
+]

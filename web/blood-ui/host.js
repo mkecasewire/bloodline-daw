@@ -372,11 +372,11 @@ const LIST_KEYS = new Set([63232, 63233, 63276, 63277])
 const REPEATS = new Set([63232, 63233, 63234, 63235, 63276, 63277, 63272, 127, 43, 61, 45, 44, 46, 122, 121])
 export const worksWhileTyping = (code, mods, inMenu, shortcuts) => !!shortcuts.get(`${mods}:${code}`) || (inMenu && mods === 0 && LIST_KEYS.has(code))
 // Bloodline: Blood UI has buttons, switches and fields only. The app puts what else a control is in front of its value,
-// after U+0001 (app/access.blood): `slider`, percent and text, or `clip`.
+// after U+0001 (app/access.blood): `slider`, percent, text and what it does, or `clip`.
 export function controlRole(value) {
   if (!value?.startsWith('\u0001')) return { value }
-  const [, kind, now, text] = value.split('\u0001')
-  return { kind, now, value: text }
+  const [, kind, now, text, about] = value.split('\u0001')
+  return { kind, now, value: text, ...(about && { about }) }
 }
 const setAttr = (node, name, value) => {
   if (value === undefined) { if (node.getAttribute(name) !== null) node.removeAttribute(name) }
@@ -730,7 +730,7 @@ export function semantics(access, accessOverlay, send, commit, getPointerMode = 
           setAttr(b, 'aria-roledescription', aClip ? 'clip' : undefined)
           setAttr(b, 'tabindex', aClip && !(c.flags & A11Y_FLAG.selected) && c.id !== nextFocus ? '-1' : undefined)
         }
-        const value = special.kind ? '' : c.value
+        const value = special.kind ? special.about : c.value
         const desc = !input && value && value !== c.name && !isMixedSwitch ? value : ''
         if (desc) b.setAttribute('aria-description', desc)
         else b.removeAttribute('aria-description')
@@ -1298,14 +1298,14 @@ export async function start(opts = {}) {
         deltaX: -dx, deltaY: factor ? Math.max(-49, Math.min(49, -50 * Math.log2(factor))) : -dy, ctrlKey: !!factor, bubbles: true, cancelable: true,
       }))
     }
-    // The view slides on after the finger is lifted, and slows down.
+    // Bloodline: the view slides on after the finger is lifted unless less motion is selected.
     const glide = (x, y, vx, vy) => {
       let last = performance.now(), frame = 0
       stopGlide = () => { cancelAnimationFrame(frame); stopGlide = () => {} }
       const slide = () => {
         const now = performance.now(), past = Math.min(50, now - last), slower = Math.exp(-past / 325)
         last = now
-        if (tornDown || Math.hypot(vx, vy) < 0.02) return stopGlide()
+        if (tornDown || document.documentElement.dataset.motion === 'less' || Math.hypot(vx, vy) < 0.02) return stopGlide()
         turn(x, y, vx * past, vy * past)
         vx *= slower
         vy *= slower

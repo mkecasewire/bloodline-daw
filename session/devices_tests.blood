@@ -408,6 +408,58 @@ test "pitch and harmony is saved, and all but its way can move, because that dec
     assert copy.device(id) is .Some(d) && d.kind == 25 && d.params.len() == 19 && d.params[0] == -5.0 && d.params[11] == 1.0 && d.params[17] == 12.5
 }
 
+test "Equaliser 8 keeps the old settings, lane and position through save, open and undo" {
+    let s = rack()
+    let target = Control { track: 1, target: 7, param: 8 }
+    assert s.set_device_param(7, 8, 3.0) && s.set_device_on(7, false)
+    assert s.set_lane_points(target, [Point { beat: 0.0, value: -4.0 }, Point { beat: 4.0, value: 6.0 }])
+    let old = s.save()
+    assert s.expand_equaliser(7) && !s.expand_equaliser(8) && chain_ids(s, 1) == [7, 8]
+    assert s.device(7) is .Some(d) && d.kind == 38 && d.params.len() == 59 && d.params[8] == 3.0 && !d.on
+    let copy = Session.new()
+    copy.load(std.bytes.of_str(s.save()))?
+    assert copy.project() == s.project() && copy.lane(target).is_some()
+    assert s.undo() && s.save() == old
+}
+
+test "Equaliser 8 gives the settings that wait for A or B its new ones too" {
+    let s = rack()
+    assert s.set_device_param(7, 8, 3.0) && s.switch_settings(7) && s.set_device_param(7, 8, -5.0)
+    let (old, before) = (s.save(), s.project().to_owned())
+    assert s.expand_equaliser(7) && s.project().others.len() == 1
+    for gain in [3.0f64, -5.0] {
+        assert s.switch_settings(7)
+        assert s.device(7) is .Some(d) && d.kind == 38 && d.params.len() == 59 && d.params[8] == gain
+        let copy = Session.new()
+        copy.load(std.bytes.of_str(s.save()))?
+    }
+    assert s.undo() && s.save() == old && s.project() == before
+    assert s.switch_settings(7) && s.device(7) is .Some(d) && d.kind == 1 && d.params.len() == 20 && d.params[8] == 3.0
+}
+
+test "Equaliser 8 keeps the shapes that a macro chooses" {
+    for i in 0..20u32 {
+        let (.Some(a), .Some(b)) = (catalog.param(catalog.EQUALISER, i), catalog.param(catalog.LARGE_EQ, i)) else { assert false; return }
+        // Only a shape has another range, which begins at the same end.
+        assert a.min == b.min && (a.max == b.max || i % 5 == 1)
+    }
+    let s = rack()
+    let shape = Control { track: 1, target: 7, param: 1 }
+    assert s.set_device_param(7, 1, 4.0)
+    let .Some(knob) = s.move_by(shape, .None, .None) else { assert false; return }
+    let shapes = [0.0f64; 5]
+    for i in 0..5u64 { assert s.set_macro(knob, i.to_f64() / 4.0); shapes[i] = if s.device(7) is .Some(d) { d.params[1] } else { -1.0 } }
+    let swung = Control { track: 1, target: 7, param: 6 }
+    assert s.set_motion(swung, Motion { param: 6, shape: 0, beats: 4.0, depth: 0.5 })
+    let old = s.save()
+    assert s.expand_equaliser(7) && s.device(7) is .Some(d) && d.kind == 38 && d.params[1] == 4.0
+    // Two shapes either way, as before.
+    assert s.motion(swung) is .Some(m) && (m.depth * 6.0 - 2.0).abs() < 1.0e-9
+    for i in 0..5u64 { assert s.set_macro(knob, i.to_f64() / 4.0) && s.device(7) is .Some(d) && d.params[1] == shapes[i] }
+    while s.save() != old { assert s.undo() }
+    assert s.device(7) is .Some(d) && d.kind == 1 && d.params[1] == 4.0
+}
+
 test "the chip keeps its settings in a saved song and while it is frozen" {
     let s = fixture()
     let id = s.set_instrument(1, catalog.CHIP) ?? 0
@@ -478,4 +530,16 @@ test "a saved song brings harshness back with its settings and its lane" {
     let copy = Session.new()
     copy.load(std.bytes.of_str(s.save()))?
     assert copy.project() == s.project() && copy.lane(lane).is_some()
+}
+
+test "make room keeps its settings, its automation and the track it follows in a saved file" {
+    let s = rack()
+    let id = s.add_effect(1, catalog.MAKE_ROOM, 99) ?? 0
+    assert s.set_device_param(id, catalog.MAKE_AMOUNT.to_u32(), 11.0) && s.set_device_key(id, 2, true)
+    assert s.add_point(Control { track: 1, target: id, param: catalog.MAKE_THRESHOLD.to_u32() }, 2.0, -30.0)
+    let copy = Session.new()
+    copy.load(std.bytes.of_str(s.save()))?
+    assert copy.project() == s.project()
+    assert copy.device(id) is .Some(d) && d.kind == 40 && d.params.len() == 9 && d.params[0] == 11.0 && d.key == 2 && d.key_before
+    assert copy.delete_track(2) && copy.device(id) is .Some(d) && d.key == 0
 }
