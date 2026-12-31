@@ -3,7 +3,7 @@
 /// What the song has comes as a course with the number `SONG_HARMONY`. Its values are made by `harmony` and hold until the next point.
 namespace notefx
 
-/// The number of the course that tells `FollowChords` the chords and the key of the song. It is no setting.
+/// The number of the course that tells `FollowChords` and `Canon` the chords and the key of the song. It is no setting.
 pub const SONG_HARMONY: u32 = 1000
 /// Above every value of that course.
 priv const HARMONIES: f64 = 68_719_476_736.0
@@ -70,7 +70,7 @@ priv fn scale_over(h: Harmony) -> u32 {
 fn valid_harmony(points: [(f64, f64)]) -> bool { !(points.any({ p => !(p.1 >= 0.0 && p.1 < HARMONIES && std.f64.floor(p.1) == p.1) })) }
 
 // The place of the last harmony at or before a time on the clock, and 0 before the first.
-priv fn Effect.harmony_at(e: Effect, time: f64) -> u64 {
+fn Effect.harmony_at(e: Effect, time: f64) -> u64 {
     let beat = time + e.origin + ROUNDING
     let lo: u64 = 0
     let hi = e.song.len()
