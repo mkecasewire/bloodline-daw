@@ -70,8 +70,16 @@ The buttons above the map do more at once:
   loop choose among the best three. The end of the loop fades into its beginning in a copy of the recording,
   and the recording itself stays as it was.
 
-**Save as SFZ…** saves the instrument as a ZIP that Bloodline and other samplers open. The settings of the panel, such as **Tune** and
-**Level** for the whole instrument, are not part of it.
+## Use it in other samplers
+
+**Save as SFZ…** in the panel of the instrument saves it as a ZIP with an `.sfz` file and its recordings, as WAV or FLAC. Bloodline
+and other samplers open it. The settings of the panel, such as **Tune** and **Level**, are worked into it. Before you save, the
+window names what an SFZ file has no place for.
+
+A kit of the **Drum machine** goes the same way: press **Edit…** below the pads and choose **Save the kit as SFZ…**. Each pad keeps its
+key, layers and choke group. Pads such as **Kick**, whose sound is calculated and not recorded, cannot go along.
+
+If you bought a sound, or it came with an app or a plugin, check that you may hand it on.
 
 ## Use it in other songs
 

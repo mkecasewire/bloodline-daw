@@ -8,6 +8,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 
 ## 31 December 2026
 
+- **Take your instruments to other samplers.** Save a sampled instrument or a drum kit as an SFZ file with its recordings.
+  [Save the instrument as SFZ…](app) Read more in [SF2, SF3, SFZ and Decent Sampler instruments](soundfonts.md).
 - **Give a pickup the sound of wood.** Add **Wooden body** under **Colour** to hear a guitar, a violin or another
   hollow instrument. See [Mixing](mixing.md).
 

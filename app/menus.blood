@@ -115,6 +115,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .HearNotes => hear_panel(mut v, m)
         .Beats => beats_panel(mut v, m)
         .Zones { .. } => zones_panel(mut v, m)
+        .SaveSfz { device, flac } => draw_save_sfz(mut v, m, device, flac)
         .Align => align_panel(mut v, m)
         .Idea { list } => draw_idea_list(mut v, m, list)
         .Drummer { list } => draw_drummer_list(mut v, m, list)
