@@ -1,0 +1,206 @@
+/// The words in a MIDI file, as karaoke files (.kar) and ordinary ones have them, and as whole lines.
+namespace midi
+
+/// One line of the words. An empty one with a beat ends the line before it, and one without is a gap between verses.
+@derive(Eq)
+pub struct WordLine { pub beat: Option<f64>, pub text: str }
+
+// The words of one track in one of the two ways to write them, still as bytes: whether they are UTF-8 shows at the end.
+struct Voice {
+    lyric: bool
+    events: Vec<(f64, Vec<u8>)> = []
+    // How many have more than a new line in them.
+    sung: u64 = 0
+    // Something in it says that these texts are words: a mark for a new line or a line about the song.
+    marked: bool = false
+    headed: bool = false
+}
+
+priv const SLASH: u8 = 47
+priv const BACKSLASH: u8 = 92
+priv const HYPHEN: u8 = 45
+
+// What Windows has in place of the control characters of Latin-1. Zero has none.
+priv const WINDOWS: [u32; 32] = [
+    0x20ac, 0, 0x201a, 0x192, 0x201e, 0x2026, 0x2020, 0x2021, 0x2c6, 0x2030, 0x160, 0x2039, 0x152, 0, 0x17d, 0,
+    0, 0x2018, 0x2019, 0x201c, 0x201d, 0x2022, 0x2013, 0x2014, 0x2dc, 0x2122, 0x161, 0x203a, 0x153, 0, 0x17e, 0x178,
+]
+
+priv fn latin(bytes: [u8]) -> str {
+    let out = std.text.Builder.with_capacity(bytes.len())
+    for b in bytes {
+        let known = if b >= 0x80 && b < 0xa0 { WINDOWS[(b - 0x80).to_u64()] } else { b.to_u32() }
+        let _ = out.push_scalar(if known == 0 && b != 0 { 32 } else { known })
+    }
+    out.finish()
+}
+
+priv fn decode_text(bytes: [u8]) -> str { std.text.from_utf8_slice(bytes) catch { std.Malformed { .. } => latin(bytes) } }
+
+priv fn is_utf8(bytes: [u8]) -> bool {
+    let _ = std.text.from_utf8_slice(bytes) catch { std.Malformed { .. } => return false }
+    true
+}
+
+priv fn is_blank(b: u8) -> bool { b <= 32 }
+
+fn Voice.add(mut v: Voice, beat: f64, data: [u8]) {
+    if data.is_empty() { return }
+    if data[0] == SLASH || data[0] == BACKSLASH { v.marked = true }
+    if data.any({ b => !is_blank(b) && b != SLASH && b != BACKSLASH }) { v.sung += 1 }
+    v.events.push((beat, [b for b in data]))
+}
+
+// Without the marks, to see whether two tracks have the same words.
+priv fn Voice.letters(v: Voice) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for (_, data) in v.events { for b in data { if !is_blank(b) && b != SLASH && b != BACKSLASH { out.push(b) } } }
+    out
+}
+
+priv fn Voice.span(v: Voice) -> (f64, f64) { (v.events[0].0, v.events[v.events.len() - 1].0) }
+
+// A text event about the song itself: `@T` its title, `@L` its language, `@K` and others about the file.
+priv fn is_header(data: [u8]) -> bool { data.len() >= 2 && data[0] == 64 && data[1] >= 65 && data[1] <= 90 }
+
+// Keeps a text event if it can be a word. Texts beyond the limit are left out: they may be anything.
+fn Reader.said(mut r: Reader, mut v: Voice, beat: f64, data: [u8]) {
+    if data.len() > MAX_TEXT - r.said_bytes { return }
+    r.said_bytes += data.len()
+    if !is_header(data) { v.add(beat, data); return }
+    let text = decode_text(data[2..]).trim().clone()
+    if data[1] == 84 { v.headed = true; if r.song.title.is_empty() { r.song.title = text } } else if data[1] == 76 { v.headed = true; if r.song.language.is_empty() { r.song.language = text } }
+}
+
+// Ordinary files say in text events who made them. They are words only if something says so.
+fn Voice.has_words(v: Voice, name: str) -> bool {
+    if v.lyric { return !v.events.is_empty() }
+    let called = std.text.lower(name.trim())
+    v.sung > 0 && (v.headed || v.marked && v.sung > 1 || called == "words" || called == "lyrics")
+}
+
+// Chooses the words of the song. Files often have them twice, or once for each singer: the track with the most counts, and
+// others only before and after it.
+fn Reader.choose_words(mut r: Reader) {
+    let best: Option<u64> = .None
+    for i in 0..r.voices.len() {
+        let .Some(k) = best else { best = .Some(i); continue }
+        let (a, b) = (r.voices[i].sung, r.voices[k].sung)
+        if a > b || a == b && r.voices[i].marked && !r.voices[k].marked { best = .Some(i) }
+    }
+    let .Some(first) = best else { return }
+    let lyric = r.voices[first].lyric
+    let taken: Vec<u64> = [first]
+    let spans: Vec<(f64, f64)> = [r.voices[first].span()]
+    let known = r.voices[first].letters()
+    for i in 0..r.voices.len() {
+        if i == first { continue }
+        let (from, to) = r.voices[i].span()
+        if r.voices[i].lyric == lyric && spans.all({ s => to < s.0 || from > s.1 }) { taken.push(i); spans.push((from, to)); continue }
+        if r.voices[i].sung > 0 && r.voices[i].letters() != known { r.song.other_words += 1 }
+    }
+    taken.sort_by { a, b => a.cmp(b) }
+    let valid = taken.all({ i => r.voices[i].events.all({ e => is_utf8(e.1) }) })
+    for i in taken { for (beat, data) in r.voices[i].events { r.song.lyrics.push(Text { beat, text: if valid { decode_text(data) } else { latin(data) } }) } }
+}
+
+// Lines
+
+// A line of a file that marks no lines ends at a word after so many letters, or in a rest after fewer.
+priv const LINE_LETTERS: u64 = 40
+priv const REST_LETTERS: u64 = 16
+priv const REST_BEATS: f64 = 2.0
+// The same for a file that marks them. Nobody writes such lines.
+priv const MOST_LETTERS: u64 = 300
+
+priv struct Lines {
+    done: Vec<WordLine> = []
+    text: std.text.Builder = std.text.Builder.new()
+    letters: u64 = 0
+    // The beat of the first syllable, and of the first space.
+    beat: Option<f64> = .None
+    blank: Option<f64> = .None
+}
+
+// Ends the line. A mark at the end of an empty one, `closes`, makes a gap between verses.
+priv fn Lines.end(mut l: Lines, closes: bool) {
+    let last = l.done.len()
+    if l.beat is .Some(_) { l.done.push(WordLine { beat: l.beat, text: l.text.to_str().trim().clone() }) }
+    else if last > 0 && l.blank is .Some(_) { if !l.done[last - 1].text.is_empty() { l.done.push(WordLine { beat: l.blank, text: "" }) } }
+    else if last > 0 && closes && !(l.done[last - 1].text.is_empty() && l.done[last - 1].beat is .None) { l.done.push(WordLine { beat: .None, text: "" }) }
+    l.text.clear()
+    l.letters = 0
+    l.beat = .None
+    l.blank = .None
+}
+
+priv fn Lines.add(mut l: Lines, beat: f64, text: str) {
+    if text.is_empty() { return }
+    if text.trim().is_empty() { if l.blank is .None { l.blank = .Some(beat) } } else if l.beat is .None { l.beat = .Some(beat) }
+    l.text.push_str(text)
+    for _ in text.chars() { l.letters += 1 }
+}
+
+// Japanese and Chinese have no spaces between words.
+priv fn needs_no_space(text: str) -> bool {
+    let yes = false
+    for c in text.chars() { yes = c >= '\u{3000}' && c < '\u{ac00}' }
+    yes
+}
+
+/// The words as lines, each with the beat of its first syllable. The events are syllables: `/` begins a line, a backslash a
+/// verse, and a line break ends a line. A word ends with a space or, in a file without any, with its event unless a hyphen
+/// comes last.
+pub fn word_lines(lyrics: [Text]) -> Vec<WordLine> {
+    let spaced = lyrics.any({ x => x.text.contains(" ") })
+    let broken = lyrics.any({ x => x.text.contains("\r") || x.text.contains("\n") || x.text.starts_with("/") || x.text.starts_with("\\") })
+    let most = if broken { MOST_LETTERS } else { LINE_LETTERS }
+    let l = Lines {}
+    let before: f64 = 0.0
+    for x in lyrics {
+        let first = true
+        for part in std.text.replace(std.text.replace(x.text, "\r\n", "\n"), "\r", "\n").split("\n") {
+            if !first { l.end(true) }
+            first = false
+            let at: u64 = 0
+            // Only one mark: a second one is a letter.
+            if !part.is_empty() && (part.byte(0) == SLASH || part.byte(0) == BACKSLASH) {
+                if l.beat is .Some(_) || l.blank is .Some(_) { l.end(false) }
+                if part.byte(0) == BACKSLASH { l.end(true) }
+                at = 1
+            }
+            let text = part[at..]
+            if text.is_empty() { continue }
+            let size = l.text.len()
+            if l.beat is .Some(_) && size > 0 {
+                let last = l.text.byte(size - 1)
+                let word = last == 32 || text.byte(0) == 32 || !spaced && last != HYPHEN
+                if word && (l.letters >= most || !broken && l.letters >= REST_LETTERS && x.beat - before >= REST_BEATS) { l.end(false) }
+                else if !spaced && last == HYPHEN { l.text.truncate(size - 1) }
+                else if !spaced && !needs_no_space(text) { l.text.push_str(" ") }
+            }
+            l.add(x.beat, text)
+            before = x.beat
+        }
+    }
+    l.end(false)
+    let last = l.done.len()
+    if last > 0 && l.done[last - 1].text.is_empty() && l.done[last - 1].beat is .None { l.done.truncate(last - 1) }
+    move l.done
+}
+
+/// The other way round: an event for each line that has a beat, which `word_lines` reads back as the same lines.
+pub fn word_events(lines: [WordLine]) -> Vec<Text> {
+    let out: Vec<Text> = []
+    for x in lines {
+        let last = out.len()
+        let .Some(beat) = x.beat else {
+            if x.text.is_empty() && last > 0 { out[last - 1].text.push("\r") }
+            continue
+        }
+        // A space keeps a slash at the beginning from being a mark, and says that a line is empty on purpose.
+        let mark = x.text.is_empty() || x.text.starts_with("/") || x.text.starts_with("\\")
+        out.push(Text { beat, text: "${if mark { " " } else { "" }}${x.text}\r" })
+    }
+    out
+}

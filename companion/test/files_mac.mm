@@ -218,7 +218,7 @@ static void about_the_search () {
 	put (home + "/high.als", ZIPPED);
 	put (drive + "/on the drive.als", ZIPPED);
 	put (drive + "/Folder/Library/fine.als", ZIPPED);
-	for (std::string path : {"Library/no.als", "Applications/no.als", ".hidden/no.als", "Projects/.no.als", "Projects/Some.app/Contents/no.als", "Projects/Song.logicx/no.als", "Projects/node_modules/no.als", "Projects/AppData/no.als",
+	for (std::string path : {"Library/no.als", "Applications/no.als", ".hidden/no.als", "Projects/.no.als", "Projects/Some.app/Contents/no.als", "Projects/Song.rtfd/no.als", "Projects/node_modules/no.als", "Projects/AppData/no.als",
 		"Projects/Thing.other/Contents/no.als", "Projects/no.als.txt", "Projects/no cloud.als", "Projects/Hidden/no.als", "Projects/Closed/no.als"}) put (home + "/" + path, ZIPPED);
 	for (std::string path : {"Library/no.als", "System/no.als", "Applications/no.als", "Backups.backupdb/no.als"}) put (drive + "/" + path, ZIPPED);
 	put (home + "/Projects/Thing.other/Contents/Info.plist");

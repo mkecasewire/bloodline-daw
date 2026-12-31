@@ -1,0 +1,134 @@
+namespace fx
+
+/// A small bent network with made-up weights.
+priv fn amp_capture_words(rate: u32) -> Vec<f32> {
+    amp_capture_read("""
+        {"architecture":"WaveNet","sample_rate":$rate,"config":{"layers":[{"input_size":1,"condition_size":1,"head_size":1,"channels":2,"kernel_size":2,
+        "dilations":[1,2],"activation":"Tanh","gated":false,"head_bias":false}],"head":null},"weights":[0.9,-0.4,
+        0.3,1.1,-0.2,0.5,0.4,-0.7,0.6,0.2,0.1,-0.05,0.8,0.5,0.6,-0.3,0.2,0.4,0.02,0.03,
+        -0.5,0.9,0.3,0.4,0.7,-0.6,0.1,0.8,-0.1,0.07,0.3,0.6,0.4,0.2,-0.3,0.5,0.01,-0.04,
+        0.6,0.45,1.0]}
+        """)
+}
+
+/// A network that changes nothing.
+priv fn amp_capture_plain(rate: u32) -> Vec<f32> {
+    amp_capture_read("""
+        {"architecture":"WaveNet","sample_rate":$rate,"config":{"layers":[{"input_size":1,"condition_size":1,"head_size":1,"channels":1,"kernel_size":1,
+        "dilations":[1],"activation":{"type":"LeakyReLU","negative_slope":1.0},"gated":false,"head_bias":false}],"head":null},"weights":[1,1,0,0,0,0,1,1]}
+        """)
+}
+
+priv fn amp_capture_read(file: str) -> Vec<f32> { try { captures.read(std.bytes.of_str(file))?.words } catch { captures.Refused { .. } => [] } }
+
+priv fn amp_capture_give(mut d: Device, id: u32, words: [f32]) { while d.amp_capture_step(id, .Some(words)) {} }
+
+priv fn amp_capture_with(rate: f64, words: [f32], settings: [(u64, f64)]) -> Device {
+    let d = Device.new(AMPCAP, rate.to_f32()) ?? panic_device()
+    for s in settings { assert d.set(s.0.to_u32(), s.1) }
+    amp_capture_give(mut d, 1, words)
+    d
+}
+
+test "a capture sounds the same at its own rate and at others, and as late" {
+    for rate in [44_100.0f64, 48_000.0, 96_000.0] {
+        for own in [44_100u32, 48_000, 96_000] {
+            for hz in [220.0f64, 5000.0] {
+                let d = amp_capture_with(rate, amp_capture_plain(own), [])
+                let left = sine(12_000, hz, 0.5, rate)
+                let right = left.clone()
+                let input = left.clone()
+                play(mut d, mut left, mut right, 128)
+                let late = d.latency().to_u64()
+                assert left == right && late == catalog.amp_capture_delay(rate)
+                let off = 0.0f32
+                for i in 6000..12_000u64 { off = std.num.max(off, (left[i] - input[i - late]).abs()) }
+                // The filter that takes the constant part away turns 220 Hz a little.
+                if off > 0.014 { std.test.fail_msg("$own Hz in a song of $rate Hz, a tone of $hz Hz: off by $off") }
+            }
+        }
+    }
+}
+
+test "blocks of an amp capture do not matter and it allocates nothing" {
+    for own in [48_000u32, 44_100, 96_000] {
+        let input = noise(9000, 0.8, 5)
+        let whole = input.clone()
+        let other = input.clone()
+        let d = amp_capture_with(48_000.0, amp_capture_words(own), lively(AMPCAP))
+        play(mut d, mut whole, mut other, 4096)
+        for block in [1u64, 37, 128] {
+            let left = input.clone()
+            let right = input.clone()
+            let e = amp_capture_with(48_000.0, amp_capture_words(own), lively(AMPCAP))
+            let before = std.perf.heap_allocs()
+            play(mut e, mut left, mut right, block)
+            assert std.perf.heap_allocs() == before
+            assert left == whole && right == other
+        }
+    }
+}
+
+test "without a capture, or with a recording that is none, the sound passes unchanged" {
+    let input = noise(3000, 0.8, 6)
+    let none: Vec<f32> = []
+    for words in [none, noise(3000, 0.5, 7)] {
+        let d = amp_capture_with(48_000.0, words, lively(AMPCAP))
+        let (l, r) = both(mut d, input)
+        assert l[40..] == input[..2960] && r[40..] == input[..2960]
+    }
+    // With one, a mix of 0 does the same.
+    let d = amp_capture_with(48_000.0, amp_capture_words(48_000), [(catalog.AMPCAP_MIX, 0.0)])
+    assert both(mut d, input).0[40..] == input[..2960]
+}
+
+test "another amp capture fades in while the sound plays" {
+    let d = amp_capture_with(48_000.0, amp_capture_words(48_000), [])
+    let left = sine(24_000, 110.0, 0.5, 48_000.0)
+    let right = left.clone()
+    play(mut d, mut left[..8000], mut right[..8000], 128)
+    // It is not there yet, then it is.
+    assert !d.amp_capture_step(2, .None)
+    assert d.amp_capture_changed(2) && !d.amp_capture_changed(1)
+    amp_capture_give(mut d, 2, amp_capture_plain(44_100))
+    let before = std.perf.heap_allocs()
+    play(mut d, mut left[8000..], mut right[8000..], 128)
+    assert std.perf.heap_allocs() == before
+    assert sharpest(left[4000..24_000]) < 0.006
+    let e = amp_capture_with(48_000.0, amp_capture_plain(44_100), [])
+    let want = sine(24_000, 110.0, 0.5, 48_000.0)
+    let other = want.clone()
+    play(mut e, mut want, mut other, 128)
+    for i in 20_000..24_000u64 { assert (left[i] - want[i]).abs() < 0.001 }
+}
+
+test "no setting of an amp capture clicks when it jumps while a tone plays" {
+    // A capture that changes nothing, because one that bends has corners of its own.
+    let list = params(AMPCAP)
+    for i in 0..list.len() {
+        for (from, to) in [(list[i].min, list[i].max), (list[i].max, list[i].min)] {
+            let d = amp_capture_with(48_000.0, amp_capture_plain(48_000), [(i, from)])
+            let left = sine(48_000, 110.0, 0.5, 48_000.0)
+            let right = left.clone()
+            play(mut d, mut left[..24_000], mut right[..24_000], 128)
+            assert d.set(i.to_u32(), to)
+            play(mut d, mut left[24_000..], mut right[24_000..], 128)
+            assert sharpest(left[23_000..30_000]) / std.num.max(peak(left[23_000..30_000]), 0.5) < 0.006
+        }
+    }
+}
+
+test "an amp capture stays finite with loud noise and every setting at its ends" {
+    let list = params(AMPCAP)
+    let state = 11u64
+    for rate in [44_100.0f64, 48_000.0, 96_000.0] {
+        let d = amp_capture_with(rate, amp_capture_words(48_000), [])
+        for round in 0..(10.0 * rate / 4096.0 / 3.0).to_u64() {
+            for i in 0..list.len() { assert d.set(i.to_u32(), if audio.rng_u01(mut state) < 0.5 { list[i].min } else { list[i].max }) }
+            let left = noise(4096, 1.0, 2 * round)
+            let right = noise(4096, 1.0, 2 * round + 1)
+            d.process(mut left, mut right)
+            assert peak(left) < bound(AMPCAP) && peak(right) < bound(AMPCAP)
+        }
+    }
+}

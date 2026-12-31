@@ -250,8 +250,9 @@ priv fn beatbox_group(mut v: ui.View<Msg>, x: Beatboxing, i: u64) {
         for d in 0..BEATBOX_DRUMS.len() {
             let name = BEATBOX_DRUMS[d].0
             let on = x.groups[i] == d
-            value_button(mut v, name, "$name for group ${i + 1}", name, if on { .On } else { .Plain }, 74.0, 22.0, ui.Font.aligned(11.0, 0, .Center), Msg.Beatbox { msg: .Become { group: i, drum: d } })
-            v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+            value_button_with(mut v, name, "$name for group ${i + 1}", name, if on { .On } else { .Plain }, 74.0, 22.0, ui.Font.aligned(11.0, 0, .Center), Msg.Beatbox { msg: .Become { group: i, drum: d } }) { mut v =>
+                v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+            }
         }
     }
 }
