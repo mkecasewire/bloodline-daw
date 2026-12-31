@@ -20,8 +20,8 @@ start a new song. The one you had open stays in the list.
 
 ## Try a variant
 
-Try a new chorus without losing the first one. Click **Variants** at the top of a wide window,
-or open **Earlier versions…** and click **Try a variant…**. Give the new variant a short name
+Try a new chorus without losing the first one. Choose **Project › Earlier versions…** and click **Try a variant…**,
+or click **Variants** at the top of a very wide window. Give the new variant a short name
 and click **Try a variant**. Your first arrangement stays under **Original**. Make your changes
 in the new one. Up to four variants share the recordings in this browser.
 
