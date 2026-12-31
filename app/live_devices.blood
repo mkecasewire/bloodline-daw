@@ -448,6 +448,7 @@ priv fn add_sampler(mut out: LiveDevices, set: ableton.Set, strip: ableton.Strip
         if on { d.params[index.to_u64()] = 1.0 }
     }
     set_value(mut d, catalog.SAMPLER_GLIDE.to_u64(), z.glide)
+    sampler_moves(mut d, z)
     d.samples[0] = sample_for(set, z, notes, ids)
     let draft = Draft { device: d }
     if found is .Some(x) && x.kind != "DrumCell" {
@@ -476,7 +477,7 @@ priv fn add_sampler(mut out: LiveDevices, set: ableton.Set, strip: ableton.Strip
     out.instrument = .Some(draft.device.clone())
     add_boost(mut out, boost)
     let lost: Vec<str> = []
-    note_lost(mut lost, z)
+    for x in z.lost { if !kept_sweep(z, x) { lost.push(x.clone()) } }
     let others: u64 = 0
     for x in strip.zones { if !x.mute { others += 1 } }
     others -= 1

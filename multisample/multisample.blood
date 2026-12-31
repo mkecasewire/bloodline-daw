@@ -80,6 +80,13 @@ pub struct Zone {
     /// `None` is the loop in the recording's own file, or else all of the recording.
     pub loop_start: Option<u64> = .None
     pub loop_end: Option<u64> = .None
+    /// Play the recording backwards, counting places from its end.
+    pub reversed: bool = false
+    /// Seconds to blend across a loop, and to slide to a new overlapping key.
+    pub loop_fade: f64 = 0.002
+    pub glide: f64 = 0.0
+    /// Gain in dB into a soft clipper before the filter. Zero bypasses it.
+    pub drive: f64 = 0.0
     /// Linear, without the effect of velocity.
     pub gain: f64 = 1.0
     /// -1 is left, 1 is right.
