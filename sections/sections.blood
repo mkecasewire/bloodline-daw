@@ -11,15 +11,20 @@ namespace sections
 /// Most seconds one `Listener` takes.
 pub const LONGEST_S: f64 = 7200.0
 
-/// Bars that are compared on each side of a bar line. A shorter part is not found.
+/// Bars that are compared on each side of a bar line, twice as many if they are short: `beats` may take half a bar for one. A shorter
+/// part is not found.
 priv const REACH: u64 = 4
-/// The unlikeness from which a bar line is a border, and below which two parts are alike.
-priv const BORDER: f64 = 0.5
-priv const ALIKE: f64 = 0.4
+priv const SHORT_BAR_S: f64 = 1.65
+/// The unlikeness from which a bar line is a border, from which it is more than a guess, and below which two parts are alike. Chosen with
+/// the song templates of the app, whose weakest border has 0.43.
+priv const BORDER: f64 = 0.4
+priv const CLEAR: f64 = 0.6
+priv const ALIKE: f64 = 0.3
 /// The decibels that count as one step of unlikeness.
 priv const STEP_DB: f64 = 6.0
-/// What is this far below the loudest bar counts as silence, and so does a recording below this level, in dB.
+/// What is this far below the loudest bar is silence at the start, and at the end what rings on. A recording below `SILENT_DB` is silent.
 priv const QUIET_DB: f64 = 45.0
+priv const TAIL_DB: f64 = 30.0
 priv const SILENT_DB: f64 = -70.0
 priv const BANDS: u64 = 8
 priv const LOW_HZ: f64 = 60.0
@@ -128,15 +133,15 @@ priv fn average(looks: [Look]) -> Look {
     out
 }
 
-// 1 is a clear difference. The order of the chords does not count, and `chords` is false where too few bars are known to tell.
-priv fn unlike(a: Look, b: Look, chords: bool) -> f64 {
+// 1 is a clear difference. The order of the chords does not count.
+priv fn unlike(a: Look, b: Look) -> f64 {
     let loud = steps(std.f64.abs(a.loud - b.loud))
     let sum = 0.0f64
     for i in 0..BANDS { sum += (a.tone[i] - b.tone[i]) * (a.tone[i] - b.tone[i]) }
     let tone = steps(std.f64.sqrt(sum / BANDS.to_f64()))
     let (both, aa, bb) = (0.0f64, 0.0f64, 0.0f64)
     for i in 0..12u64 { both += a.chord[i] * b.chord[i]; aa += a.chord[i] * a.chord[i]; bb += b.chord[i] * b.chord[i] }
-    let chord = if !chords || aa < 0.001 || bb < 0.001 { 0.0 } else { 1.0 - both / std.f64.sqrt(aa * bb) }
+    let chord = if aa < 0.001 || bb < 0.001 { 0.0 } else { 1.0 - both / std.f64.sqrt(aa * bb) }
     std.f64.sqrt(loud * loud + tone * tone + chord * chord)
 }
 
@@ -152,7 +157,8 @@ pub fn Listener.finish(l: Listener, bars: [f64]) -> Vec<Part> {
     let lines = bar_lines(heard, end)
     let clear = lines.len() > REACH
     if !clear { lines = given_lines(bars, end); count = 4 }
-    if lines.len() <= 2 * REACH { return [] }
+    let reach = if clear && lines[lines.len() - 1] / lines.len().to_f64() < SHORT_BAR_S { 2 * REACH } else { REACH }
+    if lines.len() <= 2 * reach { return [] }
     let looks = look_at(l, lines, count)
     // Silence before and after the music is no part of it.
     let top = -200.0f64
@@ -160,16 +166,16 @@ pub fn Listener.finish(l: Listener, bars: [f64]) -> Vec<Part> {
     if top < SILENT_DB { return [] }
     let (from, to) = (0u64, looks.len())
     while looks[from].loud < top - QUIET_DB { from += 1 }
-    while looks[to - 1].loud < top - QUIET_DB { to -= 1 }
-    if to - from < 2 * REACH { return [] }
-    let found = borders(looks[from..to])
+    while looks[to - 1].loud < top - TAIL_DB { to -= 1 }
+    if to - from < 2 * reach { return [] }
+    let found = borders(looks[from..to], reach)
     let letters = letter(looks[from..to], mut found)
     if found.is_empty() { return [] }
     let parts: Vec<Part> = []
     for i in 0..letters.len() {
         let (a, b) = (if i == 0 { 0 } else { found[i - 1].0 }, if i < found.len() { found[i].0 } else { to - from })
-        // Twice the least that is a border counts as sure.
-        let sure = if i == 0 { 1.0 } else { std.f64.clamp((found[i - 1].1 - BORDER) / BORDER, 0.0, 1.0) }
+        let far = if i == 0 { 0.0 } else { found[i - 1].1 }
+        let sure = if i == 0 { 1.0 } else { far * far / (far * far + CLEAR * CLEAR) }
         parts.push(Part { start: lines[from + a], letter: letters[i], sure: if clear { sure } else { std.f64.min(sure, 0.4) }, loud: average(looks[from + a..from + b]).loud })
     }
     parts
@@ -262,24 +268,20 @@ priv fn tones(kind: harmony.ChordKind) -> Vec<u64> {
     }
 }
 
-// The bars where something new begins and how unlike both sides are, no two closer than `REACH`.
-priv fn borders(looks: [Look]) -> Vec<(u64, f64)> {
+// The bars where something new begins and how unlike both sides are, no two closer than `reach`.
+priv fn borders(looks: [Look], reach: u64) -> Vec<(u64, f64)> {
     let n = looks.len()
     let news: Vec<f64> = Vec.filled(n, 0.0f64)
-    for i in 2..n - 1 {
-        let (before, after) = (std.num.min(i, REACH), std.num.min(n - i, REACH))
-        // Of two bars the chords say little: a song goes through more of them.
-        news[i] = unlike(average(looks[i - before..i]), average(looks[i..i + after]), before + after == 2 * REACH)
-    }
+    for i in reach..n - reach + 1 { news[i] = unlike(average(looks[i - reach..i]), average(looks[i..i + reach])) }
     // Music that never stays the same has borders only where it changes more than usual.
-    let sorted = news.clone()
+    let sorted = [x for x in news[reach..n - reach + 1]]
     sorted.sort()
-    let least = std.f64.max(BORDER, 1.5 * sorted[n / 2])
+    let least = std.f64.max(BORDER, sorted[sorted.len() / 2])
     let out: Vec<(u64, f64)> = []
     for i in 0..n {
         if news[i] < least { continue }
         let peak = true
-        for k in i.saturating_sub(REACH - 1)..std.num.min(n, i + REACH) {
+        for k in i.saturating_sub(reach - 1)..std.num.min(n, i + reach) {
             if news[k] > news[i] || (news[k] == news[i] && k < i) { peak = false }
         }
         if peak { out.push((i, news[i])) }
@@ -299,7 +301,7 @@ priv fn letter(looks: [Look], mut found: Vec<(u64, f64)>) -> Vec<u32> {
             let best = known.len()
             let least = ALIKE
             for k in 0..known.len() {
-                let far = unlike(mine, known[k], true)
+                let far = unlike(mine, known[k])
                 if far < least { least = far; best = k }
             }
             if best == known.len() { known.push(mine) }
