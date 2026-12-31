@@ -1309,7 +1309,9 @@ test('without a second input, or with an older companion, a plugin plays alone a
     close(heard(5)[5000], noise[5000] * 2)
     assert.equal(log.reports.length, 1)
     assert.match(log.reports[0], text)
-    await new Promise((resolve) => setTimeout(resolve, 40))
+    // The digest runs asynchronously, including on a busy build machine.
+    const until = Date.now() + (more.sides ? 1500 : 40)
+    while (!kept.all.size && Date.now() < until) await new Promise((resolve) => setTimeout(resolve, 10))
     assert.equal(kept.all.size, more.sides ? 1 : 0, 'an unfinished sound is not kept')
   }
 })
@@ -1370,4 +1372,18 @@ test('moving a late clip keeps the earlier sound, even with a slow answer, and m
   assert.ok(first > 9 * RATE)
   assert.ok(log.patches.every(([, at]) => at >= 20 * RATE - 65))
   tracks.leave()
+})
+
+test('a live side input is included in a cached cell and removed when the key disappears', async () => {
+  const rows = [{ device: 5, plugin: 'B', key: 2, heard: () => input(9, 2) }]
+  const { tracks, log, cell } = rig({ rows, cells: [{ cell: 20 }] })
+  tracks.sync()
+  tracks.use(fakeListener(0, 0), list)
+  await tracks.settled()
+  assert.equal(log.cells.get(20).ready, true)
+  close(cell(20)[1200], noise[RATE + 1200])
+  rows[0].key = 0
+  tracks.sync()
+  await tracks.settled()
+  close(cell(20)[1200], 0)
 })

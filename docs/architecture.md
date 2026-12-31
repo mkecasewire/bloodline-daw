@@ -2414,7 +2414,10 @@ A plugin with a second input can listen to a track. `Session.plugin_key_input` g
 effects, with the results of the plugins in it, and with its and our track delay. An engine of its own plays it (`stage.side`), started earlier
 by the delay of the effects there, so both sounds reach the plugin on the frame they have in the song. The level of a track is the number
 of tracks that must be done before it, by routes and by what plugins listen to, so the other track is always ready first. A change
-in it makes only the plugins work again that hear it. When a cell or live keys go through the plugin, the second input gets silence. Nothing is stored
+in it makes only the plugins work again that hear it. For live keys and buses, outlets 18–33 provide the same render block before
+(place 3) or after effects (4). The final argument of bl_outlet identifies the receiving device, 0 for live keys.
+The worklet transfers the two channels for each listener to the bridge, which inserts them before notes and moves in
+an ordinary type 5 message. A prepared cell has its own side engine for the rendered cycles. Nothing is stored
 while the companion is too old for it. A compressor of ours in front of a plugin hears its track too.
 
 Where the tempo or the signature of the song changes, the page sends the clock along (`web/plugin-clock.js`), in all these ways, and

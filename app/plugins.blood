@@ -60,7 +60,7 @@ pub fn Model.plugin_listens(m: Model, x: session.Device) -> bool {
 priv fn listening_note(m: Model, x: session.Device) -> str {
     if x.key == 0 { "" }
     else if !(m.vst.listens.get(x.id) ?? true) { " It has no second input, so it hears no other track." }
-    else { " While a launcher cell or live keys play through it, it does not hear the other track." }
+    else { " Listens to the chosen track during live play." }
 }
 
 /// The name of an effect or an instrument.
