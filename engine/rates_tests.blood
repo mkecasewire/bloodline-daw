@@ -181,7 +181,13 @@ priv fn rate_instruments(part: u64) {
             if index % PRESET_STEP != 0 { continue }
             let (name, values) = if catalog.preset(kind, index) is .Some(p) { (p.name.clone(), p.values.clone()) } else { ("", Vec.new<f64>()) }
             // Their oscillators drift by chance, up to 3.5 dB apart from one take to the next. Without the drift, what is left comes from the rate.
-            for i in 0..values.len() { if catalog.synthin_control(kind, i.to_u32()) is .Some(c) { if c.key == "drift" || c.key == "vintage" || c.key == "age" { values[i] = 0.0 } } }
+            if by_chance {
+                for i in 0..values.len() {
+                    if catalog.synthin_control(kind, i.to_u32()) is .Some(c) {
+                        if c.key == "drift" || c.key == "vintage" || c.key == "age" { values[i] = 0.0 }
+                    }
+                }
+            }
             // The clocks of a synth of Synthin run on between notes, so where a wave is when its note starts is chance. Several takes even that out.
             let takes: u64 = if catalog.is_synthin(kind) { 3 } else { 1 }
             let (d, k) = worst_octave(rate_takes(kind, values, 48_000, low, takes), rate_takes(kind, values, 96_000, high, takes))
