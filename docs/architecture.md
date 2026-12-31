@@ -3029,8 +3029,8 @@ A jump, a stop, a mute, another output and the end of the page end every note th
 so each such key is ended now, once more after the last message, and again 150 ms later in case the MIDI clock cleared the queue. So after a stop,
 notes already on their way still sound for up to 90 ms.
 
-Host requests: 213 finds the outputs, which may ask the user, 214 ends all notes, 298 sends the program and all
-values of a track again, and 299 asks for a text file with names of programs, which comes through `app_programs_open`. `app_midi_outputs` tells the app the names.
+Host requests: 213 finds the outputs, which may ask the user, 214 ends all notes, 320 sends the program and all
+values of a track again, and 321 asks for a text file with names of programs, which comes through `app_programs_open`. `app_midi_outputs` tells the app the names.
 
 ## Keys below an instrument
 

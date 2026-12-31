@@ -2,9 +2,9 @@
 namespace app;
 
 /// Asks the host to send the program and the values of a track's hardware synth again.
-pub const SEND_AGAIN: u32 = 298
+pub const SEND_AGAIN: u32 = 320
 /// Asks the host for a text file with the names of programs, which comes through `app_programs_open`.
-pub const CHOOSE_PROGRAMS: u32 = 299
+pub const CHOOSE_PROGRAMS: u32 = 321
 priv const PROGRAMS_W: f64 = 504.0
 priv const PROGRAM_COLUMNS: u64 = 3
 priv const PROGRAM_LIST_Y: f64 = 74.0
