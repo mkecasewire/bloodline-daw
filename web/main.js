@@ -5694,7 +5694,7 @@ async function backUp(files) {
     check: checkBackups,
     copies: folder && globalThis.showOpenFilePicker ? async () => {
       try {
-        const chosen = await showOpenFilePicker({ startIn: folder, multiple: true, types: [{ description: 'Bloodline song', accept: { 'application/zip': ['.bloodline'] } }] })
+        const chosen = await window.showOpenFilePicker({ startIn: folder, multiple: true, types: [{ description: 'Bloodline song', accept: { 'application/zip': ['.bloodline'] } }] })
         return await Promise.all(chosen.map((handle) => handle.getFile()))
       } catch (error) {
         if (error.name === 'AbortError') return []
