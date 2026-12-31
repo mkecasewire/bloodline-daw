@@ -1,0 +1,73 @@
+/// Handwritten tempo changes, envelopes and sends.
+namespace reaper
+
+priv fn near(a: f64, b: f64) -> bool { (a - b).abs() < 0.000001 }
+
+test "beats follow jumps and slides of the tempo, which moves evenly in time" {
+    let env = "<TEMPOENVEX\nACT 1 -1\nPT 0 60 1\nPT 4 120 0\nPT 8 60 1 262147 0 1\nPT 10 60 1 262144 0 0\n>"
+    let text = "<REAPER_PROJECT\nTEMPO 200 4 4\n$env\nMARKER 1 2 A\nMARKER 2 4 B\nMARKER 3 6 C\nMARKER 4 8 D\nMARKER 5 10 E\n>"
+    let s = read(std.bytes.of_str(text))?
+    assert s.bpm == 60.0 && s.numerator == 4
+    // Four beats, then four seconds at 90 on average, the first two of them at 105.
+    let beats = [2.0f64, 4.0, 7.5, 10.0, 12.0]
+    for i in 0..5 { assert near(s.markers[i].start, beats[i]) }
+    assert s.meters == [(10.0, (3u32, 4u32))] && s.left_out.is_empty()
+    assert s.tempos[0] == Point { time: 0.0, value: 60.0 } && s.tempos[1] == Point { time: 4.0, value: 60.0 } && s.tempos[2] == Point { time: 4.0, value: 120.0 }
+    // Straight lines over beats take as long as the slide, within a millisecond.
+    let seconds = 0.0
+    for i in 1..s.tempos.len() {
+        let (a, b) = (s.tempos[i - 1], s.tempos[i])
+        if a.time < 4.0 || a.time == b.time || b.time > 10.0 { continue }
+        seconds += 60.0 * (b.time - a.time) * if a.value == b.value { 1.0 / a.value } else { std.f64.ln(b.value / a.value) / (b.value - a.value) }
+    }
+    assert (seconds - 4.0).abs() < 0.0011
+}
+
+test "a tempo envelope that is off, one tempo, and a meter that does not fit" {
+    let off = read(std.bytes.of_str("<REAPER_PROJECT\nTEMPO 100 4 4\n<TEMPOENVEX\nACT 0 -1\nPT 0 60 1\nPT 4 120 1\n>\n>"))?
+    assert off.bpm == 100.0 && off.tempos.is_empty()
+    let one = read(std.bytes.of_str("<REAPER_PROJECT\nTEMPO 100 4 4\n<TEMPOENVEX\nPT 0 90 1 524305 0 1\nPT 2 90 1 524295 0 1\nPT 4 90 1\n>\n>"))?
+    assert one.bpm == 90.0 && one.tempos.is_empty() && one.numerator == 17 && one.meters == [(3.0, (7u32, 8u32))]
+    assert one.left_out.len() == 1 && one.left_out[0].contains("more than 16")
+}
+
+test "volume, pan and mute envelopes with their shapes, and what the fader does beside them" {
+    let env = "<VOLENV2\nPT 0 1 0\nPT 1 0.5 1\nPT 2 1 5 0 0 0 0.5\nPT 3 0 2\nPT 4 1 3\nPT 5 0 4\nPT 6 1\n>\n<PANENV2\nPT 0 -1 0\nPT 2 0.5 0\n>\n<MUTEENV\nPT 1 0 1\nPT 2 1 1\n>"
+    let song = "<REAPER_PROJECT\nTEMPO 60 4 4\n<TRACK\nVOLPAN 0.5 0.25\nAUTOMODE 0\n$env\n>\n>"
+    let t = read(std.bytes.of_str(song))?.tracks[0]
+    let v = t.moves.volume
+    assert [(p.time, p.value) for p in v] == [(0.0, 0.5), (1.0, 0.25), (2.0, 0.25), (2.0, 0.5), (3.0, 0.0), (3.5, 0.25), (4.0, 0.5), (5.0, 0.0), (6.0, 0.5)]
+    assert v[0].bend == 0.0 && v[3].bend == 0.267 && v[4].bend > 0.0 && v[5].bend == 0.0 - v[4].bend && v[6].bend < 0.0 && v[7].bend > 0.0
+    // An envelope calls left 1.
+    assert [(p.time, p.value) for p in t.moves.pan] == [(0.0, 1.0), (2.0, -0.25)]
+    assert [(p.time, p.value) for p in t.moves.mute] == [(1.0, 1.0), (2.0, 0.0)]
+    let read_mode = read(std.bytes.of_str(song.replace("AUTOMODE 0", "AUTOMODE 1")))?.tracks[0]
+    assert read_mode.moves.volume[0].value == 1.0 && read_mode.moves.pan[1].value == -0.5
+}
+
+test "envelopes that are off do nothing, and those without a place here are named" {
+    let text = "<REAPER_PROJECT\n<TRACK\n<VOLENV2\nACT 0 -1\nPT 0 1 0\n>\n<WIDTHENV2\nPT 0 1 0\n>\n<PANENV2\nPOOLEDENVINST 1 0 1\n>\n<VOLENV\nPT 0 0.5 0\n>\n>\n>"
+    let s = read(std.bytes.of_str(text))?
+    assert s.tracks[0].moves.pan.is_empty() && s.tracks[0].moves.volume.len() == 1 && s.left_out.len() == 3
+    assert (try read(std.bytes.of_str("<REAPER_PROJECT\n<TRACK\n<VOLENV2\nPT 2 1 0\nPT 1 1 0\n>\n>\n>"))).is_err()
+}
+
+test "sends are listed where they leave, with their envelopes" {
+    let text = "<REAPER_PROJECT\nTEMPO 60 4 4\n<TRACK\nMAINSEND 0 0\nPLAYOFFS 0.05 0\n>\n<TRACK\nPLAYOFFS 0.05 1\nAUXRECV 0 0 0.5 -0.25 0 0 0 0 0 -1 0 -1\n<AUXVOLENV\nPT 1 1 0\n>\nAUXRECV 2 3 1 0 0 0 0 0 0 -1 0 -1\nAUXRECV 2 3 1 0 1 0 0 0 0\nAUXRECV 2 0 1 0 0 0 0 -1 0\n>\n<TRACK\n>\n>"
+    let s = read(std.bytes.of_str(text))?
+    let t = s.tracks
+    assert !t[0].to_main && t[1].to_main && t[0].delay == 0.05 && t[1].delay == 0.0
+    let a: view Send = t[0].sends[0]
+    assert t[0].sends.len() == 1 && a.to == 1 && a.gain == 0.5 && a.pan == -0.25 && !a.before && a.moves.volume == [Point { time: 1.0, value: 0.5 }]
+    assert t[1].sends.is_empty() && t[2].sends.len() == 1 && t[2].sends[0].before && s.left_out == ["Sends of MIDI between tracks."]
+    assert (try read(std.bytes.of_str("<REAPER_PROJECT\n<TRACK\nAUXRECV 4 0 1 0\n>\n>"))).is_err()
+}
+
+test "the level and pan of a send count beside its envelopes in Trim/Read only" {
+    let send = "AUXRECV 0 0 0.25 0.5 0 0 0 0 0 -1 0 MODE\n<AUXVOLENV\nPT 0 1 0\n>\n<AUXPANENV\nPT 0 0.25 0\n>"
+    for (track, own, gain, pan) in [("0", "-1", 0.25f64, 0.25f64), ("1", "-1", 1.0, -0.25), ("1", "0", 0.25, 0.25), ("0", "1", 1.0, -0.25)] {
+        let text = "<REAPER_PROJECT\nTEMPO 60 4 4\n<TRACK\nAUTOMODE $track\n>\n<TRACK\n${send.replace("MODE", own)}\n>\n>"
+        let s = read(std.bytes.of_str(text))?
+        assert s.tracks[0].sends[0].moves.volume[0].value == gain && s.tracks[0].sends[0].moves.pan[0].value == pan
+    }
+}

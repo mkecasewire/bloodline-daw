@@ -1,0 +1,26 @@
+/// The words for the choices of the chip, and what is at rest.
+namespace app
+
+/// None for a setting that shows its number.
+priv fn chip_choices(index: u32) -> Vec<str> {
+    match index {
+        catalog.CHIP_WAVE => [x.clone() for x in catalog.CHIP_WAVES]
+        catalog.CHIP_PULSE => [x.clone() for x in catalog.CHIP_PULSES]
+        catalog.CHIP_LIST => [x.clone() for x in catalog.CHIP_LISTS]
+        catalog.CHIP_OWN_BACK => ["Stay", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16"]
+        _ => if index >= catalog.CHIP_OWN_PULSE && index < catalog.CHIP_DRAWN { [x.clone() for x in catalog.CHIP_OWN_PULSES] } else { [] }
+    }
+}
+
+/// Whether a setting changes nothing because another one leaves it out.
+priv fn chip_idle(index: u32, p: [f64]) -> bool {
+    let own = p[catalog.CHIP_LIST.to_u64()] == catalog.CHIP_LISTS.len().to_f64() - 1.0
+    let wave = p[catalog.CHIP_WAVE.to_u64()]
+    if index == catalog.CHIP_PULSE { return wave != 0.0 }
+    if index == catalog.CHIP_NOISE { return wave != 2.0 }
+    if index == catalog.CHIP_HOLD || index == catalog.CHIP_CLOCK { return p[catalog.CHIP_LIST.to_u64()] == 0.0 }
+    if index == catalog.CHIP_GLIDE { return p[catalog.CHIP_ONE_VOICE.to_u64()] == 0.0 }
+    if index >= catalog.CHIP_DRAWN { return wave != 3.0 }
+    if index >= catalog.CHIP_OWN_PITCH { return !own || ((index - catalog.CHIP_OWN_PITCH) % 16).to_f64() >= p[catalog.CHIP_OWN_STEPS.to_u64()] }
+    index >= catalog.CHIP_OWN_STEPS && !own
+}

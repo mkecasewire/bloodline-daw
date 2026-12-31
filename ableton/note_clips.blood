@@ -58,8 +58,9 @@ pub fn Reader.note_clip(mut r: Reader, clip: u32, place: Place, targets: Vec<Tar
         return .None
     }
     r.note_clips += 1
-    let notes: Vec<NoteEvent> = []
-    for n in r.note_events(clip) {
+    let events = r.note_events(clip)
+    let notes = Vec.with_capacity<NoteEvent>(events.len())
+    for n in events {
         if !(n.length > 0.0) || n.length > FAR || n.start.abs() > FAR { continue }
         if r.notes_read == MAX_NOTES {
             r.set.cut_short = true
@@ -102,11 +103,11 @@ pub fn Reader.note_events(r: Reader, clip: u32) -> Vec<NoteEvent> {
         let key = std.f64.clamp(r.doc.num(k, "MidiKey") ?? 60.0, 0.0, 127.0)
         for n in r.doc.all(r.doc.child(k, "Notes"), "MidiNoteEvent") {
             made.push(NoteEvent {
-                start: number(r.doc.attr(n, "Time")) ?? 0.0, length: number(r.doc.attr(n, "Duration")) ?? 0.0, key
-                velocity: std.f64.clamp(number(r.doc.attr(n, "Velocity")) ?? 100.0, 0.0, 127.0)
-                release: std.f64.clamp(number(r.doc.attr(n, "OffVelocity")) ?? 64.0, 0.0, 127.0)
-                chance: std.f64.clamp(number(r.doc.attr(n, "Probability")) ?? 1.0, 0.0, 1.0)
-                range: std.f64.clamp(number(r.doc.attr(n, "VelocityDeviation")) ?? 0.0, -127.0, 127.0)
+                start: r.doc.amount(n, "Time") ?? 0.0, length: r.doc.amount(n, "Duration") ?? 0.0, key
+                velocity: std.f64.clamp(r.doc.amount(n, "Velocity") ?? 100.0, 0.0, 127.0)
+                release: std.f64.clamp(r.doc.amount(n, "OffVelocity") ?? 64.0, 0.0, 127.0)
+                chance: std.f64.clamp(r.doc.amount(n, "Probability") ?? 1.0, 0.0, 1.0)
+                range: std.f64.clamp(r.doc.amount(n, "VelocityDeviation") ?? 0.0, -127.0, 127.0)
                 off: r.doc.attr(n, "IsEnabled") == "false"
             })
         }
