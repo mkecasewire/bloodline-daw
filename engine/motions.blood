@@ -157,10 +157,7 @@ priv fn read_controls(mut p: Plan, late: [u64], done: [u64], now: Moment) {
             let t = p.tracks[i]
             if m.param == 0 { t.gain_now = m.slider.moved(t.gain_now.to_f64(), by).to_f32() }
             else { t.pan_now = m.slider.moved(t.pan_now.to_f64(), by).to_f32() }
-            let (left, right) = stereo_levels(t.gain_now, t.pan_now, t.audible)
-            t.left = left
-            t.right = right
-            p.tracks[i] = t
+            p.tracks[i] = with_levels(t)
         }
     }
 }

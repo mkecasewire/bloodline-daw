@@ -119,6 +119,15 @@ export function planSamples(plan) {
   return [...ids]
 }
 
+/** The samples of a whole plan that are heard within `seconds` from `at`, and those of devices, which may be heard at any time. */
+export function samplesSoon(plan, at, seconds) {
+  const first = deviceSamplesAt(plan)
+  const ids = new Set(plan.subarray(first, first + plan[11]))
+  ids.delete(0) // an empty slot
+  for (let i = clipsAt(plan), k = 0; k < plan[15]; k++, i += CLIP_WORDS) if (plan[i + 2] < at + seconds && plan[i + 2] + plan[i + 4] > at) ids.add(plan[i + 1])
+  return ids
+}
+
 /**
  * The samples of a whole plan, each with the places where clips play it, in seconds: `{ start, offset, dur, speed }`. Those
  * of devices have null, because a note may need them at any time, and those that only cells play have no places.

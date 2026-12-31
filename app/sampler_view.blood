@@ -532,14 +532,17 @@ priv fn sample_switch(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u
         v.stack("place", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: ((w - 44.0) / 2.0).to_f32(), top: 16.0, right: 0.0, bottom: 0.0 } }) { mut v =>
             v.stack("button", ui.Box { w: px(44.0), h: px(21.0) }) { mut v =>
                 let look = if idle { Look.Off } else if on { Look.On } else { Look.Plain }
-                let style = button_style(mut v, look, true, ui.Font.sized(0.0, 0))
+                let style = button_style(mut v, look, false, ui.Font.sized(0.0, 0))
                 let text = if idle || !on { "Off" } else { "On" }
                 v.button_box("press", p.name, .Fill, .Fill, style, Msg.Device { msg: .Set { index, value: if on { 0.0 } else { 1.0 } } })
                 v.describe(0, text)
                 v.on_input(|move e| {
                     if e.kind is .Down { button: .Right, .. } { pointer(m, e, .Handle { id, across: .None, up: .Some(index) }) } else { .Pass }
                 })
-                write(mut v, text, 0.0, 3.0, 44.0, 14.0, colours(look).2, ui.Font.aligned(11.0, 0, .Center))
+                v.stack("word", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                    v.decorative()
+                    write(mut v, text, 0.0, 3.0, 44.0, 14.0, colours(look).2, ui.Font.aligned(11.0, 0, .Center))
+                }
             }
         }
     }

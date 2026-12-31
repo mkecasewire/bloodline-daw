@@ -63,29 +63,38 @@ pub struct Stretcher {
 }
 
 /// Checks the settings; none if one is out of range.
-pub fn Stretcher.new(settings: Settings) -> Option<Stretcher> {
+pub fn Stretcher.new(settings: Settings) -> Option<Stretcher> { Stretcher.along(settings, []) }
+
+/// As `new`, with a speed that changes on the way: `map` as `warped_frames` takes it, from one end of the source to the other. It cannot be a loop. `ratio` counts only
+/// without a map.
+pub fn Stretcher.along(settings: Settings, map: [f64]) -> Option<Stretcher> {
+    if !map.is_empty() {
+        if settings.wrap || map_frames(map, settings.rate, 1.0) == 0 { return .None }
+        if (map[map.len() - 2] * settings.rate - settings.frames.to_f64()).abs() > 1.0 { return .None }
+    }
     let ok = in_range(settings.rate, 8000.0, 192_000.0) && in_range(settings.ratio, 0.25, 4.0)
         && in_range(settings.semitones, -24.0, 24.0) && settings.frames >= 1 && settings.frames <= MAX_FRAMES
     if !ok { return .None }
     let source_frames = settings.frames.to_i64()
-    let out_frames = std.f64.floor(settings.frames.to_f64() * settings.ratio + 0.5).to_i64()
+    let out_frames = if map.is_empty() { std.f64.floor(settings.frames.to_f64() * settings.ratio + 0.5).to_i64() } else { map_frames(map, settings.rate, 1.0).to_i64() }
     // Pitch is shifted by playing faster or slower, over a whole number of frames so that loops still close; the
     // stretch makes up for the change in length.
     let speed = std.f64.exp2(settings.semitones / 12.0)
     let frames = std.num.max(1, std.f64.round(source_frames.to_f64() / speed).to_i64())
     let reader = Reader.new(source_frames.to_f64() / frames.to_f64())
-    let plain = frames == out_frames || out_frames == 0
+    let plain = (frames == out_frames && map.is_empty()) || out_frames == 0
     let full = settings.mode == .Full
 
     let n: u64 = 64
     let longest = std.f64.min(settings.rate * 0.12, 2.0 * std.num.max(frames, out_frames).to_f64())
     while n.to_f64() < longest { n *= 2 }
     let room = std.num.max(1, out_frames)
+    let pitched = settings.rate * frames.to_f64() / source_frames.to_f64()
     // Half the window for each band up.
     let vocoders: Vec<Vocoder> = Vec.from_fn(CUTS_HZ.len() + 1) { i =>
-        Vocoder.new(frames, room, std.num.max(64, n >> i), settings.wrap)
+        Vocoder.new(Path.new(frames, room, map, pitched, settings.rate), std.num.max(64, n >> i), settings.wrap)
     }
-    let splicer = Splicer.new(frames, room, settings.rate)
+    let splicer = Splicer.new(Path.new(frames, room, map, pitched, settings.rate), settings.rate)
     let first = if full { std.num.min(Vocoder.first(vocoders[0]), Splicer.first(splicer)) } else { Splicer.first(splicer) }
     let splitter = Splitter.new(frames, n / 2, settings.rate, first)
     if full { first = Splitter.first(splitter) }
@@ -112,7 +121,7 @@ pub fn Stretcher.new(settings: Settings) -> Option<Stretcher> {
 
 priv fn in_range(x: f64, low: f64, high: f64) -> bool { x >= low && x <= high }
 
-/// Length of the result: `round(frames * ratio)`.
+/// Length of the result: `round(frames * ratio)`, or that of the map.
 pub fn Stretcher.out_frames(s: Stretcher) -> u64 { s.out_frames }
 
 pub fn Stretcher.is_finished(s: Stretcher) -> bool { s.sent == s.out_frames }
