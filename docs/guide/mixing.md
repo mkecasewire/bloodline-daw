@@ -533,6 +533,7 @@ To correct single notes of a finished recording, use **Correct pitch…** in the
 1. Add **Distortion**. Take a sound from **Choose sound**, or start from **1 Kind** and **1 Drive**. The kinds go from
    **Warm** to **Overflow**.
 2. **Match level** keeps the result about as loud as before, so you hear the change and not the volume. **Output** comes after it.
+   With several bands, the level of each says how strong it is beside the others. With one band, **1 Level** is a plain level.
 3. Set **Bands** to **Two** or **Three** to bend only some of the sound. Each band has a kind, a drive, a level and an **On** switch.
    A band that is off stays clean. Keep the lowest one off for a bass with a clean bottom.
 4. **Tone before** and **Low cut** change what gets distorted. **Tone after** and **High cut** tame what comes out.

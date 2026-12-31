@@ -380,6 +380,29 @@ priv fn d_down_run(mut d: DDown, frame: u64, x: [simd<f64, 2>; 4]) -> simd<f64, 
 
 // The level match and the gate
 
+/// How loud one band is without its level, heard like the whole behind the tone and the high cut. This is only for the
+/// share of each band in the whole, so the mean of the four samples will do and what folds back does not matter.
+priv struct DShare {
+    tilt: simd<f64, 2>
+    cut: DState
+    low: simd<f64, 2>
+    high: simd<f64, 2>
+    power: f64
+}
+
+@inline
+priv fn d_share_listen(mut s: DShare, x: simd<f64, 2>, tilt: f64, cut: DCut, tilt_g: f64, low: f64, high: f64, part: f64) {
+    let bottom = d_slow(mut s.tilt, tilt_g, x)
+    let y = bottom * d2(1.0 / tilt) + (x - bottom) * d2(tilt)
+    let (lp, _) = d_filter(mut s.cut, cut.tune, y)
+    y = lp + d2(cut.out.now) * (y - lp)
+    y = y - d_slow(mut s.low, low, y)
+    y = y + d2(0.6) * (y - d_slow(mut s.high, high, y))
+    if part > 0.0 { s.power += part * (0.5 * std.simd.f64x2.reduce_add(y * y) - s.power) }
+}
+
+priv fn d_share() -> DShare { DShare { tilt: d2(0.0), cut: d_still(), low: d2(0.0), high: d2(0.0), power: DIST_FIRST_POWER } }
+
 /// Compares how loud the sound is before and after, with less weight on the lows and more on the highs.
 priv struct DMatch {
     low: [simd<f64, 2>; 2]
@@ -400,6 +423,17 @@ priv fn d_listen(mut m: DMatch, i: u64, x: simd<f64, 2>, low: f64, high: f64, pa
     let y = x - d_slow(mut m.low[i], low, x)
     let z = y + d2(0.6) * (y - d_slow(mut m.high[i], high, y))
     if part > 0.0 { m.power[i] += part * (0.5 * std.simd.f64x2.reduce_add(z * z) - m.power[i]) }
+}
+
+/// The gain that makes the sound as loud as it came in.
+priv fn d_match_goal(m: DMatch) -> f64 { std.num.clamp(std.f64.sqrt(m.power[0] / std.num.max(m.power[1], 1.0e-12)), 0.03, 4.0) }
+
+/// The levels of the bands change how loud the sound is from `before` to `after`: go there at once instead of listening.
+priv fn d_match_moved(mut m: DMatch, before: f64, after: f64) {
+    let old = d_match_goal(m)
+    m.power[1] *= after / std.num.max(before, 1.0e-30)
+    m.target = d_match_goal(m)
+    m.gain *= m.target / old
 }
 
 /// Opens within 1 ms, closes 40 ms after the last peak in 60 ms, and opens again 6 dB above the level.
@@ -444,6 +478,8 @@ priv struct Distortion {
     high_cut: DCut
     gate: DGate
     level: DMatch
+    /// With more than one band.
+    shares: [DShare; 3]
     output: Glide
     mix: Glide
     ring: Vec<simd<f64, 2>>
@@ -480,7 +516,7 @@ priv fn new_distortion(rate: f64) -> Distortion {
         before: DTilt { gain: one, low: zero }, after: DTilt { gain: one, low: zero }
         low_cut: d_cut(catalog.DIST_LOW_CUT_OFF), high_cut: d_cut(catalog.DIST_HIGH_CUT_OFF)
         gate: DGate { on: false, level: 0.0, open: 1.0, peak: 0.0, hold: 0 }
-        level: d_match(rate), output: one, mix: one
+        level: d_match(rate), shares: [d_share(), d_share(), d_share()], output: one, mix: one
         ring: Vec.filled((rate / 40.0).to_u64() + 2, zero), ring_at: 0, tap: Tap {}, feedback: Glide {}, feed_open: 0.0, heard: 0
         dc_g: d_first(DIST_DC_HZ, rate), tilt_g: d_first(DIST_TILT_HZ, rate), ear_low: d_first(80.0, rate), ear_high: d_first(1800.0, rate)
         soft: 1.0 / (0.03 * rate), fall: decay_of(10.0, rate)
@@ -490,7 +526,9 @@ priv fn new_distortion(rate: f64) -> Distortion {
 @budget(max_heap_allocs: 0)
 priv fn distortion_set(mut u: Distortion, index: u64, value: f64, snap: bool) {
     let n: u64 = if snap { 0 } else { frames_in(GLIDE_S, u.rate) }
-    if !(index.to_u32() is catalog.DIST_MIX | catalog.DIST_OUTPUT) { u.level.learned = std.num.min(u.level.learned, DIST_AGAIN_S * u.rate) }
+    // The match knows what these do. Everything else it has to hear.
+    let known = index.to_u32() is catalog.DIST_MIX | catalog.DIST_OUTPUT || catalog.DIST_BAND.any({ b => b[2].to_u64() == index })
+    if !known { u.level.learned = std.num.min(u.level.learned, DIST_AGAIN_S * u.rate) }
     match index.to_u32() {
         catalog.DIST_BANDS => {
             u.want = value.to_u64() + 1
@@ -610,6 +648,7 @@ priv fn distortion_reset(mut u: Distortion) {
     u.gate.peak = 0.0
     u.gate.hold = 0
     u.level = d_match(u.rate)
+    for s in mut u.shares { s = d_share() }
     exp_glide_to(mut u.output, u.output.target, 0)
     glide_to(mut u.mix, u.mix.target, 0)
     for x in mut u.ring { x = d2(0.0) }
@@ -692,10 +731,23 @@ priv fn distortion_process(mut u: Distortion, mut left: [f32], mut right: [f32])
 
         let bent = [d2(0.0); 4]
         let clean = d2(0.0)
+        // The gain of each band and how loud they are together, before and after this step of the levels.
+        let own = [1.0f64; 3]
+        let share_of = [d2(0.0); 3]
+        let moving = false
+        let before = 0.0f64
+        let after = 0.0f64
         for k in 0..u.count {
+            let last = u.bands[k].level.now
+            if u.bands[k].level.left > 0 { moving = true }
             let on = glide_next(mut u.bands[k].on)
             let drive = exp_glide_next(mut u.bands[k].drive)
-            let level = on * exp_glide_next(mut u.bands[k].level)
+            let step = exp_glide_next(mut u.bands[k].level)
+            let level = on * step
+            own[k] = level + 1.0 - on
+            before += u.shares[k].power * std.f64.pow(on * last + 1.0 - on, 2.0)
+            after += u.shares[k].power * own[k] * own[k]
+            let bend = [d2(0.0); 4]
             let first = exp_glide_next(mut u.bands[k].even[0])
             let second = exp_glide_next(mut u.bands[k].even[1])
             let old = 1.0
@@ -707,7 +759,12 @@ priv fn distortion_process(mut u: Distortion, mut left: [f32], mut right: [f32])
             // A band that is off goes on filling its filters only while it fades.
             if on > 0.0 {
                 let m = DMoment { drive, first: level * first * old, second: level * second * (1.0 - old) }
-                d_band_run(mut u.bands[k], m, u.frame, pieces[k], mut bent)
+                d_band_run(mut u.bands[k], m, u.frame, pieces[k], mut bend)
+                for j in 0..4u64 { bent[j] = bent[j] + bend[j] }
+            }
+            if u.count > 1 {
+                let heard = d2(0.25) * (bend[0] + bend[1] + bend[2] + bend[3]) + d2(1.0 - on) * pieces[k]
+                share_of[k] = heard * d2(1.0 / own[k])
             }
             if u.bands[k].fade == 0 && old < 1.0 {
                 u.bands[k].kind[0] = u.bands[k].kind[1]
@@ -738,9 +795,16 @@ priv fn distortion_process(mut u: Distortion, mut left: [f32], mut right: [f32])
             part = 1.0 / u.level.learned
         }
         d_listen(mut u.level, 0, gated, u.ear_low, u.ear_high, part)
-        d_listen(mut u.level, 1, wet, u.ear_low, u.ear_high, part)
+        if u.count == 1 {
+            // The level of a single band is a plain level: the match hears what comes before it.
+            d_listen(mut u.level, 1, wet * d2(1.0 / own[0]), u.ear_low, u.ear_high, part)
+        } else {
+            if moving { d_match_moved(mut u.level, before, after) }
+            d_listen(mut u.level, 1, wet, u.ear_low, u.ear_high, part)
+            for k in 0..u.count { d_share_listen(mut u.shares[k], share_of[k], u.after.gain.now, u.high_cut, u.tilt_g, u.ear_low, u.ear_high, part) }
+        }
         if u.frame % 32 == 0 {
-            u.level.target = std.num.clamp(std.f64.sqrt(u.level.power[0] / std.num.max(u.level.power[1], 1.0e-12)), 0.03, 4.0)
+            u.level.target = d_match_goal(u.level)
         }
         u.level.gain += u.soft * (u.level.target - u.level.gain)
 
@@ -779,6 +843,12 @@ priv fn distortion_settle(mut u: Distortion) {
     u.before.low = d_settle(u.before.low)
     u.after.low = d_settle(u.after.low)
     u.offset = d_settle(u.offset)
+    for s in mut u.shares {
+        s.tilt = d_settle(s.tilt)
+        d_settle_state(mut s.cut)
+        s.low = d_settle(s.low)
+        s.high = d_settle(s.high)
+    }
     for i in 0..2u64 {
         u.level.low[i] = d_settle(u.level.low[i])
         u.level.high[i] = d_settle(u.level.high[i])

@@ -145,6 +145,17 @@ const songs = [
       { target: 50, param: 9, points: [{ beat: 0, value: 100 }, { beat: 1.5, value: 0 }] },
       { target: 50, param: 17, points: [{ beat: 0, value: 0 }, { beat: 1, value: 48 }] },
     ] }] },
+  // The level of a single band and of one of three jumps with the match on.
+  { name: 'Distortion with levels that jump', live: true, project: { next_id: 100 }, tracks: [0, 2].map((bands) => ({ gain: 0.5, clips: [{ dur: 1 }],
+    effects: [{ id: 50 + bands, kind: 34, on: true, params: [bands, 2, 12, 0, 0, 20000, -90, 1, 0, 100, 0, 1, 20, 0, 220, 150, 2, 12, 0, 1, 2500, 2, 12, 0, 1] }],
+    lanes: [{ target: 50 + bands, param: bands ? 18 : 10, points: [{ beat: 0, value: -3 }, { beat: 0.5, value: -3 }, { beat: 0.5, value: 3 }] }],
+  })) },
+  // The tremolo of a struck bar jumps while it rings.
+  { name: 'Struck with a jump of its tremolo', seconds: 1, notes: [{ id: 920, notes: [0, 2, 48, 0.8, 0] }], project: { next_id: 1000 }, tracks: [
+    { instrument: { id: 930, kind: 120, on: true, params: [0, 55, 22, 50, 3.2, 40, 0, 1, 0.25, 35, 0, 4.5, 4, 0, 100, 80] }, clips: [{ sample: 920, dur: 2, tempo: 60 }],
+      lanes: [{ target: 930, param: 10, points: [{ beat: 0, value: 0 }, { beat: 1, value: 0 }, { beat: 1, value: 100 }] }] },
+    { gain: 0 },
+  ] },
   // A flute that slurs, and a chord each of reeds and brass. The silent recording lasts until the last notes are over.
   { name: 'Winds and brass', seconds: 2, notes: [
     { id: 900, notes: [0, 1.1, 69, 0.8, 0, 1, 1.1, 74, 0.8, 0, 2, 1, 81, 0.8, 0] },
