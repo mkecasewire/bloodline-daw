@@ -129,9 +129,10 @@ priv fn hit_pad(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device, pad: 
             }
         })
         if kit { kit_keys(mut v, m, x.id, pad) }
+        let edge = if size > 80.0 { 8.0 } else { 2.0 }
         v.stack("words", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             v.decorative()
-            write(mut v, name, 8.0, size / 2.0 - 8.0, size - 16.0, 16.0, HIT_INK, ui.Font.aligned(if size > 80.0 { 13.0 } else { 11.0 }, ui.FACE_SEMIBOLD, .Center))
+            write(mut v, name, edge, size / 2.0 - 8.0, size - 2.0 * edge, 16.0, HIT_INK, ui.Font.aligned(if size > 80.0 { 13.0 } else { 11.0 }, ui.FACE_SEMIBOLD, .Center))
             more(mut v)
         }
         if kit { draw_pad_lock(mut v, m, x.id, pad, 14.0, false, HIT_INK) }
