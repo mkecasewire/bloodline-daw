@@ -108,6 +108,8 @@ test('the first bytes decide the kind, and the name only where they do not tell'
     ['tracker', 'a.bin', 'IMPM'],
     ['tracker', 'a.bin', `${'\0'.repeat(44)}SCRM`],
     ['live', 'a.zip', gzipSync('<?xml version="1.0"?><Ableton><LiveSet>')],
+    ['clip', 'Riff.alc', gzipSync('<?xml version="1.0"?><Ableton><LiveSet>')],
+    ['clip', 'damaged.alc', 'x'],
     ['preset', 'a.adv', gzipSync('<Ableton><Operator/></Ableton>')],
     ['preset', 'a.adg', gzipSync('<?xml version="1.0"?><Ableton><GroupDevicePreset>')],
     ['project', 'a.zip', `PK\x03\x04${'0'.repeat(26)}bloodline.json`],
