@@ -225,7 +225,7 @@ fn draw_looper_note(mut v: ui.View<Msg>, m: Model) {
         let on = m.loop_stays
         placed(mut v, "stays", 0.0, 4.0) { mut v =>
             button(mut v, "press", "Foot switch stays down", if on { .On } else { .Plain }, 156.0, 23.0, false, Msg.Looper { msg: .Stays })
-            v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Turn this on if only every other press of your foot switch counts")
+            teach(mut v, m, .FootSwitch, if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
         }
     }
 }
