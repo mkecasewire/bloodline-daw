@@ -407,8 +407,26 @@ test "thinned moves stay within what can be heard" {
     let s = fixture()
     let xs = [Point { beat: i.to_f64() / 30.0, value: 0.5 + 0.4 * std.f64.sin(i.to_f64() / 60.0) } for i in 0..1200]
     let thin = s.thin_moves(GAIN, xs, 1.0)
-    assert thin.len() < 60
-    for x in xs { assert std.f64.abs(leaving(thin, x.beat) - x.value) <= 0.031 * x.value + 0.0005 }
+    assert thin.len() < 100
+    // 0.1 dB for a level, and half a percent of the range elsewhere.
+    for x in xs { assert std.f64.abs(20.0 * std.f64.log10(leaving(thin, x.beat) / x.value)) <= 0.101 }
+    let pan = Control { track: 1, target: 0, param: PAN }
+    let ys = [Point { value: x.value * 2.0 - 1.0, ..x } for x in xs]
+    let flat = s.thin_moves(pan, ys, 1.0)
+    assert flat.len() < 100
+    for y in ys { assert std.f64.abs(leaving(flat, y.beat) - y.value) <= 0.01 }
+}
+
+test "all lanes of a track move together and are cut at the ends of the timeline" {
+    let s = with_curve([(1.0, 1.0), (5.0, 0.0)])
+    let pan = Control { track: 1, target: 0, param: PAN }
+    assert s.set_lane_points(pan, curve([(6.0, 0.5)]))
+    assert s.shift_lanes(1, 2.0) && points_of(s, GAIN) == curve([(3.0, 1.0), (7.0, 0.0)]) && points_of(s, pan) == curve([(8.0, 0.5)])
+    assert s.shift_lanes(1, -4.0) && points_of(s, GAIN) == curve([(0.0, 0.75), (3.0, 0.0)]) && points_of(s, pan) == curve([(4.0, 0.5)])
+    assert s.shift_lanes(1, MAX_BEATS - 2.0) && points_of(s, pan) == curve([(MAX_BEATS, 0.5)])
+    assert s.undo() && s.undo() && s.undo() && points_of(s, GAIN) == curve([(1.0, 1.0), (5.0, 0.0)])
+    let before = s.save()
+    assert !s.shift_lanes(1, MAX_BEATS) && !s.shift_lanes(1, 0.0 / 0.0) && !s.shift_lanes(99, 1.0) && !s.shift_lanes(0, 1.0) && s.save() == before
 }
 
 test "head, without_range, and ripple_points handle dense bent lanes and boundaries" {

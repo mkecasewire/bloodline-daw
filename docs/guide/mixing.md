@@ -788,6 +788,27 @@ that gets lost in mono. Each line says what you can try.
 Click a finding to go to its place in the song. **Ignore** hides it until the next check. After you
 change the song, click **Check again**. These are hints. Your ears decide.
 
+## Make a first balance
+
+When all faders stand anywhere, for example after an import, choose **Finish and share › First balance…** in the project
+menu. Bloodline listens to the whole song and to each track, guesses what each track is and proposes a volume for it. It is a
+place to start from, not a mix.
+
+1. Check the word beside each track, such as **Kick** or **Voice**. If it is wrong, change it with **−** and **+**. The guess comes
+   from the name of the track, then from its instrument, then from its sound. A voice, a guitar or keys without a name
+   often count as **Other**.
+2. Click **Leave** for each track that is finished and must stay as it is.
+3. Press **Play** and switch between **Before** and **After**. Both play about equally loud, so that you compare the balance and not
+   the loudness.
+4. Set **How much** of the proposal you want, and click **Apply**. **Undo** takes all of it back in one step. **Cancel** changes nothing.
+
+Besides the volumes, two similar tracks in the middle, such as two guitars, can go a little to the left and right. A voice, a
+guitar, a snare or a pad gets an equaliser with a low cut if there is something below that it does not need. Main goes down if its peaks would
+come above −6 dB. **(most)** beside a volume says that the fader cannot go far enough.
+
+A volume that moves by itself, by automation, a motion or a macro, stays as it is, and the other tracks fit to it. Groups
+and returns also stay as they are, but tracks inside a group take part. **Leave** counts until you open another song or the page again.
+
 ## Compare with a finished song
 
 Choose **Finish and share › Reference songs…** in the project menu. Use **Add songs…** to keep up to

@@ -1,0 +1,145 @@
+/// Assigns one string to each note sounding at once, including notes held in the other voice.
+namespace score
+
+/// The open strings of a guitar, a guitar in drop D, a seven-string guitar, and four- and five-string basses, low to high.
+pub fn tuning(which: u64) -> Vec<u8> {
+    match which {
+        1 => [38, 45, 50, 55, 59, 64]
+        2 => [35, 40, 45, 50, 55, 59, 64]
+        3 => [28, 33, 38, 43]
+        4 => [23, 28, 33, 38, 43]
+        _ => [40, 45, 50, 55, 59, 64]
+    }
+}
+
+priv const FREE: u8 = 255
+
+@derive(Copy)
+priv struct Grip {
+    pitches: [u8; 7] = [FREE; 7]
+    position: u8 = 1
+}
+
+// Try an open string first. Where two notes want one string, see if its present note can go on another.
+// Each string is visited at most once in this search.
+priv fn fit_pitch(mut grip: Grip, pitch: u8, open: [u8], mut seen: u32) -> bool {
+    for ringing in [true, false] {
+        for i in 0..open.len {
+            let bit = 1u32 << i.to_u32()
+            if seen & bit != 0 || pitch < open[i] { continue }
+            let fret = pitch - open[i]
+            if ringing != (fret == 0) || (!ringing && (fret < grip.position || fret > grip.position + 4)) { continue }
+            seen |= bit
+            let other = grip.pitches[i]
+            if other == FREE || fit_pitch(mut grip, other, open, mut seen) {
+                grip.pitches[i] = pitch
+                return true
+            }
+        }
+    }
+    false
+}
+
+// Try all stretches from frets 1–5 to 20–24. First play as many notes as possible, then keep the hand
+// near its last position. A note already sounding keeps both its string and its fret.
+priv fn choose_grip(open: [u8], before: Grip, held: u32, pitches: [u8]) -> Grip {
+    let previous: i64 = 0
+    for i in 0..open.len {
+        if before.pitches[i] != FREE { previous = std.num.max(previous, (before.pitches[i] - open[i]).to_i64()) }
+    }
+    let best = before
+    let least = std.i64.MAX
+    for position in 1..=20u8 {
+        let candidate = Grip { position }
+        let possible = true
+        for i in 0..open.len {
+            if held & (1u32 << i.to_u32()) == 0 { continue }
+            let fret = before.pitches[i] - open[i]
+            if fret != 0 && (fret < position || fret > position + 4) { possible = false; break }
+            candidate.pitches[i] = before.pitches[i]
+        }
+        if !possible { continue }
+        let cost = 3 * std.i64.abs(position.to_i64() - before.position.to_i64())
+        for pitch in pitches {
+            let seen = held
+            if !fit_pitch(mut candidate, pitch, open, mut seen) { cost += 1000 }
+        }
+        for i in 0..open.len {
+            if candidate.pitches[i] == FREE { continue }
+            let fret = candidate.pitches[i] - open[i]
+            if fret == 0 { continue }
+            cost += 4 + fret.to_i64()
+            // In a run, prefer the nearest fret to crossing a string for a smaller number.
+            if pitches.len == 1 && previous > 0 { cost += 3 * std.i64.abs(fret.to_i64() - previous) }
+        }
+        if cost < least { least = cost; best = candidate }
+    }
+    best
+}
+
+priv fn finger_staff(mut staff: Staff, open: [u8], doubled: bool) -> Vec<u8> {
+    staff.tuning = open.to_vec()
+    let missing: Vec<u8> = []
+    let grip = Grip {}
+    let ends = [0u64; 7]
+    for b in 0..staff.measures.len() {
+        staff.measures[b].octaves = 0
+        let order: Vec<(u64, u64, u64)> = []
+        for v in 0..staff.measures[b].voices.len() {
+            for i in 0..staff.measures[b].voices[v].len() { order.push((staff.measures[b].voices[v][i].at, v, i)) }
+        }
+        order.sort_by { a, b => a.0.cmp(b.0) }
+        let first: u64 = 0
+        while first < order.len() {
+            let at = order[first].0
+            let stop = first
+            let pitches: Vec<u8> = []
+            while stop < order.len() && order[stop].0 == at {
+                let (_, v, i) = order[stop]
+                for h in staff.measures[b].voices[v][i].heads { if !h.tied_from { pitches.push(h.pitch) } }
+                stop += 1
+            }
+            let held: u32 = 0
+            for i in 0..open.len { if ends[i] > at { held |= 1u32 << i.to_u32() } }
+            grip = choose_grip(open, grip, held, pitches)
+            for (_, v, i) in order[first..stop] {
+                let length = staff.measures[b].voices[v][i].length
+                let written: Vec<Head> = []
+                let heads = std.mem.replace(mut staff.measures[b].voices[v][i].heads, [])
+                for h in heads {
+                    if grip.pitches.find_index({ p => p == h.pitch }) is .Some(k) {
+                        ends[k] = if h.tied_to { std.u64.MAX } else { at + length }
+                        written.push(Head { string: (open.len - k).to_u8(), fret: h.pitch - open[k], accidental: false, ..h })
+                    } else if !h.tied_from && !missing.contains(h.pitch) {
+                        missing.push(h.pitch)
+                    }
+                }
+                if doubled || written.is_empty() { staff.measures[b].voices[v][i].lyric = .None }
+                staff.measures[b].voices[v][i].heads = move written
+            }
+            first = stop
+        }
+        for k in 0..open.len { if ends[k] != std.u64.MAX { ends[k] = 0 } }
+    }
+    missing
+}
+
+/// Writes tablature for a single guitar or bass staff. Returns pitches that could not fit on the strings.
+pub fn Part.tablature(mut p: Part, open: [u8], both: bool) -> Vec<u8> {
+    if p.drums || p.staves.len() != 1 || open.len < 4 || open.len > 7 || open.any({ x => x < 12 || x > 127 }) { return [] }
+    if both { p.staves.push(p.staves[0].clone()) }
+    finger_staff(mut p.staves[if both { 1u64 } else { 0u64 }], open, both)
+}
+
+priv fn put_tuning(mut out: std.bytes.Bytes, staff: Staff, number: u64) {
+    if staff.tuning.is_empty() { return }
+    out.push_str("<staff-details number=\"$number\"><staff-lines>${staff.tuning.len()}</staff-lines>")
+    for i in 0..staff.tuning.len() {
+        let (step, alter, octave) = spell(staff.tuning[i].to_i64(), 0)
+        let letter = "CDEFGAB"[step.to_u64()..step.to_u64() + 1]
+        out.push_str("<staff-tuning line=\"${i + 1}\"><tuning-step>$letter</tuning-step>")
+        if alter != 0 { out.push_str("<tuning-alter>$alter</tuning-alter>") }
+        out.push_str("<tuning-octave>$octave</tuning-octave></staff-tuning>")
+    }
+    out.push_str("</staff-details>\n")
+}

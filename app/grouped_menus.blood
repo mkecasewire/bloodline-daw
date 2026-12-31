@@ -82,6 +82,8 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Project, "Import", "Import LMMS project…", "Import LMMS project…")
     (.Project, "Import", "Import tracker module…", "Import tracker module…")
     (.Project, "Finish and share", "Meters", "Meters")
+    (.Project, "Finish and share", "First balance…", "First balance…")
+    (.Project, "Finish and share", "What is heavy?", "What is heavy?")
     (.Project, "Finish and share", "Check the mix", "Check the mix")
     (.Project, "Finish and share", "Reference songs…", "Reference songs…")
     (.Project, "Finish and share", "Find clashes…", "Find clashes…")
@@ -193,6 +195,7 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Track, "Layers and drums", "Split all drums", "Split all drums")
     (.Track, "Export", "Send as a file…", "Send tracks as a file…")
     (.Track, "Export", "Export MIDI", "Export MIDI of the track")
+    (.Track, "Export", "Sheet music settings…", "Sheet music settings…")
     (.Track, "Export", "Export sheet music", "Export sheet music of the track")
 
     (.Cell, "", "Launch", "Launcher: Launch the cell")

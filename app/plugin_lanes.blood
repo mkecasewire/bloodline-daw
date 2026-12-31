@@ -35,7 +35,7 @@ pub struct PluginLanes {
     moved: Option<(u32, u32)> = .None
 }
 
-priv fn Model.listed(m: Model, device: u32) -> Vec<PluginSetting> { m.vst.lanes.listed.get_cloned(device) ?? [] }
+fn Model.listed(m: Model, device: u32) -> Vec<PluginSetting> { m.vst.lanes.listed.get_cloned(device) ?? [] }
 
 /// The device's track, 0 for the main track.
 priv fn Model.track_of(m: Model, device: u32) -> u32 {
@@ -187,6 +187,14 @@ pub fn app_plugin_writes(handle: u64) -> bool {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
     defer { std.hot.box_put<State>(handle, move s) }
     s.model.writes()
+}
+
+/// Whether a knob in the window of a plugin was let go, but its last value is written until the song stops.
+@export("app_plugin_stays")
+pub fn app_plugin_stays(handle: u64, device: u32, setting: u32) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.rests(session.Control { track: s.model.track_of(device), target: device, param: setting })
 }
 
 /// A hand touches a knob in the window of a plugin (`phase` 0), moves it (1) or lets go (2). True while that writes its lane,

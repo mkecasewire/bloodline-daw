@@ -16,57 +16,6 @@ priv const EFFECTS_FROM: u32 = 3
 /// Voices that may begin to fade in one step. More would make that step slow itself.
 priv const FADES: u64 = 8
 
-/// What an effect costs: about the microseconds per 128 frames in WebAssembly, measured on one computer with
-/// ordinary settings. Only the order matters.
-priv fn effect_cost(kind: u32) -> u32 {
-    match kind {
-        catalog.ROOM => 93
-        catalog.SATURATOR => 83
-        catalog.SPECTRAL => 80
-        catalog.SOFTEN => 78
-        catalog.AMP => 65
-        catalog.LIVE_TUNE => 50
-        catalog.MAKE_ROOM => 48
-        catalog.VOCODER => 44
-        catalog.DRUM_BUS => 29
-        catalog.SURROUND_WIDTH => 28
-        catalog.PITCHER => 25
-        catalog.PHASER => 40
-        catalog.REVERB => 23
-        catalog.FLANGER => 23
-        catalog.ECHO => 22
-        catalog.RESONATORS => 18
-        catalog.WARMTH => 23
-        catalog.ROTARY => 18
-        catalog.SPACE => 20
-        catalog.CLIPPER => 19
-        catalog.COMPRESSOR => 17
-        catalog.SHIFTER => 17
-        catalog.WORN => 16
-        catalog.DE_ESSER => 16
-        catalog.DISTORTION => 15
-        catalog.CHORUS => 14
-        catalog.TREMOLO => 13
-        catalog.GRAINS => 11
-        catalog.GLITCH => 10
-        catalog.GATE => 10
-        catalog.DUCKER => 10
-        catalog.FILTER => 9
-        catalog.BUS_GLUE => 8
-        catalog.VOWEL => 9
-        catalog.MULTIBAND => 9
-        catalog.DELAY => 8
-        catalog.TRANSIENT_SHAPER => 6
-        catalog.EQUALISER => 6
-        catalog.LIMITER => 6
-        catalog.STEP_FX => 5
-        catalog.VOLUME_SHAPE => 5
-        catalog.BITCRUSHER => 6
-        catalog.DYNAMIC_EQ => 2
-        _ => 1
-    }
-}
-
 /// The most voices of all instruments together.
 priv fn voice_limit(level: u32) -> u64 {
     match level {
@@ -124,14 +73,14 @@ fn Engine.choose_effects(mut e: Engine) {
     while left > 0 && cost > 0 {
         // The costliest kind below the last one.
         let next = 0u32
-        for kind in catalog.EFFECTS { if effect_cost(kind) < cost { next = std.num.max(next, effect_cost(kind)) } }
+        for kind in catalog.EFFECTS { if catalog.effect_cost(kind) < cost { next = std.num.max(next, catalog.effect_cost(kind)) } }
         cost = next
         for i in 0..e.current.strips.len() {
             if e.current.plan.tracks[i].kind != 0 { continue }
             let c = e.current.strips[i].chain
             for k in c.first..c.limit {
                 let slot = e.current.slots[k]
-                if left == 0 || slot == NO_UNIT || effect_cost(e.units[slot].kind) != cost { continue }
+                if left == 0 || slot == NO_UNIT || catalog.effect_cost(e.units[slot].kind) != cost { continue }
                 e.units[slot].chosen = true
                 left -= 1
             }
