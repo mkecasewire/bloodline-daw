@@ -86,6 +86,7 @@ pub fn explain(kind: u32, index: u32) -> Option<str> {
         NOTE_HOLD => pick(HOLD_TEXTS, i)
         NOTE_ORNAMENTS => pick(ORNAMENT_TEXTS, i)
         NOTE_SMOOTH => pick(SMOOTH_TEXTS, i)
+        NOTE_BASSPLAYER => pick(BASSPLAYER_TEXTS, i)
         ACID => pick(ACID_TEXTS, i)
         DRUM_SYNTH => pick(SYNTH_PAD_TEXTS, i % SYNTH_PAD_PARAMS.to_u64())
         SYNTH => pick(SYNTH_TEXTS, i)
@@ -242,6 +243,7 @@ pub fn search_words(kind: u32) -> str {
         NOTE_HOLD => "latch sustain pedal drone keep"
         NOTE_ORNAMENTS => "trill grace note turn mordent roll appoggiatura decorate"
         NOTE_SMOOTH => "voice leading voicing inversion chords nearest octave"
+        NOTE_BASSPLAYER => "bassline walking roots fifth octaves kick chords"
         SYNTH => "synthesizer synthesiser pad lead bass analog electronic"
         SAMPLER => "sample recording own sound audio file"
         DRUMS => "beat kit kick snare hi-hat 808 percussion"
@@ -1399,6 +1401,17 @@ priv const ORNAMENT_TEXTS: [str; 11] = [
     "How long the quick notes are: free of the tempo, or in time with the song. Try 1/32 for a fast trill.",
     "How fast the quick notes are when they are free of the tempo. 100 % is as in printed music.",
     "How much slower a trill begins before it reaches its speed. At 0 % it is even from the start.",
+]
+
+priv const BASSPLAYER_TEXTS: [str; 8] = [
+    "Which kind of bass line plays: Roots, Root and fifth, Octaves, Walking, Off the beat, With the kick, or Held.",
+    "Lowest MIDI key the bass line plays.",
+    "Highest MIDI key the bass line plays.",
+    "On lets the held chord notes pass through too; off leaves only the bass line.",
+    "How busy the bass line is: lower leaves more space, higher plays more beats.",
+    "How strictly the line sticks to chord roots and tones instead of passing steps.",
+    "Song chords when available follows the song's harmony; Held keys follows only what you hold.",
+    "How hard the bass notes play relative to your held chord.",
 ]
 
 priv const HUMAN_TEXTS: [str; 9] = [

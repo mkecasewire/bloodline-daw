@@ -31,6 +31,7 @@ from top to bottom, and always before the effects on the sound.
 - **Follow the chords** has every note fit the chords of the song. See [Chords of the song](chords.md).
 - **Canon** lets up to three voices follow what you play, as in a round. See below.
 - **Ornaments** adds trills, grace notes and turns to what you play. See below.
+- **Bass player** plays a bass line under held chords or the chords of the song. See below.
 
 ## Scale: stay in a scale
 
@@ -193,3 +194,16 @@ launcher and what you play, and they all play the same notes. The clips keep onl
 
 An ornament takes its time from its own note and never comes before it, because a key that you play live cannot sound before you
 press it. For the same reason the ornament of a long note begins only after you have held it for as long as **Long from** says.
+
+## Bass player: hold chords and a bass plays along
+
+Open **FX** on an instrument track, press **+ Add** and choose **Notes › Bass player**. Hold a chord, and it finds the root and plays
+a bass line in its own range (**Low key** to **High key**).
+
+- **Style** chooses **Roots**, **Root and fifth**, **Octaves**, **Walking** (which steps toward the next chord's root when the song
+  has chords), **Off the beat**, **With the kick** or **Held**.
+- **Chords too** lets the held chord notes pass through alongside the bass; without it only the bass plays, ready for its own track.
+- **Busy** sets how many beats play, **Strict** keeps closer to chord roots and tones, and **Source** switches between the chords of
+  the song (when available) and the held keys.
+
+It plays the same notes live, in the arrangement, in the launcher, frozen and exported, and stops cleanly when you let go.
