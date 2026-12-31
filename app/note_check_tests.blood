@@ -1,0 +1,93 @@
+namespace app;
+
+// One clip of quarters in C major on a synth, with a double, a tiny and a soft note and one far off the beat.
+priv fn faulty() -> (Rig, u32) {
+    let r = Rig.new()
+    let track = r.m.song.add_track("Keys") ?? 0
+    assert r.m.song.set_instrument(track, catalog.SYNTH).is_some()
+    let xs = [notes.Note { start: i.to_f64(), length: 0.9, pitch: 60, velocity: 0.7 } for i in 0..12u64]
+    xs.push(notes.Note { start: 12.0, length: 1.0, pitch: 62, velocity: 0.7 })
+    xs.push(notes.Note { start: 12.01, length: 1.0, pitch: 62, velocity: 0.7 })
+    xs.push(notes.Note { start: 13.0, length: 0.005, pitch: 65, velocity: 0.7 })
+    xs.push(notes.Note { start: 14.0, length: 0.5, pitch: 67, velocity: 0.02 })
+    xs.push(notes.Note { start: 15.06, length: 0.5, pitch: 84, velocity: 0.7 })
+    let clip = r.m.song.add_note_clip(track, "Part", 16.0, 16.0, xs) ?? 0
+    r.m.picked = [clip]
+    r.m.on_note_check(.Open)
+    r.redraw()
+    (r, clip)
+}
+
+test "a click in the list opens the note, marks its place and plays it" {
+    let (r, clip) = faulty()
+    assert r.controls("Doubles: 1").len() == 1 && r.controls("Tiny notes: 1").len() == 1 && r.controls("Off the beat: 1").len() == 1
+    r.click_on(0, "Off the beat: 1")
+    r.redraw()
+    r.press_button("C6 at 8.4.1 in Part")
+    let .Some(n) = r.m.notes else { assert false; return }
+    let mine = n.roll.chosen()
+    assert n.clip == clip && mine.len() == 1 && mine[0].pitch == 84 && std.f64.abs(r.m.marker - 31.06) < 0.000001
+    let y = n.roll.y_of(84)
+    assert y >= 0.0 && y < n.roll.grid_h() && r.m.menu is .NoteCheck
+}
+
+test "Repair does the clear ones in one undo step and leaves the rest in the list" {
+    let (r, clip) = faulty()
+    let before = (r.m.song.clip_notes(clip) ?? []).to_vec()
+    r.click_on(0, "Repair 2")
+    r.redraw()
+    let after = (r.m.song.clip_notes(clip) ?? []).to_vec()
+    assert after.len() == before.len() - 2 && r.controls("Doubles: 0").len() == 1 && r.controls("Nearly silent: 1").len() == 1
+    assert after.any({ n => n.pitch == 62 && n.length == 1.0 })
+    assert r.m.song.undo() && (r.m.song.clip_notes(clip) ?? []).to_vec() == before
+}
+
+test "what is meant to be so stays quiet while the clip is open" {
+    let (r, _) = faulty()
+    r.click_on(0, "Nearly silent: 1")
+    r.redraw()
+    r.press_button("G4 at 8.3.1 in Part")
+    r.redraw()
+    r.click_on(0, "Is meant so")
+    r.redraw()
+    assert r.controls("Nearly silent: 0").len() == 1
+    r.m.on_note_check(.Open)
+    r.redraw()
+    assert r.controls("Nearly silent: 0").len() == 1
+    r.m.menu = .None
+    r.m.notes = .None
+    r.m.on_note_check(.Open)
+    r.redraw()
+    assert r.controls("Nearly silent: 1").len() == 1
+}
+
+test "keys without a pad and notes outside the key are found, but no short drums" {
+    let r = Rig.new()
+    let track = r.m.song.add_track("Drums") ?? 0
+    assert r.m.song.set_instrument(track, catalog.DRUMS).is_some()
+    let low = catalog.DRUM_FIRST.to_i32() - 1
+    let clip = r.m.song.add_note_clip(track, "Beat", 0.0, 4.0, [notes.Note { start: 0.0, length: 1.0, pitch: low }, notes.Note { start: 1.0, length: 0.002, pitch: low + 1 }]) ?? 0
+    r.m.picked = [clip]
+    r.m.on_note_check(.Open)
+    r.redraw()
+    assert r.controls("Without a sound: 1").len() == 1 && r.controls("Tiny notes: 0").len() == 1
+    let keys = r.m.song.add_track("Keys") ?? 0
+    assert r.m.song.set_instrument(keys, catalog.SYNTH).is_some()
+    assert r.m.song.add_note_clip(keys, "Tune", 0.0, 4.0, [notes.Note { start: 0.0, length: 1.0, pitch: 61 }]).is_some()
+    assert r.m.song.set_song_key(.Some(session.SongKey { tonic: 0, scale: 0 }))
+    r.m.on_note_check(.Scope { scope: .Song })
+    r.redraw()
+    assert r.controls("Without a sound: 1").len() == 1 && r.controls("Outside key or chord: 1").len() == 1
+}
+
+test "a note of a launcher cell is found and opens under the launcher" {
+    let r = Rig.new()
+    let track = r.m.song.add_track("Keys") ?? 0
+    assert r.m.song.set_instrument(track, catalog.SYNTH).is_some()
+    let row = r.m.song.add_row("One") ?? 0
+    let cell = r.m.song.set_cell_notes(row, track, "Riff", 4.0, [notes.Note { start: 1.0, length: 1.0, pitch: 60, velocity: 0.01 }]) ?? 0
+    r.m.on_note_check(.Open)
+    r.redraw()
+    r.press_button("C4 at 1.2.1 in Riff")
+    assert r.m.launch.open && r.m.notes is .Some(n) && n.clip == cell && n.roll.chosen().len() == 1
+}

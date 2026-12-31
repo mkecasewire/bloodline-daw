@@ -131,8 +131,8 @@ under way. [More about saving](docs/guide/storage.md)
 - **MIDI:** choose **Import › Import MIDI** or drop a `.mid` file. Each part gets a track with a fitting instrument.
 - **Sheet music:** choose **Import › Import sheet music…** or drop a MusicXML file (`.musicxml`, `.mxl`) from MuseScore, Sibelius, Finale or
   Dorico. Repeats and endings are played out.
-- **REAPER:** choose **Import › Import REAPER project…** for its clips, tracks and folders. Effects, MIDI and automation stay behind. It
-  replaces the song you have open.
+- **REAPER:** choose **Import › Import REAPER project…** for its audio, notes, tracks, tempo, automation, sends and
+  VST3 plugins. A list says what stays behind.
 - **A video to score:** drop one video. It opens in a small window and keeps step with the song.
 
 [More about files and formats](docs/guide/files.md)
