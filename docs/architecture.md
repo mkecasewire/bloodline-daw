@@ -3155,7 +3155,7 @@ store as the output device. Pitch readings never enter the project.
 
 ## Host glue
 
-`web/blood-ui/` is a copy of `pkg/ui/web/js` from Blood 0.0.24 with a small, marked patch, because the original keeps its
+`web/blood-ui/` is a copy of `pkg/ui/web/js` from Blood 0.0.28 with a small, marked patch, because the original keeps its
 wasm instance private. Its `start` takes and returns:
 
 ```js

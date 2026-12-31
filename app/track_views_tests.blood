@@ -23,7 +23,7 @@ priv fn Rig.views_type(mut r: Rig, text: str) {
     let naming = r.m.menu is .TrackViews
     let field = if naming { r.m.views.name.clone() } else { r.m.views.field.clone() }
     // The text replaces what is there.
-    let change = ui.FieldChange { operation: .Type, selection: ui.FieldSelection { anchor: 0, caret: field.value.len() }, text: text.clone(), time_ns: r.t, basis: .Some(field.rev) }
+    let change = ui.FieldChange { operation: .Type, selection: ui.doc.Selection { anchor: 0, caret: field.value.len() }, text: text.clone(), time_ns: r.t, basis: .Some(field.rev) }
     r.views(if naming { .Name { change } } else { .Type { change } })
 }
 
