@@ -155,8 +155,8 @@ priv fn build_abc(mut m: Model, a: AbcImport) {
     if a.play { for x in accompany(t, a.chords) { song.tracks.push(x.clone()) } }
     let key: Option<session.SongKey> = .None
     if t.key is .Some(k) { key = .Some(abc_key(k)) }
-    let beside = Beside { chords: a.chords.clone(), lyrics: [session.LyricLine { text: w.text.clone(), beat: w.beat } for w in t.words], end: t.end }
-    let _ = m.place_song_with(t.title, song, [], "", key, abc_losses(a, t), a.x, a.y, beside)
+    let lines = [session.LyricLine { text: w.text.clone(), beat: w.beat } for w in t.words]
+    if m.place_sung(t.title, song, [], "", lines, key, a.chords, abc_losses(a, t), a.x, a.y) && !a.chords.is_empty() { m.chords.shown = true }
 }
 
 priv fn abc_key(k: abc.Key) -> session.SongKey {
@@ -170,17 +170,11 @@ priv fn abc_losses(a: AbcImport, t: abc.Tune) -> Vec<str> {
     out
 }
 
-// Puts chords and lyrics into the song while its parts come in.
-priv fn place_beside(mut m: Model, x: Beside, at: f64, mut left_out: Vec<str>) {
-    if !x.chords.is_empty() {
-        let chords = [session.SongChord { beat: c.beat + at, ..c } for c in x.chords if c.end() + at <= session.MAX_BEATS]
-        let before = m.song.chords().len
-        if before + chords.len() <= session.MAX_CHORDS && m.song.fill_chords(at, at + x.end, chords) { m.chords.shown = true } else { left_out.push("chords without room") }
-    }
-    if x.lyrics.is_empty() { return }
-    // Words of two songs in one list would have no order.
+// Puts the words into the lyrics while the parts come in. Words of two songs in one list would have no order.
+priv fn place_lines(mut m: Model, lines: [session.LyricLine], at: f64, mut left_out: Vec<str>) {
+    if lines.is_empty() { return }
     if !m.song.lyrics().is_empty() { left_out.push("the words, because the song has lyrics"); return }
-    if m.song.set_lyrics([session.LyricLine { text: l.text.clone(), beat: if l.beat is .Some(b) { .Some(b + at) } else { .None } } for l in x.lyrics]) { m.lyrics.lane = true } else { left_out.push("words without room") }
+    if m.song.set_lyrics([session.LyricLine { text: l.text.clone(), beat: if l.beat is .Some(b) { .Some(b + at) } else { .None } } for l in lines]) { m.lyrics.lane = true } else { left_out.push("words without room") }
 }
 
 // The accompaniment
@@ -256,7 +250,7 @@ priv fn abc_rows(m: Model, a: AbcImport, t: abc.Tune) -> Vec<(str, str)> {
     let out: Vec<(str, str)> = []
     for x in t.song.tracks { out.push((x.name.clone(), "${general_name(TUNE_SOUND)}, ${counted(x.notes.len(), "note")}")) }
     if !a.chords.is_empty() {
-        let over = if m.song.chords().is_empty() { "" } else { ", in place of those there now" }
+        let over = if m.song.chords().is_empty() { "" } else { ", if the song has none there" }
         out.push(("Chord track", "${counted(a.chords.len(), "chord")}$over"))
     }
     if !t.words.is_empty() && m.song.lyrics().is_empty() { out.push(("Lyrics", counted(t.words.len(), "line"))) }

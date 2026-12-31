@@ -304,6 +304,7 @@ pub fn read_score(data: [u8]) -> u32 {
         if t.controls.any({ c => !time(c.beat) || c.value > 127 }) || t.changes.any({ p => !time(p.beat) || p.number > 127 }) { return BAD_OUTPUT }
     }
     if total == 0 || total > scoreread.MAX_NOTES { return BAD_OUTPUT }
+    if m.chords.view_of().any({ c => !time(c.beat) || !time(c.length) || c.length == 0.0 || c.root > 11 || c.bass > 11 }) { return BAD_OUTPUT }
     if m.song.tempos.any({ t => !time(t.beat) || !time(t.bpm) || t.bpm == 0.0 }) || m.song.markers.any({ t => !time(t.beat) }) { return BAD_OUTPUT }
     if m.song.signatures.any({ s => !time(s.beat) || s.numerator == 0 || s.denominator == 0 }) || m.song.keys.any({ k => k.sharps < -7 || k.sharps > 7 }) { return BAD_OUTPUT }
     0
