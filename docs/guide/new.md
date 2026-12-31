@@ -878,6 +878,9 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Export and share
 
+- **Save the finished song as MP3 or FLAC too.** Finish for release now has every format of the export, with artist, album and
+  picture, and says if compressing lifted the peaks above the limit. [Finish for release…](app) Read more in
+  [Finish a mix for release](finish.md).
 - **Take layered instruments to REAPER, Ableton Live and AAF.** Each layer arrives as a track of its own beside the first, with the notes that
   it plays. [Save as REAPER project…](app) Read more in [Export](export.md).
 - **Send single tracks as MP3 or FLAC.** Every track on its own now comes in all formats of the whole mix. [Export

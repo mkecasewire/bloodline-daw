@@ -1085,6 +1085,7 @@ pub fn Model.reset_view(mut m: Model) {
     m.loop_hunt = LoopHunt {}
     m.forget_parts()
     m.drop_finish()
+    m.finish.ever = false
     m.drop_match()
     m.match_song.added = [0; 3]
     m.own.goal = .None

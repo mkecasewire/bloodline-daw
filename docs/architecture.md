@@ -1886,7 +1886,8 @@ app_day(h, year: u32, month: u32, day: u32) -> bool  the day by the person's clo
 app_lost_needs(h, mut out: [u8]) -> u32          the files and sources that the imports of the song still miss, as JSON like `app_live_needs`
 app_lost_build(h, ids: [u32]) -> bool            puts found audio in: one sample per source of the last `app_lost_needs`, 0 where there is none; false if a track is frozen
 app_live_report(h, mut out: [u8]) -> u32         what became of the last set as JSON: `notice`, `came`, `changed`, `left_out`; for tools/live_sets.mjs
-app_finish(h, state: u32, values: [f64], text: [u8]) -> bool    finishing the mix: 0 no result, text says why; 1 mixing and 2 working, with the part done; 3 done, with the numbers of `master_report`; false if the app did not ask
+app_finish(h, state: u32, values: [f64], text: [u8]) -> bool    finishing the mix: 0 no result, text says why; 1 mixing and 2 working, with the part done; 3 done, with the numbers of `master_report`; 4 a file was written, with 1 if its peaks are over the limit; false if the app did not ask
+app_finish_file(h, mut out: [u8]) -> u32         JSON of the format, bit rate and details for the file of effect `150`; writes only if `out` holds it
 app_tracks_json(h, mut out: [u8]) -> u32         tracks to put into a file (effect 144) or to add (146); bytes needed
 app_tracks_open(h, name: [u8], json: [u8], audio: [u32]) -> bool     previews a file's tracks; `audio` lists the recordings that came with it
 app_tracks_audio(h, mut out: [u32]) -> u32       pairs of a sample id in the plan and one in the previewed file; numbers needed
@@ -2069,7 +2070,7 @@ Own sample folders: `216` show what is kept (−1), choose a new folder (0) or o
 Kits from a folder: `305` choose a folder (0), take the one with id arg from the list of sounds, or read what a kit needs (−1).
 
 Finishing effects: `148` starts, with 1000 × target (0 streaming, 1 loud, 2 quiet, 3 keep the level) + percent, `149` plays
-the result (0 stop, 1 before, 2 after), `150` gives up the work or the result (0) or saves it to a WAV file (1).
+the result (0 stop, 1 before, 2 after), `150` gives up the work or the result (0) or saves it as `app_finish_file` says (1).
 
 Cursors: `0` plain, `1` move, `2` trim, `3` fade, `4` track height, `5` seek or select time, `6` scroll, `7` change a value
 up and down. `web/blood-ui/host.js` asks after every step and turns them into CSS cursors.
@@ -3524,6 +3525,8 @@ master_close(h) -> bool
 `web/master.js` first compares the song's length with the computer's memory (48 bytes a frame, at most half of it) and refuses
 before starting. It keeps both versions in memory, not in storage, until the settings are changed, another project is
 opened or the page closes. For comparing, it turns down the louder one and plays both in step from the song's position.
+`encodeFile` in `web/wav.js` writes the file in any format of the export, with the details of `app_finish_file`. MP3, Opus and AAC files
+are decoded once and measured, because their peaks can lie above the limit; the panel then says so.
 
 ## Matching a song
 
