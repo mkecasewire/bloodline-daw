@@ -1,6 +1,6 @@
 // Connects app.wasm to the browser. See "Host glue" in docs/architecture.md.
 import { appModule } from './app-module.js'
-import { copyChapters } from './chapters.js'
+import { copyChapters, copyDetails } from './chapters.js'
 import { openAlbum } from './album.js'
 import { convertApp, createConvertFiles } from './convert-files.js'
 import { createChordSound } from './chord-sound.js'
@@ -443,7 +443,7 @@ async function loadGuide() {
     throw Error('Could not load the guide. Please try again.', { cause })
   }
   link.insertAdjacentHTML('beforebegin', html)
-  return createGuide(guide, surface, runCommand)
+  return createGuide(guide, surface, runCommand, { seen: () => settings.get('newsRead'), see: (entries) => settings.set('newsRead', entries) })
 }
 const overlay = document.getElementById('drop')
 const notice = document.getElementById('error')
@@ -654,6 +654,8 @@ async function sayFirst(text) {
 function tellNews(returning) {
   const entries = listNews(guide)
   const seen = settings.get('news')
+  // What is marked on the page itself. Nothing is on the first visit, nor for somebody who comes from a version without marks and news.
+  if (!Array.isArray(settings.get('newsRead'))) settings.set('newsRead', Array.isArray(seen) ? seen : entries)
   // Versions before this one stored nothing, so a stored song tells who was here before.
   if (!Array.isArray(seen) && !returning) return settings.set('news', entries)
   const line = newsLine(entries, Array.isArray(seen) ? seen : [])
@@ -2067,6 +2069,7 @@ function perform(effect, argument) {
       if (argument === 1) return copyChapters(settings.parts, download, inform)
       if (argument === 2) return finerTrial(settings)
       if (argument === 3) return startVersions(settings)
+      if (argument === 4) return copyDetails(settings.sheet, download, inform)
       saveExportPrefs(raw)
       return startExport(settings)
     }
@@ -5719,7 +5722,7 @@ async function startVersions(settings) {
       async film({ sound, words, title, seconds }, report) {
         const [{ singAlong }, { filmFile }] = await Promise.all([import('./sing-along.js'), import('./film-export.js')])
         const { file, film: read } = await singAlong({ words, title, seconds, signal }, report)
-        return filmFile({ file, film: read, sound, start: 0, whole: false, tags: tagsOf({ ...settings, title: `${title} (Sing-along)`, parts: [] }, song.picture), signal })
+        return filmFile({ file, film: read, sound, start: 0, whole: false, tags: tagsOf({ ...settings, title: `${title} (Sing-along)`, parts: [], isrc: '', lyrics: '' }, song.picture), signal })
       },
       zip: (files) => zipFiles(files, () => {}, signal),
       download: (file, name) => { signal.throwIfAborted(); download(file, name) },

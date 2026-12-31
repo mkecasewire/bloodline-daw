@@ -6,6 +6,9 @@ After an update, a line at the bottom left names what was added. The buttons on 
 need a clip or a track first, and the line at the bottom then says which. To return here, open the project menu, choose
 **Guide** and then **Pages › What is new**.
 
+Entries marked **New** came since you last read this page to its end. **Only these** hides the others, and **Mark all as seen**
+takes the marks away.
+
 All of this came between 29 and 31 December 2026. It is sorted by what you may want to do, with the newest or most useful first.
 
 ## Ten good ones to start with
@@ -21,8 +24,9 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 - **Let a drummer play through your song.** It follows the named parts, quiet in the verse and open in the chorus,
   with fills in between. Choose from 14 styles, and change the notes as you like. [Drummer…](app) See [Ideas, drummer
   and drum steps](ideas.md).
-- **Make a whole song from eight bars.** Select 4 to 32 bars, choose a plan such as a club track of five minutes, and
-  change in a picture which track plays when. [Make a song from this…](app) See [Build the whole song](song-parts.md).
+- **Make a whole song from eight bars.** Select 4 to 32 bars and press one button for a rough song of two and a half
+  minutes. Hear three proposals first, or choose another plan and change in a picture which track plays when. [Make a
+  song from this…](app) See [Build the whole song](song-parts.md).
 - **Build one good take from several.** Sing a part again and again with the loop on, then drag over the best part of
   each take. Select the clip first. [Show or hide takes](app) See [Recording](recording.md).
 - **Listen to four parts of a recording.** Try drums, bass, voice and the rest, then add them as a group. [Split into
@@ -197,6 +201,9 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Sing and record
 
+- **Sing word by word.** Karaoke files and `.lrc` files with a time for each word keep those times, and the words change colour as they are
+  sung: in the large view, in videos and on the page to listen. Two singers come in with their names, and old Japanese files are
+  readable. Read more in [Lyrics](lyrics.md).
 - **Record without a hand at the computer.** Bloodline waits until you play, begins half a second before that, and ends when
   you are quiet. Each piece becomes a clip or a take. [Wait for sound…](app) See [Recording](recording.md).
 - **Build a beat in rounds on a plugin or a hardware synth.** With **Add to the clip**, VST3 instruments and synths outside the computer
@@ -895,6 +902,8 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Export and share
 
+- **Send a song to shops with all they ask for.** Click **Details…** in the export for the composer, year, genre, ISRC and more. They stay with
+  the song, go into the files, and can be copied as text for a form. [Export song or tracks as WAV…](app) Read more in [Export](export.md).
 - **Give a song away without its secrets.** A copy for somebody else can leave out the original of covered words, other
   takes, sound beyond the clips, notes to yourself and the names of your files. [Save a copy for somebody else…](app)
   See [Swap tracks with a friend](sharing.md).
@@ -1024,6 +1033,8 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Find your way
 
+- **See at once what an update added.** On this page, **New** stands before what came since you last read it, and
+  **Only these** hides the rest. See [Your first song](README.md).
 - **Say what went wrong, without giving anything away.** Click **?** and choose **Something went wrong…** for a text
   with the version, your browser and the last steps, but no names, words or notes. You read it, change it, and copy or
   save it yourself. [Something went wrong…](app) See [Your first song](README.md).

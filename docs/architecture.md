@@ -312,7 +312,7 @@ Songs from before have 4 settings, or 13 with eight sliders; the count is what t
 - Deleting takes: `take_cut` says which parts of the recording stay, `web/takes-worker.js` writes them one after the other through the clip tools, and
   `drop_takes` moves the clips there. The old recording stays while the history uses it. On tracks edited together `takes_together` names a clip of
   each recording. The worker makes one after the other, and `drop_takes_together` moves all clips after the last, as one undo step.
-- Saved files have version 136, and versions 1 to 135 still open. The number must rise with every new stored field, because
+- Saved files have version 138, and versions 1 to 137 still open. The number must rise with every new stored field, because
   unknown fields are skipped without an error. A file may have 112 MiB, and an import whose waveform would not fit is refused.
 - Since version 131 a sample may have `covers`: the recording it was made from, where it begins in that one, and the places that are covered; see
   `session/covers.blood`. They belong to the audio, so undo leaves them alone and brings back the recording that has none. An original stays while a
@@ -739,12 +739,26 @@ its own with one strummed clip on Strings, and `web/grip-sound.js` plays it.
 - `LyricLine.chords` (since version 123, absent when empty) holds at most 64 chords, each with the letter it stands before, counted in
   characters, and a name of at most 24 bytes. They exist only where somebody dragged one on the sheet or opened ChordPro; any other line
   takes its chords from `Project.chords` when the sheet is made. Changing the words of a line keeps them, at most at its end.
-- `session/lyrics_files.blood` reads LRC, SubRip and text, of at most 1 MiB in UTF-8, and writes them. Tags in a file stay text.
+- `LyricLine.words` (since version 137, absent when empty) holds at most 256 `WordTime`s: the letter a word or syllable stands before and
+  the beats after its line begins, so words go wherever their line goes. Only a line with a beat has any. `LyricLine.sung` says how many
+  letters have begun at a beat. `order_lyrics` moves the lines with the parts of the song, also when it is fitted to a length.
+- `session/lyrics_files.blood` reads LRC, SubRip and text, of at most 1 MiB in UTF-8, and writes them. `<00:12.34>` in a timed line of LRC is
+  the time of a word; other tags in a file stay text. The app turns Shift-JIS into UTF-8 before.
 - `app/lyrics.blood` has the panel, the lane, the lines over a chosen recording and the large view. `check_lyrics` keeps the panel
   in step with undo and with playback. The words are drawn as text everywhere and never become markup.
 - `app/song_sheet.blood` makes the rows of the sheet with words and chords, moves chords to another key or a capo, and writes and reads
   ChordPro. Effect `340` opens it: `web/song-sheet.js` places the rows on pages and prints them. Key and capo are only arguments of
   `app_song_sheet` and never change the song.
+
+## Details of the song in `session`
+
+`Project.details` (since version 138, absent when empty) holds what shops ask about the song: `session/song_details.blood`. `set_song_details`
+tidies the texts and replaces all in one undo step. It refuses an ISRC, year or number of a wrong form, and so does loading. No plan holds
+them, freezing ignores them, and a template loses the title, number and ISRC. `app/song_details.blood` has the panel; `check_details` keeps
+what was typed once the panel is closed, and fills the fields again after undo.
+
+`last_artist` and `last_album` are the remembered ones: they fill in a song without details and are stored as `own_artist` and `own_album`,
+never those of the open song. A field that is empty here takes the artist, the composer or the ISRC of the credits into the files.
 
 ## Credits in `session`
 
@@ -1521,8 +1535,9 @@ One pass of the mix can fill several files (`exportFiles` in `web/wav.js`). `als
 `format`. `range: "parts"` with `parts` (name, start and end in seconds, and the tempo if it is steady) gives a file for each
 part, and all of them get the same gain. Without `rings` the parts are cut out of the mix, so joined they are the whole song
 sample for sample. With `rings` each part is played alone until it has died away. The page packs several files into one ZIP
-(`web/export-zip.js`), and nothing is downloaded before all are finished. `web/file-tags.js` writes title, artist, album, year,
-picture, tempo and key: ID3v2.3 and a LIST chunk after the audio of a WAV, Vorbis comments in FLAC and Opus, and `ilst` in M4A.
+(`web/export-zip.js`), and nothing is downloaded before all are finished. `web/file-tags.js` writes the details of the
+song, picture, tempo and key: ID3v2.3 with a LIST chunk and the ISRC in `axml` after the audio of a WAV, Vorbis comments in FLAC and Opus, and
+`ilst` in M4A. The words of the song (`lyrics` in the settings, empty unless the person ticked them) go into MP3 and FLAC only.
 A new format needs its writer there and its reader in `web/tags.js`.
 
 `web/encode.js` makes an MP3 with `mp3.wasm` in the thread that calls it, for an export the worker, and puts the ID3 tag before it:
@@ -1926,11 +1941,11 @@ app_file_ready(h)                                the host has a project file; as
 app_file_saved(h, revision: u64)                 a project file holds the project as it was at this `app_revision`
 app_export_formats(h, mask: u32)                 compressed formats the browser can write: bit 0 Opus, bit 1 AAC
 app_export_load(h, json: [u8]) -> bool           restores remembered export dialog choices; false leaves them untouched
-app_listening_info(h, mut out: [u8]) -> u32      request 258, the title, top-level groups, named parts and seconds as JSON
+app_listening_info(h, mut out: [u8]) -> u32      request 258, the title, top-level groups, named parts, seconds and timed lyrics as JSON
 app_credits(h, mut out: [u8]) -> u32             title, credits, tracks that play and recordings in use as JSON; bytes needed
 app_credits_set(h, json: [u8]) -> bool           replaces the credits, one undo step
 app_credits_leave(h) -> bool                     takes them out of a song for others unless they may stay; true if there were any
-app_song_video(h, mut out: [u8]) -> u32          request 350, name, artist, length, start marker and timed lyrics for a video to post, as JSON
+app_song_video(h, mut out: [u8]) -> u32          request 350, name, artist, length, start marker and timed lyrics, with the times of their words, for a video to post, as JSON
 app_fit_name(h, mut out: [u8]) -> u32            request 308, the name of the variant for a song of another length; 0 bytes if nobody asked
 app_fit_length(h, go: bool) -> bool              the long song is kept, so the open one takes its new length; with false it stays
 app_listening_jump(h, seconds: f64) -> bool       moves the start marker to a note from a listener, refused while recording
@@ -1963,7 +1978,7 @@ app_transport_state(h, mut out: [f64]) -> u32    [playing, bpm, whether it goes 
 `app_import_end` completes nothing by itself: a sample is ready once every declared frame has been fed. The first audio
 of a project that still has the default tempo sets the tempo, if one was recognised.
 
-Effects: `1` play from arg seconds, `2` stop, `3` seek to arg seconds, `4` choose audio files, `5` start export with `app_export_settings` (2 the versions of `app_versions_job`),
+Effects: `1` play from arg seconds, `2` stop, `3` seek to arg seconds, `4` choose audio files, `5` start export with `app_export_settings` (4 copy the details as text, 2 the versions of `app_versions_job`),
 `6` load the demo project, `7` start a new project (the host clears stored samples), `11` choose an Ableton Live set, `12`
 choose the folder with its audio (arg 0), take the files that have only the right name (1) or choose the folder for all that `app_lost_needs` names (2), `13` convert that audio and build the project,
 `14` measure the main track (arg 1 start or start again, 0 stop), `15` measure the file an export would write, `16` stop the running export, `225` hide and check the song’s video on opening Export (0, answered with `app_export_film`) or restore its window on closing (−1), `226` choose the picture for exports (0) or remove it (1), `24` save a copy to a project file, `25`
@@ -4095,9 +4110,11 @@ keeping go the same way. The page has no recordings to hold for it (`offered` in
   drawn together, and slides under clips that follow the tempo become steps with every beat within 5 ms.
 - The drum machine has the keys 36 to 51. The second kick, crash and ride of General MIDI go to the first ones; other drums
   keep their note but are silent.
-- `midi/words.blood` finds the words, in lyric events or in text events that are marked as words, and `word_lines` joins the syllables of one
-  track to lines. `Song.lyrics` has the syllables, which are Latin-1 (with the letters of Windows) unless all of them are UTF-8. `app/midi_words.blood`
-  makes them the lyrics of the song, asks first if it has some, and exports lines that have a time as one lyric event each.
+- `midi/words.blood` finds the words, in lyric events or in text events that are marked as words, and `Song.word_lines` joins the syllables to
+  lines with a time for each syllable. `Song.lyrics` has the syllables of one singer, and `Song.singers` those of everyone if several tracks have
+  different words. A track is UTF-8 if all its bytes together are, else Shift-JIS (`midi/shift_jis.blood`) if they fit and have kana, else
+  Latin-1 with the letters of Windows. `app/midi_words.blood` makes the lines the lyrics of the song, asks first if it has some, and exports
+  those that have a time, with one lyric event for each word that has one.
 - An export holds the notes as they are heard: cut at the end of their clip and without muted notes. Drum machines use
   channel 10 and the other tracks share the remaining 15.
 - `app/midi_fingers.blood` reads and writes MPE: a source track that begins with the announcement of a zone (registered parameter 6) and has
@@ -4139,6 +4156,9 @@ Whatever a person can newly do gets an entry in `docs/guide/new.md`, first in th
 sentence, how to try it, and a button `[Name of the command](app)` where the search has one. `web/help.js` compares the bold
 sentences with those in the setting `news`, which holds what was there when the person last read or closed the line. On a first visit all of them are
 stored and nothing is told. `app/news.blood` shows the line in the status bar.
+
+The page itself marks the entries that are not in the setting `newsRead`, compared in the same way. That one holds what was there when the
+person last reached the end of the page or pressed **Mark all as seen**; it begins as a copy of `news`, or with everything.
 
 ### What a control does
 
