@@ -495,6 +495,7 @@ const CALLS = {
     app_tune_notes: ['h', 'id', 'plan'],
     app_paint_found: ['h', 'id', 'map'],
     app_voice_found: ['h', 'id', 'map'],
+    app_cover_found: ['h', 'id', 'map'],
     app_paint_view: ['h', 'out64'],
     app_mix_check: ['h', 'time', 'text'],
     app_start_levels: ['h', 'time', 'text'],

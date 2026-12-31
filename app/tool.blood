@@ -86,6 +86,7 @@ priv fn tool_action(mut m: Model, action: ToolAction) {
             m.ask(67, 0.0)
         }
         .Apply if ready => {
+            if uncover(mut m) { return }
             m.tool.applying = true
             m.tool.progress = 0.0
             m.ask(67, 1.0)

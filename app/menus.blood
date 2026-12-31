@@ -112,6 +112,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .Support => support_panel(mut v, m)
         .PaintOut => paint_panel(mut v, m)
         .Voice => voice_panel(mut v, m)
+        .Cover => cover_panel(mut v, m)
         .HearNotes => hear_panel(mut v, m)
         .Beats => beats_panel(mut v, m)
         .Zones { .. } => zones_panel(mut v, m)

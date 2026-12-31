@@ -8,6 +8,9 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 
 ## 31 December 2026
 
+- **Make a clean version for the radio.** Drag over a word and put silence, a tone, the word backwards, a dull version or the music alone
+  over it. The places stay in a list, to change or take back later. [Cover a word…](app) Read more in
+  [The arrangement](arrangement.md).
 - **Hold a chord with no hands.** The new effect **Hold** keeps notes after you let go, until the next chord or until you press their
   keys again, or adds a bass note to all you play. Read more in [Notes](notes.md).
 - **Open scores of MuseScore as they are.** Drop a `.mscz` file of MuseScore 3 or 4 on the arrangement. Chord names, repeats, words

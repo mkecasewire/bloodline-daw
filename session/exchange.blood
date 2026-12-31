@@ -153,10 +153,11 @@ priv fn bring(mut s: Session, file: [u8], samples: [(u32, u32)], in_time: bool) 
         s.p.bpm = other.p.bpm.clone()
         s.p.beats_per_bar = other.p.beats_per_bar.clone()
     }
+    // The original of a covered recording does not come along, and its old id means something else here.
     for x in other.samples {
         if !has(new, x.id) { continue }
         sources.push((x.id, s.next_sample))
-        s.samples.push(Sample { id: s.next_sample, ..x.clone() })
+        s.samples.push(Sample { id: s.next_sample, covers: .None, ..x.clone() })
         s.next_sample += 1
     }
     for x in other.lists {

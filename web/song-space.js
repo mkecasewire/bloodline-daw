@@ -31,6 +31,8 @@ export function readAudio(json) {
     const listed = new Set(samples.map(({ id }) => id))
     const used = new Set()
     named(project, used)
+    // The original of a recording with covered places stays as long as that one is used.
+    for (const { id, covers } of samples) if (covers && used.has(id)) used.add(covers.sample)
     return {
       bytes: json.length,
       unused: new Set([...listed].filter((id) => !used.has(id))),
