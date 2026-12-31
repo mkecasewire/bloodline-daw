@@ -41,7 +41,8 @@ test "a drum program goes on a drum machine with its choke groups in one undo st
     assert d.params[2] == 0.25 && d.params[3] == 0.5 && d.params[9] == 0.0
     // The group's number is beyond what the drum machine has.
     assert d.params[2 * at + 9] == 1.0 && d.params[3 * at + 9] == 1.0 && d.params[2 * at + 1] == -3.0
-    assert d.samples[8] == 0 && d.params[at] == catalog.PAD_SAMPLE.to_f64()
+    // An empty pad on the key of a hat stops nothing.
+    assert d.params[6 * at + 9] == 0.0 && d.samples[8] == 0 && d.params[at] == catalog.PAD_SAMPLE.to_f64()
     assert m.song.undo() && m.song.project().tracks.is_empty()
 }
 

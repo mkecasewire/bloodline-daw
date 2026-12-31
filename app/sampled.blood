@@ -337,7 +337,7 @@ priv fn sampled_command(mut m: Model, msg: SampledMsg) {
         .Load { index } => { let _ = load_sound(mut m, index) }
         .Parts => { let _ = load_players(mut m) }
         .Recordings => m.ask(CHOOSE_RECORDINGS, 0.0)
-        .Mpc { msg } => mpc_command(mut m, msg)
+        .Mpc { msg: of } => mpc_command(mut m, of)
     }
 }
 

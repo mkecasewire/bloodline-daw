@@ -100,7 +100,7 @@ priv fn add_mpc_drums(mut m: Model, name: str, p: multisample.MpcProgram, ids: [
     for bank in 0..multisample.MPC_PADS / multisample.MPC_BANK {
         let pads = [pad for pad in p.pads if pad.number / multisample.MPC_BANK == bank]
         if pads.is_empty() { continue }
-        let title = if bank == 0 { name.clone() } else { "$name ${mpc_letter(bank)}" }
+        let title = if bank == 0 { "$name" } else { "$name ${mpc_letter(bank)}" }
         let into = if done.is_empty() { old } else { Option<u32>.None }
         let track = into ?? m.song.add_track(title) ?? 0
         if !mpc_drums(mut m, track, p, pads, ids, about) {
@@ -129,7 +129,11 @@ priv fn mpc_drums(mut m: Model, track: u32, p: multisample.MpcProgram, pads: [mu
     let device = m.song.set_instrument(track, catalog.DRUMS) ?? return false
     let groups = mpc_groups(p, pads)
     // A pad that the program does not use is silent.
-    for k in 0..catalog.DRUM_PADS { if !m.song.set_device_param(device, k * catalog.PAD_PARAMS, catalog.PAD_SAMPLE.to_f64()) { return false } }
+    for k in 0..catalog.DRUM_PADS {
+        let at = k * catalog.PAD_PARAMS
+        // Without the choke group that a new drum machine has for its hats, an empty pad stops nothing.
+        if !m.song.set_device_param(device, at, catalog.PAD_SAMPLE.to_f64()) || !m.song.set_device_param(device, at + catalog.pad_choke(catalog.DRUMS), 0.0) { return false }
+    }
     for pad in pads {
         let k = (pad.number % multisample.MPC_BANK).to_u32()
         let steps = p.steps(pad)

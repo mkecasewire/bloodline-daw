@@ -37,7 +37,7 @@ pub struct MpcProgram {
     pub left_out: Vec<LeftOut>
     /// Whether each recording is in the selection.
     pub found: Vec<bool>
-    /// Some envelope times, filter frequencies or missing root keys are estimates.
+    /// Some envelope times or filter frequencies are estimates.
     pub estimated: bool
 }
 
@@ -280,7 +280,7 @@ priv fn MpcReader.finish(mut r: MpcReader, path: str, files: [str]) fails { Erro
     // 0 takes turns, 1 goes by strength, 2 is by chance.
     let play = if count == 1 { 1.0 } else { mpc_number(r.own, "ZonePlay", 1.0, 0.0, 100.0, mut r.lost) }
     let by_chance = play == 2.0
-    if by_chance && r.drums { r.lost.add("layers by chance, which take turns instead") }
+    if by_chance && r.drums { r.lost.add("layers by chance (they take turns)") }
     if play > 2.0 { r.lost.add("another order of layers") }
     if r.drums {
         let one = mpc_on(r.own, "Mono", false) || mpc_number(r.own, "Polyphony", 0.0, 0.0, 1000.0, mut r.lost) == 1.0
@@ -348,7 +348,7 @@ priv fn MpcReader.zone(mut r: MpcReader, layer: Map<str, str>, recording: u64) -
     }
     // One more than the key; 0 is none.
     let root = mpc_number(layer, "RootNote", 0.0, 0.0, 128.0, mut r.lost)
-    if root == 0.0 { r.estimated = true; r.lost.add("root keys, which the file does not name: middle C is used") }
+    if root == 0.0 { r.lost.add("root keys (middle C is used instead)") }
     z.root = if root == 0.0 { 60.0 } else { root - 1.0 }
     z.key_track = if mpc_on(layer, "KeyTrack", true) { 100.0 } else { 0.0 }
     z
