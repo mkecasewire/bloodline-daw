@@ -1,0 +1,153 @@
+/// Tests for "Match the timing…", with the test in the place of the host.
+namespace app
+
+// The lead on A at beat 8 and a double on B, a little later, with the panel open.
+priv fn timing_rig() -> (Rig, u32, u32) {
+    let r = Rig.new()
+    let sound = sample(mut r.m, "Double", 1.5)
+    let lead = [c.id for c in r.m.song.project().clips if c.start == 8.0][0]
+    let double = r.m.song.add_clip(r.m.song.project().tracks[1].id, sound, 8.5) ?? 0
+    r.m.picked = [lead, double]
+    r.m.menu = .Lane { x: 400.0, y: 200.0 }
+    r.redraw()
+    r.press_button("Edit audio")
+    r.press_button("Match the timing…")
+    assert r.m.menu is .Words && asked(mut r) == "109:-1"
+    (r, lead, double)
+}
+
+// Answers with a recording that begins 0.1 s before the clip and ends 0.05 s behind it.
+priv fn timing_made(mut r: Rig) -> u32 {
+    let made = sample(mut r.m, "Double, in time", 1.65)
+    assert take_words_found(mut r.m, 0, [0.1, 0.05, 0.12, 0.7, 1.0])
+    assert take_words(mut r.m, 1.0, [made])
+    r.redraw()
+    made
+}
+
+test "a double that is kept has the new sound, in one undo step, and the lead and the old recording stay" {
+    let (r, lead, double) = timing_rig()
+    let made = timing_made(mut r)
+    let before = r.m.song.save()
+    let count = r.m.song.samples().len()
+    let .Some(old) = r.m.song.clip(double) else { return assert false }
+    let was = old.to_owned()
+    let .Some(first) = r.m.song.clip(lead) else { return assert false }
+    let led = first.to_owned()
+    r.press_button("Apply")
+    let .Some(c) = r.m.song.clip(double) else { return assert false }
+    assert r.m.menu is .None && r.m.notice == "1 double sings in time with the lead." && r.m.song.clip(lead) == .Some(led)
+    // 120 beats a minute: 0.1 s are 0.2 beats.
+    assert c.sample == made && (c.start - 8.3).abs() < 0.000001 && c.offset.abs() < 0.000001 && (c.dur - 1.65).abs() < 0.000001
+    assert r.m.song.samples().len() == count && r.m.song.sample(was.sample).is_some()
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == before
+}
+
+test "the host hears what to compare, and any clip can lead" {
+    let (r, lead, double) = timing_rig()
+    let text = words_request(r.m)
+    assert text.contains("{\"lead\":{\"clip\":$lead,\"times\":[4.0,0.0,") && text.contains("\"doubles\":[{\"clip\":$double,\"times\":[4.25,0.0,")
+    // The clip before it on the track ends at beat 8, a quarter of a second earlier.
+    assert text.contains("\"before\":0.2,\"after\":0.2,") && text.contains("\"limit\":0.2,\"amount\":0.8")
+    press_on(mut r, "Move at most up", 0)
+    press_on(mut r, "How close up", 0)
+    assert words_request(r.m).contains("\"before\":0.25,\"after\":0.3,") && words_request(r.m).contains("\"limit\":0.3,\"amount\":0.9")
+    press_on(mut r, "Lead up", 0)
+    assert words_request(r.m).contains("{\"lead\":{\"clip\":$double,")
+}
+
+test "lead and double play alone, before and after, and leave nothing behind" {
+    let (r, _, double) = timing_rig()
+    let made = timing_made(mut r)
+    let _ = r.m.song.add_track("C")
+    let before = r.m.song.save()
+    let clips = r.m.song.project().clips.clone()
+    r.press_button("After")
+    let tracks = r.m.song.project().tracks
+    assert r.m.clock.playing && tracks[0].solo && tracks[1].solo && !tracks[2].solo && r.m.song.project().loop_on
+    assert r.m.song.clip(double) is .Some(c) && c.sample == made
+    assert r.m.saved() == before
+    r.press_button("Before")
+    assert r.m.clock.playing && r.m.song.clip(double) is .Some(d) && d.sample != made
+    r.press_button("Only these tracks")
+    assert !r.m.song.project().tracks[0].solo
+    r.press_button("Before")
+    assert !r.m.clock.playing && r.m.menu is .Words && r.m.song.save() == before
+    r.press_button("After")
+    r.key(0, 27.0)
+    // The recording that nobody kept is gone too.
+    assert r.m.menu is .None && r.m.song.project().clips == clips && r.m.song.sample(made).is_none() && !r.m.song.in_gesture()
+    assert !r.m.song.project().tracks[0].solo && !r.m.song.project().loop_on
+}
+
+test "Before and After loop over the lead and both versions of the double" {
+    let (r, lead, _) = timing_rig()
+    let _ = timing_made(mut r)
+    let .Some(c) = r.m.song.clip(lead) else { return assert false }
+    let end = std.f64.max(11.6, c.end(r.m.bpm()))
+    for name in ["Before", "After"] {
+        r.press_button(name)
+        let p = r.m.song.project()
+        assert p.loop_on && (p.loop_start - 8.0).abs() < 0.000001 && (p.loop_end - end).abs() < 0.000001
+    }
+    // Another clip leads: the new recording begins at 8.3 and ends at 11.6, outside the double.
+    r.m.words.clips[0].start = 9.0
+    r.m.words.clips[0].dur = 0.5
+    let (from, to) = words_range(r.m)
+    assert (from - 8.3).abs() < 0.000001 && (to - 11.6).abs() < 0.000001
+}
+
+test "a fader of a MIDI controller ends After and keeps only its own change" {
+    let (r, lead, _) = timing_rig()
+    let made = timing_made(mut r)
+    let track = r.m.song.project().tracks[0].id
+    let clean = r.m.song.project().to_owned()
+    let steps = r.m.song.step_counts().0
+    r.press_button("After")
+    assert r.m.song.project() != clean
+    assert r.m.control_gesture(0, 1, track, 0.0) && r.m.control_gesture(1, 1, track, 0.25)
+    // The panel has not heard of it yet, and the host may answer now.
+    assert !r.m.trying_words() && r.m.saved() == r.m.song.save()
+    try_words(mut r.m)
+    assert r.m.words.trial.is_none() && r.m.song.in_gesture()
+    assert r.m.control_gesture(2, 1, track, 0.0)
+    r.key(0, 27.0)
+    let p = r.m.song.project()
+    assert r.m.menu is .None && !r.m.clock.playing && r.m.song.sample(made).is_none() && r.m.song.clip(lead).is_some()
+    assert p.clips == clean.clips && p.loop_on == clean.loop_on && p.loop_start == clean.loop_start && p.loop_end == clean.loop_end
+    assert p.tracks.view_of().all({ t => !t.solo }) && p.tracks[0].gain != clean.tracks[0].gain && r.m.song.step_counts().0 == steps + 1
+    assert r.m.song.undo() && r.m.song.project() == clean
+}
+
+test "recordings that are not kept go away, and answers that do not fit are refused" {
+    let (r, _, _) = timing_rig()
+    let count = r.m.song.samples().len()
+    let _ = timing_made(mut r)
+    let _ = asked(mut r)
+    press_on(mut r, "How close down", 0)
+    assert r.m.song.samples().len() == count && asked(mut r) == "109:-1"
+    for bad in [[0.0f64, 0.0, std.f64.NAN], [0.0, -1.0, 0.0]] { assert !take_words_found(mut r.m, 0, bad) }
+    assert !take_words_found(mut r.m, 0, [0.0, 0.0]) && !take_words_found(mut r.m, 0, [0.0, 0.0, 0.0, 1.0])
+    assert !take_words_found(mut r.m, 1, [0.0, 0.0, 0.0]) && !take_words(mut r.m, 1.0, []) && !take_words(mut r.m, std.f64.NAN, [])
+    // Nothing goes with the lead: there is nothing to apply.
+    assert take_words_found(mut r.m, 0, [0.0, 0.0, 0.0, 0.0, 1.5]) && !take_words(mut r.m, 1.0, [900]) && take_words(mut r.m, 1.0, [0])
+    r.redraw()
+    r.press_button("Apply")
+    assert r.m.menu is .Words && words_said(r.m.words.clips[1], r.m.words.made[0]).contains("stays as it is")
+    press_on(mut r, "How close down", 0)
+    assert take_words(mut r.m, -1.0, [])
+    r.redraw()
+    let _ = asked(mut r)
+    r.press_button("Retry")
+    assert asked(mut r) == "109:-1"
+    r.key(0, 27.0)
+    assert asked(mut r) == "110:-1" && words_request(r.m) == "" && !take_words(mut r.m, 1.0, [0])
+}
+
+test "matching the timing needs a lead and a double" {
+    let r = Rig.new()
+    r.m.picked = [r.m.song.project().clips[0].id]
+    r.m.on_words(.Open)
+    assert r.m.menu is .None && r.m.notice == "Select the lead first, then the doubles."
+}

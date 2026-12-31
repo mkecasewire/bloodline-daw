@@ -7,6 +7,8 @@ pub struct ReaperImport {
     /// `left_out` of the set also has what the import itself changes and leaves out, after the first `read` lines.
     pub set: reaper.Set
     pub found: Vec<bool>
+    /// For an Ardour session the file with the right channel of each one, or an empty name.
+    pub rights: Vec<str> = []
     pub page: u64 = 0
     pub importing: bool = false
     pub read: u64 = 0
@@ -14,10 +16,11 @@ pub struct ReaperImport {
 
 /// Actions of the project picker and the import summary.
 @derive(Copy, Eq)
-pub enum ReaperMsg { Choose, Add { folder: bool }, Page { page: u64 }, Build }
+pub enum ReaperMsg { Choose, Ardour, Add { folder: bool }, Page { page: u64 }, Build }
 
 priv fn reaper_command(mut m: Model, msg: ReaperMsg) {
     if msg is .Choose { m.ask(151, 0.0); return }
+    if msg is .Ardour { m.ask(ARDOUR_FOLDER, 0.0); return }
     let .Some(x) = std.mem.replace(mut m.reaper, .None) else { return }
     if !x.importing {
         match msg {
@@ -44,6 +47,11 @@ pub fn Model.open_reaper(mut m: Model, name: str, data: [u8]) -> bool {
         m.notice = "Cannot import $name. $reason."
         return false
     } }
+    m.preview_set(name, move set, [])
+}
+
+/// Opens the preview of a set that was read, from REAPER or another program. False after a notice if it does not fit.
+pub fn Model.preview_set(mut m: Model, name: str, move set: reaper.Set, move rights: Vec<str>) -> bool {
     if !reaper_fits(set) {
         m.notice = "This project needs too many tracks or clips for Bloodline."
         return false
@@ -58,7 +66,7 @@ pub fn Model.open_reaper(mut m: Model, name: str, data: [u8]) -> bool {
     for text in report.changed { set.left_out.push(text.clone()) }
     for text in report.left_out { if !set.left_out.contains(text) { set.left_out.push(text.clone()) } }
     let found = [false for _ in set.files]
-    m.reaper = .Some(ReaperImport { name: name.clone(), set, found, read })
+    m.reaper = .Some(ReaperImport { name: name.clone(), set, found, rights, read })
     m.menu = .Reaper
     true
 }

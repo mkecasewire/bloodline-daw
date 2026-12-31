@@ -38,6 +38,23 @@ A slider that starts at silence moves only those that are silent too. Dragged he
 Hold **Alt** to move one alone. Press **R** to arm all chosen tracks that have a free input. Choose
 **Send and delay › Even spread** (or search **Even spread**) to fan their pans from left to right.
 
+## Place the tracks in a room
+
+Choose **Send and delay › Tracks in a room…** in the menu of any track. Every track is a round mark in its colour. Left and right is
+its pan, the back of the room is quiet and the front is loud. Marks glow with the sound while the song plays.
+
+- Drag a mark or its name to change both. Hold **Shift** to change only one. **Ctrl-click** marks to move several together.
+- Marks at the same place keep names of their own around them, so you can take any of them. Clicking a mark again chooses the
+  next one below it.
+- A track with a **Stereo tool** has a line through its mark. Drag the square at its right end to set the width.
+- With the keyboard, press **Tab** to reach a name and move it with the arrow keys, in small steps with **Shift**.
+- **auto** beside a name means that [automation](automation.md) or a macro sets the pan or the volume. The mark shows where it is
+  now, and a drag leaves that value alone. The room writes no automation.
+- **Far away adds reverb** needs a return with a reverb, as in **Share one reverb** below. While it is on, moving a track also sets its send to
+  that return: off at 0 dB and in front of it, and more the further back you put it. This replaces a level you set by hand.
+
+Each drag is one step for undo. **Space** and **Ctrl+Z** work while the room is open.
+
 ## See more of the mixer
 
 - **Narrow** at the top makes all strips narrow, so that about 40 fit on a wide screen. To change just one, click
@@ -142,6 +159,25 @@ Put compressors and other effects after it as usual: they get an even voice and 
 
 The meter at the right shows the sound before and after, and **Cut** how far it is turned down. The first word after a start plays at
 its own level, because the effect does not look ahead. Peaks come up too, so put a **Limiter** last.
+
+## Make two recordings of a voice sound like one
+
+A verse from today and a chorus from last week rarely match: the singer stood closer, the room was another, the level too.
+
+1. Select the clips to change. They must lie on one track.
+2. Right-click the clip that sounds right and choose **Sound like this one…** under **Takes**.
+3. Click **Play**. **B** changes between before and after, and **How much** goes from 0 to 100%.
+4. Click **Apply**. **Ctrl+Z** takes it all back in one step.
+
+It compares only what is sung or spoken, not the pauses or the noise in them. The clips move to a new track with the effects, sends
+and fader of the good one's track, behind an **Equaliser 8** with six broad bands. The clips' own gain takes care of the level. You can
+change all of it afterwards. Neither the tone nor the level moves by more than 9 dB.
+
+If the good clip has more room, **Add a small room** puts the effect **Room** at a low level after the equaliser. If it has less,
+**Less room…** applies the match and opens that tool for the first of the clips. The panel says so if noise hides how much room there is.
+
+A few seconds of voice on both sides are enough, but the more there is, the less the words themselves matter. **Take another** makes
+the next of the clips the good one.
 
 ## Put a track in a room
 
@@ -360,6 +396,7 @@ In a narrow window the pictures go first, then some of the numbers. All settings
 | **Step effect** | Draw a pattern of steps that chops the sound, or moves its filter, side, pitch or echo. |
 | **Vocoder** | Make a synth speak with the voice from another track. |
 | **Echo** | Tape-style stereo echo with ping-pong, age, ducking, blur, reverse and freeze. |
+| **Drawn echoes** | Draw up to sixteen echoes, each with its own time, level, place and brightness. |
 | **Worn tape and vinyl** | Make a clean sound old, like a tape, a record, a radio or an early sampler, and stop it like a record. |
 | **Filter** | Sweep, wobble or morph the tone with an LFO, envelope follower and drive. |
 | **Resonators** | Let drums or noise ring in a chord, like strings, tubes, plates or bars. |
@@ -432,6 +469,20 @@ curve is, and **Amount** how deep it goes. If you hear clicks, turn up **Smooth*
 - **Hits** begins the curve when the track itself is louder than **Hit level**, not with the beat. It then runs once.
 - Choose **Own points** as the curve to change it. It begins with the points of the curve before it. **Points** says how many there
   are; each has a place in the curve and a level.
+
+## Draw a rhythm of echoes
+
+**Delay** and **Echo** repeat evenly. **Drawn echoes**, under **More**, plays a pattern: every bar in the panel is one echo, and the
+sound itself lies at the left edge.
+
+1. Choose **Dotted**, **Growing**, **Falling** or **Scattered** to start from.
+2. In the lane **Level**, press beside the bars to add an echo. Drag a bar up or down for its level and sideways for its time.
+   Double-click it to remove it.
+3. In the lanes below, drag up or down for the place, with right at the top, and for the brightness of the nearest echo.
+
+**Pattern** sets how many beats the lanes show. The echoes snap to the **Grid**; choose **Free** to put them anywhere. **Round again**
+brings the whole pattern back after its end, quieter each time. A pattern longer than ten seconds, as 8 beats are in a very slow
+song, plays twice as fast, or four times as fast, so that it fits.
 
 ## Take the whistle out of a sound
 
@@ -724,7 +775,7 @@ level. **Boom** adds to it. Lower **Mix** to put the result under the original d
 
 A recorded kick that is too thin often gets a better one under it. **Support with a sound…** does that without drawing notes.
 
-1. Select the clips of the drum and choose **Support with a sound…** under **Notes** in the right-click menu. For all clips of a
+1. Select the clips of the drum and choose **Support with a sound…** under **Stretch** in the right-click menu. For all clips of a
    track use the same entry under **Sound and layers** in the track menu.
 2. Choose **Kick**, **Snare** or **All hits**. Bright lines over the clips show which hits get the sound, as high as they are loud.
    Raise **Sensitivity** for quiet ghost notes. Lower it if other drums that can be heard in the recording are taken for hits.
