@@ -225,7 +225,7 @@ priv fn read_lane(mut r: Reader, node: u32, inherited_unit: str) fails { Refused
             else if param.target == LANE_PAN { pan_to_signed(v, unit, known.min, known.max) }
             else if param.target == LANE_DEVICE { setting_value(param.setting, v, unit) }
             else { clamp_gain(unit_to_linear(v, unit)) }
-        let beat = std.f64.max(0.0, if times == "seconds" { seconds_to_beats_at(r.project.bpm, t) } else { t })
+        let beat = std.f64.max(0.0, song_beat(r, t, times))
         points.push(Point { beat, value, hold: switch || r.doc.attr(n, "interpolation")? != "linear" })
     }
     if points.is_empty() { return }

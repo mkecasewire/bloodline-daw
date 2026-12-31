@@ -76,6 +76,11 @@ pub struct AudioClip {
     pub sample_rate: u32 = 48000
     pub channels: u32 = 2
     pub file_dur: f64 = 0.0
+    /// Seconds of the song that a crossfade with the clip that touches it there lasts, half of it on each side. `write_project` leaves it out.
+    pub cross_in: f64 = 0.0
+    pub cross_out: f64 = 0.0
+    /// Clips with the same number showed one and the same content in the file. 0 for a clip on its own.
+    pub link: u32 = 0
 }
 
 /// A note clip placed on a track.
@@ -86,6 +91,8 @@ pub struct NoteClip {
     pub offset: f64 = 0.0
     pub dur: f64
     pub notes: Vec<Note> = []
+    /// As for an `AudioClip`.
+    pub link: u32 = 0
 }
 
 /// A track, group, return, or master channel.
@@ -125,6 +132,20 @@ pub struct Project {
     pub left_out: Vec<str> = []
 }
 
+/// All tempos of a song. Changes that no song can have leave the first tempo.
+pub fn Project.tempo(p: Project) -> session.Tempo {
+    let points: Vec<session.TempoPoint> = [session.TempoPoint { beat: 0.0, bpm: clamp_bpm(p.bpm) }]
+    for t in p.tempos {
+        if !within_song(t.beat) { continue }
+        if t.beat == 0.0 { points[0].bpm = clamp_bpm(t.bpm) }
+        else if points.len() < session.MAX_CHANGES { points.push(session.TempoPoint { beat: t.beat, bpm: clamp_bpm(t.bpm), ramp: t.ramp }) }
+    }
+    let first = points[0].bpm
+    session.Tempo.new(move points) ?? session.Tempo.steady(first)
+}
+
+priv fn within_song(beat: f64) -> bool { beat >= 0.0 && beat <= session.MAX_BEATS }
+
 priv struct PendingSend {
     from: u64
     dest_id: str
@@ -137,6 +158,8 @@ priv struct PendingSend {
 priv struct Reader {
     doc: Doc
     project: Project
+    // Every place in seconds is converted with it.
+    tempo: session.Tempo
     id_map: Vec<(str, u64)> = []
     params: Map<str, Known> = Map.new<str, Known>()
     pending_sends: Vec<PendingSend> = []
@@ -157,6 +180,13 @@ priv struct Reader {
     // Clips that are too deep, that show what is elsewhere, that go round too often and that cross into others.
     deep_count: u64 = 0
     linked_count: u64 = 0
+    // The timelines by their ids, once a clip refers to one, those that clips refer to with their size, and how much was read again.
+    timelines: Option<Map<str, u32>> = .None
+    linked: Map<u32, u64> = Map.new<u32, u64>()
+    again: u64 = 0
+    // There are more clips or notes than fit, and the tracks that come without theirs.
+    full: bool = false
+    crowded: Vec<u64> = []
     repeat_count: u64 = 0
     cross_count: u64 = 0
     // Warped timelines at one speed instead of many, and recordings that no clip can stretch that far.
@@ -233,13 +263,8 @@ pub fn is_safe_archive_path(path: str) -> bool {
     true
 }
 
-priv fn beats_to_seconds_at(bpm: f64, beats: f64) -> f64 {
-    beats * 60.0 / clamp_bpm(bpm)
-}
-
-priv fn seconds_to_beats_at(bpm: f64, seconds: f64) -> f64 {
-    seconds * clamp_bpm(bpm) / 60.0
-}
+// The beat of a place in the song that is given in `unit`.
+priv fn song_beat(r: Reader, value: f64, unit: str) -> f64 { if unit == "seconds" { session.seconds_to_beats(value, r.tempo) } else { value } }
 
 priv fn lookup_track(r: Reader, id: str) -> Option<u64> {
     if id.is_empty() { return .None }
@@ -256,6 +281,8 @@ priv fn register_id(mut r: Reader, id: str, idx: u64) {
 }
 
 priv fn add_left_out_summary(mut r: Reader) {
+    let crowded = [r.project.tracks[t].name.clone() for t in r.crowded]
+    for name in crowded { r.project.left_out.push("“$name” comes without its clips: a song holds $MAX_CLIPS clips and $MAX_NOTES notes.") }
     if r.plugin_count > 0 {
         r.project.left_out.push("${r.plugin_count} plugin or built-in device(s) skipped.")
     }
@@ -281,10 +308,10 @@ priv fn add_left_out_summary(mut r: Reader) {
         r.project.left_out.push("${r.deep_count} clip(s) inside more than $MAX_LEVELS others skipped.")
     }
     if r.linked_count > 0 {
-        r.project.left_out.push("${r.linked_count} linked clip(s) without content of their own skipped.")
+        r.project.left_out.push("${r.linked_count} linked clip(s) skipped: what they show is missing or too much.")
     }
     if r.cross_count > 0 {
-        r.project.left_out.push("${r.cross_count} crossfade(s) between clips skipped.")
+        r.project.left_out.push("${r.cross_count} crossfade(s) without a clip that touches skipped.")
     }
     if r.video_count > 0 {
         r.project.left_out.push("${r.video_count} video clip(s) skipped.")
@@ -432,7 +459,8 @@ priv fn read_points_gain(r: Reader, pts: u32) -> (f64, bool) fails { Refused } {
     (first ?? 1.0, varied)
 }
 
-priv fn read_audio_node(mut r: Reader, node: u32, parent_unit: str) -> Option<(str, u32, u32, f64)> fails { Refused } {
+// `zero` is the beat of the song where the timeline around it begins.
+priv fn read_audio_node(mut r: Reader, node: u32, parent_unit: str, zero: f64) -> Option<(str, u32, u32, f64)> fails { Refused } {
     let file_el = r.doc.child(node, "File")
     if file_el == 0 { return .None }
     if r.doc.attr(file_el, "external")? == "true" {
@@ -449,25 +477,24 @@ priv fn read_audio_node(mut r: Reader, node: u32, parent_unit: str) -> Option<(s
     let dur = parse_num(r.doc.attr(node, "duration")?) ?? 0.0
     let tu = r.doc.attr(node, "timeUnit")?
     let unit = if tu.is_empty() { parent_unit } else { tu }
-    let file_dur = if unit == "beats" { beats_to_seconds_at(r.project.bpm, dur) } else { dur }
+    let file_dur = across(r, zero, dur, unit, "seconds")
     .Some((path, sr, ch, std.f64.max(0.0, file_dur)))
 }
 
-priv fn read_notes_list(mut r: Reader, node: u32, unit: str) -> Vec<Note> fails { Refused } {
+// The notes with their beats from `zero`, a beat of the song.
+priv fn read_notes_list(mut r: Reader, node: u32, unit: str, zero: f64) -> Vec<Note> fails { Refused } {
     let out: Vec<Note> = []
     let ntu = r.doc.attr(node, "timeUnit")?
     let eff_unit = if ntu.is_empty() { unit } else { ntu }
     for n in r.doc.all(node, "Note") {
-        if r.note_count >= MAX_NOTES {
-            fail refuse("This DAWproject file has too many notes.")
-        }
-        let t_raw = parse_num(r.doc.attr(n, "time")?) ?? 0.0
-        let d_raw = parse_num(r.doc.attr(n, "duration")?) ?? 0.25
+        if r.note_count >= MAX_NOTES { r.full = true; break }
+        let t_raw = number(r, n, "time")? ?? 0.0
+        let d_raw = number(r, n, "duration")? ?? 0.25
         let key = parse_u32_val(r.doc.attr(n, "key")?) ?? 60
         let channel = parse_u32_val(r.doc.attr(n, "channel")?) ?? 0
         let vel = std.f64.clamp(parse_num(r.doc.attr(n, "vel")?) ?? 0.8, 0.0, 1.0)
-        let t = std.f64.max(0.0, if eff_unit == "seconds" { seconds_to_beats_at(r.project.bpm, t_raw) } else { t_raw })
-        let d = std.f64.max(0.001, if eff_unit == "seconds" { seconds_to_beats_at(r.project.bpm, d_raw) } else { d_raw })
+        let t = std.f64.max(0.0, across(r, zero, t_raw, eff_unit, "beats"))
+        let d = std.f64.max(0.001, across(r, zero + t, d_raw, eff_unit, "beats"))
         if key <= 127 {
             out.push(Note { time: t, duration: d, channel, key, vel })
             r.note_count += 1
@@ -494,7 +521,9 @@ priv fn read_lanes(mut r: Reader, lanes: u32, inherited_track: Option<u64>, inhe
             let cunit = if ctu.is_empty() { unit } else { ctu }
             if ctrack is .Some(tidx) {
                 for clip_el in r.doc.all(c, "Clip") {
+                    if r.crowded.contains(tidx) { break }
                     place_clip(mut r, clip_el, tidx, cunit)?
+                    if r.full { empty_track(mut r, tidx) }
                 }
             }
         } else if r.doc.is(c, "Points") {
@@ -508,9 +537,12 @@ priv fn read_lanes(mut r: Reader, lanes: u32, inherited_track: Option<u64>, inhe
         } else if r.doc.is(c, "Notes") {
             let ntid = r.doc.attr(c, "track")?
             let ntrack = if !ntid.is_empty() { lookup_track(r, ntid) } else { track_opt }
-            if ntrack is .Some(tidx) {
-                let notes = read_notes_list(mut r, c, unit)?
-                if !notes.is_empty() {
+            if ntrack is .Some(tidx) && !r.crowded.contains(tidx) {
+                let notes = read_notes_list(mut r, c, unit, 0.0)?
+                if r.full || r.clip_count >= MAX_CLIPS {
+                    empty_track(mut r, tidx)
+                } else if !notes.is_empty() {
+                    r.clip_count += 1
                     let dur: f64 = 4.0
                     for n in notes { dur = std.f64.max(dur, n.time + n.duration) }
                     r.project.tracks[tidx].note_clips.push(NoteClip {
@@ -524,6 +556,20 @@ priv fn read_lanes(mut r: Reader, lanes: u32, inherited_track: Option<u64>, inhe
             }
         }
         c = r.doc.next(c)
+    }
+}
+
+// Takes the clips of a track away, so that those of the other tracks fit.
+priv fn empty_track(mut r: Reader, track: u64) {
+    r.project.tracks[track].audio_clips = []
+    r.project.tracks[track].note_clips = []
+    r.crowded.push(track)
+    r.full = false
+    r.clip_count = 0
+    r.note_count = 0
+    for t in r.project.tracks {
+        r.clip_count += t.audio_clips.len() + t.note_clips.len()
+        for c in t.note_clips { r.note_count += c.notes.len() }
     }
 }
 
@@ -557,7 +603,7 @@ priv fn read_markers(mut r: Reader, node: u32) fails { Refused } {
             fail refuse("This DAWproject file has too many markers (limit is 1000).")
         }
         let t_raw = parse_num(r.doc.attr(m, "time")?) ?? 0.0
-        let beat = std.f64.max(0.0, if tu == "seconds" { seconds_to_beats_at(r.project.bpm, t_raw) } else { t_raw })
+        let beat = std.f64.max(0.0, song_beat(r, t_raw, tu))
         let name = r.doc.attr(m, "name")?
         let colour = r.doc.attr(m, "color")?
         r.project.markers.push(Marker {
@@ -566,6 +612,31 @@ priv fn read_markers(mut r: Reader, node: u32) fails { Refused } {
             colour
         })
     }
+}
+
+// The tempo changes. In seconds, each one lies as far behind the one before as the song takes from there.
+priv fn read_tempos(mut r: Reader, node: u32) fails { Refused } {
+    let seconds = r.doc.attr(node, "timeUnit")? == "seconds"
+    // The format says how a line leaves a point, and we how it arrives at the next.
+    let ramp = false
+    let (beat, second, last) = (0.0f64, 0.0f64, r.project.bpm)
+    for pt in r.doc.all(node, "RealPoint") {
+        if r.project.tempos.len() >= MAX_CHANGES { break }
+        if parse_num(r.doc.attr(pt, "time")?) is .Some(t) && parse_num(r.doc.attr(pt, "value")?) is .Some(value) {
+            let bpm = clamp_bpm(value)
+            if seconds { beat += (t - second) / beat_seconds(last, if ramp { bpm } else { last }) } else { beat = t }
+            r.project.tempos.push(TempoChange { beat: std.f64.max(0.0, beat), bpm, ramp })
+            second = t
+            last = bpm
+            ramp = r.doc.attr(pt, "interpolation")? == "linear"
+        }
+    }
+}
+
+// How long a beat takes on average on the way from one tempo to another.
+priv fn beat_seconds(a: f64, b: f64) -> f64 {
+    let way = session.Tempo.new([session.TempoPoint { beat: 0.0, bpm: a }, session.TempoPoint { beat: 1.0, bpm: b, ramp: true }]) ?? session.Tempo.steady(a)
+    way.between(0.0, 1.0)
 }
 
 /// Reads a `project.xml` byte slice into a `Project`, reporting unsupported features in `left_out`.
@@ -578,7 +649,7 @@ pub fn read_project(xml: [u8]) -> Project fails { Refused } {
         fail refuse("Unsupported DAWproject version \"${version}\". Only version 1.0 is supported.")
     }
 
-    let r = Reader { doc, project: Project { version } }
+    let r = Reader { doc, project: Project { version }, tempo: session.Tempo.steady(120.0) }
 
     let app = r.doc.child(root, "Application")
     if app != 0 {
@@ -646,32 +717,23 @@ pub fn read_project(xml: [u8]) -> Project fails { Refused } {
     }
 
     let arr = r.doc.child(root, "Arrangement")
+    let tempos = r.doc.child(arr, "TempoAutomation")
+    if arr != 0 && tempos != 0 { read_tempos(mut r, tempos)? }
+    r.tempo = r.project.tempo()
     if arr != 0 {
         read_lanes(mut r, r.doc.child(arr, "Lanes"), .None, "beats")?
+        finish_clips(mut r)
         read_markers(mut r, r.doc.child(arr, "Markers"))?
-        let ta = r.doc.child(arr, "TempoAutomation")
-        if ta != 0 {
-            let seconds = r.doc.attr(ta, "timeUnit")? == "seconds"
-            // The format says how a line leaves a point, and we how it arrives at the next.
-            let ramp = false
-            for pt in r.doc.all(ta, "RealPoint") {
-                if r.project.tempos.len() >= MAX_CHANGES { break }
-                if parse_num(r.doc.attr(pt, "time")?) is .Some(t) && parse_num(r.doc.attr(pt, "value")?) is .Some(bpm) {
-                    let beat = std.f64.max(0.0, if seconds { seconds_to_beats_at(r.project.bpm, t) } else { t })
-                    r.project.tempos.push(TempoChange { beat, bpm: clamp_bpm(bpm), ramp })
-                    ramp = r.doc.attr(pt, "interpolation")? == "linear"
-                }
-            }
-        }
         let tsa = r.doc.child(arr, "TimeSignatureAutomation")
         if tsa != 0 {
+            let times = r.doc.attr(tsa, "timeUnit")?
             for pt in r.doc.all(tsa, "TimeSignaturePoint") {
                 if r.project.signatures.len() >= MAX_CHANGES { break }
                 let b_opt = parse_num(r.doc.attr(pt, "time")?)
                 let n_opt = parse_u32_val(r.doc.attr(pt, "numerator")?)
                 let d_opt = parse_u32_val(r.doc.attr(pt, "denominator")?)
                 if b_opt is .Some(beat) && n_opt is .Some(num) && d_opt is .Some(den) && num >= 1 && num <= 16 && den >= 1 && den <= 16 {
-                    r.project.signatures.push(TimeSigChange { beat: std.f64.max(0.0, beat), numerator: num, denominator: den })
+                    r.project.signatures.push(TimeSigChange { beat: std.f64.max(0.0, song_beat(r, beat, times)), numerator: num, denominator: den })
                 }
             }
         }
@@ -782,6 +844,7 @@ pub fn write_project(p: Project) -> str {
     }
     out.push("  </Structure>\n")
 
+    let tempo = p.tempo()
     out.push("  <Arrangement id=\"arr_1\">\n")
     out.push("    <Lanes timeUnit=\"beats\">\n")
     for idx in 0..p.tracks.len() {
@@ -789,7 +852,7 @@ pub fn write_project(p: Project) -> str {
         if t.kind != TRACK || (t.audio_clips.is_empty() && t.note_clips.is_empty()) { continue }
         out.push("      <Clips track=\"tr_${idx}\" timeUnit=\"beats\">\n")
         for c in t.audio_clips {
-            let dur_beats = seconds_to_beats_at(p.bpm, c.dur)
+            let dur_beats = tempo.after(c.start, c.dur) - c.start
             let play_stop = c.offset + c.dur
             let file_dur = if c.file_dur > 0.0 { c.file_dur } else { play_stop }
             out.push("        <Clip name=\"${escape_xml(c.name)}\" time=\"${c.start}\" duration=\"${dur_beats}\" contentTimeUnit=\"seconds\" playStart=\"${c.offset}\" playStop=\"${play_stop}\" fadeTimeUnit=\"seconds\" fadeInTime=\"${c.fade_in}\" fadeOutTime=\"${c.fade_out}\" enable=\"true\">\n")
