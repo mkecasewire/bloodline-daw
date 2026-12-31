@@ -226,7 +226,11 @@ pub fn Instrument.perform(mut i: Instrument, modulation: f64, pressure: f64, exp
 
 /// The tempo for echoes and the arpeggio, and where the song is, in quarter notes.
 pub fn Instrument.follow(mut i: Instrument, bpm: f64, playing: bool, beat: f64) {
-    if bpm >= 1.0 && bpm <= 1000.0 && beat.is_finite() && beat.abs() < 1000000.0 { i.e.transport(bpm.to_f32(), if playing { 1 } else { 0 }, beat) }
+    if bpm >= 1.0 && bpm <= 1000.0 && beat.is_finite() && beat.abs() < 1000000.0 {
+        i.e.transport(bpm, if playing { 1 } else { 0 }, beat)
+        // The first echo is in time too, and does not slide there from another tempo.
+        if !i.active() { i.e.fx.echo_time = i.e.echo_frames() }
+    }
 }
 
 /// Whether another block needs rendering.

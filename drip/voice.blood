@@ -57,6 +57,8 @@ pub struct Voice {
     s4: f32 = 0.0,
     /// Seconds since the note started.
     time: f32 = 0.0,
+    /// Sixteenth notes since then.
+    steps: f64 = 0.0,
     /// How much of the pitch bend is left, from 1 to 0.
     slide: f32 = 0.0,
     /// 1 while the key is down, with soft edges.
@@ -123,15 +125,16 @@ pub struct Block {
     slide: f32 = 0.0,
     fall: f32 = 0.0,
     trill: i32 = 0,
-    trill_hz: f32 = 0.0,
+    /// How many of its notes there are in a sixteenth.
+    trill_rate: f64 = 0.0,
     range: f32 = 0.0,
     late: f32 = 0.0,
     trem: f32 = 0.0,
     /// 1 when the key alone opens the sound, and -1 when the envelope closes the filter.
     gated: bool = false,
     flip: f32 = 0.0,
-    /// Seconds of a sixteenth note.
-    sixteenth: f32 = 0.0,
+    /// Sixteenth notes in a second.
+    tempo: f64 = 0.0,
     /// How loud the fourth layer of a wave voice is.
     fourth: f32 = 0.0,
 }
@@ -238,6 +241,7 @@ fn start_voice(mut v: Voice, note: i32, vel: f32, key: Key, age: u32, from: f32,
     wake_waves(mut v.waves, own, fresh)
     v.tick = TICK
     v.time = 0.0
+    v.steps = 0.0
     v.slide = 1.0
     if fresh {
         v.gate = 0.0
@@ -354,10 +358,11 @@ fn render_voice(mut v: Voice, c: Classic, slow: Slow, shared: Block, poly: Poly,
     let even = classic || poly.on == 1 || single
     let semis = base + (if even { 0.0 } else { v.drift }) + b.bend + (if single { 0.0 } else if poly.on == 1 { q.vib } else { vib }) + b.slide * v.slide
     if b.trill > 0 {
-        let at = (v.time * b.trill_hz).to_u32() % TRILL_LEN[b.trill.to_u64()]
+        let at = (v.steps * b.trill_rate).to_u32() % TRILL_LEN[b.trill.to_u64()]
         semis += TRILLS[b.trill.to_u64()][at.to_u64()]
     }
     v.time = std.f32.min(v.time + b.dt, 600.0)
+    v.steps += b.dt.to_f64() * b.tempo
     v.slide = v.slide * std.f32.exp2(FALL * b.dt / b.fall)
     let inc = std.f32.min(440.0 * std.f32.exp2((semis - 69.0) / 12.0) / b.sr, 0.45)
     let loudest = 0.0
@@ -459,7 +464,7 @@ fn render_voice(mut v: Voice, c: Classic, slow: Slow, shared: Block, poly: Poly,
         v.env = v.env * std.f32.exp2(FALL * b.dt / b.er)
     }
     if w.on == 1 && uses_filter {
-        let heard = render_waves(mut v, w, t, b, semis, b.sixteenth, glass, mut left, mut right)
+        let heard = render_waves(mut v, w, t, b, semis, glass, mut left, mut right)
         for i in 0..b.n {
             left[i] += glass[i] * (1.0 - b.blend)
             right[i] += glass[i] * (1.0 - b.blend)
