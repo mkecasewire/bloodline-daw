@@ -21,8 +21,9 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 - **Let a drummer play through your song.** It follows the named parts, quiet in the verse and open in the chorus,
   with fills in between. Choose from 14 styles, and change the notes as you like. [Drummer…](app) See [Ideas, drummer
   and drum steps](ideas.md).
-- **Make a whole song from eight bars.** Select 4 to 32 bars, choose a plan such as a club track of five minutes, and
-  change in a picture which track plays when. [Make a song from this…](app) See [Build the whole song](song-parts.md).
+- **Make a whole song from eight bars.** Select 4 to 32 bars and press one button for a rough song of two and a half
+  minutes. Hear three proposals first, or choose another plan and change in a picture which track plays when. [Make a
+  song from this…](app) See [Build the whole song](song-parts.md).
 - **Build one good take from several.** Sing a part again and again with the loop on, then drag over the best part of
   each take. Select the clip first. [Show or hide takes](app) See [Recording](recording.md).
 - **Listen to four parts of a recording.** Try drums, bass, voice and the rest, then add them as a group. [Split into

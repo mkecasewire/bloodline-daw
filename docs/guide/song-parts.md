@@ -21,17 +21,25 @@ You have eight good bars and no song? Drag across them on all the tracks they us
 **Edit › Make a song from this…**. It takes 4 to 32 bars. In the [clip launcher](launcher.md), right-click a cell and choose
 **Use elsewhere › Make a song from this…** to use its whole row.
 
-1. Choose one of the six plans at the top, such as **Pop, 3 minutes** or **Short video, 30 s**. The length fits your tempo in whole
+For a first try, press **Make the song** at once. You get a rough song of about two and a half minutes. To choose first:
+
+1. Three proposals stand at the top. **Grows slowly** holds the drums back and lets the bass in later, **Melody first** opens with
+   the tune, and **Drums first** with the beat. Each has a break without drums and a last part where everything plays.
+2. Press **Listen** to hear the whole song before anything is written. Choose another proposal while it plays, and it goes on at the
+   same bar. Click the name of a part to hear it from there. **Riser** and **Crash** are only made with the song.
+3. Below are six plans of other lengths, such as **Pop, 3 minutes** or **Short video, 30 s**. The length fits your tempo in whole
    bars, and the line at the bottom says how long the song will be.
-2. The picture shows which track plays in which part. Click a square to let a track play there, or to silence it.
-3. Bloodline guesses from the name, the instrument and the notes what each track does. Click **Drums**, **Bass**, **Chords**, **Lead**,
+4. The picture shows which track plays in which part. Click a square to let a track play there, or to silence it.
+5. Bloodline guesses from the name, the instrument and the notes what each track does. Click **Drums**, **Bass**, **Chords**, **Lead**,
    **Voice** or **Other** beside its name until it is right. The squares of tracks of that kind then follow the plan again.
-4. Switch off what you don't want between the parts. **Drum fills** change the last two beats. A **Riser** leads up to a drop or chorus,
+6. Switch off what you don't want between the parts. **Drum fills** change the last two beats. A **Riser** leads up to a drop or chorus,
    and a **Crash** begins it; both come from the built-in sounds and get a track of their own. **Opening filter** takes the
    highs away from chords and melodies at the start of a build and brings them back.
-5. **Behind the song** writes it after your last clip. **At the start marker** needs empty space there. Nothing is written over.
+7. **Changes every 8 bars** keeps long parts alive: a fill of the drummer, a track that is silent for a bar, or a filter that opens,
+   by turns.
+8. **Behind the song** writes it after your last clip. **At the start marker** needs empty space there. Nothing is written over.
 
-Press **Make the song**. You get ordinary clips, named parts and automation to change as you like. One **Undo** takes all of it
+**Make the song** gives you ordinary clips, named parts and automation to change as you like. One **Undo** takes all of it
 back. Your loop stays where it was: to have only the song, select its bars and choose **Time › Remove this time**. Automation
 of groups and of the main track isn't repeated.
 
