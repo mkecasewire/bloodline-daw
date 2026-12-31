@@ -7,6 +7,7 @@ pub fn effect_cost(kind: u32) -> u32 {
     match kind {
         AMPCAP => 355
         SPECTRAL => 62
+        CROWD => 52
         MAKE_ROOM => 45
         SOFTEN => 44
         AMP => 44
@@ -23,6 +24,7 @@ pub fn effect_cost(kind: u32) -> u32 {
         PITCHER => 18
         SATURATOR => 16
         SHIFTER => 15
+        ENDLESS => 13
         PHASER => 15
         GRAINS => 14
         ROTARY => 14
@@ -32,6 +34,7 @@ pub fn effect_cost(kind: u32) -> u32 {
         DOUBLER => 13
         BADLINE => 10
         WORN => 12
+        SINGBACK => 10
         REVERB => 10
         FLANGER => 10
         MULTIBAND => 10

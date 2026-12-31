@@ -183,9 +183,10 @@ export function planSender(read, post, now = () => performance.now(), later = se
  * `onHits(track, hits)` tells what repeating keys played, as `{ pitch, velocity, time }` on the audio clock, with velocity 0 for an end,
  * `onLate(device, times)` that a stream of `openBus` came too late, and `onCells(any)` whether the song has launcher cells. `onRenew()` hears that
  * there is a new AudioContext, perhaps with another sample rate: whatever used the old one has to start again. `onLoading()` hears
- * that `loading` may have changed.
+ * that `loading` may have changed. `onTooLoud(true)` hears that the sound was far too loud and has faded out until `goOn`, and
+ * `onTooLoud(false)` that this engine is gone.
  */
-export function createAudio({ store, readPlan, onState, onSound, report, onPreview, onEngineError, processed = () => undefined, onMidiKey = () => {}, onLayerKey = () => {}, onPlayed = () => {}, onHits = () => {}, onLate = () => {}, onCells = () => {}, onRenew = () => {}, onLoading = () => {} }) {
+export function createAudio({ store, readPlan, onState, onSound, report, onPreview, onEngineError, processed = () => undefined, onMidiKey = () => {}, onLayerKey = () => {}, onPlayed = () => {}, onHits = () => {}, onLate = () => {}, onCells = () => {}, onRenew = () => {}, onLoading = () => {}, onTooLoud = () => {} }) {
   let context = null
   let driver = null, switchNumber = 0, bridge
   // Another sample rate than the output's own, if `renew` got one.
@@ -207,6 +208,8 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
   let ears = 0
   // The bands that even out the room, or null.
   let room = null
+  // Whether a sound that is far too loud fades out.
+  let guarded = true
   // The recorder's node, and what of the song it gets.
   let songTo = null
   let outlets = null
@@ -243,7 +246,16 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
   let newest = null
   // Where Play would start, in seconds, once somebody has asked.
   let startsAt = null
+  let loop = null
   const uploads = createUploads({
+    loop: () => loop,
+    // Only the stored PCM at the engine rate has a direct mapping from song seconds to stored frames.
+    async info(id) {
+      if (id <= 0 || id >= FIRST_RENDER || !store.sampleRange || processed(id)) return
+      const meta = await store.sampleInfo?.(id)
+      if (meta && !meta.format && meta.rate === context?.sampleRate && meta.channels <= 2) return meta
+    },
+    readRange: (id, from, count) => store.sampleRange(id, from, count),
     load: (id) => load(id, context.sampleRate),
     request,
     playhead: () => playing ? position : startsAt ?? position,
@@ -398,6 +410,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     if (views.length) port.postMessage({ type: 'view', sources: views })
     if (ears) port.postMessage({ type: 'ears', way: ears })
     if (room) port.postMessage({ type: 'evenOut', sides: room })
+    if (!guarded) port.postMessage({ type: 'guard', on: false })
     if (hearing.length) port.postMessage({ type: 'hear', inputs: hearing })
     if (reach.length) port.postMessage({ type: 'reach', list: reach })
     if (turning) port.postMessage(turning)
@@ -423,7 +436,8 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     else if (message.type === 'played') {
       lead = message.lead - 1
       for (const [track, id] of played) if (message.id === id) endPlayed(track)
-    } else if (message.type === 'hits') onHits(message.track, message.hits)
+    } else if (message.type === 'tooLoud' && guarded) onTooLoud(true)
+    else if (message.type === 'hits') onHits(message.track, message.hits)
     else if (message.type === 'late') onLate(message.device, message.times)
     else if (message.type === 'answer') waiting.shift()?.(message)
     else if (message.type === 'failed') fail(node, Error(message.message))
@@ -453,6 +467,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
       position = message.position
       made = message.made
       playing = message.playing
+      uploads.advance()
       heardAt = message.time ?? clock().currentTime
       onState(message)
     }
@@ -477,6 +492,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     input?.disconnect()
     port = opening = engineNode = null
     playing = false
+    onTooLoud(false)
     uploads.clear()
     gave.clear()
     for (const answer of loops.values()) answer({ total: 0, parts: [] })
@@ -511,7 +527,10 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
 
   function command(type, at) {
     const mine = ++seq
-    if (at !== undefined) position = made = at
+    if (at !== undefined) {
+      position = made = startsAt = at
+      uploads.advance(true)
+    }
     open()
       .then(() => {
         resume()
@@ -533,6 +552,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
 
   function sendPlan(plan, serial) {
     // Read before it is sent, because sending may hand its memory over.
+    loop = plan[4] ? { start: plan[5], end: plan[6] } : null
     const places = wholePlan(plan) && planPlaces(plan)
     const coming = new Set(uploads.arriving())
     if (places && [...places.keys()].some((id) => !uploads.has(id) || coming.has(id))) newest = plan.slice()
@@ -540,7 +560,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     const waitForRooms = !!places && plan[11] > 0
     const transfer = plan.buffer instanceof ArrayBuffer && plan.byteLength === plan.buffer.byteLength ? [plan.buffer] : []
     port.postMessage({ type: 'plan', words: plan, serial, waitForRooms }, transfer)
-    if (!places) return
+    if (!places) return uploads.advance(true)
     if (cells !== hasCells) {
       cells = !cells
       // It may ask for another plan.
@@ -590,18 +610,19 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
 
     /**
      * Plays from `at` seconds after a count-in. Resolves to `{ frame, latency }`: the context's frame at which the song
-     * starts, or -1 if it will not, and the frames from there until it leaves the engine.
+     * starts, or -1 if it will not, and the frames from there until it leaves the engine. With `until` it stops at that second.
      */
-    async count(at, beats) {
+    async count(at, beats, until) {
       preview.stop()
       const mine = ++seq
-      position = made = at
+      position = made = startsAt = at
+      uploads.advance(true)
       await open()
       resume()
       if (failed) return { frame: -1, latency: 0 }
       return new Promise((resolve) => {
         counts.set(mine, resolve)
-        port.postMessage({ type: 'count', at, beats, seq: mine })
+        port.postMessage({ type: 'count', at, beats, until, seq: mine })
       })
     },
 
@@ -885,6 +906,14 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
       port?.postMessage({ type: 'ears', way })
     },
 
+    /** Whether a sound that is far too loud fades out on its way to the speakers. Off also brings back one that did. */
+    guard(on) {
+      guarded = on
+      port?.postMessage({ type: 'guard', on })
+    },
+    /** Brings the sound back after `onTooLoud`. */
+    goOn: () => port?.postMessage({ type: 'goOn' }),
+
     /** Evens out the room for the ears, in the song and in previews, with the bands of `roomBands`, or not at all for null. As `listenAs`, it changes no export or recording. */
     evenOut(sides) {
       room = sides
@@ -907,6 +936,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
      */
     loading(at, whole) {
       startsAt = at
+      uploads.advance()
       if (opening && !port) return [{ key: 'engine' }]
       const list = []
       const arriving = uploads.arriving()

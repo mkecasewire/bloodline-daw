@@ -1,4 +1,5 @@
 // The recorder plays three quiet sweeps in the first two seconds. Measure the room after their echoes have died away.
+import { wording } from './desktop.js'
 import { findDelay } from './recorder.js'
 import { toEars } from './to-ears.js'
 
@@ -163,7 +164,7 @@ export function openMicCheck(context, recorder, track, route, inputName, runComm
   if (!track) {
     text.textContent = 'Press R on an audio track and choose its microphone. Then open this check again.'
   } else if (!recorder?.opened()) {
-    text.textContent = 'The microphone is not open. Allow microphone access in your browser and system settings, then try again.'
+    text.textContent = wording('The microphone is not open. Allow microphone access in your browser and system settings, then try again.', 'Allow microphone access in your privacy settings, then try again.')
     action('Try opening the microphone again')
   } else if (!route) {
     text.textContent = 'This device does not offer the selected input. Pick another one in the Recording panel.'

@@ -1,0 +1,38 @@
+namespace multisample
+
+test "Decent Sampler first and legato follow the held keys and inherit fractional loop points" {
+    let xml = "<DecentSampler><groups trigger='first' loopEnabled='true' loopStart='99.8' loopEnd='600.2' loopCrossfade='20' loopCrossfadeMode='equal_power'>
+        <group><sample path='start.wav'/><sample trigger='legato' path='join.wav' loopCrossfadeMode='off'/></group>
+    </groups></DecentSampler>"
+    let .Ok(d) = read_decent("", xml) else { assert false; return }
+    let first = choose_now(d.instrument, 60, 100, 0, 0.5, Moment {})
+    let joined = choose_now(d.instrument, 60, 100, 1, 0.5, Moment { joined: true })
+    assert first.count == 1 && first.hits[0].zone == 0
+    assert joined.count == 1 && joined.hits[0].zone == 1
+    assert d.decent.blends.lookup(0) == .Some([100u64, 600, 20].to_vec())
+    assert d.decent.blends.lookup(1).is_none() && d.instrument.zones[1].loop_fade == 0.0
+    assert d.left_out.len() == 1 && uses(d, "loopCrossfadeMode") == 1
+}
+
+test "Decent Sampler saves every hat tag, its voice limit and the release mode" {
+    let xml = "<DecentSampler><groups silencingMode='normal'>
+        <group tags='metal,open' silencedByTags='closed, pedal'><sample path='open.wav'/></group>
+        <group tags='metal,closed' silencingMode='fast'><sample path='closed.wav'/></group>
+        <group tags='pedal'><sample path='foot.wav'/></group>
+    </groups><tags><tag name='open' polyphony='1'/></tags></DecentSampler>"
+    let .Ok(d) = read_decent("", xml) else { assert false; return }
+    assert d.left_out.is_empty()
+    let words: Vec<f64> = []
+    for z in d.instrument.zones { push_zone(mut words, z, 48000.0, .None) }
+    let .Some((saved, _)) = read_zones(words) else { assert false; return }
+    let open = saved[0].zone
+    assert open.release_on_stop && !saved[1].zone.release_on_stop
+    assert stops(open, open) && stops(saved[1].zone, open) && stops(saved[2].zone, open)
+    assert !stops(open, saved[1].zone)
+}
+
+test "Decent Sampler rejects unbounded tag lists and damaged positions" {
+    let many = "a,b,c,d,e,f,g,h,i,j,k,l,m,n,o,p,q"
+    assert read_decent("", "<DecentSampler><groups tags='$many'><group><sample path='x.wav'/></group></groups></DecentSampler>") is .Err(.Limit)
+    assert read_decent("", "<DecentSampler><groups><group seqPosition='1.5'><sample path='x.wav'/></group></groups></DecentSampler>") is .Err(.Damaged)
+}

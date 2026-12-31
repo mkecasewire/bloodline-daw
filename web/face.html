@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<!-- The window of an instrument. It shows a second surface of the app that runs in the page which opened it; see face.js. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Instrument</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+<script type="module" src="face.js"></script>
+<style>
+body { background: #202328; color: #f3f4f6; font: 12px system-ui,sans-serif; user-select: none }
+header { height: 36px; display: flex; gap: 4px; align-items: center; padding: 0 9px; cursor: grab; touch-action: none }
+header strong, #sounds { white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+header strong { flex: 1 }
+/* Only the page's own buttons: those of the instrument are drawn, and lie unseen above their pictures. */
+header button, #keys button { font: inherit; background: #383d45; color: inherit; border: 1px solid #5c626c; padding: 3px 7px; border-radius: 3px; cursor: pointer }
+header button:hover, #keys button:hover, header [aria-pressed=true] { background: #465e76; border-color: #8fc6ff }
+#sounds { max-width: 30%; flex: 1 }
+#holder { position: relative; overflow: hidden }
+#surface { position: absolute }
+#keys { position: relative; margin: 0 6px; height: 64px; touch-action: none }
+#keys button { position: absolute; padding: 0; top: 0; height: 59px; border: 1px solid #15171a; border-radius: 0 0 4px 4px; background: #f3f1ea; color: #303235; font-size: 10px; padding-top: 38px }
+#keys .black { height: 37px; background: #22262a; z-index: 1; padding: 0 }
+#keys button.down, #keys button.lit { background: #75c3ff }
+.corner { position: fixed; width: 12px; height: 12px; touch-action: none; z-index: 3 }
+#stopped { margin: 20px }
+@media (max-width: 550px) { header { gap: 2px } header button { padding: 3px } }
+</style>
+</head>
+<body>
+<header>
+  <strong></strong>
+  <button id="before" aria-label="Previous sound">‹</button>
+  <button id="sounds" title="Choose a sound"></button>
+  <button id="after" aria-label="Next sound">›</button>
+  <button id="pin" aria-pressed="false">Pin</button>
+  <button id="keyboard" aria-pressed="true">Keys</button>
+  <button id="detach">Own window</button>
+  <button id="close" aria-label="Close">×</button>
+</header>
+<div id="holder">
+<div id="surface" data-capture-scroll="true" role="group" aria-label="Instrument">
+  <canvas id="back" aria-hidden="true"></canvas>
+  <canvas id="labels" aria-hidden="true"></canvas>
+  <div id="access"></div>
+</div>
+</div>
+<div id="keys" role="group" aria-label="Play the instrument"></div>
+</body>
+</html>

@@ -1,6 +1,7 @@
 // Scripts that the first picture does not need. They are loaded when something in them is first used.
+import { wording } from './desktop.js'
 
-const NOT_LOADED = 'A part of Bloodline could not be loaded. Check the connection and try again, or reload the page.'
+const NOT_LOADED = wording('A part of Bloodline could not be loaded. Check the connection and try again, or reload the page.', 'A part of Bloodline could not be loaded. Restart Bloodline.')
 
 /** What `load` answers. If it fails, the error says what to do: the browser's own words name only the address. */
 export const arrive = (load) => load().catch((cause) => {

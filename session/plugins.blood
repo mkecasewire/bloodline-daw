@@ -418,7 +418,7 @@ pub fn Session.plugin_list(s: Session) -> str {
     if s.take is .Some(t) && t.adds {
         let (a, b) = s.goes_round()
         let round: Vec<f64> = if s.p.loop_on && b > a { [beats_to_seconds(a, s.p.bpm), beats_to_seconds(b, s.p.bpm)] } else { [0.0, 0.0] }
-        for i in 0..rows.len() { if rows[i].instrument && rows[i].track == t.keys { rows[i].adds = round.clone() } }
+        for i in 0..rows.len() { if rows[i].instrument && t.keeps_notes(rows[i].track) { rows[i].adds = round.clone() } }
     }
     for w in wheel_rows(s.lists, s.p, Take {}) {
         let id = s.p.tracks[w.track].id
@@ -605,7 +605,7 @@ priv fn chain_input(s: Session, p: Project, lists: Vec<NoteList>, track: u32, ef
     let lanes = [l.clone() for l in own if l.target != 0]
     let alone = empty_project()
     alone.bpm = p.bpm.clone()
-    alone.beats_per_bar = p.beats_per_bar.clone()
+    alone.beats_per_bar = p.beats_per_bar.from_start()
     alone.tuning = p.tuning.clone()
     alone.key = p.key
     alone.throws = p.throws

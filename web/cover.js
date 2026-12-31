@@ -7,7 +7,7 @@ export async function readCover(file) {
   try {
     image = await createImageBitmap(file)
   } catch {
-    throw Error(`“${file.name}” is not a picture this browser can read.`)
+    throw Error(`“${file.name}” is not a picture Bloodline can read.`)
   }
   const scale = Math.min(1, MOST_PIXELS / Math.max(image.width, image.height))
   const canvas = document.createElement('canvas')

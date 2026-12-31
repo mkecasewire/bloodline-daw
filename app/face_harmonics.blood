@@ -1,0 +1,203 @@
+/// Harmonics. A stroke over the spectrum fits the tone controls of the selected colour.
+namespace app;
+
+pub const HARMONICS_FACE: (f64, f64) = (960.0, 540.0)
+
+priv const PARTIAL_INK: u32 = 0xd6ebf3
+priv const PARTIAL_MINT: u32 = 0x53f5d3
+priv const PARTIAL_BLUE: u32 = 0x92baff
+priv const PARTIAL_GRAPH: f64 = 192.0
+
+// The window has its own dock. Its selected band is the colour being drawn.
+priv fn Model.partial_side(m: Model) -> u64 { if m.dock is .Some(d) && d.band == 1 { 1 } else { 0 } }
+
+// Isolate the chosen colour. As on the small panel, heights are relative to the fundamental.
+priv fn partial_shape(p: [f64], side: u64) -> Vec<f64> {
+    let shape = p.to_vec()
+    for i in catalog.ADDITIVE_BRIGHT_A.to_u64()..catalog.ADDITIVE_BRIGHT_B.to_u64() { shape[i] = p[i + 5 * side] }
+    shape
+}
+
+// -72 to 0 dB on the same scale as a stroke of the mouse, from -1 to 1.
+priv fn partial_height(shape: [f64], n: u64) -> f64 {
+    let level = harmonics_tone(shape, 0, n).1
+    std.f64.max(-1.0, 1.0 + 20.0 * std.f64.log10(std.f64.max(1e-9, level)) / 36.0)
+}
+
+/// Starting heights of the columns, in harmonic order so a change of spread keeps each under the same finger.
+pub fn Model.harmonics_columns(m: Model, p: [f64], count: u32) -> Vec<f64> {
+    let shape = partial_shape(p, m.partial_side())
+    [partial_height(shape, i + 1) for i in 0..count.to_u64()]
+}
+
+priv fn partial_error(shape: [f64], places: [f64]) -> f64 {
+    let error = 0.0f64
+    for i in 1..places.len() {
+        let off = partial_height(shape, i + 1) - places[i]
+        error += off * off
+    }
+    error
+}
+
+/// Fit the fall towards the right and the balance of neighbours in dB. The engine has no
+/// individual partial gains. Keep comb and spread intact, and let the drag own the undo step.
+pub fn Model.draw_harmonics(mut m: Model, id: u32, places: [f64]) {
+    let p = if m.song.device(id) is .Some(x) { x.params.clone() } else { return }
+    let side = m.partial_side()
+    let shape = partial_shape(p, side)
+    let best = partial_error(shape, places)
+    // Two passes over just two controls, first across their range, then close to the best fit.
+    let controls = [catalog.ADDITIVE_BRIGHT_A, catalog.ADDITIVE_EVEN_A]
+    for pass in 0..2 {
+        for index in controls {
+            let k = index.to_u64()
+            let middle = shape[k]
+            let fit = middle
+            for j in 0..17 {
+                let value = if pass == 0 { j.to_f64() / 16.0 } else { middle + (j.to_f64() - 8.0) / 128.0 }
+                if value < 0.0 || value > 1.0 { continue }
+                shape[k] = value
+                let error = partial_error(shape, places)
+                if error < best { best = error; fit = value }
+            }
+            shape[k] = fit
+        }
+    }
+    for index in controls {
+        let k = index + 5 * side.to_u32()
+        let value = shape[index.to_u64()]
+        if value != p[k.to_u64()] { let _ = write_setting(mut m, id, k, value) }
+    }
+}
+
+priv fn partial_case(mut v: ui.View<Msg>) {
+    block(mut v, 0.0, 0.0, 960.0, 540.0, rgb(0x101c29))
+    block(mut v, 0.0, 0.0, 960.0, 2.0, rgb(0x355066))
+    block(mut v, 16.0, 51.0, 928.0, 244.0, rgb(0x315160))
+    block(mut v, 17.0, 52.0, 926.0, 242.0, rgb(0x06111c))
+    for (i, high) in [(0.0f64, 10.0f64), (1.0, 22.0), (2.0, 15.0), (3.0, 25.0), (4.0, 9.0)] {
+        block(mut v, 23.0 + 5.0 * i, 27.0 - high / 2.0, 3.0, high, rgb(PARTIAL_MINT))
+    }
+    write(mut v, "HARMONICS", 57.0, 13.0, 168.0, 27.0, PARTIAL_INK, ui.Font.sized(20.0, ui.FACE_SEMIBOLD))
+    write(mut v, "Drag across the bars to shape the tone", 429.0, 17.0, 260.0, 18.0, 0xadc6d6, ui.Font.sized(12.0, 0))
+    for (left, label, ink) in [(696.0f64, "At onset", PARTIAL_MINT), (813.0, "After 1 s", PARTIAL_BLUE)] {
+        block(mut v, left, 23.0, 16.0, 6.0, rgb(ink))
+        write(mut v, label, left + 24.0, 17.0, 96.0, 18.0, ink, ui.Font.sized(13.0, ui.FACE_SEMIBOLD))
+    }
+    for i in 0..7 { block(mut v, 32.0, 68.0 + i.to_f64() * 32.0, 896.0, 1.0, rgb(0x19313f)) }
+    for i in 0..HARMONICS_SHOWN {
+        let left = 32.0 + i.to_f64() * 28.0
+        let mark = i == 0 || (i + 1) % 4 == 0
+        if mark { block(mut v, left + 14.0, 68.0, 1.0, PARTIAL_GRAPH, rgb(0x19313f)) }
+        write(mut v, "${i + 1}", left, 268.0, 28.0, 16.0, if mark { PARTIAL_INK } else { 0x87a0b1 }, ui.Font.aligned(11.0, ui.FACE_MONO, .Center))
+    }
+    block(mut v, 545.0, 323.0, 1.0, 87.0, rgb(0x334858))
+    for (left, label, ink) in [(16.0f64, "A", PARTIAL_MINT), (485.0, "B", PARTIAL_BLUE)] {
+        block(mut v, left, 431.0, 459.0, 96.0, rgb(0x0a1521))
+        block(mut v, left, 431.0, 459.0, 1.0, rgb(ink).with_alpha(0.5))
+        write(mut v, label, left + 4.0, 465.0, 42.0, 26.0, ink, ui.Font.aligned(20.0, ui.FACE_SEMIBOLD, .Center))
+    }
+}
+
+priv fn partial_bars(mut v: ui.View<Msg>, x: session.Device, side: u64) {
+    let front = partial_shape(x.params, side)
+    let back = front.clone()
+    // AdditiveVoice applies this decay once per octave for one second of a held note.
+    let damp = front[catalog.ADDITIVE_DAMP.to_u64()]
+    back[catalog.ADDITIVE_BRIGHT_A.to_u64()] *= std.f64.exp(-4.0 * damp * damp)
+    let noise = front[catalog.ADDITIVE_NOISE_A.to_u64()]
+    let mint = rgb(if x.on { PARTIAL_MINT } else { 0x869aa4 })
+    let blue = rgb(if x.on { PARTIAL_BLUE } else { 0x75808d })
+    for i in 0..HARMONICS_SHOWN {
+        // Spread moves a partial to the right within its column, by its fractional detuning.
+        let offset = harmonics_tone(front, 0, i + 1).0 / (i + 1).to_f64() - 1.0
+        let left = i.to_f64() * 28.0 + std.f64.round(6.0 * offset)
+        // Noise is a continuous floor rather than another harmonic.
+        for j in 0..7 {
+            let high = noise * (24.0 + ((i * 29 + j * 17) % 27).to_f64())
+            if high >= 1.0 { block(mut v, i.to_f64() * 28.0 + j.to_f64() * 4.0, PARTIAL_GRAPH - high, 2.0, high, rgb(0x497482)) }
+        }
+        let later = std.f64.round((1.0 + partial_height(back, i + 1)) * PARTIAL_GRAPH / 2.0)
+        let now = std.f64.round((1.0 + partial_height(front, i + 1)) * PARTIAL_GRAPH / 2.0)
+        if later > 0.0 {
+            block(mut v, left + 8.0, PARTIAL_GRAPH - later, 15.0, later, blue.with_alpha(0.32))
+            block(mut v, left + 8.0, PARTIAL_GRAPH - later, 15.0, 2.0, blue)
+        }
+        if now < 1.0 { continue }
+        let top = PARTIAL_GRAPH - now
+        block(mut v, left, top, 23.0, now, mint.with_alpha(0.08))
+        block(mut v, left + 3.0, top, 17.0, now, mint.with_alpha(0.15))
+        block(mut v, left + 6.0, top, 11.0, now, mint.with_alpha(0.52))
+        block(mut v, left + 6.0, top, 11.0, now * 0.42, mint.with_alpha(0.42))
+        block(mut v, left + 6.0, top, 11.0, 3.0, mint)
+        block(mut v, left + 4.0, top, 15.0, 1.0, rgb(0xd2fff7))
+    }
+}
+
+priv fn partial_picture(mut v: ui.View<Msg>, m: Model, x: session.Device) {
+    let id = x.id
+    let side = m.partial_side()
+    for (band, name, ink) in [(0u64, "Colour A", PARTIAL_MINT), (1, "Colour B", PARTIAL_BLUE)] {
+        at_place(mut v, 2 + band, 222.0 + band.to_f64() * 96.0, 12.0) { mut v =>
+            v.stack("tab", ui.Box { w: px(90.0), h: px(29.0) }) { mut v =>
+                block(mut v, 0.0, 0.0, 90.0, 29.0, rgb(if side == band { ink } else { 0x25394c }))
+                write(mut v, name, 0.0, 5.0, 90.0, 18.0, if side == band { 0x081623 } else { PARTIAL_INK }, ui.Font.aligned(12.0, ui.FACE_SEMIBOLD, .Center))
+                let clear = invisible(mut v)
+                v.button_box("press", name, .Fill, .Fill, clear, Msg.Device { msg: .Band { band } })
+                v.describe(if side == band { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Select the colour to draw")
+            }
+        }
+    }
+    let stamp = mix(mix(id.to_u64(), side), if x.on { 1 } else { 0 })
+    for i in 0..5 { stamp = mix(stamp, x.params[catalog.ADDITIVE_BRIGHT_A.to_u64() + side * 5 + i].to_bits()) }
+    stamp = mix(stamp, x.params[catalog.ADDITIVE_DAMP.to_u64()].to_bits())
+    at_place(mut v, 1, 32.0, 68.0) { mut v =>
+        v.stack("spectrum", ui.Box { w: px(896.0), h: px(PARTIAL_GRAPH) }) { mut v =>
+            if v.begin_memo("bars", stamp) is .Some(memo) {
+                v.stack("levels", ui.Box { w: .Fill, h: .Fill }) { mut v => partial_bars(mut v, x, side) }
+                v.end_memo(move memo)
+            }
+            if m.drag is .Some(d) && d.grab is .Columns { id: held, .. } && held == id {
+                let path = [(14.0 + i.to_f64() * 28.0, (1.0 - d.steps[i]) * PARTIAL_GRAPH / 2.0) for i in 0..d.steps.len()]
+                v.canvas_static("stroke", ui.Size { w: 896.0, h: PARTIAL_GRAPH.to_f32() }, |mut c| { join(mut c, path, 0xffde9d) })
+            }
+        }
+        v.on_input(|move e| { pointer(m, e, .Columns { id, first: catalog.ADDITIVE_BRIGHT_A + side.to_u32() * 5, count: HARMONICS_SHOWN.to_u32() }) })
+    }
+}
+
+priv fn partial_knob(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u32, name: str, cx: f64, cy: f64, size: f64, accent: u32) {
+    let half = size / 2.0
+    let width = if size == 64.0 { 108.0 } else { 82.0 }
+    at_place(mut v, 10 + index.to_u64(), cx - width / 2.0, cy - half - 17.0) { mut v =>
+        v.stack("dial", ui.Box { w: px(width), h: px(size + 36.0) }) { mut v =>
+            let now = m.travel_now(x, index)
+            v.canvas_static("rim", ui.Size { w: width.to_f32(), h: (size + 36.0).to_f32() }, |mut c| {
+                let centre = ui.canvas.Pt.new((width / 2.0).to_f32(), (half + 17.0).to_f32())
+                sweep(mut c, centre, (half + 2.0).to_f32(), 0.0, 1.0, 2.0, 0x344859)
+                sweep(mut c, centre, (half + 2.0).to_f32(), 0.0, now, 2.0, accent)
+            })
+            picture_knob(mut v, m, x, index, name, "knob-black-64", size, width, PARTIAL_INK)
+        }
+    }
+}
+
+pub fn draw_harmonics_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
+    if v.begin_memo("case", 1) is .Some(memo) {
+        v.stack("case", ui.Box { w: .Fill, h: .Fill }) { mut v => v.decorative(); partial_case(mut v) }
+        v.end_memo(move memo)
+    }
+    partial_picture(mut v, m, x)
+    let main = [(catalog.ADDITIVE_MIX, "A to B"), (catalog.ADDITIVE_MOTION, "Movement"), (catalog.ADDITIVE_RATE, "Speed"), (catalog.ADDITIVE_DAMP, "Damping")]
+    let output = [(catalog.ADDITIVE_ATTACK, "Attack"), (catalog.ADDITIVE_RELEASE, "Release"), (catalog.ADDITIVE_VELOCITY, "Velocity"), (catalog.ADDITIVE_LEVEL, "Level")]
+    for i in 0..main.len() {
+        partial_knob(mut v, m, x, main[i].0, main[i].1, 96.0 + i.to_f64() * 126.0, 365.0, 64.0, PARTIAL_MINT)
+        partial_knob(mut v, m, x, output[i].0, output[i].1, 605.0 + i.to_f64() * 94.0, 365.0, 46.0, PARTIAL_BLUE)
+    }
+    let names = ["Brightness", "Odd to even", "Spread", "Comb", "Noise"]
+    for i in 0..names.len() {
+        let cx = 79.0 + 83.0 * i.to_f64()
+        partial_knob(mut v, m, x, catalog.ADDITIVE_BRIGHT_A + i.to_u32(), names[i], cx, 479.0, 40.0, PARTIAL_MINT)
+        partial_knob(mut v, m, x, catalog.ADDITIVE_BRIGHT_B + i.to_u32(), names[i], cx + 469.0, 479.0, 40.0, PARTIAL_BLUE)
+    }
+}

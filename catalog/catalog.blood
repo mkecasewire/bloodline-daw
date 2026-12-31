@@ -114,12 +114,18 @@ pub const AMPCAP: u32 = 56
 pub const STOPPER: u32 = 57
 /// Puts a pure low tone under a kick or a bass.
 pub const DEEP: u32 = 59
+/// Lets a sound rise or fall without an end.
+pub const ENDLESS: u32 = 61
+/// Turns one voice or clap into many people.
+pub const CROWD: u32 = 62
 /// Turns and delays the waves so that two recordings of one sound add up.
 pub const PHASEFIT: u32 = 53
+/// Lets a note hold and grow into feedback.
+pub const SINGBACK: u32 = 58
 /// Lost packets, radio and very low quality audio.
 pub const BADLINE: u32 = 60
 /// Every effect, in menu order.
-pub const EFFECTS: [u32; 59] = [
+pub const EFFECTS: [u32; 62] = [
     EQUALISER, COMPRESSOR, DELAY, REVERB, LIMITER,
     SATURATOR, CHORUS, FLANGER, PHASER, BITCRUSHER,
     GATE, DE_ESSER, STEREO_TOOL, TRANSIENT_SHAPER, GLITCH, DYNAMIC_EQ,
@@ -128,7 +134,7 @@ pub const EFFECTS: [u32; 59] = [
     WARMTH, DRUM_BUS, GRAINS, DISTORTION, LIVE_TUNE, ROTARY, SPECTRAL,
     LARGE_EQ, BUS_GLUE, MAKE_ROOM, LIVE_CLEAN, DOUBLER, VOWEL, CLIPPER, SOFTEN, SURROUND_WIDTH, VOLUME_SHAPE, BODY,
     LEVELLER,
-    STRIP, AROUND, TAPS, PHASEFIT, LOOPER, SPLIT, AMPCAP, STOPPER, DEEP, BADLINE,
+    STRIP, AROUND, TAPS, PHASEFIT, LOOPER, SPLIT, AMPCAP, STOPPER, SINGBACK, DEEP, BADLINE, ENDLESS, CROWD,
 ]
 
 /// Two oscillators and noise through a resonant low-pass filter, 16 voices.
@@ -187,14 +193,23 @@ pub const KICK: u32 = 127
 pub const VECTOR: u32 = 128
 /// A piano with its pedals, its lid and its mechanics; see `pianoforte.blood`. `PIANO` is the electric one.
 pub const PIANOFORTE: u32 = 129
+/// Tines, reeds and plucked strings with a pickup.
+pub const EKEYS: u32 = 134
+/// Violins, violas, cellos and basses that play together.
+pub const STRINGS_SECTION: u32 = 131
+/// A four- or five-string bass guitar with fingers, pick, slap and pop.
+pub const BASSGUITAR: u32 = 132
+/// A church pipe organ with 12 stops, chiff, wind sag, tremulant and swell box; see `pipe_organ.blood`.
+pub const PIPES: u32 = 135
 /// Sweeps that fit between two notes or parts.
 pub const TRANSITIONS: u32 = 119
 /// Every kind of instrument that the engine runs.
-pub const INSTRUMENTS: [u32; 28] = [
+pub const INSTRUMENTS: [u32; 32] = [
     SYNTH, SAMPLER, DRUMS, FM, WAVETABLE, ORGAN, PIANO,
     STRINGS, GRANULAR, SAMPLED, ACID, CHOIR, DRUM_SYNTH, WINDS,
-    ADDITIVE, CHIP, ACOUSTIC_KIT, TRANSITIONS, STRUCK, DRONE, PHASEBEND, REEDBOX, BLOODSYNTH, DRIP, SIX,
-    KICK, VECTOR, PIANOFORTE,
+    ADDITIVE, CHIP, ACOUSTIC_KIT, TRANSITIONS, STRUCK, DRONE, PHASEBEND,
+    REEDBOX, BLOODSYNTH, DRIP, SIX, KICK, VECTOR, PIANOFORTE,
+    STRINGS_SECTION, BASSGUITAR, EKEYS, PIPES,
 ]
 
 /// One parameter of a kind. Its index is its position in `params`, and never changes.
@@ -283,7 +298,10 @@ pub fn kind_name(kind: u32) -> Option<str> {
         AROUND => .Some("Around the head")
         AMPCAP => .Some("Amp capture")
         STOPPER => .Some("Stop and start")
+        SINGBACK => .Some("Sing back")
         DEEP => .Some("Deep end")
+        ENDLESS => .Some("Endless")
+        CROWD => .Some("Crowd")
         NOTE_ARPEGGIATOR => .Some("Arpeggiator")
         NOTE_CHORD => .Some("Chord")
         NOTE_SCALE => .Some("Scale")
@@ -299,9 +317,15 @@ pub fn kind_name(kind: u32) -> Option<str> {
         NOTE_FOLLOW_CHORDS => .Some("Follow the chords")
         NOTE_CANON => .Some("Canon")
         NOTE_HOLD => .Some("Hold")
+        NOTE_ORNAMENTS => .Some("Ornaments")
+        NOTE_SMOOTH => .Some("Smooth chords")
+        NOTE_BASSPLAYER => .Some("Bass player")
         ORGAN => .Some("Organ")
         PIANO => .Some("Electric piano")
         PIANOFORTE => .Some("Piano")
+        EKEYS => .Some("Electric keys")
+        BASSGUITAR => .Some("Bass guitar")
+        PIPES => .Some("Pipe organ")
         SYNTH => .Some("Synth")
         SAMPLER => .Some("Sampler")
         DRUMS => .Some("Drum machine")
@@ -324,6 +348,7 @@ pub fn kind_name(kind: u32) -> Option<str> {
         DRIP => .Some("Drip Synth")
         SIX => .Some("Six operators")
         VECTOR => .Some("Four sounds")
+        STRINGS_SECTION => .Some("String section")
         ACOUSTIC_KIT => .Some("Acoustic drums")
         ACID => .Some("Bass line")
         DRUM_SYNTH => .Some("Drum synth")
@@ -393,8 +418,11 @@ pub fn param(kind: u32, index: u32) -> Option<Param> {
         AROUND => around_param(index)
         AMPCAP => amp_capture_param(index)
         STOPPER => stopper_param(index)
+        SINGBACK => sing_back_param(index)
         DEEP => deep_end_param(index)
-        NOTE_ARPEGGIATOR | NOTE_CHORD | NOTE_SCALE | NOTE_ECHO | NOTE_VELOCITY | NOTE_LENGTH | NOTE_PITCH | NOTE_RANDOM | NOTE_PASS | NOTE_HUMAN | NOTE_PATTERN | NOTE_RHYTHM | NOTE_FOLLOW_CHORDS | NOTE_CANON | NOTE_HOLD => note_effect_param(kind, index)
+        ENDLESS => endless_param(index)
+        CROWD => crowd_param(index)
+        NOTE_ARPEGGIATOR | NOTE_CHORD | NOTE_SCALE | NOTE_ECHO | NOTE_VELOCITY | NOTE_LENGTH | NOTE_PITCH | NOTE_RANDOM | NOTE_PASS | NOTE_HUMAN | NOTE_PATTERN | NOTE_RHYTHM | NOTE_FOLLOW_CHORDS | NOTE_CANON | NOTE_HOLD | NOTE_ORNAMENTS | NOTE_SMOOTH | NOTE_BASSPLAYER => note_effect_param(kind, index)
         ORGAN | PIANO => keys_param(kind, index)
         SYNTH => if index.to_u64() < SYNTH_PARAMS.len() { .Some(SYNTH_PARAMS[index.to_u64()].clone()) } else { .None }
         DRUMS => if index < DRUM_PADS * PAD_PARAMS { .Some(pad_param(index)) } else { .None }
@@ -416,8 +444,12 @@ pub fn param(kind: u32, index: u32) -> Option<Param> {
         DRIP => if index.to_u64() < DRIP_PARAMS.len() { .Some(DRIP_PARAMS[index.to_u64()].clone()) } else { .None }
         BLOODSYNTH => if index.to_u64() < BLOODSYNTH_PARAMS.len() { .Some(BLOODSYNTH_PARAMS[index.to_u64()].clone()) } else { .None }
         SIX => six_param(index)
+        EKEYS => if index.to_u64() < EKEYS_PARAMS.len() { .Some(EKEYS_PARAMS[index.to_u64()].clone()) } else { .None }
         PIANOFORTE => if index.to_u64() < PIANOFORTE_PARAMS.len() { .Some(PIANOFORTE_PARAMS[index.to_u64()].clone()) } else { .None }
+        BASSGUITAR => bass_guitar_param(index)
+        PIPES => if index.to_u64() < PIPES_PARAMS.len() { .Some(PIPES_PARAMS[index.to_u64()].clone()) } else { .None }
         VECTOR => if index.to_u64() < VECTOR_PARAMS.len() { .Some(VECTOR_PARAMS[index.to_u64()].clone()) } else { .None }
+        STRINGS_SECTION => if index.to_u64() < SECTION_PARAMS.len() { .Some(SECTION_PARAMS[index.to_u64()].clone()) } else { .None }
         REEDBOX => if index.to_u64() < REEDBOX_PARAMS.len() { .Some(REEDBOX_PARAMS[index.to_u64()].clone()) } else { .None }
         WINDS => if index.to_u64() < WINDS_PARAMS.len() { .Some(WINDS_PARAMS[index.to_u64()].clone()) } else { .None }
         DRUM_SYNTH => drum_synth_param(index)

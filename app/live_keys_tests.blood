@@ -283,6 +283,7 @@ test "audio recorded over a loop becomes a clip with a take for each round" {
     r.m.rec.open = false
     r.m.menu = .Lane { x: 500.0, y: 200.0 }
     r.redraw()
+    r.click_on(0, "Other takes…")
     r.click_on(0, "Play take 1 of 2")
     assert r.m.song.clip(clip) is .Some(c) && c.offset == 0.5
     // Behind the loop there is nothing to go round.

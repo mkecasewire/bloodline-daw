@@ -1,0 +1,7 @@
+/// The face of the Organ in its window. See `face.blood`.
+namespace app;
+
+/// The width and height that it is drawn for.
+pub const ORGAN_FACE: (f64, f64) = (900.0, 520.0)
+
+pub fn draw_organ_face(mut v: ui.View<Msg>, m: Model, x: session.Device) { draw_plain_face(mut v, m, x) }

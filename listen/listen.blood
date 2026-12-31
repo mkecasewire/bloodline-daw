@@ -18,7 +18,7 @@ priv struct AnalysisJob {
     source: Source
 }
 
-/// Starts a key and chord (0), melody (1), drum (2), loop (4) or single note (5) job. Returns zero on failure.
+/// Starts a key and chord (0), melody (1), drum (2), loop (4), single note (5) or tablature (6) job. Returns zero on failure.
 @export("listen_open")
 pub fn listen_open(kind: u32, rate: u32, channels: u32, frames: u32) -> u64 {
     if channels < 1 || channels > 2 || frames == 0 || frames > 100_000_000 { return 0 }
@@ -28,7 +28,7 @@ pub fn listen_open(kind: u32, rate: u32, channels: u32, frames: u32) -> u64 {
             let .Some(a) = move harmony.Analyzer.new(rate.to_f32()) else { return 0 }
             .Harmony(move a)
         }
-        1 | 2 => {
+        1 | 2 | 6 => {
             let .Some(r) = move transcribe.Recording.new(rate.to_f32()) else { return 0 }
             .Notes(move r)
         }
@@ -62,7 +62,7 @@ pub fn listen_feed(h: u64, left: [f32], right: [f32]) -> bool {
         }
         .Notes(r) => {
             let ok = if job.stereo { r.stereo(left, right) } else { r.mono(left) }
-            if ok && job.kind == 1 { r.hear_pitch() }
+            if ok && (job.kind == 1 || job.kind == 6) { r.hear_pitch() }
             if ok && job.kind == 2 { r.hear_drums() }
             job.source = .Notes(move r)
             ok
@@ -83,6 +83,24 @@ pub fn listen_feed(h: u64, left: [f32], right: [f32]) -> bool {
 }
 
 priv fn kind_word(kind: transcribe.Drum) -> f64 { match kind { .Kick => 0.0, .Snare => 1.0, .ClosedHat => 2.0, .OpenHat => 3.0, .Other => 4.0 } }
+
+// Only sign clear, sustained motion within a single detected note. Pitch points are 10 ms apart.
+priv fn riff_motion(curve: [transcribe.Point], note: transcribe.Note) -> f64 {
+    if note.length < 0.14 { return 0.0 }
+    let from = std.f64.round((note.start + 0.02) * 100.0).to_u64()
+    let to = std.f64.round((note.start + note.length - 0.03) * 100.0).to_u64()
+    if to >= curve.len || curve[from].hz <= 0.0 { return 0.0 }
+    let last = curve[from].hz
+    let distance: f64 = 0.0
+    for i in from..=to {
+        if curve[i].hz <= 0.0 || curve[i].confidence < 0.5 { return 0.0 }
+        distance += (12.0 * std.f64.log2(curve[i].hz / last)).abs()
+        last = curve[i].hz
+    }
+    let shift = 12.0 * std.f64.log2(last / curve[from].hz)
+    if distance > shift.abs() * 1.4 { return 0.0 }
+    if shift >= 2.5 { 2.0 } else if shift <= -2.5 { 3.0 } else if shift >= 0.8 { 1.0 } else { 0.0 }
+}
 
 // All times are seconds. The first word identifies the job, even when there are no events.
 priv fn analyse(kind: u32, source: Source) -> Vec<f64> {
@@ -121,13 +139,14 @@ priv fn analyse(kind: u32, source: Source) -> Vec<f64> {
             }
         }
         .Notes(r) => {
-            if kind == 1 {
+            if kind == 1 || kind == 6 {
+                let curve = if kind == 6 { transcribe.pitch_curve(r) } else { [] }
                 for note in transcribe.melody(r, .None) {
                     words.push(note.start)
                     words.push(note.length)
                     words.push(note.pitch.to_f64())
                     words.push(note.velocity.to_f64())
-                    words.push(note.cents)
+                    words.push(if kind == 6 { riff_motion(curve, note) } else { note.cents })
                 }
             } else {
                 for hit in transcribe.drums(r, .None) {
