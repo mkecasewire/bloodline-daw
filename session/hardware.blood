@@ -103,6 +103,7 @@ pub fn Session.hardware(s: Session) -> str {
     p.throws = s.p.throws
     p.tracks = [Track { lanes: track_heard_lanes(t), ..t.clone() } for t in s.p.tracks if has(heard_on, t.id)]
     p.clips = [c.clone() for c in s.p.clips if has(heard_on, c.track)]
+    if s.marked() { p = open_between(s, p) }
     p.cells = [c.clone() for c in s.p.cells if has(heard_on, c.track)]
     p.rows = s.p.rows.clone()
     p = with_layer_cells(p, s.lists)
@@ -136,10 +137,11 @@ pub fn Session.hardware(s: Session) -> str {
             heard: audible[track_index(s.p, t.id) ?? 0], settings: d.params.clone(), notes: flat(notes[i]), moves, cells
         })
     }
-    let looped = s.p.loop_on && s.p.loop_end > s.p.loop_start
+    let around = s.goes_round()
+    let looped = s.p.loop_on && around.1 > around.0
     std.json.encode(HardwareSong {
-        loop_start: if looped { beats_to_seconds(s.p.loop_start, p.bpm) } else { 0.0 }
-        loop_end: if looped { beats_to_seconds(s.p.loop_end, p.bpm) } else { 0.0 }, tracks: rows
+        loop_start: if looped { beats_to_seconds(around.0, p.bpm) } else { 0.0 }
+        loop_end: if looped { beats_to_seconds(around.1, p.bpm) } else { 0.0 }, tracks: rows
     })
 }
 
