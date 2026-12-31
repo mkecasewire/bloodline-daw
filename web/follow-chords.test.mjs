@@ -1,0 +1,118 @@
+// Follow the chords: the plan of a clip, which plays and is exported, against the same keys played by hand.
+import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+import test from 'node:test'
+import { Engine } from './engine.js'
+import { instantiate, lend, planNotes, pull } from './wasm.js'
+
+const RATE = 48000
+const BLOCK = 128
+const LENGTH = 16
+const compile = async (name) => new WebAssembly.Module(await readFile(new URL(`../dist/${name}.wasm`, import.meta.url)))
+const [appModule, engineModule] = await Promise.all([compile('app'), compile('engine')])
+
+// 120 beats per minute up to beat 4, then 90.
+const seconds = (beat) => (beat < 4 ? beat / 2 : 2 + ((beat - 4) * 60) / 90)
+
+function songWith(params, notes) {
+  const x = instantiate(appModule)
+  const handle = x.open_surface(1440, 900, 0)
+  const read = (name, Type, ...args) => pull(x, Type, (ptr, length) => x[name](handle, ...args, ptr, length))
+  const song = JSON.parse(new TextDecoder().decode(read('app_save', Uint8Array)))
+  song.project.bpm = [{ beat: 0, bpm: 120, ramp: false }, { beat: 4, bpm: 90, ramp: false }]
+  song.notes = [{ id: 1, notes: notes.flat() }]
+  song.project.tracks = [{
+    id: 1, name: 'Keys', colour: 0, gain: 1, pan: 0, mute: false, solo: false, kind: 0, group: 0, sends: [], lanes: [],
+    instrument: { id: 2, kind: 107, on: true, params: [0.5, 0.5, 0, 4, 0.3], samples: [] },
+    effects: [{ id: 3, kind: 213, on: true, params, samples: [] }],
+  }]
+  song.project.key = { tonic: 0, scale: 0 }
+  song.project.chords = CHORDS
+  song.project.clips = [{ id: 5, track: 1, sample: 1, name: 'Keys', start: 0, offset: 0, dur: LENGTH, gain: 1, fade_in: 0, fade_out: 0, tempo: 60 }]
+  song.project.next_id = 9
+  assert.ok(lend(x, [new TextEncoder().encode(JSON.stringify(song))], (ptr, length) => x.app_load(handle, ptr, length)))
+  let now = 0n
+  for (const kind of [0, 3, 4, 5, 0]) {
+    now += 16_666_667n
+    lend(x, [new Uint32Array(32)], (ptr, length) => x.step_surface(handle, now, kind, 0, 300 * 16, 150 * 16, ptr, length))
+  }
+  assert.equal(x.app_live_track(handle), 1)
+  return { plan: read('app_plan', Float64Array, 0), words: read('app_note_effects', Float64Array) }
+}
+
+// Chords, a melody that overlaps itself, and hits on every sixteenth. They never end just when others begin.
+const NOTES = []
+for (let bar = 0; bar < 4; bar++) {
+  for (const key of [48, 52 + (bar % 2), 55]) NOTES.push([4 * bar, 1.3, key, 0.6, 0])
+  for (let i = 0; i < 4; i++) NOTES.push([4 * bar + i + 0.5, 1.2, 72 + ((bar + 2 * i) % 7), 0.3 + 0.15 * i, 0])
+  for (let i = 0; i < 16; i++) NOTES.push([4 * bar + i / 4 + 0.05, 0.1, 90, 0.9, 0])
+}
+NOTES.sort((a, b) => a[0] - b[0] || a[2] - b[2])
+
+// C, A minor, F over A and G seventh, two beats each, over the change of tempo, then only the key.
+const CHORDS = [[0, 0, 0], [9, 1, 9], [5, 0, 9], [7, 8, 7]].map(([root, kind, bass], i) => ({ beat: 2 * i, length: 2, root, kind, bass }))
+
+const RULES = {
+  'the chord': [0, 40, 0, 0, 1],
+  'its scale, and held notes stay': [1, 40, 0, 0, 0],
+  'softer': [2, 40, 0, 0, 1],
+  'played in C, with a bass': [0, 40, 50, 1, 1],
+}
+
+for (const [name, params] of Object.entries(RULES)) {
+  test(`${name}: a hand and a clip play the same`, () => {
+    const { plan, words } = songWith(params, NOTES)
+    const want = planNotes(plan)
+    assert.ok(want.length > 3)
+
+    const engine = new Engine(engineModule, RATE)
+    assert.equal(engine.plan(plan), 0)
+    assert.deepEqual(engine.noteEffects(words), [])
+    const keys = NOTES.flatMap(([start, length, key, velocity]) => [[seconds(start), 1, key, velocity], [seconds(start + length), 0, key, 0]])
+    keys.sort((a, b) => a[0] - b[0] || a[1] - b[1])
+    const got = []
+    const open = new Map()
+    const take = (at) => {
+      for (const [key, velocity] of engine.keys(BLOCK)) {
+        if (open.has(key)) {
+          const note = open.get(key)
+          note.end = at
+          open.delete(key)
+        }
+        if (velocity) {
+          const note = { start: at, end: Infinity, key, velocity }
+          open.set(key, note)
+          got.push(note)
+        }
+      }
+    }
+    engine.x.bl_play(engine.handle, 0)
+    let next = 0
+    const end = seconds(LENGTH)
+    for (let at = 0; at < end * RATE - BLOCK; at += BLOCK) {
+      for (; next < keys.length && keys[next][0] * RATE < at + 0.5; next++) {
+        const [, on, key, velocity] = keys[next]
+        assert.ok(engine.x.bl_note_key(engine.handle, key, velocity, !!on))
+      }
+      take(at / RATE)
+      engine.render(BLOCK)
+    }
+    // The keys that are still down go up, and Stop ends what is held: nothing hangs.
+    for (; next < keys.length; next++) engine.x.bl_note_key(engine.handle, keys[next][2], 0, false)
+    engine.x.bl_stop(engine.handle)
+    take(end)
+    assert.equal(open.size, 0)
+
+    const order = (a, b) => a[2] - b[2] || a[0] - b[0]
+    // Two keys that go to one pitch at once sound once.
+    const hand = got.filter((n) => n.end > n.start).map((n) => [n.start, n.end, n.key, n.velocity]).sort(order)
+    const clip = want.map(([start, stop, key, velocity]) => [start, stop, key, velocity]).sort(order)
+    assert.deepEqual(hand.map((n) => n[2]), clip.map((n) => n[2]))
+    for (const [i, n] of clip.entries()) {
+      // A key counts from the start of the next block.
+      const near = (a, b) => Math.abs(a - b) < (BLOCK / RATE) * 2.01
+      assert.ok(near(hand[i][0], n[0]) && near(hand[i][1], n[1]), `${hand[i]} for ${n}`)
+      assert.ok(Math.abs(hand[i][3] - n[3]) < 1e-9)
+    }
+  })
+}

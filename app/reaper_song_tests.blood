@@ -1,0 +1,195 @@
+/// Songs made from handwritten REAPER projects.
+namespace app
+
+// A song with the recording of two seconds at 8000 Hz for each file, and what became of the project.
+priv fn from_reaper(body: str, vst: Vst) -> (session.Session, LiveReport) fails { reaper.Refused } {
+    let set = reaper.read(std.bytes.of_str("<REAPER_PROJECT 0.1 \"7.0\" 0\n$body\n>"))?
+    let s = session.Session.new()
+    let ids: Vec<u32> = []
+    for _ in set.files {
+        let id = s.begin_sample("tone", 8000.0, 1, 16000) ?? 0
+        s.feed_sample(id, Vec.filled<f32>(16000, 0.5), [])
+        ids.push(id)
+    }
+    let (song, report) = reaper_song("Song", set, ids, [2.0 for _ in ids], vst)
+    if !s.arrange(move song) { fail reaper.Refused { reason: "the song was refused" } }
+    (move s, move report)
+}
+
+priv fn tells_of(lines: Vec<str>, text: str) -> bool { lines.view_of().any({ x => x.contains(text) }) }
+
+priv fn near_to(a: f64, b: f64) -> bool { (a - b).abs() < 0.0001 }
+
+priv fn wave_item(fields: str) -> str { "<ITEM\n$fields\n<SOURCE WAVE\nFILE tone.wav\n>\n>\n" }
+
+priv fn midi_item(fields: str, events: str) -> str { "<ITEM\n$fields\n<SOURCE MIDI\nHASDATA 1 960 QN\n$events\n>\n>\n" }
+
+priv fn values_of(xs: Vec<session.Point>) -> Vec<(f64, f64)> { [(p.beat, p.value) for p in xs] }
+
+test "rate, pitch and reverse of REAPER items" {
+    let items = "${wave_item("POSITION 0\nLENGTH 0.5\nPLAYRATE 2 1 3")}${wave_item("POSITION 1\nLENGTH 1\nPLAYRATE 0.5 0 0")}${wave_item("POSITION 2\nLENGTH 1\nPLAYRATE 8 1 0")}"
+    let back = "<ITEM\nPOSITION 3\nLENGTH 0.5\nSOFFS 0.25\n<SOURCE SECTION\nLENGTH 1\nSTARTPOS 0.5\nMODE 2\n<SOURCE WAVE\nFILE tone.wav\n>\n>\n>\n"
+    let (s, report) = from_reaper("TEMPO 120 4 4\n<TRACK\n$items$back>", Vst {})?
+    let c = s.project().clips
+    assert c.len() == 3
+    assert c[0].tempo == 60.0 && c[0].pitch == 3.0 && c[0].dur == 1.0 && c[0].start == 0.0
+    assert c[1].tempo == 240.0 && c[1].pitch == -12.0 && c[1].dur == 0.5
+    // From 1.25 to 0.75 seconds of the file, in the one that is turned round.
+    assert c[2].sample != c[0].sample && c[2].offset == 0.75 && c[2].dur == 0.5 && c[2].tempo == 0.0
+    assert tells_of(report.changed, "playback rate and pitch") && tells_of(report.left_out, "1 item with a playback rate") && tells_of(report.changed, "written into them")
+}
+
+test "a REAPER item that loops goes round, and two that overlap meet in a crossfade" {
+    let items = "${wave_item("POSITION 0\nLENGTH 5\nLOOP 1\nSOFFS 1\nFADEIN 0 0.5\nFADEOUT 0 0.25")}${wave_item("POSITION 8\nLENGTH 1\nFADEOUT 0 0 0.5")}${wave_item("POSITION 8.5\nLENGTH 1\nFADEIN 0 0 0.5\nSOFFS 0.5")}"
+    let (s, _) = from_reaper("TEMPO 60 4 4\n<TRACK\n$items>", Vst {})?
+    let c = s.project().clips
+    assert [(x.start, x.offset, x.dur) for x in c] == [(0.0, 1.0, 1.0), (1.0, 0.0, 2.0), (3.0, 0.0, 2.0), (8.0, 0.0, 0.75), (8.75, 0.75, 0.75)]
+    assert [(x.fade_in, x.fade_out) for x in c] == [(0.5, 0.0), (0.0, 0.0), (0.0, 0.25), (0.0, 0.0), (0.0, 0.0)]
+    assert near_to(c[3].cross_out, 0.5) && near_to(c[4].cross_in, 0.5) && s.crossfades().len() == 1
+}
+
+test "curved fades of REAPER as lines of level, and the pan of an item as automation" {
+    let item = wave_item("POSITION 1\nLENGTH 2\nFADEIN 1 0.5 0 1 0 0 0\nFADEOUT 2 1 0 1 0 1 0\nVOLPAN 0.5 -0.5 1 -1")
+    let short = wave_item("POSITION 4\nLENGTH 1\nFADEIN 1 0.01")
+    let (s, report) = from_reaper("TEMPO 60 4 4\n<TRACK\nVOLPAN 1 0.5\n$item$short>", Vst {})?
+    let c = s.project().clips
+    assert c.len() == 2 && c[0].fade_in == 0.0 && c[0].fade_out == 0.0 && c[0].gain == 0.5 && c[1].fade_in == 0.01 && c[1].line.is_empty()
+    // The first shape is x(2 - x), and the third one turned round: x squared for the second to its end, after the ends of the curve swap.
+    assert (c[0].level_at(0.25) - 0.75).abs() < 0.01 && near_to(c[0].level_at(0.75), 1.0) && (c[0].level_at(1.5) - 0.75).abs() < 0.01 && c[0].level_at(2.0) < 0.001
+    let t = s.project().tracks[0]
+    assert values_of(t.lanes[0].points) == [(0.0, 0.5), (1.0, 0.5), (1.0, 0.25), (3.0, 0.25), (3.0, 0.5)]
+    assert tells_of(report.came, "curved fades of 1 item")
+}
+
+test "curved fades keep their seconds after a tempo change, and across one" {
+    let env = "<TEMPOENVEX\nPT 0 60 1\nPT 4 120 1\nPT 9 60 1\n>"
+    let faded = "LENGTH 2\nFADEIN 1 0.5 0 1 0 0 0\nFADEOUT 2 1 0 1 0 1 0"
+    let (s, _) = from_reaper("TEMPO 60 4 4\n$env\n<TRACK\n${wave_item("POSITION 5\n$faded")}${wave_item("POSITION 8.25\n$faded")}>", Vst {})?
+    let c = s.project().clips
+    assert c.len() == 2 && near_to(c[0].start, 6.0) && near_to(c[0].dur, 2.0) && near_to(c[1].start, 12.5)
+    for x in c {
+        assert (x.level_at(0.25) - 0.75).abs() < 0.01 && near_to(x.level_at(0.6), 1.0) && near_to(x.level_at(0.95), 1.0)
+        assert x.level_at(1.75) < 0.6 && x.level_at(2.0) < 0.001
+    }
+    assert (c[0].level_at(1.5) - 0.75).abs() < 0.01
+}
+
+test "tempo changes, meters, markers and regions of REAPER, and a stretched item under them" {
+    let env = "<TEMPOENVEX\nPT 0 60 1\nPT 4 120 1 262147 0 1\nPT 7 120 0\nPT 11 60 1\n>"
+    let marks = "MARKER 1 1 Start\nMARKER 2 4 Verse 1\nMARKER 2 7 \"\" 1\nMARKER 3 7 \"\" 1\nMARKER 3 9 \"\" 1\n"
+    let items = "${wave_item("POSITION 3\nLENGTH 2\nPLAYRATE 0.5")}${wave_item("POSITION 12\nLENGTH 1")}"
+    let (s, report) = from_reaper("TEMPO 60 4 4\n$env\n$marks<TRACK\n$items>", Vst {})?
+    let p = s.project()
+    let tempo = p.bpm.clone()
+    assert tempo.start() == 60.0 && tempo.change(4.0).bpm == 120.0 && p.beats_per_bar.at(4.0) == 3.0
+    // A slide over four seconds makes six beats, and those of ours last as long.
+    assert (tempo.between(10.0, 16.0) - 4.0).abs() < 0.0015
+    assert [(m.beat, m.name.clone()) for m in p.markers] == [(1.0, "Start"), (4.0, "Verse"), (10.0, "Region 3")]
+    let c = p.clips
+    assert [(x.start, x.tempo) for x in c[0..2]] == [(3.0, 120.0), (4.0, 240.0)] && near_to(c[0].dur + c[1].dur, 1.0) && near_to(c[1].offset, 0.5)
+    assert near_to(c[2].start, 17.0) && c[2].dur == 1.0
+    assert tells_of(report.came, "The tempo with its changes") && tells_of(report.changed, "2 regions")
+}
+
+test "volume, pan and mute lanes, sends and returns of REAPER" {
+    let lanes = "<VOLENV2\nPT 0 1 5 0 0 0 0.5\nPT 4 0 0\n>\n<PANENV2\nPT 0 1 1\nPT 2 -1 0\n>\n"
+    let first = "<TRACK\nNAME Voice\nVOLPAN 0.5 0\n$lanes${wave_item("LENGTH 1")}>"
+    let second = "<TRACK\nNAME \"Only wet\"\nVOLPAN 0.5 0\nMAINSEND 0 0\n${wave_item("LENGTH 1")}>\n<TRACK\nNAME Gone\nMAINSEND 0\n>\n<TRACK\nNAME Stutter\n<MUTEENV\nPT 0 1\nPT 1 0\nPT 2 1\n>\n${wave_item("LENGTH 1")}>"
+    let back = "<TRACK\nNAME Room\nVOLPAN 0.75 0\nAUXRECV 0 0 0.5 0 0 0 0 0 0\n<AUXVOLENV\nPT 0 0.5 0\nPT 4 1 0\n>\nAUXRECV 1 0 0.5 0 0 0 0 0 0\nAUXRECV 3 3 1 0 0 0 0 0 0\n>"
+    let bus = "<TRACK\nNAME Bus\nAUXRECV 0 0 1 0\n${wave_item("LENGTH 1")}>"
+    let (s, report) = from_reaper("TEMPO 60 4 4\n$first\n$second\n$back\n$bus", Vst {})?
+    let t = s.project().tracks
+    assert std.text.join([x.name.clone() for x in t], ",") == "Voice,Only wet,Gone,Stutter,Bus,Room"
+    assert [(x.name.clone(), x.kind) for x in t] == [("Voice", session.TRACK), ("Only wet", session.TRACK), ("Gone", session.TRACK), ("Stutter", session.TRACK), ("Bus", session.TRACK), ("Room", session.RETURN)]
+    assert values_of(t[0].lanes[0].points) == [(0.0, 0.5), (4.0, 0.0)]
+    assert t[0].lanes[0].points[0] == session.Point { beat: 0.0, value: 0.5, bend: 0.267 }
+    assert t[0].lanes[1].param == session.PAN && t[0].lanes[1].points[0].value == -1.0
+    assert t[0].sends.len() == 1 && t[0].sends[0].to == t[5].id && !t[0].sends[0].before
+    assert t[0].lanes[2].target == t[0].sends[0].id && values_of(t[0].lanes[2].points) == [(0.0, 0.25), (4.0, 0.5)]
+    // Heard through its send alone: that leaves before the fader, which is closed.
+    assert t[1].gain == 0.0 && t[1].sends[0].before && t[1].sends[0].gain == 0.25 && !t[1].mute && t[2].mute
+    assert t[3].sends[0].before && values_of(t[3].lanes[0].points) == [(0.0, 1.0), (1.0, 1.0), (1.0, 0.0), (2.0, 0.0), (2.0, 1.0)]
+    assert t[5].gain == 0.75 && tells_of(report.left_out, "1 send to tracks that hold items") && tells_of(report.changed, "Gone: muted")
+}
+
+priv const TUNE: str = "E 0 90 3c 64\nE 960 80 3c 00\nE 0 90 40 7f\nE 960 80 40 00\nE 0 e0 00 60\nE 0 b0 07 40\nE 960 b0 7b 00"
+
+test "REAPER notes play our synth, in a loop and faster" {
+    let (s, report) = from_reaper("TEMPO 120 4 4\n<TRACK\nNAME Bass\n${midi_item("NAME Riff\nPOSITION 1\nLENGTH 2\nLOOP 1\nSOFFS 0.5 1", TUNE)}${midi_item("POSITION 4\nLENGTH 0.5\nPLAYRATE 2", TUNE)}>", Vst {})?
+    let p = s.project()
+    let c = p.clips
+    // Three beats of notes, begun at the second.
+    assert [(x.start, x.offset, x.dur) for x in c] == [(2.0, 1.0, 2.0), (4.0, 0.0, 2.0), (8.0, 0.0, 1.0)] && c[0].name == "Riff"
+    let first = s.clip_notes(c[1].id) ?? []
+    assert [(n.start, n.length, n.pitch) for n in first] == [(0.0, 1.0, 60), (1.0, 1.0, 64)] && near_to(first[0].velocity, 100.0 / 127.0)
+    assert [(n.start, n.length) for n in s.clip_notes(c[2].id) ?? []] == [(0.0, 0.5), (0.5, 0.5)]
+    assert p.tracks[0].instrument is .Some(d) && d.kind == catalog.SYNTH
+    assert tells_of(report.changed, "our Synth with the sound") && tells_of(report.left_out, "Controllers in 2 MIDI items")
+}
+
+test "REAPER notes on channel 10 play the drum machine, on its own keys" {
+    let (s, report) = from_reaper("TEMPO 120 4 4\n<TRACK\n${midi_item("LENGTH 2", "E 0 99 23 7f\nE 480 89 23 00\nE 0 99 14 7f\nE 480 89 14 00")}>", Vst {})?
+    let t = s.project().tracks[0]
+    assert t.instrument is .Some(d) && d.kind == catalog.DRUMS
+    assert [n.pitch for n in s.clip_notes(s.project().clips[0].id) ?? []] == [36, 20]
+    assert tells_of(report.changed, "drum machine") && tells_of(report.left_out, "1 note on keys")
+}
+
+priv const PLUG: str = "<VST \"VST3i: Big (Maker)\" big.vst3 0 \"\" 5{00112233445566778899AABBCCDDEEFF} \"\"\nBQAAAO5e7f4AAAAAAAAAABMAAAABAAAAAAAQAA==\nAwAAAAEAAAABAgMAAAAAAAAAAA==\n>\n<PARMENV 1:9 0 1 0.5 \"Cutoff / Big\"\nPT 0 0.25 0\nPT 2 0.75 0\n>\n"
+
+test "a VST3 plug-in of REAPER plays with its settings and lanes, or keeps them for later" {
+    let song = "TEMPO 60 4 4\n<TRACK\n<FXCHAIN\n${PLUG}BYPASS 1 0\n<VST \"VST: Old (Maker)\" old.dll 0 \"\" 1163018360<> \"\"\nAAAA\n>\n>\n${midi_item("LENGTH 2", TUNE)}>"
+    let known = Vst { known: [Known { id: "00112233445566778899aabbccddeeff", name: "Big", vendor: "Maker", instrument: true }] }
+    let (s, report) = from_reaper(song, known)?
+    let t = s.project().tracks[0]
+    let .Some(d) = t.instrument else { assert false; return }
+    let .Some(p) = d.plugin else { assert false; return }
+    assert p.id == "00112233445566778899aabbccddeeff" && p.state == "AQID" && d.on
+    assert t.lanes.len() == 1 && t.lanes[0].target == d.id && t.lanes[0].param == 9 && values_of(t.lanes[0].points) == [(0.0, 0.25), (2.0, 0.75)]
+    assert t.effects.len() == 1 && !t.effects[0].on && t.effects[0].plugin is .Some(x) && x.vst2 && x.id == "45524078"
+    assert tells_of(report.came, "The plugin Big") && !tells_of(report.changed, "our Synth")
+    // Without it our synth plays, and remembers it.
+    let other = Vst { known: [Known { id: "ffffffffffffffffffffffffffffffff", name: "Other", vendor: "Maker", instrument: true }] }
+    let (away, told) = from_reaper(song, other)?
+    let .Some(synth) = away.project().tracks[0].instrument else { assert false; return }
+    assert synth.kind == catalog.SYNTH && synth.original is .Some(o) && o.plugin.state == "AQID" && tells_of(told.left_out, "Big is not on this computer")
+}
+
+priv fn reaper_effects(e: reaper.EffectKind) -> LiveDevices {
+    let c = Conversion { set: ableton.Set {}, tempo: session.Tempo.steady(120.0), lengths: [], backwards: [] }
+    let made: Vec<reaper.Effect> = []
+    made.push(reaper.Effect { name: "Rea", kind: e.clone() })
+    c.devices(made)
+}
+
+test "the settings of ReaEQ, ReaComp and the JS delay go into our effects" {
+    let band = reaper.Band { on: true, shape: .Bell, hz: 500.0, gain: 2.0, octaves: 1.0 }
+    let five = [reaper.Band { shape: .LowShelf, ..band }, band, reaper.Band { gain: 40.0, ..band }, reaper.Band { shape: .HighPass, ..band }, reaper.Band { on: false, ..band }, reaper.Band { shape: .LowPass, hz: 9.0, ..band }, reaper.Band { shape: .AllPass, ..band }]
+    let eq = reaper_effects(.Equaliser { bands: five.to_vec(), gain: 0.5 })
+    assert [d.kind for d in eq.effects] == [catalog.EQUALISER, catalog.EQUALISER, catalog.EQUALISER]
+    let p = eq.effects[0].params
+    assert p[catalog.BAND_SHAPE] == catalog.LOW_SHELF.to_f64() && p[5 + catalog.BAND_FREQ] == 500.0 && near_to(p[5 + catalog.BAND_GAIN], 6.0206) && near_to(p[5 + catalog.BAND_Q], 1.41421)
+    assert p[15 + catalog.BAND_SHAPE] == catalog.LOW_CUT.to_f64() && eq.effects[1].params[catalog.BAND_FREQ] == 20.0 && eq.effects[1].params[5 + catalog.BAND_ON] == 0.0
+    assert tells_of(eq.left_out, "1 band of ReaEQ") && tells_of(eq.changed, "end of our range")
+    let settings = reaper.Compressor { threshold: 0.1, ratio: 4.0, attack: 10.0, release: 250.0, ahead: 0.0, knee: 6.0, dry: 0.0, wet: 2.0, filtered: false }
+    let comp = reaper_effects(.Compressor { settings: settings.clone() })
+    let q = comp.effects[0].params
+    assert comp.effects.len() == 1 && near_to(q[catalog.COMP_THRESHOLD], -20.0) && q[catalog.COMP_RATIO] == 4.0 && q[catalog.COMP_RELEASE] == 250.0 && near_to(q[catalog.COMP_MAKEUP], 6.0206) && q[catalog.COMP_MIX] == 100.0
+    let both = reaper_effects(.Compressor { settings: reaper.Compressor { dry: 1.0, wet: 1.0, ..settings } })
+    assert both.effects.len() == 2 && both.effects[0].params[catalog.COMP_MIX] == 50.0 && both.effects[0].params[catalog.COMP_MAKEUP] == 0.0
+    let echo = reaper_effects(.Delay { settings: reaper.Delay { seconds: 0.25, feedback: -6.0206, input: 0.0, wet: 0.0, dry: 0.0 } })
+    let d = echo.effects[0].params
+    assert echo.effects[0].kind == catalog.DELAY && d[catalog.DELAY_TIME] == 0.25 && near_to(d[catalog.DELAY_FEEDBACK], 50.0) && near_to(d[catalog.DELAY_MIX], 50.0) && echo.effects.len() == 2
+    assert tells_of(reaper_effects(.Other { what: "JS" }).left_out, "The effect Rea (JS).")
+}
+
+test "a folder of REAPER with notes has their instrument inside, and its effects around all" {
+    let chain = "<FXCHAIN\n$PLUG<JS delay/delay \"\"\n250 -6 0 -6 0\n>\n>\n"
+    let (s, _) = from_reaper("TEMPO 60 4 4\n<TRACK\nNAME Band\nISBUS 1 1\n$chain${midi_item("LENGTH 2", TUNE)}>\n<TRACK\nNAME Last\nISBUS 2 -1\n>", Vst {})?
+    let t = s.project().tracks
+    assert [(x.name.clone(), x.kind) for x in t] == [("Band", session.GROUP), ("Band audio", session.TRACK), ("Last", session.TRACK)]
+    assert t[1].instrument is .Some(d) && d.kind == session.PLUGIN
+    assert t[0].effects[0].kind == catalog.DELAY
+    assert t[0].effects.len() == 2
+    assert t[2].group == t[0].id
+}
