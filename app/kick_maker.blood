@@ -241,27 +241,28 @@ priv fn draw_kick(mut v: ui.View<Msg>, m: Model, x: session.Device) {
         v.row("top", ui.Box { h: px(CHOICE_H), gap: 6.0 }) { mut v =>
             for i in 0..2u32 {
                 let on = (i == 1) == level
-                button(mut v, "curve $i", ["Pitch curve", "Level curve"][i.to_u64()], if on { .On } else { .Plain }, 78.0, CHOICE_H, false, Msg.Instrument { msg: .Layer { layer: i } })
+                button(mut v, "curve $i", ["Pitch curve", "Level curve"][i.to_u64()], if on { .On } else { .Plain }, 74.0, CHOICE_H, false, Msg.Instrument { msg: .Layer { layer: i } })
                 v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
             }
             v.space()
             let key = m.song.song_key()
             let there = key is .Some(k) && kick_note(x, k.tonic) == x.params[catalog.KICK_TAIL.to_u64()] && x.params[catalog.KICK_FINE.to_u64()] == 0.0 && x.params[catalog.KICK_FOLLOW.to_u64()] == 0.0
-            button(mut v, "key", if key is .Some(k) { "Tail in ${PITCH_NAMES[k.tonic.to_u64()]}" } else { "Key of the song…" }, if there { .On } else { .Plain }, 100.0, CHOICE_H, false, Msg.Kick { msg: .Tune })
+            button(mut v, "key", if key is .Some(k) { "Tail in ${PITCH_NAMES[k.tonic.to_u64()]}" } else { "Key of the song…" }, if there { .On } else { .Plain }, 98.0, CHOICE_H, false, Msg.Kick { msg: .Tune })
             v.describe(0, if key.is_some() { "In the key of the song: end on its first note" } else { "The kick can end on the first note of the key of the song. Choose one first." })
-            button(mut v, "sampler", "To Sampler…", .Plain, 80.0, CHOICE_H, false, Msg.Kick { msg: .Where })
+            button(mut v, "sampler", "To Sampler…", .Plain, 78.0, CHOICE_H, false, Msg.Kick { msg: .Where })
         }
         v.stack_at("picture", first.to_u64(), ui.Box { w: px(KICK_PICTURE_W), h: px(h) }) { mut v =>
             paper(mut v, KICK_PICTURE_W, h)
             let seconds = m.value_now(x, time)
             let four = kick_four(m, x, first)
             let curve = if level { catalog.kick_level_curve(four, m.value_now(x, bend), seconds) } else { catalog.kick_pitch_curve(four, m.value_now(x, bend), seconds) }
-            let wave = kick_wave(m, x, seconds, wide.to_u64())
+            // A picture has room for 256 lines, so each is two pixels wide.
+            let wave = kick_wave(m, x, seconds, (wide / 2.0).to_u64())
             v.canvas_static("wave", ui.Size { w: KICK_PICTURE_W.to_f32(), h: h.to_f32() }, |mut c| {
                 for k in 0..wave.len() {
-                    let at = (10.5 + k.to_f64()).to_f32()
+                    let at = (11.0 + 2.0 * k.to_f64()).to_f32()
                     let (low, up) = (h / 2.0 - 0.45 * high * std.f64.max(-1.1, wave[k].0), h / 2.0 - 0.45 * high * std.f64.min(1.1, wave[k].1))
-                    c.line(ui.canvas.Pt.new(at, (up - 0.5).to_f32()), ui.canvas.Pt.new(at, (low + 0.5).to_f32()), ui.canvas.StrokeStyle { width: 1.0, ink: rgb(MAP_VIEW) })
+                    c.line(ui.canvas.Pt.new(at, (up - 0.5).to_f32()), ui.canvas.Pt.new(at, (low + 0.5).to_f32()), ui.canvas.StrokeStyle { width: 2.0, ink: rgb(MAP_VIEW) })
                 }
             })
             let line = [(10.0 + wide * i.to_f64() / 120.0, envelope_y(curve.at(i.to_f64() / 120.0), h)) for i in 0..121u64]
