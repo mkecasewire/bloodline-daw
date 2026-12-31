@@ -10,3 +10,64 @@ pub fn Model.open_set_list(mut m: Model) {
     quiet_idea(mut m)
     m.ask(272, 0.0)
 }
+
+// The most beats of a song that the stage is told of: more than two hours of a fast one.
+priv const MAX_SHEET: u64 = 20000
+
+/// What the large view says from a second of a song on.
+@derive(std.Json)
+priv struct SheetMoment { second: f64, part: str, next: str, bars: u64, chord: str, chord_next: str, words: str, words_next: str }
+
+/// The second of a count, which one of its bar it is, and how many that bar has.
+@derive(std.Json)
+priv struct SheetCount { second: f64, count: u64, many: u64 }
+
+/// One song for the large view, from its beginning to the end of its last clip.
+@derive(std.Json)
+priv struct StageSheet {
+    /// Whether it has names on the ruler, chords and words at all.
+    parts: bool, chords: bool, words: bool
+    moments: Vec<SheetMoment>
+    counts: Vec<SheetCount>
+}
+
+fn Model.stage_sheet(m: Model) -> StageSheet {
+    let p = m.song.project()
+    let counts = m.bars().counts(0.0, std.f64.min(p.length(), MAX_SHEET.to_f64() / 4.0))
+    counts.truncate(MAX_SHEET)
+    let end = if counts.is_empty() { 0.0 } else { counts[counts.len() - 1] }
+    // Every place where something new is said.
+    let places: Vec<f64> = [0.0]
+    for x in m.bars().every(1, 0.0, end) { places.push(x) }
+    for x in p.markers { places.push(x.beat) }
+    for c in m.song.chords() { places.push(c.beat); places.push(c.end()) }
+    for l in m.song.lyrics() { if l.beat is .Some(x) { places.push(x) } }
+    places.sort_by { a, b => a.cmp(b) }
+    let lines = m.song.lyrics()
+    let moments: Vec<SheetMoment> = []
+    let last = -1.0f64
+    for at in places {
+        if at - last < 0.000001 || at > p.length() { continue }
+        last = at
+        let x = m.stage_at(at, false)
+        let line = m.song.lyric_at(at)
+        moments.push(SheetMoment {
+            second: session.beats_to_seconds(at, m.bpm()), part: x.part, next: x.next, bars: x.bars, chord: x.chord, chord_next: x.chord_next
+            words: if line is .Some(i) { lines[i].text.clone() } else { "" }
+            words_next: if m.song.lyric_after(line) is .Some(k) { lines[k].text.clone() } else { "" }
+        })
+    }
+    StageSheet {
+        parts: !p.markers.is_empty(), chords: !m.song.chords().is_empty(), words: !lines.is_empty(), moments
+        counts: [SheetCount { second: session.beats_to_seconds(at, m.bpm()), count: m.stage_place(at).1, many: m.stage_place(at).2 } for at in counts]
+    }
+}
+
+/// Writes what the large view says during the song, as JSON, if `out` is long enough; returns the bytes it needs.
+@export("app_stage_sheet")
+pub fn app_stage_sheet(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let len = out.len()
+    copy_text(std.json.encode(s.model.stage_sheet()), mut out[0..len])
+}
