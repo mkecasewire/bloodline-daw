@@ -970,6 +970,7 @@ const CALLS = {
     app_version_compare: ['h', 'id', 'json'],
     app_compare_file: ['h', 'text', 'json'],
     app_songs: ['h', 'json'],
+    app_reference_takes: ['h'],
     app_references: ['h', 'json'],
     app_space: ['h', 'json'],
     app_space_unused: ['h'],

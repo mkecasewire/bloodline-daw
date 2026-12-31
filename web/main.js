@@ -6592,9 +6592,10 @@ function dropFiles(data, point) {
   // Taken now, because dropped data is gone after the event.
   const entries = [...(data.items ?? [])].map((item) => item.webkitGetAsEntry?.()).filter(Boolean)
   const files = [...data.files]
+  if (ui.exports.app_reference_takes(ui.handle)) return settle(matcher.references(1, files))
   if (convertFiles.takes()) return settle(convertFiles.add(data))
   if (files.length === 1 && /\.(fxp|fxb|vstpreset)$/i.test(files[0].name)) {
-    const track = ui.exports.app_preset_track(ui.handle, ...surfacePoint(event)) >>> 0
+    const track = ui.exports.app_preset_track(ui.handle, ...point) >>> 0
     const song = store.song()
     return enqueue(() => openPluginPreset(files[0], track, song))
   }
