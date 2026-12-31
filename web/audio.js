@@ -490,6 +490,8 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
       if (error.missing && id >= FIRST_RENDER) return
       report(`An audio file could not be loaded: ${error.message}`)
     })
+    // Otherwise every recording that was deleted this evening stays. What makes the others lets go of them itself.
+    for (const id of uploads.unused()) if (id < FIRST_RENDER) drop(id)
     if (uploads.arriving().length) onLoading()
     // Keep the old room while a newly selected file is being read from storage.
     const target = port
