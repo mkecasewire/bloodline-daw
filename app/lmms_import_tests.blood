@@ -37,7 +37,7 @@ test "an LMMS project opens as a song with our instruments" {
     // Every note of a Kicker plays the pitch it falls to: 55 Hz is key 33.
     assert m.song.clip_notes(p.clips[1].id) is .Some(ys) && ys[0].pitch == 33
     assert p.tracks[2].instrument is .Some(d) && d.kind == catalog.ACID && d.params[catalog.ACID_SQUARE.to_u64()] == 1.0
-    assert m.song.imported() is .Some(x) && x.lines.view_of().any({ l => l.text.starts_with("Lead: TripleOscillator is now our Synth") })
+    assert m.song.imports()[0].lines.view_of().any({ l => l.text.starts_with("Lead: TripleOscillator is now our Synth") })
 }
 
 test "channels of the LMMS mixer become groups, or the track that has one for itself" {
@@ -81,7 +81,7 @@ test "recordings of an LMMS project are asked for once, and go on tracks and int
     assert d.kind == catalog.SAMPLER && d.samples[0] == sample && set == [69.0, 0.25, 0.5, 0.6, 1.0, 1.0]
     let clips = [(c.start, c.offset, c.dur) for c in p.clips if c.track == p.tracks[1].id]
     assert clips == [(0.0, 0.0, 0.5), (4.0, 0.25, 0.5)]
-    assert m.song.imported() is .Some(x) && x.lines[0].text == "The recording gone.wav, which was missing."
+    assert m.song.imports()[0].lines[0].text == "The recording gone.wav, which was missing."
 }
 
 test "beats that sound together keep all their notes on the track they share" {

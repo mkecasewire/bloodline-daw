@@ -22,6 +22,7 @@ pub struct LiveImport {
     pub conversions: Vec<LiveConversion> = []
     pub room: u64 = 0
     pub report: LiveReport = LiveReport {}
+    lost: Vec<session.LostFile> = []
     // The song is made, and the set forgotten.
     done: bool = false
 }
@@ -177,14 +178,18 @@ pub fn Model.build_live(mut m: Model, ids: [u32]) -> bool {
     let .Some(x) = move held else { return false }
     let ok = place_live(mut m, mut x, ids)
     if ok {
+        // Only the lines of the song leave out what can still be found, since its list says that by itself.
+        let kept: Vec<str> = []
         let lost: Vec<str> = []
         for i in 0..x.set.files.len() {
             let used = false
             for k in 0..ids.len() { if x.set.sources[k].file == i && ids[k] != 0 { used = true } }
-            if !used { lost.push(file_name(x.set.files[i].path)) }
+            if used { continue }
+            lost.push(file_name(x.set.files[i].path))
+            if !x.lost.view_of().any({ f => f.path == x.set.files[i].path }) { kept.push(file_name(x.set.files[i].path)) }
         }
         if !lost.is_empty() {
-            let lines: Vec<str> = ["${ableton.count(lost.len(), "audio file")}, missing or not readable: ${some_names(lost)}."]
+            let lines: Vec<str> = [lost_words(lost)]
             let same = [i for i in 0..x.set.files.len() if !x.unsure_at(i).is_empty()]
             if !same.is_empty() {
                 lines.push("${file_name(x.set.files[same[0]].path)}: there is one in ${x.unsure[same[0]]}, but it may belong to another song.")
@@ -200,7 +205,15 @@ pub fn Model.build_live(mut m: Model, ids: [u32]) -> bool {
             x.report.changed.push("${ableton.count(placed.len(), "audio file")}, taken by the place in the folder you chose, since the set gives no sizes: ${some_names(placed)}.")
         }
         let tracks = [t.id for t in m.song.project().tracks]
-        m.song.keep_import(x.name, x.report.lines(tracks))
+        let lines = x.report.lines(tracks)
+        if !lost.is_empty() && kept.len() < lost.len() {
+            let words = lost_words(lost)
+            if !kept.is_empty() && lines.find_index({ l => l.text == words }) is .Some(i) { lines[i].text = lost_words(kept) }
+            lines.retain { l => l.text != words }
+        }
+        let list = session.ImportList { name: x.name.clone(), lines, date: m.day.clone(), lost: x.lost.clone() }
+        // A preset without a device that we know changes nothing.
+        if x.preset.is_some() || x.spot.is_some() { m.song.add_import(move list, !x.report.came.is_empty()) } else { m.song.keep_import(move list) }
         m.open_imported()
         // Only the report is needed from here on. The settings of the plugins alone can be many megabytes.
         x.set = ableton.Set {}
@@ -212,16 +225,39 @@ pub fn Model.build_live(mut m: Model, ids: [u32]) -> bool {
     ok
 }
 
+// The recordings with silence in their place, once the song is made.
+priv fn lost_files(set: ableton.Set, ids: [u32], all: [u32]) -> Vec<session.LostFile> {
+    let out: Vec<session.LostFile> = []
+    for i in 0..ids.len() {
+        if ids[i] != 0 || all[i] == 0 { continue }
+        let s: view ableton.Source = set.sources[i]
+        let f: view ableton.File = set.files[s.file]
+        out.push(session.LostFile { sample: all[i], path: f.path.clone(), size: f.size, seconds: f.seconds, map: s.map.clone(), semitones: s.semitones })
+        if !session.lost_fit(out) { let _ = out.pop() catch { NotFound { .. } => break } }
+    }
+    out
+}
+
+fn lost_words(names: [str]) -> str { "${ableton.count(names.len(), "audio file")}, missing or not readable: ${some_names(names)}." }
+
 priv fn place_live(mut m: Model, mut x: LiveImport, ids: [u32]) -> bool {
     if x.done || ids.len() != x.set.sources.len() || m.taking() { return false }
     for id in ids { if id != 0 && !(m.song.sample(id) is .Some(s) && s.complete()) { return false } }
-    if x.preset is .Some(track) { return place_live_preset(mut m, mut x, track, ids) }
-    if x.spot is .Some(spot) { return place_live_part(mut m, mut x, spot, ids) }
-    let (song, report) = live_song(x.name, x.set, ids, m.vst, x.conversions)
+    let all = with_silence(mut m.song, x.set, ids)
+    let ok = if x.preset is .Some(track) { place_live_preset(mut m, mut x, track, ids, all) }
+        else if x.spot is .Some(spot) { place_live_part(mut m, mut x, spot, ids, all) } else { place_live_song(mut m, mut x, ids, all) }
+    // What nothing plays goes, and with a refusal all of it.
+    for i in 0..all.len() { if ids[i] == 0 && all[i] != 0 && m.song.drop_sample(all[i]) { all[i] = 0 } }
+    if ok { x.lost = lost_files(x.set, ids, all) }
+    ok
+}
+
+priv fn place_live_song(mut m: Model, mut x: LiveImport, ids: [u32], all: [u32]) -> bool {
+    let (song, report) = live_song(x.name, x.set, all, m.vst, x.conversions)
     for t in mut song.tracks { if t.instrument is .Some(d) { t.instrument = .Some(even_zones(d, [id for id in ids if m.song.sample(id) is .Some(s) && s.channels == 1])) } }
     if !m.song.arrange(move song) { return false }
     x.report = report
-    m.song.start_over(ids)
+    m.song.start_over(all)
     m.reset_view()
     m.fit()
     // An empty song would hide what came.

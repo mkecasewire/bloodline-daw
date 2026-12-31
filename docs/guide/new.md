@@ -8,6 +8,9 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 
 ## 31 December 2026
 
+- **Find the missing audio of all imports at once.** Every Ableton set or clip that you add to a song now has a list of its own. Click
+  **Find missing audio…** below the lists, and one folder is searched for the files of all of them.
+  Read more in [Bring in a song from Ableton Live](ableton.md).
 - **Send single tracks as MP3 or FLAC.** Every track on its own now comes in all formats of the whole mix.
   [Export song or tracks as WAV…](app) Read more in [Export](export.md).
 - **Run with film recorders, light desks and multitrack machines.** Send MIDI timecode or follow it, at 24, 25, 29.97 or 30 frames, with your own

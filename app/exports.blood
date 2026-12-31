@@ -356,7 +356,7 @@ pub fn app_live_build(handle: u64, ids: [u32]) -> bool {
     s.model.build_live(ids)
 }
 
-/// Writes the list of the song's import as text if `out` is long enough; returns the bytes it needs, 0 without an import.
+/// Writes the lists of the song's imports as text if `out` is long enough; returns the bytes it needs, 0 without an import.
 @export("app_import_text")
 pub fn app_import_text(handle: u64, mut out: [u8]) -> u32 {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }

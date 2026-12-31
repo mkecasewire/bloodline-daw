@@ -161,7 +161,7 @@ priv fn place_aaf(mut m: Model, x: AafImport, ids: [u32], lost: [u32]) -> bool {
     if !m.song.arrange(move song) { m.song.cancel(); return false }
     m.song.commit()
     m.notice = "Imported ${counted(p.tracks.len(), "track")} from ${x.name}.${if lines.is_empty() { "" } else { " Project menu › What the import changed… lists what is different." }}"
-    if !lines.is_empty() { m.song.keep_import(x.name, lines) }
+    if !lines.is_empty() { m.keep_import(x.name, lines) }
     m.fit()
     true
 }

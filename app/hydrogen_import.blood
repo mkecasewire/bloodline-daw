@@ -258,7 +258,7 @@ priv fn place_hydrogen_song(mut m: Model, x: HydrogenImport, ids: [u32]) -> bool
     m.song.commit()
     let lines = x.plan.lines.clone()
     for i in 0..ids.len() { if ids[i] == 0 { lines.push(session.ImportLine { part: .LeftOut, text: "The recording ${x.plan.files[i]}, which was missing." }) } }
-    if !lines.is_empty() { m.song.keep_import(x.name, lines) }
+    if !lines.is_empty() { m.keep_import(x.name, lines) }
     m.fit()
     true
 }
