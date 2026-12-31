@@ -30,6 +30,9 @@ pub struct Lane {
     pub param: u32
     /// At least one, in order. Two on one beat are a jump: the first counts before it, the second from it on.
     pub points: Vec<Point>
+    /// Optional repeat length in beats, for the lanes of launcher cells only.
+    @std.Json(omit_empty)
+    pub period: Option<f64> = .None
     /// What a plugin calls the setting, for when the plugin is not there. Empty for all other lanes.
     pub name: str = ""
 }
@@ -283,7 +286,7 @@ pub fn Session.hold(mut s: Session, id: Control, value: f64) -> Option<f64> {
     } else {
         s.held.push((id, v))
         // The engine hears the hand only without the lane.
-        if s.lane(id).is_some() || on_notes(s.p, id) { new_material(mut s) }
+        if s.lane(id).is_some() || cell_uses(s.p, id) || on_notes(s.p, id) { new_material(mut s) }
     }
     s.rev += 1
     .Some(v)
@@ -298,7 +301,7 @@ priv fn on_notes(p: Project, id: Control) -> bool {
 pub fn Session.let_go(mut s: Session, id: Control) {
     if !s.held.view_of().any({ h => h.0 == id }) { return }
     s.held.retain { h => h.0 != id }
-    if s.lane(id).is_some() || on_notes(s.p, id) { new_material(mut s) }
+    if s.lane(id).is_some() || cell_uses(s.p, id) || on_notes(s.p, id) { new_material(mut s) }
     s.rev += 1
 }
 
@@ -318,6 +321,7 @@ priv fn with_held(p: Project, held: [(Control, f64)]) -> Project {
             put_main(mut out, id, value)
         } else if track_index(out, id.track) is .Some(i) {
             put_lane(mut out.tracks[i].lanes, id, [])
+            silence_cell_lanes(mut out, id)
             put_control(mut out.tracks[i], id, value)
         }
     }
@@ -587,6 +591,7 @@ priv fn copy_lanes(mut p: Project, id: u32, new: u32, track: u32) {
 
 // Forgets the lanes of devices and sends that are gone.
 priv fn prune_lanes(mut p: Project) {
+    prune_cell_lanes(mut p)
     for t in mut p.tracks {
         if t.lanes.is_empty() { continue }
         let ids = [d.id for d in track_devices(t)]
@@ -602,6 +607,7 @@ priv fn prune_lanes(mut p: Project) {
 
 priv fn lane_count(p: Project) -> u64 {
     let n = p.main_lanes.len()
+    for c in p.cells { if c.clip is .Some(x) { n += x.lanes.len() } }
     for t in p.tracks { n += t.lanes.len() }
     for x in originals(p) { n += x.lanes.len() }
     n
@@ -610,6 +616,7 @@ priv fn lane_count(p: Project) -> u64 {
 // Those on the lines over clips count too.
 priv fn point_count(p: Project) -> u64 {
     let n: u64 = 0
+    for c in p.cells { if c.clip is .Some(x) { for l in x.lanes { n += if l.points.view_of().all({ p => p.bend.abs() <= 1.0 }) { straight_count(l.points) } else { MAX_POINTS + 1 } } } }
     for l in p.main_lanes { n += l.points.len() }
     for t in p.tracks { for l in t.lanes { n += l.points.len() } }
     for x in originals(p) { for l in x.lanes { n += l.points.len() } }
@@ -622,6 +629,15 @@ priv fn check_automation(p: Project) fails { LoadError } {
     check(lane_count(p) <= MAX_LANES && point_count(p) <= MAX_POINTS, "too much automation")?
     for t in p.tracks { check_lanes(p, t.id, t.lanes)? }
     check_lanes(p, 0, p.main_lanes)?
+    for c in p.cells {
+        if c.clip is .Some(x) {
+            check_lanes(p, c.track, x.lanes)?
+            for l in x.lanes {
+                let id = Control { track: c.track, target: l.target, param: l.param }
+                check(!id.is_macro() && stored_value(p, id).is_some() && (l.period.is_none() || within(l.period ?? 0.0, MIN_CELL_BEATS, MAX_BEATS)), "invalid cell automation")?
+            }
+        }
+    }
 }
 
 priv fn check_lanes(p: Project, track: u32, lanes: Vec<Lane>) fails { LoadError } {

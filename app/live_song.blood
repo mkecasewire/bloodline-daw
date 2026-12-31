@@ -404,6 +404,8 @@ fn Builder.takes(mut b: Builder, x: LiveMacro) -> bool {
 }
 
 // Whether there is room for one more lane with so many points, which it takes.
+fn room_for_cell(mut b: Builder, count: u64) -> bool { b.has_room(count) }
+
 fn Builder.has_room(mut b: Builder, points: u64) -> bool {
     if b.lanes == session.MAX_LANES || b.points + points > session.MAX_POINTS {
         b.full_lanes += 1
@@ -589,7 +591,7 @@ fn Builder.launcher(mut b: Builder, set: ableton.Set, placed: [(u64, LiveDevices
         let track = strip_id(t.strip)
         let filled: Vec<u64> = []
         for k in kept {
-            if k < t.slots.len() && b.cell(t.strip, t.slots[k].held, devices, ids) is .Some(clip) {
+            if k < t.slots.len() && b.cell(set, t.strip, t.slots[k].held, devices, ids) is .Some(clip) {
                 filled.push(k)
                 b.cells += 1
                 clip.then = then_of(t.slots[k].follow)
@@ -625,14 +627,15 @@ priv fn then_of(follow: Option<ableton.Follow>) -> Option<session.Then> {
     .Some(session.Then { after: f.after, rounds: f.rounds, first: step_of(f.first), second: step_of(f.second), chance: f.chance })
 }
 
-fn Builder.cell(mut b: Builder, strip: ableton.Strip, held: ableton.Held, devices: LiveDevices, ids: [u32]) -> Option<session.CellClip> {
+fn Builder.cell(mut b: Builder, set: ableton.Set, strip: ableton.Strip, held: ableton.Held, devices: LiveDevices, ids: [u32]) -> Option<session.CellClip> {
     match held {
         .Nothing => .None
         .Audio { clip, once, moves } => {
             if ids[clip.source] == 0 || !b.is_long(clip.dur, clip.tempo) || !b.follows(clip.tempo) || !b.fits(0.0) { return .None }
-            if moves_any(moves) { b.envelopes += 1 }
+            let rate = if clip.tempo == 0.0 { b.song.bpm } else { clip.tempo }
+            let lanes = b.cell_envelopes(set, strip, moves, clip.offset * rate / 60.0)
             .Some(session.CellClip {
-                id: 0, sample: ids[clip.source], name: clip.name.clone(), offset: clip.offset, dur: clip.dur, gain: clip.gain
+                id: 0, sample: ids[clip.source], name: clip.name.clone(), offset: clip.offset, dur: clip.dur, gain: clip.gain, lanes
                 fade_in: 0.0, fade_out: 0.0, once, tempo: clip.tempo, pitch: clip.pitch, colour: b.own_colour(strip, clip.colour)
             })
         }
@@ -648,7 +651,7 @@ fn Builder.cell(mut b: Builder, strip: ableton.Strip, held: ableton.Held, device
                 b.full_clips += 1
                 return .None
             }
-            if moves_any([e.clone() for e in clip.envelopes if !is_wheel(e, clip.place)]) { b.envelopes += 1 }
+            let lanes = b.cell_envelopes(set, strip, [e.clone() for e in clip.envelopes if !is_wheel(e, clip.place)], clip.place.offset)
             let wheels = b.wheels(clip, clip.place.offset, devices)
             if !b.has_turns(wheels) { wheels = session.Wheels {} }
             b.shown += list.len()
@@ -656,7 +659,7 @@ fn Builder.cell(mut b: Builder, strip: ableton.Strip, held: ableton.Held, device
             b.song.notes.push(list)
             b.song.wheels.push(move wheels)
             .Some(session.CellClip {
-                id: 0, sample, name: clip.name.clone(), offset: 0.0, dur, gain: 1.0, fade_in: 0.0, fade_out: 0.0, once, tempo: session.NOTE_TEMPO, colour: b.own_colour(strip, clip.colour)
+                id: 0, sample, name: clip.name.clone(), offset: 0.0, dur, gain: 1.0, fade_in: 0.0, fade_out: 0.0, once, lanes, tempo: session.NOTE_TEMPO, colour: b.own_colour(strip, clip.colour)
             })
         }
     }

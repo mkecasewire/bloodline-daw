@@ -66,7 +66,7 @@ pub fn Session.arrange(mut s: Session, move song: Arrangement) -> bool {
     }
     for (beat, name) in a.parts { if s.p.markers.len() < MAX_MARKERS { let _ = put_marker(mut s.p, beat, name) } }
     let old = [t.id for t in a.tracks]
-    place_tracks(mut s.p, a.tracks)
+    let parts = place_tracks(mut s.p, a.tracks)
     let main = Track {
         id: 0, name: "", colour: 0, gain: 1.0, pan: 0.0, mute: false, solo: false, effects: a.main_effects, lanes: a.main_lanes, macros: a.main_macros
     }
@@ -104,7 +104,7 @@ pub fn Session.arrange(mut s: Session, move song: Arrangement) -> bool {
     kept.retain { c => c.dur >= MIN_CLIP_S }
     for c in mut kept { c.id = new_id(mut s.p) }
     s.p.clips = kept
-    place_cells(mut s, old, lists, a.rows, a.cells, a.note_cells)
+    place_cells(mut s, old, parts, lists, a.rows, a.cells, a.note_cells)
     // Whatever cannot be saved and opened again is refused here.
     if (try check_project(without_texts(s.p), s.samples, s.lists)).is_err() { return take_back(mut s, move before) }
     finish(mut s, move before)
@@ -134,7 +134,8 @@ priv fn plugins_valid(d: Device) -> bool {
     (d.plugin is .None || d.plugin is .Some(x) && valid_plugin(x)) && (d.original is .None || d.original is .Some(y) && valid_original(y))
 }
 
-priv fn place_tracks(mut p: Project, tracks: Vec<Track>) {
+priv fn place_tracks(mut p: Project, tracks: Vec<Track>) -> Vec<Vec<(u32, u32)>> {
+    let parts: Vec<Vec<(u32, u32)>> = []
     let rows = [(t.id, new_id(mut p)) for t in tracks]
     let returns = [t.id for t in tracks if t.kind == RETURN]
     for i in 0..tracks.len() {
@@ -155,17 +156,18 @@ priv fn place_tracks(mut p: Project, tracks: Vec<Track>) {
         }
         made.frozen = .None
         keep_known(mut made)
-        renew_parts(mut p, mut made)
+        parts.push(renew_part_ids(mut p, mut made))
         p.tracks.push(move made)
         p.tracks[i].macros = fitted_macros(p, p.tracks[i].id, p.tracks[i].macros)
         p.tracks[i].lanes = fitted_lanes(p, p.tracks[i].id, p.tracks[i].lanes)
     }
     if !returns_fit(p) { for t in mut p.tracks { if t.kind == RETURN { t.sends = [] } } }
+    parts
 }
 
 // The last cell of a place counts. Left out are cells without a row, a track, or complete audio or notes,
 // and those that cannot play at every tempo of the song.
-priv fn place_cells(mut s: Session, old: [u32], lists: [u32], rows: Vec<Row>, cells: Vec<Cell>, note_cells: Vec<Cell>) {
+priv fn place_cells(mut s: Session, old: [u32], parts: [Vec<(u32, u32)>], lists: [u32], rows: Vec<Row>, cells: Vec<Cell>, note_cells: Vec<Cell>) {
     let named = [(r.id, new_id(mut s.p)) for r in rows]
     let (low, high) = s.p.bpm.range()
     for i in 0..rows.len() { 
@@ -183,6 +185,9 @@ priv fn place_cells(mut s: Session, old: [u32], lists: [u32], rows: Vec<Row>, ce
             continue
         }
         let made = x.clone()
+        made.lanes.retain { l => l.target == 0 || parts[at].view_of().any({ d => d.0 == l.target }) }
+        for l in mut made.lanes { l.target = renamed(parts[at], l.target) }
+        made.lanes = fitted_lanes(s.p, track, made.lanes)
         let length = MAX_BEATS
         if noted {
             if x.sample.to_u64() >= lists.len() { continue }

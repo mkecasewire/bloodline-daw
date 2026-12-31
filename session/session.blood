@@ -489,7 +489,7 @@ priv fn changed(mut s: Session, other: Project) {
         && same_macro_lanes(p.main_lanes, p.main_macros, other.main_macros, p.main_effects)
     // One signature is in the head of every plan, several only in a whole one.
     let same_bars = p.beats_per_bar == other.beats_per_bar || (p.beats_per_bar.is_steady() && other.beats_per_bar.is_steady())
-    if !same_tracks || !same_bars || p.bpm != other.bpm || p.tuning != other.tuning || p.throws != other.throws || p.clips != other.clips || p.cells != other.cells || !same_rows(p.rows, other.rows) { new_material(mut s) }
+    if !same_tracks || !same_bars || p.bpm != other.bpm || p.tuning != other.tuning || p.throws != other.throws || p.clips != other.clips || p.cells != other.cells || cell_bases_changed(p, other) || !same_rows(p.rows, other.rows) { new_material(mut s) }
 }
 
 priv fn new_material(mut s: Session) {
@@ -790,11 +790,11 @@ priv fn write_plan(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>, curve
     let led = has_lanes && needs_heard_lanes(p)
     let copy = if led { without_macros(p) } else { empty_project() }
     let plain: view Project = if led { copy } else { p }
-    let lanes = if has_lanes {
-        let dev_ids: Vec<(u32, u32)> = Vec.with_capacity(device_count)
-        for chain in chains { for d in chain { dev_ids.push((d.id, d.kind)) } }
-        lane_rows(plain, dev_ids)
-    } else { [] }
+    let dev_ids: Vec<(u32, u32)> = Vec.with_capacity(device_count)
+    if has_lanes || cells > 0 { for chain in chains { for d in chain { dev_ids.push((d.id, d.kind)) } } }
+    let lanes = if has_lanes { lane_rows(plain, dev_ids) } else { [] }
+    let cell_moves = if cells > 0 { cell_lane_rows(plain, take, dev_ids) } else { [] }
+    for (key, xs) in cell_moves { lanes.push((key, xs.view_of())) }
     let wheels = if whole && has_lists { wheel_rows(lists, p, take) } else { [] }
     for w in wheels { if renders[w.track].is_none() { lanes.push(([3.0, w.track.to_f64(), w.param.to_f64()], w.points.view_of())) } }
     let turned = if whole && has_lists { cell_wheel_rows(lists, p, take) } else { [] }
@@ -914,7 +914,7 @@ priv fn write_plan(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>, curve
     for (clip, xs) in lines { put(mut out, mut at, [5.0, clip, 0.0, xs.len().to_f64()]) }
     for (place, param, xs) in bent { put(mut out, mut at, [6.0, place.to_f64(), param.to_f64(), xs.len().to_f64()]) }
     for (place, param, xs) in bent_cells { put(mut out, mut at, [7.0, place.to_f64(), param.to_f64(), xs.len().to_f64()]) }
-    for (_, xs) in lanes { for x in xs { put(mut out, mut at, [beats_to_seconds(x.beat, p.bpm), x.value]) } }
+    for (key, xs) in lanes { for x in xs { put(mut out, mut at, [if key[0] >= 8.0 { x.beat } else { beats_to_seconds(x.beat, p.bpm) }, x.value]) } }
     for (_, xs) in lines { for x in xs { put(mut out, mut at, [x.0, x.1]) } }
     for (_, _, xs) in bent { for x in xs { put(mut out, mut at, [x.0, x.1]) } }
     for (_, _, xs) in bent_cells { for x in xs { put(mut out, mut at, [x.0, x.1]) } }

@@ -22,6 +22,18 @@ Each column is a track. Each row is a set of loops that belong together, such as
 
 Bloodline asks before it replaces a cell. **Undo** works here too.
 
+## Automate a cell
+
+Open **Details…** on a cell. Click the control name to step through volume, pan, built-in device settings and sends.
+The arrow goes back. Draw points and curves as you would in the [song's automation lanes](automation.md).
+Click **With cell** to give the lane its own length of one, two, four, eight or sixteen beats. Click again after
+sixteen to follow the cell.
+
+For a live take, turn on **Write**, launch the cell and move a control. Release it before changing cells.
+The cell takes over only the controls it moves. Stop the cell or return to the song to hear the song's automation again.
+Copy a cell to the song or capture a performance to put its automation on the track. Copy a clip on that track back
+to the launcher to take the automation over its length with it.
+
 ## Write notes in a cell
 
 1. Double-click an empty cell on a track with an instrument. On any other track, right-click the

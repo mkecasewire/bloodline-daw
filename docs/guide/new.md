@@ -5,6 +5,11 @@
 After an update, a line at the bottom left names what was added. The buttons on this page open the
 place in the app. Some need a clip or a track first, and the line at the bottom then says which.
 
+## 31 December 2026
+
+- **Give a loop its own sweep.** Draw a cell's automation or turn on **Write** and move controls while it plays.
+  [Launcher: Cell automation…](app) Read more in [Launching loops](launcher.md).
+
 ## 30 December 2026
 
 - **See that your Ableton track is loading.** A turning wheel appears as soon as you open a Live set and stays until the song is there. It also

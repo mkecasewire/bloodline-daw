@@ -37,6 +37,7 @@ pub enum LauncherAct { Toggle, Start { start: Start }, Do { action: GridAction }
 
 /// The launcher's view and what the engine said. None of it is saved or undone.
 pub struct Launcher {
+    pub cell_lane: Option<CellLaneEditor> = .None
     pub open: bool = false
     pub grid: Grid = Grid {}
     pub start: Start = .Bar
