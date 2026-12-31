@@ -1,6 +1,6 @@
 {
-  "version": 141,
-  "commit": "d37312d028e410e00b2e858484a63034b001f9ee",
+  "version": 144,
+  "commit": "74362d518c0c0c4766d9570b9aa8bd5178dc2795",
   "date": "2026-12-31",
   "uses": "playing styles, on top of what 140 uses",
   "sha256": "1d2db8f1c0288ce1f54ea91431b3b15328acd96ba95677d97b696ce837613a09",

@@ -329,7 +329,7 @@ Songs from before have 4 settings, or 13 with eight sliders; the count is what t
 - Deleting takes: `take_cut` says which parts of the recording stay, `web/takes-worker.js` writes them one after the other through the clip tools, and
   `drop_takes` moves the clips there. The old recording stays while the history uses it. On tracks edited together `takes_together` names a clip of
   each recording. The worker makes one after the other, and `drop_takes_together` moves all clips after the last, as one undo step.
-- Saved files have version 141, and versions 1 to 140 still open. The number must rise with every new stored field, because
+- Saved files have version 144, and versions 1 to 143 still open. The number must rise with every new stored field, because
   unknown fields are skipped without an error. A file may have 112 MiB, and an import whose waveform would not fit is refused.
 - Since version 131 a sample may have `covers`: the recording it was made from, where it begins in that one, and the places that are covered; see
   `session/covers.blood`. They belong to the audio, so undo leaves them alone and brings back the recording that has none. An original stays while a
@@ -762,7 +762,7 @@ its own with one strummed clip on Strings, and `web/grip-sound.js` plays it.
 
 ## Playing styles in `session`
 
-`session/styles.blood` has the list of an instrument (`Device.styles`, since version 141) and [the design](design/playing-styles.md) its reasons.
+`session/styles.blood` has the list of an instrument (`Device.styles`, since version 144) and [the design](design/playing-styles.md) its reasons.
 A note names a style by its number in `notes.Note.style`; 0 and a number that is not in the list are the first one.
 In a file, a list of notes has `styles`: the place of a note and its style by turns, only for those that are not 0.
 
