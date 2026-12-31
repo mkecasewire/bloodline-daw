@@ -158,7 +158,7 @@ pub fn Model.tap_word(mut m: Model) {
     if !m.clock.playing { m.notice = "Play the song first. Then press ${m.key_or("T", "Tap")} as each word is sung."; return }
     let starts = session.word_starts(m.song.lyrics()[i].text)
     let k = m.lyrics.words.next
-    if k >= starts.len() { return }
+    if k >= starts.len() { m.notice = "That was the last word. Click Back a line to tap it again."; return }
     let now = m.lyric_beat()
     let (beat, words): (f64, Vec<session.WordTime>) = (now, [])
     if k > 0 {
@@ -166,7 +166,7 @@ pub fn Model.tap_word(mut m: Model) {
         beat = x.beat ?? now
         // Undo may have taken some away.
         words = [w for w in x.words if w.at < starts[k]]
-        if now < (x.last_word() ?? now) - 0.001 && words.len() == x.words.len() { m.notice = "The song is before the word that you tapped last. Click Back to do this line again."; return }
+        if now < (x.last_word() ?? now) - 0.001 && words.len() == x.words.len() { m.notice = "The song is before the word that you tapped last. Click Back a line to do it again."; return }
     }
     words.push(session.WordTime { at: starts[k], after: std.f64.max(0.0, now - beat) })
     if m.lyrics.words.run == 0 {

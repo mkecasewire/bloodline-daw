@@ -567,11 +567,11 @@ priv fn draw_lyrics_body(mut v: ui.View<Msg>, m: Model) {
         }
         v.row("files", row) { mut v =>
             button(mut v, "large", "Large view", if m.lyrics.large { .On } else { .Plain }, 70.0, 24.0, false, ask_lyrics(.Large))
-            button(mut v, "lane", "Lane", if m.lyrics.lane { .On } else { .Plain }, 44.0, 24.0, false, ask_lyrics(.Lane))
+            button(mut v, "lane", "Lane", if m.lyrics.lane { .On } else { .Plain }, 40.0, 24.0, false, ask_lyrics(.Lane))
             v.describe(if m.lyrics.lane { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Shows the lyrics under the ruler and over the chosen recording")
             button(mut v, "sheet", "Sheet…", .Plain, 52.0, 24.0, false, ask_lyrics(.Sheet))
             v.describe(0, "The words with the chords above them, to print")
-            button(mut v, "import", "Import…", .Plain, 58.0, 24.0, false, ask_lyrics(.Import))
+            button(mut v, "import", "Import…", .Plain, 56.0, 24.0, false, ask_lyrics(.Import))
             v.space()
             line(mut v, "save", "Save", 11.0, 0, DIM_TEXT)
             lyric_files(mut v, false)
@@ -581,7 +581,7 @@ priv fn draw_lyrics_body(mut v: ui.View<Msg>, m: Model) {
 
 /// The buttons that save the words, one for each kind of file.
 pub fn lyric_files(mut v: ui.View<Msg>, busy: bool) {
-    let kinds: [(str, str, session.LyricsKind, f64); 4] = [("lrc", "LRC", .Lrc, 36.0), ("srt", "SRT", .Srt, 36.0), ("vtt", "VTT", .Vtt, 36.0), ("text", "Text", .Text, 38.0)]
+    let kinds: [(str, str, session.LyricsKind, f64); 4] = [("lrc", "LRC", .Lrc, 36.0), ("srt", "SRT", .Srt, 36.0), ("vtt", "VTT", .Vtt, 36.0), ("text", "Text", .Text, 36.0)]
     for (key, name, kind, w) in kinds {
         value_button_with(mut v, key, "Save the lyrics as $name", name, if busy { .Off } else { .Plain }, w, 24.0, ui.Font.aligned(11.0, 0, .Center), ask_lyrics(.Save { kind })) { mut v =>
             if busy { v.describe(ui.DISABLED, "") }

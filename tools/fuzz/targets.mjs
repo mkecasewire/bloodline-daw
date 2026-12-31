@@ -1129,7 +1129,7 @@ function argument(r, kind) {
   if (kind === 'lmms') return r.pick(['lmms', 'lmms', '"<a/>"', '[255]'])
   if (kind === 'hydrogen') return r.pick(['hydrogen', 'hydrogen', '"<drumkit_info/>"', '[255]'])
   if (kind === 'xml') return r.pick(['live', 'live', '"<a/>"', '[255]'])
-  if (kind === 'lyricsname') return r.pick(['"a.lrc"', '"a.srt"', '"a.srt"', '"a.cho"', '"a.cho"', '"a.txt"', '[255]'])
+  if (kind === 'lyricsname') return r.pick(['"a.lrc"', '"a.srt"', '"a.vtt"', '"a.vtt"', '"a.srt"', '"a.cho"', '"a.cho"', '"a.txt"', '[255]'])
   if (kind === 'lyrics') return JSON.stringify(randomLyrics(r)).replaceAll(' ', '\\u0020')
   if (kind === 'abc') return r.pick(['abc', 'abc', 'abc', '[]', '[255]'])
   if (kind === 'score') return r.pick(['sheet', 'sheet', '"<score-partwise/>"', '[255]'])

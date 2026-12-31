@@ -62,13 +62,14 @@ The chords stand on the sheet at once. They don't go to the chord track.
 
 ## Open and save files
 
-**Import…** opens an `.lrc`, `.srt` or ChordPro file, and you can drop one on the window too. It takes the place of the lyrics in
+**Import…** opens an `.lrc`, `.srt`, `.vtt` or ChordPro file, and you can drop one on the window too. It takes the place of the lyrics in
 the song, and **Undo** brings the old ones back. Karaoke files come in with their notes, as told below. The buttons beside **Save as** make a file. They are also in the **Export…** window.
 
 | File | What it is for |
 | --- | --- |
 | **LRC** | Music players that show the words. Lines without a time stay in it, without one. |
 | **SRT** | Subtitles for a video. Only lines with a time are in it. If the song has a [video](files.md), times count from its first picture. |
+| **VTT** | Subtitles for a web page, as WebVTT. Like SRT, but with the times of the words, which many players colour as they are sung. |
 | **Text** | Reading and playing along. The [chords of the song](chords.md) stand above the words, about where they change. |
 
 ## Notes to yourself
@@ -106,11 +107,30 @@ Karaoke files, and `.lrc` files with a time before each word (`<00:12.34>`), hav
 **Large view** and the stage view colour each word when it begins. So do the video with the lyrics, the version to sing to and the
 [page to listen](sharing.md). A line without such times looks the same from beginning to end.
 
-- **LRC** and **Export MIDI** write the times of the words again.
+- **LRC**, **VTT** and **Export MIDI** write the times of the words again.
 - The words move with their line, also when you change the tempo or fit the song to a length.
-- Change a word, and the others keep their times. **No time** takes them all away. You cannot set the time of a single word by hand.
+- Change a word, and the others keep their times. **No time** takes them all away.
+
+## Set the time of each word yourself
+
+Click **Word times…** in the lyrics panel. It shows one line, and the voice below it. [Lyrics: Times of the words…](app)
+
+1. Go to the first line with **←** and **→**, and play the song from a little before it.
+2. Press **T**, or click **Tap**, as each word begins. The first word begins its line, and after the last one the next line follows.
+   **Next word** always says which one it waits for.
+3. If you slip, click **Back a line**. The song goes back to just before the line, and you tap it again. To rest, stop the song. Play
+   it again and go on where you were.
+
+One undo step takes back everything you tapped since you pressed Play.
+
+- **Drag** a word over the waveform to correct it. It never passes the words beside it. You can also click a word and press **←** or
+  **→** to move it by 10 ms. The first word takes the beginning of its line along, and the other words stay.
+- **Guess this line** and **Guess all lines** give you a start: they look where notes begin on the track beside **Voice**. This works
+  best if the voice is alone on that track, and the lines need their times first. It is only a guess, so listen and correct it.
+- In Japanese and Chinese, each character counts as a word.
+- When two singers overlap, the large view shows both lines. It can tell only from the times of the words, or if both lines begin together.
 
 ## Good to know
 
-- `.lrc` and `.srt` files must be in UTF-8, which nearly all programs write, or in Shift-JIS. Others are refused, and nothing changes.
+- `.lrc`, `.srt` and `.vtt` files must be in UTF-8, which nearly all programs write, or in Shift-JIS. Others are refused, and nothing changes.
 - Lyrics are plain text. Bold or colours in a subtitle file show as the signs they are written with.
