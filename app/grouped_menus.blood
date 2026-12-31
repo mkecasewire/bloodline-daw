@@ -112,7 +112,6 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Project, "Finish and share", "Meters", "Meters")
     (.Project, "Finish and share", "First balance…", "First balance…")
     (.Project, "Finish and share", "Even out the speakers…", "Even out the speakers…")
-    (.Project, "Finish and share", "What is heavy?", "What is heavy?")
     (.Project, "Finish and share", "Check the mix", "Check the mix")
     (.Project, "Finish and share", "Reference songs…", "Reference songs…")
     (.Project, "Finish and share", "Find clashes…", "Find clashes…")
@@ -145,9 +144,7 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Clip, "Edit", "Put into a box", "Put clips into a box, or take it away")
     (.Clip, "Sound", "Effect…", "Effect on the clip…")
     (.Clip, "Sound", "Clean up…", "Clean up the clip…")
-    (.Clip, "Sound", "Replace everywhere…", "Replace a recording everywhere…")
     (.Clip, "Sound", "Even out…", "Even out…")
-    (.Clip, "Sound", "Even out the speakers…", "Even out the speakers…")
     (.Clip, "Sound", "Add backing voices…", "Add backing voices…")
     (.Clip, "Sound", "Web effect…", "Web effect…")
     (.Clip, "Sound", "Cut at hits…", "Cut at hits…")
@@ -249,6 +246,7 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Track, "Freeze and flatten", "Freeze", "Freeze track or its tracks")
     (.Track, "Freeze and flatten", "Unfreeze", "Unfreeze track or its tracks")
     (.Track, "Freeze and flatten", "Flatten to audio", "Flatten track to audio")
+    (.Track, "Freeze and flatten", "What is heavy?", "What is heavy?")
     (.Track, "Freeze and flatten", "Make a sampled copy…", "Make a sampled copy of the instrument…")
     (.Track, "", "New note clip", "New note clip on the track")
     (.Track, "Sound and layers", "Copy the sound", "Copy the sound of the track")
@@ -544,7 +542,7 @@ priv fn effect_entries(m: Model) -> Vec<Entry> {
     for kind in catalog.NOTE_EFFECTS {
         let why = if m.note_kinds() > 0 { "" } else { "Open the effects of an instrument track first." }
         // Those that change notes one by one have a group of their own.
-        let single = kind == catalog.NOTE_VELOCITY || kind == catalog.NOTE_LENGTH || kind == catalog.NOTE_PITCH || kind == catalog.NOTE_RANDOM
+        let single = kind == catalog.NOTE_VELOCITY || kind == catalog.NOTE_LENGTH || kind == catalog.NOTE_PITCH || kind == catalog.NOTE_RANDOM || kind == catalog.NOTE_HUMAN || kind == catalog.NOTE_ORNAMENTS
         out.push(Entry { group: if single { "Single notes" } else { "Notes" }, label: catalog.kind_name(kind) ?? "", keys: "", why, on: false, msg: .Device { msg: .Add { kind } } })
     }
     out
