@@ -1,6 +1,8 @@
 // Run from the repository root. By default, measure ten first-parent revisions from the last two days.
 // node tools/speed_history.mjs [--ref origin/main] [--count 10] [--rounds 3] [--bisect]
-// For archived builds: --builds DIR reads DIR/<8-digit-commit>/dist for each available revision.
+// For archived builds: --builds DIR reads DIR/<full Git tree ID>/dist, or DIR/<8-digit-commit>/dist.
+// Use the tree of the actual CI checkout (git rev-parse HEAD^{tree}). For a pull request the checkout
+// can be a test merge, so the branch head shown on the artifact is not enough to identify the build.
 // Narrow an investigation with --only footprint, --only bench or --only large --actions dragging,scrolling.
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, statSync, rmSync, writeFileSync } from 'node:fs'
@@ -8,6 +10,7 @@ import { cpus, platform, tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { pathToFileURL } from 'node:url'
+import { compare } from './bench.mjs'
 
 function run(command, args, cwd, extra = {}) {
   return execFileSync(command, args, { cwd, encoding: 'utf8', stdio: ['pipe', 'pipe', 'inherit'], ...extra })
@@ -81,6 +84,15 @@ export function jumps(before, after) {
   return Object.keys(before).filter(k => before[k] > 0 && after[k] / before[k] > 1.1)
 }
 
+// Match rounds just as bench --compare does. Zero is common for actions without a grab or release.
+// Only fixed byte counts can be compared after a single run.
+export function repeated(before, after, key) {
+  if (key.endsWith('(bytes)')) return true
+  if (before.length < 3 || ![...before, ...after].every(run => run[key] > 0 && Number.isFinite(run[key]))) return false
+  const column = runs => runs.map(run => ({ [key]: run[key] }))
+  return compare(column(before), column(after)).some(row => 1 + row.change > 1.1)
+}
+
 function table(samples, results) {
   const keys = new Set(samples.flatMap(id => Object.keys(results.get(id))))
   const row = cells => console.log('| ' + cells.join(' | ') + ' |')
@@ -106,16 +118,26 @@ function main() {
   const ref = run('git', ['rev-parse', '--verify', '--end-of-options', values.ref + '^{commit}']).trim()
   // Anchor the window at the tip, so a saved revision can be investigated again on another day.
   const tip = Number(run('git', ['show', '-s', '--format=%ct', ref]))
-  const history = run('git', ['log', '--first-parent', '--since=@' + (tip - 2 * 86400), '--format=%H', ref]).trim().split('\n').reverse()
-  const archive = id => resolve(values.builds, id.slice(0, 8), 'dist')
-  const available = id => !values.builds || ['app', 'engine'].every(name => existsSync(join(archive(id), name + '.wasm')))
-  const usable = history.filter(id => available(id) &&
-    run('git', ['ls-tree', '--name-only', id, 'tools/bench.mjs', 'tools/large_song.mjs']).trim().split('\n').length === 2)
+  const commits = run('git', ['log', '--first-parent', '--since=@' + (tip - 2 * 86400), '--format=%H %T', ref])
+  const trees = new Map(commits.trim().split('\n').reverse().map(line => line.split(' ')))
+  const history = [...trees.keys()]
+  const archives = new Map()
+  const usable = history.filter(id => {
+    if (values.builds) {
+      const dist = [trees.get(id), id.slice(0, 8)].map(key => resolve(values.builds, key, 'dist'))
+        .find(dir => ['app', 'engine'].every(name => existsSync(join(dir, name + '.wasm'))))
+      if (!dist) return false
+      archives.set(id, dist)
+    }
+    const tools = ['tools/bench.mjs', 'tools/large_song.mjs']
+    return run('git', ['ls-tree', '--name-only', id, ...tools]).trim().split('\n').length === tools.length
+  })
   const samples = spread(usable, count)
   if (samples.length < 2) throw Error('Need at least two builds with both benchmark tools')
   const root = mkdtempSync(join(tmpdir(), 'bloodline-history-'))
   const folders = new Map(), results = new Map()
-  const out = resolve('out', 'speed-history', values.only ?? 'all')
+  const started = new Date().toISOString()
+  const out = resolve('out', 'speed-history', values.only ?? 'all', started.replaceAll(':', '-'))
   mkdirSync(out, { recursive: true })
 
   function prepare(id) {
@@ -129,7 +151,7 @@ function main() {
       console.error('Building', id.slice(0, 8))
       for (const name of ['engine', 'app']) run(process.execPath, ['tools/build.mjs', name], folder)
     }
-    folders.set(id, { folder, dist: values.builds ? archive(id) : join(folder, 'dist'), runs: [] })
+    folders.set(id, { folder, dist: archives.get(id) ?? join(folder, 'dist'), runs: [] })
   }
 
   function record(id) {
@@ -137,16 +159,20 @@ function main() {
     console.error(id.slice(0, 8), 'run', runs.length + 1, 'of', rounds)
     runs.push(measure(folder, dist, values.only, values.actions))
     results.set(id, summary(runs))
-    writeFileSync(join(out, id + '.json'), JSON.stringify({ id, machine, options: { ...values, rounds }, runs }, null, 2))
+    writeFileSync(join(out, id + '.json'), JSON.stringify({
+      id, tree: trees.get(id), archive: archives.get(id), machine, started, options: { ...values, ref, rounds }, runs,
+    }, null, 2))
   }
 
-  // Do not blame a merge when an intermediate revision is unavailable or a metric appeared partway through.
+  const range = (a, b) => a.slice(0, 8) + '..' + b.slice(0, 8)
+  const confirmed = (a, b, key) => repeated(folders.get(a).runs, folders.get(b).runs, key)
+
+  // Halve the available builds. A missing middle build need not hide closer ones on either side.
   function locate(left, right, key) {
     const threshold = results.get(left)[key] * 1.1
-    let a = history.indexOf(left), b = history.indexOf(right)
+    let a = usable.indexOf(left), b = usable.indexOf(right)
     while (b - a > 1) {
-      const mid = Math.floor((a + b) / 2), id = history[mid]
-      if (!usable.includes(id)) break
+      const mid = Math.floor((a + b) / 2), id = usable[mid]
       prepare(id)
       while (folders.get(id).runs.length < rounds) record(id)
       const value = results.get(id)[key]
@@ -154,12 +180,16 @@ function main() {
       if (value > threshold) b = mid
       else a = mid
     }
-    return b - a === 1 ? history[b].slice(0, 8) : history[a].slice(0, 8) + '..' + history[b].slice(0, 8)
+    const from = usable[a], to = usable[b]
+    // A series of small increases can cross the original threshold without any single merge costing 10%.
+    if (results.get(to)[key] / results.get(from)[key] <= 1.1 || !confirmed(from, to, key)) return 'no single jump confirmed'
+    return history.indexOf(to) === history.indexOf(from) + 1 ? to.slice(0, 8) : range(from, to)
   }
 
   const machine = cpus()[0].model + ', ' + platform() + ', Node ' + process.version
   try {
-    console.log(machine, '·', rounds, 'round(s) ·', new Date().toISOString())
+    console.log(machine, '·', rounds, 'round(s) ·', started)
+    console.error('Raw runs:', out)
     for (const id of samples) prepare(id)
     for (let i = 0; i < rounds; i++) for (const id of i % 2 ? [...samples].reverse() : samples) record(id)
     table(samples, results)
@@ -168,8 +198,10 @@ function main() {
       const left = samples[i - 1], right = samples[i]
       const before = results.get(left), after = results.get(right)
       for (const key of jumps(before, after)) {
-        const where = values.bisect ? locate(left, right, key) : left.slice(0, 8) + '..' + right.slice(0, 8)
-        console.log('- ' + where + ' ' + key + ' +' + ((after[key] / before[key] - 1) * 100).toFixed(1) + '%')
+        const note = !confirmed(left, right, key) ? 'unconfirmed: noisy or too few rounds'
+          : values.bisect ? locate(left, right, key) : ''
+        const change = ((after[key] / before[key] - 1) * 100).toFixed(1)
+        console.log('- ' + range(left, right) + ' ' + key + ' +' + change + '%' + (note ? ' (' + note + ')' : ''))
       }
     }
   } finally {
