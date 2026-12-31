@@ -1,5 +1,5 @@
 // Title, artist, picture and the like, written the way each kind of file holds them. A detail is left out if it is not
-// known. `tags`: { title, artist, album, year, track, tracks, bpm, key, picture: { data, width, height } }, the key
+// known. `tags`: { title, artist, album, year, track, tracks, bpm, key, composer, isrc, picture: { data, width, height } }, the key
 // written like "F#m" and the picture a JPEG.
 
 import { chapterTime } from './chapters.js'
@@ -54,7 +54,7 @@ export function id3(tags) {
   const frames = join(
     ...text('TIT2', tags.title), ...text('TPE1', tags.artist), ...text('TALB', tags.album), ...text('TYER', tags.year),
     ...text('TRCK', tags.track ? `${tags.track}/${tags.tracks}` : tags.episode), ...text('TBPM', tags.bpm && Math.round(tags.bpm)),
-    ...text('TKEY', tags.key),
+    ...text('TKEY', tags.key), ...text('TCOM', tags.composer), ...text('TSRC', tags.isrc),
     ...toc,
     ...chapters.map(({ start_s, end_s, name }, i) => frame('CHAP', ids[i],
       big(Math.round(start_s * 1000)), big(Math.round(end_s * 1000)), big(0xffffffff), big(0xffffffff),
@@ -94,7 +94,7 @@ function comments(tags, more = []) {
   const list = [
     ['TITLE', tags.title], ['ARTIST', tags.artist], ['ALBUM', tags.album], ['DATE', tags.year],
     ['TRACKNUMBER', tags.track || tags.episode], ['TRACKTOTAL', tags.track && tags.tracks], ['BPM', tags.bpm && decimal(tags.bpm)],
-    ['KEY', tonic && `${tonic} ${minor ? 'minor' : 'major'}`], ['INITIALKEY', tags.key], ...more,
+    ['KEY', tonic && `${tonic} ${minor ? 'minor' : 'major'}`], ['INITIALKEY', tags.key], ['COMPOSER', tags.composer], ['ISRC', tags.isrc], ...more,
     ...(tags.chapters ?? []).flatMap(({ start_s, name }, i) => {
       const key = 'CHAPTER' + String(i + 1).padStart(3, '0')
       return [[key, chapterTime(start_s)], [key + 'NAME', name]]
@@ -131,11 +131,12 @@ export function movieTags(tags, box) {
   const text = (name, value) => (value ? [item(name, 1, utf8(String(value)))] : [])
   const pair = (a, b) => Uint8Array.of(0, 0, a >> 8, a, b >> 8, b, 0, 0)
   const bpm = Math.round(tags.bpm || 0)
+  const named = (name, value) => (value ? [box('----', box('mean', big(0), utf8('com.apple.iTunes')), box('name', big(0), utf8(name)), box('data', big(1), big(0), utf8(value)))] : [])
   return [
-    ...text('©nam', tags.title), ...text('©ART', tags.artist), ...text('©alb', tags.album), ...text('©day', tags.year),
+    ...text('©nam', tags.title), ...text('©ART', tags.artist), ...text('©alb', tags.album), ...text('©day', tags.year), ...text('©wrt', tags.composer),
     ...(tags.track || tags.episode ? [item('trkn', 0, pair(tags.track || tags.episode, tags.tracks))] : []),
     ...(bpm ? [item('tmpo', 21, Uint8Array.of(bpm >> 8, bpm))] : []),
-    ...(tags.key ? [box('----', box('mean', big(0), utf8('com.apple.iTunes')), box('name', big(0), utf8('initialkey')), box('data', big(1), big(0), utf8(tags.key)))] : []),
+    ...named('initialkey', tags.key), ...named('ISRC', tags.isrc),
     ...(tags.picture ? [item('covr', 13, tags.picture.data)] : []),
   ]
 }

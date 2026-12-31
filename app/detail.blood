@@ -15,12 +15,11 @@ pub enum ClipField { Start, End, Length, Gain, FadeIn, FadeOut, Tempo, Pitch }
 pub fn Model.detail_clip(m: Model) -> Option<u32> {
     if m.reduced() || m.notes_h() > 0.0 || m.dock.is_some() || m.rec.open || m.h < DETAIL_MIN_H || m.picked.is_empty() { return .None }
     if m.drag is .Some(d) && d.picked.is_empty() { return .None }
-    let id = m.picked[m.picked.len() - 1]
-    if m.song.clip(id).is_some() { .Some(id) } else { .None }
+    m.lead_clip()
 }
 
 /// The height of the clip detail, the notes, the effects or the recording panel under the lanes; 0 when none shows.
-pub fn Model.detail_h(m: Model) -> f64 { if m.reduced() { 0.0 } else if m.notes_h() > 0.0 { m.notes_h() } else if m.dock.is_some() { m.dock_h() } else if m.rec.open || m.detail_clip().is_some() { DETAIL_H } else { 0.0 } }
+pub fn Model.detail_h(m: Model) -> f64 { if m.reduced() { m.catch_h() } else if m.notes_h() > 0.0 { m.notes_h() } else if m.dock.is_some() { m.dock_h() } else if m.rec.open || m.detail_clip().is_some() { DETAIL_H } else { 0.0 } }
 
 priv fn Model.detail_w(m: Model) -> f64 { std.f64.max(1.0, m.w - DETAIL_X) }
 
@@ -70,7 +69,7 @@ pub fn Model.grab_detail(m: Model, x: f64, y: f64) -> Grab {
     let .Some(id) = m.detail_clip() else { return .None }
     let .Some(c) = m.song.clip(id) else { return .None }
     let top = m.h - m.status_h() - DETAIL_H + 1.0 + DETAIL_RULER_H
-    let reach = m.reach(GRIP, 20.0)
+    let reach = m.reach(GRIP, FINGER_PX)
     if !m.beat_marks && y >= top && y < top + 2.0 * reach && !m.has_notes(c) {
         let (a, b) = detail_handles(m, c)
         if std.f64.abs(x - DETAIL_X - a) <= reach { return .DetailFade { clip: id, right: false } }
@@ -122,13 +121,13 @@ pub fn Model.set_clip_text(mut m: Model, id: u32, field: ClipField, text: str) -
     if same { return true }
     let bar = m.bars()
     match field {
-        .Start => if session.parse_position(text, bar) is .Some(at) { m.song.move_clips([id], at - start, 0) } else { false }
-        .End => if session.parse_position(text, bar) is .Some(at) && at > start { m.song.trim_end(id, at) } else { false }
-        .Length => if session.parse_length(text, bar.change(start)) is .Some(by) && by > 0.0 { m.song.trim_end(id, start + by) } else { false }
+        .Start => if session.parse_position(text, bar) is .Some(at) { { let all = m.whole(id); m.song.move_clips(all, at - start, 0) } } else { false }
+        .End => if session.parse_position(text, bar) is .Some(at) && at > start { { let all = m.twins_of(id); m.song.trim_together(id, all, true, at) } } else { false }
+        .Length => if session.parse_length(text, bar.change(start)) is .Some(by) && by > 0.0 { { let all = m.twins_of(id); m.song.trim_together(id, all, true, start + by) } } else { false }
         .Gain => if parse_gain(text) is .Some(gain) { m.song.set_clip_gain(id, gain) } else { false }
-        .FadeIn | .FadeOut => if parse_number(text, "s") is .Some(s) && s >= 0.0 { set_fade_seconds(mut m, id, field is .FadeOut, s) } else { false }
-        .Tempo => if parse_sound(field, text) is .Some(x) { m.song.set_clip_tempo(id, x) } else { false }
-        .Pitch => if parse_sound(field, text) is .Some(x) { m.song.set_clip_pitch(id, x) } else { false }
+        .FadeIn | .FadeOut => if parse_number(text, "s") is .Some(s) && s >= 0.0 { set_fades_seconds(mut m, id, field is .FadeOut, s) } else { false }
+        .Tempo => if parse_sound(field, text) is .Some(x) { m.each_twin(id) { mut s, y => s.set_clip_tempo(y, x) } } else { false }
+        .Pitch => if parse_sound(field, text) is .Some(x) { m.each_twin(id) { mut s, y => s.set_clip_pitch(y, x) } } else { false }
     }
 }
 
@@ -231,7 +230,7 @@ priv fn draw_info(mut v: ui.View<Msg>, m: Model, c: session.Clip, track: str, hu
         if m.song.sample(c.sample) is .Some(s) { write(mut v, s.name, 10.0, 54.0, w, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0)) }
         let about = if m.song.clip_notes(c.id) is .Some(xs) { "${counted(xs.len(), "note")}${if m.song.has_wheels(c.id) { ", with wheels" } else { "" }}" } else if m.song.clip_waits(c) { "Stretching its sound…" } else { "Starts ${clock_text(c.offset, 1)} into the file" }
         let moved = m.moved_text(c.sample, c.pitch)
-        if moved.is_empty() { write(mut v, about, 10.0, 73.0, w, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0)) } else { draw_moved(mut v, moved) }
+        if moved.is_empty() { write(mut v, about, 10.0, 73.0, w, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0)) } else { draw_moved(mut v, moved, c.pitch == 0.0) }
         if m.song.sample(c.sample) is .Some(s) && s.bpm > 0.0 && c.takes.is_none() {
             let bpm = s.bpm
             let sample = s.id
@@ -253,9 +252,10 @@ priv fn draw_info(mut v: ui.View<Msg>, m: Model, c: session.Clip, track: str, hu
         else if m.has_notes(c) { button(mut v, "notes", "Edit notes", .Plain, 119.0, 22.0, false, Msg.EditNotes { clip: 0 }) }
         v.row("buttons", ui.Box { h: px(26.0), gap: 6.0 }) { mut v =>
             if m.beat_marks && !m.has_notes(c) {
-                button(mut v, "half", "50%", .Plain, 58.0, 26.0, false, Msg.BeatMarks { amount: 50 })
-                button(mut v, "all", "100%", .Plain, 59.0, 26.0, false, Msg.BeatMarks { amount: 100 })
-                button(mut v, "done", "Done", .Plain, 58.0, 26.0, false, Msg.BeatMarks { amount: 0 })
+                value_button(mut v, "grid", "Grid for the hits", grid_name(m.hits_grid()), .Plain, 50.0, 26.0, ui.Font.aligned(11.0, 0, .Center), Msg.HitGrid)
+                button(mut v, "half", "50%", .Plain, 40.0, 26.0, false, Msg.BeatMarks { amount: 50 })
+                button(mut v, "all", "100%", .Plain, 40.0, 26.0, false, Msg.BeatMarks { amount: 100 })
+                button(mut v, "done", "Done", .Plain, 40.0, 26.0, false, Msg.BeatMarks { amount: 0 })
                 return
             }
             button(mut v, "split", "Split", .Plain, 58.0, 26.0, false, Msg.Split)
@@ -333,7 +333,11 @@ priv fn paint_detail(mut v: ui.View<Msg>, m: Model, c: session.Clip, hue: ui.Col
         if !m.has_notes(c) { for x in [left, right] { grip(mut v, std.f64.round(x - GRIP / 2.0), top + 1.0, GRIP + 1.0) } }
         for (beat, named) in ticks {
             if !named || beat < c.start || beat >= c.start + w / zoom { continue }
-            write(mut v, ruler_label(beat, p.beats_per_bar), std.f64.floor((beat - c.start) * zoom) + 4.0, 2.0, 60.0, 14.0, DARK, ui.Font.sized(10.5, ui.FACE_MONO))
+            let label = ruler_label(beat, p.beats_per_bar)
+            let x = std.f64.floor((beat - c.start) * zoom) + 4.0
+            // At the right edge only what has room.
+            if x + time_label_width(label) > w { continue }
+            write(mut v, label, x, 2.0, 60.0, 14.0, DARK, ui.Font.sized(10.5, ui.FACE_MONO))
         }
         paint_lyrics(mut v, m, c, zoom, w, h)
     }

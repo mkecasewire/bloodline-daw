@@ -13,7 +13,7 @@ mkdir -p "$folder"
 strip -o "$folder/BloodlineCompanion" "$out/build/BloodlineCompanion"
 cp "$root/web/icons/bloodline-512.png" "$folder/bloodline-companion.png"
 cp "$root/LICENSE" "$folder/LICENSE.txt"
-cp "$root/companion/LICENSE-vst3sdk.txt" "$folder/"
+cp "$root/companion/LICENSE-vst3sdk.txt" "$root/companion/LICENSE-clap.txt" "$folder/"
 chmod 755 "$folder" "$folder/BloodlineCompanion"
 
 # A program that was built on a newer system does not start on Ubuntu 22.04. Any other library could clash with one of a plugin, or be missing.

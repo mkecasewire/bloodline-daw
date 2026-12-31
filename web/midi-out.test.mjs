@@ -84,6 +84,11 @@ function assertOns(notes, wanted) {
 test('a curve is straight between its points and jumps where two share a time', () => {
   const xs = [1, 0, 2, 10, 2, 50, 3, 60]
   assert.deepEqual([0, 1.5, 2, 2.5, 9].map((x) => valueAt(xs, x)), [0, 5, 50, 55, 60])
+  // One with a round never ends.
+  assert.deepEqual([1, 2, 2.5, 4002.5].map((x) => valueAt([0, 9, 1, 0, 3, 10], x, [1, 2])), [0, 5, 7.5, 7.5])
+  // Before its end it can have parts that repeat too: here each second from 1 to 5.
+  const parts = [6, 1, 1, 1, 5]
+  assert.deepEqual([0.5, 1.5, 4.5, 5, 5.5, 9.5].map((x) => valueAt([0, 0, 1, 0, 2, 10, 5, 50, 6, 60, 7, 70], x, parts)), [0, 5, 5, 50, 55, 65])
 })
 
 test('every note goes out ahead with its own time', async () => {
@@ -223,6 +228,68 @@ test('bank, program and controllers are sent when they change, and curves in ste
   s.out.changed()
   s.run(50)
   assert.deepEqual(data().findLast(([status, number]) => status === 0xb0 && number === 74), [0xb0, 74, 10])
+})
+
+const programs = (s) => s.ports[0].got.toSorted((a, b) => a.at - b.at || a.order - b.order)
+  .filter(({ data }) => data[0] === 0xc0 || (data[0] === 0xb0 && [0, 32].includes(data[1])))
+  .map(({ data, at }) => [...data.slice(data[0] === 0xc0 ? 0 : 1), Math.round(at)])
+
+test('a song that opens and Play both send bank, then program, then the first note', async () => {
+  const s = await studio([row({ settings: SETTINGS.with(1, 2).with(2, 32).with(3, 5), notes: [0, 1, 60, 1] })]).open()
+  s.run(50)
+  const all = () => s.ports[0].got.map(({ data }) => data)
+  const sound = [[0xb0, 0, 2], [0xb0, 32, 32], [0xc0, 4]]
+  assert.deepEqual(all(), sound)
+  s.play(0)
+  s.run(200)
+  assert.deepEqual(all().slice(3), [...sound, [0x90, 60, 127]])
+  const [bank, , program, note] = s.ports[0].got.slice(3)
+  assert.ok(bank.at <= program.at && program.at <= note.at)
+})
+
+test('a program changes within the song just before the note that needs it, and a jump back wins', async () => {
+  const moves = [{ what: 13, points: [0, 1, 1, 1, 1, 9] }, { what: 11, points: [0, -1, 1, -1, 1, 3] }]
+  const s = await studio([row({ notes: [1, 1.5, 60, 1], moves })]).open()
+  s.play(0)
+  s.run(1200)
+  const at = s.notes()[0][2]
+  const [first, bank, program, ...rest] = programs(s)
+  assert.deepEqual([first.slice(0, 2), bank.slice(0, 2), program.slice(0, 2), rest], [[0xc0, 0], [0, 3], [0xc0, 8], []])
+  assert.ok(program[2] < at && program[2] >= at - 25, `${program[2]} for a note at ${at}`)
+  // The change is in the queue of the output when the song jumps back.
+  const t = await studio([row({ notes: [1, 1.5, 60, 1], moves })]).open()
+  t.play(0)
+  t.run(940)
+  t.seek(0.2)
+  t.run(300)
+  assert.equal(programs(t).at(-1)[1], 0)
+})
+
+test('the same song opened again, and Send now, send the program and all values once more', async () => {
+  const s = await studio([row({ settings: SETTINGS.with(3, 5).with(5, 90).with(13, 74) })], { ports: ['Box', 'Other'] }).open()
+  s.run(50)
+  const all = [[0xc0, 4], [0xb0, 74, 90]]
+  const got = () => s.ports[0].got.splice(0).map(({ data }) => data)
+  assert.deepEqual(got(), all)
+  s.out.changed()
+  s.run(50)
+  assert.deepEqual(got(), [])
+  s.out.close()
+  s.run(50)
+  assert.deepEqual(got(), [], 'nothing of the song that goes')
+  s.out.changed()
+  s.run(50)
+  assert.deepEqual(got(), all)
+  s.out.sendAgain(1)
+  s.out.sendAgain(7)
+  s.run(50)
+  assert.deepEqual(got(), all)
+  assert.deepEqual(s.ports[1].got, [])
+  s.song.tracks = [row({ port: '', settings: SETTINGS.with(3, 5) })]
+  s.out.changed()
+  s.out.sendAgain(1)
+  s.run(50)
+  assert.deepEqual([...got(), ...s.ports[1].got], [], 'no device is chosen')
 })
 
 test('a change of tempo and an edit keep the notes in place', async () => {
@@ -386,5 +453,15 @@ test('a scheduled clip end and an earlier hand release cannot defer to each othe
   s.out.play(2, 60, 0, false)
   s.run(100)
   assert.deepEqual(s.notes(), [['on', 60, 1000], ['off', 60, 1100]])
+  assert.deepEqual(s.hanging(), [])
+})
+
+test('the notes that a recording of the synth plays end in time, and at once when it is stopped', async () => {
+  const s = await studio([row({ notes: [0, 0.2, 60, 1, 0.5, 9, 64, 1] })]).open()
+  const run = s.out.record(1, 0, s.time / 1000)
+  run.step()
+  s.run(700, () => run.step())
+  assert.deepEqual(s.notes(), [['on', 60, 1000], ['off', 60, 1200], ['on', 64, 1500]])
+  run.stop()
   assert.deepEqual(s.hanging(), [])
 })

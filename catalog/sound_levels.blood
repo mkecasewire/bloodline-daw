@@ -1,0 +1,161 @@
+/// How much louder or quieter each factory sound is than its list of settings says, in dB, so that all are heard at one level.
+/// `node tools/sound_levels.mjs --write` measures the sounds and writes the lists. Songs keep the level that they have saved.
+namespace catalog
+
+/// The setting that holds the output level of an instrument. `.None` for drum machines, whose pads each have one.
+pub fn level_setting(kind: u32) -> Option<u32> {
+    .Some(match kind {
+        SYNTH => SYNTH_LEVEL
+        FM => FM_LEVEL
+        WAVETABLE => WT_LEVEL
+        ORGAN => ORGAN_LEVEL
+        PIANO => PIANO_LEVEL
+        ACID => ACID_LEVEL
+        CHOIR => VOICES_LEVEL
+        WINDS => WINDS_LEVEL
+        ADDITIVE => ADDITIVE_LEVEL
+        CHIP => CHIP_LEVEL
+        ACOUSTIC_KIT => AK_LEVEL
+        TRANSITIONS => TRANSITION_LEVEL
+        STRUCK => STRK_LEVEL
+        DRONE => DRONE_LEVEL
+        PHASEBEND => PHASE_LEVEL
+        REEDBOX => REEDBOX_LEVEL
+        BLOODSYNTH => BLOODSYNTH_LEVEL
+        SIX => SIX_LEVEL
+        STRINGS | GRANULAR => named_level(kind)?
+        _ => return .None
+    })
+}
+
+priv fn named_level(kind: u32) -> Option<u32> {
+    let i = 0u32
+    while param(kind, i) is .Some(p) { if p.name == "Level" { return .Some(i) }; i += 1 }
+    .None
+}
+
+// The lists, written by the tool.
+/// The change of one sound in dB, 0 for one that is not in the lists.
+pub fn sound_trim(kind: u32, index: u32) -> f64 {
+    match kind {
+        // Synth
+        101 => in_list([
+            -0.6, 0.1, 5.9, 0.0, 1.5, 2.3, 0.3, 3.0, 1.9, 3.5, 1.4, 1.3, 2.9, -3.5, 1.5, 2.4, -0.2, 1.2, 1.3, -0.6,
+            0.7, 1.9, 0.9, -4.4, 1.2, 0.5, -0.3, 1.7, -2.2, 0.9, 0.9, 3.1, 2.4, 0.5, 0.8, 1.3, 2.6, 0.5, 2.2, 1.5,
+            0.4, 4.0, 1.5, 1.4, 2.4, 0.6, 1.7, 1.3, 1.2, 2.7, 2.6, 1.5, 0.4, 0.3, 0.7, -0.2, 1.7, -0.1, -0.2, -1.0,
+            5.8, 2.6, 0.3, 5.3, 2.5, 1.5, 0.9, 1.5, 3.1, 4.1, 0.4, 1.5, 0.8, 1.4, 9.5, 7.0, 8.2, 4.9,
+        ], index)
+        // FM synth
+        104 => in_list([
+            -5.6, -3.1, -4.2, 2.0, -0.4, 1.8, 0.2, 1.6, 0.3, -0.3, 1.1, 0.7, -0.5, 2.6, 3.7, 1.4, 0.9, 0.8, 1.4, -1.3,
+            -3.9, -3.4, 1.5, 1.1, 1.1, -2.1, 1.3, 3.2, 0.7, 1.8, 2.1, 1.8, 0.9, 3.7, 1.6, 1.0, 0.8, 1.2, -0.2, 1.4,
+            1.8, 2.6, 2.1, 2.4, 1.6, 1.6, 1.7, 1.4, -1.2, 4.6, 8.5,
+        ], index)
+        // Wavetable
+        105 => in_list([
+            5.4, 6.0, 6.6, 6.0, 6.4, 5.3, 3.9, 3.4, 5.7, 5.6, 5.9, 3.6, 5.7, 7.3, 6.7, 5.7, 7.4, 7.5, 1.2, 6.7,
+            -0.2, 2.6, -1.4, 1.5, 6.7, 5.1, 1.6, 3.1, 0.3, 2.4, -4.2, 0.4, 2.3, 3.7, 2.0, 2.3, 2.2, 0.4, 2.4, -1.8,
+            1.6, 1.7, 1.8, 2.0, 2.3, 2.0, 4.4, 4.3, 1.0, 2.1, 1.6, 2.4, 0.2, 1.8, 3.6, 2.7, 3.4, 2.4, 2.4, 4.6,
+            1.1, 1.4, 2.3, 2.6, 7.4, 8.5, 9.5, 2.5, 2.2, 4.1, 2.6, 2.3, 2.4, 5.2, 4.0,
+        ], index)
+        // Organ
+        106 => in_list([
+            -10.0, -8.7, -9.8, -9.3, -1.6, -0.9, -5.8, -5.5, -6.2, -6.6, -7.4, -4.8, -6.2, -6.1, -6.8, -4.5,
+        ], index)
+        // Electric piano
+        107 => in_list([
+            -8.6, -4.7, -6.9, -6.8, -4.8, -4.9, -2.6, -4.3, -4.4, -2.3, -2.1, -0.6, -0.2, -4.1,
+        ], index)
+        // Strings
+        108 => in_list([
+            0.5, 0.6, 0.9, 0.2, 1.9, 1.9, 1.9, 1.7, -0.8, 1.0, 3.1, 2.8, 3.2, 1.5, 2.0, 2.2, 1.5, 1.3, 2.9, 2.9,
+            1.5, 2.2, 3.6, 2.7, 4.2, 2.1,
+        ], index)
+        // Granular
+        109 => in_list([
+            -0.4, -3.3, 5.7, 2.2, 8.0, 5.0, 3.3, 0.0, 4.3, 4.1, 3.8, 0.9, 0.8, -0.1, 3.4, -0.2, -0.2, 7.4, 6.0, 5.5,
+        ], index)
+        // Bass line
+        112 => in_list([
+            1.6, 1.4, 1.6, 2.0, 0.8, 1.8, 2.2, 1.5, 2.1, 1.0, 0.7, 1.6, 1.4, 1.3, 0.9, 0.9, 1.9, 1.3, 1.4, 0.1,
+            -0.3, 0.0, -0.1, 0.4, 0.3,
+        ], index)
+        // Voices
+        113 => in_list([
+            8.4, 9.3, 6.6, 9.6, 10.1, 0.3, 7.6, 6.5, 1.9, 10.7, 10.1, 1.7, 1.6, 9.7, 8.0, 4.4, 4.9, 0.7, 2.0, 0.9,
+            8.8, 3.4, 4.4, 1.9, 2.4, -0.3, 6.7, 3.0,
+        ], index)
+        // Drum synth
+        114 => in_list([
+            -2.0, -3.8, -2.7, -3.4, -1.8, -2.5, -4.2, -3.1, -2.3, -2.4, -3.2, -3.6, -3.4, -3.6, -3.5, -3.6,
+        ], index)
+        // Winds and brass
+        115 => in_list([
+            2.7, 3.1, 2.7, 7.4, 6.3, 2.4, 2.3, 2.0, 1.9, 2.6, 2.9, 3.5, 1.0, 3.0, 3.5, 3.1, 7.3, 3.2, 0.5, 7.2,
+            2.3, 6.0, 0.0, 1.2, 2.9, 0.2,
+        ], index)
+        // Harmonics
+        116 => in_list([
+            -4.3, 2.9, 2.1, -1.3, -1.3, 1.4, 0.5, 0.9, -2.9, 1.6, 5.1, 4.5, 2.6, 2.2, -0.7, 4.5, 1.0, -0.6, -0.9, 7.1,
+            6.1, 4.7, 5.7, 7.2,
+        ], index)
+        // Chip
+        117 => in_list([
+            0.9, -0.2, 5.8, 5.9, 3.4, 6.5, 3.5, 0.8, 4.8, 3.3, 1.5, 7.3, 4.3, 2.6, -9.3, -8.7, -4.6, 7.9, -1.3, 0.5,
+            0.0, -1.2, 0.5, 5.5, 0.4, 0.7, 1.1, 1.7,
+        ], index)
+        // Acoustic drums
+        118 => in_list([
+            -2.4, -1.9, -2.1, -2.3, -2.8, -0.2, -3.2, -1.8, -1.9, -1.1, -1.2, -3.2, -1.6, -1.0, -2.5, -0.3, -2.5, -0.4,
+        ], index)
+        // Transitions
+        119 => in_list([
+            7.7, 7.4, 7.6, 6.2, 6.4, 5.7, 7.8, 7.2, -1.2, 7.6, 2.6, 6.2, 8.0, 6.5, 4.5, 4.4,
+        ], index)
+        // Struck
+        120 => in_list([
+            1.1, 1.9, -4.1, -6.1, 0.1, -1.0, 1.1, -1.1, -3.9, -3.8, -0.5, -2.2, -0.8, 1.7, -2.7, -6.1,
+        ], index)
+        // Drone
+        121 => in_list([
+            3.5, 4.4, 4.4, 5.8, 6.8, 7.4, 4.5, 4.9, 9.1, 3.7, 5.7, 7.0, 3.6, 9.8, 4.8, 8.2, 0.9, 0.1, -0.4, 6.8,
+            0.7, 4.5, 5.1, 3.5,
+        ], index)
+        // Phase synth
+        122 => in_list([
+            3.5, 4.7, 4.5, -1.6, 10.3, 10.8, 2.6, 2.2, 4.3, 7.6, 6.5, 8.9, 4.3, 3.5, 1.4, 5.6, 1.0, 0.8, 4.1, 8.6,
+            5.7, 4.2, 7.5, 4.7,
+        ], index)
+        // Accordion
+        123 => in_list([
+            8.2, 8.8, 9.7, 8.8, 9.0, 8.2, 8.8, 9.2, 9.5, 9.9, 7.3, 9.0, 8.8, 9.0, 8.5, 8.8, 6.7, 7.7, 6.6, 5.8,
+            7.3, 6.6, 6.4, 8.4,
+        ], index)
+        // Six operators
+        126 => in_list([
+            3.2, 5.2, 5.2, 3.8, 2.8, 4.4, 3.5, 2.1,
+        ], index)
+        _ => 0.0
+    }
+}
+// The end of the lists.
+
+priv fn in_list(list: [f64], index: u32) -> f64 { if index.to_u64() < list.len() { list[index.to_u64()] } else { 0.0 } }
+
+/// A factory sound: a starting point for a kind of effect or instrument, or `.None` if there is none at `index`.
+pub fn preset(kind: u32, index: u32) -> Option<Preset> {
+    let .Some(p) = first_preset(kind, index) else { return .None }
+    let trim = sound_trim(kind, index)
+    if trim == 0.0 { return .Some(p) }
+    if kind == DRUM_SYNTH {
+        for pad in 0..DRUM_PADS { louder(mut p, kind, pad * SYNTH_PAD_PARAMS + PAD_LEVEL, trim) }
+    } else if level_setting(kind) is .Some(i) { louder(mut p, kind, i, trim) }
+    .Some(p)
+}
+
+// Moves a level by so many dB, to three places of its range.
+priv fn louder(mut p: Preset, kind: u32, index: u32, trim: f64) {
+    let .Some(x) = param(kind, index) else { return }
+    let share = std.f64.min(1.0, p.values[index.to_u64()] / x.max * std.f64.pow(10.0, trim / 20.0))
+    p.values[index.to_u64()] = std.f64.round(share * 1000.0) / 1000.0 * x.max
+}

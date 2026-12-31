@@ -10,6 +10,7 @@ priv fn Roll.enter(mut r: Roll, i: u64) {
     if r.clips.find_index({ c => c.id == r.clip }) is .Some(k) {
         r.clips[k].list = std.mem.replace(mut r.list, [])
         r.clips[k].picked = std.mem.replace(mut r.picked, [])
+        r.clips[k].wheels = std.mem.replace(mut r.wheels, session.Wheels {})
     }
     r.clip = r.clips[i].id
     r.from = r.clips[i].from
@@ -17,6 +18,7 @@ priv fn Roll.enter(mut r: Roll, i: u64) {
     r.origin = r.clips[i].origin
     r.list = std.mem.replace(mut r.clips[i].list, [])
     r.picked = std.mem.replace(mut r.clips[i].picked, [])
+    r.wheels = std.mem.replace(mut r.clips[i].wheels, session.Wheels {})
     // A clip that was only drawn so far has none.
     if r.picked.len() != r.list.len() { r.picked = Vec.filled(r.list.len(), false) }
 }
@@ -25,7 +27,9 @@ priv fn Roll.enter(mut r: Roll, i: u64) {
 fn Roll.in_clip(mut r: Roll, i: u64, act: |mut Roll| -> ()) {
     let .Some(home) = r.clips.find_index({ c => c.id == r.clip }) else { return }
     r.enter(i)
+    r.guest = .Some(r.clips[i].switches.clone())
     act(mut r)
+    r.guest = .None
     r.enter(home)
 }
 
@@ -36,7 +40,10 @@ fn Roll.enter_clip(mut r: Roll, id: u32) -> bool {
     cancel_roll(mut r)
     drop_quantise(mut r)
     let .Some(i) = r.clips.find_index({ c => c.id == id }) else { return false }
-    if id != r.clip { r.enter(i) }
+    if id != r.clip {
+        r.enter(i)
+        r.fit_curve()
+    }
     r.gather()
     true
 }
@@ -60,7 +67,7 @@ fn Roll.chosen_all(r: Roll) -> Vec<notes.Note> {
 /// only if nothing under it has changed.
 fn Roll.lay_clips(mut r: Roll, move clips: Vec<RollClip>) {
     if !r.rest.is_empty() {
-        let same = clips.len() == r.rest.len() && (for c in clips { if !(r.rest.any({ x => same_place(x, c) && (c.id == r.clip || x.list == c.list) })) { break false } } else { true })
+        let same = clips.len() == r.rest.len() && (for c in clips { if !(r.rest.any({ x => same_place(x, c) && (c.id == r.clip || (x.list == c.list && x.wheels == c.wheels)) && x.frozen == c.frozen })) { break false } } else { true })
         if same { return }
         cancel_roll(mut r)
         drop_quantise(mut r)
@@ -80,11 +87,12 @@ priv fn same_place(a: RollClip, b: RollClip) -> bool { a.id == b.id && a.from ==
 /// or the one whose note is there while none of the active clip is. With Draw on, a note can be written over those of others.
 fn Roll.other_at(r: Roll, part: RollPart, x: f64, y: f64) -> Option<u64> {
     if r.clips.len() < 2 { return .None }
+    if part is .Velocity && r.clip_at(x) is .Some(i) { return .Some(i) }
     let near = r.beside(part, x)
     if r.drawing || (near is .Some(i) && !(r.hit_note(r.clips[i].list, r.clips[i].origin, x, y) is .Empty)) { return near }
     if part is .Velocity {
         if !(roll_hit(r, part, x, y) is .Ramp) { return .None }
-        let reach: f64 = if r.finger { 16.0 } else { 6.0 }
+        let reach: f64 = if r.finger { FINGER_PX } else { 6.0 }
         return for k in r.others() { if picked_of(r.clips[k]).any({ n => std.f64.abs(r.x_of(n.start + r.clips[k].origin) + 3.0 - x) <= reach }) { break .Some(k) } } else { .None }
     }
     if !(roll_hit(r, part, x, y) is .Empty) { return .None }
@@ -96,6 +104,16 @@ fn Roll.other_at(r: Roll, part: RollPart, x: f64, y: f64) -> Option<u64> {
         if c.id != r.clip && beat >= c.from && beat < c.to && !(r.hit_note(c.list, c.origin, x, y) is .Empty) { return .Some(k) }
     }
     near
+}
+
+/// The clip to draw in under the notes where the active one is not: that of the same track, or else the first one there.
+fn Roll.clip_at(r: Roll, x: f64) -> Option<u64> {
+    if r.clips.len() < 2 || r.zoom <= 0.0 { return .None }
+    let beat = r.beat_at(x)
+    if beat >= r.from && beat < r.to { return .None }
+    let near = r.beside(.Grid, x)
+    if near.is_some() { return near }
+    r.clips.find_index({ c => c.id != r.clip && beat >= c.from && beat < c.to })
 }
 
 /// Remembers the clips as they are, before something that can be taken back.
@@ -112,7 +130,11 @@ fn Roll.finish_rest(mut r: Roll) {
     let before = std.mem.replace(mut r.rest, [])
     if before.len() != r.clips.len() { return }
     for i in 0..before.len() {
-        if r.clips[i].id != r.clip && r.clips[i].list != before[i].list { r.made_rest.push((r.clips[i].id, r.clips[i].list.clone())) }
+        let factor = std.mem.replace(mut r.clips[i].factor, .None)
+        if r.clips[i].id == r.clip || r.clips[i].list == before[i].list { continue }
+        r.made_rest.push((r.clips[i].id, r.clips[i].list.clone()))
+        if r.clips[i].wheels != before[i].wheels { r.rest_wheels.push((r.clips[i].id, r.clips[i].wheels.clone())) }
+        if factor is .Some(by) { r.rest_factors.push((r.clips[i].id, by)) }
     }
 }
 
@@ -123,6 +145,44 @@ fn Roll.take_rest(mut r: Roll) -> Vec<(u32, Vec<notes.Note>)> {
     if r.made_clip != r.clip && r.take() is .Some(xs) { made.push((r.made_clip, xs)) }
     made
 }
+
+/// The wheels to store with them.
+fn Roll.take_rest_wheels(mut r: Roll) -> Vec<(u32, session.Wheels)> { std.mem.replace(mut r.rest_wheels, []) }
+
+/// What a command works on that takes all open clips when nothing is selected: whether it is `whole` clips, whether the active one is
+/// `here`, the places of the others, and the frozen tracks that are left alone.
+pub struct Over { pub whole: bool, pub here: bool, pub beside: Vec<u64>, pub frozen: Vec<str> }
+
+fn Roll.over_clips(r: Roll) -> Over {
+    let mine = r.picked.any({ on => on })
+    let whole = !mine && r.others().is_empty()
+    let out = Over { whole, here: whole || mine, beside: [], frozen: [] }
+    let home = r.clips.find_index({ c => c.id == r.clip })
+    // Linked copies change once.
+    let links: Vec<u32> = []
+    if home is .Some(h) && out.here {
+        if r.clips[h].link != 0 { links.push(r.clips[h].link) }
+        if !r.clips[h].frozen.is_empty() {
+            out.here = false
+            out.frozen.push(r.clips[h].frozen.clone())
+        }
+    }
+    for k in 0..r.clips.len() {
+        let c: view RollClip = r.clips[k]
+        if c.id == r.clip || !(whole || c.picked.any({ on => on })) || (c.link != 0 && links.contains(c.link)) { continue }
+        if c.link != 0 { links.push(c.link) }
+        if c.frozen.is_empty() { out.beside.push(k) } else if !out.frozen.contains(c.frozen) { out.frozen.push(c.frozen.clone()) }
+    }
+    out
+}
+
+/// Says which frozen tracks a command left alone, or nothing.
+fn left_alone(tracks: Vec<str>) -> str {
+    if tracks.is_empty() { "" } else if tracks.len() == 1 { "${tracks[0]} is frozen, so its notes stay as they are." } else { "${std.text.join(tracks, ", ")} are frozen, so their notes stay as they are." }
+}
+
+/// Whether the buttons work on all notes of several clips now.
+pub fn Roll.takes_all(r: Roll) -> bool { r.clips.len() > 1 && !(r.picked.any({ on => on })) && r.others().is_empty() }
 
 /// The notes of the other clips that a drag takes along.
 fn Roll.taken_along(r: Roll, d: RollDrag) -> Vec<(u64, Vec<notes.Note>)> {
@@ -181,11 +241,29 @@ fn draw_all_columns(mut r: Roll, picked: [bool], a: (f64, f64), b: (f64, f64)) {
     let others = [k for k in 0..r.rest.len() if r.rest[k].id != r.clip && r.rest[k].picked.any({ on => on })]
     for k in others { count += picked_of(r.rest[k]).len() }
     draw_columns(mut r, picked, count < 2, a, b)
-    if count < 2 { return }
+    if count < 2 {
+        // With nothing selected a stroke goes on in the next clips of the track.
+        let .Some(h) = r.clips.find_index({ c => c.id == r.clip }) else { return }
+        for k in 0..r.clips.len() {
+            let c: view RollClip = r.clips[k]
+            if k == h || c.track != r.clips[h].track || (c.link != 0 && c.link == r.clips[h].link) { continue }
+            let (from, to) = (r.x_of(c.from), r.x_of(c.to))
+            if std.f64.max(a.0, b.0) < from || std.f64.min(a.0, b.0) >= to { continue }
+            // Only where the stroke is over that clip.
+            r.in_clip(k) { mut x => draw_columns(mut x, [], true, cut_stroke(a, b, from, to), cut_stroke(b, a, from, to)) }
+        }
+        return
+    }
     for k in others {
         let mine = r.rest[k].picked.clone()
         r.in_clip(k) { mut c => draw_columns(mut c, mine, false, a, b) }
     }
+}
+
+// The first end of a stroke, moved along it to where it is between two places.
+priv fn cut_stroke(a: (f64, f64), b: (f64, f64), from: f64, to: f64) -> (f64, f64) {
+    let x = std.f64.clamp(a.0, from, to)
+    (x, if a.0 == b.0 { a.1 } else { a.1 + (b.1 - a.1) * (x - a.0) / (b.0 - a.0) })
 }
 
 // Changes
@@ -216,13 +294,15 @@ fn Roll.moved_all(r: Roll, mine: [notes.Note], others: Vec<(u64, Vec<notes.Note>
 fn Roll.change_each(mut r: Roll, keep: bool, make: |Roll, u64, [notes.Note]| -> Vec<notes.Note>) {
     let others = r.others()
     if others.is_empty() && !(r.picked.any({ on => on })) { return }
+    let over = r.over_clips()
     r.keep_rest()
     let (list, picked) = (r.list.clone(), r.picked.clone())
-    let ok = r.renew(make(r, 0, r.chosen()), keep)
-    for i in 0..others.len() { r.in_clip(others[i]) { mut c => ok = c.renew(make(c, i + 1, c.chosen()), keep) && ok } }
+    let ok = !over.here || r.renew(make(r, 0, r.chosen()), keep)
+    for i in 0..others.len() { if over.beside.contains(others[i]) { r.in_clip(others[i]) { mut c => ok = c.renew(make(c, i + 1, c.chosen()), keep) && ok } } }
     if ok {
         r.finish(list)
         r.finish_rest()
+        if !over.frozen.is_empty() { r.notice = left_alone(over.frozen) }
     } else {
         r.restore_rest()
         r.list = list
@@ -391,7 +471,20 @@ fn Model.roll_clips(m: Model, ids: Vec<u32>) -> Vec<RollClip> {
         let own = (c.colour ?? if m.song.track(c.track) is .Some(t) { t.colour } else { 0 }) % session.PALETTE_SIZE
         let colour = for k in 0..session.PALETTE_SIZE { if !used.contains((own + k) % session.PALETTE_SIZE) { break (own + k) % session.PALETTE_SIZE } } else { own }
         used.push(colour)
-        out.push(RollClip { id: c.id, name: c.name.clone(), colour, from: c.start, to: c.start + c.dur, origin: c.start - c.offset, list, track: c.track, link: c.link ?? 0 })
+        let wheels = session.Wheels {}
+        if m.song.clip_wheels(c.id) is .Some(w) { wheels = w.to_owned() }
+        let switches: Vec<i32> = if m.song.track(c.track) is .Some(t) && t.instrument is .Some(x) { [k.key.to_i32() for k in x.key_names if k.is_switch] } else { [] }
+        out.push(RollClip { id: c.id, name: c.name.clone(), colour, from: c.start, to: c.start + c.dur, origin: c.start - c.offset, list, track: c.track, link: c.link ?? 0
+            wheels, switches, frozen: m.keeps_still(c) })
     }
     out
+}
+
+// The name of the frozen track that keeps the notes of a clip: its own, or that of a linked copy.
+priv fn Model.keeps_still(m: Model, c: session.Clip) -> str {
+    for x in m.song.project().clips {
+        if x.id != c.id && !(c.link is .Some(_) && x.link == c.link) { continue }
+        if m.song.track(x.track) is .Some(t) && t.frozen.is_some() { return t.name.clone() }
+    }
+    ""
 }

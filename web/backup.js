@@ -22,7 +22,7 @@ const encode = (value) => new TextEncoder().encode(JSON.stringify(value))
 const decoder = new TextDecoder()
 
 // What of the settings belongs to the person and not to this computer, and what each may be.
-const PERSONAL = { theme: 'string', size: 'number', carryLanes: 'boolean', explain: 'boolean', notesHeight: 'number' }
+const PERSONAL = { theme: 'string', size: 'number', motion: 'string', carryLanes: 'boolean', explain: 'boolean', notesHeight: 'number' }
 
 /** The settings that go into a backup, or that are taken from one. */
 export function personal(settings) {
@@ -87,7 +87,8 @@ function createTar(put, time) {
  * those of a song and `audio(keys)` their recordings, as the store does. `sounds` is a Blob or null. `progress(done)` counts songs. Stops when
  * `signal` is aborted. `templates` are rows with a name, and `template(id)` gives the file of one. Returns `{ files, saved,
  * missing, failed, versions, lost }`: `missing` counts recordings, `failed` names
- * songs and templates, `versions` counts those that went in and `lost` those that could not be read.
+ * songs and templates, `without` those (if any) that had room only without `plugins`, the sound of plugins that `read` gave;
+ * `versions` counts those that went in and `lost` those that could not be read.
  */
 export async function writeBackup({ songs, read, history, sounds, settings, templates = [], template, open, now = Date.now(), progress = () => {}, signal }) {
   const result = { files: 0, saved: 0, missing: 0, failed: [], versions: 0, lost: 0 }
@@ -125,6 +126,7 @@ export async function writeBackup({ songs, read, history, sounds, settings, temp
       const fresh = new Map([...links].filter(([, key]) => !places.has(key)).map(([id, key]) => [key, id]))
       let packed, audio
       try {
+        if (!json) throw Error('its saved song is damaged')
         audio = await history.audio(fresh.keys())
         packed = archive(PROJECT_ENTRY, json, new Map([...audio].map(([key, sample]) => [fresh.get(key), sample])))
       } catch (error) {
@@ -154,7 +156,13 @@ export async function writeBackup({ songs, read, history, sounds, settings, temp
       let packed
       try {
         if (!song) throw Error('it is gone')
-        packed = archive(PROJECT_ENTRY, song.json, song.samples)
+        try {
+          packed = archive(PROJECT_ENTRY, song.json, song.samples, song.plugins)
+        } catch (error) {
+          if (!song.plugins) throw error
+          packed = archive(PROJECT_ENTRY, song.json, song.samples)
+          ;(result.without ??= []).push(row.name)
+        }
       } catch (error) {
         result.failed.push(`${row.name} (${error.message.replace(/\.$/, '')})`)
         continue
@@ -203,6 +211,8 @@ function number(bytes, at, length) {
   return /^[0-7]+$/.test(text) ? parseInt(text, 8) : NaN
 }
 
+const nameOf = (row) => String(row?.name ?? '').slice(0, 200) || 'Untitled'
+
 /** What the backup says about a version. Anything may be in there. */
 function readRow(row) {
   const time = Number.isFinite(row?.time) && row.time > 0 ? Math.min(row.time, Date.now()) : 0
@@ -213,15 +223,16 @@ function readRow(row) {
 }
 
 /**
- * Reads what a backup holds, without the songs themselves: `{ made, complete, songs, templates, sounds, settings }`. A song
+ * Reads what a backup holds, without the songs themselves: `{ made, complete, songs, cut, templates, sounds, settings }`. A song
  * is `{ name, changed, seconds, bytes, file, versions }`, and `file` a part of the backup for `readSong`. A template is `{ name, file }`.
  * A version is `{ time, name, shared, file }`, the newest first. `shared` lists the recordings that are not in its file, as
  * `[id, place, other]`: what `other` is in the version at that place, counted from 1, or in the song for 0. What comes after
- * damage or the point where a file was cut off is missing, and then `complete` is false. Throws an Error to
+ * damage or the point where a file was cut off is missing, and then `complete` is false. `cut` has the names of songs that
+ * begin there. Throws an Error to
  * show if it is none.
  */
 export async function readBackup(blob) {
-  const found = { made: 0, complete: false, songs: [], templates: [], sounds: null, settings: {} }
+  const found = { made: 0, complete: false, songs: [], cut: [], templates: [], sounds: null, settings: {} }
   const rows = new Map()
   const songs = new Map()
   let earlier = 0
@@ -254,7 +265,7 @@ export async function readBackup(blob) {
       else if (kind) {
         const row = rows.get(id) ?? {}
         const amount = (value) => (Number.isFinite(value) && value >= 0 ? value : 0)
-        const song = { name: String(row.name ?? '').slice(0, 200) || 'Untitled', changed: amount(row.changed), seconds: amount(row.seconds), bytes: size, file, versions: [] }
+        const song = { name: nameOf(row), changed: amount(row.changed), seconds: amount(row.seconds), bytes: size, file, versions: [] }
         found.songs.push(song)
         songs.set(id, song)
       } else if (part === 'json') rows.set(`${of}/${place}`, await json(size))
@@ -265,7 +276,7 @@ export async function readBackup(blob) {
         versions.push({ ...readRow(rows.get(`${of}/${place}`)), file })
         earlier++
       } else if (piece === 'json') rows.set(`template ${template}`, await json(size))
-      else if (piece) found.templates.push({ name: String(rows.get(`template ${template}`)?.name ?? '').slice(0, 200) || 'Untitled', file })
+      else if (piece) found.templates.push({ name: nameOf(rows.get(`template ${template}`)), file })
       else if (name === SOUNDS) found.sounds = file
       else if (name === SETTINGS) found.settings = personal(await json(size))
       else if (name === END) {
@@ -280,6 +291,7 @@ export async function readBackup(blob) {
       throw error instanceof SyntaxError || at === 0 && /damaged/.test(error.message) ? Error('This file is not a Bloodline backup, or it is damaged.') : error
     }
   }
+  for (const [id, row] of rows) if (/^\d+$/.test(id) && !songs.has(id)) found.cut.push(nameOf(row))
   if (!found.made && !found.songs.length) throw Error('This file is not a Bloodline backup, or it is damaged.')
   return found
 }

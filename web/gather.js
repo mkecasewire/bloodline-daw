@@ -14,19 +14,30 @@ const NAMES = [
   ['audio', AUDIO_NAME],
   ['video', /\.(mp4|m4v|mov|webm|mkv|avi|mpe?g|ogv|wmv|flv|mts|m2ts)$/i],
   ['midi', /\.(midi?|rmi)$/i],
-  ['lyrics', /\.(lrc|srt)$/i],
-  ['score', /\.(musicxml|mxl)$/i],
+  ['lyrics', /\.(lrc|srt|cho|crd|chopro|chordpro|chord|pro)$/i],
+  ['score', /\.(musicxml|mxl|mscz|mscx|abc)$/i],
   ['preset', /\.ad[gv]$/i],
+  ['vital', /\.vital$/i],
   ['guitarpro', /\.gp[345x]?$/i],
   // Files of the older `.mod` are known by a mark inside, since cameras use the same name.
   ['tracker', /\.(xm|it|s3m)$/i],
   ['live', /\.als$/i],
+  ['clip', /\.alc$/i],
   ['renoise', /\.xrns$/i],
+  // Pictures of X11 have the same ending; the app says so when it reads one.
+  ['program', /\.xpm$/i],
   ['dawproject', /\.dawproject$/i],
   ['audacity', /\.aup[34]?$/i],
+  ['aaf', /\.aaf$/i],
+  ['ardour', /\.ardour$/i],
   ['lmms', /\.mmpz?$/i],
+  ['sysex', /\.syx$/i],
+  ['hydrogen', /\.h2(song|drumkit)$/i],
   ['project', /\.bloodline$/i],
 ]
+
+/** Whether a file is called like a program of the MPC. */
+export const isProgram = ({ name }) => /\.xpm$/i.test(name)
 
 // Files that systems add by themselves. `Icon\r` is a Mac folder's own picture.
 export const SYSTEM = /^(\..*|thumbs\.db|ehthumbs\.db|desktop\.ini|icon\r|__MACOSX|\$RECYCLE\.BIN|System Volume Information)$/i
@@ -133,7 +144,17 @@ export async function gather(source, { limit = LIMIT, signal, seen } = {}) {
   return { files, problems, notice, stopped: !!signal?.aborted }
 }
 
-/** A Live set is packed XML. Presets are packed the same way but hold no set. */
+/** The audio files of `source`, as for `gather`, by their names only: `{ webkitRelativePath, getFile }` for each. No file is opened. */
+export async function listAudio(source, limit) {
+  const files = []
+  for await (const { path, open } of walk(roots(source).map((item) => node(item)), [])) {
+    if (files.length >= limit) break
+    if (AUDIO_NAME.test(path)) files.push({ webkitRelativePath: path, getFile: open })
+  }
+  return files
+}
+
+/** A Live set is packed XML, and so is a Live clip. Presets are packed the same way but hold no set. */
 async function holdsLiveSet(file) {
   const reader = file.stream().pipeThrough(new DecompressionStream('gzip')).getReader()
   try {
@@ -146,7 +167,7 @@ async function holdsLiveSet(file) {
   }
 }
 
-/** 'audio', 'video', 'midi', 'score', 'tracker', 'guitarpro', 'live', 'preset', 'dawproject', 'audacity', 'project' or 'other'. The name counts only where the first bytes do not tell. */
+/** 'audio', 'video', 'midi', 'score', 'tracker', 'guitarpro', 'live', 'clip', 'preset', 'vital', 'dawproject', 'audacity', 'aaf', 'ardour', 'sysex', 'project' or 'other'. The name counts only where the first bytes do not tell. */
 export async function kindOf(file) {
   const b = new Uint8Array(await file.slice(0, HEAD_BYTES).arrayBuffer())
   const text = new TextDecoder('latin1').decode(b)
@@ -167,7 +188,7 @@ export async function kindOf(file) {
   if (text.startsWith('FICHIER GUITAR', 1)) return 'guitarpro'
   if (text.startsWith('Extended Module: ') || word(0) === 'IMPM' || word(44) === 'SCRM' || MOD_MARK.test(word(1080))) return 'tracker'
   if (word(0) === 'PK\x03\x04' && text.startsWith('bloodline.json', 30)) return 'project'
-  if (b[0] === 0x1f && b[1] === 0x8b && (await holdsLiveSet(file))) return 'live'
+  if (b[0] === 0x1f && b[1] === 0x8b && (await holdsLiveSet(file))) return /\.alc$/i.test(file.name) ? 'clip' : 'live'
   if (word(4) === 'ftyp') return ['M4A ', 'M4B '].includes(word(8)) ? 'audio' : soundOr('video')
   if (['moov', 'mdat', 'wide'].includes(word(4))) return soundOr('video')
   // Matroska and WebM name the format of each track.
@@ -184,6 +205,9 @@ export async function kindOf(file) {
   return NAMES.find(([, name]) => name.test(file.name))?.[0] ?? 'other'
 }
 
+/** Whether nothing in it is louder than -80 dB, such as the track of an instrument that never plays. */
+const isSilent = ({ channels }) => channels.every((data) => data.every((v) => Math.abs(v) < 1e-4))
+
 /** Decodes one file and reads its tags. Every Error it throws has a message for the user. */
 export async function readSound({ file, kind }, decode) {
   if (!file.size) throw Error('the file is empty')
@@ -198,7 +222,7 @@ export async function readSound({ file, kind }, decode) {
     throw Error('it is damaged, or the browser cannot read this kind of file')
   }
   if (!sample.channels[0]?.length) throw Error('there is no sound in it')
-  return { sample, tags: await readTags(file), print: await fingerprint(sample) }
+  return { sample, silent: isSilent(sample), tags: await readTags(file), print: await fingerprint(sample) }
 }
 
 /** Equal for equal sound, whatever the file's name, tags or lossless format. */
@@ -214,7 +238,7 @@ async function fingerprint({ rate, channels }) {
  * Decodes the audio and video files of `gather`, at most two at a time, so that any number of them fits in memory.
  *
  * `decode(file)` returns `{ rate, channels }`, like `decode` in `audio.js`. `each({ index, file, path, kind, tags, sample,
- * sameAs })` gets the results in the order of `files`, and the next files wait for it. `sameAs` is the index of an earlier
+ * silent, sameAs })` gets the results in the order of `files`, and the next files wait for it. `sameAs` is the index of an earlier
  * file with the same sound. An Error from `each` counts as that file's, so its message must suit the user.
  * `progress({ index, path, state, finished, total })` has the state 'reading', 'done' or 'failed'.
  * Stopping lets the decoding under way finish, because browsers cannot interrupt it, but passes on nothing more.

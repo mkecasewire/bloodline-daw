@@ -151,11 +151,12 @@ export function broadcast(title, start) {
 
 /**
  * The chunks behind the audio of a WAV file that begins at frame `start` of the song: `markers` { name, s } in seconds of the
- * song, the tempo with the first signature of the plan, and for a `loop` its ends and the root of its `key`.
+ * song, the tempo with the first signature of the plan, and for a `loop` its ends and the root of its `key`. A `loop` that is only a
+ * part of the file is { start, end } in frames, without the end itself. `note` is a root that is known by its MIDI number.
  */
-export function wavPlace({ rate, start, frames, markers = [], bpm = 0, signature = 4, key = '', loop = false }) {
+export function wavPlace({ rate, start, frames, markers = [], bpm = 0, signature = 4, key = '', loop = false, note }) {
   const parts = within(markers, { rate, start, frames })
-  const root = loop ? rootOf(key) : null
+  const root = note ?? (loop ? rootOf(key) : null)
   const chunks = []
   if (parts.length) {
     chunks.push(chunk('cue ', bytes(4 + 24 * parts.length, (view, text) => {
@@ -174,19 +175,21 @@ export function wavPlace({ rate, start, frames, markers = [], bpm = 0, signature
     })
     chunks.push(chunk('LIST', join(utf8('adtl'), ...labels)))
   }
-  if (loop) {
-    chunks.push(chunk('smpl', bytes(60, (view) => {
+  if (loop || note !== undefined) {
+    chunks.push(chunk('smpl', bytes(loop ? 60 : 36, (view) => {
       view.setUint32(8, Math.round(1e9 / rate), true)
       view.setUint32(12, root ?? MIDDLE_C, true)
+      if (!loop) return
       view.setUint32(28, 1, true)
       // One loop without an end, up to and with its last frame.
-      view.setUint32(48, frames - 1, true)
+      view.setUint32(44, loop.start ?? 0, true)
+      view.setUint32(48, (loop.end ?? frames) - 1, true)
     })))
   }
   if (bpm > 0) {
     chunks.push(chunk('acid', bytes(24, (view) => {
       // Only a loop asks other programs to stretch it.
-      view.setUint32(0, loop ? STRETCHES | (root === null ? 0 : HAS_ROOT) : ONE_SHOT, true)
+      view.setUint32(0, loop === true ? STRETCHES | (root === null ? 0 : HAS_ROOT) : ONE_SHOT, true)
       view.setUint16(4, root ?? MIDDLE_C, true)
       view.setUint32(12, Math.round((frames / rate) * (bpm / 60)), true)
       const { count, value } = signatureOf(signature)
@@ -199,11 +202,11 @@ export function wavPlace({ rate, start, frames, markers = [], bpm = 0, signature
 }
 
 /** The same for AIFF, which holds only the named parts, the ends of a loop and its root. */
-export function aiffPlace({ rate, start, frames, markers = [], key = '', loop = false }) {
+export function aiffPlace({ rate, start, frames, markers = [], key = '', loop = false, note }) {
   const parts = within(markers, { rate, start, frames })
   const ends = parts.length + 1
-  if (loop) parts.push({ name: LOOP_ENDS[0], frame: 0 }, { name: LOOP_ENDS[1], frame: frames })
-  if (!parts.length) return none
+  if (loop) parts.push({ name: LOOP_ENDS[0], frame: loop.start ?? 0 }, { name: LOOP_ENDS[1], frame: loop.end ?? frames })
+  if (!parts.length && note === undefined) return none
   const marks = parts.map(({ name, frame }, i) => {
     const letters = fitting(name, LONGEST_NAME)
     return join(bytes(7, (view) => {
@@ -213,12 +216,13 @@ export function aiffPlace({ rate, start, frames, markers = [], key = '', loop = 
     }), letters, new Uint8Array((letters.length + 1) % 2))
   })
   const list = chunk('MARK', join(bytes(2, (view) => view.setUint16(0, parts.length)), ...marks), true)
-  if (!loop) return list
+  if (!loop && note === undefined) return list
   const instrument = bytes(20, (view) => {
-    view.setUint8(0, rootOf(key) ?? MIDDLE_C)
+    view.setUint8(0, note ?? rootOf(key) ?? MIDDLE_C)
     view.setUint8(3, 127)
     view.setUint8(4, 1)
     view.setUint8(5, 127)
+    if (!loop) return
     // Round and round, from the first of its marks to the second.
     view.setUint16(8, 1)
     view.setUint16(10, ends)

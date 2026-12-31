@@ -1,0 +1,52 @@
+/// Adapted from Bloodsynth, https://github.com/LordEmonad/bloodsynth at commit 6c83175 (pkg/cinema/rack_struck.blood).
+/// MIT License, Copyright (c) 2026 The Emonad Foundation. See LICENSE in this folder.
+namespace bloodsynth
+
+/// A decaying tone, `struck_mode` in the original.
+struct Tone {
+    x: f64 = 0.0
+    y: f64 = 0.0
+    c: f64 = 0.0
+    s: f64 = 0.0
+    // What is left of the attack, and what it is multiplied by in each frame.
+    attack: f64 = 1.0
+    rise: f64 = 0.0
+    left: f64 = 0.0
+    right: f64 = 0.0
+    // For following the pitch wheel.
+    step: f64 = 0.0
+    fall: f64 = 0.0
+}
+
+/// None for a tone that nobody hears, or above what the rate can hold. `rise` and `tau` are seconds.
+fn Tone.new(hz: f64, level: f64, tau: f64, rise: f64, pan: f64, phase: f64, rate: f64) -> Option<Tone> {
+    if hz < 15.0 || hz >= std.num.min(19000.0, 0.45 * rate) || level.abs() < 0.00008 { return .None }
+    let t = Tone {
+        x: level * std.f64.cos(phase), y: level * std.f64.sin(phase), rise: fall(rise, rate)
+        left: 1.0 - pan, right: 1.0 + pan, step: std.f64.TAU * hz / rate, fall: fall(tau, rate)
+    }
+    t.tune(1.0)
+    .Some(t)
+}
+
+/// Moves the pitch without a click.
+fn Tone.tune(mut t: Tone, ratio: f64) {
+    let w = std.num.min(3.0, t.step * ratio)
+    t.c = std.f64.cos(w) * t.fall
+    t.s = std.f64.sin(w) * t.fall
+}
+
+/// The next value; multiply it by `left` and `right`.
+@inline
+fn Tone.next(mut t: Tone) -> f64 {
+    let v = t.y * (1.0 - t.attack)
+    let x = t.x * t.c - t.y * t.s
+    t.y = t.x * t.s + t.y * t.c
+    t.x = x
+    if t.attack > 0.0000001 { t.attack *= t.rise }
+    v
+}
+
+/// Whether the tone is too soft to hear. Then stop calculating it, long before numbers become so small that they are slow.
+@inline
+fn Tone.over(t: Tone) -> bool { t.x * t.x + t.y * t.y < 1.0e-12 }

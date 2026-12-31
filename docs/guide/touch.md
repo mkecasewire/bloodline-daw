@@ -8,9 +8,13 @@
 | --- | --- |
 | Tap | The same as a click. Two taps are a double click. |
 | Move two fingers | Scroll. Spread or pinch them to zoom. |
-| Hold still for half a second | The menu that a right click opens. |
-| Tap the name strip of a clip | Selects the clip and shows a bar at each end. Drag a bar to trim. |
+| Hold still for half a second | The menu that a right click opens, also on a drum pad. The line at the bottom says what the thing under your finger does, until you touch again. |
+| Tap the name strip of a clip | Selects the clip and shows a bar at each end. Drag a bar to trim. Your finger may land up to 22 pixels beside it. |
 | Drag with a pen | A pen works like the mouse: it edits wherever it touches. Your resting hand does nothing. |
+
+In a dialog, one finger draws on a picture, such as the sound in **Clean up**, and scrolls beside it. Knobs turn when you drag up or down.
+
+To see an explanation of a control in the mixer, an effect or an instrument, turn on **Explain** and hold the control.
 
 While you drag, a small label beside your finger shows the exact place or value.
 
@@ -31,6 +35,20 @@ arrow to open them. The track headers leave out **R** and pan, which the mixer h
 
 A phone gets a smaller view: play, stop, loop and undo, the song to look at, and the name, mute, solo and volume of each track.
 Tap the song to set the start marker. Clips cannot be changed there. Many phones are wide enough for the whole program when turned sideways.
+
+## Catch an idea on the phone
+
+Tap **Record an idea** and sing or play. It becomes a new song, named by the day and the time. For a click, turn on
+**Click** or tap the speed on **Tap a tempo** first; a bar counts you in. The click sounds only while you record.
+
+- **Record over it** adds a layer while the song plays. Use headphones, or the microphone hears the song too. **Undo**
+  takes the layer away.
+- **Name…** and **Delete…** are for the whole song. **Songs…** opens the ideas you caught before.
+- **Take it to the computer** gives the song file to the share menu, for example to send it to yourself. Where the browser
+  does not share this kind of file, as in Chrome, it goes to your downloads. On the computer, choose **Open file**.
+
+The screen stays on while you record, if the browser allows it. After a call or a locked screen, what was recorded until then
+is in the song. If the browser closed the page, open Bloodline again: the recording comes back on a track of its own.
 
 ## If the sound stops
 

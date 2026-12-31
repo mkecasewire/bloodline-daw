@@ -128,7 +128,7 @@ function difference(a, b) {
 const names = (app) => app.json().project.tracks.map((track) => track.name)
 
 // Where the menu keeps the effects that are not at its top.
-const GROUPS = { Chorus: 'Movement', Saturator: 'Colour' }
+const GROUPS = { Limiter: 'Loudness', Chorus: 'Movement', Saturator: 'Colour' }
 
 /** The song of `song` in the app: devices come from its own menus, and the rest is written into the project. */
 function song(automated = true, instrument = 'Synth') {
@@ -206,6 +206,33 @@ test('a choir sounds the same each time, after opening the song again and frozen
     app.press('Freeze')
   })
   assert.equal(app.plan()[9], again.plan()[9] - 2)
+  const apart = difference(live, await listen(app))
+  assert(apart < -85, `frozen and live differ by ${apart} dB`)
+})
+
+test('a track with a Split sounds the same frozen, with a limiter in one branch that the others wait for', async () => {
+  const app = song(false)
+  const json = app.json()
+  const audio = json.project.tracks[1]
+  const [limiter, delay] = audio.effects
+  // Three ranges of frequencies, the highest one turned down.
+  const split = { ...delay, id: 150, kind: 55, params: [1, 3, 200, 1500, 8000, ...Array(16).fill(0)] }
+  split.params[13] = -6
+  audio.effects = [split, { ...limiter, branch: 1, params: [-12, 50] }, { ...delay, branch: 3 }]
+  assert(app.load(json), 'the app refused the Split')
+  const live = await listen(app)
+  assert.equal(devices(app), 7)
+  // Without the Split between them, the two sound different.
+  const again = openApp()
+  assert(again.load({ ...json, project: { ...json.project, tracks: json.project.tracks.map((track) => (track === audio ? { ...audio, effects: [limiter, delay] } : track)) } }))
+  again.samples = app.samples
+  assert(difference(live, await listen(again)) > -40)
+  await turnIntoAudio(app, () => {
+    app.press('Audio menu')
+    app.press('Freeze and flatten')
+    app.press('Freeze')
+  })
+  assert.equal(devices(app), 4)
   const apart = difference(live, await listen(app))
   assert(apart < -85, `frozen and live differ by ${apart} dB`)
 })
@@ -513,6 +540,25 @@ test('an export fades the sides of the crossfader, by hand and along its lane', 
   const way = (i) => Math.min(1, ((i + 1) * beats) / 4)
   const led = await sounding(['A', 'B'], { crossfader: { place: 0.5, curve: 'Slow' }, main_lanes: [lane] })
   assert(difference(led, mixed((i) => [1 - way(i), way(i)])) < -90, `the lane is ${difference(led, mixed((i) => [1 - way(i), way(i)]))} dB apart`)
+})
+
+test('an export has the automation of a linked fader on each of its tracks', async () => {
+  const app = song(false)
+  const json = app.json()
+  const tracks = json.project.tracks.filter(({ kind }) => kind === 0).map((track) => ({ ...track, group: 0, sends: [] }))
+  const id = json.project.next_id
+  const points = [{ beat: 0, value: 0 }, { beat: 4, value: 1.5 }]
+  const sounding = (more) => {
+    assert(app.load({ ...json, project: { ...json.project, tracks, next_id: id + 1, ...more } }), 'the app refused the song')
+    return listen(app)
+  }
+  // The same lane on the volume of every track, which are all at one level.
+  const level = tracks[0].gain
+  const linked = await sounding({ tracks: tracks.map((track) => ({ ...track, gain: level })), links: [{ id, name: 'All', colour: 0, tracks: tracks.map((track) => track.id) }], main_lanes: [{ target: id, param: 0, points }] })
+  const lanes = [{ target: 0, param: 0, points: points.map((x) => ({ ...x, value: x.value * level })) }]
+  const single = await sounding({ tracks: tracks.map((track) => ({ ...track, lanes })) })
+  assert(linked.sides[0].some((x) => Math.abs(x) > 0.01), 'nothing is heard')
+  assert(difference(linked, single) < -90, `they are ${difference(linked, single)} dB apart`)
 })
 
 test('a frozen group with sides in it sounds as it did, and still fades', async () => {

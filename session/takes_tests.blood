@@ -29,6 +29,13 @@ test "takes are chosen piece by piece after a split, and undone one by one" {
     assert t.project() == s.project() && t.choose_take(left, 1) && layout(t, 1) == "$left:2.0-6.0@2.5"
 }
 
+test "pieces of one take that are stretched in different ways keep their crossfade" {
+    let (s, left) = loop_take()
+    let right = s.split(left, 4.0) ?? 0
+    assert s.set_clip_mode(right, STRETCH_DRUMS) && s.choose_take(left, 0) && s.choose_take(left, 2)
+    assert s.clip(left) is .Some(c) && c.cross_out > 0.0
+}
+
 test "an edge stops where one of the takes has no more sound" {
     let (s, id) = loop_take()
     assert s.trim_start(id, 0.0) && s.trim_end(id, 20.0)
@@ -230,4 +237,30 @@ test "a trimmed clip plays the same place of another take, and grows back over a
     let right = s.take_pieces(id)[1]
     assert layout(s, 1) == "$id:3.0-3.5@5.0 $right:3.5-5.0@1.25"
     assert s.trim_end(right, 6.0) && s.move_seam(id, 5.5) && layout(s, 1) == "$id:3.0-5.5@5.0 $right:5.5-6.0@2.25"
+}
+
+test "a rescued recording takes the place of the empty track that was made for it, and undo has that again" {
+    let s = Session.new()
+    let sample = add_sample(mut s, 40000)
+    let kept = s.add_track("Voice") ?? 0
+    let track = s.add_track("Idea") ?? 0
+    let before = s.project().to_owned()
+    assert s.rescue_takes([sample], 0.0, 0.0, .None, track).len() == 1
+    assert s.project().tracks.len() == 2 && s.track(kept).is_some() && s.track(track).is_none()
+    assert s.undo() && s.project() == before
+    // An id that the song does not have yet is not that of the new track.
+    let next = s.p.next_id
+    assert s.rescue_takes([sample], 0.0, 0.0, .None, next).len() == 1 && s.project().tracks.len() == 3 && s.undo()
+    // With anything on it the track stays.
+    for change in 0..4 {
+        match change {
+            0 => { assert s.add_clip(track, sample, 0.0).is_some() }
+            1 => { assert s.add_effect(track, catalog.REVERB, 0).is_some() }
+            2 => { assert s.set_track_colour(track, 5) }
+            _ => { let row = s.add_row("One") ?? 0; assert s.set_cell_notes(row, track, "Loop", 4.0, []).is_some() }
+        }
+        let now = s.project().to_owned()
+        assert s.rescue_takes([sample], 0.0, 0.0, .None, track).len() == 1 && s.track(track).is_some()
+        assert s.undo() && s.project() == now && s.undo()
+    }
 }

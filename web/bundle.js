@@ -1,4 +1,5 @@
 // Portable .bloodline project files: an uncompressed ZIP holding bloodline.json, project.json and 32-bit float WAVs.
+import { pluginEntries, readSounds } from './plugin-sounds.js'
 import { breathe } from './wasm.js'
 
 const FORMAT_VERSION = 1
@@ -271,21 +272,34 @@ async function packToBlob(entries, totalSize) {
   return new Blob(parts.map(({ data }) => data), { type: 'application/zip' })
 }
 
-/** The entries of an archive and its size, for `writeArchive`. */
-export function archive(jsonName, json, samples) {
+/**
+ * The entries of an archive and its size, for `writeArchive`. A sample may also be `{ sides, frames, read }`: then its audio is
+ * read only when its turn comes, and it has to be as long as this says.
+ */
+export function archive(jsonName, json, samples, plugins) {
   if (!(json instanceof Uint8Array)) throw Error('Project data must be a Uint8Array.')
   if (!(samples instanceof Map)) throw Error('Samples must be provided as a Map.')
 
-  if (2 + samples.size > MAX_ZIP_ENTRIES) {
+  const extras = pluginEntries(plugins)
+  if (2 + samples.size + extras.length > MAX_ZIP_ENTRIES) {
     throw Error('This project has too many audio files for a .bloodline file.')
   }
 
   const manifest = { format: FORMAT_VERSION, samples: [] }
   const audio = []
   for (const [id, sample] of samples) {
-    checkSample(id, sample)
     const name = `audio/${id}.wav`
     manifest.samples.push({ id, file: name })
+    if (sample?.read) {
+      const chunks = async function* () {
+        const whole = await sample.read()
+        checkSample(id, whole)
+        yield* wavChunks(whole)
+      }
+      audio.push({ name, size: WAV_HEADER_BYTES + sample.sides * sample.frames * 4, chunks })
+      continue
+    }
+    checkSample(id, sample)
     const size = WAV_HEADER_BYTES + sample.channels.length * sample.channels[0].byteLength
     audio.push({ name, size, chunks: () => wavChunks(sample) })
   }
@@ -294,6 +308,7 @@ export function archive(jsonName, json, samples) {
     { name: 'bloodline.json', size: manifestBytes.length, chunks: () => byteChunks(manifestBytes) },
     { name: jsonName, size: json.length, chunks: () => byteChunks(json) },
     ...audio,
+    ...extras.map(([name, data]) => ({ name, size: data.length, chunks: () => byteChunks(data) })),
   ]
 
   // Each name is in its local header (30 bytes) and its directory record (46 bytes). Every offset is below the total.
@@ -303,11 +318,11 @@ export function archive(jsonName, json, samples) {
 }
 
 /** Packs project JSON bytes and a Map of `id -> { rate, channels: [Float32Array] }` into a `.bloodline` Blob. */
-export const packProject = (json, samples) => pack(PROJECT_ENTRY, json, samples)
+export const packProject = (json, samples, plugins) => pack(PROJECT_ENTRY, json, samples, plugins)
 
 /** Packs tracks in the same way. The name of the JSON entry says what a file holds. */
-export async function pack(jsonName, json, samples) {
-  const { entries, totalSize } = archive(jsonName, json, samples)
+export async function pack(jsonName, json, samples, plugins) {
+  const { entries, totalSize } = archive(jsonName, json, samples, plugins)
   let storageFull = false
   if (globalThis.navigator?.storage?.getDirectory && globalThis.FileSystemFileHandle?.prototype.createWritable) {
     try {
@@ -454,7 +469,8 @@ async function readCentralDirectory(blob, cdOffset, cdSize, totalEntries) {
   return entries
 }
 
-async function verifyEntries(blob, entries, cdOffset) {
+/** `watch.read(bytes)` hears of every piece, and `watch.broken(entry)` may put up with an entry whose checksum is wrong. */
+async function verifyEntries(blob, entries, cdOffset, watch) {
   const ordered = [...entries.values()].sort((a, b) => a.localOffset - b.localOffset)
   let prevEnd = 0
   let workBytes = 0
@@ -516,13 +532,14 @@ async function verifyEntries(blob, entries, cdOffset) {
     for (let at = dataOffset; at < dataEnd; at += CHUNK_BYTES) {
       const len = Math.min(CHUNK_BYTES, dataEnd - at)
       crc = crcUpdate(crc, new Uint8Array(await readSlice(blob, at, len)))
+      watch?.read(len)
       workBytes += len
       if (workBytes >= YIELD_BYTES) {
         workBytes = 0
         await breathe()
       }
     }
-    if (((crc ^ 0xffffffff) >>> 0) !== entry.crc) {
+    if (((crc ^ 0xffffffff) >>> 0) !== entry.crc && !watch?.broken(entry)) {
       throw Error('This project file is damaged (a file failed its checksum).')
     }
 
@@ -642,8 +659,8 @@ export async function unpackProject(blob) {
   return unpack(PROJECT_ENTRY, blob, TRACKS_ENTRY, 'This file holds tracks, not a whole song. Add them to a song instead.')
 }
 
-/** Unpacks a file whose JSON is in the entry `jsonName`. One with the entry `otherName` is refused with `otherError`. */
-export async function unpack(jsonName, blob, otherName, otherError) {
+/** Checks everything in a file but does not read its audio into memory. `watch` is that of `verifyEntries`. */
+async function openArchive(jsonName, blob, otherName, otherError, watch) {
   if (!blob || typeof blob.size !== 'number' || !Number.isInteger(blob.size) || blob.size < 0 || typeof blob.slice !== 'function') {
     throw Error('No project file was provided.')
   }
@@ -675,7 +692,7 @@ export async function unpack(jsonName, blob, otherName, otherError) {
 
   const entries = await readCentralDirectory(blob, eocd.cdOffset, eocd.cdSize, eocd.totalEntries)
   if (entries.has(otherName)) throw Error(otherError)
-  await verifyEntries(blob, entries, eocd.cdOffset)
+  await verifyEntries(blob, entries, eocd.cdOffset, watch)
 
   const manifestEntry = entries.get('bloodline.json')
   if (!manifestEntry) throw Error('This file is not a Bloodline project (missing bloodline.json).')
@@ -692,11 +709,40 @@ export async function unpack(jsonName, blob, otherName, otherError) {
   const wavSpecs = []
   for (let i = 0; i < sampleSpecs.length; i++) {
     const { id, entry } = sampleSpecs[i]
-    wavSpecs.push({ id, wav: await parseWavHeader(blob, entry) })
+    wavSpecs.push({ id, entry, wav: watch?.lost.has(entry) ? null : await parseWavHeader(blob, entry) })
     if ((i + 1) % YIELD_ITEMS === 0) await breathe()
   }
 
   const json = new Uint8Array(await readSlice(blob, projectEntry.dataOffset, projectEntry.size))
+  return { entries, json, wavSpecs }
+}
+
+const readEntry = (blob) => (entry, bytes = entry.size) => readSlice(blob, entry.dataOffset, bytes)
+
+/**
+ * Reads all of a file, in pieces, and gives `{ json, samples, broken }`: `samples` has `{ rate, sides, frames }` by id, without
+ * the audio, and `broken` the ids of those that are damaged. `read(bytes)` hears of every piece and may throw to stop.
+ * Throws like `unpack` if anything else is wrong.
+ */
+export async function inspect(jsonName, blob, read = () => {}) {
+  const lost = new Set()
+  const broken = (entry) => /^audio\/\d+\.wav$/.test(decodeName(entry.nameBytes)) && !!lost.add(entry)
+  const { entries, json, wavSpecs } = await openArchive(jsonName, blob, undefined, '', { read, broken, lost })
+  await readSounds(entries, readEntry(blob), true)
+  const bad = new Set(wavSpecs.filter(({ wav }) => !wav).map(({ id }) => id))
+  // A recording that no list has keeps the file from opening as well. Its name says which it is.
+  const known = new Set(wavSpecs.map(({ entry }) => entry))
+  for (const entry of lost) if (!known.has(entry)) bad.add(Number(/\d+/.exec(decodeName(entry.nameBytes))[0]))
+  return {
+    json,
+    samples: new Map(wavSpecs.filter(({ wav }) => wav).map(({ id, wav: { rate, channelCount, frames } }) => [id, { rate, sides: channelCount, frames }])),
+    broken: [...bad],
+  }
+}
+
+/** Unpacks a file whose JSON is in the entry `jsonName`. One with the entry `otherName` is refused with `otherError`. */
+export async function unpack(jsonName, blob, otherName, otherError) {
+  const { entries, json, wavSpecs } = await openArchive(jsonName, blob, otherName, otherError)
   const samples = new Map()
   let workBytes = 0
   let workItems = 0
@@ -735,5 +781,6 @@ export async function unpack(jsonName, blob, otherName, otherError) {
     }
   }
 
-  return { json, samples }
+  const plugins = await readSounds(entries, readEntry(blob))
+  return plugins ? { json, samples, plugins } : { json, samples }
 }

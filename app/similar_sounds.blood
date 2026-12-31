@@ -1,0 +1,510 @@
+/// "Find similar": the built-in sounds and files that are nearest to a sound, a drum pad or a clip. `web/similar.js` has them compared;
+/// everything else happens here. On a pad each sound that is tried plays in the song at once, in an open gesture, so that all tries
+/// together are one undo step or none. See "Similar sounds" in docs/architecture.md.
+namespace app;
+
+// Request to the host: starts the search with this number, or stops with 0. See docs/architecture.md.
+priv const FIND_SIMILAR: u32 = 400
+
+priv const MOST_SIMILAR: u64 = 30
+/// How many sounds must be compared before "Try the next one" takes the first by itself.
+priv const ENOUGH: f64 = 40.0
+
+priv const SIMILAR_W: f64 = 520.0
+priv const SIMILAR_NARROW_W: f64 = 330.0
+priv const SIMILAR_AROUND_H: f64 = 126.0
+priv const LISTED_MENU_W: f64 = 170.0
+
+/// What the others are compared with.
+priv enum SimilarTo {
+    /// By its number in the list of sounds.
+    Listed { index: u64 }
+    /// A part of a recording of the project, in seconds.
+    Part { sample: u32, offset: f64, dur: f64 }
+    /// A drum that is calculated, as the plan of a song that plays it once.
+    Played { plan: Vec<f64> }
+}
+
+/// The panel.
+pub struct Similar {
+    pub open: bool = false
+    /// The number of the search. It never comes twice.
+    turn: u32 = 0
+    of: SimilarTo = .Listed { index: 0 }
+    name: str = ""
+    /// The pad that tries the sounds. Without one they are only heard.
+    pad: Option<Dock> = .None
+    /// The nearest sounds by their numbers.
+    found: Vec<u64> = []
+    at: Option<u64> = .None
+    top: u64 = 0
+    searching: bool = false
+    heard: f64 = 0.0
+    all: f64 = 0.0
+    /// Tries the first sound by itself.
+    next: bool = false
+    /// The pad plays a sound of the list, in a gesture.
+    trying: bool = false
+    /// The sound of the list that the pad plays.
+    on: Option<u64> = .None
+    /// Keep the sound that is still being made.
+    keep: bool = false
+    /// The recording on the pad, and those the song had before.
+    sample: u32 = 0
+    had: Vec<u32> = []
+    /// What the player at the left had.
+    was: Option<u64> = .None
+}
+
+@derive(Copy)
+pub enum SimilarMsg {
+    /// Looks for sounds like one of the list.
+    Sound { index: u64 }
+    /// Like a pad of the open drum machine, and with `next` tries the first at once.
+    Pad { pad: u32, next: bool }
+    /// Like the selected clip.
+    Clip
+    Pick { at: u64 }
+    Step { by: i64 }
+    /// Goes on from the chosen sound.
+    More
+    /// Keeps the chosen sound on the pad, or adds it to the song.
+    Use
+}
+
+@derive(std.Json)
+priv struct SimilarOf { sound: Option<u64> = .None, sample: Option<u32> = .None, offset: f64 = 0.0, dur: f64 = 0.0, plan: Vec<f64> = [], bpm: f64 = 0.0, beats: f64 = 0.0 }
+
+@derive(std.Json)
+priv struct SimilarSound { index: u64, id: str, stereo: bool }
+
+@derive(std.Json)
+priv struct SimilarAsk { of: SimilarOf, sounds: Vec<SimilarSound>, first: u64 }
+
+/// The project to store does not have a sound that a pad only tries.
+pub fn Model.trying_similar(m: Model) -> bool { m.similar.open && m.similar.trying && m.song.in_trial() }
+
+/// Comes before every message, as `end_sounds`. Playing and the panel's own controls keep what is tried. True if closing the panel was
+/// all the message had to do.
+pub fn Model.end_similar(mut m: Model, msg: Msg) -> bool {
+    if !m.similar.open || msg is .Similar { .. } | .Hover { .. } | .PlayStop | .Continue | .Stop { return false }
+    let tried = m.similar.trying
+    m.close_similar()
+    msg is .Escape || (tried && msg is .Undo)
+}
+
+/// Another song or something of the host may have closed the panel or the gesture.
+pub fn Model.check_similar(mut m: Model) {
+    if !m.similar.open { return }
+    let gone = m.similar.pad is .Some(d) && m.song.device(d.device).is_none()
+    if gone || !(m.menu is .Similar) || m.taking() || (m.similar.trying && !m.song.in_trial()) { m.close_similar() }
+}
+
+/// A controller changes the song itself, not a sound that a pad only tries, nor one that is still to come.
+pub fn Model.end_similar_by_hand(mut m: Model) { if m.similar.pad.is_some() { m.close_similar() } }
+
+/// Takes back what is tried and closes the panel.
+pub fn Model.close_similar(mut m: Model) {
+    if !m.similar.open { return }
+    if m.trying_similar() { m.song.cancel(); m.check_dock() }
+    m.leave_similar()
+}
+
+priv fn Model.leave_similar(mut m: Model) {
+    m.ask(FIND_SIMILAR, 0.0)
+    if m.preview.playing { m.preview_play(false) }
+    m.preview.sound = m.similar.was
+    m.builtin.wishes.retain { w => !(w.goal is .Similar) }
+    let (sample, had) = (m.similar.sample, m.similar.had.clone())
+    if m.menu is .Similar { m.menu = .None }
+    m.similar = Similar { turn: m.similar.turn }
+    m.drop_similar(sample, had)
+    m.stale = true
+}
+
+// Lets go of a recording that came for a try, unless the song has it by now.
+priv fn Model.drop_similar(mut m: Model, sample: u32, had: [u32]) { if sample != 0 && !had.any({ id => id == sample }) { m.forget_unused(sample) } }
+
+/// Handles a message of the panel, or one that opens it.
+pub fn Model.on_similar(mut m: Model, msg: SimilarMsg, mut cmds: ui.Cmds<Msg>) {
+    m.finish_edit()
+    m.notice = ""
+    match msg {
+        .Sound { index } => if m.can_compare(index) {
+            m.open_similar(.Listed { index }, m.sound_title(index), .None, false)
+        }
+        .Pad { pad, next } => m.similar_pad(pad, next)
+        .Clip => {
+            let ids = picked_audio_clips(m)
+            if ids.len() != 1 { m.menu = .None; m.notice = "Select one audio clip first."; return }
+            let .Some(c) = m.song.clip(ids[0]) else { return }
+            m.open_similar(.Part { sample: c.sample, offset: c.offset, dur: c.dur }, c.name.clone(), .None, false)
+        }
+        _ if !m.similar.open => ()
+        .Pick { at } => m.try_similar(at, mut cmds)
+        .Step { by } => if !m.similar.found.is_empty() {
+            let last = m.similar.found.len().to_i64() - 1
+            m.try_similar(if m.similar.at is .Some(i) { std.num.clamp(i.to_i64() + by, 0, last).to_u64() } else { 0 }, mut cmds)
+        }
+        .More => if m.chosen_similar() is .Some(index) {
+            m.similar.of = .Listed { index }
+            m.similar.name = m.sound_title(index)
+            m.search_similar()
+        }
+        .Use => m.use_similar()
+    }
+    m.stale = true
+}
+
+fn Model.chosen_similar(m: Model) -> Option<u64> { if m.similar.at is .Some(i) && i < m.similar.found.len() { .Some(m.similar.found[i]) } else { .None } }
+
+// Opening
+
+priv fn Model.open_similar(mut m: Model, move of: SimilarTo, name: str, pad: Option<Dock>, next: bool) {
+    m.menu = .None
+    if m.taking() || m.cell_taking() { m.notice = stop_first("look for sounds"); return }
+    // The folders may not have been shown yet.
+    m.ask_folders()
+    if m.preview.playing { m.preview_play(false) }
+    m.similar = Similar { open: true, turn: m.similar.turn, of: move of, name: name.clone(), pad, next, had: [s.id for s in m.song.samples()], was: m.preview.sound }
+    m.menu = .Similar
+    m.search_similar()
+}
+
+priv fn Model.search_similar(mut m: Model) {
+    m.similar.turn = if m.similar.turn >= 1000000000 { 1 } else { m.similar.turn + 1 }
+    m.similar.found = []
+    m.similar.at = .None
+    m.similar.top = 0
+    m.similar.heard = 0.0
+    m.similar.all = 0.0
+    m.similar.searching = true
+    m.ask(FIND_SIMILAR, m.similar.turn.to_f64())
+}
+
+priv fn Model.similar_pad(mut m: Model, pad: u32, next: bool) {
+    m.menu = .None
+    let .Some((d, x)) = m.open_drums() else { return }
+    if pad >= catalog.DRUM_PADS { return }
+    if !m.song.frozen_tracks(d.track).is_empty() { m.notice = "This track is frozen. Unfreeze it to choose another sound."; return }
+    if d.pad != pad { select_pad(mut m, pad) }
+    let .Some(to) = m.dock else { return }
+    let name = m.pad_names(x)[pad.to_u64()].clone()
+    let first = (pad * catalog.PAD_PARAMS).to_u64()
+    if x.params[first] != catalog.PAD_SAMPLE.to_f64() {
+        m.open_similar(.Played { plan: pad_plan(x, pad) }, name, .Some(to), next)
+        return
+    }
+    let id = x.samples[sample_slot(to, x.kind).to_u64()]
+    let .Some(s) = m.song.sample(id) else { m.notice = "This pad has no sound yet. Put one on it first."; return }
+    let (start, long) = (x.params[first + DRUM_PAD_START.to_u64()], x.params[first + DRUM_PAD_LENGTH.to_u64()])
+    m.open_similar(.Part { sample: id, offset: start * s.seconds(), dur: long * s.seconds() }, name, .Some(to), next)
+}
+
+// A song that plays one pad once.
+priv fn pad_plan(x: session.Device, pad: u32) -> Vec<f64> {
+    let t = Model.new(1440.0, 900.0)
+    let .Some(track) = t.song.add_track("Pad") else { return [] }
+    let .Some(id) = t.song.set_instrument(track, x.kind) else { return [] }
+    for i in 0..x.params.len() { let _ = t.song.set_device_param(id, i.to_u32(), x.params[i]) }
+    let hit = notes.Note { start: 0.0, length: 1.0, pitch: (catalog.DRUM_FIRST + pad).to_i32(), velocity: 0.8 }
+    if t.song.add_note_clip(track, "Pad", 0.0, 4.0, [hit]).is_none() { return [] }
+    let none: Vec<f64> = []
+    let plan = Vec.filled(t.song.plan(-1.0, mut none[0..0]), 0.0f64)
+    let len = plan.len()
+    let _ = t.song.plan(-1.0, mut plan[0..len])
+    plan
+}
+
+// The search
+
+// The group of what the others are compared with. For a pad, a file or a clip a name such as "Hat 2" tells.
+priv fn Model.likely_group(m: Model) -> Option<sounds.Category> {
+    if m.similar.of is .Listed { index } && index < sounds.SOUNDS.len() { return .Some(sounds.SOUNDS[index].category) }
+    let words = std.text.lower(m.similar.name).split(" ")
+    for s in sounds.SOUNDS {
+        if std.text.lower(s.name).split(" ").any({ word => words.contains(word) }) { return .Some(s.category) }
+    }
+    .None
+}
+
+/// What the host compares with what, as JSON. Empty if nothing is wanted. Sounds that are likely near come first: those of its
+/// likely group, then single sounds, loops and at last the long places.
+pub fn Model.similar_ask(m: Model) -> str {
+    if !m.similar.open || !m.similar.searching { return "" }
+    let kind = m.likely_group()
+    let of = match m.similar.of {
+        .Listed { index } => SimilarOf { sound: .Some(index) }
+        .Part { sample, offset, dur } => SimilarOf { sample: .Some(sample), offset, dur }
+        .Played { plan } => SimilarOf { plan: plan.clone(), bpm: 120.0, beats: 4.0 }
+    }
+    let list: Vec<SimilarSound> = []
+    for rank in 0..4u64 {
+        for i in 0..sounds.SOUNDS.len() {
+            let s = sounds.SOUNDS[i]
+            let mine: u64 = if kind == .Some(s.category) { 0 } else if s.seconds > 0.0 { 3 } else if s.timing.is_some() { 2 } else { 1 }
+            if mine == rank { list.push(SimilarSound { index: i, id: s.id.clone(), stereo: s.stereo }) }
+        }
+    }
+    std.json.encode(SimilarAsk { of, sounds: list, first: sounds.SOUNDS.len() })
+}
+
+/// Takes the news of a search; see `app_similar_found`.
+pub fn Model.similar_found(mut m: Model, turn: u32, words: [f64]) -> bool {
+    if !m.similar.open || !m.similar.searching || turn != m.similar.turn { return false }
+    if words.len() > 3 + MOST_SIMILAR || words.any({ w => !(w >= 0.0 && w <= 1000000000.0) }) { return false }
+    m.stale = true
+    // It could not be done, and the host has said why.
+    if words.len() < 3 { m.similar.searching = false; m.similar.next = false; return true }
+    m.similar.heard = words[0]
+    m.similar.all = words[1]
+    m.similar.searching = words[2] == 0.0
+    // What was tried stays where it is, and nearer sounds that are found later come next.
+    let found: Vec<u64> = if m.similar.at is .Some(i) { m.similar.found[..std.num.min(i + 1, m.similar.found.len())].to_vec() } else { [] }
+    for w in words[3..] {
+        let index = w.to_u64()
+        if found.len() < MOST_SIMILAR && m.is_sound(index) && !found.contains(index) { found.push(index) }
+    }
+    m.similar.found = found
+    m.scroll_similar(m.similar.top)
+    true
+}
+
+/// Whether "Try the next one" can take the first sound now.
+pub fn Model.next_waits(m: Model) -> bool { m.similar.next && !m.similar.found.is_empty() && (!m.similar.searching || m.similar.heard >= ENOUGH) }
+
+// Trying
+
+fn Model.try_similar(mut m: Model, at: u64, mut cmds: ui.Cmds<Msg>) {
+    m.choose_similar(at)
+    if m.similar.at is .Some(i) { cmds.focus(box_id().child("similar").child("list").child("sound").index(i).child("row").child("press")) }
+}
+
+/// Chooses a sound. On a pad it plays in the song as soon as the host has it, and by itself while the song rests.
+pub fn Model.choose_similar(mut m: Model, at: u64) {
+    if at >= m.similar.found.len() { return }
+    let index = m.similar.found[at]
+    let again = m.similar.at == .Some(at)
+    m.similar.at = .Some(at)
+    m.similar.next = false
+    m.similar.keep = false
+    let (page, _) = similar_room(m)
+    if at < m.similar.top || at >= m.similar.top + page { m.scroll_similar(if at < m.similar.top { at } else { at + 1 - page }) }
+    if m.preview.playing { m.preview_play(false) }
+    if m.similar.pad.is_none() || !m.clock.playing {
+        m.preview.sound = .Some(index)
+        m.preview_play(true)
+    }
+    m.say(m.sound_title(index))
+    if m.similar.pad.is_none() || again { return }
+    m.builtin.wishes.retain { w => !(w.goal is .Similar) }
+    m.wish_builtin(index, .Similar)
+}
+
+fn Model.similar_waits(m: Model) -> bool { m.builtin.wishes.view_of().any({ w => w.goal is .Similar }) }
+
+/// Takes the recording of the sound to try, or 0 if it could not be made.
+pub fn Model.similar_made(mut m: Model, sample: u32) {
+    m.stale = true
+    let pad = m.similar.pad
+    if !m.similar.open || sample == 0 { m.similar.keep = false; m.choose_played(); return }
+    let .Some(d) = pad else { return }
+    if m.trying_similar() { let _ = m.song.restart() } else { m.song.begin_trial() }
+    m.similar.trying = true
+    let old = m.similar.sample
+    m.similar.sample = sample
+    m.similar.on = m.chosen_similar()
+    if !slot_sample(mut m, d, sample) {
+        m.song.cancel()
+        m.similar.trying = false
+        m.similar.sample = 0
+        m.similar.on = .None
+        m.similar.keep = false
+        m.choose_played()
+        m.notice = "This sound does not fit into the project."
+        m.drop_similar(sample, m.similar.had.clone())
+    }
+    if old != sample { m.drop_similar(old, m.similar.had.clone()) }
+    m.list_files()
+    if m.similar.keep { m.use_similar() }
+}
+
+// A sound that could not be had is not the chosen one: "Keep it" is for the one that the pad plays, and the other can be tried again.
+priv fn Model.choose_played(mut m: Model) {
+    m.similar.at = .None
+    let .Some(on) = m.similar.on else { return }
+    for i in 0..m.similar.found.len() { if m.similar.found[i] == on { m.similar.at = .Some(i) } }
+}
+
+priv fn Model.use_similar(mut m: Model) {
+    let .Some(index) = m.chosen_similar() else { return }
+    if m.similar.pad.is_none() {
+        m.close_similar()
+        m.add_builtin(index)
+        return
+    }
+    if m.similar_waits() { m.similar.keep = true; return }
+    if !m.trying_similar() { return }
+    m.song.keep_trial()
+    m.leave_similar()
+    m.check_dock()
+    m.sound_used(index)
+}
+
+// Drawing
+
+// How many sounds have room, and in how many columns.
+priv fn similar_room(m: Model) -> (u64, u64) {
+    let columns: u64 = if m.w < SIMILAR_W + 20.0 { 1 } else { 2 }
+    let high = std.f64.floor((m.h - 20.0 - SIMILAR_AROUND_H) / ITEM_H)
+    (columns * std.f64.clamp(high, 3.0, (MOST_SIMILAR / 2).to_f64()).to_u64(), columns)
+}
+
+priv fn Model.scroll_similar(mut m: Model, top: u64) {
+    m.similar.top = std.num.min(top, std.u64.saturating_sub(m.similar.found.len(), similar_room(m).0))
+}
+
+/// The wheel over the panel scrolls its list.
+pub fn Model.wheel_similar(mut m: Model, dy: f64) -> bool {
+    m.scroll_similar(scrolled(m.similar.top, m.wheel_rows(dy, ITEM_H)))
+    m.stale = true
+    true
+}
+
+// Where a sound comes from: its group, or the folder of a file.
+priv fn Model.similar_side(m: Model, index: u64) -> str {
+    if m.sample_file(index) is .Some(f) { return m.builtin.own.folders[f.folder].name.clone() }
+    if index >= sounds.SOUNDS.len() { return "" }
+    for (category, name) in GROUPS { if category == sounds.SOUNDS[index].category { return name.clone() } }
+    ""
+}
+
+priv fn ask_similar(msg: SimilarMsg) -> Msg { Msg.Similar { msg } }
+
+priv fn similar_panel(mut v: ui.View<Msg>, m: Model) {
+    let x: view Similar = m.similar
+    let (page, columns) = similar_room(m)
+    let rows = page / columns
+    let w = if columns == 1 { SIMILAR_NARROW_W } else { SIMILAR_W }
+    let h = rows.to_f64() * ITEM_H + SIMILAR_AROUND_H
+    panel(mut v, m, (m.w - w) / 2.0, std.f64.max(4.0, (m.h - h) / 3.0), w, h) { mut v =>
+        for (key, by) in [(ui.KeyIn.Down, 1i64), (.Up, -1), (.Right, rows.to_i64()), (.Left, -rows.to_i64())] { v.key(key, ui.Mods {}, ask_similar(.Step { by })) }
+        if x.trying { v.key(.Char { ch: 'z' }, ui.Mods { cmd: true }, Msg.Undo) }
+        v.col("similar", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(10.0), gap: 6.0 }) { mut v =>
+            whole_line(mut v, "title", "Similar to ${x.name}", 13.0, ui.FACE_SEMIBOLD, TEXT)
+            whole_line(mut v, "state", m.similar_state(), 11.0, 0, DIM_TEXT)
+            let inner = w - 20.0
+            let wide = inner / columns.to_f64()
+            v.stack("list", ui.Box { w: .Fill, h: px(rows.to_f64() * ITEM_H) }) { mut v =>
+                for i in x.top..std.num.min(x.found.len(), x.top + page) {
+                    let place = i - x.top
+                    similar_row(mut v, m, i, (place / rows).to_f64() * wide, (place % rows).to_f64() * ITEM_H, wide - 4.0)
+                }
+            }
+            v.space()
+            let chosen = x.at.is_some()
+            v.row("go", ui.Box { h: px(24.0), gap: 8.0 }) { mut v =>
+                if x.pad.is_some() {
+                    button(mut v, "next", "Try the next one", if x.found.is_empty() { .Off } else { .Plain }, 118.0, 24.0, false, ask_similar(.Step { by: 1 }))
+                }
+                button(mut v, "more", "More like this", if chosen { .Plain } else { .Off }, 100.0, 24.0, false, ask_similar(.More))
+                v.describe(if chosen { 0 } else { ui.DISABLED }, "Looks for sounds like the chosen one")
+            }
+            v.row("foot", ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>
+                if x.pad.is_some() { button(mut v, "play", if m.clock.playing { "Stop song" } else { "Play song" }, .Plain, 76.0, 26.0, false, Msg.PlayStop) }
+                v.space()
+                button(mut v, "no", if x.pad.is_some() { "Cancel" } else { "Close" }, .Plain, 70.0, 26.0, false, Msg.Escape)
+                button(mut v, "yes", if x.pad.is_some() { "Keep it" } else { "Add to song" }, if chosen { .On } else { .Off }, 90.0, 26.0, false, ask_similar(.Use))
+                v.describe(if chosen { 0 } else { ui.DISABLED }, if x.pad.is_some() { "Keeps the chosen sound on the pad" } else { "Places the chosen sound at the start marker" })
+            }
+        }
+    }
+}
+
+/// The line under the title: what goes wrong, what is waited for, or how to go on.
+pub fn Model.similar_state(m: Model) -> str {
+    let x: view Similar = m.similar
+    if !m.notice.is_empty() { return m.notice.clone() }
+    if x.keep { return "Getting the sound…" }
+    if x.searching {
+        if x.all == 0.0 { return "Listening…" }
+        let far = "Listening to all sounds once: ${short_number(x.heard, 0)} of ${short_number(x.all, 0)}."
+        return if x.found.is_empty() { far } else { "${far} The nearest so far:" }
+    }
+    if x.found.is_empty() { return "Nothing similar was found." }
+    if x.pad.is_some() { "Each sound you choose plays on the pad. Keep it, or cancel to go back." } else { "Hear them with the arrow keys." }
+}
+
+priv fn similar_row(mut v: ui.View<Msg>, m: Model, at: u64, x: f64, y: f64, w: f64) {
+    let index = m.similar.found[at]
+    let on = m.similar.at == .Some(at)
+    let (name, side) = (m.sound_title(index), m.similar_side(index))
+    v.col_at("sound", at, ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: x.to_f32(), top: y.to_f32(), right: 0.0, bottom: 0.0 } }) { mut v =>
+        let style = v.style(ui.Style {
+            bg: .Some(rgb(if on { ON } else { FIELD })), hover_bg: .Some(rgb(if on { ON } else { ROW_PICKED })), pressed_bg: .Some(rgb(if on { ON } else { PANEL }))
+            corners: .Sharp, font: ui.Font.sized(0.0, 0)
+        })
+        v.stack("row", ui.Box { w: px(w), h: px(ITEM_H) }) { mut v =>
+            v.button_box("press", name, .Fill, .Fill, style, ask_similar(.Pick { at }))
+            v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, side)
+            v.on_key(.Enter, ui.Mods {}, ask_similar(.Use))
+            v.stack("face", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                v.decorative()
+                write(mut v, name, 8.0, 5.0, w - 112.0, 14.0, if on { WHITE } else { TEXT }, ui.Font.sized(11.0, 0))
+                write(mut v, side, w - 100.0, 5.0, 94.0, 14.0, if on { WHITE } else { DIM_TEXT }, ui.Font.aligned(10.5, 0, .Right))
+            }
+        }
+    }
+}
+
+// The menu of a sound in the list, and the commands
+
+/// A right click on a sound of the list chooses it and opens its menu.
+pub fn Model.sound_context(mut m: Model, index: u64, x: f64, y: f64) {
+    if !m.is_sound(index) { return }
+    if m.preview.sound != .Some(index) {
+        if m.preview.playing { m.preview_play(false) }
+        m.preview.sound = .Some(index)
+        m.preview.position = 0.0
+        m.builtin.at = .Some(.Sound { index })
+    }
+    m.menu = .Sound { index, x, y }
+}
+
+fn Model.can_compare(m: Model, index: u64) -> bool { m.is_sound(index) && phrase_of(index).is_none() && played_index(index).is_none() && !decent_file(m, index) }
+
+priv fn sound_menu(mut v: ui.View<Msg>, m: Model, index: u64, x: f64, y: f64) {
+    let near = m.can_compare(index)
+    panel(mut v, m, x, y, LISTED_MENU_W, if near { 3.0 } else { 2.0 } * ITEM_H) { mut v =>
+        if near { item(mut v, "similar", "Find similar…", LISTED_MENU_W, false, ask_similar(.Sound { index })) }
+        item(mut v, "star", if m.has_star(index) { "Take the star away" } else { "Give it a star" }, LISTED_MENU_W, false, Msg.Builtin { msg: .Folders { msg: .Star { index } } })
+        item(mut v, "add", "Add to song", LISTED_MENU_W, false, Msg.Builtin { msg: .Place { index } })
+    }
+}
+
+/// The command for the chosen sound, for the search.
+pub fn similar_commands(m: Model) -> Vec<Command> {
+    if m.builtin.shown && m.preview.sound is .Some(index) && m.can_compare(index) { [Command { name: "Find sounds like the chosen one…", msg: ask_similar(.Sound { index }) }] } else { [] }
+}
+
+// Exports
+
+/// Writes what request 400 is to look for as JSON if `out` is long enough; returns the bytes it needs. See `SimilarAsk`.
+@export("app_similar_ask")
+pub fn app_similar_ask(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let len = out.len()
+    copy_text(s.model.similar_ask(), mut out[0..len])
+}
+
+/// Takes news of the search `turn`: how many sounds are known, how many there are, 1 if that is all, and the nearest ones by their
+/// numbers. Nothing at all ends a search that failed. False if it is no longer wanted.
+@export("app_similar_found")
+pub fn app_similar_found(handle: u64, turn: u32, words: [f64]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    if !s.model.similar_found(turn, words) { return false }
+    if s.model.next_waits() { s.model.choose_similar(0) }
+    true
+}

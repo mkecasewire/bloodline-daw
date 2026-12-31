@@ -236,7 +236,10 @@ priv fn order_panel(mut v: ui.View<Msg>, m: Model) {
                         for i in x.top..std.num.min(count, x.top + BLOCKS) { order_block(mut v, m, i) }
                     }
                     if x.held is .Some((key, gap, _)) && x.place(key) != .Some(gap) {
-                        block(mut v, 0.0, BLOCK_H * (gap - std.num.min(gap, x.top)).to_f64(), BLOCK_W, 2.0, rgb(TEXT))
+                        v.stack("gap", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                            v.decorative()
+                            block(mut v, 0.0, BLOCK_H * (gap - std.num.min(gap, x.top)).to_f64(), BLOCK_W, 2.0, rgb(TEXT))
+                        }
                     }
                 }
                 v.row("pages", ui.Box { h: px(22.0), gap: 8.0, align: .Center }) { mut v =>
@@ -286,7 +289,7 @@ priv fn order_block(mut v: ui.View<Msg>, m: Model, i: u64) {
             write(mut v, long, BLOCK_W - 80.0, 4.0, 72.0, 14.0, DIM_TEXT, ui.Font.aligned(11.0, 0, .Right))
             let clear = invisible(mut v)
             v.button_box("press", "${part.name}, place ${i + 1}", .Fill, .Fill, clear, order(.Pick { key }))
-            v.describe(if key == x.picked { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "$long. Up and Down move it, Delete leaves it out.")
+            describe_drawn(mut v, if key == x.picked { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "$long. Up and Down move it, Delete leaves it out.")
             v.on_key(.Up, ui.Mods {}, order(.Step { key, up: true }))
             v.on_key(.Down, ui.Mods {}, order(.Step { key, up: false }))
             v.on_key(.Delete, ui.Mods {}, order(.LeaveOut { key }))

@@ -32,7 +32,9 @@ priv fn start_pluck(mut p: Pluck, rate: f64, hz: f64, velocity: f64, v: [f64]) {
     let w = std.f64.TAU / period
     // A negative allpass coefficient makes higher modes travel faster. At the
     // top of the range there is room for only the fractional allpass.
-    let stiff = if period >= 7.0 { 1.0 + 0.023 * period } else { 0.0 }
+    // At a finer rate the filters keep the shape in time that they have at 48,000 Hz.
+    let finer = std.f64.clamp(std.f64.round(rate / 48_000.0), 1.0, 4.0)
+    let stiff = if period >= 7.0 * finer { finer + 0.023 * period } else { 0.0 }
     let delay = std.f64.floor(period - stiff - if stiff > 0.0 { 0.5 } else { 0.0 })
     let fine = period - stiff - delay
     p.stiffness = allpass(w, stiff)
@@ -41,7 +43,7 @@ priv fn start_pluck(mut p: Pluck, rate: f64, hz: f64, velocity: f64, v: [f64]) {
     // Symmetric taps about 'delay' give a gain of 1 - loss*(cos(step*x)-c)^2
     // at frequency x. It peaks at unity at w, so the envelope sets the ring
     // time without amplifying DC. Wider tap spacing damps low strings too.
-    p.step = if stiff > 0.0 { std.num.max(1u64, (period / 32.0).to_u64()) } else { 0u64 }
+    p.step = if stiff > 0.0 { finer.to_u64() * std.num.max(1u64, (period / (32.0 * finer)).to_u64()) } else { 0u64 }
     let c = std.f64.cos(w * p.step.to_f64())
     let loss = 0.22 - 0.19 * v[4]
     p.centre = 1.0 - loss * (0.5 + c * c)
@@ -61,7 +63,7 @@ priv fn start_pluck(mut p: Pluck, rate: f64, hz: f64, velocity: f64, v: [f64]) {
     for k in 1u64..=16 {
         let n = k.to_f64()
         let angle = n * w
-        if angle >= 0.96 * std.f64.PI { break }
+        if finer * angle >= 0.96 * std.f64.PI { break }
         let shape = std.f64.sin(n * std.f64.PI * v[3]) * std.f64.sin(n * std.f64.PI * v[7])
         let level = if k == 1 { 0.55 } else { 0.53 * energy * shape / n }
         energy *= roll

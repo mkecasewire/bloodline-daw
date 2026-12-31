@@ -44,7 +44,10 @@ pub fn Model.saved(m: Model) -> str { if m.is_trying() { m.song.save_base() } el
 /// The same without the very long settings of plugins.
 pub fn Model.saved_apart(m: Model) -> str { m.song.save_apart(m.is_trying()) }
 
-priv fn Model.is_trying(m: Model) -> bool { m.clashes.listening.is_some() || m.trying_beat() || m.trying_voices() || m.trying_order() || m.trying_groove() || m.moving_notes() || m.trying_mix() || m.trying_sound() || m.practice.open || m.trying_levels() }
+/// The undo steps that lead to what `saved_apart` gives.
+pub fn Model.saved_steps(m: Model) -> str { m.song.save_steps(m.is_trying()) }
+
+priv fn Model.is_trying(m: Model) -> bool { m.clashes.listening.is_some() || m.trying_fill() || m.trying_beat() || m.trying_voices() || m.trying_swells() || m.trying_two_songs() || m.trying_words() || m.trying_order() || m.trying_fit() || m.trying_groove() || m.moving_notes() || m.trying_mix() || m.making_versions() || m.trying_sound() || m.trying_similar() || m.practice.open || m.ears.device != 0 || m.other_key.open || m.trying_levels() || m.trying_alike() || m.trying_drums() || m.trying_blend() }
 
 /// Takes a beat that is being tried out of the song before anything else happens. True if the message only had to stop it.
 pub fn Model.end_trial(mut m: Model, msg: Msg) -> bool {
@@ -134,8 +137,7 @@ priv fn apply_beat(mut m: Model) {
     end_slicing(mut m)
     if m.beat.below && m.song.clip(made[0]) is .Some(x) {
         let track = x.track
-        // An undone track may have had the same id.
-        m.heights.remove(track)
+        m.row_added(track)
         m.track = .Some(track)
     }
     m.notice = "New beat ${m.beat.number} from “${c.name}” is ${made.len()} clips."
@@ -331,6 +333,6 @@ priv fn paint_beat(mut v: ui.View<Msg>, m: Model, c: session.Clip, pieces: [sess
         let at = std.f64.floor(c.inside(x.start, bpm) * scale)
         let to = std.f64.min(w, std.f64.floor((c.inside(x.start, bpm) + x.dur) * scale))
         if to > at { paint_part(mut v, m, c, x.inside, x.dur, at, to - at, BEAT_WAVE_H, x.gain) }
-        if x.hit && at > 0.0 { block(mut v, at, 0.0, 1.0, BEAT_WAVE_H, rgb(ON)) }
+        if x.hit && at > 0.0 { block(mut v, at, 0.0, 1.0, BEAT_WAVE_H, rgb(LINK)) }
     }
 }

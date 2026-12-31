@@ -9,7 +9,7 @@ is open without putting anything in your song.
 
 ![In the project menu, choose Play and write, then Ideas at the top of the list.](ideas-menu.png)
 
-1. Choose a **Style**. The second column includes a short samba pulse, swung and broken beats, Highlife and seven beats to a bar. Watch for the time signature beside the name. Choose a key and a scale, such as C and Minor.
+1. Choose a **Style**. The list has rock, folk, jazz, afrobeat, ballads and dance beats in 5/4, 6/8, 7/8 and 12/8 too. Those in the time signature of your song at the start marker come first. In these fifty, **Calm** plays a quiet version, and each has its own fill at the end of every fourth bar. Choose a key and a scale, such as C and Minor.
 2. Pick **1**, **2**, **4**, **8** or **16** bars. Drag the slider from **Calm** towards **Busy** for more notes. Click **Normal** to return to the middle.
 3. Switch parts on or off. **Second voice** sings along with the melody. **Broken chord** plays the chord one note at a time. **Held layer** sustains it for the bar. Keep at least one part on.
 4. Click **Listen**. Song playback stops and the idea repeats at the project tempo. Click **Stop** to end the preview.
@@ -65,6 +65,21 @@ of the drum track in the bars it writes. The next time you open the panel it use
 
 The drummer has two hands and two feet, so everything it writes can be played by a person at the tempo of the song. It counts the
 bars of every [time signature](time.md), such as 6/8 or 3+2+2/8.
+
+## Beatbox a rhythm
+
+Say "boom ts ka ts" into the microphone, or tap on a table, and get a drum clip.
+
+1. [Record](recording.md) a few bars. Use the same three or four sounds throughout and leave a short gap between them.
+2. Right-click the clip and choose **Edit audio › Turn into drums…**.
+3. Hits that sound alike are in one row. Click **Listen** to hear a few of them, and choose what they become: **Kick**, **Snare**,
+   **Clap**, **Closed hat** or **Open hat**. **Leave out** is for breaths. Two rows can become the same drum.
+4. Choose a **Tempo**. **Of the song** is for a take along with the metronome. **As spoken** finds the tempo you kept, and makes
+   the beat fit the tempo of the song.
+5. Lower **On the grid** to keep more of your own timing. At 100% every hit is on a sixteenth.
+6. Click **Add drums**. A drum track with a note clip appears below the recording, which stays as it was. One **Undo** takes it away.
+
+Each hit is as loud as you made it. You can change the [notes](notes.md) and the [sounds](instruments.md) afterwards.
 
 ## Build a beat in steps
 

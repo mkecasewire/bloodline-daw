@@ -1,10 +1,10 @@
-# Use VST3 plugins
+# Use VST3 and CLAP plugins
 
 [First song and guide index](README.md) · [Mixing](mixing.md) · [Instruments](instruments.md)
 
 Bloodline’s [effects](mixing.md) and [instruments](instruments.md) run in the browser. To use VST3
-plugins installed on your computer, run **Bloodline Companion** on it. It is made for Windows and
-Linux. On a Mac you have to build it yourself. Below is a part for each.
+plugins installed on your computer, run **Bloodline Companion** on it. You can download it for
+Windows, Mac and Linux. Below is a part for each.
 
 ## Connect the companion
 
@@ -15,8 +15,7 @@ Linux. On a Mac you have to build it yourself. Below is a part for each.
    **Download…** there, save the file from the page that opens and open it.
    After that, the button opens it, and says **Companion on** once it is connected. If you move the file, open it
    once yourself again. Your computer may warn that it doesn’t know the program, because it isn’t signed.
-   On Linux the file is an archive: **On Linux** below says what to do with it. On a Mac these buttons are missing.
-   Start the companion yourself there, and click **Look again** in **Preferences**, **Plugins**.
+   On a Mac and on Linux the first start takes a step more: see **On a Mac** and **On Linux** below.
 2. If the browser asks, allow Bloodline to open the companion and to reach apps on
    this computer. If it stays missing, check that it’s running and click **Look again**.
 3. Click **Show a code**. Copy the six digits from the companion’s window into
@@ -27,10 +26,11 @@ Linux. On a Mac you have to build it yourself. Below is a part for each.
 
 ## On a Mac
 
-There is no download for the Mac yet. If you built the companion or got `Bloodline Companion.app` from somebody you trust:
+You need macOS 11 or newer. The app is for Macs with an Apple or an Intel processor.
 
-1. Drag it into your **Applications** folder and open it. If it came through a browser, macOS blocks it the first time, because Apple
-   has not checked it. Close the message with **Done**.
+1. Get the file that ends in `mac.zip` from the [download page](https://github.com/mkecasewire/bloodline-daw/releases/tag/companion) and open it. Drag
+   **Bloodline Companion** into your **Applications** folder and open it there. macOS blocks it the first time, because Apple has not
+   checked it. Close the message with **Done**.
 2. Open **System Settings**, **Privacy & Security**, and scroll down to **Security**. Click **Open Anyway** and enter your
    password. macOS offers this for about an hour after you tried to open the app, and asks only once for each copy.
 3. In Bloodline, open **Preferences**, **Plugins** and click **Look again**. Then go on with **Show a code** above.
@@ -64,7 +64,7 @@ Folders inside these count too. Files and folders that begin with a dot are hidd
 These do not work:
 
 - Plugins made for Windows. Get the version for Linux from the maker.
-- VST2, LV2, LADSPA and CLAP plugins.
+- VST2, LV2 and LADSPA plugins.
 - Windows of plugins on a desktop with Wayland alone, without its part for X11 (XWayland). Their sound works.
 - Computers with an ARM processor, such as a Raspberry Pi.
 
@@ -73,6 +73,14 @@ These do not work:
 Choose **Save a copy** in Bloodline on Windows and open that file on Linux. The song keeps its plugins, and each one plays again if its maker has the
 same plugin for Linux and you installed it. Its settings are in the song, but it is up to the maker whether both versions understand them. For the others, see
 **Replace plugins that you do not have** below. Until then you hear those tracks without the plugin.
+
+## CLAP plugins
+
+On Linux the companion also runs CLAP plugins. They stand in the same list as VST3 plugins, with **CLAP** or **VST3** beside each name, and work the same way.
+It finds them in `.clap` in your home folder and in the folders `clap` beside the folders `vst3` above. Click **Look for new plugins** after you have installed one.
+
+If a plugin is there as both, choose either. The song keeps the one you chose, and its settings do not fit the other. While a song plays, the
+knobs in the window of a CLAP plugin move a little ahead of what you hear. CLAP plugins do not run on Windows and Mac yet.
 
 ## Open a song with plugins
 
@@ -202,12 +210,23 @@ An effect that rings on for more than ten seconds after the last clip gets cut o
 
 Without the companion, Bloodline can play a matching result stored in this browser.
 Changing the sound going into the plugin can make that result unusable. The browser
-can also clear it. A saved project file doesn’t include this stored sound.
-To share exactly what you hear, [export a WAV](export.md) while the effect is working.
+can also clear it.
+
+## Take the sound along
+
+Wait for the plugins to finish. Choose **Save a copy**, **Send tracks** or **Back up all songs…**.
+When there is finished audio, **With the sound of plugins** shows how much space it adds.
+For a copy or tracks this is an estimate, with the time that packing takes. Tick it and choose **Continue**. Older versions can open the file and ignore this extra audio.
+A file has room for about 23 minutes of stereo plugin audio at 48 kHz, all tracks added together.
+Tracks that do not fit stay out, and Bloodline says how many.
+
+A computer without the plugins can play the stored sound. The plugin panel tells you when
+this happens. Changing the input, timing or settings can break the match. Connect the companion
+with the plugins to make the new sound. When sending tracks, include the other tracks they
+listen to and keep the same tempo. A whole song is the safest way to keep a group mix.
 
 ## What does not work yet
 
 - A plugin can listen to one track only, also if it has more inputs.
 - VST2 plugins are not supported. An [Ableton set](ableton.md) can use the
   VST3 version of a VST2 plugin.
-- There is no download of the companion for macOS yet. **Look again** finds one that you built yourself.

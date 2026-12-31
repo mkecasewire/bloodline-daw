@@ -1,0 +1,452 @@
+/// Places a sound around the head of a listener with headphones: beside, behind, above, close or far away.
+///
+/// Everything is calculated from a ball of the size of a head; there is no measured data. The far ear hears later by the way
+/// round the ball (R. S. Woodworth, "Experimental Psychology", 1938), and duller by its shadow, a filter with one pole and one
+/// zero (C. P. Brown and R. O. Duda, "A structural model for binaural sound synthesis", IEEE Trans. Speech Audio Proc. 6, 1998).
+/// The outer ear is four broad filters on the sound before it reaches the two ears, for front, back and height. The room is
+/// six echoes, one from each side of a box, mirrored there and heard from their own direction.
+///
+/// The near ear is never late, so nothing is delayed as a whole. In mono two ears that differ only in time would cancel at the
+/// pitch whose half wave is that time. There the far ear is turned down further, so that no part of the sound vanishes.
+///
+/// A plan is made for every `AROUND_STEP` frames, and in between everything moves in straight lines.
+namespace fx
+
+/// Frames between two looks at where the sound is.
+priv const AROUND_STEP: u64 = 32
+/// Radius of the head in metres and the speed of sound in metres per second.
+priv const AROUND_HEAD: f64 = 0.0875
+priv const AROUND_AIR: f64 = 343.0
+/// How fast a jump of the direction is caught up, and how long the other settings glide, in seconds.
+priv const AROUND_CATCH_S: f64 = 0.05
+priv const AROUND_GLIDE_S: f64 = 0.1
+/// The most frames that a delay changes in one, which bends the pitch by that much.
+priv const AROUND_MOST_BEND: f64 = 0.05
+/// The longest way of an echo beyond the direct one, with the way round the head, in seconds.
+priv const AROUND_LINE_S: f64 = 0.12
+/// How much of the far ear is left where the two would cancel in mono, and how sharp that is.
+priv const AROUND_KEEP: f64 = 0.2
+priv const AROUND_KEEP_Q: f64 = 0.25
+/// The parts of the outer ear in Hz.
+priv const AROUND_BODY_HZ: f64 = 1100.0
+priv const AROUND_BACK_HZ: f64 = 4500.0
+priv const AROUND_ABOVE_HZ: f64 = 8000.0
+/// Above this air and walls dull the sound.
+priv const AROUND_FAR_HZ: f64 = 4000.0
+priv const AROUND_WALL_HZ: f64 = 5000.0
+/// Walls at the right, the left, in front and behind, the ceiling and the floor: how far they are from the head beyond the
+/// distance of the sound, so that it is always inside, and how much they throw back.
+priv const AROUND_WALLS: [f64; 6] = [2.3, 3.1, 2.7, 3.7, 1.5, 1.2]
+priv const AROUND_THROWS: [f64; 6] = [2.0, 1.9, 1.8, 1.7, 1.4, 1.2]
+
+// What moves in straight lines for the direct sound: delay, level, brightness and the part kept for mono, for the left ear and the right;
+// then the filters of the outer ear and the air.
+priv const AROUND_LATE: u64 = 0
+priv const AROUND_LEVEL: u64 = 2
+priv const AROUND_BRIGHT: u64 = 4
+priv const AROUND_GAP: u64 = 6
+priv const AROUND_FAR: u64 = 8
+priv const AROUND_BODY: u64 = 9
+priv const AROUND_BACK: u64 = 10
+priv const AROUND_NOTCH: u64 = 11
+priv const AROUND_ABOVE: u64 = 12
+priv const AROUND_LINES: u64 = 13
+
+/// One echo at one ear.
+@derive(Copy)
+priv struct AroundTap {
+    late: f64 = 0.0
+    late_end: f64 = 0.0
+    gain: f64 = 0.0
+    gain_end: f64 = 0.0
+}
+
+/// A low-pass filter with one pole; what it leaves out is the high-pass.
+@derive(Copy)
+priv struct AroundPole {
+    g: f64 = 0.0
+    s: f64 = 0.0
+}
+
+/// Where the sound is, as the settings and the turn have it.
+@derive(Copy, std.Eq)
+priv struct AroundPlace {
+    angle: f64 = 0.0
+    height: f64 = 0.0
+    distance: f64 = 1.0
+    room: f64 = 0.0
+    speakers: f64 = 0.0
+}
+
+priv struct Around {
+    rate: f64
+    /// The sound at the ears, and the sound that the walls throw back.
+    near: Vec<f32>
+    walls: Vec<f32>
+    pos: u64 = 0
+    now: [f64; 13]
+    end: [f64; 13]
+    taps: [AroundTap; 12]
+    /// Frames of this step that have gone by, and whether anything moves in it.
+    done: u64 = 0
+    moving: bool = true
+    // The settings.
+    direction: f64 = 0.0
+    height: Glide = Glide {}
+    distance: Glide = Glide { now: 1.0, target: 1.0 }
+    room: Glide = Glide {}
+    speakers: Glide = Glide {}
+    mix: Glide = Glide {}
+    turn: f64 = 0.0
+    sync: bool = true
+    beats: f64 = 8.0
+    speed: f64 = 0.1
+    /// Rounds made freely, the angle where the settings and the song have the sound, and how far it is still behind that.
+    rounds: f64 = 0.0
+    angle: f64 = 0.0
+    lag: f64 = 0.0
+    planned: AroundPlace
+    air: AroundPole
+    wall: AroundPole
+    shadow: [AroundPole; 2]
+    gap: [Svf64; 2]
+    body: Svf64
+    back: Svf64
+    notch: Svf64
+    above: Svf64
+    next: f64 = 0.0
+    bpm: f64 = DEFAULT_BPM
+}
+
+priv fn around_pole(rate: f64, hz: f64) -> AroundPole {
+    let g = std.f64.tan(PI_F64 * std.f64.min(hz, 0.45 * rate) / rate)
+    AroundPole { g: g / (1.0 + g) }
+}
+
+@inline
+priv fn around_low(mut f: AroundPole, x: f64) -> f64 {
+    let v = (x - f.s) * f.g
+    let y = v + f.s
+    f.s = y + v
+    y
+}
+
+priv fn new_around(rate: f64) -> Around {
+    // The shadow of the head has its pole at 2c / a.
+    let shadow = around_pole(rate, 2.0 * AROUND_AIR / AROUND_HEAD / TAU_F64)
+    let u = Around {
+        rate
+        near: Vec.filled(pow2_ring_cap(frames_in(0.001, rate) + AROUND_STEP + 8), 0.0)
+        walls: Vec.filled(pow2_ring_cap(frames_in(AROUND_LINE_S, rate) + AROUND_STEP + 8), 0.0)
+        now: [0.0; 13]
+        end: [0.0; 13]
+        taps: [AroundTap {}; 12]
+        planned: AroundPlace {}
+        air: around_pole(rate, AROUND_FAR_HZ)
+        wall: around_pole(rate, AROUND_WALL_HZ)
+        shadow: [shadow, shadow]
+        gap: [Svf64 {}; 2]
+        body: Svf64 {}
+        back: Svf64 {}
+        notch: Svf64 {}
+        above: Svf64 {}
+    }
+    svf64_tune(mut u.body, rate, AROUND_BODY_HZ, 0.8)
+    svf64_tune(mut u.back, rate, AROUND_BACK_HZ, 0.6)
+    svf64_tune(mut u.above, rate, AROUND_ABOVE_HZ, 1.2)
+    u
+}
+
+@budget(max_heap_allocs: 0)
+priv fn around_set(mut u: Around, index: u64, value: f64, snap: bool) {
+    let n = if snap { 0u64 } else { std.num.max(1, frames_in(AROUND_GLIDE_S / AROUND_STEP.to_f64(), u.rate)) }
+    match index.to_u32() {
+        catalog.AROUND_DIRECTION => { u.direction = value / 360.0 }
+        catalog.AROUND_HEIGHT => glide_to(mut u.height, value / 180.0 * PI_F64, n)
+        catalog.AROUND_DISTANCE => exp_glide_to(mut u.distance, value, n)
+        catalog.AROUND_ROOM => glide_to(mut u.room, value / 100.0, n)
+        catalog.AROUND_TURN => { u.turn = if value == 0.0 { 0.0 } else if value == 1.0 { 1.0 } else { -1.0 } }
+        catalog.AROUND_SYNC => { u.sync = value != 0.0 }
+        catalog.AROUND_EVERY => { u.beats = catalog.AROUND_BEATS[value.to_u64()] }
+        catalog.AROUND_SPEED => { u.speed = value }
+        catalog.AROUND_SPEAKERS => glide_to(mut u.speakers, value, n)
+        _ => glide_to(mut u.mix, value / 100.0, if snap { 0 } else { frames_in(GLIDE_S, u.rate) })
+    }
+}
+
+/// The beat of the next frame, and the tempo.
+priv fn around_place(u: Around) -> (f64, f64) { (u.next, u.bpm) }
+
+@budget(max_heap_allocs: 0)
+priv fn around_reset(mut u: Around) {
+    std.slice.fill(mut u.near, 0.0)
+    std.slice.fill(mut u.walls, 0.0)
+    u.pos = 0
+    u.done = 0
+    u.rounds = 0.0
+    u.lag = 0.0
+    u.next = 0.0
+    u.moving = true
+    glide_to(mut u.height, u.height.target, 0)
+    glide_to(mut u.room, u.room.target, 0)
+    glide_to(mut u.speakers, u.speakers.target, 0)
+    glide_to(mut u.mix, u.mix.target, 0)
+    exp_glide_to(mut u.distance, u.distance.target, 0)
+    u.air.s = 0.0
+    u.wall.s = 0.0
+    for f in mut u.shadow { f.s = 0.0 }
+    for f in mut u.gap { svf64_reset(mut f) }
+    svf64_reset(mut u.body)
+    svf64_reset(mut u.back)
+    svf64_reset(mut u.notch)
+    svf64_reset(mut u.above)
+}
+
+/// Part of a round, from minus a half to a half.
+priv fn around_wrap(x: f64) -> f64 { x - std.f64.round(x) }
+
+/// How much later the far ear hears a sound whose line to the head has this share along the line between the ears, in seconds.
+priv fn around_late(side: f64) -> f64 {
+    let s = std.num.clamp(std.f64.abs(side), 0.0, 1.0)
+    AROUND_HEAD / AROUND_AIR * (std.f64.asin(s) + s)
+}
+
+/// The level of the highest frequencies at an ear, against the lowest, for the cosine of the angle between the ear and the sound.
+/// It is 2 for a sound that points into the ear and least at 150 degrees, since the ways round the head meet behind it.
+priv fn around_shadow(towards: f64) -> f64 { 1.05 + 0.95 * std.f64.cos(1.2 * std.f64.acos(std.num.clamp(towards, -1.0, 1.0))) }
+
+/// The level at a distance. It falls evenly far away, and grows by 7 dB at most when the sound comes close.
+priv fn around_level(distance: f64) -> f64 { 1.5 / (distance + 0.5) }
+
+/// What gives both sides of a plain pan, with 1 for the middle.
+priv fn around_pan(side: f64) -> (f64, f64) {
+    let (right, left) = std.f64.sin_cos(PI_F64 / 4.0 * (1.0 + std.num.clamp(side, -1.0, 1.0)))
+    (1.4142135623730951 * left, 1.4142135623730951 * right)
+}
+
+/// Tunes a bell broader than `svf64_tune` allows.
+priv fn around_gap_tune(mut f: Svf64, rate: f64, hz: f64) {
+    let g = std.f64.tan(PI_F64 * std.f64.min(hz, 0.45 * rate) / rate)
+    f.k = 1.0 / AROUND_KEEP_Q
+    f.a1 = 1.0 / (1.0 + g * (g + f.k))
+    f.a2 = g * f.a1
+    f.a3 = g * f.a2
+}
+
+/// Works out the end of the step for the sound at `p`: its filters, delays and levels, and those of the echoes.
+priv fn around_aim(mut u: Around, p: AroundPlace, fresh: bool) {
+    let (sin, cos) = std.f64.sin_cos(TAU_F64 * p.angle)
+    let (up, flat) = std.f64.sin_cos(p.height)
+    // Right, front and up, as parts of 1.
+    let at = [sin * flat, cos * flat, up]
+    let phones = 1.0 - p.speakers
+    let level = around_level(p.distance)
+    let pan = around_pan(at[0])
+    let late = around_late(at[0])
+    // Where the ears would cancel in mono, lower than the time alone says, since the shadow turns the phase too.
+    let hz = if late > 0.0 { 0.5 / late } else { u.rate }
+    let tuned = std.num.min(10_500.0, hz * (0.65 + 0.2 * std.num.clamp((hz - 3600.0) / 4000.0, 0.0, 1.0)))
+    // Within 2 degrees of the middle that is above what anybody hears.
+    let deep = (1.0 - AROUND_KEEP) * std.num.min(1.0, std.f64.abs(at[0]) / 0.03) * phones
+    for ear in 0..2u64 {
+        let side = if ear == 0 { -at[0] } else { at[0] }
+        let far = side < 0.0
+        // An ear is nearer to the sound than the middle of the head, or further.
+        let way = std.f64.sqrt(p.distance * p.distance + AROUND_HEAD * AROUND_HEAD - 2.0 * p.distance * AROUND_HEAD * side)
+        u.end[AROUND_LATE + ear] = around_slow(u.now[AROUND_LATE + ear], if far { late * u.rate * phones } else { 0.0 }, fresh)
+        u.end[AROUND_LEVEL + ear] = level * (phones * p.distance / way + p.speakers * if ear == 0 { pan.0 } else { pan.1 })
+        u.end[AROUND_BRIGHT + ear] = p.speakers + phones * around_shadow(side)
+        u.end[AROUND_GAP + ear] = if far { -deep } else { 0.0 }
+        around_gap_tune(mut u.gap[ear], u.rate, tuned)
+    }
+    u.end[AROUND_FAR] = if p.distance > 1.0 { 1.0 / std.f64.sqrt(p.distance) } else { 1.0 }
+    // Behind the ear its rim shades the highs and lifts a band around 1 kHz.
+    let behind = std.num.max(0.0, -at[1])
+    let above = std.num.max(0.0, up)
+    u.end[AROUND_BODY] = db_to_gain(2.5 * behind * phones) - 1.0
+    u.end[AROUND_BACK] = db_to_gain(-6.0 * behind * phones) - 1.0
+    // The ear throws the sound back into itself later the lower it comes in: a gap that rises with the height and fills up.
+    u.end[AROUND_NOTCH] = db_to_gain(-7.0 * (1.0 - above) * phones) - 1.0
+    svf64_tune(mut u.notch, u.rate, 6500.0 + 4000.0 * up, 2.5)
+    u.end[AROUND_ABOVE] = db_to_gain(6.0 * above * phones) - 1.0
+    for w in 0..6u64 {
+        // The sound mirrored at the wall.
+        let axis = w / 2
+        let out = if w % 2 == 0 { 1.0 } else { -1.0 }
+        let from = [at[0] * p.distance, at[1] * p.distance, at[2] * p.distance]
+        from[axis] = out * 2.0 * (AROUND_WALLS[w] + p.distance) - from[axis]
+        let way = std.f64.sqrt(from[0] * from[0] + from[1] * from[1] + from[2] * from[2])
+        let side = from[0] / way
+        let gain = p.room * AROUND_THROWS[w] * level * p.distance / way
+        let after = (way - p.distance) / AROUND_AIR * u.rate
+        let turned = around_late(side) * u.rate * phones
+        let sides = around_pan(side)
+        for ear in 0..2u64 {
+            let towards = if ear == 0 { -side } else { side }
+            let k = 2 * w + ear
+            u.taps[k].late_end = around_slow(u.taps[k].late, after + if towards < 0.0 { turned } else { 0.0 }, fresh)
+            u.taps[k].gain_end = gain * (phones * 0.5 * (1.0 + around_shadow(towards)) + p.speakers * if ear == 0 { sides.0 } else { sides.1 })
+        }
+    }
+}
+
+/// As far from `now` to `want` as a delay may go in one step.
+priv fn around_slow(now: f64, want: f64, fresh: bool) -> f64 {
+    if fresh { return want }
+    let most = AROUND_MOST_BEND * AROUND_STEP.to_f64()
+    std.num.clamp(want, now - most, now + most)
+}
+
+/// Plans the next `AROUND_STEP` frames, which begin at `beat`.
+priv fn around_step(mut u: Around, beat: f64, beats: f64, fresh: bool) {
+    let run = AROUND_STEP.to_f64()
+    let was = u.angle
+    // How far it goes round in this step by itself. What the angle changes beyond that is a jump, which it catches up smoothly.
+    let goes = if u.turn == 0.0 { 0.0 } else { u.turn * if u.sync { run * beats / u.beats } else { run * u.speed / u.rate } }
+    if fresh && !u.sync && u.turn != 0.0 { u.rounds = 0.0 }
+    if u.turn != 0.0 && !u.sync { u.rounds = around_wrap(u.rounds + goes) }
+    let end = if u.turn == 0.0 { 0.0 } else if u.sync { u.turn * around_part(beat / u.beats) + goes } else { u.rounds }
+    u.angle = around_wrap(u.direction + end)
+    if fresh { u.lag = 0.0 } else {
+        u.lag = around_wrap(u.lag - around_wrap(u.angle - was - goes)) * std.f64.exp(-run / (AROUND_CATCH_S * u.rate))
+        if std.f64.abs(u.lag) < 1.0e-7 { u.lag = 0.0 }
+    }
+    let p = AroundPlace {
+        angle: around_wrap(u.angle + u.lag)
+        height: glide_next(mut u.height)
+        distance: exp_glide_next(mut u.distance)
+        room: glide_next(mut u.room)
+        speakers: glide_next(mut u.speakers)
+    }
+    if fresh {
+        around_aim(mut u, p, true)
+        u.moving = true
+    }
+    let settled = !u.moving && p == u.planned
+    u.now = u.end
+    for t in mut u.taps {
+        t.late = t.late_end
+        t.gain = t.gain_end
+    }
+    if settled { return }
+    around_aim(mut u, p, false)
+    u.planned = p
+    u.moving = false
+    for i in 0..AROUND_LINES { if u.now[i] != u.end[i] { u.moving = true } }
+    for t in u.taps { if t.late != t.late_end || t.gain != t.gain_end { u.moving = true } }
+}
+
+/// What is left of a number of rounds after the whole ones.
+priv fn around_part(x: f64) -> f64 { x - std.f64.floor(x) }
+
+/// The sound a part of a frame before a place in the line, by the cubic through its neighbours. The newest frame has none after it.
+@inline
+priv fn around_read(line: [f32], at: u64, late: f64) -> f64 {
+    let mask = line.len() - 1
+    let whole = late.to_u64()
+    let share = late - whole.to_f64()
+    let from = at + line.len() - whole
+    let y1 = line[from & mask].to_f64()
+    if share == 0.0 { return y1 }
+    let y2 = line[(from - 1) & mask].to_f64()
+    if whole == 0 { return y1 + share * (y2 - y1) }
+    let y0 = line[(from + 1) & mask].to_f64()
+    let y3 = line[(from - 2) & mask].to_f64()
+    let c1 = 0.5 * (y2 - y0)
+    let c2 = y0 - 2.5 * y1 + 2.0 * y2 - 0.5 * y3
+    let c3 = 0.5 * (y3 - y0) + 1.5 * (y1 - y2)
+    ((c3 * share + c2) * share + c1) * share + y1
+}
+
+/// Adds the echoes for one ear to the next frames of this step.
+priv fn around_echoes(u: Around, ear: u64, mut out: [f64]) {
+    let mask = u.walls.len() - 1
+    let per = 1.0 / AROUND_STEP.to_f64()
+    for w in 0..6u64 {
+        let t = u.taps[2 * w + ear]
+        if t.gain == 0.0 && t.gain_end == 0.0 { continue }
+        let late_by = (t.late_end - t.late) * per
+        let gain_by = (t.gain_end - t.gain) * per
+        for i in 0..out.len() {
+            let along = (u.done + i).to_f64()
+            let late = t.late + late_by * along
+            let whole = late.to_u64()
+            let share = late - whole.to_f64()
+            let at = u.pos + i + u.walls.len() - whole
+            let a = u.walls[at & mask].to_f64()
+            out[i] += (t.gain + gain_by * along) * (a + share * (u.walls[(at - 1) & mask].to_f64() - a))
+        }
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn around_process(mut u: Around, mut left: [f32], mut right: [f32], beat: f64, bpm: f64, fresh: bool) {
+    if !(bpm > 0.0 && std.f64.is_finite(bpm) && std.f64.abs(beat) < 1.0e12) { return }
+    let beats = bpm / (60.0 * u.rate)
+    let n = left.len()
+    // Counted in whole frames, so that it does not matter how many of them come at a time.
+    let first = std.f64.round(beat / beats)
+    u.next = (first + n.to_f64()) * beats
+    u.bpm = bpm
+    let limit = LARGEST_F32.to_f64()
+    let per = 1.0 / AROUND_STEP.to_f64()
+    let at = 0u64
+    while at < n {
+        if u.done == 0 { around_step(mut u, (first + at.to_f64()) * beats, beats, fresh && at == 0) }
+        let run = std.num.min(AROUND_STEP - u.done, n - at)
+        for i in 0..run {
+            let along = (u.done + i).to_f64() * per
+            let x = 0.5 * (within(left[at + i], LOUDEST).to_f64() + within(right[at + i], LOUDEST).to_f64())
+            u.walls[(u.pos + i) & (u.walls.len() - 1)] = settle_f64(around_low(mut u.wall, x)).to_f32()
+            let low = around_low(mut u.air, x)
+            let y = low + around_line(u, AROUND_FAR, along) * (x - low)
+            let (_, body, _) = svf64_step(mut u.body, y)
+            y += around_line(u, AROUND_BODY, along) * body
+            let (_, _, back) = svf64_step(mut u.back, y)
+            y += around_line(u, AROUND_BACK, along) * back
+            let (_, notch, _) = svf64_step(mut u.notch, y)
+            y += around_line(u, AROUND_NOTCH, along) * notch
+            let (_, above, _) = svf64_step(mut u.above, y)
+            y += around_line(u, AROUND_ABOVE, along) * above
+            u.near[(u.pos + i) & (u.near.len() - 1)] = settle_f64(y).to_f32()
+        }
+        let wet: [[f64; 32]; 2] = [[0.0; 32]; 2]
+        for ear in 0..2u64 {
+            for i in 0..run {
+                let along = (u.done + i).to_f64() * per
+                let y = around_read(u.near, u.pos + i, around_line(u, AROUND_LATE + ear, along))
+                let low = around_low(mut u.shadow[ear], y)
+                let z = low + around_line(u, AROUND_BRIGHT + ear, along) * (y - low)
+                let (_, gap, _) = svf64_step(mut u.gap[ear], z)
+                wet[ear][i] = around_line(u, AROUND_LEVEL + ear, along) * (z + around_line(u, AROUND_GAP + ear, along) * gap)
+            }
+            around_echoes(u, ear, mut wet[ear][0..run])
+        }
+        for i in 0..run {
+            let mix = glide_next(mut u.mix)
+            if mix == 0.0 { continue }
+            let l = left[at + i].to_f64() * (1.0 - mix) + settle_f64(wet[0][i] * mix)
+            let r = right[at + i].to_f64() * (1.0 - mix) + settle_f64(wet[1][i] * mix)
+            left[at + i] = std.num.clamp(l, -limit, limit).to_f32()
+            right[at + i] = std.num.clamp(r, -limit, limit).to_f32()
+        }
+        u.pos = (u.pos + run) & (u.walls.len() - 1)
+        at += run
+        u.done += run
+        if u.done == AROUND_STEP {
+            u.done = 0
+            u.air.s = settle_f64(u.air.s)
+            u.wall.s = settle_f64(u.wall.s)
+            for f in mut u.shadow { f.s = settle_f64(f.s) }
+            for f in mut u.gap { svf64_flush(mut f) }
+            svf64_flush(mut u.body)
+            svf64_flush(mut u.back)
+            svf64_flush(mut u.notch)
+            svf64_flush(mut u.above)
+        }
+    }
+}
+
+/// What a line of the direct sound is at a part of the step.
+@inline
+priv fn around_line(u: Around, i: u64, along: f64) -> f64 { u.now[i] + (u.end[i] - u.now[i]) * along }

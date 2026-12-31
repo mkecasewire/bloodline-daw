@@ -2,8 +2,12 @@
 
 const KEY = 'bloodline-settings'
 
-/** Opens the saved settings. It never throws: without storage, or with damaged data, they last until the page closes. */
-export function openSettings(storage = () => localStorage) {
+/**
+ * Opens the saved settings. It never throws: without storage, or with damaged data, they last until the page closes. `full` is
+ * called when there is no room for a change, once until one is stored again.
+ */
+export function openSettings(storage = () => localStorage, full = () => {}) {
+  let told = false
   let values = {}
   try {
     const saved = JSON.parse(storage().getItem(KEY))
@@ -19,7 +23,12 @@ export function openSettings(storage = () => localStorage) {
       values[name] = value
       try {
         storage().setItem(KEY, JSON.stringify(values))
+        told = false
       } catch (error) {
+        if (error?.name === 'QuotaExceededError' && !told) {
+          told = true
+          full()
+        }
         console.warn('The settings could not be saved.', error)
       }
     },

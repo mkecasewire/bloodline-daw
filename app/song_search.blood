@@ -52,7 +52,7 @@ fn song_picture(mut v: ui.View<Msg>, s: SongSearch) {
         for i in 0..32u64 {
             for lane in 0..6u32 {
                 if s.picture[i] & (1u32 << lane) != 0 {
-                    block(mut v, 1.0 + 2.0 * i.to_f64(), 1.0 + 4.0 * lane.to_f64(), 2.0, 3.0, rgb(ON))
+                    block(mut v, 1.0 + 2.0 * i.to_f64(), 1.0 + 4.0 * lane.to_f64(), 2.0, 3.0, rgb(LINK))
                 }
             }
         }

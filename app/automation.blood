@@ -381,7 +381,7 @@ pub fn LaneKnob.text(k: LaneKnob, value: f64) -> str {
         .Modulation => "${short_number(value * 100.0, 0)}%"
         .Setting { kind, index } => {
             let .Some(p) = k.param() else { return "" }
-            if is_switch(p) { if value >= 0.5 { "On" } else { "Off" } } else if p.whole { choice_text(kind, index, value) } else { setting_text(p, value) }
+            if is_switch(p) { if value >= 0.5 { "On" } else { "Off" } } else if p.whole && p.unit != "or none" { choice_text(kind, index, value) } else { setting_text(p, value) }
         }
     }
 }
@@ -553,7 +553,7 @@ pub fn AutoLane.held_text(l: AutoLane) -> Option<str> {
 priv fn lane_hit(l: AutoLane, x: f64, y: f64) -> LaneGrab {
     let p = l.knob.param()
     let best: Option<u64> = .None
-    let reach: f64 = if l.finger { 20.0 } else { REACH_PX }
+    let reach: f64 = if l.finger { FINGER_PX } else { REACH_PX }
     let gap = reach
     let first = std.slice.partition_point(l.list.view_of()) { q => l.x_of(q.beat) < x - reach }
     for i in first..l.list.len() {
@@ -1200,12 +1200,12 @@ priv fn paint_curve(mut v: ui.View<Msg>, l: AutoLane) {
             for i in 1..line.len() {
                 c.line(
                     ui.canvas.Pt.new(line[i - 1].0.to_f32(), line[i - 1].1.to_f32()), ui.canvas.Pt.new(line[i].0.to_f32(), line[i].1.to_f32()),
-                    ui.canvas.StrokeStyle { width: 2.0, ink: rgb(ON) },
+                    ui.canvas.StrokeStyle { width: 2.0, ink: rgb(LINK) },
                 )
             }
         })
     } else {
-        for (x, w, top, bottom) in columns(line, l.w) { block(mut v, x, top - 1.0, w, bottom - top + 2.0, rgb(ON)) }
+        for (x, w, top, bottom) in columns(line, l.w) { block(mut v, x, top - 1.0, w, bottom - top + 2.0, rgb(LINK)) }
     }
     v.stack("points", ui.Box { w: .Fill, h: .Fill }) { mut v =>
         v.decorative()
@@ -1227,7 +1227,7 @@ pub fn bend_handle(mut v: ui.View<Msg>, x: f64, y: f64, held: bool) {
     let half = std.f64.floor(HANDLE_PX / 2.0)
     let _ = v.paint_rect(ui.PaintRect {
         at: ui.Rect.new((std.f64.floor(x) - half).to_f32(), (std.f64.round(y) - half).to_f32(), HANDLE_PX.to_f32(), HANDLE_PX.to_f32())
-        fill: rgb(if held { ON } else { WHITE }), radius: (HANDLE_PX / 2.0).to_f32(), border_w: 1.0, border_color: rgb(ON)
+        fill: rgb(if held { LINK } else { WHITE }), radius: (HANDLE_PX / 2.0).to_f32(), border_w: 1.0, border_color: rgb(LINK)
     })
 }
 

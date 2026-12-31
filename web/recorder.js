@@ -246,7 +246,7 @@ export function testSound(rate) {
 }
 
 /** In place, for a power of two. */
-function fourier(re, im) {
+export function fourier(re, im) {
   const size = re.length
   for (let i = 1, j = 0; i < size; i++) {
     let bit = size >> 1
@@ -346,7 +346,17 @@ export function createRecorder({ context, onLevel, onProblem, onSolved = () => {
   context.addEventListener('statechange', () => {
     if (context.state !== 'running') interrupt('Recording stopped because the browser or the system paused the sound.')
   })
+  // Keeps the screen on while something is recorded, because a phone that locks itself stops the sound.
+  let awake = null
+  async function stayAwake(on) {
+    const before = awake
+    const mine = (awake = on ? navigator.wakeLock?.request('screen').catch(() => null) : null)
+    await (await before)?.release()
+    return mine
+  }
   document.addEventListener('visibilitychange', () => {
+    // The browser lets go of it whenever the page is hidden.
+    if (!document.hidden && recording()) stayAwake(true)
     if (!document.hidden || !recording() || measuring) return
     onProblem('Recording goes on in the background, but some browsers pause it there. Keep this page in view.', false, true)
   })
@@ -546,6 +556,7 @@ export function createRecorder({ context, onLevel, onProblem, onSolved = () => {
       timer: 0,
       result: null,
     }
+    stayAwake(true)
     const mine = take
     mine.ended = new Promise((resolve) => (mine.resolve = resolve))
     // Handed over, so that the audio thread need not make them.
@@ -590,6 +601,7 @@ export function createRecorder({ context, onLevel, onProblem, onSolved = () => {
   function finish(mine, answered) {
     if (mine.over) return
     mine.over = true
+    stayAwake(false)
     clearTimeout(mine.timer)
     // Only an ordinary end is filled up to the time asked for.
     const whole = answered && !mine.interrupted
@@ -884,7 +896,7 @@ const TAIL = 1
 export const returnSeconds = ({ start, end }, delay) => COUNT + end - start + TAIL + delay
 
 /** Capture a real-time hardware part. Only the active stretch goes to the device. Frozen audio begins at song zero. */
-export async function recordSynth(row, { recorder, midiOut, context, delay, channels, signal, progress,
+export async function recordSynth(row, { recorder, midiOut, context, delay, channels, signal, progress, paused, heard = false,
   wait = () => new Promise(resolve => setTimeout(resolve, 20)) }) {
   const rate = context.sampleRate
   const first = Math.round(row.start * rate)
@@ -897,10 +909,13 @@ export async function recordSynth(row, { recorder, midiOut, context, delay, chan
   try {
     await take.started
     player = midiOut.record(row.hardware, row.start, frame / rate)
-    while (context.currentTime < until) {
+    // Keep only audio up to the last successful MIDI step. A background tab can miss many steps.
+    let safe = 0
+    while (context.currentTime < until && !paused?.()) {
       signal.throwIfAborted()
       if (context.state !== 'running' || !recorder.recording()) throw Error('The audio input or clock stopped')
       player.step()
+      safe = Math.max(0, Math.floor((context.currentTime - delay) * rate) - frame)
       progress?.(until - context.currentTime)
       await wait()
     }
@@ -911,10 +926,13 @@ export async function recordSynth(row, { recorder, midiOut, context, delay, chan
     const made = await take.stop()
     signal.throwIfAborted()
     const skip = Math.round(made.offset * rate)
+    if (paused?.()) {
+      const partial = made.channels.map(data => skip < 0 ? new Float32Array(0) : data.subarray(skip, skip + safe))
+      return { rate, channels: partial, paused: true }
+    }
     if (skip < 0 || !made.channels.length || made.channels[0].length < skip + frames - first) {
       throw Error('The recording ended too soon')
     }
-    let heard = false
     const sides = made.channels.map(data => {
       const result = new Float32Array(frames)
       const part = data.subarray(skip, skip + frames - first)

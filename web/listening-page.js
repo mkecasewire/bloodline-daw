@@ -46,32 +46,36 @@ function base64(blob) {
 
 export async function renderListening(options, progress, render) {
   const { settings, plan, signal } = options
-  const { groups, parts, name } = settings.listening
-  const sources = groups.length ? groups : [{ name }]
+  const { groups, parts, name, credits } = settings.listening
+  // One ordinary mix lets listeners hear the song without decoding every group.
+  const sources = groups.length === 1 ? groups : [{ name }, ...groups]
   const tracks = []
   let seconds = 0
   for (const [i, source] of sources.entries()) {
     signal.throwIfAborted()
+    const showWave = sources.length === 1 || i === 0
     let peaks
     const { files: [file], missing } = await render({
       ...options,
-      plan: groups.length ? groupPlan(plan, source.id) : plan,
-      onMix: mix => { peaks = wave(mix) },
+      plan: source.id === undefined ? plan : groupPlan(plan, source.id),
+      onMix: mix => { if (showWave) peaks = wave(mix) },
       onProgress: (p, stage) => progress((i + p) / sources.length, stage),
     })
     if (missing) throw Error('Some recordings are missing. Find them before sharing the song.')
     const duration = file.frames / file.rate
     seconds = Math.max(seconds, duration)
-    tracks.push({ name: source.name, slider: groups.length > 0, sound: await base64(file.blob), duration, peaks })
+    tracks.push({ name: source.name, slider: groups.length > 0, sound: await base64(new Blob(file.parts, { type: file.mime })), duration, peaks })
   }
   const peaks = new Float32Array(width)
+  const first = tracks[0]
+  for (let i = 0; i < width; i++) peaks[Math.floor(i * first.duration / seconds)] += first.peaks[i]
   for (const track of tracks) {
-    for (let i = 0; i < width; i++) peaks[Math.floor(i * track.duration / seconds)] += track.peaks[i]
     delete track.duration
     delete track.peaks
   }
+  const mix = groups.length > 1 ? tracks.shift() : null
   const scale = 100 / Math.max(0.001, ...peaks)
-  return listeningFile({ name, parts, tracks, seconds, peaks: Array.from(peaks, p => Math.round(p * scale)) })
+  return listeningFile({ name, parts, credits, tracks, mix, seconds, peaks: Array.from(peaks, p => Math.round(p * scale)) })
 }
 
 // The only variable text in the file sits inside JSON. No name can end the script element.
@@ -91,7 +95,7 @@ button,input,textarea{font:inherit;min-height:44px;padding:8px 12px;border:1px s
 button{cursor:pointer}button:disabled{opacity:.6}
 #play,#add{background:#185c4b;color:white;border:none;min-width:90px}
 input[type=range]{padding:0;accent-color:#185c4b;flex:1;min-width:80px}
-input[type=text],textarea{width:100%;display:block;margin-bottom:12px}
+input[type=text],textarea:not([hidden]){width:100%;display:block;margin-bottom:12px}
 label{display:block;margin-top:10px}
 .row,#parts{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
 #parts{margin:12px 0}#parts button{font-size:14px}
@@ -102,6 +106,7 @@ canvas,#seek{position:absolute;inset:0;width:100%;height:100%;margin:0}
 #wave:focus-within{outline:3px solid #185c4b}
 #groups label{justify-content:space-between}#groups input{flex:0 1 48%}
 form{border-top:1px solid #c7cfcc;margin-top:24px;padding-top:8px}
+#credits{margin-top:20px}#credits p{margin:2px 0}
 li{margin:12px 0}li button{margin-right:10px}
 </style>
 <main>
@@ -110,6 +115,7 @@ li{margin:12px 0}li button{margin-right:10px}
 <div id="wave"><canvas width="960" height="200"></canvas><input type="range" id="seek" min="0" step="0.01" value="0" aria-label="Position in seconds"></div>
 <div class="row"><button id="play">Play</button><output id="time" aria-live="off"></output></div>
 <nav id="parts" aria-label="Song parts"></nav><div id="groups"></div>
+<section id="credits" aria-label="Credits" hidden></section>
 <form>
 <label>Your name<input type="text" autocomplete="name" maxlength="60" required></label>
 <label>Note at <span id="at"></span><textarea id="note" rows="2" maxlength="500" required placeholder="Choose a place on the wave and write here"></textarea></label>
@@ -124,7 +130,7 @@ li{margin:12px 0}li button{margin-right:10px}
 
 function player() {
   const get = selector => document.querySelector(selector)
-  const { name, tracks, seconds, peaks, parts } = JSON.parse(get('#song').textContent)
+  const { name, tracks, mix, seconds, peaks, parts, credits } = JSON.parse(get('#song').textContent)
   get('#song').remove()
   document.title = get('h1').textContent = name
   const seek = get('#seek')
@@ -138,6 +144,10 @@ function player() {
   const notes = []
   const clock = t => Math.floor(t / 60) + ':' + (t % 60).toFixed(2).padStart(5, '0')
   let audio, playing = false, start, position = 0, frame
+  let opening = false, wanted = false
+  const all = mix ? [mix, ...tracks] : tracks
+  if (mix) mix.volume = 1
+  const audible = () => mix && tracks.every(track => track.volume === 1) ? [mix] : tracks.filter(track => track.volume > 0)
   seek.max = seconds
 
   function draw() {
@@ -158,18 +168,20 @@ function player() {
   }
 
   function pause() {
-    if (!playing) return
-    playing = false
-    for (const track of tracks) track.source?.stop()
+    wanted = playing = false
+    for (const track of all) {
+      track.source?.stop()
+      track.source = null
+    }
     cancelAnimationFrame(frame)
     play.textContent = 'Play'
   }
 
-  function begin() {
+  function begin(selected) {
     if (position >= seconds) position = 0
     playing = true
     start = audio.currentTime - position
-    for (const track of tracks) {
+    for (const track of selected) {
       if (position >= track.buffer.duration) continue
       const source = audio.createBufferSource()
       source.buffer = track.buffer
@@ -181,31 +193,56 @@ function player() {
     draw()
   }
 
-  play.onclick = async () => {
-    if (playing) return pause()
-    play.disabled = true
+  function discardUnused(selected) {
+    for (const track of all) {
+      if (selected.includes(track)) continue
+      track.buffer = null
+      track.gain?.disconnect()
+      track.gain = null
+    }
+  }
+
+  async function listen() {
+    wanted = true
+    play.textContent = 'Pause'
+    if (opening) return
+    opening = true
     status.textContent = 'Opening audio…'
     try {
       audio ??= new AudioContext()
       await audio.resume()
-      for (const track of tracks) {
-        if (track.buffer) continue
+      // The listener can mute a group, pause or seek while a decode is pending.
+      while (wanted) {
+        const selected = audible()
+        discardUnused(selected)
+        const track = selected.find(t => !t.buffer)
+        if (!track) {
+          begin(selected)
+          break
+        }
         const data = Uint8Array.from(atob(track.sound), c => c.charCodeAt(0))
-        track.buffer = await audio.decodeAudioData(data.buffer)
-        track.sound = ''
+        let buffer
+        try {
+          buffer = await audio.decodeAudioData(data.buffer)
+        } catch (error) {
+          if (!wanted || !audible().includes(track)) continue
+          throw error
+        }
+        if (!wanted || !audible().includes(track)) continue
+        track.buffer = buffer
         track.gain = audio.createGain()
         track.gain.gain.value = track.volume
         track.gain.connect(audio.destination)
       }
-      status.textContent = ''
-      begin()
+      if (status.textContent === 'Opening audio…') status.textContent = ''
     } catch {
       pause()
       status.textContent = 'This browser could not play the audio. Try another browser.'
     } finally {
-      play.disabled = false
+      opening = false
     }
   }
+  play.onclick = () => wanted ? pause() : listen()
   function jump(at) {
     pause()
     position = at
@@ -219,6 +256,15 @@ function player() {
     button.onclick = () => jump(part.at)
     get('#parts').append(button)
   }
+  if (credits) {
+    const { artist, people, copyright } = credits
+    get('#credits').hidden = false
+    for (const line of [artist, ...people.map(({ name, did }) => name + (did && ': ' + did)), copyright].filter(Boolean)) {
+      const p = document.createElement('p')
+      p.textContent = line
+      get('#credits').append(p)
+    }
+  }
   for (const track of tracks) {
     track.volume = 1
     if (tracks.length === 1 && !track.slider) continue
@@ -229,7 +275,15 @@ function player() {
     volume.type = 'range'
     volume.value = 100
     volume.oninput = () => {
+      const before = audible()
       track.volume = volume.value / 100
+      const selected = audible()
+      if (before.length !== selected.length || before.some(t => !selected.includes(t))) {
+        const resume = playing
+        if (resume) pause()
+        discardUnused(selected)
+        if (resume) return listen()
+      }
       if (track.gain) track.gain.gain.setTargetAtTime(track.volume, audio.currentTime, 0.01)
     }
     label.append(volume)
@@ -275,10 +329,22 @@ function player() {
 // Read the entire reply before adding any notes. A damaged reply leaves the existing list alone.
 export function readNotes(text, seconds) {
   const bad = Error('Paste the complete text from Copy my notes.')
-  const prefix = 'Bloodline 1 '
-  if (text.length > 700000 || !text.startsWith(prefix)) throw bad
-  let rows
-  try { rows = JSON.parse(text.slice(prefix.length)) } catch { throw bad }
+  if (text.length > 700000) throw bad
+  const header = /Bloodline 1\s+(?=\[)/.exec(text)
+  if (!header) throw bad
+  // Stop at the end of the outer array, even with brackets and escaped quotes in a note.
+  const start = header.index + header[0].length
+  let depth = 0, quoted = false, rows
+  for (let i = start; i < text.length; i++) {
+    const c = text[i]
+    if (quoted && c === '\\') i++
+    else if (c === '"') quoted = !quoted
+    else if (!quoted && c === '[') depth++
+    else if (!quoted && c === ']' && --depth === 0) {
+      try { rows = JSON.parse(text.slice(start, i + 1)) } catch { throw bad }
+      break
+    }
+  }
   if (!Array.isArray(rows) || !rows.length || rows.length > limit) throw bad
   return rows.map(row => {
     if (!Array.isArray(row) || row.length !== 3) throw bad
@@ -314,12 +380,15 @@ export function openListening(info, song, start, stop, jump) {
     #listening-page li { list-style:none; margin:8px 0 }
     #listening-page ul { padding:0 }
     #listening-page li button { margin-right:8px }
+    #listening-page label.credits { display:block }
+    #listening-page label.credits[hidden] { display:none }
     #listening-page label:has(:checked) span { text-decoration:line-through }
     </style>
     <header><h2 id="listening-title">A page to listen</h2><button class="close">Close</button></header>
     <p class="title"></p>
     <label hidden><input type="checkbox"> Include a volume slider for each group</label>
-    <p class="hint" hidden>Each group travels as separate audio. Shared effects can sound different.</p>
+    <label class="credits" hidden><input type="checkbox"> Show names, what they did and copyright</label>
+    <p class="hint" hidden></p>
     <footer><span class="size"></span><button class="save">Save HTML</button></footer>
     <section>
       <label>Notes from listeners<textarea rows="2" placeholder="Paste the text they sent back"></textarea></label>
@@ -330,35 +399,42 @@ export function openListening(info, song, start, stop, jump) {
   const get = selector => panel.querySelector(selector)
   const save = get('.save')
   const groups = get('input')
+  const names = get('.credits input')
   const status = get('[role=status]')
   const reply = get('textarea')
   const notes = bySong.get(song) ?? []
   const format = info.formats & 1 ? 'opus' : info.formats & 2 ? 'aac' : ''
   get('.title').textContent = info.name
   groups.parentElement.hidden = !info.groups.length
+  names.parentElement.hidden = !info.credits
   save.disabled = !format || !info.seconds
   const chosen = () => groups.checked ? info.groups : []
   groups.onchange = () => {
     get('.hint').hidden = !groups.checked
-    const bytes = pageBytes(info.seconds, chosen().length || 1)
+    const count = chosen().length
+    const bytes = pageBytes(info.seconds, count > 1 ? count + 1 : 1)
+    const memory = Math.ceil(info.seconds * 48000 * 2 * 4 / 1e6)
+    get('.hint').textContent = 'Shared effects can sound different. ' + (count > 1
+      ? `The file includes a mix for normal playback. Adjusting sliders can use about ${memory} MB per audible group.`
+      : 'Each group travels as separate audio.')
     get('.size').textContent = !info.seconds ? 'There is no song to share yet.' : !format ? 'This browser cannot encode Opus or AAC.'
-      : `About ${(bytes / 1e6).toFixed(2)} MB · ${format === 'opus' ? 'Opus' : 'AAC'}`
+      : `About ${(bytes / 1e6).toFixed(2)} MB · ${format === 'opus' ? 'Opus' : 'AAC'} · about ${memory} MB to play`
   }
   groups.onchange()
   let running = false
   save.onclick = async () => {
     if (running) return stop()
-    running = groups.disabled = true
+    running = groups.disabled = names.disabled = true
     save.textContent = 'Stop'
     status.textContent = 'Preparing…'
     try {
-      const bytes = await start({ name: info.name, format, bitrate, listening: { ...info, groups: chosen() } },
+      const bytes = await start({ name: info.name, format, bitrate, listening: { ...info, groups: chosen(), credits: names.checked ? info.credits : null } },
         (p, stage) => { status.textContent = `${stage} ${Math.round(p * 100)}%` })
       status.textContent = `Saved ${(bytes / 1e6).toFixed(2)} MB. Send the HTML file to your listeners.`
     } catch (error) {
       status.textContent = error.name === 'AbortError' ? 'Stopped.' : error.message
     } finally {
-      running = groups.disabled = false
+      running = groups.disabled = names.disabled = false
       save.textContent = 'Save HTML'
     }
   }

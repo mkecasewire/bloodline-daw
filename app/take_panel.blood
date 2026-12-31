@@ -10,12 +10,16 @@ priv const DELETE_TAKES: str = "Delete takes"
 /// The lengths that a cut can blend over, in milliseconds.
 priv const BLENDS: [f64; 6] = [0.0, 5.0, 10.0, 30.0, 100.0, 300.0]
 
+// A recording that loses takes: one of its clips, what the worker was asked for, and what it made.
+priv struct RecordingCut { clip: u32, settings: str, made: Option<u32> = .None }
+
 /// The panel, and what waits for the host or for the end of a recording. None of it is saved.
 pub struct TakePanel {
     pub open: bool = false
     page: u64 = 0
-    // The takes that the running clip tool deletes.
+    // The takes that the running clip tool deletes, and the recordings that they are in.
     gone: Vec<u32> = []
+    cuts: Vec<RecordingCut> = []
     // The places marked during a recording: the round, its beats from and to, and whether they are good.
     marked: Vec<(u32, f64, f64, bool)> = []
 }
@@ -48,7 +52,7 @@ pub fn Model.on_take_panel(mut m: Model, msg: TakeMsg) {
     let .Some(c) = m.take_clip() else { m.notice = "Select a clip with several takes first."; return }
     let all = m.song.shown_takes(c)
     match msg {
-        .Best => if !m.song.use_best_takes(c.id) { m.notice = "Mark good or bad places of the takes first." } else { m.prune() }
+        .Best => if !{ let others = if m.twins_of(c.id).is_empty() { [] } else { m.song.joined_tracks(c.track) }; m.song.use_best_together(c.id, others) } { m.notice = "Mark good or bad places of the takes first." } else { m.prune() }
         .BestFirst => {
             let scores = m.song.take_scores(c)
             let next = all.clone()
@@ -57,7 +61,7 @@ pub fn Model.on_take_panel(mut m: Model, msg: TakeMsg) {
                 let (x, y) = (scores[a.to_u64()], scores[b.to_u64()])
                 (y.0 - y.1).cmp(x.0 - x.1)
             }
-            let _ = m.song.show_takes(c.id, next)
+            let _ = m.each_twin(c.id) { mut s, id => s.show_takes(id, next) }
         }
         .Rename { take } => m.start_edit(.TakeName { clip: c.id, take })
         .Move { take, down } => {
@@ -67,24 +71,29 @@ pub fn Model.on_take_panel(mut m: Model, msg: TakeMsg) {
             let j = if down { i + 1 } else { i - 1 }
             next[i] = all[j]
             next[j] = take
-            let _ = m.song.show_takes(c.id, next)
+            let _ = m.each_twin(c.id) { mut s, id => s.show_takes(id, next) }
         }
         .Hide { take } => {
             let next = [t for t in all if t != take]
             if next.len() == all.len() { next.push(take) }
             else if m.plays_take(c, take) { m.notice = "This take plays in the song. Choose another one there first."; return }
-            let _ = m.song.show_takes(c.id, next)
+            let _ = m.each_twin(c.id) { mut s, id => s.show_takes(id, next) }
         }
-        .Delete { take } => m.delete_takes(c, [take])
-        .DeleteHidden => m.delete_takes(c, m.hidden_takes(c))
+        .Delete { take } => m.delete_takes(c, .Some(take))
+        .DeleteHidden => m.delete_takes(c, .None)
         .Blend { right, ms } => {
-            let .Some(other) = m.song.neighbour(c.id, right) else { return }
-            match m.song.crossfade(c.id, other, ms / 1000.0) {
-                .Done => ()
-                .Apart => m.notice = "Select a part that touches another one first."
-                .NoSound => m.notice = "There is no sound beyond this cut to blend with."
-                .Locked => m.notice = "Unfreeze the track first."
+            if m.song.neighbour(c.id, right).is_none() { return }
+            m.song.begin()
+            for id in m.whole(c.id) {
+                let .Some(other) = m.song.neighbour(id, right) else { continue }
+                match m.song.crossfade(id, other, ms / 1000.0) {
+                    .Done => ()
+                    .Apart => m.notice = "Select a part that touches another one first."
+                    .NoSound => m.notice = "There is no sound beyond this cut to blend with."
+                    .Locked => m.notice = "Unfreeze the track first."
+                }
             }
+            m.song.commit()
         }
         _ => ()
     }
@@ -101,23 +110,84 @@ priv fn Model.plays_take(m: Model, c: session.Clip, take: u32) -> bool {
     m.song.project().clips.view_of().any({ x => x.sample == c.sample && x.takes is .Some(y) && y.take == take })
 }
 
-// Notes are cut at once. Audio goes to a worker, whose result comes back through `finish_delete`.
-priv fn Model.delete_takes(mut m: Model, c: session.Clip, gone: Vec<u32>) {
-    let .Some(cut) = m.song.take_cut(c.id, gone) else { m.notice = "A take that plays in the song cannot be deleted. Choose another one there first."; return }
-    if m.song.holds_notes(c) { let _ = m.song.drop_takes(c.id, gone, .None); return }
-    let name = if m.song.sample(c.sample) is .Some(x) { x.name.clone() } else { "Takes" }
-    m.picked = [c.id]
+// Deletes a take, or all hidden ones, here and on the tracks that go along. Notes are cut at once. Audio goes to a worker, one recording
+// after the other. Their results come back through `finish_delete`, and the last one changes the song.
+priv fn Model.delete_takes(mut m: Model, c: session.Clip, take: Option<u32>) {
+    let twins = m.twins_of(c.id)
+    let tracks = [x.track for id in twins if m.song.clip(id) is .Some(x)]
+    if !tracks.is_empty() { tracks.push(c.track) }
+    let .Some(ids) = m.song.takes_together(c.id, tracks) else {
+        m.notice = "The takes on these tracks do not match, so none was deleted. Hold Alt and click the clip first to delete here only."
+        return
+    }
+    let gone: Vec<u32> = if take is .Some(t) { [t] } else { m.hidden_takes(c) }
+    // Only what is hidden everywhere.
+    if take.is_none() { for id in ids { if m.song.clip(id) is .Some(x) { let hidden = m.hidden_takes(x); gone.retain { t => hidden.contains(t) } } } }
+    if gone.is_empty() { m.notice = "These takes still show on a track that is edited together with this one. Hide them there first."; return }
+    let cuts: Vec<RecordingCut> = []
+    for id in ids {
+        let .Some(settings) = m.cut_settings(id, gone) else { m.notice = "A take that plays in the song cannot be deleted. Choose another one there first."; return }
+        cuts.push(RecordingCut { clip: id, settings })
+    }
+    cancel_tool(mut m)
+    m.drop_cuts()
     m.take_panel.gone = gone.clone()
-    start_tool(mut m, .None, DELETE_TAKES, "{\"name\":${std.json.encode(name)},\"starts\":${std.json.encode(cut.starts)},\"long\":${cut.long}}")
-    m.tool.at_once = m.tool.clip != 0
-    m.notice = "Deleting…"
+    m.take_panel.cuts = move cuts
+    let picked: Vec<u32> = [c.id]
+    picked.append_copy(twins)
+    m.picked = picked
+    if m.next_cut() { m.notice = "Deleting…" } else { let _ = m.keep_cuts() }
 }
 
-/// Moves the clips to the recording that a worker made without the deleted takes. `.None` if another tool made it.
+// What the worker needs for a recording, as JSON. `.None` if the takes cannot go; empty for notes.
+priv fn Model.cut_settings(m: Model, clip: u32, gone: [u32]) -> Option<str> {
+    let cut = m.song.take_cut(clip, gone)?
+    let c = m.song.clip(clip)?
+    if m.song.holds_notes(c) { return .Some("") }
+    let name = if m.song.sample(c.sample) is .Some(x) { x.name.clone() } else { "Takes" }
+    .Some("{\"name\":${std.json.encode(name)},\"starts\":${std.json.encode(cut.starts)},\"long\":${cut.long}}")
+}
+
+/// Starts the worker for the next recording that loses takes. False if there is none left.
+pub fn Model.next_cut(mut m: Model) -> bool {
+    let i = m.take_panel.cuts.find_index({ x => x.made.is_none() && !x.settings.is_empty() }) ?? return false
+    let picked = std.mem.replace(mut m.picked, [m.take_panel.cuts[i].clip])
+    let settings = m.take_panel.cuts[i].settings.clone()
+    start_tool(mut m, .None, DELETE_TAKES, settings)
+    m.picked = picked
+    m.tool.at_once = m.tool.clip != 0
+    true
+}
+
+// Moves all clips to the recordings without the deleted takes, as one undo step. Nothing changes if one of them no longer fits,
+// because the song changed meanwhile.
+priv fn Model.keep_cuts(mut m: Model) -> bool {
+    let gone = m.take_panel.gone.clone()
+    let same = true
+    for x in m.take_panel.cuts { same = same && m.cut_settings(x.clip, gone) == .Some(x.settings.clone()) }
+    let parts = [(x.clip, x.made) for x in m.take_panel.cuts]
+    let done = same && m.song.drop_takes_together(parts, gone)
+    if done { m.take_panel.cuts = [] } else { m.drop_cuts() }
+    done
+}
+
+/// Forgets a deletion that has not come to its end, with the recordings that were made for it.
+pub fn Model.drop_cuts(mut m: Model) {
+    let cuts = std.mem.replace(mut m.take_panel.cuts, [])
+    for x in cuts { if x.made is .Some(id) { let _ = m.drop_file(id) } }
+}
+
+/// Whether the running tool deletes takes.
+pub fn Model.deletes_takes(m: Model) -> bool { m.tool.request.starts_with("{\"tool\":\"$DELETE_TAKES\"") }
+
+/// Takes the recording that a worker made without the deleted takes, and after the last one changes the song. `.None` if another
+/// tool made it.
 pub fn Model.finish_delete(mut m: Model, clip: u32, sample: u32) -> Option<bool> {
-    if !m.tool.request.starts_with("{\"tool\":\"$DELETE_TAKES\"") { return .None }
-    let gone = std.mem.replace(mut m.take_panel.gone, [])
-    .Some(m.song.drop_takes(clip, gone, .Some(sample)))
+    if !m.deletes_takes() { return .None }
+    let .Some(i) = m.take_panel.cuts.find_index({ x => x.clip == clip }) else { return .Some(false) }
+    m.take_panel.cuts[i].made = .Some(sample)
+    if m.take_panel.cuts.view_of().any({ x => x.made.is_none() && !x.settings.is_empty() }) { return .Some(true) }
+    .Some(m.keep_cuts())
 }
 
 // Marks
@@ -155,7 +225,7 @@ priv fn Model.mark_place(mut m: Model, good: bool) {
 
 // The marks show only in the lanes.
 priv fn Model.open_lanes(mut m: Model, track: u32) -> bool {
-    if !m.shows_takes(track) && take_count(m, track) > 0 {
+    if !m.shows_takes(track) && m.take_count(track) > 0 {
         m.takes_open.retain { x => x != track }
         m.takes_open.push(track)
         if m.is_folded(track) { m.fold(track, false) }

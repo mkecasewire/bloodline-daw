@@ -1,0 +1,87 @@
+/// Adapted from Bloodsynth, https://github.com/LordEmonad/bloodsynth at commit 6c83175 (pkg/cinema/rack_acoustic_player.blood).
+/// MIT License, Copyright (c) 2026 The Emonad Foundation. See LICENSE in this folder.
+namespace bloodsynth
+
+/// A soft step from 0 to 1.
+@inline
+fn ease(x: f64) -> f64 {
+    let u = std.f64.clamp(x, 0.0, 1.0)
+    u * u * (3.0 - 2.0 * u)
+}
+
+/// A resonance: 1 at the centre, a half at `width` away from it.
+@inline
+fn bump(hz: f64, centre: f64, width: f64) -> f64 {
+    let d = (hz - centre) / width
+    1.0 / (1.0 + d * d)
+}
+
+/// What a level is multiplied by in each frame, to fall by a factor of e in `seconds`.
+@inline
+fn fall(seconds: f64, rate: f64) -> f64 { std.f64.exp(-1.0 / (seconds * rate)) }
+
+/// Whether a rate is so far above 48,000 Hz that filters need help to sound as they do there.
+@inline
+fn fine(rate: f64) -> bool { rate >= 72000.0 }
+
+/// A band-pass filter with a peak of 1. At 48,000 Hz it falls to nothing at 24,000 Hz. At a fine rate it takes the mean of
+/// neighbouring frames to fall as fast there.
+@derive(Copy)
+struct Band {
+    a: f64 = 0.0
+    b: f64 = 0.0
+    c: f64 = 0.0
+    z1: f64 = 0.0
+    z2: f64 = 0.0
+    fine: bool = false
+    x1: f64 = 0.0
+    x2: f64 = 0.0
+}
+
+fn Band.new(hz: f64, q: f64, rate: f64) -> Band {
+    let at = std.num.min(hz, 0.45 * if fine(rate) { 48000.0 } else { rate })
+    let w = std.f64.TAU * at / rate
+    let alpha = std.f64.sin(w) / (2.0 * q)
+    let gain = 1.0
+    if fine(rate) {
+        // At 48,000 Hz a bell so near half the rate is narrower. The gain makes up for what the mean takes from its centre.
+        let warped = std.f64.tan(0.5 * w)
+        gain = 1.0 + warped * warped
+        alpha *= rate / 48000.0 * warped / std.f64.tan(std.f64.PI * at / 48000.0) / gain
+    }
+    Band { a: gain * alpha / (1.0 + alpha), b: 2.0 * std.f64.cos(w) / (1.0 + alpha), c: (alpha - 1.0) / (1.0 + alpha), fine: fine(rate) }
+}
+
+@inline
+fn Band.next(mut f: Band, x: f64) -> f64 {
+    let drive = x * f.a
+    if f.fine {
+        drive = (0.25 * (x + f.x2) + 0.5 * f.x1) * f.a
+        f.x2 = f.x1
+        f.x1 = x
+    }
+    let y = drive + f.z1
+    f.z1 = f.b * y + f.z2
+    f.z2 = f.c * y - drive
+    y
+}
+
+/// A sine and a cosine that turn by a fixed angle in each frame.
+@derive(Copy)
+struct Turn {
+    cos: f64 = 1.0
+    sin: f64 = 0.0
+    step_cos: f64 = 1.0
+    step_sin: f64 = 0.0
+}
+
+fn Turn.new(phase: f64, step: f64) -> Turn {
+    Turn { cos: std.f64.cos(phase), sin: std.f64.sin(phase), step_cos: std.f64.cos(step), step_sin: std.f64.sin(step) }
+}
+
+@inline
+fn Turn.advance(mut t: Turn) {
+    let c = t.cos * t.step_cos - t.sin * t.step_sin
+    t.sin = t.sin * t.step_cos + t.cos * t.step_sin
+    t.cos = c
+}

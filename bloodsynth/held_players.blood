@@ -1,0 +1,187 @@
+/// Adapted from Bloodsynth, https://github.com/LordEmonad/bloodsynth at commit 6c83175 (pkg/cinema/rack_acoustic.blood).
+/// MIT License, Copyright (c) 2026 The Emonad Foundation. See LICENSE in this folder.
+namespace bloodsynth
+
+@derive(Copy, Eq)
+enum HeldSource { Bow, Jet, Reed, Lip, Throat }
+
+/// What makes one of the held sounds, `AcousticPlayer` in the original.
+@derive(Copy)
+struct HeldPlayer {
+    source: HeldSource
+    /// Middle of the resonances of the body, bell or mouth in Hz. A voice opens to `target` during a note.
+    centers: [f64; 3]
+    target: [f64; 3] = [0.0; 3]
+    widths: [f64; 3]
+    gains: [f64; 3]
+    /// How fast the harmonics fall, and how strong the even ones are.
+    roll: f64
+    even: f64 = 1.0
+    floor: f64 = 0.42
+    cutoff: f64
+    /// Seconds.
+    attack: f64
+    release: f64
+    air_hz: f64
+    air: f64
+    /// Cents by which a note begins too high.
+    scoop: f64
+    /// Depth in cents and speed in Hz.
+    vibrato: f64
+    rate: f64
+}
+
+/// Where a sound is in `HELD_PLAYERS`. The plucked strings lie between the bowed ones and the winds.
+fn held_place(sound: u64) -> u64 { if sound < 34 { sound - 30 } else { sound - 36 } }
+
+/// Sounds 30 to 33 and 40 to 59.
+const HELD_PLAYERS: [HeldPlayer; 24] = [
+    // Violin
+    HeldPlayer {
+        source: .Bow, centers: [282.0, 520.0, 2780.0], widths: [78.0, 129.0, 650.0], gains: [0.8, 1.55, 2.6],
+        roll: 0.79, cutoff: 7900.0, attack: 0.064, release: 0.17, air_hz: 4210.0, air: 0.056,
+        scoop: -16.0, vibrato: 19.0, rate: 5.85
+    }
+    // Viola
+    HeldPlayer {
+        source: .Bow, centers: [229.0, 395.0, 2120.0], widths: [49.0, 149.0, 515.0], gains: [1.2, 1.15, 1.8],
+        roll: 0.90, even: 0.75, cutoff: 5500.0, attack: 0.094, release: 0.215, air_hz: 3290.0, air: 0.042,
+        scoop: 13.0, vibrato: 14.0, rate: 5.35
+    }
+    // Cello
+    HeldPlayer {
+        source: .Bow, centers: [106.0, 225.0, 1110.0], widths: [28.0, 74.0, 344.0], gains: [0.91, 1.6, 1.25],
+        roll: 0.83, cutoff: 4100.0, attack: 0.116, release: 0.275, air_hz: 1780.0, air: 0.059,
+        scoop: -34.0, vibrato: 23.0, rate: 4.83
+    }
+    // Double bass
+    HeldPlayer {
+        source: .Bow, centers: [62.0, 125.0, 703.0], widths: [21.0, 49.0, 151.0], gains: [1.4, 1.14, 0.76],
+        roll: 1.02, even: 0.83, cutoff: 2530.0, attack: 0.157, release: 0.32, air_hz: 850.0, air: 0.074,
+        scoop: 29.0, vibrato: 8.5, rate: 4.2
+    }
+    // Concert flute
+    HeldPlayer {
+        source: .Jet, centers: [580.0, 1180.0, 2950.0], widths: [300.0, 400.0, 640.0], gains: [0.7, 0.4, 0.2],
+        roll: 1.94, cutoff: 4310.0, attack: 0.052, release: 0.155, air_hz: 4070.0, air: 0.082,
+        scoop: -27.0, vibrato: 10.0, rate: 5.44
+    }
+    // Alto flute
+    HeldPlayer {
+        source: .Jet, centers: [270.0, 492.0, 1900.0], widths: [123.0, 165.0, 390.0], gains: [1.1, 1.3, 0.33],
+        roll: 1.65, cutoff: 2840.0, attack: 0.121, release: 0.29, air_hz: 2050.0, air: 0.129,
+        scoop: -46.0, vibrato: 15.0, rate: 4.73
+    }
+    // Pan pipes
+    HeldPlayer {
+        source: .Jet, centers: [440.0, 1270.0, 3400.0], widths: [144.0, 390.0, 715.0], gains: [1.0, 0.67, 0.38],
+        roll: 1.90, even: 0.16, cutoff: 3550.0, attack: 0.025, release: 0.117, air_hz: 3020.0, air: 0.152,
+        scoop: 98.0, vibrato: 5.5, rate: 4.11
+    }
+    // Shakuhachi
+    HeldPlayer {
+        source: .Jet, centers: [375.0, 878.0, 1750.0], widths: [100.0, 118.0, 336.0], gains: [0.55, 0.84, 0.64],
+        roll: 1.42, even: 1.34, cutoff: 3180.0, attack: 0.165, release: 0.345, air_hz: 1680.0, air: 0.245,
+        scoop: -147.0, vibrato: 32.0, rate: 3.76
+    }
+    // Recorder
+    HeldPlayer {
+        source: .Jet, centers: [636.0, 1540.0, 4140.0], widths: [126.0, 365.0, 927.0], gains: [0.48, 0.77, 0.6],
+        roll: 1.36, even: 0.24, cutoff: 5570.0, attack: 0.022, release: 0.087, air_hz: 5920.0, air: 0.043,
+        scoop: -41.0, vibrato: 3.0, rate: 5.23
+    }
+    // Clarinet
+    HeldPlayer {
+        source: .Reed, centers: [334.0, 970.0, 2040.0], widths: [230.0, 233.0, 409.0], gains: [0.67, 0.89, 0.79],
+        roll: 0.89, even: 0.065, cutoff: 3150.0, attack: 0.039, release: 0.119, air_hz: 2780.0, air: 0.023,
+        scoop: 15.0, vibrato: 3.1, rate: 5.46
+    }
+    // Bass clarinet
+    HeldPlayer {
+        source: .Reed, centers: [172.0, 487.0, 1290.0], widths: [116.0, 89.0, 312.0], gains: [0.63, 1.12, 1.32],
+        roll: 0.98, even: 0.18, cutoff: 2390.0, attack: 0.093, release: 0.228, air_hz: 1340.0, air: 0.055,
+        scoop: -28.0, vibrato: 6.1, rate: 4.72
+    }
+    // Oboe
+    HeldPlayer {
+        source: .Reed, centers: [586.0, 1150.0, 2740.0], widths: [150.0, 252.0, 645.0], gains: [0.71, 2.44, 1.01],
+        roll: 0.56, floor: 0.17, cutoff: 5110.0, attack: 0.043, release: 0.129, air_hz: 4820.0, air: 0.026,
+        scoop: -26.0, vibrato: 17.0, rate: 5.88
+    }
+    // Bassoon
+    HeldPlayer {
+        source: .Reed, centers: [268.0, 477.0, 1480.0], widths: [54.0, 86.0, 196.0], gains: [0.77, 2.5, 1.35],
+        roll: 0.68, even: 0.88, floor: 0.28, cutoff: 2820.0, attack: 0.068, release: 0.172, air_hz: 1280.0, air: 0.063,
+        scoop: 34.0, vibrato: 7.0, rate: 4.89
+    }
+    // Tenor sax
+    HeldPlayer {
+        source: .Reed, centers: [383.0, 799.0, 2150.0], widths: [170.0, 236.0, 566.0], gains: [0.55, 1.36, 1.70],
+        roll: 0.82, even: 1.45, cutoff: 4160.0, attack: 0.061, release: 0.196, air_hz: 2120.0, air: 0.091,
+        scoop: -95.0, vibrato: 21.0, rate: 5.07
+    }
+    // Trumpet
+    HeldPlayer {
+        source: .Lip, centers: [620.0, 1470.0, 2540.0], widths: [281.0, 500.0, 860.0], gains: [0.50, 1.52, 1.35],
+        roll: 0.72, cutoff: 7330.0, attack: 0.031, release: 0.126, air_hz: 3720.0, air: 0.03,
+        scoop: -38.0, vibrato: 10.3, rate: 5.77
+    }
+    // Cup mute
+    HeldPlayer {
+        source: .Lip, centers: [865.0, 1560.0, 3160.0], widths: [82.0, 167.0, 268.0], gains: [1.48, 1.87, 1.26],
+        roll: 0.53, floor: 0.1, cutoff: 4820.0, attack: 0.023, release: 0.095, air_hz: 3290.0, air: 0.068,
+        scoop: -72.0, vibrato: 22.0, rate: 5.14
+    }
+    // Flugelhorn
+    HeldPlayer {
+        source: .Lip, centers: [365.0, 847.0, 2040.0], widths: [124.0, 321.0, 480.0], gains: [0.60, 1.43, 0.76],
+        roll: 1.07, cutoff: 3180.0, attack: 0.068, release: 0.211, air_hz: 2530.0, air: 0.059,
+        scoop: -56.0, vibrato: 16.0, rate: 4.8
+    }
+    // French horn
+    HeldPlayer {
+        source: .Lip, centers: [245.0, 443.0, 1150.0], widths: [125.0, 193.0, 353.0], gains: [0.78, 1.26, 1.20],
+        roll: 0.82, cutoff: 2390.0, attack: 0.139, release: 0.305, air_hz: 1370.0, air: 0.034,
+        scoop: -32.0, vibrato: 4.3, rate: 4.6
+    }
+    // Trombone
+    HeldPlayer {
+        source: .Lip, centers: [320.0, 682.0, 1390.0], widths: [136.0, 301.0, 640.0], gains: [0.63, 1.72, 1.38],
+        roll: 0.70, even: 1.16, cutoff: 4840.0, attack: 0.058, release: 0.18, air_hz: 1910.0, air: 0.052,
+        scoop: -87.0, vibrato: 8.2, rate: 4.51
+    }
+    // Tuba
+    HeldPlayer {
+        source: .Lip, centers: [116.0, 302.0, 617.0], widths: [74.0, 140.0, 176.0], gains: [0.75, 1.80, 0.65],
+        roll: 0.91, cutoff: 1630.0, attack: 0.109, release: 0.29, air_hz: 945.0, air: 0.092,
+        scoop: 36.0, vibrato: 4.5, rate: 3.9
+    }
+    // Soprano
+    HeldPlayer {
+        source: .Throat, centers: [460.0, 1080.0, 2940.0], target: [887.0, 1330.0, 2890.0],
+        widths: [78.0, 87.0, 141.0], gains: [2.1, 1.48, 0.94],
+        roll: 0.92, floor: 0.075, cutoff: 5480.0, attack: 0.132, release: 0.36, air_hz: 3910.0, air: 0.059,
+        scoop: -51.0, vibrato: 33.0, rate: 5.86
+    }
+    // Alto
+    HeldPlayer {
+        source: .Throat, centers: [315.0, 921.0, 2420.0], target: [544.0, 989.0, 2540.0],
+        widths: [69.0, 91.0, 135.0], gains: [2.3, 1.06, 0.63],
+        roll: 1.02, floor: 0.048, cutoff: 4080.0, attack: 0.18, release: 0.423, air_hz: 2840.0, air: 0.087,
+        scoop: -23.0, vibrato: 19.5, rate: 5.01
+    }
+    // Tenor
+    HeldPlayer {
+        source: .Throat, centers: [556.0, 1730.0, 2460.0], target: [734.0, 1094.0, 2590.0],
+        widths: [64.0, 92.0, 141.0], gains: [2.0, 1.15, 1.47],
+        roll: 0.76, floor: 0.051, cutoff: 4830.0, attack: 0.103, release: 0.263, air_hz: 3240.0, air: 0.041,
+        scoop: -68.0, vibrato: 28.0, rate: 5.34
+    }
+    // Bass chant
+    HeldPlayer {
+        source: .Throat, centers: [221.0, 1070.0, 1930.0], target: [420.0, 777.0, 2380.0],
+        widths: [44.0, 75.0, 111.0], gains: [1.7, 1.34, 0.72],
+        roll: 0.72, floor: 0.09, cutoff: 3090.0, attack: 0.223, release: 0.529, air_hz: 1190.0, air: 0.054,
+        scoop: 24.0, vibrato: 8.0, rate: 4.01
+    }
+]

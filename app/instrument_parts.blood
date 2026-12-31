@@ -30,7 +30,7 @@ priv const FILTER_STEPS: u64 = 80
 // Turning
 
 /// Where a setting is now: under the hand, on its lane, or as it was set.
-priv fn Model.value_now(m: Model, x: session.Device, index: u32) -> f64 {
+fn Model.value_now(m: Model, x: session.Device, index: u32) -> f64 {
     let stored = if index.to_u64() < x.params.len() { x.params[index.to_u64()] } else { 0.0 }
     m.led(m.setting_control(x.id, index)) ?? stored
 }
@@ -47,10 +47,13 @@ pub fn Model.step_setting(mut m: Model, id: u32, index: u32, steps: f64, fine: b
     let _ = write_setting(mut m, id, index, to)
 }
 
+// A range in pixels that a drag can go over. Below zero it goes the other way.
+priv fn drag_span(x: f64) -> f64 { if x < 0.0 { std.f64.min(-1.0, x) } else { std.f64.max(1.0, x) } }
+
 /// Moves what a handle holds by the way the pointer has gone since the press.
 pub fn Model.drag_handle(mut m: Model, id: u32, across: Option<u32>, up: Option<u32>, d: Drag, t: Touch) {
     let slow = if d.shift { 0.1 } else { 1.0 }
-    for (index, way) in [(across, (t.x - d.x) / std.f64.max(1.0, t.width)), (up, (d.y - t.y) / std.f64.max(1.0, t.height))] {
+    for (index, way) in [(across, (t.x - d.x) / drag_span(t.width)), (up, (d.y - t.y) / drag_span(t.height))] {
         let .Some(i) = index else { continue }
         let .Some((p, stored)) = m.setting(id, i) else { continue }
         let held = m.held_from(m.setting_control(id, i))
@@ -116,7 +119,7 @@ priv fn typing_here(e: Edit, id: u32, index: u32) -> bool {
 // The name's colour, as beside a slider.
 fn Model.name_ink(m: Model, x: session.Device, index: u32) -> u32 {
     let of = m.setting_control(x.id, index)
-    if setting_idle(x, index) { OFF_TEXT } else if m.song.lane(of).is_some() || m.song.mover(of).is_some() || m.song.motion(of).is_some() { LINK } else { TEXT }
+    if setting_idle(x, index) || m.waiting(x, index).is_some() { OFF_TEXT } else if m.song.lane(of).is_some() || m.song.mover(of).is_some() || m.song.motion(of).is_some() { LINK } else { TEXT }
 }
 
 /// A round control, `KNOB_H` high. `name` may be shorter than the setting's own, which a screen reader says. The arc shows
@@ -128,7 +131,7 @@ pub fn knob(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u32, name: 
     let led = m.led(of)
     let now = led ?? stored
     let motion = m.swing(of, now)
-    let bar = m.control_ink(.Some(of), FILL)
+    let bar = if m.waiting(x, index).is_some() { BUTTON_EDGE } else { m.control_ink(.Some(of), FILL) }
     v.stack_at("knob", index.to_u64(), ui.Box { w: px(w), h: px(KNOB_H) }) { mut v =>
         let ink = m.name_ink(x, index)
         write(mut v, name, 0.0, 0.0, w, 14.0, ink, ui.Font.aligned(11.0, 0, .Center))
@@ -147,7 +150,7 @@ pub fn knob(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u32, name: 
             c.line(ui.canvas.Pt.new((w / 2.0 + 5.0 * sx).to_f32(), (DIAL_Y + 5.0 * sy).to_f32()),
                 ui.canvas.Pt.new((w / 2.0 + 17.0 * sx).to_f32(), (DIAL_Y + 17.0 * sy).to_f32()), ui.canvas.StrokeStyle { width: 2.5, ink: rgb(TEXT) })
             if motion is .Some(way) {
-                sweep(mut c, middle, 20.0, travel_of(p, way.low), travel_of(p, way.high), 2.0, ON)
+                sweep(mut c, middle, 20.0, travel_of(p, way.low), travel_of(p, way.high), 2.0, LINK)
                 if way.now is .Some(here) { sweep(mut c, middle, 20.0, travel_of(p, here) - 0.015, travel_of(p, here) + 0.015, 4.0, RED) }
             } else if led is .Some(here) { sweep(mut c, middle, 20.0, 0.0, travel_of(p, here), 2.0, bar) }
         })
@@ -307,6 +310,8 @@ pub fn envelope_box(mut v: ui.View<Msg>, m: Model, x: session.Device, e: Envelop
             paper(mut v, w, tall)
             let straight = x.kind == catalog.GRANULAR
             let floor = envelope_y(0.0, tall)
+            // Where the key is let go.
+            if e.release.is_some() { block(mut v, std.f64.round(line[3].0), 1.0, 1.0, tall - 2.0, rgb(MAP_VIEW)) }
             if x.on { v.canvas_static("ground", ui.Size { w: w.to_f32(), h: tall.to_f32() }, |mut c| {
                 let at = line[0].0 + SHADE_W / 2.0
                 while at < line[4].0 {
@@ -315,8 +320,6 @@ pub fn envelope_box(mut v: ui.View<Msg>, m: Model, x: session.Device, e: Envelop
                     at += SHADE_W
                 }
             }) }
-            // Where the key is let go.
-            if e.release.is_some() { block(mut v, std.f64.round(line[3].0), 1.0, 1.0, tall - 2.0, rgb(MAP_VIEW)) }
             v.canvas_static("line", ui.Size { w: w.to_f32(), h: tall.to_f32() }, |mut c| { join(mut c, envelope_curve(line, straight), if x.on { LINK } else { RULE }) })
             let high = tall - 20.0
             if e.release is .Some(_) { picture_handle(mut v, m, id, 0, line[4].0, line[4].1, e.release, .None, each, high) }
@@ -389,7 +392,7 @@ pub fn wave_box(mut v: ui.View<Msg>, key: str, values: [f64], look: WaveLook, w:
             let each = (w - 2.0) / std.num.max(1, values.len()).to_f64()
             for i in 0..values.len() {
                 let tall = (h - 4.0) * tame(values[i], 0.0)
-                block(mut v, 1.0 + each * i.to_f64(), h - 1.0 - tall, std.f64.max(1.0, each - 1.0), tall, rgb(ON))
+                block(mut v, 1.0 + each * i.to_f64(), h - 1.0 - tall, std.f64.max(1.0, each - 1.0), tall, rgb(LINK))
             }
         } else { wave_line(mut v, values, w, h, LINK) }
     }

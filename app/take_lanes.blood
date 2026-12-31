@@ -5,6 +5,8 @@ namespace app;
 
 /// Height of the lane of one take. The last pixel is the line under it.
 pub const TAKE_H: f64 = 34.0
+// How near a cut a press has to be to move it, in a lane that plays on neither side of it.
+priv const SILENT_EDGE_PX: f64 = 1.5
 // Height of the strip over a place that is marked as good or bad.
 priv const MARK_H: f64 = 5.0
 // How much of the colour is left where a take does not play.
@@ -37,14 +39,14 @@ pub enum TakeMsg {
 }
 
 /// How many lanes a track has: as many as takes show of its clip with the most.
-priv fn take_count(m: Model, track: u32) -> u32 {
+pub fn Model.take_count(m: Model, track: u32) -> u32 {
     let most = 0u32
     for c in m.song.project().clips { if c.track == track { most = std.num.max(most, m.song.shown_takes(c).len().to_u32()) } }
     most
 }
 
 /// How high the lanes of an open track's takes are together.
-pub fn Model.takes_h(m: Model, track: u32) -> f64 { if !m.reduced() && m.takes_open.contains(track) { take_count(m, track).to_f64() * TAKE_H } else { 0.0 } }
+pub fn Model.takes_h(m: Model, track: u32) -> f64 { if !m.reduced() && m.takes_open.contains(track) { m.take_count(track).to_f64() * TAKE_H } else { 0.0 } }
 
 /// Whether the lanes of a track's takes are in sight.
 pub fn Model.shows_takes(m: Model, track: u32) -> bool { !m.is_folded(track) && m.takes_h(track) > 0.0 }
@@ -58,7 +60,7 @@ pub fn Model.takes_track(m: Model) -> Option<u32> {
 // The clip whose takes the heads of the lanes name.
 priv fn Model.lane_clip(m: Model, track: u32) -> Option<session.Clip> {
     if m.takes_track() == .Some(track) && m.song.clip(m.picked[0]) is .Some(c) { return .Some(c.to_owned()) }
-    let most = take_count(m, track).to_u64()
+    let most = m.take_count(track).to_u64()
     for c in m.song.project().clips { if c.track == track && c.takes.is_some() && m.song.shown_takes(c).len() == most { return .Some(c.clone()) } }
     .None
 }
@@ -73,7 +75,7 @@ pub fn Model.on_takes(mut m: Model, msg: TakeMsg) {
                 m.takes_open.retain { x => x != id }
                 return
             }
-            if take_count(m, id) == 0 { m.notice = NO_TAKES; return }
+            if m.take_count(id) == 0 { m.notice = NO_TAKES; return }
             m.takes_open.push(id)
             if m.is_folded(id) { m.fold(id, false) }
         }
@@ -121,6 +123,16 @@ priv fn piece_at(m: Model, track: u32, beat: f64) -> Option<session.Clip> {
     .None
 }
 
+// How near a press has to be to the cut between two pieces to move it. The next part often begins where the last one ends, in the
+// lane of a third take. There only the cut itself moves it.
+priv fn Model.seam_reach(m: Model, c: session.Clip, other: u32, y: f64) -> f64 {
+    let lane = m.song.lane_take(c, std.f64.floor(std.f64.max(0.0, y) / TAKE_H).to_u32())
+    let beside = if m.song.clip(other) is .Some(x) && x.takes is .Some(t) { Option<u32>.Some(t.take) } else { Option<u32>.None }
+    let here = if c.takes is .Some(t) { Option<u32>.Some(t.take) } else { Option<u32>.None }
+    let near = if lane.is_some() && (lane == here || lane == beside) { m.reach(EDGE_PX, 16.0) } else { m.reach(SILENT_EDGE_PX, 6.0) }
+    std.f64.min(near, (c.end(m.bpm()) - c.start) * m.zoom / 4.0)
+}
+
 /// What is under a point of the lanes; `y` counts from the top of the first one.
 pub fn Model.grab_take(m: Model, track: u32, x: f64, y: f64) -> Grab {
     let beat = m.beat_at(x)
@@ -128,9 +140,9 @@ pub fn Model.grab_take(m: Model, track: u32, x: f64, y: f64) -> Grab {
     if piece_at(m, track, beat) is .Some(c) {
         let row = m.song.take_pieces(c.id)
         let k = row.find_index({ id => id == c.id }) ?? 0
-        let edge = std.f64.min(m.reach(EDGE_PX, 16.0), (c.end(bpm) - c.start) * m.zoom / 4.0)
-        if k > 0 && m.x_of(beat) - m.x_of(c.start) < edge { return .Seam { left: row[k - 1] } }
-        if k + 1 < row.len() && m.x_of(c.end(bpm)) - m.x_of(beat) <= edge { return .Seam { left: c.id } }
+        let (before, after) = (if k > 0 { row[k - 1] } else { 0 }, if k + 1 < row.len() { row[k + 1] } else { 0 })
+        if before != 0 && m.x_of(beat) - m.x_of(c.start) < m.seam_reach(c, before, y) { return .Seam { left: before } }
+        if after != 0 && m.x_of(c.end(bpm)) - m.x_of(beat) <= m.seam_reach(c, after, y) { return .Seam { left: c.id } }
     }
     .TakeLane { track, take: std.f64.floor(std.f64.max(0.0, y) / TAKE_H).to_u32() }
 }
@@ -139,40 +151,44 @@ pub fn Model.grab_take(m: Model, track: u32, x: f64, y: f64) -> Grab {
 priv fn drag_take(mut m: Model, d: Drag, track: u32, take: u32, t: Touch) {
     let a = magnet(m, d, [], d.beat, 0.0, m.marker, t.alt)
     let b = std.f64.min(session.MAX_BEATS, magnet(m, d, [], m.beat_at(t.x), 0.0, m.marker, t.alt))
-    play_take(mut m, track, take, std.f64.min(a, b), std.f64.max(a, b))
+    play_take(mut m, track, take, std.f64.min(a, b), std.f64.max(a, b), d.alone)
 }
 
-priv fn play_take(mut m: Model, track: u32, take: u32, from: f64, to: f64) {
-    if !m.song.play_take(track, take, from, to) { return }
+priv fn play_take(mut m: Model, track: u32, take: u32, from: f64, to: f64, alone: bool) {
+    let others = if alone { [] } else { m.song.joined_tracks(track) }
+    if !m.song.play_take_together(track, others, take, from, to) { return }
     // The part that now plays it is the selection, for the arrow keys.
     pick_piece(mut m, track, (from + to) / 2.0)
+    if alone && !m.picked.is_empty() { m.picked.truncate(1) }
 }
 
 priv fn pick_piece(mut m: Model, track: u32, beat: f64) {
     m.range = .None
     m.on_track = false
     m.track = .Some(track)
-    m.picked = if piece_at(m, track, beat) is .Some(c) { [c.id] } else { [] }
+    m.picked = if piece_at(m, track, beat) is .Some(c) { m.with_twins([c.id]) } else { [] }
 }
 
 /// Moves a seam with the pointer.
 priv fn drag_seam(mut m: Model, d: Drag, left: u32, t: Touch) {
     let .Some(c) = clip_of(d, left) else { return }
     let old = c.end(d.bpm)
-    let _ = m.song.move_seam(left, magnet(m, d, [], old + m.beat_at(t.x) - d.beat, 0.0, old, t.alt))
+    let others = if d.alone { [] } else { m.song.joined_tracks(c.track) }
+    let to = magnet(m, d, [], old + m.beat_at(t.x) - d.beat, 0.0, old, t.alt)
+    let _ = m.song.move_seam_together(left, others, to)
 }
 
 /// A double click plays the take in all of the piece under it.
 priv fn fill_take(mut m: Model, track: u32, take: u32, beat: f64) {
-    if piece_at(m, track, beat) is .Some(c) { play_take(mut m, track, take, c.start, c.end(m.bpm())) }
+    if piece_at(m, track, beat) is .Some(c) { play_take(mut m, track, take, c.start, c.end(m.bpm()), false) }
 }
 
 /// Changes the take of the selected part to the one in the lane above or below. False if its lanes are not in sight.
 pub fn Model.step_take(mut m: Model, down: bool) -> bool {
-    if m.picked.len() != 1 { return false }
-    let .Some(c) = m.song.clip(m.picked[0]) else { return false }
+    let .Some(id) = m.sole_clip() else { return false }
+    let .Some(c) = m.song.clip(id) else { return false }
     if c.takes.is_none() || !m.shows_takes(c.track) { return false }
-    if m.near_take(c, down) is .Some(take) { let _ = m.song.choose_take(m.picked[0], take) }
+    if m.near_take(c, down) is .Some(take) { let all = m.whole(id); let _ = m.song.choose_take_together(all, take) }
     true
 }
 
@@ -180,7 +196,7 @@ pub fn Model.step_take(mut m: Model, down: bool) -> bool {
 
 // The lanes in sight of a row whose first lane begins at `top`.
 priv fn lanes_in_sight(m: Model, track: u32, top: f64) -> (u32, u32) {
-    let last = take_count(m, track)
+    let last = m.take_count(track)
     let from = std.f64.clamp(std.f64.floor(-top / TAKE_H), 0.0, last.to_f64()).to_u32()
     (from, std.f64.clamp(std.f64.ceil((m.lanes_h() - top) / TAKE_H), from.to_f64(), last.to_f64()).to_u32())
 }

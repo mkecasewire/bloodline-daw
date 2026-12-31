@@ -93,6 +93,8 @@ test "a switch keeps its menu for the right button while it is explained" {
 test "the steps of a pattern are explained and can still be drawn" {
     let (r, id) = steps_rig()
     r.m.explain.on = true
+    // Without it a step's move does nothing, and the text says so first.
+    assert r.m.song.set_device_param(id, catalog.STEP_MOVES, 1.0)
     r.redraw()
     for (name, index) in [("Step 2 level", catalog.STEP_LEVELS), ("Step 3 move", catalog.STEP_WAYS), ("Step 4 tied", catalog.STEP_TIES)] {
         rest_on(mut r, name)
@@ -214,4 +216,31 @@ test "the list of files ends with a row that can be hit" {
         } }
         assert seen > 5
     }
+}
+
+test "an explanation goes with its control, also when the pointer stays where it is" {
+    let r = taught(1440.0, 900.0)
+    r.m.picked = [r.m.song.project().clips[0].id]
+    rest_on(mut r, "Threshold")
+    assert !shown_text(r).is_empty()
+    // The clip shows below once the effects are closed, so there is still room for a text.
+    on(mut r.m, .CloseEffects, ui.Cmds.new())
+    r.redraw()
+    assert r.m.dock.is_none() && r.m.explain_h() > 0.0 && shown_text(r).is_empty()
+    // The same by the keyboard.
+    r.m.show_effects(r.m.song.project().tracks[0].id)
+    r.redraw()
+    r.tab_to("Ratio")
+    assert !shown_text(r).is_empty()
+    on(mut r.m, .CloseEffects, ui.Cmds.new())
+    r.redraw()
+    assert shown_text(r).is_empty()
+    // A control that stays keeps its text, and a mixer that is left takes it along.
+    r.m.mixer = true
+    r.redraw()
+    rest_on(mut r, "Mute A")
+    r.click_on(0, "Mute A")
+    assert shown_text(r) == (r.m.explanation(.Mute) ?? "?")
+    r.key(0, 109.0)
+    assert !r.m.mixer && shown_text(r).is_empty()
 }

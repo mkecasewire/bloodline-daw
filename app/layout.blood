@@ -19,7 +19,7 @@ priv const TALL_INSTRUMENT_H: f64 = 480.0
 
 // One track stays in view above it.
 priv fn Model.tallest_instrument(m: Model) -> f64 {
-    std.f64.max(m.normal_dock(), std.f64.min(TALL_INSTRUMENT_H, m.h - m.lanes_y() - ROW_H - MAIN_H - m.status_h() - m.macros_h()))
+    std.f64.max(m.normal_dock(), std.f64.min(TALL_INSTRUMENT_H, m.h - m.lanes_y() - ROW_H - MAIN_H - m.status_h() - m.panel_keys_h() - m.macros_h()))
 }
 
 /// The height of an instrument's panel, without the macros.
@@ -65,6 +65,19 @@ pub fn Model.set_height(mut m: Model, id: u32, h: f64) {
     let now = std.f64.clamp(h, FOLD_H, MAX_ROW_H)
     let old = m.heights.get_cloned(id) ?? Height { now: ROW_H, open: ROW_H }
     m.heights.insert(id, Height { now, open: if now < OPEN_H { old.open } else { now } })
+}
+
+/// Gives a track that was just added its height; see `rows_added`.
+pub fn Model.row_added(mut m: Model, id: u32) { m.rows_added([id]) }
+
+/// Gives tracks that were just added their height: folded if all others are. An undone track may have had the same id.
+pub fn Model.rows_added(mut m: Model, ids: [u32]) {
+    let others = [t.id for t in m.song.project().tracks if !ids.any({ x => x == t.id })]
+    let folded = !others.is_empty() && !others.view_of().any({ id => !m.is_folded(id) })
+    for id in ids {
+        m.heights.remove(id)
+        if folded { m.set_height(id, FOLD_H) }
+    }
 }
 
 /// Folds or opens a track, or does the same to all of them.
@@ -197,17 +210,17 @@ pub fn Model.on_lanes(m: Model, x: f64, y: f64) -> bool {
     !m.mixer && !m.launch.open && x >= m.timeline_x() && x < m.w - m.heads_w() && y >= m.lanes_y() && y < m.lanes_y() + m.lanes_h()
 }
 
-/// Keeps the view inside the song: scrolling stops where the last clip or the loop ends.
+/// Keeps the view inside the song: scrolling stops where the last clip or the loop ends, or a change that is shown there.
 pub fn Model.clamp_view(mut m: Model) {
     m.zoom = std.f64.clamp(m.zoom, MIN_ZOOM, MAX_ZOOM)
-    m.left = std.f64.clamp(m.left, 0.0, m.end())
+    m.left = std.f64.clamp(m.left, 0.0, if m.change_place() is .Some((_, to)) { std.f64.max(m.end(), to) } else { m.end() })
     m.top = std.f64.clamp(m.top, 0.0, m.lowest())
     m.clamp_desk()
 }
 
 /// Shows the whole song.
 pub fn Model.fit(mut m: Model) {
-    let length = m.song.project().length()
+    let length = std.f64.max(m.song.project().length(), m.video_end())
     if length <= 0.0 || m.timeline_w() <= 0.0 { return }
     m.left = 0.0
     m.zoom = m.timeline_w() / (length * 1.04)
@@ -226,13 +239,20 @@ pub fn Model.zoom_at(mut m: Model, x: f64, factor: f64) {
 /// The browser's wheel over the surface; true when the timeline used it. See `app_wheel`.
 pub fn Model.wheel(mut m: Model, x: f64, y: f64, dx: f64, dy: f64, mods: u32) -> bool {
     if !x.is_finite() || !y.is_finite() || !dx.is_finite() || !dy.is_finite() { return false }
+    if m.stage.on { return true }
     if m.menu is .PaintOut { return m.wheel_paint(x, y, dx, dy, mods) }
+    if m.menu is .Pencil { return m.wheel_pencil(x, dx, dy, mods) }
     if m.menu is .Tracks { return m.wheel_tracks(dy) }
     if m.menu is .Find { return m.wheel_find(dy) }
     if m.menu is .SoundBrowser { return m.wheel_sounds(dy) }
-    if m.menu is .Versions && m.scroll_compared(m.wheel_rows(dy, 15.0)) { return true }
+    if m.menu is .Similar { return m.wheel_similar(dy) }
+    if m.menu is .WhatChanged { m.scroll_changes(m.wheel_rows(dy, DIFF_H)); return true }
+    if m.menu is .Export && m.release.open { m.scroll_versions(m.wheel_rows(dy, VERSION_ROW_H)); return true }
+    if m.menu is .SongFiles { m.scroll_song_files(m.wheel_rows(dy, SONG_FILES_ROW_H)); return true }
     if m.menu is .Tidy { m.scroll_tidy(m.wheel_rows(dy, TIDY_ROW_H)); return true }
     if m.menu is .LoopPack { return m.wheel_loop_pack(dy) }
+    if m.menu is .ConvertFiles { return m.wheel_convert(dy) }
+    if m.menu is .Practice { m.scroll_practice(m.wheel_rows(dy, PRACTICE_ROW_H)); return true }
     if m.menu is .UndoSteps { m.scroll_steps(m.wheel_rows(dy, STEP_H)); return true }
     if m.menu is .Preferences { page: .Keyboard } { m.scroll_keys(m.wheel_rows(dy, ITEM_H)); return true }
     if m.menu is .LiveSets { return m.wheel_live_sets(dy) }
@@ -253,7 +273,7 @@ pub fn Model.wheel(mut m: Model, x: f64, y: f64, dx: f64, dy: f64, mods: u32) ->
     if m.wheel_notes(x, y, dx, dy, mods) { return true }
     if m.dock.is_some() && y >= m.h - m.status_h() - m.dock_h() && y < m.h - m.status_h() {
         if m.wheel_sample(x, y, dx, dy, mods) { m.stale = true; return true }
-        if x >= FILES_W && mods & 9 == 0 && m.wheel_handle(if dy == 0.0 { dx } else { dy }, mods & 2 != 0) {
+        if x >= FILES_W && mods & 9 == 0 && (m.wheel_handle(if dy == 0.0 { dx } else { dy }, mods & 2 != 0) || m.wheel_drawbar(if dy == 0.0 { dx } else { dy }, mods & 2 != 0)) {
             m.stale = true
             return true
         }

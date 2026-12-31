@@ -4,7 +4,8 @@
 
 A template gives you a song to change instead of an empty page. In an empty song, choose one in the middle of the screen or
 click **More styles…** for all of them. At any other time, click the song's name at the top left and choose
-**Project › New from template…**. Bloodline asks before it replaces a song that has tracks and is not saved.
+**Project › New from template…**. It opens as a new song, and the one you had stays in **Project › Songs…**. If this browser
+could not save that one, Bloodline asks first.
 
 Click **Listen** beside a template to hear its main part before you choose. Your own song stops for that and does not change.
 
@@ -50,10 +51,10 @@ recording itself stays clean, so you can choose another amp later. Use headphone
 2. Speak at a normal distance and keep the peaks around −12 dB. The effects bring speech to about −16 LUFS, which is
    what many podcast services ask for. Check it with **Loudness**.
 3. The music goes down by itself while you speak and is gone when **Talk** begins. For music at the end, copy its clips there
-   and raise the volume line of **Music**.
+   or drop a file on **Music**: it goes down under the voices too.
 
 A template is an ordinary song once it is open: rename, move or delete anything. **Undo** right
-after choosing one leaves an empty song. Your old song is in **Project › Earlier versions…** if it was saved.
+after choosing one leaves an empty song. Your old song is in **Project › Songs…**.
 
 ## Keep your own templates
 

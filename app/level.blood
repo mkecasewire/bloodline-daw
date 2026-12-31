@@ -28,7 +28,7 @@ pub fn grab_level(m: Model, c: session.Clip, x: f64, y: f64, line: bool) -> Opti
         return if std.f64.abs(down - level_y(level, tall)) <= LINE_PX { .Some(.AddLevel { clip: c.id }) } else { .None }
     }
     let best: Option<Grab> = .None
-    let least = m.reach(DOT_PX, 18.0)
+    let least = m.reach(DOT_PX, FINGER_PX)
     for i in 0..c.line.len() {
         let (at, level) = (c.line[i].at - c.offset, c.line[i].level)
         if at < 0.0 || at > c.dur { continue }
@@ -39,7 +39,7 @@ pub fn grab_level(m: Model, c: session.Clip, x: f64, y: f64, line: bool) -> Opti
         }
     }
     if best.is_some() { return best }
-    let near = m.reach(REACH_PX, 18.0)
+    let near = m.reach(REACH_PX, FINGER_PX)
     for i in 0..c.line.len() {
         if m.bow_at(c, i) is .Some((hx, hy)) && std.f64.abs(hx - x) <= near && std.f64.abs(hy - down) <= near { return .Some(.BendLevel { clip: c.id, point: i }) }
     }
@@ -124,9 +124,11 @@ pub fn paint_level(mut v: ui.View<Msg>, m: Model, c: session.Clip, y: f64, mut l
 }
 
 /// Puts the result of a clip tool into its clip, as one undo step. Reverse turns the level line with the sound.
+/// A wave drawn by hand is for one clip only, so that clip no longer changes together with its linked copies.
 pub fn take_result(mut m: Model, clip: u32, sample: u32, offset: f64, dur: f64) -> bool {
     if m.finish_delete(clip, sample) is .Some(done) { return done }
     m.song.begin()
+    if m.menu is .Pencil { let _ = m.song.unlink_clips([clip]) }
     if !m.song.replace_audio(clip, sample, offset, dur) { m.song.cancel(); return false }
     if m.tool.request.contains("\"edit\":\"Reverse\"") { let _ = m.song.turn_line(clip) }
     m.song.commit()

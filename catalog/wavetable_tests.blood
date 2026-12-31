@@ -37,6 +37,6 @@ test "every sound has a group, and the new ones stand together by group" {
 }
 
 test "the tables keep their numbers" {
-    for (i, name) in [(0u64, "Saw"), (19, "Air"), (20, "Recording"), (21, "Four vowels"), (32, "Plucked string")] { assert WT_TABLES[i] == name }
+    for (i, name) in [(0u64, "Saw"), (19, "Air"), (20, "Own table"), (21, "Four vowels"), (32, "Plucked string")] { assert WT_TABLES[i] == name }
     for index in [WT_TABLE_A, WT_TABLE_B] { assert param(WAVETABLE, index) is .Some(p) && p.max == (WT_TABLES.len() - 1).to_f64() && p.split == WT_RECORDING.to_f64() }
 }

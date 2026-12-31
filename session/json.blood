@@ -2,7 +2,7 @@
 namespace session
 
 // Rises with every new stored field, because decoding skips unknown ones without a word.
-priv const VERSION: u64 = 95
+priv const VERSION: u64 = 128
 /// Largest project file, in bytes.
 pub const MAX_FILE: u64 = 117440512
 // Added to the version of a song without its long settings, so that nothing opens it as if it were whole.
@@ -29,6 +29,8 @@ priv struct SavedSample {
     bpm: f64 = 0.0
     @std.Json(omit_empty)
     beats: Vec<BeatPart> = []
+    @std.Json(omit_empty)
+    click: Option<bool> = .None
     // Base64 of the finest peak level.
     peaks: str
 }
@@ -80,7 +82,7 @@ priv fn encoded(s: Session, p: Project) -> str { written(s, p, move with_texts(s
 
 priv fn written(s: Session, p: Project, move project: Project, version: u64) -> str {
     let samples = [SavedSample {
-        id: x.id, name: x.name.clone(), channels: x.channels, frames: x.frames, rate: x.rate, bpm: x.bpm, beats: x.beats.clone()
+        id: x.id, name: x.name.clone(), channels: x.channels, frames: x.frames, rate: x.rate, bpm: x.bpm, beats: x.beats.clone(), click: if x.click { .Some(true) } else { .None }
         peaks: std.enc.base64_str(x.levels[0], .Standard)
     } for x in s.samples if x.complete()]
     let renders = [x.clone() for x in s.stretches if x.frames > 0 && (!s.practising() || x.id < s.practice_from)]
@@ -106,6 +108,9 @@ pub fn Session.load(mut s: Session, json: [u8]) fails { LoadError } {
     for t in mut f.project.tracks { if version < 53 || t.instrument is .Some(d) && d.kind == catalog.SAMPLED { if t.instrument is .Some(d) { t.instrument = .Some(fill_instrument(d.clone())) } } }
     if version < 40 { for t in mut f.project.tracks { for d in mut t.effects { extend_arpeggiator(mut d) } } }
     if version < 82 { stretch_table_macros(mut f.project) }
+    // The wavetable got places for two tables of one's own.
+    if version < 101 { for t in mut f.project.tracks { if t.instrument is .Some(d) && d.kind == catalog.WAVETABLE { t.instrument = .Some(fill_instrument(d.clone())) } } }
+    if version < 101 { for d in mut f.project.mix_devices { if d.kind == catalog.WAVETABLE { d = fill_instrument(d.clone()) } } }
     let samples = load_samples(f.samples)?
     let curves: Vec<KeptCurves> = []
     let lists = load_lists(read_notes(json) catch {
@@ -128,6 +133,8 @@ pub fn Session.load(mut s: Session, json: [u8]) fails { LoadError } {
     let project = Project { others: [], ..f.project.clone() }
     fit_crossfades(samples, mut project)
     loosen(mut project)
+    prune_sheet(mut project)
+    prune_joined(mut project)
     if project.next_id > ID_CAP {
         let next_id: u32 = 1
         for t in project.tracks {
@@ -166,6 +173,7 @@ priv fn settings_before(kind: u32) -> u64 {
 /// Gives an instrument from an older file the settings that came later. Those of sampled instruments, which had 4 and then
 /// 13, stand before the zones, whose rows tell how many there are. They start where they change nothing.
 pub fn fill_instrument(move d: Device) -> Device {
+    if d.kind == catalog.WAVETABLE && d.samples.is_empty() { d.samples = Vec.filled<u32>(catalog.sample_count(d.kind).to_u64(), 0) }
     let had = settings_before(d.kind)
     // The synths got Pressure as their last setting after that.
     let last = catalog.pressure_setting(d.kind) == .Some(d.params.len().to_u32())
@@ -271,7 +279,7 @@ priv fn load_samples(saved: Vec<SavedSample>) -> Vec<Sample> fails { LoadError }
         let levels: Vec<Vec<u8>> = [move peaks]
         build_levels(mut levels)
         samples.push(Sample {
-            id: x.id, name: x.name.clone(), channels: x.channels, frames: x.frames, rate: x.rate, bpm: x.bpm, beats: x.beats.clone(), fed: x.frames
+            id: x.id, name: x.name.clone(), channels: x.channels, frames: x.frames, rate: x.rate, bpm: x.bpm, beats: x.beats.clone(), click: x.click == .Some(true), fed: x.frames
             lo: std.f32.INFINITY, hi: std.f32.NEG_INFINITY, levels
         })
     }
@@ -297,6 +305,7 @@ priv fn check_project(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>) fa
     for t in p.tracks { for x in t.sends { ids.push(x.id) } }
     for d in all_devices(p) { ids.push(d.id) }
     for r in p.rows { ids.push(r.id) }
+    for l in p.links { ids.push(l.id) }
     for x in p.markers { ids.push(x.id) }
     for c in p.cells { if c.clip is .Some(x) { ids.push(x.id) } }
     for id in ids { check(valid_item_id(id) && id < p.next_id, "invalid id")? }
@@ -325,6 +334,7 @@ priv fn check_project(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>) fa
             check(d.key == 0, "an effect has an invalid key")?
         }
         check_effects(t.effects, samples, t.kind == TRACK)?
+        check_branches(t.effects)?
         if t.frozen is .Some(f) {
             check(t.kind == TRACK && f.bpm.is_valid(), "invalid frozen track")?
             let .Some(k) = sample_index(samples, f.sample) else { fail LoadError { reason: "a frozen track lacks its audio" } }
@@ -332,7 +342,9 @@ priv fn check_project(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>) fa
         }
     }
     check_effects(p.main_effects, samples, false)?
+    check_branches(p.main_effects)?
     for d in all_devices(p) { check(d.key == 0 || track_index(p, d.key).is_some(), "an effect follows a missing track")? }
+    for d in all_devices(p) { check(d.key == 0 || !catalog.takes_notes(d.kind) || kind_of(p, d.key) == .Some(TRACK), "an effect takes notes from a track that has none")? }
     check(returns_fit(p), "a return feeds itself")?
     check(keys_fit(p), "a track follows itself")?
     check(layers_fit(p), "a track takes notes from a track that cannot give them")?
@@ -365,8 +377,11 @@ priv fn check_project(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>) fa
     check_markers(p)?
     check_chords(p)?
     check_lyrics(p)?
+    check_credits(p)?
     check_macros(p)?
+    check_links(p)?
     check_crossfader(p)?
+    check(p.sheet is .None || p.sheet is .Some(x) && valid_sheet(x), "invalid choices for printed notes")?
     check(p.tuning is .None || p.tuning is .Some(t) && t.is_valid(), "invalid tuning")?
     check_mixes(p, samples)?
     if p.video is .Some(v) { check(valid_video(v), "invalid video")? }

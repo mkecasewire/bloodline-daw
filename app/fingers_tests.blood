@@ -1,7 +1,7 @@
 /// Fingers: what a place does for one, the buttons that stand in for keys, and the window when it is narrow.
 namespace app;
 
-priv fn Rig.finger(mut r: Rig, w: f64, h: f64) {
+fn Rig.finger(mut r: Rig, w: f64, h: f64) {
     r.m.fingers.on = true
     r.m.fingers.now = true
     r.m.w = w
@@ -44,6 +44,44 @@ test "a finger takes hold of the end of a clip from further away than the mouse"
     assert r.m.grab_lane(end - 12.0, LANES_Y + 45.0) is .Edge { right: true, .. }
     r.m.fingers.now = false
     assert !(r.m.grab_lane(end - 12.0, LANES_Y + 45.0) is .Edge { .. })
+}
+
+test "a finger reaches 22 pixels to both sides of the end of a clip, and the mouse as far as before" {
+    let r = Rig.new()
+    r.finger(1440.0, 900.0)
+    // The first clip ends at beat 4 and leaves room behind it.
+    let end = r.m.timeline_x() + 4.0 * r.m.zoom
+    let y = LANES_Y + 7.0
+    for x in [end - 20.0, end + 20.0] { assert r.m.grab_lane(x, y) is .Edge { right: true, .. } && r.m.zone(x, y) == ZONE_HOLD }
+    assert r.m.grab_lane(end + 30.0, y) is .Lane && r.m.grab_lane(end + 20.0, LANES_Y + 45.0) is .Lane
+    r.m.fingers.now = false
+    assert r.m.grab_lane(end - 20.0, y) is .Header { .. } && r.m.grab_lane(end - 3.0, y) is .Edge { right: true, .. } && r.m.grab_lane(end + 1.0, y) is .Lane
+}
+
+test "a finger behind a note takes hold of its end, and draws there while Draw is on" {
+    let r = Rig.new()
+    r.finger(1440.0, 900.0)
+    r.m.marker = 4.0
+    r.m.new_notes(r.m.song.project().tracks[0].id)
+    r.redraw()
+    let .Some(n) = r.m.notes else { assert false; return }
+    let roll = n.roll
+    let y = 40.0
+    let list = [notes.Note { start: 1.0, length: 1.0, pitch: roll.pitch_at(y) }]
+    let end = roll.x_of(2.0)
+    roll.finger = true
+    roll.drawing = false
+    assert roll.hit_note(list, 0.0, end + 18.0, y) is .End { ix: 0 } && roll.hit_note(list, 0.0, end + 26.0, y) is .Empty
+    roll.drawing = true
+    assert roll.hit_note(list, 0.0, end + 18.0, y) is .Empty
+    roll.finger = false
+    assert roll.hit_note(list, 0.0, end + 2.0, y) is .Empty
+}
+
+test "only the pads of a kit have a menu for a finger that is held still" {
+    let r = pads_rig(1280.0, 720.0)
+    let (x, y, _, _) = r.control("Pad 7")
+    assert r.m.zone_for(1, x + 5.0, y + 5.0) == ZONE_PAD && r.m.zone_for(2, x + 5.0, y + 5.0) == ZONE_PRESS && r.m.zone_for(0, x + 5.0, y + 5.0) == ZONE_HOLD
 }
 
 test "a finger takes hold of a fade wherever its handle shows" {

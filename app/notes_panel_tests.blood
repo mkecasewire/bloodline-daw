@@ -273,7 +273,7 @@ test "selected note clips show over each other and one is edited" {
     let (r, first, second) = two_clips()
     let c = r.m.song.add_note_clip(r.m.song.project().tracks[1].id, "Third", 16.0, 4.0, [roll_note(0.0, 1.0, 72)]) ?? 0
     r.redraw()
-    for beat in [13.0f64, 17.0] { r.click(SHIFT, lane(beat, 1.0).0, LANES_Y + ROW_H + 7.0) }
+    for beat in [13.0f64, 17.0] { r.click(CTRL, lane(beat, 1.0).0, LANES_Y + ROW_H + 7.0) }
     assert r.m.picked.len() == 3 && r.m.notes is .Some(n) && n.clip == first && n.roll.clips.len() == 3
     // A click on a note of another clip goes over to that one, and changes nothing.
     r.look(13.0, view(r).1)
@@ -353,4 +353,42 @@ test "pressed keys, drawn notes and dragged notes are heard while they are held"
     r.m.notes = .None
     r.m.sound_written()
     assert r.asked_notes() == "-"
+}
+
+priv fn seen_time(r: Rig) -> (f64, f64) { if r.m.notes is .Some(n) { (n.roll.left, n.roll.beat_at(n.roll.grid_w())) } else { (0.0, 0.0) } }
+
+priv fn sees(r: Rig, from: f64, to: f64) -> bool { std.f64.abs(seen_time(r).0 - from) < 0.001 && std.f64.abs(seen_time(r).1 - to) < 0.001 }
+
+test "a clip made longer stays whole in view, unless only a part of it was, and Shift+W shows it whole" {
+    let r = writing()
+    let .Some(n) = r.m.notes else { assert false; return }
+    let clip = n.clip
+    assert sees(r, 4.0, 8.0)
+    assert r.m.song.trim_end(clip, 16.0)
+    r.redraw()
+    assert sees(r, 4.0, 16.0)
+    r.key(CTRL, 122.0)
+    r.redraw()
+    assert sees(r, 4.0, 8.0)
+    r.pick("Zoom +")
+    let (from, to) = seen_time(r)
+    assert to - from < 3.0 && r.m.song.trim_end(clip, 16.0)
+    r.redraw()
+    assert sees(r, from, to)
+    r.key(SHIFT, 119.0)
+    assert sees(r, 4.0, 16.0)
+}
+
+test "the open clip stays open after it is repeated, until a copy is clicked" {
+    let r = writing()
+    let .Some(n) = r.m.notes else { assert false; return }
+    let clip = n.clip
+    let y = strip(0.0)
+    r.drag(ALT | SHIFT, (at(8.0) - 2.0, y), (at(16.0), y))
+    let copies = r.m.picked.clone()
+    assert copies.len() == 2 && !copies.contains(clip) && r.m.notes is .Some(x) && x.clip == clip
+    r.redraw()
+    assert r.m.notes is .Some(x) && x.clip == clip && r.m.picked == copies
+    r.click(0, at(9.0), y)
+    assert r.m.notes is .Some(x) && x.clip == copies[0]
 }

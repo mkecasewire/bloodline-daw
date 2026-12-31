@@ -100,7 +100,7 @@ pub fn Engine.express(mut e: Engine, track: u32, key: u32, f: synth.Finger) -> b
     if key > 127 || !f.is_valid() { return false }
     let .Some(i) = e.current.strips.view_of().find_index({ s => s.id == track.to_u64() }) else { return false }
     let slot = e.current.players[i]
-    if slot == NO_UNIT || !synth.bends_each(e.players[slot].kind) { return false }
+    if slot == NO_UNIT || !catalog.bends_each(e.players[slot].kind) { return false }
     e.players[slot].hand[key.to_u64()] = f
     if e.players[slot].live[key.to_u64()] { let _ = e.players[slot].instrument.touch(key, true, f) }
     true

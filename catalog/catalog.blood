@@ -96,15 +96,27 @@ pub const LARGE_EQ: u32 = 38
 pub const SURROUND_WIDTH: u32 = 46
 /// Draws the volume over every beat.
 pub const VOLUME_SHAPE: u32 = 47
+/// Resonances of a hollow instrument.
+pub const BODY: u32 = 48
+/// Rides the level towards one loudness.
+pub const LEVELLER: u32 = 49
+/// Places the sound anywhere around a listener with headphones.
+pub const AROUND: u32 = 51
+/// Low cut, gate, compressor, tone, warmth and level in one.
+pub const STRIP: u32 = 50
+/// Up to sixteen echoes in time with the song, each drawn by itself.
+pub const TAPS: u32 = 52
 /// Every effect, in menu order.
-pub const EFFECTS: [u32; 47] = [
+pub const EFFECTS: [u32; 53] = [
     EQUALISER, COMPRESSOR, DELAY, REVERB, LIMITER,
     SATURATOR, CHORUS, FLANGER, PHASER, BITCRUSHER,
     GATE, DE_ESSER, STEREO_TOOL, TRANSIENT_SHAPER, GLITCH, DYNAMIC_EQ,
     AMP, MULTIBAND, ROOM, DUCKER, VOCODER, FILTER, ECHO,
     SPACE, PITCHER, SHIFTER, RESONATORS, TREMOLO, WORN, STEP_FX,
     WARMTH, DRUM_BUS, GRAINS, DISTORTION, LIVE_TUNE, ROTARY, SPECTRAL,
-    LARGE_EQ, BUS_GLUE, MAKE_ROOM, LIVE_CLEAN, DOUBLER, VOWEL, CLIPPER, SOFTEN, SURROUND_WIDTH, VOLUME_SHAPE,
+    LARGE_EQ, BUS_GLUE, MAKE_ROOM, LIVE_CLEAN, DOUBLER, VOWEL, CLIPPER, SOFTEN, SURROUND_WIDTH, VOLUME_SHAPE, BODY,
+    LEVELLER,
+    STRIP, AROUND, TAPS, SPLIT,
 ]
 
 /// Two oscillators and noise through a resonant low-pass filter, 16 voices.
@@ -129,6 +141,8 @@ pub const GRANULAR: u32 = 109
 pub const SAMPLED: u32 = 110
 /// A synth or drum machine outside the computer, played over MIDI. It is not in `INSTRUMENTS`, because the engine never runs it.
 pub const HARDWARE: u32 = 111
+/// Struck and bowed resonant bodies: bars, tubes, plates, bowls, bells, glass and tines.
+pub const STRUCK: u32 = 120
 /// Sings vowels by formant synthesis, one to eight singers for each note.
 pub const CHOIR: u32 = 113
 /// Two colours built from up to 128 harmonics.
@@ -149,13 +163,20 @@ pub const CHIP: u32 = 117
 pub const PHASEBEND: u32 = 122
 /// Accordion, harmonica and melodica.
 pub const REEDBOX: u32 = 123
+/// 90 calculated instruments by The Emonad Foundation; see `bloodsynth.blood`.
+pub const BLOODSYNTH: u32 = 124
+/// Six sine operators with the settings of the keyboards of 1983, which open `.syx` files.
+pub const SIX: u32 = 126
+/// Four waves in the corners of a square, and a point that wanders between them.
+pub const VECTOR: u32 = 128
 /// Sweeps that fit between two notes or parts.
 pub const TRANSITIONS: u32 = 119
 /// Every kind of instrument that the engine runs.
-pub const INSTRUMENTS: [u32; 21] = [
+pub const INSTRUMENTS: [u32; 25] = [
     SYNTH, SAMPLER, DRUMS, FM, WAVETABLE, ORGAN, PIANO,
     STRINGS, GRANULAR, SAMPLED, ACID, CHOIR, DRUM_SYNTH, WINDS,
-    ADDITIVE, CHIP, ACOUSTIC_KIT, TRANSITIONS, DRONE, PHASEBEND, REEDBOX,
+    ADDITIVE, CHIP, ACOUSTIC_KIT, TRANSITIONS, STRUCK, DRONE, PHASEBEND, REEDBOX, BLOODSYNTH, SIX,
+    VECTOR,
 ]
 
 /// One parameter of a kind. Its index is its position in `params`, and never changes.
@@ -221,6 +242,11 @@ pub fn kind_name(kind: u32) -> Option<str> {
         LIVE_CLEAN => .Some("Noise remover")
         VOWEL => .Some("Vowels")
         VOLUME_SHAPE => .Some("Volume shape")
+        BODY => .Some("Wooden body")
+        LEVELLER => .Some("Steady level")
+        SPLIT => .Some("Split")
+        STRIP => .Some("Channel strip")
+        TAPS => .Some("Drawn echoes")
         DOUBLER => .Some("Doubler")
         MAKE_ROOM => .Some("Make room")
         CLIPPER => .Some("Clipper")
@@ -231,6 +257,7 @@ pub fn kind_name(kind: u32) -> Option<str> {
         WARMTH => .Some("Bass and air")
         SPECTRAL => .Some("Freeze and blur")
         LARGE_EQ => .Some("Equaliser 8")
+        AROUND => .Some("Around the head")
         NOTE_ARPEGGIATOR => .Some("Arpeggiator")
         NOTE_CHORD => .Some("Chord")
         NOTE_SCALE => .Some("Scale")
@@ -244,6 +271,8 @@ pub fn kind_name(kind: u32) -> Option<str> {
         NOTE_PATTERN => .Some("Step pattern")
         NOTE_RHYTHM => .Some("Rhythm")
         NOTE_FOLLOW_CHORDS => .Some("Follow the chords")
+        NOTE_CANON => .Some("Canon")
+        NOTE_HOLD => .Some("Hold")
         ORGAN => .Some("Organ")
         PIANO => .Some("Electric piano")
         SYNTH => .Some("Synth")
@@ -254,6 +283,7 @@ pub fn kind_name(kind: u32) -> Option<str> {
         STRINGS => .Some("Strings")
         GRANULAR => .Some("Granular")
         SAMPLED => .Some("SF2 / SFZ")
+        STRUCK => .Some("Struck")
         HARDWARE => .Some("Hardware synth")
         PHASEBEND => .Some("Phase synth")
         ADDITIVE => .Some("Harmonics")
@@ -262,6 +292,9 @@ pub fn kind_name(kind: u32) -> Option<str> {
         CHOIR => .Some("Voices")
         WINDS => .Some("Winds and brass")
         REEDBOX => .Some("Accordion")
+        BLOODSYNTH => .Some("Bloodsynth")
+        SIX => .Some("Six operators")
+        VECTOR => .Some("Four sounds")
         ACOUSTIC_KIT => .Some("Acoustic drums")
         ACID => .Some("Bass line")
         DRUM_SYNTH => .Some("Drum synth")
@@ -310,6 +343,11 @@ pub fn param(kind: u32, index: u32) -> Option<Param> {
         LIVE_CLEAN => live_clean_param(index)
         VOWEL => vowel_param(index)
         VOLUME_SHAPE => volume_shape_param(index)
+        BODY => body_param(index)
+        LEVELLER => steady_level_param(index)
+        SPLIT => split_param(index)
+        STRIP => channel_strip_param(index)
+        TAPS => taps_param(index)
         DOUBLER => doubler_param(index)
         MAKE_ROOM => make_room_param(index)
         CLIPPER => clipper_param(index)
@@ -320,7 +358,8 @@ pub fn param(kind: u32, index: u32) -> Option<Param> {
         WARMTH => warmth_param(index)
         SPECTRAL => spectral_param(index)
         LARGE_EQ => large_eq_param(index)
-        NOTE_ARPEGGIATOR | NOTE_CHORD | NOTE_SCALE | NOTE_ECHO | NOTE_VELOCITY | NOTE_LENGTH | NOTE_PITCH | NOTE_RANDOM | NOTE_PASS | NOTE_HUMAN | NOTE_PATTERN | NOTE_RHYTHM | NOTE_FOLLOW_CHORDS => note_effect_param(kind, index)
+        AROUND => around_param(index)
+        NOTE_ARPEGGIATOR | NOTE_CHORD | NOTE_SCALE | NOTE_ECHO | NOTE_VELOCITY | NOTE_LENGTH | NOTE_PITCH | NOTE_RANDOM | NOTE_PASS | NOTE_HUMAN | NOTE_PATTERN | NOTE_RHYTHM | NOTE_FOLLOW_CHORDS | NOTE_CANON | NOTE_HOLD => note_effect_param(kind, index)
         ORGAN | PIANO => keys_param(kind, index)
         SYNTH => if index.to_u64() < SYNTH_PARAMS.len() { .Some(SYNTH_PARAMS[index.to_u64()].clone()) } else { .None }
         DRUMS => if index < DRUM_PADS * PAD_PARAMS { .Some(pad_param(index)) } else { .None }
@@ -332,11 +371,15 @@ pub fn param(kind: u32, index: u32) -> Option<Param> {
         ACID => if index.to_u64() < ACID_PARAMS.len() { .Some(ACID_PARAMS[index.to_u64()].clone()) } else { .None }
         STRINGS => if index.to_u64() < STRINGS_PARAMS.len() { .Some(STRINGS_PARAMS[index.to_u64()].clone()) } else { .None }
         GRANULAR => if index.to_u64() < GRANULAR_PARAMS.len() { .Some(GRANULAR_PARAMS[index.to_u64()].clone()) } else { .None }
+        STRUCK => struck_param(index)
         PHASEBEND => if index.to_u64() < PHASE_PARAMS.len() { .Some(PHASE_PARAMS[index.to_u64()].clone()) } else { .None }
         ADDITIVE => if index.to_u64() < ADDITIVE_PARAMS.len() { .Some(ADDITIVE_PARAMS[index.to_u64()].clone()) } else { .None }
         TRANSITIONS => if index.to_u64() < TRANSITION_PARAMS.len() { .Some(TRANSITION_PARAMS[index.to_u64()].clone()) } else { .None }
         DRONE => if index.to_u64() < DRONE_PARAMS.len() { .Some(DRONE_PARAMS[index.to_u64()].clone()) } else { .None }
         CHOIR => if index.to_u64() < VOICES_PARAMS.len() { .Some(VOICES_PARAMS[index.to_u64()].clone()) } else { .None }
+        BLOODSYNTH => if index.to_u64() < BLOODSYNTH_PARAMS.len() { .Some(BLOODSYNTH_PARAMS[index.to_u64()].clone()) } else { .None }
+        SIX => six_param(index)
+        VECTOR => if index.to_u64() < VECTOR_PARAMS.len() { .Some(VECTOR_PARAMS[index.to_u64()].clone()) } else { .None }
         REEDBOX => if index.to_u64() < REEDBOX_PARAMS.len() { .Some(REEDBOX_PARAMS[index.to_u64()].clone()) } else { .None }
         WINDS => if index.to_u64() < WINDS_PARAMS.len() { .Some(WINDS_PARAMS[index.to_u64()].clone()) } else { .None }
         DRUM_SYNTH => drum_synth_param(index)
@@ -367,14 +410,17 @@ pub fn is_effect(kind: u32) -> bool {
 /// Whether this turns the sound down by what it hears, so that there is something to show; see `fx.Device.reduction`.
 pub fn turns_down(kind: u32) -> bool {
     kind == COMPRESSOR || kind == LIMITER || kind == GATE || kind == DE_ESSER || kind == MULTIBAND || kind == DYNAMIC_EQ || kind == DUCKER || kind == DRUM_BUS || kind == BUS_GLUE || kind == SOFTEN
-        || kind == MAKE_ROOM
+        || kind == MAKE_ROOM || kind == LEVELLER || kind == STRIP
 }
 
 /// Whether an effect hears a moment ahead, which makes everything that much later. The noise remover does unless it is quick.
-pub fn looks_ahead(kind: u32) -> bool { kind == LIMITER || kind == SATURATOR || kind == DISTORTION || kind == CLIPPER || kind == SPECTRAL || kind == PITCHER || kind == SOFTEN || kind == LIVE_CLEAN }
+pub fn looks_ahead(kind: u32) -> bool { delay_frames(kind, [], 48000.0) > 0 }
 
 /// Whether another track can control this effect.
-pub fn takes_key(kind: u32) -> bool { kind == COMPRESSOR || kind == VOCODER || kind == BUS_GLUE || kind == MAKE_ROOM }
+pub fn takes_key(kind: u32) -> bool { kind == COMPRESSOR || kind == VOCODER || kind == BUS_GLUE || kind == MAKE_ROOM || kind == LEVELLER }
+
+/// Whether the notes of a track, or the chords of the song, can play this effect. None of these takes a key too.
+pub fn takes_notes(kind: u32) -> bool { kind == RESONATORS || kind == FILTER || kind == PITCHER }
 
 /// Whether this is an instrument.
 pub fn is_instrument(kind: u32) -> bool {
@@ -386,6 +432,7 @@ pub fn is_instrument(kind: u32) -> bool {
 pub fn sample_count(kind: u32) -> u32 {
     match kind {
         SAMPLER | GRANULAR | ROOM => 1
+        WAVETABLE => 2
         DRUMS => DRUM_PADS * PAD_LAYERS
         _ => 0
     }

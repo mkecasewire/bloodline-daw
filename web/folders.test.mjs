@@ -17,6 +17,7 @@ async function dropped(list, point = [10, 20], cards = []) {
   const folders = connectFolders({
     picker: new EventTarget(), enqueue: (run) => (work = run()), status() {}, loading: createLoading(card, {}), show: (text) => did.shown.push(text),
     openPresets: (presets, at) => did.opened.push([presets.map((p) => p.path), at]),
+    openFmBanks: (files, at) => did.opened.push([files.map((file) => file.name), at]),
     openLiveSet: async (file, search) => did.opened.push([file.name, (await search([{ path: 'D:/Old/Song Project/Samples/kick.wav', size: WAV.length }], { set: file })).map((x) => x?.name)]),
     decode: async () => ({ rate: 48000, channels: [new Float32Array(4)] }),
     importMidi: async (file) => did.imported.push(`MIDI ${file.name}`),
@@ -25,6 +26,7 @@ async function dropped(list, point = [10, 20], cards = []) {
       did.imported.push(`lyrics ${file.name}`)
     },
     importFile: async ({ path }) => did.imported.push(path),
+    offerSong: (files) => did.offered = files,
   })
   const files = list.map(([path, content, lastModified = 0]) => Object.defineProperty(new File([content], path.split('/').at(-1), { lastModified }), 'webkitRelativePath', { value: path }))
   folders.start(files, point)
@@ -76,6 +78,24 @@ test('a drop keeps the target and all 500 Live preset paths together', async () 
   assert.deepEqual(result.imported, [])
 })
 
+test('one Live clip goes where it was dropped, and several are named', async () => {
+  const opened = []
+  const shown = []
+  const drop = async (...names) => {
+    let work
+    connectFolders({
+      picker: new EventTarget(), enqueue: (run) => (work = run()), status() {}, loading: createLoading({}, {}), show: (text) => shown.push(text),
+      openLiveSet: async (file, search, point) => opened.push([file.name, search, point]),
+    }).start(names.map((name) => new File([SET], name)), [10, 20])
+    await work
+  }
+  await drop('Riff.alc')
+  assert.deepEqual([opened, shown], [[['Riff.alc', undefined, [10, 20]]], []])
+  await drop('Riff.alc', 'Beat.alc')
+  assert.equal(opened.length, 1)
+  assert.match(shown[0], /Riff\.alc was skipped: a Live clip\. Drop it alone\./)
+})
+
 test('sounds that lie beside a Live preset are imported, and the preset is named as skipped', async () => {
   const preset = gzipSync('<Ableton><Operator/></Ableton>')
   const pack = await dropped([['Pack/kick.wav', WAV], ['Pack/snare.wav', Buffer.concat([WAV, WAV])], ['Pack/Kit.adg', preset]])
@@ -84,4 +104,23 @@ test('sounds that lie beside a Live preset are imported, and the preset is named
   // Something that cannot be imported does not keep the preset out.
   const alone = await dropped([['Pack/Kit.adg', preset], ['Pack/Read me.txt', 'Hello']])
   assert.deepEqual(alone.opened, [[['Pack/Kit.adg'], [10, 20]]])
+})
+
+test('dropped sounds of a DX7 open as one list, and in a folder of sounds they are named', async () => {
+  const two = await dropped([['one.syx', 'x'], ['two.syx', 'y']])
+  assert.deepEqual(two, { opened: [[['one.syx', 'two.syx'], [10, 20]]], imported: [], shown: [] })
+  const pack = await dropped([['Pack/kick.wav', WAV], ['Pack/one.syx', 'x']])
+  assert.deepEqual([pack.opened, pack.imported], [[], ['Pack/kick.wav']])
+  assert.match(pack.shown[0], /Pack\/one\.syx was skipped: sounds of a DX7\./)
+})
+
+test('the app learns which audio files came in together, with doubles, and everything else is imported and named as before', async () => {
+  const loud = Buffer.from('RIFF\0\0\0\0WAVE1')
+  const mixed = await dropped([['Song/01 Kick.wav', loud], ['Song/02 Bass.WAV', loud], ['Song/notes.txt', 'x'], ['Song/idea.mid', 'MThd'], ['Song/film.mp4', '\0\0\0\x20ftypisom']])
+  assert.deepEqual(mixed.imported, ['Song/01 Kick.wav', 'Song/02 Bass.WAV', 'Song/film.mp4'])
+  assert.match(mixed.shown[0], /Reused identical audio 2 times\.\nSong\/idea\.mid was skipped: a MIDI file\.\nSong\/notes\.txt was skipped: not audio or video\./)
+  assert.deepEqual(mixed.offered, [{ id: 1, name: '01 Kick', silent: true, placed: false }, { id: 1, name: '02 Bass', silent: true, placed: false }])
+  // Loose files still make clips where they were dropped.
+  const loose = await dropped([['Kick.wav', WAV]])
+  assert.equal(loose.offered[0].placed, true)
 })

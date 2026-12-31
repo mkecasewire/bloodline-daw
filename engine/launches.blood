@@ -532,9 +532,9 @@ fn notes_now(m: Mix, g: Grid, i: u64, pos: u64, round: u64) -> ([Note], u64, u64
 fn Engine.play_deck(mut e: Engine, i: u64, n: u64) {
     let k = e.current.strips[i].deck
     if k == NO_UNIT { return }
-    // Not a copy, which would take the line along in every block.
+    // First of all, because `d` is a copy, with the lines over the cells: that is far dearer than the rest for a track in the song.
+    if e.grid.decks[k].left == 0 && e.grid.decks[k].now is .Song { return }
     let d = e.grid.decks[k]
-    if d.left == 0 && d.now is .Song { return }
     if d.left > 0 && e.hears_song(i) {
         let coming = d.now is .Song
         for f in 0..n {

@@ -21,10 +21,22 @@ work on the song.
 If the panel names effects that delay your notes, choose **Leave out effects** before playing or recording.
 This skips those effects across the song while the piano panel is open or **Hear yourself** is on, and leaves exports unchanged.
 
+## Record a hardware synth
+
+Open the input in the [recording panel](recording.md) and choose **Record the synth** on the
+[hardware instrument](instruments.md). If the delay is an estimate, **Measure delay** plays a quiet test sound.
+Make sure the input can hear it. Bloodline remembers the result for this input.
+
+Keep the page in view. If you leave it, **Continue** keeps the complete bars and records again from the
+last bar line, or from the beginning of the part if no bar is complete. **Stop** discards the whole batch.
+When you choose **Freeze its tracks** for a group, a synth without an open input or a connected MIDI
+output stays live. Bloodline names it and freezes the other tracks.
+
 ## Use the computer keyboard
 
 Click outside any text field. At first, **A** plays middle C (C4) at 80% loudness.
-The piano picture shows which keys are down. Clicking it doesn't play a note.
+The piano picture shows which keys are down. Clicking it doesn't play a note, but
+the surface below does.
 
 | Keys | What they play |
 | --- | --- |
@@ -41,6 +53,22 @@ MIDI notes 36 to 51, starting at C2.
 
 While the panel is open, these keys play the instrument or change how you play.
 Use **Close**, **Esc** or the piano button to get the usual shortcuts back.
+
+## Play with your fingers or the mouse
+
+Open the piano panel and click **Surface**, or choose **Play on a surface** in the command search (**Ctrl+K**). Each row of keys is a
+fourth above the one below. White keys belong to the scale of the song, and a blue line marks its first note. Without a
+[key for the song](notes.md), the surface uses the one that fits your notes best.
+
+- Touch a key to play it. Slide sideways to bend the note, and up or down to press harder. Each finger bends its own note, and with the
+  mouse you play one at a time.
+- **Snap** starts each note in tune. It glides while your finger moves, and settles on the key under it when you rest. Without
+  **Snap**, a note starts exactly where you touch, also between two keys.
+- **Only the scale** leaves out the keys that don't belong. **Octave −** and **Octave +** move the surface lower or higher.
+- **Pressure** or **Modulation** chooses what up and down does. Pressure belongs to each finger, modulation to all notes together.
+
+A note ends when you lift the finger or slide off the surface. Bends are recorded with the notes. Some instruments have one pitch for all
+notes and follow what your fingers do together. The panel says so. **Piano** brings the piano back.
 
 ## Repeat held keys
 
@@ -125,6 +153,38 @@ While the panel is open, a MIDI keyboard plays only pads. Close it with **Close*
 
 Chords record like other notes, and **Keep what I just played** knows them too. The settings of the pads are not saved with the song.
 
+## Play with a game controller
+
+Without a MIDI keyboard, a controller with two sticks plays the selected track too.
+
+1. Open the piano panel and click **Game controller**, or press **Ctrl+K** and choose **Play with a game controller**.
+2. Connect the controller and press one of its buttons. The browser shows it to Bloodline only after that.
+
+The picture in the panel shows what each button does and lights up as you play. Click a button there to read more about it.
+
+| Part | What it does |
+| --- | --- |
+| The cross, then the four buttons on the right | Eight notes of the song's key from low to high, each group from its bottom button clockwise. |
+| Shoulder buttons | An octave down or up. With **Shoulders play chords** on, hold the left one for chords with three notes, or the right one for four. |
+| Left trigger | The further you pull it, the louder the next notes start. |
+| Right trigger | Pressure on the notes that you hold. |
+| Left stick, sideways | Bends the notes. |
+| Right stick | Moves the first two settings of the open instrument or effect for as long as you push it. The panel names them. |
+
+With **Drums layout** on, the eight buttons are pads of a kit, and the shoulder buttons choose pads 1 to 8 or 9 to 16. It is on
+from the start if the selected track has a kit.
+
+- **Teach a button something else.** Click **Teach a button…** and choose what, such as **Play** or **Record**, or right-click a volume and
+  choose **Assign to a controller**. Then press the button. Click it in the picture and choose **Forget this** to have its note back.
+- **Play with this panel closed** goes on while the selected track has an instrument. Otherwise Bloodline reads the controller only while
+  the panel is open.
+- **A note starts a little late.** A browser reads a controller only once for each picture: up to 16 ms late on most screens, plus the
+  delay of your sound output. Where the browser says when you pressed, a recording gets that time.
+- Unplugging the controller ends all its notes. If the panel says that the browser does not know your controller, its buttons may lie
+  elsewhere than in the picture.
+
+Playing records like a MIDI keyboard. What the buttons have learned is remembered in this browser, not in the song.
+
 ## Turn the sound with your knobs
 
 If your keyboard or controller has knobs, they can move whatever is open, without assigning each one.
@@ -186,13 +246,22 @@ counts for all. Pressure is recorded with the notes, like the wheels.
 
 ## Bend each finger on its own (MPE)
 
-On a keyboard that tells your fingers apart, such as a Seaboard, a LinnStrument or an Osmose, each note bends, brightens and gets louder by itself in the
-Synth, FM synth, Wavetable and Sampler. Bloodline usually notices such a keyboard by itself. If not, open the
-piano panel and set **Bend each note on its own (MPE)** to **Always**. Choose **Never** to bend all notes together.
+On a keyboard that tells your fingers apart, such as a Seaboard, a LinnStrument or an Osmose, each note bends and changes its sound by itself.
+Bloodline usually notices such a keyboard. If not, open the piano panel and set **Bend each note on its own (MPE)** to **Always**. Choose **Never** to bend all notes together.
 
-Recording into the song keeps what each finger did, and the note editor shows the pitch as [a line over the note](notes.md). Other instruments
-have one pitch for all their notes. They follow what your fingers do together, and the panel says so. A recording in the launcher keeps
-the notes but not the fingers.
+What sliding up and pressing harder do depends on the instrument:
+
+| Instrument | What the finger does |
+| --- | --- |
+| Synth, FM synth, Wavetable, Phase synth | Sliding up is brighter. Pressing does what **Pressure** says. |
+| Sampler | Sliding up is brighter. Pressing adds vibrato. |
+| Winds and brass, Accordion | Both give more breath or air. |
+| Voices | Both move the vowel towards U. Sliding down moves it towards A. |
+| Drone, Harmonics, Strings, Struck, Chip, Electric piano, Grains | Both are brighter. |
+
+Recording into the song keeps what each finger did, and the note editor shows the pitch as [a line over the note](notes.md). The organ,
+the Bass line, Bloodsynth, drums, transitions, SF2 and SFZ instruments and plugins have one pitch for all their notes. They follow what your
+fingers do together, and the panel says so. A recording in the launcher keeps the notes but not the fingers.
 
 ## Play a VST3 instrument
 
@@ -205,8 +274,24 @@ effect on the track adds a little more.
 - The pitch and modulation wheels and the pressure of the keyboard reach the instrument, both while you play and from the notes in the song. How far a bend goes
   is set in the instrument itself: choose two semitones there to match the rest of Bloodline. What modulation and pressure do
   is up to the instrument, and some ignore them.
-- The sustain pedal holds the notes. The instrument itself doesn't see the pedal, so a piano doesn't add pedal noise or let
-  other strings ring along.
+- The sustain pedal reaches the instrument while you play, so a piano can add its pedal noise. A recording, a freeze and an export
+  keep only the longer notes.
+
+## See what your keyboard sends
+
+If a pedal works the wrong way round, a knob does nothing or keys are too soft, look at what arrives. Open **Preferences**,
+**Controllers** and click **What comes in…**. The last forty messages appear in plain words, such as "C3, strength 84", "Pedal down"
+or "Knob 21 at 64", and the keys you hold light up. Meanwhile you play and record as always.
+
+**Test my keyboard** asks for your softest and your hardest key, the pedal and the wheels. Then it says what it found, and
+**Use the better settings** takes that over. You can also set the three yourself, for each device:
+
+- **Strength**: **Softer** makes keys that are always loud quieter, and **Harder** helps if you have to hit them. The softest and the
+  hardest key stay what they are.
+- **Pedal**: choose **Other way round** if notes ring until you press it.
+- **Leaves out channel**: for a keyboard that sends every key twice. Notes, pedal and wheels on that channel no longer play.
+
+These settings stay in this browser, for every song. Knobs and pads that you assigned to something work as before.
 
 ## If you hear nothing
 
@@ -251,15 +336,18 @@ top to bottom, and always before the effects on the sound.
 - **Human touch** strums chords and adds small differences, so that nothing sounds like a machine. See
   [Writing notes](notes.md).
 - **Step pattern** plays the keys you hold in a rhythm or a melody of your own. The next part explains it.
+- **Hold** keeps notes after you let go. See [Writing notes](notes.md).
 - **Follow the chords** has every note fit the chords of the song. See [Chords of the song](chords.md).
+- **Canon** lets up to three voices follow what you play, as in a round. See [Writing notes](notes.md).
 
 ## Rhythms and melodies in steps
 
 Add **Notes: Step pattern** and hold a chord. It plays up to 32 steps in time with the song, over and over. Clips, the launcher
 and VST3 instruments play the same pattern.
 
-- **Start from a pattern.** The button at the top right has twelve, from bass lines to chords on the offbeat. Your own can be kept
-  there too.
+- **Start from a pattern.** The button at the top right has 52: bass lines, arpeggios, chord rhythms and melodies. **Listen** plays one
+  with the instrument of the track, over two chords in the key of the song, before you choose it. They fit any chord you
+  hold, because they play only its notes. Your own can be kept there too, under **My patterns**.
 - **Choose what each step plays.** Click a cell to put a note there, and click again for a rest. **Lowest**, **2nd** and so on are the
   keys you hold, counted from below; with fewer keys the count begins again. **All keys** plays the chord, **Next key** the
   key above the last one. Drag to draw a line.
@@ -273,6 +361,24 @@ and VST3 instruments play the same pattern.
 
 With the keyboard, go to the grid with Tab. The arrow keys move, Enter puts a note or takes it away, Shift with up or down changes
 a value, and Delete makes a rest. Automation can move the settings on the left, but not single steps.
+
+## Run with other machines
+
+Open **Preferences**, choose **Sync** and click **Turn on**. **MIDI clock** shares the beat with drum machines. **MIDI timecode** shares
+the time with film recorders, light desks and multitrack machines. Only one of the two leads at a time.
+
+1. Click **MIDI timecode** and choose the same frames a second as on the other machine. The browser may ask again for permission.
+2. In **Song starts at**, write the time that belongs to the beginning of the song, such as `01:00:00:00`.
+3. Choose the outputs that get the time, or the input to follow.
+
+- **Sending:** machines get the time while the song plays, and the new place when you stop or jump. If you allow only some MIDI
+  messages, they get it only while the song plays.
+- **Following:** the song starts at the right place shortly after the time runs, and waits if the start time has not come yet. The rate
+  comes from the other machine. If the song drifts by more than half a frame, it is put right, which you may hear as a tiny skip.
+- If frames are missing for a second, the song goes on. After that it stops, and a line says why. Turn the loop off while you follow.
+- With **Ruler: Time** in the command search (**Ctrl+K**), the ruler shows timecode instead of minutes and seconds.
+
+The time counts seconds, so changes of tempo do not matter to it. Try it with your machine before you rely on it.
 
 ## When a device goes away
 

@@ -18,7 +18,7 @@
 }
 :root[data-theme="contrast"] {
   color-scheme: dark;
-  --base: #000000; --field: #000000; --white: #000000; --button: #1a1a1a; --button-hover: #3a3a3a;
+  --base: #000000; --field: #000000; --white: #000000; --button: #333333; --button-hover: #4d4d4d;
   --button-edge: #ffffff; --text: #ffffff; --rule: #595959; --detail-rule: #ffffff; --soft-rule: #8c8c8c;
   --on: #0a4b9e; --on-edge: #9ccbff; --red: #a3152a; --row-picked: #333333; --outline: #ffffff;
   --white-ink: #ffffff; --dark-ink: #ffffff; --dim-text-ink: #e6e6e6; --link-ink: #9ccbff; --on-ink: #9ccbff;
@@ -43,6 +43,7 @@ body { margin: 0; overflow: hidden; overscroll-behavior: none }
   pointer-events: none; background: var(--field); border: 1px solid var(--detail-rule) }
 #loading p { margin: 0; min-width: 0; flex: 1 }
 #loading strong { font-size: 14px }
+#loading-cancel { pointer-events: auto }
 #loading-detail { display: block; min-height: 1.45em; color: var(--dim-text-ink); overflow-wrap: anywhere }
 /* Transform keeps moving while the page is busy. */
 #loading-wheel { flex: none; box-sizing: border-box; width: 32px; height: 32px; border: 4px solid var(--soft-rule); border-top-color: var(--on-ink);
@@ -56,7 +57,7 @@ body { margin: 0; overflow: hidden; overscroll-behavior: none }
   max-width: min(480px, calc(100vw / var(--size, 1) - 60px)); padding: 10px 14px; background: var(--field); border: 1px solid var(--rule) }
 #notice:has(#error[hidden]) { display: none }
 #error { margin: 0; white-space: pre-line; overflow-wrap: anywhere }
-#dismiss, #make-space { flex: none; font: inherit; color: inherit; background: none; border: 1px solid var(--button-edge); padding: 1px 8px;
+#dismiss, #make-space, #loading-cancel { flex: none; font: inherit; color: inherit; background: none; border: 1px solid var(--button-edge); padding: 1px 8px;
   cursor: pointer }
 
 /* Between the base painting and Blood's overlay, which carries the playhead and fade handles. */

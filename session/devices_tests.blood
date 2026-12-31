@@ -146,7 +146,7 @@ test "devices survive saving, and damaged ones are refused" {
     let copy = Session.new()
     copy.load(std.bytes.of_str(good))?
     assert copy.save() == good && copy.project() == s.project()
-    let limiter = "{\"id\":9,\"kind\":5,\"on\":true,\"params\":[-0.3,100.0],\"samples\":[],\"plugin\":null,\"key\":0,\"key_before\":false,\"motions\":[],\"original\":null}"
+    let limiter = "{\"id\":9,\"kind\":5,\"on\":true,\"params\":[-0.3,100.0],\"samples\":[],\"plugin\":null,\"key\":0,\"key_before\":false,\"motions\":[],\"original\":null,\"branch\":0}"
     let many = limiter.clone()
     for id in 10..26u64 { many = "$many,${limiter.replace("\"id\":9", "\"id\":$id")}" }
     let synth = std.json.encode(make_device(mut s.p, catalog.SYNTH))
@@ -487,6 +487,17 @@ test "a saved song brings the width effect back with its settings and its lane" 
     assert copy.project() == s.project() && copy.lane(lane).is_some()
 }
 
+test "a saved song brings a sound around the head back with its settings and its lane" {
+    let s = rack()
+    let id = s.add_effect(1, catalog.AROUND, 99) ?? 0
+    assert s.set_device_param(id, catalog.AROUND_DISTANCE, 3.5) && s.set_device_param(id, catalog.AROUND_TURN, 2.0)
+    let lane = Control { track: 1, target: id, param: catalog.AROUND_DIRECTION }
+    assert s.set_lane_points(lane, [Point { beat: 0.0, value: -90.0 }, Point { beat: 4.0, value: 90.0 }])
+    let copy = Session.new()
+    copy.load(std.bytes.of_str(s.save()))?
+    assert copy.project() == s.project() && copy.lane(lane).is_some()
+}
+
 test "phase synth keeps all three envelopes through save, load and freeze" {
     let s = fixture()
     let id = s.set_instrument(1, catalog.PHASEBEND) ?? 0
@@ -542,4 +553,41 @@ test "make room keeps its settings, its automation and the track it follows in a
     assert copy.project() == s.project()
     assert copy.device(id) is .Some(d) && d.kind == 40 && d.params.len() == 9 && d.params[0] == 11.0 && d.key == 2 && d.key_before
     assert copy.delete_track(2) && copy.device(id) is .Some(d) && d.key == 0
+}
+
+test "wooden body and its automation reach the track render after reopening a song" {
+    let s = short_song()
+    assert s.add_clip(1, 1, 0.0).is_some()
+    let id = s.add_effect(1, catalog.BODY, 0) ?? 0
+    let lane = Control { track: 1, target: id, param: catalog.BODY_AMOUNT }
+    assert s.set_device_param(id, catalog.BODY_MODEL, 6.0)
+    assert s.set_lane_points(lane, [Point { beat: 0.0, value: 0.0 }, Point { beat: 4.0, value: 100.0 }])
+    let copy = Session.new()
+    copy.load(std.bytes.of_str(s.save()))?
+    assert copy.project() == s.project() && copy.lane(lane) is .Some(l) && l.value_at(2.0) == 50.0
+    let part = Part.Track { id: 1 }
+    let plan = part_plan(copy, part)
+    assert plan_kinds(plan) == [48.0] && plan == part_plan(s, part)
+}
+
+test "steady level keeps its settings, its automation and the track it stays above in a saved file" {
+    let s = rack()
+    let id = s.add_effect(1, catalog.LEVELLER, 99) ?? 0
+    assert s.set_device_param(id, catalog.LVL_GOAL.to_u32(), -16.0) && s.set_device_key(id, 2, false)
+    assert s.add_point(Control { track: 1, target: id, param: catalog.LVL_ABOVE.to_u32() }, 2.0, 9.0)
+    let copy = Session.new()
+    copy.load(std.bytes.of_str(s.save()))?
+    assert copy.project() == s.project()
+    assert copy.device(id) is .Some(d) && d.kind == 49 && d.params.len() == 7 && d.params[0] == -16.0 && d.key == 2
+}
+
+test "a saved song brings the channel strip back with its settings and its lane" {
+    let s = rack()
+    let id = s.add_effect(1, catalog.STRIP, 99) ?? 0
+    assert s.set_device_param(id, catalog.STRIP_SQUEEZE.to_u32(), 40.0) && s.set_device_param(id, catalog.STRIP_TONE_FIRST.to_u32(), 1.0)
+    let lane = Control { track: 1, target: id, param: catalog.STRIP_WARMTH.to_u32() }
+    assert s.set_lane_points(lane, [Point { beat: 0.0, value: 0.0 }, Point { beat: 4.0, value: 100.0 }])
+    let copy = Session.new()
+    copy.load(std.bytes.of_str(s.save()))?
+    assert copy.project() == s.project() && copy.lane(lane).is_some()
 }

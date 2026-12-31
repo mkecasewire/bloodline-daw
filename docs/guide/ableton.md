@@ -15,7 +15,8 @@ and the one you had open stays under **Project › Songs…** in the project men
    shows the folder they are in, or one for each drive. Click **Choose folder…** and pick the first one. Then click
    **Add folder…** for the next, until nothing is missing. The next set looks in the same folders by itself, until you
    close or reload the page.
-3. Click **Import**. A turning wheel with **Loading your track…** shows that Bloodline is working, also while it opens a large set in step 1. A list then says what came in, what changed and what was left out. **More** shows the rest of a long one.
+3. Click **Import**. A turning wheel with **Loading your track…** shows that Bloodline is working, also while it reads a large set in step 1. There it
+   says how far it is, and **Cancel** stops it. You can go on playing and working on your song meanwhile. A list then says what came in, what changed and what was left out. **More** shows the rest of a long one.
    Click a line that names a track to go to it. The song keeps the list: open it again at any time with
    **What the import changed…** under **Project** in the project menu. **Copy as text** puts it on the clipboard, to send it to somebody.
 
@@ -58,7 +59,13 @@ project first, so that one folder is enough.
 | Operator | The Synth when it plays one wave, FM when its operators change each other. Pitch, level, envelopes, the pitch envelope, filter, glide, one voice and Spread come along. Its LFO can move pitch, filter, level, pan and FM depth. A drawn wave becomes the closest of four shapes on the Synth. FM uses sines |
 | Analog | The Synth, with both oscillators, sub, one filter, the envelopes, one LFO, vibrato, unison and one voice. Both oscillators share one pitch envelope |
 | Wavetable | Our wavetable synth with its pitch, level, envelope, filter, glide, unison and one voice, and up to six connections from the envelopes and LFOs. It uses our tables, so it sounds different |
-| Other instruments of Live | The Synth, with a sound that fits the name of the track |
+| Drift | The Synth, with both oscillators, noise, the envelopes, the low-pass filter with what moves it, glide and the voice modes |
+| Meld | The Synth, if its engines play basic shapes or swarms. It takes the envelope and the filter of the louder engine |
+| Collision | Struck, for Beam, Marimba, Plate, Pipe and Tube with a mallet. One of the two resonators comes along, with its decay, material, hit position and tuning |
+| Tension | Strings, for strings that are plucked or hit once: position, stiffness, damping, decay and the mix of the body |
+| Electric | The electric piano, with the stiffness of its hammer, the distance of its pickup, tuning and volume |
+| Impulse | The drum machine with its recordings: tuning, start, decay, low-pass filter, pan and volume. Stretch and Drive are left out |
+| Other instruments of Live, and these six where a set stores them in a form that we do not know | A sound that fits the name of the track, mostly from the Synth |
 | Racks | One chain: its devices, in place. Several chains: see below |
 | A chain selector that moves, directly or by a macro | Volume automation on the tracks of the rack, with slopes where chains blend. A launcher clip chooses its chains at the start. On a group, a return or Main, and in a pad of a drum rack, the chains stay as they were when the set was saved. |
 | Macros | A macro, if all that it moves came across, up to eight for a track. Otherwise what it sets and automates, on the devices themselves |
@@ -70,7 +77,7 @@ project first, so that one folder is enough.
 | Resonators and Vinyl Distortion | Resonators with five notes, and Worn tape and vinyl. The stronger vinyl band colours the whole sound |
 | The sidechain of Compressor | The same, listening to the same track, with its low, high or band pass |
 | The sidechain of a VST2 or VST3 plugin | The plugin listens to the same track, without the gain that Live has there |
-| Automation of volume, pan, sends and those devices | The same; a curve becomes a few straight lines close to it |
+| Automation of volume, pan, sends and those devices | The same. A curve becomes a [bent line](automation.md), or a few straight ones close to it |
 | Automation that switches tracks and effects on and off | Silence in the volume; bands or mix of the effect |
 | Automation of VST3 plugins | The same, also while the plugin is not there |
 | Automation of VST2 plugins | The same in the VST3 version, if it takes over the settings and calls this one the same |
@@ -85,11 +92,11 @@ project first, so that one folder is enough.
 Press **G** to see the launcher. If the arrangement of the set is empty, it opens by itself. As in Live, starting a
 scene silences a track whose slot is empty. Tracks without any clip in the Session View go on with the song.
 Warped clips and clips with notes follow the tempo there too. Follow actions of clips and scenes and the tempos of scenes come
-across; **Any** becomes any other one.
+across; **Any** becomes any other one. A jump to a chosen clip works too, up to row 64.
 
-Colours are the nearest that Bloodline has. A clip keeps its own colour if it looks different from its track. All clips are stretched in one way, which is
-closest to **Complex** in Live. Clips in **Beats**, **Tones** or **Texture** can sound
-different. After the import, clips with dashes under their name are still being stretched.
+Colours are the nearest that Bloodline has. A clip keeps its own colour if it looks different from its track. Warped clips in
+**Beats** use the stretch setting **Drums**, **Tones** uses **Voice**, **Re-Pitch** uses **Tape**, and all others use **Full**. Clips in
+**Beats**, **Tones** or **Texture** can sound different. To choose [another setting](time.md), right-click a clip and open **Stretch**. After the import, clips with dashes under their name are still being stretched.
 What plays next comes first, then the rest of what you can hear, then muted tracks. You can play
 the set meanwhile.
 
@@ -103,6 +110,16 @@ Drop several presets together to choose which to keep in **My sounds**. The name
 If sounds, MIDI files or sheet music lie beside a preset, Bloodline imports those and names the preset as skipped. Then drop the preset alone.
 For presets with recordings or a mix of instruments and effects, drop one at a time on the arrangement. Third-party plugins
 in presets are left out.
+
+## Drop a Live clip
+
+Drop an `.alc` file on a track, or on a cell of the launcher, and its clip lands there. Drop it below the tracks and it comes on a
+new track, with its instrument, effects and mixer settings. Choose a folder for missing recordings as you would for a set, then
+click **Import**. In a cell it still plays once if it did in Live, and keeps its follow action. A clip without its recording is silent, and **Project audio** lists
+the recording as **Missing**. **Undo** takes back the whole edit. Drop one clip at a time.
+
+Tracks that you dragged out of Live as a set of their own can go into the open song: drop the `.als` file and click
+**Add to this song**. Several tracks come in as a group. Clips of the Session View then lie one scene after the other on the tracks.
 
 ## Look through all your sets
 
@@ -180,8 +197,8 @@ your VST3 plugins back on their tracks, groups, returns and Main, with the setti
 - A part of some grooves. Clips of notes get the timing and strength of their groove, worked into the notes. Warped recordings get
   its timing, but not its **Quantize** and **Velocity**. What **Random** does stays the same each time you open the song. It can all
   differ a little from Live.
-- The time signature of scenes, and follow actions that jump to a chosen clip. Launch modes and quantisation of single clips become
-  what you choose at the top of the launcher.
+- The time signature of scenes. Launch modes, legato and quantisation of single clips come along, but steps in triplets use the straight
+  grid and the shortest is a sixteenth.
 - Devices that have no counterpart here, and plugins that your computer does not have. The list after the import names them.
 - In Simpler and Sampler, repeating envelopes, other LFO shapes, rates in beats and LFO movement of pan. Drum pads keep
   fewer settings. Drive and movement are approximate. Full filter movement spans six octaves and volume swings by up to
@@ -190,6 +207,6 @@ your VST3 plugins back on their tracks, groups, returns and Main, with the setti
 - Bends of more than two semitones stop there.
 - Automation of a VST2 plugin whose VST3 version has no setting with the same name and value.
 - A send of a return that would feed itself, directly or through others.
-- Automation of the chain selector. A plugin macro needs a matching VST3 setting. For a VST2 replacement the setting
+- Automation of the chain selector on a group, a return or Main and in the pads of a drum rack. A plugin macro needs a matching VST3 setting. For a VST2 replacement the setting
   must match by name and value without ambiguity.
 - Notes and clips that are switched off.

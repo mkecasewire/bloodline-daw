@@ -28,6 +28,7 @@ const markup = `
   #backup li { display: flex; align-items: center; gap: 10px; padding: 6px 2px }
   #backup li label { flex: 1; min-width: 0; overflow-wrap: anywhere }
   #backup li small { display: block }
+  #backup [data-fault] { font-weight: 600; color: var(--text) }
   #backup input[type=checkbox] { width: 18px; height: 18px; margin: 0; vertical-align: middle }
   #backup progress { width: 100%; accent-color: var(--on) }
 </style>
@@ -41,9 +42,10 @@ const markup = `
  * `measure()` resolves to the number of earlier versions and the bytes that they add, `{ count, bytes }`.
  * `save(versions, progress, signal)` makes a backup, with `versions` resolving to whether they go in, and to what to say, or to null if the person changed their mind;
  * `read(files)` resolves to `{ songs, templates, sounds, settings, note }`; `bring(choice, progress)` brings the chosen parts in and
- * resolves to what to say. `choice` is `{ songs: [{ song, replace }], templates, sounds, settings }` with `replace` the id of a song.
+ * resolves to what to say. `check(files, progress, signal)` reads files without changing anything and resolves to what `checkBackup` gives.
+ * `copies()` resolves to song files that the person picks in the folder with copies; it is null without such a folder. `choice` is `{ songs: [{ song, replace }], templates, sounds, settings }` with `replace` the id of a song.
  */
-export function openBackup({ songs, last, remind, onRemind, manyFiles, measure, save, read, bring }) {
+export function openBackup({ songs, last, remind, onRemind, manyFiles, measure, save, read, bring, check, copies }) {
   if (document.getElementById('backup')) return
   const panel = document.createElement('dialog')
   panel.id = 'backup'
@@ -51,6 +53,7 @@ export function openBackup({ songs, last, remind, onRemind, manyFiles, measure, 
   panel.innerHTML = markup
   const [title, body, status, buttons] = ['h2', '[data-body]', '[data-status]', '[data-buttons]'].map((name) => panel.querySelector(name))
   const picker = Object.assign(document.createElement('input'), { type: 'file', multiple: true, accept: '.bloodbackup' })
+  const tester = Object.assign(document.createElement('input'), { type: 'file', multiple: true, accept: '.bloodbackup,.bloodline' })
   let busy = null
   // Whether earlier versions go in: what the person chose, or else what their size suggests.
   let chosen = null
@@ -73,32 +76,32 @@ export function openBackup({ songs, last, remind, onRemind, manyFiles, measure, 
     return { label, box }
   }
 
-  /** Runs `work(progress, signal)` with a bar, and then shows the first page with what it says. */
-  async function run(text, work) {
+  /** Runs `work(progress, signal)` with a bar and resolves to what it says. `share` is how much of the work is done, if not by number. */
+  async function run(text, work, { stop = 'Cancel', stopped = 'Stopped. The backup is not finished.' } = {}) {
     busy = new AbortController()
     body.replaceChildren()
     buttons.replaceChildren()
     const bar = add(body, 'progress', '', { ariaLabel: text })
     status.textContent = text
-    button('Cancel', () => {
+    button(stop, () => {
       busy.abort()
       status.textContent = 'Stopping…'
     }).focus()
     let said = ''
     try {
-      said = (await work((done, total, name) => {
-        bar.max = total
-        bar.value = done
-        status.textContent = `${text} ${done + 1} of ${total}: ${name}`
+      said = (await work((done, total, name, share) => {
+        bar.max = share === undefined ? total : 1
+        bar.value = share ?? done
+        if (!busy.signal.aborted) status.textContent = `${text} ${done + 1} of ${total}: ${name}`
       }, busy.signal)) ?? ''
     } catch (error) {
-      said = busy.signal.aborted ? 'Stopped. The backup is not finished.' : error.message
+      said = busy.signal.aborted ? stopped : error.message
     }
     busy = null
     return said
   }
 
-  function first(said = '') {
+  function first(said = '', saved = false) {
     title.textContent = 'Back up all songs'
     body.replaceChildren()
     buttons.replaceChildren()
@@ -107,7 +110,7 @@ export function openBackup({ songs, last, remind, onRemind, manyFiles, measure, 
     add(body, 'p', `Saves ${count(songs.length, 'song')} with their recordings (${size(total)}), your own templates and sounds, and your settings. Keep the backup on another disk or online.`)
     add(body, 'p', 'Closing the last private window clears songs and recordings saved in private browsing. Back them up first.')
     if (manyFiles) add(body, 'p', 'This browser saves it as a download. More than 1 GB comes as several files, and all of them belong to the backup.')
-    add(add(body, 'p'), 'small', 'Sound that VST3 plugins have processed stays out: the Bloodline Companion makes it again. On a computer without it, those tracks play without their plugins.')
+    add(add(body, 'p'), 'small', 'If finished sound of VST3 plugins is available, you can choose to include it in the next step.')
     measured ??= measure()
     const place = add(body, 'p')
     const { box: earlier } = tick(place, 'Earlier versions of the songs', chosen ?? false)
@@ -122,21 +125,30 @@ export function openBackup({ songs, last, remind, onRemind, manyFiles, measure, 
     // Without it, backing up says what is wrong.
     wanted.catch((error) => (adds.textContent = error.message))
     add(body, 'p', lastBackup(last))
+    if (saved) add(body, 'p', 'Now make sure that the file can be opened. The browser cannot find it by itself: click Check this backup… and choose the file that was just saved.')
     const { box } = tick(add(body, 'p'), 'Remind me after two weeks with changes', remind)
     box.onchange = () => onRemind((remind = box.checked))
     const go = button('Back up', async () => {
       const said = await run('Backing up song', (progress, signal) => save(chosen === null ? wanted : chosen, progress, signal))
       if (said.time) last = said.time
-      first(said.text ?? said)
-    }, true)
+      first(said.text ?? said, !!said.text)
+    }, !saved)
     go.disabled = !songs.length
     button('Bring songs back…', () => picker.click())
+    const test = button(saved ? 'Check this backup…' : 'Check a backup…', () => tester.click(), saved)
+    if (copies) button('Check copies in the folder…', async () => {
+      try {
+        await checkFiles(await copies())
+      } catch (error) {
+        status.textContent = error.message
+      }
+    })
     button('Close', () => {
       panel.close()
       // The event for that comes later, perhaps after a file that should open the panel again.
       panel.remove()
     })
-    ;(go.disabled ? buttons.children[1] : go).focus()
+    ;(saved ? test : go.disabled ? buttons.children[1] : go).focus()
   }
 
   function choose(found) {
@@ -193,6 +205,49 @@ export function openBackup({ songs, last, remind, onRemind, manyFiles, measure, 
     go.focus()
   }
 
+  async function checkFiles(files) {
+    if (!files.length) return
+    let found
+    const said = await run('Checking', async (progress, signal) => void (found = await check(files, progress, signal)), { stop: 'Stop', stopped: 'Stopped. Nothing was changed.' })
+    if (found) checked(found)
+    else first(said)
+  }
+
+  /** What `check` found, with a button to bring one song in. */
+  function checked(found, said) {
+    title.textContent = 'Check a backup'
+    body.replaceChildren()
+    buttons.replaceChildren()
+    const bad = found.songs.filter(({ faults }) => faults.length).length
+    const all = count(found.songs.length, 'song')
+    status.textContent = said ?? (found.good ? `Everything was read and can be opened: ${all}.` : bad ? `${bad} of ${all} ${bad === 1 ? 'has' : 'have'} a fault.` : 'Something else in this file has a fault. See above.')
+    add(body, 'p', `${said === undefined ? 'Nothing here was changed. ' : ''}Bring in adds one song beside the ones here.`)
+    const list = add(body, 'ul')
+    for (const { name, seconds, changed, tracks, faults, song } of found.songs) {
+      const row = add(list, 'li')
+      // As wide as the names in the other list.
+      const text = add(row, 'label', name)
+      const about = [length(seconds), tracks !== null && count(tracks, 'track'), date(changed)].filter(Boolean).join(', ')
+      add(text, 'small', song || tracks !== null ? about : date(changed))
+      const state = add(text, 'small', faults.length ? `${faults.join('. ').replace(/\.$/, '')}.` : 'Complete')
+      if (faults.length) state.dataset.fault = ''
+      if (song) add(row, 'button', 'Bring in', { type: 'button', ariaLabel: `Bring in ${name}`, onclick: async () => {
+        const said = await run('Bringing back song', (progress, signal) => bring({ songs: [{ song, replace: 0 }], templates: [], sounds: null, settings: null }, progress, signal))
+        songs = said.now ?? songs
+        measured = null
+        checked(found, said.text ?? said)
+      } })
+    }
+    if (!found.songs.length) list.remove()
+    for (const note of found.notes) add(body, 'p', note)
+    button('Back', () => first()).focus()
+  }
+
+  tester.onchange = () => {
+    const files = [...tester.files]
+    tester.value = ''
+    void checkFiles(files)
+  }
   picker.onchange = async () => {
     const files = [...picker.files]
     picker.value = ''

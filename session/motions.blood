@@ -5,7 +5,7 @@ namespace session
 pub const MAX_MOTIONS: u64 = 512
 // About the most points that a moving macro makes in a lane.
 priv const MACRO_POINTS: f64 = 16384.0
-// How long a macro moves what the engine does not play, while the launcher runs.
+// How long a macro moves the effects on notes, while the launcher runs. Everything else goes round without an end.
 priv const LAUNCHER_BEATS: f64 = 2048.0
 
 /// Swings one control around its own value, or around that of its lane. It is stored with what it moves: a device, a send,
@@ -14,11 +14,13 @@ priv const LAUNCHER_BEATS: f64 = 2048.0
 pub struct Motion {
     /// As in `Lane.param`.
     pub param: u32
-    /// 0 sine, 1 triangle, 2 rising, 3 falling, 4 square, 5 steps, 6 random, 7 following a sound, 8 drawn.
+    /// 0 sine, 1 triangle, 2 rising, 3 falling, 4 square, 5 steps, 6 random, 7 following a sound, 8 drawn. What is played on the same
+    /// track moves it with 9 modulation wheel, 10 pressure, 11 pedal, 12 pitch wheel, 13 strength of the note, 14 key and 15 a random
+    /// value for each note.
     pub shape: u32
     /// The length of one round, counted from the start of the song. Random holds each of its values this long.
     pub beats: f64
-    /// The most it moves the slider either way, as a share of its length. Below 0 a sound moves it down.
+    /// The most it moves the slider either way, as a share of its length. Below 0 a sound or the hands move it the other way.
     pub depth: f64
     /// Picks the random values.
     pub seed: u32 = 0
@@ -27,7 +29,8 @@ pub struct Motion {
     /// The points of a drawn shape: a place in the round from 0 to 1, a value from -1 to 1, and so on, with straight lines
     /// between them.
     pub points: Vec<f64> = []
-    /// Every note of the instrument starts a round of its own, for settings that `catalog.moves_with_notes`.
+    /// Every note of the instrument starts a round of its own, for settings that `catalog.moves_with_notes`. With 13 to 15 every
+    /// note has its own value; otherwise the last one counts.
     pub notes: bool = false
     /// The track it follows, otherwise 0. A device on that very track hears it before its effects, anything else after.
     pub track: u32 = 0
@@ -45,11 +48,12 @@ pub fn Motion.values(m: Motion) -> Vec<f64> {
 fn Motion.is_whole(m: Motion) -> bool {
     catalog.is_motion(m.shape, m.beats, m.depth, m.values()) && (m.steps.is_empty() || catalog.is_motion(catalog.STEPS, m.beats, 0.0, m.steps))
         && (m.points.is_empty() || catalog.is_motion(catalog.DRAWN, m.beats, 0.0, m.points))
-        && catalog.is_motion(catalog.FOLLOW, m.beats, 0.0, [m.attack, m.release]) && (m.shape == catalog.FOLLOW) == (m.track != 0) && !(m.notes && m.shape == catalog.FOLLOW)
+        && catalog.is_motion(catalog.FOLLOW, m.beats, 0.0, [m.attack, m.release]) && (m.shape == catalog.FOLLOW) == (m.track != 0)
+        && !(m.notes && catalog.has_direction(m.shape) && !catalog.is_by_note(m.shape))
 }
 
 /// Whether a control can have a motion. The effects on notes work on whole notes, so theirs cannot, and neither can the crossfader.
-pub fn Session.can_swing(s: Session, id: Control) -> bool { !id.is_crossfader() && !on_notes(s.p, id) && !on_hardware(s.p, id) }
+pub fn Session.can_swing(s: Session, id: Control) -> bool { !id.is_crossfader() && s.p.link_of(id).is_none() && !on_notes(s.p, id) && !on_hardware(s.p, id) }
 
 /// The motion of a control. `.None` if it has none.
 pub fn Session.motion(s: Session, id: Control) -> Option<view Motion> {
@@ -71,10 +75,12 @@ pub fn Session.set_motion(mut s: Session, id: Control, motion: Motion) -> bool {
     if limits_of(s.p, id).is_none() || !s.can_swing(id) || ![motion.beats, motion.depth, motion.attack, motion.release].all({ x => x.is_finite() }) { return false }
     if !motion.steps.all({ x => x.is_finite() }) || !motion.points.all({ x => x.is_finite() }) { return false }
     let follows = motion.shape == catalog.FOLLOW
-    if motion.notes && !with_notes(s.p, id) { return false }
+    let played = catalog.is_played(motion.shape)
+    if (motion.notes && !with_notes(s.p, id)) || (played && !s.can_be_played(id)) { return false }
     if follows && !has(s.follow_choices(id), motion.track) { return false }
     let x = Motion {
-        param: id.param, beats: std.f64.clamp(motion.beats, catalog.MIN_ROUND, catalog.MAX_ROUND), depth: std.f64.clamp(motion.depth, if follows { -1.0 } else { 0.0 }, 1.0)
+        param: id.param, beats: std.f64.clamp(motion.beats, catalog.MIN_ROUND, catalog.MAX_ROUND), depth: std.f64.clamp(motion.depth, if catalog.has_direction(motion.shape) { -1.0 } else { 0.0 }, 1.0)
+        notes: if played { catalog.is_by_note(motion.shape) && with_notes(s.p, id) } else { motion.notes }
         steps: [std.f64.clamp(y, -1.0, 1.0) for y in motion.steps]
         points: [std.f64.clamp(motion.points[i], if i % 2 == 0 { 0.0 } else { -1.0 }, 1.0) for i in 0..motion.points.len()], track: if follows { motion.track } else { 0 }
         attack: std.f64.clamp(motion.attack, 0.0, catalog.MAX_ATTACK), release: std.f64.clamp(motion.release, 0.0, catalog.MAX_RELEASE), ..motion.clone()
@@ -131,6 +137,21 @@ priv fn rename_followed(mut t: Track, ids: [(u32, u32)]) {
     for d in mut t.effects { change_original(mut d) { mut x => rename_key(mut x, ids) } }
 }
 
+/// Whether the hands can move a control: that of a track whose instrument plays in the engine, and no macro. A plugin and a frozen
+/// track are only audio there, so nothing says what is played.
+pub fn Session.can_be_played(s: Session, id: Control) -> bool {
+    if id.is_macro() || !s.can_swing(id) { return false }
+    let t: view Track = s.p.tracks[track_index(s.p, id.track) ?? return false]
+    t.instrument.is_some() && t.output.is_none() && t.frozen.is_none() && last_plugin(s.p, t.id).is_none()
+}
+
+/// Whether what is played moves the volume, pan or a send of a track. That is not in the audio of a frozen track.
+pub fn Track.levels_played(t: Track) -> bool {
+    any_played(t.motions) || t.sends.view_of().any({ x => any_played(x.motions) })
+}
+
+priv fn any_played(all: Vec<Motion>) -> bool { all.view_of().any({ x => catalog.is_played(x.shape) }) }
+
 /// Whether a motion of this control can start with each note.
 pub fn Session.can_start_with_notes(s: Session, id: Control) -> bool { with_notes(s.p, id) }
 
@@ -156,7 +177,7 @@ priv fn check_motions(p: Project) fails { LoadError } {
         for i in 0..all.len() {
             let x: view Motion = all[i]
             let id = Control { param: x.param, ..of }
-            let invalid = if id.is_macro() { find_macro(p, id).is_none() || x.shape == catalog.FOLLOW } else { slider_of(p, id).is_none() || id.is_crossfader() }
+            let invalid = if id.is_macro() { find_macro(p, id).is_none() || catalog.has_direction(x.shape) } else { slider_of(p, id).is_none() || id.is_crossfader() }
             if invalid || on_notes(p, of) || on_hardware(p, of) || !x.is_whole() || !hears(p, of, x) || (x.notes && !with_notes(p, Control { param: x.param, ..of })) { known = false }
             if i > 0 && x.param <= all[i - 1].param { single = false }
         }
@@ -216,7 +237,7 @@ priv fn has_macro_motion(p: Project) -> bool {
     p.main_motions.view_of().any({ x => x.param >= MACRO }) || p.tracks.view_of().any({ t => t.motions.view_of().any({ x => x.param >= MACRO }) })
 }
 
-// How far the lanes of moving macros go where nothing repeats them: for a freeze, a plugin or a hardware synth.
+// How far the lanes of moving macros go where nothing repeats them: for a freeze.
 priv fn macro_end(p: Project) -> f64 {
     if !has_macro_motion(p) { return 0.0 }
     std.f64.max(p.length(), p.loop_end) + 32.0
@@ -229,7 +250,7 @@ priv fn live_end(p: Project) -> f64 {
 }
 
 // After how many beats the movement of a macro is the same again. Random values are after many rounds.
-priv fn Motion.period(m: Motion) -> f64 {
+fn Motion.period(m: Motion) -> f64 {
     if m.shape == catalog.RANDOM { m.beats * std.f64.clamp(std.f64.floor(4096.0 / m.beats), 1.0, 256.0) } else { m.beats }
 }
 
@@ -238,23 +259,86 @@ priv fn Motion.parts(m: Motion) -> f64 {
     match m.shape { 0 | 1 => 0.0, 4 => 2.0, catalog.STEPS => m.steps.len().to_f64(), _ => 1.0 }
 }
 
-// The beat from which the lanes of a moving macro repeat in a plan, and the beats that repeat: the first period after the last
-// point of the macro's own lane and the last change of the tempo. `.None` if that is too late for `MACRO_POINTS`.
-priv fn macro_repeat(motion: Motion, points: [Point], bpm: Tempo) -> Option<(f64, f64)> {
-    let tempos = bpm.points()
-    let last = tempos[tempos.len - 1].beat
-    if !points.is_empty() { last = std.f64.max(last, points[points.len - 1].beat) }
-    let from = std.f64.ceil(last / motion.beats) * motion.beats
-    let to = from + motion.period()
-    if to > MAX_BEATS || std.f64.round(to / motion.beats) * std.f64.max(4.0, motion.parts()) > MACRO_POINTS { return .None }
-    .Some((from, motion.period()))
+// A part of a lane that repeats every `beats` beats, from a beat until another.
+@derive(Copy)
+priv struct Cycle {
+    from: f64
+    beats: f64
+    until: f64
 }
 
-// Where a macro goes until a beat, as points between 0 and 1: 32 pieces a round, or fewer where that would be too many.
-priv fn macro_motion(m: Macro, motion: Motion, points: [Point], until: f64) -> Vec<Point> {
+// Where the lanes of a moving macro repeat in a plan. The last part does so without an end: the first period after the last point of
+// the macro's own lane and the last change of the tempo. Before it, a fast macro in a long song takes too many points, so it repeats
+// there too, from each change to the next. On the way of a slide in tempo or in the macro's lane it does in many short parts, each at
+// one height.
+priv fn macro_cycles(motion: Motion, points: [Point], bpm: Tempo) -> Vec<Cycle> {
+    let (tempos, period) = (bpm.points(), motion.period())
+    let last = tempos[tempos.len - 1].beat
+    if !points.is_empty() { last = std.f64.max(last, points[points.len - 1].beat) }
+    let from = std.f64.min(std.f64.ceil(last / motion.beats), std.f64.floor((MAX_BEATS - period) / motion.beats)) * motion.beats
+    let tail = Cycle { from, beats: period, until: MAX_BEATS }
+    if (from + period) / motion.beats * 32.0 <= MACRO_POINTS { return [tail] }
+    // How many periods may be written out, and how many there are.
+    let room = std.f64.max(2.0, std.f64.floor(MACRO_POINTS / (std.f64.max(4.0 + (motion.points.len() / 2).to_f64(), motion.parts()) * period / motion.beats)))
+    let whole = std.f64.floor(from / period + TOUCH)
+    let short = std.f64.ceil(2.0 * whole / room)
+    let out: Vec<Cycle> = []
+    let left = whole
+    let (at, i, k) = (0.0f64, 1u64, 0u64)
+    while at < from {
+        let next = from
+        if i < tempos.len { next = std.f64.min(next, tempos[i].beat) }
+        if k < points.len { next = std.f64.min(next, points[k].beat) }
+        let steady = !bpm.moves(i - 1) && (k == 0 || k == points.len || points[k - 1].value == points[k].value)
+        left -= cycles_in(mut out, period, std.f64.ceil(at / period - TOUCH), std.f64.min(whole, std.f64.floor(next / period + TOUCH)), if steady { whole } else { short })
+        at = next
+        while i < tempos.len && tempos[i].beat <= at { i += 1 }
+        while k < points.len && points[k].beat <= at { k += 1 }
+    }
+    // Too many changes to follow each.
+    if left > room { out.clear(); let _ = cycles_in(mut out, period, 0.0, whole, std.f64.ceil(whole / room)) }
+    out.push(tail)
+    out
+}
+
+// Adds parts of so many periods from one until another, and says how many periods they save.
+priv fn cycles_in(mut out: Vec<Cycle>, period: f64, first: f64, to: f64, each: f64) -> f64 {
+    let (at, saved) = (first, 0.0f64)
+    while at < to {
+        let next = std.f64.min(at + each, to)
+        if next - at > 1.0 { out.push(Cycle { from: at * period, beats: period, until: next * period }); saved += next - at - 1.0 }
+        at = next
+    }
+    saved
+}
+
+// The lanes of a track, or of the main track for their number, for what plays them itself: a plugin or a hardware synth. What a
+// moving macro makes ends where it repeats, as `round_of` says.
+priv fn round_lanes(p: Project, i: u64) -> Vec<Lane> {
+    if i == p.tracks.len() { return heard_lanes(p.main_lanes, p.main_macros, p.main_effects, p.main_motions, .Repeat { bpm: p.bpm.clone() }) }
+    let t: view Track = p.tracks[i]
+    heard_lanes(t.lanes, t.macros, track_devices(t), t.motions, .Repeat { bpm: p.bpm.clone() })
+}
+
+// Where a lane of `round_lanes` repeats, or nothing if it does not: from which second it does without an end, and how many seconds
+// that takes. Then the same for each part before, with the second in which it ends.
+priv fn round_of(p: Project, i: u64, l: Lane) -> Vec<f64> {
+    let cycles = repeat_of(p, i, l.target, l.param)
+    if cycles.is_empty() { return [] }
+    let tail = cycles[cycles.len() - 1]
+    let out = [beats_to_seconds(tail.from, p.bpm), p.bpm.between(tail.from, tail.from + tail.beats)]
+    for c in cycles[..cycles.len() - 1] { out.append_copy([beats_to_seconds(c.from, p.bpm), p.bpm.between(c.from, c.from + c.beats), beats_to_seconds(c.until, p.bpm)]) }
+    out
+}
+
+// Where a macro goes until a beat, as points between 0 and 1: 32 pieces a round, or fewer where that would be too many. Of the parts
+// that repeat there is only the first round. Without any, it ends early if even those are too many.
+priv fn macro_motion(m: Macro, motion: Motion, points: [Point], until: f64, cycles: [Cycle]) -> Vec<Point> {
     let parts = motion.parts()
     let rounds = std.f64.max(1.0, std.f64.ceil(until / motion.beats - TOUCH))
-    let fine = std.f64.clamp(std.f64.floor(MACRO_POINTS / rounds), 4.0, 32.0)
+    let written = rounds
+    for c in cycles { if c.until < until { written -= (c.until - c.from - c.beats) / motion.beats } }
+    let fine = std.f64.clamp(std.f64.floor(MACRO_POINTS / written), 4.0, 32.0)
     // Square, steps and random rest between their jumps, so only a lane under them needs more.
     let rests = motion.shape == 4 || motion.shape == catalog.STEPS || motion.shape == catalog.RANDOM
     let per = if !rests { fine } else if points.is_empty() { parts } else { parts * std.f64.max(1.0, std.f64.floor(fine / parts)) }
@@ -263,18 +347,30 @@ priv fn macro_motion(m: Macro, motion: Motion, points: [Point], until: f64) -> V
         for i in 0..motion.points.len() / 2 { places.push(motion.points[2 * i]) }
         places.sort_by { a, b => a.cmp(b) }
     }
-    let end = std.f64.min(until, std.f64.floor(MACRO_POINTS / per) * motion.beats)
+    let end = if cycles.is_empty() { std.f64.min(until, std.f64.floor(MACRO_POINTS / per) * motion.beats) } else { until }
     let values = motion.values()
     let out: Vec<Point> = []
-    let k = 0u64
-    for round in 0..rounds.to_u64() {
+    let (k, next) = (0u64, 0u64)
+    let round = 0.0f64
+    while round < rounds {
+        if next < cycles.len && cycles[next].until < end && round * motion.beats > cycles[next].from + cycles[next].beats - TOUCH {
+            let c = cycles[next]
+            put_moment(mut out, m, motion, values, points, c.from + c.beats)
+            // The first value of the next round is never read here.
+            if out.len() > 1 && out[out.len() - 1].beat == out[out.len() - 2].beat { let _ = out.try_pop() }
+            while k < points.len && points[k].beat < c.until - TOUCH { k += 1 }
+            round = std.f64.round(c.until / motion.beats)
+            next += 1
+            continue
+        }
         for x in places {
-            let beat = (round.to_f64() + x) * motion.beats
+            let beat = (round + x) * motion.beats
             if beat > end - TOUCH { break }
             // The lane's own points lie between.
             while k < points.len && points[k].beat <= beat + TOUCH { put_moment(mut out, m, motion, values, points, points[k].beat); k += 1 }
             put_moment(mut out, m, motion, values, points, beat)
         }
+        round += 1.0
     }
     while k < points.len && points[k].beat < end { put_moment(mut out, m, motion, values, points, points[k].beat); k += 1 }
     put_moment(mut out, m, motion, values, points, end)

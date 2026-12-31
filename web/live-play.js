@@ -2,6 +2,7 @@
 import { inCommon } from './mpe.js'
 import { createChordPads } from './chord-pads.js'
 import { createNoteInput, toAudioTime } from './note-input.js'
+import { createPlaySurface } from './play-surface.js'
 
 const SHORTEST_MS = 150
 
@@ -17,12 +18,14 @@ const SHORTEST_MS = 150
  * on several keyboards is one note, which ends with the last of them. `onWheels({ bend, modulation, pressure, time })` hears every
  * move of the wheels in the same way. `express(track, pitch, bend, brightness, pressure)` moves the finger on one key, and `onFinger` hears
  * it as `{ pitch, bend, brightness, pressure, time }`, after the note. `onKeys({ octave, velocity })` hears
- * about the computer keys, `onDevices(names)` about MIDI keyboards, `onGone(names)` about those that were just unplugged, none once all are back,
+ * about the computer keys, `onDevices(names, devices)` about MIDI keyboards, `onGone(names)` about those that were just unplugged, none once all are back,
  * and `report(text)` about problems. `taken(deviceId, data)` says that a press is not a note but for a control.
- * `chord` and `song` are for the chord pads, see `createChordPads`.
+ * `onErase(on)` is that of `createNoteInput`. `onLift({ pitch, up, time })` hears when nobody holds a key any more whose note goes on by the pedal, and when it is down again.
+ * `tame(deviceId, event)` gives the bytes that count, as in `createNoteInput`.
+ * `chord` and `song` are for the chord pads, see `createChordPads`, and `surface` has `element` and `at` of `createPlaySurface`.
  * Create it before the UI host, so that a key that is a note never becomes a shortcut.
  */
-export function createLivePlay({ context, play, repeat, wheels, pedal = () => {}, express = () => {}, hardwarePedal = () => {}, onNote, onHeard = () => {}, onWheels, onFinger = () => {}, onKeys, onDevices, onGone = () => {}, report, taken, chord = () => 0, song = () => ({ playing: false, beat: 0, bpm: 120 }) }) {
+export function createLivePlay({ context, play, repeat, wheels, pedal = () => {}, express = () => {}, hardwarePedal = () => {}, onNote, onHeard = () => {}, onWheels, onFinger = () => {}, onKeys, onDevices, onGone = () => {}, onErase, onLift = () => {}, report, taken, tame, chord = () => 0, song = () => ({ playing: false, beat: 0, bpm: 120 }), surface }) {
   let track = 0
   // Whether its instrument bends each note on its own. For the others the wheels do what all fingers have in common.
   let separate = false
@@ -31,6 +34,9 @@ export function createLivePlay({ context, play, repeat, wheels, pedal = () => {}
   const fingers = new Map()
   // Pitch to the keyboards that hold it, for the notes that sound.
   const held = new Map()
+  // The keyboards that hold a pitch only by the pedal, as `pitch holder`, and the pitches that no key holds.
+  const resting = new Set()
+  const lifted = new Set()
   // How hard each was struck, and the beats between two hits while keys repeat, otherwise 0.
   const struck = new Map()
   let step = 0
@@ -117,6 +123,25 @@ export function createLivePlay({ context, play, repeat, wheels, pedal = () => {}
     move(toAudioTime(context))
   }
 
+  // `holder` let go of a key and the pedal keeps its note.
+  function letGo(pitch, holder, time) {
+    if (!held.get(pitch)?.has(holder)) return
+    resting.add(`${pitch} ${holder}`)
+    settle(pitch, time)
+  }
+
+  function settle(pitch, time) {
+    if (lifted.has(pitch) || ![...held.get(pitch)].every((holder) => holder === 'editor' || resting.has(`${pitch} ${holder}`))) return
+    lifted.add(pitch)
+    onLift({ pitch, up: true, time })
+  }
+
+  function lift({ pitch, time, channel, deviceId }) {
+    letGo(pitch, `${deviceId}:${channel}`, time)
+    // The key of a chord pad holds several notes.
+    for (const key of held.keys()) letGo(key, `pads ${deviceId}:${channel}:${pitch}:0`, time)
+  }
+
   function receive({ type, pitch, velocity, time, channel, source, deviceId, finger }) {
     const holder = `${deviceId ?? source}:${channel}`
     const holders = held.get(pitch)
@@ -124,8 +149,11 @@ export function createLivePlay({ context, play, repeat, wheels, pedal = () => {}
       if (!track) return
       if (holders) holders.add(holder)
       else held.set(pitch, new Set([holder]))
+      if (lifted.delete(pitch)) onLift({ pitch, up: false, time })
     } else {
-      if (!holders?.delete(holder) || holders.size) return
+      if (!holders?.delete(holder)) return
+      resting.delete(`${pitch} ${holder}`)
+      if (holders.size) return settle(pitch, time)
       held.delete(pitch)
       fingers.delete(pitch)
     }
@@ -159,6 +187,13 @@ export function createLivePlay({ context, play, repeat, wheels, pedal = () => {}
   }
 
   const pads = createChordPads({ chord, song, send: receive, now: () => toAudioTime(context) })
+  const hands = surface && createPlaySurface({
+    ...surface,
+    send: receive,
+    touch,
+    modulate: (value) => control({ type: 'modulation', value, time: toAudioTime(context), deviceId: 'surface' }),
+    now: () => toAudioTime(context),
+  })
 
   // The note that is held in the note editor.
   let written = null
@@ -173,6 +208,27 @@ export function createLivePlay({ context, play, repeat, wheels, pedal = () => {}
     play(track, written, 0, false)
   }
 
+  // The key that the pointer holds below an instrument. Once the window has lost the focus with it, only a new press counts.
+  let pointed = null
+  let lost = false
+  const pressing = (type, pitch, velocity) => receive({ type, pitch, velocity, time: toAudioTime(context), channel: 0, source: 'panel', deviceId: null })
+
+  function endPressed() {
+    const pitch = pointed
+    pointed = null
+    if (pitch !== null) pressing('off', pitch, 0)
+  }
+
+  function losePressed() {
+    if (pointed === null || (this === document && !document.hidden)) return
+    endPressed()
+    lost = true
+  }
+  const { window, document } = globalThis
+  window?.addEventListener('blur', losePressed)
+  window?.addEventListener('pagehide', losePressed)
+  document?.addEventListener('visibilitychange', losePressed)
+
   // The names of the MIDI keyboards, and of those that were here before.
   let names = []
   let gone = []
@@ -181,6 +237,7 @@ export function createLivePlay({ context, play, repeat, wheels, pedal = () => {}
     context,
     onNote: (note) => (note.source === 'midi' && pads.midi(note)) || receive(note),
     onFinger: touch,
+    onLift: lift,
     onControl: control,
     onPressure: press,
     onRelease: release,
@@ -191,10 +248,12 @@ export function createLivePlay({ context, play, repeat, wheels, pedal = () => {}
       if (missing.join('\n') !== gone.join('\n')) onGone(missing)
       gone = missing
       names = now
-      onDevices(now)
+      onDevices(now, devices)
     },
     onProblem: report,
+    onErase,
     taken,
+    tame,
   })
 
   return {
@@ -202,14 +261,17 @@ export function createLivePlay({ context, play, repeat, wheels, pedal = () => {}
     setTrack(id, each = false) {
       if (id === track && each === separate) return
       pads.releaseAll()
+      hands?.releaseAll()
       input.releaseAll()
       endWritten()
+      endPressed()
       if (track) rest()
       track = id
       separate = each
     },
 
     setFingers: input.setFingers,
+    releaseDevice: input.releaseDevice,
 
     /**
      * Plays the note being written in the editor in place of the one before, or ends it for the pitch `null`. It is not
@@ -228,6 +290,15 @@ export function createLivePlay({ context, play, repeat, wheels, pedal = () => {}
       if (held.has(pitch)) held.get(pitch).add('editor')
       else held.set(pitch, new Set(['editor']))
       play(track, pitch, velocity, true)
+    },
+
+    /** Plays the key that the pointer holds in place of the one before, or ends it for the pitch `null`. It is a played note like any other. */
+    press(pitch, velocity) {
+      endPressed()
+      if (pitch === null) lost = false
+      if (pitch === null || lost || !track) return
+      pointed = pitch
+      pressing('on', pitch, velocity)
     },
 
     /**
@@ -261,17 +332,31 @@ export function createLivePlay({ context, play, repeat, wheels, pedal = () => {}
     /** Asks the browser for MIDI keyboards. Resolves to whether it allowed them. */
     useMidi: () => input.connectMidi(),
 
+    /** Takes MIDI messages of something that is not a MIDI device, as `hear` in note-input.js, and lets go of them. */
+    hear: input.hear,
+    unplug: input.unplug,
+
     /** Opens or closes the chord pads, and plays them for the app. */
     usePads: pads.use,
     playPad: pads.point,
 
+    /** Tells which keys the surface to play on has, 0 while it is closed. */
+    useSurface: hands?.use,
+
     releaseAll() {
+      endPressed()
       pads.releaseAll()
+      hands?.releaseAll()
       input.releaseAll()
       endWritten()
     },
     close() {
+      endPressed()
+      window?.removeEventListener('blur', losePressed)
+      window?.removeEventListener('pagehide', losePressed)
+      document?.removeEventListener('visibilitychange', losePressed)
       pads.close()
+      hands?.close()
       input.close()
     },
   }

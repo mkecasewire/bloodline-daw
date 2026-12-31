@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { groupPlan, listeningFile, pageBytes, readNotes } from './listening-page.js'
+import { runInNewContext } from 'node:vm'
+import { groupPlan, listeningFile, pageBytes, readNotes, renderListening } from './listening-page.js'
 
 test('a title or part stays text even when it looks like an end tag', async () => {
   const name = '</script><img src=x onerror="alert(1)"> & 💬'
@@ -9,6 +10,27 @@ test('a title or part stays text even when it looks like an end tag', async () =
   const data = JSON.parse(html.split('id="song">')[1].split('</script>')[0])
   assert.equal(data.name, name)
   assert.equal(data.parts[0].name, name)
+})
+
+test('the sound of an exported file comes into the page whole', async (t) => {
+  // Node has no FileReader.
+  globalThis.FileReader = class {
+    async readAsDataURL(blob) {
+      this.result = `data:${blob.type};base64,${Buffer.from(await blob.arrayBuffer()).toString('base64')}`
+      this.onload()
+    }
+  }
+  t.after(() => { delete globalThis.FileReader })
+  // What `exportFiles` gives, with `encodeFile`.
+  const render = async ({ onMix }) => {
+    onMix({ frames: 2, blocks: [[new Float32Array([0.5, 1]), new Float32Array(2)]] })
+    return { files: [{ format: 'opus', rate: 48000, frames: 96000, mime: 'audio/ogg', parts: [Uint8Array.of(1, 2), Uint8Array.of(3)] }], missing: 0 }
+  }
+  const settings = { listening: { groups: [], parts: [], name: 'Song' } }
+  const page = await renderListening({ settings, plan: new Float64Array(20), signal: new AbortController().signal }, () => {}, render)
+  const data = JSON.parse((await page.text()).split('id="song">')[1].split('</script>')[0])
+  assert.deepEqual([...Buffer.from(data.tracks[0].sound, 'base64')], [1, 2, 3])
+  assert.equal(data.seconds, 2)
 })
 
 test('five minutes at 128 kbps fits in about 6.4 MB as text per mix', () => {
@@ -41,4 +63,73 @@ test('each group includes its nested tracks once, keeps mutes and shares returns
   assert.deepEqual(audible(groupPlan(plan, 10)), [1, 1, 1, 0, 0, 1])
   assert.deepEqual(audible(groupPlan(plan, 0)), [0, 0, 0, 0, 1, 1])
   assert.deepEqual(audible(plan), [1, 1, 1, 0, 1, 1])
+})
+
+test('the fallback copy box stays hidden and out of the tab order until needed', async () => {
+  const html = await listeningFile({}).text()
+  assert.match(html, /id="manual"[^>]* hidden/)
+  assert.match(html, /textarea:not\(\[hidden\]\)\{[^}]*display:block/)
+})
+
+test('a greeting, sign-off and quoted brackets leave the complete note intact', () => {
+  const note = 'Try "]]" here'
+  const text = 'Hi!\nBloodline 1 ' + JSON.stringify([[1700, 'Jo', note]]) + '\nThanks [Jo]'
+  assert.deepEqual(readNotes(text, 3), [{ ms: 1700, name: 'Jo', note, done: false }])
+})
+
+async function playerWith(decode = () => ({ duration: 300 })) {
+  const song = { tracks: [{ sound: 'one' }, { sound: 'two' }], mix: { sound: 'mix' }, parts: [], peaks: [], seconds: 300 }
+  const html = await listeningFile(song).text()
+  const nodes = { '#song': { textContent: JSON.stringify(song), remove() {} }, canvas: { getContext: () => ({ clearRect() {}, fillRect() {} }) } }
+  const inputs = [], decoded = [], connected = []
+  const document = {
+    querySelector: key => nodes[key] ??= { append() {} },
+    createElement: tag => { const el = { append() {} }; if (tag === 'input') inputs.push(el); return el },
+  }
+  class AudioContext {
+    currentTime = 0
+    resume() {}
+    decodeAudioData(bytes) {
+      const sound = String.fromCharCode(...new Uint8Array(bytes))
+      decoded.push(sound)
+      return decode(sound)
+    }
+    createGain() { return { gain: {}, connect() { connected.push(this) }, disconnect() {} } }
+    createBufferSource() { return { connect() {}, start() {}, stop() {} } }
+  }
+  runInNewContext(html.split('<script>')[1].split('</script>')[0], {
+    document, AudioContext, atob: x => x, requestAnimationFrame() {}, cancelAnimationFrame() {},
+  })
+  return { play: nodes['#play'], inputs, decoded, connected }
+}
+
+test('Play opens only the mix, then only the group left audible after a mute', async () => {
+  const { play, inputs, decoded } = await playerWith()
+  await play.onclick()
+  assert.deepEqual(decoded, ['mix'])
+  inputs[0].value = 0
+  await inputs[0].oninput()
+  assert.deepEqual(decoded, ['mix', 'two'])
+})
+
+test('a late group decode cannot keep muted audio or interrupt the newly selected mix', async () => {
+  for (const pause of [true, false]) {
+    let finish
+    const pending = new Promise((resolve, reject) => { finish = pause ? resolve : reject })
+    const { play, inputs, decoded, connected } = await playerWith(sound => sound === 'two' ? pending : { duration: 300 })
+    inputs[0].value = 0
+    inputs[0].oninput()
+    const opening = play.onclick()
+    await Promise.resolve()
+    assert.deepEqual(decoded, ['two'])
+    if (pause) play.onclick()
+    const slider = inputs[pause ? 1 : 0]
+    slider.value = pause ? 0 : 100
+    slider.oninput()
+    finish(pause ? { duration: 300 } : Error('obsolete'))
+    await opening
+    assert.equal(connected.length, pause ? 0 : 1)
+    assert.deepEqual(decoded, pause ? ['two'] : ['two', 'mix'])
+    assert.equal(play.textContent, pause ? 'Play' : 'Pause')
+  }
 })

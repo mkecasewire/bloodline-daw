@@ -169,7 +169,7 @@ fn Roll.shape_at(r: Roll, x: f64, y: f64) -> Option<ShapeTool> {
     let .Some(f) = r.frame() else { return .None }
     let (left, top) = r.pads_at(f)
     if y >= top && y < top + SHAPE_PAD_H && x >= left && x < left + SHAPE_PADS.len().to_f64() * SHAPE_PAD_W { return .Some(SHAPE_PADS[((x - left) / SHAPE_PAD_W).to_u64()]) }
-    let reach = if r.finger { 16.0 } else { SHAPE_GRIP_W }
+    let reach = if r.finger { FINGER_PX } else { SHAPE_GRIP_W }
     if r.grip_at(f) is .Some(from) && x >= from && x < from + reach && y >= f.1 && y < f.3 { .Some(.Stretch) } else { .None }
 }
 
@@ -263,17 +263,28 @@ fn Roll.wheels_along(r: Roll, s: Stretched) -> session.Wheels {
 
 /// Stretches the lines over single notes, their brightness and their pressure with the notes that were just stretched.
 fn Roll.stretch_lines(mut r: Roll, mut s: session.Session) {
+    let rest = std.mem.replace(mut r.rest_factors, [])
+    for (id, by) in rest {
+        let .Some(k) = r.clips.find_index({ c => c.id == id }) else { continue }
+        longer_lines(mut r.clips[k].list, r.clips[k].picked.clone(), by, mut s)
+        for i in 0..r.made_rest.len() { if r.made_rest[i].0 == id { r.made_rest[i].1 = r.clips[k].list.clone() } }
+    }
     let held = std.mem.replace(mut r.made_factor, .None)
     let .Some(by) = held else { return }
-    let some = r.picked.any({ on => on })
-    for i in 0..r.list.len() {
-        if some && !r.picked[i] { continue }
-        let c = session.NoteCurves {}
-        if s.curves_of(r.list[i]) is .Some(x) { c.bend = longer_line(x.bend, by); c.brightness = longer_line(x.brightness, by); c.pressure = longer_line(x.pressure, by) } else { continue }
-        r.list[i].curve = s.keep_curves(c) ?? r.list[i].curve
-    }
+    longer_lines(mut r.list, r.picked.clone(), by, mut s)
     r.made = .Some(r.list.clone())
     r.show_lines(s)
+}
+
+// Of the selected notes, or of all.
+priv fn longer_lines(mut list: Vec<notes.Note>, picked: [bool], by: f64, mut s: session.Session) {
+    let some = picked.any({ on => on })
+    for i in 0..list.len() {
+        if some && !picked[i] { continue }
+        let c = session.NoteCurves {}
+        if s.curves_of(list[i]) is .Some(x) { c.bend = longer_line(x.bend, by); c.brightness = longer_line(x.brightness, by); c.pressure = longer_line(x.pressure, by) } else { continue }
+        list[i].curve = s.keep_curves(c) ?? list[i].curve
+    }
 }
 
 priv fn longer_line(xs: [session.Point], by: f64) -> Vec<session.Point> { [session.Point { beat: p.beat * by, ..p } for p in xs] }

@@ -34,6 +34,7 @@
 #include <mutex>
 #include <queue>
 #include <set>
+#include <sstream>
 #include <thread>
 
 const char* const SYSTEM = "Linux";
@@ -342,20 +343,20 @@ std::string plugin_arch_folder () {
 #endif
 }
 
-void collect_vst3_in (const std::string& root, std::vector<std::string>& out, int depth = 0) {
+void collect_plugins_in (const std::string& root, const std::string& ending, std::vector<std::string>& out, int depth = 0) {
 	if (depth > 8) return;
 	DIR* dir = ::opendir (root.c_str ());
 	if (!dir) return;
 	while (dirent* entry = ::readdir (dir)) {
 		if (!entry->d_name[0] || !strcmp (entry->d_name, ".") || !strcmp (entry->d_name, "..")) continue;
 		std::string full = root + "/" + entry->d_name;
-		if (ends_with (entry->d_name, ".vst3")) {
+		if (ends_with (entry->d_name, ending)) {
 			out.push_back (std::move (full));
 			continue;
 		}
 		struct stat st {};
 		if (::stat (full.c_str (), &st) == 0 && S_ISDIR (st.st_mode)) {
-			collect_vst3_in (full, out, depth + 1);
+			collect_plugins_in (full, ending, out, depth + 1);
 		}
 	}
 	::closedir (dir);
@@ -411,16 +412,21 @@ std::string last_name (const std::string& path) {
 }
 
 std::vector<std::string> plugin_paths () {
-	std::vector<std::string> roots;
-	if (const char* home = ::getenv ("HOME"); home && home[0]) roots.push_back (std::string (home) + "/.vst3");
-	// Fedora's packages use lib64. On Arch that is another name for lib, so a folder is looked through only once.
-	for (auto* root : {"/usr/lib/vst3", "/usr/lib64/vst3", "/usr/local/lib/vst3", "/usr/local/lib64/vst3"}) roots.push_back (root);
 	std::vector<std::string> paths;
 	std::set<std::pair<dev_t, ino_t>> seen;
-	for (auto& root : roots) {
-		struct stat st {};
-		if (::stat (root.c_str (), &st) == 0 && seen.insert ({st.st_dev, st.st_ino}).second) collect_vst3_in (root, paths);
+	const char* home = ::getenv ("HOME");
+	for (std::string kind : {"vst3", "clap"}) {
+		if (home && home[0]) collect_plugins_in (std::string (home) + "/." + kind, "." + kind, paths);
+		// Fedora's packages use lib64. On Arch that is another name for lib, so a folder is looked through only once.
+		for (std::string folder : {"/usr/lib/", "/usr/lib64/", "/usr/local/lib/", "/usr/local/lib64/"}) {
+			struct stat st {};
+			if (::stat ((folder + kind).c_str (), &st) == 0 && seen.insert ({st.st_dev, st.st_ino}).second) collect_plugins_in (folder + kind, "." + kind, paths);
+		}
 	}
+	// More folders, with colons between them, as CLAP asks hosts to look at.
+	const char* more = ::getenv ("CLAP_PATH");
+	std::stringstream folders (more ? more : "");
+	for (std::string folder; std::getline (folders, folder, ':');) if (!folder.empty ()) collect_plugins_in (folder, ".clap", paths);
 	std::sort (paths.begin (), paths.end ());
 	paths.erase (std::unique (paths.begin (), paths.end ()), paths.end ());
 	return paths;

@@ -101,6 +101,8 @@ jobs:
         run: xvfb-run -a sh -c 'openbox & node companion/check.mjs out/companion/BloodlineCompanion'
       - name: Use the window of a plugin
         run: xvfb-run -a -s '-screen 0 1280x900x24' sh -c 'export XDG_RUNTIME_DIR=$(mktemp -d); openbox & node companion/test/linux_window.mjs out/companion/BloodlineCompanion'
+      - name: Use CLAP plugins
+        run: xvfb-run -a sh -c 'openbox & node companion/test/clap.mjs out/companion/BloodlineCompanion out/companion/RudeClap.clap'
       - name: Check companion core and kill -9 orphan safety
         run: |
           xvfb-run -a node --input-type=module - <<'EOF'

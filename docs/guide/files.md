@@ -25,6 +25,24 @@ Watch **Importing** at the bottom left. Bloodline may set the tempo from the fir
 if the project is still at 120 BPM. If the estimate is wrong, **Undo** the tempo change
 to keep the clip. See [Time and tempo](time.md).
 
+## Open a folder of single tracks as a song
+
+Bands and remix contests often send one recording for each track. Drop the folder: its files go to **Project audio**, and the line at the
+bottom offers **Open as the tracks of one song**. Nothing in the song changes before you choose **Open as a song** in the window.
+
+- The offer comes for three or more recordings of 40 seconds or longer that are about the same length. For others, use
+  [Open files as the tracks of one song…](app), which takes every file in Project audio that the song does not use.
+- Names lose their numbers and what all of them share, such as the title. The names tell which tracks are drums, bass, chords, melody,
+  voice or effects. That gives them a colour, an order and a group. Click the kind at the right to change it.
+- Tempo, bars and key are found by listening. The grid moves to the music and nothing is stretched. Take the tick away if they are
+  wrong. A key without a tick is only a guess. A song that has other clips already keeps its own.
+- Silent files, files with the same sound as another and what may be a mix of the whole song have no tick at first. Whatever has no
+  tick stays in Project audio.
+- Two mono files called L and R become one stereo track. Files that say when they were recorded keep their distance from each other;
+  all others start together.
+
+One **Undo** takes the song apart again and keeps the files.
+
 ## Put recordings where they were recorded
 
 Many recorders and studio programs write a time into their WAV files. If new files have one, the line at the bottom offers
@@ -35,7 +53,7 @@ Many recorders and studio programs write a time into their WAV files. If new fil
   **Import › Put files where recorded** beside the project name.
 - Times of an hour or more come from a clock or a film. Then the first file goes to the start marker, and the others keep
   their distance from it.
-- Bloodline knows the times until you close or reload the page or open another song.
+- Bloodline keeps the times with the audio of the song in this browser. A copy of the song and a `.bloodline` file do not have them.
 
 ## Which files work
 
@@ -49,7 +67,7 @@ loop. Drag its title to move the window and its corner to resize it.
 
 - **Starts at** says where the video begins. Type a bar such as `5.1.1`, or click **At the marker**.
 - **Sound on a track** puts the sound of the video on a new track. The window itself is silent.
-- The cross hides the window. Press Ctrl+K and choose **Video** to show it again.
+- The cross hides the window. Choose **Finish and share › Video** in the project menu to show it again.
 - **Remove** takes the video out of the song. **Undo** brings it back.
 
 A strip under the ruler shows pictures as the browser reads them. Thin lines mark strong cuts. Click there to
@@ -58,9 +76,12 @@ The strip looks for cuts in the visible part. Quick flashes, subtle cuts and two
 
 - Click the **fps** button until it matches the file. **Alt+,** and **Alt+.** step one picture back and forward.
   The clock beside the pictures and the **Time** ruler show hours, minutes, seconds and frames, counting every frame.
+- **Alt+Shift+.** and **Alt+Shift+,** go to the next and the previous cut. **W** shows the whole film, and then every cut is looked for.
+- To put a sound on one picture, select its clip, go to the picture and choose **Time › Place clips… › To the start marker**.
 - **Mark this moment** lets you name a part at the marker, or at the playhead while playing.
 - In a song with one steady tempo, select a time range between two moments in the video. **Fit tempo** puts a whole beat
   on each end. It can change the tempo between the start of the video and the first moment too. **Undo** takes it all back.
+  Then select from the end of that range to a later moment and press **Fit tempo** again, so that the music meets one cut after another.
 
 The song remembers the name and start of the video, but a saved song file does not hold the pictures. This browser keeps
 the video if there is enough room. Otherwise the window asks for the file by name when you open the song. To put the finished music
@@ -117,6 +138,16 @@ Try "djembe" for a bass stroke and a slap, or "noise" for clicks, crackle and ro
 Search for "thunder" to find a swell and its matching impact. Place the end of the swell
 and the start of the impact on the same beat.
 
+**Sung notes** has forty single voices without words: held "ah", "oh", "ey" and "ooh" in low and high voices, breathy ones, short
+stabs, falls and slides. Put one on a sampler to play it on the keys; the held ones are sung on C. **Sung phrases** has twenty of one or two
+bars that follow the tempo and the key like the other loops. They come in five sets, each with a hook, chops, a short answer and
+voices behind: **Lantern** (house), **Paperback** (lo-fi), **Neon** (garage), **Coral** (pop) and **Halo** (slow). Try "chopped",
+"pitched", "breathy" or "room" in the search.
+
+**Places** holds forty loops of 20 to 40 seconds to put behind a song: rain, wind, waves, a stream, fire, thunder far
+away, crickets, birds, rooms, a train, streets, voices, applause, machines and space. Search for a word such as "water",
+"night" or "city". A place keeps its length at any tempo and repeats without a gap, so you can loop its clip for as long as you like.
+
 [Playable loops](sound.md) are notes. Drag one below the tracks for a new instrument track or onto an instrument
 track to play the notes with that instrument. Other sounds become files in **Project audio**. If you change the tempo later, drag the
 loop in again to get it at the new tempo.
@@ -144,6 +175,21 @@ sounds. Firefox cannot keep a folder. The names and stars stay, but click **Choo
 before you listen. With the Bloodline Companion app running, Firefox uses that instead: you choose the folder
 once, in the companion's window. **Forget sound folders…** there takes it back.
 
+## Find sounds that are like this one
+
+Right-click a sound in the list and choose **Find similar…**. The nearest thirty appear, from the built-in sounds and your own folders.
+
+- The arrow keys play one after the other. **More like this** goes on from the one you chose, and **Add to song** places it
+  at the start marker.
+- For a clip, right-click it and choose **Sound › Find similar…**. Only the part that the clip plays is compared.
+- For a drum, right-click its pad in the **Drum machine**. **Find similar…** shows the list, and **Try the next one** also puts the
+  nearest sound on the pad at once. Play the beat and press it again for the next sound. **Keep it** makes all of this one undo step;
+  **Cancel** or **Esc** gives the pad its old sound back.
+
+The first search listens to every sound once and shows the nearest so far. This can take minutes for a large
+collection, and you can go on when the list has what you need. The browser remembers what it heard, so later searches are quick and only
+listen to new or changed files. Loudness makes no difference. Files over 60 MB are left out, and of long ones the first 30 seconds count.
+
 ## Hear loops in the key of the song
 
 Once the song has a [key](notes.md), your loops sound in it, both when you listen and when you place one. They move by
@@ -156,7 +202,8 @@ the fewest semitones and keep their length. A major loop in a minor song goes to
 - A moved clip says so below the tracks, such as **+2, was D minor**. **Go back** gives it its own key again.
 - The button beside **Loops at … in** below the player has two switches. **Fit my files to the song** turns all this off, and **Best
   fitting files first** sorts each folder: the same key, its relative, the neighbours, then the others.
-- Files that you drop on the tracks or take from **Project audio** follow as well, if their name has a key.
+- Files that you drop on the tracks or take from **Project audio** follow as well, if their name has a key. If that key
+  has a question mark, the clip stays as it is and shows the key. Click **Fit key** beside it to move the clip.
 - When you change the key of the song, **Move the loops too…** in the same window takes them along.
 
 ## Import MIDI
@@ -184,32 +231,56 @@ Check the status line for anything left out.
 
 ## Import sheet music
 
-MuseScore, Sibelius, Finale and Dorico save MusicXML. Choose **Import › Import sheet music…**, or drop a `.musicxml`,
-`.mxl` or `.xml` file on the arrangement. A preview shows the parts, the bars and the tempo, and what is left out. Then
+Scores of MuseScore 3 and 4 open as they are. Sibelius, Finale and Dorico save MusicXML. Choose **Import › Import sheet
+music…**, or drop a `.mscz`, `.mscx`, `.musicxml`, `.mxl` or `.xml` file on the arrangement. A preview shows the parts, the bars and the tempo, and what is left out. Then
 click **Import**, or **Cancel** to leave the song as it is.
 
 - Each part gets its own track, with its name and the instrument of ours that suits it. Drum parts play the drum machine.
-- Repeats, endings and jumps such as D.C. al Fine are played out. After a jump, repeats are played once.
+- Chord symbols go to the chord line of the song, with their bass notes. If the song has chords in that place, those stay.
+  A chord with more notes than ours have, such as a thirteenth, comes in as the nearest simpler one.
+- Repeats, endings and jumps such as D.C. al Fine or Dal Segno al Coda are played out, also when they stand only as words in
+  English or Italian. After a jump, repeats are played once. A jump to a sign that is missing ends the piece.
 - Ties, triplets and grace notes keep their time, and instruments such as a clarinet sound at the pitch you hear. Marks such as
-  **p** and **ff** set how loud the notes are. Pedal marks hold the notes.
+  **p** and **ff** set how loud the notes are, and crescendos and diminuendos lead from one to the next. Pedal marks hold the notes.
+- Arpeggios are rolled, and trills, mordents and turns become notes. At a fermata the tempo halves, so that the note lasts longer
+  and the bars stay in place.
 - A pickup bar takes the end of the first bar, so that the bars after it are where the song has its bar lines.
 - A song without clips takes over the tempo, the time signature and the key. Rehearsal marks become named parts of the song, and
   lyrics go to the notes beside the song.
 
-Chord symbols, crescendos, trills, arpeggios, fermatas and written words such as "rit." are not played. The preview and the
+Scores of MuseScore 1 and 2 must first be saved again in a newer MuseScore. A change of instrument within a part, and a sign that
+repeats several bars at once, stay out, and so do notes that are set not to play.
+
+Words such as "rit." and "rall." slow the tempo down to three quarters until "a tempo" or the next tempo, in a song without clips.
+Tremolos, slides, cue notes, a fermata over a bar line and other written words are not played. The preview and the
 status line count them. A file can be up to 32 MB, and 20,000 bars with its repeats.
+
+## Paste a tune in ABC notation
+
+Many websites have folk tunes as a few lines of text that begin with `X:` and `T:`. Copy the whole text and press **Ctrl+V** in an
+empty song. In a song with clips, press **Ctrl+K**, choose [Paste a tune in ABC notation…](app) and paste into the field. You
+can also drop an `.abc` file, or choose one with **Import sheet music…**.
+
+- If the text holds several tunes, click the one you want. **All tunes** goes back to the list.
+- The preview shows what comes in and what is left out. **Import** adds it in one step, and one **Undo** takes it back.
+- Each voice becomes a track, with repeats and endings played out. The chord names go on the [chord track](notes.md), and the words
+  into the lyrics. An empty song also takes the tempo, time signature and key.
+- **Play the chords too** adds a guitar and a bass that follow the chord names.
+
+Grace notes, ornaments, jumps such as D.C. and instructions for printing do not come in. A tune without a tempo plays at 120 BPM.
 
 ## Import from Guitar Pro
 
-Choose **Import › Import Guitar Pro…** or drop a `.gp3`, `.gp4`, `.gp5` or `.gp` file on the arrangement. Each track with
+Choose **Other programs › Import Guitar Pro…** or drop a `.gp3`, `.gp4`, `.gp5`, `.gpx` or `.gp` file on the arrangement. Each track with
 notes gets its own track, with the nearest of our instruments. Drums play the drum machine. Repeats with their endings are
-written out, tempo and time signature come along as from a MIDI file, and section names become named parts of the song.
+written out, and jumps such as Da Capo, Dal Segno, Coda and Fine are followed. Tempo and time signature come
+along as from a MIDI file, and section names become named parts of the song.
 
 Bends, slides and vibrato become [pitch bend](notes.md) of up to two semitones. It moves all strings of a track at once, also when only
 one string of a chord bends. Palm mutes and dead notes are short, ghost notes are soft, and hammer-ons overlap a little.
 
-Trills, fast picking, swing and jumps such as Da Capo do not carry over; the status line names them. Files of Guitar Pro 6
-(`.gpx`) cannot be read: save them as `.gp` or `.gp5` in Guitar Pro first.
+Trills and fast picking become single notes, and swing moves the notes to where it puts them. After a jump, what is played again
+comes without its repeats, with the last ending. The status line names what does not carry over.
 
 ## Import from Ableton Live
 
@@ -221,7 +292,7 @@ Session View, note clips, automation, your VST3 plugins and the closest effects 
 
 Import makes a new song. The one you have open stays in **Project › Songs…** in the project menu.
 
-1. Open the project menu and choose **Import › Import REAPER project…**. Select one `.rpp`
+1. Open the project menu and choose **Other programs › Import REAPER project…**. Select one `.rpp`
    file, optionally with its recordings, or a ZIP containing the project. You can also
    drop the project and audio together or drop the folder that holds them.
 2. Check the list of recordings and import notes. Use **Add recordings** or
@@ -253,7 +324,7 @@ choose the project and then its audio folder.
 
 ## Import an Audacity project
 
-Choose **Import › Import Audacity project…** in the project menu, or drop the project on the window. Import makes a new song. The one
+Choose **Other programs › Import Audacity project…** in the project menu, or drop the project on the window. Import makes a new song. The one
 you have open stays in **Songs…**.
 
 - **Audacity 3 and 4:** choose the `.aup3` or `.aup4` file. It holds everything. Close it in Audacity first.
@@ -270,9 +341,48 @@ first if you need them. Audio that is missing stays silent, and **What the impor
 The project file itself can be very large, because only the audio in use is read, piece by piece. That audio must fit in the
 memory of the browser.
 
+## Import an AAF session
+
+Pro Tools, Logic, Cubase, Premiere, Media Composer and others can export a session as an AAF file. Choose **Other programs › Import AAF
+session…** in the project menu, or drop the file on the window. Import makes a new song. The one you have open stays in **Songs…**.
+
+1. Export the AAF with its audio inside if the other program offers that ("embedded" or "encapsulated"), as WAV or AIFF.
+   If the audio lies beside the session, drop the session and the audio files together, or use **Choose files…** in the preview.
+2. The preview shows the tracks, clips, markers and length, the time of day at which the timeline begins, and what stays behind.
+3. Click **Import**.
+
+Clips keep their names, places, hidden ends, fades, crossfades and gain. Volume that moves becomes a [level line](arrangement.md) on
+each clip, with up to 32 points. Constant pan of a whole track comes along. Two mono recordings that are the sides of a stereo track
+become one stereo recording, and markers become named parts of the song.
+
+An AAF file has no tempo, so the song gets 120 beats a minute, and clips lie where they were in time. The song begins at 0:
+the time of day stays in **What the import changed…** in the project menu.
+
+Not read: pictures, plugin effects, sends, mute and solo, pan that moves, clips that play at another speed, and audio in MXF files.
+The curves of fades are not kept, and recordings with more than two channels are mixed to stereo. A clip that uses only the third or a
+later channel of a recording stays out, and the list says so. Old OMF files cannot be opened.
+
+## Import an Ardour session
+
+Choose **Other programs › Import Ardour session…** in the project menu and select the folder of the session, or drop that folder on the window. It
+needs the `.ardour` file and the `interchange` folder beside it. Sessions of Ardour 3 and newer open. If a folder has snapshots, the one
+with the name of the folder opens. Import makes a new song. The one you have open stays in **Songs…**.
+
+The preview lists the recordings, which of them are missing, and what stays behind. What comes along:
+
+- Tracks and buses with their names, colours, volume, pan, mute and solo. A bus becomes a group of the tracks that only play through it,
+  or a return if sends reach it.
+- Regions with their place, their start inside the file, level and fades. Where regions lie in layers, you hear the top one, and the lower
+  ones are cut where it covers them. A fade at its ends becomes a crossfade.
+- MIDI regions with their notes and controllers, markers and ranges, the loop, tempo and meter with their changes.
+- Plugins as missing plugins with their names, but without their settings. [Plugins](plugins.md) explains how to replace them.
+
+Muted regions, automation, level lines of regions, VCA faders and more than two channels stay behind. Export those parts from Ardour as
+audio first if you need them.
+
 ## Import an LMMS project
 
-Choose **Import › Import LMMS project…** in the project menu and select one `.mmp` or `.mmpz` file, or drop it on the window.
+Choose **Other programs › Import LMMS project…** in the project menu and select one `.mmp` or `.mmpz` file, or drop it on the window.
 You can bring its recordings along: select or drop them with the project, drop the folder that holds them, or a ZIP of it.
 
 1. The preview lists the recordings that the project names, and what changes or stays behind. LMMS often names a file only by its
@@ -290,9 +400,28 @@ What comes along:
 Effects, arpeggios, stacked chords, controllers, slides inside notes, plugins, other automation and recordings kept inside the
 project file stay behind. A project can be up to 64 MiB when unpacked and hold 200,000 notes.
 
+## Open songs and kits of Hydrogen
+
+Hydrogen is a free drum machine with many free kits. Drop a song (`.h2song`) or a kit (`.h2drumkit`) on the window, or press
+**Ctrl+K** and choose [Import from Hydrogen…](app). The preview names the licence, if the file has one, and what changes or stays
+behind. Nothing happens until you choose **Import**.
+
+- A **kit** becomes a new track in the open song, and one undo takes it away again. Its instruments go on the pads of the
+  **Drum machine**, with their level, pan, pitch and mute groups. A kit of more than 16 instruments takes more tracks.
+- A **song** becomes a new song, and the one you have open stays in **Songs…**. Each pattern is a clip, in the order of the song.
+  Copies of a pattern are linked, so a change to one changes them all. Swing, chances and changes of tempo come along, and human
+  touch becomes the effect of that name.
+- A song only names its recordings. Drop its kit or the folder with the recordings together with the song, or add them in the
+  preview with **Add kit or recordings**. Missing recordings stay silent.
+- If there is only one instrument, the **Sampler** plays all its layers by strength, and notes keep their pitch. A pad plays
+  the loudest layer, and the preview says which one.
+
+Filters, effects, further microphones, volume curves and the pitch of single notes on pads do not come along. A kit can
+be up to 512 MiB when unpacked. A damaged kit, or one with a file outside its own folder, is refused.
+
 ## Open a tracker module
 
-Choose **Import tracker module…** in the project menu, or drop a `.mod`, `.xm`, `.it` or `.s3m` file on the window. Bloodline shows
+Choose **Other programs › Import tracker module…** in the project menu, or drop a `.mod`, `.xm`, `.it` or `.s3m` file on the window. Bloodline shows
 its length, channels, samples and what cannot come along. Choose **Import** to open it as a new song.
 
 - Every instrument that plays gets a track with its samples, loops, volumes and tuning. The volume envelopes of XM and IT become
@@ -305,7 +434,7 @@ its length, channels, samples and what cannot come along. Choose **Import** to o
 
 ## Import a DAWproject
 
-Choose **Import › Import DAWproject…** in the project menu, or drop a `.dawproject` file (or a folder containing one) on the window. Bloodline opens a preview showing the tracks, clips, length, markers, audio status, and anything left out. Choose **Import** to open it as a new song.
+Choose **Other programs › Import DAWproject…** in the project menu, or drop a `.dawproject` file (or a folder containing one) on the window. Bloodline opens a preview showing the tracks, clips, length, markers, audio status, and anything left out. Choose **Import** to open it as a new song.
 
 The mix comes along too:
 
@@ -314,21 +443,29 @@ The mix comes along too:
 - Equalisers, compressors, noise gates and limiters that the program saved in the standard form of the format. An equaliser with more than
   four bands becomes several. Bloodline's limiter has no gain of its own, and band pass and notch bands are left out.
 
-Other effects and plugins are left out, and the preview says how many. **Save as DAWproject** writes the same things;
+Recordings come in where they are heard, also from clips inside clips, as Bitwig Studio saves them:
+
+- A clip that goes round becomes one clip for each time. Clips inside more than eight others are left out.
+- Stretched recordings follow the tempo of the song. Where the speed changes on the way, the clip is cut in two. A recording more than
+  four times as fast or as slow as it was made keeps its own speed.
+- Crossfades and linked clips without content of their own are left out. The preview says how many there are.
+
+Tracks with notes play our Synth; choose other instruments afterwards. Other effects and plugins are left out, and the preview says how many. **Save as DAWproject** writes the same things;
 curves become short straight lines, and the message at the end counts what was left out.
 
 Audio is read one file at a time so large projects stay within memory. Damaged files are refused without changing the open song. To save a song as `.dawproject` with instrument, frozen, and stretched audio, see [Export](export.md).
 
 ## Open a Renoise song
 
-Drop an **.xrns** file on the page or choose [Import Renoise song…](app) in the project menu.
+Drop an **.xrns** file on the page or choose **Other programs › Import Renoise song…** in the project menu.
 The preview lists the sample slots it found, missing recordings and devices left out. Click **Import** to
 make a new song. The current song stays in **Songs**.
 
 Patterns become editable notes in playing order. Tempo and lines per beat set their positions.
 When one track uses several instruments or sample offsets, Bloodline gives each its own track.
 A single sample plays in Sampler. Several samples use their key and velocity zones.
-WAV and FLAC playback depends on the browser.
+WAV and FLAC playback depends on the browser. Loops in samples play forward or back and forth.
+The preview says when one only went backwards, which plays forward instead.
 
 Check the mix after importing. Volume and pan curves are approximate. Cuts and retriggers
-on note lines come across, but slides, plugin sounds, effects and sample loops do not.
+on note lines come across, but slides, plugin sounds and effects do not.

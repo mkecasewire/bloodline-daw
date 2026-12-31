@@ -1,5 +1,6 @@
 // Connects web/controllers.js to app.wasm and web/settings.js. No project state lives here.
 import { connectControllers } from './controllers.js'
+import { GAMEPAD } from './gamepad.js'
 import { createFollowKnobs, KNOBS, parseKnobs } from './follow-knobs.js'
 
 const SETTINGS_KEY = 'controllers'
@@ -34,6 +35,8 @@ const KIND = {
   // The first macro of a track; the other seven follow.
   macro: 3,
   crossfader: 32,
+  // With the id of the linked fader in place of a track's.
+  link: 33,
 }
 
 const PRESS = {
@@ -85,6 +88,7 @@ function parseSnapshot(text) {
     macros: new Map(),
     // From 0 for side A to 1 for side B, or null while no track is on either.
     crossfader: null,
+    links: new Map(),
     byId: new Map(),
   }
   if (!text) return snap
@@ -120,6 +124,8 @@ function parseSnapshot(text) {
       snap.byId.set(track.id, track)
     } else if (cols[0] === 'X' && cols.length >= 2) {
       snap.crossfader = Number(cols[1])
+    } else if (cols[0] === 'L' && cols.length >= 4) {
+      snap.links.set(`link.id.${cols[1]}`, { trackId: Number(cols[1]), value: Number(cols[2]), name: cols.slice(3).join('\t') })
     } else if (cols[0] === 'F' && cols.length >= 4) {
       snap.knobs.push({ id: cols[1], value: Number(cols[2]), choices: Number(cols[3]) })
     } else if (cols[0] === 'K' && cols.length >= 5) {
@@ -142,6 +148,7 @@ function parseSaved(raw) {
 function resolveTarget(snap, key) {
   if (key === 'master.gain') return { kind: KIND.masterGain, trackId: 0 }
   if (key === 'crossfader') return snap.crossfader === null ? null : { kind: KIND.crossfader, trackId: 0 }
+  if (snap.links.has(key)) return { kind: KIND.link, trackId: snap.links.get(key).trackId }
   const macro = snap.macros.get(key)
   if (macro) return { kind: KIND.macro + macro.slot, trackId: macro.trackId }
   const idMatch = /^track\.id\.(\d+)\.(gain|pan)$/.exec(key)
@@ -192,6 +199,7 @@ function formatTarget(snap, parameter) {
   if (pad) return formatPad(pad)
   if (parameter === 'master.gain') return 'Main volume'
   if (parameter === 'crossfader') return 'Crossfader'
+  if (parameter.startsWith('link.id.')) return snap.links.get(parameter)?.name ?? 'Deleted linked fader'
   const macroMatch = /^track\.id\.(\d+)\.macro\.(\d)$/.exec(parameter)
   if (macroMatch) {
     const track = macroMatch[1] === '0' ? 'Main' : snap.byId.get(Number(macroMatch[1]))?.name ?? 'Deleted track'
@@ -207,6 +215,8 @@ function formatTarget(snap, parameter) {
 }
 
 function formatBinding(a) {
+  // app/gamepad.blood looks for these words.
+  if (a.input === GAMEPAD) return `game controller button ${a.number + 1}`
   const kind = a.type === 'note' ? 'Note' : 'CC'
   const ch = Number.isInteger(a.channel) ? a.channel + 1 : 1
   return `${kind} ${a.number}, ch ${ch}`
@@ -258,8 +268,7 @@ export function createControls({
     gesture(OP.endTurn, 0, 0, 0)
   }
 
-  const knobs = createFollowKnobs({
-    list: saved.knobs.list,
+  const follow = {
     here: () => saved.knobs.here,
     read(place) {
       refreshSnapshot()
@@ -274,6 +283,12 @@ export function createControls({
       turning = { over, timer: clock.setTimeout(endTurn, IDLE_MS) }
     },
     waits: (place, value) => gesture(OP.waits, place, 0, value),
+  }
+  // The right stick of a game controller turns the first two of them, like endless knobs.
+  const sticks = createFollowKnobs({ ...follow, list: [0, 1].map((number) => ({ input: GAMEPAD, channel: 0, number, mode: 'twos-complement' })), changed() {} })
+  const knobs = createFollowKnobs({
+    ...follow,
+    list: saved.knobs.list,
     changed() {
       if (knobs.learning() === null) {
         keepKnobs({ list: knobs.list() })
@@ -347,7 +362,7 @@ export function createControls({
   function listed() {
     const lists = new Map()
     saved.assignments.forEach((a, i) => {
-      const key = a.parameter.startsWith('pad.cell.') ? `${a.input} cells` : i
+      const key = a.parameter.startsWith('pad.cell.') && a.input !== GAMEPAD ? `${a.input} cells` : i
       lists.set(key, [...(lists.get(key) ?? []), a])
     })
     return [...lists.values()]
@@ -421,6 +436,7 @@ export function createControls({
       if (key === 'loop') return snap.loop
       if (key === 'record') return snap.record
       if (key === 'crossfader') return snap.crossfader ?? undefined
+      if (snap.links.has(key)) return snap.links.get(key).value
       if (snap.macros.has(key)) return snap.macros.get(key).value
       const idMatch = /^track\.id\.(\d+)\.(gain|pan)$/.exec(key)
       if (idMatch) {
@@ -601,6 +617,14 @@ export function createControls({
       lastSnapshotText = ''
     },
     connect: reconnect,
+    /** A game controller is read now: its learned buttons work again, and the page gets to know them. */
+    useGamepad() {
+      if (!connected && !learningKey && saved.assignments.some((a) => a.input === GAMEPAD)) return reconnect()
+      emitState()
+      return null
+    },
+    /** Takes a turn of the right stick of a game controller. */
+    stick: (bytes) => sticks.receive(GAMEPAD, bytes),
     /** Waits for the knobs to be turned, one after the other. */
     async learnKnobs() {
       learningKey = LEARN_KNOBS

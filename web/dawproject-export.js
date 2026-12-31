@@ -8,7 +8,7 @@ import {
   wavHeader,
 } from './dawproject.js'
 import { createRenderer, openOutput } from './stems.js'
-import { breathe, changesAt, mixPlan, planSeconds, wholePlan } from './wasm.js'
+import { breathe, changesAt, mixPlan, planLanesEnd, planSeconds, wholePlan } from './wasm.js'
 
 const LFH_SIG = 0x04034b50
 const CD_SIG = 0x02014b50
@@ -104,7 +104,7 @@ export function buildSingleTrackPlan(plan, trackId, { unity = false } = {}) {
 
   const body = [
     [t.row[0], unity ? 1 : t.row[1], unity ? 0 : t.row[2], 1, 0, 1],
-    ...devices.map((d) => [d.row[0], 0, d.row[2] > 1 ? 0 : d.row[2], d.row[3], d.row[4], d.row[5]]),
+    ...devices.map((d) => [d.row[0], 0, Math.abs(d.row[2]) % 65536 > 1 ? d.row[2] - (d.row[2] % 65536) : d.row[2], d.row[3], d.row[4], d.row[5]]),
     ...devices.map((d) => d.params),
     ...devices.map((d) => d.samples),
     ...t.clips.map((c) => [0, ...c.subarray(1)]),
@@ -167,6 +167,23 @@ function findClipRowInPlan(plan, item) {
   // The plan leaves out a silent track, so play the clip as the project describes it.
   const durS = item.dur_s > 0 ? item.dur_s : item.dur
   return { row: [0, item.sample, 0, item.offset ?? 0, durS, 1, 0, 0, item.dur / durS], bpm }
+}
+
+/** The sends, volume, pan and their automation of a track for a second one. An id can stand only once in a file, so all get new ones. */
+function ownMix(track) {
+  const known = new Map()
+  const renamed = (id) => (id ? known.set(id, `${id}_sound`).get(id) : id)
+  // Its mute stays its own: the second track is silent until somebody turns it on.
+  const ids = { Pan: renamed(track.ids?.Pan), Volume: renamed(track.ids?.Volume) }
+  const sends = track.sends.map((send) => ({ ...send, id: renamed(send.id) }))
+  const aim = (el) => ({ ...el, attrs: new Map(el.attrs).set('parameter', known.get(el.attrs.get('parameter'))) })
+  const lanes = (track.lanes ?? []).flatMap(({ el, unit }) => {
+    if (!known.has(el.children.find(({ tag }) => tag === 'Target')?.attrs.get('parameter'))) return []
+    const attrs = new Map(el.attrs)
+    attrs.delete('id')
+    return [{ el: { ...el, attrs, children: el.children.map((x) => (x.tag === 'Target' ? aim(x) : x)) }, unit }]
+  })
+  return { ids, sends, lanes }
 }
 
 /** Writes a single sample `{ rate, channels }` to the ZIP output in bounded chunks. */
@@ -450,6 +467,8 @@ export async function exportDawprojectArchive(
         planSeconds(plan),
       )
       const base = Math.max(1, Math.round(songSeconds * rate))
+      // Automation goes on after the last clip, as in the mix.
+      const stop = Math.max(base, Math.round(Math.min(planLanesEnd(plan), songSeconds + LANES_TAIL_SECONDS) * rate))
       for (const item of instrumentWork) {
         signal?.throwIfAborted()
         report(`Rendering “${item.name}”…`, 0, item.name)
@@ -465,24 +484,28 @@ export async function exportDawprojectArchive(
           bits: 32,
           from: 0,
           base,
-          stop: base,
-          rings: false,
+          stop,
+          rings: true,
           sample,
           signal,
           lean: true,
         })
+        // The first pass finds out how long the effects ring on.
+        const stem = { track: item.name, words: singlePlan }
+        const { frames: end } = await renderer.scan(stem, (p) => report(`Rendering “${item.name}”…`, p / 2, item.name))
+        const frames = Math.max(base, end)
         const entry = await beginStreamEntry(item.path)
         const result = await renderer.write(
-          { track: item.name, words: singlePlan },
-          { frames: base, gain: 1 },
-          (p) => report(`Rendering “${item.name}”…`, p, item.name),
+          stem,
+          { frames, gain: 1 },
+          (p) => report(`Rendering “${item.name}”…`, 0.5 + p / 2, item.name),
           (bytes, at) => output.write(bytes, entry.dataPos + at),
         )
         const crc = (result.crc ^ 0xffffffff) >>> 0
         for (const id of result.missing) missingIds.add(id)
-        const size = WAV_HEADER_BYTES + base * 2 * 4
+        const size = WAV_HEADER_BYTES + frames * 2 * 4
         await finishStreamEntry(entry, size, crc)
-        renderedTracks.push({ item, path: item.path, durS: base / rate, frames: base })
+        renderedTracks.push({ item, path: item.path, durS: frames / rate, frames })
         doneWork++
         report(`Rendered “${item.name}”.`, 0, item.name)
       }
@@ -526,7 +549,7 @@ export async function exportDawprojectArchive(
           pan: orig.pan,
           mute: true,
           solo: false,
-          sends: orig.sends.map((send) => ({ ...send })),
+          ...ownMix(orig),
           audioClips: [clip],
           noteClips: [],
         }

@@ -1,0 +1,224 @@
+/// Every effect and instrument sounds the same at twice the rate, as on a sound card at 96,000 Hz and in a finer export.
+namespace engine
+
+priv const LOW_RATE: u64 = 48_000
+priv const RATE_FRAMES: u64 = 72_000
+// One preset in so many is tried. With 1 all of them are, which takes six minutes: do that after a change to many filters or to noise.
+priv const PRESET_STEP: u32 = 5
+
+// The same sound at any rate: bursts of forty-eight tones from 45 Hz to 14 kHz.
+priv fn rate_tones(rate: u64) -> (Vec<f32>, Vec<f32>) {
+    let frames = RATE_FRAMES * rate / LOW_RATE
+    let left = Vec.filled(frames, 0.0f64)
+    let right = Vec.filled(frames, 0.0f64)
+    for k in 0..48u64 {
+        let hz = 45.0 * std.f64.exp(k.to_f64() / 47.0 * std.f64.ln(14_000.0 / 45.0))
+        let level = 0.05 / std.f64.sqrt(1.0 + hz / 1000.0)
+        let turn = std.f64.TAU * hz / rate.to_f64()
+        let phase = 2.4 * (k * k).to_f64()
+        for i in 0..frames {
+            let x = level * std.f64.sin(phase + turn * i.to_f64())
+            left[i] += x
+            right[i] += if k % 3 == 0 { -x } else { x }
+        }
+    }
+    (Vec.from_fn(frames) { i => (left[i] * rate_burst(i, rate)).to_f32() }, Vec.from_fn(frames) { i => (right[i] * rate_burst(i, rate)).to_f32() })
+}
+
+priv fn rate_burst(i: u64, rate: u64) -> f64 {
+    let t = i.to_f64() / rate.to_f64() * 4.0
+    let part = t - std.f64.floor(t)
+    0.05 + 0.95 * std.f64.min(1.0, part * 60.0) * std.f64.exp(-3.0 * part)
+}
+
+// At 48,000 Hz, whatever it was.
+priv fn at_low_rate(rate: u64, left: Vec<f32>, right: Vec<f32>) -> (Vec<f32>, Vec<f32>) {
+    let frames = left.len()
+    let out = (Vec.filled(RATE_FRAMES, 0.0f32), Vec.filled(RATE_FRAMES, 0.0f32))
+    let .Some(s) = convert.Resampler.new(convert.Settings { input_rate: rate.to_u32(), output_rate: LOW_RATE.to_u32(), frames, channels: 2 }) else { return out }
+    let at = 0u64
+    while !s.is_finished() {
+        if s.next_frame() is .Some(from) { let _ = s.feed(left[from..], right[from..]) }
+        at += s.read(mut out.0[at..], mut out.1[at..])
+    }
+    out
+}
+
+// The level of nine octaves up to 15 kHz, of both sides together, in dB.
+priv fn octaves(left: [f32], right: [f32]) -> [f64; 9] {
+    let out: [f64; 9] = [0.0; 9]
+    for k in 0..9u64 {
+        let centre = 40.0 * std.f64.exp2(k.to_f64())
+        let w = std.f64.TAU * centre / LOW_RATE.to_f64()
+        // Three narrow filters in a row, so that a loud neighbour stays out.
+        let alpha = std.f64.sin(w) / 2.8
+        let a0 = 1.0 + alpha
+        let (b, a1, a2) = (alpha / a0, -2.0 * std.f64.cos(w) / a0, (1.0 - alpha) / a0)
+        let sum = 0.0f64
+        for side in [left, right] {
+            let z = [(0.0f64, 0.0f64); 3]
+            for x in side {
+                let v = x.to_f64()
+                for j in 0..3u64 {
+                    let y = b * v + z[j].0
+                    z[j] = (z[j].1 - a1 * y, -b * v - a2 * y)
+                    v = y
+                }
+                sum += v * v
+            }
+        }
+        out[k] = 10.0 * std.f64.log10(sum / RATE_FRAMES.to_f64() + 1.0e-14)
+    }
+    out
+}
+
+priv fn rate_effect(kind: u32, values: [f64], rate: u64, tones: (Vec<f32>, Vec<f32>)) -> [f64; 9] {
+    let (left, right) = tones.clone()
+    let .Some(d) = fx.Device.new(kind, rate.to_f32()) else { assert false; return [0.0; 9] }
+    for i in 0..values.len() { assert d.set(i.to_u32(), values[i]) }
+    assert d.set_tempo(120.0)
+    let at = 0u64
+    while at < left.len() {
+        let end = std.num.min(at + 480, left.len())
+        // A vocoder changes nothing until it hears a voice. Here that is the other side of the same sound.
+        if kind == catalog.VOCODER { d.process_keyed(mut left[at..end], mut right[at..end], tones.1[at..end], tones.0[at..end], true) }
+        else { d.process_at(mut left[at..end], mut right[at..end], at.to_f64() / rate.to_f64() * 2.0, 120.0) }
+        at = end
+    }
+    let (l, r) = at_low_rate(rate, left, right)
+    octaves(l, r)
+}
+
+// Of the octaves that count at either rate, so that sound which only one of them has is found too.
+priv fn worst_octave(a: [f64; 9], b: [f64; 9]) -> (f64, u64) {
+    let top = -200.0
+    for x in a { top = std.f64.max(top, x) }
+    for x in b { top = std.f64.max(top, x) }
+    let worst = (0.0f64, 0u64)
+    for k in 0..9u64 { if std.f64.max(a[k], b[k]) > top - 50.0 && (b[k] - a[k]).abs() > worst.0.abs() { worst = (b[k] - a[k], k) } }
+    worst
+}
+
+priv fn rate_effects(part: u64) {
+    let low = rate_tones(48_000)
+    let high = rate_tones(96_000)
+    let apart: Vec<str> = []
+    for i in 0..catalog.EFFECTS.len() {
+        if i % 4 != part { continue }
+        let kind = catalog.EFFECTS[i]
+        for index in 0..catalog.preset_count(kind) {
+            if index % PRESET_STEP != 0 { continue }
+            let .Some(p) = catalog.preset(kind, index) else { continue }
+            let (d, k) = worst_octave(rate_effect(kind, p.values, 48_000, low), rate_effect(kind, p.values, 96_000, high))
+            if d.abs() > 1.0 { apart.push("${catalog.kind_name(kind) ?? ""}, ${p.name}: $d dB at ${40.0 * std.f64.exp2(k.to_f64())} Hz") }
+        }
+    }
+    for a in apart { let _ = dbg(a.clone()) }
+    assert apart == []
+}
+
+@timeout(ms: 600000)
+test "effects sound the same at twice the rate, part 1" { rate_effects(0) }
+
+@timeout(ms: 600000)
+test "effects sound the same at twice the rate, part 2" { rate_effects(1) }
+
+@timeout(ms: 600000)
+test "effects sound the same at twice the rate, part 3" { rate_effects(2) }
+
+@timeout(ms: 600000)
+test "effects sound the same at twice the rate, part 4" { rate_effects(3) }
+
+priv fn rate_instrument(kind: u32, values: [f64], rate: u64, tones: (Vec<f32>, Vec<f32>)) -> [f64; 9] { rate_takes(kind, values, rate, tones, 1) }
+
+// The mean power of several takes in a row, each three semitones higher, as every key draws other noise.
+priv fn rate_takes(kind: u32, values: [f64], rate: u64, tones: (Vec<f32>, Vec<f32>), takes: u64) -> [f64; 9] {
+    let .Some(d) = synth.Instrument.new(kind, rate.to_f32()) else { assert false; return [0.0; 9] }
+    for i in 0..values.len() { assert d.set(i.to_u32(), values[i]) }
+    let sum: [f64; 9] = [0.0; 9]
+    for take in 0..takes {
+        let one = rate_take(kind, mut d, rate, tones, 3 * take.to_u32())
+        for k in 0..9 { sum[k] += std.f64.pow(10.0, one[k] / 10.0) / takes.to_f64() }
+    }
+    for k in 0..9 { sum[k] = 10.0 * std.f64.log10(sum[k]) }
+    sum
+}
+
+// Sixteen notes, each for half of its time.
+priv fn rate_take(kind: u32, mut d: synth.Instrument, rate: u64, tones: (Vec<f32>, Vec<f32>), up: u32) -> [f64; 9] {
+    let left = Vec.filled(RATE_FRAMES * rate / LOW_RATE, 0.0f32)
+    let right = left.clone()
+    let step = left.len() / 32
+    let keys: [u32; 16] = if catalog.is_drums(kind) { [36, 38, 42, 46, 37, 39, 40, 41, 43, 44, 45, 47, 48, 49, 50, 51] } else { [48, 55, 60, 64, 72, 76, 45, 57, 69, 81, 52, 59, 67, 50, 62, 74] }
+    for i in 0..32u64 {
+        if i % 2 == 0 {
+            let _ = d.note_on(keys[i / 2] + up, 0.8)
+            if kind == catalog.TRANSITIONS { d.transition_span(keys[i / 2] + up, 0, 0, 2 * step) }
+        } else if !catalog.is_drums(kind) { d.note_off(keys[i / 2] + up) }
+        let at = i * step
+        while at < (i + 1) * step {
+            let end = std.num.min(at + 480, (i + 1) * step)
+            assert d.render(mut left[at..end], mut right[at..end], tones.0, tones.1)
+            at = end
+        }
+    }
+    let (l, r) = at_low_rate(rate, left, right)
+    octaves(l, r)
+}
+
+priv fn rate_instruments(part: u64) {
+    let low = rate_tones(48_000)
+    let high = rate_tones(96_000)
+    let apart: Vec<str> = []
+    for i in 0..catalog.INSTRUMENTS.len() {
+        let kind = catalog.INSTRUMENTS[i]
+        if i % 4 != part || kind == catalog.SAMPLED { continue }
+        // Their noise is drawn anew for each frame, so no two hits or sweeps are alike.
+        let most = if kind == catalog.DRUM_SYNTH || kind == catalog.TRANSITIONS || kind == catalog.STRUCK { 2.0 } else { 1.0 }
+        for index in 0..std.num.max(1, catalog.preset_count(kind)) {
+            if index % PRESET_STEP != 0 { continue }
+            let (name, values) = if catalog.preset(kind, index) is .Some(p) { (p.name.clone(), p.values.clone()) } else { ("", Vec.new<f64>()) }
+            let (d, k) = worst_octave(rate_instrument(kind, values, 48_000, low), rate_instrument(kind, values, 96_000, high))
+            if d.abs() > most { apart.push("${catalog.kind_name(kind) ?? ""}, $name: $d dB at ${40.0 * std.f64.exp2(k.to_f64())} Hz") }
+        }
+    }
+    for a in apart { let _ = dbg(a.clone()) }
+    assert apart == []
+}
+
+@timeout(ms: 600000)
+test "instruments sound the same at twice the rate, part 1" { rate_instruments(0) }
+
+@timeout(ms: 600000)
+test "instruments sound the same at twice the rate, part 2" { rate_instruments(1) }
+
+@timeout(ms: 600000)
+test "instruments sound the same at twice the rate, part 3" { rate_instruments(2) }
+
+@timeout(ms: 600000)
+test "instruments sound the same at twice the rate, part 4" { rate_instruments(3) }
+
+// Bow pressure, seeds and the hiss of metal are drawn by chance, so one take says little about the low octaves.
+@timeout(ms: 600000)
+test "the cello, seed shaker and ride cymbal of Bloodsynth sound the same at twice the rate, over sixteen takes" {
+    let low = rate_tones(48_000)
+    let high = rate_tones(96_000)
+    let apart: Vec<str> = []
+    let found: u32 = 0
+    for index in 0..catalog.preset_count(catalog.BLOODSYNTH) {
+        let .Some(p) = catalog.preset(catalog.BLOODSYNTH, index) else { continue }
+        if p.name != "Cello" && p.name != "Seed shaker" && p.name != "Ride cymbal" { continue }
+        found += 1
+        let a = rate_takes(catalog.BLOODSYNTH, p.values, 48_000, low, 16)
+        let b = rate_takes(catalog.BLOODSYNTH, p.values, 96_000, high, 16)
+        let top = -200.0
+        for x in a { top = std.f64.max(top, x) }
+        for k in 0..9u64 {
+            // The shaker has a little more at 40 Hz, 51 dB below its loudest octave: its saturation makes that from noise above 24 kHz.
+            let most = if a[k] > top - 50.0 { 1.0 } else { 1.5 }
+            if (b[k] - a[k]).abs() > most { apart.push("${p.name}: ${b[k] - a[k]} dB at ${40.0 * std.f64.exp2(k.to_f64())} Hz") }
+        }
+    }
+    for a in apart { let _ = dbg(a.clone()) }
+    assert found == 3 && apart == []
+}

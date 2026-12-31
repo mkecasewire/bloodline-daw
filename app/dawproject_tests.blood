@@ -261,3 +261,45 @@ test "dawproject export plan and xml use frozen audio for frozen tracks" {
     assert(!xml.contains("audio/sample-${s}.wav"))
 }
 
+
+test "a clip of a dawproject that hides its beginning stays at its place, and notes can be heard" {
+    let m = Model.new(1280.0, 800.0)
+    let .Some(kept) = test_sample(mut m, "kick.wav", 192000) else { assert(false); return }
+    let xml = std.text.replace(sample_dawproject_xml(), "<Clip time=\"0\" duration=\"4\"", "<Clip time=\"4\" duration=\"4\" playStart=\"0.5\" playStop=\"2.5\"")
+    xml = std.text.replace(xml, "<Clip time=\"1\" duration=\"4\"", "<Clip time=\"1\" duration=\"3\" contentTimeUnit=\"beats\" playStart=\"1\"")
+    assert(m.open_dawproject("Cut", std.bytes.of_str(xml).view_of()))
+    let .Some(x) = std.mem.replace(mut m.dawproject, .None) else { assert(false); return }
+    x.importing = true
+    m.dawproject = .Some(x)
+    assert(m.build_dawproject([kept]))
+    let p = m.song.project()
+    assert(p.clips.len() == 2)
+    let kick = p.clips[0]
+    assert(kick.start == 4.0 && std.f64.abs(kick.offset - 0.5) < 0.000001 && std.f64.abs(kick.dur - 2.0) < 0.000001)
+    // The second note is one beat into the content, where the clip begins.
+    let lead = p.clips[1]
+    assert(lead.start == 1.0 && lead.offset == 1.0 && lead.dur == 3.0)
+    assert(p.tracks[2].instrument is .Some(d) && d.kind == catalog.SYNTH)
+}
+
+test "looped and stretched recordings inside clips of a dawproject lie and sound as in the file" {
+    let m = Model.new(1280.0, 800.0)
+    // Four seconds at 60 beats per minute.
+    let .Some(kept) = test_sample(mut m, "kick.wav", 192000) else { assert(false); return }
+    let xml = std.text.replace(sample_dawproject_xml(), "<Clip time=\"0\" duration=\"4\" name=\"KickHit\" fadeInTime=\"0.01\" fadeOutTime=\"0.02\">",
+        "<Clip time=\"2\" duration=\"10\" name=\"Loop\" loopStart=\"0\" loopEnd=\"4\"><Clips><Clip time=\"0\" duration=\"4\"><Warps timeUnit=\"beats\" contentTimeUnit=\"seconds\">")
+    xml = std.text.replace(xml, "sampleRate=\"48000\" channels=\"2\" duration=\"2.0\"", "sampleRate=\"48000\" channels=\"2\" duration=\"4.0\"")
+    xml = std.text.replace(xml, "</Audio>", "</Audio><Warp time=\"0\" contentTime=\"0\"/><Warp time=\"4\" contentTime=\"4\"/></Warps></Clip></Clips>")
+    assert(m.open_dawproject("Loop", std.bytes.of_str(xml).view_of()))
+    let .Some(x) = std.mem.replace(mut m.dawproject, .None) else { assert(false); return }
+    x.importing = true
+    m.dawproject = .Some(x)
+    assert(m.build_dawproject([kept]))
+    let p = m.song.project()
+    let clips = [c.clone() for c in p.clips if c.sample == kept]
+    assert(clips.len() == 3 && p.bpm.points().len() == 2 && p.beats_per_bar.signatures().len() == 2)
+    for i in 0..3u64 {
+        assert(clips[i].name == "Loop" && clips[i].start == 2.0 + i.to_f64() * 4.0 && clips[i].offset == 0.0 && close_to(clips[i].tempo, 60.0))
+        assert(close_to(clips[i].end(p.bpm), std.f64.min(clips[i].start + 4.0, 12.0)))
+    }
+}

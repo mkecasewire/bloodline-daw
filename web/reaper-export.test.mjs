@@ -93,7 +93,7 @@ function song() {
   const window = (id, track, sample, start, dur, more) => ({ ...clip, id, track, sample, start, dur, offset: 0, name: `Clip ${id}`, ...more })
   project.clips = [
     window(120, 102, kick, 0, 0.75), window(121, 102, kick, 4, 0.5, { offset: 0.25, gain: 0.5, fade_out: 0.125 }),
-    window(122, 103, 50, 2, 4, { tempo: 60 }), window(123, 104, pad, 8, 2),
+    window(122, 103, 50, 2, 4, { tempo: 60, stretch_mode: 0 }), window(123, 104, pad, 8, 2),
   ]
   project.next_id = 200
   json.notes = [{ id: 50, notes: [0, 1, 57, 0.8, 0, 2, 1, 64, 0.6, 0] }]

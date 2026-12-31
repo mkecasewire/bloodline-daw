@@ -7,7 +7,7 @@ import { delimiter, join, sep } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { buildKey, keepBuild, takeBuild } from './saved_builds.mjs'
 
-export const PACKAGES = ['engine', 'app', 'lab', 'listen', 'edits', 'master', 'play', 'process', 'repair', 'spectro', 'advice', 'stretch', 'tune', 'beats', 'reference', 'align', 'ride', 'voice']
+export const PACKAGES = ['engine', 'app', 'lab', 'listen', 'edits', 'master', 'play', 'process', 'repair', 'spectro', 'advice', 'stretch', 'tune', 'beats', 'reference', 'align', 'ride', 'voice', 'mp3', 'sections', 'alike']
 const root = fileURLToPath(new URL('..', import.meta.url))
 
 function stop(message) {
@@ -150,6 +150,13 @@ function attempt(work) {
   }
 }
 
+/** Lets the scripts written in the page itself run, and no others. Browsers hash them with plain line ends. */
+export function allowInlineScripts(html) {
+  const hashes = [...html.replaceAll('\r\n', '\n').matchAll(/<script>(.*?)<\/script>/gs)]
+    .map(([, code]) => `'sha256-${hash(code).digest('base64')}'`)
+  return html.replace("'inline-scripts'", () => hashes.join(' '))
+}
+
 /** List only this build's files. dist/ can also contain leftovers from earlier builds. */
 export function collectSite(folder) {
   const web = join(folder, 'web')
@@ -161,7 +168,7 @@ export function collectSite(folder) {
     if (!statSync(join(web, path)).isFile()) continue
     if (file === 'index.html') {
       const html = readFileSync(join(web, path), 'utf8')
-      writeFileSync(join(dist, path), html.replace('<!-- guide-pages -->', () => {
+      writeFileSync(join(dist, path), allowInlineScripts(html).replace('<!-- guide-pages -->', () => {
         paths.push('guide.html')
         return guidePages(join(folder, 'docs', 'guide'), dist)
       }))
@@ -176,10 +183,27 @@ export function collectSite(folder) {
     }
   }
 
+  // The licence goes wherever the sounds go. `.txt` has browsers show it.
+  if (existsSync(join(folder, 'bloodsynth'))) {
+    cpSync(join(folder, 'bloodsynth', 'LICENSE'), join(dist, 'bloodsynth', 'LICENSE.txt'))
+    paths.push('bloodsynth/LICENSE.txt')
+  }
+  if (existsSync(join(folder, 'drip'))) {
+    for (const [from, to] of [['LICENSE', 'LICENSE.txt'], ['LICENSE-Apache-2.0.txt', 'LICENSE-Apache-2.0.txt'], ['NOTICE', 'NOTICE.txt']]) {
+      cpSync(join(folder, 'drip', from), join(dist, 'drip', to))
+      paths.push('drip/' + to)
+    }
+  }
+
   // A clean, single-package build cannot be installed as a complete app.
   if (!paths.every((file) => existsSync(join(dist, file)))) return
+  // The page tells builds apart by this, also those that differ in their scripts alone.
+  const page = readFileSync(join(dist, 'index.html'), 'utf8')
+  const all = hash(page)
+  for (const file of paths.sort()) if (file !== 'index.html') all.update(readFileSync(join(dist, file)))
+  writeFileSync(join(dist, 'index.html'), page.replace('<!-- build -->', `<meta name="build" content="${all.digest('hex')}">`))
   const files = {}
-  for (const file of paths.sort()) {
+  for (const file of paths) {
     const url = file.split('/').map(encodeURIComponent).join('/')
     files[url] = 'sha256-' + hash(readFileSync(join(dist, file))).digest('base64')
   }
@@ -210,9 +234,10 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
       console.log(`${out}: ${Math.round(found.length / 1024)} KB, saved by an earlier build of the same code`)
       continue
     }
-    const args = ['build', name, '--cdylib', '--target', 'wasm32-unknown-unknown', '-o', out]
+    const opt = name === 'app' ? ['--release', '--opt', 's'] : name === 'engine' ? ['--release', '--opt', '2'] : []
+    const args = ['build', name, '--cdylib', '--target', 'wasm32-unknown-unknown', ...opt, '-o', out]
     const { error, status } = spawnSync('blood', args, { cwd: root, env, stdio: 'inherit' })
-    if (error?.code === 'ENOENT') stop('blood was not found on PATH. Install Blood 0.0.24.')
+    if (error?.code === 'ENOENT') stop('blood was not found on PATH. Install Blood 0.0.28.')
     if (error) stop(`blood could not be started: ${error.message}`)
     if (status !== 0) stop(`Building ${name} failed.`)
     console.log(`${out}: ${Math.round(statSync(join(root, out)).size / 1024)} KB`)

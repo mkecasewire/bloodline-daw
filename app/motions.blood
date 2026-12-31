@@ -10,6 +10,9 @@ priv const NEAR_PX: f64 = 8.0
 priv const DRAW_H: f64 = 96.0
 priv const SHAPES: [str; 9] = ["Sine", "Triangle", "Rising", "Falling", "Square", "Steps", "Random", "Drawn", "Follow track"]
 priv const SHAPE_CODES: [u32; 9] = [0, 1, 2, 3, 4, catalog.STEPS, catalog.RANDOM, catalog.DRAWN, catalog.FOLLOW]
+// What is played on the track of the control.
+priv const HANDS: [str; 7] = ["Mod wheel", "Pressure", "Pedal", "Pitch wheel", "Strength", "Key", "Random note"]
+priv const HAND_CODES: [u32; 7] = [catalog.BY_WHEEL, catalog.BY_PRESSURE, catalog.BY_PEDAL, catalog.BY_BEND, catalog.BY_STRENGTH, catalog.BY_KEY, catalog.BY_CHANCE]
 priv const DEPTHS: [f64; 8] = [0.05, 0.1, 0.15, 0.25, 0.35, 0.5, 0.75, 1.0]
 // How far a sound moves a control, up or down, and how fast that comes and goes in seconds.
 priv const REACHES: [f64; 8] = [1.0, 0.75, 0.5, 0.25, -0.25, -0.5, -0.75, -1.0]
@@ -62,6 +65,12 @@ pub fn Model.swing(m: Model, of: session.Control, value: f64) -> Option<Swing> {
         let to = s.moved(value, x.depth)
         return .Some(Swing { low: std.f64.min(value, to), now: .None, high: std.f64.max(value, to) })
     }
+    if catalog.is_played(x.shape) {
+        let (a, b) = (s.moved(value, x.depth), s.moved(value, -x.depth))
+        // The pitch wheel, the keys and random values go both ways from the middle.
+        let other = if x.shape == catalog.BY_BEND || x.shape == catalog.BY_KEY || x.shape == catalog.BY_CHANCE { b } else { value }
+        return .Some(Swing { low: std.f64.min(a, other), now: .None, high: std.f64.max(a, other) })
+    }
     let now = catalog.swing(x.shape, x.beats, x.seed, x.values(), m.playhead(), 0.0)
     .Some(Swing { low: s.moved(value, -x.depth), now: if x.notes { .None } else { .Some(s.moved(value, x.depth * now)) }, high: s.moved(value, x.depth) })
 }
@@ -97,6 +106,7 @@ pub fn motion_items(mut v: ui.View<Msg>, m: Model, of: session.Control, x: f64, 
 pub fn Model.pasted_motion(m: Model, of: session.Control) -> Option<session.Motion> {
     let .Some(x) = m.copied_motion else { return .None }
     if x.track != 0 && !m.song.follow_choices(of).view_of().any({ id => id == x.track }) { return .None }
+    if catalog.is_played(x.shape) && !m.song.can_be_played(of) { return .None }
     .Some(session.Motion { param: of.param, notes: x.notes && m.song.can_start_with_notes(of), ..x.clone() })
 }
 
@@ -117,14 +127,19 @@ priv fn with_steps(x: session.Motion, count: u64) -> session.Motion {
 pub fn motion_panel(mut v: ui.View<Msg>, m: Model, of: session.Control, x: f64, y: f64) {
     let .Some(now) = m.song.motion(of) else { return }
     let follows = now.shape == catalog.FOLLOW
-    let w = if follows { 4.0 } else { 3.0 } * COLUMN_W
-    let notes = !follows && m.song.can_start_with_notes(of)
+    let played = catalog.is_played(now.shape)
+    let hands = played || m.song.can_be_played(of)
+    let w = (if follows { 4.0 } else if played { 2.0 } else { 3.0 } + if hands { 1.0 } else { 0.0 }) * COLUMN_W
+    let notes = !follows && !played && m.song.can_start_with_notes(of)
     let h = if notes { 12.0 } else { 11.0 } * ITEM_H + if now.shape == catalog.STEPS { STEPS_H + 2.0 * ITEM_H } else if now.shape == catalog.DRAWN { DRAW_H } else if now.shape == catalog.RANDOM || follows { ITEM_H } else { 0.0 }
     let (left, top) = if m.song.device(of.target).is_some() { (x - w / 2.0, m.dock_top() - h - 6.0) }
         else { (if x + w + 90.0 < m.w { x + 80.0 } else { x - w - 120.0 }, y - h / 2.0) }
     panel(mut v, m, left, top, w, h) { mut v =>
         v.row("titles", ui.Box { h: px(ITEM_H) }) { mut v =>
-            let names = if follows { ["Shape", "Attack", "Release", "Amount"].to_vec() } else { ["Shape", if now.shape == catalog.RANDOM { "New value every" } else { "Length" }, "Amount"].to_vec() }
+            let names = ["Shape"].to_vec()
+            if hands { names.push("Played") }
+            if follows { names.push("Attack"); names.push("Release") } else if !played { names.push(if now.shape == catalog.RANDOM { "New value every" } else { "Length" }) }
+            names.push("Amount")
             for name in names { v.stack(name, ui.Box { w: px(COLUMN_W), h: .Fill }) { mut v =>
                 write(mut v, name, 10.0, 5.0, COLUMN_W - 10.0, 14.0, TEXT, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
             } }
@@ -138,10 +153,15 @@ pub fn motion_panel(mut v: ui.View<Msg>, m: Model, of: session.Control, x: f64, 
                     item(mut v, "item", SHAPES[i], COLUMN_W, now.shape == shape, Msg.SetMotion { of, to })
                 } }
             }
+            if hands { v.col("hands", ui.Box { w: px(COLUMN_W) }) { mut v =>
+                for i in 0..HANDS.len() { v.col_ix(i, ui.Box {}) { mut v =>
+                    item(mut v, "item", HANDS[i], COLUMN_W, now.shape == HAND_CODES[i], Msg.SetMotion { of, to: m.with_shape(of, now, HAND_CODES[i]) })
+                } }
+            } }
             if follows {
                 times(mut v, "attack", ATTACKS, now.attack, { x => Msg.SetMotion { of, to: session.Motion { attack: x, ..now.to_owned() } } })
                 times(mut v, "release", RELEASES, now.release, { x => Msg.SetMotion { of, to: session.Motion { release: x, ..now.to_owned() } } })
-            } else { v.col("length", ui.Box { w: px(COLUMN_W) }) { mut v =>
+            } else if !played { v.col("length", ui.Box { w: px(COLUMN_W) }) { mut v =>
                 let all = rounds(m)
                 // In 2/4 a bar is as long as a half note. Only the first of them is marked.
                 let chosen = all.find_index({ x => x.1 == now.beats })
@@ -151,8 +171,8 @@ pub fn motion_panel(mut v: ui.View<Msg>, m: Model, of: session.Control, x: f64, 
             } }
             v.col("amount", ui.Box { w: px(COLUMN_W) }) { mut v =>
                 for i in 0..DEPTHS.len() { v.col_ix(i, ui.Box {}) { mut v =>
-                    let depth = if follows { REACHES[i] } else { DEPTHS[i] }
-                    let sign = if !follows { "± " } else if depth < 0.0 { "\u{2212}" } else { "+" }
+                    let depth = if follows || played { REACHES[i] } else { DEPTHS[i] }
+                    let sign = if !follows && !played { "± " } else if depth < 0.0 { "\u{2212}" } else { "+" }
                     item(mut v, "item", "$sign${short_number(std.f64.abs(depth) * 100.0, 0)}%", COLUMN_W, now.depth == depth, Msg.SetMotion { of, to: session.Motion { depth, ..now.to_owned() } })
                 } }
             }
@@ -189,8 +209,8 @@ priv fn Model.with_shape(m: Model, of: session.Control, x: session.Motion, shape
     if shape == catalog.STEPS && x.steps.is_empty() { return with_steps(x, 8) }
     // A dip on the beat that recovers, as a start.
     if shape == catalog.DRAWN && x.points.is_empty() { return session.Motion { shape, depth: std.f64.abs(x.depth), points: [0.0, -1.0, 0.5, 1.0, 1.0, 1.0], ..x.clone() } }
-    let depth = if x.shape == catalog.FOLLOW { std.f64.abs(x.depth) } else { x.depth }
-    if shape != catalog.FOLLOW || x.shape == shape { return session.Motion { shape, depth, ..x.clone() } }
+    let depth = if catalog.has_direction(x.shape) && !catalog.has_direction(shape) { std.f64.abs(x.depth) } else { x.depth }
+    if shape != catalog.FOLLOW || x.shape == shape { return session.Motion { shape, depth, notes: x.notes && !catalog.has_direction(shape), ..x.clone() } }
     // Another track is the usual wish. Without one the control follows its own.
     let choices = m.song.follow_choices(of)
     if choices.is_empty() { return x.clone() }
@@ -238,7 +258,7 @@ priv fn draw_steps(mut v: ui.View<Msg>, m: Model, of: session.Control, now: sess
             let top = std.f64.min(y, STEPS_H / 2.0)
             let left = std.f64.round(wide * i.to_f64())
             let size = std.f64.round(wide * (i + 1).to_f64()) - left - 1.0
-            block(mut v, left, top, size, std.f64.max(2.0, std.f64.abs(y - STEPS_H / 2.0)), rgb(if !now.notes && part == i.to_f64() { RED } else { ON }))
+            block(mut v, left, top, size, std.f64.max(2.0, std.f64.abs(y - STEPS_H / 2.0)), rgb(if !now.notes && part == i.to_f64() { RED } else { LINK }))
         }
         block(mut v, 0.0, STEPS_H / 2.0, w, 1.0, rgb(DIM_TEXT))
         v.row("press", ui.Box { w: .Fill, h: .Fill }) { mut v =>
@@ -284,13 +304,16 @@ priv fn draw_points(mut v: ui.View<Msg>, m: Model, of: session.Control, now: ses
             let last = (0.0f64, spots[0].1)
             for i in 0..n + 1 {
                 let to = if i < n { spots[i] } else { (w, last.1) }
-                c.line(ui.canvas.Pt.new(last.0.to_f32(), last.1.to_f32()), ui.canvas.Pt.new(to.0.to_f32(), to.1.to_f32()), ui.canvas.StrokeStyle { width: 2.0, ink: rgb(ON) })
+                c.line(ui.canvas.Pt.new(last.0.to_f32(), last.1.to_f32()), ui.canvas.Pt.new(to.0.to_f32(), to.1.to_f32()), ui.canvas.StrokeStyle { width: 2.0, ink: rgb(LINK) })
                 last = to
             }
         })
-        for (x, y) in spots {
-            block(mut v, x - 4.0, y - 4.0, 9.0, 9.0, rgb(ON))
-            block(mut v, x - 3.0, y - 3.0, 7.0, 7.0, rgb(WHITE))
+        v.stack("marks", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.decorative()
+            for (x, y) in spots {
+                block(mut v, x - 4.0, y - 4.0, 9.0, 9.0, rgb(LINK))
+                block(mut v, x - 3.0, y - 3.0, 7.0, 7.0, rgb(WHITE))
+            }
         }
         v.row("press", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             // Each point has the space around it, up to half way to the next one.
@@ -405,6 +428,6 @@ pub fn Model.drag_steps(mut m: Model, steps: Vec<f64>) {
 /// The band between the ends of a swing on a flat slider, and a mark where it is now. Places are shares of the width.
 pub fn draw_swing(mut v: ui.View<Msg>, low: f64, now: Option<f64>, high: f64, w: f64, top: f64) {
     let from = std.f64.round(w * std.f64.min(1.0, low))
-    block(mut v, from, top, std.f64.max(1.0, std.f64.round(w * std.f64.min(1.0, high)) - from), 6.0, rgb(ON))
+    block(mut v, from, top, std.f64.max(1.0, std.f64.round(w * std.f64.min(1.0, high)) - from), 6.0, rgb(LINK))
     if now is .Some(here) { block(mut v, std.f64.clamp(std.f64.round(w * here) - 1.0, 0.0, w - 3.0), top - 4.0, 3.0, 14.0, rgb(RED)) }
 }

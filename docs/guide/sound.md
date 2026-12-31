@@ -79,6 +79,25 @@ browser can't switch outputs, use your computer's sound settings instead.
 Not every browser lets a page choose the output. Preferences says so then, and the sound goes to the device
 chosen in your computer's sound settings.
 
+## Repair a click by drawing
+
+For one click that **Tidy a voice…** and **Clean up…** did not find. Click the clip at the fault, right-click it and
+choose **Takes › Draw the wave…**. [Draw the wave…](app)
+
+1. Click on the fault in the picture. The view goes close enough to show every sample as a dot. Move with the wheel or the arrow keys,
+   zoom with **Ctrl** and the wheel, and make a quiet wave taller with **Height**.
+2. Choose **Select**, drag over the click and press **Smooth**. It calculates up to 20 ms from the wave on both sides, so the
+   place joins without an edge. Select all of the click, but not much more.
+3. Or choose **Pencil** and drag to draw the samples yourself. Only the samples you go over change. If the view is too far away, the
+   line below the picture says how close to go, and one click goes there.
+4. **Both sides** changes left and right together: the pencil gives them the same wave, and Smooth works out each from its own sound.
+   With **One side**, only the one you draw or select on changes.
+5. **Before** and **After** play half a second on both sides of the last change. **Apply** puts a new recording in the clip, as one step.
+
+The original recording stays in the project, and other clips that use it stay as they are. If the clip has linked copies, **Apply**
+makes it independent of them in the same step. The picture shows the recording
+without the level, fades, tempo and pitch of the clip.
+
 ## Play hand percussion
 
 Open **Play and write** in the project menu and choose [Percussion beats](app). Type a name or use the arrow keys, then press **Enter**. Bloodline adds a track with a drum kit and one cycle of notes at the start marker. **Undo** takes the track back out.
@@ -89,7 +108,18 @@ Open **Play and write** in the project menu and choose [Percussion beats](app). 
 
 At the beginning of an empty arrangement the song takes the beat’s meter. In an existing arrangement the notes keep their timing and your bar lines stay where they are. Repeat the clip to hear how the end leads into the next cycle.
 
-To play your own part, search for **Use drum kit** with **Ctrl+K**. The new kits include **Djembe and dunun**, **Tabla pair**, **Gankogui and axatse** and **Claves and wood**. In **Built-in sounds**, search for an instrument like **conga**. The soft, regular and strong hits have different tone and attack. Put them on separate pads or layers.
+To play your own part, search for **Use drum kit** with **Ctrl+K**. The kits include **Djembe and dunun**, **Tabla pair**, **Gankogui and axatse** and **Claves and wood**. In **Built-in sounds**, search for an instrument like **conga**. The soft, regular and strong hits have different tone and attack. Put them on separate pads or layers.
+
+## Find a sound by typing
+
+Press **Ctrl+K** and type a word such as **lead**, **warm** or the name of an instrument. Below the commands, tracks, clips and files
+stand up to eight sounds, with the instrument of each beside its name. Your own sounds from **My sounds** are among them.
+
+- **Enter** or a click puts the sound on the chosen instrument track. If you changed the settings there or put in files, you
+  hear the new sound first and are asked before anything is lost.
+- If no instrument track is chosen, the sound comes on a new track. **Undo** takes the whole step back.
+- The last line, such as **All sounds with "lead"…**, opens **Find a sound** with your word typed in, so that you can
+  hear one after another. Read more in [Instruments](instruments.md).
 
 ## Save your own sounds
 
@@ -101,15 +131,34 @@ To keep all effects of a track together, open **FX**, click **Chains** and choos
 **Save chain…**. Choosing a chain replaces the effects on the track. **Undo** brings them back.
 Below your own chains stand the [ready ones](mixing.md) that come with Bloodline.
 
-**My sounds…**, in the same lists, is where you rename, replace and delete them. They live
-in this browser, so clearing site data erases them. To keep a copy, tick the sounds you want and
+Open [My sounds…](app) from the same lists or with **Ctrl+K**. Click a star to keep a favourite.
+The star works in **My sounds**, the Sounds list and **Find a sound**. Stars you gave in either
+list are kept. **Favourites** in My sounds also shows built-in sounds you starred in the finder.
+With an instrument open, click one to try it. Click its star to remove it from both lists.
+
+Choose **Rename** to change the name, group or search words. **Replace** keeps
+these details while updating the sound. Search for several words together, or choose **Favourites**.
+Sort by **Name**, **Date** (most recently added first) or **Group**.
+
+From **Sounds › My sounds** on the left, drag a sound onto a track, between tracks to make a new
+one, or onto a launcher column to change the sound of that track. Motions that followed a track
+start off. To use them, select the sound in [My sounds…](app), click **Follow** until it names the
+source in this song, then click **Use** with the destination instrument or effects open.
+
+If a saved macro would take over a setting from another macro, choose **Replace macros** to
+allow it. In the finder you can hear the change before deciding. **Cancel** leaves the song
+alone. **Undo** restores the old sound and its macro assignments together.
+
+Tick several sounds to group or delete them together. Ticks stay when you change pages or search.
+Your sounds live in this browser, so clearing site data erases them. To keep a copy, tick the sounds you want and
 click **Save 2 to a file…**, or however many you ticked. With nothing ticked, all of them go
 into one file. Their recordings are always included.
 
 Click **Add from a file…** or drop the file on the page to bring sounds back, or to use them on
 another computer. A list shows what is inside. Click **Listen** to hear one, untick what you do
-not want and click **Add**. Sounds you already have are marked and start unticked. If a different
-sound of yours has the same name, the new one gets a number.
+not want and click **Add**. A sound marked **join details** adds its groups, search words and
+star to the copy you have. Untick it to keep your details as they are. Identical copies start
+unticked. If you deliberately tick one, or a different sound has the same name, the new copy gets a number.
 
 ## Playable loops
 

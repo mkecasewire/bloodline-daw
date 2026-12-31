@@ -7,16 +7,23 @@ the interaction rules are in [docs/research.md](docs/research.md); the chosen lo
 
 ## Set up
 
-You need Blood **0.0.24**, Clang 16+ with `wasm-ld` (LLVM's `lld`), and Node 20+. Use exactly this Blood version: its API
-changes between releases, and its `main` branch is ahead of 0.0.24.
+You need Blood **0.0.28**, Clang 16+ with `wasm-ld` (LLVM's `lld`), and Node 20+. Use exactly this Blood version: its API
+changes between releases, and its `main` branch is ahead of 0.0.28. `blood --version` says which one you have.
 
 1. Download the archive for your system and `SHA256SUMS.txt` from the
-   [v0.0.24 release](https://github.com/anomalyco/blood/releases/tag/v0.0.24) and check the sum. Keep `blood` and its
+   [v0.0.28 release](https://github.com/anomalyco/blood/releases/tag/v0.0.28) and check the sum. Keep `blood` and its
    `std-store` folder together, and put that folder on `PATH`. Linux x86-64 needs an x86-64-v3 processor.
 2. Install `clang` and `lld`. `tools/build.mjs` looks for `clang` and `wasm-ld` on `PATH`, or in `BLOOD_CC` and
    `BLOOD_WASM_LD` (full paths).
    On Ubuntu 24.04, install `clang-18 lld-18` and prepend `/usr/lib/llvm-18/bin` to `PATH`.
 3. Run `blood pkg fetch`.
+
+A branch begun with Blood 0.0.24 needs `main` merged into it. Then run `blood check`; most code needs no change. What can:
+
+- A conflict in `workspace.blood`: keep all members of both sides and `toolchain: "0.0.28"`.
+- A package whose code names another package must list it in its own `package.blood`, also one it got through a third.
+- `ui.FieldSelection` is `ui.doc.Selection`.
+- For `call_aliases` where a text is a borrowed value in one branch and made in another, `.clone()` the borrowed one.
 
 ## Pick up work
 
@@ -48,6 +55,7 @@ Run only what your change can break, once, when the work is finished. This table
 | `web/x.js` | `node --test web/x.test.mjs` |
 | the engine or its exports | also `node tools/build.mjs engine && node tools/engine_smoke.mjs` |
 | how something existing sounds | also `node tools/sound_check.mjs` |
+| a built-in sound, kit or ready chain | also `node tools/sound_levels.mjs` (a minute); `--write` first for a new sound, which sets its level |
 | the saved file | also `node tools/old_songs.mjs` |
 | a file reader or a wasm export | also `node tools/fuzz.mjs <target>`, that target only |
 | `ableton/` or `app/live_*.blood` | also `node tools/live_sets.mjs` |
@@ -87,7 +95,7 @@ The sections below explain the tools. They are for the cases in the table, not a
 
 After a change to a file reader or a wasm export, run `node tools/fuzz.mjs [target] [--seconds n] [--seed n]`. It feeds
 damaged files and hostile numbers to the built code, so run `node tools/build.mjs` first. The targets are `project`,
-`plan`, `app`, `engine`, `flac`, `midi`, `wave`, `ableton`, `score` and `sampled`. Name yours: it takes 10 seconds. Without one, all run.
+`steps`, `plan`, `app`, `engine`, `flac`, `midi`, `wave`, `ableton`, `score`, `musescore`, `vital` and `sampled`. Name yours: it takes 10 seconds. Without one, all run.
 
 - A failure is a trap, a call of more than two seconds, too much memory, output that is not finite, or a refused load
   that changed the project. It is made smaller and saved in `out/fuzz/`, with the command that repeats it.

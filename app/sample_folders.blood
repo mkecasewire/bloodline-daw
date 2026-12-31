@@ -167,7 +167,8 @@ pub fn Model.sound_beats(m: Model, index: u64) -> f64 {
     if phrase_of(index) is .Some(p) { return p.beats() }
     if played_index(index).is_some() { return m.played_beats() }
     if m.sample_file(index) is .Some(f) { return f.seconds * f.bpm / 60.0 }
-    if index < sounds.SOUNDS.len() && sounds.SOUNDS[index].timing is .Some(t) { t.beats.to_f64() } else { 0.0 }
+    if index >= sounds.SOUNDS.len() { return 0.0 }
+    if sounds.SOUNDS[index].timing is .Some(t) { t.beats.to_f64() } else { sounds.SOUNDS[index].seconds * m.tempo_here().bpm / 60.0 }
 }
 
 /// The tempo that a file names, if it is a loop of whole beats; otherwise 0. The host hears it at the tempo of the song.
@@ -375,7 +376,7 @@ pub fn Model.list_marked(m: Model, mut rows: Vec<BuiltinRow>) {
 pub fn Model.list_own(m: Model, words: [str], mut rows: Vec<BuiltinRow>) {
     let mine: Vec<u32> = []
     for s in m.own.book.sounds {
-        let text = std.text.lower("${s.name} my sounds")
+        let text = std.text.lower("${s.name} ${s.folder} ${s.tags} my sounds")
         if words.all({ w => text.contains(w) }) { mine.push(s.id) }
     }
     if !mine.is_empty() {
@@ -474,8 +475,15 @@ pub fn draw_own(mut v: ui.View<Msg>, m: Model, id: u32) {
         write(mut v, s.name, 30.0, 5.0, FILES_W - 40.0, 14.0, TEXT, ui.Font.sized(11.0, 0))
         let clear = invisible(mut v)
         v.button_box("press", s.name, .Fill, .Fill, clear, Msg.Builtin { msg: .Folders { msg: .Own { id } } })
-        v.describe(0, "Puts it on the track whose instrument or effects are open")
+        v.describe(0, "Drag to a track or click to use it on the open track")
         list_keys(mut v)
+        v.on_input(|move e| { pointer(m, e, .OwnSound { id }) })
+        v.stack("favourite", ui.Box { w: px(24.0), h: px(FILE_H) }) { mut v =>
+            star_icon(mut v, s.favourite, if s.favourite { TEXT } else { DIM_TEXT })
+            let hit = invisible(mut v)
+            v.button_box("star", "Favourite: ${s.name}", .Fill, .Fill, hit, Msg.MySound { msg: .Star { id } })
+            v.describe(if s.favourite { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+        }
     }
 }
 
@@ -511,9 +519,10 @@ pub fn draw_folder_menu(mut v: ui.View<Msg>, m: Model, root: u32) {
         if m.builtin.rows[i] is .Folder { at } && m.builtin.own.folders[at].root == root && m.builtin.own.folders[at].parent.is_none() { row = i }
     }
     let y = RULER_Y + RULER_H + 34.0 + FILE_H * (std.u64.saturating_sub(row, m.builtin.top) + 1).to_f64()
-    panel(mut v, m, FILES_W - 24.0, y, 170.0, 2.0 * ITEM_H) { mut v =>
+    panel(mut v, m, FILES_W - 24.0, y, 170.0, 3.0 * ITEM_H) { mut v =>
         let again = match m.builtin.own.roots[r].state { 2 => "Allow reading it", 3 => "Choose it again…", 5 => "Connect to the companion", _ => "Look for new files" }
         item(mut v, "again", again, 170.0, false, Msg.Builtin { msg: .Folders { msg: .Again { root } } })
+        item(mut v, "kit", "Make a drum kit of it", 170.0, false, Msg.FolderKit { msg: .Listed { root } })
         item(mut v, "forget", "Remove from this list", 170.0, false, Msg.Builtin { msg: .Folders { msg: .Forget { root } } })
     }
 }
