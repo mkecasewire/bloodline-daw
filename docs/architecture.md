@@ -1265,7 +1265,7 @@ each change to 1 or 2 is a press, so a pedal that springs back presses once. The
 leaves them where they are. Only `web/worklet.js` calls `bl_let_loops`, so exports pass the sound through and reserve
 nothing. Up to four loopers have memory: twice 60 seconds in stereo, 46 MB at 48 kHz. Its pages are touched only as a loop reaches them,
 and a layer copies a page before it adds to it, which is what its undo swaps back. A running looper keeps the engine awake in
-a stopped song. A loop lives in the engine alone. Host request `305` reads it in parts and hands it to `app_loop_kept` as a
+a stopped song. A loop lives in the engine alone. Host request `354` reads it in parts and hands it to `app_loop_kept` as a
 sample; its argument is the effect, or 0 to only get the sound ready.
 
 `bl_plan` codes: 1 bad handle, 2 wrong length, 3 version, 4 header, 5 track, 6 clip (including speed),
