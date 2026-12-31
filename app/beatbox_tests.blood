@@ -16,7 +16,7 @@ priv fn beatboxing() -> (Rig, u32) {
     r.m.picked = [id]
     r.m.menu = .Lane { x: 400.0, y: 200.0 }
     r.redraw()
-    r.press_button("Notes")
+    r.press_button("Edit audio")
     r.press_button("Turn into drums…")
     assert asked(mut r) == "390:$id" && r.m.menu is .Beatbox
     (r, id)

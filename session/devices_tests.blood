@@ -580,3 +580,14 @@ test "steady level keeps its settings, its automation and the track it stays abo
     assert copy.project() == s.project()
     assert copy.device(id) is .Some(d) && d.kind == 49 && d.params.len() == 7 && d.params[0] == -16.0 && d.key == 2
 }
+
+test "a saved song brings the channel strip back with its settings and its lane" {
+    let s = rack()
+    let id = s.add_effect(1, catalog.STRIP, 99) ?? 0
+    assert s.set_device_param(id, catalog.STRIP_SQUEEZE.to_u32(), 40.0) && s.set_device_param(id, catalog.STRIP_TONE_FIRST.to_u32(), 1.0)
+    let lane = Control { track: 1, target: id, param: catalog.STRIP_WARMTH.to_u32() }
+    assert s.set_lane_points(lane, [Point { beat: 0.0, value: 0.0 }, Point { beat: 4.0, value: 100.0 }])
+    let copy = Session.new()
+    copy.load(std.bytes.of_str(s.save()))?
+    assert copy.project() == s.project() && copy.lane(lane).is_some()
+}

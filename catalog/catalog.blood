@@ -102,8 +102,10 @@ pub const BODY: u32 = 48
 pub const LEVELLER: u32 = 49
 /// Places the sound anywhere around a listener with headphones.
 pub const AROUND: u32 = 51
+/// Low cut, gate, compressor, tone, warmth and level in one.
+pub const STRIP: u32 = 50
 /// Every effect, in menu order.
-pub const EFFECTS: [u32; 50] = [
+pub const EFFECTS: [u32; 51] = [
     EQUALISER, COMPRESSOR, DELAY, REVERB, LIMITER,
     SATURATOR, CHORUS, FLANGER, PHASER, BITCRUSHER,
     GATE, DE_ESSER, STEREO_TOOL, TRANSIENT_SHAPER, GLITCH, DYNAMIC_EQ,
@@ -112,7 +114,7 @@ pub const EFFECTS: [u32; 50] = [
     WARMTH, DRUM_BUS, GRAINS, DISTORTION, LIVE_TUNE, ROTARY, SPECTRAL,
     LARGE_EQ, BUS_GLUE, MAKE_ROOM, LIVE_CLEAN, DOUBLER, VOWEL, CLIPPER, SOFTEN, SURROUND_WIDTH, VOLUME_SHAPE, BODY,
     LEVELLER,
-    AROUND,
+    STRIP, AROUND,
 ]
 
 /// Two oscillators and noise through a resonant low-pass filter, 16 voices.
@@ -235,6 +237,7 @@ pub fn kind_name(kind: u32) -> Option<str> {
         VOLUME_SHAPE => .Some("Volume shape")
         BODY => .Some("Wooden body")
         LEVELLER => .Some("Steady level")
+        STRIP => .Some("Channel strip")
         DOUBLER => .Some("Doubler")
         MAKE_ROOM => .Some("Make room")
         CLIPPER => .Some("Clipper")
@@ -331,6 +334,7 @@ pub fn param(kind: u32, index: u32) -> Option<Param> {
         VOLUME_SHAPE => volume_shape_param(index)
         BODY => body_param(index)
         LEVELLER => steady_level_param(index)
+        STRIP => channel_strip_param(index)
         DOUBLER => doubler_param(index)
         MAKE_ROOM => make_room_param(index)
         CLIPPER => clipper_param(index)
@@ -391,7 +395,7 @@ pub fn is_effect(kind: u32) -> bool {
 /// Whether this turns the sound down by what it hears, so that there is something to show; see `fx.Device.reduction`.
 pub fn turns_down(kind: u32) -> bool {
     kind == COMPRESSOR || kind == LIMITER || kind == GATE || kind == DE_ESSER || kind == MULTIBAND || kind == DYNAMIC_EQ || kind == DUCKER || kind == DRUM_BUS || kind == BUS_GLUE || kind == SOFTEN
-        || kind == MAKE_ROOM || kind == LEVELLER
+        || kind == MAKE_ROOM || kind == LEVELLER || kind == STRIP
 }
 
 /// Whether an effect hears a moment ahead, which makes everything that much later. The noise remover does unless it is quick.
