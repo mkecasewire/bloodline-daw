@@ -227,6 +227,7 @@ Click the small keys beside **FX** on a track to open its instrument. Click the 
 | **Phase synth**, **Harmonics** | Glassy keys, hollow basses and sounds that change slowly |
 | **Bass line** | Sliding, squelching basses |
 | **Piano** | Grands and uprights with pedals, a lid and felt, made by calculation |
+| **Strummed guitar** | Guitars with six or twelve strings and a ukulele that find the grip of your chord and strum it |
 | **Organ**, **Electric piano**, **Strings** | Keys, and plucked or struck sounds |
 | **String section** | Violins, violas, cellos and basses with up to sixteen players a note: long, short, plucked or trembling |
 | **Struck** | Bells, bars, bowls, glass and plates |

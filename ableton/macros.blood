@@ -77,7 +77,10 @@ fn Reader.silence(mut r: Reader, rack: u32, branches: [u32]) {
     for b in branches {
         let passed = at is .Some(x) && (x < std.f64.floor(r.doc.num(b, "BranchSelectorRange/Min") ?? 0.0) || std.f64.floor(x) > (r.doc.num(b, "BranchSelectorRange/Max") ?? MACRO_TOP))
         let speaker = r.doc.find(b, "MixerDevice/Speaker/Manual")
-        if speaker != 0 && (passed || (solo && !r.doc.on(b, "IsSoloed"))) { r.doc.forced.insert(speaker, "false") }
+        if speaker != 0 && (passed || (solo && !r.doc.on(b, "IsSoloed"))) {
+            if !passed && (r.doc.forced.get_cloned(speaker) ?? r.doc.attr(speaker, "Value")) != "false" { r.hushed.insert(speaker, true) }
+            r.doc.forced.insert(speaker, "false")
+        }
     }
 }
 

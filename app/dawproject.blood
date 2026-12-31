@@ -222,8 +222,11 @@ pub fn Model.export_dawproject_plan(m: Model) -> str {
     let name = if p.name.trim().is_empty() { "Untitled" } else { p.name.clone() }
     let lost = DawprojectLost {}
     let _ = session_to_dawproject(m.song, mut lost)
+    let left_out = export_notes(lost)
+    let count = m.counts_otherwise("The other program")
+    if !count.is_empty() { left_out.push(count) }
     std.json.encode(DawprojectExportPlan {
-        name, duration_s, beats: end_beat, rate: m.export_project_rate(), audio, renders, left_out: export_notes(lost)
+        name, duration_s, beats: end_beat, rate: m.export_project_rate(), audio, renders, left_out
     })
 }
 
@@ -517,6 +520,8 @@ priv fn place_dawproject(mut m: Model, x: DawprojectImport, ids: [u32]) -> bool 
             if t.kind == session.TRACK && !p.tracks[t.id.to_u64() - 1].note_clips.is_empty() { t.instrument = .Some(session.new_device(0x40000000 + t.id, catalog.SYNTH)) }
         }
     }
+    let parts: Vec<(f64, str)> = [(mk.beat, mk.name.clone()) for mk in p.markers if mk.beat.is_finite() && mk.beat >= 0.0 && mk.beat <= session.MAX_BEATS]
+    let one = take_bar_one(mut parts)
     let arr = session.Arrangement {
         name: x.name.clone()
         bpm: base_bpm
@@ -534,6 +539,7 @@ priv fn place_dawproject(mut m: Model, x: DawprojectImport, ids: [u32]) -> bool 
         notes: move lists
         note_clips: move note_clips
     }
+    if one is .Some(beat) { arr.one = bar_of_song(arr, beat) }
     if !m.song.arrange(move arr) {
         m.song.cancel()
         return false
@@ -558,11 +564,7 @@ priv fn place_dawproject(mut m: Model, x: DawprojectImport, ids: [u32]) -> bool 
     }
 
     // Place named parts / markers.
-    for mk in p.markers {
-        if !mk.beat.is_finite() || mk.beat < 0.0 || mk.beat > session.MAX_BEATS { continue }
-        let label = if mk.name.trim().is_empty() { "Marker" } else { mk.name.clone() }
-        let _ = m.song.add_marker(mk.beat, label)
-    }
+    for (beat, name) in parts { let _ = m.song.add_marker(beat, if name.trim().is_empty() { "Marker" } else { name.clone() }) }
 
     m.song.commit()
     m.fit()
@@ -687,8 +689,8 @@ priv fn session_to_dawproject(song: session.Session, mut lost: DawprojectLost) -
         signatures.push(dawproject.TimeSigChange { beat, numerator: sg.beats, denominator: sg.value })
     }
     let markers: Vec<dawproject.Marker> = []
-    for mk in p.markers {
-        markers.push(dawproject.Marker { beat: mk.beat, name: mk.name.clone(), colour: colour_to_hex(mk.colour) })
+    for (beat, name, part) in marked_parts(p) {
+        markers.push(dawproject.Marker { beat, name: name.clone(), colour: if part is .Some(i) { colour_to_hex(p.markers[i].colour) } else { "" } })
     }
 
     // Build track list with index lookup for parent groups and return sends.

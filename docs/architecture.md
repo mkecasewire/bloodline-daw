@@ -192,7 +192,7 @@ or earlier below 0, up to 1 either way. The header's count of lanes has them too
 notes alike. It is there only if that is not 2, once at most for each track, and the header counts it too.
 `param` 3 of a track, from 0 to 100, multiplies its volume, whatever lane or motion that has. The header counts these too, one at most for each track.
 `param` 4 of the main track has the chords of the song, for effects of role 3 below, and is there only if one has it. From each
-point on holds a whole number: a bit for each pitch class, C = 1, plus 4096 times the bass plus 65536, or 0 for no chord.
+point on holds a whole number: a bit for each pitch class, C = 1, plus 4096 times the bass plus 65536 plus 131072 times the root, or 0 for no chord.
 For `what = 1`, `index` names a device row and `param` its catalog parameter. For `what = 2`, `index` names a send
 row in the original send order and `param` is 0 for level.
 For `what = 5`, `index` names a clip row and `param` is 0: a line that is multiplied with the clip, frame by frame, with
@@ -318,6 +318,7 @@ Songs from before have 4 settings, or 13 with eight sliders; the count is what t
   saved songs, which must fit exactly. `load_steps` takes them only right after `load`. It takes each step on a copy of the song, asks of
   the result what `load` asks of a file, and ends the list before the first step that fails or needs audio that is gone.
   Settings that wait behind devices are in no saved song, so they are not in the steps either.
+  `made` beside the steps names the recordings that the app made itself (`note_made`), so that a riser whose sketch was undone stays out of the list of audio.
   In `ProjectDelta` and `TrackPatch`, a field that can be nothing is a `FieldPatch`: an `Option` in an `Option` would not come back.
 - A new field on `Project` or `Track` needs a line in `ProjectDelta` or `TrackPatch`, or undo silently leaves it as is. The tests do not
   compile until `session/every_field_tests.blood` has it too, which takes each field by itself through a kept step. A new
@@ -374,6 +375,9 @@ Songs from before have 4 settings, or 13 with eight sliders; the count is what t
 - `session/pads.blood` has `copy_pad`, `swap_pads`, `clear_pad` and `rename_pad`, one undo step each. The first three take the settings,
   recordings, name, automation and motions of a pad along; a swap also takes what macros move. `Device.pad_names` (since version 93)
   has sixteen names, empty for a pad that is called after its sound, or none at all.
+- `Device.pad_borders` says at which strengths the eight layers of each pad play: none, or 128 numbers. Since version 143 the level in dB,
+  pan and tuning of each layer can follow, 384 numbers that add to the settings of the pad. The plan sends them as they are, after the
+  settings of the device. `catalog.valid_pad_borders` checks both, and `set_pad_borders`, `set_wide_blend` and `set_layer_mixes` change them.
 - `add_effect`, `copy_effect`, `reorder_effect`, `set_instrument`, `remove_device` and `set_device_on` are one undo step each.
 - `copy_effects`, `copy_instrument` and `copy_sound` (all devices of a track) take devices out of a song with their lanes, motions and
   the macros that move them. `paste_effects` and `move_effects` place all or none; `paste_sound` first takes away what is there. A
@@ -495,6 +499,7 @@ without new project fields or a new plan version.
 | 127 | Kick maker | Tail note, fine tuning, follow the keys, length, fall from, fall time, drive, click with its sound, pitch and length, brightness, place and height of the two points of the pitch and its curve, the same for the level, stop with the key, velocity, level |
 | 128 | Four sounds | The point across and up, waves A to D (numbers of the Wavetable's tables; 20 is a sine), cutoff, resonance, filter envelope, chorus and its speed, path, its length, seconds and points, attack, decay, sustain, release, the same for the filter, colours, tunes and levels of A to D, velocity, pressure, level, then the place across and up of each of the eight points |
 | 129 | Piano | Size, hammer, felt, lid, distance, width, out of tune, pedal, soft pedal, ring along, key noise, soundboard, strike at, ring, dampers, stretch, velocity, level |
+| 130 | Strummed guitar | Pattern, strum at once, strum time, strings (six, twelve, ukulele), pick, struck at, brightness, ring, release, palm mute, finger noise, body, body size, capo, swing, looseness, out of tune, width, velocity, level |
 | 131 | String section | Way of playing, players, group (0 by key), divide, bow, brightness, vibrato, its rate and delay, detune, timing, slide, one line, what chooses the way, length of short notes, ring of plucked ones, strokes a second, rosin, body, width, attack, release, velocity, level |
 | 133 | Patchwork | Level, attack, release, velocity, pressure, then sixteen boxes of thirteen settings each: kind, six knobs from 0 to 1, where its three cables come from, and how much of each it takes; see [Patchwork](#patchwork) |
 | 112 | Bass line | Square wave, tune, cutoff, resonance, filter envelope, decay, accent, accent over, slide, drive, level, pressure |
@@ -564,6 +569,11 @@ starts, so hammer, felt, soft pedal, tuning, strike and ring count from the next
 stretched tuning, which comes on top of the tuning of the song. All notes run through 32 resonances of a soundboard, 192 free strings
 that only sound while the pedal is down, a lid and a small room. The pedal is the larger of the setting and `bl_pedal`, and a half pedal damps
 slowly. In a song only the setting is heard: a take makes notes as long as the pedal held them, and does not write the setting.
+
+`synth/strummed.blood` is the strummed guitar (130, `STRUMMED`). Keys 36 to 47 are strokes and all others the chord that is held. It finds the
+grip in `harmony/shapes.blood`, as the picture of the grips does, and strikes the strings of `strings/pluck.blood` one after the other. With a pattern
+it plays the chord that is held, or else that of the chord track, which the plan gives it as points with their roots. Such a track sounds without
+a clip, for as long as the chords last, also when it is frozen or exported. The patterns are in `catalog/strummed.blood`, and their numbers are saved.
 
 `synth/voicing.blood` holds what Synth, FM, Wavetable and Sampler share: the keys of one voice that slides, the copies of a note,
 the LFOs and the pitch envelope. All copies of a note are one voice for `shed`, which lets them go together.
@@ -1024,6 +1034,11 @@ bl_warm_step(h) -> bool                         let a copy of an effect or instr
 bl_plan(h, words: [f64]) -> u32                  0 accepted, otherwise an error code; the old plan stays
 bl_sample_begin(h, id: u32, channels: u32, frames: u32) -> bool     channels 1 or 2, silent until written
 bl_sample_write(h, id: u32, channel: u32, at: u32, data: [f32]) -> bool
+bl_sample_begin_paged(h, id: u32, channels: u32, frames: u32, piece_frames: u32) -> bool     a long recording in pieces; a missing one is silent
+bl_sample_write_piece(h, id: u32, channel: u32, piece: u32, at: u32, data: [f32]) -> bool
+bl_sample_piece_ready(h, id: u32, piece: u32) -> bool      it sounds from here on, and fades in if the clip was already waiting
+bl_sample_drop_piece(h, id: u32, piece: u32) -> bool
+bl_sample_missed(h) -> bool                      whether a clip of the plan was silent for lack of a piece
 bl_sample_drop(h, id: u32) -> bool
 bl_sample_release(h, id: u32) -> bool            drops it unless it still sounds: false then, and the host asks again
 bl_play(h, at_s: f64) -> bool
@@ -1103,6 +1118,7 @@ bl_flac_dec_take(h, mut out: [i32]) -> u32                         interleaved s
 bl_flac_dec_close(h) -> bool
 bl_flac_fdec_open(header: [u8]) -> u64                             frame-indexed FLAC decoder from a 42-byte header (16 or 24 bits), 0 on failure
 bl_flac_fdec_frame_f32(h, packet: [u8], scale: u32, mut out: [f32]) -> i32   decodes one known-length frame to interleaved f32 (0 pow2, 1 asym), -1 on failure
+bl_flac_fdec_from(h, frame: u32) -> bool                           goes on with that frame of the file; only before the first one is decoded
 bl_flac_fdec_close(h) -> bool
 bl_dither_open(rate: u32, bits: u32, mode: u32, seed: u64) -> u64  streaming `convert.Dither` (0 round, 1 triangular, 2 shaped)
 bl_dither_process(h, left: [f32], right: [f32], mut out_l: [i32], mut out_r: [i32]) -> i32   clipped frames, -1 on failure
@@ -4536,8 +4552,12 @@ the song" exports to memory and measures those bytes on the main thread. Audio d
 over five minutes at the output rate uses 262,144-frame pieces. Transport reports, seeks and loop changes refresh the
 window even without a new plan. The uploader targets 64 MiB across these recordings. Playing pieces have first claim
 on that space across all recordings, then lookahead, the loop and other clip starts. Sources used by cells (including
-row-tempo variants) or devices, processed samples, FLAC and audio requiring conversion are uploaded whole, as are
-offline exports. Whole samples are written from their start on, and about 128 MB of decoded samples wait on the page. A recording that no plan has used for 30
+row-tempo variants) or devices, processed samples, more than two channels and FLAC without `frameSizes` are uploaded whole. `store.sampleRange`
+reads only the FLAC blocks that hold a piece. A piece of a recording at another rate is converted by itself: `partNeeded` in `web/wav.js` starts it
+where both rates share a frame, so it is, to the bit, that part of the whole recording converted.
+An export reads such recordings in the same pieces (`web/render-pieces.js`). The page keeps them and answers the `part` questions of
+`web/export-worker.js`. Every block waits for its pieces, and the export fails if `bl_sample_missed` says that one was not there. Stems, a page to
+listen, the trial of Finer and other renders outside playback still take whole recordings. Whole samples are written from their start on, and about 128 MB of decoded samples wait on the page. A recording that no plan has used for 30
 seconds is dropped from the audio thread at the next plan, so what was deleted does not pile up; undo has it read again.
 The worklet lets go of a dropped sample only when nothing sounds with it any more, asking `bl_sample_release` ten times a second:
 a cell whose recording was replaced finishes its round, and a deleted clip its fade. If the engine has no room for

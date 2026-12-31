@@ -128,3 +128,35 @@ test "the plan carries the borders, also when nothing but a setting changes" {
     let (whole, short) = (s.plan(0.0, mut none), s.plan(s.material.to_f64(), mut none))
     assert s.set_pad_borders(id, 0, [], true) && s.plan(0.0, mut none) == whole + 128 && s.plan(s.material.to_f64(), mut none) == short + 128 && short < whole
 }
+
+test "each layer has a level, a place and a tuning that go with its pad, are saved, and undo as one step" {
+    let (s, id) = kit()
+    let before = s.save()
+    let own = [LayerMix { level: -6.0 }, LayerMix { level: 100.0, pan: 0.5, tune: -7.0 }]
+    assert s.set_layer_mixes(id, 1, own)
+    one_step(mut s, before)
+    let kept = LayerMix { level: catalog.LAYER_LOUD, pan: 0.5, tune: -7.0 }
+    assert layer_mixes(all_of(s, id), 1)[..3].to_vec() == [own[0], kept, LayerMix {}] && layer_mixes(all_of(s, id), 0)[0] == LayerMix {}
+    let copy = Session.new()
+    copy.load(std.bytes.of_str(s.save()))?
+    assert copy.save() == s.save() && layer_mixes(all_of(copy, id), 1)[1] == kept
+    assert s.swap_pads(id, 1, 2) && s.copy_pad(id, 2, 5) && layer_mixes(all_of(s, id), 5)[1] == kept && layer_mixes(all_of(s, id), 1)[1] == LayerMix {}
+    assert s.clear_pad(id, 2) && s.clear_pad(id, 5) && all_of(s, id).pad_borders.is_empty()
+    assert !s.set_layer_mixes(id, 16, own) && !s.set_layer_mixes(id, 0, [LayerMix { pan: std.f64.NAN }]) && !s.set_layer_mixes(id, 0, Vec.filled(9, LayerMix {}))
+    // Damaged numbers are refused.
+    assert s.set_layer_mixes(id, 0, [LayerMix { tune: 7.0 }])
+    let good = s.save()
+    for bad in ["70.0", "1e999"] {
+        let other = Session.new()
+        let ok = try { other.load(std.bytes.of_str(good.replace("0.0,7.0,0.0", "0.0,$bad,0.0")))?; true } catch { LoadError { .. } => false }
+        assert good.contains("0.0,7.0,0.0") && !ok
+    }
+}
+
+test "a wide blend stays wide when a border moves, and needs a blend" {
+    let (s, id) = kit()
+    assert s.set_device_param(id, 11, 2.0) && !s.set_wide_blend(id, 0, true) && s.set_pad_borders(id, 0, [], true) && s.set_wide_blend(id, 0, true)
+    assert s.set_pad_borders(id, 0, [80], true) && wide_blend(all_of(s, id), 0)
+    assert s.set_wide_blend(id, 0, false) && !wide_blend(all_of(s, id), 0) && pad_blends(all_of(s, id), 0)
+    assert s.set_pad_borders(id, 0, [], false) && all_of(s, id).pad_borders.is_empty()
+}
