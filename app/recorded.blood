@@ -1,0 +1,144 @@
+/// Recordings that say when they were made: puts them at that time in the song, one or many at once.
+namespace app;
+
+/// Times from here on are those of a clock or a film, not of a song, which seldom lasts an hour.
+priv const CLOCK_S: f64 = 3600.0
+/// No recorder counts further than this, so a later time is a fault in the file.
+priv const LATEST_S: f64 = 1.0e6
+priv const PUT_PLACE_W: f64 = 206.0
+/// Where the text of the offer begins, after its buttons.
+const OFFER_X: f64 = 12.0 + PUT_PLACE_W + CLOSE_W + 8.0
+
+/// The times of the files, known until the page closes, and which files came in since the offer was last answered.
+pub struct Recorded {
+    pub at: Map<u32, f64> = Map.new()
+    pub fresh: Vec<u32> = []
+}
+
+/// What to put where it was recorded: the selected clips, all files, or those of the offer, which `Dismiss` closes.
+@derive(Copy, Eq)
+pub enum RecordedAct { Picked, All, Fresh, Dismiss }
+
+/// Notes the time in seconds where a recording began, as its file says. False for an unknown sample or an impossible time.
+@export("app_import_recorded")
+pub fn app_import_recorded(handle: u64, id: u32, at_s: f64) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    if !(at_s >= 0.0 && at_s < LATEST_S) || s.model.song.sample(id).is_none() { return false }
+    s.model.recorded.at.insert(id, at_s)
+    s.model.recorded.fresh.push(id)
+    s.model.stale = true
+    true
+}
+
+priv fn recorded_at(m: Model, sample: u32) -> Option<f64> {
+    if m.song.sample(sample).is_none() || !m.recorded.at.contains(sample) { return .None }
+    .Some(m.recorded.at.get(sample) ?? 0.0)
+}
+
+priv fn picks_recorded(m: Model) -> bool {
+    m.picked.view_of().any({ id => m.song.clip(id) is .Some(c) && recorded_at(m, c.sample).is_some() })
+}
+
+/// Whether the status bar offers to place new files. Many programs write a time of zero whatever they make, so that alone is no reason.
+pub fn Model.offers_places(m: Model) -> bool {
+    m.recorded.fresh.view_of().any({ id => (recorded_at(m, id) ?? 0.0) > 0.0 }) && !m.clock.playing && !m.taking() && m.drag.is_none()
+}
+
+pub fn Model.on_recorded(mut m: Model, act: RecordedAct) {
+    let clips: Vec<session.Clip> = []
+    let files: Vec<u32> = []
+    match act {
+        .Dismiss => { m.recorded.fresh.clear(); return }
+        .Picked => {
+            clips = [c.clone() for c in m.song.project().clips if m.is_picked(c.id) && recorded_at(m, c.sample).is_some()]
+            if clips.is_empty() { m.notice = "The files of the selected clips do not say when they were recorded."; return }
+        }
+        .All | .Fresh => {
+            for s in m.song.samples() {
+                if !s.complete() || recorded_at(m, s.id).is_none() { continue }
+                if act is .Fresh && !m.recorded.fresh.contains(s.id) { continue }
+                let used = [c.clone() for c in m.song.project().clips if c.sample == s.id]
+                if used.is_empty() { files.push(s.id) } else { clips.append_move(move used) }
+            }
+            if clips.is_empty() && files.is_empty() { m.notice = "No file says when it was recorded. Files say so only until the page is closed."; return }
+        }
+    }
+    m.finish_edit()
+    if m.taking() { m.notice = stop_first("move clips"); return }
+    m.show_lanes()
+    m.recorded.fresh.clear()
+    m.stale = true
+    let first = LATEST_S
+    for c in clips { first = std.f64.min(first, recorded_at(m, c.sample) ?? first) }
+    for id in files { first = std.f64.min(first, recorded_at(m, id) ?? first) }
+    let off = if first < CLOCK_S { 0.0 } else { first - session.beats_to_seconds(m.marker, m.bpm()) }
+    m.song.begin()
+    if !put_recorded(mut m, clips, files, off) {
+        m.song.cancel()
+        m.prune()
+        m.notice = "There is no room for that in the song. Nothing was moved."
+        return
+    }
+    m.song.commit()
+    m.clamp_view()
+    m.reveal_picked()
+    let count = clips.len() + files.len()
+    let what = if count == 1 { "1 clip where it was" } else { "$count clips where they were" }
+    m.notice = "Put $what recorded.${if off == 0.0 { "" } else { " The first one is at the start marker, because the times are those of a clock." }}"
+}
+
+// Moves clips, and gives each unused file a track and a clip. `off` is the time that comes at the beginning of the song.
+priv fn put_recorded(mut m: Model, clips: Vec<session.Clip>, files: Vec<u32>, off: f64) -> bool {
+    let bpm = m.bpm().to_owned()
+    let moves: Vec<(u32, f64)> = []
+    let made: Vec<u32> = []
+    // What lies where on the tracks: those that stay, and then each that has found its place.
+    let taken = [(c.track, c.start, c.end(bpm)) for c in m.song.project().clips if !clips.view_of().any({ x => x.id == c.id })]
+    for c in clips {
+        // A clip that was cut at its start begins later.
+        let beat = session.seconds_to_beats(std.f64.max(0.0, (recorded_at(m, c.sample) ?? 0.0) + c.offset - off), bpm)
+        if !(beat <= session.MAX_BEATS) { return false }
+        let there = c.clone()
+        there.start = beat
+        let end = there.end(bpm)
+        if taken.view_of().any({ x => x.0 == c.track && x.1 < end - 1.0e-6 && x.2 > beat + 1.0e-6 }) {
+            // Over another clip one of the two would be lost, so it gets a track of its own.
+            let from = track_row(m, c.track)
+            let .Some(track) = m.song.add_track(c.name) else { return false }
+            if !m.song.move_clips([c.id], 0.0, track_row(m, track) - from) { return false }
+            there.track = track
+        }
+        taken.push((there.track, beat, end))
+        moves.push((c.id, beat))
+        made.push(c.id)
+    }
+    if !moves.is_empty() && !m.song.set_clip_starts(moves) { return false }
+    for id in files {
+        let beat = session.seconds_to_beats(std.f64.max(0.0, (recorded_at(m, id) ?? 0.0) - off), bpm)
+        if !(beat <= session.MAX_BEATS) || !m.place_clip(id, .None, beat) { return false }
+        made.push(m.picked[0])
+    }
+    m.picked = move made
+    m.range = .None
+    true
+}
+
+priv fn track_row(m: Model, id: u32) -> i64 { (m.song.project().tracks.find_index({ t => t.id == id }) ?? 0).to_i64() }
+
+/// What the offer says after the last message.
+pub fn Model.recorded_text(m: Model) -> str {
+    let count = m.recorded.fresh.len()
+    let what = if count == 1 { "1 new file says when it was recorded." } else { "$count new files say when they were recorded." }
+    if m.notice.is_empty() { what } else { "${m.notice}  $what" }
+}
+
+/// The buttons before the offer in the status bar.
+pub fn recorded_buttons(mut v: ui.View<Msg>, m: Model) {
+    let h = m.status_h()
+    let one = m.recorded.fresh.len() == 1
+    v.row("recorded", ui.Box { w: px(OFFER_X), h: px(h), pad: ui.Insets { left: 12.0, top: ((h - 20.0) / 2.0).to_f32(), right: 0.0, bottom: 0.0 } }) { mut v =>
+        button(mut v, "put", if one { "Put it where it was recorded" } else { "Put them where they were recorded" }, .Plain, PUT_PLACE_W, 20.0, false, Msg.Recorded { act: .Fresh })
+        value_button(mut v, "close", "Leave the files where they are", "×", .Plain, CLOSE_W, 20.0, ui.Font.aligned(13.0, 0, .Center), Msg.Recorded { act: .Dismiss })
+    }
+}

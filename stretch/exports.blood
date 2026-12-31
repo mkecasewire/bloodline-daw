@@ -30,8 +30,19 @@ priv fn sensitivity_for(strength: f64) -> f64 {
 @export("stretch_open")
 pub fn stretch_open(rate: f32, speed: f64, semitones: f64, frames: u32) -> u64 {
     if !(speed >= 0.25 && speed <= 4.0) { return 0 }
-    let settings = Settings { rate: rate.to_f64(), frames: frames.to_u64(), ratio: 1.0 / speed, semitones }
-    let .Some(s) = Stretcher.new(settings) else { return 0 }
+    keep(Stretcher.new(Settings { rate: rate.to_f64(), frames: frames.to_u64(), ratio: 1.0 / speed, semitones }))
+}
+
+/// The same with a speed that changes on the way. `map` holds pairs of seconds, in the recording and in the result: from 0, both
+/// rising, and evenly between two pairs, at a quarter of the speed to four times as fast.
+@export("stretch_open_map")
+pub fn stretch_open_map(rate: f32, map: [f64], semitones: f64, frames: u32) -> u64 {
+    if map.is_empty() { return 0 }
+    keep(Stretcher.along(Settings { rate: rate.to_f64(), frames: frames.to_u64(), ratio: 1.0, semitones }, map))
+}
+
+priv fn keep(move made: Option<Stretcher>) -> u64 {
+    let .Some(s) = move made else { return 0 }
     if s.out_frames() == 0 || s.out_frames() > std.u32.MAX.to_u64() { return 0 }
     std.hot.box_new<Stretcher>(move s)
 }

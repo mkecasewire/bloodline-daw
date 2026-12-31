@@ -1,0 +1,119 @@
+/// The `voice_*` WebAssembly exports, called by `web/voice-worker.js`. The audio goes in and out in pieces.
+namespace voice
+
+// Ten minutes in stereo are 29 million frames at 48 kHz.
+priv const MAX_FRAMES: u32 = 100000000
+
+priv struct Bench {
+    rate: u64
+    frames: u64
+    stereo: bool
+    left: Vec<f32>
+    right: Vec<f32>
+    /// Set once all audio is there.
+    voice: Option<Voice> = .None
+    marks: Vec<Mark> = []
+}
+
+/// Makes room for a recording, 8000 to 192000 Hz. The handle, or 0 if refused.
+@export("voice_new")
+pub fn voice_new(rate: u32, stereo: bool, frames: u32) -> u64 {
+    if rate < 8000 || rate > 192000 || frames == 0 || frames > MAX_FRAMES { return 0 }
+    let n = frames.to_u64()
+    std.hot.box_new<Bench>(Bench { rate: rate.to_u64(), frames: n, stereo, left: Vec.with_capacity(n), right: Vec.with_capacity(if stereo { n } else { 0 }) })
+}
+
+/// Appends audio. The right channel is empty for mono. False for wrong lengths or once `voice_step` was called.
+@export("voice_feed")
+pub fn voice_feed(handle: u64, left: [f32], right: [f32]) -> bool {
+    let .Some(b) = std.hot.try_box_take<Bench>(handle) else { return false }
+    defer { std.hot.box_put<Bench>(handle, move b) }
+    if b.voice.is_some() || b.left.len() + left.len() > b.frames || right.len() != (if b.stereo { left.len() } else { 0 }) { return false }
+    for x in left { b.left.push(x) }
+    for x in right { b.right.push(x) }
+    true
+}
+
+/// Listens to `frames` more frames. The part done, 1 at the end, or -1 for a bad handle or before all audio is there.
+@export("voice_step")
+pub fn voice_step(handle: u64, frames: u32) -> f64 {
+    let .Some(b) = std.hot.try_box_take<Bench>(handle) else { return -1.0 }
+    defer { std.hot.box_put<Bench>(handle, move b) }
+    if b.voice.is_none() {
+        if b.left.len() != b.frames { return -1.0 }
+        let left = std.mem.replace(mut b.left, [])
+        let right = std.mem.replace(mut b.right, [])
+        b.voice = voice_of(b.rate, move left, move right)
+    }
+    match move b.voice {
+        .Some(v) => {
+            let done = v.listen(frames.to_u64())
+            if done == 1.0 && b.marks.is_empty() { b.marks = v.marks() }
+            b.voice = .Some(move v)
+            done
+        }
+        .None => {
+            b.voice = .None
+            -1.0
+        }
+    }
+}
+
+/// What was found: 1 if it may be wrong, else 0, then the kind (0 pop, 1 breath, 2 click), first frame and end of each mark.
+/// Returns the length and writes it only if it fits. 0 before the end.
+@export("voice_marks")
+pub fn voice_marks(handle: u64, mut out: [f64]) -> u32 {
+    let .Some(b) = std.hot.try_box_take<Bench>(handle) else { return 0 }
+    defer { std.hot.box_put<Bench>(handle, move b) }
+    let .Some(v) = b.voice else { return 0 }
+    if v.at < v.left.len() { return 0 }
+    let n = 1 + b.marks.len() * 3
+    if n <= out.len() {
+        out[0] = if v.unsure() { 1.0 } else { 0.0 }
+        for i in 0..b.marks.len() {
+            let m = b.marks[i]
+            out[1 + i * 3] = match m.kind { .Pop => 0.0, .Breath => 1.0, .Click => 2.0 }
+            out[2 + i * 3] = m.start.to_f64()
+            out[3 + i * 3] = m.end.to_f64()
+        }
+    }
+    n.to_u32()
+}
+
+/// Turns each mark down to its gain from 0 to 1, one for each mark in their order. False for anything else, or before the end.
+@export("voice_turn")
+pub fn voice_turn(handle: u64, gains: [f64]) -> bool {
+    let .Some(b) = std.hot.try_box_take<Bench>(handle) else { return false }
+    defer { std.hot.box_put<Bench>(handle, move b) }
+    if gains.len() != b.marks.len() || gains.any({ g => !(g >= 0.0 && g <= 1.0) }) { return false }
+    match move b.voice {
+        .Some(v) => {
+            let ready = v.at == v.left.len()
+            if ready { for i in 0..gains.len() { v.turn(b.marks[i], gains[i]) } }
+            b.voice = .Some(move v)
+            ready
+        }
+        .None => {
+            b.voice = .None
+            false
+        }
+    }
+}
+
+/// Copies the audio from frame `at`. The right channel is empty for mono. False before `voice_step` or for a bad range.
+@export("voice_read")
+pub fn voice_read(handle: u64, at: u32, mut left: [f32], mut right: [f32]) -> bool {
+    let .Some(b) = std.hot.try_box_take<Bench>(handle) else { return false }
+    defer { std.hot.box_put<Bench>(handle, move b) }
+    let .Some(v) = b.voice else { return false }
+    let from = at.to_u64()
+    let n = left.len()
+    if from + n > b.frames || right.len() != (if b.stereo { n } else { 0 }) { return false }
+    for i in 0..n { left[i] = v.left[from + i] }
+    for i in 0..right.len() { right[i] = v.right[from + i] }
+    true
+}
+
+/// Forgets a recording, also in the middle of the work.
+@export("voice_close")
+pub fn voice_close(handle: u64) -> bool { std.hot.try_box_drop<Bench>(handle) }

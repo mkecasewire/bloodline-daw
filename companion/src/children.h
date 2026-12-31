@@ -38,7 +38,7 @@ private:
 
 struct Found { std::string id, name, vendor, version; bool instrument; std::string path, kind; };
 
-/** Every plugin file on this computer is opened once in a process of its own; the result is kept until the file changes. */
+/** Inspect each new or changed bundle in isolation. Notify listeners as results arrive and once at the end. */
 class Scanner {
 public:
 	void start (const std::string& folder, std::function<void ()> done);

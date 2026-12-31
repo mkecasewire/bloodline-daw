@@ -1,0 +1,16 @@
+namespace session
+
+test "drone and its layer levels survive save, load and freeze" {
+    let s = fixture()
+    let id = s.set_instrument(1, catalog.DRONE) ?? 0
+    assert s.set_device_param(id, catalog.DRONE_THREAT, 0.9)
+    assert s.set_device_param(id, catalog.DRONE_SPARKS, 0.2)
+    assert s.add_note_clip(1, "Horizon", 0.0, 8.0, [notes.Note { start: 0.0, length: 8.0, pitch: 52 }]) is .Some(_)
+    let copy = Session.new()
+    copy.load(std.bytes.of_str(s.save()))?
+    assert copy.project() == s.project()
+    let audio = add_sample(mut copy, 128_000)
+    assert copy.freeze([(1, audio)]) && plan_kinds(planned(copy)).is_empty()
+    assert copy.unfreeze([1]) && plan_kinds(planned(copy)) == [121.0]
+    assert copy.device(id) is .Some(d) && d.params[1] == 0.9 && d.params[6] == 0.2
+}

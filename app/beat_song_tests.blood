@@ -1,0 +1,186 @@
+/// Tests for beats that are kept with a recording and become those of the song.
+namespace app
+
+// Plays bars of these lengths in turn, with a tempo that drifts around 200, as the words of the search. The bars are not known yet.
+priv fn wandering_words(bars: [u32]) -> Vec<f64> {
+    let times: Vec<f64> = []
+    let t = 0.5
+    for bar in bars { for _ in 0..bar { times.push(t); t += 60.0 / (200.0 + 20.0 * std.f64.sin(times.len().to_f64() / 7.0)) } }
+    let words: Vec<f64> = [4.0, times.len().to_f64()]
+    for x in times { words.push(x) }
+    for i in 0..times.len() { words.push((i % 4).to_f64()) }
+    words.push(times.len().to_f64())
+    words.push(0.9)
+    words
+}
+
+// A song with a recording of ten seconds on its first track, and the Beats panel open on it.
+priv fn live_rig(start: f64) -> (Rig, u32) {
+    let r = Rig.empty()
+    let track = r.m.song.add_track("Live") ?? 0
+    let id = r.m.song.add_clip(track, sample(mut r.m, "Live", 10.0), start) ?? 0
+    r.redraw()
+    open_beats_on(mut r, id)
+    (r, id)
+}
+
+priv fn open_beats_on(mut r: Rig, id: u32) {
+    r.m.picked = [id]
+    r.m.effects.clear()
+    on_beats(mut r.m, .Open)
+    r.redraw()
+    assert r.m.menu is .Beats
+}
+
+// Says that bars of three and four take turns from the first one on.
+priv fn set_beat_bars(mut r: Rig, bars: [u32]) {
+    let at: u64 = 0
+    for bar in bars {
+        r.m.beating.picked = .Some(at)
+        on_beats(mut r.m, .StartBar)
+        on_beats(mut r.m, .Bar { count: bar })
+        at += bar.to_u64()
+    }
+}
+
+priv fn how_far(m: Model, clip: u32) -> f64 {
+    // The largest distance of a beat of the recording from the next beat of the song, in seconds.
+    let .Some(d) = m.beating.found else { return 99.0 }
+    let .Some(c) = m.song.clip(clip) else { return 99.0 }
+    let most = 0.0
+    for x in d.marks {
+        let beat = m.bpm().after(c.start, x.time)
+        most = std.f64.max(most, m.bpm().between(std.f64.min(beat, std.f64.round(beat)), std.f64.max(beat, std.f64.round(beat))))
+    }
+    most
+}
+
+test "the song follows a player whose tempo drifts and whose bars change, in one undo step" {
+    let (r, id) = live_rig(8.0)
+    let before = r.m.song.project().to_owned()
+    assert beats_reply(mut r.m, id, 1.0, wandering_words([4, 3, 4, 3, 4, 3]))
+    set_beat_bars(mut r, [4, 3, 4, 3, 4, 3])
+    r.redraw()
+    assert how_far(r.m, id) > 0.1
+    r.press_button("Tempo from this recording")
+    assert how_far(r.m, id) < 0.011
+    let signs = r.m.bars().signatures().to_vec()
+    let first = signs[0].bar
+    assert [x.beats for x in signs[..7]] == [4, 3, 4, 3, 4, 3, 4] && first == 0
+    assert signs.len() == 7
+    // The song goes on in its own tempo after the last beat, and the recording sounds as before.
+    assert r.m.bpm().points()[r.m.bpm().points().len() - 1].bpm == 120.0 && clip_with(r, id).tempo == 0.0
+    assert r.m.song.undo() && r.m.song.project() == before
+}
+
+test "the song follows only a stretch between two beats" {
+    let (r, id) = live_rig(8.0)
+    assert beats_reply(mut r.m, id, 1.0, wandering_words([4, 4, 4, 4]))
+    let .Some(found) = r.m.beating.found else { assert false; return }
+    let d = found.clone()
+    let zoom = beats_zoom(r.m)
+    for (beat, shift) in [(4u64, false), (8, true)] {
+        for phase in [Phase.Down, .Up] { on_beats(mut r.m, .Touch { t: Touch { phase, x: d.marks[beat].time * zoom, y: 40.0, shift } }) }
+    }
+    assert r.m.beat_stretch() == (4, 8)
+    r.redraw()
+    r.press_button("Tempo from this stretch")
+    let points = r.m.bpm().points().to_vec()
+    // Before and after it the song has its own tempo.
+    assert points[0].bpm == 120.0 && points[points.len() - 1].bpm == 120.0 && points[1].bpm > 180.0
+    assert points[points.len() - 1].beat - points[1].beat == 4.0 && points[1].beat % 4.0 == 0.0
+    on_beats(mut r.m, .Undo)
+    assert r.m.bpm().is_steady()
+}
+
+test "a ramp that leads into the stretch, or ends there, plays as before" {
+    let ramps: [(f64, f64); 3] = [(16.0, 180.0), (8.0, 150.0), (7.999, 150.0)]
+    for (end, bpm) in ramps {
+        let s = session.Session.new()
+        assert s.set_time([session.TempoPoint { beat: 0.0, bpm: 120.0 }, session.TempoPoint { beat: end, bpm, ramp: true }], s.project().beats_per_bar.signatures().to_vec())
+        let old = s.project().bpm.clone()
+        assert s.set_time(player_tempos(old, 8.0, [beats.TempoPoint { beat: 0, time: 0.0, bpm: 100.0 }], 4), s.project().beats_per_bar.signatures().to_vec())
+        let new = s.project().bpm.clone()
+        assert (old.at(4.0) - 135.0).abs() < 0.01 && (new.at(4.0) - old.at(4.0)).abs() < 0.001
+        assert (new.between(0.0, 8.0) - old.between(0.0, 8.0)).abs() < 0.001
+        assert new.at(8.0) == 100.0 && new.at(11.9) == 100.0
+        // What comes after goes on as it did.
+        assert (new.at(14.0) - old.at(14.0)).abs() < 0.001 && (new.at(12.0) - old.at(12.0)).abs() < 0.001
+    }
+}
+
+test "corrected beats stay with the recording: for all of its clips, for a piece, and in the saved song" {
+    let (r, id) = live_rig(0.0)
+    let c = clip_with(r, id)
+    let copies = [r.m.song.add_clip(c.track, c.sample, 40.0) ?? 0, r.m.song.add_clip(c.track, c.sample, 80.0) ?? 0]
+    assert beats_reply(mut r.m, id, 1.0, wandering_words([4, 4, 4]))
+    assert r.m.song.sample(c.sample) is .Some(x) && x.beats.is_empty()
+    tap_wave(mut r, 0.3, 1)
+    let shown = beats_shown(r.m)
+    cancel_tool(mut r.m)
+    // Undo of the song leaves them alone.
+    r.m.song.undo()
+    r.m.song.redo()
+    for copy in copies {
+        open_beats_on(mut r, copy)
+        // The host learns only which clip it is.
+        assert beats_shown(r.m) == shown && r.m.effects.contains((112, -copy.to_f64()))
+        cancel_tool(mut r.m)
+    }
+    // A piece shows its part, and what is corrected there is in the whole.
+    let piece = copies[1]
+    assert r.m.song.trim_start(piece, clip_with(r, piece).start + 2.0) && r.m.song.trim_end(piece, clip_with(r, piece).start + 4.0)
+    open_beats_on(mut r, piece)
+    let .Some(d) = r.m.beating.found else { assert false; return }
+    assert d.marks.len() > 3 && d.marks.len() < 9
+    r.m.beating.picked = .Some(1)
+    on_beats(mut r.m, .Nudge { later: true })
+    cancel_tool(mut r.m)
+    let song = session.Session.new()
+    assert (try song.load(std.bytes.of_str(r.m.song.save()))).is_ok()
+    r.m.song = song
+    open_beats_on(mut r, id)
+    assert beats_shown(r.m) != shown && beats_shown(r.m).replace("*", "").len() == shown.replace("*", "").len()
+    // A new search takes the place of the corrections, until Undo.
+    let kept = beats_shown(r.m)
+    r.press_button("Find the beats again")
+    assert r.m.effects.contains((112, id.to_f64())) && beats_reply(mut r.m, id, 1.0, wandering_words([4, 4, 4]))
+    assert !beats_shown(r.m).contains("*")
+    on_beats(mut r.m, .Undo)
+    assert beats_shown(r.m) == kept
+}
+
+test "straightening can write the bars into the song, and the even recording keeps the beats" {
+    let (r, id) = live_rig(8.0)
+    let before = r.m.song.project().to_owned()
+    assert beats_reply(mut r.m, id, 1.0, wandering_words([4, 3, 4, 3]))
+    set_beat_bars(mut r, [4, 3, 4, 3])
+    r.redraw()
+    r.press_button("Straighten with bars")
+    r.press_button("Straighten")
+    job_progress(mut r.m, 1.0)
+    let made = sample(mut r.m, "Straighten", 12.0)
+    assert place_straight(mut r.m, id, made, 0.0, 12.0)
+    let signs = [x.beats for x in r.m.bars().signatures()]
+    assert signs[signs.len() - 5..].to_vec() == [4, 3, 4, 3, 4]
+    let c = clip_with(r, id)
+    assert r.m.song.sample(made) is .Some(x) && x.beats[0].beats.len() == 28
+    let first = r.m.bpm().after(c.start, if r.m.song.sample(made) is .Some(x) { x.beats[0].beats[0] } else { 0.0 })
+    assert (r.m.bars().bars(first) - std.f64.round(r.m.bars().bars(first))).abs() < 1e-6
+    assert r.m.song.undo() && r.m.song.project() == before
+}
+
+test "the panel shows the waveform of a clip that is not at the start of the song" {
+    let (r, id) = live_rig(8.0)
+    assert beats_reply(mut r.m, id, 1.0, [4.0, 0.0])
+    r.redraw()
+    let (x, y, w, h) = r.controls("Beats of the clip")[0]
+    let wide = 0.0
+    for q in r.s.shell.core.fb.quads {
+        let at = std.simd.f32x4.to_array(q.rect)
+        // The recording stays at half of its full level, so it is painted from there to the middle.
+        let top = y + h / 2.0 - at[1].to_f64()
+        if at[0].to_f64() >= x && top > h / 6.0 && top < h / 3.0 && at[3].to_f64() < h / 3.0 { wide += at[2].to_f64() }
+    }
+    assert wide > w * 0.9
+}

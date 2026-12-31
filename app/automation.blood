@@ -366,8 +366,8 @@ fn LaneKnob.straight(k: LaneKnob, p: Option<catalog.Param>) -> bool {
     }
 }
 
-// Whether its lines can bend. What has only whole values jumps between them, and the wheels under notes are stored without bends.
-fn LaneKnob.bends(k: LaneKnob) -> bool { !(k is .Bend | .Modulation) && !(k.param() is .Some(p) && p.whole) }
+// Whether its lines can bend. What has only whole values jumps between them.
+fn LaneKnob.bends(k: LaneKnob) -> bool { !(k.param() is .Some(p) && p.whole) }
 
 priv fn is_switch(p: catalog.Param) -> bool { p.whole && p.min == 0.0 && p.max == 1.0 }
 
@@ -476,14 +476,16 @@ priv fn spliced(k: LaneKnob, xs: [session.Point], middle: [session.Point], base:
     let (first, last) = (middle[0], middle[middle.len - 1])
     let (old_in, old_out) = if xs.len == 0 { (base, base) } else { (k.settle(curve_at(xs, first.beat, false)), k.settle(curve_at(xs, last.beat, true))) }
     let (left, right) = (session.cut_bends(xs, first.beat).0, session.cut_bends(xs, last.beat).1)
-    let out = [p for p in xs if p.beat < first.beat - SAME]
+    let before_end = std.slice.partition_point(xs) { p => p.beat < first.beat - SAME }
+    let after_start = std.slice.partition_point(xs) { p => p.beat <= last.beat + SAME }
+    let out = xs[0..before_end].to_vec()
     if !out.is_empty() { out[out.len() - 1].bend = left }
     if first.beat > 0.0 && std.f64.abs(old_in - first.value) > SAME { out.push(session.Point { beat: first.beat, value: old_in }) }
     let at = out.len()
     for p in middle { out.push(p) }
     if std.f64.abs(old_out - last.value) > SAME { out.push(session.Point { beat: last.beat, value: old_out }) }
     out[out.len() - 1].bend = right
-    for p in xs { if p.beat > last.beat + SAME { out.push(p) } }
+    for i in after_start..xs.len { out.push(xs[i]) }
     (out, at)
 }
 
@@ -600,7 +602,7 @@ priv fn AutoLane.bend_line(mut l: AutoLane, ix: u64, y: f64) {
 priv fn AutoLane.bent_point(mut l: AutoLane) -> Option<u64> {
     let ix = l.lead()
     if ix.is_none() { l.notice = NO_POINT } else if !l.knob.bends() { l.notice = "The lines of this lane cannot bend." }
-    else if ix is .Some(i) && (i + 1 >= l.list.len() || l.list[i + 1].beat - l.list[i].beat < SAME || l.list[i].value == l.list[i + 1].value) { l.notice = "After this point the line does not go up or down, so it cannot bend." }
+    else if ix is .Some(i) && (i + 1 >= l.list.len() || l.list[i + 1].beat - l.list[i].beat < SAME || l.list[i].value == l.list[i + 1].value) { l.notice = NO_BEND }
     else { return ix }
     .None
 }
@@ -614,7 +616,13 @@ fn AutoLane.pick_none(mut l: AutoLane) {
 }
 
 fn AutoLane.pick_run(mut l: AutoLane, first: u64, count: u64) {
-    l.picked = [i >= first && i < first + count for i in 0..l.list.len()]
+    let n = l.list.len()
+    let end = first + count
+    if l.picked.len() == n {
+        for i in 0..n { l.picked[i] = i >= first && i < end }
+    } else {
+        l.picked = [i >= first && i < end for i in 0..n]
+    }
 }
 
 priv fn AutoLane.finish(mut l: AutoLane, before: Vec<session.Point>) {
@@ -628,8 +636,16 @@ fn AutoLane.chosen(l: AutoLane) -> Vec<session.Point> { [l.list[i] for i in 0..l
 
 // Notes the selection for drawing, so that no frame has to look through all points.
 priv fn AutoLane.recount(mut l: AutoLane) {
-    l.chosen_count = l.picked.count { x => x }
-    l.chosen_first = l.picked.find_index({ x => x }) ?? 0
+    let count: u64 = 0
+    let first: u64 = 0
+    for i in 0..l.picked.len() {
+        if l.picked[i] {
+            if count == 0 { first = i }
+            count += 1
+        }
+    }
+    l.chosen_count = count
+    l.chosen_first = first
 }
 
 // The only selected point, as last noted.
@@ -777,7 +793,7 @@ priv fn follow_lane(mut l: AutoLane, mut d: LaneDrag, t: Touch) {
             }
         }
         .Bend { ix } => if d.tall {
-            l.list = d.list.clone()
+            if ix < l.list.len() && ix < d.list.len() { l.list[ix].bend = d.list[ix].bend }
             if l.handle_at(l.knob.param(), ix) is .Some((_, y)) { l.bend_line(ix, y - up * l.plot_h()) }
         }
         .Span => if d.span is .Some(s) && d.tall { l.lifted(d.list, s, up) }
@@ -791,7 +807,9 @@ priv fn follow_lane(mut l: AutoLane, mut d: LaneDrag, t: Touch) {
             if !t.alt { from = l.lines.before(from); to = std.f64.min(session.MAX_BEATS, l.lines.after(to)) }
             if to - from < SAME { return }
             l.span = .Some((from, to))
-            l.picked = [p.beat >= from - SAME && p.beat <= to + SAME for p in l.list]
+            let first = std.slice.partition_point(l.list.view_of()) { p => p.beat < from - SAME }
+            let last = std.slice.partition_point(l.list.view_of()) { p => p.beat <= to + SAME }
+            l.pick_run(first, last - first)
         }
         .Edge => l.h = std.f64.clamp(d.h + t.y - d.from.y, AUTO_MIN_H, AUTO_MAX_H)
         .None => ()
@@ -1201,10 +1219,15 @@ priv fn paint_handle(mut v: ui.View<Msg>, l: AutoLane) {
     let held = if l.drag is .Some(d) { d.grab } else { l.hover }
     let ix = if held is .Bend { ix } { ix } else if l.drag.is_some() { return } else { l.near ?? return }
     let (x, y) = l.handle_at(l.knob.param(), ix) ?? return
+    bend_handle(mut v, x, y, held is .Bend { .. })
+}
+
+/// Paints the round handle that bends a line.
+pub fn bend_handle(mut v: ui.View<Msg>, x: f64, y: f64, held: bool) {
     let half = std.f64.floor(HANDLE_PX / 2.0)
     let _ = v.paint_rect(ui.PaintRect {
         at: ui.Rect.new((std.f64.floor(x) - half).to_f32(), (std.f64.round(y) - half).to_f32(), HANDLE_PX.to_f32(), HANDLE_PX.to_f32())
-        fill: rgb(if held is .Bend { .. } { ON } else { WHITE }), radius: (HANDLE_PX / 2.0).to_f32(), border_w: 1.0, border_color: rgb(ON)
+        fill: rgb(if held { ON } else { WHITE }), radius: (HANDLE_PX / 2.0).to_f32(), border_w: 1.0, border_color: rgb(ON)
     })
 }
 

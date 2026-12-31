@@ -1,6 +1,9 @@
 #include "children.h"
 #include <algorithm>
+#include <chrono>
 #include <cstdio>
+#include <filesystem>
+#include <unordered_map>
 #include <sstream>
 
 bool Pipe::send (Type type, const void* data, size_t size) {
@@ -100,6 +103,21 @@ static std::string write_plugins (const std::vector<Found>& plugins) {
 	return text;
 }
 
+static constexpr auto TIMEOUT = "It did not answer within 30 seconds";
+
+// A maker can change the description without replacing the plugin, or remove it altogether.
+static uint64_t scan_stamp (const std::string& path) {
+	auto stamp = changed_at (path);
+	auto info = std::filesystem::u8path (description_path (path));
+	std::error_code error;
+	if (!std::filesystem::is_regular_file (info, error)) return stamp;
+	auto size = std::filesystem::file_size (info, error);
+	if (error) return stamp;
+	auto time = std::filesystem::last_write_time (info, error);
+	if (error) return stamp;
+	return (stamp * 1099511628211ull + size) * 1099511628211ull + static_cast<uint64_t> (time.time_since_epoch ().count ());
+}
+
 /** Opens a file in its own process. Returns why that failed, or nothing. */
 static std::string look_inside (const std::string& path, std::vector<Found>& plugins) {
 	Pipe pipe;
@@ -117,8 +135,8 @@ static std::string look_inside (const std::string& path, std::vector<Found>& plu
 	if (late) process->kill ();
 	reader.join ();
 	pipe.close ();
-	if (why.empty ()) plugins = read_plugins (text, path);
-	else if (late) why = "It did not answer within 30 seconds";
+	if (late) why = TIMEOUT;
+	else if (why.empty ()) plugins = read_plugins (text, path);
 	else if (text.empty ()) why += " (code " + std::to_string (process->exit_code ()) + ")";
 	return why;
 }
@@ -136,24 +154,67 @@ void Scanner::scan (bool failed) {
 }
 
 void Scanner::run (bool failed) {
-	std::vector<File> before, now;
-	{ std::lock_guard<std::mutex> guard (lock); before = files; }
-	for (auto& path : plugin_paths ()) {
-		auto changed = changed_at (path);
-		auto known = std::find_if (before.begin (), before.end (), [&] (const File& f) { return f.path == path && f.changed == changed; });
-		if (known != before.end () && !(failed && !known->why.empty ())) { now.push_back (*known); continue; }
-		File file {path, changed, "", {}};
-		file.why = look_inside (path, file.plugins);
-		now.push_back (std::move (file));
-		// Pages can use what is known so far, and a restart does not begin again.
+	// The old list stays available while the system looks for bundles. Drop removed and
+	// changed files together, before waiting for any of the new helpers.
+	std::unordered_map<std::string, File> before;
+	{
 		std::lock_guard<std::mutex> guard (lock);
-		files = now;
-		for (auto& old : before)
-			if (std::none_of (now.begin (), now.end (), [&] (const File& f) { return f.path == old.path; })) files.push_back (old);
-		save ();
+		for (auto& file : files) before.emplace (file.path, file);
 	}
-	std::lock_guard<std::mutex> guard (lock);
-	files = std::move (now);
+	struct Job { size_t slot; File file; bool late; };
+	std::vector<Job> jobs;
+	std::vector<File> now;
+	for (auto& path : plugin_paths ()) {
+		auto changed = scan_stamp (path);
+		auto old = before.find (path);
+		if (old != before.end () && old->second.changed == changed && !(failed && !old->second.why.empty ())) {
+			now.push_back (std::move (old->second));
+			continue;
+		}
+		jobs.push_back ({now.size (), {path, changed, "", {}}, old != before.end () && old->second.why == TIMEOUT});
+		// Keep discovery order and the names of known failures until their retries finish.
+		if (old != before.end () && old->second.changed == changed) now.push_back (std::move (old->second));
+		else now.emplace_back ();
+	}
+	{
+		std::lock_guard<std::mutex> guard (lock);
+		files = std::move (now);
+	}
+	std::stable_partition (jobs.begin (), jobs.end (), [] (const Job& job) { return !job.late; });
+
+	std::atomic<size_t> next {0};
+	std::condition_variable ready;
+	size_t finished = 0;
+	auto work = [&] {
+		for (;;) {
+			auto i = next.fetch_add (1);
+			if (i >= jobs.size ()) return;
+			auto& job = jobs[i];
+			job.file.why = look_inside (job.file.path, job.file.plugins);
+			{
+				std::lock_guard<std::mutex> guard (lock);
+				files[job.slot] = std::move (job.file);
+				++finished;
+			}
+			ready.notify_one ();
+		}
+	};
+	std::vector<std::thread> workers;
+	for (size_t i = 0; i < std::min<size_t> (4, jobs.size ()); ++i) workers.emplace_back (work);
+	// Checkpoint and notify in batches. A final slow file must not hide results already found.
+	std::unique_lock<std::mutex> guard (lock);
+	size_t published = 0;
+	while (finished < jobs.size ()) {
+		ready.wait_for (guard, std::chrono::milliseconds (200), [&] { return finished == jobs.size (); });
+		if (finished == jobs.size () || finished == published) continue;
+		published = finished;
+		guard.unlock ();
+		save ();
+		done ();
+		guard.lock ();
+	}
+	guard.unlock ();
+	for (auto& thread : workers) thread.join ();
 	save ();
 }
 
@@ -177,13 +238,22 @@ void Scanner::load () {
 	}
 }
 void Scanner::save () {
-	FILE* to = open_file (cache, "wb");
-	if (!to) return;
-	for (auto& f : files) {
-		auto text = f.path + "\t" + std::to_string (f.changed) + "\t" + (f.why.empty () ? "ok" : f.why) + "\n" + write_plugins (f.plugins) + "\n";
-		fwrite (text.data (), 1, text.size (), to);
+	std::string text;
+	{
+		std::lock_guard<std::mutex> guard (lock);
+		for (auto& f : files) {
+			if (f.path.empty ()) continue; // A helper is still working on this one.
+			text += f.path + "\t" + std::to_string (f.changed) + "\t" + (f.why.empty () ? "ok" : f.why) + "\n" + write_plugins (f.plugins) + "\n";
+		}
 	}
-	fclose (to);
+	// Stopping the companion halfway through a write must leave the last checkpoint intact.
+	auto part = cache + ".part";
+	FILE* to = open_file (part, "wb");
+	if (!to) return;
+	bool written = fwrite (text.data (), 1, text.size (), to) == text.size ();
+	if (fclose (to) || !written) return;
+	std::error_code error;
+	std::filesystem::rename (std::filesystem::u8path (part), std::filesystem::u8path (cache), error);
 }
 
 std::string Scanner::list () {
@@ -191,10 +261,10 @@ std::string Scanner::list () {
 	std::lock_guard<std::mutex> guard (lock);
 	for (auto& file : files) {
 		if (!file.why.empty ())
-			failed += (failed.empty () ? "" : ",") + ("{\"file\":" + quoted (last_name (file.path))) + ",\"why\":" + quoted (file.why) + "}";
+			failed += (failed.empty () ? "" : ",") + ("{\"file\":" + ::quoted (last_name (file.path))) + ",\"why\":" + ::quoted (file.why) + "}";
 		for (auto& p : file.plugins)
-			plugins += (plugins.empty () ? "" : ",") + ("{\"id\":" + quoted (p.id)) + ",\"name\":" + quoted (p.name) + ",\"vendor\":" + quoted (p.vendor) +
-				",\"version\":" + quoted (p.version) + ",\"kind\":" + quoted (p.kind) + ",\"instrument\":" + (p.instrument ? "true}" : "false}");
+			plugins += (plugins.empty () ? "" : ",") + ("{\"id\":" + ::quoted (p.id)) + ",\"name\":" + ::quoted (p.name) + ",\"vendor\":" + ::quoted (p.vendor) +
+				",\"version\":" + ::quoted (p.version) + ",\"kind\":" + ::quoted (p.kind) + ",\"instrument\":" + (p.instrument ? "true}" : "false}");
 	}
 	return std::string (",\"scanning\":") + (scanning ? "true" : "false") + ",\"plugins\":[" + plugins + "],\"failed\":[" + failed + "]}";
 }

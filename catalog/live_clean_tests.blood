@@ -1,0 +1,21 @@
+namespace catalog
+
+test "the noise remover has its number, a page of settings and a level for each band of the taught noise" {
+    assert LIVE_CLEAN == 41 && kind_name(LIVE_CLEAN) == .Some("Noise remover")
+    assert param_count(LIVE_CLEAN) == CLEAN_PARAMS && CLEAN_PARAMS == 23 && preset_count(LIVE_CLEAN) == 6
+    assert CLEAN_HUMS.len().to_f64() == (param(LIVE_CLEAN, CLEAN_HUM) ?? choice("", 0.0, 0.0)).max + 1.0
+    // The names are those of the bands, rounded.
+    for (band, hz) in [(0u32, 25.0f64), (3, 100.0), (8, 1000.0), (14, 16_000.0)] { assert (clean_band_hz(band) / hz - 1.0).abs() < 0.01 }
+}
+
+test "a sound of the noise remover says nothing about the noise, and only its delay cannot be moved" {
+    for i in 0..CLEAN_PARAMS {
+        assert is_learned(LIVE_CLEAN, i) == (i == CLEAN_FOLLOW || i >= CLEAN_NOISE)
+        assert sets_delay(LIVE_CLEAN, i) == (i == CLEAN_QUICK)
+        assert !is_learned(LIMITER, i) && !sets_delay(LIMITER, i)
+    }
+    for i in 0..6u32 {
+        let .Some(p) = preset(LIVE_CLEAN, i) else { assert false; return }
+        for k in CLEAN_NOISE..CLEAN_PARAMS { assert p.values[k.to_u64()] == CLEAN_NONE }
+    }
+}

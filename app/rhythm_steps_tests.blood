@@ -1,0 +1,28 @@
+/// Chooses a rhythm of one's own and presses its steps.
+namespace app;
+
+priv fn rhythm_value(r: Rig, id: u32, index: u32) -> f64 { if r.m.song.device(id) is .Some(d) { d.params[index.to_u64()] } else { -1.0 } }
+
+priv fn rhythm_shown(r: Rig, id: u32) -> Vec<u32> { if r.m.song.device(id) is .Some(d) { rhythm_settings(d.to_owned()) } else { [] } }
+
+test "a rhythm shows the settings it uses, and pressing a step of one's own goes through its four choices" {
+    let r = effects_rig()
+    let id = r.m.song.add_effect(r.m.song.project().tracks[0].id, catalog.NOTE_RHYTHM, 0) ?? 0
+    r.m.check_dock()
+    r.redraw()
+    assert rhythm_shown(r, id) == [0, 3, 4, 5, 6, 7, 8, 9] && r.controls("Step 1").is_empty()
+    assert r.m.song.set_device_param(id, catalog.RHYTHM_PATTERN, 1.0)
+    assert rhythm_shown(r, id) == [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+    assert r.m.song.set_device_param(id, catalog.RHYTHM_PATTERN, 0.0)
+    r.redraw()
+    assert rhythm_shown(r, id) == [0, 2, 3, 4, 5, 6, 7, 8, 9] && r.controls("Step 17").is_empty()
+    for want in [1.0f64, 2.0, 3.0, 0.0] {
+        press_on(mut r, "Step 16", 0)
+        assert rhythm_value(r, id, catalog.RHYTHM_STEP_1 + 15) == want
+    }
+    // All 32 steps lie inside the window.
+    assert r.m.song.set_device_param(id, catalog.RHYTHM_STEPS, 32.0)
+    r.redraw()
+    let (x, y, w, h) = r.control("Step 32")
+    assert x + w <= 1440.0 && y + h <= 900.0 - STATUS_H
+}

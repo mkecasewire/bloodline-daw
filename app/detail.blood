@@ -33,11 +33,24 @@ pub fn Model.detail_beat(m: Model, x: f64) -> f64 {
     if m.song.clip(id) is .Some(c) { c.start + (x - DETAIL_X) / m.detail_zoom(c) } else { 0.0 }
 }
 
-// Where the fades end and begin in a detail `w` wide.
+// Where the fades and crossfades end and begin in a detail `w` wide.
 priv fn fades_at(m: Model, c: session.Clip, w: f64) -> (f64, f64) {
-    if m.bpm().is_steady() { return (c.fade_in / c.dur * w, (1.0 - c.fade_out / c.dur) * w) }
-    let zoom = m.detail_zoom(c)
-    ((c.beat_at(c.fade_in, m.bpm()) - c.start) * zoom, (c.beat_at(c.dur - c.fade_out, m.bpm()) - c.start) * zoom)
+    let lines = detail_fades(m, c, w, 0.0, 1.0)
+    (lines[0].bx, lines[1].bx)
+}
+
+// Where a second of the clip's source lies in a detail `w` wide.
+priv fn Model.detail_at(m: Model, c: session.Clip, at: f64, w: f64) -> f64 {
+    if m.bpm().is_steady() { at / c.dur * w } else { (c.beat_at(at, m.bpm()) - c.start) * m.detail_zoom(c) }
+}
+
+/// The lines of the fades at the start and the end of the clip in a detail `w` wide, between two heights.
+pub fn detail_fades(m: Model, c: session.Clip, w: f64, top: f64, bottom: f64) -> [FadeLine; 2] {
+    let f = fades_of(m, c, blends_of(m, c))
+    [
+        FadeLine { ax: m.detail_at(c, f.into.silent, w), ay: bottom, bx: m.detail_at(c, f.into.full, w), by: top, curve: f.into.curve }
+        FadeLine { ax: m.detail_at(c, f.out.silent, w), ay: bottom, bx: m.detail_at(c, f.out.full, w), by: top, curve: f.out.curve }
+    ]
 }
 
 // The middles of the fade handles, from the waveform's left edge.
@@ -80,8 +93,7 @@ pub fn Model.clip_text(m: Model, c: session.Clip, field: ClipField) -> str {
         .Length => session.length_text(end - c.start, bar.change(c.start))
         .Gain => gain_text(c.gain)
         // In seconds of the song.
-        .FadeIn => "${std.text.fmt_f64_fixed(c.fade_in / c.speed(m.bpm()), 2)} s"
-        .FadeOut => "${std.text.fmt_f64_fixed(c.fade_out / c.speed(m.bpm()), 2)} s"
+        .FadeIn | .FadeOut => "${std.text.fmt_f64_fixed(fade_seconds(m, c, field is .FadeOut), 2)} s"
         .Tempo | .Pitch => clip_sound_text(field, c.tempo, c.pitch)
     }
 }
@@ -101,7 +113,7 @@ pub fn Model.set_clip_text(mut m: Model, id: u32, field: ClipField, text: str) -
         let .Some(value) = parse_sound(field, text) else { return false }
         return if field is .Pitch { m.song.set_cell_pitch(row, track, value) } else { m.song.set_cell_tempo(row, track, value) }
     }
-    let (start, same, speed) = if m.song.clip(id) is .Some(c) { (c.start, m.clip_text(c, field) == text.trim(), c.speed(m.bpm())) } else { return true }
+    let (start, same) = if m.song.clip(id) is .Some(c) { (c.start, m.clip_text(c, field) == text.trim()) } else { return true }
     // The text may be rounded, so leaving it as it is must not move anything.
     if same { return true }
     let bar = m.bars()
@@ -110,8 +122,7 @@ pub fn Model.set_clip_text(mut m: Model, id: u32, field: ClipField, text: str) -
         .End => if session.parse_position(text, bar) is .Some(at) && at > start { m.song.trim_end(id, at) } else { false }
         .Length => if session.parse_length(text, bar.change(start)) is .Some(by) && by > 0.0 { m.song.trim_end(id, start + by) } else { false }
         .Gain => if parse_gain(text) is .Some(gain) { m.song.set_clip_gain(id, gain) } else { false }
-        .FadeIn => if parse_number(text, "s") is .Some(s) && s >= 0.0 { m.song.set_fade_in(id, s * speed) } else { false }
-        .FadeOut => if parse_number(text, "s") is .Some(s) && s >= 0.0 { m.song.set_fade_out(id, s * speed) } else { false }
+        .FadeIn | .FadeOut => if parse_number(text, "s") is .Some(s) && s >= 0.0 { set_fade_seconds(mut m, id, field is .FadeOut, s) } else { false }
         .Tempo => if parse_sound(field, text) is .Some(x) { m.song.set_clip_tempo(id, x) } else { false }
         .Pitch => if parse_sound(field, text) is .Some(x) { m.song.set_clip_pitch(id, x) } else { false }
     }
@@ -173,6 +184,7 @@ pub fn draw_detail(mut v: ui.View<Msg>, m: Model) {
                         // Notes have no level and no fades.
                         if 2 * row + i >= 3 && m.has_notes(c) { continue }
                         let (name, field) = fields[2 * row + i]
+                        if row == 2 { draw_fade_field(mut v, m, c, i == 1); continue }
                         draw_field(mut v, m, c.id, m.clip_text(c, field), i, name, field)
                     }
                     if m.has_notes(c) { return }
@@ -182,13 +194,15 @@ pub fn draw_detail(mut v: ui.View<Msg>, m: Model) {
                     } else {
                         v.col("follow", ui.Box { w: px(98.0), h: .Fill, gap: 2.0, justify: .End }) { mut v =>
                             button(mut v, "level", "Level line", if m.level_lines { .On } else { .Plain }, 98.0, 18.0, false, Msg.ToggleLevelLines)
+                            teach(mut v, m, .LevelLine, if m.level_lines { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
                             button(mut v, "press", "Follow tempo", if c.tempo != 0.0 { .On } else { .Plain }, 98.0, 18.0, false, Msg.Follow { clip: c.id })
+                            teach(mut v, m, .FollowTempo, if c.tempo != 0.0 { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
                         }
                     }
                 } }
             }
             v.stack("wave", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-                let h = mix(mix(mix(1, m.song.revision()), id.to_u64()), m.w.to_bits())
+                let h = mix(mix(mix(if m.lyrics.lane { 2 } else { 1 }, m.song.revision()), id.to_u64()), m.w.to_bits())
                 if v.begin_memo("wave", mix(h, m.marker.to_bits())) is .Some(memo) {
                     let body = v.style(ui.Style { bg: .Some(ClipInks.of(hue, false).body), clip_children: true })
                     v.stack("body", ui.Box { w: .Fill, h: .Fill, style: body }) { mut v => paint_detail(mut v, m, c, hue) }
@@ -222,29 +236,37 @@ priv fn draw_info(mut v: ui.View<Msg>, m: Model, c: session.Clip, track: str, hu
                     v.stack("same", ui.Box { w: px(119.0), h: .Fill }) { mut v => write(mut v, "File is ${tempo_text(bpm)}", 0.0, 4.0, 119.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0)) }
                 } else {
                     button(mut v, "use", "Use ${tempo_text(bpm)}", .Plain, 119.0, 22.0, false, Msg.UseTempo { bpm })
+                    teach(mut v, m, .FileTempo, 0, "")
                 }
                 // Recognition is most often wrong by exactly this much.
                 button(mut v, "half", "\u{00f7}2", .Plain, 28.0, 22.0, false, Msg.ScaleTempo { sample, by: 0.5 })
+                teach(mut v, m, .HalfTempo, 0, "")
                 button(mut v, "double", "\u{00d7}2", .Plain, 28.0, 22.0, false, Msg.ScaleTempo { sample, by: 2.0 })
+                teach(mut v, m, .DoubleTempo, 0, "")
             }
         }
-        if c.takes is .Some(x) { draw_takes(mut v, c.id, x, m.has_notes(c), m.shows_takes(c.track)) }
+        if c.takes is .Some(x) { draw_takes(mut v, m, c, x, m.has_notes(c), m.shows_takes(c.track)) }
         else if m.has_notes(c) { button(mut v, "notes", "Edit notes", .Plain, 119.0, 22.0, false, Msg.EditNotes { clip: 0 }) }
         v.row("buttons", ui.Box { h: px(26.0), gap: 6.0 }) { mut v =>
             button(mut v, "split", "Split", .Plain, 58.0, 26.0, false, Msg.Split)
+            teach(mut v, m, .Split, 0, "")
             button(mut v, "duplicate", "Duplicate", .Plain, 59.0, 26.0, false, Msg.Duplicate)
+            teach(mut v, m, .Duplicate, 0, "")
             button(mut v, "delete", "Delete", .Plain, 58.0, 26.0, false, Msg.Delete)
+            teach(mut v, m, .Delete, 0, "")
         }
     }
 }
 
 // Goes through the takes of a clip, and opens their lanes. After a split each part has its own.
-priv fn draw_takes(mut v: ui.View<Msg>, clip: u32, x: session.Takes, notes: bool, open: bool) {
+priv fn draw_takes(mut v: ui.View<Msg>, m: Model, c: session.Clip, x: session.Takes, notes: bool, open: bool) {
+    let clip = c.id
     let w = if notes { 60.0 } else { 119.0 }
     v.row("takes", ui.Box { h: px(22.0), gap: 6.0 }) { mut v =>
-        value_button(mut v, "earlier", "Earlier take", "\u{2212}", .Plain, 28.0, 22.0, ui.Font.aligned(12.0, 0, .Center), Msg.ChooseTake { clip, take: if x.take == 0 { 0 } else { x.take - 1 } })
-        value_button(mut v, "which", if open { "Hide takes" } else { "Show takes" }, if notes { "${x.take + 1} of ${x.count}" } else { "Take ${x.take + 1} of ${x.count}" }, if open { .On } else { .Plain }, w, 22.0, ui.Font.aligned(11.0, ui.FACE_SEMIBOLD, .Center), Msg.Takes { msg: .Show { track: 0 } })
-        value_button(mut v, "later", "Later take", "+", .Plain, 28.0, 22.0, ui.Font.aligned(12.0, 0, .Center), Msg.ChooseTake { clip, take: std.num.min(x.take + 1, x.count - 1) })
+        value_button(mut v, "earlier", "Earlier take", "\u{2212}", .Plain, 28.0, 22.0, ui.Font.aligned(12.0, 0, .Center), Msg.ChooseTake { clip, take: m.near_take(c, false) ?? x.take })
+        let which = if notes { "${x.take + 1} of ${x.count}" } else { "Take ${x.take + 1} of ${x.count}" }
+        value_button_with(mut v, "which", if open { "Hide takes" } else { "Show takes" }, which, if open { .On } else { .Plain }, w, 22.0, ui.Font.aligned(11.0, ui.FACE_SEMIBOLD, .Center), Msg.Takes { msg: .Show { track: 0 } }) { mut v => teach(mut v, m, .Takes, 0, which) }
+        value_button(mut v, "later", "Later take", "+", .Plain, 28.0, 22.0, ui.Font.aligned(12.0, 0, .Center), Msg.ChooseTake { clip, take: m.near_take(c, true) ?? x.take })
         if notes { button(mut v, "notes", "Edit", .Plain, 53.0, 22.0, false, Msg.EditNotes { clip: 0 }) }
     }
 }
@@ -258,7 +280,10 @@ pub fn draw_field(mut v: ui.View<Msg>, m: Model, id: u32, text: str, i: u64, nam
             edit_field(mut v, e, name, 98.0, 22.0)
         } else {
             group(mut v, "box") { mut v =>
-                value_button(mut v, "value", name, text, .Field, 96.0, 20.0, ui.Font.sized(12.0, ui.FACE_MONO), Msg.Edit { what })
+                value_button_with(mut v, "value", name, text, .Field, 96.0, 20.0, ui.Font.sized(12.0, ui.FACE_MONO), Msg.Edit { what }) { mut v =>
+                    // Those of a cell in the launcher mean something else.
+                    if m.song.cell_of(id).is_none() { teach(mut v, m, .Field { field }, 0, text) }
+                }
             }
         }
     }
@@ -284,16 +309,13 @@ priv fn paint_detail(mut v: ui.View<Msg>, m: Model, c: session.Clip, hue: ui.Col
     block(mut v, 0.0, std.f64.floor(mid), w, 1.0, bar_ink)
     block(mut v, 0.0, DETAIL_RULER_H, w, 1.0, rgb(RULE))
     let peaks: Vec<session.Peak> = []
-    paint_wave(mut v, m, c, 0.0, w.to_u64(), c.start, zoom, mid, body / 2.0 - 2.0, detail_ink(hue), mut peaks)
+    paint_faded(mut v, m, c, fades_of(m, c, blends_of(m, c)), 0.0, w.to_u64(), c.start, zoom, mid, body / 2.0 - 2.0, detail_ink(hue), mut peaks)
     paint_notes(mut v, m, c, (0.0, w), c.start, zoom, top + 2.0, body - 4.0, detail_ink(hue))
     paint_dashes(mut v, (m.marker - c.start) * zoom, w, DETAIL_RULER_H, h)
-    let (a, b) = fades_at(m, c, w)
-    v.canvas_static("fades", ui.Size { w: w.to_f32(), h: h.to_f32() }, |mut ctx| {
-        let pen = ui.canvas.StrokeStyle { width: 1.5, ink: rgb(OUTLINE) }
-        let up = top.to_f32() + 1.0
-        if a > 0.0 { ctx.line(ui.canvas.Pt.new(0.5, h.to_f32()), ui.canvas.Pt.new(a.to_f32(), up), pen) }
-        if b < w { ctx.line(ui.canvas.Pt.new(b.to_f32(), up), ui.canvas.Pt.new(w.to_f32() - 0.5, h.to_f32()), pen) }
-    })
+    let lines = detail_fades(m, c, w, top + 1.0, h)
+    v.canvas_static("fades", ui.Size { w: w.to_f32(), h: h.to_f32() }) { mut ctx =>
+        for l in lines { if l.ax != l.bx { draw_fade(mut ctx, l, ui.canvas.StrokeStyle { width: 1.5, ink: rgb(OUTLINE) }) } }
+    }
     v.stack("over", ui.Box { w: .Fill, h: .Fill }) { mut v =>
         v.decorative()
         let (left, right) = detail_handles(m, c)
@@ -302,6 +324,7 @@ priv fn paint_detail(mut v: ui.View<Msg>, m: Model, c: session.Clip, hue: ui.Col
             if !named || beat < c.start || beat >= c.start + w / zoom { continue }
             write(mut v, ruler_label(beat, p.beats_per_bar), std.f64.floor((beat - c.start) * zoom) + 4.0, 2.0, 60.0, 14.0, DARK, ui.Font.sized(10.5, ui.FACE_MONO))
         }
+        paint_lyrics(mut v, m, c, zoom, w, h)
     }
 }
 

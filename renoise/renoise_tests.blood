@@ -1,0 +1,38 @@
+namespace renoise
+
+priv fn small_song(lines: str) -> str {
+    std.text.join([
+        "<RenoiseSong><GlobalSongData><BeatsPerMin>132</BeatsPerMin><LinesPerBeat>4</LinesPerBeat></GlobalSongData>"
+        "<Tracks><SequencerTrack><Name>Hits</Name><Color>255,0,16</Color></SequencerTrack></Tracks>"
+        "<Instruments><Instrument><SampleGenerator><Samples>"
+        "<Sample><Mapping><NoteEnd>47</NoteEnd></Mapping></Sample>"
+        "<Sample><Mapping><NoteStart>48</NoteStart><BaseNote>52</BaseNote></Mapping></Sample>"
+        "</Samples></SampleGenerator></Instrument></Instruments>"
+        "<PatternPool><Patterns><Pattern><NumberOfLines>$lines</NumberOfLines><Tracks><PatternTrack><Lines>"
+        "<Line index=\"0\"><NoteColumns><NoteColumn><Note>C-4</Note><Instrument>00</Instrument><Volume>40</Volume><Delay>80</Delay></NoteColumn></NoteColumns></Line>"
+        "<Line index=\"2\"><NoteColumns><NoteColumn><Note>OFF</Note></NoteColumn></NoteColumns><EffectColumns><EffectColumn><Number>ZL</Number><Amount>08</Amount></EffectColumn></EffectColumns></Line>"
+        "</Lines></PatternTrack></Tracks></Pattern></Patterns></PatternPool>"
+        "<PatternSequence><SequenceEntries><SequenceEntry><Pattern>0</Pattern></SequenceEntry><SequenceEntry><Pattern>0</Pattern></SequenceEntry></SequenceEntries></PatternSequence></RenoiseSong>"
+    ], "")
+}
+
+test "Renoise repeats patterns at the new line speed and keeps delayed notes and the sample map" {
+    let song = read(std.bytes.of_str(small_song("4")))?
+    let track = song.project.tracks[0]
+    assert track.name == "Hits" && track.colour == "#ff0010" && song.project.bpm == 132.0
+    let clip = track.note_clips[0]
+    assert clip.dur == 1.25 && clip.notes.len() == 2
+    assert clip.notes[0].key == 48 && clip.notes[0].vel == 0.5 && clip.notes[0].time == 0.125
+    assert clip.notes[0].duration == 0.375 && clip.notes[1].time == 0.8125 && clip.notes[1].duration == 0.1875
+    assert song.instruments[0][0].high == 47 && song.instruments[0][1].low == 48 && song.instruments[0][1].root == 52.0
+    assert song.files[1] == "Instrument 0 / Sample 1"
+}
+
+test "Renoise rejects damaged and excessive patterns with a reason" {
+    for xml in [small_song("10000000000"), "<RenoiseSong>", "<RenoiseSong/>"] {
+        match (try read(std.bytes.of_str(xml))) {
+            .Ok(_) => assert false
+            .Err(e) => assert !e.reason.is_empty()
+        }
+    }
+}

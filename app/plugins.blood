@@ -29,6 +29,8 @@ pub struct Vst {
     pub status: Map<u32, u32> = Map.new()
     /// Whether a plugin has a second input, for those that the companion opened.
     pub listens: Map<u32, bool> = Map.new()
+    pub search_sound: ui.TextField = ui.TextField {}
+    pub search_device: u32 = 0
     pub lanes: PluginLanes = PluginLanes {}
     pub stands: Stands = Stands {}
 }
@@ -39,6 +41,7 @@ pub enum PluginMsg {
     Replace { device: u32 }
     Browse { action: PluginAction }
     Filter { change: ui.FieldChange }
+    FindSound { device: u32, change: ui.FieldChange }
     Turn { forward: bool }
     Add { id: str }
     Window { device: u32 }
@@ -66,7 +69,7 @@ pub fn Model.plugin_listens(m: Model, x: session.Device) -> bool {
 priv fn listening_note(m: Model, x: session.Device) -> str {
     if x.key == 0 { "" }
     else if !(m.vst.listens.get(x.id) ?? true) { " It has no second input, so it hears no other track." }
-    else { " While a launcher cell or live keys play through it, it does not hear the other track." }
+    else { " Listens to the chosen track during live play." }
 }
 
 /// The name of an effect or an instrument.
@@ -100,6 +103,10 @@ pub fn Model.on_plugin(mut m: Model, move msg: PluginMsg, mut cmds: ui.Cmds<Msg>
         .Choose => if m.dock.is_some() { m.open_plugins(0, mut cmds) }
         .Replace { device } => m.open_plugins(device, mut cmds)
         .Browse { action } => m.browse_plugins(move action, mut cmds)
+        .FindSound { device, change } => {
+            if m.vst.search_device != device { m.vst.search_sound = ui.TextField {}; m.vst.search_device = device }
+            let _ = m.vst.search_sound.apply_change(change)
+        }
         .Filter { change } => {
             let _ = m.vst.filter.apply_change(change)
             m.vst.page = 0
@@ -239,6 +246,7 @@ pub fn draw_plugin(mut v: ui.View<Msg>, m: Model, x: session.Device) {
         else { plugin_status(status) }
     let kind = if p.vst2 { "VST2" } else { "VST3" }
     let title = if p.vendor.is_empty() { "$kind plugin" } else { "$kind plugin by ${p.vendor}" }
+    if !frozen && !unsupported && !p.vst2 && !p.id.is_empty() { draw_plugin_presets(mut v, m, x) }
     v.stack("plugin", ui.Box { w: .Fill, h: .Fill }) { mut v =>
         write(mut v, if x.key == 0 { title } else { "$title.${listening_note(m, x)}" }, 12.0, 2.0, m.w - FILES_W - 24.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
         write(mut v, text, 12.0, 22.0, m.w - FILES_W - 24.0, 14.0, TEXT, ui.Font.sized(11.0, 0))
@@ -360,20 +368,20 @@ pub fn app_plugin_cells(handle: u64, mut out: [u8]) -> u32 {
 /// Writes the engine plan of what a cell gives to a plugin if `out` is long enough; returns the words it needs, 0 if
 /// there is no such cell or plugin in use.
 @export("app_plugin_cell_input")
-pub fn app_plugin_cell_input(handle: u64, cell: u32, device: u32, mut out: [f64]) -> u32 {
+pub fn app_plugin_cell_input(handle: u64, cell: u32, device: u32, bpm: f64, mut out: [f64]) -> u32 {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
     defer { std.hot.box_put<State>(handle, move s) }
     let len = out.len()
-    s.model.song.cell_input(cell, device, mut out[0..len]).to_u32()
+    s.model.song.cycle_input(cell, device, bpm, mut out[0..len]).to_u32()
 }
 
 /// Says that a sample of the engine holds one cycle of a cell, `seconds` long, up to and including a plugin, or takes that
 /// back with 0. `ready` is 0 while it lacks the plugins, else 1.
 @export("app_plugin_cell_sound")
-pub fn app_plugin_cell_sound(handle: u64, cell: u32, device: u32, sample: u32, seconds: f64, ready: u32) -> bool {
+pub fn app_plugin_cell_sound(handle: u64, cell: u32, device: u32, sample: u32, seconds: f64, ready: u32, bpm: f64) -> bool {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
     defer { std.hot.box_put<State>(handle, move s) }
-    s.model.song.set_cell_render(cell, device, sample, seconds, ready != 0)
+    s.model.song.set_cycle(cell, device, sample, seconds, ready != 0, bpm)
 }
 
 /// Tells the effects panel how a plugin is doing: 0 no companion, 1 processing, 2 ready, 3 not on this computer,

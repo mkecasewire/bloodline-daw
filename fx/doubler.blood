@@ -1,0 +1,358 @@
+/// Makes one voice or guitar sound like several: up to eight copies, each a little late, out of tune and softer.
+///
+/// A copy is read from a delay line at a place that moves evenly, which changes its pitch by a fixed amount (the Doppler
+/// effect). When the place has gone through a window of a few milliseconds, the copy fades over to the start of the window.
+/// Two slow sines that never meet move the time, and with it the pitch, and two others the loudness. All of this depends
+/// on the place in the song, so an export repeats exactly.
+///
+/// Copies are only ever added, never subtracted, and moving one to a side takes from the other side what it gives to this
+/// one. So left and right together are the same sound at every width, and nothing can vanish in mono.
+namespace fx
+
+priv const DBL_COPIES_MOST: u64 = 8
+/// Frames between two looks at where the copies should be. In between everything moves in straight lines.
+priv const DBL_STEP: u64 = 32
+/// The way a copy goes before it fades back, in seconds. Below `DBL_FULL_CENTS` it is shorter, down to nothing.
+priv const DBL_WINDOW_S: f64 = 0.012
+priv const DBL_FULL_CENTS: f64 = 5.0
+/// The most that wandering moves the time to either side, in seconds, and the most that it bends the pitch (20 cents).
+priv const DBL_WANDER_S: f64 = 0.005
+priv const DBL_WANDER_BEND: f64 = 0.0116
+/// A copy fades to a place that it could only reach with more bend than this. Detune and wandering together stay below.
+priv const DBL_MOST_BEND: f64 = 0.05
+priv const DBL_CUT_Q: f64 = 0.7071067811865476
+/// Longest delay, spread, wandering to both sides and window, and room for a copy that fades out.
+priv const DBL_LINE_S: f64 = 0.175
+/// A beat that is off by less than this belongs to a tempo that moves, not to a jump in the song.
+priv const DBL_JUMP_S: f64 = 0.01
+
+/// For each copy: its share of the spread, of the width and of the detuning, and how much softer it is.
+/// The first two stand on both sides, the others in between. No two lie evenly apart, so their gaps in the sound do not meet.
+priv const DBL_LATE: [f64; 8] = [0.0, 1.0, 0.43, 0.71, 0.19, 0.87, 0.31, 0.59]
+priv const DBL_SIDE: [f64; 8] = [-1.0, 1.0, 0.5, -0.5, -0.77, 0.77, 0.23, -0.23]
+priv const DBL_TUNE: [f64; 8] = [1.0, -1.0, 0.62, -0.57, -0.81, 0.77, -0.34, 0.39]
+priv const DBL_SOFT: [f64; 8] = [0.0, 0.2, 0.9, 0.6, 0.4, 1.0, 0.75, 0.5]
+/// Where each copy starts in its window and its waves, and how fast these are.
+priv const DBL_SEED: [f64; 8] = [0.137, 0.618, 0.351, 0.874, 0.492, 0.053, 0.729, 0.245]
+priv const DBL_PACE: [f64; 8] = [1.0, 0.873, 1.131, 0.941, 1.213, 0.812, 1.067, 0.907]
+
+/// One copy: two places in the line, of which the second is heard only while it takes over, from the start of a step to its end.
+priv struct Double {
+    old: f64 = 0.0
+    old_end: f64 = 0.0
+    new: f64 = 0.0
+    new_end: f64 = 0.0
+    old_gain: f64 = 0.0
+    old_gain_end: f64 = 0.0
+    new_gain: f64 = 0.0
+    new_gain_end: f64 = 0.0
+    /// Steps until the new place has taken over.
+    fade: u64 = 0
+    side: f64 = 0.0
+    side_end: f64 = 0.0
+    on: Glide = Glide {}
+    /// Frames that the copy falls back with every frame, windows per frame, and what keeps its place when that changes.
+    drift: f64 = 0.0
+    turn: f64 = 0.0
+    bias: f64 = 0.0
+}
+
+priv struct Doubler {
+    rate: f64
+    left: Vec<f32>
+    right: Vec<f32>
+    pos: u64 = 0
+    copies: Vec<Double>
+    /// Frames of this step that have gone by.
+    done: u64 = 0
+    delay: f64 = 0.0
+    spread: f64 = 0.0
+    window: f64 = 0.0
+    cents: f64 = 0.0
+    speed: f64 = 0.3
+    /// What keeps the waves in place when their speed changes.
+    speed_bias: f64 = 0.0
+    // These glide in steps, the mix in frames.
+    level: Glide = Glide {}
+    width: Glide = Glide {}
+    wander: Glide = Glide {}
+    uneven: Glide = Glide {}
+    high_cut: Glide = Glide {}
+    low_cut: Glide = Glide {}
+    mix: Glide = Glide {}
+    lows: [Svf64; 2]
+    highs: [Svf64; 2]
+    /// The frame of the song that the copies are at, the beat that comes next and the tempo.
+    clock: f64 = 0.0
+    next: f64 = 0.0
+    bpm: f64 = DEFAULT_BPM
+}
+
+priv fn new_doubler(rate: f64) -> Doubler {
+    let size = pow2_ring_cap(frames_in(DBL_LINE_S, rate) + DBL_STEP + 8)
+    let copies: Vec<Double> = Vec.with_capacity(DBL_COPIES_MOST)
+    for _ in 0..DBL_COPIES_MOST { copies.push(Double {}) }
+    Doubler {
+        rate
+        left: Vec.filled(size, 0.0)
+        right: Vec.filled(size, 0.0)
+        copies: move copies
+        lows: [Svf64 {}; 2]
+        highs: [Svf64 {}; 2]
+    }
+}
+
+priv fn doubler_steps(seconds: f64, rate: f64) -> u64 { std.num.max(1, frames_in(seconds / DBL_STEP.to_f64(), rate)) }
+
+@budget(max_heap_allocs: 0)
+priv fn doubler_set(mut u: Doubler, index: u64, value: f64, snap: bool) {
+    let n = if snap { 0u64 } else { doubler_steps(GLIDE_S, u.rate) }
+    match index {
+        catalog.DBL_COPIES => {
+            for k in 0..DBL_COPIES_MOST { glide_to(mut u.copies[k].on, if k < value.to_u64() { 1.0 } else { 0.0 }, n) }
+            // Copies that differ add up by their power.
+            glide_to(mut u.level, 1.0 / std.f64.sqrt(value), n)
+        }
+        catalog.DBL_DELAY => { u.delay = value / 1000.0 * u.rate }
+        catalog.DBL_SPREAD => { u.spread = value / 1000.0 * u.rate }
+        catalog.DBL_DETUNE => {
+            if value == u.cents && !snap { return }
+            u.cents = value
+            u.window = DBL_WINDOW_S * u.rate * std.num.min(1.0, value / DBL_FULL_CENTS)
+            for k in 0..DBL_COPIES_MOST {
+                let drift = 1.0 - std.f64.pow(2.0, value * DBL_TUNE[k] / 1200.0)
+                let turn = if u.window > 0.0 { drift / u.window } else { 0.0 }
+                u.copies[k].bias = if snap { 0.0 } else { u.copies[k].bias + u.clock * (u.copies[k].turn - turn) }
+                u.copies[k].drift = drift
+                u.copies[k].turn = turn
+            }
+        }
+        catalog.DBL_WIDTH => glide_to(mut u.width, value / 100.0, n)
+        catalog.DBL_WANDER => glide_to(mut u.wander, value / 100.0, n)
+        catalog.DBL_HIGH_CUT => {
+            exp_glide_to(mut u.high_cut, value, n)
+            if snap { for f in mut u.highs { svf64_tune(mut f, u.rate, value, DBL_CUT_Q) } }
+        }
+        catalog.DBL_LOW_CUT => {
+            exp_glide_to(mut u.low_cut, value, n)
+            if snap { for f in mut u.lows { svf64_tune(mut f, u.rate, value, DBL_CUT_Q) } }
+        }
+        catalog.DBL_UNEVEN => glide_to(mut u.uneven, value, n)
+        catalog.DBL_SPEED => {
+            u.speed_bias = if snap { 0.0 } else { u.speed_bias + u.clock / u.rate * (u.speed - value) }
+            u.speed = value
+        }
+        _ => glide_to(mut u.mix, value / 100.0, if snap { 0 } else { frames_in(GLIDE_S, u.rate) })
+    }
+}
+
+/// The beat of the next frame, and the tempo.
+priv fn doubler_place(u: Doubler) -> (f64, f64) { (u.next, u.bpm) }
+
+@budget(max_heap_allocs: 0)
+priv fn doubler_reset(mut u: Doubler) {
+    std.slice.fill(mut u.left, 0.0)
+    std.slice.fill(mut u.right, 0.0)
+    u.pos = 0
+    u.done = 0
+    u.clock = 0.0
+    u.next = 0.0
+    u.speed_bias = 0.0
+    for c in mut u.copies {
+        glide_to(mut c.on, c.on.target, 0)
+        c = Double { on: c.on, drift: c.drift, turn: c.turn }
+    }
+    glide_to(mut u.level, u.level.target, 0)
+    glide_to(mut u.width, u.width.target, 0)
+    glide_to(mut u.wander, u.wander.target, 0)
+    glide_to(mut u.uneven, u.uneven.target, 0)
+    glide_to(mut u.mix, u.mix.target, 0)
+    exp_glide_to(mut u.high_cut, u.high_cut.target, 0)
+    exp_glide_to(mut u.low_cut, u.low_cut.target, 0)
+    for f in mut u.lows {
+        svf64_reset(mut f)
+        svf64_tune(mut f, u.rate, u.low_cut.now, DBL_CUT_Q)
+    }
+    for f in mut u.highs {
+        svf64_reset(mut f)
+        svf64_tune(mut f, u.rate, u.high_cut.now, DBL_CUT_Q)
+    }
+}
+
+/// Two sines whose speeds have no common measure, together within -1..1.
+priv fn doubler_wave(at: f64) -> f64 { 0.6 * std.f64.sin(TAU_F64 * at) + 0.4 * std.f64.sin(TAU_F64 * (at * 1.6180339887498949 + 0.3)) }
+
+/// How many rounds the waves of a copy have made at a frame of the song.
+priv fn doubler_rounds(u: Doubler, k: u64, clock: f64) -> f64 { (clock / u.rate * u.speed + u.speed_bias) * DBL_PACE[k] + DBL_SEED[k] * 7.0 }
+
+/// How many frames late a copy should be at a frame of the song.
+priv fn doubler_delay(u: Doubler, k: u64, clock: f64, wander: f64) -> f64 {
+    let place = u.copies[k].turn * clock + u.copies[k].bias + DBL_SEED[k]
+    // Fast waves are smaller, so that they do not bend the pitch further. The sum is steeper than one sine by 1.25, a copy's pace by 1.22.
+    let far = std.num.min(DBL_WANDER_S, DBL_WANDER_BEND / (TAU_F64 * 1.53 * u.speed)) * u.rate * wander
+    u.delay + u.spread * DBL_LATE[k] + u.window * (place - std.f64.floor(place)) + far * (1.0 + doubler_wave(doubler_rounds(u, k, clock)))
+}
+
+/// Plans the next `DBL_STEP` frames of every copy.
+priv fn doubler_step(mut u: Doubler, fresh: bool) {
+    let fades = doubler_steps(TAP_FADE_S, u.rate)
+    let level = glide_next(mut u.level)
+    let width = glide_next(mut u.width)
+    let wander = glide_next(mut u.wander)
+    let uneven = glide_next(mut u.uneven)
+    if u.high_cut.left > 0 {
+        let hz = exp_glide_next(mut u.high_cut)
+        for f in mut u.highs { svf64_tune(mut f, u.rate, hz, DBL_CUT_Q) }
+    }
+    if u.low_cut.left > 0 {
+        let hz = exp_glide_next(mut u.low_cut)
+        for f in mut u.lows { svf64_tune(mut f, u.rate, hz, DBL_CUT_Q) }
+    }
+    let farthest = (u.left.len() - DBL_STEP - 8).to_f64()
+    let end = u.clock + DBL_STEP.to_f64()
+    for k in 0..DBL_COPIES_MOST {
+        let want = doubler_delay(u, k, end, wander)
+        let now: Option<f64> = if fresh { .Some(doubler_delay(u, k, u.clock, wander)) } else { .None }
+        // A quarter of a round away from the wave of the time, so that a copy is not always late when it is soft.
+        let soft = 0.6 * DBL_SOFT[k] + 0.2 * wander * (1.0 + doubler_wave(doubler_rounds(u, k, end) * 1.27 + 0.25))
+        let gain = glide_next(mut u.copies[k].on)
+        if gain != 0.0 { gain *= level * db_to_gain(-uneven * soft) }
+        double_step(mut u.copies[k], now, want, gain, width * DBL_SIDE[k], farthest, fades)
+    }
+}
+
+/// Goes on from the end of the last step, or from `now`, to `want` frames late at the end of this one.
+priv fn double_step(mut c: Double, now: Option<f64>, want: f64, gain: f64, side: f64, farthest: f64, fades: u64) {
+    c.old = c.old_end
+    c.new = c.new_end
+    c.old_gain = c.old_gain_end
+    c.new_gain = c.new_gain_end
+    c.side = c.side_end
+    c.side_end = side
+    if now is .Some(late) {
+        c.old = late
+        c.old_gain = gain
+        c.side = side
+    }
+    if c.fade > 0 {
+        c.fade -= 1
+        if c.fade == 0 {
+            c.old = c.new
+            c.old_gain = c.new_gain
+            c.new_gain = 0.0
+        }
+    }
+    let back = c.drift * DBL_STEP.to_f64()
+    let most = DBL_MOST_BEND * DBL_STEP.to_f64()
+    if c.fade == 0 && std.f64.abs(want - c.old) > most {
+        c.fade = fades
+        c.new = want - back
+    }
+    if c.fade == 0 {
+        c.old_end = want
+        c.old_gain_end = gain
+        c.new_gain_end = 0.0
+    } else {
+        c.old_end = std.num.clamp(c.old + back, 3.0, farthest)
+        c.new_end = std.num.clamp(if std.f64.abs(want - c.new) <= most { want } else { c.new + back }, 3.0, farthest)
+        // Both places hold different sounds, so their powers add up to the same.
+        let (up, down) = std.f64.sin_cos(PI_F64 / 2.0 * (1.0 - (c.fade - 1).to_f64() / fades.to_f64()))
+        c.old_gain_end = if c.fade == 1 { 0.0 } else { gain * down }
+        c.new_gain_end = gain * up
+    }
+}
+
+/// The sound a fraction of a frame `share` before `at` in the line, by the cubic through its four neighbours (Catmull-Rom).
+@inline
+priv fn doubler_read(line: [f32], mask: u64, at: u64, share: f32) -> f32 {
+    let y0 = line[(at + 1) & mask]
+    let y1 = line[at & mask]
+    let y2 = line[(at - 1) & mask]
+    let y3 = line[(at - 2) & mask]
+    let c1 = 0.5 * (y2 - y0)
+    let c2 = y0 - 2.5 * y1 + 2.0 * y2 - 0.5 * y3
+    let c3 = 0.5 * (y3 - y0) + 1.5 * (y1 - y2)
+    ((c3 * share + c2) * share + c1) * share + y1
+}
+
+/// Adds the old or the new place of a copy to the next frames of this step.
+priv fn doubler_add(u: Doubler, c: Double, new: bool, mut left: [f32], mut right: [f32]) {
+    let (late, late_end) = if new { (c.new, c.new_end) } else { (c.old, c.old_end) }
+    let (gain, gain_end) = if new { (c.new_gain, c.new_gain_end) } else { (c.old_gain, c.old_gain_end) }
+    if gain == 0.0 && gain_end == 0.0 { return }
+    let per = 1.0 / DBL_STEP.to_f64()
+    let (late_by, gain_by, side_by) = ((late_end - late) * per, ((gain_end - gain) * per).to_f32(), ((c.side_end - c.side) * per).to_f32())
+    let (gain_0, side_0) = (gain.to_f32(), c.side.to_f32())
+    let mask = u.left.len() - 1
+    // One round more keeps the place in the line above zero.
+    let base = u.pos + u.left.len()
+    for i in 0..left.len() {
+        let t = (u.done + i).to_f64()
+        let back = late + late_by * t
+        let whole = back.to_u64()
+        let share = (back - whole.to_f64()).to_f32()
+        let at = base + i - whole
+        let g = gain_0 + gain_by * t.to_f32()
+        let s = side_0 + side_by * t.to_f32()
+        let l = g * doubler_read(u.left, mask, at, share)
+        let r = g * doubler_read(u.right, mask, at, share)
+        // What one side loses the other gets.
+        let moved = if s < 0.0 { -s * r } else { -s * l }
+        left[i] += l + moved
+        right[i] += r - moved
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn doubler_process(mut u: Doubler, mut left: [f32], mut right: [f32], beat: f64, bpm: f64, fresh: bool) {
+    if !(bpm > 0.0 && std.f64.is_finite(bpm) && std.f64.abs(beat) < 1.0e12) { return }
+    let beats = bpm / (60.0 * u.rate)
+    // After a jump in the song the copies go to where they are at that place.
+    if fresh || std.f64.abs(beat - u.next) > DBL_JUMP_S * u.rate * beats {
+        u.clock = std.f64.round(beat / beats)
+        u.speed_bias = 0.0
+        for c in mut u.copies { c.bias = 0.0 }
+    }
+    let n = left.len()
+    u.next = beat + n.to_f64() * beats
+    u.bpm = bpm
+    let mask = u.left.len() - 1
+    let limit = LARGEST_F32.to_f64()
+    let at = 0u64
+    while at < n {
+        if u.done == 0 { doubler_step(mut u, fresh && at == 0) }
+        let run = std.num.min(DBL_STEP - u.done, n - at)
+        for i in 0..run {
+            let (_, _, l) = svf64_step(mut u.lows[0], within(left[at + i], LOUDEST).to_f64())
+            let (_, _, r) = svf64_step(mut u.lows[1], within(right[at + i], LOUDEST).to_f64())
+            let (x, _, _) = svf64_step(mut u.highs[0], l)
+            let (y, _, _) = svf64_step(mut u.highs[1], r)
+            let to = (u.pos + i) & mask
+            u.left[to] = settle_f64(x).to_f32()
+            u.right[to] = settle_f64(y).to_f32()
+        }
+        let wet_l: [f32; 32] = [0.0; 32]
+        let wet_r: [f32; 32] = [0.0; 32]
+        for k in 0..DBL_COPIES_MOST {
+            doubler_add(u, u.copies[k], false, mut wet_l[0..run], mut wet_r[0..run])
+            if u.copies[k].fade > 0 { doubler_add(u, u.copies[k], true, mut wet_l[0..run], mut wet_r[0..run]) }
+        }
+        for i in 0..run {
+            let mix = glide_next(mut u.mix)
+            if mix == 0.0 { continue }
+            let l = left[at + i].to_f64() * (1.0 - mix) + settle_f64(wet_l[i].to_f64() * mix)
+            let r = right[at + i].to_f64() * (1.0 - mix) + settle_f64(wet_r[i].to_f64() * mix)
+            left[at + i] = std.num.clamp(l, -limit, limit).to_f32()
+            right[at + i] = std.num.clamp(r, -limit, limit).to_f32()
+        }
+        u.pos = (u.pos + run) & mask
+        u.clock += run.to_f64()
+        at += run
+        u.done += run
+        if u.done == DBL_STEP {
+            u.done = 0
+            for f in mut u.lows { svf64_flush(mut f) }
+            for f in mut u.highs { svf64_flush(mut f) }
+        }
+    }
+}

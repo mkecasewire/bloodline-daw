@@ -16,6 +16,36 @@ priv struct Check {
     scan: Option<Scan> = .None
     reports: Vec<Report> = []
     rows: Vec<Row> = []
+    clashes: Vec<ClashTrack> = []
+    clash_meter: Option<meter.Meter> = .None
+    clash_cur: Option<ClashTrack> = .None
+    clash_left: f64 = 0.0
+    clash_right: f64 = 0.0
+    clash_frames: u64 = 0
+    clash_win_frames: u64 = 0
+    clash_half: u64 = 24000
+}
+
+priv fn flush_clash_window(mut check: Check) {
+    if check.clash_win_frames == 0 { return }
+    let .Some(m) = std.mem.replace(mut check.clash_meter, .None) else { return }
+    let .Some(cur) = std.mem.replace(mut check.clash_cur, .None) else {
+        check.clash_meter = .Some(move m)
+        return
+    }
+    let reading = m.read()
+    let power = check.clash_left + check.clash_right
+    let pan = if power > 0.0 { (check.clash_right - check.clash_left) / power } else { 0.0 }
+    let rate = check.rate.to_f64()
+    let at_s = check.clash_frames.to_f64() / rate
+    let len_s = check.clash_win_frames.to_f64() / rate
+    cur.add_window(at_s, len_s, reading.spectrum, pan)
+    check.clash_frames += check.clash_win_frames
+    check.clash_win_frames = 0
+    check.clash_left = 0.0
+    check.clash_right = 0.0
+    check.clash_meter = .Some(move m)
+    check.clash_cur = .Some(move cur)
 }
 
 priv fn describe(f: Finding) -> Row {
@@ -44,7 +74,8 @@ priv fn describe(f: Finding) -> Row {
 @export("advice_open")
 pub fn advice_open(rate: f32) -> u64 {
     if !(rate >= 8000.0 && rate <= 192000.0) { return 0 }
-    std.hot.box_new<Check>(Check { rate })
+    let half = std.f64.round(rate.to_f64() / 2.0).to_u64()
+    std.hot.box_new<Check>(Check { rate, clash_half: if half > 0 { half } else { 1 } })
 }
 
 /// Start the main mix (id zero) or an audible track. Edges are consecutive cut positions in frames.
@@ -60,6 +91,17 @@ pub fn advice_begin(h: u64, id: u32, edges: [f64]) -> bool {
     }
     let source: Source = if id == 0 { .Mix { target: -16.0 } } else { .Track { id } }
     check.scan = Scan.new(check.rate, source, frames)
+    if check.scan.is_some() && id != 0 {
+        check.clash_cur = .Some(new_clash_track(id))
+        check.clash_meter = move meter.Meter.new(check.rate)
+        check.clash_left = 0.0
+        check.clash_right = 0.0
+        check.clash_frames = 0
+        check.clash_win_frames = 0
+    } else {
+        check.clash_cur = .None
+        check.clash_meter = .None
+    }
     check.scan.is_some()
 }
 
@@ -71,6 +113,25 @@ pub fn advice_feed(h: u64, left: [f32], right: [f32]) -> bool {
     let .Some(scan) = std.mem.replace(mut check.scan, .None) else { return false }
     let ok = scan.feed(left, right)
     check.scan = .Some(move scan)
+    if ok && check.clash_cur.is_some() && check.clash_meter.is_some() {
+        let i: u64 = 0
+        while i < left.len() {
+            let room = check.clash_half - check.clash_win_frames
+            let end = std.num.min(i + room, left.len())
+            let .Some(m) = std.mem.replace(mut check.clash_meter, .None) else { break }
+            let _ = m.feed(left[i..end], right[i..end])
+            check.clash_meter = .Some(move m)
+            for k in i..end {
+                let l = left[k].to_f64()
+                let r = right[k].to_f64()
+                check.clash_left += l * l
+                check.clash_right += r * r
+            }
+            check.clash_win_frames += end - i
+            if check.clash_win_frames >= check.clash_half { flush_clash_window(mut check) }
+            i = end
+        }
+    }
     ok
 }
 
@@ -80,6 +141,13 @@ pub fn advice_finish(h: u64) -> bool {
     let .Some(check) = std.hot.try_box_take<Check>(h) else { return false }
     defer { std.hot.box_put<Check>(h, move check) }
     let .Some(scan) = std.mem.replace(mut check.scan, .None) else { return false }
+    if check.clash_cur.is_some() {
+        if check.clash_win_frames > 0 { flush_clash_window(mut check) }
+        if std.mem.replace(mut check.clash_cur, .None) is .Some(ct) {
+            check.clashes.push(move ct)
+        }
+        check.clash_meter = .None
+    }
     let report = (move scan).finish()
     for f in report.findings { check.rows.push(describe(f)) }
     for prior in check.reports {
@@ -101,6 +169,81 @@ pub fn advice_report(h: u64, mut out: [u8]) -> u32 {
     json.len().to_u32()
 }
 
+/// Writes JSON for the worst spectral clashes found across tracks into `out`.
+/// Returns the total byte length required, or 0 on invalid handle.
+@export("advice_clashes")
+pub fn advice_clashes(h: u64, mut out: [u8]) -> u32 {
+    let .Some(check) = std.hot.try_box_take<Check>(h) else { return 0 }
+    defer { std.hot.box_put<Check>(h, move check) }
+    let found = find_clashes(check.clashes, 5)
+    let json = clashes_json(found)
+    if json.len() <= out.len() {
+        for i in 0..json.len() { out[i] = json.byte(i) }
+    }
+    json.len().to_u32()
+}
+
 /// Release an unfinished or completed check.
 @export("advice_close")
 pub fn advice_close(h: u64) -> bool { std.hot.try_box_drop<Check>(h) }
+
+// Listening for a first balance, with the same calls as a check so that one worker serves both.
+priv struct Balancing {
+    rate: f32
+    ear: Option<Ear> = .None
+    heard: Vec<Heard> = []
+}
+
+/// Starts listening for a first balance.
+@export("advice_balance_open")
+pub fn advice_balance_open(rate: f32) -> u64 {
+    if !(rate >= 8000.0 && rate <= 192000.0) { return 0 }
+    std.hot.box_new<Balancing>(Balancing { rate })
+}
+
+/// Starts the main mix (id zero) or a track. The edges are not used.
+@export("advice_balance_begin")
+pub fn advice_balance_begin(h: u64, id: u32, _edges: [f64]) -> bool {
+    let .Some(b) = std.hot.try_box_take<Balancing>(h) else { return false }
+    defer { std.hot.box_put<Balancing>(h, move b) }
+    if b.ear.is_some() || b.heard.len() >= 257 { return false }
+    b.ear = Ear.new(b.rate, id)
+    b.ear.is_some()
+}
+
+/// Takes the next stereo block.
+@export("advice_balance_feed")
+pub fn advice_balance_feed(h: u64, left: [f32], right: [f32]) -> bool {
+    let .Some(b) = std.hot.try_box_take<Balancing>(h) else { return false }
+    defer { std.hot.box_put<Balancing>(h, move b) }
+    let .Some(ear) = std.mem.replace(mut b.ear, .None) else { return false }
+    let ok = ear.feed(left, right)
+    b.ear = .Some(move ear)
+    ok
+}
+
+/// Ends the current stream.
+@export("advice_balance_finish")
+pub fn advice_balance_finish(h: u64) -> bool {
+    let .Some(b) = std.hot.try_box_take<Balancing>(h) else { return false }
+    defer { std.hot.box_put<Balancing>(h, move b) }
+    let .Some(ear) = std.mem.replace(mut b.ear, .None) else { return false }
+    b.heard.push((move ear).finish())
+    true
+}
+
+/// What was heard as UTF-8 JSON. Returns the byte count and only writes when the full result fits.
+@export("advice_balance_report")
+pub fn advice_balance_report(h: u64, mut out: [u8]) -> u32 {
+    let .Some(b) = std.hot.try_box_take<Balancing>(h) else { return 0 }
+    defer { std.hot.box_put<Balancing>(h, move b) }
+    let json = std.json.encode(b.heard)
+    if json.len() <= out.len() {
+        for i in 0..json.len() { out[i] = json.byte(i) }
+    }
+    json.len().to_u32()
+}
+
+/// Releases it, finished or not.
+@export("advice_balance_close")
+pub fn advice_balance_close(h: u64) -> bool { std.hot.try_box_drop<Balancing>(h) }

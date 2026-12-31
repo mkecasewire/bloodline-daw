@@ -302,7 +302,7 @@ export async function exportDawprojectArchive(
   }
 
   const missingIds = new Set()
-  const leftOut = []
+  const leftOut = [...(exportPlan?.left_out ?? [])]
   const renderedTracks = [] // { item, path, durS, frames }
   const writtenPaths = new Set()
 
@@ -509,6 +509,8 @@ export async function exportDawprojectArchive(
       if (mode === 'replace') {
         tracks[idx] = {
           ...orig,
+          // They are in the sound.
+          devices: [],
           audioClips: [clip],
           noteClips: [],
         }

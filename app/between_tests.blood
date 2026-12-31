@@ -1,0 +1,180 @@
+/// Recording only the selection, with the test in the place of the host.
+namespace app;
+
+// An armed audio track "Voice" with 20 beats of old sound, at 120 bpm.
+priv fn sung() -> (Rig, u32) {
+    let r = Rig.empty()
+    let voice = r.m.song.add_track("Voice") ?? 0
+    let old = sample(mut r.m, "old", 10.0)
+    assert r.m.song.add_clip(voice, old, 0.0).is_some()
+    r.m.arm(voice)
+    r.m.input_state(INPUT_OPEN, 1)
+    r.redraw()
+    r.click_on(0, "Only the selection")
+    assert r.m.rec.between.on && r.m.notice.contains("drag across the lanes")
+    r.m.effects.clear()
+    (r, voice)
+}
+
+priv fn select(mut r: Rig, from: f64, to: f64, track: u32) {
+    r.m.picked.clear()
+    r.m.range = .Some(Range { from, to, tracks: [track] })
+    r.wait(1)
+}
+
+priv fn at_beat(mut r: Rig, beat: f64) { r.m.transport(session.beats_to_seconds(beat, r.m.bpm()), true); r.wait(1) }
+
+// The ends of the clips on a track, in beats.
+priv fn lanes_of(r: Rig, track: u32) -> str {
+    let clips = [c.clone() for c in r.m.song.project().clips if c.track == track]
+    clips.sort_by { a, b => a.start.cmp(b.start) }
+    std.text.join(["${short_number(c.start, 2)}-${short_number(c.end(r.m.bpm()), 2)}" for c in clips], " ")
+}
+
+test "the song starts one to four bars earlier, and only the selection is replaced, in one undo step" {
+    for (lead, from) in [(1u32, 4.0f64), (2, 0.0)] {
+        let (r, voice) = sung()
+        select(mut r, 8.0, 12.0, voice)
+        r.redraw()
+        if lead > 1 { r.click_on(0, "$lead bars") }
+        let before = r.m.song.project().to_owned()
+        r.click_on(0, "Start recording")
+        // No count-in, the marks at beats 8 and 12, and the start.
+        assert r.m.effects == [(86, 0.0), (246, 4.0), (247, 6.0), (9, from / 2.0)] && r.m.rec.from == from
+        r.m.transport(from / 2.0 + 0.001, true)
+        r.m.input_levels([0.5])
+        assert r.m.rec.armed[0].wave.is_empty() && r.m.take_text().starts_with("Lead-in. Voice records from 3.1.1 to 4.1.1.")
+        at_beat(mut r, 10.0)
+        r.m.input_levels([0.5])
+        assert r.m.rec.armed[0].wave.len() == 1 && r.m.take_text().starts_with("Recording to Voice.")
+        at_beat(mut r, 14.0)
+        r.m.input_levels([0.5])
+        r.redraw()
+        assert r.m.rec.armed[0].wave.len() == 1 && r.m.take_text().starts_with("The part is recorded.")
+        r.m.record()
+        let id = sample(mut r.m, "take", 7.0)
+        assert r.m.take([id], 0.0, 0.0, 1, 0) && lanes_of(r, voice) == "0-8 8-12 12-20"
+        assert r.m.song.crossfades().len() == 2
+        // The marks stay for the next try.
+        assert r.m.range.is_none() && r.m.rec.between.marks == .Some((8.0, 12.0))
+        assert r.m.song.undo() && r.m.song.project() == before
+    }
+}
+
+test "a stop in the lead-in changes nothing, and one in the middle keeps the old sound after it" {
+    let (r, voice) = sung()
+    select(mut r, 8.0, 12.0, voice)
+    let before = r.m.song.save()
+    r.m.record()
+    at_beat(mut r, 6.0)
+    r.m.record()
+    // The host has nothing to hand over.
+    assert !r.m.take([], 0.0, 0.0, 1, 0) && r.m.song.save() == before && !r.m.taking()
+    r.m.record()
+    at_beat(mut r, 10.0)
+    r.m.record()
+    let id = sample(mut r.m, "take", 3.0)
+    assert r.m.take([id], 0.0, 0.0, 1, 0) && lanes_of(r, voice) == "0-8 8-10 10-20"
+}
+
+test "with the loop on, each round has its lead-in and ends on a bar line" {
+    let (r, voice) = sung()
+    assert r.m.song.set_loop(0.0, 2.0) && r.m.song.set_loop_on(true)
+    select(mut r, 8.0, 11.0, voice)
+    // The marker is behind the loop, which plays no part here.
+    r.m.marker = 16.0
+    r.m.record()
+    assert r.m.effects == [(86, 0.0), (246, 4.0), (247, 5.5), (172, 6.0), (9, 2.0)]
+    begin_song(mut r)
+    pass(mut r, 5.0)
+    // One second into the second round of four: still its lead-in.
+    assert (r.m.playhead() - 6.0).abs() < 0.01 && r.m.take_round() == 1 && r.m.take_text().starts_with("Lead-in.")
+    pass(mut r, 1.5)
+    assert r.m.take_text().starts_with("Recording take 2 to Voice")
+    r.m.record()
+    let id = sample(mut r.m, "take", 13.0)
+    assert r.m.take([id], 0.5, 4.0, 3, 2) && lanes_of(r, voice) == "0-8 8-11 11-20"
+    assert r.m.song.clip(r.m.picked[0]) is .Some(c) && c.takes == .Some(session.Takes { count: 3, take: 2, pass: 4.0 }) && c.offset == 10.5
+    let p = r.m.song.project()
+    assert p.loop_on && p.loop_end == 2.0
+}
+
+test "notes count only between the marks, over three rounds" {
+    let (r, id) = keyed(120.0)
+    let old: Vec<notes.Note> = [notes.Note { start: beat, length: 1.0, pitch: 40, velocity: 0.5 } for beat in [1.0f64, 9.0, 13.0]]
+    assert r.m.song.add_note_clip(id, "Old", 0.0, 16.0, old).is_some() && r.m.song.set_loop_on(true)
+    r.m.rec.between.on = true
+    select(mut r, 8.0, 12.0, id)
+    let before = r.m.song.save()
+    r.m.record()
+    begin_song(mut r)
+    // Rounds of eight beats, four seconds. Played along in each lead-in, a hair early for the mark, and over the end.
+    for round in 0u32..3 {
+        let at = round.to_f64() * 4.0
+        for (from, to, key) in [(0.5f64, 1.0f64, 50u32), (1.98, 2.5, 60 + round), (3.5, 4.2, 70)] {
+            assert r.m.take_note(at + from, key, 0.5, true) && r.m.take_note(at + to, key, 0.0, false)
+        }
+    }
+    for _ in 0..23 { pass(mut r, 0.5) }
+    r.redraw()
+    r.m.record()
+    assert sheet(r, id) == "0+8 1:1:40 9:1:40 13:1:40 12+4 1:1:40 9:1:40 13:1:40 8+4 0:1:60 3:1:70 4:1:61 7:1:70 8:1:62 11:1:70"
+    let c = r.m.song.clip(r.m.picked[0]) ?? { assert false; return }
+    assert c.takes == .Some(session.Takes { count: 3, take: 2, pass: 4.0, first: .Some(0.0) })
+    assert r.m.song.undo() && r.m.song.save() == before
+}
+
+test "the wheels in a round hold where the lead-in left them" {
+    let (r, id) = keyed(120.0)
+    r.m.rec.between.on = true
+    select(mut r, 8.0, 12.0, id)
+    r.m.record()
+    begin_song(mut r)
+    assert r.m.take_wheels(0.5, 1.0, 0.0, 0.0) && r.m.take_note(2.0, 60, 0.5, true) && r.m.take_wheels(3.0, 0.0, 0.0, 0.0)
+    for _ in 0..7 { pass(mut r, 0.5) }
+    r.m.record()
+    assert sheet(r, id) == "8+3 0:3:60" && bends(r, id) == "0=1 2=1 2=0 3=0"
+}
+
+test "a tempo change in the lead-in and an odd bar move the start, not the marks" {
+    let (r, voice) = sung()
+    assert r.m.song.set_tempo(6.0, 60.0, false)
+    select(mut r, 9.0, 12.0, voice)
+    r.m.record()
+    // From the bar line before the mark a bar earlier: beats 4 to 6 at 120, then 60 bpm.
+    assert r.m.effects == [(86, 0.0), (246, 6.0), (247, 9.0), (9, 2.0)]
+    r.m.record()
+    let id = sample(mut r.m, "take", 9.0)
+    assert r.m.take([id], 0.0, 0.0, 1, 0) && r.m.song.clip(r.m.picked[0]) is .Some(c) && c.start == 9.0 && c.offset == 4.0 && c.dur == 3.0
+}
+
+test "at the start of the song a count-in takes the place of the missing bars" {
+    let (r, voice) = sung()
+    select(mut r, 4.0, 8.0, voice)
+    r.m.on_between(.Lead { bars: 3 })
+    r.m.record()
+    assert r.m.effects == [(86, 8.0), (246, 2.0), (247, 4.0), (9, 0.0)] && r.m.take_text().contains(" in 8 beats. Escape")
+}
+
+test "it needs a part, keeps the last selection, and ends with the song" {
+    let (r, voice) = sung()
+    r.m.record()
+    assert !r.m.taking() && r.m.notice.starts_with("Drag across the lanes")
+    select(mut r, 8.0, 8.1, voice)
+    r.m.record()
+    assert !r.m.taking() && r.m.notice.contains("too short")
+    select(mut r, 8.0, 12.0, voice)
+    // A click elsewhere takes the selection away, not the marks.
+    r.m.range = .None
+    r.wait(1)
+    r.redraw()
+    assert r.m.rec.between.marks == .Some((8.0, 12.0)) && r.m.ready_text() == "Ready to record from 3.1.1 to 4.1.1"
+    r.m.record()
+    assert r.m.taking()
+    let _ = on(mut r.m, .Between { msg: .Toggle }, ui.Cmds.new())
+    assert r.m.rec.between.on && r.m.notice == "Stop recording before you change the input or the count-in."
+    r.m.finish_take()
+    let _ = r.m.take([], 0.0, 0.0, 1, 0)
+    r.m.reset_view()
+    assert !r.m.rec.between.on && r.m.rec.between.marks.is_none()
+}

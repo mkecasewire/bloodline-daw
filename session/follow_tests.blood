@@ -69,3 +69,16 @@ test "what the launcher cannot do is refused, also in files, and a song keeps th
         assert json.contains(from) && (try other.load(std.bytes.of_str(json.replace(from, to)))).is_err()
     }
 }
+
+test "cell launch settings and direct follow targets survive saving" {
+    let s = chained()
+    let row = s.project().rows[0].id
+    for mode in 0..4u32 { for timing in 0..10u32 {
+        assert s.set_cell_launch(row, 1, CellLaunch { mode, timing, legato: true })
+    } }
+    assert !s.set_cell_launch(row, 1, CellLaunch { timing: 10 })
+    assert s.set_cell_then(row, 1, .Some(Then { after: 1.0, first: AGAIN, second: JUMP_ROW + 1, chance: 0.5 }))
+    let other = Session.new()
+    other.load(std.bytes.of_str(s.save()))?
+    assert other.project() == s.project()
+}

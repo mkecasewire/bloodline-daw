@@ -51,7 +51,7 @@ pub fn Roll.show_wheels(mut r: Roll, w: session.Wheels) {
     r.fit_curve()
 }
 
-priv fn Roll.fit_curve(mut r: Roll) {
+fn Roll.fit_curve(mut r: Roll) {
     if !r.on_curve() { return }
     let xs = window(r.turns(), r.from - r.origin, r.to - r.origin, r.origin)
     let same = if r.curve.drag is .Some(d) { same_curve(d.before, xs) } else { same_curve(r.curve.list, xs) }
@@ -61,7 +61,7 @@ priv fn Roll.fit_curve(mut r: Roll) {
 // Whether they are the same but for rounding.
 priv fn same_curve(a: [session.Point], b: [session.Point]) -> bool {
     if a.len != b.len { return false }
-    for i in 0..a.len { if std.f64.abs(a[i].beat - b[i].beat) > SAME || a[i].value != b[i].value { return false } }
+    for i in 0..a.len { if std.f64.abs(a[i].beat - b[i].beat) > SAME || a[i].value != b[i].value || std.f64.abs(a[i].bend - b[i].bend) > SAME { return false } }
     true
 }
 
@@ -84,6 +84,11 @@ pub fn on_curve(mut r: Roll, move msg: LaneMsg, move cmds: ui.Cmds<Msg>) -> (ui.
         r.notice = ""
         r.revision += 1
     }
+    // Pasted outside the clip nobody would hear it, so it goes to the clip's start then.
+    if msg is .Range { act: .Paste } {
+        let at = if r.playing { r.playhead ?? r.marker } else { r.marker }
+        r.curve.playhead = if at >= r.from && at < r.to { at } else { r.from }
+    }
     let out = on_lane(mut r.curve, move msg, move cmds)
     // One tool for the notes and what is under them.
     r.drawing = r.curve.drawing
@@ -94,13 +99,28 @@ pub fn on_curve(mut r: Roll, move msg: LaneMsg, move cmds: ui.Cmds<Msg>) -> (ui.
     (out, .Some(w))
 }
 
+// The bends of what a beat makes of the line that it cuts, as `cut_bends`, but a point that is there but for rounding counts.
+priv fn bends_at(xs: [session.Point], beat: f64) -> (f64, f64) {
+    session.cut_bends(xs, if xs.find_index({ p => std.f64.abs(p.beat - beat) <= SAME }) is .Some(i) { xs[i].beat } else { beat })
+}
+
+// Ends a part of the curve `xs` at a beat: the last line of the part may go on after it.
+priv fn end_at(mut part: Vec<session.Point>, xs: [session.Point], to: f64) {
+    if !part.is_empty() {
+        let last = part[part.len() - 1]
+        let next = std.slice.partition_point(xs) { p => p.beat < to - SAME }
+        part[part.len() - 1].bend = if next < xs.len && xs[next].beat > last.beat { std.f64.clamp(last.bend * (to - last.beat) / (xs[next].beat - last.beat), -1.0, 1.0) } else { 0.0 }
+    }
+    part.push(session.Point { beat: to, value: curve_at(xs, to, false) })
+}
+
 // The part of a curve between two beats of its list, moved by `by`, with points at a cut that show what is left there.
 priv fn window(xs: [session.Point], from: f64, to: f64, by: f64) -> Vec<session.Point> {
     if xs.len == 0 { return [] }
     let (before, after) = (xs[0].beat < from - SAME, xs[xs.len - 1].beat > to + SAME)
-    let out: Vec<session.Point> = if before { [session.Point { beat: from, value: curve_at(xs, from, true) }] } else { [] }
+    let out: Vec<session.Point> = if before { [session.Point { beat: from, value: curve_at(xs, from, true), bend: bends_at(xs, from).1 }] } else { [] }
     for p in xs { if p.beat > (if before { from + SAME } else { from - SAME }) && p.beat < (if after { to - SAME } else { to + SAME }) { out.push(p) } }
-    if after { out.push(session.Point { beat: to, value: curve_at(xs, to, false) }) }
+    if after { end_at(mut out, xs, to) }
     [session.Point { beat: std.f64.clamp(p.beat + by, 0.0, session.MAX_BEATS), ..p } for p in out]
 }
 
@@ -116,18 +136,56 @@ priv fn put_back(xs: [session.Point], made: [session.Point], from: f64, to: f64,
     // Points beyond the clip count as far as they are heard in it.
     let (first, last) = (mine[0].beat, mine[mine.len() - 1].beat)
     if (before || first < from - SAME) && (inside.is_empty() || inside[0].beat > from) {
-        let rest = std.mem.replace(mut inside, [session.Point { beat: from, value: curve_at(mine, from, true) }])
+        let rest = std.mem.replace(mut inside, [session.Point { beat: from, value: curve_at(mine, from, true), bend: bends_at(mine, from).1 }])
         for p in rest { inside.push(p) }
     }
-    if (after || last > to + SAME) && inside[inside.len() - 1].beat < to { inside.push(session.Point { beat: to, value: curve_at(mine, to, false) }) }
+    if (after || last > to + SAME) && inside[inside.len() - 1].beat < to { end_at(mut inside, mine, to) }
     // At a cut there is room for one point on each side.
     if before && inside.len() > 1 && inside[1].beat == from { let _ = inside.drop_front(1) }
     if after && inside.len() > 1 && inside[inside.len() - 2].beat == to { inside.truncate(inside.len() - 1) }
     let out = [p for p in xs if p.beat < from - SAME]
+    if !out.is_empty() { out[out.len() - 1].bend = bends_at(xs, from).0 }
     if before && curve_at(xs, from, false) != inside[0].value { out.push(session.Point { beat: from, value: curve_at(xs, from, false) }) }
     for p in inside { out.push(p) }
     if after && curve_at(xs, to, true) != inside[inside.len() - 1].value { out.push(session.Point { beat: to, value: curve_at(xs, to, true) }) }
+    if after { out[out.len() - 1].bend = bends_at(xs, to).1 }
     for p in xs { if p.beat > to + SAME { out.push(p) } }
+    out
+}
+
+// The wheels after notes have moved. `ways` holds the old and the new start and the length of each, in the order of the old ones.
+// A curve goes along with the note above it, and between two notes it stretches.
+priv fn moved_wheels(w: session.Wheels, ways: [(f64, f64, f64)]) -> session.Wheels {
+    let pins: Vec<(f64, f64)> = [(0.0, 0.0)]
+    for i in 0..ways.len {
+        let (old, new, length) = ways[i]
+        pin(mut pins, old, new)
+        let next = i + 1
+        while next < ways.len && ways[next].0 <= old + SAME { next += 1 }
+        if next == ways.len { pin(mut pins, old + length, new + length) }
+        else if old + length < ways[next].0 - SAME { pin(mut pins, old + length, std.f64.min(new + length, ways[next].1)) }
+    }
+    session.Wheels { bend: moved_curve(w.bend, pins), modulation: moved_curve(w.modulation, pins), pressure: moved_curve(w.pressure, pins) }
+}
+
+// Says where a beat goes, unless an earlier note has said so. Nothing changes its order.
+priv fn pin(mut pins: Vec<(f64, f64)>, from: f64, to: f64) {
+    let last = pins[pins.len() - 1]
+    if from > last.0 + SAME { pins.push((from, std.f64.max(last.1, to))) } else if from == 0.0 && pins.len() == 1 { pins[0] = (0.0, to) }
+}
+
+priv fn moved_curve(xs: [session.Point], pins: [(f64, f64)]) -> Vec<session.Point> {
+    let out = Vec.with_capacity<session.Point>(xs.len)
+    let k: u64 = 0
+    for p in xs {
+        while k + 1 < pins.len && pins[k + 1].0 <= p.beat { k += 1 }
+        let (from, to) = pins[k]
+        let pace = if k + 1 < pins.len { (pins[k + 1].1 - to) / (pins[k + 1].0 - from) } else { 1.0 }
+        let beat = std.f64.clamp(to + (p.beat - from) * pace, 0.0, session.MAX_BEATS)
+        let n = out.len()
+        // Where a stretch closes, its first and last point stay.
+        if n > 1 && beat - out[n - 2].beat < SAME { out[n - 1] = session.Point { beat: out[n - 1].beat, ..p } } else { out.push(session.Point { beat, ..p }) }
+    }
     out
 }
 
@@ -155,10 +213,9 @@ pub fn Roll.lane_field(r: Roll) -> NoteField { match r.lane { .Chance => .Chance
 priv fn column_level(y: f64) -> f64 { (VELOCITY_H - y) / COLUMN_H }
 
 // Sets the columns between two places to the line from one to the other: of the selected notes if there
-// are several, or of all. A single one is often only the note drawn last.
-priv fn draw_columns(mut r: Roll, picked: [bool], a: (f64, f64), b: (f64, f64)) {
+// are several, or with `all` of all. A single one is often only the note drawn last.
+priv fn draw_columns(mut r: Roll, picked: [bool], all: bool, a: (f64, f64), b: (f64, f64)) {
     let (low, high) = if a.0 <= b.0 { (a, b) } else { (b, a) }
-    let all = [x for x in picked if x].len() < 2
     for i in 0..r.list.len() {
         // The middle of its column.
         let x = r.x_of(r.list[i].start + r.origin) + 3.0
@@ -248,7 +305,7 @@ pub fn Model.on_note_lane(mut m: Model, move msg: LaneMsg, move cmds: ui.Cmds<Ms
     let (out, wheels) = on_curve(mut n.roll, move msg, move cmds)
     m.autos.kept = std.mem.replace(mut n.roll.curve.kept, .None)
     // A value typed for the notes ends with the press.
-    if n.roll.take() is .Some(xs) { let _ = m.song.set_clip_notes(n.clip, xs) }
+    m.keep_notes(mut n)
     if wheels.is_some() { m.join_step() }
     if wheels is .Some(w) && !m.song.set_clip_wheels(n.clip, w) {
         n.roll.notice = "A project holds up to ${session.MAX_TURNS} points of bends, modulation and pressure."

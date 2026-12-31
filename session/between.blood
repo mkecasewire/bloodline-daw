@@ -1,0 +1,84 @@
+/// A take between two marks: the song plays from before the first one, the old recording is heard up to it and again after the
+/// second, and only what lies between them is replaced.
+namespace session
+
+// Whether the plan leaves out the clips of a track. Between marks they stay, and `open_between` has made room.
+fn Take.silences(t: Take, track: u32) -> bool { t.marks.is_none() && t.covers(track) }
+
+/// Limits a take that has just begun to the beats between two marks. The song goes round `round` instead of the project's
+/// loop, if the loop is on. False without a take, if the marks are out of order, before its first beat, too close or
+/// outside the round, and for a round that does not begin with the take.
+pub fn Session.take_between(mut s: Session, from: f64, to: f64, round: Option<(f64, f64)>) -> bool {
+    let .Some(t) = s.take.clone() else { return false }
+    if !within(from, t.beat, MAX_BEATS) || !within(to, from + MIN_LOOP, MAX_BEATS) { return false }
+    if round is .Some((a, b)) && (a != t.beat || !within(b, to, MAX_BEATS)) { return false }
+    s.take = .Some(Take { marks: .Some((from, to)), round, ..t })
+    s.rev += 1
+    new_material(mut s)
+    true
+}
+
+/// The beats that the song goes round while the loop is on: those of the project, or of a take between two marks.
+pub fn Session.goes_round(s: Session) -> (f64, f64) {
+    if s.take is .Some(t) && t.round is .Some(r) { r } else { (s.p.loop_start, s.p.loop_end) }
+}
+
+/// The beats between which the take under way replaces what is there, if it has marks.
+pub fn Session.between(s: Session) -> Option<(f64, f64)> { if s.take is .Some(t) { t.marks } else { .None } }
+
+fn Session.marked(s: Session) -> bool { s.between().is_some() }
+
+// The project as it plays during a take between marks: with room between them on the tracks being recorded.
+priv fn open_between(s: Session, move p: Project) -> Project {
+    let .Some(t) = s.take.clone() else { return p }
+    let .Some((from, to)) = t.marks else { return p }
+    let (a, b) = s.goes_round()
+    p.loop_start = a
+    p.loop_end = b
+    for track in [x.id for x in p.tracks] {
+        if !t.covers(track) { continue }
+        clear_beats(mut p, p.bpm.clone(), track, from, to)
+        // Without a click at the marks.
+        for c in mut p.clips {
+            if c.track != track || is_notes(s, c) { continue }
+            if (c.end(p.bpm) - from).abs() <= TOUCH { c.fade_out = std.f64.min(TAKE_FADE_S * c.speed(p.bpm), c.dur - c.fade_in) }
+            if (c.start - to).abs() <= TOUCH { c.fade_in = std.f64.min(TAKE_FADE_S * c.speed(p.bpm), c.dur - c.fade_out) }
+        }
+    }
+    p
+}
+
+// The clip that plays a recording between the marks. Second `offset` of it was played at the beat where the take began.
+// It ends early if the recording does. Nothing if that never reached the first mark.
+priv fn between_clip(bpm: Tempo, move c: Clip, marks: (f64, f64), beat: f64, offset: f64, length: f64, takes: Option<Takes>) -> Option<Clip> {
+    let first = offset + bpm.between(beat, marks.0)
+    // Recorded only from after the mark on.
+    let start = if first < 0.0 { bpm.after(marks.0, -first) } else { marks.0 }
+    let out = Clip { start, offset: std.f64.max(0.0, first), dur: bpm.between(start, marks.1), ..c }
+    if first >= 0.0 && takes.is_some() {
+        let all = Clip { takes, ..out.clone() }
+        all.offset += before_take(all)
+        if takes_fit(all, length) { return .Some(all) }
+    }
+    out.dur = std.f64.min(out.dur, length - out.offset)
+    if start < marks.1 && out.dur >= MIN_CLIP_S { .Some(out) } else { .None }
+}
+
+// Blends an audio clip into those that touch it, and fades the edges where there is none.
+priv fn blend_edges(mut s: Session, id: u32) {
+    let (left, right) = (s.neighbour(id, false), s.neighbour(id, true))
+    if clip_index(s.p, id) is .Some(i) {
+        let fade = std.f64.min(TAKE_FADE_S, s.p.clips[i].dur / 2.0)
+        if left is .Some(x) { blend_pair(mut s, x, id) } else { s.p.clips[i].fade_in = fade }
+        if right is .Some(x) { blend_pair(mut s, id, x) } else { s.p.clips[i].fade_out = fade }
+    }
+}
+
+priv fn blend_pair(mut s: Session, a: u32, b: u32) {
+    if clip_index(s.p, a) is .Some(i) && clip_index(s.p, b) is .Some(j) {
+        s.p.clips[i].fade_out = 0.0
+        s.p.clips[i].cross_out = TAKE_FADE_S
+        s.p.clips[j].fade_in = 0.0
+        s.p.clips[j].cross_in = TAKE_FADE_S
+    }
+}

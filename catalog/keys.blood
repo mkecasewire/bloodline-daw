@@ -52,7 +52,7 @@ pub struct KeySound {
     pub values: [f64; 20]
 }
 
-/// Original registrations and tine settings, also used directly by the standalone instruments.
+/// Original registrations and tine settings. The later ones are in `MORE_KEY_SOUNDS`.
 pub const KEY_SOUNDS: [KeySound; 8] = [
     KeySound { name: "Soft reed", kind: ORGAN, values: [
         2.0, 0.0, 8.0, 3.0, 2.0, 1.0, 0.0, 0.0, 0.0,
@@ -88,15 +88,22 @@ pub const KEY_SOUNDS: [KeySound; 8] = [
     ] },
 ]
 
-priv fn keys_count(kind: u32) -> u32 {
+priv fn keys_count(kind: u32) -> u32 { keys_in(KEY_SOUNDS, kind) + keys_in(MORE_KEY_SOUNDS, kind) }
+
+priv fn keys_in(list: [KeySound], kind: u32) -> u32 {
     let count = 0u32
-    for patch in KEY_SOUNDS { if patch.kind == kind { count += 1 } }
+    for patch in list { if patch.kind == kind { count += 1 } }
     count
 }
 
 priv fn keys_preset(kind: u32, index: u32) -> Option<Preset> {
+    let old = keys_in(KEY_SOUNDS, kind)
+    if index < old { keys_nth(KEY_SOUNDS, kind, index) } else { keys_nth(MORE_KEY_SOUNDS, kind, index - old) }
+}
+
+priv fn keys_nth(list: [KeySound], kind: u32, index: u32) -> Option<Preset> {
     let at = 0u32
-    for patch in KEY_SOUNDS {
+    for patch in list {
         if patch.kind != kind { continue }
         if at == index {
             let values: Vec<f64> = []

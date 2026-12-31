@@ -1,0 +1,96 @@
+/// Tests for the later sets of loops. `web/more-loops.test.mjs` checks their audio at more tempos, in the built engine.
+namespace sounds
+
+test "ids stay as they are, in the same order" {
+    // Songs, stars and requests hold these ids. Add new ones at the end; never change a line that is in main.
+    let ids = [
+        "kick-round kick-punch kick-dust kick-long kick-hard kick-tight kick-click snare-crisp snare-fat snare-dust",
+        "snare-crack snare-gated snare-brush clap-room clap-tight clap-wide snap hat-closed hat-tight hat-dust",
+        "hat-pedal hat-open hat-sizzle ride tom-low tom-mid tom-high tom-drop rim shaker tambourine conga-low",
+        "conga-high woodblock clave bell-block triangle bass-sub bass-growl bass-round bass-upright bass-squelch",
+        "stab-minor stab-organ stab-brass stab-glass stab-strings riser-noise riser-tone riser-reverse impact-boom",
+        "impact-crash impact-fall impact-metal impact-horn attic-drums attic-bass attic-chords attic-texture",
+        "harbour-drums harbour-bass harbour-chords harbour-texture undertow-drums undertow-bass undertow-chords",
+        "undertow-texture slipstream-drums slipstream-bass slipstream-chords slipstream-texture boulevard-drums",
+        "boulevard-bass boulevard-chords boulevard-texture courtyard-drums courtyard-bass courtyard-chords",
+        "courtyard-texture anvil djembe talking-drum shekere guitar-scratch tom-great bass-log riser-siren",
+        "riser-choir riser-roll impact-sub impact-zap vox-ah vox-hey vox-choir foundry-drums foundry-drums-calm",
+        "foundry-bass foundry-bass-calm foundry-chords foundry-texture stairwell-drums stairwell-drums-calm",
+        "stairwell-bass stairwell-bass-calm stairwell-chords stairwell-texture lagoon-drums lagoon-drums-calm",
+        "lagoon-bass lagoon-bass-calm lagoon-chords lagoon-texture skyline-drums skyline-drums-calm skyline-bass",
+        "skyline-bass-calm skyline-chords skyline-texture glacier-drums glacier-drums-calm glacier-bass",
+        "glacier-bass-calm glacier-chords glacier-texture mirrorball-drums mirrorball-drums-calm mirrorball-bass",
+        "mirrorball-bass-calm mirrorball-chords mirrorball-texture",
+        "conga-bass-soft conga-bass conga-bass-strong conga-open-soft conga-open conga-open-strong conga-slap-soft",
+        "conga-slap conga-slap-strong conga-mute-soft conga-mute conga-mute-strong macho-soft macho macho-strong",
+        "hembra-soft hembra hembra-strong bongo-tap-soft bongo-tap bongo-tap-strong djembe-bass-soft",
+        "djembe-bass-medium djembe-bass-strong djembe-tone-soft djembe-tone djembe-tone-strong djembe-slap-soft",
+        "djembe-slap-medium djembe-slap-strong dunun-soft dunun-medium dunun-strong kpanlogo-soft kpanlogo",
+        "kpanlogo-strong darbuka-dum-soft darbuka-dum darbuka-dum-strong darbuka-tek-soft darbuka-tek-medium",
+        "darbuka-tek-strong darbuka-ka-soft darbuka-ka darbuka-ka-strong riq-dum-soft riq-dum riq-dum-strong",
+        "riq-tak-soft riq-tak riq-tak-strong riq-jingles-soft riq-jingles riq-jingles-strong bendir-dum-soft",
+        "bendir-dum bendir-dum-strong bendir-edge-soft bendir-edge bendir-edge-strong daf-soft daf daf-strong",
+        "tabla-ge-soft tabla-ge tabla-ge-strong tabla-na-soft tabla-na tabla-na-strong tabla-tin-soft tabla-tin",
+        "tabla-tin-strong tabla-ti-soft tabla-ti tabla-ti-strong tabla-ka-soft tabla-ka tabla-ka-strong",
+        "tabla-dha-soft tabla-dha tabla-dha-strong tabla-dhin-soft tabla-dhin tabla-dhin-strong claves-rose-soft",
+        "claves-rose claves-rose-strong claves-hollow-soft claves-hollow claves-hollow-strong slit-soft slit",
+        "slit-strong agogo-big-soft agogo-big agogo-big-strong agogo-small-soft agogo-small agogo-small-strong",
+        "gankogui-low-soft gankogui-low gankogui-low-strong gankogui-high-soft gankogui-high gankogui-high-strong",
+        "campana-soft campana campana-strong axatse-pa-soft axatse-pa axatse-pa-strong axatse-ti-soft axatse-ti",
+        "axatse-ti-strong shekere-soft shekere-medium shekere-strong caxixi-soft caxixi caxixi-strong",
+    ]
+    let at: u64 = 0
+    for line in ids {
+        for id in line.split(" ") {
+            // The sounds of the kits and the extra hits came in between.
+            if id == "anvil" { assert at == 79 && SOUNDS[79 - 1].id == "courtyard-texture"; at = 272 }
+            assert at < SOUNDS.len() && SOUNDS[at].id == id
+            at += 1
+        }
+    }
+    assert at == SOUNDS.len()
+}
+
+test "a search for a style finds the whole set" {
+    let cases = [
+        ("techno", "Foundry"), ("garage", "Stairwell"), ("afro", "Lagoon"), ("dancehall", "Lagoon"), ("synthwave", "Skyline"),
+        ("ambient", "Glacier"), ("cinematic", "Glacier"), ("funk", "Mirrorball"), ("disco", "Mirrorball"),
+    ]
+    for c in cases {
+        let (style, set) = c
+        let calm: u64 = 0
+        for s in SOUNDS {
+            let .Some(t) = s.timing else { continue }
+            if t.set != set { continue }
+            assert s.tags.split(" ").any({ w => w == style })
+            if s.tags.split(" ").any({ w => w == "calm" }) { calm += 1 }
+        }
+        assert calm == 2
+    }
+}
+
+test "a slow swell starts and ends in the same place" {
+    let b = Bus.new(1_000, true)
+    for i in 0..1_000u64 { b.add(i, 1.0, 1.0) }
+    b.tide(2, 0.5)
+    // Lowest at the start and in the middle, full a quarter of the way.
+    assert (b.data[0] - 0.5).abs() < 0.001 && (b.data[1_000] - 0.5).abs() < 0.001
+    assert (b.data[500] - 1.0).abs() < 0.001 && (b.data[0] - b.data[1_998]).abs() < 0.001
+}
+
+test "a sung note keeps to its key and its time" {
+    let b = Bus.shot(1.0)
+    b.shift = 12.0
+    b.sing(4_800, 24_000, Sung {}, 57.0, 0.8, 0.0, 1)
+    assert audio.measure_chunk(b.data[0..9_600]).peak == 0.0
+    assert audio.measure_chunk(b.data[19_200..48_000]).peak > 0.05
+    // An octave above A3 is 440 Hz: the sound is like itself 109 frames later, and not half of that later.
+    let same: f64 = 0.0
+    let half: f64 = 0.0
+    for i in 12_000..24_000u64 {
+        let x = b.data[i * 2].to_f64()
+        same += x * b.data[(i + 109) * 2].to_f64()
+        half += x * b.data[(i + 55) * 2].to_f64()
+    }
+    assert same > 0.0 && same > half * 1.5
+}

@@ -1,0 +1,66 @@
+/// Short percussion studies. One letter per pulse, capitals for accents.
+/// The tabla cycles count a matra as an eighth. The two sides of a clave occupy separate bars.
+namespace patterns
+
+/// A pattern for a named drum kit, with its own bar count and time signature.
+pub struct HandBeat {
+    pub name: str
+    pub kit: str
+    pub top: u32
+    pub bottom: u32
+    pub bars: u32 = 1
+    pub accents: u32 = 0
+    priv strokes: str
+    priv pulse: u32 = 8
+}
+
+/// Dum, tek and ka on a goblet or frame drum. For tabla, D and H are dha and dhin,
+/// G and K the left hand, N, T and I the right. C is a clave, L and B are the two bells.
+pub const HAND_BEATS: [HandBeat; 20] = [
+    HandBeat { name: "Maqsum", kit: "Darbuka and riq", top: 4, bottom: 4, strokes: "Dt-TD-T-" },
+    HandBeat { name: "Masmudi saghir (baladi)", kit: "Bendir and daf", top: 4, bottom: 4, strokes: "DD-tD-T-" },
+    HandBeat { name: "Saidi", kit: "Darbuka and riq", top: 4, bottom: 4, strokes: "Dt-DD-T-" },
+    HandBeat { name: "Fallahi", kit: "Darbuka and riq", top: 2, bottom: 4, pulse: 16, strokes: "Dt-tD-t-" },
+    HandBeat { name: "Malfuf", kit: "Darbuka and riq", top: 2, bottom: 4, pulse: 16, strokes: "D--T--t-" },
+    HandBeat { name: "Ayyub", kit: "Bendir and daf", top: 2, bottom: 4, pulse: 16, strokes: "D--kD-T-" },
+    HandBeat { name: "Karachi", kit: "Darbuka and riq", top: 2, bottom: 4, pulse: 16, strokes: "T--kT-D-" },
+    HandBeat { name: "Khaliji", kit: "Darbuka and riq", top: 2, bottom: 4, pulse: 16, strokes: "D--D--T-" },
+    HandBeat { name: "Samai thaqil", kit: "Darbuka and riq", top: 10, bottom: 8, accents: 169, strokes: "D--T-DdT--" },
+    HandBeat { name: "Curcuna", kit: "Bendir and daf", top: 10, bottom: 8, accents: 169, strokes: "D--T-D-T--" },
+    HandBeat { name: "Teentaal", kit: "Tabla pair", top: 16, bottom: 8, accents: 4369, strokes: "DhhdDhhddttnNhhd" },
+    HandBeat { name: "Keherwa", kit: "Tabla pair", top: 8, bottom: 8, accents: 17, strokes: "DgniNkhn" },
+    HandBeat { name: "Dadra", kit: "Tabla pair", top: 6, bottom: 8, strokes: "Dhndtn" },
+    HandBeat { name: "Rupak", kit: "Tabla pair", top: 7, bottom: 8, accents: 41, strokes: "ttnHnHn" },
+    HandBeat { name: "Jhaptaal", kit: "Tabla pair", top: 10, bottom: 8, accents: 165, strokes: "HnHhntnHhn" },
+    HandBeat { name: "Son clave 3-2", kit: "Conga and bongos", top: 4, bottom: 4, bars: 2, strokes: "C--c--C---C-c---" },
+    HandBeat { name: "Son clave 2-3", kit: "Conga and bongos", top: 4, bottom: 4, bars: 2, strokes: "--C-c---C--c--C-" },
+    HandBeat { name: "Rumba clave 3-2", kit: "Claves and wood", top: 4, bottom: 4, bars: 2, strokes: "C--c---C--C-c---" },
+    HandBeat { name: "Rumba clave 2-3", kit: "Claves and wood", top: 4, bottom: 4, bars: 2, strokes: "--C-c---C--c---C" },
+    HandBeat { name: "Agbadza bell", kit: "Gankogui and axatse", top: 12, bottom: 8, strokes: "L-b-Bb-b-B-b" },
+]
+
+/// Length of the whole cycle in quarter notes.
+pub fn HandBeat.length(b: HandBeat) -> f64 { (b.bars * b.top).to_f64() * 4.0 / b.bottom.to_f64() }
+
+/// The strokes land on the pads of the matching kit.
+pub fn HandBeat.notes(b: HandBeat) -> Vec<Note> {
+    let out: Vec<Note> = []
+    let width = 4.0 / b.pulse.to_f64()
+    for i in 0..b.strokes.len() {
+        let c = b.strokes.byte(i)
+        if c == '-' { continue }
+        let pad: i32 = match c {
+            'D' | 'd' => if b.kit == "Tabla pair" { 5 } else { 0 }
+            'H' | 'h' => 7
+            'G' | 'g' => 0
+            'T' | 't' => if b.kit == "Tabla pair" { 3 } else if b.kit == "Bendir and daf" { 1 } else { 2 }
+            'N' | 'n' | 'B' | 'b' => 2
+            'I' | 'i' => 4
+            'L' => 3
+            _ => 1
+        }
+        let level = if c == 'k' { 0.42 } else if c >= 'a' { 0.68 } else { 0.94 }
+        out.push(Note { start: i.to_f64() * width, length: width * 0.5, pitch: 36 + pad, velocity: level })
+    }
+    out
+}

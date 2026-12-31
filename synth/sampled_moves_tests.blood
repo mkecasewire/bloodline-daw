@@ -306,3 +306,28 @@ test "the filters and fades of a file sound the same at every block size and sta
         }
     }
 }
+
+test "Live sampler motion keeps the filter curve and reads a loop backwards" {
+    // At 100 ticks per second, two ticks up and two down to half height.
+    let line = multisample.Envelope { attack: 0.02, decay: 0.04, sustain: 0.5, release: 0.02 }
+    let c = Contour {}
+    for want in [0.0f64, 0.5, 1.0, 1.0, 0.75, 0.5, 0.5] {
+        sweep(mut c, line, 100.0 * TICK.to_f64())
+        assert about(c.level, want)
+    }
+    c.phase = .Release
+    sweep(mut c, line, 100.0 * TICK.to_f64())
+    assert about(c.level, 0.0)
+    let zone = multisample.Zone {
+        reversed: true, loop_start: .Some(240), loop_end: .Some(720), loop_fade: 0.004, glide: 0.05, drive: 6.0, ..flat(0)
+    }
+    let words = words_of([zone.clone()])
+    let .Some((rows, _)) = multisample.read_zones(words) else { assert false; return }
+    let back = rows[0].zone.clone()
+    assert back.reversed && back.loop_fade == 0.004 && back.drive == 6.0 && back.glide == 0.05
+    let i = with_zones([zone])
+    let bank = [Vec.from_fn(960) { k => if k < 480 { 0.1f32 } else { 0.2f32 } }]
+    assert i.note_on(60, 1.0)
+    let out = play_bank(mut i, bank, 840, 128)
+    assert out[300] > 0.35 && out[500] < 0.21 && out[640] > 0.25 && out[800] > 0.35
+}
