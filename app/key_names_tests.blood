@@ -13,6 +13,9 @@ test "key switches lie at the bottom and stay when notes are transposed, changed
     assert r.d.roll.rows_shown.len() == 128 && r.d.roll.rows_shown[0..3].to_vec() == [24, 26, 0]
     r.push("Fold the keys")
     assert [r.d.roll.key_name(p) for p in r.d.roll.rows_shown] == ["Legato", "Short", "Middle", ""]
+    // A name stands on a note only as a whole.
+    r.d.roll.zoom = 100.0
+    assert r.d.roll.name_on(roll_note(1.0, 1.0, 60)) == "Middle" && r.d.roll.name_on(roll_note(1.0, 0.3, 60)) == ""
     r.push("Fold the keys")
     r.d.roll.picked = [true, true, true]
     r.key(0, 63232.0)

@@ -411,14 +411,14 @@ priv fn paint_roll(mut v: ui.View<Msg>, r: Roll) {
                 block(mut v, x0 + 1.0, r.y_of(n.pitch) + PITCH_H - 2.0 - full, x1 - x0 - 2.0, full, if front { rgb(ON) } else if n.mute || r.is_silent(n.pitch) { pale } else { hue })
             }
             if n.group != 0 { block(mut v, x0 + 1.0, r.y_of(n.pitch) + 1.0, std.f64.min(4.0, x1 - x0 - 2.0), 5.0, if front { rgb(ON_EDGE) } else { edge }) }
-            let name = r.own_name(n.pitch)
+            let name = r.name_on(n)
             let left = std.f64.max(0.0, x0) + 4.0
-            if !name.is_empty() && x1 - left >= name.len().to_f64() * 6.0 + 2.0 { write(mut v, name, left, r.y_of(n.pitch) + 1.0, x1 - left, 13.0, if n.chance < 0.8 || (n.mute && !front) { TEXT } else { WHITE }, ui.Font.sized(10.5, 0)) }
+            if !name.is_empty() { write(mut v, name, left, r.y_of(n.pitch) + 1.0, x1 - left, 13.0, if n.chance < 0.8 || (n.mute && !front) { TEXT } else { WHITE }, ui.Font.sized(10.5, 0)) }
         }
     }
     paint_pitch_lines(mut v, r)
     let mine = r.chosen()
-    if mine.len() == 1 && r.own_name(mine[0].pitch).is_empty() {
+    if mine.len() == 1 && r.name_on(mine[0]).is_empty() {
         let x = std.f64.max(0.0, r.x_of(mine[0].start + r.origin)) + 4.0
         let room = r.x_of(mine[0].start + mine[0].length + r.origin) - x
         if room >= 20.0 { write(mut v, pitch_text(mine[0].pitch), x, r.y_of(mine[0].pitch) + 1.0, room, 13.0, if mine[0].chance < 0.8 { TEXT } else { WHITE }, ui.Font.sized(10.5, ui.FACE_BOLD)) }

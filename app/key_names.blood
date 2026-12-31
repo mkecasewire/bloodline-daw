@@ -23,6 +23,13 @@ pub fn Roll.own_name(r: Roll, pitch: i32) -> str {
     ""
 }
 
+/// The name to write on a note: nothing if it has none or too little room for all of it.
+pub fn Roll.name_on(r: Roll, n: notes.Note) -> str {
+    let name = r.own_name(n.pitch)
+    let room = r.x_of(n.start + n.length + r.origin) - std.f64.max(0.0, r.x_of(n.start + r.origin)) - 4.0
+    if room >= name.len().to_f64() * 6.0 + 2.0 { name } else { "" }
+}
+
 /// How many rows lie below a key; of one without a row, below its neighbour.
 pub fn Roll.row_of(r: Roll, pitch: i32) -> i32 { r.slots[pitch.to_u64()].0 }
 
