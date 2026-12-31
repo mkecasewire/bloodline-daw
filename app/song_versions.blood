@@ -353,8 +353,9 @@ priv fn voice_row(mut v: ui.View<Msg>, m: Model, id: u32, role: VoiceRole, w: f6
         v.stack("name", ui.Box { w: px(w - 232.0), h: px(16.0) }) { mut v => write(mut v, name, 0.0, 1.0, w - 232.0, 14.0, TEXT, ui.Font.sized(11.0, 0)) }
         group(mut v, "roles") { mut v =>
             for (key, label, to, wide) in [("music", "Music", VoiceRole.Music, 60.0f64), ("lead", "Lead voice", .Lead, 80.0), ("backing", "Backing", .Backing, 72.0)] {
-                value_button(mut v, key, "$label: $name", label, if role == to { .On } else if running { .Off } else { .Plain }, wide, 21.0, ui.Font.aligned(11.0, 0, .Center), ask_version(.Role { track: id, role: to }))
-                v.describe(ui.SELECTABLE | if role == to { ui.SELECTED } else { 0 } | if running { ui.DISABLED } else { 0 }, "")
+                value_button_with(mut v, key, "$label: $name", label, if role == to { .On } else if running { .Off } else { .Plain }, wide, 21.0, ui.Font.aligned(11.0, 0, .Center), ask_version(.Role { track: id, role: to })) { mut v =>
+                    v.describe(ui.SELECTABLE | if role == to { ui.SELECTED } else { 0 } | if running { ui.DISABLED } else { 0 }, "")
+                }
             }
         }
     }

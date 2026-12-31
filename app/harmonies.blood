@@ -309,10 +309,10 @@ priv fn harmony_step(mut v: ui.View<Msg>, name: str, value: str, w: f64, down: H
     v.row(name, ui.Box { w: px(110.0 + w), h: px(26.0), gap: 4.0, align: .Center }) { mut v =>
         let label = v.style(ui.Style { font: ui.Font.sized(11.0, 0), color: .Some(rgb(DIM_TEXT)) })
         v.text_box("name", name, px(54.0), px(16.0), label)
-        value_button(mut v, "down", "$name down", "−", .Plain, 22.0, 22.0, ui.Font.aligned(12.0, 0, .Center), Msg.Harmony { msg: down })
+        value_button_with(mut v, "down", "$name down", "−", .Plain, 22.0, 22.0, ui.Font.aligned(12.0, 0, .Center), Msg.Harmony { msg: down }) { mut v => v.describe(0, value) }
         let shown = v.style(ui.Style { font: ui.Font.aligned(12.0, ui.FACE_SEMIBOLD, .Center), color: .Some(rgb(TEXT)) })
         v.text_box("value", value, px(w), px(16.0), shown)
-        value_button(mut v, "up", "$name up", "+", .Plain, 22.0, 22.0, ui.Font.aligned(12.0, 0, .Center), Msg.Harmony { msg: up })
+        value_button_with(mut v, "up", "$name up", "+", .Plain, 22.0, 22.0, ui.Font.aligned(12.0, 0, .Center), Msg.Harmony { msg: up }) { mut v => v.describe(0, value) }
     }
 }
 

@@ -386,6 +386,7 @@ pub fn swatches(mut v: ui.View<Msg>, chosen: u32, make: |u32| -> Msg) {
             })
             v.stack_ix(i, ui.Box { w: px(24.0), h: px(24.0) }) { mut v =>
                 v.button_box("swatch", "Colour ${colour + 1}", .Fill, .Fill, swatch, make(colour))
+                v.describe(if chosen == colour { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
             }
         }
     } }

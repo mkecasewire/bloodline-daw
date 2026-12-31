@@ -271,8 +271,9 @@ priv fn drummer_pick(mut v: ui.View<Msg>, key: str, label: str, text: str, x: f6
 // One of several buttons side by side, of which one or several are on.
 priv fn drummer_option(mut v: ui.View<Msg>, i: u64, label: str, text: str, on: bool, w: f64, msg: DrummerMsg) {
     v.stack_ix(i, ui.Box { w: px(w), h: px(20.0) }) { mut v =>
-        value_button(mut v, "option", label, text, if on { .On } else { .Plain }, w, 20.0, ui.Font.aligned(11.0, 0, .Center), Msg.Drummer { msg })
-        v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+        value_button_with(mut v, "option", label, text, if on { .On } else { .Plain }, w, 20.0, ui.Font.aligned(11.0, 0, .Center), Msg.Drummer { msg }) { mut v =>
+            v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+        }
     }
 }
 
@@ -344,8 +345,9 @@ priv fn drummer_part(mut v: ui.View<Msg>, r: DrumRow, index: u64, y: f64) {
             for i in 0..5u32 {
                 let msg: DrummerMsg = if key == "busy" { .Busy { part: r.id, level: i } } else { .Loud { part: r.id, level: i } }
                 v.stack_ix(i.to_u64(), ui.Box { w: px(18.0), h: px(20.0) }) { mut v =>
-                    value_button(mut v, "level", "$called: $key ${i + 1} of 5", "", if i <= now { .On } else { .Plain }, 18.0, 20.0, small, Msg.Drummer { msg })
-                    v.describe(if i == now { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+                    value_button_with(mut v, "level", "$called: $key ${i + 1} of 5", "", if i <= now { .On } else { .Plain }, 18.0, 20.0, small, Msg.Drummer { msg }) { mut v =>
+                        v.describe(if i == now { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+                    }
                 }
             }
         } }

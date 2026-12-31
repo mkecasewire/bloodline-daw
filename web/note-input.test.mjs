@@ -1,7 +1,7 @@
 // Tests for web/note-input.js using a fake navigator.requestMIDIAccess, fake AudioContext and real Event dispatch.
 import assert from 'node:assert/strict'
 import { afterEach, beforeEach, test } from 'node:test'
-import { controlRole, keyText, readShortcuts, shortcutCode, worksWhileTyping } from './blood-ui/host.js'
+import { controlRole, keyText, panelTitle, readShortcuts, shortcutCode, worksWhileTyping } from './blood-ui/host.js'
 import {
   createNoteInput,
   explainMidiError,
@@ -936,6 +936,12 @@ test('the value of a control can say that it is a slider or a clip', () => {
   assert.equal(controlRole('\u0001clip').kind, 'clip')
   assert.deepEqual(controlRole('Mute Bass'), { value: 'Mute Bass' })
   assert.deepEqual(controlRole(undefined), { value: undefined })
+})
+
+test('a panel over the page is named after its title, and a menu has none', () => {
+  const run = (text, size, overlay = true) => ({ text, size, overlay })
+  assert.equal(panelTitle([run('My song', 14, false), run('Undo', 11), run('Change the key', 14), run('−1 dBFS', 13)]), 'Change the key')
+  assert.equal(panelTitle([run('My song', 14, false), run('Undo', 11)]), '')
 })
 
 test('the host lets the keys of the app through, whatever the layout makes of them', () => {

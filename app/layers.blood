@@ -194,8 +194,9 @@ priv fn draw_limit(mut v: ui.View<Msg>, key: str, name: str, value: str, what: L
                 continue
             }
             let text = if by < 0 { "\u{2212}${-by}" } else { "+$by" }
-            value_button(mut v, at, "$name $text", text, .Plain, 28.0, 22.0, ui.Font.aligned(11.0, 0, .Center), Msg.Layers { msg: .Turn { what, by } })
-            v.describe(0, value)
+            value_button_with(mut v, at, "$name $text", text, .Plain, 28.0, 22.0, ui.Font.aligned(11.0, 0, .Center), Msg.Layers { msg: .Turn { what, by } }) { mut v =>
+                v.describe(0, value)
+            }
         }
     }
 }

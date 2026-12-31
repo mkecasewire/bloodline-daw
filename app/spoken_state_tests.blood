@@ -1,0 +1,49 @@
+/// What the buttons of the newer panels tell a screen reader.
+namespace app
+
+priv fn states(r: Rig, name: str) -> Vec<u8> { [x.2 for x in spoken_controls(r) if x.0 == name] }
+
+priv fn is_chosen_one(r: Rig, name: str) -> bool {
+    let all = states(r, name)
+    assert all.len() == 1 && all[0] & ui.SELECTABLE != 0
+    all[0] & ui.SELECTED != 0
+}
+
+test "one of several choices tells whether it is chosen" {
+    let r = sung_song()
+    assert is_chosen_one(r, "Music: Piano") && !is_chosen_one(r, "Lead voice: Piano") && !is_chosen_one(r, "Backing: Piano")
+    r.click_on(0, "Backing: Piano")
+    assert !is_chosen_one(r, "Music: Piano") && is_chosen_one(r, "Backing: Piano")
+}
+
+test "minus and plus tell what they change and its value" {
+    let r = sound_rig()
+    press_on(mut r, "Normalise…", 0)
+    assert spoken_value(r, "Target down") == "-1 dBFS" && spoken_value(r, "Target up") == "-1 dBFS"
+    press_on(mut r, "Target down", 0)
+    assert spoken_value(r, "Target down") == "-2 dBFS"
+}
+
+test "changing the key names the track of each switch, and tells the chosen key" {
+    let r = other_key_rig()
+    let track = r.m.song.project().tracks[0].id
+    let name = r.m.song.project().tracks[0].name.clone()
+    other_key(mut r, .Open)
+    other_key(mut r, .Step { by: 2 })
+    r.redraw()
+    assert spoken_value(r, "Semitone up") == "+2 semitones"
+    assert is_chosen_one(r, "D") && !is_chosen_one(r, "C") && is_chosen_one(r, "Move $name")
+    other_key(mut r, .ToggleTrack { id: track })
+    r.redraw()
+    assert !is_chosen_one(r, "Move $name")
+}
+
+test "settings with choices make no stop without a name, and keep their menu for the right button beside the button" {
+    let r = effects_rig()
+    add_named(mut r, "Around the head")
+    r.redraw()
+    assert [x.0.clone() for x in spoken_controls(r) if x.0.trim().is_empty()].is_empty()
+    let (x, y, _, h) = r.control("Off")
+    r.click(RIGHT_BUTTON, x - 12.0, y + h / 2.0)
+    assert r.m.menu is .Control { .. }
+}

@@ -533,8 +533,9 @@ priv fn draw_lyrics_body(mut v: ui.View<Msg>, m: Model) {
 pub fn lyric_files(mut v: ui.View<Msg>, busy: bool) {
     let kinds: [(str, str, session.LyricsKind, f64); 3] = [("lrc", "LRC", .Lrc, 40.0), ("srt", "SRT", .Srt, 40.0), ("text", "Text", .Text, 42.0)]
     for (key, name, kind, w) in kinds {
-        value_button(mut v, key, "Save the lyrics as $name", name, if busy { .Off } else { .Plain }, w, 24.0, ui.Font.aligned(11.0, 0, .Center), ask_lyrics(.Save { kind }))
-        if busy { v.describe(ui.DISABLED, "") }
+        value_button_with(mut v, key, "Save the lyrics as $name", name, if busy { .Off } else { .Plain }, w, 24.0, ui.Font.aligned(11.0, 0, .Center), ask_lyrics(.Save { kind })) { mut v =>
+            if busy { v.describe(ui.DISABLED, "") }
+        }
     }
 }
 

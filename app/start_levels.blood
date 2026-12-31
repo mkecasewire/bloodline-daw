@@ -419,8 +419,9 @@ priv fn levels_row(mut v: ui.View<Msg>, m: Model, i: u64, w: f64) {
         write(mut v, says, 0.0, 1.0, if more.is_empty() { 264.0 } else { 172.0 }, 14.0, if why.is_empty() { TEXT } else { DIM_TEXT }, small)
         write(mut v, std.text.join(more, ", "), 176.0, 1.0, 88.0, 14.0, DIM_TEXT, small)
     }
-    value_button(mut v, "leave", "Leave ${t.name} as it is", "Leave", if x.leave { .On } else { .Plain }, 60.0, 20.0, ui.Font.aligned(11.0, 0, .Center), ask_levels(.Leave { id: x.id }))
-    v.describe(if x.leave { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+    value_button_with(mut v, "leave", "Leave ${t.name} as it is", "Leave", if x.leave { .On } else { .Plain }, 60.0, 20.0, ui.Font.aligned(11.0, 0, .Center), ask_levels(.Leave { id: x.id })) { mut v =>
+        v.describe(if x.leave { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+    }
 }
 
 priv fn levels_slider(mut v: ui.View<Msg>, s: StartLevels, all: f64) {

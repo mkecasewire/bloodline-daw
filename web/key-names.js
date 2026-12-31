@@ -67,6 +67,7 @@ export function openKeyNames({ exports: x, handle, wake }, download) {
     name.setAttribute('aria-label', `Name of ${label}`)
     const label2 = document.createElement('label')
     const box = Object.assign(document.createElement('input'), { type: 'checkbox' })
+    box.setAttribute('aria-label', `${label} is a key switch`)
     label2.append(box, ' Key switch')
     row.append(span, name, label2)
     find('.rows').prepend(row)

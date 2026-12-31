@@ -17,6 +17,7 @@ Every change is marked with a `Bloodline:` comment. To update, copy the new file
 | `host.js` | in text fields, only shortcuts with a 1 or 2 in that list reach the app, and in those of a menu also Up, Down and the page keys (`worksWhileTyping`) | the search opens from anywhere, and its list is chosen from while typing |
 | `host.js` | a value that starts with U+0001 makes a control a slider with its value, or a clip (`controlRole`) | Blood 0.0.28 has no such roles for the browser |
 | `host.js` | `start` also returns `announce`, which speaks a text in the live region | a screen reader hears what changed |
+| `host.js` | what lies over the page is a group named after the panel's title (`panelTitle`), which is announced when it opens | nothing told a screen reader that a panel had opened |
 | `host.js` | a pointer move waits for the next animation frame and takes the place of its step | a step draws the whole page; stock, every move draws once more |
 | `host.js` | after every step the surface gets the mouse cursor that `app_cursor` names | it tells what a drag will do |
 | `host.js` | field and focus colors from the variables of `web/style.css`, square corners | they follow the theme |

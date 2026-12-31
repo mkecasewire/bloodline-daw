@@ -259,8 +259,9 @@ priv fn take_rows(mut v: ui.View<Msg>, m: Model, c: session.Clip) {
                 let on = std.f64.abs(now - ms) < 0.5
                 v.stack_at("ms", i, ui.Box { w: px(42.0), h: px(22.0) }) { mut v =>
                     let text = if ms == 0.0 { "None" } else { short_number(ms, 0) }
-                    value_button(mut v, "set", "${if right { "Blend at the end" } else { "Blend at the start" }}: ${if ms == 0.0 { "none" } else { "$text milliseconds" }}", text, if on { .On } else { .Plain }, 42.0, 22.0, ui.Font.aligned(11.0, 0, .Center), ask_take(.Blend { right, ms }))
-                    v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+                    value_button_with(mut v, "set", "${if right { "Blend at the end" } else { "Blend at the start" }}: ${if ms == 0.0 { "none" } else { "$text milliseconds" }}", text, if on { .On } else { .Plain }, 42.0, 22.0, ui.Font.aligned(11.0, 0, .Center), ask_take(.Blend { right, ms })) { mut v =>
+                        v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+                    }
                 }
             }
         }
