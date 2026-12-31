@@ -1,4 +1,8 @@
 /// How loud every sound is made and where it is at home. Each group keeps its table in a file of its own.
+///
+/// The home key, struck at 0.8 with the Level as it comes and held for three seconds, reaches -18 LUFS in its loudest 400 ms, and
+/// a drum -24.8, like the other instruments. 3 dB more or less are left alone. One key stays below -6 dBFS and a chord of four
+/// below 0, so a few short and very high or noisy sounds are quieter.
 namespace drip
 
 /// The key that shows a sound best. For a drum kit it is the bass drum.

@@ -2,6 +2,7 @@
 // turns what rings on around, so that it grows into the clip.
 import { processClip } from './process-worker.js'
 import { instantiate, lend, pull } from './wasm.js'
+import { fetchPart, workerFault } from './late.js'
 
 const ROOM = 19
 // No room rings longer, so what lies further into the clip cannot be heard in the swell.
@@ -92,7 +93,7 @@ export function createSwells({ ui, store, strays, report }) {
         parts.push({ rate: audio.rate, channels: audio.channels.map((data) => data.slice(from, from + long)), seconds, room, high })
       }
       const worker = job.worker = new Worker(new URL(import.meta.url), { type: 'module' })
-      worker.onerror = (event) => fail(job, Error(event.message || 'The swell could not be made.'))
+      worker.onerror = (event) => fail(job, Error(workerFault(event)))
       worker.onmessage = ({ data }) => {
         if (job !== current) return
         if (data.error) fail(job, Error(data.error))
@@ -111,7 +112,7 @@ export function createSwells({ ui, store, strays, report }) {
 if (typeof WorkerGlobalScope !== 'undefined' && location.href === import.meta.url) {
   onmessage = async ({ data: parts }) => {
     try {
-      const response = await fetch(new URL('./process.wasm', import.meta.url))
+      const response = await fetchPart(new URL('./process.wasm', import.meta.url))
       if (!response.ok) throw Error(`process.wasm could not be loaded (${response.status}).`)
       const x = instantiate(new WebAssembly.Module(await response.arrayBuffer()))
       const made = parts.map((part, i) => ({

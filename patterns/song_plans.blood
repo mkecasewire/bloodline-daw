@@ -33,7 +33,10 @@ pub struct SongPlan {
 }
 
 /// Number of plans, indexed from zero.
-pub const SONG_PLAN_COUNT: u32 = 6
+pub const SONG_PLAN_COUNT: u32 = 9
+
+/// The plans from here on are three ways to grow a rough song of the same length from a loop.
+pub const FIRST_SKETCH: u32 = 6
 
 priv fn part(name: str, share: u32, plays: str) -> SongPart { SongPart { name: name.clone(), share, plays: plays.clone(), build: false, hit: false } }
 priv fn build(name: str, share: u32, plays: str) -> SongPart { SongPart { build: true, ..part(name, share, plays) } }
@@ -65,6 +68,19 @@ pub fn song_plan(index: u32) -> Option<SongPlan> {
         ] })
         5 => .Some(SongPlan { name: "Short video, 30 s", seconds: 30.0, most: true, unit: 2, parts: [
             part("Intro", 2, "101101"), build("Build", 1, "102121"), hit("Drop", 4, "222222"), part("End", 1, "012101"),
+        ] })
+        // Something is held back at the start, the bass comes later, a break has no drums, and at the end everything plays.
+        6 => .Some(SongPlan { name: "Grows slowly", seconds: 150.0, most: false, unit: 4, parts: [
+            part("Intro", 2, "001001"), part("Verse", 3, "101010"), build("Build", 2, "122021"), hit("Chorus", 4, "222222")
+            build("Break", 2, "002110"), hit("Chorus", 5, "222222"), part("End", 1, "012001"),
+        ] })
+        7 => .Some(SongPlan { name: "Melody first", seconds: 150.0, most: false, unit: 4, parts: [
+            part("Intro", 2, "000220"), part("Verse", 4, "202020"), hit("Chorus", 4, "222222"), part("Break", 2, "012011")
+            build("Build", 1, "102120"), hit("Chorus", 5, "222222"), part("End", 1, "001200"),
+        ] })
+        8 => .Some(SongPlan { name: "Drums first", seconds: 150.0, most: false, unit: 4, parts: [
+            part("Intro", 2, "200001"), part("Verse", 4, "202011"), hit("Drop", 4, "222202"), build("Break", 3, "002121")
+            hit("Drop", 5, "222222"), part("End", 1, "210001"),
         ] })
         _ => .None
     }

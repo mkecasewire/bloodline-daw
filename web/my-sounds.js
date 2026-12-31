@@ -289,6 +289,23 @@ export function createMySounds({ app, recording, song, enqueue, status, report, 
       return parse(app.json()).sounds.length ? (await packAll()).file : null
     },
 
+    /** The sounds here, as the app keeps them. */
+    async list() {
+      await jobs
+      return parse(app.json()).sounds
+    },
+
+    /** Takes sounds away again, by id. False if that could not be stored. */
+    async remove(ids) {
+      await jobs
+      const list = parse(app.json())
+      const sounds = list.sounds.filter(({ id }) => !ids.includes(id))
+      const used = new Set(sounds.flatMap((sound) => sound.devices.flatMap((device) => device.samples)))
+      if (!app.load(encode({ ...list, sounds, samples: list.samples.filter(({ id }) => used.has(id)) }))) return false
+      await keep(() => null)
+      return !parse(app.json()).sounds.some(({ id }) => ids.includes(id))
+    },
+
     /** Reads a file of sounds: how many it has, and `add()`, which adds those that are not here yet and gives their number, or -1. */
     async read(file) {
       const read = await readSounds(file)

@@ -177,6 +177,18 @@ test "grid labels show the visible tracks and cells and describe the focused tar
     assert label.contains("Clip launcher") && label.contains("8.1.1")
 }
 
+test "a track whose cell is next shows only when, so that its name keeps its room" {
+    let r = GridRig.new(false)
+    r.g.tracks[1].state = .Next
+    r.g.tracks[1].target = "Space"
+    r.s.win.invalidate()
+    r.send(0, 0, 0, 0)
+    let bytes = Vec.filled(65536, 0u8)
+    let n = r.s.copy_text(mut bytes).to_u64()
+    let painted = std.text.from_utf8_slice(bytes[..n])?
+    assert painted.contains("Space") && !painted.contains("Next Space")
+}
+
 test "time a 64 by 32 grid at 1280 by 720 while a live loop advances" {
     let r = GridRig.new(false)
     let start = std.perf.now_ns()

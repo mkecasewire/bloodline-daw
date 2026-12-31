@@ -8,6 +8,7 @@ import { createLayerKeys } from './layers.js'
 import { createLoad } from './load.js'
 import { liveSides } from './live-sides.js'
 import { BusStream, PlayedStream } from './played-stream.js'
+import { createLoopLayers } from './loop-layers.js'
 import { ReferenceMonitor } from './reference-monitor.js'
 import { warmUp } from './warm.js'
 import { alloc, lend, pull } from './wasm.js'
@@ -37,6 +38,9 @@ class Player extends AudioWorkletProcessor {
     this.quiet = true
     // Messages about samples that still have to be carried out, in order.
     this.incoming = []
+    // Samples that the page let go of while they still sounded, and the frames until they are tried again.
+    this.leaving = new Set()
+    this.leaveIn = 0
     this.measuring = false
     // The effect the page looks at, or 0.
     this.watching = 0
@@ -82,6 +86,7 @@ class Player extends AudioWorkletProcessor {
       this.engine = new Engine(module, sampleRate)
       this.heard = new HeardInputs(this.engine)
       this.engine.x.bl_let_loops(this.engine.handle)
+      this.layersOfLoops = createLoopLayers(this.engine)
       this.chains = createLayerChains(this.engine, (track, pitch, velocity, on, frame, made) => {
         // The page plays the synths outside the computer, but it does not know what effects make here.
         if (!this.sound(track, pitch, velocity, on, frame) && made) this.port.postMessage({ type: 'layerKey', track, pitch, velocity, on })
@@ -153,6 +158,13 @@ class Player extends AudioWorkletProcessor {
         this.port.postMessage({ type: 'loop', id, total, parts }, parts.map((part) => part.buffer))
         return
       }
+      case 'readLayers':
+        this.port.postMessage({ type: 'loop', id: message.id, read: this.layersOfLoops.read(message.device, message.from, message.count) })
+        return
+      case 'pressLoop':
+        x.bl_loop_press(handle, message.device, message.which)
+        this.quiet = false
+        return
       case 'watch':
         this.watching = x.bl_watch(handle, message.device) ? message.device >>> 0 : 0
         this.report()
@@ -372,11 +384,21 @@ class Player extends AudioWorkletProcessor {
   }
 
   takeIn() {
-    const { type, id, channels, frames, at, parts } = this.incoming.shift()
+    const { type, id, channels, frames, at, parts, force, now } = this.incoming.shift()
     const { x, handle } = this.engine
-    if (type === 'drop') x.bl_sample_drop(handle, id)
-    else if (type === 'begin') this.answer(this.engine.begin(id, channels, frames))
-    else this.answer(this.engine.write(id, at, parts), { position: this.made() })
+    if (type === 'drop') {
+      if (now) x.bl_sample_drop(handle, id)
+      else if (!x.bl_sample_release(handle, id)) this.leaving.add(id)
+    } else if (type === 'begin') {
+      this.leaving.delete(id)
+      if (force) this.leave(x.bl_sample_drop)
+      this.answer(this.engine.begin(id, channels, frames))
+    } else this.answer(this.engine.write(id, at, parts), { position: this.made() })
+  }
+
+  /** Lets go of the samples that the page dropped before, those that `drop` of the engine accepts. */
+  leave(drop) {
+    for (const id of this.leaving) if (drop(this.engine.handle, id)) this.leaving.delete(id)
   }
 
   /** `more` for a write says where the song was when it arrived. */
@@ -496,6 +518,7 @@ class Player extends AudioWorkletProcessor {
     const loops = pull(x, Float64Array, (ptr, length) => x.bl_loops(handle, ptr, length))
     if (loops.length) state.loops = loops
     this.looped = loops.length > 0
+    this.layersOfLoops.tidy(loops)
     this.port.postMessage(state, [peaks.buffer])
   }
 
@@ -533,6 +556,7 @@ class Player extends AudioWorkletProcessor {
       const position = this.reference ? this.engine.x.bl_position(this.engine.handle) : 0
       const busy = this.load.overloaded(() => this.engine.render(left.length, true), left.length)
       if (busy && !this.quiet) this.shed()
+      if (this.looped) this.layersOfLoops.turn()
       left.set(this.engine.left)
       right.set(this.engine.right)
       this.next = currentFrame + left.length
@@ -545,6 +569,10 @@ class Player extends AudioWorkletProcessor {
       this.ears.apply(left, right)
       this.room.apply(left, right)
       if (this.incoming.length) this.takeIn()
+      else if (this.leaving.size && (this.leaveIn -= left.length) <= 0) {
+        this.leaveIn = sampleRate / 10
+        this.leave(this.engine.x.bl_sample_release)
+      }
       this.elapsed += left.length
       // Once stopped, one last report shows the meters at zero and then the page can rest.
       if (!this.quiet && this.elapsed >= sampleRate / REPORTS_PER_SECOND) this.report(left.length)

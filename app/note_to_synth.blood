@@ -159,7 +159,7 @@ priv fn use_tones(mut m: Model, kind: u32) {
         m.table.made.push((table, move waves))
         m.ask(OWN_TABLE, table.to_f64())
     }
-    let pitch = if m.tones.tones is .Some(t) { own_pitch(t.hz) } else { "" }
+    let pitch = if m.tones.tones is .Some(t) { own_pitch(m.prefs.notes, t.hz) } else { "" }
     close_tones(mut m)
     m.notice = "“${c.name}” plays on ${if kind == catalog.WAVETABLE { "the Wavetable" } else { "Harmonics" }}, in tune with the keys. Its own pitch is $pitch."
     let device = made ?? 0
@@ -179,24 +179,24 @@ priv fn set_tones(mut m: Model, id: u32, settings: [(u32, f64)]) -> bool {
     true
 }
 
-priv fn own_pitch(hz: f64) -> str {
+priv fn own_pitch(names: NoteNames, hz: f64) -> str {
     let key = 69.0 + 12.0 * std.f64.log2(hz / 440.0)
     let near = std.f64.clamp(std.f64.round(key), 0.0, 127.0)
     let cents = std.f64.round(100.0 * (key - near)).to_i32()
-    "${pitch_text(near.to_i32())}${if cents == 0 { "" } else if cents > 0 { ", $cents cents high" } else { ", ${-cents} cents low" }}"
+    "${names.pitch(near.to_i32())}${if cents == 0 { "" } else if cents > 0 { ", $cents cents high" } else { ", ${-cents} cents low" }}"
 }
 
 // The panel
 
 // What fits and what does not, the most important first.
-priv fn tones_words(t: resynth.Tones, off: f64) -> Vec<str> {
+priv fn tones_words(names: NoteNames, t: resynth.Tones, off: f64) -> Vec<str> {
     let out: Vec<str> = []
     if t.stray > TONES_BELL { out.push("It has tones that are no multiples, as a bell has. The Sampler suits it better.") }
     out.push("Wavetable: each tone as strong as here${if t.held { ", changing as here" } else { ", and it dies away as fast" }}.")
     out.push("Harmonics: ${short_number(off, 1)} dB off, with few knobs${if t.held { "" } else { ". It does not die away" }}.")
     if t.noise > TONES_NOISY { out.push("The breath or noise in it: the Wavetable leaves it out, Harmonics adds a steady one.") }
     if t.wobble > TONES_VIBRATO { out.push("Its vibrato is taken out, so that every note begins steady.") }
-    out.push("Far from ${pitch_text(std.f64.clamp(std.f64.round(69.0 + 12.0 * std.f64.log2(t.hz / 440.0)), 0.0, 127.0).to_i32())} a voice sounds like a larger or smaller person.")
+    out.push("Far from ${names.pitch(std.f64.clamp(std.f64.round(69.0 + 12.0 * std.f64.log2(t.hz / 440.0)), 0.0, 127.0).to_i32())} a voice sounds like a larger or smaller person.")
     out
 }
 
@@ -206,7 +206,7 @@ priv fn draw_note_tones(mut v: ui.View<Msg>, m: Model) {
     panel(mut v, m, (m.w - TONES_W) / 2.0, std.f64.max(0.0, (m.h - TONES_H) / 2.0), TONES_W, TONES_H) { mut v =>
         v.col("tones", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(14.0), gap: 6.0 }) { mut v =>
             whole_line(mut v, "title", "The tones of “${x.name}”", 13.0, ui.FACE_SEMIBOLD, TEXT)
-            whole_line(mut v, "pitch", "${own_pitch(t.hz)}. ${counted(x.strong, "multiple")} over ${short_number(t.seconds, 1)} s.", 11.0, 0, DIM_TEXT)
+            whole_line(mut v, "pitch", "${own_pitch(m.prefs.notes, t.hz)}. ${counted(x.strong, "multiple")} over ${short_number(t.seconds, 1)} s.", 11.0, 0, DIM_TEXT)
             let (w, h) = (TONES_W - 30.0, TONES_PICTURE_H)
             v.stack("picture", ui.Box { w: px(w), h: px(h) }) { mut v =>
                 v.decorative()
@@ -221,7 +221,7 @@ priv fn draw_note_tones(mut v: ui.View<Msg>, m: Model) {
                 }
             }
             whole_line(mut v, "key", "Bars: the recording as it begins. Lines: Harmonics.", 10.0, 0, DIM_TEXT)
-            let words = tones_words(t, x.harmonics.off)
+            let words = tones_words(m.prefs.notes, t, x.harmonics.off)
             for i in 0..words.len() { v.col_ix(i, ui.Box { h: px(16.0) }) { mut v => whole_line(mut v, "words", words[i], 11.0, 0, TEXT) } }
             v.space()
             v.row("buttons", ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>

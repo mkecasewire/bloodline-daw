@@ -5,7 +5,7 @@ namespace app;
 pub struct Difference { pub text: str, pub track: u32 = 0, pub place: Option<(f64, f64)> = .None }
 
 // The sentences so far, and what the next ones are about.
-priv struct Telling { list: Vec<Difference> = [], track: u32 = 0, place: Option<(f64, f64)> = .None }
+priv struct Telling { names: NoteNames = NoteNames {}, list: Vec<Difference> = [], track: u32 = 0, place: Option<(f64, f64)> = .None }
 
 priv fn Telling.at(mut t: Telling, track: u32, place: Option<(f64, f64)>) {
     t.track = track
@@ -24,8 +24,8 @@ priv const MOST_NAMED: u64 = 3
 
 /// The sentences, in the order of the tracks, then the launcher, the main track and the settings of the song. Each says how
 /// it was `then` and how it is `now`.
-pub fn differences(then: session.Session, now: session.Session) -> Vec<Difference> {
-    let out = Telling {}
+pub fn differences(names: NoteNames, then: session.Session, now: session.Session) -> Vec<Difference> {
+    let out = Telling { names }
     let (a, b): (view session.Project, view session.Project) = (then.project(), now.project())
     tell_tracks(mut out, a, b)
     tell_clips(mut out, then, now)
@@ -91,6 +91,7 @@ priv fn tell_track(mut out: Telling, a: session.Project, b: session.Project, x: 
     if x.group != y.group {
         out.push(if y.group == 0 { "$name is no longer in group “${name_of_track(a, x.group)}”." } else { "$name is now in group “${name_of_track(b, y.group)}”." })
     }
+    if x.locked != y.locked { out.push(if y.locked.is_some() { "$name is now locked." } else { "$name is no longer locked." }) }
     if x.colour != y.colour { out.push("$name has another colour.") }
     if x.gain != y.gain { out.push(was("The volume of $name", gain_text(x.gain), gain_text(y.gain))) }
     if x.pan != y.pan { out.push(was("The pan of $name", pan_text(x.pan), pan_text(y.pan))) }
@@ -143,8 +144,8 @@ priv fn tell_devices(mut out: Telling, a: [session.Device], b: [session.Device],
     for d in b { for c in a { if c.id == d.id { tell_device(mut out, c, d, of) } } }
 }
 
-priv fn setting_words(kind: u32, index: u32, p: catalog.Param, value: f64) -> str {
-    if is_switch(p) { on_off(value >= 0.5) } else if p.whole { choice_text(kind, index, value) } else { setting_text(p, value) }
+priv fn setting_words(names: NoteNames, kind: u32, index: u32, p: catalog.Param, value: f64) -> str {
+    if is_switch(p) { on_off(value >= 0.5) } else if p.whole { choice_text(names, kind, index, value) } else { setting_text(names, p, value) }
 }
 
 priv fn tell_device(mut out: Telling, a: session.Device, b: session.Device, of: str) {
@@ -162,7 +163,7 @@ priv fn tell_device(mut out: Telling, a: session.Device, b: session.Device, of: 
         count += 1
         if count > MOST_NAMED { continue }
         let index = i.to_u32()
-        if catalog.param(b.kind, index) is .Some(p) { moved.push("${p.name} was ${setting_words(b.kind, index, p, a.params[i])}, now ${setting_words(b.kind, index, p, b.params[i])}") }
+        if catalog.param(b.kind, index) is .Some(p) { moved.push("${p.name} was ${setting_words(out.names, b.kind, index, p, a.params[i])}, now ${setting_words(out.names, b.kind, index, p, b.params[i])}") }
     }
     if count > MOST_NAMED || a.params.len() != b.params.len() || moved.len() < count { out.push("$what has other settings${if count > 0 { ", $count of them" } else { "" }}.") }
     else if count > 0 { out.push("$what: ${std.text.join(moved, "; ")}.") }
@@ -245,6 +246,7 @@ priv fn clip_words(then: session.Session, now: session.Session, a: session.Clip,
     if a.name != b.name { out.push("name") }
     if a.colour != b.colour { out.push("colour") }
     if a.mute != b.mute { out.push(if b.mute ?? false { "now muted" } else { "no longer muted" }) }
+    if a.locked != b.locked { out.push(if b.locked.is_some() { "now locked" } else { "no longer locked" }) }
     if a.boxed != b.boxed { out.push("box") }
     out
 }
@@ -358,8 +360,9 @@ priv fn tell_settings(mut out: Telling, then: session.Session, now: session.Sess
         let (x, y) = (a.beats_per_bar.signatures(), b.beats_per_bar.signatures())
         out.push(if x.len() == 1 && y.len() == 1 { was("The time signature", x[0].full_text(), y[0].full_text()) } else { "The time signature changes at other places, or to others." })
     }
-    if a.key != b.key { out.push(was("The key of the song", if a.key is .Some(k) { key_words(k) } else { "not set" }, if b.key is .Some(k) { key_words(k) } else { "not set" })) }
+    if a.key != b.key { out.push(was("The key of the song", if a.key is .Some(k) { out.names.key(k) } else { "not set" }, if b.key is .Some(k) { out.names.key(k) } else { "not set" })) }
     if a.tuning != b.tuning { out.push(was("The tuning", if a.tuning is .Some(t) { t.name.clone() } else { "equal temperament" }, if b.tuning is .Some(t) { t.name.clone() } else { "equal temperament" })) }
+    if a.details != b.details { out.push("The details of the song for exported files are different.") }
     let order = [t.id for t in b.tracks if a.tracks.view_of().any({ x => x.id == t.id })]
     if [t.id for t in a.tracks if order.contains(t.id)] != order { out.push("The tracks are in another order.") }
     if a.chords != b.chords { out.push("The chords of the song are different.") }

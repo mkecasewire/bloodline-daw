@@ -79,7 +79,7 @@ test "a finger out of range is refused, and so is one on an instrument that bend
 }
 
 // Changes that a finger makes to one note, in the instruments that leave its slide and pressure to the breath, vowel or brightness.
-priv const PUSHED: [u32; 12] = [PIANO, STRINGS, STRUCK, ADDITIVE, DRONE, CHOIR, WINDS, REEDBOX, CHIP, GRANULAR, KICK, STRINGS_SECTION]
+priv const PUSHED: [u32; 13] = [PIANO, STRINGS, STRUCK, ADDITIVE, DRONE, CHOIR, WINDS, REEDBOX, CHIP, GRANULAR, KICK, PIANOFORTE, STRINGS_SECTION]
 
 priv fn pushed_sound(kind: u32, f: Finger, later: bool) -> Vec<f32> {
     let i = Instrument.new(kind, 48000.0) ?? return []

@@ -110,6 +110,8 @@ and [Drums](drums.md) about the drum machine, the drum synth and the acoustic dr
   **Fast** and **Slow** switch it. **Spin time** sets how long the change takes, and the picture turns
   at the speed it has reached. Try **Soft reed** and **Spinning brass**, then **Gospel shout**,
   **Reggae bubble** and **Great church organ**.
+- **Piano** is an upright or a grand made by calculation, with its pedals, its lid and its mechanics. Begin with **Concert grand**, **Old
+  upright** or **Felt upright**. See [Each instrument in detail](each-instrument.md).
 - **Electric piano** responds to how hard you play. Raise **Hammer hardness** for
   a brighter strike or **Pickup colour** for more bite. The pictures show the hammer, the pickup and the wave
   they make. **Tremolo depth** adds a pulse. Compare **Felt hammers** and **Bell attack**, or

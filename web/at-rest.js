@@ -5,8 +5,8 @@ const LOW = 1e-3
 export function createAtRest() {
   let last = {}
   return ({ position, playing, peaks, measured, effect, views = [], cuts = [], launches = [], switches, loops = [] }) => {
-    // Four numbers for each looper. The last is where it is.
-    const looping = loops.filter((value, i) => i % 4 !== 3).join()
+    // Six numbers for each looper. The fourth is where it is.
+    const looping = loops.filter((value, i) => i % 6 !== 3).join()
     const quiet = !playing
       && peaks.every((peak) => peak <= LOW)
       && !measured
