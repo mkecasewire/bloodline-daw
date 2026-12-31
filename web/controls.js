@@ -1,12 +1,17 @@
 // Connects web/controllers.js to app.wasm and web/settings.js. No project state lives here.
 import { connectControllers } from './controllers.js'
-import { GAMEPAD, GAMEPAD_BUTTONS } from './gamepad.js'
+import { GAMEPAD, GAMEPAD_BUTTONS, GAMEPAD_NAME } from './gamepad.js'
 import { createFollowKnobs, KNOBS, parseKnobs } from './follow-knobs.js'
 
 const SETTINGS_KEY = 'controllers'
 const IDLE_MS = 400
 // In place of the id of a port that came by its name from another computer, until a port of that name is here.
 const BY_NAME = 'name:'
+const waits = ({ input }) => input.startsWith(BY_NAME)
+const numbersOf = ({ number, mode }) => (mode === 'absolute14' ? [number, number + 32] : [number])
+/** Whether two assignments or following knobs are of the same control. */
+const sameControl = (a, b) => a.input === b.input && a.channel === b.channel && (a.type ?? 'cc') === (b.type ?? 'cc')
+  && numbersOf(a).some((number) => numbersOf(b).includes(number))
 // What is learned while the knobs are turned one after the other.
 const LEARN_KNOBS = 'knobs'
 
@@ -281,7 +286,7 @@ export function createControls({
     settings?.set?.(SETTINGS_KEY, { assignments: saved.assignments, surfaces: saved.surfaces, knobs: saved.knobs, names })
   }
 
-  /** Finds ports that are only known by name. True if there was one. */
+  /** Finds ports that are only known by name. True if there was one. What was assigned here since stays as it is. */
   function findPorts() {
     let found = false
     const byName = (ports) => (id) => {
@@ -292,7 +297,13 @@ export function createControls({
     }
     const next = access && renamed(byName(access.inputs), byName(access.outputs))
     if (!found) return false
-    saved = { ...saved, ...next }
+    const here = [...saved.assignments, ...saved.knobs.list].filter((item) => !waits(item))
+    const free = (list, before) => list.filter((item, i) => !waits(before[i]) || !here.some((one) => sameControl(one, item)))
+    saved = {
+      ...saved, ...next,
+      assignments: free(next.assignments, saved.assignments),
+      knobs: { ...next.knobs, list: free(next.knobs.list, saved.knobs.list) },
+    }
     knobs.use(saved.knobs.list)
     save()
     return true
@@ -334,7 +345,7 @@ export function createControls({
         keepKnobs({ list: knobs.list() })
         if (learningKey === LEARN_KNOBS) learningKey = null
       }
-      emitState()
+      settled()
     },
   })
 
@@ -432,7 +443,9 @@ export function createControls({
     lines.push(`F${saved.knobs.list.length} ${saved.knobs.here ? 1 : 0} ${saved.knobs.macros ? 1 : 0}`)
     for (const list of listed()) {
       const [a] = list
-      lines.push(list.length > 1 ? `A${list.length} pads of ${access?.inputs.get(a.input)?.name ?? 'a box'} for cells` : `A${formatTarget(snap, a.parameter)} (${formatBinding(a)})`)
+      const name = waits(a) ? a.input.slice(BY_NAME.length) : access?.inputs.get(a.input)?.name ?? 'a box'
+      const later = waits(a) ? ', once it is connected' : ''
+      lines.push(list.length > 1 ? `A${list.length} pads of ${name} for cells${later}` : `A${formatTarget(snap, a.parameter)} (${formatBinding(a)}${later && ` of ${name}${later}`})`)
     }
     const state = learningKey
       ? STATE.learning
@@ -442,6 +455,12 @@ export function createControls({
           ? STATE.refused
           : STATE.disconnected
     report(state, lines.join('\n'))
+  }
+
+  /** Tells the page how it is. A box that was plugged in while something was learned gets what was kept for it now. */
+  function settled() {
+    if (connected && !learningKey && findPorts()) return void reconnect()
+    emitState()
   }
 
   function persistLearnedIfDone() {
@@ -454,7 +473,7 @@ export function createControls({
     }
     if (learningKey?.startsWith('pad.') ? !connected.learning() : changed) {
       learningKey = null
-      emitState()
+      settled()
     } else if (learningKey === 'pad.fill' || learningKey === 'pad.teach') emitState()
   }
 
@@ -648,6 +667,17 @@ export function createControls({
     if (connected && refreshSnapshot()) notify()
   }
 
+  function replace(next) {
+    flushCoalescing()
+    endTurn()
+    learningKey = null
+    saved = next
+    knobs.use(saved.knobs.list)
+    save()
+    if (connected) return reconnect()
+    emitState()
+  }
+
   return {
     async resume(permissions = navigator?.permissions) {
       const pads = saved.assignments.some(a => a.parameter.startsWith('pad.'))
@@ -686,7 +716,7 @@ export function createControls({
       learningKey = null
       knobs.finish()
       keepKnobs({ list: knobs.list() })
-      emitState()
+      settled()
     },
     forgetKnobs() {
       endTurn()
@@ -736,7 +766,7 @@ export function createControls({
       learningKey = null
       knobs.cancel()
       connected?.learn(null)
-      emitState()
+      settled()
     },
     remove(index) {
       const gone = listed()[index]
@@ -803,23 +833,18 @@ export function createControls({
     /** What a file of settings holds: as it is saved, with the name of a port in place of its id. `unknown` counts what has none yet. */
     takeAlong() {
       let unknown = 0
-      const nameOf = (ports) => (id) => ports?.get(id)?.name || saved.names[id] || (id.startsWith(BY_NAME) ? id.slice(BY_NAME.length) : '')
+      const nameOf = (ports) => (id) => (id === GAMEPAD && GAMEPAD_NAME) || ports?.get(id)?.name || saved.names[id] || (id.startsWith(BY_NAME) ? id.slice(BY_NAME.length) : '')
       const all = renamed(nameOf(access?.inputs), nameOf(access?.outputs))
       const known = (list) => list.filter((item) => (item.input && item.output !== '') || (unknown++, false))
       return { assignments: known(all.assignments), surfaces: known(all.surfaces), knobs: { ...all.knobs, list: known(all.knobs.list) }, unknown }
     },
     /** Takes what `takeAlong` gave on another computer in place of what is here. */
     bring({ assignments, surfaces, knobs: following }) {
-      flushCoalescing()
-      endTurn()
-      learningKey = null
       saved = { assignments, surfaces, knobs: following, names: {} }
-      const marked = (name) => BY_NAME + name
-      saved = { ...saved, ...renamed(marked, marked) }
-      knobs.use(saved.knobs.list)
-      save()
-      if (connected) return reconnect()
-      emitState()
+      const marked = (name) => (name === GAMEPAD_NAME ? GAMEPAD : BY_NAME + name)
+      return replace({ ...saved, ...renamed(marked, marked) })
     },
+    /** Takes what the setting `controllers` held in this browser, or nothing, in place of what is here. */
+    restore: (raw) => replace(parseSaved(raw)),
   }
 }

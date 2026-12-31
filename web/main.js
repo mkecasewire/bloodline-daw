@@ -1,6 +1,6 @@
 // Connects app.wasm to the browser. See "Host glue" in docs/architecture.md.
 import { appModule } from './app-module.js'
-import { copyChapters } from './chapters.js'
+import { copyChapters, copyDetails } from './chapters.js'
 import { openAlbum } from './album.js'
 import { convertApp, createConvertFiles } from './convert-files.js'
 import { createChordSound } from './chord-sound.js'
@@ -83,11 +83,13 @@ import { createAppearance, editColours, MOTION, SIZES, THEMES } from './appearan
 import { pluginNames as pickerNames, pluginTags } from './plugin-tags.js'
 import { createRooms } from './rooms.js'
 import { openSettings } from './settings.js'
-import { bringSettings, collectSettings, compare, lostKeys, readSettings, SETTINGS_FILE, writeSettings } from './settings-file.js'
+import { createWayBack, timeOf } from './settings-before.js'
+import { collectSettings, compare, lostKeys, readSettings, SETTINGS_FILE, writeSettings } from './settings-file.js'
 import { openSettingsFile } from './settings-panel.js'
 import { askToKeep, nearlyFull, total, weighLibrary } from './song-space.js'
 import { openTrackViews } from './track-views.js'
 import { openLanguage } from './i18n.js'
+import { readNoteNames, setNoteNames } from './note-names.js'
 import { SOUNDS_FILE } from './sound-file.js'
 import { openStore, savedAudioIds, savedSampleIds, whyRefused } from './store.js'
 import { createStretches, stretchRows, workersFor } from './stretches.js'
@@ -103,7 +105,7 @@ import { melody } from './listen.js'
 import { createZones } from './zones.js'
 import { late, tool } from './late.js'
 import { createKeptExports, LONGEST_S, shrink } from './kept-exports.js'
-import { exportFilename, loadExportPrefs, saveExportPrefs, tagsOf } from './wav.js'
+import { exportFilename, loadExportPrefs, saveExportPrefs, songSpan, tagsOf } from './wav.js'
 
 // These scripts are loaded when they are first used, so their functions answer with a promise.
 const { abletonArchive } = late(() => import('./ableton-export.js'))
@@ -200,6 +202,7 @@ const EFFECT = {
   useSize: 89,
   useMotion: 91,
   useLanguage: 231,
+  useNotes: 981,
   hearTemplate: 238,
   allowOutputs: 41,
   useOutput: 42,
@@ -1141,6 +1144,7 @@ const finish = tool(show, async () => (await import('./master.js')).createFinish
   context: audio.context,
   sample: async (id) => pluginTracks.sample(id) ?? store.sample(id),
   readPlan: (options) => exportPlan(options),
+  readSpan: exportSpan,
   send: sendFinish,
   position: () => songPosition,
   name: () => fileName(projectJson(ui.handle)),
@@ -1210,6 +1214,8 @@ const mySounds = createMySounds({
     open: (json) => giveSounds('app_sounds_open', json),
     add() {
       const added = ui.exports.app_settings_sounds(ui.handle)
+      // At once, so that they are being stored when this returns.
+      for (const [effect, argument] of drainEffects(ui.exports, ui.handle)) perform(effect, argument)
       ui.wake()
       return added
     },
@@ -1232,6 +1238,13 @@ const mySounds = createMySounds({
   preview: () => audio.preview,
   select: selectPreview,
   storage: squeezed(openSoundStore(), 'write'),
+})
+const wayBack = createWayBack({
+  host: settingsHost, templates: ownTemplates, sounds: mySounds,
+  changed(kept) {
+    ui.exports.app_settings_kept(ui.handle, kept ? 1 : 0)
+    ui.wake()
+  },
 })
 const copied = createCopied({
   app: {
@@ -1802,6 +1815,7 @@ try {
   settle(syncPanel.resume())
   settle(mySounds.start())
   settle(ownTemplates.start())
+  settle(wayBack.tell())
   settle(tellBackup(true))
   settle(startCopies())
   settle(watchSpace())
@@ -2069,6 +2083,7 @@ function perform(effect, argument) {
       if (argument === 1) return copyChapters(settings.parts, download, inform)
       if (argument === 2) return finerTrial(settings)
       if (argument === 3) return startVersions(settings)
+      if (argument === 4) return copyDetails(settings.sheet, download, inform)
       saveExportPrefs(raw)
       return startExport(settings)
     }
@@ -2342,7 +2357,7 @@ function perform(effect, argument) {
       return livePlay.setFingers(FINGER_MODES[argument])
     case EFFECT.guide: return argument ? openGuide('questions', argument) : openGuide()
     case EFFECT.backup: return settle(backUp())
-    case EFFECT.settingsFile: return argument ? settingsPicker.click() : enqueue(saveSettings, 0)
+    case EFFECT.settingsFile: return argument === 1 ? settingsPicker.click() : enqueue(argument ? openWayBack : saveSettings, 0)
     case EFFECT.ownTemplate: return ownTemplates.perform()
     case EFFECT.news:
       settings.set('news', listNews(guide))
@@ -2500,6 +2515,9 @@ function perform(effect, argument) {
       return appearance.useSize(argument)
     case EFFECT.useLanguage:
       useLanguage(argument)
+      return
+    case EFFECT.useNotes:
+      useNotes(argument)
       return
     case EFFECT.allowOutputs:
       return settle(output.allow())
@@ -2932,6 +2950,9 @@ function takeSong(silent = false) {
 function clicks() {
   return findClicks((what) => pull(ui.exports, Uint32Array, (ptr, length) => ui.exports.app_click_tracks(ui.handle, what, ptr, length)))
 }
+
+/** Where the song ends in a file of all of it, for `renderMix`. */
+const exportSpan = () => songSpan(JSON.parse(new TextDecoder().decode(pull(ui.exports, Uint8Array, (ptr, length) => ui.exports.app_export_settings(ui.handle, ptr, length)))))
 
 /** The same for a file that others get: without the tracks that only the second output has. */
 const exportPlan = async (options) => withoutTracks(await finishedPlan(options), secondOutput.only())
@@ -5721,7 +5742,7 @@ async function startVersions(settings) {
       async film({ sound, words, title, seconds }, report) {
         const [{ singAlong }, { filmFile }] = await Promise.all([import('./sing-along.js'), import('./film-export.js')])
         const { file, film: read } = await singAlong({ words, title, seconds, signal }, report)
-        return filmFile({ file, film: read, sound, start: 0, whole: false, tags: tagsOf({ ...settings, title: `${title} (Sing-along)`, parts: [] }, song.picture), signal })
+        return filmFile({ file, film: read, sound, start: 0, whole: false, tags: tagsOf({ ...settings, title: `${title} (Sing-along)`, parts: [], isrc: '', lyrics: '' }, song.picture), signal })
       },
       zip: (files) => zipFiles(files, () => {}, signal),
       download: (file, name) => { signal.throwIfAborted(); download(file, name) },
@@ -5904,7 +5925,7 @@ async function measureFile(plan) {
   let measured = new Float32Array(0)
   status('Measuring the song…')
   try {
-    const { wav, missing } = await audio.bounce(plan)
+    const { wav, missing } = await audio.bounce(plan, exportSpan())
     measured = await measureWav(wav)
     if (missing) show(`${missing} audio files are missing from storage and are silent in the measurement.`)
   } finally {
@@ -6010,6 +6031,7 @@ function sendAppearance() {
     lend(ui.exports, [bytes], (p, n) => ui.exports.app_own_theme(ui.handle, p, n))
   }
   ui.exports.app_language(ui.handle, language.code())
+  ui.exports.app_note_names(ui.handle, readNoteNames(settings))
   ui.wake()
 }
 
@@ -6269,7 +6291,7 @@ async function variantTracks(id, name) {
 }
 
 /** Undo ends when a version is restored, so this names the one with the song from before. */
-const wayBack = ({ time, name }) => `Restored. Undo does not reach back before this. To go back, restore ${name ? `“${name}”, ` : 'the version of '}${new Date(time).toLocaleString()} in Earlier versions.`
+const howBack = ({ time, name }) => `Restored. Undo does not reach back before this. To go back, restore ${name ? `“${name}”, ` : 'the version of '}${new Date(time).toLocaleString()} in Earlier versions.`
 
 async function restore(id, wanted) {
   const preview = await store.readVersion(id)
@@ -6282,7 +6304,7 @@ async function restore(id, wanted) {
     if (!loadInto(ui.handle, await store.project())) throw Error('Could not open the restored project.')
   })
   const left = await store.leftVersion()
-  if (left) inform(wayBack(left))
+  if (left) inform(howBack(left))
 }
 
 // Several songs. The store keeps them; the app shows the list.
@@ -6459,12 +6481,18 @@ function useLanguage(code) {
   ui.wake()
 }
 
+function useNotes(code) {
+  if (!setNoteNames(settings, code)) return
+  ui.exports.app_note_names(ui.handle, code)
+  ui.wake()
+}
+
 async function saveSettings() {
   status('Collecting your settings…')
   let done = ''
   try {
     keepChoices()
-    const values = collectSettings({ settings, storage: localStorage, controls })
+    const values = collectSettings(settingsHost())
     const left = []
     const templates = []
     const rows = await ownTemplates.rows().catch((error) => void left.push(`Your templates could not be read: ${error.message}.`))
@@ -6498,11 +6526,15 @@ async function openSettingsOf(file) {
   try {
     const { made, parts, sounds, templates, left } = await readSettings(file)
     keepChoices()
-    const rows = compare(parts, collectSettings({ settings, storage: localStorage, controls }))
+    const rows = compare(parts, collectSettings(settingsHost()))
     const keys = parts.find(({ id }) => id === 'keys')?.values.shortcuts
     if (keys) left.push(...lostKeys(ui.exports, ui.handle, keys).slice(0, 50).map((name) => `the keys of ${name.slice(0, 120)}`))
     const own = sounds && await mySounds.read(sounds).catch((error) => void left.push(`your own sounds (${error.message.replace(/\.$/, '')})`))
-    if (own?.count) rows.push({ id: 'own', name: 'Your own sounds and chains', text: `${own.count}, added to those here`, ticked: true })
+    const number = (n) => `${n} ${n === 1 ? 'sound' : 'sounds'}`
+    if (own?.count) {
+      const here = (await mySounds.list()).length
+      rows.push({ id: 'own', name: 'Your own sounds and chains', now: here ? number(here) : '', comes: `${number(own.count)}, added to those here`, ticked: true })
+    }
     const good = []
     for (const template of templates) {
       try {
@@ -6512,20 +6544,27 @@ async function openSettingsOf(file) {
         left.push(`the template “${template.name}”`)
       }
     }
-    if (good.length) rows.push({ id: 'templates', name: 'Your own templates', text: `${good.map(({ name }) => name).join(', ')}, added to those here`, ticked: true })
+    if (good.length) {
+      const names = (list) => list.map(({ name }) => name).join(', ')
+      rows.push({ id: 'templates', name: 'Your own templates', now: names(await ownTemplates.rows().catch(() => [])), comes: `${names(good)}, added to those here`, ticked: true })
+    }
     openSettingsFile({
-      name: file.name, made, rows, left,
+      title: 'Bring in settings', action: 'Bring in', working: 'Bringing it in…', coming: 'Will come', choose: true, rows, left,
+      about: `${file.name}${made ? `, saved on ${new Date(made).toLocaleDateString([], { dateStyle: 'long' })}` : ''}. Choose what to take. Nothing else changes, and you can go back.`,
       closed: () => surface.focus({ preventScroll: true }),
-      bring: (ids) => new Promise((resolve, reject) => enqueue(() => takeSettings(ids, parts, own, good).then(resolve, reject))),
+      run: (ids) => inTurn(() => takeSettings(parts.filter(({ id }) => ids.includes(id)), ids.includes('templates') ? good : [], ids.includes('own') ? own : null)),
     })
   } finally {
     status('')
   }
 }
 
-async function takeSettings(ids, parts, own, templates) {
-  const problems = bringSettings(parts.filter(({ id }) => ids.includes(id)), {
-    settings, storage: localStorage, controls, appearance, useLanguage, listenForKeys,
+/** Runs a job after those that wait, and resolves to what it gives. */
+const inTurn = (job) => new Promise((resolve, reject) => enqueue(() => job().then(resolve, reject)))
+
+function settingsHost() {
+  return {
+    settings, storage: localStorage, controls, appearance, useLanguage, useNotes, listenForKeys,
     x: ui.exports, handle: ui.handle,
     usePluginTags: (tags) => usePluginTags(ui, tags),
     useFingers(mode) {
@@ -6533,14 +6572,34 @@ async function takeSettings(ids, parts, own, templates) {
       settings.set(FINGERS_KEY, mode)
       livePlay.setFingers(FINGER_MODES[mode])
     },
-  })
-  if (ids.includes('templates')) problems.push(...await ownTemplates.bringAll(templates))
-  if (ids.includes('own')) {
-    const added = await own.add()
-    if (added < 0) problems.push('Your own sounds could not be added. You may have too many already.')
   }
+}
+
+async function takeSettings(parts, templates, own) {
+  keepChoices()
+  const problems = await wayBack.bring(parts, templates, own)
   ui.wake()
-  return ['Done.', ...problems].join(' ')
+  return ['Done.', ...problems, 'To undo this, choose Go back to how it was… in Preferences, Files.'].join(' ')
+}
+
+/** Shows what going back to the settings from before a file would change. */
+async function openWayBack() {
+  keepChoices()
+  const last = await wayBack.look()
+  if (!last) {
+    await wayBack.tell()
+    return inform('There are no settings to go back to any more.')
+  }
+  openSettingsFile({
+    title: 'Go back to how it was', action: 'Go back', working: 'Going back…', coming: 'Comes back', choose: false, rows: last.rows, left: last.left,
+    about: `Your settings from ${timeOf(last.made)}, right before you brought in a file. What you have changed in these parts since is replaced. Your own new sounds, templates, grooves and names of keys stay.`,
+    closed: () => surface.focus({ preventScroll: true }),
+    run: () => inTurn(async () => {
+      const said = await wayBack.back(last.id)
+      ui.wake()
+      return said
+    }),
+  })
 }
 
 // Backups of all songs.

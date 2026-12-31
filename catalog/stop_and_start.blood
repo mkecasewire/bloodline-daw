@@ -1,0 +1,81 @@
+/// Settings and sounds of Stop and start, which lets the music run down and up again like a tape or a record.
+namespace catalog
+
+/// The switch that stops the sound while it is on.
+pub const STOPPER_STOP: u32 = 0
+/// After how many beats the sound stops by itself: a place in `STOPPER_BEATS`.
+pub const STOPPER_EVERY: u32 = 1
+/// How long a stop takes: a place in `STOPPER_LENGTHS`, or 0 for the seconds of `STOPPER_STOP_TIME`.
+pub const STOPPER_STOP_LENGTH: u32 = 2
+/// How long a stop takes in seconds.
+pub const STOPPER_STOP_TIME: u32 = 3
+/// How the speed falls: a place in `STOPPER_CURVES`.
+pub const STOPPER_STOP_CURVE: u32 = 4
+/// What comes after the stop: a place in `STOPPER_AFTERS`.
+pub const STOPPER_AFTER: u32 = 5
+/// How long a start takes, like `STOPPER_STOP_LENGTH`.
+pub const STOPPER_START_LENGTH: u32 = 6
+/// How long a start takes in seconds.
+pub const STOPPER_START_TIME: u32 = 7
+/// How the speed rises: a place in `STOPPER_CURVES`.
+pub const STOPPER_START_CURVE: u32 = 8
+/// How many beats a stop runs back.
+pub const STOPPER_BACK: u32 = 9
+/// The speed at which the missed sound is played.
+pub const STOPPER_CATCH: u32 = 10
+/// How much of the effect is heard.
+pub const STOPPER_MIX: u32 = 11
+/// Number of parameters.
+pub const STOPPER_PARAMS: u32 = 12
+
+/// The beats between two stops, by number. 0 is never.
+pub const STOPPER_BEATS: [f64; 11] = [0.0, 1.0, 2.0, 3.0, 4.0, 6.0, 8.0, 12.0, 16.0, 32.0, 64.0]
+/// The lengths in beats, by number. 0 is a length in seconds.
+pub const STOPPER_LENGTHS: [f64; 6] = [0.0, 0.25, 0.5, 1.0, 2.0, 4.0]
+/// The ways of slowing down and speeding up.
+pub const STOPPER_CURVES: [str; 3] = ["Tape", "Record", "Motor"]
+/// What comes after a stop.
+pub const STOPPER_AFTERS: [str; 3] = ["Silence", "Go on", "Catch up"]
+/// Seconds of sound that can be missed and caught up with.
+pub const STOPPER_LONGEST_S: f64 = 10.0
+
+priv fn stopper_param(index: u32) -> Option<Param> {
+    match index {
+        STOPPER_STOP => .Some(choice("Stop", 1.0, 0.0))
+        STOPPER_EVERY => .Some(choice("By itself", 10.0, 0.0))
+        STOPPER_STOP_LENGTH => .Some(choice("Stop length", 5.0, 3.0))
+        STOPPER_STOP_TIME => .Some(knob("Stop time", "s", 0.05, 4.0, 0.8))
+        STOPPER_STOP_CURVE => .Some(choice("Stop like", 2.0, 0.0))
+        STOPPER_AFTER => .Some(choice("Afterwards", 2.0, 0.0))
+        STOPPER_START_LENGTH => .Some(choice("Start length", 5.0, 0.0))
+        STOPPER_START_TIME => .Some(knob("Start time", "s", 0.0, 4.0, 0.0))
+        STOPPER_START_CURVE => .Some(choice("Start like", 2.0, 0.0))
+        STOPPER_BACK => .Some(knob("Backwards", "beats", 0.0, 8.0, 0.0))
+        STOPPER_CATCH => .Some(knob("Catch-up speed", "x", 1.1, 2.0, 1.5))
+        STOPPER_MIX => .Some(knob("Mix", "%", 0.0, 100.0, 100.0))
+        _ => .None
+    }
+}
+
+/// The words for the values of a setting. Empty for a switch or a slider.
+pub fn stopper_choices(index: u32) -> Vec<str> {
+    match index {
+        STOPPER_EVERY => [if b == 0.0 { "Never" } else if b == 1.0 { "Every beat" } else { "Every ${b.to_u64()} beats" } for b in STOPPER_BEATS]
+        STOPPER_STOP_LENGTH | STOPPER_START_LENGTH => ["In seconds", "1/4 beat", "1/2 beat", "1 beat", "2 beats", "4 beats"]
+        STOPPER_STOP_CURVE | STOPPER_START_CURVE => [x.clone() for x in STOPPER_CURVES]
+        STOPPER_AFTER => [x.clone() for x in STOPPER_AFTERS]
+        _ => []
+    }
+}
+
+priv struct StopperSound { name: str, values: [f64; 12] }
+
+priv const STOPPER_SOUNDS: [StopperSound; 6] = [
+    //                              stop, every, length, time, curve, after, start length, time, curve, back, catch, mix
+    StopperSound { name: "Tape stop before the drop", values: [0.0, 0.0, 4.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.5, 100.0] }
+    StopperSound { name: "Last beat of every phrase", values: [0.0, 8.0, 3.0, 0.5, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.5, 100.0] }
+    StopperSound { name: "Record held by hand", values: [0.0, 0.0, 0.0, 0.25, 1.0, 2.0, 0.0, 0.15, 1.0, 0.0, 1.3, 100.0] }
+    StopperSound { name: "Switch the player off and on", values: [0.0, 0.0, 0.0, 2.2, 2.0, 0.0, 0.0, 1.2, 2.0, 0.0, 1.5, 100.0] }
+    StopperSound { name: "Spin back to the chorus", values: [0.0, 0.0, 4.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 4.0, 1.5, 100.0] }
+    StopperSound { name: "Short stumble in each bar", values: [0.0, 4.0, 2.0, 0.25, 0.0, 2.0, 0.0, 0.05, 0.0, 0.0, 2.0, 100.0] }
+]
