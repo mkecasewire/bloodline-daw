@@ -154,6 +154,7 @@ priv fn open_swap(mut m: Model, sample: u32) {
 priv fn take_swap(mut m: Model, sample: u32) {
     if sample == m.swap_sound.old || !(m.song.sample(sample) is .Some(s) && s.complete() && !is_data(s)) { return }
     quiet_swap(mut m)
+    m.swap_sound.reading = false
     m.swap_sound.new = sample
     m.swap_sound.choosing = false
     m.swap_sound.top = 0

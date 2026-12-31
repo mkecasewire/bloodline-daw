@@ -10,8 +10,7 @@ import { lend } from './wasm.js'
 export function createSwapRecording({ ui, store, strays, pick, decode, tempo, report, work = () => new Worker(new URL('./align-worker.js', import.meta.url), { type: 'module' }) }) {
   // Everything that was read since the panel opened. Going back from one file to another needs both.
   let samples = new Map()
-  // Each time the panel closes, and each time other recordings are compared.
-  let open = 0
+  // A new file, a comparison with a song recording or closing the panel supersedes the previous choice.
   let turn = 0
   let worker
 
@@ -22,7 +21,6 @@ export function createSwapRecording({ ui, store, strays, pick, decode, tempo, re
   }
 
   function end() {
-    open++
     hush()
     const read = samples
     samples = new Map()
@@ -36,23 +34,25 @@ export function createSwapRecording({ ui, store, strays, pick, decode, tempo, re
   }
 
   async function choose() {
-    const mine = open
+    hush()
+    const mine = turn
     const own = samples
     try {
       const file = await pick()
-      if (mine !== open) return
+      if (mine !== turn) return
       if (!file) return tell(0)
       const sample = await decode(file)
       const bpm = await tempo(file, sample)
-      if (mine !== open) return
+      if (mine !== turn) return
       const id = await strays.add(own, file.name.replace(/\.[^.]+$/, '') || file.name, sample)
       // What came in after the end was not there to be dropped.
-      if (mine !== open) return strays.drop(own)
+      if (own !== samples) return strays.drop(own)
+      if (mine !== turn) return
       const { exports: x, handle } = ui()
       if (bpm) x.app_import_tempo(handle, id, bpm)
       tell(id)
     } catch (error) {
-      if (mine !== open) return
+      if (mine !== turn) return
       tell(0)
       report(`The file was not read: ${error.message}.`)
     }

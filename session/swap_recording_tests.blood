@@ -112,3 +112,25 @@ test "unknown and unfinished recordings and tables of waves are refused" {
     assert s.swap_recording(1, good, std.f64.NAN).is_none() && s.swap_recording(1, good, 1.0e9) is .None && s.swap_recording(good, 1, 0.0).is_none()
     assert s.drop_sample(good) && s.project() == before
 }
+
+test "lining up skips leading silence at the default start of a pad, sampler and zone" {
+    let s = fixture()
+    let old = add_sample(mut s, 8000)
+    let new = add_sample(mut s, 10000)
+    let clip = s.add_clip(1, old, 0.0) ?? 0
+    let sampler = s.set_instrument(1, catalog.SAMPLER) ?? 0
+    let drums = s.set_instrument(2, catalog.DRUMS) ?? 0
+    assert s.set_device_sample(sampler, 0, old) && s.set_device_sample(drums, 0, old)
+    let zones: Vec<f64> = []
+    multisample.push_zone(mut zones, multisample.Zone { loop_kind: .Always }, 8000.0, .None)
+    let sampled = s.set_sampled(3, zones, [old]) ?? 0
+    let before = s.save()
+    assert s.swap_recording(old, new, -0.25) is .Some(done) && done.moved.is_empty()
+    assert s.clip(clip) is .Some(c) && c.offset == 0.25
+    assert s.device(drums) is .Some(pad) && pad.params[2] == 0.2 && pad.params[3] == 0.8
+    assert s.device(sampler) is .Some(instrument) && instrument.params[catalog.SAMPLER_START.to_u64()] == 0.2
+    let d = s.device(sampled) ?? fail NotFound {}
+    let (placed, _) = multisample.read_zones(d.params[catalog.param_count(catalog.SAMPLED).to_u64()..]) ?? fail NotFound {}
+    assert placed[0].start == 0.25 && placed[0].loop_start == 0.25
+    assert s.undo() && s.save() == before
+}

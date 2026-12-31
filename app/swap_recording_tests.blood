@@ -107,6 +107,16 @@ test "another recording of the song can be taken, and another tempo is said" {
     assert rows.len() == 2 && rows[0].contains("90 bpm") && rows[1] == "“loop” at 1.1.1 is set to 120 bpm."
 }
 
+test "picking a song recording while a file loads keeps the newer choice" {
+    let r = swap_sound_rig()
+    let other = sample(mut r.m, "Other", 2.0)
+    r.m.on_swap(.File)
+    assert r.m.swap_sound.reading
+    r.m.on_swap(.Pick { sample: other })
+    let late = sample(mut r.m, "Late", 2.0)
+    assert !swap_file(mut r.m, late) && r.m.swap_sound.new == other && !r.m.swap_sound.reading
+}
+
 test "a frozen track is named before and after" {
     let r = swap_sound_rig()
     r.key(0, 27.0)

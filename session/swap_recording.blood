@@ -169,8 +169,8 @@ priv fn Swap.device(x: Swap, kind: u32, old: Vec<f64>, slots: Vec<u32>) -> Optio
     .Some(SwapSettings { params, samples, fits })
 }
 
-// The share of the new recording at which a place lies that was given as one of the old. Both ends stay the ends.
-priv fn Swap.share(x: Swap, at: f64) -> f64 { if at <= 0.0 || at >= 1.0 { at } else { (at * x.was - x.from) / x.length } }
+// The share of the new recording at which a place lies that was given as one of the old. An open end stays open. Even a start at zero moves with the sound.
+priv fn Swap.share(x: Swap, at: f64) -> f64 { if at >= 1.0 { at } else { (at * x.was - x.from) / x.length } }
 
 // A start, an end and other places between them. False if one of them lay outside the new recording.
 priv fn Swap.shares(x: Swap, mut params: Vec<f64>, start: u64, end: u64, more: [u64]) -> bool {
@@ -195,7 +195,6 @@ priv fn Swap.pad(x: Swap, mut params: Vec<f64>, samples: [u32], pad: u64) -> boo
     if !has(own, x.old) || own.any({ id => id != 0 && id != x.old }) { return true }
     let at = pad * catalog.PAD_PARAMS.to_u64()
     let (start, long) = (params[at + 2], params[at + 3])
-    if start <= 0.0 && long >= 1.0 { return true }
     let from = x.share(start)
     let to = if start + long >= 1.0 { 1.0 } else { x.share(start + long) }
     let begin = std.f64.clamp(from, 0.0, 1.0)
@@ -213,7 +212,7 @@ priv fn Swap.zones(x: Swap, mut params: Vec<f64>, samples: [u32]) -> bool {
     for z in mut zones {
         if z.zone.recording >= samples.len() || samples[z.zone.recording] != x.old { continue }
         let by = if z.zone.reversed { x.length - x.was + x.from } else { -x.from }
-        let start = if z.start > 0.0 { z.start + by } else { 0.0 }
+        let start = if z.start > 0.0 || x.from != 0.0 { z.start + by } else { 0.0 }
         // 0 is the end.
         let end = if z.end > 0.0 { z.end + by } else { x.length }
         if start < 0.0 || end > x.length + SWAP_SLACK_S { fits = false }
@@ -223,7 +222,7 @@ priv fn Swap.zones(x: Swap, mut params: Vec<f64>, samples: [u32]) -> bool {
         z.start = start
         z.end = if end >= x.length { 0.0 } else { end }
         if !(z.zone.loop_kind is .Always | .UntilRelease) { continue }
-        let first = if z.loop_start > 0.0 { z.loop_start + by } else { 0.0 }
+        let first = if z.loop_start > 0.0 || x.from != 0.0 { z.loop_start + by } else { 0.0 }
         let last = if z.loop_end > 0.0 { z.loop_end + by } else { end }
         if first < 0.0 || last > end + SWAP_SLACK_S || first >= std.f64.min(last, end) {
             fits = false

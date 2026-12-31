@@ -66,6 +66,20 @@ test('a file that is read after the panel closed leaves nothing', async () => {
   assert.deepEqual([app.told, [...audio.keys()], strays.ids.size], [[], [1], 0])
 })
 
+test('a late decode cannot answer for a newer file in the same panel', async () => {
+  let done
+  const { app, perform } = page([
+    { name: 'Slow.wav', sound: () => new Promise((resolve) => { done = resolve }) },
+    file('New.wav', { rate, channels: [old] }),
+  ])
+  const reading = perform(1)
+  await new Promise(setImmediate)
+  await perform(1)
+  done({ rate, channels: [old] })
+  await reading
+  assert.deepEqual(app.told, [10])
+})
+
 test('no file and a damaged one are told, and the second also to the person', async () => {
   const { app, perform } = page([{ name: 'Bad.wav', sound: async () => { throw Error('no audio') } }])
   await perform(1)
