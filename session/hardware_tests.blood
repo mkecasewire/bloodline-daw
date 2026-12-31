@@ -66,18 +66,68 @@ test "the names of a hardware synth are saved, and damaged ones are refused" {
     assert !s.set_outlet(1, Outlet {})
 }
 
-test "a macro that moves by itself goes on for a controller through a long song, and longer with the launcher" {
+test "a macro that moves by itself goes round without an end for a controller and a plugin" {
     let (s, id) = outside_song()
     let of = s.move_by(Control { track: 1, target: id, param: catalog.HARDWARE_VALUES }, .None, .None) ?? Control { track: 1, target: id, param: 0 }
     assert s.set_motion(of, Motion { param: 0, shape: 0, beats: 4.0, depth: 0.5 })
-    assert s.add_note_clip(1, "Late", 400.0, 4.0, [notes.Note { start: 0.0, length: 1.0, pitch: 60 }]).is_some()
     let beat = 60.0 / s.project().bpm.start()
-    let points = told(s).moves[0].points.clone()
-    assert points[points.len() - 2] >= 404.0 * beat - 0.001
-    let row = s.add_row("Verse") ?? 0
-    assert s.set_cell_notes(row, 1, "Riff", 4.0, [notes.Note { start: 0.0, length: 1.0, pitch: 60 }]).is_some()
-    let more = told(s).moves[0].points.clone()
-    assert more[more.len() - 2] >= 2044.0 * beat
+    let x = told(s).moves[0].clone()
+    assert x.round == [0.0, 4.0 * beat] && x.points[x.points.len() - 2] <= 4.0 * beat
+    let plugin = s.add_plugin(1, "72C4DB717A4D459AB97E51745D84B39D", "Filter", "Maker", 0) ?? 0
+    assert !s.plugin_list().contains("round")
+    assert s.move_by(Control { track: 1, target: plugin, param: 7 }, .Some(of.param - MACRO), .None).is_some()
+    assert s.plugin_list().contains("\"round\":[0.0,${4.0 * beat}]")
+}
+
+// The value of a move at a beat, with its parts that go round.
+priv fn move_at(s: Session, x: HardwareMove, beat: f64) -> f64 {
+    let time = beats_to_seconds(beat, s.project().bpm)
+    let r = x.round
+    if time >= r[0] { time = r[0] + std.f64.rem_euclid(time - r[0], r[1]) } else {
+        for i in 0..(r.len() - 2) / 3 { if time >= r[2 + 3 * i] && time < r[4 + 3 * i] { time = r[2 + 3 * i] + std.f64.rem_euclid(time - r[2 + 3 * i], r[3 + 3 * i]) } }
+    }
+    let k = 0u64
+    while k + 1 < x.points.len() / 2 && x.points[2 * k + 2] <= time { k += 1 }
+    if 2 * k + 2 >= x.points.len() || time < x.points[0] { return x.points[2 * k + 1] }
+    let (a, b) = (x.points[2 * k], x.points[2 * k + 2])
+    x.points[2 * k + 1] + (x.points[2 * k + 3] - x.points[2 * k + 1]) * (time - a) / (b - a)
+}
+
+test "a fast macro moves in every bar of a long song, whatever its tempos and its own lane do" {
+    let jumps = [TempoPoint { beat: 0.0, bpm: 120.0 }, TempoPoint { beat: 320.3, bpm: 90.0 }, TempoPoint { beat: 3000.0, bpm: 140.0 }]
+    let slide = [TempoPoint { beat: 0.0, bpm: 60.0 }, TempoPoint { beat: 2900.0, bpm: 180.0, ramp: true }]
+    let many = [TempoPoint { beat: 3.0 * i.to_f64(), bpm: 90.0 + (i % 7).to_f64() } for i in 0..1000u64]
+    let late = [TempoPoint { beat: 0.0, bpm: 120.0 }, TempoPoint { beat: MAX_BEATS, bpm: 100.0 }]
+    let rise = [Point { beat: 5.0, value: 0.3 }, Point { beat: 2500.0, value: 0.7 }, Point { beat: 2600.0, value: 0.7 }]
+    let none: [Point] = []
+    // The tempos, the own lane, and how many steps it may be early or late. With many tempos only the speed counts.
+    for (tempos, own, late_by) in [(jumps[..], none, 0i64), (jumps[..], rise[..], 0i64), (slide[..], none, 2i64), (many[..], none, 16i64), (late[..], none, 0i64)] {
+        let (s, id) = outside_song()
+        let of = s.move_by(Control { track: 1, target: id, param: catalog.HARDWARE_VALUES }, .None, .None) ?? Control { track: 1, target: id, param: 0 }
+        let steps = [i.to_f64() / 15.0 - 0.5 for i in 0..16]
+        assert s.set_motion(of, Motion { param: 0, shape: catalog.STEPS, beats: 0.25, depth: 0.4, steps: steps.clone() })
+        s.p.bpm = Tempo.new([x for x in tempos]) ?? Tempo.steady(100.0)
+        assert s.project().bpm.points().len == tempos.len
+        if own.len > 0 { assert s.set_lane_points(of, [x for x in own]) } else { assert s.set_macro(of, 0.5) }
+        let x = told(s).moves[0].clone()
+        assert x.points.len() < 80000
+        for i in 2..x.points.len() { assert i % 2 == 1 || x.points[i] >= x.points[i - 2] }
+        for bar in [0.0f64, 252.0, 256.0, 316.0, 320.0, 324.0, 1000.0, 2048.0, 2896.0, 2996.0, 3004.0, 50000.0, 99990.0] {
+            let (low, high) = (1.0f64, 0.0f64)
+            for k in 0..64u64 {
+                let beat = bar + (k.to_f64() + 0.5) / 16.0 * 1.0625
+                let place = std.f64.fract(beat / 0.25)
+                let now = move_at(s, x, beat) / 127.0
+                let base = if own.len > 0 { arriving(own, beat) } else { 0.5 }
+                let step = (place * 16.0).to_i64()
+                let right = [d for d in 0 - late_by..=late_by].view_of().any { d => std.f64.abs(now - base - 0.4 * steps[((step + d + 16) % 16).to_u64()]) < 0.01 }
+                if !right { dbg((bar, k, now)); assert false }
+                low = std.f64.min(low, now)
+                high = std.f64.max(high, now)
+            }
+            if high - low < 0.25 { dbg((bar, low, high)); assert false }
+        }
+    }
 }
 
 test "a recorded synth plays the return until the tempo changes, and unfreezes for edits" {
