@@ -21,6 +21,7 @@ const NAMES = [
   // Files of the older `.mod` are known by a mark inside, since cameras use the same name.
   ['tracker', /\.(xm|it|s3m)$/i],
   ['live', /\.als$/i],
+  ['clip', /\.alc$/i],
   ['renoise', /\.xrns$/i],
   ['dawproject', /\.dawproject$/i],
   ['audacity', /\.aup[34]?$/i],
@@ -134,7 +135,7 @@ export async function gather(source, { limit = LIMIT, signal, seen } = {}) {
   return { files, problems, notice, stopped: !!signal?.aborted }
 }
 
-/** A Live set is packed XML. Presets are packed the same way but hold no set. */
+/** A Live set is packed XML, and so is a Live clip. Presets are packed the same way but hold no set. */
 async function holdsLiveSet(file) {
   const reader = file.stream().pipeThrough(new DecompressionStream('gzip')).getReader()
   try {
@@ -147,7 +148,7 @@ async function holdsLiveSet(file) {
   }
 }
 
-/** 'audio', 'video', 'midi', 'score', 'tracker', 'guitarpro', 'live', 'preset', 'dawproject', 'audacity', 'ardour', 'project' or 'other'. The name counts only where the first bytes do not tell. */
+/** 'audio', 'video', 'midi', 'score', 'tracker', 'guitarpro', 'live', 'clip', 'preset', 'dawproject', 'audacity', 'ardour', 'project' or 'other'. The name counts only where the first bytes do not tell. */
 export async function kindOf(file) {
   const b = new Uint8Array(await file.slice(0, HEAD_BYTES).arrayBuffer())
   const text = new TextDecoder('latin1').decode(b)
@@ -168,7 +169,7 @@ export async function kindOf(file) {
   if (text.startsWith('FICHIER GUITAR', 1)) return 'guitarpro'
   if (text.startsWith('Extended Module: ') || word(0) === 'IMPM' || word(44) === 'SCRM' || MOD_MARK.test(word(1080))) return 'tracker'
   if (word(0) === 'PK\x03\x04' && text.startsWith('bloodline.json', 30)) return 'project'
-  if (b[0] === 0x1f && b[1] === 0x8b && (await holdsLiveSet(file))) return 'live'
+  if (b[0] === 0x1f && b[1] === 0x8b && (await holdsLiveSet(file))) return /\.alc$/i.test(file.name) ? 'clip' : 'live'
   if (word(4) === 'ftyp') return ['M4A ', 'M4B '].includes(word(8)) ? 'audio' : soundOr('video')
   if (['moov', 'mdat', 'wide'].includes(word(4))) return soundOr('video')
   // Matroska and WebM name the format of each track.
