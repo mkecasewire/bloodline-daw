@@ -902,7 +902,7 @@ pub fn draw_drop(mut v: ui.View<Msg>, m: Model) {
     let y = BAR_H + GRID_TOP + (h.pos.row - g.first_row).to_f64() * g.row_h()
     let (w, tall) = (GRID_TRACK - 1.0, g.row_h() - 1.0)
     for (left, top, wide, high) in [(x, y, w, 2.0f64), (x, y + tall - 2.0, w, 2.0), (x, y, 2.0, tall), (x + w - 2.0, y, 2.0, tall)] {
-        block(mut v, left, top, wide, high, rgb(ON))
+        block(mut v, left, top, wide, high, rgb(LINK))
     }
 }
 

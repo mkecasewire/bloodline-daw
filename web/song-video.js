@@ -2,6 +2,7 @@
 import { available, box, full, uint, word, zeros } from './encode.js'
 import { join } from './file-tags.js'
 import { filmFile } from './film-export.js'
+import { paintSung, sungLetters, sungPart } from './sung.js'
 import { breathe } from './wasm.js'
 
 export const FPS = 30
@@ -95,13 +96,16 @@ export function lookOf({ blocks, frames }, rate, fps = FPS) {
   return { wave, fps, bands: Uint8Array.from(levels, (db) => Math.max(0, Math.min(1, 1 + (db - loudest) / RANGE_DB)) * 255) }
 }
 
-/** The words at a time: those that are sung, and those that come next. `lines` are `{ from, to, text }` in seconds. */
+/** The words at a time: those that are sung, and those that come next. `lines` are `{ from, to, text }` in seconds, and
+ * `words` if these have times. Then `sung` says which letters were sung. */
 export function wordsAt(lines, time) {
   // A line that begins between two pictures belongs to the nearer one.
   const t = time + 0.5 / FPS
-  const now = lines.filter(({ from, to }) => from <= t && t < to).map(({ text }) => text).join('\n')
+  const here = lines.filter(({ from, to }) => from <= t && t < to)
+  const now = here.map(({ text }) => text).join('\n')
   const next = lines.find(({ from }) => from > t)
-  return { now, next: next && (now || next.from - t < SOON_S) ? next.text : '' }
+  const shown = { now, next: next && (now || next.from - t < SOON_S) ? next.text : '' }
+  return here.some(({ words }) => words) ? { ...shown, sung: here.flatMap(({ text, words }) => sungLetters(text, words, t)) } : shown
 }
 
 // Drawing
@@ -179,13 +183,21 @@ export function createPainter(w, h, scene) {
     return result
   }
 
-  function write(context, { rows, size, weight }, x, top, alpha) {
+  // What was not sung yet of a line whose words have times is pale.
+  function write(context, { rows, size, weight }, x, top, alpha, sung) {
     context.font = `${weight} ${size}px ${FONT}`
-    context.globalAlpha = alpha
     context.fillStyle = ink
     context.textAlign = 'center'
     context.textBaseline = 'middle'
-    for (const [i, row] of rows.entries()) context.fillText(row, x, top + (i + 0.5) * size * 1.2)
+    let at = 0
+    for (const [i, row] of rows.entries()) {
+      const { part, next } = sungPart(row, sung ?? [], at)
+      at = next
+      paintSung(context, row, part, x, (done) => {
+        context.globalAlpha = sung && !done ? alpha * 0.5 : alpha
+        context.fillText(row, x, top + (i + 0.5) * size * 1.2)
+      })
+    }
     context.globalAlpha = 1
     return rows.length * size * 1.2
   }
@@ -265,13 +277,13 @@ export function createPainter(w, h, scene) {
     context.drawImage(still, 0, 0)
     move(context, time)
     if (!lines) return
-    const { now, next } = wordsAt(lines, time)
+    const { now, next, sung } = wordsAt(lines, time)
     const { x, y, width, size } = place.words
     const large = now && fit(context, now, size, width, 700, 3)
     const small = next && fit(context, next, size * 0.55, width, 400, 2)
     const height = large ? large.rows.length * large.size * 1.2 : size * 1.2
     // The present line stays in its place whatever follows it.
-    if (large) write(context, large, x, y - height / 2, 1)
+    if (large) write(context, large, x, y - height / 2, 1, sung)
     if (small) write(context, small, x, y + height / 2 + size * 0.3, 0.65)
   }
 }

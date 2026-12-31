@@ -34,7 +34,7 @@ priv fn draw_plugin_presets(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     let here = places.find_index({ i => m.holds(x, m.own.book.sounds[i].devices[0]) })
     let label = if here is .Some(i) { m.own.book.sounds[places[i]].name.clone() } else if count == 0 { "No sounds" } else { "Choose sound" }
     v.row("presets", ui.Box { h: px(34.0), align: .Center, gap: 5.0, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
-        let style = v.style(ui.Style { bg: .Some(rgb(WHITE)), border_w: 1.0, border: .Some(rgb(ON)), corners: .Sharp, color: .Some(rgb(TEXT)), pad: ui.Insets.xy(6.0, 0.0) })
+        let style = v.style(ui.Style { bg: .Some(rgb(WHITE)), border_w: 1.0, border: .Some(rgb(LINK)), corners: .Sharp, color: .Some(rgb(TEXT)), pad: ui.Insets.xy(6.0, 0.0) })
         let spec = ui.FieldSpec { w: px(106.0), h: px(24.0), style, font: .Some(ui.Font.sized(11.0, 0)) }
         let device = x.id
         let empty = ui.TextField {}

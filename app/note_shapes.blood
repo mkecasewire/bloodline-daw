@@ -320,7 +320,7 @@ fn paint_shapes(mut v: ui.View<Msg>, r: Roll) {
     let _ = v.paint_rect(ui.PaintRect {
         at: ui.Rect.new(x0.to_f32(), y0.to_f32(), (x1 - x0).to_f32(), (y1 - y0).to_f32()), fill: ui.Color.clear(), border_w: 1.0, border_color: rgb(ON_EDGE)
     })
-    if r.grip_at(f) is .Some(from) { block(mut v, std.f64.floor(from) + 1.0, y0, SHAPE_GRIP_W - 1.0, y1 - y0, rgb(ON).with_alpha(if hand == .Some(.Stretch) { 1.0 } else { 0.55 })) }
+    if r.grip_at(f) is .Some(from) { block(mut v, std.f64.floor(from) + 1.0, y0, SHAPE_GRIP_W - 1.0, y1 - y0, rgb(LINK).with_alpha(if hand == .Some(.Stretch) { 1.0 } else { 0.55 })) }
     // A drag of the notes themselves needs none.
     if moving && hand.is_none() { return }
     let (left, top) = r.pads_at(f)

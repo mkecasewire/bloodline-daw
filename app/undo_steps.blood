@@ -176,13 +176,10 @@ priv fn step_row(mut v: ui.View<Msg>, m: Model, done: u64) {
 fn draw_step_place(mut v: ui.View<Msg>, m: Model) {
     let place: Option<(f64, f64)> = if m.menu is .WhatChanged { m.change_place() } else if m.menu is .UndoSteps && m.undo_steps.over is .Some(at) && at > 0 && at <= m.undo_steps.list.len() { m.undo_steps.list[at - 1].place } else { .None }
     let .Some((from, to)) = place else { return }
-    let a = std.f64.clamp(from * m.map_zoom(), 0.0, m.w)
-    let b = std.f64.clamp(to * m.map_zoom(), 0.0, m.w)
+    let at = from * m.map_zoom()
     let band = rgb(ON).with_alpha(0.3)
-    block(mut v, a, BAR_H, std.f64.max(2.0, b - a), MAP_H - 1.0, band)
+    picked_span(mut v, at, std.f64.max(at + 2.0, to * m.map_zoom()), 0.0, m.w, BAR_H, MAP_H - 1.0, band)
     if m.mixer || m.launch.open { return }
-    let left = std.f64.clamp(m.x_of(from), 0.0, m.timeline_w())
-    let right = std.f64.clamp(m.x_of(to), 0.0, m.timeline_w())
     let bottom = m.h - m.status_h() - m.detail_h()
-    if right > left || (m.x_of(from) >= 0.0 && m.x_of(from) < m.timeline_w()) { block(mut v, m.timeline_x() + left, RULER_Y, std.f64.max(2.0, right - left), bottom - RULER_Y, band) }
+    picked_span(mut v, m.x_of(from), std.f64.max(m.x_of(from) + 2.0, m.x_of(to)), m.timeline_x(), m.timeline_w(), RULER_Y, bottom - RULER_Y, band)
 }

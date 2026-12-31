@@ -127,3 +127,52 @@ test "a chain with a Split goes behind another one with its effects in their bra
     r.key(CTRL, 122.0)
     assert r.m.song.save() == before
 }
+
+test "a chain for a job brings its macros, which start where the chain stands and turn it, in one undo step" {
+    let r = effects_rig()
+    let track = first_track(r)
+    let before = r.m.song.save()
+    choose_ready(mut r, "Fix a voice", "Voice sounds thin")
+    let c = catalog.chain(catalog.FIRST_JOB + 3) ?? no_chain()
+    assert r.m.notice.is_empty() && c.name == "Voice sounds thin" && is_chain(r.m.chain(track), c)
+    assert [x.name.clone() for x in r.m.song.macros(track)] == ["More body", "Thicker", "Warmer"]
+    let low = r.m.chain(track)[2].params[catalog.STRIP_GAINS]
+    assert r.m.song.set_macro(macro_control(track, 0), 1.0) && r.m.chain(track)[2].params[catalog.STRIP_GAINS] > low + 2.0
+    assert r.m.song.set_macro(macro_control(track, 0), 0.5) && is_chain(r.m.chain(track), c) && opens_same(r.m.song.save())
+    // Another chain in its place takes its macros along.
+    choose_ready(mut r, "Fix a voice", "Voice sounds muddy")
+    press_on(mut r, "Replace them", 0)
+    assert [x.name.clone() for x in r.m.song.macros(track)] == ["Less mud", "Clearer words"]
+    while r.m.song.save() != before && r.m.song.undo() {}
+    assert r.m.song.save() == before && r.m.song.macros(track).is_empty()
+}
+
+test "a chain comes without its macros where the track has no room for them, and says so" {
+    let r = effects_rig()
+    let track = first_track(r)
+    for name in ["Voice sounds thin", "Voice sounds thin", "Voice sounds muddy"] {
+        let index = catalog.CHAIN_JOBS[..].find_index({ x => x.name == name }) ?? 0
+        r.m.target_effects(track)
+        r.m.on_ready(.Put { index: catalog.FIRST_JOB + index.to_u32(), replace: false })
+        assert r.m.notice.is_empty()
+    }
+    r.m.target_effects(track)
+    r.m.on_ready(.Put { index: catalog.FIRST_JOB, replace: false })
+    assert !r.m.notice.is_empty() && r.m.song.macros(track).len() == 8 && r.m.chain(track).len() == 11
+}
+
+test "the search finds a chain by what is wrong, and puts it on the chosen track or on Main" {
+    let r = Rig.new()
+    let track = first_track(r)
+    for (typed, name) in [("thin voice", "Voice sounds thin"), ("muddy", "Bass booms"), ("harsh vocal", "Voice sounds sharp"), ("bathroom", "Room is too large"), ("traffic", "Fan or traffic behind speech")] {
+        r.m.track = .Some(track)
+        r.find(typed)
+        assert r.m.find.found.view_of().any({ f => f.name == "Ready chain: $name" })
+        r.key(0, 27.0)
+    }
+    r.m.track = .Some(track)
+    r.run("ready chain: room is too large")
+    assert is_chain(r.m.chain(track), catalog.chain(catalog.FIRST_JOB + 27) ?? no_chain())
+    r.run("ready chain: mix sounds muddy")
+    assert is_chain(r.m.chain(0), catalog.chain(catalog.FIRST_JOB) ?? no_chain()) && r.m.song.macros(0).len() == 2
+}

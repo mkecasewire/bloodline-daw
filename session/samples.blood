@@ -36,6 +36,8 @@ pub struct Sample {
     pub beats: Vec<BeatPart> = []
     /// Whether the app made it as a click for the band; see `band_clicks.blood`.
     pub click: bool = false
+    // Where the window of a cell began that a tool put this in place of, and where that was in the plan. Neither saved nor undone.
+    priv stands: Option<(f64, f64)> = .None
     /// What it was made from, if places in it are covered.
     priv covers: Option<Covers> = .None
     priv fed: u64
