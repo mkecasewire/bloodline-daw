@@ -1,0 +1,63 @@
+namespace app
+
+priv fn put_be(mut out: Vec<u8>, at: u64, bytes: [u8]) { for k in 0..bytes.len() { out[at + k] = bytes[k] } }
+
+// A MOD file of four channels: a slide of six semitones, a fade, a faster half, and a sample with a loop.
+priv fn made_module() -> Vec<u8> {
+    let out: Vec<u8> = Vec.filled(1084 + 1024, 0)
+    put_be(mut out, 0, std.bytes.of_str("made up"))
+    put_be(mut out, 20, std.bytes.of_str("tone"))
+    put_be(mut out, 42, [0, 4, 0, 32, 0, 1, 0, 2])
+    out[950] = 1
+    put_be(mut out, 1080, std.bytes.of_str("M.K."))
+    // Period 428 is 0x1AC, and half of it 0xD6. The slide goes on for two rows.
+    put_be(mut out, 1084, [0x01, 0xAC, 0x11, 25])
+    put_be(mut out, 1084 + 16, [0, 0, 0x0A, 0x02])
+    put_be(mut out, 1084 + 64, [0x00, 0xD6, 0x1F, 3])
+    put_be(mut out, 1084 + 65 * 4, [0, 0, 0x08, 7])
+    put_be(mut out, 1084 + 127 * 4, [0, 0, 0x0D, 0])
+    for k in 0..8u8 { out.push(k * 8) }
+    out
+}
+
+test "a tracker module is shown first and then becomes tracks with its samples" {
+    let r = Rig.empty()
+    let data = made_module()
+    assert r.m.open_tracker("song.mod", data) && r.m.menu is .Tracker && r.m.song.project().tracks.is_empty()
+    assert r.m.tracker_needs() == "[{\"name\":\"tone\",\"rate\":8363.0,\"channels\":1,\"frames\":514}]"
+    assert r.m.tracker_sound(0).len() == 514 && r.m.tracker_sound(1).is_empty()
+    let audio = r.m.tracker_sound(0)
+    let sound = r.m.song.begin_sample("tone", 8363.0, 1, 514) ?? 0
+    assert r.m.song.feed_sample(sound, audio, audio)
+    // Only after a press on Import, and with all its samples.
+    assert !r.m.build_tracker([sound])
+    r.redraw()
+    r.press_button("Import")
+    assert !r.m.build_tracker([]) && r.m.menu is .Tracker
+    r.redraw()
+    r.press_button("Import")
+    assert r.m.build_tracker([sound]) && r.m.menu is .None
+    let p = r.m.song.project()
+    assert p.name == "made up" && p.tracks.len() == 1 && p.tracks[0].name == "tone" && p.tracks[0].pan < 0.0
+    assert [t.bpm for t in p.bpm.points()] == [125.0, 250.0]
+    let .Some(d) = p.tracks[0].instrument else { assert false; return }
+    assert d.kind == catalog.SAMPLED && d.samples == [sound]
+    let .Some((zones, _)) = multisample.read_zones(d.zones()) else { assert false; return }
+    let z = zones[0].zone
+    // 5 ticks of 25 from 428 to 303 are more than two semitones.
+    let far = 12.0 * std.f64.log2(428.0 / 303.0)
+    assert (z.bend_up - far * 100.0).abs() < 0.001 && z.loop_kind == .Always && z.root == 60.0
+    let .Some(xs) = r.m.song.clip_notes(p.clips[0].id) else { assert false; return }
+    assert [x.pitch for x in xs] == [60, 72] && xs[1].start == 1.0 && xs[0].velocity == 0.5
+    let .Some(w) = r.m.song.clip_wheels(p.clips[0].id) else { assert false; return }
+    assert w.bend.any({ x => (x.value - 1.0).abs() < 0.01 })
+    assert r.m.song.lane(session.Control { track: p.tracks[0].id, target: 0, param: session.VOLUME }).is_some()
+    assert r.m.import_text().contains("Moves from left to right, once.")
+}
+
+test "a file that is no module leaves the song as it is" {
+    let r = Rig.new()
+    assert !r.m.open_tracker("song.mod", [1, 2, 3]) && r.m.menu is .None
+    assert r.m.notice.starts_with("Cannot import song.mod. This is not a module")
+    assert !r.m.build_tracker([]) && r.m.tracker_needs() == ""
+}

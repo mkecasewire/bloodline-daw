@@ -1,5 +1,6 @@
 // Rendering, resampling, measuring and encoding audio exports (WAV 16/24/32f, FLAC, Opus, AAC), and taking WAV files
 // with many channels apart.
+import { levelSpeech } from './chapters.js'
 import { encode } from './encode.js'
 import { Engine } from './engine.js'
 import { flacTags, wavTags } from './file-tags.js'
@@ -506,18 +507,19 @@ export function measureAudio(mix, rate, gain = 1) {
 }
 
 /**
- * The parts of a stereo WAV file (16-bit PCM with TPDF dither, 24-bit PCM, or 32-bit IEEE float).
+ * The parts of a WAV file (16-bit PCM with TPDF dither, 24-bit PCM, or 32-bit IEEE float).
  * With default options (24-bit, normalize off), output matches the original `encodeWav` bit for bit.
  */
-export async function encodeWav({ blocks, frames, peak }, rate, options = {}) {
+export async function encodeWav({ blocks, frames, peak, mono = false }, rate, options = {}) {
   const { bits = 24, normalize = false, targetDb = -1, dither = true, wasm = null, onProgress, signal } = options
   signal?.throwIfAborted()
   if (bits !== 16 && bits !== 24 && bits !== 32) throw Error(`Unsupported WAV bit depth: ${bits}`)
-  const frameBytes = 2 * (bits / 8)
+  const channels = mono ? 1 : 2
+  const frameBytes = channels * (bits / 8)
   const headBytes = bits === 32 ? HEADER_FLOAT_BYTES : HEADER_PCM_BYTES
   if (frames * frameBytes > MAX_WAV_BYTES - headBytes) throw Error('The arrangement is too long for a WAV file')
 
-  const parts = [bits === 32 ? headerFloat(frames, rate) : header({ rate, size: frames * frameBytes, channels: 2, bits, code: 1 })]
+  const parts = [bits === 32 ? headerFloat(frames, rate, channels) : header({ rate, size: frames * frameBytes, channels, bits, code: 1 })]
   const totalBlocks = blocks.length || 1
 
   if (bits === 24 && !normalize) {
@@ -526,10 +528,10 @@ export async function encodeWav({ blocks, frames, peak }, rate, options = {}) {
     for (let bi = 0; bi < blocks.length; bi++) {
       signal?.throwIfAborted()
       const [left, right] = blocks[bi]
-      const bytes = new Uint8Array(left.length * 6)
+      const bytes = new Uint8Array(left.length * frameBytes)
       let to = 0
       for (let i = 0; i < left.length; i++) {
-        for (const value of [left[i], right[i]]) {
+        for (const value of mono ? [left[i]] : [left[i], right[i]]) {
           const word = Math.round(value * scale)
           bytes[to++] = word
           bytes[to++] = word >> 8
@@ -554,10 +556,10 @@ export async function encodeWav({ blocks, frames, peak }, rate, options = {}) {
     for (let bi = 0; bi < blocks.length; bi++) {
       signal?.throwIfAborted()
       const [left, right] = blocks[bi]
-      const bytes = new Uint8Array(left.length * 6)
+      const bytes = new Uint8Array(left.length * frameBytes)
       let to = 0
       for (let i = 0; i < left.length; i++) {
-        for (const value of [left[i], right[i]]) {
+        for (const value of mono ? [left[i]] : [left[i], right[i]]) {
           const raw = Math.round(clean(value) * scale)
           const word = raw < -0x800000 ? -0x800000 : raw > 0x7fffff ? 0x7fffff : raw
           bytes[to++] = word
@@ -581,7 +583,7 @@ export async function encodeWav({ blocks, frames, peak }, rate, options = {}) {
       for (let bi = 0; bi < blocks.length; bi++) {
         signal?.throwIfAborted()
         const [left, right] = blocks[bi]
-        const bytes = new Uint8Array(left.length * 4)
+        const bytes = new Uint8Array(left.length * frameBytes)
         let to = 0
         if (ditherer) {
           const [qL, qR] = ditherer.process(left, right, gain)
@@ -590,12 +592,13 @@ export async function encodeWav({ blocks, frames, peak }, rate, options = {}) {
             const r = qR[i]
             bytes[to++] = l
             bytes[to++] = l >> 8
+            if (mono) continue
             bytes[to++] = r
             bytes[to++] = r >> 8
           }
         } else {
           for (let i = 0; i < left.length; i++) {
-            for (const value of [left[i], right[i]]) {
+            for (const value of mono ? [left[i]] : [left[i], right[i]]) {
               const raw = Math.round(clean(value) * scale + nextDither())
               const word = raw < -32768 ? -32768 : raw > 32767 ? 32767 : raw
               bytes[to++] = word
@@ -618,12 +621,13 @@ export async function encodeWav({ blocks, frames, peak }, rate, options = {}) {
     for (let bi = 0; bi < blocks.length; bi++) {
       signal?.throwIfAborted()
       const [left, right] = blocks[bi]
-      const bytes = new Uint8Array(left.length * 8)
+      const bytes = new Uint8Array(left.length * frameBytes)
       const view = new DataView(bytes.buffer)
       let to = 0
       for (let i = 0; i < left.length; i++) {
         view.setFloat32(to, clean(left[i]) * gain, true)
         to += 4
+        if (mono) continue
         view.setFloat32(to, clean(right[i]) * gain, true)
         to += 4
       }
@@ -659,8 +663,8 @@ function header({ rate, size, channels, bits, code }) {
   return new Uint8Array(view.buffer)
 }
 
-function headerFloat(frames, rate) {
-  const frameBytes = 8
+function headerFloat(frames, rate, channels) {
+  const frameBytes = channels * 4
   const view = new DataView(new ArrayBuffer(HEADER_FLOAT_BYTES))
   const text = (at, word) => [...word].forEach((c, i) => view.setUint8(at + i, c.charCodeAt(0)))
   const size = frames * frameBytes
@@ -669,7 +673,7 @@ function headerFloat(frames, rate) {
   text(8, 'WAVEfmt ')
   view.setUint32(16, 18, true) // 16-byte fmt + 2-byte cbSize
   view.setUint16(20, 3, true) // IEEE float
-  view.setUint16(22, 2, true)
+  view.setUint16(22, channels, true)
   view.setUint32(24, rate, true)
   view.setUint32(28, rate * frameBytes, true)
   view.setUint16(32, frameBytes, true)
@@ -683,12 +687,13 @@ function headerFloat(frames, rate) {
   return new Uint8Array(view.buffer)
 }
 
-/** Encodes a stereo mix to FLAC (16-bit with `convert.Dither`, or 24-bit) using `engine.wasm`'s `bl_flac_*` exports. */
-export async function encodeFlac(x, { blocks, peak }, rate, options = {}) {
+/** Encodes a mix to FLAC (16-bit with `convert.Dither`, or 24-bit) using `engine.wasm`'s `bl_flac_*` exports. */
+export async function encodeFlac(x, { blocks, peak, mono = false }, rate, options = {}) {
   const { bits = 24, normalize = false, targetDb = -1, dither = true, onProgress, signal } = options
   signal?.throwIfAborted()
   if (bits !== 16 && bits !== 24) throw Error(`Unsupported FLAC bit depth: ${bits}`)
-  const handle = x.bl_flac_open(rate, 2, bits)
+  const channels = mono ? 1 : 2
+  const handle = x.bl_flac_open(rate, channels, bits)
   if (!handle) throw Error(`The FLAC encoder refused ${rate} Hz at ${bits} bits`)
   const maxBlock = blocks.reduce((m, [l]) => Math.max(m, l.length), 1)
   const ditherer = bits === 16 && x.bl_dither_open ? openDither(x, rate, 16, maxBlock, dither ? 1 : 0) : null
@@ -704,18 +709,19 @@ export async function encodeFlac(x, { blocks, peak }, rate, options = {}) {
     for (let bi = 0; bi < blocks.length; bi++) {
       signal?.throwIfAborted()
       const [left, right] = blocks[bi]
-      const interleaved = new Int32Array(left.length * 2)
+      const interleaved = new Int32Array(left.length * channels)
       let to = 0
       if (ditherer) {
         const [qL, qR] = ditherer.process(left, right, gain)
         for (let i = 0; i < left.length; i++) {
           interleaved[to++] = qL[i]
-          interleaved[to++] = qR[i]
+          if (!mono) interleaved[to++] = qR[i]
         }
       } else {
         for (let i = 0; i < left.length; i++) {
           const lRaw = Math.round(clean(left[i]) * scale + nextDither())
           interleaved[to++] = lRaw < min ? min : lRaw > top ? top : lRaw
+          if (mono) continue
           const rRaw = Math.round(clean(right[i]) * scale + nextDither())
           interleaved[to++] = rRaw < min ? min : rRaw > top ? top : rRaw
         }
@@ -815,6 +821,8 @@ function pieceOf({ blocks, peak }, from, to) {
 export function tagsOf(settings, picture, piece, track, tracks) {
   const song = settings.title?.trim() || (settings.name === 'Untitled' ? '' : settings.name)
   return {
+    ...(!piece && settings.episode && { episode: settings.episode }),
+    ...(!piece && (settings.range ?? 'song') === 'song' && settings.parts?.length && { chapters: settings.parts }),
     title: piece ? (song ? `${song} - ${piece.name}` : piece.name) : song,
     artist: settings.artist, album: settings.album || (piece && song), year: settings.year, key: settings.key,
     bpm: piece ? piece.bpm : settings.bpm, picture, ...(piece && { track, tracks }),
@@ -849,7 +857,8 @@ export async function exportFiles({
   const bits = settings.bits ?? 24
   const bitrate = settings.bitrate ?? 128000
   const range = settings.range ?? 'song'
-  const normalize = !!settings.normalize
+  const goal = range === 'song' && ['podcast', 'mono', 'book'].includes(settings.goal) && settings.goal
+  const normalize = !goal && !!settings.normalize
   const targetDb = Number.isFinite(settings.target_db) ? settings.target_db : -1
   const foldTail = range === 'loop' && !!settings.fold_tail
   const songEnd = planSeconds(plan)
@@ -894,7 +903,7 @@ export async function exportFiles({
     for (const format of formats) {
       const rate = rateOf(format, requestedRate)
       const most = format === 'wav'
-        ? Math.floor((MAX_WAV_BYTES - (bits === 32 ? HEADER_FLOAT_BYTES : HEADER_PCM_BYTES) - wavTags(tags[0]).length) / (2 * (bits / 8)))
+        ? Math.floor((MAX_WAV_BYTES - (bits === 32 ? HEADER_FLOAT_BYTES : HEADER_PCM_BYTES) - wavTags(tags[0]).length - (goal === 'mono' ? 1 : 0)) / ((goal === 'mono' ? 1 : 2) * (bits / 8)))
         : MAX_EXPORT_FRAMES
       if (spans.some(([from, to]) => Math.max(1, Math.round((to - from) * rate)) > most)) {
         throw Error(format === 'wav' ? 'The arrangement is too long for a WAV file' : 'The arrangement is too long to export')
@@ -938,10 +947,19 @@ export async function exportFiles({
 
     const mainRate = rateOf(formats[0], requestedRate)
     const main = mixes.get(mainRate)
+    // Each sample rate has one private whole-song mix. Measure the first format for the report.
+    let speech
+    if (goal) {
+      for (const [rate, batch] of mixes) {
+        const report = levelSpeech(batch.made[0], rate, goal, measureAudio)
+        batch.peak = report.peak
+        if (rate === mainRate) speech = report
+      }
+    }
     const loudest = Math.max(...[...mixes.values()].map(({ peak }) => peak))
     const clips = formats.some((format) => format !== 'wav' || bits !== 32)
     const all = { blocks: main.made.flatMap(({ blocks }) => blocks), frames: main.made.reduce((sum, { frames }) => sum + frames, 0), peak: main.peak }
-    const measured = measureAudio(all, mainRate, exportGain(main.peak, { format: formats[0], bits, normalize, targetDb }))
+    const measured = speech ?? measureAudio(all, mainRate, exportGain(main.peak, { format: formats[0], bits, normalize, targetDb }))
     const clippedDb = !normalize && clips && loudest > 1 ? 20 * Math.log10(loudest) : 0
 
     const files = []
@@ -964,6 +982,12 @@ export async function exportFiles({
         const options = { normalize, targetDb, onProgress: report, signal }
         if (format === 'wav') {
           const parts = await encodeWav(mix, rate, { ...options, bits, wasm: engine.x })
+          // RIFF chunks start on even bytes, even after an odd number of mono 24-bit samples.
+          if (mix.mono && bits === 24 && mix.frames % 2) {
+            parts.push(Uint8Array.of(0))
+            const head = new DataView(parts[0].buffer)
+            head.setUint32(4, head.getUint32(4, true) + 1, true)
+          }
           const extra = wavTags(tags[i])
           if (extra.length) {
             const head = new DataView(parts[0].buffer)
