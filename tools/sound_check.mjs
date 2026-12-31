@@ -302,7 +302,8 @@ function stereo(frames) {
 
 // The default is the actual export, or 128-frame worklet playback for transport cases.
 // For the block-size test, drive the same engine directly with the corresponding plan.
-async function render(build, song, { plan, edit, samples }, block) {
+// `length` is that of the export, which goes on until the last sound has rung out.
+async function render(build, song, { plan, edit, samples }, block, length) {
   const { engine, wasm, Engine, wav } = build
   const e = new Engine(engine, song.rate)
   try {
@@ -310,7 +311,7 @@ async function render(build, song, { plan, edit, samples }, block) {
       assert(e.begin(id, channels.length, channels[0].length))
       for (const { at, parts } of wasm.chunks(channels)) assert(e.write(id, at, parts))
     }
-    const frames = song.live ? 32768 : Math.round(wasm.planSeconds(plan) * song.rate)
+    const frames = length ?? (song.live ? 32768 : Math.round(wasm.planSeconds(plan) * song.rate))
     assert(frames > 0 && frames <= 10 * song.rate, 'song outside the ten-second limit')
     if (!song.live && !block) {
       const mix = await wav.renderMix(e, plan, song.rate)
@@ -411,7 +412,7 @@ async function main() {
         row(song, repeat, 'Repeat failed')
       }
       for (const block of [64, 128, 4096]) {
-        const result = compare(after, await render(current, song, prepared, block))
+        const result = compare(after, await render(current, song, prepared, block, after[0].length))
         if (result.equal) continue
         equal = false
         const failed = result.invalid !== null || result.length || result.peak > 1e-6
