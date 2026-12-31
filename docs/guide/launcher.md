@@ -264,6 +264,8 @@ a question mark stands for chance. While it plays, the cell that comes next show
 **Stop** still work at any time and come first; the count then begins with the new cell. If the next cell is not ready, the
 old one plays on.
 
+**Jump to row** keeps its goal: move that row, and the jump goes with it. If you delete it, what would have jumped there plays on.
+
 A row brings its whole next row, with its Stops and its tempo, if you started it with the row's own **Go**.
 
 **Tempo of the row** changes the tempo when that row starts, on its beat, also when it comes by itself. A row without a tempo
