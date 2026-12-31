@@ -25,6 +25,8 @@ priv const PIANO_SHAKES: f64 = 9.0
 
 /// What the picture of the piano knows of its strings.
 pub struct PianoStrings {
+    /// The piano these strings belong to. The foot follows the player across instruments.
+    pub device: u32 = 0
     /// How much each one trembles, from 0 to 1.
     pub ring: [f64; 128] = [0.0; 128]
     /// Where they are in their movement, in turns.
@@ -90,16 +92,17 @@ priv fn Model.piano_pedal(m: Model, x: session.Device) -> f64 {
 /// Lets the strings of the open piano tremble on by `s` seconds. Without a sound nothing moves, and nothing is drawn again.
 pub fn Model.shake_strings(mut m: Model, s: f64) {
     if !m.shows_piano() {
-        m.piano.ring = [0.0; 128]
+        if m.piano.device != 0 { m.piano = PianoStrings { foot: m.piano.foot } }
         return
     }
-    let (on, half) = {
+    let (device, on, half) = {
         let .Some(t) = m.panel_track() else { return }
         let .Some(x) = t.instrument else { return }
         let down = m.piano_pedal(x)
         // In seconds, by which a string has lost half of its movement once its key is up.
-        (x.on, 0.25 * m.value_now(x, catalog.PF_DAMPER) + down * down * m.value_now(x, catalog.PF_RING))
+        (x.id, x.on, 0.25 * m.value_now(x, catalog.PF_DAMPER) + down * down * m.value_now(x, catalog.PF_RING))
     }
+    if m.piano.device != device { m.piano = PianoStrings { device, foot: m.piano.foot } }
     let lit = m.sounding_keys()
     let any = false
     for k in PIANO_LOW..PIANO_HIGH + 1 {
@@ -165,7 +168,8 @@ fn Model.piano_mic(m: Model, x: session.Device, h: f64) -> (f64, f64) {
 
 priv fn draw_grand(mut v: ui.View<Msg>, m: Model, x: session.Device, h: f64) {
     let (top, deep, long) = m.piano_case(x, h)
-    let ring = m.piano.ring
+    // A panel can be drawn before the first clock tick on a different instrument.
+    let ring = if m.piano.device == x.id { m.piano.ring } else { [0.0f64; 128] }
     let still = m.rotor.still
     let swing = std.f64.sin(std.f64.TAU * m.piano.at)
     let lid = (m.piano_lid_y(x, h) - top) / deep

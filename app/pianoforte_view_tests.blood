@@ -58,6 +58,13 @@ test "the strings of the piano tremble only while they sound, longer with the pe
     r.m.live_play.held[60] = false
     for _ in 0..6u64 { let _ = piano_moves(mut r, 0.1) }
     assert r.m.piano.ring[60] > 0.5 && r.m.rotor.turns
+    // Open another piano directly while this one rings. Only the foot follows the player.
+    let other = id_of(r, "B")
+    let device = r.m.song.set_instrument(other, catalog.PIANOFORTE) ?? 0
+    assert r.m.song.set_device_param(device, catalog.PF_PEDAL, 1.0)
+    open_instrument(mut r.m, other)
+    assert r.m.shows_piano() && !piano_moves(mut r, 0.1) && !r.m.rotor.turns
+    assert r.m.piano.ring[60] == 0.0 && r.m.piano.foot == 1.0
     // Less movement, as the computer says: a string only changes its colour.
     r.m.rotor.still = true
     r.m.live_play.held[62] = true
