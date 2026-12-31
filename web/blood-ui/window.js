@@ -38,7 +38,9 @@ function toBasisU64(basis, fallback) {
 // Every plane buffer grows lazily on demand via `blood_alloc` / `blood_free` so no
 // fixed item cap exists and unused planes allocate nothing.
 export async function openWindow(bytes, width, height, reduced) {
-  const { module, instance: { exports: e } } = await WebAssembly.instantiate(bytes, {})
+  // Bloodline: also takes a module that is compiled already.
+  const module = bytes instanceof WebAssembly.Module ? bytes : await WebAssembly.compile(bytes)
+  const { exports: e } = await WebAssembly.instantiate(module, {})
   if (WebAssembly.Module.imports(module).length) throw Error('Unexpected imports')
   let dead = false
   let lastFocus = 0n

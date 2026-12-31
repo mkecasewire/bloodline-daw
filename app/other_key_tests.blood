@@ -133,3 +133,16 @@ test "the dialog names tracks with notes that leave the keyboard" {
     other_key(mut r, .Step { by: 1 })
     assert r.m.other_key.warnings == ["1 note would leave the keyboard and will move by another octave: Bells."]
 }
+
+test "without a key of the song the panel says how to choose a target" {
+    let r = other_key_rig()
+    assert r.m.song.set_song_key(.None)
+    open_other_key(mut r.m)
+    r.redraw()
+    assert painted_text(r).contains("Key of the song…")
+    on_other_key(mut r.m, .Cancel)
+    assert r.m.song.set_song_key(.Some(session.SongKey { tonic: 0, scale: 0 }))
+    open_other_key(mut r.m)
+    r.redraw()
+    assert !painted_text(r).contains("Key of the song…")
+}
