@@ -1,0 +1,37 @@
+/// Adapted from Bloodsynth, https://github.com/LordEmonad/bloodsynth at commit 6c83175 (pkg/cinema/rack_expression.blood).
+/// MIT License, Copyright (c) 2026 The Emonad Foundation. See LICENSE in this folder.
+namespace bloodsynth
+
+/// Everything a voice knows when its note starts. How long the note will be is not known.
+struct Stroke {
+    /// Index in `catalog.BLOODSYNTH_SOUNDS`.
+    sound: u64
+    /// Where the key sounds, in semitones; 69 is 440 Hz.
+    place: f64
+    /// 0 to 1, and never 0.
+    velocity: f64
+    /// The settings when the note starts, 0 to 1.
+    tight: f64
+    bright: f64
+    warm: f64
+    grit: f64
+    punch: f64
+    /// Index in `catalog.BLOODSYNTH_ARTICULATIONS`.
+    articulation: u64
+    dynamics: f64
+    /// The place in the cycle of four, or None without round robin.
+    take: Option<u64>
+    /// The same for the same key and take, so that an export repeats.
+    seed: u64
+}
+
+fn Stroke.hz(s: Stroke) -> f64 { 440.0 * std.f64.exp2((s.place - 69.0) / 12.0) }
+fn Stroke.short(s: Stroke) -> bool { s.articulation == 1 }
+fn Stroke.accent(s: Stroke) -> bool { s.articulation == 2 }
+fn Stroke.soft(s: Stroke) -> bool { s.articulation == 3 }
+
+/// How this take differs from the others, from -1 to 1: `rack_pick` in the original.
+fn Stroke.pick(s: Stroke) -> f64 {
+    let .Some(take) = s.take else { return 0.0 }
+    [-1.0f64, 0.35, 1.0, -0.35][take % 4]
+}
