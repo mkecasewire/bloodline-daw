@@ -7,7 +7,14 @@ priv fn piano_corner(mut r: Rig) -> (f64, f64) {
     (left, top - 6.0 - r.m.piano_h())
 }
 
-test "every setting of Piano is on its panel" { newer_everywhere(catalog.PIANOFORTE) }
+test "every setting of Piano is on its panel" {
+    newer_everywhere(catalog.PIANOFORTE)
+    let r = instrument_rig(catalog.PIANOFORTE)
+    newer_all_there(mut r, 1024.0, 640.0)
+    instrument_command(mut r.m, .Page { page: 0 })
+    r.redraw()
+    assert r.m.shows_piano() && !r.controls("Lid").is_empty()
+}
 
 test "a microphone of the piano is dragged to its distance and its width, either one, and the lid by its edge" {
     let r = instrument_rig(catalog.PIANOFORTE)
