@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { runInNewContext } from 'node:vm'
-import { groupPlan, listeningFile, pageBytes, readNotes } from './listening-page.js'
+import { groupPlan, listeningFile, pageBytes, readNotes, renderListening } from './listening-page.js'
 
 test('a title or part stays text even when it looks like an end tag', async () => {
   const name = '</script><img src=x onerror="alert(1)"> & 💬'
@@ -10,6 +10,27 @@ test('a title or part stays text even when it looks like an end tag', async () =
   const data = JSON.parse(html.split('id="song">')[1].split('</script>')[0])
   assert.equal(data.name, name)
   assert.equal(data.parts[0].name, name)
+})
+
+test('the sound of an exported file comes into the page whole', async (t) => {
+  // Node has no FileReader.
+  globalThis.FileReader = class {
+    async readAsDataURL(blob) {
+      this.result = `data:${blob.type};base64,${Buffer.from(await blob.arrayBuffer()).toString('base64')}`
+      this.onload()
+    }
+  }
+  t.after(() => { delete globalThis.FileReader })
+  // What `exportFiles` gives, with `encodeFile`.
+  const render = async ({ onMix }) => {
+    onMix({ frames: 2, blocks: [[new Float32Array([0.5, 1]), new Float32Array(2)]] })
+    return { files: [{ format: 'opus', rate: 48000, frames: 96000, mime: 'audio/ogg', parts: [Uint8Array.of(1, 2), Uint8Array.of(3)] }], missing: 0 }
+  }
+  const settings = { listening: { groups: [], parts: [], name: 'Song' } }
+  const page = await renderListening({ settings, plan: new Float64Array(20), signal: new AbortController().signal }, () => {}, render)
+  const data = JSON.parse((await page.text()).split('id="song">')[1].split('</script>')[0])
+  assert.deepEqual([...Buffer.from(data.tracks[0].sound, 'base64')], [1, 2, 3])
+  assert.equal(data.seconds, 2)
 })
 
 test('five minutes at 128 kbps fits in about 6.4 MB as text per mix', () => {

@@ -649,7 +649,7 @@ priv fn draw_beat_wave(mut v: ui.View<Msg>, m: Model) {
                 let x = std.f64.floor((d.marks[i].time - from) * zoom)
                 if x < 0.0 || x >= w { continue }
                 let first = places[i].0 == 0
-                let ink = rgb(if first { RED } else { ON })
+                let ink = rgb(if first { SIGNAL } else { LINK })
                 let edge = if first { 0.0 } else { 14.0 }
                 if m.beating.picked == Option.Some(i) { block(mut v, x - 4.0, 0.0, 9.0, BEATS_WAVE_H, rgb(ON).with_alpha(0.3)) }
                 block(mut v, x, edge, if first { 2.0 } else { 1.0 }, BEATS_WAVE_H - 2.0 * edge, ink)

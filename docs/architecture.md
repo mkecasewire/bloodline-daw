@@ -950,6 +950,7 @@ bl_wave_info(h, mut out: [f64]) -> u32                              [container, 
 bl_wave_decode(h, block: [u8], channel: u32, mut out: [f32]) -> u32 complete frames decoded from frame-aligned audio bytes
 bl_wave_close(h) -> bool
 bl_resample_open(in_rate: u32, out_rate: u32, frames: u64, ch: u32, quality: u32) -> u64  streaming resampler (0 export, 1 preview)
+bl_resample_loop_open(in_rate: u32, out_rate: u32, frames: u64, out_frames: u64) -> u64  the same for a stereo loop, whose ends stay neighbours
 bl_resample_out_frames(h) -> u64                                    total output frames, 0 on bad handle
 bl_resample_next_frame(h) -> i64                                    next source frame for feed, -1 when only reading remains
 bl_resample_feed(h, left: [f32], right: [f32]) -> u64               frames consumed starting at next frame
@@ -1439,7 +1440,8 @@ files, which a test of the writer compares, so both sides change together. A WAV
 the app again when the song is opened. Neither the saved song nor a `.bloodline` file has it.
 
 With `stems` in its settings, the worker exports every track on its own (`web/stems.js`). It asks the page for a recording when a
-track needs it (`need`, answered with `sample`) and writes WAV files of equal length straight into a ZIP. For each file it takes
+track needs it (`need`, answered with `sample`) and writes WAV files of equal length straight into a ZIP. Files of the other formats
+are encoded whole (`encodeFile`), because only then their size is known, and put into the ZIP at the end. For each file it takes
 the plan apart and writes one in which only that track has clips and notes. Silent strips stay in it if something depends on
 them: what the track runs through or follows, and all that others wait for, because their effects are late or they are moved in
 time (`lateTracks`, `only`). So delays and automation are the same in every file. The engine works on every strip of a plan,
@@ -1821,11 +1823,11 @@ app_click_tracks(h, what: u32, mut out: [u32]) -> u32    what no mix may have: 0
                                                  clicks in clips, 2 tracks where one is baked in with other clips; numbers needed
 app_export_film(h, seconds: f64, note: [u8])     duration with note “WebM” for WebM or empty for MP4 and MOV, 0 with reason on failure
 app_export_picture(h, name: [u8])                name of the picture chosen for exports; empty if there is none
-app_sync(h, state: u32, json: [u8]) -> bool      state 0 off, 1 unavailable, 2 on; JSON with ports, following name and problem
-app_sync_config(h, mut out: [u8]) -> u32         JSON of chosen input and outputs with offsets in ms; writes only if `out` holds it
+app_sync(h, state: u32, json: [u8]) -> bool      state 0 off, 1 unavailable, 2 on; JSON with ports, following name, problem, and for MIDI timecode timecode (whether it leads), rate (0 24, 1 25, 2 29.97 drop, 3 30) and start
+app_sync_config(h, mut out: [u8]) -> u32         JSON of chosen input and outputs with offsets in ms, timecode, rate and start; writes only if `out` holds it
 app_follow_tempo(h, bpm: f64) -> bool            sets song tempo from an outside clock without adding an undo step
 app_tours(h, set: u32) -> u32                    the first steps done, a bit each, and 16 when their button is hidden; up to 31 sets them, others only ask
-app_transport_state(h, mut out: [f64]) -> u32    [playing, bpm, loop_on, loop_start_beats, loop_end_beats, beat_at_0]; bpm at the playhead, a beat is beat_at_0 + seconds × bpm / 60; writes only if `out` holds 6
+app_transport_state(h, mut out: [f64]) -> u32    [playing, bpm, loop_on, loop_start_beats, loop_end_beats, beat_at_0, start_marker_seconds]; bpm at the playhead, a beat is beat_at_0 + seconds × bpm / 60; writes only if `out` holds 7
 ```
 
 `app_import_end` completes nothing by itself: a sample is ready once every declared frame has been fed. The first audio
@@ -2147,9 +2149,9 @@ its audio. Nothing in the app opens it: it is there for a repair.
 
 ### Space
 
-Effect `254` serves the panel **Space**: 0 asks for the sums, 1 clears the sound from plugins, and a song times 8 plus 2 removes the
+Effect `254` serves the panel **Space**: 0 asks for the sums, 1 clears the sound from plugins, 5 the videos, and a song times 8 plus 2 removes the
 unused files of the open song, plus 3 deletes the versions without a name of any song, and plus 4 its stretched audio. The
-host answers each with `app_space` and `{ open, writable, note, plugins, shared, other, songs: [{ id, name, project, recordings, frozen,
+host answers each with `app_space` and `{ open, writable, note, plugins, videos, library, shared, other, songs: [{ id, name, project, steps, recordings, frozen,
 unused, stretched, versions, shared, unnamed }] }` in bytes, the largest song first.
 
 `store.space` weighs each stored sound once and keeps the size while the page is open; `web/song-space.js` adds them up. A sound
@@ -2170,6 +2172,11 @@ What is deleted, and what never is:
   alone, and is refused otherwise. Without locks in the browser nothing is cleared.
 - A song with changes in `localStorage` from a page that was cut off has to be opened first.
 - Sound from plugins asks first: it can be made again only with the companion and every one of the plugins.
+
+When a write to `bloodline` is refused because the disk is full, `squeeze` in `web/store.js` lets go of one thing after another and
+tries again: the cache of `web/render-store.js`, the undo steps of all songs, then the videos, which it tells the person.
+Saving a song and storing a recording also delete the oldest versions without a name; the pieces of a recording under way
+do not. A transaction counts as written only at `complete`: a full disk can refuse it after each request has succeeded.
 
 `web/main.js` compares the browser's estimate each minute and warns once when less than 1 GB, or a tenth, is left.
 
@@ -3156,6 +3163,14 @@ that is steady on both sides, as in a held note, goes on with its own phase, ben
 `web/paint-view.js` draws the spectrum (`spectro_zoom`) and the outlines on two canvases above the panel, from
 `app_paint_view`. After a job it shows the result.
 
+### Draw the wave
+
+`app/pencil.blood` holds the panel "Draw the wave…". Request 829 asks `web/pencil.js` for the samples around the view, up to 2 s: it reads
+`app_pencil_want` (recording, first frame, count) and answers with `app_pencil_wave`. The panel draws and smooths in those samples by itself.
+Smooth is `edits.smooth`: a linear prediction learned from up to 4,096 frames on both sides, and the frames in between
+that it errs least about. The `pencil` job gets every change as `{ side, first, samples }`, counted from the start of the clip, and
+`web/pencil-worker.js` writes them into a copy of the part that the clip plays, piece by piece.
+
 ### Tidy a voice
 
 `app/voice_clean.blood` holds the panel "Tidy a voice…", `web/voice-worker.js` its worker, and `voice/` the work:
@@ -3525,9 +3540,9 @@ and writes them beside the Opus packets from `web/encode.js`, keeping the encode
 
 For the arrangement, `app_video_strip` gives the rectangle, frame rate, current time, file start x and file seconds
 at each 72-pixel boundary. A second video element reads thumbnails on idle callbacks. The page returns up to 8192 sorted
-cut times in file seconds through `app_video_cuts`. While the strip is hidden the export gives only 8 numbers, with a width of 0, so that the video
-still follows the marker. The app maps them through the current tempo and video start when drawing
-or snapping. Neither pictures nor cut times are saved in the song.
+cut times in file seconds, and the end of the film as the last, through `app_video_cuts`. While the strip is hidden the export gives only 8 numbers, with a width of 0, so that the video
+still follows the marker. The app maps them through the current
+tempo and video start when drawing or snapping. Neither pictures nor cut times are saved in the song.
 
 With `film` ("aac" or "wav") in the export settings, the page puts the finished sound under the picture. `web/mp4.js` reads where the
 samples of an MP4 or MOV file are, fragmented files included, and writes a new file from pieces of the old ones. A piece is a slice

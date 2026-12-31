@@ -8,8 +8,14 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 
 ## 31 December 2026
 
+- **Send single tracks as MP3 or FLAC.** Every track on its own now comes in all formats of the whole mix.
+  [Export song or tracks as WAV…](app) Read more in [Export](export.md).
+- **Run with film recorders, light desks and multitrack machines.** Send MIDI timecode or follow it, at 24, 25, 29.97 or 30 frames, with your own
+  start time. [Preferences: Sync](app) Read more in [Play an instrument](playing.md).
 - **Listen on headphones while the room hears the mix.** Choose a [Second output…](app) for the click, and mark tracks and cells
   with **Listen first** to hear them before the audience does. Read more in [Launching loops](launcher.md).
+- **Repair a click by drawing the wave.** See single samples as dots, draw them anew with the **Pencil**, or select up to 20 ms and let
+  **Smooth** calculate them from both sides. [Draw the wave…](app) Read more in [Sound](sound.md).
 - **Find the sound between two sounds.** Choose two sounds of an instrument and move a slider from one to the other, or let
   **Surprise me** make six relatives of the sound you have. Open **Between two sounds…** in the panel of the instrument.
   Read more in [Choose an instrument](instruments.md).
@@ -21,6 +27,10 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   marks the place, and a list keeps what is still open. [To do: notes to yourself](app) Read more in [Lyrics](lyrics.md).
 - **Bend further with the pitch wheel.** Click **Bend 2 st** above an instrument and choose up to 24 semitones for its track. MIDI
   files with wide bends come in and go out whole. Read more in [Play an instrument](playing.md).
+- **Get to your takes sooner.** After a recording round the loop, **Show takes** is in the Recording panel, and the next part can begin
+  right where the last one ends. Read more in [Recording](recording.md).
+- **Put the hits of a whole kit on the grid from its menu.** Open the menu of the group or of one of its tracks and choose **Tracks
+  together › Put hits on the grid**. Read more in [The arrangement](arrangement.md).
 - **Hear past the faults of your room.** A microphone finds the bass notes that boom at your desk, and Bloodline turns them down for your
   ears only. [Check your room…](app) Read more in [Mixing](mixing.md).
 - **Hum a note and play it on every key.** Right-click a clip of one note and choose **Edit audio › Instrument of its tones…**. High keys are as slow
@@ -40,6 +50,10 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 - **See what changed since an earlier version.** Read it track by track, click a line to see its place, and bring one track back with its
   recordings. It also compares your song with a file that a friend sent back. [Compare with an earlier version…](app) Read more in
   [Saving and backups](storage.md).
+- **Edit a conversation without losing step.** **Cut out pauses…** takes several voices at once, and **Shift+Delete** takes an answer
+  out of every track. Read more in [The arrangement](arrangement.md).
+- **Meet one cut after another.** Go from cut to cut in a video with **Alt+Shift+.** and press **Fit tempo** for each stretch.
+  Read more in [Files](files.md).
 - **Glide between four sounds with one finger.** Choose **Four sounds** on an instrument track and drag the point in the square, or let it
   travel along a path in time with the song. Eighteen sounds to start from. Read more in [Choose an instrument](instruments.md).
 - **Convert a pile of files at once.** Give many sound files another format, rate or loudness and cut the silence at their ends, without

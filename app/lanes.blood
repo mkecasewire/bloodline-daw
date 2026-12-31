@@ -133,7 +133,7 @@ priv fn paint_lanes(mut v: ui.View<Msg>, m: Model, rows: [Row]) {
             for (ax, ay, bx, by) in levels[4 * FADES * part..std.num.min(levels.len(), 4 * FADES * (part + 1))] {
                 c.line(
                     ui.canvas.Pt.new(ax.to_f32(), ay.to_f32()), ui.canvas.Pt.new(bx.to_f32(), by.to_f32()),
-                    ui.canvas.StrokeStyle { width: 2.0, ink: rgb(ON) },
+                    ui.canvas.StrokeStyle { width: 2.0, ink: rgb(LINK) },
                 )
             }
         })

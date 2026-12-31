@@ -1200,12 +1200,12 @@ priv fn paint_curve(mut v: ui.View<Msg>, l: AutoLane) {
             for i in 1..line.len() {
                 c.line(
                     ui.canvas.Pt.new(line[i - 1].0.to_f32(), line[i - 1].1.to_f32()), ui.canvas.Pt.new(line[i].0.to_f32(), line[i].1.to_f32()),
-                    ui.canvas.StrokeStyle { width: 2.0, ink: rgb(ON) },
+                    ui.canvas.StrokeStyle { width: 2.0, ink: rgb(LINK) },
                 )
             }
         })
     } else {
-        for (x, w, top, bottom) in columns(line, l.w) { block(mut v, x, top - 1.0, w, bottom - top + 2.0, rgb(ON)) }
+        for (x, w, top, bottom) in columns(line, l.w) { block(mut v, x, top - 1.0, w, bottom - top + 2.0, rgb(LINK)) }
     }
     v.stack("points", ui.Box { w: .Fill, h: .Fill }) { mut v =>
         v.decorative()
@@ -1227,7 +1227,7 @@ pub fn bend_handle(mut v: ui.View<Msg>, x: f64, y: f64, held: bool) {
     let half = std.f64.floor(HANDLE_PX / 2.0)
     let _ = v.paint_rect(ui.PaintRect {
         at: ui.Rect.new((std.f64.floor(x) - half).to_f32(), (std.f64.round(y) - half).to_f32(), HANDLE_PX.to_f32(), HANDLE_PX.to_f32())
-        fill: rgb(if held { ON } else { WHITE }), radius: (HANDLE_PX / 2.0).to_f32(), border_w: 1.0, border_color: rgb(ON)
+        fill: rgb(if held { LINK } else { WHITE }), radius: (HANDLE_PX / 2.0).to_f32(), border_w: 1.0, border_color: rgb(LINK)
     })
 }
 
