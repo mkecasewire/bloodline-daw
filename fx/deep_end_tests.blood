@@ -1,0 +1,220 @@
+/// The added tone against made-up kicks and basses, whose pitch and phase are known.
+namespace fx
+
+/// A kick every so often: a sine that falls from 200 Hz above `last` to it, and dies away.
+priv fn deep_kicks(rate: f64, seconds: f64, every: f64, last: f64, body: f64) -> Vec<f32> {
+    let each = (every * rate).to_u64()
+    let angle = 0.0f64
+    [{
+        let t = (i % each).to_f64() / rate
+        if i % each == 0 { angle = 0.0 }
+        angle += TAU * (last + 200.0 * std.f64.exp(-t / 0.018)) / rate
+        (0.6 * std.f64.sin(angle) * std.f64.exp(-t / body)).to_f32()
+    } for i in 0..(seconds * rate).to_u64()]
+}
+
+/// Plucked notes of half a second. The first partial has `low` times the level of the second.
+priv fn deep_notes(rate: f64, notes: [f64], low: f64) -> Vec<f32> {
+    let each = (0.5 * rate).to_u64()
+    [{
+        let t = (i % each).to_f64() / rate
+        let hz = notes[i / each]
+        let x = low * std.f64.sin(TAU * hz * t + 0.4)
+        for h in 2..9u64 { x += 4.0 / (h * h).to_f64() * std.f64.sin(TAU * hz * h.to_f64() * t + h.to_f64()) }
+        (0.2 * x * std.f64.exp(-3.0 * t) * std.f64.min(1.0, t * 200.0) * std.f64.min(1.0, (0.5 - t) * 100.0)).to_f32()
+    } for i in 0..each * notes.len()]
+}
+
+priv fn deep_plays(rate: f64, settings: [(u64, f64)], input: [f32]) -> Vec<f32> {
+    let d = device(DEEP, rate.to_f32(), settings)
+    let (l, r) = both(mut d, input)
+    assert l == r && d.latency() == 0
+    l
+}
+
+/// The strongest pitch between 15 and 145 Hz, and the share of the power that is not that tone.
+priv fn deep_pitch(xs: [f32], rate: f64) -> (f64, f64) {
+    let n = xs.len().to_f64()
+    // A window keeps the ends out.
+    let soft = [(xs[i].to_f64() * (0.5 - 0.5 * std.f64.cos(TAU * i.to_f64() / n))).to_f32() for i in 0..xs.len()]
+    let (hz, most) = (0.0f64, 0.0f64)
+    for step in [2.0f64, 0.1] {
+        let around = if step == 2.0 { 80.0 } else { hz }
+        for k in 0..66u64 {
+            let at = around + step * (k.to_f64() - 32.0)
+            let size = spectrum_at(soft, at, rate)
+            if size > most { most = size; hz = at }
+        }
+    }
+    let other = 0.0f64
+    for k in 0..20u64 { if k > 0 { other = std.num.max(other, spectrum_at(soft, hz + 12.0 * k.to_f64(), rate)) } }
+    (hz, other / most)
+}
+
+priv fn deep_lows(xs: [f32], rate: f64) -> Vec<f32> {
+    let (a, b) = (svf64_new(), svf64_new())
+    svf64_tune(mut a, rate, 80.0, DEEP_Q1)
+    svf64_tune(mut b, rate, 80.0, DEEP_Q2)
+    [{
+        let (once, _, _) = svf64_step(mut a, x.to_f64())
+        let (low, _, _) = svf64_step(mut b, once)
+        low.to_f32()
+    } for x in xs]
+}
+
+/// Every complete hit or note with a tone in range must keep at least its original power below 80 Hz. Also measure the weakest
+/// 50 ms of the transition from one sound to the next, and the gain across the whole phrase, in dB.
+priv fn deep_gained(before: [f32], after: [f32], rate: f64, every: f64, pitches: [f64]) -> (f64, f64) {
+    let (a, b) = (deep_lows(before, rate), deep_lows(after, rate))
+    let each = (every * rate).to_u64()
+    for i in 0..a.len() / each {
+        let at = i * each
+        let before_hit = power(a[at..at + each])
+        let after_hit = power(b[at..at + each])
+        // On notes outside the bass range only the tail of the preceding note is present. Limit any loss there to 0.1 dB.
+        if !pitches.is_empty() && (pitches[i] < 30.0 || pitches[i] > 100.0) {
+            assert after_hit >= before_hit * std.f64.pow(10.0, -0.1 / 10.0)
+        } else { assert after_hit >= before_hit }
+    }
+    let n = (0.05 * rate).to_u64()
+    let most = 0.0f64
+    for i in 0..a.len() / n { most = std.num.max(most, power(a[i * n..i * n + n])) }
+    let least = 100.0f64
+    for i in 0..4 * (a.len() / n) - 3 {
+        let at = i * n / 4
+        let was = power(a[at..at + n])
+        if was > 1.0e-4 * most { least = std.num.min(least, 10.0 * std.f64.log10(power(b[at..at + n]) / was)) }
+    }
+    (least, 10.0 * std.f64.log10(power(b) / power(a)))
+}
+
+test "the deep end adds one pure tone an octave below four notes of a bass, or at their pitch, at each rate" {
+    let notes = [65.41f64, 82.41, 110.0, 146.83]
+    for rate in [44_100.0f64, 48_000.0, 96_000.0] { for low in [1.0f64, 0.3] { for way in [catalog.DEEP_OCTAVE, catalog.DEEP_SAME] {
+        let input = deep_notes(rate, notes, low)
+        let out = deep_plays(rate, [(catalog.DEEP_WAY, way), (catalog.DEEP_LEVEL, 100.0), (catalog.DEEP_TO, 160.0), (catalog.DEEP_LISTEN, 1.0)], input)
+        for k in 0..notes.len() {
+            let at = (0.5 * rate).to_u64() * k
+            let (hz, rest) = deep_pitch(out[at + (0.12 * rate).to_u64()..at + (0.48 * rate).to_u64()], rate)
+            let want = if way == catalog.DEEP_OCTAVE { 0.5 * notes[k] } else { notes[k] }
+            // 0.3 Hz is what the search can tell apart here.
+            assert std.f64.abs(hz - want) < 0.3
+            assert rest < 0.03
+            // It is there after less than a tenth of a second.
+            assert peak(out[at + (0.07 * rate).to_u64()..at + (0.1 * rate).to_u64()]) > 0.05
+        }
+    } } }
+}
+
+test "a kick ends on its note, and outside the range nothing is added" {
+    for note in [24u32, 33, 38] {
+        let place = (note - catalog.DEEP_FIRST_KEY + 1).to_f64()
+        let want = 440.0 * std.f64.pow(2.0, (note.to_f64() - 69.0) / 12.0)
+        let input = deep_kicks(48_000.0, 1.0, 1.0, 50.0, 0.05)
+        let all = [(catalog.DEEP_WAY, catalog.DEEP_KICKS), (catalog.DEEP_NOTE, place), (catalog.DEEP_FALL, 2.0), (catalog.DEEP_LISTEN, 1.0)]
+        let (hz, rest) = deep_pitch(deep_plays(48_000.0, all, input)[14_400..], 48_000.0)
+        assert std.f64.abs(hz - want) < 0.15 && rest < 0.03
+    }
+    // Neither B0 below From nor D#2 above To may pull the tail outside the chosen range.
+    for note in [1.0f64, 17.0] {
+        let input = deep_kicks(48_000.0, 1.0, 1.0, 55.0, 0.05)
+        let settings = [(catalog.DEEP_WAY, catalog.DEEP_KICKS), (catalog.DEEP_NOTE, note), (catalog.DEEP_FALL, 2.0),
+            (catalog.DEEP_FROM, 40.0), (catalog.DEEP_TO, 65.0), (catalog.DEEP_LISTEN, 1.0)]
+        let (hz, _) = deep_pitch(deep_plays(48_000.0, settings, input)[14_400..], 48_000.0)
+        assert hz > 40.0 && hz < 65.0
+    }
+    // Half of 41.2 Hz is below 30 Hz, and half of 196 Hz above 80 Hz.
+    for hz in [41.2f64, 196.0] {
+        let input = deep_notes(48_000.0, [hz, hz], 1.0)
+        assert deep_plays(48_000.0, [], input) == input
+    }
+    // A snare, and a kick that is too quiet.
+    let snare = deep_kicks(48_000.0, 1.0, 0.5, 200.0, 0.08)
+    let quiet = [x * 0.01 for x in deep_kicks(48_000.0, 1.0, 0.5, 50.0, 0.08)]
+    assert peak(deep_plays(48_000.0, [(catalog.DEEP_WAY, catalog.DEEP_KICKS), (catalog.DEEP_LISTEN, 1.0)], snare)) < 0.01
+    assert deep_plays(48_000.0, [(catalog.DEEP_WAY, catalog.DEEP_KICKS), (catalog.DEEP_ABOVE, -30.0)], quiet) == quiet
+}
+
+test "the deep end does not cancel the lows of a kick or a bass" {
+    for (rate, every) in [(48_000.0f64, 0.5f64), (48_000.0, 0.23), (44_100.0, 0.5), (96_000.0, 0.5)] {
+        // A slow song has every pitch and note, a fast one and other rates have some.
+        for note in [0.0f64, 4.0, 11.0, 17.0] { for last in [42.0f64, 50.0, 60.0, 75.0] { for body in [0.05f64, 0.2] {
+            if (every < 0.5 || rate != 48_000.0) && (note == 4.0 || last == 50.0) { continue }
+            let input = deep_kicks(rate, 1.2, every, last, body)
+            let out = deep_plays(rate, [(catalog.DEEP_WAY, catalog.DEEP_KICKS), (catalog.DEEP_LEVEL, 100.0), (catalog.DEEP_FALL, 0.6), (catalog.DEEP_NOTE, note), (catalog.DEEP_TO, 90.0)], input)
+            let (least, all) = deep_gained(input, out, rate, every, [])
+            // Where hits follow fast, the old tone and the new kick share a few milliseconds.
+            assert least > if every < 0.5 { -0.5 } else { -0.2 }
+            assert all > 4.5
+        } } }
+    }
+    for way in [catalog.DEEP_OCTAVE, catalog.DEEP_SAME] { for low in [1.0f64, 0.3, 0.1] {
+        let notes = [41.2f64, 65.41, 82.41, 98.0, 110.0, 146.83, 55.0, 73.42]
+        let pitches = [if way == catalog.DEEP_OCTAVE { hz * 0.5 } else { hz } for hz in notes]
+        let input = deep_notes(48_000.0, notes, low)
+        let out = deep_plays(48_000.0, [(catalog.DEEP_WAY, way), (catalog.DEEP_LEVEL, 100.0), (catalog.DEEP_TO, 100.0)], input)
+        let (least, all) = deep_gained(input, out, 48_000.0, 0.5, pitches)
+        assert least > -0.5 && all > 2.0
+    } }
+}
+
+test "silence stays silent, and after the last kick the deep end does too" {
+    for way in [0.0f64, 1.0, 2.0] {
+        let d = device(DEEP, RATE, [(catalog.DEEP_WAY, way)])
+        let (l, r) = both(mut d, silence(48_000))
+        assert peak(l) == 0.0 && peak(r) == 0.0
+        let (a, _) = both(mut d, deep_kicks(48_000.0, 0.5, 0.5, 60.0, 0.1))
+        let (b, _) = both(mut d, silence(96_000))
+        assert peak(a) > 0.1 && peak(b[72_000..]) == 0.0
+    }
+}
+
+test "both sides get the same tone, whatever each of them had" {
+    let input = deep_kicks(48_000.0, 1.0, 0.5, 50.0, 0.1)
+    let d = device(DEEP, RATE, [(catalog.DEEP_WAY, catalog.DEEP_KICKS)])
+    let (l, r) = (input.clone(), silence(input.len()))
+    play(mut d, mut l, mut r, 512)
+    for i in 0..input.len() { assert (l[i] - input[i] - r[i]).abs() < 1.0e-6 }
+    assert peak(r) > 0.05
+}
+
+test "blocks of 1 to 4096 frames give the same deep end at each rate" {
+    for rate in [44_100.0f64, 48_000.0, 96_000.0] { for way in [0.0f64, 1.0, 2.0] {
+        let input = if way == 2.0 { deep_kicks(rate, 0.6, 0.3, 50.0, 0.1) } else { deep_notes(rate, [73.42, 98.0], 0.5) }
+        let results: Vec<Vec<f32>> = []
+        for block in [4096u64, 1, 37, 128] {
+            let d = device(DEEP, rate.to_f32(), [(catalog.DEEP_WAY, way), (catalog.DEEP_TO, 110.0)])
+            let (l, r) = (input.clone(), input.clone())
+            play(mut d, mut l, mut r, block)
+            results.push(l)
+        }
+        assert results[0] != input && results[1] == results[0] && results[2] == results[0] && results[3] == results[0]
+    } }
+}
+
+test "ten seconds of noise at full level stay in range with every setting of the deep end at its ends" {
+    let list = params(DEEP)
+    let input = noise(480_000, 1.0, 59)
+    for i in 0..list.len() + 1 { for high in [false, true] {
+        let d = device(DEEP, RATE, [(catalog.DEEP_WAY, 2.0)])
+        // The last round has them all at their ends.
+        for j in 0..list.len() { if j == i || i == list.len() { assert d.set(j.to_u32(), if high { list[j].max } else { list[j].min }) } }
+        let (l, r) = both(mut d, input)
+        assert peak(l) <= 5.0 && l == r
+    } }
+}
+
+test "the time of the deep end per 128 frames beside the reverb" {
+    let input = deep_notes(48_000.0, [73.42, 98.0], 0.5)
+    let took: Vec<f64> = []
+    for (kind, way) in [(DEEP, 0.0f64), (DEEP, 2.0), (REVERB, 0.0)] {
+        let d = device(kind, RATE, [(0, way + if kind == REVERB { 50.0 } else { 0.0 })])
+        let (l, r) = (input.clone(), input.clone())
+        let start = std.perf.now_ns()
+        play(mut d, mut l, mut r, 128)
+        took.push((std.perf.now_ns() - start).to_f64() / (input.len() / 128).to_f64())
+    }
+    let _ = dbg("TIMING 128 frames at 48 kHz: bass ${took[0]} ns, kicks ${took[1]} ns, reverb ${took[2]} ns")
+    // Tests run without optimisation, on busy computers.
+    assert took[0] < 3.0 * took[2] && took[1] < 3.0 * took[2]
+}
