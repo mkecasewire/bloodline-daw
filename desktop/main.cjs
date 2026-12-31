@@ -76,6 +76,7 @@ else {
     defaultSession.setPermissionRequestHandler((page, name, done) => done(ours(page?.getURL()) && ALLOWED.has(name)))
     defaultSession.setPermissionCheckHandler((page, name, origin) => ours(origin.replace(/\/$/, '')) && ALLOWED.has(name))
     answer('about', () => ({ version: app.getVersion(), system: process.platform }))
+    answer('copies', require('./copies.cjs').createCopies({ app, dialog, shell }))
     open()
   })
 }

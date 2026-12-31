@@ -47,6 +47,7 @@ import { createLayerKeys, layerChains } from './layers.js'
 import { createLivePlay } from './live-play.js'
 import { toAudioTime } from './note-input.js'
 import { convertPluginSettings, decodeSetFile, findOnComputer, unpackSet } from './live-set.js'
+import { desktopCopies } from './desktop.js'
 import { canCopy, COPIES, createCopyReminder, createFolderCopies } from './folder-copies.js'
 import { createLiveSets, indexOf, listed, walk } from './live-sets.js'
 import { createHold } from './hold.js'
@@ -213,6 +214,7 @@ const EFFECT = {
   secondHas: 302,
   keepStorage: 43,
   folderCopies: 299,
+  showCopy: 468,
   settingsFile: 372,
   controllers: 92,
   controllerLearn: 93,
@@ -2571,6 +2573,8 @@ function perform(effect, argument) {
       return argument ? enqueue(() => makeRoom(argument), 0) : settle(saveNow().then(() => tellSpace()))
     case EFFECT.keepStorage:
       return settle(keepStorage())
+    case EFFECT.showCopy:
+      return settle(folderCopies.show(argument || store.song()))
     case EFFECT.folderCopies:
       return settle([() => folderCopies?.choose(), () => folderCopies?.again(), () => folderCopies?.stop(), async () => saveCopy()][argument]())
     case EFFECT.findCompanion:
@@ -5549,6 +5553,14 @@ async function readSongFile(file) {
 async function openProjectFile(file, wanted) {
   cancelDemo()
   try {
+    if (desktopCopies) {
+      const original = await folderCopies?.original(file)
+      if (original === null || !wanted()) return
+      if (original) {
+        if (original !== store.song()) await openSong(original, wanted)
+        return
+      }
+    }
     const checked = await readSongFile(file)
     if (wanted() && await openChecked(file.name, checked)) {
       ui.exports.app_file_saved(ui.handle, ui.exports.app_revision(ui.handle))
@@ -6542,7 +6554,7 @@ async function songs(effect, id, wanted) {
 async function startCopies() {
   const tell = (state, text) => {
     if (appFailed) return
-    lend(ui.exports, [new TextEncoder().encode(text)], (ptr, n) => ui.exports.app_folder_copies(ui.handle, state, ptr, n))
+    lend(ui.exports, [new TextEncoder().encode(text)], (ptr, n) => ui.exports.app_folder_copies(ui.handle, state + (desktopCopies ? 8 : 0), ptr, n))
     ui.wake()
   }
   if (!canCopy()) {
