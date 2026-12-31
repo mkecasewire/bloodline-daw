@@ -63,6 +63,7 @@ priv struct Voice {
     fading: bool = false
     fade: f64 = 1.0
     key: u32 = 0
+    note: NoteFacts = NoteFacts {}
     /// Counts key presses, so the zones of one press share it.
     press: u64 = 0
     /// Ticks since it started.
@@ -116,6 +117,8 @@ struct Sampled {
     /// The keys that are down, how hard they were hit, whether by hand, and when.
     down: [bool; 128] = [false; 128]
     strength: [u8; 128] = [0; 128]
+    /// What motions know of the last press of each key.
+    hits: [NoteFacts; 128] = [NoteFacts {}; 128]
     /// Where the tuning puts each key, for the sounds when it goes up.
     places: [f64; 128] = [0.0; 128]
     by_hand: [bool; 128] = [false; 128]
@@ -290,13 +293,14 @@ fn Sampled.listen(mut s: Sampled, mut values: Values, sound: bool) {
     }
 }
 
-fn Sampled.press(mut s: Sampled, key: u32, place: f64, velocity: f64, live: bool, mut values: Values) {
+fn Sampled.press(mut s: Sampled, key: u32, place: f64, velocity: f64, struck: NoteFacts, live: bool, mut values: Values) {
     if velocity <= 0.0 || s.zones.is_empty() { return }
     s.lift(key, mut values)
     s.switch_to(key)
     let k = key.to_u64()
     let turn = s.turns[k]
     s.turns[k] = turn + 1
+    s.hits[k] = struck
     let loud = std.f64.clamp(std.f64.round(velocity * 127.0), 1.0, 127.0).to_u8()
     let joined = false
     for i in 0..128u64 { if s.down[i] && !s.switches[i] { joined = true } }
@@ -324,6 +328,7 @@ priv fn Sampled.sound(mut s: Sampled, hit: multisample.Hit, key: u32, place: f64
     let z: view multisample.Zone = s.zones[hit.zone].zone
     let pitch = if place == key.to_f64() { hit.speed } else { hit.speed * std.f64.exp2((place - key.to_f64()) * z.key_track / 1200.0) }
     let v = Voice {
+        note: if key < 128 { s.hits[key.to_u64()] } else { NoteFacts {} }
         used: true, held: !moment.release, live, key, press: s.presses, zone: hit.zone, pitch
         pos: s.zones[hit.zone].start, opening: if s.zones[hit.zone].start > 0.0 { 0.0 } else { 1.0 }
         // `hit.gain` follows velocity in full.
@@ -346,7 +351,7 @@ priv fn Sampled.sound(mut s: Sampled, hit: multisample.Hit, key: u32, place: f64
         v.motion.tilt = f.key_track * (if key == NO_KEY { 0.0 } else { key.to_f64() - f.key_center }) + f.velocity * loud.to_f64() / 127.0
     }
     if z.pitch_depth != 0.0 { v.motion.lift = opened(z.pitch_envelope, s.rate) }
-    values.enter(SAMPLED, key, 0)
+    values.enter(SAMPLED, key, v.note, 0)
     s.aim(mut v, values)
     values.leave()
     s.voices[slot] = v
@@ -479,7 +484,7 @@ fn Sampled.tick(mut s: Sampled, mut values: Values) {
         if !s.zones[v.zone].open && s.zones[v.zone].zone.filter is .Some(f) { sweep(mut v.sweep, f.envelope, s.rate) }
         if s.zones[v.zone].zone.pitch_depth != 0.0 { sweep(mut v.motion.lift, s.zones[v.zone].zone.pitch_envelope, s.rate) }
         v.age += 1
-        values.enter(SAMPLED, v.key, v.age)
+        values.enter(SAMPLED, v.key, v.note, v.age)
         s.aim(mut v, values)
         values.leave()
         s.voices[i] = v

@@ -218,9 +218,23 @@ Words such as "rit." and "rall." slow the tempo down to three quarters until "a 
 Tremolos, slides, cue notes, a fermata over a bar line and other written words are not played. The preview and the
 status line count them. A file can be up to 32 MB, and 20,000 bars with its repeats.
 
+## Paste a tune in ABC notation
+
+Many websites have folk tunes as a few lines of text that begin with `X:` and `T:`. Copy the whole text and press **Ctrl+V** in an
+empty song. In a song with clips, press **Ctrl+K**, choose [Paste a tune in ABC notation…](app) and paste into the field. You
+can also drop an `.abc` file, or choose one with **Import sheet music…**.
+
+- If the text holds several tunes, click the one you want. **All tunes** goes back to the list.
+- The preview shows what comes in and what is left out. **Import** adds it in one step, and one **Undo** takes it back.
+- Each voice becomes a track, with repeats and endings played out. The chord names go on the [chord track](notes.md), and the words
+  into the lyrics. An empty song also takes the tempo, time signature and key.
+- **Play the chords too** adds a guitar and a bass that follow the chord names.
+
+Grace notes, ornaments, jumps such as D.C. and instructions for printing do not come in. A tune without a tempo plays at 120 BPM.
+
 ## Import from Guitar Pro
 
-Choose **Import › Import Guitar Pro…** or drop a `.gp3`, `.gp4`, `.gp5`, `.gpx` or `.gp` file on the arrangement. Each track with
+Choose **Other programs › Import Guitar Pro…** or drop a `.gp3`, `.gp4`, `.gp5`, `.gpx` or `.gp` file on the arrangement. Each track with
 notes gets its own track, with the nearest of our instruments. Drums play the drum machine. Repeats with their endings are
 written out, and jumps such as Da Capo, Dal Segno, Coda and Fine are followed. Tempo and time signature come
 along as from a MIDI file, and section names become named parts of the song.
@@ -241,7 +255,7 @@ Session View, note clips, automation, your VST3 plugins and the closest effects 
 
 Import makes a new song. The one you have open stays in **Project › Songs…** in the project menu.
 
-1. Open the project menu and choose **Import › Import REAPER project…**. Select one `.rpp`
+1. Open the project menu and choose **Other programs › Import REAPER project…**. Select one `.rpp`
    file, optionally with its recordings, or a ZIP containing the project. You can also
    drop the project and audio together or drop the folder that holds them.
 2. Check the list of recordings and import notes. Use **Add recordings** or
@@ -273,7 +287,7 @@ choose the project and then its audio folder.
 
 ## Import an Audacity project
 
-Choose **Import › Import Audacity project…** in the project menu, or drop the project on the window. Import makes a new song. The one
+Choose **Other programs › Import Audacity project…** in the project menu, or drop the project on the window. Import makes a new song. The one
 you have open stays in **Songs…**.
 
 - **Audacity 3 and 4:** choose the `.aup3` or `.aup4` file. It holds everything. Close it in Audacity first.
@@ -290,9 +304,48 @@ first if you need them. Audio that is missing stays silent, and **What the impor
 The project file itself can be very large, because only the audio in use is read, piece by piece. That audio must fit in the
 memory of the browser.
 
+## Import an AAF session
+
+Pro Tools, Logic, Cubase, Premiere, Media Composer and others can export a session as an AAF file. Choose **Other programs › Import AAF
+session…** in the project menu, or drop the file on the window. Import makes a new song. The one you have open stays in **Songs…**.
+
+1. Export the AAF with its audio inside if the other program offers that ("embedded" or "encapsulated"), as WAV or AIFF.
+   If the audio lies beside the session, drop the session and the audio files together, or use **Choose files…** in the preview.
+2. The preview shows the tracks, clips, markers and length, the time of day at which the timeline begins, and what stays behind.
+3. Click **Import**.
+
+Clips keep their names, places, hidden ends, fades, crossfades and gain. Volume that moves becomes a [level line](arrangement.md) on
+each clip, with up to 32 points. Constant pan of a whole track comes along. Two mono recordings that are the sides of a stereo track
+become one stereo recording, and markers become named parts of the song.
+
+An AAF file has no tempo, so the song gets 120 beats a minute, and clips lie where they were in time. The song begins at 0:
+the time of day stays in **What the import changed…** in the project menu.
+
+Not read: pictures, plugin effects, sends, mute and solo, pan that moves, clips that play at another speed, and audio in MXF files.
+The curves of fades are not kept, and recordings with more than two channels are mixed to stereo. A clip that uses only the third or a
+later channel of a recording stays out, and the list says so. Old OMF files cannot be opened.
+
+## Import an Ardour session
+
+Choose **Other programs › Import Ardour session…** in the project menu and select the folder of the session, or drop that folder on the window. It
+needs the `.ardour` file and the `interchange` folder beside it. Sessions of Ardour 3 and newer open. If a folder has snapshots, the one
+with the name of the folder opens. Import makes a new song. The one you have open stays in **Songs…**.
+
+The preview lists the recordings, which of them are missing, and what stays behind. What comes along:
+
+- Tracks and buses with their names, colours, volume, pan, mute and solo. A bus becomes a group of the tracks that only play through it,
+  or a return if sends reach it.
+- Regions with their place, their start inside the file, level and fades. Where regions lie in layers, you hear the top one, and the lower
+  ones are cut where it covers them. A fade at its ends becomes a crossfade.
+- MIDI regions with their notes and controllers, markers and ranges, the loop, tempo and meter with their changes.
+- Plugins as missing plugins with their names, but without their settings. [Plugins](plugins.md) explains how to replace them.
+
+Muted regions, automation, level lines of regions, VCA faders and more than two channels stay behind. Export those parts from Ardour as
+audio first if you need them.
+
 ## Import an LMMS project
 
-Choose **Import › Import LMMS project…** in the project menu and select one `.mmp` or `.mmpz` file, or drop it on the window.
+Choose **Other programs › Import LMMS project…** in the project menu and select one `.mmp` or `.mmpz` file, or drop it on the window.
 You can bring its recordings along: select or drop them with the project, drop the folder that holds them, or a ZIP of it.
 
 1. The preview lists the recordings that the project names, and what changes or stays behind. LMMS often names a file only by its
@@ -312,7 +365,7 @@ project file stay behind. A project can be up to 64 MiB when unpacked and hold 2
 
 ## Open a tracker module
 
-Choose **Import › Import tracker module…** in the project menu, or drop a `.mod`, `.xm`, `.it` or `.s3m` file on the window. Bloodline shows
+Choose **Other programs › Import tracker module…** in the project menu, or drop a `.mod`, `.xm`, `.it` or `.s3m` file on the window. Bloodline shows
 its length, channels, samples and what cannot come along. Choose **Import** to open it as a new song.
 
 - Every instrument that plays gets a track with its samples, loops, volumes and tuning. The volume envelopes of XM and IT become
@@ -325,7 +378,7 @@ its length, channels, samples and what cannot come along. Choose **Import** to o
 
 ## Import a DAWproject
 
-Choose **Import › Import DAWproject…** in the project menu, or drop a `.dawproject` file (or a folder containing one) on the window. Bloodline opens a preview showing the tracks, clips, length, markers, audio status, and anything left out. Choose **Import** to open it as a new song.
+Choose **Other programs › Import DAWproject…** in the project menu, or drop a `.dawproject` file (or a folder containing one) on the window. Bloodline opens a preview showing the tracks, clips, length, markers, audio status, and anything left out. Choose **Import** to open it as a new song.
 
 The mix comes along too:
 
@@ -334,14 +387,14 @@ The mix comes along too:
 - Equalisers, compressors, noise gates and limiters that the program saved in the standard form of the format. An equaliser with more than
   four bands becomes several. Bloodline's limiter has no gain of its own, and band pass and notch bands are left out.
 
-Other effects and plugins are left out, and the preview says how many. **Save as DAWproject** writes the same things;
+Tracks with notes play our Synth; choose other instruments afterwards. Other effects and plugins are left out, and the preview says how many. **Save as DAWproject** writes the same things;
 curves become short straight lines, and the message at the end counts what was left out.
 
 Audio is read one file at a time so large projects stay within memory. Damaged files are refused without changing the open song. To save a song as `.dawproject` with instrument, frozen, and stretched audio, see [Export](export.md).
 
 ## Open a Renoise song
 
-Drop an **.xrns** file on the page or choose **Import › Import Renoise song…** in the project menu.
+Drop an **.xrns** file on the page or choose **Other programs › Import Renoise song…** in the project menu.
 The preview lists the sample slots it found, missing recordings and devices left out. Click **Import** to
 make a new song. The current song stays in **Songs**.
 

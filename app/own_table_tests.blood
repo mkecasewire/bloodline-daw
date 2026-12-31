@@ -34,7 +34,7 @@ test "a table goes to its oscillator as one undo step, and the host keeps its au
     assert d.samples[0] != 0 && d.samples[1] == 0 && d.params[catalog.WT_TABLE_A.to_u64()] == 20.0
     assert r.m.song.sample(d.samples[0]) is .Some(s) && s.complete() && s.frames == 8 * 2048 && s.rate == 65_535.0 && s.name == "Soft"
     assert asked(mut r) == "297:${d.samples[0]}" && r.m.menu is .None
-    let made = if r.m.table.made is .Some(x) { x.1.clone() } else { [] }
+    let made = if r.m.table.made.len() == 1 { r.m.table.made[0].1.clone() } else { [] }
     assert made == waves
     // It is not in the list of recordings, and saving it as a file asks for the same one.
     r.m.list_files()

@@ -19,7 +19,7 @@ test "transitions preset chords have similar loudness" {
     let ok = true
     for index in 0..catalog.preset_count(TRANSITIONS) {
         let i = make(TRANSITIONS, 48_000.0)
-        let .Some(sound) = catalog.preset(TRANSITIONS, index) else { assert false; return }
+        let .Some(sound) = catalog.first_preset(TRANSITIONS, index) else { assert false; return }
         for k in 0..sound.values.len() { assert i.set(k.to_u32(), sound.values[k]) }
         for key in [57u32, 60, 64, 69] {
             assert i.note_on(key, 0.8)

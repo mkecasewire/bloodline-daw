@@ -281,3 +281,24 @@ test "filter factory presets all load and stay finite" {
         for i in 0..2048 { assert l[i].abs() <= 16.0 && r[i].abs() <= 16.0 }
     }
 }
+
+/// The sharpest corner in the 30 ms after a setting of a device changes while a low tone plays, and the device after that.
+priv fn corner_after(mut d: Device, index: u32, value: f64) -> f64 {
+    let l = sine(9600, 110.0, 0.5, RATE.to_f64())
+    let r = l.clone()
+    play(mut d, mut l[0..4800], mut r[0..4800], 128)
+    assert d.set(index, value)
+    play(mut d, mut l[4800..9600], mut r[4800..9600], 128)
+    let most = 0.0f64
+    for i in 4800u64..6240 { most = std.num.max(most, std.f64.abs((l[i] - 2.0 * l[i - 1] + l[i - 2]).to_f64())) }
+    most
+}
+
+test "a new type or slope of the filter comes in without a click" {
+    for (kind, slope) in [(0.0f64, 0.0f64), (0.0, 1.0), (2.0, 0.0)] {
+        for (index, value) in [(catalog.FLT_TYPE.to_u32(), 1.0f64), (catalog.FLT_TYPE.to_u32(), 4.0), (catalog.FLT_SLOPE.to_u32(), 1.0 - slope)] {
+            let d = device(FILTER, RATE, [(catalog.FLT_TYPE, kind), (catalog.FLT_SLOPE, slope), (catalog.FLT_CUTOFF, 400.0), (catalog.FLT_MIX, 100.0)])
+            assert corner_after(mut d, index, value) < 0.002
+        }
+    }
+}

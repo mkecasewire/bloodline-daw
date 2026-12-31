@@ -56,6 +56,10 @@ less background sound.
 | Remove notes | Select them and press Delete or Backspace. |
 | See more | Use **Zoom +** and **Zoom −**. Scroll with the wheel, use Shift+wheel to move sideways or Ctrl+wheel to zoom. |
 
+Press **Shift+W** to see the whole clip again, or find [Show the whole clip](app) with **Ctrl+K**. A clip that was
+whole in view stays so when you make it longer in the arrangement. If you repeat it there with
+**Alt+Shift+drag**, the editor stays on it. Click a copy to open that one.
+
 Drag beyond the edge to scroll as you work. Playback cuts a note short if it
 reaches the clip boundary or another note of the same pitch.
 
@@ -124,6 +128,12 @@ is in the way, or you are editing a launcher clip, Step by step stops and tells 
 Each step counts as one undo step (**Ctrl+Z**). Step by step ends when you turn it off, start
 playback, or close the editor.
 
+## Fill a row with hits
+
+On a track with a drum machine or a sampled drum kit, turn on **Draw** and drag along a row. Every step of the grid gets a hit,
+and those that are there stay as they are. The whole drag is one step to undo. For one long hit, hold **Alt** while you
+drag, or drag the right end of a hit. Other instruments always draw one long note.
+
 ## Change a drum clip as steps
 
 Open the notes of a clip on a track with a drum machine or a sampled drum kit, and click **Steps** at the top of the
@@ -151,6 +161,25 @@ With the keyboard, the arrows choose a step and **Enter** sets or clears it. **C
 | **Shift+Left**, **Shift+Right** | timing |
 | **1**, **2**, **3**, **4**, **6** | hits |
 | **Delete** | clears the step |
+
+## Add fills and breaks to a beat
+
+A beat that never changes tires after eight bars. Right-click a drum clip and choose **Notes › Add a fill…** ([Add a fill…](app) for the
+selected clip).
+
+1. Choose how long the fill is and how busy.
+2. Press **Listen** beside one of the six suggestions. The song plays from a bar before it, with the fill in place.
+   **Other fills** makes six new ones.
+3. Press **Add fill**. It replaces what the beat has in that place.
+
+The fills use the drums of your kit, and take over the swing and the strength of the beat. After a fill comes a crash on the
+first beat, if the kit has one, also in the clip that follows unless that is a linked copy.
+
+- **Every 4, 8 or 16 bars** puts a different fill at the end of each group of bars, counted from the start of the clip.
+- **Leave something out** does the opposite: only the kick or only the hats go on for a moment.
+- If the clip has linked copies, choose whether all of them change or only this one.
+
+A plugin needs names for its keys first, or a kick and a snare on the usual keys. See **Name the keys** above.
 
 ## Enter exact values
 
@@ -504,7 +533,16 @@ their place in the song.
 - **Ctrl+Left** and **Ctrl+Right** go from note to note through all clips. A screen reader says which clip a note is in.
 - [Linked copies](arrangement.md) change together. Only one of them shows what is selected.
 
-**Change notes…**, the wheels and **Play only one** work on the active clip.
+- **Change notes…** takes the selected notes of all clips, and you hear all of them before you choose **Apply**. Each clip is
+  changed for itself: an arpeggio starts anew in each, and **Reverse** turns each around on its own.
+  A **Second voice** set to **On a new track** gets one new track for each track with a melody.
+- With nothing selected, the buttons say **Quantise all** and **Change all…** and take every note of all open clips.
+- **Play only one** makes one group in each clip that has two or more selected notes.
+- The strip under the notes shows the velocities, chances, bends and pressure of the other clips fainter. Draw where another clip
+  lies, and that one becomes active. A stroke with nothing selected goes on through the clips of the track.
+- Clips on a [frozen track](arrangement.md) stay as they are, and the line at the bottom names the track.
+
+**Draw pitch**, **Slide to next note** and **Straighten pitch** work on the active clip.
 
 ## Switch panels
 
