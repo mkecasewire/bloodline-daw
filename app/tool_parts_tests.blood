@@ -192,6 +192,7 @@ test "a recording with nothing to clean is left out and named, whether it is the
 
     let (q, those, _) = two_recordings()
     open_tool(mut q, "Clean up…")
+    let before = q.m.song.project().to_owned()
     job_progress(mut q.m, 1.0)
     tool_action(mut q.m, .Apply)
     assert made_part(mut q, 4.0) && q.m.tool.clip == those[1]
@@ -200,7 +201,5 @@ test "a recording with nothing to clean is left out and named, whether it is the
     job_progress(mut q.m, -2.0)
     assert q.m.menu is .Cleanup && q.m.tool.idle && q.m.notice.contains("“Two” at 3.1.1")
     assert q.m.song.clip(those[0]) is .Some(c) && q.m.song.sample(c.sample) is .Some(x) && x.name == "Made"
-    let _ = on(mut q.m, .Escape, ui.Cmds.new())
-    q.key(CTRL, 122.0)
-    assert q.m.song.project().clips.view_of().all({ c => old.clips.view_of().any({ d => d == c }) })
+    assert q.m.song.undo() && q.m.song.project().to_owned() == before
 }
