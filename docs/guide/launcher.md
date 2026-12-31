@@ -190,6 +190,7 @@ You hear it in your headphones and Main does not have it. Choose it again to let
 - Mark a group to hear all its tracks together with the effects and volume of the group. Sends from those tracks and the
   group go to your headphones through any returns they have to themselves.
 - If the audience also uses a return, only their sends go through it. You hear your group without that return's effects.
+- A copy of a marked track is marked too, and so is a loop that you keep from its **Looper**.
 - A track marked on its own plays without its sends. You can also mark a return. When a cell that is not marked takes over
   on the same track, the notes and echoes of the marked one end at once, so that nobody else hears them.
 

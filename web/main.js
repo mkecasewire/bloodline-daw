@@ -2288,6 +2288,8 @@ function perform(effect, argument) {
       if (stretches.busy()) stretches.sync()
       return playSong(argument)
     case EFFECT.stop:
+      // Only the waiting for sound ends. The song stood still, and a loop of the Looper plays on.
+      if (take?.waits && !songPlaying) return soundWait.stop()
       releaseHardware()
       problems.step('stop')
       problems.playing(false)
