@@ -29,6 +29,9 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   it plays. [Save as REAPER project…](app) Read more in [Export](export.md).
 - **Build a beat in rounds on a plugin or a hardware synth.** With **Add to the clip**, VST3 instruments and synths outside the computer
   now play what you added in the rounds before, while you go on recording. Read more in [Recording](recording.md).
+- **Let the drummer play in five, six, seven or twelve.** In 5/4, 6/8, 7/8 and 12/8 its styles have beats and fills of their own, and it
+  changes along with the time signature. **Drum steps** has as many steps as the bar, marks groups such as 3+2+2 and lists the styles that fit first.
+  [Drummer…](app) Read more in [Ideas, drummer and drum steps](ideas.md).
 - **Listen on headphones while the room hears the mix.** Choose a [Second output…](app) for the click, and mark tracks and cells
   with **Listen first** to hear them before the audience does. Read more in [Launching loops](launcher.md).
 - **Change a loop in the launcher while it plays.** Right-click a cell of notes and open **Notes**: add a fill, quantise, vary, strum, make

@@ -3081,7 +3081,7 @@ async function importSample(name, { rate, channels }, begun = () => {}) {
 function addSteps({ steps, bars, meter, swing, grid }) {
   const placed = lend(ui.exports, [grid], (ptr, n) =>
     ui.exports.app_steps_add(ui.handle, steps, bars, meter, swing, ptr, n))
-  if (!placed) throw Error('Check the meter, recording and available tracks and try again.')
+  if (!placed) throw Error('Check the recording and the available tracks. If the start marker is in another time signature now, open Drum steps again.')
   ui.wake()
 }
 
