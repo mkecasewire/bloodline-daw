@@ -11,6 +11,7 @@ Every change is marked with a `Bloodline:` comment. To update, copy the new file
 |---|---|---|
 | `window.js` | `openWindow` also returns `exports` and `handle` | the page calls the `app_*` functions |
 | `host.js` | `start({ wasmUrl, onFrame })` returns `{ exports, handle, wake }` and does not run by itself | same |
+| `host.js` | an empty text field shows no label as a placeholder | the app draws its own hint in the same place |
 | `host.js` | pointer events carry Shift, Ctrl, Alt, Cmd and the right button (1 in bits 16–17). Suppress the native context menu outside text fields | let the app show its own menus |
 | `host.js` | sends the shortcuts that `app_shortcuts` lists (`listenFor`, `shortcutCode`), except in text fields; the browser keeps all others. A letter of another layout counts as the one printed on that key, and held keys repeat only for a few | the app's table of commands decides, and a person can change it; the stock host drops keys with Ctrl or Alt, Home, Delete and the arrows |
 | `host.js` | in text fields, only shortcuts with a 1 or 2 in that list reach the app, and in those of a menu also Up, Down and the page keys (`worksWhileTyping`) | the search opens from anywhere, and its list is chosen from while typing |

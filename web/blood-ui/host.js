@@ -773,10 +773,7 @@ export function semantics(
         const readOnly = !!(c.flags & A11Y_FLAG.readOnly)
         if (input) {
           if (b.readOnly !== readOnly) b.readOnly = readOnly
-          // Match View.field: empty editable fields show their label as hint;
-          // read-only fields stay blank. A11yNode carries field_label only.
-          const placeholder = readOnly ? '' : (c.name ?? '')
-          if (b.placeholder !== placeholder) b.placeholder = placeholder
+          // Bloodline: no label as a placeholder. The app draws its own hints.
         }
         if (b.ariaLabel !== c.name) b.ariaLabel = c.name
         if (input) b.syncEditor(c, frame)
