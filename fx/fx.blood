@@ -117,6 +117,8 @@ pub const TAPS: u32 = catalog.TAPS
 pub const LOOPER: u32 = catalog.LOOPER
 /// Plays captures of amps and pedals.
 pub const AMPCAP: u32 = catalog.AMPCAP
+/// Turns and delays the waves so that two recordings of one sound add up.
+pub const PHASEFIT: u32 = catalog.PHASEFIT
 /// Every kind, in menu order.
 pub const KINDS: [u32; 55] = catalog.EFFECTS
 
@@ -153,6 +155,7 @@ priv enum Unit {
     TransientShaper(TransientShaper)
     WoodenBody(WoodenBody)
     Looper(Looper)
+    PhaseFit(PhaseFit)
     Glitch(glitch.Device, f64)
     DynamicEq(dyneq.Device)
     Room(Room)
@@ -240,6 +243,7 @@ pub fn Device.new(kind: u32, rate: f32) -> Option<Device> {
         catalog.STEREO_TOOL => .StereoTool(new_stereo_tool(hz))
         catalog.BODY => .WoodenBody(new_wooden_body(hz))
         catalog.LOOPER => .Looper(new_looper(hz))
+        catalog.PHASEFIT => .PhaseFit(new_phase_fit(hz))
         catalog.TRANSIENT_SHAPER => .TransientShaper(new_transient_shaper(hz))
         catalog.GLITCH => {
             let .Some(u) = move glitch.Device.new(rate) else { return .None }
@@ -394,6 +398,10 @@ pub fn Device.set(mut d: Device, index: u32, value: f64) -> bool {
         .Looper(u) => {
             looper_set(mut u, i, value, snap)
             d.unit = .Looper(move u)
+        }
+        .PhaseFit(u) => {
+            phase_fit_set(mut u, i, value, snap)
+            d.unit = .PhaseFit(move u)
         }
         .TransientShaper(u) => {
             transient_shaper_set(mut u, i, value, snap)
@@ -762,6 +770,10 @@ pub fn Device.process_at(mut d: Device, mut left: [f32], mut right: [f32], beat:
             looper_process(mut u, mut left, mut right)
             d.unit = .Looper(move u)
         }
+        .PhaseFit(u) => {
+            phase_fit_process(mut u, mut left, mut right)
+            d.unit = .PhaseFit(move u)
+        }
         .TransientShaper(u) => {
             transient_shaper_process(mut u, mut left, mut right)
             d.unit = .TransientShaper(move u)
@@ -979,6 +991,11 @@ pub fn Device.process_keyed(mut d: Device, mut left: [f32], mut right: [f32], ke
             steady_level_process(mut u, mut left, mut right, .Some((key_left, key_right)))
             d.unit = .SteadyLevel(move u)
         }
+        // It only follows the key to be fitted to it; see `PhaseEar`.
+        .PhaseFit(u) => {
+            phase_fit_process(mut u, mut left, mut right)
+            d.unit = .PhaseFit(move u)
+        }
         other => { d.unit = move other }
     }
 }
@@ -1048,6 +1065,10 @@ pub fn Device.reset(mut d: Device) {
         .WoodenBody(u) => {
             wooden_body_reset(mut u)
             d.unit = .WoodenBody(move u)
+        }
+        .PhaseFit(u) => {
+            phase_fit_reset(mut u)
+            d.unit = .PhaseFit(move u)
         }
         .Looper(u) => {
             looper_reset(mut u)

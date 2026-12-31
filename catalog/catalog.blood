@@ -110,8 +110,10 @@ pub const TAPS: u32 = 52
 pub const LOOPER: u32 = 54
 /// Plays captures of amps and pedals.
 pub const AMPCAP: u32 = 56
+/// Turns and delays the waves so that two recordings of one sound add up.
+pub const PHASEFIT: u32 = 53
 /// Every effect, in menu order.
-pub const EFFECTS: [u32; 55] = [
+pub const EFFECTS: [u32; 56] = [
     EQUALISER, COMPRESSOR, DELAY, REVERB, LIMITER,
     SATURATOR, CHORUS, FLANGER, PHASER, BITCRUSHER,
     GATE, DE_ESSER, STEREO_TOOL, TRANSIENT_SHAPER, GLITCH, DYNAMIC_EQ,
@@ -120,7 +122,7 @@ pub const EFFECTS: [u32; 55] = [
     WARMTH, DRUM_BUS, GRAINS, DISTORTION, LIVE_TUNE, ROTARY, SPECTRAL,
     LARGE_EQ, BUS_GLUE, MAKE_ROOM, LIVE_CLEAN, DOUBLER, VOWEL, CLIPPER, SOFTEN, SURROUND_WIDTH, VOLUME_SHAPE, BODY,
     LEVELLER,
-    STRIP, AROUND, TAPS, LOOPER, SPLIT, AMPCAP,
+    STRIP, AROUND, TAPS, PHASEFIT, LOOPER, SPLIT, AMPCAP,
 ]
 
 /// Two oscillators and noise through a resonant low-pass filter, 16 voices.
@@ -254,6 +256,7 @@ pub fn kind_name(kind: u32) -> Option<str> {
         STRIP => .Some("Channel strip")
         TAPS => .Some("Drawn echoes")
         LOOPER => .Some("Looper")
+        PHASEFIT => .Some("Phase fit")
         DOUBLER => .Some("Doubler")
         MAKE_ROOM => .Some("Make room")
         CLIPPER => .Some("Clipper")
@@ -358,6 +361,7 @@ pub fn param(kind: u32, index: u32) -> Option<Param> {
         STRIP => channel_strip_param(index)
         TAPS => taps_param(index)
         LOOPER => looper_param(index)
+        PHASEFIT => phase_fit_param(index)
         DOUBLER => doubler_param(index)
         MAKE_ROOM => make_room_param(index)
         CLIPPER => clipper_param(index)
@@ -429,7 +433,7 @@ pub fn turns_down(kind: u32) -> bool {
 pub fn looks_ahead(kind: u32) -> bool { delay_frames(kind, [], 48000.0) > 0 }
 
 /// Whether another track can control this effect.
-pub fn takes_key(kind: u32) -> bool { kind == COMPRESSOR || kind == VOCODER || kind == BUS_GLUE || kind == MAKE_ROOM || kind == LEVELLER }
+pub fn takes_key(kind: u32) -> bool { kind == COMPRESSOR || kind == VOCODER || kind == BUS_GLUE || kind == MAKE_ROOM || kind == LEVELLER || kind == PHASEFIT }
 
 /// Whether the notes of a track, or the chords of the song, can play this effect. None of these takes a key too.
 pub fn takes_notes(kind: u32) -> bool { kind == RESONATORS || kind == FILTER || kind == PITCHER }

@@ -60,7 +60,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
             let (w, h) = m.choice_size(index)
             panel(mut v, m, x, y, w, h) { mut v => draw_choices(mut v, m, index, |mut v, label, on, move msg| { item(mut v, "choice", label, SETTING_MENU_W, on, move msg) }) }
         }
-        .Key => key_menu(mut v, m)
+        .Key | .FitKey => key_menu(mut v, m)
         .Plugins => draw_plugins(mut v, m)
         .PluginSettings { device } => draw_settings(mut v, m, device)
         .WriteWays { x, y } => write_ways(mut v, m, x, y)

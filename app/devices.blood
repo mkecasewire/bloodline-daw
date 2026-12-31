@@ -516,6 +516,7 @@ priv fn choice_text(kind: u32, index: u32, value: f64) -> str {
         else if kind == catalog.RESONATORS && index.to_u64() == catalog.RESON_SPREAD { [x.clone() for x in catalog.RESON_SPREADS] }
         else if kind == catalog.BUS_GLUE { catalog.bus_glue_choices(index) }
         else if kind == catalog.SHIFTER { catalog.shifter_choices(index) }
+        else if kind == catalog.PHASEFIT && index.to_u64() == catalog.FIT_TURN { [x.clone() for x in catalog.FIT_TURNS] }
         else if kind == catalog.TREMOLO && index == catalog.TRM_MODE { [x.clone() for x in catalog.TREMOLO_MODES] }
         else if kind == catalog.TREMOLO && index == catalog.TRM_SYNC { [x.clone() for x in catalog.TREMOLO_SYNCS] }
         else if kind == catalog.TREMOLO && index == catalog.TRM_DIVISION { [x.clone() for x in catalog.TRM_DIVISIONS] }
@@ -963,6 +964,7 @@ priv fn draw_fields(mut v: ui.View<Msg>, m: Model, d: Dock, stored: session.Devi
         if x.kind == catalog.NOTE_PATTERN { draw_note_pattern(mut v, m, d, x) }
         if x.kind == catalog.DUCKER { draw_ducking(mut v, m, x) } else { draw_effect_picture(mut v, m, x) }
         if has_drawing(x.kind) { v.space() }
+        if x.kind == catalog.PHASEFIT { draw_phase_fit(mut v, m, x) }
         draw_moving_meter(mut v, m, x)
     }
 }
@@ -998,9 +1000,11 @@ pub fn key_menu(mut v: ui.View<Msg>, m: Model) {
     let .Some(x) = m.song.device(d.device) else { return }
     if m.played_open() { notes_menu(mut v, m, x); return }
     let key = x.key
-    let names: Vec<(u32, str)> = [(0, NO_KEY)]
+    // To fit the phase takes a track.
+    let fits = m.menu is .FitKey
+    let names: Vec<(u32, str)> = if fits { [] } else { [(0, NO_KEY)] }
     for id in m.song.key_choices(d.device) { if m.song.track(id) is .Some(t) { names.push((id, t.name.clone())) } }
-    let rows = std.num.min(names.len(), std.f64.floor((m.h - 20.0) / ITEM_H).to_u64())
+    let rows = std.num.max(1, std.num.min(names.len(), std.f64.floor((m.h - 20.0) / ITEM_H).to_u64()))
     let columns = rows_of(names.len(), rows)
     let left = m.w - 12.0 - FOLLOW_W - if key == 0 { 0.0 } else { 8.0 + 2.0 * FOLLOW_PLACE_W }
     panel(mut v, m, left, m.dock_top() + 1.0 + TABS_H + 30.0, FOLLOW_W * columns.to_f64(), rows.to_f64() * ITEM_H) { mut v =>
@@ -1008,7 +1012,7 @@ pub fn key_menu(mut v: ui.View<Msg>, m: Model) {
             for c in 0..columns { v.col_ix(c, ui.Box { w: px(FOLLOW_W) }) { mut v =>
                 for i in c * rows..std.num.min(names.len(), (c + 1) * rows) { v.col_ix(i, ui.Box {}) { mut v =>
                     let (track, name) = names[i].clone()
-                    item(mut v, "track", name, FOLLOW_W, track == key, Msg.Device { msg: .Follow { track } })
+                    item(mut v, "track", name, FOLLOW_W, track == key, if fits { Msg.FitPhase { track } } else { Msg.Device { msg: .Follow { track } } })
                 } }
             } }
         }
@@ -1103,7 +1107,7 @@ fn Model.columns(m: Model, x: session.Device) -> (u64, f64) {
     if x.kind == catalog.NOTE_PATTERN { return (1, PATTERN_FIELDS_W) }
     let columns = m.column_count(x)
     // A picture beside the settings and the meter keep their places before the settings get wide.
-    let w = (m.w - FILES_W - 24.0 - m.moving_meter_w() + CELL_GAP) / columns.to_f64() - CELL_GAP
+    let w = (m.w - FILES_W - 24.0 - m.moving_meter_w() - phase_fit_w(x.kind) + CELL_GAP) / columns.to_f64() - CELL_GAP
     (columns, m.beside_picture(x.kind, columns) ?? std.f64.clamp(std.f64.floor(w), 60.0, CELL_W))
 }
 

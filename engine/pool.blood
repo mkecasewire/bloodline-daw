@@ -283,7 +283,10 @@ priv fn run_chain(
             let watched = !watch.is_empty() && watch[0].id == units[slot].id
             if watched {
                 if key_of[i] == NO_UNIT { enter_watch(mut watch[0], left[at..to], right[at..to], left[at..to], right[at..to]) }
-                else { enter_watch(mut watch[0], left[at..to], right[at..to], keys[key_of[i]].now.left[at..to], keys[key_of[i]].now.right[at..to]) }
+                else {
+                    enter_watch(mut watch[0], left[at..to], right[at..to], keys[key_of[i]].now.left[at..to], keys[key_of[i]].now.right[at..to])
+                    if units[slot].kind == catalog.PHASEFIT { watch[0].pair.feed(left[at..to], right[at..to], keys[key_of[i]].now.left[at..to], keys[key_of[i]].now.right[at..to]) }
+                }
             }
             if !enter_unit(mut units[slot], mut dry, mut left[at..to], mut right[at..to]) {
                 if watched { leave_watch(mut watch[0], left[at..to], right[at..to], 0.0) }
