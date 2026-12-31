@@ -30,6 +30,7 @@ Two WebAssembly modules, both Blood, both with zero host imports. JavaScript is 
 | `meter/` | pure Blood package | loudness, true peak, correlation and spectrum, in the engine |
 | `flac/` | pure Blood package (`flac_stream`) | streaming FLAC encoding (used by `engine` for export) and decoding |
 | `flac_blocks/` | pure Blood package (`flac`) | a copy of the `flac` that comes with Blood, with the steps changed that are slow in WebAssembly; used by `flac/` and `engine/` |
+| `mp3/` | Blood package, builds `mp3.wasm` | writing MP3 files, for exports and albums |
 | `convert/` | pure Blood package | sample rate conversion and dither (used by `engine` for 16-bit export dither) |
 | `notes/` | pure Blood package, not connected yet | note editing |
 | `repair/` | Blood → `repair.wasm`, runs in a worker | "Clean up…" of a clip: noise, hum, clicks, pauses |
@@ -587,6 +588,13 @@ the recording without it, `replace_audio` keeps it, and previews apply it (`shap
 - In `app`, `chord_track.blood` has the line, its commands and the panel's messages, and `chord_panels.blood` draws the panels.
   `Model.lanes_y` is where the lanes begin, lower while the line shows. "Move notes to the chords…" holds a gesture of the session
   open while its panel shows, and `end_chord_trial` takes it back before any other message.
+
+## Chords to play
+
+`harmony/shapes.blood` calculates grips from the pitches of the open strings: it tries what every string can do within four frets, keeps
+what four fingers can hold, and sorts by a cost in fingers. A capo only moves the open strings. `app/chord_shapes.blood` is the panel for
+guitar, ukulele and piano; its choices belong to the window and are not saved. Request `331` renders the plan of `app_grip_plan`, a song of
+its own with one strummed clip on Strings, and `web/grip-sound.js` plays it.
 
 ## Lyrics in `session`
 
@@ -1205,7 +1213,7 @@ Gain, pan, mute and seeks are smoothed so they do not click. A loop wraps sample
 a clip that crosses a loop edge gets a 1 ms fade there. A plan sent during the 3 ms crossfade of the one before it waits for
 that to end, and only the newest waits.
 Exporting a mix runs a second engine instance in `web/export-worker.js` using the same render exports and `bl_flac_*`
-(or `web/encode.js` for Opus and AAC), so a bounce matches playback without blocking the page and can be stopped mid-run.
+(or `web/encode.js` for MP3, Opus and AAC), so a bounce matches playback without blocking the page and can be stopped mid-run.
 
 One pass of the mix can fill several files (`exportFiles` in `web/wav.js`). `also` in the settings names more formats beside
 `format`. `range: "parts"` with `parts` (name, start and end in seconds, and the tempo if it is steady) gives a file for each
@@ -1214,6 +1222,22 @@ sample for sample. With `rings` each part is played alone until it has died away
 (`web/export-zip.js`), and nothing is downloaded before all are finished. `web/file-tags.js` writes title, artist, album, year,
 picture, tempo and key: ID3v2.3 and a LIST chunk after the audio of a WAV, Vorbis comments in FLAC and Opus, and `ilst` in M4A.
 A new format needs its writer there and its reader in `web/tags.js`.
+
+`web/encode.js` makes an MP3 with `mp3.wasm` in the thread that calls it, for an export the worker, and puts the ID3 tag before it:
+
+```text
+mp3_open(rate: u32, channels: u32, kbps: u32) -> u64      44100 or 48000 Hz, 1 or 2 channels, 128, 192, 256 or 320; 0 on failure
+mp3_write(h, left: [f32], right: [f32]) -> bool           up to 2^20 frames; one channel leaves `right` empty
+mp3_finish(h) -> bool                                     encodes what is left
+mp3_take(h, mut out: [u8]) -> u32                         bytes waiting; copies and clears only if `out` holds them
+mp3_head(h, mut out: [u8]) -> u32                         the first frame of the file, once all is finished and taken; 0 before
+mp3_close(h) -> bool
+```
+
+In `mp3/`, `filter.blood` turns a granule of 576 samples into lines, `hearing.blood` says how much noise each band hides and where short
+blocks are needed, `quantise.blood` finds the scale factors and steps, `stream.blood` writes frames, and `encoder.blood` shares out the
+bits. The first frame holds the exact length and the silence before it (576 frames, and 529 that every decoder adds), marked with
+the letters LAME, because players trust these numbers only after them. `tables.blood` has the numbers of the standard.
 
 With `place`, `web/wav-place.js` adds where a file belongs: `bext` with the first frame in the song before the audio of a WAV, and
 `cue `, `LIST` (names), `smpl` (loop) and `acid` (tempo) after it; `MARK` and `INST` in AIFF. The date in `bext` stays empty, so the
@@ -1407,6 +1431,7 @@ app_note_effects(h, mut out: [f64]) -> u32       the effects on notes of that tr
 app_layers(h, mut out: [f64]) -> u32             the tracks that play its keys too, six numbers each; words needed
 app_live_keys(h, octave: i32, velocity: f64) -> bool     the octave (-1 to 9) and loudness (0 to 1) of the computer keys
 app_live_note(h, pitch: u32, on: bool) -> bool   a key went down or up on any keyboard, for the picture
+app_grip_plan(h, mut out: [f64]) -> u32          plan that strums the grip clicked last on Strings; numbers needed, 0 before the first
 app_chord_pad(h, pad: u32, on: bool) -> f64      a chord pad (from 0) went down or up; going down returns its way to play from 1, plus 128 times each key, each next one 128 times more
 app_live_midi(h, names: [u8]) -> bool            MIDI keyboards are allowed; those that are connected, one a line
 app_live_fingers(h) -> bool                      whether the instrument played by hand bends each note on its own
@@ -1584,7 +1609,7 @@ renders the tracks that need it and makes the ZIP; `reaper/write.blood` writes t
 Recording effects: `8` close the device (0) or open it (1), `9` record from arg
 seconds, `85` use the input at this place in the list, `86` beats of the next count-in (sent before `9`), `87` measure the
 delay from playing a sound to recording it, `190` hear the inputs of `app_input_routes` through their tracks (1) or not (0, as at first and after
-`8`), `191` leave out the effects whose delay is felt (1) or not (0), `193` play the note held in the editor (key × 128 + velocity from 1 to 127) or end it (−1), `245` play a chord (the first key, plus 128 times the second, plus 128² times the third and so on), `236` play the notes of `app_sound_phrase` from their beginning (1) or stop them (0), `237` keep what `app_sound_marks` writes, `206` remember that the news were seen and open the guide at them (1) or not (0), `220` store what `app_stand_ins` (0) or `app_plugin_tags` (1) writes, `211` get ready what armed tracks record of the song, as `app_input_routes` tells, `212` the take of
+`8`), `191` leave out the effects whose delay is felt (1) or not (0), `193` play the note held in the editor (key × 128 + velocity from 1 to 127) or end it (−1), `331` strum the grip of `app_grip_plan`, `245` play a chord (the first key, plus 128 times the second, plus 128² times the third and so on), `236` play the notes of `app_sound_phrase` from their beginning (1) or stop them (0), `237` keep what `app_sound_marks` writes, `206` remember that the news were seen and open the guide at them (1) or not (0), `220` store what `app_stand_ins` (0) or `app_plugin_tags` (1) writes, `211` get ready what armed tracks record of the song, as `app_input_routes` tells, `212` the take of
 the next `9` leaves the song alone and begins with its first sound. `2` also ends a recording.
 
 Effect `154` launches cells: the host takes one request with `app_launch`, passes it to the engine and answers with

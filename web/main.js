@@ -48,6 +48,7 @@ import { createGrooves } from './grooves.js'
 import { openKeyNames } from './key-names.js'
 import { savePack } from './loop-pack.js'
 import { createChordSound } from './chord-sound.js'
+import { createGripSound } from './grip-sound.js'
 import { createLayerKeys } from './layers.js'
 import { createLivePlay } from './live-play.js'
 import { toAudioTime } from './note-input.js'
@@ -239,6 +240,7 @@ const EFFECT = {
   hearPhrase: 236,
   keepSoundMarks: 237,
   hearChord: 245,
+  hearGrip: 331,
   groove: 279,
   keyNames: 306,
   usePads: 294,
@@ -1253,6 +1255,12 @@ const phrase = createPhrase({
 })
 // Before the UI host, whose shortcuts must not see the keys that are notes.
 const playChord = createChordSound(audio.context)
+const playGrip = createGripSound({
+  context: audio.context,
+  plan: () => pull(ui.exports, Float64Array, (ptr, length) => ui.exports.app_grip_plan(ui.handle, ptr, length)),
+  make: renderPart,
+  report: show,
+})
 const grooves = createGrooves(audio, download, status)
 const livePlay = createLivePlay({
   context: audio.context,
@@ -1957,6 +1965,9 @@ function perform(effect, argument) {
     case EFFECT.hearChord:
       audio.resume()
       return playChord(argument)
+    case EFFECT.hearGrip:
+      audio.resume()
+      return settle(playGrip())
     case EFFECT.usePads: return livePlay.usePads(!!argument)
     case EFFECT.playPad:
       audio.resume()
