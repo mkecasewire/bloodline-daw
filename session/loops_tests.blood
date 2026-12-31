@@ -88,5 +88,7 @@ test "what cannot be made says why" {
     let quiet = s.add_note_clip(3, "Notes", 0.0, 4.0, bars_and_notes(1.0)) ?? 0
     assert s.loop_trouble(.Clip { id: quiet }, true) == .Some(LoopTrouble.Silent { track: 3 })
     assert s.set_instrument(3, catalog.SYNTH).is_some() && s.loop_trouble(.Clip { id: quiet }, true).is_none()
+    let empty = s.add_note_clip(3, "Empty", 8.0, 4.0, []) ?? 0
+    assert empty != 0 && s.loop_trouble(.Clip { id: empty }, true) == .Some(LoopTrouble.Gone)
     assert s.loop_trouble(.Clip { id: 999 }, true) == .Some(LoopTrouble.Gone)
 }

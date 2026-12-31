@@ -428,8 +428,8 @@ pub fn draw_loop_pack(mut v: ui.View<Msg>, m: Model) {
     let s: view LoopPack = m.loop_pack
     let running = s.run is .Running
     let list = m.pack_list()
-    let chosen = m.pack_chosen(list.clone())
-    let h = 306.0 + 30.0 * 5.0 + PACK_ROW_H * PACK_ROWS.to_f64()
+    let chosen = m.pack_chosen(list)
+    let h = 262.0 + 30.0 * 5.0 + PACK_ROW_H * PACK_ROWS.to_f64()
     panel(mut v, m, (m.w - PACK_W) / 2.0, std.f64.max(8.0, (m.h - h) / 2.0), PACK_W, h) { mut v => v.stack("dialog", ui.Box { w: .Fill, h: .Fill }) { mut v =>
         // Clicks beside a field must not close the panel.
         v.rect("inside", ui.Box { w: .Fill, h: .Fill })

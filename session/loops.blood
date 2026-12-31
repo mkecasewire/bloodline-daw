@@ -82,6 +82,7 @@ pub fn Session.loop_trouble(s: Session, of: LoopOf, dry: bool) -> Option<LoopTro
         let own = [c.clone() for c in clips if c.track == t.id]
         // In a part all that is heard counts, such as groups and returns.
         if own.is_empty() && !(part && t.kind != TRACK) || part && !audible[i] { continue }
+        if !part && own.view_of().all({ c => is_notes(s, c) && s.placed_notes(c).is_empty() }) { return .Some(LoopTrouble.Gone) }
         if t.plays_outside() { return .Some(LoopTrouble.Outside { track: t.id }) }
         let plugged = t.instrument is .Some(d) && runs(d) || !dry && t.effects.view_of().any({ d => runs(d) })
         if plugged { return .Some(LoopTrouble.Plugin { track: t.id }) }
