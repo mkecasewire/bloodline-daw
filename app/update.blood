@@ -126,6 +126,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .Stage { msg: asked } => if m.drag.is_none() { m.on_stage(asked) }
         .Lyrics { msg: asked } => if m.drag.is_none() { m.on_lyrics(move asked, mut cmds) }
         .Abc { msg: asked } => abc_command(mut m, move asked, mut cmds)
+        .Karaoke { msg: asked } => karaoke_command(mut m, asked)
         .SongKey { msg: asked } => if m.drag.is_none() { on_song_key(mut m, asked) }
         .OtherKey { action } => if m.drag.is_none() { on_other_key(mut m, action) }
         .Together { msg: asked } => if m.drag.is_none() { m.notice = ""; if m.taking() { m.notice = stop_first("edit tracks together") } else { m.on_together(asked) } }
@@ -163,6 +164,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             if m.menu is .Score { m.score = .None }
             if m.menu is .Vital { m.vital = .None }
             if m.menu is .Abc { m.abc = .None }
+            if m.menu is .Karaoke { m.karaoke = .None }
             if m.menu is .LoopSong { m.leave_loop_song() }
             if m.menu is .Align { cancel_align(mut m); return cmds }
             if m.controllers.state is .Learning { m.on_controllers(.CancelLearn) }

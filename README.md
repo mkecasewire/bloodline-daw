@@ -131,7 +131,7 @@ under way. [More about saving](docs/guide/storage.md)
 - **Built-in sounds:** click **Sounds** beside **Project audio**. Drum hits, loops and single sounds are in groups. Turn on **Auto** to hear each one as you
   click it. Loops come at the tempo of the song, and **Key of the loops** sets their key.
 - **Your sample library:** in **Sounds**, click **Add a folder…**. Nothing is copied until you place a sound, and a star keeps favourites.
-- **MIDI:** choose **Import › Import MIDI** or drop a `.mid` file. Each part gets a track with a fitting instrument.
+- **MIDI:** choose **Import › Import MIDI** or drop a `.mid` or `.kar` file. Each part gets a track with a fitting instrument.
 - **Sheet music:** choose **Import › Import sheet music…** or drop a MusicXML file (`.musicxml`, `.mxl`) from MuseScore, Sibelius, Finale or
   Dorico. Repeats and endings are played out.
 - **Songs from other programs:** the menu **Import** has REAPER, DAWproject (Bitwig Studio, Studio One, Cubase), Guitar Pro, Audacity, LMMS, Renoise
