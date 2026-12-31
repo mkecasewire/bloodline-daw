@@ -12,6 +12,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   ears only. [Check your room…](app) Read more in [Mixing](mixing.md).
 - **Hum a note and play it on every key.** Right-click a clip of one note and choose **Edit audio › Instrument of its tones…**. High keys are as slow
   as low ones, unlike a tape that is speeded up. Read more in [Instruments](instruments.md).
+- **See chords and parts of every song in a set.** The stage view of the set list shows the part, the bars left, the chords, the words
+  and the beat, and which songs come next. [Set list…](app) Read more in [Launching loops](launcher.md).
 - **Build a beat in rounds.** Record the kick, then the snare, then the hats into the same clip while the loop goes round.
   Take back a round or erase a key without stopping. Press **R** on an instrument track and choose **Add to the clip**.
   Read more in [Recording](recording.md).

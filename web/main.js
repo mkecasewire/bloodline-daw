@@ -2215,12 +2215,15 @@ function perform(effect, argument) {
         settings, store, context: audio.context, loadEngine,
         closed() { refreshReload(); ui.wake() },
         save: () => store.writable() && saveCurrent(),
-        plan: json => withHiddenApp(handle => {
+        open: json => withHiddenApp(handle => {
           if (!loadInto(handle, json)) throw Error('This song cannot be opened.')
           const plugins = pull(ui.exports, Uint8Array, (...out) => ui.exports.app_plugin_list(handle, ...out))
           if (JSON.parse(new TextDecoder().decode(plugins) || '[]').some(x => !x.frozen)) throw Error('Freeze tracks with plugins or export a stereo mix first.')
           if (ui.exports.app_hardware(handle, 0, 0)) throw Error('Record the hardware synths as audio first.')
-          return pull(ui.exports, Float64Array, (...out) => ui.exports.app_plan(handle, 0, ...out))
+          return {
+            plan: pull(ui.exports, Float64Array, (...out) => ui.exports.app_plan(handle, 0, ...out)),
+            sheet: JSON.parse(new TextDecoder().decode(pull(ui.exports, Uint8Array, (...out) => ui.exports.app_stage_sheet(handle, ...out)))),
+          }
         }),
       }))
     case EFFECT.launch:
