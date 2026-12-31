@@ -115,7 +115,7 @@ fn Reader.piece(mut r: Reader, d: dawproject.Doc, x: Region, from: f64, to: f64,
     let clip = reaper.Clip { name: x.name.clone(), file, start: cut(r.time.beat(from)), dur: to - from, offset: x.offset + from - x.start, gain: std.f64.min(own.abs(), 1000.0), mute: x.mute, channels }
     let line = d.child(x.node, "Envelope")
     if !is_on(text_at(d, line, "default")) && !is_off(text_at(d, x.node, "envelope-active")) {
-        for (time, level) in events_of(d, d.child(line, "AutomationList")) { clip.line.push(reaper.Point { time: r.time.second_of(time) - (from - x.start), value: std.f64.clamp(level, 0.0, 1000.0) }) }
+        clip.line = r.level_line(d, d.child(line, "AutomationList"), x.name, from - x.start)
     }
     if from <= x.start && x.fade_in > 0.0 {
         clip.fade_in = std.f64.min(x.fade_in, clip.dur)
@@ -128,12 +128,41 @@ fn Reader.piece(mut r: Reader, d: dawproject.Doc, x: Region, from: f64, to: f64,
     out.push(move clip)
 }
 
+// The level line of a region as straight lines, in seconds after `from`.
+fn Reader.level_line(mut r: Reader, d: dawproject.Doc, list: u32, whose: str, from: f64) -> Vec<reaper.Point> {
+    let own: Vec<(f64, f64)> = []
+    for (time, level) in r.moves_of(d, list) {
+        let at = r.time.second_of(time) - from
+        if own.is_empty() || at >= own[own.len() - 1].0 { own.push((at, std.f64.clamp(level, 0.0, 1000.0))) }
+    }
+    let shape = shape_of(text_at(d, list, "interpolation-style"))
+    let (line, far) = drawn_of(shape, own, true).points_of(false)
+    if far { r.name_far(whose) }
+    r.moved += line.len()
+    // A clip has no jumps, so a step is a short way.
+    if shape == .Steps { for i in 1..line.len() {
+        if line[i].time == line[i - 1].time { line[i - 1].time = std.f64.max(line[i - 1].time - STEP_S, if i > 1 { line[i - 2].time } else { line[i - 1].time }) }
+    } }
+    line
+}
+
+// The points of automation or a level line. Too many are left out and named.
+fn Reader.moves_of(mut r: Reader, d: dawproject.Doc, list: u32) -> Vec<(str, f64)> {
+    if r.moved < MAX_MOVED {
+        let points = events_of(d, list)
+        r.moved += points.len()
+        if points.len() <= MAX_MOVES { return points }
+    }
+    omit(mut r.out.set, "Lines of more than $MAX_MOVES points, and those after the first $MAX_MOVED points.")
+    []
+}
+
 // The points of a list, each a time and a value.
 priv fn events_of(d: dawproject.Doc, list: u32) -> Vec<(str, f64)> {
     let points: Vec<(str, f64)> = []
     let events = d.child(list, "events")
     if events == 0 { return points }
-    let text = d.text_content(events) catch { dawproject.Refused { .. } => return points }
+    let text = d.long_text(events) catch { dawproject.Refused { .. } => return points }
     let at = ""
     for word in text.replace("\n", " ").split(" ") {
         if word.trim().is_empty() { continue }

@@ -756,6 +756,8 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 - **Open a DAWproject as it was.** Clips lie right where the tempo changes, crossfades stay crossfades, and linked clips still change together.
   A file with too many clips brings the tracks that fit. Read more in
   [Open songs from other programs](import.md).
+- **Keep the bends of an Ardour session.** Volume and pan that Ardour bends sound as they did there, and two tracks for the left and the
+  right side become one, also from AAF. Read more in [Open songs from other programs](import.md).
 - **Bring in more of an Ardour session.** Automation of volume and pan, level lines and muted regions come along, and layers that sound
   together get tracks side by side. [Import Ardour session…](app) Read more in [Open songs from other programs](import.md).
 - **Bring in more of an AAF session.** Mute, solo and moving pan come along, and you can give every channel of a surround recording a

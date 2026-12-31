@@ -59,3 +59,36 @@ test('a recording beside the session is found by name, and a missing side stays 
   assert.equal(await project.read({ name: 'Band', parts: [beside] }, async () => ({ rate: 48000, channels: [new Float32Array([1])] })), undefined)
   assert.throws(() => openAaf([]), /Choose an AAF session/)
 })
+
+test('one channel comes out of an AIFF file of three', async () => {
+  for (const kind of ['AIFF', 'sowt']) {
+    const frames = 5
+    const sound = 8 + frames * 9
+    const bytes = new Uint8Array(200)
+    const view = new DataView(bytes.buffer)
+    const word = (at, text) => bytes.set(new TextEncoder().encode(text), at)
+    word(0, 'FORM')
+    word(8, kind === 'AIFF' ? 'AIFF' : 'AIFC')
+    word(12, 'COMM')
+    view.setUint32(16, 22)
+    view.setUint16(20, 3)
+    view.setUint32(22, frames)
+    view.setUint16(26, 24)
+    // 44100 as a number of 80 bits.
+    view.setUint16(28, 0x400e)
+    view.setUint32(30, 0xac440000)
+    word(38, kind)
+    word(42, 'SSND')
+    view.setUint32(46, sound)
+    for (let i = 0; i < frames * 3; i++) {
+      const value = 256 * (i % 3 === 2 ? -1000 * i : 7)
+      const at = 58 + 3 * i
+      const three = [value >> 16, value >> 8, value]
+      bytes.set((kind === 'AIFF' ? three : three.reverse()).map((x) => x & 255), at)
+    }
+    const { read } = openAaf([session, new File([bytes.slice(0, 58 + frames * 9)], 'Room.aif')])
+    const { sample } = await read({ name: 'Room', parts: [{ ...beside, file: 'Room.aif', channels: 3, pick: 2 }] }, decode)
+    assert.equal(sample.rate, 44100)
+    assert.deepEqual([...sample.channels[0]], [2, 5, 8, 11, 14].map((i) => (-256000 * i) / 8388608))
+  }
+})
