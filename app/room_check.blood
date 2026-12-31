@@ -1,0 +1,52 @@
+/// Evening out the room while listening: the way to the panel that measures it, `web/room-check.js`, and the switch in the
+/// status bar. The host keeps what was measured with the person's settings; the song knows nothing of it.
+namespace app;
+
+/// Request to the host: 0 opens the panel, 1 listens to the room as it is and 2 evens it out.
+pub const ROOM: u32 = 378
+priv const EAR_ROOM_W: f64 = 112.0
+
+/// What the switch shows.
+@derive(Copy, Eq)
+pub enum Room { Unknown, Off, On }
+
+@derive(Copy)
+pub enum EarRoomMsg { Check, Switch }
+
+/// Handles the commands. Without a measurement, the switch opens the panel.
+pub fn Model.on_ear_room(mut m: Model, msg: EarRoomMsg) {
+    if msg is .Switch && m.room != .Unknown {
+        m.room = if m.room == .On { .Off } else { .On }
+        m.ask(ROOM, if m.room == .On { 2.0 } else { 1.0 })
+        return
+    }
+    if m.taking() || m.cell_taking() { m.notice = stop_first("check your room"); return }
+    if m.clock.playing { m.notice = "Stop playback before checking your room."; return }
+    // Through the speakers and the microphone, the tone would go round and grow.
+    if m.rec.hear.on { m.notice = "Turn off Hear yourself before checking your room."; return }
+    m.ask(ROOM, 0.0)
+}
+
+/// The width of the switch in the status bar, with its gap.
+pub fn Model.room_w(m: Model) -> f64 { if m.room == .Unknown { 0.0 } else { EAR_ROOM_W + 8.0 } }
+
+/// Draws the switch once the room was measured, in every view, so that nobody forgets that it is on.
+pub fn draw_room_switch(mut v: ui.View<Msg>, m: Model, right: f64) {
+    if m.room == .Unknown { return }
+    v.row("room", ui.Box { w: .Fill, h: px(STATUS_H), pad: ui.Insets { left: std.f64.max(0.0, m.w - right - EAR_ROOM_W).to_f32(), top: 1.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+        let on = m.room == .On
+        button(mut v, "even", if on { "Room evened out" } else { "Room as it is" }, if on { .On } else { .Plain }, EAR_ROOM_W, 20.0, false, Msg.EarRoom { msg: .Switch })
+        v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Evens out your room for your ears only, never in an export")
+    }
+}
+
+/// What the host knows of the room: 0 never measured, 1 measured, 2 evened out while listening. False for anything else.
+@export("app_room")
+pub fn app_room(handle: u64, state: u32) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    if state > 2 { return false }
+    s.model.room = if state == 0 { .Unknown } else if state == 1 { .Off } else { .On }
+    s.model.stale = true
+    true
+}
