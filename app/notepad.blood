@@ -76,6 +76,8 @@ pub fn on_notepad(mut m: Model, move msg: NotepadMsg, move cmds: ui.Cmds<Msg>) -
             } else {
                 m.mixer = false
                 m.launch.open = false
+                m.keep_to_do()
+                m.to_do.open = false
                 sync_notepad(mut m)
                 m.notepad.open = true
                 m.notepad.focus = true

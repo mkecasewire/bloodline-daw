@@ -64,7 +64,24 @@ rounds in turn.
 - **First picture.** It follows the size: 144 scripts instead of 95 and a larger `app.wasm`. On a second visit it came after about 0.42 s instead of
   0.29 s in six rounds, but the same comparison under more load stayed inside the noise.
 
+## The first picture
+
+Measured for [#874](https://github.com/mkecasewire/bloodline/pull/874) on 31 December 2026: second visits, with the service worker, in turn with main. The
+time runs until after the frame with the first picture. Medians of five, then all five.
+
+| | Main | With #874 |
+|---|---:|---:|
+| Scripts at the start | 186 | 134 |
+| First picture | 258 ms (288, 251, 268, 247, 258) | 190 ms (192, 174, 177, 192, 190) |
+
+- In main the scripts took 135 ms, because the browser found them one in another. Opening the storage took 38 ms, compiling and starting the app
+  50 ms and drawing 16 ms, each after the one before.
+- Announcing the scripts in the page won about 45 ms, and compiling the app while they come about 35 ms. Fewer scripts matter most on the
+  first visit, which this does not measure.
+- Tried without a gain: starting to compile from a script written in the page itself.
+
 ## What has helped
+
 
 - [#199](https://github.com/mkecasewire/bloodline/pull/199) combined pointer moves and cut drag work
   from 28 to 15.6 ms. [#208](https://github.com/mkecasewire/bloodline/pull/208) removed eight full-page

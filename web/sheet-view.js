@@ -14,18 +14,23 @@ const clefs = {
   bass: path('M2 26Q19 19 18 7C17 -4 0 -2 1 9C2 14 10 11 7 6Q5 4 3 6C6 -2 15 0 14 9Q14 18 2 26') + '<circle cx="22" cy="4" r="1.6"/><circle cx="22" cy="12" r="1.6"/>',
   alto: path('M0 0h4v32H0zM6 0h1.5v32H6zM8 16Q13 10 11 0C30 -4 26 15 15 14C26 17 30 36 11 32Q13 22 8 16M13 3Q14 9 12 12C21 14 23 -2 13 3M12 20Q14 23 13 29C23 34 21 18 12 20'),
   drums: path('M5 7h4v18H5zM13 7h4v18h-4z'),
+  tab: [...'TAB'].map((letter, i) => text(12, 9 + i * 11, letter, 12, 'text-anchor="middle" font-family="sans-serif" font-weight="bold"')).join(''),
 }
 
+// The bottom line of a staff. Tablature has a line for each string.
+const depth = (staff) => ((staff.lines ?? 5) - 1) * 8
+
 function signature(staff, bar, key, start, meter) {
-  let body = start ? group(4, 0, clefs[staff.clef]) : ''
+  const middle = (depth(staff) - 32) / 2
+  let body = start ? group(4, staff.clef === 'tab' ? middle : 0, clefs[staff.clef]) : ''
   let x = start ? 34 : 4
   const signs = key > 0 ? [0, 3, -1, 2, 5, 1, 4] : [4, 1, 5, 2, 6, 3, 7]
   for (let i = 0; i < Math.abs(key); i++) {
     const shift = staff.clef === 'bass' ? 2 : staff.clef === 'alto' ? 1 : 0
-    if (staff.clef !== 'drums') body += text(x, 6 + (signs[i] + shift) * 4, key > 0 ? '♯' : '♭', 19)
+    if (staff.clef !== 'drums' && staff.clef !== 'tab') body += text(x, 6 + (signs[i] + shift) * 4, key > 0 ? '♯' : '♭', 19)
     x += 10
   }
-  if (meter) body += text(x + 10, 14, bar.top, 17, center) + text(x + 10, 30, bar.bottom, 17, center)
+  if (meter) body += text(x + 10, 14 + middle, bar.top, 17, center) + text(x + 10, 30 + middle, bar.bottom, 17, center)
   return body
 }
 
@@ -66,6 +71,54 @@ function columns(staves, index) {
     width += space
   }
   return { places, width: Math.max(102, width + 10) }
+}
+
+// Frets stand on the lines of their strings. The rhythm stands below them, or above for the first of two voices, unless a
+// staff of notes above has it already. `boxes` and `signs` are as in drawMeasure.
+function drawFrets(staff, index, positions, width, boxes, signs, rhythm) {
+  const marks = staff.bars[index], bottom = depth(staff)
+  const poly = marks.some((m) => m.voice)
+  let body = '', before, named = -1
+  for (const m of marks) {
+    const x = m.full ? width / 2 : positions.get(m.at)
+    const up = poly && !m.voice, dir = up ? -1 : 1
+    if (rhythm && !m.heads.length) {
+      const drop = (bottom - 32) / 2 + (poly ? (up ? -11 : 11) : 0)
+      body += group(x, drop, rest(m.full ? 1 : m.value))
+      boxes.push({ left: x - 8, right: x + 8, top: drop, bottom: drop + 34 })
+    }
+    for (const h of m.heads) {
+      const fret = h.before ? `(${h.fret})` : String(h.fret), room = 6 * fret.length + 2
+      body += `<rect x="${x - room / 2}" y="${h.y * 4 - 4}" width="${room}" height="8" fill="white"/>`
+        + text(x, h.y * 4 + 3.6, fret, 10, center + ' font-family="sans-serif"')
+      boxes.push({ left: x - room / 2, right: x + room / 2, top: h.y * 4 - 4, bottom: h.y * 4 + 4 })
+    }
+    if (!rhythm) continue
+    const name = chord(m.heads)
+    if (name && named !== m.at) {
+      signs.push({ x, y: -36, size: 13, text: name, attrs: center + ' font-family="sans-serif" font-weight="600"' })
+      named = m.at
+    }
+    if (m.lyric) signs.push({ x, size: 12, text: m.lyric, attrs: center, lyric: true })
+    if (m.three) signs.push({ x: x + 17, y: up ? -26 : bottom + 32, size: 12, text: '3', attrs: center + ' font-style="italic"', down: !up })
+    if (!m.heads.length) continue
+    const from = up ? -8 : bottom + 8, end = from + dir * (m.value === 2 ? 8 : 16)
+    for (let dot = 0; dot < m.dots; dot++) body += `<circle cx="${x + 5 + dot * 5}" cy="${from}" r="1.6"/>`
+    boxes.push({ left: x - 9, right: x + Math.max(9, 2 + 5 * m.dots), top: Math.min(from, end) - 2, bottom: Math.max(from, end) + 2 })
+    if (m.value < 2) continue
+    body += line(x, from, x, end, 1.3)
+    for (const [n, beam] of m.beams.entries()) {
+      const y = end - dir * n * 5
+      if (beam === 'left' || beam === 'right') body += line(x, y, x + (beam === 'left' ? -8 : 8), y, 3)
+      else if (beam !== 'begin' && before?.voice === m.voice) {
+        body += line(positions.get(before.at), y, x, y, 3)
+        boxes.push({ left: positions.get(before.at), right: x, top: y - 2, bottom: y + 2 })
+      }
+    }
+    if (!m.beams.length) for (let n = 0; n < Math.log2(m.value / 4); n++) body += line(x, end - dir * n * 5, x + 7, end - dir * (n * 5 + 4), 2)
+    before = m
+  }
+  return body
 }
 
 // Moves a sign up or down from its usual baseline until it lies over nothing, and keeps its place in `boxes`.
@@ -164,7 +217,8 @@ function drawMeasure(staff, index, positions, width, boxes, signs) {
 
 // One staff of a row, and how far it reaches above and below its top line. Lyrics share a baseline under all else.
 function drawStaff({ p, staff, first }, bars, row, extra, scale, numbered) {
-  const boxes = [{ left: 0, right: 0, top: -12, bottom: 44 }]
+  const bottom = depth(staff)
+  const boxes = [{ left: 0, right: 0, top: -12, bottom: bottom + 12 }]
   const drawn = []
   const words = []
   let x = 0
@@ -173,10 +227,11 @@ function drawStaff({ p, staff, first }, bars, row, extra, scale, numbered) {
     const positions = new Map([...c.col.places].map(([at, off]) => [at, off * width / c.col.width]))
     const own = [], signs = []
     let marks = signature(staff, bars[c.i], c.key ? p.keys[c.i] : 0, c.first, c.meter)
-      + group(c.margin, 0, drawMeasure(staff, c.i, positions, width, own, signs)) + line(0, 0, 0, 32)
-    if (c.first) own.push({ left: -c.margin, right: -c.margin + 30, top: -12, bottom: 44 })
+      + group(c.margin, 0, staff.clef === 'tab' ? drawFrets(staff, c.i, positions, width, own, signs, first) : drawMeasure(staff, c.i, positions, width, own, signs))
+      + line(0, 0, 0, bottom)
+    if (c.first) own.push({ left: -c.margin, right: -c.margin + 30, top: -12, bottom: bottom + 12 })
     if (first) for (const d of p.dynamics) if (d.bar === c.i) {
-      signs.push({ x: positions.get(d.at) ?? 8, y: 58, size: 15, text: d.text, attrs: center + ' font-style="italic" font-weight="bold"', down: true })
+      signs.push({ x: positions.get(d.at) ?? 8, y: bottom + 26, size: 15, text: d.text, attrs: center + ' font-style="italic" font-weight="bold"', down: true })
     }
     // Last, so that it is the number that gives way to a chord name.
     if (numbered) signs.push({ x: 6 - c.margin, y: -37, size: 10, text: c.i + 1, attrs: center + ' font-family="sans-serif"' })
@@ -193,13 +248,13 @@ function drawStaff({ p, staff, first }, bars, row, extra, scale, numbered) {
   }
   let below = Math.max(...boxes.map((b) => b.bottom))
   if (words.length) {
-    const y = Math.max(58, below + 12)
+    const y = Math.max(bottom + 26, below + 12)
     for (const { bar, s } of words) bar.marks += text(bar.c.margin + s.x, y, s.text, s.size, s.attrs)
     below = y + 4
   }
   const above = Math.max(...boxes.map((b) => -b.top))
   const draw = (base) => drawn.map(({ x, c, width, marks }) => `<g transform="translate(${LEFT + x * scale} ${base}) scale(${scale} 1)"><rect data-bar="${c.i}" y="${-above}" width="${width + c.margin}" height="${above + below}" fill="transparent"/>${marks}</g>`).join('')
-  return { p, first, above, height: above + below, draw }
+  return { p, first, above, bottom, height: above + below, draw }
 }
 
 /** Reflow the selected parts. Keep all staves on the same tick grid, even across a page break. */
@@ -246,11 +301,11 @@ export function sheetPages(song, paper = 'A4', part = -1) {
         start++
       }
       if (!body || y + tall > height - 38) { finish(); y = 80 }
-      for (const { p, first, above, height, draw } of batch) {
+      for (const { p, first, above, bottom, height, draw } of batch) {
         const base = y + above
         if (first) body += text(LEFT - 10, base + 20, p.name.slice(0, 11), 11, 'text-anchor="end" font-family="sans-serif"')
-        for (let k = 0; k < 5; k++) body += line(LEFT, base + k * 8, RIGHT, base + k * 8, 0.75)
-        body += draw(base) + line(RIGHT, base, RIGHT, base + 32, 1.5)
+        for (let k = 0; k <= bottom; k += 8) body += line(LEFT, base + k, RIGHT, base + k, 0.75)
+        body += draw(base) + line(RIGHT, base, RIGHT, base + bottom, 1.5)
         y += height + STAFF_GAP
       }
       y += ROW_GAP

@@ -132,5 +132,6 @@ pub fn take_result(mut m: Model, clip: u32, sample: u32, offset: f64, dur: f64) 
     if !m.song.replace_audio(clip, sample, offset, dur) { m.song.cancel(); return false }
     if m.tool.request.contains("\"edit\":\"Reverse\"") { let _ = m.song.turn_line(clip) }
     m.song.commit()
+    if m.tool.menu is .Cover { keep_covers(mut m, sample) }
     true
 }

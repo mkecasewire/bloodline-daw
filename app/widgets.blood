@@ -90,6 +90,27 @@ pub fn value_button_with(mut v: ui.View<Msg>, key: str, label: str, text: str, l
     }
 }
 
+/// A button with a sign such as − that changes a `value`, which a screen reader tells together with the name.
+pub fn change_button(mut v: ui.View<Msg>, key: str, label: str, text: str, value: str, look: Look, w: f64, h: f64, move msg: Msg) {
+    said_button(mut v, key, label, text, look, w, h, 0, value, move msg)
+}
+
+/// A button that turns something on and off and shows `text`, named `label` for screen readers.
+pub fn named_switch(mut v: ui.View<Msg>, key: str, label: str, text: str, on: bool, w: f64, h: f64, move msg: Msg) {
+    said_button(mut v, key, label, text, if on { .On } else { .Plain }, w, h, if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, text, move msg)
+}
+
+priv fn said_button(mut v: ui.View<Msg>, key: str, label: str, text: str, look: Look, w: f64, h: f64, flags: u8, value: str, move msg: Msg) {
+    v.stack(key, ui.Box { w: px(w), h: px(h) }) { mut v =>
+        let style = button_style(mut v, look, false, ui.Font.sized(0.0, 0))
+        v.button_box("press", label, .Fill, .Fill, style, move msg)
+        v.describe(flags, value)
+        let ink = v.style(ui.Style { color: .Some(rgb(colours(look).2)), font: ui.Font.aligned(11.0, 0, .Center), pad: ui.Insets.zero() })
+        v.text_box("text", text, .Fill, .Fill, ink)
+        v.decorative()
+    }
+}
+
 /// A button with one letter on it, named `label` for screen readers.
 pub fn letter_button(mut v: ui.View<Msg>, key: str, label: str, text: str, look: Look, w: f64, h: f64, move msg: Msg) {
     letter_button_with(mut v, key, label, text, look, w, h, move msg) { _ => () }
@@ -372,6 +393,7 @@ pub fn pointer(m: Model, e: ui.InputEvent, area: Area) -> ui.Reply<Msg> {
                 .Handle { id, across, up } => .Handle { id, across, up }
                 .Room => m.grab_room(t.x, t.y)
                 .Drawbar { id, index } => .Drawbar { id, index }
+                .PadBorder { id, pad, layer } => .PadBorder { id, pad, layer }
                 .Key => .Key
                 .Source { from } => .Source { from }
                 .Chords => m.grab_chords(t.x)

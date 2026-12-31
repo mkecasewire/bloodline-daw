@@ -109,6 +109,8 @@ pub struct Clip {
     pub shape_out: FadeShape = FadeShape {}
     pub channels: u32 = 0
     pub colour: u32 = 0
+    /// How its level moves, in seconds from its beginning. For readers of other programs.
+    pub line: Vec<Point> = []
 }
 
 /// A track for the reader of another program to fill in.

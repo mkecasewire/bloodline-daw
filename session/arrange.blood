@@ -116,7 +116,8 @@ pub fn Session.start_over(mut s: Session, keep: [u32]) {
     clear_history(mut s)
     trim_texts(mut s)
     s.renders.clear()
-    s.samples.retain { x => has(keep, x.id) || uses(s.p, x.id) }
+    let covered = [x.id for x in s.samples if s.is_covered(x.id)]
+    s.samples.retain { x => has(keep, x.id) || uses(s.p, x.id) || has(covered, x.id) }
     sweep(mut s)
     s.rev += 1
     new_material(mut s)
@@ -151,7 +152,7 @@ priv fn place_tracks(mut p: Project, tracks: Vec<Track>) -> Vec<Vec<(u32, u32)>>
             id: rows[i].1, name: clean_name(t.name) ?? "Track", colour: t.colour % PALETTE_SIZE
             gain: finite(t.gain, 0.0, MAX_GAIN), pan: finite(t.pan, -1.0, 1.0), kind
             group: if inside { renamed(rows, t.group) } else { 0 }, solo: t.solo && kind != RETURN, sends
-            delay: finite(t.delay, -MAX_TRACK_DELAY, MAX_TRACK_DELAY), ..t
+            delay: finite(t.delay, -MAX_TRACK_DELAY, MAX_TRACK_DELAY), bend_range: if t.bend_range is .Some(x) && x >= 1 && x <= MAX_BEND_RANGE { t.bend_range } else { .None }, ..t
         }
         made.frozen = .None
         keep_known(mut made)

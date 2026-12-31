@@ -20,6 +20,7 @@ async function dropped(list, point = [10, 20], cards = []) {
     openFmBanks: (files, at) => did.opened.push([files.map((file) => file.name), at]),
     openLiveSet: async (file, search) => did.opened.push([file.name, (await search([{ path: 'D:/Old/Song Project/Samples/kick.wav', size: WAV.length }], { set: file })).map((x) => x?.name)]),
     decode: async () => ({ rate: 48000, channels: [new Float32Array(4)] }),
+    openTuning: async (all) => did.opened.push(all.map((f) => f.name)),
     importMidi: async (file) => did.imported.push(`MIDI ${file.name}`),
     importLyrics: async (file) => {
       if (!file.size) throw Error('it is empty')
@@ -123,4 +124,9 @@ test('the app learns which audio files came in together, with doubles, and every
   // Loose files still make clips where they were dropped.
   const loose = await dropped([['Kick.wav', WAV]])
   assert.equal(loose.offered[0].placed, true)
+})
+
+test('a dropped Scala file is opened as a tuning, with its keyboard map', async () => {
+  const did = await dropped([['meantone.scl', '! meantone.scl'], ['meantone.kbm', '! map']])
+  assert.deepEqual([did.opened, did.shown], [[['meantone.kbm', 'meantone.scl']], []])
 })

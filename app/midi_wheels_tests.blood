@@ -53,15 +53,35 @@ test "pressure comes from a file and goes back into one" {
 test "a pedal that never comes up holds to the last key, and the file's own bend range counts" {
     let one = part("Lead", 0, [(0.0, 1.0, 60), (2.0, 1.0, 64)])
     one.controls = turned(64, [(0.5, 127)])
-    // A range of 12 semitones: a sixth of the way is all that fits.
-    one.controls.append_copy(turned(101, [(0.0, 0)]))
-    one.controls.append_copy(turned(100, [(0.0, 0)]))
-    one.controls.append_copy(turned(6, [(0.0, 12)]))
-    one.bends = [midi.Bend { beat: 0.0, value: 8192 - 683 }, midi.Bend { beat: 2.0, value: 16383 }]
+    // A range of 12 semitones, and then a parameter of a maker, which is none of the wheel.
+    for (number, value) in [(101u8, 0u8), (100, 0), (6, 12), (99, 1), (98, 8), (6, 100)] { one.controls.append_copy(turned(number, [(0.0, value)])) }
+    one.bends = [midi.Bend { beat: 0.0, value: 8192 - 4096 }, midi.Bend { beat: 2.0, value: 16383 }]
     let r = Rig.empty()
     assert r.m.import_midi("wide", file_of(midi.Song { tracks: [one] }), -1.0, -1.0)
-    assert r.m.notice.contains("Left out:") && r.m.notice.contains("what bends go beyond two semitones") && !r.m.notice.contains("controllers")
+    assert !r.m.notice.contains("bends") && r.m.song.bend_range(1) == 12
     let id = r.m.song.project().clips[0].id
     assert [n.length for n in r.m.song.clip_notes(id) ?? []] == [3.0, 1.0]
     assert show_curve(r.m.song.placed_wheels(r.m.song.project().clips[0].clone()).bend) == "0=-0.5 2=-0.5 2=1 4=1"
+    // It goes out with its range, and comes in again the same.
+    on(mut r.m, .ExportMidi { scope: .Song }, ui.Cmds.new())
+    let file = r.m.midi_file.clone()
+    let sent = midi.read(file.view_of())?
+    assert sent.song.tracks.any({ t => t.bends.view_of().any({ x => x.value == 16383 }) && parameter(t, 0) == .Some(12) })
+    let again = Rig.empty()
+    assert again.m.import_midi("again", file, -1.0, -1.0) && again.m.song.bend_range(1) == 12
+    assert again.m.song.placed_wheels(again.m.song.project().clips[0].clone()) == r.m.song.placed_wheels(r.m.song.project().clips[0].clone())
+}
+
+test "bends beyond 24 semitones are cut and named, and a file that says nothing bends by two" {
+    let one = part("Lead", 0, [(0.0, 4.0, 60)])
+    for (number, value) in [(101u8, 0u8), (100, 0), (6, 48)] { one.controls.append_copy(turned(number, [(0.0, value)])) }
+    one.bends = [midi.Bend { beat: 0.0, value: 8192 + 2048 }, midi.Bend { beat: 2.0, value: 16383 }]
+    let r = Rig.empty()
+    assert r.m.import_midi("far", file_of(midi.Song { tracks: [one.clone()] }), -1.0, -1.0)
+    assert r.m.song.bend_range(1) == 24 && r.m.notice.contains("what bends go beyond 24 semitones")
+    assert show_curve(r.m.song.placed_wheels(r.m.song.project().clips[0].clone()).bend) == "0=0.5 2=0.5 2=1 4=1"
+    one.controls = []
+    let usual = Rig.empty()
+    assert usual.m.import_midi("usual", file_of(midi.Song { tracks: [one] }), -1.0, -1.0)
+    assert usual.m.song.bend_range(1) == 2 && !usual.m.notice.contains("bends")
 }
