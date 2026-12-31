@@ -614,6 +614,8 @@ const CALLS = {
     app_builtin_request: ['h', 'id', 'out8'],
     app_builtin_state: ['h', 'time', 'channel'],
     app_builtin_place: ['h', 'id', 'id'],
+    app_kits_coming: ['h', 'outu32'],
+    app_kits_finish: ['h', 'ids'],
     app_samples: ['h', 'json'],
     app_samples_marks: ['h', 'out8'],
     app_samples_marks_load: ['h', 'json'],
