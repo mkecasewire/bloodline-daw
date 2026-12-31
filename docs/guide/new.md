@@ -160,6 +160,9 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 - **Hit small buttons with a finger.** On a tablet, a finger beside a small button, a close mark, a point of automation or the end of a clip
   or of the loop now gets the nearest one. Read more in [Tablets, pens and phones](touch.md).
+- **Move a slider from where it stands.** With a finger, the sliders of effects and dialogs no longer jump to the place that you touch, so a
+  tap changes nothing. The mouse still sets the value that you click. On a tablet held sideways the bar has **Launch**; **Follow** and the
+  list of shortcuts are in **Search** there.
 - **Bend further with the pitch wheel.** Click **Bend 2 st** above an instrument and choose up to 24 semitones for its
   track. MIDI files with wide bends come in and go out whole. See [Play an instrument](playing.md).
 - **Play chords with one key.** Twelve pads have the chords of your song's key and a few borrowed ones. Play them with

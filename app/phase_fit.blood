@@ -104,6 +104,6 @@ priv fn draw_phase_fit(mut v: ui.View<Msg>, m: Model, x: session.Device) {
         button(mut v, "to", if m.fitting.on { "Stop listening" } else { "Fit to…" }, if !x.on { .Off } else if m.fitting.on { .On } else { .Plain }, 110.0, 23.0, false, Msg.FitPhase { track: 0 })
         v.describe(0, "Listens to another track and finds the settings with the most low end")
         let lines = in_lines(hint, w)
-        for i in 0..lines.len() { v.row_at("hint", i, ui.Box { h: px(13.0) }) { mut v => line(mut v, "text", lines[i], 11.0, 0, TEXT) } }
+        for i in 0..lines.len() { v.row_at("hint", i, ui.Box { h: px(15.0) }) { mut v => whole_line(mut v, "text", lines[i], 11.0, 0, TEXT) } }
     }
 }

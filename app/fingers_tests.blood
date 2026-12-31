@@ -133,6 +133,8 @@ test "a finger behind a note takes hold of its end, and draws there while Draw i
     roll.finger = true
     roll.drawing = false
     assert roll.hit_note(list, 0.0, end + 18.0, y) is .End { ix: 0 } && roll.hit_note(list, 0.0, end + 26.0, y) is .Empty
+    // Rows are lower than a fingertip, so also from the row above or below.
+    assert roll.hit_note(list, 0.0, end + 10.0, y + PITCH_H) is .End { ix: 0 } && roll.hit_note(list, 0.0, end - 10.0, y + PITCH_H) is .Note { ix: 0 }
     roll.drawing = true
     assert roll.hit_note(list, 0.0, end + 18.0, y) is .Empty
     roll.finger = false
@@ -300,4 +302,85 @@ test "a finger held still does not stop the line that counts in and tells about 
     // Nothing of it comes back after the take.
     r.m.rec.stage = .Idle
     assert !status_text(r.m).contains("Recording")
+}
+
+test "a finger moves the slider of an effect from where it stands, and the mouse takes it along" {
+    let r = effects_rig()
+    add_named(mut r, "Limiter")
+    let id = edited(r)
+    r.finger(1440.0, 900.0)
+    let .Some((p, start)) = r.m.setting(id, 0) else { assert false; return }
+    let (x, y, w, h) = r.control(p.name)
+    let from = travel_of(p, start)
+    // Far from the handle: a press alone changes nothing.
+    let far = x + w * if from < 0.5 { 0.8 } else { 0.2 }
+    let by = if from < 0.5 { 0.1 } else { -0.1 }
+    r.press(0, far, y + h - 6.0)
+    assert r.m.setting(id, 0) is .Some((_, now)) && now == start
+    r.move_to(0, far + by * w, y + h - 6.0)
+    r.lift(0, far + by * w, y + h - 6.0)
+    assert r.m.setting(id, 0) is .Some((_, now)) && std.f64.abs(travel_of(p, now) - from - by) < 0.02
+    r.m.fingers.now = false
+    r.click(0, far, y + h - 6.0)
+    assert r.m.setting(id, 0) is .Some((_, now)) && std.f64.abs(travel_of(p, now) - (far - x) / w) < 0.02
+}
+
+test "a slider that goes to the press tells the page where its handle is" {
+    let r = Rig.new()
+    r.m.menu = .Clicks
+    r.redraw()
+    let at = (r.m.clicks.level - LOW_DB) / (HIGH_DB - LOW_DB)
+    assert spoken_value(r, "Metronome level").ends_with("\u{1}\u{1}${at}")
+}
+
+test "a note keeps a finger from the button above it" {
+    let r = Rig.new()
+    r.finger(1440.0, 900.0)
+    r.m.marker = 4.0
+    r.m.new_notes(r.m.song.project().tracks[0].id)
+    r.redraw()
+    let top = r.m.h - r.m.status_h() - r.m.notes_h() + 1.0 + TABS_H
+    let (beat, down) = (1.0f64, 4.0f64)
+    r.m.with_notes { mut n =>
+        n.roll.drawing = false
+        n.roll.list = [notes.Note { start: beat, length: 1.0, pitch: n.roll.pitch_at(down) }]
+        n.roll.picked = [false]
+    }
+    let .Some(n) = r.m.notes else { assert false; return }
+    let x = FILES_W + KEYS_W + n.roll.x_of(beat + 0.5 + n.roll.origin)
+    let y = top + ROLL_TOOLS_H + ROLL_RULER_H + down
+    assert r.m.on_handle(x, y) && !r.m.on_handle(x, y + 60.0) && !r.m.on_handle(x, top + 10.0)
+}
+
+test "a finger 20 pixels beside takes hold of the end of a take and of the song map, and the mouse does not" {
+    let (r, _) = take_rig()
+    r.click_on(0, "Show takes")
+    r.drag(0, (at(0.0) + 1.0, lane_y(1.0)), (at(2.0), lane_y(1.0)))
+    r.m.zoom = 120.0
+    let cut = r.m.x_of(2.0) + r.m.timeline_x()
+    let end = r.m.map_box().1
+    for finger in [true, false] {
+        r.m.fingers.now = finger
+        assert (r.m.grab_lane(cut - 20.0, lane_y(1.0)) is .Seam { .. }) == finger
+        assert (r.m.grab_map(end + 20.0) is .MapEnd { right: true }) == finger
+    }
+}
+
+test "the bar of a tablet of 1180 pixels has the launcher, and all of it fits" {
+    let r = Rig.new()
+    r.m.song.set_name("A long project name that is cut off")
+    r.finger(1180.0, 820.0)
+    let end: f64 = 0.0
+    for (x, y, w, _) in r.controls("") {
+        if y >= BAR_H || x + w == end { continue }
+        assert x >= end && x + w <= 1180.0
+        end = x + w
+    }
+    assert launch_x(r.m) == .Some(r.control("Launch").0)
+    let (x, _, _, _) = r.control("Time signature")
+    r.click_on(0, "Time signature")
+    assert std.f64.abs(r.control("2/4").0 - x) <= 3.0
+    r.key(0, 27.0)
+    r.click_on(0, "Launch")
+    assert r.m.launch.open
 }
