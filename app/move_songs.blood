@@ -5,7 +5,8 @@ namespace app;
 @derive(Copy, Eq)
 pub enum MoveSongs { Off, Send, Bring }
 
-priv fn MoveSongs.label(mode: MoveSongs) -> str {
+/// The project menu command for this host.
+pub fn MoveSongs.label(mode: MoveSongs) -> str {
     match mode {
         .Off => ""
         .Send => "Move to the Bloodline app…"
@@ -22,7 +23,8 @@ pub fn app_move_songs(handle: u64, mode: u32) {
     s.model.stale = true
 }
 
-priv fn Model.move_songs_request(mut m: Model) {
+/// Ask the host to open the corresponding backup panel.
+pub fn Model.move_songs_request(mut m: Model) {
     m.menu = .None
     match m.move_songs {
         .Send => m.ask(464, 0.0)
