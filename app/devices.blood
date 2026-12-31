@@ -887,6 +887,7 @@ priv fn draw_editor(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device) {
         let about = split_note(m, d, x)
         if !about.is_empty() { line(mut v, "about", about, 11.0, 0, DIM_TEXT) }
         if x.kind == catalog.LIVE_TUNE { tune_title(mut v, m, x) }
+        if x.kind == catalog.NOTE_CANON { line(mut v, "rests", m.canon_hint(d.track, m.heard(x)), 11.0, 0, TEXT) }
         if x.kind == catalog.ROOM { room_title(mut v, m, x) }
         if x.kind == catalog.LIVE_CLEAN { draw_learning(mut v, m, x) }
         if x.kind == catalog.LOOPER { draw_looper_title(mut v, m, x) }

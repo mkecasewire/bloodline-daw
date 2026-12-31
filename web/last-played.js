@@ -181,3 +181,18 @@ export function createLastPlayed({ now, place, changed }) {
     },
   }
 }
+
+/** Remembers in the settings which track of which song was played last, for after a reload. */
+export function createPlayedTrack(settings) {
+  const of = (song) => {
+    const saved = settings.get('playedTrack')
+    return song !== undefined && saved?.song === song && Number.isInteger(saved.track) ? saved.track : 0
+  }
+  return {
+    /** The track, or 0. */
+    of,
+    note(song, { type, track }) {
+      if (type === 'on' && song !== undefined && of(song) !== track) settings.set('playedTrack', { song, track })
+    },
+  }
+}

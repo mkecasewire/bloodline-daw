@@ -263,6 +263,8 @@ priv struct Mix {
     main_hold: u64 = 0
     /// Frames from the timeline to the output.
     latency: u64 = 0
+    /// The most by which tracks and the groups around them can be heard earlier.
+    lead: u64 = 0
     /// The metronome joins after the main track's effects, so it is made as late as they are.
     clicks: Line = Line {}
     click_delay: u64 = 0
@@ -839,6 +841,8 @@ fn Engine.land(mut e: Engine, to: Jump) {
         e.tail_place = reached
     }
     if !e.live() { e.settle() }
+    // An effect added at rest has its chain awake, which would begin before the first sound.
+    if silent { e.rest_chains() }
     if to.play { e.forget_levels() }
     e.automation_left = 0
     automate(mut e, 0)
@@ -899,6 +903,11 @@ pub fn Engine.is_ringing(e: Engine) -> bool {
     if e.jump is .Some(j) { !j.play } else { e.tailing }
 }
 
+priv fn Engine.rest_chains(mut e: Engine) {
+    e.current.main.asleep = true
+    for s in mut e.current.strips { s.chain.asleep = true }
+}
+
 /// Counts the tail and ends it: when every chain rests, after a second stop, or when it is too long.
 priv fn Engine.count_tail(mut e: Engine, frames: u64) {
     e.tail += frames
@@ -910,8 +919,7 @@ priv fn Engine.count_tail(mut e: Engine, frames: u64) {
     if cut {
         for u in mut e.units { u.stale = true }
         e.end_loops()
-        e.current.main.asleep = true
-        for s in mut e.current.strips { s.chain.asleep = true }
+        e.rest_chains()
     }
     if cut || !e.sounds() {
         e.tailing = false
@@ -1111,7 +1119,8 @@ priv fn Engine.render_run(mut e: Engine, mut left: [f32], mut right: [f32]) {
     }
     if (if e.playing { e.pos } else { e.tail }) % STEP == 0 { e.limit_voices() }
     let clock = EffectClock { frame: e.place(), rate: e.rate,
-        last_wrap: e.last_wrap, wrapped_at: if e.playing { e.wrapped_at } else { 0 } }
+        last_wrap: e.last_wrap, wrapped_at: if e.playing { e.wrapped_at } else { 0 },
+        origin: e.origin, since: if e.playing { e.since } else { NEVER }, lead: e.current.lead }
     e.tell_bars(clock)
     for bus in mut e.current.buses {
         std.slice.fill(mut bus.left[0..n], 0.0)

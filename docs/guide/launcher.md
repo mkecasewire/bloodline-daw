@@ -44,10 +44,13 @@ there are some, the tempo and the beat. [Large view for the stage](app)
 - Drag a clip from the arrangement onto the **Launch** button, or press **G** while you drag. The
   launcher opens, and you can drop the clip on a cell. This copies it, and works for audio and notes.
 - To bring a cell into the song, drag it onto the **Launch** button and on to a track. You can also
-  right-click it and choose **Copy to the song**, which puts it at the start marker.
+  right-click it and choose **Use elsewhere › Copy to the song**, which puts it at the start marker.
 - Drag a cell by its name to move it. Hold **Ctrl** to copy it.
 
 Bloodline asks before it replaces a cell. **Undo** works here too.
+
+To build a long set, fill one row and press **Ctrl+D**. The copy goes below it with all its cells, its tempo and what follows it,
+so you only change what differs. **Edit › Duplicate row** in the menu of a cell does the same.
 
 ## Automate a cell
 
@@ -130,6 +133,13 @@ times slower or faster than a loop that follows it.
 
 A row leaves tracks without a cell alone. To make a row silence a track, right-click the empty
 cell and choose **Insert stop**.
+
+What plays has the full colour of its track, and the row it is in has a dark name. If that row is out of view, the bottom line
+names it.
+
+With the keyboard, **Shift+Down** launches the row below and **Shift+Up** the one above, so one key goes through a whole
+set. **Page Down** and **Page Up** move through the rows without launching. A cell or a row that plays cannot be cleared or deleted
+by a wrong key: stop it first. **Move the start marker to the beginning** leaves cells that play alone while the launcher is open.
 
 Moving the playhead or stopping returns every track to the song. An export contains the song
 without the launcher.

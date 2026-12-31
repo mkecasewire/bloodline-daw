@@ -115,8 +115,11 @@ priv fn switch_effect(mut u: Unit, off: bool, live: bool, fade: u32) {
     ramp_to(mut u.away, target, fade)
 }
 
-/// Nothing is audible, so effects on their way out or back arrive.
+/// Nothing is audible, so effects on their way out or back arrive, and the next start finds them as an export does: what moves
+/// freely begins anew. A moment that is held stays.
 priv fn settle_unit(mut u: Unit) {
+    let holds = (u.kind == catalog.GRAINS && u.values[catalog.GRAINS_FREEZE] == 1.0) || (u.kind == catalog.SPECTRAL && u.values[catalog.SPEC_FREEZE] == 1.0)
+    if u.begun && !holds { u.stale = true }
     if u.away.left == 0 { return }
     u.away = ramp_at(u.away.target)
     u.feed = ramp_at(1.0)
@@ -129,6 +132,7 @@ priv fn renew(mut u: Unit) {
     if u.stale { u.line.clear() }
     u.renewed += 1
     u.stale = false
+    u.begun = false
     u.worn = false
     u.device.reset()
 }
