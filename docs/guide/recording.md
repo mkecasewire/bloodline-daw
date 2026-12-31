@@ -60,7 +60,7 @@ recording does not start and a message says which one.
 2. Click **Start recording** or the round **Record** button at the top. Listen for
    the count, even if the metronome is off. Press **Esc** during the count to cancel.
 3. Play when the count ends. Keep this tab in view. Press **Space** or click
-   **Stop recording** to finish. Wait for the new clips to appear, one on each armed track.
+   **Stop recording** to finish. Wait for the new clips to appear, one on each armed track and with its name.
 4. Click each **R** again with the panel open to release the input. **Close panel** only
    hides the controls. Click the **R** of an armed track to show them again.
 
