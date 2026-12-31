@@ -2,6 +2,7 @@ import { EV, A11Y_ACT, ROLE, A11Y_FLAG, CTRL_OVERLAY, EDIT_OP, STRIDE } from './
 import { bindEditor } from './editor.js'
 import { openWindow } from './window.js'
 import { load, renderer } from './render.js'
+import { onPicture } from './pictures.js' // Bloodline
 import { fromHere, pressPlace } from './from-here.js' // Bloodline
 import { isClip, settling } from './settle.js' // Bloodline
 import { gestures, landing, reachable, HOLD_MS, ON_HANDLE, ZONE } from './touch.js' // Bloodline
@@ -1055,7 +1056,7 @@ export async function start(opts = {}) {
     else failRuntime(err, true)
   }
   const [wasmRes, renRes] = await Promise.allSettled([
-    opts.wasmModule ?? load(opts.wasmUrl).then(r => r.arrayBuffer()), // Bloodline: compiled while the scripts load.
+    opts.app ?? opts.wasmModule ?? load(opts.wasmUrl).then(r => r.arrayBuffer()), // Bloodline: compiled while the scripts load.
     renderer(back, onDeviceLost, overlayBack, opts.problems), // Bloodline
   ])
   let destroyRenderer = renRes.status === 'fulfilled' ? renRes.value[2] : () => {}
@@ -1255,6 +1256,8 @@ export async function start(opts = {}) {
     return frame
   }
 
+  // Bloodline: a picture arrived that a frame before should have shown.
+  cleanups.push(onPicture(() => { draw.forget?.(); nextFrame() }))
   // Bloodline: asks for a frame once the clips have stopped.
   let settleTimer = 0
   const settled = settling(ms => {
