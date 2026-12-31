@@ -1272,6 +1272,12 @@ test('while a cell plays, a plugin on the main track is lent to the audio thread
   await new Promise((resolve) => setTimeout(resolve, 5))
   assert.deepEqual(log.buses.splice(0), [['close', 9], [{ device: 9, frames: 9 * 128 + 30 }], ['open', 9, 9, '2', 1]])
   assert.deepEqual(log.reports, ['Gain answers too late, so it is left out for a moment.'])
+  // The next rest takes that back, once, and never goes below the usual size.
+  for (const ids of [[], [], [70], []]) tracks.playCells(ids)
+  assert.deepEqual(log.buses.splice(0).filter(([what]) => what.device), [[{ device: 9, frames: 7 * 128 + 30 }]])
+  tracks.playCells([70])
+  await new Promise((resolve) => setTimeout(resolve, 5))
+  log.buses.length = 0
   // The companion goes away.
   tracks.use(null)
   assert.deepEqual(log.buses.splice(0), [['close', 9], []])

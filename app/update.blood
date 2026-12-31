@@ -386,6 +386,7 @@ priv fn command(mut m: Model, move msg: Msg) {
             if menu is .Track { id } { choose_track(mut m, id) }
             m.menu = menu
         }
+        .PlayStop if m.practice.open => on_practice(mut m, .TogglePlay)
         .PlayStop => if m.clock.playing { stop(mut m, m.position()) } else { m.start(.Marker) }
         .Continue => if m.clock.playing { stop(mut m, m.position()) } else { m.start(.Here) }
         .Stop => {

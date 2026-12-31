@@ -184,6 +184,8 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, portab
   // how many blocks an answer may take.
   let reached = '[]'
   let blocks = 0
+  // Whether the song stands still and nothing plays live.
+  let atRest = true
   let halted = false
   let toldOffline = false
   let toldHands = false
@@ -1613,6 +1615,17 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, portab
     if (open && !halted) for (const track of able) if (!track.lent) lend(track)
   }
 
+  /** A computer that was too slow may keep up again, so each rest takes back one step of what `late` added. */
+  function ease() {
+    const rested = atRest
+    atRest = !mixing && !live.length && !audio.playhead().playing
+    if (!atRest || rested) return
+    const less = Math.max(audio.blocks() + SPARE_BLOCKS, blocks - MORE_LEAD)
+    if (less >= blocks) return
+    blocks = less
+    arrange()
+  }
+
   async function lend(track) {
     const lent = (track.lent = { devices: [] })
     track.live = true
@@ -2016,6 +2029,7 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, portab
       const added = [...ids.filter((id) => !live.includes(id) || queued.includes(id)), ...next.filter((id) => !queued.includes(id))]
       queued = next
       live = ids.concat(next)
+      ease()
       if (!added.length) return
       for (const cell of cells.values()) {
         if (!cell.left || !added.includes(cell.id)) continue

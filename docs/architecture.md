@@ -1043,7 +1043,7 @@ While one does (`bl_mixes_live`), these are mixed live, and what reaches such a 
   after that.
 - `BusStream` in `web/played-stream.js` gives the engine an answer only in the block it is meant for. Without one, the engine fades to the
   sound without the plugin, equally late, in 3 ms. It tries again after half a second in time, then after 1, 2, 4 and 8. Every
-  third gap adds two blocks to the way, up to 24.
+  third gap adds two blocks to the way, up to 24, and each time all is at rest takes two back, down to the usual number.
 - Lanes of the plugins go along, read where the sound left the timeline.
 
 ### Chord pads
@@ -1495,6 +1495,7 @@ app_plugin_turned(h, device: u32, setting: u32, phase: u32, value: f64) -> bool 
 app_clicks(h, mut out: [f64]) -> u32             the metronome: level in dB, sound, clicks in a beat, when, whether the song has them now; 5
 app_use_clicks(h, level: f64, sound: u32, parts: u32, time: u32) -> bool   restores the first four; false for bad values
 app_carry(h, set: u32) -> bool                   whether automation goes along with clips; 1 and 0 set it, others only ask
+app_restore_track(h, track: u32) -> bool         after a reload, chooses the track that was played last; false if it has no instrument now
 app_explain(h, set: u32) -> bool                 whether controls are explained in the status bar; 1 and 0 set it, others only ask
 app_notes_height(h, set: f64) -> f64             the height given to the note editor, 0 for the window's; a negative `set` only asks
 app_instrument_height(h, set: f64) -> f64        the same for the panel of an instrument

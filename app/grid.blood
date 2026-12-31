@@ -48,6 +48,8 @@ pub struct GridTrack {
     pub side: Option<session.Side> = .None
     pub own_side: bool = true
     pub meter: f64 = 0.0
+    /// Whether recording may begin in a first row that is not there yet.
+    pub record: bool = false
 }
 
 /// A slot as displayed. The caller formats beat counts and the queued bar and beat.
@@ -196,8 +198,14 @@ pub fn Grid.emit(mut g: Grid, action: GridAction, pos: GridPos) {
     if action is .Select | .Details { g.selected = .Some(pos) }
 }
 
+// Whether a track shows the round button without any row.
+priv fn Grid.begins(g: Grid, col: u64) -> bool { g.rows.is_empty() && col < g.tracks.len() && g.tracks[col].record }
+
 priv fn Grid.play(mut g: Grid, pos: GridPos) {
-    if !g.valid(pos) { return }
+    if !g.valid(pos) {
+        if g.begins(pos.col) { g.emit(.Record, pos) }
+        return
+    }
     let c = g.cells[pos.row * g.tracks.len() + pos.col]
     if c.record != .None { g.emit(.Record, pos) }
     else if c.state == .Next { g.emit(.Cancel, pos) }
@@ -227,6 +235,9 @@ pub fn Grid.hit(g: Grid, x: f64, y: f64) -> Option<GridHit> {
     } else if y >= g.h - GRID_BOTTOM {
         if left { part = if local < 72.0 { .Add } else { .Details } }
         else { part = if local < 48.0 { .Side } else if local < 92.0 { .Mute } else { .Solo } }
+    } else if !left && local < 44.0 && y - GRID_TOP < g.row_h() && g.begins(pos.col) {
+        pos.row = 0
+        part = .Go
     } else {
         if y - GRID_TOP >= g.visible_rows().to_f64() * g.row_h() { return .None }
         pos.row = g.first_row + ((y - GRID_TOP) / g.row_h()).to_u64()
@@ -386,7 +397,7 @@ pub fn on_grid(mut g: Grid, move msg: GridMsg, move cmds: ui.Cmds<GridMsg>) -> u
 // its controls by name. The description changes on acknowledgement, never with the progress bar.
 fn Grid.label(g: Grid) -> str {
     let p = g.cursor
-    if !g.valid(p) { return "Clip launcher. Add row. All back. Stop grid." }
+    if !g.valid(p) { return "Clip launcher. Add row. All back. Stop grid.${if g.tracks.any({ t => t.record }) { grid_record_text(.Ready) } else { "" }}" }
     let row = g.rows[p.row].name
     let track = g.tracks[p.col]
     let cell = g.cells[p.row * g.tracks.len() + p.col]
@@ -456,6 +467,7 @@ priv fn grid_key(mut g: Grid, key: ui.KeyIn, mods: ui.Mods) {
     }
     if !g.valid(p) {
         if key is .F { n: 10 } | .Char { ch: 63285 } { g.emit(.Menu, p) }
+        if key is .Char { ch: 'l' } && !mods.shift && g.tracks.find_index({ t => t.record }) is .Some(col) { g.play(GridPos { row: 0, col }) }
         return
     }
     match key {
@@ -650,7 +662,11 @@ priv fn paint_launcher_grid(g: Grid, mut v: ui.View<GridMsg>) {
         grid_block(mut v, x + GRID_TRACK - 1.0, GRID_TOP, 1.0, bottom - GRID_TOP, rgb(ROW_RULE))
     }
     if g.rows.is_empty() || g.tracks.is_empty() {
-        grid_write(mut v, "Drop a loop here to make a cell", GRID_LEFT + 20.0, GRID_TOP + 20.0, 300.0, TEXT, ui.Font.sized(12.0, 0))
+        let below = if g.tracks.any({ t => t.record }) { h } else { 0.0 }
+        for j in 0..cols {
+            if g.tracks[g.first_col + j].record { grid_record(mut v, .Ready, "", GRID_LEFT + j.to_f64() * GRID_TRACK, GRID_TOP, h) }
+        }
+        grid_write(mut v, "Drop a loop here to make a cell", GRID_LEFT + 20.0, GRID_TOP + 20.0 + below, 300.0, TEXT, ui.Font.sized(12.0, 0))
     }
     for i in 0..rows {
         let row = i + g.first_row
