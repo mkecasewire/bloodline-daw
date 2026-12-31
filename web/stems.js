@@ -927,6 +927,7 @@ export function fileName(name) {
 function describe({ plan, saved, song, rate, bits, range, from, to, tracks, effects, stems, gain, uneven, bare, plugins, frozen, format, bitrate }) {
   const decibels = (value) => (value ? `${(20 * Math.log10(value)).toFixed(2)} dB` : 'silent')
   const main = plan[7]
+  const changes = [saved.project.bpm, saved.project.beats_per_bar].some((list) => list?.length > 1)
   const count = (kind) => stems.filter((stem) => stem.kind === kind).length
   const quality = ['mp3', 'opus', 'aac'].includes(format) ? `${bitrate / 1000} kbit/s` : bits === 32 ? '32-bit float' : bits === 16 ? '16-bit with dither' : '24-bit'
   const [ordinary, returns] = [count(0), count(RETURN)]
@@ -934,7 +935,8 @@ function describe({ plan, saved, song, rate, bits, range, from, to, tracks, effe
     `Stems of "${saved.project.name}", exported from Bloodline`,
     '',
     `${ordinary} of ${song.tracks.filter(({ row }) => row[4] === 0).length} tracks. ${tracks === 'heard' ? 'Tracks silenced by mute or solo are left out.' : 'Muted tracks are included.'}`,
-    `Stereo ${format === 'opus' ? 'Opus' : format.toUpperCase()}, ${rate} Hz, ${quality}, ${planBpm(plan)} bpm.`,
+    `Stereo ${format === 'opus' ? 'Opus' : format.toUpperCase()}, ${rate} Hz, ${quality}, ${Number(planBpm(plan).toFixed(2))} bpm${changes ? ' at the beginning' : ''}.`,
+    ...(changes ? ['The tempo or the time signature changes in the song. Export its MIDI file too: it says where, so that the bars fit in another program.'] : []),
     range === 'song'
       ? 'Every file covers the whole song, until the last sound has died away.'
       : `Every file covers the song from ${from.toFixed(3)} s to ${to.toFixed(3)} s.`,
