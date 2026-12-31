@@ -30,8 +30,12 @@ choose **Open a Decent Sampler instrument…** to pick the file or folder. You c
 instrument in a [sample](words.md#sample) folder. If a recording is missing, choose the whole folder again, including the named file.
 
 Choose a sound to load only its recordings. **Edit zones…** shows which keys play each one.
-Groups can change sound with the strength of the note, take turns on repeated keys or play when you let go.
-A [loop](words.md#loop) blend is made in a copy of the recording. Instrument **effects** ([filters](words.md#filter), EQ, [reverb](words.md#reverb), delay including note
+Groups can change sound with the strength of the note, take turns, or pick a recording at random.
+Both random modes can pick the same recording twice. A sound can play on the first key, only when keys overlap
+(legato), or when you let go. Tags can limit voices or stop other sounds. For example, a closed hi-hat
+can cut off the open one. The normal setting lets the old sound fade with its release.
+
+A [loop](words.md#loop) blend is made in a copy of the recording. Equal-power blends use a straight fade here. Instrument **effects** ([filters](words.md#filter), EQ, [reverb](words.md#reverb), delay including note
 values, chorus, phaser, pitch shift, wave folder and shaper, bit crusher, compressor and gain) are placed on the track
 in file order before any effects already there, keeping bypassed or silent ones. Filters inside a group stay on that
 group's zones. Convolution and unknown effects are named in the list of settings that could not be used.

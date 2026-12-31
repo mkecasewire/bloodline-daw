@@ -257,6 +257,22 @@ The song keeps the capture like a recording, so it comes along when you send the
 [mono](words.md#mono). The effect is under a millisecond late, so you can play through it. If the panel says that a capture is too heavy
 to play live, [freeze](words.md#freeze) the track once it sounds right.
 
+## Sing back: let a note hold and turn into feedback
+
+In front of a loud amp a guitar note holds by itself and turns into its overtone. **Sing back**, under **Split, buses and more**,
+does the same with headphones. Put it before **Amp** or **Distortion**, play one note and let it ring.
+
+- **Hold** sets how strongly the note goes on. At 100 % it does not fade.
+- **How soon** is the time until it climbs, and **Which overtone** where it climbs to: the octave, the fifth above the octave, one of
+  them by chance, or nowhere with **Itself**.
+- **Wild** makes the pitch and the tone waver. Above 25 % the note also jumps between overtones.
+- By itself, a note ends when you stop the string, and takes the time of **Fade out** for it.
+- With **Only with pedal** on, notes are held only while **Pedal down** is on, even after the string is silent. Right-click
+  **Pedal down**, choose **Move with a macro…** and assign the macro to your MIDI pedal, or draw the pedal as automation.
+
+It holds one note. From a chord it takes the strongest. Very short notes and noise start nothing. What you play always stays, and the
+sum is never more than 3 dB louder than what you played.
+
 ## Distortion: distort all or a part of the sound
 
 1. Add **Distortion**. Take a sound from **Choose sound**, or start from **1 Kind** and **1 Drive**. The kinds go from

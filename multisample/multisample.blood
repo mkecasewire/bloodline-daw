@@ -103,6 +103,11 @@ pub struct Zone {
     pub group: i64 = 0
     /// A new note in this group stops this zone. 0 is none. See `stops`.
     pub stopped_by: i64 = 0
+    /// Named voice groups and the tags that stop this zone. Empty for traditional numbered groups.
+    pub tags: Vec<VoiceTag> = []
+    pub silenced_by: Vec<u32> = []
+    /// Use the envelope release in place of a fast cut.
+    pub release_on_stop: bool = false
     /// The zone plays in turn `round_place` of every `round_length`, counted from 0.
     pub round_length: u64 = 1
     pub round_place: u64 = 0
@@ -243,7 +248,13 @@ pub fn answer(instrument: Instrument, zone: u64, turn: u64, random: f64, moment:
 
 /// Whether starting `new` stops `old`, which an earlier key press started. The zones of one key press never
 /// stop each other.
-pub fn stops(new: Zone, old: Zone) -> bool { new.group != 0 && new.group == old.stopped_by }
+pub fn stops(new: Zone, old: Zone) -> bool {
+    if new.group != 0 && new.group == old.stopped_by { return true }
+    for t in new.tags {
+        if old.silenced_by.contains(t.id) || (t.limit == 1 && old.tags.view_of().any({ x => x.id == t.id })) { return true }
+    }
+    false
+}
 
 /// Counts what was left out.
 struct Tally { uses: Map<str, u64> = Map.new<str, u64>() }

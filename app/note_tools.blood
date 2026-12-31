@@ -99,6 +99,7 @@ pub fn note_choice_name(notes: NoteNames, setting: str, value: f64) -> Option<st
         "Only" => ["All notes", "Highest", "Lowest", "Newest"]
         "Every" => ["", "Every note", "Every 2nd", "Every 3rd", "Every 4th", "Every 5th", "Every 6th", "Every 7th", "Every 8th"]
         "At once" => ["Any number"]
+        "Most voices" => ["All"]
         "Hold notes" => ["Off", "To next chord", "To new keys"]
         "Kind of hold" => ["Until next chord", "Until pressed again", "Fixed bass note"]
         "Ornament" => ["Grace note", "Turn", "Mordent", "Trill", "Roll"]

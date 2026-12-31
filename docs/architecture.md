@@ -336,7 +336,7 @@ Songs from before have 4 settings, or 13 with eight sliders; the count is what t
   `session/covers.blood`. They belong to the audio, so undo leaves them alone and brings back the recording that has none. An original stays while a
   recording that was made from it is used. Tracks that are sent as a file leave originals and places out, so that nobody gets what was covered.
   If another clip on them plays the original, it does go along, and the page says so. The covered recording holds only the part that the clip showed.
-  Since version 140 `covers` may have `takes`, those of the clip in the original: they wait there, `uncover` brings them back, and the file keeps
+  Since version 141 `covers` may have `takes`, those of the clip in the original: they wait there, `uncover` brings them back, and the file keeps
   their names and marks.
 - Version 50 has more settings for Synth, FM and Wavetable, at the end and at rest. `fill_instrument` adds them to older songs and saved sounds.
 - Since version 83 a cell can have `launch` settings for mode, timing and legato. Follow action 8 plays again and 9 through 72 jump to rows 1 through 64.
@@ -473,6 +473,7 @@ without new project fields or a new plan version.
 | 55 | Split | Split by, branches, three borders, then volume, pan, mute and solo of each of the four branches |
 | 56 | Amp capture | Input, low, middle, high, gate, output, mix |
 | 57 | Stop and start | Stop, by itself, length, time and curve of the stop, afterwards, length, time and curve of the start, backwards, catch-up speed, mix |
+| 58 | Sing back | Hold, how soon, which overtone, wild, fade out, only with the pedal, the pedal, mix |
 | 59 | Deep end | Made for (bass an octave lower, bass at its pitch, kicks), deep tone, fall, note a kick ends on, from, to, only above, listen, mix |
 | 61 | Endless | What moves, direction, one turn in beats, turn time, copies, move by hand, semitones apart, middle, sharpness, mix |
 | 42 | Doubler | Copies, delay, spread, detune, width, wander, high cut, mix, low cut, uneven, speed |
@@ -670,6 +671,12 @@ notes of one key are one voice with that key, one after the other, so its releas
 as for Follow the chords. Free speed keeps the remaining milliseconds of a note as the tempo changes. For this effect the plan
 ends a block at each change of tempo and follows ramps in steps of at most 128 frames at 9,600 frames per beat. The wait for
 a long note and synchronized steps always count beats.
+
+Smooth chords (217, `notefx/smooth_chords.blood`) moves the keys of a chord by octaves, so that the squares of all ways from the notes of the
+chord before are least. Keys within a tenth of a beat form one chord until all keys are up. Keys of one frame are laid together,
+later ones beside them. The effect starts afresh after four beats without a key. Live playing also starts afresh when playback
+starts or jumps. A plan always goes through all notes of a track or a cell, so playback from the middle, an export and a frozen
+track have the same notes.
 
 ## Tracks edited as one in `session`
 

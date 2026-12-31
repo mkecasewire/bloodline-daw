@@ -64,6 +64,7 @@ pub fn explain(kind: u32, index: u32) -> Option<str> {
         AROUND => pick(AROUND_TEXTS, i)
         STRIP => pick(CHANNEL_STRIP_TEXTS, i)
         AMPCAP => pick(AMP_CAPTURE_TEXTS, i)
+        SINGBACK => pick(SING_BACK_TEXTS, i)
         DEEP => pick(DEEP_END_TEXTS, i)
         VOLUME_SHAPE => pick(VOLUME_SHAPE_TEXTS, if index < VSHAPE_POINTS { i } else { VSHAPE_POINTS.to_u64() + (index - VSHAPE_POINTS).to_u64() % 2 })
         LEVELLER => pick(STEADY_LEVEL_TEXTS, i)
@@ -86,6 +87,7 @@ pub fn explain(kind: u32, index: u32) -> Option<str> {
         NOTE_CANON => pick(CANON_TEXTS, if index < CANON_FIT { i % CANON_PARTS.to_u64() } else { CANON_PARTS.to_u64() })
         NOTE_HOLD => pick(HOLD_TEXTS, i)
         NOTE_ORNAMENTS => pick(ORNAMENT_TEXTS, i)
+        NOTE_SMOOTH => pick(SMOOTH_TEXTS, i)
         ACID => pick(ACID_TEXTS, i)
         DRUM_SYNTH => pick(SYNTH_PAD_TEXTS, i % SYNTH_PAD_PARAMS.to_u64())
         SYNTH => pick(SYNTH_TEXTS, i)
@@ -244,6 +246,7 @@ pub fn search_words(kind: u32) -> str {
         NOTE_CANON => "round imitate copy echo harmony later"
         NOTE_HOLD => "latch sustain pedal drone keep"
         NOTE_ORNAMENTS => "trill grace note turn mordent roll appoggiatura decorate"
+        NOTE_SMOOTH => "voice leading voicing inversion chords nearest octave"
         SYNTH => "synthesizer synthesiser pad lead bass analog electronic"
         SAMPLER => "sample recording own sound audio file"
         DRUMS => "beat kit kick snare hi-hat 808 percussion"
@@ -275,6 +278,7 @@ pub fn search_words(kind: u32) -> str {
         VECTOR => "vector morph joystick square corners blend pad"
         ENDLESS => "shepard risset barberpole barber pole riser tension climb build up infinite illusion"
         STOPPER => "tape stop record vinyl turntable brake spin back rewind slow down"
+        SINGBACK => "feedback sustain sustainer infinite guitar hold howl squeal overtone"
         LOOPER => "loop pedal record overdub layers live repeat"
         KICK => "bass drum 808 909 sub hardstyle techno"
         _ => ""
@@ -521,6 +525,17 @@ priv const BODY_TEXTS: [str; 8] = [
     "Cuts a narrow whistle. Choose Manual to set its pitch or Auto to find a steady loud tone.",
     "The pitch to turn down in Manual. Move it slowly until the whistle is quietest.",
     "Blends in the changed sound. At zero you hear only the original.",
+]
+
+priv const SING_BACK_TEXTS: [str; 8] = [
+    "How strongly the note goes on. At 100 % it stays as long as you let it; lower lets it fade more quickly, and 0 % does nothing.",
+    "How long the note stays as you played it before it climbs. Start at 1.5 seconds; short is like standing right in front of the amp.",
+    "What the note turns into. Octave is smooth, Fifth above it is an octave and a fifth higher and cuts through. Itself does not climb.",
+    "How restless it is. A little makes the pitch and the tone waver; above 25 % it also jumps between overtones by itself.",
+    "How long the held note takes to end after you stop the string or lift the pedal. Start at 0.6 seconds.",
+    "On, notes are held only while Pedal down is on. Off, every note that you let ring is held until you stop the string.",
+    "Your foot. Put it on a macro to work it with a MIDI pedal, or draw it as automation. It holds the note even after the string is silent.",
+    "How much of the held note joins what you play. What you play always stays; at 0 % you hear only that.",
 ]
 
 priv const TRANSIENT_TEXTS: [str; 2] = [
@@ -1407,6 +1422,14 @@ priv const PASS_TEXTS: [str; 9] = [
     "How many notes may sound together at most. 0 sets no limit; try 4 to thin out full chords.",
     "Keeps notes sounding after you let go, until you play new ones. Your hands are then free to turn knobs.",
     "How strongly the notes that are left out still play. 0 % is silent; try 40 % to bring out the others.",
+]
+
+priv const SMOOTH_TEXTS: [str; 5] = [
+    "Notes come out no lower than this. Notes from below move up by octaves; try C3 to keep chords clear of the bass.",
+    "Notes come out no higher than this, and never closer than 11 keys above the lowest. Lower it for a calm, dark accompaniment.",
+    "On keeps the lowest key you play below all other notes of the chord. Switch it on if no other track plays the bass.",
+    "How many notes of a chord may sound at most. Doubled notes go first, then the fifth. 0 plays all of them.",
+    "On spreads chords wide: every second note begins an octave higher. Off keeps them as close as you play them.",
 ]
 
 priv const HOLD_TEXTS: [str; 3] = [

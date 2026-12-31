@@ -122,6 +122,8 @@ pub struct Effect {
     priv low: u32 = NO_KEY
     /// The line that a canon follows.
     line: CanonLine = CanonLine {}
+    /// What `Smooth` knows of the chord before.
+    smooth: SmoothLine = SmoothLine {}
     /// The harmonies of the song for `FollowChords` and `Canon`, the place of the present one, and its value.
     song: Vec<(f64, u64)> = []
     song_at: u64 = 0
@@ -301,6 +303,7 @@ priv fn Effect.begin_again(mut e: Effect) {
     e.faded = std.f64.NAN
     if e.kind == .Human { e.touch = Touch {} }
     e.line = CanonLine {}
+    if e.kind == .Smooth { e.smooth_begin() }
 }
 
 // Goes through the block in order of time. On one frame, notes end first, then come the
@@ -343,6 +346,7 @@ priv fn Effect.run(mut e: Effect, input: [Event], frames: u64) {
         } else if key_at == now {
             if e.kind == .Human { next = e.touch_keys(input, next); continue }
             if e.kind == .Ornaments { next = e.ornament_keys(input, next); continue }
+            if e.kind == .Smooth { next = e.smooth_keys(input, next); continue }
             if e.kind == .Rhythm {
                 next = e.rhythm_keys(input, next)
                 step = e.first_step(now)
@@ -445,7 +449,7 @@ fn Effect.press(mut e: Effect, x: Event) {
     let v = Voice { key: x.pitch, pitch: x.pitch, velocity: x.velocity, start }
     let pitch = x.pitch.to_i64()
     match e.kind {
-        .Arpeggiator | .Pass | .Human | .Pattern | .Rhythm => {}
+        .Arpeggiator | .Pass | .Human | .Pattern | .Rhythm | .Smooth => {}
         .Chord => e.press_chord(v, x.frame)
         .Scale => {
             if e.scaled(pitch) is .Some(to) && to >= 0 && to <= 127 { e.add(Voice { pitch: to.to_u32(), ..v }, x.frame) }

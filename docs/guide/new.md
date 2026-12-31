@@ -89,6 +89,8 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
   bossa pattern or one of 27 more. Make your own from up to 32 steps. See [Effects on notes](note-effects.md).
 - **Strum chords and play like a person.** The new effect on notes **Human touch** spreads the notes of a chord and
   makes small differences in time, strength and length. See [Effects on notes](note-effects.md).
+- **Let your chords move smoothly.** Play every chord with the same grip, and the new effect **Smooth chords** lays each
+  as near as it can to the one before, like a pianist. [Effects of the track](app) See [Effects on notes](note-effects.md).
 - **Play rhythms and melodies in steps.** Hold a chord, and the new effect on notes **Step pattern** plays it in up to
   32 steps. Start from one of twelve patterns or draw your own. [Effects of the track](app) See [Effects on
   notes](note-effects.md).
@@ -218,8 +220,6 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
   [Play an instrument](app) See [Play an instrument](playing.md).
 - **Practise along with a song.** Open **Practise…** from **Ctrl+K** to loop a stretch at 50 to 100% speed and quiet
   or [mute](words.md#mute) your part. Closing it leaves the song unchanged. See [Practise along](practice.md).
-- **Train your ears with your own song.** Six short games teach you to hear bands, levels, compression, sides, [reverb](words.md#reverb)
-  or mute your part. Closing it leaves the song unchanged. See [Practise along](practice.md).
 - **See how well you play a part.** After each round of **Practise…**, read which notes you missed and which came early or
   late, by how many milliseconds. A bar can be counted before each round. [Practise…](app) See [Practise
   along](practice.md).
@@ -751,6 +751,10 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
   radio or a cheap sampler. Its **Stop** slows a track to a halt. See [Each effect in detail](each-effect.md).
 - **Let drums ring in the chord of your song.** The new effect **Resonators** turns a beat or noise into strings,
   tubes, plates or bars that ring in the key of the song. Find it under **Colour** in **Effects**. See [Each effect in
+  detail](each-effect.md).
+- **Let a guitar note hold and turn into feedback.** The new effect **Sing back** does with headphones what a loud amp
+  does: a note that you let ring holds by itself and climbs to its octave or to the fifth above that. Put its pedal on a
+  macro to choose the moment. Find it under **Split, buses and more** in **Effects**. See [Each effect in
   detail](each-effect.md).
 - **Give a pickup the sound of wood.** Add **Wooden body** under **Colour** to hear a guitar, a violin or another
   hollow instrument. See [Effects](effects.md).
