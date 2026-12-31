@@ -109,6 +109,8 @@ test('a shortcut is changed with the keyboard and kept after a reload', async ({
 
   await page.reload()
   await expect(mixer).toBeAttached()
+  // The controls are there a moment before the page takes keys. Then it has the focus.
+  await expect(page.locator('#surface')).toBeFocused()
   await run(page, 'Preferences: Keyboard')
   await tabTo(page, 'Find a command or its keys')
   await page.keyboard.type('mixer or')
