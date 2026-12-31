@@ -630,6 +630,13 @@ function status(text) {
   lend(exports, [new TextEncoder().encode(text)], (ptr, length) => exports.app_notice(handle, ptr, length))
   ui.wake()
 }
+/** Says what follows and waits until that can be read, because the page then stands still. Hidden pages draw nothing, so not for long. */
+async function sayFirst(text) {
+  // The line about looking through what was dropped would hide it.
+  status('\x1f')
+  status(text)
+  await new Promise((done) => { requestAnimationFrame(() => setTimeout(done)); setTimeout(done, 200) })
+}
 /** Tells what an update added. On the first visit everything is new, so nothing is told. */
 function tellNews(returning) {
   const entries = listNews(guide)
@@ -3581,6 +3588,7 @@ function importNotes(call, file, bytes, x, y) {
 async function importScore(file, x, y) {
   const { exports, handle } = ui
   const bytes = await readScore(file)
+  await sayFirst(`Reading ${file.name}…`)
   const name = new TextEncoder().encode(file.name.replace(/\.[^.]+$/, '') || file.name)
   status('')
   lend(exports, [name, bytes], (...slices) => exports[/\.abc$/i.test(file.name) ? 'app_abc_open' : 'app_score_open'](handle, ...slices, x, y))
@@ -3865,6 +3873,7 @@ async function openReaper(selection) {
   const { exports, handle } = ui
   try {
     const { name, bytes, files } = await reaperProject(selection)
+    await sayFirst('Reading REAPER project…')
     status('')
     if (!lend(exports, [new TextEncoder().encode(name), bytes], (...slices) => exports.app_reaper_open(handle, ...slices))) {
       ui.wake()
@@ -4278,6 +4287,8 @@ async function openDawproject(blob) {
   const { exports, handle } = ui
   try {
     const { name, projectBytes, entries } = await (isRenoise(blob) ? (await import('./renoise.js')).openRenoisePreview : openDawprojectPreview)(blob, abort.signal)
+    await sayFirst(`Reading ${blob.name}…`)
+    abort.signal.throwIfAborted()
     status('')
     if (!lend(exports, [new TextEncoder().encode(name), projectBytes], (...slices) => exports.app_dawproject_open(handle, ...slices))) {
       ui.wake()

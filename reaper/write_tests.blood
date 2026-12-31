@@ -101,3 +101,9 @@ test "notes and wheels become messages in order" {
     assert text.contains("        ${std.text.join(rows, "\n        ")}\n      >\n")
     let _ = read(std.bytes.of_str(text))?
 }
+
+test "a wheel that goes further than two semitones says how far" {
+    let part = OutPart { length: 1.0, bend: [OutPoint { at: 0.0, value: 1.0 }], range: 12, others: [Control { at: 0.5, channel: 3, number: BEND, value: -8192.0 }] }
+    let text = write(OutSong { tracks: [OutTrack { name: "Keys", items: [OutItem { name: "Riff", start: 0.0, dur: 1.0, holds: .Midi { part } }] }] })
+    assert text.contains(std.text.join(["E 0 b0 65 00", "E 0 b0 64 00", "E 0 b0 06 0c", "E 0 e0 7f 7f", "E 480 e3 00 00"], "\n        "))
+}
