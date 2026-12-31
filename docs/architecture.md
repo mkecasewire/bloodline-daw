@@ -1532,6 +1532,7 @@ app_song_name(h, out: [u8]) -> u32               the new name of a song, for eff
 app_caught(h, name: [u8]) -> bool                answers effect 309: the song for an idea is open and gets this name; empty if there is none. True if a recording follows
 app_version_name(h, mut out: [u8]) -> u32        UTF-8 name to keep; bytes needed, writes only if `out` is large enough
 app_version_compare(h, id: f64, json: [u8]) -> bool   shows what differs between the song and this saved version
+app_compare_file(h, name: [u8], json: [u8]) -> bool   shows what differs between the song and a song file; false after a notice that says why not
 app_notice(h, text: [u8])                        a message from the host for the status bar
 app_news(h, text: [u8])                          what an update added, shown in the status bar while nothing plays; empty for nothing
 app_run(h, name: [u8]) -> bool                   runs the command with this name in the search, for buttons in the guide; false if there is none
@@ -2126,8 +2127,11 @@ counts the time of work in `sessionStorage` instead.
 Effect `50` requests the list, `51` keeps the current project with the name from `app_version_name`, `52` restores
 a version, `53` deletes one after confirmation, `54` compares with one and `58` gives one the name from `app_version_name`, which
 pins it; an empty name lets go of it. All but the first two take the version id. For `54` the host hands the saved bytes to
-`app_version_compare(h, id: f64, json: [u8]) -> bool`, false if they cannot be read, and `app/compare_versions.blood` makes the sentences. Otherwise it answers
+`app_version_compare(h, id: f64, json: [u8]) -> bool`, false if they cannot be read, and `app/compare_versions.blood` makes the sentences, each with its track and place, for the panel in `app/what_changed.blood`. Otherwise it answers
 `app_versions` with `{ writable, rows: [{ id, time, name, tracks, clips, seconds }] }` in newest-first order.
+Effect `423` chooses a song file for `app_compare_file`. Effect `424` offers one track of the compared version (its id) or file (0): the
+host takes its JSON from `app_tracks_json`, adds the recordings that its ids meant there, and opens the chooser of a friend's tracks.
+Until **Add to song** neither the song nor the storage has any of it. See `web/what-changed.js`.
 The host formats the local date and time. A read-only tab shows the list without controls for changing it.
 
 In a writable tab, save pending edits before naming a version. If saving fails, stop.
