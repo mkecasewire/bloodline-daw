@@ -1,0 +1,378 @@
+/// "Sound like this one…": brings clips of a voice close to another recording of it. `web/alike-worker.js` compares the voices with
+/// `reference/voices.blood`. The clips go on a new track that is a copy of the good one's, behind an equaliser of a few broad bands,
+/// and their gain changes. The song holds that in an open gesture while the panel is open, so it is heard at once.
+namespace app
+
+// Requests to the host; see docs/architecture.md. 1 listens and 0 stops.
+priv const ALIKE_LISTEN: u32 = 312
+
+priv const ALIKE_W: f64 = 460.0
+priv const ALIKE_H: f64 = 262.0
+/// Numbers of a report, as `reference_voices_finish` gives them: for each band its shape, frequency, Q and gain after the first.
+priv const ALIKE_REPORT: u64 = 28
+priv const ALIKE_BANDS: u64 = 6
+priv const ALIKE_MOST_DB: f64 = 9.0
+/// "Wood Cabin", a small room of half a second.
+priv const ALIKE_ROOM: f64 = 4.0
+priv const ALIKE_HOW: str = "Select the clips to change, then right-click the one that sounds right."
+
+/// What the panel and its menu entry ask for.
+@derive(Copy)
+pub enum AlikeMsg {
+    /// The clip that sounds right, or 0 for the last one that was selected.
+    Open { good: u32 }
+    /// A click inside the panel.
+    Ignore
+    /// Takes the next of the clips as the good one.
+    Next
+    Slide { at: f64, phase: Phase }
+    Step { up: bool }
+    Hear { after: bool }
+    Compare
+    Room
+    /// Keeps the match and opens "Less room…" for the first clip.
+    LessRoom
+    Apply
+}
+
+/// The panel. It belongs to the window: neither saved nor undone.
+pub struct Alike {
+    /// What was selected before a right click selected another clip.
+    before: Vec<u32> = []
+    /// The good clip and those to change, as they were. None while the panel is closed.
+    good: Option<session.Clip> = .None
+    of: Vec<session.Clip> = []
+    report: Vec<f64> = []
+    trial: bool = false
+    after: bool = true
+    percent: f64 = 100.0
+    sliding: bool = false
+    room: bool = false
+    problem: str = ""
+}
+
+priv fn alike_ask(msg: AlikeMsg) -> Msg { Msg.Alike { msg } }
+
+/// Whether the song holds a match that is only being tried.
+pub fn Model.trying_alike(m: Model) -> bool { m.alike.trial && m.menu is .Alike && m.song.in_gesture() }
+
+/// Comes before every message. Playing and the panel's own controls keep the match, anything else finds the song as it was.
+/// True if that was all the message had to do.
+pub fn Model.end_alike(mut m: Model, msg: Msg) -> bool {
+    if !m.alike.trial || msg is .Alike { .. } | .Hover { .. } | .PlayStop | .Continue | .Stop { return false }
+    m.close_alike()
+    msg is .Escape | .Undo
+}
+
+/// Closes the panel and takes back what it tried.
+pub fn Model.close_alike(mut m: Model) {
+    if m.alike.good.is_none() { return }
+    if m.alike.trial { if m.song.in_gesture() { m.song.cancel() } }
+    else if m.alike.problem.is_empty() { m.ask(ALIKE_LISTEN, 0.0) }
+    m.alike = Alike { percent: m.alike.percent }
+    if m.menu is .Alike { m.menu = .None }
+    m.stale = true
+}
+
+// A click beside the panel, an import or a change of the clips ends it.
+fn Model.check_alike(mut m: Model) {
+    let .Some(good) = m.alike.good else { return }
+    let same = if m.alike.trial { m.trying_alike() } else {
+        m.menu is .Alike && !m.taking() && m.song.clip(good.id) is .Some(g) && g == good
+            && m.alike.of.view_of().all({ x => m.song.clip(x.id) is .Some(c) && c == x })
+    }
+    if !same { m.close_alike() }
+}
+
+// The clips that would change to sound like `good`: the others that are selected, or those that were before a right click on it.
+priv fn alike_others(m: Model, good: u32) -> Vec<u32> {
+    let picked = [id for id in picked_audio_clips(m) if id != good]
+    if !picked.is_empty() { return picked }
+    [id for id in m.alike.before if id != good && m.is_picked(good) && m.song.clip(id) is .Some(c) && m.song.sample(c.sample).is_some()]
+}
+
+/// Handles a message of the panel.
+pub fn Model.on_alike(mut m: Model, msg: AlikeMsg) {
+    m.stale = true
+    if msg is .Open { good } {
+        let audio = picked_audio_clips(m)
+        let id = if good != 0 { good } else if audio.is_empty() { 0 } else { audio[audio.len() - 1] }
+        let others = alike_others(m, id)
+        m.open_alike(id, others)
+        return
+    }
+    if !(m.menu is .Alike) { return }
+    if msg is .Next {
+        let .Some(good) = m.alike.good else { return }
+        let ids = [c.id for c in m.alike.of]
+        let was = good.id
+        let next = ids[0]
+        ids.remove(0) catch { NotFound { .. } => return }
+        ids.push(was)
+        m.close_alike()
+        m.open_alike(next, ids)
+        return
+    }
+    if !m.trying_alike() { return }
+    match msg {
+        .Slide { at, phase } => {
+            m.alike.sliding = phase is .Down | .Move
+            if !m.alike.sliding || !at.is_finite() { return }
+            m.alike.percent = std.f64.round(100.0 * std.f64.clamp(at, 0.0, 1.0))
+        }
+        .Step { up } => m.alike.percent = std.f64.clamp(m.alike.percent + if up { 5.0 } else { -5.0 }, 0.0, 100.0)
+        .Hear { after } => m.alike.after = after
+        .Compare => m.alike.after = !m.alike.after
+        .Room => if room_offer(m.alike) is .More { .. } { m.alike.room = !m.alike.room }
+        .Apply => { m.keep_alike(); return }
+        .LessRoom => {
+            m.keep_alike()
+            if m.song.in_gesture() || m.picked.is_empty() { return }
+            m.picked = [m.picked[0]]
+            on_cleanup(mut m, .LessRoom)
+            return
+        }
+        _ => return
+    }
+    m.try_alike()
+}
+
+priv fn Model.open_alike(mut m: Model, good: u32, others: Vec<u32>) {
+    m.finish_edit()
+    m.menu = .None
+    m.notice = ""
+    if m.taking() { m.notice = stop_first("compare clips"); return }
+    let .Some(right) = m.song.clip(good) else { m.notice = ALIKE_HOW; return }
+    let of: Vec<session.Clip> = []
+    for id in others { if m.song.clip(id) is .Some(c) { of.push(c.to_owned()) } }
+    if of.is_empty() || m.song.sample(right.sample).is_none() { m.notice = ALIKE_HOW; return }
+    let home = of[0].track
+    if of.view_of().any({ c => c.track != home }) { m.notice = "The clips to change must lie on one track. Do each track by itself."; return }
+    for id in [home, right.track] { if m.song.track(id) is .Some(t) && t.frozen.is_some() { m.notice = "Unfreeze the track first."; return } }
+    m.alike = Alike { good: .Some(right.to_owned()), of, percent: m.alike.percent }
+    m.menu = .Alike
+    m.ask(ALIKE_LISTEN, 1.0)
+}
+
+// What the two rooms call for.
+@derive(Copy, Eq)
+priv enum RoomOffer { Unknown, Same, More { wet: f64 }, Less }
+
+priv fn room_offer(x: Alike) -> RoomOffer {
+    if x.report.len() != ALIKE_REPORT { return .Unknown }
+    let (has, wants) = (x.report[26], x.report[27])
+    if has <= 0.0 || wants <= 0.0 { return .Unknown }
+    if wants > 1.4 * has && wants - has > 0.08 { return .More { wet: std.f64.round(std.f64.clamp(40.0 * (wants - has), 8.0, 20.0)) } }
+    if has > 1.4 * wants && has - wants > 0.08 { return .Less }
+    .Same
+}
+
+/// Takes the numbers of `reference_voices_finish`, or none for a failure that the host has told. False for what cannot be used.
+pub fn Model.alike_found(mut m: Model, report: [f64]) -> bool {
+    m.check_alike()
+    if m.alike.good.is_none() || m.alike.trial || !m.alike.problem.is_empty() { return false }
+    if report.is_empty() { m.alike.problem = "The recordings could not be compared."; m.stale = true; return true }
+    if report.len() != ALIKE_REPORT || m.song.in_gesture() || report.any({ x => !x.is_finite() }) { return false }
+    for b in 0..ALIKE_BANDS {
+        for (at, param) in [(1u64, catalog.BAND_SHAPE), (2, catalog.BAND_FREQ), (3, catalog.BAND_Q)] {
+            if !(catalog.param(catalog.LARGE_EQ, (b * catalog.BAND_PARAMS + param).to_u32()) is .Some(p) && p.accepts(report[4 * b + at])) { return false }
+        }
+        if report[4 * b + 4].abs() > ALIKE_MOST_DB { return false }
+    }
+    if report[25].abs() > ALIKE_MOST_DB { return false }
+    m.stale = true
+    if report[0] != 0.0 {
+        m.alike.problem = if report[0] == 1.0 { "The good clip has too little voice to compare." } else { "The clips to change have too little voice to compare." }
+        return true
+    }
+    m.alike.report = report.to_vec()
+    m.alike.trial = true
+    m.song.begin()
+    m.try_alike()
+    true
+}
+
+// Puts what is heard into the song, always from how it was.
+priv fn Model.try_alike(mut m: Model) {
+    let _ = m.song.restart()
+    if m.alike.after && !m.put_alike() {
+        m.close_alike()
+        m.notice = "There is no room for another track with these clips. Nothing was changed."
+    }
+}
+
+priv fn Model.keep_alike(mut m: Model) {
+    let _ = m.song.restart()
+    let done = m.put_alike()
+    let ids = [c.id for c in m.alike.of]
+    if done { m.song.commit() } else { m.song.cancel() }
+    m.alike = Alike { percent: m.alike.percent }
+    m.menu = .None
+    m.picked = ids
+    m.notice = if done { "The clips are on a new track with an equaliser. Undo puts them back." } else { "There is no room for another track with these clips. Nothing was changed." }
+}
+
+// The place of a track among those that can hold clips, as `move_clips` counts.
+priv fn clip_row(m: Model, id: u32) -> i64 {
+    let row = 0i64
+    for t in m.song.project().tracks { if t.id == id { break }; if t.kind == session.TRACK { row += 1 } }
+    row
+}
+
+// False if something did not fit; the gesture is then taken back.
+priv fn Model.put_alike(mut m: Model) -> bool {
+    let .Some(good) = m.alike.good.clone() else { return false }
+    let (r, share, of) = (m.alike.report.clone(), m.alike.percent / 100.0, m.alike.of.clone())
+    // The same effects, fader, sends and automation as the good one, without what lies on its track.
+    let track = m.song.duplicate_track(good.track) ?? return false
+    let copies = [c.id for c in m.song.project().clips if c.track == track]
+    for id in copies { if !m.song.delete_clips([id]) { return false } }
+    let rows = [c.row for c in m.song.project().cells if c.track == track]
+    for row in rows { let _ = m.song.clear_cell(row, track) }
+    let .Some(t) = m.song.track(track) else { return false }
+    let first = t.effects.find_index({ d => !catalog.is_note_effect(d.kind) }) ?? t.effects.len()
+    let name = "${t.name}, matched"
+    let _ = m.song.rename_track(track, name)
+    let eq = m.song.add_effect(track, catalog.LARGE_EQ, first) ?? return false
+    for b in 0..ALIKE_BANDS {
+        let at = b * catalog.BAND_PARAMS
+        for (param, value) in [
+            (catalog.BAND_ON, 1.0f64), (catalog.BAND_SHAPE, r[4 * b + 1]), (catalog.BAND_FREQ, r[4 * b + 2]), (catalog.BAND_Q, r[4 * b + 3]), (catalog.BAND_GAIN, share * r[4 * b + 4])
+        ] { let _ = m.song.set_device_param(eq, (at + param).to_u32(), value) }
+    }
+    if m.alike.room && room_offer(m.alike) is .More { wet } {
+        let room = m.song.add_effect(track, catalog.ROOM, first + 1) ?? return false
+        for (param, value) in [(catalog.ROOM_SOURCE, ALIKE_ROOM), (catalog.ROOM_MATCH, 1.0), (catalog.ROOM_WET, wet)] { let _ = m.song.set_device_param(room, param, value) }
+    }
+    let ids = [c.id for c in of]
+    let down = clip_row(m, track) - clip_row(m, of[0].track)
+    if !m.song.move_clips(ids, 0.0, down) { return false }
+    let gain = std.f64.pow(10.0, share * r[25] / 20.0)
+    for c in of {
+        if !(m.song.clip(c.id) is .Some(now) && now.track == track) { return false }
+        let _ = m.song.set_clip_gain(c.id, c.gain * gain)
+    }
+    true
+}
+
+/// Writes the good clip and then those to change. Returns how many numbers there are.
+@export("app_alike_clips")
+pub fn app_alike_clips(handle: u64, mut out: [f64]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let .Some(good) = s.model.alike.good else { return 0 }
+    let words: Vec<f64> = [good.id.to_f64()]
+    for c in s.model.alike.of { words.push(c.id.to_f64()) }
+    give_words(words, mut out)
+}
+
+/// Accepts the numbers of `reference_voices_finish`, or none if the clips could not be compared.
+@export("app_alike_found")
+pub fn app_alike_found(handle: u64, report: [f64]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.alike_found(report)
+}
+
+// Drawing
+
+priv fn signed_db(db: f64) -> str { if db < -0.05 { "\u{2212}${short_number(-db, 1)}" } else if db < 0.05 { "0" } else { "+${short_number(db, 1)}" } }
+
+/// Draws the panel.
+pub fn alike_panel(mut v: ui.View<Msg>, m: Model) {
+    let x = m.alike
+    let .Some(good) = x.good else { return }
+    panel(mut v, m, (m.w - ALIKE_W) / 2.0, (m.h - ALIKE_H) / 2.0, ALIKE_W, ALIKE_H) { mut v =>
+        v.stack("dialog", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.rect("inside", ui.Box { w: .Fill, h: .Fill })
+            v.on_click(alike_ask(.Ignore))
+            v.decorative()
+            if x.trial {
+                v.key(.Char { ch: 'b' }, ui.Mods {}, alike_ask(.Compare))
+                v.key(.Space, ui.Mods {}, Msg.PlayStop)
+            }
+            v.col("page", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(14.0), gap: 6.0 }) { mut v =>
+                whole_line(mut v, "title", "Sound like this one", 14.0, ui.FACE_SEMIBOLD, TEXT)
+                v.row("good", ui.Box { h: px(24.0), gap: 6.0, align: .Center }) { mut v =>
+                    whole_line(mut v, "name", "Sounds right: ${good.name}", 11.0, 0, TEXT)
+                    button(mut v, "next", "Take another", .Plain, 100.0, 22.0, false, alike_ask(.Next))
+                }
+                whole_line(mut v, "of", if x.of.len() == 1 { "Changes: ${x.of[0].name}" } else { "Changes: ${x.of.len()} clips" }, 11.0, 0, DIM_TEXT)
+                if x.trial { alike_result(mut v, m) } else {
+                    whole_line(mut v, "state", if x.problem.is_empty() { "Comparing the voices…" } else { x.problem.clone() }, 11.0, 0, if x.problem.is_empty() { TEXT } else { RED })
+                }
+                v.space()
+                v.row("bottom", ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>
+                    v.space()
+                    button(mut v, "cancel", if x.problem.is_empty() { "Cancel" } else { "Close" }, .Plain, 80.0, 26.0, false, Msg.Escape)
+                    if x.trial { button(mut v, "apply", "Apply", .On, 90.0, 26.0, false, alike_ask(.Apply)) }
+                }
+            }
+        }
+    }
+}
+
+priv fn alike_result(mut v: ui.View<Msg>, m: Model) {
+    let x = m.alike
+    let r = x.report
+    let share = x.percent / 100.0
+    alike_slider(mut v, x)
+    let bands = std.text.join([signed_db(share * r[4 * b + 4]) for b in 0..ALIKE_BANDS], ", ")
+    whole_line(mut v, "tone", "Equaliser from bass to treble: $bands dB", 11.0, 0, TEXT)
+    whole_line(mut v, "level", "Level: ${signed_db(share * r[25])} dB", 11.0, 0, TEXT)
+    v.row("room", ui.Box { h: px(24.0), gap: 6.0, align: .Center }) { mut v =>
+        match room_offer(x) {
+            .Unknown => whole_line(mut v, "says", "How much room each has could not be told.", 11.0, 0, DIM_TEXT)
+            .Same => whole_line(mut v, "says", "Both have about as much room.", 11.0, 0, DIM_TEXT)
+            .More { wet } => {
+                button(mut v, "more", "Add a small room", if x.room { .On } else { .Plain }, 130.0, 22.0, false, alike_ask(.Room))
+                v.describe(if x.room { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+                whole_line(mut v, "says", "The good one has more room. This adds ${short_number(wet, 0)}%.", 11.0, 0, DIM_TEXT)
+            }
+            .Less => {
+                button(mut v, "less", "Less room…", .Plain, 100.0, 22.0, false, alike_ask(.LessRoom))
+                whole_line(mut v, "says", if x.of.len() == 1 { "The good one has less room. Applies this first." } else { "The good one has less room. Applies this first, then does one clip." }, 11.0, 0, DIM_TEXT)
+            }
+        }
+    }
+    v.row("listen", ui.Box { h: px(24.0), gap: 6.0, align: .Center }) { mut v =>
+        button(mut v, "play", if m.clock.playing { "Stop playing" } else { "Play" }, .Plain, 92.0, 24.0, false, Msg.PlayStop)
+        group(mut v, "which") { mut v =>
+            for (label, after) in [("Before", false), ("After", true)] {
+                button(mut v, label, label, if x.after == after { .On } else { .Plain }, 70.0, 24.0, false, alike_ask(.Hear { after }))
+                v.describe(if x.after == after { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+            }
+        }
+        whole_line(mut v, "key", "B changes between them.", 11.0, 0, DIM_TEXT)
+    }
+}
+
+priv fn alike_slider(mut v: ui.View<Msg>, x: Alike) {
+    let w = ALIKE_W - 28.0 - 70.0 - 48.0
+    let at = x.percent / 100.0
+    let text = "${x.percent.to_u32()}%"
+    let sliding = x.sliding
+    let caption = v.style(ui.Style { font: ui.Font.sized(11.0, 0), color: .Some(rgb(TEXT)) })
+    v.row("amount", ui.Box { h: px(22.0), align: .Center }) { mut v =>
+        v.text_box("label", "How much", px(70.0), px(16.0), caption)
+        v.stack("slider", ui.Box { w: px(w), h: px(20.0) }) { mut v =>
+            block(mut v, 0.0, 7.0, w, 6.0, rgb(TROUGH))
+            block(mut v, 0.0, 7.0, w * at, 6.0, rgb(FILL))
+            block(mut v, (w - 3.0) * at, 4.0, 3.0, 12.0, rgb(TEXT))
+            let clear = invisible(mut v)
+            v.button_box("press", "How much", .Fill, .Fill, clear, alike_ask(.Ignore))
+            describe_slider(mut v, at, text)
+            for (key, up) in [(ui.KeyIn.Right, true), (.Up, true), (.Left, false), (.Down, false)] { v.on_key(key, ui.Mods {}, alike_ask(.Step { up })) }
+            v.on_input(|move e| {
+                let to = (e.x / std.f32.max(1.0, e.rect.w)).to_f64()
+                match e.kind {
+                    .Down { button: .Left, .. } => .Send(alike_ask(.Slide { at: to, phase: .Down }))
+                    .Move if sliding => .Send(alike_ask(.Slide { at: to, phase: .Move }))
+                    .Up { .. } | .Cancel if sliding => .Send(alike_ask(.Slide { at: to, phase: .Up }))
+                    _ => .Pass
+                }
+            })
+        }
+        v.text_box("value", "  $text", px(48.0), px(16.0), caption)
+    }
+}

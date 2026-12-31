@@ -8,6 +8,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 
 ## 31 December 2026
 
+- **Make two recordings of a voice sound like one.** Select the clips to change, right-click the one that sounds right and choose
+  **Edit audio › Sound like this one…**. Read more in [Mixing](mixing.md).
 - **Find your own sounds by star, group or search words.** Open [My sounds…](app), pick a sound and
   choose **Rename** to add details. Drag a sound from the Sounds list to a track or launcher column.
   [Save your own sounds](sound.md)

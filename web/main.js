@@ -1,4 +1,5 @@
 // Connects app.wasm to the browser. See "Host glue" in docs/architecture.md.
+import { createAlike } from './alike.js'
 import { createAtRest } from './at-rest.js'
 import { pluginCopies } from './plugin-sounds.js'
 import { convert, createAudio, LAUNCH_GRIDS, LAUNCHES, loadEngine, SHED } from './audio.js'
@@ -183,6 +184,7 @@ const EFFECT = {
   alignDone: 111,
   ride: 276,
   stopRide: 277,
+  alike: 312,
   findBeats: 112,
   hearBeats: 113,
   adaptBeats: 114,
@@ -874,10 +876,10 @@ function cancelAlign() {
 }
 async function readAlignClip(clip) {
   const { exports: x, handle } = ui
-  const [sample, offset, dur] = pull(x, Float64Array, (ptr, n) => x.app_clip_source(handle, clip, ptr, n))
+  const [sample, offset, dur, , , gain, ...line] = pull(x, Float64Array, (ptr, n) => x.app_clip_source(handle, clip, ptr, n))
   const found = sample && await store.sample(sample)
   if (!found) throw Error('The recording for one of the clips is missing.')
-  return { id: clip, rate: found.rate, channels: found.channels.map((data) => data.slice()), offset, dur }
+  return { id: clip, rate: found.rate, channels: found.channels.map((data) => data.slice()), offset, dur, gain, line }
 }
 async function startAlign() {
   cancelAlign()
@@ -930,6 +932,7 @@ async function startAlign() {
     wake()
   }
 }
+const alike = createAlike({ ui: () => ui, read: (clip) => readAlignClip(clip), show })
 let ride = null
 function stopRide() {
   ride?.worker?.terminate()
@@ -1949,6 +1952,7 @@ function perform(effect, argument) {
     case EFFECT.alignStart: return startAlign()
     case EFFECT.ride: return startRide(argument === 1)
     case EFFECT.stopRide: return stopRide()
+    case EFFECT.alike: return argument === 1 ? alike.start() : alike.stop()
     case EFFECT.alignCancel: return cancelAlign()
     case EFFECT.alignDone: return
     case EFFECT.findBeats: return beats.find(argument)
@@ -4799,6 +4803,7 @@ async function switchSong(enter) {
     beats.adapt(-1)
     cancelAlign()
     stopRide()
+    alike.stop()
     support.stop()
     clipJobs.perform(68, 0, audio.preview) // Cancel prepared audio before sample IDs change.
     audio.preview.select(0)

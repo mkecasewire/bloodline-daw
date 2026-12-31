@@ -125,6 +125,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .Finish => draw_finish(mut v, m)
         .Match => draw_match(mut v, m)
         .StartLevels => draw_start_levels(mut v, m)
+        .Alike => alike_panel(mut v, m)
         .References => draw_references(mut v, m)
         .Tuning => draw_tuning(mut v, m)
         .Sheet { id } => draw_sheet(mut v, m, id)

@@ -116,6 +116,25 @@ hear no difference there.
 
 Put compressors and other effects after it as usual: they get an even voice and have less to do.
 
+## Make two recordings of a voice sound like one
+
+A verse from today and a chorus from last week rarely match: the singer stood closer, the room was another, the level too.
+
+1. Select the clips to change. They must lie on one track.
+2. Right-click the clip that sounds right and choose **Sound like this one…** under **Edit audio**.
+3. Click **Play**. **B** changes between before and after, and **How much** goes from 0 to 100%.
+4. Click **Apply**. **Ctrl+Z** takes it all back in one step.
+
+It compares only what is sung or spoken, not the pauses or the noise in them. The clips move to a new track with the effects, sends
+and fader of the good one's track, behind an **Equaliser 8** with six broad bands. The clips' own gain takes care of the level. You can
+change all of it afterwards. Neither the tone nor the level moves by more than 9 dB.
+
+If the good clip has more room, **Add a small room** puts the effect **Room** at a low level after the equaliser. If it has less,
+**Less room…** applies the match and opens that tool for the first of the clips. The panel says so if noise hides how much room there is.
+
+A few seconds of voice on both sides are enough, but the more there is, the less the words themselves matter. **Take another** makes
+the next of the clips the good one.
+
 ## Put a track in a room
 
 Open **Effects**, click **+ Add** and choose **Room**. Set **Response** to **Paper Baffle**

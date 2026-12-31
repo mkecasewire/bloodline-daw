@@ -136,6 +136,7 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Clip, "Sound", "Put on a drum pad…", "Put on a drum pad…")
     (.Clip, "Sound", "Find key and chords", "Find key and chords")
     (.Clip, "Sound", "Split into parts…", "Split into parts…")
+    (.Clip, "Edit audio", "Sound like this one…", "Sound like this one…")
     (.Clip, "Edit audio", "Remove a sound…", "Remove a sound…")
     (.Clip, "Edit audio", "Tidy a voice…", "Tidy a voice…")
     (.Clip, "Edit audio", "Cut out pauses…", "Cut out pauses…")
@@ -331,6 +332,11 @@ priv fn clip_entry(m: Model, mut e: Entry) {
         "Put it where it was recorded" => if !picks_recorded(m) { e.why = "Select a clip whose file says when it was recorded first." }
         "Line up" => if picked_audio_clips(m).len() < 2 { e.why = "Select two or more audio clips first." }
         "Even out…" => if picked_audio_clips(m).is_empty() { e.why = "Select audio clips first." }
+        "Sound like this one…" => {
+            let good = if m.menu is .Lane { x, y } { m.grab_lane(x, y).clip() ?? 0 } else { 0 }
+            e.msg = .Alike { msg: .Open { good } }
+            if e.why.is_empty() && alike_others(m, good).is_empty() { e.why = ALIKE_HOW }
+        }
         "Support with a sound…" => if e.why.is_empty() && picked_audio_clips(m).is_empty() { e.why = "Select audio clips first." }
         "Paste" => if m.clipboard.is_none() { e.why = "Copy clips or time first." }
         "Select all clips" => if m.song.project().clips.is_empty() { e.why = "There are no clips yet." }

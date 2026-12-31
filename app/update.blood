@@ -44,7 +44,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
     if msg is .Explain { msg: asked } {
         if !(asked is .Toggle) { m.on_explain(asked); return cmds }
     }
-    if m.end_clash(msg) || m.end_trial(msg) || m.end_voices(msg) || m.end_order(msg) || m.end_groove(msg) || m.end_chord_trial(msg) || m.end_mix(msg) || m.end_sounds(msg) || m.end_practice(msg) || m.end_levels(msg) { return cmds }
+    if m.end_clash(msg) || m.end_trial(msg) || m.end_voices(msg) || m.end_order(msg) || m.end_groove(msg) || m.end_chord_trial(msg) || m.end_mix(msg) || m.end_sounds(msg) || m.end_practice(msg) || m.end_levels(msg) || m.end_alike(msg) { return cmds }
     let exporting = m.menu is .Export
     let detail = m.detail_h()
     let outdated = m.song.outdated()
@@ -109,6 +109,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .Hear { action } => if m.drag.is_none() { hear_action(mut m, action) }
         .Groove { msg: asked } => if m.drag.is_none() { m.on_groove(asked) }
         .CopySound { msg: asked } => if m.drag.is_none() { m.on_copy_sound(asked) }
+        .Alike { msg: asked } => if m.drag.is_none() { m.on_alike(asked) }
         .StartLevels { msg: asked } => if m.drag.is_none() { m.finish_edit(); m.on_levels(asked) }
         .Chords { msg: asked } => if m.drag.is_none() { m.on_chords(move asked) }
         .Lyrics { msg: asked } => if m.drag.is_none() { m.on_lyrics(move asked, mut cmds) }
@@ -254,7 +255,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
                 || m.menu is .References && other is .References { .. } | .PlayStop
                  || other is .ScrollReport { .. }
                 || m.menu is .Macro { .. } && other is .Nudge { .. } | .ResetKnob { .. }
-                || m.trying_groove() || m.moving_notes() || m.practice.open || m.trying_levels() || m.browse.open
+                || m.trying_groove() || m.moving_notes() || m.practice.open || m.trying_levels() || m.trying_alike() || m.browse.open
             if !stays { m.menu = .None }
             let track = m.track
             command(mut m, move other)
@@ -283,6 +284,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
     m.check_tour()
     m.check_copy()
     m.check_levels()
+    m.check_alike()
     m.check_chords()
     m.check_lyrics()
     m.check_mix()
@@ -1045,6 +1047,7 @@ priv fn context(mut m: Model, area: Area, x: f64, y: f64) {
     m.range = .None
     if m.grab_lane(x, y) is .TakeLane { track, .. } { pick_piece(mut m, track, m.beat_at(x)); return }
     if m.grab_lane(x, y).clip() is .Some(id) {
+        m.alike.before = if m.is_picked(id) { [] } else { m.picked.clone() }
         if !m.is_picked(id) { m.picked = [id] }
     } else {
         m.picked.clear()

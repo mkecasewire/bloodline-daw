@@ -478,6 +478,8 @@ const CALLS = {
     app_align_targets: ['h', 'out64'],
     app_align_progress: ['h', 'time'],
     app_align_apply: ['h', 'ids', 'ids', 'map', 'map', 'ids'],
+    app_alike_clips: ['h', 'out64'],
+    app_alike_found: ['h', 'map'],
     app_ride_clips: ['h', 'out64'],
     app_ride_progress: ['h', 'time'],
     app_ride_levels: ['h', 'id', 'f32'],

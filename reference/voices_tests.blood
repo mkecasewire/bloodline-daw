@@ -1,0 +1,109 @@
+/// Tests for matching two recordings of a voice.
+namespace reference
+
+// Words of a voice of 120 Hz with some breath, 0.5 s each, with pauses of 0.3 s. `tail` is how long the room takes to fall by 60 dB.
+priv fn words(seconds: f64, gain: f64, noise: f64, tail: f64, seed: u64) -> Vec<f32> {
+    let rng = std.rand.seeded(seed)
+    let out: Vec<f32> = []
+    let after = 0.0f64
+    let fall = std.f64.pow(10.0, -3.0 / (tail * 48_000.0))
+    for i in 0..(seconds * 48_000.0).to_u64() {
+        let t = i.to_f64() / 48_000.0
+        let within = t % 0.8
+        let open = if within >= 0.2 && within < 0.7 { std.f64.min(1.0, (within - 0.2) * 50.0) } else { 0.0 }
+        after = std.f64.max(open, after * fall)
+        let v = 0.0f64
+        if after > 1.0e-6 {
+            for k in 1..70u64 { v += std.f64.sin(std.f64.TAU * 120.0 * k.to_f64() * t + (k * k).to_f64()) / k.to_f64() }
+            v += 0.3 * (rng.unit() - 0.5)
+        }
+        out.push((gain * after * v + noise * (rng.unit() - 0.5)).to_f32())
+    }
+    out
+}
+
+priv fn heard(x: [f32]) -> VoiceEar {
+    let e = VoiceEar {}
+    assert e.begin(48_000.0)
+    // The size of the pieces must not matter.
+    let at: u64 = 0
+    while at < x.len() {
+        let n = std.num.min(7001, x.len() - at)
+        assert e.feed(x[at..at + n], [])
+        at += n
+    }
+    e
+}
+
+priv fn through(x: [f32], set: [(u32, f64)]) -> Vec<f32> {
+    let out = x.to_vec()
+    let other = x.to_vec()
+    let .Some(eq) = move fx.Device.new(fx.EQUALISER, 48_000.0) else { assert false; return out }
+    for (i, v) in set { assert eq.set(i, v) }
+    let at: u64 = 0
+    while at < out.len() {
+        let n = std.num.min(1000, out.len() - at)
+        eq.process(mut out[at..at + n], mut other[at..at + n])
+        at += n
+    }
+    out
+}
+
+// What must be done to undo the filter, from 100 Hz to 8 kHz, against what the match does.
+priv fn worst(r: VoiceMatch, filter: [VoiceBand], gain_db: f64) -> f64 {
+    let most = 0.0f64
+    for b in 7..=26u64 {
+        let left = answer(r.bands, hz_of(b)) + r.level_db + answer(filter, hz_of(b)) + gain_db
+        most = std.f64.max(most, left.abs())
+    }
+    most
+}
+
+test "a phrase through a known filter comes back within 2 dB, whatever the pauses hold" {
+    let dry = words(6.0, 0.05, 0.0002, 0.1, 1)
+    // Duller, boomier and 3 dB quieter, with twenty times the noise and twice as long a pause at the end.
+    let far = through(words(6.0, 0.0354, 0.0, 0.1, 1), [(3, 4.0), (13, -4.0), (18, -5.0)])
+    let rng = std.rand.seeded(5)
+    for _ in 0..96_000u64 { far.push(0.0) }
+    for x in mut far { x += 0.004 * (rng.unit() - 0.5).to_f32() }
+    let r = match_voices(mut heard(far), mut heard(dry))
+    let filter = [
+        VoiceBand { shape: catalog.LOW_SHELF, hz: 100.0, q: 0.71, gain_db: 4.0 }
+        VoiceBand { shape: catalog.BELL, hz: 2500.0, q: 0.71, gain_db: -4.0 }
+        VoiceBand { shape: catalog.HIGH_SHELF, hz: 8000.0, q: 0.71, gain_db: -5.0 }
+    ]
+    assert r.heard is .Both
+    let off = worst(r, filter, -3.0)
+    let _ = dbg("off ${off} level ${r.level_db}")
+    assert off < 2.0
+}
+
+test "the same recording needs nothing, and a wild one stays within 9 dB" {
+    let x = words(4.0, 0.05, 0.0002, 0.1, 2)
+    let same = match_voices(mut heard(x), mut heard(x))
+    for b in same.bands { assert b.gain_db.abs() < 0.01 }
+    assert same.level_db.abs() < 0.01
+    let wild = through([0.05 * v for v in x], [(3, 24.0), (8, 20.0), (18, -24.0)])
+    let r = match_voices(mut heard(wild), mut heard(x))
+    for b in 0..31u64 { assert answer(r.bands, hz_of(b)).abs() < 9.001 }
+    assert r.level_db.abs() <= 9.0
+}
+
+test "silence and noise alone are not a voice, and bad input is refused" {
+    let x = words(4.0, 0.05, 0.0002, 0.1, 3)
+    let none = Vec.filled<f32>(96_000, 0.0)
+    assert match_voices(mut heard(none), mut heard(x)).heard is .NoSource
+    assert match_voices(mut heard(x), mut heard(none)).heard is .NoGoal
+    let e = VoiceEar {}
+    assert !e.feed(x, []) && !e.begin(100.0) && e.begin(48_000.0) && !e.feed(x, x[1..]) && !e.feed([std.f32.NAN], [])
+    let out: [f64; 28] = [0.0; 28]
+    assert reference_voices_finish(0, mut out) == 0 && !reference_voices_begin(0, true, 48_000.0) && !reference_voices_close(0)
+}
+
+test "the recording with more room is known by how its words end" {
+    let near = words(6.0, 0.05, 0.00001, 0.12, 4)
+    let far = words(6.0, 0.05, 0.00001, 0.5, 4)
+    let r = match_voices(mut heard(near), mut heard(far))
+    let _ = dbg("rooms ${r.source_room} ${r.goal_room}")
+    assert r.source_room > 0.0 && r.goal_room > 1.8 * r.source_room && (r.goal_room - 0.5).abs() < 0.15
+}

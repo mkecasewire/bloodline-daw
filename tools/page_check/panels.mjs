@@ -145,6 +145,7 @@ export const PANELS = [
   panel('export for Ableton Live', 'Export for Ableton Live…'),
   panel('clean up', audio, 'Clean up the clip…'),
   panel('even out', audio, 'Even out…'),
+  panel('sound like this one', { press: 'a', modifiers: 2 }, 'Sound like this one…'),
   panel('remove a sound', audio, 'Remove a sound…'),
   panel('tidy a voice', audio, 'Tidy a voice…'),
   panel('upside down', audio, 'Turn upside down…'),

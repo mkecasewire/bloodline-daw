@@ -1565,6 +1565,14 @@ the track alone after its fader, and everything else (`app_ride_song`, from the 
 drawn over the clips until `app/ride.blood` applies them with `Session.set_level_line`. A clip that needs more points than a line may
 have is split in pauses in the same undo step.
 
+Sound like this one: `312` compares the voices in the clips of the panel in `web/alike-worker.js` (1), or stops that (0). `app_alike_clips`
+gives `[good, clip...]`. The worker plays each clip with its gain and level line into the `reference_voices_*` functions of
+`reference.wasm`, which average the spectrum while the voice sounds, take away the noise of the pauses and fit six broad bands and a
+level, none beyond 9 dB. `app_alike_found` takes the 28 numbers of `reference_voices_finish`: 0 (or 1 and 2 if the good or the other
+clips have too little voice), shape, frequency, Q and gain of each band, the level, and how long each side dies away after words, in
+seconds for 60 dB or 0 if noise hides it. No numbers stand for a failure. `app/match_clips.blood` holds the result in an open gesture
+while its panel is open, as "First balance…" does, on a copy of the good clip's track.
+
 Support with a sound: `291` listens to the clips of the panel (1) or stops (0); `292` compares the sample in its argument with their hits.
 See “Supporting a recorded drum”.
 

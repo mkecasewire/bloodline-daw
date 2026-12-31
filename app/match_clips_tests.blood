@@ -1,0 +1,102 @@
+/// Tests for "Sound like this one…", with the test in the place of the host that compares.
+namespace app
+
+// Six bands as `reference/voices.blood` gives them, 4 dB louder.
+priv fn voices_report(source_room: f64, goal_room: f64) -> Vec<f64> {
+    let out: Vec<f64> = [0.0]
+    for (shape, hz, gain) in [(0.0f64, 130.0f64, 3.0f64), (1.0, 280.0, -2.0), (1.0, 700.0, 0.0), (1.0, 1700.0, 1.0), (1.0, 3900.0, 2.0), (2.0, 7000.0, 6.0)] {
+        for x in [shape, hz, 0.8, gain] { out.push(x) }
+    }
+    for x in [4.0, source_room, goal_room] { out.push(x) }
+    out
+}
+
+// Verse, verse and chorus on one track that has a compressor and is turned down. The two verses are selected.
+priv fn verses() -> (Rig, [u32; 3]) {
+    let r = Rig.empty()
+    let audio = sample(mut r.m, "Voice", 4.0)
+    let track = r.m.song.add_track("Voice") ?? 0
+    let ids: [u32; 3] = [0; 3]
+    for i in 0..3u64 { ids[i] = r.m.song.add_clip(track, audio, 8.0 * i.to_f64()) ?? 0 }
+    assert r.m.song.add_effect(track, catalog.COMPRESSOR, 0).is_some() && r.m.song.set_track_gain(track, 0.5)
+    r.m.picked = [ids[0], ids[1]]
+    r.redraw()
+    (move r, ids)
+}
+
+priv fn alike(mut r: Rig, msg: AlikeMsg) { let _ = on(mut r.m, .Alike { msg }, ui.Cmds.new()); r.redraw() }
+
+priv fn place_of(r: Rig, id: u32) -> (u32, f64) { if r.m.song.clip(id) is .Some(c) { (c.track, c.gain) } else { (0, 0.0) } }
+
+test "a right click on the good clip brings the selected ones close to it, in one undo step" {
+    let (r, ids) = verses()
+    let before = r.m.song.save()
+    r.click(RIGHT_BUTTON, at(17.0), strip(0.0))
+    assert r.m.picked[..] == [ids[2]]
+    r.click_on(0, "Edit audio")
+    r.click_on(0, "Sound like this one…")
+    assert r.m.menu is .Alike && asked(mut r) == "312:1"
+    assert !r.m.alike_found([1.0, 2.0]) && r.m.alike_found(voices_report(0.2, 0.2))
+    r.redraw()
+    // Heard at once, but not in what is saved.
+    let (home, gain) = place_of(r, ids[0])
+    let good = place_of(r, ids[2]).0
+    assert home != good && place_of(r, ids[1]).0 == home && (gain - 1.5849).abs() < 0.001 && r.m.saved() == before
+    let .Some(t) = r.m.song.track(home) else { fail NotFound {} }
+    assert t.gain == 0.5 && t.effects.len() == 2 && t.effects[0].kind == catalog.LARGE_EQ && t.effects[1].kind == catalog.COMPRESSOR
+    assert t.effects[0].params[catalog.BAND_GAIN] == 3.0 && r.m.song.project().clips.len() == 3
+    // One key compares, and playing goes on.
+    r.press_button("Play")
+    r.key(0, 98.0)
+    assert r.m.song.save() == before && r.m.trying_alike() && r.m.clock.playing
+    r.key(0, 98.0)
+    alike(mut r, .Slide { at: 0.5, phase: .Down })
+    let .Some(half) = r.m.song.track(place_of(r, ids[0]).0) else { fail NotFound {} }
+    assert half.effects[0].params[catalog.BAND_GAIN] == 1.5 && (place_of(r, ids[0]).1 - 1.2589).abs() < 0.001
+    r.press_button("Apply")
+    assert r.m.menu is .None && !r.m.song.in_gesture() && r.m.picked[..] == [ids[0], ids[1]] && r.m.song.project().tracks.len() == 2
+    assert r.m.song.undo() && r.m.song.save() == before
+}
+
+test "Escape leaves nothing behind, and the clips can trade places" {
+    let (r, ids) = verses()
+    let before = r.m.song.save()
+    alike(mut r, .Open { good: ids[2] })
+    let _ = asked(mut r)
+    r.press_button("Take another")
+    assert r.m.alike.good is .Some(c) && c.id == ids[0] && r.m.alike.of.len() == 2
+    assert asked(mut r) == "312:0 312:1"
+    assert r.m.alike_found(voices_report(0.2, 0.2))
+    r.key(0, 27.0)
+    assert r.m.menu is .None && r.m.song.save() == before && !r.m.song.in_gesture()
+    // A late answer goes nowhere, and one clip alone is not enough.
+    assert !r.m.alike_found(voices_report(0.2, 0.2))
+    r.m.picked = [ids[0]]
+    alike(mut r, .Open { good: 0 })
+    assert r.m.menu is .None && r.m.notice == ALIKE_HOW
+}
+
+test "more room is offered as an effect, less as a tool" {
+    let (r, ids) = verses()
+    alike(mut r, .Open { good: ids[2] })
+    assert r.m.alike_found(voices_report(0.2, 0.5))
+    r.redraw()
+    r.press_button("Add a small room")
+    let .Some(t) = r.m.song.track(place_of(r, ids[0]).0) else { fail NotFound {} }
+    assert t.effects[1].kind == catalog.ROOM && t.effects[1].params[catalog.ROOM_WET.to_u64()] == 12.0
+    r.key(0, 27.0)
+    alike(mut r, .Open { good: ids[2] })
+    assert r.m.alike_found(voices_report(0.5, 0.2))
+    r.redraw()
+    r.press_button("Less room…")
+    assert r.m.menu is .Cleanup && r.m.cleanup.fault is .Room && r.m.picked[..] == [ids[0]] && place_of(r, ids[0]).0 != place_of(r, ids[2]).0
+}
+
+test "too little voice says so and changes nothing" {
+    let (r, ids) = verses()
+    let before = r.m.song.save()
+    alike(mut r, .Open { good: ids[2] })
+    let report = voices_report(0.2, 0.2)
+    report[0] = 2.0
+    assert r.m.alike_found(report) && !r.m.trying_alike() && r.m.alike.problem.contains("too little voice") && r.m.song.save() == before
+}
