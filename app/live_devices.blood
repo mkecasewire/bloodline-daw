@@ -558,13 +558,18 @@ priv fn add_chain(mut out: LiveDevices, devices: [ableton.Device], on: bool, bpm
             "Delay" => delay_from(mut out, d, bpm)
             "PingPongDelay" => ping_pong_from(mut out, d, bpm)
             "Echo" => echo_from(mut out, d, bpm)
+            "FrequencyShifter" => shifter_from(mut out, d)
+            "GrainDelay" => grain_delay_from(mut out, d, bpm)
+            "Resonator" => resonators_from(mut out, d)
+            "Vinyl" => vinyl_from(mut out, d)
+            "Overdrive" => overdrive_from(mut out, d)
             "DrumBuss" => drum_buss_from(mut out, d)
             "MultibandDynamics" => multiband_from(mut out, d)
-            "AutoPan" => pan_from(mut out, d, bpm)
+            "AutoPan" => pan_from(mut out, d)
             "Reverb" => reverb_from(d)
             "Limiter" => limiter_from(d)
             "Saturator" => saturator_from(mut out, d)
-            "AutoFilter" | "AutoFilter2" => filter_from(mut out, d, bpm)
+            "AutoFilter" | "AutoFilter2" => filter_from(mut out, d)
             "Gate" => gate_from(mut out, d)
             "Chorus" | "Chorus2" => chorus_from(d)
             "Phaser" | "PhaserNew" => phaser_from(mut out, d)
@@ -1061,35 +1066,6 @@ priv fn echo_from(mut out: LiveDevices, d: ableton.Device, bpm: f64) -> Vec<Draf
     [move x]
 }
 
-// A compressor, a saturator and a transient shaper one after another. Its levels are factors; drive and transients are shares,
-// of which we take the same share of our range, because Live's units are not known.
-priv fn drum_buss_from(mut out: LiveDevices, d: ableton.Device) -> Vec<Draft> {
-    let made: Vec<Draft> = []
-    add_level(mut made, d, "InputTrim", true)
-    if is_on(d, "EnableCompression") {
-        made.push(Draft { device: new_device(catalog.COMPRESSOR) })
-        out.changed.push("Drum Buss: its compressor has no settings to take over. Ours has its usual ones.")
-    }
-    let x = Draft { device: new_device(catalog.SATURATOR) }
-    x.take(d, catalog.SAT_CURVE, "DriveType") { v => (if v >= 2.0 { catalog.SAT_HARD } else if v >= 1.0 { catalog.SAT_TUBE } else { catalog.SAT_SOFT }).to_f64() }
-    x.take(d, catalog.SAT_DRIVE, "DriveAmount") { v => v * 36.0 }
-    x.take(d, catalog.SAT_TONE, "DampingFrequency") { v => v }
-    x.take(d, catalog.SAT_MIX, "DryWet") { v => v * 100.0 }
-    made.push(move x)
-    if param_of(d, "TransientShaping") is .Some(p) && (p.value != 0.0 || p.moves.len() > 1) {
-        let y = Draft { device: new_device(catalog.TRANSIENT_SHAPER) }
-        y.take(d, catalog.TS_SUSTAIN, "TransientShaping") { v => v * 100.0 }
-        made.push(move y)
-    }
-    add_level(mut made, d, "OutputGain", true)
-    let lost: Vec<str> = []
-    if is_on(d, "BoomAmount") { lost.push("boom") }
-    if is_on(d, "CrunchAmount") { lost.push("crunch") }
-    if !lost.is_empty() { out.left_out.push("Of Drum Buss: ${std.text.join(lost, ", ")}.") }
-    out.changed.push("Drum Buss: its drive is a guess. Compare it with Live.")
-    made
-}
-
 // Live turns down above one threshold and up below another. Each of ours does one of the two, so it may take two.
 priv fn multiband_from(mut out: LiveDevices, d: ableton.Device) -> Vec<Draft> {
     let amount = setting_of(d, "GlobalAmount") ?? 1.0
@@ -1141,66 +1117,6 @@ priv const LIVE_ROUNDS: [f64; 22] = [
     2.0, 3.0, 4.0, 6.0, 8.0
 ]
 
-// How long one round of the movement in Auto Pan or Auto Filter is, in beats, as far as ours can go.
-priv fn round_of(mut out: LiveDevices, d: ableton.Device, bpm: f64) -> f64 {
-    let beats = if is_on(d, "Lfo.RateType") { 4.0 * LIVE_ROUNDS[std.f64.clamp(setting_of(d, "Lfo.BeatRate") ?? 4.0, 0.0, 21.0).to_u64()] } else {
-        bpm / 60.0 / std.f64.max(setting_of(d, "Lfo.Frequency") ?? 1.0, 0.001)
-    }
-    if beats < catalog.MIN_ROUND { out.changed.push("${live_name(d)}: it swings once in a sixteenth, the fastest here.") }
-    if beats > catalog.MAX_ROUND { out.changed.push("${live_name(d)}: it swings once in ${catalog.MAX_ROUND.to_u64()} beats, the slowest here.") }
-    std.f64.clamp(beats, catalog.MIN_ROUND, catalog.MAX_ROUND)
-}
-
-// A Stereo tool whose balance swings by itself, or an equaliser whose level does.
-priv fn pan_from(mut out: LiveDevices, d: ableton.Device, bpm: f64) -> Vec<Draft> {
-    let amount = std.f64.min(setting_of(d, "Lfo.LfoAmount") ?? 0.0, 1.0)
-    // Nobody hears less than a thousandth.
-    if amount < 0.001 || (param_of(d, "Lfo.IsOn").is_some() && !is_on(d, "Lfo.IsOn")) { return [] }
-    let shape: u32 = match (setting_of(d, "Lfo.Type") ?? 0.0).to_u32() { 1 => 1, 2 => 3, 3 => 6, _ => if (setting_of(d, "Lfo.LfoShape") ?? 0.0) > 0.5 { 4 } else { 0 } }
-    let beats = round_of(mut out, d, bpm)
-    // How far apart the sides swing: 180 degrees is all the way, and none makes both louder and softer together.
-    let apart = std.f64.sin((setting_of(d, "Lfo.Phase") ?? 180.0) * std.f64.PI / 360.0).abs()
-    if apart < 0.5 { return [tremolo(shape, beats, amount, is_on(d, "Lfo.LfoInvert"))] }
-    let x = Draft { device: new_device(catalog.STEREO_TOOL) }
-    x.device.motions.push(session.Motion { param: catalog.ST_BALANCE.to_u32(), shape, beats, depth: amount * apart / 2.0 })
-    [move x]
-}
-
-// The points of a movement that follows a sine or a triangle.
-priv const WAVE_POINTS: u64 = 16
-
-// Goes between the full level and what is left of it, `amount` of 1 being nothing. In an equaliser two of our shelves make a
-// level, so each of the two pairs takes half of the decibels, down to 48 below.
-priv fn tremolo(shape: u32, beats: f64, amount: f64, turned: bool) -> Draft {
-    let x = level_draft(0.0)
-    let low = std.f64.max(gain_db(1.0 - amount) / 2.0, -24.0)
-    let points: Vec<f64> = []
-    match shape {
-        3 => for i in 0..WAVE_POINTS { let t = i.to_f64() / (WAVE_POINTS - 1).to_f64(); points.push(t); points.push(tremolo_at(1.0 - 2.0 * t, amount, turned, low)) }
-        4 | 6 => ()
-        _ => for i in 0..WAVE_POINTS {
-            let t = i.to_f64() / (WAVE_POINTS - 1).to_f64()
-            points.push(t)
-            points.push(tremolo_at(catalog.swing(shape, 1.0, 0, [], if i + 1 == WAVE_POINTS { 0.0 } else { t }, 0.0), amount, turned, low))
-        }
-    }
-    let drawn = !points.is_empty()
-    for b in 0..catalog.BANDS {
-        let k = b * catalog.BAND_PARAMS + catalog.BAND_GAIN
-        set_value(mut x.device, k, low / 2.0)
-        x.device.motions.push(session.Motion {
-            param: k.to_u32(), shape: if drawn { catalog.DRAWN } else { shape }, beats, depth: -low / 96.0, points: points.clone()
-        })
-    }
-    x
-}
-
-// Where that level goes when Live's curve is at `y`, from -1 to 1: 1 for all of it, -1 for `low` in decibels.
-priv fn tremolo_at(y: f64, amount: f64, turned: bool, low: f64) -> f64 {
-    let gain = 1.0 - amount * (1.0 - if turned { -y } else { y }) / 2.0
-    std.f64.clamp(1.0 - gain_db(gain) / low, -1.0, 1.0)
-}
-
 priv fn same_sides(d: ableton.Device, beats: bool) -> bool {
     let name = if beats { "DelayLine_SyncedSixteenth" } else { "DelayLine_Time" }
     setting_of(d, "${name}L") == setting_of(d, "${name}R") && setting_of(d, "DelayLine_SyncL") == setting_of(d, "DelayLine_SyncR")
@@ -1250,56 +1166,6 @@ priv fn saturator_from(mut out: LiveDevices, d: ableton.Device) -> Vec<Draft> {
     if (setting_of(d, "Type") ?? 0.0) >= 6.0 { out.changed.push("Saturator: the curve of its Waveshaper is a soft curve here.") }
     if is_on(d, "ColorOn") && (param_of(d, "ColorDepth").is_none() || is_on(d, "ColorDepth")) { out.left_out.push("Colour of Saturator.") }
     if is_on(d, "PostClip") { out.left_out.push("The soft clip at the end of Saturator.") }
-    [move x]
-}
-
-priv fn filter_from(mut out: LiveDevices, d: ableton.Device, bpm: f64) -> Vec<Draft> {
-    let kind = (setting_of(d, "FilterType|Filter_Type|Type") ?? 0.0).to_u32()
-    if kind > 3 {
-        out.left_out.push("Auto Filter with a filter other than low, high, band pass and notch.")
-        return []
-    }
-    let name = "Cutoff|Filter_Frequency|Frequency"
-    // Up to Live 11 the frequency is a key number from 20 to 135.
-    let keys = param_of(d, name) is .Some(p) && (if p.high > 0.0 { p.high < 200.0 } else { p.value <= 135.0 })
-    let x = Draft { device: quiet_equaliser() }
-    let steep = is_on(d, "Slope|Filter_Slope")
-    // The shapes one after another: twice the same for 24 dB per octave.
-    let shapes = match kind {
-        0 => [catalog.HIGH_CUT, catalog.HIGH_CUT]
-        1 => [catalog.LOW_CUT, catalog.LOW_CUT]
-        2 => [catalog.LOW_CUT, catalog.HIGH_CUT]
-        _ => [catalog.BELL, catalog.BELL]
-    }
-    let bands: u64 = if kind == 2 || (steep && kind != 3) { 2 } else { 1 }
-    for b in 0..bands {
-        let k = b * catalog.BAND_PARAMS
-        set_band(mut x.device, b, shapes[b], 1000.0, if kind == 3 { -24.0 } else { 0.0 }, PLAIN_Q)
-        x.take(d, k + catalog.BAND_FREQ, name) { v => if keys { 440.0 * std.f64.exp2((v - 69.0) / 12.0) } else { v } }
-        // Resonance grows by 4 octaves of Q up to 1. On the first band only, or it would count twice.
-        if b == 0 { x.take(d, k + catalog.BAND_Q, "Resonance|Filter_Resonance") { v => PLAIN_Q * std.f64.exp2(4.0 * v) } }
-    }
-    // Seen in Live 11 sets: an amount from 0 to 30, beside a frequency that counts keys. We take it as semitones either way.
-    let sway = if keys { setting_of(d, "LfoAmount") ?? 0.0 } else { 0.0 }
-    if sway > 0.0 {
-        // Sine, square, triangle, up, down, and random for both sides together or apart.
-        let shapes: [u32; 7] = [0, 4, 1, 2, 3, 6, 6]
-        let shape = shapes[std.f64.clamp(setting_of(d, "Lfo.Type") ?? 0.0, 0.0, 6.0).to_u64()]
-        let beats = round_of(mut out, d, bpm)
-        let depth = std.f64.min(sway / (12.0 * std.f64.log2(20000.0 / 20.0)), 1.0)
-        for b in 0..bands { x.device.motions.push(session.Motion { param: (b * catalog.BAND_PARAMS + catalog.BAND_FREQ).to_u32(), shape, beats, depth }) }
-        x.used.push("LfoAmount")
-        if (setting_of(d, "Lfo.Phase") ?? 0.0) % 360.0 != 0.0 { out.changed.push("Auto Filter: both sides move together here.") }
-    }
-    let (follows, lost) = (false, false)
-    for p in d.params {
-        if p.value == 0.0 { continue }
-        if p.name == "ModHub" || p.name.contains("Envelope_Amount") || p.name == "Envelope" || p.name == "EnvelopeAmount" { follows = true }
-        if !keys && (p.name.contains("LfoAmount") || p.name.contains("Lfo_Amount")) { lost = true }
-    }
-    if follows { out.left_out.push("The movement of Auto Filter by its envelope.") }
-    if lost { out.left_out.push("The movement of Auto Filter by its LFO.") }
-    if (setting_of(d, "Drive|Filter_Drive") ?? 0.0) != 0.0 { out.left_out.push("Drive of Auto Filter.") }
     [move x]
 }
 
@@ -1576,6 +1442,7 @@ priv fn live_name(d: ableton.Device) -> str {
         ("Eq8", "EQ Eight"), ("Compressor2", "Compressor"), ("AutoFilter", "Auto Filter"), ("AutoFilter2", "Auto Filter")
         ("StereoGain", "Utility"), ("Chorus2", "Chorus-Ensemble"), ("PhaserNew", "Phaser-Flanger"), ("Redux2", "Redux")
         ("GlueCompressor", "Glue Compressor"), ("FilterEQ3", "EQ Three"), ("ChannelEq", "Channel EQ"), ("DrumBuss", "Drum Buss")
+        ("FrequencyShifter", "Frequency Shifter"), ("GrainDelay", "Grain Delay"), ("Resonator", "Resonators"), ("Vinyl", "Vinyl Distortion")
         ("PingPongDelay", "Ping Pong Delay"), ("AutoPan", "Auto Pan"), ("MultibandDynamics", "Multiband Dynamics"), ("Tube", "Dynamic Tube"), ("BeatRepeat", "Beat Repeat")
         ("OriginalSimpler", "Simpler"), ("MultiSampler", "Sampler"), ("UltraAnalog", "Analog"), ("InstrumentVector", "Wavetable")
         ("InstrumentMeld", "Meld"), ("StringStudio", "Tension"), ("LoungeLizard", "Electric"), ("InstrumentImpulse", "Impulse")
