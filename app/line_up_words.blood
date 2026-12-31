@@ -7,7 +7,7 @@ pub enum WordsMsg {
     Open
     /// A click inside the panel.
     Ignore
-    /// Another of the chosen clips leads.
+    /// The clips on another track lead.
     Lead { up: bool }
     Close { up: bool }
     Limit { up: bool }
@@ -35,12 +35,15 @@ pub struct WordsMade {
     furthest: f64 = 0.0
     /// Where something else is sung than in the lead: first and last second.
     others: Vec<(f64, f64)> = []
+    /// Where the points of the clip's level line go, in seconds of the new recording.
+    points: Vec<f64> = []
 }
 
 /// The panel and its choices, which stay for the next clips.
 pub struct WordsPanel {
     /// The chosen clips as they were when the panel opened. An edit of one closes it.
     clips: Vec<session.Clip> = []
+    /// One of the clips that lead, which are all on its track.
     lead: u64 = 0
     /// In percent; 100 is exactly in time.
     close: u32 = 80
@@ -66,7 +69,18 @@ priv const WORD_PANEL_H: f64 = 404.0
 priv const WORD_PANEL_LANE_H: f64 = 46.0
 priv const WORD_PANEL_GUTTER: f64 = 56.0
 
-priv fn WordsPanel.doubles(p: WordsPanel) -> Vec<session.Clip> { [p.clips[i].clone() for i in 0..p.clips.len() if i != p.lead] }
+priv fn WordsPanel.leads(p: WordsPanel) -> Vec<session.Clip> {
+    let out = [c.clone() for c in p.clips if c.track == p.clips[p.lead].track]
+    out.sort_by({ a, b => a.start.cmp(b.start) })
+    out
+}
+
+priv fn WordsPanel.doubles(p: WordsPanel) -> Vec<session.Clip> { [c.clone() for c in p.clips if c.track != p.clips[p.lead].track] }
+
+// The first clip of each track that leaves no more doubles than there may be.
+priv fn WordsPanel.may_lead(p: WordsPanel) -> Vec<u64> {
+    [i for i in 0..p.clips.len() if !p.clips[0..i].any({ c => c.track == p.clips[i].track }) && p.clips.count({ c => c.track != p.clips[i].track }) <= MOST_DOUBLES]
+}
 
 priv fn words_valid(m: Model) -> bool {
     let p = m.words
@@ -74,7 +88,7 @@ priv fn words_valid(m: Model) -> bool {
     for i in 0..p.clips.len() {
         let .Some(now) = m.song.clip(p.clips[i].id) else { return false }
         // The doubles have other sound while it is tried.
-        if (p.trial.is_none() || i == p.lead) && now != p.clips[i] { return false }
+        if (p.trial.is_none() || now.track == p.clips[p.lead].track) && now != p.clips[i] { return false }
     }
     true
 }
@@ -130,11 +144,14 @@ pub fn Model.on_words(mut m: Model, msg: WordsMsg) {
     if m.words.clips.is_empty() { return }
     m.menu = .Words
     m.stale = true
-    let count = m.words.clips.len()
     match msg {
         .Open | .Ignore => return
         .Lead { up } => {
-            m.words.lead = (m.words.lead + if up { 1u64 } else { count - 1 }) % count
+            let firsts = m.words.may_lead()
+            let at = firsts.find_index({ i => m.words.clips[i].track == m.words.clips[m.words.lead].track }) ?? return
+            let next = firsts[(at + if up { 1u64 } else { firsts.len() - 1 }) % firsts.len()]
+            if next == firsts[at] { return }
+            m.words.lead = next
             m.words.shown = 0
         }
         .Close { up } => {
@@ -147,7 +164,11 @@ pub fn Model.on_words(mut m: Model, msg: WordsMsg) {
             if next == m.words.limit { return }
             m.words.limit = next
         }
-        .Show { up } => { m.words.shown = (m.words.shown + if up { 1u64 } else { count - 2 }) % (count - 1); return }
+        .Show { up } => {
+            let count = m.words.doubles().len()
+            m.words.shown = (m.words.shown + if up { 1u64 } else { count - 1 }) % count
+            return
+        }
         .Hear { after } => { hear_words(mut m, after); return }
         .Alone => { m.words.alone = !m.words.alone; try_words(mut m); return }
         .Retry => if !(m.words.state is .Failed) { return }
@@ -160,8 +181,11 @@ priv fn open_words(mut m: Model) {
     if m.taking() { m.notice = stop_first("match the timing"); return }
     let ids = picked_audio_clips(m)
     if ids.len() < 2 { m.notice = "Select the lead first, then the doubles."; return }
-    if ids.len() > MOST_DOUBLES + 1 { m.notice = "Select a lead and at most $MOST_DOUBLES doubles."; return }
-    m.words.clips = [c.to_owned() for id in ids if m.song.clip(id) is .Some(c)]
+    let clips = [c.to_owned() for id in ids if m.song.clip(id) is .Some(c)]
+    let count = clips.count({ c => c.track != clips[0].track })
+    if count == 0 { m.notice = "The doubles must lie on another track than the lead."; return }
+    if count > MOST_DOUBLES { m.notice = "Select a lead and at most $MOST_DOUBLES doubles."; return }
+    m.words.clips = move clips
     m.words.lead = 0
     m.words.shown = 0
     m.words.trial = .None
@@ -254,6 +278,8 @@ priv fn put_words(mut m: Model) -> u64 {
         let c = doubles[i].clone()
         let x = made[i].clone()
         if x.sample == 0 || !m.song.replace_audio(c.id, x.sample, x.before, c.dur) { continue }
+        let line = words_line(m, c, x)
+        if !line.is_empty() { let _ = m.song.set_level_line(c.id, line) }
         if x.before > 0.0 { let _ = m.song.trim_start(c.id, c.beat_at(-x.before, bpm)) }
         if x.after > 0.0 { let _ = m.song.trim_end(c.id, c.beat_at(c.dur + x.after, bpm)) }
         count += 1
@@ -261,9 +287,25 @@ priv fn put_words(mut m: Model) -> u64 {
     count
 }
 
-/// Reads what the host is to make as JSON: the `lead` and the `doubles`, each with its `clip` and `times`, pairs of a second in
+// The level line of a double with its points where their words went. Those that come together stay apart as far as they must.
+priv fn words_line(m: Model, c: session.Clip, x: WordsMade) -> Vec<session.LevelPoint> {
+    let line = session.window_line(c)
+    let n = line.len()
+    let .Some(sound) = m.song.sample(x.sample) else { return [] }
+    if n == 0 || x.points.len() != n { return [] }
+    for i in 0..n { line[i].at = if i == 0 { x.points[0] } else { std.f64.max(x.points[i], line[i - 1].at + session.LEVEL_GAP_S) } }
+    let last = sound.seconds()
+    for i in 0..n {
+        let k = n - 1 - i
+        line[k].at = std.f64.max(0.0, std.f64.min(line[k].at, last))
+        last = line[k].at - session.LEVEL_GAP_S
+    }
+    line
+}
+
+/// Reads what the host is to make as JSON: the clips of the `lead` in order and the `doubles`, each with its `clip` and `times`, pairs of a second in
 /// the song and one in the clip, how far a word may move as `limit` in seconds, and how close it comes as `amount` from 0 to 1. A double
-/// also has the seconds of free room `before` and `after` it and a `name` for the recording. Returns the bytes needed, 0 while the panel is closed.
+/// also has the `points` of its level line in seconds of the clip, the seconds of free room `before` and `after` it and a `name` for the recording. Returns the bytes needed, 0 while the panel is closed.
 @export("app_words_request")
 pub fn app_words_request(handle: u64, mut out: [u8]) -> u32 {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
@@ -281,10 +323,11 @@ priv fn words_request(m: Model) -> str {
     let doubles: Vec<str> = []
     for c in p.doubles() {
         let (before, after) = words_room(m, c, limit)
-        doubles.push("{\"clip\":${c.id},\"times\":[${song_times(c, bpm)}],\"before\":$before,\"after\":$after,\"name\":${std.json.encode("${c.name}, in time")}}")
+        let points = std.text.join(["${x.at - c.offset}" for x in session.window_line(c)], ",")
+        doubles.push("{\"clip\":${c.id},\"times\":[${song_times(c, bpm)}],\"points\":[$points],\"before\":$before,\"after\":$after,\"name\":${std.json.encode("${c.name}, in time")}}")
     }
-    let lead = p.clips[p.lead]
-    "{\"lead\":{\"clip\":${lead.id},\"times\":[${song_times(lead, bpm)}]},\"doubles\":[${std.text.join(doubles, ",")}],\"limit\":$limit,\"amount\":${p.close.to_f64() / 100.0}}"
+    let lead = std.text.join(["{\"clip\":${c.id},\"times\":[${song_times(c, bpm)}]}" for c in p.leads()], ",")
+    "{\"lead\":[$lead],\"doubles\":[${std.text.join(doubles, ",")}],\"limit\":$limit,\"amount\":${p.close.to_f64() / 100.0}}"
 }
 
 // Free seconds on the track in front of a clip and behind it, up to the limit.
@@ -301,7 +344,8 @@ priv fn words_room(m: Model, c: session.Clip, limit: f64) -> (f64, f64) {
 }
 
 /// Takes what was found for double `index`: how many seconds its new recording begins before the clip and ends behind it, how far
-/// the word that moves most does, and pairs of seconds in the clip where something else is sung. False if the panel does not wait for that.
+/// the word that moves most does, where each point of the level line goes in the recording, and pairs of seconds in the clip where something
+/// else is sung. False if the panel does not wait for that.
 @export("app_words_found")
 pub fn app_words_found(handle: u64, index: u32, numbers: [f64]) -> bool {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
@@ -310,10 +354,13 @@ pub fn app_words_found(handle: u64, index: u32, numbers: [f64]) -> bool {
 }
 
 priv fn take_words_found(mut m: Model, index: u64, numbers: [f64]) -> bool {
-    if !words_valid(m) || !(m.words.state is .Working) || index != m.words.made.len() || index + 1 >= m.words.clips.len() { return false }
-    if numbers.len() < 3 || numbers.len() % 2 != 1 || numbers.any({ x => !(x >= 0.0 && x <= 100000.0) }) { return false }
-    let others = [(numbers[2 * i + 3], numbers[2 * i + 4]) for i in 0..numbers.len() / 2 - 1]
-    m.words.made.push(WordsMade { before: numbers[0], after: numbers[1], furthest: numbers[2], others: move others })
+    if !words_valid(m) || !(m.words.state is .Working) || index != m.words.made.len() { return false }
+    let doubles = m.words.doubles()
+    if index >= doubles.len() { return false }
+    let first = 3 + session.window_line(doubles[index]).len()
+    if numbers.len() < first || (numbers.len() - first) % 2 != 0 || numbers.any({ x => !(x >= 0.0 && x <= 100000.0) }) { return false }
+    let others = [(numbers[first + 2 * i], numbers[first + 2 * i + 1]) for i in 0..(numbers.len() - first) / 2]
+    m.words.made.push(WordsMade { before: numbers[0], after: numbers[1], furthest: numbers[2], others: move others, points: numbers[3..first].to_vec() })
     m.stale = true
     true
 }
@@ -330,7 +377,7 @@ pub fn app_words(handle: u64, progress: f64, samples: [u32]) -> bool {
 priv fn take_words(mut m: Model, progress: f64, samples: [u32]) -> bool {
     if !words_valid(m) || !(m.words.state is .Working) || !(progress <= 1.0) { return false }
     if progress == 1.0 {
-        if samples.len() != m.words.made.len() || samples.len() + 1 != m.words.clips.len() { return false }
+        if samples.len() != m.words.made.len() || samples.len() != m.words.doubles().len() { return false }
         for i in 0..samples.len() {
             if samples[i] == 0 { continue }
             if samples[0..i].any({ x => x == samples[i] }) || !(m.song.sample(samples[i]) is .Some(x) && x.complete()) { return false }
@@ -374,6 +421,7 @@ priv fn words_panel(mut v: ui.View<Msg>, m: Model) {
     let p = m.words
     if p.clips.len() < 2 { return }
     let doubles = p.doubles()
+    let leads = p.leads()
     let c = doubles[std.num.min(p.shown, doubles.len() - 1)]
     let ready = p.state is .Ready
     let any = ready && p.made.view_of().any({ x => x.sample != 0 })
@@ -386,7 +434,7 @@ priv fn words_panel(mut v: ui.View<Msg>, m: Model) {
             v.col("words", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(16.0), gap: 6.0 }) { mut v =>
                 line(mut v, "title", "Match the timing", 14.0, ui.FACE_SEMIBOLD, TEXT)
                 line(mut v, "about", "The words of the doubles move to where the lead sings them. The pitch stays.", 11.0, 0, DIM_TEXT)
-                words_step(mut v, "Lead", p.clips[p.lead].name, 60.0, w - 160.0, .Lead { up: false }, .Lead { up: true })
+                words_step(mut v, "Lead", if leads.len() == 1 { leads[0].name.clone() } else { "${leads[0].name} and ${leads.len() - 1} more" }, 60.0, w - 160.0, .Lead { up: false }, .Lead { up: true })
                 words_step(mut v, if doubles.len() > 1 { "Double ${p.shown + 1} of ${doubles.len()}" } else { "Double" }, c.name, 80.0, w - 180.0, .Show { up: false }, .Show { up: true })
                 words_picture(mut v, m, c, w - 32.0)
                 whole_line(mut v, "said", if ready { words_said(c, p.made[p.shown]) } else { "" }, 11.0, 0, DIM_TEXT)
@@ -438,10 +486,10 @@ priv fn words_picture(mut v: ui.View<Msg>, m: Model, c: session.Clip, wide: f64)
             block(mut v, WORD_PANEL_GUTTER + left, WORD_PANEL_LANE_H, std.f64.clamp(b / c.dur * w, left, w) - left, 2.0 * WORD_PANEL_LANE_H, ui.Color.mix_srgb(rgb(TROUGH), rgb(RED), 0.3))
         }
         for i in 1..3u64 { block(mut v, WORD_PANEL_GUTTER, i.to_f64() * WORD_PANEL_LANE_H, w, 1.0, rgb(BASE)) }
-        let lanes: Vec<session.Clip> = [p.clips[p.lead].clone(), c.clone()]
-        if p.state is .Ready { lanes.push(if made.sample == 0 { c.clone() } else { session.Clip { sample: made.sample, offset: made.before, ..c.clone() } }) }
-        for i in 0..lanes.len() {
-            let x = lanes[i]
+        let lanes = [(0.0f64, x.clone()) for x in p.leads()]
+        lanes.push((1.0, c.clone()))
+        if p.state is .Ready { lanes.push((2.0, if made.sample == 0 { c.clone() } else { session.Clip { sample: made.sample, offset: made.before, line: words_line(m, c, made), ..c.clone() } })) }
+        for (lane, x) in lanes {
             let (a, b) = (session.beats_to_seconds(x.start, bpm), session.beats_to_seconds(x.end(bpm), bpm))
             let (first, last) = (std.f64.max(a, from), std.f64.min(b, to))
             if last <= first || b <= a { continue }
@@ -449,7 +497,7 @@ priv fn words_picture(mut v: ui.View<Msg>, m: Model, c: session.Clip, wide: f64)
             let pace = x.dur / (b - a)
             let columns = std.f64.floor((last - first) * zoom).to_u64()
             let peaks: Vec<session.Peak> = std.Vec.filled(columns, session.Peak { min: 0.0, max: 0.0 })
-            paint_wave_part(mut v, m, x, fades_of(m, x, []), WORD_PANEL_GUTTER + std.f64.floor((first - from) * zoom), columns, (first - a) * pace, pace / zoom, (i.to_f64() + 0.5) * WORD_PANEL_LANE_H, WORD_PANEL_LANE_H / 2.0 - 3.0, rgb(TEXT), mut peaks)
+            paint_wave_part(mut v, m, x, fades_of(m, x, []), WORD_PANEL_GUTTER + std.f64.floor((first - from) * zoom), columns, (first - a) * pace, pace / zoom, (lane + 0.5) * WORD_PANEL_LANE_H, WORD_PANEL_LANE_H / 2.0 - 3.0, rgb(TEXT), mut peaks)
         }
         for (i, name) in [(0.0f64, "Lead"), (1.0, "Before"), (2.0, "After")] {
             write(mut v, name, 0.0, i * WORD_PANEL_LANE_H + 15.0, WORD_PANEL_GUTTER - 6.0, 16.0, TEXT, ui.Font.sized(12.0, 0))
