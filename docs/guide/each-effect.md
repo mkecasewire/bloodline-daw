@@ -258,6 +258,7 @@ to play live, freeze the track once it sounds right.
 1. Add **Distortion**. Take a sound from **Choose sound**, or start from **1 Kind** and **1 Drive**. The kinds go from
    **Warm** to **Overflow**.
 2. **Match level** keeps the result about as loud as before, so you hear the change and not the volume. **Output** comes after it.
+   With several bands, the level of each says how strong it is beside the others. With one band, **1 Level** is a plain level.
 3. Set **Bands** to **Two** or **Three** to bend only some of the sound. Each band has a kind, a drive, a level and an **On** switch.
    A band that is off stays clean. Keep the lowest one off for a bass with a clean bottom.
 4. **Tone before** and **Low cut** change what gets distorted. **Tone after** and **High cut** tame what comes out.
@@ -477,11 +478,13 @@ sound, a range of frequencies, the middle or the sides, or the left or the right
 chain on the left, a line and the number of the branch mark what is inside. Every branch has its own **Volume**, **Pan**, **Mute** and **Solo**.
 
 - For a bass that stays clean at the bottom, split by **Frequency**, set **Border 1** to 150 Hz and add **Distortion** to the upper branch.
-- For heavy compression beside the clean sound, choose **All to each** and put a **Compressor** in one branch. Two whole copies
-  are 6 dB louder than one, so turn them down.
+- For heavy compression beside the clean sound, choose **All to each** and put a **Compressor** in one branch. **Keep the level** is on
+  then: whole copies add up, so it turns the branches down until together they are as loud as the sound itself, also when you
+  add a branch. Switch it off to have them add up. Songs you made before keep their volumes.
 - For a wide echo behind a clear voice, split by **Middle and sides** and add **Delay** to the sides.
 
 Move an effect with **Up** and **Down**, which lead through the branches, or right-click it for **Move to…** and **Take out of the Split**.
+If a branch is last in the chain, an effect that you drag to the end goes into it. Drag it one row further down to put it behind the Split.
 Switching a Split off or removing it does the same to all that is in it. A plugin or a second Split cannot be in a branch.
 
 ## Grain cloud: dissolve a track into grains
