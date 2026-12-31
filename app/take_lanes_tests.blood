@@ -113,3 +113,51 @@ test "lanes of twenty takes scroll, fold with their track, and leave automation 
     r.redraw()
     assert !r.m.shows_takes(a) && r.controls("Listen to take 20 of Voice").is_empty()
 }
+
+test "the next part of the best take can begin where the last one ends" {
+    let (r, a) = take_rig()
+    r.click_on(0, "Show takes")
+    r.drag(0, (at(0.0) + 1.0, lane_y(1.0)), (at(2.0), lane_y(1.0)))
+    // Nobody hits the cut to the pixel. The lane of a third take is for that take.
+    r.drag(0, (at(2.0) + 3.0, lane_y(2.0)), (at(4.0), lane_y(2.0)))
+    assert pieces_of(r, a) == "0-2:1 2-4:2 4-8:4"
+    // In the lane that plays beside it, the same press moves the cut.
+    r.drag(0, (at(4.0) + 3.0, lane_y(4.0)), (at(6.0) + 3.0, lane_y(4.0)))
+    assert pieces_of(r, a) == "0-2:1 2-6:2 6-8:4"
+}
+
+test "after a recording round the loop its takes are one click away in the Recording panel" {
+    let (r, a) = take_rig()
+    r.m.show_recorder()
+    r.redraw()
+    r.click_on(0, "Show 4 takes")
+    assert r.m.shows_takes(a)
+    r.click_on(0, "Hide takes")
+    assert !r.m.shows_takes(a)
+    r.m.picked.clear()
+    r.redraw()
+    assert r.controls("Show 4 takes").is_empty() && r.controls("Close panel").len() == 1
+}
+
+test "the Recording panel says where the take begins when the loop is on" {
+    let (r, _) = take_rig()
+    assert r.m.song.set_loop(8.0, 16.0) && r.m.song.set_loop_on(true)
+    assert r.m.ready_text() == "Ready to record from 3.1.1, round the loop"
+    // Behind the loop the song goes straight on.
+    r.m.marker = 20.0
+    assert r.m.ready_text() == "Ready to record at 6.1.1"
+    r.m.marker = 0.0
+    assert r.m.song.set_loop_on(false) && r.m.ready_text() == "Ready to record at 1.1.1"
+}
+
+test "a tool for one recording says how to make one of several pieces" {
+    let (r, a) = take_rig()
+    let _ = on(mut r.m, .Takes { msg: .Show { track: a } }, ui.Cmds.new())
+    r.redraw()
+    r.drag(0, (at(2.0) + 3.0, lane_y(1.0)), (at(4.0), lane_y(1.0)))
+    r.m.picked = [c.id for c in r.m.song.project().clips if c.track == a]
+    assert r.m.picked.len() == 3 && missing_on(r.m, .Audio, a).contains("Bounce in place")
+    // Clips of different tracks would become one each.
+    r.m.picked = [c.id for c in r.m.song.project().clips]
+    assert missing_on(r.m, .Audio, a) == "Select one audio clip first."
+}

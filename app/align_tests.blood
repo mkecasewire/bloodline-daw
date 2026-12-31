@@ -103,3 +103,14 @@ test "Cancelling Line up clears running state and asks the host to stop" {
     assert !r.m.aligning.running && r.m.menu is .None
     assert r.m.effects.contains((110, 0.0))
 }
+
+test "a long answer of Line up is cut into lines between words" {
+    let r = Rig.new()
+    let ids = [c.id for c in r.m.song.project().clips]
+    r.m.picked = [ids[0], ids[1]]
+    on_align(mut r.m, .Start)
+    assert align_apply(mut r.m, [ids[1]], [1], [0.5], [0.9], [1])
+    let lines: Vec<str> = []
+    wrap_said(mut lines, r.m.aligning.note, NOTE_LETTERS)
+    assert lines.len() == 2 && lines.view_of().all({ x => x.len() <= NOTE_LETTERS })
+}

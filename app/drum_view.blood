@@ -514,13 +514,13 @@ priv fn drum_picture(mut v: ui.View<Msg>, m: Model, x: session.Device, d: Dock, 
                 (y, y)
             }
             let (up, down) = (half * std.f64.min(1.0, top), half * std.f64.min(1.0, low))
-            block(mut v, at, middle - up, if taped { 2.0 } else { 1.0 }, 1.0 + up + down, rgb(if at < a || at > b { SOFT_RULE } else { DARK }))
+            block(mut v, at, middle - up, if taped { 2.0 } else { 1.0 }, 1.0 + up + down, rgb(if at < a || at > b { SOFT_RULE } else { WAVE }))
         }
-        block(mut v, b, 1.0, 1.0, h - 2.0, rgb(ON))
-        block(mut v, a, 1.0, 1.0, h - 2.0, rgb(ON))
+        block(mut v, b, 1.0, 1.0, h - 2.0, rgb(LINK))
+        block(mut v, a, 1.0, 1.0, h - 2.0, rgb(LINK))
         if taped && x.on {
             let line = [(a + (b - a) * k.to_f64() / 40.0, middle - half * std.f64.exp(-fall * (b - a) * k.to_f64() / 40.0 / inside * seconds)) for k in 0..41]
-            v.canvas_static("line", ui.Size { w: w.to_f32(), h: h.to_f32() }, |mut c| { join(mut c, line, ON) })
+            v.canvas_static("line", ui.Size { w: w.to_f32(), h: h.to_f32() }, |mut c| { join(mut c, line, LINK) })
         }
         picture_handle(mut v, m, x.id, 0, std.f64.max(9.0, std.f64.min(b, w - 9.0)), h - 10.0, .Some(first + DRUM_PAD_LENGTH), .None, inside - 1.0, h)
         picture_handle(mut v, m, x.id, 1, std.f64.max(9.0, std.f64.min(a, w - 9.0)), 10.0, .Some(first + DRUM_PAD_START), .None, inside - 1.0, h)
@@ -548,7 +548,7 @@ priv fn drum_choice(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u32
             let style = button_style(mut v, .Field, true, ui.Font.sized(0.0, 0))
             v.button_box("press", p.name, .Fill, .Fill, style, Msg.Open { menu: .Choice { index, x: left + w - box_w, y } })
             v.describe(0, words)
-            v.on_input(|move e| { if e.kind is .Down { button: .Right, .. } { pointer(m, e, .Setting { id, index, strip: false }) } else { .Pass } })
+            v.on_input(|move e| { heed(m, e, .Setting { id, index }) })
             v.stack("text", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                 v.decorative()
                 write(mut v, words, 0.0, 5.0, box_w, 14.0, TEXT, ui.Font.aligned(11.0, 0, .Center))
@@ -565,7 +565,7 @@ priv fn pad_switch(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u32,
         write(mut v, p.name, 0.0, 5.0, w - 44.0, 14.0, pad_ink(m, x, index), ui.Font.sized(11.0, 0))
         button(mut v, "press", if on { "On" } else { "Off" }, if on { .On } else { .Plain }, 40.0, 23.0, false, Msg.Device { msg: .Set { index, value: if on { 0.0 } else { 1.0 } } })
         v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, p.name)
-        v.on_input(|move e| { if e.kind is .Down { button: .Right, .. } { pointer(m, e, .Setting { id, index, strip: false }) } else { .Pass } })
+        v.on_input(|move e| { heed(m, e, .Setting { id, index }) })
     }
 }
 

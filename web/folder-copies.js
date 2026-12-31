@@ -1,6 +1,7 @@
 // Copies of the open song in a folder of the computer, and a reminder where a browser cannot write to one. See "Copies in a
 // folder" in docs/architecture.md.
 import { archive, crcUpdate, PROJECT_ENTRY, writeArchive } from './bundle.js'
+import { whyNotStored, written } from './song-space.js'
 
 // A copy is made after this long without a change, but does not wait longer than that for a pause.
 const REST_MS = 60_000
@@ -50,7 +51,12 @@ export function openCopyStore() {
   }
   return {
     get: async (key) => done((await items('readonly')).get(key)),
-    set: async (key, value) => done((await items('readwrite')).put(value, key)),
+    async set(key, value) {
+      const store = await items('readwrite')
+      store.put(value, key)
+      // In words of its own, because here the disk with the folder is not the one that is full.
+      await written(store.transaction).catch((error) => { throw Error(whyNotStored(error)) })
+    },
   }
 }
 

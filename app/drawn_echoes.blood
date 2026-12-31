@@ -222,7 +222,7 @@ priv fn paint_echoes(mut v: ui.View<Msg>, m: Model, x: session.Device, there: [u
     for k in there {
         let index = TAPS_FIELDS[lane] + k.to_u32()
         let value = x.params[index.to_u64()]
-        let ink = m.control_ink(.Some(m.setting_control(x.id, index)), if x.on { ON } else { BUTTON_EDGE })
+        let ink = m.control_ink(.Some(m.setting_control(x.id, index)), if x.on { LINK } else { BUTTON_EDGE })
         let left = std.f64.round(TAPS_NAMES_W + taps_x(taps_part(x.params, k), w) - TAPS_BAR / 2.0)
         // Up is to the right.
         let y = std.f64.round(if lane == 1 { h / 2.0 * (1.0 - value / 100.0) } else { h * (1.0 - value / 100.0) })
