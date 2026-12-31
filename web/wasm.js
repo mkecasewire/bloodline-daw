@@ -80,6 +80,24 @@ export const planBpm = (plan) => plan[1]
 export const planMaterial = (plan) => plan[13]
 export const wholePlan = (plan) => plan[14] > 0
 
+/** Built-in effect settings for a comparison away from the audio thread. Copy just the
+ * settings so the worker never has to receive the song, notes or sample tables. */
+export function planEffects(plan) {
+  const effects = []
+  const from = HEADER_WORDS + TRACK_WORDS * plan[8]
+  const end = from + DEVICE_WORDS * plan[9]
+  let offset = end
+  for (let at = from; at < end; at += DEVICE_WORDS) {
+    const count = plan[at + 4]
+    // Role 1 is an instrument. Higher numbers than 1 describe sidechains.
+    if (plan[at + 2] !== 1) {
+      effects.push({ id: plan[at], kind: plan[at + 3], values: plan.slice(offset, offset + count) })
+    }
+    offset += count
+  }
+  return effects
+}
+
 function deviceSamplesAt(plan) {
   return HEADER_WORDS + plan[8] * TRACK_WORDS + plan[9] * DEVICE_WORDS + plan[10]
 }

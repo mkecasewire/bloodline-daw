@@ -67,6 +67,9 @@ pub struct Head {
     pub tied_from: bool = false
     pub tied_to: bool = false
     pub shape: Shape = .Normal
+    /// On tablature, string 1 is the highest. Zero means ordinary notation.
+    pub string: u8 = 0
+    pub fret: u8 = 0
 }
 
 /// Whether a syllable is a whole word or part of one.
@@ -99,9 +102,9 @@ pub struct Event {
 @derive(Eq)
 pub struct Measure { pub voices: Vec<Vec<Event>> = [], pub octaves: i8 = 0 }
 
-/// Five lines of music.
+/// Five lines of music, or one per open string for tablature.
 @derive(Eq)
-pub struct Staff { pub clef: Clef, pub measures: Vec<Measure> = [] }
+pub struct Staff { pub clef: Clef, pub tuning: Vec<u8> = [], pub measures: Vec<Measure> = [] }
 
 /// A loudness mark.
 @derive(Copy, Eq, Show)
@@ -180,6 +183,7 @@ pub struct Score {
     pub bars: Vec<Bar> = []
     pub parts: Vec<Part> = []
     pub tempos: Vec<Tempo> = []
+    pub symbols: Vec<ChordSymbol> = []
     pub rehearsals: Vec<Rehearsal> = []
     pub report: Report = Report {}
 }

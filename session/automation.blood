@@ -355,12 +355,12 @@ priv fn put_control(mut t: Track, id: Control, value: f64) {
 pub fn Session.thin_moves(s: Session, id: Control, xs: [Point], coarse: f64) -> Vec<Point> {
     let .Some(r) = limits_of(s.p, id) else { return xs.to_vec() }
     let level = r.max == MAX_GAIN && id.param == VOLUME && s.device(id.target).is_none()
-    let octaves = if s.device(id.target) is .Some(d) && catalog.param(d.kind, id.param) is .Some(p) {
-        p.unit == "Hz" || p.unit == "ms" || p.unit == "s"
-    } else { false }
-    // A fixed part, and a share of the value where the ear counts in ratios: 0.3 dB for a level, about a pixel of a slider.
-    let (least, share): (f64, f64) = if r.whole { (0.0, 0.0) } else if level { (0.0005, 0.03) }
-        else if octaves { ((r.max - r.min) / 20000.0, 0.01) } else { ((r.max - r.min) * 0.003, 0.0) }
+    let unit = if s.device(id.target) is .Some(d) && catalog.param(d.kind, id.param) is .Some(p) { p.unit } else { "" }
+    let octaves = unit == "Hz" || unit == "ms" || unit == "s"
+    let wide = (r.max - r.min) * 0.003
+    // A fixed part, and a share of the value where the ear counts in ratios: 0.1 dB for a level, about a pixel of a slider.
+    let (least, share): (f64, f64) = if r.whole { (0.0, 0.0) } else if level { (0.0005, 0.0115) }
+        else if octaves { ((r.max - r.min) / 20000.0, 0.01) } else { (if unit == "dB" { std.f64.min(wide, 0.1) } else { wide }, 0.0) }
     thin_by(xs, { x => coarse * std.f64.max(least, share * std.f64.abs(x.value)) })
 }
 
@@ -390,6 +390,32 @@ pub fn Session.write_moves(mut s: Session, id: Control, runs: [Vec<Point>], back
     s.wrote = if joins || recorded { pass } else { 0 }
     if joins && recorded { merge_last_undo(mut s) }
     done
+}
+
+/// Moves all lanes of a track, or of the main track for 0, by some beats, as one undo step. What would lie before the song or after
+/// the end of the timeline is cut off there. False, changing nothing, without a lane and for a move as long as the timeline.
+pub fn Session.shift_lanes(mut s: Session, track: u32, beats: f64) -> bool {
+    if !(std.f64.abs(beats) < MAX_BEATS) { return false }
+    let before = s.p.clone()
+    let some = false
+    each_lane(mut s.p) { id, mut l =>
+        if id.track == track && limits_of(before, id) is .Some(r) {
+            some = true
+            l.points = tidy_points(r, shifted(l.points, beats))
+        }
+    }
+    if track_index(s.p, track) is .Some(i) {
+        track_originals(mut s.p.tracks[i]) { mut x => for l in mut x.lanes { l.points = tidy_points(ControlRange { min: 0.0, max: 1.0, whole: false }, shifted(l.points, beats)) } }
+    } else if track == 0 {
+        for d in mut s.p.main_effects { change_original(mut d) { mut x => for l in mut x.lanes { l.points = tidy_points(ControlRange { min: 0.0, max: 1.0, whole: false }, shifted(l.points, beats)) } } }
+    }
+    finish(mut s, move before) && some
+}
+
+priv fn shifted(xs: [Point], beats: f64) -> Vec<Point> {
+    let (from, to) = (-beats, MAX_BEATS - beats)
+    let part = if xs[xs.len() - 1].beat > to { head(xs, to) } else { xs.to_vec() }
+    later(if part[0].beat < from { tail(part, from) } else { part }, beats)
 }
 
 /// Says what a plugin calls one of its settings, for the lane that it has or gets next.
