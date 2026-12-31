@@ -6,6 +6,8 @@ namespace drip
 pub const SIX_VOICES: u64 = 16
 /// Every voice can be stolen once while the old note fades.
 const SIX_SLOTS: u64 = 32
+// The most frames of a piece, at 192,000 Hz.
+const SIX_PIECE: u64 = 64
 
 @derive(Copy)
 priv struct SixSlot {
@@ -21,8 +23,8 @@ priv struct SixSlot {
     fade: f32 = 1.0
     peak: f32 = 0.0
     // The piece that is made, and how much of it has been heard.
-    piece: [f32; 16] = [0.0; 16]
-    heard: u64 = 16
+    piece: [f32; 64] = [0.0; 64]
+    heard: u64 = SIX_PIECE
     ends: bool = false
 }
 
@@ -37,6 +39,8 @@ pub struct Six {
     priv slots: [SixSlot; 32] = [SixSlot {}; 32]
     priv voices: [Voice; 32] = [Voice {}; 32]
     priv rate: f32
+    // The frames of a piece. The envelopes move once in each, so it lasts as long at a finer rate as at 48,000 Hz.
+    priv span: u64 = BLOCK
     priv goal: f32 = 0.0
     priv level: f32 = 0.0
     priv next: u64 = 0
@@ -48,7 +52,7 @@ pub struct Six {
 /// Creates an instrument at 8000 to 192000 Hz.
 pub fn Six.new(rate: f32) -> Option<Six> {
     if !(rate >= 8000.0 && rate <= 192000.0) { return .None }
-    let s = Six { rate }
+    let s = Six { rate, span: BLOCK * std.f32.clamp(std.f32.round(rate / 48000.0), 1.0, 4.0).to_u64() }
     for k in 0..catalog.SIX_COUNT { if catalog.six_range(k) is .Some((_, default)) { let _ = s.set(k, default) } }
     .Some(s)
 }
@@ -146,7 +150,7 @@ priv fn Six.slot(mut s: Six) -> Option<u64> {
     }
     if count >= SIX_VOICES {
         let .Some(v) = victim else { return .None }
-        if s.slots[v].heard == 16 && s.voices[v].time == 0.0 { return .Some(v) }
+        if s.slots[v].heard == SIX_PIECE && s.voices[v].time == 0.0 { return .Some(v) }
         if free is .Some(_) { s.fade_voice(v) }
     }
     free
@@ -210,10 +214,10 @@ pub fn Six.render(mut s: Six, mut left: [f32], mut right: [f32]) -> bool {
     if left.len() != right.len() || left.len() > MAX_BLOCK { return false }
     let at = 0u64
     while at < left.len() && s.active() {
-        if s.since == 0 { s.slow.step(s.sound, BLOCK.to_f32() / s.rate) }
-        let end = std.num.min(at + BLOCK - s.since, left.len())
+        if s.since == 0 { s.slow.step(s.sound, s.span.to_f32() / s.rate) }
+        let end = std.num.min(at + s.span - s.since, left.len())
         s.step(mut left[at..end], mut right[at..end])
-        s.since = (s.since + end - at) % BLOCK
+        s.since = (s.since + end - at) % s.span
         at = end
     }
     true
@@ -223,18 +227,18 @@ pub fn Six.render(mut s: Six, mut left: [f32], mut right: [f32]) -> bool {
 priv fn Six.step(mut s: Six, mut left: [f32], mut right: [f32]) {
     let count = left.len()
     let b = Block {
-        sr: s.rate, dt: BLOCK.to_f32() / s.rate, n: BLOCK, glass: 1.0, algo: ALGORITHMS[s.algorithm]
+        sr: s.rate, dt: s.span.to_f32() / s.rate, n: s.span, glass: 1.0, algo: ALGORITHMS[s.algorithm]
         back: if s.feedback == 0 { 0.0 } else { std.f32.exp2(s.feedback.to_f32() - 9.0) }
         decay: 1.0, release: 1.0
     }
     let fall = 1.0 / (0.005 * s.rate)
-    let sum = [0.0f32; 16]
+    let sum = [0.0f32; 64]
     for n in 0..SIX_SLOTS {
         if !s.slots[n].used { continue }
         let x = s.slots[n]
         x.peak = 0.0
         for k in 0..count {
-            if x.heard == BLOCK {
+            if x.heard >= s.span {
                 if x.ends { x.used = false; break }
                 let loud = render_classic(mut s.voices[n], s.sound, s.slow, b, x.octave, if x.live { s.live_bend } else { s.written_bend }, mut x.piece)
                 s.voices[n].time = 1.0

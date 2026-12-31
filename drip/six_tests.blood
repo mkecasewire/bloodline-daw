@@ -63,6 +63,23 @@ test "the block size does not change a note, and it ends after its key" {
     }
 }
 
+test "at finer rates too the block size does not change a note" {
+    for rate in [88_200.0f32, 96_000.0, 192_000.0] {
+        let once: Vec<f32> = []
+        for block in [4096u64, 128, 7] {
+            let .Some(s) = Six.new(rate) else { assert false; return }
+            let .Some(p) = catalog.preset(catalog.SIX, 0) else { assert false; return }
+            for k in 0..p.values.len() { assert s.set(k.to_u32(), p.values[k]) }
+            assert s.press(57, 57.0, 0.9, false)
+            let xs = hear(mut s, 1003, block)
+            assert s.press(64, 64.0, 0.5, false)
+            for x in hear(mut s, 5000, block) { xs.push(x) }
+            assert xs.any({ x => x.abs() > 0.01 })
+            if once.is_empty() { once = xs } else { assert xs == once }
+        }
+    }
+}
+
 test "whatever the numbers, a voice stays finite, and bad ones change nothing" (seed: u64) {
     let state = seed
     let s = six([])
