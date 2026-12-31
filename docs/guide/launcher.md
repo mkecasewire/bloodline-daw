@@ -10,6 +10,18 @@ press **G** to open it, and again to go back. In a narrow window choose **Clip l
 
 Each column is a track. Each row is a set of loops that belong together, such as a verse.
 
+## Play a set
+
+Open **Play and write › Set list…** from the project menu, **Row and track › Set list…** from a cell, or search for **Set list** with **Ctrl+K**.
+
+1. Choose a saved song and press **Add song**. Use **Up** and **Down** to put the songs in order. Add a note for each one. The list stays in this browser. **Remove** only takes a song off the list.
+2. Choose how each song comes in. **After the last sound** waits for the previous song and its effects to finish. **On the next beat** cuts across to the next song when you give the cue.
+3. To use a MIDI pad, choose **Assign Next to a pad** and press it. Choose **Stage view**. The first song loads. The tempo and key come from the saved song.
+4. Press **Space** or your pad to start. While a song plays, the next one loads. Press again to queue it. A cue given during loading waits until the song is ready.
+5. Use **Lock** to disable editing, closing and skipping during a show. You can still cue the next song. If a song fails to load, press **Retry** or **Skip**. The current song plays on. Use **Tab** and **Enter** for the buttons. Unlock before choosing **Stop and edit**.
+
+The stage plays each saved arrangement once. If you have only cells, capture your performance in the arrangement first. Freeze tracks with plugins, record hardware instruments or use a saved stereo mix. Very large songs may need a stereo mix to fit in memory. The stage uses the songs and recordings in this browser. Open Bloodline once online to let it save the app for offline use.
+
 ## Fill the grid
 
 - Drag a file from **Project audio** onto a cell, or drop one from your computer. Beside the

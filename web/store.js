@@ -1432,7 +1432,7 @@ export async function openStore(report, now = Date.now, wanted, { flac } = {}) {
      * Any song as it was last saved, `{ json, samples, links, missing }` with the keys of its recordings and the number of those
      * that are not there. Read at once, so that another tab cannot change it halfway. Undefined if there is no such song.
      */
-    wholeSong: (id, version, name) => enqueue(async () => {
+    wholeSong: (id, version, name, { includeRenders = false } = {}) => enqueue(async () => {
       let json, texts
       const links = new Map()
       const reads = new Map()
@@ -1443,7 +1443,8 @@ export async function openStore(report, now = Date.now, wanted, { flac } = {}) {
           if (!json) return
           const row = version ? target.result?.versions.find((v) => v.id === version) : target.result
           texts = getSettings(samples, json, row?.links)
-          for (const sample of savedSampleIds(json) ?? []) {
+          const ids = includeRenders ? savedAudioIds(json) : savedSampleIds(json)
+          for (const sample of ids ?? []) {
             links.set(sample, row?.links.get(sample) ?? sample)
             reads.set(sample, getSample(samples, links.get(sample)))
           }

@@ -197,6 +197,7 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Write moves: Trim, raise or lower what is there", msg: .LaneTool { msg: .Way { way: .Trim } } },
         Command { name: "Automation of settings that are gone…", msg: .LaneTool { msg: .Lost } },
         Command { name: "Move automation with clips on or off", msg: .ToggleCarry },
+        Command { name: "Set list…", msg: .Launcher { act: .SetList } },
         Command { name: "Clip launcher or arrangement", keys: "G", msg: .Launcher { act: .Toggle } },
         Command { name: "Launcher: Launch the cell", msg: .Launcher { act: .Do { action: .Launch } }, needs: .Launcher },
         Command { name: "Launcher: Launch the row", msg: .Launcher { act: .Do { action: .LaunchRow } }, needs: .Launcher },

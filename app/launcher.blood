@@ -33,7 +33,7 @@ pub struct Playing {
 
 /// Commands around the grid. `Do` acts on the grid's cursor.
 @derive(Copy)
-pub enum LauncherAct { Toggle, Start { start: Start }, Do { action: GridAction }, Once { on: bool }, Replace, MoveRow { down: bool }, DeleteRow, CopyClips, Details, Bars { bars: u32 }, NewNotes, ToSong, Follow { act: FollowAct }, RowKey { n: u32 }, Record, Length { bars: u32 }, Window { act: WindowAct } }
+pub enum LauncherAct { Toggle, SetList, Start { start: Start }, Do { action: GridAction }, Once { on: bool }, Replace, MoveRow { down: bool }, DeleteRow, CopyClips, Details, Bars { bars: u32 }, NewNotes, ToSong, Follow { act: FollowAct }, RowKey { n: u32 }, Record, Length { bars: u32 }, Window { act: WindowAct } }
 
 /// The launcher's view and what the engine said. None of it is saved or undone.
 pub struct Launcher {
@@ -263,6 +263,7 @@ pub fn Model.on_launcher(mut m: Model, move msg: GridMsg) {
 pub fn Model.launcher_act(mut m: Model, act: LauncherAct) {
     let g = m.launch.grid.cursor
     match act {
+        .SetList => m.open_set_list()
         .Toggle => if !m.carry_cell(.None) { m.show_launcher(!m.launch.open) }
         .Start { start } => {
             m.launch.start = start
