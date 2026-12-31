@@ -396,6 +396,10 @@ Drag a track name on the right to reorder the rows. Drag the bottom edge of
 a track header to change its height. The triangle before the name folds the
 row. Alt-click it to fold or open all the rows. Double-click the name for effects.
 
+A clip on a folded row has two parts too. Drag its name to move it. Drag from the notes or the wave
+below the name to select time, also across several rows. A click selects the clip from either part.
+With a finger, a drag moves the clip from anywhere.
+
 Right-click a track name or open its small menu.
 
 - To work on several tracks at once, Shift-click another track name to select all from one to
