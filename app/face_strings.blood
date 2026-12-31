@@ -55,18 +55,21 @@ priv fn strings_play(mut v: ui.View<Msg>, m: Model, x: session.Device, look: Woo
             e.rect.h = 200.0
             pointer(m, e, .Handle { id, across: .Some(3), up: .Some(1) })
         })
-        at_place(mut v, 1, pickup - 21.0, LONG_H - 82.0) { mut v => v.stack("pickup", ui.Box { w: px(42.0), h: px(76.0) }) { mut v =>
-            v.decorative()
-            wood_box(mut v, 8.0, 0.0, 26.0, 52.0, 6.0, rgb(0x0d0d0f))
-            wood_box(mut v, 10.0, 2.0, 22.0, 48.0, 5.0, rgb(0x2c2d31))
-            for k in 0..3u64 { wood_box(mut v, 17.0, 7.0 + 15.0 * k.to_f64(), 8.0, 8.0, 4.0, rgb(0xd8d6d0)) }
-            wood_box(mut v, 0.0, 56.0, 42.0, 19.0, 5.0, rgb(0x120c08).with_alpha(0.82))
-            write(mut v, "Pick-up", 0.0, 58.0, 42.0, 15.0, 0xffffff, ui.Font.aligned(11.0, 0, .Center))
+        at_place(mut v, 1, pickup - 21.0, LONG_H - 82.0) { mut v =>
+            v.stack("pickup", ui.Box { w: px(42.0), h: px(76.0) }) { mut v =>
+                v.decorative()
+                wood_box(mut v, 8.0, 0.0, 26.0, 52.0, 6.0, rgb(0x0d0d0f))
+                wood_box(mut v, 10.0, 2.0, 22.0, 48.0, 5.0, rgb(0x2c2d31))
+                for k in 0..3u64 { wood_box(mut v, 17.0, 7.0 + 15.0 * k.to_f64(), 8.0, 8.0, 4.0, rgb(0xd8d6d0)) }
+                wood_box(mut v, 0.0, 56.0, 42.0, 19.0, 5.0, rgb(0x120c08).with_alpha(0.82))
+                write(mut v, "Pick-up", 0.0, 58.0, 42.0, 15.0, 0xffffff, ui.Font.aligned(11.0, 0, .Center))
+            }
+            // It goes to what was closed last, so it stands behind the stack.
             v.on_input(|move e| {
                 e.rect.w = (way * 0.9).to_f32()
                 pointer(m, e, .Handle { id, across: .Some(7), up: .None })
             })
-        } }
+        }
     }
 }
 
