@@ -11,7 +11,7 @@ takes the marks away.
 
 All of this came between 29 and 31 December 2026. It is sorted by what you may want to do, with the newest or most useful first.
 
-## Windows for your instruments
+## Your instruments in their own windows
 
 - **Open an instrument in a window of its own.** It floats over the song, with larger pictures and knobs, and can be a real
   window on a second screen. Click **Window** in the title of the instrument, or use [Open the window of the
@@ -1090,6 +1090,12 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Keep your songs safe
 
+- **Take songs from a browser to the installed program.** Open a backup from Downloads, check its parts and
+  choose what to bring back. See [Saving and backups](storage.md).
+- **Find your songs in Documents.** The installed program keeps copies in the Bloodline folder. Choose **Show in folder**
+  in the project menu or beside a song in **Songs…**. [Preferences: Files](app) See [Keeping copies](storage.md).
+- **Find your songs in the Windows program.** Learn how to bring them over, find copies and go back to the website.
+  See [Bloodline on Windows](windows.md).
 - **Take your settings to another computer.** One file has your shortcuts, colours, controllers, own sounds and
   templates, and you tick what to bring in. [Save my settings…](app) See [Saving and backups](storage.md).
 - **Go back after bringing in settings.** Bloodline keeps your own settings before a file changes them, and the list

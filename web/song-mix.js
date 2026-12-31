@@ -398,7 +398,7 @@ export async function openSongMix(host) {
 
   async function readSaved(id) {
     const json = await host.store.readSong(id)
-    if (!json) throw Error('This song is no longer in the browser.')
+    if (!json) throw Error('This song is no longer saved here.')
     return songDetails(json, host.withHiddenApp(app => {
       if (!host.loadInto(app, json)) throw Error('Could not open this song.')
       return pull(x, Float64Array, (ptr, n) => x.app_plan(app, 0, ptr, n))
