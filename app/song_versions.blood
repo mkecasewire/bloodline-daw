@@ -206,7 +206,13 @@ fn Model.show_version(mut m: Model, place: u64) -> bool {
 }
 
 @derive(std.Json)
-priv struct VersionWords { text: str, start_s: f64, end_s: f64 }
+priv struct VersionWords {
+    text: str
+    start_s: f64
+    end_s: f64
+    @std.Json(omit_empty)
+    words: Vec<VideoWord> = []
+}
 
 // A version. Its length is 0 for the whole song. `film` is the format of the sound of a video, or empty.
 @derive(std.Json)
@@ -225,7 +231,7 @@ priv fn Model.timed_words(m: Model) -> Vec<VersionWords> {
         let at = session.beats_to_seconds(beat, bpm)
         if !ended { let last = out.len() - 1; out[last].end_s = at }
         ended = x.text.trim().is_empty()
-        if !ended { out.push(VersionWords { text: x.text.trim(), start_s: at, end_s: at + LAST_WORDS_S }) }
+        if !ended { out.push(VersionWords { text: x.text.trim(), start_s: at, end_s: at + LAST_WORDS_S, words: video_words(x, bpm) }) }
     }
     out
 }

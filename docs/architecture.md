@@ -684,7 +684,11 @@ its own with one strummed clip on Strings, and `web/grip-sound.js` plays it.
 - `LyricLine.chords` (since version 123, absent when empty) holds at most 64 chords, each with the letter it stands before, counted in
   characters, and a name of at most 24 bytes. They exist only where somebody dragged one on the sheet or opened ChordPro; any other line
   takes its chords from `Project.chords` when the sheet is made. Changing the words of a line keeps them, at most at its end.
-- `session/lyrics_files.blood` reads LRC, SubRip and text, of at most 1 MiB in UTF-8, and writes them. Tags in a file stay text.
+- `LyricLine.words` (since version 129, absent when empty) holds at most 256 `WordTime`s: the letter a word or syllable stands before and
+  the beats after its line begins, so words go wherever their line goes. Only a line with a beat has any. `LyricLine.sung` says how many
+  letters have begun at a beat. `order_lyrics` moves the lines with the parts of the song, also when it is fitted to a length.
+- `session/lyrics_files.blood` reads LRC, SubRip and text, of at most 1 MiB in UTF-8, and writes them. `<00:12.34>` in a timed line of LRC is
+  the time of a word; other tags in a file stay text. The app turns Shift-JIS into UTF-8 before.
 - `app/lyrics.blood` has the panel, the lane, the lines over a chosen recording and the large view. `check_lyrics` keeps the panel
   in step with undo and with playback. The words are drawn as text everywhere and never become markup.
 - `app/song_sheet.blood` makes the rows of the sheet with words and chords, moves chords to another key or a capo, and writes and reads
@@ -1779,11 +1783,11 @@ app_file_ready(h)                                the host has a project file; as
 app_file_saved(h, revision: u64)                 a project file holds the project as it was at this `app_revision`
 app_export_formats(h, mask: u32)                 compressed formats the browser can write: bit 0 Opus, bit 1 AAC
 app_export_load(h, json: [u8]) -> bool           restores remembered export dialog choices; false leaves them untouched
-app_listening_info(h, mut out: [u8]) -> u32      request 258, the title, top-level groups, named parts and seconds as JSON
+app_listening_info(h, mut out: [u8]) -> u32      request 258, the title, top-level groups, named parts, seconds and timed lyrics as JSON
 app_credits(h, mut out: [u8]) -> u32             title, credits, tracks that play and recordings in use as JSON; bytes needed
 app_credits_set(h, json: [u8]) -> bool           replaces the credits, one undo step
 app_credits_leave(h) -> bool                     takes them out of a song for others unless they may stay; true if there were any
-app_song_video(h, mut out: [u8]) -> u32          request 350, name, artist, length, start marker and timed lyrics for a video to post, as JSON
+app_song_video(h, mut out: [u8]) -> u32          request 350, name, artist, length, start marker and timed lyrics, with the times of their words, for a video to post, as JSON
 app_fit_name(h, mut out: [u8]) -> u32            request 308, the name of the variant for a song of another length; 0 bytes if nobody asked
 app_fit_length(h, go: bool) -> bool              the long song is kept, so the open one takes its new length; with false it stays
 app_listening_jump(h, seconds: f64) -> bool       moves the start marker to a note from a listener, refused while recording
@@ -3792,9 +3796,11 @@ keeping go the same way. The page has no recordings to hold for it (`offered` in
   drawn together, and slides under clips that follow the tempo become steps with every beat within 5 ms.
 - The drum machine has the keys 36 to 51. The second kick, crash and ride of General MIDI go to the first ones; other drums
   keep their note but are silent.
-- `midi/words.blood` finds the words, in lyric events or in text events that are marked as words, and `word_lines` joins the syllables of one
-  track to lines. `Song.lyrics` has the syllables, which are Latin-1 (with the letters of Windows) unless all of them are UTF-8. `app/midi_words.blood`
-  makes them the lyrics of the song, asks first if it has some, and exports lines that have a time as one lyric event each.
+- `midi/words.blood` finds the words, in lyric events or in text events that are marked as words, and `Song.word_lines` joins the syllables to
+  lines with a time for each syllable. `Song.lyrics` has the syllables of one singer, and `Song.singers` those of everyone if several tracks have
+  different words. A track is UTF-8 if all its bytes together are, else Shift-JIS (`midi/shift_jis.blood`) if they fit and have kana, else
+  Latin-1 with the letters of Windows. `app/midi_words.blood` makes the lines the lyrics of the song, asks first if it has some, and exports
+  those that have a time, with one lyric event for each word that has one.
 - An export holds the notes as they are heard: cut at the end of their clip and without muted notes. Drum machines use
   channel 10 and the other tracks share the remaining 15.
 - `app/midi_fingers.blood` reads and writes MPE: a source track that begins with the announcement of a zone (registered parameter 6) and has

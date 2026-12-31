@@ -156,3 +156,27 @@ test "while nothing plays, the large view shows the line at the start marker" {
     r.lyrics(.Go { at: 1 })
     assert !r.m.clock.playing && r.m.lyric_now() == .Some(1)
 }
+
+test "the words of a line are coloured one after the other in the large view" {
+    let r = Rig.new()
+    let line = session.LyricLine { text: "One small boat", beat: .Some(4.0), words: [session.WordTime { at: 0, after: 0.0 }, session.WordTime { at: 4, after: 1.0 }, session.WordTime { at: 10, after: 2.0 }] }
+    assert r.m.song.set_lyrics([line, session.LyricLine { text: "Plain", beat: .Some(8.0) }])
+    assert letters_sung(r.m.song.lyrics()[0], 4.5) == .Some(3) && letters_sung(r.m.song.lyrics()[0], 6.0) == .Some(12) && letters_sung(r.m.song.lyrics()[1], 9.0).is_none()
+    r.m.marker = 5.0
+    r.lyrics(.Large)
+    r.redraw()
+    let shown = painted_text(r)
+    // Two pieces while it is sung, and one afterwards.
+    assert shown.contains("One small") && shown.contains("boat") && !shown.contains("One small boat")
+    r.m.marker = 6.0
+    r.m.stale = true
+    r.redraw()
+    assert painted_text(r).contains("One small boat")
+}
+
+test "a file of a Japanese program opens" {
+    let r = Rig.new()
+    let file = std.bytes.of_str("[00:01.00]")
+    for b in [0x89u8, 0x4a, 0x82, 0xcc, 0x89, 0xcc] { file.push(b) }
+    assert r.m.import_lyrics("rain.lrc", file) && lyric_lines_of(r.m) == "\u{96e8}\u{306e}\u{6b4c}@2"
+}

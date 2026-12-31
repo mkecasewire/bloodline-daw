@@ -46,7 +46,7 @@ function base64(blob) {
 
 export async function renderListening(options, progress, render) {
   const { settings, plan, signal } = options
-  const { groups, parts, name, credits } = settings.listening
+  const { groups, parts, name, credits, lines } = settings.listening
   // One ordinary mix lets listeners hear the song without decoding every group.
   const sources = groups.length === 1 ? groups : [{ name }, ...groups]
   const tracks = []
@@ -75,7 +75,7 @@ export async function renderListening(options, progress, render) {
   }
   const mix = groups.length > 1 ? tracks.shift() : null
   const scale = 100 / Math.max(0.001, ...peaks)
-  return listeningFile({ name, parts, credits, tracks, mix, seconds, peaks: Array.from(peaks, p => Math.round(p * scale)) })
+  return listeningFile({ name, parts, credits, lines, tracks, mix, seconds, peaks: Array.from(peaks, p => Math.round(p * scale)) })
 }
 
 // The only variable text in the file sits inside JSON. No name can end the script element.
@@ -106,6 +106,8 @@ canvas,#seek{position:absolute;inset:0;width:100%;height:100%;margin:0}
 #wave:focus-within{outline:3px solid #185c4b}
 #groups label{justify-content:space-between}#groups input{flex:0 1 48%}
 form{border-top:1px solid #c7cfcc;margin-top:24px;padding-top:8px}
+#words{font-size:clamp(20px,4.5vw,30px);line-height:1.3;min-height:4.4em;margin:16px 0;text-align:center}#words p{margin:0 0 .3em}
+#words mark{background:none;color:#12715a}#words small{font-weight:400;letter-spacing:0;color:#52606a;font-size:.7em}
 #credits{margin-top:20px}#credits p{margin:2px 0}
 li{margin:12px 0}li button{margin-right:10px}
 </style>
@@ -114,6 +116,7 @@ li{margin:12px 0}li button{margin-right:10px}
 <h1></h1>
 <div id="wave"><canvas width="960" height="200"></canvas><input type="range" id="seek" min="0" step="0.01" value="0" aria-label="Position in seconds"></div>
 <div class="row"><button id="play">Play</button><output id="time" aria-live="off"></output></div>
+<section id="words" aria-label="Lyrics" hidden></section>
 <nav id="parts" aria-label="Song parts"></nav><div id="groups"></div>
 <section id="credits" aria-label="Credits" hidden></section>
 <form>
@@ -130,7 +133,7 @@ li{margin:12px 0}li button{margin-right:10px}
 
 function player() {
   const get = selector => document.querySelector(selector)
-  const { name, tracks, mix, seconds, peaks, parts, credits } = JSON.parse(get('#song').textContent)
+  const { name, tracks, mix, seconds, peaks, parts, credits, lines } = JSON.parse(get('#song').textContent)
   get('#song').remove()
   document.title = get('h1').textContent = name
   const seek = get('#seek')
@@ -150,11 +153,34 @@ function player() {
   const audible = () => mix && tracks.every(track => track.volume === 1) ? [mix] : tracks.filter(track => track.volume > 0)
   seek.max = seconds
 
+  // The line that is sung, with the words that were sung so far, and the one after it.
+  let words
+  function sing() {
+    const now = lines.filter(({ from, to }) => from <= position && position < to)
+    const rows = now.map(({ text, words }) => {
+      const next = words?.find(({ from }) => from > position)
+      const letters = [...text]
+      const at = words ? next ? next.at : letters.length : 0
+      return [letters.slice(0, at).join(''), letters.slice(at).join('')]
+    })
+    const after = lines.find(({ from }) => from > position)?.text ?? ''
+    const key = JSON.stringify([rows, after])
+    if (key === words) return
+    words = key
+    const part = (tag, text) => Object.assign(document.createElement(tag), { textContent: text })
+    get('#words').replaceChildren(...rows.map(([sung, rest]) => {
+      const p = document.createElement('p')
+      p.append(part('mark', sung), rest)
+      return p
+    }), part('small', after))
+  }
+
   function draw() {
     if (playing) position = Math.min(seconds, audio.currentTime - start)
     seek.value = position
     get('#time').textContent = clock(position) + ' / ' + clock(seconds)
     get('#at').textContent = clock(position)
+    if (lines?.length) sing()
     const cursor = position / seconds * canvas.width
     ctx.clearRect(0, 0, canvas.width, canvas.height)
     for (const [x, peak] of peaks.entries()) {
@@ -256,6 +282,7 @@ function player() {
     button.onclick = () => jump(part.at)
     get('#parts').append(button)
   }
+  if (lines?.length) get('#words').hidden = false
   if (credits) {
     const { artist, people, copyright } = credits
     get('#credits').hidden = false
@@ -388,6 +415,7 @@ export function openListening(info, song, start, stop, jump) {
     <p class="title"></p>
     <label hidden><input type="checkbox"> Include a volume slider for each group</label>
     <label class="credits" hidden><input type="checkbox"> Show names, what they did and copyright</label>
+    <label class="credits lyrics" hidden><input type="checkbox" checked> Show the lyrics while they are sung</label>
     <p class="hint" hidden></p>
     <footer><span class="size"></span><button class="save">Save HTML</button></footer>
     <section>
@@ -400,6 +428,7 @@ export function openListening(info, song, start, stop, jump) {
   const save = get('.save')
   const groups = get('input')
   const names = get('.credits input')
+  const lyrics = get('.lyrics input')
   const status = get('[role=status]')
   const reply = get('textarea')
   const notes = bySong.get(song) ?? []
@@ -407,6 +436,7 @@ export function openListening(info, song, start, stop, jump) {
   get('.title').textContent = info.name
   groups.parentElement.hidden = !info.groups.length
   names.parentElement.hidden = !info.credits
+  lyrics.parentElement.hidden = !info.lines.length
   save.disabled = !format || !info.seconds
   const chosen = () => groups.checked ? info.groups : []
   groups.onchange = () => {
@@ -424,17 +454,17 @@ export function openListening(info, song, start, stop, jump) {
   let running = false
   save.onclick = async () => {
     if (running) return stop()
-    running = groups.disabled = names.disabled = true
+    running = groups.disabled = names.disabled = lyrics.disabled = true
     save.textContent = 'Stop'
     status.textContent = 'Preparing…'
     try {
-      const bytes = await start({ name: info.name, format, bitrate, listening: { ...info, groups: chosen(), credits: names.checked ? info.credits : null } },
+      const bytes = await start({ name: info.name, format, bitrate, listening: { ...info, groups: chosen(), credits: names.checked ? info.credits : null, lines: lyrics.checked ? info.lines : [] } },
         (p, stage) => { status.textContent = `${stage} ${Math.round(p * 100)}%` })
       status.textContent = `Saved ${(bytes / 1e6).toFixed(2)} MB. Send the HTML file to your listeners.`
     } catch (error) {
       status.textContent = error.name === 'AbortError' ? 'Stopped.' : error.message
     } finally {
-      running = groups.disabled = names.disabled = false
+      running = groups.disabled = names.disabled = lyrics.disabled = false
       save.textContent = 'Save HTML'
     }
   }

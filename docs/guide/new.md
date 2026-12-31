@@ -17,6 +17,9 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   Read more in [Choose an instrument](instruments.md).
 - **Open karaoke files with their words.** Drop a `.kar` file, or a MIDI file with words. The words become the lyrics with their times,
   so you can sing from the large view, and an exported MIDI file has them too. [Import MIDI](app) Read more in [Lyrics](lyrics.md).
+- **Sing word by word.** Karaoke files and `.lrc` files with a time for each word keep those times, and the words change colour as they are
+  sung: in the large view, in videos and on the page to listen. Two singers come in with their names, and old Japanese files are
+  readable. Read more in [Lyrics](lyrics.md).
 - **Hear past the faults of your room.** A microphone finds the bass notes that boom at your desk, and Bloodline turns them down for your
   ears only. [Check your room…](app) Read more in [Mixing](mixing.md).
 - **Hum a note and play it on every key.** Right-click a clip of one note and choose **Edit audio › Instrument of its tones…**. High keys are as slow

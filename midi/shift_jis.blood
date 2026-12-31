@@ -83,8 +83,9 @@ fn jis_letters(bytes: [u8]) -> Option<Vec<(u64, u32)>> {
     if kana { .Some(move out) } else { .None }
 }
 
-/// The text of a file in Shift-JIS. `.None` for any other.
+/// The text of a file in Shift-JIS. `.None` for any other, also for UTF-8.
 pub fn japanese_text(bytes: [u8]) -> Option<str> {
+    if is_utf8(bytes) { return .None }
     let .Some(all) = jis_letters(bytes) else { return .None }
     let out = std.text.Builder.with_capacity(bytes.len() * 3 / 2)
     for (_, c) in all { let _ = out.push_scalar(c) }

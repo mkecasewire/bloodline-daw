@@ -90,6 +90,8 @@ test('the line that is sung is shown, and the next below it', () => {
   assert.deepEqual(wordsAt(lines, 34), { now: 'Three', next: '' })
   // Two voices that begin together.
   assert.equal(wordsAt([{ from: 0, to: 2, text: 'Ah' }, { from: 0, to: 2, text: 'Oh' }], 1).now, 'Ah\nOh')
+  const timed = [{ from: 0, to: 2, text: 'Ah oh', words: [{ at: 0, from: 0 }, { at: 3, from: 1.5 }] }, { from: 0, to: 2, text: 'La' }]
+  assert.deepEqual(wordsAt(timed, 1).sung, [true, true, false, false, true, true])
 })
 
 test('a stopped export leaves nothing behind', async () => {

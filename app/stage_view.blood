@@ -173,7 +173,11 @@ pub fn draw_stage(mut v: ui.View<Msg>, m: Model) {
             let text = if line is .Some(i) { all[i].text.clone() } else { "" }
             let after = if m.song.lyric_after(line) is .Some(k) { all[k].text.clone() } else { "" }
             let below = y + chord_h + h * 0.01
-            stage_line(mut v, text, x, below, w, h * 0.16, TEXT, ui.FACE_SEMIBOLD, .Center)
+            if !text.is_empty() {
+                let sung = if line is .Some(i) { letters_sung(all[i], m.lyric_beat()) } else { Option<u64>.None }
+                let size = stage_size(text, w, h * 0.16)
+                write_sung(mut v, text, x, below + (h * 0.16 - size * 1.25) / 2.0, w, size, mut sung)
+            }
             stage_line(mut v, after, x, below + h * 0.16, w, h * 0.09, DIM_TEXT, 0, .Center)
         }
 
