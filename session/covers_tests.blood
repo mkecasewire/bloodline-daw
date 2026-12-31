@@ -45,3 +45,75 @@ test "tracks that are sent bring the covered sound without the original" {
     let ids = other.add_tracks(std.bytes.of_str(file), [])?
     assert ids.len() == 1 && other.samples().len() == 1 && other.covers(other.samples()[0].id).is_none() && s.is_covered(first)
 }
+
+// Four takes of two seconds in one clip, of which the second plays, named and with a covered place. Every take has a level of its own.
+priv fn covered_take() -> (Session, u32, u32, u32) {
+    let s = Session.new()
+    let track = s.add_track("Voice") ?? 0
+    let first = s.begin_sample("Voice", 8000.0, 1, 64000) ?? 0
+    let _ = s.feed_sample(first, [0.1f32 * (i / 16000 + 1).to_f32() for i in 0..64000u64], [])
+    assert s.begin_take(track, 0.0)
+    let none = PlayedNotes { start: 0.0, dur: 0.0, notes: [] }
+    let clip = s.end_takes([first], 0.0, none, .Some(Takes { count: 4, take: 1, pass: 2.0 }))[0]
+    assert s.name_take(clip, 2, "The good one")
+    let made = s.begin_sample("Covered", 8000.0, 1, 16000) ?? 0
+    let _ = s.feed_sample(made, Vec.filled(16000, 0.0f32), [])
+    let c = (s.clip(clip) ?? return (move s, 0, 0, 0)).to_owned()
+    assert s.replace_audio(clip, made, 0.0, 2.0)
+    assert s.set_covers(made, Covers { sample: first, offset: c.offset, places: [CoveredPlace { from: 2.5, to: 2.75, way: 0 }], takes: c.takes })
+    (move s, clip, first, made)
+}
+
+test "taking a cover back brings all takes with it, also from a saved song and after the clip was cut" {
+    let (s, clip, first, made) = covered_take()
+    let again = Session.new()
+    again.load(std.bytes.of_str(s.save()))?
+    assert again.covers(made) == s.covers(made) && again.clip(clip) is .Some(c) && c.takes.is_none()
+    assert again.trim_start(clip, 1.0) && again.uncover(clip)
+    assert again.clip(clip) is .Some(d) && d.sample == first && d.offset == 2.5 && d.takes is .Some(x) && x.count == 4 && x.take == 1
+    assert again.choose_take(clip, 2) && again.take_name(first, 2) == "The good one"
+    assert again.undo() && again.undo() && again.clip(clip) is .Some(e) && e.sample == made
+    // A song that says something impossible about its takes is refused.
+    let fresh = Session.new()
+    let bad = std.text.replace(s.save(), "\"takes\":{\"count\":4", "\"takes\":{\"count\":9")
+    assert bad != s.save() && (try fresh.load(std.bytes.of_str(bad))).is_err()
+}
+
+test "a covered take that is sent or given away has nothing of the other takes and of the word" {
+    let (s, _, first, made) = covered_take()
+    let file = s.export_tracks([s.project().tracks[0].id]) ?? return
+    for word in ["covers", "places", "The good one", "\"takes\""] { assert s.save().contains(word) && !file.contains(word) }
+    let other = Session.new()
+    other.load(std.bytes.of_str(file))?
+    assert other.samples().len == 1 && other.samples()[0].id == made
+    let left = s.leave_unheard()
+    assert left.covered == 1 && s.samples().len == 1 && s.samples()[0].id == made && s.sample(first).is_none()
+    for word in ["covers", "places", "The good one", "\"takes\""] { assert !s.save().contains(word) }
+}
+
+test "what a copy to give away keeps around a clip ends before a word that is covered beside it" {
+    let (s, clip, first, _) = covered_take()
+    let track = s.project().tracks[0].id
+    // The same take goes on uncovered from 3 s, a quarter of a second after the word.
+    let more = s.add_clip(track, first, 40.0) ?? 0
+    assert s.trim_start(more, 46.0) && s.trim_end(more, 47.0) && s.clip(more) is .Some(c) && c.offset == 3.0 && c.dur == 0.5
+    let _ = s.leave_unheard()
+    let parts = s.given_parts(first) ?? return
+    assert parts.len() == 1 && parts[0].0 >= 22000 && parts[0].0 <= 24000 && parts[0].1 >= 28000
+    assert s.clip(clip).is_some() && s.sample(first) is .Some(x) && x.levels[0][2 * 85] == 0 && x.levels[0][2 * 85 + 1] == 0 && x.levels[0][2 * 94 + 1] != 0
+}
+
+test "covers go along to a cleaned recording, and taking them back plays the cleaned original with its takes" {
+    let (s, clip, first, made) = covered_take()
+    let clean = s.begin_sample("Noise removed", 8000.0, 1, 16000) ?? 0
+    let _ = s.feed_sample(clean, Vec.filled(16000, 0.0f32), [])
+    let under = s.begin_sample("Noise removed", 8000.0, 1, 64000) ?? 0
+    let _ = s.feed_sample(under, Vec.filled(64000, 0.1f32), [])
+    let (a, b) = (NewRecording { old: made, from: 0.0, sample: clean }, NewRecording { old: first, from: 0.0, sample: under })
+    assert s.use_recordings([clip], [a]) && s.keep_covers(a, b)
+    assert s.covers(clean) is .Some(x) && x.sample == under && x.offset == 2.0 && x.places == [CoveredPlace { from: 2.5, to: 2.75, way: 0 }]
+    let again = Session.new()
+    again.load(std.bytes.of_str(s.save()))?
+    assert again.uncover(clip) && again.clip(clip) is .Some(c) && c.sample == under && c.offset == 2.0 && c.takes is .Some(t) && t.count == 4
+    assert again.take_name(under, 2) == "The good one"
+}

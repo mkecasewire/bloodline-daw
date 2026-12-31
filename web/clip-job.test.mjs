@@ -326,3 +326,36 @@ test('the wasm host can read a clip and replace it without placing a second clip
   assert.deepEqual(read(), [fresh, 0.25, 0.5, 0, 0, 1])
   assert.deepEqual(save().project.clips, [{ ...clip, sample: fresh, offset: 0.25, dur: 0.5 }])
 })
+
+test('nothing to do in one of several recordings only tells the app, and a message goes away when a tool works again', async (t) => {
+  const taken = []
+  const { jobs, workers, progress, errors } = setup(t, { forget: (message) => taken.push(message) })
+  const part = { from: 0.001, dur: 0.014, name: 'Drums', skip: true }
+  jobs.start({ ...request, part })
+  await new Promise(setImmediate)
+  workers[0].send({ error: 'No hum', nothing: true })
+  assert.deepEqual([errors, progress.at(-1)], [[], -2])
+  jobs.start({ ...request, part: { ...part, skip: false } })
+  await new Promise(setImmediate)
+  workers[1].send({ error: 'No hum', nothing: true })
+  assert.deepEqual([errors, progress.at(-1), taken], [['Drums: No hum'], -1, []])
+  const started = jobs.start(request)
+  await new Promise(setImmediate)
+  const { channels, offset, dur } = workers[2].input
+  workers[2].send({ channels, offset, dur })
+  assert.equal(await started, true)
+  assert.deepEqual(taken, ['Drums: No hum'])
+})
+
+test('the original under covered places is worked on instead of what the clip plays', async (t) => {
+  const original = { rate: 8000, channels: [new Float32Array(400).fill(0.25), new Float32Array(400).fill(0.25)] }
+  const { jobs, workers, stored } = setup(t, { sample: async (id) => id === 5 ? original : null })
+  const started = jobs.start({ ...request, part: { from: 0, dur: 0.05, name: 'Voice', skip: true, sample: 5 } })
+  await new Promise(setImmediate)
+  const { input } = workers[0]
+  assert.deepEqual([input.offset, input.dur, input.channels[0].length, input.channels[0][0]], [0, 0.05, 400, 0.25])
+  workers[0].send({ channels: input.channels, offset: 0, dur: 0.05 })
+  assert.equal(await started, true)
+  assert.equal(await jobs.apply(), true)
+  assert.equal(stored.get(8).channels[0].length, 400)
+})

@@ -111,7 +111,7 @@ priv fn edit_tune(mut m: Model, edit: TuneEdit) {
 }
 
 priv fn run_tune(mut m: Model) {
-    let .Some((_, into)) = choose_parts(mut m, true) else { return }
+    let .Some((_, into)) = choose_parts(mut m, true, false) else { return }
     let t = m.tune
     let steps = 0u32
     if t.scale == 0 { steps = 4095 } else {

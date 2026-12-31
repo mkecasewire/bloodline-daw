@@ -676,17 +676,22 @@ pub fn app_clip_replace(handle: u64, clip: u32, sample: u32, offset_s: f64, dur_
         else { take_result(mut s.model, clip, sample, offset_s, dur_s) }
     if !done { return false }
     if next_part(mut s.model) { s.model.stale = true; return true }
-    let cleaned = s.model.menu is .Cleanup
-    close_tool(mut s.model)
-    if cleaned { rest_cleanup(mut s.model) }
-    // Tracks that are edited together have a recording each.
-    let _ = s.model.next_cut()
-    s.model.prune()
-    s.model.preview.clip = 0
-    s.model.list_files()
-    s.model.clamp_view()
-    s.model.stale = true
+    finish_tool(mut s.model)
     true
+}
+
+// After the result of a tool is in the song.
+priv fn finish_tool(mut m: Model) {
+    let cleaned = m.menu is .Cleanup
+    close_tool(mut m)
+    if cleaned { rest_cleanup(mut m) }
+    // Tracks that are edited together have a recording each.
+    let _ = m.next_cut()
+    m.prune()
+    m.preview.clip = 0
+    m.list_files()
+    m.clamp_view()
+    m.stale = true
 }
 
 /// Reports progress from zero to one, or a negative value when idle.

@@ -27,6 +27,9 @@ pub struct Covers {
     pub offset: f64
     /// Laid over each other in this order, which is that of their time.
     pub places: Vec<CoveredPlace>
+    /// The takes of the clip, which are in the original only. They come back with its sound.
+    @std.Json(omit_empty)
+    pub takes: Option<Takes> = .None
 }
 
 /// Notes what a recording was made from. It belongs to the audio, so undo leaves it alone. False, changing nothing, for unknown
@@ -52,6 +55,41 @@ pub fn Session.is_covered(s: Session, id: u32) -> bool {
     s.samples.view_of().any({ x => x.covers is .Some(c) && c.sample == id && uses(s.p, x.id) })
 }
 
+/// Plays the original again where a recording with covered places plays, in the same part of it and with its takes. One undo step.
+pub fn Session.uncover(mut s: Session, clip: u32) -> bool {
+    let c = (s.clip(clip) ?? return false).to_owned()
+    let x = s.covers(c.sample) ?? return false
+    let length = (s.sample(x.sample) ?? return false).seconds()
+    as_one(mut s) { mut s =>
+        if !s.replace_audio(clip, x.sample, std.f64.clamp(x.offset + c.offset, 0.0, std.f64.max(0.0, length - c.dur)), c.dur, x.takes) { return false }
+        let before = s.p.clone()
+        fade_seams(mut s, c.track, c.start, c.end(before.bpm), TAKE_FADE_S)
+        finish(mut s, move before)
+    }
+}
+
+/// Notes in a new version of a recording with covered places that these are still covered in it. `made` is that version and
+/// `original` one of its original. The marks and names of takes go along. False if there is nothing to note.
+pub fn Session.keep_covers(mut s: Session, made: NewRecording, original: NewRecording) -> bool {
+    let x = s.covers(made.old) ?? return false
+    let length = (s.sample(original.sample) ?? return false).seconds()
+    if x.sample != original.old { return false }
+    let places: Vec<CoveredPlace> = []
+    for q in x.places {
+        let (from, to) = (std.f64.max(0.0, q.from - original.from), std.f64.min(length, q.to - original.from))
+        if to - from >= MIN_COVERED_S { places.push(CoveredPlace { from, to, way: q.way }) }
+    }
+    // With takes all of the original was made anew, so they are where they were.
+    let takes: Option<Takes> = if original.from == 0.0 { x.takes } else { .None }
+    if !s.set_covers(made.sample, Covers { sample: original.sample, offset: std.f64.max(0.0, x.offset + made.from - original.from), places, takes }) { return false }
+    if takes.is_some() && book_index(s.p, original.sample).is_none() && book_index(s.p, original.old) is .Some(i) {
+        let book = s.p.take_books[i].clone()
+        book.sample = original.sample
+        s.p.take_books.push(move book)
+    }
+    true
+}
+
 priv fn original_of(samples: Vec<Sample>, id: u32, covers: Covers) -> Option<u64> {
     let .Some(k) = sample_index(samples, covers.sample) else { return .None }
     if covers.sample == id || samples[k].covers.is_some() { .None } else { .Some(k) }
@@ -61,7 +99,7 @@ priv fn original_of(samples: Vec<Sample>, id: u32, covers: Covers) -> Option<u64
 priv fn valid_covers(x: Covers, length: f64) -> bool {
     within(x.offset, 0.0, length) && x.places.len() <= MAX_COVERED && x.places.view_of().all({ p =>
         p.from >= 0.0 && p.to - p.from >= MIN_COVERED_S && p.to <= length + SLACK_S && p.way < COVER_WAYS
-    })
+    }) && (x.takes is .None || x.takes is .Some(t) && takes_hold(t, x.offset, MIN_CLIP_S, length, length))
 }
 
 // Tracks that were sent bring their covered recordings without the originals, so those are only recordings.

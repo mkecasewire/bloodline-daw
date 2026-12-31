@@ -39,9 +39,11 @@ priv fn open_book(mut p: Project, sample: u32) -> u64 {
     p.take_books.len() - 1
 }
 
-// Books of clips that have no takes any more stay for undo and for the clipboard, but not in the file.
-priv fn used_books(mut p: Project) {
+// Books of clips that have no takes any more stay for undo and for the clipboard, but not in the file, unless the takes only wait
+// under covered places.
+priv fn used_books(mut p: Project, samples: Vec<Sample>) {
     let used = [c.sample for c in p.clips if c.takes.is_some()]
+    for x in samples { if x.covers is .Some(c) && c.takes.is_some() && uses(p, x.id) { used.push(c.sample) } }
     p.take_books.retain { b => has(used, b.sample) && !(b.marks.is_empty() && b.names.is_empty() && b.shown.is_empty()) }
 }
 

@@ -104,6 +104,7 @@ priv fn heard_parts(s: Session, k: u64) -> (Vec<(u64, u64)>, bool) {
         || s.p.tracks.view_of().any({ t => t.frozen is .Some(f) && f.sample == id })
     let clips = [c.clone() for c in s.p.clips if c.sample == id]
     for c in s.p.cells { if c.clip is .Some(y) && y.sample == id { clips.push(clip_of(y, 0, 0.0)) } }
+    let covered = covered_in(s, id)
     let parts: Vec<(u64, u64)> = []
     for c in clips {
         if c.stretch_mode != STRETCH_TAPE && (c.tempo != 0.0 || c.pitch != 0.0) { stays = true }
@@ -111,6 +112,12 @@ priv fn heard_parts(s: Session, k: u64) -> (Vec<(u64, u64)>, bool) {
         let fast = if c.tempo == 0.0 { 1.0 } else { MAX_SPEED }
         let from = std.f64.max(0.0, c.offset - c.cross_in * fast - GIVE_ROOM_S)
         let to = c.offset + c.dur + c.cross_out * fast + GIVE_ROOM_S
+        // The room ends where a covered place begins, but for the rest of a peak that the clip plays.
+        let (first, last) = (std.f64.max(0.0, c.offset - c.cross_in * fast), c.offset + c.dur + c.cross_out * fast)
+        for q in covered {
+            if q.to <= first + BEAT_SLACK_S { from = std.f64.max(from, std.f64.min(first, q.to + PEAK_FRAMES.to_f64() / x.rate)) }
+            if q.from >= last - BEAT_SLACK_S { to = std.f64.min(to, std.f64.max(last, q.from - PEAK_FRAMES.to_f64() / x.rate)) }
+        }
         // Whole peaks, so that none tells of what is gone.
         let a = std.f64.floor(from * x.rate / PEAK_FRAMES.to_f64()).to_u64() * PEAK_FRAMES
         let b = if to >= x.seconds() { x.frames } else { std.num.min(x.frames, std.f64.ceil(to * x.rate / PEAK_FRAMES.to_f64()).to_u64() * PEAK_FRAMES) }
@@ -123,6 +130,13 @@ priv fn heard_parts(s: Session, k: u64) -> (Vec<(u64, u64)>, bool) {
         if last > 0 && a <= out[last - 1].1 { out[last - 1].1 = std.num.max(out[last - 1].1, b) } else { out.push((a, b)) }
     }
     (move out, stays || out.is_empty())
+}
+
+// The places of a recording that are covered where the song plays it.
+priv fn covered_in(s: Session, id: u32) -> Vec<CoveredPlace> {
+    let out: Vec<CoveredPlace> = []
+    for x in s.samples { if x.covers.clone() is .Some(c) && c.sample == id && uses(s.p, x.id) { out.append_move(c.places) } }
+    out
 }
 
 // Ends a recording with its last part and makes the waveform between the parts flat. Returns how many seconds went.

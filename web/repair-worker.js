@@ -28,6 +28,9 @@ function longFlatError(longFlat) {
   return `No short clipped peaks were found. ${stretch} left alone`
 }
 
+// Of several clips, the one with this is left as it is.
+const nothingToDo = (message) => Object.assign(Error(message), { nothing: true })
+
 function clipMessage({ repaired, longFlat, gainDb }) {
   const parts = [`Repaired ${repaired} clipped ${repaired === 1 ? 'peak' : 'peaks'}`]
   if (longFlat > 0) parts.push(`${longFlat} long flat ${longFlat === 1 ? 'stretch' : 'stretches'} left alone`)
@@ -60,8 +63,8 @@ export function cleanClip(x, { settings, rate, channels, offset, dur }, progress
     }
     if (!x.repair_start(handle, Object.keys(KINDS).indexOf(kind), amount, frame(from), frame(to))) {
       const info = kind === 'clipped' && readInfo(x, handle)
-      if (info && info.repaired === 0 && info.longFlat > 0) throw Error(longFlatError(info.longFlat))
-      throw Error(nothing)
+      if (info && info.repaired === 0 && info.longFlat > 0) throw nothingToDo(longFlatError(info.longFlat))
+      throw nothingToDo(nothing)
     }
     for (let done = 0; done < 1; ) {
       done = x.repair_step(handle, STEP)
@@ -69,7 +72,7 @@ export function cleanClip(x, { settings, rate, channels, offset, dur }, progress
       progress(done)
     }
     const info = kind === 'clipped' ? readInfo(x, handle) : null
-    if (info && info.repaired === 0 && info.longFlat > 0) throw Error(longFlatError(info.longFlat))
+    if (info && info.repaired === 0 && info.longFlat > 0) throw nothingToDo(longFlatError(info.longFlat))
     let changed = false
     for (const _ of input) ptrs.push(alloc(x, CHUNK * 4))
     for (let at = 0; at < frames; at += CHUNK) {
@@ -81,7 +84,7 @@ export function cleanClip(x, { settings, rate, channels, offset, dur }, progress
         data.set(part, at)
       }
     }
-    if (!changed && kind !== 'room') throw Error(nothing)
+    if (!changed && kind !== 'room') throw nothingToDo(nothing)
     // A clip that plays the whole recording needs no other copy of it.
     const result = { channels: input.map((data) => data.byteLength === data.buffer.byteLength ? data : data.slice()), offset: 0, dur: Math.min(dur, frames / rate) }
     if (info) {
@@ -151,7 +154,7 @@ if (typeof WorkerGlobalScope !== 'undefined' && location.href === import.meta.ur
         const spans = new Uint32Array(0)
         postMessage({ type: 'sound', id: data.id, spans, error: error.message }, [spans.buffer])
       } else {
-        postMessage({ error: error.message })
+        postMessage({ error: error.message, nothing: error.nothing })
       }
     }
   }

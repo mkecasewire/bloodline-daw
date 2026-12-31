@@ -175,3 +175,31 @@ test "clean up stays open after Apply for the next fault" {
     press_on(mut r, "Hum", 0)
     assert cleaning(r).kind == "hum" && r.m.tool.clip == clip && r.m.tool.dur == dur
 }
+
+test "a recording with nothing to clean is left out and named, whether it is the shown one or a later one" {
+    let (r, ids, _) = two_recordings()
+    open_tool(mut r, "Clean up…")
+    let old = r.m.song.project().to_owned()
+    assert r.m.tool.clip == ids[0] && job_request(r.m).contains("\"skip\":true")
+    r.m.effects.clear()
+    // As the drums of a box, which are shown first.
+    job_progress(mut r.m, -2.0)
+    assert r.m.tool.clip == ids[1] && r.m.effects == [(67, 0.0)] && job_request(r.m).contains("“Two” at 3.1.1") && job_request(r.m).contains("\"skip\":false")
+    job_progress(mut r.m, 1.0)
+    tool_action(mut r.m, .Apply)
+    assert made_part(mut r, 4.0) && r.m.notice.contains("“One” at 1.1.1") && !r.m.notice.contains("Two")
+    assert r.m.song.clip(ids[0]) is .Some(a) && old.clips.view_of().any({ c => c == a }) && r.m.song.clip(ids[1]) is .Some(b) && !old.clips.view_of().any({ c => c.sample == b.sample })
+
+    let (q, those, _) = two_recordings()
+    open_tool(mut q, "Clean up…")
+    job_progress(mut q.m, 1.0)
+    tool_action(mut q.m, .Apply)
+    assert made_part(mut q, 4.0) && q.m.tool.clip == those[1]
+    job_progress(mut q.m, 0.0)
+    // The last one: what is ready goes into the song at once.
+    job_progress(mut q.m, -2.0)
+    assert q.m.menu is .Cleanup && q.m.tool.idle && q.m.notice.contains("“Two” at 3.1.1")
+    assert q.m.song.clip(those[0]) is .Some(c) && q.m.song.sample(c.sample) is .Some(x) && x.name == "Made"
+    q.key(CTRL, 122.0)
+    assert q.m.song.project().to_owned() == old
+}
