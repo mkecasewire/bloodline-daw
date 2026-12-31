@@ -1,5 +1,6 @@
 // Connects app.wasm to the browser. See "Host glue" in docs/architecture.md.
-import { createAudio, LAUNCH_GRIDS, LAUNCHES, loadEngine } from './audio.js'
+import { pluginCopies } from './plugin-sounds.js'
+import { convert, createAudio, LAUNCH_GRIDS, LAUNCHES, loadEngine } from './audio.js'
 import { connectBeats } from './beats.js'
 import { keyText, start } from './blood-ui/host.js'
 import { Engine } from './engine.js'
@@ -432,13 +433,14 @@ const tab = {
     }
   },
 }
+const flac = createFlacStorage(loadEngine)
 const store = await openStore((text, error) => {
   show(text)
   if (error) {
     if (ui) storageProblem(error)
     else openingError = error
   }
-}, Date.now, tab.song, { flac: createFlacStorage(loadEngine) })
+}, Date.now, tab.song, { flac })
 tab.song = store.song()
 // Audio that waits in the app for the song it will belong to, which is not the open one.
 const strays = createStrays({
@@ -779,7 +781,9 @@ const mySounds = createMySounds({
   preview: () => audio.preview,
   select: selectPreview,
 })
-const pluginTracks = createPluginTracks({ app: pluginCalls(), audio, newEngine, report: show, kept: openRenders() })
+const renders = openRenders()
+const portable = pluginCopies({ store, renders, flac, convert, show })
+const pluginTracks = createPluginTracks({ app: pluginCalls(), audio, newEngine, report: show, kept: renders, portable })
 const freezer = createFreezer({
   app: renderCalls(),
   audio,
@@ -3192,7 +3196,9 @@ async function saveProjectFile(whole, saved) {
       if (sample) samples.set(id, sample)
     }
     status('Writing the project file…')
-    const file = await packProject(json, samples)
+    const included = await portable.choose(pluginTracks, 'Save a copy')
+    if (included === null) return
+    const file = await packProject(json, samples, included)
     const name = `${fileName(json)}.bloodline`
     download(file, name)
     const missing = ids.length - samples.size
@@ -3239,7 +3245,7 @@ async function openProjectFile(file) {
     const stored = await switchSong(async () => {
       const stored = await store.openProject(json, samples, (count, total) => {
         status(`Storing the audio of ${file.name}: ${count} of ${total}…`)
-      }, () => projectJson(ui.handle))
+      }, () => projectJson(ui.handle), unpacked.plugins)
       if (stored) replaceSong(json)
       return stored
     })
@@ -3263,8 +3269,10 @@ function sendTracks() {
     let done = ''
     status('Saving the tracks…')
     try {
-      const { file, missing } = await packTracks(json, (id) => store.sample(id))
       const { name: song, tracks } = JSON.parse(new TextDecoder().decode(json)).project
+      const included = await portable.choose(pluginTracks, 'Send tracks', new Set(tracks.map((t) => t.id)))
+      if (included === null) return
+      const { file, missing } = await packTracks(json, (id) => store.sample(id), included)
       const name = `${fileTitle(tracks.length === 1 ? tracks[0].name : `${song} tracks`)}.bloodtracks`
       download(file, name)
       if (missing.length) show(`${files(missing.length)} missing from storage could not be put into ${name}.`)
@@ -3340,6 +3348,10 @@ async function addFriendsTracks(tracks) {
   try {
     await addTracks(tracks, songRecordings((json, pairs) =>
       lend(exports, [json, Uint32Array.from(pairs.flat())], (...args) => exports.app_tracks_add(handle, ...args))))
+    if (tracks.plugins?.length) {
+      await portable.receive(tracks.plugins)
+      pluginTracks.refreshPortable()
+    }
   } catch (error) {
     status('')
     throw error
@@ -3888,9 +3900,14 @@ async function saveBackup(progress, signal) {
   const songs = await store.songs()
   let result
   try {
+    const files = await portable.backup(pluginTracks, songs, signal)
+    if (!files) return ''
     result = await writeBackup({
       songs, open, signal,
-      read: (id) => store.wholeSong(id),
+      read: async (id) => {
+        const song = await store.wholeSong(id)
+        return song && { ...song, plugins: files.get(id) }
+      },
       sounds: await mySounds.file(),
       settings: { theme: settings.get('theme'), size: settings.get('size'), carryLanes: settings.get('carryLanes'), notesHeight: settings.get('notesHeight') },
       progress: (done) => progress(done, songs.length, songs[done].name),
@@ -3940,9 +3957,10 @@ async function bringBack({ songs, sounds, settings: values }, progress, signal) 
       if (signal.aborted) break
       progress(i, songs.length, song.name)
       try {
-        const { json, samples } = checkProject(song.name, await readSong(song))
+        const unpacked = await readSong(song)
+        const { json, samples } = checkProject(song.name, unpacked)
         // The store has said why.
-        if (!(await store.openProject(json, samples))) {
+        if (!(await store.openProject(json, samples, undefined, undefined, unpacked.plugins))) {
           problems.push(`“${song.name}” could not be stored.`)
           break
         }

@@ -108,7 +108,7 @@ export async function writeBackup({ songs, read, sounds, settings, open, now = D
       let packed
       try {
         if (!song) throw Error('it is gone')
-        packed = archive(PROJECT_ENTRY, song.json, song.samples)
+        packed = archive(PROJECT_ENTRY, song.json, song.samples, song.plugins)
       } catch (error) {
         result.failed.push(`${row.name} (${error.message.replace(/\.$/, '')})`)
         continue

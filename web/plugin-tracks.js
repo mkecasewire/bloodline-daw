@@ -1,4 +1,5 @@
 // Runs tracks through VST3 plugins ahead of playback. See "Plugins on tracks" in docs/architecture.md.
+import { portablePlan } from './plugin-sounds.js'
 import { BEND, MODULATION, PRESSURE, movesIn } from './played-stream.js'
 import { clockIn, clockOf, toldBeats } from './plugin-clock.js'
 import { breathe, chunks, planNotes, planSamples, renameClips } from './wasm.js'
@@ -104,7 +105,7 @@ const isWheel = ({ setting }) => setting === BEND || setting === MODULATION || s
  * the output's rate, `kept` is what `openRenders` returns, `later` is `setTimeout`, `most` is the memory for cells in bytes
  * and `openMs` is how long a plugin may take to open before the others go on.
  */
-export function createPluginTracks({ app, audio, newEngine, report, kept, later = setTimeout, most = MOST_CELL_BYTES, openMs = OPEN_MS }) {
+export function createPluginTracks({ app, audio, newEngine, report, kept, portable, later = setTimeout, most = MOST_CELL_BYTES, openMs = OPEN_MS }) {
   let companion = null
   let installed = new Set()
   let lastSound = FIRST_RENDER
@@ -474,7 +475,7 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
       await blame(track, async () => {
         // A stored result that still fits saves the work.
         if (track.fits || (!track.sound && (await recall(track)))) {
-          for (const stage of track.stages) if (stage.status !== STATUS.missing) setStatus(stage, usable(stage) ? STATUS.ready : STATUS.stored)
+          for (const stage of track.stages) if (track.sound?.portable || stage.status !== STATUS.missing) setStatus(stage, track.sound?.portable || !usable(stage) ? STATUS.stored : STATUS.ready)
         } else if (!track.stages.some(usable) || !track.end) {
           if (track.sound) forget(track)
           for (const stage of track.stages) if (usable(stage)) setStatus(stage, STATUS.ready)
@@ -507,31 +508,32 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
   }
 
   /** Names a result by all that goes into it: the plans, the audio in them, the plugins and their settings. */
-  async function keyOf(track) {
-    const parts = [audio.sampleRate(), track.end]
+  async function keyOf(track, file = false) {
+    const parts = [file ? 'portable-1' : audio.sampleRate(), track.end]
     for (const { plugin, stamp, words, moves, side, clock } of track.stages) {
       // Sounds of other tracks have a new number each time, so what they are made of stands for them.
       if (moves.length) parts.push(JSON.stringify(moves))
       // Earlier versions of the app told plugins only the first tempo.
       if (clock) parts.push('clock')
       parts.push(plugin, stamp)
-      for (const one of side ? [words, side.words] : [words]) parts.push(await digest(renameClips(one, (id) => (id > FIRST_RENDER ? 0 : id))))
+      for (const one of side ? [words, side.words] : [words]) parts.push(await digest(file ? portablePlan(one) : renameClips(one, (id) => (id > FIRST_RENDER ? 0 : id))))
       for (const id of [...planSamples(words), ...(side ? planSamples(side.words) : [])]) {
         if (id === FIRST_RENDER) continue
         if (id > FIRST_RENDER) {
           const other = [...tracks.values()].find((one) => one.sound?.id === id)
-          const key = other && (await keyOf(other))
+          const key = other && (await keyOf(other, file))
           if (!key) return
           parts.push(key)
           continue
         }
-        if (!prints.has(id)) {
-          const sample = await audio.load(id)
+        const name = file ? `file-${id}` : id
+        if (!prints.has(name)) {
+          const sample = file && portable?.sample ? await portable.sample(id) : await audio.load(id)
           if (!sample) return
           const sides = await Promise.all(sample.channels.map(digest))
-          prints.set(id, sides.join())
+          prints.set(name, file ? [sample.rate, ...sides].join() : sides.join())
         }
-        parts.push(prints.get(id))
+        parts.push(prints.get(name))
       }
     }
     return digest(new TextEncoder().encode(parts.join('\n')))
@@ -540,7 +542,15 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
   /** Uses the stored result of a track. False if there is none that fits. */
   async function recall(track) {
     const key = await keyOf(track)
-    const found = key && (await kept.get(key))
+    let found = key && (await kept.get(key))
+    if (portable && (!companion || track.stages.some((stage) => !usable(stage)))) {
+      const records = await portable.read()
+      if (records?.length) {
+        const fingerprint = await keyOf(track, true)
+        const row = records.find((item) => item.data && item.key === fingerprint)
+        if (row) found = await portable.decode(row, audio.sampleRate())
+      }
+    }
     if (!found || track.gone || again) return false
     // It was made without a plugin that is there now.
     if (found.missing?.some((plugin) => installed.has(plugin))) return false
@@ -566,6 +576,10 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
     if (!key || key === track.key || track.gone || track.dirty || track.behind || batch.includes(track)) return
     const frames = Math.ceil(sound.seconds * sound.rate)
     await kept.put(key, { rate: sound.rate, seconds: sound.seconds, channels: sound.channels.map((data) => data.slice(0, frames)), missing: track.stages.filter((stage) => !usable(stage)).map((stage) => stage.plugin) })
+    if (portable && track.stages.every(usable) && !track.gone) {
+      const fingerprint = await keyOf(track, true)
+      if (fingerprint && !track.gone && !track.dirty) await portable.remember(track.id, key, fingerprint)
+    }
     if (track.key) await kept.drop(track.key)
     track.key = key
   }
@@ -1271,6 +1285,7 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
     const { sound } = track
     track.sound = null
     if (!sound) return
+    if (sound.portable && !track.gone && !track.fits) report('This track changed. Connect the companion with its plugins to make the sound again.')
     app.sound(sound.device, 0, 0)
     later(() => audio.dropSample(sound.id), 1000)
   }
@@ -1324,7 +1339,7 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
     }
     for (const [id, list] of wanted) {
       let track = tracks.get(id)
-      if (!track) tracks.set(id, (track = { stages: [], sound: null, dirty: false }))
+      if (!track) tracks.set(id, (track = { id, stages: [], sound: null, dirty: false }))
       let changed = list.length !== track.stages.length
       let moved = false
       let other = false
@@ -1379,7 +1394,10 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
       track.bus = list[0].bus
       if (track.end !== list[0].end) changed = true
       track.end = list[0].end
-      if (changed || moved) track.fits = false
+      if (changed || moved) {
+        track.fits = false
+        if (companion && track.sound?.portable) forget(track)
+      }
       if (moved) {
         // One change alone is no turn.
         const now = Date.now()
@@ -1400,6 +1418,26 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
     /** Call it again and again while the song plays. Keeps the meters of open plugin windows moving. */
     watch,
 
+    // A copy may include only finished tracks, and only the tracks being sent.
+    async portableSounds(ids) {
+      const rows = []
+      for (const [id, track] of tracks) {
+        if ((ids && !ids.has(id)) || track.dirty || track.behind || !track.sound || track.gone) continue
+        if (track.stages.some((stage) => stage.edited || stage.written.size || ![STATUS.ready, STATUS.stored].includes(stage.status))) continue
+        const sound = track.sound
+        const key = await keyOf(track, true)
+        if (key && track.sound === sound && !track.dirty) rows.push({ key, sound })
+      }
+      return rows
+    },
+
+    refreshPortable() {
+      for (const track of tracks.values()) if (!track.sound || track.stages.some((stage) => !usable(stage))) {
+        if (track.sound) forget(track)
+        wake(track)
+      }
+    },
+
     /** Call it whenever the project changed. False if it has no plugins. */
     sync: () => sync(),
 
@@ -1410,6 +1448,7 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
         if (cell.sound) later(() => audio.dropSample(cell.sound.id), 1000)
       }
       cells.clear()
+      prints.clear()
       sync([])
     },
 
@@ -1431,6 +1470,7 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
       if (other) toldHands = toldClock = false
       arrange()
       if (companion) for (const track of tracks.values()) if (other || track.stages.some((stage) => !usable(stage))) {
+        if (track.sound?.portable && track.stages.every((stage) => installed.has(stage.plugin))) forget(track)
         wake(track)
         for (const cell of cells.values()) if (tracks.get(cell.track) === track && !cell.sound?.ready) cell.dirty = true
       }

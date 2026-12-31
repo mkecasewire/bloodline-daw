@@ -99,7 +99,7 @@ function cellPlan(seconds, rounds, notes = []) {
   return Float64Array.from(words)
 }
 
-function rig({ rows, cells = [], most, openMs, kept = memory(), playhead = { position: 0, playing: false } }) {
+function rig({ rows, portable, cells = [], most, openMs, kept = memory(), playhead = { position: 0, playing: false } }) {
   const states = new Map()
   const log = { cells: new Map(), order: [], sounds: new Map(), status: new Map(), patches: [], dropped: [], reports: [], kept: [], live: [], told: [], buses: [], turns: [], lanes: [], writing: false }
   const stamp = (device) => states.get(device) ?? ''
@@ -147,7 +147,7 @@ function rig({ rows, cells = [], most, openMs, kept = memory(), playhead = { pos
     streamLanes: (change) => log.lanes.push(change),
     closeBus: (device) => log.buses.push(['close', device]),
   }
-  const tracks = createPluginTracks({ app, audio, newEngine: async () => new Engine(module, RATE), kept, most, openMs, report: (text) => log.reports.push(text), later: (run) => setTimeout(run, 5) })
+  const tracks = createPluginTracks({ app, audio, portable, newEngine: async () => new Engine(module, RATE), kept, most, openMs, report: (text) => log.reports.push(text), later: (run) => setTimeout(run, 5) })
   const heard = (device) => tracks.sample(log.sounds.get(device)?.[0])?.channels[0]
   const cell = (id) => tracks.sample(log.cells.get(id)?.id)?.channels[0]
   return { tracks, log, states, heard, cell }
@@ -1256,4 +1256,56 @@ test('tempo changes go to a companion that knows them, and are said to be missin
     assert.equal(seen.some((move) => move.setting === CLOCK && move.value === 90), sides)
     assert.equal(log.reports.length, sides ? 0 : 1)
   }
+})
+
+test('portable plugin audio goes through FLAC for three plugins, expires on edit and yields to installed plugins', async () => {
+  const { createInProcessFlacStorage } = await import('./flac-storage.js')
+  const { compressSounds, extraBytes, restoreSound } = await import('./plugin-sounds.js')
+  const { packProject, unpackProject } = await import('./bundle.js')
+  const { packTracks, unpackTracks } = await import('./exchange.js')
+  const flac = createInProcessFlacStorage(module)
+  const rows = [{ device: 5 }, { device: 6, plugin: 'B' }, { device: 8 }]
+  const first = rig({ rows })
+  first.tracks.sync()
+  first.tracks.use(fakeCompanion(), list)
+  await first.tracks.settled()
+  const sounds = await first.tracks.portableSounds()
+  assert.equal(sounds.length, 1)
+  assert.deepEqual(await first.tracks.portableSounds(new Set([2])), [])
+  const records = await compressSounds(sounds, flac)
+  const json = new TextEncoder().encode(JSON.stringify({ samples: [], project: { tracks: [{ id: 1 }] } }))
+  const plain = await packProject(json, new Map())
+  const copy = await packProject(json, new Map(), records)
+  assert.equal(copy.size - plain.size, extraBytes(records))
+  assert.equal((await unpackProject(plain)).plugins, undefined)
+  const { plugins } = await unpackProject(copy)
+  const sent = await packTracks(json, async () => {}, records)
+  assert.deepEqual((await unpackTracks(sent.file)).plugins, plugins)
+  console.log('Plugin audio added', extraBytes(records), 'bytes for', records[0].frames, 'stereo frames')
+  const portable = { read: async () => plugins, decode: (row) => restoreSound(row, flac), remember: async () => {} }
+  const second = rig({ rows, portable })
+  second.tracks.sync()
+  await second.tracks.settled()
+  assert.equal(second.log.status.get(5), STATUS.stored)
+  const original = first.heard(8)
+  const heard = second.heard(8)
+  assert.ok(heard.every((sample, i) => Math.abs(sample - original[i]) < 2e-7))
+  second.states.set(6, toBase64(Uint8Array.of(2)))
+  second.tracks.sync()
+  await second.tracks.settled()
+  assert.equal(second.log.status.get(5), STATUS.offline)
+  assert.match(second.log.reports.at(-1), /changed/)
+  const third = rig({ rows, portable })
+  third.tracks.sync()
+  await third.tracks.settled()
+  third.tracks.use(fakeCompanion(), list)
+  await third.tracks.settled()
+  assert.equal(third.log.status.get(5), STATUS.ready)
+  const bad = await packProject(json, new Map(), [{ ...records[0], frames: -1 }])
+  await assert.rejects(unpackProject(bad), /damaged/)
+  const broken = new Uint8Array(await copy.arrayBuffer())
+  const marker = broken.findIndex((v, i) => v === 102 && broken[i + 1] === 76 && broken[i + 2] === 97 && broken[i + 3] === 67)
+  assert.ok(marker > 0)
+  broken[marker + 7] ^= 1
+  await assert.rejects(unpackProject(new Blob([broken])), /damaged|checksum|CRC/i)
 })

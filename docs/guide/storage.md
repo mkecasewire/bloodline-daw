@@ -22,9 +22,11 @@ Open the project menu and choose **Back up all songs…**, then **Back up**. You
 Put it on another disk or online. Chrome and Edge ask where to save it. Firefox and Safari
 download it, and more than 1 GB comes as several files. Keep all of them.
 
-Earlier versions of songs are not in the backup. Neither is sound that VST3 plugins have
-processed, because the Bloodline Companion makes it again. On a computer without it, those
-tracks play without their plugins.
+Earlier versions stay out of the backup. When finished plugin audio is available, tick
+**With the sound of plugins** to take it along. The number beside the tick shows the extra
+bytes for FLAC audio and its index. For songs you have closed, the backup uses audio that
+came with the file and matching results still stored in this browser. Open older songs with
+the companion first to let their plugins finish.
 
 To get songs back, choose **Bring songs back…** in the same window, or drop the file into
 Bloodline. Choose the songs you want. They are added to the ones you have. If a song of the

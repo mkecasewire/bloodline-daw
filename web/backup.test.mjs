@@ -165,3 +165,16 @@ test('a backup is offered two weeks after the last one, only after changes and u
   assert.equal(isDue({ since: 1 * day }, songs, 15 * day), true)
   assert.equal(isDue({ since: 1 * day }, [], 15 * day), false)
 })
+
+test('portable plugin audio survives a backup only on the song that carries it', async () => {
+  const { rows, read, whole } = makeSongs(2)
+  const data = new Uint8Array(64)
+  data.set(new TextEncoder().encode('fLaC'))
+  const plugins = [{ key: 'a'.repeat(64), rate: 48000, frames: 48000, seconds: 1, bits: 24, scale: 'pow2', gain: 1, data }]
+  whole.get(1).plugins = plugins
+  const { files, open } = shelf()
+  await writeBackup({ songs: rows, read, settings, open })
+  const found = await readBackup(files[0])
+  assert.deepEqual((await readSong(found.songs[0])).plugins, plugins)
+  assert.equal((await readSong(found.songs[1])).plugins, undefined)
+})

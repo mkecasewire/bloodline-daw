@@ -108,8 +108,18 @@ An effect that rings on for more than ten seconds after the last clip gets cut o
 
 Without the companion, Bloodline can play a matching result stored in this browser.
 Changing the sound going into the plugin can make that result unusable. The browser
-can also clear it. A saved project file doesn’t include this stored sound.
-To share exactly what you hear, [export a WAV](export.md) while the effect is working.
+can also clear it.
+
+## Take the sound along
+
+Wait for the plugins to finish. Choose **Save a copy**, **Send tracks** or **Back up all songs…**.
+When there is finished audio, **With the sound of plugins** shows how much space it adds.
+Tick it and choose **Continue**. Older versions can open the file and ignore this extra audio.
+
+A computer without the plugins can play the stored sound. The plugin panel tells you when
+this happens. Changing the input, timing or settings can break the match. Connect the companion
+with the plugins to make the new sound. When sending tracks, include the other tracks they
+listen to and keep the same tempo. A whole song is the safest way to keep a group mix.
 
 ## What does not work yet
 

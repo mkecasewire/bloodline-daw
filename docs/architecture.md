@@ -2390,8 +2390,10 @@ song.
 
 `web/render-store.js` keeps results in IndexedDB, up to 1 GB, by a digest of all that went into them: the plans, the audio,
 the plugins and their settings. Without the companion a track plays the stored result that fits. Once such a track is
-changed, it plays without its plugins until the companion runs. This is a cache: it is not in project files, and it is
-cleared when the browser runs out of space.
+changed, it plays without its plugins until the companion runs. The cache gives way under storage pressure. Optionally, format-1 archives
+carry a separate `plugins/index.json` and numbered FLAC files. Old readers check their CRCs and skip them.
+The imported records stay with the receiving song. The portable key uses the source audio and plans with
+local ids remapped so adding tracks can still match. Only missing plugins use this copy.
 
 ## Hardware synths
 
