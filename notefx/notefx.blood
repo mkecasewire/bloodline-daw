@@ -128,6 +128,9 @@ pub struct Effect {
     song: Vec<(f64, u64)> = []
     song_at: u64 = 0
     harmony: u64 = 0
+    /// Kick-hit beats from another track for `BassPlayer` With the kick, and count of played bass steps for Octaves.
+    kicks: Vec<f64> = []
+    bass_played: u64 = 0
     /// The notes of each ornament, what each key plays of one, and whether the keys of this frame get one from the switch.
     shapes: Vec<Vec<(i32, f64)>> = []
     decorations: Vec<Decoration> = []
@@ -173,14 +176,19 @@ pub fn Effect.set(mut e: Effect, param: u32, value: f64) -> bool {
 pub fn Effect.follow(mut e: Effect, all: [(u32, Vec<(f64, f64)>)]) -> bool {
     for (param, points) in all {
         let harmonies = param == SONG_HARMONY && catalog.hears_song(e.kind.code())
-        if (param.to_u64() >= e.table.len() && !harmonies) || points.is_empty() || (harmonies && !valid_harmony(points)) { return false }
+        let kick_course = param == SONG_KICK && e.kind == .BassPlayer
+        if (param.to_u64() >= e.table.len() && !harmonies && !kick_course) || points.is_empty() || (harmonies && !valid_harmony(points)) { return false }
         for i in 0..points.len() {
             if !points[i].0.is_finite() || !points[i].1.is_finite() || (i > 0 && points[i].0 < points[i - 1].0) { return false }
         }
     }
     e.song.clear()
-    for (param, points) in all { if param == SONG_HARMONY { e.song = [(beat, value.to_u64()) for (beat, value) in points] } }
-    e.courses = [Course { param, points: points.clone() } for (param, points) in all if param != SONG_HARMONY]
+    e.kicks.clear()
+    for (param, points) in all {
+        if param == SONG_HARMONY { e.song = [(beat, value.to_u64()) for (beat, value) in points] }
+        if param == SONG_KICK { e.kicks = [beat for (beat, value) in points if value > 0.0] }
+    }
+    e.courses = [Course { param, points: points.clone() } for (param, points) in all if param != SONG_HARMONY && param != SONG_KICK]
     true
 }
 
@@ -304,6 +312,7 @@ priv fn Effect.begin_again(mut e: Effect) {
     if e.kind == .Human { e.touch = Touch {} }
     e.line = CanonLine {}
     if e.kind == .Smooth { e.smooth_begin() }
+    e.bass_played = 0
 }
 
 // Goes through the block in order of time. On one frame, notes end first, then come the
@@ -497,6 +506,7 @@ fn Effect.press(mut e: Effect, x: Event) {
         .FollowChords => e.press_fitting(v, x.frame)
         .Canon => e.press_canon(v, x.frame)
         .Hold => e.press_hold(v, x.frame)
+        .BassPlayer => e.press_bass(v, x.frame)
         .Ornaments => e.press_ornament(v, x.frame)
     }
 }
@@ -561,6 +571,7 @@ fn Effect.release(mut e: Effect, pitch: u32, frame: u64) {
     }
     if e.kind == .Human { e.touch_end(pitch, frame); return }
     if e.kind == .Hold { e.release_hold(pitch, frame); return }
+    if e.kind == .BassPlayer { e.release_bass(pitch, frame); return }
     let time = e.clock + frame.to_f64() * e.speed
     if e.kind == .Canon { e.lift_canon(pitch, time) }
     for i in 0..VOICES {
@@ -626,6 +637,7 @@ priv fn Effect.groove(e: Effect) -> f64 {
 priv fn Effect.step_time(e: Effect, step: f64) -> f64 {
     if e.kind == .Pattern { return e.pattern_time(step) }
     if e.kind == .Rhythm { return e.rhythm_time(step) }
+    if e.kind == .BassPlayer { return e.bass_time(step) }
     let odd = step - 2.0 * std.f64.floor(step / 2.0)
     let beat = (step + odd * e.value(ARP_SWING)) * step_beats(e.value(ARP_STEP), e.value(ARP_FEEL))
     let unit = e.groove()
@@ -640,6 +652,7 @@ priv fn Effect.step_time(e: Effect, step: f64) -> f64 {
 priv fn Effect.first_step(e: Effect, frame: u64) -> f64 {
     if e.kind == .Pattern { return e.first_pattern_step(frame) }
     if e.kind == .Rhythm { return e.first_rhythm_step(frame) }
+    if e.kind == .BassPlayer { return e.first_bass_step(frame) }
     if e.kind != .Arpeggiator { return 0.0 }
     let from = e.clock + frame.to_f64() * e.speed - ROUNDING
     // The groove makes a step up to a third of its note later.
@@ -651,6 +664,7 @@ priv fn Effect.first_step(e: Effect, frame: u64) -> f64 {
 priv fn Effect.play_step(mut e: Effect, step: f64, frame: u64) {
     if e.kind == .Pattern { e.play_pattern(step, frame); return }
     if e.kind == .Rhythm { e.play_rhythm(step, frame); return }
+    if e.kind == .BassPlayer { e.play_bass(step, frame); return }
     let start = e.step_time(step)
     e.end_all(frame)
     if !e.courses.is_empty() {

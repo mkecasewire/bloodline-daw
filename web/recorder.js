@@ -26,6 +26,8 @@ const DROPOUT_FRAMES = 64
 const DROPOUT_LEVEL = 0.003
 // How much of the level of a frame still counts one frame later: next to nothing after 2 ms.
 const LEVEL_DECAY = 0.95
+// An input that was just opened may take this long until its first sound.
+const OPENING_SECONDS = 0.1
 // Audio time that falls behind the clock by more than this within one window means lost sound.
 const SLIP_MS = 20
 const SLIPS_PER_SECOND = 2
@@ -512,6 +514,7 @@ export function createRecorder({ context, onLevel, onProblem, onSolved = () => {
     take.quiet = 0
     if (message.type === 'begin') {
       take.audio.begin(message.at)
+      take.opening = message.opening
       take.kept = message.at
       take.onBegin?.(message.at)
     } else if (message.type === 'audio') {
@@ -537,6 +540,8 @@ export function createRecorder({ context, onLevel, onProblem, onSolved = () => {
 
   function reportLoss({ at, frames, silent }) {
     if (measuring) return
+    // Firefox needs a moment until a new input delivers. Nobody has begun by then.
+    if (take.opening && at === 0 && frames <= rate * OPENING_SECONDS) return
     const place = at < rate / 10 ? 'at the start of the recording' : `${seconds(at / rate)} into the recording`
     if (frames === Infinity) {
       onProblem(`The input fell completely silent ${place}. Check that it is still connected.`, false)
@@ -571,6 +576,7 @@ export function createRecorder({ context, onLevel, onProblem, onSolved = () => {
       over: false,
       gaps: [],
       longest: 0,
+      opening: false,
       quiet: 0,
       timer: 0,
       result: null,

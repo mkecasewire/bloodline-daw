@@ -189,7 +189,7 @@ export function meter(bytes) {
 }
 
 /** Reads the counters of an instance of a metered module, by function. */
-function counters(x, names) {
+export function counters(x, names) {
   const globals = names.map((_, i) => x[WORK + i])
   return () => Float64Array.from(globals, (g) => Number(g.value))
 }
@@ -239,14 +239,15 @@ export async function song(dist, name) {
   return { samples, plan: first, edited: plan() }
 }
 
-/** An engine of this module, which `play` has started with a song. */
-function start(module, { samples, plan }) {
+/** An engine of this module, which has just started a song. `before` gets it when it still rests. */
+export function start(module, { samples, plan }, before = () => {}) {
   const engine = new Engine(module, RATE)
   for (const [id, channels] of samples) {
     assert(engine.begin(id, channels.length, channels[0].length))
     for (const { at, parts } of chunks(channels)) assert(engine.write(id, at, parts))
   }
   assert.equal(engine.plan(plan), 0)
+  before(engine)
   assert(engine.x.bl_play(engine.handle, 0))
   return engine
 }
