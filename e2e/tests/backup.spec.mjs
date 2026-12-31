@@ -409,7 +409,7 @@ test('a disk that fills up between the versions keeps the song that was to be re
     const { put } = IDBObjectStore.prototype
     IDBObjectStore.prototype.put = function (...args) {
       const request = put.apply(this, args)
-      if (this.name === 'versions' && --at === 0) {
+      if (this.name === 'versions' && --at <= 0) {
         Object.defineProperty(this.transaction, 'error', { value: new DOMException('full', 'QuotaExceededError') })
         request.onsuccess = () => this.transaction.abort()
       }
