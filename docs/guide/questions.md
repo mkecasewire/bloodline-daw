@@ -126,7 +126,7 @@ If you hear yourself twice in headphones, your audio interface plays the microph
 If you played notes, on a MIDI keyboard or the computer's keys, press [Keep what I just played](app). Bloodline remembers the notes of the last
 five minutes until you close or reload the page. It does not remember sound from a microphone.
 
-## My keyboard makes no sound
+## My keyboard plays nothing
 
 1. Select a track with an instrument, or press [Add instrument track](app).
 2. Open [Play an instrument](app). Press the letter **A** on your computer. If you hear a note, the track is fine.

@@ -15,35 +15,35 @@ const SHOW_GUIDE: u32 = 136
 
 /// The headings of docs/guide/questions.md, in their order there. tools/guide.test.mjs compares the two.
 const QUESTIONS: [Question; 30] = [
-    Question { title: "I hear nothing", signs: "silent silence nothing mute muted quiet soundless", words: "no sound audio anything play plays playing song" }
+    Question { title: "I hear nothing", signs: "silent silence nothing mute muted quiet soundless no", words: "sound audio anything play plays playing song" }
     Question { title: "One track is silent", signs: "silent silence mute muted quiet", words: "no sound nothing instrument plays hear" }
-    Question { title: "I hear only one side", signs: "side sides left right ear", words: "one speaker headphones stereo mono half pan" }
-    Question { title: "The sound crackles or breaks up", signs: "crackle crackles crackling stutter stutters stuttering glitch glitches gaps slow lag choppy dropouts pops", words: "noise skips stops heavy computer hangs" }
+    Question { title: "I hear only one side", signs: "side sides ear", words: "left right one speaker headphones stereo mono half pan" }
+    Question { title: "The sound crackles or breaks up", signs: "crackle crackles crackling stutter stutters stuttering glitches gaps slow lag choppy dropouts pops", words: "noise skips stops heavy computer hangs glitch" }
     Question { title: "There is a click where a clip begins or ends", signs: "click clicks pop pops tick", words: "noise cut edge start end" }
-    Question { title: "The sound is harsh and distorted", signs: "distorted distortion distorts harsh loud clipping clips overload rough", words: "noise red meters too" }
+    Question { title: "The sound is harsh and distorted", signs: "distorted distorts harsh loud clipping overload rough", words: "distortion clips noise red meters too" }
     Question { title: "I hear a tick on every beat", signs: "tick ticking ticks beep click clicking", words: "metronome noise sound" }
-    Question { title: "The sound comes from the wrong speakers", signs: "speakers speaker headphones output wrong", words: "device bluetooth interface other hear" }
-    Question { title: "The song goes round and round", signs: "round repeats repeating stuck again", words: "loop loops jumps back start same part" }
+    Question { title: "The sound comes from the wrong speakers", signs: "wrong", words: "speakers speaker headphones output device bluetooth interface other hear" }
+    Question { title: "The song goes round and round", signs: "round repeats repeating stuck", words: "again loop loops jumps back start same part" }
     Question { title: "A track gets louder or quieter by itself", signs: "louder quieter itself alone jumps", words: "volume level changes moves slider fader automation loud quiet" }
-    Question { title: "The microphone does not work", signs: "microphone mic", words: "permission allow input broken blocked record recording" }
+    Question { title: "The microphone does not work", signs: "broken blocked", words: "microphone mic permission allow input record recording" }
     Question { title: "My recording is silent", signs: "silent silence empty quiet flat", words: "recorded record take microphone mic voice nothing no sound" }
-    Question { title: "I hear my own voice late", signs: "late latency delay delayed lag", words: "singing sing microphone mic headphones myself recording" }
-    Question { title: "My recording lies too late in the song", signs: "late latency delay delayed early", words: "recorded record take timing time off beat behind microphone mic sync" }
-    Question { title: "I hear an echo or a howl when I record", signs: "echo howl howls howling feedback twice whistle", words: "recording microphone mic myself double speakers" }
+    Question { title: "I hear my own voice late", signs: "late latency delayed lag", words: "delay singing sing microphone mic headphones myself recording" }
+    Question { title: "My recording lies too late in the song", signs: "late latency delayed early", words: "delay recorded record take timing time off beat behind microphone mic sync" }
+    Question { title: "I hear an echo or a howl when I record", signs: "howl howls howling feedback twice whistle", words: "echo recording microphone mic myself double speakers" }
     Question { title: "I played something good but did not record it", signs: "forgot", words: "recording recorded lost save keep notes" }
-    Question { title: "My keyboard makes no sound", signs: "keyboard piano keys", words: "midi silent nothing play controller connect usb" }
-    Question { title: "The letter keys play notes", signs: "letters letter shortcuts shortcut", words: "keyboard keys typing computer instead stopped working" }
-    Question { title: "My plugin does not show", signs: "plugin plugins vst vst3 vst2", words: "missing find list companion see appear scan" }
-    Question { title: "A plugin in my song is silent", signs: "plugin plugins vst vst3", words: "missing silence no sound companion gone crashed" }
+    Question { title: "My keyboard plays nothing", signs: "dead", words: "keyboard piano keys midi silent sound no controller connect usb" }
+    Question { title: "The letter keys play notes", signs: "letters letter", words: "shortcut shortcuts keyboard keys typing computer instead stopped working" }
+    Question { title: "My plugin does not show", signs: "unlisted", words: "plugin plugins vst vst3 vst2 missing find list companion see appear scan" }
+    Question { title: "A plugin in my song is silent", signs: "crashed", words: "plugin plugins vst vst3 missing silence no sound companion gone" }
     Question { title: "My song is gone", signs: "gone lost disappeared vanished deleted", words: "songs project missing where find open back" }
     Question { title: "A track or a clip is gone", signs: "gone lost disappeared vanished deleted", words: "tracks clips missing hidden where find back" }
     Question { title: "A clip is there but its recording is missing", signs: "missing gone lost", words: "file audio silent striped" }
     Question { title: "I cannot change a track", signs: "locked lock stuck frozen", words: "edit move clips blocked impossible change" }
-    Question { title: "It says that my song is not saved", signs: "unsaved saved full space", words: "save saving storage disk browser tab" }
+    Question { title: "It says that my song is not saved", signs: "unsaved full", words: "saved save saving space storage disk browser tab" }
     Question { title: "My song is quieter than other songs", signs: "quieter quiet soft softer weak", words: "export exported file loud loudness louder low volume mix" }
-    Question { title: "A part is missing in the exported file", signs: "missing incomplete short", words: "export track tracks instrument silent wav cut end" }
-    Question { title: "Clips do not stay where I drop them", signs: "snap snaps jumps jump", words: "move moves grid wrong place position drag clip" }
-    Question { title: "A recording does not fit the beat", signs: "beat tempo faster slower drifts sync", words: "loop loops speed time timing out off song" }
+    Question { title: "A part is missing in the exported file", signs: "missing incomplete", words: "short export track tracks instrument silent wav cut end" }
+    Question { title: "Clips do not stay where I drop them", signs: "jumps jump", words: "snap snaps move moves grid wrong place position drag clip" }
+    Question { title: "A recording does not fit the beat", signs: "drifts", words: "beat tempo faster slower sync loop loops speed time timing out off song" }
     Question { title: "A line in a menu is grey", signs: "grey gray greyed grayed disabled", words: "button command use click cannot nothing happens" }
 ]
 

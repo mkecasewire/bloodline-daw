@@ -3,10 +3,11 @@ namespace app
 // The titles that Ctrl+K shows for a text, with only the questions of the guide.
 priv fn questions_found(r: Rig) -> Vec<str> { [f.name.clone() for f in r.m.find.found if f.target is .Question { .. }] }
 
-test "ten questions as a beginner types them find their answer first" {
+test "questions as a beginner types them find their answer first" {
     let r = Rig.new()
     for (typed, title) in [
         ("Why can't I hear anything?", "I hear nothing"),
+        ("there is no sound", "I hear nothing"),
         ("my recording is silent", "My recording is silent"),
         ("sound crackles", "The sound crackles or breaks up"),
         ("why is my voice so late", "I hear my own voice late"),
@@ -42,7 +43,7 @@ test "a question opens its answer in the guide, and commands keep their place" {
     r.run("my song is gone")
     let at = QUESTIONS.view_of().find_index({ q => q.title == "My song is gone" }) ?? 0
     assert r.m.effects.len() == 1 && r.m.effects[0] == (SHOW_GUIDE, at.to_f64() + 1.0)
-    for typed in ["mute track", "metronome", "loop", "export", "plugin"] {
+    for typed in ["mute track", "metronome", "loop", "export", "plugin", "echo", "delay", "left", "snap", "save"] {
         r.find(typed)
         assert r.m.find.found[0].target is .Command { .. }
     }
