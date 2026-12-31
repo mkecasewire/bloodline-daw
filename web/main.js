@@ -13,7 +13,7 @@ import { Engine } from './engine.js'
 import { packProject, unpackProject } from './bundle.js'
 import { connectListening } from './clip-listen.js'
 import { harmony } from './listen.js'
-import { createBuiltin, createMaker, makeUnfinished, noteUnfinished } from './builtin.js'
+import { createBuiltin, createMaker, makeUnfinished, noteUnfinished, unfinishedSounds } from './builtin.js'
 import { createFolderKits } from './kit-from-folder.js'
 import { createSampleFolders } from './sample-folders.js'
 import { connectClipJobs } from './clip-job.js'
@@ -79,6 +79,7 @@ import { checkBackup, createOpener } from './backup-check.js'
 import { lastBackup, openBackup } from './backup-panel.js'
 import { canCopy, COPIES, createCopyReminder, createFolderCopies } from './folder-copies.js'
 import { createLiveSets, indexOf, listed, walk } from './live-sets.js'
+import { createHold } from './hold.js'
 import { createLoading } from './loading.js'
 import { createSongLoading } from './song-loading.js'
 import { createMySounds } from './my-sounds.js'
@@ -458,6 +459,8 @@ async function loadGuide() {
 }
 const overlay = document.getElementById('drop')
 const notice = document.getElementById('error')
+// Whatever ends in another song goes through it.
+const hold = createHold({ enqueue })
 const trackCard = createLoading(document.getElementById('loading'), document.getElementById('loading-detail'), document.getElementById('loading-cancel'))
 const picker = document.getElementById('files')
 const setPicker = document.getElementById('live-set')
@@ -647,6 +650,7 @@ function say(text) {
 function status(text) {
   if (appFailed) return
   trackCard.tell(text.replace('\x1f', ''))
+  hold.tell(text.replace('\x1f', ''))
   const { exports, handle } = ui
   lend(exports, [new TextEncoder().encode(text)], (ptr, length) => exports.app_notice(handle, ptr, length))
   ui.wake()
@@ -663,7 +667,7 @@ function tellNews(returning) {
 }
 /** Runs a command of the app that the guide names. */
 function runCommand(name) {
-  if (!ui || appFailed) return
+  if (!ui || appFailed || hold.active()) return
   lend(ui.exports, [new TextEncoder().encode(name)], (ptr, length) => ui.exports.app_run(ui.handle, ptr, length))
   ui.wake()
 }
@@ -1177,6 +1181,7 @@ const ownTemplates = createOwnTemplates({
     media.stop(true)
     cancelDemo()
   },
+  replace: (job) => hold.replace('Making a new song…', job),
   enqueue, status, download,
   report: show,
   title: (name) => fileTitle(name),
@@ -1271,7 +1276,7 @@ const gamepad = createGamepad({
   hear: (bytes, at) => livePlay.hear(GAMEPAD, bytes, at),
   gone: () => livePlay.unplug(GAMEPAD),
   button(index, down) {
-    if (!ui || appFailed) return 0
+    if (!ui || appFailed || (down && hold.active())) return 0
     const keys = ui.exports.app_gamepad_button(ui.handle, index, down)
     ui.wake()
     return keys
@@ -1298,7 +1303,7 @@ const controls = createControls({
     return bytes.length ? new TextDecoder().decode(bytes) : ''
   },
   gesture: (op, kind, trackId, value) => {
-    if (!ui || appFailed || onStage()) return false
+    if (!ui || appFailed || onStage() || hold.active()) return false
     const ok = Boolean(ui.exports.app_control_gesture(ui.handle, op, kind, trackId, value))
     // A launch goes to the engine now, before anything is drawn.
     for (const [effect, argument] of drainEffects(ui.exports, ui.handle)) perform(effect, argument)
@@ -1674,6 +1679,7 @@ try {
   if (binary.error) throw binary.error
   // Before the song is opened, because the engine then asks for all of its audio.
   const kits = saved && store.writable() ? await makeUnfinished(store.song(), { samples: samplesOf(saved), has: store.has, make: makeRequested, keep: store.putSample }) : []
+  const coming = saved && store.writable() ? unfinishedSounds(store.song()) : null
   const reading = saved && store.steps()
   const opened = await start({ wasmBytes: binary.wasmBytes, onFrame, problems, onAppError })
   binary.wasmBytes = null
@@ -1687,6 +1693,7 @@ try {
   } else if (saved) {
     useSteps(steps)
     if (kits.length) lend(opened.exports, [Uint32Array.from(kits)], (ptr, length) => opened.exports.app_kits_finish(opened.handle, ptr, length))
+    if (coming) lend(opened.exports, [coming], (ptr, length) => opened.exports.app_sounds_finish(opened.handle, ptr, length))
     // Only resume the view of the autosave. Opening a file starts with its own fit.
     const view = settings.get('arrangement')
     if (validView(view)) opened.exports.app_restore_view(opened.handle, view.zoom, view.left, view.top)
@@ -1700,7 +1707,7 @@ try {
     )
   }
   // Taken up. A page that closes notes what is left then.
-  if (saved && store.writable()) noteUnfinished(store.song(), { sounds: {}, kits: [] })
+  if (saved && store.writable()) noteUnfinished(store.song(), { sounds: {}, kits: [], coming: [] })
   sendTrackViews()
   sendRecorded()
   if (settings.get('carryLanes') === false) opened.exports.app_carry(opened.handle, 0)
@@ -1880,10 +1887,13 @@ function changeNotes(track) {
 }
 
 function perform(effect, argument) {
+  // Both lists wait for an answer, also after Cancel.
+  if (effect === SONGS.open) return hold.replace('Opening the song…', (wanted) => songs(effect, argument, wanted), () => enqueue(() => songs(SONGS.list)))
   if (Object.values(SONGS).includes(effect)) return enqueue(() => songs(effect, argument))
   if (effect >= 60 && effect <= 64) return listening(effect, argument)
   if (effect === 266) return enqueue(() => openVariants({ store, save: saveCurrent, change: changeVariant, tracks: variantTracks, inform }), 0)
   if (effect === EFFECT.fitLength) return enqueue(() => fitVariant({ store, save: saveCurrent, app: fitting, inform }), 0)
+  if (effect === VERSIONS.restore) return hold.replace('Bringing the version back…', (wanted) => versions(effect, argument, wanted), () => enqueue(() => versions()))
   if (Object.values(VERSIONS).includes(effect)) return enqueue(() => versions(effect, argument))
   if (effect >= 67 && effect <= 69) return clipJobs.perform(effect, argument, audio.preview)
   switch (effect) {
@@ -2010,7 +2020,7 @@ function perform(effect, argument) {
     case EFFECT.demo: {
       cancelDemo()
       const turn = demoTurn
-      return enqueue(() => loadDemo(turn))
+      return hold.replace('Making the demo song…', () => loadDemo(turn), cancelDemo)
     }
     case EFFECT.chooseReaper:
       return chooseReaperFiles(false, false)
@@ -2022,7 +2032,7 @@ function perform(effect, argument) {
       return chooseReaperFiles(true, !!argument)
     case EFFECT.buildReaper: {
       const pending = reaperSet
-      return enqueue(() => buildReaper(pending))
+      return importSong(() => buildReaper(pending))
     }
     case EFFECT.ardour:
       return chooseReaperFiles(false, true, openArdour)
@@ -2034,7 +2044,7 @@ function perform(effect, argument) {
       if (argument < 2) return chooseAudacityFiles(!!argument)
       {
         const pending = audacityProject
-        return enqueue(() => importAudacity(pending))
+        return importSong(() => importAudacity(pending))
       }
     case EFFECT.aaf:
       if (argument < 0) {
@@ -2044,7 +2054,7 @@ function perform(effect, argument) {
       if (argument < 2) return chooseAafFiles(!!argument)
       {
         const pending = aafSession
-        return enqueue(() => importAaf(pending))
+        return importSong(() => importAaf(pending))
       }
     case EFFECT.chooseLmms:
       if (argument < 0) {
@@ -2056,7 +2066,7 @@ function perform(effect, argument) {
       return chooseLmmsFiles(true, !!argument)
     case EFFECT.buildLmms: {
       const pending = lmmsSet
-      return enqueue(() => buildLmms(pending))
+      return importSong(() => buildLmms(pending))
     }
     case EFFECT.hydrogen: return hydrogen.ask(argument)
     case EFFECT.saveReaper:
@@ -2072,7 +2082,7 @@ function perform(effect, argument) {
       return chooseDawprojectFile(argument === 1)
     case EFFECT.buildDawproject: {
       const pending = dawprojectSet
-      return enqueue(() => buildDawproject(pending))
+      return importSong(() => buildDawproject(pending))
     }
     case EFFECT.exportAbleton: return exportAbleton(!!argument)
     case EFFECT.tracker: {
@@ -2082,7 +2092,7 @@ function perform(effect, argument) {
       }
       if (!argument) return chooseTracker()
       const file = trackerFile
-      return enqueue(() => buildTracker(file))
+      return importSong(() => buildTracker(file))
     }
     case EFFECT.exportDawproject:
       return exportDawproject(argument)
@@ -2118,7 +2128,9 @@ function perform(effect, argument) {
     case EFFECT.readSetCopies:
       return liveSets.readCopies()
     case EFFECT.buildLiveSet:
-      return enqueue(trackCard.around(() => buildLiveSet(!!argument)))
+      // Clips and presets are added to the open song.
+      if (argument || liveSet?.preset) return enqueue(trackCard.around(() => buildLiveSet(!!argument)))
+      return importSong(() => buildLiveSet(false), () => (liveSet = null))
     case EFFECT.measure:
       return audio.measure(argument)
     case EFFECT.showLoad:
@@ -2161,13 +2173,13 @@ function perform(effect, argument) {
     case EFFECT.saveFile:
       return saveCopy()
     case EFFECT.catchIdea:
-      return argument === 3 ? saveCopy(shareFile) : enqueue(() => catchIdea(argument))
+      return argument === 3 ? saveCopy(shareFile) : argument === 1 ? enqueue(() => catchIdea(argument)) : hold.replace('Making a new song…', () => catchIdea(argument))
     case EFFECT.chooseFile:
       return projectPicker.click()
     case EFFECT.openFile: {
       cancelDemo()
       const file = projectFile
-      return enqueue(() => openProjectFile(file))
+      return hold.replace(`Opening ${file.name}…`, (wanted) => openProjectFile(file, wanted))
     }
     case EFFECT.chooseMidi:
       if (argument === 2) return vitalPicker.click()
@@ -2200,7 +2212,7 @@ function perform(effect, argument) {
     case EFFECT.newProject:
       media.stop(true)
       cancelDemo()
-      return enqueue(() => newSong(argument))
+      return hold.replace('Making a new song…', (wanted) => newSong(argument, wanted))
     case EFFECT.video: return film.toggle()
     case EFFECT.drumSteps: return steps.open(argument)
     case EFFECT.micCheck: return settle(import('./mic-check.js').then(({ openMicCheck }) =>
@@ -2213,10 +2225,14 @@ function perform(effect, argument) {
     case EFFECT.credits: return openCredits(ui, download)
     case EFFECT.songMix: return openSongMix({
       store, context: audio.context(), withHiddenApp, loadInto, x: ui.exports, loadEngine, download, loadStretch: () => (stretchModule ??= loadStretch()),
-      open: (name, json, samples) => new Promise((resolve) => enqueue(async () => {
-        let opened = false
-        try { opened = await openChecked(name, checkProject(name, { json, samples })) } finally { status(''); resolve(opened) }
-      })),
+      open: (name, json, samples) => new Promise((resolve) => {
+        // It is made already, so there is nothing to cancel.
+        const end = hold.start('Opening the song…')
+        enqueue(async () => {
+          let opened = false
+          try { opened = await openChecked(name, checkProject(name, { json, samples })) } finally { end(); status(''); resolve(opened) }
+        })
+      }),
     })
     case EFFECT.checkMix: return mixCheck.start()
     case EFFECT.stopCheck: return mixCheck.stop()
@@ -2324,7 +2340,10 @@ function perform(effect, argument) {
     case EFFECT.stopIdea: return ideas.stop()
     case EFFECT.hearBuiltin: return builtin.hear()
     case EFFECT.hushBuiltin: return builtin.hush()
-    case EFFECT.placeBuiltin: return enqueue(() => builtin.place(argument))
+    case EFFECT.placeBuiltin: return enqueue(() => builtin.place(argument).finally(() => {
+      // Placed now, so a page that was only hidden must not leave it to the next one as well.
+      if (!appFailed && store.writable()) noteUnfinished(store.song(), builtin.unfinished())
+    }))
     case EFFECT.openSamples: return settle(sampleFolders.open(argument))
     case EFFECT.forgetSamples: return settle(sampleFolders.forget(argument))
     case EFFECT.folderKit: return settle(folderKits.open(argument))
@@ -2866,6 +2885,18 @@ async function keepStorage() {
 function enqueue(job, lost = 1) {
   working += lost
   jobs = settle(jobs.then(job)).then(() => (working -= lost))
+}
+
+/** Queues an import that becomes a song of its own. Cancel does what Escape does in its preview, and `forget` lets go of its files. */
+function importSong(job, forget) {
+  hold.replace('Importing the song…', job, () => {
+    if (appFailed) return
+    forget?.()
+    ui.exports.app_escape(ui.handle)
+    // Now, because the import could go on before the next frame.
+    for (const [effect, argument] of drainEffects(ui.exports, ui.handle)) perform(effect, argument)
+    ui.wake()
+  })
 }
 
 function readPlan(material = 0) {
@@ -3952,7 +3983,6 @@ async function importAudacity(project) {
       })
     }
     if (cancelled()) return
-    trackCard.tell('Opening the song…')
     const build = () => lend(exports, [ids, lost], (...slices) => exports.app_audacity_build(handle, ...slices))
     if (!(await buildSong(samples, build))) throw Error('The Audacity project did not fit.')
     audacityProject = null
@@ -4034,7 +4064,6 @@ async function importAaf(session) {
       })
     }
     if (cancelled()) return
-    trackCard.tell('Opening the song…')
     const build = () => lend(exports, [ids, lost], (...slices) => exports.app_aaf_build(handle, ...slices))
     if (!(await buildSong(samples, build))) throw Error('The AAF session did not fit.')
     aafSession = null
@@ -4105,7 +4134,7 @@ async function buildLmms(pending) {
   }
 }
 
-const hydrogen = connectHydrogen({ app: () => ui, lend, pull, status, enqueue, buildSet })
+const hydrogen = connectHydrogen({ app: () => ui, lend, pull, status, enqueue, importSong, buildSet })
 
 // The controller of the REAPER project that is being saved.
 let reaperSave = null
@@ -4642,7 +4671,7 @@ async function buildLiveSet(adds) {
       cancelled: () => liveSet !== set, preset: true,
     })
   }
-  return buildSet({ ...set, name: set.file.name }, ui.exports.app_live_build, 'The Live set was not imported: it does not fit in a project.')
+  return buildSet({ ...set, name: set.file.name }, ui.exports.app_live_build, 'The Live set was not imported: it does not fit in a project.', { cancelled: () => liveSet !== set })
 }
 
 async function buildSet({ name, needs, found, seconds }, build, problem, { cancelled = () => false, requireFound = false, preset = false } = {}) {
@@ -4684,7 +4713,6 @@ async function buildSet({ name, needs, found, seconds }, build, problem, { cance
       ui.wake()
       return
     }
-    trackCard.tell('Opening the song…')
     if (cancelled() || handle !== ui.handle || !(await buildSong(samples, apply))) {
       throw Error(problem)
     }
@@ -4999,10 +5027,11 @@ async function readSongFile(file) {
   }
 }
 
-async function openProjectFile(file) {
+async function openProjectFile(file, wanted) {
   cancelDemo()
   try {
-    if (await openChecked(file.name, await readSongFile(file))) {
+    const checked = await readSongFile(file)
+    if (wanted() && await openChecked(file.name, checked)) {
       ui.exports.app_file_saved(ui.handle, ui.exports.app_revision(ui.handle))
     }
   } finally {
@@ -5581,8 +5610,9 @@ const bringsFiles = (event) => event.dataTransfer?.types.includes('Files')
 addEventListener('dragover', (event) => {
   if (!bringsFiles(event)) return
   event.preventDefault()
-  event.dataTransfer.dropEffect = ui ? 'copy' : 'none'
-  overlay.hidden = !ui
+  const takes = ui && !hold.active()
+  event.dataTransfer.dropEffect = takes ? 'copy' : 'none'
+  overlay.hidden = !takes
 })
 addEventListener('dragleave', (event) => {
   // Null only when the pointer leaves the window, not when it crosses elements.
@@ -5592,7 +5622,7 @@ addEventListener('drop', (event) => {
   if (!bringsFiles(event)) return
   event.preventDefault()
   overlay.hidden = true
-  if (!ui || appFailed) return
+  if (!ui || appFailed || hold.active()) return
   // Taken now, because dropped data is gone after the event.
   const entries = [...(event.dataTransfer.items ?? [])].map((item) => item.webkitGetAsEntry?.()).filter(Boolean)
   const files = [...event.dataTransfer.files]
@@ -5635,11 +5665,11 @@ async function keepCurrent(name) {
   if (!(await store.keepVersion(name))) throw Error('Could not keep the current version.')
 }
 
-async function versions(effect, id) {
+async function versions(effect, id, wanted) {
   const { exports, handle } = ui
   try {
     if (effect === VERSIONS.restore) {
-      await restore(id)
+      await restore(id, wanted)
       return
     }
     if (effect === VERSIONS.compare) {
@@ -5670,11 +5700,13 @@ function enginePlan(material) {
 
 /**
  * Lets `enter` open something else in the store and in the app, with the sound off and the open song saved. Nothing else
- * is saved meanwhile.
+ * is saved meanwhile. Without a `title`, a panel of the page already shows that one has to wait.
  */
-async function switchSong(enter) {
+async function switchSong(enter, title = 'Opening the song…') {
   if (take || cellTake.active()) throw Error('Stop recording before you open another project.')
   restoring = true
+  // Also when nobody asked for it through `hold`. What is changed after this save would be in no song.
+  const end = hold.start(title)
   try {
     if (store.writable()) {
       await saveCurrent()
@@ -5730,6 +5762,7 @@ async function switchSong(enter) {
     audio.planChanged()
     midiOut.changed()
     folderCopies?.opened()
+    end()
     ui.wake()
   }
 }
@@ -5796,8 +5829,9 @@ async function variantTracks(id, name) {
   offerTracks(name, { json, samples })
 }
 
-async function restore(id) {
+async function restore(id, wanted) {
   const preview = await store.readVersion(id)
+  if (!wanted()) return
   if (!preview || !withHiddenApp((app) => loadInto(app, preview))) {
     throw Error('This version cannot be opened. Your project is unchanged.')
   }
@@ -5810,8 +5844,9 @@ async function restore(id) {
 // Several songs. The store keeps them; the app shows the list.
 
 /** A new song: from a template, numbered from 1, or else from the one that a person wants for every new song. */
-async function newSong(template) {
+async function newSong(template, wanted) {
   const own = template ? null : await ownTemplates.forNewSong()
+  if (!wanted()) return
   return own ? openTemplate(own.name, own.checked) : emptySong(template)
 }
 
@@ -5852,8 +5887,9 @@ async function catchIdea(what) {
   if (goes) await saveNow(true)
 }
 
-async function openSong(id) {
+async function openSong(id, wanted) {
   const json = await store.readSong(id)
+  if (!wanted()) return
   if (!json || !withHiddenApp((app) => loadInto(app, json))) {
     throw Error('This song cannot be opened. The one you have open is unchanged.')
   }
@@ -5880,10 +5916,10 @@ function buildSong(samples, build) {
   })
 }
 
-async function songs(effect, id) {
+async function songs(effect, id, wanted) {
   const { exports, handle } = ui
   try {
-    if (effect === SONGS.open) return await openSong(id)
+    if (effect === SONGS.open) return await openSong(id, wanted)
     if (effect === SONGS.take) {
       const tracks = await store.wholeSong(id)
       if (!tracks) throw Error('That song is no longer here.')
@@ -6269,7 +6305,7 @@ async function bringBack({ songs, templates, sounds, settings: values }, progres
     if (back !== store.song()) await store.openSong(back)
     const json = await store.project()
     if (json) replaceSong(json)
-  })
+  }, '')
   if (templates.length && !signal.aborted) problems.push(...await ownTemplates.bringAll(templates))
   if (sounds) mySounds.open(new File([sounds], 'Your own sounds'))
   if (values) {

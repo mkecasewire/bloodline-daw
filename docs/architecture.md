@@ -1565,6 +1565,9 @@ app_builtin_state(h, position_s: f64, playing: bool)      the built-in sound in 
 app_builtin_place(h, wish: u32, sample: u32) -> bool      hands over the sample of a wish, 0 gives it up; false if it is not wanted
 app_kits_coming(h, mut out: [u32]) -> u32         ids of the drum machines that wait for sounds of their kit; how many there are
 app_kits_finish(h, devices: [u32]) -> u32         asks again for the sounds they waited for when the page closed; how many
+app_sounds_coming(h, mut out: [u8]) -> u32       JSON of the sounds and phrases that are not placed yet; bytes needed, 0 without any
+app_sounds_finish(h, json: [u8]) -> u32          asks for them again on the next page, and names files that it cannot read; how many come
+app_escape(h)                                    does what Escape does, for Cancel on the card of `web/hold.js`
 app_samples(h, json: [u8]) -> bool               news of the person's sample folders; false and no change if it is damaged
 app_samples_marks(h, mut out: [u8]) -> u32       JSON of the stars and the sounds used last; bytes needed, writes only if `out` is large enough
 app_samples_marks_load(h, json: [u8]) -> bool    takes it back; false and no change if it is damaged
@@ -2157,6 +2160,10 @@ its audio. Nothing in the app opens it: it is there for a repair.
   all versions, made in one transaction. It goes on counting revisions, because those are the numbers of the versions.
 - A new project, the demo, a project file, a Live set and a REAPER project each get a song of their own, unless the open
   one is empty. `switchSong` in `web/main.js` saves the open song, and stays with it if that or the next one fails.
+- Whatever ends in another song goes through `hold.replace` (`web/hold.js`), from the click until the song is there. A dialog lies over
+  the page meanwhile, and controllers, dropped files and commands are refused, because an edit made then would be missing in the song
+  that comes. It has a Cancel until `switchSong` begins. What is added to the open song (a loop, a kit, a clip) is
+  an edit of the song as it is by then, so it holds nothing.
 - Effect `158` asks for the list, `159` opens a song, `160` copies, `161` renames to `app_song_name` and `162` deletes one,
   each with the number of the song. The host answers with `app_songs` and `{ open, rows: [{ id, name, changed, seconds,
   bytes }] }`, the last changed first; opening a song closes the panel instead.
@@ -2655,7 +2662,7 @@ samples and loads them again. Autosave waits meanwhile. Audio that arrives with 
 still belongs to the song before, so `keepLate` stores it there.
 
 While an Ableton set, a REAPER project, a DAWproject or the demo is imported, `web/strays.js` keeps its audio out of the open
-song. The app shows each file at once and `store.hold` plays it from memory. The new song and its audio are then stored in one
+song. The app shows each file at once and `store.hold` plays it from memory, but nothing can be changed (`web/hold.js`). The new song and its audio are then stored in one
 transaction, so an import that is stopped or cut off leaves nothing, except files that the open song uses by then. `store.importing`
 leaves the name of a set or REAPER project in `localStorage` meanwhile, and `store.cutOff` tells the next page about it, and about
 audio that the page before listed in the song but could not store.
@@ -3011,7 +3018,8 @@ in one worker. Which list shows, the open groups and the key belong to the windo
   Another project forgets all wishes.
 - A page that closes meanwhile notes in `localStorage` (`bloodline.unfinished`) what each imported sound was made from until its
   audio is stored, and the drum machines that wait for sounds. The next page makes those sounds before it opens the song,
-  and asks for the rest of the kits after it.
+  and asks for the rest of the kits after it. Sounds and phrases that were not placed yet are noted too (`app/unfinished.blood`) and
+  placed where they were dropped. A file of the person's own folders is only named, because the page may not read it again by itself.
 - New lists fit in as more groups of `BuiltinRow`.
 
 ### Kits of the drum machine

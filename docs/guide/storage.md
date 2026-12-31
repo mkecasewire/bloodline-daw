@@ -16,7 +16,8 @@ space, and deleting one never takes a recording that the other still needs. **De
 ![Open Project and choose Songs, just below Rename.](storage.png)
 
 **New project**, **Project › Load the demo song**, **Open file** and the imports from Ableton and REAPER
-start a new song. The one you had open stays in the list.
+start a new song. The one you had open stays in the list. While the new song is being made, a small window says so and nothing
+can be changed, so that no work ends up in the wrong song. Press **Cancel** to go on with the open one.
 
 ## Try a variant
 

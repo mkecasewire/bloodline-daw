@@ -210,7 +210,8 @@ export function connectHydrogen({ app, lend, pull, status, enqueue, buildSet }) 
     if (argument < 0) set = null
     else if (argument === 1) {
       const pending = set
-      enqueue(() => build(pending))
+      // A kit goes into the open song.
+      ;(pending?.kit ? enqueue : importSong)(() => build(pending))
     } else choose(argument > 1, argument === 3)
   }
 
