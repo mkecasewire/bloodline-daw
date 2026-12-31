@@ -52,6 +52,8 @@ export class ReferenceMonitor {
       this.bassR += this.low * (r - this.bassR)
       this.topL += this.high * (l - this.topL)
       this.topR += this.high * (r - this.topR)
+      // Leave an unfiltered mix at unity exactly as it came from the engine.
+      if (!wet && dry === 1 && !this.band && !this.wanted) continue
       const t = (i + 1) / n
       left[i] = band(this.band, l, this.bassL, this.topL) * (1 - t) + band(this.wanted, l, this.bassL, this.topL) * t
       right[i] = band(this.band, r, this.bassR, this.topR) * (1 - t) + band(this.wanted, r, this.bassR, this.topR) * t
