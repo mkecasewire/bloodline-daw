@@ -2,6 +2,7 @@
 // `settings` asks for the second; the others bring the recording once and then `hints` for each search.
 import { loadEngine } from './audio.js'
 import { CHUNK, instantiate, lend, pull, warp } from './wasm.js'
+import { fetchPart } from './late.js'
 
 /** Listens to a recording and returns the job, which `findBeats` takes. `beats_close` frees it. */
 export function hearBeats(x, { rate, channels }, progress = () => {}) {
@@ -63,7 +64,7 @@ async function load(bytes) {
 }
 
 async function beatsWasm() {
-  const response = await fetch(new URL('./beats.wasm', import.meta.url))
+  const response = await fetchPart(new URL('./beats.wasm', import.meta.url))
   if (!response.ok) throw Error(`beats.wasm could not be loaded (${response.status})`)
   return response.arrayBuffer()
 }

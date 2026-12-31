@@ -951,6 +951,7 @@ bl_plan(h, words: [f64]) -> u32                  0 accepted, otherwise an error 
 bl_sample_begin(h, id: u32, channels: u32, frames: u32) -> bool     channels 1 or 2, silent until written
 bl_sample_write(h, id: u32, channel: u32, at: u32, data: [f32]) -> bool
 bl_sample_drop(h, id: u32) -> bool
+bl_sample_release(h, id: u32) -> bool            drops it unless it still sounds: false then, and the host asks again
 bl_play(h, at_s: f64) -> bool
 bl_stop(h) -> bool
 bl_seek(h, at_s: f64) -> bool                    keeps playing if it was
@@ -2249,7 +2250,8 @@ is made once when the search opens; Enter on one tries and keeps it as that pane
   `setting_switch_name` ("Compressor, auto gain") and `device_switch` for effects. Tests find them with `switch_of`.
 - `step_app` (`app/focus_return.blood`) gives the focus back after Escape or a button named "Close…", "Cancel" or "Done": to the
   control that opened the panel, or to the one that lay closest to it. A panel needs nothing for that. Where a message moves
-  the focus itself, that counts.
+  the focus itself, that counts. What a click beside the panel gave the focus does not keep it, and `Model.follow_dock` opens nothing.
+- After a press on a place without a control, Tab goes on from the closest one (`web/blood-ui/from-here.js`).
 - A panel that stays open beside others uses `close_button`, whose name says what it closes.
 - Commands with `reach: .Line` are the keys of automation lanes and level lines (`app/line_keys.blood`, `range_commands`). They
   work only there, so they may be the same as others. `Model.on_lane_key` announces what a key did in a lane and joins moves in a
@@ -2549,7 +2551,9 @@ place in `track_rows` with a height of 0, as in a folded group, and `desk_tracks
 one rule: nothing hidden stays selected, and a hidden track on which an edit put the selected clips shows again. An edit that must
 reach hidden tracks goes through `asks_first`. None of it is in the project. The kept views belong to a song but not to its file:
 request `251` tells the page to take them with `app_track_views`, and `web/track-views.js` keeps them in the settings by the
-number of the song and gives them back through `app_use_track_views` after a song was opened.
+number of the song and gives them back through `app_use_track_views` after a song was opened. Folded tracks are kept in the same
+way (`app/kept_folds.blood`, request `431`), and so are the gaps in recordings (`app/recording_gaps.blood`): `web/recorder.js` counts them and
+the page gives them to `app_use_gaps`. Request `430` saves the files of `app_files_to_save`.
 
 `app/chord_name.blood` names chords for the editor and the panel to play. The kinds of `notes.Quality` come from there, and
 `MORE_CHORDS` adds the others. `name_held` tries every held key as the root and takes the cheapest reading in the key of the song.
@@ -4227,8 +4231,10 @@ person last reached the end of the page or pressed **Mark all as seen**; it begi
 Every setting of a device has a sentence or two in `catalog/explain.blood`; a test names those that lack one. The texts of the
 mixer and the clip are in `app/explain.blood`. While **Explain** is on, the status bar shows the text of the control under the
 pointer or the keyboard, and the control has it as its description. The bar is two lines high while the effects, an instrument,
-the mixer or a clip is open, so that nothing moves with the pointer. A new button gets its text with `teach`. The host keeps the
-choice in the setting `explain`; it is on until somebody turns it off.
+the mixer or a clip is open, so that nothing moves with the pointer. A new button gets its text with `teach`, and one in
+the title of a panel with `teach_title` (`app/explain_title.blood`), which adds the keys that its command has now. The tests list the
+other controls that still say nothing; these lists may only get shorter. The host keeps the choice in the setting `explain`; it is on
+until somebody turns it off.
 
 Some settings do nothing until another one has a certain value: the vowel while it moves by itself, the rate of an LFO that
 follows the song. `catalog/waits.blood` has a table of them. Such a control is paler but can still be moved, its automation,
@@ -4290,6 +4296,9 @@ the song" exports to memory and measures those bytes on the main thread. Audio d
 `web/uploads.js` chooses the next chunk: always from the sample that the playhead reaches first, so Play starts with what is there. Each sample is
 written from its start on, and about 128 MB of decoded samples wait on the page. A recording that no plan has used for 30
 seconds is dropped from the audio thread at the next plan, so what was deleted does not pile up; undo has it read again.
+The worklet lets go of a dropped sample only when nothing sounds with it any more, asking `bl_sample_release` ten times a second:
+a cell whose recording was replaced finishes its round, and a deleted clip its fade. If the engine has no room for
+a new sample, those go at once.
 With the first plan the page also starts the engine, while the AudioContext is still suspended, so plan and samples are there before the first Play.
 Only a gesture resumes the context.
 Projects and decoded samples are kept in IndexedDB. Browsers end its writes when a page closes, so changes that are not in it
@@ -4371,6 +4380,14 @@ page. A panel, an import or an export that the first picture does not need belon
 the first call. The service worker stores all files on the first visit, so these work offline too. The page holds the hashes of the
 scripts that come later, so it never runs one of a newer version. What needs data of a browser event, such as dropped files, has to
 take it before it waits for a script.
+
+On the first visit the page shows how much of `app.wasm` has come. `web/app-module.js` counts the bytes against the size that the build
+writes into the page. If the connection ends, or nothing comes for 20 seconds, the page says so and has a button to reload. Then the
+engine is fetched, because Play needs it next, and only after it all other files, for use without a network.
+
+Until those are stored, a part that is needed later may not arrive. Whatever loads one goes through `web/late.js`, so that the person reads
+what to do instead of the browser's words: `arrive` for a script or a worklet, `fetchPart` for a wasm file, `workerFault` in `onerror` of a
+worker. None of them keeps a failure, so the next click tries again.
 
 ### What the page may do
 

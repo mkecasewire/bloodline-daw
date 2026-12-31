@@ -639,7 +639,8 @@ priv fn Engine.activate(mut e: Engine) {
     e.swap_left = if live && e.crossfade { e.swap_frames() } else { 0 }
 }
 
-/// Adds an empty sample, or replaces the one with this id.
+/// Adds an empty sample, or replaces the one with this id. One that still sounds keeps what it has until that is written
+/// anew, if it is as long as before: undo sends the same recording again.
 pub fn Engine.begin_sample(mut e: Engine, id: u32, channels: u32, frames: u32) -> bool {
     if channels == 0 || channels > 2 || frames == 0 { return false }
     let n = frames.to_u64()
@@ -648,6 +649,7 @@ pub fn Engine.begin_sample(mut e: Engine, id: u32, channels: u32, frames: u32) -
         if s.id != id { pool += s.frames * s.channels.len() }
     }
     if pool > MAX_POOL { return false }
+    if e.samples.any({ s => s.id == id && s.frames == n && s.channels.len() == channels.to_u64() }) && e.still_sounds(id) { return true }
     e.samples.retain { s => s.id != id }
     e.room_changed(id)
     let data: Vec<Vec<f32>> = []
@@ -695,6 +697,20 @@ pub fn Engine.drop_sample(mut e: Engine, id: u32) -> bool {
     e.link()
     true
 }
+
+/// Forgets a sample that the song no longer has, unless what was deleted or replaced still sounds. False while it does.
+pub fn Engine.release_sample(mut e: Engine, id: u32) -> bool {
+    if e.still_sounds(id) { return false }
+    let _ = e.drop_sample(id)
+    true
+}
+
+/// Whether the song plays a sample, also in a fade or in the last round of a cell.
+priv fn Engine.still_sounds(e: Engine, id: u32) -> bool {
+    e.cell_sounds(id) || (e.playing && (e.current.plays(id) || (e.swap_left > 0 && e.old.plays(id))))
+}
+
+priv fn Mix.plays(m: Mix, id: u32) -> bool { m.plan.clips.view_of().any({ c => c.sample == id }) }
 
 /// Resolves clips and instruments to samples after either changed, so rendering never searches.
 priv fn Engine.link(mut e: Engine) {

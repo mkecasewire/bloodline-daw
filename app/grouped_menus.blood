@@ -212,6 +212,7 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Clip, "Takes", "Cover a word…", "Cover a word…")
     (.Clip, "Takes", "Sound like this one…", "Sound like this one…")
     (.Clip, "Takes", "Match the timing…", "Match the timing…")
+    (.Clip, "Takes", "Next gap in the recording", "Go to the next gap in the recordings")
 
     (.Empty, "", "Paste", "Paste")
     (.Empty, "", "New note clip", "New note clip")
