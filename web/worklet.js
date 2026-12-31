@@ -182,9 +182,6 @@ class Player extends AudioWorkletProcessor {
         this.turnPlayed()
         this.quiet = false
         return
-      case 'pedal':
-        if (this.played?.track === message.track && Number.isFinite(message.value)) this.played.stream.pedal(message.value)
-        return
       case 'express':
         x.bl_express(handle, message.track, message.pitch, message.bend, message.brightness, message.pressure)
         return
@@ -197,6 +194,13 @@ class Player extends AudioWorkletProcessor {
           this.wheels = message
           this.turnPlayed()
         }
+        return
+      }
+      case 'pedal': {
+        const { track, value } = message
+        if (!Number.isInteger(track) || track <= 0 || track > 0xffffffff || !Number.isFinite(value)) return
+        if (this.played?.track === track) this.played.stream.pedal(value)
+        if (!message.streamOnly && x.bl_pedal(handle, track, value)) this.quiet = false
         return
       }
       case 'launch':

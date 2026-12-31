@@ -184,6 +184,8 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
   let streams = 0
   let lead = 0
   let failed = false
+  // Whether the engine was started before any gesture asked for sound.
+  let prepared = false
   let sender = null
   let changed = false
   let seq = 0
@@ -596,7 +598,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     /** A pedal can go down before the first key opens the stream. */
     pedal(track, value) {
       pedal = { type: 'pedal', track, value }
-      if (played?.track === track) sendLive(pedal)
+      sendLive(pedal)
     },
 
     wheels(track, bend, modulation, pressure) {
@@ -612,7 +614,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
       played = { id: ++streams, track: stream.track }
       lead = Math.max(lead, this.blocks())
       sendLive({ type: 'played', id: played.id, lead, ...stream }, [stream.port])
-      if (pedal?.track === stream.track && pedal.value) sendLive(pedal)
+      if (pedal?.track === stream.track && pedal.value) sendLive({ ...pedal, streamOnly: true })
     },
 
     /** How many blocks the browser asks for at once. None of them can wait for the companion. */
@@ -721,7 +723,10 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     /** Replaces the arrangement and loads the samples it is the first to use. */
     planChanged() {
       changed = true
-      if (port) sender.update()
+      if (port) return sender.update()
+      // The engine, the plan and the samples are there before the first Play. An error is reported by the gesture that tries again.
+      if (!prepared) open().catch(() => {})
+      prepared = true
     },
 
     /** Where the engine is in the song now, in seconds. What is heard may be a little behind. Without reports it stands still. */

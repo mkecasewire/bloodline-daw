@@ -81,6 +81,8 @@ test('a MIDI keyboard plays without the switch, with its pedal, and ends when it
   assert.deepEqual(notes[0], { type: 'on', pitch: 60, velocity: 1, time: 1.5, track: 3, source: 'midi' })
   midi([0xb0, 64, 0])
   assert.deepEqual(take(), ['3 60 0 false'])
+  // The instrument hears of the pedal itself, for sounds that it plays with it.
+  assert.deepEqual(seen.pedals, [[3, 1], [3, 0]])
   // Two keyboards on one pitch: the last to let go ends the note.
   live.useKeys(true)
   midi([0x90, 60, 127])
