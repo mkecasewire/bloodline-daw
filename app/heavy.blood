@@ -69,7 +69,7 @@ pub fn Model.check_heavy(mut m: Model) {
     let open = m.menu is .Heavy
     if open != m.heavy.watching {
         m.heavy.watching = open
-        m.ask(253, if open { 1.0 } else { 0.0 })
+        m.ask(293, if open { 1.0 } else { 0.0 })
         if !open { m.heavy.rows.clear() }
     }
     if open && m.song.revision() != m.heavy.revision { m.rank_effects() }

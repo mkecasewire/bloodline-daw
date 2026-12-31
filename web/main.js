@@ -111,7 +111,7 @@ const EFFECT = {
   chooseScala: 188,
   loadSampled: 178,
   measure: 14,
-  showLoad: 253,
+  showLoad: 293,
   measureFile: 15,
   mixJob: 250,
   watch: 227,

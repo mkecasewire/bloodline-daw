@@ -2592,7 +2592,7 @@ converted when idle.
 
 ### What is heavy?
 
-Request 253 asks for the already measured engine load in meter reports (1 on, 0 off). No extra timer runs in the worklet.
+Request 293 asks for the already measured engine load in meter reports (1 on, 0 off). No extra timer runs in the worklet.
 The page sends `app_measured` kind 2 five values, each −1 while unknown. They are the fraction of real time spent rendering in
 the last full second, the AudioContext underrun count since Play, and the three latest song positions in seconds where the
 page saw that counter rise. It reads the counter at Play and Stop and while the panel is open. Per-effect shares are estimates
