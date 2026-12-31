@@ -16,13 +16,14 @@ else if (process.platform === 'win32' && process.env.LOCALAPPDATA) app.setPath('
 
 protocol.registerSchemesAsPrivileged([{ scheme: 'bloodline', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, codeCache: true } }])
 
-let window
+let window, serveOpened
 const ours = (url) => url === ORIGIN || url?.startsWith(`${ORIGIN}/`)
 const refused = () => new Response('Not found', { status: 404 })
 
 /** A file of the site, and nothing outside it. */
 async function serve(request) {
   const { host, pathname } = new URL(request.url)
+  if (host === 'app' && pathname.startsWith('/open/')) return serveOpened(request)
   let file
   try { file = resolve(SITE, `.${pathname === '/' ? '/index.html' : decodeURIComponent(pathname)}`) } catch { return refused() }
   if (host !== 'app' || !file.startsWith(SITE + sep) || !existsSync(file)) return refused()
@@ -65,6 +66,7 @@ function open() {
 
 if (!app.requestSingleInstanceLock()) app.quit()
 else {
+  serveOpened = require('./files.cjs')(app, answer, () => window?.webContents)
   app.on('second-instance', () => {
     if (window?.isMinimized()) window.restore()
     window?.focus()

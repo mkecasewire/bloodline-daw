@@ -843,7 +843,7 @@ test "only a project the browser could not save is left after a question" {
 test "a project file opens at once only when nothing would be lost" {
     let h = open_surface(1440.0, 900.0, false)
     app_file_ready(h)
-    assert app_effect(h) == 26 && app_effect(h) == 0
+    assert app_file_pending(h) && app_effect(h) == 26 && app_effect(h) == 0 && !app_file_pending(h)
     let data: Vec<f32> = [0.5f32 for _ in 0..16000]
     let id = app_import_begin(h, std.bytes.of_str("loop"), 8000.0, 1, 16000)
     assert app_import_feed(h, id, data, data) && app_import_end(h, id, 400.0, 200.0)
@@ -851,7 +851,7 @@ test "a project file opens at once only when nothing would be lost" {
     assert app_effect(h) == 26
     app_host_state(h, 2, 0, 0.0)
     app_file_ready(h)
-    assert app_effect(h) == 0
+    assert app_effect(h) == 0 && app_file_pending(h)
     app_file_saved(h, app_revision(h))
     app_file_ready(h)
     assert app_effect(h) == 26
