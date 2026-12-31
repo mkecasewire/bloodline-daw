@@ -128,10 +128,14 @@ function runParams(source, body) {
       })
       made = `pick(${value(head.slice(6))}, [${arms}])`
     } else if (head.startsWith('if ')) {
-      const other = block(rest, 0)
-      assert.match(other.head, /^\s*else\s*$/)
-      made = `(${value(head.slice(3))} ? ${value(inside)} : ${value(other.inside)})`
-      rest = rest.slice(other.end)
+      made = `(${value(head.slice(3))} ? ${value(inside)} : `
+      for (let more = true; more; ) {
+        const other = block(rest, 0)
+        const [, next] = /^\s*else(?: if (.+))?\s*$/.exec(other.head)
+        made += next ? `${value(next)} ? ${value(other.inside)} : ` : `${value(other.inside)})`
+        rest = rest.slice(other.end)
+        more = !!next
+      }
     } else {
       made = `({${value(inside)}})`
     }
