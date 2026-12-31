@@ -1,5 +1,6 @@
 // Plays tracks on synths and drum machines outside the computer. See "Hardware synths" in docs/architecture.md.
 import { outputDelay, outputTimestamp } from './output-time.js'
+import { roundAt } from './played-stream.js'
 
 /** What the app hears about MIDI outputs; the numbers of `app_midi_outputs`. */
 export const ACCESS = { unknown: 0, refused: 1, allowed: 2 }
@@ -26,11 +27,12 @@ const key = (pitch) => Number.isInteger(pitch) && pitch >= 0 && pitch <= 127
 const byte = (value) => Math.max(0, Math.min(127, Math.round(value) || 0))
 
 /**
- * The value of a curve of times and values by turns, straight between its points and flat outside. With `round`, the time it
- * repeats from and how long that takes, it has no end.
+ * The value of a curve of times and values by turns, straight between its points and flat outside. With `round`, as `roundAt`
+ * takes it, parts of it repeat.
  */
 export function valueAt(points, x, round) {
-  if (round && x > round[0]) x = round[0] + ((x - round[0]) % round[1])
+  const part = round && roundAt(round, x)
+  if (part) x = part.from + ((x - part.from) % part.length)
   let low = 0
   let high = points.length / 2
   // The last point at or before x: of two at one time, the second counts from there on.

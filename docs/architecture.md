@@ -172,7 +172,9 @@ of cells, by their place among those and in beats. An export leaves 4, 7 and all
 `what = 9 + 3 * cell + k` is the automation of the cell at place `cell`, for a track (`k` 0), device (1) or send (2), in beats. Its first pair holds
 its own length or 0, and the row of its track.
 With 2^32 added to `param`, a lane with `what` 0 to 2 repeats: its first pair is no point, but the second from which on it goes round and
-the seconds of one round, at least 0.001. Macros that move by themselves make such lanes, so the launcher can play them without an end.
+the seconds of one round, at least 0.001. With n times 2^32, n - 1 parts before that repeat too, in order: two pairs for each follow the first
+one, with the second it begins, the seconds of a round, the second it ends and 0. Of each part the points are only those of its first
+round. Macros that move by themselves make such lanes, so the launcher can play them without an end.
 Lane edits require a whole plan with a new material number.
 A device that is switched off has no lanes. Every lane has at least one point. Times increase, with two equal times allowed for a jump. The first value
 ends the incoming line and the second applies from that time on. Outside the points the endpoint values hold.
@@ -328,8 +330,9 @@ Songs from before have 4 settings, or 13 with eight sliders; the count is what t
   moved control where its macro has it, and drops macros that move nothing any more. The engine knows no macros:
   `heard_lanes` turns the lane of a macro into lanes of what it moves, except where that has a lane of its own.
   A macro can have a motion. It is worked into the same lanes: 32 pieces a round, and two points where it jumps. In a plan the lanes
-  repeat (`macro_repeat`) from the first round behind the macro's own points and the last change of the tempo; random values do so
-  after 256 rounds or 4,096 beats, whichever is less. What `MACRO_POINTS` leaves no room for rests just before the part that repeats.
+  repeat (`macro_cycles`) from the first round behind the macro's own points and the last change of the tempo; random values do so
+  after 256 rounds or 4,096 beats, whichever is less. If `MACRO_POINTS` leave no room for
+  all before that, they repeat there too, from each change to the next (`macro_cycles`).
   Plugins and hardware synths repeat in the same way (`round_lanes`); a freeze, and what a lane does to notes and layers, gets lanes
   with an end (`macro_end`, `live_end`).
 - The crossfader (`session/crossfader.blood`, since version 68) is a control of the main track, `crossfader()`, from 0 for A to 1 for B, so

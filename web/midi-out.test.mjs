@@ -86,6 +86,9 @@ test('a curve is straight between its points and jumps where two share a time', 
   assert.deepEqual([0, 1.5, 2, 2.5, 9].map((x) => valueAt(xs, x)), [0, 5, 50, 55, 60])
   // One with a round never ends.
   assert.deepEqual([1, 2, 2.5, 4002.5].map((x) => valueAt([0, 9, 1, 0, 3, 10], x, [1, 2])), [0, 5, 7.5, 7.5])
+  // Before its end it can have parts that repeat too: here each second from 1 to 5.
+  const parts = [6, 1, 1, 1, 5]
+  assert.deepEqual([0.5, 1.5, 4.5, 5, 5.5, 9.5].map((x) => valueAt([0, 0, 1, 0, 2, 10, 5, 50, 6, 60, 7, 70], x, parts)), [0, 5, 5, 50, 55, 65])
 })
 
 test('every note goes out ahead with its own time', async () => {

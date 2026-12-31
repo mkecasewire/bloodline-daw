@@ -286,29 +286,29 @@ priv fn is_plugin(devices: [Device], id: u32) -> bool { devices.any({ d => d.id 
 // How far the lanes of moving macros go: to a beat, or in a plan, where they repeat, through the part that does.
 priv enum Reach { Until { beat: f64 }, Repeat { bpm: Tempo } }
 
-priv fn Reach.end(r: Reach, motion: Motion, points: [Point]) -> f64 {
+priv fn Reach.end(r: Reach, points: [Point]) -> f64 {
     match r {
         .Until { beat } => std.f64.min(MAX_BEATS, std.f64.max(128.0, std.f64.max(beat, if points.is_empty() { 0.0 } else { points[points.len - 1].beat })))
-        .Repeat { bpm } => if macro_repeat(motion, points, bpm) is .Some((from, beats)) { from + beats } else { MAX_BEATS }
+        .Repeat { .. } => MAX_BEATS
     }
 }
 
-// From which beat a lane of `without_macros` repeats, and how many beats, if a moving macro made it. `i` is the row of the
+// Where a lane of `without_macros` repeats, if a moving macro made it, as `macro_cycles` says. `i` is the row of the
 // track, or their number for the main track.
-priv fn repeat_of(p: Project, i: u64, target: u32, param: u32) -> Option<(f64, f64)> {
+priv fn repeat_of(p: Project, i: u64, target: u32, param: u32) -> Vec<Cycle> {
     let main = i == p.tracks.len()
     let motions: view Vec<Motion> = if main { p.main_motions } else { p.tracks[i].motions }
-    if !motions.view_of().any({ x => x.param >= MACRO }) { return .None }
+    if !motions.view_of().any({ x => x.param >= MACRO }) { return [] }
     let lanes: view Vec<Lane> = if main { p.main_lanes } else { p.tracks[i].lanes }
-    if lanes.view_of().any({ l => l.target == target && l.param == param }) { return .None }
+    if lanes.view_of().any({ l => l.target == target && l.param == param }) { return [] }
     let macros: view Vec<Macro> = if main { p.main_macros } else { p.tracks[i].macros }
     for m in macros {
         if !m.moves.view_of().any({ x => x.target == target && x.param == param }) { continue }
-        let .Some(motion) = motion_in(motions, MACRO + m.slot) else { return .None }
+        let .Some(motion) = motion_in(motions, MACRO + m.slot) else { return [] }
         let own = lanes.find_index({ l => l.target == 0 && l.param == MACRO + m.slot })
-        return if own is .Some(k) { macro_repeat(motion, lanes[k].points, p.bpm) } else { macro_repeat(motion, [], p.bpm) }
+        return if own is .Some(k) { macro_cycles(motion, straightened(lanes[k].points), p.bpm) } else { macro_cycles(motion, [], p.bpm) }
     }
-    .None
+    []
 }
 
 // The lanes that are heard: those of the track, and in place of those of macros one for each control that has none of its own.
@@ -319,7 +319,11 @@ priv fn heard_lanes(lanes: Vec<Lane>, macros: Vec<Macro>, devices: Vec<Device>, 
         let own = lanes.find_index({ l => l.target == 0 && l.param == MACRO + m.slot })
         let moving = motion_in(motions, MACRO + m.slot)
         let points: Vec<Point> = if own is .Some(i) { straightened(lanes[i].points) } else { [] }
-        let xs = if moving is .Some(motion) { macro_motion(m, motion, points, reach.end(motion, points), reach is .Repeat { .. }) } else { points }
+        let xs = if moving is .Some(motion) {
+            let cycles: Vec<Cycle> = if reach is .Repeat { bpm } { macro_cycles(motion, points, bpm) } else { [] }
+            let end = if cycles.is_empty() { reach.end(points) } else { cycles[cycles.len() - 1].from + motion.period() }
+            macro_motion(m, motion, points, end, cycles)
+        } else { points }
         for x in m.moves {
             if lanes.view_of().any({ l => l.target == x.target && l.param == x.param }) { continue }
             let slider = slider_in(devices, x.target, x.param)
