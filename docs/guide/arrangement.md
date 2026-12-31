@@ -394,7 +394,7 @@ The second gives you a synth. **New note clip** starts a [part to edit](notes.md
 
 Drag a track name on the right to reorder the rows. Drag the bottom edge of
 a track header to change its height. The triangle before the name folds the
-row. Alt-click it to fold or open all the rows. Double-click the name for effects.
+row. Alt-click it to fold or open all the rows. While all are folded, new tracks come folded too. Double-click the name for effects.
 
 Right-click a track name or open its small menu.
 
