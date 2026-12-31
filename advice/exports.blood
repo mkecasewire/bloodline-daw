@@ -186,3 +186,64 @@ pub fn advice_clashes(h: u64, mut out: [u8]) -> u32 {
 /// Release an unfinished or completed check.
 @export("advice_close")
 pub fn advice_close(h: u64) -> bool { std.hot.try_box_drop<Check>(h) }
+
+// Listening for a first balance, with the same calls as a check so that one worker serves both.
+priv struct Balancing {
+    rate: f32
+    ear: Option<Ear> = .None
+    heard: Vec<Heard> = []
+}
+
+/// Starts listening for a first balance.
+@export("advice_balance_open")
+pub fn advice_balance_open(rate: f32) -> u64 {
+    if !(rate >= 8000.0 && rate <= 192000.0) { return 0 }
+    std.hot.box_new<Balancing>(Balancing { rate })
+}
+
+/// Starts the main mix (id zero) or a track. The edges are not used.
+@export("advice_balance_begin")
+pub fn advice_balance_begin(h: u64, id: u32, _edges: [f64]) -> bool {
+    let .Some(b) = std.hot.try_box_take<Balancing>(h) else { return false }
+    defer { std.hot.box_put<Balancing>(h, move b) }
+    if b.ear.is_some() || b.heard.len() >= 257 { return false }
+    b.ear = Ear.new(b.rate, id)
+    b.ear.is_some()
+}
+
+/// Takes the next stereo block.
+@export("advice_balance_feed")
+pub fn advice_balance_feed(h: u64, left: [f32], right: [f32]) -> bool {
+    let .Some(b) = std.hot.try_box_take<Balancing>(h) else { return false }
+    defer { std.hot.box_put<Balancing>(h, move b) }
+    let .Some(ear) = std.mem.replace(mut b.ear, .None) else { return false }
+    let ok = ear.feed(left, right)
+    b.ear = .Some(move ear)
+    ok
+}
+
+/// Ends the current stream.
+@export("advice_balance_finish")
+pub fn advice_balance_finish(h: u64) -> bool {
+    let .Some(b) = std.hot.try_box_take<Balancing>(h) else { return false }
+    defer { std.hot.box_put<Balancing>(h, move b) }
+    let .Some(ear) = std.mem.replace(mut b.ear, .None) else { return false }
+    b.heard.push((move ear).finish())
+    true
+}
+
+/// What was heard as UTF-8 JSON. Returns the byte count and only writes when the full result fits.
+@export("advice_balance_report")
+pub fn advice_balance_report(h: u64, mut out: [u8]) -> u32 {
+    let .Some(b) = std.hot.try_box_take<Balancing>(h) else { return 0 }
+    defer { std.hot.box_put<Balancing>(h, move b) }
+    let json = std.json.encode(b.heard)
+    if json.len() <= out.len() {
+        for i in 0..json.len() { out[i] = json.byte(i) }
+    }
+    json.len().to_u32()
+}
+
+/// Releases it, finished or not.
+@export("advice_balance_close")
+pub fn advice_balance_close(h: u64) -> bool { std.hot.try_box_drop<Balancing>(h) }

@@ -231,12 +231,17 @@ pub fn Session.set_cycle(mut s: Session, cell: u32, device: u32, sample: u32, se
     true
 }
 
+/// The ordinary tracks with a plugin in use. A launcher holds thousands of cells on few tracks, so look here before asking
+/// about each cell.
+pub fn Session.plugin_tracks(s: Session) -> Vec<u32> { [t.id for t in s.p.tracks if last_plugin(s.p, t.id).is_some()] }
+
 /// The cells on tracks with plugins as JSON, in the order of the project.
 pub fn Session.plugin_cells(s: Session) -> str {
     let rows: Vec<CellRow> = []
+    let tracks = s.plugin_tracks()
     for c in s.p.cells {
         let .Some(x) = c.clip else { continue }
-        if last_plugin(s.p, c.track).is_none() { continue }
+        if !tracks.contains(c.track) { continue }
         let playing = if s.pace > 0.0 { s.pace } else { s.p.bpm.start() }
         let row = row_tempo(s.p, c.row)
         let preferred = if row > 0.0 { row } else { playing }

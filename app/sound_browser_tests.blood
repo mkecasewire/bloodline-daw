@@ -35,7 +35,8 @@ test "the search finds names and groups, in one instrument or in all" {
     assert shown_names(r.m).len() == 15 && shown_names(r.m)[0] == "Choir" && shown_names(r.m).contains("One singer")
     r.press_button("Group Drums")
     let drums = shown_names(r.m)
-    assert drums.len() == (sound_count(catalog.DRUMS) + sound_count(catalog.DRUM_SYNTH) + sound_count(catalog.ACOUSTIC_KIT)).to_u64()
+    assert drums.len() == (sound_count(catalog.DRUMS) + sound_count(catalog.DRUM_SYNTH) + sound_count(catalog.ACOUSTIC_KIT)).to_u64() + 2
+    assert drums.contains("Tuned electric tom") && drums.contains("Dry wood tick")
     assert drums.contains("Studio kit") && drums.contains("Tight kit")
     for kit in 0..catalog.KIT_COUNT { assert drums.contains(catalog.kit_name(kit)) }
     search_for(mut r, "organ")
