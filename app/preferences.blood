@@ -52,6 +52,8 @@ pub struct Prefs {
     pub room: f64 = -1.0
     pub kept: Kept = .Unknown
     pub copies: FolderCopies = FolderCopies {}
+    /// Whether there are settings from before a file was brought in.
+    pub settings_kept: bool = false
     pub companion: Companion = .Looking
     pub system: System = .Unknown
     /// Whether the browser is Firefox, which keeps some keys for itself.
@@ -128,7 +130,7 @@ pub fn preferences_h(m: Model) -> f64 {
         let extra = if rows > 1 { (rows - 1).to_f64() * 30.0 } else { 0.0 }
         return H + 64.0 + extra
     }
-    if m.menu is .Preferences { page: .Files } { return H + 62.0 }
+    if m.menu is .Preferences { page: .Files } { return H + if m.prefs.settings_kept { 94.0 } else { 62.0 } }
     std.f64.max(std.f64.max(std.f64.max(H, 130.0 + ITEM_H * (m.prefs.names.len() + 1).to_f64()), controllers_page_h(m)), sync_h(m.sync))
 }
 
@@ -286,7 +288,7 @@ priv fn files_page(mut v: ui.View<Msg>, p: Prefs) {
         }
     }
     folder_copies_buttons(mut v, p.copies)
-    settings_file_buttons(mut v, TEXT_X, 314.0)
+    settings_file_buttons(mut v, TEXT_X, 314.0, p.settings_kept)
 }
 
 // Written before the controls of the page, because text after them is not painted.

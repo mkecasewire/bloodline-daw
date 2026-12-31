@@ -56,6 +56,19 @@ const settingsFile = `(async () => {
   dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }))
 })()`
 
+// Presses a button of the panel of the file of settings, waits until that is done, and closes it.
+const inSettingsPanel = (button) => `(async () => {
+  const find = async (name) => {
+    for (;;) {
+      const found = [...document.querySelectorAll('#settings-file button')].find((one) => one.textContent === name)
+      if (found) return found
+      await new Promise((done) => setTimeout(done, 20))
+    }
+  }
+  ;(await find('${button}')).click()
+  ;(await find('Close')).click()
+})()`
+
 // A game controller that holds a chord, bends it and moves a setting, which this computer lacks.
 const heldController = `navigator.getGamepads = () => [{
   index: 0, connected: true, mapping: 'standard', timestamp: 0, axes: [0.6, 0, 0.3, 0],
@@ -194,6 +207,7 @@ export const PANELS = [
   ...['Audio', 'Appearance', 'Keyboard', 'Files', 'Plugins', 'Controllers', 'Sync'].map((page) => panel('preferences ' + page, 'Preferences: ' + page)),
   panel('second output', 'Second output…'),
   panel('file of settings', { run: settingsFile }),
+  { name: 'going back to the settings from before', open: [{ run: settingsFile }, { run: inSettingsPanel('Bring in') }, 'Go back to the settings from before a file…'], after: [{ run: `document.getElementById('settings-file')?.close()` }, 'Go back to the settings from before a file…', { run: inSettingsPanel('Go back') }] },
   panel('keys of another program', 'Preferences: Keyboard', { click: 'Start from the keys of…' }),
   { name: 'preferences Sync with devices', open: [{ run: midiPorts }, 'Preferences: Sync', { click: 'Turn on' }], after: ['Preferences: Sync', { click: 'Turn off' }, unplugged] },
   { name: 'preferences Sync with timecode', open: [{ run: midiPorts }, 'Ruler: Time', 'Preferences: Sync', { click: 'Turn on' }, { click: 'MIDI timecode' }, { click: '29.97 drop' }], after: ['Preferences: Sync', { click: 'MIDI clock' }, { click: 'Turn off' }, unplugged, 'Ruler: Bars'] },

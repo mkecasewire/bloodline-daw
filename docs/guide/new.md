@@ -8,6 +8,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 
 ## 31 December 2026
 
+- **Go back after bringing in settings.** Your own settings are kept before a file from another computer changes them, and you see what is there now
+  and what will come. [Preferences: Files](app) Read more in [Saving and backups](storage.md).
 - **Use your VST3 plugins on a Mac or on Linux.** The Bloodline Companion can now be downloaded for macOS 11 or newer and for Ubuntu, Fedora and Arch
   too, and finds the plugins made for that system. Read how to open it the first time in [Plugins](plugins.md).
 - **Make a clean version for the radio.** Drag over a word and put silence, a tone, the word backwards, a dull version or the music alone

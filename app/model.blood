@@ -549,6 +549,7 @@ pub enum Msg {
     KeepStorage
     FolderCopies { action: CopiesAction }
     SettingsFile { bring: bool }
+    SettingsBack
     /// Starts the companion app, which has told Windows where it is.
     StartCompanion
     /// Opens the page to download the companion app from.

@@ -12,7 +12,8 @@ const PICTURE_TRACKS = 12
 const PICTURE_CLIPS = 12
 
 const blank = () => ({ next: 1, rows: [] })
-const explain = (error) =>
+/** Why something could not be stored, as the end of a sentence. */
+export const explain = (error) =>
   (error?.name === 'QuotaExceededError' ? 'the browser has no storage space left for this site' : error?.message || 'the browser stopped it').replace(/\.?$/, '.')
 
 function openDatabase() {
@@ -324,12 +325,19 @@ export function createOwnTemplates({ request, list, song, json, sample, make, ch
     rows: () => storage.rows(),
     file: async (id) => (await whole(id)).blob,
 
-    /** Adds templates of a backup to those here. Resolves to what could not be added, as sentences. */
-    async bringAll(templates) {
+    /** Takes one away again. */
+    async remove(id) {
+      await storage.remove(id)
+      await tell()
+    },
+
+    /** Adds templates of a backup to those here, their names to `added`. Resolves to what could not be added, as sentences. */
+    async bringAll(templates, added = []) {
       const problems = []
       for (const { name, file } of templates) {
         try {
-          await bring(name, file)
+          const kept = await bring(name, file)
+          if (kept !== null) added.push(kept)
         } catch (error) {
           problems.push(`The template “${name}” was not brought back: ${explain(error)}`)
         }

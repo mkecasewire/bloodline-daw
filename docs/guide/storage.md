@@ -81,16 +81,28 @@ Shortcuts, colours and the like belong to one browser. Take them along in a file
 
 1. Open **Preferences** and click **Files**, then **Save my settings…**. You get one `.bloodsettings` file.
 2. On the other computer, click **Bring in settings…** in the same place, or drop the file into Bloodline.
-3. Tick what you want and click **Bring in**. Each line says what it would replace. If you made something of your own there, such as
-   other shortcuts, its line starts without a tick. What you leave out stays as it is.
+3. Tick what you want and click **Bring in**. Each line says what is there now and what will come. If you made something of your own
+   there, such as other shortcuts, its line starts without a tick. What you leave out stays as it is.
 
 The file has your shortcuts, theme, own colours, size and language, the heights of the editors, favourites, the metronome, controllers,
 grooves, names of keys, and your own sounds and templates with their recordings. Sounds, templates, grooves and names of keys join the
 ones you have.
 
 Your songs are not in it: use **Back up all songs…** for those. It also leaves out the pairing with the companion app, folders, and the
-sound devices of the computer. Pair and choose them again. A controller is found by its name when you connect it.
+sound devices of the computer. Pair and choose them again. What you assigned to a controller waits until
+one of that name is connected. It does not take the place of anything you have assigned on it since.
 A damaged file changes nothing. If the file is from a newer Bloodline, the window names what this one cannot use.
+
+## Go back to how it was
+
+Before anything changes, Bloodline keeps your present settings in this browser. If there is no room for them, it brings nothing in and
+says so. From then on, **Go back to how it was…** stands below **Bring in settings…**. It shows what would change; click **Go back**.
+
+- The parts that you had brought in are as before the file again, also where you have changed them since. Other parts stay as they are.
+- The sounds, templates, grooves and names of keys that came with the file go away. Those you made or changed since stay.
+- After several files, it goes back one file at a time, the last one first, until you are at the settings from before the first.
+
+The button stays until you have gone back all the way. If you clear the data of the browser, the way back is gone too.
 
 ## Check a backup
 
