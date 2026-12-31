@@ -36,6 +36,7 @@ import { createSwells } from './swell-before.js'
 import { createHearNotes } from './hear-notes.js'
 import { createClipPitch } from './clip-pitch.js'
 import { createFindLoop } from './find-loop.js'
+import { createLineUp } from './line-up.js'
 import { createSampleLend } from './sample-lend.js'
 import { createSlicing } from './slice-worker.js'
 import { createSupport } from './support.js'
@@ -923,71 +924,7 @@ function changeVideo(name, text, ...rest) {
 }
 clipJobs.register('effect', new URL('./process-worker.js', import.meta.url))
 const beats = connectBeats({ ui: () => ui, store, jobs: clipJobs, report: show, preview: () => audio.preview, select: selectPreview })
-let alignWorker = null
-let alignTurn = 0
-function cancelAlign() {
-  alignTurn++
-  alignWorker?.terminate()
-  alignWorker = null
-}
-async function readAlignClip(clip) {
-  const { exports: x, handle } = ui
-  const [sample, offset, dur] = pull(x, Float64Array, (ptr, n) => x.app_clip_source(handle, clip, ptr, n))
-  const found = sample && await store.sample(sample)
-  if (!found) throw Error('The recording for one of the clips is missing.')
-  return { id: clip, rate: found.rate, channels: found.channels.map((data) => data.slice()), offset, dur }
-}
-async function startAlign() {
-  cancelAlign()
-  const mine = alignTurn
-  const { exports: x, handle, wake } = ui
-  const ids = pull(x, Float64Array, (ptr, n) => x.app_align_targets(handle, ptr, n)).map((v) => v | 0)
-  if (ids.length < 2) return
-  try {
-    const [ref, ...targets] = await Promise.all(ids.map((id) => readAlignClip(id)))
-    if (alignTurn !== mine) return
-    const worker = new Worker(new URL('./align-worker.js', import.meta.url), { type: 'module' })
-    alignWorker = worker
-    worker.onerror = (event) => {
-      if (alignTurn !== mine) return
-      cancelAlign()
-      show(event.message || 'Could not line up the clips.')
-      wake()
-    }
-    worker.onmessage = ({ data }) => {
-      if (alignTurn !== mine) return
-      if (data.error) {
-        cancelAlign()
-        show(data.error)
-        wake()
-        return
-      }
-      if (typeof data.progress === 'number') {
-        ui.exports.app_align_progress(ui.handle, Math.min(0.99, Math.max(0, data.progress)))
-        wake()
-      }
-      if (data.done && Array.isArray(data.results)) {
-        const results = data.results
-        const resIds = Uint32Array.from(results.map((r) => r.id >>> 0))
-        const resOk = Uint32Array.from(results.map((r) => (r.ok ? 1 : r.several ? 2 : 0)))
-        const resOff = Float64Array.from(results.map((r) => (r.ok && Number.isFinite(r.offsetS) ? r.offsetS : 0)))
-        const resConf = Float64Array.from(results.map((r) => (r.ok && Number.isFinite(r.confidence) ? r.confidence : 0)))
-        const resFlip = Uint32Array.from(results.map((r) => (r.flipped ? 1 : 0)))
-        cancelAlign()
-        lend(ui.exports, [resIds, resOk, resOff, resConf, resFlip], (...args) => ui.exports.app_align_apply(ui.handle, ...args))
-        wake()
-      }
-    }
-    const transfers = []
-    for (const clip of [ref, ...targets]) for (const ch of clip.channels) transfers.push(ch.buffer)
-    worker.postMessage({ ref, targets }, transfers)
-  } catch (error) {
-    if (alignTurn !== mine) return
-    cancelAlign()
-    show(error.message)
-    wake()
-  }
-}
+const lineUp = createLineUp({ ui: () => ui, store, report: show })
 let ride = null
 function stopRide() {
   ride?.worker?.terminate()
@@ -1023,7 +960,7 @@ async function startRide(whole) {
           lend(x, [data.levels], (...args) => x.app_ride_levels(handle, data.clip, ...args))
           if (data.clip === clips.at(-1)) stopRide()
         } else if (data.clip) {
-          const sample = await readAlignClip(data.clip)
+          const sample = await lineUp.clip(data.clip)
           if (ride === mine) worker.postMessage({ sample }, sample.channels.map((channel) => channel.buffer))
         } else if (data.song) {
           stopRide()
@@ -2066,10 +2003,10 @@ function perform(effect, argument) {
       }))
     case EFFECT.launch:
       return settle(launch())
-    case EFFECT.alignStart: return startAlign()
+    case EFFECT.alignStart: return lineUp.start()
     case EFFECT.ride: return startRide(argument === 1)
     case EFFECT.stopRide: return stopRide()
-    case EFFECT.alignCancel: return cancelAlign()
+    case EFFECT.alignCancel: return lineUp.cancel()
     case EFFECT.alignDone: return
     case EFFECT.findBeats: return beats.find(argument)
     case EFFECT.hearBeats: return beats.hear(argument)
@@ -5078,7 +5015,7 @@ async function switchSong(enter) {
     audio.seek(0)
     matcher.resetReferences()
     beats.adapt(-1)
-    cancelAlign()
+    lineUp.cancel()
     stopRide()
     support.stop()
     beatbox.stop()
