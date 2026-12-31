@@ -43,6 +43,11 @@ const songs = [
   }, {
     gain: 0.5, effects: [{ id: 901, kind: 57, on: true, params: [0, 2, 2, 1, 1, 0, 0, 0, 0, 0, 1.5, 100] }], clips: [{ start: 0.1 }, { start: 1.6 }],
   }] },
+  // The three kinds, one moved by hand through zero, through a change of tempo.
+  { name: 'Endless', live: true, seconds: 3, project: { next_id: 1000, bpm: [{ beat: 0, bpm: 120 }, { beat: 1, bpm: 90 }] }, tracks: [0, 1, 2].map((what) => ({
+    gain: 0.4, effects: [{ id: 900 + what, kind: 61, on: true, params: [what, what, 2, 2, 4, 0, 7, 900, 40, 80] }],
+    lanes: what === 2 ? [{ target: 902, param: 5, points: [{ beat: 0, value: -1 }, { beat: 2, value: 1 }] }] : [],
+  })) },
   { name: 'Around the head', live: true, project: { next_id: 1000 }, tracks: [{
     effects: [{ id: 900, kind: 51, on: true, params: [30, 10, 2, 60, 1, 1, 0, 0.1, 0, 90] }],
     lanes: [{ target: 900, param: 1, points: [{ beat: 0, value: -45 }, { beat: 1, value: 90 }] }],
