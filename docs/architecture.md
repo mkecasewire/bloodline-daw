@@ -1237,7 +1237,7 @@ app_export_load(h, json: [u8]) -> bool           restores remembered export dial
 app_export_settings(h, mut out: [u8]) -> u32     JSON of current export choices and resolved range; writes only if `out` holds it
 app_export_state(h, state: u32, progress: f32, peak_db: f32, lufs: f32, bytes: u32, note: [u8])
                                                  state 0 idle/stopped, 1 running, 2 finished, 3 failed
-app_export_film(h, seconds: f64, note: [u8])     how long the song's video is; 0 with the reason if it cannot be exported
+app_export_film(h, seconds: f64, note: [u8])     duration with note “WebM” for WebM or empty for MP4 and MOV, 0 with reason on failure
 app_export_picture(h, name: [u8])                name of the picture chosen for exports; empty if there is none
 app_sync(h, state: u32, json: [u8]) -> bool      state 0 off, 1 unavailable, 2 on; JSON with ports, following name and problem
 app_sync_config(h, mut out: [u8]) -> u32         JSON of chosen input and outputs with offsets in ms; writes only if `out` holds it
@@ -1252,7 +1252,7 @@ of a project that still has the default tempo sets the tempo, if one was recogni
 Effects: `1` play from arg seconds, `2` stop, `3` seek to arg seconds, `4` choose audio files, `5` start export with `app_export_settings`,
 `6` load the demo project, `7` start a new project (the host clears stored samples), `11` choose an Ableton Live set, `12`
 choose the folder with its audio (arg 0) or take the files that have only the right name (1), `13` convert that audio and build the project,
-`14` measure the main track (arg 1 start or start again, 0 stop), `15` measure the file an export would write, `16` stop the running export, `225` look whether the song's video can be exported (answered with `app_export_film`), `226` choose the picture for exports (0) or remove it (1), `24` save a copy to a project file, `25`
+`14` measure the main track (arg 1 start or start again, 0 stop), `15` measure the file an export would write, `16` stop the running export, `225` hide and check the song’s video on opening Export (0, answered with `app_export_film`) or restore its window on closing (−1), `226` choose the picture for exports (0) or remove it (1), `24` save a copy to a project file, `25`
 choose a project file, `26` open the chosen project file, `40` the preferences were opened, `41` ask to see the output
 devices, `42` play through device arg (0 is the default), `43` ask the browser to keep
 storage, `44` find the companion app (0), start it (1) or open the page to download it from (2), `45` ask it to show a code, `46` pair with the code arg, `47` look for new plugins, `48` show the window of the plugin with device id arg, `88` use theme arg (the numbers of `app_appearance`), `89` make the interface arg percent large, `231` use language arg (the codes of `app_language`), `195` list the settings of the plugin with device id arg, `196` get the texts of one, with arg the device id plus 2^31 times its place in that list, `260` tell the fingers of a MIDI keyboard apart in the way arg says (see `app_finger_mode`), `90` open the tuner,
@@ -2300,6 +2300,9 @@ A single loose video, dropped or chosen, becomes the video of the song if the br
 is imported. `web/video.js` follows each report of the engine, plus the output latency. `web/video-store.js` keeps the last
 three files in a database of their own, by name and size, and only if at least as much room is left. Without the file the
 window asks for it by name. A closed window and its place are settings of the browser.
+
+For WebM, `film` is "opus". `web/webm.js` indexes picture blocks by their places in the file, even in open-ended clusters,
+and writes them beside the Opus packets from `web/encode.js`, keeping the encoder delay and trimming the last packet.
 
 With `film` ("aac" or "wav") in the export settings, the page puts the finished sound under the picture. `web/mp4.js` reads where the
 samples of an MP4 or MOV file are, fragmented files included, and writes a new file from pieces of the old ones. A piece is a slice

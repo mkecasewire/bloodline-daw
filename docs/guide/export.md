@@ -47,11 +47,12 @@ If the song [has a video](files.md), turn on **With the video**. You get one fil
 
 - The picture is copied as it is, so it loses nothing and the export is quick. The old sound of the video is left out. To keep it,
   use **Sound on a track** in the window of the video and mix it with the rest.
-- **AAC** gives an MP4, which plays almost everywhere. **Uncompressed** gives a MOV for further editing. Some browsers, such as
+- For an MP4 or MOV in H.264, H.265, AV1 or VP9, **AAC** gives an MP4, which plays almost everywhere. **Uncompressed** gives a MOV for further editing. Some browsers, such as
   Firefox on some systems, cannot make AAC and offer only the second.
 - **Whole song** keeps the picture to its end, even if the music stops earlier. **Loop** and **Selection** start and end the
   picture with the sound. If the music is longer, most players keep showing the last picture.
-- MP4 and MOV videos in H.264, H.265, AV1 or VP9 work. Convert a WebM video to MP4 first.
+- A WebM recording in VP8, VP9 or AV1 stays a WebM. Its new sound is **Opus**. If the browser cannot make Opus,
+  use another browser for the export. The video window hides while the export dialog is open and returns when you close it.
 
 ## Artist, title and picture
 

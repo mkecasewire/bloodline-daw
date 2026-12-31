@@ -114,6 +114,8 @@ pub struct ExportState {
     pub film_plain: bool = false
     /// The length of the video in seconds, or 0 if it cannot be exported.
     pub film_s: f64 = 0.0
+    /// A WebM picture needs Opus instead of AAC or PCM.
+    pub webm: bool = false
     /// Why it cannot.
     pub film_note: str = ""
     // The song that the title, year and key belong to.
@@ -181,7 +183,7 @@ priv struct ExportRequest {
     also: Vec<str>
     parts: Vec<ExportPart>
     rings: bool
-    // "aac" or "wav", the sound of a video, or empty for a file without a picture.
+    // "opus", "aac" or "wav", the sound of a video, or empty for a file without a picture.
     film: str
     with_film: bool
     film_plain: bool
@@ -217,7 +219,7 @@ pub fn Model.open_export(mut m: Model) {
     m.export_ui.details = false
     m.export_ui.film_s = 0.0
     m.export_ui.film_note = ""
-    if m.song.project().video.is_some() { m.ask(CHECK_FILM, 0.0) }
+    m.export_ui.webm = false
     m.menu = .Export
     m.stale = true
 }
@@ -452,14 +454,15 @@ priv fn format_label(format: ExportFormat) -> str { match format { .Wav => "WAV"
 /// The host has looked at the song's video: its length in seconds, or 0 and why it cannot be exported.
 pub fn Model.set_export_film(mut m: Model, seconds: f64, note: str) {
     m.export_ui.film_s = if seconds > 0.0 && seconds.is_finite() { seconds } else { 0.0 }
-    m.export_ui.film_note = note.clone()
+    m.export_ui.webm = m.export_ui.film_s > 0.0 && note == "WebM"
+    m.export_ui.film_note = if m.export_ui.webm { "" } else { note.clone() }
     m.stale = true
 }
 
 /// Whether the export is a video.
 pub fn Model.export_is_film(m: Model) -> bool {
     let e = m.export_ui
-    e.with_film && !e.stems && e.film_s > 0.0 && m.song.project().video.is_some()
+    e.with_film && !e.stems && e.film_s > 0.0 && (!e.webm || format_supported(.Opus, e.formats_mask)) && m.song.project().video.is_some()
 }
 
 /// Whether the export writes this format, as its first or besides.
@@ -549,6 +552,7 @@ pub fn Model.export_effective_range(m: Model) -> ExportRange {
 /// Effective format: WAV for tracks on their own, or if the remembered compressed format is unavailable.
 pub fn Model.export_effective_format(m: Model) -> ExportFormat {
     if m.export_ui.stems { return .Wav }
+    if m.export_is_film() && m.export_ui.webm { return .Opus }
     if m.export_is_film() { return if m.export_ui.film_plain || !format_supported(.Aac, m.export_ui.formats_mask) { .Wav } else { .Aac } }
     if format_supported(m.export_ui.format, m.export_ui.formats_mask) { m.export_ui.format } else { .Wav }
 }
@@ -783,8 +787,9 @@ pub fn draw_export(mut v: ui.View<Msg>, m: Model) {
             if film_row {
                 v.row("film", ui.Box { h: px(26.0), align: .Center, gap: 8.0 }) { mut v =>
                     v.text_box("label", "Video", px(LABEL_W), px(16.0), label_style)
-                    export_toggle(mut v, "with", "With the video", is_film, running || e.film_s <= 0.0, 104.0, Msg.ExportAct { act: .Film { on: !is_film } })
-                    let about = if !is_film { "" } else if eff_fmt is .Aac { "One MP4 file, the picture as it is" } else { "One MOV file, the picture as it is" }
+                    let no_opus = e.webm && !format_supported(.Opus, e.formats_mask)
+                    export_toggle(mut v, "with", "With the video", is_film, running || no_opus || e.film_s <= 0.0, 104.0, Msg.ExportAct { act: .Film { on: !is_film } })
+                    let about = if no_opus { "WebM needs Opus in this browser" } else if !is_film { "" } else if e.webm { "One WebM file, the picture as it is" } else if eff_fmt is .Aac { "One MP4 file, the picture as it is" } else { "One MOV file, the picture as it is" }
                     v.text_box("about", about, .Fill, px(16.0), note_style)
                 }
                 if !e.film_note.is_empty() { v.text_box("why", e.film_note, .Fill, px(16.0), note_style) }
@@ -826,7 +831,9 @@ pub fn draw_export(mut v: ui.View<Msg>, m: Model) {
             if !e.stems && !e.dawproject {
                 v.row("format", ui.Box { h: px(26.0), align: .Center, gap: 8.0 }) { mut v =>
                     v.text_box("label", if is_film { "Sound" } else { "Format" }, px(LABEL_W), px(16.0), label_style)
-                    if is_film {
+                    if is_film && e.webm {
+                        v.text("opus", "Opus", note_style)
+                    } else if is_film {
                         let aac = format_supported(.Aac, e.formats_mask)
                         group(mut v, "choices") { mut v =>
                             if aac { export_choice(mut v, "aac", "AAC", eff_fmt is .Aac, running, 58.0, Msg.ExportAct { act: .FilmSound { plain: false } }) }
