@@ -302,7 +302,11 @@ priv fn cell_sources(p: Project, c: Cell) -> (Vec<Track>, u32) {
 /// The notes that a layer plays in the song, its own and those it takes, in beats and in order. Of notes by chance it has those
 /// of `notes.likely`. Empty for a track that takes no notes from another one.
 pub fn Session.layer_notes(s: Session, track: u32) -> Vec<notes.Note> {
-    if !(s.track(track) is .Some(t) && t.layer.is_some()) { return [] }
+    if s.track(track) is .Some(t) && t.layer.is_some() { s.track_notes(track) } else { [] }
+}
+
+/// The notes that any track plays in the song, as `layer_notes` gives those of a layer.
+pub fn Session.track_notes(s: Session, track: u32) -> Vec<notes.Note> {
     let ids = note_sources(s.p, track)
     ids.push(track)
     let p = Project {
