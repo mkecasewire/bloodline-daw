@@ -16,7 +16,8 @@ D|:"Em"GBd g>dB|{c}cAF !f!"D7/F#"DFA|1 [CEG]3- [CEG]2z:|2 (3ABc d-d<B ^c__B|]
 w:one two-three four * five~six | se-ven _ eight
 w:an-o-ther verse
 V:2
-z|:E,3 G,3&B,6|"D7"A,6|1 C6:|2 Z|]
+%%MIDI channel 10
+[Q:60]z|:E,3 G,3&B,6|"D7"A,6|1 C6:|2 Z|]
 P:B
 [V:1] |:[K:Amix][M:3/4][L:1/16]"A"A4B4c4|(5:4:5abcde f'4 G,,4::[Q:1/4=90] .A2~B2 TC8 | \
 D/2E//F3/2 G4 x4|1,3 A12:|[2 =B12||
