@@ -4,7 +4,7 @@ import { needsConversion } from './audio.js'
 import { addTracks, sameAudio } from './exchange.js'
 import { packSounds, readSounds } from './sound-file.js'
 import { planSamples, planSeconds } from './wasm.js'
-import { resampleChannels } from './wav.js'
+import { convertChannels } from './wav.js'
 
 // The ids of sounds in the preview player go down from here, below those of the built-in ones and never in the project.
 const FIRST_ID = -(2 ** 31)
@@ -86,10 +86,10 @@ const sameItem = (a, b) => ['name', 'rate', 'channels', 'frames'].every((key) =>
  * Connects the sounds of the app to storage and files. `app` has `json()`, `fresh()`, `load(json)`, `chosen()`, `open(json)`,
  * `plan()`, `heard()` and `same(id, known)` for the `app_sounds` functions; `recording(id)` resolves to audio of the song;
  * `song(id)` gives what `addTracks` needs to bring the recordings of a sound into the song and place it. `make` runs
- * `render-worker.js`, `rate()` is that of the audio output, `preview()` the preview player, and `select()` lets it go back to
+ * `render-worker.js`, `rate()` is that of the audio output, `engine()` resolves to the exports of an engine, `preview()` the preview player, and `select()` lets it go back to
  * the chosen file.
  */
-export function createMySounds({ app, recording, song, enqueue, status, report, download, make, rate, preview, select, storage = openSoundStore() }) {
+export function createMySounds({ app, recording, song, enqueue, status, report, download, make, rate, engine, preview, select, storage = openSoundStore() }) {
   // The list in storage, and the one the app goes back to when a change cannot be stored.
   let stored
   let good
@@ -289,6 +289,23 @@ export function createMySounds({ app, recording, song, enqueue, status, report, 
       return parse(app.json()).sounds.length ? (await packAll()).file : null
     },
 
+    /** The sounds here, as the app keeps them. */
+    async list() {
+      await jobs
+      return parse(app.json()).sounds
+    },
+
+    /** Takes sounds away again, by id. False if that could not be stored. */
+    async remove(ids) {
+      await jobs
+      const list = parse(app.json())
+      const sounds = list.sounds.filter(({ id }) => !ids.includes(id))
+      const used = new Set(sounds.flatMap((sound) => sound.devices.flatMap((device) => device.samples)))
+      if (!app.load(encode({ ...list, sounds, samples: list.samples.filter(({ id }) => used.has(id)) }))) return false
+      await keep(() => null)
+      return !parse(app.json()).sounds.some(({ id }) => ids.includes(id))
+    },
+
     /** Reads a file of sounds: how many it has, and `add()`, which adds those that are not here yet and gives their number, or -1. */
     async read(file) {
       const read = await readSounds(file)
@@ -341,7 +358,7 @@ export function createMySounds({ app, recording, song, enqueue, status, report, 
           const sample = offer?.get(id)
           // The worker takes the audio with it, and the file still needs it.
           const channels = !sample ? [new Float32Array(1)]
-            : needsConversion(sample, at) ? resampleChannels(sample.channels, sample.rate, at) : sample.channels.map((data) => data.slice())
+            : needsConversion(sample, at) ? await convertChannels(await engine(), sample.channels, sample.rate, at) : sample.channels.map((data) => data.slice())
           samples.push([id, channels])
         }
         const job = { rate: at, plan, samples, first: 0, end: planSeconds(plan) }

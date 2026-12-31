@@ -1,0 +1,20 @@
+namespace engine
+
+test "the sound stops while a note of another track sounds, at every block size" {
+    // A stop of a quarter of a beat, 1,000 frames, and no time for the start.
+    let words = led_plan(catalog.STOPPER, 2.0, [note(4005, 9000, 57)])
+    words[settings_at(2) + catalog.STOPPER_STOP_LENGTH.to_u64()] = 1.0
+    let (first, _) = render(mut led_engine(words), 16_000, 128)
+    assert led_apart(first[0..4005], led_hits()[0..4005]) == NO_UNIT && silent(first[5005..9000])
+    assert led_apart(first[9100..], led_hits()[9100..16_000]) == NO_UNIT
+    for block in [1u64, 37, 4096] { assert render(mut led_engine(words), 16_000, block).0 == first }
+}
+
+test "what was missed is still there after ten seconds of silence" {
+    let words = led_plan(catalog.STOPPER, 2.0, [note(805, 76_000, 57)])
+    words[settings_at(2) + catalog.STOPPER_AFTER.to_u64()] = 2.0
+    let e = led_engine(words)
+    // The hits end at frame 24,000.
+    let (l, _) = render(mut e, 120_000, 512)
+    assert silent(l[5000..76_000]) && !silent(l[76_000..100_000])
+}

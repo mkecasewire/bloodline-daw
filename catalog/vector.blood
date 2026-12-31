@@ -117,7 +117,7 @@ priv const VECTOR_PARAMS: [Param; 54] = [
 /// The name of a wave. The place of the recording holds a sine here.
 pub fn vector_wave_name(wave: u32) -> str { if wave == WT_RECORDING { "Sine" } else if wave.to_u64() < WT_TABLES.len() { WT_TABLES[wave.to_u64()].clone() } else { "" } }
 /// How many sounds there are to start from.
-pub const VECTOR_SOUNDS: u32 = 28
+pub const VECTOR_SOUNDS: u32 = 32
 
 // Across, up, waves A to D / cutoff, resonance, filter envelope, chorus and its speed / path, its length, seconds and points /
 // attack, decay, sustain, release / the same for the filter. Then colours, tunes and levels of A to D, the level, and the path.

@@ -140,9 +140,9 @@ pub fn setting_switch_name(device: str, setting: str) -> str {
 pub fn device_switch_name(device: str) -> str { "$device on or off" }
 
 /// The switch of a whole effect or instrument, with `about` for a screen reader.
-pub fn device_switch(mut v: ui.View<Msg>, x: session.Device, look: Look, h: f64, about: str) {
+pub fn device_switch(mut v: ui.View<Msg>, m: Model, x: session.Device, look: Look, h: f64, about: str) {
     let on = x.on
-    on_off_with(mut v, "on", device_switch_name(device_name(x)), on, look, 44.0, h, Msg.Device { msg: .Switch { id: x.id } }) { mut v => v.describe(pressed(on), about) }
+    on_off_with(mut v, "on", device_switch_name(device_name(x)), on, look, 44.0, h, Msg.Device { msg: .Switch { id: x.id } }) { mut v => teach_title(mut v, m, .Switch, pressed(on), about) }
 }
 
 /// The button that closes a panel which stays open beside others. `text` is on it, and its name says what it closes.

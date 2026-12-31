@@ -182,15 +182,17 @@ such as 3 and 4, or in Chrome and Edge another device. The metronome then plays 
 
 Right-click a cell and choose **Edit › Listen first**, or right-click a track and choose **Send and delay › Listen first**.
 You hear it in your headphones and Main does not have it. Choose it again to let everybody hear it. Marked tracks show
-**2nd out** and play there without their sends. When a cell that is not marked takes over on the same track, the notes and echoes
+**2nd out** and play there without their sends. You can also mark a return, or a group with all its tracks: these then
+play without the effects and the volume of the group. The top line and the large view for the stage say how many are marked. When a cell that is not marked takes over on the same track, the notes and echoes
 of the marked one end at once, so that nobody else hears them.
 
 With **The whole mix with them** you also hear Main in your headphones. Other channels of the same device are exactly in time.
 Another device is a little late, so use it for listening and not for exact timing. If it goes away, Main plays on without
 the click and the marked sounds.
 
-The marks last until you open another song or reload the page: mark a guide track again before a show. They are not in the
-song. While a second output is chosen, an export leaves the marked tracks out. It never has the metronome.
+This browser remembers the marks for each song, also after a reload or a crash. They are not in the file of the song, so mark
+a guide track again on another computer. If the marks can't be read, a message says so, and a clock or timecode from another
+device does not start the song until you press Play. While a second output is chosen, an export leaves the marked tracks out. It never has the metronome.
 
 ## Give a cell its own start
 
@@ -353,14 +355,23 @@ replaced; the rest stays. **Undo** takes the whole performance out again.
 1. Click a cell by its name, then hold **Shift** and click another one: all cells between them are chosen. **Ctrl+click** adds one
    or takes it out. With the keyboard, hold **Ctrl+Shift** and press the arrow keys, or **Shift** with **Left** and **Right**.
    **Shift+Up** and **Shift+Down** still launch a row.
-2. Press **Enter**, or right-click one of them and choose **Details…**. There you set the length, how they start and what follows,
-   the colour, and for recordings the volume and stretching. What you change there changes all of them.
-3. To change the key, choose the number of semitones beside **Transpose** and press the button. Drums and other sounds without a pitch
+2. Drag one of them by its name, and all of them move and keep their places to each other. Hold **Ctrl** to copy them. If one does not
+   fit into the grid, nothing moves and the bottom line says why. Bloodline asks before it replaces other cells.
+3. Press **Enter**, or right-click one of them and choose **Details…**. There you set the start, the length, how they start and what
+   follows, the colour, and for recordings the volume, the tempo and stretching. What you change there changes all of them.
+4. To change the key, choose the number of semitones beside **Transpose** and press the button. Drums and other sounds without a pitch
    stay as they are if there is something else among the cells. Recordings that stretch like **Tape** keep their pitch.
+
+A box in **Details…** shows **different** while the cells differ. Type a start, a length or a tempo, and it holds for all of them. If one
+of them cannot have it, such as a length that its recording does not reach, nothing changes and the bottom line names that cell. The volume
+moves all recordings by the same step, so their balance stays. It stops when the loudest one is at the top.
+
+With a finger, hold a cell for half a second to choose it, then tap others to add them or to take them out. Drag **Move** on one of
+them to move them all, and tap **Ctrl** at the bottom first to copy. Hold a chosen cell to open the menu. A tap on an empty place ends it.
 
 **Ctrl+C** copies the cells as a block, with their Stops, and **Ctrl+V** puts it with its top left corner on the chosen cell. If there are too
 few rows, new ones are added. **Delete** empties all chosen cells. Each of these is one step for **Undo**. **Esc**, an arrow key or a click
-chooses one cell again. Dragging still moves only the cell under the pointer.
+chooses one cell again. Dragging to the **Launch** button takes only the cell under the pointer.
 
 ## Change a cell
 

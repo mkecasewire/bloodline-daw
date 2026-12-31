@@ -247,7 +247,7 @@ fn Model.gamepad_short(m: Model, button: u64, kit: Vec<str>) -> str {
     let pad = (keys[0] - catalog.DRUM_FIRST.to_i32()).to_u64()
     // The full name of a long one is in the line below.
     if drums { return if pad < kit.len() && kit[pad].len() <= 7 { kit[pad].clone() } else { "Pad ${pad + 1}" } }
-    pitch_text(keys[0])
+    m.pitch_text(keys[0])
 }
 
 // What the chosen button does, in a sentence.
@@ -268,7 +268,7 @@ fn Model.gamepad_words(m: Model, kit: Vec<str>) -> str {
     if keys.is_empty() { return "$name: nothing yet" }
     let pad = (keys[0] - catalog.DRUM_FIRST.to_i32()).to_u64()
     if drums { return "$name: pad ${pad + 1}${if pad < kit.len() { ", ${kit[pad]}" } else { "" }}" }
-    "$name: ${std.text.join([pitch_text(p) for p in keys], ", ")}"
+    "$name: ${std.text.join([m.pitch_text(p) for p in keys], ", ")}"
 }
 
 /// Draws the panel at the bottom of the lanes. Everything around it stays in use.
@@ -293,7 +293,7 @@ priv fn draw_gamepad_panel(mut v: ui.View<Msg>, m: Model) {
     let track = m.gamepad_track(k)
     let own = track != 0 && track != m.live_track()
     let silent = !own && m.live_track() == 0
-    write(mut v, if drums { "Drums" } else { "Melody in ${key_words(m.song.song_key() ?? m.gamepad.guess)}" }, 12.0, 13.0, 200.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
+    write(mut v, if drums { "Drums" } else { "Melody in ${m.key_words(m.song.song_key() ?? m.gamepad.guess)}" }, 12.0, 13.0, 200.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
     write(mut v, if own { "Playing “${track_name(m, track)}”" } else { m.live_words() }, 216.0, 14.0, GAMEPAD_W - 228.0 - if silent { 90.0 } else { 0.0 }, 14.0, DIM_TEXT, small)
     let (two, second) = (m.gamepad.players[1].connected != 0, m.second_gamepad_track())
     let found = match g.connected {

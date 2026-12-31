@@ -4,6 +4,8 @@ import { unpackChord } from './chord-sound.js'
 
 /** The name under which notes, learned buttons and sticks of a game controller arrive. */
 export const GAMEPAD = 'gamepad'
+/** What it is called in a file of settings, like the name of a MIDI port. */
+export const GAMEPAD_NAME = 'Game controller'
 /** Sticks never rest exactly in the middle, so this much of their way counts as the middle. */
 export const QUIET = 0.15
 /** How many buttons there are. */
@@ -64,7 +66,7 @@ export function createGamepad({ hear, gone, button, takes, stick, ready = () => 
   // Whether the browser gave real MIDI devices already.
   let given = false
   // Takes learned buttons, like a MIDI input.
-  const port = first ? first.port : { id: GAMEPAD, name: 'Game controller', type: 'input', state: 'connected', onmidimessage: null }
+  const port = first ? first.port : { id: GAMEPAD, name: GAMEPAD_NAME, type: 'input', state: 'connected', onmidimessage: null }
 
   const pads = () => [...(navigator?.getGamepads?.() ?? [])].filter((pad) => pad?.connected && (!first || (first.place() !== null && pad.index !== first.place())))
 

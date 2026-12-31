@@ -53,6 +53,18 @@ test "two players are recorded at once, each into a clip of their own, in one un
     assert r.m.notice == "No notes were played."
 }
 
+test "a locked second track keeps both players out of a take until it is unlocked" {
+    let (r, lead, bass) = two_players()
+    r.m.press_arm(lead)
+    r.m.press_arm(bass, true)
+    assert r.m.song.set_track_locked(bass, true)
+    r.m.record()
+    assert !r.m.taking() && r.m.song.take_held() is .Some(h) && h.track == bass
+    assert r.m.song.set_track_locked(bass, false)
+    r.m.record()
+    assert r.m.taking() && r.m.note_tracks() == [lead, bass]
+}
+
 test "two players add notes to the clips that are there, and undo takes back the last round of both" {
     let (r, lead, bass) = two_players()
     for id in [lead, bass] { assert r.m.song.add_note_clip(id, "Old", 0.0, 4.0, [notes.Note { start: 0.0, length: 1.0, pitch: 40, velocity: 0.5 }]).is_some() }

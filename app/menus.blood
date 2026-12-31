@@ -62,7 +62,6 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
             panel(mut v, m, x, y, w, h) { mut v => draw_choices(mut v, m, index, |mut v, label, on, move msg| { item(mut v, "choice", label, SETTING_MENU_W, on, move msg) }) }
         }
         .Key | .FitKey => key_menu(mut v, m)
-        .DripSounds { bank, x, y } => drip_menu(mut v, m, bank, x, y)
         .Plugins => draw_plugins(mut v, m)
         .PluginSettings { device } => draw_settings(mut v, m, device)
         .WriteWays { x, y } => write_ways(mut v, m, x, y)
@@ -218,6 +217,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
                 }
             }
         }
+        .RemoveFiles => question(mut v, m, "Remove ${counted(m.files_picked.len(), "file")}?", "What the song or undo needs stays. You cannot undo removal.", "Remove files", Msg.ManyFiles { msg: .Remove })
         .Replace { demo } => {
             let text = if demo { "Replace this project with the demo song?" } else { "Start a new project?" }
             let yes = if demo { "Load demo song" } else { "New project" }

@@ -115,7 +115,11 @@ priv fn Model.put_played(mut m: Model, replace: bool, bpm: Option<f64>) {
         m.notice = "The track these notes were played on is gone. Undo that to keep them."
         return
     }
-    for track in tracks { if !m.song.frozen_tracks(track).is_empty() { m.notice = "${track_name(m, track)} is frozen. Unfreeze it in its menu to keep the notes on it."; return } }
+    for track in tracks {
+        let locked = m.song.lock_over(track)
+        if locked != 0 { m.notice = "Unlock ${track_name(m, locked)} to keep what you played."; return }
+        if !m.song.frozen_tracks(track).is_empty() { m.notice = "${track_name(m, track)} is frozen. Unfreeze it in its menu to keep the notes on it."; return }
+    }
     if bpm is .Some(b) {
         m.song.begin()
         let _ = m.song.set_bpm(b)
@@ -149,8 +153,7 @@ priv fn Model.put_played(mut m: Model, replace: bool, bpm: Option<f64>) {
         // In the order of the tracks, so that the first one is chosen.
         clips.reverse()
         let (first, x) = clips.pop() catch { std.NotFound { .. } => return }
-        if m.song.begin_takes([], first, x.start) {
-            if !clips.is_empty() { let _ = m.song.take_others(tracks) }
+        if m.song.begin_takes([], first, x.start, tracks[1..]) {
             made = m.song.end_takes([], 0.0, x, .None, clips)
         }
     }

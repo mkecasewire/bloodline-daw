@@ -4,6 +4,8 @@ import { readFile } from 'node:fs/promises'
 import { beforeEach, test } from 'node:test'
 import { SONG, createRecorder, explain, findDelay, findTakes, startTake, Take, testSound } from './recorder.js'
 import { createSoundWait, stackTakes } from './wait-sound.js'
+import { setFlagsFromString } from 'node:v8'
+import { runInNewContext } from 'node:vm'
 import { chunks } from './wasm.js'
 
 const RATE = 48000
@@ -525,8 +527,9 @@ test('gaps stay silent and in place, and are reported without flooding the user'
     render(BLOCK * 10)
     render(BLOCK * gap, () => [])
   }
-  const { channels } = await recorder.stop()
+  const { channels, gaps } = await recorder.stop()
   assert.equal(channels[0].length, BLOCK * 786)
+  assert.deepEqual(gaps, [[10, 6], [26, 375], [411, 375]].map(([at, frames]) => ({ at: BLOCK * at, frames: BLOCK * frames })))
   assertSame(channels[0].subarray(BLOCK * 401, BLOCK * 411), signal(BLOCK * 401, BLOCK * 10))
   const place = 'at the start of the recording. What follows is in time.'
   assert.deepEqual(problems, [
@@ -1204,9 +1207,49 @@ test('an input that is unplugged in a phrase keeps it, and without an end it goe
   assert.ok(wait.log.pieces[0].channels[0].length > 10.4 * RATE)
 })
 
-test('pieces of different lengths become takes of the length of the longest', () => {
-  const { channels, frames } = stackTakes([[Float32Array.of(1, 2)], [Float32Array.of(3, 4, 5)]])
-  assert.deepEqual([frames, [...channels[0]]], [3, [1, 2, 0, 3, 4, 5]])
+/** All of the takes made of `pieces`, a list of channels each. */
+async function stacked(pieces) {
+  const { rate, sides, frames, pass, chunkFrames, readChunk } = stackTakes(pieces.map((channels, id) => ({ id: id + 1, rate: RATE, channels: channels.length, frames: channels[0].length })))
+  assert.equal(rate, RATE)
+  const whole = Array.from({ length: sides }, () => [])
+  for (let at = 0; at * chunkFrames < frames; at++) {
+    const parts = await readChunk(at, async (id) => ({ rate, channels: pieces[id - 1] }))
+    parts.forEach((data, i) => whole[i].push(...data.subarray(0, frames - at * chunkFrames)))
+  }
+  return { whole, pass }
+}
+
+test('pieces of different lengths become takes of the length of the longest', async () => {
+  const { whole, pass } = await stacked([[Float32Array.of(1, 2)], [Float32Array.of(3, 4, 5), Float32Array.of(6, 7, 8)]])
+  assert.deepEqual([pass, whole], [3, [[1, 2, 0, 3, 4, 5], [1, 2, 0, 6, 7, 8]]])
+  // Longer than the parts that they are made in, and beginning anywhere in them.
+  const lengths = [20000, 50001, 1]
+  const long = await stacked(lengths.map((n, k) => [Float32Array.from({ length: n }, (_, i) => k * 100000 + i + 1)]))
+  assert.equal(long.pass, 50001)
+  assert.deepEqual(long.whole[0], lengths.flatMap((n, k) => Array.from({ length: 50001 }, (_, i) => i < n ? k * 100000 + i + 1 : 0)))
+})
+
+test('takes out of an evening of pieces need less than 60 MB at once', async () => {
+  setFlagsFromString('--expose_gc')
+  const gc = runInNewContext('gc')
+  // Three hours in 180 stereo pieces of a minute, 4 GB in all.
+  const frames = 60 * 48000
+  const takes = stackTakes(Array.from({ length: 180 }, (_, id) => ({ id: id + 1, rate: 48000, channels: 2, frames })))
+  gc()
+  const before = process.memoryUsage().arrayBuffers
+  let most = 0
+  let read = 0
+  for (let at = 0; at * takes.chunkFrames < takes.frames; at += 20) {
+    await takes.readChunk(at, async () => {
+      read++
+      const channels = [new Float32Array(frames), new Float32Array(frames)]
+      gc()
+      most = Math.max(most, process.memoryUsage().arrayBuffers - before)
+      return { rate: 48000, channels }
+    })
+  }
+  assert.equal(read, 180)
+  assert(most < 60e6, `${Math.round(most / 1e6)} MB`)
 })
 
 test('a page that is busy for three seconds loses nothing of the song, and one that keeps up sends every chunk back', async () => {
@@ -1240,6 +1283,26 @@ test('the song goes on being there when an input is closed, and can be let go', 
   assertSame((await recorder.stop()).channels[0], signal(0, BLOCK * 4))
   await recorder.song(0)
   assert.throws(() => recorder.start(undefined, null, [SONG]), /Choose an input/)
+})
+
+test('a failed node for the song alone waits for Record with the same sources or a new request', async () => {
+  await recorder.song(2)
+  const made = nodes.length
+  nodes.at(-1).onprocessorerror()
+  await new Promise(setImmediate)
+  assert.equal(nodes.length, made)
+  assert.deepEqual(problems, [['Recording stopped because of an unexpected error.', false]])
+  recorder.start(undefined, null, [SONG, SONG + 1])
+  assert.equal(nodes.length, made + 1)
+  render(BLOCK * 4, (at, count) => Object.assign([], { song: [signal(at, count), signal(at + 1000, count)] }))
+  const { channels } = await recorder.stop()
+  assertSame(channels[0], signal(0, BLOCK * 4))
+  assertSame(channels[1], signal(1000, BLOCK * 4))
+  nodes.at(-1).onprocessorerror()
+  await new Promise(setImmediate)
+  assert.equal(nodes.length, made + 1)
+  await recorder.song(2)
+  assert.equal(nodes.length, made + 2)
 })
 
 test('the microphone check borrows just the chosen input for ten seconds, then restores monitoring', async () => {

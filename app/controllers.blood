@@ -401,6 +401,7 @@ priv fn Model.end_tries(mut m: Model) {
     m.check_harmony()
     m.check_swells()
     m.check_order()
+    m.check_song_trial()
     m.check_groove()
     m.check_levels()
     m.check_alike()
@@ -435,7 +436,7 @@ pub fn Model.control_gesture(mut m: Model, op: u32, kind: u32, track_id: u32, va
             0 => m.song.set_master_gain(gain_from_norm(value))
             1 => m.song.set_track_gain(track_id, gain_from_norm(value))
             2 => m.song.set_track_pan(track_id, pan_from_norm(value))
-            _ => if macro_of_kind(m, kind, track_id) is .Some(of) { m.song.set_macro(of, value) } else { false }
+            _ => if macro_of_kind(m, kind, track_id) is .Some(of) { m.by_foot(of, { mut m => m.song.set_macro(of, value) }) } else { false }
         }
         if ok { m.stale = true }
         return ok

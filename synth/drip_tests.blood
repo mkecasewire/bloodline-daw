@@ -67,3 +67,18 @@ test "silence ends an echo of Drip Synth, and releasing its keys does not" {
     let _ = play_stereo(mut i, [], 960)
     assert !i.active() && peak(play_stereo(mut i, [], 960).0) == 0.0
 }
+
+test "going through the sounds of Drip Synth with a key held makes no jump and leaves no note" {
+    let i = a_drip(601.0)
+    for sound in 602..614u32 {
+        assert i.start_note(48, 0.8, true)
+        let (held, _) = play_stereo(mut i, [], 9600)
+        assert i.set(catalog.DRIP_SOUND, sound.to_f64())
+        let (after, _) = play_stereo(mut i, [], 960)
+        // What was heard goes on from where it was, and fades.
+        assert (after[0] - held[9599]).abs() <= 2.0 * largest_step(held[4800..]) + 0.005
+        i.note_off(48)
+    }
+    let _ = play_stereo(mut i, [], 480000)
+    assert peak(play_stereo(mut i, [], 4800).0) == 0.0
+}
