@@ -49,6 +49,14 @@ tempo and time signature changes, and named parts. A track with both notes and r
 Otherwise choose instruments in Live. Bloodline leaves out devices, plugins, their automation, launcher cells and note
 expression. Curves become straight lines between points. If a recording is missing, restore it before exporting.
 
+Check the mix in Live. The set leaves out clip level lines and crossfades, so a clip you turned down with its
+level line may play louder. Volume and pan automation lanes carry over, but motions you set with
+**Move by itself** do not.
+
+If you transposed a recording with **Follow tempo** off, check its timing in Live. When the tempo changes
+during the clip, sounds within it may drift. To keep the original timing, choose **Every track on its own**
+for a ZIP of WAV files.
+
 This experimental export has not been tried in Live. Keep your original song.
 
 ## A video with your music
