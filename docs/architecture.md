@@ -312,7 +312,7 @@ Songs from before have 4 settings, or 13 with eight sliders; the count is what t
 - Deleting takes: `take_cut` says which parts of the recording stay, `web/takes-worker.js` writes them one after the other through the clip tools, and
   `drop_takes` moves the clips there. The old recording stays while the history uses it. On tracks edited together `takes_together` names a clip of
   each recording. The worker makes one after the other, and `drop_takes_together` moves all clips after the last, as one undo step.
-- Saved files have version 138, and versions 1 to 137 still open. The number must rise with every new stored field, because
+- Saved files have version 139, and versions 1 to 138 still open. The number must rise with every new stored field, because
   unknown fields are skipped without an error. A file may have 112 MiB, and an import whose waveform would not fit is refused.
 - Since version 131 a sample may have `covers`: the recording it was made from, where it begins in that one, and the places that are covered; see
   `session/covers.blood`. They belong to the audio, so undo leaves them alone and brings back the recording that has none. An original stays while a
@@ -580,7 +580,8 @@ Bloodsynth) until something else changes the song, the list is filtered in anoth
   still, an arpeggio played by hand runs on its own.
 - **High rates.** From 88,200 Hz on the engine runs at a half of the rate, from 176,400 Hz on at a quarter, and `drip.Instrument` brings the
   sound up. So it sounds as at 44,100 or 48,000 Hz, with nothing above half of that, and costs little more.
-- **Stop** calls `silence`, not `release_all`, or an arpeggio, a long echo and a drone would go on.
+- **Stop** calls `silence`, not `release_all`, or an arpeggio, a long echo and a drone would go on. Behind the last
+  note of the song it calls `release_all`, because an export stops there and keeps what rings.
 
 ### Effects on notes
 
