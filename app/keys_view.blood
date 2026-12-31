@@ -85,7 +85,7 @@ priv fn drawbar(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u32, h:
         block(mut v, middle - 13.0, BAR_TOP - 1.0, 26.0, 1.0, rgb(RULE))
         for step in 1..9u64 { block(mut v, middle - 11.0, std.f64.round(BAR_TOP + CAP_H / 2.0 + way * step.to_f64() / 8.0), 22.0, 1.0, rgb(SOFT_RULE)) }
         let cap = BAR_TOP + std.f64.round(way * value / p.max)
-        block(mut v, middle - 4.0, BAR_TOP, 8.0, cap - BAR_TOP, rgb(m.control_ink(.Some(of), FILL)))
+        moved_bar(mut v, middle - 4.0, BAR_TOP, 8.0, cap - BAR_TOP, m.control_ink(.Some(of), FILL))
         block(mut v, middle - 13.0, cap, 26.0, CAP_H, rgb(BUTTON_EDGE))
         block(mut v, middle - 12.0, cap + 1.0, 24.0, CAP_H - 2.0, bar_colour(index))
         if m.swing(of, value) is .Some(s) {

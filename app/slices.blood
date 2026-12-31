@@ -250,6 +250,8 @@ priv fn paint_slices(mut v: ui.View<Msg>, m: Model, c: session.Clip, cuts: [sess
         if at <= drawn { continue }
         drawn = at
         block(mut v, at, 0.0, 1.0, h, rgb(if cuts[k].hit { LINK } else { SIGNAL }))
+        // A cut at a hit has a head, one of the grid has none.
+        if cuts[k].hit { block(mut v, at - 2.0, 0.0, 5.0, 5.0, rgb(LINK)) }
     }
 }
 

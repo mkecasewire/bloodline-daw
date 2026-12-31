@@ -1,4 +1,4 @@
-// `Worker` for tests of modules that run `master-worker.js`.
+// `Worker` for tests of modules that run `master-worker.js` or `match-worker.js`.
 import { Worker as Thread } from 'node:worker_threads'
 
 // Runs the browser worker in its own thread, with real transfers and the built modules.
@@ -6,7 +6,7 @@ const adapter = new URL('data:text/javascript,' + encodeURIComponent(`
   import { parentPort, workerData } from 'node:worker_threads'
   import { readFile } from 'node:fs/promises'
   globalThis.fetch = async (url) => {
-    const name = /\\/(engine|master)\\.wasm$/.exec(url.href)[0]
+    const name = /\\/(engine|master|reference)\\.wasm$/.exec(url.href)[0]
     return new Response(await readFile(new URL('../dist' + name, workerData)))
   }
   globalThis.postMessage = (data, transfers) => parentPort.postMessage(data, transfers)
