@@ -4,9 +4,14 @@ namespace patterns
 /// Low and high toms use the same built-in sound at different pitches.
 pub const TOM_TUNING: [(u32, f64); 2] = [(45, -4.0), (47, 5.0)]
 
+/// Whether a bar of `meter` beats can have this many steps: 16 or 32, or all its sixteenths or thirty-seconds, 14 or 28 in 7/8.
+pub fn steps_fit(steps: u32, meter: f64) -> bool {
+    meter >= 0.25 && meter <= 32.0 && (steps == 16 || steps == 32 || steps > 0 && (steps.to_f64() == meter * 4.0 || steps.to_f64() == meter * 8.0))
+}
+
 /// Eight rows of hit strengths. Delay odd steps by a fraction of a step and keep every note within its bar.
 pub fn step_notes(steps: u32, bars: u32, meter: f64, swing: f64, grid: [f64]) -> Option<Vec<Note>> {
-    if (steps != 16 && steps != 32) || bars == 0 || bars > 4 || !(meter >= 0.25 && meter <= 32.0) ||
+    if !steps_fit(steps, meter) || bars == 0 || bars > 4 ||
         !(swing >= 0.0 && swing <= 0.5) { return .None }
     let columns = (steps * bars).to_u64()
     if grid.len != columns * 8 { return .None }

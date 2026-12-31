@@ -124,6 +124,24 @@ test "strength, feedback, vibrato and high keys" {
 
 priv fn ends(mut t: std.Tape, most: u64) -> u32 { match t.pick(3) { 0 => 0, 1 => most.to_u32(), _ => t.pick(most + 1).to_u32() } }
 
+test "only tremolo, a pitch envelope and levels over the keyboard ask for Six operators" {
+    let plain = dx_voice(1, [(1, dx_op(99, 1)), (2, dx_op(80, 2))])
+    assert sound_from_dx7(plain).device.kind == catalog.FM
+    let falls = sound_from_dx7(sysex.Voice { pitch_levels: [99, 50, 50, 50], ..plain.clone() })
+    assert falls.device.kind == catalog.SIX && falls.close && falls.lost.is_empty()
+    // The first operator of the DX7 comes last in the settings.
+    assert falls.device.params[catalog.six_op(1).to_u64() + catalog.SIX_OUT.to_u64()] == 80.0 && falls.device.params[catalog.SIX_PITCH.to_u64() + 4] == 99.0
+    // Tremolo needs both a depth and an operator that heeds it.
+    let heeds = [(1u64, sysex.Operator { tremolo: 2, ..dx_op(99, 1) })]
+    assert sound_from_dx7(dx_voice(1, heeds)).device.kind == catalog.FM
+    assert sound_from_dx7(sysex.Voice { lfo_level: 40, ..plain }).device.kind == catalog.FM
+    assert sound_from_dx7(sysex.Voice { lfo_level: 40, ..dx_voice(1, heeds) }).device.kind == catalog.SIX
+    // The FM synth can follow a modulator that gets weaker above the middle, but not one that is heard, nor a bass that is silent higher up.
+    assert sound_from_dx7(dx_voice(1, [(1, dx_op(99, 1)), (2, sysex.Operator { depths: [0, 25], ..dx_op(80, 1) })])).device.kind == catalog.FM
+    assert sound_from_dx7(dx_voice(1, [(1, sysex.Operator { depths: [0, 25], ..dx_op(80, 1) })])).device.kind == catalog.SIX
+    assert sound_from_dx7(dx_voice(32, [(1, dx_op(99, 1)), (2, sysex.Operator { depths: [99, 0], curves: [3, 0], ..dx_op(40, 1) })])).device.kind == catalog.SIX
+}
+
 test "every voice gives settings in range, also at the ends of all numbers" (seed: u64, mut t: std.Tape) {
     let v = dx_voice(1, [])
     v.algorithm = t.pick(32).to_u32()
@@ -145,4 +163,6 @@ test "every voice gives settings in range, also at the ends of all numbers" (see
         v.ops[k] = o
     }
     assert valid_fm(fm_from_dx7(v))
+    let made = sound_from_dx7(v)
+    assert made.device.kind == (if needs_six(v) { catalog.SIX } else { catalog.FM }) && made.device.params.view_of().all({ x => x.is_finite() })
 }

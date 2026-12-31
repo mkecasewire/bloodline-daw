@@ -162,14 +162,26 @@ priv fn draw_roll_tools(mut v: ui.View<Msg>, r: Roll) {
         if fit >= 4 { button(mut v, "quantise", if r.takes_all() { "Quantise all" } else { "Quantise" }, .Plain, quantise_w(r), 23.0, false, ask(.Quantise)) }
         if fit >= 5 { value_button(mut v, "hear", "Hear notes while writing", "Hear", if r.hear { .On } else { .Plain }, 48.0, 23.0, ui.Font.aligned(11.0, 0, .Center), ask(.ToggleHear)) }
         if fit >= 6 {
-            value_button(mut v, "out", "Zoom \u{2212}", "\u{2212}", .Plain, 22.0, 23.0, ui.Font.aligned(13.0, 0, .Center), ask(.Zoom { closer: false }))
-            value_button(mut v, "in", "Zoom +", "+", .Plain, 22.0, 23.0, ui.Font.aligned(13.0, 0, .Center), ask(.Zoom { closer: true }))
+            value_button_with(mut v, "out", "Zoom \u{2212}", "\u{2212}", .Plain, 22.0, 23.0, ui.Font.aligned(13.0, 0, .Center), ask(.Zoom { closer: false })) { mut v => tell_whole(mut v, r) }
+            value_button_with(mut v, "in", "Zoom +", "+", .Plain, 22.0, 23.0, ui.Font.aligned(13.0, 0, .Center), ask(.Zoom { closer: true })) { mut v => tell_whole(mut v, r) }
         }
         if fit >= 7 { draw_parts_tools(mut v, r, r.parts_on) }
         if fit >= 8 { draw_change_button(mut v, r) } else {
             button(mut v, "more", "More", if r.menu is .More { .On } else { .Plain }, MORE_W, 23.0, false, ask(.Open { menu: .More }))
         }
     }
+}
+
+// The status bar names the keys that show the whole clip while the pointer is on the zoom button just drawn.
+priv fn tell_whole(mut v: ui.View<Msg>, r: Roll) {
+    v.describe(0, "The command Show the whole clip shows all of it again")
+    v.on_input(|move e| {
+        match e.kind {
+            .Move if r.drag.is_none() && !(r.hover is .ZoomButton) => .Send(ask(.Hover { grab: .ZoomButton }))
+            .Leave if r.hover is .ZoomButton => .Send(ask(.Hover { grab: .None }))
+            _ => .Pass
+        }
+    })
 }
 
 // Calls `each` with every multiple of `step` beats in view.
@@ -550,7 +562,7 @@ priv fn draw_more_menu(mut v: ui.View<Msg>, r: Roll) {
     let fit = roll_tools_fit(r)
     if fit >= 8 { return }
     let w = 168.0
-    let rows: u64 = 1 + (if fit < 7 { 2 } else { 0 }) + (if fit < 6 { 2 } else { 0 }) + (if fit < 5 { 1 } else { 0 }) + (if fit < 4 { 1 } else { 0 }) + (if fit < 3 { 1 } else { 0 }) + (if fit < 2 { 1 } else { 0 }) + (if fit < 1 { 1 } else { 0 })
+    let rows: u64 = 1 + (if fit < 7 { 2 } else { 0 }) + (if fit < 6 { 3 } else { 0 }) + (if fit < 5 { 1 } else { 0 }) + (if fit < 4 { 1 } else { 0 }) + (if fit < 3 { 1 } else { 0 }) + (if fit < 2 { 1 } else { 0 }) + (if fit < 1 { 1 } else { 0 })
     let x = std.f64.max(4.0, r.w - FILES_W - w - 8.0)
     roll_menu(mut v, x, ROLL_TOOLS_H - 4.0, w, rows) { mut v =>
         v.col("more", ui.Box { w: px(w) }) { mut v =>
@@ -581,6 +593,8 @@ priv fn draw_more_menu(mut v: ui.View<Msg>, r: Roll) {
                 roll_choice(mut v, i, "Zoom \u{2212}", w, false, ask(.Zoom { closer: false }))
                 i += 1
                 roll_choice(mut v, i, "Zoom +", w, false, ask(.Zoom { closer: true }))
+                i += 1
+                roll_choice(mut v, i, "Show the whole clip", w, false, ask(.Whole))
                 i += 1
             }
             if fit < 7 {

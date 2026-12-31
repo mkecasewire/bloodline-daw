@@ -688,6 +688,13 @@ priv fn track_commands(id: u32) -> Vec<Command> {
         Command { name: "Turn into Equaliser 8", msg: .Device { msg: .ExpandEqualiser }, needs: .Effect },
         Command { name: "Fit the phase to another track…", msg: .FitPhase { track: 0 } },
         Command { name: "Learn the noise with the open Noise remover", msg: .LearnNoise },
+        Command { name: "Looper: record, play, add", msg: .Looper { msg: .Press { device: 0, index: catalog.LOOP_PEDAL } } },
+        Command { name: "Looper: stop the loop", msg: .Looper { msg: .Press { device: 0, index: catalog.LOOP_STOP } } },
+        Command { name: "Looper: undo the last layer", msg: .Looper { msg: .Press { device: 0, index: catalog.LOOP_UNDO } } },
+        Command { name: "Looper: clear", msg: .Looper { msg: .Press { device: 0, index: catalog.LOOP_CLEAR } } },
+        Command { name: "Looper: keep as a clip", msg: .Looper { msg: .Keep { device: 0 } } },
+        Command { name: "Tune the kick to the key of the song", msg: .Kick { msg: .Tune }, needs: .Device },
+        Command { name: "Kick to Sampler, drum pad or My sounds…", msg: .Kick { msg: .Where }, needs: .Device },
         Command { name: "Tune Boom to the key of the song", msg: .Device { msg: .TuneBoom } },
         Command { name: "Add effect: VST3 plugin…", msg: .Find { msg: .AddPlugin }, needs: .Track, track: true },
     ]
@@ -960,6 +967,19 @@ pub fn Model.look_up(mut m: Model) {
     m.find.found.append_move(last)
     m.find.at = 0
     m.find.top = 0
+}
+
+/// Makes the list of an open search again after the sounds have changed. The chosen line stays chosen if it is still there.
+pub fn Model.find_again(mut m: Model) {
+    if !(m.menu is .Find) { return }
+    let (at, top) = (m.find.at, m.find.top)
+    let chosen: Option<Target> = if at < m.find.found.len() { .Some(m.find.found[at].target.clone()) } else { .None }
+    m.sounds_for_search()
+    m.look_up()
+    let .Some(target) = chosen else { return }
+    let .Some(now) = m.find.found.find_index({ f => f.target == target }) else { return }
+    m.find.at = now
+    m.find.top = std.num.clamp(top, now + 1 - std.num.min(now + 1, FIND_ROWS), now)
 }
 
 priv fn findable(m: Model) -> Vec<Found> {

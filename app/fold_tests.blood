@@ -161,3 +161,14 @@ test "a sampled kit shows the names of its sounds, an instrument with zones over
         assert r.m.notes is .Some(n) && n.roll.key_name(37) == name && n.roll.fold is .Off
     }
 }
+
+test "a kit of Drip Synth shows the names of its drums, a single drum does not" {
+    let (r, _, _) = two_clips()
+    let a = r.m.song.project().tracks[0].id
+    let id = r.m.song.set_instrument(a, catalog.DRIP) ?? 0
+    for (sound, name) in [(432.0f64, "Kick"), (450.0, "")] {
+        assert r.m.song.set_device_param(id, catalog.DRIP_SOUND, sound)
+        r.redraw()
+        assert r.m.notes is .Some(n) && n.roll.key_name(36) == name && n.roll.fold is .Off
+    }
+}

@@ -3,7 +3,7 @@
 import { lend, pull } from './wasm.js'
 
 // A new way to describe sounds needs a new number, or the old descriptions stay.
-const DATABASE = 'bloodline-alike-1'
+const DATABASE = 'bloodline-alike-2'
 // Files read at the same time.
 const READERS = 2
 // Longer files are read as a whole too, and nobody looks for them this way.

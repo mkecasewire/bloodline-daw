@@ -152,8 +152,8 @@ test('every colour of the interface comes from the theme', () => {
     // These two are dark enough for white text, so a thin bar in them is lost on black.
     const thin = readFileSync(new URL(name, app), 'utf8').match(/block\(.*, [1-8]\.0, rgb\((ON|RED)\)\)/)
     assert.equal(thin, null, `app/${name} has a thin bar in ${thin?.[1]}. Use LINK or SIGNAL.`)
-    const rail = readFileSync(new URL(name, app), 'utf8').match(/rgb\((RULE|SOFT_RULE|BUTTON_EDGE)\)\)\n *(if [^\n]*)?block\([^\n]*rgb\(LINK\)\)/)
-    assert.equal(rail, null, `app/${name} has a bar on a rail in ${rail?.[1]}, which is too light in high contrast. Use BUTTON.`)
+    const rail = readFileSync(new URL(name, app), 'utf8').match(/, (\d+\.0), rgb\((RULE|SOFT_RULE|BUTTON_EDGE)\)\)\n *(if [^\n]*)?block\([^\n]*, \1, rgb\(LINK\)\)/)
+    assert.equal(rail, null, `app/${name} has a bar on a rail in ${rail?.[2]}, which is too light in high contrast. Use BUTTON.`)
   }
   // Every colour with a name has a row, so none is left to the rule for unknown ones.
   const rows = table('SHADES')

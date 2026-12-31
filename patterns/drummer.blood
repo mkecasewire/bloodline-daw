@@ -177,7 +177,7 @@ priv enum Limb { Hand, Kick, Pedal }
 priv struct Hit { limb: Limb, rank: u32, bpm: f64, n: Note }
 
 // A part on its way.
-priv struct Drumset { g: Drumming, human: u32, level: i32, hits: Vec<Hit> }
+struct Drumset { style: u64, g: Drumming, human: u32, level: i32, hits: Vec<Hit> }
 
 /// The notes of one part in order, in beats of the song. `bass` holds the starts of the notes that the kick follows, in order.
 /// The same choices give the same notes, and a part does not depend on the others. Empty for an unknown style.
@@ -186,14 +186,14 @@ pub fn drum_part(style: u32, human: u32, bass: [f64], part: DrumPart) -> Vec<Not
     let bars = [b for b in part.bars if (b.value is 2 | 4 | 8 | 16) && b.beats >= 1 && b.beats <= 16 && b.bpm > 0.0 && b.start >= 0.0 && b.start <= 1000000.0]
     if bars.is_empty() { return [] }
     let p = DrumPart { busy: std.num.min(part.busy, 100), loud: std.num.min(part.loud, 100), bars: move bars, ..part.clone() }
-    let set = Drumset { g: DRUMMING[style.to_u64()].clone(), human: std.num.min(human, 100), level: 40 + p.loud.to_i32() * 60 / 100, hits: [] }
+    let set = Drumset { style: style.to_u64(), g: DRUMMING[style.to_u64()].clone(), human: std.num.min(human, 100), level: 40 + p.loud.to_i32() * 60 / 100, hits: [] }
     let next: u64 = 0
     for i in 0..p.bars.len() { set.bar(p, i, bass, mut next) }
     let last = p.bars[p.bars.len() - 1]
     playable(move set.hits, p.bars[0].start, last.start + last.beats.to_f64() * 4.0 / last.value.to_f64())
 }
 
-priv fn Drumset.add(mut s: Drumset, limb: Limb, rank: u32, bar: DrumBar, drum: i32, tick: u64, strength: i32, seed: u64, i: u64) {
+fn Drumset.add(mut s: Drumset, limb: Limb, rank: u32, bar: DrumBar, drum: i32, tick: u64, strength: i32, seed: u64, i: u64) {
     let n = note(drum, tick, 20, std.num.max(4, strength * s.level / 100), seed, i, s.human)
     s.hits.push(Hit { limb, rank, bpm: bar.bpm, n: Note { start: bar.start + n.start, ..n } })
 }
@@ -208,6 +208,7 @@ priv fn Drumset.bar(mut s: Drumset, p: DrumPart, index: u64, bass: [f64], mut ne
     if !p.plays[SNARE] && !p.plays[TOMS] && !p.plays[HATS] { fill = .None }
     let from = steps - fill_steps(list, fill, p.busy)
     let crash = index == 0 && p.crash && p.plays[CYMBALS]
+    if written_for(s.style, bar) is .Some((beat, turn)) { s.written(p, WrittenBar { bar, index, beat, turn, fill, crash }, bass, mut next); return }
     // Bars repeat in fours as A B A C, so that a part keeps its rhythm.
     let phrase: [u64; 4] = [0, 1, 0, 3]
     let same = phrase[index % 4] << 16
@@ -256,7 +257,7 @@ priv fn Drumset.tick(s: Drumset, at: u64, step: u64, long: u64) -> u64 {
 }
 
 // The kicks of the style, or those on the notes of a bass that plays in this bar.
-priv fn Drumset.place_kicks(mut s: Drumset, p: DrumPart, bar: DrumBar, own: [(u64, u64, u8)], where: (u64, u64), bass: [f64], mut next: u64, same: u64) {
+fn Drumset.place_kicks(mut s: Drumset, p: DrumPart, bar: DrumBar, own: [(u64, u64, u8)], where: (u64, u64), bass: [f64], mut next: u64, same: u64) {
     let (index, steps) = where
     let end = bar.start + steps.to_f64() / 4.0
     let first = p.bars[0].start
@@ -333,7 +334,7 @@ priv fn fill_steps(list: [(u64, Pulse)], fill: Fill, busy: u32) -> u64 {
 priv const FILL_RHYTHMS: [[str; 4]; 2] = [["X-x-", "X-xx", "X--x", "x-X-"], ["Xxxx", "X-xx", "Xx-x", "Xxx-"]]
 priv const FILL_WAYS: [[i32; 4]; 5] = [[38, 50, 47, 41], [38, 38, 45, 41], [50, 47, 45, 41], [38, 47, 38, 41], [38, 38, 38, 38]]
 
-priv fn Drumset.fill_step(mut s: Drumset, p: DrumPart, bar: DrumBar, index: u64, where: (u64, u64, u64), span: (u64, u64), tick: u64) {
+fn Drumset.fill_step(mut s: Drumset, p: DrumPart, bar: DrumBar, index: u64, where: (u64, u64, u64), span: (u64, u64), tick: u64) {
     let (at, step, long) = where
     let (from, steps) = span
     let i = ((index + 16) << 16) + (1 << 14)
