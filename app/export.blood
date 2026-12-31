@@ -1004,6 +1004,7 @@ pub fn draw_export(mut v: ui.View<Msg>, m: Model) {
     let lossy = mix && (m.export_writes(.Mp3) || m.export_writes(.Opus) || m.export_writes(.Aac))
     let files = m.export_files()
     let silent = m.silence_note()
+    let apart = if mix { m.apart_note() } else { "" }
     let is_film = mix && m.export_is_film()
     // Only a song with a video has this row, and a second one if the video cannot be exported.
     let film_row = mix && !e.stems && m.song.project().video.is_some()
@@ -1012,7 +1013,7 @@ pub fn draw_export(mut v: ui.View<Msg>, m: Model) {
     let film_h = if !film_row { 0.0 } else if e.film_note.is_empty() { 34.0 } else { 58.0 }
     let as_is = if m.export_finer() { m.as_they_are() } else { "" }
     let unfinished = m.finish.ever && !e.stems && !e.dawproject
-    let h = film_h + if unfinished { 28.0 } else { 0.0 } + if words_row { 34.0 } else { 0.0 } + if is_film { -34.0 } else { 0.0 } + if mix { 390.0 } else { 186.0 } + if silent.is_empty() { 0.0 } else { 24.0 } + if is_loop { 32.0 } else { 0.0 } + if is_parts { 34.0 } else { 0.0 } + if e.stems { 0.0 } else { 68.0 } + if lossless && lossy { 34.0 } else { 0.0 } + if placed { 34.0 } else { 0.0 } + if m.can_be_finer() { 34.0 } else { 0.0 } + if as_is.is_empty() { 0.0 } else { 24.0 }
+    let h = film_h + if unfinished { 28.0 } else { 0.0 } + if words_row { 34.0 } else { 0.0 } + if is_film { -34.0 } else { 0.0 } + if mix { 390.0 } else { 186.0 } + if silent.is_empty() { 0.0 } else { 24.0 } + if apart.is_empty() { 0.0 } else { 24.0 } + if is_loop { 32.0 } else { 0.0 } + if is_parts { 34.0 } else { 0.0 } + if e.stems { 0.0 } else { 68.0 } + if lossless && lossy { 34.0 } else { 0.0 } + if placed { 34.0 } else { 0.0 } + if m.can_be_finer() { 34.0 } else { 0.0 } + if as_is.is_empty() { 0.0 } else { 24.0 }
 
     panel(mut v, m, (m.w - EXPORT_W) / 2.0, std.f64.max(40.0, (m.h - h) / 2.0), EXPORT_W, h) { mut v =>
         let pad = ui.Insets { left: 16.0, top: 14.0, right: 16.0, bottom: 14.0 }
@@ -1036,6 +1037,8 @@ pub fn draw_export(mut v: ui.View<Msg>, m: Model) {
                     button(mut v, "record", "Record synths…", if running { .Off } else { .Plain }, 120.0, 20.0, false, Msg.Render { msg: .RecordSynths })
                 }
             }
+
+            if !apart.is_empty() { v.text_box("apart", apart, .Fill, px(16.0), err_style) }
 
             if unfinished {
                 v.row("unfinished", ui.Box { h: px(20.0), align: .Center, gap: 6.0 }) { mut v =>

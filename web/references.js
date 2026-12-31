@@ -126,15 +126,17 @@ export function createReferences({ pickFile, decode, measure, monitor, position,
     if (busy) return display('Wait for the song to load.')
     if (blind) {
       if (arg === 45) {
+        // Back to the list, with what was exported since.
         blind = null
         hearing = false
         listen()
+        arg = 0
       } else if (arg === 40) blind = null
       else if (blind.over) return
       else if (arg === 2 || arg >= 1000) return side(1 - blind.side, arg >= 1000 ? (arg - 1000) / 1000 : 0)
       else if (arg === 41 || arg === 42) return side(arg - 41)
       else if (arg === 43 || arg === 44) return judge(arg - 43)
-      if (arg !== 40) return display()
+      if (blind) return display()
     }
     if (arg > 40 && arg < 1000) return display()
     let request = generation

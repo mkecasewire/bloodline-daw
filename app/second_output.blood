@@ -63,6 +63,36 @@ pub fn Model.marked_text(m: Model) -> str {
     if count == 0 { "" } else { "$count listen first" }
 }
 
+/// What the export window says about the marked tracks, which an export leaves out. "" if there are none.
+pub fn Model.apart_note(m: Model) -> str {
+    if m.second.chosen == 0 { return "" }
+    let names = [t.name.clone() for t in m.song.project().tracks if m.second.marks.contains(t.id)]
+    if names.is_empty() { "" } else { short_names("Left out, marked Listen first: ", names) }
+}
+
+/// Marks tracks made from what only the player hears, or the room would hear them.
+pub fn Model.mark_made(mut m: Model, ids: [u32]) {
+    for id in ids { if !m.second.marks.contains(id) { m.second.marks.push(id) } }
+    m.ask(SECOND_HAS, 0.0)
+}
+
+/// Marks in the copy of a track or group what is marked in the original, with the cells.
+pub fn Model.mark_copy(mut m: Model, of: u32, copy: u32) {
+    if m.second.marks.is_empty() { return }
+    let p = m.song.project()
+    let old = [t.id for t in p.tracks if t.id == of || m.inside(t.id, [of])]
+    let new = [t.id for t in p.tracks if t.id == copy || m.inside(t.id, [copy])]
+    let made: Vec<u32> = []
+    for i in 0..std.num.min(old.len(), new.len()) {
+        if m.second.marks.contains(old[i]) { made.push(new[i]) }
+        for c in p.cells {
+            if c.track != old[i] || !(c.clip is .Some(x) && m.second.marks.contains(x.id)) { continue }
+            for d in p.cells { if d.track == new[i] && d.row == c.row && d.clip is .Some(y) { made.push(y.id) } }
+        }
+    }
+    if !made.is_empty() { m.mark_made(made) }
+}
+
 pub fn Model.on_second(mut m: Model, msg: SecondMsg) {
     m.stale = true
     let id = match msg {
