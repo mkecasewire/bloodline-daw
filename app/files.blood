@@ -91,16 +91,16 @@ pub fn Model.list_files(mut m: Model) {
         m.preview.clip = clip
         if m.song.clip(clip) is .Some(c) { m.select_file(if m.song.sample(c.sample).is_some() { c.sample } else { 0 }, false) }
     }
-    let stamp = m.song.revision()
-    if m.files_of == .Some(stamp) { return }
-    m.files_of = .Some(stamp)
+    if m.files_of == .Some(m.song.revision()) { return }
+    let undone = m.undone_sounds()
+    m.files_of = .Some(m.song.revision())
     let wanted = std.text.lower(m.filter.value.trim())
     let found: Vec<(str, u32)> = []
     let titles = instrument_titles(m)
     for s in m.song.samples() {
         let name = std.text.lower(s.name)
         // Tables of the wavetable cannot stand on the lanes.
-        if s.complete() && s.rate != catalog.OWN_TABLE_RATE.to_f64() && name.contains(wanted) && !in_sampled(m, s.id) && !(titles.view_of().any({ t => s.name.starts_with(t) }) && !in_song(m, s.id)) { found.push((name, s.id)) }
+        if s.complete() && !undone.contains(s.id) && s.rate != catalog.OWN_TABLE_RATE.to_f64() && name.contains(wanted) && !in_sampled(m, s.id) && !(titles.view_of().any({ t => s.name.starts_with(t) }) && !in_song(m, s.id)) { found.push((name, s.id)) }
     }
     found.sort_by { a, b => std.text.cmp(a.0, b.0) }
     m.files = [id for (_, id) in found]
@@ -216,7 +216,7 @@ priv fn draw_total(mut v: ui.View<Msg>, m: Model) {
             bytes += s.frames.to_f64() * s.channels.to_f64() * 4.0
         }
         let text = if count == 0 { "No files yet" } else {
-            "${count} ${if count == 1 { "file" } else { "files" }}, ${short_number(bytes / 1000000.0, if bytes < 10000000.0 { 1 } else { 0 })} MB in this browser"
+            "${count} ${if count == 1 { "file" } else { "files" }}, ${short_number(bytes / 1000000.0, if bytes < 10000000.0 { 1 } else { 0 })} MB here"
         }
         write(mut v, text, 10.0, 7.0, FILES_W - 20.0, 14.0, DIM_TEXT, ui.Font.sized(10.5, 0))
     }

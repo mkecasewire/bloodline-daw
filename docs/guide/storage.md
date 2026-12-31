@@ -19,6 +19,21 @@ space, and deleting one never takes a recording that the other still needs. **De
 start a new song. The one you had open stays in the list. While the new song is being made, a small window says so and nothing
 can be changed, so that no work ends up in the wrong song. Press **Cancel** to go on with the open one.
 
+## Put your songs in order
+
+The buttons above the list in **Songs…** sort it by **Last change**, **Name**, **Length** (longest first) or **Tempo** (slowest first).
+
+- **Folders** stand on the left. Drag a song onto one by its picture or name, or click **Move…** and then the folder. A song lies in
+  one folder at most. **New folder…** makes one. Choose a folder to see only its songs, to give it a new name or to take it
+  away. Its songs then stay, in no folder.
+- **A mark** says how far a song is. Click **No mark** beside it for **Sketch**, again for **In work** and **Finished**. The buttons
+  at the top right show only the songs with one mark.
+- **▶** plays a song without opening it: its last export if this browser kept one, otherwise the first 20 seconds. Plugins are
+  silent in those. Click again to stop.
+
+A backup of all songs takes folders and marks along, but not an empty folder. Copies in a folder of your computer go into a
+folder of the same name there.
+
 ## Try a variant
 
 Try a new chorus without losing the first one. Choose **Project › Earlier versions…** and click **Try a variant…**,
@@ -76,6 +91,18 @@ brought back, for example because the disk is full, the old song stays. Older ba
 An empty song and the **Songs…** list say when you last made a backup. After two weeks with
 changes, Bloodline reminds you when it starts. You can switch that off in the backup window.
 
+## Move songs to the installed program
+
+1. Open the project menu in the browser where you made the songs. Under **Other programs**, choose **Move to the Bloodline app…**
+   and **Back up**. This takes earlier versions and available plugin sound along. If there is no download link yet,
+   use **Project › Back up all songs…** and tick both choices as described above. Your songs stay in the browser.
+2. In the installed program choose **Bring songs from your browser…** on the empty screen or under **Other programs**
+   in the project menu. Backups in Downloads appear newest first. Open one to take all its parts together.
+   If you saved it elsewhere, choose all its files together. Check for missing files before going on.
+3. Tick what you want and choose **Bring back**. Settings can include your shortcuts, grooves and lists of key names.
+   Repeat for each web address where you have songs. Songs with names already here start unticked. If two different
+   songs have the same name, tick the second one and choose **Keep both**.
+
 ## Take your settings to another computer
 
 Shortcuts, colours and the like belong to one browser. Take them along in a file.
@@ -120,7 +147,12 @@ folder…** starts there.
 
 ## Keep copies in a folder
 
-Let Chrome or Edge write each song you work on to a folder of your computer as well. If the data of the browser is
+In the installed program, copies are on from the start. Bloodline makes a **Bloodline** folder in **Documents** with
+the first copy. Choose **Show in folder** under **Project** in the project menu or beside a song in **Songs…** to see
+its latest copy. Opening a recognised copy offers the saved song first. Choose **Open separate copy** to work on it separately.
+To change the folder or stop copying, open **Preferences** and choose **Files**. The originals stay in Bloodline.
+
+In a browser, let Chrome or Edge write each song you work on to a folder of your computer as well. If the data of the browser is
 ever cleared, those files are still there. A folder that also goes to another disk or online is even safer.
 
 1. Open **Preferences** and click **Files**, then **Keep copies in a folder…**. Choose or make a folder and allow the browser

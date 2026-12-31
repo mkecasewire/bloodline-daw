@@ -1,0 +1,117 @@
+name: Windows app
+
+on:
+  workflow_dispatch:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, ready_for_review]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  site:
+    if: github.event_name == 'workflow_dispatch' || github.event.repository.private == false || contains(github.event.pull_request.labels.*.name, 'round')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - name: Install the site's toolchain
+        working-directory: ${{ runner.temp }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang-18 lld-18
+          echo /usr/lib/llvm-18/bin >> "$GITHUB_PATH"
+          archive=blood-0.0.28-linux-x86_64.tar.gz
+          url=https://github.com/anomalyco/blood/releases/download/v0.0.28
+          curl -fsSL --retry 3 "$url/$archive" -o "$archive"
+          curl -fsSL --retry 3 "$url/SHA256SUMS.txt" -o SHA256SUMS.txt
+          awk -v name="$archive" '$2 == name' SHA256SUMS.txt | sha256sum -c -
+          mkdir blood
+          tar -xzf "$archive" -C blood
+          echo "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
+      - run: |
+          blood pkg fetch
+          node tools/build.mjs
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: desktop-site
+          path: dist/
+          if-no-files-found: error
+          retention-days: 1
+
+  installer:
+    needs: site
+    runs-on: windows-2022
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: desktop-site
+          path: dist
+      - name: Build the companion
+        run: |
+          cmake -S companion -B out/companion
+          if ($LASTEXITCODE) { exit 1 }
+          cmake --build out/companion --config Release --parallel
+      - run: npm ci
+        working-directory: desktop
+      - name: Build the wizard without publishing
+        run: npm run setup:win
+        working-directory: desktop
+      - name: Install, open, close and uninstall
+        run: |
+          $setup = Get-Item out/desktop/Bloodline-Setup-*.exe
+          $folder = "$env:LOCALAPPDATA\Programs\Bloodline"
+          $data = "$env:LOCALAPPDATA\Bloodline\data"
+          $copies = Join-Path ([Environment]::GetFolderPath('MyDocuments')) Bloodline
+          $name = "keep-$([guid]::NewGuid()).bloodline"
+          foreach ($path in $data, $copies) {
+            New-Item -Type Directory -Force $path | Out-Null
+            Set-Content "$path\$name" 'song'
+          }
+          $mid = 'HKCU:\Software\Classes\.mid'
+          New-Item -Force $mid | Out-Null
+          Set-Item $mid -Value 'Original.MIDI'
+          $install = Start-Process $setup.FullName -ArgumentList '/S' -Wait -PassThru
+          if ($install.ExitCode) { throw 'Installation failed' }
+          foreach ($file in 'app.asar', 'site\index.html', 'site\app.wasm', 'site\engine.wasm', 'companion\BloodlineCompanion.exe') {
+            if (!(Test-Path "$folder\resources\$file")) { throw "Missing $file" }
+          }
+          if ((Get-Item $mid).GetValue('') -ne 'Original.MIDI') { throw 'Changed MIDI default' }
+          if ((Get-Item 'HKCU:\Software\Classes\.bloodline').GetValue('') -ne 'Bloodline.Project') { throw 'Missing song registration' }
+          $app = Start-Process "$folder\Bloodline.exe" -PassThru
+          $until = (Get-Date).AddMinutes(1)
+          while (!$app.HasExited -and !$app.MainWindowHandle -and (Get-Date) -lt $until) {
+            Start-Sleep -Milliseconds 250
+            $app.Refresh()
+          }
+          if (!$app.MainWindowHandle -or !$app.CloseMainWindow() -or !$app.WaitForExit(30000) -or $app.ExitCode) { throw 'Window did not open and close normally' }
+          $remove = Start-Process "$folder\Uninstall Bloodline.exe" -ArgumentList '/S' -Wait -PassThru
+          if ($remove.ExitCode -or (Test-Path "$folder\Bloodline.exe")) { throw 'Uninstall failed' }
+          if (Test-Path 'HKCU:\Software\Classes\Bloodline.Project') { throw 'Registration remains' }
+          foreach ($path in $data, $copies) {
+            if ((Get-Content "$path\$name") -ne 'song') { throw "Lost song in $path" }
+          }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: Bloodline-Setup
+          path: out/desktop/Bloodline-Setup-*.exe
+          if-no-files-found: error
+          retention-days: 7

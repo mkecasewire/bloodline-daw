@@ -142,8 +142,13 @@ setting takes precedence while it is on.
 stop scrolling as soon as you lift your finger and keep the loading wheel and launcher lines still.
 Choose **Full motion** to allow scrolling and animation again.
 
+If some tracks look alike to you, choose **Easy to tell apart** beside **Track colours**. Tracks with neighbouring colours in
+the list then also differ in brightness. Only what you see changes: the song, and what others see of it, stays the same.
+
 An underline marks **R** (armed), **M** (muted) and **S** (solo) when on. An exclamation mark above
 the meters means the level went too high. In the launcher, **Live** has one line and **Next** has two.
+A line across the meters shows where it gets too loud, and a peak above it has a red block. A muted clip has an **M** before
+its name, and a muted note a line through it. A slider with a thin line along it follows automation; one with gaps is being written.
 A striped edge marks a missing recording.
 
 ## All pages
@@ -152,6 +157,9 @@ A striped edge marks a missing recording.
 
 | I want to… | Read |
 | --- | --- |
+| Install, update or remove the program | [Bloodline on Windows](windows.md) |
+| Install, update or remove the program | [Bloodline on a Mac](mac.md) |
+| Install, update or remove the program | [Bloodline on Linux](linux.md) |
 | See what the last updates added | [What is new](new.md) |
 | Make a song from the recordings of a band, in one evening | [From recordings to a finished song](evening-band.md) |
 | Play loops in the launcher and make a song of them, in one evening | [An evening with the launcher](evening-launcher.md) |
@@ -251,9 +259,9 @@ new issue of the public repository **mkecasewire/bloodline-daw** on GitHub, unde
 ## What does not work yet
 
 - Your songs live in this browser only. [Back them up](storage.md) to a file.
-- VST3 plugins need the [companion app](plugins.md), which you can download for Windows, Mac and Linux. VST2 plugins do not run. An [Ableton import](ableton.md) can use the VST3 version of a VST2 plugin.
-- How far a pitch bend goes on a VST3 plugin is set in the plugin itself.
-- A VST3 plugin can [listen to one track](plugins.md) only. In a prepared launcher cell the sidechain repeats with the cell.
+- Plugins need the [companion app](plugins.md), which you can download for Windows, Mac and Linux. VST2 plugins do not run. An [Ableton import](ableton.md) can use the VST3 version of a VST2 plugin.
+- How far a pitch bend goes on a plugin is set in the plugin itself.
+- A plugin can [listen to one track](plugins.md) only. In a prepared launcher cell the sidechain repeats with the cell.
 - For hardware MIDI synths, [record the return](hardware.md) before exporting.
 - Encrypted instruments, equalisers, and effects set in the file in SF2/SFZ files are not supported.
 - Safari does not support Web MIDI. You can [draw notes in a clip](notes.md), [play with the computer keyboard](playing.md) or import a MIDI file.

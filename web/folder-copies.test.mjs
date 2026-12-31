@@ -10,6 +10,7 @@ const fault = (name) => Object.assign(Error(name), { name })
 /** A folder in memory that treats files as Chrome does: renaming replaces what has the name without asking. */
 function madeFolder(clock, name = 'Copies') {
   const files = new Map()
+  const inside = new Map()
   const folder = {
     name, files, permission: 'granted', asks: 0, room: Infinity, onWrite: () => {}, onClose: () => {},
     names: () => [...files.keys()].sort(),
@@ -28,6 +29,16 @@ function madeFolder(clock, name = 'Copies') {
         folder.add(name, '')
       }
       return handle(name)
+    },
+    inside,
+    async getDirectoryHandle(name, { create } = {}) {
+      folder.check()
+      if (files.has(name)) throw fault('TypeMismatchError')
+      if (!inside.has(name)) {
+        if (!create) throw fault('NotFoundError')
+        inside.set(name, madeFolder(clock, name))
+      }
+      return inside.get(name)
     },
     async removeEntry(name) {
       folder.check()
@@ -158,6 +169,31 @@ test('a minute after the last change the same song is in the folder, with all it
   const [mine, ...names] = it.folder.names()
   assert.equal(mine, 'Mine.bloodline')
   assert.deepEqual(await Promise.all(names.map((x) => edits(it.folder, x))), [4, 5, 6])
+  assert.equal(it.state()[0], COPIES.on)
+})
+
+test('the copy of a song lies in the folder that the song has in the list, and moves on with it', async () => {
+  const it = page()
+  const names = () => [it.folder.names(), ...[...it.folder.inside].map(([name, { names }]) => [name, names().length])]
+  await it.copies.choose()
+  const make = async (folder, times) => {
+    it.song.folder = folder
+    for (let i = 0; i < times; i++) {
+      it.edit()
+      await it.pass(2 * MINUTE)
+    }
+  }
+  await make('Album: 1', 2)
+  assert.deepEqual([it.folder.names().length, names()[1]], [1, ['Album_ 1', 2]])
+  // Three copies in all: the oldest go from where they are.
+  await make('Film', 2)
+  assert.deepEqual(names(), [[], ['Album_ 1', 1], ['Film', 2]])
+  // A folder that somebody deleted, and a file that has the name of the next one.
+  it.folder.inside.delete('Album_ 1')
+  it.folder.add('Notes', 'of the person')
+  await make('Notes', 1)
+  assert.equal(it.folder.names().length, 2)
+  assert.deepEqual(names().slice(1), [['Film', 2]])
   assert.equal(it.state()[0], COPIES.on)
 })
 

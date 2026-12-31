@@ -61,9 +61,17 @@ target_include_directories(sdk SYSTEM PUBLIC ${SDK})
 target_compile_definitions(sdk PUBLIC $<IF:$<CONFIG:Debug>,DEVELOPMENT=1,RELEASE=1> ${system_definitions})
 target_link_libraries(sdk PUBLIC ${system_libraries})
 
+# An interface that is only a timer takes the place of the system's drivers, for check.mjs. Not for a release.
+option(TIMER_DRIVER "Build test/timer_driver.cpp into the companion" OFF)
+if(TIMER_DRIVER)
+  list(REMOVE_ITEM system_sources driver.cpp)
+  set(drivers test/timer_driver.cpp)
+elseif(NOT has_drivers)
+  set(drivers src/no_driver.cpp)
+endif()
 list(TRANSFORM system_sources PREPEND src/${SYSTEM}/)
 add_executable(BloodlineCompanion ${program_kind} src/companion.cpp src/server.cpp src/children.cpp src/plugin.cpp src/clap.cpp src/sound.cpp src/common.cpp
-  ${system_sources})
+  src/driver.cpp src/driver_page.cpp ${drivers} ${system_sources})
 target_link_libraries(BloodlineCompanion PRIVATE sdk)
 target_include_directories(BloodlineCompanion SYSTEM PRIVATE ${CLAP}/include)
 if(MSVC)

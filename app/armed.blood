@@ -33,7 +33,7 @@ fn Pick.name(p: Pick) -> str { if p.pair { "Inputs ${p.first} + ${p.first + 1}" 
 fn Model.armed_at(m: Model, track: u32) -> Option<u64> { m.rec.armed.view_of().find_index({ a => a.track == track }) }
 
 /// Whether a track is armed, for sound or for notes.
-pub fn Model.is_armed(m: Model, track: u32) -> bool { m.armed_at(track).is_some() || m.rec.keys == .Some(track) }
+pub fn Model.is_armed(m: Model, track: u32) -> bool { m.armed_at(track).is_some() || m.arms_notes(track) }
 
 fn Model.pick_name(m: Model, p: Pick) -> str { if p.song is .Some(s) { m.source_name(s) } else { p.name() } }
 
@@ -64,7 +64,7 @@ fn Model.without_input(m: Model) -> Option<str> {
         if m.offers(a.pick) { continue }
         let name = track_name(m, a.track)
         return .Some(if a.pick.song.is_some() { "What $name records is not in the song any more. Choose something else." }
-            else { "The input of $name is not there: this browser offers ${m.count_inputs()} of the device. Choose another one." })
+            else { "The input of $name is not there: Bloodline can use ${m.count_inputs()} of the device. Choose another one." })
     }
     .None
 }
@@ -81,7 +81,7 @@ fn Model.add_armed(mut m: Model, track: u32) {
     let pick: Option<Pick> = .None
     for (id, p) in m.rec.known { if id == track && m.is_free(p) { pick = .Some(p) } }
     if pick.is_none() { for first in 1..MAX_CHANNELS + 1 { if m.is_free(Pick { first }) { pick = .Some(Pick { first }); break } } }
-    if pick.is_none() { m.notice = "This browser offers ${m.count_inputs()} of the device, and all are in use. Two tracks now record input 1." }
+    if pick.is_none() { m.notice = "Bloodline can use ${m.count_inputs()} of the device, and all are in use. Two tracks now record input 1." }
     m.rec.armed.push(Armed { track, pick: pick ?? Pick {} })
 }
 
@@ -215,7 +215,14 @@ priv fn draw_armed_row(mut v: ui.View<Msg>, m: Model, a: Armed, w: f64) {
         if there {
             block(mut v, from, 6.0, std.f64.round(long * std.f64.min(1.0, level_at(a.level))), 8.0, rgb(METER_LEVEL))
             let peak = std.f64.round(long * std.f64.min(1.0, level_at(a.peak)))
-            if peak >= 2.0 { block(mut v, from - 2.0 + peak, 6.0, 2.0, 8.0, rgb(if a.peak >= 1.0 { SIGNAL } else { METER_PEAK })) }
+            if peak >= 2.0 {
+                block(mut v, from - 2.0 + peak, 6.0, 2.0, 8.0, rgb(METER_PEAK))
+                if a.peak >= 1.0 { block(mut v, from - 5.0 + peak, 6.0, 3.0, 8.0, rgb(SIGNAL)) }
+            }
+            // Where it gets too loud; see `limit_line`.
+            let limit = from + std.f64.round(long * UNITY)
+            block(mut v, limit, 6.0, 1.0, 8.0, rgb(METER_PEAK))
+            block(mut v, limit - 1.0, 6.0, 1.0, 8.0, rgb(METER))
         }
         write(mut v, if !there { "Not there" } else if a.peak >= 1.0 { "Too loud" } else { gain_text(a.peak) }, w - 54.0, 3.0, 52.0, 14.0, if !there || a.peak >= 1.0 { RED } else { DIM_TEXT }, ui.Font.sized(10.5, 0))
         v.row("pick", ui.Box { h: px(20.0), pad: ui.Insets { left: 66.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
@@ -298,13 +305,13 @@ pub fn draw_pick_menu(mut v: ui.View<Msg>, m: Model, track: u32) {
 
 // What to do about too few inputs. Chrome passes on two at most; Firefox what the system gives it.
 priv const FEW: [str; 8] = [
-    "A web page only gets the inputs that the browser passes on.",
-    "Chrome and Edge pass on two at most. Firefox passes on what",
-    "Windows or macOS gives it, often two as well.",
+    "The device may have more inputs than appear here.",
+    "Often only the first pair is available. Check the settings",
+    "of your device before you start recording.",
     "",
     "1. Open Choose the input. Some devices are listed once for each pair.",
-    "2. In Firefox on Windows, look in the device's sound settings, or in",
-    "    its own program, for a format with more channels. Then try again.",
+    "2. Look in the device's sound settings or in its own program",
+    "    for a format with more channels. Then try again.",
     "3. Otherwise record two inputs at a time, one take after another.",
 ]
 
@@ -315,7 +322,7 @@ priv const FEW_W: f64 = 400.0
 pub fn draw_few_inputs(mut v: ui.View<Msg>, m: Model) {
     let h = 46.0 + FEW.len().to_f64() * 17.0
     panel(mut v, m, 10.0, m.h - m.status_h() - DETAIL_H - h - 4.0, FEW_W, h) { mut v =>
-        write(mut v, "This browser offers ${m.count_inputs()} of the device", 14.0, 10.0, FEW_W - 28.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
+        write(mut v, "Bloodline can use ${m.count_inputs()} of the device", 14.0, 10.0, FEW_W - 28.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
         for i in 0..FEW.len() { write(mut v, FEW[i], 14.0, 34.0 + i.to_f64() * 17.0, FEW_W - 28.0, 15.0, TEXT, ui.Font.sized(11.0, 0)) }
     }
 }

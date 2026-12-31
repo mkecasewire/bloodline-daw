@@ -38,7 +38,15 @@ Measured on 31 December 2026: 128 frames of stereo at 48 kHz from a local progra
 of pretended work, in Chromium without a window on Linux with four processors. The way took 0.4 ms at the median. With the work it was 0.9 ms
 at the median, 1.5 ms for 99 of 100, 4 ms for 999 of 1,000, and 6.4 ms at worst. The page did nothing else meanwhile.
 
-So the margin begins at **8 ms**. With buffers of 128 frames that makes about 12 ms from the engine to the speakers, against the 40 ms above, and roughly
+A second measurement used the actual worker and engine in Node 24 on Linux while other builds were running.
+The stand-in sent 256 blocks of 128 frames at 48 kHz with two inputs and two outputs, one request at a time,
+as soon as the previous answer arrived. With 40 tracks playing the round trip took **0.57 ms at the median,
+23.61 ms for 99 of 100 and 418.44 ms at worst**. This includes the stand-in reading the reply. The test had
+no browser window, scrolling or real driver. It shows that long pauses can exceed even the maximum margin.
+
+The margin begins at **8 ms** or the length of one packet, whichever is longer. When a packet ends partway
+through a 128-frame block, the worker needs two packets to finish its first answer. In that case the minimum
+is two packet lengths. If the minimum exceeds 40 ms, the page asks for a smaller buffer and keeps browser sound. With buffers of 128 frames that makes about 12 ms from the engine to the speakers, against the 40 ms above, and roughly
 16 ms from an input to the speakers. **These two are estimates.** Nothing was measured on Windows, in Firefox, with a real driver or beside a busy
 page. The last pull request of the round measures it with a cable and decides whether the guide recommends it.
 
@@ -64,6 +72,9 @@ a file for download or of a function, there is no logo, and the guide and the co
 - `src/driver.h` says what the companion needs from a driver, without a name of one system. Windows implements it in `src/windows/`. Elsewhere the companion
   answers `hello` without `drivers`, and the page does not offer it.
 - Sample forms: 16, 24 and 32 bits and 32-bit float, all little-endian. 64-bit float and 32-bit forms with fewer bits too. Any other is refused by name.
+- `src/driver.cpp` has the process and the ring with the margin, for every system. A request without an answer for 5 seconds, or a started driver without
+  sound for as long, ends the process. A driver that asked for a restart is loaded anew by the next `driver start`; what it offers may be different then, so
+  a page does better to open it again.
 - One page at a time has the driver. When its connection ends, the driver is closed.
 
 ## Asking first
@@ -71,6 +82,10 @@ a file for download or of a function, there is no logo, and the guide and the co
 An input is a microphone, and the browser's own question is not asked here. So the first time a page wants inputs, **the companion asks in its own window**,
 with No as the default, in the way it does for Live sets. The answer is kept in `inputs.txt`, a box in the window shows it and changes it, and **Disconnect all
 pages** takes it back. Without it the driver opens for playing only, and the page is told.
+
+It asks at the first `driver start` that names inputs, not at `driver open`, so that nobody is asked who only wants to play. That start has its answer once
+the user has decided. After a no, it and every later start with inputs is refused in words, and `driver open` says `"listening":false`. If the box is cleared
+while a page hears inputs, its driver is closed with `gone`.
 
 ## Protocol
 
@@ -80,7 +95,7 @@ A second WebSocket to the same port, so that sound never waits behind a plugin's
 ```
 1 drivers                     {"re":1,"drivers":[{"id":"<32 hex digits>","name":"Some interface"}]}      only what is installed, nothing is loaded
 2 driver open <id>            {"re":2,"name","inputs":["Mic 1"],"outputs":["Main left"],"rates":[44100,48000],"rate":48000,
-                               "buffers":[64,128,256],"buffer":128,"panel":true,"listening":true}        listening: whether inputs are allowed
+                               "buffers":[64,128,256],"buffer":128,"panel":true,"listening":true}        listening: false once the user refused inputs
 3 driver start <rate> <buffer> <margin> <inputs> <outputs>
                               {"re":3,"rate":48000,"buffer":128,"in":180,"out":196}                       the driver's delays in frames
 4 driver margin <frames>      {"re":4}                       fades, moves, fades
@@ -103,7 +118,10 @@ kind 8   page to driver    the answer, with the same frames and at. count: chann
 ```
 
 One message has at least 128 frames: smaller buffers are sent together. With no inputs chosen, `count` is 0 and the message only says that it is time. The answer to
-frame `n` is heard as frame `n + margin` of the output. Answers come in order, and one that comes too late is dropped.
+frame `n` is heard as frame `n + margin` of the output. Answers come in order, and one that comes too late is dropped. An answer with the wrong number of frames or
+channels is refused with `{"re":<re of its head>,"error"}`, and nothing of it is heard.
+
+A second page that opens a driver is refused after four seconds, which leaves time for a page that is loaded again.
 
 `tools/driver_stand_in.mjs` is a small server that speaks all this without a driver, for the page's side and its tests.
 

@@ -530,6 +530,10 @@ const CALLS = {
     bl_sample_write: ['h', 'id', 'channel', 'at', 'f32'],
     bl_sample_drop: ['h', 'id'],
     bl_sample_release: ['h', 'id'],
+    bl_sample_begin_paged: ['h', 'id', 'channels', 'frames', 'frames'],
+    bl_sample_write_piece: ['h', 'id', 'channel', 'frames', 'at', 'f32'],
+    bl_sample_piece_ready: ['h', 'id', 'frames'],
+    bl_sample_drop_piece: ['h', 'id', 'frames'],
     bl_room_step: ['h'],
     bl_play: ['h', 'time'],
     bl_stop: ['h'],
@@ -655,6 +659,7 @@ const CALLS = {
     app_loop_stays: ['h', 'channel'],
     app_import_begin: ['h', 'text', 'rate', 'channels', 'frames'],
     app_import_feed: ['h', 'id', 'f32', 'same'],
+    app_import_loop: ['h', 'id', 'bpm', 'id', 'id', 'bpm'],
     app_import_tempo: ['h', 'id', 'bpm'],
     app_import_recorded: ['h', 'id', 'time', 'channel'],
     app_stretch_next: ['h', 'out64'],
@@ -917,10 +922,14 @@ const CALLS = {
     app_space: ['h', 'json'],
     app_space_unused: ['h'],
     app_backup: ['h', 'text'],
+    app_move_songs: ['h', 'channel'],
     app_song_name: ['h', 'out8'],
+    app_song_folder: ['h', 'out8'],
+    app_song_heard: ['h', 'time', 'channel'],
     app_caught: ['h', 'text'],
     app_appearance: ['h', 'channel', 'channel', 'percent', 'channel', 'channel'],
     app_own_theme: ['h', 'json'],
+    app_track_colours: ['h', 'channel'],
     app_theme_text: ['h', 'channel', 'out8'],
     app_language: ['h', 'channel'],
     app_note_names: ['h', 'channel'],
@@ -965,6 +974,8 @@ const CALLS = {
     app_plugin_key_input: ['h', 'id', 'out64'],
     app_plugin_state: ['h', 'id', 'out8'],
     app_plugin_keep: ['h', 'id', 'text'],
+    app_preset_track: ['h', 'time', 'time'],
+    app_add_plugin_preset: ['h', 'id', 'text', 'text'],
     app_plugin_sound: ['h', 'id', 'id', 'time'],
     app_plugin_listens: ['h', 'id', 'channel'],
     app_plugin_status: ['h', 'id', 'channel'],
@@ -981,6 +992,7 @@ const CALLS = {
     app_folded: ['h', 'outu32'],
     app_use_folded: ['h', 'ids'],
     app_use_gaps: ['h', 'map'],
+    app_sample_gaps: ['h', 'id', 'out64'],
     app_files_to_save: ['h', 'out8'],
     app_plugin_writes: ['h'],
     app_plugin_stays: ['h', 'id', 'id'],
@@ -1011,6 +1023,8 @@ const CALLS = {
     app_live_track: ['h'],
     app_plugin_outputs: ['h', 'id', 'names'],
     app_video: ['h', 'out8'],
+    app_sing_guides: ['h', 'out8'],
+    app_sing_practise: ['h', 'time'],
     app_video_put: ['h', 'text', 'time'],
     app_video_start: ['h', 'text'],
     app_video_covers: ['h'],
@@ -1030,6 +1044,7 @@ const CALLS = {
     app_settings_keys: ['h', 'text', 'out8'],
     app_settings_sounds: ['h'],
     app_settings_kept: ['h', 'channel'],
+    app_desktop_updates: ['h', 'text', 'channel'],
     app_live_keys: ['h', 'channel', 'time'],
     app_live_note: ['h', 'id', 'channel'],
     app_panel_keys: ['h', 'channel'],
@@ -1038,7 +1053,7 @@ const CALLS = {
     app_gamepad_wanted: ['h'],
     app_gamepad_button: ['h', 'channel', 'id', 'channel'],
     app_gamepad_track: ['h'],
-    app_gamepad_choices: ['h'],
+    app_gamepad_choices: ['h', 'channel'],
     app_gamepad_choose: ['h', 'channel', 'id'],
     app_gamepad_moved: ['h', 'channel', 'channel', 'time', 'time', 'time', 'time', 'time', 'time'],
     app_step_note: ['h', 'id', 'time', 'channel'],
@@ -1076,10 +1091,10 @@ const CALLS = {
     app_inputs: ['h', 'text', 'channel'],
     app_input_levels: ['h', 'f32'],
     app_input_delay: ['h', 'time', 'time', 'channel'],
-    app_take_note: ['h', 'time', 'id', 'channel', 'channels'],
-    app_take_repeat: ['h', 'time', 'id', 'channel', 'channels'],
-    app_take_wheels: ['h', 'time', 'time', 'time', 'time'],
-    app_take_finger: ['h', 'time', 'channel', 'channel', 'time'],
+    app_take_note: ['h', 'time', 'id', 'channel', 'channels', 'id'],
+    app_take_repeat: ['h', 'time', 'id', 'channel', 'channels', 'id'],
+    app_take_wheels: ['h', 'time', 'time', 'time', 'time', 'id'],
+    app_take_finger: ['h', 'time', 'channel', 'channel', 'time', 'id'],
     app_cell_take: ['h', 'out64'],
     app_cell_began: ['h', 'channel'],
     app_cell_loop: ['h', 'ids', 'time'],
@@ -1094,20 +1109,30 @@ const CALLS = {
     app_wait_stack: ['h', 'ids', 'time'],
     app_last_played: ['h', 'channel'],
     app_song_place: ['h', 'time', 'out64'],
-    app_keep_played: ['h', 'id', 'channel', 'time', 'time', 'bpm', 'out64'],
+    app_keep_played: ['h', 'id', 'channel', 'time', 'time', 'bpm', 'out64', 'out64'],
     app_rescue_notes: ['h', 'id', 'time', 'time', 'time', 'out64'],
     app_rescue_added: ['h', 'id', 'time', 'time', 'time', 'out64'],
     app_erase_keys: ['h', 'channels'],
-    app_take_lift: ['h', 'time', 'id', 'channels'],
+    app_take_lift: ['h', 'time', 'id', 'channels', 'id'],
+    app_note_tracks: ['h', 'outu32'],
+    app_players: ['h', 'text'],
+    app_player_ties: ['h', 'out8'],
+    app_player_tracks: ['h', 'outu32'],
     app_rescue: ['h', 'ids', 'time', 'time', 'time', 'channels', 'channel', 'id'],
     app_idea_track: ['h'],
     app_cursor: ['h'],
+    app_face_info: ['h'],
+    app_face_keys: ['h'],
+    app_face_key: ['h', 'channel'],
+    app_face_selected: ['h'],
+    app_face_action: ['h', 'id'],
     app_launch: ['h', 'out64'],
     app_launched: ['h', 'channel'],
     app_launches: ['h', 'map'],
     app_switches: ['h', 'map'],
     app_capture: ['h', 'channel', 'id', 'time', 'time', 'time'],
     app_capture_key: ['h', 'id', 'time', 'time', 'channel', 'time', 'channel'],
+    app_practice_key: ['h', 'id', 'time', 'time', 'channel'],
     app_touch: ['h', 'channel'],
     app_pointer: ['h', 'level', 'px', 'px'],
     app_held: ['h'],
@@ -1242,7 +1267,7 @@ function argument(r, kind) {
   if (kind === 'lmms') return r.pick(['lmms', 'lmms', '"<a/>"', '[255]'])
   if (kind === 'hydrogen') return r.pick(['hydrogen', 'hydrogen', '"<drumkit_info/>"', '[255]'])
   if (kind === 'xml') return r.pick(['live', 'live', '"<a/>"', '[255]'])
-  if (kind === 'lyricsname') return r.pick(['"a.lrc"', '"a.srt"', '"a.srt"', '"a.cho"', '"a.cho"', '"a.txt"', '[255]'])
+  if (kind === 'lyricsname') return r.pick(['"a.lrc"', '"a.srt"', '"a.vtt"', '"a.vtt"', '"a.srt"', '"a.cho"', '"a.cho"', '"a.txt"', '[255]'])
   if (kind === 'lyrics') return JSON.stringify(randomLyrics(r)).replaceAll(' ', '\\u0020')
   if (kind === 'abc') return r.pick(['abc', 'abc', 'abc', '[]', '[255]'])
   if (kind === 'score') return r.pick(['sheet', 'sheet', '"<score-partwise/>"', '[255]'])
@@ -1259,7 +1284,7 @@ function argument(r, kind) {
   if (kind === 'map') return r.pick(['[0,0,1,1]', '[0,0,0.5,1,1,1.5]', '[0,0,1,0]', '[1,1,0,0]', '[0,0,1]', '[0,0,1e-9,1e6]', '[]', '4*NaN'])
   if (kind === 'plan') return r.pick(['plan', 'plan', 'plan', '[1]', '[]', '12*0', '4096*NaN'])
   // The first is a scale that moves each key up by one.
-  if (kind === 'words') return r.pick(['[203,18,0,13,0,0,0,127,2,3,4,5,6,7,8,9,10,11,12,13,0]', '[206,1,0.5,1,0,3,0,0.25,4,9,4,1]', '[201,21,0,1,4,0,0.5,0,1,0,12,0,0,2,0,3,0,0,0,1,4,0,1,2,2,2,0,5,8,0,6,1,-4,1]', '[206,1,0.5,1,0,1e15,0,0]', '[212,42,2,5,16,0,4,0,0.8,25,0,1,1,0,0,0,1,0,0,0,1,0,0,0,1,0,0,0,1,0,0,0,1,0,0,0,1,0,0,0,1,0,0,0,1,9,2,0,1,2,3]', '[211,9,20,100,0.1,1,0,1,4,2,50,1,7,3,0,2,3,1,5,0]', '[210,9,30,2,50,20,8,10,20,50,0,1,0,2,0,0,4,200]', '[209,39,5,5,1,0.3,2,1,7,102399596,115199437,15999438,95999999,7999436,110399437,123199598,12799839,92799436,4799597,107199438,119999839,20799596,100799437,1599438,103999999,116799436,17599437,97599598,9599839,111999436,113599597,14399438,94399839,6399596,108799437,121599438,22399999,91199436,3199437,105599598,118399839,1,0,2,0,1,4,32]', '[]', '[203,18]', '[1,0]', '[203,18,99,99,9,99,-1,200,14,3,4,5,6,7,8,9,10,11,12,13]', '[213,5,1,40,48,1,1,2,1000,3,0,0,1,68719476735,2,30212620945,0,2,0,0,2,1]', '[214,13,1,2,80,2,4,-9,70,1,32,14,60,0,1,1,1000,2,0,68719476735,2,30212620945]', '[215,3,1,60,36,2,0,3,0,0,1000,2,1000,0,1,1,0,127]', '20*NaN', '20*1e300'])
+  if (kind === 'words') return r.pick(['[203,18,0,13,0,0,0,127,2,3,4,5,6,7,8,9,10,11,12,13,0]', '[206,1,0.5,1,0,3,0,0.25,4,9,4,1]', '[201,21,0,1,4,0,0.5,0,1,0,12,0,0,2,0,3,0,0,0,1,4,0,1,2,2,2,0,5,8,0,6,1,-4,1]', '[206,1,0.5,1,0,1e15,0,0]', '[212,42,2,5,16,0,4,0,0.8,25,0,1,1,0,0,0,1,0,0,0,1,0,0,0,1,0,0,0,1,0,0,0,1,0,0,0,1,0,0,0,1,0,0,0,1,9,2,0,1,2,3]', '[211,9,20,100,0.1,1,0,1,4,2,50,1,7,3,0,2,3,1,5,0]', '[210,9,30,2,50,20,8,10,20,50,0,1,0,2,0,0,4,200]', '[209,39,5,5,1,0.3,2,1,7,102399596,115199437,15999438,95999999,7999436,110399437,123199598,12799839,92799436,4799597,107199438,119999839,20799596,100799437,1599438,103999999,116799436,17599437,97599598,9599839,111999436,113599597,14399438,94399839,6399596,108799437,121599438,22399999,91199436,3199437,105599598,118399839,1,0,2,0,1,4,32]', '[]', '[203,18]', '[1,0]', '[203,18,99,99,9,99,-1,200,14,3,4,5,6,7,8,9,10,11,12,13]', '[213,5,1,40,48,1,1,2,1000,3,0,0,1,68719476735,2,30212620945,0,2,0,0,2,1]', '[214,13,1,2,80,2,4,-9,70,1,32,14,60,0,1,1,1000,2,0,68719476735,2,30212620945]', '[215,3,1,60,36,2,0,3,0,0,1000,2,1000,0,1,1,0,127]', '[217,5,40,70,1,3,1,2,0,2,0,30,2,90,4,2,0,0,2,1]', '20*NaN', '20*1e300'])
   if (kind === 'names') return r.pick(['"[\\"Main\\",\\"Drums\\"]"', '"[\\"Main\\",\\"Drums\\"]"', '"[]"', '"[\\"\\",\\"\\\\u0000\\"]"', `"[${Array(9).fill('\\"a\\"')}]"`, '"[1]"', '[255]'])
   if (kind === 'cuts') return r.pick(['[1,2.5,9]', '[0.04,0.08,86400]', '[5e-324,1e-9,1]', '8193*1', '[2,1]', '[1,NaN]', '[]'])
   // As much as the page asks for at once, 16 columns.

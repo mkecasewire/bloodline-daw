@@ -843,7 +843,7 @@ test "only a project the browser could not save is left after a question" {
 test "a project file opens at once only when nothing would be lost" {
     let h = open_surface(1440.0, 900.0, false)
     app_file_ready(h)
-    assert app_effect(h) == 26 && app_effect(h) == 0
+    assert app_file_pending(h) && app_effect(h) == 26 && app_effect(h) == 0 && !app_file_pending(h)
     let data: Vec<f32> = [0.5f32 for _ in 0..16000]
     let id = app_import_begin(h, std.bytes.of_str("loop"), 8000.0, 1, 16000)
     assert app_import_feed(h, id, data, data) && app_import_end(h, id, 400.0, 200.0)
@@ -851,7 +851,7 @@ test "a project file opens at once only when nothing would be lost" {
     assert app_effect(h) == 26
     app_host_state(h, 2, 0, 0.0)
     app_file_ready(h)
-    assert app_effect(h) == 0
+    assert app_effect(h) == 0 && app_file_pending(h)
     app_file_saved(h, app_revision(h))
     app_file_ready(h)
     assert app_effect(h) == 26
@@ -2143,6 +2143,18 @@ test "the bar launches the companion, and shows the way to the download" {
     }
 }
 
+test "the installed program needs no download or launch button" {
+    let r = Rig.new()
+    assert r.m.set_system(1) && r.m.set_companion(9, 0, "")
+    r.m.menu = .Preferences { page: .Plugins }
+    r.redraw()
+    assert r.controls("Download…").is_empty() && r.controls("Launch companion").is_empty()
+    assert r.m.set_companion(12, 2, "") && r.m.companion_here()
+    r.m.menu = .None
+    r.redraw()
+    assert r.controls("Companion on").is_empty()
+}
+
 test "the plugins page pairs with the companion and shows what it found" {
     let r = Rig.new()
     assert r.m.set_system(1)
@@ -2369,7 +2381,8 @@ test "every track on its own is a choice of the export dialog, and the format of
     r.click_on(0, "Without effects")
     r.click_on(0, "Groups too")
     let (_, y, _, h) = r.control("Export")
-    assert y + h <= (r.m.h + 364.0) / 2.0
+    // The panel is 26 higher with the line about the muted track.
+    assert y + h <= (r.m.h + 390.0) / 2.0
     let json = r.m.export_settings_json()
     assert json.contains("\"stems\":true") && json.contains("\"effects\":false") && json.contains("\"groups\":true") && json.contains("\"format\":\"flac\"")
 

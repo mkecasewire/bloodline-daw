@@ -10,6 +10,7 @@
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 #include <poll.h>
+#include <semaphore.h>
 #include <signal.h>
 #include <sys/eventfd.h>
 #include <sys/random.h>
@@ -475,7 +476,7 @@ uint64_t changed_at (const std::string& plugin) {
 
 static int sock_fd (Socket socket) { return static_cast<int> (socket); }
 
-Socket listen_at (int port) {
+Socket listen_at (int& port) {
 	int door = ::socket (AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
 	if (door < 0) return NO_SOCKET;
 	int reuse = 1;
@@ -488,6 +489,9 @@ Socket listen_at (int port) {
 		::close (door);
 		return NO_SOCKET;
 	}
+	socklen_t size = sizeof address;
+	if (::getsockname (door, reinterpret_cast<sockaddr*> (&address), &size)) { ::close (door); return NO_SOCKET; }
+	port = ntohs (address.sin_port);
 	return static_cast<Socket> (door);
 }
 
@@ -683,6 +687,22 @@ void stop_main () {
 	stopping = true;
 	wake_main ();
 }
+
+struct LinuxBell : Bell {
+	sem_t signal;
+	LinuxBell () { ::sem_init (&signal, 0, 0); }
+	~LinuxBell () override { ::sem_destroy (&signal); }
+	void ring () override { ::sem_post (&signal); }
+	void wait (int milliseconds) override {
+		timespec until;
+		::clock_gettime (CLOCK_REALTIME, &until);
+		until.tv_nsec += static_cast<long> (milliseconds % 1000) * 1000000;
+		until.tv_sec += milliseconds / 1000 + until.tv_nsec / 1000000000;
+		until.tv_nsec %= 1000000000;
+		::sem_timedwait (&signal, &until);
+	}
+};
+std::unique_ptr<Bell> Bell::make () { return std::make_unique<LinuxBell> (); }
 
 void prepare_sound_thread () {
 #if defined(__x86_64__) || defined(_M_X64)

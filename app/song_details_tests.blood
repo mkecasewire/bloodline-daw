@@ -19,14 +19,16 @@ priv fn Rig.detail(mut r: Rig, detail: ExportDetail, text: str) {
     r.redraw()
 }
 
-test "details are kept with the song when the panel closes, and undo takes them back" {
+test "details are kept with the song while they are typed, and one undo takes all of them back" {
     let r = details_rig()
     r.detail(.Artist, "Ada")
+    r.detail(.Composer, "Анна")
+    // What is typed is in the saved song at once.
+    assert r.m.song.save().contains("Анна")
     r.detail(.Composer, "Анна 月")
     r.detail(.Isrc, "qz-a1b-26-00042")
     r.detail(.Number, "4")
     r.click_on(0, "Yes")
-    assert r.m.song.project().details.is_none()
     r.click_on(0, "Done")
     let .Some(d) = r.m.song.project().details.clone() else { fail NotFound {} }
     assert d.title.is_empty() && d.composer == "Анна 月" && d.isrc == "QZA1B2600042" && d.number == 4 && d.explicit == .Some(true)

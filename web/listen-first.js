@@ -1,13 +1,43 @@
 // What is marked "Listen first", kept in this browser for each song and never in its file. It has a place of its own in localStorage, not one
 // in the settings: another tab writes those whole, and would put back what it knew. See "The second output" in docs/architecture.md.
 
+import { withoutTracks } from './wasm.js'
+
+/** Keep the song's mute and solo decisions, even when including the second output. */
+export function exportMix(plan, marks, include = false) {
+  return include || !marks.length ? plan : withoutTracks(plan, marks)
+}
+
+/** The same choice as Export in the browser's own dialogs. Names are plain text. */
+export function showOmissions(box, omissions) {
+  const tick = document.createElement('input')
+  tick.type = 'checkbox'
+  if (omissions?.marked) {
+    const label = document.createElement('label')
+    const line = document.createElement('div')
+    const explain = () => {
+      line.textContent = (tick.checked ? 'Included despite Listen first: ' : 'Left out, because they are marked Listen first: ') + omissions.marked
+    }
+    explain()
+    tick.addEventListener('change', explain)
+    label.append(tick, ' Include them')
+    box.append(line, label)
+  }
+  for (const text of omissions?.others ?? []) {
+    const line = document.createElement('div')
+    line.textContent = text
+    box.append(line)
+  }
+  return tick
+}
+
 const KEY = 'bloodline.listen-first:'
 const MOST = 65536
 
 const isId = (id) => Number.isInteger(id) && id > 0 && id < 2 ** 32
 
 const UNREADABLE = 'It could not be read which tracks are marked “Listen first”, so Bloodline does not start by itself when another device does. Check the marks and the second output, then press Play.'
-const UNKEPT = 'The marks “Listen first” could not be stored. They last until you reload the page: mark the tracks again after that.'
+const UNKEPT = 'The marks “Listen first” could not be stored. They last until you restart Bloodline: mark the tracks again after that.'
 
 /**
  * `song()` is the number of the open song, undefined if the browser stores none. `app` has `marks()`, the ids that a person marked,
@@ -66,6 +96,15 @@ export function createListenFirst({ song, app, settings, trouble, storage = () =
 
     /** Whether the song may start without a person, as when it follows another device. */
     mayStart: () => !unsure,
+
+    /** For an album, each song has its own marks, including groups for the hidden app to expand. */
+    forExport(id) {
+      if (!settings.get('second')) return []
+      if (id === song()) return app.marks()
+      const kept = read(id)
+      if (!kept) throw Error(UNREADABLE)
+      return kept.marks
+    },
 
     copy: (from, to) => write(to, read(from) ?? { marks: [] }),
     remove: (id) => write(id, { marks: [] }),

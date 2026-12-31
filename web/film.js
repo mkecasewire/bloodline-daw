@@ -153,7 +153,7 @@ export function createFilm({ app, files, settings, enqueue, importSound, report,
     input.onchange = () => {
       const [chosen] = input.files
       if (chosen) enqueue(async () => {
-        if (!(await open(chosen))) report(`This browser cannot show “${chosen.name}”. Try an MP4 or WebM file.`)
+        if (!(await open(chosen))) report(`Bloodline cannot show “${chosen.name}”. Try an MP4 or WebM file.`)
       })
     }
     input.click()
@@ -184,7 +184,7 @@ export function createFilm({ app, files, settings, enqueue, importSound, report,
     element.hidden = !file
     sound.disabled = !file
     missing.hidden = !!file
-    missing.firstElementChild.textContent = `This song has the video “${film.name}”, but its file is not in this browser.`
+    missing.firstElementChild.textContent = `This song has the video “${film.name}”, but its file is not here.`
     if (document.activeElement !== start) start.value = film.place
     player.setOffset(film.at)
     lay()
@@ -220,7 +220,7 @@ export function createFilm({ app, files, settings, enqueue, importSound, report,
     remember()
     draw()
     if (!(await files.put(key, chosen))) {
-      status(`There is no room to keep “${chosen.name}” in this browser. The song will ask for it after a reload.`)
+      status(`There is no room to keep “${chosen.name}” here. The song will ask for it after a reload.`)
     }
     return true
   }

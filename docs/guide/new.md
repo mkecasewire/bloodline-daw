@@ -11,6 +11,12 @@ takes the marks away.
 
 All of this came between 29 and 31 December 2026. It is sorted by what you may want to do, with the newest or most useful first.
 
+## Your instruments in their own windows
+
+- **Open an instrument in a window of its own.** It floats over the song, with larger pictures and knobs, and can be a real
+  window on a second screen. Click **Window** in the title of the instrument, or use [Open the window of the
+  instrument](app).
+
 ## Ten good ones to start with
 
 - **Learn Bloodline with short tours.** A small box says one thing to do in the real app and goes on once you've done
@@ -83,6 +89,8 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
   bossa pattern or one of 27 more. Make your own from up to 32 steps. See [Effects on notes](note-effects.md).
 - **Strum chords and play like a person.** The new effect on notes **Human touch** spreads the notes of a chord and
   makes small differences in time, strength and length. See [Effects on notes](note-effects.md).
+- **Let your chords move smoothly.** Play every chord with the same grip, and the new effect **Smooth chords** lays each
+  as near as it can to the one before, like a pianist. [Effects of the track](app) See [Effects on notes](note-effects.md).
 - **Play rhythms and melodies in steps.** Hold a chord, and the new effect on notes **Step pattern** plays it in up to
   32 steps. Start from one of twelve patterns or draw your own. [Effects of the track](app) See [Effects on
   notes](note-effects.md).
@@ -164,6 +172,10 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Play by hand
 
+- **Control surfaces with motor faders.** Mackie Control desks follow the song and automation (leaving any touched fader
+  alone), skip hidden tracks, switch V-pots between pan and sends, and can pair two desks as sixteen faders. Tested with
+  a stand-in simulator. [Preferences: Controllers](app) See [Synths and drum machines on your desk](hardware.md).
+
 - **Keep drum machines in time from every browser.** MIDI clock now also runs in Chrome and Edge. While the song follows another machine, its
   loop is off and comes back by itself. [Preferences: Sync](app) Read more in [Synths and drum machines on your desk](hardware.md).
 - **Hit small buttons with a finger.** On a tablet, a finger beside a small button, a close mark, a point of automation or the end of a clip
@@ -200,17 +212,28 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
   [Play an instrument](app) See [Play an instrument](playing.md).
 - **Practise along with a song.** Open **Practise…** from **Ctrl+K** to loop a stretch at 50 to 100% speed and quiet
   or mute your part. Closing it leaves the song unchanged. See [Practise along](practice.md).
+- **See how well you play a part.** After each round of **Practise…**, read which notes you missed and which came early or
+  late, by how many milliseconds. A bar can be counted before each round. [Practise…](app) See [Practise
+  along](practice.md).
 - **Train your ears with your own song.** Six short games teach you to hear bands, levels, compression, sides, reverb
   and chords. [Train your ears…](app) See [Practise along](practice.md).
 
 ## Sing and record
 
+- **Say when each word is sung.** Press **T** as each word begins, or drag the words over the waveform of the voice. Bloodline can also
+  guess first times from the notes that begin there. The large view, videos and the page to listen then colour each word, and LRC and
+  the new VTT subtitles keep the times. [Lyrics: Times of the words…](app) See [Lyrics](lyrics.md).
+- **Repair gaps in a recording.** Red marks stay in saved songs, rescued takes and launcher cells. [Repair gaps](recording.md) from the large waveform.
+- **Record two players at once.** Give each keyboard and game controller a track of its own. All of them record together, and one undo
+  takes it back. [Who plays which track…](app) See [Play an instrument](playing.md).
+- **See your pitch while singing.** Follow the notes of a track or recording and practise the places furthest off.
+  [Sing along…](app) See [Practise along with a song](practice.md).
 - **Sing word by word.** Karaoke files and `.lrc` files with a time for each word keep those times, and the words change colour as they are
   sung: in the large view, in videos and on the page to listen. Two singers come in with their names, and old Japanese files are
   readable. Read more in [Lyrics](lyrics.md).
 - **Record without a hand at the computer.** Bloodline waits until you play, begins half a second before that, and ends when
   you are quiet. Each piece becomes a clip or a take. [Wait for sound…](app) See [Recording](recording.md).
-- **Build a beat in rounds on a plugin or a hardware synth.** With **Add to the clip**, VST3 instruments and synths outside the computer
+- **Build a beat in rounds on a plugin or a hardware synth.** With **Add to the clip**, plugin instruments and synths outside the computer
   now play what you added in the rounds before, while you go on recording. Read more in [Recording](recording.md).
 - **Get to your takes sooner.** After a recording round the loop, **Show takes** is in the Recording panel, and the
   next part can begin right where the last one ends. See [Recording](recording.md).
@@ -247,6 +270,8 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Find and make sounds
 
+- **Play Electric keys.** Choose from sixteen sounds made with tines, reeds and plucked strings.
+  Drag the pickup closer, then play harder to hear the note bark. See [Choose an instrument](instruments.md).
 - **Play a piano that you can change.** Choose **Piano** on an instrument track. Eighteen sounds go from a concert grand to an old upright with felt,
   and the pedal lets the other strings ring along. Open the lid, sit further away or let it go out of tune. Read more in
   [Each instrument in detail](each-instrument.md).
@@ -308,7 +333,7 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
   detail](each-instrument.md).
 - **Play several instruments with the same notes.** Press **Add a layer** in the instrument panel for a second sound,
   or split the keyboard between two. [Add a layer](app) See [Choose an instrument](instruments.md).
-- **Play a plugin as a layer.** VST3 plugins and frozen tracks now sound with the keys you play and with launcher
+- **Play a plugin as a layer.** Plugins and frozen tracks now sound with the keys you play and with launcher
   cells, and effects on notes of a layer work live. MIDI and DAWproject files have each layer's notes on its own
   track. [Add a layer](app) See [Choose an instrument](instruments.md).
 - **Build an instrument from your own recordings.** Drop them all at once, and Bloodline puts each on its keys by its
@@ -603,6 +628,9 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Add effects
 
+- **Make a voice break up like a phone call.** Try **Bad line** for missing syllables, two-way radio
+  chatter or the watery sound of a tiny audio file. See [Mixing](mixing.md).
+
 - **Give a kick or a bass more weight in a club.** Add **Deep end** under **Split, buses and more**: it puts a low tone under each hit or note and can end
   a kick on the key of the song. Small speakers do not play it. See [Each effect in detail](each-effect.md).
 - **Find Split where you look for it.** The groups in the menu of effects have new names, and some effects moved. **Split**,
@@ -701,6 +729,10 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 - **Let drums ring in the chord of your song.** The new effect **Resonators** turns a beat or noise into strings,
   tubes, plates or bars that ring in the key of the song. Find it under **Colour** in **Effects**. See [Each effect in
   detail](each-effect.md).
+- **Let a guitar note hold and turn into feedback.** The new effect **Sing back** does with headphones what a loud amp
+  does: a note that you let ring holds by itself and climbs to its octave or to the fifth above that. Put its pedal on a
+  macro to choose the moment. Find it under **Split, buses and more** in **Effects**. See [Each effect in
+  detail](each-effect.md).
 - **Give a pickup the sound of wood.** Add **Wooden body** under **Colour** to hear a guitar, a violin or another
   hollow instrument. See [Effects](effects.md).
 - **Sweep, wobble and wah with a filter that moves.** The new effect **Filter** follows the beat, the level of the
@@ -713,6 +745,9 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
   of Hertz, for slow swirls and endless tunnels, or rings like a bell. See [Effects](effects.md).
 - **Chop, filter and pan in steps.** The effect **Step effect** plays a pattern of up to 32 steps that you draw. Each
   step has a level and can move the cutoff, the side, the pitch or an echo. See [Each effect in
+  detail](each-effect.md).
+- **Climb without an end.** The new effect **Endless** lets a sound, a filter or a phaser rise or fall for as long as you
+  like, in time with the song or by hand. Find it under **Split, buses and more** in **Effects**. See [Each effect in
   detail](each-effect.md).
 - **Let the music stop like a tape or a record.** The new effect **Stop and start** lets a track or the whole song run
   down and up again, runs back like a record pulled by hand, or stumbles in every bar. Find it under **Split, buses and
@@ -743,13 +778,17 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
   can open with the drums, for example. See [Automation](automation.md).
 - **Automate your arpeggios.** Their speed, length and order can change within a held chord, and so can the settings
   of all note effects. Arpeggiator also has an offset, repeats, a groove and a fade. See [Automation](automation.md).
-- **Record the knobs of a VST3 plugin.** Turn on **Write** and turn a knob in the plugin's own window while the song
+- **Record the knobs of a plugin.** Turn on **Write** and turn a knob in the plugin's own window while the song
   plays. The window then follows its lanes. See [Automation](automation.md).
-- **Automate the knobs of a plugin.** Draw how a setting of a VST3 plugin changes over the song. See
+- **Automate the knobs of a plugin.** Draw how a setting of a plugin changes over the song. See
   [Automation](automation.md).
 
 ## Launch loops and play on stage
 
+- **Copy between the song and the launcher.** Copy one clip with **Ctrl+C**, switch views with **G** and
+  press **Ctrl+V** to paste it. **Alt+M** mutes the selected cell. See [The launcher](launcher.md).
+- **Check a whole group in your headphones.** Choose a second output, then right-click the group and choose
+  **Send and delay › Listen first**. You hear its effects, volume and any returns it has to itself. See [Launcher](launcher.md).
 - **Take back up to eight layers of a loop.** In the **Looper**, **Undo** goes back layer by layer and **Redo** brings them back. **Keep the
   layers** puts each on a track of its own, a foot switch that stays down counts on every press, and the page asks before it closes with
   a loop that you did not keep. See [Each effect in detail](each-effect.md).
@@ -810,12 +849,18 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
   loops](launcher.md).
 - **Launch loops while the tempo changes.** Loops in the launcher now follow every change of the song's tempo, and
   Ableton sets with tempo changes keep their Session View. See [Launching loops](launcher.md).
-- **Keep the pitch of VST3 loops.** The launcher prepares cells at the tempo of the row or song. See [Launching
+- **Keep the pitch of loops with plugins.** The launcher prepares cells at the tempo of the row or song. See [Launching
   loops](launcher.md).
 - **Hear plugins on groups and Main while you try loops.** They also sound while you play an instrument live. See
   [Launching loops](launcher.md).
 
 ## Open songs and files from other programs
+
+- **Keep matching stretches linked.** Save a song with linked copies as a DAWproject. Copies that need the same sound share
+  a recording. When one track alone is too long, the first 10,000 clips still come in. [Import DAWproject…](app)
+- **Hear a tremolo across a bar line.** Open a score with two chords that take turns across the bar line. Slides in
+  MuseScore 1 and 2 files play too. [Import sheet music…](app)
+- **Tagged loops follow the song tempo.** Use the measured tempo instead if the file got it wrong. See [Drop a loop](import.md).
 
 - **Copy tracks to another song with their words.** The parts, lyrics and chords come along, and in a song that has its own you tick
   which to use. A track you bring back from an earlier version joins its group again. Read more in [Swap tracks](sharing.md).
@@ -936,6 +981,8 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Export and share
 
+- **See which tracks stay out of a mix.** Check the names before exporting and tick **Include them** to bring back tracks marked
+  **Listen first**. [Export song or tracks as WAV…](app) See [Export](export.md).
 - **Save a finished song with 16 bits.** WAV, AIFF and FLAC files of Finish for release can have 16 bits with dither, for a CD or a service
   that asks for it. [Finish for release…](app) Read more in [Finish a mix for release](finish.md).
 - **Send a song to shops with all they ask for.** Click **Details…** in the export for the composer, year, genre, ISRC and more. They stay with
@@ -1003,40 +1050,48 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Use plugins
 
+- **Open and save plugin sounds.** Drop a VST3 or VST2 sound on a track or save the settings of a VST3 plugin as a file. See [Use plugins](plugins.md).
 - **Use your VST3 plugins on a Mac or on Linux.** The Bloodline Companion can now be downloaded for macOS 11 or newer
+- **See when a plugin last failed.** Open [Plugin list…](app) in Preferences to see the format of each plugin and
+  the last failure recorded in this browser. See [Plugins](plugins.md).
+- **Use your plugins on a Mac or on Linux.** The Bloodline Companion can now be downloaded for macOS 11 or newer
   and for Ubuntu, Fedora and Arch too, and finds the plugins made for that system. How to open it the first time is in
   [VST3 and CLAP plugins](plugins.md).
 - **Use CLAP plugins on Windows and Linux.** The companion finds them beside your VST3 plugins, and the search finds
   **Plugin…** by **VST** and **CLAP**. If you have the companion already, download it again. [Add effect: Plugin…](app) See [VST3 and CLAP plugins](plugins.md).
-- **Use VST3 plugins.** A small companion app on your computer brings them into the song. **Launch Bloodline
+- **Use plugins from your computer.** A small companion app on your computer brings them into the song. **Launch Bloodline
   Companion App** at the top starts it. Without it, click **Download…** on the page that opens. [Preferences:
-  Plugins](app) See [VST3 plugins](plugins.md).
-- **Keep and share plugin sounds.** Click **Keep…** above a VST3 plugin, search by name and step through sounds while
-  the song plays. [My sounds…](app) includes them in files and backups. See [VST3 plugins](plugins.md).
+  Plugins](app) See [Plugins](plugins.md).
+- **Keep and share plugin sounds.** Click **Keep…** above a plugin, search by name and step through sounds while
+  the song plays. [My sounds…](app) includes them in files and backups. See [Plugins](plugins.md).
 - **Find a plugin by kind or tag.** Group your plugins by maker or kind, star favourites, hide others or return to the
-  last ten. [Add effect: Plugin…](app) See [VST3 plugins](plugins.md).
+  last ten. [Add effect: Plugin…](app) See [Plugins](plugins.md).
 - **Mix a drum plugin on separate tracks.** Choose **Outputs…** on the instrument to give the snare or overheads their
-  own fader and effects. See [VST3 plugins](plugins.md).
-- **Duck with your own compressor.** A VST3 plugin with a sidechain can listen to another track, also while you play
-  keys or launch cells. Select the plugin and choose the track beside **Sidechain**. See [VST3 plugins](plugins.md).
+  own fader and effects. See [Plugins](plugins.md).
+- **Duck with your own compressor.** A plugin with a sidechain can listen to another track, also while you play
+  keys or launch cells. Select the plugin and choose the track beside **Sidechain**. See [Plugins](plugins.md).
 - **Replace plugins that you do not have.** One list names every missing plugin of a song once. Choose another plugin
-  or one of our effects for all its places, and go back to the original at any time. [Missing plugins…](app) See [VST3
-  plugins](plugins.md).
+  or one of our effects for all its places, and go back to the original at any time. [Missing plugins…](app) See [Plugins](plugins.md).
 - **Keep playing after a plugin stops.** The song goes on without it. Click **Try again** to reopen it with its last
-  saved settings or **Leave it off**. See [VST3 plugins](plugins.md).
+  saved settings or **Leave it off**. See [Plugins](plugins.md).
 - **Play waits until your plugins are ready.** The Play button shows how far the plugins and recordings are. Press
   Play meanwhile and the song starts by itself, or press **Play now**. Several plugins open at the same time, so large
-  songs are ready sooner. See [VST3 plugins](plugins.md).
-- **Take plugin audio along.** Include finished VST3 sounds in a song, sent tracks or a backup for a computer without
-  the plugins. See [VST3 plugins](plugins.md).
-- **Hear the sustain pedal on a VST3 piano.** Play with a MIDI keyboard and a plugin that responds to the pedal. See
-  [VST3 plugins](plugins.md).
+  songs are ready sooner. See [Plugins](plugins.md).
+- **Take plugin audio along.** Include finished plugin sounds in a song, sent tracks or a backup for a computer without
+  the plugins. See [Plugins](plugins.md).
+- **Hear the sustain pedal on a piano plugin.** Play with a MIDI keyboard and a plugin that responds to the pedal. See
+  [Plugins](plugins.md).
 - **See the sound in more plugins.** Plugins whose analyser stood still now show what they hear, and on Windows
-  **Space** plays the song from a plugin's window too. This needs the newest companion. See [VST3
-  plugins](plugins.md).
+  **Space** plays the song from a plugin's window too. This needs the newest companion. See [Plugins](plugins.md).
 
 ## Keep your songs safe
 
+- **Take songs from a browser to the installed program.** Open a backup from Downloads, check its parts and
+  choose what to bring back. See [Saving and backups](storage.md).
+- **Find your songs in Documents.** The installed program keeps copies in the Bloodline folder. Choose **Show in folder**
+  in the project menu or beside a song in **Songs…**. [Preferences: Files](app) See [Keeping copies](storage.md).
+- **Find your songs in the Windows program.** Learn how to bring them over, find copies and go back to the website.
+  See [Bloodline on Windows](windows.md).
 - **Take your settings to another computer.** One file has your shortcuts, colours, controllers, own sounds and
   templates, and you tick what to bring in. [Save my settings…](app) See [Saving and backups](storage.md).
 - **Go back after bringing in settings.** Bloodline keeps your own settings before a file changes them, and the list
@@ -1062,6 +1117,8 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
   [Undo steps…](app) See [Saving and backups](storage.md).
 - **Try a different chorus.** Keep up to four arrangements of a song and take tracks from one into another. [Try a
   variant…](app) See [Saving and backups](storage.md).
+- **Put your songs in order.** Sort them by name, length or tempo, drag them into folders and mark each as a sketch, in work or
+  finished. Press ▶ to hear one without opening it. [Songs…](app) See [Saving and backups](storage.md).
 - **Find a sound across your songs.** Search for a recording, a lyric, an instrument or a key, then take a track or a
   clip into the open song. [Songs…](app) See [Saving and backups](storage.md).
 - **See what takes space, and make some.** A new panel shows how much each song uses, and its buttons say what you
@@ -1107,6 +1164,9 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 - **Zoom with Ctrl and + or -.** They zoom the song in and out, as **+** and **-** alone do. Choose the size of the
   interface in the preferences instead. [Preferences: Appearance](app) See [Keyboard and mouse
   shortcuts](shortcuts.md).
+- **Tell tracks apart without relying on hue.** **Track colours: Easy to tell apart** shows neighbouring colours in different
+  brightness, too. Songs stay as they are. Meters have a line where it gets too loud, and muted clips, muted notes and
+  automated sliders are marked with a letter or a line. [Preferences: Appearance](app) See [Your first song](README.md).
 - **Make your own colours.** Choose a light, dark or high contrast theme, one of four ready palettes or your own, and
   a size that suits you. Bloodline adjusts colours to keep text readable. [Preferences: Appearance](app) See [Your
   first song](README.md).

@@ -65,13 +65,6 @@ pub fn Model.marked_text(m: Model) -> str {
     if count == 0 { "" } else { "$count listen first" }
 }
 
-/// What the export window says about the marked tracks, which an export leaves out. "" if there are none.
-pub fn Model.apart_note(m: Model) -> str {
-    if m.second.chosen == 0 { return "" }
-    let names = [t.name.clone() for t in m.song.project().tracks if m.second.marks.contains(t.id)]
-    if names.is_empty() { "" } else { short_names("Left out, marked Listen first: ", names) }
-}
-
 /// Marks tracks made from what only the player hears, or the room would hear them.
 pub fn Model.mark_made(mut m: Model, ids: [u32]) {
     for id in ids { if !m.second.marks.contains(id) { m.second.marks.push(id) } }
@@ -160,9 +153,9 @@ pub fn draw_second_page(mut v: ui.View<Msg>, s: SecondOutput, x: f64, w: f64) {
     let end = 40.0 + ITEM_H * (s.names.len() + 1).to_f64()
     write(mut v, "Second output, for example for headphones", x, 12.0, w - 110.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
     let lines: Vec<str> = if s.names.is_empty() {
-        ["No other output was found. It needs a device with more than two", "channels, or another device whose name the browser shows. For", "that, press Show my devices under Main output."]
+        ["No other output was found. It needs a device with more than two", "channels, or another device whose name appears here. For", "that, press Show my devices under Main output."]
     } else {
-        ["Main has neither the click nor what is marked Listen first in", "the menu of a track or cell. Marked tracks play without sends.", "Channels of the main device are exactly in time. Another device", "is a little late: it is for listening, not for exact timing."]
+        ["Main leaves out the click and what you mark Listen first.", "Groups keep their effects. Returns shared with Main are dry", "in the headphones. Single tracks play without sends.", "Channels on one device stay in time. Another device is late."]
     }
     for i in 0..lines.len() { write(mut v, lines[i], x, end + 8.0 + 16.0 * i.to_f64(), w, 14.0, DIM_TEXT, small) }
     if s.chosen != 0 { write(mut v, "It plays", x, end + 86.0, w, 14.0, TEXT, small) }
