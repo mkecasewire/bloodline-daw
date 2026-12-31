@@ -33,7 +33,7 @@ fn Pick.name(p: Pick) -> str { if p.pair { "Inputs ${p.first} + ${p.first + 1}" 
 fn Model.armed_at(m: Model, track: u32) -> Option<u64> { m.rec.armed.view_of().find_index({ a => a.track == track }) }
 
 /// Whether a track is armed, for sound or for notes.
-pub fn Model.is_armed(m: Model, track: u32) -> bool { m.armed_at(track).is_some() || m.rec.keys == .Some(track) }
+pub fn Model.is_armed(m: Model, track: u32) -> bool { m.armed_at(track).is_some() || m.arms_notes(track) }
 
 fn Model.pick_name(m: Model, p: Pick) -> str {
     if p.song is .Some(s) { return m.source_name(s) }
