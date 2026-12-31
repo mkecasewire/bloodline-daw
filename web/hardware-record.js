@@ -4,6 +4,7 @@ import { recordSynth, returnSeconds } from './recorder.js'
 export async function chooseReturn(rows, { recorder, context, midiOut, delay, settings, inputName, remember }) {
   if (!recorder?.opened()) throw Error('Open the synth input in the recording panel first')
   if (recorder.recording()) throw Error('Stop recording first')
+  if (recorder.driver) delay = recorder.latency().total
   const dialog = document.createElement('dialog')
   dialog.setAttribute('aria-labelledby', 'return-title')
   dialog.id = 'synth-return'
@@ -42,8 +43,8 @@ export async function chooseReturn(rows, { recorder, context, midiOut, delay, se
   }
   describe()
   const count = recorder.inputChannels()
+  const names = recorder.channelNames
   for (let i = 0; i < count; i++) {
-    const names = recorder.channelNames
     select.add(new Option(names?.[i] ?? 'Input ' + (i + 1), String(i)))
     if (i + 1 < count) select.add(new Option(names?.length ? names[i] + ' + ' + names[i + 1] : 'Inputs ' + (i + 1) + ' + ' + (i + 2), [i, i + 1].join(',')))
   }
@@ -81,7 +82,8 @@ export async function chooseReturn(rows, { recorder, context, midiOut, delay, se
       select.disabled = start.disabled = measure.disabled = true
       measure.hidden = true
       cancel.textContent = 'Stop'
-      context.resume().then(resolve, reject)
+      if (recorder.driver) resolve()
+      else context.resume().then(resolve, reject)
     }
   })
   try {
@@ -104,7 +106,10 @@ export async function chooseReturn(rows, { recorder, context, midiOut, delay, se
           const text = row.name + ' · ' + Math.ceil(left + seconds) + ' seconds left'
           if (status.textContent !== text) status.textContent = text
         }
-        const made = await recordReturn(row, { recorder, midiOut, context: recorder.driver?.clock ?? context, channels, delay: recorder.driver ? recorder.latency().total : delay, progress, signal }, resume)
+        const made = await recordReturn(row, {
+          recorder, midiOut, channels, progress, signal,
+          context: recorder.driver?.clock ?? context, delay: recorder.driver ? recorder.latency().total : delay,
+        }, resume)
         status.textContent = 'Keeping ' + row.name + '…'
         return made
       },
