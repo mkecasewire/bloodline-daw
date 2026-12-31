@@ -35,7 +35,7 @@ priv struct Grain {
     bank: u64
     age: u64 = 0
     frames: u64
-    edge: f32
+    inv_edge: f32
     left: f32
     right: f32
 }
@@ -308,7 +308,7 @@ priv fn Voice.launch(mut v: Voice, head: f64, part: Part, target: u64, rate: f64
         ramp: 1.0 / std.num.min(0.002 * rate * speed, 0.125 * size)
         step: if p.get(REVERSE) == 1.0 { -speed } else { speed }
         bank: band * (PHASES + 1) * TAPS
-        frames: frames.to_u64(), edge: (p.get(EDGE) * frames).to_f32()
+        frames: frames.to_u64(), inv_edge: 1.0 / (p.get(EDGE) * frames).to_f32()
         left: l * gain, right: r * gain
     })
     v.wait += frames / target.to_f64() * (1.0 + 0.9 * draw(mut seed) * p.get(TIME_SPREAD))
@@ -317,7 +317,7 @@ priv fn Voice.launch(mut v: Voice, head: f64, part: Part, target: u64, rate: f64
 // A flat middle and cubic edges. Both endpoints and their slopes are zero.
 @inline
 priv fn window(g: Grain) -> f32 {
-    let t = std.num.min(g.age, g.frames - 1 - g.age).to_f32() / g.edge
+    let t = std.num.min(g.age, g.frames - 1 - g.age).to_f32() * g.inv_edge
     if t >= 1.0 { 1.0 } else { t * t * (3.0 - 2.0 * t) }
 }
 
@@ -348,7 +348,11 @@ priv fn Source.read(s: Source, g: Grain) -> Pair {
     let l = read_at(s.l[g.part.from..g.part.end], at, weights)
     let r = if s.r.is_empty() { l } else { read_at(s.r[g.part.from..g.part.end], at, weights) }
     // A grain may itself cross the cut at the ends of the recording.
-    let near = std.num.min(1.0, std.num.min(g.pos, g.size - g.pos) * g.ramp).to_f32()
+    let edge_dist = std.num.min(g.pos, g.size - g.pos) * g.ramp
+    if edge_dist >= 1.0 {
+        return Pair { l: l * g.left, r: r * g.right }
+    }
+    let near = edge_dist.to_f32()
     // A level start and end, like a grain's own.
     let seam = near * near * (3.0 - 2.0 * near)
     Pair { l: l * g.left * seam, r: r * g.right * seam }

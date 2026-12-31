@@ -117,7 +117,7 @@ keep them unless you tick them. You can also put the tracks in that order and in
   [beat mark](time.md). Clips and launcher loops that follow the tempo go along with jumps and slides.
 - **Automation.** Drag the round handle between two points to bend a line. Clip gain uses **Level line** on
   the audio clip (up to 32 points).
-- **Plugins.** VST3 plugins run through **Bloodline Companion**, which you can [download](plugins.md) for Windows, macOS and Linux.
+- **Plugins.** Plugins run through **Bloodline Companion**, which you can [download](plugins.md) for Windows, macOS and Linux.
   VST2 plugins do not run. A plugin can listen to one sidechain track only.
   In a launcher cell that Bloodline prepared, the sidechain repeats with the cell.
 - **Limits.** Up to 256 tracks, groups and returns, 16 effects per track chain, 8 macros per track

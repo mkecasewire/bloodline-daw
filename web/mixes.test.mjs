@@ -13,6 +13,7 @@ function page(job, more = {}) {
     show: (to) => (did.shown.push((place = to)), true),
     done: (loud) => did.done.push(loud),
     plan: async () => place,
+    span: () => ({ leastSec: 4 + place }),
     bounce: async (plan, span) => (did.spans.push(span), { wav: `sound ${plan}`, peak: plan ? 2 : 0.5 }),
     loudness: async (wav) => (wav === 'sound 0' ? -12 : -20),
     zip: async (files) => files,
@@ -35,10 +36,10 @@ test('both mixes are measured in the same seconds, and one that would clip count
   assert.ok(Math.abs(did.done[0][1] - (-20 + 6.02)) < 0.01)
 })
 
-test('every mix becomes a file with its name, of the whole song', async () => {
+test('every mix becomes a file with its name, of the whole song with the end of an export', async () => {
   const { host, did } = page(job({ export: true, places: [1, 2] }))
   await runMixJob(host)
-  assert.deepEqual(did.spans, [undefined, undefined])
+  assert.deepEqual(did.spans, [{ leastSec: 5 }, { leastSec: 6 }])
   assert.equal(did.files.name, 'Rain mixes.zip')
   assert.deepEqual(did.files.files.map((file) => file.blob), ['sound 1', 'sound 2'])
   assert.match(did.files.files[0].name, /^01 Loud\.wav$/)

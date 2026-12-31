@@ -4,6 +4,15 @@
 
 Press **Ctrl+K** and choose **Practise…** to rehearse a loop at a slower speed without changing the song.
 
+## Sing along
+
+Right-click a track and choose **Sound and layers › Sing along…**, or use **Ctrl+K** and choose [Sing along…](app).
+Pick a track with notes or a clip with a clear melody. Wear headphones, allow the microphone and press **Play** or
+**Record**. The white bars move to the left. Your voice appears over them as ▼ below, ● on pitch or ▲ above.
+A hint appears after half a second. The display uses your measured microphone delay if available and leaves the recording alone.
+
+Stop and choose **Practise…** beside one of the three places furthest off. A four-beat loop opens around it.
+
 ## Set your loop and speed
 
 - Select a stretch of time before opening **Practise…** (or keep the current loop).
