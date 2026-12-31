@@ -69,7 +69,7 @@ function openApp() {
     },
     /** Does the job that the app asked for. */
     async work() {
-      assert(drainEffects(x, h).some(([effect]) => effect === 275), 'the app asked for nothing')
+      assert(drainEffects(x, h).some(([effect]) => effect === 296), 'the app asked for nothing')
       await runTidyJob(app.host)
       step()
     },

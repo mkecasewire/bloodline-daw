@@ -3,7 +3,7 @@
 namespace app;
 
 /// Asks the host to do what `app_tidy_job` says.
-priv const TIDY_JOB: u32 = 275
+priv const TIDY_JOB: u32 = 296
 priv const TIDY_W: f64 = 640.0
 priv const TIDY_ROW_H: f64 = 26.0
 // What is above and below the list.

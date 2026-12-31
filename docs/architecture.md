@@ -1121,7 +1121,7 @@ app_measured(h, kind: u32, values: [f32]) -> bool    layout of bl_measured; 0 wh
 app_mix_job(h, mut out: [u8]) -> u32             what to do with the kept mixes as JSON, after request 250; 0 for nothing
 app_mix_show(h, place: u32) -> bool              has the song play a mix for that, from 1, or its own for 0; false once it was stopped
 app_mix_done(h, loud: [f32]) -> bool             ends it, with the loudness of both mixes in LUFS, or nothing
-app_tidy_job(h, mut out: [u8]) -> u32            which stereo files to compare or make mono as JSON, after request 275; 0 for nothing
+app_tidy_job(h, mut out: [u8]) -> u32            which stereo files to compare or make mono as JSON, after request 296; 0 for nothing
 app_tidy_done(h, ids: [u32]) -> bool             ends it: with the files that have two equal sides, or pairs of a file and its mono copy
 app_preview_sample(h) -> u32                     selected audio file, 0 for none
 app_preview_state(h, id: u32, position_s: f64, playing: bool)     file player status
@@ -1756,7 +1756,7 @@ gives the song from before. Effect `250` has `web/mixes.js` do the job of `app_m
 or leave the sound as it is, and gaps and overlaps under 5 ms. Nothing with automation, nothing that another track follows and nothing on a
 frozen track is among it. `Session.tidy` does everything that was chosen in one step, and first looks again whether it is still so.
 `app/track_kinds.blood` guesses what a track is from names, files, the instrument and the notes; nothing listens to the sound.
-`app/tidy.blood` holds the window. Effect `275` has `web/tidy.js` do the job of `app_tidy_job`: it finds stereo files with the same on both
+`app/tidy.blood` holds the window. Effect `296` has `web/tidy.js` do the job of `app_tidy_job`: it finds stereo files with the same on both
 sides, and when one is ticked it makes a mono copy, before `app_tidy_done` changes the song.
 
 ## A song from a loop

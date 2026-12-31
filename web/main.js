@@ -122,7 +122,7 @@ const EFFECT = {
   measure: 14,
   measureFile: 15,
   mixJob: 250,
-  tidyJob: 275,
+  tidyJob: 296,
   watch: 227,
   viewMix: 232,
   listenAs: 233,
