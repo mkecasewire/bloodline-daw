@@ -330,7 +330,7 @@ fn Model.save_sound(mut m: Model, name: str, chain: bool, over: u32) {
     let bytes = std.json.encode(from).len()
     for d in from {
         if d.plugin is .Some(p) {
-            if p.vst2 || p.instrument || p.id.is_empty() { m.notice = "Choose a VST3 plugin first."; return }
+            if p.vst2 || p.instrument || p.id.is_empty() { m.notice = "Choose a VST3 or CLAP plugin first."; return }
             let state = m.song.settings(p.state)
             if p.state.starts_with("#") { bytes += state.len() }
             if !chain && state.len() >= 1024 {
@@ -562,7 +562,7 @@ pub fn Model.place_sound(mut m: Model, s: OwnSound, goal: SoundGoal, pairs: [(u3
 // Why a sound of a plugin cannot be used now.
 priv fn Model.sound_missing(m: Model, s: OwnSound) -> Option<str> {
     if !s.chain && s.devices[0].plugin is .Some(p) && !m.vst.has(p.id) {
-        .Some("“${s.name}” needs the VST3 plugin ${p.name}. Connect the companion and check that it is installed.")
+        .Some("“${s.name}” needs the ${plugin_format(p.id)} plugin ${p.name}. Connect the companion and check that it is installed.")
     } else { .None }
 }
 

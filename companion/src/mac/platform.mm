@@ -18,6 +18,7 @@
 #include <netinet/tcp.h>
 #include <pthread/qos.h>
 #include <spawn.h>
+#include <sstream>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
@@ -156,6 +157,18 @@ std::string last_name (const std::string& path) { return path.substr (path.rfind
 
 std::vector<std::string> plugin_paths () {
 	@autoreleasepool { return VST3::Hosting::Module::getModulePaths (); }
+}
+
+std::vector<std::string> clap_folders () {
+	std::vector<std::string> folders {"/Library/Audio/Plug-Ins/CLAP"};
+	@autoreleasepool {
+		if (NSString* library = NSSearchPathForDirectoriesInDomains (NSLibraryDirectory, NSUserDomainMask, YES).firstObject)
+			folders.push_back ([library stringByAppendingPathComponent:@"Audio/Plug-Ins/CLAP"].fileSystemRepresentation);
+	}
+	const char* more = getenv ("CLAP_PATH");
+	std::stringstream list (more ? more : "");
+	for (std::string folder; std::getline (list, folder, ':');) folders.push_back (folder);
+	return folders;
 }
 
 uint64_t changed_at (const std::string& plugin) {

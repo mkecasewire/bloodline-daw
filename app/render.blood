@@ -87,7 +87,7 @@ pub fn Model.on_render(mut m: Model, msg: RenderMsg) {
                 }
                 if t.plays_outside() { m.notice = m.refuse_outside(t.id); return }
                 if plugged(t.to_owned()) && !m.song.is_whole(part) {
-                    m.notice = "${t.name} has a VST3 plugin, so only all of its clips together can be bounced."
+                    m.notice = "${t.name} has a plugin, so only all of its clips together can be bounced."
                     return
                 }
             }
