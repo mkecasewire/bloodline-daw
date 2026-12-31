@@ -1019,6 +1019,8 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 - **Save the finished song as MP3 or FLAC too.** Finish for release now has every format of the export, with artist, album and
   picture, and says if compressing lifted the peaks above the limit. [Finish for release…](app) Read more in
   [Finish a mix for release](finish.md).
+- **Play and export an hour in little memory.** Long recordings are read bit by bit while they play or go into a mix, also when they were
+  saved packed or at another sample rate. [Export song or tracks as WAV…](app) See [Export](export.md).
 - **Go on working while a file is made.** Every export, copy and sent track is the song at one moment, whatever you change meanwhile.
   [Export song or tracks as WAV…](app) See [Export](export.md).
 - **Make converted files equally loud, even with high peaks.** **Hold the peaks** in [Convert files…](app) turns down only the loudest moments.

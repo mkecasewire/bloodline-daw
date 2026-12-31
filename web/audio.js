@@ -7,7 +7,7 @@ import { createPreview } from './preview.js'
 import { evenPreviews } from './to-ears.js'
 import { createUploads } from './uploads.js'
 import { breathe, chunks, mixPlan, planMaterial, planPlaces, planSamples, samplesSoon, wholePlan } from './wasm.js'
-import { encodeWav, monoFiles, renderMix } from './wav.js'
+import { encodeWav, framesAtRate, monoFiles, partNeeded, partsAtRate, renderMix } from './wav.js'
 import { arrive, fetchPart, workerFault } from './late.js'
 
 // Samples read and decoded at the same time, as many as there are workers for it.
@@ -52,7 +52,7 @@ export function loadEngine() {
 // enough for a gap in a song that plays, so they are kept.
 const decoders = []
 
-/** `job` is a `file` to decode or a `sample` to bring to another rate. */
+/** `job` is a `file` to decode or a `sample` to bring to another rate, or only `part` of it as `partAtRate` makes it. */
 async function decodeWithWorker(job, rate) {
   let worker = decoders.pop()
   const wasm = worker ? undefined : await loadEngine()
@@ -247,15 +247,29 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
   // Where Play would start, in seconds, once somebody has asked.
   let startsAt = null
   let loop = null
+  // What the store says of the recordings that the engine gets in pieces.
+  const inParts = new Map()
   const uploads = createUploads({
     loop: () => loop,
-    // Only the stored PCM at the engine rate has a direct mapping from song seconds to stored frames.
     async info(id) {
       if (id <= 0 || id >= FIRST_RENDER || !store.sampleRange || processed(id)) return
       const meta = await store.sampleInfo?.(id)
-      if (meta && !meta.format && meta.rate === context?.sampleRate && meta.channels <= 2) return meta
+      const rate = context?.sampleRate
+      if (!meta || (meta.format && !meta.ranged) || meta.channels > 2 || (meta.rate !== rate && !partsAtRate(meta.rate, rate))) return
+      inParts.set(id, meta)
+      return { ...meta, rate, frames: framesAtRate(meta, rate) }
     },
-    readRange: (id, from, count) => store.sampleRange(id, from, count),
+    async readRange(id, from, count) {
+      const meta = inParts.get(id)
+      const { sampleRate } = context
+      if (meta.rate === sampleRate) return store.sampleRange(id, from, count)
+      const { at, length, skip } = partNeeded(meta, sampleRate, from, count)
+      const sample = await store.sampleRange(id, at, length)
+      if (sample?.channels[0].length !== length) return
+      const result = await decodeWithWorker({ sample, part: { skip, count } }, sampleRate)
+      if (!result.ok) throw Error(result.error)
+      return result.sample
+    },
     load: (id) => load(id, context.sampleRate),
     request,
     playhead: () => playing ? position : startsAt ?? position,
