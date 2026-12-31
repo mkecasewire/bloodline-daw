@@ -98,3 +98,47 @@ test "the panel for AAF saves once and can be stopped" {
     empty.m.on_aaf_save(.Open)
     assert empty.m.menu is .None && !empty.m.notice.is_empty()
 }
+
+test "each layer of a part has its own sound in an AAF file, and a muted one is silent" {
+    let m = Model.new(1280.0, 800.0)
+    let ids = layered_part(mut m)
+    let (sound, out) = m.aaf_lists()
+    assert sound == ["All of Keys", "All of High", "All of Hard", "All of Quiet", "Keys: 4 tracks, one for each instrument"]
+    assert out == ["The level of Quiet, a muted instrument of a part. It is silent", "Tempo and bars. AAF has none"]
+    let (_, p) = saved_aaf(mut m, [(96000, 2, 1.0), (96000, 2, 1.0), (96000, 2, 1.0), (96000, 2, 1.0)])
+    assert [t.name.clone() for t in p.tracks] == ["Keys", "High", "Hard", "Quiet"] && p.tracks[3].clips[0].gain == 0.0 && p.tracks[1].clips[0].gain == 1.0
+    for t in p.tracks { assert t.clips.len() == 1 && matches(t.clips[0].start, 2.0) }
+    // Each render has the notes that its layer plays.
+    assert ids[1] != 0 && m.aaf_save.renders.len() == 4 && m.aaf_save.renders[1].track == ids[1]
+}
+
+test "muted tracks can be left out of the AAF, also those in a muted group" {
+    let r = Rig.new()
+    let ids = [t.id for t in r.m.song.project().tracks]
+    r.m.song.set_track_mute(ids[0], true)
+    r.m.on_aaf_save(.Open)
+    r.redraw()
+    assert r.m.aaf_lists().1[0] == "That A is muted" && saved_tracks(mut r) == ["A", "B"]
+    r.click_on(0, "Muted tracks")
+    assert r.m.aaf_lists().1[0] == "A, which is muted" && saved_tracks(mut r) == ["B"]
+    r.m.song.set_track_mute(ids[0], false)
+    let group = r.m.song.add_group("Band") ?? 0
+    assert r.m.song.set_track_group(ids[1], group)
+    r.m.song.set_track_mute(group, true)
+    assert r.m.aaf_lists().1[0] == "B, which is muted" && saved_tracks(mut r) == ["A"]
+    // Nothing would be left.
+    r.m.song.set_track_mute(ids[0], true)
+    r.m.set_aaf_save(0, 0.0, "")
+    r.m.on_aaf_save(.Start)
+    assert r.m.aaf_save.run is .Failed && r.m.aaf_save.note.contains("muted")
+}
+
+// The names of the tracks that would be written now.
+priv fn saved_tracks(mut r: Rig) -> Vec<str> {
+    r.m.aaf_save.run = .Running
+    assert !r.m.aaf_save_plan(48000.0).is_empty()
+    let names = if r.m.aaf_save.song is .Some(s) { [t.name.clone() for t in s.tracks] } else { [] }
+    r.m.aaf_save.run = .Idle
+    r.redraw()
+    names
+}

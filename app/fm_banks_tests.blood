@@ -2,14 +2,18 @@
 namespace app;
 
 // A bank of 32 in which voice n is called SOUND n. Voices 0 and 1 have one sine, the others a modulated one.
-priv fn dx_bank() -> Vec<u8> {
+priv fn dx_bank() -> Vec<u8> { dx_bank_with(99) }
+
+// The same, in which the pitch of voice `falls` falls from an octave and a half above.
+priv fn dx_bank_with(falls: u64) -> Vec<u8> {
     let out: Vec<u8> = [0xF0, 0x43, 0, 9, 0x20, 0]
     for n in 0..32u64 {
         for op in 0..6u64 {
             let level: u8 = if op == 5 { 99 } else if op == 4 && n > 1 { 70 } else { 0 }
             for x in [99u8, 99, 99, 60, 99, 99, 99, 0, 39, 0, 0, 0, 56, 0, level, ((n % 4 + 1) * 2).to_u8(), 0] { out.push(x) }
         }
-        for x in [99u8, 99, 99, 99, 50, 50, 50, 50, 0, 0, 35, 0, 0, 0, 0, 24] { out.push(x) }
+        let start: u8 = if n == falls { 90 } else { 50 }
+        for x in [99u8, 60, 99, 99, start, 50, 50, start, 0, 0, 35, 0, 0, 0, 0, 24] { out.push(x) }
         let name = std.bytes.of_str(if n < 10 { "SOUND  $n  " } else { "SOUND $n  " })
         for x in name { out.push(x) }
     }
@@ -103,4 +107,20 @@ test "the same voice twice in a file is one row, with its own words" {
     let .Some(o) = r.m.own.offer else { std.r#test.fail_msg("no list"); return }
     assert o.rows.len() == 32 && o.rows[31].sound.name == "SOUND 31"
     for k in 0..32u64 { assert o.rows[k].close == o.rows[k].lost.is_empty() }
+}
+
+test "a sound that needs it goes to Six operators, and the others stay on the FM synth" {
+    let r = synth_rig()
+    let before = r.m.song.save()
+    assert opens(mut r, dx_bank_with(2))
+    let .Some(o) = r.m.own.offer else { std.r#test.fail_msg("no list"); return }
+    for k in 0..32u64 { assert o.rows[k].sound.devices[0].kind == (if k == 2 { catalog.SIX } else { catalog.FM }) }
+    assert fm_note(o.rows[2]) == "Close, on Six operators"
+    press_on(mut r, "Listen", 2)
+    assert r.m.own.offer is .Some(now) && now.heard == .Some(2) && !now.plan.is_empty()
+    press_on(mut r, "Use", 2)
+    let d = synth(r)
+    assert d.kind == catalog.SIX && d.params[catalog.SIX_PITCH.to_u64() + 4] == 90.0 && r.m.notice.ends_with("for Six operators.")
+    let _ = r.m.song.undo()
+    assert r.m.song.save() == before
 }

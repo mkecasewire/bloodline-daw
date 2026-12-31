@@ -93,7 +93,7 @@ pub struct ExportState {
     pub range: ExportRange = .Song
     pub format: ExportFormat = .Wav
     pub bits: u32 = 24
-    pub bitrate: u32 = 128000
+    pub bitrate: u32 = 192000
     /// Target sample rate in Hz, or 0 for the project's rate.
     pub rate: u32 = 0
     pub normalize: bool = false
@@ -175,7 +175,7 @@ priv struct SavedExportPrefs {
     range: str = "song"
     format: str = "wav"
     bits: u32 = 24
-    bitrate: u32 = 128000
+    bitrate: u32 = 192000
     rate: u32 = 0
     normalize: bool = false
     target_db: f64 = -1.0
@@ -207,6 +207,8 @@ priv struct ExportRequest {
     range: str
     start_s: f64
     end_s: f64
+    // Where the last clip ends, also when frozen tracks ring on in the plan.
+    clips_end_s: f64
     // The song stops at `end_s` and nothing rings on.
     ends: bool
     fold_tail: bool
@@ -329,7 +331,9 @@ pub fn Model.load_export_prefs(mut m: Model, json: [u8]) -> bool {
         192000 => 192000
         256000 => 256000
         320000 => 320000
-        _ => 128000
+        // Files from before 192 was the first choice have 128 also where nobody chose it, beside a format without a rate.
+        128000 => if saved.format == "mp3" || saved.format == "opus" || saved.format == "aac" || !saved.also.is_empty() { 128000 } else { 192000 }
+        _ => 192000
     }
     let rate: u32 = if saved.rate == 0 || (saved.rate >= 8000 && saved.rate <= 192000) { saved.rate } else { 0 }
     let target_tenths: i32 = if saved.target_db.is_finite() {
@@ -831,6 +835,7 @@ pub fn Model.export_settings_json(m: Model) -> str {
         range
         start_s
         end_s
+        clips_end_s: session.beats_to_seconds(m.song.project().length(), m.bpm())
         ends: m.export_end().is_some()
         fold_tail: m.export_ui.fold_tail
         finer: m.export_ui.finer

@@ -106,10 +106,14 @@ pub const AROUND: u32 = 51
 pub const STRIP: u32 = 50
 /// Up to sixteen echoes in time with the song, each drawn by itself.
 pub const TAPS: u32 = 52
+/// Records a loop while someone plays, and more on top.
+pub const LOOPER: u32 = 54
 /// Plays captures of amps and pedals.
 pub const AMPCAP: u32 = 56
+/// Turns and delays the waves so that two recordings of one sound add up.
+pub const PHASEFIT: u32 = 53
 /// Every effect, in menu order.
-pub const EFFECTS: [u32; 54] = [
+pub const EFFECTS: [u32; 56] = [
     EQUALISER, COMPRESSOR, DELAY, REVERB, LIMITER,
     SATURATOR, CHORUS, FLANGER, PHASER, BITCRUSHER,
     GATE, DE_ESSER, STEREO_TOOL, TRANSIENT_SHAPER, GLITCH, DYNAMIC_EQ,
@@ -118,7 +122,7 @@ pub const EFFECTS: [u32; 54] = [
     WARMTH, DRUM_BUS, GRAINS, DISTORTION, LIVE_TUNE, ROTARY, SPECTRAL,
     LARGE_EQ, BUS_GLUE, MAKE_ROOM, LIVE_CLEAN, DOUBLER, VOWEL, CLIPPER, SOFTEN, SURROUND_WIDTH, VOLUME_SHAPE, BODY,
     LEVELLER,
-    STRIP, AROUND, TAPS, SPLIT, AMPCAP,
+    STRIP, AROUND, TAPS, PHASEFIT, LOOPER, SPLIT, AMPCAP,
 ]
 
 /// Two oscillators and noise through a resonant low-pass filter, 16 voices.
@@ -169,16 +173,18 @@ pub const REEDBOX: u32 = 123
 pub const BLOODSYNTH: u32 = 124
 /// Six sine operators with the settings of the keyboards of 1983, which open `.syx` files.
 pub const SIX: u32 = 126
+/// A kick drawn as a curve of its pitch and one of its level.
+pub const KICK: u32 = 127
 /// Four waves in the corners of a square, and a point that wanders between them.
 pub const VECTOR: u32 = 128
 /// Sweeps that fit between two notes or parts.
 pub const TRANSITIONS: u32 = 119
 /// Every kind of instrument that the engine runs.
-pub const INSTRUMENTS: [u32; 25] = [
+pub const INSTRUMENTS: [u32; 26] = [
     SYNTH, SAMPLER, DRUMS, FM, WAVETABLE, ORGAN, PIANO,
     STRINGS, GRANULAR, SAMPLED, ACID, CHOIR, DRUM_SYNTH, WINDS,
     ADDITIVE, CHIP, ACOUSTIC_KIT, TRANSITIONS, STRUCK, DRONE, PHASEBEND, REEDBOX, BLOODSYNTH, SIX,
-    VECTOR,
+    KICK, VECTOR,
 ]
 
 /// One parameter of a kind. Its index is its position in `params`, and never changes.
@@ -249,6 +255,8 @@ pub fn kind_name(kind: u32) -> Option<str> {
         SPLIT => .Some("Split")
         STRIP => .Some("Channel strip")
         TAPS => .Some("Drawn echoes")
+        LOOPER => .Some("Looper")
+        PHASEFIT => .Some("Phase fit")
         DOUBLER => .Some("Doubler")
         MAKE_ROOM => .Some("Make room")
         CLIPPER => .Some("Clipper")
@@ -292,6 +300,7 @@ pub fn kind_name(kind: u32) -> Option<str> {
         ADDITIVE => .Some("Harmonics")
         TRANSITIONS => .Some("Transitions")
         DRONE => .Some("Drone")
+        KICK => .Some("Kick maker")
         CHOIR => .Some("Voices")
         WINDS => .Some("Winds and brass")
         REEDBOX => .Some("Accordion")
@@ -351,6 +360,8 @@ pub fn param(kind: u32, index: u32) -> Option<Param> {
         SPLIT => split_param(index)
         STRIP => channel_strip_param(index)
         TAPS => taps_param(index)
+        LOOPER => looper_param(index)
+        PHASEFIT => phase_fit_param(index)
         DOUBLER => doubler_param(index)
         MAKE_ROOM => make_room_param(index)
         CLIPPER => clipper_param(index)
@@ -380,6 +391,7 @@ pub fn param(kind: u32, index: u32) -> Option<Param> {
         ADDITIVE => if index.to_u64() < ADDITIVE_PARAMS.len() { .Some(ADDITIVE_PARAMS[index.to_u64()].clone()) } else { .None }
         TRANSITIONS => if index.to_u64() < TRANSITION_PARAMS.len() { .Some(TRANSITION_PARAMS[index.to_u64()].clone()) } else { .None }
         DRONE => if index.to_u64() < DRONE_PARAMS.len() { .Some(DRONE_PARAMS[index.to_u64()].clone()) } else { .None }
+        KICK => if index.to_u64() < KICK_PARAMS.len() { .Some(KICK_PARAMS[index.to_u64()].clone()) } else { .None }
         CHOIR => if index.to_u64() < VOICES_PARAMS.len() { .Some(VOICES_PARAMS[index.to_u64()].clone()) } else { .None }
         BLOODSYNTH => if index.to_u64() < BLOODSYNTH_PARAMS.len() { .Some(BLOODSYNTH_PARAMS[index.to_u64()].clone()) } else { .None }
         SIX => six_param(index)
@@ -421,7 +433,7 @@ pub fn turns_down(kind: u32) -> bool {
 pub fn looks_ahead(kind: u32) -> bool { delay_frames(kind, [], 48000.0) > 0 }
 
 /// Whether another track can control this effect.
-pub fn takes_key(kind: u32) -> bool { kind == COMPRESSOR || kind == VOCODER || kind == BUS_GLUE || kind == MAKE_ROOM || kind == LEVELLER }
+pub fn takes_key(kind: u32) -> bool { kind == COMPRESSOR || kind == VOCODER || kind == BUS_GLUE || kind == MAKE_ROOM || kind == LEVELLER || kind == PHASEFIT }
 
 /// Whether the notes of a track, or the chords of the song, can play this effect. None of these takes a key too.
 pub fn takes_notes(kind: u32) -> bool { kind == RESONATORS || kind == FILTER || kind == PITCHER }

@@ -12,7 +12,8 @@ const REST = { bend: 0, modulation: 0, pressure: 0 }
  * `lift(seconds, pitch, up)` hears of keys that go up while the pedal holds their notes.
  * `touch(seconds, pitch, what, value)` gets what one finger does: 0 its pitch, 1 its brightness, 2 its pressure.
  * `keep(events, seconds)` gets the same again, soon after, to store it: a list of `[what, seconds, a, b]` with 0 for a key
- * that goes up, 1 for one that goes down (pitch, velocity), both with `REPEATED` more for the pitch if a held key repeats, 2 for the wheels (bend, modulation), 3 for the pressure (pressure, 0) and 4 to 6 for a finger (pitch, value); `seconds` is how far
+ * that goes up, 1 for one that goes down (pitch, velocity), both with `REPEATED` more for the pitch if a held key repeats, 2 for the wheels (bend, modulation), 3 for the pressure (pressure, 0), 4 to 6 for a finger (pitch, value), 7 for a key
+ * under the pedal that goes up or down again (pitch, 1 or 0), 8 for keys that begin (1) or stop to erase, and 9 for a round that was taken back; `seconds` is how far
  * the take was.
  */
 export function createLiveTake({ rate, send, turn, touch, lift, now, keep }) {
@@ -37,9 +38,18 @@ export function createLiveTake({ rate, send, turn, touch, lift, now, keep }) {
   // The fingers of the keys that are down.
   let fingers = new Map()
 
-  function pass(from, { type, pitch, velocity, time, repeats, bend, brightness, modulation, pressure, up }) {
+  function pass(from, { type, pitch, velocity, time, repeats, bend, brightness, modulation, pressure, up, on }) {
     const at = time - from
-    if (type === 'lift') return void lift(at, pitch, up)
+    if (type === 'lift') {
+      fresh.push([7, at, pitch, up ? 1 : 0])
+      timer ||= setTimeout(hand, KEEP_MS)
+      return void lift(at, pitch, up)
+    }
+    if (type === 'back') {
+      fresh.push(on < 0 ? [9, at, 0, 0] : [8, at, on, 0])
+      // A crash must not bring back what the person has just seen go.
+      return hand()
+    }
     if (type === 'finger') {
       const values = [bend, brightness, pressure]
       const before = fingers.get(pitch)
@@ -101,6 +111,9 @@ export function createLiveTake({ rate, send, turn, touch, lift, now, keep }) {
 
     /** Hears of keys that the pedal holds, as `onLift` of live-play.js gives it. */
     lift: (key) => hear({ type: 'lift', ...key }),
+
+    /** Keeps that keys begin (1) or stop (0) to erase, or that the last round was taken back (-1), which the app has done already. */
+    back: (on) => hear({ type: 'back', on, time: now() }),
 
     /** Whether a take is under way. */
     active: () => !!take,

@@ -125,6 +125,7 @@ function rangePlan(plan, endSec, endFrame, rate) {
 
 /**
  * Renders a whole arrangement (letting effects ring out) or a chosen range. The engine must already hold its samples.
+ * What rings out goes on to the last sound, but at least to second `leastSec`.
  * Calling `renderMix(engine, plan, rate)` with no options matches whole-song export bit for bit.
  */
 export async function renderMix(engine, plan, rate, options = {}) {
@@ -132,6 +133,7 @@ export async function renderMix(engine, plan, rate, options = {}) {
   const {
     startSec = 0,
     endSec = songEnd,
+    leastSec = endSec,
     ringOut = options.endSec === undefined && !options.foldTail,
     foldTail = false,
     maxFrames = MAX_WAV24_FRAMES,
@@ -166,7 +168,7 @@ export async function renderMix(engine, plan, rate, options = {}) {
   let peak = 0
   let length = 0
   // The end of the clips, or of the last sound after them when letting effects ring out.
-  let end = frames
+  let end = ringOut && !foldTail ? Math.max(1, Math.min(frames, Math.round((leastSec - startSec) * rate))) : frames
   const expectedTotal = frames + tailFrames
 
   async function add(size) {
@@ -350,21 +352,19 @@ export async function resampleMix(mix, sourceRate, targetRate, options = {}) {
 }
 
 /**
- * Brings a mix, or one or two `channels` as its only block, to `targetRate` with `convert/`. Its overtones above half of that are gone.
- * With `loop` its ends stay neighbours. The blocks of the result have `size` frames.
+ * Brings a mix to `targetRate` with `convert/`. Overtones above half of that are gone. With `loop` its ends stay neighbours. Resolves to
+ * nothing if `convert/` does not take these rates or lengths.
  */
-export async function bringDown(x, mix, sourceRate, targetRate, targetFrames, { loop = false, size = BLOCK, onProgress, signal } = {}) {
-  const stereo = mix.blocks[0].length === 2
+export async function bringDown(x, mix, sourceRate, targetRate, targetFrames, { loop = false, onProgress, signal } = {}) {
   const handle = loop ? x.bl_resample_loop_open(sourceRate, targetRate, BigInt(mix.frames), BigInt(targetFrames))
-    : x.bl_resample_open(sourceRate, targetRate, BigInt(mix.frames), stereo ? 2 : 1, 0)
-  // Rates and lengths that `convert/` does not take.
+    : x.bl_resample_open(sourceRate, targetRate, BigInt(mix.frames), 2, 0)
   if (!handle) return
   const bytes = BLOCK * 4
   const memory = Array.from({ length: 4 }, () => alloc(x, bytes))
   const view = (i, length) => new Float32Array(x.memory.buffer, memory[i], length)
-  const blocks = Array.from({ length: Math.ceil(targetFrames / size) }, (_, i) => {
-    const length = Math.min(size, targetFrames - i * size)
-    return mix.blocks[0].map(() => new Float32Array(length))
+  const blocks = Array.from({ length: Math.ceil(targetFrames / BLOCK) }, (_, i) => {
+    const length = Math.min(BLOCK, targetFrames - i * BLOCK)
+    return [new Float32Array(length), new Float32Array(length)]
   })
   let peak = 0
   let written = 0
@@ -383,13 +383,12 @@ export async function bringDown(x, mix, sourceRate, targetRate, targetFrames, { 
         const from = next - start
         const length = Math.min(BLOCK, left.length - from)
         view(0, length).set(left.subarray(from, from + length))
-        if (stereo) view(1, length).set(right.subarray(from, from + length))
-        fed = Number(x.bl_resample_feed(handle, memory[0], length, stereo ? memory[1] : 0, stereo ? length : 0))
+        view(1, length).set(right.subarray(from, from + length))
+        fed = Number(x.bl_resample_feed(handle, memory[0], length, memory[1], length))
       }
-      const block = blocks[Math.floor(written / size)]
-      const at = written % size
-      const room = Math.min(BLOCK, block[0].length - at)
-      const got = Number(x.bl_resample_read(handle, memory[2], room, stereo ? memory[3] : 0, stereo ? room : 0))
+      const block = blocks[Math.floor(written / BLOCK)]
+      const at = written % BLOCK
+      const got = Number(x.bl_resample_read(handle, memory[2], block[0].length - at, memory[3], block[0].length - at))
       for (const [side, data] of block.entries()) {
         const out = view(2 + side, got)
         data.set(out, at)
@@ -411,14 +410,27 @@ export async function bringDown(x, mix, sourceRate, targetRate, targetFrames, { 
   return { blocks, frames: targetFrames, peak }
 }
 
-/** `resampleChannels` with the filter of `convert/`, which is longer and quicker. `x` is an engine. */
+/** A sample of one or two channels at another rate, made with `convert/`. */
+export async function sampleAtRate(x, { rate, channels }, targetRate, signal) {
+  const { length } = channels[0]
+  const frames = Math.max(1, Math.round((length * targetRate) / rate))
+  const made = await bringDown(x, { frames: length, blocks: [[channels[0], channels[1] ?? channels[0]]] }, rate, targetRate, frames, { signal })
+  if (!made) throw Error(`Sound cannot go from ${rate} to ${targetRate} Hz`)
+  return {
+    rate: targetRate,
+    channels: channels.map((_, side) => {
+      const whole = new Float32Array(frames)
+      made.blocks.forEach((block, i) => whole.set(block[side], i * BLOCK))
+      return whole
+    }),
+  }
+}
+
+/** `resampleChannels` with the filter of `convert/`, which is longer and quicker, where it takes these rates. `x` is an engine. */
 export async function convertChannels(x, channels, sourceRate, targetRate, signal) {
-  if (sourceRate === targetRate || sourceRate === TABLE_RATE) return resampleChannels(channels, sourceRate, targetRate)
-  const limited = channels.slice(0, 2)
-  const frames = limited[0].length
-  const size = Math.max(1, Math.round((frames * targetRate) / sourceRate))
-  const mix = await bringDown(x, { blocks: [limited], frames }, sourceRate, targetRate, size, { size, signal })
-  return mix ? mix.blocks[0] : resampleChannels(limited, sourceRate, targetRate)
+  const taken = (rate) => rate >= 8000 && rate <= 192000
+  if (sourceRate === targetRate || sourceRate === TABLE_RATE || !taken(sourceRate) || !taken(targetRate)) return resampleChannels(channels, sourceRate, targetRate)
+  return (await sampleAtRate(x, { rate: sourceRate, channels: channels.slice(0, 2) }, targetRate, signal)).channels
 }
 
 /** Resamples raw sample channels (`Float32Array[]`) to `targetRate` with at most two channels. A table of waves stays as it is. */
@@ -918,6 +930,8 @@ export async function encodeFile(x, mix, rate, { format, bits = 24, bitrate = 12
  * `settings.least_frames` (at the rate of the project) and `settings.least_peak` make a mix longer and quieter, so that it fits
  * others. `longest` and `loudest` of the result are what it has.
  *
+ * `settings.clips_end_s` is where the last clip ends, which a plan does not say of frozen tracks.
+ *
  * With `settings.place` WAV and AIFF files say where they belong, with `settings.markers` { name, s } among it.
  *
  * Resolves to the `files`, each { format, mime, rate, frames, parts, bytes }, with `part` and `track` for a part of the
@@ -947,7 +961,9 @@ export async function exportFiles({
   // A song whose main track fades out for good ends there, and nothing rings on.
   const ends = range === 'song' && !!settings.ends && settings.end_s > 0
   const songEnd = ends ? settings.end_s : planSeconds(plan)
-  const pieces = range === 'parts' ? (settings.parts ?? []).filter((piece) => piece.start_s < Math.min(piece.end_s, songEnd)) : [null]
+  // A frozen track plays on until its render has rung out, which is not part of the song when nobody hears it.
+  const clipsEnd = settings.clips_end_s > 0 ? Math.min(settings.clips_end_s, songEnd) : songEnd
+  const pieces = range === 'parts' ? (settings.parts ?? []).filter((piece) => piece.start_s < Math.min(piece.end_s, clipsEnd)) : [null]
   if (!pieces.length) throw Error('The song has no named part to export')
   const whole = range === 'song' || range === 'parts'
   const startSec = whole ? 0 : (settings.start_s ?? (range === 'loop' ? plan[5] : 0))
@@ -1004,6 +1020,7 @@ export async function exportFiles({
       rendered.push(await renderMix(engine, plan, workRate, {
         startSec: from,
         endSec: to,
+        leastSec: Math.min(to, clipsEnd),
         ringOut: whole && !ends,
         foldTail,
         maxFrames: Math.ceil(maxSeconds * workRate) + 1,

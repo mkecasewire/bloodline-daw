@@ -165,7 +165,7 @@ pub fn plan_voice(voice: HeardSong, music: HeardSong, long: f64) -> Option<Voice
 // The panel
 
 /// Whether the song holds the parts only to listen to them.
-pub fn Model.trying_two_songs(m: Model) -> bool { m.two_songs.trial && m.menu is .TwoSongs && m.song.in_gesture() }
+pub fn Model.trying_two_songs(m: Model) -> bool { m.two_songs.trial && m.menu is .TwoSongs && m.song.practising() }
 
 /// Takes parts that are being tried out of the song before anything else happens. True if the message only had to stop them.
 pub fn Model.end_two_songs(mut m: Model, msg: Msg) -> bool {
@@ -177,7 +177,7 @@ pub fn Model.end_two_songs(mut m: Model, msg: Msg) -> bool {
 priv fn quiet_two_songs(mut m: Model) {
     if !m.two_songs.trial { return }
     m.two_songs.trial = false
-    if m.song.in_gesture() { m.song.cancel() }
+    if m.song.practising() { m.song.cancel() }
     if m.clock.playing { stop(mut m, session.beats_to_seconds(m.marker, m.bpm())) }
     m.stale = true
 }
