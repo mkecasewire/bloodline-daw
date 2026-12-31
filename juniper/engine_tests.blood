@@ -122,6 +122,38 @@ test "the arpeggio climbs through its octaves, and leaves the upper side of a sp
     assert down == 1
 }
 
+test "releasing an upper key during a lower split arpeggio step closes its gate while the arpeggio continues" {
+    let e = dry("mode 2;split 60;arp_mode 1;arp_range 1;arp_rate 20")
+    on(mut e, 48)
+    on(mut e, 72)
+    // Advance until the first lower arpeggio step (48) is active alongside the upper key (72).
+    let _ = hear(mut e, 2400)
+    let both_seen = false
+    for _ in 0..200u64 {
+        let _ = hear(mut e, 16)
+        let has48 = false
+        let has72 = false
+        for i in 0..8u64 {
+            let k = e.keys.key[i]
+            if k.down && k.note == 48 { has48 = true }
+            if k.down && k.note == 72 { has72 = true }
+        }
+        if has48 && has72 { both_seen = true; break }
+    }
+    assert both_seen
+    // Release the upper key (72) during that lower step: its gate must close while 48 keeps running.
+    e.note_off(72)
+    let upper_down = false
+    let lower_down = false
+    for i in 0..8u64 {
+        let k = e.keys.key[i]
+        if k.down && k.note == 72 { upper_down = true }
+        if k.down && k.note == 48 { lower_down = true }
+    }
+    assert !upper_down
+    assert lower_down
+}
+
 test "poly 2 cuts the end of the chord before, and poly 1 lets it ring" {
     for (assign, ringing) in [(2u32, 6u64), (3, 3)] {
         let e = dry("assign $assign;u.r2 5")
