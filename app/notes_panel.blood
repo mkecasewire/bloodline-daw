@@ -305,6 +305,7 @@ priv fn Model.follow_clips(mut m: Model) {
         n.roll.name = c.name.clone()
         n.roll.colour = c.colour ?? if m.song.track(c.track) is .Some(t) { t.colour } else { 0 }
         n.roll.meter = m.bars().to_owned()
+        n.roll.key_named = m.song.song_key()
         n.roll.lay_chords(m.song.chords())
         let picked = n.shown != shown
         if shown.len() > 1 && !picked { m.name_shown_keys(mut n.roll, c.track) } else { m.name_keys(mut n.roll, c.track) }
@@ -355,6 +356,7 @@ priv fn Model.sync_cell(m: Model, mut n: NotesPanel) -> bool {
         n.roll.name = x.name.clone()
         n.roll.colour = x.colour ?? if m.song.track(c.track) is .Some(t) { t.colour } else { 0 }
         n.roll.meter = m.bars().to_owned()
+        n.roll.key_named = m.song.song_key()
         n.roll.lay_chords([])
         n.roll.leave_out(m.silent_keys(c.track))
         n.roll.clip = n.clip

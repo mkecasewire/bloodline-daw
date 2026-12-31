@@ -15,6 +15,7 @@ import { createSampleFolders } from './sample-folders.js'
 import { connectClipJobs } from './clip-job.js'
 import { resolveImportTempo } from './decode.js'
 import { createControls } from './controls.js'
+import { createCopied } from './copied.js'
 import { copyChapters } from './chapters.js'
 import { collection as webEffects } from './effects/collection.js'
 import { registerEdits } from './edits-worker.js'
@@ -31,6 +32,7 @@ import { createGuide, listNews, newsLine } from './help.js'
 import { createHarmonies } from './harmonies.js'
 import { createHearNotes } from './hear-notes.js'
 import { createClipPitch } from './clip-pitch.js'
+import { createFindLoop } from './find-loop.js'
 import { createSampleLend } from './sample-lend.js'
 import { createSlicing } from './slice-worker.js'
 import { createSupport } from './support.js'
@@ -52,10 +54,12 @@ import { createLiveSets, indexOf, listed, walk } from './live-sets.js'
 import { createLoading } from './loading.js'
 import { createSongLoading } from './song-loading.js'
 import { createMySounds } from './my-sounds.js'
+import { createOwnTemplates, TEMPLATE_FILE } from './own-templates.js'
 import { createCellTake } from './cell-take.js'
 import { createLastPlayed } from './last-played.js'
 import { createStrays } from './strays.js'
 import { createLiveTake } from './live-take.js'
+import { showSheet, markSheet } from './sheet-view.js'
 import { createFilm } from './film.js'
 import { createFinish } from './master.js'
 import { createMatch } from './match.js'
@@ -85,6 +89,7 @@ import { createStretches, stretchRows, workersFor } from './stretches.js'
 import { createSyncPanel } from './sync-panel.js'
 import { openListening } from './listening-page.js'
 import { createTemplateSound } from './template-sound.js'
+import { openAlbum } from './album.js'
 import { GUITAR_PRO, readGuitarPro } from './guitar-pro.js'
 import { createMidiOut } from './midi-out.js'
 import { breathe, chunks, drainEffects, lend, mixPlan, planBpm, planSamples, pull } from './wasm.js'
@@ -173,6 +178,7 @@ const EFFECT = {
   pluginSettings: 195,
   pluginTexts: 196,
   backup: 197,
+  ownTemplate: 255,
   findOutputs: 213,
   endNotes: 214,
   syncOff: 95,
@@ -181,6 +187,7 @@ const EFFECT = {
   hearNotes: 163,
   stopHearing: 164,
   clipPitch: 192,
+  findLoop: 265,
   keepKeys: 230,
   copyImport: 228,
   findHits: 133,
@@ -220,6 +227,7 @@ const EFFECT = {
   zoneJob: 243,
   saveZones: 244,
   tuner: 90,
+  album: 261,
   micCheck: 271,
   video: 80,
   drumSteps: 121,
@@ -238,6 +246,7 @@ const EFFECT = {
   chooseMidi: 138,
   saveMidi: 139,
   saveSheet: 168,
+  showSheet: 252,
   finish: 148,
   listenFinished: 149,
   finishedFile: 150,
@@ -262,7 +271,7 @@ const EFFECT = {
   soundFile: 176,
 }
 const SONGS = { list: 158, open: 159, copy: 160, rename: 161, remove: 162, take: 269 }
-const VERSIONS = { list: 50, keep: 51, restore: 52, remove: 53 }
+const VERSIONS = { list: 50, keep: 51, restore: 52, remove: 53, compare: 54, name: 58 }
 // The setting that says MIDI keyboards were asked for.
 const MIDI_KEY = 'midiKeyboard'
 // How the fingers of MIDI keyboards are told apart, and what `setFingers` calls it.
@@ -327,7 +336,7 @@ const trackCard = createLoading(document.getElementById('loading'), document.get
 const picker = document.getElementById('files')
 const setPicker = document.getElementById('live-set')
 const folderPicker = document.getElementById('audio-folder')
-const projectPicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.bloodline,.bloodtracks,.bloodbackup' })
+const projectPicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.bloodline,.bloodtracks,.bloodbackup,.bloodtemplate' })
 const picturePicker = Object.assign(document.createElement('input'), { type: 'file', accept: 'image/*' })
 const midiPicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.mid,.midi', multiple: true })
 const scorePicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.musicxml,.mxl,.xml' })
@@ -530,6 +539,7 @@ const listening = connectListening({ ui: () => ui, store, enqueue, report: show 
 const spectrum = clipSpectrum(surface, store, show)
 const hearNotes = createHearNotes({ ui: () => ui, store, report: show })
 const findPitch = createClipPitch({ ui: () => ui, store })
+const findLoop = createFindLoop({ ui: () => ui, store })
 const lendSound = createSampleLend({ ui: () => ui, store })
 const slicing = createSlicing({ ui: () => ui, store })
 const support = createSupport({ ui: () => ui, read: (id) => store.sample(id), report: show })
@@ -927,6 +937,31 @@ const matcher = createMatch({
   decodeAudio: audio.decode,
   report: show,
 })
+const ownTemplates = createOwnTemplates({
+  request: () => JSON.parse(new TextDecoder().decode(pull(ui.exports, Uint8Array, (ptr, n) => ui.exports.app_own_request(ui.handle, ptr, n)))),
+  list(rows) {
+    lend(ui.exports, [new TextEncoder().encode(JSON.stringify(rows))], (ptr, n) => ui.exports.app_own_templates(ui.handle, ptr, n))
+    ui.wake()
+  },
+  song: store.song,
+  json: songJson,
+  sample: (id) => store.sample(id),
+  make: (whole, name, clips) => withHiddenApp((app) => {
+    if (!loadInto(app, whole) || !lend(ui.exports, [new TextEncoder().encode(name)], (ptr, n) => ui.exports.app_own_make(app, ptr, n, clips ? 1 : 0))) return null
+    const json = projectJson(app)
+    return { json, ids: [...savedSampleIds(json)] }
+  }),
+  check: checkProject,
+  open: openTemplate,
+  empty: emptySong,
+  leave() {
+    media.stop(true)
+    cancelDemo()
+  },
+  enqueue, status, download,
+  report: show,
+  title: (name) => fileTitle(name),
+})
 const mySounds = createMySounds({
   app: {
     json: () => pull(ui.exports, Uint8Array, (ptr, length) => ui.exports.app_sounds(ui.handle, ptr, length)),
@@ -951,6 +986,16 @@ const mySounds = createMySounds({
   rate: () => audio.sampleRate(),
   preview: () => audio.preview,
   select: selectPreview,
+})
+const copied = createCopied({
+  app: {
+    json: () => pull(ui.exports, Uint8Array, (ptr, length) => ui.exports.app_copied(ui.handle, ptr, length)),
+    place: (pairs) => lend(ui.exports, [Uint32Array.from(pairs.flat())], (...args) => ui.exports.app_copied_place(ui.handle, ...args)),
+  },
+  later: (ids) => store.later(ids),
+  song: songRecordings,
+  enqueue,
+  status,
 })
 const pluginTracks = createPluginTracks({ app: pluginCalls(), audio, newEngine, report: show, kept: renders })
 const songLoading = createSongLoading({ parts: loadingParts, tell: tellLoading, report: show })
@@ -1012,6 +1057,12 @@ const controls = createControls({
   },
   report: sendControllers,
 })
+addEventListener('keyup', (event) => {
+  if (event.code === 'KeyL' && ui && !appFailed && ui.exports.app_control_gesture(ui.handle, 4, 11, 0, 0)) {
+    for (const [effect, argument] of drainEffects(ui.exports, ui.handle)) perform(effect, argument)
+    ui.wake()
+  }
+}, { capture: true })
 let companionTried = false
 // Until when, in the time of `performance.now`, a song with plugins waits for the companion to be found.
 let companionBy = 0
@@ -1076,7 +1127,6 @@ const playChord = createChordSound(audio.context)
 const grooves = createGrooves(audio, download, status)
 const livePlay = createLivePlay({
   context: audio.context,
-  pedal: (...step) => audio.pedal(...step),
   play: playNote,
   hardwarePedal(track, down) {
     midiOut.pedal(track, down)
@@ -1087,6 +1137,7 @@ const livePlay = createLivePlay({
     for (const layer of layerKeys.tracks()) midiOut.wheels(layer, ...turn) || (outside && audio.wheels(layer, ...turn))
     outside || audio.wheels(track, ...turn)
   },
+  pedal: audio.pedal,
   express: audio.express,
   onNote(note) {
     ui.exports.app_live_note(ui.handle, note.pitch, note.type === 'on')
@@ -1340,6 +1391,7 @@ try {
   }))
   settle(syncPanel.resume())
   settle(mySounds.start())
+  settle(ownTemplates.start())
   settle(tellBackup(true))
   available()
     .then((formats) => {
@@ -1706,6 +1758,12 @@ function perform(effect, argument) {
       return (argument ? scorePicker : midiPicker).click()
     case EFFECT.saveMidi:
       return saveMidi(MIDI_NAMES[argument])
+    case EFFECT.showSheet: {
+      const { exports, handle } = ui
+      const bytes = pull(exports, Uint8Array, (ptr, length) => exports.app_sheet_file(handle, ptr, length))
+      if (bytes.length) showSheet(JSON.parse(new TextDecoder().decode(bytes)))
+      return
+    }
     case EFFECT.saveSheet:
       return saveSheet(argument)
     case EFFECT.newProject:
@@ -1717,6 +1775,7 @@ function perform(effect, argument) {
     case EFFECT.micCheck: return settle(import('./mic-check.js').then(({ openMicCheck }) =>
       openMicCheck(audio.context(), recorder, argument, inputRoutes().find(route => route.track === argument), inputName, runCommand)))
     case EFFECT.tuner: return settle(import('./tuner-panel.js').then(({ openTuner }) => openTuner(audio.context(), settings)))
+    case EFFECT.album: return openAlbum({ store, context: audio.context(), withHiddenApp, loadInto, x: ui.exports, loadEngine, download })
     case EFFECT.checkMix: return mixCheck.start()
     case EFFECT.stopCheck: return mixCheck.stop()
     case EFFECT.listenLevels: return levelCheck.start()
@@ -1739,6 +1798,7 @@ function perform(effect, argument) {
       return livePlay.setFingers(FINGER_MODES[argument])
     case EFFECT.guide: return openGuide()
     case EFFECT.backup: return settle(backUp())
+    case EFFECT.ownTemplate: return ownTemplates.perform()
     case EFFECT.news:
       settings.set('news', listNews(guide))
       return argument ? openGuide('new') : undefined
@@ -1746,7 +1806,7 @@ function perform(effect, argument) {
       return settings.set('standIns', JSON.parse(new TextDecoder().decode(pull(ui.exports, Uint8Array, (ptr, length) => ui.exports.app_stand_ins(ui.handle, ptr, length)))))
     case EFFECT.keepViews:
       return trackViews.keep(store.song(), JSON.parse(new TextDecoder().decode(pull(ui.exports, Uint8Array, (ptr, length) => ui.exports.app_track_views(ui.handle, ptr, length)))))
-    case EFFECT.storeSounds: return argument ? mySounds.use(argument) : mySounds.keep()
+    case EFFECT.storeSounds: return argument < 0 ? copied.paste() : argument ? mySounds.use(argument) : mySounds.keep()
     case EFFECT.soundFile: return [mySounds.save, mySounds.choose, mySounds.keepChosen, mySounds.hear, mySounds.hush, mySounds.forget][argument]?.()
     case EFFECT.launch:
       return settle(launch())
@@ -1761,6 +1821,7 @@ function perform(effect, argument) {
     case EFFECT.hearNotes: return hearNotes.start(argument)
     case EFFECT.stopHearing: return hearNotes.stop()
     case EFFECT.clipPitch: return findPitch(argument)
+    case EFFECT.findLoop: return findLoop(argument)
     case EFFECT.findHits: return slicing.start(argument)
     case EFFECT.stopHits: return slicing.stop()
     case EFFECT.hearTemplate: return templateSound.hear(argument)
@@ -2327,6 +2388,7 @@ function onState(state) {
   // Before the transport, which may end what is being captured.
   if (switches) lend(exports, [switches], (ptr, length) => exports.app_switches(handle, ptr, length))
   exports.app_transport(handle, position, playing)
+  markSheet(position, playing)
   lend(exports, [peaks], (ptr, length) => exports.app_meters(handle, ptr, length))
   controls.sync()
   lend(exports, [launches], (ptr, length) => exports.app_launches(handle, ptr, length))
@@ -3825,10 +3887,11 @@ async function saveProjectFile(whole, saved) {
   }
 }
 
-/** Opens a file made by this app: a whole project, tracks to add, or a person's own sounds. */
+/** Opens a file made by this app: a whole project, tracks to add, a template, or a person's own sounds. */
 function openOurFile(file) {
   if (SOUNDS_FILE.test(file.name)) return mySounds.open(file)
   if (BACKUP_FILE.test(file.name)) return settle(backUp([file]))
+  if (TEMPLATE_FILE.test(file.name)) return ownTemplates.openFile(file)
   if (/\.bloodtracks$/i.test(file.name)) enqueue(() => openTracks(file))
   else offerProjectFile(file)
 }
@@ -3855,21 +3918,26 @@ async function openProjectFile(file) {
     const unpacked = await unpackProject(file).catch((error) => {
       throw Error(`${file.name} was not opened. ${error.message}`)
     })
-    const { json, ids, samples } = checkProject(file.name, unpacked)
-    const stored = await switchSong(async () => {
-      const stored = await store.openProject(json, samples, (count, total) => {
-        status(`Storing the audio of ${file.name}: ${count} of ${total}…`)
-      }, () => projectJson(ui.handle))
-      if (stored) replaceSong(json)
-      return stored
-    })
-    if (!stored) return
-    ui.exports.app_file_saved(ui.handle, ui.exports.app_revision(ui.handle))
-    const missing = ids.length - samples.size
-    if (missing) show(`${file.name} lacks ${files(missing)}, so the clips that use them are silent.`)
+    if (await openChecked(file.name, checkProject(file.name, unpacked))) {
+      ui.exports.app_file_saved(ui.handle, ui.exports.app_revision(ui.handle))
+    }
   } finally {
     status('')
   }
+}
+
+/** Makes a song of its own from what `checkProject` gave. False, with the old song open, if it cannot be stored. */
+async function openChecked(name, { json, ids, samples }) {
+  const stored = await switchSong(async () => {
+    const stored = await store.openProject(json, samples, (count, total) => {
+      status(`Storing the audio of ${name}: ${count} of ${total}…`)
+    }, () => projectJson(ui.handle))
+    if (stored) replaceSong(json)
+    return stored
+  })
+  const missing = ids.length - samples.size
+  if (stored && missing) show(`${name} lacks ${files(missing)}, so the clips that use them are silent.`)
+  return stored
 }
 
 /** The tracks the app wants in a file, or added. */
@@ -4343,10 +4411,14 @@ async function versions(effect, id) {
       await restore(id)
       return
     }
-    if (effect === VERSIONS.keep) {
-      const name = pull(exports, Uint8Array, (ptr, n) => exports.app_version_name(handle, ptr, n))
-      await keepCurrent(new TextDecoder().decode(name))
+    if (effect === VERSIONS.compare) {
+      const json = await store.readVersion(id)
+      if (json && lend(exports, [json], (ptr, n) => exports.app_version_compare(handle, id, ptr, n))) return ui.wake()
+      throw Error('This version cannot be read.')
     }
+    const name = () => new TextDecoder().decode(pull(exports, Uint8Array, (ptr, n) => exports.app_version_name(handle, ptr, n)))
+    if (effect === VERSIONS.keep) await keepCurrent(name())
+    if (effect === VERSIONS.name && !(await store.nameVersion(id, name()))) throw Error('Could not name that version.')
     if (effect === VERSIONS.remove && !(await store.deleteVersion(id))) throw Error('Could not delete that version.')
   } catch (error) {
     show(error.message)
@@ -4374,6 +4446,7 @@ async function switchSong(enter) {
   restoring = true
   try {
     if (store.writable()) await saveCurrent()
+    copied.leave()
     if (store.writable()) session.close()
     releaseHardware()
     midiOut.close()
@@ -4475,8 +4548,22 @@ async function restore(id) {
 
 // Several songs. The store keeps them; the app shows the list.
 
+/** A new song: from a template, numbered from 1, or else from the one that a person wants for every new song. */
+async function newSong(template) {
+  const own = template ? null : await ownTemplates.forNewSong()
+  return own ? openTemplate(own.name, own.checked) : emptySong(template)
+}
+
+async function openTemplate(name, checked) {
+  try {
+    return await openChecked(`“${name}”`, checked)
+  } finally {
+    status('')
+  }
+}
+
 /** An empty song, or one from a template, numbered from 1. */
-function newSong(template = 0) {
+function emptySong(template = 0) {
   return switchSong(async () => {
     await store.newSong()
     replaceSong()
@@ -4581,6 +4668,7 @@ async function backUp(files) {
     remind,
     onRemind: (on) => keepBackupState({ remind: on }),
     manyFiles: !globalThis.showSaveFilePicker,
+    measure: measureVersions,
     save: saveBackup,
     read: readBackups,
     bring: (choice, progress, signal) => new Promise((resolve, reject) => enqueue(() => bringBack(choice, progress, signal).then(resolve, reject))),
@@ -4588,7 +4676,19 @@ async function backUp(files) {
   if (files) await panel?.open(files)
 }
 
-async function saveBackup(progress, signal) {
+/** How many earlier versions all songs have, and the bytes that they would add to a backup. */
+async function measureVersions() {
+  const all = { count: 0, bytes: 0 }
+  // One song at a time: saving goes on in between.
+  for (const { id } of await store.songs()) {
+    const versions = await store.versionsOf(id)
+    all.count += versions.length
+    for (const { bytes } of versions) all.bytes += bytes
+  }
+  return all
+}
+
+async function saveBackup(versions, progress, signal) {
   const now = new Date()
   const day = [now.getFullYear(), now.getMonth() + 1, now.getDate()].map((x) => String(x).padStart(2, '0')).join('-')
   const name = `Bloodline backup ${day}`
@@ -4601,12 +4701,20 @@ async function saveBackup(progress, signal) {
   }
   await saveNow()
   const songs = await backupSongs(store)
+  let unread = ''
+  const templates = await ownTemplates.rows().catch((error) => {
+    unread = `your templates (${error.message})`
+    return []
+  })
   let result
   try {
     result = await writeBackup({
       songs, open, signal,
       read: (id) => readBackupSong(store, id),
+      history: (await versions) && { versions: (id) => store.versionsOf(id), audio: (keys) => store.audio(keys) },
       sounds: await mySounds.file(),
+      templates,
+      template: ownTemplates.file,
       settings: { theme: settings.get('theme'), size: settings.get('size'), carryLanes: settings.get('carryLanes'), notesHeight: settings.get('notesHeight') },
       progress: (done) => progress(done, songs.length, songs[done].name),
     })
@@ -4614,9 +4722,12 @@ async function saveBackup(progress, signal) {
     if (error?.name === 'QuotaExceededError') throw Error('There is not enough room for the backup. Free some disk space and try again.')
     throw error
   }
-  const { files: made, saved, missing, failed } = result
+  const { files: made, saved, missing, failed, versions: earlier, lost } = result
+  if (unread) failed.push(unread)
   const text = [
     `Backed up ${saved} of ${songs.length} songs${made > 1 ? ` in ${made} files. Keep all of them` : ''}.`,
+    earlier ? `${earlier} earlier ${earlier === 1 ? 'version is' : 'versions are'} in it.` : '',
+    lost ? `${lost} earlier ${lost === 1 ? 'version' : 'versions'} could not be read.` : '',
     missing ? `${files(missing)} were already missing from storage.` : '',
     failed.length ? `Not in it: ${failed.join(', ')}.` : '',
   ].filter(Boolean).join(' ')
@@ -4627,12 +4738,13 @@ async function saveBackup(progress, signal) {
 }
 
 async function readBackups(chosen) {
-  const all = { songs: [], sounds: null, settings: {}, note: '' }
+  const all = { songs: [], templates: [], sounds: null, settings: {}, note: '' }
   const notes = []
   for (const file of chosen) {
     try {
-      const { songs, sounds, settings: values, complete } = await readBackup(file)
+      const { songs, templates, sounds, settings: values, complete } = await readBackup(file)
       all.songs.push(...songs)
+      all.templates.push(...templates)
       all.sounds ??= sounds
       Object.assign(all.settings, values)
       if (!complete) notes.push(`${file.name} is damaged or was cut off. What is listed can still be brought back.`)
@@ -4641,12 +4753,39 @@ async function readBackups(chosen) {
     }
   }
   all.note = notes.join(' ')
-  if (!all.songs.length && !all.sounds) throw Error(all.note || 'There is nothing in this backup.')
+  if (!all.songs.length && !all.templates.length && !all.sounds) throw Error(all.note || 'There is nothing in this backup.')
   return all
 }
 
+/** Adds the versions of a song from a backup to the open song, which it has just become. Returns what went wrong, or ''. */
+async function bringVersions({ name, versions }, signal, say) {
+  // The number in the store of each place in the file, where 0 is the song.
+  const numbers = [0]
+  let lost = 0
+  for (const [i, { time, name: called, shared, file }] of versions.entries()) {
+    if (signal.aborted) return `“${name}” has only ${i} of its ${versions.length} earlier versions, because you stopped.`
+    say(`${name}, earlier version ${i + 1} of ${versions.length}`)
+    let version
+    try {
+      version = checkProject('An earlier version', await readSong({ file }))
+    } catch (error) {
+      console.warn('An earlier version of a backup was left out', error)
+      numbers.push(undefined)
+      lost++
+      continue
+    }
+    const known = shared.filter(([, place]) => numbers[place] !== undefined).map(([id, place, other]) => [id, numbers[place], other])
+    try {
+      numbers.push(await store.addVersion({ time, name: called, json: version.json, samples: version.samples, shared: known }))
+    } catch (error) {
+      return `“${name}” has only ${i - lost} of its ${versions.length} earlier versions: ${error.message}.`
+    }
+  }
+  return lost ? `${lost} of the ${versions.length} earlier versions of “${name}” are damaged and were left out.` : ''
+}
+
 /** Adds the chosen songs of a backup, each in one step, and leaves the open song open unless it was replaced. */
-async function bringBack({ songs, sounds, settings: values }, progress, signal) {
+async function bringBack({ songs, templates, sounds, settings: values }, progress, signal) {
   let added = 0
   const problems = []
   if (songs.length) await switchSong(async () => {
@@ -4655,14 +4794,22 @@ async function bringBack({ songs, sounds, settings: values }, progress, signal) 
       if (signal.aborted) break
       progress(i, songs.length, song.name)
       try {
-        const { json, samples } = checkProject(song.name, await readSong(song))
+        // Its audio is let go of before the versions come.
+        const stored = await readSong(song).then((unpacked) => {
+          const { json, samples } = checkProject(song.name, unpacked)
+          return store.openProject(json, samples)
+        })
         // The store has said why.
-        if (!(await store.openProject(json, samples))) {
+        if (!stored) {
           problems.push(`“${song.name}” could not be stored.`)
           break
         }
         added++
-        if (replace && replace !== store.song()) {
+        const short = await bringVersions(song, signal, (what) => progress(i, songs.length, what))
+        if (short) problems.push(short)
+        // The old one may be the only place that has them.
+        if (replace && short) problems.push(`The old “${song.name}” is still there.`)
+        else if (replace && replace !== store.song()) {
           if (!(await store.deleteSong(replace))) problems.push(`The old “${song.name}” is open in another tab, so it is still there.`)
           else if (replace === back) back = store.song()
         }
@@ -4674,6 +4821,7 @@ async function bringBack({ songs, sounds, settings: values }, progress, signal) 
     const json = await store.project()
     if (json) replaceSong(json)
   })
+  if (templates.length && !signal.aborted) problems.push(...await ownTemplates.bringAll(templates))
   if (sounds) mySounds.open(new File([sounds], 'Your own sounds'))
   if (values) {
     if (THEMES.includes(values.theme)) appearance.useTheme(THEMES.indexOf(values.theme))

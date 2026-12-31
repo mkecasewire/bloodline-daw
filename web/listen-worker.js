@@ -29,7 +29,13 @@ function analyse(x, { kind, rate, channels, frames }) {
           runnerUp: words[4] < 0 ? null : Array.from(words.subarray(4, 7)),
           chords: rows(words, 7, 4),
         }
-      : rows(words, 1, kind === 1 ? 5 : 3)
+      : kind === 4
+        ? {
+            start: words[1] ?? 0,
+            pitch: words[2] > 0 ? { hz: words[2], key: words[3], cents: words[4] } : null,
+            loops: rows(words, 5, 4),
+          }
+        : rows(words, 1, kind === 1 ? 5 : 3)
     postMessage({ result })
   }
 }
