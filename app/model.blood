@@ -577,6 +577,7 @@ pub enum Msg {
     FolderCopies { action: CopiesAction }
     SettingsFile { bring: bool }
     SettingsBack
+    CheckUpdate, AutoUpdate
     /// Starts the companion app, which has told Windows where it is.
     StartCompanion
     /// Opens the page to download the companion app from.
@@ -914,6 +915,7 @@ pub struct Model {
     pub rec: Recorder = Recorder {}
     pub cell_take: CellTake = CellTake {}
     pub prefs: Prefs
+    pub desktop_updates: DesktopUpdates = DesktopUpdates {}
     pub controllers: Controllers = Controllers {}
     pub knobs: FollowKnobs = FollowKnobs {}
     pub sync: Sync = Sync {}

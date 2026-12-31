@@ -77,5 +77,6 @@ else {
     defaultSession.setPermissionCheckHandler((page, name, origin) => ours(origin.replace(/\/$/, '')) && ALLOWED.has(name))
     answer('about', () => ({ version: app.getVersion(), system: process.platform }))
     open()
+    require('./updates.cjs').updates(answer, app, window, ipcMain)
   })
 }

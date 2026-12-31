@@ -37,6 +37,7 @@ import { connectFolders } from './folders.js'
 import { createFlacStorage } from './flac-storage.js'
 import { createFreezer } from './freeze.js'
 import { chooseReturn } from './hardware-record.js'
+import { desktop, desktopUpdates, safeForUpdate } from './desktop.js'
 import { createGuide, listNews, newsLine } from './help.js'
 import { createOwnTables } from './own-table.js'
 import { createAmpCaptures } from './amp-capture.js'
@@ -359,6 +360,8 @@ const EFFECT = {
   bringTrack: 424,
   render: 181,
   reload: 147,
+  checkUpdate: 466,
+  autoUpdate: 467,
   takeNotes: 171,
   lastPlayed: 215,
   takeLoop: 172,
@@ -499,6 +502,7 @@ let restoring = false
 let forceWhole = false
 
 // Keep one update offer in the existing notice, without stealing keyboard focus.
+let installedUpdates
 let updateText = ''
 let switchVersion
 let songPlaying = false
@@ -1677,6 +1681,10 @@ addEventListener('pagehide', (event) => {
   saveBeforeLeaving()
   if (store.writable()) { session.close(); faults.clear() }
   if (event.persisted) return
+  if (desktop && ui && !appFailed && safeForUpdate({
+    idle: canReload(), recording: cellTake.active() || liveTake.active() || recorder?.recording() || ui.exports.app_loop_at_risk(ui.handle),
+    exporting: activeExport || working, saving: restoring || ui.exports.app_revision(ui.handle) !== storedRevision,
+  })) desktop.updateOnClose()
   store.close()
   pageClosed = true
   problems.close()
@@ -1836,7 +1844,16 @@ try {
   sendHostState(store.writable() ? SAVE.saved : SAVE.failed)
   settle(output.refresh())
   // The first visit stores all files for use without a network. Play needs the engine before the others.
-  if (navigator.serviceWorker && !navigator.serviceWorker.controller) settle(loadEngine().catch(() => {}).then(() => startOffline(offerUpdate, updateNotice)))
+  if (desktop) installedUpdates = desktopUpdates({
+    settings, inform,
+    offer(text, label, act) { offers.set(text, [label, act]); show(text) },
+    withdraw(text) { offers.delete(text); takeBack(text) },
+    preferences(version, automatic) {
+      lend(ui.exports, [new TextEncoder().encode(version)], (ptr, n) => ui.exports.app_desktop_updates(ui.handle, ptr, n, automatic ? 1 : 0))
+      ui.wake()
+    },
+  })
+  else if (navigator.serviceWorker && !navigator.serviceWorker.controller) settle(loadEngine().catch(() => {}).then(() => startOffline(offerUpdate, updateNotice)))
   else startOffline(offerUpdate, updateNotice)
   tellNews(!!saved)
   settle(resumeMidi())
@@ -2608,6 +2625,8 @@ function perform(effect, argument) {
       return settle(syncPanel.enable())
     case EFFECT.syncApply:
       return syncPanel.applyConfig()
+    case EFFECT.checkUpdate: return installedUpdates?.check()
+    case EFFECT.autoUpdate: return installedUpdates?.toggle()
     case EFFECT.reload:
       // Playback or an autosave can start between the click and worker activation.
       if (canReload()) switchVersion?.(canReload)
