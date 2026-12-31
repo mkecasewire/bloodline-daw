@@ -26,6 +26,7 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 - **See what each effect does.** A picture beside the settings shows the echoes of a delay, the tail of a reverb, the wave after a
   saturator and more, and changes while you drag. Compressor, gate, limiter and de-esser have handles to drag. Read more in
   [Mixing](mixing.md).
+- **Record a loop from a pad.** Press an empty cell on an armed track, play, then press again. See the notes as you play and keep your pedal, wheels and pressure. Read more in [Clip launcher](launcher.md).
 - **See and shape how clips blend.** The waves of a crossfade are as loud as they sound. Below the tracks you see how long it is, can
   type another length and choose its curve: equal loudness, straight or quick. Drag the line of any fade up or down to bend it.
   Blended clips now stay blended when the tempo changes. Read more in [The arrangement](arrangement.md).

@@ -32,6 +32,9 @@ pub struct CellTake {
     offset: f64 = 0.0
     bpm: f64 = 120.0
     played: Vec<Played> = []
+    turned: Vec<Turned> = []
+    began: u64 = 0
+    discarded: bool = false
     /// The cells that were made, for the host to launch.
     made: Vec<u32> = []
 }
@@ -108,7 +111,9 @@ pub fn cell_refusal(msg: Msg) -> Option<str> {
 
 /// Undo while notes are being added takes back those, and ends the recording. False if there are none.
 pub fn Model.undo_cell_take(mut m: Model) -> bool {
-    if !m.cell_take.adds || !(m.cell_take.stage is .Running) || m.cell_take.played.is_empty() { return false }
+    if !m.cell_take.adds || !(m.cell_take.stage is .Running) || (m.cell_take.played.is_empty() && m.cell_take.turned.is_empty()) { return false }
+    m.cell_take.discarded = true
+    m.cell_take.turned.clear()
     m.cell_take.played.clear()
     m.ask(CELL_TAKE, 2.0)
     true
@@ -128,7 +133,7 @@ pub fn Model.cell_take_text(m: Model) -> str {
 
 /// A key during a recording into cells, as `take_note` gets it: in seconds from the first beat.
 pub fn Model.cell_note(mut m: Model, at: f64, pitch: u32, velocity: f64, on: bool) -> bool {
-    if m.cell_take.keys.is_none() || !(at.abs() <= LONGEST_TAKE) || pitch > 127 || !(velocity >= 0.0 && velocity <= 1.0) { return false }
+    if m.cell_take.discarded || m.cell_take.keys.is_none() || !(at.abs() <= LONGEST_TAKE) || pitch > 127 || !(velocity >= 0.0 && velocity <= 1.0) { return false }
     let key = pitch.to_i32()
     let ended = false
     for p in mut m.cell_take.played {
@@ -139,8 +144,56 @@ pub fn Model.cell_note(mut m: Model, at: f64, pitch: u32, velocity: f64, on: boo
         m.cell_take.played.push(Played { from: at, pitch: key, velocity })
     }
     // The next round plays it.
-    if ended { m.stale = true }
+    if ended || on { m.stale = true }
     true
+}
+
+/// The wheel positions of a take, including where they stood at its beginning.
+pub fn Model.cell_wheels(mut m: Model, x: Turned) -> bool {
+    if m.cell_take.discarded || m.cell_take.keys.is_none() || m.cell_take.turned.len() >= session.MAX_TURNS { return false }
+    if x.at <= 0.0 && m.cell_take.turned.is_empty() && x.bend == 0.0 && x.modulation == 0.0 && x.pressure == 0.0 { return true }
+    m.cell_take.turned.push(x)
+    true
+}
+
+// For an overdub, keep the last round in which this wheel moved. The position sent at the start is where it
+// already stood. Every message gives all three positions, even when only one of them changed.
+priv fn cell_wheel_curve(t: CellTake, value: Turned -> f64) -> Option<Vec<session.Point>> {
+    let points: Vec<session.Point> = []
+    let last = 0.0
+    let start = -1.0
+    for x in t.turned {
+        let at = std.f64.max(0.0, x.at * t.bpm / 60.0) + t.phase
+        let position = value(x)
+        if !t.adds {
+            if at >= t.dur { break }
+            points.push(session.Point { beat: t.offset + at, value: position })
+            continue
+        }
+        if x.at <= 0.0 { last = position; continue }
+        if position == last { continue }
+        let round = std.f64.floor(at / t.dur) * t.dur
+        if round != start {
+            start = round
+            points.clear()
+            points.push(session.Point { beat: t.offset, value: last })
+        }
+        points.push(session.Point { beat: t.offset + (at - start), value: position })
+        last = position
+    }
+    if points.is_empty() { .None } else { .Some(session.wheel_curve(points)) }
+}
+
+priv fn Model.keep_cell_wheels(mut m: Model) {
+    if m.cell_take.turned.is_empty() || m.cell_take.dur <= 0.0 { return }
+    m.cell_take.turned.sort_by { a, b => a.at.cmp(b.at) }
+    let t = m.cell_take
+    let .Some(w) = m.song.clip_wheels(t.clip) else { return }
+    let next = w.to_owned()
+    if cell_wheel_curve(t, { x => x.bend }) is .Some(curve) { next.bend = move curve }
+    if cell_wheel_curve(t, { x => x.modulation }) is .Some(curve) { next.modulation = move curve }
+    if cell_wheel_curve(t, { x => x.pressure }) is .Some(curve) { next.pressure = move curve }
+    if !m.song.set_clip_wheels(t.clip, next) { m.notice = "The wheel movements did not fit in the project." }
 }
 
 /// The notes of the recording, for a cell of `dur` beats. Without `held`, those that are still down are left out.
@@ -172,6 +225,59 @@ pub fn Model.added_notes(m: Model) -> Option<(u32, Vec<notes.Note>)> {
     let t = m.cell_take
     if !t.adds || !(t.stage is .Running) || t.played.is_empty() { return .None }
     .Some((t.clip, taken_notes(m, t.dur, false)))
+}
+
+/// The latest keys on the recording button.
+pub fn Model.heard_cell_keys(m: Model, track: u32) -> str {
+    let t = m.cell_take
+    if !(t.keys is .Some(p) && p.track == track) { return "" }
+    let from = std.u64.saturating_sub(t.played.len(), 3)
+    std.text.join([pitch_text(n.pitch) for n in t.played[from..]], " ")
+}
+
+/// The note editor shows a read-only roll until the cell has been made.
+pub fn Model.shows_cell_keys(m: Model) -> bool {
+    m.launch.open && !m.rec.open && m.dock.is_none() && m.cell_take.keys.is_some() && m.cell_take.stage is .Running
+}
+
+/// Played notes grow until key-up (or pedal-up). The original notes stay dim.
+pub fn draw_cell_keys(mut v: ui.View<Msg>, m: Model) {
+    let t = m.cell_take
+    let now = std.u64.saturating_sub(m.clock.now, t.began).to_f64() / 1000000000.0
+    let at = now * t.bpm / 60.0 + t.phase
+    let bar = m.bars().at(0.0)
+    let dur = if t.adds { t.dur } else { bar * (1.0 + std.f64.floor(at / bar)) }
+    let x = FILES_W
+    let h = m.notes_h()
+    let w = std.f64.max(1.0, m.w - x)
+    let z = w / dur
+    let low: i32 = 57
+    let high: i32 = 71
+    for n in t.played { low = std.num.min(low, n.pitch); high = std.num.max(high, n.pitch) }
+    let row = (h - 2.0) / (high - low + 1).to_f64()
+    let bg = fill(mut v, PANEL)
+    v.stack("recorded-keys", ui.Box { h: px(h), style: bg }) { mut v =>
+        write(mut v, "Recording notes", 10.0, 8.0, x - 54.0, 16.0, RED, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
+        for i in low..high + 1 {
+            let y = 1.0 + row * (high - i).to_f64()
+            block(mut v, x, y, w, row - 1.0, rgb(match i % 12 { 1 | 3 | 6 | 8 | 10 => PAPER_DARK, _ => PAPER }))
+            if row >= 12.0 || i % 12 == 0 { write(mut v, pitch_text(i), x - 40.0, y, 38.0, 12.0, DIM_TEXT, ui.Font.sized(10.0, 0)) }
+        }
+        if z >= 8.0 { for i in 0..dur.to_u64() { block(mut v, x + i.to_f64() * z, 0.0, 1.0, h, rgb(RULE)) } }
+        for n in t.base {
+            if n.pitch < low || n.pitch > high { continue }
+            let a = std.f64.max(0.0, n.start - t.offset)
+            let b = std.f64.min(dur, n.start - t.offset + n.length)
+            if b > a { block(mut v, x + a * z, 1.0 + (high - n.pitch).to_f64() * row, (b - a) * z, row - 1.0, rgb(DIM_TEXT)) }
+        }
+        for p in t.played {
+            let a = std.f64.max(0.0, p.from * t.bpm / 60.0) + t.phase
+            if t.adds { a -= std.f64.floor(a / dur) * dur }
+            let long = std.f64.max(3.0, ((p.to ?? now) - p.from) * t.bpm / 60.0 * z)
+            if a < dur { block(mut v, x + a * z, 1.0 + (high - p.pitch).to_f64() * row, std.f64.min(long, (dur - a) * z), row - 1.0, rgb(SIGNAL)) }
+        }
+        block(mut v, x + (at - std.f64.floor(at / dur) * dur) * z, 0.0, 1.0, h, rgb(RED))
+    }
 }
 
 /// How long a recording into a cell lasts, in the recording panel in place of its last two buttons.
@@ -216,6 +322,8 @@ fn Model.cell_request(m: Model) -> [f64; 11] {
 pub fn Model.cell_began(mut m: Model, joined: bool) -> bool {
     if !(m.cell_take.stage is .Waiting) { return false }
     m.cell_take.stage = .Running
+    m.cell_take.began = m.clock.now
+    if m.launch.open && m.cell_take.keys.is_some() { m.rec.open = false }
     m.cell_take.phase = if joined && m.cell_take.keys is .Some(p) { m.playing(p.track).progress * m.cell_take.dur } else { 0.0 }
     m.stale = true
     true
@@ -231,7 +339,7 @@ pub fn Model.cell_loop(mut m: Model, samples: [u32], seconds: f64) -> Vec<u32> {
     m.stale = true
     m.launch.shown = .None
     m.song.begin()
-    if m.cell_take.adds { m.keep_added() }
+
     let made: Vec<u32> = []
     for i in 0..sounds.len() {
         // Something can have come in the way meanwhile.
@@ -253,6 +361,7 @@ pub fn Model.cell_loop(mut m: Model, samples: [u32], seconds: f64) -> Vec<u32> {
             made.push(id)
         }
     }
+    m.keep_cell_wheels()
     m.cell_take.made = made.clone()
     if made.len() < sounds.len() { m.notice = "Not every recording found a cell. You find them under Project audio." }
     made
@@ -279,8 +388,13 @@ pub fn Model.cell_done(mut m: Model) -> bool {
     if t.stage is .Ending && t.clip != 0 && !t.adds {
         let xs = taken_notes(m, t.dur, true)
         let _ = m.song.set_clip_notes(m.cell_take.clip, xs)
-    } else if t.stage is .Running && t.adds { m.keep_added() }
-    if m.cell_take.stage is .Ending { m.song.commit() }
+    }
+    if t.stage is .Ending || (t.stage is .Running && t.adds) {
+        if t.stage is .Running { m.song.begin() }
+        if m.cell_take.adds { m.keep_added() }
+        m.keep_cell_wheels()
+        m.song.commit()
+    }
     m.cell_take = CellTake {}
     m.tell_late()
     m.launch.shown = .None
@@ -331,6 +445,14 @@ pub fn app_cell_done(handle: u64) -> bool {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
     defer { std.hot.box_put<State>(handle, move s) }
     s.model.cell_done()
+}
+
+/// The host feeds the waveform during a take and names the exact end before the last piece.
+@export("app_cell_frames")
+pub fn app_cell_frames(handle: u64, id: u32, frames: u32) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.cell_taking() && s.model.song.resize_recording(id, frames.to_u64())
 }
 
 /// Begins to feed a sample again whose last part has arrived; see `Session.refeed_sample`. Then `app_import_feed` takes all of it.
