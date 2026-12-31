@@ -8,7 +8,12 @@ import { open } from '../browser.mjs'
 import { writeLiveSong } from '../live_song.mjs'
 
 const text = (file) => readFileSync(new URL(file, import.meta.url), 'utf8')
-const PROBE = `{ const ROBOT_COMPANION = ${JSON.stringify(text('companion.js'))};\n${text('probe.js')} }`
+const PROBE = text('probe.js')
+// The app's own worker, after the made-up companion has taken the place of the socket.
+const FILES = {
+  '/robot/companion.js': text('companion.js'),
+  '/robot/companion-worker.js': `import './companion.js'\nimport '../companion-worker.js'\n`,
+}
 export const ALT = 1
 export const CTRL = 2
 export const SHIFT = 8
@@ -23,13 +28,25 @@ const CODES = { Home: 36, End: 35, PageUp: 33, PageDown: 34, Delete: 46, F2: 113
 // What the app rightly says in words: a refused file, a silent test microphone, a program that is not there.
 const EXPECTED_ERRORS = /ERR_CONNECTION_REFUSED|WebSocket connection to 'ws:\/\/(127\.0\.0\.1|localhost)|Permissions? policy|AudioContext was not allowed/
 
+/** Has a server from `serve` deliver the made-up companion too. */
+export function withCompanion(server) {
+  const [answer] = server.listeners('request')
+  server.off('request', answer)
+  return server.on('request', (request, response) => {
+    const file = FILES[request.url]
+    if (!file) return answer(request, response)
+    response.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-store' })
+    response.end(file)
+  })
+}
+
 /** What the robot looks for. `kind` groups the same fault with other numbers and names in it. */
 export class Fault extends Error {
   constructor(message, detail = '') {
     super(message)
     this.detail = detail
     // Where two songs differ belongs to the fault, but not what stands there.
-    this.kind = message.split('\n')[0].replace(/( at [\w.]+): .* became .*/, '$1').replace(/^(Reloading at once loses work).*/, '$1').replace(/"[^"]*"|“[^”]*”/g, '"…"').replace(/\d+(\.\d+)?/g, '#').slice(0, 160)
+    this.kind = message.split('\n')[0].replace(/( at [\w.]+): .* became .*/, '$1').replace(/^(Reloading at once loses work).*/, '$1').replace(/"[^"]*"|“[^”]*”/g, '"…"').replace(/blob:\S+/g, 'blob:…').replace(/\d+(\.\d+)?/g, '#').slice(0, 160)
   }
 }
 

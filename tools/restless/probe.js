@@ -29,14 +29,14 @@
   // Chrome asks whether to open the companion, and the page gets no keys or clicks until a person answers.
   Object.defineProperty(HTMLIFrameElement.prototype, 'src', { set() {} })
 
-  // The made-up companion takes the place of the socket in the worker that owns it. It runs once a step has started it, also after a reload.
+  // The made-up companion takes the place of the socket in the worker that owns it, which the robot's server
+  // delivers as the page takes workers from its own address only. It runs once a step has started it, also after a reload.
   const RealWorker = Worker
-  const blob = (text) => URL.createObjectURL(new Blob([text], { type: 'text/javascript' }))
   let companion
   window.Worker = class extends RealWorker {
     constructor(url, options) {
       const own = /companion-worker\.js$/.test(url)
-      super(own ? blob(`import ${JSON.stringify(blob(ROBOT_COMPANION))}\nimport ${JSON.stringify(String(url))}`) : url, options)
+      super(own ? '/robot/companion-worker.js' : url, options)
       if (!own) return
       companion = this
       if (sessionStorage.robotCompanion) this.postMessage({ robot: 'on' })
