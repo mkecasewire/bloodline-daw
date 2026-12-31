@@ -1,0 +1,8 @@
+namespace catalog
+
+test "a curve joins its points, holds the ends and never goes back" {
+    let points = [20.0f64, 100.0, 60.0, 0.0, 40.0, 50.0]
+    for (place, level) in [(0.0f64, 1.0f64), (0.2, 1.0), (0.4, 0.5), (0.6, 0.5), (1.0, 0.5)] { assert std.f64.abs(volume_shape_level(points, 3, place) - level) < 1.0e-9 }
+    assert volume_shape_level(points, 0, 0.5) == 1.0
+    for curve in VSHAPE_CURVES { for i in 1..VSHAPE_MOST { assert curve.points[2 * i] >= curve.points[2 * i - 2] } }
+}

@@ -182,6 +182,11 @@ priv fn tune_simply(mut words: Vec<f64>, kind: u32) {
             words[at + index.to_u64()] = 0.0
         }
         words[at + catalog.ADDITIVE_ATTACK.to_u64()] = 0.001
+    } else if kind == catalog.DRONE {
+        for index in [catalog.DRONE_BRIGHT, catalog.DRONE_THREAT, catalog.DRONE_WANDER, catalog.DRONE_BREATH, catalog.DRONE_RUMBLE, catalog.DRONE_SPARKS, catalog.DRONE_WHEEL] {
+            words[at + index.to_u64()] = 0.0
+        }
+        words[at + catalog.DRONE_RISE.to_u64()] = 0.005
     } else if kind == catalog.CHOIR {
         // One singer who keeps still, and as little above the note as there can be.
         for (index, value) in [
