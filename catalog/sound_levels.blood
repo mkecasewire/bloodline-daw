@@ -160,7 +160,25 @@ pub fn preset(kind: u32, index: u32) -> Option<Preset> {
 
 // Moves a level by so many dB, to three places of its range.
 priv fn louder(mut p: Preset, kind: u32, index: u32, trim: f64) {
-    let .Some(x) = param(kind, index) else { return }
-    let share = std.f64.min(1.0, p.values[index.to_u64()] / x.max * std.f64.pow(10.0, trim / 20.0))
-    p.values[index.to_u64()] = std.f64.round(share * 1000.0) / 1000.0 * x.max
+    p.values[index.to_u64()] = level_moved(kind, index, p.values[index.to_u64()], trim)
+}
+
+/// A level of an instrument, moved by so many dB within its range.
+pub fn level_moved(kind: u32, index: u32, level: f64, trim: f64) -> f64 {
+    let .Some(x) = param(kind, index) else { return level }
+    std.f64.round(std.f64.min(1.0, level / x.max * std.f64.pow(10.0, trim / 20.0)) * 1000.0) / 1000.0 * x.max
+}
+
+/// The usual settings of an instrument that stands in for one we do not have. It is as loud as a factory sound, since nobody knows how
+/// loud the other was. The numbers are the way from the measured level of the usual settings to -18 LUFS. The kits need none.
+pub fn stand_in_params(kind: u32) -> Vec<f64> {
+    let out = [p.default for p in params(kind)]
+    let trim: f64 = match kind {
+        FM => -7.5, WAVETABLE => 3.7, ORGAN => -10.7, PIANO => -6.4, GRANULAR => -1.6, ACID => 1.6, CHOIR => 3.1, WINDS => -5.9, ADDITIVE => -1.6
+        TRANSITIONS => 3.7, STRUCK => -1.4, DRONE => 4.2, PHASEBEND => 3.5, REEDBOX => 4.2, VECTOR => 3.7
+        _ => 0.0
+    }
+    let i = level_setting(kind) ?? named_level(kind) ?? return out
+    if trim != 0.0 { out[i.to_u64()] = level_moved(kind, i, out[i.to_u64()], trim) }
+    out
 }

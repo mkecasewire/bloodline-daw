@@ -155,6 +155,21 @@ test "a VST3 plug-in of REAPER plays with its settings and lanes, or keeps them 
     assert synth.kind == catalog.SYNTH && synth.original is .Some(o) && o.plugin.state == "AQID" && tells_of(told.left_out, "Big is not on this computer")
 }
 
+test "a synth that stands in for a plug-in of REAPER leaves the fader at −6 dB, and goes when the plug-in returns" {
+    let song = "TEMPO 60 4 4\n<TRACK\nVOLPAN 0.5 0 -1 -1 1\n<FXCHAIN\n${PLUG}>\n${midi_item("LENGTH 2", TUNE)}>"
+    let other = Vst { known: [Known { id: "ffffffffffffffffffffffffffffffff", name: "Other", vendor: "Maker", instrument: true }] }
+    let (s, report) = from_reaper(song, other)?
+    let t = s.project().tracks[0]
+    let .Some(synth) = t.instrument else { assert false; return }
+    let own_sound = false
+    for i in 0..catalog.preset_count(catalog.SYNTH) { if catalog.preset(catalog.SYNTH, i) is .Some(p) && p.values == synth.params { own_sound = true } }
+    // A sound of ours: tools/sound_levels.mjs measures them all.
+    assert t.gain == 0.5 && synth.original is .Some(_) && own_sound
+    assert tells_of(report.changed, "It stands in, level guessed.")
+    assert s.use_original([synth.id]) && s.project().tracks[0].gain == 0.5
+    assert s.project().tracks[0].instrument is .Some(d) && d.kind == session.PLUGIN && d.original is .None && d.plugin is .Some(p) && p.state == "AQID"
+}
+
 priv fn reaper_effects(e: reaper.EffectKind) -> LiveDevices {
     let c = Conversion { set: ableton.Set {}, tempo: session.Tempo.steady(120.0), lengths: [], backwards: [] }
     let made: Vec<reaper.Effect> = []
