@@ -2,7 +2,7 @@
 namespace app;
 
 @derive(Copy, Eq)
-pub enum Template { Beat, Song, Voice, Loops }
+pub enum Template { Beat, Song, Voice, Loops, Conversation }
 
 @derive(Copy, Eq)
 pub enum TemplateMsg {
@@ -14,12 +14,12 @@ pub enum TemplateMsg {
     Make { which: Template }
 }
 
-priv const TEMPLATES: [Template; 4] = [.Beat, .Song, .Voice, .Loops]
+priv const TEMPLATES: [Template; 5] = [.Beat, .Song, .Voice, .Loops, .Conversation]
 priv const TEMPLATE_W: f64 = 380.0
 priv const TEMPLATE_H: f64 = 46.0
 
 priv fn template_name(t: Template) -> str {
-    match t { .Beat => "Beat", .Song => "Song", .Voice => "Voice", .Loops => "Loops" }
+    match t { .Beat => "Beat", .Song => "Song", .Voice => "Voice", .Loops => "Loops", .Conversation => "Conversation" }
 }
 
 priv fn template_text(t: Template) -> str {
@@ -27,6 +27,7 @@ priv fn template_text(t: Template) -> str {
         .Beat => "Eight bars of drums and bass, playing in a loop"
         .Song => "Drums, bass and keys, with a track for your voice"
         .Voice => "A track to speak or sing on, with effects that make it clear"
+        .Conversation => "Two voices with music that turns down as they speak"
         .Loops => "Rows of the clip launcher to fill with your own loops"
     }
 }
@@ -44,7 +45,7 @@ pub fn Model.on_template(mut m: Model, msg: TemplateMsg) {
 pub fn Model.use_template(mut m: Model, which: Template) {
     stop(mut m, 0.0)
     m.menu = .None
-    m.ask(NEW_PROJECT, match which { .Beat => 1.0, .Song => 2.0, .Voice => 3.0, .Loops => 4.0 })
+    m.ask(NEW_PROJECT, match which { .Beat => 1.0, .Song => 2.0, .Voice => 3.0, .Loops => 4.0, .Conversation => 5.0 })
 }
 
 /// Replaces the project with a template. Undo goes back to an empty song.
@@ -57,6 +58,7 @@ pub fn Model.make_template(mut m: Model, which: Template) {
         .Song => whole_song(mut m)
         .Voice => voice_song(mut m)
         .Loops => loops_song(mut m)
+        .Conversation => conversation_song(mut m)
     }
     m.song.commit()
     m.mixer = false
@@ -258,7 +260,7 @@ priv fn draw_template_buttons(mut v: ui.View<Msg>) {
         line(mut v, "text", "Or start from a template:", 12.0, 0, TEXT)
         for i in 0..TEMPLATES.len() {
             v.stack_ix(i, ui.Box { w: .Hug, h: .Hug }) { mut v =>
-                button(mut v, "press", template_name(TEMPLATES[i]), .Plain, 72.0, 28.0, false, Msg.Template { msg: .Ask { which: TEMPLATES[i] } })
+                button(mut v, "press", template_name(TEMPLATES[i]), .Plain, if TEMPLATES[i] is .Conversation { 100.0 } else { 72.0 }, 28.0, false, Msg.Template { msg: .Ask { which: TEMPLATES[i] } })
             }
         }
     }
