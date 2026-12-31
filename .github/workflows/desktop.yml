@@ -39,6 +39,17 @@ jobs:
           mkdir blood
           tar -xzf "$archive" -C blood
           echo "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
+      # The app compiler needs over 11 GB. Like the Mac site build, allow for an 8 GB runner.
+      - name: Give the site compiler room on smaller runners
+        run: |
+          if [ "$(awk '/^MemTotal:/ {print $2}' /proc/meminfo)" -lt 12582912 ]; then
+            # Free space on this disposable GitHub runner for swap and compiler output.
+            sudo rm -rf /usr/local/lib/android
+            sudo fallocate -l 8G /more-memory
+            sudo chmod 600 /more-memory
+            sudo mkswap /more-memory
+            sudo swapon /more-memory
+          fi
       - run: |
           blood pkg fetch
           node tools/build.mjs
@@ -75,7 +86,7 @@ jobs:
       - name: Build the wizard without publishing
         run: npm run setup:win
         working-directory: desktop
-      - name: Install, open, close and uninstall
+      - name: Install, update over an open window, reopen and uninstall
         run: |
           $setup = Get-Item out/desktop/Bloodline-Setup-*.exe
           $folder = "$env:LOCALAPPDATA\Programs\Bloodline"
@@ -86,25 +97,61 @@ jobs:
             New-Item -Type Directory -Force $path | Out-Null
             Set-Content "$path\$name" 'song'
           }
-          $mid = 'HKCU:\Software\Classes\.mid'
-          New-Item -Force $mid | Out-Null
-          Set-Item $mid -Value 'Original.MIDI'
+          $classes = 'HKCU:\Software\Classes'
+          New-Item -Force "$classes\.mid" | Out-Null
+          Set-Item "$classes\.mid" -Value 'Original.MIDI'
+          foreach ($ext in 'wav', 'flp') {
+            $key = "$classes\.$ext"
+            New-Item -Force $key | Out-Null
+            New-Item -Force "$key\OpenWithProgids" | Out-Null
+            Set-Item $key -Value "Original.$ext"
+            Set-ItemProperty $key -Name 'Content Type' -Value "audio/x-$ext"
+            Set-ItemProperty "$key\OpenWithProgids" -Name "Other.$ext" -Value 'keep'
+          }
+          function Assert-FileTypes([bool]$installed) {
+            if ((Get-Item "$classes\.mid").GetValue('') -ne 'Original.MIDI') { throw 'Changed MIDI default' }
+            foreach ($ext in 'wav', 'flp') {
+              $key = Get-Item "$classes\.$ext"
+              if ($key.GetValue('') -ne "Original.$ext") { throw "Changed $ext default" }
+              if ($key.GetValue('Content Type') -ne "audio/x-$ext") { throw "Changed $ext content type" }
+              $open = Get-Item "$classes\.$ext\OpenWithProgids"
+              if (Test-Path "$classes\.$ext\OpenWithProgids\Bloodline.Setup") { throw "Left a setup entry for $ext" }
+              if ($open.GetValue("Other.$ext") -ne 'keep') { throw "Changed $ext Open With entry" }
+              if (($open.GetValueNames() -contains 'Bloodline.Project') -ne $installed) { throw "Wrong Bloodline registration for $ext" }
+            }
+          }
+          function Start-Bloodline {
+            $app = Start-Process "$folder\Bloodline.exe" -PassThru
+            $until = (Get-Date).AddMinutes(1)
+            while (!$app.HasExited -and ($app.MainWindowHandle -eq [IntPtr]::Zero) -and (Get-Date) -lt $until) {
+              Start-Sleep -Milliseconds 250
+              $app.Refresh()
+            }
+            if ($app.HasExited -or ($app.MainWindowHandle -eq [IntPtr]::Zero)) { throw 'Window did not open' }
+            return $app
+          }
           $install = Start-Process $setup.FullName -ArgumentList '/S' -Wait -PassThru
           if ($install.ExitCode) { throw 'Installation failed' }
           foreach ($file in 'app.asar', 'site\index.html', 'site\app.wasm', 'site\engine.wasm', 'companion\BloodlineCompanion.exe') {
             if (!(Test-Path "$folder\resources\$file")) { throw "Missing $file" }
           }
-          if ((Get-Item $mid).GetValue('') -ne 'Original.MIDI') { throw 'Changed MIDI default' }
+          Assert-FileTypes $true
           if ((Get-Item 'HKCU:\Software\Classes\.bloodline').GetValue('') -ne 'Bloodline.Project') { throw 'Missing song registration' }
-          $app = Start-Process "$folder\Bloodline.exe" -PassThru
-          $until = (Get-Date).AddMinutes(1)
-          while (!$app.HasExited -and !$app.MainWindowHandle -and (Get-Date) -lt $until) {
-            Start-Sleep -Milliseconds 250
-            $app.Refresh()
-          }
-          if (!$app.MainWindowHandle -or !$app.CloseMainWindow() -or !$app.WaitForExit(30000) -or $app.ExitCode) { throw 'Window did not open and close normally' }
+          Set-ItemProperty "$classes\.bloodline" -Name 'Other' -Value 'keep'
+          $app = Start-Bloodline
+          Write-Host "Updating over open window $($app.MainWindowTitle) (PID $($app.Id))"
+          $update = Start-Process $setup.FullName -ArgumentList '/S' -Wait -PassThru
+          if ($update.ExitCode -ne 0) { throw "Update failed with exit code $($update.ExitCode)" }
+          if (!$app.WaitForExit(30000) -or $app.ExitCode -ne 0) { throw 'Setup did not close Bloodline normally' }
+          Assert-FileTypes $true
+          $app = Start-Bloodline
+          Write-Host "Uninstalling over open window $($app.MainWindowTitle) (PID $($app.Id))"
           $remove = Start-Process "$folder\Uninstall Bloodline.exe" -ArgumentList '/S' -Wait -PassThru
           if ($remove.ExitCode -or (Test-Path "$folder\Bloodline.exe")) { throw 'Uninstall failed' }
+          if (!$app.WaitForExit(30000) -or $app.ExitCode -ne 0) { throw 'Uninstaller did not close Bloodline normally' }
+          Assert-FileTypes $false
+          if ((Get-Item "$classes\.bloodline").GetValue('Other') -ne 'keep') { throw 'Removed another value from .bloodline' }
+          if ((Get-Item "$classes\.bloodline").GetValueNames() -contains '') { throw 'Left Bloodline default' }
           if (Test-Path 'HKCU:\Software\Classes\Bloodline.Project') { throw 'Registration remains' }
           foreach ($path in $data, $copies) {
             if ((Get-Content "$path\$name") -ne 'song') { throw "Lost song in $path" }

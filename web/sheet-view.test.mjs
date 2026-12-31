@@ -42,6 +42,14 @@ test('the bars of a sheet have the numbers of the song', () => {
   assert.deepEqual(numbers({ ...example(3), first: -1 }), [-1, 0, 1])
 })
 
+test('the tempo stands over the first staff where it begins and changes, also in a single part', () => {
+  const song = { ...example(4), tempos: [{ bar: 0, at: 0, value: 4, dots: 0, bpm: 120 }, { bar: 2, at: 30, value: 4, dots: 1, bpm: 62.5 }] }
+  const said = (part) => [...sheetPages(song, 'A4', part).join('').matchAll(/data-bar="(\d+)"|>= ([\d.]+)</g)]
+    .reduce(({ out, bar }, [, i, bpm]) => ({ out: bpm ? [...out, [bar, bpm]] : out, bar: i ?? bar }), { out: [] }).out
+  assert.deepEqual(said(-1), [['0', '120'], ['2', '62.5']])
+  assert.deepEqual(said(1), said(-1))
+})
+
 test('Letter and a single part reflow without the other staff', () => {
   const pages = sheetPages(example(10), 'Letter', 1)
   assert.match(pages[0], /viewBox="0 0 840 1087"/)

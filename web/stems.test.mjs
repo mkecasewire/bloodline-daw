@@ -168,6 +168,13 @@ test('stems added together are the mix, in every format and range', async () => 
   assert.ok(difference(selection.stems, mix(SONG, 0.3, 0.4 * RATE)) < 1e-6)
 })
 
+test('the note beside the stems says that the tempo or the time signature changes', async () => {
+  const says = async (project) => (await run({ range: [0.3, 0.4], saved: { ...NAMES, project: { ...NAMES.project, ...project } } })).note
+  assert.match(await says({ bpm: [{ beat: 0, bpm: 120 }] }), /120 bpm\.\r\nEvery/)
+  assert.match(await says({ bpm: [{ beat: 0, bpm: 120 }, { beat: 1, bpm: 90 }] }), /120 bpm at the beginning\.\r\nThe tempo or the time signature changes .* MIDI file/)
+  assert.match(await says({ beats_per_bar: [{ bar: 0, beats: 4 }, { bar: 4, beats: 3 }] }), /at the beginning\./)
+})
+
 test('FLAC, AIFF and MP3 hold the same sound as WAV, are as long and named after their format', async (t) => {
   const fetched = globalThis.fetch
   globalThis.fetch = async () => new Response(await readFile(new URL('../dist/mp3.wasm', import.meta.url)))

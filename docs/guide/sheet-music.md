@@ -9,7 +9,7 @@ current [bar](words.md#bar). Choose **Full score** or a single part, pick A4 or 
 keeps the paper. The zoom only changes the screen.
 **Print…** and **Save as PDF…** open the browser's print dialog. Choose your printer or the PDF destination there.
 
-Bloodline shows the written notes, lyrics, simple [chord](words.md#chord) names and [dynamics](words.md#dynamics). Chord names are guesses from notes struck
+Bloodline shows the written notes, the [tempo](words.md#tempo) and its changes, lyrics, simple [chord](words.md#chord) names and [dynamics](words.md#dynamics). Chord names are guesses from notes struck
 together on a staff. Dense passages can crowd the page. Use the MusicXML file below to refine the layout in a notation editor.
 
 ## Write a recorded riff as tablature
