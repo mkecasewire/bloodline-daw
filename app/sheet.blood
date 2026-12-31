@@ -5,14 +5,14 @@ namespace app;
 priv const SAVE_SHEET: u32 = 168
 
 /// Makes a MusicXML file of notes as they are placed and heard, and asks the host to save it. Selected clips shift by
-/// whole bars from bar 1; tracks and songs keep their place and the numbers of their bars. The status bar says what was simplified or left out, or
+/// whole bars from bar 1; tracks and songs keep the numbers of their bars, and begin with bar 1 or the first note before it. The status bar says what was simplified or left out, or
 /// why there is no file.
 pub fn Model.export_sheet(mut m: Model, scope: MidiScope) {
     let (song, ids, from) = m.midi_parts(scope, true)
     prepare_sheet(m, ids, mut song)
     let layers = m.layers_not_written(scope)
     if song.tracks.is_empty() { m.notice = if layers.is_empty() { "There are no notes to export." } else { layers }; return }
-    let built = match score.build(song, score.Options { title: m.song.project().name.clone(), first: if scope is .Clips { 1 } else { m.bars().number(0) } }) {
+    let built = match score.build(song, score.Options { title: m.song.project().name.clone(), first: m.first_of_sheet(scope, from) }) {
         .Ok(s) => move s
         .Err(e) => { m.notice = "The sheet music was not made. ${score.Error.reason(e)}"; return }
     }

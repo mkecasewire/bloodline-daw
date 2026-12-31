@@ -9,6 +9,8 @@ priv const MAX_SPLITS: u32 = 4
 // Notes, clips and points that copies may add to a set, against files made to be huge.
 priv const MAX_COPIED: u64 = 400000
 priv const SHOWN: u64 = 3
+/// The most chains that a rack can keep side by side.
+pub const MOST_KEPT: u64 = 4
 
 struct Rebuild {
     // How many more tracks, groups and returns fit.
@@ -27,6 +29,18 @@ struct Rebuild {
     silent: Vec<str> = []
     unplayed: Vec<str> = []
     full: Vec<str> = []
+}
+
+/// The chains that a rack has if they stay side by side: without those that its selector passes over, and without those that are
+/// switched off if there are more than `MOST_KEPT`.
+pub fn Device.kept_chains(d: Device) -> Vec<Chain> {
+    let gone = d.dropped()
+    [d.chains[i].clone() for i in 0..d.chains.len() if !gone[i]]
+}
+
+priv fn Device.dropped(d: Device) -> Vec<bool> {
+    let gone = [c.mute && c.share == 0.0 for c in d.chains]
+    if [x for x in gone if !x].len() > MOST_KEPT { [c.mute for c in d.chains] } else { gone }
 }
 
 /// Takes the racks apart that have several chains at work, as long as the set has no more than `most` tracks, groups and
@@ -82,19 +96,20 @@ pub fn Set.unpack_racks(mut s: Set, most: u64) {
     ] { if !names.is_empty() { s.left_out.push("$before${some(names)}$after") } }
 }
 
-// Up to three of the names, and how many more there are.
-priv fn some(names: [str]) -> str {
+/// Up to three of the names, and how many more there are.
+pub fn some(names: [str]) -> str {
     let n = std.num.min(names.len(), SHOWN)
     let all = std.text.join([x.clone() for x in names[0..n]], ", ")
     if names.len() > n { "$all and ${names.len() - n} more" } else { all }
 }
 
-priv fn rack_name(d: Device) -> str {
+/// What a rack is called in the lists of the import.
+pub fn rack_name(d: Device) -> str {
     if d.name != d.kind { return "“${d.name}”" }
     if d.kind == "DrumGroupDevice" { "a drum rack" } else if d.kind == "InstrumentGroupDevice" { "an instrument rack" } else { "an effect rack" }
 }
 
-priv fn is_splittable(d: Device) -> bool { is_parted(d) || d.on && (d.chains.len() > 1 || d.selector != 0 && !d.chains.is_empty()) && (d.kind == "InstrumentGroupDevice" || d.kind == "AudioEffectGroupDevice") }
+priv fn is_splittable(d: Device) -> bool { is_parted(d) || !d.kept && d.on && (d.chains.len() > 1 || d.selector != 0 && !d.chains.is_empty()) && (d.kind == "InstrumentGroupDevice" || d.kind == "AudioEffectGroupDevice") }
 
 // A rack that is still whole, because the song is full, keeps the chains that were chosen when the set was saved.
 fn Strip.hold_selectors(mut s: Strip) {
@@ -137,6 +152,12 @@ fn Rebuild.tidy_strip(mut b: Rebuild, mut s: Strip) {
 fn Rebuild.tidy(mut b: Rebuild, mut devices: Vec<Device>, on: str, depth: u64) {
     for i in 0..devices.len() {
         for k in 0..devices[i].chains.len() { b.tidy(mut devices[i].chains[k].devices, on, depth + 1) }
+        if devices[i].kept {
+            let gone = devices[i].dropped()
+            for k in 0..gone.len() { if gone[k] { b.silent.push("“${devices[i].chains[k].name}” on $on") } }
+            devices[i].chains = devices[i].kept_chains()
+            continue
+        }
         let gone = [c.name.clone() for c in devices[i].chains if c.mute]
         if gone.is_empty() || gone.len() == devices[i].chains.len() || devices[i].kind == "DrumGroupDevice" { continue }
         for name in gone { b.silent.push("“$name” on $on") }

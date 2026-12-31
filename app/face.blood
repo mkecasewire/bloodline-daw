@@ -18,6 +18,8 @@ struct Face {
     drag: Option<Drag> = .None
     edit: Option<Edit> = .None
     openings: Openings = Openings {}
+    /// The picture of Drip Synth.
+    drip: drip.Front = drip.Front {}
     /// The song changed through the other surface, so this one has to be drawn again.
     waits: bool = true
 }
@@ -87,7 +89,8 @@ pub fn Model.open_face(mut m: Model) {
 pub fn draw_face(m: Model, mut v: ui.View<Msg>) {
     v.key(.Escape, ui.Mods {}, Msg.Escape)
     hear_keys(mut v, m)
-    let base = fill(mut v, BASE)
+    // The front of Drip Synth is painted below this surface.
+    let base = if m.drip_front() { invisible(mut v) } else { fill(mut v, BASE) }
     v.stack("root", ui.Box { w: .Fill, h: .Fill, style: base }) { mut v =>
         if m.dock is .Some(d) && m.song.device(d.device) is .Some(dev) {
             let x = m.heard(dev.to_owned())
@@ -151,7 +154,7 @@ pub fn at_place(mut v: ui.View<Msg>, key: u64, x: f64, y: f64, body: |mut ui.Vie
 pub const STRIP_FRAMES: u32 = 64
 
 /// Paints a picture of `web/art/` on the container just opened, `frame` counted from 0. The number at the end of
-/// a name says how many lie below each other in the file. It is painted in the order of texts, so above all rectangles and lines.
+/// a name says how many lie below each other in the file. Call before the container's first child. Like other texts, pictures paint above rectangles and lines.
 pub fn picture(mut v: ui.View<Msg>, name: str, frame: u32, x: f64, y: f64, w: f64, h: f64) {
     write(mut v, "\u{3}$name $frame", x, y, w, h, TEXT, ui.Font.sized(1.0, 0))
 }
@@ -167,13 +170,13 @@ pub fn picture_knob(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u32
         write(mut v, name, 0.0, 0.0, w, 15.0, ink, ui.Font.aligned(11.0, 0, .Center))
         let frame = std.f64.round(std.f64.clamp(travel_of(p, now), 0.0, 1.0) * (STRIP_FRAMES - 1).to_f64()).to_u32()
         if !setting_idle(x, index) { picture(mut v, strip, frame, (w - size) / 2.0, 17.0, size, size) }
+        if !(m.edit is .Some(e) && typing_here(e, x.id, index)) {
+            write(mut v, if setting_idle(x, index) { "Off" } else { said_value(m.prefs.notes, x, index, p, now) }, 0.0, low, w, 15.0, ink, ui.Font.aligned(11.0, ui.FACE_SEMIBOLD, .Center))
+        }
         if m.swing(of, now) is .Some(way) {
             v.canvas_static("swing", ui.Size { w: w.to_f32(), h: (size + 20.0).to_f32() }, |mut c| {
                 sweep(mut c, ui.canvas.Pt.new((w / 2.0).to_f32(), (17.0 + size / 2.0).to_f32()), (size / 2.0 + 2.0).to_f32(), travel_of(p, way.low), travel_of(p, way.high), 2.0, ink)
             })
-        }
-        if !(m.edit is .Some(e) && typing_here(e, x.id, index)) {
-            write(mut v, if setting_idle(x, index) { "Off" } else { said_value(m.prefs.notes, x, index, p, now) }, 0.0, low, w, 15.0, ink, ui.Font.aligned(11.0, ui.FACE_SEMIBOLD, .Center))
         }
         if setting_idle(x, index) { return }
         turning(mut v, m, x, p, index, low)
@@ -202,6 +205,10 @@ fn State.in_front(mut s: State, on: bool) -> bool {
     true
 }
 
+// A surface with room for the keys of all knobs of a face. `Surface.open` has room for 256 keys, and the shortcuts of the app alone are
+// about 135, so with more than a dozen knobs the last ones did not hear the keyboard. A menu opened with too few left is drawn but takes no click.
+fn face_surface(width: f32, height: f32, reduced: bool) -> ui.web.Surface<Msg> { ui.web.Surface.open_with_capacity<Msg>(1024, width, height, reduced) }
+
 /// Opens the window of an instrument, or turns the open one to another instrument. False if it has no face.
 @export("app_face_open")
 pub fn app_face_open(handle: u64, device: u32, width: f32, height: f32, reduced: bool) -> bool {
@@ -214,7 +221,7 @@ pub fn app_face_open(handle: u64, device: u32, width: f32, height: f32, reduced:
     if track == 0 { return false }
     s.in_front(false)
     let dock = Dock { track, device, instrument: true }
-    s.face = .Some(Face { surface: ui.web.Surface.open<Msg>(width, height, reduced), w: size(width), h: size(height), dock: .Some(dock) })
+    s.face = .Some(Face { surface: face_surface(width, height, reduced), w: size(width), h: size(height), dock: .Some(dock) })
     s.model.face.playing = 0
     s.model.face.device = device
     true

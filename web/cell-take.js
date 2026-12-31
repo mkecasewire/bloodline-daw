@@ -46,13 +46,14 @@ export function createCellTake({ audio, recorder, delay, liveTake, app, importSa
 
   /** Resolves to the context's `{ frame, latency }` of the first beat, and `beat`, where that is in the song. */
   async function start(mine) {
-    const { rest, at, countIn, grid, keys, adds, joined, sounds, tracks } = mine
+    const { rest, at, countIn, grid, hands, joined, sounds, tracks } = mine
     if (joined && !sounds) {
       const { frame, latency } = await new Promise((resolve) => (mine.join = resolve))
       return { frame, latency, beat: 0 }
     }
-    const stopping = tracks.concat(keys && !adds ? [keys] : [])
-    if (rest && !adds) {
+    const adding = hands.filter(({ adds }) => adds)
+    const stopping = tracks.concat(hands.filter(({ adds }) => !adds).map(({ track }) => track))
+    if (rest && !adding.length) {
       const { frame, latency } = await audio.count(at, countIn)
       if (frame < 0) throw Error('The song could not start, so nothing was recorded.')
       // What the song has on these tracks would sound beside the recording.
@@ -61,24 +62,64 @@ export function createCellTake({ audio, recorder, delay, liveTake, app, importSa
       })
       return { frame, latency, beat: at / mine.beat }
     }
-    const orders = adds ? [['go', adds], ...stopping.map((id) => ['stop', id])] : stopping.map((id) => ['stop', id])
-    // The cell first: at rest only that starts the song.
-    const first = await launch(mine, ...orders[0], grid, Infinity, at)
-    if (first.code) throw Error(mine.cancelled || mine.halted ? '' : 'The launcher could not start the recording. Try again.')
-    mine.waiting.push([orders[0][0] === 'go' ? keys : orders[0][1], first.seq])
-    const others = await Promise.all(orders.slice(1).map(([action, id]) => launch(mine, action, id, grid)))
-    others.forEach(({ code, seq }, i) => code || mine.waiting.push([orders[i + 1][1], seq]))
-    return first
+    const orders = [...adding.map(({ track, adds }) => ['go', adds, track]), ...stopping.map((id) => ['stop', id, id])]
+    // Send Go and Stop together in one block so they cannot land on different bars.
+    const cancelWaiting = () => {
+      if (!mine.cancelled && !mine.halted) for (const [id, expected] of mine.waiting) audio.launch({ action: 'cancel', id, expected })
+      mine.waiting = []
+    }
+    for (;;) {
+      const list = orders.map(([action, id]) => ({ action, id, grid, at }))
+      const answers = audio.launchAll
+        ? await audio.launchAll(list)
+        : await Promise.all(list.map((asked) => audio.launch(asked)))
+      const accepted = []
+      let retry = false
+      let failed = false
+      let first = null
+      for (let i = 0; i < orders.length; i++) {
+        const [action, id, track] = orders[i]
+        const answer = answers[i]
+        if (!answer.code) {
+          accepted.push([action, id, track, answer])
+          if (action === 'go') {
+            if (!first) first = answer
+            else if (answer.frame !== first.frame) failed = true
+          }
+        } else if (AGAIN.includes(answer.code) && !mine.halted && !mine.cancelled) {
+          retry = true
+        } else {
+          failed = true
+        }
+      }
+      if (!failed && !retry) {
+        for (const [action, id, track, answer] of accepted) {
+          app.accepted(action, id, answer)
+          mine.waiting.push([track, answer.seq])
+        }
+        return first ?? accepted[0][3]
+      }
+      for (const [, , track, answer] of accepted) mine.waiting.push([track, answer.seq])
+      cancelWaiting()
+      if (failed || mine.halted || mine.cancelled) {
+        throw Error(mine.cancelled || mine.halted ? '' : 'The launcher could not start the recording. Try again.')
+      }
+      await wait(RETRY_MS)
+    }
   }
 
   async function begin() {
     if (take) return
     const words = app.request()
     if (!words.length) return
-    const [rest, at, countIn, step, fixed, grid, sounds, keys, adds, joined, beat] = words
+    const [rest, at, countIn, step, fixed, grid, sounds, keys, adds, joined, beat, ...more] = words
+    // The tracks that record notes, the cell to which each adds them, or 0, and whether that plays.
+    const hands = keys ? [{ track: keys, adds, plays: joined > 0 }] : []
+    for (let i = 0; i + 2 < more.length; i += 3) hands.push({ track: more[i], adds: more[i + 1], plays: more[i + 2] > 0 })
     const routes = sounds ? app.routes() : []
     const mine = (take = {
-      rest: rest > 0, at, countIn, step, fixed, grid: START_NAMES[grid], sounds, keys, adds, joined: joined > 0, beat,
+      rest: rest > 0, at, countIn, step, fixed, grid: START_NAMES[grid], sounds, keys, hands, beat,
+      onlyAdds: !sounds && hands.length > 0 && hands.every(({ adds }) => adds), joined: hands.length > 0 && hands.every(({ plays }) => plays),
       rate: audio.sampleRate(), tracks: routes.map(({ track }) => track), waiting: [],
       begun: false, ending: false, halted: false, cancelled: false, filled: 0, parts: [], timer: 0,
     })
@@ -120,7 +161,7 @@ export function createCellTake({ audio, recorder, delay, liveTake, app, importSa
         if (mine.cancelled || mine.ending) return
         mine.begun = app.began(false)
       }
-      if (fixed && (sounds || !adds)) {
+      if (fixed && !mine.onlyAdds) {
         await until(frame + (fixed - Math.min(FIXED_LEAD, step / 2)) * mine.rate, mine.rate)
         if (take === mine) await finish()
       }
@@ -203,7 +244,7 @@ export function createCellTake({ audio, recorder, delay, liveTake, app, importSa
     mine.ending = true
     const { rate, step, from } = mine
     try {
-      if (!mine.sounds && mine.adds) {
+      if (mine.onlyAdds) {
         if (!mine.halted) await wait((mine.latency / rate + TAIL) * 1000)
         return end(mine, [])
       }

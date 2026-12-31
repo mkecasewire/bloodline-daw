@@ -1,0 +1,121 @@
+/// The panel of Patchwork: cables, boxes and their settings.
+namespace app;
+
+// Where a socket is in the window, by the box that the picture begins with.
+priv fn socket_place(mut r: Rig, socket: u32) -> (f64, f64) {
+    let (left, top, _, _) = r.control("Box 1")
+    let (x, y) = r.m.patch_socket(socket)
+    let (bx, by) = r.m.patch_box_at(0)
+    (left - bx + x, top - by + y)
+}
+
+priv fn patch_rig(sound: u32) -> Rig {
+    let r = instrument_rig(catalog.PATCHWORK)
+    instrument_command(mut r.m, .Sound { index: sound })
+    r.redraw()
+    r
+}
+
+test "a cable is drawn from a box to another, moved to another socket and pulled out, each in one undo step" {
+    let r = patch_rig(1)
+    let id = edited(r)
+    let (cutoff, resonance) = (catalog.box_setting(2, catalog.PATCH_FROM + 1), catalog.box_setting(2, catalog.PATCH_FROM + 2))
+    // From the key to the resonance, let go a little beside it.
+    let to = socket_place(mut r, PATCH_TAKES + 2 * 3 + 2)
+    let before = r.m.song.save()
+    r.drag(0, socket_place(mut r, 17), (to.0 + 12.0, to.1 + 2.0))
+    assert turned_to(r, resonance) == 17.0 && turned_to(r, cutoff) == 2.0
+    one_step(mut r, before)
+    // The envelope's cable to the output's level, with its amount.
+    let amount = turned_to(r, cutoff + 3)
+    r.drag(0, socket_place(mut r, PATCH_TAKES + 2 * 3 + 1), socket_place(mut r, PATCH_TAKES + 3 * 3 + 1))
+    assert turned_to(r, cutoff) == 0.0 && turned_to(r, catalog.box_setting(3, catalog.PATCH_FROM + 1)) == 2.0 && turned_to(r, catalog.box_setting(3, catalog.PATCH_AMOUNT + 1)) == amount
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == before
+    // Beside the boxes it is gone, and back where it was nothing has changed.
+    let from = socket_place(mut r, PATCH_TAKES + 2 * 3 + 1)
+    r.drag(0, from, (from.0 + 8.0, from.1 + 1.0))
+    assert turned_to(r, cutoff) == 2.0
+    r.drag(0, from, (from.0 - 9.0, from.1 + 200.0))
+    assert turned_to(r, cutoff) == 0.0
+    // An empty socket takes a cable from its own end as well.
+    r.drag(0, from, socket_place(mut r, 2))
+    assert turned_to(r, cutoff) == 2.0 && r.m.song.device(id).is_some()
+}
+
+test "a box becomes another kind with fresh knobs, its cables go where they no longer fit, and a fifth delay is refused" {
+    let r = patch_rig(1)
+    r.press_button("Box 3")
+    let before = r.m.song.save()
+    let kind = catalog.box_setting(2, 0)
+    let _ = on(mut r.m, .Device { msg: .Set { index: kind, value: catalog.BOX_DELAY.to_f64() } }, ui.Cmds.new())
+    assert turned_to(r, kind + 1) == catalog.new_knob(catalog.BOX_DELAY, 0) && turned_to(r, kind + catalog.PATCH_FROM) == 1.0 && turned_to(r, kind + catalog.PATCH_FROM + 2) == 0.0
+    one_step(mut r, before)
+    // An empty box gives nothing, so nothing hears it.
+    r.click_on(0, "Box 3")
+    r.key(0, DELETE)
+    assert turned_to(r, kind) == 0.0 && turned_to(r, catalog.box_setting(3, catalog.PATCH_FROM)) == 0.0
+    for b in 5..10u32 { let _ = on(mut r.m, .Device { msg: .Set { index: catalog.box_setting(b, 0), value: catalog.BOX_DELAY.to_f64() } }, ui.Cmds.new()) }
+    assert turned_to(r, catalog.box_setting(8, 0)) == catalog.BOX_DELAY.to_f64() && turned_to(r, catalog.box_setting(9, 0)) == 0.0 && r.m.notice.contains("delays")
+}
+
+test "a knob of a box is read, typed and stepped in its own unit" {
+    let r = patch_rig(1)
+    let id = edited(r)
+    let (cutoff, wave) = (catalog.box_setting(2, 1), catalog.box_setting(0, 1))
+    r.m.set_setting_text(id, cutoff, "1.5k")
+    let .Some(found) = r.m.song.device(id) else { assert false; return }
+    let x = found.to_owned()
+    assert patch_text(NoteNames {}, x, cutoff, turned_to(r, cutoff)) == .Some("1.5 kHz") && patch_name(x, cutoff) == .Some("Box 3 cutoff") && patch_name(x, catalog.box_setting(2, catalog.PATCH_AMOUNT + 1)) == .Some("Box 3 cutoff amount")
+    r.m.set_setting_text(id, cutoff, "loud")
+    assert r.m.notice == "Cutoff goes from 20 Hz to 20 kHz." && patch_text(NoteNames {}, x, wave, turned_to(r, wave)) == .Some("Saw")
+    r.m.step_setting(id, wave, 1.0, false)
+    assert patch_text(NoteNames {}, x, wave, turned_to(r, wave)) == .Some("Pulse")
+    r.m.set_setting_text(id, wave, "sine")
+    assert turned_to(r, wave) == 0.0
+}
+
+test "every setting of a box is on the panel of Patchwork, also in a small window" {
+    for (w, h) in [(1600.0f64, 900.0f64), (960.0, 600.0)] {
+        // The drum has nearly every kind of box.
+        let r = patch_rig(7)
+        r.m.w = w
+        r.m.h = h
+        r.s = ui.web.Surface.open<Msg>(w.to_f32(), h.to_f32(), false)
+        let id = edited(r)
+        for b in [0u32, 3, 8, 11, 12] {
+            instrument_command(mut r.m, .Pad { pad: b })
+            let missing: Vec<u32> = [i for i in 0..catalog.PATCH_SETTINGS if i < catalog.PATCH_BOXES || catalog.box_of(i) is .Some((at, _)) && at == b]
+            for page in 0..r.m.section_count(patchwork_sections()) {
+                instrument_command(mut r.m, .Page { page })
+                r.redraw()
+                let .Some(d) = r.m.song.device(id) else { assert false; return }
+                let x = d.to_owned()
+                missing.retain { i =>
+                    let name = if r.m.setting(id, i) is .Some((p, _)) { p.name } else { "" }
+                    let plain = if catalog.param(catalog.PATCHWORK, i) is .Some(p) { p.name } else { "" }
+                    let seen = r.controls(name)
+                    if seen.is_empty() { seen = r.controls(plain) }
+                    !(setting_idle(x, i) || seen.len() == 1 && seen[0].0 >= FILES_W && seen[0].0 + seen[0].2 <= w && seen[0].1 + seen[0].3 <= h - STATUS_H)
+                }
+            }
+            if !missing.is_empty() { dbg("${w} ${b}"); dbg(missing.clone()) }
+            assert missing == []
+        }
+    }
+}
+
+test "a damaged patch opens empty, and the app says so" {
+    let r = patch_rig(3)
+    let text = r.m.song.save()
+    let whole = Model.new(1440.0, 900.0)
+    assert whole.load(text) && !whole.notice.contains("damaged")
+    let .Some(d) = r.m.song.device(edited(r)) else { assert false; return }
+    // The level is the first of the numbers, and no level is that high.
+    let numbers = "\"params\":["
+    let level = "${d.params[0]}"
+    let broken = text.replace("$numbers$level,", "${numbers}700,")
+    assert broken != text
+    let m = Model.new(1440.0, 900.0)
+    assert m.load(broken) && m.notice.starts_with("The patch of A was damaged")
+}

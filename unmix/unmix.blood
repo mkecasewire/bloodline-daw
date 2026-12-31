@@ -1,0 +1,232 @@
+/// Splits a song with a trained model that runs elsewhere. Written after the description in docs/design/ai-stems.md and the code of
+/// Stem Fission by Meta (MIT licence); see NOTICE.
+namespace unmix
+
+/// Reasons why a job or a piece is refused.
+@derive(Copy, Eq, Show)
+pub enum Error { WrongRate, NoSound, WrongLength, WrongNumbers, WrongOrder }
+
+/// Frames of the song that the next piece needs.
+@derive(Copy, Eq, Show)
+pub struct Request { pub start: u64 = 0, pub length: u64 = 0 }
+
+/// The parts in the order in which they come out.
+pub const PARTS: u64 = 4
+// Those of the model that are used: drums, bass and voice. The rest is what the song has besides them.
+priv const USED: [u64; 3] = [0, 1, 3]
+/// How many numbers the masks of a piece are.
+pub const MASKS: u64 = 16 * ROWS * BINS
+
+/// One song on its way through the model, a piece at a time. It holds a few seconds, however long the song is.
+pub struct Job {
+    priv frames: u64
+    priv stereo: bool
+    // At 44,100 Hz: the length, and how much is mirrored at each end.
+    priv total: u64
+    priv pad: u64
+    priv pieces: u64
+    priv piece: u64 = 0
+    priv done: u64 = 0
+    priv down: Resampler
+    priv up: Resampler
+    priv spectra: Spectra
+    // What the model gets of the piece at hand, empty when none is. `kept` is the song from `done` on, for the rest.
+    priv mel: Vec<f32> = []
+    priv spectrum: Vec<f32> = []
+    priv kept: Vec<Vec<f32>> = []
+    // Left and right of each used part: pieces being joined, and what is joined from `joined_from` on.
+    priv sums: Vec<Vec<f32>>
+    priv weight: Vec<f32>
+    priv joined: Vec<Vec<f32>>
+    priv joined_from: u64 = 0
+    // The parts that the last piece finished, each with its channels.
+    priv ready: Vec<Vec<f32>> = []
+}
+
+/// A job for a song of so many frames. Any rate from 8000 to 192,000 Hz will do.
+pub fn Job.new(rate: u32, stereo: bool, frames: u64) -> Result<Job, Error> {
+    if rate < 8000 || rate > 192_000 { return .Err(.WrongRate) }
+    if frames == 0 || frames > 4_000_000_000 { return .Err(.NoSound) }
+    let down = Resampler.new(rate.to_u64(), 44_100, SONG_SLOPE)
+    let total = down.frames(frames)
+    let pad = if total > PIECE { HOP } else { 0u64 }
+    .Ok(Job {
+        frames, stereo, total, pad
+        pieces: (pad + total + HOP - 1) / HOP
+        down: move down
+        up: Resampler.new(44_100, rate.to_u64(), SONG_SLOPE)
+        spectra: Spectra.new()
+        sums: Vec.from_fn(2 * USED.len()) { _ => Vec.filled(PIECE, 0.0f32) }
+        weight: Vec.filled(PIECE, 0.0f32)
+        joined: Vec.from_fn(2 * USED.len()) { _ => [] }
+    })
+}
+
+/// How many pieces there are in all.
+pub fn Job.pieces(job: Job) -> u64 { job.pieces }
+
+// Frames of the mirrored song in the piece at hand. Only the last ones have fewer than all.
+priv fn Job.length(job: Job) -> u64 { std.num.min(PIECE, job.total + 2 * job.pad - job.piece * HOP) }
+
+// The first and last frame of the song at 44,100 Hz that the piece at hand reads.
+priv fn Job.span(job: Job) -> (u64, u64) {
+    let from = (job.piece * HOP).to_i64() - job.pad.to_i64()
+    let last = from + job.length().to_i64() - 1
+    let end = job.total.to_i64() - 1
+    let low = if from < 0 { 0i64 } else if last > end { std.num.min(from, 2 * end - last) } else { from }
+    let high = std.num.max(std.num.min(last, end), -from)
+    (low.to_u64(), high.to_u64())
+}
+
+// The frame up to which the parts are finished after the piece at hand.
+priv fn Job.finished(job: Job) -> u64 {
+    if job.piece + 1 >= job.pieces { return job.frames }
+    let joined = (job.piece + 1) * HOP - job.pad
+    let margin = job.up.reach + 2
+    if joined <= margin { job.done } else { std.num.max(job.done, std.num.min(job.frames, (joined - margin) * job.up.to / job.up.from)) }
+}
+
+/// What to `feed` next, or None at the end.
+pub fn Job.request(job: Job) -> Option<Request> {
+    if job.piece == job.pieces { return .None }
+    let (low, high) = job.span()
+    let (from, end) = job.down.needs(low, high)
+    let start = std.num.min(job.done, std.num.max(from, 0i64).to_u64())
+    let stop = std.num.max(job.finished(), std.num.min(end.to_u64(), job.frames))
+    .Some(Request { start, length: stop - start })
+}
+
+/// Turns the requested frames into what the model reads. A mono song has an empty right side.
+pub fn Job.feed(mut job: Job, left: [f32], right: [f32]) -> Result<(), Error> {
+    if !job.spectrum.is_empty() { return .Err(.WrongOrder) }
+    let .Some(asked) = job.request() else { return .Err(.WrongOrder) }
+    if left.len() != asked.length || right.len() != (if job.stereo { asked.length } else { 0u64 }) { return .Err(.WrongLength) }
+    if !within(left, 1.0e10) || !within(right, 1.0e10) { return .Err(.WrongNumbers) }
+    let (low, high) = job.span()
+    let song_left: Vec<f32> = Vec.with_capacity(high - low + 1)
+    let song_right: Vec<f32> = []
+    for at in low..high + 1 {
+        let first = job.down.aim(at)
+        song_left.push(job.down.read(left, asked.start.to_i64(), first))
+        if job.stereo { song_right.push(job.down.read(right, asked.start.to_i64(), first)) }
+    }
+    let one = job.cut(song_left, low)
+    let two = if job.stereo { job.cut(song_right, low) } else { one.clone() }
+    job.mel = job.spectra.mel(one, two)
+    job.spectrum = job.spectra.spectrum(one, two)
+    let (from, end) = (job.done - asked.start, job.finished() - asked.start)
+    job.kept = [left[from..end].to_vec()]
+    if job.stereo { job.kept.push(right[from..end].to_vec()) }
+    .Ok(())
+}
+
+// The piece at hand out of the song from `low` on, mirrored beyond the ends of the song. A shorter one goes on
+// mirrored too if there is enough of it, else with silence.
+priv fn Job.cut(job: Job, song: [f32], low: u64) -> Vec<f32> {
+    let from = (job.piece * HOP).to_i64() - job.pad.to_i64()
+    let length = job.length()
+    Vec.from_fn(PIECE) { i =>
+        if i >= length && length <= PIECE / 2 {
+            0.0f32
+        } else {
+            song[mirrored(from + mirrored(i.to_i64(), length).to_i64(), job.total) - low]
+        }
+    }
+}
+
+/// The logarithmic mel spectrum of the piece at hand, `[800, 128]`. Empty if none was fed.
+pub fn Job.mel(job: Job) -> [f32] { job.mel.view_of() }
+
+/// The spectrum of the piece at hand, `[4, 801, 1025]`. Empty if none was fed.
+pub fn Job.spectrum(job: Job) -> [f32] { job.spectrum.view_of() }
+
+/// Takes the answer of the model for the piece at hand, `[16, 801, 1025]`. Returns how many frames of the parts it finished,
+/// which can be none. After an error the piece still waits for its answer.
+pub fn Job.apply(mut job: Job, masks: [f32]) -> Result<u64, Error> {
+    if job.spectrum.is_empty() { return .Err(.WrongOrder) }
+    if masks.len() != MASKS { return .Err(.WrongLength) }
+    if !within(masks, 1.0e6) { return .Err(.WrongNumbers) }
+    let length = job.length()
+    let is_last = job.piece + 1 == job.pieces
+    let fade = Vec.from_fn(length) { i =>
+        let up = if job.piece == 0 || i >= FADE { 1.0f32 } else { i.to_f32() / (FADE - 1).to_f32() }
+        // Only a piece that ends with the song is shorter, and that has no fade there.
+        if job.piece * HOP + length == job.total + 2 * job.pad || i + FADE < length { up }
+        else { (length - 1 - i).to_f32() / (FADE - 1).to_f32() }
+    }
+    for i in 0..length { job.weight[i] += fade[i] }
+    let left = Vec.filled(PIECE, 0.0f32)
+    let right = Vec.filled(PIECE, 0.0f32)
+    for p in 0..USED.len() {
+        job.spectra.masked(job.spectrum, masks, USED[p], mut left, mut right)
+        for i in 0..length {
+            job.sums[2 * p][i] += left[i] * fade[i]
+            job.sums[2 * p + 1][i] += right[i] * fade[i]
+        }
+    }
+    job.join(if is_last { length } else { HOP })
+    let count = job.finished() - job.done
+    job.give(count)
+    job.piece += 1
+    job.done += count
+    job.mel = []
+    job.spectrum = []
+    job.kept = []
+    .Ok(count)
+}
+
+// Moves the first `count` frames of the pieces to what is joined, without the mirrored ends.
+priv fn Job.join(mut job: Job, count: u64) {
+    let from = job.piece * HOP
+    let first = std.num.min(count, std.num.max(job.pad, from) - from)
+    let end = std.num.max(first, std.num.min(from + count, job.pad + job.total) - std.num.min(from, job.pad + job.total))
+    for s in 0..job.sums.len() {
+        for i in first..end { job.joined[s].push(job.sums[s][i] / job.weight[i]) }
+        for i in 0..PIECE { job.sums[s][i] = if i + count < PIECE { job.sums[s][i + count] } else { 0.0f32 } }
+    }
+    for i in 0..PIECE { job.weight[i] = if i + count < PIECE { job.weight[i + count] } else { 0.0f32 } }
+}
+
+// Brings the next `count` frames of the parts back to the rate of the song, and forgets what no later frame needs.
+priv fn Job.give(mut job: Job, count: u64) {
+    let sides = if job.stereo { 2u64 } else { 1u64 }
+    let ready: Vec<Vec<f32>> = Vec.from_fn(PARTS * sides) { _ => Vec.with_capacity(count) }
+    let start = job.joined_from.to_i64()
+    for i in 0..count {
+        let first = job.up.aim(job.done + i)
+        let rest: [f64; 2] = [0.0; 2]
+        for side in 0..sides { rest[side] = job.kept[side][i].to_f64() }
+        for p in 0..USED.len() {
+            let left = job.up.read(job.joined[2 * p], start, first)
+            let right = job.up.read(job.joined[2 * p + 1], start, first)
+            if job.stereo {
+                ready[2 * p].push(left)
+                ready[2 * p + 1].push(right)
+                rest[0] -= left.to_f64()
+                rest[1] -= right.to_f64()
+            } else {
+                let middle = 0.5 * (left + right)
+                ready[p].push(middle)
+                rest[0] -= middle.to_f64()
+            }
+        }
+        for side in 0..sides { ready[(PARTS - 1) * sides + side].push(rest[side].to_f32()) }
+    }
+    job.ready = move ready
+    let (next, _) = job.up.needs(job.done + count, job.done + count)
+    let drop = std.num.min(std.num.max(next - start, 0i64).to_u64(), job.joined[0].len())
+    for s in 0..job.joined.len() { job.joined[s] = job.joined[s].slice(drop, job.joined[s].len()) }
+    job.joined_from += drop
+}
+
+/// What the last `apply` finished of a part: drums, bass, voice or the rest. Empty if there is no such part or side.
+pub fn Job.part(job: Job, part: u64, side: u64) -> [f32] {
+    let sides = if job.stereo { 2u64 } else { 1u64 }
+    if part >= PARTS || side >= sides || job.ready.is_empty() { return job.mel[0..0] }
+    job.ready[part * sides + side].view_of()
+}
+
+priv fn within(numbers: [f32], most: f32) -> bool {
+    for x in numbers { if !(x.abs() <= most) { return false } }
+    true
+}

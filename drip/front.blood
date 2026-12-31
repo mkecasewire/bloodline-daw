@@ -1,0 +1,437 @@
+/// Adapted from Drip Synth, https://github.com/jondot/dripsynth at commit 2d87cf1a.
+/// MIT License, Copyright (c) 2026 Dotan J. Nahum. See LICENSE in this folder.
+///
+/// The front of the window: it moves the animal and the controls to where the instrument stands, and paints again only what changed.
+/// It has no sound and no setting of its own. The app says with every frame how the instrument stands.
+namespace drip
+
+const VIEW_X: f32 = 262.0
+const VIEW_R: f32 = 590.0
+const VIEW_T: f32 = 118.0
+const VIEW_B: f32 = 238.0
+const VIEW_MID: f32 = 178.0
+const GLIDE_STEPS: [f32; 4] = [0.0, 0.6, 0.25, 1.0]
+
+/// How many points the wave on the screen has.
+pub const FRONT_WAVE: u64 = 256
+/// The largest front in pixels, so that a hostile size asks for no more memory.
+pub const FRONT_MOST: u32 = 4096
+/// `FrontNow.shown` when nothing is under the pointer.
+pub const FRONT_NONE: u32 = 99
+
+/// How the instrument and the song stand.
+pub struct FrontNow {
+    pub skin: i32 = 0
+    /// Where each setting stands between its lowest value (0) and its highest (1), by its index.
+    pub values: [f32; 22] = [0.5; 22]
+    /// The words, the place and the number of choices of the four choices and the switch, by their place in `FRONT_PARTS`.
+    pub words: Vec<(str, u32, u32)> = []
+    pub name: str = ""
+    pub kind: str = ""
+    pub number: i32 = 0
+    /// The setting under the pointer or the keyboard, or `FRONT_NONE`, and its value in words.
+    pub shown: u32 = FRONT_NONE
+    pub told: str = ""
+    pub held: bool = false
+    /// 0 is the drop, 1 the bunny, 2 the octopus and 3 the whale.
+    pub animal: i32 = 0
+    pub on: bool = true
+    pub playing: bool = false
+    /// Less motion: everything jumps to where it belongs, and nobody dances.
+    pub still: bool = false
+    pub beat: f32 = 0.0
+    /// How many keys sound, and a number that differs when others do.
+    pub keys: u32 = 0
+    pub struck: u64 = 0
+}
+
+/// What has to happen after a frame.
+@derive(Copy, std.Eq)
+pub enum FrontNext { Rest, Dance, Move }
+
+/// A music note that floats away.
+@derive(Copy)
+struct Mote { x: f32 = 0.0, y: f32 = 0.0, vx: f32 = 0.0, vy: f32 = 0.0, life: f32 = 0.0, tone: f32 = 0.0 }
+
+pub struct Front {
+    w: i32 = 0
+    h: i32 = 0
+    skin: i32 = -1
+    pixels: Vec<u32> = []
+    // The parts that never move.
+    back: Vec<u32> = []
+    pub wave: [f32; 256] = [0.0; 256]
+    pub waved: bool = false
+    // The settings that the wave was played with.
+    heard: [f64; 22] = [-9.0; 22]
+    shown: [f32; 21] = [0.0; 21]
+    press: [f32; 21] = [0.0; 21]
+    hover: [f32; 21] = [0.0; 21]
+    said: Vec<u32> = []
+    time: f32 = 0.0
+    // The screen: what it says, how far a setting has come in, and which one that is.
+    line: str = ""
+    focus: u32 = FRONT_NONE
+    focus_told: str = ""
+    focus_in: f32 = 0.0
+    // The animal.
+    animal: i32 = -1
+    awake: bool = true
+    dancing: bool = false
+    lean: f32 = 0.0
+    lean_v: f32 = 0.0
+    squash: f32 = 0.0
+    squash_v: f32 = 0.0
+    look_x: f32 = 0.0
+    look_y: f32 = 0.0
+    mouth: f32 = 0.0
+    arms: [f32; 4] = [0.0; 4]
+    struck: u64 = 0
+    blink_at: f32 = 2.0
+    motes: [Mote; 12] = [Mote {}; 12]
+    mote: u64 = 0
+    seed: u32 = 7
+}
+
+fn Front.random(mut p: Front) -> f32 {
+    let x = p.seed
+    x ^= x << 13u32
+    x ^= x >> 17u32
+    x ^= x << 5u32
+    p.seed = x
+    (x >> 8u32).to_f32() / 16777216.0
+}
+
+/// Copies a rectangle of the picture, each pixel as 0xAABBGGRR. False if it is not inside or `out` has another size.
+pub fn Front.read(p: Front, x: u32, y: u32, w: u32, h: u32, mut out: [u32]) -> bool {
+    let (wide, high) = (p.w.to_u64(), p.h.to_u64())
+    if w == 0 || h == 0 || x.to_u64() + w.to_u64() > wide || y.to_u64() + h.to_u64() > high || out.len() != w.to_u64() * h.to_u64() { return false }
+    for row in 0..h.to_u64() {
+        let from = (y.to_u64() + row) * wide + x.to_u64()
+        for i in 0..w.to_u64() { out[row * w.to_u64() + i] = p.pixels[from + i] }
+    }
+    true
+}
+
+/// Moves everything on by `dt` seconds. Each group of four in `rects` is a changed rectangle: x, y, width and height in pixels.
+pub fn Front.frame(mut p: Front, now: FrontNow, w: u32, h: u32, dt: f32, mut rects: Vec<i32>) -> FrontNext {
+    rects.clear()
+    if w < 16 || h < 16 || w > FRONT_MOST || h > FRONT_MOST { return .Rest }
+    let (wide, high) = (w.to_i32(), h.to_i32())
+    let look = std.num.clamp(now.skin, 0, 2)
+    let c = Canvas { w: wide, h: high, s: wide.to_f32() / FRONT_W, x0: 0, y0: 0, x1: wide, y1: high, skin: look }
+    let step = if dt > 0.0 && dt < 0.05 { dt } else if dt > 0.0 { 0.05 } else { 0.0 }
+    p.time += step
+    let fresh = p.w != wide || p.h != high || p.skin != look
+    // Cloned out of the fields, so that a part can be painted while others are read.
+    let fb = std.mem.replace(mut p.pixels, [])
+    let back = std.mem.replace(mut p.back, [])
+    if fresh {
+        p.w = wide
+        p.h = high
+        p.skin = look
+        back = Vec.filled<u32>((wide * high).to_u64(), 0)
+        draw_case(mut back, c)
+        fb = back.clone()
+        add_rect(mut rects, c)
+        p.said = Vec.filled<u32>(FRONT_PARTS.len(), 99)
+    }
+    let moving = p.move_parts(now, mut fb, back, c, step, fresh, mut rects)
+    let mood_moves = p.move_animal(now, step)
+    let dance = now.playing && now.on && !now.still
+    if fresh || mood_moves || p.dancing != dance || p.animal != now.animal || p.awake != now.on || dance {
+        p.animal = now.animal
+        p.awake = now.on
+        p.dancing = dance
+        let r = c.clip(SCREEN_X + 4.0, SCREEN_Y + 4.0, VIEW_X - SCREEN_X - 8.0, SCREEN_H - 8.0)
+        restore(mut fb, back, r)
+        p.draw_animal(mut fb, r, now)
+        add_rect(mut rects, r)
+    }
+    if p.move_screen(now, step) || fresh {
+        let r = c.clip(VIEW_X - 4.0, SCREEN_Y + 4.0, SCREEN_X + SCREEN_W - VIEW_X, SCREEN_H - 8.0)
+        restore(mut fb, back, r)
+        p.draw_view(mut fb, r, now)
+        add_rect(mut rects, r)
+    }
+    p.pixels = move fb
+    p.back = move back
+    if moving || mood_moves || p.focus_in > 0.0 && p.focus_in < 1.0 { .Move } else if dance { .Dance } else { .Rest }
+}
+
+fn restore(mut fb: [u32], back: [u32], r: Canvas) {
+    for y in r.y0..r.y1 {
+        let row = (y * r.w).to_u64()
+        for x in row + r.x0.to_u64()..row + r.x1.to_u64() { fb[x] = back[x] }
+    }
+}
+
+fn add_rect(mut rects: Vec<i32>, r: Canvas) {
+    if r.x1 > r.x0 && r.y1 > r.y0 { for x in [r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0] { rects.push(x) } }
+}
+
+// Goes on towards `to`, and is there once it is near.
+fn near_to(mut x: f32, to: f32, part: f32) -> bool {
+    if x == to { return false }
+    x += (to - x) * part
+    if (to - x).abs() < 0.002 { x = to }
+    true
+}
+
+// The controls. True while one is on its way.
+fn Front.move_parts(mut p: Front, now: FrontNow, mut fb: [u32], back: [u32], c: Canvas, step: f32, fresh: bool, mut rects: Vec<i32>) -> bool {
+    let moving = false
+    for i in 0..FRONT_PARTS.len() {
+        let d: view FrontPart = FRONT_PARTS[i]
+        let over = now.shown == d.index
+        let quick = if now.still || fresh { 1.0f32 } else { unit(step * 28.0) }
+        let turned = near_to(mut p.shown[i], now.values[d.index.to_u64()], if now.still || fresh || d.kind is .Switch | .Choice { 1.0 } else if over && now.held { unit(step * 45.0) } else { unit(step * 15.0) })
+        let lit = near_to(mut p.hover[i], if over { 1.0 } else { 0.0 }, quick)
+        let down = near_to(mut p.press[i], if over && now.held { 1.0 } else { 0.0 }, quick)
+        let (word, at, count) = if i < now.words.len() { (now.words[i].0.clone(), now.words[i].1, now.words[i].2) } else { ("", 0u32, 0u32) }
+        if !(turned || lit || down || fresh || p.said[i] != at) { continue }
+        moving = moving || p.shown[i] != now.values[d.index.to_u64()] || p.hover[i] % 1.0 != 0.0 || p.press[i] % 1.0 != 0.0
+        p.said[i] = at
+        let r = c.clip(d.x - 7.0, d.y - 7.0, d.w + 14.0, d.h + 14.0)
+        restore(mut fb, back, r)
+        draw_part(mut fb, c, d, Look { value: p.shown[i], press: p.press[i], hover: p.hover[i] }, word, at, count)
+        if !fresh { add_rect(mut rects, r) }
+    }
+    moving
+}
+
+// The animal. True while it has to be painted again, apart from its dance.
+fn Front.move_animal(mut p: Front, now: FrontNow, step: f32) -> bool {
+    let dance = now.playing && now.on && !now.still
+    let to_x = 0.0f32
+    let to_y = 0.0f32
+    for i in 0..FRONT_PARTS.len() { if FRONT_PARTS[i].index == now.shown {
+        to_x = std.f32.clamp((FRONT_PARTS[i].x + FRONT_PARTS[i].w * 0.5 - MASCOT_X) / 260.0, -1.0, 1.0)
+        to_y = std.f32.clamp((FRONT_PARTS[i].y - MASCOT_Y) / 220.0, -1.0, 1.0)
+    } }
+    let part = if now.still { 1.0 } else { unit(step * 14.0) }
+    let looks = near_to(mut p.look_x, to_x, part)
+    looks = near_to(mut p.look_y, to_y, part) || looks
+    let struck = now.keys > 0 && now.struck != p.struck
+    p.struck = now.struck
+    if !dance {
+        // It comes to rest where it stands.
+        let settles = !now.still && (p.lean.abs() > 0.2 || p.lean_v.abs() > 1.0 || p.squash.abs() > 0.01 || p.squash_v.abs() > 0.05 || p.mouth > 0.01 || p.motes.any({ m => m.life > 0.0 }))
+        if !settles {
+            let was = p.lean != 0.0 || p.squash != 0.0 || p.mouth != 0.0
+            p.lean = 0.0; p.lean_v = 0.0; p.squash = 0.0; p.squash_v = 0.0; p.mouth = 0.0; p.arms = [0.0; 4]
+            for m in mut p.motes { m.life = 0.0 }
+            return looks || was
+        }
+        looks = true
+    } else if struck {
+        p.squash_v += 5.0
+        p.lean_v += (p.random() - 0.5) * 170.0
+        let i = p.mote % 12
+        p.mote += 1
+        p.motes[i] = Mote { x: MASCOT_X + 46.0, y: MASCOT_Y - 38.0, vx: 6.0 + p.random() * 10.0, vy: -26.0 - p.random() * 26.0, life: 1.0, tone: p.random() }
+    }
+    let level: f32 = if dance && now.keys > 0 { 0.75 } else { 0.0 }
+    p.mouth += (level - p.mouth) * unit(step * (if level > p.mouth { 26.0 } else { 9.0 }))
+    for i in 0..4u32 { p.arms[i.to_u64()] += ((if dance && i < now.keys { 1.0 } else { 0.0 }) - p.arms[i.to_u64()]) * unit(step * 12.0) }
+    // Springs: one for the tip, one for the belly.
+    p.lean_v += (-p.lean * 190.0 - p.lean_v * 6.5) * step
+    p.lean += p.lean_v * step
+    p.squash_v += (-p.squash * 260.0 - p.squash_v * 11.0) * step
+    p.squash = std.f32.clamp(p.squash + p.squash_v * step, -0.7, 1.2)
+    if p.time > p.blink_at + 0.16 { p.blink_at = p.time + 1.4 + p.random() * 3.6 }
+    for m in mut p.motes {
+        if m.life <= 0.0 { continue }
+        m.x += (m.vx + sin_turn(p.time * 0.8 + m.tone) * 14.0) * step
+        m.y += m.vy * step
+        m.life -= step * 0.75
+    }
+    looks
+}
+
+fn Front.draw_animal(p: Front, mut fb: [u32], c: Canvas, now: FrontNow) {
+    let z = skin(c.skin).screen
+    let beat = now.beat - std.f32.floor(now.beat)
+    let bounce = if p.dancing { sin_turn(beat * 0.5).abs() } else { 0.0 }
+    let since = p.time - p.blink_at
+    let mood = Mood {
+        morph: p.shown[0]
+        lean: p.lean + p.look_x * 5.0 + (if p.dancing { sin_turn(p.time * 0.22) * 3.0 } else { 0.0 })
+        squash: p.squash + (if p.dancing { (0.5 - bounce) * 0.3 } else { 0.0 })
+        hop: bounce * 9.0, look_x: p.look_x, look_y: p.look_y
+        eyes: if p.dancing && since > 0.0 && since < 0.16 { (since - 0.08).abs() / 0.08 } else { 1.0 }
+        mouth: p.mouth, poked: 0.0, happy: 0.0, sleepy: if now.on { 0.0 } else { 1.0 }, time: p.time
+        tap: if p.dancing { unit(1.0 - beat * 3.0) } else { 0.0 }
+    }
+    match p.animal {
+        1 => {
+            let half = now.beat * 2.0 - std.f32.floor(now.beat * 2.0)
+            let left = now.beat - std.f32.floor(now.beat) < 0.5
+            let hit = if p.mouth > 0.2 { unit(1.0 - half * 2.5) } else { 0.0 }
+            draw_bunny(mut fb, c, mood, [-8.0 - p.mouth * 14.0, 8.0 + p.mouth * 14.0], if left { [hit, 0.0] } else { [0.0, hit] })
+        }
+        2 => draw_octopus(mut fb, c, mood, p.arms)
+        3 => draw_whale(mut fb, c, mood, p.mouth, p.shown[8], if p.dancing { sin_turn(now.beat * 0.5) } else { 0.0 })
+        _ => draw_mascot(mut fb, c, mood)
+    }
+    for m in p.motes {
+        if m.life <= 0.0 { continue }
+        let tone = if m.tone < 0.33 { z.warm } else if m.tone < 0.66 { z.cool } else { z.soft }
+        let a = unit(m.life * 2.0) * unit((1.0 - m.life) * 9.0)
+        ellipse(mut fb, c, m.x, m.y, 4.4, 3.6, tone, a)
+        line(mut fb, c, m.x + 3.6, m.y - 0.6, m.x + 3.6, m.y - 14.0, 1.9, tone, a)
+        line(mut fb, c, m.x + 3.6, m.y - 14.0, m.x + 9.0, m.y - 10.0, 2.6, tone, a)
+    }
+}
+
+// What the screen says. True when it has to be painted again.
+fn Front.move_screen(mut p: Front, now: FrontNow, step: f32) -> bool {
+    let shown = now.shown != FRONT_NONE
+    let changed = p.waved
+    p.waved = false
+    if shown && (p.focus != now.shown || p.focus_told != now.told) {
+        p.focus = now.shown
+        p.focus_told = now.told.clone()
+        changed = true
+    }
+    let line = "${now.number} ${now.name} ${now.kind}"
+    if p.line != line { p.line = move line; changed = true }
+    near_to(mut p.focus_in, if shown { 1.0 } else { 0.0 }, if now.still { 1.0 } else { unit(step * 16.0) }) || changed
+}
+
+fn Front.draw_view(p: Front, mut fb: [u32], c: Canvas, now: FrontNow) {
+    let z = skin(c.skin).screen
+    // One leaves before the other comes, so their words never overlap.
+    let resting = unit(1.0 - p.focus_in * 2.2)
+    let viewing = unit(p.focus_in * 2.2 - 1.15)
+    if resting > 0.01 {
+        let tag = Label {}
+        if now.number < 10 { tag.add("0") }
+        tag.number(now.number)
+        tag.draw(mut fb, c, VIEW_X, 95.0, 7.4, 1.9, z.warm, resting)
+        let x = VIEW_X + tag.width(7.4) + 14.0
+        // A long name is a little smaller, so that it stops before the arrows.
+        let size = std.f32.min(13.0, 13.0 * (510.0 - x) / std.f32.max(text_width(now.name, 13.0), 1.0))
+        text(mut fb, c, now.name, x, 97.0, size, 0.6 + size * 0.19, z.light, resting)
+        for side in 0..2 {
+            let way = side.to_f32() * 2.0 - 1.0
+            let middle = 540.0 + side.to_f32() * 36.0
+            line(mut fb, c, middle - way * 3.5, 81.0, middle + way * 3.5, 88.0, 3.0, z.light, resting)
+            line(mut fb, c, middle - way * 3.5, 95.0, middle + way * 3.5, 88.0, 3.0, z.light, resting)
+        }
+        let top = 0.02f32
+        for x in p.wave { top = std.f32.max(top, x.abs()) }
+        plot(mut fb, c, VIEW_X, VIEW_T, VIEW_R, VIEW_B, 3.2, mix(z.cool, z.hot, ramp(0.2, 0.8, p.shown[0])), resting, 0.0, VIEW_MID) { x =>
+            let q = std.f32.clamp((x - VIEW_X) / (VIEW_R - VIEW_X) * 255.0, 0.0, 254.0)
+            let i = q.to_u64()
+            let f = q - i.to_f32()
+            VIEW_MID - (p.wave[i] * (1.0 - f) + p.wave[i + 1] * f) / top * 46.0 * unit((x - VIEW_X) / 30.0) * unit((VIEW_R - x) / 30.0)
+        }
+        text(mut fb, c, now.kind, VIEW_X, 268.0, 7.2, 1.5, z.soft, resting)
+        text(mut fb, c, "all sounds", VIEW_R - text_width("all sounds", 7.2), 268.0, 7.2, 1.5, z.warm, resting)
+    }
+    if viewing <= 0.01 { return }
+    for i in 0..FRONT_PARTS.len() {
+        let d: view FrontPart = FRONT_PARTS[i]
+        if d.index != p.focus { continue }
+        text(mut fb, c, d.word, VIEW_X, 97.0, 10.0, 2.3, z.soft, viewing)
+        let size = std.f32.min(13.0, 13.0 * (VIEW_R - VIEW_X - text_width(d.word, 10.0) - 20.0) / std.f32.max(text_width(p.focus_told, 13.0), 1.0))
+        text(mut fb, c, p.focus_told, VIEW_R - text_width(p.focus_told, size), 97.0, size, 0.5 + size * 0.2, z.light, viewing)
+        draw_setting(mut fb, c, now.values, d.index, p.time, viewing)
+    }
+}
+
+/// A picture of what a setting does, at the values as they are.
+fn draw_setting(mut fb: [u32], c: Canvas, p: [f32; 22], index: u32, t: f32, a: f32) {
+    let z = skin(c.skin).screen
+    let v = p[index.to_u64()]
+    let w = VIEW_R - VIEW_X
+    match index {
+        catalog.DRIP_TONE | catalog.DRIP_RESONANCE => {
+            let cut = 0.08 + p[catalog.DRIP_TONE.to_u64()] * 0.86
+            let peak = p[catalog.DRIP_RESONANCE.to_u64()] * p[catalog.DRIP_RESONANCE.to_u64()] * 46.0
+            plot(mut fb, c, VIEW_X, VIEW_T, VIEW_R, VIEW_B, 3.4, z.warm, a, 0.35, VIEW_B) { x =>
+                let q = (x - VIEW_X) / w
+                let over = std.f32.max(q - cut, 0.0)
+                let near = (q - cut) * 16.0
+                std.f32.min(170.0 + over * over * 900.0 + over * 200.0 - peak / (1.0 + near * near), VIEW_B - 1.0)
+            }
+        }
+        catalog.DRIP_MORPH => {
+            let half = w * 0.5
+            plot(mut fb, c, VIEW_X, VIEW_T, VIEW_R, VIEW_B, 3.6, mix(z.cool, z.hot, v), a, 0.1, VIEW_MID) { x =>
+                let q = (x - VIEW_X) / half * 1.5
+                let f = q - std.f32.floor(q)
+                VIEW_MID - (sin_turn(q + sin_turn(q * 2.0) * 0.18) * (1.0 - v) + (f * 2.0 - 1.0) * v * 0.9) * 36.0
+            }
+        }
+        catalog.DRIP_ATTACK | catalog.DRIP_DECAY | catalog.DRIP_SUSTAIN | catalog.DRIP_RELEASE => {
+            let xa = 6.0 + p[catalog.DRIP_ATTACK.to_u64()] * 78.0
+            let xd = xa + 8.0 + p[catalog.DRIP_DECAY.to_u64()] * 78.0
+            let xs = xd + 60.0
+            let xr = xs + 8.0 + p[catalog.DRIP_RELEASE.to_u64()] * 78.0
+            let level = p[catalog.DRIP_SUSTAIN.to_u64()]
+            plot(mut fb, c, VIEW_X, VIEW_T, VIEW_R, VIEW_B, 3.4, z.soft, a, 0.35, VIEW_B - 6.0) { x =>
+                let q = x - VIEW_X
+                let k = if q < xa { q / xa } else if q < xd { 1.0 - (1.0 - level) * (q - xa) / (xd - xa) } else if q < xs { level } else if q < xr { level * (1.0 - (q - xs) / (xr - xs)) } else { 0.0 }
+                VIEW_B - 6.0 - k * 100.0
+            }
+        }
+        catalog.DRIP_VIBRATO => plot(mut fb, c, VIEW_X, VIEW_T, VIEW_R, VIEW_B, 3.0, z.cool, a, 0.0, VIEW_MID) { x => VIEW_MID - sin_turn((x - VIEW_X) / w * 5.0) * (4.0 + v * 46.0) }
+        catalog.DRIP_GLIDE => plot(mut fb, c, VIEW_X, VIEW_T, VIEW_R, VIEW_B, 3.4, z.light, a, 0.0, VIEW_B) { x =>
+            let q = (x - VIEW_X) / w * 3.0
+            let at = std.f32.floor(q)
+            let from = GLIDE_STEPS[std.num.clamp(at.to_i32(), 0, 2).to_u64()]
+            let to = GLIDE_STEPS[std.num.clamp(at.to_i32() + 1, 0, 3).to_u64()]
+            VIEW_B - 14.0 - (to + (from - to) * std.f32.exp2(-(q - at) * w / 3.0 / (2.0 + v * 60.0) * 4.0)) * 88.0
+        }
+        catalog.DRIP_DRIVE => {
+            let push = 1.0 + v * v * 24.0
+            plot(mut fb, c, VIEW_X, VIEW_T, VIEW_R, VIEW_B, 3.4, z.warm, a, 0.2, VIEW_MID) { x => VIEW_MID - soft(sin_turn((x - VIEW_X) / w * 2.5) * push) * 46.0 }
+        }
+        catalog.DRIP_CRUSH => {
+            let steps = 24.0 - v * 21.0
+            plot(mut fb, c, VIEW_X, VIEW_T, VIEW_R, VIEW_B, 3.0, z.warm, a, 0.2, VIEW_MID) { x =>
+                let q = std.f32.floor((x - VIEW_X) / w * steps * 2.5) / steps / 2.5
+                VIEW_MID - std.f32.floor(sin_turn(q * 2.0) * steps * 0.5 + 0.5) / steps * 2.0 * 46.0
+            }
+        }
+        catalog.DRIP_CHORUS | catalog.DRIP_WOBBLE => {
+            let deep = v * 0.16
+            for k in 0..3 {
+                let way = k.to_f32() - 1.0
+                plot(mut fb, c, VIEW_X, VIEW_T, VIEW_R, VIEW_B, 2.6, if k == 0 { z.cool } else if k == 1 { z.light } else { z.hot }, a * (if k == 1 { 0.9 } else { 0.75 }), 0.0, VIEW_MID) { x =>
+                    let q = (x - VIEW_X) / w
+                    VIEW_MID - sin_turn(q * 2.5 + sin_turn(q) * deep * way * 2.4 + way * deep) * 38.0
+                }
+            }
+        }
+        catalog.DRIP_ECHO => for k in 0..8 {
+            let tall = 96.0 * std.f32.exp2(-k.to_f32() * (2.4 - v * 2.1))
+            if tall > 2.0 { fill_box(mut fb, c, VIEW_X + 6.0 + k.to_f32() * 40.0, VIEW_MID - tall * 0.5, 14.0, tall, 7.0, mix(z.light, z.cool, k.to_f32() / 7.0), a) }
+        }
+        catalog.DRIP_SPACE => {
+            let cx = (VIEW_X + VIEW_R) * 0.5
+            let s = c.s
+            for k in 1..7 {
+                let r = k.to_f32() * (6.0 + v * 20.0)
+                paint(mut fb, c.clip(VIEW_X, VIEW_T, w, VIEW_B - VIEW_T), cx - r - 3.0, VIEW_MID - r * 0.5 - 3.0, cx + r + 3.0, VIEW_MID + r * 0.5 + 3.0) { x, y =>
+                    let d = (length(x - cx, (y - VIEW_MID) * 2.2) - r).abs() - 1.6
+                    (z.cool, cover(d * 0.7, s) * (1.1 - k.to_f32() / 7.0) * (0.25 + v * 0.75) * a)
+                }
+            }
+            draw_drop(mut fb, c, cx, VIEW_MID - 10.0, 11.0, z.light, a)
+        }
+        catalog.DRIP_LEVEL => {
+            fill_box(mut fb, c, VIEW_X, VIEW_MID - 14.0, w, 28.0, 14.0, z.light, 0.12 * a)
+            fill_box(mut fb, c, VIEW_X, VIEW_MID - 14.0, 28.0 + (w - 28.0) * v, 28.0, 14.0, z.hot, a)
+            fill_circle(mut fb, c, VIEW_X + 14.0 + (w - 28.0) * v, VIEW_MID, 9.0, z.light, a)
+        }
+        // Whole steps: a drop for each, with the chosen one on.
+        _ => {
+            let count: i32 = if index == catalog.DRIP_EFFECTS { 2 } else if index == catalog.DRIP_PLAYING { 4 } else { 5 }
+            let at = (v * (count - 1).to_f32() + 0.5).to_i32()
+            for k in 0..count { draw_drop(mut fb, c, VIEW_X + w * (k.to_f32() + 0.5) / count.to_f32(), VIEW_MID + 10.0, if k == at { 20.0 } else { 9.0 }, if k == at { z.hot } else { z.soft }, if k == at { a } else { a * 0.5 }) }
+        }
+    }
+}

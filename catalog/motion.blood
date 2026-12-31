@@ -232,6 +232,7 @@ pub fn moves_with_notes(kind: u32, param: u32) -> bool {
         EKEYS => param == EK_LEVEL
         PIANOFORTE => param == PF_LEVEL
         BASSGUITAR => param == BG_LEVEL
+        PATCHWORK => param == PATCH_LEVEL
         SAMPLED => param == SAMPLED_TUNE
         // The ratio and the level of each operator.
         FM => param == FM_LEVEL || (param >= FM_OP && param < FM_UNISON && (param - FM_OP) % 6 < 2)
