@@ -154,8 +154,8 @@ priv fn Model.layer_item(m: Model, p: session.Project, t: session.Track) -> Opti
     for id in m.song.taken_from(t.id) { from.push(id) }
     let turning: Vec<session.Clip> = []
     for id in from {
-        if turning.is_empty() && p.clips.view_of().any({ c => c.track == id && !m.song.placed_wheels(c).is_empty() }) {
-            turning = [c.clone() for c in p.clips if c.track == id && m.song.holds_notes(c)]
+        if turning.is_empty() && p.clips.view_of().any({ c => c.track == id && c.mute.is_none() && !m.song.placed_wheels(c).is_empty() }) {
+            turning = [c.clone() for c in p.clips if c.track == id && c.mute.is_none() && m.song.holds_notes(c)]
         }
     }
     turning.sort_by { a, b => a.start.cmp(b.start) }
