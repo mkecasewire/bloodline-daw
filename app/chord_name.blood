@@ -191,7 +191,7 @@ pub fn chord_line(names: NoteNames, list: [notes.Note], origin: f64, from: f64, 
     let all = [n for n in list if !n.mute && origin + n.start < to && origin + n.start + n.length > from]
     all.sort_by { a, b => a.start.cmp(b.start) }
     let out = std.text.Builder.new()
-    let (last, bar) = ("", 0u64)
+    let (last, bar): (str, Option<i64>) = ("", .None)
     let sounding: Vec<notes.Note> = []
     let i = 0u64
     while i < all.len() {
@@ -210,11 +210,11 @@ pub fn chord_line(names: NoteNames, list: [notes.Note], origin: f64, from: f64, 
         let .Some(c) = name_held(held, key) else { continue }
         // Two notes of a melody are no chord.
         if c.name == last || c.name.contains("(no5)") { continue }
-        let now = std.f64.floor(meter.bars(first) + 0.001).to_u64() + 1
-        out.push_str(if bar == 0 { "Chords: bar $now " } else if now != bar { ", bar $now " } else { " " })
+        let now = meter.number(std.f64.floor(meter.bars(first) + 0.001).to_u64())
+        out.push_str(if bar.is_none() { "Chords: bar $now " } else if bar != .Some(now) { ", bar $now " } else { " " })
         out.push_str(names.shown(c.name))
         last = c.name.clone()
-        bar = now
+        bar = .Some(now)
     }
     out.to_str()
 }

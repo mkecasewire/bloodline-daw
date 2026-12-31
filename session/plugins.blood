@@ -315,6 +315,11 @@ pub fn Session.plugin_cells(s: Session) -> str {
                     let curves: Vec<Vec<Point>> = if x.once { [turns] } else { [turns.clone(), turns] }
                     moves.push(wheel_moves(param, curves, x.seconds(tempo), tempo))
                 }
+                if moves_controllers(d) {
+                    let alone = Project { bpm: tempo.clone(), key: s.p.key, ..empty_project() }
+                    let song = cycle_song(s, c, move alone, t, [e.clone() for e in t.effects if catalog.is_note_effect(e.kind)])
+                    add_moves(mut moves, style_lanes(d, note_rows(s.lists, song, Take {}, song.heard_ends())[0].clone()))
+                }
             }
             rows.push(CellRow { cell: x.id, track: c.track, seconds: x.seconds(tempo), once: x.once, moves, sound, bpm, stretching, preferred: bpm == preferred, playing: bpm == playing })
         }
@@ -376,8 +381,16 @@ pub fn Session.cycle_input(s: Session, cell: u32, device: u32, bpm: f64, mut out
         let seconds = x.seconds(alone.bpm) * rounds.to_f64() + RENDER_TAIL_S
         return write_plan(alone, s.samples, s.lists, s.curves, s.stretches, [Render { device: id, sample: FIRST_RENDER, seconds }], 1.0, true, Take {}, 0.0, false, [], mut out)
     }
+    let song = cycle_song(s, c, move alone, t, move effects)
+    write_plan(song, s.samples, s.lists, s.curves, s.stretches, [], 1.0, true, Take {}, 0.0, false, [], mut out)
+}
+
+// The song with only a cell on its track, twice if it repeats, as its instrument plays it.
+priv fn cycle_song(s: Session, c: Cell, move alone: Project, t: Track, move effects: Vec<Device>) -> Project {
+    let .Some(x) = c.clip else { return move alone }
+    let rounds: u64 = if x.once { 1 } else { 2 }
     alone.throws = s.p.throws
-    alone.tracks = [Track { instrument: outside_instrument(t.to_owned()), ..plain_track(c.track, TRACK, move effects) }]
+    alone.tracks = [Track { instrument: outside_instrument(t), ..plain_track(c.track, TRACK, move effects) }]
     let from = c.track
     if x.id.to_u64() >= LAYER_CELL {
         let (tracks, id) = cell_sources(s.p, c)
@@ -390,7 +403,7 @@ pub fn Session.cycle_input(s: Session, cell: u32, device: u32, bpm: f64, mut out
     for k in 0..rounds {
         alone.clips.push(clip_of(own, from, x.beats(alone.bpm) * k.to_f64()))
     }
-    write_plan(alone, s.samples, s.lists, s.curves, s.stretches, [], 1.0, true, Take {}, 0.0, false, [], mut out)
+    move alone
 }
 
 // The place of the last plugin in use before place `at` and its id, or the start of the chain.
@@ -424,7 +437,19 @@ pub fn Session.plugin_list(s: Session) -> str {
         let id = s.p.tracks[w.track].id
         for i in 0..rows.len() { if rows[i].instrument && rows[i].track == id { rows[i].moves.push(wheel_moves(w.param, [w.points.clone()], 0.0, s.p.bpm)) } }
     }
+    let led = [r.device for r in rows if r.instrument && s.device(r.device) is .Some(d) && moves_controllers(d)]
+    if !led.is_empty() {
+        let played = note_rows(s.lists, s.p, Take {}, s.p.heard_ends())
+        for i in 0..rows.len() {
+            if has(led, rows[i].device) && track_index(s.p, rows[i].track) is .Some(k) && s.p.tracks[k].instrument is .Some(d) { add_moves(mut rows[i].moves, style_lanes(d, played[k].clone())) }
+        }
+    }
     std.json.encode(rows)
+}
+
+// A wheel that the notes move themselves has the say.
+priv fn add_moves(mut moves: Vec<MoveRow>, more: Vec<MoveRow>) {
+    for m in more { if !moves.view_of().any({ x => x.setting == m.setting }) { moves.push(m.clone()) } }
 }
 
 priv fn feeds_output(p: Project, t: Track) -> bool {
@@ -605,7 +630,7 @@ priv fn chain_input(s: Session, p: Project, lists: Vec<NoteList>, track: u32, ef
     let lanes = [l.clone() for l in own if l.target != 0]
     let alone = empty_project()
     alone.bpm = p.bpm.clone()
-    alone.beats_per_bar = p.beats_per_bar.clone()
+    alone.beats_per_bar = p.beats_per_bar.from_start()
     alone.tuning = p.tuning.clone()
     alone.key = p.key
     alone.throws = p.throws

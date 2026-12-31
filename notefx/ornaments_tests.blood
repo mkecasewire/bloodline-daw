@@ -1,0 +1,142 @@
+/// Tests for Ornaments. One beat lasts 24,000 frames.
+namespace notefx
+
+// An ornament in the key of a song.
+priv fn decorated(settings: [(u32, f64)], tonic: u32, scale: u32) -> Effect {
+    let e = make(.Ornaments, settings)
+    assert e.follow([(SONG_HARMONY, [(0.0, Harmony { scale: scale_bits(tonic, scale), tonic }.word())])])
+    e
+}
+
+// What one key plays that is down for some beats, in time with the song at a sixteenth for each quick note.
+priv fn in_time(kind: f64, more: [(u32, f64)], key: u32, beats: f64) -> str {
+    let settings: Vec<(u32, f64)> = [(catalog.ORNAMENT_KIND, kind), (catalog.ORNAMENT_SPEED, 3.0)]
+    for x in more { settings.push(x) }
+    let e = decorated(settings, 0, 0)
+    canon_from(play(mut e, [on(0, key), off((beats * 24_000.0).to_u64(), key)], 240_000, 1000, true, 0, 0), 0.0)
+}
+
+test "a trill goes to the next note in the key of the song, or as many half steps as chosen" {
+    assert in_time(3.0, [], 60, 1.0) == "60:0.0+0.25 62:0.25+0.25 60:0.5+0.25 62:0.75+0.25"
+    assert in_time(3.0, [], 64, 0.5) == "64:0.0+0.25 65:0.25+0.25" && in_time(3.0, [], 71, 0.5) == "71:0.0+0.25 72:0.25+0.25"
+    assert in_time(3.0, [(catalog.ORNAMENT_SIDE, 1.0)], 60, 0.5) == "60:0.0+0.25 59:0.25+0.25"
+    assert in_time(3.0, [(catalog.ORNAMENT_DISTANCE, 1.0)], 60, 0.5) == "60:0.0+0.25 61:0.25+0.25"
+    // In E flat major E flat is beside D.
+    for (tonic, neighbour) in [(3u32, 63u32), (2, 64)] {
+        let e = decorated([], tonic, 0)
+        assert starts(play(mut e, [on(0, 62), off(4000, 62)], 9000, 128, true, 0, 0)) == [62u32, neighbour]
+    }
+    // Without a key of the song it is C major.
+    let plain = make(.Ornaments, [])
+    assert starts(second(mut plain, [on(0, 64), off(4000, 64)])) == [64u32, 65]
+}
+
+test "each ornament has its notes, and the last of them stays until the key goes up" {
+    assert in_time(0.0, [], 60, 2.0) == "62:0.0+0.25 60:0.25+1.75"
+    assert in_time(1.0, [], 60, 2.0) == "62:0.0+0.25 60:0.25+0.25 59:0.5+0.25 60:0.75+1.25"
+    assert in_time(1.0, [(catalog.ORNAMENT_SIDE, 1.0)], 60, 2.0) == "59:0.0+0.25 60:0.25+0.25 62:0.5+0.25 60:0.75+1.25"
+    assert in_time(2.0, [], 60, 2.0) == "60:0.0+0.25 62:0.25+0.25 60:0.5+1.5"
+    assert in_time(4.0, [], 60, 2.0) == "60:0.0+0.5 62:0.5+0.25 60:0.75+0.25 59:1.0+0.25 60:1.25+0.75"
+    // The note itself first, or its neighbour.
+    assert in_time(0.0, [(catalog.ORNAMENT_FIRST, 1.0)], 60, 2.0) == "60:0.0+0.25 62:0.25+0.25 60:0.5+1.5"
+    assert in_time(2.0, [(catalog.ORNAMENT_FIRST, 2.0)], 60, 2.0) == "62:0.0+0.25 60:0.25+0.25 62:0.5+0.25 60:0.75+1.25"
+    assert in_time(3.0, [(catalog.ORNAMENT_FIRST, 2.0)], 60, 0.75) == "62:0.0+0.25 60:0.25+0.25 62:0.5+0.25"
+    assert in_time(4.0, [(catalog.ORNAMENT_FIRST, 2.0)], 60, 2.0) == "62:0.0+0.25 60:0.25+0.5 59:0.75+0.25 60:1.0+1.0"
+}
+
+test "the notes of an ornament are together as long as the one played, and end with it" {
+    for kind in 0..5u32 { for first in 0..3u32 { for when in 0..3u32 { for speed in [0u32, 6] {
+        let settings: [(u32, f64); 6] = [
+            (catalog.ORNAMENT_KIND, kind.to_f64()), (catalog.ORNAMENT_FIRST, first.to_f64()), (catalog.ORNAMENT_WHEN, when.to_f64())
+            (catalog.ORNAMENT_SPEED, speed.to_f64()), (catalog.ORNAMENT_HARD, 0.5), (catalog.ORNAMENT_FASTER, 70.0)
+        ]
+        for length in [1u64, 1919, 1920, 1921, 24_000, 50_000] {
+            let e = decorated(settings, 0, 0)
+            let out = play(mut e, [on(100, 60), off(100 + length, 60)], 60_000, 4096, true, 0, 0)
+            // Each begins where the one before ends.
+            assert well_formed(out) && out[0].frame == 100 && out[out.len() - 1].frame == 100 + length
+            for i in 1..out.len() - 1 { if i % 2 == 1 { assert !out[i].on && out[i + 1].on && out[i].frame == out[i + 1].frame } }
+            assert !e.is_busy()
+        }
+    } } } }
+}
+
+test "free of the song an ornament is as fast as a printed one, or faster" {
+    let printed = ornaments.played(.Turn, 1.0, 120.0, 2, -1)
+    for (percent, part) in [(100.0f64, 1.0f64), (200.0, 0.5)] {
+        let e = decorated([(catalog.ORNAMENT_KIND, 1.0), (catalog.ORNAMENT_FREE, percent)], 0, 0)
+        let out = [x for x in play(mut e, [on(0, 60), off(24_000, 60)], 30_000, 128, true, 0, 0) if x.on]
+        let at = 0.0f64
+        for i in 0..4u64 {
+            assert out[i].pitch.to_i32() == 60 + printed[i].step && (out[i].frame.to_f64() - at * 24_000.0).abs() <= 1.0
+            at += printed[i].length * part
+        }
+    }
+}
+
+test "a trill with a slow start gets faster and then stays even" {
+    let e = decorated([(catalog.ORNAMENT_SPEED, 5.0), (catalog.ORNAMENT_FASTER, 100.0)], 0, 0)
+    let at = [x.frame for x in play(mut e, [on(0, 60), off(200_000, 60)], 210_000, 1000, true, 0, 0) if x.on]
+    assert at[1] == 9000
+    for i in 1..at.len() - 1 {
+        let (before, now) = (at[i] - at[i - 1], at[i + 1] - at[i])
+        assert if i < 12 { now < before } else { now >= 2999 && now <= 3001 }
+    }
+}
+
+test "only long notes, hard notes, or those beside the switch key get an ornament" {
+    let long: (u32, f64) = (catalog.ORNAMENT_WHEN, 1.0)
+    assert in_time(0.0, [long], 60, 1.0) == "60:0.0+1.0" && in_time(0.0, [long], 60, 2.0) == "60:0.0+1.0 62:1.0+0.25 60:1.25+0.75"
+    let hard: (u32, f64) = (catalog.ORNAMENT_WHEN, 2.0)
+    assert in_time(0.0, [hard, (catalog.ORNAMENT_HARD, 0.51)], 60, 1.0) == "60:0.0+1.0"
+    assert in_time(0.0, [hard, (catalog.ORNAMENT_HARD, 0.5)], 60, 1.0) == "62:0.0+0.25 60:0.25+0.75"
+    let e = decorated([(catalog.ORNAMENT_KIND, 0.0), (catalog.ORNAMENT_SPEED, 3.0), (catalog.ORNAMENT_WHEN, 3.0)], 0, 0)
+    // The switch counts for a note on its own frame, whatever their order, but not for one where it goes up.
+    let keys = [on(0, 60), on(24_000, 60), on(24_000, 36), off(48_000, 60), off(60_000, 36), on(60_000, 64), off(72_000, 64)]
+    assert canon_from(play(mut e, keys, 96_000, 1000, true, 0, 0), 0.0) == "60:0.0+1.0 62:1.0+0.25 60:1.25+0.75 64:2.5+0.5"
+}
+
+test "a held key goes on through a start, a jump and a stop, and nothing hangs when it goes up" {
+    for kind in 0..5u32 {
+        let e = decorated([(catalog.ORNAMENT_KIND, kind.to_f64())], 0, 0)
+        let all: Vec<Event> = []
+        let steps: [(f64, bool); 6] = [(0.0, false), (0.0, true), (4096.0 / 24_000.0, true), (8.0, true), (8.0, false), (8.0, false)]
+        for i in 0..6u64 {
+            let input: Vec<Event> = if i == 0 { [on(0, 60), on(0, 62)] } else if i == 5 { [off(9, 60), off(9, 62)] } else { [] }
+            assert e.process(input, Time { beat: steps[i].0, playing: steps[i].1 }, 4096)
+            for x in e.events() { all.push(Event { frame: x.frame + 4096 * i, ..x }) }
+            assert e.is_busy() == (i < 5)
+        }
+        assert well_formed(all) && all[all.len() - 1].frame == 5 * 4096 + 9
+    }
+}
+
+test "at the ends of the keyboard a note stays plain" {
+    for key in [0u32, 127] {
+        let e = decorated([], 0, 0)
+        assert play(mut e, [on(0, key), off(9000, key)], 12_000, 128, true, 0, 0) == [on(0, key), off(9000, key)]
+    }
+}
+
+test "a free trill keeps its remaining milliseconds when the tempo halves, a timed one keeps its beats" {
+    for speed in [0.0f64, 5.0] {
+        let e = make(.Ornaments, [(catalog.ORNAMENT_SPEED, speed)])
+        // Halfway through the first free note, 40 ms into an 80 ms step.
+        assert e.process([on(0, 60)], Time { bpm: 120.0, playing: true }, 1920)
+        assert e.process([], Time { bpm: 60.0, beat: 0.08, playing: true }, 4096)
+        let at = if speed == 0.0 { 1920u64 } else { 2160 }
+        assert e.events().len == 2 && e.events()[1] == on(at, 62)
+        if speed == 0.0 {
+            assert e.process([], Time { bpm: 60.0, beat: 0.08 + 4096.0 / RATE, playing: true }, 4096)
+            assert e.events().len == 2 && e.events()[1] == on(1664, 60)
+        }
+    }
+}
+
+test "the switch key of an ornament can move away and back while the old key goes up" {
+    let e = make(.Ornaments, [(catalog.ORNAMENT_WHEN, 3.0), (catalog.ORNAMENT_KIND, 0.0)])
+    assert e.process([on(0, 36)], Time {}, 128)
+    assert e.set(catalog.ORNAMENT_KEY, 37.0) && e.process([off(0, 36)], Time {}, 128)
+    assert e.set(catalog.ORNAMENT_KEY, 36.0) && e.process([on(0, 60), off(99, 60)], Time {}, 128)
+    assert e.events().len == 2 && e.events()[0] == on(0, 60) && !e.is_busy()
+}

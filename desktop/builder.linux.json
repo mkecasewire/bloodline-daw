@@ -1,0 +1,58 @@
+{
+  "appId": "io.github.mkecasewire.bloodline",
+  "directories": { "output": "../out/desktop", "buildResources": "linux" },
+  "extraMetadata": { "desktopName": "bloodline.desktop" },
+  "files": ["*.cjs", "!check.cjs", "!*.test.cjs", "!*.spec.cjs", "package.json", "!**/*.{map,ts,tsx,pem,key,pfx,p12}", "!**/{test,tests,__tests__}/**"],
+  "extraResources": [
+    {
+      "from": "../dist",
+      "to": "site",
+      "filter": ["**/*", "!**/*.{map,blood,pem,key,pfx,p12,cpp,h,hpp,c,cc,ts,tsx,ps1,nsh}", "!**/*.test.*", "!**/node_modules/**"]
+    },
+    {
+      "from": "../out/companion-linux/bloodline-companion",
+      "to": "companion",
+      "filter": ["BloodlineCompanion"]
+    }
+  ],
+  "afterPack": "./licences.mjs",
+  "electronFuses": {
+    "runAsNode": false,
+    "enableNodeOptionsEnvironmentVariable": false,
+    "enableNodeCliInspectArguments": false
+  },
+  "toolsets": { "appimage": "1.0.3" },
+  "publish": { "provider": "generic", "url": "https://github.com/mkecasewire/bloodline-daw/releases/download/app/" },
+  "linux": {
+    "target": ["AppImage", "deb"],
+    "executableName": "bloodline",
+    "syncDesktopName": true,
+    "icon": "../out/linux-icons",
+    "category": "AudioVideo;Audio;Music;Sequencer",
+    "maintainer": "Bloodline contributors",
+    "fileAssociations": [
+      { "ext": "bloodline", "mimeType": "application/x-bloodline", "description": "Bloodline song" },
+      { "ext": "bloodbackup", "mimeType": "application/x-bloodbackup", "description": "Bloodline backup" }
+    ],
+    "mimeTypes": [
+      "application/x-ableton-live-set", "application/x-reaper-project", "application/x-dawproject",
+      "application/x-fl-studio-project", "audio/midi", "audio/x-midi", "audio/vnd.wave",
+      "audio/x-wav", "audio/flac", "audio/mpeg", "audio/x-aiff"
+    ]
+  },
+  "appImage": { "artifactName": "Bloodline-${version}-x86_64.AppImage" },
+  "deb": {
+    "artifactName": "Bloodline-${version}-amd64.deb",
+    "executableArgs": ["%F"],
+    "depends": [
+      "libc6 (>= 2.35)", "libstdc++6 (>= 12)", "libgcc-s1", "libgtk-3-0 | libgtk-3-0t64",
+      "libglib2.0-0 | libglib2.0-0t64", "libatk1.0-0 | libatk1.0-0t64",
+      "libatk-bridge2.0-0 | libatk-bridge2.0-0t64", "libatspi2.0-0 | libatspi2.0-0t64",
+      "libasound2 | libasound2t64", "libcups2 | libcups2t64", "libcairo2", "libdbus-1-3",
+      "libdrm2", "libexpat1", "libgbm1", "libnotify4", "libnspr4", "libnss3", "libpango-1.0-0",
+      "libsecret-1-0", "libuuid1", "libx11-6", "libxcb1", "libxcomposite1", "libxdamage1",
+      "libxext6", "libxfixes3", "libxkbcommon0", "libxrandr2", "libxss1", "libxtst6",
+      "desktop-file-utils", "shared-mime-info", "xdg-utils"
+    ]
+  }
+}

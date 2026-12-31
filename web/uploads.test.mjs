@@ -318,3 +318,53 @@ test('a seek across three recordings keeps the playing piece and lookahead ahead
   assert.deepEqual(resident, new Set(['3/6', '3/7']))
   assert.deepEqual(dropped, ['3/5'])
 })
+
+test('removed pending clips are excluded from missing until re-added', async () => {
+  let resolveLoad
+  const uploads = createUploads({
+    read: () => new Promise((resolve) => { resolveLoad = resolve }),
+    playhead: () => 0,
+    send: async () => ({ ok: true }),
+    clock: () => 100,
+  })
+  uploads.want(new Map([[7, [clip(0, 0, 1)]]]), assert.fail)
+  assert.deepEqual(uploads.missing(0), [{ id: 7, there: 0 }])
+  uploads.want(new Map(), assert.fail)
+  assert.deepEqual(uploads.missing(0), [])
+  uploads.want(new Map([[7, [clip(0, 0, 1)]]]), assert.fail)
+  assert.deepEqual(uploads.missing(0), [{ id: 7, there: 0 }])
+  resolveLoad?.(null)
+  await settled()
+})
+
+
+test('the start of the loop is needed soon when playback is about to jump back to it, and is waited for', async () => {
+  const written = [], answers = []
+  const uploads = createUploads({
+    readers: 1,
+    // Whoever reads only what follows the playhead never gets the rest.
+    load: async (id, soon) => {
+      if (!soon) return new Promise(() => {})
+      const at = Math.floor(soon[0]) * CHUNK
+      return { rate: RATE, frames: 90 * CHUNK, at, channels: [new Float32Array(Math.ceil(soon[1]) * CHUNK - at)] }
+    },
+    request: (message) => message.type === 'begin' ? Promise.resolve({ ok: true }) : new Promise((resolve) => {
+      written.push(message.at / CHUNK)
+      answers.push(() => resolve({ ok: true }))
+    }),
+    playhead: () => 70,
+    loop: () => ({ start: 0, end: 70.1 }),
+    makeRoom: assert.fail,
+  })
+  uploads.want(new Map([[7, [clip(0, 0, 90)]]]), assert.fail)
+  await settled()
+  assert.deepEqual(written, [70, 0])
+  answers.shift()()
+  for (let i = 0; i < 30 && uploads.missing(70).length; i++) {
+    await settled()
+    answers.shift()?.()
+    await settled()
+  }
+  assert.deepEqual(uploads.missing(70), [])
+  for (const second of [0, 5, 9, 70, 75, 80]) assert(written.includes(second), `second ${second} came first`)
+})

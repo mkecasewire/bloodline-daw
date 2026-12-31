@@ -284,7 +284,7 @@ pub fn Model.launch_answer(mut m: Model, code: u32) {
     }
     m.notice = match code {
         4 => "That is not ready to play yet. Try again."
-        5 => "A recording is still loading, or missing from this browser. Try again in a moment."
+        5 => "A recording is still loading, or missing here. Try again in a moment."
         6 => "Too late to cancel: it has already started."
         7 => "Nothing is playing. Press Go on a cell or a row to start."
         // 0 shows in the grid, 2 gave way to a newer command, and the host reports a stopped engine itself.
@@ -951,8 +951,10 @@ pub fn draw_start(mut v: ui.View<Msg>, m: Model) {
     group(mut v, "start") { mut v =>
         for (start, text, label) in [(Start.Now, "Now", "Start cells at once"), (.Beat, "Beat", "Start cells on the next beat"), (.Bar, "Bar", "Start cells on the next bar")] {
             let on = m.launch.start == start
-            value_button(mut v, text, label, text, if on { .On } else { .Plain }, if start is .Now { 48.0 } else { 47.0 }, 22.0,
-                ui.Font.aligned(11.0, 0, .Center), Msg.Launcher { act: .Start { start } })
+            value_button_with(mut v, text, label, text, if on { .On } else { .Plain }, if start is .Now { 48.0 } else { 47.0 }, 22.0,
+                ui.Font.aligned(11.0, 0, .Center), Msg.Launcher { act: .Start { start } }) { mut v =>
+                    teach(mut v, m, .Bar { button: .LaunchTime }, 0, text)
+                }
         }
     }
 }

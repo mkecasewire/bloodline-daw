@@ -265,9 +265,9 @@ function picture(room, on) {
 /** What to read about the output that a room belongs to. `output` is where the sound goes, null if that is not known. */
 export function whereWords(room, output, here) {
   if (here) return output ? `Measured with ${output.name}. With another output it is off.`
-    : 'The browser does not say which output you hear, so switch this off yourself for headphones. “Show my devices” in Preferences: Audio can change that.'
+    : 'Bloodline cannot tell which output you hear, so switch this off yourself for headphones. “Show my devices” in Preferences: Audio can change that.'
   return (room.output ? `Measured with ${room.output.name}.` : 'It is not known with which output this was measured.') +
-    (output ? ` The sound goes to ${output.name} now.` : ' The browser does not say where the sound goes now.')
+    (output ? ` The sound goes to ${output.name} now.` : ' Bloodline cannot tell where the sound goes now.')
 }
 
 const goodCurves = (curves) => Array.isArray(curves) && curves.length === 2 &&

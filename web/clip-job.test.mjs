@@ -381,6 +381,34 @@ test('the wasm host can read a clip and replace it without placing a second clip
   assert.deepEqual(save().project.clips, [{ ...clip, sample: fresh, offset: 0.25, dur: 0.5 }])
 })
 
+test('a message goes away when a tool works again', async (t) => {
+  const taken = []
+  const { jobs, workers, errors } = setup(t, { forget: (message) => taken.push(message) })
+  jobs.start(request)
+  await new Promise(setImmediate)
+  workers[0].send({ error: 'No hum', nothing: true })
+  assert.deepEqual([errors, taken], [['No hum'], []])
+  const started = jobs.start(request)
+  await new Promise(setImmediate)
+  const { channels, offset, dur } = workers[1].input
+  workers[1].send({ channels, offset, dur })
+  assert.equal(await started, true)
+  assert.deepEqual(taken, ['No hum'])
+})
+
+test('the original under covered places is worked on instead of what the clip plays', async (t) => {
+  const original = { rate: 8000, channels: [new Float32Array(400).fill(0.25), new Float32Array(400).fill(0.25)] }
+  const { jobs, workers, stored } = setup(t, { sample: async (id) => id === 5 ? original : null })
+  const started = jobs.start({ ...request, part: { from: 0, dur: 0.05, name: 'Voice', others: true, sample: 5 } })
+  await new Promise(setImmediate)
+  const { input } = workers[0]
+  assert.deepEqual([input.offset, input.dur, input.channels[0].length, input.channels[0][0]], [0, 0.05, 400, 0.25])
+  workers[0].send({ channels: input.channels, offset: 0, dur: 0.05 })
+  assert.equal(await started, true)
+  assert.equal(await jobs.apply(), true)
+  assert.equal(stored.get(8).channels[0].length, 400)
+})
+
 test('a new recording has the name of its track in front', async (t) => {
   const { jobs, imported } = setup(t)
   globalThis.Worker = WebWorker

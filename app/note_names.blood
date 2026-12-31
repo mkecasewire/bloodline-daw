@@ -57,7 +57,8 @@ pub fn NoteNames.usual(x: NoteNames, typed: str) -> str {
 priv fn NoteNames.usual_part(x: NoteNames, text: str) -> str {
     let small = std.text.lower(text)
     if x.way is .Syllables {
-        for (syllable, usual) in SYLLABLES { if small.starts_with(syllable) { return "$usual${text[syllable.len()..]}" } }
+        // In Fadd9 the note is F: nothing that begins with "dd" follows a note.
+        for (syllable, usual) in SYLLABLES { if small.starts_with(syllable) && !small.starts_with("fadd") { return "$usual${text[syllable.len()..]}" } }
     }
     if x.way is .German && small.starts_with("h") { return "B${text[1..]}" }
     // Bb is what others write for the German B.
@@ -70,6 +71,39 @@ pub fn NoteNames.chord(x: NoteNames, c: session.SongChord) -> str { x.shown(if x
 
 /// Reads a chord as it is shown.
 pub fn NoteNames.parse_chord(x: NoteNames, text: str) -> Option<session.SongChord> { session.parse_chord(x.usual(text)) }
+
+/// The name of an undo step, whose chords have their usual names, as it is shown.
+pub fn NoteNames.step(x: NoteNames, usual: str) -> str {
+    for did in ["Add chord ", "Move chord ", "Delete chord ", "Change chord "] {
+        if !usual.starts_with(did) { continue }
+        let rest = usual[did.len()..].clone()
+        let chords = rest.split(" to ")
+        return "$did${std.text.join([if session.parse_chord(c) is .Some(found) { x.chord(found) } else { c.clone() } for c in chords], " to ")}"
+    }
+    usual.clone()
+}
+
+/// A text with the chords in brackets, such as "[Am]Paper boats", as they are shown. A line that is all in brackets names a part.
+pub fn NoteNames.shown_line(x: NoteNames, usual: str) -> str { renamed_line(usual, { name => if is_chord_name(name) { x.shown(name) } else { name.clone() } }) }
+
+/// The same text as a person typed it, with the usual names of its chords.
+pub fn NoteNames.usual_line(x: NoteNames, typed: str) -> str {
+    if x.way is .Letters { return typed.clone() }
+    renamed_line(typed, { name => if is_chord_name(x.usual(name)) { x.usual(name) } else { name.clone() } })
+}
+
+priv fn renamed_line(text: str, called: |str| -> str) -> str {
+    if !text.contains("[") || sheet_part_name(text).is_some() { return text.clone() }
+    let parts = text.split("[")
+    let out = std.text.Builder.new()
+    out.push_str(parts[0])
+    for part in parts[1..parts.len()] {
+        out.push_str("[")
+        let halves = part.split("]")
+        if halves.len() > 1 { out.push_str(called(halves[0])); out.push_str(part[halves[0].len()..]) } else { out.push_str(part) }
+    }
+    out.to_str()
+}
 
 /// The pitch a name such as F#3 or Bb2 stands for.
 pub fn NoteNames.parse_pitch(x: NoteNames, text: str) -> Option<i32> {

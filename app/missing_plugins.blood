@@ -241,7 +241,7 @@ priv fn likeness(x: Lost, k: Known) -> u64 {
 }
 
 priv const OWN_SIGNS: [(str, u32); 108] = [
-    ("barberpole", catalog.ENDLESS),
+    ("barberpole", catalog.ENDLESS)
     ("tapestop", catalog.STOPPER), ("vinylstop", catalog.STOPPER)
     ("looper", catalog.LOOPER)
     ("sustainer", catalog.SINGBACK)

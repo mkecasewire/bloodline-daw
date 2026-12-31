@@ -132,21 +132,20 @@ fn Model.player_at(m: Model, track: u32) -> Option<u64> {
 
 /// The tracks whose notes are recorded now, in the song or into a cell.
 fn Model.note_tracks(m: Model) -> Vec<u32> {
-    if m.cell_taking() { return if m.cell_take.keys is .Some(p) { [p.track] } else { [] } }
+    if m.cell_taking() { return m.cell_take.note_tracks() }
     if m.rec.stage is .CountIn | .Running { [h.track for h in m.rec.hands] } else { [] }
 }
 
 /// A key went down or up at a second of the take, as the player heard the song. Before its start it is negative. With `repeats`
 /// it is a hit of a held key, which lies on a line of the song. `track` says who played it, 0 for the first of those that are recorded.
 pub fn Model.take_note(mut m: Model, at: f64, pitch: u32, velocity: f64, on: bool, repeats: bool = false, track: u32 = 0) -> bool {
-    if m.cell_taking() { return (track == 0 || m.note_tracks().contains(track)) && m.cell_note(at, pitch, velocity, on, repeats) }
+    if m.cell_taking() { return m.cell_note(at, pitch, velocity, on, repeats, track) }
     let i = m.player_at(track) ?? return false
     if !(at.abs() <= LONGEST_TAKE) || pitch > 127 || !(velocity >= 0.0 && velocity <= 1.0) { return false }
     let key = pitch.to_i32()
     for p in mut m.rec.hands[i].played { if p.pitch == key && p.to.is_none() { p.to = .Some(std.f64.max(at, p.from)) } }
     m.stale = true
-    // Only the first of several players erases, so that nobody else loses what they play meanwhile.
-    if (i == 0 && m.erase_key(at, key, on)) || !on { return true }
+    if m.erase_key(i, at, key, on) || !on { return true }
     if m.rec.hands[i].played.len() >= MOST_PLAYED { return false }
     m.rec.hands[i].played.push(Played { from: at, pitch: key, velocity, repeats })
     true
@@ -156,7 +155,7 @@ pub fn Model.take_note(mut m: Model, at: f64, pitch: u32, velocity: f64, on: boo
 /// take counts from its start.
 pub fn Model.take_wheels(mut m: Model, at: f64, bend: f64, modulation: f64, pressure: f64, track: u32 = 0) -> bool {
     if !(at.abs() <= LONGEST_TAKE) || !(bend.abs() <= 1.0) || !(modulation >= 0.0 && modulation <= 1.0) || !(pressure >= 0.0 && pressure <= 1.0) { return false }
-    if m.cell_taking() { return (track == 0 || m.note_tracks().contains(track)) && m.cell_wheels(Turned { at, bend, modulation, pressure }) }
+    if m.cell_taking() { return m.cell_wheels(Turned { at, bend, modulation, pressure }, track) }
     let i = m.player_at(track) ?? return false
     if m.rec.hands[i].turned.len() >= MOST_TURNED { return false }
     m.rec.hands[i].turned.push(Turned { at, bend, modulation, pressure })
@@ -250,7 +249,7 @@ struct Rounds { bent: bool = false, all: bool = false, held: bool = true }
 
 // The same, and the first round it has.
 priv fn kept_rounds(m: Model, h: Hand, whole: f64, how: Rounds) -> (session.PlayedNotes, u64) {
-    let lines = m.fine_lines()
+    let lines = m.played_lines()
     let step = if m.rec.on_grid { lines.step(m.rec.from) } else { 0.0 }
     let marked = m.song.between().is_some()
     let (lo, hi) = { let (a, b) = m.take_span(); (a - m.rec.from, b - m.rec.from) }

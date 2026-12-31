@@ -84,8 +84,9 @@ function descriptor(tag, ...parts) {
   return join(bytes(tag), size, body)
 }
 
-function sampleEntry(rate, bitrate, config, channels) {
-  const decoder = descriptor(4, bytes(0x40, 0x15, 0, 0x20, 0), uint(bitrate), uint(bitrate), descriptor(5, config))
+/** How a player decodes the sound: AAC with its `config`, or MP3 without one. */
+export function sampleEntry(rate, bitrate, config, channels) {
+  const decoder = descriptor(4, bytes(config ? 0x40 : 0x6b, 0x15, 0, 0x20, 0), uint(bitrate), uint(bitrate), config ? descriptor(5, config) : [])
   const esds = full('esds', descriptor(3, word(1), bytes(0), decoder, descriptor(6, bytes(2))))
   return box('mp4a', zeros(6), word(1), zeros(8), word(channels), word(16), zeros(4), word(rate), word(0), esds)
 }
@@ -349,7 +350,7 @@ export async function available() {
 export async function encode(mix, rate, { format, bitrate = 128000, title = '', tags = { title } }, onProgress = () => {}, signal) {
   signal?.throwIfAborted()
   if (format !== 'mp3' && format !== 'opus' && format !== 'aac') throw Error('Choose MP3, Opus or AAC')
-  if (format !== 'mp3' && typeof AudioEncoder === 'undefined') throw Error('This browser cannot encode compressed audio')
+  if (format !== 'mp3' && typeof AudioEncoder === 'undefined') throw Error('Bloodline cannot encode compressed audio')
   if (!Number.isInteger(rate) || rate < 8000 || rate > 192000 || !Number.isSafeInteger(mix.frames) ||
       mix.frames <= 0 || !Number.isFinite(mix.peak)) throw Error('Invalid mix or sample rate')
   if (mix.blocks.some(([left, right]) => !left.length || left.length !== right.length) ||
@@ -373,7 +374,7 @@ export async function encode(mix, rate, { format, bitrate = 128000, title = '', 
   }
   const { sampleRate } = config
   if (!(await AudioEncoder.isConfigSupported(config)).supported) {
-    throw Error('This browser cannot encode ' + format + ' at this bit rate')
+    throw Error('Bloodline cannot encode ' + format + ' at this bit rate')
   }
   const frames = Math.max(1, Math.round((mix.frames * sampleRate) / rate))
   if (frames > 0xffffffff - 5120) throw Error('The mix is too long')

@@ -276,7 +276,7 @@ test "the first three presets keep a decaying harmonic within 6 dB" {
             play(mut d, mut l[up..], mut r[up..], 128)
         }
         let change = db(std.f64.sqrt(power(l) / len.to_f64())) - dry
-        assert change <= 6.0 && peak(l) <= SB_BOUND * 0.5
+        assert std.f64.abs(change) <= 6.0 && peak(l) <= SB_BOUND * 0.5
     }
 }
 

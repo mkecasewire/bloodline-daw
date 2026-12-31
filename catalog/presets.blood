@@ -220,8 +220,8 @@ pub fn preset_count(kind: u32) -> u32 {
         AROUND => AROUND_SOUNDS.len().to_u32()
         STRIP => CHANNEL_STRIP_SOUNDS.len().to_u32()
         AMPCAP => AMP_CAPTURE_SOUNDS.len().to_u32()
-        DEEP => DEEP_END_SOUNDS.len().to_u32()
         SINGBACK => SING_BACK_SOUNDS.len().to_u32()
+        DEEP => DEEP_END_SOUNDS.len().to_u32()
         VOLUME_SHAPE => VSHAPE_SOUNDS.len().to_u32()
         BODY => BODY_SOUNDS.len().to_u32()
         LEVELLER => STEADY_LEVEL_SOUNDS.len().to_u32()
@@ -258,12 +258,17 @@ pub fn preset_count(kind: u32) -> u32 {
         CHOIR => VOICES_SOUNDS
         WINDS => WINDS_PRESETS.len().to_u32()
         REEDBOX => REEDBOX_SOUNDS.len().to_u32()
+        STRINGS_SECTION => SECTION_SOUNDS.len().to_u32()
         BLOODSYNTH => BLOODSYNTH_SOUNDS.len().to_u32()
         DRIP => DRIP_SOUNDS.len().to_u32()
         SIX => (SIX_SOUNDS.len() + SIX_MORE.len()).to_u32()
         VECTOR => VECTOR_SOUNDS
         EKEYS => EKEYS_SOUNDS.len().to_u32()
+        PATCHWORK => PATCH_SOUNDS
         PIANOFORTE => PIANOFORTE_SOUNDS.len().to_u32()
+        STRUMMED => STRUM_SOUNDS
+        BASSGUITAR => BASSGUITAR_PRESETS.len().to_u32()
+        PIPES => PIPES_SOUNDS.len().to_u32()
         ACID => ACID_PRESETS.len().to_u32()
         DRUM_SYNTH => SYNTH_KITS.len().to_u32()
         ACOUSTIC_KIT => ACOUSTIC_PRESETS.len().to_u32()
@@ -283,6 +288,8 @@ pub fn first_preset(kind: u32, index: u32) -> Option<Preset> {
     if kind == NOTE_PATTERN { return pattern_preset(index) }
     if kind == PHASEBEND { return .Some(phase_bend_preset(index)) }
     if kind == VECTOR { return .Some(vector_preset(index)) }
+    if kind == STRUMMED { return .Some(strummed_preset(index)) }
+    if kind == PATCHWORK { return .Some(patchwork_preset(index)) }
     if kind == TRANSITIONS { return .Some(transition_preset(index)) }
     if kind == CHOIR { return .Some(voices_preset(index)) }
     if kind == DRUM_SYNTH { return .Some(drum_synth_preset(index)) }
@@ -483,6 +490,18 @@ pub fn first_preset(kind: u32, index: u32) -> Option<Preset> {
     }
     if kind == PIANOFORTE {
         let p = PIANOFORTE_SOUNDS[i]
+        return .Some(Preset { name: p.name.clone(), values: p.values[0..p.values.len()].to_vec() })
+    }
+    if kind == STRINGS_SECTION {
+        let p = SECTION_SOUNDS[i]
+        return .Some(Preset { name: p.name.clone(), values: p.values[0..p.values.len()].to_vec() })
+    }
+    if kind == BASSGUITAR {
+        let p = BASSGUITAR_PRESETS[i]
+        return .Some(Preset { name: p.name.clone(), values: p.values[0..p.values.len()].to_vec() })
+    }
+    if kind == PIPES {
+        let p = PIPES_SOUNDS[i]
         return .Some(Preset { name: p.name.clone(), values: p.values[0..p.values.len()].to_vec() })
     }
     if kind == REEDBOX {
