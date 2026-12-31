@@ -257,6 +257,25 @@ highest one counts as the melody. Switch on **On a new track** to have the voice
 same instrument and effects. Notes that you did not select stay as they are, and the voices keep off their keys while they sound.
 For a cell of the launcher they always stay in the cell.
 
+## Let a melody answer itself
+
+Open **FX** on an instrument track, press **+ Add** and choose **Notes: Canon**. Play one line, and other voices come after it with
+the same line, as in a round. It works for clips, the launcher and what you play. The clips keep only the notes you wrote.
+
+Each of the three voices has four settings, and is silent while its **Level** is 0%:
+
+- **Delay** is how many beats it comes later.
+- **Steps** is how much higher or lower it plays, in steps of the key of the song: 2 is a third up, 4 a fifth, 7 an octave, and 0 the
+  same notes. Without a key of the song it counts in C major.
+- **Line** plays the line **As it is**, **Upside down** around its first note, or **Half as fast** with notes twice as long.
+
+A new line begins after a pause of two beats. A voice that is half as fast takes the first 32 beats of each line, so that it does not
+fall further and further behind. **Fit the chords** moves notes of the voices that rub against a chord of the song to the nearest
+note of that chord. Clips in the launcher have no place in the song, so there only the key counts.
+
+The voices end with **Stop**, and in the launcher with the end of their clip. In the arrangement they go on after the last clip until
+they are done.
+
 ## Choose which notes play, or hold them
 
 Open **FX** on an instrument track, press **+ Add** and choose **Notes: Which notes**. It works for clips, the launcher and
