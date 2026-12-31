@@ -21,7 +21,11 @@ priv fn waiting(takes: bool) -> (Rig, u32, u32) {
 
 priv fn pair(mut r: Rig, seconds: f64) -> [u32; 2] { [sample(mut r.m, "one", seconds), sample(mut r.m, "two", seconds)] }
 
-priv fn piece_starts(r: Rig, track: u32) -> str { std.text.join(["${short_number(c.start, 2)}" for c in r.m.song.project().clips if c.track == track], " ") }
+priv fn piece_starts(r: Rig, track: u32) -> str {
+    let all = [c.start for c in r.m.song.project().clips if c.track == track]
+    all.sort_by { a, b => a.cmp(b) }
+    std.text.join([short_number(x, 2) for x in all], " ")
+}
 
 test "three pieces become three clips one after the other on each armed track, each from a bar line" {
     let (r, a, b) = waiting(false)
