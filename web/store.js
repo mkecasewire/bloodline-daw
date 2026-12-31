@@ -15,6 +15,7 @@ const PROJECT_KEY = 'current'
 const HISTORY_KEY = 'history'
 const SONGS_KEY = 'songs'
 const FIRST = 1
+const PLUGINS_KEY = 'plugin-sounds'
 const FLAC_KEY = 'flac-checked'
 // The song as the update to several songs found it: its JSON, history and versions. Its audio is kept as well.
 const BACKUP_KEY = 'before-songs'
@@ -1619,6 +1620,18 @@ export async function openStore(report, now = Date.now, wanted, { flac, askToKee
       return readable(reads)
     }),
 
+    // Optional plugin audio stays with this song alone. References to local
+    // renders use the ordinary evictable render cache, never a second PCM copy.
+    pluginSounds: (id = song) => enqueue(async () => db && await transaction(db, 'readonly',
+      (projects) => projects.get(songKey(PLUGINS_KEY, id)))),
+    keepPluginSounds: (id, update) => enqueue(async () => {
+      if (!db || !writable || id !== song) return
+      await transaction(db, 'readwrite', (projects) => {
+        const key = songKey(PLUGINS_KEY, id)
+        projects.get(key).onsuccess = ({ target }) => projects.put(update(target.result ?? []), key)
+      })
+    }),
+
     /** The saved JSON of any song. */
     readSong: (id) => enqueue(() => readWhole((done, projects) => {
       projects.get(songKey(HISTORY_KEY, id)).onsuccess = ({ target: { result: history } }) => {
@@ -1656,6 +1669,8 @@ export async function openStore(report, now = Date.now, wanted, { flac, askToKee
             if (!saved.result || !target.result) return
             const to = list.next++
             const json = renamed(saved.result, `${row.name} copy`)
+            const sounds = projects.get(songKey(PLUGINS_KEY, id))
+            sounds.onsuccess = () => { if (sounds.result) projects.put(sounds.result, songKey(PLUGINS_KEY, to)) }
             projects.put(json, songKey(PROJECT_KEY, to))
             list.songs.push({ id: to, changed: now(), ...describe(json, projects, to) })
             projects.put(list, SONGS_KEY)
@@ -1696,6 +1711,7 @@ export async function openStore(report, now = Date.now, wanted, { flac, askToKee
         forgetIndex(projects, id)
         projects.delete(songKey(HISTORY_KEY, id))
         projects.delete(songKey(FLAC_KEY, id))
+        projects.delete(songKey(PLUGINS_KEY, id))
         if (id === FIRST) projects.delete(BACKUP_KEY)
         dropLeft(id)
         list.songs = list.songs.filter((x) => x !== row)
@@ -1710,7 +1726,7 @@ export async function openStore(report, now = Date.now, wanted, { flac, askToKee
      * song before as it is once the audio is stored, so that it keeps what was changed meanwhile. In a page that cannot
      * save, it all stays in memory.
      */
-    openProject: (json, samples, progress = () => {}, latest = () => null) => swap(async () => {
+    openProject: (json, samples, progress = () => {}, latest = () => null, plugins) => swap(async () => {
       if (!db) {
         history = blankHistory()
         unsaved.clear()
@@ -1731,6 +1747,7 @@ export async function openStore(report, now = Date.now, wanted, { flac, askToKee
             next.snapshot = undefined
             next.links = new Map(audio.map(([id]) => [id, audioKey(next, id)]))
             projects.put(json, songKey(PROJECT_KEY, song))
+            if (plugins?.length) projects.put(plugins, songKey(PLUGINS_KEY, song))
             putSamples(stored, audio.map(([id, sample]) => [next.links.get(id), sample]), progress)
           }, undefined, json)
           current = json

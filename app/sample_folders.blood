@@ -375,7 +375,7 @@ pub fn Model.list_marked(m: Model, mut rows: Vec<BuiltinRow>) {
 pub fn Model.list_own(m: Model, words: [str], mut rows: Vec<BuiltinRow>) {
     let mine: Vec<u32> = []
     for s in m.own.book.sounds {
-        let text = std.text.lower("${s.name} my sounds")
+        let text = std.text.lower("${s.name} ${s.folder} ${s.tags} my sounds")
         if words.all({ w => text.contains(w) }) { mine.push(s.id) }
     }
     if !mine.is_empty() {
@@ -474,8 +474,9 @@ pub fn draw_own(mut v: ui.View<Msg>, m: Model, id: u32) {
         write(mut v, s.name, 30.0, 5.0, FILES_W - 40.0, 14.0, TEXT, ui.Font.sized(11.0, 0))
         let clear = invisible(mut v)
         v.button_box("press", s.name, .Fill, .Fill, clear, Msg.Builtin { msg: .Folders { msg: .Own { id } } })
-        v.describe(0, "Puts it on the track whose instrument or effects are open")
+        v.describe(0, "Drag to a track or click to use it on the open track")
         list_keys(mut v)
+        v.on_input(|move e| { pointer(m, e, .OwnSound { id }) })
     }
 }
 

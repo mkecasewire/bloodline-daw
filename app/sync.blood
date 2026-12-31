@@ -115,15 +115,17 @@ pub fn sync_page(mut v: ui.View<Msg>, s: Sync) {
         note(mut v, "Following ${s.following}.", y)
         y += 18.0
     } else {
-        note(mut v, "Send clock to outputs, or follow one input. Never both on the same device.", y)
+        note(mut v, "Send clock to outputs, or follow another device.", y)
         y += 18.0
     }
     let rows_y = y + 34.0
+    let out_y = rows_y + 18.0 + ITEM_H * (s.inputs.len() + 1).to_f64() + 14.0
+    write(mut v, "Follow input", TEXT_X, rows_y, W - TEXT_X - 16.0, 14.0, TEXT, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
+    write(mut v, "Send clock to outputs (offset in ms)", TEXT_X, out_y, W - TEXT_X - 16.0, 14.0, TEXT, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
+    if s.outputs.is_empty() { note(mut v, "No MIDI outputs found.", out_y + 20.0) }
     placed(mut v, "sync-toggle", TEXT_X, y) { mut v =>
         button(mut v, "press", toggle_label, toggle_look, 90.0, 24.0, false, Msg.Sync { msg: .ToggleOn })
     }
-    let out_y = rows_y + 18.0 + ITEM_H * (s.inputs.len() + 1).to_f64() + 14.0
-    write(mut v, "Follow input", TEXT_X, rows_y, W - TEXT_X - 16.0, 14.0, TEXT, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
     placed(mut v, "sync-inputs", PAGES_W + 4.0, rows_y + 16.0) { mut v =>
         let w = W - PAGES_W - 20.0
         let none_on = !s.inputs.view_of().any({ p => p.on })
@@ -133,10 +135,7 @@ pub fn sync_page(mut v: ui.View<Msg>, s: Sync) {
             choice(mut v, "in", p.name, w, p.on, FIELD, Msg.Sync { msg: .Follow { index: i.to_u32() } })
         } }
     }
-    write(mut v, "Send clock to outputs (offset in ms)", TEXT_X, out_y, W - TEXT_X - 16.0, 14.0, TEXT, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
-    if s.outputs.is_empty() {
-        note(mut v, "No MIDI outputs found.", out_y + 20.0)
-    } else {
+    if !s.outputs.is_empty() {
         placed(mut v, "sync-outputs", PAGES_W + 4.0, out_y + 16.0) { mut v =>
             let w = W - PAGES_W - 20.0
             for i in 0..s.outputs.len() { v.col_ix(i, ui.Box { h: px(ITEM_H) }) { mut v =>
@@ -145,11 +144,11 @@ pub fn sync_page(mut v: ui.View<Msg>, s: Sync) {
                 let ms = p.offset.round().to_i64()
                 let sign = if ms > 0 { "+" } else { "" }
                 v.row("row", ui.Box { w: px(w), h: px(ITEM_H), gap: 4.0 }) { mut v =>
-                    let btn_w = w - 134.0
+                    let btn_w = w - 144.0
                     choice(mut v, "out", p.name, btn_w, p.on, FIELD, Msg.Sync { msg: .ToggleOutput { index: idx } })
                     button(mut v, "m5", "-5", .Plain, 26.0, ITEM_H - 2.0, false, Msg.Sync { msg: .StepOffset { index: idx, by: -5.0 } })
                     button(mut v, "m1", "-", .Plain, 22.0, ITEM_H - 2.0, false, Msg.Sync { msg: .StepOffset { index: idx, by: -1.0 } })
-                    write(mut v, "${sign}${ms}", 0.0, 0.0, 28.0, ITEM_H - 2.0, TEXT, ui.Font.sized(10.0, ui.FACE_MONO))
+                    v.stack("offset", ui.Box { w: px(28.0), h: px(ITEM_H - 2.0) }) { mut v => write(mut v, "${sign}${ms}", 0.0, 4.0, 28.0, 14.0, TEXT, ui.Font.aligned(10.0, ui.FACE_MONO, .Center)) }
                     button(mut v, "p1", "+", .Plain, 22.0, ITEM_H - 2.0, false, Msg.Sync { msg: .StepOffset { index: idx, by: 1.0 } })
                     button(mut v, "p5", "+5", .Plain, 26.0, ITEM_H - 2.0, false, Msg.Sync { msg: .StepOffset { index: idx, by: 5.0 } })
                 }
