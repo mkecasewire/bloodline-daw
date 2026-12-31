@@ -171,6 +171,12 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
   /** Whether a plugin gets the sound of the track that it listens to. */
   const hears = (stage) => !!stage.side && usable(stage) && stage.listening
 
+  // A null slot keeps the index of each subsequent plugin in the chain.
+  function liveInputs(chain) {
+    if (!companion?.sides || !chain.some(hears)) return {}
+    return { sources: chain.map((stage) => hears(stage) ? stage.input : null) }
+  }
+
   /** The tracks whose sounds go into a track, those inside a group or all for the main track, or into what its plugins listen to. */
   function before(track) {
     const ids = new Set(track.stages.flatMap((stage) => [...stage.sounds, ...(stage.side?.sounds ?? [])]))
@@ -594,7 +600,9 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
     return chainOf(cell).map((stage, place) => {
       stage.held ??= new Set()
       stage.wheeled ??= new Set()
-      const own = { words: cell.words[place], moves: stage.instrument ? cell.moves : [], written: new Map(), side: undefined, clock: undefined, sounds: [], loaded: new Set(), room: 0, engine: undefined, planned: undefined }
+      // Process this cycle with its own side engine. Never advance the song renderer.
+      const side = stage.side && { words: stage.side.words, sounds: stage.side.sounds, loaded: new Set(), room: 0 }
+      const own = { words: cell.words[place], moves: stage.instrument ? cell.moves : [], written: new Map(), side, clock: clockOf(cell.words[place]), sounds: [], loaded: new Set(), room: 0, engine: undefined, planned: undefined }
       return Object.assign(Object.create(stage), own, wet ? {} : { number: undefined })
     })
   }
@@ -1177,7 +1185,8 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
     const bpm = stage.words[1], beatsPerBar = toldBeats(stage.words[2])
     const held = [...(stage.held ?? [])]
     stage.held = undefined
-    audio.playStream({ track: id, port: companion.stream(track.stages.filter(usable).map((one) => one.number)), bpm, beatsPerBar, clock: companion.sides ? stage.clock : undefined, held, wheels: companion.wheels ? [...stage.wheeled] : undefined, lanes: lanesByHand(track) })
+    const chain = track.stages.filter(usable)
+    audio.playStream({ track: id, ...liveInputs(chain), port: companion.stream(chain.map((one) => one.number)), bpm, beatsPerBar, clock: companion.sides ? stage.clock : undefined, held, wheels: companion.wheels ? [...stage.wheeled] : undefined, lanes: lanesByHand(track) })
   }
 
   /** The hand has the wheels of the instrument to itself. */
@@ -1220,6 +1229,7 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
       device: chain.at(-1).device,
       frames: blocks * BLOCK_FRAMES + chain.reduce((sum, stage) => sum + stage.latency, 0),
       numbers: chain.map((stage) => stage.number),
+      inputs: chain.map((stage) => stage.input),
     })))
     const text = JSON.stringify(list)
     const changed = text !== reached
@@ -1252,7 +1262,7 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
       for (const chain of places) {
         const { device } = chain.at(-1)
         lent.devices.push(device)
-        audio.openBus({ device, lead: blocks, port: companion.stream(chain.map((stage) => stage.number)), bpm, beatsPerBar, clock: companion.sides ? track.stages[0].clock : undefined, moves: chain.map(movesOf) })
+        audio.openBus({ device, ...liveInputs(chain), lead: blocks, port: companion.stream(chain.map((stage) => stage.number)), bpm, beatsPerBar, clock: companion.sides ? track.stages[0].clock : undefined, moves: chain.map(movesOf) })
       }
     } catch (error) {
       if (track.lent === lent && companion) report(error.message)
@@ -1329,6 +1339,7 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
       let moved = false
       let other = false
       let laned = false
+      let routed = false
       const chain = list.map((row, place) => {
         let stage = stages.get(row.device)
         if (!stage) {
@@ -1353,8 +1364,13 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
           stage.sounds = samples.filter((sample) => sample > FIRST_RENDER)
           stage.clock = clockOf(words)
         }
+        if ((stage.input?.track ?? 0) !== row.key || (row.key && stage.input.before !== !!row.before)) {
+          routed = true
+          stage.input = row.key ? { track: row.key, before: !!row.before } : undefined
+        }
         const heard = row.key ? app.keyInput(row.device) : undefined
         if (heard ? !sameWords(stage.side?.words, heard) : stage.side) {
+          other = true
           const samples = heard ? planSamples(heard) : []
           if (stage.side?.planned && heard && samples.every((sample) => stage.side.loaded.has(sample))) moved = true
           else changed = true
@@ -1374,7 +1390,10 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
         return stage
       })
       track.stages = chain
-      if (laned) relane(track)
+      if (routed && track.live && !track.lent) {
+        const { sources = [] } = liveInputs(chain.filter(usable))
+        audio.streamLanes({ track: track.byHand, lanes: lanesByHand(track), sources })
+      } else if (laned) relane(track)
       track.level = list[0].level
       track.bus = list[0].bus
       if (track.end !== list[0].end) changed = true
