@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import test from 'node:test'
+import { packProject, unpackProject } from './bundle.js'
 import { Engine } from './engine.js'
 import { copySize, onlyParts, whatGoes } from './give-away.js'
 import { chunks, instantiate, lend, planSeconds, pull } from './wasm.js'
@@ -18,6 +19,7 @@ test('the list names only what there is, and the size counts the audio', () => {
   assert.deepEqual(whatGoes([0, 0, 0, 0, 0, 0]).length, 1)
   const lines = whatGoes([1, 3, 130, 1, 2, 0])
   assert.equal(lines.length, 6)
+  assert.match(whatGoes([0, 0, 0.3, 0, 0])[0], /^300 ms of sound/)
   assert.match(lines[0], /^1 original recording of/)
   assert.match(lines[2], /^2 min of sound/)
   const json = new TextEncoder().encode(JSON.stringify({ samples: [{ channels: 2, frames: 1000 }] }))
@@ -41,6 +43,8 @@ test('a copy without what cannot be heard sounds the same to the bit', async () 
   const samples = new Map()
   for (const name of ['Secret voice.wav', 'Second.wav']) {
     const channels = [noise(), noise()]
+    // A 300 ms word cut from the first recording. Both ends fall inside waveform bins.
+    if (!samples.size) for (const side of channels) side.fill(1, 105600, 120000)
     const id = lend(x, [text.encode(name)], (p, n) => x.app_import_begin(own, p, n, rate, 2, channels[0].length))
     for (const { parts } of chunks(channels)) assert.ok(lend(x, parts, (...args) => x.app_import_feed(own, id, ...args)))
     assert.ok(x.app_import_end(own, id, -1, -1))
@@ -53,7 +57,7 @@ test('a copy without what cannot be heard sounds the same to the bit', async () 
   song.project.clips = [
     clip(first, { start: 0, offset: 1.20001, dur: 1, fade_in: 0.1 }),
     clip(second, { start: 2, offset: 2.5, dur: 1 }),
-    clip(first, { start: 4, offset: 3.7, dur: 0.5, stretch_mode: 3, pitch: 3 }),
+    clip(first, { start: 4, offset: 2.5, dur: 0.5, stretch_mode: 3, pitch: 3 }),
   ]
   const whole = open(song), given = open(song)
   const left = pull(x, Float64Array, (p, n) => x.app_leave_unheard(given, p, n), 6)
@@ -66,7 +70,16 @@ test('a copy without what cannot be heard sounds the same to the bit', async () 
     assert.equal(sample.channels[0].length, frames)
     return [id, sample]
   }))
-  assert.equal(cut.get(first.sample).channels[0][1000], 0)
+  const file = await unpackProject(await packProject(text.encode(JSON.stringify(less)), cut))
+  const saved = JSON.parse(new TextDecoder().decode(file.json))
+  const voice = saved.samples.find(({ id }) => id === first.sample)
+  assert.ok(Buffer.from(voice.peaks, 'base64').every((n) => n !== 127))
+  for (const channel of file.samples.get(first.sample).channels) {
+    assert.equal(channel[1000], 0)
+    assert.ok(channel.subarray(105600, 120000).every((v) => v === 0))
+    assert.notEqual(channel[105599], 0)
+    assert.notEqual(channel[120000], 0)
+  }
 
   async function sound(saved, audio) {
     const h = open(saved)
@@ -82,7 +95,7 @@ test('a copy without what cannot be heard sounds the same to the bit', async () 
     e.x.bl_close(e.handle)
     return Buffer.concat(out)
   }
-  const [a, b] = [await sound(saveOf(whole), samples), await sound(less, cut)]
+  const [a, b] = [await sound(saveOf(whole), samples), await sound(saved, file.samples)]
   assert.ok(a.some((x) => x))
   assert.ok(a.equals(b))
 })
