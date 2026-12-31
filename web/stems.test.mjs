@@ -555,7 +555,7 @@ test('plugins on groups, returns and the main track are in the files that can ho
   const expected = [only(clip(1, FIRST_RENDER, 0, 2)), only(clip(1, 1, 0, 2)), only(clip(0, 2, 0, 2)), only(clip(0, FIRST_RENDER, 0.3, 1))]
   for (const [i, stem] of stems.entries()) assert.ok(difference([stem], expected[i]) < 1e-6, names[i])
   assert.deepEqual(bare, ['Band'])
-  assert.match(note, /leave out the VST3 plugins on "Band"/)
+  assert.match(note, /leave out the plugins on "Band"/)
   assert.doesNotMatch(note, /files are the mix/)
   const plain = await run({ ...settings, effects: false })
   assert.deepEqual([plain.names, plain.bare, plain.plugins], [['02 Pad.wav', '03 Bass.wav'], [], false])

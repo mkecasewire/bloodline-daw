@@ -11,7 +11,7 @@ import { liveSides } from './live-sides.js'
 import { BusStream, PlayedStream } from './played-stream.js'
 import { createLoopLayers } from './loop-layers.js'
 import { ReferenceMonitor } from './reference-monitor.js'
-import { warmUp } from './warm.js'
+import { warmCalls, warmUp } from './warm.js'
 import { alloc, lend, pull } from './wasm.js'
 
 const REPORTS_PER_SECOND = 30
@@ -96,6 +96,7 @@ class Player extends AudioWorkletProcessor {
       })
       try {
         warmUp(module, sampleRate)
+        warmCalls(this.engine)
       } catch {
         // It only saves time later.
       }

@@ -1,0 +1,40 @@
+namespace fx
+
+test "bad line repeats exactly across blocks and reset, with bounded output and dry bypass" {
+    for rate in [44100.0f32, 48000.0, 96000.0] {
+        let src = noise(16384, 1.0, 24)
+        for mode in [0.0f64, 1.0, 2.0] {
+            let d = device(BADLINE, rate, [(0, mode), (1, 100.0), (3, 5.0), (6, 100.0)])
+            let a = src.clone()
+            let b = src.clone()
+            play(mut d, mut a, mut b, 4096)
+            assert a != src && a == b && a.view_of().all({ x => x.abs() < 1.0 })
+            d.reset()
+            let c = src.clone()
+            let e = src.clone()
+            play(mut d, mut c, mut e, 1)
+            assert a == c && b == e
+            d.reset()
+            assert d.set(2, 0.0)
+            let (l, r) = both(mut d, src)
+            assert l == src && r == src
+        }
+    }
+}
+
+test "bad line loses exactly the selected number of frames before fading back" {
+    let u = new_bad_line(48000.0)
+    bad_line_set(mut u, 3, 5.0, true)
+    bad_line_set(mut u, 4, 75.0, true)
+    let a = [0.0f32; 1]
+    let b = [0.0f32; 1]
+    for i in 0..96000u64 {
+        bad_line_process(mut u, mut a, mut b)
+        if u.missing > 0 { break }
+    }
+    assert u.missing == 3599
+    for i in 0..3599u64 { bad_line_process(mut u, mut a, mut b) }
+    assert u.missing == 0 && u.fade == 1.0
+    bad_line_process(mut u, mut a, mut b)
+    assert u.fade < 1.0
+}

@@ -73,7 +73,8 @@ import { openVideos } from './video-store.js'
 import { createOutput } from './output.js'
 import { createSecondOutput } from './second-output.js'
 import { createListenFirst } from './listen-first.js'
-import { outputDelay } from './output-time.js'
+import { heardPosition, outputDelay } from './output-time.js'
+import { openPluginList } from './plugin-list.js'
 import { COMPANION_PAGE, createPlugins, detectSystem, startCompanion } from './plugins.js'
 import { createPluginTracks } from './plugin-tracks.js'
 import { handOver, ideaName } from './idea.js'
@@ -81,7 +82,7 @@ import { SONG, createRecorder, findTakes, startTake } from './recorder.js'
 import { openRenders, openSongs } from './render-store.js'
 import { clearExportFiles, exportFilesSize } from './export-files.js'
 import { library } from './references.js'
-import { createAppearance, editColours, MOTION, SIZES, THEMES } from './appearance.js'
+import { createAppearance, editColours, MOTION, SIZES, THEMES, TRACK_SETS } from './appearance.js'
 import { pluginNames as pickerNames, pluginTags } from './plugin-tags.js'
 import { createRooms } from './rooms.js'
 import { zipSamples } from './save-files.js'
@@ -107,7 +108,7 @@ import { pieceName, zipFiles } from './export-zip.js'
 import { melody } from './listen.js'
 import { createZones } from './zones.js'
 import { arrive, fetchPart, late, tool, workerFault } from './late.js'
-import { createKeptExports, LONGEST_S, shrink } from './kept-exports.js'
+import { createKeptExports, LONGEST_S, shrink, tempoOf } from './kept-exports.js'
 import { exportFilename, loadExportPrefs, saveExportPrefs, songSpan, tagsOf } from './wav.js'
 
 // These scripts are loaded when they are first used, so their functions answer with a promise.
@@ -1180,6 +1181,7 @@ const matcher = tool(show, async () => (await import('./match.js')).createMatch(
   context: audio.context,
   sample: async (id) => pluginTracks.sample(id) ?? store.sample(id),
   readPlan: finishedPlan,
+  readSpan: exportSpan,
   send: sendMatch,
   monitor: audio.reference,
   store: (songs) => songs ? store.squeeze(() => library(songs)) : library(),
@@ -1188,7 +1190,7 @@ const matcher = tool(show, async () => (await import('./match.js')).createMatch(
     lend(ui.exports, [data], (...slice) => ui.exports.app_references(ui.handle, ...slice))
     ui.wake()
   },
-  exports: { list: () => keptExports.list(store.song()), remove: keptExports.remove },
+  exports: { list: () => keptExports.list(store.song()), remove: keptExports.remove, tempo: () => tempoOf(readPlan()) },
   position: () => songPosition,
   pickFile: (multiple = false) => new Promise((resolve) => {
     const input = Object.assign(document.createElement('input'), { type: 'file', accept: 'audio/*', multiple })
@@ -1255,6 +1257,7 @@ const mySounds = createMySounds({
   download,
   make: renderPart,
   rate: () => audio.sampleRate(),
+  engine: async () => instantiate(await WebAssembly.compile(await loadEngine())),
   preview: () => audio.preview,
   select: selectPreview,
   storage: squeezed(openSoundStore(), 'write'),
@@ -1313,7 +1316,7 @@ const capture = tool(show, async () => (await import('./capture-instrument.js'))
     play: (...note) => midiOut.play(...note),
     start: (channels) => recorder.start(undefined, null, channels),
     stop: (at) => recorder.stop(at),
-    time: () => audio.context().currentTime,
+    time: () => audio.clock().currentTime,
     wait: (seconds) => new Promise((resolve) => setTimeout(resolve, seconds * 1000)),
   },
   importSample,
@@ -1392,11 +1395,11 @@ const liveTake = createLiveTake({
   turn: (...wheels) => ui.exports.app_take_wheels(ui.handle, ...wheels),
   touch: (...finger) => ui.exports.app_take_finger(ui.handle, ...finger),
   lift: (...key) => ui.exports.app_take_lift(ui.handle, ...key) && ui.wake(),
-  now: () => audio.context().currentTime,
+  now: () => audio.clock().currentTime,
   keep: (events, seconds) => store.rescue.notes(++notesKept, { events, seconds }),
 })
 const lastPlayed = createLastPlayed({
-  now: () => audio.context().currentTime,
+  now: () => audio.clock().currentTime,
   place(second) {
     const [beat, bpm, from, to, start, end] = pull(ui.exports, Float64Array, (...out) => ui.exports.app_song_place(ui.handle, second, ...out))
     return { beat, bpm, loop: from === undefined ? null : { from, to, start, end } }
@@ -1405,7 +1408,7 @@ const lastPlayed = createLastPlayed({
 })
 const midiOut = createMidiOut({
   read: () => (appFailed ? '' : new TextDecoder().decode(pull(ui.exports, Uint8Array, (ptr, length) => ui.exports.app_hardware(ui.handle, ptr, length)))),
-  context: audio.opened,
+  context: () => audio.opened() && audio.clock(),
   tempo() {
     const [, bpm, , , , from] = pull(ui.exports, Float64Array, (ptr, length) => ui.exports.app_transport_state(ui.handle, ptr, length))
     return { bpm, from }
@@ -1494,7 +1497,7 @@ const midiIn = createMidiIn({
   },
 })
 const livePlay = createLivePlay({
-  context: audio.context,
+  context: audio.clock,
   play: playNote,
   repeat: {
     step: audio.repeat,
@@ -1542,7 +1545,7 @@ const livePlay = createLivePlay({
   },
   song() {
     // What is heard now, on the clock of the notes, so that a recording has the chords on the beat.
-    const second = Math.max(0, songPosition + (songPlaying ? toAudioTime(audio.context) - songSeen : 0))
+    const second = Math.max(0, songPosition + (songPlaying ? toAudioTime(audio.clock) - songSeen : 0))
     const [beat = 0, bpm = 120] = pull(ui.exports, Float64Array, (...out) => ui.exports.app_song_place(ui.handle, second, ...out))
     return { playing: songPlaying, beat, bpm }
   },
@@ -1571,7 +1574,7 @@ const livePlay = createLivePlay({
 })
 // The track of a second game controller. It is heard, but not recorded.
 const secondPlay = createLivePlay({
-  context: audio.context,
+  context: audio.clock,
   play: (track, ...key) => midiOut.play(track, ...key) || pluginTracks.play(track, ...key) || audio.live(track, ...key),
   wheels: (track, ...turn) => midiOut.wheels(track, ...turn) || audio.wheels(track, ...turn),
   onNote() {}, onWheels() {}, onKeys() {}, onDevices() {},
@@ -1586,6 +1589,7 @@ function feedCell(id, channels) {
 }
 
 const cellTake = createCellTake({
+  now: () => audio.clock().currentTime,
   audio,
   recorder: () => recorder,
   delay: () => recordingDelay(),
@@ -1711,7 +1715,7 @@ const advice = createAdvice({
   },
 })
 watchSound({
-  context: () => audio.opened(),
+  context: () => audio.opened() && audio.clock(),
   active: () => songPlaying || !!take || cellTake.active(),
   onQuiet() {
     // `advice` says why, in one sentence and without a dialog.
@@ -1727,13 +1731,16 @@ watchSound({
     secondPlay.releaseAll()
     if (!songPlaying && !take) return
     // Sound that never ran did not stop because of sleep, and `advice` says what is missing.
-    if (audio.opened().currentTime > 0) trouble('sound', SLEPT, true)
+    if (audio.clock().currentTime > 0) trouble('sound', SLEPT, true)
     recorder?.interrupt('Recording stopped because the computer slept.')
     audio.stop()
     ui?.exports.app_transport(ui.handle, songPosition, false)
     ui?.wake()
   },
-  onCheck: advice.check,
+  onCheck(check) {
+    if (check.context === audio.opened()) advice.check(check)
+    else if (troubles.get('silence')) trouble('silence', '')
+  },
   onBack: (again) => troubles.get('sound') !== SLEPT && trouble('sound', again ? AGAIN : '', true),
 })
 // The browser asks only when the page says so.
@@ -2023,7 +2030,7 @@ function perform(effect, argument) {
     case EFFECT.play:
       listenFirst.started()
       problems.step('play')
-      advice.retry(audio.opened())
+      if (audio.opened() && audio.clock() === audio.opened()) advice.retry(audio.opened())
       if (stretches.busy()) stretches.sync()
       return playSong(argument)
     case EFFECT.stop:
@@ -2556,6 +2563,7 @@ function perform(effect, argument) {
         const bytes = pull(ui.exports, Uint8Array, (p, n) => ui.exports.app_theme_text(ui.handle, appearance.now()[1], p, n))
         return editColours(new TextDecoder().decode(bytes), appearance)
       }
+      if (argument > 8) return appearance.useTrackColours(argument - 9)
       return appearance.useTheme(argument)
     case EFFECT.useMotion:
       return appearance.useMotion(argument)
@@ -2593,6 +2601,7 @@ function perform(effect, argument) {
     case EFFECT.enterCode:
       return settle(plugins.enterCode(argument))
     case EFFECT.scanPlugins:
+      if (argument) return settle(openPluginList(liveCompanion, settings))
       return settle(plugins.scan())
     case EFFECT.pluginPreset:
       return settle(plugins.preset(argument, mySounds, pluginTracks))
@@ -2672,14 +2681,14 @@ const SLEPT = 'The computer slept or paused the sound, so the song stopped where
 const AGAIN = 'The audio device stopped, so Bloodline opened it again. Press Shift+Space to go on from there, or Play to start at the marker.'
 
 /** There is a new output. The recorder belongs to the old one. */
-function renewed() {
+function renewed(switching) {
   matcher.resetReferences()
   recorder?.interrupt('Recording stopped because the audio device stopped.')
   recorder?.song(0)
   recorder?.close()
   recorder = null
   songPlaying = false
-  trouble('sound', AGAIN, true)
+  if (!switching) trouble('sound', AGAIN, true)
   settle(output.refresh())
   if (inputWanted) settle(openInput(inputWanted))
   songSources()
@@ -3282,7 +3291,7 @@ function onState(state) {
   songPosition = position
   songSeen = time
   // The sound is heard a little after it is made.
-  if (playing || heardPlaying || !film.file()) film.follow({ position, playing, at: performance.now() }, () => (audio.opened() ? outputDelay(audio.opened()) : 0))
+  if (playing || heardPlaying || !film.file()) film.follow({ position, playing, at: performance.now() }, () => (audio.opened() ? outputDelay(audio.clock()) : 0))
   lastPlayed.song({ time, position, playing })
   const { exports, handle } = ui
   // Wait for real playback. Starting the worklet and loading samples can take seconds.
@@ -3290,8 +3299,10 @@ function onState(state) {
   problems.pulse()
   // Before the transport, which may end what is being captured.
   if (switches) lend(exports, [switches], (ptr, length) => exports.app_switches(handle, ptr, length))
-  exports.app_transport(handle, position, playing)
-  sheetView?.markSheet(position, playing)
+  // Keep capture and MIDI on the render timeline. Only the display follows the speakers.
+  const shown = playing && audio.clock() !== audio.opened() ? heardPosition(audio.clock(), position, time) : position
+  exports.app_transport(handle, shown, playing)
+  sheetView?.markSheet(shown, playing)
   lend(exports, [peaks], (ptr, length) => exports.app_meters(handle, ptr, length))
   controls.sync()
   lend(exports, [launches], (ptr, length) => exports.app_launches(handle, ptr, length))
@@ -5878,10 +5889,10 @@ function settingsNow(chosen) {
 const forgetExports = (id) => keptExports.forget(id).catch((error) => console.warn('The exports of a deleted song were not removed', error))
 
 /** Keeps a finished export of the whole song to compare with later. It is a help only, so nobody is told when it fails. */
-async function keepExport(id, name, file) {
+async function keepExport(id, name, file, tempo) {
   try {
     if (file.frames / file.rate > LONGEST_S) return
-    await keptExports.keep(id, name, await shrink(file, { decode: audio.decode, encode }))
+    await keptExports.keep(id, name, await shrink(file, { decode: audio.decode, encode }), tempo)
   } catch (error) {
     console.warn('The export was not kept to compare with', error)
   }
@@ -5963,7 +5974,7 @@ async function startExport(settings, progress = null) {
     const note = [answer.speech, files.length > 1 ? `${files.length} files in one ZIP.` : '', exportNote(clippedDb, missing), clicksNote(song.clicks)].filter(Boolean).join(' ')
     sendExportState(2, 1, peakDb, lufs, blob.size, note || (name.length <= 48 ? `Check your downloads for ${name}.` : 'Check your downloads for the mix.'))
     if (missing) show(`${missing} audio files are missing from storage and are silent in the export.`)
-    if (settings.range === 'song' && !settings.film) keepExport(owner, title, files[0])
+    if (settings.range === 'song' && !settings.film) keepExport(owner, title, files[0], tempoOf(song.plan))
   } catch (error) {
     if (apart) throw error
     if (error?.name === 'AbortError' || controller.signal.aborted) {
@@ -5991,6 +6002,7 @@ const mixHost = {
     ui.wake()
   },
   plan: () => exportPlan(),
+  span: exportSpan,
   bounce: (plan, span) => audio.bounce(plan, span),
   loudness: async (wav) => (await measureWav(wav))[4],
   zip: zipFiles,
@@ -6130,6 +6142,7 @@ folderPicker.addEventListener('change', () => {
 /** Repaints the app in the theme the page has. It leaves the song and the sound alone. */
 function sendAppearance() {
   if (!ui || appFailed) return
+  ui.exports.app_track_colours(ui.handle, appearance.trackColours())
   ui.exports.app_appearance(ui.handle, ...appearance.now(), ...appearance.motion())
   if (ui.exports.app_own_theme) {
     const bytes = new TextEncoder().encode(appearance.ownTheme())
@@ -6946,6 +6959,7 @@ async function bringBack({ songs, templates, sounds, settings: values }, progres
     if (usePluginTags(ui, values.pluginTags)) settings.set('pluginTags', values.pluginTags)
     if (THEMES.includes(values.theme)) appearance.useTheme(THEMES.indexOf(values.theme))
     if (SIZES.includes(values.size)) appearance.useSize(values.size)
+    if (TRACK_SETS.includes(values.trackColours)) appearance.useTrackColours(TRACK_SETS.indexOf(values.trackColours))
     if (MOTION.includes(values.motion)) appearance.useMotion(MOTION.indexOf(values.motion))
     if ('carryLanes' in values) ui.exports.app_carry(ui.handle, values.carryLanes ? 1 : 0)
     if ('explain' in values) ui.exports.app_explain(ui.handle, values.explain ? 1 : 0)

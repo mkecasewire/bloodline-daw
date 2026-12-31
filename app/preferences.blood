@@ -69,6 +69,8 @@ pub struct Prefs {
     /// The chosen theme, 3 for the computer's, and the size of the interface in percent.
     pub theme: u32 = 0
     pub size: u32 = 100
+    /// Whether tracks have the second set of colours; see `APART_LIGHT`.
+    pub apart: bool = false
     /// 0 follows the computer, 1 means less motion and 2 allows full motion.
     pub motion: u32 = 0
     pub calm: bool = false
@@ -134,7 +136,7 @@ pub fn preferences_h(m: Model) -> f64 {
     if m.menu is .Preferences { page: .Appearance } {
         let rows = (all_languages().len() + 1) / 2
         let extra = if rows > 1 { (rows - 1).to_f64() * 30.0 } else { 0.0 }
-        return H + 64.0 + NAMES_OF_NOTES_H + extra
+        return H + 98.0 + NAMES_OF_NOTES_H + extra
     }
     if m.menu is .Preferences { page: .Files } { return H + if m.prefs.settings_kept { 94.0 } else { 62.0 } }
     std.f64.max(std.f64.max(std.f64.max(H, 130.0 + ITEM_H * (m.prefs.names.len() + 1).to_f64()), controllers_page_h(m)), sync_h(m.sync))
@@ -216,6 +218,7 @@ priv fn appearance_page(mut v: ui.View<Msg>, p: Prefs) {
     note(mut v, tr(lang, "prefs.appearance.note"), 338.0 + extra)
     write(mut v, "Names of notes", TEXT_X, 362.0 + extra, W - TEXT_X - 16.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
     write(mut v, "Middle C", TEXT_X, 418.0 + extra, 70.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
+    write(mut v, "Track colours", TEXT_X, H + NAMES_OF_NOTES_H + 31.0 + extra, 90.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
     placed(mut v, "themes", PAGES_W + 4.0, 36.0) { mut v =>
         for i in 0..THEME_KEYS.len() { v.col_ix(i, ui.Box { h: px(ITEM_H) }) { mut v =>
             choice(mut v, "theme", tr(lang, THEME_KEYS[i]), W - PAGES_W - 20.0, p.own_key.is_empty() && p.theme.to_u64() == i, FIELD, Msg.UseTheme { theme: i.to_u32() })
@@ -241,7 +244,14 @@ priv fn appearance_page(mut v: ui.View<Msg>, p: Prefs) {
             v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, size_label)
         } }
     } }
-    placed(mut v, "motion", TEXT_X, H + 64.0 + NAMES_OF_NOTES_H + extra - 38.0) { mut v => group(mut v, "box") { mut v =>
+    placed(mut v, "tracks", TEXT_X + 100.0, H + NAMES_OF_NOTES_H + 26.0 + extra) { mut v => group(mut v, "box") { mut v =>
+        for (i, name, wide) in [(0u32, "Usual", 70.0f64), (1, "Easy to tell apart", 130.0)] { v.col_ix(i.to_u64(), ui.Box { w: .Hug, h: .Hug }) { mut v =>
+            let on = p.apart == (i == 1)
+            button(mut v, "set", name, if on { .On } else { .Plain }, wide, 24.0, true, Msg.UseTheme { theme: 9 + i })
+            v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Track colours")
+        } }
+    } }
+    placed(mut v, "motion", TEXT_X, H + NAMES_OF_NOTES_H + 98.0 + extra - 38.0) { mut v => group(mut v, "box") { mut v =>
         let names = ["prefs.motion.auto", "prefs.motion.less", "prefs.motion.full"]
         for i in 0..names.len() { v.col_ix(i, ui.Box { w: .Hug, h: .Hug }) { mut v =>
             let on = p.motion == i.to_u32()
@@ -418,6 +428,7 @@ priv fn plugins_page(mut v: ui.View<Msg>, p: Prefs) {
                 if shown < p.failed.len() { note(mut v, tr1(lang, "prefs.plugins.and_more", "${p.failed.len() - shown}"), 130.0 + 16.0 * shown.to_f64()) }
             }
             if p.companion is .Ready {
+                placed(mut v, "list", TEXT_X + 188.0, 78.0) { mut v => button(mut v, "press", "Plugin list…", .Plain, 150.0, 24.0, false, Msg.PluginList) }
                 placed(mut v, "scan", TEXT_X, 78.0) { mut v => button(mut v, "press", tr(lang, "prefs.plugins.scan"), .Plain, 180.0, 24.0, false, Msg.ScanPlugins) }
             }
         }
