@@ -42,6 +42,23 @@ MIDI notes 36 to 51, starting at C2.
 While the panel is open, these keys play the instrument or change how you play.
 Use **Close**, **Esc** or the piano button to get the usual shortcuts back.
 
+## See which chord you are playing
+
+Hold two or more keys. Below the piano, the panel shows the name of the chord and a small keyboard with every key that is
+down, also those a MIDI keyboard plays outside the letters. **Am7/C** is an A minor seventh with C as its lowest note.
+
+- If a second name fits the same keys, it stands beside the first in small letters. The likelier one in the key of the song
+  comes first: **C6** in C major, **Am7/C** in A minor.
+- Notes are spelled as the key wants them: `Bb` in F major, `A#` in B major. Choose it with **Key of the song…**. Without a key, names
+  are spelled as in C major.
+- **(no5)** marks two keys that are only a third apart. Keys side by side, drums and rare chords get no name.
+
+The note editor shows the chord of the notes you selected, or of those at the playhead if none is selected. Click
+**Keep chords as text** there, or right-click a note clip and choose **Notes › Keep chords as text**. This adds a line such as
+"Chords: bar 1 C Am7, bar 3 F" to the **Notes** of the song, where you can jump to each bar. It takes the selected notes, or
+all of the clip. Broken chords, played one key after another, are not found. To put chords on a line over the song instead, see
+[Chords of the song](chords.md).
+
 ## Use a MIDI keyboard
 
 Connect your keyboard. Open the piano panel and click **Use a MIDI keyboard**.

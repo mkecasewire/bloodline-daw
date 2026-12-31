@@ -1,5 +1,5 @@
 /// The Meters panel: the stereo picture, a large spectrum of Main or a track with a second one over it, the strongest tone
-/// and the loudness of the last minutes. The engine measures only while it is open. And listening in mono or to one side.
+/// and the loudness of the last minutes. The engine measures only while it is open. And listening in mono, to one side or as on other speakers.
 namespace app;
 
 /// Request to the host: measure what `app_view_sources` says, 1 from nothing.
@@ -8,8 +8,10 @@ pub const VIEW_MIX: u32 = 232
 pub const LISTEN_AS: u32 = 233
 
 /// Ways to listen: the name of the button, and what the sign says.
-pub const EARS: [(str, str); 5] = [
+pub const EARS: [(str, str); 11] = [
     ("Stereo", ""), ("Mono", "Listening in mono"), ("Left", "Only the left side"), ("Right", "Only the right side"), ("Difference", "Only the difference"),
+    ("Phone", "As on a phone"), ("Laptop", "As on a laptop"), ("Kitchen radio", "As on a kitchen radio"), ("Car", "As in a car"),
+    ("Large room", "As in a large room"), ("One ear", "In one ear only"),
 ]
 
 // Places in the engine's values; see docs/architecture.md.
@@ -43,7 +45,7 @@ priv const CLASH_DB: f64 = 18.0
 priv const CLASH_LOW: f64 = -66.0
 
 priv const VIEW_W: f64 = 700.0
-priv const VIEW_H: f64 = 398.0
+priv const VIEW_H: f64 = 426.0
 priv const PICTURE_W: f64 = 200.0
 priv const FINE_X: f64 = 232.0
 priv const FINE_W: f64 = 452.0
@@ -337,6 +339,7 @@ pub fn draw_mix_view(mut v: ui.View<Msg>, m: Model) {
             say(mut v, "tone", m.tone_text(), FINE_X, 250.0, FINE_W)
             say(mut v, "loud", m.loud_text(), FINE_X, 340.0, FINE_W)
             view_buttons(mut v, m)
+            draw_speakers(mut v, m)
         }
     }
 }
@@ -363,7 +366,7 @@ priv fn view_buttons(mut v: ui.View<Msg>, m: Model) {
     v.row("ears", ui.Box { w: .Fill, h: .Fill, gap: 8.0, pad: ui.Insets { left: 16.0, top: 364.0, right: 16.0, bottom: 0.0 } }) { mut v =>
         v.text_box("title", "Listen to", px(54.0), px(22.0), v.style(ui.Style { font: ui.Font.sized(11.0, 0), color: .Some(rgb(TEXT)) }))
         group(mut v, "ways") { mut v =>
-            for i in 0..EARS.len() {
+            for i in 0..FIRST_SPEAKER {
                 let on = d.ears.to_u64() == i
                 // Pressing the one that is on would go back to stereo, which this one is.
                 let look: Look = if !on { .Plain } else if i == 0 { .On } else { .Record }

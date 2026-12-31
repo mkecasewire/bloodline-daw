@@ -48,6 +48,9 @@ pub struct CellClip {
     pub tempo: f64 = 0.0
     /// Semitones by which audio is raised, as in `Clip`.
     pub pitch: f64 = 0.0
+    /// How the cell starts when launched on its own.
+    @std.Json(omit_empty)
+    pub launch: Option<CellLaunch> = .None
     /// What follows it.
     pub then: Option<Then> = .None
     /// As in `Clip`: one of the track colours, if it has its own.
@@ -363,7 +366,7 @@ priv fn check_grid(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>) fails
             if list_index(lists, x.sample).is_some() { check(x.tempo == NOTE_TEMPO && x.pitch == 0.0, "invalid cell tempo")? }
             else { check((x.tempo == 0.0 || within(x.tempo, MIN_BPM, MAX_BPM)) && within(x.pitch, -MAX_PITCH, MAX_PITCH), "invalid cell tempo")? }
             let length = most + SLACK_S
-            check(valid_name(x.name) && within(x.gain, 0.0, MAX_GAIN) && valid_rule(x.then), "invalid cell")?
+            check(valid_name(x.name) && within(x.gain, 0.0, MAX_GAIN) && valid_rule(x.then) && (x.launch ?? CellLaunch {}).valid(), "invalid cell")?
             check(within(x.offset, 0.0, length) && within(x.dur, 0.0, length - x.offset), "invalid cell length")?
             check(within(x.fade_in, 0.0, x.dur) && within(x.fade_out, 0.0, x.dur), "invalid cell fade")?
             check(x.fade_in + x.fade_out <= x.dur + SLACK_S, "invalid cell fade")?
