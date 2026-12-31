@@ -111,7 +111,7 @@ key of its own. Each is one step to undo.
   the next clip, a semitone or an octave up or down, reverse, one of the twelve colours, and a cut at the start marker on all tracks.
 - **Tracks:** 1 dB louder or quieter, pan to the middle, and the first eight effects on or off.
 - **Again:** **Clean up again**, **Correct pitch again** and **Even out again** do what these panels did last, on the clips selected
-  now. The line at the bottom says which settings they used. After you reload the page, these are the usual ones.
+  now. **Even out again** takes each track by itself. The line at the bottom says which settings they used. After you reload the page, these are the usual ones.
 
 ## Move around the song
 
