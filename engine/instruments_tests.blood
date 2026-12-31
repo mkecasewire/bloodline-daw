@@ -495,3 +495,30 @@ test "a copy of the instruments kept ready sounds like a new one, and an engine 
         assert heard[0] == heard[1]
     }
 }
+
+test "a plan says at which strengths the layers of a pad play" {
+    let e = open()
+    let wave = [std.f32.sin(i.to_f32() * 0.2) for i in 0..4000u32]
+    assert e.begin_sample(7, 1, 4000) && e.write_sample(7, 0, 0, wave)
+    let plain = with_devices(with_notes(plan([1.0], []), [note(0, 10, 36)]), [(9.0, 0.0, catalog.DRUMS)])
+    let first = settings_at(1)
+    let end = first + plain[10].to_u64()
+    plain[first] = catalog.PAD_SAMPLE.to_f64()
+    plain[first + 11] = 2.0
+    // Only the second layer has a recording.
+    plain[end + 1] = 7.0
+    let with = plain[..end].to_vec()
+    with[10] += 128.0
+    with[24 + 6] += 128.0
+    for k in 0..128u32 { with.push(if k == 1 { 120.0 } else { 0.0 }) }
+    for x in plain[end..] { with.push(x) }
+    for (words, heard) in [(plain.clone(), true), (with.clone(), false), (plain.clone(), true)] {
+        assert e.set_plan(words) == PLAN_OK
+        let _ = render(mut e, 1000, 64)
+        assert e.seek(0.0) && e.play(0.0) && sounds_for(mut e, 500) == heard
+        e.stop()
+        let _ = render(mut e, 4000, 64)
+    }
+    with[end + 1] = 128.0
+    assert e.set_plan(with) == PLAN_DEVICE
+}
