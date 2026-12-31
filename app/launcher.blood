@@ -167,6 +167,7 @@ priv fn Model.show_playing(mut m: Model) {
         for row in 0..m.launch.grid.rows.len() {
             let ix = row * cols + col
             m.launch.grid.cells[ix].record = m.cell_mark(m.launch.grid.rows[row].id, id, m.launch.grid.cells[ix].kind is .Empty)
+            if m.launch.grid.cells[ix].record is .On { m.launch.grid.cells[ix].heard = m.heard_cell_keys(id) }
             let source = match m.launch.grid.cells[ix].kind {
                 .Audio => m.launch.grid.cells[ix].id.to_f64()
                 .Stop if m.launch.grid.rows[row].id == stop => -1.0

@@ -76,6 +76,7 @@ pub fn Model.kit_made(mut m: Model, device: u32, kit: u32, index: u64, sample: u
     m.stale = true
     let waits = m.song.fill_pads(device, kit_pads(kit, index), sample) { params => if catalog.kit_of(params) is .Some(k) { .Some(k == kit) } else { .None } }
     if !waits { m.forget_unused(sample); return }
+    if m.trying_sound() && m.dock is .Some(d) && d.device == device { m.tried_recording(sample) }
     m.builtin.known.retain { k => k.0 != index }
     m.builtin.known.push((index, sample))
     m.list_files()

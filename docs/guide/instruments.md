@@ -14,8 +14,7 @@ and Main mix other tracks and can’t play instruments.
 2. Choose a kind of instrument. If one is already there, click its name to switch.
    **Replace instrument** discards the old settings and file assignments.
    **Cancel** keeps them.
-3. Click the sound name to see the presets. In a long list use **Earlier sounds**
-   and **More sounds**. **Previous** and **Next** step through the sounds.
+3. Click the name of the sound to find another one. **Previous** and **Next** step through the sounds.
 4. [Write notes](notes.md) or [play the instrument](playing.md) to hear it.
    Click **On** to silence it and **Off** to bring it back.
 
@@ -28,6 +27,27 @@ for smaller steps. **Earlier** and **More** show other settings.
 **Modified** means the settings no longer match a preset. Choose **Replace sound**
 to discard those edits when switching presets. **Undo** takes back a whole
 preset change or drag.
+
+## Find a sound
+
+Click the name of the sound, or press **Ctrl+K** and type **Find a sound**. The groups are on the left, such as
+**Bass**, **Pad** or **My sounds**. Type in the field at the top to search names and groups.
+
+- Click a sound to hear it. It plays a short phrase that suits its group, or the first seconds of the note clip
+  you selected on the track. While the song plays, the track changes to the sound at once.
+- **Up** and **Down** go to the next sound and play it.
+- **Enter** or **Use sound** keeps the sound. All tries together are one step for **Undo**. **Escape**, or a click beside
+  the panel, brings back the sound from before.
+- **All instruments** shows the sounds of the others too. Such a sound changes the instrument of the track. You are asked
+  first if settings you changed or files you put in would be lost.
+- The star beside a sound puts it under **Favourites**. **Used last** has the sounds you kept. Both stay in this browser,
+  for all your songs.
+
+**Previous** and **Next** in the panel of the instrument go through what you searched for last. If the sound you have is not
+part of it, they go through all sounds of the instrument. The sounds of **Sampler** and **Granular** are listed only when that
+instrument is open, because they need a recording.
+
+## Remove the instrument
 
 **Remove instrument** leaves the notes and effects in place. The notes stay
 silent until you choose an instrument again.

@@ -26,6 +26,26 @@ priv fn power(bins: Spectrum, k: u64) -> f64 {
     re * re + im * im
 }
 
+/// Both channels in one transform, as left + i right. The slices begin at window index skip and end at `end`.
+priv fn transform(mut fft: stretch.Fft, s: Sample, start: u64, end: u64, window: [f32], skip: u64) {
+    let n = window.len()
+    for i in 0..n {
+        let inside = i >= skip && start + i - skip < end
+        let at = if inside { start + i - skip } else { 0 }
+        fft.re[i] = if inside { clean(s.left[at]) * window[i] } else { 0.0 }
+        fft.im[i] = if inside && !s.right.is_empty() { clean(s.right[at]) * window[i] } else { 0.0 }
+    }
+    fft.transform()
+}
+
+/// The power of all channels at bin k.
+priv fn total(fft: stretch.Fft, k: u64) -> f64 {
+    let m = (fft.re.len() - k) & (fft.re.len() - 1)
+    let (a, b) = (fft.re[k].to_f64(), fft.im[k].to_f64())
+    let (c, d) = (fft.re[m].to_f64(), fft.im[m].to_f64())
+    0.5 * (a * a + b * b + c * c + d * d)
+}
+
 /// Whether every channel holds exact zeros for longer than limit frames in a row.
 priv fn muted(s: Sample, start: u64, end: u64, limit: u64) -> bool {
     let run: u64 = 0
@@ -45,12 +65,9 @@ priv fn sine(n: u64) -> Vec<f32> {
 }
 
 /// Add the power of every channel in one window's worth of frames.
-priv fn add_power(mut bins: Spectrum, mut sum: [f64], s: Sample, start: u64, end: u64, window: [f32], skip: u64) {
-    analyse(mut bins, s.left[start..end], window, skip)
-    for k in 0..sum.len() { sum[k] += power(bins, k) }
-    if s.right.is_empty() { return }
-    analyse(mut bins, s.right[start..end], window, skip)
-    for k in 0..sum.len() { sum[k] += power(bins, k) }
+priv fn add_power(mut fft: stretch.Fft, mut sum: [f64], s: Sample, start: u64, end: u64, window: [f32], skip: u64) {
+    transform(mut fft, s, start, end, window, skip)
+    for k in 0..sum.len() { sum[k] += total(fft, k) }
 }
 
 /// Whether narrow peaks hold most of the energy. Each band of 64 bins, about 300 Hz, compares
@@ -58,9 +75,9 @@ priv fn add_power(mut bins: Spectrum, mut sum: [f64], s: Sample, start: u64, end
 /// in proportion to its energy. Measured: white, pink and brown noise 0.39 or more, chords 0.08 or less.
 priv fn tonal(s: Sample, start: u64, window: [f32]) -> bool {
     let n = window.len()
-    let bins = spectrum(n)
+    let fft = stretch.Fft.new(n)
     let powers = Vec.filled<f64>(n / 2 + 1, 0.0)
-    add_power(mut bins, mut powers, s, start, start + n, window, 0)
+    add_power(mut fft, mut powers, s, start, start + n, window, 0)
     let energy: f64 = 0.0
     let smooth: f64 = 0.0
     for band in 0..n / 128 {
@@ -91,7 +108,7 @@ priv fn quietest(s: Sample, window: [f32]) -> Option<Span> {
     let long = n
     while long * 2 <= size * n { long *= 2 }
     let fine = sine(long)
-    let bins = spectrum(n)
+    let fft = stretch.Fft.new(n)
     let powers = Vec.filled<f64>(n / 2 + 1, 0.0)
     let best: Option<Span> = .None
     let least = std.f64.INFINITY
@@ -107,7 +124,7 @@ priv fn quietest(s: Sample, window: [f32]) -> Option<Span> {
             continue
         }
         for x in mut powers { x = 0.0 }
-        add_power(mut bins, mut powers, s, end - n, end, window, 0)
+        add_power(mut fft, mut powers, s, end - n, end, window, 0)
         raw[w % size] = 0.0
         level[w % size] = 0.0
         for k in 0..powers.len() {
@@ -136,7 +153,7 @@ priv fn quietest(s: Sample, window: [f32]) -> Option<Span> {
 /// Learn the mean power spectrum of a span in one pass, leaving out windows with digital silence.
 priv fn profile(s: Sample, span: Span, window: [f32]) -> Vec<f64> {
     let n = window.len()
-    let bins = spectrum(n)
+    let fft = stretch.Fft.new(n)
     let sum = Vec.filled<f64>(n / 2 + 1, 0.0)
     let weight: f64 = 0.0
     let end = std.num.min(span.end, s.left.len())
@@ -148,7 +165,7 @@ priv fn profile(s: Sample, span: Span, window: [f32]) -> Vec<f64> {
             for i in skip..skip + (stop - at) {
                 weight += window[i].to_f64() * window[i].to_f64()
             }
-            add_power(mut bins, mut sum, s, at, stop, window, skip)
+            add_power(mut fft, mut sum, s, at, stop, window, skip)
         }
         at = stop
     }
@@ -165,9 +182,9 @@ priv const REACH: u64 = 16
 /// A gain floor and smoothing across neighbours limit isolated ringing bins. Where the
 /// neighbourhood jumps above its own recent level, the current frame counts for more, so
 /// onsets pass while hiss that only drifts above the profile does not.
-priv fn mask(left: Spectrum, right: Spectrum, noise: [f64], mut prior: [f64], mut recent: [f64], mut ratios: [f64], mut gain: [f32]) {
+priv fn mask(fft: stretch.Fft, noise: [f64], mut prior: [f64], mut recent: [f64], mut ratios: [f64], mut gain: [f32]) {
     for k in 0..noise.len() {
-        ratios[k] = if noise[k] <= 1.0e-20 { 1.0 } else { (power(left, k) + power(right, k)) / noise[k] }
+        ratios[k] = if noise[k] <= 1.0e-20 { 1.0 } else { total(fft, k) / noise[k] }
     }
     let sum: f64 = 0.0
     // Capped so that one loud tone cannot open the bins around it.
@@ -195,19 +212,23 @@ priv fn mask(left: Spectrum, right: Spectrum, noise: [f64], mut prior: [f64], mu
     }
 }
 
-priv fn synthesise(mut bins: Spectrum, mut out: [f32], window: [f32], gain: [f32], mix: f32, skip: u64) {
+priv fn synthesise(mut fft: stretch.Fft, mut out: Sample, start: u64, window: [f32], gain: [f32], mix: f32, skip: u64) {
     let n = window.len()
     for i in 0..n {
         let k = std.num.min(i, n - i)
         let a = gain[if k == 0 { k } else { k - 1 }]
         let b = gain[std.num.min(k + 1, n / 2)]
         let g = 1.0 + mix * (0.125 * (a + b) + 0.75 * gain[k] - 1.0)
-        bins.re[i] *= g
-        bins.im[i] *= g
+        // A forward transform of the conjugate gives the conjugate of the inverse, times n.
+        fft.re[i] *= g
+        fft.im[i] *= -g
     }
-    audio.ifft_radix2_inplace(mut bins.re, mut bins.im, n)
-    for i in skip..std.num.min(n, skip + out.len()) {
-        out[i - skip] = clean(out[i - skip] + bins.re[i] * window[i])
+    fft.transform()
+    let scale = 1.0 / n.to_f32()
+    for i in skip..std.num.min(n, skip + out.left.len() - start) {
+        let at = start + i - skip
+        out.left[at] = clean(out.left[at] + fft.re[i] * scale * window[i])
+        if !out.right.is_empty() { out.right[at] = clean(out.right[at] - fft.im[i] * scale * window[i]) }
     }
 }
 
@@ -215,8 +236,7 @@ priv fn synthesise(mut bins: Spectrum, mut out: [f32], window: [f32], gain: [f32
 priv struct Denoiser {
     window: Vec<f32>
     noise: Vec<f64>
-    left: Spectrum
-    right: Spectrum
+    fft: stretch.Fft
     gain: Vec<f32>
     prior: Vec<f64>
     recent: Vec<f64>
@@ -236,7 +256,7 @@ priv fn denoiser(s: Sample, selected: Option<Span>, mix: f32) -> Option<Denoiser
     if !noise.any({ x => x > 0.0 }) { return .None }
     let zeros = Vec.filled<f64>(hop + 1, 0.0)
     .Some(Denoiser {
-        window: move window, noise: move noise, left: spectrum(n), right: spectrum(if s.right.is_empty() { 0 } else { n })
+        window: move window, noise: move noise, fft: stretch.Fft.new(n)
         gain: Vec.filled(hop + 1, 0.0), prior: zeros.clone(), recent: Vec.filled(hop + 1, 1.0), ratios: zeros.clone(), mix
     })
 }
@@ -248,11 +268,9 @@ priv fn run_noise(mut d: Denoiser, s: Sample, mut out: Sample, at: u64) {
     while d.centre < at || (at == s.left.len() && d.centre < at + hop) {
         let skip = if d.centre == 0 { hop } else { 0 }
         let start = d.centre + skip - hop
-        analyse(mut d.left, s.left[start..], d.window, skip)
-        if !s.right.is_empty() { analyse(mut d.right, s.right[start..], d.window, skip) }
-        mask(d.left, d.right, d.noise, mut d.prior, mut d.recent, mut d.ratios, mut d.gain)
-        synthesise(mut d.left, mut out.left[start..], d.window, d.gain, d.mix, skip)
-        if !s.right.is_empty() { synthesise(mut d.right, mut out.right[start..], d.window, d.gain, d.mix, skip) }
+        transform(mut d.fft, s, start, s.left.len(), d.window, skip)
+        mask(d.fft, d.noise, mut d.prior, mut d.recent, mut d.ratios, mut d.gain)
+        synthesise(mut d.fft, mut out, start, d.window, d.gain, d.mix, skip)
         d.centre += hop
     }
 }

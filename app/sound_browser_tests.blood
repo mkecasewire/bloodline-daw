@@ -1,0 +1,303 @@
+/// Tests for "Find a sound", with the pointer, the keyboard and the test in the place of the host.
+namespace app;
+
+// The synth of `synth_rig` with the panel open.
+priv fn browser_rig() -> Rig {
+    let r = synth_rig()
+    r.press_button("Bass")
+    assert r.m.menu is .SoundBrowser
+    r
+}
+
+priv fn search_for(mut r: Rig, text: str) {
+    r.m.browse.field.set(text)
+    r.m.find_sounds()
+    r.redraw()
+}
+
+priv fn shown_names(m: Model) -> Vec<str> { [m.browse.rows[i].name.clone() for i in m.browse.found] }
+
+test "the search finds names and groups, in one instrument or in all" {
+    let r = browser_rig()
+    assert shown_names(r.m).len() == sound_count(catalog.SYNTH).to_u64() && r.m.browse.at == .Some(0) && !r.m.trying_sound()
+    search_for(mut r, "bass")
+    // Those with the word in their name come before the rest of the group.
+    assert shown_names(r.m) == ["Bass", "Sub bass", "Sliding bass", "Wobble bass", "Dropping sine bass", "Round house bass", "Warehouse bass", "Squelching bass", "Offbeat bass", "Drifting bass", "Long boom bass", "Organ bass", "Bouncing bass", "Picked bass", "Dusty bass", "Pumping bass", "Rasping bass", "Disco bass", "Growling bass"]
+    search_for(mut r, "KEYS stage")
+    assert shown_names(r.m) == ["Stage keys"]
+    search_for(mut r, "marimba")
+    assert shown_names(r.m).is_empty()
+    r.press_button("All instruments")
+    assert shown_names(r.m) == ["Marimba", "Deep marimba"]
+    search_for(mut r, "")
+    r.press_button("Group Voice")
+    // From more than one instrument.
+    assert shown_names(r.m).len() == 15 && shown_names(r.m)[0] == "Choir" && shown_names(r.m).contains("One singer")
+    r.press_button("Group Drums")
+    let drums = shown_names(r.m)
+    assert drums.len() == (sound_count(catalog.DRUMS) + sound_count(catalog.DRUM_SYNTH) + sound_count(catalog.ACOUSTIC_KIT)).to_u64() + 2
+    assert drums.contains("Tuned electric tom") && drums.contains("Dry wood tick")
+    assert drums.contains("Studio kit") && drums.contains("Tight kit")
+    for kit in 0..catalog.KIT_COUNT { assert drums.contains(catalog.kit_name(kit)) }
+    search_for(mut r, "organ")
+    r.press_button("Group All sounds")
+    assert shown_names(r.m).contains("Soft reed") && shown_names(r.m).contains("Cabinet organ") && r.m.browse.counts[ALL_SOUNDS] == shown_names(r.m).len()
+    // Every sound stands in one group.
+    search_for(mut r, "")
+    let sum: u64 = 0
+    for i in FIRST_GROUPS.len()..GROUP_COUNT { sum += r.m.browse.counts[i] }
+    assert sum == r.m.browse.rows.len()
+}
+
+test "a tried drum kit leaves with its recordings on Escape" {
+    let r = browser_rig()
+    let before = r.m.song.save()
+    let had = [s.id for s in r.m.song.samples()]
+    r.press_button("All instruments")
+    search_for(mut r, "house")
+    r.press_button("House")
+    assert make_sounds(mut r, 99) > 0 && silent_pads(machine(r)) == 0
+    assert r.m.song.samples().len() > had.len()
+    r.key(0, 27.0)
+    assert synth(r).kind == catalog.SYNTH && [s.id for s in r.m.song.samples()] == had
+    assert r.m.song.save() == before
+}
+
+test "a tried drum kit asks about a pad of one's own and leaves factory recordings alone" {
+    let r = kit_rig()
+    use_sound(mut r, PLAIN_KITS)
+    assert make_sounds(mut r, 99) > 0 && r.m.work_in(machine(r)) == (false, false)
+    send(mut r, .Instrument { msg: .Assign { sample: 1 } })
+    let before = r.m.song.save()
+    r.press_button("Modified")
+    r.press_button("Deep house")
+    r.press_button("Use sound")
+    assert r.m.browse.asking
+    r.key(0, 27.0)
+    assert r.m.song.save() == before
+}
+
+test "ten sounds are tried and Escape leaves the song and its undo steps as they were" {
+    let r = synth_rig()
+    r.m.song.set_device_param(synth(r).id, catalog.SYNTH_CUTOFF, 1234.0)
+    r.m.song.set_device_param(synth(r).id, catalog.SYNTH_CUTOFF, 1300.0)
+    let _ = r.m.song.undo()
+    r.redraw()
+    let before = r.m.song.save()
+    let (undos, redos) = (r.m.song.can_undo(), r.m.song.can_redo())
+    r.press_button("Modified")
+    r.press_button("All instruments")
+    let _ = effect_now(mut r.m)
+    for i in 0..10 {
+        r.key(0, DOWN)
+        assert r.m.trying_sound() && r.m.browse.at == .Some(i) && r.m.saved() == before
+    }
+    r.m.browse.group = GROUP_COUNT - 2
+    r.m.find_sounds()
+    r.redraw()
+    r.press_button("Tight kit")
+    assert synth(r).kind == catalog.DRUMS && r.m.song.save() != before
+    // A phrase for each, because the song stands still.
+    assert [x for x in effect_now(mut r.m) if x == (HEAR_PHRASE, 1.0)].len() == 11
+    let words = r.m.sound_phrase()
+    assert words[0] == r.m.song.project().tracks[0].id.to_f64() && words[4] == 36.0 && (words.len() - 2) % 4 == 0
+    assert r.m.live_track() == r.m.song.project().tracks[0].id
+    r.key(0, 27.0)
+    assert r.m.menu is .None && !r.m.song.in_gesture() && r.m.song.save() == before && synth(r).kind == catalog.SYNTH
+    assert (r.m.song.can_undo(), r.m.song.can_redo()) == (undos, redos) && r.m.sound_phrase().is_empty()
+    assert effect_now(mut r.m).contains((HEAR_PHRASE, 0.0))
+    // The panel below shows the same instrument, and the undone step is still there.
+    assert r.m.song.redo() && synth(r).params[catalog.SYNTH_CUTOFF.to_u64()] == 1300.0
+    // A command finds the song as it was, too.
+    let again = r.m.song.save()
+    r.press_button("Modified")
+    r.press_button("Lead")
+    let _ = on(mut r.m, .SaveFile, ui.Cmds.new())
+    assert r.m.menu is .None && r.m.song.save() == again && !r.m.trying_sound()
+}
+
+test "the keyboard alone finds, hears and keeps a sound, as one undo step" {
+    let r = synth_rig()
+    let before = r.m.song.save()
+    r.tab_to("Bass")
+    r.key(0, 13.0)
+    assert r.s.win.focused() == browser_id().child("head").child("search").child("text")
+    search_for(mut r, "warmest lead")
+    assert r.m.browse.found.is_empty()
+    r.key(0, DOWN)
+    r.key(0, 13.0)
+    assert !(r.m.menu is .SoundBrowser)
+    r.tab_to("Bass")
+    r.key(0, 13.0)
+    search_for(mut r, "lead")
+    // Enter hears the first sound that was found, and once more keeps it.
+    r.key(0, 13.0)
+    assert r.m.trying_sound() && r.m.sound_label(synth(r)) == "Lead" && r.m.spoken() == "Lead, Lead, Synth"
+    r.key(0, DOWN)
+    r.key(0, DOWN)
+    assert r.m.sound_label(synth(r)) == "Whistling lead"
+    r.key(0, UP)
+    assert r.m.sound_label(synth(r)) == "Wide saw lead"
+    r.key(0, 13.0)
+    assert r.m.menu is .None && !r.m.song.in_gesture() && r.m.sound_label(synth(r)) == "Wide saw lead"
+    assert r.m.browse.used == [code_of(.Factory { kind: catalog.SYNTH, index: 8 })]
+    // Previous and Next go on through what was found.
+    r.press_button("Next")
+    assert r.m.sound_label(synth(r)) == "Whistling lead"
+    r.press_button("Previous")
+    r.press_button("Previous")
+    assert r.m.sound_label(synth(r)) == "Lead"
+    // Before the first comes the last, and after that the first again.
+    r.press_button("Previous")
+    assert r.m.sound_label(synth(r)) != "Lead"
+    r.press_button("Next")
+    assert r.m.sound_label(synth(r)) == "Lead"
+    for _ in 0..6 { r.key(CTRL, 122.0) }
+    assert r.m.song.save() == before
+    // The first sound is not among them, so the whole list goes on.
+    r.press_button("Next")
+    assert r.m.sound_label(synth(r)) == "Sub bass"
+    // The groups by keyboard.
+    r.press_button("Sub bass")
+    r.tab_to("Group Bass")
+    r.key(0, DOWN)
+    assert r.m.browse.group == FIRST_GROUPS.len() + 1 && r.s.win.focused().bits == browser_id().child("middle").child("groups").child("group").index(FIRST_GROUPS.len() + 1).child("press").bits
+}
+
+test "a sound of another instrument asks before work is lost, and takes the automation along" {
+    let r = synth_rig()
+    let track = r.m.song.project().tracks[0].id
+    let of = session.Control { track, target: synth(r).id, param: catalog.SYNTH_CUTOFF }
+    assert r.m.song.set_lane_points(of, [session.Point { beat: 0.0, value: 0.2 }, session.Point { beat: 4.0, value: 0.8 }])
+    r.m.song.set_device_param(of.target, catalog.SYNTH_RESONANCE, 0.77)
+    r.redraw()
+    let before = r.m.song.save()
+    r.press_button("Modified")
+    r.press_button("All instruments")
+    search_for(mut r, "marimba")
+    r.press_button("Marimba")
+    assert synth(r).kind == catalog.WAVETABLE
+    r.key(0, 27.0)
+    assert r.m.song.save() == before
+    r.press_button("Modified")
+    search_for(mut r, "marimba")
+    r.press_button("Marimba")
+    r.press_button("Use sound")
+    // It is heard, but not kept.
+    assert r.m.browse.asking && r.m.trying_sound() && r.m.saved() == before
+    r.press_button("Go back")
+    assert !r.m.browse.asking && r.m.trying_sound()
+    r.press_button("Use sound")
+    r.press_button("Replace sound")
+    assert r.m.menu is .None && synth(r).kind == catalog.WAVETABLE && r.m.sound_label(synth(r)) == "Marimba"
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == before
+}
+
+test "own sounds are listed, and their recordings leave with a sound that is not kept" {
+    let r = synth_rig()
+    let song = sample(mut r.m, "Bell", 1.0)
+    let id = r.m.song.set_instrument(r.m.song.project().tracks[0].id, catalog.SAMPLER) ?? 0
+    assert r.m.song.set_device_sample(id, 0, song)
+    r.m.check_dock()
+    save_as(mut r, "My bell", false)
+    let audio = r.m.own.book.samples[0].id
+    let other = synth_rig()
+    assert other.m.load_sounds(std.bytes.of_str(std.json.encode(r.m.own.book)))
+    let before = other.m.song.save()
+    other.press_button("Bass")
+    other.press_button("All instruments")
+    other.press_button("Group My sounds")
+    assert shown_names(other.m) == ["My bell"]
+    let _ = effect_now(mut other.m)
+    other.press_button("My bell")
+    // The host brings the recording first.
+    assert effect_now(mut other.m) == [(STORE_SOUNDS, r.m.own.book.sounds[0].id.to_f64())]
+    let mine = sample(mut other.m, "Bell", 1.0)
+    let .Some(goal) = other.m.own.goal else { assert false; return }
+    let s = r.m.own.book.sounds[0].clone()
+    assert other.m.place_sound(s, goal, [(audio, mine)]) && other.m.trying_sound()
+    assert synth(other).kind == catalog.SAMPLER && synth(other).samples == [mine] && effect_now(mut other.m) == [(HEAR_PHRASE, 1.0)]
+    other.key(0, 27.0)
+    assert other.m.song.save() == before && effect_now(mut other.m).contains((DROP_FILE, mine.to_f64()))
+    // Kept before the recording is there, it comes by itself and is one undo step.
+    other.press_button("Bass")
+    other.press_button("My bell")
+    other.key(0, 13.0)
+    let .Some(late) = other.m.own.goal else { assert false; return }
+    assert other.m.song.save() == before && other.m.menu is .None
+    let new = sample(mut other.m, "Bell", 1.0)
+    assert other.m.place_sound(s, late, [(audio, new)]) && !other.m.song.in_gesture() && synth(other).samples == [new]
+    let _ = other.m.song.undo()
+    assert synth_kind(other) == catalog.SYNTH
+    // A deleted sound takes its marks along.
+    other.m.browse.stars = [code_of(.Own { id: s.id })]
+    other.m.forget_sound(s.id)
+    assert other.m.browse.stars.is_empty() && other.m.browse.used.is_empty()
+}
+
+test "while the song plays the track sounds with the sound, and a chosen clip is the phrase when it stands still" {
+    let r = synth_rig()
+    let track = r.m.song.project().tracks[0].id
+    let clip = r.m.song.add_note_clip(track, "Riff", 4.0, 4.0, [notes.Note { start: 1.0, length: 0.5, pitch: 50, velocity: 0.6 }, notes.Note { start: 2.0, length: 1.0, pitch: 53, velocity: 0.7 }]) ?? 0
+    r.m.picked = [clip]
+    r.redraw()
+    r.press_button("Bass")
+    r.press_button("Lead")
+    // From the first note on, at 120 beats a minute.
+    assert r.m.sound_phrase() == [track.to_f64(), READY_S, 0.0, 0.25, 50.0, 0.6, 0.5, 0.5, 53.0, 0.7]
+    r.press_button("Play song")
+    assert r.m.clock.playing && r.m.trying_sound() && r.m.menu is .SoundBrowser
+    let _ = effect_now(mut r.m)
+    r.press_button("Pad")
+    assert r.m.sound_label(synth(r)) == "Pad" && !(effect_now(mut r.m).contains((HEAR_PHRASE, 1.0)))
+    r.key(0, 27.0)
+    assert r.m.clock.playing && r.m.sound_label(synth(r)) == "Bass"
+}
+
+test "favourites and the sounds used last are kept, and damaged ones change nothing" {
+    let r = browser_rig()
+    r.press_button("Favourite: Pad")
+    assert effect_now(mut r.m).contains((STORE_SOUND_MARKS, 0.0)) && !r.m.trying_sound()
+    r.press_button("Group Favourites")
+    assert shown_names(r.m) == ["Pad"]
+    r.press_button("Pad")
+    r.press_button("Use sound")
+    let json = std.json.encode(SoundMarks { stars: r.m.browse.stars.clone(), used: r.m.browse.used.clone() })
+    let other = synth_rig()
+    assert other.m.load_sound_marks(std.bytes.of_str(json))
+    for bad in ["", "{}", "{\"stars\":[-1],\"used\":[]}", "{\"stars\":[],\"used\":[\"x\"]}"] { assert !other.m.load_sound_marks(std.bytes.of_str(bad)) }
+    other.press_button("Bass")
+    other.press_button("Group Used last")
+    assert shown_names(other.m) == ["Pad"]
+    other.press_button("Favourite: Pad")
+    assert other.m.browse.stars.is_empty()
+}
+
+test "two thousand sounds stay quick, because only those in view are drawn" {
+    let r = browser_rig()
+    for i in 0..2000u32 { r.m.browse.rows.push(listed_sound(.Factory { kind: catalog.SYNTH, index: 1000 + i }, "Made up $i", catalog.SYNTH, FIRST_GROUPS.len() + i.to_u64() % 12)) }
+    search_for(mut r, "")
+    let few = r.s.controls.len()
+    assert few < 200 && r.m.browse.found.len() > 2000
+    search_for(mut r, "made 1999")
+    assert shown_names(r.m) == ["Made up 1999"]
+    search_for(mut r, "made")
+    assert r.m.wheel(600.0, 400.0, 0.0, 24.0 * 1500.0, 0) && r.m.browse.top == 416
+    r.redraw()
+    assert r.s.controls.len() < 200
+}
+
+test "no sounds are chosen during a take or on a frozen track, and another song closes the panel" {
+    let r = browser_rig()
+    r.press_button("Lead")
+    let other = Rig.new()
+    assert r.m.load(other.m.song.save())
+    let _ = on(mut r.m, .Hover { grab: .None }, ui.Cmds.new())
+    assert !r.m.browse.open && !r.m.trying_sound() && !r.m.song.in_gesture()
+    let t = synth_rig()
+    assert t.m.song.begin_take(t.m.song.project().tracks[0].id, 0.0)
+    t.m.rec.stage = .Saving
+    let _ = on(mut t.m, .Browse { msg: .Open }, ui.Cmds.new())
+    assert !t.m.browse.open
+}

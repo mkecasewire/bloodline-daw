@@ -25,7 +25,7 @@ const START_NAMES = { 1: 'beat', 2: 'bar' }
  * song to the engine now, `keep` stores what there is in case the page is lost, and `store(made)` stores the recordings,
  * `[id, sample]` each, with the song.
  */
-export function createCellTake({ audio, recorder, delay, liveTake, app, importSample, again, plan, stop, keep, store, report, now = () => audio.context().currentTime, wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms)) }) {
+export function createCellTake({ audio, recorder, delay, liveTake, app, importSample, stream, again, plan, stop, keep, store, report, now = () => audio.context().currentTime, wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms)) }) {
   let take = null
   // Recordings that are not stored yet, for the engine.
   const held = new Map()
@@ -85,10 +85,22 @@ export function createCellTake({ audio, recorder, delay, liveTake, app, importSa
     try {
       if (sounds && routes.length !== sounds) throw Error('An input of the armed tracks is not there. Choose another one in the Recording panel.')
       let early = []
+      const receive = (frame, channels) => {
+        if (take !== mine) return
+        // Rescue may transfer the buffers, so copy the channels we need first.
+        try {
+          if (!mine.ending && mine.begun && stream) stage(mine, frame, channels)
+        } catch (error) {
+          if (error instanceof WebAssembly.RuntimeError) throw error
+          discard(mine)
+          mine.slow = true
+        }
+        keep.piece(frame, channels)
+      }
       if (sounds) {
         const use = [...new Set(routes.flatMap(({ channels }) => channels))]
         mine.use = routes.map(({ channels }) => channels.map((channel) => use.indexOf(channel)))
-        recorder().start(undefined, (...piece) => (early ? early.push(piece) : keep.piece(...piece)), use)
+        recorder().start(undefined, (...piece) => (early ? early.push(piece) : receive(...piece)), use)
       }
       const started = start(mine)
       // Notes shortly before the first beat count too, so they are heard from now on.
@@ -117,10 +129,63 @@ export function createCellTake({ audio, recorder, delay, liveTake, app, importSa
     }
   }
 
+  // Leave room ahead so that an open-ended take can stop at any grid line.
+  // The engine gets that space while recording. Only the exact window is saved.
+  function stage(mine, frame, channels) {
+    const { rate, step } = mine
+    const end = frame + channels[0].length - Math.round(mine.played)
+    if (mine.slow || end < 4 * rate || (mine.fixed && end >= mine.fixed * rate)) return
+    const reserve = Math.ceil(Math.max(4, step * 2) * rate)
+    const grow = !mine.capacity || end + reserve >= mine.capacity
+    if (grow) {
+      mine.capacity = Math.max(2 * (mine.capacity || 0), end + 3 * reserve)
+      mine.ids ??= []
+      const name = `Recording ${new Date().toLocaleTimeString()}`
+      mine.parts = mine.use.map((part, i) => {
+        let id = mine.ids[i]
+        if (!id) {
+          id = stream.begin(mine.use.length > 1 ? `${name}, ${i + 1}` : name, rate, part.length, mine.capacity)
+          if (!id) throw Error('The project is full.')
+          mine.ids.push(id)
+        } else if (!stream.resize(id, mine.capacity)) throw Error('The recording is too long.')
+        return part.map((_, k) => {
+          const next = new Float32Array(mine.capacity)
+          if (mine.parts[i]) next.set(mine.parts[i][k])
+          return next
+        })
+      })
+    }
+    const before = mine.filled
+    // The first piece includes earlier sound that arrived during the count-in.
+    const chunk = before ? { startTime: frame / rate, channels } : recorder().soFar(Math.round(mine.played))
+    mine.filled = fill(mine, chunk)
+    for (const [i, id] of mine.ids.entries()) {
+      const part = mine.parts[i].map((ch) => ch.subarray(before, mine.filled))
+      stream.feed(id, part)
+      if (grow) {
+        held.set(id, { rate, channels: mine.parts[i] })
+        audio.dropSample(id)
+        audio.provide(id)
+      } else audio.patch(id, before, part)
+    }
+  }
+
+  function discard(mine) {
+    for (const id of mine.ids ?? []) {
+      held.delete(id)
+      audio.dropSample(id)
+      stream.cancel(id)
+    }
+    mine.ids = null
+    mine.parts = []
+    mine.filled = 0
+  }
+
   /** Copies what the recorder has into the samples. */
   function fill(mine, { startTime, channels }) {
     const skip = Math.round(mine.played) - Math.round(startTime * mine.rate)
-    const from = Math.max(0, skip)
+    const from = Math.max(0, skip + mine.filled)
+    if (from >= channels[0].length || from - skip >= mine.parts[0][0].length) return mine.filled
     for (const [i, part] of mine.parts.entries()) {
       part.forEach((to, k) => {
         const sound = channels[mine.use[i][k]]
@@ -128,7 +193,7 @@ export function createCellTake({ audio, recorder, delay, liveTake, app, importSa
         to.set(sound.subarray(from, Math.max(from, skip + to.length)), from - skip)
       })
     }
-    return Math.max(0, Math.min(mine.frames, channels[0].length - skip))
+    return Math.max(mine.filled, Math.min(mine.frames ?? mine.capacity, channels[0].length - skip))
   }
 
   async function finish() {
@@ -150,14 +215,27 @@ export function createCellTake({ audio, recorder, delay, liveTake, app, importSa
       mine.frames = Math.ceil(steps * length - 1e-6)
       const made = []
       if (mine.sounds) {
-        mine.parts = mine.use.map((part) => part.map(() => new Float32Array(mine.frames)))
-        mine.filled = fill(mine, recorder().soFar())
-        const name = `Recording ${new Date().toLocaleTimeString()}`
-        for (const [i, channels] of mine.parts.entries()) {
-          const sample = { rate, channels }
-          const id = await importSample(mine.parts.length > 1 ? `${name}, ${i + 1}` : name, sample)
-          held.set(id, sample)
-          made.push([id, sample])
+        if (mine.ids && (mine.frames > mine.capacity || mine.frames <= mine.filled)) discard(mine)
+        if (mine.ids) {
+          mine.parts = mine.parts.map((part) => part.map((ch) => ch.subarray(0, mine.frames)))
+          for (const [i, id] of mine.ids.entries()) {
+            if (!stream.resize(id, mine.frames)) throw Error('The recording was interrupted.')
+            // The end will be patched when the input latency has passed.
+            stream.feed(id, mine.parts[i].map((ch) => ch.subarray(mine.filled)))
+            const sample = { rate, channels: mine.parts[i] }
+            held.set(id, sample)
+            made.push([id, sample])
+          }
+        } else {
+          mine.parts = mine.use.map((part) => part.map(() => new Float32Array(mine.frames)))
+          mine.filled = fill(mine, recorder().soFar())
+          const name = `Recording ${new Date().toLocaleTimeString()}`
+          for (const [i, channels] of mine.parts.entries()) {
+            const sample = { rate, channels }
+            const id = await importSample(mine.parts.length > 1 ? `${name}, ${i + 1}` : name, sample)
+            held.set(id, sample)
+            made.push([id, sample])
+          }
         }
       }
       const cells = app.loop(made.map(([id]) => id), steps * step)
@@ -195,6 +273,7 @@ export function createCellTake({ audio, recorder, delay, liveTake, app, importSa
     if (error instanceof WebAssembly.RuntimeError) throw error
     if (take !== mine) return
     take = null
+    if (mine.ids) discard(mine)
     if (mine.keys) liveTake.end()
     if (mine.sounds) recorder()?.stop().catch(() => {})
     app.done()

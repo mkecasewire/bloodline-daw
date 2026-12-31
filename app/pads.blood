@@ -87,7 +87,8 @@ pub fn Model.press_pad(mut m: Model, kind: u32, row: u32, col: f64) -> bool {
             if line >= rows.len() || over >= tracks.len() { return false }
             let at = Place { row: rows[line], track: tracks[over] }
             if m.clip_at(.Some(at)) is .Some(id) { return m.press_cell(id, input) }
-            // An empty cell does nothing, a Stop cell stops.
+            if m.cell_mark(at.row, at.track, m.song.cell(at.row, at.track).is_none()) != .None { m.record_cell(line); return true }
+            // A Stop cell stops.
             if m.song.cell(at.row, at.track).is_none() || !m.stop_track(at.track) { return false }
             m.mark_stop(at.track, at.row, true)
         }
