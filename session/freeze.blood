@@ -78,7 +78,7 @@ priv fn with_awake(s: Session, move p: Project) -> Project {
     p
 }
 
-priv fn uses_devices(t: Track) -> bool { t.output.is_some() || track_devices(t).view_of().any({ d => d.on }) }
+priv fn uses_devices(t: Track) -> bool { t.output.is_some() || !used_devices(track_devices(t)).is_empty() }
 
 /// The frozen tracks in a group, or the track itself if it is frozen.
 pub fn Session.frozen_tracks(s: Session, id: u32) -> Vec<u32> {
@@ -439,7 +439,7 @@ priv fn song_of(p: Project, track: u32, ids: Vec<u32>) -> Project {
         if !has(ids, t.id) { continue }
         t.lanes = track_lanes_until(t, macro_end(p))
         t.macros = []
-        t.effects.retain { d => d.on }
+        t.effects = used_devices(t.effects)
         if t.instrument is .Some(d) && !d.on { t.instrument = .None }
         t.sends.retain { x => has(ids, x.to) }
         // As much later or earlier than the track itself as in the song, with the groups around both.
@@ -509,7 +509,7 @@ priv fn key_mark(p: Project, track: u32) -> u64 {
     song.last_mix = .None
     let text = std.json.encode(song)
     // Songs were frozen before there were these, so where they are not used they must not count.
-    for unused in [",\"original\":null", ",\"was_off\":true", ",\"was_off\":false", ",\"delay\":0.0", ",\"before\":false", ",\"throws\":0", ",\"stretch_mode\":0", ",\"macros\":[]", ",\"main_macros\":[]"] { text = std.text.replace(text, unused, "") }
+    for unused in [",\"original\":null", ",\"was_off\":true", ",\"was_off\":false", ",\"delay\":0.0", ",\"before\":false", ",\"throws\":0", ",\"stretch_mode\":0", ",\"macros\":[]", ",\"branch\":0", ",\"main_macros\":[]"] { text = std.text.replace(text, unused, "") }
     // JavaScript keeps numbers up to here exactly.
     std.num.max(std.hash.xxh64(std.bytes.of_str(text), 0) % 9_007_199_254_740_992, 1)
 }
