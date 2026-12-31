@@ -1,0 +1,30 @@
+/// Tests for Hold in the song, the launcher and a frozen track.
+namespace session
+
+test "a clip, a cell and a frozen track hold the same chords, to their end" {
+    let xs: [(f64, f64, i32); 5] = [(0.0, 0.5, 48), (0.0, 1.0, 52), (0.5, 0.5, 72), (2.0, 0.5, 48), (2.0, 0.5, 53)]
+    let s = fixture()
+    s.set_instrument(1, catalog.SYNTH)
+    s.add_note_clip(1, "", 0.0, 4.0, tune(xs))
+    let id = s.add_effect(1, catalog.NOTE_HOLD, 0) ?? 0
+    assert s.set_device_param(id, catalog.HOLD_BELOW, 60.0)
+    assert heard_notes(s, 1) == "48:0.0-2.0 52:0.0-2.0 72:0.5-1.0 48:2.0-4.0 53:2.0-4.0"
+    let part = part_plan(s, Part.Track { id: 1 })
+    let whole = read_words(s, 0.0)
+    assert part[16] == 5.0 && part[part.len() - 20..] == whole[whole.len() - 20..]
+    // The second press of C ends it.
+    assert s.set_device_param(id, catalog.HOLD_WAY, 1.0) && heard_notes(s, 1) == "48:0.0-2.0 52:0.0-4.0 72:0.5-1.0 53:2.0-4.0"
+    let t = Session.new()
+    t.load(std.bytes.of_str(s.save()))?
+    assert t.project() == s.project() && heard_notes(t, 1) == heard_notes(s, 1)
+    assert s.set_device_param(id, catalog.HOLD_WAY, 2.0) && heard_notes(s, 1).contains("36:0.0-1.0") && heard_notes(s, 1).contains("36:2.0-2.5")
+    assert s.set_device_on(id, false) && heard_notes(s, 1) == "48:0.0-0.5 52:0.0-1.0 72:0.5-1.0 48:2.0-2.5 53:2.0-2.5"
+
+    let plugin = s.set_plugin_instrument(1, ID, "Serum", "Xfer") ?? 0
+    let row = s.add_row("A") ?? 0
+    let cell = s.set_cell_notes(row, 1, "Pad", 4.0, tune([(0.0, 0.5, 48), (2.0, 0.5, 50)])) ?? 0
+    assert s.set_device_on(id, true) && s.set_device_param(id, catalog.HOLD_WAY, 0.0)
+    let words = cell_words(s, cell, plugin)
+    // The second round, a beat each second.
+    assert words[words.len() - 8..] == [4.0, 6.0, 48.0, 0.5, 6.0, 8.0, 50.0, 0.5]
+}
