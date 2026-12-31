@@ -67,7 +67,7 @@ pub struct Engine {
 /// Gets a zeroed engine ready to play.
 pub fn Engine.init(mut e: Engine, sr: f32) {
     e.sr = std.f32.clamp(sr, 8000.0, 192000.0)
-    e.tables.both = Vec.filled(196608, 0.0)
+    e.tables.both = Vec.filled(LAYERS * ZONES.to_u64() * TURN * 2, 0.0)
     e.fx.tape_l = Vec.filled(8192, 0.0)
     e.fx.tape_r = Vec.filled(8192, 0.0)
     e.fx.bbd = Vec.filled(8192, 0.0)

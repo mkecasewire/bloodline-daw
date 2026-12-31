@@ -119,6 +119,7 @@ priv fn Instrument.shape(mut i: Instrument) {
     // The voice comes first, because it decides which operators the others set.
     i.e.set(P_VOICE.to_i32(), to[P_VOICE])
     for at in 0..P_COUNT { i.e.set(at.to_i32(), to[at]) }
+    if i.value(catalog.DRIP_SOUND) >= WAVE_FIRST.to_f64() { i.shape_waves() }
 }
 
 /// Start a key that sounds at `place`, in semitones with 440 Hz at 69. Velocity 0 releases it. `live` says whose wheels it follows.
