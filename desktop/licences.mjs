@@ -5,6 +5,9 @@ import { fileURLToPath } from 'node:url'
 
 const project = fileURLToPath(new URL('../', import.meta.url))
 
+// These name the MIT licence in package.json and have no text of it, neither in the package nor in their repository.
+const WITHOUT_TEXT = ['lazy-val']
+
 /** On a Mac everything lies within Bloodline.app, also the notices of Electron. */
 function resourcesOf(out) {
   const mac = readdirSync(out).find(name => name.endsWith('.app'))
@@ -42,8 +45,13 @@ export function licences(out, packages, root = project) {
   // Use the installed modules, including nested dependencies. Development tools are not shipped.
   for (const path of packages.files.filter(path => /(^|\/)node_modules\/(?:@[^/]+\/)?[^/]+\/package\.json$/.test(path))) {
     const dir = path.slice(0, -'package.json'.length)
-    const { name, version } = JSON.parse(packages.read(path))
+    const { name, version, author, license } = JSON.parse(packages.read(path))
     const notices = packages.files.filter(file => file.startsWith(dir) && /^(licen[sc]e|notice)([.-][^/]*)?$/i.test(file.slice(dir.length)))
+    if (!notices.length && WITHOUT_TEXT.includes(name) && license === 'MIT') {
+      const words = readFileSync(join(root, 'LICENSE'), 'utf8')
+      add(name + ' ' + version, 'mit.txt', `${name} ${version} by ${author}. Its package.json names the MIT licence:\n\n${words.slice(words.indexOf('Permission is hereby granted'))}`)
+      continue
+    }
     if (!notices.length) throw Error('Missing licence for ' + name)
     for (const file of notices) add(name + ' ' + version + ' · ' + file.slice(dir.length), file, packages.read(file))
   }

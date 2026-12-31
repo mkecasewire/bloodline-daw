@@ -42,10 +42,16 @@ test('on a Mac the notices lie within the program, with those of the companion',
     mkdirSync(dirname(join(resources, path)), { recursive: true })
     writeFileSync(join(resources, path), path)
   }
-  mkdirSync(join(resources, 'app'), { recursive: true })
+  put('app/node_modules/lazy-val/package.json')
+  writeFileSync(join(resources, 'app/node_modules/lazy-val/package.json'), JSON.stringify({ name: 'lazy-val', version: '1.0.5', author: 'A Maker', license: 'MIT' }))
   for (const file of ['LICENSE.electron.txt', 'LICENSES.chromium.html', 'site/bloodsynth/LICENSE.txt', 'site/drip/LICENSE.txt',
     'site/drip/NOTICE.txt', 'site/drip/LICENSE-Apache-2.0.txt', 'companion/Bloodline Companion.app/Contents/Info.plist']) put(file)
   await afterPack({ appOutDir })
-  const names = JSON.parse(readFileSync(join(resources, 'site/licences/index.json'), 'utf8')).map(entry => entry.name)
+  const list = JSON.parse(readFileSync(join(resources, 'site/licences/index.json'), 'utf8'))
+  const names = list.map(entry => entry.name)
+  // The one module without a text of its licence gets the words that its package.json names.
+  const lazy = readFileSync(join(resources, 'site', list.find(entry => entry.name === 'lazy-val 1.0.5').file), 'utf8')
+  assert.match(lazy, /A Maker[^]*Permission is hereby granted/)
+  assert.ok(!lazy.includes('Copyright (c)'), 'names nobody else as its maker')
   for (const name of ['Electron', 'Chromium', 'Companion · LICENSE-clap.txt', 'Companion · LICENSE-vst3sdk.txt']) assert.ok(names.includes(name), name)
 })
