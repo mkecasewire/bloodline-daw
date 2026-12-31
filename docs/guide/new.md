@@ -27,6 +27,9 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 - **Get drums, chords, a bass and a melody with a button.** Choose a style, listen, and add what you like as notes or
   audio. **More like this** changes a few accents, and **Surprise me** makes a new part. [Ideas](app) See [Ideas,
   drummer and drum steps](ideas.md).
+- **Hold chords, and a bass plays along.** Add **Notes › Bass player** to play roots, root and fifth, octaves, a
+  walking line, off-beats, with the kick or a held root in its own range, following the song's chords where known.
+  Turn on **Chords too** to let the held chord through. See [Effects on notes](note-effects.md).
 - **Let a drummer play through your song.** It follows the named parts, quiet in the verse and open in the [chorus](words.md#chorus),
   with fills in between. Choose from 14 styles, and change the notes as you like. [Drummer…](app) See [Ideas, drummer
   and drum steps](ideas.md).
@@ -282,9 +285,19 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 - **Play Electric keys.** Choose from sixteen sounds made with tines, reeds and plucked strings.
   Drag the pickup closer, then play harder to hear the note bark. See [Choose an instrument](instruments.md).
+- **Play a four- or five-string Bass guitar.** Switch between fingers, pick, slap, pop, auto slap and key switches; move the
+  pickup and tone, choose flatwound or roundwound strings, add palm mute, hammer-ons, slides and fret noise. See
+  [Instruments](instruments.md).
+- **Play a whole string orchestra.** Choose **String section** on an instrument track for violins, violas, cellos and basses with up to
+  sixteen players a note: long, short, plucked or trembling. The modulation wheel bows harder, and with **Divide** a chord is shared out
+  among the groups. Eighteen sounds to start from. Read more in [Choose an instrument](instruments.md).
+- **Play a pipe organ.** Choose **Pipe organ** and try one of sixteen sounds. Split the keyboard between the pedals and two
+  manuals, or join the stops with **Coupled**. See [Each instrument in detail](each-instrument.md).
 - **Play a piano that you can change.** Choose **Piano** on an instrument track. Eighteen sounds go from a concert grand to an old upright with felt,
   and the pedal lets the other strings ring along. Open the lid, sit further away or let it go out of tune. Read more in
   [Each instrument in detail](each-instrument.md).
+- **See the piano from above.** The panel of **Piano** shows its strings trembling as you play and its pedals going down. Drag the lid open, or move
+  the microphones across the room. See [Each instrument in detail](each-instrument.md).
 - **Say what is wrong and get a chain for it.** Forty ready chains are named after what they repair or do, such as **Voice sounds
   thin**, **Room is too large** and **Drums further back**. Press Ctrl+K and type `thin` or `muddy`, then turn the two or three macros that
   come along. [Ready chains of effects…](app) Read more in [Effects](effects.md).
@@ -771,6 +784,9 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
   detail](each-effect.md).
 - **Climb without an end.** The new effect **Endless** lets a sound, a filter or a phaser rise or fall for as long as you
   like, in time with the song or by hand. Find it under **Split, buses and more** in **Effects**. See [Each effect in
+  detail](each-effect.md).
+- **Turn one voice into a crowd.** The new effect **Crowd** makes a choir, a gang that shouts or a whole stadium of one
+  voice, clap or stamp. Find it under **Split, buses and more** in **Effects**. See [Each effect in
   detail](each-effect.md).
 - **Let the music stop like a tape or a record.** The new effect **Stop and start** lets a track or the whole song run
   down and up again, runs back like a record pulled by hand, or stumbles in every bar. Find it under **Split, buses and

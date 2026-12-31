@@ -47,11 +47,11 @@ priv const GENERAL: [GeneralSound; 128] = [
     GeneralSound { name: "Guitar harmonics", kind: catalog.STRINGS, sound: "Glass bell", level: 0.66 },
     // 32: Basses
     GeneralSound { name: "Acoustic bass", kind: catalog.STRINGS, sound: "Muted bass", level: 0.61 },
-    GeneralSound { name: "Fingered bass", kind: catalog.STRINGS, sound: "Muted bass", level: 0.61 },
-    GeneralSound { name: "Picked bass", kind: catalog.STRINGS, sound: "Muted bass", level: 0.61 },
-    GeneralSound { name: "Fretless bass", kind: catalog.SYNTH, sound: "Sub bass", level: 0.54 },
-    GeneralSound { name: "Slap bass 1", kind: catalog.FM, sound: "Wire bass", level: 0.52 },
-    GeneralSound { name: "Slap bass 2", kind: catalog.FM, sound: "Wire bass", level: 0.52 },
+    GeneralSound { name: "Fingered bass", kind: catalog.BASSGUITAR, sound: "Classic finger", level: 0.61 },
+    GeneralSound { name: "Picked bass", kind: catalog.BASSGUITAR, sound: "Bright pick", level: 0.61 },
+    GeneralSound { name: "Fretless bass", kind: catalog.BASSGUITAR, sound: "Sliding ballad", level: 0.54 },
+    GeneralSound { name: "Slap bass 1", kind: catalog.BASSGUITAR, sound: "Funk slap", level: 0.52 },
+    GeneralSound { name: "Slap bass 2", kind: catalog.BASSGUITAR, sound: "Bright pop", level: 0.52 },
     GeneralSound { name: "Synth bass 1", kind: catalog.SYNTH, sound: "Bass", level: 0.48 },
     GeneralSound { name: "Synth bass 2", kind: catalog.WAVETABLE, sound: "Rubber bass", level: 0.45 },
     // 40: Strings

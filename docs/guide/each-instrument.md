@@ -220,8 +220,10 @@ plucked notes.
 ## Piano
 
 Choose **Piano**, then a sound: **Concert grand**, **Jazz club**, **Old upright**, **Saloon** or **Felt upright** are far apart. Nothing is recorded, so
-you can change the instrument itself.
+you can change the instrument itself. The panel shows it from above: the strings you hear tremble, and the pedals go down as you press them.
 
+- **Drag in the picture:** the edge of the lid opens it, and the two rings are the microphones. Pull them to the right for more distance and
+  apart for more width. The pedals can be dragged too.
 - **Size** goes from a small upright to a concert grand. **Hammer** makes the hammers soft or hard, and **Felt** puts a strip of cloth in
   front of the strings for a close, quiet sound. Raise **Key noise** with it to hear the wood and the dampers.
 - **Hold the pedal.** Use the pedal of your keyboard. The other strings then ring along, by as much as **Ring along** says, and with a pedal that
@@ -247,6 +249,21 @@ The sounds are calculated, not recorded.
   for the reed, and narrow to wide for the brass. **Breath noise** adds the hiss of the air.
 - Under **Vibrato**, **Amount** begins after [**Delay**](words.md#delay), so short notes stay plain.
 - **Width** spreads the players of a section from side to side.
+
+## Pipe organ
+
+Choose **Pipe organ** for a church organ with twelve stops, from **Subbass 16'** and **Principal 8'** up to **Mixture IV**, **Trumpet 8'**, **Bassoon 16'** and **Vox humana 8'**.
+
+- Pull the stops in the panel to blend foundation flutes, principals, upper mutations and reeds.
+- **Chiff** adds the brief breathy puff at the start of each pipe.
+- **Wind sag** dips the pitch slightly when heavy chords pull a lot of wind.
+- **Tremulant** and **Tremulant speed** gently wave the wind pressure.
+- **Swell** opens and closes the shutters around the pipes; move the modulation wheel to sweep them while you play.
+- Turn **Coupled** off. Below **Pedal split** you hear Subbass and Bassoon. From there up to **Manual split** you hear
+  Principal, Octave, Super, Mixture and Trumpet. From **Manual split** up you hear the two flutes, Twelfth, Tierce and Vox humana.
+  Pull at least one stop for each part you want to hear.
+- Press harder to raise the level. The recorded wheel moves the same shutters as the live one.
+- The starting sounds add **Room** as a separate effect unless the track already has one.
 
 ## Accordion, harmonica and melodica
 
