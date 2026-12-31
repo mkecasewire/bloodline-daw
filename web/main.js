@@ -73,7 +73,7 @@ import { openVideos } from './video-store.js'
 import { createOutput } from './output.js'
 import { createSecondOutput } from './second-output.js'
 import { createListenFirst } from './listen-first.js'
-import { outputDelay } from './output-time.js'
+import { heardPosition, outputDelay } from './output-time.js'
 import { COMPANION_PAGE, createPlugins, detectSystem, startCompanion } from './plugins.js'
 import { createPluginTracks } from './plugin-tracks.js'
 import { handOver, ideaName } from './idea.js'
@@ -1305,7 +1305,7 @@ const capture = tool(show, async () => (await import('./capture-instrument.js'))
     play: (...note) => midiOut.play(...note),
     start: (channels) => recorder.start(undefined, null, channels),
     stop: (at) => recorder.stop(at),
-    time: () => audio.context().currentTime,
+    time: () => audio.clock().currentTime,
     wait: (seconds) => new Promise((resolve) => setTimeout(resolve, seconds * 1000)),
   },
   importSample,
@@ -1384,11 +1384,11 @@ const liveTake = createLiveTake({
   turn: (...wheels) => ui.exports.app_take_wheels(ui.handle, ...wheels),
   touch: (...finger) => ui.exports.app_take_finger(ui.handle, ...finger),
   lift: (...key) => ui.exports.app_take_lift(ui.handle, ...key) && ui.wake(),
-  now: () => audio.context().currentTime,
+  now: () => audio.clock().currentTime,
   keep: (events, seconds) => store.rescue.notes(++notesKept, { events, seconds }),
 })
 const lastPlayed = createLastPlayed({
-  now: () => audio.context().currentTime,
+  now: () => audio.clock().currentTime,
   place(second) {
     const [beat, bpm, from, to, start, end] = pull(ui.exports, Float64Array, (...out) => ui.exports.app_song_place(ui.handle, second, ...out))
     return { beat, bpm, loop: from === undefined ? null : { from, to, start, end } }
@@ -1397,7 +1397,7 @@ const lastPlayed = createLastPlayed({
 })
 const midiOut = createMidiOut({
   read: () => (appFailed ? '' : new TextDecoder().decode(pull(ui.exports, Uint8Array, (ptr, length) => ui.exports.app_hardware(ui.handle, ptr, length)))),
-  context: audio.opened,
+  context: () => audio.opened() && audio.clock(),
   tempo() {
     const [, bpm, , , , from] = pull(ui.exports, Float64Array, (ptr, length) => ui.exports.app_transport_state(ui.handle, ptr, length))
     return { bpm, from }
@@ -1486,7 +1486,7 @@ const midiIn = createMidiIn({
   },
 })
 const livePlay = createLivePlay({
-  context: audio.context,
+  context: audio.clock,
   play: playNote,
   repeat: {
     step: audio.repeat,
@@ -1534,7 +1534,7 @@ const livePlay = createLivePlay({
   },
   song() {
     // What is heard now, on the clock of the notes, so that a recording has the chords on the beat.
-    const second = Math.max(0, songPosition + (songPlaying ? toAudioTime(audio.context) - songSeen : 0))
+    const second = Math.max(0, songPosition + (songPlaying ? toAudioTime(audio.clock) - songSeen : 0))
     const [beat = 0, bpm = 120] = pull(ui.exports, Float64Array, (...out) => ui.exports.app_song_place(ui.handle, second, ...out))
     return { playing: songPlaying, beat, bpm }
   },
@@ -1563,7 +1563,7 @@ const livePlay = createLivePlay({
 })
 // The track of a second game controller. It is heard, but not recorded.
 const secondPlay = createLivePlay({
-  context: audio.context,
+  context: audio.clock,
   play: (track, ...key) => midiOut.play(track, ...key) || pluginTracks.play(track, ...key) || audio.live(track, ...key),
   wheels: (track, ...turn) => midiOut.wheels(track, ...turn) || audio.wheels(track, ...turn),
   onNote() {}, onWheels() {}, onKeys() {}, onDevices() {},
@@ -1578,6 +1578,7 @@ function feedCell(id, channels) {
 }
 
 const cellTake = createCellTake({
+  now: () => audio.clock().currentTime,
   audio,
   recorder: () => recorder,
   delay: () => recordingDelay(),
@@ -1703,7 +1704,7 @@ const advice = createAdvice({
   },
 })
 watchSound({
-  context: () => audio.opened(),
+  context: () => audio.opened() && audio.clock(),
   active: () => songPlaying || !!take || cellTake.active(),
   onQuiet() {
     // `advice` says why, in one sentence and without a dialog.
@@ -1719,13 +1720,16 @@ watchSound({
     secondPlay.releaseAll()
     if (!songPlaying && !take) return
     // Sound that never ran did not stop because of sleep, and `advice` says what is missing.
-    if (audio.opened().currentTime > 0) trouble('sound', SLEPT, true)
+    if (audio.clock().currentTime > 0) trouble('sound', SLEPT, true)
     recorder?.interrupt('Recording stopped because the computer slept.')
     audio.stop()
     ui?.exports.app_transport(ui.handle, songPosition, false)
     ui?.wake()
   },
-  onCheck: advice.check,
+  onCheck(check) {
+    if (check.context === audio.opened()) advice.check(check)
+    else if (troubles.get('silence')) trouble('silence', '')
+  },
   onBack: (again) => troubles.get('sound') !== SLEPT && trouble('sound', again ? AGAIN : '', true),
 })
 // The browser asks only when the page says so.
@@ -2014,7 +2018,7 @@ function perform(effect, argument) {
     case EFFECT.play:
       listenFirst.started()
       problems.step('play')
-      advice.retry(audio.opened())
+      if (audio.opened() && audio.clock() === audio.opened()) advice.retry(audio.opened())
       if (stretches.busy()) stretches.sync()
       return playSong(argument)
     case EFFECT.stop:
@@ -3270,7 +3274,7 @@ function onState(state) {
   songPosition = position
   songSeen = time
   // The sound is heard a little after it is made.
-  if (playing || heardPlaying || !film.file()) film.follow({ position, playing, at: performance.now() }, () => (audio.opened() ? outputDelay(audio.opened()) : 0))
+  if (playing || heardPlaying || !film.file()) film.follow({ position, playing, at: performance.now() }, () => (audio.opened() ? outputDelay(audio.clock()) : 0))
   lastPlayed.song({ time, position, playing })
   const { exports, handle } = ui
   // Wait for real playback. Starting the worklet and loading samples can take seconds.
@@ -3278,8 +3282,10 @@ function onState(state) {
   problems.pulse()
   // Before the transport, which may end what is being captured.
   if (switches) lend(exports, [switches], (ptr, length) => exports.app_switches(handle, ptr, length))
-  exports.app_transport(handle, position, playing)
-  sheetView?.markSheet(position, playing)
+  // Keep capture and MIDI on the render timeline. Only the display follows the speakers.
+  const shown = playing && audio.clock() !== audio.opened() ? heardPosition(audio.clock(), position, time) : position
+  exports.app_transport(handle, shown, playing)
+  sheetView?.markSheet(shown, playing)
   lend(exports, [peaks], (ptr, length) => exports.app_meters(handle, ptr, length))
   controls.sync()
   lend(exports, [launches], (ptr, length) => exports.app_launches(handle, ptr, length))
