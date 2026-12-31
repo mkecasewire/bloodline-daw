@@ -210,7 +210,7 @@ pub fn Model.file_heard(mut m: Model, file: u64, bpm: f64, seconds: f64) -> f64 
 // Stars and the sounds used last
 
 // The name under which a sound is kept. No file can have a name with a colon in Windows.
-priv fn Model.sound_key(m: Model, index: u64) -> str {
+fn Model.sound_key(m: Model, index: u64) -> str {
     if phrase_of(index) is .Some(p) { return "phrase:${p.name}" }
     if played_index(index) is .Some(i) { return "played:${sounds.PLAYED_LOOPS[i].name}" }
     let .Some(f) = m.sample_file(index) else { return if index < sounds.SOUNDS.len() { "built-in:${sounds.SOUNDS[index].id}" } else { "" } }
@@ -221,7 +221,7 @@ priv fn SampleFolders.is_marked(x: SampleFolders, key: str) -> bool {
     x.stars.view_of().any({ k => k == key }) || x.recent.view_of().any({ k => k == key })
 }
 
-priv fn SampleFolders.place_of(x: SampleFolders, key: str) -> Option<u64> {
+fn SampleFolders.place_of(x: SampleFolders, key: str) -> Option<u64> {
     for i in 0..sounds.SOUNDS.len() { if key == "built-in:${sounds.SOUNDS[i].id}" { return .Some(i) } }
     for i in 0..phrases.PHRASES.len() { if key == "phrase:${phrases.PHRASES[i].name}" { return .Some(FIRST_PHRASE + i) } }
     for i in 0..sounds.PLAYED_LOOPS.len() { if key == "played:${sounds.PLAYED_LOOPS[i].name}" { return .Some(PLAYED_FIRST + i) } }

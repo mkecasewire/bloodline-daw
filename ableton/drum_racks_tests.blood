@@ -36,3 +36,24 @@ test "seventeen pads that are played fill two kits, and pads on two tracks no lo
     let full = unpacked(track, 1)
     assert full.tracks.len() == 1 && told_of(full.left_out, "the song is full") && keys_of(full.tracks[0]).len() == 17
 }
+
+priv fn faded_range(name: str, low: str, full_low: str, full_high: str, high: str) -> str {
+    "<$name>${v("Min", low)}${v("Max", high)}${v("CrossfadeMin", full_low)}${v("CrossfadeMax", full_high)}</$name>"
+}
+
+priv fn pad_layer(name: str, ranges: str, own: str) -> str {
+    chain("InstrumentBranch", name, "1", "<ZoneSettings>$ranges</ZoneSettings>", sampler("OriginalSimpler", part("$name.wav", ("0", "127"), own), ""))
+}
+
+test "a pad has the strengths and soft edges of its chains and of the recordings in them" {
+    let soft = pad_layer("soft", faded_range("VelocityRange", "1", "1", "40", "60"), "")
+    // The recording ends its fade later than its chain begins. The pad sends key 60, halfway up a fade.
+    let loud = pad_layer("loud", "${faded_range("KeyRange", "51", "69", "127", "127")}${faded_range("VelocityRange", "41", "41", "127", "127")}", faded_range("VelocityRange", "30", "49", "127", "127"))
+    let away = pad_layer("away", faded_range("KeyRange", "61", "61", "127", "127"), "")
+    let hostile = pad_layer("odd", faded_range("VelocityRange", "nan", "1e300", "-1e300", "inf"), "")
+    let kit = rack("DrumGroupDevice", chain("DrumBranch", "Snare", "1", pad("90", "0"), rack("InstrumentGroupDevice", "$soft$loud$away$hostile")))
+    let z = set_of(midi("", "", kit)).tracks[0].strip.zones.clone()
+    assert [x.file.path.clone() for x in z] == ["soft.wav", "loud.wav", "odd.wav"] && z[0].soft == 1 && z[0].loud == 60 && z[1].soft == 41 && z[1].low_key == 38
+    assert z[0].velocity_fade.level(40.0) == 1.0 && z[0].velocity_fade.level(60.0) < 0.05 && z[0].key_fade.level(38.0) == 1.0
+    assert near(z[1].velocity_fade.level(41.0), 0.6) && z[1].velocity_fade.level(49.0) == 1.0 && near(z[1].key_fade.level(38.0), 10.0 / 19.0)
+}
