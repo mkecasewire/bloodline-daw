@@ -13,6 +13,7 @@ Package {
         Dep { name: "notefx", caps: [] },
         Dep { name: "patterns", caps: [] },
         Dep { name: "remix", caps: [] },
+        Dep { name: "ride", caps: [] },
         Dep { name: "catalog", caps: [] }, Dep { name: "multisample", caps: [] }, Dep { name: "tuning", caps: [] },
         Dep { name: "midi", caps: [] },
         Dep { name: "beats", caps: [.Fs] },

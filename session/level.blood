@@ -50,6 +50,14 @@ priv fn put_line(mut s: Session, id: u32, line: [LevelPoint]) -> bool {
     valid_line(line, length) && edit_audio(mut s, id, { mut x => x.line = line.to_vec() })
 }
 
+/// Gives an audio clip a new line, or none. False for any other clip, and for points that are out of order, too close, outside
+/// the recording or more than `MAX_LEVEL_POINTS`.
+pub fn Session.set_level_line(mut s: Session, id: u32, line: [LevelPoint]) -> bool {
+    let .Some(c) = s.clip(id) else { return false }
+    if c.line.view_of() == line { return true }
+    put_line(mut s, id, line)
+}
+
 /// Adds a point to the line of an audio clip and returns its place on it. `.None` for any other clip, outside the recording,
 /// too close to another point, and when there are `MAX_LEVEL_POINTS`.
 pub fn Session.add_level_point(mut s: Session, id: u32, at: f64, level: f64) -> Option<u64> {

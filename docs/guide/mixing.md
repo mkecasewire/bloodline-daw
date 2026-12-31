@@ -93,6 +93,29 @@ the same timing. The mixer shows a delay beside where the track goes.
 Your microphone does not wait for these delays. An instrument that you play
 by hand does wait when another track is earlier, so set delays after recording.
 
+## Keep a voice at one level
+
+A singer moves, and some words disappear while others jump out. **Even out…** rides the level for you, phrase by phrase, and
+sounds less squeezed than a hard compressor.
+
+1. Select the clips of the voice and choose **Even out…** under **Sound** in the right-click menu. For all clips of a track use
+   the same entry in the track menu.
+2. The new line shows over the clips. Slide until it looks right: **Closeness** is how much of the difference goes away,
+   **New level every** is how long a part of a long phrase may be, and **At most** limits every step.
+3. Click **Apply**. **Ctrl+Z** takes it all back in one step.
+
+It listens to whole phrases, not to single syllables. Pauses, breaths and noise between phrases are never raised. The panel says
+how far the phrases are apart now and after. A line can raise a phrase by 6 dB and no more.
+
+**Above the other tracks** plays the song through silently and holds the voice at one distance from the rest, so that it grows with
+the chorus. It starts with the distance the voice usually has.
+
+If a clip already has a [level line](arrangement.md), choose **Replace the line** or **Keep it, add this**. What comes out is an
+ordinary level line: drag its points to change it. A line holds 32 points, so a long take is cut in some of its pauses. You
+hear no difference there.
+
+Put compressors and other effects after it as usual: they get an even voice and have less to do.
+
 ## Put a track in a room
 
 Open **Effects**, click **+ Add** and choose **Room**. Set **Response** to **Paper Baffle**
