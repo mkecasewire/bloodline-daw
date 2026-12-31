@@ -16,6 +16,8 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 - **Open an instrument in a window of its own.** It floats over the song, with larger pictures and knobs, and can be a real
   window on a second screen. Click **Window** in the title of the instrument, or use [Open the window of the
   instrument](app).
+- **Look into the Piano.** Its window shows the grand from above. The strings that sound move, the keys go down, and the
+  lid opens. See [Each instrument](each-instrument.md).
 
 ## Ten good ones to start with
 

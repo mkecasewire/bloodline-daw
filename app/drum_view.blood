@@ -323,7 +323,7 @@ pub fn Model.lit_keys(m: Model, track: u32) -> [bool; 128] {
 }
 
 // Lights what a track plays by itself or takes from another one.
-priv fn Model.light_from(m: Model, by: session.Layer, mut lit: [bool; 128]) {
+fn Model.light_from(m: Model, by: session.Layer, mut lit: [bool; 128]) {
     if m.live_track() == by.of {
         for key in by.low..std.num.min(by.high, 127) + 1 { if m.live_play.held[key.to_u64()] { light_key(mut lit, key.to_i32() + by.transpose) } }
     }
