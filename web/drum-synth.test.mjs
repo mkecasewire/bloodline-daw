@@ -122,7 +122,8 @@ test('a kit from the list keeps the part of a MIDI file and sounds the same in e
   const app = song()
   app.press('Next')
   const first = await listen(app)
-  assert(first[0].some((x) => Math.abs(x) > 0.2) && first.flat().every(Number.isFinite))
+  // The kits of the list are at the level of the drum machine, about 4 dB lower than they once were.
+  assert(first[0].some((x) => Math.abs(x) > 0.13) && first.flat().every(Number.isFinite))
   assert.equal(apart(first, await listen(app)), 0)
   const saved = app.json()
   assert.deepEqual(saved.notes[0].notes.filter((_, i) => i % 5 === 2).sort(), PART.map(([, key]) => key).sort())

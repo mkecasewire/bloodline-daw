@@ -1,0 +1,413 @@
+/// The multiples of one recorded note, and how each of them grows and fades.
+///
+/// The pitch comes from `transcribe`. The recording is then read so that every wave gets equally many frames, which takes vibrato
+/// out and puts each multiple on its own line of a transform. What lies between those lines is noise, or a tone that is no multiple.
+namespace resynth
+
+/// The most multiples that are followed, and the most moments at which they are measured.
+pub const TONES_MOST: u64 = 128
+pub const TONES_STEPS: u64 = 128
+/// The longest part of a recording that is listened to, in seconds.
+pub const TONES_LONGEST_S: f64 = 8.0
+
+/// Numbers before the levels in `Tones.words`.
+priv const TONES_HEAD: u64 = 9
+/// The path of the pitch has a point for each of these, in seconds.
+priv const TONES_PATH_S: f64 = 0.01
+/// The curve of the loudness has a point for each of these, in seconds.
+priv const TONES_LOUD_S: f64 = 0.0025
+/// Frames around a place that are read for the value there, and how finely the weights are worked out.
+priv const TONES_TAPS: u64 = 32
+priv const TONES_FINE: u64 = 256
+
+/// Why a recording cannot be taken apart.
+@derive(Copy, Eq)
+pub enum ToneFault {
+    /// Too little sound.
+    Short
+    /// Noise or a drum.
+    Unpitched
+    /// Clear tones that are no multiples of one pitch, as those of a bell or of several notes at once.
+    Uneven
+    /// More than one note, or a long slide.
+    Moving
+}
+
+/// One note, taken apart.
+pub struct Tones {
+    /// Its usual pitch.
+    pub hz: f64
+    /// The time from the first to the last row of `levels`.
+    pub seconds: f64
+    /// How fast it begins, and how fast it ends once let go, both in seconds. The second is for 60 dB.
+    pub attack: f64
+    pub release: f64
+    /// Whether it was held, and did not die away by itself.
+    pub held: bool
+    /// How strong the noise is beside the multiples, 1 for equally strong.
+    pub noise: f64
+    /// The share of the sound in clear tones that are no multiples, from 0 to 1.
+    pub stray: f64
+    /// How far the pitch swings either way, in cents.
+    pub wobble: f64
+    /// How many multiples a row of `levels` has.
+    pub count: u64
+    /// The strength of each multiple, row after row in time.
+    pub levels: Vec<f32>
+}
+
+/// How many moments were measured.
+pub fn Tones.steps(t: Tones) -> u64 { t.levels.len() / t.count }
+
+/// The mean strength of each multiple between two parts of the time, from 0 to 1.
+pub fn Tones.mean(t: Tones, from: f64, to: f64) -> Vec<f64> {
+    let last = (t.steps() - 1).to_f64()
+    let a = std.f64.round(from * last).to_u64()
+    let b = std.f64.round(to * last).to_u64() + 1
+    [{
+        let sum = 0.0f64
+        for k in a..b { let x = t.levels[k * t.count + h].to_f64(); sum += x * x }
+        std.f64.sqrt(sum / (b - a).to_f64())
+    } for h in 0..t.count]
+}
+
+/// The note as plain numbers, for the way from the worker to the app.
+pub fn Tones.words(t: Tones) -> Vec<f64> {
+    let out: Vec<f64> = [t.hz, t.seconds, t.attack, t.release, if t.held { 1.0 } else { 0.0 }, t.noise, t.stray, t.wobble, t.count.to_f64()]
+    for x in t.levels { out.push(x.to_f64()) }
+    out
+}
+
+/// Reads what `Tones.words` wrote. `.None` for anything else.
+pub fn read_tones(words: [f64]) -> Option<Tones> {
+    if words.len() <= TONES_HEAD || words.len() > TONES_HEAD + TONES_MOST * TONES_STEPS || !words.all({ x => x.is_finite() && x >= 0.0 && x < 1.0e6 }) { return .None }
+    let count = words[8].to_u64()
+    let size = words.len() - TONES_HEAD
+    if count == 0 || count > TONES_MOST || size % count != 0 || size / count < 2 || size / count > TONES_STEPS { return .None }
+    if words[0] < 10.0 || words[0] > 20_000.0 || words[1] <= 0.0 || words[1] > 10.0 || words[6] > 1.0 { return .None }
+    if !words[TONES_HEAD..].any({ x => x > 1.0e-7 }) { return .None }
+    .Some(Tones {
+        hz: words[0], seconds: words[1], attack: words[2], release: words[3], held: words[4] == 1.0
+        noise: words[5], stray: words[6], wobble: words[7], count, levels: [x.to_f32() for x in words[TONES_HEAD..]]
+    })
+}
+
+/// Takes the note of a recording apart, from 8 to 192 kHz. `right` is empty for one channel.
+pub fn take_apart(rate: f64, left: [f32], right: [f32]) -> Tones fails { ToneFault } {
+    if !(rate >= 8000.0 && rate <= 192_000.0) || (!right.is_empty() && right.len() != left.len()) { fail .Short }
+    let x = tones_channel(left[0..std.num.min(left.len(), (TONES_LONGEST_S * rate).to_u64())], right)
+    let (path, middle) = tones_path(x, rate)?
+    let loud = tones_loudness(x, rate, middle)
+    let span = tones_span(loud)?
+    // Two rounds take the pitch from within a few cents to within a small part of one.
+    let turned = tones_turned(x, rate, path)
+    for _ in 0..2 {
+        tones_correct(turned, mut path, span.from, span.to)
+        turned = tones_turned(x, rate, path)
+    }
+    if turned.turns_at(span.to) - turned.turns_at(span.from) < 8.0 { fail .Short }
+    let heard = [path[k] for k in 0..path.len() if k.to_f64() * TONES_PATH_S >= span.from && k.to_f64() * TONES_PATH_S <= span.to]
+    if heard.is_empty() { fail .Short }
+    let (hz, swing) = (0.0f64, 0.0f64)
+    for p in heard { hz += std.f64.log2(p) / heard.len().to_f64() }
+    hz = std.f64.exp2(hz)
+    for p in heard { let c = 1200.0 * std.f64.log2(p / hz); swing += c * c }
+    let count = std.num.clamp((std.f64.min(20_000.0, 0.45 * rate) / hz).to_u64(), 1, TONES_MOST)
+    let seconds = span.to - span.from
+    let steps = std.num.clamp(std.f64.round(seconds / 0.015).to_u64(), 2, TONES_STEPS)
+    let levels: Vec<f32> = Vec.with_capacity(steps * count)
+    // No window reaches back before the start, where there is less sound.
+    let (first, last) = (turned.turns_at(span.from) + 2.0, turned.turns_at(span.to) - if span.held { 2.0 } else { 0.0 })
+    for k in 0..steps {
+        let at = turned.turns_at(span.from + seconds * k.to_f64() / (steps - 1).to_f64())
+        let (re, im) = turned.lines(std.f64.min(std.f64.max(at, first), last), 4)
+        let scale = re.len().to_f64() / 4.0
+        for h in 1..count + 1 {
+            // The three lines of a steady tone, less the noise that its neighbours show.
+            let noise = 0.5 * (line_power(re, im, 4 * h - 2) + line_power(re, im, 4 * h + 2))
+            let own = std.f64.max(0.0, line_power(re, im, 4 * h - 1) + line_power(re, im, 4 * h) + line_power(re, im, 4 * h + 1) - 3.0 * noise)
+            levels.push((std.f64.sqrt(own / 1.5) / scale).to_f32())
+        }
+    }
+    if !span.held { for h in 0..count { levels[(steps - 1) * count + h] = 0.0 } }
+    if !levels.any({ y => y > 1.0e-6 }) { fail .Short }
+    let (noise, stray) = tones_between(turned, span, count)
+    if noise > 1.5 { fail .Unpitched }
+    if stray > 0.5 { fail .Uneven }
+    Tones {
+        hz, seconds, attack: span.attack, release: span.release, held: span.held, noise, stray
+        wobble: std.f64.sqrt(2.0 * swing / heard.len().to_f64()), count, levels
+    }
+}
+
+priv fn line_power(re: [f32], im: [f32], n: u64) -> f64 { if n < re.len() / 2 { (re[n] * re[n] + im[n] * im[n]).to_f64() } else { 0.0 } }
+
+priv fn tones_clean(x: f32) -> f32 { if x.is_finite() { std.f32.clamp(x, -1.0e4, 1.0e4) } else { 0.0 } }
+
+// One channel. Two that are each other's opposite do not cancel.
+priv fn tones_channel(left: [f32], right: [f32]) -> Vec<f32> {
+    if right.is_empty() { return [tones_clean(x) for x in left] }
+    let cross = 0.0f64
+    for i in 0..left.len() { cross += tones_clean(left[i]).to_f64() * tones_clean(right[i]).to_f64() }
+    let sign: f32 = if cross < 0.0 { -1.0 } else { 1.0 }
+    [0.5 * (tones_clean(left[i]) + sign * tones_clean(right[i])) for i in 0..left.len()]
+}
+
+priv fn tones_middle(xs: [f64]) -> f64 {
+    let sorted = xs.to_vec()
+    sorted.sort_by { a, b => a.cmp(b) }
+    sorted[sorted.len() / 2]
+}
+
+// The pitch at every point, without gaps, and its middle.
+priv fn tones_path(x: [f32], rate: f64) -> (Vec<f64>, f64) fails { ToneFault } {
+    let .Some(r) = move transcribe.Recording.new(rate.to_f32()) else { fail .Short }
+    let _ = r.mono(x)
+    let curve = transcribe.pitch_curve(r)
+    // How loud it is at each point, because silence and echoes need no pitch.
+    let each = (rate * TONES_PATH_S).to_u64()
+    let power: Vec<f64> = [{
+        let from = std.num.min(x.len(), k * each)
+        let sum = 0.0f64
+        for y in x[from..std.num.min(x.len(), from + each)] { sum += y.to_f64() * y.to_f64() }
+        sum
+    } for k in 0..x.len() / each + 1]
+    let most = 0.0f64
+    for p in power { most = std.f64.max(most, p) }
+    if most <= 1.0e-9 * each.to_f64() { fail .Short }
+    let sounding = 0u64
+    let voiced: Vec<f64> = []
+    for k in 0..power.len() {
+        if power[k] < 0.003 * most { continue }
+        sounding += 1
+        if k < curve.len() && curve[k].hz > 0.0 { voiced.push(curve[k].hz) }
+    }
+    if sounding < 5 { fail .Short }
+    if voiced.len() < 4 || voiced.len() * 2 < sounding { if clear_tones(x) { fail .Uneven }; fail .Unpitched }
+    let middle = tones_middle(voiced)
+    let near = [p for p in voiced if std.f64.log2(p / middle).abs() < 1.3 / 12.0]
+    if near.len() * 5 < voiced.len() * 4 { fail .Moving }
+    // A gap or a slip to another octave takes the pitch from beside it.
+    let path = Vec.filled(power.len() + 1, 0.0f64)
+    for k in 0..path.len() { if k < curve.len() && curve[k].hz > 0.0 && std.f64.log2(curve[k].hz / middle).abs() < 2.0 / 12.0 { path[k] = curve[k].hz } }
+    let last = 0.0f64
+    for p in mut path { if p > 0.0 { last = p } else { p = last } }
+    let next = middle
+    for k in 0..path.len() { let i = path.len() - 1 - k; if path[i] > 0.0 { next = path[i] } else { path[i] = next } }
+    (move path, middle)
+}
+
+// Whether the loudest part is made of tones, and not of noise: most of its power stands high above the lines around it.
+priv fn clear_tones(x: [f32]) -> bool {
+    let n = 16_384u64
+    while n > x.len() { n /= 2 }
+    if n < 1024 { return false }
+    let (from, most) = (0u64, 0.0f64)
+    for k in 0..2 * x.len() / n - 1 {
+        let sum = 0.0f64
+        for y in x[k * n / 2..k * n / 2 + n] { sum += y.to_f64() * y.to_f64() }
+        if sum > most { from = k * n / 2; most = sum }
+    }
+    let re = [x[from + i] * (0.5 - 0.5 * std.f64.cos(std.f64.TAU * i.to_f64() / n.to_f64())).to_f32() for i in 0..n]
+    let im = Vec.filled(n, 0.0f32)
+    audio.fft_radix2_inplace(mut re, mut im, n)
+    let power = [line_power(re, im, i) for i in 0..n / 2]
+    let (clear, all) = (0.0f64, 1.0e-30f64)
+    for i in 16..power.len() - 16 {
+        all += power[i]
+        if power[i] > 12.0 * tones_middle(power[i - 16..i + 17]) { clear += power[i] }
+    }
+    clear > 0.6 * all
+}
+
+// The mean power over whole waves, at every point.
+priv fn tones_loudness(x: [f32], rate: f64, hz: f64) -> Vec<f64> {
+    let sums = Vec.filled(x.len() + 1, 0.0f64)
+    for i in 0..x.len() { sums[i + 1] = sums[i] + x[i].to_f64() * x[i].to_f64() }
+    let half = std.f64.ceil(0.006 * hz) * rate / hz / 2.0
+    [{
+        let at = k.to_f64() * TONES_LOUD_S * rate
+        let a = std.f64.clamp(at - half, 0.0, x.len().to_f64()).to_u64()
+        let b = std.f64.clamp(at + half, 0.0, x.len().to_f64()).to_u64()
+        (sums[b] - sums[a]) / std.f64.max(1.0, 2.0 * half)
+    } for k in 0..(x.len().to_f64() / rate / TONES_LOUD_S).to_u64() + 1]
+}
+
+// The loudness about a part of the way, from 0 to 1.
+priv fn power_at(loud: [f64], part: f64) -> f64 {
+    let k = (part * (loud.len() - 1).to_f64()).to_u64()
+    let sum = 1.0e-30f64
+    for x in loud[k - std.num.min(k, 8)..std.num.min(loud.len(), k + 9)] { sum += x }
+    sum
+}
+
+/// What of the recording is the note.
+@derive(Copy)
+priv struct ToneSpan { from: f64, to: f64, attack: f64, release: f64, held: bool }
+
+priv fn tones_span(loud: [f64]) -> ToneSpan fails { ToneFault } {
+    let most = 0.0f64
+    for p in loud { most = std.f64.max(most, p) }
+    if most <= 1.0e-12 { fail .Short }
+    let start = loud.find_index({ p => p > 0.01 * most }) ?? 0
+    let last = start
+    for k in start..loud.len() { if loud[k] > 1.0e-5 * most { last = k } }
+    // It has begun where it stops growing: at 80 % of the first height.
+    let early = 0.0f64
+    for k in start..std.num.min(last + 1, start + (0.15 / TONES_LOUD_S).to_u64()) { early = std.f64.max(early, loud[k]) }
+    let up = start
+    while up < last && loud[up] < 0.64 * early { up += 1 }
+    // Held if the second half is nearly as loud as the first. The end is then the last place before it falls.
+    let held = power_at(loud[up..last + 1], 0.25) < 5.0 * power_at(loud[up..last + 1], 0.75)
+    let end = last
+    if held {
+        let usual = tones_middle(loud[up..last + 1])
+        while end > up && loud[end] < 0.5 * usual { end -= 1 }
+    }
+    let fall = (last - end).to_f64() * TONES_LOUD_S
+    let drop = 10.0 * std.f64.log10(std.f64.max(1.01, loud[end] / std.f64.max(loud[last], 1.0e-30)))
+    // Away from the edge, over which the loudness was averaged.
+    let from = up.to_f64() * TONES_LOUD_S
+    let to = std.f64.max(from, end.to_f64() * TONES_LOUD_S - if held { 0.01 } else { 0.0 })
+    if to - from < 0.03 { fail .Short }
+    ToneSpan {
+        from, to, held
+        attack: std.f64.clamp((up - start).to_f64() * TONES_LOUD_S, 0.002, 0.15)
+        // A recording that was cut off says nothing about how it ends.
+        release: if held && drop > 20.0 { std.f64.clamp(fall * 60.0 / drop, 0.05, 5.0) } else { 0.25 }
+    }
+}
+
+/// The recording with equally many frames for every wave.
+priv struct Turned {
+    data: Vec<f32>
+    wave: u64
+    // How many waves have gone by at each point of the path.
+    turns: Vec<f64>
+}
+
+fn Turned.turns_at(t: Turned, seconds: f64) -> f64 {
+    let at = std.f64.clamp(seconds / TONES_PATH_S, 0.0, (t.turns.len() - 1).to_f64())
+    let i = std.num.min(at.to_u64(), t.turns.len() - 2)
+    t.turns[i] + (at - i.to_f64()) * (t.turns[i + 1] - t.turns[i])
+}
+
+// The transform of `waves` waves about a place.
+fn Turned.lines(t: Turned, at: f64, waves: u64) -> (Vec<f32>, Vec<f32>) {
+    let n = waves * t.wave
+    let from = std.f64.round((at - waves.to_f64() / 2.0) * t.wave.to_f64()).to_i64()
+    let re = [{
+        let k = from + i.to_i64()
+        if k < 0 || k >= t.data.len().to_i64() { 0.0f32 } else { t.data[k.to_u64()] * (0.5 - 0.5 * std.f64.cos(std.f64.TAU * i.to_f64() / n.to_f64())).to_f32() }
+    } for i in 0..n]
+    let im = Vec.filled(n, 0.0f32)
+    audio.fft_radix2_inplace(mut re, mut im, n)
+    (move re, move im)
+}
+
+priv fn tones_turned(x: [f32], rate: f64, path: [f64]) -> Turned {
+    let lowest = path[0]
+    for p in path { lowest = std.f64.min(lowest, p) }
+    let wave = 32u64
+    while wave.to_f64() < rate / lowest { wave *= 2 }
+    // The weights of the frames around a place, for places between two frames.
+    let taps = Vec.filled((TONES_FINE + 1) * TONES_TAPS, 0.0f32)
+    for f in 0..TONES_FINE + 1 { for k in 0..TONES_TAPS {
+        let d = k.to_f64() - (TONES_TAPS / 2 - 1).to_f64() - f.to_f64() / TONES_FINE.to_f64()
+        let sinc = if d.abs() < 1.0e-9 { 1.0 } else { std.f64.sin(std.f64.PI * d) / (std.f64.PI * d) }
+        let u = d / (TONES_TAPS / 2).to_f64()
+        taps[f * TONES_TAPS + k] = (sinc * (0.42 + 0.5 * std.f64.cos(std.f64.PI * u) + 0.08 * std.f64.cos(std.f64.TAU * u))).to_f32()
+    } }
+    let data: Vec<f32> = []
+    let turns: Vec<f64> = [0.0]
+    let turn = 0.0f64
+    let each = rate * TONES_PATH_S
+    let next = 0u64
+    for i in 0..x.len() {
+        let at = i.to_f64() / each
+        let k = std.num.min(at.to_u64(), path.len() - 2)
+        let step = (path[k] + (at - k.to_f64()) * (path[k + 1] - path[k])) / rate
+        while next.to_f64() / wave.to_f64() < turn + step {
+            data.push(tones_read(x, taps, i, std.f64.max(0.0, (next.to_f64() / wave.to_f64() - turn) / step)))
+            next += 1
+        }
+        turn += step
+        if (i + 1).to_f64() >= turns.len().to_f64() * each { turns.push(turn) }
+    }
+    if turns.len() < 2 { turns.push(turn) }
+    Turned { data, wave, turns }
+}
+
+priv fn tones_read(x: [f32], taps: [f32], i: u64, part: f64) -> f32 {
+    let at = std.f64.min(part, 1.0) * TONES_FINE.to_f64()
+    let f = std.num.min(at.to_u64(), TONES_FINE - 1)
+    let u = (at - f.to_f64()).to_f32()
+    let (a, b) = (taps[f * TONES_TAPS..(f + 1) * TONES_TAPS], taps[(f + 1) * TONES_TAPS..(f + 2) * TONES_TAPS])
+    let sum = 0.0f32
+    let back = TONES_TAPS / 2 - 1
+    for k in 0..TONES_TAPS {
+        if i + k < back || i + k - back >= x.len() { continue }
+        sum += x[i + k - back] * (a[k] + u * (b[k] - a[k]))
+    }
+    sum
+}
+
+// Moves the path to where the low multiples no longer turn from one wave to the next.
+priv fn tones_correct(t: Turned, mut path: Vec<f64>, from: f64, to: f64) {
+    let places = std.num.clamp(((to - from) / TONES_PATH_S).to_u64(), 2, 800)
+    let off: Vec<f64> = [{
+        let at = std.f64.max(t.turns_at(from + (to - from) * k.to_f64() / (places - 1).to_f64()), t.turns_at(from) + 3.0)
+        let (ar, ai) = t.lines(at - 1.0, 4)
+        let (br, bi) = t.lines(at + 1.0, 4)
+        let (sum, all) = (0.0f64, 1.0e-30f64)
+        for h in 1..9u64 {
+            let n = 4 * h
+            if n >= ar.len() / 2 { break }
+            let (a, b, c, d) = (ar[n].to_f64(), ai[n].to_f64(), br[n].to_f64(), bi[n].to_f64())
+            let (x, y) = (a * c + b * d, a * d - b * c)
+            // A higher multiple turns further, so it tells more.
+            let weight = std.f64.sqrt(x * x + y * y) * (h * h).to_f64()
+            sum += weight * std.f64.atan2(y, x) / (2.0 * std.f64.TAU * h.to_f64())
+            all += weight
+        }
+        std.f64.clamp(sum / all, -0.03, 0.03)
+    } for k in 0..places]
+    for k in 0..path.len() {
+        let at = std.f64.clamp((k.to_f64() * TONES_PATH_S - from) / (to - from), 0.0, 1.0) * (places - 1).to_f64()
+        let i = std.num.min(at.to_u64(), places - 2)
+        path[k] *= 1.0 + off[i] + (at - i.to_f64()) * (off[i + 1] - off[i])
+    }
+}
+
+// Whether a line of the transform of so many waves belongs to no multiple.
+priv fn off_line(i: u64, waves: u64) -> bool { i % waves > 2 && i % waves < waves - 2 }
+
+// How strong the noise is beside the multiples, and the share of clear tones that are none.
+priv fn tones_between(t: Turned, span: ToneSpan, count: u64) -> (f64, f64) {
+    let (first, last) = (t.turns_at(span.from), t.turns_at(span.to))
+    let waves: u64 = if last - first >= 16.0 { 16 } else { 8 }
+    let half = waves.to_f64() / 2.0
+    let frames = std.num.clamp(((last - first - 2.0 * half) / half).to_u64() + 1, 1, 64)
+    let power = Vec.filled(std.num.min(waves * (count + 1), waves * t.wave / 2), 0.0f64)
+    for k in 0..frames {
+        let room = std.f64.max(0.0, last - first - 2.0 * half)
+        let (re, im) = t.lines(first + half + if frames > 1 { room * k.to_f64() / (frames - 1).to_f64() } else { 0.0 }, waves)
+        for i in 0..power.len() { power[i] += (re[i] * re[i] + im[i] * im[i]).to_f64() }
+    }
+    let most = 0.0f64
+    for p in power { most = std.f64.max(most, p) }
+    let (own, off, stray, spaces) = (0.0f64, 0.0f64, 0.0f64, 0u64)
+    let near: Vec<f64> = []
+    for i in waves / 2..power.len() {
+        if !off_line(i, waves) { own += power[i]; continue }
+        // A tone stands high above the middle one of its neighbours. Noise does not.
+        near.truncate(0)
+        for k in std.num.max(i, waves) - waves..std.num.min(power.len(), i + waves + 1) { if off_line(k, waves) { near.push(power[k]) } }
+        if power[i] > 0.0003 * most && power[i] > 10.0 * tones_middle(near) { stray += power[i] } else { off += power[i]; spaces += 1 }
+    }
+    // The noise lies under the multiples too.
+    let each = if spaces > 0 { off / spaces.to_f64() } else { 0.0 }
+    let noise = each * (power.len() - waves / 2).to_f64()
+    own = std.f64.max(1.0e-30, own - (noise - each * spaces.to_f64()))
+    (std.f64.min(1000.0, std.f64.sqrt(noise / own)), stray / (own + noise + stray))
+}
