@@ -1685,7 +1685,7 @@ app_dawproject_found(h, found: [u8]) -> bool     one flag per requested archive 
 app_dawproject_build(h, ids: [u32]) -> bool      after Import only, one sample id per path, 0 to skip
 app_dawproject_export(h, mut out: [u8]) -> u32   current song as DAWproject `project.xml`
 app_dawproject_export_plan(h, mut out: [u8]) -> u32  JSON manifest of audio clips and renderable tracks for saving
-app_ardour_open(h, name: [u8], data: [u8], midi_names: [u8], midi_sizes: [u32], midi: [u8]) -> bool  preview an `.ardour` file with its MIDI files (names on lines); the rest is `app_reaper_*`
+app_ardour_open(h, name: [u8], data: [u8], midi_names: [u8], midi_sizes: [u32], midi: [u8]) -> bool  preview an `.ardour` file with its MIDI files (names on lines); the rest is `app_reaper_*`; called again when the user adds MIDI files
 app_ardour_rights(h, mut out: [u8]) -> u32       JSON: for each file of that preview the one with its right channel, or ""
 app_audacity_open(h, packed: bool, name: [u8], data: [u8]) -> bool  preview the document of an Audacity project, packed (`.aup3`) or as text (`.aup`)
 app_audacity_needs(h, mut out: [u8]) -> u32      its folder and its recordings as JSON, each a list of pieces for each channel
@@ -1695,7 +1695,7 @@ app_song_mix(h, json: [u8]) -> bool             on a hidden app with the samples
 app_aaf_begin(h, size: f64, name: [u8]) -> bool  begins to read an AAF session of so many bytes
 app_aaf_wants(h, mut out: [f64]) -> u32          the parts of the file that are needed next, each its place and length in bytes
 app_aaf_feed(h, data: [u8]) -> u32               takes them in a row: 0 after a notice, 1 if more are needed, 2 once the preview is open
-app_aaf_needs(h, mut out: [u8]) -> u32           its recordings as JSON: where each lies in the file, or the name of the file beside it
+app_aaf_needs(h, mut out: [u8]) -> u32           its recordings as JSON, read again after Import, as the user can ask for single channels: where each lies in the file, or the name of the file beside it
 app_aaf_found(h, files: u32, missing: u32) -> bool  how many files lie beside it, and how many cannot be found
 app_aaf_build(h, ids: [u32], lost: [u32]) -> bool  after Import only, one sample id per recording, 0 to skip, and 1 where a side is missing
 app_live_begin(h, name: [u8], size: u32) -> bool  begins to read a Live set in steps; `size` is about how long its XML is
