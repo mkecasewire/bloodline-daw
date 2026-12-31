@@ -635,3 +635,35 @@ test('the keys of FL Studio work, also those that a browser uses, and stay after
   await page.keyboard.press('Control+m')
   await expect(control(page, 'Metronome')).toHaveAttribute('aria-pressed', 'true')
 })
+
+test('a press by a screen reader counts once', async ({ page }) => {
+  await expect(control(page, 'Metronome')).toHaveAttribute('aria-pressed', 'false')
+  // What Chromium makes of such a press, seen with a real one on Linux.
+  await control(page, 'Metronome').evaluate((button) => {
+    const { x, y, width, height } = button.getBoundingClientRect()
+    const place = { bubbles: true, cancelable: true, clientX: x + width / 2, clientY: y + height / 2 }
+    const pointer = { ...place, pointerId: 1, pointerType: 'mouse', isPrimary: true }
+    button.dispatchEvent(new PointerEvent('pointerdown', pointer))
+    button.dispatchEvent(new PointerEvent('pointerup', pointer))
+    button.click()
+  })
+  await expect(control(page, 'Metronome')).toHaveAttribute('aria-pressed', 'true')
+})
+
+test('the window of a video goes with its song', async ({ page }) => {
+  await choose(page, () => press(page, 'Import audio'), { name: 'Bar.wav', mimeType: 'audio/wav', buffer: wav(1) })
+  await stored(page, (p) => p.clips.length === 1)
+  await page.evaluate(async () => {
+    const db = await new Promise((resolve) => (indexedDB.open('bloodline').onsuccess = ({ target }) => resolve(target.result)))
+    const songs = db.transaction('project', 'readwrite').objectStore('project')
+    const saved = await new Promise((resolve) => (songs.get('current').onsuccess = ({ target }) => resolve(JSON.parse(new TextDecoder().decode(target.result)))))
+    saved.project.video = { name: 'Film.mp4', size: 1000, start: 0 }
+    await new Promise((resolve) => (songs.put(new TextEncoder().encode(JSON.stringify(saved)), 'current').onsuccess = resolve))
+    db.close()
+  })
+  await page.reload()
+  const film = page.getByRole('region', { name: 'Video', exact: true })
+  await expect(film).toContainText('Film.mp4')
+  await command(page, 'New project')
+  await expect(film).toBeHidden()
+})
