@@ -592,6 +592,22 @@ test "a saved song brings the channel strip back with its settings and its lane"
     assert copy.project() == s.project() && copy.lane(lane).is_some()
 }
 
+test "the deep end and its automation reach the export after reopening a song" {
+    let s = short_song()
+    assert s.add_clip(1, 1, 0.0).is_some()
+    let id = s.add_effect(1, catalog.DEEP, 99) ?? 0
+    let lane = Control { track: 1, target: id, param: catalog.DEEP_LEVEL.to_u32() }
+    assert s.set_device_param(id, catalog.DEEP_WAY.to_u32(), catalog.DEEP_KICKS) && s.set_device_param(id, catalog.DEEP_NOTE.to_u32(), 11.0)
+    assert s.set_lane_points(lane, [Point { beat: 0.0, value: 0.0 }, Point { beat: 4.0, value: 100.0 }])
+    let copy = Session.new()
+    copy.load(std.bytes.of_str(s.save()))?
+    assert copy.project() == s.project() && copy.lane(lane) is .Some(l) && l.value_at(2.0) == 50.0
+    assert copy.device(id) is .Some(d) && d.kind == 59 && d.params == [2.0, 60.0, 0.2, 11.0, 30.0, 80.0, -50.0, 0.0, 100.0]
+    let part = Part.Track { id: 1 }
+    let plan = part_plan(copy, part)
+    assert plan_kinds(plan) == [59.0] && plan == part_plan(s, part)
+}
+
 test "a looper reaches the plan after reopening, and undo and redo do not press its pedals" {
     let s = short_song()
     assert s.add_clip(1, 1, 0.0).is_some()
