@@ -77,7 +77,7 @@ import { createSongLoading } from './song-loading.js'
 import { createMySounds } from './my-sounds.js'
 import { createOwnTemplates, TEMPLATE_FILE } from './own-templates.js'
 import { createCellTake } from './cell-take.js'
-import { createLastPlayed } from './last-played.js'
+import { createLastPlayed, createPlayedTrack } from './last-played.js'
 import { createStrays } from './strays.js'
 import { createWhatChanged } from './what-changed.js'
 import { createLiveTake } from './live-take.js'
@@ -1346,11 +1346,13 @@ let effected = new Set()
 function playLayer(note, outside = false, time) {
   if (effected.has(note[0]) || !midiOut.play(...note, time)) outside && audio.live(...note)
 }
+const playedTrack = createPlayedTrack(settings)
 
 /** A note that was played by hand was heard. */
 function heard(note) {
   liveTake.note(note)
   lastPlayed.note(note, liveTake.active())
+  playedTrack.note(tab.song, note)
 }
 
 /** Keys that repeat played these. Synths outside the computer play them from here. */
@@ -1664,6 +1666,8 @@ try {
     // Only resume the view of the autosave. Opening a file starts with its own fit.
     const view = settings.get('arrangement')
     if (validView(view)) opened.exports.app_restore_view(opened.handle, view.zoom, view.left, view.top)
+    // Without a chosen track the keys of a MIDI keyboard would be silent.
+    opened.exports.app_restore_track(opened.handle, playedTrack.of(tab.song))
   }
   const savedExport = loadExportPrefs()
   if (savedExport) {

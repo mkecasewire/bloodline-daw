@@ -444,3 +444,21 @@ test "a cell that plays while held goes on from a menu, and the next one on L st
     assert r.m.press_pad(14, 0, 0.0) && r.m.live_play.repeat.on == repeats
     assert launches(mut r) == "2 $b 2 0"
 }
+
+test "an armed track shows its round button before there is any row, and it records into a new one" {
+    let r = Rig.empty()
+    let track = r.m.song.add_track("A") ?? 0
+    assert r.m.song.set_instrument(track, catalog.SYNTH).is_some()
+    r.redraw()
+    r.key(0, G_KEY)
+    let (x, y) = go(0.0, 0.0)
+    r.click(0, x, y)
+    assert !r.m.cell_taking()
+    r.m.arm_keys(track)
+    r.redraw()
+    assert r.m.launch.grid.label().contains("Record here with L.")
+    r.click(0, x, y)
+    assert r.m.cell_taking() && r.m.song.project().rows.len() == 1
+    r.redraw()
+    assert r.m.launch.grid.cells[0].record is .Waiting
+}

@@ -168,6 +168,7 @@ priv fn Model.show_playing(mut m: Model) {
         m.launch.grid.tracks[col].meter = if at + 1 < m.levels.len() {
             std.f64.min(1.0, level_at(std.f64.max(m.levels[at].now, m.levels[at + 1].now)))
         } else { 0.0 }
+        m.launch.grid.tracks[col].record = m.launch.grid.rows.is_empty() && m.cell_mark(0, id, true) is .Ready
         let stop = m.launch.stops.get_cloned(id) ?? 0
         for row in 0..m.launch.grid.rows.len() {
             let ix = row * cols + col

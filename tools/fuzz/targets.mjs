@@ -936,6 +936,7 @@ const CALLS = {
     app_notes_height: ['h', 'px'],
     app_instrument_height: ['h', 'px'],
     app_restore_view: ['h', 'px', 'time', 'px'],
+    app_restore_track: ['h', 'id'],
     app_wheel: ['h', 'px', 'px', 'delta', 'delta', 'mods'],
     step_surface: ['h', 'kind', 'mods', 'corner', 'corner'],
     edit_surface: ['h', 'command', 'at', 'at', 'text'],
