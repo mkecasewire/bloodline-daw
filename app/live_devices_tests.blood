@@ -450,7 +450,7 @@ test "a warped Simpler keeps the tempo" {
 
 test "synths get a sound by the name of the track" {
     for (name, kind, want, values) in [
-        ("Sub Bass", "Operator", catalog.SYNTH, 1u32), ("Warm PAD", "UltraAnalog", catalog.SYNTH, 3), ("7", "Drift", catalog.SYNTH, 4), ("Keys", "LoungeLizard", catalog.PIANO, 0)
+        ("Sub Bass", "Operator", catalog.SYNTH, 1u32), ("Warm PAD", "UltraAnalog", catalog.SYNTH, 3), ("7", "Drift", catalog.SYNTH, 4), ("Keys", "LoungeLizard", catalog.EKEYS, 0)
     ] {
         let x = live_devices_of(set_with(name, "<$kind />", "", ""), [])
         let d = x.instrument ?? new_device(catalog.LIMITER)

@@ -23,6 +23,10 @@ pub struct Peak {
     pub max: f32
 }
 
+/// Missing sound in seconds relative to the original recording.
+@derive(Copy, Eq, std.Json)
+pub struct InputGap { pub at: f64, pub long: f64 }
+
 /// An imported sound. `frames` counts per channel, `rate` is in frames per second.
 pub struct Sample {
     pub id: u32
@@ -34,6 +38,8 @@ pub struct Sample {
     pub bpm: f64
     /// The beats that a person corrected in it, in parts that are in order and do not overlap.
     pub beats: Vec<BeatPart> = []
+    /// Places where input was lost while recording.
+    pub gaps: Vec<InputGap> = []
     /// Whether the app made it as a click for the band; see `band_clicks.blood`.
     pub click: bool = false
     // Where the window of a cell began that a tool put this in place of, and where that was in the plan. Neither saved nor undone.
@@ -358,5 +364,15 @@ pub fn Session.peaks(s: Session, id: u32, from: f64, to: f64, mut out: [Peak]) -
         }
         sec_a = sec_b
     }
+    true
+}
+
+/// Adds a mark to an imported recording, ignoring duplicates from older browser settings.
+pub fn Session.mark_gap(mut s: Session, id: u32, g: InputGap) -> bool {
+    let .Some(k) = sample_index(s.samples, id) else { return false }
+    if !s.samples[k].complete() || !(g.at >= 0.0 && g.at < s.samples[k].seconds() && g.long > 0.0 && g.long <= 4000000000.0) { return false }
+    if s.samples[k].gaps.contains(g) || s.samples[k].gaps.len() >= 5000 { return false }
+    s.samples[k].gaps.push(g)
+    s.rev += 1
     true
 }

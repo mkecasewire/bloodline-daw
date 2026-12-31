@@ -299,7 +299,7 @@ pub struct Session {
     // Notes that a clip plays for now; see `try_notes`. Neither saved nor undone.
     priv tried: Vec<(u32, Vec<notes.Note>)> = []
     // What a take has added so far; see `try_added`. Neither saved nor undone.
-    priv adding: Option<AddedNotes> = .None
+    priv adding: Option<Vec<(u32, AddedNotes)>> = .None
     // See `hear_take`. Neither saved nor undone.
     priv heard_take: Option<(u32, u32)> = .None
     // The frozen tracks that play live, see `wake`.
