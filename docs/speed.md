@@ -53,7 +53,7 @@ rounds in turn.
 | Click on a clip, 4 / 40 tracks | 3.8 / 17.4 ms | as with #739 | 3.9 / 14.5 ms |
 
 - **Memory.** The engine kept one of every instrument ready to copy, so each new one cost every page, used or not. Winds
-  ([#424](https://github.com/mkecasewire/bloodline/pull/424)) took 1.1 MB and Bloodsynth 3.9 MB. Now only the four that work out tables wait.
+  ([#424](https://github.com/mkecasewire/bloodline/pull/424)) took 1.1 MB and Bloodsynth 3.9 MB. Now only those that work out tables wait; [#691](https://github.com/mkecasewire/bloodline/pull/691) found and repaired the same.
 - **Blocks.** With level lines for cells ([#503](https://github.com/mkecasewire/bloodline/pull/503)) a track's place in the launcher grew by
   4 KB, and every track copied it in every block, also with an empty launcher.
 - **Every call.** The 128 keys of note repeat ([#472](https://github.com/mkecasewire/bloodline/pull/472)) lay inside the engine's record, 4 KB
@@ -76,5 +76,5 @@ rounds in turn.
   on small CPUs. Gaps fell by about two thirds at the price of exports taking two to three times as long.
 - [#315](https://github.com/mkecasewire/bloodline/pull/315) searched only visible rows for clip ends.
   Drag work fell from 18.6 to 15.4 ms. Compiling for size saved 26% in bytes but made steps 12–17% slower.
-- [#739](https://github.com/mkecasewire/bloodline/pull/739) makes instruments when a song needs them, which took 7.8 MB off the engine at rest, and stopped
-  copying the launcher for tracks that do not use it, which took a fifth off a block without effects.
+- [#739](https://github.com/mkecasewire/bloodline/pull/739) stopped copying the launcher for tracks that do not use it, which took a fifth off a
+  block without effects.
