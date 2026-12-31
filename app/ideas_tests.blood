@@ -173,7 +173,8 @@ test "the notes added are those that were heard, and another part changes only i
 
 test "a song in 7/8 has the styles in seven first, and their beats go into it as whole bars" {
     let r = idea_rig()
-    assert r.m.song.put_signature(session.Signature { beat: 0.0, beats: 7, value: 8 })
+    let .Some(sign) = session.Signature.parse("7/8") else { assert false; return }
+    assert r.m.song.put_signature(sign)
     r.redraw()
     r.press_button("Style of the idea")
     // From the top down, and then the next column.
