@@ -8,6 +8,7 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 ![To find this page again, click the project name and choose Guide at the bottom of the menu.](new.png)
 
 Open the project menu and choose **Guide**, then **Pages › What is new** to return here.
+
 ## 31 December 2026
 
 - **Bring in parallel effects on groups, returns and Main.** Ableton racks can open with a return for each chain.
