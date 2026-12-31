@@ -400,7 +400,7 @@ test "muted clips of a dawproject come in muted, go out disabled, and never cut 
         "<Clip time=\"10\" duration=\"2\" enable=\"false\"><Lanes><Audio sampleRate=\"48000\" channels=\"2\" duration=\"4.0\"><File path=\"audio/kick.wav\"/></Audio><Points unit=\"linear\"><Target expression=\"gain\"/><RealPoint time=\"0\" value=\"0.5\"/></Points></Lanes></Clip><Clip time=\"1\" duration=\"1\" enable=\"false\"><Audio $file<Clip time=\"0\" duration=\"4\"")
     xml = std.text.replace(xml, "<Notes>", "<Notes id=\"n\">")
     xml = std.text.replace(xml, "</Notes>\n          </Clip>", "</Notes></Clip><Clip time=\"9\" duration=\"4\" enable=\"false\" contentTimeUnit=\"beats\" reference=\"n\"/><Clip time=\"20\" duration=\"4\" enable=\"false\" contentTimeUnit=\"beats\" reference=\"n\"/>")
-    assert(open_and_build(mut m, xml, kept))
+    assert(open_and_build(mut m, xml, kept, true))
     let p = m.song.project().to_owned()
     let sounds = [(c.start, c.mute.is_some(), c.gain) for c in p.clips if c.sample == kept]
     assert(sounds.len() == 2 && sounds.contains((10.0, true, 0.5)) && sounds.contains((0.0, false, 1.0)))
@@ -408,17 +408,17 @@ test "muted clips of a dawproject come in muted, go out disabled, and never cut 
     assert([c.mute.is_some() for c in notes] == [false, true, true] && notes[0].link.is_none() && notes[1].link.is_some() && notes[1].link == notes[2].link)
     // Out and in again, with the gain and the notes.
     let again = m.export_dawproject_xml()
-    assert(open_and_build(mut m, again, kept) && m.song.project().clips.len() == 5)
+    assert(open_and_build(mut m, again, kept, false) && m.song.project().clips.len() == 5)
     for c in m.song.project().clips {
         let same = p.clips.view_of().any({ x => x.mute == c.mute && x.start == c.start && x.gain == c.gain })
         assert(same && (c.sample == kept || m.song.clip_notes(c.id) is .Some(xs) && !xs.is_empty()))
     }
 }
 
-priv fn open_and_build(mut m: Model, xml: str, sample: u32) -> bool {
+// `over` says whether a muted clip lies over another one.
+priv fn open_and_build(mut m: Model, xml: str, sample: u32, over: bool) -> bool {
     if !m.open_dawproject("Muted", std.bytes.of_str(xml).view_of()) { return false }
     let .Some(x) = std.mem.replace(mut m.dawproject, .None) else { return false }
-    let over = xml.contains("reference=")
     let said = std.text.join(x.project.left_out, " ").contains("1 muted clip(s) at the same place as others skipped.")
     x.importing = true
     m.dawproject = .Some(x)
