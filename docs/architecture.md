@@ -1540,6 +1540,9 @@ and `web/speakers.js`, which has the filters, room, bending of loud sound and ga
 `web/room.js` comes right after it and evens out the room below 500 Hz, with at most six bands for each speaker that only turn
 down. `web/room-check.js` measures the room with a tone that goes straight to the speakers, past the engine. Request 378 opens
 that panel with 0 and switches with 1 for off and 2 for on. `app_room` tells the app.
+`web/guard.js` is last before the speakers, for the first and the second output. Over +12 dBFS for more than 10 ms, or with a value that is
+not finite, it fades out in 5 ms and stays silent; the worklet reports, then says `tooLoud`. The page asks `app_loudest` for the track
+by the meters of that report, and `goOn` brings the sound back. Request 933 has the switch, 1 for on, kept in the setting `loudGuard`.
 `web/rooms.js` keeps the results in the setting `rooms`, each with the output it was measured with (`onOutput` of `web/output.js`),
 found by its id or else by its name; with another output it is off until the person says that these are the speakers. The older
 setting `room` is one without an output. `web/to-ears.js` does the same as `web/room.js` for what is heard without the engine:
@@ -1638,6 +1641,8 @@ app_effect(h) -> u32                             next request to the host, 0 whe
 app_effect_arg(h) -> f64                         argument of the effect just returned
 app_transport(h, position_s: f64, playing: bool)
 app_meters(h, peaks: [f32])                      layout of bl_meters
+app_loudest(h, mut out: [u8]) -> u32             name of the track that is over +12 dBFS by its meter, the loudest; empty if only the sum is
+app_loud_guard(h, on: u32)                       whether the host fades out what is far too loud, for the preferences
 app_effect_meters(h, device: u32, values: [f32]) -> bool    layout of bl_watched; empty for device 0 when none is watched
 app_sample_wanted(h, mut out: [f64]) -> u32      3: the recording, first frame and frames that request 280 asks for
 app_sample_lent(h, sample: u32, from: u32, left: [f32], right: [f32]) -> bool    its audio; right is empty for mono

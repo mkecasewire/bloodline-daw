@@ -559,6 +559,9 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Mix
 
+- **Save your ears from a sudden loud noise.** If an effect runs away and Main gets far too loud, the sound fades out at once
+  and a line names the loudest track. **Go on** brings it back. Exports stay as they are. Read more in
+  [Sound problems](sound.md).
 - **Mix the demo song in one evening.** Twelve steps from the first listen to the finished file. Each says what you should hear and
   how to tell that you went too far. See [An evening of mixing](evening-mixing.md).
 - **Touch a fader without a jump.** A click beside the handle no longer changes the level, and a drag moves it from where it is.
