@@ -1,10 +1,13 @@
 // Run after `node tools/build.mjs`: node --test web/master.test.mjs
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { afterEach, test } from 'node:test'
 import { Worker as Thread } from 'node:worker_threads'
-import { createFinish, fairGains, finishedWav, finishMix, longest } from './master.js'
-import { alloc, instantiate, lend, pull } from './wasm.js'
+import { createFinish, fairGains, finishedFile, finishMix, longest } from './master.js'
+import { readTags } from './tags.js'
+import { alloc, chunks, instantiate, lend, pull } from './wasm.js'
+import { encodeWav } from './wav.js'
 
 // Runs the browser worker in its own thread, with real transfers and the built modules.
 const adapter = new URL('data:text/javascript,' + encodeURIComponent(`
@@ -66,8 +69,12 @@ function song(gain) {
 
 const job = (gain, target = STREAMING) => ({ plan: plan(), rate: RATE, target, amount: 1, sample: async () => song(gain) })
 
+globalThis.fetch = async (url) => new Response(readFileSync(new URL('../dist/' + url.href.split('/').pop(), import.meta.url)))
 const master = await WebAssembly.compile(readFileSync(new URL('../dist/master.wasm', import.meta.url)))
 const engine = await WebAssembly.compile(readFileSync(new URL('../dist/engine.wasm', import.meta.url)))
+
+/** The file without what follows its audio, such as the details. */
+const bare = (file) => file.subarray(0, 44 + file.readUInt32LE(40))
 
 /** Loudness and true peak of a WAV file's samples, by the meter of the engine. */
 function measure(bytes) {
@@ -94,7 +101,11 @@ test('a quiet song reaches the streaming goal, and the file has the loudness tha
   assert.ok(song(0.1).channels.every((side, i) => side.every((x, k) => Math.abs(x - before[i][k]) < 0.002)))
   assert.ok(report[0] < -24)
   assert.equal(report[9], 1)
-  const file = Buffer.concat(await finishedWav(after, RATE))
+  const file = bare(Buffer.concat((await finishedFile(engine, after, RATE, { format: 'wav', title: 'Song' })).parts))
+  // Its audio is what it was before there were other formats.
+  const blocks = Array.from(chunks(after), ({ parts }) => parts)
+  const old = Buffer.concat(await encodeWav({ blocks, frames: after[0].length, peak: 1 }, RATE))
+  assert.ok(file.subarray(44).equals(old.subarray(44)))
   const { frames, lufs, dbtp } = measure(file)
   assert.equal(frames, before[0].length)
   assert.ok(Math.abs(lufs + 14) < 0.5 && Math.abs(lufs - report[3]) < 0.05)
@@ -120,7 +131,7 @@ test('stopping ends the worker at once, while mixing and while working', async (
 })
 
 /** The page's side of the panel, without a page. */
-function panel(gain) {
+function panel(gain, settings = { format: 'wav' }, more = {}) {
   const sent = []
   const saved = []
   let done
@@ -134,9 +145,13 @@ function panel(gain) {
     },
     position: () => 0,
     name: () => 'Song',
+    settings: () => settings,
+    picture: () => null,
+    loadEngine: async () => readFileSync(new URL('../dist/engine.wasm', import.meta.url)),
     status() {},
     report: assert.fail,
     download: (blob, name) => saved.push([blob, name]),
+    ...more,
   })
   return { finish, sent, saved, ended: () => new Promise((resolve) => (done = resolve)) }
 }
@@ -153,10 +168,52 @@ test('a second start replaces the first, only its result arrives, and it can be 
   assert.ok(Math.abs(after - before) < 0.5, 'the second start asked to keep the level')
   await finish.perform(150, 1)
   assert.deepEqual(saved.map(([, name]) => name), ['Song (finished).wav'])
-  assert.ok(Math.abs(measure(Buffer.from(await saved[0][0].arrayBuffer())).lufs - after) < 0.05)
+  assert.ok(Math.abs(measure(bare(Buffer.from(await saved[0][0].arrayBuffer()))).lufs - after) < 0.05)
   finish.perform(150, 0)
   await finish.perform(150, 1)
   assert.equal(saved.length, 1)
+})
+
+test('an MP3 of the finished song has the loudness that was chosen, and the details', async (t) => {
+  if (spawnSync('ffmpeg', ['-version']).status !== 0) return t.skip('ffmpeg is not installed')
+  let heard
+  const decode = async (blob) => {
+    const input = Buffer.from(await blob.arrayBuffer())
+    const { stdout } = spawnSync('ffmpeg', ['-v', 'error', '-i', '-', '-f', 'f32le', '-'], { input, maxBuffer: 1 << 26 })
+    const both = new Float32Array(stdout.buffer.slice(stdout.byteOffset, stdout.byteOffset + stdout.length))
+    return (heard = [0, 1].map((side) => both.filter((_, i) => i % 2 === side)))
+  }
+  const { finish, sent, saved, ended } = panel(0.1, { format: 'mp3', bitrate: 192000, title: 'Night', artist: 'Ada' }, { decode })
+  const end = ended()
+  finish.perform(148, 100)
+  await end
+  await finish.perform(150, 1)
+  const [[blob, name]] = saved
+  assert.equal(name, 'Song (finished).mp3')
+  const blocks = Array.from(chunks(heard), ({ parts }) => parts)
+  const { frames, lufs } = measure(Buffer.concat(await encodeWav({ blocks, frames: heard[0].length, peak: 1 }, RATE)))
+  assert.equal(frames, SECONDS * RATE)
+  assert.ok(Math.abs(lufs + 14) < 0.5, `${lufs} LUFS`)
+  const { title, artist } = await readTags(blob)
+  assert.deepEqual([title, artist], ['Night', 'Ada'])
+  const [state, , text] = sent.at(-1)
+  assert.equal(state, 4)
+  assert.match(text, /^Saved as MP3: −1[34]\.\d LUFS, peaks up to −\d\.\d dBTP\./)
+})
+
+test('a compressed file with peaks over the limit says so, and one that cannot be read back too', async () => {
+  // As if the encoder had made it three times as loud.
+  const loud = song(1.5).channels
+  for (const [decode, over, words] of [[async () => loud, 1, /over the limit of −1\.0 dBTP/], [async () => { throw Error('no') }, 0, /cannot read it back/]]) {
+    const { finish, sent, saved, ended } = panel(0.1, { format: 'mp3', bitrate: 128000 }, { decode })
+    const end = ended()
+    finish.perform(148, 100)
+    await end
+    await finish.perform(150, 1)
+    assert.equal(saved.length, 1)
+    assert.deepEqual(sent.at(-1).slice(0, 2), [4, [over]])
+    assert.match(sent.at(-1)[2], words)
+  }
 })
 
 test('a song that does not fit in memory is refused before anything starts', async () => {

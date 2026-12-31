@@ -861,6 +861,34 @@ export function tagsOf(settings, picture, piece, track, tracks) {
 }
 
 /**
+ * Makes one file of a mix, in any format. `x` is what an engine exports, `tags` the details as in `file-tags.js`, and `place` says where
+ * in the song a WAV or AIFF file begins, as in `wavPlace`. The peak of the mix sets the gain. Resolves to { mime, parts }.
+ */
+export async function encodeFile(x, mix, rate, { format, bits = 24, bitrate = 128000, normalize = false, targetDb = -1, tags = {}, place }, onProgress, signal) {
+  const options = { normalize, targetDb, onProgress, signal }
+  if (format === 'wav') {
+    const before = place ? broadcast(tags.title, place.start) : undefined
+    const after = join(place ? wavPlace(place) : new Uint8Array(0), wavTags(tags))
+    return { mime: 'audio/wav', parts: await encodeWav(mix, rate, { ...options, bits, wasm: x, before, after }) }
+  }
+  if (format === 'aiff') {
+    const extra = join(place ? aiffPlace(place) : new Uint8Array(0), aiffTags(tags))
+    const wav = await encodeWav(mix, rate, { ...options, bits, wasm: x })
+    return { mime: 'audio/aiff', parts: toAiff(wav, { rate, bits, channels: mix.mono ? 1 : 2, frames: mix.frames, extra }) }
+  }
+  if (format === 'flac') {
+    const parts = await encodeFlac(x, mix, rate, { ...options, bits: Math.min(24, bits) })
+    parts[0][4] &= 0x7f // no longer the last block of metadata
+    parts.splice(1, 0, flacTags(tags))
+    return { mime: 'audio/flac', parts }
+  }
+  if (!['mp3', 'opus', 'aac'].includes(format)) throw Error(`Unsupported export format: ${format}`)
+  const scaled = normalize ? scaleMix(mix, exportGain(mix.peak, { format, normalize, targetDb })) : mix
+  const blob = await encode(scaled, rate, { format, bitrate: format === 'mp3' ? bitrate : Math.min(bitrate, MOST_BITRATE), tags }, onProgress, signal)
+  return { mime: blob.type, parts: [new Uint8Array(await blob.arrayBuffer())] }
+}
+
+/**
  * Full export pipeline: instantiates `engine.wasm`, loads samples, renders the requested range (with optional loop
  * tail fold-back), resamples if needed, measures final peak and LUFS, and encodes WAV, AIFF, FLAC, MP3, Opus or AAC.
  *

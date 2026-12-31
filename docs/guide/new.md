@@ -8,6 +8,9 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 
 ## 31 December 2026
 
+- **Save the finished song as MP3 or FLAC too.** Finish for release now has every format of the export, with artist, album and
+  picture, and says if compressing lifted the peaks above the limit. [Finish for release…](app) Read more in
+  [Finish a mix for release](finish.md).
 - **Listen on headphones while the room hears the mix.** Choose a [Second output…](app) for the click, and mark tracks and cells
   with **Listen first** to hear them before the audience does. Read more in [Launching loops](launcher.md).
 - **Repair a click by drawing the wave.** See single samples as dots, draw them anew with the **Pencil**, or select up to 20 ms and let

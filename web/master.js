@@ -1,7 +1,8 @@
 // Finishing a mix for release: the work in `master-worker.js`, comparing before with after, and the file.
 import { needsConversion } from './audio.js'
+import { Engine } from './engine.js'
 import { chunks, planSamples, planSeconds } from './wasm.js'
-import { encodeWav } from './wav.js'
+import { encodeFile, exportFilename, rateOf, resampleMix, tagsOf } from './wav.js'
 
 // Memory for each frame of a song at the busiest moment: 24 bytes in master.wasm, the mix twice, and room to spare.
 const FRAME_BYTES = 48
@@ -10,10 +11,16 @@ const USUAL_MEMORY_GB = 8
 // What `master_open` takes.
 const MAX_FRAMES = 130_000_000
 const FADE_S = 0.01
+const LOSSY = ['mp3', 'opus', 'aac']
+// How far a file may be over the limit before it is worth a word, in dB.
+const OVER_DB = 0.1
+// The meter shows this for silence.
+const UNHEARD = -70
 
 // The places in the report of `master_report`.
 const BEFORE = { peak: 1, loudness: 2 }
 const AFTER = { peak: 4, loudness: 5 }
+const CEILING = 7
 
 /** The most seconds that fit, using up to half of the computer's memory. */
 export function longest(rate, memoryGb = USUAL_MEMORY_GB) {
@@ -96,11 +103,35 @@ export async function finishMix({ plan, rate, target, amount, sample }, { signal
   }
 }
 
-/** The finished mix as the parts of a 24-bit WAV file. */
-export function finishedWav(channels, rate) {
+/** The finished mix as a file, { mime, parts }. `settings` are those of `app_finish_file`, and `module` is `engine.wasm`. */
+export async function finishedFile(module, channels, rate, settings, picture) {
+  const { format, bitrate } = settings
+  const written = rateOf(format, rate)
   const blocks = Array.from(chunks(channels), ({ parts }) => parts)
+  const mix = await resampleMix({ blocks, frames: channels[0].length, peak: 1 }, rate, written)
+  const { x } = new Engine(module, written)
   // Its peaks are under full level, so nothing is turned down.
-  return encodeWav({ blocks, frames: channels[0].length, peak: 1 }, rate)
+  return encodeFile(x, { ...mix, peak: 1 }, written, { format, bitrate, tags: tagsOf(settings, picture) })
+}
+
+/** The channels of a compressed file, as a player hears them. */
+async function decodeFile(blob, rate) {
+  const sound = await new OfflineAudioContext(2, 1, rate).decodeAudioData(await blob.arrayBuffer())
+  return Array.from({ length: sound.numberOfChannels }, (_, i) => sound.getChannelData(i))
+}
+
+const number = (value) => (Math.round(value * 10) / 10).toFixed(1).replace('-', '−')
+
+/** What the file is like after it was compressed, in words, and whether its peaks are over the limit. */
+async function heardAs(module, channels, rate, ceiling) {
+  const { blocksOf, measure } = await import('./album.js')
+  const { loudness, peak } = await measure(new Engine(module, rate), blocksOf(channels), new AbortController().signal)
+  if (!(loudness > UNHEARD)) return { words: '' }
+  const over = peak > ceiling + OVER_DB
+  return {
+    over,
+    words: `: ${number(loudness)} LUFS, peaks up to ${number(peak)} dBTP.${over ? `\nThat is over the limit of ${number(ceiling)} dBTP. A higher bit rate gets closer, WAV or FLAC keeps it.` : ''}`,
+  }
 }
 
 /** Plays two versions in step, so that switching between them stays at the same place. */
@@ -142,10 +173,10 @@ function createComparison(context, { before, after, report, rate }) {
 
 /**
  * Connects the app's panel. `send(state, values, text)` calls `app_finish`, `readPlan()` gives or promises the plan,
- * `position()` is where the song stands in seconds, `name()` gives the file's name without its ending, and `status` and
- * `report` show words to the user.
+ * `position()` is where the song stands in seconds, `name()` gives the file's name without its ending, `settings()` those of
+ * `app_finish_file`, `picture()` that of the export or null, and `status` and `report` show words to the user. `decode` is for tests.
  */
-export function createFinish({ context, sample, readPlan, send, position, name, status, report, download }) {
+export function createFinish({ context, sample, readPlan, send, position, name, settings, picture, loadEngine, status, report, download, decode = decodeFile }) {
   let job = null
   let result = null
   let comparison = null
@@ -191,13 +222,31 @@ export function createFinish({ context, sample, readPlan, send, position, name, 
   async function save() {
     if (!result || saving) return
     saving = true
-    const file = `${name()} (finished).wav`
+    const mine = result
+    const wanted = settings()
+    const { format } = wanted
+    const file = exportFilename(`${name()} (finished)`, format)
+    // Another result may be there by then.
+    const tell = (text, over = false) => mine === result && send(4, [over ? 1 : 0], text)
     status(`Writing ${file}…`)
+    const kind = format === 'opus' ? 'Opus' : format.toUpperCase()
+    tell(`Writing the ${kind} file…`)
     try {
-      download(new Blob(await finishedWav(result.after, result.rate), { type: 'audio/wav' }), file)
+      const module = await WebAssembly.compile(await loadEngine())
+      const { mime, parts } = await finishedFile(module, mine.after, mine.rate, wanted, picture())
+      const blob = new Blob(parts, { type: mime })
+      download(blob, file)
       status(`Saved ${file}.`)
+      const label = `Saved as ${kind}`
+      if (!LOSSY.includes(format)) return tell(`${label}.`)
+      const rate = rateOf(format, mine.rate)
+      const channels = await decode(blob, rate).catch(() => null)
+      if (!channels) return tell(`${label}. This browser cannot read it back to check its peaks.`)
+      const { words, over } = await heardAs(module, channels, rate, mine.report[CEILING])
+      tell(label + (words || '.'), over)
     } catch (error) {
       status('')
+      tell('')
       report(`The file could not be written: ${error.message}`)
     } finally {
       saving = false
