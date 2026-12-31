@@ -1,6 +1,6 @@
-// Measures how long a large song takes from the click until it can be seen, until Play sounds, and until all of its audio is in the engine, in
+// Measures how long a large song takes from the click until it can be seen, until Play sounds, and until the last chunk is sent, in
 // headless Chrome or Chromium: opened from a file, opened from the list of songs, and with the page.
-// Usage, after building: node tools/opening.mjs [--dist folder] [--rounds n] [--takes n]
+// Usage, after building: node tools/opening.mjs [--dist folder] [--rounds n] [--takes n] [--file-only]
 // Twelve tracks have one recording of three minutes each; --takes says how many. Play is pressed as soon as the song can be seen.
 import { once } from 'node:events'
 import { readFile } from 'node:fs/promises'
@@ -13,7 +13,12 @@ import { open } from './browser.mjs'
 import { largeSong } from './large_song.mjs'
 import { serve } from './serve.mjs'
 
-const { values } = parseArgs({ options: { dist: { type: 'string', default: 'dist' }, rounds: { type: 'string', default: '3' }, takes: { type: 'string', default: '12' } } })
+const { values } = parseArgs({ options: {
+  dist: { type: 'string', default: 'dist' },
+  rounds: { type: 'string', default: '3' },
+  takes: { type: 'string', default: '12' },
+  'file-only': { type: 'boolean' },
+} })
 const { json, samples } = await largeSong(await readFile(join(values.dist, 'app.wasm')), 1, false, Number(values.takes))
 const file = await packProject(json, samples)
 const app = serve(values.dist)
@@ -35,7 +40,12 @@ function watch() {
     const instance = made.instance ?? made, x = instance.exports
     if (!x.step_surface || window.app) return made
     window.app = x
-    const exports = { ...x, app_meters(handle, ptr, length) {
+    const exports = { ...x, app_load(handle, ptr, length) {
+      const start = performance.now()
+      const loaded = x.app_load(handle, ptr, length)
+      if (loaded && !seen.picture) seen.loads?.push([start, performance.now()])
+      return loaded
+    }, app_meters(handle, ptr, length) {
       if (seen.picture && !seen.sound && new Float32Array(x.memory.buffer, ptr, length).some((v) => v > 0)) seen.sound = performance.now()
       return x.app_meters(handle, ptr, length)
     } }
@@ -43,12 +53,14 @@ function watch() {
   }
   const post = MessagePort.prototype.postMessage
   MessagePort.prototype.postMessage = function (message, ...rest) {
+    if (message?.type === 'play') seen.play ??= performance.now()
     if (message?.type === 'write') seen.audio = performance.now()
     return post.call(this, message, ...rest)
   }
   window.begin = (from = performance.now()) => {
-    for (const name of ['picture', 'sound', 'audio']) delete seen[name]
+    for (const name of ['picture', 'sound', 'audio', 'play']) delete seen[name]
     seen.from = from
+    seen.loads = []
     requestAnimationFrame(function look() {
       // The song that was open before has no tracks. The waveforms are drawn in the same frame.
       if (![...document.querySelectorAll('[aria-label]')].some((e) => e.ariaLabel.includes('Audio 1'))) return requestAnimationFrame(look)
@@ -59,6 +71,7 @@ function watch() {
 
 async function until(what, page, expression, seconds = 120) {
   for (const end = Date.now() + 1000 * seconds; Date.now() < end; await delay(20)) {
+    if (page.errors.length) throw Error(page.errors.join('\n'))
     const value = await page.run(expression).catch(() => false)
     if (value) return value
   }
@@ -67,6 +80,23 @@ async function until(what, page, expression, seconds = 120) {
 
 const button = (name) => `[...document.querySelectorAll('button')].filter((b) => (b.ariaLabel || b.textContent) === '${name}').at(-1)`
 const results = new Map()
+
+// File opening checks the project on a hidden surface, stores the recordings, then replaces the visible project
+// (empty song followed by the new one). Split the elapsed time up without counting overlapping background work twice.
+function reportFile({ from, loads, picture, play, sound }) {
+  if (loads.length < 2 || !play) throw Error('Could not time project validation, replacement and Play')
+  const [check, checked] = loads[0], [replace, replaced] = loads.at(-1)
+  const parts = [
+    ['Read and unpack', check - from],
+    ['Validate', checked - check],
+    ['Store and switch songs', replace - checked],
+    ['Load visible project', replaced - replace],
+    ['Draw first frame with waveforms', picture - replaced],
+    ['Request Play and buffer', play - picture],
+    ['Play to first positive meter', sound - play],
+  ]
+  console.log('Five longest stages from file (ms):', parts.sort((a, b) => b[1] - a[1]).slice(0, 5).map(([name, ms]) => name + ' ' + Math.round(ms)).join(', '))
+}
 
 async function round() {
   const page = await open('about:blank')
@@ -77,7 +107,9 @@ async function round() {
     await page.press(' ')
     await until('sound', page, 'seen.sound')
     await until('all audio', page, 'performance.now() - seen.audio > 3000')
-    const times = await page.run('[seen.picture, seen.sound, seen.audio].map((x) => x - seen.from)')
+    const seen = await page.run('window.seen')
+    if (name === 'From a file') reportFile(seen)
+    const times = [seen.picture, seen.sound, seen.audio].map((x) => x - seen.from)
     if (!results.has(name)) results.set(name, [])
     results.get(name).push(times)
     await page.press(' ')
@@ -101,6 +133,7 @@ async function round() {
       begin()
       dispatchEvent(new DragEvent('drop', { dataTransfer, bubbles: true, cancelable: true }))
     })()`))
+    if (values['file-only']) return
     // By then the recordings are compressed, as they are for a person on the next day.
     await delay(12000)
     await songs()
@@ -125,7 +158,7 @@ try {
   server.close()
 }
 const middle = (list) => [...list].sort((a, b) => a - b)[list.length >> 1]
-console.log('Medians, and all rounds, in ms\n\n| | Can be seen | Play sounds | All audio there |\n|---|---:|---:|---:|')
+console.log('Medians, and all rounds, in ms\n\n| | Can be seen | Play sounds | Last audio sent |\n|---|---:|---:|---:|')
 for (const [name, rows] of results) {
   console.log(`| ${name} | ${[0, 1, 2].map((i) => rows.map((x) => Math.round(x[i]))).map((x) => `${middle(x)} (${x.join(', ')})`).join(' | ')} |`)
 }
