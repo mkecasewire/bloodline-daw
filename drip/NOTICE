@@ -1,0 +1,17 @@
+The code in this folder comes from Drip Synth, https://github.com/jondot/dripsynth at commit
+04e031d39167e6fae307fef2d22359f8c652bde0, version 1.3.0, under the MIT License in LICENSE.
+Changed for Bloodline: the sequencer, the drum patterns, the screen and three banks of factory
+sounds are left out, buffers are reserved when an instrument is made, and drip.blood plays it.
+
+`classic.blood` is a Blood version of parts of the FM engine "msfa" (Music Synthesizer for
+Android), as found in Dexed: https://github.com/asb2m10/dexed, in source/msfa.
+
+    Copyright 2012-2013 Google Inc.
+    Copyright 2016-2025 Pascal Gauthier.
+    Copyright 2019 Jean Pierre Cimalando.
+
+It is used under the Apache License, Version 2.0, in LICENSE-Apache-2.0.txt. The author of Drip
+Synth changed it: rewritten in another language, put into Drip's own voices and effects, and voices
+that would never fall silent now fade. Nothing was taken from the parts of Dexed under the GPL.
+
+Drip Synth is not made, sponsored or approved by any maker of the instruments it can sound like.
