@@ -1738,7 +1738,7 @@ arrangement, then the render worker makes a stereo mix. The stage keeps the curr
 It schedules switches on the audio clock and leaves the song in the editor alone.
 
 `app/stage_view.blood` draws the large view of the editor's song in place of the whole page, so nothing else gets the pointer or
-a key. Request `297` tells `web/stage.js` that it opened (1) or closed (0). While it is open the screen stays awake, and the pad
+a key. Request `330` tells `web/stage.js` that it opened (1) or closed (0). While it is open the screen stays awake, and the pad
 or pedal of the set list runs the command that goes on.
 
 `web/store.js` keeps every song in the database `bloodline`: its JSON, its history with the links to its audio, and its

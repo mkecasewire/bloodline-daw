@@ -3,7 +3,7 @@
 namespace app;
 
 /// Tells the host that the view opened (1) or closed (0), to keep the screen awake and to hear the pad of the set list.
-pub const STAGE_VIEW: u32 = 297
+pub const STAGE_VIEW: u32 = 330
 
 priv const STAGE_TOP: f64 = 44.0
 // More flashes in a second than this are not safe to look at.

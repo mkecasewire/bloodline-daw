@@ -263,7 +263,7 @@ const EFFECT = {
   keepViews: 251,
   launch: 154,
   setList: 272,
-  stageView: 297,
+  stageView: 330,
   chooseMidi: 138,
   saveMidi: 139,
   loopPack: 283,
