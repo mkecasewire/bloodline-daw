@@ -530,7 +530,7 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
   and can be changed. Right-click a track and choose **Freeze and flatten**. See [Mixing](mixing.md).
 - **Hear past the faults of your room.** A microphone finds the bass notes that boom at your desk, and Bloodline turns
   them down for your ears only. [Check your room…](app) See [Measure, check and compare a mix](check-mix.md).
-- **Is it better than the file you sent yesterday?** The last three exports of a song stay in the browser. Switch to one
+- **Compare your mix with the file you sent yesterday.** The last three exports of a song stay in the browser. Switch to one
   with **Q**, equally loud and at the same place, or let a blind test tell which you like better. [Reference
   songs…](app) See [Finish a mix for release](finish.md).
 - **Compare your mix with a finished song.** Add a reference, play your mix and press **Q** to switch at the same
