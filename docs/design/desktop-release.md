@@ -49,6 +49,36 @@ Only the maintainer publishes a release. The build and the tests below publish n
    to the release page to get the matching `.deb`. Check that the Debian package contains
    `resources/package-type` with the word `deb`. The Windows installer belongs only in `latest.yml`.
 
+## Prepare the Mac
+
+Bloodline on a Mac only says that there is a new version and opens the release page. It downloads and replaces nothing.
+
+1. Use the same version as for the others. Set `publish` in `desktop/builder.mac.json` to the entry shown above for Windows, and
+   the artifact name to `Bloodline-${version}-mac.${ext}`, or no `latest-mac.yml` is made or its file is refused. Keep `--publish never`.
+2. Build on GitHub's Mac, because a `.dmg` can only be made there. Retrieve the following files from `out/desktop/`.
+
+   - `Bloodline-0.1.1-mac.dmg`
+   - `latest-mac.yml`
+
+   The program does not use the `.blockmap` that the builder makes beside the `.dmg`.
+3. Check the version and the SHA-512 as above, using the name of the `.dmg`. The manifest must list exactly one file,
+   the versioned `.dmg`: no `.zip`, and nothing for another system. Otherwise no Mac offers the version.
+4. Add the steps to the text of the release page, since the person reads them there: open the `.dmg`, close Bloodline, drag the new
+   one into **Applications**, choose **Replace**, start it, then **System Settings**, **Privacy & Security**, **Open Anyway**.
+   Songs stay. Never tell anybody to switch Gatekeeper off or to type a command.
+
+### With Apple's developer account
+
+Nothing of this is built. Once the owner has the account, these things change together:
+
+- `identity` in `desktop/builder.mac.json` names the maker, and the build has Apple notarize the program. **Open Anyway** goes away.
+- A `.zip` is built beside the `.dmg`, because the updater for the Mac installs from it. `latest-mac.yml` then lists both, so the
+  rule in `desktop/updates.cjs` has to expect exactly these two.
+- `pageOnly` in `desktop/updates.cjs` no longer names the Mac. The way of Windows takes over: ask, download, check, replace on a quiet close.
+- Copies from before cannot replace themselves and refuse a manifest with two files. Publish one last manifest with the `.dmg`
+  alone for the first signed version, so that they still open the page. List the `.zip` from the version after it.
+- The address of the page, the `appId` and the data folder stay, or songs are lost.
+
 ## Try it first
 
 Run `npm ci` and `node --test updates.test.cjs` in `desktop/` for a local fake release. Then use a disposable
@@ -70,10 +100,14 @@ and replaces the AppImage only on a quiet close. Check the version after reopeni
 folder and from the previous Debian package, check that **Open release page** opens the fixed release
 in the browser without a package download by the program or a password prompt. A checkout offers nothing.
 
+For the Mac, `node --test updates.test.cjs` runs on any system. On a Mac, rehearse with the previous version and a local server
+as above. Check that only `latest-mac.yml` is requested, that **Open release page** opens the fixed release in the browser,
+and that a song and its audio are there after dragging the new version over the old one.
+
 ## Publish only with the maintainer's approval
 
 Use the fixed release tagged `app` in `mkecasewire/bloodline-daw`. Leave the companion release alone.
-Upload the versioned installer and blockmap, the AppImage and the Debian package first. Keep earlier assets available for differential updates.
-Download and check the files, then replace the manifests last, **latest.yml** for Windows and **latest-linux.yml** for Linux. This makes the version visible to installed
+Upload the versioned installer and blockmap, the AppImage, the Debian package and the `.dmg` first. Keep earlier assets available for differential updates.
+Download and check the files, then replace the manifests last, **latest.yml** for Windows, **latest-linux.yml** for Linux and **latest-mac.yml** for the Mac. This makes the version visible to installed
 copies. Repeat the previous-version test against the real release using the unmodified previous packages.
 For a repair, publish a higher version. Do not roll back song data or offer a downgrade.
