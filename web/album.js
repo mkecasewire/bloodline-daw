@@ -1,4 +1,5 @@
 // The album refers to saved songs. It never loads one into the open editor.
+import { exportMix, showOmissions } from './listen-first.js'
 import { findClicks, withoutClicks } from './click-track.js'
 import { readCover } from './cover.js'
 import { encode } from './encode.js'
@@ -23,7 +24,19 @@ export function blocksOf(channels) {
   return blocks
 }
 
-export async function readTrack(track, host, engine, signal) {
+// Use the hidden song's own group membership. Marks from the editor may have the same
+// numbers as unrelated tracks in another song.
+function albumMarks(host, app, id) {
+  const marks = host.marks?.(id) ?? []
+  if (!marks.length) return []
+  const x = host.x
+  lend(x, [Uint32Array.from(marks), new TextEncoder().encode('Second')], (p, n, q, size) => {
+    if (!x.app_use_marks(app, p, n) || !x.app_seconds(app, 1, false, q, size)) throw Error('Could not check Listen first.')
+  })
+  return pull(x, Uint32Array, (p, n) => x.app_second(app, p, n)).subarray(1)
+}
+
+export async function readTrack(track, host, engine, signal, include = false) {
   if (track.file) {
     const decoder = new OfflineAudioContext(2, 1, RATE)
     const sound = await decoder.decodeAudioData(await track.file.arrayBuffer())
@@ -33,7 +46,7 @@ export async function readTrack(track, host, engine, signal) {
   }
   const song = await host.store.wholeSong(track.id, undefined, undefined, { includeRenders: true })
   signal.throwIfAborted()
-  if (!song) throw Error('This song is no longer in the browser.')
+  if (!song) throw Error('This song is no longer saved here.')
   if (song.missing) throw Error('A recording is missing from this song.')
   const { x } = host
   const { plan, span } = host.withHiddenApp(app => {
@@ -46,7 +59,8 @@ export async function readTrack(track, host, engine, signal) {
       throw Error('Export this song with its plugins and stretched clips as a WAV first.')
     }
     return {
-      plan: withoutClicks(read('app_plan', Float64Array, 0), findClicks((what) => read('app_click_tracks', Uint32Array, what))),
+      plan: exportMix(withoutClicks(read('app_plan', Float64Array, 0), findClicks((what) => read('app_click_tracks', Uint32Array, what))),
+        albumMarks(host, app, track.id), include),
       span: songSpan(JSON.parse(new TextDecoder().decode(read('app_export_settings', Uint8Array)))),
     }
   })
@@ -345,6 +359,7 @@ export async function openAlbum(host) {
   find('add').disabled = !songs.length
   const results = new Map()
   const rows = new Map()
+  const pending = new Set()
   const persist = () => { try { saved?.save(album, warn) } catch { warn() } }
   function change() {
     persist()
@@ -394,6 +409,7 @@ export async function openAlbum(host) {
       if (tracks.includes(track)) continue
       row.remove()
       rows.delete(track)
+      pending.delete(track)
     }
     tracks.forEach((track, i) => {
       if (!rows.has(track)) rows.set(track, makeRow(track))
@@ -414,6 +430,22 @@ export async function openAlbum(host) {
       <td><select><option>Pause</option><option>Blend</option></select></td>
       <td><input type="number" min="0" max="30" step="any"></td>
       <td></td><td></td><td><button>Listen</button></td><td><button>Remove</button></td>`
+    const choice = document.createElement('div')
+    choice.style.cssText = 'max-width:24em;white-space:normal;overflow-wrap:anywhere'
+    row.cells[1].append(choice)
+    let include
+    if (!track.file) pending.add(track)
+    if (!track.file) host.store.readSong(track.id).then(json => {
+      if (!json || !panel.open || !tracks.includes(track)) return
+      const omissions = host.withHiddenApp(app => {
+        if (!host.loadInto(app, json)) throw Error('Could not open this song.')
+        albumMarks(host, app, track.id)
+        const data = pull(host.x, Uint8Array, (p, n) => host.x.app_export_settings(app, p, n))
+        return JSON.parse(new TextDecoder().decode(data)).omissions
+      })
+      include = showOmissions(choice, omissions)
+      include.onchange = change
+    }).catch(error => { choice.textContent = error.message }).finally(() => pending.delete(track))
     const [up, down, listen, remove] = row.querySelectorAll('button')
     const [title, trim, seconds] = row.querySelectorAll('input')
     const kind = row.querySelector('select')
@@ -456,10 +488,11 @@ export async function openAlbum(host) {
       seconds.value = Math.abs(track.seconds)
       row.cells[5].textContent = row.cells[6].textContent = '—'
     }
-    return { row, show }
+    return { row, show, include: () => !!include?.checked }
   }
 
   async function run(action, index) {
+    if (pending.size) return status('Checking which tracks are left out. Try again in a moment.')
     job = new AbortController()
     const { signal } = job
     controls.disabled = true
@@ -472,7 +505,7 @@ export async function openAlbum(host) {
       const pieces = []
       await assemble(selected, module, signal, async (track, engine) => {
         status('Preparing ' + (tracks.indexOf(track) + 1) + ' of ' + tracks.length + ' · ' + track.title)
-        return readTrack(track, host, engine, signal)
+        return readTrack(track, host, engine, signal, rows.get(track).include())
       }, async row => {
         const { mix, track, stats, pause, blend } = row
         if (action === 'listen') {

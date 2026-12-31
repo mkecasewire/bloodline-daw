@@ -417,7 +417,7 @@ priv fn paint_panel(mut v: ui.View<Msg>, m: Model) {
                 paint_scales(mut v, p, pw, ph, true)
                 write(mut v, "Remove a sound", 16.0, 12.0, 140.0, 18.0, TEXT, ui.Font.sized(14.0, ui.FACE_SEMIBOLD))
                 write(mut v, c.name, 160.0, 14.0, w - 176.0, 16.0, DIM_TEXT, ui.Font.aligned(12.0, 0, .Right))
-                write(mut v, paint_hint(m), 16.0, h - 74.0, w - 32.0, 16.0, if p.note.is_empty() { TEXT } else { RED }, small)
+                write(mut v, m.with_own_keys(paint_hint(m)), 16.0, h - 74.0, w - 32.0, 16.0, if p.note.is_empty() { TEXT } else { RED }, small)
             }
             placed(mut v, "tools", 16.0, 38.0) { mut v => v.row("tools", ui.Box { w: px(w - 32.0), h: px(24.0), gap: 10.0, align: .Center }) { mut v =>
                 group(mut v, "draw") { mut v =>
@@ -450,7 +450,7 @@ priv fn paint_panel(mut v: ui.View<Msg>, m: Model) {
                 block(mut v, 0.0, 0.0, pw, ph, rgb(FIELD))
                 let clear = invisible(mut v)
                 v.button_box("press", "Spectrum of the clip", .Fill, .Fill, clear, paint_ask(.Ignore))
-                describe_drawn(mut v, 0, paint_hint(m))
+                describe_drawn(mut v, 0, m.with_own_keys(paint_hint(m)))
                 for (key, right, up) in [(ui.KeyIn.Left, -0.2f64, 0.0f64), (.Right, 0.2, 0.0), (.Up, 0.0, 0.2), (.Down, 0.0, -0.2)] { v.on_key(key, ui.Mods {}, paint_ask(.Go { right, up })) }
                 let drawing = p.drawing
                 v.on_input(|move e| {

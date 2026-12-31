@@ -16,6 +16,7 @@ pub enum Topic {
     /// A handle that moves two settings at once.
     Pair { id: u32, across: u32, up: u32 }
     Title { button: TitleButton }
+    Bar { button: BarButton }
     Volume, MainVolume, Pan, Send, Macro
     Arm, Mute, Solo, Route, Delay, SendLevel, BeforeFader, AddEffect, AddGroup, AddReturn, ClearSolo
     /// The slider and the level of a send, which say the name of the return.
@@ -57,7 +58,7 @@ pub fn Model.on_explain(mut m: Model, msg: ExplainMsg) {
         .Toggle => {
             m.explain = Explain { on: !m.explain.on }
             m.clamp_view()
-            m.notice = if !m.explain.on { "Explain is off." } else if m.has_explained() { "" } else { "Explain is on. Open effects, an instrument, the mixer or a clip, and point at a control." }
+            m.notice = if !m.explain.on { "Explain is off." } else if m.has_explained() { "" } else { "Explain is on. Point at a control in the full view." }
         }
         .Over { topic } => {
             m.explain.over = topic
@@ -96,12 +97,8 @@ pub fn Model.forget_explained(mut m: Model, before: Explained) {
     }
 }
 
-// Whether a panel is open whose controls have explanations. The notes hide them, and their height depends on the status bar.
-priv fn Model.has_explained(m: Model) -> bool {
-    if m.reduced() { return false }
-    if m.mixer || m.dock.is_some() { return true }
-    m.notes.is_none() && !m.launch.open && m.detail_clip().is_some()
-}
+// The transport is always present in the full view, even when the panels are closed.
+priv fn Model.has_explained(m: Model) -> bool { !m.reduced() }
 
 /// The height that the explanations need of the status bar; 0 without them. It stays the same while the pointer moves.
 pub fn Model.explain_h(m: Model) -> f64 { if m.explain.on && m.has_explained() { EXPLAIN_H } else { 0.0 } }
@@ -122,6 +119,7 @@ priv fn topic_of_knob(knob: Knob) -> Option<Topic> {
 
 priv fn topic_of_area(area: Area) -> Option<Topic> {
     match area {
+        .Tempo => .Some(.Bar { button: .Tempo })
         .Knob { knob } | .Fader { knob } => topic_of_knob(knob)
         .Setting { id, index, .. } | .Drawbar { id, index } => .Some(.Setting { id, index })
         .Handle { id, across, up } => topic_of_handle(id, across, up)
@@ -136,6 +134,7 @@ priv fn topic_of_area(area: Area) -> Option<Topic> {
 
 priv fn topic_of_grab(grab: Grab) -> Option<Topic> {
     match grab {
+        .Tempo => .Some(.Bar { button: .Tempo })
         .Knob { knob } | .Fader { knob } => topic_of_knob(knob)
         .Setting { id, index, .. } | .Drawbar { id, index } | .PictureHandle { id, index } => .Some(.Setting { id, index })
         .Handle { id, across, up } => topic_of_handle(id, across, up)
@@ -174,7 +173,7 @@ priv fn Model.topic(m: Model) -> Option<Topic> {
 pub fn Model.explaining(m: Model) -> Option<str> {
     if m.explain_h() == 0.0 || !m.notice.is_empty() || m.taking() || m.cell_taking() { return .None }
     if !m.finger_hint.is_empty() { return .Some(m.finger_hint.clone()) }
-    if m.topic() is .Some(t) { m.explanation(t) } else { .None }
+    if m.topic() is .Some(t) { m.explanation(t).map({ move text => m.with_own_keys(text) }) } else { .None }
 }
 
 /// What a control does. `.None` if nobody has written it yet.
@@ -189,6 +188,7 @@ pub fn Model.explanation(m: Model, topic: Topic) -> Option<str> {
             let .Some(d) = m.song.device(id) else { return .None }
             catalog.explain_pair(d.kind, across, up)
         }
+        .Bar { button } => .Some(bar_text_of(button))
         .Title { button } => .Some(title_text(m, button))
         .Field { field } => .Some(clip_field_text(field))
         .SendBy { to } => .Some("To ${track_name(m, to)}. ${control_text(.Send)}")
@@ -277,14 +277,14 @@ priv fn control_text(topic: Topic) -> str {
         .TailKey => "Lets the kick end on the first note of the key of your song, so that it agrees with the bass."
         .KeepKick => "Makes a recording of the finished kick, for a Sampler, a drum pad or your own sounds."
         .Credit => "Opens a page about who made this instrument, or about what you may do with it."
-        .Setting { .. } | .Pair { .. } | .Title { .. } | .Field { .. } | .SendBy { .. } | .SendTo { .. } => ""
+        .Setting { .. } | .Pair { .. } | .Title { .. } | .Bar { .. } | .Field { .. } | .SendBy { .. } | .SendTo { .. } => ""
     }
 }
 
 /// The explanation of a control for its description, or nothing while explanations are off.
 pub fn Model.about(m: Model, topic: Option<Topic>) -> str {
     if !m.explain.on { return "" }
-    if topic is .Some(t) { m.explanation(t) ?? "" } else { "" }
+    if topic is .Some(t) { m.with_own_keys(m.explanation(t) ?? "") } else { "" }
 }
 
 /// The value of a control for screen readers, with its explanation behind it.

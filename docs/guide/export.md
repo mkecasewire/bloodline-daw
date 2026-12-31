@@ -4,31 +4,48 @@
 
 ## Make a file to play anywhere
 
-1. Check **M** (mute) and **S** (solo) on each track. Soloing one track leaves the others
+1. Check **M** ([mute](words.md#mute)) and **S** ([solo](words.md#solo)) on each [track](words.md#track). Soloing one track leaves the others
    out of the export.
 2. Click **Export…** at the top right. In a narrow window, click the project name at the
    top left and choose **Export…**.
 3. Choose the range, format and quality, then click **Export**. The first time, that is the whole song as
-   a 24-bit WAV. Bloodline remembers what you chose.
+   a 24-bit [WAV](words.md#wav). Bloodline remembers what you chose.
 4. Check your downloads for a file with the name of your song, or **Bloodline mix.wav** if it has none.
    Play it back before closing the song.
 
+Before you export, the window names muted tracks and clips and the tracks left out by solo.
+When you have a second output, it also names tracks and groups marked **Listen first**.
+Tick **Include them** to put those tracks back for this export. Mute and solo still apply.
+This leaves the marks and the mix in your song alone.
+
+You can make the same choice in **Finish for release**, in a video or listening page, and
+separately for each saved song in an album.
+
 ![Use Export at the bottom of the window to download your mix.](export.png)
 
-The whole song runs from the beginning of bar 1 to the end of the last clip, and on until its effects have
-died away. If the volume of the main track is automated down to silence, the song ends exactly there. **Loop** exports the loop and **Selection** the time or the clips you selected. The metronome stays out.
+The whole song runs from the beginning of [bar](words.md#bar) 1 to the end of the last [clip](words.md#clip), and on until its [effects](words.md#effect) have
+died away. If the volume of the main track is automated down to silence, the song ends exactly there. [**Loop**](words.md#loop) exports the loop and **Selection** the time or the clips you selected. The [metronome](words.md#metronome) stays out.
 For **Loop**, turn on **Fold tail to start** to carry what still rings at the end over to the beginning, so
 that the file repeats without a gap in the sound.
 
-If the mix is too loud, Bloodline turns down the whole export to prevent distortion and
+If the mix is too loud, Bloodline turns down the whole export to prevent [distortion](words.md#distortion) and
 tells you by how much. If a file is missing, its clips will be silent. Check for warnings
 even if the download succeeded. **Stop** ends an export without a file.
 
 You can go on changing the song while a file is made. The file is the song as it was at one moment: when you clicked
-**Export** or **Save**, or, if clips were still being stretched or plugins still at work, when they were done. This also
+**Export** or **Save**, or, if clips were still being stretched or [plugins](words.md#plugin) still at work, when they were done. This also
 holds for files for other programs and for songs and tracks that you send.
 
 For more control over loudness, choose [Finish for release…](finish.md).
+
+## Write down the mix
+
+Choose **Finish and share** › [Mix as a sheet…](app) in the project menu. Tick the tracks to include, then print the
+sheet or save it as a page or plain text. Each line gives the volume, position, clips and sends. Effects follow in order
+with the settings you changed. The sheet marks missing recordings and plugins and leaves out recording names and folders.
+
+For a loudness reading, open **LUFS**, click **Measure the song** and leave that panel open while you make the sheet.
+The tempo, length and loudness describe the whole mix even when you choose just a few tracks.
 
 ## Credits
 
@@ -36,7 +53,7 @@ Open the project menu and choose **Finish and share › Credits…**. Everything
 
 - **Add the tracks** makes a row for each track that plays, so you only fill in who played it. Tick what else each person did.
   **Share %** is a part of the writing. Bloodline says when the shares do not add up to 100.
-- **Add the recordings in use** lists the samples, with room for their licence.
+- **Add the recordings in use** lists the [samples](words.md#sample), with room for their licence.
 - **Copy as text**, **Print…** and **Save as CSV** make a credit sheet. Rows without a name stay off it.
 
 **Close** keeps what you typed, and Undo takes it back. Names you typed are offered again in this browser until you choose
@@ -49,20 +66,20 @@ never hold them. A backup of all songs and the copies in a folder you chose do.
 
 ## Finer sound
 
-Distortion, limiters and synths make overtones that are too high for the song's sample rate. Some of them come back as harsh tones that
+Distortion, [limiters](words.md#limiter) and [synths](words.md#synthesiser) make overtones that are too high for the song's [sample rate](words.md#sample-rate). Some of them come back as harsh tones that
 don't belong to the notes. Turn on **Finer: takes longer** in the export, or search the commands for **Export in finer quality…**, to
 have the whole song calculated at twice the rate and then brought down. You hear it most on hard distortion and bright, high synths.
 A song without them sounds the same.
 
 - Beside the button you read how long the export will take both ways. Bloodline finds out by calculating two seconds of your song.
 - The file is as long and as large as without it, and has the sample rate you chose.
-- Frozen tracks and the sound of plugins are taken as they are. The dialog names those tracks. To make a frozen track finer, unfreeze it first.
+- [Frozen](words.md#freeze) tracks and the sound of plugins are taken as they are. The dialog names those tracks. To make a frozen track finer, unfreeze it first.
 - It works for **Whole mix**. **Every track on its own** and **DAWproject** don't have it, and neither does a song at more than 96 kHz.
 
 ## Podcasts and audiobooks
 
 Choose [New from template…](app), then **Podcast**. Record the host and guest on their own tracks. Each has
-an equaliser, compressor and de-esser. Drop a recording on **Music**. The voices turn the music down as they speak.
+an equaliser, [compressor](words.md#compressor) and de-esser. Drop a recording on **Music**. The voices turn the music down as they speak.
 
 Press **Shift+M** at the start of each chapter and name it. Export the **Whole mix** of the whole song.
 Click **For speech…** to choose the level that podcasts want. There you also enter the author as **Artist**, set the episode number
@@ -106,7 +123,7 @@ your song stay as they were, also if you click **Stop**. A track that you muted 
 If a track is on solo, every version has only what is on solo, and the panel names it.
 
 The **Sing-along video** needs [words with times](lyrics.md). It shows the line that is sung and the next one on a dark
-background, as an MP4 with **AAC**, or a MOV if you chose another format. Some browsers cannot make a video. You then get the
+background, as an MP4 with **AAC**, or with **MP3** if your browser cannot make AAC. Some browsers cannot make a video. You then get the
 other versions and a message.
 
 ## An MP3 to send
@@ -126,22 +143,22 @@ If you need only one format, leave **Also as** off and you get a plain file.
 ## A set for Ableton Live 12
 
 Choose **Ableton Live…** in Export. Unzip the whole download and keep the `Samples/Imported` folder beside the `.als` file.
-The set contains the arrangement, notes, recordings, groups, returns, mix levels, volume, pan and send automation,
-tempo and time signature changes, and named parts. A track with both notes and recordings becomes two tracks.
+The set contains the [arrangement](words.md#arrangement), notes, recordings, groups, returns, mix levels, volume, [pan](words.md#pan) and [send](words.md#send) [automation](words.md#automation),
+[tempo](words.md#tempo) and [time signature](words.md#time-signature) changes, and named parts. A track with both notes and recordings becomes two tracks.
 
 **Also as sound** adds a muted recording for each track with notes. To hear it, mute its original and turn the recording on.
-Otherwise choose instruments in Live. Bloodline leaves out devices, plugins, their automation, and launcher cells.
-What single notes do goes along: bend, slide (their brightness here) and pressure. The wheel's modulation and pressure become envelopes
+Otherwise choose instruments in Live. Bloodline leaves out devices, plugins, their automation, and [launcher](words.md#launcher) cells.
+What single notes do goes along: bend, slide (their brightness here) and pressure. The wheel's modulation and pressure become [envelopes](words.md#envelope)
 inside the clips. Bends of the wheel are written into the single notes, because only the instrument in Live says how far a wheel goes; they need an instrument
-that bends single notes by 48 semitones, as Live's do unless you change it. Curves become straight lines between points. If a recording is missing, restore it before exporting.
+that bends single notes by 48 [semitones](words.md#semitone), as Live's do unless you change it. Curves become straight lines between points. If a recording is missing, restore it before exporting.
 
-Check the mix in Live. The set leaves out clip level lines and crossfades, so a clip you turned down with its
+Check the mix in Live. The set leaves out clip level lines and [crossfades](words.md#crossfade), so a clip you turned down with its
 level line may play louder. Volume and pan automation lanes carry over, but motions you set with
 **Move by itself** do not.
 
 Several instruments [on the same notes](instruments.md) become one track each, in a group, with the notes that each of them plays.
 
-If you transposed a recording with **Follow tempo** off, check its timing in Live. When the tempo changes
+If you [transposed](words.md#transpose) a recording with **Follow tempo** off, check its timing in Live. When the tempo changes
 during the clip, sounds within it may drift. To keep the original timing, choose **Every track on its own**
 for a ZIP of WAV files.
 
@@ -153,8 +170,8 @@ If the song [has a video](files.md), turn on **With the video**. You get one fil
 
 - The picture is copied as it is, so it loses nothing and the export is quick. The old sound of the video is left out. To keep it,
   use **Sound on a track** in the window of the video and mix it with the rest.
-- For an MP4 or MOV in H.264, H.265, AV1 or VP9, **AAC** gives an MP4, which plays almost everywhere. **Uncompressed** gives a MOV for further editing. Some browsers, such as
-  Firefox on some systems, cannot make AAC and offer only the second.
+- For an MP4 or MOV in H.264, H.265, AV1 or VP9, **AAC** gives an MP4, which plays almost everywhere. **Uncompressed** gives a MOV for further editing,
+  which Firefox plays without its sound. Some browsers, such as Firefox on some systems, cannot make AAC and offer **MP3** in its place, also as an MP4.
 - **Whole song** keeps the picture to its end, even if the music stops earlier. **Loop** and **Selection** start and end the
   picture with the sound. If the music is longer, most players keep showing the last picture.
 - A WebM recording in VP8, VP9 or AV1 stays a WebM. Its new sound is **Opus**. If the browser cannot make Opus,
@@ -191,7 +208,7 @@ With the range **Loop**, both also hold the ends of the loop and the root of the
 
 - This also works for **Each part** and **Every track on its own**. The sound itself stays exactly the same.
 - In the other program, look for a command that places a file by its time stamp, often called "original time" or "BWF".
-- If a player or a sampler dislikes such a file, turn off **Place in the song** and export again.
+- If a player or a [sampler](words.md#sampler) dislikes such a file, turn off **Place in the song** and export again.
 - An AIFF file holds up to 4 GB. A longer WAV file becomes an RF64 file, which most studio programs open. It needs much free
   memory, and a ZIP holds only 4 GB.
 
@@ -231,12 +248,12 @@ the tracks, and **MP3** for a small download to listen to or play along with. Al
 place them all at the same position.
 
 - Each track has its instrument, effects, automation, level and pan, and what the effects of its groups do to it.
-- A return, such as a reverb that several tracks share, gets a file of its own. A return that takes the whole sound of a
+- A return, such as a [reverb](words.md#reverb) that several tracks share, gets a file of its own. A return that takes the whole sound of a
   track or group, as the chains of an imported rack do, is in the files of its tracks instead.
 - Played together, the files are your mix before the volume and effects of **Main**. That isn't exact if a group
   or chain of several tracks has an effect such as a compressor, which works on all of them together. The dialog and
   the text file in the ZIP tell you which groups.
-- A track that ducks another through a sidechain does so in the files too, without being heard there.
+- A track that ducks another through a [sidechain](words.md#sidechain) does so in the files too, without being heard there.
 - A plugin on a group is only in the file of that group, so turn on **Groups too** to get it.
 - **Without effects** gives you the plain tracks and leaves the returns out. Plugins stay in, and so do the effects
   of frozen tracks.
@@ -252,14 +269,14 @@ project, [save a copy](storage.md).
 
 Give the drummer or a singer the click of the song. It follows every change of tempo and time signature.
 
-1. [Name the parts of the song](song-parts.md), such as **Verse** and **Chorus**.
+1. [Name the parts of the song](song-parts.md), such as **Verse** and [**Chorus**](words.md#chorus).
 2. Click **Export…** and then **Click for the band…**, or open the project menu and choose **Save and send › Click for the band…**.
 3. Choose what to make, then click **Make the click**.
 
 | Choice | What you get |
 | --- | --- |
-| **A file** | Only the click, in mono |
-| **Click left, song right** | One stereo file with the click on the left and the whole song, in mono, on the right |
+| **A file** | Only the click, in [mono](words.md#mono) |
+| **Click left, song right** | One [stereo](words.md#stereo) file with the click on the left and the whole song, in mono, on the right |
 | **A track in the song** | A new, muted track. No exported mix has it, even with the sound turned on |
 
 To hear the track, turn off its **M** (mute). If you change the tempo or the parts, make it again: the new click takes the place
@@ -272,7 +289,7 @@ The voice says the name of a part one bar before it begins, then goes on countin
 chorus, bridge, break, solo and end, also in names such as **Verse 2**. Before any other part you hear two tones. If you prefer
 tones for everything, choose **Tones**.
 
-A file begins with the **Count-in**, so the song starts one or two bars into it. The panel tells you after how many seconds.
+A file begins with the [**Count-in**](words.md#count-in), so the song starts one or two bars into it. The panel tells you after how many seconds.
 The click has the sound of the metronome. Right-click the metronome to change it.
 
 The voice is calculated and sounds like a machine. Listen to the file before the concert.
@@ -288,7 +305,7 @@ Make a pack for other people, or for a sampler with pads: one ZIP with a WAV fil
 4. Fill in **Made by** and **Others may**. Both go into a text file in the ZIP.
 5. Click **Make the pack**.
 
-- Every file is exactly as long as its bars. A clip that ends early is filled with silence up to the end of the bar, or of the beat if it is
+- Every file is exactly as long as its bars. A clip that ends early is filled with silence up to the end of the bar, or of the [beat](words.md#beat) if it is
   shorter than a bar. A launcher clip that repeats keeps its own length.
 - **Tails into the beginning** lets an echo or a reverb go on where the loop starts again. **Cut tails** ends it with the bar.
 - **Dry** leaves out the effects. The instrument stays. Clips and launcher clips come at full level, and named parts as in the mix.
@@ -312,8 +329,8 @@ Turn a pile of sound files into another format without opening them in a song.
    keep rates from 8 to 192 kHz. A file below or above that gets the nearest of the two.
 4. Choose where the new files go, then click **Convert**. **Stop** ends the work.
 
-- **Loudness** makes all files equally loud, measured in LUFS as streaming services do. **Peaks to** is a limit that no file passes. A file is
-  only turned up or down, so one with high peaks can stay quieter. The list then says **held by its peaks**.
+- **Loudness** makes all files equally loud, measured in [LUFS](words.md#lufs) as streaming services do. **Peaks to** is a limit that no file passes. A file is
+  only turned up or down, so one with high [peaks](words.md#peak) can stay quieter. The list then says **held by its peaks**.
 - **Hold the peaks** brings such files to their loudness with the limiter of [Finish for release](finish.md): only the loudest moments are
   turned down. The list says by how much. Files with enough room stay untouched by it. Very high peaks can still keep a file from a loud goal.
 - **Cut silence** removes what is quieter than you choose at both ends. **Fades** softens both ends.
@@ -337,15 +354,15 @@ Choose **Export MIDI** in the group for what you want to keep.
 
 For printed notes, [save them as sheet music](sheet-music.md) instead.
 
-MIDI carries notes, their timing and how hard they play. It includes the tempo and meter, and
+[MIDI](words.md#midi) carries notes, their timing and how hard they play. It includes the tempo and meter, and
 the file of the whole song has the [lyrics](lyrics.md) that have a time.
 It does not contain recordings, instrument sounds or effects. Muting a track does not
 remove its notes from a MIDI export. Drum tracks use channel 10. With many parts,
-tracks can share a channel and overlapping notes of the same pitch may be shortened.
+tracks can share a channel and overlapping notes of the same [pitch](words.md#pitch) may be shortened.
 
 ## Save as DAWproject
 
-Choose **DAWproject** in the export dialog to save a `.dawproject` archive that Bitwig Studio, Studio One, and Cubase can open. It includes tracks, groups, returns, sends, automation, equalisers, compressors, gates, limiters, audio and note clips, tempo and time signature changes, and markers.
+Choose **DAWproject** in the export dialog to save a `.dawproject` archive that Bitwig Studio, Studio One, and Cubase can open. It includes tracks, groups, returns, sends, automation, equalisers, compressors, [gates](words.md#gate), limiters, audio and note clips, tempo and time signature changes, and markers.
 
 - Tick **Also as sound** to render each instrument track to a 32-bit float recording that sits beside its notes on a second, muted track. Tick **Replace notes** to put that recording in place of the notes instead.
 - The recording goes on until its effects have died away. The second track has the same automation of volume, pan and sends.
@@ -368,7 +385,7 @@ Pro Tools, Media Composer, DaVinci Resolve and other film and studio programs op
 3. Open the `.aaf` file in the other program. The audio is inside, so there is nothing to keep beside it.
 
 It holds the audio tracks with their names, volume and pan, volume that moves, the clips with their names, places, fades, crossfades,
-gain and level lines, and the parts of the song as markers. Clips stay on the exact frame. Each recording comes along whole, so you
+[gain](words.md#gain) and level lines, and the parts of the song as markers. Clips stay on the exact frame. Each recording comes along whole, so you
 can pull the ends of a clip out again.
 
 An AAF file knows neither notes nor Bloodline's effects. Tracks with an instrument and frozen tracks always become one long clip of
@@ -380,11 +397,11 @@ its effects. Muted tracks come along and are heard in the other program; turn **
 [Muted clips](arrangement.md) are written as Media Composer does it: a gap, with the clip kept beside it. A program that does not know this shows
 only the gap.
 
-Fades become straight lines. AAF has no tempo, so set the tempo in the other program by hand if you need its grid. A file holds up
+Fades become straight lines. AAF has no tempo, so set the tempo in the other program by hand if you need its [grid](words.md#grid). A file holds up
 to 2 GB of audio.
 
 Bloodline opens these files again and finds the same clips. It has not been tried with Pro Tools, Media Composer or Resolve yet, so
-open the file there once before you rely on it. If it does not work, export the stems instead.
+open the file there once before you rely on it. If it does not work, export the [stems](words.md#stem) instead.
 
 ## Save as a REAPER project
 

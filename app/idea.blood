@@ -213,7 +213,7 @@ priv fn draw_song_row(mut v: ui.View<Msg>, w: f64, some: bool) {
 // One button to stop, with the level of the microphone and the time.
 priv fn draw_catching(mut v: ui.View<Msg>, m: Model, w: f64, h: f64) {
     let from = session.beats_to_seconds(m.rec.from, m.bpm())
-    let text = if m.rec.stage is .Running { "Recording  ${clock_text(m.position() - from, 0)}" } else if m.rec.stage is .CountIn { "Count-in" } else if m.rec.stage is .Saving { "Saving the recording…" } else if m.idea.stage is .Microphone { "Waiting for the microphone. Allow it if the browser asks." } else { "One moment…" }
+    let text = if m.rec.stage is .Running { "Recording  ${clock_text(m.position() - from, 0)}" } else if m.rec.stage is .CountIn { "Count-in" } else if m.rec.stage is .Saving { "Saving the recording…" } else if m.idea.stage is .Microphone { "Waiting for the microphone. Allow it if asked." } else { "One moment…" }
     v.stack("level", ui.Box { h: px(24.0) }) { mut v =>
         block(mut v, 0.0, 18.0, w, 6.0, rgb(TROUGH))
         if !m.rec.armed.is_empty() { block(mut v, 0.0, 18.0, w * std.f64.min(1.0, level_at(m.rec.armed[0].level)), 6.0, rgb(SIGNAL)) }

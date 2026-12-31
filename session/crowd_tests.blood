@@ -1,0 +1,14 @@
+namespace session
+
+test "Crowd keeps its settings and a lane in a saved file" {
+    let s = fixture()
+    let id = s.add_effect(1, catalog.CROWD, 0) ?? 0
+    assert s.set_device_param(id, catalog.CROWD_WHO, 1.0) && s.set_device_param(id, catalog.CROWD_FAR, 42.5)
+    assert !s.set_device_param(id, catalog.CROWD_PARAMS, 0.0)
+    let many = Control { track: 1, target: id, param: catalog.CROWD_PEOPLE }
+    assert s.add_point(many, 0.0, 4.0) && s.add_point(many, 4.0, 32.0)
+    let copy = Session.new()
+    copy.load(std.bytes.of_str(s.save()))?
+    assert copy.project() == s.project() && copy.lane(many).is_some()
+    assert copy.device(id) is .Some(d) && d.kind == 62 && d.params.len() == 8 && d.params[2] == 1.0 && d.params[3] == 42.5
+}

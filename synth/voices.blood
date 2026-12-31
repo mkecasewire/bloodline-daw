@@ -403,7 +403,7 @@ priv fn loudness_in(formants: [f64; 5], widths: [f64; 5], hz: f64, tone: f64, sh
         sum = sum + power
         h = h + each(4.0)
     }
-    std.f64.pow(std.simd.f32x4.reduce_add(sum).to_f64(), 0.4)
+    std.f64.max(std.f64.pow(std.simd.f32x4.reduce_add(sum).to_f64(), 0.4), 1.0)
 }
 
 /// Tunes the formants of four throats for a note of `note` Hz: all of them, or only the lowest, which follows the note.

@@ -70,7 +70,7 @@ export function controllers(value, lost, longest = 200) {
       && isText(parameter, 100) && /^[\w.]+$/.test(parameter) && (mode === 'button' || MODES.includes(mode))
       ? { input, channel, type, number, parameter, mode } : undefined
   }, lost)
-  const surfaces = each(value?.surfaces, 1, (pair) =>
+  const surfaces = each(value?.surfaces, 2, (pair) =>
     (isName(pair?.input, longest) && isName(pair.output, longest) ? { input: pair.input, output: pair.output } : undefined), lost)
   if (!assignments || !surfaces) return undefined
   const { list, here, macros } = parseKnobs(value.knobs)
@@ -198,7 +198,7 @@ export async function readSettings(blob) {
     }
   }
   const head = await json(HEAD)
-  if (whole(head?.format, FORMAT + 1, 1e6)) throw Error('This file of settings was made by a newer version of Bloodline. Update this one first: reload the page.')
+  if (whole(head?.format, FORMAT + 1, 1e6)) throw Error('This file of settings was made by a newer version of Bloodline. Update Bloodline first.')
   if (head?.format !== FORMAT) throw damaged
   const left = []
   const leave = (what) => {

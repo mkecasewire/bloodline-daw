@@ -34,3 +34,33 @@ Windows Server 2022. Run it manually or use the round label on a private
 pull request. Public pull requests run it automatically. It checks silent
 installation, launch, file registration and song retention after removal.
 Download the installer from the workflow artifacts within seven days.
+
+# Linux packages
+
+Use Node 24 and ImageMagick with the same site build in `dist/`. Build the
+companion on Ubuntu 22.04 with CMake, g++, pkg-config, libgtk-3-dev and
+libx11-dev. A newer system can introduce symbols that the oldest supported
+system does not have.
+
+```sh
+companion/packaging/linux/package.sh
+cd desktop
+npm ci
+npm run setup:linux
+```
+
+The output in `out/desktop/` includes `Bloodline-<version>-amd64.deb`,
+`Bloodline-<version>-x86_64.AppImage` and `latest-linux.yml`. Both packages
+contain the same site, notices and executable companion. Only the AppImage
+appears in the update file. Nothing is published.
+
+On Debian and Ubuntu prefer the Debian package. It includes electron-builder's
+AppArmor profile and install and removal scripts. It registers Bloodline song
+and backup types and advertises other formats for Open With, without writing
+defaults for them. Which of those formats appear depends on the desktop's
+MIME database. Removing or purging the package leaves personal files alone.
+
+On other distributions, make the AppImage executable and open it. It does
+not need FUSE 2. The Linux app workflow builds both packages and runs
+`desktop/linux/check.sh` on a fresh Ubuntu 24.04 runner. That script installs
+and purges the package, so run it only on a disposable machine.

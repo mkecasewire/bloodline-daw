@@ -12,6 +12,7 @@ require('./main.cjs')
 const looks = {
   'is a safe place of its own': `location.origin === 'bloodline://app' && isSecureContext`,
   'knows the program': `bloodlineDesktop.ask('about').then((x) => !!x.version)`,
+  'starts with copies on': `bloodlineDesktop.ask('copies', 'status').then(x => x.value.on)`,
   'does not update a development build': `bloodlineDesktop.ask('checkUpdate').then(x => x.unavailable)`,
   'gets nothing else': `bloodlineDesktop.ask('quit').then(() => false, () => true)`,
   'has no Node': `typeof require === 'undefined' && typeof process === 'undefined'`,

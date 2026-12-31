@@ -1,0 +1,86 @@
+namespace synth
+
+priv fn pipes_only_stop(rate: f64, stop: u32) -> Instrument {
+    let i = make(PIPES, rate)
+    let pairs: Vec<(u32, f64)> = []
+    for s in 0..12u32 { pairs.push((s, if s == stop { 100.0 } else { 0.0 })) }
+    pairs.push((catalog.PIPES_CHIFF, 0.0))
+    pairs.push((catalog.PIPES_WIND, 0.0))
+    pairs.push((catalog.PIPES_TREM_DEPTH, 0.0))
+    pairs.push((catalog.PIPES_SWELL, 100.0))
+    pairs.push((catalog.PIPES_LEVEL, 0.4))
+    set_all(mut i, pairs[0..pairs.len()])
+    i
+}
+
+test "pipe organ stops sound at the right octaves" {
+    let i16 = pipes_only_stop(48000.0, catalog.PIPES_SUB_16)
+    let i8 = pipes_only_stop(48000.0, catalog.PIPES_PRIN_8)
+    let i4 = pipes_only_stop(48000.0, catalog.PIPES_OCT_4)
+    assert i16.note_on(69, 0.8) && i8.note_on(69, 0.8) && i4.note_on(69, 0.8)
+    let s16 = play(mut i16, [], 9600)
+    let s8 = play(mut i8, [], 9600)
+    let s4 = play(mut i4, [], 9600)
+    assert cents_off(s16[2400..], hertz(57.0), 48000.0).abs() < 2.0
+    assert cents_off(s8[2400..], hertz(69.0), 48000.0).abs() < 2.0
+    assert cents_off(s4[2400..], hertz(81.0), 48000.0).abs() < 2.0
+}
+
+test "pipe organ plays 16 keys with all 12 stops finite across rates" {
+    for rate in [44100.0f64, 48000.0, 96000.0] {
+        let i = make(PIPES, rate)
+        for s in 0..12u32 { assert i.set(s, 100.0) }
+        assert i.set(catalog.PIPES_LEVEL, 0.08)
+        for k in 48..64u32 { assert i.note_on(k, 0.8) }
+        assert i.voices() == 16
+        let out = play(mut i, [], 4096)
+        assert peak(out) > 0.01 && peak(out) < 4.0 && out.all({ x => x.is_finite() })
+    }
+}
+
+test "pipe organ key let go ends softly and reaches silence" {
+    let i = make(PIPES, 48000.0)
+    assert i.set(catalog.PIPES_RELEASE, 0.10)
+    assert i.note_on(60, 0.8)
+    let held = play(mut i, [], 4096)
+    assert peak(held) > 0.01
+    i.note_off(60)
+    let tail = play(mut i, [], 24000)
+    assert largest_step(tail) < 0.08 && tail.all({ x => x.is_finite() })
+    assert !i.active()
+}
+
+test "pipe organ factory sounds play audibly and stay finite" {
+    for p in 0..catalog.PIPES_SOUNDS.len() {
+        let i = make(PIPES, 48000.0)
+        let values = catalog.PIPES_SOUNDS[p].values
+        for k in 0..values.len() { assert i.set(k.to_u32(), values[k]) }
+        assert i.note_on(60, 0.8) && i.note_on(64, 0.8) && i.note_on(67, 0.8)
+        let out = play(mut i, [], 4096)
+        assert peak(out) > 0.005 && out.all({ x => x.is_finite() })
+    }
+}
+
+test "pipe organ separates the three divisions and plays recorded swell and pressure" {
+    for (stop, key) in [(catalog.PIPES_SUB_16, 36u32), (catalog.PIPES_PRIN_8, 57u32), (catalog.PIPES_FLUTE_8, 69u32)] {
+        for pitch in [36u32, 57u32, 69u32] {
+            let i = pipes_only_stop(48000.0, stop)
+            assert i.set(catalog.PIPES_COUPLED, 0.0)
+            assert i.note_on(pitch, 0.8)
+            let out = play(mut i, [], 4096)
+            assert (peak(out) > 0.01) == (pitch == key)
+        }
+    }
+    let a = pipes_only_stop(48000.0, catalog.PIPES_PRIN_8)
+    let b = pipes_only_stop(48000.0, catalog.PIPES_PRIN_8)
+    assert a.set(catalog.PIPES_SWELL, 0.0) && b.set(catalog.PIPES_SWELL, 0.0)
+    assert a.note_on(69, 0.8) && b.live_note(69, 0.8)
+    let closed = play(mut a, [], 4800)
+    assert closed == play(mut b, [], 4800)
+    assert a.song_wheels(0.0, 1.0, 0.0) && b.wheels(0.0, 1.0, 0.0)
+    let opened = play(mut a, [], 4800)
+    assert opened == play(mut b, [], 4800) && peak(opened) > peak(closed)
+    assert a.song_wheels(0.0, 1.0, 1.0) && b.wheels(0.0, 1.0, 1.0)
+    let pressed = play(mut a, [], 4800)
+    assert pressed == play(mut b, [], 4800) && peak(pressed) > peak(opened) * 1.5
+}

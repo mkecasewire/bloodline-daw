@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { desktop, followWindow, inputProblem } from './desktop.js'
 
 test('daily checks respect the saved preference and only a manual check reports a network failure', async t => {
   const calls = [], messages = [], prefs = []
@@ -34,6 +35,12 @@ test('daily checks respect the saved preference and only a manual check reports 
   await actions.check()
   assert.equal(calls.length, 4)
   assert.match(messages.at(-1), /connection/)
+})
+
+test('a browser keeps its own input advice and needs no window host', () => {
+  assert.equal(desktop, null)
+  followWindow(() => assert.fail('read window state'), () => assert.fail('saved'))
+  assert.equal(inputProblem({ message: 'Browser advice', cause: { name: 'NotAllowedError' } }), 'Browser advice')
 })
 
 test('a Linux package requiring manual updates offers the release page only on request', async t => {
