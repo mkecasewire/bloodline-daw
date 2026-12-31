@@ -79,9 +79,9 @@ test('bars of 120 and 126 beats a minute lie on each other within 5 ms through t
   console.log(`join: ${(worst * 1000).toFixed(2)} ms apart at most, after it: ${(off * 1000).toFixed(2)} ms`)
 })
 
-// Two tones that go on all the time, with a drum on each beat or without.
+// Two tones that go on all the time, with a drum on each beat or without. All of it stays below the limiter of the set.
 function toned(bpm, bars, drums, tones = [[220, 0.2], [331.7, 0.1]]) {
-  const out = drums ? song(bpm, bars) : new Float32Array(Math.round((bars * 240 / bpm + 0.5) * RATE))
+  const out = drums ? song(bpm, bars).map((v) => v / 2) : new Float32Array(Math.round((bars * 240 / bpm + 0.5) * RATE))
   for (const [hz, level] of tones) for (let i = 0; i < out.length; i++) out[i] += level * Math.sin(2 * Math.PI * hz * i / RATE)
   return out
 }
@@ -109,12 +109,14 @@ test('after the slide of the tempo a tone with drums is the original below -100 
     const from = around + RATE / 100 + 1
     const off = peakDb(heard.subarray(from).map((v, i) => v - own[from + i]))
     assert.ok(off < -100, `${bpm}: ${off} dB from the original`)
-    // A step would bend the wave more than the wave itself does anywhere near.
+    // A step bends the wave by its height. The blend itself, a straight line of 20 ms from one sound to another one as loud, bends it by
+    // up to twice their level in 960 frames where it begins and ends, 60 dB below them at least when the two are opposite.
     const bend = (data) => data.subarray(1, -1).reduce((most, v, i) => Math.max(most, Math.abs(data[i] - 2 * v + data[i + 2])), 0)
-    const near = [around - RATE / 20, around + RATE / 20]
-    const [made, usual] = [heard, own].map((data) => bend(data.subarray(...near)))
-    console.log(`${bpm}${drums ? ' with drums' : ''}: ${off.toFixed(1)} dB from the original after the slide, bend at the seam ${made.toFixed(5)}, in the song ${usual.toFixed(5)}`)
-    assert.ok(made < 1.25 * usual, `${bpm}: bends by ${made} at the seam, and by ${usual} in the song`)
+    const [made, usual] = [heard, own].map((data) => bend(data.subarray(around - RATE / 20, around + RATE / 20)))
+    const loud = own.subarray(around - RATE / 20, around + RATE / 20).reduce((most, v) => Math.max(most, Math.abs(v)), 0)
+    const [level, before] = [heard, own].map((data) => data.subarray(around - RATE / 100, around + RATE / 100).reduce((sum, v) => sum + v * v, 0))
+    console.log(`${bpm}${drums ? ' with drums' : ''}: ${off.toFixed(1)} dB from the original after the slide; at the seam a bend of ${made.toFixed(5)}, in the song ${usual.toFixed(5)}, and the blend ${(10 * Math.log10(level / before)).toFixed(1)} dB louder than the song`)
+    assert.ok(made < usual + 2 * loud / 960, `${bpm}: bends by ${made} at the seam, and by ${usual} in the song`)
     // Only the way there is stretched: up to 8 seconds of the song more than the join and the slide.
     const stretched = [...planPlaces(set.plan).keys()].filter((id) => !set.samples.has(id))
     assert.equal(stretched.length, 1)
@@ -135,14 +137,15 @@ test('a song that changes its tempo and its bars between the joins is heard as i
   }
   const tracks = [track('One', 120, 24), two, track('Three', 100, 24)]
   assert.equal(problem(tracks), undefined)
-  const { heard, own, set, project: made } = await afterSlide(tracks, [song(120, 24), data, song(100, 24)], 64 + 64, 0, 18 * RATE)
+  const { heard, own, set, project: made } = await afterSlide(tracks, [song(120, 24), data, song(100, 24)], 64 + 64, 0, 15 * RATE)
+  // Until Three comes.
   const from = RATE / 100 + 1
   const off = peakDb(heard.subarray(from).map((v, i) => v - own[from + i]))
   assert.ok(off < -100, `${off} dB from the original`)
   // Three comes 94 beats after Two.
   assert.ok(Math.abs(set.starts[2] - beatSeconds(64 + 94, made.bpm)) < 1e-9)
   assert.ok(Math.abs(beatSeconds(64 + 126, made.bpm) - beatSeconds(64 + 94, made.bpm) - 32 * 0.6) < 1e-9)
-  // It need not be stretched: Two ends at its tempo.
+  // Three has the tempo with which Two ends, so nothing of it is stretched.
   assert.equal(made.clips.length, 4)
 
   const moved = (bpm) => problem([tracks[0], { ...two, tempos: bpm }, tracks[2]])

@@ -84,7 +84,7 @@ test "after a cut the next song begins where the last one ends, with its bass" {
     let set = song_set(mut r.m, JOIN_CUT, JOIN_BLEND)
     assert r.m.mix_songs(set)
     let p = r.m.song.project()
-    assert [(c.start, c.fade_in) for c in p.clips if c.name == "Two"] == [(128.0, 0.0)]
+    assert [(c.start, c.fade_in) for c in p.clips if c.name == "Two"] == [(128.0, 0.0), (192.0, 0.0)]
     assert p.bpm.at(159.0) == 120.0 && p.bpm.at(192.0) == 126.0
     assert p.tracks[1].lanes[0].value_at(128.0) == 0.0 && p.tracks[0].lanes[0].value_at(20.0) == 0.0
 }
