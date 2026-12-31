@@ -2472,6 +2472,9 @@ that was kept, note by note (`Grain`), so that a second one replaces it. Notes t
 Effect `306` opens the names of the keys of an instrument (`web/key-names.js`). `Device.key_names` holds them since version 97, in order of
 the keys. The rows of key switches lie below all others (`Roll.row_of`, not the pitch, says what is higher), and whatever turns
 notes into chords or another key takes them out with `Session.sounding`.
+`Model.drum_names` (`app/drum_names.blood`) gives the drums of every kind of kit, for the rows, the steps and `Part.drum_names` of printed
+notes; a new instrument with drums by key goes there. `key_names` come before them. A SoundFont kit from bank 128 gets the names of
+`catalog.GENERAL_DRUMS` as its `key_names` when it is loaded.
 
 Effect `279` stops the hi-hat (0), previews a bar (1) or opens the groove library (2). A saved groove holds
 one bar of hits in beats and their strengths. The library lives in the browser, outside the project.
