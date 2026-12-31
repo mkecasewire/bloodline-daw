@@ -60,6 +60,7 @@ fn place_live_preset(mut m: Model, mut x: LiveImport, target: u32, ids: [u32]) -
     let macros = preset_macros(made.macros, added, player)
     if !macros.is_empty() && !m.song.add_macros(track, macros) { report.left_out.push("Macros that did not fit on the track.") }
     m.song.commit()
+    if target == 0 { m.row_added(track) }
     choose_track(mut m, track)
     m.check_dock()
     report.came.push("The preset “${x.name}” on the selected track.")

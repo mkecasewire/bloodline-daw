@@ -22,6 +22,8 @@ const instrument = (name) => ({ name: `instrument ${name}`, open: [notes, `Use i
 // The second page of an instrument whose sections do not all fit beside each other. A window with room for all shows them again.
 const morePages = (name) => ({ name: `instrument ${name}, more`, open: [...instrument(name).open, { maybe: 'More' }] })
 const panel = (name, ...open) => ({ name, open })
+// Waits for a control that comes with an answer of a worker.
+const shows = (name) => ({ run: `(async () => { for (let i = 0; i < 100 && ![...document.querySelectorAll('button')].some((e) => e.ariaLabel === '${name}'); i++) await new Promise((done) => setTimeout(done, 50)) })()` })
 const toggled = (name, ...open) => ({ name, open, after: [open.at(-1)] })
 
 // A box with eight knobs, which this computer lacks. `turnBox(n)` turns one of them.
@@ -39,6 +41,11 @@ const midiPorts = `(() => {
   const port = (id, name) => [id, { id, name, state: 'connected', connection: 'open', onmidimessage: null, send() {}, clear() {}, open: async () => {}, close: async () => {} }]
   navigator.requestMIDIAccess = async () => ({ inputs: new Map([port('in', 'Drum box')]), outputs: new Map([port('out', 'Synth')]), onstatechange: null })
 })()`
+// A game controller that holds a chord, bends it and moves a setting, which this computer lacks.
+const heldController = `navigator.getGamepads = () => [{
+  index: 0, connected: true, mapping: 'standard', timestamp: 0, axes: [0.6, 0, 0.3, 0],
+  buttons: Array.from({ length: 17 }, (_, i) => ({ pressed: [4, 13, 7].includes(i), value: i === 7 ? 0.5 : [4, 13].includes(i) ? 1 : 0 })),
+}]`
 // The other panels see the computer as it is.
 const unplugged = { run: 'delete navigator.requestMIDIAccess' }
 const turned = [{ run: midiBox }, 'Knobs of a controller follow the open panel…', { run: 'for (let n = 20; n < 28; n++) turnBox(n)' }]
@@ -58,6 +65,7 @@ const voices = `(() => {
 export const PANELS = [
   panel('arrangement'),
   panel('audio clip', audio, 'Show the selected clip below the tracks'),
+  { name: 'beat marks', open: [audio, 'Edit beat marks'], after: ['Edit beat marks'] },
   panel('note clip', notes, 'Show the selected clip below the tracks'),
   panel('ready chains', audio, 'Ready chains of effects…'),
   { name: 'ready chains question', open: [audio, 'Add effect: Delay', 'Ready chains of effects…', { click: 'Clear voice' }], after: [undo] },
@@ -88,6 +96,7 @@ export const PANELS = [
   toggled('drummer', 'Drummer…'),
   toggled('notepad', 'Notes'),
   toggled('lyrics', 'Lyrics'),
+  { name: 'sheet with words and chords', open: [...chord, { press: 'Escape' }, 'Lyrics: Sheet with words and chords…'], after: [undo, 'Show or hide the chord track'] },
   toggled('lyrics lane', 'Lyrics: Show or hide the lane'),
   toggled('lyrics large', 'Lyrics: Large view for singing'),
   { name: 'chords to play', open: [...chord, { press: 'Escape' }, 'Chords to play: guitar, ukulele and piano'], after: ['Chords to play: guitar, ukulele and piano', undo, 'Show or hide the chord track'] },
@@ -95,6 +104,9 @@ export const PANELS = [
   toggled('play on a surface', 'Play on a surface'),
   { name: 'chord pads', open: ['Chord pads', { click: 'Change the chosen pad' }], after: ['Chord pads'] },
   { name: 'record notes', open: [notes, 'Choose track to record'], after: ['Choose track to record', 'Choose track to record'] },
+  toggled('game controller', 'Play with a game controller'),
+  { name: 'game controller held', open: [notes, 'Play with a game controller', { click: 'Shoulders play chords' }, { run: heldController + ";dispatchEvent(new Event('gamepadconnected'))" }],
+    after: [{ run: 'delete navigator.getGamepads' }, 'Play with a game controller'] },
   { name: 'record only the selection', open: [audio, 'Record only the selection, or everything'], after: ['Record only the selection, or everything', { press: 'Escape' }] },
   panel('drum steps', 'Drum steps', { click: 'Stop loop' }),
   panel('check the mix', 'Check the mix'),
@@ -105,6 +117,7 @@ export const PANELS = [
   panel('tuner', 'Tuner'),
   panel('what is heavy', 'What is heavy?'),
   panel('microphone check', 'Check microphone'),
+  panel('room check', 'Check your room…'),
   panel('metronome', 'Metronome sound and level…'),
   panel('time changes', 'Tempo and time signature changes…'),
   panel('time signature', 'Time signature: another, or its accents…'),
@@ -115,7 +128,7 @@ export const PANELS = [
   panel('earlier versions', 'Earlier versions…'),
   panel('variants', 'Try a variant…'),
   panel('listening page', 'A page to listen…'),
-  panel('comparison with a version', 'Compare with an earlier version…', { click: 'Version name' }, { type: 'First mix' }, { click: 'Keep this version' }, { click: 'Compare' }),
+  panel('comparison with a version', 'Compare with an earlier version…', { click: 'Version name' }, { type: 'First mix' }, { click: 'Keep this version' }, { click: 'What changed' }),
   panel('export', 'Export song or tracks as WAV…'),
   panel('export as MP3', 'Export song or tracks as WAV…', { click: 'MP3' }),
   { name: 'export parts', open: ['Name this part', 'Export each part of the song…'], after: [undo] },
@@ -147,6 +160,7 @@ export const PANELS = [
   { name: 'own templates', open: ['Keep as a template…', { click: 'Keep' }, 'New from template…', { click: 'Change Demo song' }], after: [] },
   panel('new instrument', 'New instrument from recordings…'),
   { name: 'sampler with a recording', open: [{ name: 'Bass', about: 'Clip at' }, 'Play as instrument', { click: 'Find loop' }], after: [undo, undo] },
+  { name: 'instrument of its tones', open: [{ recordings: ['Hum.wav'] }, shows('Hum'), 'Make an instrument of its tones…', shows('Wavetable')], after: [undo] },
   panel('save as SFZ', notes, 'Use drum kit: Drum and bass', 'Save the instrument as SFZ…'),
   { name: 'zones', open: ['New instrument from recordings…', { recordings: ['Keys C2 soft.wav', 'Keys F#2 soft.wav', 'Keys C3 soft.wav', 'Keys C2 loud.wav', 'Keys F#2 loud.wav', 'Keys C3 loud.wav'] }, { click: 'Loop' }], after: [undo, undo] },
   ...['Audio', 'Appearance', 'Keyboard', 'Files', 'Plugins', 'Controllers', 'Sync'].map((page) => panel('preferences ' + page, 'Preferences: ' + page)),
@@ -155,6 +169,8 @@ export const PANELS = [
   { name: 'knobs being turned', open: [...turned.slice(0, 2), { run: 'turnBox(20)' }], after: ['Preferences: Controllers', { click: 'Disconnect' }, unplugged] },
   { name: 'knobs that follow', open: turned, after: forgotten },
   { name: 'instrument with knobs', open: [...turned, { press: 'Escape' }, notes, 'Instrument of the track'], after: forgotten },
+  { name: 'what comes in', open: [{ run: midiBox }, 'What comes in from MIDI…', { run: 'turnBox(21)' }], after: [unplugged] },
+  { name: 'what comes in, tested', open: [{ run: midiBox }, 'What comes in from MIDI…', { click: 'Test my keyboard' }, { click: 'Skip' }, { click: 'Skip' }, { click: 'I have no pedal' }, { click: 'I have no wheels' }], after: [unplugged] },
   panel('guide', 'Guide'),
   panel('what is new', 'What is new'),
   panel('shortcuts', 'Keyboard and mouse shortcuts'),
@@ -279,6 +295,7 @@ export const LEFT_OUT = {
   'Even out the track…': 'the panel of "Even out…"',
   'Search songs and take tracks or clips…': 'the panel of "Songs…"',
   'Kit from a folder…': 'the file dialog of the browser',
+  'What changed in a song file…': 'the file dialog of the browser, and then the panel of the comparison with a version',
   'Pitch of the kick…': 'the panel of "Tune the drums to the song…"',
   'Support the track with a sound…': 'the panel of "Support with a sound…"',
   'Send tracks as a file…': 'saves a file at once',
@@ -330,6 +347,7 @@ export const ACCEPTED = [
   [/^tune drums: Outside the window: "Write"$/, 'while a track is soloed, Clear solo pushes the last button above the tracks out at large scale'],
   [/^practice: Cut off: "1:10"$/, 'the times above the tracks end at the edge of a small window'],
   [/Cut off: "(Drums|Bass|Chords|Lead|Melody|Loop 8 bars)"$/, 'names in the song end where their clip or part does'],
+  [/^instrument of its tones: Cut off: "Hum"$/, 'the name of a short clip ends where the clip does'],
   [/^sound like this one: Cut off: "Drums, matched"$/, 'the name of the new track ends where its header does'],
   [/^notes from: Cut off: "(Instrument \d|Melody layers)"$/, 'the names of tracks in a group end where their header does'],
   [/^phrases: Controls overlap: "Slow tide" .* and "Give this sound a star"/, 'the star of a chosen sound lies on its row'],

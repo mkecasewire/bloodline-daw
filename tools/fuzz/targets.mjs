@@ -444,6 +444,8 @@ const CALLS = {
     bl_wheels: ['h', 'id', 'time', 'time', 'time'],
     bl_express: ['h', 'id', 'channel', 'time', 'time', 'time'],
     bl_pedal: ['h', 'id', 'time'],
+    bl_hand: ['h', 'channel'],
+    bl_hand_waits: ['h'],
     bl_note_effects: ['h', 'words', 'out64'],
     bl_note_key: ['h', 'id', 'time', 'channel'],
     bl_note_keys: ['h', 'id', 'out64'],
@@ -629,8 +631,11 @@ const CALLS = {
     app_samples_unkeyed: ['h', 'id', 'time'],
     app_samples_key: ['h', 'id', 'channel', 'channel', 'time', 'time'],
     app_samples_shift: ['h', 'id'],
+    app_pitch_source: ['h', 'id', 'out64'],
     app_clip_pitch: ['h', 'id', 'map'],
     app_loop_source: ['h', 'id', 'out64'],
+    app_note_source: ['h', 'id', 'out64'],
+    app_note_tones: ['h', 'id', 'map'],
     app_loop_found: ['h', 'id', 'map'],
     app_sample_wanted: ['h', 'out64'],
     app_sample_lent: ['h', 'id', 'frames', 'f32', 'same'],
@@ -730,8 +735,12 @@ const CALLS = {
     app_vital_read: ['text', 'vital', 'out8'],
     app_vital_open: ['h', 'said', 'f32', 'px', 'px'],
     app_sheet_file: ['h', 'out8'],
+    app_sheet_paper: ['h', 'channel'],
     app_lyrics_open: ['h', 'lyricsname', 'lyrics'],
     app_lyrics_file: ['h', 'out8'],
+    app_song_sheet: ['h', 'channel', 'id', 'channel', 'out8'],
+    app_song_sheet_move: ['h', 'channel', 'channel', 'id'],
+    app_song_sheet_follow: ['h'],
     app_tracks_json: ['h', 'out8'],
     app_tracks_open: ['h', 'text', 'json', 'ids'],
     app_tracks_audio: ['h', 'ids'],
@@ -754,6 +763,7 @@ const CALLS = {
     app_versions: ['h', 'json'],
     app_version_name: ['h', 'out8'],
     app_version_compare: ['h', 'id', 'json'],
+    app_compare_file: ['h', 'text', 'json'],
     app_songs: ['h', 'json'],
     app_references: ['h', 'json'],
     app_space: ['h', 'json'],
@@ -801,6 +811,7 @@ const CALLS = {
     app_copied: ['h', 'out8'],
     app_copied_place: ['h', 'ids'],
     app_plugin_list: ['h', 'out8'],
+    app_stage_sheet: ['h', 'out8'],
     app_plugin_input: ['h', 'id', 'out64'],
     app_plugin_key_input: ['h', 'id', 'out64'],
     app_plugin_state: ['h', 'id', 'out8'],
@@ -843,6 +854,7 @@ const CALLS = {
     app_video_sound: ['h', 'id'],
     app_note_effects: ['h', 'out64'],
     app_layers: ['h', 'out64'],
+    app_layer_chain: ['h', 'id', 'out64'],
     app_spoken: ['h', 'out8'],
     app_shortcuts: ['h', 'out8'],
     app_key_changes: ['h', 'out8'],
@@ -855,10 +867,15 @@ const CALLS = {
     app_panel_keys: ['h', 'channel'],
     app_grip_plan: ['h', 'out64'],
     app_chord_pad: ['h', 'id', 'channel'],
+    app_gamepad_wanted: ['h'],
+    app_gamepad_button: ['h', 'id', 'channel'],
+    app_gamepad_moved: ['h', 'channel', 'time', 'time', 'time', 'time', 'time', 'time'],
     app_step_note: ['h', 'id', 'time', 'channel'],
     app_ruler_mode: ['h', 'id'],
     app_tours: ['h', 'id'],
     app_live_midi: ['h', 'text'],
+    app_midi_in: ['h', 'text'],
+    app_midi_came: ['h', 'words'],
     app_live_fingers: ['h'],
     app_surface_keys: ['h'],
     app_surface_at: ['h', 'time', 'time', 'time', 'out64'],
@@ -913,6 +930,7 @@ const CALLS = {
     app_view: ['h', 'channel'],
     app_carry: ['h', 'channel'],
     app_explain: ['h', 'channel'],
+    app_room: ['h', 'channel'],
     app_clicks: ['h', 'out64'],
     app_use_clicks: ['h', 'time', 'channel', 'channels', 'channel'],
     app_notes_height: ['h', 'px'],
@@ -1002,7 +1020,7 @@ function argument(r, kind) {
   if (kind === 'lmms') return r.pick(['lmms', 'lmms', '"<a/>"', '[255]'])
   if (kind === 'hydrogen') return r.pick(['hydrogen', 'hydrogen', '"<drumkit_info/>"', '[255]'])
   if (kind === 'xml') return r.pick(['live', 'live', '"<a/>"', '[255]'])
-  if (kind === 'lyricsname') return r.pick(['"a.lrc"', '"a.srt"', '"a.srt"', '"a.txt"', '[255]'])
+  if (kind === 'lyricsname') return r.pick(['"a.lrc"', '"a.srt"', '"a.srt"', '"a.cho"', '"a.cho"', '"a.txt"', '[255]'])
   if (kind === 'lyrics') return JSON.stringify(randomLyrics(r)).replaceAll(' ', '\\u0020')
   if (kind === 'abc') return r.pick(['abc', 'abc', 'abc', '[]', '[255]'])
   if (kind === 'score') return r.pick(['sheet', 'sheet', '"<score-partwise/>"', '[255]'])
@@ -1033,7 +1051,7 @@ function argument(r, kind) {
 /** Lines of LRC and SubRip files, some of them impossible. */
 function randomLyrics(r) {
   const pieces = ['[00:01.50]', '[00:03]la la', '[99999999999:99.99]x', '[offset:-1e308]', '[offset:+500]', '[-1:00]x', '[00:NaN]', '[', ']', '1', '2',
-    '00:00:01,000 --> 00:00:02,500', '00:00:09,000 --> 00:00:01,000', '99999999999:00:00,000 --> 1:2:3,4', ' --> ', '<i>la</i>', '\u0634\u0645\u0633', '\u65e5', '\ufeff', '\0', '', '', 'la '.repeat(600)]
+    '00:00:01,000 --> 00:00:02,500', '00:00:09,000 --> 00:00:01,000', '99999999999:00:00,000 --> 1:2:3,4', ' --> ', '<i>la</i>', '[C]la [F#m7/C#]la', '[Am]', '{sot}', '{soc: x}', '{capo: 99}', '{c:}', '\u0634\u0645\u0633', '\u65e5', '\ufeff', '\0', '', '', 'la '.repeat(600)]
   return Array.from({ length: r.below(30) }, () => r.pick(pieces) + (r.chance(0.2) ? r.pick(pieces) : '') + r.pick(['\n', '\n', '\r\n', '\r'])).join('')
 }
 
