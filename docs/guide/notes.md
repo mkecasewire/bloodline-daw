@@ -293,7 +293,8 @@ their place in the song.
 - **Change notes…** takes the selected notes of all clips, and you hear all of them before you choose **Apply**. Each clip is
   changed for itself: an arpeggio starts anew in each, and **Reverse** turns each around on its own.
   A **Second voice** set to **On a new track** gets one new track for each track with a melody.
-- With nothing selected, the buttons say **Quantise all** and **Change all…** and take every note of all open clips.
+- With nothing selected, the buttons say **Quantise all** and **Change all…** and take every note
+  that shows in the open clips. If two linked copies show different takes, both takes change. Takes that do not show stay as they are.
 - **Play only one** makes one group in each clip that has two or more selected notes.
 - The strip under the notes shows the velocities, chances, bends and pressure of the other clips fainter. Draw where another clip
   lies, and that one becomes active. A stroke with nothing selected goes on through the clips of the track.

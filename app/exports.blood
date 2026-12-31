@@ -659,7 +659,7 @@ pub fn app_preview_state(handle: u64, id: u32, position: f64, playing: bool) {
 pub fn app_clip_source(handle: u64, clip: u32, mut out: [f64]) -> u32 {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
     defer { std.hot.box_put<State>(handle, move s) }
-    let .Some(c) = s.model.song.clip(clip) else { return 0 }
+    let .Some(c) = s.model.song.lined(clip) else { return 0 }
     let line = c.straight_line()
     let need = 6 + 2 * line.len()
     if out.len() >= need {

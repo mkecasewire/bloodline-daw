@@ -176,7 +176,7 @@ priv fn draw_registration(mut v: ui.View<Msg>, m: Model, x: session.Device) {
         v.stack("numbers", ui.Box { w: px(NUMBERS_W), h: px(46.0), pad: ui.Insets { left: 0.0, top: 18.0, right: 0.0, bottom: 0.0 } }) { mut v =>
             if m.edit is .Some(e) && e.what is .Drawbars { id, .. } && id == x.id { edit_field(mut v, e, "Registration", NUMBERS_W, 28.0) } else {
                 let what = Editing.Drawbars { id: x.id, home: v.scope_id() }
-                value_button(mut v, "value", "Registration", m.registration(x.id), .Field, NUMBERS_W, 28.0, ui.Font.aligned(13.0, ui.FACE_SEMIBOLD, .Center), Msg.Edit { what })
+                value_button_with(mut v, "value", "Registration", m.registration(x.id), .Field, NUMBERS_W, 28.0, ui.Font.aligned(13.0, ui.FACE_SEMIBOLD, .Center), Msg.Edit { what }) { mut v => teach(mut v, m, .Registration, 0, m.registration(x.id)) }
             }
         }
     }

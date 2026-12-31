@@ -4,6 +4,7 @@ import { levelSpeech } from './chapters.js'
 import { encode } from './encode.js'
 import { Engine } from './engine.js'
 import { aiffTags, flacTags, join, wavTags } from './file-tags.js'
+import { kWeighting } from './k-weighting.js'
 import { TABLE_RATE } from './own-table.js'
 import { alloc, breathe, chunks, lend, mixPlan, placeLanes, planLanesEnd, planSamples, planSeconds, pull } from './wasm.js'
 import { aiffPlace, broadcast, toAiff, toFrame, wavHead, wavPlace } from './wav-place.js'
@@ -475,48 +476,6 @@ export function exportGain(peak, { format = 'wav', bits = 24, normalize = false,
   }
   if (holdsFloats(format, bits)) return 1
   return 1 / Math.max(1, peak)
-}
-
-/** ITU-R BS.1770-4 K-weighting biquad coefficients at any sample rate in 8000..=192000 Hz. */
-function kWeighting(rate) {
-  let s1
-  if (rate === 48000) {
-    s1 = { b0: 1.53512485958697, b1: -2.69169618940638, b2: 1.19839281085285, a1: -1.69065929318241, a2: 0.73248077421585 }
-  } else {
-    const f0 = 1681.974450955533
-    const q = 0.7071752369554196
-    const k = Math.tan((Math.PI * f0) / rate)
-    const vh = 10 ** (3.999843853973347 / 20)
-    const vb = vh ** 0.4996667741545416
-    const a0 = 1 + k / q + k * k
-    s1 = {
-      b0: (vh + (vb * k) / q + k * k) / a0,
-      b1: (2 * (k * k - vh)) / a0,
-      b2: (vh - (vb * k) / q + k * k) / a0,
-      a1: (2 * (k * k - 1)) / a0,
-      a2: (1 - k / q + k * k) / a0,
-    }
-  }
-  let s2
-  if (rate === 48000) {
-    s2 = { b0: 1.0, b1: -2.0, b2: 1.0, a1: -1.99004745483398, a2: 0.99007225036621 }
-  } else {
-    const f0 = 38.13547087602444
-    const q = 0.5003270373238773
-    const kRef = Math.tan((Math.PI * f0) / 48000)
-    const a0Ref = 1 + kRef / q + kRef * kRef
-    const k = Math.tan((Math.PI * f0) / rate)
-    const a0 = 1 + k / q + k * k
-    const b0 = a0Ref / a0
-    s2 = {
-      b0,
-      b1: -2 * b0,
-      b2: b0,
-      a1: (2 * (k * k - 1)) / a0,
-      a2: (1 - k / q + k * k) / a0,
-    }
-  }
-  return { s1, s2 }
 }
 
 /** Measures output peak (linear and dBFS) and ITU-R BS.1770-4 integrated loudness (LUFS). */
@@ -1155,12 +1114,39 @@ function wavFormat(bytes) {
   return null
 }
 
+const AIFF_CODES = { NONE: 1, twos: 1, in24: 1, in32: 1, sowt: 1, fl32: 3, FL32: 3, fl64: 3, FL64: 3 }
+
+/** The same of an AIFF file. `swapped` tells that the first byte of a number is its highest. */
+function aiffFormat(bytes) {
+  const view = new DataView(bytes)
+  const word = (at) => (at + 4 <= bytes.byteLength ? String.fromCharCode(...new Uint8Array(bytes, at, 4)) : '')
+  const packed = word(8) === 'AIFC'
+  if (word(0) !== 'FORM' || (word(8) !== 'AIFF' && !packed)) return null
+  let [format, sound] = [null, null]
+  for (let at = 12; at + 8 <= bytes.byteLength; ) {
+    const from = at + 8
+    const size = Math.min(view.getUint32(at + 4), bytes.byteLength - from)
+    if (word(at) === 'COMM' && size >= (packed ? 22 : 18)) {
+      const kind = packed ? word(from + 18) : 'NONE'
+      // The rate is a number of 80 bits: the power of two and its 64 digits.
+      const rate = Math.round(view.getUint32(from + 10) * 2 ** ((view.getUint16(from + 8) & 0x7fff) - 16383 - 31))
+      format = { channels: view.getUint16(from), rate, width: Math.ceil(view.getUint16(from + 6) / 8), code: AIFF_CODES[kind], swapped: kind !== 'sowt' }
+    }
+    if (word(at) === 'SSND' && size >= 8) {
+      const skip = 8 + view.getUint32(from)
+      if (skip <= size) sound = { from: from + skip, size: size - skip }
+    }
+    at = from + size + (size % 2)
+  }
+  return format && sound && { ...format, ...sound }
+}
+
 /**
- * Takes a WAV file with more than two channels apart into mono files, and passes any other file on as it is. Browsers
+ * Takes a WAV or AIFF file with more than two channels apart into mono files, and passes any other file on as it is. Browsers
  * cannot be trusted with the former: Firefox makes noise of 24-bit 5.1, and WebKit can crash.
  */
 export async function* monoFiles(bytes) {
-  const { channels, rate, width, code, from, size } = wavFormat(bytes) ?? {}
+  const { channels, rate, width, code, from, size, swapped } = wavFormat(bytes) ?? aiffFormat(bytes) ?? {}
   if (!(channels > 2) || ![1, 2, 3, 4, 8].includes(width) || (code !== 1 && code !== 3)) return yield bytes
   const source = new Uint8Array(bytes)
   const frames = Math.floor(size / (channels * width))
@@ -1170,7 +1156,9 @@ export async function* monoFiles(bytes) {
     let to = HEADER_PCM_BYTES
     for (let frame = 0; frame < frames; frame++) {
       const at = from + (frame * channels + channel) * width
-      for (let i = 0; i < width; i++) file[to++] = source[at + i]
+      for (let i = 0; i < width; i++) file[to++] = source[swapped ? at + width - 1 - i : at + i]
+      // One byte goes from -128 to 127 in AIFF, and from 0 to 255 in WAV.
+      if (swapped !== undefined && width === 1) file[to - 1] ^= 0x80
       if (frame % FRAMES_PER_SLICE === FRAMES_PER_SLICE - 1) await breathe()
     }
     yield file.buffer

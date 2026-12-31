@@ -81,8 +81,9 @@ export function hasDemoTracks(controls) {
   return tracks.length === 4 && ['Drums', 'Bass', 'Chords', 'Lead'].every(name => tracks.includes(name))
 }
 
+// The page takes no edits until the demo is whole; see `web/hold.js`.
 async function fourTracks(page) {
-  await until(page, 'four demo tracks', async () => hasDemoTracks(await page.run(`
+  await until(page, 'four demo tracks', async () => await page.run("document.getElementById('hold')?.open !== true") && hasDemoTracks(await page.run(`
     [...document.querySelectorAll('button')].map(b => ({
       name: b.ariaLabel || '', description: b.getAttribute('aria-description') || ''
     }))`)))

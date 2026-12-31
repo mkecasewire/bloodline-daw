@@ -9,6 +9,9 @@ const date = (time) => (time ? new Date(time).toLocaleString([], { dateStyle: 'm
 /** The line about the last backup. */
 export const lastBackup = (last) => (last ? `Last backup: ${new Date(last).toLocaleDateString([], { dateStyle: 'long' })}` : 'No backup yet')
 
+/** What the backup holds of the songs. */
+export const saves = (songs, bytes) => `Saves ${count(songs, 'song')} with ${songs === 1 ? 'its' : 'their'} recordings (${size(bytes)})`
+
 const markup = `
 <style>
   #backup { width: min(560px, 92vw); max-height: 88dvh; overflow: auto; box-sizing: border-box; padding: 18px;
@@ -107,7 +110,7 @@ export function openBackup({ songs, last, remind, onRemind, manyFiles, measure, 
     buttons.replaceChildren()
     status.textContent = said
     const total = songs.reduce((sum, song) => sum + song.bytes, 0)
-    add(body, 'p', `Saves ${count(songs.length, 'song')} with their recordings (${size(total)}), your own templates and sounds, and your settings. Keep the backup on another disk or online.`)
+    add(body, 'p', `${saves(songs.length, total)}, your own templates and sounds, and your settings. Keep the backup on another disk or online.`)
     add(body, 'p', 'Closing the last private window clears songs and recordings saved in private browsing. Back them up first.')
     if (manyFiles) add(body, 'p', 'This browser saves it as a download. More than 1 GB comes as several files, and all of them belong to the backup.')
     add(add(body, 'p'), 'small', 'If finished sound of VST3 plugins is available, you can choose to include it in the next step.')

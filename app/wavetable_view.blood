@@ -259,7 +259,7 @@ priv fn source_chip(mut v: ui.View<Msg>, m: Model, from: u32) {
     v.stack_at("source", from.to_u64(), ui.Box { w: px(63.0), h: px(20.0) }) { mut v =>
         let style = button_style(mut v, if held { .On } else { .Plain }, false, ui.Font.aligned(11.0, 0, .Center))
         v.button_box("press", SOURCES[from.to_u64()], .Fill, .Fill, style, Msg.Open { menu: .Instrument { menu: .Wave { menu: .Connect { from } } } })
-        v.describe(0, "Drag it to a control, or press to choose what it moves")
+        v.describe(0, m.taught(.Source, "Drag it to a control, or press to choose what it moves"))
         v.on_input(|move e| { pointer(m, e, .Source { from }) })
     }
 }
