@@ -7,6 +7,7 @@ import { Engine } from './engine.js'
 import { measure as measureSong, readTrack } from './album.js'
 import { createFreezer } from './freeze.js'
 import { createFinish } from './master.js'
+import { matchMix } from './match.js'
 import './thread-worker.mjs'
 import { renderPart } from './render-worker.js'
 import { exportStems } from './stems.js'
@@ -225,6 +226,9 @@ async function finished(app) {
   return said
 }
 
+/** The length of the song that Match a song compares, in frames. */
+const matched = async (app) => (await matchMix({ plan: app.plan(), span: songSpan(settingsOf(app)), rate: RATE, goal: 1, amount: 100, sample: async (id) => app.samples.get(id) })).before[0].length
+
 /** The loudness that the metres show at the end of the song. */
 function played(app) {
   const engine = engineFor(app)
@@ -252,7 +256,7 @@ test('the metres, the export, the album and Finish for release name one loudness
   }
 })
 
-test('the album and Finish for release end a song with frozen tracks where its export ends', async () => {
+test('the album, Finish for release and Match a song end a song with frozen tracks where its export ends', async () => {
   const app = song(false)
   const json = app.json()
   const [group, audio, notes, { effects: [reverb] }] = json.project.tracks
@@ -266,14 +270,14 @@ test('the album and Finish for release end a song with frozen tracks where its e
   })
   const { frames } = (await exported(app)).files[0]
   assert((await listen(app)).frames > frames + RATE)
-  assert.deepEqual([(await albumSong(app)).frames, (await finished(app)).frames], [frames, frames])
+  assert.deepEqual([(await albumSong(app)).frames, (await finished(app)).frames, await matched(app)], [frames, frames, frames])
   // The main track fades out for good.
   const fades = app.json()
   fades.project.main_lanes = [{ target: 0, param: 0, points: [{ beat: 0, value: 1 }, { beat: 6, value: 0 }] }]
   assert(app.load(fades))
   const short = (await exported(app)).files[0].frames
   assert.equal(short, 3 * RATE)
-  assert.deepEqual([(await albumSong(app)).frames, (await finished(app)).frames], [short, short])
+  assert.deepEqual([(await albumSong(app)).frames, (await finished(app)).frames, await matched(app)], [short, short, short])
 })
 
 test('a frozen track that its group turns up rings on for as long as it did', async () => {

@@ -88,3 +88,21 @@ test "Escape and a fader take a heard proposal back" {
     other.press_button("Listen")
     only_fader(mut other)
 }
+
+test "undo takes the riser and the crash out of the files, redo brings them back, and another change removes them" {
+    let r = sketch_rig()
+    let before = r.m.files.clone()
+    write_it(mut r)
+    r.redraw()
+    let with = r.m.files.clone()
+    assert with.len() == before.len() + 2
+    command(mut r.m, .Undo); r.redraw()
+    assert r.m.files == before
+    command(mut r.m, .Redo); r.redraw()
+    assert r.m.files == with
+    command(mut r.m, .Undo); r.redraw()
+    let track = r.m.song.project().tracks[0].id
+    assert r.m.song.rename_track(track, "Other")
+    r.redraw()
+    for id in with { assert r.m.song.sample(id).is_some() == before.contains(id) }
+}
