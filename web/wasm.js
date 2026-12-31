@@ -11,7 +11,7 @@ const NOTE_WORDS = 4
 const LANE_WORDS = 4
 const POINT_WORDS = 2
 // What a lane moves, by its first word: those of the launcher's cells, and those whose times count from the start of a note.
-const CELL_LANES = [4, 7]
+const CELL_LANES = [4, 7, 8]
 const NOTE_LANES = 6
 const CELL_WORDS = 13
 const HEADER_WORDS = 20

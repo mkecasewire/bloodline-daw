@@ -36,6 +36,13 @@ Bloodline asks before it replaces a cell. **Undo** works here too.
 Double-click the cell to open its notes again. It plays through the instrument and effects of its
 track. When it stops or changes, held notes are let go.
 
+## Shape the level of a loop
+
+Right-click a recorded cell and choose **Details…**, then turn on **Level line**. The blue line works as
+[in the song](arrangement.md): click to add a point, drag it up or down, and double-click it to remove it. **Ctrl+Up** and
+**Ctrl+Down** bend the line after the selected point. Every round of the loop plays the line from its beginning, and a change is heard at once. A clip that you copy to the launcher or back
+into the song takes its line along.
+
 ## Swing a cell
 
 Right-click a cell of notes and choose **Groove…**. The panel is the one for [note clips](notes.md). A cell that plays goes on and

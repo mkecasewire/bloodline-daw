@@ -26,6 +26,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   you hear when it goes up, and where to start. Screen readers read it too. One click on **Explain** at the bottom right turns it off.
   [Explain controls on or off](app) Read more in [Your first song](README.md).
 - **Move one hit in a recording.** Double-click the large waveform and drag the mark, or move clear hits towards the grid. [Edit beat marks](app) Read more in [Time and tempo](time.md).
+- **Shape the level of loops in the launcher.** A recorded cell has a level line now, heard in every round. Turn it on in the cell's
+  details; clips copied to the launcher and back keep theirs. Read more in [Launching loops](launcher.md).
 - **Get a first balance with one button.** Bloodline listens to each track, guesses what it is and proposes volumes, a few pans and low
   cuts. Correct the guesses, compare before and after at the same loudness, and take as much of it as you like. It is a start, not a
   mix. [First balance…](app) Read more in [Mixing](mixing.md).

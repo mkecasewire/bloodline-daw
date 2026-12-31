@@ -188,7 +188,9 @@ the bottom. A blue line appears over the waveform.
 - Without a mouse, press **L** and use the [keys for points](shortcuts.md).
 
 The waveform shows the result. The line adds to the clip's gain and fades, and moves with the sound when you move, copy, cut
-or reverse the clip. It stays when you switch **Level line** off, which only hides it. Loops in the clip launcher don't have one.
+or reverse the clip. It stays when you switch **Level line** off, which only hides it. Tools such as **Clean up…** work on the
+recording without the line, which then works on the result; you hear it in **Before** and **After**. Loops in the
+[clip launcher](launcher.md) have a line too.
 
 ## Make copies
 

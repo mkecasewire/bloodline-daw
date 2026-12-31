@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { test } from 'node:test'
 import { Worker as Thread } from 'node:worker_threads'
-import { createClipJobs, removed } from './clip-job.js'
+import { createClipJobs, lineAfter, removed, shapeLevel } from './clip-job.js'
 import { instantiate, lend, pull } from './wasm.js'
 
 // Run the same module the browser loads. Only the message ports need a shim.
@@ -36,7 +36,7 @@ function setup(t, overrides = {}) {
     terminate() { this.stopped = true }
   }
   const channels = [1, -1].map((sign) => Float32Array.from({ length: 128 }, (_, i) => sign * (i + 1) / 128))
-  const source = { sample: 7, channels, rate: 8000, offset: 0.002, dur: 0.01, gain: 0.7, fadeIn: 0.001, fadeOut: 0 }
+  const source = { sample: 7, channels, rate: 8000, offset: 0.002, dur: 0.01, gain: 0.7, fadeIn: 0.001, fadeOut: 0, line: [] }
   const clips = new Map([[3, 7], [4, 7]])
   const stored = new Map([[7, source]])
   const progress = [], errors = [], imported = [], cancelled = []
@@ -207,6 +207,24 @@ test('a failed job stops and reports a problem without importing its output', as
   assert.equal(errors.length, replies.length)
 })
 
+test('a level line goes straight from point to point, holds at its ends and moves with the sound of a tool', () => {
+  const ones = () => new Float32Array(10).fill(1)
+  const near = (data, wanted) => data.forEach((v, i) => assert.ok(Math.abs(v - wanted[i]) < 1e-6, `${i}: ${v}`))
+  const data = ones()
+  // The recording begins at 1 s, with ten frames a second.
+  shapeLevel([data], 10, 1, [1.2, 0, 1.6, 2])
+  near(data, [0, 0, 0, 0.5, 1, 1.5, 2, 2, 2, 2])
+  const untouched = ones()
+  shapeLevel([untouched], 10, 1, [])
+  near(untouched, ones())
+
+  const before = { offset: 1, dur: 1, line: [1.2, 0, 1.6, 2] }
+  const longer = lineAfter(before, { offset: 0, dur: 2, settings: { edit: 'Loop' } })
+  near(longer, [0.4, 0, 1.2, 2])
+  near(lineAfter(before, { offset: 0, dur: 1, settings: { edit: 'Reverse' } }), [0.4, 2, 0.8, 0])
+  assert.deepEqual(lineAfter({ ...before, line: [] }, { offset: 0, dur: 1 }), [])
+})
+
 test('the wasm host can read a clip and replace it without placing a second clip', async (t) => {
   const x = instantiate(new WebAssembly.Module(await readFile(new URL('../dist/app.wasm', import.meta.url))))
   const h = x.open_surface(1440, 900, 0)
@@ -225,6 +243,13 @@ test('the wasm host can read a clip and replace it without placing a second clip
   const read = () => [...pull(x, Float64Array, (p, n) => x.app_clip_source(h, clip.id, p, n))]
   assert.deepEqual(read(), [old, 0, 1, 0, 0, 1])
   assert.equal(x.app_clip_source(h, 0, 0, 0), 0)
+  const plain = save()
+  const lined = structuredClone(plain)
+  lined.project.clips[0].line = [{ at: 0.25, level: 0.5 }, { at: 0.75, level: 2 }]
+  const put = (song) => lend(x, [new TextEncoder().encode(JSON.stringify(song))], (p, n) => x.app_load(h, p, n))
+  assert.ok(put(lined))
+  assert.deepEqual(read(), [old, 0, 1, 0, 0, 1, 0.25, 0.5, 0.75, 2])
+  assert.ok(put(plain))
   assert.equal(x.app_job_request(h, 0, 0), 0)
   const fresh = sample(-0.5)
   const before = x.app_revision(h)
