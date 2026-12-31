@@ -1,0 +1,27 @@
+/// Adapted from Bloodsynth, https://github.com/LordEmonad/bloodsynth at commit 6c83175 (pkg/cinema/rack_acoustic.blood, _player and _bow).
+/// MIT License, Copyright (c) 2026 The Emonad Foundation. See LICENSE in this folder.
+namespace bloodsynth
+
+/// Set this to true together with the sounds. Until then the instrument stays silent and offers none of them.
+const HELD_BUILT: bool = false
+
+/// Bowed strings, winds, brass and voices, sounds 30 to 33 and 40 to 59.
+struct Held {
+    rate: f64
+}
+
+/// Reserves everything that `SLOTS` voices need. Nothing after this may allocate.
+fn Held.new(rate: f64) -> Held { Held { rate } }
+
+/// Starts a voice in a slot from 0 to `SLOTS` - 1, and forgets what was there.
+fn Held.start(mut g: Held, slot: u64, s: Stroke) { let _ = (slot, s.sound) }
+
+/// The key goes up. A sound that rings by itself may go on.
+fn Held.release(mut g: Held, slot: u64) { let _ = slot }
+
+/// Adds the next 1 to `STEP` frames of a slot, and says whether it still sounds. The number of frames depends on
+/// the computer: count your own frames for anything that changes slowly. `ratio` is the pitch wheel, 1 at rest.
+fn Held.render(mut g: Held, slot: u64, ratio: f64, mut left: [f32], mut right: [f32]) -> bool {
+    let _ = (slot, ratio)
+    false
+}

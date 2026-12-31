@@ -1,0 +1,287 @@
+/// The instrument around the five groups of sounds: which voice plays which key, stealing, fades and level.
+/// The sounds are adapted from Bloodsynth, https://github.com/LordEmonad/bloodsynth at commit 6c83175.
+/// MIT License, Copyright (c) 2026 The Emonad Foundation. See LICENSE in this folder.
+namespace bloodsynth
+
+/// The largest block accepted by render.
+pub const MAX_BLOCK: u64 = 4096
+/// Simultaneous notes, apart from the short fades of stolen notes.
+pub const VOICES: u64 = 16
+/// Slots in each group: every voice can be stolen once while the old note fades.
+const SLOTS: u64 = 32
+/// The most frames a group renders at once.
+const STEP: u64 = 32
+
+@derive(Copy, Eq)
+priv enum Group { Keys, Percussion, Plucked, Held, Electric }
+
+priv fn group_of(sound: u64) -> Group {
+    if sound < 20 { return .Keys }
+    if sound < 30 { return .Percussion }
+    if sound >= 34 && sound < 40 { return .Plucked }
+    if sound < 60 { return .Held }
+    .Electric
+}
+
+/// Whether a sound can be played already. Offer no others.
+pub fn built(sound: u64) -> bool {
+    if sound >= catalog.BLOODSYNTH_SOUNDS.len() { return false }
+    match group_of(sound) {
+        .Keys => KEYS_BUILT
+        .Percussion => PERCUSSION_BUILT
+        .Plucked => PLUCKED_BUILT
+        .Held => HELD_BUILT
+        .Electric => ELECTRIC_BUILT
+    }
+}
+
+@derive(Copy)
+priv struct Slot {
+    used: bool = false
+    held: bool = false
+    live: bool = false
+    key: u32 = 0
+    order: u64 = 0
+    group: Group = .Keys
+    // 1 while the note plays. A stolen or silenced one falls to 0.
+    fade: f64 = 1.0
+    fading: bool = false
+    heard: bool = false
+    // The highest value of the last frames.
+    peak: f64 = 0.0
+}
+
+/// One instrument with everything its voices need.
+pub struct Instrument {
+    priv values: [f64; 10]
+    priv slots: [Slot; 32]
+    priv keys: Keys
+    priv percussion: Percussion
+    priv plucked: Plucked
+    priv held: Held
+    priv electric: Electric
+    // The chorus of the electric group sounds on after its notes.
+    priv chorus: bool = false
+    priv level: f64
+    priv level_step: f64
+    priv fade_step: f64
+    priv next: u64 = 0
+    priv take: u64 = 0
+    priv live_ratio: f64 = 1.0
+    priv written_ratio: f64 = 1.0
+}
+
+/// Create an instrument at 8000 to 192000 Hz.
+pub fn Instrument.new(rate: f32) -> Option<Instrument> {
+    if !(rate >= 8000.0 && rate <= 192000.0) { return .None }
+    let hz = rate.to_f64()
+    let values = [0.0f64; 10]
+    for k in 0..10u64 { values[k] = catalog.BLOODSYNTH_PARAMS[k].default }
+    .Some(Instrument {
+        values, slots: [Slot {}; 32]
+        keys: Keys.new(hz), percussion: Percussion.new(hz), plucked: Plucked.new(hz), held: Held.new(hz), electric: Electric.new(hz)
+        level: values[catalog.BLOODSYNTH_LEVEL.to_u64()], level_step: 1.0 / (0.02 * hz), fade_step: 1.0 / (0.005 * hz)
+    })
+}
+
+/// Set a parameter. The level glides while playing. Other settings apply at the next attack.
+pub fn Instrument.set(mut i: Instrument, index: u32, value: f64) -> bool {
+    if index.to_u64() >= catalog.BLOODSYNTH_PARAMS.len() { return false }
+    let p = catalog.BLOODSYNTH_PARAMS[index.to_u64()]
+    if !(value >= p.min && value <= p.max) || (p.whole && value != std.f64.floor(value)) { return false }
+    i.values[index.to_u64()] = value
+    if index == catalog.BLOODSYNTH_LEVEL && !i.active() { i.level = value }
+    true
+}
+
+/// Start a key that sounds at `place`, in semitones with 440 Hz at 69. Velocity 0 releases it. `live` says whose wheels it follows.
+pub fn Instrument.press(mut i: Instrument, pitch: u32, place: f64, velocity: f64, live: bool) -> bool {
+    if pitch > 127 || !(velocity >= 0.0 && velocity <= 1.0) || !(place >= -100.0 && place <= 200.0) { return false }
+    i.note_off(pitch)
+    let sound = i.value(catalog.BLOODSYNTH_SOUND).to_u64()
+    if velocity == 0.0 || !built(sound) { return true }
+    let .Some(n) = i.slot() else { return true }
+    let take: Option<u64> = if i.value(catalog.BLOODSYNTH_ROUND_ROBIN) == 1.0 { .Some(i.take % 4) } else { .None }
+    let s = Stroke {
+        sound, place, velocity, take
+        tight: i.value(catalog.BLOODSYNTH_TIGHT), bright: i.value(catalog.BLOODSYNTH_BRIGHT), warm: i.value(catalog.BLOODSYNTH_WARM)
+        grit: i.value(catalog.BLOODSYNTH_GRIT), punch: i.value(catalog.BLOODSYNTH_PUNCH)
+        articulation: i.value(catalog.BLOODSYNTH_ARTICULATION).to_u64(), dynamics: i.value(catalog.BLOODSYNTH_DYNAMICS)
+        seed: audio.hash_event_seed(0xB100D, sound.to_u32() * 8 + (take ?? 4).to_u32(), pitch)
+    }
+    i.take = (i.take + 1) % 4
+    i.next += 1
+    let group = group_of(sound)
+    i.slots[n] = Slot { used: true, held: true, live, key: pitch, order: i.next, group }
+    match group {
+        .Keys => i.keys.start(n, s)
+        .Percussion => i.percussion.start(n, s)
+        .Plucked => i.plucked.start(n, s)
+        .Held => i.held.start(n, s)
+        .Electric => i.electric.start(n, s)
+    }
+    true
+}
+
+priv fn Instrument.value(i: Instrument, index: u32) -> f64 { i.values[index.to_u64()] }
+
+// Steals a released note first, then the oldest one. A note that was not heard yet goes at once.
+priv fn Instrument.slot(mut i: Instrument) -> Option<u64> {
+    let free: Option<u64> = .None
+    let victim: Option<u64> = .None
+    let count = 0u64
+    for n in 0..SLOTS {
+        let s = i.slots[n]
+        if !s.used { free = .Some(n) }
+        else if !s.fading {
+            count += 1
+            if victim is .Some(v) {
+                let old = i.slots[v]
+                if !((!s.held && old.held) || (s.held == old.held && s.order < old.order)) { continue }
+            }
+            victim = .Some(n)
+        }
+    }
+    if count >= VOICES {
+        let .Some(v) = victim else { return .None }
+        if !i.slots[v].heard { return .Some(v) }
+        if free is .Some(_) { i.fade_voice(v) }
+    }
+    free
+}
+
+/// Release the held note on a key.
+pub fn Instrument.note_off(mut i: Instrument, pitch: u32) {
+    for n in 0..SLOTS { if i.slots[n].held && i.slots[n].key == pitch { i.let_go(n) } }
+}
+
+/// Release every held key.
+pub fn Instrument.release_all(mut i: Instrument) {
+    for n in 0..SLOTS { if i.slots[n].held { i.let_go(n) } }
+}
+
+priv fn Instrument.let_go(mut i: Instrument, n: u64) {
+    i.slots[n].held = false
+    match i.slots[n].group {
+        .Keys => i.keys.release(n)
+        .Percussion => i.percussion.release(n)
+        .Plucked => i.plucked.release(n)
+        .Held => i.held.release(n)
+        .Electric => i.electric.release(n)
+    }
+}
+
+/// Fade everything to silence in five milliseconds. The cycle of four starts again.
+pub fn Instrument.silence(mut i: Instrument) {
+    for n in 0..SLOTS { i.fade_voice(n) }
+    i.take = 0
+}
+
+/// Fade one voice out in five milliseconds.
+pub fn Instrument.fade_voice(mut i: Instrument, voice: u64) {
+    if voice >= SLOTS || !i.slots[voice].used { return }
+    i.slots[voice].held = false
+    i.slots[voice].fading = true
+}
+
+/// How many voices sound and are not on their way out.
+pub fn Instrument.voices(i: Instrument) -> u64 {
+    let count = 0u64
+    for s in i.slots { if s.used && !s.fading { count += 1 } }
+    count
+}
+
+/// The quietest of those voices and how loud it is. Of equal ones it is the oldest.
+pub fn Instrument.quietest(i: Instrument) -> Option<(u64, f64)> {
+    let best: Option<(u64, f64)> = .None
+    for n in 0..SLOTS {
+        let s = i.slots[n]
+        if !s.used || s.fading { continue }
+        if best is .Some((other, least)) {
+            if s.peak > least || (s.peak == least && s.order > i.slots[other].order) { continue }
+        }
+        best = .Some((n, s.peak))
+    }
+    best
+}
+
+/// Whether another block needs rendering.
+pub fn Instrument.active(i: Instrument) -> bool { i.chorus || i.slots.any({ s => s.used }) }
+
+/// Retune sounding hand-played voices by `semitones`.
+pub fn Instrument.tune_live(mut i: Instrument, semitones: f64) {
+    if semitones >= -48.0 && semitones <= 48.0 { i.live_ratio = std.f64.exp2(semitones / 12.0) }
+}
+
+/// The same for written voices.
+pub fn Instrument.tune_written(mut i: Instrument, semitones: f64) {
+    if semitones >= -48.0 && semitones <= 48.0 { i.written_ratio = std.f64.exp2(semitones / 12.0) }
+}
+
+/// Transfer a shared key to its remaining holder without starting another attack.
+pub fn Instrument.hold_as(mut i: Instrument, pitch: u32, live: bool) {
+    for s in mut i.slots { if s.held && s.key == pitch { s.live = live } }
+}
+
+/// Add stereo frames, leaving the destination unchanged for unequal lengths or oversized blocks.
+pub fn Instrument.render(mut i: Instrument, mut left: [f32], mut right: [f32]) -> bool {
+    if left.len() != right.len() || left.len() > MAX_BLOCK { return false }
+    let at = 0u64
+    while at < left.len() && i.active() {
+        let end = std.num.min(at + STEP, left.len())
+        i.step(mut left[at..end], mut right[at..end])
+        at = end
+    }
+    true
+}
+
+priv fn Instrument.step(mut i: Instrument, mut left: [f32], mut right: [f32]) {
+    let count = left.len()
+    let sum_l = [0.0f32; 32]
+    let sum_r = [0.0f32; 32]
+    let electric_l = [0.0f32; 32]
+    let electric_r = [0.0f32; 32]
+    let electric = i.chorus
+    for n in 0..SLOTS {
+        let s = i.slots[n]
+        if !s.used { continue }
+        let l = [0.0f32; 32]
+        let r = [0.0f32; 32]
+        let ratio = if s.live { i.live_ratio } else { i.written_ratio }
+        s.used = match s.group {
+            .Keys => i.keys.render(n, ratio, mut l[0..count], mut r[0..count])
+            .Percussion => i.percussion.render(n, ratio, mut l[0..count], mut r[0..count])
+            .Plucked => i.plucked.render(n, ratio, mut l[0..count], mut r[0..count])
+            .Held => i.held.render(n, ratio, mut l[0..count], mut r[0..count])
+            .Electric => i.electric.render(n, ratio, mut l[0..count], mut r[0..count])
+        }
+        s.heard = true
+        s.peak = 0.0
+        for k in 0..count {
+            if s.fading {
+                s.fade = std.num.max(0.0, s.fade - i.fade_step)
+                l[k] *= s.fade.to_f32()
+                r[k] *= s.fade.to_f32()
+            }
+            s.peak = std.num.max(s.peak, std.num.max(l[k].abs(), r[k].abs()).to_f64())
+            if s.group == .Electric {
+                electric_l[k] += l[k]
+                electric_r[k] += r[k]
+            } else {
+                sum_l[k] += l[k]
+                sum_r[k] += r[k]
+            }
+        }
+        if s.group == .Electric { electric = true }
+        if s.fade == 0.0 { s.used = false }
+        if !s.used { s.held = false }
+        i.slots[n] = s
+    }
+    if electric { i.chorus = i.electric.finish(mut electric_l[0..count], mut electric_r[0..count]) }
+    let goal = i.value(catalog.BLOODSYNTH_LEVEL)
+    for k in 0..count {
+        if i.level != goal { i.level = if i.level < goal { std.num.min(goal, i.level + i.level_step) } else { std.num.max(goal, i.level - i.level_step) } }
+        left[k] += (sum_l[k] + electric_l[k]) * i.level.to_f32()
+        right[k] += (sum_r[k] + electric_r[k]) * i.level.to_f32()
+    }
+}
