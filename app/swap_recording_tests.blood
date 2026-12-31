@@ -1,0 +1,122 @@
+/// Tests for "Replace a recording everywhere…", with the test in the place of the host.
+namespace app
+
+// "loop" of two seconds in three clips, a cell of the launcher and a pad, and the panel for it.
+priv fn swap_sound_rig() -> Rig {
+    let r = Rig.new()
+    let row = r.m.song.add_row("One") ?? 0
+    assert r.m.song.set_cell_sample(row, 1, 1).is_some()
+    let c = r.m.song.add_track("C") ?? 0
+    let drums = r.m.song.set_instrument(c, catalog.DRUMS) ?? 0
+    assert r.m.song.set_device_sample(drums, 0, 1)
+    r.m.select_file(1, false)
+    r.redraw()
+    r.press_button("Replace…")
+    let _ = asked(mut r)
+    r
+}
+
+// The host reads a file of this length.
+priv fn file_read(mut r: Rig, name: str, seconds: f64) -> u32 {
+    r.press_button("Choose a file…")
+    assert asked(mut r) == "979:1"
+    let id = sample(mut r.m, name, seconds)
+    assert swap_file(mut r.m, id) && !swap_file(mut r.m, id) && asked(mut r) == "979:2"
+    r.redraw()
+    id
+}
+
+priv fn playing_it(m: Model, id: u32) -> u64 {
+    let p = m.song.project()
+    let n: u64 = 0
+    for c in p.clips { if c.sample == id { n += 1 } }
+    if in_cells(m, id) { n += 1 }
+    for t in p.tracks { if t.instrument is .Some(d) && d.samples.contains(id) { n += 1 } }
+    n
+}
+
+test "a file takes the place of a recording in clips, a cell and a pad, one undo brings all back, and the old one stays in the song" {
+    let r = swap_sound_rig()
+    let before = r.m.song.project().to_owned()
+    let new = file_read(mut r, "loop clean", 2.0)
+    assert swap_troubles(r.m).is_empty() && r.m.song.project() == before
+    r.press_button("Replace")
+    assert r.m.menu is .None && asked(mut r) == "979:0" && playing_it(r.m, new) == 5 && playing_it(r.m, 1) == 0
+    assert r.m.notice == "Replaced in 3 clips, 1 cell and 1 device. The old recording is still in the song."
+    assert r.m.song.sample(1).is_some() && r.m.files.contains(1)
+    // The host does not get back what the song uses.
+    assert !r.m.drop_file(new)
+    r.key(CTRL, 122.0)
+    assert r.m.song.project() == before && !r.m.song.can_undo() == before.tracks.is_empty()
+}
+
+test "a shorter one says which clips end earlier, and listening leaves nothing behind" {
+    let r = swap_sound_rig()
+    let first = r.m.saved()
+    let new = file_read(mut r, "short", 0.5)
+    let rows = swap_troubles(r.m)
+    assert rows.len() == 4 && rows[0] == "“loop” at 1.1.1 is 1.5 s shorter." && rows[3] == "The cell “loop” is 1.5 s shorter."
+    let before = r.m.saved()
+    r.press_button("Listen in the song")
+    assert r.m.trying_swap() && playing_it(r.m, new) == 5 && asked(mut r) == "1:0" && r.m.saved() == before
+    r.press_button("Stop listening")
+    assert playing_it(r.m, new) == 0 && r.m.menu is .SwapSound && !r.m.clock.playing
+    r.press_button("Listen in the song")
+    r.key(0, 27.0)
+    assert r.m.menu is .None && !r.m.song.in_gesture() && asked(mut r).contains("979:0")
+    assert r.m.drop_file(new) && r.m.song.project().clips.view_of().all({ c => c.sample == 1 }) && first.len() <= before.len()
+}
+
+test "another song or a fader ends the listening, and an answer that comes late changes nothing" {
+    let r = swap_sound_rig()
+    let new = file_read(mut r, "short", 0.5)
+    r.press_button("Listen in the song")
+    only_fader(mut r)
+    assert playing_it(r.m, new) == 0
+    let other = swap_sound_rig()
+    other.press_button("Choose a file…")
+    other.m.reset_view()
+    other.redraw()
+    assert other.m.menu is .None && !swap_file(mut other.m, 1) && !swap_shift(mut other.m, 1, 2, 0.5, false)
+}
+
+test "the two are lined up when the host hears that the new one begins later" {
+    let r = swap_sound_rig()
+    let new = file_read(mut r, "late", 1.5)
+    assert !swap_shift(mut r.m, 1, new + 1, 0.5, false) && swap_shift(mut r.m, 1, new, 0.5, false)
+    r.redraw()
+    r.press_button("Line them up")
+    assert r.m.swap_sound.lined && swap_troubles(r.m)[0].contains("0.5 s shorter")
+    r.press_button("Replace")
+    assert r.m.song.project().clips.view_of().any({ c => c.sample == new && c.start == 1.0 && c.dur == 1.5 && c.offset == 0.0 })
+}
+
+test "another recording of the song can be taken, and another tempo is said" {
+    let r = swap_sound_rig()
+    r.key(0, 27.0)
+    let other = sample(mut r.m, "loop slower", 2.0)
+    assert r.m.song.set_sample_bpm(other, 90.0)
+    let id = r.m.song.project().clips[0].id
+    assert r.m.song.set_clip_tempo(id, 120.0)
+    r.m.picked = [id]
+    r.m.on_swap(.Open { sample: 0 })
+    r.redraw()
+    assert r.m.swap_sound.old == 1 && swap_choices(r.m) == [other]
+    r.press_button("loop slower, 0:02.0")
+    let rows = swap_troubles(r.m)
+    assert rows.len() == 2 && rows[0].contains("90 bpm") && rows[1] == "“loop” at 1.1.1 is set to 120 bpm."
+}
+
+test "a frozen track is named before and after" {
+    let r = swap_sound_rig()
+    r.key(0, 27.0)
+    assert r.m.song.add_effect(1, catalog.FILTER, 0).is_some()
+    let render = sample(mut r.m, "A frozen", 8.0)
+    assert r.m.song.freeze([(1, render)])
+    r.m.on_swap(.Open { sample: 1 })
+    r.redraw()
+    let new = file_read(mut r, "clean", 2.0)
+    assert !swap_choices(r.m).contains(render) && swap_troubles(r.m) == ["“A” is frozen. It plays live until you freeze it again."]
+    r.press_button("Replace")
+    assert playing_it(r.m, new) == 5 && r.m.notice.contains("Freeze again: “A”.")
+}
