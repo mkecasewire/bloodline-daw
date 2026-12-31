@@ -381,7 +381,7 @@ fn DsMoves.settle(mut m: DsMoves, sample: DsTag) {
 // Applying
 
 /// Makes sliders, routes, LFOs and playing styles of everything that was read, once all zones are there.
-priv fn ds_apply(mut r: DsReader) {
+priv fn ds_apply_moves(mut r: DsReader, home: str) {
     let m = std.mem.replace(mut r.moves, DsMoves {})
     // Filters inside groups. A zone has one.
     for f in m.filters {
