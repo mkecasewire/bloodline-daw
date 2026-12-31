@@ -568,6 +568,7 @@ test('evening out the room changes the speakers and not what is recorded or meas
 
 test('evening out the room leaves the second output alone', () => {
   const run = (sides) => {
+    posted = []
     const p = loaded()
     p.send({ type: 'evenOut', sides })
     p.send({ type: 'second', what: 2, marks: [] })
