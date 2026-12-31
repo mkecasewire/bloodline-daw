@@ -205,6 +205,78 @@ Drip Synth by Dotan J. Nahum: [Drip Synth](https://github.com/jondot/dripsynth),
 [MIT licence](https://github.com/jondot/dripsynth/blob/04e031d39167e6fae307fef2d22359f8c652bde0/LICENSE), with a part under the Apache
 licence 2.0. **Licence**, **Notice** and **Apache licence** in the panel show them too, also without the internet.
 
+## Junebug
+
+Choose **Junebug** and hold a chord. Step through its 64 sounds with **Next**: strings, brass, basses, keys, leads, pads and effects.
+
+- **Chorus** makes the difference between a plain sound and a wide, moving one. Try **Slow** first.
+- **Cutoff** takes the high part away, and **Filter envelope** opens it again with each note.
+- **Pulse**, **Saw**, **Sub** and **Noise** choose what goes into the filter. Use several at once for a fuller sound.
+- **Voices** on **Unison** puts all eight voices on one note, for basses and leads. **Unison spread** sets how far they are apart.
+- **Arpeggio** plays the keys you hold one after the other.
+
+**More** goes on to the other settings, with echo and reverb at the end.
+
+Junebug comes from [Synthin](https://github.com/binpas/synthin) by binpas, with permission. **Notice** in the panel says so too, also without
+the internet.
+
+## synth-80
+
+Choose **synth-80** and hold a chord. Step through its 16 sounds with **Next**: brass, pads, strings, basses, leads and effects.
+
+- Each key plays two layers with the same settings, marked **I** and **II**. **Mix of I and II** sets how loud they are beside each other, and
+  **Detune of II** moves them apart in pitch.
+- **Brightness** opens or closes the filters of both layers at once.
+- Press the keys harder while you hold them: **Pressure filter** makes the sound open up.
+- **Ring modulation** with a high **Ring speed** makes bells and robots, with a low one it trembles.
+
+**More** goes on to the other settings, with echo and reverb at the end.
+
+synth-80 comes from [Synthin](https://github.com/binpas/synthin) by binpas, with permission. **Notice** in the panel says so too.
+
+## Juniper
+
+Choose **Juniper** and hold a chord. Step through its 16 sounds with **Next**: pads, brass, strings, bells, basses and arpeggios.
+
+- It holds two whole sounds, the upper and the lower one, with the same settings each. **Keyboard** plays the upper one alone, **Both** on every
+  key, or each on its own side of **Split at**.
+- **Balance** sets how loud the two are beside each other.
+- **Mix** goes from the first wave to the second. **Sync** and **Cross modulation** make sharp and metallic sounds of the two.
+- **Arpeggio** plays the keys you hold one after the other. With a split keyboard it takes only the lower side.
+
+**More** goes on to the other settings, with echo and reverb at the end.
+
+Juniper comes from [Synthin](https://github.com/binpas/synthin) by binpas, with permission. **Notice** in the panel says so too.
+
+## Minnow
+
+Choose **Minnow** and play one note after the other. Step through its 24 sounds with **Next**: basses, leads, brass, pads and effects.
+
+- **Voices** on **One** plays a single note, as a bass or a lead needs it. **Chords** plays up to eight.
+- **Oscillator 1** to **Oscillator 3** switch the three waves on. **Tune 2** and **Tune 3** move two of them a little away from the first, for a fuller sound.
+- **Glide** slides from note to note. Notes that overlap flow into each other, unless **Strike again** is on.
+- **Resonance** at the top makes the filter whistle. With both **Key follow** switches you can play it.
+- **Pitch modulation** and **Filter modulation** let the second wheel of a keyboard move the sound with the third wave.
+
+**More** goes on to the other settings, with echo and reverb at the end.
+
+Minnow comes from [Synthin](https://github.com/binpas/synthin) by binpas, with permission. **Notice** in the panel says so too.
+
+## Sibyl
+
+Choose **Sibyl** and hold a chord. Step through its 40 sounds with **Next**: brass, strings, keys, basses, leads, bells and effects.
+
+- **Oscillator B moves** and **Envelope moves** say how far the second wave and each note move the first one. **Move pitch A**, **Move width A** and
+  **Move filter** choose what they move. At first nothing is chosen.
+- **Sync** ties the first wave to the second. Turn **Pitch A** for a sharp lead.
+- **LFO amount** lets in a slow wave, and the second wheel of a keyboard adds more. The switches that begin with **Wheel to** choose what it moves.
+- **Later filter** swaps the early filter, which bends loud sounds, for a smoother one.
+- **Unison** puts all eight voices on one note.
+
+**More** goes on to the other settings, with echo and reverb at the end.
+
+Sibyl comes from [Synthin](https://github.com/binpas/synthin) by binpas, with permission. **Notice** in the panel says so too.
+
 ## Four sounds: glide between them
 
 Choose **Four sounds** and hold a chord. Drag the point in the square on the left: in a corner you hear only the sound of that corner,
