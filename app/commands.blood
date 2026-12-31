@@ -258,6 +258,7 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Snap to the grid on or off", msg: .ToggleSnap },
         Command { name: "Level line over selected clips on or off", msg: .ToggleLevelLines, lanes: true },
         Command { name: "Built-in sounds", msg: .Builtin { msg: .Show { on: true } } },
+        Command { name: "Phrases: chords, bass lines, melodies and drums", msg: .Builtin { msg: .Phrases } },
         Command { name: "Add a folder of sounds…", msg: .Builtin { msg: .Folders { msg: .Add } } },
         Command { name: "Project audio", msg: .Builtin { msg: .Show { on: false } } },
         Command { name: "Key of the built-in loops…", msg: .Open { menu: .BuiltinKey } },
