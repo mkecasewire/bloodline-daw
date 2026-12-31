@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { test } from 'node:test'
-import { needsConversion, planSender } from './audio.js'
+import { convert, needsConversion, planSender } from './audio.js'
 import { Engine } from './engine.js'
 import { savedSampleIds } from './store.js'
 import { breathe, CHUNK, chunks, demoLoop, drainEffects, instantiate, lend, mixPlan, planActiveAt, planLanesEnd, planSamples, planSeconds, pull, rest, samplesSoon, warp } from './wasm.js'
@@ -179,6 +179,30 @@ test('samples are converted only for another rate or more than two channels', ()
     [RATE, 6, true],
   ]) {
     assert.equal(needsConversion({ rate, channels: Array(count).fill(channel) }, RATE), expected)
+  }
+})
+
+test('a sample at another rate keeps its treble when it is played or frozen', async (t) => {
+  // The worker's code, run here.
+  const fake = { onmessage: null, postMessage: (data) => worker.onmessage({ data }), fetch: async () => new Response(await readFile(new URL('../dist/engine.wasm', import.meta.url))) }
+  let worker
+  fake.Worker = class { constructor() { worker = this } postMessage(data) { globalThis.onmessage({ data }) } terminate() {} }
+  for (const [name, value] of Object.entries(fake)) {
+    const before = Object.getOwnPropertyDescriptor(globalThis, name)
+    Object.defineProperty(globalThis, name, { value, configurable: true, writable: true })
+    t.after(() => (before ? Object.defineProperty(globalThis, name, before) : delete globalThis[name]))
+  }
+  await import('./decode-worker.js')
+  const tone = (rate, hz) => Float32Array.from({ length: rate / 10 }, (_, i) => 0.5 * Math.sin((2 * Math.PI * hz * i) / rate))
+  for (const [from, to] of [[48000, 44100], [44100, 48000]]) {
+    const { rate, channels } = await convert({ rate: from, channels: [tone(from, 15000), tone(from, 1000)] }, to)
+    assert.equal(rate, to)
+    for (const [side, hz] of [15000, 1000].entries()) {
+      const wanted = tone(to, hz)
+      assert.equal(channels[side].length, wanted.length)
+      // The ends ring, as the tone begins at once.
+      for (let i = 500; i < wanted.length - 500; i++) assert.ok(Math.abs(channels[side][i] - wanted[i]) < 1e-4, `${from} to ${to}, ${hz} Hz, frame ${i}`)
+    }
   }
 })
 

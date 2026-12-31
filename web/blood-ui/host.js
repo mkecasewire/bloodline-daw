@@ -316,7 +316,7 @@ const HELD_CURSORS = { grab: 'grabbing' }
 // Bloodline: the keys that the stock host drops, by the codes of the app. Ctrl also matches Cmd on a Mac.
 const NAMED_KEYS = {
   ' ': 32, Home: 63273, End: 63275, PageUp: 63276, PageDown: 63277, Delete: 63272, Backspace: 127, ArrowUp: 63232, ArrowDown: 63233,
-  ArrowLeft: 63234, ArrowRight: 63235, ContextMenu: 63285, '\u2212': 45,
+  ArrowLeft: 63234, ArrowRight: 63235, ContextMenu: 63285, Insert: 63271, '\u2212': 45,
 }
 const KEY_TEXT = {
   ' ': 'Space', PageUp: 'Page Up', PageDown: 'Page Down', ArrowUp: 'Up', ArrowDown: 'Down', ArrowLeft: 'Left', ArrowRight: 'Right',

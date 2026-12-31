@@ -119,3 +119,8 @@ test "the exports take back what makes no sense" {
     assert sections_close(h) && !sections_close(h) && sections_finish(h, [], mut out) == 0
     assert letter_name(0) == "A" && letter_name(25) == "Z" && letter_name(27) == "AB"
 }
+
+test "a recording that gets far too loud has parts with finite numbers" {
+    let found = parts([(if i < 160_000 { 1.0e4f32 } else { 3.0e38 }) * (if i % 40 < 20 { 1.0f32 } else { -1.0 }) for i in 0..320_000u64], [i.to_f64() * 2.0 for i in 0..21u64])
+    assert found.len() == 2 && found.view_of().all({ p => p.loud.is_finite() && p.sure.is_finite() })
+}

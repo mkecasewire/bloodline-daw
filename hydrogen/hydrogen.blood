@@ -62,6 +62,24 @@ pub struct Instrument {
 /// A recording, and the strengths from 0 to 1 that play it. `pitch` is in semitones.
 pub struct Layer { pub file: str, pub low: f64, pub high: f64, pub gain: f64, pub pitch: f64 }
 
+/// The layers that a pad of ours needs, from soft to loud, with the lowest of the velocities 1 to 127 of each. Where layers overlap the louder one
+/// plays, so one that is covered is not needed, and of more than eight some between go. `there` says which recordings can be played.
+pub fn Instrument.pad_layers(x: Instrument, there: [bool]) -> Vec<(u64, u32)> {
+    let out: Vec<(u64, u32)> = []
+    let next = 128u32
+    for i in 0..x.layers.len() {
+        let k = x.layers.len() - 1 - i
+        let from = std.num.max(1, std.f64.round(x.layers[k].low * 127.0).to_u32())
+        if !there[k] || from >= next { continue }
+        out.push((k, from))
+        next = from
+    }
+    out.reverse()
+    if out.len() > 8 { out = [out[i * (out.len() - 1) / 7] for i in 0..8u64] }
+    if !out.is_empty() { out[0].1 = 1 }
+    out
+}
+
 pub struct Section { pub name: str, pub length: f64, pub notes: Vec<Note> }
 
 /// `instrument` is a place in `Song.instruments`, `pitch` the semitones from the pitch of its recording. A `length` of 0 lets it ring out.

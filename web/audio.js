@@ -12,10 +12,12 @@ const READERS = Math.min(4, Math.max(1, globalThis.navigator?.hardwareConcurrenc
 // `session.FIRST_RENDER`: from here on, samples are the sounds of plugin tracks.
 const FIRST_RENDER = 2 ** 30
 // Browsers mix these channel counts down to stereo. Of any other they keep the first two and drop the rest.
-const MIXED_BY_BROWSER = [1, 2, 4, 6]
+const MIXED_BY_BROWSER = [4, 6]
 
 // The numbers of `bl_launch`.
 export const LAUNCHES = { go: 0, row: 1, stop: 2, back: 3, stopAll: 4, backAll: 5, cancel: 6 }
+// Frames of a loop that the audio thread hands over at once.
+const LOOP_PART = 8192
 export const LAUNCH_GRIDS = { now: 0, beat: 1, bar: 2 }
 // What the person reads when the computer is too slow, by what gave way.
 export const SHED = {
@@ -45,7 +47,8 @@ export function loadEngine() {
 // enough for a gap in a song that plays, so they are kept.
 const decoders = []
 
-async function decodeWithWorker(file, rate) {
+/** `job` is a `file` to decode or a `sample` to bring to another rate. */
+async function decodeWithWorker(job, rate) {
   let worker = decoders.pop()
   const wasm = worker ? undefined : await loadEngine()
   worker ??= new Worker(new URL('./decode-worker.js', import.meta.url), { type: 'module' })
@@ -55,7 +58,7 @@ async function decodeWithWorker(file, rate) {
       worker.onmessageerror = () => reject(Error('a background task failed'))
       worker.onerror = (event) => reject(Error(event.message?.replace(/^Uncaught Error: /, '') || 'a background task failed'))
       worker.onmessage = ({ data }) => resolve(data)
-      worker.postMessage({ wasm, file, rate })
+      worker.postMessage({ ...job, wasm, rate })
     })
     return result
   } finally {
@@ -74,10 +77,17 @@ export function needsConversion(sample, rate) {
 /** The sample at another rate and with at most two channels. */
 export async function convert(sample, rate) {
   if (!needsConversion(sample, rate)) return sample
-  const { channels } = sample
-  const frames = Math.max(1, Math.round((channels[0].length * rate) / sample.rate))
-  const offline = new OfflineAudioContext(Math.min(2, channels.length), frames, rate)
-  const buffer = offline.createBuffer(channels.length, channels[0].length, sample.rate)
+  const stereo = sample.channels.length > 2 ? await inStereo(sample) : sample
+  if (sample.rate === rate) return stereo
+  const result = await decodeWithWorker({ sample: { rate: sample.rate, channels: stereo.channels } }, rate)
+  if (!result.ok) throw Error(result.error)
+  return result.sample
+}
+
+/** The browser only mixes: at another rate, Chrome would draw straight lines between the samples, which dulls the sound. */
+async function inStereo({ rate, channels }) {
+  const offline = new OfflineAudioContext(2, channels[0].length, rate)
+  const buffer = offline.createBuffer(channels.length, channels[0].length, rate)
   channels.forEach((data, channel) => buffer.copyToChannel(data, channel))
   const source = new AudioBufferSourceNode(offline, { buffer })
   if (MIXED_BY_BROWSER.includes(channels.length)) source.connect(offline.destination)
@@ -243,6 +253,9 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
   // Launches that wait for an answer, by their own number.
   const launches = new Map()
   let launched = 0
+  // Parts of a loop that the engine is reading, by a number.
+  const loops = new Map()
+  let loopParts = 0
   // What gave way since the song was last at rest, so that each is said once.
   const gave = new Set()
 
@@ -379,6 +392,10 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
       launches.get(message.seq)?.(message)
       launches.delete(message.seq)
     }
+    else if (message.type === 'loop') {
+      loops.get(message.id)?.(message)
+      loops.delete(message.id)
+    }
     else if (message.type === 'shed') {
       if (!message.what) gave.clear()
       else if (!gave.has(message.what)) {
@@ -419,6 +436,8 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     playing = false
     uploads.clear()
     gave.clear()
+    for (const answer of loops.values()) answer({ total: 0, parts: [] })
+    loops.clear()
     endPlayed()
     for (const resolve of waiting.splice(0)) resolve({ ok: false })
     for (const resolve of counts.values()) resolve({ frame: -1, latency: 0 })
@@ -656,6 +675,11 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
       port?.postMessage({ type: 'streamLanes', ...change })
     },
 
+    /** Has the stream of `playStream` on a track play the notes of the song too, as in `PlayedStream.sing`, or no longer with null. */
+    streamNotes(track, song) {
+      sendLive({ type: 'streamNotes', track, song })
+    },
+
     closeBus(device) {
       port?.postMessage({ type: 'closeBus', device })
     },
@@ -742,6 +766,26 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     watch(device) {
       watching = device
       port?.postMessage({ type: 'watch', device })
+    },
+
+    /** One round of what a looper plays, as `{ rate, channels }`, or null if it has nothing. It is read in parts, so that the sound goes on. */
+    async readLoop(device) {
+      await open()
+      resume()
+      if (failed || !device) return null
+      const from = port
+      const channels = []
+      for (let at = 0, total = 1; at < total; at += LOOP_PART) {
+        const id = ++loopParts
+        const answer = await new Promise((resolve) => {
+          loops.set(id, resolve)
+          port.postMessage({ type: 'readLoop', id, device, at, frames: LOOP_PART })
+        })
+        if (!answer.total || port !== from || (at && answer.total !== total)) return null
+        total = answer.total
+        answer.parts.forEach((part, i) => (channels[i] ??= new Float32Array(total)).set(part, at))
+      }
+      return { rate: context.sampleRate, channels }
     },
 
     /** Include the engine's current load in the usual meter reports. */
@@ -834,7 +878,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
 
     /** Decodes a WAV file at this rate, which may be its own. */
     async decodeAt(file, rate) {
-      const result = await decodeWithWorker(file, rate)
+      const result = await decodeWithWorker({ file }, rate)
       if (!result?.ok) throw Error('it could not be read')
       return result.sample
     },
@@ -846,7 +890,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
       const kind = await sniffFormat(file)
       if (kind && typeof Worker !== 'undefined') {
         const rate = ensureContext().sampleRate
-        const result = await decodeWithWorker(file, rate).catch(() => ({ ok: false }))
+        const result = await decodeWithWorker({ file }, rate).catch(() => ({ ok: false }))
         if (result?.ok) return result.sample
         if (kind === 'aiff') throw Error('it could not be read as AIFF')
       }

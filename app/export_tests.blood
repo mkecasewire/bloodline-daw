@@ -308,3 +308,10 @@ test "every track on its own can be an MP3, and the size counts all of them" {
     // Six seconds each.
     assert files > 1 && r.m.export_expected_bytes() == (files * (4096 + 240_000), false)
 }
+
+test "MP3 starts at 192 kbps, and who chose another keeps it" {
+    for (json, want) in [("{}", 192000u32), ("{\"format\":\"wav\",\"bitrate\":128000}", 192000), ("{\"format\":\"mp3\",\"bitrate\":128000}", 128000), ("{\"format\":\"wav\",\"bitrate\":256000}", 256000)] {
+        let r = Rig.new()
+        assert r.m.export_ui.bitrate == 192000 && r.m.load_export_prefs(std.bytes.of_str(json)) && r.m.export_ui.bitrate == want
+    }
+}

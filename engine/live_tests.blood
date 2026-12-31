@@ -193,6 +193,12 @@ priv fn tune_simply(mut words: Vec<f64>, kind: u32) {
             words[at + index.to_u64()] = 0.0
         }
         words[at + catalog.DRONE_RISE.to_u64()] = 0.005
+    } else if kind == catalog.KICK {
+        // The key itself, as loud for four seconds.
+        for (index, value) in [
+            (catalog.KICK_FOLLOW, 1.0f64), (catalog.KICK_LENGTH, 4.0), (catalog.KICK_FROM, 0.0), (catalog.KICK_DRIVE, 0.0), (catalog.KICK_CLICK, 0.0)
+            (catalog.KICK_SHAPE + 1, 1.0), (catalog.KICK_SHAPE + 2, 1.0), (catalog.KICK_SHAPE + 3, 1.0), (catalog.KICK_STOP, 1.0)
+        ] { words[at + index.to_u64()] = value }
     } else if kind == catalog.CHOIR {
         // One singer who keeps still, and as little above the note as there can be.
         for (index, value) in [
