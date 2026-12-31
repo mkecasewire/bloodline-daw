@@ -37,3 +37,18 @@ test "Kick maker face exposes all settings across the two curves, the tuning act
     assert r.m.dock is .Some(d) && d.layer == 1 && !r.controls("To Sampler…").is_empty()
     assert !r.controls("Key of the song…").is_empty()
 }
+
+test "Transitions bar grid follows tempo changes and sweep_note clamps to the loop end" {
+    let (r, _) = drawn_sound(catalog.TRANSITIONS)
+    let track = r.m.song.project().tracks[0].id
+    assert r.m.song.set_tempo(0.0, 60.0, false)
+    assert r.m.song.set_tempo(4.0, 120.0, false)
+    assert r.m.song.add_note_clip(track, "Sweep", 0.0, 8.0, [notes.Note { start: 0.0, length: 8.0, pitch: 60 }]).is_some()
+    let seconds = r.m.bpm().between(0.0, 8.0)
+    assert (seconds - 6.0).abs() < 0.001
+    // Bar 2 (4 beats at 60 BPM) takes 4 s of the 6 s sweep, so it sits two-thirds across.
+    assert (sweep_bar_t(r.m, 0.0, seconds, 1.0) - 2.0 / 3.0).abs() < 0.001
+    assert r.m.sweep_note(2.0) == .Some((0.0, 8.0))
+    assert r.m.song.set_loop(0.0, 4.0) && r.m.song.set_loop_on(true)
+    assert r.m.sweep_note(2.0) == .Some((0.0, 4.0))
+}
