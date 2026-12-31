@@ -48,6 +48,8 @@ Plugins must lie in `/Library/Audio/Plug-Ins/VST3`, where installers put them, o
 When you open a song, its plugins have to load first. A line on the Play button and the time display show how much is ready.
 
 - Press Play meanwhile, and the song starts by itself as soon as all is there. The box below the bar names the plugin that is loading.
+- A long song starts once the next part of every track is ready. The rest is made while you listen, first what you hear next. If you
+  jump far ahead during this time, some tracks may be silent there for a moment.
 - **Play now**, or Play once more, starts at once. Tracks whose plugins are not ready play without them until they are.
 - **Stop** or **Escape** ends the waiting.
 - A plugin that does not open within half a minute is named, and the song starts without it. It may be asking you something in a window of its own.
