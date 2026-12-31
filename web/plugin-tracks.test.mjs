@@ -1882,3 +1882,12 @@ test('separate outputs of a long song are heard with its first seconds, and are 
   await tracks.settled()
   assert.deepEqual([...log.sounds.keys()], [5])
 })
+
+test('a lane with a round goes on without an end and without a jump', () => {
+  // Up and down between seconds 1 and 3, at 10 frames a second.
+  const row = { setting: 9, points: [0, 0.5, 1, 0, 2, 1, 3, 0], round: [1, 2] }
+  const at = (from, frames) => movesIn([row], from, frames, 10).map((x) => [x.at, Math.round(x.value * 1e6) / 1e6])
+  assert.deepEqual(at(10005, 1), at(25, 1))
+  assert.deepEqual(at(2e6 + 28, 5), [[0, 0.2], [1, 0.1], [2, 0], [4, 0.2]])
+  assert.deepEqual(at(0, 12), movesIn([{ setting: 9, points: row.points }], 0, 12, 10).map((x) => [x.at, Math.round(x.value * 1e6) / 1e6]))
+})

@@ -84,6 +84,8 @@ function assertOns(notes, wanted) {
 test('a curve is straight between its points and jumps where two share a time', () => {
   const xs = [1, 0, 2, 10, 2, 50, 3, 60]
   assert.deepEqual([0, 1.5, 2, 2.5, 9].map((x) => valueAt(xs, x)), [0, 5, 50, 55, 60])
+  // One with a round never ends.
+  assert.deepEqual([1, 2, 2.5, 4002.5].map((x) => valueAt([0, 9, 1, 0, 3, 10], x, [1, 2])), [0, 5, 7.5, 7.5])
 })
 
 test('every note goes out ahead with its own time', async () => {

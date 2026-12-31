@@ -5,7 +5,7 @@ namespace session
 pub const MAX_MOTIONS: u64 = 512
 // About the most points that a moving macro makes in a lane.
 priv const MACRO_POINTS: f64 = 16384.0
-// How long a macro moves what the engine does not play, while the launcher runs.
+// How long a macro moves the effects on notes, while the launcher runs. Everything else goes round without an end.
 priv const LAUNCHER_BEATS: f64 = 2048.0
 
 /// Swings one control around its own value, or around that of its lane. It is stored with what it moves: a device, a send,
@@ -216,7 +216,7 @@ priv fn has_macro_motion(p: Project) -> bool {
     p.main_motions.view_of().any({ x => x.param >= MACRO }) || p.tracks.view_of().any({ t => t.motions.view_of().any({ x => x.param >= MACRO }) })
 }
 
-// How far the lanes of moving macros go where nothing repeats them: for a freeze, a plugin or a hardware synth.
+// How far the lanes of moving macros go where nothing repeats them: for a freeze.
 priv fn macro_end(p: Project) -> f64 {
     if !has_macro_motion(p) { return 0.0 }
     std.f64.max(p.length(), p.loop_end) + 32.0
@@ -248,6 +248,21 @@ priv fn macro_repeat(motion: Motion, points: [Point], bpm: Tempo) -> Option<(f64
     let to = from + motion.period()
     if to > MAX_BEATS || std.f64.round(to / motion.beats) * std.f64.max(4.0, motion.parts()) > MACRO_POINTS { return .None }
     .Some((from, motion.period()))
+}
+
+// The lanes of a track, or of the main track for their number, for what plays them itself: a plugin or a hardware synth. What a
+// moving macro makes ends where it repeats, as `round_of` says.
+priv fn round_lanes(p: Project, i: u64) -> Vec<Lane> {
+    if i == p.tracks.len() { return heard_lanes(p.main_lanes, p.main_macros, p.main_effects, p.main_motions, .Repeat { bpm: p.bpm.clone() }) }
+    let t: view Track = p.tracks[i]
+    heard_lanes(t.lanes, t.macros, track_devices(t), t.motions, .Repeat { bpm: p.bpm.clone() })
+}
+
+// From which second a lane of `round_lanes` repeats and how many seconds, or nothing if it does not.
+priv fn round_of(p: Project, i: u64, l: Lane) -> Vec<f64> {
+    let .Some((from, beats)) = repeat_of(p, i, l.target, l.param) else { return [] }
+    let start = beats_to_seconds(from, p.bpm)
+    [start, beats_to_seconds(from + beats, p.bpm) - start]
 }
 
 // Where a macro goes until a beat, as points between 0 and 1: 32 pieces a round, or fewer where that would be too many.

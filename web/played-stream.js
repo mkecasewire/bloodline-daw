@@ -28,9 +28,11 @@ const MOST_AGAIN_S = 8
 
 /**
  * The points of a plugin's lanes in `frames` from frame `at` on: `{ at, setting, value }`, with one on the first and the last
- * frame. `moves` has rows of `{ setting, points }`, seconds and value by turns, and lines are straight between them.
+ * frame. `moves` has rows of `{ setting, points }`, seconds and value by turns, and lines are straight between them. With
+ * `round`, `[from, length]` in seconds, the last part of a row repeats without an end.
  */
 export function movesIn(moves, at, frames, rate) {
+  if (moves.some(({ round }) => round)) return moves.flatMap((row) => (row.round ? roundsIn(row, at, frames, rate) : movesIn([row], at, frames, rate)))
   const made = []
   for (const { setting, points } of moves) {
     const count = points.length / 2
@@ -67,6 +69,19 @@ export function movesIn(moves, at, frames, rate) {
       put(frame(i), points[i * 2 + 1])
     }
     if (last > at) put(last, value(last))
+  }
+  return made
+}
+
+/** The points of one row that goes round, piece by piece: each round reads the same points. */
+function roundsIn({ setting, points, round: [from, length] }, at, frames, rate) {
+  const made = []
+  for (let place = at; place < at + frames; ) {
+    const count = Math.max(0, Math.floor((place - Math.round(from * rate)) / (length * rate)))
+    const shift = Math.round(count * length * rate)
+    const end = Math.max(place + 1, Math.min(at + frames, Math.round((from + (count + 1) * length) * rate)))
+    for (const move of movesIn([{ setting, points }], place - shift, end - place, rate)) made.push({ ...move, at: move.at + place - at })
+    place = end
   }
   return made
 }
