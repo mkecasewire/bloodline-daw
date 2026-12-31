@@ -60,7 +60,7 @@ pub struct Note {
     pub vel: f64 = 0.8
 }
 
-/// An audio clip placed on a track.
+/// An audio clip placed on a track. `offset`, `dur` and the fades are in seconds of its recording.
 @derive(Eq, Show)
 pub struct AudioClip {
     pub name: str
@@ -71,6 +71,8 @@ pub struct AudioClip {
     pub gain: f64 = 1.0
     pub fade_in: f64 = 0.0
     pub fade_out: f64 = 0.0
+    /// Beats per minute of its recording if it follows the tempo, 0 if it keeps its own speed. `write_project` leaves it out.
+    pub tempo: f64 = 0.0
     pub sample_rate: u32 = 48000
     pub channels: u32 = 2
     pub file_dur: f64 = 0.0
@@ -150,6 +152,16 @@ priv struct Reader {
     video_count: u64 = 0
     external_audio_count: u64 = 0
     disabled_clip_count: u64 = 0
+    // Clips that repeats and changes of speed added.
+    made: u64 = 0
+    // Clips that are too deep, that show what is elsewhere, that go round too often and that cross into others.
+    deep_count: u64 = 0
+    linked_count: u64 = 0
+    repeat_count: u64 = 0
+    cross_count: u64 = 0
+    // Warped timelines at one speed instead of many, and recordings that no clip can stretch that far.
+    average_count: u64 = 0
+    speed_count: u64 = 0
     clip_gain_auto_count: u64 = 0
     scene_count: u64 = 0
     vca_count: u64 = 0
@@ -255,6 +267,24 @@ priv fn add_left_out_summary(mut r: Reader) {
     }
     if r.warp_count > 0 {
         r.project.left_out.push("${r.warp_count} warped audio clip(s); audio imported without time-warping.")
+    }
+    if r.average_count > 0 {
+        r.project.left_out.push("${r.average_count} warped audio clip(s) change speed too often; they play at their average speed.")
+    }
+    if r.speed_count > 0 {
+        r.project.left_out.push("${r.speed_count} audio clip(s) stretched more than four times; they keep the speed of the recording.")
+    }
+    if r.repeat_count > 0 {
+        r.project.left_out.push("${r.repeat_count} looped clip(s) repeat too often; the last repeats are left out.")
+    }
+    if r.deep_count > 0 {
+        r.project.left_out.push("${r.deep_count} clip(s) inside more than $MAX_LEVELS others skipped.")
+    }
+    if r.linked_count > 0 {
+        r.project.left_out.push("${r.linked_count} linked clip(s) without content of their own skipped.")
+    }
+    if r.cross_count > 0 {
+        r.project.left_out.push("${r.cross_count} crossfade(s) between clips skipped.")
     }
     if r.video_count > 0 {
         r.project.left_out.push("${r.video_count} video clip(s) skipped.")
@@ -423,139 +453,6 @@ priv fn read_audio_node(mut r: Reader, node: u32, parent_unit: str) -> Option<(s
     .Some((path, sr, ch, std.f64.max(0.0, file_dur)))
 }
 
-priv fn read_clip(mut r: Reader, clip_node: u32, track_idx: u64, parent_unit: str) fails { Refused } {
-    if r.clip_count >= MAX_CLIPS {
-        fail refuse("This DAWproject file has too many clips (limit is 10000).")
-    }
-    let enable = r.doc.attr(clip_node, "enable")?
-    if enable == "false" {
-        r.disabled_clip_count += 1
-        return
-    }
-    let name = r.doc.attr(clip_node, "name")?
-    let time_val = parse_num(r.doc.attr(clip_node, "time")?) ?? 0.0
-    let start_beat = if parent_unit == "seconds" { seconds_to_beats_at(r.project.bpm, time_val) } else { time_val }
-    if start_beat < 0.0 { start_beat = 0.0 }
-
-    let dur_opt = parse_num(r.doc.attr(clip_node, "duration")?)
-    let dur_beats = if dur_opt is .Some(d) {
-        std.f64.max(0.0, if parent_unit == "seconds" { seconds_to_beats_at(r.project.bpm, d) } else { d })
-    } else { 0.0 }
-
-    let ctu = r.doc.attr(clip_node, "contentTimeUnit")?
-    let content_unit = if ctu.is_empty() { "seconds" } else { ctu }
-    let play_start = parse_num(r.doc.attr(clip_node, "playStart")?) ?? 0.0
-    let play_stop = parse_num(r.doc.attr(clip_node, "playStop")?)
-    let offset_s = if content_unit == "beats" { beats_to_seconds_at(r.project.bpm, play_start) } else { play_start }
-    if offset_s < 0.0 { offset_s = 0.0 }
-
-    let ftu = r.doc.attr(clip_node, "fadeTimeUnit")?
-    let fade_unit = if ftu.is_empty() { "seconds" } else { ftu }
-    let fi_raw = parse_num(r.doc.attr(clip_node, "fadeInTime")?) ?? 0.0
-    let fo_raw = parse_num(r.doc.attr(clip_node, "fadeOutTime")?) ?? 0.0
-    let fade_in = std.f64.max(0.0, if fade_unit == "beats" { beats_to_seconds_at(r.project.bpm, fi_raw) } else { fi_raw })
-    let fade_out = std.f64.max(0.0, if fade_unit == "beats" { beats_to_seconds_at(r.project.bpm, fo_raw) } else { fo_raw })
-
-    let child = r.doc.first(clip_node)
-    if child == 0 { return }
-
-    let gain: f64 = 1.0
-    let found_audio: Option<(str, u32, u32, f64)> = .None
-    let found_notes: Option<Vec<Note>> = .None
-
-    if r.doc.is(child, "Audio") {
-        found_audio = read_audio_node(mut r, child, content_unit)?
-    } else if r.doc.is(child, "Warps") {
-        r.warp_count += 1
-        let inner = r.doc.child(child, "Audio")
-        if inner != 0 { found_audio = read_audio_node(mut r, inner, content_unit)? }
-    } else if r.doc.is(child, "Video") {
-        r.video_count += 1
-        return
-    } else if r.doc.is(child, "Notes") {
-        found_notes = .Some(read_notes_list(mut r, child, content_unit)?)
-    } else if r.doc.is(child, "Lanes") {
-        let ltu = r.doc.attr(child, "timeUnit")?
-        let lane_unit = if ltu.is_empty() { content_unit } else { ltu }
-        let item = r.doc.first(child)
-        while item != 0 {
-            if r.doc.is(item, "Audio") {
-                found_audio = read_audio_node(mut r, item, lane_unit)?
-            } else if r.doc.is(item, "Warps") {
-                r.warp_count += 1
-                let inner = r.doc.child(item, "Audio")
-                if inner != 0 { found_audio = read_audio_node(mut r, inner, lane_unit)? }
-            } else if r.doc.is(item, "Notes") {
-                found_notes = .Some(read_notes_list(mut r, item, lane_unit)?)
-            } else if r.doc.is(item, "Video") {
-                r.video_count += 1
-            } else if r.doc.is(item, "Points") {
-                let target = r.doc.child(item, "Target")
-                let expr = if target != 0 { r.doc.attr(target, "expression")? } else { "" }
-                if expr == "gain" {
-                    let (g, varied) = read_points_gain(r, item)?
-                    gain = g
-                    if varied { r.clip_gain_auto_count += 1 }
-                } else {
-                    r.automation_count += 1
-                }
-            }
-            item = r.doc.next(item)
-        }
-    } else if r.doc.is(child, "Points") {
-        let target = r.doc.child(child, "Target")
-        let expr = if target != 0 { r.doc.attr(target, "expression")? } else { "" }
-        if expr == "gain" {
-            let (g, varied) = read_points_gain(r, child)?
-            gain = g
-            if varied { r.clip_gain_auto_count += 1 }
-        } else {
-            r.automation_count += 1
-        }
-    } else {
-        r.other_count += 1
-        return
-    }
-
-    if found_audio is .Some((file, sample_rate, channels, file_dur)) {
-        let dur_s = if play_stop is .Some(ps) {
-            let ps_s = if content_unit == "beats" { beats_to_seconds_at(r.project.bpm, ps) } else { ps }
-            std.f64.max(0.001, ps_s - offset_s)
-        } else if dur_beats > 0.0 {
-            beats_to_seconds_at(r.project.bpm, dur_beats)
-        } else if file_dur > offset_s {
-            file_dur - offset_s
-        } else {
-            0.001
-        }
-        r.project.tracks[track_idx].audio_clips.push(AudioClip {
-            name: if name.is_empty() { file.clone() } else { name }
-            file
-            start: start_beat
-            offset: offset_s
-            dur: dur_s
-            gain
-            fade_in
-            fade_out
-            sample_rate
-            channels
-            file_dur
-        })
-        r.clip_count += 1
-    } else if found_notes is .Some(notes) {
-        let offset_b = if content_unit == "seconds" { seconds_to_beats_at(r.project.bpm, play_start) } else { play_start }
-        let dur_b = if dur_beats > 0.0 { dur_beats } else { 4.0 }
-        r.project.tracks[track_idx].note_clips.push(NoteClip {
-            name: if name.is_empty() { "Notes" } else { name }
-            start: start_beat
-            offset: std.f64.max(0.0, offset_b)
-            dur: std.f64.max(0.001, dur_b)
-            notes
-        })
-        r.clip_count += 1
-    }
-}
-
 priv fn read_notes_list(mut r: Reader, node: u32, unit: str) -> Vec<Note> fails { Refused } {
     let out: Vec<Note> = []
     let ntu = r.doc.attr(node, "timeUnit")?
@@ -597,7 +494,7 @@ priv fn read_lanes(mut r: Reader, lanes: u32, inherited_track: Option<u64>, inhe
             let cunit = if ctu.is_empty() { unit } else { ctu }
             if ctrack is .Some(tidx) {
                 for clip_el in r.doc.all(c, "Clip") {
-                    read_clip(mut r, clip_el, tidx, cunit)?
+                    place_clip(mut r, clip_el, tidx, cunit)?
                 }
             }
         } else if r.doc.is(c, "Points") {
