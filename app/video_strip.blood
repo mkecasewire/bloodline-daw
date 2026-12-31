@@ -252,8 +252,9 @@ pub fn Model.fitted_to_video(m: Model) -> bool { m.song.project().video.is_some(
 
 /// Asks before the tempo of a file takes the place of one that was fitted to the video.
 pub fn draw_use_tempo(mut v: ui.View<Msg>, m: Model, bpm: f64) {
-    let w = 380.0
-    panel(mut v, m, std.f64.floor((m.w - w) / 2.0), std.f64.floor(m.h / 3.0), w, 104.0) { mut v =>
+    let h = 104.0
+    // Above the button that asks. The window of the video covers what lies in the middle.
+    panel(mut v, m, 10.0, m.h - m.status_h() - DETAIL_H - h - 4.0, 380.0, h) { mut v =>
         v.col("ask", ui.Box { h: .Fill, gap: 6.0, pad: ui.Insets.all(14.0) }) { mut v =>
             line(mut v, "text", "Change the tempo to ${tempo_text(bpm)}?", 12.0, ui.FACE_SEMIBOLD, TEXT)
             line(mut v, "more", "Beats that were fitted to pictures of the video would leave them.", 11.0, 0, DIM_TEXT)

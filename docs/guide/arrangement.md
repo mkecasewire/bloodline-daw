@@ -59,7 +59,8 @@ on separate tracks to hear both at once.
 Select a clip to see its details at the bottom. Close other panels or make the
 window taller if needed. Click a value, type and press **Enter**. **Start** moves
 the clip. **End** and **Length** trim the right edge. In 4/4, `3.1.1` means the
-start of bar 3. A length of `2.0.0` means two whole bars. For audio, enter
+start of bar 3. A length of `2.0.0` means two whole bars. **Start** and **End** also take a time, such as `2:14.5` or `134 s`, and one with
+frames: `00:02:14:12`. That counts like the clock of the video, or as timecode if **Preferences › Sync** uses it. For audio, enter
 **Gain** in decibels and **Fade in** or **Fade out** in seconds.
 
 ## Cut, copy and join
@@ -117,6 +118,9 @@ Select one or more audio clips, right-click and choose **Time › Cut out pauses
   clips on different tracks that sound at the same time, so that two voices stay in step when you close the gaps.
 - To keep a short pause between phrases instead of none, set **Before** and **After** to half of it each.
 - To take out breaths too, raise **Threshold** until they are dimmed.
+- **+** and **−** under the picture zoom it, and the arrows move along the clip.
+- **Listen** plays the song with the pauses cut out, from the left edge of the picture. **Stop listening**, or any change in the panel,
+  brings the song back as it was.
 
 Press **Cut out pauses** to remove the silence with short fades, or **Split only** to keep every piece in place. One **Undo** restores the original clips.
 If a recording cannot be read, the panel says so and goes by the picture of the waveform instead.
@@ -155,7 +159,11 @@ The part lasts until the next name. The song map at the top shows where each one
 
 - Click a name to go there. **Shift+Page Up** and **Shift+Page Down** go from part to part.
 - Double-click the ruler beside a name to loop that part.
-- Drag a name to move where the part begins. Double-click it to rename it, or right-click it for a colour or **Delete**.
+- Drag a name to move where the part begins. It goes from bar line to bar line, or to the lines of the grid that you chose. With **Alt** it goes
+  to the start of the nearest sentence: where sound begins after a short pause in a recording. Without one within five seconds it goes anywhere.
+- If the ruler shows only the time, parts go to sentences without **Alt** too, and so does a new one. With bars in the ruler, find
+  [Name a part at the nearest sentence](app) with **Ctrl+K**. The level that counts as sound is the **Threshold** of **Cut out pauses…**.
+- Double-click a name to rename it, or right-click it for a colour or **Delete**.
 
 Clips and time selections snap to the beginning of a part. The names stay on their bars when
 you move clips. **Insert silence here**, **Remove this time** and **Repeat this time** take them along.

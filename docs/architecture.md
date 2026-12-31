@@ -776,8 +776,13 @@ transposition. The follower gets what leaves the source's effects on notes, then
   sequence of the tracks and clips, a beat, a name and a track colour. A part lasts until the next marker.
 - `add_marker`, `rename_marker`, `move_marker`, `set_marker_colour` and `delete_marker` are one undo step each. `ripple` moves
   markers with the bars: removed time takes its markers along and repeated time brings copies. Moving clips does not.
+- `remove_beside` closes a gap on all tracks but some, which keep their clips and automation, as does the main track. Markers and lyrics move with the
+  others; the loop, chords, the video and the tempo stay. It refuses a gap with a change of tempo behind it. `app/run_on.blood` offers it after a
+  cut through everything: it takes that back with `undo` and calls `remove_beside`. Tracks marked by hand are kept with the kept views, under an
+  empty name (`app_track_views`).
 - `app/parts.blood` draws the names on the ruler, where they take the place of the numbers under them, and holds their menus
-  and commands. The interface says "part", because "start marker" already means something else.
+  and commands. The interface says "part", because "start marker" already means something else. `near_sentence` finds where speech begins in the
+  peaks of the recordings, for parts that do not go by bars.
 
 ## Stretched clips in `session`
 
@@ -2536,7 +2541,8 @@ error and any change to the song bring its own mutes back. `web/song-versions.js
 
 After each import the page tells the app which audio files came in together (`app_song_files`), and has changed nothing else about it by
 then. If at least three different ones last 40 seconds or more, and three quarters of all are as long as the longest to within a tenth, the
-status bar offers "Open as the tracks of one song". The command of that name works with all unused files of Project audio.
+status bar offers "Open as the tracks of one song". For files that lie one after the other on one track, `app/microphones.blood` first
+asks whether they are microphones of one talk: by their names, or by lengths that differ by no more than a fiftieth. The command of that name works with all unused files of Project audio.
 
 `app/song_from_tracks.blood` holds the names, the grid and the window. `web/song-files.js` mixes the drums and hands that to
 `beats-worker.js`, and then everything, which tells where the bars begin, or all if the drums have no beat; the key comes from all but drums and effects. An even tempo is fitted through all beats and
