@@ -9,7 +9,8 @@
 import { startFlacConversion } from './flac-storage.js'
 import { expiredVersions, summary } from './history.js'
 import { forgetIndex, indexRows, keepIndex } from './song-search.js'
-import { bytesOf, readAudio, remakeable, tally } from './song-space.js'
+import { brokeOver, sealOf } from './kept-steps.js'
+import { addSteps, bytesOf, readAudio, remakeable, tally } from './song-space.js'
 
 const PROJECT_KEY = 'current'
 const HISTORY_KEY = 'history'
@@ -17,6 +18,9 @@ const SONGS_KEY = 'songs'
 const FIRST = 1
 const PLUGINS_KEY = 'plugin-sounds'
 const FLAC_KEY = 'flac-checked'
+// The newest undo steps of a song, `{ seal, json, links }`, written after it. They count only while `seal` and `links`, the
+// keys behind its ids, fit what is stored.
+const STEPS_KEY = 'steps'
 // The song as the update to several songs found it: its JSON, history and versions. Its audio is kept as well.
 const BACKUP_KEY = 'before-songs'
 // The recording under way, among the samples: what it belongs to under this key, its sound under `[key, frame]` and what
@@ -722,12 +726,26 @@ export async function openStore(report, now = Date.now, wanted, { flac, askToKee
         return await commit(change, json, saved)
       } catch (error) {
         if (error?.name !== 'QuotaExceededError') throw error
+        if (await dropSteps()) continue
         const oldest = history.versions.findLast((v) => !v.name && v.id !== target)
         if (!oldest) throw error
         await commit((next, versions) => remove(next, versions, [oldest.id], song))
         report('Storage is running low. Removed the oldest unnamed project version.')
       }
     }
+  }
+
+  /** Deletes the undo steps of the open song. False if there were none. */
+  async function dropSteps() {
+    let had = false
+    await transaction(db, 'readwrite', (projects) => {
+      const key = songKey(STEPS_KEY, song)
+      projects.get(key).onsuccess = ({ target }) => {
+        had = target.result !== undefined
+        if (had) projects.delete(key)
+      }
+    })
+    return had
   }
 
   // Undo can take us back to the previous checkpoint, even after several
@@ -954,6 +972,50 @@ export async function openStore(report, now = Date.now, wanted, { flac, askToKee
       report(`Your last changes could not be saved: ${explain(error)}. Keep this page open, or export your mix.`, error)
       return false
     }
+  }
+
+  /** Stores the undo steps of a song that was just saved as `json`. Nothing is lost if that fails: older ones do not fit it any more. */
+  async function keepSteps(json, steps) {
+    if (!writable || !sameBytes(current, json)) return
+    try {
+      const seal = steps.length ? await sealOf(json, steps) : undefined
+      await transaction(db, 'readwrite', (projects) => {
+        projects.get(songKey(HISTORY_KEY, song)).onsuccess = ({ target }) => {
+          // Another tab has the song now.
+          if ((target.result?.revision ?? 0) !== history.revision) return
+          if (seal) projects.put({ seal, json: steps, links: history.links }, songKey(STEPS_KEY, song))
+          else projects.delete(songKey(STEPS_KEY, song))
+        }
+      })
+    } catch (error) {
+      console.warn('The undo steps were not kept', error)
+    }
+  }
+
+  /**
+   * Whether kept steps belong to the song stored as `json` with `links`. Other audio can lie behind the same ids of the same
+   * text. A link that is gone is no fault: the steps end where its audio is needed.
+   */
+  async function stepsFit(kept, json, links) {
+    try {
+      for (const [id, key] of links) if (kept.links.get(id) !== key) return false
+      return kept.seal === (await sealOf(json, kept.json))
+    } catch {
+      return false
+    }
+  }
+
+  async function readSteps() {
+    if (!writable || !current) return
+    if (brokeOver(song)) return void (await dropSteps())
+    let kept, keys
+    await transaction(db, 'readonly', (projects, samples) => {
+      projects.get(songKey(STEPS_KEY, song)).onsuccess = ({ target }) => (kept = target.result)
+      samples.getAllKeys().onsuccess = ({ target }) => (keys = new Set(target.result))
+    })
+    if (!kept || !(await stepsFit(kept, current, history.links))) return
+    const there = [...history.links].filter(([id, key]) => Number.isInteger(id) && keys.has(key)).map(([id]) => id)
+    return { json: kept.json, there: Uint32Array.from(there) }
   }
 
   // While another project takes the place of this one, a closing page must not put this one back.
@@ -1380,14 +1442,17 @@ export async function openStore(report, now = Date.now, wanted, { flac, askToKee
 
     /**
      * A song with keys in place of long settings needs `read(key)`, which gives their bytes. It is called at once, and only
-     * for those that are not stored.
+     * for those that are not stored. `steps` are the undo steps that lead to this very song, empty for none. They are
+     * written once the song is stored, and the result does not wait for them.
      */
-    saveProject(json, read) {
+    saveProject(json, read, steps) {
       const bytes = json.slice()
       const keys = settingsOf(bytes)
       const texts = new Map([...keys].filter((key) => !isStored(key)).map((key) => [key, read(key)]))
       waiting.push(keys)
-      return enqueue(() => save(bytes, texts)).finally(() => waiting.splice(waiting.indexOf(keys), 1))
+      const done = enqueue(() => save(bytes, texts)).finally(() => waiting.splice(waiting.indexOf(keys), 1))
+      if (steps) enqueue(() => keepSteps(bytes, steps))
+      return done
     },
 
     /**
@@ -1406,6 +1471,12 @@ export async function openStore(report, now = Date.now, wanted, { flac, askToKee
         dropLeft(song)
       }
     },
+
+    /**
+     * The undo steps that were kept with the open song as it is stored now: `{ json, there }`, where `there` has the ids of its
+     * audio that is still stored. Undefined if there are none that fit.
+     */
+    steps: () => enqueue(() => readSteps().catch((error) => console.warn('The undo steps were not read', error))),
 
     /** Read a sample from the active project or preview a version without restoring it. */
     sample: async (id, version) => {
@@ -1729,6 +1800,7 @@ export async function openStore(report, now = Date.now, wanted, { flac, askToKee
         projects.delete(songKey(HISTORY_KEY, id))
         projects.delete(songKey(FLAC_KEY, id))
         projects.delete(songKey(PLUGINS_KEY, id))
+        projects.delete(songKey(STEPS_KEY, id))
         if (id === FIRST) projects.delete(BACKUP_KEY)
         dropLeft(id)
         list.songs = list.songs.filter((x) => x !== row)
@@ -1794,6 +1866,8 @@ export async function openStore(report, now = Date.now, wanted, { flac, askToKee
         const old = await readProject(songKey(HISTORY_KEY, id))
         // From before versions: the ids are the keys.
         const history = old ?? { ...blankHistory(), links: new Map([...((audio && savedAudioIds(json)) ?? [])].map((x) => [x, x])) }
+        const steps = await readProject(songKey(STEPS_KEY, id))
+        if (audio && steps) addSteps(audio, steps.json, await stepsFit(steps, json, history.links))
         songs.push({ id, name, history, audio, versions: await audioOfVersions(id, history) })
       }
       return { open: song, ...tally(songs, new Map([...sizes].map(([key, { bytes }]) => [key, bytes]))) }

@@ -18,13 +18,13 @@ priv fn drum_listen(mut i: Instrument, frames: u64) -> Vec<f32> {
     [l[k] + r[k] for k in 0..frames]
 }
 
-test "Bloodsynth drums and cymbals all sound different, and their home keys peak near -12 dBFS" {
+test "Bloodsynth drums and cymbals all sound different, and their home keys peak near -12 dBFS before the levels are made even" {
     let heard: Vec<Vec<f32>> = []
     for sound in 20..30u64 {
         let (out, _) = home_key(48000.0, sound, 4096)
         let peak = 0.0f32
         for x in out { peak = std.num.max(peak, x.abs()) }
-        assert peak > 0.178 && peak < 0.355
+        assert peak > 0.178 * loudness(sound).to_f32() && peak < 0.355 * loudness(sound).to_f32()
         let start = [x for x in out[0..4096]]
         assert !heard.view_of().any({ other => other == start })
         heard.push(move start)

@@ -1,0 +1,136 @@
+/// Settings, starting shapes and sounds of Drawn echoes. The engine and the app share these.
+namespace catalog
+
+/// How long the pattern is, a place in `TAPS_SPANS`.
+pub const TAPS_SPAN: u32 = 0
+/// The grid that the echoes snap to, a place in `TAPS_GRIDS`.
+pub const TAPS_GRID: u32 = 1
+/// How much of the whole pattern comes back after its end.
+pub const TAPS_ROUND: u32 = 2
+/// How much of the sound is echoes.
+pub const TAPS_MIX: u32 = 3
+/// The first of the times, in percent of the pattern, one for each of `TAPS_MOST` echoes.
+pub const TAPS_TIMES: u32 = 4
+/// The first of the levels. An echo at 0 is not there.
+pub const TAPS_LEVELS: u32 = 20
+/// The first of the places between left and right.
+pub const TAPS_PLACES: u32 = 36
+/// The first of the brightnesses.
+pub const TAPS_BRIGHTS: u32 = 52
+/// Number of settings.
+pub const TAPS_PARAMS: u32 = 68
+/// The most echoes.
+pub const TAPS_MOST: u32 = 16
+/// The longest pattern in seconds. A longer one goes twice as fast, or four times, until it fits.
+pub const TAPS_LONGEST_S: f64 = 10.0
+
+/// The lengths in beats: one or two bars of three or four beats, and half a bar.
+pub const TAPS_SPANS: [f64; 5] = [2.0, 3.0, 4.0, 6.0, 8.0]
+/// The lengths in words.
+pub const TAPS_SPAN_NAMES: [str; 5] = ["2 beats", "3 beats", "4 beats", "6 beats", "8 beats"]
+/// The steps of the grid in beats, 0 for none.
+pub const TAPS_GRIDS: [f64; 7] = [1.0, 0.5, 0.3333333333333333, 0.25, 0.16666666666666666, 0.125, 0.0]
+/// The grids in words.
+pub const TAPS_GRID_NAMES: [str; 7] = ["1/4", "1/8", "1/8 triplet", "1/16", "1/16 triplet", "1/32", "Free"]
+/// The grid without steps.
+pub const TAPS_FREE: u32 = 6
+/// The four shapes to start from; see `taps_shape`.
+pub const TAPS_SHAPES: [str; 4] = ["Dotted", "Growing", "Falling", "Scattered"]
+
+priv const TAPS_SIXTEENTHS: u32 = 3
+// Three sixteenths apart over four beats, as `taps_shape` makes them.
+priv const TAPS_FIRST: [f64; 5] = [18.75, 37.5, 56.25, 75.0, 93.75]
+
+/// One setting in saved order. At first there are five dotted echoes.
+pub fn taps_param(index: u32) -> Option<Param> {
+    match index {
+        TAPS_SPAN => .Some(choice("Pattern", 4.0, 2.0))
+        TAPS_GRID => .Some(choice("Grid", 6.0, 3.0))
+        TAPS_ROUND => .Some(knob("Round again", "%", 0.0, 95.0, 30.0))
+        TAPS_MIX => .Some(knob("Mix", "%", 0.0, 100.0, 35.0))
+        _ => {
+            if index >= TAPS_PARAMS { return .None }
+            let i = ((index - TAPS_TIMES) % TAPS_MOST).to_u64()
+            let there = i < TAPS_FIRST.len()
+            if index < TAPS_LEVELS { return .Some(knob("Echo ${i + 1} time", "%", 0.0, 100.0, if there { TAPS_FIRST[i] } else { 100.0 })) }
+            if index < TAPS_PLACES { return .Some(knob("Echo ${i + 1} level", "%", 0.0, 100.0, if there { 80.0 - 13.0 * i.to_f64() } else { 0.0 })) }
+            if index < TAPS_BRIGHTS { return .Some(knob("Echo ${i + 1} place", "%", -100.0, 100.0, if !there { 0.0 } else if i % 2 == 0 { -40.0 } else { 40.0 })) }
+            .Some(knob("Echo ${i + 1} brightness", "%", 0.0, 100.0, if there { 100.0 - 10.0 * i.to_f64() } else { 100.0 }))
+        }
+    }
+}
+
+/// The names of a choice, empty for any other setting.
+pub fn taps_choices(index: u32) -> Vec<str> {
+    match index {
+        TAPS_SPAN => [x.clone() for x in TAPS_SPAN_NAMES]
+        TAPS_GRID => [x.clone() for x in TAPS_GRID_NAMES]
+        _ => []
+    }
+}
+
+/// The beat of an echo after the sound: `time` percent of `span` beats, on the nearest line of the grid. No echo lies on
+/// the sound itself, so the first line is one step after it.
+pub fn taps_beat(time: f64, span: f64, grid: u32) -> f64 {
+    let at = time * span / 100.0
+    let step = TAPS_GRIDS[std.num.min(grid, TAPS_FREE).to_u64()]
+    if step == 0.0 { return at }
+    std.f64.clamp(std.f64.round(at / step), 1.0, std.f64.round(span / step)) * step
+}
+
+/// The grid that a shape needs.
+pub fn taps_shape_grid(shape: u32) -> u32 { if shape == 3 { TAPS_FREE } else { TAPS_SIXTEENTHS } }
+
+/// The settings of all echoes from `TAPS_TIMES` on for one of `TAPS_SHAPES`, over a pattern of so many beats.
+pub fn taps_shape(shape: u32, span: f64) -> Vec<f64> {
+    let gap: f64 = if shape == 0 { 0.75 } else { 0.5 }
+    let count = if shape == 3 { 12 } else { std.num.min(TAPS_MOST.to_u64(), std.f64.floor(span / gap).to_u64()) }
+    let made: Vec<[f64; 4]> = []
+    for i in 0..count {
+        let part = (i + 1).to_f64() / count.to_f64()
+        let side = if i % 2 == 0 { -1.0 } else { 1.0f64 }
+        let time = std.f64.round((i + 1).to_f64() * gap / span * 10_000.0) / 100.0
+        made.push(match shape {
+            0 => [time, std.f64.round(80.0 * std.f64.pow(0.82, i.to_f64())), 40.0 * side, std.f64.round(100.0 - 50.0 * (part - 1.0 / count.to_f64()))]
+            1 => [time, std.f64.round(10.0 + 90.0 * part * part), std.f64.round(70.0 * part * side), std.f64.round(30.0 + 70.0 * part)]
+            2 => [time, std.f64.round(100.0 - 90.0 * part), 0.0, std.f64.round(100.0 - 75.0 * part)]
+            _ => {
+                let k = i
+                [std.f64.round((i.to_f64() + 0.55 + 0.4 * chance(766, k)) / count.to_f64() * 10_000.0) / 100.0
+                    std.f64.round(55.0 + 25.0 * chance(767, k)), std.f64.round(90.0 * chance(768, k)), std.f64.round(70.0 + 30.0 * chance(769, k))]
+            }
+        })
+    }
+    taps_values(made)
+}
+
+// The settings of the echoes from (time, level, place, brightness) each. The rest is silent.
+priv fn taps_values(made: [[f64; 4]]) -> Vec<f64> {
+    let out: Vec<f64> = []
+    for field in 0..4u64 { for i in 0..TAPS_MOST.to_u64() {
+        out.push(if i < made.len() { made[i][field] } else { [100.0f64, 0.0, 0.0, 100.0][field] })
+    } }
+    out
+}
+
+/// How many ways to use it there are.
+pub const TAPS_SOUNDS: u32 = 6
+
+priv fn taps_preset(index: u32) -> Preset {
+    let (name, first, echoes): (str, [f64; 4], Vec<f64>) = match index {
+        //                                          pattern, grid, round, mix
+        0 => ("Dotted guitar", [2.0, 3.0, 35.0, 35.0], taps_shape(0, 4.0))
+        1 => ("Last word of a voice", [2.0, 3.0, 0.0, 30.0], taps_values([[25.0, 70.0, 0.0, 80.0], [50.0, 45.0, -30.0, 60.0], [75.0, 28.0, 30.0, 45.0], [100.0, 16.0, 0.0, 30.0]]))
+        2 => ("Drums that stumble", [2.0, 3.0, 20.0, 40.0], taps_values([
+            [18.75, 60.0, -50.0, 100.0], [25.0, 35.0, -50.0, 70.0], [43.75, 70.0, 50.0, 100.0], [62.5, 40.0, 0.0, 60.0], [68.75, 65.0, 60.0, 90.0], [87.5, 80.0, -60.0, 100.0]
+        ]))
+        3 => ("Growing into the drop", [4.0, 3.0, 0.0, 60.0], taps_shape(1, 8.0))
+        4 => ("Cloud behind a pad", [2.0, 6.0, 60.0, 45.0], taps_shape(3, 4.0))
+        _ => ("From side to side", [2.0, 3.0, 45.0, 40.0], taps_values([
+            [12.5, 70.0, -100.0, 100.0], [37.5, 62.0, 100.0, 90.0], [62.5, 54.0, -100.0, 80.0], [87.5, 46.0, 100.0, 70.0]
+        ]))
+    }
+    let values = first[0..].to_vec()
+    for x in echoes { values.push(x) }
+    Preset { name, values }
+}

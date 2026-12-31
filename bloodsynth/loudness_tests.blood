@@ -1,0 +1,38 @@
+namespace bloodsynth
+
+// Start and end in steps of 0.05 seconds, and the key: the phrases of the sound browser. Drums play their home key.
+priv fn loudness_phrase(sound: u64) -> Vec<(u64, u64, u32)> {
+    if sound < 10 { return [(0, 14, 60), (0, 14, 63), (0, 14, 67), (16, 24, 72), (24, 48, 58), (24, 48, 62), (24, 48, 65)] }
+    if sound < 20 { return [(0, 10, 72), (7, 17, 79), (14, 24, 75), (21, 45, 84)] }
+    if sound < 30 {
+        let key = catalog.BLOODSYNTH_SOUNDS[sound].key
+        return [(0, 8, key), (10, 18, key), (20, 28, key), (30, 38, key)]
+    }
+    if sound < 34 || sound >= 80 { return [(0, 70, 48), (0, 70, 60), (0, 70, 63), (0, 70, 67)] }
+    if sound < 40 { return [(0, 4, 60), (4, 8, 67), (8, 12, 72), (12, 16, 75), (16, 20, 72), (20, 24, 67), (24, 36, 79)] }
+    if sound >= 50 && sound < 56 {
+        return [(0, 4, 60), (0, 4, 63), (0, 4, 67), (8, 12, 60), (8, 12, 63), (8, 12, 67), (16, 38, 58), (16, 38, 62), (16, 38, 65)]
+    }
+    if sound >= 60 && sound < 70 { return [(0, 7, 36), (9, 12, 36), (13, 20, 48), (21, 27, 43), (28, 42, 36)] }
+    [(0, 7, 67), (8, 15, 70), (16, 20, 72), (21, 25, 70), (26, 44, 75)]
+}
+
+test "the 90 Bloodsynth sounds are equally loud, and none goes over full level" {
+    for sound in 0..catalog.BLOODSYNTH_SOUNDS.len() {
+        let .Some(i) = move Instrument.new(48000.0) else { assert false; return }
+        assert i.set(catalog.BLOODSYNTH_SOUND, sound.to_f64())
+        let notes = loudness_phrase(sound)
+        let out: Vec<f32> = Vec.new()
+        for step in 0..90u64 {
+            for (_, end, key) in notes { if end == step { i.note_off(key) } }
+            for (start, _, key) in notes { if start == step { assert i.press(key, key.to_f64(), 100.0 / 127.0, false) } }
+            let l = [0.0f32; 2400]
+            let r = [0.0f32; 2400]
+            assert i.render(mut l, mut r)
+            for k in 0..2400u64 { out.push(l[k]); out.push(r[k]); assert l[k].abs() < 1.0 && r[k].abs() < 1.0 }
+        }
+        let heard = audio.measure_lufs(out, 48000).integrated_lufs
+        let goal = if sound >= 20 && sound < 30 { -24.8f32 } else { -18.0 }
+        assert (heard - goal).abs() < 3.0
+    }
+}
