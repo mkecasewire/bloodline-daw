@@ -1,7 +1,7 @@
 // A plugin for testing the companion. Its knob, at half, multiplies the sound, and it has 2,000 settings. It misbehaves when its settings hold one of these words:
 // "crash" and "hang" at the next audio, "edit" at once, and "touch" a little later, until its settings are something else.
 // "hang10", "silent" and "nan" affect the next audio. "load", "window" and "save" crash on reading settings,
-// on the window thread a moment later, or on writing settings. "load10" takes ten seconds to read them.
+// on the window thread a moment later, or on writing settings. "fault" and "stall" are a wrong address and no end on writing them. "load10" takes ten seconds to read them.
 // With "meters", it says something new with every piece of audio, takes long to show that, turns its third setting every 30 ms,
 // and its fourth goes up when the host switches it off.
 // With "shared", its knob is heard as soon as the host moves it in the window. A second one is an instrument that plays a steady level for its keys,
@@ -389,6 +389,8 @@ public:
 	}
 	tresult PLUGIN_API getState (IBStream* to) override {
 		if (!strcmp (word, "save")) std::abort ();
+		if (!strcmp (word, "fault")) *static_cast<volatile int*> (nullptr) = 1;
+		if (!strcmp (word, "stall")) sleep_for_ever ();
 		return to->write (word, sizeof word, nullptr);
 	}
 	IPlugView* PLUGIN_API createView (FIDString) override {

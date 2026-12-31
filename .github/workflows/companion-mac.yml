@@ -61,3 +61,5 @@ jobs:
         run: out/companion/FilesTest
       - name: Check
         run: node companion/check.mjs "out/companion/Bloodline Companion.app/Contents/MacOS/Bloodline Companion"
+      - name: Use CLAP plugins
+        run: node companion/test/clap.mjs "out/companion/Bloodline Companion.app/Contents/MacOS/Bloodline Companion" out/companion/RudeClap.clap

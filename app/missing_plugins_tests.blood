@@ -52,6 +52,15 @@ test "thirty missing places are four choices, each one undo step" {
     assert r.m.song.redo() && r.m.song.save() == done
 }
 
+test "a plugin that is here as VST3 and as CLAP shows its kind as a stand-in, others do not" {
+    let (r, _) = lost_song()
+    let (vst, clap) = ("5A1D0C113B7E4F029C6A2D8471E05B94", "434C41500123456789ABCDEF01234567")
+    let air = "\"name\":\"Air\",\"vendor\":\"Studio\",\"instrument\":false"
+    assert r.m.set_plugins(std.bytes.of_str("[{\"id\":\"$vst\",$air},{\"id\":\"$clap\",$air},{\"id\":\"AA03\",\"name\":\"Zed\",\"vendor\":\"Other\",\"instrument\":false}]"))
+    let names = [x.0.clone() for x in r.m.stand_choices(r.m.lost_plugins()[0])]
+    assert names.contains("Air, Studio, VST3") && names.contains("Air, Studio, CLAP") && names.contains("Zed, Other")
+}
+
 test "a choice for one place leaves the others, and the original comes back from its panel" {
     let (r, ids) = lost_song()
     r.tell(Msg.Plugin { msg: .Stand { msg: .Choose { device: ids[0], all: true } } })

@@ -1,0 +1,33 @@
+/// What the panel of "Deep end" has beside its settings: the button that lets the tone of a kick end on the first note of the key of the song.
+namespace app;
+
+/// The place in `catalog.DEEP_NOTES` of the tonic of a key: the one nearest to `now`, or to A1 without a note.
+priv fn deep_place(now: f64, tonic: u32) -> f64 {
+    let from = if now == 0.0 { 11i32 } else { now.to_i32() }
+    let best = 0i32
+    for i in 1..catalog.DEEP_NOTES.len().to_i32() {
+        let fits = (i.to_u32() - 1 + catalog.DEEP_FIRST_KEY) % 12 == tonic
+        if fits && (best == 0 || (i - from).abs() < (best - from).abs()) { best = i }
+    }
+    best.to_f64()
+}
+
+/// Gives the kick of the open effect the tonic of the song. A song without a key is asked for one.
+pub fn Model.tune_deep(mut m: Model) {
+    let device = if m.dock is .Some(d) && !d.instrument { d.device } else { 0 }
+    let now = if m.song.device(device) is .Some(x) && x.kind == catalog.DEEP && x.params[catalog.DEEP_WAY] == catalog.DEEP_KICKS { x.params[catalog.DEEP_NOTE] } else {
+        m.notice = "Open a Deep end that is made for kicks first."
+        return
+    }
+    let .Some(k) = m.song.song_key() else { on_song_key(mut m, .Open); return }
+    let _ = write_setting(mut m, device, catalog.DEEP_NOTE.to_u32(), deep_place(now, k.tonic))
+}
+
+priv fn deep_button(mut v: ui.View<Msg>, m: Model, x: session.Device) {
+    if x.params[catalog.DEEP_WAY] != catalog.DEEP_KICKS { return }
+    let key = m.song.song_key()
+    let note = x.params[catalog.DEEP_NOTE]
+    let there = key is .Some(k) && deep_place(note, k.tonic) == note
+    button(mut v, "deep", if key is .Some(k) { "Kick in ${PITCH_NAMES[k.tonic.to_u64()]}" } else { "Key of the song…" }, if there { .On } else { .Plain }, 104.0, 23.0, false, Msg.Device { msg: .TuneDeep })
+    v.describe(0, if key.is_some() { "End the kick on the first note of the key of the song" } else { "A kick can end on the first note of the key of the song. Choose one first." })
+}
