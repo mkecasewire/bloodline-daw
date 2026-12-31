@@ -1,0 +1,66 @@
+/// What only Bloodsynth has in its panel: the choice of its sounds by family, and the credit.
+namespace app;
+
+/// Opens a page in a new tab: that of Bloodsynth (0) or its licence (1).
+priv const BLOODSYNTH_PAGE: u32 = 300
+
+/// The sound that an instrument starts with. Bloodsynth starts with the first one that is built.
+priv fn first_offered(kind: u32) -> u32 {
+    for i in 0..sound_count(kind) { if sound(kind, i).is_some() { return i } }
+    0
+}
+
+/// The instruments that somebody can choose. Bloodsynth is one of them as soon as it has a sound.
+priv fn offered_instruments() -> Vec<u32> { [k for k in catalog.INSTRUMENTS if k != catalog.BLOODSYNTH || sound(k, first_offered(k)).is_some()] }
+
+priv fn lists_bloodsynth(kind: u32, index: u32) -> bool { kind == catalog.BLOODSYNTH && index == catalog.BLOODSYNTH_SOUND }
+
+// The built sounds below the names of their families. A family stays together, and starts a new column where the window ends.
+priv fn bloodsynth_columns(m: Model) -> Vec<Vec<(str, Option<u32>)>> {
+    let fit = std.num.clamp(std.f64.floor((m.h - 20.0) / ITEM_H).to_u64(), 11, 22)
+    let columns: Vec<Vec<(str, Option<u32>)>> = [[]]
+    for family in 0..catalog.BLOODSYNTH_FAMILIES.len() {
+        let first = (family * 10).to_u32()
+        let sounds = [i for i in first..first + 10 if bloodsynth.built(i.to_u64())]
+        if sounds.is_empty() { continue }
+        if columns[columns.len() - 1].len() + 1 + sounds.len() > fit { columns.push([]) }
+        let last = columns.len() - 1
+        columns[last].push((catalog.BLOODSYNTH_FAMILIES[family].clone(), .None))
+        for i in sounds { columns[last].push((catalog.BLOODSYNTH_SOUNDS[i.to_u64()].name.clone(), .Some(i))) }
+    }
+    columns
+}
+
+priv fn bloodsynth_size(m: Model) -> (f64, f64) {
+    let columns = bloodsynth_columns(m)
+    let rows = 1u64
+    for c in columns { rows = std.num.max(rows, c.len()) }
+    (columns.len().to_f64() * SETTING_MENU_W, rows.to_f64() * ITEM_H)
+}
+
+priv fn bloodsynth_choices(mut v: ui.View<Msg>, m: Model, value: f64, item: |mut ui.View<Msg>, str, bool, move Msg| -> ()) {
+    let columns = bloodsynth_columns(m)
+    v.row("columns", ui.Box { h: .Fill }) { mut v =>
+        for c in 0..columns.len() { v.col_ix(c, ui.Box { w: px(SETTING_MENU_W) }) { mut v =>
+            for i in 0..columns[c].len() { v.col_ix(i, ui.Box {}) { mut v =>
+                let (name, sound) = columns[c][i].clone()
+                if sound is .Some(index) {
+                    item(mut v, name, index.to_f64() == value, Msg.Device { msg: .Set { index: catalog.BLOODSYNTH_SOUND, value: index.to_f64() } })
+                } else {
+                    v.stack("family", ui.Box { h: px(ITEM_H) }) { mut v => write(mut v, name, 10.0, 6.0, SETTING_MENU_W - 12.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, ui.FACE_SEMIBOLD)) }
+                }
+            } }
+        } }
+    }
+}
+
+/// Who made the sounds, with the way to them and to their licence.
+priv fn bloodsynth_credit(mut v: ui.View<Msg>) {
+    v.row("credit", ui.Box { h: px(30.0), align: .Center, gap: 6.0 }) { mut v =>
+        v.stack("text", ui.Box { w: px(282.0), h: px(16.0) }) { mut v =>
+            write(mut v, "Sounds from Bloodsynth by The Emonad Foundation", 0.0, 1.0, 282.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
+        }
+        button(mut v, "source", "Open Bloodsynth", .Plain, 112.0, 21.0, false, Msg.Instrument { msg: .Source { licence: false } })
+        button(mut v, "licence", "Licence", .Plain, 58.0, 21.0, false, Msg.Instrument { msg: .Source { licence: true } })
+    }
+}
