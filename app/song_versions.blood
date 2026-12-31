@@ -208,7 +208,13 @@ fn Model.show_version(mut m: Model, place: u64) -> bool {
 }
 
 @derive(std.Json)
-priv struct VersionWords { text: str, start_s: f64, end_s: f64 }
+priv struct VersionWords {
+    text: str
+    start_s: f64
+    end_s: f64
+    @std.Json(omit_empty)
+    words: Vec<VideoWord> = []
+}
 
 // A version. Its length is 0 for the whole song. `film` is the format of the sound of a video, or empty.
 @derive(std.Json)
@@ -227,7 +233,7 @@ priv fn Model.timed_words(m: Model) -> Vec<VersionWords> {
         let at = session.beats_to_seconds(beat, bpm)
         if !ended { let last = out.len() - 1; out[last].end_s = at }
         ended = x.text.trim().is_empty()
-        if !ended { out.push(VersionWords { text: x.text.trim(), start_s: at, end_s: at + LAST_WORDS_S }) }
+        if !ended { out.push(VersionWords { text: x.text.trim(), start_s: at, end_s: at + LAST_WORDS_S, words: video_words(x, bpm) }) }
     }
     out
 }
@@ -346,8 +352,8 @@ priv fn release_row(mut v: ui.View<Msg>, m: Model, i: u64, w: f64, running: bool
         let choosing = kind == .Part && there && m.export_parts().len() > 1
         let wide = w - if choosing { 96.0 } else { 0.0 }
         v.stack("tick", ui.Box { w: px(wide), h: px(VERSION_ROW_H) }) { mut v =>
-            block(mut v, 0.0, 6.0, 12.0, 12.0, rgb(if on { ON } else { DIM_TEXT }))
-            if !on { block(mut v, 1.0, 7.0, 10.0, 10.0, rgb(if there { WHITE } else { PANEL })) }
+            block(mut v, 0.0, 6.0, 12.0, 12.0, rgb(DIM_TEXT))
+            block(mut v, 1.0, 7.0, 10.0, 10.0, rgb(if on { ON } else if there { WHITE } else { PANEL }))
             write(mut v, label, 20.0, 5.0, 150.0, 14.0, if there { TEXT } else { DIM_TEXT }, ui.Font.sized(11.0, 0))
             write(mut v, note, 176.0, 5.0, wide - 176.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
             if on { placed(mut v, "mark", 0.0, 6.0) { mut v => icon_at(mut v, .Tick, 12.0, 12.0, WHITE) } }
@@ -380,7 +386,7 @@ priv fn versions_summary(mut v: ui.View<Msg>, m: Model, w: f64) {
             whole_line(mut v, "state", "${if e.note.is_empty() { "Exporting…" } else { e.note }} ${std.f64.round(e.progress * 100.0).to_u32()}%", 11.0, ui.FACE_SEMIBOLD, TEXT)
             v.stack("progress", ui.Box { h: px(8.0) }) { mut v =>
                 block(mut v, 0.0, 0.0, w, 8.0, rgb(TROUGH))
-                block(mut v, 0.0, 0.0, w * e.progress, 8.0, rgb(ON))
+                block(mut v, 0.0, 0.0, w * e.progress, 8.0, rgb(LINK))
             }
         }
         .Done => {

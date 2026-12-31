@@ -8,7 +8,7 @@ test "the acoustic drums show their settings page by page, say what plays them a
         let (x, y, w, h) = r.control(name)
         assert x >= 0.0 && x + w <= 1280.0 && y + h <= 720.0 - STATUS_H
     }
-    assert choice_text(catalog.ACOUSTIC_KIT, catalog.AK_TOOL, 1.0) == "Brushes" && r.controls("Pad 3").is_empty()
+    assert choice_text(NoteNames {}, catalog.ACOUSTIC_KIT, catalog.AK_TOOL, 1.0) == "Brushes" && r.controls("Pad 3").is_empty()
     assert r.m.song.device(id) is .Some(d) && r.m.pad_names(d)[..3] == ["Kick", "Stick", "Snare"]
     r.press_button("Next")
     assert r.m.song.device(id) is .Some(d) && catalog.preset(catalog.ACOUSTIC_KIT, 1) is .Some(p) && d.params == p.values

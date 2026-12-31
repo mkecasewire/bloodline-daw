@@ -1,0 +1,34 @@
+/// The piano in a song.
+namespace engine
+
+test "a song on the piano with its pedal is the same in every block size, so its freeze and its export are what was heard" {
+    let chords = [note(3, 3000, 48), note(3, 3000, 60), note(3, 3000, 64), note(3, 3000, 67), note(9000, 12_000, 60), note(9000, 12_000, 65)]
+    let words = with_devices(with_notes(plan([1.0], []), chords), [(9.0, 0.0, catalog.PIANOFORTE)])
+    let once: (Vec<f32>, Vec<f32>) = ([], [])
+    for pedal in [0.0f64, 1.0] {
+        words[settings_at(1) + catalog.PF_PEDAL.to_u64()] = pedal
+        for block in [128u64, 501, 4096] {
+            let e = open()
+            assert e.set_plan(words) == PLAN_OK && e.play(0.0)
+            let heard = render(mut e, 24_000, block)
+            if block == 128 {
+                assert loudest(heard.0[2000..3000]) > 0.05 && loudest(heard.0[9000..12_000]) > 0.05
+                once = move heard
+            } else { assert heard == once }
+        }
+    }
+    // The keys were let go long ago, and the pedal holds.
+    assert loudest(once.0[20_000..]) > 0.02
+}
+
+test "a chord played by hand on the piano rings while the pedal is down, and rendering allocates nothing" {
+    let e = open()
+    assert e.set_plan(with_devices(plan([1.0], []), [(9.0, 0.0, catalog.PIANOFORTE)])) == PLAN_OK
+    assert e.pedal(1, 1.0)
+    for key in [48u32, 60, 64] { press(mut e, key) }
+    assert render_without_heap(mut e, 100) == 12_800
+    for key in [48u32, 60, 64] { assert e.play_live(1, key, 0.0, false) }
+    assert loudest(render(mut e, 24_000, 128).0[20_000..]) > 0.02
+    assert e.pedal(1, 0.0)
+    assert silent(render(mut e, 96_000, 128).0[90_000..])
+}

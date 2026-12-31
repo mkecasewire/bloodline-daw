@@ -1,0 +1,60 @@
+/// Tests for the details of the song. All names and codes are made up.
+namespace session
+
+priv fn some_details() -> SongDetails {
+    SongDetails {
+        title: "Nacht 月光", artist: "Zoë", album: "Première", number: 3, composer: "Øyvind", lyricist: "Анна", year: "2026"
+        genre: "Folk", language: "German", copyright: "2026 Zoë", isrc: "qz-a1b-26-00042", explicit: .Some(false)
+    }
+}
+
+test "details of a song are tidied, undone and done again" {
+    let s = Session.new()
+    let before = s.save()
+    assert !before.contains("details")
+    assert s.set_song_details(SongDetails { genre: "  Folk\n\u{1}rock ", copyright: "é".repeat(150), ..some_details() })
+    let .Some(d) = s.project().details.clone() else { fail NotFound {} }
+    assert d.isrc == "QZA1B2600042" && d.genre == "Folk  rock" && d.copyright == "é".repeat(100) && d.title == "Nacht 月光"
+    assert s.set_song_details(SongDetails { explicit: .Some(true), ..d.clone() })
+    assert s.undo() && s.project().details == .Some(d.clone())
+    assert s.undo() && s.project().details.is_none() && s.save() == before
+    assert s.redo() && s.project().details == .Some(d)
+    assert s.set_song_details(SongDetails {}) && s.project().details.is_none()
+}
+
+test "a wrong ISRC is refused and changes nothing" {
+    let s = Session.new()
+    let before = s.save()
+    for code in ["QZA1B260004", "QZA1B26000421", "1ZA1B2600042", "QZA1B26O0042", "QZÄ1B260042", "月月月月", "-"] {
+        assert isrc_of(code).is_none() && !s.set_song_details(SongDetails { isrc: code.clone() })
+    }
+    assert !s.set_song_details(SongDetails { year: "26" }) && !s.set_song_details(SongDetails { number: MAX_SONG_NUMBER + 1 })
+    assert s.save() == before && !s.undo()
+}
+
+test "details of a song are saved, an old song opens, and damaged ones are refused" {
+    let s = Session.new()
+    let old = s.save().replace("\"version\":$VERSION", "\"version\":115")
+    assert s.set_song_details(some_details())
+    let kept = s.project().details.clone()
+    let saved = s.save()
+    let copy = Session.new()
+    copy.load(std.bytes.of_str(saved))?
+    assert copy.project().details == kept && copy.save() == saved
+    for (from, to) in [
+        ("QZA1B2600042", "QZA1B26000"), ("QZA1B2600042", "qza1b2600042"), ("\"year\":\"2026\"", "\"year\":\"20x6\""), ("\"number\":3", "\"number\":10000")
+        ("\"Folk\"", "\"Fo\\nlk\""), ("\"Folk\"", "\"${"x".repeat(MAX_NAME + 1)}\""), ("\"Folk\"", "\" Folk\""),
+    ] {
+        assert saved.contains(from) && load_reason(mut copy, saved.replace(from, to)) == "invalid details of the song"
+    }
+    assert copy.save() == saved
+    copy.load(std.bytes.of_str(old))?
+    assert copy.project().details.is_none()
+}
+
+test "a template keeps the artist but no title, number or ISRC" {
+    let s = Session.new()
+    assert s.set_song_details(some_details()) && s.make_template("Mine", true)
+    let .Some(d) = s.project().details.clone() else { fail NotFound {} }
+    assert d.artist == "Zoë" && d.title.is_empty() && d.number == 0 && d.isrc.is_empty()
+}

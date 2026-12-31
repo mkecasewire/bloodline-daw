@@ -162,7 +162,7 @@ pub fn Model.pad_name(m: Model, index: u64) -> str {
     if m.chord_pads.shapes[index].bass == 2 {
         c.bass = (pad_pitches(c, m.chord_pads.shapes[index])[0] % 12).to_u32()
     }
-    c.text()
+    m.chord_text(c)
 }
 
 /// Whether a point lies on the panel.
@@ -263,7 +263,7 @@ pub fn draw_pad_drop(mut v: ui.View<Msg>, m: Model) {
     let from = std.f64.max(0.0, m.x_of(beat))
     let to = std.f64.min(m.timeline_w(), m.x_of(beat + m.bars().at(beat)))
     if tall <= 0.0 || to <= from { return }
-    block(mut v, m.timeline_x() + from, top, to - from, tall, rgb(ON).with_alpha(0.35))
+    picked_span(mut v, from, to, m.timeline_x(), m.timeline_w(), top, tall, rgb(ON).with_alpha(0.35))
     write(mut v, m.pad_name(index), m.timeline_x() + from + 6.0, top + 3.0, std.f64.max(0.0, to - from - 8.0), 14.0, TEXT, ui.Font.sized(11.0, 0))
 }
 
@@ -283,7 +283,7 @@ priv fn draw_pads_panel(mut v: ui.View<Msg>, m: Model) {
     let x = m.chord_pads
     let silent = m.live_track() == 0
     let small = ui.Font.sized(11.0, 0)
-    let key = "Chords of ${key_words(m.pads_key())}"
+    let key = "Chords of ${m.key_words(m.pads_key())}"
     write(mut v, key, 12.0, 13.0, 190.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
     write(mut v, m.live_words(), 206.0, 14.0, CHORD_PADS_W - 218.0 - if silent { 90.0 } else { 0.0 }, 14.0, DIM_TEXT, small)
     // Text painted after a control does not show.
@@ -312,7 +312,7 @@ priv fn draw_pads_panel(mut v: ui.View<Msg>, m: Model) {
             v.space()
             if m.last.some && !m.taking() { button(mut v, "keep", "Keep what I just played", .Plain, 140.0, 24.0, false, Msg.KeepPlayed { act: .Ask }) }
             else if !m.live_play.midi { button(mut v, "midi", "Use a MIDI keyboard", .Plain, 130.0, 24.0, false, Msg.Live { msg: .UseMidi }) }
-            button(mut v, "close", "Close", .Plain, 54.0, 24.0, false, Msg.ChordPads { msg: .Toggle })
+            close_button(mut v, "the chord pads", "Close", 54.0, 24.0, Msg.ChordPads { msg: .Toggle })
         }
     }
 }
@@ -324,11 +324,11 @@ priv fn draw_chord_pad(mut v: ui.View<Msg>, m: Model, index: u64, left: f64, top
     let pad = ui.Insets { left: left.to_f32(), top: top.to_f32(), right: 0.0, bottom: 0.0 }
     v.stack_at("pad", index, ui.Box { w: .Fill, h: .Fill, pad }) { mut v =>
         v.stack("face", ui.Box { w: px(CHORD_PAD_W), h: px(CHORD_PAD_H) }) { mut v =>
-            block(mut v, 0.0, 0.0, CHORD_PAD_W, CHORD_PAD_H, rgb(if chosen { ON } else { BUTTON_EDGE }))
+            block(mut v, 0.0, 0.0, CHORD_PAD_W, CHORD_PAD_H, rgb(if chosen { LINK } else { BUTTON_EDGE }))
             let edge = if chosen { 2.0 } else { 1.0 }
-            block(mut v, edge, edge, CHORD_PAD_W - 2.0 * edge, CHORD_PAD_H - 2.0 * edge, rgb(if held { ON } else { WHITE }))
-            write(mut v, PAD_KEYS[index], 5.0, 4.0, 14.0, 13.0, if held { WHITE } else { DIM_TEXT }, ui.Font.sized(10.5, 0))
-            write(mut v, name, 1.0, 19.0, CHORD_PAD_W - 2.0, 17.0, if held { WHITE } else { TEXT }, ui.Font.aligned(if name.len() > 6 { 11.0 } else { 13.0 }, ui.FACE_SEMIBOLD, .Center))
+            block(mut v, edge, edge, CHORD_PAD_W - 2.0 * edge, CHORD_PAD_H - 2.0 * edge, rgb(if held { LINK } else { WHITE }))
+            write(mut v, PAD_KEYS[index], 5.0, 4.0, 14.0, 13.0, if held { ON_LINK } else { DIM_TEXT }, ui.Font.sized(10.5, 0))
+            write(mut v, name, 1.0, 19.0, CHORD_PAD_W - 2.0, 17.0, if held { ON_LINK } else { TEXT }, ui.Font.aligned(if name.len() > 6 { 11.0 } else { 13.0 }, ui.FACE_SEMIBOLD, .Center))
             let clear = invisible(mut v)
             v.button_box("press", "Pad ${index + 1}: $name", .Fill, .Fill, clear, Msg.ChordPads { msg: .Tap { index } })
             v.describe(if chosen { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "${if index < OWN_PADS { "In the key" } else { "Borrowed" }}. Key ${PAD_KEYS[index]}")

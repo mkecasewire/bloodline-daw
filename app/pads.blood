@@ -6,9 +6,9 @@ namespace app;
 @derive(Copy, Eq)
 pub enum BoxPad { Cell, Row, Stop, StopAll, BackAll, Capture, Play, Halt, Record, Loop, Up, Down, Left, Right, Fill, Teach, Repeat, Slower, Faster }
 
-/// Most rows and tracks that boxes can reach at once.
 /// Rows that the number keys reach.
 priv const ROW_KEYS: u64 = 10
+/// Most rows and tracks that boxes can reach at once.
 priv const PAD_REACH: u64 = 32
 
 /// Assigning in the panel: name in the parameter key, label and what it is.
@@ -151,7 +151,7 @@ pub fn draw_pad_frame(mut v: ui.View<Msg>, m: Model) {
     v.col("pad-frame", ui.Box { w: .Fill, h: .Fill }) { mut v =>
         let _ = v.paint_rect(ui.PaintRect {
             at: ui.Rect.new(x.to_f32(), y.to_f32(), w.to_f32(), h.to_f32())
-            fill: ui.Color.clear(), border_w: 2.0, border_color: rgb(ON)
+            fill: ui.Color.clear(), border_w: 2.0, border_color: rgb(LINK)
         })
     }
 }

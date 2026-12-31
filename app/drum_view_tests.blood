@@ -97,7 +97,7 @@ test "every setting of every pad can be reached and stays in the window" {
                 r.redraw()
                 for k in 0..catalog.PAD_PARAMS {
                     let .Some(p) = catalog.param(catalog.DRUMS, k) else { continue }
-                    for (x, y, cw, ch) in r.controls(p.name) {
+                    for (x, y, cw, ch) in r.controls(if k == 10 || k == 12 { switch_of(catalog.DRUMS, .Some(k)) } else { p.name }) {
                         // One of the views has the name of a setting.
                         if y < r.m.dock_top() || p.name == "Layers" && x < r.m.column_w() { continue }
                         assert x >= r.m.column_w() && x + cw <= w && y + ch <= h - STATUS_H && cw >= 24.0 && ch >= 20.0
@@ -105,9 +105,8 @@ test "every setting of every pad can be reached and stays in the window" {
                     }
                 }
             }
-            // The two switches are named by what they are set to.
             let hidden = [k for k in 0..catalog.PAD_PARAMS if catalog.param(catalog.DRUMS, k) is .Some(p) && !seen.contains(p.name)]
-            assert hidden == [10u32, 12]
+            assert hidden.is_empty()
         }
     }
 }
@@ -122,11 +121,10 @@ test "choices and switches of a pad set what they say" {
         assert drum_value(r, 2, k) == value
         one_step(mut r, before)
     }
-    assert r.controls("Off").len() == 3
-    press_on(mut r, "Off", 1)
+    press_on(mut r, switch_of(catalog.DRUMS, .Some(12)), 0)
     assert drum_value(r, 2, 12) == 1.0
     one_step(mut r, before)
-    press_on(mut r, "Off", 2)
+    press_on(mut r, switch_of(catalog.DRUMS, .Some(10)), 0)
     assert drum_value(r, 2, 10) == 1.0
     one_step(mut r, before)
 }
@@ -330,7 +328,7 @@ test "a border is dragged, moved by keys and shared evenly again, one undo step 
     r.key(0, UP_KEY)
     assert first_borders(r) == [43, 86]
     one_step(mut r, before)
-    press_on(mut r, "Off", 0)
+    press_on(mut r, setting_switch_name(catalog.kind_name(catalog.DRUMS) ?? "", "Soft blend"), 0)
     assert session.pad_blends(pads_device(r), 0) && first_borders(r) == [43, 85]
     one_step(mut r, before)
     r.drag(0, (x, y), (x - 0.25 * (LAYERS_W - 2.0), y))
@@ -371,7 +369,7 @@ test "the buttons above a drum machine or a synth lie side by side, also at the 
         if both { r.press_button("Settings B") }
         let end = 0.0
         let ends: Vec<str> = []
-        for name in ["Notes", "Keyboard", "Make a sampled copy…", "Settings A", "Settings B", "Copy B to A", "Reset settings", "Add a layer", "Close"] {
+        for name in ["Notes", "Keyboard", "Make a sampled copy…", "Settings A", "Settings B", "Copy B to A", "Reset settings", "Add a layer", "Close the instrument"] {
             for (x, y, cw, _) in r.controls(name) {
                 if y < r.m.dock_top() || y > r.m.dock_top() + TABS_H { continue }
                 if x < end - 1.5 { ends.push("$name by ${end - x}") }

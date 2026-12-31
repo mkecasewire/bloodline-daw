@@ -21,8 +21,8 @@ can be changed, so that no work ends up in the wrong song. Press **Cancel** to g
 
 ## Try a variant
 
-Try a new chorus without losing the first one. Click **Variants** at the top of a wide window,
-or open **Earlier versions…** and click **Try a variant…**. Give the new variant a short name
+Try a new chorus without losing the first one. Choose **Project › Earlier versions…** and click **Try a variant…**,
+or click **Variants** at the top of a very wide window. Give the new variant a short name
 and click **Try a variant**. Your first arrangement stays under **Original**. Make your changes
 in the new one. Up to four variants share the recordings in this browser.
 
@@ -85,7 +85,7 @@ Shortcuts, colours and the like belong to one browser. Take them along in a file
 3. Tick what you want and click **Bring in**. Each line says what it would replace. If you made something of your own there, such as
    other shortcuts, its line starts without a tick. What you leave out stays as it is.
 
-The file has your shortcuts, theme, own colours, size and language, the heights of the editors, favourites, the metronome, controllers,
+The file has your shortcuts, theme, own colours, size, language and names of notes, the heights of the editors, favourites, the metronome, controllers,
 grooves, names of keys, and your own sounds and templates with their recordings. Sounds, templates, grooves and names of keys join the
 ones you have.
 
