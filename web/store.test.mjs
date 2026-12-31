@@ -1783,7 +1783,7 @@ test('steps that an interrupted save left behind do not hide unused recordings',
   assert.equal((await s.space()).songs[0].unused, 4)
 })
 
-test('the song is written before its steps, and closing after any request leaves both, one or neither, never a wrong pair', async () => {
+test('closing after any request leaves a song with its own steps, the new ones or those from before', async () => {
   let seen = new Set()
   for (let step = 1; step < 40; step++) {
     const env = browser()
@@ -1800,12 +1800,12 @@ test('the song is written before its steps, and closing after any request leaves
     const [json, steps] = [await next.project(), await next.steps()]
     const name = JSON.parse(new TextDecoder().decode(json)).project.name
     assert.equal(name, saved ? 'second' : 'first', `step ${step}`)
-    if (steps) assert.deepEqual(steps.json, kept(name), `step ${step}`)
+    assert.deepEqual(steps?.json, kept(name), `step ${step}`)
     assert.deepEqual(await next.sample(2), audio(2))
     seen.add(`${name} ${!!steps}`)
     if (!crashed) break
   }
-  assert.deepEqual(seen, new Set(['first true', 'second false', 'second true']))
+  assert.deepEqual(seen, new Set(['first true', 'second true']))
 })
 
 test('without room, steps go before anything else, and failing to keep them is no error', async () => {
@@ -1828,3 +1828,33 @@ test('without room, steps go before anything else, and failing to keep them is n
   assert.equal((await s.versions()).length, 1)
   assert.deepEqual([await s.project(), env.messages], [song('third'), []])
 })
+
+test('steps come along when a page closes before its last change is stored, the nearest ones if there is little room', async () => {
+  const stored = new Map()
+  let most = Infinity
+  globalThis.localStorage = {
+    getItem: (key) => stored.get(key) ?? null, removeItem: (key) => stored.delete(key),
+    setItem(key, text) {
+      if (text.length > most) throw new DOMException('full', 'QuotaExceededError')
+      stored.set(key, text)
+    },
+  }
+  const many = (n) => encodeSteps({ version: 1, undos: Array.from({ length: n }, (_, i) => ({ name: `step ${i}` })), redos: [], lists: [], texts: [] })
+  const env = browser()
+  let s = await env.open()
+  await s.saveProject(song('first'), undefined, many(1))
+  s.leave(song('last'), undefined, many(40))
+  s = await env.open()
+  assert.deepEqual([await s.project(), (await s.steps()).json, stored.size], [song('last'), many(40), 0])
+  most = 400
+  s.leave(song('later'), undefined, many(40))
+  s = await env.open()
+  assert.deepEqual([await s.project(), (await s.steps()).json], [song('later'), many(10)])
+  // Those of another song, as an older page would leave them, are not used.
+  s.leave(song('mine'), undefined, many(2))
+  stored.set('bloodline.left', new TextDecoder().decode(song('other')))
+  s = await env.open()
+  assert.deepEqual([await s.project(), await s.steps()], [song('other'), undefined])
+  delete globalThis.localStorage
+})
+const encodeSteps = (value) => new TextEncoder().encode(JSON.stringify(value))
