@@ -1,0 +1,158 @@
+/// MIDI timecode: the choices beside the MIDI clock on the Sync page, and how a place in the song is written as timecode.
+namespace app;
+
+/// Changes to what is sent and followed. See `Timecode`.
+pub enum TimecodeMsg {
+    Use { on: bool }
+    Rate { rate: u32 }
+    Type { change: ui.FieldChange }
+    Tidy
+}
+
+/// Whether timecode leads instead of the MIDI clock, its rate as MIDI numbers them, and the time at the start of the song.
+pub struct Timecode {
+    pub on: bool = false
+    /// 0 is 24 frames a second, 1 is 25, 2 is 29.97 with dropped numbers and 3 is 30.
+    pub rate: u32 = 1
+    /// Hours, minutes, seconds and frames.
+    pub start: [u64; 4] = [1, 0, 0, 0]
+    pub field: ui.TextField = ui.TextField {}
+    pub wrong: bool = false
+}
+
+pub const TIMECODE_H: f64 = 82.0
+priv const TIMECODE_RATES: [str; 4] = ["24", "25", "29.97 drop", "30"]
+priv const DROP_RATE: u32 = 2
+
+priv fn timecode_count(rate: u32) -> u64 { match rate { 0 => 24, 1 => 25, _ => 30 } }
+
+/// Frames in a real second.
+pub fn timecode_fps(rate: u32) -> f64 { if rate == DROP_RATE { 30000.0 / 1001.0 } else { timecode_count(rate).to_f64() } }
+
+/// Frames since midnight. At 29.97 the numbers 0 and 1 are left out in every minute but each tenth.
+pub fn timecode_frames(t: [u64; 4], rate: u32) -> u64 {
+    let minutes = t[0] * 60 + t[1]
+    let all = (minutes * 60 + t[2]) * timecode_count(rate) + t[3]
+    if rate == DROP_RATE { all - 2 * (minutes - minutes / 10) } else { all }
+}
+
+/// The time of a frame counted from midnight, where the next day begins again at 0.
+pub fn timecode_at(frame: u64, rate: u32) -> [u64; 4] {
+    let count = timecode_count(rate)
+    let n = frame % timecode_frames([24, 0, 0, 0], rate)
+    if rate == DROP_RATE {
+        let rest = n % 17982
+        n += n / 17982 * 18 + (if rest >= 2 { (rest - 2) / 1798 * 2 } else { 0 })
+    }
+    let seconds = n / count
+    [seconds / 3600, seconds / 60 % 60, seconds % 60, n % count]
+}
+
+/// As it is read on machines; a semicolon stands for dropped numbers.
+pub fn timecode_text(t: [u64; 4], rate: u32) -> str {
+    "${two_digits(t[0])}:${two_digits(t[1])}:${two_digits(t[2])}${if rate == DROP_RATE { ";" } else { ":" }}${two_digits(t[3])}"
+}
+
+/// The timecode at a second of the song.
+pub fn Timecode.text_at(t: Timecode, second: f64) -> str {
+    if !second.is_finite() { return "" }
+    let frames = std.f64.round(std.f64.clamp(second, 0.0, 1000000.0) * timecode_fps(t.rate)).to_u64()
+    timecode_text(timecode_at(timecode_frames(t.start, t.rate) + frames, t.rate), t.rate)
+}
+
+/// Whether the ruler with the time shows timecode.
+pub fn Sync.shows_timecode(s: Sync) -> bool { s.on && s.code.on }
+
+// The nearest time that exists at this rate.
+priv fn timecode_fitted(t: [u64; 4], rate: u32) -> [u64; 4] {
+    let frame = std.num.min(t[3], timecode_count(rate) - 1)
+    let dropped = rate == DROP_RATE && t[1] % 10 != 0 && t[2] == 0 && frame < 2
+    [t[0], t[1], t[2], if dropped { 2 } else { frame }]
+}
+
+/// Reads four numbers with colons, semicolons or points between them. None for a time that no day has.
+pub fn timecode_parsed(text: str, rate: u32) -> Option<[u64; 4]> {
+    let parts = [p.clone() for p in text.trim().replace(";", ":").replace(".", ":").split(":")]
+    if parts.len() != 4 { return .None }
+    let out: [u64; 4] = [0, 0, 0, 0]
+    let most: [u64; 4] = [24, 60, 60, timecode_count(rate)]
+    for i in 0..4 {
+        if parts[i].is_empty() || parts[i].len() > 2 { return .None }
+        out[i] = std.num.parse_u64(parts[i]) catch { std.Malformed { .. } | std.Overflow { .. } => return .None }
+        if out[i] >= most[i] { return .None }
+    }
+    .Some(timecode_fitted(out, rate))
+}
+
+/// Takes the choices as the host kept them. False, and no change, if they make no sense.
+pub fn Timecode.take(mut t: Timecode, on: bool, rate: u32, start: str) -> bool {
+    if rate > 3 { return false }
+    let .Some(from) = timecode_parsed(start, rate) else { return false }
+    // The answer to what was just typed leaves the text as it is.
+    if t.field.value.is_empty() || from != t.start || rate != t.rate { t.field.set(timecode_text(from, rate)) }
+    t.on = on
+    t.rate = rate
+    t.start = from
+    true
+}
+
+/// Carries out a change on the Sync page.
+pub fn on_timecode(mut m: Model, move msg: TimecodeMsg) {
+    match move msg {
+        .Use { on } => m.sync.code.on = on
+        .Rate { rate } => {
+            if rate > 3 { return }
+            m.sync.code.rate = rate
+            m.sync.code.start = timecode_fitted(m.sync.code.start, rate)
+            m.sync.code.wrong = false
+            m.sync.code.field.set(timecode_text(m.sync.code.start, rate))
+        }
+        .Type { change } => {
+            let _ = m.sync.code.field.apply_change(change)
+            let read = timecode_parsed(m.sync.code.field.value, m.sync.code.rate)
+            m.sync.code.wrong = read.is_none()
+            let .Some(start) = read else { return }
+            if start == m.sync.code.start { return }
+            m.sync.code.start = start
+        }
+        .Tidy => {
+            m.sync.code.wrong = false
+            m.sync.code.field.set(timecode_text(m.sync.code.start, m.sync.code.rate))
+            return
+        }
+    }
+    m.ask(SYNC_APPLY, 0.0)
+}
+
+priv fn timecode_msg(move msg: TimecodeMsg) -> Msg { Msg.Sync { msg: .Timecode { msg: move msg } } }
+
+priv fn timecode_pick(mut v: ui.View<Msg>, key: str, label: str, on: bool, w: f64, move msg: TimecodeMsg) {
+    button(mut v, key, label, if on { .On } else { .Plain }, w, 24.0, false, timecode_msg(move msg))
+    v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+}
+
+/// Draws the choice between clock and timecode at `x`, and the rate and start time below it.
+pub fn draw_timecode(mut v: ui.View<Msg>, t: Timecode, x: f64, y: f64) {
+    if t.on {
+        write(mut v, "Frames a second", x, y + 37.0, 110.0, 14.0, TEXT, ui.Font.sized(11.0, 0))
+        write(mut v, "Song starts at", x, y + 65.0, 110.0, 14.0, TEXT, ui.Font.sized(11.0, 0))
+        if t.wrong { write(mut v, "Write it as 01:00:00:00.", x + 224.0, y + 65.0, 150.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0)) }
+    }
+    placed(mut v, "sync-kind", x + 110.0, y) { mut v => v.row("row", ui.Box { h: px(24.0), gap: 4.0 }) { mut v =>
+        timecode_pick(mut v, "clock", "MIDI clock", !t.on, 84.0, .Use { on: false })
+        timecode_pick(mut v, "code", "MIDI timecode", t.on, 100.0, .Use { on: true })
+    } }
+    if !t.on { return }
+    placed(mut v, "sync-rate", x + 110.0, y + 32.0) { mut v => v.row("row", ui.Box { h: px(24.0), gap: 4.0 }) { mut v =>
+        for i in 0..4 { v.col_ix(i, ui.Box { w: .Hug, h: .Hug }) { mut v =>
+            timecode_pick(mut v, "rate", TIMECODE_RATES[i], t.rate.to_u64() == i, if i == 2 { 78.0 } else { 40.0 }, .Rate { rate: i.to_u32() })
+        } }
+    } }
+    placed(mut v, "sync-start", x + 110.0, y + 60.0) { mut v =>
+        let style = v.style(ui.Style { bg: .Some(rgb(WHITE)), border_w: 1.0, border: .Some(rgb(if t.wrong { RED } else { RULE })), corners: .Sharp, color: .Some(rgb(TEXT)), pad: ui.Insets.xy(6.0, 0.0) })
+        let spec = ui.FieldSpec { w: px(104.0), h: px(24.0), style, font: .Some(ui.Font.sized(12.0, ui.FACE_MONO)) }
+        v.text_field("time", "Timecode at the start of the song", t.field, spec, |move change| timecode_msg(.Type { change }))
+        v.on_key(.Enter, ui.Mods {}, timecode_msg(.Tidy))
+        v.on_key(.Escape, ui.Mods {}, Msg.Escape)
+    }
+}

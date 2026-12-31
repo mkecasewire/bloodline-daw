@@ -140,7 +140,7 @@ priv fn harmonics_colour(mut v: ui.View<Msg>, m: Model, x: session.Device, colou
             let left = 1.0 + each * (place - 0.5)
             let tall = (h - 6.0) * (1.0 + 20.0 * std.f64.log10(std.f64.max(1e-9, level)) / HARMONICS_RANGE)
             if left + each > HARMONICS_W - 1.0 || tall < 1.0 { continue }
-            block(mut v, left, h - 1.0 - tall, std.f64.floor(each) - 2.0, tall, rgb(if !x.on { RULE } else if n % 2 == 1 { ON } else { FILL }))
+            block(mut v, left, h - 1.0 - tall, std.f64.floor(each) - 2.0, tall, rgb(if !x.on { RULE } else if n % 2 == 1 { LINK } else { FILL }))
         }
         let (left, top) = m.harmonics_square(x, colour, h)
         picture_handle(mut v, m, x.id, 0, left, top, even, bright, wide, high)
@@ -473,7 +473,7 @@ priv fn drone_lane(mut v: ui.View<Msg>, m: Model, x: session.Device, layer: u64,
             for i in 0..columns {
                 let half = std.f64.max(0.5, (h / 2.0 - 3.0) * drone_level(x.params, layer, DRONE_SHOWN * i.to_f64() / columns.to_f64()))
                 let left = (3.0 + step * i.to_f64()).to_f32()
-                c.line(ui.canvas.Pt.new(left, (h / 2.0 - half).to_f32()), ui.canvas.Pt.new(left, (h / 2.0 + half).to_f32()), ui.canvas.StrokeStyle { width: step.to_f32(), ink: rgb(if x.on { ON } else { RULE }) })
+                c.line(ui.canvas.Pt.new(left, (h / 2.0 - half).to_f32()), ui.canvas.Pt.new(left, (h / 2.0 + half).to_f32()), ui.canvas.StrokeStyle { width: step.to_f32(), ink: rgb(if x.on { LINK } else { RULE }) })
             }
         })
     }
@@ -540,7 +540,7 @@ priv fn reed_picture(mut v: ui.View<Msg>, m: Model, x: session.Device, h: f64) {
         paper(mut v, REEDS_W, h)
         for i in 0..4u64 {
             let tall = if ranks[i] == 0.0 { 2.0 } else { std.f64.max(4.0, (floor - 6.0) * ranks[i] * (0.08 + 0.92 * m.travel_now(x, catalog.REEDBOX_BELLOWS))) }
-            block(mut v, places[i], floor - tall, REEDS_TONGUE_W, tall, rgb(if x.on && ranks[i] > 0.0 { ON } else { RULE }))
+            block(mut v, places[i], floor - tall, REEDS_TONGUE_W, tall, rgb(if x.on && ranks[i] > 0.0 { LINK } else { RULE }))
         }
         for (left, w, name) in [(1.0f64, 50.0f64, "Low"), (middle, REEDS_NEAR + REEDS_TONGUE_W, "Middle"), (REEDS_W - 51.0, 50.0, "High")] { write(mut v, name, left, floor + 1.0, w, 14.0, TEXT, ui.Font.aligned(11.0, 0, .Center)) }
     }
@@ -709,7 +709,7 @@ priv fn newer_columns(mut v: ui.View<Msg>, m: Model, x: session.Device, first: u
             let (at, zero) = column_span(x, first + i)
             let (from, to) = (std.f64.round((h - 4.0) * std.f64.min(at, zero)), std.f64.round((h - 4.0) * std.f64.max(at, zero)))
             let left = std.f64.round(1.0 + each * i.to_f64())
-            block(mut v, left, h - 2.0 - std.f64.max(to, from + 2.0), std.f64.round(1.0 + each * (i + 1).to_f64()) - left - 1.0, std.f64.max(2.0, to - from), rgb(m.control_ink(.Some(m.setting_control(id, first + i)), if x.on { ON } else { RULE })))
+            block(mut v, left, h - 2.0 - std.f64.max(to, from + 2.0), std.f64.round(1.0 + each * (i + 1).to_f64()) - left - 1.0, std.f64.max(2.0, to - from), rgb(m.control_ink(.Some(m.setting_control(id, first + i)), if x.on { LINK } else { RULE })))
         }
         v.row("press", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: 1.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
             for i in 0..count { v.row_at("column", i.to_u64(), ui.Box { w: px(each), h: .Fill }) { mut v =>
