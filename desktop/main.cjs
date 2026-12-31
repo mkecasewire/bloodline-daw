@@ -5,6 +5,7 @@ const { existsSync } = require('node:fs')
 const { join, resolve, sep } = require('node:path')
 const { pathToFileURL } = require('node:url')
 
+const linux = process.platform === 'linux' && require('./linux.cjs')
 const ORIGIN = 'bloodline://app'
 // Packed, the site lies beside the program. Otherwise it is the build of this checkout.
 const SITE = app.isPackaged ? join(process.resourcesPath, 'site') : resolve(__dirname, '../dist')
@@ -14,6 +15,8 @@ const ALLOWED = new Set(['media', 'midi', 'midiSysex', 'speaker-selection', 'per
 // Songs are large: they belong in the local folder of the user and not in the one that some networks copy at every sign-in.
 if (process.env.BLOODLINE_DATA) app.setPath('userData', resolve(process.env.BLOODLINE_DATA))
 else if (process.platform === 'win32' && process.env.LOCALAPPDATA) app.setPath('userData', join(process.env.LOCALAPPDATA, 'Bloodline', 'data'))
+
+if (linux) linux.prepare(app, process.env)
 
 protocol.registerSchemesAsPrivileged([{ scheme: 'bloodline', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, codeCache: true } }])
 
@@ -51,7 +54,10 @@ function open() {
     // The song plays on while the window is hidden.
     webPreferences: { preload: join(__dirname, 'preload.cjs'), sandbox: true, contextIsolation: true, backgroundThrottling: false, spellcheck: false, devTools: false },
   }))
-  window.once('ready-to-show', () => window.show())
+  window.once('ready-to-show', () => {
+    window.show()
+    if (linux && app.isPackaged && !process.env.BLOODLINE_DATA) linux.startupNotice(app, window, dialog)
+  })
   window.on('closed', () => { window = undefined })
   const page = window.webContents
   page.on('will-navigate', (event) => { if (!ours(event.url)) event.preventDefault() })
@@ -60,6 +66,7 @@ function open() {
     if (/^https:\/\//.test(url)) shell.openExternal(url)
     return { action: 'deny' }
   })
+  protocol.handle('bloodline', require('./companion.cjs')(app, answer, serve, () => window?.webContents))
   window.loadURL(`${ORIGIN}/`)
 }
 
@@ -71,12 +78,18 @@ else {
   })
   app.on('window-all-closed', () => app.quit())
   app.whenReady().then(() => {
-    protocol.handle('bloodline', require('./companion.cjs')(app, answer, serve, () => window?.webContents))
     const { defaultSession } = session
     defaultSession.setPermissionRequestHandler((page, name, done) => done(ours(page?.getURL()) && ALLOWED.has(name)))
     defaultSession.setPermissionCheckHandler((page, name, origin) => ours(origin.replace(/\/$/, '')) && ALLOWED.has(name))
     answer('about', () => ({ version: app.getVersion(), system: process.platform }))
-    answer('copies', require('./copies.cjs').createCopies({ app, dialog, shell }))
+    const folders = linux ? {
+      dialog: {
+        showOpenDialog: options => dialog.showOpenDialog(window, options),
+        showMessageBox: options => dialog.showMessageBox(window, options),
+      },
+      shell: { showItemInFolder: file => linux.reveal(file, shell) },
+    } : { dialog, shell }
+    answer('copies', require('./copies.cjs').createCopies({ app, ...folders }))
     open()
   })
 }

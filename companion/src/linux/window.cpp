@@ -13,6 +13,7 @@
 #include <clocale>
 #include <csignal>
 #include <cstring>
+#include <cstdlib>
 #include <dlfcn.h>
 #include <fcntl.h>
 #include <set>
@@ -33,12 +34,12 @@ static const char* const NAME = "Bloodline Companion";
 	X (gtk_label_set_line_wrap) X (gtk_label_set_markup) X (gtk_label_set_max_width_chars) X (gtk_label_set_text) X (gtk_label_set_xalign) \
 	X (gtk_label_set_yalign) X (gtk_main) X (gtk_main_quit) X (gtk_message_dialog_format_secondary_text) X (gtk_message_dialog_new) \
 	X (gtk_toggle_button_get_active) X (gtk_toggle_button_set_active) X (gtk_widget_destroy) X (gtk_widget_get_visible) \
-	X (gtk_widget_get_window) X (gtk_widget_hide) X (gtk_widget_show) \
+	X (gtk_widget_realize) X (gtk_widget_get_window) X (gtk_widget_hide) X (gtk_widget_show) \
 	X (gtk_widget_set_sensitive) X (gtk_widget_set_size_request) X (gtk_widget_show_all) X (gtk_window_deiconify) X (gtk_window_new) \
 	X (gtk_window_present) X (gtk_window_set_focus_on_map) X (gtk_window_set_keep_above) X (gtk_window_set_position) \
 	X (gtk_window_set_resizable) X (gtk_window_set_title) X (gtk_window_set_transient_for) X (gtk_window_set_urgency_hint) \
 	X (gtk_window_stick) X (gtk_window_unstick) \
-	X (XDefaultRootWindow) X (XInternAtom) X (XSendEvent)
+	X (XSetTransientForHint) X (XDefaultRootWindow) X (XInternAtom) X (XSendEvent)
 
 static struct Toolkit {
 #define MEMBER(name) decltype (&::name) name;
@@ -121,17 +122,24 @@ static int run_dialog (GtkWidget* dialog, bool page) {
 	guard.watch (dialog);
 	if (gtk.gtk_widget_get_visible (window)) gtk.gtk_window_set_transient_for (one, GTK_WINDOW (front));
 	else gtk.gtk_window_set_position (one, GTK_WIN_POS_CENTER);
-	if (page) {
+	// In the installed program the real owner is Electron, not the hidden GTK window.
+	auto* owner = std::getenv ("BLOODLINE_X11_PARENT");
+	auto parent = owner ? std::strtoul (owner, nullptr, 10) : 0;
+	if (parent) {
+		gtk.gtk_widget_realize (dialog);
+		auto* display = gtk.gdk_x11_display_get_xdisplay (gtk.gdk_display_get_default ());
+		gtk.XSetTransientForHint (display, gtk.gdk_x11_window_get_xid (gtk.gtk_widget_get_window (dialog)), parent);
+	} else if (page) {
 		put_above (true);
 		gtk.gtk_window_set_focus_on_map (one, FALSE);
 		gtk.gtk_window_set_urgency_hint (one, TRUE);
 	}
-	gtk.gtk_window_set_keep_above (one, TRUE);
+	if (!parent) gtk.gtk_window_set_keep_above (one, TRUE);
 	auto* before = front;
 	front = dialog;
 	int answer = gtk.gtk_dialog_run (GTK_DIALOG (dialog));
 	front = before;
-	if (page) put_above (code_shown);
+	if (page && !parent) put_above (code_shown);
 	return answer;
 }
 
@@ -341,7 +349,8 @@ int run_companion (bool log, const char* app_folder, int port) {
 	gtk.gtk_disable_setlocale ();
 	gtk.g_set_prgname ("bloodline-companion");
 	// Wayland lets no window come to the front by itself. Its desktops run programs for X11 too, and there it can.
-	gtk.gdk_set_allowed_backends ("x11,wayland");
+	if (!app_folder) unsetenv ("BLOODLINE_X11_PARENT");
+	gtk.gdk_set_allowed_backends (app_folder ? "x11" : "x11,wayland");
 	if (!gtk.gtk_init_check (nullptr, nullptr)) {
 		fputs ("Bloodline Companion needs a screen for its window, and there is none here.\n", stderr);
 		return 1;
