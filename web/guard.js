@@ -38,15 +38,19 @@ export function createGuard(rate) {
       if (fine(left[i]) && fine(right[i])) continue
       loud ||= 1
       since = 0
-      if (loud > short || !Number.isFinite(left[i]) || !Number.isFinite(right[i])) return fade(left, right, i, true)
+      if (loud > short || !Number.isFinite(left[i]) || !Number.isFinite(right[i])) {
+        // The guard can trip again partway through a fade back in.
+        if (gain < 1) fade(left, right, 0, false, i)
+        return fade(left, right, i, true)
+      }
     }
     return false
   }
 
   /** Goes on fading from a frame, out if `out`. Always true. */
-  function fade(left, right, from, out) {
+  function fade(left, right, from, out, end = left.length) {
     held = out
-    for (let i = from; i < left.length; i++) {
+    for (let i = from; i < end; i++) {
       gain = held ? Math.max(0, gain - step) : Math.min(1, gain + step)
       left[i] = gain && Number.isFinite(left[i]) ? left[i] * gain : 0
       right[i] = gain && Number.isFinite(right[i]) ? right[i] * gain : 0

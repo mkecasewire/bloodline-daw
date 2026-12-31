@@ -65,3 +65,17 @@ test('switched off, it lets everything through and brings back what it held', ()
   assert.equal(tripped, -1)
   assert.equal(out[1000], Math.fround(tone(440, 100)(1000)))
 })
+
+test('a second trip during release ramps the prefix before fading out again', () => {
+  const guard = createGuard(RATE)
+  play(guard, 0.03, () => 100)
+  guard.release()
+  const left = new Float32Array(BLOCK).fill(10)
+  const right = left.slice()
+  right[40] = NaN
+  assert.ok(guard.apply(left, right))
+  assert.equal(left[0], Math.fround(10 / (5 * MS)))
+  assert.ok(left[39] > left[0] && left[40] < left[39])
+  assert.equal(right[40], 0)
+  assert.equal(left[100], 0)
+})

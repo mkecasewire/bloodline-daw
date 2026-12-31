@@ -82,6 +82,7 @@ import { SONG, createRecorder, findTakes, startTake } from './recorder.js'
 import { openRenders, openSongs } from './render-store.js'
 import { clearExportFiles, exportFilesSize } from './export-files.js'
 import { library } from './references.js'
+import { guardNotice } from './guard-notice.js'
 import { createAppearance, editColours, MOTION, SIZES, THEMES, TRACK_SETS } from './appearance.js'
 import { pluginNames as pickerNames, pluginTags } from './plugin-tags.js'
 import { createRooms } from './rooms.js'
@@ -600,12 +601,12 @@ function trouble(part, text, passing = false) {
   if (text) (passing ? inform : show)(text)
 }
 /** Says that the sound was far too loud and has faded out, with a button to bring it back, or takes that back. */
+const heldSound = guardNotice(offers, drawNotice, () => audio.goOn())
 function onTooLoud(on) {
-  if (!on) return trouble('loud', '')
+  if (!on) return heldSound.clear()
   const name = ui && !appFailed ? new TextDecoder().decode(pull(ui.exports, Uint8Array, (ptr, length) => ui.exports.app_loudest(ui.handle, ptr, length))) : ''
   const text = `The sound was far too loud, so it was faded out. ${name ? `The loudest track is “${name}”` : 'The loudest is Main'}. Turn it down or look at its effects first.`
-  offers.set(text, ['Go on', () => audio.goOn()])
-  trouble('loud', text)
+  heldSound.show(text)
 }
 function takeBack(text) {
   if (!lines.delete(text)) return
@@ -614,9 +615,9 @@ function takeBack(text) {
   drawNotice()
 }
 function drawNotice() {
-  notice.setAttribute('role', lines.size ? 'alert' : 'status')
+  notice.setAttribute('role', heldSound.text || lines.size ? 'alert' : 'status')
   notice.replaceChildren()
-  for (const text of [...lines, updateText].filter(Boolean)) {
+  for (const text of heldSound.visible(lines, updateText)) {
     if (notice.childNodes.length) notice.append('\n')
     if (offers.has(text)) {
       const [label, act] = offers.get(text)
@@ -2354,7 +2355,8 @@ function perform(effect, argument) {
     case EFFECT.loudGuard:
       settings.set('loudGuard', argument === 1)
       audio.guard(argument === 1)
-      return trouble('loud', '')
+      if (argument !== 1) heldSound.clear()
+      return
     case EFFECT.room: return argument ? rooms.here() && rooms.change(rooms.here(), { on: argument === 2 }) : settle(arrive(() => import('./room-check.js')).then(({ openRoomCheck }) =>
       openRoomCheck({ context: audio.context(), rooms, findOutput: output.refresh, inputId: inputSettings().id })))
     case EFFECT.tellFault: return settle(tellFault())

@@ -427,7 +427,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     else if (message.type === 'played') {
       lead = message.lead - 1
       for (const [track, id] of played) if (message.id === id) endPlayed(track)
-    } else if (message.type === 'tooLoud') onTooLoud(true)
+    } else if (message.type === 'tooLoud' && guarded) onTooLoud(true)
     else if (message.type === 'hits') onHits(message.track, message.hits)
     else if (message.type === 'late') onLate(message.device, message.times)
     else if (message.type === 'answer') waiting.shift()?.(message)
