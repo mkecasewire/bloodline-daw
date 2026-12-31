@@ -136,6 +136,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             if m.menu is .Dawproject { m.dawproject = .None; m.ask(EFF_DAWPROJECT_OPEN, -1.0) }
             if m.menu is .Lmms { m.lmms = .None; m.ask(EFF_LMMS_OPEN, -1.0) }
             if m.menu is .Score { m.score = .None }
+            if m.menu is .Vital { m.vital = .None }
             if m.menu is .LoopSong { m.leave_loop_song() }
             if m.menu is .Align { cancel_align(mut m); return cmds }
             if m.controllers.state is .Learning { m.on_controllers(.CancelLearn) }
@@ -550,6 +551,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .Dawproject { msg: action } => dawproject_command(mut m, action)
         .Lmms { msg: action } => lmms_command(mut m, action)
         .Score { msg: action } => score_command(mut m, action)
+        .Vital { msg: action } => vital_command(mut m, action)
         .Time { msg: action } => on_time(mut m, action)
         .Sampled { msg: action } => sampled_command(mut m, action)
         .Tuning { msg: action } => on_tuning(mut m, action)

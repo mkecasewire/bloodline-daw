@@ -274,6 +274,16 @@ Three envelopes and three LFOs can move almost every control of the Wavetable. T
   is set, with its automation. It does not follow single notes.
 - Envelope 1 is also the level of each note. An LFO says below its knob how often it goes round.
 
+## Open sounds made for Vital
+
+Drop up to 32 `.vital` files, or choose [Import sounds made for Vital…](app). A list shows each sound, what comes in and what is
+left out. **Import** puts one sound on the track where you dropped it, or on a new track. Several get a track each. One undo takes all of it back.
+
+The sounds play on our **Wavetable**, so they come close but are not the same. The two loudest oscillators come in with their
+tuning, unison, one filter, the envelopes, up to three LFOs, six connections, glide and level. Each table becomes the
+closest of ours, and the list names it. Effects, a third oscillator and other connections stay behind: add our effects after the instrument
+where you miss them.
+
 ## Let voices sing
 
 Choose **Voices** in the list of kinds. It sings vowels, not words, and needs no recording.

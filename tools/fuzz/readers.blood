@@ -360,3 +360,16 @@ pub fn read_tracker(data: [u8]) -> u32 {
     }
     0
 }
+
+/// Reads a sound made for Vital. 0 read, 2 refused, or `BAD_OUTPUT`.
+@export("read_vital")
+pub fn read_vital(data: [u8]) -> u32 {
+    let s = vital.read(data) catch { vital.Refused { .. } => return 2 }
+    if s.settings.any({ x => !x.value.is_finite() }) || s.connections.len() > vital.MAX_CONNECTIONS || s.tables.len() > 3 { return BAD_OUTPUT }
+    for t in s.tables { for c in t.cycles {
+        let sum = 0.0
+        for x in c { if !(x >= 0.0) { return BAD_OUTPUT }; sum += x }
+        if !(sum <= 1.0001) { return BAD_OUTPUT }
+    } }
+    0
+}

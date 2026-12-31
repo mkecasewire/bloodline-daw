@@ -361,6 +361,7 @@ const projectPicker = Object.assign(document.createElement('input'), { type: 'fi
 const picturePicker = Object.assign(document.createElement('input'), { type: 'file', accept: 'image/*' })
 const midiPicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.mid,.midi', multiple: true })
 const lyricsPicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.lrc,.srt' })
+const vitalPicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.vital', multiple: true })
 const scorePicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.musicxml,.mxl,.xml' })
 
 let ui = null
@@ -1869,6 +1870,7 @@ function perform(effect, argument) {
       return enqueue(() => openProjectFile(file))
     }
     case EFFECT.chooseMidi:
+      if (argument === 2) return vitalPicker.click()
       midiPicker.accept = argument ? GUITAR_PRO : '.mid,.midi'
       return (argument ? scorePicker : midiPicker).click()
     case EFFECT.loopPack:
@@ -2658,7 +2660,7 @@ function addSteps({ steps, bars, meter, swing, grid }) {
 const media = connectFolders({
   picker: document.getElementById('import-folder'),
   enqueue: (job) => enqueue(() => { problems.step('import'); return job() }),
-  show, status, decode: audio.decode, loading: trackCard, openOurFile, openLiveSet, openPresets, openTracker, openVideo: (file) => film.open(file), importMidi, importScore, importGuitarPro, importLyrics, importFile,
+  show, status, decode: audio.decode, loading: trackCard, openOurFile, openLiveSet, openPresets, openVital, openTracker, openVideo: (file) => film.open(file), importMidi, importScore, importGuitarPro, importLyrics, importFile,
 })
 
 /** Feeding the last frame already fills Project audio. A point also places the sample on the lanes. */
@@ -3092,6 +3094,22 @@ async function importScore(file, x, y) {
   status('')
   lend(exports, [name, bytes], (...slices) => exports.app_score_open(handle, ...slices, x, y))
   ui.wake()
+}
+
+/** Has a worker read sounds made for Vital. The app then shows what comes in and what does not. */
+async function openVital(found, [x, y], signal) {
+  const { exports, handle } = ui
+  status(found.length === 1 ? `Reading ${found[0].path}…` : `Reading ${found.length} sounds…`)
+  try {
+    const { MAX_SOUNDS } = await import('./vital.js')
+    const sounds = await ask(new URL('./vital-worker.js', import.meta.url), { files: found.slice(0, MAX_SOUNDS).map(({ file }) => file) })
+    if (signal.aborted || handle !== ui.handle) return
+    lend(exports, [new TextEncoder().encode(JSON.stringify(sounds))], (ptr, size) => exports.app_vital_open(handle, ptr, size, x, y))
+    if (found.length > MAX_SOUNDS) show(`Only the first ${MAX_SOUNDS} of ${found.length} sounds were read. Drop the others after these.`)
+  } finally {
+    status('')
+    ui.wake()
+  }
 }
 
 function saveMidi(name) {
@@ -4612,7 +4630,7 @@ async function measureWav(wav) {
   return pull(x, Float32Array, (ptr, length) => x.bl_measured(handle, ptr, length))
 }
 
-for (const input of [picker, midiPicker, scorePicker, lyricsPicker]) {
+for (const input of [picker, midiPicker, scorePicker, lyricsPicker, vitalPicker]) {
   input.addEventListener('change', () => {
     const files = [...input.files]
     input.value = ''
