@@ -51,21 +51,23 @@ function join(ears) {
 }
 
 /** Gets the guard from the browser. */
-async function guard(ears) {
-  const { context } = ears
+async function guard(mine) {
+  const { context } = mine
   try {
     await context.audioWorklet.addModule(new URL('./guard-worklet.js', import.meta.url))
     const node = new AudioWorkletNode(context, 'bloodline-preview-guard', { channelCount: 2, channelCountMode: 'explicit', outputChannelCount: [2] })
     node.port.onmessage = () => guarded && onTooLoud()
     node.port.postMessage(guarded)
     node.connect(context.destination)
-    ears.node = node
+    mine.node = node
   } catch (error) {
+    // Another output took its place meanwhile and gets a guard of its own.
+    if (ears !== mine) return
     console.warn('Previews have no guard against loud noise:', error)
-    ears.failed = true
+    mine.failed = true
   }
-  ears.ready = null
-  join(ears)
+  mine.ready = null
+  join(mine)
 }
 
 /** Whether a preview that is far too loud fades out. `heard` is called when one did, and `missing` when previews stay silent because the browser
