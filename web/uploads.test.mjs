@@ -318,3 +318,22 @@ test('a seek across three recordings keeps the playing piece and lookahead ahead
   assert.deepEqual(resident, new Set(['3/6', '3/7']))
   assert.deepEqual(dropped, ['3/5'])
 })
+
+test('removed pending clips are excluded from missing until re-added', async () => {
+  let resolveLoad
+  const uploads = createUploads({
+    read: () => new Promise((resolve) => { resolveLoad = resolve }),
+    playhead: () => 0,
+    send: async () => ({ ok: true }),
+    clock: () => 100,
+  })
+  uploads.want(new Map([[7, [clip(0, 0, 1)]]]), assert.fail)
+  assert.deepEqual(uploads.missing(0), [{ id: 7, there: 0 }])
+  uploads.want(new Map(), assert.fail)
+  assert.deepEqual(uploads.missing(0), [])
+  uploads.want(new Map([[7, [clip(0, 0, 1)]]]), assert.fail)
+  assert.deepEqual(uploads.missing(0), [{ id: 7, there: 0 }])
+  resolveLoad?.(null)
+  await settled()
+})
+
