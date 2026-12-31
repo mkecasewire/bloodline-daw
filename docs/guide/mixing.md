@@ -330,6 +330,7 @@ In a narrow window some of the numbers are left out.
 | **Drum bus** | Make drums hit harder with one effect. |
 | **Grain cloud** | Dissolve a voice, a guitar or anything else into short pieces of its last four seconds. |
 | **Vowels** | Make a synth, a bass or a drum say "ah" or "yoy", by hand, in time with the song or by its loudness. |
+| **Make room** | Let a voice through: turn down only the frequencies that another track has at that moment. |
 | **Clipper** | Cut off drum peaks cleanly at the **Ceiling** with a hard or soft **Knee**, 4x or 8x **Oversampling**, a **True peak** option and **Hear cut** to audition what is removed. |
 | **Volume shape** | Pump, chop or swell in time with the song along a curve, without a second track. |
 | **Harshness** | Turn down whistling and ringing in voices, cymbals and guitars, only while it is there. |
@@ -526,6 +527,20 @@ Put **Step effect** on a pad, a chord or a drum loop and choose a pattern under 
 
 The effect needs a moment to listen ahead: about a fifth of a second. Bloodline makes all other tracks wait, so the song
 stays in time, but you hear changes and what you play by hand that much later. While you record, you can leave such effects out.
+
+## Let the voice through
+
+When guitars cover the voice, turning them down makes the song small. **Make room** turns down only the frequencies that the voice has,
+and only while it has them.
+
+1. Open the **Effects** panel of the guitars, or of a group with all the instruments, and add **Make room**.
+2. Choose the voice’s track under **Follows**. Until you do, the sound passes unchanged.
+3. **Amount** is the most that any frequency goes down. Lower **Threshold** until **Turns down** moves while somebody sings.
+4. Switch on **Listen** to hear only what is taken away. Switch it off again afterwards.
+
+**Attack** and **Release** set how fast the sound gives way and comes back. **From** and **To** keep the frequencies outside of them as
+they are. **Mid only** turns down only what is the same on both sides, so wide guitars stay wide. It works for more than voices: the sound
+**Bass under a kick** makes room for a kick drum.
 
 ## Make a synth speak
 
