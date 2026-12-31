@@ -319,7 +319,7 @@ priv fn heard_lanes(lanes: Vec<Lane>, macros: Vec<Macro>, devices: Vec<Device>, 
         let own = lanes.find_index({ l => l.target == 0 && l.param == MACRO + m.slot })
         let moving = motion_in(motions, MACRO + m.slot)
         let points: Vec<Point> = if own is .Some(i) { straightened(lanes[i].points) } else { [] }
-        let xs = if moving is .Some(motion) { macro_motion(m, motion, points, reach.end(motion, points)) } else { points }
+        let xs = if moving is .Some(motion) { macro_motion(m, motion, points, reach.end(motion, points), reach is .Repeat { .. }) } else { points }
         for x in m.moves {
             if lanes.view_of().any({ l => l.target == x.target && l.param == x.param }) { continue }
             let slider = slider_in(devices, x.target, x.param)

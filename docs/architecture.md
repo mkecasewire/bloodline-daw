@@ -329,7 +329,9 @@ Songs from before have 4 settings, or 13 with eight sliders; the count is what t
   `heard_lanes` turns the lane of a macro into lanes of what it moves, except where that has a lane of its own.
   A macro can have a motion. It is worked into the same lanes: 32 pieces a round, and two points where it jumps. In a plan the lanes
   repeat (`macro_repeat`) from the first round behind the macro's own points and the last change of the tempo; random values do so
-  after 256 rounds or 4,096 beats, whichever is less. A freeze, a plugin and a hardware synth get lanes with an end (`macro_end`, `live_end`).
+  after 256 rounds or 4,096 beats, whichever is less. What `MACRO_POINTS` leaves no room for rests just before the part that repeats.
+  Plugins and hardware synths repeat in the same way (`round_lanes`); a freeze, and what a lane does to notes and layers, gets lanes
+  with an end (`macro_end`, `live_end`).
 - The crossfader (`session/crossfader.blood`, since version 68) is a control of the main track, `crossfader()`, from 0 for A to 1 for B, so
   lanes, writing, macros and undo treat it like a volume. It has no motions. `Track.side` says where a track belongs, `Project.crossfader`
   where the fader is and its curve. The outermost group with a side has the say over all in it (`side_of_group`), so nothing

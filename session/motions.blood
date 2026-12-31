@@ -239,14 +239,14 @@ priv fn Motion.parts(m: Motion) -> f64 {
 }
 
 // The beat from which the lanes of a moving macro repeat in a plan, and the beats that repeat: the first period after the last
-// point of the macro's own lane and the last change of the tempo. `.None` if that is too late for `MACRO_POINTS`.
+// point of the macro's own lane and the last change of the tempo. `.None` if that ends behind the longest song.
 priv fn macro_repeat(motion: Motion, points: [Point], bpm: Tempo) -> Option<(f64, f64)> {
     let tempos = bpm.points()
     let last = tempos[tempos.len - 1].beat
     if !points.is_empty() { last = std.f64.max(last, points[points.len - 1].beat) }
     let from = std.f64.ceil(last / motion.beats) * motion.beats
     let to = from + motion.period()
-    if to > MAX_BEATS || std.f64.round(to / motion.beats) * std.f64.max(4.0, motion.parts()) > MACRO_POINTS { return .None }
+    if to > MAX_BEATS { return .None }
     .Some((from, motion.period()))
 }
 
@@ -266,7 +266,8 @@ priv fn round_of(p: Project, i: u64, l: Lane) -> Vec<f64> {
 }
 
 // Where a macro goes until a beat, as points between 0 and 1: 32 pieces a round, or fewer where that would be too many.
-priv fn macro_motion(m: Macro, motion: Motion, points: [Point], until: f64) -> Vec<Point> {
+// If even those are too many, it ends early, or if its last period `repeats`, rests before that one: the movement must go on.
+priv fn macro_motion(m: Macro, motion: Motion, points: [Point], until: f64, repeats: bool) -> Vec<Point> {
     let parts = motion.parts()
     let rounds = std.f64.max(1.0, std.f64.ceil(until / motion.beats - TOUCH))
     let fine = std.f64.clamp(std.f64.floor(MACRO_POINTS / rounds), 4.0, 32.0)
@@ -278,11 +279,23 @@ priv fn macro_motion(m: Macro, motion: Motion, points: [Point], until: f64) -> V
         for i in 0..motion.points.len() / 2 { places.push(motion.points[2 * i]) }
         places.sort_by { a, b => a.cmp(b) }
     }
-    let end = std.f64.min(until, std.f64.floor(MACRO_POINTS / per) * motion.beats)
+    let most = std.f64.floor(MACRO_POINTS / per)
+    let end = if repeats { until } else { std.f64.min(until, most * motion.beats) }
+    let tail = std.f64.max(0.0, rounds - std.f64.round(motion.period() / motion.beats))
+    let rest = if repeats && rounds > most { std.f64.max(0.0, most - (rounds - tail)) } else { tail }
     let values = motion.values()
     let out: Vec<Point> = []
     let k = 0u64
     for round in 0..rounds.to_u64() {
+        if round.to_f64() >= rest && round.to_f64() < tail {
+            if round.to_f64() > rest { continue }
+            let next = tail * motion.beats
+            put_moment(mut out, m, motion, values, points, rest * motion.beats)
+            while k < points.len && points[k].beat < next - 2.0 * TOUCH { put_moment(mut out, m, motion, values, points, points[k].beat); k += 1 }
+            let still = out[out.len() - 1].value
+            out.push(Point { beat: next - 2.0 * TOUCH, value: still })
+            continue
+        }
         for x in places {
             let beat = (round.to_f64() + x) * motion.beats
             if beat > end - TOUCH { break }
