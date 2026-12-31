@@ -4267,6 +4267,11 @@ connection to the speakers, recorder, sample store or offline mix. Closing the d
 including any granted after closure. The instrument and A4 reference use the same browser settings
 store as the output device. Pitch readings never enter the project.
 
+For Sing along, the tuner request carries a track id plus one. `web/sing-pitch.js` reads `app_sing_guides`
+and asks the melody worker for the selected audio clip only. It timestamps each 40 ms window at its centre,
+subtracts the recording delay and compares it with the guide on the song clock. After playback,
+`app_sing_practise` opens a temporary four-beat practice loop without changing the selection.
+
 ## Host glue
 
 `web/blood-ui/` is a copy of `pkg/ui/web/js` from Blood 0.0.28 with a small, marked patch, because the original keeps its
