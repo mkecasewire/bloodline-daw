@@ -1,0 +1,256 @@
+// One song in a fresh Chromium profile. One JSON row per minute, including a partial final minute.
+// node tools/long_session.mjs [--dist dist] [--short | --minutes 120] > session.jsonl
+// --short is ten minutes. Memory is in bytes. A gap is a run of silent worklet blocks
+// during a continuous tone, not a measurement at the speakers.
+import { once } from 'node:events'
+import { readFile, writeFile } from 'node:fs/promises'
+import { createServer } from 'node:http'
+import { join } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
+import { parseArgs } from 'node:util'
+import { ALT, CTRL, hands } from './restless/hands.mjs'
+import { serve } from './serve.mjs'
+
+const { values } = parseArgs({ options: {
+  dist: { type: 'string', default: 'dist' }, short: { type: 'boolean' }, minutes: { type: 'string' },
+} })
+const minutes = values.short ? 10 : Number(values.minutes ?? 120)
+if (!(minutes > 0 && Number.isFinite(minutes)) || (values.short && values.minutes)) throw Error('Choose --short or a positive --minutes value')
+
+// Instrument the copies served on localhost only. Weak references let unused modules go.
+function watchModules() {
+  if (typeof AudioWorkletProcessor !== 'undefined') return
+  const modules = []
+  globalThis.rememberModule = (x) => {
+    if (x.memory) modules.push([x.bl_open ? 'engine' : x.app_save ? 'app' : 'other', new WeakRef(x.memory)])
+  }
+  globalThis.moduleSizes = () => {
+    const result = []
+    for (let i = modules.length - 1; i >= 0; i--) {
+      const [name, ref] = modules[i]
+      const memory = ref.deref()
+      if (memory) result.push({ name, bytes: memory.buffer.byteLength })
+      else modules.splice(i, 1)
+    }
+    return result
+  }
+  if (typeof document === 'undefined') {
+    const channel = new BroadcastChannel('long-session')
+    channel.onmessage = ({ data }) => {
+      if (typeof data === 'number') channel.postMessage({ id: data, url: location.pathname, modules: moduleSizes() })
+    }
+  }
+}
+
+const files = new Map()
+async function instrument(name, marker, addition) {
+  const text = await readFile(join(values.dist, name), 'utf8')
+  if (!text.includes(marker)) throw Error('Update the long session probe for ' + name)
+  files.set('/' + name, text.replace(marker, () => marker + '\n' + addition))
+}
+await instrument('wasm.js', 'x.__wasm_call_ctors()', '  globalThis.rememberModule?.(x)')
+files.set('/wasm.js', `(${watchModules})();\n` + files.get('/wasm.js'))
+await instrument('worklet.js', 'right.set(this.engine.right)', `
+      if (this.engine.x.bl_playing(this.engine.handle)) {
+        this.playFrames = (this.playFrames ?? 0) + left.length
+        let quiet = true
+        for (let i = 0; i < left.length; i++) if (left[i] || right[i]) { quiet = false; break }
+        if (quiet && !this.wasQuiet) this.gaps = (this.gaps ?? 0) + 1
+        this.wasQuiet = quiet
+      } else this.wasQuiet = false`)
+files.set('/worklet.js', files.get('/worklet.js').replace('this.port.postMessage(state,', `
+    state.session = { gaps: this.gaps ?? 0, seconds: (this.playFrames ?? 0) / sampleRate, engine: x.memory.buffer.byteLength }
+    this.port.postMessage(state,`))
+await instrument('audio.js', 'node.port.onmessage = ({ data }) => {', `
+      if (data.session) {
+        const old = window.sessionAudio
+        if (window.listenToLoop && old && data.session.seconds >= old.seconds) {
+          window.loopGaps += data.session.gaps - old.gaps
+          window.loopSeconds += data.session.seconds - old.seconds
+        }
+        window.sessionAudio = data.session
+      }`)
+
+const app = serve(values.dist)
+const server = createServer((request, response) => {
+  // Chrome only reports memory attributed to workers in an isolated page.
+  response.setHeader('Cross-Origin-Opener-Policy', 'same-origin')
+  response.setHeader('Cross-Origin-Embedder-Policy', 'require-corp')
+  if (!files.has(request.url)) return app.emit('request', request, response)
+  response.writeHead(200, { 'content-type': 'text/javascript' })
+  response.end(files.get(request.url))
+})
+
+// Chrome may wait until its next collection to report the breakdown. Keep the age with the numbers.
+function observe() {
+  const channel = new BroadcastChannel('long-session')
+  const frames = []
+  let workers = [], id = 0, last, memory, measuring = false
+  window.loopGaps = window.loopSeconds = 0
+  channel.onmessage = ({ data }) => { if (data.id === id) workers.push(data) }
+  function frame(now) {
+    if (last !== undefined) frames.push(now - last)
+    last = now
+    requestAnimationFrame(frame)
+  }
+  requestAnimationFrame(frame)
+  function measure() {
+    if (measuring || !performance.measureUserAgentSpecificMemory) return
+    measuring = true
+    performance.measureUserAgentSpecificMemory().then(({ bytes, breakdown }) => {
+      let workerBytes = 0
+      for (const part of breakdown) if (part.attribution.some((a) => a.scope.includes('Worker'))) workerBytes += part.bytes
+      memory = { total: bytes, workerBytes, at: performance.now() }
+    }).catch(() => {}).finally(() => { measuring = false })
+  }
+  measure()
+  window.sampleSession = async () => {
+    workers = []
+    channel.postMessage(++id)
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    const sorted = frames.splice(0).sort((a, b) => a - b)
+    const audio = window.sessionAudio
+    const { loopSeconds, loopGaps } = window
+    window.loopGaps = window.loopSeconds = 0
+    measure()
+    return {
+      pageWasm: robot.app.memory.buffer.byteLength, modules: moduleSizes(), audioWasm: audio?.engine ?? null, workers,
+      total: memory?.total ?? null, workerBytes: memory?.workerBytes ?? null,
+      memoryAgeSeconds: memory ? Math.round((performance.now() - memory.at) / 1000) : null,
+      loopSeconds, gaps: loopSeconds ? loopGaps : null,
+      frameP50: sorted[Math.floor(sorted.length / 2)], frameP95: sorted[Math.floor(sorted.length * 0.95)],
+      longestFrame: sorted.at(-1),
+    }
+  }
+}
+
+// Four seconds at 48 kHz. The loop itself has no rest in which to mistake silence for a gap.
+function tone() {
+  const bytes = 4 * 48000 * 2
+  const wav = Buffer.alloc(44 + bytes)
+  wav.write('RIFF')
+  wav.writeUInt32LE(36 + bytes, 4)
+  wav.write('WAVEfmt ', 8)
+  wav.writeUInt32LE(16, 16)
+  wav.writeUInt16LE(1, 20)
+  wav.writeUInt16LE(1, 22)
+  wav.writeUInt32LE(48000, 24)
+  wav.writeUInt32LE(96000, 28)
+  wav.writeUInt16LE(2, 32)
+  wav.writeUInt16LE(16, 34)
+  wav.write('data', 36)
+  wav.writeUInt32LE(bytes, 40)
+  for (let i = 0; i < bytes / 2; i++) wav.writeInt16LE(Math.round(6000 * Math.sin(i * Math.PI / 100)), 44 + i * 2)
+  return wav
+}
+
+async function session(robot) {
+  const { page, act, controls, song } = robot
+  const key = (key, mods) => act({ do: 'key', key, mods })
+  const has = async (label) => (await controls()).some((item) => item.name === label)
+  async function until(label, check) {
+    for (const end = Date.now() + 15000; Date.now() < end; await delay(100)) if (await check()) return
+    const { project } = await song()
+    throw Error(`Waiting for ${label}. Tracks ${project.tracks.map(t => t.name)}, clips on ${project.clips.map(c => c.track)}, loop ${project.loop_on}.  ${(await robot.look()).notice}${(await controls()).slice(0, 20).map((item) => item.name).join(', ')}`)
+  }
+  async function press(on) {
+    await until(on, () => has(on))
+    await act({ do: 'click', on })
+  }
+  const undo = () => key('z', CTRL)
+  const clipCount = async () => (await song()).project.clips.length
+  const saved = async () => {
+    const current = await song()
+    const starts = JSON.stringify(current.project.clips.map((clip) => clip.start))
+    await until('the autosave', () => page.run(`robot.stored().then(s => s &&
+      JSON.stringify(s.project.clips.map(c => c.start)) === '${starts}' &&
+      s.project.tracks.length === ${current.project.tracks.length})`))
+  }
+  await page.run(`(${observe})()`)
+  await writeFile(join(page.profile, 'tone.wav'), tone())
+  await act({ do: 'drop', file: 'tone.wav', x: 209, y: 135 })
+  await until('one tone', async () => await clipCount() === 1)
+  await saved()
+  const original = (await song()).project.clips[0]
+  const select = () => act({ do: 'click', x: 228, y: 105 })
+  await select()
+  await key('l', CTRL)
+  await key('Home')
+  await key(' ')
+  await until('playback', () => has('Pause (Space)'))
+  await page.run('window.listenToLoop = true')
+
+  async function cycle() {
+    await press('Mixer')
+    await press('Mixer')
+    await select()
+    await key('d', CTRL)
+    await until('duplicate', async () => await clipCount() === 2)
+    // The first clip stays put so the loop still plays while the duplicate moves.
+    const before = (await song()).project.clips.map((clip) => clip.start)
+    await act({ do: 'drag', x: 324, y: 105, dx: 48, dy: 0 })
+    if ((await song()).project.clips.every((clip, i) => clip.start === before[i])) throw Error('The duplicate did not move')
+    await saved()
+    await undo()
+    await undo()
+    await until('one clip after undo', async () => await clipCount() === 1)
+    await page.run('window.listenToLoop = false')
+    if (await has('Pause (Space)')) await press('Pause (Space)')
+    await key('Home')
+    // The loop recorder keeps alternative takes. Here we want an ordinary clip.
+    if ((await song()).project.loop_on) await press('Loop (Ctrl+L)')
+    await key('t', ALT)
+    const track = (await song()).project.tracks.at(-1)
+    await press('Record')
+    await press('Arm ' + track.name)
+    // Chrome remembers the input name between takes even while it is reopening.
+    await until('the test microphone', () => has('Measure delay'))
+    await press('Off')
+    await press('Start recording')
+    await delay(1700)
+    await press('Stop recording')
+    await until('a recorded clip', async () => (await song()).project.clips.some((clip) => clip.track === track.id))
+    await saved()
+    if (await has('Dismiss')) await press('Dismiss')
+    await press('Close panel')
+    // Take the recording and its track out of the song. Undo history is allowed to keep the audio.
+    for (let i = 0; i < 5 && (await song()).project.tracks.length > 1; i++) await undo()
+    const { project } = await song()
+    if (project.tracks.length !== 1 || project.clips.length !== 1 || project.clips[0].id !== original.id) throw Error('Undo did not restore the loop')
+    if (!project.loop_on) {
+      await select()
+      await key('l', CTRL)
+    }
+    await saved()
+    await key('Home')
+    if (await has('Play (Space)')) await key(' ')
+    await until('the loop to resume', () => has('Pause (Space)'))
+    await page.run('window.listenToLoop = true')
+  }
+
+  const start = performance.now()
+  for (let i = 1; i <= Math.ceil(minutes); i++) {
+    await cycle()
+    await delay(Math.max(0, start + Math.min(i, minutes) * 60000 - performance.now()))
+    await robot.healthy()
+    const { usedSize, backingStorageSize } = await page.send('Runtime.getHeapUsage')
+    const { targetInfos } = await page.send('Target.getTargets')
+    const metrics = await page.run('sampleSession()')
+    console.log(JSON.stringify({
+      seconds: Math.round((performance.now() - start) / 1000), cycles: i,
+      heap: usedSize, backingStorage: backingStorageSize, workerCount: targetInfos.filter((t) => t.type === 'worker').length,
+      ...metrics,
+    }))
+  }
+}
+
+server.listen(0, '127.0.0.1')
+await once(server, 'listening')
+let robot
+try {
+  robot = await hands(`http://127.0.0.1:${server.address().port}/`)
+  await session(robot)
+} finally {
+  server.close()
+  await robot?.close()
+}
