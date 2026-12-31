@@ -199,7 +199,7 @@ export async function readSettings(blob) {
     }
   }
   const head = await json(HEAD)
-  if (whole(head?.format, FORMAT + 1, 1e6)) throw Error('This file of settings was made by a newer version of Bloodline. Update this one first: reload the page.')
+  if (whole(head?.format, FORMAT + 1, 1e6)) throw Error('This file of settings was made by a newer version of Bloodline. Update Bloodline first.')
   if (head?.format !== FORMAT) throw damaged
   const left = []
   const leave = (what) => {
