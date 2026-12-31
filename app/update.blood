@@ -506,6 +506,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .ReplaceNow { demo } => replace_now(mut m, demo)
         .Reaper { msg: action } => reaper_command(mut m, action)
         .Tracker { msg: action } => tracker_command(mut m, action)
+        .ReaperSave { msg: action } => m.on_reaper_save(action)
         .Dawproject { msg: action } => dawproject_command(mut m, action)
         .Lmms { msg: action } => lmms_command(mut m, action)
         .Score { msg: action } => score_command(mut m, action)

@@ -110,6 +110,7 @@ const EFFECT = {
   chooseReaper: 151,
   addReaperAudio: 152,
   buildReaper: 153,
+  saveReaper: 287,
   chooseDawproject: 222,
   buildDawproject: 223,
   exportDawproject: 224,
@@ -1529,6 +1530,8 @@ function perform(effect, argument) {
       const pending = lmmsSet
       return enqueue(() => buildLmms(pending))
     }
+    case EFFECT.saveReaper:
+      return argument < 0 ? reaperSave?.abort() : saveReaperProject()
     case EFFECT.chooseDawproject:
       if (argument < 0) {
         dawprojectSet?.abort?.abort()
@@ -3018,6 +3021,48 @@ async function buildLmms(pending) {
     // The old song and the preview stay as they are.
     if (pending === lmmsSet) addLmmsAudio([])
     throw error
+  }
+}
+
+// The controller of the REAPER project that is being saved.
+let reaperSave = null
+
+async function saveReaperProject() {
+  const { exports, handle } = ui
+  const abort = new AbortController()
+  reaperSave = abort
+  const read = (name, Type, ...args) => pull(exports, Type, (ptr, length) => exports[name](handle, ...args, ptr, length))
+  const say = (state, progress, note) => {
+    if (appFailed) return
+    lend(exports, [new TextEncoder().encode(note)], (ptr, length) => exports.app_reaper_save_state(handle, state, progress, ptr, length))
+    ui.wake()
+  }
+  // A render that has begun cannot be stopped, but nobody waits for it.
+  const stopped = new Promise((_, reject) => abort.signal.addEventListener('abort', () => reject(abort.signal.reason), { once: true }))
+  stopped.catch(() => {})
+  try {
+    const { savedNote, saveReaper } = await import('./reaper-export.js')
+    syncPlugins()
+    await Promise.race([stopped, pluginTracks.settled()])
+    const { file, name, missing } = await Promise.race([stopped, saveReaper({
+      app: {
+        plan: () => JSON.parse(new TextDecoder().decode(read('app_reaper_save_plan', Uint8Array)) || 'null'),
+        input: (place) => read('app_reaper_save_input', Float64Array, place),
+        rendered: (place, seconds) => exports.app_reaper_save_rendered(handle, place, seconds),
+        text: () => read('app_reaper_save_text', Uint8Array),
+      },
+      rate: audio.sampleRate(),
+      sample: (id) => store.sample(id),
+      load: (id) => audio.load(id),
+      make: renderPart,
+    }, (part, words) => abort.signal.aborted || say(1, part, words), abort.signal)])
+    download(file, name)
+    say(2, 1, savedNote(name, missing))
+  } catch (error) {
+    if (abort.signal.aborted) say(0, 0, 'Stopped. Nothing was saved.')
+    else say(3, 0, error.message && `The REAPER project was not saved: ${error.message.replace(/\.$/, '')}.`)
+  } finally {
+    reaperSave = null
   }
 }
 
