@@ -31,8 +31,10 @@ instrument in a [sample](words.md#sample) folder. If a recording is missing, cho
 
 Choose a sound to load only its recordings. **Edit zones…** shows which keys play each one.
 Groups can change sound with the strength of the note, take turns on repeated keys or play when you let go.
-A [loop](words.md#loop) blend is made in a copy of the recording. Level, [filter](words.md#filter) [frequency](words.md#frequency) and [reverb](words.md#reverb) mix carry over where
-they have a matching control. The instrument panel names settings that could not be used.
+A [loop](words.md#loop) blend is made in a copy of the recording. Instrument **effects** ([filters](words.md#filter), EQ, [reverb](words.md#reverb), delay including note
+values, chorus, phaser, pitch shift, wave folder and shaper, bit crusher, compressor and gain) are placed on the track
+in file order before any effects already there, keeping bypassed or silent ones. Filters inside a group stay on that
+group's zones. Convolution and unknown effects are named in the list of settings that could not be used.
 
 ## MPC programs
 

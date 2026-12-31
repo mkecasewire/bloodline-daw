@@ -127,6 +127,7 @@ const { openListening } = late(() => import('./listening-page.js'))
 const { openMixSheet } = late(() => import('./mix-sheet.js'))
 const { openSongSheet } = late(() => import('./song-sheet.js'))
 const { openKeyNames } = late(() => import('./key-names.js'))
+const { openFace } = late(() => import('./face-window.js'))
 const { savePack } = late(() => import('./loop-pack.js'))
 const { backupSongs, fitVariant, openVariants, readBackupSong } = late(() => import('./song-variants.js'))
 const { runSongFilesJob } = late(() => import('./song-files.js'))
@@ -314,6 +315,7 @@ const EFFECT = {
   midiIn: 332,
   groove: 279,
   keyNames: 306,
+  face: 470,
   keepLoop: 354,
   usePads: 294,
   playPad: 295,
@@ -1052,6 +1054,7 @@ const problems = createProblems({
 
 function disableApp() {
   appFailed = true
+  window.faceLink?.close('Bloodline stopped. Reopen the song before using this instrument.')
   secondGamepad.want(false)
   gamepad.want(false)
   players.each((hand) => hand.close())
@@ -1529,6 +1532,7 @@ const playedTrack = createPlayedTrack(settings)
 
 /** A note that was played by hand was heard. */
 function heard(note) {
+  window.faceLink?.note(note)
   liveTake.note(note)
   lastPlayed.note(note, liveTake.active(note.track))
   // Whoever has a track of their own plays it after a reload anyway.
@@ -1848,6 +1852,7 @@ const syncPanel = createSyncPanel({
 })
 // Added before the UI host's own listener, which closes the app when the page goes away.
 addEventListener('pagehide', (event) => {
+  window.faceLink?.close()
   if (event.persisted) controls.dark()
   else controls.close()
   syncPanel.dispose()
@@ -2070,6 +2075,7 @@ function onFrame() {
     announce()
     update()
     updatePictures()
+    window.faceLink?.wake()
   } catch (error) {
     if (error instanceof WebAssembly.RuntimeError) onAppError(error)
     else show(`Something went wrong: ${error.message}`)
@@ -2110,7 +2116,7 @@ function aimKeys() {
   return now
 }
 
-function update() {
+function update(fromWindow = false) {
   if (restoring) return
   if (!songPlaying) controls.sync()
   selectPreview()
@@ -2125,13 +2131,17 @@ function update() {
   steps.changed()
   film.changed()
   // The engine crossfades from plan to plan, so it gets at most one per frame.
-  planFrame ||= requestAnimationFrame(() => {
+  const sendPlan = () => {
     planFrame = 0
     stretches.sync()
     syncPlugins()
     audio.planChanged()
     midiOut.changed()
-  })
+  }
+  if (fromWindow) {
+    cancelAnimationFrame(planFrame)
+    sendPlan()
+  } else planFrame ||= requestAnimationFrame(sendPlan)
   if (!saveTimer) saveBy = performance.now() + SAVE_WITHIN_MS
   clearTimeout(saveTimer)
   saveTimer = setTimeout(saveNow, Math.max(0, Math.min(SAVE_DELAY_MS, saveBy - performance.now())))
@@ -2570,6 +2580,15 @@ function perform(effect, argument) {
     case EFFECT.repeat: return livePlay.repeat(argument)
     case EFFECT.groove: return grooves(ui, argument)
     case EFFECT.keyNames: return settle(openKeyNames(ui, download))
+    case EFFECT.face: return settle(openFace(ui, argument, {
+      onAppError, update: () => update(true),
+      press(pitch) {
+        if (appFailed) return
+        if (pitch !== null) { audio.gesture(); aimKeys() }
+        livePlay.press(pitch, 0.8)
+        if (pitch === null) aimKeys()
+      },
+    }))
     case EFFECT.hearPhrase: return argument ? phrase.start() : phrase.stop()
     case EFFECT.keepSoundMarks: return settings.set('sounds', new TextDecoder().decode(pull(ui.exports, Uint8Array, (ptr, length) => ui.exports.app_sound_marks(ui.handle, ptr, length))))
     case EFFECT.keepEars: return settings.set('ears', argument)
@@ -6581,6 +6600,7 @@ function enginePlan(material) {
  */
 async function switchSong(enter, title = 'Opening the song…') {
   if (take || cellTake.active()) throw Error('Stop recording before you open another project.')
+  window.faceLink?.close()
   restoring = true
   // Also when nobody asked for it through `hold`. What is changed after this save would be in no song.
   const end = hold.start(title)
@@ -6649,6 +6669,7 @@ async function switchSong(enter, title = 'Opening the song…') {
 
 /** Shows another project in the app. */
 function replaceSong(json = withHiddenApp(projectJson)) {
+  window.faceLink?.close()
   // The recordings of its loops belong to the song that goes.
   packing?.abort()
   // Without the empty project in between, opening the same arrangement again would look like no change.

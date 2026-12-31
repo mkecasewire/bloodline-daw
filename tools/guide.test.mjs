@@ -188,6 +188,17 @@ test('the site brings the licence of Bloodsynth, also for use without the intern
   assert.ok(readFileSync(join(root, 'dist/sw.js'), 'utf8').includes('"bloodsynth/LICENSE.txt"'))
 })
 
+test('the site brings the licence and the credit of KONTRA', (t) => {
+  const { root, guide, build } = site(t)
+  writeFileSync(join(guide, 'README.md'), '# Guide\n')
+  mkdirSync(join(root, 'multisample'))
+  for (const name of ['LICENSE-Apache-2.0.txt', 'NOTICE']) cpSync(new URL('../multisample/' + name, import.meta.url), join(root, 'multisample', name))
+  build()
+  assert.match(readFileSync(join(root, 'dist/multisample/LICENSE-Apache-2.0.txt'), 'utf8'), /Apache License/)
+  assert.match(readFileSync(join(root, 'dist/multisample/NOTICE.txt'), 'utf8'), /Copyright 2026 DerpcatMusic and contributors/)
+  assert.ok(readFileSync(join(root, 'dist/sw.js'), 'utf8').includes('"multisample/NOTICE.txt"'))
+})
+
 test('the site brings the licences and the credit of the six operators', (t) => {
   const { root, guide, build } = site(t)
   writeFileSync(join(guide, 'README.md'), '# Guide\n')

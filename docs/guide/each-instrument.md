@@ -5,6 +5,17 @@
 Choose the kind of instrument by its name in the panel **Instrument** of a [track](words.md#track). [Choose an instrument](instruments.md) has a short word
 on every kind. This page follows the same order: [synths](words.md#synthesiser) first, then instruments that sound like real ones, then those that play recordings.
 
+## An instrument in its own window
+
+Choose **Window** in the instrument panel or double-click the instrument button in the track head.
+Drag the title to move the window and a corner to resize it. Bloodline remembers the size for each instrument.
+Choose another instrument track to follow it, or press **Pin** to stay with this one. Use the arrows to try the
+previous or next sound, or click the sound name for the list. Play the keys at the bottom and slide between
+them. **Keys** hides or shows them.
+
+**Own window** lets you put the instrument on a second screen. Allow pop-ups for Bloodline if needed.
+**In the song** brings it back. Escape closes the open menu first, then the window.
+
 ## Synth, FM synth and Wavetable: wide sounds and movement
 
 The Synth, FM synth and Wavetable share some settings. In the Synth they are under **Movement** and

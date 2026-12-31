@@ -331,7 +331,7 @@ Click **FX** on a track, a group, a return or **Main**, then **+ Add**. Sound ru
 | **Colour** | Saturator, Bitcrusher, Glitch, Amp, Filter, Shifter, Resonators, Worn tape and vinyl, Bass and air, Distortion, Vowels, Wooden body |
 | **Movement** | Chorus, Flanger, Phaser, Tremolo and pan, Step effect, Rotating speaker, Doubler, Volume shape, Duck to the beat |
 | **Space and voice** | De-esser, Stereo tool, Room, Vocoder, Echo, Space, Pitch and harmony, Grain cloud, Live tuning, Freeze and blur, Noise remover, Width |
-| **More** | Channel strip, Around the head, Drawn echoes, Amp capture, Stop and start |
+| **More** | Channel strip, Around the head, Drawn echoes, Amp capture, Stop and start, Endless |
 | **Notes** | Arpeggiator, Chord, Scale, Note echo, Step pattern, Human touch, Which notes, Rhythm, Follow the chords, Canon, Hold, Ornaments. **Single notes** has Velocity, Note length, Pitch, Random. These change notes before the instrument plays them. |
 
 - **On** switches an effect off for a moment, so you can compare. **A** and **B** hold two versions of its settings.
@@ -528,5 +528,8 @@ The sound engine of Six operators comes from Music Synthesizer for Android and [
 [the notice](drip/NOTICE).
 
 ASIO is a trademark of Steinberg Media Technologies GmbH.
+
+Parts of the reader for Decent Sampler instruments come from [KONTRA](https://github.com/DerpcatMusic/KONTRA) by DerpcatMusic and
+contributors, under the [Apache License 2.0](multisample/LICENSE-Apache-2.0.txt). See [its notice](multisample/NOTICE).
 
 [NOTICE](NOTICE) names work of others that Bloodline learned from.

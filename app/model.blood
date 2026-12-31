@@ -605,6 +605,8 @@ pub enum Msg {
     /// Writes the chords of a note clip into the notes of the song.
     KeepChords
     /// Shows the names of the keys of the open notes, at one of them.
+    /// Opens the window of an instrument.
+    OpenFace
     NameKeys { key: Option<i32> }
     Linked { msg: LinkedMsg }
     Boxed { msg: BoxMsg }
@@ -1056,6 +1058,7 @@ pub struct Model {
     pub desk: EffectDesk = EffectDesk {}
     /// Something outside a UI message changed the picture.
     pub stale: bool
+    pub face: FaceNow = FaceNow {}
     pub effects: Vec<(u32, f64)>
 }
 
