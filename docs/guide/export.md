@@ -86,6 +86,24 @@ If the song [has a video](files.md), turn on **With the video**. You get one fil
 - A WebM recording in VP8, VP9 or AV1 stays a WebM. Its new sound is **Opus**. If the browser cannot make Opus,
   use another browser for the export. The video window hides while the export dialog is open and returns when you close it.
 
+## A video of the song to post
+
+YouTube, Instagram and the like want a picture that moves. Open [Video for posting…](app), also in the **Export** dialog.
+
+1. Choose **Wide**, **Square** or **Tall**, and a background colour or a **Picture…**. A picture is made a little darker, so that
+   the words can be read.
+2. Type the title and the artist, and choose what moves: the wave of the song, bars of the spectrum, a turning ring or nothing.
+3. **With the lyrics** shows the present line large and the next one smaller. It needs [lyrics with times](lyrics.md).
+4. The preview shows the picture at the start marker, or at the playhead while the song plays. Close the panel to look at another place.
+5. Click **Make video**. **Stop** ends it without a file.
+
+You get the whole song at 30 pictures per second, 1920 × 1080, 1080 × 1080 or 1080 × 1920. The panel says beforehand whether it will be:
+
+- **An MP4** with H.264 and AAC, which every site takes. Chrome, Edge and Safari can make it on Windows and on a Mac.
+- **A WebM**, where the browser cannot make one of these, such as on Linux. YouTube takes it. Instagram wants an MP4.
+
+The song may go on playing meanwhile.
+
 ## Files that know their place in the song
 
 WAV and AIFF files say where they belong, so nobody has to line them up by hand in a film editor or another studio.

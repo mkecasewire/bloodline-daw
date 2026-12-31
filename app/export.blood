@@ -39,6 +39,8 @@ pub enum ExportAct {
     Rings { on: bool }
     /// Shares the mix on a page or brings back timed notes.
     Listening
+    /// Makes a video of the song to post.
+    SongVideo
     /// Opens the dialog for the parts of the song.
     EachPart
     /// Shows what the files say about the song, or the choices again.
@@ -354,6 +356,12 @@ pub fn Model.on_export(mut m: Model, act: ExportAct) {
             m.menu = .None
             if m.taking() || m.cell_taking() { m.notice = stop_first("share the song") }
             else { m.ask(258, 0.0) }
+        }
+        .SongVideo => {
+            m.menu = .None
+            if m.song.project().clips.is_empty() { m.notice = "There is nothing to export yet." }
+            else if m.taking() || m.cell_taking() { m.notice = stop_first("make a video") }
+            else { m.ask(SONG_VIDEO, 0.0) }
         }
         .EachPart => {
             let parts = !m.export_parts().is_empty()
@@ -1077,7 +1085,8 @@ pub fn draw_export(mut v: ui.View<Msg>, m: Model) {
 
             // Action buttons
             v.row("buttons", ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>
-                if !running { button(mut v, "live", "Ableton Live…", .Plain, 116.0, 26.0, false, Msg.ExportAct { act: .Ableton }) }
+                if !running { button(mut v, "live", "Ableton Live…", .Plain, 112.0, 26.0, false, Msg.ExportAct { act: .Ableton }) }
+                if !running { button(mut v, "post", "Video for posting…", .Plain, 134.0, 26.0, false, Msg.ExportAct { act: .SongVideo }) }
                 v.space()
                 if running {
                     button(mut v, "stop", "Stop", .Record, 88.0, 26.0, false, Msg.ExportAct { act: .Stop })

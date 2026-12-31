@@ -1,0 +1,32 @@
+/// What the page learns for a video of the song.
+namespace app
+
+test "a video to post knows the song and when each line is sung" {
+    let r = Rig.new()
+    assert r.m.song.set_lyrics([
+        session.LyricLine { text: "First line", beat: .Some(2.0) }, session.LyricLine { text: "Without a time" }
+        session.LyricLine { text: "Second line", beat: .Some(6.0) }, session.LyricLine { text: "", beat: .Some(8.0) }
+    ])
+    r.m.export_ui.artist.set("Ada")
+    r.m.marker = 4.0
+    let before = r.m.song.revision()
+    r.m.on_export(.SongVideo)
+    assert r.m.menu is .None && r.m.effects == [(SONG_VIDEO, 0.0)]
+    let info = r.m.song_video_info()
+    assert info.contains("\"artist\":\"Ada\"") && info.contains("\"seconds\":6.0,\"at\":2.0")
+    assert info.contains("\"lines\":[{\"from\":1.0,\"to\":3.0,\"text\":\"First line\"},{\"from\":3.0,\"to\":4.0,\"text\":\"Second line\"}]")
+    assert r.m.song.revision() == before
+}
+
+test "the export dialog offers a video to post, and an empty song has none" {
+    let r = Rig.new()
+    r.click_on(0, "Export\u{2026}")
+    r.m.effects.clear()
+    r.click_on(0, "Video for posting\u{2026}")
+    assert r.m.effects == [(SONG_VIDEO, 0.0)]
+    let empty = Rig.new()
+    let ids = [x.id for x in empty.m.song.project().clips]
+    assert empty.m.song.delete_clips(ids)
+    empty.m.on_export(.SongVideo)
+    assert empty.m.effects.is_empty() && empty.m.notice.contains("nothing to export")
+}

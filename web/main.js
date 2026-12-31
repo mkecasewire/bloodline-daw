@@ -115,6 +115,7 @@ const EFFECT = {
   chooseFiles: 4,
   exportAudio: 5,
   listeningPage: 258,
+  songVideo: 350,
   demo: 6,
   newProject: 7,
   input: 8,
@@ -1714,6 +1715,14 @@ function perform(effect, argument) {
         ui.wake()
         return ok
       })
+    }
+    case EFFECT.songVideo: {
+      const { exports, handle } = ui
+      const info = JSON.parse(new TextDecoder().decode(pull(exports, Uint8Array, (...out) => exports.app_song_video(handle, ...out))))
+      return settle(import('./song-video.js').then(({ openSongVideo }) => openSongVideo({
+        info, start: startExport, stop: cancelExport, playhead: audio.playhead, settings, download,
+        fileName: (name) => exportFilename(name, 'wav').slice(0, -4),
+      })))
     }
     case EFFECT.exportAudio: {
       const raw = readExportSettings()
@@ -4402,10 +4411,12 @@ async function startExport(settings, progress = null) {
   const controller = new AbortController()
   const job = { controller, worker: null }
   activeExport = job
+  // These have a panel of their own, which says how it goes.
+  const apart = settings.listening || settings.look
   problems.step('export')
   problems.playing(false)
   try {
-    if (!settings.listening) sendExportState(1, 0.02, -200, -200, 0, 'Preparing…')
+    if (!apart) sendExportState(1, 0.02, -200, -200, 0, 'Preparing…')
     // The place of the video and its file, as they are now.
     const shot = settings.film ? { file: film.file(), start: settings.start_s - film.at() } : null
     if (shot) Object.assign(settings, { format: settings.film, also: [], place: false })
@@ -4488,10 +4499,15 @@ async function startExport(settings, progress = null) {
     for (const [i, file] of files.entries()) {
       if (!file.deferred) continue
       const stage = file.format === 'opus' ? 'Encoding Opus…' : 'Encoding AAC…'
-      const report = (p) => sendExportState(1, 0.65 + ((i + p) / files.length) * 0.3, -200, -200, 0, stage)
+      const report = (p) => progress ? progress(0.65 + p * 0.35, stage) : sendExportState(1, 0.65 + ((i + p) / files.length) * 0.3, -200, -200, 0, stage)
       report(0)
       file.blob = await encode(file.mix, file.rate, { format: file.format, bitrate: file.bitrate, tags: file.tags }, report, controller.signal)
       file.mix = null
+    }
+
+    if (settings.look) {
+      controller.signal.throwIfAborted()
+      return { sound: files[0].blob, seconds: files[0].frames / files[0].rate, look: answer.look, missing }
     }
 
     const song = exportFilename(settings.name, 'wav').slice(0, -4)
@@ -4527,7 +4543,7 @@ async function startExport(settings, progress = null) {
     sendExportState(2, 1, peakDb, lufs, blob.size, note || (name.length <= 48 ? `Check your downloads for ${name}.` : 'Check your downloads for the mix.'))
     if (missing) show(`${missing} audio files are missing from storage and are silent in the export.`)
   } catch (error) {
-    if (settings.listening) throw error
+    if (apart) throw error
     if (error?.name === 'AbortError' || controller.signal.aborted) {
       sendExportState(0, 0, -200, -200, 0, 'Export stopped.')
     } else {

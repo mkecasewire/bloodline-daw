@@ -1,0 +1,43 @@
+/// A video of the song to post. The page draws and writes it (web/song-video.js); this says what it shows.
+namespace app
+
+/// Asks the page to open the panel of the video; it reads `app_song_video`.
+pub const SONG_VIDEO: u32 = 350
+
+/// A line of the lyrics with its first second and the one where it is over.
+@derive(std.Json)
+priv struct VideoLine { from: f64, to: f64, text: str }
+
+@derive(std.Json)
+priv struct SongVideoInfo {
+    // Empty for a song without a name.
+    name: str
+    artist: str
+    seconds: f64
+    // The start marker, whose picture is shown while the song does not play.
+    at: f64
+    lines: Vec<VideoLine>
+}
+
+/// The name, the artist and the length of the song, its start marker, and the lyrics that have a time.
+pub fn Model.song_video_info(m: Model) -> str {
+    let p = m.song.project()
+    let words = m.song.lyrics()
+    std.json.encode(SongVideoInfo {
+        name: if p.name == "Untitled" { "" } else { p.name.clone() }
+        artist: m.export_ui.artist.value.clone()
+        seconds: session.beats_to_seconds(p.length(), p.bpm)
+        at: session.beats_to_seconds(m.marker, p.bpm)
+        lines: [VideoLine { from: session.beats_to_seconds(x.1, p.bpm), to: session.beats_to_seconds(x.2, p.bpm), text: words[x.0].text.trim().clone() } for x in m.song.lyric_spans()]
+    })
+}
+
+/// Writes what a video of the song shows as JSON if `out` is long enough; returns the bytes needed.
+@export("app_song_video")
+pub fn app_song_video(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let json = s.model.song_video_info()
+    if out.len() >= json.len() { for i in 0..json.len() { out[i] = json.byte(i) } }
+    json.len().to_u32()
+}

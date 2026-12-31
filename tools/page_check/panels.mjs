@@ -111,6 +111,7 @@ export const PANELS = [
   panel('reference songs', 'Reference songs…'),
   panel('match a song', 'Match a song…'),
   panel('templates', 'New from template…'),
+  panel('video for posting', 'Video for posting…'),
   panel('album', 'Put together an album…'),
   panel('first steps', 'First steps…'),
   ...['Make a beat', 'Record or drop a sound', 'Write a melody', 'Mix and export'].map((tour) => ({ name: 'tour ' + tour, open: ['First steps: ' + tour], after: ['First steps: Close the tour'] })),

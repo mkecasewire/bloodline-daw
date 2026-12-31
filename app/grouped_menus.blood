@@ -100,6 +100,7 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Project, "Finish and share", "Finish for release…", "Finish for release…")
     (.Project, "Finish and share", "Pack of loops…", "Pack of loops to give away…")
     (.Project, "Finish and share", "Put together an album…", "Put together an album…")
+    (.Project, "Finish and share", "Video for posting…", "Video for posting…")
     (.Project, "Finish and share", "Set list…", "Set list…")
     (.Project, "Finish and share", "Video", "Video")
     (.Project, "", "Mixer", "Mixer or arrangement")
