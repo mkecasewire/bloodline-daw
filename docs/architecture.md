@@ -2339,6 +2339,13 @@ While the panel is open the song holds the proposal in an open gesture, as with 
 louder of before and after is turned down on Main by the difference that `foretell` works out from the stretches. `Session.set_stands`
 changes all tracks as one edit. What was heard is kept with the revision of the song and used again until the song changes.
 
+### The tracks in a room
+
+"Place the tracks in a room…" (`app/room_picture.blood`) shows pan and volume as places. It keeps nothing in the song but what it sets.
+A drag is an ordinary `Drag` with `Grab.Room`. Marks may cover each other, so `place_tags` gives each a tag with its name at a
+free place: the tags are what the keyboard and screen readers reach, and the pointer takes hold of them too. Values that a lane or
+a macro leads are shown and skipped, also while **Write** is on. "Far away adds reverb" belongs to the window and is not saved.
+
 ## Frequencies in the clip detail
 
 The Waveform and Frequencies buttons change only the view. After a UI step, `web/clip-spectrum.js` reads
