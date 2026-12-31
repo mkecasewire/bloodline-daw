@@ -33,8 +33,8 @@ const QUESTIONS: [Question; 30] = [
     Question { title: "I played something good but did not record it", signs: "forgot", words: "recording recorded lost save keep notes" }
     Question { title: "My keyboard plays nothing", signs: "dead", words: "keyboard piano keys midi silent sound no controller connect usb" }
     Question { title: "The letter keys play notes", signs: "letters letter", words: "shortcut shortcuts keyboard keys typing computer instead stopped working" }
-    Question { title: "My plugin does not show", signs: "unlisted", words: "plugin plugins vst vst3 vst2 missing find list companion see appear scan" }
-    Question { title: "A plugin in my song is silent", signs: "crashed", words: "plugin plugins vst vst3 missing silence no sound companion gone" }
+    Question { title: "My plugin does not show", signs: "unlisted", words: "plugin plugins vst vst3 vst2 clap missing find list companion see appear scan" }
+    Question { title: "A plugin in my song is silent", signs: "crashed", words: "plugin plugins vst vst3 clap missing silence no sound companion gone" }
     Question { title: "My song is gone", signs: "gone lost disappeared vanished deleted", words: "songs project missing where find open back" }
     Question { title: "A track or a clip is gone", signs: "gone lost disappeared vanished deleted", words: "tracks clips missing hidden where find back" }
     Question { title: "A clip is there but its recording is missing", signs: "missing gone lost", words: "file audio silent striped" }

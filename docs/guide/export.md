@@ -321,7 +321,7 @@ Turn a pile of sound files into another format without opening them in a song.
 - **Into a folder…** is there if the browser can write into folders, as Chrome and Edge can. A file that is already in the folder is never replaced.
 - Title, artist, album, year, track number, tempo, key and most cover pictures stay. A loop, its root note and markers stay in WAV and AIFF.
   Further loops stay only from one WAV file to another.
-- The list names what a new file has lost: markers, loops, chapters, pictures, or channels. Sound with more than two channels becomes stereo.
+- The list names what a new file has lost: markers, loops, chapters, a cue sheet, pictures, or channels. Sound with more than two channels becomes stereo.
 
 Your own files are only read, and the open song stays as it is. A file that cannot be read is marked, and the others go on.
 
