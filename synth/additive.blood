@@ -78,7 +78,7 @@ fn Additive.tick(mut d: Additive, mut notes: Notes, mut v: Values) {
     for k in 0..d.voices.len() {
         let n = notes.slots[k]
         if !n.used { continue }
-        v.enter(ADDITIVE, n.pitch, notes.ages[k])
+        v.enter(ADDITIVE, n.pitch, n.hit, notes.ages[k])
         d.voices[k].aim(n, v, d.rate, d.limit)
         v.leave()
     }

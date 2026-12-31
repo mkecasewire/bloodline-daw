@@ -105,6 +105,10 @@ pub struct Instrument {
     priv tuning: Option<[f64; 128]> = .None
     // The finger on the key that is being pressed; see `touch_on`.
     priv incoming: Finger = Finger {}
+    // The key of the last note and what else motions know of it, the number for the next one, and where the pedal is.
+    priv last: Option<(u32, NoteFacts)> = .None
+    priv luck: u64 = 0
+    priv pressed_pedal: f64 = 0.0
 }
 
 /// An instrument of a kind with its default parameters, or `.None` for an unknown kind or a rate
@@ -301,6 +305,7 @@ pub fn Instrument.wheels(mut i: Instrument, bend: f64, modulation: f64, pressure
 /// down as long as the pedal is.
 pub fn Instrument.pedal(mut i: Instrument, value: f64) -> bool {
     if !(value >= 0.0 && value <= 1.0) { return false }
+    i.pressed_pedal = value
     for s in mut i.sampled { s.step_on(value, i.values.ticks) }
     i.turned()
     true
@@ -308,6 +313,7 @@ pub fn Instrument.pedal(mut i: Instrument, value: f64) -> bool {
 
 /// Lifts the pedal without a sound, when nobody plays any more.
 pub fn Instrument.lift_pedal(mut i: Instrument) {
+    i.pressed_pedal = 0.0
     for s in mut i.sampled { s.step_on(0.0, i.values.ticks); s.listen(mut i.values, false) }
 }
 
@@ -343,6 +349,7 @@ fn Instrument.start_note(mut i: Instrument, pitch: u32, velocity: f64, live: boo
             return velocity >= 0.0 && velocity <= 1.0
         }
     }
+    let hit = if pitch <= 127 && velocity > 0.0 && velocity <= 1.0 { i.remember(pitch, velocity) } else { NoteFacts {} }
     for k in mut i.keys { return k.press(pitch, place, velocity, live) }
     for s in mut i.strings_inst { return s.press(pitch, place, velocity, live) }
     for s in mut i.struck_inst { return s.press(pitch, place, velocity, live) }
@@ -359,7 +366,7 @@ fn Instrument.start_note(mut i: Instrument, pitch: u32, velocity: f64, live: boo
     if i.kind == ACOUSTIC_KIT && strike_of(pitch) is .None { return true }
     if !i.active() { i.settle() }
     for s in mut i.sampled {
-        s.press(pitch, place, velocity, live, mut i.values)
+        s.press(pitch, place, velocity, hit, live, mut i.values)
         return true
     }
     for d in i.drums { drum_choke(d, mut i.notes, pitch, i.values) }
@@ -374,10 +381,11 @@ fn Instrument.start_note(mut i: Instrument, pitch: u32, velocity: f64, live: boo
     }
     if i.kind == WINDS { i.notes.limit(i.values.target(catalog.WINDS_VOICES).to_u64()) }
     let .Some(slot) = i.notes.start(pitch, place, velocity) else { return true }
-    i.values.enter(i.kind, pitch, 0)
+    i.values.enter(i.kind, pitch, hit, 0)
     let (sensitivity, level) = i.loudness()
     let n = i.notes.slots[slot]
     n.live = live
+    n.hit = hit
     n.finger = touched(i.incoming)
     n.gain = n.target_gain(sensitivity, level) * n.louder(i.values)
     i.notes.slots[slot] = n

@@ -156,3 +156,20 @@ test "a motion starts with each note only where every voice has the setting" {
     assert copy.project() == s.project()
     assert load_reason(mut copy, s.save().replace("\"param\":${catalog.SYNTH_CUTOFF},\"shape\"", "\"param\":${catalog.SYNTH_CUTOFF - 1},\"shape\"")) != ""
 }
+
+test "the hands move a setting of the same track, and note values belong to each voice where they can" {
+    let s = fixture()
+    let synth = s.set_instrument(1, catalog.SYNTH) ?? 0
+    let cutoff = Control { track: 1, target: synth, param: catalog.SYNTH_CUTOFF }
+    let noise = Control { param: catalog.SYNTH_NOISE, ..cutoff }
+    assert s.can_be_played(cutoff) && s.can_be_played(at_level(1, 0)) && !s.can_be_played(at_level(0, 0))
+    for (shape, each) in [(catalog.BY_WHEEL, false), (catalog.BY_BEND, false), (catalog.BY_STRENGTH, true), (catalog.BY_CHANCE, true)] {
+        assert s.set_motion(cutoff, Motion { shape, ..swing_of(0, -0.5) }) && s.set_motion(noise, Motion { shape, ..swing_of(0, 2.0) })
+        assert s.motion(cutoff) is .Some(x) && x.notes == each && x.depth == -0.5
+        assert s.motion(noise) is .Some(y) && !y.notes && y.depth == 1.0
+    }
+    let copy = Session.new()
+    copy.load(std.bytes.of_str(s.save()))?
+    assert copy.project() == s.project()
+    assert load_reason(mut copy, s.save().replace("\"shape\":${catalog.BY_CHANCE}", "\"shape\":${catalog.BY_WHEEL}")) == "invalid motion of a setting"
+}

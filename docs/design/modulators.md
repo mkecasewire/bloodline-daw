@@ -43,7 +43,8 @@ Motion { param: u32, shape: u32, beats: f64, depth: f64, seed: u32, steps: Vec<f
          points: Vec<f64>, notes: bool, track: u32, attack: f64, release: f64 }
 ```
 
-`param` is the setting's place in `catalog/`. `shape` is 0 sine, 1 triangle, 2 rising, 3 falling, 4 square, 5 steps, 6 random, 7 following a sound, 8 drawn. `beats` is the
+`param` is the setting's place in `catalog/`. `shape` is 0 sine, 1 triangle, 2 rising, 3 falling, 4 square, 5 steps, 6 random, 7 following a sound, 8 drawn, and 9 to 15 what is
+played. `beats` is the
 length of one round, from a sixteenth (0.25) to 128. `depth` is the most it moves the slider either way, from 0 to 1.
 `steps` has up to 32 values from -1 to 1, each for an equal part of the round. `seed` picks the random values, one for each
 round.
@@ -51,7 +52,7 @@ round.
 `points` has up to 32 pairs of a place in the round and a value, in order. `track` is what shape 7 follows, at the speed of
 `attack` and `release`, and its `depth` goes from -1 to 1. A motion keeps the values of the other shapes for later.
 
-Saved files have version 16 for the first seven shapes and 23 for the rest, because older versions would drop the field without a word. A file is refused when a motion
+Saved files have version 16 for the first seven shapes, 23 for the next two and 99 for what is played, because older versions would drop the field without a word. A file is refused when a motion
 names an unknown setting, two move one setting, or a number is out of range. A project holds up to 512.
 
 The plan has them in one table before the notes and cells of the launcher, which is there in a short plan too. So starting, changing or
@@ -132,6 +133,21 @@ so neither **M** nor **S** nor the volume counts. Attack and release smooth it, 
 - A device on the followed track itself hears it before its effects. Everything else hears it after them.
 - The level starts from silence at play and after a seek, and goes on through a loop and a new plan.
 - A stem or a frozen track brings the followed track along without its sound.
+
+## What is played
+
+Shapes 9 to 12 are the modulation wheel, the pressure, the pedal and the pitch wheel; 13 to 15 are the strength, the key and a
+random value of each note. They come from the instrument on the track of the control, so no source has to be chosen, and a
+copied track plays its own. On a track without an instrument they rest. Their `depth` goes from -1 to 1.
+
+- Hands and song count together: the higher of two wheels or pressures, the sum of two bends.
+- The engine reads them once for each step of 64 frames, so a note moves an effect at most one step after it starts.
+- Strength, key and random values belong to each voice where `catalog.moves_with_notes`; `Motion.notes` is then set. All else
+  follows the last note, and rests until the first one after a start or a seek.
+- The random value comes from the seed, the key and the place of the note in milliseconds, so an export repeats it. Notes
+  played by hand are counted instead.
+- A macro cannot have them, because its movement is worked out before the engine plays. The pedal is not recorded. The volume, pan and
+  sends of a frozen track rest, because its instrument does not play.
 
 ## Drawn shapes
 

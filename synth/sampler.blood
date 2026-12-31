@@ -206,7 +206,7 @@ fn Sampler.tick(mut s: Sampler, notes: Notes, mut v: Values) {
     s.fade_tone(v)
     for i in 0..s.readers.len() {
         if !notes.slots[i].used { continue }
-        v.enter(SAMPLER, notes.slots[i].pitch, notes.ages[i])
+        v.enter(SAMPLER, notes.slots[i].pitch, notes.slots[i].hit, notes.ages[i])
         let r = s.readers[i]
         if !notes.slots[i].held && !r.whole {
             r.sweep.release()

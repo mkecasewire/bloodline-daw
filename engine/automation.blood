@@ -389,6 +389,10 @@ priv fn automate(mut e: Engine, frames: u32) {
     let now = e.moment(frames.to_u64())
     if e.listened > 0 { move_levels(mut e.current.plan.followers, e.listened.to_f64() / e.rate) }
     e.listened = 0
+    if e.current.plan.motions.view_of().any({ x => catalog.is_played(x.shape) }) {
+        turn_wheels(mut e, now.pos, frames)
+        read_hands(mut e.current, e.players)
+    }
     read_controls(mut e.current.plan, e.current.late, e.current.done, now)
     cell_automation(mut e, frames)
     let last_track = NO_UNIT

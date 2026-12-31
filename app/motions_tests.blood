@@ -182,3 +182,19 @@ test "the curve of the equaliser is drawn where its settings are now" {
     assert now[gain.param.to_u64()] == 12.0 && now[gain.param.to_u64() - 1] == still.params[gain.param.to_u64() - 1]
     assert equaliser_db(now, now[gain.param.to_u64() - 1], 48000.0) > equaliser_db(still.params, now[gain.param.to_u64() - 1], 48000.0) + 6.0
 }
+
+test "the panel has what is played only on a track with an instrument" {
+    let r = effects_rig()
+    add_named(mut r, "Delay")
+    let id = edited(r)
+    let mix = catalog.DELAY_MIX.to_u32()
+    let of = r.m.setting_control(id, mix)
+    let _ = r.m.song.set_instrument(of.track, catalog.SYNTH)
+    r.click_on(RIGHT_BUTTON, "Mix")
+    r.press_button("Move by itself")
+    r.press_button("Mod wheel")
+    r.press_button("\u{2212}50%")
+    assert motion_at(r.m, of) is .Some(x) && x.shape == catalog.BY_WHEEL && x.depth == -0.5
+    r.press_button("Sine")
+    assert motion_at(r.m, of) is .Some(y) && y.shape == 0 && y.depth == 0.5
+}

@@ -73,7 +73,7 @@ fn Drone.tick(mut d: Drone, mut notes: Notes, mut values: Values) {
     for i in 0..d.voices.len() {
         let n = notes.slots[i]
         if !n.used { continue }
-        values.enter(DRONE, n.pitch, notes.ages[i])
+        values.enter(DRONE, n.pitch, n.hit, notes.ages[i])
         let bass = if n.pitch <= low { 1.0f32 } else { 0.08 }
         let high_part = if n.pitch >= high { 1.0f32 } else { 0.21 }
         d.voices[i].bass += d.share * (bass - d.voices[i].bass)

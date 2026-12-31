@@ -8,6 +8,9 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 
 ## 31 December 2026
 
+- **Move any setting with your hands.** Right-click a setting on a track with an instrument, choose **Move by itself** and
+  pick the modulation wheel, the pressure, the pedal, the pitch wheel, or the strength, key or a random value of each note.
+  Read more in [Automation](automation.md).
 - **Find your own sounds by star, group or search words.** Open [My sounds…](app), pick a sound and
   choose **Rename** to add details. Drag a sound from the Sounds list to a track or launcher column.
   [Save your own sounds](sound.md)

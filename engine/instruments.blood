@@ -187,6 +187,7 @@ fn Player.find_samples(mut p: Player, pool: [Sample]) {
 priv fn Player.press(mut p: Player, n: Note, round: u64, curves: Curves, now: u64) {
     let key = n.pitch.to_u64()
     let strength = notes.strength_in(n.odds, n.velocity.to_f64(), round)
+    p.instrument.starts_at(n.start)
     let _ = p.instrument.touch_on(n.pitch, strength, false, curves.finger(n.own, now - n.start))
     if p.kind == catalog.TRANSITIONS { p.instrument.transition_span(n.pitch, n.start, now, n.end) }
     p.own[key] = n.own

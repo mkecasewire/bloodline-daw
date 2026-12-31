@@ -154,7 +154,7 @@ fn Winds.start(mut w: Winds, slot: u64, n: Note, v: Values) {
 fn Winds.tick(mut w: Winds, mut notes: Notes, mut v: Values) {
     for i in 0..w.voices.len() {
         if !notes.slots[i].used { continue }
-        v.enter(WINDS, notes.slots[i].pitch, notes.ages[i])
+        v.enter(WINDS, notes.slots[i].pitch, notes.slots[i].hit, notes.ages[i])
         let t = w.voices[i]
         w.aim(mut t, notes.slots[i], v, notes.ages[i], false)
         // How loud the voice counts when the quietest has to go.
