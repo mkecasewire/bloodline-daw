@@ -2402,7 +2402,8 @@ pins it; an empty name lets go of it. All but the first two take the version id.
 `app_versions` with `{ writable, rows: [{ id, time, name, tracks, clips, seconds }] }` in newest-first order.
 Effect `423` chooses a song file for `app_compare_file`. Effect `424` offers one track of the compared version (its id) or file (0): the
 host takes its JSON from `app_tracks_json`, adds the recordings that its ids meant there, and opens the chooser of a friend's tracks.
-The app keeps the `Session.ties` of the other version, so `Session.bring_back` connects the track to its returns and to the kept mixes again.
+The app keeps the `Session.ties` of the other version, so `Session.bring_back` puts the track into the group it was in, by number and
+name, and connects it to its returns and to the kept mixes again.
 Until **Add to song** neither the song nor the storage has any of it. See `web/what-changed.js`.
 The host formats the local date and time. A read-only tab shows the list without controls for changing it.
 
@@ -2913,6 +2914,9 @@ heard are muted in it. If the whole file does not fit, it holds only the chosen 
 the tempo and the bars of the file (`Session.add_tracks_in_time`); until then `Model.bpm` gives that tempo while the panel is
 open. Clips that cannot follow the tempo keep their own speed in the preview (`Session.free_clips`). Its `material` numbers start at 2^40, so neither session's plan is taken for the other's.
 
+The JSON of the tracks may hold the parts, lyrics, chords, key, tuning and sheet choices of their song (`export_tracks_along`). What
+is not ticked is taken out before effect `146`, and `add_tracks` puts the rest in place of the song's own, in the same undo step.
+
 After effect `145` the host asks `app_tracks_audio` which audio the new sample ids in the plan stand for, and hands it to the
 engine from memory. These ids are free in the song, which may use them later, so the engine drops them when the preview ends.
 Effect `146` comes before that end: `addTracks` then imports the recordings the song lacks and calls `app_tracks_add`.
@@ -3386,6 +3390,15 @@ The settings of the `cover` job hold all places. A place that is `fresh` still g
 the app all borders (`app_cover_found`). Later work uses these, so they do not wander. With `original: { sample, offset }` the clip tools hand the worker
 that recording instead of the one the clip plays: a place is always made from the original and never from a covered one. With all places
 taken back, Apply puts the original itself into the clip and needs no host.
+
+### A copy for somebody else
+
+`Session.leave_unheard` in `session/give_away.blood` takes out of a song what cannot be heard: originals of covered places, takes that no clip
+plays, unused recordings, notes to oneself and the names of files. It ends undo, so the host only calls it (`app_leave_unheard`) in a hidden
+app that holds a copy. `app_given_parts` then says which frames of a recording stay: what clips and cells play with half a second on both sides, in
+whole peaks. `web/give-away.js` makes all others silent and ends the recording after the last. Nothing moves, so every offset stays and the song sounds the
+same to the bit. A recording that an instrument or a frozen track uses stays whole, and so does one that a clip plays stretched, because
+stretched sound is made from more than the clip shows.
 
 ### Tempo and pitch
 

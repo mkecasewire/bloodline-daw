@@ -954,6 +954,8 @@ const CALLS = {
     app_credits: ['h', 'out8'],
     app_credits_set: ['h', 'json'],
     app_credits_leave: ['h'],
+    app_leave_unheard: ['h', 'out64'],
+    app_given_parts: ['h', 'id', 'out64'],
     app_song_video: ['h', 'out8'],
     app_fit_name: ['h', 'out8'],
     app_fit_length: ['h', 'channel'],

@@ -501,6 +501,7 @@ pub enum Msg {
     TellFault
     OpenAlbum
     OpenCredits
+    GiveAway
     OpenSongMix
     Mic { action: MicAction }
     EarRoom { msg: EarRoomMsg }

@@ -778,6 +778,8 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Open songs and files from other programs
 
+- **Copy tracks to another song with their words.** The parts, lyrics and chords come along, and in a song that has its own you tick
+  which to use. A track you bring back from an earlier version joins its group again. Read more in [Swap tracks](sharing.md).
 - **Hear the ornaments of folk tunes and scores.** Grace notes, rolls, trills, mordents, turns, slides and tremolos are played when you
   import sheet music or a tune in ABC notation, and one click leaves them out. [Paste a tune in ABC notation…](app) Read more in
   [Open songs from other programs](import.md).
@@ -892,6 +894,9 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 - **Send a song to shops with all they ask for.** Click **Details…** in the export for the composer, year, genre, ISRC and more. They stay with
   the song, go into the files, and can be copied as text for a form. [Export song or tracks as WAV…](app) Read more in [Export](export.md).
+- **Give a song away without its secrets.** A copy for somebody else can leave out the original of covered words, other
+  takes, sound beyond the clips, notes to yourself and the names of your files. [Save a copy for somebody else…](app)
+  See [Swap tracks with a friend](sharing.md).
 - **Save the finished song as MP3 or FLAC too.** Finish for release now has every format of the export, with artist, album and
   picture, and says if compressing lifted the peaks above the limit. [Finish for release…](app) Read more in
   [Finish a mix for release](finish.md).

@@ -188,6 +188,7 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Save my settings…", msg: .SettingsFile { bring: false } },
         Command { name: "Bring in settings…", msg: .SettingsFile { bring: true } },
         Command { name: "Save a copy", keys: "Ctrl+S", msg: .SaveFile, reach: .Page },
+        Command { name: "Save a copy for somebody else…", msg: .GiveAway },
         Command { name: "Export song or tracks as WAV…", msg: .Export },
         Command { name: "A page to listen…", msg: .ExportAct { act: .Listening } },
         Command { name: "Export in finer quality…", msg: .ExportAct { act: .Finer } },
