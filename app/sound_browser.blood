@@ -25,7 +25,7 @@ priv const READY_S: f64 = 0.1
 priv const RECORDINGS_S: f64 = 0.4
 
 priv const BROWSER_W: f64 = 740.0
-priv const GROUPS_W: f64 = 144.0
+priv const SOUND_GROUPS_W: f64 = 144.0
 /// Everything above and below the list, with the frame.
 priv const AROUND_H: f64 = 98.0
 
@@ -213,9 +213,9 @@ priv fn Model.sound_of(m: Model, x: session.Device) -> Option<SoundOf> {
     if current_sound(x) is .Some(index) && m.kit_holds(x, index) { .Some(.Factory { kind: x.kind, index }) } else { .None }
 }
 
-// Whether a sound of the same instrument, or of another one, destroys work: settings changed by hand, or files that a
-// person put in.
-priv fn Model.work_in(m: Model, x: session.Device) -> (bool, bool) {
+/// Whether a sound of the same instrument, or of another one, destroys work: settings changed by hand, or files that a
+/// person put in.
+pub fn Model.work_in(m: Model, x: session.Device) -> (bool, bool) {
     let now = m.sound_of(x)
     if now is .None { return (true, true) }
     // A recognised kit can be made again, recordings and all.
@@ -372,9 +372,9 @@ priv fn Model.no_sound(mut m: Model) {
     m.check_dock()
 }
 
-// Remember recordings brought in for a preview. On closing, drop_sample keeps any
-// that still belong to the song or to one of its undo or redo steps.
-priv fn Model.tried_recording(mut m: Model, id: u32) {
+/// Remember recordings brought in for a preview. On closing, drop_sample keeps any
+/// that still belong to the song or to one of its undo or redo steps.
+pub fn Model.tried_recording(mut m: Model, id: u32) {
     if !m.browse.had.contains(id) && !m.browse.brought.contains(id) { m.browse.brought.push(id) }
 }
 
@@ -550,9 +550,9 @@ priv fn sounds_panel(mut v: ui.View<Msg>, m: Model) {
                 v.describe(if all { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
             }
             v.row("middle", ui.Box { h: px(list_h), gap: 10.0 }) { mut v =>
-                v.col("groups", ui.Box { w: px(GROUPS_W), h: .Fill }) { mut v => for i in 0..GROUP_COUNT { group_row(mut v, b, i, list_h / GROUP_COUNT.to_f64()) } }
+                v.col("groups", ui.Box { w: px(SOUND_GROUPS_W), h: .Fill }) { mut v => for i in 0..GROUP_COUNT { group_row(mut v, b, i, list_h / GROUP_COUNT.to_f64()) } }
                 v.stack("list", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-                    let inner = w - GROUPS_W - 32.0
+                    let inner = w - SOUND_GROUPS_W - 32.0
                     if b.found.is_empty() {
                         let text = if b.group == FAVOURITES && b.field.value.is_empty() { "Click the star beside a sound to find it here." }
                             else if b.group == USED_LAST && b.field.value.is_empty() { "The sounds you keep will be listed here." }

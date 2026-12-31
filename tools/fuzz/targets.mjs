@@ -545,6 +545,7 @@ const CALLS = {
     app_appearance: ['h', 'channel', 'channel', 'percent'],
     app_language: ['h', 'channel'],
     app_template: ['h', 'channel'],
+    app_template_heard: ['h'],
     app_companion: ['h', 'channel', 'frames', 'text'],
     app_system: ['h', 'channel'],
     app_controllers: ['h', 'channel', 'text'],

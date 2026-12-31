@@ -51,6 +51,10 @@ const songs = [
     effects: [{ id: 900, kind: 31, on: true, params: [80, 40, 200, 80, 3000, 60, 50, 0, 100] }],
     lanes: [{ target: 900, param: 3, points: [{ beat: 0, value: 0 }, { beat: 1, value: 100 }] }],
   }] },
+  { name: 'Width', live: true, project: { next_id: 1000 }, tracks: [{
+    effects: [{ id: 900, kind: 46, on: true, params: [50, 40, 30, 60, 120, 150, 20, 50, 90, 8, 12, 20000] }],
+    lanes: [{ target: 900, param: 3, points: [{ beat: 0, value: 0 }, { beat: 1, value: 100 }] }],
+  }] },
   { name: 'Seek', live: true, seek: 0.5 },
   { name: 'Recorded instrument', seconds: 0.5, instrument: true },
   { name: 'New plan', live: true, edit: { gain: 0.2 } },
@@ -94,6 +98,14 @@ const songs = [
     [900, [0, 0.65, 0.6, 0.1, 0.5, 0.25, 16, 0.35, 1]], [901, [1, 0.5, 0.5, 0.35, 0.42, 0.15, 8, 0.4, 8]], [901, [2, 0.75, 0.5, 0.35, 0.58, 0.1, 7, 0.5, 8]],
   ].map(([sample, params], i) => ({
     instrument: { id: 910 + i, kind: 115, on: true, params: [...params, 0.4, 0.03, 0.15, 0.04, 0.7, 0, 5.2, 0] }, clips: [{ sample, dur: 4, tempo: 60 }],
+  })).concat({ gain: 0 }) },
+  // Quick chords with sharp edges, an own list on the drawn wave with smooth ones, and noise.
+  { name: 'Chip', seconds: 2, notes: [
+    { id: 900, notes: [0, 1.1, 69, 0.8, 0, 1, 1.1, 74, 0.8, 0, 2, 1, 93, 0.8, 0] },
+  ], project: { next_id: 1000 }, tracks: [[0, 1, 1, 0], [3, 2, 13, 1], [2, 2, 11, 0]].map((first, i) => ({
+    instrument: { id: 910 + i, kind: 117, on: true, params: [...first, 0.001, 0.5, 0.8, 0.05, 0.1, 1, 1, 0, 0, 0, 0.4, 20, 6, 0.25, 4, 1,
+      0, 4, 7, 12, ...Array(12).fill(0), ...Array(16).fill(15), ...Array(16).fill(0), ...Array.from({ length: 32 }, (_, k) => k >> 1)] },
+    clips: [{ sample: 900, dur: 4, tempo: 60 }],
   })).concat({ gain: 0 }) },
 ]
 

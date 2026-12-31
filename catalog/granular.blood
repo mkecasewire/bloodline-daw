@@ -36,7 +36,7 @@ pub struct GranularPreset {
 
 // Position, speed, loop, start, end, reverse / length, density, edge / position,
 // pitch, time, level and pan spreads / root, tune / ADSR, cutoff, level, seed.
-/// Eight factory presets for Granular.
+/// The first eight factory presets for Granular. `MORE_GRAINS` follows.
 pub const GRANULAR_PRESETS: [GranularPreset; 8] = [
     GranularPreset { name: "Held air", values: [
         0.4, 0.0, 1.0, 0.0, 1.0, 0.0,   350.0, 16.0, 0.5,
