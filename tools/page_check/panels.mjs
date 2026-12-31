@@ -397,6 +397,7 @@ export const PANELS = [
   { name: 'instrument Kick maker, level', open: [...instrument('Kick maker').open, { click: 'Level curve' }] },
   { name: 'instrument Kick maker, where to', open: [...instrument('Kick maker').open, 'Kick to Sampler, drum pad or My sounds…'] },
   { name: 'instrument Drum machine, layers', open: [...instrument('Drum machine').open, { maybe: 'Layers' }] },
+  { name: 'instrument Drum machine, levels of layers', open: [...instrument('Drum machine').open, 'Level, pan and tune of the layers…'] },
   { name: 'instrument Drum machine, all pads', open: [...instrument('Drum machine').open, { click: 'All pads' }] },
   { name: 'instrument Drum machine, menu of a pad', open: [...instrument('Drum machine').open, { click: 'Edit…' }] },
   { name: 'instrument Drum machine, copy a pad', open: [...instrument('Drum machine').open, { click: 'Edit…' }, { click: 'Copy to another pad…' }] },

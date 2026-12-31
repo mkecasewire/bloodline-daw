@@ -25,16 +25,20 @@ priv fn file_at(made: (session.Device, LiveDevices, ableton.Set), strength: u32)
 }
 
 test "three layers of a pad: each strength plays its recording" {
-    // The order in the rack does not matter, and all have the level of the loudest.
+    // The order in the rack does not matter, and each keeps its level.
     let x = layered_pad("${layer_xml("hard.wav", 91, 91, 127, 127, "1")}${layer_xml("soft.wav", 1, 1, 30, 30, "0.5")}${layer_xml("middle.wav", 31, 31, 90, 90, "0.8")}")
     for v in 1..128u32 { assert file_at(x, v) == (if v <= 30 { "soft.wav" } else if v <= 90 { "middle.wav" } else { "hard.wav" }) }
     assert !session.pad_blends(x.0, 2) && x.0.params[2 * 13 + 6] == 1.0 && x.0.params[2 * 13 + 11] == 3.0
-    assert told(x.1.changed, "1 pad with several recordings") && x.1.left_out.is_empty()
+    let own = session.layer_mixes(x.0, 2)
+    assert (own[0].level + 6.0206).abs() < 0.001 && (own[1].level + 1.9382).abs() < 0.001 && own[2] == session.LayerMix {}
+    assert !told(x.1.changed, "several recordings") && x.1.left_out.is_empty()
 }
 
 test "layers that fade into each other blend, and strengths without a recording stay silent" {
     let soft = layer_xml("soft.wav", 1, 1, 40, 60, "1")
     let x = layered_pad("$soft${layer_xml("hard.wav", 41, 61, 127, 127, "1")}")
+    let long = layered_pad("${layer_xml("soft.wav", 1, 1, 30, 100, "1")}${layer_xml("hard.wav", 31, 101, 127, 127, "1")}")
+    assert session.wide_blend(long.0, 2) && !session.wide_blend(x.0, 2)
     assert session.pad_blends(x.0, 2) && file_at(x, 45) == "soft.wav" && file_at(x, 56) == "hard.wav" && !told(x.1.changed, "several recordings") && x.1.left_out.is_empty()
     let y = layered_pad(layer_xml("hard.wav", 100, 100, 127, 127, "1"))
     assert file_at(y, 99) == "" && file_at(y, 100) == "hard.wav" && !session.pad_blends(y.0, 2)

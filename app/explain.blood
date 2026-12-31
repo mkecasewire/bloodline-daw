@@ -31,7 +31,7 @@ pub enum Topic {
     // What is on a panel without being a setting.
     Pad, KitPiece, KitPlace, Layer, Operator, Mover, Shape, Band, Source, Registration, Hear
     ChooseFile, OwnTable, SaveTable, EchoShape, AddEcho, NoteSteps, FitPhase, AddToBranch
-    LayerBorder, SoftBlend, ByLoudness, Evenly, KickCurve, TailKey, KeepKick, Credit, FootSwitch
+    LayerBorder, SoftBlend, ByLoudness, Evenly, LayerMix, EvenOut, WideBlend, KickCurve, TailKey, KeepKick, Credit, FootSwitch
 }
 
 @derive(Copy)
@@ -273,6 +273,9 @@ priv fn control_text(topic: Topic) -> str {
         .SoftBlend => "On, two recordings sound together where they meet, so that you do not hear the change. Start with it off."
         .ByLoudness => "Puts the recordings in order from quiet to loud, and plays each for hits about as strong. Good for several hits of one drum."
         .Evenly => "Gives each recording an equal share of the hits, from soft to loud."
+        .LayerMix => "Makes one recording of the pad louder, higher or further to one side than the others. Shift goes in small steps."
+        .EvenOut => "Listens to the recordings and sets their levels so that harder hits get louder in even steps."
+        .WideBlend => "On, a recording fades into the next over all its strengths, not only near the border. Good for long rolls."
         .KickCurve => "Shows how the pitch of the kick falls, or how its loudness fades. Start with the pitch, and drag its two points."
         .TailKey => "Lets the kick end on the first note of the key of your song, so that it agrees with the bass."
         .KeepKick => "Makes a recording of the finished kick, for a Sampler, a drum pad or your own sounds."

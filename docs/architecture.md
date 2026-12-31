@@ -331,7 +331,7 @@ Songs from before have 4 settings, or 13 with eight sliders; the count is what t
 - Deleting takes: `take_cut` says which parts of the recording stay, `web/takes-worker.js` writes them one after the other through the clip tools, and
   `drop_takes` moves the clips there. The old recording stays while the history uses it. On tracks edited together `takes_together` names a clip of
   each recording. The worker makes one after the other, and `drop_takes_together` moves all clips after the last, as one undo step.
-- Saved files have version 142, and versions 1 to 141 still open. The number must rise with every new stored field, because
+- Saved files have version 143, and versions 1 to 142 still open. The number must rise with every new stored field, because
   unknown fields are skipped without an error. A file may have 112 MiB, and an import whose waveform would not fit is refused.
 - Since version 131 a sample may have `covers`: the recording it was made from, where it begins in that one, and the places that are covered; see
   `session/covers.blood`. They belong to the audio, so undo leaves them alone and brings back the recording that has none. An original stays while a
@@ -373,6 +373,9 @@ Songs from before have 4 settings, or 13 with eight sliders; the count is what t
 - `session/pads.blood` has `copy_pad`, `swap_pads`, `clear_pad` and `rename_pad`, one undo step each. The first three take the settings,
   recordings, name, automation and motions of a pad along; a swap also takes what macros move. `Device.pad_names` (since version 93)
   has sixteen names, empty for a pad that is called after its sound, or none at all.
+- `Device.pad_borders` says at which strengths the eight layers of each pad play: none, or 128 numbers. Since version 141 the level in dB,
+  pan and tuning of each layer can follow, 384 numbers that add to the settings of the pad. The plan sends them as they are, after the
+  settings of the device. `catalog.valid_pad_borders` checks both, and `set_pad_borders`, `set_wide_blend` and `set_layer_mixes` change them.
 - `add_effect`, `copy_effect`, `reorder_effect`, `set_instrument`, `remove_device` and `set_device_on` are one undo step each.
 - `copy_effects`, `copy_instrument` and `copy_sound` (all devices of a track) take devices out of a song with their lanes, motions and
   the macros that move them. `paste_effects` and `move_effects` place all or none; `paste_sound` first takes away what is there. A

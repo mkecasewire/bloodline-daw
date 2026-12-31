@@ -52,6 +52,9 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 - **Choose how hard to hit for each recording of a drum.** Drag the borders between the layers of a pad, let **From loudness** set them, or
   blend softly from one to the next. Kits from Hydrogen and the MPC bring their own. Read more in [Instruments](instruments.md).
 - **Add a fill that fits your beat.** On a drum clip, choose from six fills made from its drums and its [swing](words.md#swing), once or
+- **Balance the recordings of a pad.** Press **Levels…** on a drum machine for the level, pan and tune of each layer, or let **Even out**
+  bring them to a line of rising loudness. Kits from Ableton Live, the MPC and Hydrogen bring their own. Read more in [Drums](drums.md).
+- **Add a fill that fits your beat.** On a drum clip, choose from six fills made from its drums and its swing, once or
   every few bars, or leave all but the kick out for a moment. [Add a fill…](app) See [Drums](drums.md).
 - **Put the whole song into another key.** Open **Change the key of the song…** to move the key, [chords](words.md#chord), notes,
   key-following loops, and recordings together (keeping drums intact and voices natural), preview with **Listen**, and
