@@ -1,18 +1,23 @@
-// CLAP plugins for testing the companion on Linux. "Rude CLAP" multiplies the sound by its first setting, which goes from 0 to 2.
+// CLAP plugins for testing the companion. On a Mac they have no window. "Rude CLAP" multiplies the sound by its first setting, which goes from 0 to 2.
 // It misbehaves when its settings hold one of these words: "crash" and "hang" at the next audio, "edit" soon after it reads them, "save" on
-// writing settings, "refuse" on reading them, "late" gives it a delay of 64 frames, and "turned" makes it list its settings backwards.
+// writing settings, "fault" and "stall" are a wrong address and no end there, "refuse" on reading them, "late" gives it a delay of 64 frames, and "turned" makes it list its settings backwards.
 // Its setting Mode makes it take its second input away (1), or say the tempo and the beat within the bar (2).
 // "Keys CLAP" plays a steady level for its keys on two stereo outputs. A third plugin only makes notes, so it is not listed.
 // A copy of this file named Crash.clap crashes when it is opened.
 #include <clap/clap.h>
+#ifdef _WIN32
+#include <windows.h>
+#elif !defined(__APPLE__)
 #include <X11/Xlib.h>
+#endif
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <string>
-#include <unistd.h>
+#include <thread>
 
 namespace {
 
@@ -39,10 +44,14 @@ struct Rude {
 	// Of the keys.
 	double level {0}, bend {0.5}, modulation {0};
 
+#ifdef _WIN32
+	HWND inside {nullptr};
+#elif !defined(__APPLE__)
 	Display* display {nullptr};
 	::Window inside {0};
 	clap_id timer {CLAP_INVALID_ID};
 	int ticks {0};
+#endif
 
 	template <typename T> const T* of_host (const char* id) { return static_cast<const T*> (host->get_extension (host, id)); }
 	/** Everything that the plugin is told on the wrong thread ends it. */
@@ -90,15 +99,18 @@ struct Rude {
 		grip = 0;
 	}
 
+	void press (int x) { knob = 2 * x / 420.0; turned = true; grip = 1; of_host<clap_host_params_t> (CLAP_EXT_PARAMS)->request_flush (host); }
+	void let_go () { grip = 2; of_host<clap_host_params_t> (CLAP_EXT_PARAMS)->request_flush (host); }
+#if !defined(_WIN32) && !defined(__APPLE__)
 	void read () {
 		while (display && XPending (display)) {
 			XEvent event;
 			XNextEvent (display, &event);
-			if (event.type == ButtonPress) { knob = 2 * event.xbutton.x / 420.0; turned = true; grip = 1; }
-			if (event.type == ButtonRelease) grip = 2;
-			if (event.type == ButtonPress || event.type == ButtonRelease) of_host<clap_host_params_t> (CLAP_EXT_PARAMS)->request_flush (host);
+			if (event.type == ButtonPress) press (event.xbutton.x);
+			if (event.type == ButtonRelease) let_go ();
 		}
 	}
+#endif
 };
 Rude& of (const clap_plugin_t* plugin) { return *static_cast<Rude*> (plugin->plugin_data); }
 
@@ -154,6 +166,9 @@ const clap_plugin_params_t params {
 const clap_plugin_state_t state {
 	[] (const clap_plugin_t* p, const clap_ostream_t* to) {
 		if (of (p).word == "save") abort ();
+		int* volatile nowhere = nullptr;
+		if (of (p).word == "fault") *nowhere = 1;
+		while (of (p).word == "stall") std::this_thread::sleep_for (std::chrono::seconds (1));
 		char text[100];
 		int size = snprintf (text, sizeof text, "%.17g %.17g %.17g ", of (p).knob, of (p).mode, of (p).large);
 		return to->write (to, text, size) == size;
@@ -174,6 +189,43 @@ const clap_plugin_state_t state {
 		return it.word != "refuse";
 	}};
 
+#ifdef _WIN32
+LRESULT CALLBACK message (HWND hwnd, UINT kind, WPARAM first, LPARAM second) {
+	auto* it = reinterpret_cast<Rude*> (GetWindowLongPtrW (hwnd, GWLP_USERDATA));
+	if (it && kind == WM_LBUTTONDOWN) { SetCapture (hwnd); it->press (static_cast<short> (LOWORD (second))); return 0; }
+	if (it && kind == WM_LBUTTONUP) { ReleaseCapture (); it->let_go (); return 0; }
+	if (kind == WM_PAINT) {
+		PAINTSTRUCT paint;
+		HDC to = BeginPaint (hwnd, &paint);
+		RECT bar {0, 100, 420, 200};
+		HBRUSH brush = CreateSolidBrush (RGB (0x30, 0xb0, 0xc7));
+		FillRect (to, &bar, brush);
+		DeleteObject (brush);
+		EndPaint (hwnd, &paint);
+		return 0;
+	}
+	return DefWindowProcW (hwnd, kind, first, second);
+}
+const char* const WINDOW = CLAP_WINDOW_API_WIN32;
+bool begin (Rude&) { return true; }
+void end (Rude& it) { DestroyWindow (it.inside); it.inside = nullptr; }
+bool attach (Rude& it, const clap_window_t* parent) {
+	WNDCLASSW kind {};
+	kind.lpfnWndProc = message;
+	kind.lpszClassName = L"RudeClap";
+	kind.hbrBackground = static_cast<HBRUSH> (GetStockObject (WHITE_BRUSH));
+	RegisterClassW (&kind);
+	it.inside = CreateWindowW (L"RudeClap", L"", WS_CHILD | WS_VISIBLE, 0, 0, 420, 200, static_cast<HWND> (parent->win32), nullptr, nullptr, nullptr);
+	SetWindowLongPtrW (it.inside, GWLP_USERDATA, reinterpret_cast<LONG_PTR> (&it));
+	return it.inside != nullptr;
+}
+#elif defined(__APPLE__)
+const char* const WINDOW = "";
+bool begin (Rude&) { return false; }
+void end (Rude&) {}
+bool attach (Rude&, const clap_window_t*) { return false; }
+#else
+const char* const WINDOW = CLAP_WINDOW_API_X11;
 const clap_plugin_timer_support_t timers {[] (const clap_plugin_t* p, clap_id) {
 	auto& it = of (p);
 	it.on_main ();
@@ -186,33 +238,35 @@ const clap_plugin_timer_support_t timers {[] (const clap_plugin_t* p, clap_id) {
 	XFlush (it.display);
 }};
 const clap_plugin_posix_fd_support_t descriptors {[] (const clap_plugin_t* p, int, clap_posix_fd_flags_t) { of (p).on_main (); of (p).read (); }};
+bool begin (Rude& it) { return (it.display = XOpenDisplay (nullptr)) != nullptr; }
+void end (Rude& it) {
+	it.of_host<clap_host_timer_support_t> (CLAP_EXT_TIMER_SUPPORT)->unregister_timer (it.host, it.timer);
+	it.of_host<clap_host_posix_fd_support_t> (CLAP_EXT_POSIX_FD_SUPPORT)->unregister_fd (it.host, ConnectionNumber (it.display));
+	XCloseDisplay (it.display);
+	it.display = nullptr;
+}
+bool attach (Rude& it, const clap_window_t* parent) {
+	it.inside = XCreateSimpleWindow (it.display, parent->x11, 0, 0, 420, 200, 0, 0, 0xffffff);
+	XSelectInput (it.display, it.inside, ExposureMask | ButtonPressMask | ButtonReleaseMask);
+	XMapWindow (it.display, it.inside);
+	XFlush (it.display);
+	return it.of_host<clap_host_timer_support_t> (CLAP_EXT_TIMER_SUPPORT)->register_timer (it.host, 30, &it.timer) &&
+		it.of_host<clap_host_posix_fd_support_t> (CLAP_EXT_POSIX_FD_SUPPORT)->register_fd (it.host, ConnectionNumber (it.display), CLAP_POSIX_FD_READ);
+}
+#endif
 
 const clap_plugin_gui_t gui {
-	[] (const clap_plugin_t*, const char* api, bool floating) { return !strcmp (api, CLAP_WINDOW_API_X11) && !floating; },
+	[] (const clap_plugin_t*, const char* api, bool floating) { return !strcmp (api, WINDOW) && !floating; },
 	[] (const clap_plugin_t*, const char**, bool*) { return false; },
-	[] (const clap_plugin_t* p, const char*, bool) { return (of (p).display = XOpenDisplay (nullptr)) != nullptr; },
-	[] (const clap_plugin_t* p) {
-		auto& it = of (p);
-		it.of_host<clap_host_timer_support_t> (CLAP_EXT_TIMER_SUPPORT)->unregister_timer (it.host, it.timer);
-		it.of_host<clap_host_posix_fd_support_t> (CLAP_EXT_POSIX_FD_SUPPORT)->unregister_fd (it.host, ConnectionNumber (it.display));
-		XCloseDisplay (it.display);
-		it.display = nullptr;
-	},
+	[] (const clap_plugin_t* p, const char*, bool) { return begin (of (p)); },
+	[] (const clap_plugin_t* p) { end (of (p)); },
 	[] (const clap_plugin_t*, double) { return false; },
 	[] (const clap_plugin_t*, uint32_t* width, uint32_t* height) { *width = 420; *height = 200; return true; },
 	[] (const clap_plugin_t*) { return false; },
 	[] (const clap_plugin_t*, clap_gui_resize_hints_t*) { return false; },
 	[] (const clap_plugin_t*, uint32_t*, uint32_t*) { return false; },
 	[] (const clap_plugin_t*, uint32_t, uint32_t) { return false; },
-	[] (const clap_plugin_t* p, const clap_window_t* parent) {
-		auto& it = of (p);
-		it.inside = XCreateSimpleWindow (it.display, parent->x11, 0, 0, 420, 200, 0, 0, 0xffffff);
-		XSelectInput (it.display, it.inside, ExposureMask | ButtonPressMask | ButtonReleaseMask);
-		XMapWindow (it.display, it.inside);
-		XFlush (it.display);
-		return it.of_host<clap_host_timer_support_t> (CLAP_EXT_TIMER_SUPPORT)->register_timer (it.host, 30, &it.timer) &&
-			it.of_host<clap_host_posix_fd_support_t> (CLAP_EXT_POSIX_FD_SUPPORT)->register_fd (it.host, ConnectionNumber (it.display), CLAP_POSIX_FD_READ);
-	},
+	[] (const clap_plugin_t* p, const clap_window_t* parent) { return attach (of (p), parent); },
 	[] (const clap_plugin_t*, const clap_window_t*) { return false; },
 	[] (const clap_plugin_t*, const char*) {},
 	[] (const clap_plugin_t*) { return true; },
@@ -222,7 +276,7 @@ clap_process_status process (const clap_plugin_t* p, const clap_process_t* work)
 	auto& it = of (p);
 	it.on_audio ();
 	if (it.word == "crash") abort ();
-	if (it.word == "hang") for (;;) sleep (1);
+	while (it.word == "hang") std::this_thread::sleep_for (std::chrono::seconds (1));
 	uint32_t next = 0, events = work->in_events->size (work->in_events);
 	auto* place = work->transport;
 	for (uint32_t i = 0; i < work->frames_count; i++) {
@@ -246,7 +300,10 @@ clap_process_status process (const clap_plugin_t* p, const clap_process_t* work)
 const void* extension (const clap_plugin_t* p, const char* id) {
 	if (!strcmp (id, CLAP_EXT_NOTE_PORTS)) return of (p).keys ? &note_ports : nullptr;
 	const std::pair<const char*, const void*> all[] {{CLAP_EXT_AUDIO_PORTS, &audio_ports}, {CLAP_EXT_LATENCY, &latency}, {CLAP_EXT_PARAMS, &params},
-		{CLAP_EXT_STATE, &state}, {CLAP_EXT_TIMER_SUPPORT, &timers}, {CLAP_EXT_POSIX_FD_SUPPORT, &descriptors}, {CLAP_EXT_GUI, &gui}};
+#if !defined(_WIN32) && !defined(__APPLE__)
+		{CLAP_EXT_TIMER_SUPPORT, &timers}, {CLAP_EXT_POSIX_FD_SUPPORT, &descriptors},
+#endif
+		{CLAP_EXT_STATE, &state}, {CLAP_EXT_GUI, &gui}};
 	for (auto& one : all) if (!strcmp (id, one.first)) return one.second;
 	return nullptr;
 }
