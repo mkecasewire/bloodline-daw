@@ -175,7 +175,7 @@ or earlier below 0, up to 1 either way. The header's count of lanes has them too
 notes alike. It is there only if that is not 2, once at most for each track, and the header counts it too.
 `param` 3 of a track, from 0 to 100, multiplies its volume, whatever lane or motion that has. The header counts these too, one at most for each track.
 `param` 4 of the main track has the chords of the song, for effects of role 3 below, and is there only if one has it. From each
-point on holds a whole number: a bit for each pitch class, C = 1, plus 4096 times the bass plus 65536, or 0 for no chord.
+point on holds a whole number: a bit for each pitch class, C = 1, plus 4096 times the bass plus 65536 plus 131072 times the root, or 0 for no chord.
 For `what = 1`, `index` names a device row and `param` its catalog parameter. For `what = 2`, `index` names a send
 row in the original send order and `param` is 0 for level.
 For `what = 5`, `index` names a clip row and `param` is 0: a line that is multiplied with the clip, frame by frame, with
@@ -469,6 +469,7 @@ without new project fields or a new plan version.
 | 127 | Kick maker | Tail note, fine tuning, follow the keys, length, fall from, fall time, drive, click with its sound, pitch and length, brightness, place and height of the two points of the pitch and its curve, the same for the level, stop with the key, velocity, level |
 | 128 | Four sounds | The point across and up, waves A to D (numbers of the Wavetable's tables; 20 is a sine), cutoff, resonance, filter envelope, chorus and its speed, path, its length, seconds and points, attack, decay, sustain, release, the same for the filter, colours, tunes and levels of A to D, velocity, pressure, level, then the place across and up of each of the eight points |
 | 129 | Piano | Size, hammer, felt, lid, distance, width, out of tune, pedal, soft pedal, ring along, key noise, soundboard, strike at, ring, dampers, stretch, velocity, level |
+| 130 | Strummed guitar | Pattern, strum at once, strum time, strings (six, twelve, ukulele), pick, struck at, brightness, ring, release, palm mute, finger noise, body, body size, capo, swing, looseness, out of tune, width, velocity, level |
 | 112 | Bass line | Square wave, tune, cutoff, resonance, filter envelope, decay, accent, accent over, slide, drive, level, pressure |
 | 114 | Drum synth | Sixteen pads of twelve settings each: model, pitch, fall, decay, tone, noise, snap, drive, character, level, pan, choke group |
 | 118 | Acoustic drums | Played with, close, above, room, level, size, tuning, damping, distance, room length, variation, velocity, width, snare wires, snare buzz, hat opening, then tuning, length and level of kick, snare, toms, hat, ride and crashes |
@@ -527,6 +528,11 @@ starts, so hammer, felt, soft pedal, tuning, strike and ring count from the next
 stretched tuning, which comes on top of the tuning of the song. All notes run through 32 resonances of a soundboard, 192 free strings
 that only sound while the pedal is down, a lid and a small room. The pedal is the larger of the setting and `bl_pedal`, and a half pedal damps
 slowly. In a song only the setting is heard: a take makes notes as long as the pedal held them, and does not write the setting.
+
+`synth/strummed.blood` is the strummed guitar (130, `STRUMMED`). Keys 36 to 47 are strokes and all others the chord that is held. It finds the
+grip in `harmony/shapes.blood`, as the picture of the grips does, and strikes the strings of `strings/pluck.blood` one after the other. With a pattern
+it plays the chord that is held, or else that of the chord track, which the plan gives it as points with their roots. Such a track sounds without
+a clip, for as long as the chords last, also when it is frozen or exported. The patterns are in `catalog/strummed.blood`, and their numbers are saved.
 
 `synth/voicing.blood` holds what Synth, FM, Wavetable and Sampler share: the keys of one voice that slides, the copies of a note,
 the LFOs and the pitch envelope. All copies of a note are one voice for `shed`, which lets them go together.

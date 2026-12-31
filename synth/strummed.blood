@@ -25,6 +25,8 @@ priv const LEAVE_S: f64 = 0.06
 priv const DAMPED_S: f64 = 0.09
 /// Strokes that keys can ask for in one frame.
 priv const MAX_STROKES: u64 = 12
+/// Makes damped sounds as loud as the others below the end of their level control.
+priv const STRUM_GAIN: f64 = 2.0
 /// What is quieter has ended.
 priv const STRUM_SILENT: f64 = 0.00001
 /// Seconds in which the body fades after the last string, by 80 dB at its lowest tone.
@@ -734,7 +736,7 @@ priv fn Strummed.render_run(mut s: Strummed, mut left: [f32], mut right: [f32]) 
         if s.silencing && s.open == 0.0 { s.squeak.aim = 0.0; s.squeak.now = 0.0; s.click.aim = 0.0; s.click.now = 0.0 }
         let whole = x * (1.0 - 0.25 * s.body_level) + s.open * (1.7 * s.body_level * wood + noise)
         let wide = s.width * side[i]
-        s.crowd.add((s.level * (whole - wide)).to_f32(), (s.level * (whole + wide)).to_f32(), mut left[i], mut right[i])
+        s.crowd.add((STRUM_GAIN * s.level * (whole - wide)).to_f32(), (STRUM_GAIN * s.level * (whole + wide)).to_f32(), mut left[i], mut right[i])
     }
     if s.silencing && s.open == 0.0 && !s.voices.any({ v => v.gain > 0.0 }) {
         s.tail = 0

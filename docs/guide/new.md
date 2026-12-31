@@ -250,6 +250,9 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 - **Play a piano that you can change.** Choose **Piano** on an instrument track. Eighteen sounds go from a concert grand to an old upright with felt,
   and the pedal lets the other strings ring along. Open the lid, sit further away or let it go out of tune. Read more in
   [Each instrument in detail](each-instrument.md).
+- **Strum chords as on a guitar.** Choose **Strummed guitar** on an instrument track. It finds the grip of the chord you hold, or strums the chords
+  of the song by itself in eight patterns. Twenty sounds have six strings, twelve or those of a ukulele. See
+  [Each instrument in detail](each-instrument.md).
 - **Say what is wrong and get a chain for it.** Forty ready chains are named after what they repair or do, such as **Voice sounds
   thin**, **Room is too large** and **Drums further back**. Press Ctrl+K and type `thin` or `muddy`, then turn the two or three macros that
   come along. [Ready chains of effects…](app) Read more in [Effects](effects.md).

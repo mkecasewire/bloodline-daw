@@ -1828,7 +1828,7 @@ priv const STRUMMED_TEXTS: [str; 20] = [
     "What strikes the strings, from soft fingers at 0 to a hard pick at 1. Up begins sharper; start near 0.6.",
     "Where the strings are struck. Low is thin and bright beside the bridge, high is round over the neck; start near 0.18.",
     "How much of the bright upper tones the strings keep. Down sounds like nylon or old strings; start near 0.65.",
-    "How long the strings ring while you hold the chord. Short sounds dry; start near 5 s.",
+    "How long the strings ring while you hold the chord. Short stops soon, like a banjo; start near 5 s.",
     "How long the strings ring once all keys are up. Up gives a longer tail; start near 0.25 s.",
     "Rests the hand on the strings beside the bridge. Up sounds shorter and darker; try 0.75 for a tight rock rhythm.",
     "How loud the fingers squeak on the strings when the chord changes. A little sounds real; start near 0.35.",

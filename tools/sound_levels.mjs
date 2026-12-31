@@ -43,6 +43,7 @@ export const ACCEPTED = {
   'Four sounds: Broken radio dance': { least: -26.8, why: 'one long note is its whole phrase, and a chord of four such notes is 7 dB louder' },
   'Drum machine: Tight kit': { least: -26.8, why: 'as loud as Studio kit but with shorter hits, and songs know it by its settings' },
   'Strings: Dry wood tick': { least: -26.6, why: 'a tick of a twentieth of a second, already at the top of its level control' },
+  'Strummed guitar: Hand on the bridge': { least: -22, why: 'damped strings end so soon that a chord reaches full level first' },
   'Chain: Echoes in the gaps of a voice': { least: -21.6, why: 'its quiet echoes after the phrase count as well; the phrase itself is 0.7 dB softer' },
 }
 
