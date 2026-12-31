@@ -1,7 +1,82 @@
-/// The face of the Sampler in its window. See `face.blood`.
+/// The face of the Sampler in its window: the recording over the whole width, and what shapes it below. See `face.blood`.
+/// The picture of the recording is that of the panel, `draw_sample_block`. The case and its parts also serve Granular and the sampled instruments.
 namespace app;
 
 /// The width and height that it is drawn for.
-pub const SAMPLER_FACE: (f64, f64) = (860.0, 480.0)
+pub const SAMPLER_FACE: (f64, f64) = (1000.0, 690.0)
 
-pub fn draw_sampler_face(mut v: ui.View<Msg>, m: Model, x: session.Device) { draw_plain_face(mut v, m, x) }
+// Where the recording lies in the window, with the rows above and below the picture.
+priv const SAMPLE_FACE_X: f64 = 16.0
+priv const SAMPLE_FACE_Y: f64 = 80.0
+priv const SAMPLE_FACE_H: f64 = 300.0
+
+priv const STUDIO: u32 = 0xD2CFC8
+
+pub fn draw_sampler_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
+    let now = m.heard(x)
+    let page = if m.dock is .Some(d) { std.num.min(d.page, 1) } else { 0 }
+    studio_case(mut v, SAMPLER_FACE, "Sampler")
+    at_place(mut v, 1, SAMPLE_FACE_X, 50.0) { mut v => studio_file(mut v, m, now) }
+    at_place(mut v, 2, SAMPLE_FACE_X, SAMPLE_FACE_Y) { mut v => draw_sample_block(mut v, m, now) }
+    at_place(mut v, 3, 16.0, 392.0) { mut v => studio_knobs(mut v, m, x, [(catalog.SAMPLER_CUTOFF, "Cutoff"), (catalog.SAMPLER_RESONANCE, "Resonance"), (catalog.SAMPLER_VELOCITY, "Velocity"), (catalog.SAMPLER_LEVEL, "Level")]) }
+    at_place(mut v, 4, 404.0, 390.0) { mut v => envelope_box(mut v, m, now, sample_stages(catalog.SAMPLER_ATTACK), 580.0, 116.0) }
+    at_place(mut v, 5, 16.0, 518.0) { mut v => studio_pages(mut v, ["Filter", "Pitch and voices"], page) }
+    at_place(mut v, 6 + page.to_u64(), 16.0, 554.0) { mut v => v.row("page", ui.Box { h: px(124.0), gap: 20.0 }) { mut v =>
+        if page == 0 {
+            v.col("shape", ui.Box { w: px(230.0), gap: 6.0 }) { mut v =>
+                choice_row(mut v, m, now, catalog.SAMPLER_FILTER, sample_filter_shapes(), 230.0)
+                filter_box(mut v, m, now, Filter { kind: .Some(catalog.SAMPLER_FILTER), first: 1, cutoff: catalog.SAMPLER_CUTOFF, resonance: catalog.SAMPLER_RESONANCE, steep: .Some(catalog.SAMPLER_STEEP) }, 230.0, 95.0)
+            }
+            sample_switch(mut v, m, now, catalog.SAMPLER_STEEP, "Steep", SAMPLE_KNOB_W)
+            knob(mut v, m, now, catalog.SAMPLER_FILTER_KEY, "Follows key", 80.0)
+            knob(mut v, m, now, catalog.SAMPLER_FILTER_AMOUNT, "Envelope", 80.0)
+            envelope_box(mut v, m, now, sample_stages(catalog.SAMPLER_FILTER_ATTACK), 420.0, 124.0)
+        } else {
+            v.row("knobs", ui.Box { h: px(KNOB_H) }) { mut v => for (index, name) in [(catalog.SAMPLER_ROOT, "Root"), (catalog.SAMPLER_TUNE, "Tune"), (catalog.SAMPLER_GLIDE, "Glide")] { knob(mut v, m, now, index, name, 82.0) } }
+            sample_switch(mut v, m, now, catalog.SAMPLER_ONE_VOICE, "One voice", 80.0)
+            knob(mut v, m, now, catalog.SAMPLER_PITCH_AMOUNT, "Envelope", 80.0)
+            envelope_box(mut v, m, now, sample_stages(catalog.SAMPLER_PITCH_ATTACK), 480.0, 124.0)
+        }
+    } }
+}
+
+// Shared by the samplers
+
+/// The case: pale metal with a rail on top, where the title stands.
+priv fn studio_case(mut v: ui.View<Msg>, size: (f64, f64), title: str) {
+    block(mut v, 0.0, 0.0, size.0, size.1, rgb(STUDIO))
+    picture(mut v, "rail-studio-1", 0, 0.0, 0.0, size.0, 40.0)
+    write(mut v, title, 60.0, 11.0, 600.0, 18.0, TEXT, ui.Font.sized(14.0, ui.FACE_SEMIBOLD))
+}
+
+/// The name of the recording, and buttons that choose or show it.
+priv fn studio_file(mut v: ui.View<Msg>, m: Model, x: session.Device) {
+    let id = x.samples[0]
+    let name = if id == 0 { "No recording yet" } else if m.song.sample(id) is .Some(s) { if s.complete() { s.name.clone() } else { "Missing: ${s.name}" } } else { "Missing file $id" }
+    v.row("file", ui.Box { h: px(24.0), gap: 8.0, align: .Center }) { mut v =>
+        button(mut v, "choose", if id == 0 { "Choose file" } else { "Replace" }, .Plain, 92.0, 24.0, false, Msg.Open { menu: .Instrument { menu: .Samples { page: 0 } } })
+        v.describe(0, name)
+        if id != 0 { button(mut v, "reveal", "Reveal file", .Plain, 92.0, 24.0, false, Msg.Instrument { msg: .Reveal }) }
+        v.stack("name", ui.Box { w: px(500.0), h: px(16.0) }) { mut v => write(mut v, name, 0.0, 0.0, 500.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD)) }
+    }
+}
+
+/// The settings that matter most, as large knobs.
+priv fn studio_knobs(mut v: ui.View<Msg>, m: Model, x: session.Device, all: [(u32, str)]) {
+    v.row("large", ui.Box { h: px(114.0) }) { mut v => for (index, name) in all { picture_knob(mut v, m, x, index, name, "knob-studio-64", 78.0, 94.0, TEXT) } }
+}
+
+/// The tabs of the settings that need less room.
+priv fn studio_pages(mut v: ui.View<Msg>, names: [str], now: u32) {
+    v.row("pages", ui.Box { h: px(25.0), gap: 4.0 }) { mut v =>
+        for i in 0..names.len() { v.col_ix(i, ui.Box {}) { mut v =>
+            let on = i == now.to_u64()
+            button(mut v, "page", names[i], if on { .On } else { .Plain }, 150.0, 25.0, false, Msg.Instrument { msg: .Page { page: i } })
+            v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Page")
+        } }
+    }
+}
+
+priv fn studio_title(mut v: ui.View<Msg>, text: str, w: f64) {
+    v.stack_at("title", text.len(), ui.Box { w: px(w), h: px(16.0) }) { mut v => write(mut v, text, 0.0, 0.0, w, 15.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD)) }
+}

@@ -284,7 +284,10 @@ fn Model.take_heads(mut m: Model, device: u32, values: [f32]) -> bool {
 
 /// Begins anew for another recording, and asks for the audio that the picture or the handle under the pointer needs.
 fn Model.sync_sample_view(mut m: Model) {
-    let (device, sample) = if m.dock is .Some(d) && d.instrument && m.song.device(d.device) is .Some(x) && has_sample_view(x.kind) { (x.id, x.samples[0]) } else { (0u32, 0u32) }
+    // The window of an instrument comes before the panel, whichever of both is in front.
+    let below = if m.dock is .Some(d) && d.instrument { d.device } else { 0u32 }
+    let open = if m.song.device(m.face.device) is .Some(x) && has_sample_view(x.kind) { x.id } else { below }
+    let (device, sample) = if m.song.device(open) is .Some(x) && has_sample_view(x.kind) { (x.id, x.samples[0]) } else { (0u32, 0u32) }
     if device != m.sample_view.device || sample != m.sample_view.sample { m.sample_view = SampleView { device, sample } }
     if sample == 0 || m.drag.is_some() { return }
     let .Some(s) = m.song.sample(sample) else { return }
@@ -314,15 +317,16 @@ priv fn SampleView.edges(x: SampleView, back: bool) -> (f64, f64) { if back { (s
 fn Model.sample_picture(m: Model) -> Option<Frame> {
     let .Some(d) = m.dock else { return .None }
     if !d.instrument || m.notes_h() > 0.0 || !(m.song.device(d.device) is .Some(x) && has_sample_view(x.kind)) { return .None }
+    if m.face.front { return .Some(Frame { x: SAMPLE_FACE_X, y: SAMPLE_FACE_Y + SAMPLE_CAPTION_H, w: m.sample_block_w(), h: m.sample_block_h() - SAMPLE_CAPTION_H - SAMPLE_PLACES_H }) }
     if !m.tall_sample() && d.page > 0 { return .None }
     .Some(Frame { x: FILES_W + 12.0, y: m.dock_top() + 1.0 + TABS_H + TITLE_H + SAMPLE_CAPTION_H, w: m.sample_block_w(), h: m.sample_block_h() - SAMPLE_CAPTION_H - SAMPLE_PLACES_H })
 }
 
 // The height of the picture with the rows above and below it, and whether the sections fit under that.
-priv fn Model.tall_sample(m: Model) -> bool { m.section_room() + SECTION_TITLE_H + 6.0 >= SAMPLE_BELOW_H + SECTION_GAP + SAMPLE_CAPTION_H + SAMPLE_PLACES_H + SAMPLE_LOW_H }
+priv fn Model.tall_sample(m: Model) -> bool { m.face.front || m.section_room() + SECTION_TITLE_H + 6.0 >= SAMPLE_BELOW_H + SECTION_GAP + SAMPLE_CAPTION_H + SAMPLE_PLACES_H + SAMPLE_LOW_H }
 // The envelope of the level stands beside the picture.
-priv fn Model.sample_block_w(m: Model) -> f64 { m.w - FILES_W - 24.0 - section_w(SAMPLE_ENVELOPE_W) - SECTION_GAP }
-priv fn Model.sample_block_h(m: Model) -> f64 { m.section_room() + SECTION_TITLE_H + 6.0 - if m.tall_sample() { SAMPLE_BELOW_H + SECTION_GAP } else { 0.0 } }
+fn Model.sample_block_w(m: Model) -> f64 { if m.face.front { SAMPLER_FACE.0 - 2.0 * SAMPLE_FACE_X } else { m.w - FILES_W - 24.0 - section_w(SAMPLE_ENVELOPE_W) - SECTION_GAP } }
+fn Model.sample_block_h(m: Model) -> f64 { if m.face.front { return SAMPLE_FACE_H }; m.section_room() + SECTION_TITLE_H + 6.0 - if m.tall_sample() { SAMPLE_BELOW_H + SECTION_GAP } else { 0.0 } }
 
 /// Whether a file or clip dropped here goes into the recording of the open instrument.
 fn Model.on_sample_picture(m: Model, x: f64, y: f64) -> bool {

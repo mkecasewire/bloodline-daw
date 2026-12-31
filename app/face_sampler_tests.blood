@@ -1,0 +1,74 @@
+namespace app;
+
+// Gives the app of a host a track with an instrument of this kind that has a recording, or a file with a slider and two styles.
+priv fn studio_add(h: u64, kind: u32) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(h) else { return 0 }
+    defer { std.hot.box_put<State>(h, move s) }
+    if kind == catalog.SAMPLED {
+        let file = "[{\"path\":\"b.sfz\",\"text\":\"<control> label_cc20=Bow <global> sample=low.wav lokey=36 cutoff_oncc20=100 cutoff=900\\n<region> sw_last=24 sw_label=Long\\n<region> sw_last=25 sw_label=Short\"}]"
+        assert s.model.open_sampled(1, "Keys", std.bytes.of_str(file), 0)
+        let tone = add_tone(mut s.model, 4000)
+        assert s.model.add_sampled([tone], [0.0, -1.0, -1.0])
+        return instrument_of(s.model).id
+    }
+    let id = s.model.song.set_instrument(s.model.song.add_track("Keys") ?? 0, kind) ?? 0
+    let tone = add_tone(mut s.model, 16000)
+    assert s.model.song.set_device_sample(id, 0, tone)
+    if kind == catalog.SAMPLER { for index in [catalog.SAMPLER_LOOP, catalog.SAMPLER_FILTER] { assert s.model.song.set_device_param(id, index, 1.0) } }
+    id
+}
+
+priv fn studio_turn(h: u64, page: u32) {
+    let .Some(s) = std.hot.try_box_take<State>(h) else { return }
+    defer { std.hot.box_put<State>(h, move s) }
+    if s.model.dock is .Some(d) { s.model.dock = .Some(Dock { page, ..d }) }
+    s.model.stale = true
+}
+
+priv fn studio_value(h: u64, id: u32, index: u32) -> f64 {
+    let .Some(s) = std.hot.try_box_take<State>(h) else { return -1.0 }
+    defer { std.hot.box_put<State>(h, move s) }
+    if s.model.song.device(id) is .Some(x) { x.params[index.to_u64()] } else { -1.0 }
+}
+
+test "the faces of the Sampler, Granular and a sampled instrument have every setting" {
+    for (kind, size) in [(catalog.SAMPLER, SAMPLER_FACE), (catalog.GRANULAR, GRANULAR_FACE), (catalog.SAMPLED, SAMPLED_FACE)] {
+        let h = open_surface(1280.0, 720.0, false)
+        let header = [0u32; 32]
+        assert app_face_open(h, studio_add(h, kind), size.0.to_f32(), size.1.to_f32(), true) && app_face_front(h, 1)
+        let said = ""
+        for page in 0..2u32 {
+            studio_turn(h, page)
+            let _ = step_surface(h, 1, 0, 0, 0, 0, mut header)
+            let bytes = Vec.filled<u8>(60000, 0)
+            let len = read_surface_names(h, mut bytes).to_u64()
+            said.push(std.text.from_utf8_lossy(bytes[..len]))
+        }
+        assert close_surface(h)
+        let lost = ""
+        if kind == catalog.SAMPLED {
+            for name in ["Tune", "Release length", "Velocity", "Level", "Bow", "Long", "Short"] { if !said.contains(name) { lost.push("$name, ") } }
+        } else {
+            for i in 0..catalog.param_count(kind) { if catalog.param(kind, i) is .Some(p) { if !said.contains(p.name) { lost.push("${p.name}, ") } } }
+        }
+        assert lost == ""
+    }
+}
+
+test "in the face of the Sampler a knob and the start of the recording change the song" {
+    let h = open_surface(1280.0, 720.0, false)
+    let id = studio_add(h, catalog.SAMPLER)
+    let header = [0u32; 32]
+    assert app_face_open(h, id, SAMPLER_FACE.0.to_f32(), SAMPLER_FACE.1.to_f32(), true) && app_face_front(h, 1)
+    let _ = step_surface(h, 1, 0, 0, 0, 0, mut header)
+    let before = studio_value(h, id, catalog.SAMPLER_LEVEL)
+    // The level is the last of the large knobs, and the handle of the start stands in the upper left corner of the picture.
+    for (from, to) in [((345i32, 440i32), (345i32, 480i32)), ((20, 108), (262, 108))] {
+        let _ = step_surface(h, 2, 4, 0, from.0 * 16, from.1 * 16, mut header)
+        let _ = step_surface(h, 3, 3, 0, to.0 * 16, to.1 * 16, mut header)
+        let _ = step_surface(h, 4, 5, 0, to.0 * 16, to.1 * 16, mut header)
+    }
+    assert studio_value(h, id, catalog.SAMPLER_LEVEL) < before
+    assert (studio_value(h, id, catalog.SAMPLER_START) - 0.25).abs() < 0.02
+    assert close_surface(h)
+}
