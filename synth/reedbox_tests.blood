@@ -89,3 +89,14 @@ test "eight accordion notes beside eight notes of the Synth" {
         assert ns > 0 && peak(a) > 0.01
     }
 }
+
+test "accordion click of a held key ends at nothing, not just above it" {
+    // Just above nothing a processor takes twenty times as long, for as long as the key is held.
+    let i = pure(REEDBOX)
+    assert i.set(catalog.REEDBOX_CLICK, 1.0) && i.note_on(60, 0.8)
+    let found = i.quietest() ?? return assert false
+    let _ = play(mut i, [], 4096)
+    assert i.reedboxes[0].voices[found.0].click > 0.0
+    let _ = play(mut i, [], 120_000)
+    assert i.active() && i.reedboxes[0].voices[found.0].click == 0.0
+}
