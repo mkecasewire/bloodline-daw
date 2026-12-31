@@ -311,7 +311,8 @@ Choose **Export MIDI** in the group for what you want to keep.
 
 For printed notes, [save them as sheet music](notes.md) instead.
 
-MIDI carries notes, their timing and how hard they play. It includes the tempo and meter.
+MIDI carries notes, their timing and how hard they play. It includes the tempo and meter, and
+the file of the whole song has the [lyrics](lyrics.md) that have a time.
 It does not contain recordings, instrument sounds or effects. Muting a track does not
 remove its notes from a MIDI export. Drum tracks use channel 10. With many parts,
 tracks can share a channel and overlapping notes of the same pitch may be shortened.
