@@ -661,7 +661,7 @@ priv fn draw_beat_wave(mut v: ui.View<Msg>, m: Model) {
         if m.beating.found.is_some() {
             let clear = invisible(mut v)
             v.button_box("press", "Beats of the clip", .Fill, .Fill, clear, Msg.Beats { action: .Hear })
-            v.describe(0, beats_hint(m))
+            describe_drawn(mut v, 0, beats_hint(m))
             for later in [false, true] {
                 let key: ui.KeyIn = if later { .Right } else { .Left }
                 v.on_key(key, ui.Mods {}, Msg.Beats { action: .Step { later } })

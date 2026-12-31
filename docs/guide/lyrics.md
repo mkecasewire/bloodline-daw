@@ -40,9 +40,29 @@ microphone stands. Open the [recording panel](recording.md) first if you want it
 during a take, but words and times cannot be changed until you stop. Press **Esc** or **Close the large view** to go back.
 [Lyrics: Large view for singing](app)
 
+## Print the words with the chords
+
+Write the [chords of the song](chords.md), give the lines their times, and click **Sheet…** in the lyrics panel. Each chord stands
+above the syllable that is sung when it begins. [Lyrics: Sheet with words and chords…](app)
+
+- Within a line, Bloodline spreads the time evenly over the letters. If a chord stands a little off, drag it to its letter,
+  or click it and press **←** or **→**. The line then keeps its chords as they are, also when the chord track changes.
+  **Use the song’s chords again** puts them all back.
+- [Markers](arrangement.md), and lines in brackets such as `[Chorus]`, become headings.
+- **Key** and **Capo** change the chords on paper only. The song keeps sounding as it does. With a capo on fret 2, the sheet shows the
+  shapes to play there.
+- **Fit one page** takes the largest letters that need one page. **2** columns help with long songs.
+- **Print…** opens the print window of the browser, where you can also save a PDF.
+
+## Share the sheet as ChordPro
+
+**Save ChordPro** writes the sheet as plain text that many songbook programs open, with the key and the capo you chose. **Import…**
+reads such files (`.cho`, `.chordpro`, `.crd`, `.pro`). Their words and chords come in without times, because the file has none.
+The chords stand on the sheet at once. They don't go to the chord track.
+
 ## Open and save files
 
-**Import…** opens an `.lrc` or `.srt` file, and you can drop one on the window too. It takes the place of the lyrics in
+**Import…** opens an `.lrc`, `.srt` or ChordPro file, and you can drop one on the window too. It takes the place of the lyrics in
 the song, and **Undo** brings the old ones back. The buttons beside **Save as** make a file. They are also in the **Export…** window.
 
 | File | What it is for |

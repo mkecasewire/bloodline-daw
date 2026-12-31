@@ -20,6 +20,8 @@ pub struct Engine {
     deep: [f32; 2208] = [0.0; 2208],
     /// Whether the operators have to be looked up again.
     new_patch: i32 = 0,
+    /// Whether a note rings out when its key goes up, as a drum does.
+    rings: bool = false,
     motion: Motion = Motion {},
     bend: f32 = 0.0,
     hand_bend: f32 = 0.0,
@@ -132,7 +134,7 @@ fn Engine.start(mut e: Engine, note: i32, vel: f32, key: Key) {
     let kit = choice(e.target[P_KIT], KIT_COUNT + 1)
     if kit > 0 {
         e.motion_key(note, vel, true)
-        return e.strike(kit, note, vel)
+        return e.strike(kit, note, vel, key.live)
     }
     // new operators may have come just before this note
     if e.new_patch == 1 {
@@ -209,7 +211,7 @@ fn Engine.strike_voice(mut e: Engine, i: u64, note: i32, vel: f32, key: Key, fro
 }
 
 /// Hits a drum. A closed hat stops an open one.
-fn Engine.strike(mut e: Engine, kit: i32, note: i32, vel: f32) {
+fn Engine.strike(mut e: Engine, kit: i32, note: i32, vel: f32, live: bool) {
     e.clock = e.clock.wrapping_add(1u32)
     let which = drum_of(note)
     if which == 0 { e.fx.kick = 1 }
@@ -226,13 +228,16 @@ fn Engine.strike(mut e: Engine, kit: i32, note: i32, vel: f32) {
     }
     e.leave_hit(pick)
     e.loud[VOICES + pick] = vel * EXPECTED
-    start_drum(mut e.drums[pick], kit, note, vel, e.clock)
+    start_drum(mut e.drums[pick], kit, note, vel, live, e.clock)
 }
+
+// The longest that a struck drum rings by itself. Some never quite fall to nothing.
+const DRUM_SECONDS: f32 = 8.0
 
 fn Engine.stop(mut e: Engine, id: u64) {
     for v in mut e.voices {
         if v.active == 1 && v.held == 1 && v.key.id == id {
-            if e.gesture > 0.0 { v.held = 0 } else { release_voice(mut v) }
+            if e.gesture > 0.0 || e.rings { v.held = 0 } else { release_voice(mut v) }
         }
     }
 }
@@ -499,7 +504,7 @@ fn Engine.block(mut e: Engine, n: u64) -> Block {
         sixteenth: 15.0 / e.bpm(),
         lean: if e.tone < 0.0 { e.tone * 2.0 } else { e.tone * 0.7 },
         quick: std.f32.exp2(std.f32.min(e.attack, 0.0) * 5.0),
-        whole: e.gesture * gesture_time(p),
+        whole: if e.rings { DRUM_SECONDS } else { e.gesture * gesture_time(p) },
         fourth: p[P_NOISE],
     }
 }

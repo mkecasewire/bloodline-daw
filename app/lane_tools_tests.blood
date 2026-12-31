@@ -16,9 +16,10 @@ test "a lane goes to another control and track with its range fitted" {
     lane_tool(mut r, .Copy { of: pan })
     // The same control elsewhere gets the same points.
     lane_tool(mut r, .Paste { of: session.Control { track: b, ..pan } })
-    assert r.m.song.lane(session.Control { track: b, ..pan }) is .Some(l) && l.points.view_of() == xs
+    assert r.m.song.lane(session.Control { track: b, ..pan }) is .Some(l) && l.points.view_of() == xs && r.m.notice.is_empty()
     // Another range: from the lowest to the highest value, and what was there goes.
     lane_tool(mut r, .Paste { of: volume_of(b) })
+    assert r.m.notice.contains("replaced")
     let .Some(l) = r.m.song.lane(volume_of(b)) else { assert false; return }
     assert l.points.len() == 3 && l.points[0] == session.Point { beat: 2.0, value: 0.0, bend: 0.5 } && std.f64.abs(l.points[1].value - fader_gain(1.0)) < 0.000001
     assert std.f64.abs(l.points[2].value - fader_gain(0.5)) < 0.000001
