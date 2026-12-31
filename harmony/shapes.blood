@@ -66,8 +66,18 @@ pub fn find_grip_shapes(strings: [i32], root: u32, tones: u32, bass: Option<u32>
     if count > 4 { need = need & ~(1u32 << root) }
     for place in 1..=LAST_PLACE { hold_string(mut out, GripShape { strings: strings.len }, 0, place, open, all, need, bass) }
     out.sort_by { a, b => a.cost.cmp(b.cost) }
-    out.truncate(std.num.min(most, out.len()))
-    out
+    // One that only leaves out the last string of an easier one is no other choice.
+    let kept: Vec<GripShape> = []
+    for g in out {
+        if kept.len() >= most { break }
+        if g.frets[g.strings - 1] >= 0 || !kept.view_of().any({ x => same_but_last(x, g) }) { kept.push(g) }
+    }
+    kept
+}
+
+priv fn same_but_last(a: GripShape, b: GripShape) -> bool {
+    for i in 0..a.strings - 1 { if a.frets[i] != b.frets[i] { return false } }
+    true
 }
 
 priv fn tones_in(bits: u32) -> i32 {

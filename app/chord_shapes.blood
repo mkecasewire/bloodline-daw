@@ -265,10 +265,10 @@ priv fn draw_shape_side(mut v: ui.View<Msg>, m: Model, key: str, title: str, cho
     } }
 }
 
-// The picture itself is the button.
+// The picture itself is the button, whose words are only for screen readers.
 priv fn hear_shape_button(mut v: ui.View<Msg>, m: Model, c: session.SongChord) {
     let clear = Option.Some(ui.Color.clear())
-    let style = v.style(ui.Style { bg: clear, hover_bg: clear, pressed_bg: clear, corners: .Sharp })
+    let style = v.style(ui.Style { bg: clear, hover_bg: clear, pressed_bg: clear, corners: .Sharp, font: ui.Font.sized(0.0, 0) })
     v.button_box("hear", "Play ${c.text()}: ${m.shape_text(c)}", .Fill, .Fill, style, ask_shapes(.Hear { chord: c }))
 }
 
