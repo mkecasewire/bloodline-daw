@@ -106,3 +106,16 @@ test('a Mac is told what to do with the new version, and a broken release only o
   assert.match(button.text, steps)
   assert.deepEqual(messages, [])
 })
+
+test('on a Mac the menu bar runs commands of the page, and a refused microphone is not blamed on a browser', async t => {
+  let menu
+  globalThis.bloodlineDesktop = { system: 'darwin', on: (name, work) => { assert.equal(name, 'menu'); menu = work } }
+  t.after(() => delete globalThis.bloodlineDesktop)
+  const mac = await import('./desktop.js?mac-menu')
+  const run = []
+  mac.followMenu(name => run.push(name))
+  menu('Undo')
+  assert.deepEqual(run, ['Undo'])
+  assert.equal(mac.inputProblem({ message: 'Browser advice', cause: { name: 'NotAllowedError' } }), 'macOS does not let Bloodline use the microphone.')
+  assert.equal(mac.inputProblem({ message: 'No input' }), 'No input')
+})
