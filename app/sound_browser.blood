@@ -746,7 +746,7 @@ priv fn sounds_panel(mut v: ui.View<Msg>, m: Model) {
     panel(mut v, m, (m.w - w) / 2.0, std.f64.max(4.0, (m.h - h) / 3.0), w, h) { mut v =>
         v.col("sounds", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(10.0), gap: 8.0 }) { mut v =>
             v.row("head", ui.Box { h: px(30.0), gap: 8.0, align: .Center }) { mut v =>
-                let style = v.style(ui.Style { bg: .Some(rgb(WHITE)), border_w: 1.0, border: .Some(rgb(ON)), corners: .Sharp, color: .Some(rgb(TEXT)), pad: ui.Insets.xy(9.0, 0.0) })
+                let style = v.style(ui.Style { bg: .Some(rgb(WHITE)), border_w: 1.0, border: .Some(rgb(LINK)), corners: .Sharp, color: .Some(rgb(TEXT)), pad: ui.Insets.xy(9.0, 0.0) })
                 let spec = ui.FieldSpec { h: px(30.0), style, font: .Some(ui.Font.sized(13.0, 0)) }
                 v.stack("search", ui.Box { w: .Fill, h: px(30.0) }) { mut v =>
                     v.text_field("text", "Find a sound by its name or group", b.field, spec, |move change| ask_sounds(move .Typed { change }))
@@ -800,6 +800,7 @@ priv fn group_row(mut v: ui.View<Msg>, b: SoundBrowser, i: u64, h: f64) {
         let ink = if on { WHITE } else if b.counts[i] == 0 { DIM_TEXT } else { TEXT }
         let style = v.style(ui.Style {
             bg: .Some(rgb(if on { ON } else { FIELD })), hover_bg: .Some(rgb(if on { ON } else { ROW_PICKED })), pressed_bg: .Some(rgb(if on { ON } else { PANEL }))
+            border_w: chosen_edge(on), border: .Some(rgb(ON_EDGE))
             color: .Some(rgb(ink)), corners: .Sharp, font: ui.Font.sized(0.0, 0)
         })
         v.button_box("press", "Group ${group_name(i)}", .Fill, .Fill, style, ask_sounds(move .Group { at: i, stay: false }))
@@ -833,6 +834,7 @@ priv fn sound_row(mut v: ui.View<Msg>, b: SoundBrowser, i: u64, w: f64) {
             let side: f64 = 220.0
             let style = v.style(ui.Style {
                 bg: .Some(rgb(if on { ON } else { FIELD })), hover_bg: .Some(rgb(if on { ON } else { ROW_PICKED })), pressed_bg: .Some(rgb(if on { ON } else { PANEL }))
+                border_w: chosen_edge(on), border: .Some(rgb(ON_EDGE))
                 color: .Some(rgb(if on { WHITE } else { TEXT })), corners: .Sharp, font: ui.Font.sized(11.0, 0)
                 pad: ui.Insets { left: 6.0, top: 0.0, right: side.to_f32(), bottom: 0.0 }
             })

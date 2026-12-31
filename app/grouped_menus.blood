@@ -67,13 +67,13 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Project, "", "Export…", "Export song or tracks as WAV…")
     (.Project, "Project", "Rename", "Rename the project")
     (.Project, "Project", "Songs…", "Songs…")
+    (.Project, "Project", "Copy for somebody else…", "Save a copy for somebody else…")
     (.Project, "Project", "Back up all songs…", "Back up all songs…")
     (.Project, "Project", "New from template…", "New from template…")
     (.Project, "Project", "Keep as a template…", "Keep as a template…")
     (.Project, "Project", "Earlier versions…", "Earlier versions…")
     (.Project, "Project", "Add tracks from a file…", "Add tracks from a file…")
     (.Project, "Project", "What the import changed…", "What the import changed…")
-    (.Project, "Project", "Put files where recorded", "Put all files where they were recorded")
     (.Project, "Project", "Load the demo song", "Load the demo song")
     (.Project, "Project", "Tidy up…", "Tidy up…")
     (.Project, "Project", "First steps…", "First steps…")
@@ -99,6 +99,7 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Project, "Import", "New instrument from recordings…", "New instrument from recordings…")
     (.Project, "Other programs", "Import Guitar Pro…", "Import Guitar Pro…")
     (.Project, "Import", "Import sounds made for Vital…", "Import sounds made for Vital…")
+    (.Project, "Import", "Put files where recorded", "Put all files where they were recorded")
     (.Project, "Other programs", "Import REAPER project…", "Import REAPER project…")
     (.Project, "Other programs", "Import Renoise song…", "Import Renoise song…")
     (.Project, "Other programs", "Import DAWproject…", "Import DAWproject…")
@@ -304,6 +305,16 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Cell, "Notes", "Reverse", "Launcher: Reverse the notes of the cell")
     (.Cell, "Notes", "Twice as fast", "Launcher: Notes of the cell twice as fast")
     (.Cell, "Notes", "Twice as slow", "Launcher: Notes of the cell twice as slow")
+    (.Cell, "Sound", "Reverse", "Launcher: Reverse the sound of the cell")
+    (.Cell, "Sound", "Effect…", "Launcher: Effect on the cell…")
+    (.Cell, "Sound", "Clean up…", "Launcher: Clean up the cell…")
+    (.Cell, "Sound", "Normalise…", "Launcher: Normalise the cell…")
+    (.Cell, "Sound", "Correct pitch…", "Launcher: Correct the pitch of the cell…")
+    (.Cell, "Sound", "Remove silence at the ends", "Launcher: Remove silence at the ends of the cell")
+    (.Cell, "Sound", "Make mono", "Launcher: Make the cell mono")
+    (.Cell, "Sound", "Swap left and right", "Launcher: Swap left and right of the cell")
+    (.Cell, "Sound", "Remove offset", "Launcher: Remove the offset of the cell")
+    (.Cell, "Sound", "Turn upside down…", "Launcher: Turn the cell upside down…")
     (.Cell, "", "Stop grid", "Launcher: Stop grid")
 ] }
 
@@ -336,7 +347,7 @@ pub fn entries(m: Model) -> Vec<Entry> {
     let all = commands_on(m, id)
     let out: Vec<Entry> = []
     for (of, group, label, name) in menu_places() {
-        if of != kind || (kind is .Cell && group == "Notes" && !m.cell_takes(label)) { continue }
+        if of != kind || (kind is .Cell && !m.cell_takes(group, label)) { continue }
         for c in all {
             if c.name != name { continue }
             let keys = if kind is .Cell { cell_keys(label) } else { m.keys_of(c) }
@@ -493,9 +504,11 @@ priv fn several_entry(m: Model, mut e: Entry) {
     }
 }
 
-// What changes notes is only in the menu of a cell that has some, and a fill only in that of drums.
-priv fn Model.cell_takes(m: Model, label: str) -> bool {
-    if label == "Add a fill…" { m.has_cell_drums() } else { m.clip_at(m.cursor_place()) is .Some(id) && m.song.clip_notes(id).is_some() }
+// What changes notes is only in the menu of a cell that has some, a fill only in that of drums, and what changes sound only in that of audio.
+priv fn Model.cell_takes(m: Model, group: str, label: str) -> bool {
+    if group != "Notes" && group != "Sound" { return true }
+    if label == "Add a fill…" { return m.has_cell_drums() }
+    m.clip_at(m.cursor_place()) is .Some(id) && m.song.clip_notes(id).is_some() == (group == "Notes")
 }
 
 // The effects people add most, and the others by what they do. A kind that is not named here is in "More", which
@@ -662,6 +675,7 @@ priv fn draw_group_line(mut v: ui.View<Msg>, m: Model, name: str, w: f64, after:
 priv fn entry_button(mut v: ui.View<Msg>, label: str, w: f64, on: bool, dim: bool, move msg: Msg) {
     let style = v.style(ui.Style {
         bg: .Some(rgb(if on { ON } else { FIELD })), hover_bg: .Some(rgb(if on { ON } else if dim { FIELD } else { ROW_PICKED })), pressed_bg: .Some(rgb(if on { ON } else { PANEL }))
+        border_w: chosen_edge(on), border: .Some(rgb(ON_EDGE))
         color: .Some(rgb(if on { WHITE } else if dim { FILL } else { TEXT })), corners: .Sharp
         font: ui.Font.sized(11.0, 0), pad: ui.Insets.xy(10.0, 0.0)
     })

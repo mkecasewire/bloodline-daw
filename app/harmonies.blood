@@ -340,7 +340,7 @@ priv fn harmony_panel(mut v: ui.View<Msg>, m: Model) {
                     }
                 }
                 v.row("key", ui.Box { h: px(26.0), gap: 14.0 }) { mut v =>
-                    harmony_step(mut v, "Key", PITCH_NAMES[x.root], 40.0, .Root { up: false }, .Root { up: true })
+                    harmony_step(mut v, "Key", m.tone(x.root.to_i32()), 40.0, .Root { up: false }, .Root { up: true })
                     harmony_step(mut v, "Scale", ROLL_SCALES[x.scale].0, 112.0, .Scale { up: false }, .Scale { up: true })
                 }
                 line(mut v, "from", x.from, 11.0, 0, DIM_TEXT)

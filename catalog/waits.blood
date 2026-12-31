@@ -28,7 +28,7 @@ priv struct Line {
     need: Need
 }
 
-priv const LINES: [Line; 154] = [
+priv const LINES: [Line; 157] = [
     Line { kind: EQUALISER, settings: "Band # shape, Band # frequency, Band # gain, Band # Q", other: "Band # on", need: .Is(1.0) }
     Line { kind: LARGE_EQ, settings: "Band # shape, Band # frequency, Band # gain, Band # Q, Band # slope, Band # channel", other: "Band # on", need: .Is(1.0) }
     Line { kind: DYNAMIC_EQ, settings: "Band # Shape, Band # Frequency, Band # Gain limit, Band # Q, Band # Threshold, Band # Ratio, Band # Attack, Band # Release", other: "Band # On", need: .Is(1.0) }
@@ -128,6 +128,9 @@ priv const LINES: [Line; 154] = [
     Line { kind: SOFTEN, settings: "Sticks out by, Widest peak, Works from, Works up to, Lows, Mids, Highs, Attack, Release", other: "Strength", need: .Not(0.0) }
     Line { kind: SURROUND_WIDTH, settings: "Pitch difference", other: "Wide by pitch", need: .Not(0.0) }
     Line { kind: SURROUND_WIDTH, settings: "Time difference", other: "Wide by time", need: .Not(0.0) }
+    Line { kind: STOPPER, settings: "Stop time", other: "Stop length", need: .Is(0.0) }
+    Line { kind: STOPPER, settings: "Start time", other: "Start length", need: .Is(0.0) }
+    Line { kind: STOPPER, settings: "Catch-up speed", other: "Afterwards", need: .Is(2.0) }
     Line { kind: VOLUME_SHAPE, settings: "Every, Curve, Smooth, Part, Split at, Hits, Hit level, Points, Place #, Level #", other: "Amount", need: .Not(0.0) }
     Line { kind: VOLUME_SHAPE, settings: "Split at", other: "Part", need: .Not(0.0) }
     Line { kind: VOLUME_SHAPE, settings: "Hit level", other: "Hits", need: .Is(1.0) }

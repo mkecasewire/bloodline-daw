@@ -240,7 +240,8 @@ priv fn likeness(x: Lost, k: Known) -> u64 {
     if maker { 1 } else { 0 }
 }
 
-priv const OWN_SIGNS: [(str, u32); 104] = [
+priv const OWN_SIGNS: [(str, u32); 106] = [
+    ("tapestop", catalog.STOPPER), ("vinylstop", catalog.STOPPER)
     ("looper", catalog.LOOPER)
     ("guitarbody", catalog.BODY), ("acousticbody", catalog.BODY)
     ("channelstrip", catalog.STRIP), ("neuralamp", catalog.AMPCAP)
@@ -387,7 +388,7 @@ pub fn draw_stand_in(mut v: ui.View<Msg>, m: Model, device: u32) {
             v.stack("title", ui.Box { h: px(16.0) }) { mut v =>
                 write(mut v, "Choose a stand-in for ${x.name}", 0.0, 0.0, STAND_W - 24.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
             }
-            let style = v.style(ui.Style { bg: .Some(rgb(WHITE)), border_w: 1.0, border: .Some(rgb(ON)), corners: .Sharp, color: .Some(rgb(TEXT)), pad: ui.Insets.xy(6.0, 0.0) })
+            let style = v.style(ui.Style { bg: .Some(rgb(WHITE)), border_w: 1.0, border: .Some(rgb(LINK)), corners: .Sharp, color: .Some(rgb(TEXT)), pad: ui.Insets.xy(6.0, 0.0) })
             let spec = ui.FieldSpec { h: px(24.0), style, font: .Some(ui.Font.sized(11.0, 0)) }
             v.text_field("filter", "Find a plugin or an effect by name or maker", m.vst.filter, spec, |move change| Msg.Plugin { msg: .Filter { change } })
             v.on_key(.Escape, ui.Mods {}, Msg.Escape)

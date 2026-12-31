@@ -124,9 +124,16 @@ function rangePlan(plan, endSec, endFrame, rate) {
   return { plan: placeLanes(out, (what, index) => (what === CLIP_LINE ? places.get(index) : index)), tailFrames: Math.max(0, tailEndFrame - endFrame) }
 }
 
+/** The options of `renderMix` for a whole song that has to end as its export does. `settings` are those of `app_export_settings`. */
+export const songSpan = ({ clips_end_s: clips, silent_s: silent }) =>
+  silent > 0 ? { endSec: silent, ringOut: false } : clips > 0 ? { leastSec: clips } : {}
+
+/** How much a file is turned down so that a mix with this peak does not clip, in dB, at most 0. */
+export const turnedDown = (peak = 0) => -20 * Math.log10(Math.max(1, peak))
+
 /**
  * Renders a whole arrangement (letting effects ring out) or a chosen range. The engine must already hold its samples.
- * What rings out goes on to the last sound, but at least to second `leastSec`.
+ * What rings out goes on to the last sound over `silence`, but at least to second `leastSec`.
  * Calling `renderMix(engine, plan, rate)` with no options matches whole-song export bit for bit.
  */
 export async function renderMix(engine, plan, rate, options = {}) {
@@ -136,6 +143,7 @@ export async function renderMix(engine, plan, rate, options = {}) {
     endSec = songEnd,
     leastSec = endSec,
     ringOut = options.endSec === undefined && !options.foldTail,
+    silence = SILENCE,
     foldTail = false,
     maxFrames = MAX_WAV24_FRAMES,
     onProgress,
@@ -183,7 +191,7 @@ export async function renderMix(engine, plan, rate, options = {}) {
       for (let i = 0; i < kept; i++) {
         const level = Math.abs(data[i])
         peak = Math.max(peak, level)
-        if (ringOut && level > SILENCE) end = Math.max(end, length + i + 1)
+        if (ringOut && level > silence) end = Math.max(end, length + i + 1)
       }
     }
     blocks.push(block)
@@ -802,10 +810,14 @@ export function loadExportPrefs(storage = globalThis.localStorage) {
   }
 }
 
-/** Saves export dialog settings JSON to browser storage, ignoring quota or privacy-mode errors. */
+/**
+ * Saves export dialog settings JSON to browser storage, ignoring quota or privacy-mode errors. The words of the song may be
+ * long, and like the sheet of its details they are not a choice to remember.
+ */
 export function saveExportPrefs(json, storage = globalThis.localStorage) {
   try {
-    storage?.setItem?.(PREFS_KEY, typeof json === 'string' ? json : new TextDecoder().decode(json))
+    const settings = JSON.parse(typeof json === 'string' ? json : new TextDecoder().decode(json))
+    storage?.setItem?.(PREFS_KEY, JSON.stringify({ ...settings, lyrics: undefined, sheet: undefined }))
     return true
   } catch {
     return false
@@ -838,12 +850,16 @@ function pieceOf({ blocks, peak }, from, to) {
 /** The details of one file: those of the song, and for a part its name, its place in the row and its own tempo. */
 export function tagsOf(settings, picture, piece, track, tracks) {
   const song = settings.title?.trim() || (settings.name === 'Untitled' ? '' : settings.name)
+  const whole = !piece && (settings.range ?? 'song') === 'song'
   return {
-    ...(!piece && settings.episode && { episode: settings.episode }),
-    ...(!piece && (settings.range ?? 'song') === 'song' && settings.parts?.length && { chapters: settings.parts }),
+    ...(!piece && (settings.episode ? { episode: settings.episode } : settings.number && { track: settings.number })),
+    // An ISRC stands for one recording of the whole song.
+    ...(whole && !settings.film && { isrc: settings.isrc, lyrics: settings.lyrics }),
+    composer: settings.composer, lyricist: settings.lyricist, genre: settings.genre, language: settings.language,
+    copyright: settings.copyright, explicit: settings.explicit,
+    ...(whole && settings.parts?.length && { chapters: settings.parts }),
     title: piece ? (song ? `${song} - ${piece.name}` : piece.name) : song,
     artist: settings.artist, album: settings.album || (piece && song), year: settings.year, key: settings.key,
-    composer: settings.composer, isrc: settings.isrc,
     bpm: piece ? piece.bpm : settings.bpm, picture, ...(piece && { track, tracks }),
   }
 }
@@ -1114,12 +1130,39 @@ function wavFormat(bytes) {
   return null
 }
 
+const AIFF_CODES = { NONE: 1, twos: 1, in24: 1, in32: 1, sowt: 1, fl32: 3, FL32: 3, fl64: 3, FL64: 3 }
+
+/** The same of an AIFF file. `swapped` tells that the first byte of a number is its highest. */
+function aiffFormat(bytes) {
+  const view = new DataView(bytes)
+  const word = (at) => (at + 4 <= bytes.byteLength ? String.fromCharCode(...new Uint8Array(bytes, at, 4)) : '')
+  const packed = word(8) === 'AIFC'
+  if (word(0) !== 'FORM' || (word(8) !== 'AIFF' && !packed)) return null
+  let [format, sound] = [null, null]
+  for (let at = 12; at + 8 <= bytes.byteLength; ) {
+    const from = at + 8
+    const size = Math.min(view.getUint32(at + 4), bytes.byteLength - from)
+    if (word(at) === 'COMM' && size >= (packed ? 22 : 18)) {
+      const kind = packed ? word(from + 18) : 'NONE'
+      // The rate is a number of 80 bits: the power of two and its 64 digits.
+      const rate = Math.round(view.getUint32(from + 10) * 2 ** ((view.getUint16(from + 8) & 0x7fff) - 16383 - 31))
+      format = { channels: view.getUint16(from), rate, width: Math.ceil(view.getUint16(from + 6) / 8), code: AIFF_CODES[kind], swapped: kind !== 'sowt' }
+    }
+    if (word(at) === 'SSND' && size >= 8) {
+      const skip = 8 + view.getUint32(from)
+      if (skip <= size) sound = { from: from + skip, size: size - skip }
+    }
+    at = from + size + (size % 2)
+  }
+  return format && sound && { ...format, ...sound }
+}
+
 /**
- * Takes a WAV file with more than two channels apart into mono files, and passes any other file on as it is. Browsers
+ * Takes a WAV or AIFF file with more than two channels apart into mono files, and passes any other file on as it is. Browsers
  * cannot be trusted with the former: Firefox makes noise of 24-bit 5.1, and WebKit can crash.
  */
 export async function* monoFiles(bytes) {
-  const { channels, rate, width, code, from, size } = wavFormat(bytes) ?? {}
+  const { channels, rate, width, code, from, size, swapped } = wavFormat(bytes) ?? aiffFormat(bytes) ?? {}
   if (!(channels > 2) || ![1, 2, 3, 4, 8].includes(width) || (code !== 1 && code !== 3)) return yield bytes
   const source = new Uint8Array(bytes)
   const frames = Math.floor(size / (channels * width))
@@ -1129,7 +1172,9 @@ export async function* monoFiles(bytes) {
     let to = HEADER_PCM_BYTES
     for (let frame = 0; frame < frames; frame++) {
       const at = from + (frame * channels + channel) * width
-      for (let i = 0; i < width; i++) file[to++] = source[at + i]
+      for (let i = 0; i < width; i++) file[to++] = source[swapped ? at + width - 1 - i : at + i]
+      // One byte goes from -128 to 127 in AIFF, and from 0 to 255 in WAV.
+      if (swapped !== undefined && width === 1) file[to - 1] ^= 0x80
       if (frame % FRAMES_PER_SLICE === FRAMES_PER_SLICE - 1) await breathe()
     }
     yield file.buffer

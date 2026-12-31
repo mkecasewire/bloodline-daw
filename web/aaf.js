@@ -94,7 +94,7 @@ export function openAaf(files) {
     if (!blob) return
     try {
       if (part.pick >= 0) {
-        // The decoder mixes more than two channels, so one of them is taken out of a WAV file before.
+        // The decoder mixes more than two channels, so one of them is taken out of a WAV or AIFF file before.
         const bytes = await blob.arrayBuffer()
         let at = 0
         for await (const one of monoFiles(bytes)) {
