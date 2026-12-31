@@ -61,6 +61,7 @@ test "a finger reaches 22 pixels to both sides of the end of a clip, and the mou
 test "a finger behind a note takes hold of its end, and draws there while Draw is on" {
     let r = Rig.new()
     r.finger(1440.0, 900.0)
+    r.m.marker = 4.0
     r.m.new_notes(r.m.song.project().tracks[0].id)
     r.redraw()
     let .Some(n) = r.m.notes else { assert false; return }
@@ -69,6 +70,7 @@ test "a finger behind a note takes hold of its end, and draws there while Draw i
     let list = [notes.Note { start: 1.0, length: 1.0, pitch: roll.pitch_at(y) }]
     let end = roll.x_of(2.0)
     roll.finger = true
+    roll.drawing = false
     assert roll.hit_note(list, 0.0, end + 18.0, y) is .End { ix: 0 } && roll.hit_note(list, 0.0, end + 26.0, y) is .Empty
     roll.drawing = true
     assert roll.hit_note(list, 0.0, end + 18.0, y) is .Empty

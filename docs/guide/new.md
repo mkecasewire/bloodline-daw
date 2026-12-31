@@ -8,6 +8,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 
 ## 31 December 2026
 
+- **Make a song on a tablet with your fingers.** Hold a control to read what it does, hold a drum pad for its menu, draw on the
+  pictures in dialogs, and catch the end of a clip without aiming. Read more in [Tablets, pens and phones](touch.md).
 - **Use the keys you know from another program.** Start from those of Ableton Live, FL Studio, Logic, Cubase or REAPER,
   and see first what changes. [Preferences: Keyboard](app) Read more in [Keyboard and mouse shortcuts](shortcuts.md).
 - **Choose the sound of a synth on your desk by its name.** Type names or open a list, and change the program within the song.
