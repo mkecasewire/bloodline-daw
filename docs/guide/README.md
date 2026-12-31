@@ -1,5 +1,11 @@
 # Your first song
 
+If you'd rather learn in the app, take a short tour: in an empty song, click **New here? Take a short tour**, or choose
+**Project › First steps…** from the project menu. There are four, of two to three minutes each: make a beat, record or drop a
+sound, write a melody, and mix and export. A small box says one thing to do, and a blue frame shows where. It goes on once you've done
+it. You can do anything else meanwhile, and close the box with **×** at any time.
+
+
 Make an eight-bar song in ten steps. The melody comes in halfway through.
 You need no recordings or MIDI keyboard. The finished mix lasts about 16 seconds.
 
@@ -126,4 +132,4 @@ setting takes precedence while it is on.
 - Safari does not support Web MIDI. Firefox cannot keep added sample folders across restarts without the companion app.
 - Screen reader announcements have not been tested with a real screen reader yet.
 - Ableton Live imports leave out some devices, groove randomisation, and some clip envelopes. See [From Ableton Live](ableton.md).
-- REAPER imports leave out playback rate, pitch changes, effects, MIDI and automation. See [Files and formats](files.md).
+- REAPER imports leave out effects and envelopes of single items, stretch markers, automation items and most of REAPER’s own effects. See [Files and formats](files.md).
