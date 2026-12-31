@@ -124,11 +124,11 @@ function mixChunk(channels, left, right, count) {
 
 /**
  * Decodes a WAV, RF64, BW64, AIFF or AIFF-C Blob using `exports` (`engine.wasm`) in bounded slices.
- * A `targetRate` of 0 keeps the rate of the file.
+ * A `targetRate` of 0 keeps the rate of the file, and `pick` gives only this channel, counted from 0.
  * Returns `{ rate, channels, tempo, container, sourceRate, bits, sides, recovered, recorded }`: how many channels the file has as
  * `sides`, and as the last the time in seconds where it was recorded or -1. `null` if unsupported/damaged.
  */
-export async function decodeWaveBlob(x, blob, wantedRate, { chunkFrames = CHUNK, quality = 0 } = {}) {
+export async function decodeWaveBlob(x, blob, wantedRate, { chunkFrames = CHUNK, quality = 0, pick = -1 } = {}) {
   if (!blob || !blob.size) return null
   const { handle, info } = await openWaveHandle(x, blob)
   if (!handle || !info) return null
@@ -153,6 +153,7 @@ export async function decodeWaveBlob(x, blob, wantedRate, { chunkFrames = CHUNK,
       rawRate <= 0 ||
       channels < 1 ||
       channels > 8 ||
+      pick >= channels ||
       bits < 8 ||
       bits % 8 !== 0 ||
       frames < 1 ||
@@ -162,7 +163,7 @@ export async function decodeWaveBlob(x, blob, wantedRate, { chunkFrames = CHUNK,
       return null
     }
     const stride = channels * (bits / 8)
-    const outChannels = channels === 1 ? 1 : 2
+    const outChannels = channels === 1 || pick >= 0 ? 1 : 2
     const step = Math.max(256, chunkFrames)
     const sameRate = srcRate === targetRate && Math.abs(rawRate - srcRate) < 1e-6
 
@@ -200,7 +201,7 @@ export async function decodeWaveBlob(x, blob, wantedRate, { chunkFrames = CHUNK,
         const want = Math.min(step, frames - pos)
         const got = await decodeFramesAt(pos, want)
         if (got <= 0) return null
-        mixChunk(chanBufs, outL.subarray(pos), outR?.subarray(pos), got)
+        mixChunk(pick >= 0 ? [chanBufs[pick]] : chanBufs, outL.subarray(pos), outR?.subarray(pos), got)
         pos += got
       }
       return {
@@ -211,6 +212,7 @@ export async function decodeWaveBlob(x, blob, wantedRate, { chunkFrames = CHUNK,
         sourceRate: rawRate,
         bits,
         sides: channels,
+        picked: pick >= 0,
         recovered,
         recorded,
       }
@@ -246,7 +248,7 @@ export async function decodeWaveBlob(x, blob, wantedRate, { chunkFrames = CHUNK,
       if (atFrame >= bufStart && atFrame < bufStart + bufLen) return true
       const got = await decodeFramesAt(atFrame, Math.min(step, frames - atFrame))
       if (got <= 0) return false
-      mixChunk(chanBufs, srcL, srcR, got)
+      mixChunk(pick >= 0 ? [chanBufs[pick]] : chanBufs, srcL, srcR, got)
       bufStart = atFrame
       bufLen = got
       return true
@@ -299,6 +301,7 @@ export async function decodeWaveBlob(x, blob, wantedRate, { chunkFrames = CHUNK,
       sourceRate: rawRate,
       bits,
       sides: channels,
+      picked: pick >= 0,
       recovered,
       recorded,
     }

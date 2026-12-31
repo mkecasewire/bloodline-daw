@@ -282,6 +282,26 @@ freely with the effect off.
 **Octave below** puts a new tone under a kick that is thin. **Air** adds overtones above **Air above**.
 A higher **Edge** makes them sharper. **Spare S sounds** holds the air back where a voice hisses.
 
+## Deep end: put a low tone under a kick or a bass
+
+A thin kick or a bass that plays high can lack weight in a club. **Deep end** adds one pure tone in the middle.
+It follows the phase of the sound to reinforce the lows. They can dip briefly as one hit gives way to the next.
+
+1. Add **Deep end** under **Split, buses and more** and choose what it is **Made for**. **Bass, octave** follows the notes an octave lower,
+   **Bass, same** follows them at their own pitch, and **Kicks** follows each hit.
+2. Turn up **Deep tone** and compare with the effect off. **Fall** is how long the tone rings on when the sound has died away.
+3. For a kick, choose the note under **Kick ends on**, or press the button with the key of the song in the title bar of the effect.
+
+- **From** and **To** are the lowest and highest tone it may add. A note outside of them gets none. In **Bass, octave** a low E on a bass (41 Hz) would
+  need 21 Hz, so nothing is added there; use **Bass, same** for such notes.
+- A kick that rings on by itself keeps its own note while it is loud. Choose an ending note inside the range or the tail will
+  stay at the pitch of the kick. Raise **Fall** and **Deep tone** if the chosen note does not come through.
+- It follows one note at a time. For chords, put it on the bass alone.
+
+**You may hear nothing at all.** Phones, laptops and small speakers cannot play these tones. Look at them instead: play the song with
+**Meters** open and compare the left end of the spectrum with the effect on and off. See [Check your mix](check-mix.md). The level beside the
+effect shows how much it adds. Use **Bass and air** if the bass must be heard on small speakers.
+
 ## Worn tape and vinyl: make it sound old
 
 1. Add **Worn tape and vinyl** and click **Choose sound**. **Lo-fi chords** suits keys and guitars, **Sampled from a record** a whole [loop](words.md#loop).

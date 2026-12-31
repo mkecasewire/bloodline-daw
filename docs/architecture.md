@@ -100,6 +100,21 @@ Two WebAssembly modules, both Blood, both with zero host imports. JavaScript is 
 - **Every export checks its input.** Bad handles, lengths, NaN and out-of-range indices return a failure value. They never
   trap: a trap in the worklet stops the sound, and the next play or click starts a new engine.
 
+## Output through a driver
+
+By default the browser runs the engine. For a [driver](design/sound-driver.md), `audio.useDriver(settings)` opens
+`web/driver-output.js` and restarts the engine with its previous samples and position, stopped. `audio.driver()` gives
+the open output or null. `audio.clock()` is the clock to ask about the song. The separate `audio.context()` still
+decodes sound and plays previews. Passing null, losing the worker or losing its connection returns to browser sound.
+
+`web/driver-worker.js` opens its own companion connection, with the page's pairing key. The companion sends the
+inputs even when the transport is stopped. Each set of 128 frames goes through the existing engine worklet and
+then the recorder worklet with the same frame number, the dry inputs and the engine's recording outlets. Only
+after that can the preview bridge mix in the sounds of the page. A packet ending partway through a block waits
+for the rest of the inputs. The worker keeps the channel buffers and reply packet and reads each incoming
+WebSocket buffer in place. The page gets the next frame and its time about 30 times a second and follows that
+clock between reports. Two late answers in ten seconds raise the margin by one buffer, up to 40 ms.
+
 ## Plan format, versions 2 and 3
 
 A flat `f64` array. Every integer is an exact `f64` and flags are 0 or 1.
@@ -453,6 +468,7 @@ without new project fields or a new plan version.
 | 55 | Split | Split by, branches, three borders, then volume, pan, mute and solo of each of the four branches |
 | 56 | Amp capture | Input, low, middle, high, gate, output, mix |
 | 57 | Stop and start | Stop, by itself, length, time and curve of the stop, afterwards, length, time and curve of the start, backwards, catch-up speed, mix |
+| 59 | Deep end | Made for (bass an octave lower, bass at its pitch, kicks), deep tone, fall, note a kick ends on, from, to, only above, listen, mix |
 | 42 | Doubler | Copies, delay, spread, detune, width, wander, high cut, mix, low cut, uneven, speed |
 | 53 | Phase fit | Upside down, delay, turn (off, half, full), turn at, sharpness, mix |
 | 40 | Make room | Amount, threshold, attack, release, from, to, only the middle, listen, mix |
@@ -493,6 +509,9 @@ shows no such needle.
 
 Around the head (51) delays only the far ear, so it is not late. It hears the place in the song, and a round in time stands at the
 same angle at the same beat. The far ear is turned down more than a head does around the pitch where the two would cancel in mono.
+
+Deep end (59) adds a sine below a bass or a kick, the same on both sides, and reports no latency. It reads the pitch of a bass about 300 times a second, and
+holds the sine to their phase so that both add up. For kicks it reads the phase at every frame. The sine is left out outside **From** and **To**.
 
 Amp capture (56) runs the network of a `.nam` file. The song has it in the one sample slot of the device as a mono recording with the rate
 `catalog.OWN_TABLE_RATE`, so nothing converts it, and it is saved and sent like every recording. Its numbers are those of `captures/shape.blood`:
@@ -764,9 +783,9 @@ its own with one strummed clip on Strings, and `web/grip-sound.js` plays it.
 ## Details of the song in `session`
 
 `Project.details` (since version 138, absent when empty) holds what shops ask about the song: `session/song_details.blood`. `set_song_details`
-tidies the texts and replaces all in one undo step. It refuses an ISRC, year or number of a wrong form, and so does loading. No plan holds
+tidies the texts and replaces all in one undo step, or `joins` the one that it just made. It refuses an ISRC, year or number of a wrong form, and so does loading. No plan holds
 them, freezing ignores them, and a template loses the title, number and ISRC. `app/song_details.blood` has the panel; `check_details` keeps
-what was typed once the panel is closed, and fills the fields again after undo.
+what is typed while it is typed, as one undo step for each time the panel is open, and fills the fields again after undo.
 
 `last_artist` and `last_album` are the remembered ones: they fill in a song without details and are stored as `own_artist` and `own_album`,
 never those of the open song. A field that is empty here takes the artist, the composer or the ISRC of the credits into the files.

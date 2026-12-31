@@ -64,6 +64,18 @@ mute and effects to change them together.
 - **Duplicate** copies a group with its tracks. **Ungroup** keeps the tracks.
   If you choose **Delete**, use **Delete all** only to remove the contents too.
 
+## Make a voice sound like a bad connection
+
+On the track, choose **Add effect** › **Split, buses and more** › **Bad line**. Try **Tiny voice message**
+for a thin, watery voice. In **Tiny file**, turn up **Damage** to lose more detail in quieter bands.
+
+- **Bad call** evens out the voice and cuts out short pieces. **Gaps** sets how often that happens and
+  **Length** sets how long each break lasts. **Fill** can repeat the last 20 milliseconds or leave silence.
+- **Radio** puts the voice in the centre. Turn up **Static** to hear the hiss between words and a click
+  when the speaker stops.
+
+Lower **Mix** to keep the words clear. At zero you hear the original recording.
+
 ## Share one reverb
 
 1. In the mixer, choose **+ Return**. In the arrangement, use **Return**
@@ -97,6 +109,9 @@ There are two ways to turn a part down whenever the kick hits, so that both stay
   [same field](plugins.md).
 - **Duck to the beat.** Add this effect to turn a track down on every [beat](words.md#beat) of the song, without a kick track. **Depth**
   is how far down it goes. **Hold** and **Recover** shape the way back, and **Every** changes how often it ducks.
+
+If the kick or the bass still lacks weight on large speakers, add **Deep end** to it, which puts a low tone underneath. Small speakers do not play that tone, so check it in
+the spectrum of **Meters** and keep it modest. See [Each effect in detail](each-effect.md).
 
 A track that gets sound from the bass, such as a group the bass is in, is not in the list, because the sound would go
 round in a circle.

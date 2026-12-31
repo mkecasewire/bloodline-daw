@@ -162,7 +162,7 @@ function rig({ rows, portable, cells = [], most, openMs, flushMs, settings, faul
   const tracks = createPluginTracks({ app, audio, settings, fault, lacking, portable, newEngine: async () => new Engine(module, RATE), kept, most, openMs, flushMs, report: (text) => log.reports.push(text), later: (run) => setTimeout(run, 5) })
   const heard = (device) => tracks.sample(log.sounds.get(device)?.[0])?.channels[0]
   const cell = (id) => tracks.sample(log.cells.get(id)?.id)?.channels[0]
-  return { tracks, log, states, heard, cell }
+  return { tracks, audio, log, states, heard, cell }
 }
 
 const close = (a, b) => assert.ok(Math.abs(a - b) < 1e-4, `${a} is not ${b}`)
@@ -651,7 +651,8 @@ test('undone settings go back to the plugin', async () => {
 
 test('missing and crashed plugins say so, and a removed one is closed', async () => {
   const rows = [{ device: 5, plugin: 'Z' }, { device: 6 }]
-  const { tracks, log, heard } = rig({ rows })
+  const settings = new Map()
+  const { tracks, log, heard } = rig({ rows, settings })
   const companion = fakeCompanion()
   tracks.sync()
   tracks.use(companion, list)
@@ -663,7 +664,11 @@ test('missing and crashed plugins say so, and a removed one is closed', async ()
   tracks.onEvent({ event: 'gone', plugin: 1 })
   assert.equal(log.status.get(6), STATUS.stopped)
   assert.ok(heard(6))
+  const [[id, when]] = settings.get('pluginFailureTimes')
+  assert.equal(id, 'A')
+  assert.ok(when > 0)
   tracks.show(6)
+  assert.deepEqual(settings.get('pluginFailureTimes'), [[id, when]])
   await tracks.settled()
   assert.deepEqual([log.status.get(6), companion.calls], [STATUS.ready, [['show', 2]]])
   rows.length = 0
@@ -2004,6 +2009,29 @@ test('a lane with a round goes on without an end and without a jump', () => {
   assert.deepEqual(at(10005, 1), at(25, 1))
   assert.deepEqual(at(2e6 + 28, 5), [[0, 0.2], [1, 0.1], [2, 0], [4, 0.2]])
   assert.deepEqual(at(0, 12), movesIn([{ setting: 9, points: row.points }], 0, 12, 10).map((x) => [x.at, Math.round(x.value * 1e6) / 1e6]))
+})
+
+test('a stream that ends at once, as after a crash of the engine, is opened again only by the next change', async () => {
+  const row = { device: 5, instrument: true, words: song([[0, 1, 60, 0.5]]) }
+  const { tracks, audio, log } = rig({ rows: [row] })
+  tracks.use({ ...fakeKeys(100), stream: () => 'port' }, list)
+  tracks.sync()
+  await tracks.settled()
+  const { playStream } = audio
+  let opened = 0
+  audio.playStream = ({ track }) => {
+    opened++
+    tracks.played(track)
+  }
+  row.adds = [0, 2]
+  tracks.sync()
+  assert.equal(opened, 1)
+  assert.deepEqual(log.sung, [])
+  // The engine is back.
+  audio.playStream = playStream
+  tracks.sync()
+  assert.equal(log.live.length, 1)
+  assert.equal(log.sung.length, 1)
 })
 
 test('while a take adds notes its instrument gets those of the song, and after it the track is processed again', async () => {

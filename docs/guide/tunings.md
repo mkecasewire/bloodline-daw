@@ -43,6 +43,6 @@ shows notes on it in a pale colour. The same goes for keys too low or too high f
 ## What does not follow the tuning
 
 - Drums keep their sounds, and audio [clips](words.md#clip) stay as they are.
-- VST3 [plugins](words.md#plugin) use their own tuning.
+- [Plugins](words.md#plugin) use their own tuning.
 - [MIDI](words.md#midi) files and sheet music hold the keys, not the tuning.
 - A [frozen](words.md#freeze) [track](words.md#track) plays live again after you change the tuning. Freeze it again if you need to.
