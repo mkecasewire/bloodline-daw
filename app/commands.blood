@@ -77,6 +77,8 @@ pub fn commands_on(m: Model, id: u32) -> Vec<Command> {
     all.append_move(tour_commands())
     if m.song.is_imported() { all.push(Command { name: "What the import changed…", msg: .Imported { msg: .Open } }) }
     all.append_move(clip_commands())
+    all.append_move(view_commands())
+    all.append_move(layout_commands())
     for (clip, take, name) in other_takes(m) { all.push(Command { name: name.clone(), msg: .ChooseTake { clip, take }, lanes: true }) }
     all.append_move(track_commands(id))
     all.append_move(line_commands())
@@ -104,6 +106,7 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Select time from the start marker on", keys: "Shift+.", msg: .StepMarker { later: true, select: true }, lanes: true },
         Command { name: "Select less time", keys: "Shift+,", msg: .StepMarker { later: false, select: true }, lanes: true },
         Command { name: "Record or stop recording", keys: "R", msg: .Record },
+        Command { name: "Record only the selection, or everything", msg: .Between { msg: .Toggle } },
         Command { name: "Keep what I just played", keys: "Shift+R", msg: .KeepPlayed { act: .Ask }, lanes: true },
         Command { name: "Undo", keys: "Ctrl+Z", msg: .Undo },
         Command { name: "Redo", keys: "Ctrl+Shift+Z", also: "Ctrl+Y", msg: .Redo },
@@ -133,11 +136,13 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Add tracks from a file…", msg: .Tracks { msg: .Choose } },
         Command { name: "Send tracks as a file…", msg: .Tracks { msg: .Send } },
         Command { name: "Open file", keys: "Ctrl+O", msg: .OpenFile, reach: .Page },
+        Command { name: "Try a variant…", msg: .Version { action: .Variants } },
         Command { name: "Earlier versions…", msg: .Version { action: .Open } },
         Command { name: "Songs…", msg: .Song { action: .Show } },
         Command { name: "Back up all songs…", msg: .Song { action: .BackUp } },
         Command { name: "Save a copy", keys: "Ctrl+S", msg: .SaveFile, reach: .Page },
         Command { name: "Export song or tracks as WAV…", msg: .Export },
+        Command { name: "A page to listen…", msg: .ExportAct { act: .Listening } },
         Command { name: "Export each part of the song…", msg: .ExportAct { act: .EachPart } },
         Command { name: "Export the video with the music…", msg: .ExportAct { act: .WithFilm } },
         Command { name: "Export MIDI of the song", msg: .ExportMidi { scope: .Song } },
@@ -173,6 +178,7 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Launcher: Launch the cell", msg: .Launcher { act: .Do { action: .Launch } }, needs: .Launcher },
         Command { name: "Launcher: Launch the row", msg: .Launcher { act: .Do { action: .LaunchRow } }, needs: .Launcher },
         Command { name: "Launcher: Assign to a controller…", msg: .Controllers { msg: .Pads }, needs: .Launcher },
+        Command { name: "Launcher: Teach a box", msg: .Controllers { msg: .LearnPad { pad: .Teach } } },
         Command { name: "Launcher: Stop the track", msg: .Launcher { act: .Do { action: .Stop } }, needs: .Launcher },
         Command { name: "Launcher: Stop grid", msg: .Launcher { act: .Do { action: .StopAll } }, needs: .Launcher },
         Command { name: "Launcher: Back to the song on the track", msg: .Launcher { act: .Do { action: .Back } }, needs: .Launcher },
@@ -195,12 +201,25 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Launcher: Insert stop", msg: .Launcher { act: .Do { action: .InsertStop } }, needs: .Launcher },
         Command { name: "Launcher: Mute the track", msg: .Launcher { act: .Do { action: .Mute } }, needs: .Launcher },
         Command { name: "Launcher: Solo the track", msg: .Launcher { act: .Do { action: .Solo } }, needs: .Launcher },
+        Command { name: "Launcher: Side A, B or neither for the track", msg: .Launcher { act: .Do { action: .Side } }, needs: .Launcher },
         Command { name: "Launcher: Make a song from the row…", msg: .LoopSong { msg: .OpenRow }, needs: .Launcher },
         Command { name: "Launcher: Rename row", msg: .Launcher { act: .Do { action: .RenameRow } }, needs: .Launcher },
         Command { name: "Launcher: Add row", msg: .Launcher { act: .Do { action: .AddRow } }, needs: .Launcher },
         Command { name: "Launcher: Move row up", msg: .Launcher { act: .MoveRow { down: false } }, needs: .Launcher },
         Command { name: "Launcher: Move row down", msg: .Launcher { act: .MoveRow { down: true } }, needs: .Launcher },
         Command { name: "Launcher: Delete row", msg: .Launcher { act: .DeleteRow }, needs: .Launcher },
+        Command { name: "Crossfader: To side A", msg: .Crossfader { msg: .Go { to: 0.0 } } },
+        Command { name: "Crossfader: To the middle", msg: .Crossfader { msg: .Go { to: 0.5 } } },
+        Command { name: "Crossfader: To side B", msg: .Crossfader { msg: .Go { to: 1.0 } } },
+        Command { name: "Crossfader: Go there at once", msg: .Crossfader { msg: .Beats { beats: 0.0 } } },
+        Command { name: "Crossfader: Go there within 1 beat", msg: .Crossfader { msg: .Beats { beats: 1.0 } } },
+        Command { name: "Crossfader: Go there within 2 beats", msg: .Crossfader { msg: .Beats { beats: 2.0 } } },
+        Command { name: "Crossfader: Go there within 4 beats", msg: .Crossfader { msg: .Beats { beats: 4.0 } } },
+        Command { name: "Crossfader: Go there within 8 beats", msg: .Crossfader { msg: .Beats { beats: 8.0 } } },
+        Command { name: "Crossfader: Go there within 16 beats", msg: .Crossfader { msg: .Beats { beats: 16.0 } } },
+        Command { name: "Crossfader: Even loudness", msg: .Crossfader { msg: .Curve { curve: .Even } } },
+        Command { name: "Crossfader: Quick cut", msg: .Crossfader { msg: .Curve { curve: .Cut } } },
+        Command { name: "Crossfader: Slow curve", msg: .Crossfader { msg: .Curve { curve: .Slow } } },
         Command { name: "Drum steps", msg: .DrumSteps },
         Command { name: "Check the mix", msg: .CheckMix { action: .Open } },
         Command { name: "Ideas", msg: .Idea { action: .Toggle }, lanes: true },
@@ -209,6 +228,7 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "MIDI keyboard: find fingers that bend their own note (MPE)", msg: .Live { msg: .Fingers { mode: 0 } } },
         Command { name: "MIDI keyboard: always bend each note on its own (MPE)", msg: .Live { msg: .Fingers { mode: 1 } } },
         Command { name: "MIDI keyboard: bend all notes together", msg: .Live { msg: .Fingers { mode: 2 } } },
+        Command { name: "Chord pads", msg: .ChordPads { msg: .Toggle } },
         Command { name: "Tuner", msg: .Tuner },
         Command { name: "Video", msg: .Video },
         Command { name: "Preferences: Audio", msg: .Preferences { page: .Audio } },
@@ -218,6 +238,9 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Preferences: Plugins", msg: .Preferences { page: .Plugins } },
         Command { name: "Missing plugins…", msg: .Plugin { msg: .Stand { msg: .List } } },
         Command { name: "Preferences: Controllers", msg: .Preferences { page: .Controllers } },
+        Command { name: "Knobs of a controller follow the open panel…", msg: .Controllers { msg: .Knobs { msg: .Learn } } },
+        Command { name: "Knobs: next settings", msg: .Controllers { msg: .Knobs { msg: .Turn { on: true } } } },
+        Command { name: "Knobs: previous settings", msg: .Controllers { msg: .Knobs { msg: .Turn { on: false } } } },
         Command { name: "Preferences: Sync", msg: .Preferences { page: .Sync } },
         Command { name: "Guide", msg: .Guide },
         Command { name: "What is new", msg: .News { read: true } },
@@ -251,6 +274,14 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Select notes", msg: .Roll { msg: .Tool { drawing: false } }, needs: .Notes, lanes: true },
         Command { name: "Other parts behind the notes, on or off", msg: .Parts { msg: .Toggle }, needs: .Notes, lanes: true },
         Command { name: "Change notes…", msg: .Roll { msg: .Open { menu: .Change } }, needs: .Notes, lanes: true },
+        Command { name: "Stretch notes…", msg: .Roll { msg: .Change { msg: .Pick { ix: FIRST_SHAPE } } }, needs: .Notes, lanes: true },
+        Command { name: "Put velocities on a line…", msg: .Roll { msg: .Change { msg: .Pick { ix: FIRST_SHAPE + 1 } } }, needs: .Notes, lanes: true },
+        Command { name: "Put velocities on a curve…", msg: .Roll { msg: .Change { msg: .Pick { ix: FIRST_SHAPE + 2 } } }, needs: .Notes, lanes: true },
+        Command { name: "Put velocities on a wave…", msg: .Roll { msg: .Change { msg: .Pick { ix: FIRST_SHAPE + 3 } } }, needs: .Notes, lanes: true },
+        Command { name: "Push velocities apart or together…", msg: .Roll { msg: .Change { msg: .Pick { ix: FIRST_SHAPE + 4 } } }, needs: .Notes, lanes: true },
+        Command { name: "Split notes…", msg: .Roll { msg: .Change { msg: .Pick { ix: FIRST_SHAPE + 5 } } }, needs: .Notes, lanes: true },
+        Command { name: "Make the ends of notes meet…", msg: .Roll { msg: .Change { msg: .Pick { ix: FIRST_SHAPE + 6 } } }, needs: .Notes, lanes: true },
+        Command { name: "Join notes of one pitch…", msg: .Roll { msg: .Change { msg: .Pick { ix: FIRST_SHAPE + 7 } } }, needs: .Notes, lanes: true },
         Command { name: "Draw the pitch of single notes, on or off", msg: .Roll { msg: .Line }, needs: .Notes, lanes: true },
         Command { name: "Slide to the next note", msg: .Roll { msg: .SlideOn }, needs: .Notes, lanes: true },
         Command { name: "Make the pitch of notes straight again", msg: .Roll { msg: .Straighten }, needs: .Notes, lanes: true },
@@ -296,6 +327,8 @@ priv fn clip_commands() -> Vec<Command> {
         Command { name: "Delete the selection", keys: "Delete", also: "Backspace", msg: .Delete, needs: .Chosen, lanes: true },
         Command { name: "Repeat the selection…", msg: .OpenRepeat, needs: .Selected, lanes: true },
         Command { name: "Split clips", keys: "Ctrl+E", msg: .Split, lanes: true },
+        Command { name: "Split at every…", msg: .Open { menu: .ClipLayout { cut: true, x: 400.0, y: 200.0 } }, needs: .Selected, lanes: true },
+        Command { name: "Place clips…", msg: .Open { menu: .ClipLayout { cut: false, x: 400.0, y: 200.0 } }, needs: .Selected, lanes: true },
         Command { name: "Cut at hits…", msg: .Slices { msg: .Open }, needs: .Audio, lanes: true },
         Command { name: "Cut out pauses…", msg: .CutPauses { msg: .Open }, needs: .Audio, lanes: true },
         Command { name: "New beat from this loop…", msg: .Beat { msg: .Open }, needs: .Audio, lanes: true },
@@ -336,6 +369,8 @@ priv fn clip_commands() -> Vec<Command> {
         Command { name: "Shorter fade out", keys: "Alt+Down", msg: .FadeStep { right: true, longer: false }, needs: .Clips, lanes: true },
         Command { name: "Longer fade in", keys: "Alt+Shift+Up", msg: .FadeStep { right: false, longer: true }, needs: .Clips, lanes: true },
         Command { name: "Shorter fade in", keys: "Alt+Shift+Down", msg: .FadeStep { right: false, longer: false }, needs: .Clips, lanes: true },
+        Command { name: "Curve of the fade or crossfade at the start…", msg: .Fade { msg: .Open { right: false } }, needs: .Audio, lanes: true },
+        Command { name: "Curve of the fade or crossfade at the end…", msg: .Fade { msg: .Open { right: true } }, needs: .Audio, lanes: true },
         Command { name: "Go to the automation of the track", keys: "A", msg: .FocusLane, needs: .Track, lanes: true },
         Command { name: "Go to the level line of the clip", keys: "L", msg: .LevelLine { msg: .Escape }, needs: .Audio, lanes: true },
         Command { name: "Slide the sound inside clips earlier", msg: .SlipSelection { later: false }, needs: .Clips, lanes: true },
@@ -380,6 +415,38 @@ priv fn clip_commands() -> Vec<Command> {
     ]
 }
 
+/// The lines of "Split at every…" and "Place clips…", in their order there.
+pub fn layout_commands() -> Vec<Command> {
+    [
+        Command { name: "Split at every beat", msg: .Layout { msg: .Cut { at: .Beats } }, needs: .Selected, lanes: true },
+        Command { name: "Split at every bar", msg: .Layout { msg: .Cut { at: .Bars { count: 1 } } }, needs: .Selected, lanes: true },
+        Command { name: "Split at every 2 bars", msg: .Layout { msg: .Cut { at: .Bars { count: 2 } } }, needs: .Selected, lanes: true },
+        Command { name: "Split at every 4 bars", msg: .Layout { msg: .Cut { at: .Bars { count: 4 } } }, needs: .Selected, lanes: true },
+        Command { name: "Split at every 8 bars", msg: .Layout { msg: .Cut { at: .Bars { count: 8 } } }, needs: .Selected, lanes: true },
+        Command { name: "Split at the named parts", msg: .Layout { msg: .Cut { at: .Parts } }, needs: .Selected, lanes: true },
+        Command { name: "Split where other chosen clips begin", msg: .Layout { msg: .Cut { at: .Others } }, needs: .Selected, lanes: true },
+        Command { name: "One after another", msg: .Layout { msg: .Place { how: .Close { gap: .None } } }, needs: .Clips, lanes: true },
+        Command { name: "One after another, a beat apart", msg: .Layout { msg: .Place { how: .Close { gap: .Beat } } }, needs: .Clips, lanes: true },
+        Command { name: "One after another, a bar apart", msg: .Layout { msg: .Place { how: .Close { gap: .Bar } } }, needs: .Clips, lanes: true },
+        Command { name: "Spread evenly", msg: .Layout { msg: .Place { how: .Spread } }, needs: .Clips, lanes: true },
+        Command { name: "Swap", msg: .Layout { msg: .Place { how: .Swap } }, needs: .Selected, lanes: true },
+        Command { name: "Fill the selected time", msg: .Layout { msg: .Place { how: .Fill } }, needs: .Time, lanes: true },
+        Command { name: "To the start of the next bar", msg: .Layout { msg: .Place { how: .NextBar } }, needs: .Clips, lanes: true },
+    ]
+}
+
+priv fn view_commands() -> Vec<Command> {
+    let all: Vec<Command> = [
+        Command { name: "Show only some tracks, or all again", msg: .Views { msg: .Toggle } },
+        Command { name: "Show all tracks", msg: .Views { msg: .All } },
+    ]
+    for (rule, name) in VIEW_RULES { all.push(Command { name: "Show tracks: $name", msg: .Views { msg: .Choose { rule } } }) }
+    all.push(Command { name: "Keep the tracks that show as a view…", msg: .Views { msg: .Naming } })
+    all.push(Command { name: "Mixer: all tracks, or those of the arrangement", msg: .Views { msg: .Desk } })
+    for at in 0..MOST_VIEWS { all.push(Command { name: "Kept view ${at + 1}", keys: "Alt+${at + 1}", msg: .Views { msg: .Go { at } } }) }
+    all
+}
+
 priv fn track_commands(id: u32) -> Vec<Command> {
     let all: Vec<Command> = [
         Command { name: "Rename track", msg: .Edit { what: .Track { id } }, needs: .Track, track: true },
@@ -388,6 +455,9 @@ priv fn track_commands(id: u32) -> Vec<Command> {
         Command { name: "Mute track on or off", msg: .ToggleMute { id }, needs: .Track, track: true },
         Command { name: "Solo track on or off", msg: .ToggleSolo { id }, needs: .Track, track: true },
         Command { name: "Even spread", msg: .SpreadTracks, needs: .Track, track: true },
+        Command { name: "Put track on side A of the crossfader", msg: .Crossfader { msg: .Side { track: id, side: .Some(.A) } }, needs: .Track, track: true },
+        Command { name: "Put track on side B of the crossfader", msg: .Crossfader { msg: .Side { track: id, side: .Some(.B) } }, needs: .Track, track: true },
+        Command { name: "Take track off the crossfader", msg: .Crossfader { msg: .Side { track: id, side: .None } }, needs: .Track, track: true },
         Command { name: "Fold or open track", msg: .Fold { id }, needs: .Track, lanes: true, track: true },
         Command { name: "Show or hide automation", msg: .ToggleTrackAutos { id }, needs: .Track, lanes: true, track: true },
         Command { name: "Move all automation of the track…", msg: .LaneTool { msg: .Move { track: id } }, needs: .Track, track: true },
@@ -416,6 +486,7 @@ priv fn track_commands(id: u32) -> Vec<Command> {
         Command { name: "Switch between settings A and B", msg: .Chain { msg: .Switch }, needs: .Device },
         Command { name: "Reset settings of the effect or instrument", msg: .Chain { msg: .Reset }, needs: .Device },
         Command { name: "Effects of the track", msg: .ShowEffects { track: id }, track: true },
+        Command { name: "Ready chains of effects…", msg: .MySound { msg: .Ready { msg: .Open { track: id } } }, track: true },
         Command { name: "Sidechain: listen to another track…", msg: .Open { menu: .Key }, needs: .Sidechain },
         Command { name: "Match the level of the open effect", msg: .MatchLevel },
         Command { name: "Tune Boom to the key of the song", msg: .Device { msg: .TuneBoom } },
@@ -591,7 +662,7 @@ pub fn run_command(mut m: Model, name: str, move cmds: ui.Cmds<Msg>) -> (bool, u
 }
 
 // Closes the views that cover the arrangement.
-priv fn Model.show_lanes(mut m: Model) {
+pub fn Model.show_lanes(mut m: Model) {
     m.mixer = false
     if m.launch.open { m.show_launcher(false) }
 }
@@ -599,6 +670,7 @@ priv fn Model.show_lanes(mut m: Model) {
 /// Brings a track's row and strip into view.
 pub fn Model.show_track(mut m: Model, id: u32) {
     if m.song.project().tracks.find_index({ t => t.id == id }) is .Some(row) {
+        m.unhide(id)
         let y = m.row_y(row)
         if y < 0.0 { m.top += y }
         m.reveal_row(row)

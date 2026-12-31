@@ -1,0 +1,225 @@
+/// Settings and starting sounds of the chip, in saved order.
+namespace catalog
+
+/// 0 pulse, 1 triangle in 16 steps, 2 noise, 3 the drawn wave.
+pub const CHIP_WAVE: u32 = 0
+/// How long the pulse is up: 0 an eighth, 1 a quarter, 2 half, 3 three quarters of a cycle.
+pub const CHIP_PULSE: u32 = 1
+/// 0 none, 1 to 12 a ready list, 13 the own one. A list changes pitch, level and pulse width in quick steps.
+pub const CHIP_LIST: u32 = 2
+/// 0 keeps the edges as sharp as a frame allows, 1 rounds off all that would fold back.
+pub const CHIP_SMOOTH: u32 = 3
+/// Time to full level.
+pub const CHIP_ATTACK: u32 = 4
+/// Time to -60 dB on the way to the sustain.
+pub const CHIP_DECAY: u32 = 5
+/// Level while the key is held.
+pub const CHIP_SUSTAIN: u32 = 6
+/// Time to -60 dB after the key is let go.
+pub const CHIP_RELEASE: u32 = 7
+/// Linear gain.
+pub const CHIP_LEVEL: u32 = 8
+/// How many beats of the clock each step of a list lasts.
+pub const CHIP_HOLD: u32 = 9
+/// 0 moves the lists on 50 times a second, 1 60 times.
+pub const CHIP_CLOCK: u32 = 10
+/// 0 a long pattern that hisses, 1 a short one that repeats at the pitch of the key.
+pub const CHIP_NOISE: u32 = 11
+/// 1 plays one note at a time.
+pub const CHIP_ONE_VOICE: u32 = 12
+/// Time from one pitch to the next when one voice plays connected notes.
+pub const CHIP_GLIDE: u32 = 13
+/// How much of the level follows velocity.
+pub const CHIP_VELOCITY: u32 = 14
+/// How far the vibrato moves the pitch either way.
+pub const CHIP_VIBRATO: u32 = 15
+/// Speed of the vibrato.
+pub const CHIP_VIBRATO_SPEED: u32 = 16
+/// Time from the start of a note until the vibrato begins.
+pub const CHIP_VIBRATO_DELAY: u32 = 17
+/// How many steps the own list has.
+pub const CHIP_OWN_STEPS: u32 = 18
+/// The step that follows the last one. With 0 the last one stays.
+pub const CHIP_OWN_BACK: u32 = 19
+/// Semitones of the first of sixteen own steps.
+pub const CHIP_OWN_PITCH: u32 = 20
+/// Level of the first own step, from 0 to 15.
+pub const CHIP_OWN_LEVEL: u32 = 36
+/// Pulse width of the first own step: 0 keeps the one that is set, 1 to 4 are those of `CHIP_PULSE`.
+pub const CHIP_OWN_PULSE: u32 = 52
+/// The first of the 32 places of the drawn wave, each from 0 to 15.
+pub const CHIP_DRAWN: u32 = 68
+
+/// Names of `CHIP_WAVE`.
+pub const CHIP_WAVES: [str; 4] = ["Pulse", "Triangle", "Noise", "Drawn"]
+/// Names of `CHIP_PULSE`.
+pub const CHIP_PULSES: [str; 4] = ["12.5%", "25%", "50%", "75%"]
+/// Names of the pulse widths in the own list.
+pub const CHIP_OWN_PULSES: [str; 5] = ["As set", "12.5%", "25%", "50%", "75%"]
+/// Names of `CHIP_LIST`.
+pub const CHIP_LISTS: [str; 14] = ["None", "Major chord", "Minor chord", "Seventh chord", "Fifth and octave", "Octaves", "Trill", "Hard front", "Echo", "Width sweep", "Kick", "Snare", "Hat", "Own"]
+
+/// All hundred parameters of the chip in saved index order.
+pub const CHIP_PARAMS: [Param; 100] = [
+    Param { name: "Wave", unit: "", min: 0.0, max: 3.0, default: 0.0, whole: true },
+    Param { name: "Pulse width", unit: "", min: 0.0, max: 3.0, default: 2.0, whole: true },
+    Param { name: "List", unit: "", min: 0.0, max: 13.0, default: 0.0, whole: true },
+    Param { name: "Smooth edges", unit: "", min: 0.0, max: 1.0, default: 0.0, whole: true },
+    Param { name: "Attack", unit: "s", min: 0.001, max: 2.0, default: 0.001 },
+    Param { name: "Decay", unit: "s", min: 0.005, max: 10.0, default: 0.5 },
+    Param { name: "Sustain", unit: "", min: 0.0, max: 1.0, default: 0.8 },
+    Param { name: "Release", unit: "s", min: 0.005, max: 5.0, default: 0.05 },
+    Param { name: "Level", unit: "", min: 0.0, max: 1.0, default: 0.08 },
+    Param { name: "Hold each step", unit: "", min: 1.0, max: 16.0, default: 1.0, whole: true },
+    Param { name: "60 Hz clock", unit: "", min: 0.0, max: 1.0, default: 1.0, whole: true },
+    Param { name: "Short noise", unit: "", min: 0.0, max: 1.0, default: 0.0, whole: true },
+    Param { name: "One voice", unit: "", min: 0.0, max: 1.0, default: 0.0, whole: true },
+    Param { name: "Glide", unit: "s", min: 0.0, max: 2.0, default: 0.0 },
+    Param { name: "Velocity", unit: "", min: 0.0, max: 1.0, default: 0.4 },
+    Param { name: "Vibrato", unit: "cents", min: 0.0, max: 200.0, default: 0.0 },
+    Param { name: "Vibrato speed", unit: "Hz", min: 1.0, max: 15.0, default: 6.0 },
+    Param { name: "Vibrato delay", unit: "s", min: 0.0, max: 3.0, default: 0.25 },
+    Param { name: "Own list steps", unit: "", min: 1.0, max: 16.0, default: 4.0, whole: true },
+    Param { name: "Repeat from", unit: "", min: 0.0, max: 16.0, default: 1.0, whole: true },
+    Param { name: "Step 1 pitch", unit: "", min: -24.0, max: 24.0, default: 0.0, whole: true },
+    Param { name: "Step 2 pitch", unit: "", min: -24.0, max: 24.0, default: 4.0, whole: true },
+    Param { name: "Step 3 pitch", unit: "", min: -24.0, max: 24.0, default: 7.0, whole: true },
+    Param { name: "Step 4 pitch", unit: "", min: -24.0, max: 24.0, default: 12.0, whole: true },
+    Param { name: "Step 5 pitch", unit: "", min: -24.0, max: 24.0, default: 0.0, whole: true },
+    Param { name: "Step 6 pitch", unit: "", min: -24.0, max: 24.0, default: 0.0, whole: true },
+    Param { name: "Step 7 pitch", unit: "", min: -24.0, max: 24.0, default: 0.0, whole: true },
+    Param { name: "Step 8 pitch", unit: "", min: -24.0, max: 24.0, default: 0.0, whole: true },
+    Param { name: "Step 9 pitch", unit: "", min: -24.0, max: 24.0, default: 0.0, whole: true },
+    Param { name: "Step 10 pitch", unit: "", min: -24.0, max: 24.0, default: 0.0, whole: true },
+    Param { name: "Step 11 pitch", unit: "", min: -24.0, max: 24.0, default: 0.0, whole: true },
+    Param { name: "Step 12 pitch", unit: "", min: -24.0, max: 24.0, default: 0.0, whole: true },
+    Param { name: "Step 13 pitch", unit: "", min: -24.0, max: 24.0, default: 0.0, whole: true },
+    Param { name: "Step 14 pitch", unit: "", min: -24.0, max: 24.0, default: 0.0, whole: true },
+    Param { name: "Step 15 pitch", unit: "", min: -24.0, max: 24.0, default: 0.0, whole: true },
+    Param { name: "Step 16 pitch", unit: "", min: -24.0, max: 24.0, default: 0.0, whole: true },
+    Param { name: "Step 1 level", unit: "", min: 0.0, max: 15.0, default: 15.0, whole: true },
+    Param { name: "Step 2 level", unit: "", min: 0.0, max: 15.0, default: 15.0, whole: true },
+    Param { name: "Step 3 level", unit: "", min: 0.0, max: 15.0, default: 15.0, whole: true },
+    Param { name: "Step 4 level", unit: "", min: 0.0, max: 15.0, default: 15.0, whole: true },
+    Param { name: "Step 5 level", unit: "", min: 0.0, max: 15.0, default: 15.0, whole: true },
+    Param { name: "Step 6 level", unit: "", min: 0.0, max: 15.0, default: 15.0, whole: true },
+    Param { name: "Step 7 level", unit: "", min: 0.0, max: 15.0, default: 15.0, whole: true },
+    Param { name: "Step 8 level", unit: "", min: 0.0, max: 15.0, default: 15.0, whole: true },
+    Param { name: "Step 9 level", unit: "", min: 0.0, max: 15.0, default: 15.0, whole: true },
+    Param { name: "Step 10 level", unit: "", min: 0.0, max: 15.0, default: 15.0, whole: true },
+    Param { name: "Step 11 level", unit: "", min: 0.0, max: 15.0, default: 15.0, whole: true },
+    Param { name: "Step 12 level", unit: "", min: 0.0, max: 15.0, default: 15.0, whole: true },
+    Param { name: "Step 13 level", unit: "", min: 0.0, max: 15.0, default: 15.0, whole: true },
+    Param { name: "Step 14 level", unit: "", min: 0.0, max: 15.0, default: 15.0, whole: true },
+    Param { name: "Step 15 level", unit: "", min: 0.0, max: 15.0, default: 15.0, whole: true },
+    Param { name: "Step 16 level", unit: "", min: 0.0, max: 15.0, default: 15.0, whole: true },
+    Param { name: "Step 1 width", unit: "", min: 0.0, max: 4.0, default: 0.0, whole: true },
+    Param { name: "Step 2 width", unit: "", min: 0.0, max: 4.0, default: 0.0, whole: true },
+    Param { name: "Step 3 width", unit: "", min: 0.0, max: 4.0, default: 0.0, whole: true },
+    Param { name: "Step 4 width", unit: "", min: 0.0, max: 4.0, default: 0.0, whole: true },
+    Param { name: "Step 5 width", unit: "", min: 0.0, max: 4.0, default: 0.0, whole: true },
+    Param { name: "Step 6 width", unit: "", min: 0.0, max: 4.0, default: 0.0, whole: true },
+    Param { name: "Step 7 width", unit: "", min: 0.0, max: 4.0, default: 0.0, whole: true },
+    Param { name: "Step 8 width", unit: "", min: 0.0, max: 4.0, default: 0.0, whole: true },
+    Param { name: "Step 9 width", unit: "", min: 0.0, max: 4.0, default: 0.0, whole: true },
+    Param { name: "Step 10 width", unit: "", min: 0.0, max: 4.0, default: 0.0, whole: true },
+    Param { name: "Step 11 width", unit: "", min: 0.0, max: 4.0, default: 0.0, whole: true },
+    Param { name: "Step 12 width", unit: "", min: 0.0, max: 4.0, default: 0.0, whole: true },
+    Param { name: "Step 13 width", unit: "", min: 0.0, max: 4.0, default: 0.0, whole: true },
+    Param { name: "Step 14 width", unit: "", min: 0.0, max: 4.0, default: 0.0, whole: true },
+    Param { name: "Step 15 width", unit: "", min: 0.0, max: 4.0, default: 0.0, whole: true },
+    Param { name: "Step 16 width", unit: "", min: 0.0, max: 4.0, default: 0.0, whole: true },
+    Param { name: "Wave 1", unit: "", min: 0.0, max: 15.0, default: 8.0, whole: true },
+    Param { name: "Wave 2", unit: "", min: 0.0, max: 15.0, default: 11.0, whole: true },
+    Param { name: "Wave 3", unit: "", min: 0.0, max: 15.0, default: 13.0, whole: true },
+    Param { name: "Wave 4", unit: "", min: 0.0, max: 15.0, default: 14.0, whole: true },
+    Param { name: "Wave 5", unit: "", min: 0.0, max: 15.0, default: 15.0, whole: true },
+    Param { name: "Wave 6", unit: "", min: 0.0, max: 15.0, default: 15.0, whole: true },
+    Param { name: "Wave 7", unit: "", min: 0.0, max: 15.0, default: 15.0, whole: true },
+    Param { name: "Wave 8", unit: "", min: 0.0, max: 15.0, default: 14.0, whole: true },
+    Param { name: "Wave 9", unit: "", min: 0.0, max: 15.0, default: 13.0, whole: true },
+    Param { name: "Wave 10", unit: "", min: 0.0, max: 15.0, default: 12.0, whole: true },
+    Param { name: "Wave 11", unit: "", min: 0.0, max: 15.0, default: 12.0, whole: true },
+    Param { name: "Wave 12", unit: "", min: 0.0, max: 15.0, default: 12.0, whole: true },
+    Param { name: "Wave 13", unit: "", min: 0.0, max: 15.0, default: 13.0, whole: true },
+    Param { name: "Wave 14", unit: "", min: 0.0, max: 15.0, default: 13.0, whole: true },
+    Param { name: "Wave 15", unit: "", min: 0.0, max: 15.0, default: 12.0, whole: true },
+    Param { name: "Wave 16", unit: "", min: 0.0, max: 15.0, default: 10.0, whole: true },
+    Param { name: "Wave 17", unit: "", min: 0.0, max: 15.0, default: 7.0, whole: true },
+    Param { name: "Wave 18", unit: "", min: 0.0, max: 15.0, default: 5.0, whole: true },
+    Param { name: "Wave 19", unit: "", min: 0.0, max: 15.0, default: 3.0, whole: true },
+    Param { name: "Wave 20", unit: "", min: 0.0, max: 15.0, default: 2.0, whole: true },
+    Param { name: "Wave 21", unit: "", min: 0.0, max: 15.0, default: 2.0, whole: true },
+    Param { name: "Wave 22", unit: "", min: 0.0, max: 15.0, default: 3.0, whole: true },
+    Param { name: "Wave 23", unit: "", min: 0.0, max: 15.0, default: 3.0, whole: true },
+    Param { name: "Wave 24", unit: "", min: 0.0, max: 15.0, default: 3.0, whole: true },
+    Param { name: "Wave 25", unit: "", min: 0.0, max: 15.0, default: 2.0, whole: true },
+    Param { name: "Wave 26", unit: "", min: 0.0, max: 15.0, default: 1.0, whole: true },
+    Param { name: "Wave 27", unit: "", min: 0.0, max: 15.0, default: 0.0, whole: true },
+    Param { name: "Wave 28", unit: "", min: 0.0, max: 15.0, default: 0.0, whole: true },
+    Param { name: "Wave 29", unit: "", min: 0.0, max: 15.0, default: 0.0, whole: true },
+    Param { name: "Wave 30", unit: "", min: 0.0, max: 15.0, default: 1.0, whole: true },
+    Param { name: "Wave 31", unit: "", min: 0.0, max: 15.0, default: 2.0, whole: true },
+    Param { name: "Wave 32", unit: "", min: 0.0, max: 15.0, default: 4.0, whole: true },
+]
+
+/// How many starting sounds the chip has.
+priv const CHIP_SOUNDS: u32 = 20
+
+/// A starting sound. The first list has wave, pulse width, list, edges / attack, decay, sustain, release / level, hold.
+priv fn chip_preset(index: u32) -> Preset {
+    match index {
+        0 => filled(CHIP, "Square lead", [0.0, 2.0, 0.0, 0.0,   0.001, 0.5, 0.8, 0.06,   0.11, 1.0], [(CHIP_VIBRATO, 25.0), (CHIP_ONE_VOICE, 1.0)])
+        1 => filled(CHIP, "Thin lead", [0.0, 0.0, 0.0, 0.0,   0.001, 0.8, 0.7, 0.08,   0.18, 1.0], [(CHIP_VIBRATO, 30.0), (CHIP_ONE_VOICE, 1.0), (CHIP_GLIDE, 0.04)])
+        2 => filled(CHIP, "Quick major chord", [0.0, 1.0, 1.0, 0.0,   0.001, 0.8, 0.7, 0.05,   0.065, 1.0], [])
+        3 => filled(CHIP, "Quick minor chord", [0.0, 1.0, 2.0, 0.0,   0.001, 0.8, 0.7, 0.05,   0.065, 1.0], [])
+        4 => filled(CHIP, "Quick seventh chord", [0.0, 2.0, 3.0, 1.0,   0.001, 1.5, 0.5, 0.1,   0.08, 2.0], [])
+        5 => filled(CHIP, "Jumping octaves", [0.0, 1.0, 5.0, 0.0,   0.001, 0.4, 0.5, 0.04,   0.089, 2.0], [])
+        6 => filled(CHIP, "Triangle bass", [1.0, 2.0, 0.0, 0.0,   0.001, 0.5, 1.0, 0.03,   0.097, 1.0], [(CHIP_ONE_VOICE, 1.0), (CHIP_GLIDE, 0.03), (CHIP_VELOCITY, 0.2)])
+        7 => filled(CHIP, "Pulse bass", [0.0, 1.0, 0.0, 0.0,   0.001, 0.35, 0.35, 0.04,   0.28, 1.0], [(CHIP_ONE_VOICE, 1.0)])
+        8 => filled(CHIP, "Hard front", [0.0, 2.0, 7.0, 0.0,   0.001, 0.6, 0.6, 0.06,   0.092, 1.0], [(CHIP_VIBRATO, 20.0)])
+        9 => filled(CHIP, "Echo melody", [0.0, 1.0, 8.0, 0.0,   0.001, 0.5, 1.0, 0.05,   0.11, 3.0], [])
+        10 => filled(CHIP, "Sweeping pad", [0.0, 2.0, 9.0, 1.0,   0.12, 2.0, 0.8, 0.6,   0.058, 2.0], [(CHIP_VIBRATO, 8.0)])
+        11 => filled(CHIP, "Trilling whistle", [1.0, 2.0, 6.0, 1.0,   0.004, 0.5, 0.9, 0.08,   0.056, 1.0], [])
+        12 => filled(CHIP, "Drawn organ", [3.0, 2.0, 0.0, 1.0,   0.003, 0.5, 1.0, 0.08,   0.06, 1.0], [
+            (CHIP_DRAWN + 0, 7.0), (CHIP_DRAWN + 1, 13.0), (CHIP_DRAWN + 2, 14.0), (CHIP_DRAWN + 3, 14.0),
+            (CHIP_DRAWN + 4, 15.0), (CHIP_DRAWN + 5, 15.0), (CHIP_DRAWN + 6, 13.0), (CHIP_DRAWN + 7, 11.0),
+            (CHIP_DRAWN + 8, 13.0), (CHIP_DRAWN + 9, 14.0), (CHIP_DRAWN + 10, 12.0), (CHIP_DRAWN + 11, 9.0),
+            (CHIP_DRAWN + 12, 8.0), (CHIP_DRAWN + 13, 7.0), (CHIP_DRAWN + 14, 5.0), (CHIP_DRAWN + 15, 4.0),
+            (CHIP_DRAWN + 16, 7.0), (CHIP_DRAWN + 17, 11.0), (CHIP_DRAWN + 18, 10.0), (CHIP_DRAWN + 19, 8.0),
+            (CHIP_DRAWN + 20, 7.0), (CHIP_DRAWN + 21, 6.0), (CHIP_DRAWN + 22, 3.0), (CHIP_DRAWN + 23, 1.0),
+            (CHIP_DRAWN + 24, 2.0), (CHIP_DRAWN + 25, 4.0), (CHIP_DRAWN + 26, 2.0), (CHIP_DRAWN + 27, 0.0),
+            (CHIP_DRAWN + 28, 0.0), (CHIP_DRAWN + 29, 1.0), (CHIP_DRAWN + 30, 1.0), (CHIP_DRAWN + 31, 2.0),
+        ])
+        13 => filled(CHIP, "Drawn pluck", [3.0, 2.0, 0.0, 0.0,   0.001, 0.6, 0.0, 0.3,   0.23, 1.0], [
+            (CHIP_DRAWN + 0, 14.0), (CHIP_DRAWN + 1, 15.0), (CHIP_DRAWN + 2, 15.0), (CHIP_DRAWN + 3, 15.0),
+            (CHIP_DRAWN + 4, 14.0), (CHIP_DRAWN + 5, 12.0), (CHIP_DRAWN + 6, 11.0), (CHIP_DRAWN + 7, 9.0),
+            (CHIP_DRAWN + 8, 8.0), (CHIP_DRAWN + 9, 8.0), (CHIP_DRAWN + 10, 9.0), (CHIP_DRAWN + 11, 10.0),
+            (CHIP_DRAWN + 12, 11.0), (CHIP_DRAWN + 13, 11.0), (CHIP_DRAWN + 14, 10.0), (CHIP_DRAWN + 15, 9.0),
+            (CHIP_DRAWN + 16, 8.0), (CHIP_DRAWN + 17, 6.0), (CHIP_DRAWN + 18, 5.0), (CHIP_DRAWN + 19, 4.0),
+            (CHIP_DRAWN + 20, 4.0), (CHIP_DRAWN + 21, 5.0), (CHIP_DRAWN + 22, 6.0), (CHIP_DRAWN + 23, 7.0),
+            (CHIP_DRAWN + 24, 7.0), (CHIP_DRAWN + 25, 6.0), (CHIP_DRAWN + 26, 4.0), (CHIP_DRAWN + 27, 3.0),
+            (CHIP_DRAWN + 28, 1.0), (CHIP_DRAWN + 29, 0.0), (CHIP_DRAWN + 30, 0.0), (CHIP_DRAWN + 31, 0.0),
+        ])
+        14 => filled(CHIP, "Kick", [1.0, 2.0, 10.0, 0.0,   0.001, 0.5, 1.0, 0.05,   0.28, 1.0], [(CHIP_VELOCITY, 0.6)])
+        15 => filled(CHIP, "Snare", [2.0, 2.0, 11.0, 0.0,   0.001, 0.5, 1.0, 0.05,   0.24, 1.0], [(CHIP_VELOCITY, 0.6)])
+        16 => filled(CHIP, "Hat", [2.0, 2.0, 12.0, 0.0,   0.001, 0.5, 1.0, 0.03,   0.4, 1.0], [(CHIP_VELOCITY, 0.6)])
+        17 => filled(CHIP, "Metal buzz", [2.0, 2.0, 0.0, 1.0,   0.001, 1.2, 0.3, 0.1,   0.085, 1.0], [(CHIP_NOISE, 1.0)])
+        18 => filled(CHIP, "Jump", [0.0, 1.0, 13.0, 0.0,   0.001, 0.5, 1.0, 0.05,   0.21, 1.0], [
+            (CHIP_OWN_STEPS, 12.0), (CHIP_OWN_BACK, 0.0), (CHIP_OWN_PITCH + 0, 0.0), (CHIP_OWN_PITCH + 1, 2.0),
+            (CHIP_OWN_PITCH + 2, 4.0), (CHIP_OWN_PITCH + 3, 6.0), (CHIP_OWN_PITCH + 4, 8.0), (CHIP_OWN_PITCH + 5, 10.0),
+            (CHIP_OWN_PITCH + 6, 12.0), (CHIP_OWN_PITCH + 7, 14.0), (CHIP_OWN_PITCH + 8, 16.0), (CHIP_OWN_PITCH + 9, 18.0),
+            (CHIP_OWN_PITCH + 10, 20.0), (CHIP_OWN_PITCH + 11, 22.0), (CHIP_OWN_LEVEL + 0, 15.0), (CHIP_OWN_LEVEL + 1, 15.0),
+            (CHIP_OWN_LEVEL + 2, 15.0), (CHIP_OWN_LEVEL + 3, 15.0), (CHIP_OWN_LEVEL + 4, 15.0), (CHIP_OWN_LEVEL + 5, 14.0),
+            (CHIP_OWN_LEVEL + 6, 13.0), (CHIP_OWN_LEVEL + 7, 12.0), (CHIP_OWN_LEVEL + 8, 10.0), (CHIP_OWN_LEVEL + 9, 8.0),
+            (CHIP_OWN_LEVEL + 10, 5.0), (CHIP_OWN_LEVEL + 11, 0.0),
+        ])
+        _ => filled(CHIP, "Prize", [0.0, 2.0, 13.0, 0.0,   0.001, 0.5, 1.0, 0.05,   0.16, 4.0], [
+            (CHIP_OWN_STEPS, 8.0), (CHIP_OWN_BACK, 0.0), (CHIP_OWN_PITCH + 0, 0.0), (CHIP_OWN_PITCH + 1, 5.0),
+            (CHIP_OWN_PITCH + 2, 5.0), (CHIP_OWN_PITCH + 3, 5.0), (CHIP_OWN_PITCH + 4, 5.0), (CHIP_OWN_PITCH + 5, 5.0),
+            (CHIP_OWN_PITCH + 6, 5.0), (CHIP_OWN_PITCH + 7, 5.0), (CHIP_OWN_LEVEL + 0, 15.0), (CHIP_OWN_LEVEL + 1, 15.0),
+            (CHIP_OWN_LEVEL + 2, 13.0), (CHIP_OWN_LEVEL + 3, 11.0), (CHIP_OWN_LEVEL + 4, 8.0), (CHIP_OWN_LEVEL + 5, 5.0),
+            (CHIP_OWN_LEVEL + 6, 2.0), (CHIP_OWN_LEVEL + 7, 0.0),
+        ])
+    }
+}

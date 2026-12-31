@@ -149,6 +149,8 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
   let toldOffline = false
   let toldHands = false
   let toldClock = false
+  // How many blocks plugins have processed, which tells that they get on.
+  let steps = 0
   const windows = new Set()
   // Sample id to the digest of its audio, by which stored results are found again.
   const prints = new Map()
@@ -472,11 +474,12 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
   /** Processes what no stored result fits. */
   async function processTogether(list) {
     const open = []
+    // A stored result that still fits saves the work, and is heard while the plugins open.
+    await allOf(list.map((track) => blame(track, async () => track.sound || recall(track))))
     await allOf(list.flatMap((track) => track.stages.map((stage) => blame(track, () => inTurn(() => prepare(stage))))))
     for (const track of list) {
       await blame(track, async () => {
-        // A stored result that still fits saves the work.
-        if (track.fits || (!track.sound && (await recall(track)))) {
+        if (track.fits) {
           for (const stage of track.stages) if (stage.status !== STATUS.missing) setStatus(stage, usable(stage) ? STATUS.ready : STATUS.stored)
         } else if (!track.stages.some(usable) || !track.end) {
           if (track.sound) forget(track)
@@ -554,6 +557,7 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
     await audio.provide(sound.id)
     if (track.gone) return false
     app.sound(sound.device, sound.id, sound.seconds)
+    sound.given = true
     return true
   }
 
@@ -1014,6 +1018,7 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
       if (fresh) await audio.provide(sound.id)
       if (track.gone) continue
       app.sound(sound.device, sound.id, sound.seconds)
+      sound.given = true
       const before = old.get(track)
       if (fresh && before) {
         if (before.device !== sound.device) app.sound(before.device, 0, 0)
@@ -1131,6 +1136,7 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
         const moves = [...movesIn(movesOf(stage), at, first.length, sound.rate), ...(companion.sides ? clockIn(stage.clock, at, first.length, sound.rate) : [])]
         const side = hears(stage) ? listen(stage.side, first.length) : undefined
         const { left, right } = await companion.process(stage.number, { left: first, right: second, side, at, bpm, beatsPerBar, notes, moves })
+        steps++
         // Its plugins now belong to the hand.
         if (track.live) return
         sides = stage.instrument ? mixDry(stage, sides, [left, right]) : [left, right]
@@ -1559,6 +1565,20 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
       const stage = stages.get(device)
       const setting = stage?.settings?.[place]
       if (setting && companion?.settings && usable(stage)) settle(word(stage, setting.id))
+    },
+
+    /** Whether the song uses any plugins. */
+    used: () => tracks.size > 0,
+
+    /**
+     * The plugins of tracks that have no sound with them yet, as `{ key, name, steps }`, `steps` being a number that changes while
+     * they get on. Without a companion there are none, and those that cannot be used or have crashed do not count.
+     */
+    loading() {
+      if (!companion) return []
+      const waiting = [...tracks.values()].filter((track) => (track.dirty || batch.includes(track)) && track.end && !blocked(track) && !(track.sound?.given && track.sound.device === track.stages.at(-1).device))
+      const stages = waiting.flatMap((track) => track.stages).filter((stage) => !stage.frozen && stage.status !== STATUS.missing && stage.status !== STATUS.refused)
+      return stages.map((stage) => ({ key: `plugin ${stage.device}`, name: stage.name, steps: `${steps} ${stage.status} ${usable(stage)}` }))
     },
 
     /** The processed sound of a track or a launcher cell by its id, as a sample. */
