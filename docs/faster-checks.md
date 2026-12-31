@@ -14,7 +14,7 @@ Each command was timed with a Python wrapper sampling process-tree RSS every 100
 | Command | Cold / after merge | Warm repeat |
 | --- | --- | --- |
 | `blood check` | **85.83 s**, **4,778 MiB** peak RSS, **252.2 GiB** total alloc (`981.4M` allocs) | **0.11 s**, **33 MiB** peak RSS, **35 MiB** total alloc |
-| `blood lint app/instrument.blood` | — | **0.63 s**, **558 MiB** peak RSS, **947 MiB** total alloc |
+| `blood lint app/instrument.blood` | not measured | **0.63 s**, **558 MiB** peak RSS, **947 MiB** total alloc |
 | `blood test app/ -k "zoom"` (16 tests) | **84.83 s**, **10,752 MiB** peak RSS, **232.0 GiB** total alloc (`763.1M` allocs) | **7.98 s**, **2,904 MiB** peak RSS, **8,313 MiB** total alloc (`BLOOD_JOBS=1`) |
 | `node tools/build.mjs app` | **274.17 s**, **11,328 MiB** peak RSS | **104.01 s**, **4,455 MiB** peak tree RSS (`4,036 MiB` `blood`, `17,152 MiB` total alloc) |
 
@@ -36,6 +36,26 @@ Run back-to-back with the same command and cache state using `--self-profile` an
 | `BLOOD_JOBS=1` | **448.57 s** (**3.27× slower**) | **10,273.9 MiB** (`10,772,979,712 B`, **−2.3%**) | `16/16` passed |
 
 Neither run showed a meaningful RSS reduction from `BLOOD_JOBS=1` (only **239.7 MiB** saved). The memory peak is dominated by the single shared check/instance/unit graph of `app/`, not worker parallelism. Neither `node tools/build.mjs app` run above was measured with `BLOOD_JOBS=1`.
+
+## Take turns on a shared computer
+
+Two large compiles together do not fit into 16 GB: an app test takes 10.5 GB and an app build 11.3 GB, also with a single worker. So let them wait
+for each other, in every checkout on the computer:
+
+```sh
+flock /tmp/bloodline-compile blood test app/ -k "zoom"
+flock /tmp/bloodline-compile node tools/build.mjs app
+```
+
+Tried with two checkouts (`c25ca6fcd` and `dbcdfc000`, each with `main` merged in) that ran this test at the same moment, on 4 cores and 15 GiB:
+
+| Checkout | Finished after | Result |
+| --- | --- | --- |
+| First | **151 s** | `16/16` passed |
+| Second, which waited | **282 s** | `16/16` passed |
+
+The most memory in use on the whole computer, sampled every half second, was **12,895 MiB**, with 562 MiB in use before. The lock ends with the
+command, also if that is killed. It works only among those who use it.
 
 ## Five largest causes
 
