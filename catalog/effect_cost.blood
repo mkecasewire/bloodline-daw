@@ -1,0 +1,49 @@
+/// Relative cost of effects for the mixer and its load monitor.
+namespace catalog
+
+/// What an effect costs: about the microseconds per 128 frames in WebAssembly, measured on one computer with
+/// ordinary settings. Only the order matters.
+pub fn effect_cost(kind: u32) -> u32 {
+    match kind {
+        ROOM => 93
+        SATURATOR => 83
+        SPECTRAL => 80
+        AMP => 65
+        VOCODER => 44
+        DRUM_BUS => 29
+        SURROUND_WIDTH => 28
+        PITCHER => 25
+        PHASER => 40
+        REVERB => 23
+        FLANGER => 23
+        ECHO => 22
+        RESONATORS => 18
+        WARMTH => 23
+        ROTARY => 18
+        SPACE => 20
+        CLIPPER => 19
+        COMPRESSOR => 17
+        SHIFTER => 17
+        WORN => 16
+        DE_ESSER => 16
+        DISTORTION => 15
+        CHORUS => 14
+        TREMOLO => 13
+        GRAINS => 11
+        GLITCH => 10
+        GATE => 10
+        DUCKER => 10
+        FILTER => 9
+        BUS_GLUE => 8
+        VOWEL => 9
+        MULTIBAND => 9
+        DELAY => 8
+        TRANSIENT_SHAPER => 6
+        EQUALISER => 6
+        LIMITER => 6
+        STEP_FX => 5
+        BITCRUSHER => 6
+        DYNAMIC_EQ => 2
+        _ => 1
+    }
+}

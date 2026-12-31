@@ -69,6 +69,24 @@ Several selected points count as a stretch too.
 You can paste into any other lane. If that lane has another unit, the curve keeps its height: what was at the top of one lane is
 at the top of the other.
 
+## Copy a lane to another control or track
+
+1. Right-click the control, for example a volume, and choose **Copy automation**. To copy only a stretch, select it in the lane and
+   press **Ctrl+C**.
+2. Right-click another control, on any track, and choose **Paste automation**.
+
+A whole lane takes the place of the one that was there. A stretch goes to the same place in the song, and the rest of the lane stays.
+If the other control has another range, the curve keeps its height.
+
+## Move all automation of a track
+
+1. Right-click a control of the track that has a lane and choose **Move all of the track…**, or press **Ctrl+K** and type
+   "Move all automation".
+2. Type a number of beats, such as **2** or **1/4**.
+3. Click **Earlier** or **Later**, again and again if you like. Each click is one step for **Undo**.
+
+What would lie before the beginning of the song is cut off.
+
 ## Put in a shape
 
 1. Select a stretch of time in the lane.
@@ -88,7 +106,8 @@ The Bloodline Companion app must be running, in a version that lists settings. B
 3. Draw in the lane that opens. It shows values the way the plugin writes them, such as 2.4 kHz.
 
 While it has a lane, the knob follows the lane and not your hand. If a plugin loses a setting, its lane stays and is marked
-as missing.
+as missing. To remove such lanes, press **Ctrl+K**, choose **Automation of settings that are gone…** and click **Remove** or
+**Remove all**. Only plugins that are open are checked.
 
 ## Record your moves
 
@@ -110,7 +129,24 @@ Everything from play to stop is one step for **Undo**, unless you change somethi
 - **If you jump** to another place while holding, writing goes on there. Nothing is written in between.
 - **In the window of a VST3 plugin** you can turn a knob too. While you hold it, the lane is silent, and letting go writes it. This
   needs a Bloodline Companion that is new enough; Bloodline says so once if yours is not.
-- **While you record** sound or notes, moves are not written.
+- **While you record** sound or notes, moves are written too. What you hold when the recording ends is written up to there.
+
+## Touch, Stay or Trim
+
+Click the small arrow beside **Write** to choose how moves are written. The choice counts until you change it. For **Stay** and
+**Trim** the button shows that word instead of **Write**.
+
+- **Touch** writes while you hold a control, as described above.
+- **Stay** goes on with the last value after you let go, until the song stops. Use it to set a level for the rest of the song. In a
+  loop it soon covers the whole loop. Move the control again whenever you like. **Escape** forgets only the move in your hand.
+- **Trim** keeps the lane that is there and raises or lowers it by what you move. Pull a fader down by 2 dB and hold it, and
+  everything that passes is 2 dB lower, with its rises and falls. A control without a lane just moves, as if **Write** were off.
+
+A level at silence stays silent in a trim. If you trim a knob in the window of a VST3 plugin, you hear the knob where you hold it, and
+the trimmed lane once you let go.
+
+Bloodline keeps few points: it leaves out those that change a level by at most 0.1 dB, or another setting by an amount nobody
+hears.
 
 ## Choose what to change
 

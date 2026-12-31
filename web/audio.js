@@ -15,7 +15,7 @@ const MIXED_BY_BROWSER = [1, 2, 4, 6]
 export const LAUNCHES = { go: 0, row: 1, stop: 2, back: 3, stopAll: 4, backAll: 5, cancel: 6 }
 export const LAUNCH_GRIDS = { now: 0, beat: 1, bar: 2 }
 // What the person reads when the computer is too slow, by what gave way.
-const SHED = {
+export const SHED = {
   voices: 'Playing with fewer voices',
   effects: 'Some effects are off to keep up. Exports are not affected.',
 }
@@ -170,6 +170,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
   let clicks = null
   // The effect that is open in the page, or 0.
   let watching = 0
+  let showLoad = false
   // What the Meters panel shows, and how the person listens.
   let views = []
   let ears = 0
@@ -310,6 +311,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     if (skipping) port.postMessage({ type: 'skipLate', on: true })
     if (clicks) port.postMessage(clicks)
     if (watching) port.postMessage({ type: 'watch', device: watching })
+    if (showLoad) port.postMessage({ type: 'showLoad', on: true })
     if (views.length) port.postMessage({ type: 'view', sources: views })
     if (ears) port.postMessage({ type: 'ears', way: ears })
     if (hearing.length) port.postMessage({ type: 'hear', inputs: hearing })
@@ -653,6 +655,12 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     watch(device) {
       watching = device
       port?.postMessage({ type: 'watch', device })
+    },
+
+    /** Include the engine's current load in the usual meter reports. */
+    showLoad(on) {
+      showLoad = on
+      port?.postMessage({ type: 'showLoad', on })
     },
 
     /** Measures these tracks, 0 for the main track, `anew` from nothing. The reports then have `views`. See `bl_view`. */

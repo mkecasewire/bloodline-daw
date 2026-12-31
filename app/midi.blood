@@ -258,6 +258,13 @@ priv fn write_time(p: session.Project, from: f64, mut song: midi.Song) {
 
 /// Turns the project's notes in `scope` into a `midi.Song`; with `whole_bars`, selected clips shift by whole bars.
 pub fn Model.midi_song(m: Model, scope: MidiScope, whole_bars: bool) -> midi.Song {
+    let (song, _, _) = m.midi_parts(scope, whole_bars)
+    song
+}
+
+/// Sheet music also needs the track id behind each part and the beat where the file begins.
+pub fn Model.midi_parts(m: Model, scope: MidiScope, whole_bars: bool) -> (midi.Song, Vec<u32>, f64) {
+    let ids: Vec<u32> = []
     let p = m.song.project()
     let song = midi.Song {
         tempos: []
@@ -298,9 +305,10 @@ pub fn Model.midi_song(m: Model, scope: MidiScope, whole_bars: bool) -> midi.Son
         }
         let part = midi.Track { name: t.name.clone(), channel, notes: move out }
         write_wheels(m.song, move shown, from, mut part)
+        ids.push(t.id)
         song.tracks.push(move part)
     }
-    song
+    (move song, move ids, from)
 }
 
 /// What the status bar says if some of the exported notes play by chance, or nothing.

@@ -5,8 +5,19 @@
 After an update, a line at the bottom left names what was added. The buttons on this page open the
 place in the app. Some need a clip or a track first, and the line at the bottom then says which.
 
+## 31 December 2026
+
+- **See when the audio engine is struggling.** Compare effects on your computer and freeze a track or turn off an effect.
+  [What is heavy?](app) Read more in [Sound problems](sound.md).
+
 ## 30 December 2026
 
+- **Get a first balance with one button.** Bloodline listens to each track, guesses what it is and proposes volumes, a few pans and low
+  cuts. Correct the guesses, compare before and after at the same loudness, and take as much of it as you like. It is a start, not a
+  mix. [First balance…](app) Read more in [Mixing](mixing.md).
+- **Correct automation while you listen.** The arrow beside **Write** offers **Stay**, which goes on with a value until the song stops,
+  and **Trim**, which raises or lowers what is there. Copy automation to another control or track, and move all of a track at once.
+  Moves are written while you record, too. Read more in [Automation](automation.md).
 - **See and shape how clips blend.** The waves of a crossfade are as loud as they sound. Below the tracks you see how long it is, can
   type another length and choose its curve: equal loudness, straight or quick. Drag the line of any fade up or down to bend it.
   Blended clips now stay blended when the tempo changes. Read more in [The arrangement](arrangement.md).
@@ -41,6 +52,10 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
   [Instrument of the track](app) Read more in [Instruments](instruments.md).
 - **End a sweep on the beat.** Choose Transitions for a rise, a fall, an impact or a snare roll.
   Draw a note for the length you want. [Instrument of the track](app) Read more in [Instruments](instruments.md).
+- **Bring more of a synth sound from Live.** Operator brings its LFO and a close match for a drawn wave, Analog its pitch
+  envelope and Wavetable up to six connections. [Import from Ableton…](app) Read more in [From Ableton Live](ableton.md).
+- **Write tablature for guitar and bass.** Choose a tuning, drum notation or words for a track in
+  [Sheet music settings…](app). Read more in [Writing notes](notes.md).
 - **See that your Ableton track is loading.** A turning wheel appears as soon as you open a Live set and stays until the song is there. It also
   names the recording it is working on. [Import from Ableton…](app) Read more in [From Ableton Live](ableton.md).
 - **Turn several tracks together.** Drag volume, pan, send or headers of chosen tracks together (hold **Alt** for one), arm them with **R**, select with **Shift+Left/Right** in the mixer, and spread pans with **Even spread**. Read more in [Mixing](mixing.md).

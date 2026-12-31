@@ -130,6 +130,7 @@ function rig({ rows, cells = [], most, openMs, kept = memory(), playhead = { pos
     texts: (device, setting, texts) => log.told.push([device, setting, texts.length, texts[250]]),
     moved: (device, setting) => log.told.push([device, 'moved', setting]),
     writes: () => !!log.writing,
+    stays: () => !!log.staying,
     turned: (...turn) => (log.turns.push(turn), !!log.writing),
   }
   const audio = {
@@ -338,6 +339,29 @@ test('a knob that a hand writes is heard in place of its lane, and nothing is ke
   send('release', 0.6)
   await wait(50)
   assert.deepEqual(log.kept, [5])
+})
+
+test('a knob whose value stays is heard after the hand lets go, until the song has stopped', async () => {
+  const rows = [{ device: 5, moves: [{ setting: 3, points: [0, 0.5] }] }]
+  const { tracks, log, heard } = rig({ rows, playhead: { position: 1, playing: true } })
+  tracks.use({ ...fakeLed(), hands: true }, list)
+  tracks.sync()
+  await tracks.settled()
+  const send = (event, value) => tracks.onEvent({ event, plugin: 1, count: 1, setting: 3, value })
+  log.writing = log.staying = true
+  send('touch', 0.5)
+  send('edit', 0.9)
+  send('release', 0.9)
+  tracks.sync()
+  await tracks.settled()
+  close(heard(5)[12000], noise[12000] * 0.9)
+  // The stop writes the lane.
+  log.staying = false
+  rows[0].moves = [{ setting: 3, points: [0, 0.25] }]
+  tracks.sync()
+  await tracks.settled()
+  close(heard(5)[12000], noise[12000] * 0.25)
+  assert.deepEqual([log.kept, log.turns.length], [[], 4])
 })
 
 test('open windows follow their lanes at the playhead, except for a knob in the hand', async () => {
