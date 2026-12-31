@@ -7,6 +7,36 @@ pub const MIN_CROSSFADE_S: f64 = 0.001
 /// Length of a new crossfade, in seconds of the song.
 pub const CROSSFADE_S: f64 = 0.1
 
+/// How a fade rises from silence to full level.
+@derive(Copy, Eq, Show, std.Json)
+pub enum Curve {
+    /// Along a sine. Two different sounds that fade into each other this way stay equally loud together.
+    Round
+    /// In a straight line, as fades do that have no curve of their own.
+    Straight
+    /// Along a square: it stays quiet for long, or goes away soon.
+    Quick
+}
+
+/// The level of a fade, `x` of the way from silence to full level.
+pub fn Curve.level(c: Curve, x: f64) -> f64 {
+    let at = std.f64.clamp(x, 0.0, 1.0)
+    match c { .Round => std.f64.sin(at * std.f64.PI / 2.0), .Straight => at, .Quick => at * at }
+}
+
+// A fade as the plan has it: below 0 for a sine, and longer by this for a square. The engine has the same number.
+priv const QUICK_FADE: f64 = 2000000.0
+
+priv fn fade_word(seconds: f64, curve: Curve) -> f64 {
+    if seconds <= 0.0 { return 0.0 }
+    match curve { .Round => -seconds, .Straight => seconds, .Quick => seconds + QUICK_FADE }
+}
+
+// The seconds and the curve of a fade in the plan.
+priv fn fade_of(word: f64) -> (f64, Curve) {
+    if word < 0.0 { (-word, .Round) } else if word >= QUICK_FADE { (word - QUICK_FADE, .Quick) } else { (word, .Straight) }
+}
+
 /// What became of a request for a crossfade.
 @derive(Copy, Eq, Show)
 pub enum Blend {
@@ -31,7 +61,12 @@ pub struct Crossfade {
     pub after: f64
     /// The right clip goes on where the left one stops in the same recording, so straight fades keep the level.
     pub straight: bool
+    /// The curve that was chosen for it. `.None` keeps the level: straight if `straight`, otherwise round.
+    pub curve: Option<Curve> = .None
 }
+
+/// The curve that both sides follow.
+pub fn Crossfade.heard(x: Crossfade) -> Curve { x.curve ?? if x.straight { .Straight } else { .Round } }
 
 priv fn touch(p: Project, a: Clip, b: Clip) -> bool {
     a.track == b.track && (a.end(p.bpm) - b.start).abs() <= TOUCH
@@ -42,16 +77,14 @@ priv fn touch(p: Project, a: Clip, b: Clip) -> bool {
 priv fn blend(samples: Vec<Sample>, bpm: Tempo, a: Clip, b: Clip, taken: f64, length: f64) -> Option<Crossfade> {
     let .Some(i) = sample_index(samples, a.sample) else { return .None }
     if sample_index(samples, b.sample).is_none() || a.fade_out > 0.0 || b.fade_in > 0.0 { return .None }
-    let left = a.speed(bpm)
-    let right = b.speed(bpm)
-    let early = std.f64.max(0.0, std.f64.min(b.offset / right, (a.dur - a.fade_in) / left - taken))
-    let late = std.f64.max(0.0, std.f64.min((samples[i].seconds() - a.offset - a.dur) / left, (b.dur - b.fade_out) / right))
+    let early = std.f64.max(0.0, std.f64.min(b.heard_for(-b.offset, 0.0, bpm), a.heard_for(a.fade_in, a.dur, bpm) - taken))
+    let late = std.f64.max(0.0, std.f64.min(a.heard_for(a.dur, samples[i].seconds() - a.offset, bpm), b.heard_for(0.0, b.dur - b.fade_out, bpm)))
     let before = std.f64.min(length - std.f64.min(length / 2.0, late), early)
     let after = std.f64.min(length - before, late)
     if !(before + after >= MIN_CROSSFADE_S) { return .None }
     let straight = a.sample == b.sample && a.gain == b.gain && a.tempo == b.tempo && a.pitch == b.pitch && a.line == b.line
         && (a.offset + a.dur - b.offset).abs() <= TOUCH
-    .Some(Crossfade { left: a.id, right: b.id, before, after, straight })
+    .Some(Crossfade { left: a.id, right: b.id, before, after, straight, curve: b.curve_in })
 }
 
 // Every crossfade with the places of its two clips in `p.clips`. Where two compete for one clip, the earlier wins.
@@ -115,7 +148,7 @@ priv fn heard_clips(samples: Vec<Sample>, p: Project) -> Vec<Heard> {
     if found.is_empty() { return [] }
     let out = Vec.filled(p.clips.len(), Heard {})
     for (a, b, x) in found {
-        let fade = if x.straight { x.before + x.after } else { -(x.before + x.after) }
+        let fade = fade_word(x.before + x.after, x.heard())
         out[a].after = x.after
         out[a].fade_out = fade
         out[b].before = x.before
@@ -146,6 +179,8 @@ pub fn Session.crossfade(mut s: Session, a: u32, b: u32, seconds: f64) -> Blend 
     let .Some(j) = clip_index(s.p, right) else { return .Apart }
     let before = s.p.clone()
     let length = if seconds < MIN_CROSSFADE_S { 0.0 } else { seconds }
+    // Without one before, it begins with the curve that keeps the level.
+    if s.p.clips[j].cross_in == 0.0 || s.p.clips[i].cross_out == 0.0 { s.p.clips[i].curve_out = .None; s.p.clips[j].curve_in = .None }
     s.p.clips[i].cross_out = length
     s.p.clips[j].cross_in = length
     if length > 0.0 {
@@ -158,4 +193,93 @@ pub fn Session.crossfade(mut s: Session, a: u32, b: u32, seconds: f64) -> Blend 
         }
     }
     if finish(mut s, move before) { .Done } else { .Locked }
+}
+
+/// Gives the fade or crossfade at the start or the end of an audio clip another curve. Straight is what a fade has by itself, and
+/// round what a crossfade has: that one stays straight where a recording goes straight on, because equal sounds would get
+/// louder. False if there is no fade there.
+pub fn Session.set_curve(mut s: Session, id: u32, right: bool, curve: Curve) -> bool {
+    let .Some(i) = clip_index(s.p, id) else { return false }
+    let (a, b) = if right { (i, s.p.clips.len()) } else { (s.p.clips.len(), i) }
+    let c = s.p.clips[i].clone()
+    if is_notes(s, c) || (if right { c.fade_out + c.cross_out } else { c.fade_in + c.cross_in }) == 0.0 { return false }
+    let blended = (if right { c.cross_out } else { c.cross_in }) > 0.0
+    if blended {
+        let .Some(j) = clip_index(s.p, s.neighbour(id, right) ?? return false) else { return false }
+        if right { b = j } else { a = j }
+    }
+    let before = s.p.clone()
+    let kept: Option<Curve> = if curve == (if blended { Curve.Round } else { Curve.Straight }) { .None } else { .Some(curve) }
+    if a < s.p.clips.len() { s.p.clips[a].curve_out = kept }
+    if b < s.p.clips.len() { s.p.clips[b].curve_in = kept }
+    finish(mut s, move before)
+}
+
+// A curve goes with its fade.
+priv fn tidy_curves(mut p: Project) {
+    for c in mut p.clips {
+        if c.curve_in.is_some() && c.fade_in == 0.0 && c.cross_in == 0.0 { c.curve_in = .None }
+        if c.curve_out.is_some() && c.fade_out == 0.0 && c.cross_out == 0.0 { c.curve_out = .None }
+    }
+}
+
+// Copies blend only with each other, where the originals did. `group` still lies where the originals are.
+priv fn keep_inner_blends(mut group: Vec<Clip>, bpm: Tempo) {
+    if !group.view_of().any({ c => c.cross_in > 0.0 || c.cross_out > 0.0 }) { return }
+    let old = group.clone()
+    for c in mut group {
+        if c.cross_in > 0.0 && !old.view_of().any({ x => x.cross_out > 0.0 && x.track == c.track && (x.end(bpm) - c.start).abs() <= TOUCH }) { c.cross_in = 0.0; c.curve_in = .None }
+        if c.cross_out > 0.0 && !old.view_of().any({ x => x.cross_in > 0.0 && x.track == c.track && (c.end(bpm) - x.start).abs() <= TOUCH }) { c.cross_out = 0.0; c.curve_out = .None }
+    }
+}
+
+// Neighbours of a track that both have the length of a crossfade, by their places in `p.clips`, whether they touch or not.
+priv fn blended_pairs(p: Project) -> Vec<(u64, u64)> {
+    let rows = [i for i in 0..p.clips.len() if p.clips[i].cross_in > 0.0 || p.clips[i].cross_out > 0.0]
+    rows.sort_by { i, j => if p.clips[i].track != p.clips[j].track { p.clips[i].track.cmp(p.clips[j].track) } else { p.clips[i].start.cmp(p.clips[j].start) } }
+    [(rows[k - 1], rows[k]) for k in 1..rows.len() if p.clips[rows[k - 1]].track == p.clips[rows[k]].track && p.clips[rows[k - 1]].cross_out > 0.0 && p.clips[rows[k]].cross_in > 0.0]
+}
+
+// Another tempo changes how many beats a recording lasts that keeps its own speed, so clips that blended would come apart. The
+// left one then ends where the right one begins, as far as its recording goes; if it is too short, the right one begins earlier.
+// A frozen track gets this when it plays live again.
+priv fn keep_blends(mut s: Session, before: Project) {
+    // While the tempo is dragged, always from where the drag began.
+    let old = if s.base is .Some(b) { b.clone() } else { before.clone() }
+    let changed = before.bpm != s.p.bpm
+    let bpm = s.p.bpm.clone()
+    let pairs: Vec<(u64, u64)> = []
+    for (i, j) in blended_pairs(old) {
+        let (x, y) = (old.clips[i].clone(), old.clips[j].clone())
+        let now = s.p.tracks[track_index(s.p, x.track) ?? continue].frozen.is_some()
+        let then = old.tracks[track_index(old, x.track) ?? continue].frozen.is_some()
+        if now || !(changed || then) { continue }
+        let (a, b) = (clip_index(s.p, x.id) ?? continue, clip_index(s.p, y.id) ?? continue)
+        let (p, q) = (s.p.clips[a].clone(), s.p.clips[b].clone())
+        if p.track != x.track || q.track != x.track || p.start != x.start || (q.start != y.start && s.base.is_none()) || p.sample != x.sample || q.sample != y.sample { continue }
+        if touch(s.p, p, q) { continue }
+        pairs.push((a, b))
+        // As they were, so that nothing adds up on the way.
+        s.p.clips[a].dur = x.dur
+        s.p.clips[a].cross_out = x.cross_out
+        s.p.clips[a].curve_out = x.curve_out
+        s.p.clips[b] = Clip { start: y.start, offset: y.offset, dur: y.dur, cross_in: y.cross_in, curve_in: y.curve_in, ..q }
+    }
+    for (a, b) in pairs {
+        let (p, q) = (s.p.clips[a].clone(), s.p.clips[b].clone())
+        let long = source_length(s.samples, s.lists, p.sample) ?? continue
+        p.dur = std.f64.min(p.inside(q.start, bpm), reach(p, long) - after_take(p) - p.offset)
+        if p.dur < MIN_CLIP_S { continue }
+        let end = p.end(bpm)
+        if end < q.start - TOUCH {
+            let start = std.f64.max(end, q.beat_at(before_take(q) - q.offset, bpm))
+            let by = q.inside(start, bpm)
+            q.start = start
+            q.offset = std.f64.max(0.0, q.offset + by)
+            q.dur -= by
+        }
+        fit_fades(mut p)
+        s.p.clips[a] = p
+        s.p.clips[b] = q
+    }
 }

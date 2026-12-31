@@ -1,0 +1,9 @@
+/// The host keeps each variant as the text and recording links of a named version.
+namespace app;
+
+/// Opens the variant switcher. The host also checks for a take before changing songs.
+pub fn Model.open_variants(mut m: Model) {
+    if m.taking() { m.notice = stop_first("try another variant"); return }
+    m.menu = .None
+    m.ask(266, 0.0)
+}
