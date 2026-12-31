@@ -18,3 +18,8 @@ test "Synth face exposes every setting and its mixer knob edits the song" {
     assert turned_to(r, catalog.SYNTH_MIX) > before
     assert r.m.song.undo() && turned_to(r, catalog.SYNTH_MIX) == before
 }
+
+test "a picture of the Synth window is drawn again when two of its values move together or change places" {
+    assert sf_stamp([0.0, 0.0]) != sf_stamp([0.5, 0.5]) && sf_stamp([0.5, 0.5]) != sf_stamp([1.0, 1.0])
+    assert sf_stamp([0.2, 0.7]) != sf_stamp([0.7, 0.2]) && sf_stamp([0.2, 0.7]) == sf_stamp([0.2, 0.7])
+}

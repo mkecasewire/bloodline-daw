@@ -56,6 +56,13 @@ priv fn sf_dial(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u32, na
     }
 }
 
+// What a picture was drawn from. Values that are alike or change places still give another number.
+priv fn sf_stamp(values: [f64]) -> u64 {
+    let stamp = 1u64
+    for x in values { stamp = mix(stamp, x.to_bits()) }
+    stamp
+}
+
 // One trace per source and a third for their sum with the sub. Octave changes alter the period on the second display.
 priv fn sf_scope(mut v: ui.View<Msg>, m: Model, x: session.Device, k: u64, w: f64, h: f64) {
     v.stack("scope", ui.Box { w: px(w), h: px(h) }) { mut v =>
@@ -66,8 +73,7 @@ priv fn sf_scope(mut v: ui.View<Msg>, m: Model, x: session.Device, k: u64, w: f6
         let other = m.value_now(x, catalog.SYNTH_WAVE_2)
         let balance = m.value_now(x, catalog.SYNTH_MIX)
         let sub = m.value_now(x, catalog.SYNTH_SUB)
-        let stamp = mix(width.to_bits(), if k == 0 { wave.to_bits() } else { mix(other.to_bits(), tune.to_bits()) })
-        let key = if k == 2 { mix(mix(stamp, wave.to_bits()), mix(balance.to_bits(), sub.to_bits())) } else { stamp }
+        let key = if k == 0 { sf_stamp([width, wave]) } else if k == 1 { sf_stamp([width, other, tune]) } else { sf_stamp([width, wave, other, tune, balance, sub]) }
         if v.begin_memo("trace", key) is .Some(memo) {
             sf_glass(mut v, w, h)
             let points: Vec<(f64, f64)> = []
@@ -98,7 +104,7 @@ priv fn sf_filter(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     let kind = m.value_now(x, catalog.SYNTH_FILTER).to_u32()
     let octaves = if catalog.param(x.kind, catalog.SYNTH_CUTOFF) is .Some(p) { std.f64.log2(p.max / std.f64.max(20.0, p.min)) } else { 10.0 }
     v.stack("response", ui.Box { w: px(w), h: px(h) }) { mut v =>
-        let key = mix(mix(cutoff.to_bits(), resonance.to_bits()), kind.to_u64() + if steep { 8 } else { 0 })
+        let key = sf_stamp([cutoff, resonance, kind.to_f64(), if steep { 1.0 } else { 0.0 }])
         if v.begin_memo("curve", key) is .Some(memo) {
             sf_glass(mut v, w, h)
             let points: Vec<(f64, f64)> = []
