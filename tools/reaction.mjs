@@ -182,11 +182,14 @@ async function round(path) {
       await delay(500)
       // The piano goes by the place of a key, which `press` does not send in Chrome.
       const strike = async (key) => {
-        if (!page.send) return page.press(key)
-        const params = { key, code: 'Key' + key.toUpperCase(), windowsVirtualKeyCode: key.toUpperCase().charCodeAt(0) }
-        await page.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...params })
+        const code = 'Key' + key.toUpperCase()
+        // Firefox: `press` lets go at once, and so short a note is sometimes silent.
+        const send = (type) => page.send
+          ? page.send('Input.dispatchKeyEvent', { type: type === 'keydown' ? 'rawKeyDown' : 'keyUp', key, code, windowsVirtualKeyCode: key.toUpperCase().charCodeAt(0) })
+          : page.run(`(document.activeElement.dispatchEvent(new KeyboardEvent('${type}', { key: '${key}', code: '${code}', bubbles: true, cancelable: true })), 0)`)
+        await send('keydown')
         await delay(100)
-        await page.send('Input.dispatchKeyEvent', { type: 'keyUp', ...params })
+        await send('keyup')
       }
       for (const key of ['a', 'd', 'g']) {
         await measure('A note from the computer keyboard', () => strike(key), loud)
