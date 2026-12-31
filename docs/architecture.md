@@ -2194,7 +2194,10 @@ or pedal of the set list runs the command that goes on.
 Request `360` opens the mix of songs into a set (`web/song-mix.js`). Each song is rendered to one sample, as for an album, and a
 hidden app lays the samples out with `app_song_mix(h, json) -> bool` (`app/song_mix.blood`): one clip for each song on two tracks in
 turn, the tempo of the first song through a join and then a ramp to that of the next, a jump of a low shelf on both tracks in the
-middle, and a limiter on Main. The page then either stores that project as a new song, whose stretched audio is made as in any
+middle, and a limiter on Main. Where the ramp ends the song is cut, with a crossfade of 20 ms: from there on its clip has the
+speed of its sample, which the engine copies frame by frame. A saved song hands over all its tempos and time signatures. If its
+tempo changes, the set follows it and that clip has no tempo of its own. A change in a join or in the ramp is refused, by
+`problem` in the page with a reason and by `mix_songs`. The page then either stores that project as a new song, whose stretched audio is made as in any
 other, or renders its plan with no more songs in the engine than sound together.
 
 `web/store.js` keeps every song in the database `bloodline`: its JSON, its history with the links to its audio, and its
