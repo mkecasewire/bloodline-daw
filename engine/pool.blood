@@ -40,6 +40,7 @@ priv struct Chain {
     limit: u64 = 0
     /// The same units in the same order as in the plan before.
     same: bool = true
+    /// Whether its echoes can come after a long silence.
     room: bool = false
     asleep: bool = true
     /// Frames since the last sound went in or came out.
@@ -144,7 +145,7 @@ priv fn prepare_chains(mut m: Mix, old: Mix, mut units: Vec<Unit>, rate: f32, sk
         let c = Chain { first: row, limit: row }
         let front = c
         while row < m.slots.len() && m.plan.devices[row].owner == i {
-            if m.plan.devices[row].kind == catalog.ROOM { c.room = true }
+            if m.plan.devices[row].kind == catalog.ROOM || m.plan.devices[row].kind == catalog.TAPS { c.room = true }
             if m.plan.devices[row].instrument { c.first = row + 1 } else if m.slots[row] < known { c.asleep = false }
             row += 1
             if m.plan.devices[row - 1].kind == OUTSIDE { front.limit = row }
@@ -230,7 +231,7 @@ priv fn run_chain(
     keys: [Key], key_of: [u64], late: [u64], mut left: [f32], mut right: [f32],
 ) -> bool {
     if no_effects(c) { return true }
-    // A sparse response may have ten seconds of silence before its last tap.
+    // A sparse response, or a pattern of drawn echoes, may have ten seconds of silence before its last tap.
     let resting = if c.room { to_frame(10.25, clock.rate) } else { rest }
     let n = left.len()
     let at = 0u64
@@ -262,7 +263,7 @@ priv fn run_chain(
             if key_of[i] != NO_UNIT {
                 let k = key_of[i]
                 units[slot].device.process_keyed(mut left[at..to], mut right[at..to], keys[k].now.left[at..to], keys[k].now.right[at..to])
-            } else if units[slot].kind is catalog.GLITCH | catalog.DUCKER | catalog.FILTER | catalog.TREMOLO | catalog.SHIFTER | catalog.GRAINS | catalog.STEP_FX | catalog.VOWEL | catalog.VOLUME_SHAPE | catalog.DOUBLER | catalog.AROUND {
+            } else if units[slot].kind is catalog.GLITCH | catalog.DUCKER | catalog.FILTER | catalog.TREMOLO | catalog.SHIFTER | catalog.GRAINS | catalog.STEP_FX | catalog.TAPS | catalog.VOWEL | catalog.VOLUME_SHAPE | catalog.DOUBLER | catalog.AROUND {
                 let from = at
                 while from < to {
                     let (frame, run) = clock.heard(late[i], from)

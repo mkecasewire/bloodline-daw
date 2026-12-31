@@ -147,7 +147,7 @@ test "a roll in 1/64 stays even, with one voice for the pad" {
 
 test "every kit is as loud as the sounds of the synth, stays below full level and ends" {
     for index in 0..catalog.preset_count(DRUM_SYNTH) {
-        let .Some(kit) = catalog.preset(DRUM_SYNTH, index) else { assert false; return }
+        let .Some(kit) = catalog.first_preset(DRUM_SYNTH, index) else { assert false; return }
         let i = make(DRUM_SYNTH, 48_000.0)
         for k in 0..kit.values.len() { assert i.set(k.to_u32(), kit.values[k]) }
         let both: Vec<f32> = []
