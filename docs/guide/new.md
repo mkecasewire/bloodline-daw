@@ -164,6 +164,8 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Play by hand
 
+- **End a long echo with a second Stop.** If something still sounds a second after you stopped the song, the line at the bottom says so.
+  Press **Stop** once more and it is silent. See [Sound problems](sound.md).
 - **Keep drum machines in time from every browser.** MIDI clock now also runs in Chrome and Edge. While the song follows another machine, its
   loop is off and comes back by itself. [Preferences: Sync](app) Read more in [Synths and drum machines on your desk](hardware.md).
 - **Hit small buttons with a finger.** On a tablet, a finger beside a small button, a close mark, a point of automation or the end of a clip
@@ -747,8 +749,8 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 ## Launch loops and play on stage
 
 - **Take back up to eight layers of a loop.** In the **Looper**, **Undo** goes back layer by layer and **Redo** brings them back. **Keep the
-  layers** puts each on a track of its own, a foot switch that stays down counts on every press, and the page asks before it closes with
-  a loop that you did not keep. See [Each effect in detail](each-effect.md).
+  layers** puts each on a track of its own, a foot switch that stays down counts on every press, and the page asks before it closes or
+  opens another song with a loop that you did not keep. See [Each effect in detail](each-effect.md).
 - **Stop a set and go on with it.** In the launcher, **Space** now keeps the cells that ran: press it again and they start together. **Capture**
   can begin while cells play, and also writes the notes you play and the tempos of rows. Read more in [Launching loops](launcher.md).
 - **Change several cells of the launcher at once.** Choose them with **Shift** or **Ctrl** and a click, then transpose, copy, colour, shorten or

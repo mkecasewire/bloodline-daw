@@ -449,6 +449,8 @@ priv fn command(mut m: Model, move msg: Msg) {
         .Continue => if m.clock.playing { stop(mut m, m.position()) } else { m.start(.Here) }
         .Stop => {
             let at = session.beats_to_seconds(m.marker, m.bpm())
+            // A second stop also ends what still sounds.
+            if !m.clock.playing && m.ringing.on { m.ask(STOP, 0.0) }
             stop(mut m, at)
             m.ask(SEEK, at)
         }

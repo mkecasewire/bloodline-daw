@@ -1,0 +1,26 @@
+/// Tests for the time of playback and what goes on after it.
+namespace app;
+
+test "a long echo after Stop is shown after a second, and another Stop reaches the engine" {
+    let r = Rig.new()
+    r.m.transport(1.0, true)
+    let _ = on(mut r.m, .Stop, ui.Cmds.new<Msg>())
+    r.m.effects.clear()
+    r.m.meters([0.2, 0.2])
+    r.m.ring(true)
+    assert !status_text(r.m).contains("still sounds")
+    r.m.clock.now += 1_100_000_000
+    r.m.meters([0.2, 0.2])
+    r.m.ring(true)
+    // Between two echoes it is silent.
+    r.m.meters([0.0, 0.0])
+    r.m.ring(true)
+    assert status_text(r.m) == "An echo or a long note still sounds. Press Stop to end it."
+    let _ = on(mut r.m, .Stop, ui.Cmds.new<Msg>())
+    assert r.m.effects.any({ e => e.0 == STOP })
+    r.m.ring(false)
+    assert !status_text(r.m).contains("still sounds")
+    r.m.effects.clear()
+    let _ = on(mut r.m, .Stop, ui.Cmds.new<Msg>())
+    assert !r.m.effects.any({ e => e.0 == STOP })
+}

@@ -1034,6 +1034,7 @@ pub struct Model {
     pub point_keys: LineKeys = LineKeys {}
     /// The Bloodsynth or Drip Synth whose sound was chosen last, and the song after that: the next choice joins that undo step.
     pub sound_tour: Option<(u32, u64)> = .None
+    pub ringing: Ringing = Ringing {}
     pub drip: DripView = DripView {}
     pub release: SongVersions = SongVersions {}
     pub desk: EffectDesk = EffectDesk {}
