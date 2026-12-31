@@ -127,10 +127,10 @@ export function createMidiOut({
     track.sounding.set(pitch, { from, until: Infinity })
   }
 
-  // A note-off or a pedal lift reaches every track on this channel.
+  // A note-off or a pedal lift reaches every track on this channel. The copy that `record` plays is the same track as its own.
   function shares(track, holds) {
     for (const other of tracks.values()) {
-      if (other !== track && track.port === other.port && track.channel === other.channel && holds(other)) return true
+      if (other.sounding !== track.sounding && track.port === other.port && track.channel === other.channel && holds(other)) return true
     }
     return false
   }
