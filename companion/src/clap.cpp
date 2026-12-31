@@ -329,15 +329,17 @@ void Clap::read_controls () {
 		controls.push_back (one);
 	}
 	for (auto& c : controls) if (names[c.name] > 1 && c.info.module[0]) c.name += " (" + std::string (c.info.module) + ")";
-	// Large numbers lose their highest bit. If another setting has that number already, they take the next free one.
-	for (bool large : {false, true})
-		for (size_t i = 0; i < controls.size (); i++) {
-			auto& c = controls[i];
-			if ((c.info.id >= CONTROLLER) != large) continue;
-			c.setting = c.info.id % CONTROLLER;
-			while (by_setting.count (c.setting)) c.setting = (c.setting + 1) % CONTROLLER;
-			by_setting[c.setting] = i;
-		}
+	// Large numbers lose their highest bit. If another setting has that number already, they take the next free one. This goes from the
+	// lowest id to the highest, because songs keep the result and the plugin may list its settings in another order next time.
+	std::vector<size_t> order;
+	for (size_t i = 0; i < controls.size (); i++) order.push_back (i);
+	std::stable_sort (order.begin (), order.end (), [&] (size_t a, size_t b) { return controls[a].info.id < controls[b].info.id; });
+	for (auto i : order) {
+		auto& c = controls[i];
+		c.setting = c.info.id % CONTROLLER;
+		while (by_setting.count (c.setting)) c.setting = (c.setting + 1) % CONTROLLER;
+		by_setting[c.setting] = i;
+	}
 	read_values ();
 }
 

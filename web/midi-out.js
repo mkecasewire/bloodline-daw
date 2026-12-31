@@ -1,5 +1,6 @@
 // Plays tracks on synths and drum machines outside the computer. See "Hardware synths" in docs/architecture.md.
 import { outputDelay, outputTimestamp } from './output-time.js'
+import { roundAt } from './played-stream.js'
 
 /** What the app hears about MIDI outputs; the numbers of `app_midi_outputs`. */
 export const ACCESS = { unknown: 0, refused: 1, allowed: 2 }
@@ -29,8 +30,13 @@ const PICKED = 2 + CONTROLLERS
 const key = (pitch) => Number.isInteger(pitch) && pitch >= 0 && pitch <= 127
 const byte = (value) => Math.max(0, Math.min(127, Math.round(value) || 0))
 
-/** The value of a curve of times and values by turns, straight between its points and flat outside. */
-export function valueAt(points, x) {
+/**
+ * The value of a curve of times and values by turns, straight between its points and flat outside. With `round`, as `roundAt`
+ * takes it, parts of it repeat.
+ */
+export function valueAt(points, x, round) {
+  const part = round && roundAt(round, x)
+  if (part) x = part.from + ((x - part.from) % part.length)
   let low = 0
   let high = points.length / 2
   // The last point at or before x: of two at one time, the second counts from there on.
@@ -50,7 +56,7 @@ function piece({ notes, moves }, rate, loop) {
   for (let i = 0; i + 3 < notes.length; i += 4) if (key(notes[i + 2])) rows.push(notes.slice(i, i + 4))
   rows.sort((a, b) => a[0] - b[0])
   // A loop of no length would never end.
-  return { rows, moves: new Map(moves.map(({ what, points }) => [what, points])), rate, loop: loop && (loop.end - loop.start) / rate >= 10 ? loop : null }
+  return { rows, moves: new Map(moves.map((move) => [move.what, move])), rate, loop: loop && (loop.end - loop.start) / rate >= 10 ? loop : null }
 }
 
 function walk({ rate, loop }, position, ms) {
@@ -250,7 +256,7 @@ export function createMidiOut({
     const soon = walk(track.song, position, PROGRAM_FIRST)
     const wanted = [BANK, FINE_BANK, PROGRAM_NUMBER].map((i) => {
       const steps = track.song.moves.get(PICKED + i)
-      return steps ? Math.round(valueAt(steps, soon)) : track.settings[i]
+      return steps ? Math.round(valueAt(steps.points, soon, steps.round)) : track.settings[i]
     })
     if (track.program === `${wanted}`) return
     track.program = `${wanted}`
@@ -272,7 +278,7 @@ export function createMidiOut({
     for (let i = 0; i < CONTROLLERS; i++) {
       if (!(track.settings[NUMBERS + i] > 0)) continue
       const curve = track.song.moves.get(i + 2)
-      move(track, i + 2, curve ? valueAt(curve, position) : track.settings[VALUES + i], at)
+      move(track, i + 2, curve ? valueAt(curve.points, position, curve.round) : track.settings[VALUES + i], at)
     }
   }
 
@@ -296,7 +302,7 @@ export function createMidiOut({
       const curve = what?.moves.get(wheel)
       // Without a curve a wheel goes back once, unless a hand moved it.
       if (!curve && (!run.fresh || track.wheels || !track.sent.has(wheel))) continue
-      const value = curve ? valueAt(curve, position) : 0
+      const value = curve ? valueAt(curve.points, position, curve.round) : 0
       if (run.wheels[wheel] === value) continue
       run.wheels[wheel] = value
       move(track, wheel, value, at)

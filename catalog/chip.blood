@@ -164,7 +164,7 @@ pub const CHIP_PARAMS: [Param; 100] = [
 ]
 
 /// How many starting sounds the chip has.
-priv const CHIP_SOUNDS: u32 = 20
+priv const CHIP_SOUNDS: u32 = 28
 
 /// A starting sound. The first list has wave, pulse width, list, edges / attack, decay, sustain, release / level, hold.
 priv fn chip_preset(index: u32) -> Preset {
@@ -214,12 +214,85 @@ priv fn chip_preset(index: u32) -> Preset {
             (CHIP_OWN_LEVEL + 6, 13.0), (CHIP_OWN_LEVEL + 7, 12.0), (CHIP_OWN_LEVEL + 8, 10.0), (CHIP_OWN_LEVEL + 9, 8.0),
             (CHIP_OWN_LEVEL + 10, 5.0), (CHIP_OWN_LEVEL + 11, 0.0),
         ])
-        _ => filled(CHIP, "Prize", [0.0, 2.0, 13.0, 0.0,   0.001, 0.5, 1.0, 0.05,   0.16, 4.0], [
+        19 => filled(CHIP, "Prize", [0.0, 2.0, 13.0, 0.0,   0.001, 0.5, 1.0, 0.05,   0.16, 4.0], [
             (CHIP_OWN_STEPS, 8.0), (CHIP_OWN_BACK, 0.0), (CHIP_OWN_PITCH + 0, 0.0), (CHIP_OWN_PITCH + 1, 5.0),
             (CHIP_OWN_PITCH + 2, 5.0), (CHIP_OWN_PITCH + 3, 5.0), (CHIP_OWN_PITCH + 4, 5.0), (CHIP_OWN_PITCH + 5, 5.0),
             (CHIP_OWN_PITCH + 6, 5.0), (CHIP_OWN_PITCH + 7, 5.0), (CHIP_OWN_LEVEL + 0, 15.0), (CHIP_OWN_LEVEL + 1, 15.0),
             (CHIP_OWN_LEVEL + 2, 13.0), (CHIP_OWN_LEVEL + 3, 11.0), (CHIP_OWN_LEVEL + 4, 8.0), (CHIP_OWN_LEVEL + 5, 5.0),
             (CHIP_OWN_LEVEL + 6, 2.0), (CHIP_OWN_LEVEL + 7, 0.0),
+        ])
+        20 => filled(CHIP, "Buzzing bee", [0.0, 0.0, 13.0, 0.0,   0.001, 0.5, 0.9, 0.06,   0.125, 1.0], [
+            (CHIP_OWN_STEPS, 6.0), (CHIP_OWN_BACK, 1.0), (CHIP_OWN_PITCH + 0, 0.0), (CHIP_OWN_PITCH + 1, 0.0),
+            (CHIP_OWN_PITCH + 2, 0.0), (CHIP_OWN_PITCH + 3, 0.0), (CHIP_OWN_PITCH + 4, 12.0), (CHIP_OWN_PITCH + 5, 0.0),
+            (CHIP_OWN_PULSE + 0, 1.0), (CHIP_OWN_PULSE + 1, 3.0), (CHIP_OWN_PULSE + 2, 1.0), (CHIP_OWN_PULSE + 3, 3.0),
+            (CHIP_OWN_PULSE + 4, 1.0), (CHIP_OWN_PULSE + 5, 3.0), (CHIP_ONE_VOICE, 1.0), (CHIP_GLIDE, 0.03),
+            (CHIP_VIBRATO, 45.0), (CHIP_VIBRATO_SPEED, 7.0),
+        ])
+        21 => filled(CHIP, "Dreaming chord", [0.0, 1.0, 13.0, 1.0,   0.001, 2.2, 0.25, 0.5,   0.182, 4.0], [
+            (CHIP_OWN_STEPS, 8.0), (CHIP_OWN_BACK, 1.0), (CHIP_OWN_PITCH + 0, 0.0), (CHIP_OWN_PITCH + 1, 7.0),
+            (CHIP_OWN_PITCH + 2, 11.0), (CHIP_OWN_PITCH + 3, 14.0), (CHIP_OWN_PITCH + 4, 16.0), (CHIP_OWN_PITCH + 5, 14.0),
+            (CHIP_OWN_PITCH + 6, 11.0), (CHIP_OWN_PITCH + 7, 7.0), (CHIP_OWN_LEVEL + 0, 15.0), (CHIP_OWN_LEVEL + 1, 13.0),
+            (CHIP_OWN_LEVEL + 2, 12.0), (CHIP_OWN_LEVEL + 3, 12.0), (CHIP_OWN_LEVEL + 4, 14.0), (CHIP_OWN_LEVEL + 5, 11.0),
+            (CHIP_OWN_LEVEL + 6, 10.0), (CHIP_OWN_LEVEL + 7, 11.0), (CHIP_ONE_VOICE, 1.0),
+        ])
+        22 => filled(CHIP, "Knocking bass", [1.0, 2.0, 13.0, 0.0,   0.001, 0.4, 0.9, 0.04,   0.156, 1.0], [
+            (CHIP_OWN_STEPS, 4.0), (CHIP_OWN_BACK, 0.0), (CHIP_OWN_PITCH + 0, 24.0), (CHIP_OWN_PITCH + 1, 12.0),
+            (CHIP_OWN_PITCH + 2, 5.0), (CHIP_OWN_PITCH + 3, 0.0), (CHIP_OWN_LEVEL + 0, 15.0), (CHIP_OWN_LEVEL + 1, 15.0),
+            (CHIP_OWN_LEVEL + 2, 15.0), (CHIP_OWN_LEVEL + 3, 14.0), (CHIP_ONE_VOICE, 1.0), (CHIP_VELOCITY, 0.3),
+        ])
+        23 => filled(CHIP, "Pocket bell", [3.0, 2.0, 0.0, 1.0,   0.001, 2.4, 0.0, 1.1,   0.171, 1.0], [
+            (CHIP_DRAWN + 0, 10.0), (CHIP_DRAWN + 1, 12.0), (CHIP_DRAWN + 2, 10.0), (CHIP_DRAWN + 3, 8.0),
+            (CHIP_DRAWN + 4, 9.0), (CHIP_DRAWN + 5, 10.0), (CHIP_DRAWN + 6, 10.0), (CHIP_DRAWN + 7, 12.0),
+            (CHIP_DRAWN + 8, 14.0), (CHIP_DRAWN + 9, 12.0), (CHIP_DRAWN + 10, 7.0), (CHIP_DRAWN + 11, 7.0),
+            (CHIP_DRAWN + 12, 10.0), (CHIP_DRAWN + 13, 12.0), (CHIP_DRAWN + 14, 10.0), (CHIP_DRAWN + 15, 8.0),
+            (CHIP_DRAWN + 16, 7.0), (CHIP_DRAWN + 17, 5.0), (CHIP_DRAWN + 18, 3.0), (CHIP_DRAWN + 19, 5.0),
+            (CHIP_DRAWN + 20, 8.0), (CHIP_DRAWN + 21, 8.0), (CHIP_DRAWN + 22, 3.0), (CHIP_DRAWN + 23, 1.0),
+            (CHIP_DRAWN + 24, 3.0), (CHIP_DRAWN + 25, 5.0), (CHIP_DRAWN + 26, 5.0), (CHIP_DRAWN + 27, 6.0),
+            (CHIP_DRAWN + 28, 7.0), (CHIP_DRAWN + 29, 5.0), (CHIP_DRAWN + 30, 3.0), (CHIP_DRAWN + 31, 5.0),
+        ])
+        24 => filled(CHIP, "Paper whistle", [3.0, 2.0, 0.0, 1.0,   0.05, 0.5, 0.9, 0.14,   0.186, 1.0], [
+            (CHIP_DRAWN + 0, 8.0), (CHIP_DRAWN + 1, 10.0), (CHIP_DRAWN + 2, 11.0), (CHIP_DRAWN + 3, 13.0),
+            (CHIP_DRAWN + 4, 13.0), (CHIP_DRAWN + 5, 14.0), (CHIP_DRAWN + 6, 14.0), (CHIP_DRAWN + 7, 14.0),
+            (CHIP_DRAWN + 8, 14.0), (CHIP_DRAWN + 9, 14.0), (CHIP_DRAWN + 10, 13.0), (CHIP_DRAWN + 11, 12.0),
+            (CHIP_DRAWN + 12, 11.0), (CHIP_DRAWN + 13, 10.0), (CHIP_DRAWN + 14, 9.0), (CHIP_DRAWN + 15, 8.0),
+            (CHIP_DRAWN + 16, 7.0), (CHIP_DRAWN + 17, 6.0), (CHIP_DRAWN + 18, 5.0), (CHIP_DRAWN + 19, 4.0),
+            (CHIP_DRAWN + 20, 3.0), (CHIP_DRAWN + 21, 2.0), (CHIP_DRAWN + 22, 1.0), (CHIP_DRAWN + 23, 1.0),
+            (CHIP_DRAWN + 24, 1.0), (CHIP_DRAWN + 25, 1.0), (CHIP_DRAWN + 26, 1.0), (CHIP_DRAWN + 27, 2.0),
+            (CHIP_DRAWN + 28, 2.0), (CHIP_DRAWN + 29, 4.0), (CHIP_DRAWN + 30, 5.0), (CHIP_DRAWN + 31, 7.0),
+            (CHIP_VIBRATO, 35.0), (CHIP_VIBRATO_SPEED, 5.2), (CHIP_ONE_VOICE, 1.0), (CHIP_GLIDE, 0.06),
+        ])
+        25 => filled(CHIP, "Falling laser", [0.0, 0.0, 13.0, 0.0,   0.001, 0.5, 1.0, 0.05,   0.251, 1.0], [
+            (CHIP_OWN_STEPS, 13.0), (CHIP_OWN_BACK, 0.0), (CHIP_OWN_PITCH + 0, 24.0), (CHIP_OWN_PITCH + 1, 20.0),
+            (CHIP_OWN_PITCH + 2, 16.0), (CHIP_OWN_PITCH + 3, 12.0), (CHIP_OWN_PITCH + 4, 8.0), (CHIP_OWN_PITCH + 5, 4.0),
+            (CHIP_OWN_PITCH + 6, 0.0), (CHIP_OWN_PITCH + 7, -4.0), (CHIP_OWN_PITCH + 8, -8.0), (CHIP_OWN_PITCH + 9, -12.0),
+            (CHIP_OWN_PITCH + 10, -16.0), (CHIP_OWN_PITCH + 11, -20.0), (CHIP_OWN_PITCH + 12, -24.0),
+            (CHIP_OWN_LEVEL + 0, 15.0), (CHIP_OWN_LEVEL + 1, 15.0), (CHIP_OWN_LEVEL + 2, 15.0), (CHIP_OWN_LEVEL + 3, 15.0),
+            (CHIP_OWN_LEVEL + 4, 14.0), (CHIP_OWN_LEVEL + 5, 13.0), (CHIP_OWN_LEVEL + 6, 12.0), (CHIP_OWN_LEVEL + 7, 11.0),
+            (CHIP_OWN_LEVEL + 8, 10.0), (CHIP_OWN_LEVEL + 9, 8.0), (CHIP_OWN_LEVEL + 10, 6.0), (CHIP_OWN_LEVEL + 11, 3.0),
+            (CHIP_OWN_LEVEL + 12, 0.0), (CHIP_ONE_VOICE, 1.0),
+        ])
+        26 => filled(CHIP, "Slow saw pad", [3.0, 2.0, 0.0, 1.0,   0.45, 2.0, 0.9, 1.1,   0.0895, 1.0], [
+            (CHIP_DRAWN + 0, 15.0), (CHIP_DRAWN + 1, 14.0), (CHIP_DRAWN + 2, 13.0), (CHIP_DRAWN + 3, 12.0),
+            (CHIP_DRAWN + 4, 11.0), (CHIP_DRAWN + 5, 11.0), (CHIP_DRAWN + 6, 10.0), (CHIP_DRAWN + 7, 9.0),
+            (CHIP_DRAWN + 8, 8.0), (CHIP_DRAWN + 9, 7.0), (CHIP_DRAWN + 10, 7.0), (CHIP_DRAWN + 11, 11.0),
+            (CHIP_DRAWN + 12, 10.0), (CHIP_DRAWN + 13, 9.0), (CHIP_DRAWN + 14, 9.0), (CHIP_DRAWN + 15, 8.0),
+            (CHIP_DRAWN + 16, 7.0), (CHIP_DRAWN + 17, 6.0), (CHIP_DRAWN + 18, 6.0), (CHIP_DRAWN + 19, 5.0),
+            (CHIP_DRAWN + 20, 4.0), (CHIP_DRAWN + 21, 8.0), (CHIP_DRAWN + 22, 8.0), (CHIP_DRAWN + 23, 7.0),
+            (CHIP_DRAWN + 24, 6.0), (CHIP_DRAWN + 25, 5.0), (CHIP_DRAWN + 26, 4.0), (CHIP_DRAWN + 27, 4.0),
+            (CHIP_DRAWN + 28, 3.0), (CHIP_DRAWN + 29, 2.0), (CHIP_DRAWN + 30, 1.0), (CHIP_DRAWN + 31, 0.0),
+            (CHIP_VIBRATO, 14.0), (CHIP_VIBRATO_SPEED, 3.3), (CHIP_VIBRATO_DELAY, 0.6),
+        ])
+        _ => filled(CHIP, "Far thunder", [2.0, 2.0, 13.0, 0.0,   0.001, 0.5, 1.0, 0.1,   0.105, 4.0], [
+            (CHIP_OWN_STEPS, 16.0), (CHIP_OWN_BACK, 0.0), (CHIP_OWN_PITCH + 0, 12.0), (CHIP_OWN_PITCH + 1, 5.0),
+            (CHIP_OWN_PITCH + 2, 0.0), (CHIP_OWN_PITCH + 3, -3.0), (CHIP_OWN_PITCH + 4, -6.0), (CHIP_OWN_PITCH + 5, -9.0),
+            (CHIP_OWN_PITCH + 6, -12.0), (CHIP_OWN_PITCH + 7, -14.0), (CHIP_OWN_PITCH + 8, -16.0),
+            (CHIP_OWN_PITCH + 9, -18.0), (CHIP_OWN_PITCH + 10, -20.0), (CHIP_OWN_PITCH + 11, -21.0),
+            (CHIP_OWN_PITCH + 12, -22.0), (CHIP_OWN_PITCH + 13, -23.0), (CHIP_OWN_PITCH + 14, -24.0),
+            (CHIP_OWN_PITCH + 15, -24.0), (CHIP_OWN_LEVEL + 0, 15.0), (CHIP_OWN_LEVEL + 1, 15.0), (CHIP_OWN_LEVEL + 2, 13.0),
+            (CHIP_OWN_LEVEL + 3, 14.0), (CHIP_OWN_LEVEL + 4, 11.0), (CHIP_OWN_LEVEL + 5, 12.0), (CHIP_OWN_LEVEL + 6, 9.0),
+            (CHIP_OWN_LEVEL + 7, 10.0), (CHIP_OWN_LEVEL + 8, 7.0), (CHIP_OWN_LEVEL + 9, 7.0), (CHIP_OWN_LEVEL + 10, 5.0),
+            (CHIP_OWN_LEVEL + 11, 5.0), (CHIP_OWN_LEVEL + 12, 3.0), (CHIP_OWN_LEVEL + 13, 2.0), (CHIP_OWN_LEVEL + 14, 1.0),
+            (CHIP_OWN_LEVEL + 15, 0.0), (CHIP_ONE_VOICE, 1.0),
         ])
     }
 }

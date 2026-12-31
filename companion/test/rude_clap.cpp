@@ -1,6 +1,6 @@
 // CLAP plugins for testing the companion on Linux. "Rude CLAP" multiplies the sound by its first setting, which goes from 0 to 2.
 // It misbehaves when its settings hold one of these words: "crash" and "hang" at the next audio, "edit" soon after it reads them, "save" on
-// writing settings, "refuse" on reading them, and "late" gives it a delay of 64 frames.
+// writing settings, "refuse" on reading them, "late" gives it a delay of 64 frames, and "turned" makes it list its settings backwards.
 // Its setting Mode makes it take its second input away (1), or say the tempo and the beat within the bar (2).
 // "Keys CLAP" plays a steady level for its keys on two stereo outputs. A third plugin only makes notes, so it is not listed.
 // A copy of this file named Crash.clap crashes when it is opened.
@@ -16,7 +16,7 @@
 
 namespace {
 
-constexpr clap_id KNOB = 1, MODE = 7, LARGE = 0x80000001, METER = 9;
+constexpr clap_id KNOB = 1, MODE = 7, LARGE = 0x80000001, NEXT = 0x80000002, METER = 9;
 
 const char* const effect_is[] {CLAP_PLUGIN_FEATURE_AUDIO_EFFECT, CLAP_PLUGIN_FEATURE_EQUALIZER, "bloodline:own", nullptr};
 const char* const keys_are[] {CLAP_PLUGIN_FEATURE_INSTRUMENT, CLAP_PLUGIN_FEATURE_SYNTHESIZER, nullptr};
@@ -30,9 +30,9 @@ struct Rude {
 	clap_plugin_t plugin {};
 	const clap_host_t* host {nullptr};
 	bool keys {false};
-	double knob {1}, large {0}, mode {0};
+	double knob {1}, large {0}, next {0}, mode {0};
 	std::string word;
-	bool active {false}, late {false};
+	bool active {false}, late {false}, backwards {false};
 	/** What the plugin has to tell the host. `grip` is 1 when a hand takes the knob, 2 when it lets go. */
 	bool turned {false};
 	int grip {0};
@@ -53,7 +53,7 @@ struct Rude {
 		if (event.space_id != CLAP_CORE_EVENT_SPACE_ID) return;
 		if (event.type == CLAP_EVENT_PARAM_VALUE) {
 			auto& v = reinterpret_cast<const clap_event_param_value_t&> (event);
-			(v.param_id == KNOB ? knob : v.param_id == MODE ? mode : large) = v.value;
+			(v.param_id == KNOB ? knob : v.param_id == MODE ? mode : v.param_id == LARGE ? large : next) = v.value;
 		} else if (event.type == CLAP_EVENT_NOTE_ON || event.type == CLAP_EVENT_NOTE_OFF) {
 			auto& note = reinterpret_cast<const clap_event_note_t&> (event);
 			// The host has no other way to say which note ends, so only the last level is kept for each key.
@@ -123,12 +123,13 @@ const clap_plugin_note_ports_t note_ports {
 const clap_plugin_latency_t latency {[] (const clap_plugin_t* p) -> uint32_t { of (p).on_main (); return of (p).late ? 64 : 0; }};
 
 const clap_plugin_params_t params {
-	[] (const clap_plugin_t*) -> uint32_t { return 4; },
-	[] (const clap_plugin_t*, uint32_t i, clap_param_info_t* info) {
+	[] (const clap_plugin_t*) -> uint32_t { return 5; },
+	[] (const clap_plugin_t* p, uint32_t i, clap_param_info_t* info) {
+		if (of (p).backwards) i = 4 - i;
 		*info = {};
-		constexpr clap_id ids[] {KNOB, MODE, LARGE, METER};
-		constexpr const char* names[] {"Knob", "Mode", "Knob", "Meter"};
-		constexpr double most[] {2, 2, 1, 2};
+		constexpr clap_id ids[] {KNOB, MODE, LARGE, METER, NEXT};
+		constexpr const char* names[] {"Knob", "Mode", "Knob", "Meter", "Next"};
+		constexpr double most[] {2, 2, 1, 2, 1};
 		info->id = ids[i];
 		info->flags = i == 3 ? CLAP_PARAM_IS_READONLY : CLAP_PARAM_IS_AUTOMATABLE | (i == 1 ? CLAP_PARAM_IS_STEPPED : 0);
 		strcpy (info->name, names[i]);
@@ -139,7 +140,7 @@ const clap_plugin_params_t params {
 	},
 	[] (const clap_plugin_t* p, clap_id id, double* value) {
 		of (p).on_main ();
-		*value = id == KNOB ? of (p).knob : id == MODE ? of (p).mode : of (p).large;
+		*value = id == KNOB ? of (p).knob : id == MODE ? of (p).mode : id == LARGE ? of (p).large : of (p).next;
 		return true;
 	},
 	[] (const clap_plugin_t*, clap_id, double value, char* text, uint32_t size) { snprintf (text, size, "%.2f times", value); return true; },
@@ -168,6 +169,7 @@ const clap_plugin_state_t state {
 		it.word = word;
 		it.of_host<clap_host_state_t> (CLAP_EXT_STATE)->mark_dirty (it.host);
 		if (it.word == "edit") it.host->request_callback (it.host);
+		if (it.word == "turned") { it.backwards = true; it.host->request_restart (it.host); }
 		if (it.word == "late") { it.late = true; it.host->request_restart (it.host); }
 		return it.word != "refuse";
 	}};

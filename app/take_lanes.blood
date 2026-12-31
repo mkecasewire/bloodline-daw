@@ -139,40 +139,44 @@ pub fn Model.grab_take(m: Model, track: u32, x: f64, y: f64) -> Grab {
 priv fn drag_take(mut m: Model, d: Drag, track: u32, take: u32, t: Touch) {
     let a = magnet(m, d, [], d.beat, 0.0, m.marker, t.alt)
     let b = std.f64.min(session.MAX_BEATS, magnet(m, d, [], m.beat_at(t.x), 0.0, m.marker, t.alt))
-    play_take(mut m, track, take, std.f64.min(a, b), std.f64.max(a, b))
+    play_take(mut m, track, take, std.f64.min(a, b), std.f64.max(a, b), d.alone)
 }
 
-priv fn play_take(mut m: Model, track: u32, take: u32, from: f64, to: f64) {
-    if !m.song.play_take(track, take, from, to) { return }
+priv fn play_take(mut m: Model, track: u32, take: u32, from: f64, to: f64, alone: bool) {
+    let others = if alone { [] } else { m.song.joined_tracks(track) }
+    if !m.song.play_take_together(track, others, take, from, to) { return }
     // The part that now plays it is the selection, for the arrow keys.
     pick_piece(mut m, track, (from + to) / 2.0)
+    if alone && !m.picked.is_empty() { m.picked.truncate(1) }
 }
 
 priv fn pick_piece(mut m: Model, track: u32, beat: f64) {
     m.range = .None
     m.on_track = false
     m.track = .Some(track)
-    m.picked = if piece_at(m, track, beat) is .Some(c) { [c.id] } else { [] }
+    m.picked = if piece_at(m, track, beat) is .Some(c) { m.with_twins([c.id]) } else { [] }
 }
 
 /// Moves a seam with the pointer.
 priv fn drag_seam(mut m: Model, d: Drag, left: u32, t: Touch) {
     let .Some(c) = clip_of(d, left) else { return }
     let old = c.end(d.bpm)
-    let _ = m.song.move_seam(left, magnet(m, d, [], old + m.beat_at(t.x) - d.beat, 0.0, old, t.alt))
+    let others = if d.alone { [] } else { m.song.joined_tracks(c.track) }
+    let to = magnet(m, d, [], old + m.beat_at(t.x) - d.beat, 0.0, old, t.alt)
+    let _ = m.song.move_seam_together(left, others, to)
 }
 
 /// A double click plays the take in all of the piece under it.
 priv fn fill_take(mut m: Model, track: u32, take: u32, beat: f64) {
-    if piece_at(m, track, beat) is .Some(c) { play_take(mut m, track, take, c.start, c.end(m.bpm())) }
+    if piece_at(m, track, beat) is .Some(c) { play_take(mut m, track, take, c.start, c.end(m.bpm()), false) }
 }
 
 /// Changes the take of the selected part to the one in the lane above or below. False if its lanes are not in sight.
 pub fn Model.step_take(mut m: Model, down: bool) -> bool {
-    if m.picked.len() != 1 { return false }
-    let .Some(c) = m.song.clip(m.picked[0]) else { return false }
+    let .Some(id) = m.sole_clip() else { return false }
+    let .Some(c) = m.song.clip(id) else { return false }
     if c.takes.is_none() || !m.shows_takes(c.track) { return false }
-    if m.near_take(c, down) is .Some(take) { let _ = m.song.choose_take(m.picked[0], take) }
+    if m.near_take(c, down) is .Some(take) { let all = m.whole(id); let _ = m.song.choose_take_together(all, take) }
     true
 }
 

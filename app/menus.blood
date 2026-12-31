@@ -83,7 +83,9 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .Listen => listen_panel(mut v, m)
         .MixCheck => check_panel(mut v, m)
         .Practice => practice_panel(mut v, m)
+        .EarGames => ears_panel(mut v, m)
         .Clashes => clashes_panel(mut v, m)
+        .DrumFill => draw_fill(mut v, m)
         .WebEffect => web_panel(mut v, m)
         .Invert => invert_panel(mut v, m)
         .CellDetails => draw_cell_details(mut v, m)
@@ -112,12 +114,14 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .Cleanup => cleanup_panel(mut v, m)
         .Ride => ride_panel(mut v, m)
         .Support => support_panel(mut v, m)
+        .Beatbox => beatbox_panel(mut v, m)
         .OwnTable => own_table_panel(mut v, m)
         .PaintOut => paint_panel(mut v, m)
         .Voice => voice_panel(mut v, m)
         .HearNotes => hear_panel(mut v, m)
         .Beats => beats_panel(mut v, m)
         .Zones { .. } => zones_panel(mut v, m)
+        .SaveSfz { device, flac } => draw_save_sfz(mut v, m, device, flac)
         .Align => align_panel(mut v, m)
         .Idea { list } => draw_idea_list(mut v, m, list)
         .Drummer { list } => draw_drummer_list(mut v, m, list)
@@ -128,6 +132,9 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .Finish => draw_finish(mut v, m)
         .Match => draw_match(mut v, m)
         .StartLevels => draw_start_levels(mut v, m)
+        .Room => draw_room(mut v, m)
+        .Alike => alike_panel(mut v, m)
+        .TuneDrums => draw_tune_drums(mut v, m)
         .References => draw_references(mut v, m)
         .Tuning => draw_tuning(mut v, m)
         .Sheet { id } => draw_sheet(mut v, m, id)
@@ -159,9 +166,11 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .Pads { x, y } => pads_menu(mut v, m, x, y)
         .Slices => slices_panel(mut v, m)
         .CutPauses => cut_pauses_panel(mut v, m)
+        .FindParts => find_parts_panel(mut v, m)
         .NewBeat => beat_panel(mut v, m)
         .LoopSong => loop_song_panel(mut v, m)
         .Harmonies => harmony_panel(mut v, m)
+        .SwellBefore => swell_panel(mut v, m)
         .PartOrder => order_panel(mut v, m)
         .Groove => groove_panel(mut v, m)
         .Chord => draw_chord_panel(mut v, m)
@@ -289,8 +298,7 @@ fn ripple_time(mut m: Model, edit: session.Ripple) {
 
 // The takes next to the one that plays, if a clip with takes is selected alone: clip, take and what to call it.
 priv fn other_takes(m: Model) -> Vec<(u32, u32, str)> {
-    if m.picked.len() != 1 { return [] }
-    let clip = m.picked[0]
+    let .Some(clip) = m.sole_clip() else { return [] }
     let .Some(c) = m.song.clip(clip) else { return [] }
     let .Some(x) = c.takes else { return [] }
     let out: Vec<(u32, u32, str)> = []

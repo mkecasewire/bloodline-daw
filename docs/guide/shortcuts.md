@@ -62,6 +62,8 @@ column, and **Then** shows what to press instead. Click **Use these keys** to ta
 | G | Open the clip launcher or go back to the arrangement. |
 | 1 to 9, and 0 | With the launcher open, launch the first ten rows. If [pads](launcher.md) were moved down, count from their first row. |
 | Alt+T or Alt+Shift+T | Add an audio track or an instrument track. |
+| Alt+1 to Alt+8 | Show a [kept view](arrangement.md) of the tracks. |
+| Alt+`,` or Alt+`.` | Go one picture back or forward in the [video](files.md). |
 | Esc | Cancel a drag, typed edit or count-in. Close a menu or panel. |
 
 ## Edit the arrangement
@@ -147,6 +149,7 @@ using the letter keys. See [Writing notes](notes.md).
 | --- | --- |
 | D or V | Switch to Draw or Select. |
 | P | Draw the pitch of single notes, or stop that. |
+| Shift+W | Show the whole clip. |
 | Left or Right | Move notes one grid step earlier or later. With the grid off, move a sixteenth. |
 | Up or Down | Move one semitone, or one scale step with Scale on. With Fold on, one row. |
 | Shift+Left or Shift+Right | Shorten or lengthen notes by a grid step. |
@@ -160,7 +163,7 @@ using the letter keys. See [Writing notes](notes.md).
 | Delete or Backspace | Remove the selected notes. |
 | Shift+click or Shift+drag a selection box | Change the selection or add to it. |
 | Ctrl+drag a note | Copy the selected notes. |
-| Alt+drag | Ignore the time grid. |
+| Alt+drag | Ignore the time grid. With Draw on, this also draws one long hit on a drum track. |
 | Double-click | Add a note on empty space in Select mode. On a note, edit its pitch. |
 | 0 | Leave a rest and move forward one step (when Step by step is on). |
 | I | Tie the previous step's notes forward by one step (when Step by step is on). |

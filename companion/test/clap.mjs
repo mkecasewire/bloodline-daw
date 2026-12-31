@@ -86,7 +86,7 @@ async function use(app) {
   assert.deepEqual([rude.name, rude.latency, rude.side, rude.window, rude.outputs], ['Rude CLAP', 0, true, true, ['Main']])
   near((await play(rude.plugin)).left, (i) => noise[i])
   const settings = await companion.settingsOf(rude.plugin)
-  assert.deepEqual(settings, [{ id: 1, name: 'Knob', value: 0.5 }, { id: 7, name: 'Mode', value: 0 }, { id: 2, name: 'Knob (More)', value: 0 }])
+  assert.deepEqual(settings, [{ id: 1, name: 'Knob', value: 0.5 }, { id: 7, name: 'Mode', value: 0 }, { id: 2, name: 'Knob (More)', value: 0 }, { id: 3, name: 'Next', value: 0 }])
   assert.deepEqual(await companion.texts(rude.plugin, 1, [0, 0.25, 1]), ['0.00 times', '0.50 times', '2.00 times'])
   const lead = (points) => companion.process(rude.plugin, { left: ones, right: ones, at: 0, ...place, moves: points.map(([at, value, setting = 1]) => ({ at, setting, value })) })
   // Up to frame 1,300 in steps of at most 32 frames, then a jump at 2,000 on its exact frame. Unknown settings are left alone.
@@ -102,7 +102,7 @@ async function use(app) {
   await companion.setState(again.plugin, state)
   assert.deepEqual(await companion.state(again.plugin), state)
   near((await play(again.plugin)).left, (i) => noise[i] * 1.5)
-  assert.deepEqual((await companion.settingsOf(again.plugin)).map((s) => s.value), [0.75, 0, 1])
+  assert.deepEqual((await companion.settingsOf(again.plugin)).map((s) => s.value), [0.75, 0, 1, 0])
   await pause(100)
   assert.equal(events.filter((e) => e.event === 'edit').length, 0, 'what the page itself did is no edit')
   await assert.rejects(companion.setState(again.plugin, new TextEncoder().encode('1 0 0 refuse')), /did not accept/)
@@ -124,7 +124,13 @@ async function use(app) {
   assert.equal((await until(() => told('changed', late)[0])).latency, 64)
   await play(late)
   await companion.close(late)
-  step('a knob that it turns and a new delay reach the page')
+  const reordered = await say('turned')
+  const backwards = [[3, 'Next', 0], [2, 'Knob (More)', 0.5], [7, 'Mode', 0], [1, 'Knob', 0.5]]
+  await until(async () => (await companion.settingsOf(reordered))[0].name === 'Next')
+  await companion.process(reordered, { left: ones, right: ones, at: 0, ...place, moves: [{ at: 0, setting: 2, value: 0.5 }] })
+  assert.deepEqual((await companion.settingsOf(reordered)).map((s) => [s.id, s.name, s.value]), backwards, 'a setting keeps its number when the plugin lists them in another order')
+  await companion.close(reordered)
+  step('a knob that it turns, a new delay and a new order of its settings reach the page')
 
   // ---- The second input, and the place in the song
   await companion.setState(again.plugin, new TextEncoder().encode('1 1 0'))

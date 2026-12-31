@@ -139,6 +139,7 @@ last until you copy something else or close the page.
   while a key is held. Set **Damp** to **By hand** to silence notes on release, or **Ring on** to let
   them fade naturally.
 - **Voices** sings, from a quiet choir to a talking robot. See below.
+- **Bass line** plays one note at a time through a steep filter, for acid house and other sliding basses. See below.
 - **Transitions** fills a note with a sweep or drum roll.
 
 ## Lead into the next part with Transitions
@@ -226,7 +227,7 @@ Turn **Beating** up for a faster shimmer. It sets the distance between the middl
 
 ## Play winds and brass
 
-Click the name of the sound for flutes, a clarinet, saxophones, a trumpet, a trombone and more. The last two are whole sections.
+Click the name of the sound for flutes, a clarinet, saxophones, a trumpet, a trombone and more. **Woodwind section**, **Brass section** and **Flute choir** are whole groups.
 The sounds are calculated, not recorded.
 
 - **Breath** is how hard the player blows. Harder is louder and brighter. How hard you strike a key adds to it, by as much as
@@ -239,7 +240,6 @@ The sounds are calculated, not recorded.
   for the reed, and narrow to wide for the brass. **Breath noise** adds the hiss of the air.
 - Under **Vibrato**, **Amount** begins after **Delay**, so short notes stay plain.
 - **Width** spreads the players of a section from side to side.
-- **Bass line** plays one note at a time through a steep filter, for acid house and other sliding basses. See below.
 
 ## Play chip sounds
 
@@ -417,7 +417,8 @@ for a built-in sound. **Tight kit** has shorter hits than **Studio kit**.
 
 Click the name of the kit for sixteen more: House, Deep house, Techno, Hard techno, Trap, Drill, Boom bap, Lo-fi,
 Drum and bass, Breaks, Garage, Disco, Eighties, Rock, Brushes and Percussion. Each has its own sounds with the
-same drums on the same pads, so a beat works on all of them. Percussion has hand drums, shakers and bells there.
+same drums on the same pads, so a beat works on all of them. Percussion has hand drums, shakers and bells there. Eight more kits have
+hand percussion, from **Conga and bongos** to **Claves and wood**. See [Play hand percussion](sound.md).
 
 - The kit is there at once, and one undo takes it back. Its sounds are made on your computer and join the pads
   one after another; no connection is needed. Below the pads you see how many are still being made.
@@ -425,9 +426,22 @@ same drums on the same pads, so a beat works on all of them. Percussion has hand
 - If some could not be made, or the song was closed too early, press **Make them** below the pads.
 - **Ctrl+K** finds the kits too: type **Use drum kit** and a name.
 
-To use your own sounds, drop files on a pad, from **Project audio** or from your computer. Drop several files
-from your computer at once and they go to that pad and those after it. The source becomes **Sample**. In the
+To use a sound of your own, drop a file on a pad, from **Project audio** or from your computer. The source becomes **Sample**. In the
 picture, drag the two handles to set where the sound starts and how much of it plays. The line shows how fast it dies away.
+
+To make a whole kit from your own sounds, drop a folder on the drum machine, or drop several files on its pads. You can also right-click a
+pad and choose **Kit from a folder…**. The names say what is a kick, a snare or a hat. Where they say nothing, Bloodline listens to the
+sounds. Kicks, snares, claps, hats, toms, cymbals and percussion go to their usual pads, so your beat goes on with the new sounds. A pad
+that the folder has nothing for keeps its sound.
+
+- **Another kit** below the pads throws a new one from the same folder. Click the lock on a pad first to keep its sound.
+- With a pad selected, the arrow keys go to the next or the previous sound of the same kind, while the beat plays.
+- The closed and the open hat cut each other off, and the levels of the pads are brought close to each other.
+- Only the sounds on the pads are saved with the song. One **Undo** takes back a whole kit.
+- After you close the page, a folder that you chose stays in the list of **Sounds**. Open its menu there and choose **Make a drum kit of it**
+  to go on. A folder that you dropped has to be dropped again.
+
+To fill the layers of one pad, drop several files on a layer.
 
 Right-click a pad, or press **Edit…** below the pads, to **rename** it, **copy** it to another pad, **swap** it with
 another one or **clear** it. Copies and swaps take the automation of the pad along.
@@ -475,18 +489,40 @@ The pitch and modulation wheels bend the drums. Pressure and the tuning of the s
 recordings, and it plays the same keys as the drum machine. Start from one of its 18 sounds, such as **Small jazz kit**,
 **Brushes** or **Big rock**.
 
+The panel shows the kit from above, as the drummer sees it. Click a drum or a cymbal to hear it and to choose it: its **Tuning**,
+**Length** and **Level** stand beside the kit. Where you click matters, as with a stick: near the edge of the snare is its rim, and the
+middle of the ride its bell. The buttons below the knobs play the same, and some more, such as **Foot** for the hat. The pieces light
+up while the song plays. The three toms share their settings, and so do the two crashes.
+
 - **Played with** chooses sticks, brushes or mallets.
 - **Close** is the microphones at each drum, **Above** the pair over the kit, and **Room** what the walls send back. Turn **Close** down
-  and the others up to move away from the drums. **Distance** moves the pair further from the kit, and **Room length** makes the room larger.
+  and the others up to move away from the drums. **Distance** moves the pair further from the kit, and **Length**
+  makes the room larger. You can also drag the microphones and the corner of the room in the drawing.
 - **Size** makes all drums larger and lower. **Tuning** moves the whole kit, and **Damping** is a cloth on the skins.
 - **Variation** sets how much one hit differs from the next. At 0 every hit lands on the same spot.
-- **Snare wires** is the rattle of the snare, and **Snare buzz** how much of it answers the kick and the toms.
-- **Hat opening** is how far the open hat opens. A closed hat or the foot ends it.
+- Choose the snare for its **Wires**, the rattle, and **Buzz from others**, how much of it answers the kick and the toms.
+- Choose the hat for how far the open hat opens. A closed hat or the foot ends it.
 
-The next page has **tuning**, **length** and **level** of each drum. A harder hit is brighter as well as louder. Each tom has two keys: the
+A harder hit is brighter as well as louder. Each tom has two keys: the
 upper one is struck nearer to the edge. Keys outside those of the drum machine add a second kick (35), a second crash (57), a
 short and a dark one (55 and 52), the bell of the ride (53) and its edge (59). The pitch and modulation wheels bend the drums. Pressure
 and the tuning of the song leave them alone.
+
+## Tune the drums to the song
+
+A kick that rings on a note outside the key makes the bass muddy. Give the song a key with **Key of the song…** first. Then open the
+menu of the track and choose **Sound and layers**, **Tune to the song…**. It is in the menu of a pad too. It works for the drum
+machine, the drum synth, the acoustic drums and sampled drums with one drum on each key.
+
+- Bloodline plays each drum once, silently, and shows the note it rings on. Hats, claps and most snares have **no clear pitch** and
+  stay as they are.
+- A kick goes to the first or the fifth note of the key, whichever is nearer. Another drum goes to the nearest note of the key. None
+  moves by more than three semitones.
+- Press **Play** and compare **Before** and **After**. You hear only the drums and the bass until you switch that off.
+- **Leave** keeps one drum as it is. **Apply** changes the pitch settings of the instrument, and one undo takes all of it back.
+
+The toms of the acoustic drums share one setting, so they move together, by the middle one. For a loop, right-click the clip and choose
+**Stretch**, **Pitch of the kick…**. It says what the kick rings on and changes nothing.
 
 ## Give a drum its own track
 
@@ -538,7 +574,7 @@ piano, strings or a drum kit. The panel shows which keys play which recordings. 
 ## Use a VST3 instrument
 
 Choose **VST3 instrument…** in the list of kinds to play notes through a plugin on
-your Windows computer. See [VST3 plugins](plugins.md).
+your computer. It needs the companion app. See [VST3 plugins](plugins.md).
 
 ## Play a synth or drum machine on your desk
 

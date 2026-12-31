@@ -322,6 +322,35 @@ test('groups, sends, levels and tempo changes stay as they were', async () => {
   }
 })
 
+test('the sound of an instrument rings out and keeps the automation of volume and pan', async () => {
+  const module = await loadEngineModule()
+  // A clip of half a second into a delay of 0.19 seconds.
+  const plan = Float64Array.from([
+    2, 120, 4, 0, 0, 0, 0, 1, 1, 1, 6, 0, 0, 1, 1, 1, 0, 0, 0, 0,
+    10, 1, 0, 1, 0, 1, 11, 0, 0, 3, 6, 0, 0.19, 35, 100, 8000, 1, 30, 0, 1, 0, 0, 0.5, 1, 0, 0, 1, 0,
+  ])
+  const el = (tag, attrs, children = []) => ({ tag, attrs: new Map(Object.entries(attrs)), children, text: '' })
+  const lane = (parameter, value) => ({ el: el('Points', { id: `lane_${parameter}`, unit: 'linear' }, [el('Target', { parameter }), el('RealPoint', { time: '1', value })]), unit: 'beats' })
+  const project = {
+    title: 'Tail', bpm: 120, numerator: 4, denominator: 4, tempos: [], signatures: [], markers: [],
+    tracks: [{
+      id: 'a', name: 'Synth', kind: 'track', parent: null, gain: 1, pan: 0, mute: false, solo: false, sends: [], audioClips: [],
+      noteClips: [{ name: 'Lead', start: 0, offset: 0, dur: 1, notes: [] }], ids: { Volume: 'v', Pan: 'p' }, lanes: [lane('v', '0.25'), lane('p', '0.75')],
+    }],
+  }
+  const exportPlan = { name: 'Tail', duration_s: 0.5, rate: RATE, audio: [], renders: [{ track: 10, id: 'a', name: 'Synth', path: 'audio/track-10.wav', instrument: true }] }
+  for (const mode of ['beside', 'replace']) {
+    const { file } = await exportDawprojectArchive({ module, rate: RATE, plan, exportPlan, project, mode, sample: async () => makeSine(RATE / 2, 440) })
+    const read = await readDawproject(file)
+    const [left] = read.audio.get('audio/track-10.wav').channels
+    assert.ok(left.length > 0.7 * RATE && left.subarray(0.55 * RATE).some((x) => Math.abs(x) > 0.01), 'the echoes are whole')
+    const sound = read.project.tracks.find((t) => t.audioClips.length)
+    assert.ok(Math.abs(sound.audioClips[0].dur - left.length / RATE) < 1e-6)
+    const moves = sound.lanes.map(({ el: { children: [target, point] } }) => [target.attrs.get('parameter'), point.attrs.get('value')])
+    assert.deepEqual(moves, [[sound.ids.Volume, '0.25'], [sound.ids.Pan, '0.75']])
+  }
+})
+
 test('the page gives the renderer a compiled engine', async () => {
   const main = await readFile(new URL('./main.js', import.meta.url), 'utf8')
   const body = main.slice(main.indexOf('async function exportDawproject('))
