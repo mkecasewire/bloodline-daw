@@ -258,7 +258,9 @@ pub fn Instrument.follow(mut i: Instrument, bpm: f64, playing: bool, beat: f64) 
     if bpm >= 1.0 && bpm <= 1000.0 && beat.is_finite() && beat.abs() < 1000000.0 {
         // the engine goes on where its last piece ends
         let ahead = i.ahead.to_f64() * bpm / 60.0 / i.e.sr.to_f64()
-        i.e.transport(bpm.to_f32(), if playing { 1 } else { 0 }, beat + ahead)
+        i.e.transport(bpm, if playing { 1 } else { 0 }, beat + ahead)
+        // The first echo is in time too, and does not slide there from another tempo.
+        if !i.active() { i.e.fx.echo_time = i.e.echo_frames() }
     }
 }
 

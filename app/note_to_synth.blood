@@ -155,7 +155,7 @@ priv fn use_tones(mut m: Model, kind: u32) {
     m.song.commit()
     if table != 0 {
         m.table.pictures.push(TablePicture { id: table, points: table_points(waves) })
-        m.table.made = .Some((table, move waves))
+        m.table.made.push((table, move waves))
         m.ask(OWN_TABLE, table.to_f64())
     }
     let pitch = if m.tones.tones is .Some(t) { own_pitch(t.hz) } else { "" }

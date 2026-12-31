@@ -60,7 +60,7 @@ fn Reedbox.tick(mut box: Reedbox, mut notes: Notes, mut v: Values) {
     for slot in 0..box.voices.len() {
         let n = notes.slots[slot]
         if !n.used { continue }
-        v.enter(REEDBOX, n.pitch, notes.ages[slot])
+        v.enter(REEDBOX, n.pitch, n.hit, notes.ages[slot])
         let air = reedbox_aim(mut box.voices[slot], n, v, box.rate, false)
         notes.slots[slot].gain = air * v.now(catalog.REEDBOX_LEVEL)
         v.leave()

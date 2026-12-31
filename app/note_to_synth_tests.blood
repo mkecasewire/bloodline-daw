@@ -37,7 +37,7 @@ test "a note goes to the Wavetable on a new track, in one undo step, with its wa
     assert names(r) == "A loop tones B" && r.m.menu is .None
     let d = player(r, 1)
     assert d.kind == catalog.WAVETABLE && d.samples[0] != 0 && heard_at(d, catalog.WT_TABLE_A) == 20.0 && heard_at(d, catalog.WT_AMOUNT) == 1.0
-    assert asked(mut r).contains("297:${d.samples[0]}") && r.m.table.made is .Some(made) && made.0 == d.samples[0] && made.1.len() % synth.OWN_WAVE == 0
+    assert asked(mut r).contains("297:${d.samples[0]}") && r.m.table.made.len() == 1 && r.m.table.made[0].0 == d.samples[0] && !r.m.table.made[0].1.is_empty() && r.m.table.made[0].1.len() % synth.OWN_WAVE == 0
     assert r.m.song.sample(d.samples[0]) is .Some(s) && s.complete() && s.rate == 65_535.0
     assert r.m.notice.contains("Its own pitch is A3, 23 cents high.")
     assert r.m.live_play.on && r.m.dock is .Some(x) && x.instrument

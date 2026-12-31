@@ -37,14 +37,15 @@ pub struct Engine {
     clock_bpm: f32 = 0.0,
     lfo: f32 = 0.0,
     last_pitch: f32 = 0.0,
-    /// Position in sixteenth notes.
+    /// Position in sixteenth notes. Everything that moves in time with the song reads it. It runs on when the song stands still.
     beat: f64 = 0.0,
     next_step: i64 = 0,
     running: i32 = 0,
     host_playing: i32 = 0,
-    host_bpm: f32 = 0.0,
+    host_bpm: f64 = 0.0,
     step: i32 = 0,
-    arp_at: i32 = 0,
+    /// The step with which the arpeggio began.
+    arp_at: i64 = 0,
     /// The note the arpeggiator holds, and when to let go.
     arp_note: i32 = 0,
     arp_key: u64 = 0,
@@ -283,7 +284,7 @@ pub fn Engine.all_off(mut e: Engine) {
 }
 
 // Count chord members by pitch. Keep equal pitches from distinct keys in separate steps.
-fn Engine.arp_next(mut e: Engine, mode: i32) -> (i32, Key) {
+fn Engine.arp_next(e: Engine, mode: i32, step: i64) -> (i32, Key) {
     let count = [0i32; 128]
     let n = 0i32
     for b in e.fingers.down {
@@ -292,22 +293,14 @@ fn Engine.arp_next(mut e: Engine, mode: i32) -> (i32, Key) {
             n += 1
         }
     }
-    if n == 0 {
-        e.arp_at = 0
-        return (-1, Key {})
-    }
+    if n == 0 { return (-1, Key {}) }
     let span = n * 2
-    let at = e.arp_at
-    e.arp_at = (at + 1) % 100000
-    let i = at % span
-    if mode == 2 {
-        let round = std.num.max(span * 2 - 2, 1)
-        i = at % round
-        if i >= span { i = round - i }
-    } else if mode == 3 {
-        let seed = e.clock.wrapping_mul(2654435761u32)
-        i = ((seed >> 9u32).to_i32() & 0xffff) % span
-    }
+    let round = if mode == 2 { span * 2 - 2 } else { span }
+    // Also the order depends on the place in the song, so that a loop plays the same each time.
+    let turns = round.to_i64()
+    let i = (((step - e.arp_at) % turns + turns) % turns).to_i32()
+    if i >= span { i = round - i }
+    if mode == 3 { i = std.num.min(((dice(5u32, (step & 1023).to_i32()) + 1.0) * n.to_f32()).to_i32(), span - 1) }
     let up = if i >= n { 12 } else { 0 }
     let rank = i % n
     for note in 0..128u64 {
@@ -324,68 +317,70 @@ fn Engine.arp_next(mut e: Engine, mode: i32) -> (i32, Key) {
 }
 
 fn Engine.on_step(mut e: Engine, step: i64) {
+    let arp = choice(e.target[P_ARP], 4)
+    if arp == 0 { return }
     // All the way up, a note rings until the next one.
     let gate = if e.target[P_GATE] > 0.97 { 1000.0 } else { 0.1 + 0.95 * e.target[P_GATE].to_f64() }
     let accent = if step % 4 == 0 { 0.95 } else if step % 2 == 0 { 0.75 } else { 0.62 }
-    let arp = choice(e.target[P_ARP], 4)
-    if arp > 0 {
-        let (note, key) = e.arp_next(arp)
-        if e.arp_note >= 0 {
-            e.stop(e.arp_key)
-            e.arp_note = -1
-        }
-        if note >= 0 {
-            e.start(note, accent, key)
-            e.arp_key = key.id
-            e.arp_note = note
-            e.arp_off = e.beat + gate
-        }
+    let (note, key) = e.arp_next(arp, step)
+    if e.arp_note >= 0 {
+        e.stop(e.arp_key)
+        e.arp_note = -1
+    }
+    if note >= 0 {
+        e.start(note, accent, key)
+        e.arp_key = key.id
+        e.arp_note = note
+        e.arp_off = step.to_f64() + gate
     }
 }
 
+/// How many sixteenths off the song is elsewhere, and how many are only rounding.
+const JUMP: f64 = 0.05
+
+const ROUNDING: f64 = 0.000001
+
 /// Follows a host's transport. `quarters` is its position in quarter notes.
-pub fn Engine.transport(mut e: Engine, bpm: f32, playing: i32, quarters: f64) {
+pub fn Engine.transport(mut e: Engine, bpm: f64, playing: i32, quarters: f64) {
     e.host_bpm = bpm
     if playing == 1 {
         let beat = quarters * 4.0
-        let off = beat - e.beat
-        if e.host_playing == 0 || off > 0.25 || off < -0.25 {
-            e.next_step = std.f64.ceil(beat - 0.0001).to_i64()
+        let off = (beat - e.beat).abs()
+        if e.host_playing == 0 || off > JUMP {
+            e.move_to(beat)
+            if e.host_playing == 0 { e.arp_at = e.next_step }
+        } else if off > ROUNDING {
+            e.beat = beat
         }
-        e.beat = beat
-    } else if e.host_playing == 1 {
-        e.step = -1
     }
     e.host_playing = playing
 }
 
+/// Moves the clock elsewhere. A step or a beat less than a piece ago is still to come, because the host tells the time
+/// between two of them.
+fn Engine.move_to(mut e: Engine, beat: f64) {
+    e.arp_off += beat - e.beat
+    e.beat = beat
+    let from = beat - BLOCK.to_f64() * e.pace()
+    e.next_step = std.f64.ceil(from).to_i64()
+    e.fx.last_quarter = std.f64.ceil(from * 0.25).to_i64() - 1
+}
+
+/// The first key starts the arpeggio on the next step of the song, or at once while that stands still.
 fn Engine.advance(mut e: Engine, n: u64) {
     e.strum(n)
-    let arp = choice(e.target[P_ARP], 4) > 0
-    let wants = arp && e.clock_wanted()
+    e.step = std.f64.rem_euclid(std.f64.floor(e.beat), 16.0).to_i32()
+    let wants = choice(e.target[P_ARP], 4) > 0 && e.clock_wanted()
     if wants && e.running == 0 {
-        if e.host_playing == 0 {
-            e.beat = 0.0
-            e.next_step = 0
-        } else {
-            e.next_step = std.f64.ceil(e.beat - 0.0001).to_i64()
-        }
-        e.running = 1
+        e.move_to(if e.host_playing == 1 { e.beat } else { 0.0 })
+        e.arp_at = e.next_step
     }
-    if !wants && e.running == 1 {
-        e.running = 0
-        e.step = -1
+    e.running = if wants { 1 } else { 0 }
+    if wants && e.beat >= e.next_step.to_f64() - ROUNDING {
+        e.next_step += 1
+        e.on_step(e.next_step - 1)
     }
-    if e.running == 1 {
-        let late = if e.next_step % 2 != 0 { e.target[P_SWING].to_f64() * 0.5 } else { 0.0 }
-        if e.beat >= e.next_step.to_f64() + late {
-            let step = e.next_step
-            e.next_step = step + 1
-            e.on_step(step)
-        }
-        e.beat += n.to_f64() * e.bpm().to_f64() / 15.0 / e.sr.to_f64()
-    }
-    if e.arp_note >= 0 && (e.running == 0 || e.beat >= e.arp_off) {
+    if e.arp_note >= 0 && (!wants || e.beat >= e.arp_off) {
         e.stop(e.arp_key)
         e.arp_note = -1
     }
@@ -398,13 +393,32 @@ fn Engine.clock_wanted(e: Engine) -> bool {
 
 /// Beats per minute, from the host if there is one.
 pub fn Engine.bpm(e: Engine) -> f32 {
-    if e.host_bpm > 10.0 { e.host_bpm } else { knob_bpm(e.target[P_BPM]) }
+    if e.follows() { e.host_bpm.to_f32() } else { knob_bpm(e.target[P_BPM]) }
+}
+
+fn Engine.follows(e: Engine) -> bool { e.host_bpm > 10.0 }
+
+/// Sixteenths in a frame.
+fn Engine.pace(e: Engine) -> f64 { (if e.follows() { e.host_bpm } else { e.bpm().to_f64() }) / 15.0 / e.sr.to_f64() }
+
+/// The length closest to `x` sixteenths that goes evenly into a bar or that a bar goes evenly into, with thirds or without.
+fn even_length(x: f32, thirds: bool) -> f32 {
+    let two = std.f32.exp2(std.f32.round(std.f32.log2(x)))
+    let three = std.f32.exp2(std.f32.round(std.f32.log2(x * 1.5))) / 1.5
+    if thirds && std.f32.log2(three / x).abs() < std.f32.log2(two / x).abs() { three } else { two }
 }
 
 pub fn knob_bpm(value: f32) -> f32 { std.f32.floor(60.0 + value * 120.0 + 0.5) }
 
 /// How many sixteenth notes the echo waits.
 pub const ECHO_STEPS: [f32; 6] = [1.0, 2.0, 3.0, 4.0, 6.0, 8.0]
+
+/// The same in frames. One too long for its line is halved, which is on the beat as well.
+fn Engine.echo_frames(e: Engine) -> f32 {
+    let frames = ECHO_STEPS[choice(e.target[P_TIME], 6).to_u64()] * 15.0 / e.bpm() * e.sr
+    while frames > 262000.0 { frames *= 0.5 }
+    frames
+}
 
 /// Turns the knobs into numbers the voices can use.
 fn Engine.block(mut e: Engine, n: u64) -> Block {
@@ -421,6 +435,16 @@ fn Engine.block(mut e: Engine, n: u64) -> Block {
     let hz = 0.08 * std.f32.exp2(p[P_RATE] * 7.6)
     e.lfo += hz * dt
     e.lfo -= std.f32.floor(e.lfo)
+    let tempo = e.pace() * e.sr.to_f64()
+    let trill_rate = 6.0 * std.f32.exp2(p[P_TRATE] * 4.0) / tempo.to_f32()
+    if e.follows() {
+        trill_rate = 1.0 / even_length(1.0 / trill_rate, true)
+        // A slow wave that opens the filter lies where the song is.
+        if e.target[P_WAH] > 0.0 {
+            let turns = e.beat / even_length(tempo.to_f32() / hz, false).to_f64()
+            e.lfo = (turns - std.f64.floor(turns)).to_f32()
+        }
+    }
     let wave = sin_turn(e.lfo)
     let morph = p[P_MORPH]
     let feedback = p[P_FEEDBACK]
@@ -471,7 +495,7 @@ fn Engine.block(mut e: Engine, n: u64) -> Block {
         slide: push * push * push * 48.0,
         fall: 0.01 + p[P_FALL] * p[P_FALL] * 2.5,
         trill: choice(e.target[P_TRILL], 12),
-        trill_hz: 6.0 * std.f32.exp2(p[P_TRATE] * 4.0),
+        trill_rate: trill_rate.to_f64(),
         range: ((choice(e.target[P_RANGE], 5) - 2) * 12).to_f32(),
         late: p[P_LATE],
         trem: 1.0 - p[P_TREM] * (0.5 + 0.5 * wave) * 0.85,
@@ -507,7 +531,6 @@ pub fn Engine.render(mut e: Engine, mut left: [f32], mut right: [f32]) {
         let m = mono_block(e.mono, now, e.play[0], e.play[1], mut e.mono_lfo, e.sr, b.dt)
         let l: [f32; 16] = [0.0; 16]
         let r: [f32; 16] = [0.0; 16]
-        let steps = ECHO_STEPS[choice(e.target[P_TIME], 6).to_u64()]
         let volume = e.live[P_MASTER]
         let gain = e.play[2] * e.play[2] * volume * volume * 1.9 * std.f32.exp2((e.live[P_TRIM] - 0.5) * 8.0)
         // a fast wave on the volume would buzz if it moved in steps
@@ -519,7 +542,7 @@ pub fn Engine.render(mut e: Engine, mut left: [f32], mut right: [f32]) {
             drive: e.live[P_DRIVE],
             wobble: e.live[P_WOBBLE],
             chorus: choice(e.target[P_CHORUS], 4),
-            echo_samples: std.f32.min(steps * 15.0 / e.bpm() * e.sr, 262000.0),
+            echo_samples: e.echo_frames(),
             echo: e.live[P_ECHO],
             space: e.live[P_SPACE],
             size: e.live[P_SIZE],
@@ -540,5 +563,6 @@ pub fn Engine.render(mut e: Engine, mut left: [f32], mut right: [f32]) {
             right[done + i] = r[i]
         }
         done += n
+        e.beat += n.to_f64() * e.pace()
     }
 }
