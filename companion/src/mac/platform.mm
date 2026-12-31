@@ -9,6 +9,7 @@
 #include <crt_externs.h>
 #include <csignal>
 #include <deque>
+#include <dispatch/dispatch.h>
 #include <dirent.h>
 #include <fcntl.h>
 #include <fenv.h>
@@ -18,6 +19,7 @@
 #include <netinet/tcp.h>
 #include <pthread/qos.h>
 #include <spawn.h>
+#include <sstream>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
@@ -158,6 +160,18 @@ std::vector<std::string> plugin_paths () {
 	@autoreleasepool { return VST3::Hosting::Module::getModulePaths (); }
 }
 
+std::vector<std::string> clap_folders () {
+	std::vector<std::string> folders {"/Library/Audio/Plug-Ins/CLAP"};
+	@autoreleasepool {
+		if (NSString* library = NSSearchPathForDirectoriesInDomains (NSLibraryDirectory, NSUserDomainMask, YES).firstObject)
+			folders.push_back ([library stringByAppendingPathComponent:@"Audio/Plug-Ins/CLAP"].fileSystemRepresentation);
+	}
+	const char* more = getenv ("CLAP_PATH");
+	std::stringstream list (more ? more : "");
+	for (std::string folder; std::getline (list, folder, ':');) folders.push_back (folder);
+	return folders;
+}
+
 uint64_t changed_at (const std::string& plugin) {
 	// A plugin is a folder. An older version may be put back, so this is no time but a mix of times and sizes.
 	std::vector<std::string> files;
@@ -285,6 +299,13 @@ void stop_main () {
 		[NSApp postEvent:[NSEvent otherEventWithType:NSEventTypeApplicationDefined location:NSZeroPoint modifierFlags:0 timestamp:0 windowNumber:0 context:nil subtype:0 data1:0 data2:0] atStart:YES];
 	});
 }
+
+struct MacBell : Bell {
+	dispatch_semaphore_t signal {dispatch_semaphore_create (0)};
+	void ring () override { dispatch_semaphore_signal (signal); }
+	void wait (int milliseconds) override { dispatch_semaphore_wait (signal, dispatch_time (DISPATCH_TIME_NOW, milliseconds * static_cast<int64_t> (NSEC_PER_MSEC))); }
+};
+std::unique_ptr<Bell> Bell::make () { return std::make_unique<MacBell> (); }
 
 void prepare_sound_thread () {
 #if defined(__arm64__)

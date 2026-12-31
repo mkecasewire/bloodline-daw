@@ -99,15 +99,15 @@ pub fn Model.list_files(mut m: Model) {
         m.preview.clip = clip
         if m.song.clip(clip) is .Some(c) { m.select_file(if m.song.sample(c.sample).is_some() { c.sample } else { 0 }, false) }
     }
-    let stamp = m.song.revision()
-    if m.files_of == .Some(stamp) { return }
-    m.files_of = .Some(stamp)
+    if m.files_of == .Some(m.song.revision()) { return }
+    let undone = m.undone_sounds()
+    m.files_of = .Some(m.song.revision())
     let wanted = std.text.lower(m.filter.value.trim())
     let found: Vec<(str, u32)> = []
     let titles = instrument_titles(m)
     for s in m.song.samples() {
         let name = std.text.lower(s.name)
-        if name.contains(wanted) && m.is_listed(s, titles) { found.push((name, s.id)) }
+        if !undone.contains(s.id) && name.contains(wanted) && m.is_listed(s, titles) { found.push((name, s.id)) }
     }
     found.sort_by { a, b => std.text.cmp(a.0, b.0) }
     m.files = [id for (_, id) in found]

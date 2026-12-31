@@ -46,7 +46,7 @@ test('open the picker with Ctrl+K and find one of a thousand effects by typing',
   give('app_plugin_names', JSON.stringify(pluginNames(list)))
   step(7, 1, 107)
   step()
-  type('Add effect: VST3 plugin…', 0)
+  type('Add effect: Plugin…', 0)
   const times = []
   let start = performance.now()
   step(7, 0, 13)

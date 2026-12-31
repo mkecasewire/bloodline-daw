@@ -1,4 +1,5 @@
-// Runs tracks through VST3 plugins ahead of playback. See "Plugins on tracks" in docs/architecture.md.
+// Runs tracks through plugins ahead of playback. See "Plugins on tracks" in docs/architecture.md.
+import { rememberFailures } from './plugin-list.js'
 import { portablePlan } from './plugin-sounds.js'
 import { BEND, MODULATION, PEDAL, PRESSURE, movesIn } from './played-stream.js'
 import { clockIn, clockOf, toldBeats } from './plugin-clock.js'
@@ -234,7 +235,10 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, song =
 
   function bypass(stage, repeated = false) {
     if (stage.closed || stage.crashed) return
-    if (!repeated) countFailure(stage.plugin, Math.min(2, (failures.get(stage.plugin) ?? 0) + 1))
+    if (!repeated) {
+      countFailure(stage.plugin, Math.min(2, (failures.get(stage.plugin) ?? 0) + 1))
+      rememberFailures(settings, [stage.plugin])
+    }
     stage.number = stage.settings = stage.worded = undefined
     stage.crashed = true
     stage.shown = stage.edited = false
@@ -1582,7 +1586,8 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, song =
     const chain = track.stages.filter(usable)
     audio.playStream({ track: id, ...liveInputs(chain), port: companion.stream(chain.map((one) => one.number)), bpm, beatsPerBar, clock: companion.sides ? stage.clock : undefined, held, wheels: companion.wheels ? [...stage.wheeled] : undefined, lanes: lanesByHand(track) })
     track.singing = null
-    sing(track)
+    // The stream has already ended if the engine has failed. The next change after that opens another one.
+    if (track.live) sing(track)
   }
 
   /**

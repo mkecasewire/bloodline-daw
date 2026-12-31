@@ -1,12 +1,12 @@
 # Companion app
 
-A small program for Windows, macOS and Linux that runs VST3 effects and instruments for Bloodline. How it works, and why it is safe to run next to a browser, is
+A small program for Windows, macOS and Linux that runs VST3 and CLAP effects and instruments for Bloodline. How it works, and why it is safe to run next to a browser, is
 in [docs/design/companion.md](../docs/design/companion.md).
 
 ## Build
 
-You need CMake 3.20 and a C++17 compiler. CMake downloads the parts of Steinberg's VST3 kit it needs, and on Linux the headers of
-[CLAP](https://github.com/free-audio/clap), each at a fixed version.
+You need CMake 3.20 and a C++17 compiler. CMake downloads the parts of Steinberg's VST3 kit it needs, and the headers of
+[CLAP](https://github.com/free-audio/clap), each at a fixed version. For Windows it also downloads [cwASIO](https://github.com/s13n/cwASIO), which is written in C.
 
 ```sh
 cmake -S companion -B out/companion                      # on Windows, with Visual Studio; on a Mac, with the command line tools of Xcode
@@ -52,9 +52,11 @@ in the same process uses too. An AppImage would have nothing more to hold.
 `src/` holds what is the same everywhere, and includes no header of any system. What it needs from one is in `src/platform.h`. Each of
 `src/windows/`, `src/linux/` and `src/mac/` implements that and `src/files.h`, and has `main` and a `sources.cmake` with its files, its parts of the
 VST3 kit and how its programs are linked, so that `CMakeLists.txt` stays as it is. `clap.cpp` runs CLAP plugins the way
-`plugin.cpp` runs VST3 plugins. It is only built for Linux so far: another system needs its own `clap_system.cpp`, its folders in `plugin_paths` and `WITH_CLAP` in its
-`sources.cmake`. `check.mjs` does the same with `test/windows.mjs`, `test/linux.mjs`
+`plugin.cpp` runs VST3 plugins, and `clap_system` of each system loads them. `check.mjs` does the same with `test/windows.mjs`, `test/linux.mjs`
 and `test/mac.mjs`.
+
+`driver.h` is what the companion needs from a [driver for sound](../docs/design/sound-driver.md), and `driver.cpp` the process that holds one. Only Windows
+has drivers, in `src/windows/driver.cpp`. The other systems get `no_driver.cpp`.
 
 ## Try it
 
@@ -68,6 +70,14 @@ On a Mac, start `Bloodline Companion.app`. With `--log` behind the program insid
 Build with `-DTEST_PLUGIN=ON`, copy `Rude.vst3` into a folder `VST3` next to the program, leave `Answer.exe` beside it, and run
 `node companion/check.mjs <path to BloodlineCompanion.exe>` with Node 22. `node --test web/companion.test.mjs` tests the page's
 side alone. On Linux, set `WINE=wine` and `LANG=C.UTF-8` for the first, and run it under `xvfb-run`.
+
+`test/clap.mjs` tests CLAP plugins with some of its own, which it puts into a temporary folder:
+`node companion/test/clap.mjs <path to BloodlineCompanion.exe> <path to RudeClap.clap>`. Under Wine it needs `openbox` and `xdotool` too.
+On Windows and on a Mac themselves it leaves out the window of the plugin.
+
+On Windows, `-DTEST_PLUGIN=ON` also builds `DriverTest.exe` and a made-up driver, `MadeUpDriver.dll`, which must stay beside it. Run `DriverTest.exe` as an
+administrator: it registers that driver with Windows, tries all sample forms and faults in 15 seconds and takes it out again. Under Wine, `wine DriverTest.exe` is enough.
+The made-up driver is for tests only and does not belong in a release.
 
 On a Mac, `-DTEST_PLUGIN=ON` puts `Rude.vst3` where the companion finds it, inside its bundle, so nothing has to be copied:
 `node companion/check.mjs "out/companion/Bloodline Companion.app/Contents/MacOS/Bloodline Companion"`. It gets a made-up
@@ -90,6 +100,7 @@ xvfb-run -a sh -c 'openbox & node companion/test/clap.mjs out/companion/Bloodlin
 They need `xvfb`, `openbox`, `xdotool`, `xdg-utils`, `imagemagick`, `x11-utils` and `weston`. The companion gets a made-up home folder with the plugins of `~/.vst3`, and the check
 does not start while a companion is running. The keyboard is pressed for real, so on a desktop of your own leave it alone meanwhile. The second drags, resizes and closes the window of the test plugin.
 The third needs nothing installed: it uses CLAP plugins of its own in a made-up home folder.
+The first and the third wait a minute for a plugin that never answers. `node --test companion/test/waiting.test.mjs` tests how they read the code for pairing.
 
 ## The search for Live sets
 
@@ -109,8 +120,8 @@ file `running` that shows a second start where the first is. Each start
 also puts `bloodline-companion.desktop` right in the folder `applications` beside it, and names it in `~/.config/mimeapps.list`, so that the address
 opens this program, with `bloodline-companion.png` as its icon if that lies beside the program. To take that back, delete the first and the lines with `bloodline-companion` in the second.
 Nothing else is written, and nothing is installed. The VST3 kit's licence is in [LICENSE-vst3sdk.txt](LICENSE-vst3sdk.txt), that of the headers of CLAP in
-[LICENSE-clap.txt](LICENSE-clap.txt). VST is a registered trademark of Steinberg
-Media Technologies GmbH.
+[LICENSE-clap.txt](LICENSE-clap.txt), and that of cwASIO in [LICENSE-cwasio.txt](LICENSE-cwasio.txt). VST is a registered trademark of Steinberg
+Media Technologies GmbH. ASIO is a trademark of Steinberg Media Technologies GmbH.
 
 On Linux the window is made with GTK 3 (LGPL 2.1 or later), which most desktops have already. It is not part of the program, which opens
 the one of the system (`libgtk-3.so.0`) when it starts, and only for its own window: `src/linux/window.cpp` says why.
