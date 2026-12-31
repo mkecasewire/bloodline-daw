@@ -181,7 +181,7 @@ fn Reader.tell(mut r: Reader) {
     if r.wide > 0 { told.push("The channels after the first two of ${counted(r.wide, "region")}.") }
     if r.nested > 0 { told.push("${counted(r.nested, "combined region")}. Uncombine them in Ardour first.") }
     if r.flipped { told.push("Inverted polarity.") }
-    for name in r.unread { told.push("The notes in $name, which was not beside the session or is damaged. Drop the whole folder of the session.") }
+    for name in r.unread { told.push("The notes in $name: missing or damaged. Drop the whole folder.") }
     for text in told { omit(mut r.out.set, text) }
 }
 

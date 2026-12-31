@@ -367,6 +367,20 @@ Click a part to hear it, **Stop** to stop listening or **Cancel** to leave the s
 **Use four tracks** puts the parts in a group below the clip and turns the original clip down to zero.
 The tracks keep the clip's timing and fades. **Undo** takes the whole group away and restores the clip.
 
+## Put a voice over other music
+
+Choose **Import › Voice over other music…** in the project menu. You can also select two audio clips first.
+
+1. Choose a file for the voice and one for the music. **Swap the two** turns them around. Press **Put together** and wait: both songs
+   are split into parts as above, and Bloodline looks for their beats and keys.
+2. The voice gets the tempo of the music, and moves up or down by the fewest steps that make the keys agree.
+3. Up to three bars are offered for the voice to begin, each where a part of the music starts. The best comes first. Click one to
+   listen, and again to stop.
+4. Press **Add to the song**. The voice and the music become two groups behind what is there, and **Undo** takes both away.
+
+Move the clip of the voice to begin elsewhere, and change its pitch and tempo in the clip editor as you would for any clip.
+You need permission before you publish other people's songs.
+
 ## Add backing voices
 
 A chorus sounds bigger with more voices behind it. Select a clip in which one person sings, right-click it
