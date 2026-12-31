@@ -1,0 +1,77 @@
+/// Locks against changes by accident: the commands, the sign, and the bottom line that says why something stays as it is. The session
+/// refuses the changes; see `session/lock.blood`.
+namespace app;
+
+@derive(Copy)
+pub enum LockMsg {
+    /// Locks the selected clips, or unlocks them if all are locked.
+    Clips
+    /// The same for a track, with the others that are chosen.
+    Track { id: u32 }
+    /// Unlocks what refused the last change.
+    Open
+    Dismiss
+}
+
+/// What refused the last change, and the line that says so. The offer goes with that line.
+pub struct LockOffer { held: session.Held = session.Held { track: 0 }, text: str = "" }
+
+pub fn Model.on_lock(mut m: Model, msg: LockMsg) {
+    match msg {
+        .Clips => {
+            let on = !m.clips_locked()
+            if m.song.set_clips_locked(m.picked, on) { m.notice = "${counted(m.picked.len(), "clip")} ${if on { "locked against changes" } else { "unlocked" }}." }
+        }
+        .Track { id } => {
+            let on = !m.track_locked(id)
+            let all = m.along(id)
+            m.song.begin()
+            for x in all { let _ = m.song.set_track_locked(x, on) }
+            m.song.commit()
+            m.notice = "${counted(all.len(), "track")} ${if on { "locked against changes. Volume, pan, mute and sends stay free" } else { "unlocked" }}."
+        }
+        .Open => {
+            let held = m.locked.held
+            if held.clip == 0 { if m.song.set_track_locked(held.track, false) { m.notice = "“${m.name_of(held.track)}” is unlocked." } }
+            else {
+                // The others that are selected would refuse next.
+                let ids = if m.is_picked(held.clip) { m.picked.clone() } else { Vec.filled(1, held.clip) }
+                if m.song.set_clips_locked(ids, false) { m.notice = "${counted(ids.len(), "clip")} unlocked." }
+            }
+        }
+        .Dismiss => m.notice = ""
+    }
+}
+
+priv fn Model.name_of(m: Model, track: u32) -> str { if m.song.track(track) is .Some(t) { t.name.clone() } else { "" } }
+
+/// Whether all selected clips have a lock of their own.
+pub fn Model.clips_locked(m: Model) -> bool {
+    !m.picked.is_empty() && m.picked.view_of().all({ id => m.song.clip(id) is .Some(c) && c.locked.is_some() })
+}
+
+/// Whether a track has a lock of its own.
+pub fn Model.track_locked(m: Model, id: u32) -> bool { m.song.track(id) is .Some(t) && t.locked.is_some() }
+
+/// Says in the bottom line what refused the last change because it is locked. False if nothing did.
+pub fn Model.explain_locked(mut m: Model) -> bool {
+    let .Some(held) = m.song.take_held() else { return false }
+    let name = if m.song.clip(held.clip) is .Some(c) { c.name.clone() } else { m.name_of(held.track) }
+    m.notice = if held.beside { "“$name” is locked, so what you recorded is on a new track." } else if held.clip != 0 { "“$name” is locked, so this was not changed." } else { "“$name” is locked, so nothing on it was changed." }
+    m.locked = LockOffer { held, text: if held.beside { "" } else { m.notice.clone() } }
+    true
+}
+
+/// Whether the status bar offers to unlock what refused the last change.
+pub fn Model.offers_unlock(m: Model) -> bool { !m.locked.text.is_empty() && m.locked.text == m.notice && m.drag.is_none() }
+
+/// The buttons before that line.
+pub fn unlock_buttons(mut v: ui.View<Msg>, m: Model) {
+    offer_buttons(mut v, m, "Unlock", "Leave it locked", Msg.Lock { msg: .Open }, Msg.Lock { msg: .Dismiss })
+}
+
+/// A padlock, 7 pixels wide and 9 high. `x` and `y` are its top left corner.
+pub fn lock_mark<M>(mut v: ui.View<M>, x: f64, y: f64, ink: ui.Color) {
+    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new((x + 1.0).to_f32(), y.to_f32(), 5.0, 6.0), fill: ui.Color.clear(), border_w: 1.0, border_color: ink })
+    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x.to_f32(), (y + 4.0).to_f32(), 7.0, 5.0), fill: ink })
+}

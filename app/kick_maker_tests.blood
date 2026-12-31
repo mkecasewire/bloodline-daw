@@ -41,7 +41,7 @@ test "the picture shows the kick that is heard" {
 priv fn made_kick(mut r: Rig, goal: str) -> u32 {
     r.press_button("To Sampler…")
     r.press_button(goal)
-    assert r.m.render_request() == "[{\"name\":\"Round house\",\"start\":0.0,\"end\":0.5,\"hardware\":0}]"
+    assert r.m.render_request() == "[{\"name\":\"Round house\",\"start\":0.0,\"end\":0.5,\"hardware\":0,\"gain\":1.0}]"
     let none: Vec<f64> = []
     let plan = Vec.filled(r.m.render_input(0, mut none[0..0]), 0.0f64)
     let len = plan.len()

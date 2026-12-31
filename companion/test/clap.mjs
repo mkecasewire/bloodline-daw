@@ -1,29 +1,30 @@
-// CLAP plugins on Linux, built with TEST_PLUGIN=ON. It needs a screen with a window manager, and xdotool, because it presses the mouse:
+// CLAP plugins, built with TEST_PLUGIN=ON. On Linux it needs a screen with a window manager, and xdotool, because it presses the mouse:
 // xvfb-run -a sh -c 'openbox & node companion/test/clap.mjs out/companion/BloodlineCompanion out/companion/RudeClap.clap [picture.png]'
+// The same with WINE=wine in front, and the .exe, checks the Windows program. On Windows and on a Mac itself it leaves the window out.
 // `node --test` loads this file on every system, so without a program it does nothing.
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as pause } from 'node:timers/promises'
 import { connectCompanion } from '../../web/companion.js'
 import { clockIn, clockOf } from '../../web/plugin-clock.js'
+import { codesOf, inTime } from './waiting.mjs'
 
 const [exe, file, picture] = process.argv.slice(2)
-if (exe && file && process.platform === 'linux') await check()
+const { WINE } = process.env
+const kind = WINE ? 'windows' : { win32: 'windows', darwin: 'mac' }[process.platform]
+const mouse = (...words) => execFileSync('xdotool', words.map(String), { encoding: 'utf8' }).trim()
+if (exe && file) await (kind ? checkElsewhere() : check())
 
 async function check() {
   // Else this would talk to the companion that somebody is using.
   assert.doesNotMatch(readFileSync('/proc/net/tcp', 'utf8'), /:BAC5 \S+ 0A/, 'a companion is running already')
   const home = mkdtempSync(join(tmpdir(), 'bloodline-clap-'))
   const more = join(home, 'more')
-  mkdirSync(join(home, '.clap/Maker'), { recursive: true })
-  mkdirSync(more)
-  copyFileSync(file, join(home, '.clap/Maker/Rude.clap'))
-  copyFileSync(file, join(more, 'Crash.clap'))
-  writeFileSync(join(home, '.clap/Broken.clap'), 'not a plugin')
+  install(join(home, '.clap'), more)
   const app = spawn(exe, ['--log'], { env: { ...process.env, HOME: home, XDG_DATA_HOME: home, CLAP_PATH: `/nowhere:${more}` }, stdio: ['ignore', 'pipe', 'inherit'] })
   try {
     await use(app)
@@ -31,6 +32,34 @@ async function check() {
     app.kill()
     await once(app, 'exit')
     rmSync(home, { recursive: true, force: true })
+  }
+}
+
+/** Puts the plugins into one of the folders for them, and into another that only CLAP_PATH names. */
+function install(folder, more) {
+  mkdirSync(join(folder, 'Maker'), { recursive: true })
+  mkdirSync(more, { recursive: true })
+  cpSync(file, join(folder, 'Maker/Rude.clap'), { recursive: true })
+  cpSync(file, join(more, 'Crash.clap'), { recursive: true })
+  writeFileSync(join(folder, 'Broken.clap'), 'not a plugin')
+}
+
+/** The user's own folder for CLAP plugins gets a folder of ours for the time of the check. */
+async function checkElsewhere() {
+  const system = await import(`./${kind}.mjs`)
+  const more = mkdtempSync(join(tmpdir(), 'bloodline-clap-'))
+  const claps = join(system.data, kind === 'windows' ? '../Programs/Common/CLAP' : '../../Audio/Plug-Ins/CLAP')
+  const folder = join(claps, 'bloodline-check')
+  process.env.CLAP_PATH = kind === 'windows' ? `C:\\nowhere;${WINE ? `Z:${more.replaceAll('/', '\\')}` : more}` : `/nowhere:${more}`
+  // On a Mac this makes the home folder of the check anew, so the plugins come after it.
+  const app = system.start(exe)
+  try {
+    install(folder, more)
+    await use(app)
+  } finally {
+    await system.quit(exe)
+    rmSync(folder, { recursive: true, force: true })
+    rmSync(more, { recursive: true, force: true })
   }
 }
 
@@ -43,8 +72,7 @@ async function use(app) {
     }
     throw new Error(`Waited too long: ${what}`)
   }
-  let out = ''
-  app.stdout.on('data', (text) => (out += text))
+  const codes = codesOf(app.stdout)
   const events = []
   const Socket = class extends WebSocket {
     constructor(url) {
@@ -53,9 +81,10 @@ async function use(app) {
   }
   const companion = await until(() => connectCompanion({ Socket, onEvent: (event) => events.push(event) }))
   await companion.showCode()
-  await companion.enterCode((await until(() => out.match(/code (\d{6})/)))[1])
+  await companion.enterCode(await until(() => codes().at(-1)))
 
   // ---- The list
+  if (kind) await companion.scan()
   const list = await until(async () => {
     const now = await companion.list()
     return !now.scanning && now
@@ -68,7 +97,7 @@ async function use(app) {
   assert.equal(found['Rude CLAP'].id, '434C4150' + (await digest('bloodline.test.rude')))
   const failed = Object.fromEntries(list.failed.map(({ file, why }) => [file, why]))
   assert.match(failed['Crash.clap'], /crashed/)
-  assert.match(failed['Broken.clap'], /^[^/]+$/, 'the page does not learn where a file is')
+  assert.match(failed['Broken.clap'], /^[^/\\]+$/, 'the page does not learn where a file is')
   step('CLAP plugins are found in their folders, and a file that crashes is only listed as failed')
 
   // ---- Sound and settings
@@ -169,32 +198,35 @@ async function use(app) {
   step('an instrument plays notes on their exact frames, on two outputs, and follows the wheels')
 
   // ---- The window
-  await companion.show(rude.plugin)
-  const mouse = (...words) => execFileSync('xdotool', words.map(String), { encoding: 'utf8' }).trim()
-  const window = await until(() => { try { return mouse('search', '--onlyvisible', '--name', '^Rude CLAP - Bloodline$').split('\n')[0] } catch { return false } })
-  await pause(300)
-  if (picture) execFileSync('import', ['-window', window, picture])
-  mouse('mousemove', '--window', window, 105, 50, 'mousedown', 1)
-  await until(() => told('edit', rude.plugin).length)
-  mouse('mouseup', 1)
-  await until(() => told('release', rude.plugin).length)
-  const [touch, turned, release] = events.filter((e) => e.plugin === rude.plugin)
-  assert.deepEqual([touch.event, turned.event, release.event], ['touch', 'edit', 'release'])
-  assert.ok(touch.value === 0.75 && Math.abs(turned.value - 0.25) < 0.01 && release.value === turned.value && turned.setting === 1)
-  near((await play(rude.plugin)).left, (i) => noise[i] * 2 * turned.value)
-  await companion.hide(rude.plugin)
-  await companion.show(rude.plugin)
-  mouse('windowfocus', '--sync', window)
-  mouse('key', 'alt+F4')
-  await until(() => told('hidden', rude.plugin).length || told('gone', rude.plugin).length)
-  assert.equal(told('gone', rude.plugin).length, 0)
-  step('its window opens and closes, and a hand on its knob is told')
+  if (!kind || WINE) {
+    await companion.show(rude.plugin)
+    const window = await until(() => { try { return mouse('search', '--onlyvisible', '--name', '^Rude CLAP - Bloodline$').split('\n')[0] } catch { return false } })
+    await pause(300)
+    if (picture) execFileSync('import', ['-window', window, picture])
+    mouse('mousemove', '--window', window, 105, 50, 'mousedown', 1)
+    await until(() => told('edit', rude.plugin).length)
+    mouse('mouseup', 1)
+    await until(() => told('release', rude.plugin).length)
+    const [touch, turned, release] = events.filter((e) => e.plugin === rude.plugin)
+    assert.deepEqual([touch.event, turned.event, release.event], ['touch', 'edit', 'release'])
+    assert.ok(touch.value === 0.75 && Math.abs(turned.value - 0.25) < 0.01 && release.value === turned.value && turned.setting === 1)
+    near((await play(rude.plugin)).left, (i) => noise[i] * 2 * turned.value)
+    await companion.hide(rude.plugin)
+    await companion.show(rude.plugin)
+    mouse('windowfocus', '--sync', window)
+    mouse('key', 'alt+F4')
+    await until(() => told('hidden', rude.plugin).length || told('gone', rude.plugin).length)
+    assert.equal(told('gone', rude.plugin).length, 0)
+    step('its window opens and closes, and a hand on its knob is told')
+  }
 
   // ---- Crashes
   const crash = await say('crash')
   await assert.rejects(play(crash), /crashed/)
   await until(() => told('gone', crash).length)
   await assert.rejects(companion.state(await say('save')), /crashed/)
+  // A system may hide the first of these from the companion. The second never answers, which looks the same.
+  await Promise.all(['fault', 'stall'].map(async (word) => inTime(assert.rejects(companion.state(await say(word)), /crashed/), word)))
   const hang = await say('hang')
   const never = assert.rejects(play(hang), /closed/)
   await play(rude.plugin)
@@ -203,7 +235,7 @@ async function use(app) {
   await play(rude.plugin)
   for (const one of [rude, again, keys]) await companion.close(one.plugin)
   await pause(500)
-  assert.deepEqual(events.filter((e) => e.event === 'gone').length, 2, 'none crashes on the way out')
+  assert.deepEqual(events.filter((e) => e.event === 'gone').length, 4, 'none crashes on the way out')
   companion.end()
   step('a plugin that crashes or hangs does not disturb the others')
 }

@@ -48,6 +48,15 @@ test "cells are filled, moved, copied and cleared, one undo step each" {
     assert s.undo() && s.undo() && s.undo() && s.undo() && grid(s) == "4/1:6"
 }
 
+test "several cells move in one step, also onto each other's places, or not at all" {
+    let s = grid_fixture()
+    assert s.set_cell_sample(4, 1, 1) == .Some(6) && s.set_cell_stop(4, 2) && s.set_cell_sample(4, 3, 1) == .Some(7)
+    // The Stop goes where the first cell was, and that one replaces a cell that stays.
+    assert s.move_cells([(4, 1, 4, 3), (4, 2, 4, 1)]) && grid(s) == "4/1:stop 4/3:6"
+    assert s.undo() && grid(s) == "4/1:6 4/2:stop 4/3:7"
+    for wrong in [(5u32, 1u32, 5u32, 2u32), (4, 2, 9, 1), (4, 2, 5, 9), (9, 9, 5, 1)] { assert !s.move_cells([(4, 1, 5, 1), wrong]) && grid(s) == "4/1:6 4/2:stop 4/3:7" }
+}
+
 test "a song clip goes into a cell as a copy" {
     let s = grid_fixture()
     let c = put_clip(mut s, 1, 2.0, 5.0)

@@ -168,6 +168,20 @@ test "a cell of the launcher changes together with clips of the song" {
     assert !t.link_copies([(99, round)]) && !t.link_copies([(all[0], 99)]) && !t.link_copies([])
 }
 
+test "copies of a cell get the short fades of a new sound that was cut out, and one with a fade of its own keeps it" {
+    let s = fixture()
+    let first = put_clip(mut s, 1, 2.0, 5.0)
+    let row = s.add_row("One") ?? 0
+    let cell = s.set_cell_clip(row, 2, first) ?? 0
+    let second = s.set_cell_clip(row, 3, first) ?? 0
+    let own = s.duplicate_clips([first])[0]
+    assert s.set_fade_in(own, 0.5) && s.link_copies([(cell, second), (cell, own)])
+    let made = add_sample(mut s, 24000)
+    assert s.replace_audio(cell, made, 0.0, 3.0)
+    for id in [cell, second] { assert s.lined(id) is .Some(c) && c.sample == made && c.fade_in == SEAM_S && c.fade_out == SEAM_S }
+    assert s.clip(own) is .Some(c) && c.sample == made && c.fade_in == 0.5 && c.fade_out == SEAM_S
+}
+
 test "what is copied or sent into another song is independent there" {
     let (s, ids) = three()
     let .Some(copy) = s.copy_selection(ids) else { assert false; return }

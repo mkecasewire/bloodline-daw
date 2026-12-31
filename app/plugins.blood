@@ -288,7 +288,7 @@ pub fn draw_plugin(mut v: ui.View<Msg>, m: Model, x: session.Device) {
                 }
                 return
             }
-            original_button(mut v, x)
+            original_button(mut v, m, x)
             if m.is_lost(x) { button(mut v, "replace", "Replace…", if m.vst.known.is_empty() { .Plain } else { .On }, 90.0, 26.0, false, Msg.Plugin { msg: .Stand { msg: .Choose { device, all: true } } }) }
             if match_found {
                 button(mut v, "resolve", "Use VST3 defaults", .On, 150.0, 26.0, false, Msg.Plugin { msg: .Resolve { device } })
@@ -576,7 +576,7 @@ priv fn web_slider(mut v: ui.View<Msg>, m: Model, i: u64) {
         block(mut v, (w - 3.0) * at, 5.0, 3.0, 12.0, rgb(TEXT))
         let clear = invisible(mut v)
         v.button_box("input", "${row.label} slider", .Fill, .Fill, clear, Msg.Tool { action: .Ignore })
-        describe_slider(mut v, at, short_number(row.value, 3))
+        describe_placed(mut v, at, short_number(row.value, 3), "")
         v.on_key(.Right, ui.Mods {}, Msg.Web { action: .Step { i, up: true } })
         v.on_key(.Left, ui.Mods {}, Msg.Web { action: .Step { i, up: false } })
         v.on_input(|move e| {

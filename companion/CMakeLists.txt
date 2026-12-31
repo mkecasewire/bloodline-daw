@@ -30,6 +30,14 @@ sdk_part(base vst3_base 3d2e82f8e6bff59c1d8b7a27491a29c2286b5206)
 sdk_part(pluginterfaces vst3_pluginterfaces 31d6eeba6daaa3e2a8bfbe3e7a90ca0b7fbfbc1c)
 sdk_part(public.sdk vst3_public_sdk a3911a4615dabbfdfd9d181ee26b05c70c289a95)
 
+# The headers of CLAP 1.2.9, MIT licence. It has nothing to compile.
+set(CLAP ${CMAKE_BINARY_DIR}/clap CACHE PATH "Folder that holds include/clap")
+if(NOT EXISTS ${CLAP}/include/clap)
+  FetchContent_Declare(clap GIT_REPOSITORY https://github.com/free-audio/clap GIT_TAG cd94482ba5941ae410809b6fbaed3bc851044270
+    SOURCE_DIR ${CLAP} SOURCE_SUBDIR none)
+  FetchContent_MakeAvailable(clap)
+endif()
+
 # It sets `system_sources`, `system_kit`, `system_definitions`, `system_libraries`, `program_kind` for add_executable and `plugin_main`,
 # and has the functions `finish_program` and `finish_plugin`.
 include(src/${SYSTEM}/sources.cmake)
@@ -54,21 +62,10 @@ target_compile_definitions(sdk PUBLIC $<IF:$<CONFIG:Debug>,DEVELOPMENT=1,RELEASE
 target_link_libraries(sdk PUBLIC ${system_libraries})
 
 list(TRANSFORM system_sources PREPEND src/${SYSTEM}/)
-add_executable(BloodlineCompanion ${program_kind} src/companion.cpp src/server.cpp src/children.cpp src/plugin.cpp src/sound.cpp src/common.cpp
+add_executable(BloodlineCompanion ${program_kind} src/companion.cpp src/server.cpp src/children.cpp src/plugin.cpp src/clap.cpp src/sound.cpp src/common.cpp
   ${system_sources})
 target_link_libraries(BloodlineCompanion PRIVATE sdk)
-if(WITH_CLAP)
-  # The headers of CLAP 1.2.9, MIT licence. It has nothing to compile.
-  set(CLAP ${CMAKE_BINARY_DIR}/clap CACHE PATH "Folder that holds include/clap")
-  if(NOT EXISTS ${CLAP}/include/clap)
-    FetchContent_Declare(clap GIT_REPOSITORY https://github.com/free-audio/clap GIT_TAG cd94482ba5941ae410809b6fbaed3bc851044270
-      SOURCE_DIR ${CLAP} SOURCE_SUBDIR none)
-    FetchContent_MakeAvailable(clap)
-  endif()
-  target_sources(BloodlineCompanion PRIVATE src/clap.cpp)
-  target_include_directories(BloodlineCompanion SYSTEM PRIVATE ${CLAP}/include)
-  target_compile_definitions(BloodlineCompanion PRIVATE WITH_CLAP)
-endif()
+target_include_directories(BloodlineCompanion SYSTEM PRIVATE ${CLAP}/include)
 if(MSVC)
   target_compile_options(sdk PRIVATE /w)
   target_compile_options(BloodlineCompanion PRIVATE /W4 /utf-8 /EHsc)
@@ -93,12 +90,12 @@ if(TEST_PLUGIN)
   if(NOT MSVC)
     target_compile_options(Rude PRIVATE -w)
   endif()
-  finish_plugin(Rude)
-  if(WITH_CLAP)
-    add_library(RudeClap MODULE test/rude_clap.cpp)
-    target_include_directories(RudeClap SYSTEM PRIVATE ${CLAP}/include)
-    target_link_libraries(RudeClap PRIVATE ${system_libraries})
-    set_target_properties(RudeClap PROPERTIES PREFIX "" SUFFIX ".clap")
+  add_library(RudeClap MODULE test/rude_clap.cpp)
+  target_include_directories(RudeClap SYSTEM PRIVATE ${CLAP}/include)
+  target_link_libraries(RudeClap PRIVATE ${system_libraries})
+  set_target_properties(RudeClap PROPERTIES PREFIX "" SUFFIX ".clap")
+  if(NOT MSVC)
     target_compile_options(RudeClap PRIVATE -Wall -Wextra -Werror)
   endif()
+  finish_plugin(Rude RudeClap)
 endif()

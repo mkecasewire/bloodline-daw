@@ -234,8 +234,11 @@ test "likely tempos are buttons, and the one that a person takes goes into the s
     r.click_on(0, "80 BPM")
     r.redraw()
     assert r.controls("Tempo and bars: 80 BPM, 4/4, first bar 0.25 s into the files").len() == 1
+    r.click_on(0, "3 beats in a bar")
+    r.redraw()
+    assert r.controls("Tempo and bars: 80 BPM, 3/4, first bar 0.25 s into the files").len() == 1
     r.click_on(0, "Open as a song")
-    assert r.m.song.project().bpm.start() == 80.0
+    assert r.m.song.project().bpm.start() == 80.0 && r.m.bars().change(0.0).text() == "3/4"
     assert track_outline(r) == ["+Drums", "-Kick", "-SN top", "-OHs", "-Room", "Bass", "Mushroom"]
 }
 

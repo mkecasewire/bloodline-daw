@@ -31,7 +31,7 @@ priv fn replace_in_cell(mut s: Session, id: u32, sample: u32, offset: f64, dur: 
     if s.cell_of(id).is_none() { return false }
     let was = s.lined(id) ?? return false
     let old = s.sample(was.sample) ?? return false
-    let c = Clip { sample, offset, dur, ..was.clone() }
+    let c = Clip { sample, offset, dur, link: s.link_of(id) ?? .None, ..was.clone() }
     if sample != was.sample {
         c.line = moved_line(was, offset, dur)
         // Where the old recording was cut, the engine hid the seam of the loop. The new one ends there, so the cell has to.
