@@ -71,7 +71,7 @@ time runs until after the frame with the first picture. Medians of five, then al
 
 | | Main | With #874 |
 |---|---:|---:|
-| Scripts at the start | 186 | 133 |
+| Scripts at the start | 186 | 134 |
 | First picture | 258 ms (288, 251, 268, 247, 258) | 190 ms (192, 174, 177, 192, 190) |
 
 - In main the scripts took 135 ms, because the browser found them one in another. Opening the storage took 38 ms, compiling and starting the app
