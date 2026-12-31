@@ -37,6 +37,12 @@ export function watchSound({ context, active, onQuiet, onStuck, renew, onSlept, 
     last = time
     const output = context()
     if (output !== clock) {
+      // Changing between browser and driver starts a new watch. A renewed browser
+      // context still owes the old one its recovery notification.
+      if (!!output?.suspend !== !!clock?.suspend) {
+        checks = still = 0
+        slept = renewed = false
+      }
       clock = output
       audio = output?.currentTime
       return
@@ -66,8 +72,8 @@ export function watchSound({ context, active, onQuiet, onStuck, renew, onSlept, 
     else if (checks === WAKE) {
       onStuck()
       // `resume` alone does nothing for an output that already claims to run.
-      if (clock.state === 'running' && !globalThis.document?.hidden) clock.suspend().catch(() => {})
-    } else if (checks === RENEW && clock.state === 'running') {
+      if (clock.state === 'running' && !globalThis.document?.hidden) clock.suspend?.().catch(() => {})
+    } else if (checks === RENEW && clock.state === 'running' && clock.suspend) {
       renewed = true
       renew()
     }
