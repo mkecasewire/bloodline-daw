@@ -42,9 +42,8 @@ test "phrases that jump by 12 dB come out within 3 dB of the goal at each rate" 
 }
 
 test "a pause and a breath are not raised, and the next word begins at the level of the last" {
-    let voice = lvl_voice(4.0, -30.0, 48_000.0)
     for (level, seconds) in [(-46.0f64, 5.0f64), (-60.0, 5.0), (-42.0, 0.5)] {
-        // A goal of -16 lifts the voice by 12 dB. What is quieter than -45 is a pause; the breath is louder but far below the voice.
+        // A goal of -14 lifts the voice by up to 12 dB. What is quieter than -45 is a pause; the breath is louder but far below the voice.
         let voice = lvl_voice(4.0, if level == -42.0 { -20.0 } else { -30.0 }, 48_000.0)
         let input = voice.clone()
         input.append_copy(lvl_tone(seconds, level, 48_000.0))
