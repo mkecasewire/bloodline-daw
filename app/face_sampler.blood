@@ -63,7 +63,11 @@ priv fn studio_file(mut v: ui.View<Msg>, m: Model, x: session.Device) {
 
 /// The settings that matter most, as large knobs.
 priv fn studio_knobs(mut v: ui.View<Msg>, m: Model, x: session.Device, all: [(u32, str)]) {
-    v.row("large", ui.Box { h: px(114.0) }) { mut v => for (index, name) in all { picture_knob(mut v, m, x, index, name, "knob-studio-64", 78.0, 94.0, TEXT) } }
+    v.row("large", ui.Box { h: px(114.0) }) { mut v => for (index, name) in all { v.stack_at("knob", index.to_u64(), ui.Box { w: px(94.0), h: px(114.0) }) { mut v =>
+        // One that does nothing now, as the cutoff of a filter that is off, still stands there.
+        if setting_idle(x, index) { picture(mut v, "knob-studio-64", 0, 8.0, 17.0, 78.0, 78.0) }
+        picture_knob(mut v, m, x, index, name, "knob-studio-64", 78.0, 94.0, TEXT)
+    } } }
 }
 
 /// The tabs of the settings that need less room.

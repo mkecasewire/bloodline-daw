@@ -82,6 +82,8 @@ priv fn sampled_fields(mut v: ui.View<Msg>, m: Model, x: session.Device) {
             v.stack("still", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                 paper(mut v, FIELDS_W, end)
                 let boxes = zone_boxes(x)
+                // Large ones first, so that none hides a smaller one.
+                boxes.sort_by { a, b => (((b.1 - b.0).to_f64() + 1.0) * (b.3 - b.2 + 1.0)).cmp(((a.1 - a.0).to_f64() + 1.0) * (a.3 - a.2 + 1.0)) }
                 for i in 0..std.num.min(MOST_BOXES, boxes.len()) {
                     let z = boxes[i]
                     let (from, to) = (zone_x(first, each, z.0), zone_x(first, each, z.1 + 1))
