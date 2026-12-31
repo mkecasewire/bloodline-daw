@@ -57,6 +57,7 @@ pub struct Zone {
     /// What its filter and its pitch do over time. If one moves, `lost` names it too, for those that cannot use it.
     pub filter_move: Sweep = Sweep {}
     pub pitch_move: Sweep = Sweep {}
+    pub sway: Sway = Sway {}
     /// What else shapes its sound and is not read, such as `the LFO`.
     pub lost: Vec<str> = []
 }
@@ -81,7 +82,17 @@ pub struct Sweep {
 /// `kind` is 1 for a low pass, 2 band pass, 3 high pass, 4 notch. `resonance` goes from 0 to 1, and `key` is how much of the
 /// distance from key 60 the cutoff follows.
 @derive(Copy, Eq, Show)
-pub struct Filter { pub kind: u32 = 1, pub steep: bool = false, pub resonance: f64 = 0.0, pub key: f64 = 0.0 }
+pub struct Filter {
+    pub kind: u32 = 1, pub steep: bool = false, pub resonance: f64 = 0.0, pub key: f64 = 0.0
+    /// Share of the filter range, and gain in dB before the filter.
+    pub velocity: f64 = 0.0, pub drive: f64 = 0.0
+}
+
+/// A free-running sine per note. Rate in Hz, pitch in semitones, other depths as fractions.
+@derive(Copy, Eq, Show)
+pub struct Sway {
+    pub rate: f64 = 0.0, pub pitch: f64 = 0.0, pub cutoff: f64 = 0.0, pub volume: f64 = 0.0
+}
 
 // The notes that reach a device, and what the racks around it do to them. The device hears a key `shift` higher.
 struct Reach {
@@ -169,6 +180,8 @@ pub fn Reader.parts(mut r: Reader, device: u32, reach: Reach, mut found: Vec<Zon
     let glide = if (r.doc.num(device, "Globals/PortamentoMode/Manual") ?? 0.0) == 0.0 { 0.0 } else { r.time(r.doc.child(device, "Globals"), "PortamentoTime") }
     let slot = r.doc.find(device, "Filter/Slot/Value")
     let filter_move = if slot != 0 && r.doc.on(device, "Filter/IsOn/Manual") { r.sweep(r.doc.child(r.doc.first(slot), "Envelope"), true) } else { Sweep {} }
+    let sway = r.sway(device, if slot != 0 && r.doc.on(device, "Filter/IsOn/Manual") { r.doc.first(slot) } else { 0 })
+    if sway.rate > 0.0 && (r.doc.num(sound, "PanoramaLfoAmount/Manual") ?? 0.0) != 0.0 { lost.push("the LFO on pan") }
     let bend = r.doc.find(device, "Pitch/Envelope/Slot/Value")
     let pitch_move = if bend != 0 && r.doc.on(device, "Pitch/Envelope/IsOn/Manual") { r.sweep(r.doc.first(bend), false) } else { Sweep {} }
     for part in r.chosen_parts(device) {
@@ -202,7 +215,7 @@ pub fn Reader.parts(mut r: Reader, device: u32, reach: Reach, mut found: Vec<Zon
         let root = r.whole(part, "RootKey", 60.0)
         let volume = std.f64.clamp(r.doc.num(part, "Volume") ?? 1.0, 0.0, 100.0)
         let z = Zone {
-            device, filter_move, pitch_move
+            device, filter_move, pitch_move, sway
             key_fade: r.fade(r.doc.child(part, "KeyRange"), x.shift), velocity_fade: r.fade(r.doc.child(part, "VelocityRange"), 0.0)
             file, from, to, per_key, loop_start, loop_end, loop_fade, cutoff, filter, map, one_voice, glide, lost: missed
             low_key: x.low.to_u32(), high_key: x.high.to_u32(), soft: x.soft.to_u32(), loud: x.loud.to_u32()
@@ -231,7 +244,7 @@ priv fn Reader.chosen_parts(r: Reader, device: u32) -> Vec<u32> {
 }
 
 // The fades at the ends of a range of keys or velocities, which lie inside it.
-priv fn Reader.fade(r: Reader, node: u32, shift: f64) -> Fade {
+fn Reader.fade(r: Reader, node: u32, shift: f64) -> Fade {
     let (low, high) = (r.whole(node, "Min", 0.0), r.whole(node, "Max", 127.0))
     let full_low = std.f64.max(low, r.whole(node, "CrossfadeMin", low))
     let full_high = std.f64.min(high, r.whole(node, "CrossfadeMax", high))
@@ -287,6 +300,22 @@ priv fn Reader.slices(mut r: Reader, device: u32, part: u32, reach: Reach, pitch
     }
 }
 
+// Keep other waveforms and beat rates on the list of things left out.
+priv fn Reader.sway(r: Reader, device: u32, filter: u32) -> Sway {
+    let lfo = r.doc.child(device, "Lfo")
+    if lfo == 0 || r.doc.text(lfo, "IsOn/Manual") == "false" { return Sway {} }
+    let slot = r.doc.find(lfo, "Slot/Value")
+    let source = if slot == 0 { lfo } else { r.doc.first(slot) }
+    let rate = r.doc.num(source, "Frequency/Manual") ?? r.doc.num(source, "Freq/Manual") ?? 0.0
+    if rate <= 0.0 || rate > 100.0 || r.doc.on(source, "RateType/Manual") || r.doc.on(source, "Sync/Manual") ||
+        (r.doc.num(source, "Type/Manual") ?? 0.0) != 0.0 { return Sway {} }
+    let pitch = std.f64.clamp(r.doc.num(device, "Pitch/PitchLfoAmount/Manual") ?? 0.0, -72.0, 72.0)
+    let cutoff = if filter == 0 { 0.0 } else { std.f64.clamp(r.doc.num(filter, "ModByLfo/Manual") ?? 0.0, -1.0, 1.0) }
+    let volume = std.f64.clamp(r.doc.num(device, "VolumeAndPan/VolumeLfoAmount/Manual") ?? 0.0, -1.0, 1.0)
+    if pitch == 0.0 && cutoff == 0.0 && volume == 0.0 { return Sway {} }
+    Sway { rate, pitch, cutoff, volume }
+}
+
 // Where the filter of a Simpler or Sampler works in Hz, 0 for none, and what else changes its sound over time.
 pub fn Reader.colouring(r: Reader, device: u32) -> (f64, Filter, Vec<str>) {
     let lost: Vec<str> = []
@@ -303,11 +332,13 @@ pub fn Reader.colouring(r: Reader, device: u32) -> (f64, Filter, Vec<str>) {
         made.steep = r.doc.on(filter, "Slope/Manual")
         made.resonance = std.f64.clamp(r.doc.num(filter, "Res/Manual") ?? 0.0, 0.0, 1.0)
         made.key = std.f64.clamp(r.doc.num(filter, "ModByPitch/Manual") ?? 0.0, 0.0, 1.0)
+        made.velocity = std.f64.clamp(r.doc.num(filter, "ModByVelocity/Manual") ?? 0.0, -1.0, 1.0)
+        made.drive = std.f64.clamp(r.doc.num(filter, "Drive/Manual") ?? 0.0, 0.0, 36.0)
+        if made.velocity != 0.0 { lost.push("the filter that opens with stronger notes") }
+        if (r.doc.num(filter, "Drive/Manual") ?? 0.0) != 0.0 { lost.push("the drive of the filter") }
         // Live's own highest value leaves a low pass open.
         if made.kind != 1 || hz < 20000.0 {
             cutoff = std.f64.clamp(hz, 20.0, 20000.0)
-            if (r.doc.num(filter, "ModByVelocity/Manual") ?? 0.0) != 0.0 { lost.push("the filter that opens with stronger notes") }
-            if (r.doc.num(filter, "Drive/Manual") ?? 0.0) != 0.0 { lost.push("the drive of the filter") }
         }
         if r.doc.text(filter, "Envelope/IsOn/Manual") != "false" && (r.doc.num(filter, "Envelope/Amount/Manual") ?? 0.0) != 0.0 {
             lost.push("the filter envelope")

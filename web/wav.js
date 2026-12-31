@@ -1,9 +1,11 @@
-// Rendering, resampling, measuring and encoding audio exports (WAV 16/24/32f, FLAC, Opus, AAC), and taking WAV files
+// Rendering, resampling, measuring and encoding audio exports (WAV 16/24/32f, AIFF, FLAC, Opus, AAC), and taking WAV files
 // with many channels apart.
+import { levelSpeech } from './chapters.js'
 import { encode } from './encode.js'
 import { Engine } from './engine.js'
-import { flacTags, wavTags } from './file-tags.js'
+import { aiffTags, flacTags, join, wavTags } from './file-tags.js'
 import { alloc, breathe, chunks, lend, mixPlan, planLanesEnd, planSamples, planSeconds, pull } from './wasm.js'
+import { aiffPlace, broadcast, toAiff, toFrame, wavHead, wavPlace } from './wav-place.js'
 
 const BLOCK = 4096
 // About 12 ms of work between pauses on a typical machine.
@@ -11,11 +13,14 @@ const BLOCKS_PER_SLICE = 16
 // As much for copying a file.
 const FRAMES_PER_SLICE = 1 << 20
 const HEADER_PCM_BYTES = 44
-const HEADER_FLOAT_BYTES = 58
 // -100 dB. What rings on below this is cut from the end of a whole-song export.
 export const SILENCE = 1e-5
 const MAX_WAV_BYTES = 0xffffffff
 const MAX_WAV24_FRAMES = Math.floor((MAX_WAV_BYTES - HEADER_PCM_BYTES) / 6)
+// Safety cap for WAV files, which may be larger than 4 GB: the mix alone then takes 8 GB.
+const MAX_WAV_FRAMES = 2 ** 30
+// What an AIFF file may hold beside its audio and its picture.
+const AIFF_ROOM = 1 << 20
 // Safety cap for non-WAV in-memory exports (about 4 hours at 48 kHz) and loop tail wraparound (5 minutes).
 const MAX_EXPORT_FRAMES = 48000 * 3600 * 4
 const MAX_TAIL_SECONDS = 300
@@ -34,11 +39,6 @@ const PREFS_KEY = 'bloodline.export'
 
 function clipsAt(plan) {
   return HEADER_WORDS + plan[8] * TRACK_WORDS + plan[9] * DEVICE_WORDS + plan[10] + plan[11] + plan[12] * SEND_WORDS
-}
-
-/** Matches `to_frame` in engine/plan.blood so range cut-offs land on the engine's exact clip frames. */
-function toFrame(seconds, rate) {
-  return Math.floor(seconds * rate + 0.5001)
 }
 
 function clean(value) {
@@ -372,13 +372,16 @@ export function resampleChannels(channels, sourceRate, targetRate) {
   })
 }
 
+// Whether a file can hold what is louder than full scale.
+const holdsFloats = (format, bits) => (format === 'wav' || format === 'aiff') && bits === 32
+
 /** Linear gain applied to the mix for the chosen format and peak normalisation setting. */
 export function exportGain(peak, { format = 'wav', bits = 24, normalize = false, targetDb = -1 } = {}) {
   if (normalize) {
     if (!(peak > 0) || !Number.isFinite(peak) || !Number.isFinite(targetDb)) return 1
     return 10 ** (targetDb / 20) / peak
   }
-  if (format === 'wav' && bits === 32) return 1
+  if (holdsFloats(format, bits)) return 1
   return 1 / Math.max(1, peak)
 }
 
@@ -506,18 +509,26 @@ export function measureAudio(mix, rate, gain = 1) {
 }
 
 /**
- * The parts of a stereo WAV file (16-bit PCM with TPDF dither, 24-bit PCM, or 32-bit IEEE float).
+ * The parts of a WAV file (16-bit PCM with TPDF dither, 24-bit PCM, or 32-bit IEEE float).
  * With default options (24-bit, normalize off), output matches the original `encodeWav` bit for bit.
+ * `before` and `after` hold chunks to put on either side of the audio.
  */
-export async function encodeWav({ blocks, frames, peak }, rate, options = {}) {
-  const { bits = 24, normalize = false, targetDb = -1, dither = true, wasm = null, onProgress, signal } = options
+export async function encodeWav({ blocks, frames, peak, mono = false }, rate, options = {}) {
+  const { bits = 24, normalize = false, targetDb = -1, dither = true, wasm = null, before, after, onProgress, signal } = options
   signal?.throwIfAborted()
   if (bits !== 16 && bits !== 24 && bits !== 32) throw Error(`Unsupported WAV bit depth: ${bits}`)
-  const frameBytes = 2 * (bits / 8)
-  const headBytes = bits === 32 ? HEADER_FLOAT_BYTES : HEADER_PCM_BYTES
-  if (frames * frameBytes > MAX_WAV_BYTES - headBytes) throw Error('The arrangement is too long for a WAV file')
-
-  const parts = [bits === 32 ? headerFloat(frames, rate) : header({ rate, size: frames * frameBytes, channels: 2, bits, code: 1 })]
+  const channels = mono ? 1 : 2
+  const frameBytes = channels * (bits / 8)
+  const size = frames * frameBytes
+  // RIFF chunks start on even bytes, even after an odd number of mono 24-bit samples.
+  const odd = size % 2
+  const parts = [wavHead({ rate, channels, bits, size, frames, before, after: odd + (after?.length ?? 0) })]
+  const end = () => {
+    if (odd) parts.push(Uint8Array.of(0))
+    if (after?.length) parts.push(after)
+    onProgress?.(1)
+    return parts
+  }
   const totalBlocks = blocks.length || 1
 
   if (bits === 24 && !normalize) {
@@ -526,10 +537,10 @@ export async function encodeWav({ blocks, frames, peak }, rate, options = {}) {
     for (let bi = 0; bi < blocks.length; bi++) {
       signal?.throwIfAborted()
       const [left, right] = blocks[bi]
-      const bytes = new Uint8Array(left.length * 6)
+      const bytes = new Uint8Array(left.length * frameBytes)
       let to = 0
       for (let i = 0; i < left.length; i++) {
-        for (const value of [left[i], right[i]]) {
+        for (const value of mono ? [left[i]] : [left[i], right[i]]) {
           const word = Math.round(value * scale)
           bytes[to++] = word
           bytes[to++] = word >> 8
@@ -543,8 +554,7 @@ export async function encodeWav({ blocks, frames, peak }, rate, options = {}) {
         signal?.throwIfAborted()
       }
     }
-    onProgress?.(1)
-    return parts
+    return end()
   }
 
   const gain = exportGain(peak, { format: 'wav', bits, normalize, targetDb })
@@ -554,10 +564,10 @@ export async function encodeWav({ blocks, frames, peak }, rate, options = {}) {
     for (let bi = 0; bi < blocks.length; bi++) {
       signal?.throwIfAborted()
       const [left, right] = blocks[bi]
-      const bytes = new Uint8Array(left.length * 6)
+      const bytes = new Uint8Array(left.length * frameBytes)
       let to = 0
       for (let i = 0; i < left.length; i++) {
-        for (const value of [left[i], right[i]]) {
+        for (const value of mono ? [left[i]] : [left[i], right[i]]) {
           const raw = Math.round(clean(value) * scale)
           const word = raw < -0x800000 ? -0x800000 : raw > 0x7fffff ? 0x7fffff : raw
           bytes[to++] = word
@@ -581,7 +591,7 @@ export async function encodeWav({ blocks, frames, peak }, rate, options = {}) {
       for (let bi = 0; bi < blocks.length; bi++) {
         signal?.throwIfAborted()
         const [left, right] = blocks[bi]
-        const bytes = new Uint8Array(left.length * 4)
+        const bytes = new Uint8Array(left.length * frameBytes)
         let to = 0
         if (ditherer) {
           const [qL, qR] = ditherer.process(left, right, gain)
@@ -590,12 +600,13 @@ export async function encodeWav({ blocks, frames, peak }, rate, options = {}) {
             const r = qR[i]
             bytes[to++] = l
             bytes[to++] = l >> 8
+            if (mono) continue
             bytes[to++] = r
             bytes[to++] = r >> 8
           }
         } else {
           for (let i = 0; i < left.length; i++) {
-            for (const value of [left[i], right[i]]) {
+            for (const value of mono ? [left[i]] : [left[i], right[i]]) {
               const raw = Math.round(clean(value) * scale + nextDither())
               const word = raw < -32768 ? -32768 : raw > 32767 ? 32767 : raw
               bytes[to++] = word
@@ -618,12 +629,13 @@ export async function encodeWav({ blocks, frames, peak }, rate, options = {}) {
     for (let bi = 0; bi < blocks.length; bi++) {
       signal?.throwIfAborted()
       const [left, right] = blocks[bi]
-      const bytes = new Uint8Array(left.length * 8)
+      const bytes = new Uint8Array(left.length * frameBytes)
       const view = new DataView(bytes.buffer)
       let to = 0
       for (let i = 0; i < left.length; i++) {
         view.setFloat32(to, clean(left[i]) * gain, true)
         to += 4
+        if (mono) continue
         view.setFloat32(to, clean(right[i]) * gain, true)
         to += 4
       }
@@ -636,59 +648,16 @@ export async function encodeWav({ blocks, frames, peak }, rate, options = {}) {
     }
   }
 
-  onProgress?.(1)
-  return parts
+  return end()
 }
 
-function header({ rate, size, channels, bits, code }) {
-  const view = new DataView(new ArrayBuffer(HEADER_PCM_BYTES))
-  const text = (at, word) => [...word].forEach((c, i) => view.setUint8(at + i, c.charCodeAt(0)))
-  const frameBytes = (channels * bits) / 8
-  text(0, 'RIFF')
-  view.setUint32(4, HEADER_PCM_BYTES - 8 + size, true)
-  text(8, 'WAVEfmt ')
-  view.setUint32(16, 16, true)
-  view.setUint16(20, code, true)
-  view.setUint16(22, channels, true)
-  view.setUint32(24, rate, true)
-  view.setUint32(28, rate * frameBytes, true)
-  view.setUint16(32, frameBytes, true)
-  view.setUint16(34, bits, true)
-  text(36, 'data')
-  view.setUint32(40, size, true)
-  return new Uint8Array(view.buffer)
-}
-
-function headerFloat(frames, rate) {
-  const frameBytes = 8
-  const view = new DataView(new ArrayBuffer(HEADER_FLOAT_BYTES))
-  const text = (at, word) => [...word].forEach((c, i) => view.setUint8(at + i, c.charCodeAt(0)))
-  const size = frames * frameBytes
-  text(0, 'RIFF')
-  view.setUint32(4, HEADER_FLOAT_BYTES - 8 + size, true)
-  text(8, 'WAVEfmt ')
-  view.setUint32(16, 18, true) // 16-byte fmt + 2-byte cbSize
-  view.setUint16(20, 3, true) // IEEE float
-  view.setUint16(22, 2, true)
-  view.setUint32(24, rate, true)
-  view.setUint32(28, rate * frameBytes, true)
-  view.setUint16(32, frameBytes, true)
-  view.setUint16(34, 32, true)
-  view.setUint16(36, 0, true) // cbSize
-  text(38, 'fact')
-  view.setUint32(42, 4, true)
-  view.setUint32(46, frames, true)
-  text(50, 'data')
-  view.setUint32(54, size, true)
-  return new Uint8Array(view.buffer)
-}
-
-/** Encodes a stereo mix to FLAC (16-bit with `convert.Dither`, or 24-bit) using `engine.wasm`'s `bl_flac_*` exports. */
-export async function encodeFlac(x, { blocks, peak }, rate, options = {}) {
+/** Encodes a mix to FLAC (16-bit with `convert.Dither`, or 24-bit) using `engine.wasm`'s `bl_flac_*` exports. */
+export async function encodeFlac(x, { blocks, peak, mono = false }, rate, options = {}) {
   const { bits = 24, normalize = false, targetDb = -1, dither = true, onProgress, signal } = options
   signal?.throwIfAborted()
   if (bits !== 16 && bits !== 24) throw Error(`Unsupported FLAC bit depth: ${bits}`)
-  const handle = x.bl_flac_open(rate, 2, bits)
+  const channels = mono ? 1 : 2
+  const handle = x.bl_flac_open(rate, channels, bits)
   if (!handle) throw Error(`The FLAC encoder refused ${rate} Hz at ${bits} bits`)
   const maxBlock = blocks.reduce((m, [l]) => Math.max(m, l.length), 1)
   const ditherer = bits === 16 && x.bl_dither_open ? openDither(x, rate, 16, maxBlock, dither ? 1 : 0) : null
@@ -704,18 +673,19 @@ export async function encodeFlac(x, { blocks, peak }, rate, options = {}) {
     for (let bi = 0; bi < blocks.length; bi++) {
       signal?.throwIfAborted()
       const [left, right] = blocks[bi]
-      const interleaved = new Int32Array(left.length * 2)
+      const interleaved = new Int32Array(left.length * channels)
       let to = 0
       if (ditherer) {
         const [qL, qR] = ditherer.process(left, right, gain)
         for (let i = 0; i < left.length; i++) {
           interleaved[to++] = qL[i]
-          interleaved[to++] = qR[i]
+          if (!mono) interleaved[to++] = qR[i]
         }
       } else {
         for (let i = 0; i < left.length; i++) {
           const lRaw = Math.round(clean(left[i]) * scale + nextDither())
           interleaved[to++] = lRaw < min ? min : lRaw > top ? top : lRaw
+          if (mono) continue
           const rRaw = Math.round(clean(right[i]) * scale + nextDither())
           interleaved[to++] = rRaw < min ? min : rRaw > top ? top : rRaw
         }
@@ -766,7 +736,7 @@ export function scaleMix(mix, gain) {
 
 /** Safe download filename for a project name and export format. */
 export function exportFilename(projectName, format) {
-  const ext = format === 'flac' ? 'flac' : format === 'opus' ? 'ogg' : format === 'aac' ? 'm4a' : 'wav'
+  const ext = format === 'flac' ? 'flac' : format === 'opus' ? 'ogg' : format === 'aac' ? 'm4a' : format === 'aiff' ? 'aiff' : 'wav'
   const raw = (projectName || '').trim()
   const base = !raw || raw === 'Untitled' ? 'Bloodline mix' : raw.replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').trim() || 'Bloodline mix'
   return `${base}.${ext}`
@@ -815,6 +785,8 @@ function pieceOf({ blocks, peak }, from, to) {
 export function tagsOf(settings, picture, piece, track, tracks) {
   const song = settings.title?.trim() || (settings.name === 'Untitled' ? '' : settings.name)
   return {
+    ...(!piece && settings.episode && { episode: settings.episode }),
+    ...(!piece && (settings.range ?? 'song') === 'song' && settings.parts?.length && { chapters: settings.parts }),
     title: piece ? (song ? `${song} - ${piece.name}` : piece.name) : song,
     artist: settings.artist, album: settings.album || (piece && song), year: settings.year, key: settings.key,
     bpm: piece ? piece.bpm : settings.bpm, picture, ...(piece && { track, tracks }),
@@ -823,11 +795,13 @@ export function tagsOf(settings, picture, piece, track, tracks) {
 
 /**
  * Full export pipeline: instantiates `engine.wasm`, loads samples, renders the requested range (with optional loop
- * tail fold-back), resamples if needed, measures final peak and LUFS, and encodes WAV, FLAC, Opus or AAC.
+ * tail fold-back), resamples if needed, measures final peak and LUFS, and encodes WAV, AIFF, FLAC, Opus or AAC.
  *
  * `settings.also` names more formats, made from the same mix. For the range `parts` every one of `settings.parts`,
  * { name, start_s, end_s, bpm }, becomes a file of its own: cut from the mix of the whole song where they meet, or with
  * `settings.rings` played on its own until its effects have died away.
+ *
+ * With `settings.place` WAV and AIFF files say where they belong, with `settings.markers` { name, s } among it.
  *
  * Resolves to the `files`, each { format, mime, rate, frames, parts, bytes }, with `part` and `track` for a part of the
  * song. With `deferCompressed` a format that only the page can encode comes as { deferred, mix, bitrate, tags } instead.
@@ -849,7 +823,8 @@ export async function exportFiles({
   const bits = settings.bits ?? 24
   const bitrate = settings.bitrate ?? 128000
   const range = settings.range ?? 'song'
-  const normalize = !!settings.normalize
+  const goal = range === 'song' && ['podcast', 'mono', 'book'].includes(settings.goal) && settings.goal
+  const normalize = !goal && !!settings.normalize
   const targetDb = Number.isFinite(settings.target_db) ? settings.target_db : -1
   const foldTail = range === 'loop' && !!settings.fold_tail
   const songEnd = planSeconds(plan)
@@ -893,11 +868,11 @@ export async function exportFiles({
     let maxSeconds = Infinity
     for (const format of formats) {
       const rate = rateOf(format, requestedRate)
-      const most = format === 'wav'
-        ? Math.floor((MAX_WAV_BYTES - (bits === 32 ? HEADER_FLOAT_BYTES : HEADER_PCM_BYTES) - wavTags(tags[0]).length) / (2 * (bits / 8)))
-        : MAX_EXPORT_FRAMES
+      const aiff = format === 'aiff'
+      const most = format === 'wav' ? MAX_WAV_FRAMES
+        : aiff ? Math.floor((MAX_WAV_BYTES - AIFF_ROOM - (picture?.data.length ?? 0) - (goal === 'mono' ? 1 : 0)) / ((goal === 'mono' ? 1 : 2) * (bits / 8))) : MAX_EXPORT_FRAMES
       if (spans.some(([from, to]) => Math.max(1, Math.round((to - from) * rate)) > most)) {
-        throw Error(format === 'wav' ? 'The arrangement is too long for a WAV file' : 'The arrangement is too long to export')
+        throw Error(aiff ? 'The arrangement is too long for an AIFF file. Choose WAV.' : format === 'wav' ? 'The arrangement is too long for a WAV file' : 'The arrangement is too long to export')
       }
       maxSeconds = Math.min(maxSeconds, most / rate)
     }
@@ -938,10 +913,19 @@ export async function exportFiles({
 
     const mainRate = rateOf(formats[0], requestedRate)
     const main = mixes.get(mainRate)
+    // Each sample rate has one private whole-song mix. Measure the first format for the report.
+    let speech
+    if (goal) {
+      for (const [rate, batch] of mixes) {
+        const report = levelSpeech(batch.made[0], rate, goal, measureAudio)
+        batch.peak = report.peak
+        if (rate === mainRate) speech = report
+      }
+    }
     const loudest = Math.max(...[...mixes.values()].map(({ peak }) => peak))
-    const clips = formats.some((format) => format !== 'wav' || bits !== 32)
+    const clips = formats.some((format) => !holdsFloats(format, bits))
     const all = { blocks: main.made.flatMap(({ blocks }) => blocks), frames: main.made.reduce((sum, { frames }) => sum + frames, 0), peak: main.peak }
-    const measured = measureAudio(all, mainRate, exportGain(main.peak, { format: formats[0], bits, normalize, targetDb }))
+    const measured = speech ?? measureAudio(all, mainRate, exportGain(main.peak, { format: formats[0], bits, normalize, targetDb }))
     const clippedDb = !normalize && clips && loudest > 1 ? 20 * Math.log10(loudest) : 0
 
     const files = []
@@ -957,20 +941,24 @@ export async function exportFiles({
           mix = pieceOf(mix, Math.min(to, toFrame(piece.start_s, rate)), to)
           if (!mix.frames) continue
         }
-        const label = { wav: 'Encoding WAV…', flac: 'Encoding FLAC…', opus: 'Encoding Opus…', aac: 'Encoding AAC…' }[format]
+        const label = { wav: 'Encoding WAV…', aiff: 'Encoding AIFF…', flac: 'Encoding FLAC…', opus: 'Encoding Opus…', aac: 'Encoding AAC…' }[format]
         const report = (p) => onProgress(0.65 + (Math.min(count, files.length + p) / count) * 0.35, label)
         report(0)
         const file = { format, rate, frames: mix.frames, ...(piece && { part: piece.name, track: i + 1 }) }
         const options = { normalize, targetDb, onProgress: report, signal }
+        // Where in the song the file begins, and what it says about its place.
+        const start = toFrame(rings ? spans[i][0] : piece ? piece.start_s : startSec, rate)
+        const place = settings.place && {
+          rate, start, frames: mix.frames, markers: settings.markers, bpm: tags[i].bpm, signature: plan[2], key: settings.key, loop: range === 'loop',
+        }
         if (format === 'wav') {
-          const parts = await encodeWav(mix, rate, { ...options, bits, wasm: engine.x })
-          const extra = wavTags(tags[i])
-          if (extra.length) {
-            const head = new DataView(parts[0].buffer)
-            head.setUint32(4, head.getUint32(4, true) + extra.length, true)
-            parts.push(extra)
-          }
-          files.push({ ...file, mime: 'audio/wav', parts })
+          const before = place ? broadcast(tags[i].title, start) : undefined
+          const after = join(place ? wavPlace(place) : new Uint8Array(0), wavTags(tags[i]))
+          files.push({ ...file, mime: 'audio/wav', parts: await encodeWav(mix, rate, { ...options, bits, wasm: engine.x, before, after }) })
+        } else if (format === 'aiff') {
+          const extra = join(place ? aiffPlace(place) : new Uint8Array(0), aiffTags(tags[i]))
+          const parts = toAiff(await encodeWav(mix, rate, { ...options, bits, wasm: engine.x }), { rate, bits, channels: mix.mono ? 1 : 2, frames: mix.frames, extra })
+          files.push({ ...file, mime: 'audio/aiff', parts })
         } else if (format === 'flac') {
           const parts = await encodeFlac(engine.x, mix, rate, { ...options, bits: Math.min(24, bits) })
           parts[0][4] &= 0x7f // no longer the last block of metadata
@@ -1041,7 +1029,7 @@ export async function* monoFiles(bytes) {
   const frames = Math.floor(size / (channels * width))
   for (let channel = 0; channel < channels; channel++) {
     const file = new Uint8Array(HEADER_PCM_BYTES + frames * width)
-    file.set(header({ rate, size: frames * width, channels: 1, bits: width * 8, code }))
+    file.set(wavHead({ rate, size: frames * width, channels: 1, bits: width * 8, code }))
     let to = HEADER_PCM_BYTES
     for (let frame = 0; frame < frames; frame++) {
       const at = from + (frame * channels + channel) * width

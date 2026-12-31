@@ -49,7 +49,7 @@ priv fn lanes_stamp(m: Model, rows: [Row]) -> u64 {
     h
 }
 
-priv fn is_dragging(m: Model) -> bool { if m.drag is .Some(d) { d.moved && !(d.grab is .Level { .. } | .AddLevel { .. }) } else { false } }
+priv fn is_dragging(m: Model) -> bool { if m.drag is .Some(d) { d.moved && !(d.grab is .Level { .. } | .AddLevel { .. } | .BendLevel { .. }) } else { false } }
 
 priv fn paint_lanes(mut v: ui.View<Msg>, m: Model, rows: [Row]) {
     let w = m.timeline_w()
@@ -215,9 +215,33 @@ priv fn paint_clip(mut v: ui.View<Msg>, m: Model, c: session.Clip, inks: ClipInk
     let to = std.f64.min(span.1, m.timeline_w())
     if to <= from { return }
     let body = tall - CLIP_HEAD_H
+    let (mid, half) = (y + CLIP_HEAD_H + std.f64.floor(body / 2.0), body / 2.0 - 2.0)
+    let left_edge = x0 >= from
+    let right_edge = x1 <= to
+    let inner_x = if left_edge { from + 1.0 } else { from }
+    let inner_r = if right_edge { to - 1.0 } else { to }
+    let inner_w = inner_r - inner_x
+    if alpha >= 1.0 && inner_w > 0.0 && tall >= CLIP_HEAD_H + 2.0 && CLIP_HEAD_H >= 3.0 {
+        // One edge-coloured backing quad paints all borders and the header divider in a single rectangle.
+        block(mut v, from, y, to - from, tall, inks.edge)
+        block(mut v, inner_x, y + 1.0, inner_w, CLIP_HEAD_H - 2.0, inks.head)
+        block(mut v, inner_x, y + CLIP_HEAD_H, inner_w, body - 1.0, inks.body)
+        let wave_n = inner_w.to_u64()
+        let wave_beat = m.beat_at(inner_x + m.timeline_x())
+        paint_faded(mut v, m, c, fades_of(m, c, blends), inner_x, wave_n, wave_beat, m.zoom, mid, half, inks.wave, mut peaks)
+        if c.cross_in > 0.0 || c.cross_out > 0.0 { paint_neighbours(mut v, m, c, blends, mid, half, inks.wave.with_alpha(0.5), mut peaks) }
+        paint_notes(mut v, m, c, (inner_x, inner_r), m.left, m.zoom, y + CLIP_HEAD_H + 2.0, body - 5.0, inks.wave)
+        paint_wheels(mut v, m, c, (inner_x, inner_r), y + CLIP_HEAD_H + 2.0, body - 5.0, inks.wave.with_alpha(0.5))
+        if m.song.clip_waits(c) {
+            for i in 0..std.f64.ceil((to - from) / 8.0).to_u64() {
+                let x = from + 8.0 * i.to_f64()
+                block(mut v, x, y + CLIP_HEAD_H - 2.0, std.f64.min(5.0, to - x), 2.0, rgb(TEXT))
+            }
+        }
+        return
+    }
     block(mut v, from, y, to - from, CLIP_HEAD_H, inks.head)
     block(mut v, from, y + CLIP_HEAD_H, to - from, body, inks.body.with_alpha(alpha))
-    let (mid, half) = (y + CLIP_HEAD_H + std.f64.floor(body / 2.0), body / 2.0 - 2.0)
     paint_faded(mut v, m, c, fades_of(m, c, blends), from, (to - from).to_u64(), m.beat_at(from + m.timeline_x()), m.zoom, mid, half, inks.wave, mut peaks)
     if c.cross_in > 0.0 || c.cross_out > 0.0 { paint_neighbours(mut v, m, c, blends, mid, half, inks.wave.with_alpha(0.5), mut peaks) }
     paint_notes(mut v, m, c, (from, to), m.left, m.zoom, y + CLIP_HEAD_H + 2.0, body - 5.0, inks.wave)
@@ -232,8 +256,8 @@ priv fn paint_clip(mut v: ui.View<Msg>, m: Model, c: session.Clip, inks: ClipInk
         }
     }
     block(mut v, from, y + tall - 1.0, to - from, 1.0, inks.edge)
-    if x0 >= from { block(mut v, x0, y, 1.0, tall, inks.edge) }
-    if x1 <= to { block(mut v, x1 - 1.0, y, 1.0, tall, inks.edge) }
+    if left_edge { block(mut v, x0, y, 1.0, tall, inks.edge) }
+    if right_edge { block(mut v, x1 - 1.0, y, 1.0, tall, inks.edge) }
 }
 
 /// Whether a clip holds notes instead of audio.
@@ -252,16 +276,26 @@ pub fn paint_notes(mut v: ui.View<Msg>, m: Model, c: session.Clip, span: (f64, f
     let each = std.f64.min(6.0, tall / keys)
     let thick = std.f64.max(1.0, std.f64.floor(each) - if each >= 3.0 { 1.0 } else { 0.0 })
     let above = top + (tall - each * keys) / 2.0
-    // Where each key is painted up to, so that thousands of notes in one pixel cost one rectangle.
-    let done = Vec.filled<f64>(128, span.0)
+    // The run of each key that is not painted yet: where it begins and ends, and whether its last note is narrower than a pixel.
+    // Notes that touch cost one rectangle. So do those narrower than a pixel with a single pixel between them.
+    let runs = Vec.filled<(f64, f64, bool)>(128, (span.0, span.0, false))
     for n in xs {
         let key = n.pitch.to_u64()
         let from = std.f64.floor((n.start - left) * zoom)
         let to = std.f64.min(span.1, std.f64.max(from + 1.0, std.f64.floor((n.start + n.length - left) * zoom) - 1.0))
-        from = std.f64.max(from, done[key])
+        let (begun, end, narrow) = runs[key]
+        from = std.f64.max(from, end)
         if to <= from { continue }
-        block(mut v, from, std.f64.floor(above + (high - n.pitch).to_f64() * each), to - from, thick, ink)
-        done[key] = to
+        let thin = n.length * zoom < 1.0
+        if end > begun && from <= end + if thin && narrow { 1.0 } else { 0.0 } {
+            runs[key] = (begun, to, thin)
+            continue
+        }
+        block(mut v, begun, std.f64.floor(above + (high - n.pitch).to_f64() * each), end - begun, thick, ink)
+        runs[key] = (from, to, thin)
+    }
+    for key in low.to_u64()..high.to_u64() + 1 {
+        block(mut v, runs[key].0, std.f64.floor(above + (high.to_u64() - key).to_f64() * each), runs[key].1 - runs[key].0, thick, ink)
     }
 }
 

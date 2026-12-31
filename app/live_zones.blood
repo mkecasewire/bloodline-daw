@@ -11,10 +11,31 @@ priv const RESONANCE_DB: f64 = 24.082399653118497
 // The zones of a strip that sound, by number.
 fn layered_zones(strip: ableton.Strip) -> Vec<u64> { [i for i in 0..strip.zones.len() if !strip.zones[i].mute] }
 
-// Gives the track all its recordings that are there. False, and no change, if there are not several, or none is there.
+// The sampler uses octaves for the filter, semitones for pitch, seconds for both envelopes.
+fn sampler_moves(mut d: session.Device, z: ableton.Zone) {
+    if z.filter_move.semitones < 0.0 && z.cutoff == 0.0 {
+        set_value(mut d, catalog.SAMPLER_FILTER.to_u64(), z.filter.kind.to_f64())
+        set_value(mut d, catalog.SAMPLER_CUTOFF.to_u64(), 20000.0)
+    }
+    for (at, e, unit) in [(catalog.SAMPLER_FILTER_AMOUNT, z.filter_move, 12.0f64), (catalog.SAMPLER_PITCH_AMOUNT, z.pitch_move, 1.0)] {
+        if e.semitones == 0.0 { continue }
+        let values = [e.semitones / unit, e.attack, e.decay, e.sustain, e.release]
+        for i in 0..values.len() { set_value(mut d, at.to_u64() + i, values[i]) }
+    }
+}
+
+fn kept_sweep(z: ableton.Zone, x: str) -> bool {
+    x == "the filter envelope" && z.filter_move.semitones != 0.0 || x == "the pitch envelope" && z.pitch_move.semitones != 0.0
+}
+
+// A single recording stays in the sampler unless it needs the extra modulation of the sampled instrument.
 fn add_zones(mut out: LiveDevices, set: ableton.Set, strip: ableton.Strip, found: Option<ableton.Device>, notes: [ableton.NoteClip], ids: [u32]) -> bool {
     let all = layered_zones(strip)
-    if all.len() < 2 { return false }
+    if all.is_empty() { return false }
+    if all.len() == 1 {
+        let z: view ableton.Zone = strip.zones[all[0]]
+        if z.sway.rate == 0.0 && z.filter.velocity == 0.0 && z.filter.drive == 0.0 { return false }
+    }
     let samples: Vec<u32> = []
     let there: Vec<(u64, u64)> = []
     let away: Vec<str> = []
@@ -83,11 +104,9 @@ fn add_zones(mut out: LiveDevices, set: ableton.Set, strip: ableton.Strip, found
     for (i, _) in there {
         let z: view ableton.Zone = strip.zones[i]
         for x in z.lost {
-            if x == "the filter envelope" && z.filter_move.semitones != 0.0 || x == "the pitch envelope" && z.pitch_move.semitones != 0.0 { continue }
+            if kept_sweep(z, x) || x == "the LFO" && z.sway.rate > 0.0 || x == "the drive of the filter" && z.filter.drive > 0.0 ||
+                x == "the filter that opens with stronger notes" && z.filter.velocity != 0.0 { continue }
             if !lost.contains(x) { lost.push(x.clone()) }
-        }
-        for (gone, what) in [(z.reversed, "playing backwards"), (z.one_voice && z.glide > 0.0, "the glide"), (z.loop_fade > 0.0 && z.loop_end > z.loop_start, "the crossfade of loops")] {
-            if gone && !lost.contains(what) { lost.push(what.clone()) }
         }
         if !stretch_of(z, notes).0.is_empty() && only_key(z, notes).is_none() { stretched = true }
     }
@@ -121,18 +140,33 @@ priv fn zone_pieces(z: ableton.Zone, recording: u64, notes: [ableton.NoteClip], 
     let root = if z.per_key == 1.0 { std.f64.round(low - z.semitones + baked) } else { low }
     // A new note stops those of its group, or all of a device with one voice.
     let group: i64 = if z.choke != 0 { z.choke.to_i64() } else if z.one_voice { 1000 + z.device.to_i64() } else { 0 }
-    let works = z.cutoff > 0.0 || z.filter_move.semitones < 0.0
+    let works = z.cutoff > 0.0 || z.filter_move.semitones < 0.0 || z.filter.velocity != 0.0 || z.sway.cutoff != 0.0 || z.filter.drive > 0.0
+    // Full strength reaches the knob's cutoff. A softer note can close it by up to six octaves.
+    let velocity = 7200.0 * z.filter.velocity
+    let cutoff = if z.cutoff > 0.0 { z.cutoff } else { 20000.0 }
+    let lfos: Vec<multisample.Lfo> = []
+    if z.sway.rate > 0.0 {
+        lfos.push(multisample.Lfo {
+            rate: z.sway.rate, pitch: z.sway.pitch * 100.0, cutoff: z.sway.cutoff * 7200.0, volume: z.sway.volume * 12.0
+        })
+    }
+    let fade = stretched_place(map, z.loop_start + z.loop_fade) - stretched_place(map, z.loop_start)
+    let backwards: Option<u64> = if z.reversed { .Some(zone_place(map, z.file.seconds)) } else { .None }
+    let (start, end) = zone_span(map, z.from, if loops { z.loop_end } else { z.to }, backwards)
+    let (loop_start, loop_end) = if loops { zone_span(map, z.loop_start, z.loop_end, backwards) } else { (0u64, 0u64) }
     let made = multisample.Zone {
         recording, root, tune: (z.semitones - baked + (root - low) * z.per_key) * 100.0, key_track: z.per_key * 100.0
-        start: zone_place(map, z.from), end: .Some(zone_place(map, if loops { z.loop_end } else { z.to }))
+        start, end: .Some(end)
         loop_kind: if whole { .OneShot } else if loops { .Always } else { .Off }
-        loop_start: .Some(zone_place(map, z.loop_start)), loop_end: .Some(zone_place(map, z.loop_end))
+        loop_start: .Some(loop_start), loop_end: .Some(loop_end)
+        reversed: z.reversed, glide: if z.one_voice { z.glide } else { 0.0 }, drive: z.filter.drive, lfos
+        loop_fade: if loops { std.f64.clamp(fade, 0.0, 1000.0) } else { 0.002 }
         pan: z.pan, velocity_depth: z.velocity, velocity_curve: 1.0, group, stopped_by: group
         amp: multisample.Envelope { attack: z.attack, decay: z.decay, sustain: z.sustain, release: z.release }
         filter: if works {
             .Some(multisample.Filter {
                 kind: match z.filter.kind { 2 => .Band2, 3 => if z.filter.steep { .High4 } else { .High2 }, 4 => .Notch2, _ => if z.filter.steep { .Low4 } else { .Low2 } }
-                cutoff: if z.cutoff > 0.0 { z.cutoff } else { 20000.0 }, resonance: z.filter.resonance * RESONANCE_DB
+                cutoff: std.f64.clamp(cutoff * std.f64.exp2(-velocity / 1200.0), 1.0, 100000.0), velocity, resonance: z.filter.resonance * RESONANCE_DB
                 depth: z.filter_move.semitones * 100.0, envelope: sweep_line(z.filter_move), key_track: z.filter.key * 100.0
             })
         } else { .None }
@@ -147,6 +181,16 @@ priv fn zone_pieces(z: ableton.Zone, recording: u64, notes: [ableton.NoteClip], 
         }
     }
     out
+}
+
+// A backwards player counts both boundaries from the end of the stretched recording.
+priv fn zone_span(map: [f64], from: f64, to: f64, backwards: Option<u64>) -> (u64, u64) {
+    let start = zone_place(map, from)
+    let end = zone_place(map, to)
+    if backwards is .Some(length) {
+        return (length - std.num.min(length, end), length - std.num.min(length, start))
+    }
+    (start, end)
 }
 
 // A place in a stretched recording, in frames.

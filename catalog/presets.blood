@@ -214,7 +214,11 @@ pub fn preset_count(kind: u32) -> u32 {
         DRUM_BUS => DRUM_BUS_SOUNDS.len().to_u32()
         GRAINS => GRAINS_SOUNDS.len().to_u32()
         DISTORTION => DISTORTION_SOUNDS.len().to_u32()
+        LIVE_CLEAN => CLEAN_SOUNDS.len().to_u32()
         VOWEL => VOWEL_SOUNDS.len().to_u32()
+        VOLUME_SHAPE => VSHAPE_SOUNDS.len().to_u32()
+        DOUBLER => DOUBLER_SOUNDS.len().to_u32()
+        MAKE_ROOM => MAKE_ROOM_SOUNDS.len().to_u32()
         CLIPPER => CLIPPER_SOUNDS.len().to_u32()
         SURROUND_WIDTH => WIDTH_SOUNDS.len().to_u32()
         SOFTEN => SOFTEN_SOUNDS.len().to_u32()
@@ -232,6 +236,7 @@ pub fn preset_count(kind: u32) -> u32 {
         PHASEBEND => PHASE_SOUNDS
         ADDITIVE => ADDITIVE_SOUNDS.len().to_u32()
         TRANSITIONS => TRANSITION_SOUNDS
+        DRONE => DRONE_SOUNDS.len().to_u32()
         CHOIR => VOICES_SOUNDS
         WINDS => WINDS_PRESETS.len().to_u32()
         REEDBOX => REEDBOX_SOUNDS.len().to_u32()
@@ -290,6 +295,7 @@ pub fn preset(kind: u32, index: u32) -> Option<Preset> {
         let p = SHIFTER_SOUNDS[i]
         return .Some(Preset { name: p.name.clone(), values: p.values[0..p.values.len()].to_vec() })
     }
+    if kind == LIVE_CLEAN { return .Some(clean_sound(i)) }
     if kind == RESONATORS {
         let p = RESONATORS_SOUNDS[i]
         return .Some(filled(RESONATORS, p.name, p.values, []))
@@ -322,6 +328,14 @@ pub fn preset(kind: u32, index: u32) -> Option<Preset> {
         let p = DISTORTION_SOUNDS[i]
         return .Some(Preset { name: p.name.clone(), values: p.values[0..p.values.len()].to_vec() })
     }
+    if kind == DOUBLER {
+        let p = DOUBLER_SOUNDS[i]
+        return .Some(Preset { name: p.name.clone(), values: p.values[0..p.values.len()].to_vec() })
+    }
+    if kind == MAKE_ROOM {
+        let p = MAKE_ROOM_SOUNDS[i]
+        return .Some(Preset { name: p.name.clone(), values: p.values[0..p.values.len()].to_vec() })
+    }
     if kind == SURROUND_WIDTH {
         let p = WIDTH_SOUNDS[i]
         return .Some(Preset { name: p.name.clone(), values: p.values[0..p.values.len()].to_vec() })
@@ -333,6 +347,10 @@ pub fn preset(kind: u32, index: u32) -> Option<Preset> {
     if kind == SOFTEN {
         let p = SOFTEN_SOUNDS[i]
         return .Some(Preset { name: p.name.clone(), values: p.values[0..p.values.len()].to_vec() })
+    }
+    if kind == VOLUME_SHAPE {
+        let p = VSHAPE_SOUNDS[i]
+        return .Some(filled(VOLUME_SHAPE, p.name, p.values, []))
     }
     if kind == CLIPPER {
         let p = CLIPPER_SOUNDS[i]
@@ -357,6 +375,10 @@ pub fn preset(kind: u32, index: u32) -> Option<Preset> {
     }
     if kind == ADDITIVE {
         let p = ADDITIVE_SOUNDS[i]
+        return .Some(Preset { name: p.name.clone(), values: p.values[0..p.values.len()].to_vec() })
+    }
+    if kind == DRONE {
+        let p = DRONE_SOUNDS[i]
         return .Some(Preset { name: p.name.clone(), values: p.values[0..p.values.len()].to_vec() })
     }
     if kind == STRINGS {

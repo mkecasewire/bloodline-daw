@@ -224,7 +224,7 @@ pub fn draw_cell_details(mut v: ui.View<Msg>, m: Model) {
                 }
                 v.space()
                 v.row("bottom", ui.Box { h: px(26.0) }) { mut v =>
-                    value_button(mut v, "follows", "What follows this cell", "What follows…", if x.then.is_some() { .On } else { .Plain }, 100.0, 26.0, ui.Font.aligned(11.0, 0, .Center), Msg.Launcher { act: .Follow { act: .Open { row: false } } })
+                    value_button(mut v, "follows", "How this cell starts and what follows", "Start / follow…", if x.then.is_some() { .On } else { .Plain }, 100.0, 26.0, ui.Font.aligned(11.0, 0, .Center), Msg.Launcher { act: .Follow { act: .Open { row: false } } })
                     v.space()
                     button(mut v, "close", "Close", .Plain, 80.0, 26.0, false, Msg.Escape)
                 }

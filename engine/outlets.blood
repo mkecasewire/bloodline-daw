@@ -8,6 +8,8 @@ priv struct Outlet {
     place: u32 = OUTLET_OFF
     /// Frames it comes later than it is heard.
     later: u64 = 0
+    /// The outside device receiving a live side input, or zero for keys.
+    target: u64 = 0
     line: Line = Line {}
     now_l: [f32; 64] = [0.0; 64]
     now_r: [f32; 64] = [0.0; 64]
@@ -24,16 +26,29 @@ pub const OUTLET_OFF: u32 = 0
 pub const BEFORE_LEVEL: u32 = 1
 pub const AFTER_LEVEL: u32 = 2
 
+// The sixteen recording outlets and two meter views do not compete with live inputs.
+// The last argument of bl_outlet is the receiving bus device for these outlets.
+priv const FIRST_SIDE: u64 = MAX_OUTLETS + MAX_VIEWS
+priv const BEFORE_FX: u32 = 3
+priv const AFTER_FX: u32 = 4
+
 /// Has an outlet, by its number from 0, give the sound of a track, or of the main track for 0. It comes in the frame in
 /// which it is heard, or `later` frames after that, up to a second. The metronome is not in it. False for a bad number.
 /// Allocates.
 pub fn Engine.set_outlet(mut e: Engine, number: u64, source: u32, place: u32, later: u32) -> bool {
-    number < MAX_OUTLETS && e.place_outlet(number, source, place, later)
+    if number >= FIRST_SIDE && number < FIRST_SIDE + MAX_OUTLETS {
+        if place != OUTLET_OFF && place != BEFORE_FX && place != AFTER_FX { return false }
+        if !e.place_outlet(number, source, place, 0) { return false }
+        if e.outlets[number].target != later.to_u64() { e.outlets[number].line.clear() }
+        e.outlets[number].target = later.to_u64()
+        return true
+    }
+    number < MAX_OUTLETS && place <= AFTER_LEVEL && e.place_outlet(number, source, place, later)
 }
 
 /// The same for any number. Those from `MAX_OUTLETS` on belong to the Meters panel.
 fn Engine.place_outlet(mut e: Engine, number: u64, source: u32, place: u32, later: u32) -> bool {
-    if place > AFTER_LEVEL || later.to_f64() > e.rate { return false }
+    if place > AFTER_FX || later.to_f64() > e.rate { return false }
     if e.outlets.len() <= number { e.outlets.reserve(number + 1 - e.outlets.len()) }
     while e.outlets.len() <= number { e.outlets.push(Outlet {}) }
     let same = e.outlets[number].place == place && e.outlets[number].source == source.to_u64()
@@ -80,11 +95,22 @@ fn Engine.begin_outlet_run(mut e: Engine) {
     }
 }
 
+// The same point as feed_keys, before the first effect, regardless of the fader.
+fn Engine.fill_side_inputs(mut e: Engine, index: u64, n: u64) {
+    for k in FIRST_SIDE..e.outlets.len() {
+        if e.outlets[k].place != BEFORE_FX || e.outlets[k].source != e.current.strips[index].id { continue }
+        for i in 0..n {
+            e.outlets[k].now_l[i] = finite_level(e.mix_l[i])
+            e.outlets[k].now_r[i] = finite_level(e.mix_r[i])
+        }
+    }
+}
+
 /// Takes the sound of a strip, which is in the scratch buffers and has been through its effects.
 fn Engine.fill_outlets(mut e: Engine, index: u64, n: u64) {
     let id = e.current.strips[index].id
     for k in 0..e.outlets.len() {
-        if e.outlets[k].place == OUTLET_OFF || e.outlets[k].source != id { continue }
+        if e.outlets[k].place == OUTLET_OFF || e.outlets[k].place == BEFORE_FX || e.outlets[k].source != id { continue }
         let after = e.outlets[k].place == AFTER_LEVEL
         // Copies: `route` moves the real ones.
         let s: view Strip = e.current.strips[index]
@@ -115,6 +141,22 @@ fn Engine.pass_outlets(mut e: Engine, at: u64, n: u64) {
     for k in 0..e.outlets.len() {
         if e.outlets[k].place == OUTLET_OFF { continue }
         let source = e.outlets[k].source
+        // A stream wants the input of this render, not the delayed speaker mix.
+        // Match any earlier side input to the receiving device's input latency.
+        if k >= FIRST_SIDE {
+            let target = e.outlets[k].target
+            let wait = 0u64
+            if target != 0 && e.current.plan.devices.view_of().find_index({ d => d.id == target }) is .Some(d)
+                && e.current.strips.view_of().find_index({ s => s.id == source }) is .Some(i) {
+                let end = e.current.done[i]
+                let here = if e.outlets[k].place == BEFORE_FX {
+                    std.u64.saturating_sub(end, chain_latency(e.current.strips[i].chain, e.current.lags))
+                } else { end }
+                wait = std.num.min(MAX_DELAY, std.u64.saturating_sub(e.current.late[d], here))
+            }
+            e.outlets[k].pass(at, wait, n)
+            continue
+        }
         // A strip is done before its sound has been through what follows.
         let wait = if source == 0 { 0u64 } else if e.current.strips.view_of().find_index({ s => s.id == source }) is .Some(i) {
             heard_after(e.current, i)

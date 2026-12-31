@@ -83,6 +83,8 @@ priv struct PluginRow {
     track: u32
     // The sound of a track goes only into those of a higher level, and is followed only from there.
     level: u32
+    // For opening order only. Plugin input is deliberately at full level.
+    muted: bool = false
     // Whether it is a group, a return or the main track, which other tracks run into.
     bus: bool
     plugin: str
@@ -99,6 +101,7 @@ priv struct PluginRow {
     sound: u32
     // The track it listens to, 0 for none.
     key: u32
+    before: bool
     // Its track plays a render, so only cells need it.
     frozen: bool
 }
@@ -228,12 +231,17 @@ pub fn Session.set_cycle(mut s: Session, cell: u32, device: u32, sample: u32, se
     true
 }
 
+/// The ordinary tracks with a plugin in use. A launcher holds thousands of cells on few tracks, so look here before asking
+/// about each cell.
+pub fn Session.plugin_tracks(s: Session) -> Vec<u32> { [t.id for t in s.p.tracks if last_plugin(s.p, t.id).is_some()] }
+
 /// The cells on tracks with plugins as JSON, in the order of the project.
 pub fn Session.plugin_cells(s: Session) -> str {
     let rows: Vec<CellRow> = []
+    let tracks = s.plugin_tracks()
     for c in s.p.cells {
         let .Some(x) = c.clip else { continue }
-        if last_plugin(s.p, c.track).is_none() { continue }
+        if !tracks.contains(c.track) { continue }
         let playing = if s.pace > 0.0 { s.pace } else { s.p.bpm.start() }
         let row = row_tempo(s.p, c.row)
         let preferred = if row > 0.0 { row } else { playing }
@@ -331,6 +339,11 @@ pub fn Session.plugin_list(s: Session) -> str {
     let rows: Vec<PluginRow> = []
     for t in s.p.tracks { if !t.plays_frozen(s.p.bpm) || has_cells(s.p, t.id) { list_plugins(s, t.id, track_devices(t), mut rows) } }
     list_plugins(s, 0, s.p.main_effects, mut rows)
+    if rows.is_empty() { return "[]" }
+    let audible = heard(s.p, targets(s.p))
+    for i in 0..rows.len() {
+        if track_index(s.p, rows[i].track) is .Some(place) { rows[i].muted = !audible[place] }
+    }
     if !rows.view_of().any({ r => r.instrument }) { return std.json.encode(rows) }
     for w in wheel_rows(s.lists, s.p, Take {}) {
         let id = s.p.tracks[w.track].id
@@ -358,7 +371,7 @@ priv fn list_plugins(s: Session, track: u32, chain: Vec<Device>, mut rows: Vec<P
                 for q in l.points { points.push(beats_to_seconds(q.beat, s.p.bpm)); points.push(q.value) }
                 moves.push(MoveRow { setting: l.param, points })
             }
-            rows.push(PluginRow { device: d.id, track, level, bus, key: d.key, frozen: s.track(track) is .Some(t) && t.plays_frozen(s.p.bpm) && !has(s.awake, track), plugin: x.active_id(), instrument, name: x.name.clone(), stamp, moves, end, sound })
+            rows.push(PluginRow { device: d.id, track, level, bus, key: d.key, before: d.key_before, frozen: s.track(track) is .Some(t) && t.plays_frozen(s.p.bpm) && !has(s.awake, track), plugin: x.active_id(), instrument, name: x.name.clone(), stamp, moves, end, sound })
         }
     }
 }

@@ -18,6 +18,8 @@ function standIns() {
     }
   }
   const { mediaDevices } = navigator
+  // Firefox can run this script in a blank document before opening the app.
+  if (!mediaDevices) return
   mediaDevices.enumerateDevices = async () => [
     { kind: 'audioinput', deviceId: 'm', label: 'Microphone' },
     { kind: 'audiooutput', deviceId: 'default', label: 'Speakers' },
@@ -130,6 +132,16 @@ test('a dropped folder brings its sounds, also from the folders in it', async ({
   await press(page, 'Dismiss')
 })
 
+test('shortcuts still work after a right-click on Dismiss', async ({ page }) => {
+  await choose(page, () => press(page, 'Import audio'), { name: 'Read me.txt', mimeType: 'text/plain', buffer: Buffer.from('Hello') })
+  await expect(page.locator('#error')).not.toHaveText('')
+  await page.locator('#dismiss').click({ button: 'right' })
+  await page.keyboard.press('Control+k')
+  await expect(page.getByRole('textbox', { name: 'Find a command, track, clip or audio file' })).toBeFocused()
+  await page.keyboard.press('Escape')
+  await press(page, 'Dismiss')
+})
+
 test('recording round a loop gives takes to choose from', async ({ page }) => {
   await choose(page, () => press(page, 'Import audio'), { name: 'Bar.wav', mimeType: 'audio/wav', buffer: wav(1) })
   await stored(page, (p) => p.clips.length === 1)
@@ -226,4 +238,55 @@ test('a DAWproject file takes the sound along, and opens as a new song', async (
   await press(page, 'Import')
   const [before, after] = [await stored(page, (p) => p), await stored(page, (p) => p.clips.length === 1 && p, 'current:2')]
   expect(after.clips.map((c) => [c.start, c.dur])).toEqual(before.clips.map((c) => [c.start, c.dur]))
+})
+
+test('a sampled copy keeps the synth and puts its recordings below it', async ({ page }) => {
+  await press(page, 'Add instrument track')
+  await command(page, 'Make a sampled copy of the instrument…')
+  await press(page, 'Record every 6 semitones')
+  await press(page, 'Velocities 1 velocities')
+  await press(page, 'Make the copy')
+  const [original, copy] = await stored(page, (p) => p.tracks.length === 2 && p.tracks)
+  expect(original.mute).toBe(true)
+  expect(copy.name).toBe(original.name + ' (sampled)')
+  expect(copy.instrument.samples.length).toBeGreaterThan(0)
+  await page.keyboard.press('Control+z')
+  await stored(page, (p) => p.tracks.length === 1 && !p.tracks[0].mute)
+})
+
+test('Ctrl plus and minus zoom the clip without resizing the browser page', async ({ page }) => {
+  await choose(page, () => press(page, 'Import audio'), { name: 'Bar.wav', mimeType: 'audio/wav', buffer: wav(2) })
+  const clip = page.getByRole('button', { name: /, audio clip on / }).first()
+  const width = async () => (await clip.boundingBox()).width
+  const viewport = () => page.evaluate(() => [innerWidth, devicePixelRatio])
+  const before = await width()
+  const size = await viewport()
+  await page.keyboard.press('Control+Shift++')
+  await expect.poll(width).toBeGreaterThan(before)
+  expect(await viewport()).toEqual(size)
+  const wide = await width()
+  await page.keyboard.press('Control+-')
+  await expect.poll(width).toBeLessThan(wide)
+  expect(await viewport()).toEqual(size)
+})
+
+test('dropping two recordings makes one instrument instead of arrangement clips', async ({ page }) => {
+  await command(page, 'New instrument from recordings…')
+  await expect(control(page, 'Choose file…')).toBeAttached()
+  await page.evaluate((sounds) => {
+    const dataTransfer = new DataTransfer()
+    for (const [name, data] of Object.entries(sounds)) {
+      const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0))
+      dataTransfer.items.add(new File([bytes], name, { type: 'audio/wav' }))
+    }
+    const event = new DragEvent('drop', { bubbles: true, cancelable: true, clientX: 700, clientY: 300, dataTransfer })
+    document.elementFromPoint(700, 300).dispatchEvent(event)
+  }, {
+    'Bell A4.wav': wav(0.25).toString('base64'),
+    'Bell A3.wav': wav(0.25, 1, (i) => 0.25 * Math.sin((2 * Math.PI * 220 * i) / RATE)).toString('base64'),
+  })
+  const project = await stored(page, (p) => p.tracks[0]?.instrument?.samples?.length && p)
+  expect(project.clips).toHaveLength(0)
+  expect(project.tracks).toHaveLength(1)
+  expect(new Set(project.tracks[0].instrument.samples).size).toBe(2)
 })

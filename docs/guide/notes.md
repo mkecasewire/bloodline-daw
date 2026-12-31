@@ -182,7 +182,8 @@ Choose **Off** to work freely, or hold **Alt** to ignore the grid during a drag.
 **Quantise** moves the starts of selected notes towards the grid. With nothing
 selected it works on the whole clip. Pick a grid first. Preview **50%**, **75%**
 or **100%**. At 100% the starts land on the lines. Check whether any notes
-would merge. Choose **Apply** to keep the result or **Cancel** to go back.
+would merge. If the clip has pitch bend, modulation or pressure, **With bends** moves those curves
+with their notes. Choose **Apply** to keep the result or **Cancel** to go back.
 
 Open **C major** to choose a root on the left or a scale on the right. Reopen
 the menu to change the other one. Either choice turns on **Scale**. Notes you
@@ -299,6 +300,10 @@ exactly in time.
 **1/8** and **1/16** choose how finely the groove divides a bar. Your notes keep their own small differences. Opening the panel
 again changes the last groove instead of adding to it, as long as you have not edited the clips since.
 
+A recording that [follows the tempo](time.md) needs no cuts. Select it alone and choose **Time › Groove…**. Between the steps it is
+stretched a little, so you hear it only after **Use groove**. **Timing** and **Chance** work as for notes, and its loudness stays. A
+second groove adds to the first one, so undo that before you try another.
+
 To swing only some notes, select them in the note editor first and choose **Change notes…**, then **Groove…**. The panel says how
 many notes it changes. All others stay exactly as they are, and a moved note stops short of them.
 
@@ -387,6 +392,9 @@ that would start past the end stay out. Editing a copied clip leaves the origina
    **Pressure** does is [up to the instrument](playing.md).
 3. To correct a bend that went too far, drag its point back, or select it and type a value at the lower left.
    **Delete** removes the selected points.
+4. Drag the round handle in the middle of a line to [bend it](automation.md). Double-click the handle to make it straight.
+5. To use a curve again, select its time and press **Ctrl+C**. Open another clip, choose a strip and press
+   **Ctrl+V**. It goes to the start marker if that lies in the clip, or else to the clip's beginning.
 
 Press **D** to draw freely and **V** to go back to points. **Shift+drag** selects time, and **Alt** ignores the
 grid. What you recorded with the wheels or the pressure of a keyboard shows here too. The curves stay with the clip when you
@@ -416,12 +424,25 @@ it to write a bass line against the chords. You cannot select or change them by 
   that track, or click a name to go over to its notes.
 - If the other parts are higher or lower than what you see, scroll up or down.
 
-## Compare clips and switch panels
+## Edit several clips together
 
-Shift+click several note clips' name strips. Press **Enter** or right-click and choose
-**Notes › Edit notes**. Under **Clips in view**, choose the clip to edit. The other notes
-appear faintly. Use **more clips** to cycle through a long list. Clips of the same track stand
-in a row: click in any of them to change its notes.
+A chord part and its bass line often belong together. Shift+click the name strips of several note clips, on one track or on
+several, and press **Enter** or right-click and choose **Notes › Edit notes**. All of them open, each in its own colour, at
+their place in the song.
+
+- **Clips in view** lists them. The lit one is active: new notes go there, and its notes are solid while the others are
+  faint. Click another name, or a note of that clip, to make it active. **more clips** goes through a long list.
+- **Shift+click**, a box or **Ctrl+A** selects notes of all clips. Move them, copy them, delete them, quantise them, or change their
+  length and velocity: every clip changes, and one **Ctrl+Z** takes it all back. Notes stop at the ends of their clips.
+- Copied notes go back into the clips they came from, at the start marker. If one of those is not open, all go
+  into the active clip.
+- With **Draw** on, you can write over the notes of a clip on another track.
+- **Ctrl+Left** and **Ctrl+Right** go from note to note through all clips. A screen reader says which clip a note is in.
+- [Linked copies](arrangement.md) change together. Only one of them shows what is selected.
+
+**Change notes…**, the wheels and **Play only one** work on the active clip.
+
+## Switch panels
 
 **+ New note clip** starts a clip at the marker if there's room. You can also
 right-click a track name and choose **New note clip** there.
@@ -441,15 +462,24 @@ Choose **Import › Import MIDI** in the project menu to place notes at the star
 or [drop a MIDI file](files.md) on the timeline. Each imported part starts on
 its own track at about −6 dB. Double-click a clip to edit the notes.
 
-Choose **Finish and share › Export MIDI** in the project menu for the whole song.
+Choose **Save and send › Export MIDI** in the project menu for the whole song.
 To [export just one part](export.md), right-click a track name or selected note clips.
+
+## Read and print sheet music
+
+Choose **Save and send › Show as sheet music** in the project menu. If the song is playing, a blue strip marks the
+current bar. Choose **Full score** or a single part, pick A4 or Letter and zoom in to read. The zoom only changes the screen.
+**Print…** and **Save as PDF…** open the browser's print dialog. Choose your printer or the PDF destination there.
+
+Bloodline shows the written notes, lyrics, simple chord names and dynamics. Chord names are guesses from notes struck
+together on a staff. Dense passages can crowd the page. Use the MusicXML file below to refine the layout in a notation editor.
 
 ## Save notes as sheet music
 
 Bloodline can save notes as a `.musicxml` file (MusicXML 4.0) that notation programs such as MuseScore,
 Dorico, Finale or Sibelius can open.
 
-- Click the project name at the top left and choose **Finish and share › Export sheet music** to save the whole song, with each
+- Click the project name at the top left and choose **Save and send › Export sheet music** to save the whole song, with each
   track that has notes as a part.
 - Open a track's menu and choose **Export › Export sheet music** to save that track on its own.
 - Select one or more note clips, right-click them and choose **Notes › Export sheet music** to save just those clips.
@@ -457,3 +487,18 @@ Dorico, Finale or Sibelius can open.
 The file carries the name of the song, its tempo and time signature, and writes drum tracks on a percussion
 staff. After saving, the status bar tells you which key signature was chosen and whether any timing or
 voices were simplified. If there are no notes to export, the status bar says so and no file is saved.
+
+Open the track menu and choose **Export › Sheet music settings…** to choose **Notes**, **Tablature**,
+**Both** or **Drums**. Close the panel and choose another track to set up a whole band. These choices
+last until you close the song. They also apply when you export selected clips.
+
+- For tablature choose a six- or seven-string guitar, drop D, or a four- or five-string bass. The
+  strings run from low to high. Use **+** and **−** to tune each one by semitones. Bloodline tries
+  open strings and nearby frets, up to fret 24. The status bar names pitches it could not fit.
+  Choose **Both** to keep the full notes above the tablature.
+- **Drums** puts the kick low on the staff, with crosses for cymbals. Use the General MIDI drum keys.
+- **Chord names for the song** puts the chords that Bloodline finds in the notes above the first staff.
+  This switch affects the whole export.
+- If the notepad holds just the words of the song, turn on **Use the notepad as lyrics here** on one
+  track. Each new note or chord gets the next word, starting at the beginning of the export. Leave this
+  off to keep your notes to yourself.

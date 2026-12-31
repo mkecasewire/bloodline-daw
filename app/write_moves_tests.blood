@@ -231,3 +231,170 @@ test "a plugin's knob held round a loop writes both ends, and one held at the st
     assert !r.m.is_writing() && value(r, of, 7.8) == 0.75 && value(r, of, 4.1) == 0.75 && value(r, of, 6.9) == 0.25
     assert !r.m.turn_knob(of, .Move, 0.5) && r.m.turn_knob(of, .Release, 0.5) && value(r, of, 7.8) == 0.75
 }
+
+// Takes the fader of a track in the mixer by its handle and gives where that is.
+priv fn Rig.take_fader(mut r: Rig, name: str, id: u32) -> (f64, f64) {
+    let (x, y, w, h) = r.control(name)
+    let at = y + FADER_PAD + (h - 2.0 * FADER_PAD) * (1.0 - fader_at(r.m.knob(.Volume { id })))
+    r.press(0, x + w * 0.39, at)
+    (x + w * 0.39, at)
+}
+
+test "with Stay the last value goes on round a loop and over a jump until the song stops" {
+    let r = Rig.new()
+    let a = r.m.song.project().tracks[0].id
+    let of = volume_of(a)
+    assert r.m.song.set_lane_points(of, [session.Point { beat: 0.0, value: 1.0 }])
+    assert r.m.song.set_loop(4.0, 8.0) && r.m.song.set_loop_on(true)
+    let before = r.m.song.save()
+    r.m.write_as(.Stay)
+    let (x, y, w, h) = r.control("A volume")
+    r.write_from(6.0)
+    r.press(0, x + w * 0.4, y + h - 4.0)
+    r.wait(10)
+    r.lift(0, x + w * 0.4, y + h - 4.0)
+    let v = r.m.knob(.Volume { id: a })
+    // Nothing is in the hand any more, and the value holds while the song goes round the loop.
+    assert v < 0.9 && r.m.rests(of) && !r.m.is_writing() && r.m.song.save() == before
+    r.wait(95)
+    assert r.m.playhead() > 7.0 && r.m.knob(.Volume { id: a }) == v && heard_gain(r, 0) == v
+    let _ = r.m.song.set_loop_on(false)
+    r.m.place(session.beats_to_seconds(20.0, r.m.bpm()), true)
+    r.wait(60)
+    let to = r.m.playhead()
+    // Taken again and given up with Escape, only the second move is forgotten.
+    r.press(0, x + w * 0.1, y + h - 4.0)
+    r.wait(5)
+    r.m.cancel_drag()
+    r.wait(2)
+    r.halt()
+    assert !r.m.rests(of) && r.m.moves.held.is_empty()
+    for beat in [4.1f64, 7.0, 7.9, 20.1, to - 0.1] { assert std.f64.abs(value(r, of, beat) - v) < 0.001 }
+    for beat in [3.9f64, 8.6, 15.0, 19.9, to + 1.0] { assert std.f64.abs(value(r, of, beat) - 1.0) < 0.001 }
+    let _ = r.m.song.set_loop_on(true)
+    r.key(CTRL, 122.0)
+    r.key(CTRL, 122.0)
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == before
+}
+
+test "a key and a mere click keep to the way of writing" {
+    let r = Rig.new()
+    let a = r.m.song.project().tracks[0].id
+    let of = volume_of(a)
+    r.m.write_as(.Stay)
+    r.write_from(1.0)
+    r.m.nudge(.Volume { id: a }, false)
+    let v = r.m.knob(.Volume { id: a })
+    r.wait(90)
+    assert r.m.rests(of) && r.m.knob(.Volume { id: a }) == v
+    // Another way writes what there is until now.
+    r.m.write_as(.Trim)
+    assert r.m.moves.held.is_empty() && std.f64.abs(value(r, of, 2.0) - v) < 0.001
+    let had = points_of(r, of)
+    r.m.nudge(.Volume { id: a }, true)
+    r.m.nudge(.Volume { id: a }, true)
+    r.wait(40)
+    assert points_of(r, of) != had && std.f64.abs(20.0 * std.f64.log10(value(r, of, 4.2) / v) - 2.0) < 0.12
+}
+
+// A bend from -20 dB at beat 4 to 0 dB at beat 8.
+priv const RISE: [session.Point; 2] = [session.Point { beat: 4.0, value: 0.1, bend: 0.3 }, session.Point { beat: 8.0, value: 1.0, bend: 0.0 }]
+priv fn rise(beat: f64) -> f64 { RISE[0].towards(RISE[1], beat) }
+
+test "a trim raises the lane by what the fader moves, also round a loop, and is one step to undo" {
+    let r = Rig.new()
+    let a = r.m.song.project().tracks[0].id
+    let of = volume_of(a)
+    // A bent rise from -20 dB to 0 dB within the loop.
+    let lane = [session.Point { beat: 0.0, value: 0.1 }, RISE[0], RISE[1]]
+    assert r.m.song.set_lane_points(of, lane) && r.m.song.set_loop(4.0, 8.0) && r.m.song.set_loop_on(true)
+    r.press_button("Mixer")
+    r.m.write_as(.Trim)
+    r.write_from(6.0)
+    let before = r.m.song.save()
+    let (x, y) = r.take_fader("A level", a)
+    r.move_to(0, x, y + 20.0)
+    r.wait(1)
+    let factor = r.m.knob(.Volume { id: a }) / rise(r.m.playhead())
+    assert factor < 0.9 && factor > 0.2
+    // The fader goes on with the lane while it is held, and that is what sounds.
+    for _ in 0..4 {
+        r.wait(25)
+        let now = r.m.knob(.Volume { id: a })
+        assert std.f64.abs(now / rise(r.m.playhead()) - factor) < 0.001 && heard_gain(r, 0) == now
+    }
+    let to = r.m.playhead()
+    assert to > 4.0 && to < 5.9
+    r.lift(0, x, y + 20.0)
+    // Within 0.1 dB of the old curve, lowered by one factor.
+    for i in 0..40 {
+        let beat = 4.0 + i.to_f64() / 10.0
+        let want = if beat < to || beat > 6.1 { factor } else if beat > to + 0.45 && beat < 5.9 { 1.0 } else { continue }
+        assert std.f64.abs(20.0 * std.f64.log10(value(r, of, beat) / (rise(beat) * want))) < 0.11
+    }
+    assert value(r, of, 3.0) == 0.1 && value(r, of, 9.0) == 1.0
+    let n = if r.m.song.lane(of) is .Some(l) { l.points.len() } else { 0 }
+    assert n < 14
+    r.halt()
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == before
+}
+
+test "a trim without a lane moves the control itself" {
+    let r = Rig.new()
+    let a = r.m.song.project().tracks[0].id
+    r.m.write_as(.Trim)
+    r.write_from(1.0)
+    r.m.set_knob(.Volume { id: a }, 0.5)
+    r.wait(40)
+    assert r.m.song.lane(volume_of(a)).is_none() && r.m.song.control_value(volume_of(a)) == .Some(0.5)
+}
+
+test "a knob in a plugin's window stays, and trims its lane" {
+    let r = Rig.new()
+    let of = r.with_plugin()
+    r.m.write_as(.Trim)
+    r.write_from(1.0)
+    assert !r.m.turn_knob(of, .Touch, 0.25)
+    r.m.write_as(.Stay)
+    assert r.m.turn_knob(of, .Touch, 0.25) && r.m.turn_knob(of, .Move, 0.6) && r.m.turn_knob(of, .Release, 0.6)
+    assert r.m.rests(of) && r.m.song.lane(of).is_none()
+    r.wait(60)
+    let to = r.m.playhead()
+    r.halt()
+    assert !r.m.rests(of) && value(r, of, to - 0.1) == 0.6 && value(r, of, 0.5) == 0.25
+    assert r.m.song.set_lane_points(of, [session.Point { beat: 0.0, value: 0.2 }, session.Point { beat: 10.0, value: 0.4 }])
+    r.m.write_as(.Trim)
+    r.write_from(1.0)
+    assert r.m.turn_knob(of, .Touch, 0.22) && r.m.turn_knob(of, .Move, 0.32)
+    r.wait(60)
+    let end = r.m.playhead()
+    assert r.m.turn_knob(of, .Release, 0.32)
+    for beat in [1.2f64, end - 0.1] { assert std.f64.abs(value(r, of, beat) - (0.3 + beat * 0.02)) < 0.005 }
+    assert std.f64.abs(value(r, of, end + 1.0) - (0.22 + end * 0.02)) < 0.001
+}
+
+test "moves are written while notes are recorded, also with a control in the hand at the end" {
+    let (r, id) = keyed(120.0)
+    let of = volume_of(id)
+    let name = if r.m.song.track(id) is .Some(t) { t.name.clone() } else { "" }
+    r.m.moves.on = true
+    run_from(mut r, 0.0)
+    begin_song(mut r)
+    r.redraw()
+    assert r.m.taking() && r.m.clock.playing && r.m.take_note(0.1, 60, 0.8, true) && r.m.take_note(0.6, 60, 0.0, false)
+    let (x, y, w, h) = r.control("$name volume")
+    r.press(0, x + w * 0.4, y + h - 4.0)
+    r.wait(60)
+    let (v, to) = (r.m.knob(.Volume { id }), r.m.playhead())
+    assert v < 0.9 && to > 1.5
+    r.m.finish_take()
+    r.wait(2)
+    r.lift(0, x + w * 0.4, y + h - 4.0)
+    assert !r.m.taking() && r.m.moves.held.is_empty() && std.f64.abs(value(r, of, to - 0.2) - v) < 0.001
+    assert sheet(r, id).ends_with(":60")
+    let _ = r.m.song.undo()
+    let _ = r.m.song.undo()
+    assert r.m.song.lane(of).is_none() && sheet(r, id) == ""
+}

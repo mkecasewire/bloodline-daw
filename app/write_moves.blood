@@ -1,7 +1,7 @@
 /// Writes what a hand does to the controls while the song plays into their automation lanes.
 ///
 /// A control is held from the touch until it is let go. Until then the project stays as it is: `session.hold` lets the
-/// engine hear the hand, and the course is kept here. Letting go writes it over the lane.
+/// engine hear the hand, and the course is kept here. Letting go writes it over the lane, or changes the lane by it; see `WriteWay`.
 namespace app;
 
 /// Seconds in which a control goes back to its lane after it is let go.
@@ -13,10 +13,28 @@ priv const SEEK_S: f64 = 0.1
 // Points gathered before they are thinned.
 priv const GATHER: u64 = 1000
 
+/// What **Write** does with a move.
+@derive(Copy, Eq)
+pub enum WriteWay {
+    /// Writes while a control is held.
+    Touch
+    /// Goes on with the last value until the song stops.
+    Stay
+    /// Raises or lowers the lane that is there by what the hand moves.
+    Trim
+}
+
+/// The ways with their names and what they do.
+pub const WRITE_WAYS: [(WriteWay, str, str); 3] = [
+    (.Touch, "Touch", "Writes while you hold a control"), (.Stay, "Stay", "Goes on with the last value until Stop"),
+    (.Trim, "Trim", "Raises or lowers the lane that is there"),
+]
+
 /// Moves being written.
 pub struct Moves {
     /// The Write button.
     pub on: bool = false
+    pub way: WriteWay = .Touch
     priv held: Vec<Held> = []
     // Counts the passes from play to stop. One pass is one undo step.
     priv pass: u64 = 0
@@ -41,6 +59,10 @@ priv struct Held {
     until: Option<u64>
     // The song has stopped, so nothing is added.
     ended: bool = false
+    // Let go, but its last value is written until the song stops.
+    resting: bool = false
+    // It changes its lane by how far the hand is from `from`.
+    trim: Option<Trim> = .None
     // Courses before the last jump of the playhead, then the present one: its thinned part and the rest.
     runs: Vec<Vec<session.Point>> = []
     thin: Vec<session.Point> = []
@@ -48,12 +70,20 @@ priv struct Held {
 }
 
 /// Whether moving a control writes its lane now.
-pub fn Model.writes(m: Model) -> bool { m.moves.on && m.clock.playing && !m.taking() }
+pub fn Model.writes(m: Model) -> bool { m.moves.on && m.clock.playing }
 
 /// The value of a control that is held while it is written.
 pub fn Model.held_value(m: Model, of: session.Control) -> Option<f64> {
-    for h in m.moves.held { if h.of == of { return .Some(h.value) } }
+    for h in m.moves.held { if h.of == of { return .Some(m.shown(h)) } }
     .None
+}
+
+// The value that a held control has now. A trimmed one goes on with its lane.
+priv fn Model.shown(m: Model, h: Held) -> f64 {
+    let .Some(t) = h.trim else { return h.value }
+    let .Some(l) = m.song.lane(h.of) else { return h.value }
+    let v = t.moved(l.value_at(m.playhead()), h.from, h.value)
+    if h.whole { std.f64.round(v) } else { v }
 }
 
 /// The courses of a control since it was touched, one for each round of a loop. They are not in the project yet.
@@ -61,12 +91,26 @@ pub fn Model.written(m: Model, of: session.Control) -> Vec<Vec<session.Point>> {
     let .Some(i) = m.moves.held.find_index({ h => h.of == of }) else { return [] }
     let h: view Held = m.moves.held[i]
     if !h.moved && m.song.lane(of).is_none() { return [] }
-    let out = h.runs.clone()
-    let now = h.thin.clone()
-    for x in h.raw { now.push(x) }
-    out.push(move now)
-    out
+    let has_now = !h.thin.is_empty() || !h.raw.is_empty()
+    if h.runs.is_empty() && !has_now { return [] }
+    let out: Vec<Vec<session.Point>> = if h.runs.is_empty() { [] } else { h.runs.clone() }
+    if has_now {
+        let now: Vec<session.Point> = if h.thin.is_empty() { h.raw.clone() } else { h.thin.clone() }
+        if !h.thin.is_empty() { for x in if h.trim.is_some() { m.song.thin_moves(of, h.raw, h.coarse()) } else { h.raw.clone() } { now.push(x) } }
+        out.push(move now)
+    }
+    if h.trim.is_some() { m.trimmed(h, out) } else { out }
 }
+
+// What the courses of a hand make of its lane.
+priv fn Model.trimmed(m: Model, h: Held, runs: [Vec<session.Point>]) -> Vec<Vec<session.Point>> {
+    let .Some(t) = h.trim else { return runs.to_vec() }
+    let .Some(l) = m.song.lane(h.of) else { return [] }
+    [m.song.thin_moves(h.of, t.curve(l.points, r, h.from), h.coarse()) for r in runs]
+}
+
+// A trim is thinned twice, once as a course of the hand and once as a lane, so each may take half.
+priv fn Held.coarse(h: Held) -> f64 { if h.trim.is_some() { 0.5 } else { 1.0 } }
 
 /// Where a control was when the hand took it. A drag counts from there. `.None` if it is not being written.
 pub fn Model.held_from(m: Model, of: session.Control) -> Option<f64> {
@@ -74,8 +118,11 @@ pub fn Model.held_from(m: Model, of: session.Control) -> Option<f64> {
     .None
 }
 
-/// Whether any control is held.
-pub fn Model.is_writing(m: Model) -> bool { !m.moves.held.is_empty() }
+/// Whether any control is in the hand.
+pub fn Model.is_writing(m: Model) -> bool { m.moves.held.view_of().any({ h => !h.resting }) }
+
+/// Whether a control was let go and its last value is written until the song stops.
+pub fn Model.rests(m: Model, of: session.Control) -> bool { m.moves.held.view_of().any({ h => h.of == of && h.resting }) }
 
 /// The colour of a slider: red while it is written, blue while a lane has the say.
 pub fn Model.control_ink(m: Model, of: Option<session.Control>, plain: u32) -> u32 {
@@ -90,7 +137,7 @@ pub fn Model.grasp(mut m: Model, grab: Grab) {
     match grab {
         .Knob { knob } | .Fader { knob } => if m.control_of(knob) is .Some(of) && m.writes_to(of) { take_hold(mut m, of, .None) }
         _ if !m.writes() => ()
-        .Setting { id, index, .. } => take_hold(mut m, m.setting_control(id, index), .None)
+        .Setting { id, index, .. } | .PictureHandle { id, index } => take_hold(mut m, m.setting_control(id, index), .None)
         .Handle { id, across, up } => for index in [across, up] { if index is .Some(i) { take_hold(mut m, m.setting_control(id, i), .None) } }
         .Band { id, band } => {
             let first = band * catalog.BAND_PARAMS
@@ -103,9 +150,11 @@ pub fn Model.grasp(mut m: Model, grab: Grab) {
 
 priv fn take_hold(mut m: Model, of: session.Control, until: Option<u64>) {
     if m.moves.held.find_index({ h => h.of == of }) is .Some(i) {
-        m.moves.held[i].until = until
+        if m.moves.held[i].resting { take_again(mut m, i, until) } else { m.moves.held[i].until = until }
         return
     }
+    // Without a lane there is nothing to trim, so the control itself moves.
+    if m.moves.way is .Trim && m.song.lane(of).is_none() { return }
     // Its macro has the say.
     if m.song.lane(of).is_none() && m.song.mover(of).is_some() { return }
     let .Some(r) = m.song.control_range(of) else { return }
@@ -113,11 +162,25 @@ priv fn take_hold(mut m: Model, of: session.Control, until: Option<u64>) {
     begin_hold(mut m, of, until, now, r.whole)
 }
 
+// Writes what a control did until now, so that Escape takes back only what follows, and holds it where it is.
+priv fn take_again(mut m: Model, i: u64, until: Option<u64>) {
+    let h = m.moves.held.remove(i) catch { std.NotFound { .. } => return }
+    let (of, value, whole) = (h.of, h.value, h.whole)
+    let dragging = m.song.in_gesture()
+    // Its step is not a part of the drag that begins.
+    if dragging { m.song.commit() }
+    write_held(mut m, move h)
+    if dragging { m.song.begin() }
+    let _ = m.song.hold(of, value)
+    begin_hold(mut m, of, until, value, whole)
+}
+
 priv fn begin_hold(mut m: Model, of: session.Control, until: Option<u64>, now: f64, whole: bool) {
     begin_pass(mut m)
     if m.song.lane(of).is_none() && !m.moves.fresh.contains(of) { m.moves.fresh.push(of) }
+    let trim: Option<Trim> = if m.moves.way is .Trim && m.song.control_range(of) is .Some(r) { .Some(Trim.of(lane_knob(m, of), r)) } else { .None }
     m.moves.held.push(Held {
-        of, from: now, value: now, whole, seen: m.clock.now, at: m.position(), since: m.clock.now, until
+        trim, of, from: now, value: now, whole, seen: m.clock.now, at: m.position(), since: m.clock.now, until
         raw: [session.Point { beat: m.playhead(), value: now }]
     })
 }
@@ -132,8 +195,17 @@ pub fn Model.write_value(mut m: Model, of: session.Control, value: f64) -> bool 
     // What `grasp` took is held until the pointer lets go.
     if m.moves.held[i].until.is_some() { m.moves.held[i].until = .Some(m.clock.now + KEY_NS) }
     if m.moves.held[i].ended { return true }
-    let .Some(v) = m.song.hold(of, value) else { return true }
     let beat = m.playhead()
+    if m.moves.held[i].trim is .Some(t) {
+        if !value.is_finite() { return true }
+        // A key counts from what the control shows, a pointer from where it took hold.
+        let to = if m.moves.held[i].until.is_some() { t.moved(m.moves.held[i].value, m.shown(m.moves.held[i]), value) } else { std.f64.clamp(value, t.min, t.max) }
+        m.moves.held[i].set(beat, to)
+        let v = m.shown(m.moves.held[i])
+        let _ = m.song.hold(of, v)
+        return true
+    }
+    let .Some(v) = m.song.hold(of, value) else { return true }
     m.moves.held[i].set(beat, v)
     true
 }
@@ -143,17 +215,19 @@ pub fn Model.write_value(mut m: Model, of: session.Control, value: f64) -> bool 
 pub enum HandTurn { Touch, Move, Release }
 
 /// Follows a hand on a knob in the window of a plugin, which the plugin already hears. True while the hand writes the lane,
-/// and at the end if there is a lane now.
+/// and at the end if there is a lane now or will be, as with a value that stays until the song stops.
 pub fn Model.turn_knob(mut m: Model, of: session.Control, turn: HandTurn, value: f64) -> bool {
     let held = m.moves.held.find_index { h => h.of == of }
     if turn == .Release {
         let .Some(i) = held else { return m.song.lane(of).is_some() }
+        if m.stays(m.moves.held[i]) { m.moves.held[i].resting = true; return true }
         m.moves.held[i].ended = true
         release_moves(mut m, false)
         return m.song.lane(of).is_some()
     }
-    let i = held ?? {
-        if !m.writes() { return false }
+    if held is .Some(i) && m.moves.held[i].resting { take_again(mut m, i, .Some(std.u64.MAX)) }
+    let i = m.moves.held.find_index({ h => h.of == of }) ?? {
+        if !m.writes() || (m.moves.way is .Trim && m.song.lane(of).is_none()) { return false }
         m.song.name_setting(of, m.setting_name(of))
         // No pointer of ours lets go of it.
         begin_hold(mut m, of, .Some(std.u64.MAX), m.led(of) ?? value, false)
@@ -191,8 +265,14 @@ pub fn Model.tick_moves(mut m: Model) {
     if m.moves.held.is_empty() { return }
     let held = std.mem.replace(mut m.moves.held, [])
     for h in mut held {
-        if !m.clock.playing || (h.until is .Some(t) && m.clock.now >= t) { h.ended = true }
-        if !h.ended { h.track_playhead(m) }
+        if !m.clock.playing { h.ended = true }
+        if !h.ended && !h.resting && h.until is .Some(t) && m.clock.now >= t { if m.stays(h) { h.resting = true } else { h.ended = true } }
+        if h.ended { continue }
+        h.track_playhead(m)
+        if h.trim.is_some() {
+            let v = m.shown(h)
+            let _ = m.song.hold(h.of, v)
+        }
     }
     m.moves.held = move held
     // A drag keeps its hold when the song stops, so that the control does not jump under the hand.
@@ -234,7 +314,7 @@ priv fn Held.add(mut h: Held, m: Model, beat: f64) {
     h.raw.push(session.Point { beat, value: v })
     if n >= GATHER {
         // The last two stay, as a move may still change them.
-        for x in m.song.thin_moves(h.of, h.raw[0..n], 1.0) { h.thin.push(x) }
+        for x in m.song.thin_moves(h.of, h.raw[0..n], h.coarse()) { h.thin.push(x) }
         let _ = h.thin.pop() catch { NotFound { .. } => return }
         h.raw = h.raw[n - 1..].to_vec()
     }
@@ -244,7 +324,7 @@ priv fn Held.add(mut h: Held, m: Model, beat: f64) {
 priv fn Held.end_run(mut h: Held, m: Model) {
     let run = std.mem.replace(mut h.thin, [])
     let raw = std.mem.replace(mut h.raw, [])
-    for x in m.song.thin_moves(h.of, raw, 1.0) { run.push(x) }
+    for x in m.song.thin_moves(h.of, raw, h.coarse()) { run.push(x) }
     let (from, to) = (run[0].beat, run[run.len() - 1].beat)
     h.runs.retain { r => r[0].beat < from || r[r.len() - 1].beat > to }
     h.runs.push(move run)
@@ -274,20 +354,32 @@ pub fn Model.settle_moves(mut m: Model) {
     release_moves(mut m, true)
 }
 
+// A mere click does nothing, and neither does holding still what stands still.
+priv fn Model.is_idle(m: Model, h: Held) -> bool {
+    !h.moved && (h.trim.is_some() || m.song.lane(h.of).is_none() || h.seen - h.since < (BACK_S * 1000000000.0).to_u64())
+}
+
+// Whether a control goes on with its value when it is let go.
+priv fn Model.stays(m: Model, h: Held) -> bool { m.moves.way is .Stay && m.clock.playing && !m.is_idle(h) }
+
 // `hand` ends what a pointer holds. Keys let go when their time is up.
 priv fn release_moves(mut m: Model, hand: bool) {
     let held = std.mem.replace(mut m.moves.held, [])
     let rest: Vec<Held> = []
     for h in move held {
-        if h.ended || (hand && h.until.is_none()) { write_held(mut m, move h) } else { rest.push(move h) }
+        let let_go = hand && h.until.is_none() && !h.resting
+        if let_go && !h.ended && m.stays(h) { h.resting = true }
+        if h.ended || (let_go && !h.resting) { write_held(mut m, move h) } else { rest.push(move h) }
     }
     m.moves.held = move rest
 }
 
-/// Forgets what is held, as when Escape takes a drag back.
+/// Forgets what is in the hand, as when Escape takes a drag back.
 pub fn Model.drop_moves(mut m: Model) {
     let held = std.mem.replace(mut m.moves.held, [])
-    for h in held { m.song.let_go(h.of) }
+    let rest: Vec<Held> = []
+    for h in move held { if h.resting { rest.push(move h) } else { m.song.let_go(h.of) } }
+    m.moves.held = move rest
 }
 
 priv fn write_held(mut m: Model, move h: Held) {
@@ -295,9 +387,12 @@ priv fn write_held(mut m: Model, move h: Held) {
     let of = h.of
     if of.is_crossfader() && !m.moves.on && m.capture.on { m.keep_fade(move h); return }
     let had = m.song.lane(of).is_some()
-    // A mere click writes nothing, and neither does holding still what stands still.
-    if !h.moved && (!had || h.seen - h.since < (BACK_S * 1000000000.0).to_u64()) { return }
+    if m.is_idle(h) { return }
     h.end_run(m)
+    if h.trim.is_some() {
+        h.runs = m.trimmed(h, h.runs)
+        if h.runs.is_empty() { return }
+    }
     let keep = m.moves.fresh.contains(of)
     let runs: Vec<Vec<session.Point>> = []
     // Only the hand knows where a plugin's knob was before.
@@ -323,10 +418,19 @@ fn Model.write_runs(mut m: Model, of: session.Control, move runs: Vec<Vec<sessio
     }
 }
 
-/// The button beside **Automation**.
-pub fn draw_write(mut v: ui.View<Msg>, m: Model, h: f64) {
-    button(mut v, "write", "Write", if m.moves.on { .Record } else { .Plain }, 44.0, h, false, Msg.ToggleWrite)
-    v.describe(if m.moves.on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Writes the controls you move while the song plays into their automation lanes")
+/// The button beside **Automation**, which shows how moves are written unless that is as usual, and the one that opens its menu
+/// at a place.
+pub fn draw_write(mut v: ui.View<Msg>, m: Model, h: f64, x: f64, y: f64) {
+    let name = m.way_name()
+    v.row("writing", ui.Box { w: px(60.0), h: px(h) }) { mut v =>
+        letter_button(mut v, "write", "Write", if m.moves.way is .Touch { "Write" } else { name }, if m.moves.on { .Record } else { .Plain }, 42.0, h, Msg.ToggleWrite)
+        icon_button(mut v, "ways", "How moves are written: $name", .Fold, .Plain, 18.0, h, true, Msg.LaneTool { msg: .Ways { x, y } })
+    }
+}
+
+priv fn Model.way_name(m: Model) -> str {
+    for (way, name, _) in WRITE_WAYS { if way == m.moves.way { return name.clone() } }
+    ""
 }
 
 /// Turns writing on or off.
@@ -334,4 +438,12 @@ pub fn Model.toggle_write(mut m: Model) {
     m.settle_moves()
     m.moves.on = !m.moves.on
     if m.moves.on && !m.clock.playing { m.notice = "Play the song and move a control to write its automation." }
+}
+
+/// Chooses how moves are written, and turns writing on.
+pub fn Model.write_as(mut m: Model, way: WriteWay) {
+    m.settle_moves()
+    m.moves.way = way
+    m.moves.on = true
+    for (x, name, about) in WRITE_WAYS { if x == way { m.notice = "$name: ${std.text.lower(about[0..1])}${about[1..about.len()]}." } }
 }

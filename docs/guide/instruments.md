@@ -32,6 +32,27 @@ preset change or drag.
 **Remove instrument** leaves the notes and effects in place. The notes stay
 silent until you choose an instrument again.
 
+## Use an instrument on another track
+
+Open the instrument. The name of the track at the top left of the panel is its handle:
+
+- Click it for **Cut**, **Copy**, **Paste** and **Duplicate**, or use **Ctrl+X**, **Ctrl+C**, **Ctrl+V** and **Ctrl+D**.
+  **Duplicate** makes a new track with the same instrument and no clips.
+- Drag it onto another track, a strip of the mixer or a column of the clip launcher to move the instrument there. Hold **Ctrl** when
+  you let go to copy it.
+
+For everything that shapes the sound of a track, click the header of the track and press **Ctrl+C**, or choose **Sound and layers › Copy the
+sound** in its menu. This takes its effects on notes, its instrument and its effects, but no clips and no volume, pan or sends. Then select one
+track or several, press **Ctrl+V**, and all of them get it in one step that **Undo** takes back. It takes the place of the instrument and the
+effects that are there. If the copied track had no instrument, the one that is there stays. **Sound and layers › Duplicate without
+clips** makes a new track with the same sound.
+
+Settings **A** and **B**, movement and the macros that belong to it come along, and automation while **Move automation with clips** is on.
+To leave all of that behind, choose **Paste settings only**. Recordings are shared, so a copy takes no more space.
+
+You can also open another song and paste there. Its recordings come along. What followed the sound of another track no longer does. Copies
+last until you copy something else or close the page.
+
 ## Synths and keyboards
 
 - **Synth** mixes two oscillators and noise. The first picture shows the wave that they make together with the sub, and it
@@ -85,6 +106,7 @@ silent until you choose an instrument again.
   **Deep frozen hum**, **Stuttering gate** or **Broken radio**. Drag **Grains** on the picture to where they should come from,
   and the small square beside it to spread them. Short lines show the grains as they play. **Start** and
   **End** bound the part they stay in while **Loop** is on.
+- **Drone** layers tones, breath, rumble and sparks under one held note. See below.
 - **Voices** sings, from a quiet choir to a talking robot. See below.
 - **Transitions** fills a note with a sweep or drum roll.
 
@@ -103,7 +125,8 @@ Lift the key to stop it early or use the pedal to keep it going.
 
 ## Shape how a note begins and ends
 
-Under **Envelope**, Strings, Voices, and Winds and brass draw the level of a note as a curve. In Strings the box is called **Ring**.
+The synths, the Sampler, Granular and most other instruments draw the level of a note as a curve. Some have
+only an attack and a release. In Strings the box is called **Ring**, and Phase synth has six steps for each of its curves.
 
 - **Attack** is the time from silence to the loudest level. Drag the first square sideways.
 - **Decay** is the time to fall to the level of a held note, and **Sustain** is that level. Drag the second square sideways and up or down.
@@ -123,8 +146,8 @@ Try **Detune B** at 7 cents to hear a slow beat or 1200 cents for an octave. **R
 lines for metallic tones. **Noise** replaces some of B with hiss. Set **Vibrato** in cents and its rate in Hz.
 The wheel adds vibrato, and **Pressure** chooses what happens when you press a held key harder.
 
-Use **More** to shape volume, bend and pitch separately. Each has six steps. Set the time to reach each
-value in seconds. The fifth value holds until you let go, then the sixth step starts immediately. Volume
+On the right are three pictures: **Volume shape**, **Bend shape** and **Pitch shape**. Each has six steps. Drag a square
+sideways for the time to reach it, and up or down for its value, or click a number below to type it. The fifth value holds until you let go, then the sixth step starts immediately. Volume
 always ends at silence. The bend values multiply the two bend controls. Pitch values are in semitones.
 For a soft start and a bright finish, try a bend of 0.1 on step one and 1 on step five.
 
@@ -198,6 +221,20 @@ The Synth, FM synth and Wavetable share some settings. In the Synth they are und
   the song. In Wavetable, use its connections.
 
 Try the presets **Sliding bass**, **Wide saw lead**, **Glass pad** and **Drifting pad**.
+
+## Hold a sound with Drone
+
+Choose **Drone** and hold a low key. Try **Morning fog** for a soft opening or **Gathering storm** for a darker one.
+The sound can take several seconds to rise. Use **Fade in** and **Fade out** to set how slowly it arrives and dies away.
+
+- **Tones** brings in two notes that beat against one another. **Breath** adds moving air.
+  **Rumble** adds an octave below, and **Sparks** brings high, distant sounds in and out.
+  In a chord the lowest note takes most of the rumble and the highest takes most of the sparks.
+- **Wander** sets how much the four layers change while you hold a key. They move at different speeds.
+  **Width** spreads the second voice and the sparks across the speakers.
+- Draw a line of [automation](automation.md) for **Brightness** to bring the upper tones forward, or for
+  **Threat** to pull the voices further out of tune. Choose either one under **Wheel** to play that change
+  with the modulation wheel. Pressure adds vibrato, and the pitch wheel bends the whole sound.
 
 ## Let the Wavetable move
 
@@ -280,6 +317,9 @@ a long list. Choose a recording to assign it.
   type, and a double-click resets.
 - Turn the wheel over the picture to look closer, and hold **Shift** to move along. **All** shows the whole recording.
   A line shows where each note plays.
+- **Find loop** over the picture listens for a part between **Start** and **End** that can repeat unheard, so that a key can be held.
+  It turns **Loop** on and sets its start, its end and the **Crossfade**. Press it again for up to five different ones. Drums have none.
+- The curve on the right is how loud each note is as it begins and ends: see **Shape how a note begins and ends** above.
 - The filter with its own envelope and the envelope for the pitch are below the picture. In a low window, click **More**, or drag
   the strip above the instrument up.
 - **One voice** ends a note when the next one starts, as for a bass.
@@ -370,7 +410,7 @@ and the tuning of the song leave them alone.
 ## Give a drum its own track
 
 To put an effect on one drum, choose its pad and press **Own track**. To do this for every
-drum that is played, open the menu of the track and choose **Layers and drums**, **Split all drums**. The song sounds as before:
+drum that is played, open the menu of the track and choose **Sound and layers**, **Split all drums**. The song sounds as before:
 the effects, volume and automation of the track are now on a group around the new tracks. Pads with the
 same **Choke group** stay together on one track. Remove effects on notes, such as Scale, first.
 
@@ -380,7 +420,7 @@ Press **Add a layer** in the instrument panel, choose a second instrument, and b
 stands in a group with the first one, so one fader moves the whole sound. A track can have any number of layers.
 
 A layer is an ordinary track that takes notes from another one. To set this yourself, or to change it, right-click a track and
-choose **Layers and drums**, **Notes from…**. Notes that you draw on a layer play besides those it takes.
+choose **Sound and layers**, **Notes from…**. Notes that you draw on a layer play besides those it takes.
 
 - **Lowest key** and **Highest key** choose a part of the keyboard. Give the bass the keys up to B3 and the piano those from C4 to
   split the keyboard between two sounds.
@@ -416,8 +456,8 @@ Choose **Hardware synth** in the list of kinds to play a device that is connecte
 whether Bloodline may use MIDI; choose **Allow MIDI** in the panel if you said no before. Then:
 
 1. Choose the device under **Choose an output** and its **Channel**.
-2. Draw or record notes as for any other instrument. Clips, launcher clips, bends, modulation and
-   the notes you play live all go to the device.
+2. Draw or record notes as for any other instrument. Clips, launcher clips, bends, modulation,
+   pressure and the notes you play live all go to the device.
 3. To pick a sound, set **Program** from 1 to 128. Some devices also need **Bank** (controller 0) and
    **Fine bank** (controller 32). At **None**, Bloodline sends nothing and the device keeps the sound you chose on it.
 
@@ -431,12 +471,29 @@ tracks; its notes are then sent that much earlier. If a note hangs, press **End 
 To hear the device through Bloodline, connect it to an input of your audio interface, add an audio track, arm it for that
 input and turn on [Hear yourself](recording.md).
 
-An export, a freeze and a bounce cannot reach the device. Record it first: with the audio track armed, press record and let the song
-play once, then mute the hardware track. The export window names the tracks that would be silent.
+To include the synth in an export, connect its return to your interface and open the input in the
+[recording panel](recording.md). Measure the delay there for best timing. Leave that input open.
+Keep any audio clips on a separate track.
+
+1. Stop playback and choose **Record the synth** in its panel or **Freeze** in the track menu.
+   For several synths sharing a return, choose **Record synths…** in **Export audio**.
+2. Choose one input or a stereo pair. Bloodline remembers this choice. Check the tracks and estimated time,
+   then choose **Record**. Only one synth plays at a time, from its first clip with an extra second for releases.
+   **Stop** or **Escape** discards the whole batch.
+3. The tracks now play their recordings, with level, pan and sends still live. Choose **Export** to write the mix.
+   A track named as silent in the export window still needs recording.
+
+A tempo change makes the old recording inactive. Freeze again to replace it. Use **Unfreeze** before editing
+notes or device settings, then record again. The recording is the raw input, so put effects for it on a group.
+To keep a longer release or combine other audio on the same track, record the return by hand on an audio track.
 
 The song keeps the name of the output. On a computer without it, the panel says so and the rest of the song plays.
-Bends reach as far as the device is set to, often two semitones. Settings of a hardware synth cannot move by themselves,
-and keys you play live skip the effects on notes.
+Bends reach as far as the device is set to, often two semitones. Try an arpeggiator
+before **Hardware synth** and hold a chord. The outgoing notes follow the effect.
+
+The sustain pedal sends controller 64. Recorded notes keep their held lengths. To draw a pedal
+change, set a controller to 64 and use values of 64 or more for down, less for up. Two tracks
+on one channel share the pedal and wheels. Use separate channels for independent control.
 
 ## Make a sampled copy
 

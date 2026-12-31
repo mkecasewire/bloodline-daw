@@ -4,18 +4,19 @@ namespace app;
 
 /// What a pad or a button of a box can do in the launcher. The first three are about the grid's cursor.
 @derive(Copy, Eq)
-pub enum BoxPad { Cell, Row, Stop, StopAll, BackAll, Capture, Play, Halt, Record, Loop, Up, Down, Left, Right, Fill, Teach }
+pub enum BoxPad { Cell, Row, Stop, StopAll, BackAll, Capture, Play, Halt, Record, Loop, Up, Down, Left, Right, Fill, Teach, Repeat, Slower, Faster }
 
 /// Most rows and tracks that boxes can reach at once.
 priv const PAD_REACH: u64 = 32
 
 /// Assigning in the panel: name in the parameter key, label and what it is.
-priv const PAD_LINES: [(BoxPad, str, str); 16] = [
+priv const PAD_LINES: [(BoxPad, str, str); 19] = [
     (.Teach, "teach", "Teach a box: four corners of 8 by 8")
     (.Fill, "fill", "A whole box of pads: press its two corners"), (.Cell, "cell", "This cell"), (.Row, "row", "This row")
     (.Stop, "stop", "Stop this track"), (.StopAll, "stopAll", "Stop grid"), (.BackAll, "backAll", "All back"), (.Capture, "capture", "Capture")
     (.Play, "play", "Play and pause"), (.Halt, "halt", "Stop the song"), (.Record, "record", "Record"), (.Loop, "loop", "Loop on or off")
     (.Up, "up", "Move the pads one row up"), (.Down, "down", "Move the pads one row down"), (.Left, "left", "Move the pads one track left"), (.Right, "right", "Move the pads one track right")
+    (.Repeat, "repeat", "Repeat held keys"), (.Slower, "slower", "Repeat slower"), (.Faster, "faster", "Repeat faster")
 ]
 
 priv fn of_grid(pad: BoxPad) -> bool { pad is .Cell | .Row | .Stop }
@@ -70,6 +71,10 @@ pub fn transport_button(mut v: ui.View<Msg>, key: str, label: str, icon: Icon, l
 /// Does what a pad asks for, by its number in `web/controls.js`. False changes nothing.
 pub fn Model.press_pad(mut m: Model, kind: u32, row: u32, col: f64) -> bool {
     if !(col >= 0.0 && col < PAD_REACH.to_f64()) || row.to_u64() >= PAD_REACH { return false }
+    if repeat_pad(kind) is .Some(msg) { m.on_repeat(msg); return true }
+    let input = 2 + row.to_u64() * PAD_REACH + col.to_u64()
+    if kind == 10 { return m.release_cell(input) }
+    if kind == 11 { return m.release_cell(0) }
     let p = m.song.project()
     let tracks = [t.id for t in p.tracks if t.kind == session.TRACK]
     let rows = [r.id for r in p.rows]
@@ -81,7 +86,7 @@ pub fn Model.press_pad(mut m: Model, kind: u32, row: u32, col: f64) -> bool {
             let over = m.launch.pad_col + col.to_u64()
             if line >= rows.len() || over >= tracks.len() { return false }
             let at = Place { row: rows[line], track: tracks[over] }
-            if m.clip_at(.Some(at)) is .Some(id) { return m.launch_cell(id) }
+            if m.clip_at(.Some(at)) is .Some(id) { return m.press_cell(id, input) }
             // An empty cell does nothing, a Stop cell stops.
             if m.song.cell(at.row, at.track).is_none() || !m.stop_track(at.track) { return false }
             m.mark_stop(at.track, at.row, true)

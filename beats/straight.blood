@@ -50,20 +50,14 @@ pub fn Beats.straighten(b: Beats, dur: f64, bpm: f64) -> Option<Straight> {
     let own = b.step_at(0)
     let at = if first >= SHORT_END_S { first * step / own } else { 0.0 }
     let last = first
-    let next: u64 = 0
-    for s in b.stretches {
-        for i in s.from..s.from + s.count {
-            if i > 0 {
-                let length = b.times[i] - last
-                at += if i == s.from { std.f64.max(1.0, std.f64.round(length / own)) * step } else { step }
-            }
-            last = b.times[i]
-            times.push(at)
-            if last >= SHORT_END_S { map.push(last); map.push(at) }
-        }
-        if s.count > 1 { own = b.step_at(next) }
-        next += 1
+    let counts = b.counts()
+    for i in 0..b.times.len() {
+        if i > 0 { at += (counts[i] - counts[i - 1]).to_f64() * step }
+        last = b.times[i]
+        times.push(at)
+        if last >= SHORT_END_S { map.push(last); map.push(at) }
     }
+    for i in 0..b.stretches.len() { if b.stretches[i].count > 1 { own = b.step_at(i) } }
     let rest = dur - last
     if rest < -SHORT_END_S { return .None }
     if rest >= SHORT_END_S {
@@ -79,7 +73,7 @@ pub fn Beats.straighten(b: Beats, dur: f64, bpm: f64) -> Option<Straight> {
 }
 
 // Seconds from beat to beat in a stretch, or in the whole recording if it has a single beat.
-priv fn Beats.step_at(b: Beats, stretch: u64) -> f64 {
+fn Beats.step_at(b: Beats, stretch: u64) -> f64 {
     let s = b.stretches[stretch]
     if s.count < 2 { return 60.0 / b.average() }
     (b.times[s.from + s.count - 1] - b.times[s.from]) / (s.count - 1).to_f64()

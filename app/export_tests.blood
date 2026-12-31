@@ -18,6 +18,7 @@ priv fn fill_in(mut r: Rig, detail: ExportDetail, text: str) {
         .Album => r.m.export_ui.album = move typed
         .Year => r.m.export_ui.year = move typed
         .Key => r.m.export_ui.key = move typed
+        .Episode => r.m.export_ui.episode = move typed
     }
 }
 
@@ -161,4 +162,54 @@ test "a song with a video can be exported with its picture" {
     r.click_on(0, "Close")
     assert r.m.effects == [(CHECK_FILM, -1.0)]
     app_export_film(0, 1.0, [])
+}
+
+test "the Live set uses the whole arrangement and its own sound choice" {
+    let r = dialog()
+    r.m.on_export(.Ableton)
+    assert r.m.menu is .Export && r.m.export_ui.ableton
+    r.m.on_export(.ToggleAbletonSound)
+    r.m.effects.clear()
+    r.m.on_export(.Start)
+    assert r.m.effects == [(EXPORT_ABLETON, 1.0)]
+}
+
+test "the place in the song can be left out, and AIFF is one of the formats" {
+    let r = dialog()
+    assert r.m.song.add_marker(4.0, "Stra\u{df}e").is_some()
+    r.click_on(0, "Export\u{2026}")
+    let json = r.m.export_settings_json()
+    assert json.contains("\"place\":true") && json.contains("\"markers\":[{\"name\":\"Stra\u{df}e\",\"s\":2.0}]")
+    r.click_on(0, "AIFF")
+    r.click_on(0, "32-bit float")
+    r.click_on(0, "Place in the song")
+    let changed = r.m.export_settings_json()
+    assert changed.contains("\"place\":false") && changed.contains("\"format\":\"aiff\"") && changed.contains("\"bits\":32")
+    let other = dialog()
+    assert other.m.load_export_prefs(std.bytes.of_str(changed)) && other.m.export_ui.no_place && other.m.export_ui.format is .Aiff
+    // Choices of an earlier version have no word about it.
+    assert other.m.load_export_prefs(std.bytes.of_str("{\"format\":\"wav\"}")) && !other.m.export_ui.no_place
+    r.click_on(0, "FLAC")
+    assert r.controls("Place in the song").is_empty() && r.m.export_effective_bits() == 24
+}
+
+test "a WAV file may be larger than 4 GB, an AIFF file may not" {
+    let r = dialog()
+    let id = r.m.song.project().clips[0].sample
+    // Five hours at 48 kHz and 24 bits.
+    assert r.m.song.add_clip(r.m.song.project().tracks[0].id, id, 36000.0).is_some()
+    r.click_on(0, "Export\u{2026}")
+    assert r.m.export_expected_bytes().0 > 4_294_967_295
+    r.m.on_export(.Start)
+    assert r.m.export_ui.is_running()
+    r.m.set_export_state(2, 1.0, -1.0, -14.0, 5_000_000_000, "")
+    assert r.m.export_ui.bytes == 5_000_000_000
+    r.m.on_export(.Format { format: .Aiff })
+    r.m.on_export(.Start)
+    assert r.m.export_ui.run is .Failed && r.m.export_ui.note.contains("AIFF")
+    // With bits to spare, but longer than a page can mix.
+    r.m.on_export(.Format { format: .Wav })
+    r.m.on_export(.Rate { rate: 96000 })
+    r.m.on_export(.Start)
+    assert r.m.export_ui.run is .Failed && r.m.export_ui.note.contains("too long")
 }

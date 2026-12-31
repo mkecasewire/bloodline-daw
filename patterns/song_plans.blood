@@ -147,12 +147,18 @@ priv const NAMES: [(Role, str); 5] = [
     (.Chords, "chord pad key keys piano organ rhodes guitar string strings stab synth brass harmony epiano")
 ]
 
-/// The role that a name tells. A word may be longer or have a number behind it, as in "Kick2" or "Drums".
-pub fn named_role(name: str) -> Option<Role> {
+// The words of a name in small letters, without numbers and signs.
+priv fn words_of(name: str) -> Vec<str> {
     let words: Vec<str> = [""]
     for b in std.bytes.of_str(std.text.lower(name)) {
         if b >= 'a' && b <= 'z' { words[words.len() - 1].push_byte(b) } else if !words[words.len() - 1].is_empty() { words.push("") }
     }
+    words
+}
+
+/// The role that a name tells. A word may be longer or have a number behind it, as in "Kick2" or "Drums".
+pub fn named_role(name: str) -> Option<Role> {
+    let words = words_of(name)
     for (role, known) in NAMES {
         for k in known.split(" ") {
             for w in words { if w == k || w == "${k}s" || (k.len() >= 4 && w.starts_with(k)) { return .Some(role) } }

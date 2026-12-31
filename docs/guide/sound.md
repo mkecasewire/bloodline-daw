@@ -46,6 +46,25 @@ While the line crosses a clip, check the pairs of vertical meters on the right.
 | Just one clip is quiet | Click its name strip. If **Gain** reads **Off**, enter `0` and press **Enter**. |
 | A note clip is quiet | Check the track's [instrument](instruments.md). For drums, use notes from C2 to D♯3. |
 
+## When the sound breaks up
+
+Press **Play**, then choose **Project** › [What is heavy?](app) in the project menu.
+You can also click the message about fewer voices or effects being turned off.
+
+- **Engine** shows how much of the last second went into making sound. At 100% the engine used all the time it had.
+- **Gaps** counts the times the browser ran out of sound since Play, if the browser reports them. The last three
+  times are in seconds of the song, near where the panel noticed a change. Several gaps can arrive in one report.
+  Gaps while the panel was closed count too, but their times are unknown.
+- **Effects** compares built-in effects on your computer. A background worker runs the same test sound through each
+  effect with your settings. The panel shows the total time for a block of 128 frames and each effect’s share of that
+  time. **Tracks** adds the shares for each track. A group shows only its own effects.
+- You see **estimated shares** until the comparison finishes, or if the browser cannot run it. The live **Engine** reading
+  includes other work too. The comparison leaves out frozen tracks, instruments, plugins and effects on notes. What
+  each effect costs during the song can change with the sound, sidechains, automation and automatic overload protection.
+
+**Freeze** plays a recording of the track. **Turn off** keeps the effect settings. For a Clipper at 8x, **Use 4x**
+asks for less oversampling. These changes also affect the export. **Undo** reverses the last change to the song.
+
 ## Choose where sound goes
 
 ![The gear to the right of the question mark opens Preferences.](sound.png)
@@ -59,6 +78,18 @@ browser can't switch outputs, use your computer's sound settings instead.
 
 Not every browser lets a page choose the output. Preferences says so then, and the sound goes to the device
 chosen in your computer's sound settings.
+
+## Play hand percussion
+
+Open **Play and write** in the project menu and choose [Percussion beats](app). Type a name or use the arrow keys, then press **Enter**. Bloodline adds a track with a drum kit and one cycle of notes at the start marker. **Undo** takes the track back out.
+
+- Try **Maqsum**, **Saidi** or **Malfuf** for the contrast between low and high strokes on a darbuka. **Samai thaqil** and **Curcuna** use ten eighth notes.
+- Try **Dadra**, **Rupak** or **Teentaal** for tabla. Each counted pulse takes one eighth note here. Listen for the low drum dropping away in the lighter groups.
+- **Son clave** and **Rumba clave** run for two bars. In 3-2 the three strokes come first. In 2-3 they come second. **Agbadza bell** has seven strokes over twelve pulses.
+
+At the beginning of an empty arrangement the song takes the beat’s meter. In an existing arrangement the notes keep their timing and your bar lines stay where they are. Repeat the clip to hear how the end leads into the next cycle.
+
+To play your own part, search for **Use drum kit** with **Ctrl+K**. The new kits include **Djembe and dunun**, **Tabla pair**, **Gankogui and axatse** and **Claves and wood**. In **Built-in sounds**, search for an instrument like **conga**. The soft, regular and strong hits have different tone and attack. Put them on separate pads or layers.
 
 ## Save your own sounds
 
@@ -79,6 +110,20 @@ Click **Add from a file…** or drop the file on the page to bring sounds back, 
 another computer. A list shows what is inside. Click **Listen** to hear one, untick what you do
 not want and click **Add**. Sounds you already have are marked and start unticked. If a different
 sound of yours has the same name, the new one gets a number.
+
+## Playable loops
+
+Click **Sounds** beside **Project audio**, then **Playable loops**. Or press **Ctrl+K** and type **Playable loops**.
+Try typing `house` in **Find sounds** for a bass, chords, an arpeggio and drums that go together.
+
+- Click one and press **Play preview**. It repeats for two bars at the tempo of the song. The pitches fit the key
+  of the song, or C major if you haven't chosen one. **Key of the loops** changes the root. Drums keep their pads.
+- Drag it below the tracks for a new track with its own instrument and effect. Double-click a note clip to
+  [change the notes](notes.md). Click the little keys on the track to [change the sound](instruments.md).
+- Drag it onto a track with an instrument to use the notes with that sound instead. As with other clips, it
+  replaces what it covers. **Undo** takes back the whole drop.
+- You can also drop it into an empty cell of the [launcher](launcher.md). To keep a loop as audio instead of
+  notes, [bounce it in place](mixing.md).
 
 ## Play a clip as an instrument
 

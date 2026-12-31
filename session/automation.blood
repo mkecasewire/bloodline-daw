@@ -95,9 +95,9 @@ priv fn range_in(chain: Vec<Device>, id: Control) -> Option<ControlRange> {
 
 priv fn setting_range(kind: u32, index: u32) -> Option<ControlRange> {
     if kind == catalog.ROOM && !catalog.room_moves(index) { return .None }
+    if catalog.sets_delay(kind, index) { return .None }
     if kind == catalog.HARDWARE && (index < catalog.HARDWARE_VALUES || index >= catalog.HARDWARE_NUMBERS) { return .None }
     if kind == catalog.NOTE_PATTERN && index >= catalog.PATTERN_STEP { return .None }
-    if catalog.sets_delay(kind, index) { return .None }
     if kind == PLUGIN { return .Some(ControlRange { min: 0.0, max: 1.0, whole: false }) }
     let .Some(x) = catalog.param(kind, index) else { return .None }
     .Some(ControlRange { min: x.min, max: x.max, whole: x.whole })
@@ -351,12 +351,12 @@ priv fn put_control(mut t: Track, id: Control, value: f64) {
 pub fn Session.thin_moves(s: Session, id: Control, xs: [Point], coarse: f64) -> Vec<Point> {
     let .Some(r) = limits_of(s.p, id) else { return xs.to_vec() }
     let level = r.max == MAX_GAIN && id.param == VOLUME && s.device(id.target).is_none()
-    let octaves = if s.device(id.target) is .Some(d) && catalog.param(d.kind, id.param) is .Some(p) {
-        p.unit == "Hz" || p.unit == "ms" || p.unit == "s"
-    } else { false }
-    // A fixed part, and a share of the value where the ear counts in ratios: 0.3 dB for a level, about a pixel of a slider.
-    let (least, share): (f64, f64) = if r.whole { (0.0, 0.0) } else if level { (0.0005, 0.03) }
-        else if octaves { ((r.max - r.min) / 20000.0, 0.01) } else { ((r.max - r.min) * 0.003, 0.0) }
+    let unit = if s.device(id.target) is .Some(d) && catalog.param(d.kind, id.param) is .Some(p) { p.unit } else { "" }
+    let octaves = unit == "Hz" || unit == "ms" || unit == "s"
+    let wide = (r.max - r.min) * 0.003
+    // A fixed part, and a share of the value where the ear counts in ratios: 0.1 dB for a level, about a pixel of a slider.
+    let (least, share): (f64, f64) = if r.whole { (0.0, 0.0) } else if level { (0.0005, 0.0115) }
+        else if octaves { ((r.max - r.min) / 20000.0, 0.01) } else { (if unit == "dB" { std.f64.min(wide, 0.1) } else { wide }, 0.0) }
     thin_by(xs, { x => coarse * std.f64.max(least, share * std.f64.abs(x.value)) })
 }
 
@@ -384,8 +384,34 @@ pub fn Session.write_moves(mut s: Session, id: Control, runs: [Vec<Point>], back
     // Recording a step has cleared the mark, and the step before it already leads back to where the pass began.
     let recorded = s.wrote == 0
     s.wrote = if joins || recorded { pass } else { 0 }
-    if joins && recorded { let _ = s.undos.pop() catch { NotFound { .. } => return done } }
+    if joins && recorded { merge_last_undo(mut s) }
     done
+}
+
+/// Moves all lanes of a track, or of the main track for 0, by some beats, as one undo step. What would lie before the song or after
+/// the end of the timeline is cut off there. False, changing nothing, without a lane and for a move as long as the timeline.
+pub fn Session.shift_lanes(mut s: Session, track: u32, beats: f64) -> bool {
+    if !(std.f64.abs(beats) < MAX_BEATS) { return false }
+    let before = s.p.clone()
+    let some = false
+    each_lane(mut s.p) { id, mut l =>
+        if id.track == track && limits_of(before, id) is .Some(r) {
+            some = true
+            l.points = tidy_points(r, shifted(l.points, beats))
+        }
+    }
+    if track_index(s.p, track) is .Some(i) {
+        track_originals(mut s.p.tracks[i]) { mut x => for l in mut x.lanes { l.points = tidy_points(ControlRange { min: 0.0, max: 1.0, whole: false }, shifted(l.points, beats)) } }
+    } else if track == 0 {
+        for d in mut s.p.main_effects { change_original(mut d) { mut x => for l in mut x.lanes { l.points = tidy_points(ControlRange { min: 0.0, max: 1.0, whole: false }, shifted(l.points, beats)) } } }
+    }
+    finish(mut s, move before) && some
+}
+
+priv fn shifted(xs: [Point], beats: f64) -> Vec<Point> {
+    let (from, to) = (-beats, MAX_BEATS - beats)
+    let part = if xs[xs.len() - 1].beat > to { head(xs, to) } else { xs.to_vec() }
+    later(if part[0].beat < from { tail(part, from) } else { part }, beats)
 }
 
 /// Says what a plugin calls one of its settings, for the lane that it has or gets next.
@@ -483,10 +509,23 @@ priv fn between(xs: [Point], k: u64, beat: f64) -> f64 {
     a.towards(xs[k], beat)
 }
 
+// The first point at or later than a beat.
+priv fn first_at_or_after(xs: [Point], beat: f64) -> u64 {
+    let lo: u64 = 0
+    let hi = xs.len()
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if xs[mid].beat < beat { lo = mid + 1 } else { hi = mid }
+    }
+    lo
+}
+
 // The curve up to a beat, ending with a point there. Nothing lies before beat 0.
 priv fn head(xs: [Point], beat: f64) -> Vec<Point> {
     if xs.is_empty() || beat <= 0.0 { return [] }
-    let out = [x for x in xs if x.beat < beat]
+    let n = first_at_or_after(xs, beat)
+    let out = Vec.with_capacity<Point>(n + 1)
+    for x in xs[0..n] { out.push(x) }
     if !out.is_empty() { out[out.len() - 1].bend = cut_bends(xs, beat).0 }
     out.push(Point { beat, value: arriving(xs, beat) })
     out
@@ -495,8 +534,10 @@ priv fn head(xs: [Point], beat: f64) -> Vec<Point> {
 // The curve from a beat on, beginning with a point there.
 priv fn tail(xs: [Point], beat: f64) -> Vec<Point> {
     if xs.is_empty() { return [] }
-    let out = [Point { beat, value: leaving(xs, beat), bend: cut_bends(xs, beat).1 }]
-    for x in xs[first_after(xs, beat)..] { out.push(x) }
+    let k = first_after(xs, beat)
+    let out = Vec.with_capacity<Point>(xs.len() - k + 1)
+    out.push(Point { beat, value: leaving(xs, beat), bend: cut_bends(xs, beat).1 })
+    for x in xs[k..] { out.push(x) }
     out
 }
 
@@ -507,7 +548,9 @@ priv fn later(xs: [Point], by: f64) -> Vec<Point> { [Point { beat: x.beat + by, 
 // Puts parts of a curve one after the other. A part that begins as the one before it ends adds no point for that, but its
 // bend counts.
 priv fn joined(parts: [Vec<Point>]) -> Vec<Point> {
-    let out: Vec<Point> = []
+    let total: u64 = 0
+    for part in parts { total += part.len() }
+    let out = Vec.with_capacity<Point>(total)
     for part in parts {
         for x in part {
             let n = out.len()
@@ -523,8 +566,11 @@ priv fn splice(xs: [Point], from: f64, to: f64, move inner: Vec<Point>) -> Vec<P
 }
 
 priv fn without_range(xs: [Point], from: f64, to: f64) -> Vec<Point> {
-    if !xs.any({ x => within(x.beat, from, to) }) { return xs.to_vec() }
-    if xs.all({ x => within(x.beat, from, to) }) { return [] }
+    if xs.is_empty() { return [] }
+    let lo = first_at_or_after(xs, from)
+    let hi = first_after(xs, to)
+    if lo >= hi { return xs.to_vec() }
+    if lo == 0 && hi == xs.len() { return [] }
     splice(xs, from, to, [])
 }
 

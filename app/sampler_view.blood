@@ -315,11 +315,13 @@ fn Model.sample_picture(m: Model) -> Option<Frame> {
     let .Some(d) = m.dock else { return .None }
     if !d.instrument || m.notes_h() > 0.0 || !(m.song.device(d.device) is .Some(x) && has_sample_view(x.kind)) { return .None }
     if !m.tall_sample() && d.page > 0 { return .None }
-    .Some(Frame { x: FILES_W + 12.0, y: m.dock_top() + 1.0 + TABS_H + TITLE_H + SAMPLE_CAPTION_H, w: m.w - FILES_W - 24.0, h: m.sample_block_h() - SAMPLE_CAPTION_H - SAMPLE_PLACES_H })
+    .Some(Frame { x: FILES_W + 12.0, y: m.dock_top() + 1.0 + TABS_H + TITLE_H + SAMPLE_CAPTION_H, w: m.sample_block_w(), h: m.sample_block_h() - SAMPLE_CAPTION_H - SAMPLE_PLACES_H })
 }
 
 // The height of the picture with the rows above and below it, and whether the sections fit under that.
 priv fn Model.tall_sample(m: Model) -> bool { m.section_room() + SECTION_TITLE_H + 6.0 >= SAMPLE_BELOW_H + SECTION_GAP + SAMPLE_CAPTION_H + SAMPLE_PLACES_H + SAMPLE_LOW_H }
+// The envelope of the level stands beside the picture.
+priv fn Model.sample_block_w(m: Model) -> f64 { m.w - FILES_W - 24.0 - section_w(SAMPLE_ENVELOPE_W) - SECTION_GAP }
 priv fn Model.sample_block_h(m: Model) -> f64 { m.section_room() + SECTION_TITLE_H + 6.0 - if m.tall_sample() { SAMPLE_BELOW_H + SECTION_GAP } else { 0.0 } }
 
 /// Whether a file or clip dropped here goes into the recording of the open instrument.
@@ -422,9 +424,9 @@ fn Model.sample_pages(m: Model, kind: u32) -> u64 { m.section_count(sample_secti
 priv fn sample_sections(kind: u32) -> Vec<(str, f64)> {
     let shaped = section_w(SAMPLE_KNOB_W + 6.0 + SAMPLE_ENVELOPE_W)
     if kind == catalog.GRANULAR {
-        return [("Grains", section_w(2.0 * SAMPLE_KNOB_W)), ("Spread", section_w(3.0 * SAMPLE_KNOB_W)), ("Envelope", section_w(SAMPLE_ENVELOPE_W)), ("Pitch, filter and output", section_w(2.0 * SAMPLE_KNOB_W))]
+        return [("Grains", section_w(2.0 * SAMPLE_KNOB_W)), ("Spread", section_w(3.0 * SAMPLE_KNOB_W)), ("Pitch, filter and output", section_w(2.0 * SAMPLE_KNOB_W))]
     }
-    [("Envelope and level", shaped), ("Pitch", section_w(2.0 * SAMPLE_KNOB_W)), ("Filter", section_w(156.0 + 2.0 * SAMPLE_KNOB_W)), ("Filter envelope", shaped), ("Pitch envelope", shaped)]
+    [("Level", section_w(SAMPLE_KNOB_W)), ("Pitch", section_w(2.0 * SAMPLE_KNOB_W)), ("Filter", section_w(156.0 + 2.0 * SAMPLE_KNOB_W)), ("Filter envelope", shaped), ("Pitch envelope", shaped)]
 }
 
 /// The panel of the Sampler and of Granular.
@@ -434,7 +436,13 @@ priv fn draw_sample_view(mut v: ui.View<Msg>, m: Model, d: Dock, stored: session
     let tall = m.tall_sample()
     let shown = std.num.min(d.page.to_u64(), m.sample_pages(x.kind) - 1)
     v.col("sample", ui.Box { w: .Fill, h: .Fill, gap: SECTION_GAP.to_f32(), pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
-        if tall || shown == 0 { draw_sample_block(mut v, m, x) }
+        if tall || shown == 0 { v.row("beside", ui.Box { h: px(m.sample_block_h()), gap: SECTION_GAP.to_f32() }) { mut v =>
+            draw_sample_block(mut v, m, x)
+            let first = if x.kind == catalog.GRANULAR { GRANULAR_ATTACK } else { catalog.SAMPLER_ATTACK }
+            section(mut v, 0, "Envelope", section_w(SAMPLE_ENVELOPE_W), m.sample_block_h()) { mut v =>
+                envelope_box(mut v, m, x, sample_stages(first), SAMPLE_ENVELOPE_W, std.f64.min(240.0, m.sample_block_h() - SECTION_TITLE_H - 6.0))
+            }
+        } }
         if !tall && shown == 0 { return }
         let pages = m.section_pages([w for (_, w) in all])
         let height = if tall { SAMPLE_BELOW_H } else { m.section_room() + SECTION_TITLE_H + 6.0 }
@@ -452,7 +460,7 @@ priv fn draw_sample_view(mut v: ui.View<Msg>, m: Model, d: Dock, stored: session
 
 priv fn sampler_section(mut v: ui.View<Msg>, m: Model, x: session.Device, i: u64, room: f64) {
     match i {
-        0 => sample_envelope(mut v, m, x, [(catalog.SAMPLER_VELOCITY, "Velocity"), (catalog.SAMPLER_LEVEL, "Level")], catalog.SAMPLER_ATTACK, room)
+        0 => for (index, name) in [(catalog.SAMPLER_VELOCITY, "Velocity"), (catalog.SAMPLER_LEVEL, "Level")] { knob(mut v, m, x, index, name, SAMPLE_KNOB_W) }
         1 => {
             knob_row(mut v, m, x, [(catalog.SAMPLER_ROOT, "Root"), (catalog.SAMPLER_TUNE, "Tune")], SAMPLE_KNOB_W)
             v.row("slide", ui.Box { h: px(KNOB_H) }) { mut v =>
@@ -497,7 +505,6 @@ priv fn granular_section(mut v: ui.View<Msg>, m: Model, x: session.Device, i: u6
             knob_row(mut v, m, x, [(GRANULAR_PITCH_SPREAD, "Pitch"), (GRANULAR_TIME_SPREAD, "Time"), (GRANULAR_LEVEL_SPREAD, "Level")], SAMPLE_KNOB_W)
             knob_row(mut v, m, x, [(GRANULAR_PAN_SPREAD, "Pan"), (GRANULAR_SEED, "Seed")], SAMPLE_KNOB_W)
         }
-        2 => envelope_box(mut v, m, x, sample_stages(GRANULAR_ATTACK), SAMPLE_ENVELOPE_W, std.f64.min(240.0, room))
         _ => {
             knob_row(mut v, m, x, [(GRANULAR_ROOT, "Root"), (GRANULAR_TUNE, "Tune")], SAMPLE_KNOB_W)
             knob_row(mut v, m, x, [(GRANULAR_CUTOFF, "Cutoff"), (GRANULAR_LEVEL, "Level")], SAMPLE_KNOB_W)
@@ -550,7 +557,7 @@ priv fn sample_switch(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u
 
 // The picture with its caption and the numbers of its handles.
 priv fn draw_sample_block(mut v: ui.View<Msg>, m: Model, x: session.Device) {
-    let w = m.w - FILES_W - 24.0
+    let w = m.sample_block_w()
     let height = m.sample_block_h()
     let h = height - SAMPLE_CAPTION_H - SAMPLE_PLACES_H
     let sampler = x.kind == catalog.SAMPLER
@@ -582,7 +589,8 @@ priv fn draw_sample_block(mut v: ui.View<Msg>, m: Model, x: session.Device) {
 priv fn draw_sample_caption(mut v: ui.View<Msg>, m: Model, x: session.Device, w: f64) {
     let view_of: view SampleView = m.sample_view
     let whole = view_of.span >= 1.0
-    let buttons: f64 = if whole { 88.0 } else { 144.0 }
+    let sampler = x.kind == catalog.SAMPLER
+    let buttons: f64 = if whole { 88.0 } else { 144.0 } + if sampler { 74.0 } else { 0.0 }
     v.stack("caption", ui.Box { w: px(w), h: px(SAMPLE_CAPTION_H) }) { mut v =>
         let .Some(s) = m.song.sample(x.samples[0]) else {
             write(mut v, "Drop a file from Project audio on the picture, or choose one on the left.", 0.0, 5.0, w, 14.0, TEXT, ui.Font.sized(11.0, 0))
@@ -592,10 +600,13 @@ priv fn draw_sample_caption(mut v: ui.View<Msg>, m: Model, x: session.Device, w:
         let (first, last) = (view_of.from * s.seconds(), (view_of.from + view_of.span) * s.seconds())
         let place = if whole { clock_text(s.seconds(), 1) } else if last - first < 2.0 { "${short_number(first, 3)} to ${short_number(last, 3)} s" } else { "${clock_text(first, 1)} to ${clock_text(last, 1)}" }
         let hint = if unsure { "No clear pitch: plays as recorded on C4." } else if x.kind == catalog.SAMPLER { "Loop edits start on the next note." } else { "New grains follow every change." }
-        write(mut v, place, 0.0, 5.0, 170.0, 14.0, TEXT, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
-        write(mut v, hint, 176.0, 5.0, w - 176.0 - buttons - 8.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
+        // The length of the whole recording is short, and leaves the room to the hint.
+        let hint_x: f64 = if whole { 72.0 } else { 176.0 }
+        write(mut v, place, 0.0, 5.0, hint_x - 6.0, 14.0, TEXT, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
+        write(mut v, hint, hint_x, 5.0, w - hint_x - buttons - 8.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
         v.row("zoom", ui.Box { w: px(w), h: px(SAMPLE_CAPTION_H - 2.0), gap: 4.0, justify: .End }) { mut v =>
             let font = ui.Font.aligned(12.0, 0, .Center)
+            if sampler { button(mut v, "find", "Find loop", .Plain, 70.0, 20.0, false, .FindLoop) }
             if !whole {
                 value_button(mut v, "left", "Show earlier part", "\u{2039}", .Plain, 24.0, 20.0, font, Msg.Instrument { msg: .Zoom { way: .Left } })
                 value_button(mut v, "right", "Show later part", "\u{203A}", .Plain, 24.0, 20.0, font, Msg.Instrument { msg: .Zoom { way: .Right } })

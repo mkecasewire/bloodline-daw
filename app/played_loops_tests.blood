@@ -1,0 +1,47 @@
+/// What a player hears and gets from the Sounds list.
+namespace app;
+
+test "playable loops use every scale of the song without moving the drum pads" {
+    for line in sounds.PLAYED_LOOPS {
+        for scale in 0..session.SONG_SCALES.len() {
+            let key = session.SongKey { tonic: 9, scale: scale.to_u32() }
+            let tones = session.SONG_SCALES[scale].intervals()
+            let xs = played_notes(line, key, 6.0)
+            assert !xs.is_empty()
+            for n in xs {
+                assert n.start >= 0.0 && n.start + n.length <= 6.0
+                if line.part is .Drums { assert n.pitch >= 36 && n.pitch <= 51 }
+                else { assert tones.contains((n.pitch - 9) % 12) }
+            }
+        }
+    }
+}
+
+test "a playable loop follows the key and tempo and puts notes on an instrument in one undo step" {
+    let r = Rig.empty()
+    r.press_button("Sounds")
+    look_for(mut r, "playable house bass")
+    assert r.m.builtin.rows.len() == 2
+    r.click(0, 60.0, row(1.0))
+    r.press_button("Play preview")
+    assert host_asked(mut r, 75).len() == 1
+    let request = r.m.builtin_request(0)
+    assert request.contains("House bass") && request.contains("\"plan\":[")
+    r.m.song.set_song_key(.Some(session.SongKey { tonic: 7, scale: 1 }))
+    r.m.follow_song_key()
+    r.m.song.set_bpm(93.0)
+    check_builtin(mut r.m)
+    assert host_asked(mut r, 75).len() == 1 && request != r.m.builtin_request(0)
+    let index = r.m.preview.sound ?? 0
+    r.m.add_builtin(index)
+    assert r.m.song.project().tracks.len() == 1 && r.m.song.project().clips.len() == 1
+    let track = r.m.song.project().tracks[0].id
+    let first = r.m.song.project().clips[0].id
+    assert r.m.song.clip_notes(first) is .Some(xs) && xs[0].pitch == 43
+    assert r.m.song.track(track) is .Some(t) && t.instrument.is_some() && t.effects.len() == 1
+    r.m.wish_builtin(index + 1, .Lane { track: .Some(track), beat: 8.0, empty: false })
+    assert r.m.song.project().tracks.len() == 1 && r.m.song.project().clips.len() == 2
+    assert r.m.song.track(track) is .Some(t) && t.instrument is .Some(d) && d.kind == catalog.SYNTH && t.effects.len() == 1
+    assert r.m.song.undo() && r.m.song.project().clips.len() == 1
+    assert r.m.song.undo() && r.m.song.project().tracks.is_empty()
+}

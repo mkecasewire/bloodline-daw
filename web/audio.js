@@ -15,7 +15,7 @@ const MIXED_BY_BROWSER = [1, 2, 4, 6]
 export const LAUNCHES = { go: 0, row: 1, stop: 2, back: 3, stopAll: 4, backAll: 5, cancel: 6 }
 export const LAUNCH_GRIDS = { now: 0, beat: 1, bar: 2 }
 // What the person reads when the computer is too slow, by what gave way.
-const SHED = {
+export const SHED = {
   voices: 'Playing with fewer voices',
   effects: 'Some effects are off to keep up. Exports are not affected.',
 }
@@ -151,11 +151,12 @@ export function planSender(read, post, now = () => performance.now(), later = se
  * `store` holds the samples, `onState({ position, playing, peaks, launches })` hears from the engine, `onSound()` hears when output
  * starts or stops. `onEngineError(error)` handles a broken engine, `report(text)` other problems. `processed(id)` returns the sound of a track that ran
  * through plugins, which is not in the store. `onPlayed(track)` hears that the sound of `playStream` has ended,
+ * `onHits(track, hits)` tells what repeating keys played, as `{ pitch, velocity, time }` on the audio clock, with velocity 0 for an end,
  * `onLate(device, times)` that a stream of `openBus` came too late, and `onCells(any)` whether the song has launcher cells. `onRenew()` hears that
  * there is a new AudioContext, perhaps with another sample rate: whatever used the old one has to start again. `onLoading()` hears
  * that `loading` may have changed.
  */
-export function createAudio({ store, readPlan, onState, onSound, report, onPreview, onEngineError, processed = () => undefined, onPlayed = () => {}, onLate = () => {}, onCells = () => {}, onRenew = () => {}, onLoading = () => {} }) {
+export function createAudio({ store, readPlan, onState, onSound, report, onPreview, onEngineError, processed = () => undefined, onMidiKey = () => {}, onPlayed = () => {}, onHits = () => {}, onLate = () => {}, onCells = () => {}, onRenew = () => {}, onLoading = () => {} }) {
   let context = null
   // Another sample rate than the output's own, if `renew` got one.
   let rate
@@ -170,6 +171,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
   let clicks = null
   // The effect that is open in the page, or 0.
   let watching = 0
+  let showLoad = false
   // What the Meters panel shows, and how the person listens.
   let views = []
   let ears = 0
@@ -181,8 +183,11 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
   let cells = false
   // The stream of `playStream`, and how many blocks after a key its sound came last time.
   let played = null
+  let pedal = null
   // The last message about effects on notes, for the next engine.
   let turning = null
+  let repeating = null
+  let midi = 1
   let layering = null
   let streams = 0
   let lead = 0
@@ -310,11 +315,13 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     if (skipping) port.postMessage({ type: 'skipLate', on: true })
     if (clicks) port.postMessage(clicks)
     if (watching) port.postMessage({ type: 'watch', device: watching })
+    if (showLoad) port.postMessage({ type: 'showLoad', on: true })
     if (views.length) port.postMessage({ type: 'view', sources: views })
     if (ears) port.postMessage({ type: 'ears', way: ears })
     if (hearing.length) port.postMessage({ type: 'hear', inputs: hearing })
     if (reach.length) port.postMessage({ type: 'reach', list: reach })
     if (turning) port.postMessage(turning)
+    if (repeating) port.postMessage(repeating)
     if (layering) port.postMessage(layering)
     // One that takes the place of another goes on at the same place in the song.
     if (position) port.postMessage({ type: 'seek', at: position, seq })
@@ -330,10 +337,13 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
   }
 
   function receive(node, message) {
-    if (message.type === 'played') {
+    if (message.type === 'midiKey') {
+      if (message.midi === midi) onMidiKey(message.track, message.pitch, message.velocity, message.on)
+    } else if (message.type === 'played') {
       lead = message.lead - 1
       if (message.id === played?.id) endPlayed()
-    } else if (message.type === 'late') onLate(message.device, message.times)
+    } else if (message.type === 'hits') onHits(message.track, message.hits)
+    else if (message.type === 'late') onLate(message.device, message.times)
     else if (message.type === 'answer') waiting.shift()?.(message)
     else if (message.type === 'failed') fail(node, Error(message.message))
     else if (message.type === 'count') {
@@ -403,7 +413,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     if (failed) return endPlayed()
     if (port) return port.postMessage(message, transfer)
     open()
-      .then(() => failed || port.postMessage(message, transfer))
+      .then(() => failed || (message.midi && message.midi !== midi) || port.postMessage(message, transfer))
       .catch((error) => {
         endPlayed()
         report(error.message)
@@ -523,14 +533,39 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     },
 
     /** Starts or ends a note played by hand, in the next block of the engine. See `bl_live`. */
-    live(track, pitch, velocity, on) {
-      sendLive({ type: 'live', track, pitch, velocity, on })
+    live(track, pitch, velocity, on, outside = false) {
+      sendLive({ type: 'live', track, pitch, velocity, on, midi: outside ? midi : 0 })
+    },
+
+    /** Forget pending hardware keys, including the notes held by an arpeggiator. */
+    clearMidi(track) {
+      midi++
+      if (port && track && turning?.track === track && turning.words.length) {
+        port.postMessage({ type: 'noteEffects', track, words: new Float64Array(0) })
+        port.postMessage(turning)
+      }
     },
 
     /** Has the keys for a track go through effects on notes, as `bl_note_effects` takes them. */
     noteEffects(track, words) {
       turning = { type: 'noteEffects', track, words }
       port?.postMessage(turning)
+    },
+
+    /** Has keys repeat every `step` beats while they are held, or not any more for 0. See `bl_repeat`. */
+    repeat(step) {
+      repeating = { type: 'repeat', step }
+      port?.postMessage(repeating)
+    },
+
+    /** Holds a key that repeats, or lets go of it. `onHits` hears what it plays. */
+    repeatKey(track, pitch, velocity, on) {
+      sendLive({ type: 'repeatKey', track, pitch, velocity, on })
+    },
+
+    /** How hard a repeating key is pressed, from 0 to 1. */
+    repeatPress(pitch, pressure) {
+      port?.postMessage({ type: 'repeatPress', pitch, pressure })
     },
 
     /** Has other tracks sound with the keys for a track, as `app_layers` writes them. */
@@ -544,13 +579,14 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
       sendLive({ type: 'express', track, pitch, bend, brightness, pressure })
     },
 
-    wheels(track, bend, modulation, pressure) {
-      sendLive({ type: 'wheels', track, bend, modulation, pressure })
+    /** A pedal can go down before the first key opens the stream. */
+    pedal(track, value) {
+      pedal = { type: 'pedal', track, value }
+      sendLive(pedal)
     },
 
-    /** Tells an instrument about the sustain pedal, from 0 to 1. See `bl_pedal`. */
-    pedal(track, value) {
-      sendLive({ type: 'pedal', track, value })
+    wheels(track, bend, modulation, pressure) {
+      sendLive({ type: 'wheels', track, bend, modulation, pressure })
     },
 
     /**
@@ -562,6 +598,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
       played = { id: ++streams, track: stream.track }
       lead = Math.max(lead, this.blocks())
       sendLive({ type: 'played', id: played.id, lead, ...stream }, [stream.port])
+      if (pedal?.track === stream.track && pedal.value) sendLive({ ...pedal, streamOnly: true })
     },
 
     /** How many blocks the browser asks for at once. None of them can wait for the companion. */
@@ -660,6 +697,12 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     watch(device) {
       watching = device
       port?.postMessage({ type: 'watch', device })
+    },
+
+    /** Include the engine's current load in the usual meter reports. */
+    showLoad(on) {
+      showLoad = on
+      port?.postMessage({ type: 'showLoad', on })
     },
 
     /** Measures these tracks, 0 for the main track, `anew` from nothing. The reports then have `views`. See `bl_view`. */

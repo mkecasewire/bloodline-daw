@@ -164,3 +164,54 @@ test "a synth that cannot be read keeps the sound by the name of its track, and 
         }
     }
 }
+
+test "Operator restarts its LFO on notes and takes its rate, depths and automation" {
+    let more: Vec<(str, str)> = [
+        ("Lfo.LfoOn", "true"), ("Lfo.LfoRate", "63.5"), ("Lfo.LfoAmount", "0.25"), ("Lfo.LfoAmountA", "50")
+        ("Operator.0.LfoOn", "true"), ("Filter.LfoOn", "true"), ("Lfo.ModDst.Connection", "21"), ("Lfo.ModDst.Amount", "75")
+    ]
+    let x = synth_of("Operator", SINE, more, moves_xml("LfoAmount", [("0", "0.25"), ("4", "0.5")]))
+    assert wrong(x, catalog.SYNTH, [
+        (catalog.SYNTH_LFO_RATE, 0.7746), (catalog.SYNTH_LFO_PITCH, 150.0), (catalog.SYNTH_LFO_FILTER, 0.5), (catalog.SYNTH_LFO_PAN, 0.1875)
+    ]) == ""
+    assert x.lanes.len() == 3 && x.lanes[0].points[1].value == 300.0
+    more.push(("Operator.1.Volume", "0.5"))
+    more.push(("Lfo.LfoRange", "2"))
+    more.push(("Lfo.LfoRateSynced", "7"))
+    let fm = synth_of("Operator", SINE, more, "")
+    assert wrong(fm, catalog.FM, [(catalog.FM_LFO_SYNC, 4.0), (catalog.FM_LFO_PITCH, 150.0), (catalog.FM_LFO_FILTER, 0.5)]) == ""
+}
+
+test "Operator matches the spectrum of a drawn wave without depending on its level" {
+    for (shape, third) in [(3.0f64, "0"), (2.0, "0.05555"), (1.0, "0.16667")] {
+        let partials = "${el("Harmonics.0", "0.5")}${el("Harmonics.2", third)}"
+        if shape == 1.0 { partials.push(el("Harmonics.4", "0.1")); partials.push(el("Harmonics.6", "0.07143")) }
+        let wave = "<Operator.0>${knob_xml("WaveForm", "22", "")}<UserHarmonics>$partials</UserHarmonics></Operator.0>"
+        let x = live_devices_of(set_with("Lead", "<Operator>$wave${nested(SINE)}</Operator>", "", note_xml(60, 100)), [])
+        assert wrong(x, catalog.SYNTH, [(catalog.SYNTH_WAVE_2, shape)]) == ""
+    }
+}
+
+test "Analog starts each note at the bend of the louder oscillator" {
+    let x = synth_of("UltraAnalog", TWO_SAWS, [("SignalChain1.OscillatorEnvAmount", "-0.5"), ("SignalChain1.OscillatorEnvTime", "0.5")], "")
+    assert wrong(x, catalog.SYNTH, [(catalog.SYNTH_PITCH_AMOUNT, -6.0), (catalog.SYNTH_PITCH_DECAY, 0.31623)]) == ""
+    assert told(x.changed, "separate pitch envelopes")
+}
+
+test "Wavetable routes two sources on a row and keeps rate macros" {
+    let knobs = nested([
+        ("Voice_Oscillator1_On", "true"), ("Voice_Oscillator1_Gain", "1"), ("Voice_Modulators_AmpEnvelope_Times_Attack", "0.01")
+        ("Voice_Modulators_Envelope2_Times_Decay", "1.75"), ("Voice_Modulators_Envelope2_Values_Sustain", "0.4")
+        ("Voice_Modulators_Lfo1_Shape_Amount", "0.5"), ("Voice_Modulators_Lfo2_Time_Sync", "1"), ("Voice_Modulators_Lfo2_Time_SyncedRate", "15")
+    ])
+    let rate = turned_xml("Voice_Modulators_Lfo1_Time_Rate", "3.5", "1", "6")
+    let row = "<ModulationConnectionsForInstrumentVector TargetId=\"Voice_Oscillator1_Wavetables_WavePosition\">${el("ModulationAmounts.1", "-0.25")}${el("ModulationAmounts.3", "0.8")}${el("ModulationAmounts.8", "0.5")}</ModulationConnectionsForInstrumentVector>"
+    let wt = "<InstrumentVector>$knobs$rate<ModulationConnections>$row</ModulationConnections></InstrumentVector>"
+    let x = live_devices_of(set_with("Lead", macro_rack(wt).replace("AudioEffectGroupDevice", "InstrumentGroupDevice"), "", note_xml(60, 100)), [])
+    assert wrong(x, catalog.WAVETABLE, [
+        (catalog.WT_DECAY_2, 1.75), (catalog.WT_SUSTAIN_2, 0.4), (catalog.WT_RATE, 3.5), (catalog.WT_SYNC_2, 3.0), (catalog.WT_FOLLOW, 1.0)
+        (catalog.WT_SOURCE, 1.0), (catalog.WT_DESTINATION, catalog.WT_POSITION_A.to_f64()), (catalog.WT_AMOUNT, -0.25)
+        (catalog.WT_SOURCE + 3, 3.0), (catalog.WT_DESTINATION + 3, catalog.WT_POSITION_A.to_f64()), (catalog.WT_AMOUNT + 3, 0.4)
+    ]) == ""
+    assert told(x.changed, "1 matrix connection") && x.macros.len() == 1 && x.macros[0].moves[0].param == catalog.WT_RATE
+}

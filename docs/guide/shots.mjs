@@ -89,8 +89,8 @@ try {
   await click('Import')
   await shot('files', 'Import audio', { ...menu, height: 418 })
   await shot('ableton', 'Import from Ableton…', { ...menu, height: 418 })
-  await shot('soundfonts', 'New instrument from recordings…', { ...menu, height: 418 })
   await click('Play and write')
+  await shot('soundfonts', 'New instrument from recordings…', { ...menu, height: 342 })
   await shot('chords', 'Chord track', { ...menu, height: 342 })
   await shot('ideas-menu', 'Ideas', { ...menu, height: 342 })
   // Ideas uses the clock when its panel opens to choose the first pattern.
@@ -141,6 +141,7 @@ try {
   await click('Project menu')
   await click('Finish and share')
   await shot('finish', 'Finish for release…', { ...menu, height: 386 })
+  await click('Save and send')
   await shot('sharing', 'Send tracks…', { ...menu, height: 386 })
   await press('Escape')
   await press('Home')
@@ -155,6 +156,7 @@ try {
   await press('Enter')
   await click('Project menu')
   const copy = page.waitForEvent('download')
+  await click('Save and send')
   await click('Save a copy')
   assert.equal((await copy).suggestedFilename(), 'First song.bloodline')
 

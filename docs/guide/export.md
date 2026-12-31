@@ -26,6 +26,18 @@ even if the download succeeded. **Stop** ends an export without a file.
 
 For more control over loudness, choose [Finish for release…](finish.md).
 
+## Podcasts and audiobooks
+
+Choose [New from template…](app), then **Podcast**. Record the host and guest on their own tracks. Each has
+an equaliser, compressor and de-esser. Drop a recording on **Music**. The voices turn the music down as they speak.
+
+Press **Shift+M** at the start of each chapter and name it. Export the **Whole mix** of the whole song.
+Open **Title, artist, picture…** to enter the author as **Artist**, set the episode number and add a picture.
+**Copy chapter times** puts the list on the clipboard or downloads **Chapters.txt** if copying is blocked.
+
+The chapters travel with WAV, FLAC, Ogg Opus and M4A files. M4A holds the first 255. Some players ignore chapters.
+Bloodline has no MP3 encoder. For speech loudness, see [Finish a mix](finish.md).
+
 ## Each part of the song
 
 [Name the parts of the song](arrangement.md) first, then choose **Each part** as the range. You get one ZIP with a file for each
@@ -41,6 +53,26 @@ If a part would be too loud, all are turned down by the same amount.
 Choose the main format, then add others beside **Also as**. All come from one mix and arrive in one ZIP.
 If you need only one format, leave **Also as** off and you get a plain file.
 
+## A set for Ableton Live 12
+
+Choose **Ableton Live…** in Export. Unzip the whole download and keep the `Samples/Imported` folder beside the `.als` file.
+The set contains the arrangement, notes, recordings, groups, returns, mix levels, volume, pan and send automation,
+tempo and time signature changes, and named parts. A track with both notes and recordings becomes two tracks.
+
+**Also as sound** adds a muted recording for each track with notes. To hear it, mute its original and turn the recording on.
+Otherwise choose instruments in Live. Bloodline leaves out devices, plugins, their automation, launcher cells and note
+expression. Curves become straight lines between points. If a recording is missing, restore it before exporting.
+
+Check the mix in Live. The set leaves out clip level lines and crossfades, so a clip you turned down with its
+level line may play louder. Volume and pan automation lanes carry over, but motions you set with
+**Move by itself** do not.
+
+If you transposed a recording with **Follow tempo** off, check its timing in Live. When the tempo changes
+during the clip, sounds within it may drift. To keep the original timing, choose **Every track on its own**
+for a ZIP of WAV files.
+
+This experimental export has not been tried in Live. Keep your original song.
+
 ## A video with your music
 
 If the song [has a video](files.md), turn on **With the video**. You get one file with the finished music under the picture.
@@ -53,6 +85,25 @@ If the song [has a video](files.md), turn on **With the video**. You get one fil
   picture with the sound. If the music is longer, most players keep showing the last picture.
 - A WebM recording in VP8, VP9 or AV1 stays a WebM. Its new sound is **Opus**. If the browser cannot make Opus,
   use another browser for the export. The video window hides while the export dialog is open and returns when you close it.
+
+## Files that know their place in the song
+
+WAV and AIFF files say where they belong, so nobody has to line them up by hand in a film editor or another studio.
+
+| Format | What it says |
+| --- | --- |
+| WAV | Where the file begins in the song, the tempo if it does not change, and the [named parts](arrangement.md) as markers |
+| AIFF | The named parts as markers |
+
+With the range **Loop**, both also hold the ends of the loop and the root of the key under **Title, artist, picture…**.
+
+- This also works for **Each part** and **Every track on its own**. The sound itself stays exactly the same.
+- In the other program, look for a command that places a file by its time stamp, often called "original time" or "BWF".
+- If a player or a sampler dislikes such a file, turn off **Place in the song** and export again.
+- An AIFF file holds up to 4 GB. A longer WAV file becomes an RF64 file, which most studio programs open. It needs much free
+  memory, and a ZIP holds only 4 GB.
+
+To bring such files back, see [Files and formats](files.md).
 
 ## Artist, title and picture
 
@@ -92,7 +143,7 @@ Choose **Export MIDI** in the group for what you want to keep.
 
 | Open this menu | What you get |
 | --- | --- |
-| Project name › **Finish and share** | **Bloodline song.mid** with the song's note parts |
+| Project name › **Save and send** | **Bloodline song.mid** with the song's note parts |
 | Arrow by a track with notes › **Export** | **Bloodline track.mid** with one track at its place in the song |
 | Right-click selected note clips › **Notes** | **Bloodline clips.mid** with the selection starting at the beginning of the file |
 
@@ -111,3 +162,26 @@ Choose **DAWproject** in the export dialog to save a `.dawproject` archive that 
 - Frozen tracks use their frozen sound. Clips that follow the tempo or change pitch are written as they sound.
 - Bloodline writes one track at a time with progress, so large songs stay within memory. Click **Stop** to cancel.
 - Anything that cannot be taken along (such as missing recordings, outdated frozen tracks, or unrendered instruments) is named in the message when the export finishes.
+
+## Save as a REAPER project
+
+1. Open the project menu and choose **Save and send › REAPER project…**, or search the commands for **Save as REAPER project…**.
+2. Choose what to save as audio too, then click **Save**.
+3. Unpack the ZIP and open the `.rpp` file. Keep the folder `Media` beside it: the recordings are in there.
+
+It holds tracks, groups, colours, volume, pan, mute, solo and sends, and the automation of volume, pan and sends. Audio clips keep
+their fades, level, speed and pitch. Notes, tempo and time signature changes come along too, and named parts become regions.
+
+Instruments and effects cannot move to another program, so their tracks can be saved as they sound here:
+
+- **Instrument tracks** adds the audio of every track with notes. This is on at first.
+- **Tracks with effects** does the same for audio tracks with effects.
+
+The rendered audio is on the track. What it is made from is on a muted track below with **(original)** after its name, so you can
+still change the notes there.
+
+The window lists what stays behind, such as effects, launcher clips and macros. The effects on groups, returns and **Main** are never
+rendered: choose **Every track on its own** in the export dialog if you want them. The notes of the REAPER project have the same
+list. A missing recording is left out, and the message at the end names it.
+
+REAPER spreads a panned track differently, so a mix can sound a little louder or quieter there. Check the levels before you go on.

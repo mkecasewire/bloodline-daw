@@ -1,0 +1,29 @@
+/// Many volumes and pans at once, for a first balance.
+namespace session
+
+/// Where a track goes. `low_cut` adds an equaliser with a low cut of that many Hz after its effects.
+@derive(Copy)
+pub struct Stand { pub track: u32, pub gain: f64, pub pan: f64, pub low_cut: Option<f64> = .None }
+
+/// Puts tracks, and Main with `main`, where they go as one edit. False if a number is not finite, a track is missing or the
+/// project would be too large; nothing changes then.
+pub fn Session.set_stands(mut s: Session, stands: [Stand], main: Option<f64>) -> bool {
+    if main is .Some(x) && !x.is_finite() { return false }
+    let before = s.p.clone()
+    for x in stands {
+        let ok = x.gain.is_finite() && x.pan.is_finite() && (x.low_cut ?? 0.0).is_finite()
+        let place = track_index(s.p, x.track)
+        if !ok || place.is_none() { s.p = before; return false }
+        let i = place ?? 0
+        s.p.tracks[i].gain = std.f64.clamp(x.gain, 0.0, MAX_GAIN)
+        s.p.tracks[i].pan = std.f64.clamp(x.pan, -1.0, 1.0)
+        let .Some(hz) = x.low_cut else { continue }
+        if s.p.tracks[i].effects.len() >= MAX_EFFECTS { continue }
+        let cut = make_device(mut s.p, catalog.EQUALISER)
+        cut.params[catalog.BAND_SHAPE] = catalog.LOW_CUT.to_f64()
+        cut.params[catalog.BAND_FREQ] = std.f64.clamp(hz, 20.0, 1000.0)
+        s.p.tracks[i].effects.push(cut)
+    }
+    if main is .Some(x) { s.p.master_gain = std.f64.clamp(x, 0.0, MAX_GAIN) }
+    finish(mut s, move before)
+}

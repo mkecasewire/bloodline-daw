@@ -4,7 +4,14 @@ import { openStretch } from './stretch-loop.js'
 
 let step
 onmessage = ({ data }) => {
-  if (!step) return (step = openStretch(data))
+  if (data && data.type === 'close') {
+    step = null
+    return
+  }
+  if (!step) {
+    step = openStretch(data)
+    return
+  }
   const channels = step(data)
   postMessage(channels, channels.map((side) => side.buffer))
 }

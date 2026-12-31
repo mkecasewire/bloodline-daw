@@ -1,0 +1,75 @@
+/// Synthesised percussion. The pitch and time to fall 60 dB refer to the ringing body.
+/// For a shaker, the pitch is the centre of the band excited by the seeds.
+namespace sounds
+
+@derive(Copy, Eq)
+priv enum HandBody { Skin, Slap, Buzz, Pair, Bell, Wood, Seed }
+
+// Body, Hz, decay in ms, first overtone ratio and strength of the unpitched attack.
+priv const HANDS: [(HandBody, f32, f32, f32, f32); 40] = [
+    (.Skin, 104.0, 380.0, 1.51, 0.12), // Conga bass
+    (.Skin, 206.0, 440.0, 1.58, 0.14), // Conga open
+    (.Slap, 326.0, 158.0, 1.91, 0.98), // Conga slap
+    (.Skin, 231.0, 115.0, 1.73, 0.39), // Conga muted
+    (.Skin, 468.0, 224.0, 1.62, 0.26), // Bongo macho
+    (.Skin, 347.0, 286.0, 1.68, 0.22), // Bongo hembra
+    (.Slap, 529.0, 112.0, 1.74, 0.58), // Bongo fingertip
+    (.Skin, 88.0, 492.0, 1.54, 0.16), // Djembe bass
+    (.Skin, 218.0, 324.0, 1.63, 0.19), // Djembe tone
+    (.Slap, 409.0, 162.0, 2.12, 1.32), // Djembe slap
+    (.Skin, 73.0, 605.0, 1.61, 0.18), // Dunun
+    (.Skin, 153.0, 296.0, 1.67, 0.31), // Kpanlogo open
+    (.Skin, 123.0, 424.0, 1.57, 0.15), // Darbuka dum
+    (.Slap, 492.0, 171.0, 2.21, 0.58), // Darbuka tek
+    (.Slap, 457.0, 143.0, 2.16, 0.53), // Darbuka ka
+    (.Skin, 177.0, 278.0, 1.62, 0.24), // Riq dum
+    (.Slap, 397.0, 144.0, 1.93, 0.57), // Riq tak
+    (.Bell, 2980.0, 302.0, 1.73, 1.1), // Riq jingles
+    (.Buzz, 96.0, 455.0, 1.6, 0.29), // Bendir centre
+    (.Buzz, 268.0, 209.0, 1.56, 0.45), // Bendir edge
+    (.Buzz, 131.0, 392.0, 1.55, 0.38), // Daf open
+    (.Skin, 92.0, 484.0, 2.03, 0.14), // Tabla ge
+    (.Skin, 524.0, 301.0, 2.01, 0.22), // Tabla na
+    (.Skin, 262.0, 514.0, 2.0, 0.1), // Tabla tin
+    (.Slap, 357.0, 107.0, 1.99, 0.43), // Tabla ti
+    (.Skin, 140.0, 143.0, 1.88, 0.33), // Tabla ka
+    (.Pair, 93.0, 485.0, 2.03, 0.14), // Tabla dha
+    (.Pair, 91.0, 506.0, 2.03, 0.12), // Tabla dhin
+    (.Wood, 1850.0, 128.0, 2.74, 0.1), // Rosewood claves
+    (.Wood, 982.0, 179.0, 2.52, 0.18), // Hollow claves
+    (.Wood, 618.0, 210.0, 2.9, 0.12), // Slit drum
+    (.Bell, 643.0, 478.0, 2.68, 0.12), // Low agogô
+    (.Bell, 1010.0, 421.0, 2.82, 0.13), // High agogô
+    (.Bell, 415.0, 586.0, 2.37, 0.15), // Low gankogui
+    (.Bell, 712.0, 461.0, 2.48, 0.13), // High gankogui
+    (.Bell, 559.0, 398.0, 2.13, 0.13), // Campana mouth
+    (.Seed, 3610.0, 133.0, 1.43, 1.0), // Axatse down
+    (.Seed, 5030.0, 101.0, 1.36, 1.0), // Axatse up
+    (.Seed, 2840.0, 192.0, 1.45, 1.0), // Shekere
+    (.Seed, 6940.0, 126.0, 1.35, 1.0), // Caxixi
+]
+
+priv fn hand_hit(index: u64, strength: u32) -> Bus {
+    let (body, hz, ms, ratio, attack) = HANDS[index]
+    let seed = audio.hash_event_seed(0x4a61, index.to_u32(), strength + 1)
+    // Stronger strikes stretch the skin further and excite more upper modes.
+    let force = [0.56f32, 1.0, 1.38][strength.to_u64()]
+    let skin = body is .Skin | .Slap | .Buzz | .Pair
+    let d = Drum {
+        tone: if body is .Seed { 0.0 } else { 1.0 }, hz, tone_ms: ms, ratio
+        upper: force * if body is .Slap | .Bell { 0.62 } else { 0.31 }
+        sweep: if skin { 0.16 * force } else { 0.0 }, sweep_ms: 5.5
+        noise: attack * force, noise_ms: if body is .Buzz | .Seed { ms } else { ms * 0.23 }
+        noise_attack_ms: if body is .Seed { 12.0 / force } else { 0.45 }
+        mode: .BandPass, cut: if body is .Seed { hz } else { 2400.0 * force }
+        q: if body is .Seed { 1.8 } else { 0.8 }
+        metal: if body is .Bell { 0.15 * force } else { 0.0 }, metal_hz: hz, metal_ms: ms * 0.45
+        snap: if body is .Seed { 0.0 } else { 0.14 * force }
+    }
+    let b = hit(seed, d)
+    // Dha and dhin strike both drums together. The high note is na or tin.
+    if body is .Pair {
+        b.drum(0, Drum { tone: 0.78, hz: if index == 26 { 524.0 } else { 262.0 }, ratio: 2.0, upper: 0.22 * force, tone_ms: ms * 0.79, snap: 0.1 }, 1.0, seed)
+    }
+    b
+}

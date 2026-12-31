@@ -88,8 +88,7 @@ export async function hands(address) {
     if (dialog) throw new Fault('The rescue panel opened: ' + dialog, `${report}\n${page.log.slice(-12).join('\n')}`)
     if (found) throw new Fault('The page reported: ' + found.split('\n')[0], found)
     for (const line of (notice ?? '').split('\n').filter(Boolean)) said.set(line, (said.get(line) ?? 0) + 1)
-    // A preview may be asked for while the file is still on its way to the storage: issue 335.
-    const bad = notice?.match(/^(?!Could not preview).*(could not be opened|could not be read|went wrong|could not start|is not a function|undefined|refused the|unreachable|missing from storage).*$/m)
+    const bad = notice?.match(/^.*(could not be opened|could not be read|went wrong|could not start|is not a function|undefined|refused the|unreachable|missing from storage).*$/m)
     if (bad) throw new Fault('The app said: ' + bad[0])
   }
 

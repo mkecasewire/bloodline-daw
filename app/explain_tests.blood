@@ -1,0 +1,217 @@
+/// Explanations of controls in the status bar, with real events.
+namespace app
+
+// A window with a compressor on the first track, and explanations on.
+priv fn taught(w: f64, h: f64) -> Rig {
+    let r = Rig.new()
+    r.m.w = w
+    r.m.h = h
+    r.s = ui.web.Surface.open<Msg>(w.to_f32(), h.to_f32(), false)
+    r.m.explain.on = true
+    let track = r.m.song.project().tracks[0].id
+    let _ = r.m.song.add_effect(track, catalog.COMPRESSOR, 0)
+    r.m.show_effects(track)
+    r.redraw()
+    r
+}
+
+priv fn rest_on(mut r: Rig, name: str) {
+    let (x, y, w, h) = r.controls(name)[0]
+    r.move_to(0, x + w / 2.0, y + h / 2.0)
+    r.redraw()
+}
+
+priv fn shown_text(r: Rig) -> str { r.m.explaining() ?? "" }
+
+// Everything a screen reader can get at: the names and the values of the controls.
+priv fn spoken_values(r: Rig) -> str {
+    let bytes = Vec.filled<u8>(200000, 0)
+    let n = r.s.copy_names(mut bytes).to_u64()
+    std.text.from_utf8_slice(bytes[..n]) ?? ""
+}
+
+test "resting on a setting explains it, and one click ends that" {
+    let r = taught(1440.0, 900.0)
+    let text = catalog.explain(catalog.COMPRESSOR, 0) ?? ""
+    assert !text.is_empty() && shown_text(r).is_empty()
+    let before = r.controls("Threshold")[0]
+    rest_on(mut r, "Threshold")
+    assert shown_text(r) == text
+    // The bar has its height already, so nothing moves under the pointer.
+    assert r.controls("Threshold")[0] == before
+    // Switches and choices have no slider that the pointer takes hold of.
+    let on = r.controls("Off")[0]
+    r.move_to(0, on.0 + 5.0, on.1 + 5.0)
+    assert shown_text(r) == (catalog.explain(catalog.COMPRESSOR, catalog.COMP_KEY_LISTEN.to_u32()) ?? "")
+    // Messages come first.
+    r.m.notice = "Saved"
+    assert shown_text(r).is_empty()
+    r.m.notice = ""
+    r.click_on(0, "Explain")
+    assert !r.m.explain.on && r.m.status_h() == STATUS_H
+    rest_on(mut r, "Threshold")
+    assert shown_text(r).is_empty() && !spoken_values(r).contains(text)
+    r.click_on(0, "Explain")
+    rest_on(mut r, "Threshold")
+    assert shown_text(r) == text
+}
+
+test "the keyboard and a screen reader get the explanations too" {
+    let r = taught(1440.0, 900.0)
+    for i in 0..catalog.param_count(catalog.COMPRESSOR) { assert spoken_values(r).contains(catalog.explain(catalog.COMPRESSOR, i) ?? "?") }
+    r.tab_to("Ratio")
+    assert shown_text(r) == (catalog.explain(catalog.COMPRESSOR, 1) ?? "?")
+    r.key(0, 9.0)
+    assert shown_text(r) == (catalog.explain(catalog.COMPRESSOR, 2) ?? "?")
+    // The pointer takes over when it moves.
+    rest_on(mut r, "Threshold")
+    assert shown_text(r) == (catalog.explain(catalog.COMPRESSOR, 0) ?? "?")
+}
+
+test "a switch keeps its menu for the right button while it is explained" {
+    let r = taught(1440.0, 900.0)
+    let (x, y, w, h) = r.controls("Off")[0]
+    r.move_to(0, x + w / 2.0, y + h / 2.0)
+    r.click(RIGHT_BUTTON, x + w / 2.0, y + h / 2.0)
+    assert r.m.menu is .Control { .. }
+    r.key(0, 27.0)
+    // Looking at a control does not take away what the app says or asks.
+    r.m.notice = "Saved"
+    r.m.menu = .AddEffect
+    for topic in [Topic.Mute, .Solo] {
+        let _ = on(mut r.m, .Explain { msg: .Over { topic: .Some(topic) } }, ui.Cmds.new())
+        let _ = on(mut r.m, .Explain { msg: .Focus { topic: .Some(topic) } }, ui.Cmds.new())
+    }
+    assert r.m.notice == "Saved" && r.m.menu is .AddEffect
+    r.m.notice = ""
+    r.m.menu = .None
+    r.redraw()
+    r.click(0, x + w / 2.0, y + h / 2.0)
+    assert r.m.setting(r.m.song.project().tracks[0].effects[0].id, 9) is .Some((_, value)) && value == 1.0
+}
+
+test "the steps of a pattern are explained and can still be drawn" {
+    let (r, id) = steps_rig()
+    r.m.explain.on = true
+    r.redraw()
+    for (name, index) in [("Step 2 level", catalog.STEP_LEVELS), ("Step 3 move", catalog.STEP_WAYS), ("Step 4 tied", catalog.STEP_TIES)] {
+        rest_on(mut r, name)
+        assert shown_text(r) == (catalog.explain(catalog.STEP_FX, index) ?? "?")
+    }
+    r.move_to(0, 700.0, 10.0)
+    assert shown_text(r).is_empty()
+    let (x, y, w, h) = r.controls("Step 2 level")[0]
+    r.drag(0, (x + w / 2.0, y + h / 2.0), (x + w / 2.0, y + 1.0))
+    assert r.m.setting(id, catalog.STEP_LEVELS + 1) is .Some((_, value)) && value > 90.0
+}
+
+test "the controls of the mixer and of a clip are explained" {
+    let r = taught(1440.0, 900.0)
+    r.m.dock = .None
+    r.m.mixer = true
+    r.redraw()
+    for (name, topic) in [("A level", Topic.Volume), ("A pan", .Pan), ("Main level", .MainVolume), ("Mute A", .Mute), ("Solo A", .Solo), ("Arm A for recording", .Arm), ("A goes to", .Route), ("Narrow", .Narrow), ("Mixes", .Mixes)] {
+        rest_on(mut r, name)
+        assert shown_text(r) == (r.m.explanation(topic) ?? "?")
+        r.move_to(0, 700.0, 10.0)
+    }
+    r.m.mixer = false
+    r.m.picked = [r.m.song.project().clips[0].id]
+    r.redraw()
+    assert r.m.explain_h() > 0.0
+    for (name, topic) in [("Gain", Topic.Field { field: .Gain }), ("Fade in", .Field { field: .FadeIn }), ("Split", .Split), ("Follow tempo", .FollowTempo)] {
+        rest_on(mut r, name)
+        assert shown_text(r) == (r.m.explanation(topic) ?? "?")
+        r.move_to(0, 700.0, 10.0)
+    }
+}
+
+test "every explanation fits into two lines of a window of 1,024" {
+    let r = taught(1024.0, 768.0)
+    let room = r.m.w - 12.0 - 188.0 - r.m.explain_w()
+    let kinds: Vec<u32> = [catalog.HARDWARE]
+    for k in catalog.EFFECTS { kinds.push(k) }
+    for k in catalog.NOTE_EFFECTS { kinds.push(k) }
+    for k in catalog.INSTRUMENTS { kinds.push(k) }
+    let texts: Vec<str> = []
+    for k in kinds { for i in 0..catalog.param_count(k) { if catalog.explain(k, i) is .Some(t) { texts.push(t) } } }
+    for t in [Topic.Volume, .MainVolume, .Pan, .Send, .Macro, .Arm, .Mute, .Solo, .Route, .Delay, .SendLevel, .BeforeFader, .AddEffect, .AddGroup, .AddReturn, .ClearSolo, .ShowStrips, .Narrow, .Mixes, .LevelLine, .FollowTempo, .FileTempo, .HalfTempo, .DoubleTempo, .Split, .Duplicate, .Delete, .Takes] {
+        texts.push(r.m.explanation(t) ?? "")
+    }
+    for f in [ClipField.Start, .End, .Length, .Gain, .FadeIn, .FadeOut, .Tempo, .Pitch] { texts.push(r.m.explanation(.Field { field: f }) ?? "") }
+    for text in texts {
+        assert !text.is_empty()
+        let lines = in_lines(text, room)
+        assert lines.len() <= 2 && std.text.join(lines, " ") == text
+    }
+}
+
+test "the explanation covers no control" {
+    for (w, h) in [(1024.0f64, 768.0f64), (1024.0, 600.0), (1440.0, 900.0)] {
+        for view in 0..3 {
+            let r = taught(w, h)
+            if view > 0 { r.m.dock = .None }
+            if view == 1 { r.m.mixer = true }
+            if view == 2 { r.m.picked = [r.m.song.project().clips[0].id] }
+            r.redraw()
+            if r.m.explain_h() == 0.0 { continue }
+            let bar = h - r.m.status_h()
+            let switches = r.controls("Explain")
+            assert switches.len() == 1 && switches[0].0 >= w - 188.0 - r.m.explain_w()
+            for (x, y, cw, ch) in r.controls("") {
+                if (x, y, cw, ch) == switches[0] || cw >= w { continue }
+                assert y + ch <= bar + 0.5
+            }
+        }
+    }
+}
+
+test "the host keeps whether controls are explained" {
+    let h = open_surface(1440.0, 900.0, false)
+    assert !app_explain(h, 2) && app_explain(h, 1) && app_explain(h, 7) && !app_explain(h, 0) && !app_explain(h, 2)
+    assert !app_explain(0, 1)
+    let _ = close_surface(h)
+}
+
+test "a header of which only a thin strip shows has no control" {
+    let r = taught(1440.0, 900.0)
+    // As much room for the lanes as cuts the last track to ten pixels.
+    let last = r.m.song.project().tracks.len() - 1
+    while r.m.h > 300.0 && r.m.lanes_h() > r.m.row_y(last) + 10.0 { r.m.h -= 1.0 }
+    assert r.m.lanes_h() > r.m.row_y(last)
+    r.redraw()
+    assert r.controls(r.m.song.project().tracks[last].name).is_empty()
+    r.m.h += 20.0
+    r.redraw()
+    assert !r.controls(r.m.song.project().tracks[last].name).is_empty()
+}
+
+test "the tall panel of the dynamic equaliser leaves room to press in a low window that explains" {
+    // A window of 1,440 by 900 at 150%.
+    let r = taught(960.0, 600.0)
+    let track = r.m.song.project().tracks[0].id
+    r.m.pick_device(r.m.song.add_effect(track, catalog.DYNAMIC_EQ, 0) ?? 0)
+    r.redraw()
+    assert r.m.explain_h() > 0.0 && r.m.lanes_h() >= 18.0
+    // Each band keeps its own column.
+    let (first, last) = (r.controls("Band 1 Frequency")[0], r.controls("Band 1 Release")[0])
+    assert first.0 == last.0 && first.1 < last.1
+}
+
+test "the list of files ends with a row that can be hit" {
+    let r = taught(1440.0, 900.0)
+    for i in 0..40 { let _ = sample(mut r.m, "file $i", 0.1) }
+    r.m.clamp_view()
+    r.redraw()
+    for h in 0..24 {
+        r.m.h = 900.0 - h.to_f64()
+        r.redraw()
+        let end = RULER_Y + RULER_H + FILTER_H + r.m.files_h()
+        let seen: u64 = 0
+        for i in 0..40 { for (_, y, _, _) in r.controls("file $i") {
+            seen += 1
+            assert end - y >= 18.0
+        } }
+        assert seen > 5
+    }
+}
