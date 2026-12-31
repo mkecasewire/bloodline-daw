@@ -155,7 +155,7 @@ priv fn write_zone(mut out: str, p: Placed, choices: Choices, to: Written, numbe
     for r in z.routes {
         let lfo = "lfo0${r.lfo + 1}"
         let (name, scale): (str, f64) = match r.target {
-            .Pitch => ("pitch", 1.0), .Volume => ("volume", 1.0), .Amplitude => ("amplitude", 100.0), .Pan => ("pan", 100.0), .Cutoff => ("cutoff", 1.0)
+            .Pitch => ("pitch", 1.0), .Volume => ("volume", 1.0), .Amplitude => ("amplitude", 100.0), .Pan => ("pan", 100.0), .Cutoff => ("cutoff", 1.0), .Resonance => ("resonance", 1.0)
             .Attack => ("ampeg_attack", 1.0), .Decay => ("ampeg_decay", 1.0), .Release => ("ampeg_release", 1.0), .Sustain => ("ampeg_sustain", 100.0)
             .LfoPitch => ("${lfo}_pitch", 1.0), .LfoCutoff => ("${lfo}_cutoff", 1.0), .LfoVolume => ("${lfo}_volume", 1.0), .LfoRate => ("${lfo}_freq", 1.0)
         }

@@ -26,10 +26,10 @@ test "a Decent Sampler knob on the cutoff of one group moves only that group" {
     assert ds_near(f.cutoff, 100.0, 0.001) && ds_near(ds_moved(d, 1, .Cutoff, 1.0), 4800.0, 0.001)
     // In the middle the file means 850 Hz.
     assert ds_near(f.cutoff * std.f64.exp2(ds_moved(d, 1, .Cutoff, 0.5) / 1200.0), 850.0, 1.0)
-    assert uses(d, "gain") == 1 && d.left_out.len() == 1
+    assert uses(d, "group gain") == 1 && d.left_out.len() == 1
 }
 
-test "a Decent Sampler knob on the filter of the whole instrument stands in for the slider Tone" {
+test "a Decent Sampler knob on the filter of the whole instrument is a slider of the instrument" {
     let knob = "<ui><labeled-knob label='Colour' value='1'><binding type='effect' level='instrument' position='0' parameter='FX_FILTER_FREQUENCY' translation='table' translationTable='0,33;0.5,1000;1,22000'/></labeled-knob></ui>"
     let d = ds_preset("$knob<effects><effect type='lowpass' frequency='22000'/></effects>", ">", ">")
     assert std.text.join([s.name.clone() for s in d.instrument.choices.sliders], ",") == "Colour" && d.left_out.is_empty()
@@ -42,7 +42,8 @@ test "a Decent Sampler knob on the filter of the whole instrument stands in for 
         }
     }
     let plain = ds_preset("<effects><effect type='lowpass' frequency='2000'/></effects>", ">", ">")
-    assert std.text.join([s.name.clone() for s in plain.instrument.choices.sliders], ",") == "Tone"
+    // Without a knob it stays as it is, on the track.
+    assert plain.instrument.choices.sliders.is_empty() && plain.decent.effects.len() == 1 && plain.decent.effects[0].kind is .LowPass { .. }
 }
 
 test "Decent Sampler knobs move level, pan, tuning and the envelope of all zones, a group or a tag" {
@@ -152,4 +153,23 @@ test "Decent Sampler never reopens every disabled group when the opening state i
     </menu></ui>"
     let all = "<groups><group><sample path='a.wav'/></group></groups>"
     assert read_decent("", "<DecentSampler>$menu$all</DecentSampler>") is .Err(.Empty)
+}
+
+test "a Decent Sampler knob moves the resonance of the filter that its neighbour moves" {
+    let d = ds_preset("<ui><labeled-knob label='Edge' minValue='0.7071' maxValue='5' value='0.7071'><binding type='effect' level='instrument' position='0' parameter='FX_FILTER_RESONANCE'/></labeled-knob>
+        <labeled-knob label='Colour' value='1'><binding type='effect' level='instrument' position='0' parameter='FX_FILTER_FREQUENCY' translation='linear' translationOutputMin='100' translationOutputMax='1600'/></labeled-knob></ui>
+        <effects><effect type='lowpass' frequency='900' resonance='2'/></effects>", ">", ">")
+    assert d.left_out.is_empty() && d.decent.effects.is_empty() && d.instrument.choices.sliders.len() == 2
+    for z in 0..2u64 {
+        let .Some(f) = d.instrument.zones[z].filter else { assert false; return }
+        assert ds_near(f.resonance, 0.0, 0.001) && ds_near(ds_moved(d, z, .Resonance, 1.0), 16.99, 0.01) && ds_near(f.cutoff, 100.0, 0.001)
+    }
+}
+
+test "where a Decent Sampler group has a filter, that of the instrument follows it on the track with its knob" {
+    let d = ds_preset("<ui><labeled-knob label='Colour' value='1'><binding type='effect' level='instrument' position='0' parameter='FX_FILTER_FREQUENCY' translation='linear' translationOutputMin='100' translationOutputMax='1600'/></labeled-knob></ui>
+        <effects><effect type='lowpass' frequency='900'/></effects>", "><effects><effect type='highpass' frequency='300'/></effects>", ">")
+    assert d.left_out.is_empty() && d.instrument.zones[0].filter is .Some(f) && f.kind == .High2 && d.instrument.zones[1].filter.is_none()
+    assert d.decent.effects.len() == 1 && d.decent.knobs.len() == 1 && d.decent.knobs[0].name == "Colour" && d.decent.knobs[0].start == 1.0
+    assert d.decent.knobs[0].moves[0].low is .LowPass { hz, .. } && hz == 100.0 && d.decent.knobs[0].moves[0].high is .LowPass { hz: top, .. } && top == 1600.0
 }

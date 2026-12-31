@@ -7,12 +7,14 @@ namespace multisample
 
 priv const DS_BINDS: u64 = 2048
 priv const DS_ITEMS: u64 = 1024
-priv const DS_FILTERS: u64 = 256
+priv const DS_EFFECTS: u64 = 256
+// As many as the macros of a track.
+priv const DS_KNOBS: u64 = 8
 // Tags that one group, sample or binding can have.
 priv const DS_TAGS: u64 = 16
 // Cents are counted from this cutoff, in Hz.
-priv const DS_LOWEST: f64 = 20.0
-priv const DS_HIGHEST: f64 = 22000.0
+const DS_LOWEST: f64 = 20.0
+const DS_HIGHEST: f64 = 22000.0
 
 /// One `<binding>`: what it moves, and how the value of its control becomes the value of the setting.
 struct DsBind {
@@ -30,7 +32,7 @@ struct DsBind {
 }
 
 @derive(Copy, Eq)
-enum DsAim { Gain, Pan, Tune, Attack, Decay, Sustain, Release, Cutoff, Rate, Depth }
+enum DsAim { Gain, Pan, Tune, Attack, Decay, Sustain, Release, Cutoff, Resonance, Rate, Depth }
 
 struct DsOption { name: str, binds: Vec<DsBind> = [] }
 
@@ -50,8 +52,13 @@ struct DsMover { lfo: Option<Lfo>, envelope: Option<Envelope>, amount: f64, bind
 
 struct DsController { number: u64, binds: Vec<DsBind> = [] }
 
-/// A filter of a group, or of the whole instrument, with its place among the effects there.
-struct DsFilter { group: Option<u64>, place: u64, name: str, filter: Filter }
+/// An effect of a group, or of the whole instrument, with its place among those there. `zoned`: it is the filter of zones.
+struct DsEffect { group: Option<u64>, place: u64, tag: DsTag, filter: Option<Filter>, zoned: bool = false }
+
+/// What a knob moves in one of `DsMoves.effects`: a setting, and its value with the knob down, in the middle and up.
+struct DsEffectMove { effect: u64, parameter: str, setting: str, values: [f64; 3] }
+
+struct DsEffectKnob { name: str, start: f64, moves: Vec<DsEffectMove> }
 
 /// Where a zone lies in the file. Levels are those of `<groups>`, `<group>`, `<sample>` and the tags; tuning is in cents.
 struct DsHome {
@@ -72,7 +79,8 @@ struct DsMoves {
     shown: u64 = 0
     movers: Vec<DsMover> = []
     controllers: Vec<DsController> = []
-    filters: Vec<DsFilter> = []
+    effects: Vec<DsEffect> = []
+    knobs: Vec<DsEffectKnob> = []
     effect: u64 = 0
     binds: u64 = 0
     homes: Vec<DsHome> = []
@@ -203,11 +211,12 @@ fn DsBind.aim(b: DsBind) -> Option<DsAim> {
         "ENV_SUSTAIN" | "AMP_SUSTAIN" => .Some(.Sustain)
         "ENV_RELEASE" | "AMP_RELEASE" => .Some(.Release)
         "FX_FILTER_FREQUENCY" | "FX_CUTOFF" => .Some(.Cutoff)
+        "FX_FILTER_RESONANCE" | "FX_FILTER_Q" => .Some(.Resonance)
         _ => .None
     }
 }
 
-// In the units of a zone: cents for the tuning and the cutoff.
+// In the units of a zone: cents for the tuning and the cutoff, dB for the resonance.
 fn DsAim.unit(a: DsAim, x: f64) -> f64 {
     match a {
         .Gain => limit(x, 0.0, 1000.0)
@@ -216,6 +225,7 @@ fn DsAim.unit(a: DsAim, x: f64) -> f64 {
         .Attack | .Decay | .Release | .Rate => limit(x, 0.0, 1000.0)
         .Sustain => limit(x, 0.0, 1.0)
         .Cutoff => 1200.0 * std.f64.ln(limit(x, DS_LOWEST, DS_HIGHEST) / DS_LOWEST) / std.f64.ln(2.0)
+        .Resonance => ds_peak(x)
         .Depth => limit(x, -100.0, 100.0)
     }
 }
@@ -261,17 +271,11 @@ fn DsMoves.see(mut m: DsMoves, above: [str], tag: DsTag, mut lost: Tally) -> boo
         "effect" => {
             let place = m.effect
             m.effect += 1
-            let name = tag.word("type")
-            let .Some(kind) = ds_filter_kind(name) else { return false }
-            let group = if above.any({ x => x == "group" }) { Option.Some(m.groups - 1) } else { Option<u64>.None }
-            let .Some(hz) = tag.number(["frequency"]) else { lost.add(name); return true }
-            if hz < DS_LOWEST || hz > DS_HIGHEST { lost.add(name); return true }
-            if !tag.is_on() { return true }
-            if m.filters.len() == DS_FILTERS { fail .Limit }
-            // The peak of a filter with this Q, against one that is flat.
-            let q = limit(tag.number(["resonance", "Q", "q"]) ?? 0.7071, 0.05, 100.0)
-            let resonance = std.f64.max(0.0, 20.0 * std.f64.log10(q * 1.4142135623730951))
-            m.filters.push(DsFilter { group, place, name, filter: Filter { kind, cutoff: hz, resonance: if resonance < 0.01 { 0.0 } else { resonance } } })
+            let around = if above.len >= 2 { above[above.len - 2].clone() } else { "" }
+            if parent != "effects" || !(around == "DecentSampler" || (around == "group" && m.groups > 0)) { return false }
+            if m.effects.len() == DS_EFFECTS { fail .Limit }
+            let group = if around == "group" { Option.Some(m.groups - 1) } else { Option<u64>.None }
+            m.effects.push(DsEffect { group, place, tag: tag.clone(), filter: ds_filter(tag) })
             return true
         }
         "modulators" | "midi" => return true
@@ -330,7 +334,7 @@ fn DsMoves.see(mut m: DsMoves, above: [str], tag: DsTag, mut lost: Tally) -> boo
     true
 }
 
-priv fn ds_filter_kind(name: str) -> Option<FilterKind> {
+fn ds_filter_kind(name: str) -> Option<FilterKind> {
     match name {
         "lowpass" | "lowpass_2pl" => .Some(.Low2)
         "lowpass_1pl" => .Some(.Low1)
@@ -371,7 +375,7 @@ fn DsMoves.settle(mut m: DsMoves, sample: DsTag) {
     for i in 0..3u64 {
         let t = around[i]
         if t.attrs.lookup("volume") is .Some(text) && (try ds_volume(text)) is .Ok(x) { gains[i] = x }
-        tunes[i] = 100.0 * (t.number(["tuning"]) ?? 0.0)
+        tunes[i] = 100.0 * (t.number(["groupTuning", "tuning"]) ?? 0.0)
         for x in t.tag_list() { if !tags.contains(x) { tags.push(x.clone()) } }
     }
     let on = m.all.is_on() && m.group.is_on() && sample.is_on()
@@ -384,14 +388,12 @@ fn DsMoves.settle(mut m: DsMoves, sample: DsTag) {
 priv fn ds_apply_moves(mut r: DsReader, home: str) {
     let m = std.mem.replace(mut r.moves, DsMoves {})
     // Filters inside groups. A zone has one.
-    for f in m.filters {
-        let .Some(g) = f.group else { continue }
-        let more = false
-        for i in 0..m.homes.len() {
-            if m.homes[i].group != g { continue }
-            if r.instrument.zones[i].filter.is_some() { more = true } else { r.instrument.zones[i].filter = .Some(f.filter.clone()) }
-        }
-        if more { r.lost.add(f.name) }
+    for k in 0..m.effects.len() {
+        let .Some(g) = m.effects[k].group else { continue }
+        let .Some(f) = m.effects[k].filter else { continue }
+        if m.effects.any({ e => e.zoned && e.group == .Some(g) }) { continue }
+        m.effects[k].zoned = true
+        for i in 0..m.homes.len() { if m.homes[i].group == g { r.instrument.zones[i].filter = .Some(f.clone()) } }
     }
     for i in 0..m.movers.len() { ds_apply_mover(mut r, mut m, i) }
     let knobs = std.mem.replace(mut m.controls, [])
@@ -415,24 +417,70 @@ priv fn ds_apply_moves(mut r: DsReader, home: str) {
         }
         if others && styled == .Some(i) { r.lost.add(c.tag.title()) }
     }
-    // What is left of the filters of the whole instrument.
-    let used = false
-    for h in m.homes { if h.taken.contains(ds_mark(.Cutoff, 0)) { used = true } }
-    for f in m.filters {
-        if f.group.is_some() { continue }
-        let bound = m.homes.any({ h => h.taken.contains(DS_FILTER + f.place) })
-        if bound { continue }
-        if used && r.instrument.zones.any({ z => z.filter.is_none() }) {
-            for z in mut r.instrument.zones { if z.filter.is_none() { z.filter = .Some(f.filter.clone()) } }
-        } else if !used && f.filter.kind is .Low1 | .Low2 | .Low4 { r.tone = .Some(f.filter.cutoff) } else { r.lost.add(f.name) }
-    }
+    // A knob for the cutoff takes the place of the slider "Tone".
+    let used = m.homes.any({ h => h.taken.contains(ds_mark(.Cutoff, 0)) })
     if used { r.tone = .None }
     for i in 0..m.homes.len() {
         let h: view DsHome = m.homes[i]
         r.instrument.zones[i].gain = limit(h.gains[0] * h.gains[1] * h.gains[2] * h.gains[3], 0.0, 1000.0)
         r.instrument.zones[i].tune = h.tunes[0] + h.tunes[1] + h.tunes[2] + h.tunes[3]
     }
+    ds_place_effects(mut r, m, home)
     ds_apply_styles(mut r, mut m.homes, if styled is .Some(i) { .Some(knobs[i]) } else { .None })
+}
+
+// The effects that are not filters of zones go on the track, with what the knobs do to them.
+priv fn ds_place_effects(mut r: DsReader, m: DsMoves, home: str) {
+    let places: Vec<Option<u64>> = [Option<u64>.None for _ in m.effects]
+    for whole in [false, true] {
+        for i in 0..m.effects.len() {
+            let e: view DsEffect = m.effects[i]
+            if e.group.is_none() != whole || m.is_zoned(i) { continue }
+            if !whole && m.groups != 1 {
+                // It would change the other groups too.
+                if ds_enabled(e.tag) { r.lost.add("group ${e.tag.attrs.lookup("type") ?? "effect"}") }
+                continue
+            }
+            let .Some(fx) = ds_effect(e.tag, mut r.lost) else { continue }
+            if fx.kind is .Room { path, wet, dry, .. } {
+                let .Some(file) = safe_path(home, path) else { r.lost.add("convolution"); continue }
+                let recording = r.instrument.recordings.len()
+                r.instrument.recordings.push(Recording { name: file_name(file), source: .File { path: file.clone() } })
+                fx = DecentEffect { enabled: fx.enabled, kind: .Room { path: file, recording, wet, dry } }
+            }
+            if fx.kind is .Reverb { wet, .. } { r.settings.reverb = .Some(wet) }
+            places[i] = .Some(r.settings.effects.len())
+            r.settings.effects.push(move fx)
+        }
+    }
+    for k in m.knobs {
+        let moves: Vec<DecentMove> = []
+        for x in k.moves {
+            let tag: view DsTag = m.effects[x.effect].tag
+            let ends = [ds_effect_at(tag, x.setting, v) for v in x.values]
+            if places[x.effect] is .Some(effect) && ends[0] is .Some(low) && ends[1] is .Some(middle) && ends[2] is .Some(high) && low != high {
+                moves.push(DecentMove { effect, low: low.clone(), middle: middle.clone(), high: high.clone() })
+            } else { r.lost.add(x.parameter) }
+        }
+        if !moves.is_empty() { r.settings.knobs.push(DecentKnob { name: k.name.clone(), start: k.start, moves }) }
+    }
+}
+
+// Whether an effect is the filter of zones, and so not one of the track.
+fn DsMoves.is_zoned(m: DsMoves, at: u64) -> bool {
+    let e: view DsEffect = m.effects[at]
+    e.zoned || (e.group.is_none() && m.homes.any({ h => h.taken.contains(DS_FILTER + e.place) }))
+}
+
+// The effect of the track that a binding moves, and the setting there.
+priv fn ds_find_effect(m: DsMoves, b: DsBind) -> Option<(u64, str)> {
+    if b.odd || b.kind != "effect" || !(b.level is "instrument" | "group") { return .None }
+    let group: Option<u64> = if b.level == "group" { .Some(b.place ?? 0) } else { .None }
+    if group.is_some() && m.groups != 1 { return .None }
+    let at = m.effects.find_index({ e => e.place == b.effect && e.group == group }) ?? return .None
+    if m.is_zoned(at) { return .None }
+    let setting = ds_effect_setting(m.effects[at].tag, b.parameter) ?? return .None
+    .Some((at, setting))
 }
 
 priv fn ds_apply_knob(mut r: DsReader, mut m: DsMoves, mut c: DsControl) {
@@ -443,14 +491,21 @@ priv fn ds_apply_knob(mut r: DsReader, mut m: DsMoves, mut c: DsControl) {
     let at = r.instrument.choices.sliders.len()
     let full = at == MAX_SLIDERS
     let unused: Vec<str> = []
+    let moves: Vec<DsEffectMove> = []
     let count: u64 = 0
     for b in c.binds {
         // Without a slider it stays where the file has it.
         if ds_connect(mut r, mut m, b, if full { .None } else { .Some((at + 1).to_u8()) }, if full { value } else { from }, if full { value } else { to }) { count += 1 }
-        else { unused.push(b.parameter.clone()) }
+        else if ds_find_effect(m, b) is .Some((effect, setting)) {
+            moves.push(DsEffectMove { effect, setting, parameter: b.parameter.clone(), values: [b.at(0.0, from, to), b.at(0.5, from, to), b.at(1.0, from, to)] })
+        } else { unused.push(b.parameter.clone()) }
     }
-    if count == 0 { ds_control(mut r, c.tag); return }
+    if count == 0 && moves.is_empty() { ds_control(mut r, c.tag); return }
     for x in unused { r.lost.add(x) }
+    if !moves.is_empty() {
+        if m.knobs.len() == DS_KNOBS { r.lost.add(c.tag.title()) } else { m.knobs.push(DsEffectKnob { name: c.tag.title(), start, moves }) }
+    }
+    if count == 0 { return }
     if full { r.lost.add(c.tag.title()); return }
     c.slider = .Some(at)
     r.instrument.choices.sliders.push(Slider { name: c.tag.title(), start })
@@ -491,20 +546,22 @@ priv fn ds_apply_controller(mut r: DsReader, mut m: DsMoves, knobs: [DsControl],
 priv const DS_FILTER: u64 = 1_000_000
 
 priv fn ds_mark(aim: DsAim, rank: u64) -> u64 {
-    let n: u64 = match aim { .Gain => 0, .Pan => 1, .Tune => 2, .Attack => 3, .Decay => 4, .Sustain => 5, .Release => 6, .Cutoff => 7, .Rate => 8, .Depth => 9 }
+    let n: u64 = match aim { .Gain => 0, .Pan => 1, .Tune => 2, .Attack => 3, .Decay => 4, .Sustain => 5, .Release => 6, .Cutoff => 7, .Rate => 8, .Depth => 9, .Resonance => 10 }
     // Levels and tunings of the instrument, a group and a tag go together. Of the rest a zone has one.
-    10 * (if aim is .Gain | .Tune | .Rate | .Depth { rank } else { 0 }) + n
+    16 * (if aim is .Gain | .Tune | .Rate | .Depth { rank } else { 0 }) + n
 }
 
 // Gives the zone the filter that the binding names, if it has none, and says whether it has that one.
-priv fn ds_find_filter(mut z: Zone, mut h: DsHome, filters: [DsFilter], b: DsBind) -> bool {
+priv fn ds_find_filter(mut z: Zone, mut h: DsHome, effects: [DsEffect], b: DsBind) -> bool {
     let whole = b.level == "instrument"
-    let .Some(at) = filters.find_index({ f => f.place == b.effect && (if whole { f.group.is_none() } else { f.group == .Some(h.group) }) }) else { return false }
-    if whole && h.taken.contains(DS_FILTER + b.effect) { return true }
-    // The first of its group is there already.
-    if !whole { return filters.find_index({ f => f.group == .Some(h.group) }) == .Some(at) }
-    if z.filter.is_some() { return false }
-    z.filter = .Some(filters[at].filter.clone())
+    let group: Option<u64> = if whole { .None } else { .Some(h.group) }
+    let .Some(at) = effects.find_index({ e => e.place == b.effect && e.group == group }) else { return false }
+    if !whole { return effects[at].zoned }
+    if h.taken.contains(DS_FILTER + b.effect) { return true }
+    // Where a group has a filter of its own, this one works after it, on the track.
+    if z.filter.is_some() || effects.any({ e => e.zoned }) { return false }
+    let .Some(f) = effects[at].filter else { return false }
+    z.filter = .Some(f.clone())
     h.taken.push(DS_FILTER + b.effect)
     true
 }
@@ -524,7 +581,7 @@ priv fn ds_connect(mut r: DsReader, mut m: DsMoves, b: DsBind, source: Option<u8
         }
         let mark = ds_mark(aim, if modulator { slot } else { b.rank() })
         if m.homes[i].taken.contains(mark) || r.instrument.zones[i].routes.len() + 3 > MAX_ROUTES { continue }
-        if aim == .Cutoff && !ds_find_filter(mut r.instrument.zones[i], mut m.homes[i], m.filters, b) { continue }
+        if aim is .Cutoff | .Resonance && !ds_find_filter(mut r.instrument.zones[i], mut m.homes[i], m.effects, b) { continue }
         if course.is_none() {
             course = ds_course(mut r.instrument.choices, b, aim, from, to)
             if course.is_none() { return false }
@@ -545,6 +602,10 @@ priv fn ds_connect(mut r: DsReader, mut m: DsMoves, b: DsBind, source: Option<u8
             .Cutoff => {
                 if z.filter is .Some(f) { z.filter = .Some(Filter { cutoff: DS_LOWEST * std.f64.exp2(c.base / 1200.0), ..f.clone() }) }
                 routes.push((.Cutoff, 1.0))
+            }
+            .Resonance => {
+                if z.filter is .Some(f) { z.filter = .Some(Filter { resonance: c.base, ..f.clone() }) }
+                routes.push((.Resonance, 1.0))
             }
             .Rate => { z.lfos[slot].rate = c.base; routes.push((.LfoRate, 1.0)) }
             .Depth => {
@@ -578,7 +639,7 @@ priv fn ds_apply_mover(mut r: DsReader, mut m: DsMoves, at: u64) {
                 if !b.finds(m.homes[i]) { continue }
                 let slot = m.homes[i].lfos.find_index({ x => x.0 == at }) ?? m.homes[i].lfos.len()
                 if lfo.is_some() && slot == MAX_LFOS { continue }
-                if part == 1 && !ds_find_filter(mut r.instrument.zones[i], mut m.homes[i], m.filters, b) { continue }
+                if part == 1 && !ds_find_filter(mut r.instrument.zones[i], mut m.homes[i], m.effects, b) { continue }
                 let hz = if r.instrument.zones[i].filter is .Some(f) { f.cutoff } else { DS_LOWEST }
                 let depth = match part {
                     0 => 100.0 * b.span()

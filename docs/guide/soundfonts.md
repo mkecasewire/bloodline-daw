@@ -30,17 +30,26 @@ choose **Open a Decent Sampler instrument…** to pick the file or folder. You c
 instrument in a sample folder. If a recording is missing, choose the whole folder again, including the named file.
 
 Choose a sound to load only its recordings. **Edit zones…** shows which keys play each one.
-Groups can change sound with the strength of the note, take turns on repeated keys or play when you let go.
-A loop blend is made in a copy of the recording. The instrument panel names settings that could not be used.
+Groups can change sound with the strength of the note, take turns, or pick a recording at random.
+Both random modes can pick the same recording twice. A sound can play on the first key, only when keys overlap
+(legato), or when you let go. Tags can limit voices or stop other sounds. For example, a closed hi-hat
+can cut off the open one. The normal setting lets the old sound fade with its release.
+A loop blend is made in a copy of the recording, and equal-power blends use a straight fade here.
 
 - **Knobs** of the file become sliders in the instrument panel, up to 32, with their names and where they stand. They move
-  level, pan, tuning, the envelope and the filter of the whole instrument or a part of it, and the speed and depth of slow movements.
+  level, pan, tuning, the envelope, the filter and its resonance, of the whole instrument or a part of it, and the speed and depth of slow movements.
+- **Knobs of effects**, such as the amount of the reverb, become [macros](effects.md) of the track, up to eight.
 - **A menu or button** that turns groups on and off becomes a playing style: choose it in the panel, or with the keys just
   below the lowest one that sounds. Other menus stay as the file opens.
 - **Slow movements** (LFOs) and envelopes of the file move the pitch, filter or level of each note.
 - **The modulation wheel** moves what the file gives it.
+- **Effects** (filters, EQ, reverb, delay, chorus, phaser, pitch shift, wave folder and shaper, bit crusher, compressor and gain) come onto the
+  track in the order of the file, before those already there. Those that are off in the file stay off.
+- **The room** of the file, a recording that gives the sound its space, plays in the **Room** effect with the level of the file. If
+  its recording is missing or longer than 10 seconds, it is left out and named, and the rest plays.
 
-The first filter of the file is used. Without a knob for it there is a slider **Tone**. A reverb knob sets the reverb on the track.
+The first filter of a group works on that group alone. Its other effects come in only if the instrument has one group. The instrument panel names
+settings that could not be used.
 
 ## MPC programs
 

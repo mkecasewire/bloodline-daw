@@ -103,6 +103,19 @@ test "a cutoff follows the key, the slider and an LFO" {
     assert up.note_on(120, 1.0) && peak(play(mut up, high, 9600)[4800..]) > 0.25
 }
 
+test "a slider lifts the resonance of the plain and the steeper low-pass" {
+    let tone = sine(1000.0, 48_000.0, 48_000, 0.1)
+    for kind in [multisample.FilterKind.Low2, .Low4] {
+        let filter: Option<multisample.Filter> = .Some(multisample.Filter { kind, cutoff: 1000.0 })
+        let i = with_zones([multisample.Zone { key_track: 0.0, filter, routes: [multisample.Route { source: 1, target: .Resonance, amount: 12.0412 }], ..flat(0) }])
+        assert i.note_on(60, 1.0)
+        let before = peak(play(mut i, tone, 9600)[4800..])
+        assert i.set(SAMPLED_SLIDER, 1.0)
+        let ratio = peak(play(mut i, tone, 9600)[4800..]) / before
+        assert ratio > 3.9 && ratio < 4.1
+    }
+}
+
 test "a sound on release waits for the key, once, and gets weaker with time" {
     let i = with_zones([
         multisample.Zone { end: .Some(100), loop_kind: .Off, velocity_depth: 0.0 }
