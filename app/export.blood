@@ -293,9 +293,9 @@ priv struct ExportRequest {
     sheet: str
 }
 
-/// Opens the export dialog, or reports in the status bar when the project has no clips.
+/// Opens the export dialog, or reports in the status bar when the project has no clips or guitar pattern.
 pub fn Model.open_export(mut m: Model) {
-    if m.song.project().clips.is_empty() {
+    if m.song.project().clips.is_empty() && !m.song.project().has_strums() {
         m.notice = "There is nothing to export yet."
         return
     }

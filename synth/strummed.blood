@@ -428,7 +428,8 @@ priv fn Strummed.wanted_grip(s: Strummed) -> [i32; 6] {
 priv fn Strummed.take_grip(mut s: Strummed, again: bool) {
     let next = s.wanted_grip()
     s.changed = false
-    s.used_word = s.word
+    // A keyboard grip must not count as having played the current song chord.
+    s.used_word = if s.chord_keys > 0 { 0 } else { s.word }
     s.has_grip = true
     if next == s.grip { return }
     let loud = 0.0f64

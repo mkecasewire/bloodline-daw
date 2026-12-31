@@ -241,3 +241,17 @@ priv fn loudest(xs: [f32]) -> f32 {
     for x in xs { most = std.num.max(most, x.abs()) }
     most
 }
+
+test "the next pattern stroke resumes an unchanged song chord after a live chord" {
+    let i = strummed([(catalog.STRUM_PATTERN, 2.0)])
+    let c = song_word(0b10010001, 0, 0)
+    let _ = with_song(mut i, c, 0.0, 24_000, 128)
+    let original = i.strummed[0].grip
+    for k in [55u32, 59, 62] { assert i.live_note(k, 0.8) }
+    let _ = with_song(mut i, c, 1.0, 24_000, 128)
+    assert i.strummed[0].grip == [43, 47, 50, 55, 59, 67]
+    for k in [55u32, 59, 62] { i.note_off(k) }
+    let before = i.strummed[0].next
+    let _ = with_song(mut i, c, 2.0, 4800, 128)
+    assert i.strummed[0].next > before && i.strummed[0].grip == original
+}
