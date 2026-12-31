@@ -119,11 +119,35 @@ test "the line over a cell that follows the tempo keeps its beats, and an edit i
     assert near(l[1_500], 0.25) && state(e, 0)[1] > 0.1
 }
 
+test "the line over a cell stays on its beats while the tempo of the song slides, and after it" {
+    let line: Vec<(f64, f64)> = [(0.0, 1.0), (1.0, 0.2), (4.0, 1.0)]
+    let cell = beats(10.0, 20.0, 1.0)
+    cell[9] = 2.0
+    let words = with_rules(with_cell_lines(plan([1.0], []), [cell], [(0.0, move line)]), [plain(10.0)], [], [])
+    // From 80 bpm to 160 over 16 beats and back over the next 16, as `slid` has it. Then it stays.
+    words[1] = 80.0
+    words.append_copy([2.0, 0.0, 16.0, 160.0, 1.0, 32.0, 80.0, 1.0])
+    words[14] += 8.0
+    let e = open()
+    add_constant(mut e, 1, 64000, 0.5)
+    assert e.set_plan(words) == PLAN_OK
+    let _ = send(mut e, 1, GO, 20, 0)
+    let (l, _) = render(mut e, slid(32.0) + 24_000, 128)
+    for quarter in 1..144u64 {
+        let beat = quarter.to_f64() / 4.0
+        let at = if beat <= 32.0 { slid(beat) } else { slid(32.0) + ((beat - 32.0) * 6000.0).to_u64() }
+        let into = beat % 4.0
+        let level = if into <= 1.0 { 1.0 - 0.8 * into } else { 0.2 + 0.8 * (into - 1.0) / 3.0 }
+        // Where a round begins, the sound blends for some milliseconds.
+        if into != 0.0 { assert (l[at].to_f64() - 0.5 * level).abs() < 0.003 }
+    }
+}
+
 test "a plan with a wrong line over a cell is refused" {
     let good: Vec<(f64, f64)> = [(0.0, 1.0), (0.1, 0.5)]
     let e = open()
     let c = cell(0.0, 10.0, 20.0, 1.0, 1000.0)
     assert e.set_plan(with_cell_lines(plan([1.0], []), [c], [(0.0, good.clone())])) == PLAN_OK
-    let long: Vec<(f64, f64)> = [(i.to_f64() / 100.0, 1.0f64) for i in 0..33u64]
+    let long: Vec<(f64, f64)> = [(i.to_f64() / 1000.0, 1.0f64) for i in 0..129u64]
     for (index, xs) in [(1.0f64, good.clone()), (0.0, []), (0.0, [(0.0f64, -1.0f64)]), (0.0, move long)] { assert e.set_plan(with_cell_lines(plan([1.0], []), [c], [(index, xs.clone())])) == PLAN_AUTOMATION }
 }

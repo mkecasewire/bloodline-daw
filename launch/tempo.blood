@@ -26,6 +26,7 @@ pub fn Launcher.set_song(mut l: Launcher, pieces: [Piece], bars: [Bars]) -> bool
     l.pieces = pieces.to_vec()
     l.bars = bars.to_vec()
     l.until = 0
+    l.sliding = false
     l.keep_song()
     true
 }
@@ -104,6 +105,7 @@ fn Launcher.song_tempo(mut l: Launcher) -> f64 {
     let p = l.pieces[low - 1]
     let end = if low < l.pieces.len() { l.first_frame(low) } else { std.u64.MAX }
     l.until = end
+    l.sliding = p.rise != 0.0
     if p.rise == 0.0 { return p.bpm }
     // The steps are places in the song, so blocks of any size give the same sound.
     let start = l.first_frame(low - 1)
@@ -114,6 +116,9 @@ fn Launcher.song_tempo(mut l: Launcher) -> f64 {
     let beats = p.beats(stop.to_f64() / rate) - p.beats(l.song.to_f64() / rate)
     std.f64.clamp(beats * 60.0 * rate / (stop - l.song).to_f64(), 20.0, 400.0)
 }
+
+/// Whether the tempo of the cells slides here.
+pub fn Launcher.slides(l: Launcher) -> bool { l.sliding && l.changes() && l.pace.is_none() }
 
 /// Follows the song to its tempo here. Cells and counts that last beats keep how far they are.
 fn Launcher.keep_song(mut l: Launcher) {

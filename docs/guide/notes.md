@@ -16,6 +16,8 @@ grid, [record what you play](recording.md), or import a MIDI file.
    Without a mouse, press **N** to add a note and the arrow keys to move it.
 4. Press **Space** to listen. You can keep drawing during playback.
 
+![Add an Instrument track below the track names, between Audio track and Return.](notes.png)
+
 To start on a particular beat, right-click an empty spot and choose **New note clip**.
 An audio track gets a synth if it needs one. Below the last track this adds a track
 too. Groups and returns can't hold clips.
@@ -59,6 +61,25 @@ reaches the clip boundary or another note of the same pitch.
 
 You hear a note while you draw, hold or drag it. Switch off **Hear** to write in silence. The
 piano keys on the left always play, and you can slide along them.
+
+## Stretch and shape notes by hand
+
+Select two notes or more, with **Select** on. A frame appears around them, with a bar at its right
+edge and a row of small buttons above. Point at one and the line at the bottom says what it does.
+Esc during a drag puts everything back, and each drag is one step to undo.
+
+| To do this | Try this |
+| --- | --- |
+| Play a phrase in half or twice the time | Drag the bar at the right edge. Hold Shift to keep the notes as long as they are, or Alt to ignore the grid. Bends, the modulation wheel and pressure stretch along. |
+| Draw a crescendo | Drag the first button up, or down for softer and softer. |
+| Swell in the middle, or come and go | Drag the second button, a curve, or the third, a wave. Drag the wave sideways for more waves. |
+| Bring soft and loud notes together | Drag the fourth button down. Drag it up to push them further apart. |
+| Split notes into equal parts | Drag the fifth button up. |
+| Let each note last until the next | Click the sixth button. Drag it sideways for an overlap or a gap. |
+| Make one note of several | Click the last button. It joins notes of one pitch that touch. |
+
+The same tools are in the third column of **Change notes…**, with numbers to type. That is also the way with the keyboard,
+or for a single note. [Stretch notes…](app) [Split notes…](app)
 
 ## See only the keys you use
 
@@ -194,7 +215,7 @@ selected, only those change.
 
 1. Select notes, or none for all notes of the clip, and choose **Change notes…**.
 2. Pick a change. On the left are the plain ones, such as **Octave up**, **Twice as slow**, **Reverse**
-   and **Strum**. On the right are effects such as **Arpeggiator**, **Chord** and **Note echo**.
+   and **Strum**. In the middle are effects such as **Arpeggiator**, **Chord** and **Note echo**.
 3. The new notes show at once. Press **Space** to hear them with the song.
 4. Drag the settings on the left, or press the arrow keys on them. Double-click one to reset it.
 5. Choose **Apply** or press **Enter** to keep the notes, or **Cancel** or **Esc** to bring back the
@@ -202,6 +223,9 @@ selected, only those change.
 
 Notes that would lie outside the clip or the keyboard are left out, and the panel says how many.
 **Vary a little** uses the same chances for the same **Seed**; change it for another version.
+
+To have all notes of a track fit the chords of the song while it plays, use the effect
+**Follow the chords**. See [Chords of the song](chords.md).
 
 ## Choose which notes play, or hold them
 
@@ -242,6 +266,26 @@ These settings make the small differences:
 Keys that you play live are spread in the order you press them, as fast as a chord of four. If the next chord begins before a strum has
 ended, the notes that still wait play at once, so two chords never mix. All settings [can be automated](automation.md).
 
+## Play chords in a rhythm
+
+The effect on notes **Rhythm** plays the chords you hold in a rhythm, all their notes together. The notes in your clips stay long and
+easy to change.
+
+1. Open **FX** on the track, press **+ Add** and choose **Notes: Rhythm**.
+2. Choose a **Rhythm**, from **Offbeats** and **Reggae skank** to **Tresillo**, **Bossa nova** and **Two-step garage**. **Waltz** suits
+   bars of 3/4, **Six-eight** and **Twelve-beat bell** suit 6/8 and 12/8, and **Seven-eight** suits 7/8.
+3. **Length** makes the hits short or long. **Accents** says how much softer the other hits are, and **Swing** delays every
+   second step.
+4. **Bass** gives the lowest note a rhythm of its own, so that one chord plays the bass too. **Held** lets it sound
+   until you let go.
+
+**Spread evenly** puts a number of **Hits** over the **Steps** as evenly as it can: 3 over 8 is a tresillo. **Turn** begins any
+rhythm some steps later. For a rhythm of your own choose **Own steps**, set **Steps** and press the numbered
+buttons: each goes from **Off** to **Hit**, **Hold** and **Accent**. **Step** and **Feel** set how long one lasts.
+
+The steps count from the beginning of the song. Keys that you play live join a hit that already sounds, so you need not be
+exactly in time.
+
 ## Swing, or the feel of another clip
 
 1. Select one or several note clips, or the clips of a loop that you [cut at its hits](arrangement.md), and press
@@ -260,6 +304,50 @@ many notes it changes. All others stay exactly as they are, and a moved note sto
 
 For the clips of a drum machine, the panel can also change one drum alone, for example the hi-hat over a straight kick. **+** and
 **−** go to the next pad that has notes, and **All pads** goes back.
+
+Use **Classic**, **Swings**, **Feel** or **Styles** to change lists. **Hi-hat** plays a bar on its own with the
+current settings. **Keep this feel…** lets you name the groove for other songs in this browser, choose a saved
+one, or send or open a **.bloodgroove** file. Click a clip before keeping its feel. Only the timing and accents
+travel with the file. Use **Save file** to keep a copy before clearing the browser's data.
+
+## Thirty more grooves
+
+The numbers repeat from the beginning of each bar. Read them left to right. A minus sign means early,
+a positive shift means late, in thousandths of a beat at full **Timing**. A larger strength means a louder hit at full
+**Strength**. The first five use eighths and the others use sixteenths. Changing the division scales the shifts with it.
+
+| Groove | Shift, then strength (%) |
+| --- | --- |
+| **8ths 1**. Soften a rigid pulse. | 0 25 / 90 80 |
+| **8ths 2**. Give a steady part a slight lift. | 0 60 / 90 73 |
+| **8ths 3**. Put a bounce in a repeating line. | 0 95 / 90 66 |
+| **8ths 4**. Leave space after each strong hit. | 0 135 / 90 59 |
+| **8ths 5**. Make a loping rhythm with a short reply. | 0 175 / 90 52 |
+| **16ths 1**. Soften a rigid pulse. | 0 12 / 90 80 |
+| **16ths 2**. Give a steady part a slight lift. | 0 30 / 90 73 |
+| **16ths 3**. Put a bounce in a repeating line. | 0 48 / 90 66 |
+| **16ths 4**. Leave space after each strong hit. | 0 68 / 90 59 |
+| **16ths 5**. Make a loping rhythm with a short reply. | 0 88 / 90 52 |
+| **Back pocket**. Let the bass settle behind the kick. | 0 12 24 17 / 94 52 80 56 |
+| **Late snare**. Hold back the backbeat. | 0 0 4 8 32 8 6 0 / 84 50 64 50 100 54 70 48 |
+| **Hurry**. Lead a fast part into the next beat. | 0 -9 -19 -27 / 96 56 73 61 |
+| **Front edge**. Push the offbeat ahead of the band. | 0 3 -25 -5 / 78 60 98 55 |
+| **Shuffle walk**. Give a walking line a long and a short step. | 0 85 -6 78 / 92 55 80 67 |
+| **Shuffle drag**. Slow the second pair of a shuffle. | 0 98 12 90 / 94 56 83 42 |
+| **Shuffle skip**. Make the last hit of a beat jump out. | 0 64 -14 86 / 91 40 70 86 |
+| **Half-time easy**. Leave room for a slow snare. | 0 9 16 12 21 6 5 -4 / 99 44 57 43 66 42 55 48 |
+| **Half-time pull**. Rush the lead-in to a slow pulse. | 0 -4 -8 -24 16 8 6 -6 / 98 48 59 75 65 40 53 43 |
+| **Half-time sway**. Swing a slow two-beat pattern. | 0 55 2 59 9 62 8 51 / 99 58 68 47 64 42 58 48 |
+| **Samba lift**. Lift the last sixteenth in a samba shaker. | 0 14 -12 -23 / 76 49 62 96 |
+| **Bossa guitar**. Bring out a short guitar answer. | 0 8 -3 -15 12 5 -11 3 / 96 43 52 85 55 45 88 39 |
+| **Cumbia step**. Lean on the offbeat of a cumbia. | 0 6 14 5 / 67 48 98 51 |
+| **Bell in three**. Play two groups of three and one of two. | 0 8 -10 -16 6 9 0 8 / 98 49 62 88 48 59 98 49 |
+| **Highlife guitar**. Pick out a bright highlife offbeat. | 0 -6 11 -9 2 -4 14 -12 / 55 66 93 50 61 52 96 69 |
+| **Afrobeat hats**. Interlock hats with a syncopated bass. | 0 8 -14 9 -5 15 -3 -12 / 94 52 72 85 50 61 95 55 |
+| **Cross rhythm**. Play three uneven groups over two beats. | 0 3 9 -13 7 12 -9 6 / 98 53 47 89 52 45 92 48 |
+| **Tape flutter**. Give a repeated loop a wavering pulse. | 0 11 -7 16 -9 4 -13 8 / 89 64 77 59 85 62 76 67 |
+| **Loose motor**. Let a tired motor slow down and catch up. | 0 12 25 29 17 2 -13 -9 / 93 54 76 61 85 50 73 58 |
+| **Bent wheel**. Make a drum machine stumble slightly. | 0 -18 7 21 4 -11 26 -4 / 95 49 77 56 83 66 64 51 |
 
 ## Let notes play by chance
 

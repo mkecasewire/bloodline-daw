@@ -20,7 +20,7 @@ priv fn same_part(a: Clip, b: Clip) -> bool { (a.offset - b.offset).abs() < TOUC
 // A fade that went because of a crossfade is not one that was changed.
 priv fn new_fades(was: Clip, now: Clip) -> (bool, bool) {
     if !same_part(was, now) { return (false, false) }
-    (was.fade_in != now.fade_in && (now.fade_in > 0.0 || was.cross_in == now.cross_in), was.fade_out != now.fade_out && (now.fade_out > 0.0 || was.cross_out == now.cross_out))
+    ((was.fade_in != now.fade_in || was.curve_in != now.curve_in) && (now.fade_in > 0.0 || was.cross_in == now.cross_in), (was.fade_out != now.fade_out || was.curve_out != now.curve_out) && (now.fade_out > 0.0 || was.cross_out == now.cross_out))
 }
 
 // Another copy after an edit made `now` out of `was`. A new sound, made from the part that one shows, fits only copies that
@@ -39,8 +39,8 @@ priv fn follow_edit(c: Clip, was: Clip, now: Clip, notes: bool) -> Option<Clip> 
         fit_fades(mut x)
     }
     if same_part(x, now) {
-        if fade_in { x.fade_in = now.fade_in }
-        if fade_out { x.fade_out = now.fade_out }
+        if fade_in { x.fade_in = now.fade_in; x.curve_in = now.curve_in }
+        if fade_out { x.fade_out = now.fade_out; x.curve_out = now.curve_out }
         fit_fades(mut x)
     }
     .Some(x)

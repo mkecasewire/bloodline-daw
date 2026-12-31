@@ -1,0 +1,388 @@
+/// The mix of a DAWproject: tracks with their routes, automation and effects, to and from those of a song.
+namespace app;
+
+/// Tracks for an `Arrangement`, named by their place in the file plus one, and what the main track gets.
+priv struct DawprojectMix {
+    tracks: Vec<session.Track> = []
+    main_gain: f64 = 1.0
+    main_effects: Vec<session.Device> = []
+    main_lanes: Vec<session.Lane> = []
+    /// What has no place in a song, in words for the user.
+    notes: Vec<str> = []
+}
+
+priv struct MixCounts { settings: u64 = 0, effects: u64 = 0, lanes: u64 = 0, sends: u64 = 0, thinned: bool = false }
+
+// Where a setting of an effect goes: the place among the devices made of it, the place of the setting, and what is added and multiplied.
+@derive(Copy)
+priv struct SettingPlace { device: u64, param: u32, factor: f64 = 1.0, add: f64 = 0.0 }
+
+priv fn dawproject_mix(p: dawproject.Project) -> DawprojectMix {
+    let made = DawprojectMix {}
+    let lost = MixCounts {}
+    let next = p.tracks.len().to_u32() + 1
+    let devices = 0u64
+    let sends = 0u64
+    for i in mix_order(p) {
+        let t = p.tracks[i]
+        let main = t.kind == dawproject.MASTER
+        let label = if t.name.trim().is_empty() {
+            if t.kind == dawproject.GROUP { "Group" } else if t.kind == dawproject.RETURN { "Return" } else { "Track" }
+        } else { t.name.clone() }
+        let out = session.Track {
+            id: i.to_u32() + 1, name: label, colour: dawproject_colour(t.colour, i), gain: clamp_gain(t.gain), pan: clamp_pan(t.pan), mute: t.mute, solo: t.solo
+            kind: if t.kind == dawproject.GROUP { session.GROUP } else if t.kind == dawproject.RETURN { session.RETURN } else { session.TRACK }
+            group: if t.parent is .Some(k) { k.to_u32() + 1 } else { 0 }
+        }
+        // The ids of the sends, 0 for those that are left out.
+        let ways: Vec<u32> = []
+        for s in t.sends {
+            let to = s.to.to_u32() + 1
+            let fits = !main && s.to != i && p.tracks[s.to].kind == dawproject.RETURN && sends < session.MAX_SENDS && !out.sends.view_of().any({ x => x.to == to })
+            if !fits { ways.push(0); lost.sends += 1; continue }
+            out.sends.push(session.Send { id: next, to, gain: clamp_gain(s.gain), before: s.pre })
+            ways.push(next)
+            next += 1
+            sends += 1
+        }
+        // The first device made of each effect, 0 for those that are left out.
+        let firsts: Vec<u32> = []
+        for d in t.devices {
+            let all = imported_effect(d, mut next, mut lost)
+            if out.effects.len() + all.len() > session.MAX_EFFECTS || devices + all.len() > session.MAX_DEVICES { firsts.push(0); lost.effects += 1; continue }
+            firsts.push(all[0].id)
+            devices += all.len()
+            out.effects.append_move(move all)
+        }
+        for l in t.lanes {
+            if l.target == dawproject.LANE_MUTE { continue }
+            let place: Option<SettingPlace> = if l.target == dawproject.LANE_DEVICE && l.index < firsts.len() && firsts[l.index] != 0 { setting_place(t.devices[l.index], l.setting) } else { .None }
+            let (target, param) = if l.target == dawproject.LANE_VOLUME { (0u32, session.VOLUME) }
+                else if l.target == dawproject.LANE_PAN && !main { (0u32, session.PAN) }
+                else if l.target == dawproject.LANE_SEND && l.index < ways.len() && ways[l.index] != 0 { (ways[l.index], session.VOLUME) }
+                else if place is .Some(x) { (firsts[l.index] + x.device.to_u32(), x.param) }
+                else { lost.lanes += 1; continue }
+            let factor = if place is .Some(x) { x.factor } else { 1.0 }
+            let add = if place is .Some(x) { x.add } else { 0.0 }
+            let points = [dawproject.Point { value: y.value * factor + add, ..y } for y in l.points]
+            out.lanes.push(session.Lane { target, param, points: imported_points(points, l.decibel) })
+        }
+        for l in t.lanes { if l.target == dawproject.LANE_MUTE { mute_by_lane(mut out, l.points) } }
+        if main {
+            made.main_gain = if out.mute { 0.0 } else { out.gain }
+            made.main_effects = out.effects.clone()
+            made.main_lanes = out.lanes.clone()
+        } else { made.tracks.push(out) }
+    }
+    fit_lanes(mut made, mut lost)
+    made.notes = mix_notes(lost)
+    made
+}
+
+priv fn mix_notes(lost: MixCounts) -> Vec<str> {
+    let notes: Vec<str> = []
+    if lost.settings > 0 { notes.push("${lost.settings} effect setting(s) that Bloodline does not have left out.") }
+    if lost.effects > 0 { notes.push("${lost.effects} effect(s) beyond ${session.MAX_EFFECTS} on a track or ${session.MAX_DEVICES} in the song left out.") }
+    if lost.lanes > 0 { notes.push("${lost.lanes} automation lane(s) of controls that Bloodline does not have left out.") }
+    if lost.sends > 0 { notes.push("${lost.sends} send(s) to something other than a return left out.") }
+    if lost.thinned { notes.push("Automation has very many points and was made simpler.") }
+    notes
+}
+
+// The tracks with every group above its members.
+priv fn mix_order(p: dawproject.Project) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let open: Vec<u64> = [p.tracks.len() - 1 - i for i in 0..p.tracks.len() if p.tracks[p.tracks.len() - 1 - i].parent.is_none()]
+    while !open.is_empty() {
+        let i = open[open.len() - 1]
+        open.truncate(open.len() - 1)
+        out.push(i)
+        for k in 0..p.tracks.len() {
+            let c = p.tracks.len() - 1 - k
+            if p.tracks[c].parent == .Some(i) { open.push(c) }
+        }
+    }
+    out
+}
+
+// A line that is level until the next point, and one that is straight in dB, which is a bend of ours.
+priv fn imported_points(xs: [dawproject.Point], decibel: bool) -> Vec<session.Point> {
+    let out: Vec<session.Point> = []
+    for i in 0..xs.len() {
+        let x = xs[i]
+        let point = session.Point { beat: std.f64.min(x.beat, session.MAX_BEATS), value: x.value }
+        if i + 1 == xs.len() { out.push(point); break }
+        let y = xs[i + 1]
+        if x.hold {
+            out.push(point)
+            if y.value != x.value { out.push(session.Point { beat: std.f64.min(y.beat, session.MAX_BEATS), value: x.value }) }
+        } else {
+            if decibel && x.value != y.value { point.bend = std.f64.clamp(std.f64.ln(std.f64.max(y.value, 0.000001) / std.f64.max(x.value, 0.000001)) / DECIBEL_BEND, -1.0, 1.0) }
+            out.push(point)
+        }
+    }
+    out
+}
+
+// A line with a bend of 1 grows by e this often; see `session.bend_course`.
+priv const DECIBEL_BEND: f64 = 12.0
+
+// A song has no lane for mute, so the volume goes to 0 instead.
+priv fn mute_by_lane(mut t: session.Track, steps: [dawproject.Point]) {
+    if steps.is_empty() { return }
+    t.mute = false
+    let k = t.lanes.find_index({ l => l.target == 0 && l.param == session.VOLUME })
+    let old: Vec<session.Point> = [session.Point { beat: 0.0, value: t.gain }]
+    if k is .Some(i) { old = t.lanes[i].points.clone() }
+    let level = session.Lane { target: 0, param: session.VOLUME, points: old }
+    let out: Vec<session.Point> = []
+    let from: f64 = 0.0
+    let silent = steps[0].value >= 0.5
+    let at = 0u64
+    for i in 0..steps.len() + 1 {
+        let last = i == steps.len()
+        if !last && (steps[i].value >= 0.5) == silent { continue }
+        let to = if last { session.MAX_BEATS } else { std.f64.min(steps[i].beat, session.MAX_BEATS) }
+        if to > from || last {
+            let xs = level.points
+            if silent {
+                out.push(session.Point { beat: from, value: 0.0 })
+                if !last { out.push(session.Point { beat: to, value: 0.0 }) }
+                while at < xs.len() && xs[at].beat <= to { at += 1 }
+            } else {
+                while at < xs.len() && xs[at].beat <= from { at += 1 }
+                let (_, right) = session.cut_bends(xs, from)
+                out.push(session.Point { beat: from, value: level.value_at(from), bend: right })
+                while at < xs.len() && xs[at].beat < to { out.push(xs[at]); at += 1 }
+                if !last {
+                    let (left, _) = session.cut_bends(xs, to)
+                    out[out.len() - 1].bend = left_bend(xs, out[out.len() - 1], to, left)
+                    out.push(session.Point { beat: to, value: level.value_at(std.f64.max(from, to - 0.0001)) })
+                }
+            }
+        }
+        from = to
+        silent = !silent
+    }
+    let lane = session.Lane { points: out, ..level }
+    if k is .Some(i) { t.lanes[i] = lane } else { t.lanes.push(lane) }
+}
+
+// The bend of the piece from `a` to `to`. `left` is that of the whole line up to `to`, of which `a` may be a later point.
+priv fn left_bend(xs: [session.Point], a: session.Point, to: f64, left: f64) -> f64 {
+    let next = xs.find_index({ x => x.beat > a.beat }) ?? return 0.0
+    if next == 0 || left == 0.0 { return 0.0 }
+    let start = xs[next - 1].beat
+    if to <= start { return left }
+    std.f64.clamp(left * (to - a.beat) / (to - start), -1.0, 1.0)
+}
+
+// Keeps within what a song may hold: first with fewer points, then with fewer lanes.
+priv fn fit_lanes(mut x: DawprojectMix, mut lost: MixCounts) {
+    for share in [0.001f64, 0.01, 0.1] {
+        if lane_points(x) <= session.MAX_POINTS { break }
+        lost.thinned = true
+        for t in mut x.tracks { for l in mut t.lanes { l.points = thin_lane(l.points, share) } }
+        for l in mut x.main_lanes { l.points = thin_lane(l.points, share) }
+    }
+    let room = session.MAX_POINTS
+    let lanes = session.MAX_LANES
+    for i in 0..x.tracks.len() + 1 {
+        let all = if i == 0 { x.main_lanes.clone() } else { x.tracks[i - 1].lanes.clone() }
+        let kept: Vec<session.Lane> = []
+        for l in all {
+            if l.points.len() > room || lanes == 0 { lost.lanes += 1; continue }
+            room -= l.points.len()
+            lanes -= 1
+            kept.push(l.clone())
+        }
+        if i == 0 { x.main_lanes = kept } else { x.tracks[i - 1].lanes = kept }
+    }
+}
+
+priv fn lane_points(x: DawprojectMix) -> u64 {
+    let n = 0u64
+    for t in x.tracks { for l in t.lanes { n += l.points.len() } }
+    for l in x.main_lanes { n += l.points.len() }
+    n
+}
+
+priv fn thin_lane(xs: [session.Point], share: f64) -> Vec<session.Point> {
+    let lo = std.f64.INFINITY
+    let hi = std.f64.NEG_INFINITY
+    for x in xs { lo = std.f64.min(lo, x.value); hi = std.f64.max(hi, x.value) }
+    session.thin_points(xs, share * (hi - lo))
+}
+
+// Effects
+
+// Sets a setting to the nearest value it can have.
+priv fn put_setting(mut d: session.Device, param: u64, value: f64) {
+    let .Some(p) = catalog.param(d.kind, param.to_u32()) else { return }
+    d.params[param] = std.f64.clamp(if p.whole { std.f64.round(value) } else { value }, p.min, p.max)
+}
+
+// Our shape of a band. `.None` for a band pass and a notch.
+priv fn band_shape(shape: u32) -> Option<u32> {
+    match shape {
+        0 => .Some(catalog.LOW_CUT)
+        1 => .Some(catalog.HIGH_CUT)
+        3 => .Some(catalog.HIGH_SHELF)
+        4 => .Some(catalog.LOW_SHELF)
+        5 => .Some(catalog.BELL)
+        _ => .None
+    }
+}
+
+priv fn written_shape(shape: u32) -> u32 {
+    if shape == catalog.LOW_CUT { 0 } else if shape == catalog.HIGH_CUT { 1 } else if shape == catalog.HIGH_SHELF { 3 } else if shape == catalog.LOW_SHELF { 4 } else { 5 }
+}
+
+// Where a setting goes. An equaliser with more bands than ours becomes several.
+priv fn setting_place(d: dawproject.Device, setting: u32) -> Option<SettingPlace> {
+    if setting >= dawproject.SET_BAND {
+        let band = ((setting - dawproject.SET_BAND) / dawproject.BAND_SETTINGS).to_u64()
+        if d.kind != dawproject.EQUALISER || band >= d.shapes.len() || band_shape(d.shapes[band]).is_none() { return .None }
+        let at = 0u64
+        for k in 0..band { if band_shape(d.shapes[k]).is_some() { at += 1 } }
+        let part = [catalog.BAND_ON, catalog.BAND_FREQ, catalog.BAND_GAIN, catalog.BAND_Q][((setting - dawproject.SET_BAND) % dawproject.BAND_SETTINGS).to_u64()]
+        return .Some(SettingPlace { device: at / catalog.BANDS, param: (at % catalog.BANDS * catalog.BAND_PARAMS + part).to_u32() })
+    }
+    let input = d.value(dawproject.SET_INPUT) ?? 0.0
+    let ms = 1000.0
+    if d.kind == dawproject.COMPRESSOR {
+        // Gain in front is the same as a lower threshold and more gain behind.
+        if setting == dawproject.SET_THRESHOLD { return .Some(SettingPlace { device: 0, param: catalog.COMP_THRESHOLD.to_u32(), add: -input }) }
+        if setting == dawproject.SET_RATIO { return .Some(SettingPlace { device: 0, param: catalog.COMP_RATIO.to_u32() }) }
+        if setting == dawproject.SET_ATTACK { return .Some(SettingPlace { device: 0, param: catalog.COMP_ATTACK.to_u32(), factor: ms }) }
+        if setting == dawproject.SET_RELEASE { return .Some(SettingPlace { device: 0, param: catalog.COMP_RELEASE.to_u32(), factor: ms }) }
+        if setting == dawproject.SET_OUTPUT { return .Some(SettingPlace { device: 0, param: catalog.COMP_MAKEUP.to_u32(), add: input }) }
+    } else if d.kind == dawproject.NOISE_GATE {
+        if setting == dawproject.SET_THRESHOLD { return .Some(SettingPlace { device: 0, param: catalog.GATE_THRESHOLD.to_u32() }) }
+        if setting == dawproject.SET_RATIO { return .Some(SettingPlace { device: 0, param: catalog.GATE_RATIO.to_u32() }) }
+        if setting == dawproject.SET_ATTACK { return .Some(SettingPlace { device: 0, param: catalog.GATE_ATTACK.to_u32(), factor: ms }) }
+        if setting == dawproject.SET_RELEASE { return .Some(SettingPlace { device: 0, param: catalog.GATE_RELEASE.to_u32(), factor: ms }) }
+        if setting == dawproject.SET_RANGE { return .Some(SettingPlace { device: 0, param: catalog.GATE_FLOOR.to_u32() }) }
+    } else if d.kind == dawproject.LIMITER {
+        if setting == dawproject.SET_THRESHOLD { return .Some(SettingPlace { device: 0, param: catalog.LIMIT_CEILING.to_u32() }) }
+        if setting == dawproject.SET_RELEASE { return .Some(SettingPlace { device: 0, param: catalog.LIMIT_RELEASE.to_u32(), factor: ms }) }
+    }
+    .None
+}
+
+// One device, or more for an equaliser with many bands. Counts the settings that have no place.
+priv fn imported_effect(d: dawproject.Device, mut next: u32, mut lost: MixCounts) -> Vec<session.Device> {
+    let kind = if d.kind == dawproject.COMPRESSOR { catalog.COMPRESSOR } else if d.kind == dawproject.NOISE_GATE { catalog.GATE }
+        else if d.kind == dawproject.LIMITER { catalog.LIMITER } else { catalog.EQUALISER }
+    let shapes = [band_shape(x) for x in d.shapes]
+    let used = [x for x in shapes if x.is_some()].len()
+    lost.settings += shapes.len() - used
+    let made: Vec<session.Device> = []
+    for _ in 0..std.num.max(1, (used + catalog.BANDS - 1) / catalog.BANDS) {
+        let x = session.new_device(next, kind)
+        next += 1
+        x.on = d.on
+        if kind == catalog.EQUALISER { for b in 0..catalog.BANDS { put_setting(mut x, b * catalog.BAND_PARAMS + catalog.BAND_ON, 0.0) } }
+        made.push(x)
+    }
+    let at = 0u64
+    for shape in shapes {
+        let .Some(s) = shape else { continue }
+        let first = at % catalog.BANDS * catalog.BAND_PARAMS
+        put_setting(mut made[at / catalog.BANDS], first + catalog.BAND_ON, 1.0)
+        put_setting(mut made[at / catalog.BANDS], first + catalog.BAND_SHAPE, s.to_f64())
+        at += 1
+    }
+    // Gain in front of a compressor counts in its makeup even if none is given behind.
+    if d.kind == dawproject.COMPRESSOR { put_setting(mut made[0], catalog.COMP_MAKEUP, d.value(dawproject.SET_INPUT) ?? 0.0) }
+    for (setting, value) in d.values {
+        if setting_place(d, setting) is .Some(x) { put_setting(mut made[x.device], x.param.to_u64(), value * x.factor + x.add) }
+        else if setting < dawproject.SET_BAND && value != 0.0 && !(d.kind == dawproject.COMPRESSOR && setting == dawproject.SET_INPUT) { lost.settings += 1 }
+    }
+    made
+}
+
+/// What an export could not take along, counted.
+priv struct DawprojectLost { effects: u64 = 0, settings: u64 = 0, lanes: u64 = 0 }
+
+priv const COMPRESSOR_SETTINGS: [u32; 5] = [dawproject.SET_THRESHOLD, dawproject.SET_RATIO, dawproject.SET_ATTACK, dawproject.SET_RELEASE, dawproject.SET_OUTPUT]
+priv const GATE_SETTINGS: [u32; 5] = [dawproject.SET_THRESHOLD, dawproject.SET_RATIO, dawproject.SET_ATTACK, dawproject.SET_RELEASE, dawproject.SET_RANGE]
+priv const LIMITER_SETTINGS: [u32; 2] = [dawproject.SET_THRESHOLD, dawproject.SET_RELEASE]
+
+// An effect as the format describes it. `.None` if it does not.
+priv fn exported_effect(d: session.Device, mut lost: DawprojectLost) -> Option<dawproject.Device> {
+    let kind = if d.kind == catalog.EQUALISER { dawproject.EQUALISER } else if d.kind == catalog.COMPRESSOR { dawproject.COMPRESSOR }
+        else if d.kind == catalog.GATE { dawproject.NOISE_GATE } else if d.kind == catalog.LIMITER { dawproject.LIMITER } else { return .None }
+    let out = dawproject.Device { kind, name: catalog.kind_name(d.kind) ?? "", on: d.on }
+    let settings: Vec<u32> = if kind == dawproject.COMPRESSOR { COMPRESSOR_SETTINGS.to_vec() } else if kind == dawproject.NOISE_GATE { GATE_SETTINGS.to_vec() }
+        else if kind == dawproject.LIMITER { LIMITER_SETTINGS.to_vec() } else { [] }
+    if kind == dawproject.EQUALISER {
+        for b in 0..catalog.BANDS {
+            out.shapes.push(written_shape(d.params[b * catalog.BAND_PARAMS + catalog.BAND_SHAPE].to_u32()))
+            for k in 0..dawproject.BAND_SETTINGS { settings.push(dawproject.SET_BAND + b.to_u32() * dawproject.BAND_SETTINGS + k) }
+        }
+    }
+    let known: Vec<u32> = []
+    for s in settings {
+        let .Some(x) = setting_place(out, s) else { continue }
+        known.push(x.param)
+        out.values.push((s, d.params[x.param.to_u64()] / x.factor))
+    }
+    let all = catalog.params(d.kind)
+    for i in 0..all.len() {
+        let shape = d.kind == catalog.EQUALISER && i % catalog.BAND_PARAMS == catalog.BAND_SHAPE
+        if !shape && !known.view_of().any({ k => k.to_u64() == i }) && d.params[i] != all[i].default { lost.settings += 1 }
+    }
+    if d.key != 0 { lost.settings += 1 }
+    .Some(out)
+}
+
+// Puts the effects and lanes of a track, or of the main track, into `out`. `sends` holds the ids of the sends in `out`.
+priv fn export_mix(mut out: dawproject.Track, effects: [session.Device], lanes: [session.Lane], sends: [u32], frozen: bool, mut lost: DawprojectLost) {
+    let ids: Vec<u32> = []
+    // A frozen recording has its effects in it.
+    if !frozen {
+        for d in effects {
+            if exported_effect(d, mut lost) is .Some(x) { out.devices.push(x); ids.push(d.id) } else { lost.effects += 1 }
+        }
+    }
+    for l in lanes {
+        let made = dawproject.Lane { target: dawproject.LANE_VOLUME }
+        let factor: f64 = 1.0
+        let switch = false
+        if l.target == 0 {
+            if l.param == session.PAN { made.target = dawproject.LANE_PAN } else if l.param != session.VOLUME { lost.lanes += 1; continue }
+        } else if sends.find_index({ id => id == l.target }) is .Some(k) {
+            made.target = dawproject.LANE_SEND
+            made.index = k
+        } else if ids.find_index({ id => id == l.target }) is .Some(k) {
+            made.target = dawproject.LANE_DEVICE
+            made.index = k
+            let found = false
+            for (setting, _) in out.devices[k].values {
+                if setting_place(out.devices[k], setting) is .Some(x) && x.param == l.param { made.setting = setting; factor = x.factor; found = true }
+            }
+            if !found { lost.lanes += 1; continue }
+            switch = made.setting >= dawproject.SET_BAND && (made.setting - dawproject.SET_BAND) % dawproject.BAND_SETTINGS == 0
+        } else { if !frozen { lost.lanes += 1 }; continue }
+        // The format has straight lines only.
+        let xs = session.straightened(l.points)
+        for i in 0..xs.len() {
+            made.points.push(dawproject.Point { beat: xs[i].beat, value: xs[i].value / factor, hold: switch })
+            // A switch turns over where its line passes the middle.
+            if switch && i + 1 < xs.len() && xs[i + 1].beat > xs[i].beat && (xs[i].value >= 0.5) != (xs[i + 1].value >= 0.5) {
+                let part = (0.5 - xs[i].value) / (xs[i + 1].value - xs[i].value)
+                made.points.push(dawproject.Point { beat: xs[i].beat + part * (xs[i + 1].beat - xs[i].beat), value: xs[i + 1].value, hold: true })
+            }
+        }
+        out.lanes.push(made)
+    }
+}
+
+priv fn export_notes(lost: DawprojectLost) -> Vec<str> {
+    let notes: Vec<str> = []
+    if lost.effects > 0 { notes.push("${lost.effects} effect(s) without a counterpart in DAWproject left out.") }
+    if lost.settings > 0 { notes.push("${lost.settings} effect setting(s) without a counterpart in DAWproject left out.") }
+    if lost.lanes > 0 { notes.push("${lost.lanes} automation lane(s) without a counterpart in DAWproject left out.") }
+    notes
+}

@@ -62,6 +62,8 @@ priv struct TrackSpec {
     /// Those that a lane or a motion gives it now.
     gain_now: f32 = 1.0
     pan_now: f32 = 0.0
+    /// Multiplied with either volume.
+    fade: f32 = 1.0
     left: f32
     right: f32
     audible: bool
@@ -69,6 +71,12 @@ priv struct TrackSpec {
     out: u64
     /// How many frames later than the others it is heard. Only whole plans say so.
     delay: i64 = 0
+}
+
+// The same track with the levels of both sides for what its controls are now.
+priv fn with_levels(t: TrackSpec) -> TrackSpec {
+    let (left, right) = stereo_levels(t.gain_now * t.fade, t.pan_now, t.audible)
+    TrackSpec { left, right, ..t }
 }
 
 @derive(Copy, Eq)
@@ -105,6 +113,19 @@ priv struct DeviceSpec {
 /// play audio that was stretched for another.
 priv const MAX_SPEED: f64 = 16.0
 
+/// How a fade rises: in a line, along a sine, so that two different sounds keep their level in a crossfade, or along a square.
+@derive(Copy, Eq)
+priv enum Curve { Straight, Sine, Square }
+
+// A fade as the plan has it is below 0 for a sine, and longer by this for a square.
+priv const QUICK_FADE: f64 = 2_000_000.0
+
+priv fn read_fade(x: f64) -> Option<(f64, Curve)> {
+    if in_range(x, 0.0, MAX_SECONDS) { .Some((x, .Straight)) }
+    else if in_range(x, -MAX_SECONDS, 0.0) { .Some((-x, .Sine)) }
+    else if in_range(x, QUICK_FADE, QUICK_FADE + MAX_SECONDS) { .Some((x - QUICK_FADE, .Square)) } else { .None }
+}
+
 /// One clip in frames. `offset` counts from the start of the sample. `track` is the number of tracks for the main track.
 /// On a group, a return or the main track it stands in for all that reaches it.
 @derive(Eq)
@@ -117,9 +138,8 @@ priv struct Clip {
     offset: u64
     fade_in: u64
     fade_out: u64
-    /// Fades along a sine, so that two different sounds keep their level in a crossfade.
-    curved_in: bool = false
-    curved_out: bool = false
+    curve_in: Curve = .Straight
+    curve_out: Curve = .Straight
     /// Continues the clip before or after it without a gap, as the halves of a split clip do.
     joined_in: bool = false
     joined_out: bool = false
@@ -413,7 +433,8 @@ priv fn read_plan(words: [f64], rate: f64) -> Result<Plan, u32> {
         let .Some(sample) = whole(c[1], 4_294_967_295) else { return .Err(PLAN_CLIP) }
         if !in_range(c[8], 1.0 / MAX_SPEED, MAX_SPEED) || track > track_count || !in_range(c[5], 0.0, MAX_GAIN) { return .Err(PLAN_CLIP) }
         if !in_range(c[2], 0.0, MAX_SECONDS) || !in_range(c[3], 0.0, MAX_SECONDS) || !in_range(c[4], 0.0, MAX_SECONDS) { return .Err(PLAN_CLIP) }
-        if !in_range(c[6], -MAX_SECONDS, MAX_SECONDS) || !in_range(c[7], -MAX_SECONDS, MAX_SECONDS) { return .Err(PLAN_CLIP) }
+        let .Some((fade_in, curve_in)) = read_fade(c[6]) else { return .Err(PLAN_CLIP) }
+        let .Some((fade_out, curve_out)) = read_fade(c[7]) else { return .Err(PLAN_CLIP) }
         let start = to_frame(c[2], rate)
         // Rounding the end rather than the length lets neighbouring clips meet exactly.
         let end = to_frame(c[2] + c[4], rate)
@@ -427,10 +448,10 @@ priv fn read_plan(words: [f64], rate: f64) -> Result<Plan, u32> {
             end
             offset: to_frame(c[3], rate)
             gain: c[5].to_f32()
-            fade_in: std.num.min(to_frame(c[6].abs(), rate), end - start)
-            fade_out: std.num.min(to_frame(c[7].abs(), rate), end - start)
-            curved_in: c[6] < 0.0
-            curved_out: c[7] < 0.0
+            fade_in: std.num.min(to_frame(fade_in, rate), end - start)
+            fade_out: std.num.min(to_frame(fade_out, rate), end - start)
+            curve_in
+            curve_out
             speed: c[8].to_f32()
         })
     }

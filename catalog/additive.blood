@@ -1,0 +1,84 @@
+/// Two colours and a slow sweep between them.
+namespace catalog
+
+/// Position between A and B at the start of the note.
+pub const ADDITIVE_MIX: u32 = 0
+/// How far to travel towards B and back again.
+pub const ADDITIVE_MOTION: u32 = 1
+/// Rounds per second.
+pub const ADDITIVE_RATE: u32 = 2
+/// Strength of the upper partials in A.
+pub const ADDITIVE_BRIGHT_A: u32 = 3
+/// Balance between odd and even overtones in A.
+pub const ADDITIVE_EVEN_A: u32 = 4
+/// Stretch of the higher octaves in A.
+pub const ADDITIVE_SPREAD_A: u32 = 5
+/// Depth of the repeating gaps in the spectrum of A.
+pub const ADDITIVE_COMB_A: u32 = 6
+/// Air in A.
+pub const ADDITIVE_NOISE_A: u32 = 7
+/// Strength of the upper partials in B.
+pub const ADDITIVE_BRIGHT_B: u32 = 8
+/// Balance between odd and even overtones in B.
+pub const ADDITIVE_EVEN_B: u32 = 9
+/// Stretch of the higher octaves in B.
+pub const ADDITIVE_SPREAD_B: u32 = 10
+/// Depth of the repeating gaps in the spectrum of B.
+pub const ADDITIVE_COMB_B: u32 = 11
+/// Air in B.
+pub const ADDITIVE_NOISE_B: u32 = 12
+/// How fast the high partials fade on a held note.
+pub const ADDITIVE_DAMP: u32 = 13
+/// Time to reach full level.
+pub const ADDITIVE_ATTACK: u32 = 14
+/// Seconds for a released note to fall by 60 dB.
+pub const ADDITIVE_RELEASE: u32 = 15
+/// How much harder strikes increase the volume.
+pub const ADDITIVE_VELOCITY: u32 = 16
+/// Overall gain.
+pub const ADDITIVE_LEVEL: u32 = 17
+
+/// Settings in saved order.
+pub const ADDITIVE_PARAMS: [Param; 18] = [
+    Param { name: "A to B", unit: "", min: 0.0, max: 1.0, default: 0.0 }
+    Param { name: "Movement", unit: "", min: 0.0, max: 1.0, default: 0.85 }
+    Param { name: "Speed", unit: "Hz", min: 0.01, max: 12.0, default: 0.18 }
+    Param { name: "Brightness A", unit: "", min: 0.0, max: 1.0, default: 0.55 }
+    Param { name: "Odd to even A", unit: "", min: 0.0, max: 1.0, default: 0.16 }
+    Param { name: "Spread A", unit: "", min: 0.0, max: 1.0, default: 0.04 }
+    Param { name: "Comb A", unit: "", min: 0.0, max: 1.0, default: 0.2 }
+    Param { name: "Noise A", unit: "", min: 0.0, max: 1.0, default: 0.02 }
+    Param { name: "Brightness B", unit: "", min: 0.0, max: 1.0, default: 0.94 }
+    Param { name: "Odd to even B", unit: "", min: 0.0, max: 1.0, default: 0.78 }
+    Param { name: "Spread B", unit: "", min: 0.0, max: 1.0, default: 0.49 }
+    Param { name: "Comb B", unit: "", min: 0.0, max: 1.0, default: 0.82 }
+    Param { name: "Noise B", unit: "", min: 0.0, max: 1.0, default: 0.1 }
+    Param { name: "Damping", unit: "", min: 0.0, max: 1.0, default: 0.0 }
+    Param { name: "Attack", unit: "s", min: 0.001, max: 8.0, default: 0.016 }
+    Param { name: "Release", unit: "s", min: 0.01, max: 15.0, default: 0.24 }
+    Param { name: "Velocity", unit: "", min: 0.0, max: 1.0, default: 0.48 }
+    Param { name: "Level", unit: "", min: 0.0, max: 1.0, default: 0.115 }
+]
+
+/// One starting sound for Harmonics.
+pub struct AdditivePreset { pub name: str, pub values: [f64; 18] }
+
+/// Position, movement and speed, two sets of five tone controls, damping, attack, release, velocity and level.
+pub const ADDITIVE_SOUNDS: [AdditivePreset; 16] = [
+    AdditivePreset { name: "Glass tide", values: [0.0, 0.85, 0.18,  0.55, 0.16, 0.04, 0.2, 0.02,  0.94, 0.78, 0.49, 0.82, 0.1,  0.0, 0.016, 0.24, 0.48, 0.115] }
+    AdditivePreset { name: "Round flute", values: [0.08, 0.3, 0.72,  0.2, 0.12, 0.0, 0.02, 0.42,  0.57, 0.25, 0.01, 0.18, 0.15,  0.14, 0.055, 0.28, 0.62, 0.12] }
+    AdditivePreset { name: "Hollow pipe", values: [0.0, 0.0, 0.3,  0.89, 0.0, 0.0, 0.06, 0.06,  0.83, 0.98, 0.03, 0.05, 0.15,  0.0, 0.019, 0.4, 0.28, 0.10] }
+    AdditivePreset { name: "Chapel stops", values: [0.17, 0.38, 0.23,  0.62, 0.8, 0.0, 0.1, 0.0,  0.91, 0.52, 0.07, 0.2, 0.08,  0.0, 0.025, 0.55, 0.12, 0.095] }
+    AdditivePreset { name: "Reed desk", values: [0.03, 0.45, 2.2,  0.98, 0.03, 0.02, 0.5, 0.22,  0.68, 0.35, 0.0, 0.87, 0.42,  0.12, 0.042, 0.37, 0.7, 0.11] }
+    AdditivePreset { name: "Plucked silver", values: [0.0, 0.12, 3.6,  0.99, 0.55, 0.13, 0.28, 0.0,  0.92, 0.87, 0.24, 0.44, 0.05,  0.92, 0.002, 0.75, 0.87, 0.12] }
+    AdditivePreset { name: "Pier bells", values: [0.0, 0.0, 0.4,  0.94, 0.68, 0.96, 0.1, 0.0,  0.85, 0.22, 0.68, 0.68, 0.13,  0.36, 0.003, 4.1, 0.75, 0.105] }
+    AdditivePreset { name: "Porcelain", values: [0.35, 0.0, 0.75,  0.74, 0.88, 0.79, 0.54, 0.0,  1.0, 0.17, 0.38, 0.95, 0.0,  0.65, 0.004, 1.85, 0.6, 0.116] }
+    AdditivePreset { name: "Thin ice", values: [0.0, 1.0, 0.09,  0.14, 0.22, 0.84, 0.96, 0.07,  0.99, 0.74, 0.98, 0.8, 0.63,  0.0, 0.48, 3.5, 0.36, 0.115] }
+    AdditivePreset { name: "Copper spray", values: [0.04, 0.72, 0.76,  0.99, 0.53, 0.41, 0.7, 0.82,  0.65, 0.77, 0.92, 0.14, 0.14,  0.09, 0.12, 1.22, 0.57, 0.094] }
+    AdditivePreset { name: "After rain", values: [0.0, 0.83, 0.27,  0.42, 0.7, 0.21, 0.9, 0.78,  0.69, 0.0, 0.03, 0.03, 0.27,  0.03, 0.85, 3.7, 0.42, 0.11] }
+    AdditivePreset { name: "Hidden choir", values: [0.0, 0.94, 0.13,  0.88, 0.07, 0.04, 0.96, 0.11,  0.84, 0.75, 0.12, 0.48, 0.33,  0.0, 0.3, 1.73, 0.22, 0.102] }
+    AdditivePreset { name: "Engine room", values: [0.1, 0.87, 6.7,  0.95, 0.98, 0.34, 0.01, 0.08,  0.35, 0.07, 0.7, 0.93, 0.59,  0.0, 0.07, 1.26, 0.5, 0.107] }
+    AdditivePreset { name: "Broken wire", values: [0.0, 0.92, 9.4,  0.93, 0.12, 0.98, 0.0, 0.13,  0.89, 0.85, 0.0, 0.86, 0.17,  0.03, 0.012, 0.48, 0.35, 0.097] }
+    AdditivePreset { name: "Low brass", values: [0.7, 0.25, 1.8,  0.55, 0.61, 0.12, 0.42, 0.4,  0.97, 0.46, 0.02, 0.01, 0.05,  0.13, 0.055, 0.3, 0.58, 0.089] }
+    AdditivePreset { name: "Round bass", values: [0.0, 0.35, 0.83,  0.7, 0.91, 0.0, 0.22, 0.01,  0.34, 0.04, 0.04, 0.33, 0.02,  0.72, 0.006, 0.21, 0.72, 0.122] }
+]

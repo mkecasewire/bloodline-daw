@@ -24,21 +24,6 @@ priv fn paged_settings(kind: u32) -> Vec<u32> {
     all
 }
 
-/// The titles of the five columns of the Synth, on the page for its sound and that for its movement.
-priv fn synth_titles(page: u32) -> [str; 5] {
-    if page == 0 { ["Oscillators", "Filter", "Filter envelope", "Amplitude", "Voices and output"] }
-    else { ["Pitch envelope", "LFO 1", "LFO 2", "Width, sub and pan", ""] }
-}
-
-/// The settings below them, row by row. 99 is an empty cell, and the filter is drawn in the one at 21.
-priv fn synth_page(page: u32) -> [u32; 30] {
-    if page == 0 {
-        [0, 6, 9, 13, 23, 1, 7, 10, 14, 24, 2, 8, 11, 15, 26, 3, 28, 12, 16, 20, 4, 99, 99, 46, 21, 5, 99, 99, 99, 22]
-    } else {
-        [30, 17, 39, 25, 99, 31, 35, 40, 27, 99, 32, 18, 41, 29, 99, 33, 19, 42, 38, 99, 34, 36, 43, 45, 99, 99, 37, 44, 99, 99]
-    }
-}
-
 priv fn is_sync(kind: u32, index: u32) -> bool {
     if kind == catalog.SYNTH { return index == catalog.SYNTH_LFO_SYNC || index == catalog.SYNTH_LFO_2_SYNC }
     if kind == catalog.FM { return index == catalog.FM_LFO_SYNC || index == catalog.FM_LFO_2_SYNC }
@@ -47,6 +32,7 @@ priv fn is_sync(kind: u32, index: u32) -> bool {
 
 /// The words for a choice of a synth, or none for one that shows its number.
 priv fn synth_choices(kind: u32, index: u32) -> Vec<str> {
+    if kind == catalog.WAVETABLE && !wavetable_choices(index).is_empty() { return wavetable_choices(index) }
     if kind == catalog.CHOIR { return ["Off", "1/8 beat", "1/4 beat", "1/2 beat", "1 beat", "2 beats", "4 beats", "8 beats"] }
     if is_sync(kind, index) { return ["Free", "1/8 beat", "1/4 beat", "1/2 beat", "1 beat", "2 beats", "4 beats", "8 beats"] }
     if (kind == catalog.SYNTH && index == catalog.SYNTH_FILTER) || (kind == catalog.WAVETABLE && index == catalog.WT_FILTER) {
@@ -60,7 +46,7 @@ priv fn synth_choices(kind: u32, index: u32) -> Vec<str> {
 
 /// Whether a setting of a synth changes nothing because another one is at rest.
 priv fn synth_idle(kind: u32, index: u32, p: [f64]) -> bool {
-    if kind == catalog.SYNTH { return p[catalog.SYNTH_UNISON.to_u64()] == 1.0 && (index == catalog.SYNTH_SPREAD || index == catalog.SYNTH_STEREO) }
+    if kind == catalog.SYNTH { return synth_rests(index, p) }
     if kind == catalog.FM {
         return p[catalog.FM_UNISON.to_u64()] == 1.0 && (index == catalog.FM_SPREAD || index == catalog.FM_STEREO)
             || p[catalog.FM_FILTER.to_u64()] == 0.0 && index > catalog.FM_FILTER && index <= catalog.FM_RESONANCE
@@ -70,5 +56,5 @@ priv fn synth_idle(kind: u32, index: u32, p: [f64]) -> bool {
             || p[catalog.VOICES_STEP.to_u64()] == 0.0 && index > catalog.VOICES_STEP
             || p[catalog.VOICES_STEP.to_u64()] > 0.0 && (index == catalog.VOICES_VOWEL || index.to_f64() >= catalog.VOICES_STEP_1.to_f64() + p[catalog.VOICES_STEPS.to_u64()])
     }
-    false
+    kind == catalog.CHIP && chip_idle(index, p)
 }

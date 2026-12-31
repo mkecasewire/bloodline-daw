@@ -379,7 +379,7 @@ pub fn draw_level_keys(mut v: ui.View<Msg>, m: Model, rows: [Row]) {
     let to = std.f64.min(w, std.f64.floor(m.x_of(c.end(m.bpm()))))
     let top = std.f64.max(0.0, rows[row].y + CLIP_HEAD_H)
     let tall = std.f64.min(h, rows[row].y + rows[row].h - 1.0) - top
-    if to <= from || tall <= 0.0 || rows[row].folded_by.is_some() { return }
+    if to <= from || tall <= 0.0 || rows[row].h == 0.0 { return }
     let here = m.level_point(c)
     v.col_at("level", c.id.to_u64(), ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: from.to_f32(), top: top.to_f32(), right: 0.0, bottom: 0.0 } }) { mut v =>
         level_keys(mut v, m, c, "press", px(to - from), px(tall))

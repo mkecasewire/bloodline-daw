@@ -231,9 +231,11 @@ pub fn Model.set_switches(mut m: Model, values: [f64]) -> bool {
     if tempo != 0.0 && !(tempo >= session.MIN_BPM && tempo <= session.MAX_BPM) { return false }
     if tempo != m.launch.tempo {
         m.launch.tempo = tempo
-        m.song.set_pace(tempo)
         m.stale = true
     }
+    let song = m.bpm().change(m.playhead()).bpm
+    let pace = if tempo != 0.0 { tempo } else if song != m.bpm().start() { song } else { 0.0 }
+    m.song.set_pace(pace)
     for i in 0..values.len() / 4 { m.launch_followed(values[1 + 4 * i], values[2 + 4 * i], values[3 + 4 * i], values[4 + 4 * i]) }
     true
 }

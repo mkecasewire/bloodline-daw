@@ -13,6 +13,8 @@
 4. Check your downloads for a file with the name of your song, or **Bloodline mix.wav** if it has none.
    Play it back before closing the song.
 
+![Use Export at the bottom of the window to download your mix.](export.png)
+
 The whole song runs from the beginning of bar 1 to the end of the last clip, and on until its effects have
 died away. **Loop** exports the loop and **Selection** the time or the clips you selected. The metronome stays out.
 For **Loop**, turn on **Fold tail to start** to carry what still rings at the end over to the beginning, so
@@ -45,11 +47,12 @@ If the song [has a video](files.md), turn on **With the video**. You get one fil
 
 - The picture is copied as it is, so it loses nothing and the export is quick. The old sound of the video is left out. To keep it,
   use **Sound on a track** in the window of the video and mix it with the rest.
-- **AAC** gives an MP4, which plays almost everywhere. **Uncompressed** gives a MOV for further editing. Some browsers, such as
+- For an MP4 or MOV in H.264, H.265, AV1 or VP9, **AAC** gives an MP4, which plays almost everywhere. **Uncompressed** gives a MOV for further editing. Some browsers, such as
   Firefox on some systems, cannot make AAC and offer only the second.
 - **Whole song** keeps the picture to its end, even if the music stops earlier. **Loop** and **Selection** start and end the
   picture with the sound. If the music is longer, most players keep showing the last picture.
-- MP4 and MOV videos in H.264, H.265, AV1 or VP9 work. Convert a WebM video to MP4 first.
+- A WebM recording in VP8, VP9 or AV1 stays a WebM. Its new sound is **Opus**. If the browser cannot make Opus,
+  use another browser for the export. The video window hides while the export dialog is open and returns when you close it.
 
 ## Artist, title and picture
 
@@ -85,13 +88,13 @@ project, [save a copy](storage.md).
 
 ## Take notes to another program
 
-Choose **Export MIDI** from the menu for what you want to keep.
+Choose **Export MIDI** in the group for what you want to keep.
 
 | Open this menu | What you get |
 | --- | --- |
-| Project name | **Bloodline song.mid** with the song's note parts |
-| Arrow by a track with notes | **Bloodline track.mid** with one track at its place in the song |
-| Right-click selected note clips | **Bloodline clips.mid** with the selection starting at the beginning of the file |
+| Project name › **Finish and share** | **Bloodline song.mid** with the song's note parts |
+| Arrow by a track with notes › **Export** | **Bloodline track.mid** with one track at its place in the song |
+| Right-click selected note clips › **Notes** | **Bloodline clips.mid** with the selection starting at the beginning of the file |
 
 For printed notes, [save them as sheet music](notes.md) instead.
 
@@ -102,7 +105,7 @@ tracks can share a channel and overlapping notes of the same pitch may be shorte
 
 ## Save as DAWproject
 
-Choose **DAWproject** in the export dialog to save a `.dawproject` archive that Bitwig Studio, Studio One, and Cubase can open. It includes tracks, groups, returns, sends, audio and note clips, tempo and time signature changes, and markers.
+Choose **DAWproject** in the export dialog to save a `.dawproject` archive that Bitwig Studio, Studio One, and Cubase can open. It includes tracks, groups, returns, sends, automation, equalisers, compressors, gates, limiters, audio and note clips, tempo and time signature changes, and markers.
 
 - Tick **Also as sound** to render each instrument track to a 32-bit float recording that sits beside its notes on a second, muted track. Tick **Replace notes** to put that recording in place of the notes instead.
 - Frozen tracks use their frozen sound. Clips that follow the tempo or change pitch are written as they sound.
