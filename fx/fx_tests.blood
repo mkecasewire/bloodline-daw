@@ -132,6 +132,7 @@ priv fn lively(kind: u32) -> Vec<(u64, f64)> {
         catalog.BUS_GLUE => [(catalog.GLUE_THRESHOLD, -30.0), (catalog.GLUE_RATIO, 1.0), (catalog.GLUE_ATTACK, 2.0), (catalog.GLUE_MAKEUP, 6.0), (catalog.GLUE_MIX, 80.0), (catalog.GLUE_COLOUR, 60.0)]
         catalog.GRAINS => [(catalog.GRAINS_LENGTH, 60.0), (catalog.GRAINS_DENSITY, 90.0), (catalog.GRAINS_POSITION, 0.01), (catalog.GRAINS_SPREAD, 0.05), (catalog.GRAINS_PITCH_SPREAD, 7.0), (catalog.GRAINS_REVERSE, 40.0), (catalog.GRAINS_FEEDBACK, 60.0), (catalog.GRAINS_MIX, 60.0)]
         catalog.DISTORTION => [(0, 1.0), (1, 5.0), (2, 20.0), (3, 3.0), (5, 9000.0), (6, -60.0), (9, 80.0), (13, 30.0), (16, 9.0)]
+        catalog.LIVE_CLEAN => [(catalog.CLEAN_AMOUNT.to_u64(), 30.0), (catalog.CLEAN_CARE.to_u64(), 20.0), (catalog.CLEAN_HUM.to_u64(), 1.0), (catalog.CLEAN_MIX.to_u64(), 90.0)]
         catalog.DOUBLER => [(catalog.DBL_COPIES, 5.0), (catalog.DBL_DELAY, 8.0), (catalog.DBL_DETUNE, 30.0), (catalog.DBL_WANDER, 70.0), (catalog.DBL_SPEED, 1.0), (catalog.DBL_MIX, 60.0)]
         // Without a key it takes nothing away, so Listen stays off.
         catalog.MAKE_ROOM => [(catalog.MAKE_AMOUNT, 18.0), (catalog.MAKE_THRESHOLD, -60.0), (catalog.MAKE_ATTACK, 1.0), (catalog.MAKE_MIX, 80.0)]
@@ -199,6 +200,7 @@ test "the kinds and their parameters keep their numbers" {
         "37 Freeze and blur: Freeze, Fade s, Blur s, Smear %, Tones to keep, Strongest tones, Gate dB, Shift Hz, Stretch %, Window, Mix %",
         "39 Glue: Threshold dB, Ratio, Attack, Release, Makeup dB, Mix %, At most dB, Less bass Hz, Mid/side, Colour %",
         "40 Make room: Amount dB, Threshold dB, Attack ms, Release ms, From Hz, To Hz, Mid only, Listen, Mix %",
+        "41 Noise remover: Follow, Amount dB, Care %, Floor dB, Hum, Tones, Quick, Mix %, 25 Hz dB, 40 Hz dB, 63 Hz dB, 100 Hz dB, 160 Hz dB, 250 Hz dB, 400 Hz dB, 630 Hz dB, 1 kHz dB, 1.6 kHz dB, 2.5 kHz dB, 4 kHz dB, 6.3 kHz dB, 10 kHz dB, 16 kHz dB",
         "42 Doubler: Copies, Delay ms, Spread ms, Detune cents, Width %, Wander %, High cut Hz, Mix %, Low cut Hz, Uneven dB, Speed Hz",
         "43 Vowels: Vowel vowel, Voice, Movement, From, To, Time, Sharpness %, Head size %, Drive %, Mix %, Path, Loud at dB, Attack ms, Release ms, Output dB",
         "44 Clipper: Ceiling dB, Knee %, Drive dB, Oversampling, True peak, Stereo link, Hear cut, Mix %",
@@ -446,6 +448,8 @@ test "neutral settings return the input unchanged" {
             assert d.latency() > 0
         } else if kind == SATURATOR || kind == DISTORTION {
             assert d.latency() == 19
+        } else if kind == LIVE_CLEAN {
+            assert d.latency() == 767
         } else if kind == PITCHER {
             assert d.latency() == 528
         } else if kind == CLIPPER {
@@ -614,6 +618,8 @@ priv fn rest_seconds(kind: u32, values: [f64]) -> f64 {
         // The ring falls by 60 dB in its decay.
         catalog.DRUM_BUS => 0.5 + 2.0 * values[catalog.DB_DECAY.to_u64()]
         catalog.GRAINS => 0.6 + 4.0 * (2.0 - 6.0 / std.f64.log10(std.num.max(1.0e-6, values[catalog.GRAINS_FEEDBACK] / 100.0)))
+        // Its window, and the end of the hum.
+        catalog.LIVE_CLEAN => 0.4
         // Noise that does not follow the music never ends. Otherwise the sound that a stop or start still holds back, and the fade of the noise.
         catalog.WORN => if values[WORN_FOLLOW] == 0.0 { 1.0e9 } else { 2.0 + 1.5 * values[WORN_STOP_TIME] }
         // Echoes up to 2 seconds apart.
@@ -707,6 +713,7 @@ test "long random movement stays bounded: bus glue" (seed: u64) { wander(BUS_GLU
 test "long random movement stays bounded: drum bus" (seed: u64) { wander(DRUM_BUS, seed) }
 test "long random movement stays bounded: grain cloud" (seed: u64) { wander(GRAINS, seed) }
 test "long random movement stays bounded: distortion" (seed: u64) { wander(DISTORTION, seed) }
+test "long random movement stays bounded: noise remover" (seed: u64) { wander(LIVE_CLEAN, seed) }
 test "long random movement stays bounded: vowels" (seed: u64) { wander(VOWEL, seed) }
 test "long random movement stays bounded: volume shape" (seed: u64) { wander(VOLUME_SHAPE, seed) }
 test "long random movement stays bounded: live tuning" (seed: u64) { wander(LIVE_TUNE, seed) }

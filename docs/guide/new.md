@@ -36,6 +36,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   ordinary notes. [Drummer…](app) Read more in [Ideas, drummer and drum steps](ideas.md).
 - **See what each effect does.** A picture beside the settings shows the echoes of a delay, the tail of a reverb, the wave after a
   saturator and more, and changes while you drag. Compressor, gate, limiter and de-esser have handles to drag. Read more in
+- **Take away noise and hum while it plays.** The new effect **Noise remover** cleans a microphone or a guitar at once, also while you
+  record. It follows the noise by itself or learns it from one second. Find it under **Space and voice** in **Effects**. Read more in
   [Mixing](mixing.md).
 - **Record a loop from a pad.** Press an empty cell on an armed track, play, then press again. See the notes as you play and keep your pedal, wheels and pressure. Read more in [Clip launcher](launcher.md).
 - **Put a better kick under a recorded one.** **Support with a sound…** finds the hits of a recorded drum, to a fraction of a millisecond, and
@@ -43,6 +45,7 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   original. Select the clips of the drum first. [Support with a sound…](app) Read more in [Mixing](mixing.md).
 - **Find a sound by group, search or favourites.** Click the name of an instrument's sound: every click plays the sound, **Enter** keeps
   it and **Escape** brings back the one before. [Find a sound…](app) Read more in [Choose an instrument](instruments.md).
+- **Play hand percussion.** Choose from eight drum kits and 40 strokes, each in three strengths. [Percussion beats](app) adds a rhythm as notes you can edit. See [Sound](sound.md).
 - **See and shape how clips blend.** The waves of a crossfade are as loud as they sound. Below the tracks you see how long it is, can
   type another length and choose its curve: equal loudness, straight or quick. Drag the line of any fade up or down to bend it.
   Blended clips now stay blended when the tempo changes. Read more in [The arrangement](arrangement.md).

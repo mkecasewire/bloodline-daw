@@ -76,7 +76,7 @@ pub fn pitcher_param(index: u32) -> Option<Param> {
 }
 
 /// Whether a setting decides how late an effect is. The engine then makes it anew, and nothing can move the setting.
-pub fn sets_delay(kind: u32, index: u32) -> bool { kind == PITCHER && index.to_u64() == PITCHER_WAY }
+pub fn sets_delay(kind: u32, index: u32) -> bool { (kind == PITCHER && index.to_u64() == PITCHER_WAY) || (kind == LIVE_CLEAN && index == CLEAN_QUICK) }
 
 priv fn on_scale(scale: u32, tonic: i64, note: i64) -> bool {
     let above = (note - tonic) % 12

@@ -95,6 +95,8 @@ test "every setting of every effect reaches both ends" {
             press_on(mut r, "Bands", 0)
             press_on(mut r, "4", 0)
         }
+        // The levels of the noise are shown once it is not followed.
+        if kind == catalog.LIVE_CLEAN { let _ = r.m.song.set_device_param(id, catalog.CLEAN_FOLLOW, 0.0); r.redraw() }
         if kind == catalog.DISTORTION {
             press_on(mut r, "Bands", 0)
             press_on(mut r, "Three", 0)

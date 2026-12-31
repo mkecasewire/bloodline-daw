@@ -248,8 +248,8 @@ pub fn Model.on_device(mut m: Model, msg: DeviceMsg, mut cmds: ui.Cmds<Msg>) {
     }
 }
 
-/// Whether a setting names the key that an effect plays in. A sound to start from leaves it alone.
-pub fn names_key(kind: u32, index: u64) -> bool { kind == catalog.PITCHER && (index == catalog.PITCHER_KEY || index == catalog.PITCHER_SCALE) }
+/// Whether a setting names the key that an effect plays in or was learned from the sound. A sound to start from leaves it alone.
+pub fn names_key(kind: u32, index: u64) -> bool { kind == catalog.PITCHER && (index == catalog.PITCHER_KEY || index == catalog.PITCHER_SCALE) || catalog.is_learned(kind, index.to_u32()) }
 
 priv fn in_song_key(mut m: Model, id: u32) {
     if m.song.device(id) is .Some(x) && x.kind == catalog.LIVE_TUNE { m.tune_to_song(id) }
@@ -446,6 +446,7 @@ priv fn choice_text(kind: u32, index: u32, value: f64) -> str {
         else if kind == catalog.STEP_FX && index == catalog.STEP_LENGTH { [x.clone() for x in catalog.STEP_LENGTHS] }
         else if kind == catalog.STEP_FX && index == catalog.STEP_MOVES { [x.clone() for x in catalog.STEP_MOVE_NAMES] }
         else if kind == catalog.VOCODER && index == catalog.VOC_CHORD { [x.clone() for x in catalog.VOC_CHORDS] }
+        else if kind == catalog.LIVE_CLEAN && index == catalog.CLEAN_HUM { [x.clone() for x in catalog.CLEAN_HUMS] }
         else if kind == catalog.RESONATORS && index.to_u64() == catalog.RESON_KIND { [x.clone() for x in catalog.RESON_KINDS] }
         else if kind == catalog.RESONATORS && index.to_u64() == catalog.RESON_CHORD { [x.clone() for x in catalog.RESON_CHORDS] }
         else if kind == catalog.RESONATORS && index.to_u64() == catalog.RESON_SPREAD { [x.clone() for x in catalog.RESON_SPREADS] }
@@ -795,6 +796,7 @@ priv fn draw_editor(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device) {
         }
         if x.kind == catalog.LIVE_TUNE { tune_title(mut v, m, x) }
         if x.kind == catalog.ROOM { room_title(mut v, m, x) }
+        if x.kind == catalog.LIVE_CLEAN { draw_learning(mut v, m, x) }
         if x.kind == catalog.RESONATORS { resonators_title(mut v, m, x) }
         if x.kind == catalog.PITCHER && x.params[catalog.PITCHER_IN_KEY] != 0.0 && m.song.song_key() is .Some(k)
             && (x.params[catalog.PITCHER_KEY] != k.tonic.to_f64() || x.params[catalog.PITCHER_SCALE] != k.scale.to_f64()) {
@@ -964,6 +966,7 @@ fn Model.shown_settings(m: Model, d: Dock, x: session.Device) -> Vec<u32> {
         if x.params[catalog.SCALE_SCALE.to_u64()] != catalog.SCALE_OWN.to_f64() { return [i for i in 0..catalog.SCALE_MAP] }
         return [i for i in 0..catalog.param_count(x.kind) if i != catalog.SCALE_DROP]
     }
+    if x.kind == catalog.LIVE_CLEAN && x.params[catalog.CLEAN_FOLLOW.to_u64()] != 0.0 { return [i for i in 0..catalog.CLEAN_NOISE] }
     if x.kind == catalog.NOTE_PATTERN { return [i for i in 0..catalog.PATTERN_STEP] }
     if d.instrument { return instrument_indices(m, d, x) }
     if x.kind != catalog.EQUALISER { return [i.to_u32() for i in 0..x.params.len()] }
@@ -992,6 +995,7 @@ fn Model.column_count(m: Model, x: session.Device) -> u64 {
         else if x.kind == catalog.HARDWARE || x.kind == catalog.DISTORTION || x.kind == catalog.NOTE_RHYTHM { 5 }
         else if catalog.is_instrument(x.kind) { instrument_columns(m, x.kind) }
         else if x.kind == catalog.NOTE_SCALE { if x.params[catalog.SCALE_SCALE.to_u64()] == catalog.SCALE_OWN.to_f64() { rows_of(17, rows) } else { rows_of(6, rows) } }
+        else if x.kind == catalog.LIVE_CLEAN && x.params[catalog.CLEAN_FOLLOW.to_u64()] != 0.0 { rows_of(catalog.CLEAN_NOISE.to_u64(), rows) }
         else if x.kind == catalog.LIVE_TUNE { rows_of(tune_settings(x).len(), rows) }
         else { std.num.max(1, rows_of(x.params.len(), rows)) }
 }
