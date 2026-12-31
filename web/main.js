@@ -74,6 +74,7 @@ import { createOutput } from './output.js'
 import { createSecondOutput } from './second-output.js'
 import { createListenFirst } from './listen-first.js'
 import { outputDelay } from './output-time.js'
+import { openPluginList } from './plugin-list.js'
 import { COMPANION_PAGE, createPlugins, detectSystem, startCompanion } from './plugins.js'
 import { createPluginTracks } from './plugin-tracks.js'
 import { handOver, ideaName } from './idea.js'
@@ -2578,6 +2579,7 @@ function perform(effect, argument) {
     case EFFECT.enterCode:
       return settle(plugins.enterCode(argument))
     case EFFECT.scanPlugins:
+      if (argument) return settle(openPluginList(liveCompanion, settings))
       return settle(plugins.scan())
     case EFFECT.pluginPreset:
       return settle(plugins.preset(argument, mySounds, pluginTracks))

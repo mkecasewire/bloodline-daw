@@ -651,7 +651,8 @@ test('undone settings go back to the plugin', async () => {
 
 test('missing and crashed plugins say so, and a removed one is closed', async () => {
   const rows = [{ device: 5, plugin: 'Z' }, { device: 6 }]
-  const { tracks, log, heard } = rig({ rows })
+  const settings = new Map()
+  const { tracks, log, heard } = rig({ rows, settings })
   const companion = fakeCompanion()
   tracks.sync()
   tracks.use(companion, list)
@@ -663,7 +664,11 @@ test('missing and crashed plugins say so, and a removed one is closed', async ()
   tracks.onEvent({ event: 'gone', plugin: 1 })
   assert.equal(log.status.get(6), STATUS.stopped)
   assert.ok(heard(6))
+  const [[id, when]] = settings.get('pluginFailureTimes')
+  assert.equal(id, 'A')
+  assert.ok(when > 0)
   tracks.show(6)
+  assert.deepEqual(settings.get('pluginFailureTimes'), [[id, when]])
   await tracks.settled()
   assert.deepEqual([log.status.get(6), companion.calls], [STATUS.ready, [['show', 2]]])
   rows.length = 0

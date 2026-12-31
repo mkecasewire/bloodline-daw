@@ -56,7 +56,7 @@ A song without them sounds the same.
 
 - Beside the button you read how long the export will take both ways. Bloodline finds out by calculating two seconds of your song.
 - The file is as long and as large as without it, and has the sample rate you chose.
-- Frozen tracks and the sound of VST3 plugins are taken as they are. The dialog names those tracks. To make a frozen track finer, unfreeze it first.
+- Frozen tracks and the sound of plugins are taken as they are. The dialog names those tracks. To make a frozen track finer, unfreeze it first.
 - It works for **Whole mix**. **Every track on its own** and **DAWproject** don't have it, and neither does a song at more than 96 kHz.
 
 ## Podcasts and audiobooks
@@ -237,7 +237,7 @@ place them all at the same position.
   or chain of several tracks has an effect such as a compressor, which works on all of them together. The dialog and
   the text file in the ZIP tell you which groups.
 - A track that ducks another through a sidechain does so in the files too, without being heard there.
-- A VST3 plugin on a group is only in the file of that group, so turn on **Groups too** to get it.
+- A plugin on a group is only in the file of that group, so turn on **Groups too** to get it.
 - **Without effects** gives you the plain tracks and leaves the returns out. Plugins stay in, and so do the effects
   of frozen tracks.
 - **Groups too** adds a file for each group, in a folder. It repeats what is in the track files, so use one or the other.
@@ -298,7 +298,7 @@ Make a pack for other people, or for a sampler with pads: one ZIP with a WAV fil
 - **MIDI too** puts the notes of a loop beside it.
 - The files also hold the tempo, the key and the ends of the loop, which many samplers read.
 
-A loop that is too loud for its file is turned down. A loop with a VST3 plugin stays out, and Bloodline
+A loop that is too loud for its file is turned down. A loop with a plugin stays out, and Bloodline
 names it: bounce the clip first to take it along.
 
 ## Convert files at once

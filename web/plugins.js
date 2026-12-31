@@ -1,4 +1,5 @@
 // The connection to the companion app for the preferences: finding it, pairing, and the plugins it found.
+import { rememberFailures } from './plugin-list.js'
 import { connectCompanion } from './companion.js'
 
 // The numbers of `app_companion`.
@@ -55,9 +56,14 @@ export function createPlugins({ settings, onChange, onReady = () => {}, onEvent 
   let companion
   let connecting
   let waiting = false
+  let retrying = false
 
   async function list() {
     const { plugins, failed, scanning } = await companion.list()
+    if (retrying && !scanning) {
+      retrying = false
+      rememberFailures(settings, failed.map(({ file }) => 'file:' + file))
+    }
     onReady(companion, plugins)
     onChange({
       state: scanning ? COMPANION.scanning : COMPANION.ready,
@@ -95,6 +101,7 @@ export function createPlugins({ settings, onChange, onReady = () => {}, onEvent 
         else onEvent(message)
       },
       onClose: () => {
+        retrying = false
         companion = undefined
         onReady(null)
         onChange({ state: COMPANION.missing })
@@ -157,6 +164,7 @@ export function createPlugins({ settings, onChange, onReady = () => {}, onEvent 
     async scan() {
       if (!companion) return
       await companion.scan()
+      retrying = true
       await list()
     },
   }
