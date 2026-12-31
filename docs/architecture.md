@@ -44,7 +44,7 @@ Two WebAssembly modules, both Blood, both with zero host imports. JavaScript is 
 | `repair/` | Blood → `repair.wasm`, runs in a worker | "Clean up…" of a clip: noise, hum, clicks, pauses |
 | `phrases/` | pure Blood package, used by the app | chords, bass lines, arpeggios, melodies and drums as steps of a scale |
 | `sounds/` | pure Blood package | built-in drum sounds and loops: the list in the app, the audio in the engine |
-| `alike/` | Blood package, builds `alike.wasm` | what a sound is like in twenty numbers, and which others are nearest |
+| `alike/` | Blood package, builds `alike.wasm` | what a sound is like in 23 numbers, and which others are nearest |
 | `loops/` | Blood package, used by `listen/` | parts of a recording that can repeat unheard, where its sound begins and its pitch |
 | `resynth/` | Blood package, used by `listen/` and `app/` | one note taken apart into its multiples over time, and the settings with which the Wavetable and Harmonics play them |
 | `wave/`, `harmony/`, `transcribe/`, `separate/`, `patterns/` | pure Blood packages, not connected yet | sample files, key and chords, audio to notes, splitting recordings, pattern ideas |
@@ -3095,11 +3095,12 @@ until a sound is placed.
 `alike/` the comparison:
 
 ```
-alike_describe(rate: f32, left: [f32], right: [f32], mut out: [f32]) -> u32    writes 20 numbers; 0 for silence or a refusal
+alike_describe(rate: f32, left: [f32], right: [f32], mut out: [f32]) -> u32    writes 23 numbers; 0 for silence or a refusal
 alike_nearest(want: [f32], all: [f32], mut out: [f64]) -> u32                  places of the nearest rows of `all`, the nearest first
 ```
 
-- The numbers say how long a sound is, how fast it begins and fades, how bright it is over time, how much is noise, its pitch and its low end.
+- The numbers say how long a sound is, how fast it begins and fades, how bright it is over time, how much is noise, its pitch and its low end,
+  how far the lows fall (a tom) and how often the highs dip at the start (a clap).
   They do not depend on loudness. `alike_nearest` divides each by its spread among all sounds. A row with no numbers in it is passed over.
 - Request 400 reads `app_similar_ask`: `{ of, sounds: [{ index, id, stereo }], first }`. `of` is a sound of the list (`sound`), a part of
   a recording (`sample`, `offset`, `dur`), or the plan of a song that plays a calculated drum once (`plan`, `bpm`, `beats`).
@@ -3108,7 +3109,7 @@ alike_nearest(want: [f32], all: [f32], mut out: [f64]) -> u32                  p
   ends a search that failed.
 - Three workers: one makes and describes built-in sounds at 48,000 Hz, one describes files, two of which are read at a time, and one ranks. The
   page itself only decodes. Closing the panel stops after the files under way.
-- Descriptions stay in the database `bloodline-alike-1`, a file by its path with size and date. It is described anew if those have changed,
+- Descriptions stay in the database `bloodline-alike-2`, a file by its path with size and date. It is described anew if those have changed,
   which is looked at once after its folder was read. Files of the companion app come whole, so what is kept for them stays.
   **Raise the number in the name of the database when `alike/` describes sounds differently.**
 - On a pad each choice is a wish with the goal `Similar`. Its recording goes on the pad in a trial (`Session.begin_trial`) that restarts for each,
