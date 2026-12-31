@@ -56,7 +56,7 @@ function copyOf(parts, { settings, storage }, now) {
     const keys = Object.keys(PARTS.find((part) => part.id === id).values)
     return Object.fromEntries(keys.filter((key) => settings.get(key) !== undefined).map((key) => [key, settings.get(key)]))
   }
-  return { format: FORMAT, made: now, parts: parts.map((part) => ({ id: part.id, values: values(part) })), templates: [], sounds: [] }
+  return structuredClone({ format: FORMAT, made: now, parts: parts.map((part) => ({ id: part.id, values: values(part) })), templates: [], sounds: [] })
 }
 
 // These two are stored in another form than they have in a file.
