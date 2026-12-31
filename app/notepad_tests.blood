@@ -49,7 +49,7 @@ test "notes panel opens and closes from the project menu and command palette" {
     assert r.m.notepad.open
 
     // Close via the × button.
-    let (cx, cy, cw, ch) = r.control("×")
+    let (cx, cy, cw, ch) = r.control("Close the notepad")
     r.click(0, cx + cw / 2.0, cy + ch / 2.0)
     assert !r.m.notepad.open
 }

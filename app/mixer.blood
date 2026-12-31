@@ -382,6 +382,7 @@ priv fn draw_strip(mut v: ui.View<Msg>, m: Model, ix: u64, w: f64) {
     v.stack_at("strip", id.to_u64(), ui.Box { w: px(w), h: .Fill, style: bg }) { mut v =>
         block(mut v, 0.0, 0.0, w, STRIP_TITLE_H, if p.audible(t) { hue } else { ClipInks.of(hue, true).head })
         block(mut v, w - 1.0, 0.0, 1.0, m.desk_end() - RULER_Y - TOOLS_H, rgb(RULE))
+        if chosen { block(mut v, 0.0, STRIP_TITLE_H, w - 1.0, 2.0, rgb(LINK)) }
         // The whole strip selects its track; the controls lie above it.
         let clear = invisible(mut v)
         v.button_box("grip", t.name, .Fill, .Fill, clear, Msg.Edit { what: .Track { id } })
@@ -590,11 +591,12 @@ priv fn draw_fader(mut v: ui.View<Msg>, m: Model, label: str, knob: Knob, first:
             if !narrow { for i in 0..9 { block(mut v, rail + 7.0, FADER_PAD + std.f64.round(long * i.to_f64() / 8.0), 7.0, 1.0, rgb(SOFT_RULE)) } }
             let y = fader_y(long, m.knob(knob))
             let swing = m.knob_swing(knob)
-            if swing is .Some(x) { block(mut v, rail - 2.0, fader_y(long, x.high), 4.0, std.f64.max(1.0, fader_y(long, x.low) - fader_y(long, x.high)), rgb(ON)) }
+            // Wider than the rail, which is as light as this blue in the dark themes.
+            if swing is .Some(x) { block(mut v, rail - 4.0, fader_y(long, x.high), 8.0, std.f64.max(1.0, fader_y(long, x.low) - fader_y(long, x.high)), rgb(LINK)) }
             block(mut v, rail - 12.0, y - 6.0, 25.0, HANDLE_H, rgb(TEXT))
             block(mut v, rail - 11.0, y - 5.0, 23.0, HANDLE_H - 2.0, rgb(FIELD))
             block(mut v, rail - 11.0, y, 23.0, 1.0, rgb(m.control_ink(m.control_of(knob), TEXT)))
-            if swing is .Some(x) && x.now is .Some(t) { block(mut v, rail - 8.0, fader_y(long, t) - 1.0, 17.0, 3.0, rgb(RED)) }
+            if swing is .Some(x) && x.now is .Some(t) { block(mut v, rail - 8.0, fader_y(long, t) - 1.0, 17.0, 3.0, rgb(SIGNAL)) }
             // A short fader names fewer marks, 0 dB always among them.
             let every: u64 = if long < 110.0 { 4 } else if long < 200.0 { 2 } else { 1 }
             for i in 0..if narrow { 0u64 } else { 9 } {
