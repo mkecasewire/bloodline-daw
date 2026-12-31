@@ -1,5 +1,6 @@
 // Finds the hits of a clip for the "Cut at hits" panel: `createSlicing` on the page, and its worker.
 import { alloc, instantiate, lend, pull } from './wasm.js'
+import { fetchPart, workerFault } from './late.js'
 
 /** Rows of [seconds, sensitivity, fade seconds] from `stretch_hits`, or none if it refuses the audio. */
 export function findHits(x, rate, [left, right = new Float32Array(0)]) {
@@ -18,7 +19,7 @@ export function findHits(x, rate, [left, right = new Float32Array(0)]) {
 }
 
 /** Listens to one clip at a time. A new request or `stop` drops the one before. */
-export function createSlicing({ ui, store }) {
+export function createSlicing({ ui, store, report = () => {} }) {
   let current
 
   function stop() {
@@ -38,8 +39,12 @@ export function createSlicing({ ui, store }) {
     return new Promise((resolve) => {
       job.resolve = resolve
       const worker = job.worker = new Worker(new URL(import.meta.url), { type: 'module' })
-      worker.onmessage = ({ data }) => resolve(data)
-      worker.onerror = () => resolve(new Float64Array(0))
+      const fail = (text) => {
+        report(text)
+        resolve(new Float64Array(0))
+      }
+      worker.onmessage = ({ data }) => (data.error ? fail(data.error) : resolve(data))
+      worker.onerror = (event) => fail(workerFault(event))
       worker.postMessage({ rate, channels: parts }, parts.map((data) => data.buffer))
     })
   }
@@ -62,11 +67,11 @@ export function createSlicing({ ui, store }) {
 if (typeof WorkerGlobalScope !== 'undefined' && location.href === import.meta.url) {
   onmessage = async ({ data: { rate, channels } }) => {
     try {
-      const response = await fetch(new URL('./stretch.wasm', import.meta.url))
+      const response = await fetchPart(new URL('./stretch.wasm', import.meta.url))
       if (!response.ok) throw Error(`stretch.wasm could not be loaded (${response.status})`)
       postMessage(findHits(instantiate(new WebAssembly.Module(await response.arrayBuffer())), rate, channels))
-    } catch {
-      postMessage(new Float64Array(0))
+    } catch (error) {
+      postMessage({ error: error.message })
     }
   }
 }

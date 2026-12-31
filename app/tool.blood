@@ -33,7 +33,9 @@ priv fn start_tool(mut m: Model, menu: Menu, tool: str, settings: str) {
 priv fn start_tool_on(mut m: Model, clip: u32, menu: Menu, tool: str, settings: str) {
     cancel_tool(mut m)
     let .Some(c) = m.song.lined(clip) else { return }
-    let request = "{\"tool\":${std.json.encode(tool)},\"clip\":$clip,\"settings\":$settings}"
+    // The new recording gets the name of the track in front. One that only lost takes keeps its own.
+    let track = if tool != DELETE_TAKES && m.song.track(c.track) is .Some(t) { t.name.clone() } else { "" }
+    let request = "{\"tool\":${std.json.encode(tool)},\"clip\":$clip,\"settings\":$settings,\"track\":${std.json.encode(track)}}"
     m.menu = menu
     m.tool = ToolPanel { menu, clip, sample: c.sample, offset: c.offset, dur: c.dur, request: move request, progress: 0.0 }
     m.ask(67, 0.0)

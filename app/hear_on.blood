@@ -7,7 +7,7 @@ pub const FIRST_SPEAKER: u64 = 5
 priv const SPEAKERS_Y: f64 = 392.0
 priv const SPEAKER_WIDTHS: [f64; 8] = [54.0, 58.0, 92.0, 44.0, 82.0, 62.0, 74.0, 46.0]
 /// The command that goes round the places.
-pub const NEXT_PLACE: str = "Hear the mix on the next of phone, laptop, car and others"
+pub const NEXT_PLACE: str = "Hear the mix in the next place"
 // What to listen for in each place.
 priv const HEAR_FOR: [str; 8] = [
     "Can you still hear the bass line? This speaker plays nothing below 350 Hz."

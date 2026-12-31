@@ -350,8 +350,8 @@ test "values keep to their parameter, and bad points are refused" {
         (.Setting { kind: catalog.EQUALISER, index: catalog.BAND_ON.to_u32() }, 0.8, "On"),
     ] {
         let value = knob.value(knob.param(), up)
-        assert knob.accepts(value) && knob.text(value) == text && std.f64.abs(knob.up(knob.param(), value) - up) < 0.21
-        let back = knob.parse(text)
+        assert knob.accepts(value) && knob.text(NoteNames {}, value) == text && std.f64.abs(knob.up(knob.param(), value) - up) < 0.21
+        let back = knob.parse(NoteNames {}, text)
         assert back is .Some(x) && std.f64.abs(x - value) < 0.02
     }
     // Between two values a switch is on or off, never half.

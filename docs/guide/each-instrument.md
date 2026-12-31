@@ -167,17 +167,25 @@ Sounds from Bloodsynth by The Emonad Foundation: [Bloodsynth](https://github.com
 
 ## Play Drip Synth
 
-Choose **Drip Synth** and click **Sound**. The seven groups are at the left; click one to see its sounds beside it. **Previous** and
-**Next** step through them, and a click on the name of the sound opens the list where you can search.
+Choose **Drip Synth**. To find a sound while the song plays:
 
-- Most knobs start in the middle, where the sound is as its author made it. Turn them to either side for less or more.
+1. Click a group such as **Neon**, a kind such as **Bass**, or type a word under **Find a sound**. The list then shows only what fits all of
+   them. **All** shows the rest again.
+2. Click a sound. The next note plays it.
+3. Go on with the arrow keys: **Up** and **Down** for the next sound, **Left** and **Right** for the next column. From the search, **Enter**
+   goes to the list. One **Undo** takes back the whole tour; another group, kind or word begins a new one.
+
+**Favourite** at the left keeps the sound you hear, and **Favourites** lists those you kept. They are the stars of **Find a sound** too.
+In a small window, **More** goes on to the other knobs.
+
+- Most knobs start in the middle, **As the sound**, where the sound is as its author made it. Turn them to either side for less or more.
 - **Chord** plays a fifth, a triad or a seventh chord on every key.
 - **Arpeggio** plays the keys you hold one after the other, in the tempo of the song. It also runs while the song stands still.
 - **Playing** chooses between several notes, one note, and one note that slides to the next.
-- **Effects** turns the effects of the sound off. **Echo** and **Space** set how much of them you hear.
+- **Effects** turns all effects of the sound off. **Echo** and **Space** set how much of them you hear.
 
-The sounds under **Drums** whose names begin with **Kit** have a drum on every key, and the note editor shows which. Stop ends every
-arpeggio, echo and long tail. When automation or a macro moves **Sound**, it only stops at sounds that exist.
+The sounds under **Drums** whose names begin with **Kit** have a drum on every key. The panel lists them in place of the envelope, and the note
+editor shows them too. Stop ends every arpeggio, echo and long tail. When automation or a macro moves **Sound**, it only stops at sounds that exist.
 
 Drip Synth by Dotan J. Nahum: [Drip Synth](https://github.com/jondot/dripsynth), under the
 [MIT licence](https://github.com/jondot/dripsynth/blob/04e031d39167e6fae307fef2d22359f8c652bde0/LICENSE), with a part under the Apache
@@ -197,6 +205,21 @@ and in between a mix that stays equally loud. **Sound A** to **Sound D** are the
 
 Try **Slow clouds** for a pad, **Restless eighths** or **Paddle wheel** for a rhythm, **Corner bass** for a bass and **Raindrop strings** for
 plucked notes.
+
+## Piano
+
+Choose **Piano**, then a sound: **Concert grand**, **Jazz club**, **Old upright**, **Saloon** or **Felt upright** are far apart. Nothing is recorded, so
+you can change the instrument itself.
+
+- **Size** goes from a small upright to a concert grand. **Hammer** makes the hammers soft or hard, and **Felt** puts a strip of cloth in
+  front of the strings for a close, quiet sound. Raise **Key noise** with it to hear the wood and the dampers.
+- **Hold the pedal.** Use the pedal of your keyboard. The other strings then ring along, by as much as **Ring along** says, and with a pedal that
+  knows more than up and down a half pedal lets notes fade slowly. In the song, draw automation for **Pedal** to get the same.
+- **Soft pedal** is the left one: rounder and a little quieter.
+- **Lid** and **Distance** say how open the piano is and how far away you sit. **Soundboard** adds more of the wood.
+- **Out of tune** is how long nobody has tuned it. A little is lively; **Saloon** has nearly all of it.
+- **Dampers** sets how fast a note ends after the key, and **Ring** how long it lasts while you hold it. The highest keys have no dampers, as in a
+  real piano, and ring on by themselves.
 
 ## Winds and brass
 
