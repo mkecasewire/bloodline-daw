@@ -198,7 +198,7 @@ export async function readSettings(blob) {
     }
   }
   const head = await json(HEAD)
-  if (whole(head?.format, FORMAT + 1, 1e6)) throw Error('This file of settings was made by a newer version of Bloodline. Update this one first: reload the page.')
+  if (whole(head?.format, FORMAT + 1, 1e6)) throw Error('This file of settings was made by a newer version of Bloodline. Update Bloodline first.')
   if (head?.format !== FORMAT) throw damaged
   const left = []
   const leave = (what) => {
@@ -246,7 +246,8 @@ export function tells(id, values) {
   if (id === 'keys' && values.shortcuts) {
     const lines = values.shortcuts.split('\n').filter((line) => line && line !== '!playing')
     const own = lines.filter((line) => !line.startsWith('!')).length
-    return [lines.length > own && 'The keys of a program', own && `${count(own, 'command')} with other keys`].filter(Boolean).join(', ')
+    const chains = lines.filter((line) => line.startsWith('!chain\t')).length
+    return [lines.some((line) => line.startsWith('!set')) && 'The keys of a program', own && `${count(own, 'command')} with other keys`, chains && count(chains, 'chain')].filter(Boolean).join(', ')
   }
   if (id === 'look') {
     return some([values.ownTheme ? 'Your own colours' : THEME_NAMES[values.theme], values.size && `${values.size}%`,

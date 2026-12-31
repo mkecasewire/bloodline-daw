@@ -7,7 +7,7 @@ and a picture. To record here instead, see **Record a podcast** in [Song templat
 
 ## Lay out the episode
 
-1. Open [New from template…](app) and choose **Podcast**. It has a track for each voice and four bars of opening music.
+1. Open [New from template…](app) and choose **Podcast**. It has a [track](words.md#track) for each voice and four [bars](words.md#bar) of opening music.
 2. Drop the file of the host on the row **Host**, where **Welcome** begins. Drop the one of the guest on the row **Guest** at the
    same place. Drop them one by one: two files together would come one after the other.
 3. Press **Home**, then **Space**.
@@ -16,7 +16,7 @@ You should hear the music alone, and then how it goes down as soon as somebody s
 
 ## Cut it
 
-1. Click the name strip of the first clip, then the other one with **Shift**. Now open
+1. Click the name strip of the first [clip](words.md#clip), then the other one with **Shift**. Now open
    [Cut out pauses…](app)
 2. Click **Close the gaps**. Leave **Cut at the same places** on, so that the two stay in step. Click **+** beside **Before** and
    **After** a few times to keep some air between the sentences.
@@ -35,6 +35,14 @@ You should hear question and answer follow each other without long waits. If a c
    cutting moves everything behind it.
 
 You should hear the jingle after the last sentence.
+
+## Even out the speakers
+
+1. Open [Even out the speakers…](app). It listens to each clip and shows before and after loudness for every speaker.
+   Music and jingles are left alone. Clips that already have a level line are skipped, so your edits stay in place.
+2. Leave **−16 LUFS** chosen (asked for by stereo podcasts), or pick another goal. Keep **Turn down mic bleed** on to lower
+   bleed gently where another speaker is louder without silencing the room.
+3. Click **Apply**. Bloodline writes visible level lines you can drag to adjust, and one **Ctrl+Z** takes them all back.
 
 ## Save the episode
 

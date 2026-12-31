@@ -308,7 +308,10 @@ pub fn Model.add_sampled(mut m: Model, ids: [u32], about: [f64]) -> bool {
         m.notice = "There is no room for this instrument in the project."
         return false
     }
-    if x.goals.is_empty() { decent_settings(mut m, done[0].0, done[0].1, x.sounds[0].loaded.decent) }
+    if x.goals.is_empty() {
+        let left = decent_settings(mut m, done[0].0, done[0].1, x.sounds[0].loaded.decent, ids)
+        for name in left { x.sounds[0].loaded.left_out.push(multisample.LeftOut { name: name.clone(), uses: 1 }) }
+    }
     // The same sound with more of its file keeps what was set by hand.
     let typed: Vec<session.KeyName> = []
     if before is .Some(d) && d.kind == catalog.SAMPLED && sampled_name(m, d) == x.name {
@@ -319,11 +322,19 @@ pub fn Model.add_sampled(mut m: Model, ids: [u32], about: [f64]) -> bool {
     if old is .Some(t) && plain { name_after(mut m, t, x.name) }
     m.song.commit()
     m.menu = .None
+    // Rooms are recordings that no key needs.
+    let rooms: Vec<u64> = []
+    if x.goals.is_empty() { for fx in x.sounds[0].loaded.decent.effects { if fx.kind is .Room { recording, .. } && ids[recording] == 0 { rooms.push(recording) } } }
+    missing -= rooms.len()
     m.notice = if missing == 0 { "" } else { "$missing ${if missing == 1 { "recording was" } else { "recordings were" }} not found. The keys that need them are silent." }
     if missing > 0 && x.goals.is_empty() {
         for i in 0..ids.len() {
-            if ids[i] == 0 { m.notice.push(" Missing: ${x.sounds[0].loaded.instrument.recordings[i].name}."); break }
+            if ids[i] == 0 && !rooms.contains(i) { m.notice.push(" Missing: ${x.sounds[0].loaded.instrument.recordings[i].name}."); break }
         }
+    }
+    if !rooms.is_empty() {
+        if !m.notice.is_empty() { m.notice.push(" ") }
+        m.notice.push("The recording of the room ${without_ending(x.sounds[0].loaded.instrument.recordings[rooms[0]].name)} was not found, so its Room effect was left out.")
     }
     for (_, id, k) in done {
         let unused = [l.name.clone() for l in x.sounds[k].loaded.left_out]
@@ -353,7 +364,9 @@ priv struct PlacedSound { words: Vec<f64>, samples: Vec<u32> }
 priv fn place_zones(m: Model, loaded: multisample.Loaded, ids: [u32], about: [f64]) -> PlacedSound {
     let samples: Vec<u32> = []
     let places: Vec<u64> = []
-    for id in ids {
+    for i in 0..ids.len {
+        // A room belongs to its effect.
+        let id = if loaded.decent.effects.any({ fx => fx.kind is .Room { recording, .. } && recording == i }) { 0u32 } else { ids[i] }
         // One sample may stand for two recordings that are the same.
         places.push(samples.find_index({ k => k == id }) ?? samples.len())
         if id != 0 && !samples.contains(id) { samples.push(id) }
@@ -506,6 +519,7 @@ fn settings_in_use(x: session.Device) -> u32 {
 }
 
 priv fn slider_name(x: session.Device, index: u32) -> Option<str> {
+    if x.kind == catalog.PATCHWORK { return patch_name(x, index) }
     if x.kind != catalog.SAMPLED || index < catalog.SAMPLED_SLIDER { return .None }
     let sliders = multisample.choices_of(x.zones()).sliders
     let i = (index - catalog.SAMPLED_SLIDER).to_u64()

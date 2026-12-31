@@ -1,14 +1,13 @@
 // A small, replaceable index beside the song in IndexedDB. No sample data or plugin settings.
-import { beatSeconds, isTempo } from './tempo.js'
+import { beatSeconds, clipEnd, isTempo } from './tempo.js'
 
-/** As in Clip.beat_at: notes and tempo-following recordings keep their length in beats. */
 function arrangement({ tracks, clips, bpm }) {
   const lanes = new Map(tracks.map((t, i) => [t.id, Math.floor(i * 6 / Math.max(6, tracks.length))]))
   const spans = []
   let seconds = 0
   for (const c of clips) {
     const start = beatSeconds(c.start, bpm)
-    const end = c.tempo ? beatSeconds(c.start + c.dur * c.tempo / 60, bpm) : start + c.dur
+    const end = clipEnd(c, bpm)
     if (!(start >= 0 && end > start && end < 1e12)) throw Error('Invalid clip')
     seconds = Math.max(seconds, end)
     spans.push([start, end, lanes.get(c.track)])

@@ -1,0 +1,117 @@
+/// Where the numbers of the song begin: the bar that is called bar 1, and the time that is shown for the video. Nothing moves in time.
+namespace app
+
+/// How many lines `bar_one_rows` has.
+pub fn Model.bar_one_count(m: Model) -> f64 { if m.has_film_clock() { 2.0 } else { 1.0 } }
+
+// Timecode of the Sync page has its own beginning.
+priv fn Model.has_film_clock(m: Model) -> bool { m.song.project().video.is_some() && !m.sync.shows_timecode() }
+
+/// The lines in the menu of the ruler.
+pub fn bar_one_rows(mut v: ui.View<Msg>, m: Model, w: f64) {
+    item(mut v, "bar-one", "Call this bar 1", w, false, Msg.Time { msg: .BarOne })
+    if !m.has_film_clock() { return }
+    v.row("clock", ui.Box { w: px(w), h: px(ITEM_H) }) { mut v =>
+        if m.edit is .Some(e) && e.what is .FilmClock { edit_field(mut v, e, "Time at the start of the song", w, ITEM_H) } else {
+            item(mut v, "type", "Time begins at ${m.film_clock(0.0)}…", w, false, Msg.Edit { what: .FilmClock })
+        }
+    }
+}
+
+/// Calls the bar of the start marker bar 1.
+fn Model.call_bar_one(mut m: Model) {
+    if m.taking() { m.notice = stop_first("count the bars from here"); return }
+    let bar = std.f64.floor(m.bars().bars(m.marker) + 0.000001).to_u32()
+    if bar == m.bars().one() { m.notice = "This is bar 1 already."; return }
+    let first = m.bars().number(bar.to_u64())
+    if m.song.call_bar_one(bar) {
+        m.notice = if bar == 0 { "The song counts from its first bar again." } else { "What was bar $first is bar 1 now, and the song begins with bar ${m.bars().number(0)}. Nothing has moved." }
+    }
+}
+
+/// Opens the field for the time that is shown at the start of the song.
+fn Model.ask_film_clock(mut m: Model) {
+    if m.song.project().video.is_none() { m.notice = "Open a video first."; return }
+    if !m.has_film_clock() { m.notice = "The ruler shows the timecode of the Sync page. Change its start there."; return }
+    m.menu = .Ruler { x: std.f64.clamp(m.x_of(m.marker), 0.0, m.timeline_w()) }
+    m.start_edit(.FilmClock)
+}
+
+// The first picture of the song in the time that is shown.
+fn Model.film_first(m: Model) -> u64 {
+    let begin = if m.song.project().video is .Some(x) { x.clock ?? 0.0 } else { 0.0 }
+    std.f64.round(begin * std.f64.round(m.strip.fps)).to_u64()
+}
+
+/// The time that is shown for a second of the song.
+pub fn Model.film_clock(m: Model, second: f64) -> str { frame_clock_from(m.film_first(), second, m.strip.fps) }
+
+/// Takes over the time at the start of the song that was typed, such as 10:00:00:00.
+fn Model.type_film_clock(mut m: Model, text: str) {
+    if text.trim() == m.film_clock(0.0) { return }
+    let rate = std.f64.round(m.strip.fps)
+    let frames = parse_frames(text, 24, rate.to_u64()) ?? {
+        m.notice = "Type hours, minutes, seconds and frames, such as 10:00:00:00."
+        return
+    }
+    if !m.song.set_video_clock(frames.to_f64() / rate) { m.notice = if m.taking() { stop_first("change the time of the video") } else { "The time cannot begin there." } }
+}
+
+/// The pictures since 00:00:00:00 of four numbers with colons between them. `.None` from so many hours on, and for a time that there is not.
+pub fn parse_frames(text: str, hours: u64, rate: u64) -> Option<u64> {
+    let parts = [p.trim() for p in text.replace(";", ":").split(":")]
+    if parts.len() != 4 { return .None }
+    let most: [u64; 4] = [hours, 60, 60, rate]
+    let frames: u64 = 0
+    for i in 0..4 {
+        let n = std.num.parse_u64(parts[i]) catch { std.Malformed { .. } | std.Overflow { .. } => return .None }
+        if n >= most[i] { return .None }
+        frames = frames * most[i] + n
+    }
+    .Some(frames)
+}
+
+// Files for other programs
+
+// The marker for programs that can only count from the start. A part that begins in the same place follows it: "Bar 1: Verse".
+const BAR_ONE_MARK: str = "Bar 1"
+
+/// The parts of the song with the marker of bar 1 among them, if bar 1 is not the first. Each has the place of its part, none for the marker alone.
+pub fn marked_parts(p: session.Project) -> Vec<(f64, str, Option<u64>)> {
+    let out: Vec<(f64, str, Option<u64>)> = [(p.markers[i].beat, p.markers[i].name.clone(), .Some(i)) for i in 0..p.markers.len()]
+    if p.beats_per_bar.one() == 0 { return out }
+    let beat = p.beats_per_bar.beat_of(p.beats_per_bar.one().to_f64())
+    for x in mut out { if (x.0 - beat).abs() < 0.000001 { x.1 = "$BAR_ONE_MARK: ${x.1}"; return out } }
+    out.push((beat, BAR_ONE_MARK, .None))
+    out.sort_by { a, b => a.0.cmp(b.0) }
+    out
+}
+
+/// Takes the marker of bar 1 out of the parts that another program had, but leaves the part that begins there. Returns the beat of bar 1.
+/// One on the first beat is a part like any other.
+pub fn take_bar_one(mut parts: Vec<(f64, str)>) -> Option<f64> {
+    for i in 0..parts.len() {
+        let (beat, name) = parts[i].clone()
+        if !(beat > 0.0 && beat <= session.MAX_BEATS) { continue }
+        if name.trim() == BAR_ONE_MARK { let _ = parts.remove(i) catch { NotFound { .. } => return .None }; return .Some(beat) }
+        if name.starts_with("$BAR_ONE_MARK: ") { parts[i].1 = name[BAR_ONE_MARK.len() + 2..].clone(); return .Some(beat) }
+    }
+    .None
+}
+
+/// The bar line nearest to a beat, counted from 0, in a song made elsewhere.
+pub fn bar_of_song(a: session.Arrangement, beat: f64) -> u32 {
+    let meter = if a.signatures.is_empty() { session.Meter.of([a.signature]) } else { session.Meter.of(a.signatures.clone()) }
+    std.f64.round(meter.bars(beat)).to_u32()
+}
+
+/// The number of the bar that sheet music from this beat on begins with. Selected clips are a piece of their own.
+fn Model.first_of_sheet(m: Model, scope: MidiScope, from: f64) -> i64 {
+    if scope is .Clips { 1 } else { m.bars().number(std.f64.round(m.bars().bars(from)).to_u64()) }
+}
+
+/// What to say after an export for a program that counts from the start, or nothing. `what` is that program or file.
+pub fn Model.counts_otherwise(m: Model, what: str) -> str {
+    let one = m.bars().one()
+    if one == 0 { "" } else { "$what counts from the start of the song and has a marker named Bar 1: bar 1 is bar ${one + 1} there." }
+}

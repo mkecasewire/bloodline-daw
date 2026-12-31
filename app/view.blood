@@ -166,12 +166,14 @@ priv fn draw_empty(mut v: ui.View<Msg>, m: Model) {
         v.row("backup", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
             line(mut v, "last", m.backup, 12.0, 0, DIM_TEXT)
             button(mut v, "open", "Back up all songs…", .Plain, 130.0, 24.0, false, Msg.Song { action: .BackUp })
+            if m.move_songs == .Bring { button(mut v, "bring", m.move_songs.label(), .Plain, 214.0, 24.0, false, Msg.Song { action: .MoveSongs }) }
         }
     }
 }
 
 priv fn draw_status(mut v: ui.View<Msg>, m: Model) {
     if !m.import_progress.is_empty() { draw_import(mut v, m); return }
+    if m.listening.action == .AI && !m.listening.reviewing { draw_unmix_progress(mut v, m); return }
     let mid = (m.status_h() - 15.0) / 2.0 + 0.5
     v.stack("status", ui.Box { h: px(m.status_h()) }) { mut v =>
         block(mut v, 0.0, 0.0, m.w, 1.0, rgb(RULE))
@@ -181,19 +183,20 @@ priv fn draw_status(mut v: ui.View<Msg>, m: Model) {
         let talk = !locked && !beside && m.offers_microphones()
         let song = !locked && !beside && !talk && m.offers_song_files()
         let offers = !locked && !beside && !talk && !song && m.offers_places()
+        let steps = m.chains.taking
         let alternative = !locked && !beside && !talk && !song && !offers && m.other_tempo().is_some()
-        let left = if locked || beside || talk || song || offers || alternative { OFFER_X } else if m.shows_news() { NEWS_X } else { 12.0 }
+        let left = if steps { NEWS_X } else if locked || beside || talk || song || offers || alternative { OFFER_X } else if m.shows_news() { NEWS_X } else { 12.0 }
         let work = if m.stretching > 0 { "Stretching ${counted(m.stretching, "clip")}" } else { m.copy_text() }
         let taken: f64 = if work.is_empty() { 188.0 } else { 338.0 }
         let before_ears = m.finger_keys_w() + if m.reduced() { 12.0 } else { taken }
         let right = before_ears + m.ears_w() + m.room_w() + m.explain_w()
         if m.explaining() is .Some(text) { write_explanation(mut v, text, left, m.w - right - left) }
-        else { write(mut v, if beside { m.run_on_text() } else if talk { m.microphones_text() } else if song { m.song_files_text() } else if offers { m.recorded_text() } else if alternative { m.notice.clone() } else if !locked && m.shows_news() { "New: ${m.news}" } else { status_text(m) }, left, mid, m.w - right - left, 15.0, DARK, font) }
+        else { write(mut v, m.with_own_keys(if steps { m.taking_text() } else if beside { m.run_on_text() } else if talk { m.microphones_text() } else if song { m.song_files_text() } else if offers { m.recorded_text() } else if alternative { m.notice.clone() } else if !locked && m.shows_news() { "New: ${m.news}" } else { status_text(m) }), left, mid, m.w - right - left, 15.0, DARK, font) }
         if !m.reduced() && !work.is_empty() { write(mut v, work, m.w - 322.0, mid, 140.0, 15.0, DARK, ui.Font.aligned(11.0, 0, .Right)) }
         if !m.reduced() { write(mut v, sound_text(m.host), m.w - 172.0, mid, 160.0, 15.0, DARK, ui.Font.aligned(11.0, 0, .Right)) }
         draw_keys_for_fingers(mut v, m, taken)
         // Text painted after a control does not show.
-        if locked { unlock_buttons(mut v, m) } else if beside { run_on_buttons(mut v, m) } else if talk { microphone_buttons(mut v, m) } else if song { song_files_buttons(mut v, m) } else if offers { recorded_buttons(mut v, m) } else if alternative { tempo_offer(mut v, m) } else if m.shows_news() { news_buttons(mut v, m.status_h()) }
+        if steps { taking_buttons(mut v, m) } else if locked { unlock_buttons(mut v, m) } else if beside { run_on_buttons(mut v, m) } else if talk { microphone_buttons(mut v, m) } else if song { song_files_buttons(mut v, m) } else if offers { recorded_buttons(mut v, m) } else if alternative { tempo_offer(mut v, m) } else if m.shows_news() { news_buttons(mut v, m.status_h()) }
         draw_ears(mut v, m, before_ears)
         draw_room_switch(mut v, m, before_ears + m.ears_w())
         draw_explain_switch(mut v, m, before_ears + m.ears_w() + m.room_w())
@@ -206,12 +209,15 @@ priv fn sound_text(h: Host) -> str {
 }
 
 /// The left side of the status bar: a message, or what the pointer can do here.
-pub fn status_text(m: Model) -> str {
+pub fn status_text(m: Model) -> str { m.with_own_keys(status_words(m)) }
+
+priv fn status_words(m: Model) -> str {
     if !m.notice.is_empty() { return m.notice.clone() }
     if !m.finger_hint.is_empty() && !m.taking() && !m.cell_taking() { return m.finger_hint.clone() }
     if m.step_hint() is .Some(text) { return text }
     if m.taking() { return m.take_text() }
     if m.cell_taking() { return m.cell_take_text() }
+    if !m.ring_text().is_empty() { return m.ring_text() }
     if !m.sync.following.is_empty() { return "Following ${m.sync.following}" }
     if m.notes_h() > 0.0 && m.drag.is_none() && m.hover is .None && m.notes is .Some(n) {
         if m.shows_steps() { return STEPS_HINT.clone() }
@@ -259,6 +265,7 @@ pub fn status_text(m: Model) -> str {
         .Key => "Press a key to hear the instrument, or drag along the keys."
         .Source { .. } => "Drag it onto a control to move that. Click to choose from a list."
         .Room { .. } => ROOM_HOW.clone()
+        .Cable { id, socket, .. } => m.socket_hint(id, socket)
         .NotesEdge => "Drag up or down to change the height of the note editor. Double-click to switch between tall and normal."
         .Fold { .. } => "Click to fold or open the track. Alt+click folds or opens all of them."
         .Knob { knob: .Send { track, to } } => m.send_hint(track, to)
@@ -292,7 +299,7 @@ pub fn Model.cursor(m: Model) -> u32 {
     if m.notes_h() > 0.0 && m.drag.is_none() && m.hover is .None && m.notes is .Some(n) { return n.roll.cursor() }
     if m.auto_touched() is .Some(i) { return m.autos.open[i].auto.cursor() }
     match if m.drag is .Some(d) { d.grab } else { m.hover } {
-        .Header { .. } | .Chord { .. } | .Lyric { .. } | .LoopBar | .Part { .. } | .File { .. } | .Builtin { .. } | .OwnSound { .. } | .ChordPad { .. } | .Cell { .. } | .Head { .. } | .Device { .. } | .StripEffect { .. } | .Band { .. } | .Source { .. } | .PictureHandle { .. } => 1
+        .Header { .. } | .Chord { .. } | .Lyric { .. } | .LoopBar | .Part { .. } | .File { .. } | .Builtin { .. } | .OwnSound { .. } | .ChordPad { .. } | .Cell { .. } | .Head { .. } | .Device { .. } | .StripEffect { .. } | .Band { .. } | .Source { .. } | .Cable { .. } | .PictureHandle { .. } => 1
         .Slip { .. } | .ChordEdge { .. } | .Edge { .. } | .Seam { .. } | .LoopEnd { .. } | .MapEnd { .. } => 2
         .Fade { .. } | .DetailFade { .. } => 3
         .Setting { id, index, .. } if m.has_point(id, index) => 2
@@ -317,6 +324,7 @@ priv fn edit_id(m: Model, what: Editing) -> ui.Id {
         .Tempo => row.child("transport").child("tempo")
         .Position => row.child("transport")
         .Signature { .. } => ui.Id.root().child("root").child("menu").child("place").child("box").child("other")
+        .FilmClock => ui.Id.root().child("root").child("menu").child("place").child("box").child("clock")
         .Row { .. } => page.child("middle").child("launcher").child("title")
         .RowTempo { .. } => ui.Id.root().child("root").child("menu").child("place").child("box").child("following").child("settings").child("tempo").child("field")
         .Track { .. } if m.launch.open => page.child("middle").child("launcher").child("title")

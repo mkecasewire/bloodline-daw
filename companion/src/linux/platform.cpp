@@ -476,7 +476,7 @@ uint64_t changed_at (const std::string& plugin) {
 
 static int sock_fd (Socket socket) { return static_cast<int> (socket); }
 
-Socket listen_at (int port) {
+Socket listen_at (int& port) {
 	int door = ::socket (AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
 	if (door < 0) return NO_SOCKET;
 	int reuse = 1;
@@ -489,6 +489,9 @@ Socket listen_at (int port) {
 		::close (door);
 		return NO_SOCKET;
 	}
+	socklen_t size = sizeof address;
+	if (::getsockname (door, reinterpret_cast<sockaddr*> (&address), &size)) { ::close (door); return NO_SOCKET; }
+	port = ntohs (address.sin_port);
 	return static_cast<Socket> (door);
 }
 

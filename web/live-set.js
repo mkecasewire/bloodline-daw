@@ -1,4 +1,5 @@
 // Unpacking an Ableton Live set and finding the audio files it names.
+import { wording } from './desktop.js'
 
 import { toBase64 } from './plugin-tracks.js'
 
@@ -122,7 +123,7 @@ export async function decodeSetFile(file, decode) {
   } catch (error) {
     // A chosen file can move between finding it and the decoder reading it.
     if (error?.name === 'NotFoundError' || error?.name === 'NotReadableError') throw Error('it can no longer be opened')
-    throw Error('the browser cannot read this kind of file')
+    throw Error(wording('the browser cannot read this kind of file', 'Bloodline cannot read this kind of file'))
   }
 }
 

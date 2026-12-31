@@ -23,198 +23,245 @@ priv fn decent_resonance_pct(res: f64) -> f64 {
     std.f64.clamp((res - 0.7) / 4.3 * 100.0, 0.0, 100.0)
 }
 
-priv fn decent_add_effect(mut m: Model, track: u32, at: u64, fx: multisample.DecentEffect) -> bool {
-    let added: Option<u32> = match fx.kind {
+// The effect that plays this, and its settings.
+priv fn decent_params(of: multisample.DecentEffectKind, bpm: f64) -> (u32, Vec<(u32, f64)>) {
+    let kind: u32 = 0
+    let out: Vec<(u32, f64)> = []
+    match of {
         .LowPass { hz, resonance, poles } => {
-            let .Some(e) = m.song.add_effect(track, catalog.FILTER, at) else { return false }
-            let _ = m.song.set_device_param(e, catalog.FLT_TYPE.to_u32(), catalog.FLT_LOW_PASS.to_f64())
-            let _ = m.song.set_device_param(e, catalog.FLT_SLOPE.to_u32(), if poles >= 4 { 1.0 } else { 0.0 })
-            let _ = m.song.set_device_param(e, catalog.FLT_CUTOFF.to_u32(), std.f64.clamp(hz, 20.0, 20000.0))
-            let _ = m.song.set_device_param(e, catalog.FLT_RESONANCE.to_u32(), decent_resonance_pct(resonance))
-            let _ = m.song.set_device_param(e, catalog.FLT_MIX.to_u32(), 100.0)
-            .Some(e)
+            kind = catalog.FILTER
+            out.push((catalog.FLT_TYPE.to_u32(), catalog.FLT_LOW_PASS.to_f64()))
+            out.push((catalog.FLT_SLOPE.to_u32(), if poles >= 4 { 1.0 } else { 0.0 }))
+            out.push((catalog.FLT_CUTOFF.to_u32(), std.f64.clamp(hz, 20.0, 20000.0)))
+            out.push((catalog.FLT_RESONANCE.to_u32(), decent_resonance_pct(resonance)))
+            out.push((catalog.FLT_MIX.to_u32(), 100.0))
         }
         .HighPass { hz, resonance } => {
-            let .Some(e) = m.song.add_effect(track, catalog.FILTER, at) else { return false }
-            let _ = m.song.set_device_param(e, catalog.FLT_TYPE.to_u32(), catalog.FLT_HIGH_PASS.to_f64())
-            let _ = m.song.set_device_param(e, catalog.FLT_CUTOFF.to_u32(), std.f64.clamp(hz, 20.0, 20000.0))
-            let _ = m.song.set_device_param(e, catalog.FLT_RESONANCE.to_u32(), decent_resonance_pct(resonance))
-            let _ = m.song.set_device_param(e, catalog.FLT_MIX.to_u32(), 100.0)
-            .Some(e)
+            kind = catalog.FILTER
+            out.push((catalog.FLT_TYPE.to_u32(), catalog.FLT_HIGH_PASS.to_f64()))
+            out.push((catalog.FLT_CUTOFF.to_u32(), std.f64.clamp(hz, 20.0, 20000.0)))
+            out.push((catalog.FLT_RESONANCE.to_u32(), decent_resonance_pct(resonance)))
+            out.push((catalog.FLT_MIX.to_u32(), 100.0))
         }
         .BandPass { hz, resonance } => {
-            let .Some(e) = m.song.add_effect(track, catalog.FILTER, at) else { return false }
-            let _ = m.song.set_device_param(e, catalog.FLT_TYPE.to_u32(), catalog.FLT_BAND_PASS.to_f64())
-            let _ = m.song.set_device_param(e, catalog.FLT_CUTOFF.to_u32(), std.f64.clamp(hz, 20.0, 20000.0))
-            let _ = m.song.set_device_param(e, catalog.FLT_RESONANCE.to_u32(), decent_resonance_pct(resonance))
-            let _ = m.song.set_device_param(e, catalog.FLT_MIX.to_u32(), 100.0)
-            .Some(e)
+            kind = catalog.FILTER
+            out.push((catalog.FLT_TYPE.to_u32(), catalog.FLT_BAND_PASS.to_f64()))
+            out.push((catalog.FLT_CUTOFF.to_u32(), std.f64.clamp(hz, 20.0, 20000.0)))
+            out.push((catalog.FLT_RESONANCE.to_u32(), decent_resonance_pct(resonance)))
+            out.push((catalog.FLT_MIX.to_u32(), 100.0))
         }
         .Notch { hz, q } => {
-            let .Some(e) = m.song.add_effect(track, catalog.FILTER, at) else { return false }
-            let _ = m.song.set_device_param(e, catalog.FLT_TYPE.to_u32(), catalog.FLT_NOTCH.to_f64())
-            let _ = m.song.set_device_param(e, catalog.FLT_CUTOFF.to_u32(), std.f64.clamp(hz, 20.0, 20000.0))
-            let _ = m.song.set_device_param(e, catalog.FLT_RESONANCE.to_u32(), std.f64.clamp((q - 0.5) / 17.5 * 100.0, 0.0, 100.0))
-            let _ = m.song.set_device_param(e, catalog.FLT_MIX.to_u32(), 100.0)
-            .Some(e)
+            kind = catalog.FILTER
+            out.push((catalog.FLT_TYPE.to_u32(), catalog.FLT_NOTCH.to_f64()))
+            out.push((catalog.FLT_CUTOFF.to_u32(), std.f64.clamp(hz, 20.0, 20000.0)))
+            out.push((catalog.FLT_RESONANCE.to_u32(), std.f64.clamp((q - 0.5) / 17.5 * 100.0, 0.0, 100.0)))
+            out.push((catalog.FLT_MIX.to_u32(), 100.0))
         }
         .Peak { hz, q, gain_db } => {
-            let .Some(e) = m.song.add_effect(track, catalog.EQUALISER, at) else { return false }
-            let _ = m.song.set_device_param(e, catalog.BAND_ON.to_u32(), 1.0)
-            let _ = m.song.set_device_param(e, catalog.BAND_SHAPE.to_u32(), catalog.BELL.to_f64())
-            let _ = m.song.set_device_param(e, catalog.BAND_FREQ.to_u32(), std.f64.clamp(hz, 20.0, 20000.0))
-            let _ = m.song.set_device_param(e, catalog.BAND_GAIN.to_u32(), std.f64.clamp(gain_db, -24.0, 24.0))
-            let _ = m.song.set_device_param(e, catalog.BAND_Q.to_u32(), std.f64.clamp(q, 0.1, 18.0))
-            .Some(e)
+            kind = catalog.EQUALISER
+            out.push((catalog.BAND_ON.to_u32(), 1.0))
+            out.push((catalog.BAND_SHAPE.to_u32(), catalog.BELL.to_f64()))
+            out.push((catalog.BAND_FREQ.to_u32(), std.f64.clamp(hz, 20.0, 20000.0)))
+            out.push((catalog.BAND_GAIN.to_u32(), std.f64.clamp(gain_db, -24.0, 24.0)))
+            out.push((catalog.BAND_Q.to_u32(), std.f64.clamp(q, 0.1, 18.0)))
         }
         .LowShelf { hz, q, gain_db } => {
-            let .Some(e) = m.song.add_effect(track, catalog.EQUALISER, at) else { return false }
-            let _ = m.song.set_device_param(e, catalog.BAND_ON.to_u32(), 1.0)
-            let _ = m.song.set_device_param(e, catalog.BAND_SHAPE.to_u32(), catalog.LOW_SHELF.to_f64())
-            let _ = m.song.set_device_param(e, catalog.BAND_FREQ.to_u32(), std.f64.clamp(hz, 20.0, 20000.0))
-            let _ = m.song.set_device_param(e, catalog.BAND_GAIN.to_u32(), std.f64.clamp(gain_db, -24.0, 24.0))
-            let _ = m.song.set_device_param(e, catalog.BAND_Q.to_u32(), std.f64.clamp(q, 0.1, 18.0))
-            .Some(e)
+            kind = catalog.EQUALISER
+            out.push((catalog.BAND_ON.to_u32(), 1.0))
+            out.push((catalog.BAND_SHAPE.to_u32(), catalog.LOW_SHELF.to_f64()))
+            out.push((catalog.BAND_FREQ.to_u32(), std.f64.clamp(hz, 20.0, 20000.0)))
+            out.push((catalog.BAND_GAIN.to_u32(), std.f64.clamp(gain_db, -24.0, 24.0)))
+            out.push((catalog.BAND_Q.to_u32(), std.f64.clamp(q, 0.1, 18.0)))
         }
         .HighShelf { hz, q, gain_db } => {
-            let .Some(e) = m.song.add_effect(track, catalog.EQUALISER, at) else { return false }
-            let _ = m.song.set_device_param(e, catalog.BAND_ON.to_u32(), 1.0)
-            let _ = m.song.set_device_param(e, catalog.BAND_SHAPE.to_u32(), catalog.HIGH_SHELF.to_f64())
-            let _ = m.song.set_device_param(e, catalog.BAND_FREQ.to_u32(), std.f64.clamp(hz, 20.0, 20000.0))
-            let _ = m.song.set_device_param(e, catalog.BAND_GAIN.to_u32(), std.f64.clamp(gain_db, -24.0, 24.0))
-            let _ = m.song.set_device_param(e, catalog.BAND_Q.to_u32(), std.f64.clamp(q, 0.1, 18.0))
-            .Some(e)
+            kind = catalog.EQUALISER
+            out.push((catalog.BAND_ON.to_u32(), 1.0))
+            out.push((catalog.BAND_SHAPE.to_u32(), catalog.HIGH_SHELF.to_f64()))
+            out.push((catalog.BAND_FREQ.to_u32(), std.f64.clamp(hz, 20.0, 20000.0)))
+            out.push((catalog.BAND_GAIN.to_u32(), std.f64.clamp(gain_db, -24.0, 24.0)))
+            out.push((catalog.BAND_Q.to_u32(), std.f64.clamp(q, 0.1, 18.0)))
         }
         .Reverb { room_size, damping, wet, .. } => {
-            let .Some(e) = m.song.add_effect(track, catalog.REVERB, at) else { return false }
-            let _ = m.song.set_device_param(e, catalog.REVERB_SIZE.to_u32(), std.f64.clamp((0.5 + room_size) * 100.0, 25.0, 100.0 * catalog.REVERB_SIZE_MAX))
-            let _ = m.song.set_device_param(e, catalog.REVERB_DECAY.to_u32(), std.f64.clamp(0.4 + room_size * 5.6, 0.1, 10.0))
-            let _ = m.song.set_device_param(e, catalog.REVERB_DAMPING.to_u32(), std.f64.clamp(damping * 100.0, 0.0, 100.0))
-            let _ = m.song.set_device_param(e, catalog.REVERB_MIX.to_u32(), std.f64.clamp(wet * 100.0, 0.0, 100.0))
-            .Some(e)
+            kind = catalog.REVERB
+            out.push((catalog.REVERB_SIZE.to_u32(), std.f64.clamp((0.5 + room_size) * 100.0, 25.0, 100.0 * catalog.REVERB_SIZE_MAX)))
+            out.push((catalog.REVERB_DECAY.to_u32(), std.f64.clamp(0.4 + room_size * 5.6, 0.1, 10.0)))
+            out.push((catalog.REVERB_DAMPING.to_u32(), std.f64.clamp(damping * 100.0, 0.0, 100.0)))
+            out.push((catalog.REVERB_MIX.to_u32(), std.f64.clamp(wet * 100.0, 0.0, 100.0)))
         }
         .Delay { seconds, beats, feedback, cutoff_hz, stereo_offset, wet, .. } => {
-            let .Some(e) = m.song.add_effect(track, catalog.ECHO, at) else { return false }
+            kind = catalog.ECHO
             if beats is .Some(b) {
                 let div = nearest_echo_div(b)
                 if (catalog.echo_div_beats(div.to_u32()) - b).abs() <= 0.001 {
-                    let _ = m.song.set_device_param(e, catalog.ECHO_SYNC.to_u32(), 1.0)
-                    let _ = m.song.set_device_param(e, catalog.ECHO_DIV_L.to_u32(), div)
-                    let _ = m.song.set_device_param(e, catalog.ECHO_DIV_R.to_u32(), div)
+                    out.push((catalog.ECHO_SYNC.to_u32(), 1.0))
+                    out.push((catalog.ECHO_DIV_L.to_u32(), div))
+                    out.push((catalog.ECHO_DIV_R.to_u32(), div))
                 } else {
                     // Use exact milliseconds when the song's echo divisions skip this note value (e.g. 3 beats).
-                    let ms = b * 60000.0 / std.f64.max(1.0, m.bpm().start())
+                    let ms = b * 60000.0 / std.f64.max(1.0, bpm)
                     let offset_ms = stereo_offset * 500.0
-                    let _ = m.song.set_device_param(e, catalog.ECHO_SYNC.to_u32(), 0.0)
-                    let _ = m.song.set_device_param(e, catalog.ECHO_TIME_L.to_u32(), std.f64.clamp(ms - offset_ms * 0.5, 1.0, catalog.ECHO_MAX_MS))
-                    let _ = m.song.set_device_param(e, catalog.ECHO_TIME_R.to_u32(), std.f64.clamp(ms + offset_ms * 0.5, 1.0, catalog.ECHO_MAX_MS))
+                    out.push((catalog.ECHO_SYNC.to_u32(), 0.0))
+                    out.push((catalog.ECHO_TIME_L.to_u32(), std.f64.clamp(ms - offset_ms * 0.5, 1.0, catalog.ECHO_MAX_MS)))
+                    out.push((catalog.ECHO_TIME_R.to_u32(), std.f64.clamp(ms + offset_ms * 0.5, 1.0, catalog.ECHO_MAX_MS)))
                 }
             } else {
                 let ms = seconds * 1000.0
                 let offset_ms = stereo_offset * 500.0
-                let _ = m.song.set_device_param(e, catalog.ECHO_SYNC.to_u32(), 0.0)
-                let _ = m.song.set_device_param(e, catalog.ECHO_TIME_L.to_u32(), std.f64.clamp(ms - offset_ms * 0.5, 1.0, catalog.ECHO_MAX_MS))
-                let _ = m.song.set_device_param(e, catalog.ECHO_TIME_R.to_u32(), std.f64.clamp(ms + offset_ms * 0.5, 1.0, catalog.ECHO_MAX_MS))
+                out.push((catalog.ECHO_SYNC.to_u32(), 0.0))
+                out.push((catalog.ECHO_TIME_L.to_u32(), std.f64.clamp(ms - offset_ms * 0.5, 1.0, catalog.ECHO_MAX_MS)))
+                out.push((catalog.ECHO_TIME_R.to_u32(), std.f64.clamp(ms + offset_ms * 0.5, 1.0, catalog.ECHO_MAX_MS)))
             }
-            let _ = m.song.set_device_param(e, catalog.ECHO_FEEDBACK.to_u32(), std.f64.clamp(feedback * 100.0, 0.0, catalog.ECHO_MAX_FEEDBACK))
-            let _ = m.song.set_device_param(e, catalog.ECHO_HIGH_CUT.to_u32(), std.f64.clamp(cutoff_hz, 500.0, 20000.0))
-            let _ = m.song.set_device_param(e, catalog.ECHO_MIX.to_u32(), std.f64.clamp(wet * 100.0, 0.0, 100.0))
-            .Some(e)
+            out.push((catalog.ECHO_FEEDBACK.to_u32(), std.f64.clamp(feedback * 100.0, 0.0, catalog.ECHO_MAX_FEEDBACK)))
+            out.push((catalog.ECHO_HIGH_CUT.to_u32(), std.f64.clamp(cutoff_hz, 500.0, 20000.0)))
+            out.push((catalog.ECHO_MIX.to_u32(), std.f64.clamp(wet * 100.0, 0.0, 100.0)))
         }
         .Chorus { rate_hz, depth, mix } => {
-            let .Some(e) = m.song.add_effect(track, catalog.CHORUS, at) else { return false }
-            let _ = m.song.set_device_param(e, catalog.CHORUS_SYNC.to_u32(), 0.0)
-            let _ = m.song.set_device_param(e, catalog.CHORUS_RATE.to_u32(), std.f64.clamp(rate_hz, 0.05, 10.0))
-            let _ = m.song.set_device_param(e, catalog.CHORUS_DEPTH.to_u32(), std.f64.clamp(depth * 100.0, 0.0, 100.0))
-            let _ = m.song.set_device_param(e, catalog.CHORUS_MIX.to_u32(), std.f64.clamp(mix * 100.0, 0.0, 100.0))
-            .Some(e)
+            kind = catalog.CHORUS
+            out.push((catalog.CHORUS_SYNC.to_u32(), 0.0))
+            out.push((catalog.CHORUS_RATE.to_u32(), std.f64.clamp(rate_hz, 0.05, 10.0)))
+            out.push((catalog.CHORUS_DEPTH.to_u32(), std.f64.clamp(depth * 100.0, 0.0, 100.0)))
+            out.push((catalog.CHORUS_MIX.to_u32(), std.f64.clamp(mix * 100.0, 0.0, 100.0)))
         }
         .Phaser { center_hz, depth, feedback, rate_hz, mix } => {
-            let .Some(e) = m.song.add_effect(track, catalog.PHASER, at) else { return false }
-            let _ = m.song.set_device_param(e, catalog.PHASER_SYNC.to_u32(), 0.0)
-            let _ = m.song.set_device_param(e, catalog.PHASER_CENTER.to_u32(), std.f64.clamp(center_hz, 80.0, 8000.0))
-            let _ = m.song.set_device_param(e, catalog.PHASER_DEPTH.to_u32(), std.f64.clamp(depth * 100.0, 0.0, 100.0))
-            let _ = m.song.set_device_param(e, catalog.PHASER_FEEDBACK.to_u32(), std.f64.clamp(feedback * 100.0, -90.0, 90.0))
-            let _ = m.song.set_device_param(e, catalog.PHASER_RATE.to_u32(), std.f64.clamp(rate_hz, 0.05, 10.0))
-            let _ = m.song.set_device_param(e, catalog.PHASER_STAGES.to_u32(), catalog.PHASER_6.to_f64())
-            let _ = m.song.set_device_param(e, catalog.PHASER_MIX.to_u32(), std.f64.clamp(mix * 100.0, 0.0, 100.0))
-            .Some(e)
+            kind = catalog.PHASER
+            out.push((catalog.PHASER_SYNC.to_u32(), 0.0))
+            out.push((catalog.PHASER_CENTER.to_u32(), std.f64.clamp(center_hz, 80.0, 8000.0)))
+            out.push((catalog.PHASER_DEPTH.to_u32(), std.f64.clamp(depth * 100.0, 0.0, 100.0)))
+            out.push((catalog.PHASER_FEEDBACK.to_u32(), std.f64.clamp(feedback * 100.0, -90.0, 90.0)))
+            out.push((catalog.PHASER_RATE.to_u32(), std.f64.clamp(rate_hz, 0.05, 10.0)))
+            out.push((catalog.PHASER_STAGES.to_u32(), catalog.PHASER_6.to_f64()))
+            out.push((catalog.PHASER_MIX.to_u32(), std.f64.clamp(mix * 100.0, 0.0, 100.0)))
         }
         .PitchShift { semitones, mix } => {
-            let .Some(e) = m.song.add_effect(track, catalog.PITCHER, at) else { return false }
-            let _ = m.song.set_device_param(e, catalog.PITCHER_IN_KEY.to_u32(), 0.0)
-            let _ = m.song.set_device_param(e, catalog.PITCHER_VOICE_1.to_u32(), std.f64.clamp(std.f64.round(semitones), -24.0, 24.0))
-            let _ = m.song.set_device_param(e, catalog.PITCHER_LEVEL_1.to_u32(), 100.0)
-            let _ = m.song.set_device_param(e, catalog.PITCHER_LEVEL_2.to_u32(), 0.0)
-            let _ = m.song.set_device_param(e, catalog.PITCHER_MIX.to_u32(), std.f64.clamp(mix * 100.0, 0.0, 100.0))
-            .Some(e)
+            kind = catalog.PITCHER
+            out.push((catalog.PITCHER_IN_KEY.to_u32(), 0.0))
+            out.push((catalog.PITCHER_VOICE_1.to_u32(), std.f64.clamp(std.f64.round(semitones), -24.0, 24.0)))
+            out.push((catalog.PITCHER_LEVEL_1.to_u32(), 100.0))
+            out.push((catalog.PITCHER_LEVEL_2.to_u32(), 0.0))
+            out.push((catalog.PITCHER_MIX.to_u32(), std.f64.clamp(mix * 100.0, 0.0, 100.0)))
         }
         .WaveFolder { drive, .. } => {
-            let .Some(e) = m.song.add_effect(track, catalog.DISTORTION, at) else { return false }
-            let _ = m.song.set_device_param(e, catalog.DIST_BAND[0][0], 9.0) // Fold
-            let _ = m.song.set_device_param(e, catalog.DIST_BAND[0][1], std.f64.clamp(20.0 * std.f64.log10(std.f64.max(1.0, drive)), 0.0, 48.0))
-            let _ = m.song.set_device_param(e, catalog.DIST_MIX, 100.0)
-            .Some(e)
+            kind = catalog.DISTORTION
+            out.push((catalog.DIST_BAND[0][0], 9.0)) // Fold
+            out.push((catalog.DIST_BAND[0][1], std.f64.clamp(20.0 * std.f64.log10(std.f64.max(1.0, drive)), 0.0, 48.0)))
+            out.push((catalog.DIST_MIX, 100.0))
         }
         .WaveShaper { drive, output } => {
-            let .Some(e) = m.song.add_effect(track, catalog.DISTORTION, at) else { return false }
-            let _ = m.song.set_device_param(e, catalog.DIST_BAND[0][0], 2.0) // Tube / tanh
-            let _ = m.song.set_device_param(e, catalog.DIST_BAND[0][1], std.f64.clamp(20.0 * std.f64.log10(std.f64.max(1.0, drive)), 0.0, 48.0))
+            kind = catalog.DISTORTION
+            out.push((catalog.DIST_BAND[0][0], 2.0)) // Tube / tanh
+            out.push((catalog.DIST_BAND[0][1], std.f64.clamp(20.0 * std.f64.log10(std.f64.max(1.0, drive)), 0.0, 48.0)))
             let out_db = if output <= 0.0001 { -24.0 } else { std.f64.clamp(20.0 * std.f64.log10(output), -24.0, 24.0) }
-            let _ = m.song.set_device_param(e, catalog.DIST_OUTPUT, out_db)
-            let _ = m.song.set_device_param(e, catalog.DIST_MIX, 100.0)
-            .Some(e)
+            out.push((catalog.DIST_OUTPUT, out_db))
+            out.push((catalog.DIST_MIX, 100.0))
         }
         .BitCrusher { bits, factor, mix } => {
-            let .Some(e) = m.song.add_effect(track, catalog.BITCRUSHER, at) else { return false }
-            let _ = m.song.set_device_param(e, catalog.CRUSH_BITS.to_u32(), std.f64.clamp(bits, 1.0, 24.0))
+            kind = catalog.BITCRUSHER
+            out.push((catalog.CRUSH_BITS.to_u32(), std.f64.clamp(bits, 1.0, 24.0)))
             let rate = std.f64.clamp(48000.0 / std.f64.max(1.0, factor), catalog.CRUSH_MIN_RATE, catalog.CRUSH_MAX_RATE)
-            let _ = m.song.set_device_param(e, catalog.CRUSH_RATE.to_u32(), rate)
-            let _ = m.song.set_device_param(e, catalog.CRUSH_MIX.to_u32(), std.f64.clamp(mix * 100.0, 0.0, 100.0))
-            .Some(e)
+            out.push((catalog.CRUSH_RATE.to_u32(), rate))
+            out.push((catalog.CRUSH_MIX.to_u32(), std.f64.clamp(mix * 100.0, 0.0, 100.0)))
         }
         .Compressor { threshold_db, ratio, attack_ms, release_ms, makeup_db } => {
-            let .Some(e) = m.song.add_effect(track, catalog.COMPRESSOR, at) else { return false }
-            let _ = m.song.set_device_param(e, catalog.COMP_THRESHOLD.to_u32(), std.f64.clamp(threshold_db, -60.0, 0.0))
-            let _ = m.song.set_device_param(e, catalog.COMP_RATIO.to_u32(), std.f64.clamp(ratio, 1.0, 20.0))
-            let _ = m.song.set_device_param(e, catalog.COMP_ATTACK.to_u32(), std.f64.clamp(attack_ms, 0.1, 200.0))
-            let _ = m.song.set_device_param(e, catalog.COMP_RELEASE.to_u32(), std.f64.clamp(release_ms, 5.0, 2000.0))
-            let _ = m.song.set_device_param(e, catalog.COMP_MAKEUP.to_u32(), std.f64.clamp(makeup_db, -24.0, 24.0))
-            let _ = m.song.set_device_param(e, catalog.COMP_MIX.to_u32(), 100.0)
-            .Some(e)
+            kind = catalog.COMPRESSOR
+            out.push((catalog.COMP_THRESHOLD.to_u32(), std.f64.clamp(threshold_db, -60.0, 0.0)))
+            out.push((catalog.COMP_RATIO.to_u32(), std.f64.clamp(ratio, 1.0, 20.0)))
+            out.push((catalog.COMP_ATTACK.to_u32(), std.f64.clamp(attack_ms, 0.1, 200.0)))
+            out.push((catalog.COMP_RELEASE.to_u32(), std.f64.clamp(release_ms, 5.0, 2000.0)))
+            out.push((catalog.COMP_MAKEUP.to_u32(), std.f64.clamp(makeup_db, -24.0, 24.0)))
+            out.push((catalog.COMP_MIX.to_u32(), 100.0))
         }
         .Gain { db } => {
             // Use the channel strip's level stage alone so 0 dB adds no saturation.
-            let .Some(e) = m.song.add_effect(track, catalog.STRIP, at) else { return false }
-            let _ = m.song.set_device_param(e, catalog.STRIP_CUT_ON.to_u32(), 0.0)
-            let _ = m.song.set_device_param(e, catalog.STRIP_GATE_ON.to_u32(), 0.0)
-            let _ = m.song.set_device_param(e, catalog.STRIP_SQUEEZE_ON.to_u32(), 0.0)
-            let _ = m.song.set_device_param(e, catalog.STRIP_TONE_ON.to_u32(), 0.0)
-            let _ = m.song.set_device_param(e, catalog.STRIP_WARMTH_ON.to_u32(), 0.0)
-            let _ = m.song.set_device_param(e, catalog.STRIP_LEVEL_ON.to_u32(), 1.0)
-            let _ = m.song.set_device_param(e, catalog.STRIP_LEVEL.to_u32(), std.f64.clamp(db, -24.0, 18.0))
-            let _ = m.song.set_device_param(e, catalog.STRIP_MIX.to_u32(), 100.0)
-            .Some(e)
+            kind = catalog.STRIP
+            out.push((catalog.STRIP_CUT_ON.to_u32(), 0.0))
+            out.push((catalog.STRIP_GATE_ON.to_u32(), 0.0))
+            out.push((catalog.STRIP_SQUEEZE_ON.to_u32(), 0.0))
+            out.push((catalog.STRIP_TONE_ON.to_u32(), 0.0))
+            out.push((catalog.STRIP_WARMTH_ON.to_u32(), 0.0))
+            out.push((catalog.STRIP_LEVEL_ON.to_u32(), 1.0))
+            out.push((catalog.STRIP_LEVEL.to_u32(), std.f64.clamp(db, -24.0, 18.0)))
+            out.push((catalog.STRIP_MIX.to_u32(), 100.0))
+        }
+        .Room { wet, dry, .. } => {
+            kind = catalog.ROOM
+            // A recording of a room adds up to many times the level of the sound.
+            out.push((catalog.ROOM_MATCH, 1.0))
+            out.push((catalog.ROOM_DRY, dry * 100.0))
+            out.push((catalog.ROOM_WET, wet * 100.0))
         }
     }
-    if added is .Some(effect) && !fx.enabled {
-        let _ = m.song.set_device_on(effect, false)
-    }
-    added.is_some()
+    (kind, out)
 }
 
-priv fn decent_settings(mut m: Model, track: u32, id: u32, settings: multisample.DecentSettings) {
+// The id of the new effect. `.None` without the recording of a room, or without a place for the effect.
+priv fn decent_add_effect(mut m: Model, track: u32, at: u64, fx: multisample.DecentEffect, ids: [u32]) -> Option<u32> {
+    let room: u32 = 0
+    if fx.kind is .Room { recording, .. } {
+        if recording < ids.len { room = ids[recording] }
+        if m.song.sample(room) is .Some(s) && s.seconds() <= 10.0 {} else { return .None }
+    }
+    let (kind, settings) = decent_params(fx.kind, m.bpm().start())
+    let id = m.song.add_effect(track, kind, at) ?? return .None
+    for (param, value) in settings { let _ = m.song.set_device_param(id, param, value) }
+    if room != 0 && m.song.set_device_sample(id, 0, room) { let _ = m.song.set_device_param(id, catalog.ROOM_SOURCE, catalog.ROOM_RECORDING.to_f64()) }
+    if !fx.enabled { let _ = m.song.set_device_on(id, false) }
+    .Some(id)
+}
+
+// How each setting goes while the knob does. A macro has three curves; the one nearest to the middle of the file counts.
+priv fn decent_moves(m: Model, track: u32, knob: multisample.DecentKnob, made: [Option<u32>], taken: [session.Moved]) -> Vec<session.Moved> {
+    let out: Vec<session.Moved> = []
+    let bpm = m.bpm().start()
+    for x in knob.moves {
+        if x.effect >= made.len { continue }
+        let .Some(target) = made[x.effect] else { continue }
+        let (_, low) = decent_params(x.low, bpm)
+        let (_, middle) = decent_params(x.middle, bpm)
+        let (_, high) = decent_params(x.high, bpm)
+        for i in 0..low.len() {
+            let param = low[i].0
+            if i >= middle.len() || i >= high.len() || middle[i].0 != param || high[i].0 != param || low[i].1 == high[i].1 { continue }
+            if out.len() == session.MAX_MOVED || out.any({ o => o.target == target && o.param == param }) || taken.any({ o => o.target == target && o.param == param }) { continue }
+            let .Some(slider) = m.song.slider(session.Control { track, target, param }) else { continue }
+            let from = std.f64.clamp(slider.travel(low[i].1), 0.0, 1.0)
+            let to = std.f64.clamp(slider.travel(high[i].1), 0.0, 1.0)
+            if from == to { continue }
+            let half = (slider.travel(middle[i].1) - from) / (to - from)
+            out.push(session.Moved { target, param, low: from, high: to, curve: if half < 0.375 { 1 } else if half > 0.625 { 2 } else { 0 } })
+        }
+    }
+    out
+}
+
+/// Puts the effects of the file on the track, with macros for its knobs. `ids` has the samples of its recordings. Returns the names of
+/// what found no place.
+priv fn decent_settings(mut m: Model, track: u32, id: u32, settings: multisample.DecentSettings, ids: [u32]) -> Vec<str> {
+    let left: Vec<str> = []
     if settings.level is .Some(level) { let _ = m.song.set_device_param(id, catalog.SAMPLED_LEVEL, level) }
     // Insert Decent Sampler effects in file order, before any existing track effects.
     let at: u64 = 0
     let has_reverb = false
+    let made: Vec<Option<u32>> = []
     for fx in settings.effects {
         if fx.kind is .Reverb { .. } { has_reverb = true }
-        if decent_add_effect(mut m, track, at, fx) { at += 1 }
+        let new = decent_add_effect(mut m, track, at, fx, ids)
+        if new.is_some() { at += 1 } else if fx.kind is .Room { path, .. } { left.push("the room ${without_ending(last_part(path))}") }
+        made.push(new)
     }
     if !has_reverb && settings.reverb is .Some(mix) {
         if m.song.add_effect(track, catalog.REVERB, at) is .Some(effect) {
             let _ = m.song.set_device_param(effect, catalog.REVERB_MIX.to_u32(), mix * 100.0)
         }
     }
+    let macros: Vec<session.Macro> = []
+    let taken: Vec<session.Moved> = []
+    let free = if m.song.track(track) is .Some(t) { std.u64.saturating_sub(session.MAX_MACROS.to_u64(), t.macros.len()) } else { 0 }
+    for knob in settings.knobs {
+        let moves = decent_moves(m, track, knob, made, taken)
+        if moves.is_empty() || macros.len() == free { left.push(knob.name.clone()); continue }
+        for x in moves { taken.push(x.clone()) }
+        macros.push(session.Macro { slot: 0, name: knob.name.clone(), value: knob.start, moves })
+    }
+    if !macros.is_empty() { let _ = m.song.add_macros(track, macros) }
+    left
 }

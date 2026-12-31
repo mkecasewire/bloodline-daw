@@ -61,7 +61,7 @@ pub fn Model.colour_tracks(mut m: Model, id: u32, colour: u32) {
 }
 
 // Whether a track is in one of these groups, at any depth.
-priv fn Model.inside(m: Model, id: u32, groups: Vec<u32>) -> bool {
+fn Model.inside(m: Model, id: u32, groups: Vec<u32>) -> bool {
     let at = if m.song.track(id) is .Some(t) { t.group } else { 0 }
     while m.song.track(at) is .Some(t) {
         if groups.contains(at) { return true }
@@ -78,6 +78,7 @@ pub fn Model.duplicate_tracks(mut m: Model, all: Vec<u32>) {
     for id in ids {
         let height = m.height(id)
         if m.song.duplicate_track(id) is .Some(copy) {
+            m.mark_copy(id, copy)
             m.set_height(copy, height)
             made.push(copy)
         }

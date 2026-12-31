@@ -161,3 +161,14 @@ test('a stored copy is not trusted, and one that could not be put back whole is 
   assert.deepEqual([at.settings.get('theme'), at.settings.get('size'), at.settings.get('companionKey')], ['dark', 120, undefined])
   assert.equal(collectSettings(at.host).size, 120)
 })
+
+test('going back brings the first chains of commands back, whose keys must not run the imported ones', async (t) => {
+  const at = await computer(t, { shortcuts: 'Chain: Keep a silent copy of the track\tCtrl+Shift+U' })
+  const chains = () => at.host.x.app_key_changes(at.host.handle, 0, 0)
+  const before = at.settings.get('shortcuts').length
+  await at.way.bring([{ id: 'keys', values: { shortcuts: '!chains\n!chain\tKeep a silent copy of the track\tAdd return' } }], [], null)
+  assert.match(at.settings.get('shortcuts'), /Add return/)
+  await at.back()
+  assert.equal(chains(), before)
+  assert.equal(at.settings.get('shortcuts'), 'Chain: Keep a silent copy of the track\tCtrl+Shift+U')
+})

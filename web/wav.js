@@ -5,6 +5,7 @@ import { encode } from './encode.js'
 import { Engine } from './engine.js'
 import { aiffTags, flacTags, join, wavTags } from './file-tags.js'
 import { kWeighting } from './k-weighting.js'
+import { createRenderPieces } from './render-pieces.js'
 import { TABLE_RATE } from './own-table.js'
 import { alloc, breathe, chunks, lend, mixPlan, placeLanes, planLanesEnd, planSamples, planSeconds, pull } from './wasm.js'
 import { aiffPlace, broadcast, toAiff, toFrame, wavHead, wavPlace } from './wav-place.js'
@@ -134,6 +135,7 @@ export const turnedDown = (peak = 0) => -20 * Math.log10(Math.max(1, peak))
 /**
  * Renders a whole arrangement (letting effects ring out) or a chosen range. The engine must already hold its samples.
  * What rings out goes on to the last sound over `silence`, but at least to second `leastSec`.
+ * `pieces`, from `createRenderPieces`, brings what the engine needs of long recordings before each block.
  * Calling `renderMix(engine, plan, rate)` with no options matches whole-song export bit for bit.
  */
 export async function renderMix(engine, plan, rate, options = {}) {
@@ -148,6 +150,7 @@ export async function renderMix(engine, plan, rate, options = {}) {
     maxFrames = MAX_WAV24_FRAMES,
     onProgress,
     signal,
+    pieces,
   } = options
   signal?.throwIfAborted()
   if (!Number.isFinite(startSec) || !Number.isFinite(endSec) || startSec < 0 || endSec <= startSec) {
@@ -180,9 +183,16 @@ export async function renderMix(engine, plan, rate, options = {}) {
   let end = ringOut && !foldTail ? Math.max(1, Math.min(frames, Math.round((leastSec - startSec) * rate))) : frames
   const expectedTotal = frames + tailFrames
 
+  let made = 0
+  async function render(size) {
+    if (pieces) await pieces.ready(startSec + made / rate, size / rate)
+    engine.render(size)
+    made += size
+  }
+
   async function add(size) {
     signal?.throwIfAborted()
-    engine.render(size)
+    await render(size)
     const from = Math.min(early, size)
     early -= from
     const block = [engine.left.slice(from), engine.right.slice(from)]
@@ -218,12 +228,13 @@ export async function renderMix(engine, plan, rate, options = {}) {
         break
       }
     }
+    pieces?.check()
     onProgress?.(1)
     return { blocks, frames: end, peak }
   }
 
   // Whole blocks from here on, because folding counts on their size.
-  for (; early > 0; early -= Math.min(BLOCK, early)) engine.render(Math.min(BLOCK, early))
+  for (; early > 0; early -= Math.min(BLOCK, early)) await render(Math.min(BLOCK, early))
   while (length < frames) await add(Math.min(BLOCK, frames - length))
 
   if (foldTail) {
@@ -232,7 +243,7 @@ export async function renderMix(engine, plan, rate, options = {}) {
     let sliceCount = 0
     const foldBlock = async (n) => {
       signal?.throwIfAborted()
-      engine.render(n)
+      await render(n)
       const left = engine.left
       const right = engine.right
       for (let i = 0; i < n; i++) {
@@ -260,6 +271,7 @@ export async function renderMix(engine, plan, rate, options = {}) {
     }
   }
 
+  pieces?.check()
   onProgress?.(1)
   return { blocks, frames, peak }
 }
@@ -419,6 +431,12 @@ export async function bringDown(x, mix, sourceRate, targetRate, targetFrames, { 
   return { blocks, frames: targetFrames, peak }
 }
 
+/** `bringDown`, or `resampleMix` for what `convert/` does not take. With `loop` the ends of the mix stay neighbours. */
+export async function mixAtRate(x, mix, sourceRate, targetRate, { loop = false, targetFrames = Math.max(1, Math.round((mix.frames * targetRate) / sourceRate)) } = {}) {
+  const better = sourceRate !== targetRate && await bringDown(x, mix, sourceRate, targetRate, targetFrames, { loop })
+  return better || resampleMix(mix, sourceRate, targetRate, { periodic: loop, targetFrames })
+}
+
 /** A sample of one or two channels at another rate, made with `convert/`. */
 export async function sampleAtRate(x, { rate, channels }, targetRate, signal) {
   const { length } = channels[0]
@@ -434,6 +452,49 @@ export async function sampleAtRate(x, { rate, channels }, targetRate, signal) {
     }),
   }
 }
+
+// More than half of the longest filter of `convert/`, in frames of the lower rate.
+const REACH = 114
+
+/**
+ * Which frames of a sample are needed for `count` frames from `from` on at another rate: `{ at, length, skip }`, where `skip` is how many
+ * converted frames come before them. `at` is a place where a frame of one rate falls on one of the other, so that the result of
+ * `partAtRate` is the same, to the bit, as that part of the whole sample converted.
+ */
+export function partNeeded({ rate, frames }, targetRate, from, count) {
+  let [a, b] = [rate, targetRate]
+  while (b) [a, b] = [b, a % b]
+  const [step, made] = [rate / a, targetRate / a]
+  const reach = Math.ceil(REACH * Math.max(1, rate / targetRate))
+  const turn = Math.max(0, Math.floor(((from * rate) / targetRate - reach) / step))
+  const at = turn * step
+  const end = Math.min(frames, Math.ceil(((from + count) * rate) / targetRate) + reach)
+  return { at, length: Math.max(1, end - at), skip: from - turn * made }
+}
+
+/** `count` frames at another rate, from the frames that `partNeeded` named. */
+export async function partAtRate(x, { rate, channels }, targetRate, skip, count, signal) {
+  const mix = { frames: channels[0].length, blocks: [[channels[0], channels[1] ?? channels[0]]] }
+  const made = await bringDown(x, mix, rate, targetRate, skip + count, { signal })
+  if (!made) throw Error(`Sound cannot go from ${rate} to ${targetRate} Hz`)
+  return {
+    rate: targetRate,
+    channels: channels.map((_, side) => {
+      const part = new Float32Array(count)
+      made.blocks.forEach((block, i) => {
+        const at = i * BLOCK - skip
+        if (at + block[side].length > 0 && at < count) part.set(block[side].subarray(Math.max(0, -at), count - at), Math.max(0, at))
+      })
+      return part
+    }),
+  }
+}
+
+/** Whether a sample of one or two channels can be brought to another rate in parts. */
+export const partsAtRate = (rate, targetRate) => rate !== TABLE_RATE && [rate, targetRate].every((one) => Number.isInteger(one) && one >= 8000 && one <= 192000)
+
+/** How many frames a sample has at another rate. */
+export const framesAtRate = ({ rate, frames }, targetRate) => (rate === targetRate ? frames : Math.max(1, Math.round((frames * targetRate) / rate)))
 
 /** `resampleChannels` with the filter of `convert/`, which is longer and quicker, where it takes these rates. `x` is an engine. */
 export async function convertChannels(x, channels, sourceRate, targetRate, signal) {
@@ -909,6 +970,8 @@ export async function encodeFile(x, mix, rate, { format, bits = 24, bitrate = 12
  *
  * With `settings.place` WAV and AIFF files say where they belong, with `settings.markers` { name, s } among it.
  *
+ * A long recording can come as { rate, sides, frames, read } instead of { rate, channels }: `read(from, count)` resolves to that part of it.
+ *
  * Resolves to the `files`, each { format, mime, rate, frames, parts, bytes }, with `part` and `track` for a part of the
  * song. With `deferCompressed` a format that only the page can encode comes as { deferred, mix, bitrate, tags } instead.
  */
@@ -959,11 +1022,16 @@ export async function exportFiles({
   try {
     let missing = 0
     const needed = planSamples(plan)
+    const long = new Map()
     for (const id of needed) {
       signal?.throwIfAborted()
       const sample = samples instanceof Map ? samples.get(id) : samples?.[id]
       if (!sample) {
         missing++
+        continue
+      }
+      if (sample.read) {
+        long.set(id, sample)
         continue
       }
       const channels = await convertChannels(engine.x, sample.channels, sample.rate, workRate, signal)
@@ -976,6 +1044,8 @@ export async function exportFiles({
         await breathe()
       }
     }
+
+    const bring = long.size ? createRenderPieces({ engine, plan, rate: workRate, long, signal }) : undefined
 
     onProgress(0.05, 'Rendering…')
     let maxSeconds = Infinity
@@ -998,6 +1068,7 @@ export async function exportFiles({
         leastSec: Math.min(to, clipsEnd),
         ringOut: whole && !ends,
         foldTail,
+        pieces: bring,
         maxFrames: Math.ceil(maxSeconds * workRate) + 1,
         onProgress: (p) => onProgress(0.05 + ((played + p * (to - from)) / seconds) * 0.45, 'Rendering…'),
         signal,

@@ -7,7 +7,7 @@ import { createPreview } from './preview.js'
 import { evenPreviews } from './to-ears.js'
 import { createUploads } from './uploads.js'
 import { breathe, chunks, mixPlan, planMaterial, planPlaces, planSamples, samplesSoon, wholePlan } from './wasm.js'
-import { encodeWav, monoFiles, renderMix } from './wav.js'
+import { encodeWav, framesAtRate, monoFiles, partNeeded, partsAtRate, renderMix } from './wav.js'
 import { arrive, fetchPart, workerFault } from './late.js'
 
 // Samples read and decoded at the same time, as many as there are workers for it.
@@ -52,7 +52,7 @@ export function loadEngine() {
 // enough for a gap in a song that plays, so they are kept.
 const decoders = []
 
-/** `job` is a `file` to decode or a `sample` to bring to another rate. */
+/** `job` is a `file` to decode or a `sample` to bring to another rate, or only `part` of it as `partAtRate` makes it. */
 async function decodeWithWorker(job, rate) {
   let worker = decoders.pop()
   const wasm = worker ? undefined : await loadEngine()
@@ -183,9 +183,10 @@ export function planSender(read, post, now = () => performance.now(), later = se
  * `onHits(track, hits)` tells what repeating keys played, as `{ pitch, velocity, time }` on the audio clock, with velocity 0 for an end,
  * `onLate(device, times)` that a stream of `openBus` came too late, and `onCells(any)` whether the song has launcher cells. `onRenew()` hears that
  * there is a new AudioContext, perhaps with another sample rate: whatever used the old one has to start again. `onLoading()` hears
- * that `loading` may have changed.
+ * that `loading` may have changed. `onTooLoud(true)` hears that the sound was far too loud and has faded out until `goOn`, and
+ * `onTooLoud(false)` that this engine is gone.
  */
-export function createAudio({ store, readPlan, onState, onSound, report, onPreview, onEngineError, processed = () => undefined, onMidiKey = () => {}, onLayerKey = () => {}, onPlayed = () => {}, onHits = () => {}, onLate = () => {}, onCells = () => {}, onRenew = () => {}, onLoading = () => {} }) {
+export function createAudio({ store, readPlan, onState, onSound, report, onPreview, onEngineError, processed = () => undefined, onMidiKey = () => {}, onLayerKey = () => {}, onPlayed = () => {}, onHits = () => {}, onLate = () => {}, onCells = () => {}, onRenew = () => {}, onLoading = () => {}, onTooLoud = () => {} }) {
   let context = null
   let driver = null, switchNumber = 0, bridge
   // Another sample rate than the output's own, if `renew` got one.
@@ -207,6 +208,8 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
   let ears = 0
   // The bands that even out the room, or null.
   let room = null
+  // Whether a sound that is far too loud fades out.
+  let guarded = true
   // The recorder's node, and what of the song it gets.
   let songTo = null
   let outlets = null
@@ -244,15 +247,29 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
   // Where Play would start, in seconds, once somebody has asked.
   let startsAt = null
   let loop = null
+  // What the store says of the recordings that the engine gets in pieces.
+  const inParts = new Map()
   const uploads = createUploads({
     loop: () => loop,
-    // Only the stored PCM at the engine rate has a direct mapping from song seconds to stored frames.
     async info(id) {
       if (id <= 0 || id >= FIRST_RENDER || !store.sampleRange || processed(id)) return
       const meta = await store.sampleInfo?.(id)
-      if (meta && !meta.format && meta.rate === context?.sampleRate && meta.channels <= 2) return meta
+      const rate = context?.sampleRate
+      if (!meta || (meta.format && !meta.ranged) || meta.channels > 2 || (meta.rate !== rate && !partsAtRate(meta.rate, rate))) return
+      inParts.set(id, meta)
+      return { ...meta, rate, frames: framesAtRate(meta, rate) }
     },
-    readRange: (id, from, count) => store.sampleRange(id, from, count),
+    async readRange(id, from, count) {
+      const meta = inParts.get(id)
+      const { sampleRate } = context
+      if (meta.rate === sampleRate) return store.sampleRange(id, from, count)
+      const { at, length, skip } = partNeeded(meta, sampleRate, from, count)
+      const sample = await store.sampleRange(id, at, length)
+      if (sample?.channels[0].length !== length) return
+      const result = await decodeWithWorker({ sample, part: { skip, count } }, sampleRate)
+      if (!result.ok) throw Error(result.error)
+      return result.sample
+    },
     load: (id) => load(id, context.sampleRate),
     request,
     playhead: () => playing ? position : startsAt ?? position,
@@ -407,6 +424,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     if (views.length) port.postMessage({ type: 'view', sources: views })
     if (ears) port.postMessage({ type: 'ears', way: ears })
     if (room) port.postMessage({ type: 'evenOut', sides: room })
+    if (!guarded) port.postMessage({ type: 'guard', on: false })
     if (hearing.length) port.postMessage({ type: 'hear', inputs: hearing })
     if (reach.length) port.postMessage({ type: 'reach', list: reach })
     if (turning) port.postMessage(turning)
@@ -432,7 +450,8 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     else if (message.type === 'played') {
       lead = message.lead - 1
       for (const [track, id] of played) if (message.id === id) endPlayed(track)
-    } else if (message.type === 'hits') onHits(message.track, message.hits)
+    } else if (message.type === 'tooLoud' && guarded) onTooLoud(true)
+    else if (message.type === 'hits') onHits(message.track, message.hits)
     else if (message.type === 'late') onLate(message.device, message.times)
     else if (message.type === 'answer') waiting.shift()?.(message)
     else if (message.type === 'failed') fail(node, Error(message.message))
@@ -487,6 +506,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     input?.disconnect()
     port = opening = engineNode = null
     playing = false
+    onTooLoud(false)
     uploads.clear()
     gave.clear()
     for (const answer of loops.values()) answer({ total: 0, parts: [] })
@@ -505,7 +525,8 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
 
   // Send keys and wheels in order, including those played while the worklet starts.
   function sendLive(message, transfer = []) {
-    if (failed) return endPlayed()
+    // While a new engine is on its way, it gets what waits.
+    if (failed && !opening) return endPlayed()
     if (port) return port.postMessage(message, transfer)
     open()
       .then(() => failed || (message.midi && message.midi !== midi) || port.postMessage(message, transfer))
@@ -513,6 +534,12 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
         endPlayed()
         report(error.message)
       })
+  }
+
+  /** For the engine that is there or on its way, but no reason to start one. */
+  function whenOpen(message, transfer) {
+    if (port) port.postMessage(message, transfer)
+    else opening?.then(() => port?.postMessage(message, transfer), () => {})
   }
 
   function silence() {
@@ -701,6 +728,11 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
       sendLive(pedal)
     },
 
+    /** Moves a controller of an instrument in the companion, from 0 to 1. */
+    control(track, setting, value) {
+      sendLive({ type: 'control', track, setting, value })
+    },
+
     wheels(track, bend, modulation, pressure) {
       sendLive({ type: 'wheels', track, bend, modulation, pressure })
     },
@@ -732,7 +764,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
 
     /** Sends what leaves at the place of a device through a stream of the companion, as in `BusStream`, until `closeBus`. */
     openBus(stream) {
-      port?.postMessage({ type: 'openBus', ...stream }, [stream.port])
+      whenOpen({ type: 'openBus', ...stream }, [stream.port])
     },
 
     /** Gives a stream other lanes, of an instrument played by hand by its `track` or of `openBus` by its `device`. */
@@ -746,7 +778,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     },
 
     closeBus(device) {
-      port?.postMessage({ type: 'closeBus', device })
+      whenOpen({ type: 'closeBus', device })
     },
 
     /** Takes the node with the sound of an input that was just opened, which `hear` sends through a track. */
@@ -899,6 +931,14 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
       ears = way
       port?.postMessage({ type: 'ears', way })
     },
+
+    /** Whether a sound that is far too loud fades out on its way to the speakers. Off also brings back one that did. */
+    guard(on) {
+      guarded = on
+      port?.postMessage({ type: 'guard', on })
+    },
+    /** Brings the sound back after `onTooLoud`. */
+    goOn: () => port?.postMessage({ type: 'goOn' }),
 
     /** Evens out the room for the ears, in the song and in previews, with the bands of `roomBands`, or not at all for null. As `listenAs`, it changes no export or recording. */
     evenOut(sides) {

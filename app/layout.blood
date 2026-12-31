@@ -213,6 +213,14 @@ pub fn Model.fine_lines(m: Model) -> session.Lines {
     l
 }
 
+/// The grid that played notes move to. `Adaptive` counts as sixteenths: from far away its lines are two beats and more apart,
+/// and a whole beat would end on them.
+pub fn Model.played_lines(m: Model) -> session.Lines {
+    let l = m.fine_lines()
+    if l.grid is .Adaptive { l.grid = .Sixteenth }
+    l
+}
+
 /// Whether a surface point lies on the lanes.
 pub fn Model.on_lanes(m: Model, x: f64, y: f64) -> bool {
     !m.mixer && !m.launch.open && x >= m.timeline_x() && x < m.w - m.heads_w() && y >= m.lanes_y() && y < m.lanes_y() + m.lanes_h()
@@ -260,6 +268,7 @@ pub fn Model.wheel(mut m: Model, x: f64, y: f64, dx: f64, dy: f64, mods: u32) ->
     if m.menu is .WhatChanged { m.scroll_changes(m.wheel_rows(dy, DIFF_H)); return true }
     if m.menu is .Export && m.release.open { m.scroll_versions(m.wheel_rows(dy, VERSION_ROW_H)); return true }
     if m.menu is .SongFiles { m.scroll_song_files(m.wheel_rows(dy, SONG_FILES_ROW_H)); return true }
+    if m.menu is .SwapSound { m.scroll_swap(m.wheel_rows(dy, SWAP_ROW_H)); return true }
     if m.menu is .Tidy { m.scroll_tidy(m.wheel_rows(dy, TIDY_ROW_H)); return true }
     if m.menu is .LoopPack { return m.wheel_loop_pack(dy) }
     if m.menu is .ConvertFiles { return m.wheel_convert(dy) }

@@ -1,3 +1,5 @@
+import { dripFront } from './face-drip.js'
+
 // A floating frame and a separate window share the same controls, clock and app.
 const floating = parent !== window
 const owner = floating ? parent : opener
@@ -100,8 +102,11 @@ async function startFace() {
   const app = link.app
   const { start } = await import('./blood-ui/host.js')
   if (owner.faceLink !== link || link.app !== app) return stopped()
-  const ui = await start({ app, onFrame: link.onFrame, onAppError: link.onAppError })
+  const front = dripFront(document.getElementById('surface'))
+  let ui
+  ui = await start({ app, onFrame() { link.onFrame(); front(ui) }, onAppError: link.onAppError })
   if (owner.faceLink !== link || link.app !== app) return ui.close()
+  front(ui)
   link.ready(ui, {
     title(name, sound) {
       document.title = name + ' — ' + sound

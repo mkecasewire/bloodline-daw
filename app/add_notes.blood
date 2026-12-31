@@ -59,14 +59,16 @@ priv fn Model.turn_erasing(mut m: Model, before: bool) {
 }
 
 priv fn Model.erase_from(mut m: Model, now: f64) {
-    if m.rec.hands.is_empty() { return }
-    if !m.erases_notes() {
-        for p in mut m.rec.hands[0].erased { if p.to.is_none() { p.to = .Some(std.f64.max(now, p.from)) } }
-        return
+    // Each key erases on the track that its keyboard plays.
+    for i in 0..m.rec.hands.len() {
+        if !m.erases_notes() {
+            for p in mut m.rec.hands[i].erased { if p.to.is_none() { p.to = .Some(std.f64.max(now, p.from)) } }
+            continue
+        }
+        let lifted = m.rec.hands[i].lifted.clone()
+        for p in m.rec.hands[i].played.clone() { if p.to.is_none() && !p.repeats && !lifted.contains(p.pitch) { m.rec.hands[i].erased.push(Played { from: std.f64.max(now, p.from), ..p }) } }
+        m.rec.hands[i].played.retain { p => p.to.is_some() || lifted.contains(p.pitch) }
     }
-    let lifted = m.rec.hands[0].lifted.clone()
-    for p in m.rec.hands[0].played.clone() { if p.to.is_none() && !p.repeats && !lifted.contains(p.pitch) { m.rec.hands[0].erased.push(Played { from: std.f64.max(now, p.from), ..p }) } }
-    m.rec.hands[0].played.retain { p => p.to.is_some() || lifted.contains(p.pitch) }
 }
 
 /// A key went up at a second of the take while the pedal holds its note, or down again. Its note goes on, but it erases no more.
@@ -77,14 +79,14 @@ pub fn Model.lift_key(mut m: Model, at: f64, pitch: u32, up: bool, track: u32 = 
     m.rec.hands[i].lifted.retain { k => k != key }
     if up {
         m.rec.hands[i].lifted.push(key)
-        if i == 0 { m.end_erasing(at, key) }
+        m.end_erasing(i, at, key)
     }
     m.stale = true
     true
 }
 
-priv fn Model.end_erasing(mut m: Model, at: f64, key: i32) {
-    for p in mut m.rec.hands[0].erased { if p.pitch == key && p.to.is_none() { p.to = .Some(std.f64.max(at, p.from)) } }
+priv fn Model.end_erasing(mut m: Model, i: u64, at: f64, key: i32) {
+    for p in mut m.rec.hands[i].erased { if p.pitch == key && p.to.is_none() { p.to = .Some(std.f64.max(at, p.from)) } }
 }
 
 /// What else a take that was cut off knows, as the host kept it: 7 a key under the pedal went up (1) or down again, 8 keys began to
@@ -100,11 +102,11 @@ fn Model.replay_added(mut m: Model, what: f64, second: f64, a: f64, b: f64) {
     }
 }
 
-/// A key went down or up. True if it erases instead of being a note.
-fn Model.erase_key(mut m: Model, at: f64, key: i32, on: bool) -> bool {
-    m.end_erasing(at, key)
-    if !on || !m.erases_notes() || m.rec.hands[0].lifted.contains(key) { return false }
-    if m.rec.hands[0].erased.len() < MOST_PLAYED { m.rec.hands[0].erased.push(Played { from: at, pitch: key, velocity: 0.0 }) }
+/// A key of player `i` went down or up. True if it erases instead of being a note.
+fn Model.erase_key(mut m: Model, i: u64, at: f64, key: i32, on: bool) -> bool {
+    m.end_erasing(i, at, key)
+    if !on || !m.erases_notes() || m.rec.hands[i].lifted.contains(key) { return false }
+    if m.rec.hands[i].erased.len() < MOST_PLAYED { m.rec.hands[i].erased.push(Played { from: at, pitch: key, velocity: 0.0 }) }
     true
 }
 

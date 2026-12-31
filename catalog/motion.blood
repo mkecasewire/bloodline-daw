@@ -231,6 +231,8 @@ pub fn moves_with_notes(kind: u32, param: u32) -> bool {
         KICK => param == KICK_LEVEL
         EKEYS => param == EK_LEVEL
         PIANOFORTE => param == PF_LEVEL
+        BASSGUITAR => param == BG_LEVEL
+        PATCHWORK => param == PATCH_LEVEL
         SAMPLED => param == SAMPLED_TUNE
         // The ratio and the level of each operator.
         FM => param == FM_LEVEL || (param >= FM_OP && param < FM_UNISON && (param - FM_OP) % 6 < 2)
@@ -238,6 +240,7 @@ pub fn moves_with_notes(kind: u32, param: u32) -> bool {
         PHASEBEND => (param >= PHASE_BEND_A && param <= PHASE_RATE) || param == PHASE_LEVEL
         REEDBOX => (param >= REEDBOX_BEATING && param <= REEDBOX_SHAKE) || param == REEDBOX_HANDS || param == REEDBOX_DIP || param == REEDBOX_LEVEL
         VECTOR => param <= VECTOR_UP || (param >= VECTOR_CUTOFF && param <= VECTOR_AMOUNT) || (param >= VECTOR_CORNER && param < VECTOR_VELOCITY) || param == VECTOR_LEVEL
+        STRINGS_SECTION => (param >= SECTION_BOW && param <= SECTION_VIBRATO) || param == SECTION_DETUNE || param == SECTION_TREMBLE || param == SECTION_ROSIN || param == SECTION_LEVEL
         WINDS => (param >= WINDS_BREATH && param <= WINDS_VIBRATO) || param == WINDS_LEVEL
         CHIP => param == CHIP_LEVEL || param == CHIP_VIBRATO || param == CHIP_VIBRATO_SPEED
         _ => false

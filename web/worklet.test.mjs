@@ -444,6 +444,11 @@ test('a key played by hand sounds in the next block of a stopped song and moves 
   assert.equal(p.render(1)[0][0], 0)
 })
 
+test('at rest the audio thread lets the instrument of a song run on the side until nothing is left to do', () => {
+  const { engine } = withSynth().made
+  assert.equal(engine.x.bl_warm_step(engine.handle), 0)
+})
+
 /** Runs `action` while each block of the engine takes `cost()` milliseconds of a made-up clock. */
 function withClock(cost, action) {
   const { now } = Date
@@ -599,6 +604,41 @@ test('listening to one side changes the speakers and not what is recorded or exp
   p.send({ type: 'ears', way: 0 })
   block()
   assert.deepEqual(block(), [left, right, left, right])
+})
+
+test('a sound of +40 dB is faded out for the speakers, with a report first, and not in what is recorded or exported', async () => {
+  const p = loaded()
+  p.send({ type: 'outlets', sources: [{ track: 0, after: true }], later: 0 })
+  for (let at = 0; at < RATE; at += 16000) p.send({ type: 'write', id: 5, at, parts: [new Float32Array(16000).fill(100)] })
+  p.send({ type: 'play', at: 0, seq: 1 })
+  posted = []
+  const [heard, recorded] = [[], []]
+  const run = (blocks) => {
+    for (let i = 0; i < blocks; i++) {
+      const [out, song] = [0, 1].map(() => [new Float32Array(BLOCK), new Float32Array(BLOCK)])
+      p.made.process([[]], [out, song])
+      heard.push(...out[0])
+      recorded.push(...song[0])
+    }
+  }
+  run(40)
+  assert.ok(heard[100] === 100 && heard.slice(0.015 * RATE).every((x) => x === 0))
+  assert.ok(recorded.slice(BLOCK).every((x) => x === 100))
+  const at = posted.findIndex(({ type }) => type === 'tooLoud')
+  assert.equal(posted[at - 1].peaks[2], 100)
+  assert.equal(posted.filter(({ type }) => type === 'tooLoud').length, 1)
+  p.send({ type: 'goOn' })
+  run(40)
+  assert.equal(posted.filter(({ type }) => type === 'tooLoud').length, 2)
+  p.send({ type: 'guard', on: false })
+  run(4)
+  assert.equal(heard.at(-1), 100)
+  // An export has the engine without the worklet.
+  const engine = new Engine(new WebAssembly.Module(wasm), RATE)
+  engine.begin(5, 1, RATE)
+  engine.write(5, 0, [new Float32Array(RATE).fill(100)])
+  const { peak } = await renderMix(engine, PLAN, RATE)
+  assert.equal(peak, 100)
 })
 
 test('evening out the room changes the speakers and not what is recorded or measured', () => {

@@ -13,7 +13,7 @@ pub struct HearPanel {
 
 /// Choices offered before listening to a recording.
 @derive(Copy)
-pub enum HearAction { Open, Grid, Melody, Drums }
+pub enum HearAction { Open, Grid, Melody, Drums, Tab, Riff { msg: RiffMsg } }
 
 priv fn one_recording(m: Model) -> bool {
     m.picked.len() == 1 && m.song.clip(m.picked[0]) is .Some(c) && m.song.sample(c.sample).is_some()
@@ -27,6 +27,7 @@ priv fn hearing_current(m: Model) -> bool {
 priv fn end_hearing(mut m: Model, message: str) {
     if m.menu is .HearNotes { m.menu = .None }
     m.hearing = HearPanel {}
+    m.riff_sheet = RiffSheet {}
     if !message.is_empty() { m.notice = message.clone() }
     m.stale = true
 }
@@ -39,7 +40,7 @@ priv fn check_hearing(mut m: Model) {
 }
 
 priv fn hear_action(mut m: Model, action: HearAction) {
-    if action is .Open {
+    if action is .Open | .Tab {
         m.finish_edit()
         m.notice = ""
         m.menu = .None
@@ -47,9 +48,14 @@ priv fn hear_action(mut m: Model, action: HearAction) {
         if !one_recording(m) { m.notice = "Select one audio clip first."; return }
         m.hearing = HearPanel { clip: m.picked[0], revision: m.song.revision() }
         m.menu = .HearNotes
+        if action is .Tab {
+            m.hearing.mode = 3
+            m.ask(163, m.hearing.clip.to_f64())
+        }
         return
     }
     if !hearing_current(m) || m.hearing.mode != 0 { return }
+    if action is .Riff { msg } { on_riff(mut m, msg); return }
     if action is .Grid { m.hearing.grid = !m.hearing.grid; return }
     m.hearing.mode = if action is .Drums { 2 } else { 1 }
     m.ask(163, m.hearing.clip.to_f64())
@@ -57,18 +63,19 @@ priv fn hear_action(mut m: Model, action: HearAction) {
 
 priv fn hear_panel(mut v: ui.View<Msg>, m: Model) {
     let .Some(c) = m.song.clip(m.hearing.clip) else { return }
+    if !m.riff_sheet.notes.is_empty() { draw_riff(mut v, m); return }
     let w = 460.0
     let h = 180.0
     let running = m.hearing.mode != 0
     panel(mut v, m, (m.w - w) / 2.0, (m.h - h) / 2.0, w, h) { mut v =>
         v.stack("hear", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-            write(mut v, "Turn into notes", 16.0, 12.0, w - 32.0, 18.0, TEXT, ui.Font.sized(14.0, ui.FACE_SEMIBOLD))
+            write(mut v, if m.hearing.mode == 3 { "Write as tablature" } else { "Turn into notes" }, 16.0, 12.0, w - 32.0, 18.0, TEXT, ui.Font.sized(14.0, ui.FACE_SEMIBOLD))
             write(mut v, c.name, 16.0, 34.0, w - 32.0, 16.0, DIM_TEXT, ui.Font.sized(12.0, 0))
-            write(mut v, "Choose Melody for one voice or Drums for a beat.", 16.0, 57.0, w - 32.0, 16.0, TEXT, ui.Font.sized(12.0, 0))
+            write(mut v, if m.hearing.mode == 3 { "Listening for a single guitar or bass line." } else { "Choose Melody for one voice or Drums for a beat." }, 16.0, 57.0, w - 32.0, 16.0, TEXT, ui.Font.sized(12.0, 0))
             write(mut v, "Several notes at once are hard to tell apart.", 16.0, 75.0, w - 32.0, 16.0, DIM_TEXT, ui.Font.sized(12.0, 0))
             if running {
                 let p = m.hearing.progress
-                let what = if m.hearing.mode == 1 { "melody" } else { "drums" }
+                let what = if m.hearing.mode == 2 { "drums" } else { "melody" }
                 write(mut v, "Listening for $what… ${(p * 100.0).to_u32()}%", 16.0, 98.0, w - 32.0, 16.0, TEXT, ui.Font.sized(11.0, 0))
                 block(mut v, 16.0, 119.0, w - 32.0, 5.0, rgb(BASE))
                 block(mut v, 16.0, 119.0, (w - 32.0) * p, 5.0, rgb(LINK))
@@ -148,7 +155,8 @@ priv fn place_heard(mut m: Model, data: [f64]) -> bool {
     if !hearing_current(m) { check_hearing(mut m); return false }
     let .Some(source) = m.song.clip(m.hearing.clip) else { return false }
     let c = source.to_owned()
-    let lines = m.fine_lines()
+    if m.hearing.mode == 3 { return place_riff(mut m, c, data) }
+    let lines = m.played_lines()
     if !m.hearing.grid { lines.grid = .Off }
     let .Some(xs) = heard_rows(data, c, m.bpm(), lines) else {
         end_hearing(mut m, "Could not read the detected notes.")
@@ -169,7 +177,7 @@ priv fn place_heard(mut m: Model, data: [f64]) -> bool {
     true
 }
 
-/// 1 for melody, 2 for drums, 0 once this request is no longer current.
+/// 1 for melody, 2 for drums, 3 for tablature, 0 once this request is no longer current.
 @export("app_hear_mode")
 pub fn app_hear_mode(handle: u64) -> u32 {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
@@ -186,7 +194,7 @@ pub fn app_hear_progress(handle: u64, value: f64) {
     hear_progress(mut s.model, value)
 }
 
-/// Accepts four numbers per note, in order of start, duration, pitch and MIDI velocity.
+/// Accepts four numbers per note, in order of start, duration, pitch and MIDI velocity. Tablature adds a fifth for motion.
 @export("app_hear_place")
 pub fn app_hear_place(handle: u64, data: [f64]) -> bool {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
