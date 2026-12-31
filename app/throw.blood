@@ -104,7 +104,7 @@ priv fn Model.throw_words(mut m: Model) {
 priv fn throw_button(mut v: ui.View<Msg>, m: Model) {
     v.stack("throw", ui.Box { w: px(104.0), h: px(23.0) }) { mut v =>
         button(mut v, "hold", "Hold to throw", if m.throwing.by != 0 { .On } else { .Plain }, 104.0, 23.0, false, Msg.Throw { msg: .Tap })
-        v.describe(0, "Sends the sound into the echo and the room for as long as you hold this, the key X or an assigned pad")
+        teach_title(mut v, m, .HoldThrow, 0, "Sends the sound into the echo and the room for as long as you hold this, the key X or an assigned pad")
         v.on_input(|move e| {
             match e.kind {
                 .Down { button: .Left, .. } => .Send(Msg.Throw { msg: .Down })

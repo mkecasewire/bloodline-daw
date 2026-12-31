@@ -420,7 +420,7 @@ as fast.
 
 ## Endless: rise or fall without an end
 
-Add **Endless**, under **Split, buses and more**, to a pad, a chord, a drum loop or **Main**. Several copies of the sound climb together. Each one
+Add **Endless**, under **Movement**, to a pad, a chord, a drum loop or **Main**. Several copies of the sound climb together. Each one
 fades in below and out above, so the sound seems to rise for as long as you like, where a riser sample ends after eight bars.
 
 **What moves** chooses between three kinds:
