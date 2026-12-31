@@ -105,7 +105,8 @@ Try "djembe" for a bass stroke and a slap, or "noise" for clicks, crackle and ro
 Search for "thunder" to find a swell and its matching impact. Place the end of the swell
 and the start of the impact on the same beat.
 
-A sound you place becomes a file in **Project audio**. If you change the tempo later, drag the
+[Playable loops](sound.md) are notes. Drag one below the tracks for a new instrument track or onto an instrument
+track to play the notes with that instrument. Other sounds become files in **Project audio**. If you change the tempo later, drag the
 loop in again to get it at the new tempo.
 
 ## Use your own sample folders
