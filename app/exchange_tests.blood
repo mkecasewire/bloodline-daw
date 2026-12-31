@@ -191,6 +191,16 @@ test "the song's own plugins stay audible while a friend's tracks are heard" {
 
 priv fn says_about(r: Rig, text: str) -> bool { if r.m.swap.open is .Some(x) { x.warnings(r.m).view_of().any({ w => w.contains(text) }) } else { false } }
 
+test "review993 the other tempo warning fits in Add tracks from a file" {
+    let r = Rig.opened()
+    r.s.win.invalidate()
+    let _ = r.s.step_with(mut r.m, r.t, 0, 0, 0, 0, { m, mut v =>
+        let .Some(x) = m.swap.open else { assert false; return }
+        let line = x.warnings(m)[0]
+        assert line.starts_with("Made at 90 bpm") && v.measure_text(line, ui.Font.sized(11.0, 0)).to_f64() <= OFFER_W - 32.0
+    }, on)
+}
+
 test "a song without clips takes over the tempo and the bars, after a question that shows both" {
     let friend = session.Session.new()
     let track = friend.add_track("Keys") ?? 0
