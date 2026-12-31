@@ -198,7 +198,7 @@ counts for all. Pressure is recorded with the notes, like the wheels.
 ## Bend each finger on its own (MPE)
 
 On a keyboard that tells your fingers apart, such as a Seaboard, a LinnStrument or an Osmose, each note bends, brightens and gets louder by itself in the
-Synth, FM synth, Wavetable and Sampler. Bloodline usually notices such a keyboard by itself. If not, open the
+Synth, FM synth, Wavetable, Sampler and Drip Synth. Bloodline usually notices such a keyboard by itself. If not, open the
 piano panel and set **Bend each note on its own (MPE)** to **Always**. Choose **Never** to bend all notes together.
 
 Recording into the song keeps what each finger did, and the note editor shows the pitch as [a line over the note](notes.md). Other instruments

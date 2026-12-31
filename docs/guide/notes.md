@@ -476,7 +476,7 @@ A slide of one note in a chord, or a bass note that glides into the next:
 To let a note glide into the next one, select it and choose **Change notes…**, then **Slide to next note**. With several notes selected, each slides
 to the next of them. **Straighten pitch** takes the lines away. The lines stay with their notes when you move or copy them.
 
-The Synth, FM synth, Wavetable and Sampler play these lines. Other instruments bend all their notes together and leave the
+The Synth, FM synth, Wavetable, Sampler and Drip Synth play these lines. Other instruments bend all their notes together and leave the
 lines silent, and so do tracks with effects on notes. The line at the bottom says so.
 
 ## See the other parts

@@ -124,6 +124,7 @@ last until you copy something else or close the page.
   **Voices** and **Winds and brass** have the same knobs.
 - **Accordion** plays free reeds, including harmonica and melodica. See below.
 - **Bloodsynth** holds 90 calculated instruments in one, from a grand piano to pads. See below.
+- **Drip Synth** has 377 small sounds in seven groups, with chords and an arpeggiator. See below.
 - **Winds and brass** blows a tube with a **Flute**, a **Reed** or **Brass** lips. **Play winds and brass** below has more.
 - **Chip** has the plain beeps, hisses and quick chords of early computers. **Play chip sounds** below has more.
 - **Granular** turns a recording into a cloud of short grains. It is silent until you choose
@@ -197,6 +198,24 @@ Drums ring on after a short note and fade when you press Stop.
 Sounds from Bloodsynth by The Emonad Foundation: [Bloodsynth](https://github.com/LordEmonad/bloodsynth), under the
 [MIT licence](https://github.com/LordEmonad/bloodsynth/blob/6c83175283f56761b7f226380984cc405a7f770e/LICENSE).
 **Licence** in the panel shows it too, also without the internet.
+
+## Play Drip Synth
+
+Choose **Drip Synth** and click **Sound**. The seven groups are at the left; click one to see its sounds beside it. **Previous** and
+**Next** step through them, and a click on the name of the sound opens the list where you can search.
+
+- Most knobs start in the middle, where the sound is as its author made it. Turn them to either side for less or more.
+- **Chord** plays a fifth, a triad or a seventh chord on every key.
+- **Arpeggio** plays the keys you hold one after the other, in the tempo of the song. It also runs while the song stands still.
+- **Playing** chooses between several notes, one note, and one note that slides to the next.
+- **Effects** turns the effects of the sound off. **Echo** and **Space** set how much of them you hear.
+
+The sounds under **Drums** have a whole kit across the keys. Stop ends every arpeggio, echo and long tail. When automation or a macro moves
+**Sound**, it only stops at sounds that exist.
+
+Drip Synth by Dotan J. Nahum: [Drip Synth](https://github.com/jondot/dripsynth), under the
+[MIT licence](https://github.com/jondot/dripsynth/blob/04e031d39167e6fae307fef2d22359f8c652bde0/LICENSE), with a part under the Apache
+licence 2.0. **Licence**, **Notice** and **Apache licence** in the panel show them too, also without the internet.
 
 ## Play accordion, harmonica and melodica
 

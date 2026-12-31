@@ -43,7 +43,7 @@ priv fn drip_credit(mut v: ui.View<Msg>) {
             write(mut v, "Drip Synth by Dotan J. Nahum", 0.0, 1.0, DRIP_CREDIT_W, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
         }
         for (page, name, w) in [(DRIP_PAGE, "Open Drip Synth", 112.0f64), (DRIP_PAGE + 1, "Licence", 58.0), (DRIP_PAGE + 2, "Notice", 54.0), (DRIP_PAGE + 3, "Apache licence", 98.0)] {
-            v.col_ix(page.to_u64(), ui.Box {}) { mut v => button(mut v, "open", name, .Plain, w, 21.0, false, Msg.Instrument { msg: .Source { page } }) }
+            v.col_ix(page.to_u64(), ui.Box { w: px(w) }) { mut v => button(mut v, "open", name, .Plain, w, 21.0, false, Msg.Instrument { msg: .Source { page } }) }
         }
     }
 }
