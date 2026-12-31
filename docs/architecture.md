@@ -1460,6 +1460,7 @@ app_steps_load(h, json: [u8], there: [u32]) -> u32   gives the song just loaded 
 app_space_unused(h) -> bool                      removes the unused files of the open song that undo does not need; false while something is recorded or dragged
 app_backup(h, text: [u8])                        when all songs were last backed up, for the empty page
 app_song_name(h, out: [u8]) -> u32               the new name of a song, for effect 161
+app_fault(h, out: [u8]) -> u32                   the song in numbers, the last steps and messages and the names of all kinds as JSON, for effect 398
 app_caught(h, name: [u8]) -> bool                answers effect 309: the song for an idea is open and gets this name; empty if there is none. True if a recording follows
 app_version_name(h, mut out: [u8]) -> u32        UTF-8 name to keep; bytes needed, writes only if `out` is large enough
 app_version_compare(h, id: f64, json: [u8]) -> bool   shows what differs between the song and this saved version
@@ -3731,3 +3732,12 @@ Recovery reads `app_save` directly, even between autosaves. After an editor trap
 the editor and offers the last committed JSON from `store.project()` for download. It never saves that
 older copy over the project. Storage reports can include the original error as a second argument so the
 panel can distinguish a full disk from a permission failure. Audio files stay separate from the JSON.
+
+### When something goes wrong
+
+**Something went wrong…** asks for effect `398`. `web/fault-report.js` then writes a text to read, change and copy; nothing sends it.
+`app/fault_report.blood` keeps the kinds of the last 30 steps and the last ten messages, and `createFaults` those of the page and its errors.
+Steps and messages can have names in them, so `withoutNames` cleans them when the text is written: quoted text, every text
+in the project, files, and all words that neither the guide nor a short list has. The other lines are only numbers and kinds.
+After each save the same is kept in `localStorage` as `bloodline-fault:<song>`, uncleaned like the song itself, until the
+page closes in the normal way. If `createSession` finds that it did not, the next start offers the text once, with those steps in it.

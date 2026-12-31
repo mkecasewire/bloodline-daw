@@ -334,6 +334,7 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Explain controls on or off", msg: .Explain { msg: .Toggle } },
         Command { name: "What is new", msg: .News { read: true } },
         Command { name: "Keyboard and mouse shortcuts", msg: .Open { menu: .Keys } },
+        Command { name: "Something went wrong…", msg: .TellFault },
         Command { name: "Show the whole song", keys: "W", msg: .FitSong, lanes: true },
         Command { name: "Zoom to the selection", keys: "Z", msg: .View { action: .FitSelection }, lanes: true },
         Command { name: "Zoom back", keys: "Shift+Z", msg: .View { action: .Back }, lanes: true },
