@@ -124,7 +124,7 @@ test "the steps of a pattern are explained and can still be drawn" {
         rest_on(mut r, name)
         assert shown_text(r) == (catalog.explain(catalog.STEP_FX, index) ?? "?")
     }
-    r.move_to(0, 700.0, 10.0)
+    r.move_to(0, 700.0, 1.0)
     assert shown_text(r).is_empty()
     let (x, y, w, h) = r.controls("Step 2 level")[0]
     r.drag(0, (x + w / 2.0, y + h / 2.0), (x + w / 2.0, y + 1.0))
