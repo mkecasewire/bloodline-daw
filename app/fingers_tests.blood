@@ -134,7 +134,7 @@ test "a finger behind a note takes hold of its end, and draws there while Draw i
     roll.drawing = false
     assert roll.hit_note(list, 0.0, end + 18.0, y) is .End { ix: 0 } && roll.hit_note(list, 0.0, end + 26.0, y) is .Empty
     // Rows are lower than a fingertip, so also from the row above or below.
-    assert roll.hit_note(list, 0.0, end + 10.0, y + PITCH_H) is .End { ix: 0 } && roll.hit_note(list, 0.0, end - 10.0, y + PITCH_H) is .Note { ix: 0 }
+    assert roll.hit_note(list, 0.0, end + 10.0, y + PITCH_H + 4.0) is .End { ix: 0 } && roll.hit_note(list, 0.0, end - 10.0, y + PITCH_H + 4.0) is .Note { ix: 0 }
     roll.drawing = true
     assert roll.hit_note(list, 0.0, end + 18.0, y) is .Empty
     roll.finger = false
