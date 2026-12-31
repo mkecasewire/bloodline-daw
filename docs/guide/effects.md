@@ -45,7 +45,7 @@ These four stand at the top of the menu:
 | **Delay** | Add echoes. **Time** sets the gap. **Feedback** adds repeats. **Ping-pong** bounces them between speakers. |
 | **Reverb** | Add a sense of space. **Size** changes the room. **Decay** changes how long it rings. |
 
-Under **Loudness**:
+Under **Loudness and tone**:
 
 | Effect | What to try |
 | --- | --- |
@@ -54,14 +54,13 @@ Under **Loudness**:
 | **Transient shaper** | Raise **Attack** to bring out the hit. Lower **Sustain** to shorten the sound behind it. |
 | **Dynamic EQ** | Change the tone only when a band crosses its threshold. |
 | **Multiband compressor** | Control the bass, middle and treble separately. |
-| **Drum bus** | Make drums hit harder with one effect. |
 | **Equaliser 8** | Change both channels, one channel, the middle or the sides. Choose one of eight bands, then drag its point or use the controls. |
-| **Glue** | Hold drums, voices or the whole mix together. It turns loud moments down slowly and gently. |
 | **Make room** | Let a voice through: turn down only the frequencies that another track has at that moment. |
-| **Phase fit** | Bring two recordings of one sound together, such as a bass from its cable and from its amp, so that they do not cancel. |
 | **Clipper** | Cut off drum peaks cleanly at the **Ceiling** with a hard or soft **Knee**, 4x or 8x **Oversampling**, a **True peak** option and **Hear cut** to audition what is removed. |
 | **Harshness** | Turn down whistling and ringing in voices, cymbals and guitars, only while it is there. |
 | **Steady level** | Keep a voice, a stream or a group at one loudness while it plays, like a hand on the fader. |
+| **De-esser** | Tame sharp S sounds. Turn **Listen** on to find the frequency, then turn it off and lower **Threshold**. |
+| **Noise remover** | Take steady noise and hum out of a voice or a guitar while it plays or while you record. |
 
 Under **Colour**:
 
@@ -69,7 +68,6 @@ Under **Colour**:
 | --- | --- |
 | **Saturator** | Raise **Drive** to add grit. Compare **Soft**, **Tube**, **Hard** and **Fold**. Lower **Output** to match the original level. |
 | **Bitcrusher** | Lower **Bits** or **Sample rate** for a rougher digital sound. |
-| **Glitch** | Repeat, reverse, stop, chop or filter sound in time with the song. |
 | **Amp** | Play a guitar or bass through an amplifier and a speaker. |
 | **Filter** | Sweep, wobble or morph the tone with an LFO, envelope follower and drive. |
 | **Shifter** | Move all frequencies by the same number of Hertz for swirls, tunnels and metal, or switch on **Ring** for robots and bells. |
@@ -79,7 +77,7 @@ Under **Colour**:
 | **Distortion** | From warm to destroyed. Choose one of twelve kinds and raise **Drive**. It can leave a part of the sound clean. |
 | **Vowels** | Make a synth, a bass or a drum say "ah" or "yoy", by hand, in time with the song or by its loudness. |
 | **Wooden body** | Choose the hollow instrument that rings with your pickup. Turn up **Size** to make it ring lower. **Tame the pickup** softens the hard edge and **Air** adds nearby walls. For a whistle, set **Notch** to **Manual** and sweep **Cut at**, or choose **Auto** to follow the strongest steady tone. Auto can also catch a held note. |
-| **Looper** | Choose **Hear input**, press **Record**, play, and press again: it goes round. The next press adds more on top, and one more stops it, or plays on if **Then play on** is on. **Undo** takes away what you added last, and brings it back. With **Wait for the bar** it starts and ends in time with the song. A loop lasts up to 60 seconds and is gone when you close the song: **Keep as a clip** puts it on a new track. Exports do not have the loop. For a key, search **Looper** in [Shortcuts](shortcuts.md); for a MIDI pedal, put the first switch on a macro. A mute, or stopping the song, stops the loop and keeps it. |
+| **Amp capture** | Play a guitar or bass through a capture of a real amp or pedal, from a `.nam` file. |
 
 Under **Movement**:
 
@@ -94,13 +92,12 @@ Under **Movement**:
 | **Rotating speaker** | Spin the sound through a horn and drum. Switch **Speed** between **Slow**, **Fast** and **Stop**, or adjust **Drive**, **Balance** and microphone placement. |
 | **Doubler** | Add two to eight more takes of a voice or guitar, each a little late, out of tune and wandering by itself. Nothing vanishes in mono. |
 | **Volume shape** | Pump, chop or swell in time with the song along a curve, without a second track. |
-| **Split** | Send the sound through two to four branches side by side, each with effects of its own. |
+| **Glitch** | Repeat, reverse, stop, chop or filter sound in time with the song. |
 
 Under **Space and voice**:
 
 | Effect | What to try |
 | --- | --- |
-| **De-esser** | Tame sharp S sounds. Turn **Listen** on to find the frequency, then turn it off and lower **Threshold**. |
 | **Stereo tool** | Adjust **Width** or **Balance**. Use **Mono below** to centre the bass. |
 | **Room** | Play the sound in a room, or in a recording of a real one. |
 | **Vocoder** | Make a synth speak with the voice from another track. |
@@ -110,17 +107,20 @@ Under **Space and voice**:
 | **Grain cloud** | Dissolve a voice, a guitar or anything else into short pieces of its last four seconds. |
 | **Live tuning** | Correct the pitch of one voice, also while you sing. |
 | **Freeze and blur** | Hold a moment of the sound, smear it, or keep only its strongest tones. |
-| **Noise remover** | Take steady noise and hum out of a voice or a guitar while it plays or while you record. |
 | **Width** | Make a mono sound wide so that nothing is lost on a phone, or tame one that is too wide. |
+| **Around the head** | Place a sound beside, behind or above a listener with headphones, or let it go round. |
+| **Drawn echoes** | Draw up to sixteen echoes, each with its own time, level, place and brightness. |
 
-Under **More**:
+Under **Split, buses and more**:
 
 | Effect | What to try |
 | --- | --- |
+| **Split** | Send the sound through two to four branches side by side, each with effects of its own. |
 | **Channel strip** | Do what most tracks need in one place: low cut, gate, compressor, tone, warmth and level. |
-| **Around the head** | Place a sound beside, behind or above a listener with headphones, or let it go round. |
-| **Drawn echoes** | Draw up to sixteen echoes, each with its own time, level, place and brightness. |
-| **Amp capture** | Play a guitar or bass through a capture of a real amp or pedal, from a `.nam` file. |
+| **Drum bus** | Make drums hit harder with one effect. |
+| **Glue** | Hold drums, voices or the whole mix together. It turns loud moments down slowly and gently. |
+| **Phase fit** | Bring two recordings of one sound together, such as a bass from its cable and from its amp, so that they do not cancel. |
+| **Looper** | Choose **Hear input**, press **Record**, play, and press again: it goes round. The next press adds more on top, and one more stops it, or plays on if **Then play on** is on. **Undo** takes away what you added last, and brings it back. With **Wait for the bar** it starts and ends in time with the song. A loop lasts up to 60 seconds and is gone when you close the song: **Keep as a clip** puts it on a new track. Exports do not have the loop. For a key, search **Looper** in [Shortcuts](shortcuts.md); for a MIDI pedal, put the first switch on a macro. A mute, or stopping the song, stops the loop and keeps it. |
 
 **Mix** blends the original and processed sounds. On Chorus, Flanger and Phaser,
 turn on **Sync** to set the sweep in **Beats** instead of using **Rate**.

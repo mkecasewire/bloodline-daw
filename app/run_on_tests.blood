@@ -1,0 +1,52 @@
+/// Closing a gap on the voices while the music runs on, with real events.
+namespace app;
+
+// A voice on the first track, and music with a fade on the second.
+priv fn talk_rig() -> (Rig, u32, u32) {
+    let r = Rig.new()
+    let (voice, music) = (r.m.song.project().tracks[0].id, r.m.song.project().tracks[1].id)
+    assert r.m.song.add_clip(music, r.m.song.project().clips[0].sample, 0.0).is_some()
+    assert r.m.song.set_lane_points(session.Control { track: music, target: 0, param: session.VOLUME }, [session.Point { beat: 0.0, value: 1.0 }, session.Point { beat: 9.0, value: 0.2 }])
+    (r, voice, music)
+}
+
+priv fn clips_on(r: Rig, track: u32) -> Vec<session.Clip> { [c.clone() for c in r.m.song.project().clips if c.track == track] }
+
+test "the gap closes only on the voices, and the music is the same before and after" {
+    for marked in [false, true] {
+        let (r, voice, music) = talk_rig()
+        if marked { r.m.on_run_on(.Mark { track: music }) } else {
+            let duck = r.m.song.add_effect(music, catalog.COMPRESSOR, 0) ?? 0
+            assert r.m.song.set_device_key(duck, voice, false)
+        }
+        let before = r.m.song.save()
+        let (clips, track) = (clips_on(r, music), r.m.song.track(music).map({ move x => x.to_owned() }))
+        r.m.picked.clear()
+        r.m.range = .Some(Range { from: 1.0, to: 3.0, tracks: [voice] })
+        if marked { r.key(SHIFT, DELETE) } else { r.run("Remove this time") }
+        // As ever at first, on every track.
+        assert clips_on(r, music) != clips && r.m.run_on_text().contains("was cut too")
+        let cut = clips_on(r, voice)
+        r.press_button("Close the gap only on the voices")
+        assert clips_on(r, music) == clips && r.m.song.track(music).map({ move x => x.to_owned() }) == track
+        assert [(c.start, c.offset) for c in clips_on(r, voice)] == [(c.start, c.offset) for c in cut]
+        assert !r.m.offers_run_on() && r.m.song.undo() && r.m.song.save() == before
+    }
+}
+
+test "without music under it nothing is offered, also for a bass that makes room for a kick" {
+    let (r, voice, music) = talk_rig()
+    let duck = r.m.song.add_effect(music, catalog.COMPRESSOR, 0) ?? 0
+    assert r.m.song.set_device_key(duck, voice, false) && r.m.song.rename_track(voice, "Kick")
+    r.m.range = .Some(Range { from: 1.0, to: 3.0, tracks: [voice] })
+    r.key(SHIFT, DELETE)
+    assert !r.m.offers_run_on() && r.controls("Close the gap only on the voices").is_empty()
+}
+
+test "the mark of a track goes to the page with the kept views and comes back" {
+    let h = open_surface(1280.0, 720.0, false)
+    assert app_use_track_views(h, std.bytes.of_str("[{\"name\":\"A\",\"tracks\":[1]},{\"name\":\"\",\"tracks\":[2]}]"))
+    let out = Vec.filled<u8>(200, 0)
+    let n = app_track_views(h, mut out).to_u64()
+    assert (std.text.from_utf8_slice(out[0..n]) ?? "") == "[{\"name\":\"A\",\"tracks\":[1]},{\"name\":\"\",\"tracks\":[2]}]"
+}
