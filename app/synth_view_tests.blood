@@ -45,7 +45,7 @@ priv fn synth_reach(mut r: Rig, index: u32) -> bool {
         } else if synth_is_picked(index) {
             r.click(0, x + w / 2.0, y + h / 2.0)
             assert r.m.menu is .Choice { index: a, .. } && a == index
-            r.press_button(choice_text(catalog.SYNTH, index, 2.0))
+            r.press_button(choice_text(NoteNames {}, catalog.SYNTH, index, 2.0))
             assert turned_to(r, index) == 2.0 && r.m.menu is .None
         } else {
             r.drag(0, (x + w / 2.0, y + 8.0), (x + w / 2.0, y - 300.0))

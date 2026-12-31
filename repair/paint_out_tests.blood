@@ -150,3 +150,15 @@ test "bad shapes and numbers are refused and change nothing" {
     let long = Sample { rate, left: Vec.filled(200 * rate, 0.0) }
     assert long.paint_out(area(rate, 0.0, 200.0, 0.0, 24000.0, .None)) == .TooLarge
 }
+
+test "a recording that is far too loud for the spectrum is refused and keeps every bit" {
+    let rate = 48000u64
+    let plain = Sample { rate, left: music(rate, 1.0, 0.0), right: [x * 3.0e38 for x in music(rate, 1.0, 0.5)] }
+    let s = plain.clone()
+    for gain in [Option.Some(0.3f64), .None] { assert s.paint_out(area(rate, 0.3, 0.5, 200.0, 900.0, gain)) == .TooLoud }
+    assert s.left == plain.left && s.right == plain.right
+    // 80 dB too loud is still worked on, and what cannot be played is silence.
+    let loud = Sample { rate, left: [x * 1.0e4 for x in music(rate, 1.0, 0.0)] }
+    loud.left[20000] = std.f32.INFINITY
+    assert loud.paint_out(area(rate, 0.3, 0.5, 200.0, 900.0, .None)) == .Done && loud.left[15000..20000].all({ x => x.is_finite() })
+}
