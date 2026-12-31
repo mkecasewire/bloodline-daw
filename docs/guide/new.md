@@ -20,6 +20,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   limiters now come in and go out with the tracks. [Import DAWproject…](app) Read more in [Files](files.md).
 - **Export a WebM recording with your music.** Keep the picture from a screen recording and replace the sound with your mix.
   [Export the video with the music…](app) Read more in [Export](export.md).
+- **Check your microphone before recording.** Take ten seconds to hear your input and spot hum, noise,
+  leaks and level problems. [Check microphone](app) Read more in [Recording](recording.md).
 - **See that your Ableton track is loading.** A turning wheel appears as soon as you open a Live set and stays until the song is there. It also
   names the recording it is working on. [Import from Ableton…](app) Read more in [From Ableton Live](ableton.md).
 - **Turn several tracks together.** Drag volume, pan, send or headers of chosen tracks together (hold **Alt** for one), arm them with **R**, select with **Shift+Left/Right** in the mixer, and spread pans with **Even spread**. Read more in [Mixing](mixing.md).

@@ -624,7 +624,8 @@ export function createRecorder({ context, onLevel, onProblem, onSolved = () => {
     input?.monitor?.gain.setTargetAtTime(on ? 1 : 0, context.currentTime, 0.01)
   }
 
-  async function playTest() {
+  // With an input selection, keep ten seconds for a microphone check. Neither test goes to rescue storage.
+  async function playTest(use, signal) {
     const sound = testSound(rate)
     const buffer = new AudioBuffer({ length: sound.length, sampleRate: rate })
     buffer.copyToChannel(sound, 0)
@@ -632,13 +633,44 @@ export function createRecorder({ context, onLevel, onProblem, onSolved = () => {
     const source = new AudioBufferSourceNode(context, { buffer })
     source.connect(context.destination)
     source.start(from / rate)
-    begin(from)
+    begin(from, null, use)
     const mine = take
-    end(from + sound.length + Math.ceil(MAX_DELAY_SECONDS * rate))
-    const { channels } = await collect(mine)
-    source.disconnect()
-    if (mine.interrupted || mine.audio.from !== from) return null
-    return findDelay(channels, rate)
+    end(from + (use ? 10 * rate : sound.length + Math.ceil(MAX_DELAY_SECONDS * rate)))
+    const cancel = () => {
+      source.stop()
+      if (!mine.over) cut()
+    }
+    signal?.addEventListener('abort', cancel)
+    try {
+      const { channels } = await collect(mine)
+      if (mine.interrupted || mine.audio.from !== from) return null
+      return channels
+    } finally {
+      signal?.removeEventListener('abort', cancel)
+      source.disconnect()
+    }
+  }
+
+  async function measure(use, signal) {
+    requireReady()
+    if (!input.track) throw Error('Choose an input first.')
+    if (use?.some(channel => channel >= input.channels)) throw Error('Choose an input that is available.')
+    const settings = input.track.getSettings()
+    measuring = true
+    setMonitor(false)
+    try {
+      const channels = await playTest(use, signal)
+      if (use) {
+        if (!channels) throw Error('The microphone check stopped. Check the input and try again.')
+        return { channels, settings, rate }
+      }
+      const frames = channels && findDelay(channels, rate)
+      if (frames === null) throw Error(NOT_HEARD)
+      return frames / rate
+    } finally {
+      measuring = false
+      setMonitor(monitoring)
+    }
   }
 
   return {
@@ -731,20 +763,10 @@ export function createRecorder({ context, onLevel, onProblem, onSolved = () => {
      * seconds, or throws if the sound was not clearly heard. Move recordings earlier by this much. Through the air, it
      * includes about 3 ms for each metre between speaker and microphone.
      */
-    async measureLatency() {
-      requireReady()
-      if (!input.track) throw Error('Choose an input first.')
-      measuring = true
-      setMonitor(false)
-      try {
-        const frames = await playTest()
-        if (frames === null) throw Error(NOT_HEARD)
-        return frames / rate
-      } finally {
-        measuring = false
-        setMonitor(monitoring)
-      }
-    },
+    measureLatency: () => measure(),
+
+    /** Checks the chosen input for ten seconds. Aborting the signal stops the sound and the capture. */
+    checkInput: (use, signal) => measure(use, signal),
   }
 }
 

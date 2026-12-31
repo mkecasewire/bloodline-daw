@@ -73,6 +73,7 @@ import { openStore, savedSampleIds, whyRefused } from './store.js'
 import { createSteps } from './steps.js'
 import { createStretches, stretchRows, workersFor } from './stretches.js'
 import { createSyncPanel } from './sync-panel.js'
+import { openMicCheck } from './mic-check.js'
 import { openTuner } from './tuner-panel.js'
 import { createMidiOut } from './midi-out.js'
 import { breathe, chunks, drainEffects, lend, mixPlan, planBpm, planSamples, pull } from './wasm.js'
@@ -188,6 +189,7 @@ const EFFECT = {
   zoneJob: 243,
   saveZones: 244,
   tuner: 90,
+  micCheck: 271,
   video: 80,
   drumSteps: 121,
   trimClip: 100,
@@ -1426,6 +1428,8 @@ function perform(effect, argument) {
       return enqueue(() => newSong(argument))
     case EFFECT.video: return film.toggle()
     case EFFECT.drumSteps: return steps.open(argument)
+    case EFFECT.micCheck:
+      return openMicCheck(audio.context(), recorder, argument, inputRoutes().find(route => route.track === argument), inputName, runCommand)
     case EFFECT.tuner: return openTuner(audio.context(), settings)
     case EFFECT.checkMix: return startCheck()
     case EFFECT.stopCheck: return stopCheck()
