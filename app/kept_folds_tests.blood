@@ -1,0 +1,19 @@
+/// Folded tracks that come back with the song.
+namespace app;
+
+test "the page is asked to keep folded tracks, but only after it gave back those from before" {
+    let r = Rig.new()
+    let a = r.m.song.project().tracks[0].id
+    r.press_button("Fold A")
+    assert !r.m.effects.any({ x => x.0 == KEEP_FOLDED })
+    r.m.kept_folds = .Some([])
+    r.press_button("Fold B")
+    assert r.m.effects.any({ x => x.0 == KEEP_FOLDED }) && folded_tracks(r.m).len() == 2
+    // As after a reload.
+    let handle = open_surface(1440.0, 900.0, false)
+    let song = r.m.saved()
+    assert app_load(handle, std.bytes.of_str(song))
+    app_use_folded(handle, [a])
+    let out = Vec.filled(1, 0u32)
+    assert app_folded(handle, mut out[0..]) == 1 && out == [a]
+}

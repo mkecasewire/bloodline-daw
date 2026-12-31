@@ -49,7 +49,7 @@ notes in **To do**, credits and kept mixes stay behind.
 2. Click **Listen alone** to hear the incoming tracks or **Listen with the song** to try them in your mix. Click the same button again to stop.
 3. Click a track to leave it out. Click again to include it. A group switches its members together. For a long list, scroll or use **Earlier** and **More**.
 4. If your song has no clips yet and the file has another tempo or other bars, choose **That of the file** or **Mine**. You hear the difference when you listen.
-5. Below **Bring along from the other song**, tick **Parts**, **Lyrics** and **Chords**. They are ticked if your song has none. A tick at **instead of yours** replaces your own. The line that begins with **Stays behind** names what does not come along.
+5. Below **Bring along from the other song**, tick **Parts**, **Lyrics** and **Chords**. They are ticked if your song has none. A tick at **instead of yours** replaces your own. If your song has no clips and no key or tuning of its own, **Key** and **Tuning** have a tick too. The line that begins with **Stays behind** names what does not come along.
 6. Click **Add to song**. The new tracks appear below yours. **Undo** removes them together with all they brought.
 
 Into a song without clips, the key and the tuning come along too, if yours has none.
