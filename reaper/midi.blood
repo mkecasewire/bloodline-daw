@@ -1,0 +1,120 @@
+/// The events of MIDI items.
+namespace reaper
+
+/// The notes and controllers of a MIDI item. Items of one pool share them. Times are in quarter notes of the item's own content.
+pub struct Score {
+    /// Where its content ends, and begins again in an item that loops.
+    pub length: f64 = 0.0
+    pub notes: Vec<Note> = []
+    pub controls: Vec<Control> = []
+    /// The tempo that it keeps, if it ignores that of the project.
+    pub bpm: Option<f64> = .None
+    priv pool: str = ""
+    priv ticks: f64 = 960.0
+    priv at: f64 = 0.0
+    priv held: Vec<u64> = []
+}
+
+/// A note. One that is `off` stays silent. `channel` counts from 0.
+@derive(Copy, Eq, Show)
+pub struct Note { pub start: f64, pub length: f64, pub key: u8, pub velocity: u8, pub channel: u8, pub off: bool }
+
+/// What a controller changes to: `number` is that of MIDI, or one of `BEND`, `PRESSURE` and `PROGRAM`. The value goes from 0 to 127,
+/// or from -8192 to 8191 for the wheel that bends.
+@derive(Copy, Eq, Show)
+pub struct Control { pub at: f64, pub channel: u8, pub number: u32, pub value: f64 }
+
+/// The pitch wheel as a `Control`.
+pub const BEND: u32 = 128
+/// The pressure on all keys as a `Control`.
+pub const PRESSURE: u32 = 129
+/// The choice of a sound as a `Control`.
+pub const PROGRAM: u32 = 130
+
+/// A MIDI item. `start` and `length` are in quarter notes of the project; `offset` counts in those of its score, of which
+/// `rate` pass in one of the project.
+pub struct Part {
+    pub name: str
+    pub score: u64
+    pub start: f64
+    pub length: f64
+    pub offset: f64
+    pub rate: f64
+    pub loops: bool
+    pub mute: bool
+    pub colour: u32
+}
+
+priv const MAX_EVENTS: u64 = 500000
+
+priv fn hex(f: [str], at: u64) -> u32 fails { Refused } {
+    if at >= f.len || f[at].len() > 2 { fail refuse("invalid MIDI event") }
+    std.num.parse_u64_radix(f[at], 16).to_u32() catch { _ => fail refuse("invalid MIDI event") }
+}
+
+// A line of the block that holds the events.
+fn Score.line(mut s: Score, f: [str], mut events: u64, mut set: Set) fails { Refused } {
+    match f[0] {
+        "HASDATA" => if f.len > 2 {
+            s.ticks = number(f, 2)?
+            if s.ticks < 1.0 || s.ticks > 1.0e6 { fail refuse("invalid length of MIDI ticks") }
+        }
+        "POOLEDEVTS" => if f.len > 1 { s.pool = f[1].clone() }
+        "IGNTEMPO" => if whole(f, 1)? != 0 {
+            let bpm = number(f, 2)?
+            if bpm <= 0.0 || bpm > 1000.0 { fail refuse("invalid tempo of a MIDI item") }
+            s.bpm = .Some(bpm)
+        }
+        // A message or a text, whose block is not read. Its time counts.
+        "<X" | "<x" | "<Xm" | "<xm" => {
+            s.pass(f)?
+            omit(mut set, "Text, notation and system messages in MIDI items.")
+        }
+        "E" | "e" | "Em" | "em" => {
+            events += 1
+            if events > MAX_EVENTS { fail refuse("more than $MAX_EVENTS MIDI events") }
+            s.pass(f)?
+            let status = hex(f, 2)?
+            if status < 128 || status > 255 { fail refuse("invalid MIDI event") }
+            let (a, b) = (hex(f, 3)? & 127, if f.len > 4 { hex(f, 4)? & 127 } else { 0 })
+            s.event(f[0].len() > 1, (status >> 4), (status & 15).to_u8(), a, b)
+        }
+        _ => ()
+    }
+}
+
+// The first number of an event says how many ticks after the one before it comes.
+fn Score.pass(mut s: Score, f: [str]) fails { Refused } {
+    let ticks = number(f, 1)?
+    if ticks < 0.0 { fail refuse("a MIDI event goes back in time") }
+    s.at = std.f64.min(s.at + ticks / s.ticks, 1.0e6)
+    s.length = s.at
+}
+
+fn Score.event(mut s: Score, off: bool, kind: u32, channel: u8, a: u32, b: u32) {
+    if kind == 9 && b > 0 {
+        s.held.push(s.notes.len())
+        s.notes.push(Note { start: s.at, length: -1.0, key: a.to_u8(), velocity: b.to_u8(), channel, off })
+    } else if kind == 8 || kind == 9 {
+        // The first of two that sound on one key ends first.
+        if s.held.find_index({ i => s.notes[i].key == a.to_u8() && s.notes[i].channel == channel }) is .Some(k) {
+            let i = s.held[k]
+            s.notes[i].length = s.at - s.notes[i].start
+            let _ = s.held.remove(k) ?? 0
+        }
+    } else if !off {
+        match kind {
+            // The file ends a score with this one, at its end.
+            11 => if a != 123 { s.controls.push(Control { at: s.at, channel, number: a, value: b.to_f64() }) }
+            12 => s.controls.push(Control { at: s.at, channel, number: PROGRAM, value: a.to_f64() })
+            13 => s.controls.push(Control { at: s.at, channel, number: PRESSURE, value: a.to_f64() })
+            14 => s.controls.push(Control { at: s.at, channel, number: BEND, value: (a + b * 128).to_f64() - 8192.0 })
+            _ => ()
+        }
+    }
+}
+
+fn Score.finish(mut s: Score) {
+    for i in s.held { s.notes[i].length = std.f64.max(0.0, s.length - s.notes[i].start) }
+    s.held.clear()
+}
