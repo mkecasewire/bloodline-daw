@@ -28,6 +28,22 @@ priv fn sheet_part_name(text: str) -> Option<str> {
     if plain.len() > 2 && plain.starts_with("[") && plain.ends_with("]") && !plain[1..plain.len() - 1].contains("[") && !plain[1..plain.len() - 1].contains("]") { .Some(plain[1..plain.len() - 1].trim()) } else { .None }
 }
 
+// Of the lines that begin on one beat, one has the chords: the first with words, or else the first name of a part, or else the first empty one.
+priv fn has_beat_chords(lines: [session.LyricLine], i: u64) -> bool {
+    let .Some(b) = lines[i].beat else { return false }
+    let own = beat_rank(lines[i].text)
+    for k in 0..lines.len {
+        if k == i { continue }
+        if lines[k].beat is .Some(y) && (y - b).abs() <= 0.000001 {
+            let other = beat_rank(lines[k].text)
+            if other > own || (other == own && k < i) { return false }
+        }
+    }
+    true
+}
+
+priv fn beat_rank(text: str) -> u32 { if text.is_empty() { 0 } else if sheet_part_name(text).is_some() { 1 } else { 2 } }
+
 /// The rows of the sheet, with chords as the song has them.
 pub fn Model.sheet_rows(m: Model) -> Vec<SheetRow> {
     let out: Vec<SheetRow> = []
@@ -54,12 +70,11 @@ pub fn Model.sheet_rows(m: Model) -> Vec<SheetRow> {
             }
             if x.text.is_empty() || name.is_some() {
                 if name is .Some(n) { out.push(SheetRow { head: true, text: n }) }
-                // Without words of another line on this beat, only instruments play here.
-                let alone = for k in 0..lines.len { if k != i && lines[k].beat is .Some(y) && (y - b).abs() <= 0.000001 && !lines[k].text.is_empty() { break false } } else { true }
-                if alone && to > b { m.wordless(mut out, marks, mut used, b, to, false) }
+                // Without words on this beat, only instruments play here.
+                if has_beat_chords(lines, i) && to > b { m.wordless(mut out, marks, mut used, b, to, false) }
                 continue
             }
-            if words.is_empty() && !session.begins_with_another(lines, i) { words = m.chords_over(x.text, b, to, next.is_some()) }
+            if words.is_empty() && has_beat_chords(lines, i) { words = m.chords_over(x.text, b, to, next.is_some()) }
         } else if name is .Some(n) {
             out.push(SheetRow { head: true, text: n })
             continue
@@ -72,8 +87,15 @@ pub fn Model.sheet_rows(m: Model) -> Vec<SheetRow> {
 
 priv fn Model.sheet_chord(m: Model, c: session.SongChord) -> str {
     let key = m.song.song_key()
-    let bass = if c.bass == c.root { "" } else { "/${spelled_in(c.bass, key)}" }
-    "${spelled_in(c.root, key)}${session.CHORD_KINDS[c.kind.to_u64()]}$bass"
+    let kind = session.CHORD_KINDS[c.kind.to_u64()]
+    let bass = if c.bass == c.root { "" } else { "/${bass_spelled(c.root, c.bass, kind, key)}" }
+    "${spelled_in(c.root, key)}$kind$bass"
+}
+
+// A bass as a tone of its chord, whose name goes on with `rest` after the root: C# under A, also without a key.
+priv fn bass_spelled(root: u32, bass: u32, rest: str, key: Option<session.SongKey>) -> str {
+    let tones: u32 = if rest.starts_with("dim") || rest.starts_with("m7b5") { 0b1001001 } else if rest.starts_with("m") && !rest.starts_with("maj") { 0b10001001 } else { 0b10010001 }
+    chord_spelled(bass_place(chord_place((root % 12).to_i32(), key), ((bass + 12 - root % 12) % 12).to_i32(), tones))
 }
 
 // The chords of the song between two beats, each before the letter that is sung then if the time of the line is spread evenly
@@ -143,7 +165,7 @@ pub fn chord_moved(name: str, by: i32, key: Option<session.SongKey>) -> str {
     let steps = ((by % 12 + 12) % 12).to_u32()
     let .Some((root, rest, bass)) = chord_parts(name) else { return name.clone() }
     if steps == 0 { return name.clone() }
-    let low = if bass is .Some(b) { "/${spelled_in((b + steps) % 12, key)}" } else { "" }
+    let low = if bass is .Some(b) { "/${bass_spelled((root + steps) % 12, (b + steps) % 12, rest, key)}" } else { "" }
     let made = "${spelled_in((root + steps) % 12, key)}$rest$low"
     if made.len() <= session.MAX_CHORD_NAME { made } else { name.clone() }
 }

@@ -43,6 +43,20 @@ test "each chord stands before the letter that is sung when it begins" {
     assert text.contains("{comment: Chorus}\n") && text.contains("\n[F]") && !text.contains("e[F]")
 }
 
+test "a name of a part or an empty line on the beat of the words leaves them their chords" {
+    let r = Rig.new()
+    put_chords(mut r, [("C", 0.0, 2.0), ("F", 2.0, 2.0), ("G", 4.0, 4.0)])
+    let next = session.LyricLine { text: "Next", beat: .Some(4.0) }
+    for first in ["[Verse]", ""] {
+        assert r.m.song.set_lyrics([session.LyricLine { text: first.clone(), beat: .Some(0.0) }, session.LyricLine { text: "Boat", beat: .Some(0.0) }, session.LyricLine { text: "(ooh)", beat: .Some(0.0) }, next.clone()])
+        let text = sheet_body(r.m, 0, 0)
+        assert text.contains("[C]Bo[F]at\n(ooh)\n") && text.split("[F]").len() == 2 && text.split("[C]").len() == 2
+    }
+    // Two names without words have the chords once.
+    assert r.m.song.set_lyrics([session.LyricLine { text: "[Intro]", beat: .Some(0.0) }, session.LyricLine { text: "[Riff]", beat: .Some(0.0) }, next])
+    assert sheet_body(r.m, 0, 0).split("[F]").len() == 2
+}
+
 test "a capo and another key change the paper and not the song" {
     let r = sung_verse()
     let before = r.m.song.save()

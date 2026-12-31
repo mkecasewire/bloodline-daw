@@ -251,8 +251,8 @@ priv fn write_words(s: Session) -> str {
     out.to_str()
 }
 
-/// Whether an earlier line begins on the same beat as line `i`.
-pub fn begins_with_another(lines: [LyricLine], i: u64) -> bool {
+// Whether an earlier line begins on the same beat as line `i`.
+priv fn begins_with_another(lines: [LyricLine], i: u64) -> bool {
     let .Some(b) = lines[i].beat else { return false }
     for n in 0..i { if lines[i - 1 - n].beat is .Some(x) { return x >= b - TOUCH } }
     false
