@@ -88,7 +88,7 @@ test "a place is found by a word, repeats while it is heard, and keeps its own l
     assert r.m.builtin.rows.len() == 2 && r.controls("Places").len() == 1 && r.controls("Rain in the woods").len() == 1
     r.click(0, 60.0, row(1.0))
     let index = r.m.preview.sound ?? 0
-    assert r.m.builtin_request(0).contains("\"repeats\":false,\"place\":true") && r.m.builtin_details(index, .None) == "36 seconds, repeats"
+    assert r.m.builtin_request(0).contains("\"repeats\":false,\"place\":true") && r.has_control_value("Rain in the woods", "36 seconds, repeats")
     // 36 seconds are 72 beats at 120 BPM.
     assert r.m.sound_beats(index) == 72.0
     let before = r.m.builtin_request(0)
