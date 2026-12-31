@@ -47,6 +47,7 @@ pub fn Session.duplicate_track(mut s: Session, id: u32) -> Option<u32> {
     for c in mut clips { c.id = new_id(mut s.p) }
     s.p.clips.append_move(move clips)
     copy_columns(mut s.p, old, new)
+    copy_links(mut s.p, old, new)
     if finish(mut s, move before) { .Some(new[0]) } else { .None }
 }
 

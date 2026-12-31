@@ -1,6 +1,7 @@
-// WebCodecs supplies the compressed packets. We keep only these and a small window of stereo PCM.
-import { join, movieChapters, movieTags, opusTags } from './file-tags.js'
-import { breathe } from './wasm.js'
+// WebCodecs supplies the compressed packets of Opus and AAC, and `mp3.wasm` those of MP3. We keep only these and a small
+// window of stereo PCM.
+import { id3, join, movieChapters, movieTags, opusTags } from './file-tags.js'
+import { breathe, instantiate, lend, pull } from './wasm.js'
 
 const utf8 = (s) => new TextEncoder().encode(s)
 const bytes = (...values) => Uint8Array.of(...values)
@@ -286,7 +287,48 @@ async function aacDelay(config, signal) {
   }
 }
 
-/** Returns the formats that actually produce packets in this browser at the default bit rate. */
+let mp3Module
+
+/** An MP3 file with an ID3 tag. Its first frame says how much silence a player must leave out, so that nothing gets a gap. */
+async function mp3(read, frames, rate, channels, bitrate, tags, onProgress, signal) {
+  mp3Module ??= fetch(new URL('./mp3.wasm', import.meta.url)).then(async (response) => {
+    if (!response.ok) throw Error('Could not load the MP3 encoder')
+    return WebAssembly.compile(await response.arrayBuffer())
+  }).catch((error) => {
+    mp3Module = null // the next export may have more luck
+    throw error
+  })
+  const x = instantiate(await mp3Module)
+  signal?.throwIfAborted()
+  const handle = x.mp3_open(rate, channels, bitrate / 1000)
+  if (!handle) throw Error('The MP3 encoder refused these settings')
+  const parts = []
+  const take = () => {
+    const data = pull(x, Uint8Array, (ptr, length) => x.mp3_take(handle, ptr, length))
+    if (data.length) parts.push(data)
+  }
+  try {
+    const n = 8 * 1152
+    for (let at = 0; at < frames; at += n) {
+      const length = Math.min(n, frames - at)
+      const data = read(at, n, length)
+      const sides = [data.subarray(0, length), channels === 2 ? data.subarray(n, n + length) : new Float32Array(0)]
+      if (!lend(x, sides, (...slices) => x.mp3_write(handle, ...slices))) throw Error('The MP3 encoder refused an audio block')
+      take()
+      onProgress(at / frames * 0.95)
+      await breathe()
+      signal?.throwIfAborted()
+    }
+    if (!x.mp3_finish(handle)) throw Error('The MP3 encoder could not finish the file')
+    take()
+    const head = pull(x, Uint8Array, (ptr, length) => x.mp3_head(handle, ptr, length))
+    return new Blob([id3(tags) ?? new Uint8Array(0), head, ...parts], { type: 'audio/mpeg' })
+  } finally {
+    x.mp3_close(handle)
+  }
+}
+
+/** Returns the formats of WebCodecs that actually produce packets in this browser at the default bit rate. */
 export async function available() {
   const silence = new Float32Array(1024)
   const mix = { blocks: [[silence, silence]], frames: silence.length, peak: 0 }
@@ -305,8 +347,8 @@ export async function available() {
 /** Encode a stereo renderMix result. Bit rate is in bits per second, progress runs from 0 to 1. */
 export async function encode(mix, rate, { format, bitrate = 128000, title = '', tags = { title } }, onProgress = () => {}, signal) {
   signal?.throwIfAborted()
-  if (format !== 'opus' && format !== 'aac') throw Error('Choose Opus or AAC')
-  if (typeof AudioEncoder === 'undefined') throw Error('This browser cannot encode compressed audio')
+  if (format !== 'mp3' && format !== 'opus' && format !== 'aac') throw Error('Choose MP3, Opus or AAC')
+  if (format !== 'mp3' && typeof AudioEncoder === 'undefined') throw Error('This browser cannot encode compressed audio')
   if (!Number.isInteger(rate) || rate < 8000 || rate > 192000 || !Number.isSafeInteger(mix.frames) ||
       mix.frames <= 0 || !Number.isFinite(mix.peak)) throw Error('Invalid mix or sample rate')
   if (mix.blocks.some(([left, right]) => !left.length || left.length !== right.length) ||
@@ -316,6 +358,14 @@ export async function encode(mix, rate, { format, bitrate = 128000, title = '', 
   const codec = opus ? { codec: 'opus', opus: { format: 'opus', frameDuration: 20000 } }
     : { codec: 'mp4a.40.2', aac: { format: 'aac' } }
   const channels = mix.mono ? 1 : 2
+  if (format === 'mp3') {
+    const sampleRate = rate === 44100 ? 44100 : 48000
+    const frames = Math.max(1, Math.round((mix.frames * sampleRate) / rate))
+    const file = await mp3(reader(mix, rate, sampleRate), frames, sampleRate, channels, bitrate, described(tags), onProgress, signal)
+    onProgress(1)
+    signal?.throwIfAborted()
+    return file
+  }
   const config = { ...codec, sampleRate: 48000, numberOfChannels: channels, bitrate }
   if (!opus && rate === 44100 && (await AudioEncoder.isConfigSupported({ ...config, sampleRate: rate })).supported) {
     config.sampleRate = rate
