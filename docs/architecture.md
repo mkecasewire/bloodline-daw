@@ -1960,7 +1960,7 @@ app_lost_needs(h, mut out: [u8]) -> u32          the files and sources that the 
 app_lost_build(h, ids: [u32]) -> bool            puts found audio in: one sample per source of the last `app_lost_needs`, 0 where there is none; false if a track is frozen
 app_live_report(h, mut out: [u8]) -> u32         what became of the last set as JSON: `notice`, `came`, `changed`, `left_out`; for tools/live_sets.mjs
 app_finish(h, state: u32, values: [f64], text: [u8]) -> bool    finishing the mix: 0 no result, text says why; 1 mixing and 2 working, with the part done; 3 done, with the numbers of `master_report`; 4 a file was written, with 1 if its peaks are over the limit; false if the app did not ask
-app_finish_file(h, mut out: [u8]) -> u32         JSON of the format, bit rate and details for the file of effect `150`; writes only if `out` holds it
+app_finish_file(h, mut out: [u8]) -> u32         JSON of the format, bits, bit rate and details for the file of effect `150`; writes only if `out` holds it
 app_tracks_json(h, mut out: [u8]) -> u32         tracks to put into a file (effect 144) or to add (146); bytes needed
 app_tracks_open(h, name: [u8], json: [u8], audio: [u32]) -> bool     previews a file's tracks; `audio` lists the recordings that came with it
 app_tracks_audio(h, mut out: [u32]) -> u32       pairs of a sample id in the plan and one in the previewed file; numbers needed
@@ -3018,9 +3018,10 @@ is longer, it clears space like `trim_end`. Other clips can still play the origi
 
 `app/tool_parts.blood` lets "Clean up…" and "Correct pitch…" work on several clips and on best takes. `choose_parts` lists the recordings of the
 clips. Each is worked on once: all of it if a clip has takes, else from 1 s before its first to 1 s after its last chosen clip. The request then has
-`part: { from, dur, name }`, and the worker gets that range as `offset` and `dur`. It must return audio of the same length. Before and After still
+`part: { from, dur, name, others }`, and the worker gets that range as `offset` and `dur`. It must return audio of the same length. Before and After still
 play one clip, and messages begin with `name`. After Apply the app keeps each result of `app_clip_replace` and asks for the next recording. The last
-one calls `Session.use_recordings`, which moves all clips in one undo step. If a recording fails or a clip changed, the results are dropped.
+one calls `Session.use_recordings`, which moves all clips in one undo step. If there are `others` and a worker sends `{ error, nothing: true }`,
+the host gives the recording itself back: its clips are left out and named at the end. If a recording fails or a clip changed, the results are dropped.
 
 ## Templates
 
