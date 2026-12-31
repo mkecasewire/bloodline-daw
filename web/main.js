@@ -199,6 +199,7 @@ const EFFECT = {
   finish: 148,
   listenFinished: 149,
   finishedFile: 150,
+  references: 259,
   match: 165,
   listenMatch: 166,
   matchControl: 167,
@@ -538,7 +539,10 @@ const audio = createAudio({
     if (!audio.running()) problems.playing(false)
     sendHostState()
   },
-  onEngineError: error => problems.notice('engine', error),
+  onEngineError(error) {
+    matcher.resetReferences()
+    problems.notice('engine', error)
+  },
   onRenew: renewed,
 })
 const harmonies = createHarmonies({
@@ -738,14 +742,20 @@ const matcher = createMatch({
   sample: async (id) => pluginTracks.sample(id) ?? store.sample(id),
   readPlan: finishedPlan,
   send: sendMatch,
+  monitor: audio.reference,
+  references(state) {
+    const data = new TextEncoder().encode(JSON.stringify(state))
+    lend(ui.exports, [data], (...slice) => ui.exports.app_references(ui.handle, ...slice))
+    ui.wake()
+  },
   position: () => songPosition,
-  pickFile: () => new Promise((resolve) => {
-    const input = Object.assign(document.createElement('input'), { type: 'file', accept: 'audio/*' })
-    input.onchange = () => resolve(input.files?.[0] ?? null)
+  pickFile: (multiple = false) => new Promise((resolve) => {
+    const input = Object.assign(document.createElement('input'), { type: 'file', accept: 'audio/*', multiple })
+    input.onchange = () => resolve(multiple ? input.files : input.files?.[0] ?? null)
     input.oncancel = () => resolve(null)
     input.click()
   }),
-  decodeAudio: (bytes, name) => audio.decode(new Blob([bytes], { name })),
+  decodeAudio: audio.decode,
   report: show,
 })
 const mySounds = createMySounds({
@@ -1461,6 +1471,8 @@ function perform(effect, argument) {
     case EFFECT.listenFinished:
     case EFFECT.finishedFile:
       return finish.perform(effect, argument)
+    case EFFECT.references:
+      return matcher.references(argument)
     case EFFECT.match:
       saveNow()
       return matcher.perform(effect, argument)
@@ -1593,6 +1605,7 @@ const AGAIN = 'The audio device stopped, so Bloodline opened it again. Press Shi
 
 /** There is a new output. The recorder belongs to the old one. */
 function renewed() {
+  matcher.resetReferences()
   recorder?.interrupt('Recording stopped because the audio device stopped.')
   recorder?.song(0)
   recorder?.close()
@@ -3703,6 +3716,7 @@ async function switchSong(enter) {
     if (store.writable()) session.close()
     audio.stop()
     audio.seek(0)
+    matcher.resetReferences()
     beats.adapt(-1)
     cancelAlign()
     clipJobs.perform(68, 0, audio.preview) // Cancel prepared audio before sample IDs change.

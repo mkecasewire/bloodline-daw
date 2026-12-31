@@ -706,3 +706,22 @@ test('an export has the room from its first frame', async () => {
   assert.ok(full.some((x) => Math.abs(x) > 0.1))
   assert.deepEqual(half.slice(0, 4096), full.slice(0, 4096).map((x) => x / 2))
 })
+
+test('the reference replaces only the speakers, leaving Main and its recording bit for bit unchanged', () => {
+  const p = loaded()
+  p.send({ type: 'outlets', sources: [{ track: 0, after: true }], later: 0 })
+  p.send({ type: 'play', at: 0, seq: 1 })
+  const settings = { channels: [new Float32Array(RATE).fill(-0.25)], lufs: -18, band: 0, delay: 0, hearing: true }
+  p.send({ type: 'reference', settings })
+  const stereo = () => [new Float32Array(BLOCK), new Float32Array(BLOCK)]
+  const speakers = stereo()
+  const recorded = stereo()
+  for (let i = 0; i < 20; i++) p.made.process([[]], [speakers, recorded])
+  assert.ok(speakers.every(side => side.every(value => value === -0.25)))
+  const dry = new Float32Array(BLOCK).fill(0.5)
+  assert.deepEqual(recorded, [dry, dry])
+  assert.deepEqual([p.made.engine.left, p.made.engine.right], [dry, dry])
+  p.send({ type: 'reference', settings: null })
+  p.made.process([[]], [speakers, recorded])
+  assert.deepEqual(speakers, recorded)
+})
