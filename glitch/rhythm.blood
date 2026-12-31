@@ -23,6 +23,11 @@ priv fn filter_sample(mut filter: audio.CytomicSvf, input: f32, hz: f32, rate: f
     filter.set_params_at_sr(hz, 0.70710678, rate)
     let (low, high) = filter.step_lp_hp(input)
     filter.flush_denorm()
+    // Above 72,000 Hz a share of the high pass takes the top away as at 48,000 Hz, where nothing is left at half the rate.
+    if rate >= 72_000.0 {
+        let g = std.f32.tan(std.f32.PI * hz / rate) / std.f32.tan(std.f32.PI * 24_000.0 / rate)
+        low += g * g * std.f32.max(0.0, 1.0 - 2.5 * g * g) * high
+    }
     low * (1.0 - mix) + high * mix
 }
 

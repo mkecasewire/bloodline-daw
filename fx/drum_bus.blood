@@ -144,7 +144,7 @@ priv fn new_drum_bus(rate: f64) -> DrumBus {
     let low = svf64_new()
     svf64_tune(mut low, rate, DB_KICK_HZ, SAT_TONE_Q)
     let damp = svf64_new()
-    svf64_tune(mut damp, rate, catalog.DB_DAMP_OFF, SAT_TONE_Q)
+    svf64_tune_low(mut damp, rate, catalog.DB_DAMP_OFF, SAT_TONE_Q)
     let root = std.f64.sqrt(1.0 + DB_WARM_BIAS * DB_WARM_BIAS)
     DrumBus {
         rate
@@ -232,8 +232,8 @@ priv fn DrumBus.find_squeeze(mut u: DrumBus) {
 }
 
 priv fn DrumBus.tune_damp(mut u: DrumBus) {
-    svf64_tune(mut u.damp[0], u.rate, u.damp_hz.now, SAT_TONE_Q)
-    svf64_tune(mut u.damp[1], u.rate, u.damp_hz.now, SAT_TONE_Q)
+    svf64_tune_low(mut u.damp[0], u.rate, u.damp_hz.now, SAT_TONE_Q)
+    svf64_tune_low(mut u.damp[1], u.rate, u.damp_hz.now, SAT_TONE_Q)
 }
 
 @budget(max_heap_allocs: 0)
@@ -516,7 +516,7 @@ priv fn drum_bus_process(mut u: DrumBus, mut left: [f32], mut right: [f32]) {
         for c in 0..2u64 {
             let y = into[c] * last
             // While it is off it runs along, so that it can come in without a jump.
-            let (damped, _, _) = svf64_step(mut u.damp[c], y)
+            let damped = svf64_step_low(mut u.damp[c], y)
             y = if open == 1.0 { y } else { damped + open * (y - damped) }
             wet[c] = settle_f64((y + ring) * output).to_f32()
         }

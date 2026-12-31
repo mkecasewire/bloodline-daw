@@ -235,6 +235,8 @@ struct Tone4 {
     parts: [audio.CytomicSvf; 4] = [audio.CytomicSvf {}; 4]
     mode: audio.SvfMode = .LowPass
     steep: bool = false
+    /// What a low pass takes along of the high pass at a fine rate.
+    top: f32 = 0.0
 }
 
 /// `kind` is 0 low pass, 1 band pass, 2 high pass, 3 notch.
@@ -246,6 +248,7 @@ fn Tone4.new(kind: f64, steep: f64) -> Tone4 {
 fn Tone4.aim(mut t: Tone4, hz: f32, q: f32, rate: f32, wide: bool) {
     t.parts[0].set_params_at_sr(hz, if t.steep { q * 0.7654 } else { q }, rate)
     if t.steep { t.parts[1].set_params_at_sr(hz, 1.3066, rate) }
+    t.top = if t.mode == .LowPass { low_pass_top(hz.to_f64(), rate.to_f64()) } else { 0.0 }
     if !wide { return }
     for i in 0..2 {
         let p = t.parts[i]
@@ -259,8 +262,19 @@ fn Tone4.split(mut t: Tone4) {
     t.parts[3] = t.parts[1]
 }
 
+/// A step of a low pass with a share `top` of the high pass.
+@inline
+fn low_with_top(mut f: audio.CytomicSvf, x: f32, top: f32) -> f32 {
+    let (low, high) = f.step_lp_hp(x)
+    low + top * high
+}
+
 @inline
 fn Tone4.step(mut t: Tone4, side: u64, x: f32) -> f32 {
+    if t.top > 0.0 {
+        let y = low_with_top(mut t.parts[2 * side], x, t.top)
+        return if t.steep { low_with_top(mut t.parts[2 * side + 1], soften(y), t.top) } else { y }
+    }
     let y = t.parts[2 * side].step(t.mode, x)
     if t.steep { t.parts[2 * side + 1].step(t.mode, soften(y)) } else { y }
 }

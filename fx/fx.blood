@@ -175,11 +175,29 @@ pub struct Device {
     priv unit: Unit
     /// No audio has gone through since `new` or `reset`, so settings apply at once instead of gliding.
     priv fresh: bool
+    /// Above 72,000 Hz some kinds are two devices at half the rate, which take turns. For what they do, that is the same sound as at
+    /// 48,000 Hz, up to the last overtone. Then `unit` stands idle.
+    priv pair: Vec<Device> = []
+    priv half_l: Vec<f32> = []
+    priv half_r: Vec<f32> = []
+    priv turn: u64 = 0
 }
+
+// Filters and delays that a finer rate would only move, and grains and spectra, which count in frames.
+priv fn in_turns(kind: u32) -> bool { kind == PHASER || kind == SPACE || kind == SPECTRAL || kind == GRAINS }
 
 /// A device with every parameter at its default, or `.None` for an unknown kind or a rate outside 8000..=192000.
 pub fn Device.new(kind: u32, rate: f32) -> Option<Device> {
     if !(rate >= 8000.0 && rate <= 192_000.0) { return .None }
+    if rate >= 72_000.0 && in_turns(kind) {
+        let .Some(first) = move Device.new(kind, 0.5 * rate) else { return .None }
+        let .Some(second) = move Device.new(kind, 0.5 * rate) else { return .None }
+        let still = Vec.filled(MAX_BLOCK / 2 + 1, 0.0f32)
+        return .Some(Device {
+            kind, unit: .Bitcrusher(new_bitcrusher(8000.0)), fresh: true, pair: [move first, move second]
+            half_l: still.clone(), half_r: move still
+        })
+    }
     let hz = rate.to_f64()
     let unit: Unit = match kind {
         catalog.EQUALISER => .Equaliser(new_equaliser(hz))
@@ -273,6 +291,10 @@ pub fn Device.set(mut d: Device, index: u32, value: f64) -> bool {
     if !standalone(d.kind) {
         let .Some(p) = param(d.kind, index) else { return false }
         if !p.accepts(value) { return false }
+    }
+    if !d.pair.is_empty() {
+        for half in mut d.pair { let _ = half.set(index, value) }
+        return true
     }
     let i = index.to_u64()
     let snap = d.fresh
@@ -490,6 +512,7 @@ pub fn Device.set_seed(mut d: Device, seed: u64) {
 /// Sets the tempo in beats per minute (20..=400) for beat-synced modulation; false with nothing changed if out of range.
 pub fn Device.set_tempo(mut d: Device, bpm: f64) -> bool {
     if !(bpm >= MIN_BPM && bpm <= MAX_BPM) { return false }
+    for half in mut d.pair { let _ = half.set_tempo(bpm) }
     let snap = d.fresh
     match move d.unit {
         .Chorus(u) => {
@@ -559,7 +582,18 @@ pub fn Device.set_tempo(mut d: Device, bpm: f64) -> bool {
 /// Runs the effect in place. Values that are not finite count as silence. Does nothing if the lengths differ or
 /// exceed `MAX_BLOCK`.
 pub fn Device.process(mut d: Device, mut left: [f32], mut right: [f32]) {
-    let (beat, bpm) = match d.unit {
+    if !d.pair.is_empty() {
+        let (beat, bpm) = d.pair[d.turn].place()
+        d.process_at(mut left, mut right, beat, bpm)
+        return
+    }
+    let (beat, bpm) = d.place()
+    d.process_at(mut left, mut right, beat, bpm)
+}
+
+// The beat and tempo that come next when nobody says.
+priv fn Device.place(d: Device) -> (f64, f64) {
+    match d.unit {
         .Glitch(u, tempo) => (u.next_beat(), tempo)
         .Ducker(u) => ducker_place(u)
         .Filter(u) => filter_place(u)
@@ -573,13 +607,16 @@ pub fn Device.process(mut d: Device, mut left: [f32], mut right: [f32]) {
         .Doubler(u) => doubler_place(u)
         _ => (0.0f64, DEFAULT_BPM)
     }
-    d.process_at(mut left, mut right, beat, bpm)
 }
 
 /// Like `process`, with the first frame's beat and tempo for Glitch,, the ducker what keeps to the beat, the step effect and Space, including on seeks and loop wraps.
 pub fn Device.process_at(mut d: Device, mut left: [f32], mut right: [f32], beat: f64, bpm: f64) {
     let n = left.len()
     if right.len() != n || n > MAX_BLOCK || n == 0 { return }
+    if !d.pair.is_empty() {
+        d.take_turns(mut left, mut right, beat, bpm)
+        return
+    }
     let fresh = d.fresh
     d.fresh = false
     for i in 0..n {
@@ -813,6 +850,8 @@ pub fn Device.process_keyed(mut d: Device, mut left: [f32], mut right: [f32], ke
 /// Silences whatever still rings and finishes every glide. The settings stay.
 pub fn Device.reset(mut d: Device) {
     d.fresh = true
+    d.turn = 0
+    for half in mut d.pair { half.reset() }
     match move d.unit {
         .Equaliser(u) => {
             equaliser_reset(mut u)
@@ -1006,8 +1045,28 @@ pub fn Device.reset(mut d: Device) {
     }
 }
 
+// Every other frame goes through the other device of the pair.
+priv fn Device.take_turns(mut d: Device, mut left: [f32], mut right: [f32], beat: f64, bpm: f64) {
+    let n = left.len()
+    for k in 0..2u64 {
+        // The second of them begins with the frame after this one.
+        let count = (n + 1 - k) / 2
+        for i in 0..count {
+            d.half_l[i] = left[2 * i + k]
+            d.half_r[i] = right[2 * i + k]
+        }
+        d.pair[(d.turn + k) % 2].process_at(mut d.half_l[0..count], mut d.half_r[0..count], beat, bpm)
+        for i in 0..count {
+            left[2 * i + k] = d.half_l[i]
+            right[2 * i + k] = d.half_r[i]
+        }
+    }
+    d.turn = (d.turn + n) % 2
+}
+
 /// How many frames late the output is.
 pub fn Device.latency(d: Device) -> u32 {
+    if !d.pair.is_empty() { return 2 * d.pair[0].latency() }
     match d.unit {
         .Limiter(u) => limiter_latency(u)
         .Saturator(u) => saturator_latency(u)

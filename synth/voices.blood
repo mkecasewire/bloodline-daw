@@ -42,7 +42,13 @@ struct Quad {
     noise: simd<u32, 4>
     /// Cycles in a frame, and one over that.
     step: simd<f32, 4>
+    /// The time over which a jump is rounded, a frame or that of one at 48,000 Hz, as a part of the cycle; and one over that.
+    round: simd<f32, 4>
     per_step: simd<f32, 4>
+    /// At a fine rate the lowest two formants take this much of the high pass along, see `low_pass_top`; and their widths over frequencies.
+    fine: bool = false
+    top: [simd<f32, 4>; 2]
+    ring: [simd<f32, 4>; 2]
     /// State of the filters in front of the throat: the tone of the vocal cords and the deep part of the breath.
     dull: simd<f32, 4>
     deep: simd<f32, 4>
@@ -61,7 +67,7 @@ priv fn quiet_quad() -> Quad {
     let none = each(0.0)
     let still = std.simd.u32x4.splat(0)
     Quad {
-        phase: still, speed: still, noise: still, step: none, per_step: none, dull: none, deep: none
+        phase: still, speed: still, noise: still, step: none, round: none, per_step: none, top: [none; 2], ring: [none; 2], dull: none, deep: none
         s1: [none; 5], s2: [none; 5], a: [none; 5], b: [none; 5], c: [none; 5], gain: [none; 2], slope: [none; 2]
     }
 }
@@ -303,7 +309,8 @@ priv fn ChoirVoice.aim(mut v: ChoirVoice, c: Throat, values: Values, n: Note, ju
         let x = v.quads[q]
         x.speed = std.simd.u32x4.from_array(speeds)
         x.step = std.simd.f32x4.from_array(steps)
-        x.per_step = each(1.0) / std.simd.f32x4.max(x.step, each(1.0e-9))
+        x.round = x.step * each(rate_above(c.rate).to_f32())
+        x.per_step = each(1.0) / std.simd.f32x4.max(x.round, each(1.0e-9))
         for side in 0..2 {
             let to = std.simd.f32x4.from_array(gains[side])
             if jump {
@@ -345,6 +352,8 @@ priv fn loudness_in(formants: [f64; 5], widths: [f64; 5], hz: f64, tone: f64, sh
 @inline(always)
 priv fn Quad.shape(mut x: Quad, hz: [f64; 5], throats: simd<f32, 4>, widths: [f64; 5], rate: f32) {
     let pi = std.f32.PI
+    // These lie far below 24,000 Hz, where a filter at 48,000 Hz has two zeros. A little over twice the share of `low_pass_top` stands for both and for the formants above.
+    let fine_top = if rate < 72_000.0 { 0.0f32 } else { 2.3 / std.f32.pow(std.f32.tan(pi * 24_000.0 / rate), 2.0) }
     for f in 0..FORMANTS {
         let place = each(hz[f].to_f32() / rate) * throats
         // High notes open the mouth: singers tune the lowest formant to the note that would be above it (Sundberg, 1987).
@@ -360,6 +369,11 @@ priv fn Quad.shape(mut x: Quad, hz: [f64; 5], throats: simd<f32, 4>, widths: [f6
         x.a[f] = a
         x.b[f] = g * a
         x.c[f] = g * g * a
+        if f < 2 && rate >= 72_000.0 {
+            x.fine = true
+            x.top[f] = g * g * each(fine_top)
+            x.ring[f] = k
+        }
     }
 }
 
@@ -391,7 +405,7 @@ priv fn Quad.sing(mut x: Quad, v: Source, deep: f32, at: u64, frames: u64, mut b
         x.phase = std.simd.u32x4.wrapping_add(x.phase, x.speed)
         let p = std.simd.u32x4.to_f32(x.phase) * each(1.0 / 4_294_967_296.0)
         // The change of the flow through the vocal cords: 2x - 3x² while they are open. They shut with a jump from -1 to 0,
-        // which is rounded over the frame on each side.
+        // which is rounded over a frame on each side.
         let t = p * per_open
         let shut = (p - open) * x.per_step
         let edge = std.simd.f32x4.max(none, one - std.simd.f32x4.abs(shut))
@@ -399,7 +413,7 @@ priv fn Quad.sing(mut x: Quad, v: Source, deep: f32, at: u64, frames: u64, mut b
         let bare = std.simd.f32x4.select(t < one, t * (each(2.0) - each(3.0) * t) + round, none - round)
         // The same for its corners, where it opens and where it shuts.
         let begun = std.simd.f32x4.max(none, one - std.simd.f32x4.min(p, one - p) * x.per_step)
-        let flow = bare + x.step * per_open * (begun * begun * begun * each(1.0 / 3.0) + edge * edge * edge * each(2.0 / 3.0))
+        let flow = bare + x.round * per_open * (begun * begun * begun * each(1.0 / 3.0) + edge * edge * edge * each(2.0 / 3.0))
         x.dull = x.dull + tone * (flow - x.dull)
         // Breath rushes most while they are open.
         x.noise = next_noise(x.noise)
@@ -413,6 +427,7 @@ priv fn Quad.sing(mut x: Quad, v: Source, deep: f32, at: u64, frames: u64, mut b
             let low = x.s2[f] + x.b[f] * x.s1[f] + x.c[f] * d
             x.s1[f] = band + band - x.s1[f]
             x.s2[f] = low + low - x.s2[f]
+            if x.fine && f < 2 { low = low + x.top[f] * (y - x.ring[f] * band - low) }
             // The highest three only add their peak. A real throat has many more above them, which hold the level up there.
             y = if f == 0 { low } else if f == 1 { low + each(0.35) * band } else { y + band }
         }
