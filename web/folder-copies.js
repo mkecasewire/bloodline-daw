@@ -1,6 +1,7 @@
 // Copies of the open song in a folder of the computer, and a reminder where a browser cannot write to one. See "Copies in a
 // folder" in docs/architecture.md.
 import { archive, crcUpdate, PROJECT_ENTRY, writeArchive } from './bundle.js'
+import { desktopCopies, wording } from './desktop.js'
 import { whyNotStored, written } from './song-space.js'
 
 // A copy is made after this long without a change, but does not wait longer than that for a pause.
@@ -25,7 +26,7 @@ export const COPIES = { cannot: 0, off: 1, on: 2, ask: 3, failed: 4 }
 
 /** Whether this browser can write to a folder. Renaming matters as much: without it a crash could leave half a file. */
 export const canCopy = (page = globalThis) =>
-  !!(page.showDirectoryPicker && page.FileSystemFileHandle?.prototype.move && page.navigator?.locks && page.indexedDB)
+  !!desktopCopies || !!(page.showDirectoryPicker && page.FileSystemFileHandle?.prototype.move && page.navigator?.locks && page.indexedDB)
 
 /** A recording begins, or the folder changed: the copy is given up and made again later. */
 class Later extends Error {}
@@ -130,7 +131,7 @@ async function copyAt(folder, one) {
  * store. `pick()` resolves to a folder. `tell(state, text)` fills the preferences, with one of COPIES. `warn(text)` shows one
  * sentence and takes it back when empty, and `ask(name)` offers to allow the folder again, or stops offering it without a name.
  */
-export function createFolderCopies({ host, pick, tell, warn, ask, storage = openCopyStore(), locks = navigator.locks, now = Date.now, later = setTimeout, cancel = clearTimeout }) {
+export function createFolderCopies({ host, native = desktopCopies, pick, tell, warn, ask, storage = openCopyStore(), locks = navigator.locks, now = Date.now, later = setTimeout, cancel = clearTimeout }) {
   let on = false
   // Counts the choices of a folder. A copy that began before the last one is given up.
   let choice = 0
@@ -151,7 +152,7 @@ export function createFolderCopies({ host, pick, tell, warn, ask, storage = open
     jobs = result.catch(() => {})
     return result
   }
-  const copies = async () => unstored ?? (await storage.get('copies')) ?? []
+  const copies = async () => native ? (await native('status')).copies : unstored ?? (await storage.get('copies')) ?? []
   async function keep(list) {
     try {
       await storage.set('copies', list)
@@ -225,6 +226,24 @@ export function createFolderCopies({ host, pick, tell, warn, ask, storage = open
     const audio = new Map(samples.filter(({ id }) => !lost.has(id))
       .map(({ id, channels, frames }) => [id, { sides: channels, frames, read: read(id, channels, frames) }]))
     const { entries, totalSize } = archive(PROJECT_ENTRY, json, audio)
+    if (native) {
+      const token = await native('begin', { folder: folder.id, size: totalSize })
+      try {
+        await writeArchive(entries, totalSize, async (data, position) => {
+          if (stop()) throw new Later()
+          const bytes = data instanceof Blob ? new Uint8Array(await data.arrayBuffer()) : data
+          for (let at = 0; at < bytes.length; at += PIECE) {
+            if (stop()) throw new Later()
+            await native('write', { token, position: position + at, bytes: bytes.slice(at, at + PIECE) })
+          }
+        })
+        if (stop()) throw new Later()
+        return await native('finish', { token, song, title, whole: !lost.size, time, stamp: stamp(time) })
+      } catch (error) {
+        await native('abort', { token }).catch(() => {})
+        throw error
+      }
+    }
     const part = `bloodline-${crypto.randomUUID()}.part`
     // A file may have the name of the folder. The copy then lies beside it.
     const place = await homeOf(folder, { inside }, { create: true }).catch((error) => {
@@ -292,16 +311,17 @@ export function createFolderCopies({ host, pick, tell, warn, ask, storage = open
   }
 
   function needAsk(folder) {
-    tell(COPIES.ask, `No new copies: the browser has to be allowed to use\nthe folder “${short(folder.handle.name)}” again.`)
+    tell(COPIES.ask, `No new copies: Bloodline has to be allowed to use\nthe folder “${short(folder.handle.name)}” again.`)
     if (!asked) ask(folder.handle.name)
     asked = true
   }
 
   /** The folder if it can be written to now. */
   async function usable() {
-    const folder = await storage.get('folder')
+    const folder = native ? await native('status') : await storage.get('folder')
     on = !!folder?.on
     if (!on) return void tell(COPIES.off, '')
+    if (native) return { id: folder.id, handle: { name: folder.name } }
     if ((await folder.handle.queryPermission({ mode: 'readwrite' })) === 'granted') return folder
     needAsk(folder)
   }
@@ -318,7 +338,7 @@ export function createFolderCopies({ host, pick, tell, warn, ask, storage = open
       try {
         folder = await usable()
         if (!folder || mine !== choice) return
-        await tidy(folder).catch((error) => console.warn('What a crash left could not be removed yet', error))
+        if (!native) await tidy(folder).catch((error) => console.warn('What a crash left could not be removed yet', error))
         const before = (await copies()).filter((x) => x.folder === folder.id && x.song === (left?.song ?? host.song())).sort((a, b) => b.time - a.time)[0]
         if (before?.size > LARGE && now() - before.time < LARGE_MS) return left ? undefined : wait(before.time + LARGE_MS - now())
         if (!left) {
@@ -345,9 +365,9 @@ export function createFolderCopies({ host, pick, tell, warn, ask, storage = open
           made = await write(folder, song, lost, stop)
         }
         // The file is there and in the list. What is left can wait for the next copy, and another choice has said its own words.
-        if (!stop()) await prune(folder, made, stop)
+        if (!native && !stop()) await prune(folder, made, stop)
         if (mine !== choice) return
-        warn(lost.size ? `The copy of “${song.title}” is without ${lost.size} audio ${lost.size === 1 ? 'file' : 'files'} that this browser has lost. Complete copies from before stay in “${folder.handle.name}”.` : '')
+        warn(lost.size ? `The copy of “${song.title}” is without ${lost.size} audio ${lost.size === 1 ? 'file' : 'files'} that ${native ? 'are missing' : 'this browser has lost'}. Complete copies from before stay in “${folder.handle.name}”.` : '')
         sayOn(folder, made)
       } catch (error) {
         const again = () => {
@@ -373,6 +393,10 @@ export function createFolderCopies({ host, pick, tell, warn, ask, storage = open
   /** Names what went wrong. The song itself is in the browser, and all earlier copies are still there. */
   async function failed(error, folder, song) {
     console.warn('A copy could not be written', error)
+    if (native) {
+      tell(COPIES.failed, `No new copy: ${error.message}.\nYour song is safe in Bloodline.`)
+      return warn(`Your song is safe in Bloodline, but the copy failed because ${error.message}.`)
+    }
     if (!folder) return warn(`The songs are not copied to your folder: ${error.message}.`)
     const allowed = await folder.handle.queryPermission({ mode: 'readwrite' }).catch(() => 'granted')
     if (allowed !== 'granted') return needAsk(folder)
@@ -382,7 +406,7 @@ export function createFolderCopies({ host, pick, tell, warn, ask, storage = open
       : error.name === 'NotAllowedError' || error.name === 'NoModificationAllowedError' ? [`the folder ${place} cannot be written to`, 'Choose another folder.']
       : [`the folder ${place} gave an error (${error.message})`, 'Bloodline tries again.']
     tell(COPIES.failed, `No new copy: ${why[0]}.\n${why[1]}`)
-    warn(`${what} was not copied: ${why[0]}. ${why[1]} The song is still in this browser, and earlier copies stay.`)
+    warn(`${what} was not copied: ${why[0]}. ${why[1]} The song is still ${wording('in this browser', 'saved here')}, and earlier copies stay.`)
   }
 
   /** Makes a copy soon, because the open song may have changed while no copy could be made. */
@@ -401,12 +425,14 @@ export function createFolderCopies({ host, pick, tell, warn, ask, storage = open
 
     /** Lets the person choose the folder. Call it right after a click. */
     async choose() {
-      const handle = await pick()
+      const handle = native ? await native('choose') : await pick()
       if (!handle) return
-      const before = await storage.get('folder')
-      const known = before && (await before.handle.isSameEntry(handle).catch(() => false))
+      if (!native) {
+        const before = await storage.get('folder')
+        const known = before && (await before.handle.isSameEntry(handle).catch(() => false))
+        await storage.set('folder', { id: known ? before.id : crypto.randomUUID(), handle, on: true })
+      }
       choice++
-      await storage.set('folder', { id: known ? before.id : crypto.randomUUID(), handle, on: true })
       on = true
       ask('')
       warn('')
@@ -416,11 +442,35 @@ export function createFolderCopies({ host, pick, tell, warn, ask, storage = open
       await enqueue(() => copy())
     },
 
-    /** The handle of the folder, if there is one. */
-    folder: async () => (await storage.get('folder').catch(() => undefined))?.handle,
+    /** Show the most recent copy of this song in the installed program. */
+    async show(song = host.song()) {
+      if (!await native('show', song)) throw Error('No copy of this song is in the current folder yet.')
+    },
+
+    // Check the bytes too. Another file can have the same name, and the original song can be gone.
+    async original(file) {
+      if (!native) return
+      const possible = (await copies()).filter(copy => copy.name === file.name && copy.size === file.size)
+      if (!possible.length) return
+      const sum = await sumOf(file, () => false)
+      const rows = await host.rows()
+      const found = possible.find(copy => copy.sum === sum && rows.some(row => row.id === copy.song))
+      if (!found) return
+      const choice = await native('opening')
+      if (choice === 0) return found.song
+      if (choice === 2) return null
+    },
+
+    /** The handle of the browser folder, if there is one. */
+    folder: async () => native ? undefined : (await storage.get('folder').catch(() => undefined))?.handle,
 
     /** Asks the browser for the folder again, or tries once more. Call it right after a click. */
     async again() {
+      if (native) {
+        if (!await usable()) return
+        due ??= { since: now(), sure: true }
+        return enqueue(() => copy())
+      }
       const folder = await storage.get('folder')
       if (!folder?.on) return
       if ((await folder.handle.requestPermission({ mode: 'readwrite' })) !== 'granted') return needAsk(folder)
@@ -437,8 +487,11 @@ export function createFolderCopies({ host, pick, tell, warn, ask, storage = open
       on = false
       due = undefined
       cancel(timer)
-      const folder = await storage.get('folder')
-      if (folder) await storage.set('folder', { ...folder, on: false })
+      if (native) await native('stop')
+      else {
+        const folder = await storage.get('folder')
+        if (folder) await storage.set('folder', { ...folder, on: false })
+      }
       ask('')
       warn('')
       tell(COPIES.off, '')

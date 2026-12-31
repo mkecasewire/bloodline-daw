@@ -854,6 +854,8 @@ priv fn command(mut m: Model, move msg: Msg) {
         .FolderCopies { action } => m.use_folder_copies(action)
         .SettingsFile { bring } => m.settings_file(bring)
         .SettingsBack => m.settings_back()
+        .CheckUpdate => m.ask(466, 0.0)
+        .AutoUpdate => m.ask(467, 0.0)
         .StartCompanion => {
             m.menu = .Preferences { page: .Plugins }
             m.ask(PREFERENCES, 0.0)
@@ -883,6 +885,14 @@ priv fn command(mut m: Model, move msg: Msg) {
         }
         _ => ()
     }
+}
+
+/// Another file must wait for the answer to an open question, a preview, or the host taking the file.
+@export("app_file_pending")
+pub fn app_file_pending(handle: u64) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.menu is .OpenFile | .LiveSet | .Reaper || s.model.effects.view_of().any({ e => e.0 == OPEN_FILE })
 }
 
 /// The host has a project file to open. Asks first unless nothing would be lost.

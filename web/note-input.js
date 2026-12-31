@@ -1,5 +1,6 @@
 // Turns MIDI devices and the computer keyboard into note and control events on the audio clock.
 // Makes no sound itself. See createNoteInput() for the interface.
+import { wording } from './desktop.js'
 import { createMpe } from './mpe.js'
 import { outputTimestamp } from './output-time.js'
 
@@ -143,14 +144,14 @@ export function toAudioTime(context, eventMs, nowMs = performance.now()) {
   return fallback
 }
 
-const NO_MIDI = 'This browser does not support MIDI devices. Draw notes in a note clip or play with the computer keyboard.'
+const NO_MIDI = 'MIDI devices are unavailable here. Draw notes in a note clip or play with the computer keyboard.'
 
 /** Explains a Web MIDI failure in plain words for the user. */
 export function explainMidiError(error) {
   switch (error?.name) {
     case 'NotAllowedError':
     case 'SecurityError':
-      return "Bloodline was not allowed to use MIDI devices. Allow MIDI in the browser's settings for this site, then try again."
+      return wording("Bloodline was not allowed to use MIDI devices. Allow MIDI in the browser's settings for this site, then try again.", 'Allow MIDI access for Bloodline, then try again.')
     case 'NotSupportedError':
       return NO_MIDI
     case 'AbortError':

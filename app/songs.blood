@@ -36,12 +36,13 @@ pub struct Songs {
 
 /// Controls of the songs panel.
 pub enum SongAction {
-    Show, Load { id: u64 }, Copy { id: u64 }, Rename { id: u64 }, Type { change: ui.FieldChange }, Save, Ask { id: u64 }, Delete, Cancel, Older, Newer, BackUp
+    Show, Load { id: u64 }, Copy { id: u64 }, Rename { id: u64 }, Type { change: ui.FieldChange }, Save, Ask { id: u64 }, Delete, Cancel, Older, Newer, BackUp, MoveSongs
     Filter { change: ui.FieldChange }, Clear, Take { id: u64 }, Folders { action: FolderAction }
 }
 
 /// Only sends one request at a time, and keeps the open song still until the host answers.
 pub fn Model.on_songs(mut m: Model, move action: SongAction, mut cmds: ui.Cmds<Msg>) {
+    if action is .MoveSongs { m.move_songs_request(); return }
     if action is .BackUp {
         m.menu = .None
         m.ask(BACK_UP, 0.0)
@@ -98,7 +99,7 @@ pub fn Model.on_songs(mut m: Model, move action: SongAction, mut cmds: ui.Cmds<M
         .Delete => if m.songs.asking is .Delete { id } { m.ask_song(DELETE_SONG, id) }
         .Cancel => m.songs.asking = .Nothing
         .Folders { action: asked } => m.on_song_folders(move asked, mut cmds)
-        .Show | .BackUp => ()
+        .Show | .BackUp | .MoveSongs => ()
     }
 }
 
@@ -173,7 +174,7 @@ pub fn app_song_name(handle: u64, mut out: [u8]) -> u32 {
     name.len().to_u32()
 }
 
-priv fn song_row(mut v: ui.View<Msg>, names: NoteNames, x: SongRow, open: bool, state: Songs, place: u64, small: bool) {
+priv fn song_row(mut v: ui.View<Msg>, names: NoteNames, x: SongRow, open: bool, state: Songs, place: u64, small: bool, installed: bool) {
     let asking = state.asking
     let field = state.field
     v.row_ix(x.id, ui.Box { w: .Fill, h: px(50.0), gap: 6.0, align: .Center }) { mut v =>
@@ -199,6 +200,7 @@ priv fn song_row(mut v: ui.View<Msg>, names: NoteNames, x: SongRow, open: bool, 
             }
             if !small { song_grip(mut v, x.id, place, if x.search.unreadable { 0.0 } else { 34.0 }, state.view.held is .Some((id, _)) && id == x.id) }
         }
+        if installed { button(mut v, "folder", "Show in folder", .Plain, 108.0, 24.0, false, Msg.FolderCopies { action: .Show { id: x.id } }) }
         if small {
             // A phone has room for one button.
             if !open { button(mut v, "open", "Open", .Plain, 64.0, 36.0, false, Msg.Song { action: .Load { id: x.id } }) }
@@ -255,7 +257,7 @@ pub fn draw_songs(mut v: ui.View<Msg>, m: Model) {
                         else if state.shown.is_empty() { label(mut v, "none", if state.filter.value.trim().is_empty() { "No songs here." } else { "No songs match your search." }, false) }
                         for at in state.first..std.num.min(state.shown.len(), state.first + SONGS_PER_PAGE) {
                             let i = state.shown[at]
-                            song_row(mut v, m.prefs.notes, list.rows[i], list.rows[i].id == list.open, state, at - state.first, small)
+                            song_row(mut v, m.prefs.notes, list.rows[i], list.rows[i].id == list.open, state, at - state.first, small, m.prefs.copies.installed)
                         }
                     }
                 }
