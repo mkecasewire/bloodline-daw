@@ -68,7 +68,7 @@ priv fn draw_reduced_bar(mut v: ui.View<Msg>, m: Model) {
                 draw_loaded(mut v, m, 48.0, 34.0)
             }
             icon_button(mut v, "stop", tr(lang, "bar.stop_label"), .Stop, .Plain, 40.0, 34.0, false, Msg.Stop)
-            icon_button(mut v, "loop", m.with_key(tr(lang, "bar.loop"), "Ctrl+L"), .Loop, if m.song.project().loop_on { .On } else { .Plain }, 40.0, 34.0, false, Msg.ToggleLoop)
+            icon_button(mut v, "loop", m.with_key(tr(lang, "bar.loop"), "Ctrl+L"), .Loop, if m.song.loops() { .On } else { .Plain }, 40.0, 34.0, false, Msg.ToggleLoop)
             let can = m.song.can_undo()
             icon_button(mut v, "undo", tr(lang, "bar.undo"), .Undo, if can { .Plain } else { .Off }, 40.0, 34.0, false, Msg.Undo)
         }
@@ -155,7 +155,7 @@ priv fn bar_transport(mut v: ui.View<Msg>, m: Model) {
                 draw_loaded(mut v, m, 34.0, 24.0)
             }
             transport_button(mut v, "stop", tr(lang, "bar.stop_label"), .Stop, .Plain, 29.0, 24.0, Msg.Stop)
-            transport_button(mut v, "loop", m.with_key(tr(lang, "bar.loop"), "Ctrl+L"), .Loop, if p.loop_on { .On } else { .Plain }, 29.0, 24.0, Msg.ToggleLoop)
+            transport_button(mut v, "loop", m.with_key(tr(lang, "bar.loop"), "Ctrl+L"), .Loop, if m.song.loops() { .On } else { .Plain }, 29.0, 24.0, Msg.ToggleLoop)
             record_button(mut v, if (m.taking() || m.cell_taking()) { tr(lang, "bar.stop_recording") } else { tr(lang, "bar.record") }, m.taking() || m.cell_taking())
         }
         if m.edit is .Some(e) && e.what is .Position {

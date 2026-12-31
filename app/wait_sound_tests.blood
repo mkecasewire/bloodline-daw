@@ -43,7 +43,7 @@ test "three pieces become three clips one after the other on each armed track, e
     assert asked(mut r) == "2:0"
     let three = pair(mut r, 1.0)
     let kept = r.m.take(three, 0.0, 0.0, 1, 0)
-    r.m.end_wait(kept)
+    r.m.end_sound_wait(kept)
     assert kept && !r.m.taking() && !r.m.wait.on && asked(mut r) == ""
     assert piece_starts(r, a) == "4 12 16" && piece_starts(r, b) == "4 12 16"
     assert !r.m.place_piece(three) && !r.m.hear_piece(true)
@@ -56,7 +56,7 @@ test "pieces become takes of one place in one undo step" {
     // Stopped while nothing was heard: the last one is empty.
     r.m.finish_take()
     let kept = r.m.take([], 0.0, 0.0, 1, 0)
-    r.m.end_wait(kept)
+    r.m.end_sound_wait(kept)
     // A single piece has no takes.
     assert asked(mut r) == "2:0" && piece_starts(r, a) == "4"
 
@@ -69,7 +69,7 @@ test "pieces become takes of one place in one undo step" {
     assert r.m.place_piece(one) && r.m.place_piece(two)
     r.m.finish_take()
     let kept = r.m.take([], 0.0, 0.0, 1, 0)
-    r.m.end_wait(kept)
+    r.m.end_sound_wait(kept)
     assert asked(mut r) == "2:0 452:0" && r.m.whole_pieces().len() == 2
     let all = pair(mut r, 4.0)
     // A recording that is too short changes nothing.

@@ -19,7 +19,7 @@ pub fn Model.silent_song(m: Model, at: f64) -> str {
     if p.clips.is_empty() { return NO_CLIPS }
     if p.master_gain == 0.0 { return MAIN_OFF }
     let from = session.seconds_to_beats(at, p.bpm)
-    let looping = p.loop_on && from < p.loop_end
+    let looping = m.song.loops() && from < p.loop_end
     let first = if looping { std.f64.min(from, p.loop_start) } else { from }
     // The tracks of the clips that are still to come.
     let ahead = [c.track for c in p.clips if c.end(p.bpm) > first && (!looping || c.start < p.loop_end)]

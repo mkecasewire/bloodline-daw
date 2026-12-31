@@ -78,8 +78,9 @@ priv fn lanes_for_cell(p: Project, clip: Clip, track: u32) -> Vec<Lane> {
     out
 }
 
-// Replace only the span of the clip. At both boundaries a jump preserves the song on the other side.
-priv fn place_cell_lanes(mut p: Project, x: CellClip, track: u32, start: f64, end: f64, since: f64) -> bool {
+// Replace only the span of the clip. At both boundaries a jump preserves the song on the other side. `since` counts from the
+// launch, and `into` from the beginning of the round, for a clip that begins in the middle of one.
+priv fn place_cell_lanes(mut p: Project, x: CellClip, track: u32, start: f64, end: f64, since: f64, into: f64 = 0.0) -> bool {
     if x.lanes.is_empty() || end <= start { return true }
     let .Some(i) = track_index(p, track) else { return false }
     for l in x.lanes {
@@ -87,9 +88,9 @@ priv fn place_cell_lanes(mut p: Project, x: CellClip, track: u32, start: f64, en
         let .Some(r) = limits_of(p, id) else { continue }
         let .Some(home) = stored_value(p, id) else { continue }
         let old: Vec<Point> = if lane_index(p.tracks[i].lanes, id) is .Some(j) { p.tracks[i].lanes[j].points.clone() } else { [Point { beat: 0.0, value: home }] }
-        let period = l.period ?? (end - start)
+        let period = l.period ?? (end - start + into)
         let at = start
-        let offset = if l.period.is_some() { std.f64.rem_euclid(since, period) } else { 0.0 }
+        let offset = if l.period.is_some() { std.f64.rem_euclid(since, period) } else { into }
         let xs: Vec<Point> = []
         while at < end - TOUCH {
             let dur = std.f64.min(end - at, period - offset)

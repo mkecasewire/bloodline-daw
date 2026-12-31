@@ -456,7 +456,7 @@ priv fn apply(mut m: Model, d: Drag, t: Touch) {
             }
         }
         .Part { id } => if m.song.marker(id) is .Some(x) {
-            let to = magnet(m, d, [], x.beat + by, 0.0, x.beat, t.alt)
+            let to = m.part_place(std.f64.max(0.0, x.beat + by), t.alt) ?? magnet(m, d, [], x.beat + by, 0.0, x.beat, t.alt)
             let _ = m.song.move_marker(id, std.f64.min(to, session.MAX_BEATS))
         }
         .Head { id } => {

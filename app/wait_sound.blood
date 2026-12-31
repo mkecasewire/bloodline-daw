@@ -136,7 +136,7 @@ priv fn Model.keep_piece(mut m: Model, made: [u32]) -> f64 {
 }
 
 /// After the last piece was placed: has the host make takes of all of them, if they are to be that.
-fn Model.end_wait(mut m: Model, kept: bool) {
+fn Model.end_sound_wait(mut m: Model, kept: bool) {
     if !m.wait.on || m.taking() { return }
     m.wait.on = false
     m.wait.heard = false
