@@ -144,13 +144,15 @@ test "a voice of the piano that is taken away leaves no click, and a key that is
 test "every sound of the piano plays a chord finite and at a useful level" {
     let outliers: Vec<str> = []
     for index in 0..catalog.preset_count(PIANOFORTE) {
-        let i = with_sound(PIANOFORTE, index)
+        let sound = catalog.preset(PIANOFORTE, index) ?? catalog.Preset { name: "", values: [] }
+        let i = make(PIANOFORTE, 48_000.0)
+        for k in 0..sound.values.len() { assert i.set(k.to_u32(), sound.values[k]) }
         for key in [57u32, 60, 64, 69] { assert i.note_on(key, 0.8) }
         let xs = listen_to(mut i, [], 96_000)
         let lufs = audio.measure_lufs(xs, 48_000).integrated_lufs
-        let name = (catalog.preset(PIANOFORTE, index) ?? catalog.Preset { name: "", values: [] }).name.clone()
+        let name = sound.name.clone()
         let _ = dbg("$name: $lufs LUFS, peak ${peak(xs)}")
-        if !(lufs > -24.0 && lufs < -12.0 && peak(xs) < 1.0 && xs.all({ x => x.is_finite() })) { outliers.push(name) }
+        if !(lufs > -21.0 && lufs < -14.0 && peak(xs) < 1.0 && xs.all({ x => x.is_finite() })) { outliers.push(name) }
     }
     assert outliers == []
 }
