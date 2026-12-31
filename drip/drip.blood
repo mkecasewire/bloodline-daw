@@ -121,11 +121,14 @@ priv fn Instrument.shape(mut i: Instrument) {
         for at in [P_CHORUS, P_DRIVE, P_CRUSH, P_WOBBLE, P_ECHO, P_SPACE] { to[at] = 0.0 }
     }
     if i.mono.on == 1 { i.shape_mono(mut to) }
+    i.e.gesture = if small_gesture(i.value(catalog.DRIP_SOUND).to_u32()) { 1.0 + std.f32.min(i.value(catalog.DRIP_RELEASE).to_f32(), 0.0) } else { 0.0 }
+    i.e.tone = i.value(catalog.DRIP_TONE).to_f32()
+    i.e.attack = i.value(catalog.DRIP_ATTACK).to_f32()
     // The voice comes first, because it decides which operators the others set.
     i.e.set(P_VOICE.to_i32(), to[P_VOICE])
     for at in 0..P_COUNT { i.e.set(at.to_i32(), to[at]) }
-    // Values glide only while something sounds, and a slow attack must not begin as the fast one of the sound before.
-    if i.mono.on == 1 && !i.active() { i.e.now = i.e.target }
+    // Nothing moves the knobs while it rests, so the next note would begin with those of the sound before.
+    if !i.active() { i.e.now = i.e.target }
 }
 
 /// Start a key that sounds at `place`, in semitones with 440 Hz at 69. Velocity 0 releases it. `live` says whose wheels it follows.
