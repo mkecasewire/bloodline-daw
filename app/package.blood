@@ -36,6 +36,7 @@ Package {
         Dep { name: "sounds", caps: [.Fs] },
         // Which of its sounds are built.
         Dep { name: "bloodsynth", caps: [.Fs] },
+        // Where its sounds are at home on the keyboard.
         Dep { name: "drip", caps: [.Fs] },
         // How a recording is cut into a wavetable.
         Dep { name: "synth", caps: [.Fs] },

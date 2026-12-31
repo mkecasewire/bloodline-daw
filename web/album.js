@@ -6,6 +6,7 @@ import { Engine } from './engine.js'
 import { zipFiles } from './export-zip.js'
 import { flacTags, wavTags } from './file-tags.js'
 import { fileName } from './stems.js'
+import { toEars } from './to-ears.js'
 import { breathe, chunks, lend, planSamples, pull } from './wasm.js'
 import { encodeFlac, encodeWav, renderMix, resampleChannels } from './wav.js'
 
@@ -244,7 +245,7 @@ export function play(context, pieces, signal) {
   }
   const source = context.createBufferSource()
   source.buffer = buffer
-  source.connect(context.destination)
+  source.connect(toEars(context))
   return new Promise(resolve => {
     const stop = () => source.stop()
     signal.addEventListener('abort', stop)

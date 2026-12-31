@@ -153,8 +153,8 @@ pub fn Session.turn_line(mut s: Session, id: u32) -> bool {
     }
 }
 
-// The points inside a clip's window, with one at an edge where the line goes on beyond it. No more than there were.
-priv fn window_line(c: Clip) -> Vec<LevelPoint> {
+/// The points inside a clip's window, with one at an edge where the line goes on beyond it. No more than there were.
+pub fn window_line(c: Clip) -> Vec<LevelPoint> {
     let end = c.offset + c.dur
     let n = c.line.len()
     if n == 0 { return [] }
