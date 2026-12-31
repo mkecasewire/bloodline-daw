@@ -216,7 +216,7 @@ test('a track with a Split sounds the same frozen, with a limiter in one branch 
   const audio = json.project.tracks[1]
   const [limiter, delay] = audio.effects
   // Three ranges of frequencies, the highest one turned down.
-  const split = { ...delay, id: 150, kind: 49, params: [1, 3, 200, 1500, 8000, ...Array(16).fill(0)] }
+  const split = { ...delay, id: 150, kind: 55, params: [1, 3, 200, 1500, 8000, ...Array(16).fill(0)] }
   split.params[13] = -6
   audio.effects = [split, { ...limiter, branch: 1, params: [-12, 50] }, { ...delay, branch: 3 }]
   assert(app.load(json), 'the app refused the Split')
@@ -540,6 +540,25 @@ test('an export fades the sides of the crossfader, by hand and along its lane', 
   const way = (i) => Math.min(1, ((i + 1) * beats) / 4)
   const led = await sounding(['A', 'B'], { crossfader: { place: 0.5, curve: 'Slow' }, main_lanes: [lane] })
   assert(difference(led, mixed((i) => [1 - way(i), way(i)])) < -90, `the lane is ${difference(led, mixed((i) => [1 - way(i), way(i)]))} dB apart`)
+})
+
+test('an export has the automation of a linked fader on each of its tracks', async () => {
+  const app = song(false)
+  const json = app.json()
+  const tracks = json.project.tracks.filter(({ kind }) => kind === 0).map((track) => ({ ...track, group: 0, sends: [] }))
+  const id = json.project.next_id
+  const points = [{ beat: 0, value: 0 }, { beat: 4, value: 1.5 }]
+  const sounding = (more) => {
+    assert(app.load({ ...json, project: { ...json.project, tracks, next_id: id + 1, ...more } }), 'the app refused the song')
+    return listen(app)
+  }
+  // The same lane on the volume of every track, which are all at one level.
+  const level = tracks[0].gain
+  const linked = await sounding({ tracks: tracks.map((track) => ({ ...track, gain: level })), links: [{ id, name: 'All', colour: 0, tracks: tracks.map((track) => track.id) }], main_lanes: [{ target: id, param: 0, points }] })
+  const lanes = [{ target: 0, param: 0, points: points.map((x) => ({ ...x, value: x.value * level })) }]
+  const single = await sounding({ tracks: tracks.map((track) => ({ ...track, lanes })) })
+  assert(linked.sides[0].some((x) => Math.abs(x) > 0.01), 'nothing is heard')
+  assert(difference(linked, single) < -90, `they are ${difference(linked, single)} dB apart`)
 })
 
 test('a frozen group with sides in it sounds as it did, and still fades', async () => {

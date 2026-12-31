@@ -229,7 +229,7 @@ const EFFECT = {
   limiter: [5, [-12, 100]],
   stereo: [13, [150, 10, 120, 0, 0]],
   // Two ranges of frequencies.
-  split: [49, [1, 2, 200, 3000, 8000, ...Array(16).fill(0)]],
+  split: [55, [1, 2, 200, 3000, 8000, ...Array(16).fill(0)]],
 }
 
 // The pan of the drums, the volume of the bass, its send and that of the group, and the reverb.

@@ -87,6 +87,18 @@ try {
   await until(`document.title === 'Updated Bloodline' && document.querySelector('#access button')`)
   assert.equal(await page.run('caches.keys().then(keys => keys.length)'), 1)
   console.log('The update waited for Reload, then replaced the old cache.')
+
+  // The policy of the page let all of that through, and stops a script that somebody else got into the page.
+  const refused = () => page.log.filter(line => /Content Security Policy/i.test(line))
+  assert.deepEqual(refused(), [])
+  await page.run(`new Promise(done => {
+    document.addEventListener('securitypolicyviolation', done, { once: true })
+    document.body.insertAdjacentHTML('beforeend', '<img hidden src="data:," onerror="window.intruder = true">')
+  }).then(() => true)`)
+  assert.equal(await page.run('window.intruder'), undefined)
+  assert.ok(refused().length)
+  await assert.rejects(page.run(`fetch('https://example.org/')`), /Failed to fetch/)
+  console.log('Nothing that the app needs was refused, and a foreign script was.')
 } finally {
   await page?.close()
   server.close()

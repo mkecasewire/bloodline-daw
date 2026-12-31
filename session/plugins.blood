@@ -522,6 +522,7 @@ pub fn Session.plugin_key_input(s: Session, device: u32, mut out: [f64]) -> u64 
     if !runs(d) { return 0 }
     let song = open_between(s, s.p.clone())
     for t in mut song.tracks { t.solo = false }
+    for l in mut song.links { l.solo = false }
     let renders = [r for r in s.renders if r.cell == 0]
     let t: view Track = s.p.tracks[row]
     let chain: Vec<Device> = if t.plays_frozen(s.p.bpm) { [] } else { track_devices(t) }
@@ -555,6 +556,7 @@ priv fn add_keys(p: Project, track: u32, mut made: Project) -> f64 {
         for x in p.tracks[i].sends { if has(missing, x.to) { t.sends.push(x.clone()) } }
     }
     add_unheard(mut made, FIRST_RENDER + 1, [t.clone() for t in song.tracks if has(missing, t.id)])
+    made.links.append_move(links_among(song, missing, false))
     let end: f64 = 0.0
     for c in song.clips {
         if !has(missing, c.track) { continue }
@@ -628,6 +630,8 @@ priv fn finish_input(s: Session, p: Project, track: u32, known: Vec<Render>, end
         // Its own fader comes after the plugin.
         for t in mut alone.tracks { t.side = if t.id != track && track_index(p, t.id) is .Some(i) { sides[i] } else { .None } }
     }
+    // What feeds a return has its mute already.
+    alone.links = links_among(p, [t.id for t in alone.tracks if t.id != track], kind_of(p, track) != .Some(RETURN))
     let seconds = std.f64.max(end, add_keys(p, track, mut alone)) + RENDER_TAIL_S
     add_note_sources(p, mut alone)
     take_fader(p, mut alone)
