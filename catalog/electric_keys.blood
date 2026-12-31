@@ -1,0 +1,60 @@
+/// Electric keys. The order of the settings is saved with the song.
+namespace catalog
+
+pub const EK_MODEL: u32 = 0
+pub const EK_HAMMER: u32 = 1
+pub const EK_GAP: u32 = 2
+pub const EK_HEIGHT: u32 = 3
+pub const EK_RING: u32 = 4
+pub const EK_DAMP: u32 = 5
+pub const EK_NOISE: u32 = 6
+pub const EK_WEAR: u32 = 7
+pub const EK_TREMOLO: u32 = 8
+pub const EK_RATE: u32 = 9
+pub const EK_DEPTH: u32 = 10
+pub const EK_DRIVE: u32 = 11
+pub const EK_GRIT: u32 = 12
+pub const EK_SPEAKER: u32 = 13
+pub const EK_VELOCITY: u32 = 14
+pub const EK_LEVEL: u32 = 15
+
+pub const EKEYS_PARAMS: [Param; 16] = [
+    Param { name: "Sound", unit: "", min: 0.0, max: 2.0, default: 0.0, whole: true }
+    Param { name: "Hammer", unit: "", min: 0.0, max: 1.0, default: 0.45 }
+    Param { name: "Distance", unit: "", min: 0.0, max: 1.0, default: 0.4 }
+    Param { name: "Height", unit: "", min: 0.0, max: 1.0, default: 0.64 }
+    Param { name: "Ring", unit: "s", min: 0.3, max: 14.0, default: 6.0 }
+    Param { name: "Damping", unit: "s", min: 0.03, max: 1.0, default: 0.19 }
+    Param { name: "Key lift", unit: "", min: 0.0, max: 1.0, default: 0.15 }
+    Param { name: "Detune", unit: "ct", min: 0.0, max: 25.0, default: 0.0 }
+    Param { name: "Tremolo", unit: "", min: 0.0, max: 1.0, default: 0.0, whole: true }
+    Param { name: "Speed", unit: "Hz", min: 0.2, max: 12.0, default: 4.5 }
+    Param { name: "Width", unit: "", min: 0.0, max: 1.0, default: 0.6 }
+    Param { name: "Drive", unit: "", min: 0.0, max: 1.0, default: 0.0, whole: true }
+    Param { name: "Warmth", unit: "", min: 0.0, max: 1.0, default: 0.4 }
+    Param { name: "Speaker", unit: "", min: 0.0, max: 1.0, default: 0.0, whole: true }
+    Param { name: "Velocity", unit: "", min: 0.0, max: 1.0, default: 0.8 }
+    Param { name: "Level", unit: "", min: 0.0, max: 1.0, default: 0.5 }
+]
+
+pub struct ElectricPreset { pub name: str, pub values: [f64; 16] }
+
+// Model, hammer, gap, height, ring, damping, key lift, detune, tremolo, rate, depth, drive, warmth, speaker, velocity, level.
+pub const EKEYS_SOUNDS: [ElectricPreset; 16] = [
+    ElectricPreset { name: "Velvet tines", values: [0.0, 0.35, 0.47, 0.62, 6.0, 0.2, 0.12, 0.0, 0.0, 4.0, 0.5, 0.0, 0.3, 0.0, 0.8, 0.5] }
+    ElectricPreset { name: "Bell tips", values: [0.0, 0.9, 0.42, 0.7, 8.0, 0.28, 0.07, 1.0, 0.0, 3.0, 0.45, 0.0, 0.4, 0.0, 0.8, 0.48] }
+    ElectricPreset { name: "Close and hot", values: [0.0, 0.8, 0.08, 0.86, 4.5, 0.16, 0.25, 2.0, 0.0, 5.0, 0.5, 1.0, 0.8, 1.0, 0.8, 0.44] }
+    ElectricPreset { name: "Slow sway", values: [0.0, 0.4, 0.54, 0.74, 9.0, 0.42, 0.1, 0.0, 1.0, 1.2, 0.85, 0.0, 0.25, 0.0, 0.8, 0.48] }
+    ElectricPreset { name: "Stage tremolo", values: [0.0, 0.62, 0.25, 0.34, 5.0, 0.16, 0.18, 4.0, 1.0, 5.2, 0.75, 1.0, 0.4, 1.0, 0.8, 0.46] }
+    ElectricPreset { name: "Far and soft", values: [0.0, 0.1, 0.96, 0.52, 12.0, 0.7, 0.06, 0.0, 0.0, 0.5, 0.7, 0.0, 0.2, 0.0, 0.8, 0.52] }
+    ElectricPreset { name: "Reed bounce", values: [1.0, 0.58, 0.34, 0.75, 4.4, 0.13, 0.2, 0.0, 0.0, 4.0, 0.6, 0.0, 0.5, 0.0, 0.8, 0.48] }
+    ElectricPreset { name: "Club reeds", values: [1.0, 0.77, 0.23, 0.87, 3.8, 0.18, 0.3, 3.0, 1.0, 4.3, 0.4, 1.0, 0.6, 1.0, 0.8, 0.44] }
+    ElectricPreset { name: "Lopsided reeds", values: [1.0, 0.65, 0.25, 0.1, 5.0, 0.19, 0.4, 12.0, 0.0, 4.0, 0.5, 1.0, 0.4, 1.0, 0.8, 0.46] }
+    ElectricPreset { name: "Rounded reeds", values: [1.0, 0.18, 0.7, 0.52, 7.0, 0.38, 0.1, 1.0, 1.0, 2.0, 0.6, 0.0, 0.3, 1.0, 0.8, 0.52] }
+    ElectricPreset { name: "Pocket amp", values: [1.0, 0.92, 0.1, 0.95, 3.0, 0.09, 0.2, 5.0, 0.0, 4.0, 0.5, 1.0, 1.0, 1.0, 0.8, 0.44] }
+    ElectricPreset { name: "Muted pluck", values: [2.0, 0.47, 0.45, 0.66, 1.0, 0.07, 0.25, 0.0, 0.0, 4.0, 0.5, 0.0, 0.5, 1.0, 0.8, 0.52] }
+    ElectricPreset { name: "Wire and wood", values: [2.0, 0.75, 0.5, 0.4, 4.0, 0.26, 0.45, 2.0, 0.0, 5.0, 0.4, 0.0, 0.4, 0.0, 0.8, 0.48] }
+    ElectricPreset { name: "Sharp strings", values: [2.0, 0.95, 0.18, 0.73, 3.0, 0.09, 0.12, 0.0, 0.0, 4.0, 0.4, 1.0, 0.43, 0.0, 0.8, 0.45] }
+    ElectricPreset { name: "Dancing strings", values: [2.0, 0.63, 0.38, 0.2, 3.8, 0.16, 0.2, 2.0, 1.0, 6.0, 0.82, 0.0, 0.4, 1.0, 0.8, 0.49] }
+    ElectricPreset { name: "Long brass wire", values: [2.0, 0.72, 0.25, 0.84, 10.0, 0.58, 0.14, 6.0, 1.0, 0.65, 0.52, 1.0, 0.48, 0.0, 0.8, 0.46] }
+]
