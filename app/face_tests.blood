@@ -80,3 +80,17 @@ test "a pinned face key takes its own note effects, layers and fingers until rel
     assert app_face_key(h, 1) && app_face_close(h) && app_live_track(h) == b
     assert close_surface(h)
 }
+
+test "the title of an instrument keeps More inside the window at every width, beside the button Window" {
+    let r = instrument_rig(catalog.SYNTH)
+    for w in [960.0f64, 1009.0, 1010.0, 1024.0, 1056.0, 1079.0, 1080.0, 1199.0, 1200.0, 1280.0] {
+        r.m.w = w
+        r.m.h = 720.0
+        r.s = ui.web.Surface.open<Msg>(w.to_f32(), 720.0, false)
+        r.redraw()
+        let more = r.controls("More")
+        assert more.len() == 1 && r.controls("Window").len() == 1 && r.controls("Remove instrument").len() == 1
+        let (x, _, cw, _) = more[0]
+        assert x + cw <= w
+    }
+}
