@@ -1168,10 +1168,12 @@ test('createAudio reads upcoming samples in parallel, and one that is ready does
     }
     addEventListener() {}
     resume() { return Promise.resolve() }
+    createGain() { return { connect() {}, disconnect() {} } }
   }
   globalThis.AudioWorkletNode = class FakeWorkletNode {
-    constructor() {
-      nodeInstance = this
+    constructor(_, name) {
+      // The guard of the previews is a node of its own.
+      if (name === 'bloodline-engine') nodeInstance = this
       this.port = {
         onmessage: null,
         postMessage: (msg, transfer = []) => {
