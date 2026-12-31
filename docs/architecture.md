@@ -909,6 +909,7 @@ Lanes and motions wait in the same way: volume, pan and sends move with the soun
 strip, a setting with the sound that has been through the effects before it, and the main volume with the sound that has been
 through everything (`lateness`, `Moment` in `engine/delays.blood`). Instruments take their lanes at once, because their
 notes begin on time. A level that a motion follows is not delayed. After a stop lanes stay where the song was heard last.
+Motions, and effects that go with the song's beat, go on from where they were, which is ahead of that by the delay.
 
 The delay of a track is part of the same waiting: a later track gets a longer way to its outputs and returns, and for an
 earlier one all others do (`way` and `due` in `engine/delays.blood`). So it holds in exports, stems and frozen tracks too.
