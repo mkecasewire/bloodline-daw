@@ -142,6 +142,8 @@ priv fn prepare_delays(mut m: Mix, old: Mix) {
     let begin = begin_chain(mut m, main, ready[0], begins, done)
     ready[0] = begin + main_first
     m.latency = begin + main_delay
+    m.lead = 0
+    for t in m.plan.tracks { m.lead += std.num.max(0, -t.delay).to_u64() }
     for i in 0..ready.len() { m.buses[i].wait = ready[i] }
     // What goes there comes before those devices.
     ready[0] = begin

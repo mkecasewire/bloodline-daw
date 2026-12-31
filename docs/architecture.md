@@ -910,6 +910,15 @@ strip, a setting with the sound that has been through the effects before it, and
 through everything (`lateness`, `Moment` in `engine/delays.blood`). Instruments take their lanes at once, because their
 notes begin on time. A level that a motion follows is not delayed. After a stop lanes stay where the song was heard last.
 
+What an effect moves by itself (an LFO without tempo, the taps of Width, chance, the windows of a spectrum) counts its own frames
+from when its chain wakes. So that freezing a track with a late effect does not move that moment on other tracks, groups or Main:
+
+- Nothing wakes a chain before the place where playback began has reached it (`lead_in` in `engine/pool.blood`). What comes
+  sooner is only the lead-in of an effect that hears ahead, which a render does not have.
+- When playback begins in the middle of a song, chains that hear other tracks (groups, returns, Main, those with a key) wake exactly then.
+- Once nothing sounds any more after a stop, all effects that ran are reset, so each start from rest is like an export. A held cloud
+  or spectrum stays. A start while effects still ring goes on with them, and freezing during playback moves nothing back.
+
 The delay of a track is part of the same waiting: a later track gets a longer way to its outputs and returns, and for an
 earlier one all others do (`way` and `due` in `engine/delays.blood`). So it holds in exports, stems and frozen tracks too.
 A key moves with the track it is taken from. Where tracks have delays, ordinary tracks do as much of their waiting as they can
