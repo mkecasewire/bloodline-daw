@@ -155,3 +155,13 @@ test "the line of a cell is saved, and one for notes or out of its recording is 
     let notes = s.set_cell_notes(row, 2, "", 4.0, []) ?? 0
     assert s.add_level_point(notes, 1.0, 1.0).is_none()
 }
+
+test "a whole line is set at once, or refused as it is" {
+    let (s, id) = shaped()
+    let line = [LevelPoint { at: 2.0, level: 0.5 }, LevelPoint { at: 4.0, level: 1.5 }]
+    assert s.set_level_line(id, line) && line_of(s, id) == "2.0:0.5 4.0:1.5" && s.undo() && line_of(s, id) == "1.0:1.0 3.0:0.0 5.0:2.0"
+    let old = s.project().to_owned()
+    assert !s.set_level_line(id, [line[1], line[0]]) && !s.set_level_line(id, [LevelPoint { at: 99.0, level: 1.0 }]) && !s.set_level_line(99, line)
+    assert !s.set_level_line(id, [LevelPoint { at: 1.0, level: std.f64.NAN }]) && !s.set_level_line(id, [LevelPoint { at: 1.0 + i.to_f64() / 10.0, level: 1.0 } for i in 0..33u64])
+    assert s.project() == old && s.set_level_line(id, []) && line_of(s, id) == ""
+}

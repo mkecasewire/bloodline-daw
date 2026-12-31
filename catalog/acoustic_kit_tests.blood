@@ -1,0 +1,16 @@
+/// The settings and the starting sounds of the acoustic drums.
+namespace catalog
+
+test "acoustic drums have their number, 34 settings and eighteen different sounds inside the ranges" {
+    assert ACOUSTIC_KIT == 118 && kind_name(ACOUSTIC_KIT) == .Some("Acoustic drums") && sample_count(ACOUSTIC_KIT) == 0
+    assert param_count(ACOUSTIC_KIT) == 34 && param(ACOUSTIC_KIT, 34) is .None && preset_count(ACOUSTIC_KIT) == 18
+    let settings = params(ACOUSTIC_KIT)
+    assert settings[AK_PIECES.to_u64()].name == "Kick tuning" && settings[33].name == "Crash level"
+    assert preset(ACOUSTIC_KIT, 0) is .Some(first) && first.values == [p.default for p in settings]
+    for index in 0..18u32 {
+        let .Some(x) = preset(ACOUSTIC_KIT, index) else { assert false; return }
+        assert x.values.len() == 34
+        for k in 0..34u64 { assert settings[k].accepts(x.values[k]) }
+        for other in 0..index { assert preset(ACOUSTIC_KIT, other) is .Some(y) && y.name != x.name && y.values != x.values }
+    }
+}

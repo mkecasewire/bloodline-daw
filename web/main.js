@@ -148,6 +148,8 @@ const EFFECT = {
   alignStart: 109,
   alignCancel: 110,
   alignDone: 111,
+  ride: 276,
+  stopRide: 277,
   findBeats: 112,
   hearBeats: 113,
   adaptBeats: 114,
@@ -789,6 +791,57 @@ async function startAlign() {
     cancelAlign()
     show(error.message)
     wake()
+  }
+}
+let ride = null
+function stopRide() {
+  ride?.worker?.terminate()
+  ride = null
+}
+/** Measures the clips of "Even out…", or with `whole` its track and the rest of the song. */
+async function startRide(whole) {
+  stopRide()
+  const { exports: x, handle, wake } = ui
+  const mine = (ride = {})
+  function fail(error) {
+    if (ride !== mine) return
+    stopRide()
+    show(error.message || 'Could not listen to the clips.')
+    x.app_ride_progress(handle, -1)
+    wake()
+  }
+  try {
+    const [track, ...clips] = pull(x, Float64Array, (ptr, n) => x.app_ride_clips(handle, ptr, n))
+    const [plan, wasm] = whole ? await Promise.all([finishedPlan(), loadEngine()]) : []
+    if (ride !== mine) return
+    const worker = new Worker(new URL('./ride-worker.js', import.meta.url), { type: 'module' })
+    mine.worker = worker
+    worker.onerror = fail
+    worker.onmessage = async ({ data }) => {
+      if (ride !== mine) return
+      try {
+        if (data.error) throw Error(data.error)
+        if (data.id !== undefined) {
+          const sample = await audio.load(data.id)
+          if (ride === mine) worker.postMessage({ sample })
+        } else if (data.levels) {
+          lend(x, [data.levels], (...args) => x.app_ride_levels(handle, data.clip, ...args))
+          if (data.clip === clips.at(-1)) stopRide()
+        } else if (data.clip) {
+          const sample = await readAlignClip(data.clip)
+          if (ride === mine) worker.postMessage({ sample }, sample.channels.map((channel) => channel.buffer))
+        } else if (data.song) {
+          stopRide()
+          lend(x, [data.song.heard, data.song.others], (...args) => x.app_ride_song(handle, ...args))
+        } else x.app_ride_progress(handle, data.progress)
+        wake()
+      } catch (error) {
+        fail(error)
+      }
+    }
+    worker.postMessage(whole ? { song: { plan, wasm, track, rate: audio.sampleRate() } } : { clips })
+  } catch (error) {
+    fail(error)
   }
 }
 clipJobs.register('cleanup', new URL('./repair-worker.js', import.meta.url))
@@ -1571,6 +1624,8 @@ function perform(effect, argument) {
     case EFFECT.launch:
       return settle(launch())
     case EFFECT.alignStart: return startAlign()
+    case EFFECT.ride: return startRide(argument === 1)
+    case EFFECT.stopRide: return stopRide()
     case EFFECT.alignCancel: return cancelAlign()
     case EFFECT.alignDone: return
     case EFFECT.findBeats: return beats.find(argument)
@@ -3942,6 +3997,7 @@ async function switchSong(enter) {
     matcher.resetReferences()
     beats.adapt(-1)
     cancelAlign()
+    stopRide()
     clipJobs.perform(68, 0, audio.preview) // Cancel prepared audio before sample IDs change.
     audio.preview.select(0)
     stretches.forget()

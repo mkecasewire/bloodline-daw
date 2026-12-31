@@ -1,0 +1,398 @@
+/// Brings the phrases of a voice to one loudness, as somebody at the fader would.
+///
+/// `even_out` lays the pieces of a track on one time line, finds the phrases between the pauses, and gives each piece a level
+/// line of few points. Between phrases the line never lifts what is there: a pause, a breath or noise.
+namespace ride
+
+/// What a clip plays.
+pub struct Piece {
+    /// When it starts, in seconds of the song.
+    pub start: f64
+    /// Seconds of the recording in one second of the song.
+    pub pace: f64 = 1.0
+    /// Seconds of the recording it plays.
+    pub dur: f64
+    pub gain: f64 = 1.0
+    /// How loud that part of the recording is, a level in dB for every `BLOCK_S` of it.
+    pub levels: Vec<f32>
+    /// The level line it has: seconds of the recording from where the clip begins, and a linear level.
+    pub line: Vec<(f64, f64)> = []
+}
+
+/// What the person wants.
+@derive(Copy, Eq)
+pub struct Wish {
+    /// How much of the difference to take away, from 0 to 1.
+    pub close: f64 = 0.8
+    /// About how many seconds share one level in a long phrase.
+    pub hold: f64 = 4.0
+    /// The most a phrase is raised or lowered, in dB.
+    pub most: f64 = 6.0
+    /// How many dB the voice should be above the other tracks. None leaves the others alone.
+    pub above: Option<f64> = .None
+    /// Whether a line that a clip has stays, with the new one on top of it.
+    pub keep: bool = false
+    /// The most points a line may have. A piece that needs more is to be cut.
+    pub points: u64 = 32
+}
+
+/// A phrase, or a part of a long one.
+@derive(Copy)
+pub struct Part {
+    pub from: f64
+    pub to: f64
+    /// Its loudness in dB before.
+    pub level: f64
+    /// By how much the line changes it, in dB.
+    pub gain: f64
+}
+
+/// The lines, and what they do.
+pub struct Ridden {
+    pub parts: Vec<Part>
+    /// For each piece its new line, in the form of `Piece.line`. Empty where nothing changes. It may have more points than it
+    /// may: then `line_within` gives the line between two of its `cuts`.
+    pub lines: Vec<Vec<(f64, f64)>>
+    /// By how many dB the loudest and the quietest part differ, or their distance from the other tracks.
+    pub before: f64
+    pub after: f64
+    /// How far the voice is above the other tracks now, in dB. None without them.
+    pub above: Option<f64>
+    /// For each piece where to cut it, in seconds as in its line.
+    pub cuts: Vec<Vec<f64>>
+}
+
+// Highest level of a point, as in `session`.
+priv const HIGHEST: f64 = 2.0
+// Seconds between two points. `session` needs half of it.
+priv const APART_S: f64 = 0.002
+// Longest stretch of the song that is looked at, in seconds.
+priv const LONGEST_S: f64 = 14400.0
+// Seconds. A shorter gap belongs to the words around it.
+priv const LEAST_PAUSE: f64 = 0.3
+// Seconds. A shorter sound is a click or a breath.
+priv const LEAST_PHRASE: f64 = 0.12
+// What is this short and this much below the loud parts, in dB, is a breath.
+priv const BREATH_S: f64 = 0.6
+priv const BREATH_DB: f64 = 20.0
+// Seconds the line takes from one level to the next, and how far a phrase reaches beyond what is found of it.
+priv const RAMP_S: f64 = 0.1
+priv const LEAD_S: f64 = 0.06
+priv const TAIL_S: f64 = 0.1
+// Neighbours closer than this, in dB, get one level, and so do a small lift and the pause after it.
+priv const SAME_DB: f64 = 0.5
+
+// The pieces side by side in time, as power for every `BLOCK_S` of the song from `zero`. With `lines` as they sound with those.
+priv fn time_line(pieces: [Piece], lines: Option<[Vec<(f64, f64)>]>, zero: f64, count: u64) -> Vec<f64> {
+    let out: Vec<f64> = Vec.filled(count, 0.0)
+    for k in 0..pieces.len() {
+        let p: view Piece = pieces[k]
+        let first = std.f64.ceil((p.start - zero) / BLOCK_S - 0.5).to_u64()
+        for i in first..count {
+            let at = ((i.to_f64() + 0.5) * BLOCK_S + zero - p.start) * p.pace
+            if at >= p.dur { break }
+            let ix = std.f64.floor(std.f64.max(0.0, at) / BLOCK_S).to_u64()
+            if ix >= p.levels.len() { break }
+            let gain = p.gain * (match lines { .Some(xs) => level_at(xs[k], at), .None => 1.0 })
+            out[i] += power_of(p.levels[ix].to_f64()) * gain * gain
+        }
+    }
+    out
+}
+
+// A level goes straight from point to point and holds beyond the ends, as in the engine.
+priv fn level_at(line: [(f64, f64)], at: f64) -> f64 {
+    let n = line.len()
+    if n == 0 { return 1.0 }
+    if at <= line[0].0 { return line[0].1 }
+    // The first point after `at`.
+    let (lo, hi) = (0u64, n)
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if line[mid].0 <= at { lo = mid + 1 } else { hi = mid }
+    }
+    if lo == n { return line[n - 1].1 }
+    let (a, b) = (line[lo - 1], line[lo])
+    a.1 + (b.1 - a.1) * ((at - a.0) / (b.0 - a.0))
+}
+
+// Mean of the blocks around each one, so that a syllable does not end a phrase.
+priv fn smooth(x: [f64], reach: u64) -> Vec<f64> {
+    let sums: Vec<f64> = Vec.with_capacity(x.len() + 1)
+    sums.push(0.0)
+    for i in 0..x.len() { sums.push(sums[i] + x[i]) }
+    [{
+        let (a, b) = (std.u64.saturating_sub(i, reach), std.num.min(x.len(), i + reach + 1))
+        level_of((sums[b] - sums[a]) / (b - a).to_f64())
+    } for i in 0..x.len()]
+}
+
+// The level below which this share of the sound lies. Digital silence does not count.
+priv fn share_below(levels: [f64], share: f64) -> f64 {
+    let bins: Vec<u64> = Vec.filled(400, 0)
+    let all: u64 = 0
+    for x in levels {
+        if x <= -90.0 { continue }
+        bins[std.f64.clamp((x + 90.0) * 2.0, 0.0, 399.0).to_u64()] += 1
+        all += 1
+    }
+    let left = (all.to_f64() * share).to_u64()
+    for i in 0..bins.len() {
+        if left < bins[i] { return i.to_f64() / 2.0 - 90.0 }
+        left -= bins[i]
+    }
+    SILENCE
+}
+
+// Whole blocks from the first of a phrase to the one after its last.
+priv fn phrases(power: [f64]) -> Vec<(u64, u64)> {
+    let levels = smooth(power, 3)
+    let loud = share_below(levels, 0.95)
+    if loud <= -70.0 { return [] }
+    // Above the noise, but never so high that a quiet phrase of a voice without pauses would be missed.
+    let least = std.f64.min(std.f64.max(share_below(levels, 0.1) + 8.0, loud - 35.0), loud - 14.0)
+    let runs: Vec<(u64, u64)> = []
+    let i: u64 = 0
+    while i < levels.len() {
+        if levels[i] < least { i += 1; continue }
+        let from = i
+        while i < levels.len() && levels[i] >= least { i += 1 }
+        // Without what the smoothing added.
+        let (a, b) = (from, i)
+        while a < b && level_of(power[a]) < least { a += 1 }
+        while b > a && level_of(power[b - 1]) < least { b -= 1 }
+        if a == b { continue }
+        let last = runs.len()
+        if last > 0 && (a - runs[last - 1].1).to_f64() * BLOCK_S < LEAST_PAUSE { runs[last - 1].1 = b } else { runs.push((a, b)) }
+    }
+    [(a, b) for (a, b) in runs if {
+        let long = (b - a).to_f64() * BLOCK_S
+        long >= LEAST_PHRASE && !(long < BREATH_S && loudness(power, a, b) < loud - BREATH_DB)
+    }]
+}
+
+// Parts a phrase at its quietest places until every part is about `longest` blocks.
+priv fn divide(levels: [f64], a: u64, b: u64, longest: u64, mut out: Vec<(u64, u64)>) {
+    let n = b - a
+    if n <= longest + longest / 2 { out.push((a, b)); return }
+    let best = a + n / 4
+    for i in a + n / 4..b - n / 4 { if levels[i] < levels[best] { best = i } }
+    divide(levels, a, best, longest, mut out)
+    divide(levels, best, b, longest, mut out)
+}
+
+// Loudness of a part, without its own short gaps.
+priv fn loudness(power: [f64], a: u64, b: u64) -> f64 { level_of(gated(power, power, a, b)) }
+
+// Mean power over the blocks that `by` says are not gaps.
+priv fn gated(power: [f64], by: [f64], a: u64, b: u64) -> f64 {
+    let sum: f64 = 0.0
+    for i in a..b { sum += by[i] }
+    let gate = sum / (b - a).to_f64() / 10.0
+    let (all, count) = (0.0f64, 0u64)
+    for i in a..b { if by[i] >= gate { all += power[i]; count += 1 } }
+    all / std.num.max(count, 1).to_f64()
+}
+
+// The value in the middle, where every part counts by its length.
+priv fn middle(xs: [(f64, f64)]) -> f64 {
+    let sorted = xs.to_vec()
+    sorted.sort_by({ (a: (f64, f64), b: (f64, f64)) -> std.Ordering => if a.0 < b.0 { .Less } else if a.0 > b.0 { .Greater } else { .Equal } })
+    let half: f64 = 0.0
+    for x in xs { half += x.1 / 2.0 }
+    for i in 0..sorted.len() {
+        half -= sorted[i].1
+        // Between the two in the middle.
+        if half.abs() <= 1.0e-9 && i + 1 < sorted.len() { return (sorted[i].0 + sorted[i + 1].0) / 2.0 }
+        if half <= 0.0 { return sorted[i].0 }
+    }
+    0.0
+}
+
+priv fn spread(xs: [f64]) -> f64 {
+    let (low, high) = (std.f64.INFINITY, -std.f64.INFINITY)
+    for x in xs { low = std.f64.min(low, x); high = std.f64.max(high, x) }
+    if high > low { high - low } else { 0.0 }
+}
+
+// Mean loudness of a rendered song between two times. Silence where it has ended.
+priv fn heard_in(levels: [f32], from: f64, to: f64) -> f64 {
+    let a = std.f64.max(0.0, std.f64.floor(from / BLOCK_S)).to_u64()
+    let b = std.num.min(levels.len(), std.f64.max(0.0, std.f64.ceil(to / BLOCK_S)).to_u64())
+    if a >= b { return SILENCE }
+    let power = [power_of(levels[i].to_f64()) for i in a..b]
+    loudness(power, 0, power.len())
+}
+
+/// Finds the phrases of one track and lines that bring them together. `heard` is the track after its effects and faders and
+/// `others` the rest of the song, both as levels from the start of the song; they are only needed for `Wish.above`, and
+/// without them `Ridden.above` is none. None without a phrase, or for values that make no sense.
+pub fn even_out(pieces: [Piece], heard: [f32], others: [f32], wish: Wish) -> Option<Ridden> {
+    let (zero, end) = (std.f64.INFINITY, 0.0f64)
+    for p in pieces {
+        if !(p.start >= 0.0 && p.start < 1.0e7 && p.pace >= 0.01 && p.pace <= 100.0 && p.dur > 0.0 && p.dur < 1.0e7 && p.gain >= 0.0 && p.gain <= 1000.0) { return .None }
+        zero = std.f64.min(zero, p.start)
+        end = std.f64.max(end, p.start + p.dur / p.pace)
+    }
+    if !(end > zero && end - zero <= LONGEST_S) || !(wish.close >= 0.0 && wish.close <= 1.0) || !(wish.hold > 0.0 && wish.hold <= LONGEST_S) || !(wish.most >= 0.0 && wish.most <= 60.0) || wish.points < 4 { return .None }
+    if wish.above is .Some(x) && !(x >= -60.0 && x <= 60.0) { return .None }
+    let count = std.f64.ceil((end - zero) / BLOCK_S).to_u64()
+    let power = time_line(pieces, .None, zero, count)
+    let levels = smooth(power, 3)
+    let spans: Vec<(u64, u64)> = []
+    for (a, b) in phrases(power) { divide(levels, a, b, std.num.max(1, (wish.hold / BLOCK_S).to_u64()), mut spans) }
+    if spans.is_empty() { return .None }
+
+    let old = [p.line.clone() for p in pieces]
+    let now = time_line(pieces, .Some(old), zero, count)
+    let parts = [Part { from: zero + a.to_f64() * BLOCK_S, to: zero + b.to_f64() * BLOCK_S, level: loudness(power, a, b), gain: 0.0 } for (a, b) in spans]
+    // What each part should be louder by to meet the goal, and by how much it is off now.
+    let backing = if others.is_empty() || heard.is_empty() { Vec<f64>.new() } else { backing_of(parts, others) }
+    let goals: Vec<f64> = []
+    let above: Option<f64> = .None
+    if backing.is_empty() {
+        let goal = middle([(p.level, p.to - p.from) for p in parts])
+        goals = [goal for _ in parts]
+    } else {
+        // What the effects and faders make of the part, which its line does not change.
+        let chain: Vec<f64> = []
+        let far: Vec<(f64, f64)> = []
+        for i in 0..parts.len() {
+            let (a, b) = spans[i]
+            let sound = heard_in(heard, parts[i].from, parts[i].to)
+            let own = level_of(gated(now, power, a, b))
+            chain.push(if sound <= -90.0 || own <= -90.0 { 0.0 } else { sound - own })
+            far.push((parts[i].level + chain[i] - backing[i], parts[i].to - parts[i].from))
+        }
+        let usual = middle(far)
+        above = .Some(usual)
+        let goal = middle([(p.level, p.to - p.from) for p in parts])
+        goals = [if wish.above is .Some(x) { x + backing[i] - chain[i] } else { goal } for i in 0..parts.len()]
+    }
+    let ceiling = std.f64.min(wish.most, 20.0 * std.f64.log10(HIGHEST))
+    for i in 0..parts.len() { parts[i].gain = std.f64.clamp(wish.close * (goals[i] - parts[i].level), -wish.most, ceiling) }
+    for i in 0..parts.len() {
+        if i > 0 && std.f64.abs(parts[i].gain - parts[i - 1].gain) < SAME_DB { parts[i].gain = parts[i - 1].gain }
+        else if std.f64.abs(parts[i].gain) < SAME_DB / 2.0 { parts[i].gain = 0.0 }
+    }
+
+    let curve = curve_of(parts, zero, end)
+    let lines: Vec<Vec<(f64, f64)>> = []
+    let cuts: Vec<Vec<f64>> = []
+    let pauses = [(parts[i - 1].to, parts[i].from) for i in 1..parts.len() if parts[i].from > parts[i - 1].to]
+    for p in pieces {
+        let line = line_of(p, curve, wish.keep)
+        cuts.push(cuts_of(p, line, pauses, wish.points))
+        lines.push(move line)
+    }
+    let later = time_line(pieces, .Some(lines), zero, count)
+    let before = spread([level_of(gated(now, power, spans[i].0, spans[i].1)) - goals[i] for i in 0..parts.len()])
+    let after = spread([level_of(gated(later, power, spans[i].0, spans[i].1)) - goals[i] for i in 0..parts.len()])
+    .Some(Ridden { parts, lines, before, after, above, cuts })
+}
+
+// How loud the other tracks are around each part. Where they are next to silent there is nothing to be above, and their usual
+// level stands in.
+priv fn backing_of(parts: [Part], others: [f32]) -> Vec<f64> {
+    let xs = [heard_in(others, p.from - 0.5, p.to + 0.5) for p in parts]
+    let known = [(xs[i], parts[i].to - parts[i].from) for i in 0..xs.len() if xs[i] > -60.0]
+    if known.is_empty() { return [] }
+    let usual = middle(known)
+    [if x > -60.0 && x > usual - 20.0 { x } else { usual } for x in xs]
+}
+
+// The level in dB over the time of the song. A phrase that is lifted falls back to 0 dB in the pause after it.
+priv fn curve_of(parts: [Part], zero: f64, end: f64) -> Vec<(f64, f64)> {
+    let out: Vec<(f64, f64)> = []
+    let n = parts.len()
+    // Half of a gap at most, so that two phrases never meet.
+    let start = std.f64.max(zero, parts[0].from - LEAD_S)
+    if parts[0].gain > SAME_DB && start - RAMP_S > zero { out.push((start - RAMP_S, 0.0)) }
+    out.push((start, parts[0].gain))
+    for i in 1..n {
+        let (a, b) = (parts[i - 1], parts[i])
+        if a.gain == b.gain && a.gain <= SAME_DB { continue }
+        let gap = b.from - a.to
+        if gap < BLOCK_S {
+            // Inside a phrase, slowly.
+            let half = std.f64.min(0.3, std.f64.min(a.to - a.from, b.to - b.from) / 4.0)
+            if a.gain != b.gain { out.push((a.to - half, a.gain)); out.push((a.to + half, b.gain)) }
+            continue
+        }
+        let (from, to) = (a.to + std.f64.min(TAIL_S, gap / 4.0), b.from - std.f64.min(LEAD_S, gap / 4.0))
+        let ramp = std.f64.min(RAMP_S, (to - from) / 3.0)
+        let low = std.f64.min(0.0, std.f64.min(a.gain, b.gain))
+        if a.gain > SAME_DB || a.gain > b.gain { out.push((from, a.gain)); out.push((from + ramp, if b.gain > SAME_DB { low } else { b.gain })) }
+        if b.gain > SAME_DB || b.gain > a.gain { out.push((to - ramp, if a.gain > SAME_DB { low } else { a.gain })); out.push((to, b.gain)) }
+    }
+    let last = parts[n - 1]
+    let stop = last.to + TAIL_S
+    if last.gain > SAME_DB && stop + RAMP_S < end { out.push((stop, last.gain)); out.push((stop + RAMP_S, 0.0)) }
+    out
+}
+
+// The part of the curve over a piece, in its own time, with the line it has if that is to stay.
+priv fn line_of(p: Piece, curve: [(f64, f64)], keep: bool) -> Vec<(f64, f64)> {
+    let old: [(f64, f64)] = if keep { p.line.view_of() } else { [] }
+    let inside = [((t - p.start) * p.pace, db) for (t, db) in curve]
+    let own: Vec<(f64, f64)> = [(0.0, level_at(inside, 0.0))]
+    for x in inside { if x.0 > own[own.len() - 1].0 + APART_S && x.0 < p.dur - APART_S { own.push(x) } }
+    if p.dur > 2.0 * APART_S { own.push((p.dur, level_at(inside, p.dur))) }
+    simplify(mut own, 0.05)
+    if own.len() == 1 && std.f64.abs(own[0].1) < 0.05 { return old.to_vec() }
+    let out: Vec<(f64, f64)> = []
+    let (i, j) = (0u64, 0u64)
+    while i < own.len() || j < old.len() {
+        let at = if j == old.len() || (i < own.len() && own[i].0 <= old[j].0) { own[i].0 } else { old[j].0 }
+        if i < own.len() && own[i].0 == at { i += 1 } else { j += 1 }
+        if !out.is_empty() && at < out[out.len() - 1].0 + APART_S { continue }
+        out.push((at, std.f64.min(HIGHEST, level_at(old, at) * std.f64.pow(10.0, level_at(own, at) / 20.0))))
+    }
+    simplify(mut out, 0.003)
+    out
+}
+
+// Leaves out points that lie on the line between their neighbours, and ends that only hold the next level.
+priv fn simplify(mut line: Vec<(f64, f64)>, slack: f64) {
+    let out: Vec<(f64, f64)> = []
+    for i in 0..line.len() {
+        if !out.is_empty() && i + 1 < line.len() {
+            let (a, x, b) = (out[out.len() - 1], line[i], line[i + 1])
+            if std.f64.abs(a.1 + (b.1 - a.1) * ((x.0 - a.0) / (b.0 - a.0)) - x.1) < slack { continue }
+        }
+        out.push(line[i])
+    }
+    while out.len() > 1 && std.f64.abs(out[out.len() - 1].1 - out[out.len() - 2].1) < slack { out.truncate(out.len() - 1) }
+    if out.len() > 1 && std.f64.abs(out[0].1 - out[1].1) < slack { out = out[1..].to_vec() }
+    line = move out
+}
+
+/// The part of a line between two times, still counted from where the whole piece begins.
+pub fn line_within(line: [(f64, f64)], from: f64, to: f64) -> Vec<(f64, f64)> {
+    if line.is_empty() { return [] }
+    let out = [(from, level_at(line, from))]
+    for x in line { if x.0 > from + APART_S && x.0 < to - APART_S { out.push(x) } }
+    if to - from > 2.0 * APART_S { out.push((to, level_at(line, to))) }
+    simplify(mut out, 0.003)
+    if out.len() == 1 && std.f64.abs(out[0].1 - 1.0) < 0.003 { return [] }
+    out
+}
+
+// Where a piece has to be cut so that no line has more points than it may: in the widest pause that is late enough.
+priv fn cuts_of(p: Piece, line: [(f64, f64)], pauses: [(f64, f64)], most: u64) -> Vec<f64> {
+    let out: Vec<f64> = []
+    let at = 0.0f64
+    while line_within(line, at, p.dur).len() > most {
+        let ahead = [x.0 for x in line if x.0 > at + APART_S && x.0 < p.dur - APART_S]
+        if ahead.len() < most - 1 { break }
+        let (soon, late) = (ahead[(most - 2) / 2], ahead[most - 2])
+        let (best, widest) = ((ahead[most - 3] + late) / 2.0, 0.0f64)
+        for (a, b) in pauses {
+            let middle = ((a + b) / 2.0 - p.start) * p.pace
+            if middle > soon && middle < late && b - a > widest { best = middle; widest = b - a }
+        }
+        out.push(best)
+        at = best
+    }
+    out
+}

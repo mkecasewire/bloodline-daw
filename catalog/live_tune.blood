@@ -1,0 +1,85 @@
+/// Settings of the live tuning, the names of its choices and sounds to start from.
+namespace catalog
+
+/// The first note of the scale, C = 0.
+pub const TUNE_KEY: u32 = 0
+/// Position in `notefx.SCALE_NAMES`, or `TUNE_OWN`.
+pub const TUNE_SCALE: u32 = 1
+/// Time in which most of the way to a note is made. 0 is hard and instant.
+pub const TUNE_SPEED: u32 = 2
+/// How much of the way.
+pub const TUNE_AMOUNT: u32 = 3
+/// Errors up to this many cents stay as sung.
+pub const TUNE_LEAVE: u32 = 4
+/// How much of the vibrato and other quick movement stays.
+pub const TUNE_VIBRATO: u32 = 5
+/// Moves the formants. At 0 they stay where they were sung.
+pub const TUNE_FORMANTS: u32 = 6
+/// How much of the sound is corrected.
+pub const TUNE_MIX: u32 = 7
+/// First of twelve switches, for C to B. Used by `TUNE_OWN` only.
+pub const TUNE_NOTES: u32 = 8
+/// Number of parameters.
+pub const TUNE_PARAMS: u32 = 20
+/// The value of `TUNE_SCALE` for all twelve notes.
+pub const TUNE_CHROMATIC: u32 = 12
+/// The value of `TUNE_SCALE` for the notes that are switched on.
+pub const TUNE_OWN: u32 = 13
+
+/// Names of the twelve notes from C.
+priv const TUNE_NAMES: [str; 12] = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
+priv const TUNE_SCALE_NAMES: [str; 14] = [
+    "Major", "Natural minor", "Harmonic minor", "Melodic minor", "Dorian", "Phrygian", "Lydian", "Mixolydian",
+    "Locrian", "Major pentatonic", "Minor pentatonic", "Blues", "All notes", "Own notes",
+]
+// Bit n is set when the note n semitones above the key belongs to the scale.
+priv const TUNE_STEPS: [u32; 13] = [
+    0b101010110101, 0b010110101101, 0b100110101101, 0b101010101101, 0b011010101101, 0b010110101011, 0b101011010101,
+    0b011010110101, 0b010101101011, 0b001010010101, 0b010010101001, 0b010011101001, 0b111111111111,
+]
+
+priv fn live_tune_param(index: u32) -> Option<Param> {
+    match index {
+        TUNE_KEY => .Some(choice("Key", 11.0, 0.0))
+        TUNE_SCALE => .Some(choice("Scale", 13.0, 12.0))
+        TUNE_SPEED => .Some(knob("Speed", "ms", 0.0, 400.0, 30.0))
+        TUNE_AMOUNT => .Some(knob("Amount", "%", 0.0, 100.0, 100.0))
+        TUNE_LEAVE => .Some(knob("Leave alone", "cents", 0.0, 100.0, 0.0))
+        TUNE_VIBRATO => .Some(knob("Keep vibrato", "%", 0.0, 100.0, 50.0))
+        TUNE_FORMANTS => .Some(knob("Formants", "st", -12.0, 12.0, 0.0))
+        TUNE_MIX => .Some(knob("Mix", "%", 0.0, 100.0, 100.0))
+        _ => if index < TUNE_PARAMS { .Some(choice(TUNE_NAMES[(index - TUNE_NOTES).to_u64()], 1.0, 1.0)) } else { .None }
+    }
+}
+
+/// What the choices of a setting are called, empty if it has none.
+pub fn live_tune_choices(index: u32) -> Vec<str> {
+    match index {
+        TUNE_KEY => [x.clone() for x in TUNE_NAMES]
+        TUNE_SCALE => [x.clone() for x in TUNE_SCALE_NAMES]
+        _ => []
+    }
+}
+
+/// The notes of a key and a scale other than `TUNE_OWN`: bit 0 for C to bit 11 for B.
+pub fn tune_notes(key: u32, scale: u32) -> u32 {
+    let steps = TUNE_STEPS[std.num.min(scale, TUNE_CHROMATIC).to_u64()]
+    let turn = key % 12
+    ((steps << turn) | (steps >> (12 - turn))) & 0b111111111111
+}
+
+/// A name and a value for every parameter, in index order.
+pub struct LiveTuneSound {
+    pub name: str
+    pub values: [f64; 20]
+}
+
+/// Six starting points, from hidden to obvious, all for every note. The key is the singer's to choose.
+pub const LIVE_TUNE_SOUNDS: [LiveTuneSound; 6] = [
+    LiveTuneSound { name: "Hidden help", values: [0.0, 12.0, 150.0, 70.0, 15.0, 100.0, 0.0, 100.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0] }
+    LiveTuneSound { name: "Steady lead voice", values: [0.0, 12.0, 40.0, 100.0, 0.0, 70.0, 0.0, 100.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0] }
+    LiveTuneSound { name: "Tight backing voices", values: [0.0, 12.0, 12.0, 100.0, 0.0, 15.0, 0.0, 100.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0] }
+    LiveTuneSound { name: "Hard and instant", values: [0.0, 12.0, 0.0, 100.0, 0.0, 0.0, 0.0, 100.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0] }
+    LiveTuneSound { name: "Hard and small", values: [0.0, 12.0, 0.0, 100.0, 0.0, 0.0, 4.0, 100.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0] }
+    LiveTuneSound { name: "Deep double", values: [0.0, 12.0, 20.0, 100.0, 0.0, 20.0, -4.0, 45.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0] }
+]
