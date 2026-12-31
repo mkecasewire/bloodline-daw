@@ -600,8 +600,8 @@ priv fn draw_sample_caption(mut v: ui.View<Msg>, m: Model, x: session.Device, w:
         let (first, last) = (view_of.from * s.seconds(), (view_of.from + view_of.span) * s.seconds())
         let place = if whole { clock_text(s.seconds(), 1) } else if last - first < 2.0 { "${short_number(first, 3)} to ${short_number(last, 3)} s" } else { "${clock_text(first, 1)} to ${clock_text(last, 1)}" }
         let hint = if unsure { "No clear pitch: plays as recorded on C4." } else if x.kind == catalog.SAMPLER { "Loop edits start on the next note." } else { "New grains follow every change." }
-        write(mut v, place, 0.0, 5.0, 130.0, 14.0, TEXT, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
-        write(mut v, hint, 136.0, 5.0, w - 136.0 - buttons - 8.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
+        write(mut v, place, 0.0, 5.0, 170.0, 14.0, TEXT, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
+        write(mut v, hint, 176.0, 5.0, w - 176.0 - buttons - 8.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
         v.row("zoom", ui.Box { w: px(w), h: px(SAMPLE_CAPTION_H - 2.0), gap: 4.0, justify: .End }) { mut v =>
             let font = ui.Font.aligned(12.0, 0, .Center)
             if sampler { button(mut v, "find", "Find loop", .Plain, 70.0, 20.0, false, .FindLoop) }

@@ -64,6 +64,17 @@ priv fn shown_range(e: ClipEffect) -> (u64, u64) {
     (from, from + each)
 }
 
+// The setting at a place of `shown_range`. A page of the large equaliser has all that belongs to its band, and the general ones.
+priv fn page_setting(e: ClipEffect, i: u64) -> u64 {
+    if e.kind != catalog.LARGE_EQ { return i }
+    match i % 10 {
+        5 => catalog.LARGE_SLOPE + e.page
+        6 => catalog.LARGE_CHANNEL + e.page
+        7 | 8 | 9 => catalog.LARGE_MIX.to_u64() + i % 10 - 7
+        _ => e.page * catalog.BAND_PARAMS + i % 10
+    }
+}
+
 priv fn on_clip_effect(mut m: Model, move msg: ClipEffectMsg) {
     if msg is .Open {
         if m.drag.is_some() { return }
@@ -288,15 +299,7 @@ priv fn effect_settings(mut v: ui.View<Msg>, e: ClipEffect, from: u64, to: u64) 
     v.col("settings", ui.Box { h: px(rows.to_f64() * EFFECT_ROW_H) }) { mut v =>
         for row in 0..rows { v.row_ix(row, ui.Box { h: px(EFFECT_ROW_H), gap: 20.0 }) { mut v =>
             for i in from + 2 * row..std.num.min(to, from + 2 * row + 2) {
-                let k = if e.kind == catalog.LARGE_EQ {
-                    let b = e.page
-                    match i % 10 {
-                        5 => catalog.LARGE_SLOPE + b
-                        6 => catalog.LARGE_CHANNEL + b
-                        7 | 8 | 9 => catalog.LARGE_MIX.to_u64() + i % 10 - 7
-                        _ => b * catalog.BAND_PARAMS + i % 10
-                    }
-                } else { i }
+                let k = page_setting(e, i)
                 if catalog.param(e.kind, k.to_u32()) is .Some(p) { clip_setting(mut v, e, k, p) }
             }
         } }

@@ -961,7 +961,7 @@ const ownTemplates = createOwnTemplates({
     ui.wake()
   },
   song: store.song,
-  json: songJson,
+  json: () => projectJson(ui.handle),
   sample: (id) => store.sample(id),
   make: (whole, name, clips) => withHiddenApp((app) => {
     if (!loadInto(app, whole) || !lend(ui.exports, [new TextEncoder().encode(name)], (ptr, n) => ui.exports.app_own_make(app, ptr, n, clips ? 1 : 0))) return null

@@ -107,7 +107,9 @@ test "every setting of every effect reaches both ends" {
             // The steps have lanes instead of sliders; see `step_effect_tests`.
             if kind == catalog.STEP_FX && i >= catalog.STEP_LEVELS { continue }
             if kind == catalog.EQUALISER && i.to_u64() % catalog.BAND_PARAMS == 1 { continue }
-            if kind == catalog.EQUALISER { r.m.dock = .Some(Dock { track, device: id, band: i.to_u64() / catalog.BAND_PARAMS }); r.redraw() }
+            // A cut has no gain, and a steep one no width.
+            if kind == catalog.LARGE_EQ && r.m.song.device(id) is .Some(d) && large_idle(d.params, i.to_u64()) { continue }
+            if kind == catalog.EQUALISER || kind == catalog.LARGE_EQ && i.to_u64() < catalog.LARGE_SLOPE { r.m.dock = .Some(Dock { track, device: id, band: i.to_u64() / catalog.BAND_PARAMS }); r.redraw() }
             let (x, y, w, h) = r.control(p.name)
             assert x + w <= 1440.0 && y + h <= 900.0 - STATUS_H
             r.drag(0, (x + w / 2.0, y + 23.0), (x + w + 300.0, y + 23.0))

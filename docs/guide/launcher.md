@@ -12,7 +12,7 @@ Each column is a track. Each row is a set of loops that belong together, such as
 
 ## Play a set
 
-Open **Play and write › Set list…** from the project menu, **Row and track › Set list…** from a cell, or search for **Set list** with **Ctrl+K**.
+Open **Project › Set list…** from the project menu, **Row and track › Set list…** from a cell, or search for **Set list** with **Ctrl+K**.
 
 1. Choose a saved song and press **Add song**. Use **Up** and **Down** to put the songs in order. Add a note for each one. The list stays in this browser. **Remove** only takes a song off the list.
 2. Choose how each song comes in. **After the last sound** waits for the previous song and its effects to finish. **On the next beat** cuts across to the next song when you give the cue.
