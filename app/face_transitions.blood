@@ -1,7 +1,137 @@
-/// The face of Transitions in its window. See `face.blood`.
+/// Transitions. The three traces share the time of the note under the playhead.
 namespace app;
 
-/// The width and height that it is drawn for.
 pub const TRANSITIONS_FACE: (f64, f64) = (800.0, 440.0)
 
-pub fn draw_transitions_face(mut v: ui.View<Msg>, m: Model, x: session.Device) { draw_plain_face(mut v, m, x) }
+priv const SWEEP_INK: u32 = 0xe3edf7
+priv const SWEEP_PITCH: u32 = 0xffcf75
+priv const SWEEP_FILTER: u32 = 0x8dbdff
+priv const SWEEP_LEVEL: u32 = 0x5ce4c6
+
+// The most recent attack still sounding on this track. Without a placed note, use the live length.
+fn Model.sweep_note(m: Model, at: f64) -> Option<(f64, f64)> {
+    let .Some(d) = m.dock else { return .None }
+    let found: Option<(f64, f64)> = .None
+    let p = m.song.project()
+    for clip in p.clips {
+        if clip.track != d.track || clip.mute.is_some() || clip.start > at || clip.end(m.bpm()) <= at { continue }
+        let .Some(notes) = m.song.clip_notes(clip.id) else { continue }
+        for n in notes {
+            if n.mute || n.start < clip.offset { continue }
+            let from = clip.beat_at(n.start - clip.offset, m.bpm())
+            if from > at { break }
+            let end = clip.beat_at(std.f64.min(clip.dur, n.start + n.length - clip.offset), m.bpm())
+            let stop = if p.loop_on && p.loop_end > at { std.f64.min(end, p.loop_end) } else { end }
+            if stop > at && !(found is .Some((later, _)) && later > from) { found = .Some((from, stop)) }
+        }
+    }
+    found
+}
+
+priv fn sweep_ground(mut v: ui.View<Msg>, x: session.Device, seconds: f64) {
+    let p = x.params
+    let roll = p[catalog.TRANSITION_KIND.to_u64()] == 6.0
+    v.canvas_static("level", ui.Size { w: 760.0, h: 224.0 }, |mut c| {
+        for i in 0..183u64 {
+            let t = (i.to_f64() + 0.5) / 183.0
+            let high = transition_path(p, t).1 * if roll { transition_strike(p, t, seconds) } else { 1.0 }
+            let at = (16.0 + 4.0 * i.to_f64()).to_f32()
+            c.line(ui.canvas.Pt.new(at, 214.0), ui.canvas.Pt.new(at, (213.0 - high * 51.0).to_f32()), ui.canvas.StrokeStyle { width: 4.0, ink: rgb(if x.on { 0x217868 } else { 0x284243 }) })
+        }
+    })
+}
+
+// A broad strip with a bright edge. The endpoints are the two brightness controls.
+priv fn sweep_band(mut v: ui.View<Msg>, m: Model, x: session.Device) {
+    let a = 147.0 - 43.0 * m.travel_now(x, catalog.TRANSITION_START)
+    let b = 147.0 - 43.0 * m.travel_now(x, catalog.TRANSITION_END)
+    v.canvas_static("filter", ui.Size { w: 760.0, h: 224.0 }, |mut c| {
+        for i in 0..3u64 {
+            let ink = [0x183453u32, 0x285586, SWEEP_FILTER][i]
+            let width = [22.0f32, 12.0, 2.0][i]
+            c.line(ui.canvas.Pt.new(14.0, a.to_f32()), ui.canvas.Pt.new(746.0, b.to_f32()), ui.canvas.StrokeStyle { width, ink: rgb(ink) })
+        }
+    })
+    picture_handle(mut v, m, x.id, 2, 14.0, a, .None, .Some(catalog.TRANSITION_START), 1.0, 43.0)
+    picture_handle(mut v, m, x.id, 3, 746.0, b, .None, .Some(catalog.TRANSITION_END), 1.0, 43.0)
+}
+
+fn sweep_bar_t(m: Model, from: f64, seconds: f64, offset_bars: f64) -> f64 {
+    let beat = m.bars().beat_of(m.bars().bars(from) + offset_bars)
+    m.bpm().between(from, beat) / seconds
+}
+
+priv fn sweep_chart(mut v: ui.View<Msg>, m: Model, x: session.Device, from: f64, seconds: f64, bars: f64, progress: f64) {
+    let p = x.params
+    let kind = p[catalog.TRANSITION_KIND.to_u64()]
+    v.stack("chart", ui.Box { w: px(760.0), h: px(224.0) }) { mut v =>
+        block(mut v, 0.0, 0.0, 760.0, 224.0, rgb(0x071522))
+        let step = std.f64.max(1.0, std.f64.ceil(bars / 16.0))
+        for i in 0..17u64 {
+            let offset = step * i.to_f64()
+            if offset >= bars { break }
+            let t = sweep_bar_t(m, from, seconds, offset)
+            if t >= 1.0 { break }
+            let left = 14.0 + 732.0 * t
+            block(mut v, left, 6.0, 1.0, 208.0, rgb(0x294050))
+            if left < 706.0 { write(mut v, "${1 + offset.to_u64()}", left + 5.0, 5.0, 38.0, 14.0, 0x99aec2, ui.Font.sized(11.0, 0)) }
+        }
+        block(mut v, 746.0, 6.0, 1.0, 208.0, rgb(0x294050))
+        block(mut v, 14.0, 55.0, 732.0, 1.0, rgb(0x294050))
+        sweep_ground(mut v, x, seconds)
+        sweep_band(mut v, m, x)
+        let line = [(14.0 + 6.1 * i.to_f64(), 55.0 - 33.0 * transition_path(p, i.to_f64() / 120.0).0 / 48.0) for i in 0..121u64]
+        v.canvas_static("pitch", ui.Size { w: 760.0, h: 224.0 }, |mut c| { join(mut c, line, SWEEP_PITCH) })
+        let ((at, way), tail) = transition_marks(kind)
+        picture_handle(mut v, m, x.id, 0, 14.0 + 732.0 * at, 55.0 - 33.0 * transition_path(p, at).0 / 48.0, .None, .Some(catalog.TRANSITION_SPAN), 1.0, way * 66.0)
+        if tail is .Some((t, rise)) {
+            picture_handle(mut v, m, x.id, 1, 14.0 + 732.0 * t, 213.0 - 51.0 * transition_path(p, t).1, .None, .Some(catalog.TRANSITION_TAIL), 1.0, rise * 51.0)
+        } else {
+            // On the snare roll the tail changes each strike, not the overall rise.
+            picture_handle(mut v, m, x.id, 1, 380.0, 213.0 - 51.0 * m.travel_now(x, catalog.TRANSITION_TAIL), .None, .Some(catalog.TRANSITION_TAIL), 1.0, 51.0)
+        }
+        if progress >= 0.0 { block(mut v, 14.0 + 732.0 * progress, 6.0, 2.0, 208.0, rgb(SWEEP_INK)) }
+    }
+}
+
+/// The bar lamp follows playback without a timer of its own.
+pub fn draw_transitions_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
+    let beat = m.key_beat()
+    let note = m.sweep_note(beat)
+    let (from, to) = note ?? (m.marker, m.bpm().after(m.marker, m.value_now(x, catalog.TRANSITION_TIME)))
+    let bars = std.f64.max(0.000001, m.bars().bars(to) - m.bars().bars(from))
+    let seconds = std.f64.max(0.000001, m.bpm().between(from, to))
+    let playing = m.clock.playing && note.is_some()
+    let progress = if playing { std.f64.clamp(m.bpm().between(from, beat) / seconds, 0.0, 1.0) } else { -1.0 }
+    let left = std.f64.ceil(if playing { m.bars().bars(to) - m.bars().bars(beat) } else { bars }).to_u64()
+    block(mut v, 0.0, 0.0, 800.0, 440.0, rgb(0x142433))
+    block(mut v, 0.0, 0.0, 800.0, 3.0, rgb(SWEEP_LEVEL))
+    write(mut v, "TRANSITIONS", 20.0, 14.0, 168.0, 18.0, SWEEP_INK, ui.Font.sized(15.0, ui.FACE_BOLD))
+    for (i, name, ink) in [(0.0f64, "PITCH", SWEEP_PITCH), (1.0, "FILTER", SWEEP_FILTER), (2.0, "LEVEL", SWEEP_LEVEL)] {
+        let pos = 233.0 + 99.0 * i
+        block(mut v, pos, 21.0, 15.0, 3.0, rgb(ink))
+        write(mut v, name, pos + 22.0, 15.0, 70.0, 15.0, ink, ui.Font.sized(11.0, ui.FACE_BOLD))
+    }
+    let count = if playing { "$left ${if left == 1 { "bar" } else { "bars" }} left" } else { "${short_number(bars, 2)} ${if bars == 1.0 { "bar" } else { "bars" }}" }
+    block(mut v, 629.0, 11.0, 151.0, 24.0, rgb(0x071522))
+    block(mut v, 639.0, 18.0, 10.0, 10.0, rgb(if playing { SWEEP_LEVEL } else { 0x415868 }))
+    write(mut v, count, 654.0, 15.0, 114.0, 16.0, SWEEP_LEVEL, ui.Font.aligned(12.0, ui.FACE_BOLD, .Right))
+    at_place(mut v, 1, 20.0, 45.0) { mut v => sweep_chart(mut v, m, x, from, seconds, bars, progress) }
+    write(mut v, "Drag the squares to shape the sound.", 20.0, 274.0, 390.0, 16.0, SWEEP_INK, ui.Font.sized(11.0, 0))
+    let source = if note.is_some() { "Note" } else { "Live length" }
+    write(mut v, "$source  ·  ${short_number(seconds, 2)} s", 495.0, 274.0, 285.0, 16.0, SWEEP_INK, ui.Font.aligned(11.0, 0, .Right))
+    block(mut v, 0.0, 298.0, 800.0, 142.0, rgb(0x1c3041))
+    at_place(mut v, 2, 20.0, 316.0) { mut v => transition_kinds(mut v, m, x) }
+    let knobs = [
+        (catalog.TRANSITION_SPAN, "Sweep"), (catalog.TRANSITION_TAIL, "Tail"), (catalog.TRANSITION_TIME, "Live length")
+        (catalog.TRANSITION_START, "Start bright"), (catalog.TRANSITION_END, "End bright"), (catalog.TRANSITION_ROUGH, "Roughness")
+        (catalog.TRANSITION_WIDTH, "Width"), (catalog.TRANSITION_LEVEL, "Level")
+    ]
+    for i in 0..knobs.len() {
+        let (index, name) = knobs[i]
+        let big = i < 3 || index == catalog.TRANSITION_LEVEL
+        at_place(mut v, 10 + i, 216.0 + 71.0 * i.to_f64(), if big { 320.0 } else { 330.0 }) { mut v =>
+            picture_knob(mut v, m, x, index, name, "knob-black-64", if big { 60.0 } else { 40.0 }, 71.0, SWEEP_INK)
+        }
+    }
+}
