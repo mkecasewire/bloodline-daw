@@ -42,14 +42,13 @@ export function createClipJobs({ read, sample, importSample, replace, progress, 
     report(message)
   }
 
-  // -1 is the end. -2 says that there was nothing to do, so that the app goes on with its next recording.
-  function stop(end = -1) {
+  function stop() {
     const job = current
     if (!job) return
     current = null
     job.worker?.terminate()
     job.resolve(false)
-    progress(end)
+    progress(-1)
   }
 
   async function run(job, settings, part) {
@@ -76,9 +75,8 @@ export function createClipJobs({ read, sample, importSample, replace, progress, 
       offset = settings.original.offset
     }
     const worker = job.worker = new Worker(url, { type: 'module' })
-    const fail = (message, nothing) => {
+    const fail = (message) => {
       if (job !== current || job.after) return
-      if (nothing && part?.skip) return stop(-2)
       stop()
       failed(named(job, message))
     }
@@ -86,7 +84,17 @@ export function createClipJobs({ read, sample, importSample, replace, progress, 
     worker.onmessageerror = () => fail('Could not read the clip tool result')
     worker.onmessage = ({ data }) => {
       if (job !== current || job.after) return
-      if (data?.error) return fail(data.error, data.nothing)
+      if (data?.nothing && part?.others) {
+        // The app leaves this clip out when it gets the same recording back.
+        job.after = { ...job.before, nothing: true }
+        worker.terminate()
+        job.worker = null
+        // Nobody sees the original of covered places.
+        if (!part.sample) report(named(job, `${data.error}. It is left as it was.`))
+        job.resolve(true)
+        return progress(1)
+      }
+      if (data?.error) return fail(data.error)
       if (Number.isFinite(data?.progress)) {
         // Reserve 1 for a result that can actually be heard and applied.
         if (data.progress >= 0 && data.progress < 1) progress(data.progress)
@@ -144,14 +152,14 @@ export function createClipJobs({ read, sample, importSample, replace, progress, 
       const { rate, channels, offset, dur } = result
       const sample = { rate, channels }
       const name = result.settings?.name ?? (job.tool === 'invert' ? 'Turn upside down' : job.tool)
-      imported = await importSample(job.track ? `${job.track} - ${name}` : name, sample)
-      if (job !== current || !imported?.id || !replace(job.clip, imported.id, offset, dur, sample)) {
+      imported = result.nothing ? { id: result.sample } : await importSample(job.track ? `${job.track} - ${name}` : name, sample)
+      if (job !== current || !imported?.id || !replace(job.clip, imported.id, offset, dur, result.nothing ? null : sample)) {
         throw Error('The clip could not be replaced')
       }
       stop()
       return true
     } catch (error) {
-      imported?.cancel()
+      imported?.cancel?.()
       if (job === current) {
         job.applying = false
         progress(1)
@@ -256,7 +264,7 @@ export function connectClipJobs({ ui, store, importSample, enqueue, report, forg
       const before = jobs.before
       if (original !== before.sample || from !== before.offset || length !== before.dur) return false
       if (!x.app_job_request(handle, 0, 0) || !x.app_clip_replace(handle, clip, id, offset, dur)) return false
-      store.putSample(id, sample)
+      if (sample) store.putSample(id, sample)
       return true
     },
     // What "Correct pitch", "Remove a sound", "Tidy a voice" or "Cover a word" heard, for their panels.

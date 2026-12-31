@@ -123,6 +123,17 @@ test('for several clips a tool gets more of the recording, only the clip is hear
   assert.deepEqual(errors, ['Voice: No hum'])
 })
 
+test('of several clips one with nothing to repair gives its own recording back, and no other is stored', async (t) => {
+  const { jobs, workers, errors, imported } = setup(t, { read: async () => ({ channels: [new Float32Array(480)], rate: 48000, offset: 0, dur: 0.01, sample: 5 }), replace: (...given) => replaced.push(given) })
+  const replaced = []
+  const started = jobs.start({ ...request, part: { from: 0, dur: 0.01, name: 'Voice', others: true } })
+  await new Promise(setImmediate)
+  workers[0].send({ error: 'No hum', nothing: true })
+  assert.equal(await started, true)
+  assert.equal(await jobs.apply(), true)
+  assert.deepEqual([replaced, imported, errors], [[[3, 5, 0, 0.01, null]], [], ['Voice: No hum. It is left as it was.']])
+})
+
 test('a clip up to the end of its recording works when rounding puts its end a hair behind', async (t) => {
   const rate = 44100
   const channels = [new Float32Array(14991).fill(0.5)]
@@ -327,30 +338,25 @@ test('the wasm host can read a clip and replace it without placing a second clip
   assert.deepEqual(save().project.clips, [{ ...clip, sample: fresh, offset: 0.25, dur: 0.5 }])
 })
 
-test('nothing to do in one of several recordings only tells the app, and a message goes away when a tool works again', async (t) => {
+test('a message goes away when a tool works again', async (t) => {
   const taken = []
-  const { jobs, workers, progress, errors } = setup(t, { forget: (message) => taken.push(message) })
-  const part = { from: 0.001, dur: 0.014, name: 'Drums', skip: true }
-  jobs.start({ ...request, part })
+  const { jobs, workers, errors } = setup(t, { forget: (message) => taken.push(message) })
+  jobs.start(request)
   await new Promise(setImmediate)
   workers[0].send({ error: 'No hum', nothing: true })
-  assert.deepEqual([errors, progress.at(-1)], [[], -2])
-  jobs.start({ ...request, part: { ...part, skip: false } })
-  await new Promise(setImmediate)
-  workers[1].send({ error: 'No hum', nothing: true })
-  assert.deepEqual([errors, progress.at(-1), taken], [['Drums: No hum'], -1, []])
+  assert.deepEqual([errors, taken], [['No hum'], []])
   const started = jobs.start(request)
   await new Promise(setImmediate)
-  const { channels, offset, dur } = workers[2].input
-  workers[2].send({ channels, offset, dur })
+  const { channels, offset, dur } = workers[1].input
+  workers[1].send({ channels, offset, dur })
   assert.equal(await started, true)
-  assert.deepEqual(taken, ['Drums: No hum'])
+  assert.deepEqual(taken, ['No hum'])
 })
 
 test('the original under covered places is worked on instead of what the clip plays', async (t) => {
   const original = { rate: 8000, channels: [new Float32Array(400).fill(0.25), new Float32Array(400).fill(0.25)] }
   const { jobs, workers, stored } = setup(t, { sample: async (id) => id === 5 ? original : null })
-  const started = jobs.start({ ...request, part: { from: 0, dur: 0.05, name: 'Voice', skip: true, sample: 5 } })
+  const started = jobs.start({ ...request, part: { from: 0, dur: 0.05, name: 'Voice', others: true, sample: 5 } })
   await new Promise(setImmediate)
   const { input } = workers[0]
   assert.deepEqual([input.offset, input.dur, input.channels[0].length, input.channels[0][0]], [0, 0.05, 400, 0.25])
