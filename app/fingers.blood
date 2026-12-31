@@ -111,7 +111,7 @@ pub fn Model.refuses(m: Model, msg: Msg) -> bool {
         .Edit { what: .ClipName { .. } } | .Edit { what: .Clip { .. } } | .Edit { what: .Point { .. } } | .LinePoint { .. } => true
         .LevelLine { .. } => !(m.menu is .CellDetails)
         .Tool { .. } | .EditSound { .. } | .Tune { .. } | .ClipEffect { .. } | .Cleanup { .. } | .Voice { .. } | .Cover { .. } | .Web { .. } | .Beats { .. } | .Hear { .. } | .Beatbox { .. } | .Slices { .. } | .Beat { .. } => true
-        .Groove { .. } | .Align { .. } | .Listen { action: .Choose } | .ClipSound { .. } | .NoteTones { .. } | .ClipColour { .. } | .MuteClips | .Open { menu: .ClipColour { .. } } => true
+        .Groove { .. } | .Align { .. } | .Listen { action: .Choose } | .ClipSound { .. } | .NoteTones { .. } | .ClipColour { .. } | .MuteClips | .Lock { msg: .Clips } | .Open { menu: .ClipColour { .. } } => true
         .BeatMarks { .. } | .ChooseTake { .. } | .Takes { msg: .Keep } | .NewNotes { .. } | .DropWheels | .Launcher { act: .CopyClips } => true
         .Render { msg: .Bounce } | .Render { msg: .Flatten { .. } } | .Render { msg: .FlattenNow { .. } } => true
         .Boxed { .. } | .Linked { msg: .Duplicate } | .Linked { msg: .Free } | .PaintOut { .. } | .Pencil { .. } | .Harmony { .. } | .Swell { .. } | .Words { .. } | .PartOrder { .. } | .FitLength { .. } | .LoopSong { .. } => true

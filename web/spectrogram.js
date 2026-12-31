@@ -1,5 +1,6 @@
 // The same module runs on the page (tile requests) and in a dedicated worker (analysis and colour).
 import { alloc, breathe, instantiate } from './wasm.js'
+import { workerFault } from './late.js'
 
 // Light paper, then shades of the workbench blue. Every RGB channel darkens, so
 // differences survive loss of hue and a greyscale printout.
@@ -74,7 +75,7 @@ export function spectrogram({ module, samples, rate, bytes = 16 * 1024 * 1024, w
     worker.postMessage({ type: 'tile', ...running })
   }
 
-  worker.onerror = (event) => fail(Error(event.message))
+  worker.onerror = (event) => fail(Error(workerFault(event)))
   worker.onmessage = ({ data }) => {
     if (closed) return
     if (data.error) return fail(Error(data.error))

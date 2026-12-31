@@ -264,6 +264,9 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 - **Hear every song of a set as it was made.** In **Mix songs into a set** a song is stretched only until its own tempo is reached. Songs that
   change their tempo or time signature between the joins can take part too. [Mix songs into a set…](app) Read more in
   [Put together an album](album.md).
+- **Pick a kick that suits the song.** Sixteen more sounds for **Kick maker**, such as **Trunk of the car** for hip-hop, **Attic dust**,
+  **Iron stamp** and **In your key**, which takes its last note from the key you play. **Four sounds** has two basses and two leads that stay
+  as loud as they began for as long as you hold a note, such as **Floorboard bass**. Read more in [Drums](drums.md).
 - **Draw your own kick.** Choose **Kick maker** on an instrument track. Drag two points for how the pitch falls and two for how
   the level falls, add a click, tune the end to the key of the song, and send the result to a drum pad. Read more in
   [Drums](drums.md).
@@ -408,6 +411,8 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Arrange clips and parts
 
+- **Lock what is finished.** A locked clip or track plays and can be copied, but a wrong drag no longer moves it. The line at the bottom says why, with
+  **Unlock**. [Lock clips against changes, or unlock them](app) Read more in [The arrangement](arrangement.md).
 - **Edit a podcast without cutting its music.** Take time out and the music under the voices can run on, hear **Cut out pauses…** before you
   apply it, and put parts where sentences begin. Read more in [Build the whole song](song-parts.md).
 - **Try a verse without its second guitar.** Select clips and press **Alt+M**: they turn pale and silent, also in exports, and stay where
@@ -548,6 +553,8 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Mix
 
+- **Mix the demo song in one evening.** Twelve steps from the first listen to the finished file. Each says what you should hear and
+  how to tell that you went too far. See [An evening of mixing](evening-mixing.md).
 - **Touch a fader without a jump.** A click beside the handle no longer changes the level, and a drag moves it from where it is.
   Click **+ Add** in any strip of the mixer and type “comp” to find every compressor. Read more in [Mixing](mixing.md).
 - **Keep a room for each sound output.** What was measured of your room is off when you plug in headphones, and on again at the speakers.
@@ -746,6 +753,9 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
   a loop that you did not keep. See [Each effect in detail](each-effect.md).
 - **Stop a set and go on with it.** In the launcher, **Space** now keeps the cells that ran: press it again and they start together. **Capture**
   can begin while cells play, and also writes the notes you play and the tempos of rows. Read more in [Launching loops](launcher.md).
+- **Drag several cells of the launcher together.** They keep their places to each other, and **Ctrl** copies them. In **Details…**, a start, a
+  length or a tempo that you type holds for all of them, and the volume keeps their balance. With a finger, hold a cell and tap others.
+  Read more in [Launching loops](launcher.md).
 - **Change several cells of the launcher at once.** Choose them with **Shift** or **Ctrl** and a click, then transpose, copy, colour, shorten or
   delete all of them in one step. The number keys reach all rows, a track is armed with **R** below its column, and a jump to a row
   still finds it after you move rows. Read more in [Launching loops](launcher.md).
@@ -808,7 +818,7 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 - **Copy tracks to another song with their words.** The parts, lyrics and chords come along, and in a song that has its own you tick
   which to use. A track you bring back from an earlier version joins its group again. Read more in [Swap tracks](sharing.md).
 - **Hear the ornaments of folk tunes and scores.** Grace notes, rolls, trills, mordents, turns, slides and tremolos are played when you
-  import sheet music or a tune in ABC notation, and one click leaves them out. [Paste a tune in ABC notation…](app) Read more in
+  import sheet music or a tune in ABC notation, also tremolos between two chords, and one click leaves them out. [Paste a tune in ABC notation…](app) Read more in
   [Open songs from other programs](import.md).
 - **Save crossfades and linked clips in a DAWproject.** They now go along to other programs, and are there again when you open the file.
   Read more in [Export](export.md).
@@ -834,6 +844,9 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 - **Hear songs from other programs closer to how they were written.** Scores slow down at "rit." and "rall." and play
   the coda after the Fine, a Live clip in a cell still plays once and keeps its follow action, and Renoise loops go
   back and forth. See [Open songs from other programs](import.md).
+- **See and change what an import had to guess.** A REAPER project whose single notes bend without saying how far now offers
+  2 semitones instead of 48. An instrument says which root keys came from its recordings, and files that you open as one song can
+  have 3, 4 or 6 beats in a bar. Tracks from another song bring its key and tuning only with a tick. See [Open songs from other programs](import.md) and [Files and formats](files.md).
 - **Open a folder of single tracks as a song.** Drop the recordings of a band or a remix contest, then choose **Open
   as the tracks of one song** at the bottom. They get names, colours, groups and a grid in one step. [Open files as
   the tracks of one song…](app) See [Files and formats](files.md).
@@ -921,6 +934,8 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Export and share
 
+- **Save a finished song with 16 bits.** WAV, AIFF and FLAC files of Finish for release can have 16 bits with dither, for a CD or a service
+  that asks for it. [Finish for release…](app) Read more in [Finish a mix for release](finish.md).
 - **Send a song to shops with all they ask for.** Click **Details…** in the export for the composer, year, genre, ISRC and more. They stay with
   the song, go into the files, and can be copied as text for a form. [Export song or tracks as WAV…](app) Read more in [Export](export.md).
 - **Give a song away without its secrets.** A copy for somebody else can leave out the original of covered words, other
@@ -989,15 +1004,15 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 - **Use your VST3 plugins on a Mac or on Linux.** The Bloodline Companion can now be downloaded for macOS 11 or newer
   and for Ubuntu, Fedora and Arch too, and finds the plugins made for that system. How to open it the first time is in
   [VST3 and CLAP plugins](plugins.md).
-- **Use CLAP plugins on Linux.** The companion finds them beside your VST3 plugins, and the list says which is which.
-  If you have the companion already, download it again. See [VST3 and CLAP plugins](plugins.md).
+- **Use CLAP plugins on Windows and Linux.** The companion finds them beside your VST3 plugins, and the search finds
+  **Plugin…** by **VST** and **CLAP**. If you have the companion already, download it again. [Add effect: Plugin…](app) See [VST3 and CLAP plugins](plugins.md).
 - **Use VST3 plugins.** A small companion app on your computer brings them into the song. **Launch Bloodline
   Companion App** at the top starts it. Without it, click **Download…** on the page that opens. [Preferences:
   Plugins](app) See [VST3 plugins](plugins.md).
 - **Keep and share plugin sounds.** Click **Keep…** above a VST3 plugin, search by name and step through sounds while
   the song plays. [My sounds…](app) includes them in files and backups. See [VST3 plugins](plugins.md).
 - **Find a plugin by kind or tag.** Group your plugins by maker or kind, star favourites, hide others or return to the
-  last ten. [Add effect: VST3 plugin…](app) See [VST3 plugins](plugins.md).
+  last ten. [Add effect: Plugin…](app) See [VST3 plugins](plugins.md).
 - **Mix a drum plugin on separate tracks.** Choose **Outputs…** on the instrument to give the snare or overheads their
   own fader and effects. See [VST3 plugins](plugins.md).
 - **Duck with your own compressor.** A VST3 plugin with a sidechain can listen to another track, also while you play
@@ -1063,8 +1078,9 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 - **Say what went wrong, without giving anything away.** Click **?** and choose **Something went wrong…** for a text
   with the version, your browser and the last steps, but no names, words or notes. You read it, change it, and copy or
   save it yourself. [Something went wrong…](app) See [Your first song](README.md).
-- **Ask what a knob does.** Point at a control, and the line at the bottom says what you hear when it goes up.
-  **Explain** at the bottom right turns it off. [Explain controls on or off](app) See [Your first song](README.md).
+- **Ask what a knob or button does.** Point at a control, and the line at the bottom says what you hear when it goes up.
+  The buttons in the title of an instrument or effect say what they do, with their keys if you gave them any. **Explain**
+  at the bottom right turns it off. [Explain controls on or off](app) See [Your first song](README.md).
 - **Find any command by typing.** Press **Ctrl+K** and type what you want to do. See [Keyboard and mouse
   shortcuts](shortcuts.md).
 - **Use the keys you know from another program.** Start from those of Ableton Live, FL Studio, Logic, Cubase or

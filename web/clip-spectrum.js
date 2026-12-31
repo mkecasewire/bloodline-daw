@@ -1,6 +1,7 @@
 // The clip detail has one tiled worker at a time. Only the selected source window leaves this page's thread.
 import { paintStrip, spectrogram } from './spectrogram.js'
 import { pull } from './wasm.js'
+import { fetchPart } from './late.js'
 
 const TILE = 64
 
@@ -13,7 +14,7 @@ const palette = new Map(Array.from(new Uint32Array(rgba.buffer), (colour, i) => 
 let compiled
 export async function analyser() {
   try {
-    compiled ??= fetch(new URL('./spectro.wasm', import.meta.url)).then(async (response) => {
+    compiled ??= fetchPart(new URL('./spectro.wasm', import.meta.url)).then(async (response) => {
       if (!response.ok) throw Error('Could not load the spectrogram analyser.')
       return WebAssembly.compile(await response.arrayBuffer())
     })
