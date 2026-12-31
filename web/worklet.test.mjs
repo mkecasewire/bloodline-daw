@@ -3,6 +3,9 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { beforeEach, test } from 'node:test'
 import { planSender } from './audio.js'
+import { Engine } from './engine.js'
+import { withoutTracks } from './wasm.js'
+import { renderMix } from './wav.js'
 
 const RATE = 48000
 const BLOCK = 128
@@ -538,6 +541,31 @@ test('listening to one side changes the speakers and not what is recorded or exp
   assert.deepEqual(block(), [left, right, left, right])
 })
 
+test('evening out the room changes the speakers and not what is recorded or measured', () => {
+  const run = (sides) => {
+    posted = []
+    const p = loaded()
+    p.send({ type: 'evenOut', sides })
+    p.send({ type: 'outlets', sources: [{ track: 0, after: true }], later: 0 })
+    p.send({ type: 'measure', action: 1 })
+    p.send({ type: 'play', at: 0, seq: 1 })
+    const [heard, recorded] = [[], []]
+    for (let i = 0; i < 60; i++) {
+      const [out, song] = [0, 1].map(() => [new Float32Array(BLOCK), new Float32Array(BLOCK)])
+      p.made.process([[]], [out, song])
+      heard.push(...out[0])
+      recorded.push(...song[0], ...song[1])
+    }
+    return { heard, recorded, meters: posted.map(({ peaks, measured }) => [[...(peaks ?? [])], [...(measured ?? [])]]) }
+  }
+  const off = run(null)
+  const on = run([[[60, -9, 0.5]], [[60, -9, 0.5]]])
+  assert.ok(on.heard.some((x, i) => Math.abs(x - off.heard[i]) > 0.05))
+  assert.ok(off.recorded.some((x) => x > 0.4) && off.meters.length > 3)
+  assert.deepEqual(on.recorded, off.recorded)
+  assert.deepEqual(on.meters, off.meters)
+})
+
 test('the input is heard through its track only when asked, and silence follows when it goes', () => {
   const p = loaded()
   const voice = () => [new Float32Array(BLOCK).fill(0.25)]
@@ -584,6 +612,35 @@ test('an instrument in the companion is heard through its track until it falls s
   // The answers come at once here, so the silence at the end takes back the block that was never needed.
   assert.deepEqual(posted.filter(({ type }) => type === 'played'), [{ type: 'played', id: 3, lead: 1 }])
   assert.equal(p.render(1)[0][0], 0)
+})
+
+test('a note that sounds outside the engine still tunes the resonators of another track', () => {
+  // The second track has the sample and the resonators, which take the notes of the first.
+  const notes = [48, 55, 60, 64, 67, 72].flatMap((note) => [note, 0, 100, 0])
+  const settings = [0, 1, 48, 0, 1.5, 50, 20, 100, ...notes]
+  const plan = Float64Array.from([
+    2, 120, 4, 0, 0, 0, 0, 1, 2, 1, settings.length, 0, 0, 1, 1, 1, 0, 0, 0, 0,
+    1, 1, 0, 1, 0, 2, 2, 1, 0, 1, 0, 2,
+    9, 1, 2, 27, settings.length, 0, ...settings,
+    1, 5, 0, 0, 1, 1, 0, 0, 1,
+    0, 0,
+  ])
+  const heard = (...messages) => {
+    posted = []
+    const p = loaded()
+    p.send({ type: 'plan', words: plan })
+    for (const message of messages) p.send(message)
+    p.send({ type: 'play', at: 0, seq: 1 })
+    return [...p.render(40)[0]]
+  }
+  const plain = heard()
+  assert.ok(plain.some((x) => Math.abs(x) > 1e-4))
+  const key = { track: 1, pitch: 57, velocity: 1, on: true }
+  const tuned = heard({ type: 'live', ...key })
+  assert.notDeepEqual(tuned, plain)
+  assert.deepEqual(heard({ type: 'lead', ...key }), tuned)
+  const played = { type: 'played', id: 3, track: 1, port: { postMessage() {}, close() {} }, lead: 2, bpm: 120, beatsPerBar: 4, held: [] }
+  assert.deepEqual(heard(played, { type: 'live', ...key }), tuned)
 })
 
 test('Stop releases the pedal and a key lifted between blocks even while the song plays', () => {
@@ -838,4 +895,37 @@ test('a hardware key returns to MIDI after the note effects, with its matching r
   p.send({ type: 'noteEffects', track: 1, words: new Float64Array(0) })
   const keys = posted.filter(({ type }) => type === 'midiKey')
   assert.deepEqual(keys.map(({ midi, track, pitch, on }) => [midi, track, pitch, on]), [[3, 1, 60, true], [3, 1, 60, false]])
+})
+
+test('the second output has the click and what is marked, and an export has neither', async () => {
+  const p = loaded()
+  const words = PLAN.slice()
+  words[3] = 1
+  p.send({ type: 'plan', words })
+  const out = () => [[0, 1], Array(32).fill(0), [0, 1]].map((list) => list.map(() => new Float32Array(BLOCK)))
+  p.send({ type: 'second', what: 1, marks: [1] })
+  p.send({ type: 'play', at: 0, seq: 1 })
+  const [main, , second] = out()
+  p.made.process([[]], [main, Array(32).fill(new Float32Array(BLOCK)), second])
+  assert.ok(main[0].every((x) => x === 0) && second[0].some((x) => Math.abs(x - 0.5) > 0.01) && second[0].some((x) => x !== 0))
+  const engine = new Engine(new WebAssembly.Module(wasm), RATE)
+  engine.begin(5, 1, RATE)
+  for (let at = 0; at < RATE; at += 16000) engine.write(5, at, [new Float32Array(16000).fill(0.5)])
+  const { blocks } = await renderMix(engine, withoutTracks(words, [1]), RATE)
+  assert.ok(blocks.every((sides) => sides.every((side) => side.every((x) => x === 0))))
+  // An effect of another track may follow the marked one, but not let it through. Others keep their keys.
+  const keyed = Float64Array.from([2, 120, 4, 0, 0, 0, 0, 1, 2, 3, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 1, 1, 0, 1, 0, 2, 2, 1, 0, 1, 0, 2,
+    7, 0, 5, 1, 0, 0, 8, 1, 2, 1, 0, 0, 9, 1, 3, 1, 0, 0])
+  assert.deepEqual([34, 40, 46].map((at) => withoutTracks(keyed, [1])[at]), [5, -2, -3])
+  // The same in the second branch of a Split.
+  for (const at of [40, 46]) keyed[at] += 2 * 65536
+  assert.deepEqual([40, 46].map((at) => withoutTracks(keyed, [1])[at]), [-131074, -131075])
+  // Without marks it has the track, still without the click.
+  const { blocks: all } = await renderMix(engine, withoutTracks(words, []), RATE)
+  assert.ok(all[0][0].subarray(1000, 4000).every((x) => Math.abs(x - 0.5) < 1e-6))
+  // Without a second output the third pair stays as it is.
+  p.send({ type: 'second', what: 0, marks: [] })
+  const [, , rest] = out()
+  p.made.process([[]], [main, [], rest])
+  assert.ok(rest[0].every((x) => x === 0))
 })

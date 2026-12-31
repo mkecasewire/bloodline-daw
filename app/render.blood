@@ -44,6 +44,10 @@ pub fn Model.on_render(mut m: Model, msg: RenderMsg) {
             if ids.is_empty() {
                 m.notice = m.refuse_outside(id)
                 if !m.notice.is_empty() { return }
+                if m.song.track(id) is .Some(t) && t.levels_played() {
+                    m.notice = "Not frozen: what you play moves the volume, pan or a send of ${t.name}, and frozen audio has no notes. Stop that movement first."
+                    return
+                }
                 m.notice = "Nothing to freeze. A track needs clips and an instrument or effect that is on. Clips in the launcher are not frozen."
                 return
             }
@@ -176,9 +180,10 @@ fn Model.part_plan(mut m: Model, part: session.Part, mut out: [f64]) -> u64 {
     m.song.render_input(part, mut out)
 }
 
-/// Puts in the audio made for each part, or gives up without any. 0 if it is of no use, 1 done, 2 not during a drag.
+/// Puts in the audio made for each part, or gives up without any. 0 if it is of no use, 1 done, 2 not during a drag or while
+/// something is recorded, which it could disarm.
 pub fn Model.finish_render(mut m: Model, samples: [u32]) -> u32 {
-    if m.drag.is_some() && !samples.is_empty() { return 2 }
+    if (m.drag.is_some() || m.taking() || m.cell_taking()) && !samples.is_empty() { return 2 }
     let held = std.mem.replace(mut m.render, .None)
     let .Some(r) = move held else { return 0 }
     if r.kick is .Some(job) { return if samples.len() == 1 { m.finish_kick(job, samples[0]) } else { 0 } }
@@ -259,7 +264,7 @@ pub fn app_render_input(handle: u64, place: u32, mut out: [f64]) -> u32 {
 }
 
 /// Ends the request with a complete sample for each part, or without any. 0 if they were not used, 1 if they were, 2 to try
-/// again after the user's drag.
+/// again after the user's drag or recording.
 @export("app_render_done")
 pub fn app_render_done(handle: u64, samples: [u32]) -> u32 {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }

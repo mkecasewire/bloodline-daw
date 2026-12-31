@@ -118,9 +118,9 @@ priv fn read_automation(rows: [f64], data: [f64], tracks: u64, devices: [DeviceS
         let min = 0.0f64
         let max = MAX_GAIN
         if what == 0 {
-            if param > FADE || (index == tracks && param > 0) || (param == DELAY && count != 1) { return .None }
+            if param > HARMONY || (index == tracks) != (param == HARMONY) && param > 0 || (param == DELAY && count != 1) { return .None }
             // Linked faders raise it above 1.
-            if param == FADE { max = MAX_GAIN } else if param > 0 { min = -1.0; max = 1.0 }
+            if param == HARMONY { max = HARMONIES - 1.0; lane.whole = true } else if param == FADE { max = MAX_GAIN } else if param > 0 { min = -1.0; max = 1.0 }
         } else if what == 1 {
             if index >= devices.len() || param >= devices[index].count { return .None }
             let .Some(p) = catalog.param(devices[index].kind, param.to_u32()) else { return .None }
@@ -423,6 +423,10 @@ priv fn automate(mut e: Engine, frames: u32) {
     let now = e.moment(frames.to_u64())
     if e.listened > 0 { move_levels(mut e.current.plan.followers, e.listened.to_f64() / e.rate) }
     e.listened = 0
+    if e.current.plan.motions.view_of().any({ x => catalog.is_played(x.shape) }) {
+        turn_wheels(mut e, now.pos, frames)
+        read_hands(mut e.current, e.players)
+    }
     read_controls(mut e.current.plan, e.current.late, e.current.done, now)
     cell_automation(mut e, frames)
     let last_track = NO_UNIT

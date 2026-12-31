@@ -410,6 +410,18 @@ test "direct launches from the pointer and two pads keep their own release" {
     assert launches(mut r) == "0 $clip 2 1, 0 $other 2 18, 2 $b 2 2, 2 $a 2 1"
 }
 
+test "letting go of the key L ends a cell that plays while held and leaves repeating keys alone" {
+    let r = stage()
+    let (row, a) = (row_id(r, 0), track_id(r, 0))
+    let clip = r.m.song.set_cell_sample(row, a, 1) ?? 0
+    assert r.m.song.set_cell_launch(row, a, session.CellLaunch { mode: 1 })
+    let on = r.m.live_play.repeat.on
+    assert r.m.press_cell(clip, 0) && r.m.press_pad(14, 0, 0.0)
+    assert launches(mut r) == "0 $clip 2 0, 2 $a 2 0"
+    // Every L that is typed lets go, mostly of nothing.
+    assert !r.m.press_pad(14, 0, 0.0) && r.m.live_play.repeat.on == on
+}
+
 test "less motion keeps the launcher line steady while the clip plays" {
     let r = stage()
     r.drag(0, list_row(0.0), body(0.0, 0.0))

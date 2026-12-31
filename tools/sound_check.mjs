@@ -55,6 +55,18 @@ const songs = [
     }],
     lanes: [{ target: 900, param: 2, name: '', points: [{ beat: 0, value: 45, bend: 0 }, { beat: 1, value: 57, bend: 0 }] }],
   }] },
+  // Eight echoes that move with the grid, through a change of tempo; the silent clip keeps the last ones in the song.
+  { name: 'Drawn echoes', live: true, seconds: 3, project: { next_id: 1000, bpm: [{ beat: 0, bpm: 120 }, { beat: 1, bpm: 90 }] }, tracks: [{
+    effects: [{ id: 900, kind: 52, on: true, params: [
+      0, 6, 50, 60, ...Array.from({ length: 16 }, (_, i) => 6 * (i + 1)), ...Array.from({ length: 16 }, (_, i) => i % 2 ? 0 : 70),
+      ...Array.from({ length: 16 }, (_, i) => 12 * i - 90), ...Array.from({ length: 16 }, (_, i) => 100 - 6 * i),
+    ] }],
+    lanes: [
+      { target: 900, param: 4, points: [{ beat: 0, value: 6 }, { beat: 1.5, value: 90 }] },
+      { target: 900, param: 20, points: [{ beat: 0, value: 0 }, { beat: 1, value: 100 }] },
+    ],
+    clips: [{}, { start: 4, gain: 0 }],
+  }] },
   { name: 'Worn tape and vinyl', live: true, project: { next_id: 1000 }, tracks: [{
     effects: [{ id: 900, kind: 29, on: true, params: [2, 100, 10, 4, 60, 50, 60, 50, 0, 0.2, 30, 40, 40, 1, 100] }],
     lanes: [{ target: 900, param: 8, points: [{ beat: 0.25, value: 0 }, { beat: 0.25, value: 1 }, { beat: 0.75, value: 1 }, { beat: 0.75, value: 0 }] }],
@@ -133,6 +145,15 @@ const songs = [
       { target: 50, param: 9, points: [{ beat: 0, value: 100 }, { beat: 1.5, value: 0 }] },
       { target: 50, param: 17, points: [{ beat: 0, value: 0 }, { beat: 1, value: 48 }] },
     ] }] },
+  // Resonators, a filter and two sung voices that the notes of the first track and the chords of the song play.
+  { name: 'Effects played by notes', live: true, notes: [
+    { id: 900, notes: [[0.31, 0.4, 57, 0.9, 0], [0.31, 0.4, 64, 0.5, 0], [0.93, 0.3, 60, 0.7, 0]].flat() },
+  ], project: { next_id: 1000, chords: [{ beat: 0, length: 0.7, root: 9, kind: 1, bass: 9 }, { beat: 0.7, length: 0.4, root: 5, kind: 0, bass: 5 }] },
+  tracks: [{ clips: [{ sample: 900, dur: 4, tempo: 60 }] }, ...[
+    [27, [0, 1, 48, 0, 0.5, 50, 20, 100, ...[48, 55, 60, 64, 67, 72].flatMap((key) => [key, 0, 100, 0])], 1000, { chords: false, keeps: true }],
+    [22, [0, 1, 300, 60, 0, 0, 1, 0, 0, 100, 3, 9, 0, 0, 10, 150], 0, { chords: true, keeps: false }],
+    [25, [-12, 100, 7, 80, 0, 2, 4, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 70], 1000, undefined],
+  ].map(([kind, params, key, played], i) => ({ gain: 0.4, effects: [{ id: 910 + i, kind, on: true, params, key, played }] }))] },
   // A flute that slurs, and a chord each of reeds and brass. The silent recording lasts until the last notes are over.
   { name: 'Winds and brass', seconds: 2, notes: [
     { id: 900, notes: [0, 1.1, 69, 0.8, 0, 1, 1.1, 74, 0.8, 0, 2, 1, 81, 0.8, 0] },
@@ -171,6 +192,15 @@ const songs = [
   { name: 'Doubler with automation', live: true, stereo: true, project: { next_id: 100 }, tracks: [{
     effects: [{ id: 50, kind: 42, on: true, params: [5, 12, 20, 15, 80, 60, 9000, 60, 120, 3, 0.5] }],
     lanes: [{ target: 50, param: 3, points: [{ beat: 0, value: 0 }, { beat: 1, value: 40 }] }],
+  }] },
+  // Three ranges. A limiter in one looks ahead, so the others wait for it.
+  { name: 'Split with a late effect and automation', live: true, stereo: true, project: { next_id: 100 }, tracks: [{
+    effects: [
+      { id: 50, kind: 55, on: true, params: [1, 3, 300, 3000, 8000, 0, 0, 0, 0, -3, -50, 0, 0, 0, 50, 0, 0, 0, 0, 0, 0] },
+      { id: 51, kind: 5, on: true, branch: 1, params: [-20, 100] },
+      { id: 52, kind: 3, on: true, branch: 3, params: [0.1, 40, 100, 8000, 0, 30] },
+    ],
+    lanes: [{ target: 50, param: 5, points: [{ beat: 0, value: 0 }, { beat: 1, value: -20 }] }],
   }] },
   { name: 'Doubler in a loop', live: true, project: { next_id: 100, loop_on: true, loop_start: 0.25, loop_end: 0.75 }, tracks: [{
     effects: [{ id: 50, kind: 42, on: true, params: [8, 10, 20, 25, 100, 80, 9000, 100, 120, 3, 1] }],

@@ -2,7 +2,7 @@
 import { PACK_FOLDER, crcUpdate, deleteOldPacks, writeArchive } from './bundle.js'
 import { Engine } from './engine.js'
 import { createPool } from './stem-pool.js'
-import { breathe, changesAt, chunks, mixPlan, planBpm, planLanesEnd, planSamples, planSeconds, wholePlan } from './wasm.js'
+import { breathe, changesAt, chunks, followedRow, followsChords, isPlayed, mixPlan, planBpm, planLanesEnd, planSamples, planSeconds, roleFor, wholePlan } from './wasm.js'
 import { broadcast, toFrame, wavHead, wavPlace } from './wav-place.js'
 import { resampleChannels } from './wav.js'
 
@@ -15,6 +15,8 @@ const GROUP = 1
 const RETURN = 2
 /** Which lane of a track holds its delay. */
 const DELAY = 2
+// The lane with the chords of the song, on the main track.
+const HARMONY = 4
 /** The shape of a motion that follows the sound of a track. */
 const FOLLOW = 7
 // -100 dB. What rings on below this is cut from the end of a whole song, as in the mix.
@@ -543,9 +545,8 @@ function readSong(plan, named) {
   for (const device of devices) device.params = take(device.row[4])
   for (const device of devices) device.samples = take(device.row[5])
   for (const device of devices) {
-    const role = device.row[2]
-    // The track whose sound controls the effect.
-    device.key = role > 1 ? tracks[Math.floor((role - 2) / 2)] : null
+    // The track whose sound controls the effect, or whose notes play it.
+    device.key = tracks[followedRow(device.row)] ?? null
     tracks[device.row[1]]?.devices.push(device)
   }
   // Those before the fader count from the number of tracks.
@@ -557,7 +558,8 @@ function readSong(plan, named) {
   const counts = take(tracks.length)
   for (const [i, track] of tracks.entries()) track.notes = rows(counts[i], 4)
   const listed = laneLists(tracks, devices, sends, clips, tracks.flatMap((track) => track.notes))
-  const lanes = rows(words[17], 4).map((row) => ({ row, target: listed[row[0]][row[1]] }))
+  const lanes = rows(words[17], 4).map((row) => (
+    { row, target: row[0] === 0 && row[2] === HARMONY ? HARMONY : listed[row[0]][row[1]] }))
   for (const lane of lanes) lane.points = take(2 * lane.row[3])
   const motions = []
   // The changes of the tempo and signature come last, with the tuning.
@@ -599,7 +601,8 @@ function writeSong({ head, tracks: listed, lanes, motions, changes }, playing, t
     if (relays.has(track) || away.has(track) || (open && !group && track !== hush && row[4] !== RETURN)) return 0
     return group ? place.get(group) : tracks.length
   }
-  const roleOf = ({ row, key }) => (key ? 2 + 2 * place.get(key) + (row[2] % 2) : row[2])
+  // Below 0 for a track that may not be heard through the effect.
+  const roleOf = ({ row, key }) => (key ? roleFor(row, place.get(key)) : row[2])
   const sounds = (track) => (track.row[4] === RETURN && !through.has(track) && !relays.has(track) ? 0 : track.row[3])
   const having = tracks.map((track) => (playing.includes(track) ? track : hush))
   const known = ({ row, target }) => places[row[0]].has(target) && !cut.has(target)
@@ -607,6 +610,7 @@ function writeSong({ head, tracks: listed, lanes, motions, changes }, playing, t
   const clips = having.flatMap((track, i) => track.clips.map((clip) => [i, ...clip.subarray(1)]))
   const rowsOf = laneLists(tracks, devices, sends, heard, having.flatMap((track) => track.notes)).map((list) => new Map(list.map((x, i) => [x, i])))
   // A clip that is left out takes its line along.
+  if (devices.some(({ row }) => followsChords(row))) rowsOf[0].set(HARMONY, tracks.length)
   const kept = lanes.filter(({ row, target }) => rowsOf[row[0]].has(target) && !cut.has(target))
   const notes = having.map((track) => track.notes)
   const body = [
@@ -815,7 +819,7 @@ function listStems(song, late, { effects, groups }) {
 /** The names of those that sound different with one track at a time than with all, such as a group with a compressor. */
 function unevenGroups(song, stems) {
   // An effect that follows another track does the same to every track, unless it plays that track instead.
-  const reacts = ({ row, key, params }) => (key ? params[KEY_LISTEN] === 1 : !ADDITIVE.has(row[3]))
+  const reacts = ({ row, key, params }) => (key && !isPlayed(row) ? params[KEY_LISTEN] === 1 : !ADDITIVE.has(row[3]))
   const inside = (group) => song.tracks.filter((track) => track.row[4] === 0 && track.row[3] && hasSound(track) && pathTo(track, group).length)
   const groups = song.tracks.filter((track) => track.row[4] === GROUP && track.row[3] && track.devices.some(reacts) && inside(track).length > 1)
   for (const route of song.routes) {

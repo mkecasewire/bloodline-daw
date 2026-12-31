@@ -222,6 +222,7 @@ pub fn preset_count(kind: u32) -> u32 {
         VOLUME_SHAPE => VSHAPE_SOUNDS.len().to_u32()
         BODY => BODY_SOUNDS.len().to_u32()
         LEVELLER => STEADY_LEVEL_SOUNDS.len().to_u32()
+        TAPS => TAPS_SOUNDS
         DOUBLER => DOUBLER_SOUNDS.len().to_u32()
         MAKE_ROOM => MAKE_ROOM_SOUNDS.len().to_u32()
         CLIPPER => CLIPPER_SOUNDS.len().to_u32()
@@ -248,6 +249,7 @@ pub fn preset_count(kind: u32) -> u32 {
         WINDS => WINDS_PRESETS.len().to_u32()
         REEDBOX => REEDBOX_SOUNDS.len().to_u32()
         BLOODSYNTH => BLOODSYNTH_SOUNDS.len().to_u32()
+        SIX => SIX_SOUNDS.len().to_u32()
         ACID => ACID_PRESETS.len().to_u32()
         DRUM_SYNTH => SYNTH_KITS.len().to_u32()
         ACOUSTIC_KIT => ACOUSTIC_PRESETS.len().to_u32()
@@ -256,11 +258,13 @@ pub fn preset_count(kind: u32) -> u32 {
     }
 }
 
-/// A complete factory preset for the interface, or .None for an unknown kind or index.
-pub fn preset(kind: u32, index: u32) -> Option<Preset> {
+/// A factory sound as it is written in its list, or .None for an unknown kind or index. `preset` gives it the common level.
+pub fn first_preset(kind: u32, index: u32) -> Option<Preset> {
     if index >= preset_count(kind) { return .None }
     if kind is ORGAN | PIANO { return keys_preset(kind, index) }
     if kind == STEP_FX { return .Some(step_sound(index)) }
+    if kind == SIX { return .Some(six_preset(index)) }
+    if kind == TAPS { return .Some(taps_preset(index)) }
     if kind == WAVETABLE { return if index < WT_PRESET_COUNT { wavetable_preset(index) } else { .Some(wavetable_more(index - WT_PRESET_COUNT)) } }
     if kind == NOTE_PATTERN { return pattern_preset(index) }
     if kind == PHASEBEND { return .Some(phase_bend_preset(index)) }

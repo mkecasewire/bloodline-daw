@@ -32,6 +32,11 @@ struct KickHit {
     click: f32 = 0.0
     click_rate: f32 = 0.0
     noise: f32 = 0.0
+    /// The noise is drawn at 48,000 Hz also when the rate is finer, so that the click stays the same one: four draws after the band
+    /// pass, how far it is from the second to the third, and how far a frame goes.
+    drawn: [f32; 4] = [0.0; 4]
+    way: f32 = 0.0
+    pace: f32 = 1.0
     beep: f32 = 0.0
     click_phase: f64 = 0.0
     click_step: f64 = 0.0
@@ -39,6 +44,10 @@ struct KickHit {
     band: audio.CytomicSvf = audio.CytomicSvf {}
     low: f32 = 0.0
     low_step: f32 = 1.0
+    /// How much of the frame before goes in, and that frame.
+    low_mix: f32 = 0.0
+    low_keep: f32 = 0.0
+    before: f32 = 0.0
     gate: f64 = 1.0
 }
 
@@ -69,6 +78,7 @@ fn KickMaker.start(mut m: KickMaker, slot: u64, n: Note, v: Values, tuning: Opti
     // A harder hit has more of a click.
     let click = v.target(catalog.KICK_CLICK) * (1.0 - 0.6 * v.target(catalog.KICK_VELOCITY) * (1.0 - n.velocity))
     let tail = v.target(catalog.KICK_TAIL)
+    let clock = if m.rate >= rates.FINE_RATE { 48_000.0 } else { m.rate }
     let h = KickHit {
         fall: fall_s * m.rate
         length: length * m.rate
@@ -81,14 +91,36 @@ fn KickMaker.start(mut m: KickMaker, slot: u64, n: Note, v: Values, tuning: Opti
         click: click.to_f32()
         click_rate: fall(v.target(catalog.KICK_CLICK_TIME) * m.rate).to_f32()
         // White noise is as strong below 20 kHz at every rate.
-        noise: if kind == 1.0 { 0.0 } else { (2.2 * std.f64.sqrt(m.rate / 48_000.0)).to_f32() }
+        noise: if kind == 1.0 { 0.0 } else { (2.2 * std.f64.sqrt(clock / 48_000.0)).to_f32() }
+        pace: (clock / m.rate).to_f32()
         beep: if kind == 0.0 { 0.0 } else { 0.8 }
         click_step: std.f64.min(0.45, hz / m.rate)
         random: audio.hash_event_seed(NOISE_SEED, 127, 0)
     }
-    h.band.set_params_at_sr(std.f64.min(hz, 0.42 * m.rate).to_f32(), 0.8, m.rate.to_f32())
+    h.band.set_params_at_sr(std.f64.min(hz, 0.42 * clock).to_f32(), 0.8, clock.to_f32())
+    if h.noise > 0.0 { for _ in 0..3 { h.draw() } }
     h.step = h.pace(n, v, m.rate)
     m.hits[slot] = h
+}
+
+// The next of the four draws.
+@inline
+priv fn KickHit.draw(mut h: KickHit) {
+    h.drawn = [h.drawn[1], h.drawn[2], h.drawn[3], h.band.step(.BandPass, audio.rng_bipolar(mut h.random))]
+}
+
+// The high cut: the share of the new frame, and how much of the frame before is added to it. A finer rate keeps the pole at the same
+// time, and the frame before makes it as strong at 24,000 Hz as at 48,000 Hz.
+priv fn kick_low(hz: f64, rate: f64) -> (f64, f64) {
+    let pole = std.f64.exp(-std.f64.TAU * hz / rate)
+    if rate < rates.FINE_RATE { return (1.0 - pole, 0.0) }
+    let coarse = std.f64.exp(-std.f64.TAU * hz / 48_000.0)
+    let turn = std.f64.cos(std.f64.TAU * 24_000.0 / rate)
+    let want = (1.0 - coarse) / (1.0 + coarse) / (1.0 - pole)
+    let power = want * want * (1.0 + pole * pole - 2.0 * pole * turn)
+    let (a, b) = (1.0 - power, power - turn)
+    let mix = if a.abs() < 0.000001 { 0.0 } else { (b - std.f64.sqrt(std.f64.max(0.0, b * b - a * a))) / a }
+    ((1.0 - pole) / (1.0 + mix), mix)
 }
 
 /// Cycles per frame where the hit is now.
@@ -111,10 +143,13 @@ priv fn KickHit.aim(mut h: KickHit, mut n: Note, v: Values, rate: f64) {
     h.frame = now
     let (push, gain) = catalog.kick_push(toward(v.now(catalog.KICK_DRIVE), n.finger.now.push()))
     // The harmonics of a high start would fold back.
-    let soft = std.f64.min(1.0, 0.02 / std.f64.max(0.000001, h.step))
+    let soft = std.f64.min(1.0, 0.02 / std.f64.max(0.000001, h.step * rate_above(rate)))
     h.push = (0.05 + (push - 0.05) * soft).to_f32()
     h.push_gain = gain.to_f32() / audio.tanh7(h.push)
-    h.low_step = (1.0 - std.f64.exp(-std.f64.TAU * v.now(catalog.KICK_TONE) / rate)).to_f32()
+    let (share, mix) = kick_low(v.now(catalog.KICK_TONE), rate)
+    h.low_step = share.to_f32()
+    h.low_mix = mix.to_f32()
+    h.low_keep = std.f64.exp(-std.f64.TAU * v.now(catalog.KICK_TONE) / rate).to_f32()
     h.left = TICK
 }
 
@@ -143,14 +178,19 @@ priv fn kick_render(mut h: KickHit, mut n: Note, v: Values, rate: f64, release: 
         h.step += h.step_step
         h.level += h.level_step
         if h.click > PART_FLOOR {
-            if h.noise > 0.0 { x += h.band.step(.BandPass, audio.rng_bipolar(mut h.random)) * h.noise * h.click }
+            if h.noise > 0.0 {
+                x += audio.hermite4(h.drawn[0], h.drawn[1], h.drawn[2], h.drawn[3], h.way) * h.noise * h.click
+                h.way += h.pace
+                if h.way >= 1.0 { h.way -= 1.0; h.draw() }
+            }
             if h.beep > 0.0 {
                 x += audio.fast_sin01(h.click_phase.to_f32()) * h.beep * h.click
                 h.click_phase = std.f64.fract(h.click_phase + h.click_step)
             }
             h.click *= h.click_rate
         }
-        h.low += h.low_step * (x - h.low)
+        h.low = h.low_keep * h.low + h.low_step * (x + h.low_mix * h.before)
+        h.before = x
         let y = h.low * ((n.gain + n.gain_step * (at + j).to_f64()) * n.fade * h.gate).to_f32()
         left[j] += y
         right[j] += y

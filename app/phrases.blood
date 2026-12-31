@@ -166,8 +166,7 @@ priv fn Model.phrase_track(mut m: Model, p: phrases.Phrase, track: Option<u32>, 
     }
     let (name, colour, _, _) = part_for(p.kind)
     let .Some(id) = m.song.add_track(name) else { return .None }
-    // An undone track may have had the same id.
-    m.heights.remove(id)
+    m.row_added(id)
     m.song.set_track_colour(id, colour)
     m.song.set_track_gain(id, PART_GAIN)
     m.phrase_sound(id, p)

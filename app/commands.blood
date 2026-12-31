@@ -31,11 +31,11 @@ pub enum Reach { Song, Fields, Page, Line }
 
 /// What a command works on. Without it, the search says what to do first.
 @derive(Copy, Eq)
-pub enum Need { Nothing, Selected, Chosen, Clip, Audio, Recording, NoteClip, Chords, Wheels, Notes, Time, Track, Plain, Group, NoteTrack, Frozen, Sender, Launcher, Clips, Fits, Effect, Device, Sidechain, AutoRange, AutoLane, Line, Groove }
+pub enum Need { Nothing, Selected, Chosen, Clip, Audio, Recording, NoteClip, OneNote, Chords, Wheels, Notes, Time, Track, Plain, Group, NoteTrack, Frozen, Sender, Launcher, Clips, Fits, Effect, Device, Sidechain, Played, AutoRange, AutoLane, Line, Groove }
 
 /// What the search finds.
 @derive(Eq)
-pub enum Target { Command { name: str }, Track { id: u32 }, Clip { id: u32 }, File { id: u32 }, Jump { text: str }, Question { at: u64 } }
+pub enum Target { Command { name: str }, Track { id: u32 }, Clip { id: u32 }, File { id: u32 }, Jump { text: str }, Question { at: u64 }, Sound { of: SoundOf }, Sounds }
 
 /// A line of the results. `side` is its shortcut, or what it is, `why` says what it still needs and `place` where it is in the menus.
 pub struct Found { pub target: Target, pub name: str, pub side: str, pub why: str, pub place: str = "" }
@@ -67,8 +67,10 @@ pub enum FindMsg {
 
 priv const FIND_W: f64 = 540.0
 priv const FIND_ROWS: u64 = 12
+priv const FIND_SOUNDS: u64 = 8
 priv const SIDE_W: f64 = 220.0
 priv const USED_KEPT: u64 = 20
+priv const LOOSE_QUESTION: u64 = USED_KEPT + 5
 
 /// The table. A new command is one line in it; a test names the menu entries that are missing here.
 pub fn commands(m: Model) -> Vec<Command> { commands_on(m, chosen_track(m) ?? 0) }
@@ -91,6 +93,7 @@ pub fn commands_on(m: Model, id: u32) -> Vec<Command> {
     if m.song.track(id) is .Some(t) && t.plays_outside() { all.push(Command { name: "Record the synth", msg: .Render { msg: .Freeze { id } }, track: true }) }
     all.append_move(line_commands())
     all.append_move(pad_commands(m))
+    all.append_move(similar_commands(m))
     all.append_move(folder_kit_commands(m))
     all.append_move(range_commands())
     for mode in [RulerMode.Bars, .Time, .Both] {
@@ -117,6 +120,7 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Select time from the start marker on", keys: "Shift+.", msg: .StepMarker { later: true, select: true }, lanes: true },
         Command { name: "Select less time", keys: "Shift+,", msg: .StepMarker { later: false, select: true }, lanes: true },
         Command { name: "Record or stop recording", keys: "R", msg: .Record },
+        Command { name: "Show the recording panel", msg: .ShowRecorder },
         Command { name: "Record only the selection, or everything", msg: .Between { msg: .Toggle } },
         Command { name: "Keep what I just played", keys: "Shift+R", msg: .KeepPlayed { act: .Ask }, lanes: true },
         Command { name: "Undo", keys: "Ctrl+Z", msg: .Undo },
@@ -136,19 +140,26 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Clear solo on all tracks", msg: .ClearSolo },
         Command { name: "Import audio", msg: .Import },
         Command { name: "Put all files where they were recorded", msg: .Recorded { act: .All }, lanes: true },
+        Command { name: "Open files as the tracks of one song…", msg: .SongFiles { msg: .Open } },
         Command { name: "Import a folder…", msg: .ImportFolder },
+        Command { name: "Voice over other music…", msg: .TwoSongs { msg: .Open } },
         Command { name: "Import MIDI", msg: .ImportMidi },
         Command { name: "Export for Ableton Live…", msg: .ExportAct { act: .Ableton } },
         Command { name: "Import sheet music…", msg: .Score { msg: .Choose } },
+        Command { name: "Import sounds made for Vital…", msg: .Vital { msg: .Choose } },
+        Command { name: "Paste a tune in ABC notation…", msg: .Abc { msg: .Paste } },
         Command { name: "Import Guitar Pro…", msg: .ImportGuitarPro },
         Command { name: "Import from Ableton…", msg: .OpenLiveSet },
         Command { name: "Look through Ableton sets…", msg: .LiveSets { msg: .Open } },
         Command { name: "Import REAPER project…", msg: .Reaper { msg: .Choose } },
         Command { name: "Import Renoise song…", msg: .Dawproject { msg: .Renoise } },
         Command { name: "Import DAWproject…", msg: .Dawproject { msg: .Choose } },
+        Command { name: "Import Ardour session…", msg: .Reaper { msg: .Ardour } },
         Command { name: "Import Audacity project…", msg: .Audacity { msg: .Choose } },
+        Command { name: "Import AAF session…", msg: .Aaf { msg: .Choose } },
         Command { name: "Open a Decent Sampler instrument…", msg: .Sampled { msg: .Open } },
         Command { name: "Import LMMS project…", msg: .Lmms { msg: .Choose } },
+        Command { name: "Import from Hydrogen…", msg: .Hydrogen { msg: .Choose } },
         Command { name: "Import tracker module…", msg: .Tracker { msg: .Choose } },
         Command { name: "New instrument from recordings…", msg: .Sampled { msg: .Open } },
         Command { name: "Zones of the instrument…", msg: .Zones { msg: .Open } },
@@ -159,6 +170,7 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Try a variant…", msg: .Version { action: .Variants } },
         Command { name: "Earlier versions…", msg: .Version { action: .Open } },
         Command { name: "Compare with an earlier version…", msg: .Version { action: .Open } },
+        Command { name: "What changed in a song file…", msg: .Changes { msg: .File } },
         Command { name: "Songs…", msg: .Song { action: .Show } },
         Command { name: "Search songs and take tracks or clips…", msg: .Song { action: .Show } },
         Command { name: "Space: what the songs take…", msg: .Space { msg: .Open } },
@@ -172,6 +184,7 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Export the video with the music…", msg: .ExportAct { act: .WithFilm } },
         Command { name: "Video for posting…", msg: .ExportAct { act: .SongVideo } },
         Command { name: "Save as REAPER project…", msg: .ReaperSave { msg: .Open } },
+        Command { name: "Save as AAF session…", msg: .AafSave { msg: .Open } },
         Command { name: "Pack of loops to give away…", msg: .LoopPack { msg: .Open } },
         Command { name: "Export MIDI of the song", msg: .ExportMidi { scope: .Song } },
         Command { name: "Show as sheet music", msg: .ShowSheet },
@@ -180,6 +193,7 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Put together an album…", msg: .OpenAlbum },
         Command { name: "Mix songs into a set…", msg: .OpenSongMix },
         Command { name: "Key of the song…", msg: .SongKey { msg: .Open } },
+        Command { name: "Change the key of the song…", msg: .OtherKey { action: .Open } },
         Command { name: "Tuning of the song…", msg: .Tuning { msg: .Open } },
         Command { name: "First balance…", msg: .StartLevels { msg: .Open } },
         Command { name: "Place the tracks in a room…", msg: .Room { msg: .Open } },
@@ -198,6 +212,8 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Listen as in a car, or to the mix again", msg: .MixView { msg: .Listen { ears: 8 } } },
         Command { name: "Listen as in a large room, or to the mix again", msg: .MixView { msg: .Listen { ears: 9 } } },
         Command { name: "Listen with one ear, or to the mix again", msg: .MixView { msg: .Listen { ears: 10 } } },
+        Command { name: "Check your room…", msg: .EarRoom { msg: .Check } },
+        Command { name: "Even out the room while listening, or not", msg: .EarRoom { msg: .Switch } },
         Command { name: "Rename the project", msg: .Edit { what: .Name } },
         Command { name: "New project", msg: .NewProject },
         Command { name: "New from template…", msg: .Template { msg: .Choose } },
@@ -241,6 +257,7 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Launcher: New notes in the cell", msg: .Launcher { act: .NewNotes }, needs: .Launcher },
         Command { name: "Launcher: Edit notes of the cell", msg: .Launcher { act: .Do { action: .Details } }, needs: .Launcher },
         Command { name: "Launcher: Colour of the cell…", msg: .Open { menu: .ClipColour { x: 400.0, y: 200.0 } }, needs: .Launcher },
+        Command { name: "Launcher: Listen first to the cell", msg: .Second { msg: .Cell }, needs: .Launcher },
         Command { name: "Launcher: Make the cell independent", msg: .Linked { msg: .FreeCell }, needs: .Launcher },
         Command { name: "Launcher: Copy to the song", msg: .Launcher { act: .ToSong }, needs: .Launcher },
         Command { name: "Launcher: Copy the cell", msg: .Launcher { act: .Do { action: .Copy } }, needs: .Launcher },
@@ -286,6 +303,7 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Lyrics: Save as LRC", msg: .Lyrics { msg: .Save { kind: .Lrc } } },
         Command { name: "Lyrics: Save as SRT subtitles", msg: .Lyrics { msg: .Save { kind: .Srt } } },
         Command { name: "Lyrics: Save as text with chords", msg: .Lyrics { msg: .Save { kind: .Text } } },
+        Command { name: "Lyrics: Sheet with words and chords…", msg: .Lyrics { msg: .Sheet } },
         Command { name: "Lyrics: Delete all", msg: .Lyrics { msg: .DeleteAll } },
         Command { name: "Play an instrument", msg: .Live { msg: .Toggle } },
         Command { name: "Play on a surface", msg: .Live { msg: .Surface { msg: .Toggle } } },
@@ -303,6 +321,7 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Record the right input in mono", msg: .Mic { action: .Right } },
         Command { name: "Cut below 80 Hz on the armed track", msg: .Mic { action: .Cut } },
         Command { name: "Chord pads", msg: .ChordPads { msg: .Toggle } },
+        Command { name: "Play with a game controller", msg: .Gamepad { msg: .Toggle } },
         Command { name: "Chords to play: guitar, ukulele and piano", msg: .Shapes { msg: .Toggle } },
         Command { name: "What is heavy?", msg: .Heavy { msg: .Open } },
         Command { name: "Tuner", msg: .Tuner },
@@ -313,6 +332,7 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Fit the tempo to two moments", msg: .Picture { action: .Fit }, lanes: true },
         Command { name: "Change video frame rate", msg: .Picture { action: .Rate }, lanes: true },
         Command { name: "Preferences: Audio", msg: .Preferences { page: .Audio } },
+        Command { name: "Second output…", msg: .Preferences { page: .Second } },
         Command { name: "Preferences: Appearance", msg: .Preferences { page: .Appearance } },
         Command { name: "Preferences: Keyboard", msg: .Preferences { page: .Keyboard } },
         Command { name: "Preferences: Files", msg: .Preferences { page: .Files } },
@@ -320,6 +340,7 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "My sounds…", msg: .MySound { msg: .ShowAll } },
         Command { name: "Missing plugins…", msg: .Plugin { msg: .Stand { msg: .List } } },
         Command { name: "Preferences: Controllers", msg: .Preferences { page: .Controllers } },
+        Command { name: "What comes in from MIDI…", msg: .MidiIn { msg: .Open } },
         Command { name: "Knobs of a controller follow the open panel…", msg: .Controllers { msg: .Knobs { msg: .Learn } } },
         Command { name: "Knobs: next settings", msg: .Controllers { msg: .Knobs { msg: .Turn { on: true } } } },
         Command { name: "Knobs: previous settings", msg: .Controllers { msg: .Knobs { msg: .Turn { on: false } } } },
@@ -338,6 +359,7 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Name this part", keys: "Shift+M", msg: .Part { msg: .Add }, lanes: true },
         Command { name: "Loop this part", msg: .Part { msg: .Loop { beat: .None } }, lanes: true },
         Command { name: "Order of the parts…", msg: .PartOrder { msg: .Open }, lanes: true },
+        Command { name: "Fit to a length…", msg: .FitLength { msg: .Open }, lanes: true },
         Command { name: "Go to the previous part", keys: "Shift+Page Up", msg: .Part { msg: .Step { next: false } }, lanes: true },
         Command { name: "Go to the next part", keys: "Shift+Page Down", msg: .Part { msg: .Step { next: true } }, lanes: true },
         Command { name: "Follow the playhead by pages", msg: .View { action: .Pages } },
@@ -443,6 +465,7 @@ priv fn clip_commands() -> Vec<Command> {
         Command { name: "Names, order and cuts of takes", msg: .Takes { msg: .Panel }, lanes: true },
         Command { name: "Keep only what plays of the takes", msg: .Takes { msg: .Keep }, needs: .Clips, lanes: true },
         Command { name: "Line up", msg: .Align { action: .Start }, needs: .Clips, lanes: true },
+        Command { name: "Match the timing…", msg: .Words { msg: .Open }, needs: .Clips, lanes: true },
         Command { name: "Put clips where they were recorded", msg: .Recorded { act: .Picked }, needs: .Clips, lanes: true },
         Command { name: "Rename clip", keys: "F2", msg: .Rename, lanes: true },
         Command { name: "Select all clips", keys: "Ctrl+A", msg: .SelectAll, lanes: true },
@@ -511,8 +534,10 @@ priv fn clip_commands() -> Vec<Command> {
         Command { name: "Beats…", msg: .Beats { action: .Open }, needs: .Recording, lanes: true },
         Command { name: "Turn into notes…", msg: .Hear { action: .Open }, needs: .Audio, lanes: true },
         Command { name: "Turn into drums…", msg: .Beatbox { msg: .Open }, needs: .Audio, lanes: true },
+        Command { name: "Find sounds like the clip…", msg: .Similar { msg: .Clip }, needs: .Audio, lanes: true },
         Command { name: "Support with a sound…", msg: .Support { msg: .Open { track: 0 } }, needs: .Clips, lanes: true },
         Command { name: "Play as instrument", msg: .ClipSound { msg: .Play }, needs: .Audio, lanes: true },
+        Command { name: "Make an instrument of its tones…", msg: .NoteTones { msg: .Open }, needs: .OneNote, lanes: true },
         Command { name: "Put on a drum pad…", msg: .ClipSound { msg: .Pads { x: 400.0, y: 200.0 } }, needs: .Audio, lanes: true },
         Command { name: "Stretch: Full", msg: .StretchMode { mode: session.STRETCH_FULL } },
         Command { name: "Stretch: Drums", msg: .StretchMode { mode: session.STRETCH_DRUMS } },
@@ -570,6 +595,7 @@ priv fn track_commands(id: u32) -> Vec<Command> {
         Command { name: "Solo track on or off", msg: .ToggleSolo { id }, needs: .Track, track: true },
         Command { name: "Link to a fader…", msg: .Link { msg: .Make { track: id } }, needs: .Track, track: true },
         Command { name: "Even spread", msg: .SpreadTracks, needs: .Track, track: true },
+        Command { name: "Listen first to the track", msg: .Second { msg: .Track { id } }, needs: .Plain, track: true },
         Command { name: "Put track on side A of the crossfader", msg: .Crossfader { msg: .Side { track: id, side: .Some(.A) } }, needs: .Track, track: true },
         Command { name: "Put track on side B of the crossfader", msg: .Crossfader { msg: .Side { track: id, side: .Some(.B) } }, needs: .Track, track: true },
         Command { name: "Take track off the crossfader", msg: .Crossfader { msg: .Side { track: id, side: .None } }, needs: .Track, track: true },
@@ -601,12 +627,15 @@ priv fn track_commands(id: u32) -> Vec<Command> {
         Command { name: "Instrument of the track", msg: .Instrument { msg: .Open { track: id } }, needs: .Plain, track: true },
         Command { name: "Another pattern for the bass line", msg: .Bass { msg: .Another }, needs: .Plain, track: true },
         Command { name: "Find a sound…", msg: .Browse { msg: .On { track: id } }, needs: .Plain, track: true },
+        Command { name: "Open a .syx file for Six operators…", msg: .Instrument { msg: .SixFile { track: id } }, needs: .Plain, track: true },
         Command { name: "Cut effects", msg: .Chain { msg: .Copy { cut: true } }, needs: .Effect },
         Command { name: "Copy effects", msg: .Chain { msg: .Copy { cut: false } }, needs: .Effect },
         Command { name: "Paste effects", msg: .Chain { msg: .Paste { bare: false } } },
         Command { name: "Duplicate effects", msg: .Chain { msg: .Duplicate }, needs: .Effect },
         Command { name: "Programs of the hardware synth…", msg: .HardwareTrack { track: id, msg: .Open }, needs: .Plain, track: true },
         Command { name: "Send program and controllers to the hardware synth now", msg: .HardwareTrack { track: id, msg: .SendNow }, needs: .Plain, track: true },
+        Command { name: "Move the effect to the next branch of the Split", msg: .Chain { msg: .NextBranch { out: false } }, needs: .Effect },
+        Command { name: "Take the effect out of the Split", msg: .Chain { msg: .NextBranch { out: true } }, needs: .Effect },
         Command { name: "Cut the instrument", msg: .Chain { msg: .Take { track: id, what: .Instrument, cut: true } }, needs: .Plain, track: true },
         Command { name: "Copy the instrument", msg: .Chain { msg: .Take { track: id, what: .Instrument, cut: false } }, needs: .Plain, track: true },
         Command { name: "Duplicate the instrument on a new track", msg: .Chain { msg: .Twice { track: id, what: .Instrument } }, needs: .Plain, track: true },
@@ -621,6 +650,7 @@ priv fn track_commands(id: u32) -> Vec<Command> {
         Command { name: "Effects of the track", msg: .ShowEffects { track: id }, track: true },
         Command { name: "Ready chains of effects…", msg: .MySound { msg: .Ready { msg: .Open { track: id } } }, track: true },
         Command { name: "Sidechain: listen to another track…", msg: .Open { menu: .Key }, needs: .Sidechain },
+        Command { name: "Notes from: play this effect with a track or the chords…", msg: .Open { menu: .Key }, needs: .Played },
         Command { name: "Match the level of the open effect", msg: .MatchLevel },
         Command { name: "Turn into Equaliser 8", msg: .Device { msg: .ExpandEqualiser }, needs: .Effect },
         Command { name: "Learn the noise with the open Noise remover", msg: .LearnNoise },
@@ -670,6 +700,7 @@ pub fn missing_on(m: Model, needs: Need, id: u32) -> str {
         .Audio => (m.picked.len() == 1 && m.song.clip(m.picked[0]) is .Some(c) && m.song.sample(c.sample).is_some(), if m.sole_clip().is_some() && m.picked.len() > 1 { "Hold Alt and click one clip first: this changes one alone." } else { "Select one audio clip first." })
         .Recording => (m.picks_recording(), "Select one audio clip first.")
         .NoteClip => (m.picked.view_of().any({ x => m.song.clip_notes(x).is_some() }), "Select a note clip first.")
+        .OneNote => (note_part(m).is_some(), "Select one audio clip first, or drag across one note of it.")
         .Chords => (m.notes.is_some() || m.picked.view_of().any({ x => m.song.clip_notes(x).is_some() }), "Select a note clip first."),
         .Wheels => (m.picks_wheels(), "Select a note clip with bends, modulation or pressure first.")
         .Notes => (m.notes.is_some(), "Open the notes of a clip first.")
@@ -677,12 +708,13 @@ pub fn missing_on(m: Model, needs: Need, id: u32) -> str {
         .Track => (kind.is_some(), "Select a track first.")
         .Plain => (kind == .Some(session.TRACK), "Select an audio or instrument track first.")
         .Group => (kind == .Some(session.GROUP), "Select a group first.")
-        .NoteTrack => (clips.any({ c => c.track == id && m.song.clip_notes(c.id).is_some() }), "Select a track with note clips first.")
+        .NoteTrack => (clips.any({ c => (c.track == id || m.song.taken_from(id).contains(c.track)) && m.song.clip_notes(c.id).is_some() }), "Select a track with note clips first.")
         .Frozen => (!m.song.frozen_tracks(id).is_empty(), "Freeze the track first.")
         .Launcher => (m.launch.open, "Open the clip launcher first.")
         .Effect => (!m.chosen_effects().is_empty(), "Open the effects of a track and select one first.")
         .Device => (m.dock is .Some(d) && d.device != 0, "Open an effect or an instrument first.")
         .Sidechain => (m.has_sidechain(), "Open a compressor, a vocoder or a plugin with a sidechain first.")
+        .Played => (m.played_open(), "Open Resonators, Filter or Pitch and harmony first.")
         .AutoRange => (m.range_part(), "Hold Shift and drag in an automation lane first to select time.")
         .AutoLane => (m.range_lane().is_some(), "Click in an automation lane first.")
         .Line => (m.line_at().is_some(), "Go to an automation lane or select one audio clip first.")
@@ -703,6 +735,7 @@ pub fn on_find(mut m: Model, move msg: FindMsg, move cmds: ui.Cmds<Msg>) -> ui.C
             if m.menu is .Find { m.menu = .None; return cmds }
             m.menu = .Find
             m.find.field = ui.TextField {}
+            m.sounds_for_search()
             m.look_up()
             cmds.focus(ui.Id.root().child("root").child("menu").child("place").child("box").child("find").child("text"))
         }
@@ -739,6 +772,7 @@ pub fn on_find(mut m: Model, move msg: FindMsg, move cmds: ui.Cmds<Msg>) -> ui.C
             m.menu = .Find
             m.find.field = ui.TextField {}
             m.find.field.set("Add percussion: ")
+            m.sounds_for_search()
             m.look_up()
             cmds.focus(ui.Id.root().child("root").child("menu").child("place").child("box").child("find").child("text"))
         }
@@ -753,7 +787,7 @@ priv fn run_found(mut m: Model, at: u64, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg
     if !(m.menu is .Find) || at >= m.find.found.len() { return cmds }
     let target = m.find.found[at].target.clone()
     m.menu = .None
-    if !(target is .Jump { .. }) {
+    if !(target is .Jump { .. } | .Sound { .. } | .Sounds) {
         let used: Vec<Target> = [target.clone()]
         for x in m.find.used { if x != target && used.len() < USED_KEPT { used.push(x.clone()) } }
         m.find.used = used
@@ -762,6 +796,16 @@ priv fn run_found(mut m: Model, at: u64, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg
         .Jump { text } => if parse_jump_query(text, m.bpm(), m.bars()) is .Some(beat) {
             m.show_lanes()
             m.jump_to(beat)
+            return cmds
+        }
+        .Sound { of } => {
+            let text = m.find.field.value.trim()
+            m.use_found_sound(of, text, mut cmds)
+            return cmds
+        }
+        .Sounds => {
+            let text = m.find.field.value.trim()
+            m.search_sounds(text, mut cmds)
             return cmds
         }
         .Command { name } => { let (_, after) = run_command(mut m, name, move cmds); return after }
@@ -835,7 +879,7 @@ pub fn Model.show_track(mut m: Model, id: u32) {
 
 /// Lists what has every typed word in its name or kind: a name that is the text first, then what was used last,
 /// those that begin with it, questions of the guide that name the fault, those where every typed word begins one, and the rest, each in
-/// the order of the table and the project. Other questions of the guide come last.
+/// the order of the table and the project. Sounds stand below these, and other questions of the guide come last.
 pub fn Model.look_up(mut m: Model) {
     let raw = m.find.field.value.trim()
     let text = std.text.lower(raw)
@@ -856,12 +900,21 @@ pub fn Model.look_up(mut m: Model) {
         ranked.push((rank, move f))
     }
     for (at, named) in find_questions(raw) {
-        ranked.push((if named { USED_KEPT + 2 } else { USED_KEPT + 5 }, Found { target: .Question { at }, name: QUESTIONS[at].title.clone(), side: "Answer in the guide", why: "" }))
+        ranked.push((if named { USED_KEPT + 2 } else { LOOSE_QUESTION }, Found { target: .Question { at }, name: QUESTIONS[at].title.clone(), side: "Answer in the guide", why: "" }))
     }
     ranked.sort_by { a, b => a.0.cmp(b.0) }
     m.find.found.clear()
     if jump_hit is .Some(hit) { m.find.found.push(move hit) }
-    for (_, f) in move ranked { m.find.found.push(move f) }
+    let last: Vec<Found> = []
+    for (rank, f) in move ranked { if rank == LOOSE_QUESTION { last.push(move f) } else { m.find.found.push(move f) } }
+    if !words.is_empty() {
+        let sounds = m.sounds_with(words, FIND_SOUNDS)
+        if !sounds.is_empty() {
+            m.find.found.append_move(sounds)
+            m.find.found.push(Found { target: .Sounds, name: "All sounds with \"$raw\"…", side: "Find a sound", why: "" })
+        }
+    }
+    m.find.found.append_move(last)
     m.find.at = 0
     m.find.top = 0
 }
