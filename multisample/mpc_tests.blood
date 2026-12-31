@@ -54,10 +54,10 @@ test "layers of a pad are divided by strength, by turns, and by the loudest" {
 }
 
 test "key groups become zones over the keys" {
-    let body = mpc_pad(1, "<LowNote>0</LowNote><HighNote>59</HighNote><VolumeSustain>0.5</VolumeSustain><FilterType>4</FilterType><Cutoff>0.5</Cutoff>",
+    let body = mpc_pad(1, "<LowNote>0</LowNote><HighNote>59</HighNote><VolumeSustain>0.5</VolumeSustain><FilterType>3</FilterType><Cutoff>0.5</Cutoff>",
         ["<SampleName>kick</SampleName><RootNote>49</RootNote><KeyTrack>True</KeyTrack><SliceEnd>4000</SliceEnd><SliceLoop>1</SliceLoop><SliceLoopStart>1000</SliceLoopStart>"])
     body.push(mpc_pad(2, "<LowNote>60</LowNote><HighNote>127</HighNote><ZonePlay>0</ZonePlay>", ["<SampleName>hat open</SampleName><RootNote>73</RootNote>", "<SampleName>gone</SampleName><RootNote>73</RootNote>"]))
-    let .Ok(p) = read_mpc("Pack/Kit.xpm", mpc_file("Keygroup", "<KeygroupMasterTranspose>12</KeygroupMasterTranspose>", body), MPC_FILES) else { assert false; return }
+    let .Ok(p) = read_mpc("Pack/Kit.xpm", mpc_file("Keygroup", "<KeygroupMasterTranspose>0.666667</KeygroupMasterTranspose>", body), MPC_FILES) else { assert false; return }
     assert !p.drums && p.pads.is_empty() && p.instrument.zones.len() == 3 && p.found == [true, true, false] && p.estimated
     let z = p.instrument.zones
     // The file holds one more than the key.
@@ -69,10 +69,25 @@ test "key groups become zones over the keys" {
     assert choose(p.instrument, 72, 100, 0, 0.0).hits[0].zone == 1 && choose(p.instrument, 72, 100, 1, 0.0).hits[0].zone == 2
 }
 
+test "a key group that nobody has touched is in tune and follows the keys" {
+    // The numbers that the MPC software writes by itself: the middle for the transposition, and no key tracking.
+    let group = "<IgnoreBaseNote>False</IgnoreBaseNote><FilterType>0</FilterType>"
+    let layer = "<SampleName>kick</SampleName><KeyTrack>False</KeyTrack>"
+    let body = mpc_pad(1, "$group<LowNote>36</LowNote><HighNote>47</HighNote>", ["$layer<RootNote>0</RootNote>"])
+    body.push(mpc_pad(2, "$group<LowNote>48</LowNote><HighNote>59</HighNote>", ["$layer<RootNote>55</RootNote>"]))
+    body.push(mpc_pad(3, "<IgnoreBaseNote>True</IgnoreBaseNote><FilterType>6</FilterType><Cutoff>0.5</Cutoff>", [layer.clone()]))
+    let .Ok(p) = read_mpc("Pack/Kit.xpm", mpc_file("Keygroup", "<KeygroupMasterTranspose>0.500000</KeygroupMasterTranspose>", body), MPC_FILES) else { assert false; return }
+    let z = p.instrument.zones
+    assert [(x.tune, x.key_track) for x in z] == [(0.0, 100.0), (0.0, 100.0), (0.0, 0.0)] && z[0].root == 36.0 && z[1].root == 54.0
+    // The sixth filter in the list is the first high one.
+    assert z[2].filter is .Some(f) && f.kind == .High1
+    assert std.text.join([x.name.clone() for x in p.left_out], "|") == "root keys (lowest key used instead)"
+}
+
 test "settings of the program count also when they follow its pads or key groups" {
     let layer = ["<SampleName>kick</SampleName><RootNote>61</RootNote>"]
     for (kind, tune) in [("Keygroup", 1300.0f64), ("Drum", 100.0)] {
-        let head = "<KeygroupMasterTranspose>12</KeygroupMasterTranspose><Volume>0.353973</Volume><Pan>0.25</Pan><TuneCoarse>1</TuneCoarse>"
+        let head = "<KeygroupMasterTranspose>0.666667</KeygroupMasterTranspose><Volume>0.353973</Volume><Pan>0.25</Pan><TuneCoarse>1</TuneCoarse>"
         let late = mpc_file(kind, "", mpc_pad(1, "", layer)).replace("</Instruments>", "</Instruments>$head")
         for text in [mpc_file(kind, head, mpc_pad(1, "", layer)), late] {
             let .Ok(p) = read_mpc("Pack/Kit.xpm", text, MPC_FILES) else { assert false; return }

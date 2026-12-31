@@ -358,3 +358,17 @@ test "a return takes the name of its first effect, unless it has a name of its o
     let _ = on(mut r.m, .Device { msg: .Add { kind: catalog.DELAY } }, ui.Cmds.new())
     assert r.m.song.track(two) is .Some(t) && t.name == "Echoes"
 }
+
+test "the button for the menu of a track keeps the selection that the track is part of" {
+    let r = four()
+    r.head(0, "B")
+    r.head(SHIFT, "D")
+    r.click_on(0, "C menu")
+    assert chosen(r) == "BCD" && r.m.menu is .Track { .. }
+    r.click_on(0, "Group 3 tracks")
+    assert [t.id for t in r.m.song.project().tracks if t.group != 0].len() == 3
+    // Of a track outside it, the menu is for that one alone.
+    r.head(0, "B")
+    r.click_on(0, "A menu")
+    assert chosen(r) == "A"
+}

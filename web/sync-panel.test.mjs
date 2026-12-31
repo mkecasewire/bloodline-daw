@@ -276,6 +276,42 @@ test('following moves tempo and transport, and losing the leader stops cleanly',
   panel.disable()
 })
 
+test('timecode leads instead of the clock: ports, rate and start as chosen, full frames only with permission', async () => {
+  const audio = createFakeAudio()
+  const inp = createFakePort('in-1', 'Recorder', audio.now)
+  const out = createFakePort('out-1', 'Lights', audio.now)
+  const { ui, reports, state } = createFakeUi({ audio, config: { on: true, input: '', outputs: [{ id: 'out-1', offset: 0 }], timecode: true, rate: 0, start: '02:00:00:00' } })
+  const settings = createMemorySettings()
+  const asked = []
+  const panel = createSyncPanel({
+    settings,
+    audio,
+    getUi: () => ui,
+    requestMidi: async (options) => {
+      asked.push(options)
+      return { inputs: new Map([[inp.id, inp]]), outputs: new Map([[out.id, out]]), sysexEnabled: !!options?.sysex, onstatechange: null }
+    },
+    now: audio.now,
+    setTimer: () => 1,
+    clearTimer: () => {},
+  })
+  await panel.enable()
+  await panel.applyConfig()
+  assert.deepEqual(asked, [undefined, { sysex: true }])
+  assert.deepEqual([settings.get(SYNC_KEY).timecode, reports.at(-1).rate, reports.at(-1).start], [true, 0, '02:00:00:00'])
+  panel.tick()
+  assert.deepEqual(out.messages.map((m) => m.data), [[0xf0, 0x7f, 0x7f, 1, 1, 2, 0, 0, 0, 0xf7]])
+  audio.play(0)
+  panel.tick()
+  assert.ok(out.messages.some((m) => m.data[0] === 0xf1) && !out.messages.some((m) => m.data[0] === 0xf8))
+
+  state.config = { ...state.config, input: 'in-1', outputs: [] }
+  await panel.applyConfig()
+  inp.onmidimessage({ data: [0xf0, 0x7f, 0x7f, 1, 1, 2, 0, 5, 0, 0xf7], timeStamp: 0 })
+  assert.equal(audio.seeks.at(-1), 5)
+  panel.disable()
+})
+
 test('web/main.js imports createSyncPanel and wires resume, dispose, and effects 95-97', async () => {
   const { readFileSync } = await import('node:fs')
   const source = readFileSync(new URL('./main.js', import.meta.url), 'utf8')

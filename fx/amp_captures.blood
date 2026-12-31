@@ -1,0 +1,384 @@
+/// Plays the captures of `captures/`: the sound of an amp or a pedal, learned by a small neural network from recordings of it.
+///
+/// A capture is of one channel, so both sides go in together. The way is: gate, input, network, three bands of tone, output. The gate
+/// comes first because a loud amp makes noise loud. The network runs at the rate of its capture; between two rates stand filters of
+/// `AMPCAP_HALF` frames to each side at the lower one. They make the effect late, by the same time at every rate and also where no
+/// filter is needed, so that a song never moves when another capture is chosen.
+///
+/// A network is made between blocks, in short steps, and waits in `next`. The sound then fades to the plain one, the two change places
+/// and it fades back. The old one stays in memory until the next is made, because nothing is freed while playing.
+namespace fx
+
+priv const AMPCAP_CHUNK: u64 = 64
+priv const AMPCAP_BANDS: [(u32, f64, f64); 3] = [(catalog.LOW_SHELF, 120.0, 0.7), (catalog.BELL, 700.0, 0.6), (catalog.HIGH_SHELF, 3500.0, 0.7)]
+priv const AMPCAP_GATE_DB: f64 = -60.0
+priv const AMPCAP_GATE_RELEASE_MS: f64 = 100.0
+/// How fast the gate lets go when it is switched off.
+priv const AMPCAP_GATE_AWAY_MS: f64 = 20.0
+/// Captures that say how loud they are come out as loud as this, in dB, within so much of a change.
+priv const AMPCAP_LEVEL: f64 = -18.0
+priv const AMPCAP_MOST_CHANGE: f64 = 30.0
+/// Takes away the constant part that uneven bending leaves.
+priv const AMPCAP_DC_HZ: f64 = 5.0
+/// Below this the network is at rest.
+priv const AMPCAP_REST: f32 = 1.0e-7
+priv const AMPCAP_HALF: f64 = 16.0
+priv const AMPCAP_PHASES: u64 = 512
+/// Frames of silence for a network to settle, and how many of them in one step.
+priv const AMPCAP_WARM: u64 = 4096
+priv const AMPCAP_WARM_STEP: u64 = 512
+
+/// Goes from one sample rate to another, frame by frame.
+priv struct AmpRates {
+    from: u64
+    to: u64
+    half: u64
+    /// For each place between two frames the shares of the frames around it.
+    table: Vec<f32>
+    ring: Vec<f32>
+    /// Frames that came in, and the one before the next that goes out, with the way beyond it in parts of `to`.
+    got: u64
+    next: u64
+    part: u64 = 0
+}
+
+priv fn new_amp_rates(from: u64, to: u64) -> AmpRates {
+    let slower = std.num.min(1.0, to.to_f64() / from.to_f64())
+    let half = std.f64.ceil(AMPCAP_HALF / slower).to_u64()
+    let table: Vec<f32> = Vec.with_capacity((AMPCAP_PHASES + 1) * 2 * half)
+    for p in 0..=AMPCAP_PHASES {
+        let sum = 0.0f64
+        let first = table.len()
+        for i in 0..2 * half {
+            let t = i.to_f64() - (half - 1).to_f64() - p.to_f64() / AMPCAP_PHASES.to_f64()
+            let x = PI_F64 * 0.92 * slower * t
+            let along = t / half.to_f64()
+            // Three cosines (Blackman) let the ends go to nothing.
+            let window = if along.abs() >= 1.0 { 0.0 } else { 0.42 + 0.5 * std.f64.cos(PI_F64 * along) + 0.08 * std.f64.cos(TAU_F64 * along) }
+            let v = window * if x == 0.0 { 1.0 } else { std.f64.sin(x) / x }
+            sum += v
+            table.push(v.to_f32())
+        }
+        for i in first..table.len() { table[i] = (table[i].to_f64() / sum).to_f32() }
+    }
+    AmpRates { from, to, half, table: move table, ring: Vec.filled(pow2_ring_cap(2 * half + 1024), 0.0), got: half, next: 0 }
+}
+
+priv fn amp_rates_reset(mut r: AmpRates) {
+    for v in mut r.ring { v = 0.0 }
+    r.got = r.half
+    r.next = 0
+    r.part = 0
+}
+
+@inline
+priv fn amp_rates_put(mut r: AmpRates, x: f32) {
+    let size = r.ring.len()
+    r.ring[r.got & (size - 1)] = x
+    r.got += 1
+}
+
+/// The next frame at the new rate, or nothing until more came in.
+priv fn amp_rates_take(mut r: AmpRates) -> Option<f32> {
+    // The first frame that came in has the number `half`, so that there is something before it.
+    if r.got <= r.next + 2 * r.half { return .None }
+    let taps = 2 * r.half
+    let mask = r.ring.len() - 1
+    let place = r.part.to_f64() * AMPCAP_PHASES.to_f64() / r.to.to_f64()
+    let row = place.to_u64()
+    let share = (place - row.to_f64()).to_f32()
+    let a = r.table[row * taps..(row + 1) * taps]
+    let b = r.table[(row + 1) * taps..(row + 2) * taps]
+    let sum = 0.0f32
+    for i in 0..taps { sum += r.ring[(r.next + 1 + i) & mask] * (a[i] + share * (b[i] - a[i])) }
+    r.part += r.from
+    r.next += r.part / r.to
+    r.part %= r.to
+    .Some(sum)
+}
+
+/// A network with what stands around it.
+priv struct AmpSound {
+    net: captures.Net
+    gain: f32
+    /// From the rate of the song and back, or none if the capture has the same.
+    rates: Vec<AmpRates> = []
+    /// Without them the sound waits here.
+    late: Vec<f32>
+    pos: u64 = 0
+    /// Frames until the first comes out.
+    wait: u64
+    warm: u64 = 0
+}
+
+priv fn amp_sound_reset(mut s: AmpSound) {
+    s.net.settle()
+    for r in mut s.rates { amp_rates_reset(mut r) }
+    for v in mut s.late { v = 0.0 }
+    s.pos = 0
+    s.wait = s.late.len()
+}
+
+priv fn amp_sound_net(mut s: AmpSound, mut x: [f32]) {
+    s.net.process(mut x)
+    for v in mut x {
+        let y = v - s.net.rest
+        v = if y.abs() > AMPCAP_REST { y * s.gain } else { 0.0 }
+    }
+}
+
+/// Up to `AMPCAP_CHUNK` frames in place.
+priv fn amp_sound_process(mut s: AmpSound, mut x: [f32]) {
+    if s.rates.is_empty() {
+        amp_sound_net(mut s, mut x)
+        for v in mut x {
+            let old = s.late[s.pos]
+            s.late[s.pos] = v
+            v = old
+            s.pos = if s.pos + 1 == s.late.len() { 0 } else { s.pos + 1 }
+        }
+        return
+    }
+    let run: [f32; 64] = [0.0f32; 64]
+    let count = 0u64
+    for v in x { amp_rates_put(mut s.rates[0], v) }
+    loop {
+        let more = amp_rates_take(mut s.rates[0])
+        if more is .Some(v) { run[count] = v; count += 1 }
+        if count == 64 || more.is_none() {
+            amp_sound_net(mut s, mut run[0..count])
+            for i in 0..count { amp_rates_put(mut s.rates[1], run[i]) }
+            count = 0
+        }
+        if more.is_none() { break }
+    }
+    for v in mut x {
+        if s.wait > 0 { s.wait -= 1; v = 0.0 } else { v = amp_rates_take(mut s.rates[1]) ?? 0.0 }
+    }
+}
+
+priv struct AmpCapture {
+    rate: f64
+    values: [f64; 7]
+    /// None or one: the network that plays, and the one that takes its place or did so before.
+    now: Vec<AmpSound> = []
+    next: Vec<AmpSound> = []
+    swap: bool = false
+    /// 1 while a network plays, 0 for the plain sound.
+    fade: Glide = Glide {}
+    gate: Gate
+    bands: [Band; 3]
+    input: Glide = Glide { now: 1.0, target: 1.0 }
+    output: Glide = Glide { now: 1.0, target: 1.0 }
+    mix: Glide = Glide { now: 1.0, target: 1.0 }
+    dc: f64 = 0.0
+    dc_g: f64
+    /// The plain sound, both sides one after the other.
+    dry: Vec<f32>
+    pos: u64 = 0
+    frame: u64 = 0
+    /// The recording that holds the capture, whether it was read as it is now, and the network that is being made from it.
+    source: u32 = 0
+    known: bool = true
+    making: Vec<AmpSound> = []
+}
+
+priv fn new_amp_capture(rate: f64) -> AmpCapture {
+    let values: [f64; 7] = [0.0; 7]
+    let list = catalog.params(catalog.AMPCAP)
+    for i in 0..list.len() { values[i] = list[i].default }
+    let gate = new_gate(rate)
+    gate_set(mut gate, GATE_RATIO, 4.0, true)
+    gate_set(mut gate, GATE_FLOOR, 0.0, true)
+    gate_set(mut gate, GATE_HYSTERESIS, 4.0, true)
+    gate_set(mut gate, GATE_ATTACK, 1.0, true)
+    gate_set(mut gate, GATE_HOLD, 60.0, true)
+    let u = AmpCapture {
+        rate, values, gate: move gate, bands: [still_band(), still_band(), still_band()]
+        dc_g: 1.0 - std.f64.exp(-TAU_F64 * AMPCAP_DC_HZ / rate), dry: Vec.filled(2 * catalog.amp_capture_delay(rate), 0.0)
+    }
+    amp_capture_apply(mut u, 0)
+    u
+}
+
+priv fn amp_capture_set(mut u: AmpCapture, index: u64, value: f64, snap: bool) {
+    // Automation repeats values that stay the same.
+    if u.values[index] == value && !snap { return }
+    u.values[index] = value
+    amp_capture_apply(mut u, if snap { 0 } else { frames_in(GLIDE_S, u.rate) })
+}
+
+/// Sends everything to where the settings want it, in `n` frames.
+priv fn amp_capture_apply(mut u: AmpCapture, n: u64) {
+    let v = u.values
+    glide_to(mut u.input, db_to_gain(v[catalog.AMPCAP_INPUT]), n)
+    glide_to(mut u.output, db_to_gain(v[catalog.AMPCAP_OUTPUT]), n)
+    glide_to(mut u.mix, v[catalog.AMPCAP_MIX] / 100.0, n)
+    for i in 0..3u64 {
+        let (shape, hz, q) = AMPCAP_BANDS[i]
+        let gain = v[catalog.AMPCAP_LOW + i]
+        strip_band(mut u.bands[i], band_coefs([1.0, shape.to_f64(), hz, gain, q], u.rate), gain != 0.0, n)
+    }
+    let below = v[catalog.AMPCAP_GATE]
+    let on = below > catalog.AMPCAP_GATE_OFF
+    let rests = strip_gate_rests(u.gate)
+    if rests && !on { return }
+    if rests { gate_reset(mut u.gate) }
+    if on { gate_set(mut u.gate, GATE_THRESHOLD, below, rests || n == 0) }
+    gate_set(mut u.gate, GATE_RELEASE, if on { AMPCAP_GATE_RELEASE_MS } else { AMPCAP_GATE_AWAY_MS }, true)
+    gate_set(mut u.gate, GATE_FLOOR, if on { AMPCAP_GATE_DB } else { 0.0 }, n == 0)
+}
+
+priv fn amp_capture_latency(u: AmpCapture) -> u32 { (u.dry.len() / 2).to_u32() }
+
+priv fn amp_capture_reset(mut u: AmpCapture) {
+    if u.swap { amp_capture_swap(mut u) }
+    for s in mut u.now { amp_sound_reset(mut s) }
+    u.fade = Glide {}
+    glide_to(mut u.fade, u.now.len().to_f64(), 0)
+    // From nothing, as in a new one.
+    for b in mut u.bands { b = still_band() }
+    gate_set(mut u.gate, GATE_FLOOR, 0.0, true)
+    gate_reset(mut u.gate)
+    u.dc = 0.0
+    for v in mut u.dry { v = 0.0 }
+    u.pos = 0
+    u.frame = 0
+    amp_capture_apply(mut u, 0)
+}
+
+priv fn amp_capture_swap(mut u: AmpCapture) {
+    std.mem.swap(mut u.now, mut u.next)
+    u.swap = false
+    glide_to(mut u.fade, u.now.len().to_f64(), frames_in(GLIDE_S, u.rate))
+}
+
+/// The recording with the capture of this effect has other samples now. True if the effect is one that uses it.
+pub fn Device.amp_capture_changed(mut d: Device, id: u32) -> bool {
+    match move d.unit {
+        .AmpCapture(u) => {
+            let uses = u.source == id
+            if uses { u.known = false; u.making.clear() }
+            d.unit = .AmpCapture(move u)
+            uses
+        }
+        other => { d.unit = move other; false }
+    }
+}
+
+/// Makes the network from the recording `id` in short steps between blocks: the sound of it, or nothing while it is not all there.
+/// Id 0 stands for no capture. True if there is more to do.
+pub fn Device.amp_capture_step(mut d: Device, id: u32, sound: Option<[f32]>) -> bool {
+    match move d.unit {
+        .AmpCapture(u) => {
+            let more = amp_capture_make(mut u, id, sound)
+            d.unit = .AmpCapture(move u)
+            more
+        }
+        other => { d.unit = move other; false }
+    }
+}
+
+priv fn amp_capture_make(mut u: AmpCapture, id: u32, sound: Option<[f32]>) -> bool {
+    if u.source != id {
+        u.source = id
+        u.known = false
+        u.making.clear()
+    }
+    if u.known { return false }
+    if id != 0 && sound.is_none() { return false }
+    if u.making.is_empty() {
+        if id != 0 && sound is .Some(words) && move captures.Net.new(words) is .Some(net) {
+            let gain = if net.loudness is .Some(db) { db_to_gain(std.num.clamp(AMPCAP_LEVEL - db, -AMPCAP_MOST_CHANGE, AMPCAP_MOST_CHANGE)) } else { 1.0 }
+            let late = u.dry.len() / 2
+            u.making.push(AmpSound { net: move net, gain: gain.to_f32(), late: Vec.filled(late, 0.0), wait: late })
+            return true
+        }
+        // Without a capture, or with a recording that is none, the sound passes.
+        amp_capture_install(mut u)
+        return false
+    }
+    if amp_sound_prepare(mut u.making[0], std.f64.round(u.rate).to_u64()) { return true }
+    amp_capture_install(mut u)
+    false
+}
+
+/// One of the steps between a network and a sound that can play. False if there are no more.
+priv fn amp_sound_prepare(mut s: AmpSound, song: u64) -> bool {
+    let own = s.net.rate.to_u64()
+    if song != own && s.rates.len() < 2 {
+        s.rates.push(if s.rates.is_empty() { new_amp_rates(song, own) } else { new_amp_rates(own, song) })
+        return true
+    }
+    if s.warm == AMPCAP_WARM { return false }
+    s.net.warm(AMPCAP_WARM_STEP)
+    s.warm += AMPCAP_WARM_STEP
+    true
+}
+
+/// Puts what was made in its place: at once in an effect that has not played, or after a fade.
+priv fn amp_capture_install(mut u: AmpCapture) {
+    u.known = true
+    std.mem.swap(mut u.next, mut u.making)
+    u.making.clear()
+    if u.frame == 0 {
+        amp_capture_swap(mut u)
+        glide_to(mut u.fade, u.now.len().to_f64(), 0)
+        return
+    }
+    if u.now.is_empty() && u.next.is_empty() { return }
+    u.swap = true
+    glide_to(mut u.fade, 0.0, frames_in(GLIDE_S, u.rate))
+}
+
+@budget(max_heap_allocs: 0)
+priv fn amp_capture_process(mut u: AmpCapture, mut left: [f32], mut right: [f32]) {
+    let x: [f32; 64] = [0.0f32; 64]
+    let y: [f32; 64] = [0.0f32; 64]
+    let at: u64 = 0
+    while at < left.len() {
+        if u.swap && u.fade.left == 0 { amp_capture_swap(mut u) }
+        let n = std.num.min(AMPCAP_CHUNK - u.frame % AMPCAP_CHUNK, left.len() - at)
+        if u.swap { n = std.num.min(n, u.fade.left) }
+        for i in 0..n {
+            // Halves first: two loud sides must not add up to infinity.
+            x[i] = within(0.5 * left[at + i] + 0.5 * right[at + i], LOUDEST)
+            let (l, r) = (u.dry[2 * u.pos], u.dry[2 * u.pos + 1])
+            u.dry[2 * u.pos] = left[at + i]
+            u.dry[2 * u.pos + 1] = right[at + i]
+            left[at + i] = l
+            right[at + i] = r
+            u.pos = if 2 * u.pos + 2 == u.dry.len() { 0 } else { u.pos + 1 }
+        }
+        if !u.now.is_empty() {
+            if !strip_gate_rests(u.gate) {
+                for i in 0..n { y[i] = x[i] }
+                gate_process(mut u.gate, mut x[0..n], mut y[0..n])
+            }
+            for i in 0..n { x[i] *= glide_next(mut u.input).to_f32() }
+            amp_sound_process(mut u.now[0], mut x[0..n])
+            for i in 0..n {
+                let v = x[i].to_f64()
+                u.dc += u.dc_g * (v - u.dc)
+                x[i] = (v - u.dc).to_f32()
+                y[i] = x[i]
+            }
+            strip_filter(mut u.bands, mut x[0..n], mut y[0..n])
+            for i in 0..n {
+                let wet = within(x[i] * glide_next(mut u.output).to_f32(), LOUDEST)
+                let share = (glide_next(mut u.mix) * glide_next(mut u.fade)).to_f32()
+                left[at + i] = mixed(left[at + i], wet, share)
+                right[at + i] = mixed(right[at + i], wet, share)
+            }
+        }
+        at += n
+        u.frame += n
+        if u.frame % AMPCAP_CHUNK == 0 {
+            for b in mut u.bands {
+                b.s1 = settle(b.s1)
+                b.s2 = settle(b.s2)
+            }
+            u.dc = settle_f64(u.dc)
+        }
+    }
+}

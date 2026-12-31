@@ -1,6 +1,6 @@
 // Does the stems of an export side by side, each worker with one stem at a time.
 
-/** A worker with the `scan` and `write` of `createRenderer`. Both fail if it dies or stops answering. `sample` as in `exportStems`. */
+/** A worker with the `scan`, `write` and `encode` of `createRenderer`. Both fail if it dies or stops answering. `sample` as in `exportStems`. */
 function openHand(song, sample, start, timeoutMs = 60_000) {
   const worker = start()
   let job = null
@@ -69,6 +69,7 @@ function openHand(song, sample, start, timeoutMs = 60_000) {
   })
   return {
     scan: (stem, report) => ask({ type: 'scan', stem }, report),
+    encode: (stem, as, report) => ask({ type: 'encode', stem, as }, report),
     write: (stem, as, report, put) => ask({ type: 'write', stem, as }, report, put),
     stop() {
       clear()

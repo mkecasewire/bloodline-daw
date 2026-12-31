@@ -1,0 +1,127 @@
+/// The words of MIDI files, also of karaoke files (.kar): they become the lyrics of the song with their times, and go out with
+/// an exported song. If the song has lyrics already, a preview asks what to do.
+namespace app;
+
+priv const KARAOKE_W: f64 = 460.0
+priv const KARAOKE_ROW: f64 = 20.0
+// The longest title that a message names, in bytes.
+priv const TITLE_BYTES: u64 = 80
+// So many bytes of words leave room for the names in the million that a MIDI file may have.
+priv const EXPORT_WORDS: u64 = 900_000
+
+/// A MIDI file with words, for a song that has lyrics, until the user chooses Import.
+pub struct WordsImport {
+    pub name: str = ""
+    song: midi.Song = midi.Song {}
+    lines: Vec<midi.WordLine> = []
+    pub replace: bool = false
+    x: f64 = -1.0
+    y: f64 = -1.0
+}
+
+/// What the preview does.
+@derive(Copy)
+pub enum KaraokeMsg {
+    Replace
+    Build
+}
+
+priv fn short_title(text: str) -> str {
+    let all = session.lyric_words(text)
+    if all.len() <= TITLE_BYTES { return all.trim().clone() }
+    "${all[0..all.floor_char_boundary(TITLE_BYTES)].trim()}…"
+}
+
+/// Places a MIDI file that was read, or first shows a preview if both it and the song have words.
+fn Model.bring_song(mut m: Model, name: str, move song: midi.Song, x: f64, y: f64) -> bool {
+    // Another file came while one waits, as when several are dropped together. It does not lose that one.
+    if m.menu is .Karaoke { karaoke_command(mut m, .Build) }
+    let lines = midi.word_lines(song.lyrics)
+    if lines.is_empty() || m.song.lyrics().is_empty() || sound_parts(song).is_empty() { return place_with_words(mut m, WordsImport { name: name.clone(), song, lines, x, y }) }
+    m.notice = ""
+    m.karaoke = .Some(WordsImport { name: name.clone(), song, lines, x, y })
+    m.menu = .Karaoke
+    true
+}
+
+priv fn karaoke_command(mut m: Model, msg: KaraokeMsg) {
+    let .Some(w) = std.mem.replace(mut m.karaoke, .None) else { return }
+    m.stale = true
+    if msg is .Replace {
+        w.replace = !w.replace
+        m.karaoke = .Some(w)
+        m.menu = .Karaoke
+        return
+    }
+    m.menu = .None
+    m.finish_edit()
+    if m.taking() { m.notice = stop_first("import MIDI"); return }
+    let _ = place_with_words(mut m, move w)
+}
+
+priv fn place_with_words(mut m: Model, move w: WordsImport) -> bool {
+    let at = m.landing(w.x, w.y)
+    let lines = [session.LyricLine { text: l.text.clone(), beat: l.beat } for l in w.lines if (l.beat ?? 0.0) + at <= session.MAX_BEATS]
+    lines.truncate(session.MAX_LYRICS)
+    let lost = w.lines.len() - lines.len()
+    let left_out: Vec<str> = []
+    if lost > 0 { left_out.push("${counted(lost, "line")} of words without room") }
+    if w.song.other_words > 0 { left_out.push("the words of ${counted(w.song.other_words, "other track")}") }
+    let (title, had) = (short_title(w.song.title), !m.song.lyrics().is_empty())
+    let words = [l.text.is_empty() for l in lines if !l.text.is_empty()].len()
+    let (song, fingers) = join_fingers(move w.song)
+    if !m.place_sung(w.name, song, fingers, "", lines, w.replace, .None, [], left_out, w.x, w.y) { return false }
+    if words == 0 || had && !w.replace { return true }
+    if had { m.lyrics.typed = false; m.choose_lyric(.None); m.lyrics.top = 0 }
+    m.notice.push(" The lyrics have ${counted(words, "line")}${if title.is_empty() { "" } else { " of “$title”" }}.")
+    true
+}
+
+/// Puts the lines that have a time into a song that goes out, and returns what to say about the others.
+fn Model.write_words(m: Model, mut song: midi.Song) -> str {
+    let all = m.song.lyrics()
+    let without = [x.beat for x in all if x.beat.is_none() && !x.text.is_empty()].len()
+    let events = midi.word_events([midi.WordLine { beat: x.beat, text: x.text.clone() } for x in all if x.beat.is_some() || x.text.is_empty()])
+    let size: u64 = 0
+    for e in events { size += e.text.len() }
+    if size > EXPORT_WORDS { return " The lyrics are too long for a MIDI file, so it has none." }
+    song.lyrics = events
+    if without == 0 { return "" }
+    " ${counted(without, "line")} of the lyrics ${if without == 1 { "has" } else { "have" }} no time and ${if without == 1 { "is" } else { "are" }} not in the file."
+}
+
+priv fn draw_karaoke(mut v: ui.View<Msg>, m: Model, x: WordsImport) {
+    let rows: Vec<(str, str)> = []
+    if !x.song.title.trim().is_empty() { rows.push(("Title", short_title(x.song.title))) }
+    if !x.song.language.trim().is_empty() { rows.push(("Language", short_title(x.song.language))) }
+    let words = [l.text.clone() for l in x.lines if !l.text.is_empty()]
+    if !words.is_empty() {
+        rows.push(("Words", counted(words.len(), "line")))
+        rows.push(("First line", session.lyric_words(words[0])))
+    }
+    let (w, h) = (std.f64.min(m.w - 20.0, KARAOKE_W), 154.0 + rows.len().to_f64() * KARAOKE_ROW)
+    panel(mut v, m, (m.w - w) / 2.0, (m.h - h) / 2.0, w, h) { mut v =>
+        v.stack("karaoke", ui.Box { h: .Fill }) { mut v =>
+            let small = ui.Font.sized(11.0, 0)
+            write(mut v, "Import “${x.name}”", 16.0, 12.0, w - 32.0, 18.0, TEXT, ui.Font.sized(13.0, ui.FACE_SEMIBOLD))
+            write(mut v, "The file has words, and so has the song.", 16.0, 33.0, w - 32.0, 16.0, TEXT, small)
+            for i in 0..rows.len() {
+                let y = 60.0 + i.to_f64() * KARAOKE_ROW
+                write(mut v, rows[i].0, 16.0, y, 90.0, 16.0, DIM_TEXT, small)
+                write(mut v, rows[i].1, 114.0, y, w - 130.0, 16.0, TEXT, small)
+            }
+            v.row("words", ui.Box { pad: ui.Insets { left: 9.0, top: (h - 88.0).to_f32(), right: 9.0, bottom: 0.0 }, align: .Center }) { mut v =>
+                tick_box(mut v, "to replace the words", x.replace, ask_karaoke(.Replace))
+                item(mut v, "text", "Replace the words", 170.0, false, ask_karaoke(.Replace))
+                line(mut v, "note", if x.replace { "Undo brings the old ones back." } else { "The song keeps its own." }, 11.0, 0, DIM_TEXT)
+            }
+            v.row("actions", ui.Box { pad: ui.Insets { left: 16.0, top: (h - 39.0).to_f32(), right: 16.0, bottom: 0.0 }, gap: 8.0, w: .Fill, h: .Fill }) { mut v =>
+                v.space()
+                button(mut v, "cancel", "Cancel", .Plain, 76.0, 26.0, false, Msg.Escape)
+                button(mut v, "import", "Import", .On, 76.0, 26.0, false, ask_karaoke(.Build))
+            }
+        }
+    }
+}
+
+priv fn ask_karaoke(msg: KaraokeMsg) -> Msg { Msg.Karaoke { msg } }
