@@ -380,7 +380,9 @@ pub fn app_input_levels(handle: u64, levels: [f32]) {
 pub fn app_take(handle: u64, ids: [u32], offset: f64, pass: f64, takes: u32, take: u32) -> bool {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
     defer { std.hot.box_put<State>(handle, move s) }
-    s.model.take(ids, offset, pass, takes, take)
+    let kept = s.model.take(ids, offset, pass, takes, take)
+    s.model.catch_end()
+    kept
 }
 
 /// Places complete samples of one take that was cut off, each on a new track. It began at second `at` of the song; the rest is

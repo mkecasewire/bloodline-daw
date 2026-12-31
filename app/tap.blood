@@ -11,27 +11,33 @@ pub struct Taps {
     priv set: Option<u64> = .None
 }
 
-/// A tap in time with the music. From the second one on, the average time between them is the project's tempo.
-pub fn Model.tap(mut m: Model, now: u64) {
-    let n = m.taps.times.len()
+/// Adds a tap. From the second one on, the average time between them gives a tempo.
+pub fn Taps.hit(mut t: Taps, now: u64) -> Option<f64> {
+    let n = t.times.len()
     if n > 0 {
-        let gap = now - m.taps.times[n - 1]
+        let gap = now - t.times[n - 1]
         // A pause longer than a beat at the lowest tempo, or a clearly different speed, starts again.
-        let beat = if n > 1 { (m.taps.times[n - 1] - m.taps.times[0]) / (n - 1) } else { gap }
-        if gap.to_f64() > 60000000000.0 / session.MIN_BPM || gap * 5 > beat * 9 || gap * 9 < beat * 5 { m.taps = Taps {} }
+        let beat = if n > 1 { (t.times[n - 1] - t.times[0]) / (n - 1) } else { gap }
+        if gap.to_f64() > 60000000000.0 / session.MIN_BPM || gap * 5 > beat * 9 || gap * 9 < beat * 5 { t = Taps {} }
     }
-    m.taps.times.push(now)
-    if m.taps.times.len() > MOST_BEATS + 1 { m.taps.times.drop_front(1) }
-    let beats = m.taps.times.len() - 1
-    let span = now - m.taps.times[0]
-    if beats == 0 || span == 0 {
+    t.times.push(now)
+    if t.times.len() > MOST_BEATS + 1 { t.times.drop_front(1) }
+    let beats = t.times.len() - 1
+    let span = now - t.times[0]
+    if beats == 0 || span == 0 { return .None }
+    // Whole numbers: a hand is no more exact than that.
+    .Some(std.f64.round(60000000000.0 * beats.to_f64() / span.to_f64()))
+}
+
+/// A tap in time with the music, for the project's tempo.
+pub fn Model.tap(mut m: Model, now: u64) {
+    let .Some(bpm) = m.taps.hit(now) else {
         m.notice = "Keep clicking Tap in time with the music."
         return
     }
     // A whole series is one undo step.
     if m.taps.set == .Some(m.song.revision()) { let _ = m.song.undo() }
     let before = m.song.revision()
-    // Whole numbers: a hand is no more exact than that.
-    let _ = m.change_bpm(std.f64.round(60000000000.0 * beats.to_f64() / span.to_f64()))
+    let _ = m.change_bpm(bpm)
     m.taps.set = if m.song.revision() == before { .None } else { .Some(m.song.revision()) }
 }

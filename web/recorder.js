@@ -346,7 +346,17 @@ export function createRecorder({ context, onLevel, onProblem, onSolved = () => {
   context.addEventListener('statechange', () => {
     if (context.state !== 'running') interrupt('Recording stopped because the browser or the system paused the sound.')
   })
+  // Keeps the screen on while something is recorded, because a phone that locks itself stops the sound.
+  let awake = null
+  async function stayAwake(on) {
+    const before = awake
+    const mine = (awake = on ? navigator.wakeLock?.request('screen').catch(() => null) : null)
+    await (await before)?.release()
+    return mine
+  }
   document.addEventListener('visibilitychange', () => {
+    // The browser lets go of it whenever the page is hidden.
+    if (!document.hidden && recording()) stayAwake(true)
     if (!document.hidden || !recording() || measuring) return
     onProblem('Recording goes on in the background, but some browsers pause it there. Keep this page in view.', false, true)
   })
@@ -546,6 +556,7 @@ export function createRecorder({ context, onLevel, onProblem, onSolved = () => {
       timer: 0,
       result: null,
     }
+    stayAwake(true)
     const mine = take
     mine.ended = new Promise((resolve) => (mine.resolve = resolve))
     // Handed over, so that the audio thread need not make them.
@@ -590,6 +601,7 @@ export function createRecorder({ context, onLevel, onProblem, onSolved = () => {
   function finish(mine, answered) {
     if (mine.over) return
     mine.over = true
+    stayAwake(false)
     clearTimeout(mine.timer)
     // Only an ordinary end is filled up to the time asked for.
     const whole = answered && !mine.interrupted

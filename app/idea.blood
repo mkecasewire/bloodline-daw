@@ -1,0 +1,242 @@
+/// Catching an idea on the phone: a new song with one recording, layers over it, and the way to the computer. The song view
+/// of a phone shows the buttons; the search has the first of them everywhere.
+namespace app;
+
+/// Asks the host for a song to record in (0 a new one, 1 this one, which has nothing in it), to delete this song (2), or to
+/// hand its file to the share menu (3). It answers the first two with `app_caught`.
+priv const CATCH: u32 = 297
+priv const GAP: f64 = 8.0
+priv const BIG_H: f64 = 56.0
+priv const ROW_H_IDEA: f64 = 40.0
+// A phone on its side has room for two rows only.
+priv const LOW: f64 = 480.0
+priv const LOW_W: f64 = 560.0
+priv const MOST_TITLE: u64 = 200
+
+/// How far a recording has come. From then on the recorder knows more.
+@derive(Copy, Eq)
+priv enum Catching { Nothing, Song, Microphone, Take }
+
+/// What belongs to the view. The recordings are in the song.
+pub struct Catch {
+    stage: Catching = .Nothing
+    /// New ideas are recorded to a click, at this tempo.
+    pub click: bool = false
+    pub bpm: f64 = 120.0
+    taps: Taps = Taps {}
+    /// Waits for a yes before the song is deleted.
+    asking: bool = false
+}
+
+@derive(Copy)
+pub enum CatchAct { Record, Over, Click, Tap, Send, Ask, Cancel, Delete }
+
+/// Handles a button.
+pub fn Model.on_catch(mut m: Model, act: CatchAct) {
+    let sure = m.idea.asking
+    m.idea.asking = false
+    m.notice = ""
+    match act {
+        .Record | .Over => {
+            if m.taking() { m.finish_take(); return }
+            match m.idea.stage {
+                .Song => return
+                // The browser may still be asking, and the person has thought again.
+                .Microphone => { m.drop_catch(); return }
+                _ => ()
+            }
+            if m.cell_taking() { m.notice = stop_first("record an idea"); return }
+            if m.clock.playing { m.ask(2, 0.0) }
+            m.place(0.0, false)
+            if act is .Over { m.catch_layer(); return }
+            m.idea.stage = .Song
+            m.ask(CATCH, if m.is_blank() { 1.0 } else { 0.0 })
+        }
+        .Click => m.idea.click = !m.idea.click
+        .Tap => {
+            m.idea.click = true
+            if m.idea.taps.hit(m.clock.now) is .Some(bpm) { m.idea.bpm = std.f64.clamp(bpm, session.MIN_BPM, session.MAX_BPM) }
+            else { m.notice = "Keep tapping in time with the music." }
+        }
+        .Send => if m.can_catch() { m.ask(CATCH, 3.0) }
+        .Ask => m.idea.asking = m.can_catch()
+        .Cancel => ()
+        .Delete => if sure && m.can_catch() { m.idea.stage = .Song; m.ask(CATCH, 2.0) }
+    }
+}
+
+priv fn Model.can_catch(m: Model) -> bool { !m.taking() && m.idea.stage is .Nothing }
+
+// Nothing in it, but maybe the track of an idea that never got a microphone.
+priv fn Model.is_blank(m: Model) -> bool { m.song.has_no_clips() && m.song.project().tracks.len() <= 1 && !m.song.project().tracks.view_of().any({ t => t.instrument.is_some() }) }
+
+/// The host has a song ready, and calls it by this name. Without a name nothing is recorded.
+pub fn Model.caught_song(mut m: Model, name: str) -> bool {
+    let wanted = m.idea.stage is .Song
+    m.idea.stage = .Nothing
+    m.stale = true
+    if !wanted || name.is_empty() { return false }
+    m.song.begin()
+    let _ = m.song.set_name(name)
+    if m.idea.click { let _ = m.song.set_tempo(0.0, m.idea.bpm, false) }
+    let _ = m.song.set_metronome(m.idea.click)
+    m.song.commit()
+    m.catch_layer()
+    !(m.idea.stage is .Nothing)
+}
+
+// Arms a track without clips, a new one if there is none, and waits for the microphone.
+priv fn Model.catch_layer(mut m: Model) {
+    let free = [t.id for t in m.song.project().tracks if t.kind == session.TRACK && t.instrument.is_none() && t.frozen.is_none() && !m.song.project().clips.view_of().any({ c => c.track == t.id })]
+    let count = m.song.project().tracks.len()
+    let name = if count == 0 { "Idea" } else { "Layer ${count + 1}" }
+    let .Some(track) = if free.is_empty() { m.song.add_track(name) } else { Option.Some(free[0]) } else { m.notice = "The project is full."; return }
+    m.disarm()
+    m.rec.on_sound = false
+    m.rec.between = Between {}
+    m.idea.stage = .Microphone
+    m.arm(track)
+    m.rec.open = m.rec.open && !m.reduced()
+    if m.rec.armed.is_empty() { m.drop_catch() } else { m.catch_input() }
+}
+
+/// Starts to record once the microphone is open, or gives up if it stays closed.
+pub fn Model.catch_input(mut m: Model) {
+    if !(m.idea.stage is .Microphone) { return }
+    if m.rec.input == INPUT_REFUSED { m.drop_catch(); return }
+    if m.rec.input != INPUT_OPEN { return }
+    m.idea.stage = .Take
+    let layer = !m.song.has_no_clips()
+    let bars = m.rec.bars
+    m.rec.bars = if m.song.project().metronome { 1 } else { 0 }
+    m.record()
+    m.rec.bars = bars
+    if !m.taking() { m.drop_catch(); return }
+    if layer { m.notice = "Listen with headphones, or the song is recorded once more." }
+}
+
+/// After a take: closes the microphone, because phones play worse while it is open, and shows all of the recording.
+pub fn Model.catch_end(mut m: Model) {
+    if m.taking() || !(m.idea.stage is .Take) { return }
+    m.drop_catch()
+    m.place(0.0, false)
+    m.marker = 0.0
+    m.fit()
+    m.stale = true
+}
+
+priv fn Model.drop_catch(mut m: Model) {
+    m.idea.stage = .Nothing
+    m.disarm()
+}
+
+/// The height of the buttons, which only the view of a phone has.
+pub fn Model.catch_h(m: Model) -> f64 {
+    if !m.reduced() { return 0.0 }
+    let rows: f64 = if m.names_song() { 1.0 } else if m.h < LOW && m.w >= LOW_W { 2.0 } else { 4.0 }
+    if rows == 4.0 { BIG_H + 3.0 * ROW_H_IDEA + 5.0 * GAP } else { rows * ROW_H_IDEA + (rows + 1.0) * GAP }
+}
+
+priv fn Model.names_song(m: Model) -> bool { m.edit is .Some(e) && e.what is .Name }
+
+/// Draws the buttons below the song.
+pub fn draw_catch(mut v: ui.View<Msg>, m: Model) {
+    let style = fill(mut v, PANEL)
+    let w = m.w - 2.0 * GAP
+    v.col("catch", ui.Box { h: px(m.catch_h()), gap: GAP.to_f32(), pad: ui.Insets.all(GAP.to_f32()), style }) { mut v =>
+        block(mut v, 0.0, 0.0, m.w, 1.0, rgb(RULE))
+        if m.names_song() {
+            v.row("naming", ui.Box { h: px(ROW_H_IDEA), gap: GAP.to_f32() }) { mut v =>
+                if m.edit is .Some(e) { edit_field(mut v, e, "Name of the song", w - 80.0 - GAP, ROW_H_IDEA) }
+                big(mut v, "done", "Done", .On, 80.0, ROW_H_IDEA, Msg.EditEntered)
+            }
+            return
+        }
+        let low = m.h < LOW && m.w >= LOW_W
+        let all = m.catch_h() - 2.0 * GAP
+        if m.taking() || !(m.idea.stage is .Nothing) { draw_catching(mut v, m, w, all); return }
+        if m.idea.asking {
+            v.stack("sure", ui.Box { h: px(ROW_H_IDEA) }) { mut v =>
+                write(mut v, "Delete “${m.song.project().name}”?", 0.0, 2.0, w, 18.0, TEXT, ui.Font.sized(13.0, ui.FACE_SEMIBOLD))
+                write(mut v, "Its recordings go too. You cannot undo this.", 0.0, 21.0, w, 16.0, DIM_TEXT, ui.Font.sized(12.0, 0))
+            }
+            thumb_row(mut v, "answer", w, ROW_H_IDEA, [("Keep it", .Plain, .Cancel), ("Delete it", .Record, .Delete)])
+            return
+        }
+        let some = !m.song.has_no_clips()
+        if low {
+            if some { thumb_row(mut v, "new", w, ROW_H_IDEA, [("Record an idea", .Record, .Record), ("Record over it", .Plain, .Over), ("Take it to the computer", .Plain, .Send)]) }
+            else { thumb_row(mut v, "new", w, ROW_H_IDEA, [("Record an idea", .Record, .Record)]) }
+            v.row("low", ui.Box { h: px(ROW_H_IDEA), gap: GAP.to_f32() }) { mut v =>
+                draw_tempo(mut v, m, (w - GAP) / 2.0)
+                draw_song_row(mut v, (w - GAP) / 2.0, some)
+            }
+            return
+        }
+        draw_tempo(mut v, m, w)
+        big(mut v, "record", "Record an idea", .Record, w, BIG_H, Msg.Catch { act: .Record })
+        if some { thumb_row(mut v, "more", w, ROW_H_IDEA, [("Record over it", .Plain, .Over), ("Take it to the computer", .Plain, .Send)]) }
+        draw_song_row(mut v, w, some)
+    }
+}
+
+// What a new idea is recorded to.
+priv fn draw_tempo(mut v: ui.View<Msg>, m: Model, w: f64) {
+    v.row("tempo", ui.Box { w: px(w), h: px(ROW_H_IDEA), gap: GAP.to_f32() }) { mut v =>
+        let on = m.idea.click
+        let half = (w - GAP) / 2.0
+        big(mut v, "click", if on { "Click on" } else { "Click off" }, if on { .On } else { .Plain }, half, ROW_H_IDEA, Msg.Catch { act: .Click })
+        v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "For a new idea. A layer has the click of its song.")
+        big(mut v, "tap", if on { "Tap: ${short_number(m.idea.bpm, 0)} BPM" } else { "Tap a tempo" }, .Plain, half, ROW_H_IDEA, Msg.Catch { act: .Tap })
+        // The press counts, not the release.
+        v.on_input(|move e| { if e.kind is .Down { button: .Left, .. } { .Send(.Catch { act: .Tap }) } else { .Pass } })
+    }
+}
+
+priv fn draw_song_row(mut v: ui.View<Msg>, w: f64, some: bool) {
+    v.row("song", ui.Box { w: px(w), h: px(ROW_H_IDEA), gap: GAP.to_f32() }) { mut v =>
+        let each = if some { (w - 2.0 * GAP) / 3.0 } else { w }
+        big(mut v, "songs", "Songs…", .Plain, each, ROW_H_IDEA, Msg.Song { action: .Show })
+        if !some { return }
+        big(mut v, "name", "Name…", .Plain, each, ROW_H_IDEA, Msg.Edit { what: .Name })
+        big(mut v, "delete", "Delete…", .Plain, each, ROW_H_IDEA, Msg.Catch { act: .Ask })
+    }
+}
+
+// One button to stop, with the level of the microphone and the time.
+priv fn draw_catching(mut v: ui.View<Msg>, m: Model, w: f64, h: f64) {
+    let from = session.beats_to_seconds(m.rec.from, m.bpm())
+    let text = if m.rec.stage is .Running { "Recording  ${clock_text(m.position() - from, 0)}" } else if m.rec.stage is .CountIn { "Count-in" } else if m.rec.stage is .Saving { "Saving the recording…" } else if m.idea.stage is .Microphone { "Waiting for the microphone. Allow it if the browser asks." } else { "One moment…" }
+    v.stack("level", ui.Box { h: px(24.0) }) { mut v =>
+        block(mut v, 0.0, 18.0, w, 6.0, rgb(TROUGH))
+        if !m.rec.armed.is_empty() { block(mut v, 0.0, 18.0, w * std.f64.min(1.0, level_at(m.rec.armed[0].level)), 6.0, rgb(SIGNAL)) }
+        write(mut v, text, 0.0, 0.0, w, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
+    }
+    let tall = h - 24.0 - GAP
+    if m.rec.stage is .CountIn | .Running { big(mut v, "stop", "Stop recording", .Record, w, tall, Msg.Catch { act: .Record }) }
+    else if m.idea.stage is .Microphone { big(mut v, "stop", "Cancel", .Plain, w, tall, Msg.Catch { act: .Record }) }
+}
+
+// Buttons of the same width beside each other.
+priv fn thumb_row(mut v: ui.View<Msg>, key: str, w: f64, h: f64, all: [(str, Look, CatchAct)]) {
+    v.row(key, ui.Box { h: px(h), gap: GAP.to_f32() }) { mut v =>
+        let each = (w - GAP * (all.len() - 1).to_f64()) / all.len().to_f64()
+        for (label, look, act) in all { big(mut v, label, label, look, each, h, Msg.Catch { act }) }
+    }
+}
+
+// A button for a thumb.
+priv fn big(mut v: ui.View<Msg>, key: str, label: str, look: Look, w: f64, h: f64, move msg: Msg) {
+    let style = button_style(mut v, look, false, ui.Font.aligned(if h >= BIG_H { 16.0 } else { 12.5 }, if look is .Record { ui.FACE_BOLD } else { ui.FACE_MEDIUM }, .Center))
+    v.button_box(key, label, px(w), px(h), style, move msg)
+}
+
+/// Says that the song for an idea is open and what it is called, or with an empty name that there is none, or that the song
+/// was deleted. True if a recording begins as soon as the microphone is open.
+@export("app_caught")
+pub fn app_caught(handle: u64, name: [u8]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let text = try { std.text.from_utf8_slice(name)? } catch { std.Malformed => "" }
+    s.model.caught_song(if text.len() > MOST_TITLE { "" } else { text })
+}

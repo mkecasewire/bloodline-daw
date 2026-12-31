@@ -1,0 +1,119 @@
+/// Catching an idea on the phone.
+namespace app;
+
+priv fn phone(w: f64, h: f64) -> Rig {
+    let r = Rig.empty()
+    r.finger(w, h)
+    r
+}
+
+// Presses the big button and lets the host answer until the take is on its way.
+priv fn caught(tap: bool) -> Rig {
+    let r = phone(390.0, 844.0)
+    if tap {
+        r.press_button("Click off")
+        r.m.idea.bpm = 96.0
+    }
+    r.press_button("Record an idea")
+    assert asked(mut r) == "297:1"
+    assert r.m.caught_song("Idea, today")
+    assert r.m.song.project().name == "Idea, today" && asked(mut r).contains("8:1")
+    assert !r.m.taking()
+    r.m.input_state(INPUT_OPEN, 1)
+    assert r.m.taking()
+    r
+}
+
+priv fn recorded(mut r: Rig) -> bool {
+    let n = [t.id for t in r.m.song.project().tracks].len()
+    r.redraw()
+    r.press_button("Stop recording")
+    let data = [0.5f32 for _ in 0..16000]
+    let id = r.m.song.begin_sample("Take $n", 8000.0, 1, data.len()) ?? 0
+    let fed = r.m.song.feed_sample(id, data, data) && r.m.take([id], 0.0, 0.0, 1, 0)
+    r.m.catch_end()
+    r.redraw()
+    fed
+}
+
+test "an idea is a new song with one recording, and a layer a second track" {
+    let r = caught(false)
+    assert !asked(mut r).contains("86:4") && !r.m.song.project().metronome
+    assert recorded(mut r)
+    // The microphone is let go of, and the song plays from its beginning.
+    assert r.m.rec.armed.is_empty() && r.m.rec.input == INPUT_CLOSED && r.m.playhead() == 0.0
+    let _ = asked(mut r)
+    r.press_button("Record over it")
+    assert r.m.song.project().name == "Idea, today" && asked(mut r).contains("8:1")
+    r.m.input_state(INPUT_OPEN, 1)
+    assert r.m.taking() && r.m.notice.contains("headphones") && recorded(mut r)
+    let p = r.m.song.project()
+    assert p.tracks.len() == 2 && p.clips.len() == 2 && p.clips[0].start == 0.0 && p.clips[1].start == 0.0
+    // A layer that went wrong is one step back, and its track is used again.
+    assert r.m.song.undo() && r.m.song.project().clips.len() == 1
+    r.redraw()
+    r.press_button("Record over it")
+    assert r.m.song.project().tracks.len() == 2
+    // The next idea gets a song of its own.
+    r.press_button("Cancel")
+    let _ = asked(mut r)
+    r.press_button("Record an idea")
+    assert asked(mut r) == "297:0"
+}
+
+test "with the click on, the idea has the tapped tempo and a bar to count in" {
+    let r = caught(true)
+    assert r.m.song.project().metronome && r.m.song.project().bpm.start() == 96.0 && asked(mut r).contains("86:4")
+    // The choice for other recordings stays.
+    assert r.m.rec.bars == 1
+}
+
+test "taps set the tempo of the next idea and leave the open song alone" {
+    let r = Rig.new()
+    r.finger(390.0, 844.0)
+    let before = r.m.song.revision()
+    for _ in 0..5 {
+        r.m.on_catch(.Tap)
+        r.m.clock.now += 500000000
+    }
+    assert r.m.idea.click && r.m.idea.bpm == 120.0 && r.m.song.revision() == before
+}
+
+test "without a microphone nothing is recorded, and the empty song is used again" {
+    let r = phone(390.0, 844.0)
+    r.press_button("Record an idea")
+    assert r.m.caught_song("Idea, today")
+    r.m.input_state(INPUT_REFUSED, 0)
+    assert !r.m.taking() && r.m.rec.armed.is_empty()
+    r.redraw()
+    let _ = asked(mut r)
+    r.press_button("Record an idea")
+    assert asked(mut r) == "297:1"
+    // The song could not be made.
+    assert !r.m.caught_song("") && !r.m.taking()
+}
+
+test "a song is deleted only after a yes" {
+    let r = Rig.new()
+    r.finger(390.0, 844.0)
+    r.m.on_catch(.Delete)
+    assert asked(mut r) == ""
+    r.press_button("Delete…")
+    r.press_button("Keep it")
+    assert asked(mut r) == ""
+    r.press_button("Delete…")
+    r.press_button("Delete it")
+    assert asked(mut r) == "297:2"
+}
+
+test "a phone can name a song, also on its side" {
+    for (w, h) in [(390.0f64, 844.0f64), (667.0, 375.0)] {
+        let r = Rig.new()
+        r.finger(w, h)
+        assert r.m.lanes_h() >= 60.0
+        r.press_button("Name…")
+        assert r.m.edit is .Some(e) && e.what is .Name
+        r.press_button("Done")
+        assert r.m.edit.is_none()
+    }
+}

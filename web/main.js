@@ -77,6 +77,7 @@ import { createOutput } from './output.js'
 import { outputDelay } from './output-time.js'
 import { COMPANION_PAGE, createPlugins, detectSystem, startCompanion } from './plugins.js'
 import { createPluginTracks } from './plugin-tracks.js'
+import { handOver, ideaName } from './idea.js'
 import { SONG, createRecorder, findTakes, startTake } from './recorder.js'
 import { openRenders } from './render-store.js'
 import { createAppearance, editColours, SIZES, THEMES } from './appearance.js'
@@ -240,6 +241,7 @@ const EFFECT = {
   tuner: 90,
   album: 261,
   micCheck: 271,
+  catchIdea: 297,
   video: 80,
   drumSteps: 121,
   trimClip: 100,
@@ -1861,6 +1863,8 @@ function perform(effect, argument) {
     }
     case EFFECT.saveFile:
       return saveCopy()
+    case EFFECT.catchIdea:
+      return argument === 3 ? saveCopy(shareFile) : enqueue(() => catchIdea(argument))
     case EFFECT.chooseFile:
       return projectPicker.click()
     case EFFECT.openFile: {
@@ -4179,17 +4183,18 @@ function fileName(json) {
   return fileTitle(JSON.parse(new TextDecoder().decode(json)).project.name)
 }
 
-function saveCopy() {
+/** `give(file, name)` hands the file over. It downloads unless something else is asked for. */
+function saveCopy(give) {
   enqueue(async () => {
     await pluginTracks.flush()
     const json = projectJson(ui.handle)
-    if (json.length) await saveProjectFile(json, ui.exports.app_revision(ui.handle))
+    if (json.length) await saveProjectFile(json, ui.exports.app_revision(ui.handle), give)
   })
 }
 
 const files = (count) => `${count} audio ${count === 1 ? 'file' : 'files'}`
 
-async function saveProjectFile(whole, saved) {
+async function saveProjectFile(whole, saved, give = download) {
   let done = ''
   status('Saving a copy…')
   try {
@@ -4212,12 +4217,14 @@ async function saveProjectFile(whole, saved) {
     if (included === null) return
     const file = await packProject(json, samples, included)
     const name = `${fileName(json)}.bloodline`
-    download(file, name)
+    const handed = await give(file, name)
+    // Nobody has the file.
+    if (handed === 'closed') return
     const missing = ids.length - samples.size
     if (missing) show(`${files(missing)} missing from storage could not be put into ${name}.`)
     // Opening another project may skip its question only if this file holds everything.
     if (!missing && !unused) ui.exports.app_file_saved(ui.handle, saved)
-    done = unused ? `Saved ${name} without ${files(unused)} that no clip uses.` : `Check your downloads for ${name}. Use Open file to edit this copy.`
+    done = handed === 'shared' ? `Shared ${name}. On the computer, choose Open file.` : unused ? `Saved ${name} without ${files(unused)} that no clip uses.` : `Check your downloads for ${name}. Use Open file to edit this copy.`
   } finally {
     status(done)
   }
@@ -4914,6 +4921,26 @@ function emptySong(template = 0) {
     replaceSong()
     if (template && ui.exports.app_template(ui.handle, template)) await saveNow(true)
   })
+}
+
+const shareFile = (file, name) => handOver(file, name, { download })
+
+/** Gets a song ready for an idea (0 a new one, 1 the open one, which is empty), or deletes the open song (2). */
+async function catchIdea(what) {
+  let name = ''
+  try {
+    const old = store.song()
+    if (what !== 1) await emptySong()
+    if (what !== 2) name = ideaName(new Date())
+    else if (await store.deleteSong(old)) trackViews.keep(old, [])
+    else show('That song is open in another tab, so it was not deleted.')
+  } catch (error) {
+    show(error.message)
+  }
+  // The microphone takes a moment, so the song is stored under its name before anything can be cut off.
+  const goes = lend(ui.exports, [new TextEncoder().encode(name)], (ptr, length) => ui.exports.app_caught(ui.handle, ptr, length))
+  ui.wake()
+  if (goes) await saveNow(true)
 }
 
 async function openSong(id) {

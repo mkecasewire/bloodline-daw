@@ -20,7 +20,7 @@ pub fn Model.detail_clip(m: Model) -> Option<u32> {
 }
 
 /// The height of the clip detail, the notes, the effects or the recording panel under the lanes; 0 when none shows.
-pub fn Model.detail_h(m: Model) -> f64 { if m.reduced() { 0.0 } else if m.notes_h() > 0.0 { m.notes_h() } else if m.dock.is_some() { m.dock_h() } else if m.rec.open || m.detail_clip().is_some() { DETAIL_H } else { 0.0 } }
+pub fn Model.detail_h(m: Model) -> f64 { if m.reduced() { m.catch_h() } else if m.notes_h() > 0.0 { m.notes_h() } else if m.dock.is_some() { m.dock_h() } else if m.rec.open || m.detail_clip().is_some() { DETAIL_H } else { 0.0 } }
 
 priv fn Model.detail_w(m: Model) -> f64 { std.f64.max(1.0, m.w - DETAIL_X) }
 

@@ -392,6 +392,7 @@ pub fn Model.input_state(mut m: Model, state: u32, channels: u32) {
     m.stale = true
     m.rec.input = if m.rec.armed.is_empty() && !m.copy_listens() { INPUT_CLOSED } else { state }
     m.fit_inputs(if m.rec.input == INPUT_OPEN { channels } else { 0 })
+    m.catch_input()
 }
 
 /// The names of the inputs, one per line, and which one is in use.

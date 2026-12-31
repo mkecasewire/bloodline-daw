@@ -197,6 +197,7 @@ pub enum Msg {
     Filter { change: ui.FieldChange }
     Version { action: VersionAction }
     Song { action: SongAction }
+    Catch { act: CatchAct }
     Space { msg: SpaceMsg }
     EditDone
     /// The same by the Enter key, after which the launcher has its keys again.
@@ -626,6 +627,7 @@ pub struct Model {
     pub builtin: Builtin = Builtin {}
     pub versions: Versions = Versions {}
     pub songs: Songs = Songs {}
+    pub idea: Catch = Catch {}
     pub space: SpaceView = SpaceView {}
     /// When all songs were last backed up, as the host says it.
     pub backup: str = "No backup yet"
@@ -861,6 +863,7 @@ pub fn Model.reset_view(mut m: Model) {
     m.practice = Practice {}
     if m.menu is .Versions { m.menu = .None; m.versions = Versions {} }
     if m.menu is .Songs { m.menu = .None; m.songs = Songs {} }
+    m.idea.asking = false
     m.restart_tour()
     m.disarm()
     m.rec.between = Between {}

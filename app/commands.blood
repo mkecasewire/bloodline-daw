@@ -281,6 +281,7 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "MIDI keyboard: find fingers that bend their own note (MPE)", msg: .Live { msg: .Fingers { mode: 0 } } },
         Command { name: "MIDI keyboard: always bend each note on its own (MPE)", msg: .Live { msg: .Fingers { mode: 1 } } },
         Command { name: "MIDI keyboard: bend all notes together", msg: .Live { msg: .Fingers { mode: 2 } } },
+        Command { name: "Record an idea", msg: .Catch { act: .Record } },
         Command { name: "Check microphone", msg: .Mic { action: .Check } },
         Command { name: "Choose microphone", msg: .Mic { action: .Choose } },
         Command { name: "Try opening the microphone again", msg: .Mic { action: .Retry } },
