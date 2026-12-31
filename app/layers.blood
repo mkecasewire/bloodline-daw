@@ -169,8 +169,8 @@ pub fn draw_layers(mut v: ui.View<Msg>, m: Model) {
             }
             v.col("limits", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: 16.0, top: 0.0, right: 16.0, bottom: 0.0 } }) { mut v =>
                 let .Some(l) = t.layer else { return }
-                draw_limit(mut v, "low", "Lowest key", pitch_text(l.low.to_i32()), .Low, 12)
-                draw_limit(mut v, "high", "Highest key", pitch_text(l.high.to_i32()), .High, 12)
+                draw_limit(mut v, "low", "Lowest key", m.pitch_text(l.low.to_i32()), .Low, 12)
+                draw_limit(mut v, "high", "Highest key", m.pitch_text(l.high.to_i32()), .High, 12)
                 draw_limit(mut v, "soft", "Softest", "${l.soft}", .Soft, 10)
                 draw_limit(mut v, "loud", "Loudest", "${l.loud}", .Loud, 10)
                 draw_limit(mut v, "shift", "Transpose", if l.transpose > 0 { "+${l.transpose}" } else if l.transpose < 0 { "\u{2212}${-l.transpose}" } else { "0" }, .Transpose, 12)

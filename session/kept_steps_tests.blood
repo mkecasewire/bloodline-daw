@@ -173,3 +173,10 @@ test "the oldest steps are left out beyond the limits, and an open gesture is a 
     g.begin_practice()
     assert g.save_steps(false) == ""
 }
+
+test "credits survive an undo after opening" {
+    let s = Session.new()
+    assert s.set_credits(Credits { artist: "Me" }) && s.set_name("One") && s.set_name("Two")
+    let (r, n) = kept_reopen(s)
+    assert n == 3 && r.undo() && r.credits().artist == "Me" && r.project().name == "One"
+}

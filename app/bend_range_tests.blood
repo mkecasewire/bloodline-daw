@@ -15,9 +15,9 @@ test "the instrument and the lane under the notes set how far the wheel bends, a
     r.press_button("Close")
     // The curve is as it was, and means more semitones.
     assert r.m.song.clip_wheels(id) is .Some(w) && w.bend == [turn(0.0, 0.5)]
-    assert r.m.notes is .Some(n) && n.roll.curve.knob.text(0.5) == "+6.5 st" && n.roll.curve.knob.parse("-13 st") == .Some(-1.0) && n.roll.curve.knob.parse("14 st").is_none()
+    assert r.m.notes is .Some(n) && n.roll.curve.knob.text(NoteNames {}, 0.5) == "+6.5 st" && n.roll.curve.knob.parse(NoteNames {}, "-13 st") == .Some(-1.0) && n.roll.curve.knob.parse(NoteNames {}, "14 st").is_none()
     r.key(CTRL, 122.0)
-    assert r.m.song.bend_range(track) == 12 && r.m.notes is .Some(n) && n.roll.curve.knob.text(1.0) == "+12 st"
+    assert r.m.song.bend_range(track) == 12 && r.m.notes is .Some(n) && n.roll.curve.knob.text(NoteNames {}, 1.0) == "+12 st"
     r.click_on(0, "Instrument")
     r.click_on(0, "How far the pitch wheel bends")
     r.press_button("Bend by 24 semitones")

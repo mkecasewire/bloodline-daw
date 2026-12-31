@@ -310,7 +310,7 @@ pub fn Model.tone_text(m: Model) -> str {
     let key = std.f64.round(at)
     let cents = std.f64.round((at - key) * 100.0)
     let off = if cents == 0.0 { "in tune" } else if cents > 0.0 { "${counted(cents.to_u64(), "cent")} high" } else { "${counted((-cents).to_u64(), "cent")} low" }
-    "Strongest tone: ${pitch_text(key.to_i32())}, $off (${if hz < 1000.0 { "${short_number(hz, 1)} Hz" } else { hz_text(hz) }}, ${signed(db)} dB)"
+    "Strongest tone: ${m.pitch_text(key.to_i32())}, $off (${if hz < 1000.0 { "${short_number(hz, 1)} Hz" } else { hz_text(hz) }}, ${signed(db)} dB)"
 }
 
 fn Model.loud_text(m: Model) -> str {

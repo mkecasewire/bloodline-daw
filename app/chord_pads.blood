@@ -162,7 +162,7 @@ pub fn Model.pad_name(m: Model, index: u64) -> str {
     if m.chord_pads.shapes[index].bass == 2 {
         c.bass = (pad_pitches(c, m.chord_pads.shapes[index])[0] % 12).to_u32()
     }
-    c.text()
+    m.chord_text(c)
 }
 
 /// Whether a point lies on the panel.
@@ -283,7 +283,7 @@ priv fn draw_pads_panel(mut v: ui.View<Msg>, m: Model) {
     let x = m.chord_pads
     let silent = m.live_track() == 0
     let small = ui.Font.sized(11.0, 0)
-    let key = "Chords of ${key_words(m.pads_key())}"
+    let key = "Chords of ${m.key_words(m.pads_key())}"
     write(mut v, key, 12.0, 13.0, 190.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
     write(mut v, m.live_words(), 206.0, 14.0, CHORD_PADS_W - 218.0 - if silent { 90.0 } else { 0.0 }, 14.0, DIM_TEXT, small)
     // Text painted after a control does not show.

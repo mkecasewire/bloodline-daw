@@ -120,7 +120,8 @@ Under **Split, buses and more**:
 | **Drum bus** | Make drums hit harder with one effect. |
 | **Glue** | Hold drums, voices or the whole mix together. It turns loud moments down slowly and gently. |
 | **Phase fit** | Bring two recordings of one sound together, such as a bass from its cable and from its amp, so that they do not cancel. |
-| **Looper** | Choose **Hear input**, press **Record**, play, and press again: it goes round. The next press adds more on top, and one more stops it, or plays on if **Then play on** is on. **Undo** takes away what you added last, and brings it back. With **Wait for the bar** it starts and ends in time with the song. A loop lasts up to 60 seconds and is gone when you close the song: **Keep as a clip** puts it on a new track. Exports do not have the loop. For a key, search **Looper** in [Shortcuts](shortcuts.md); for a MIDI pedal, put the first switch on a macro. A mute, or stopping the song, stops the loop and keeps it. |
+| **Stop and start** | Let a track or the whole song run down like a tape, a record or a machine, and up again. |
+| **Looper** | Choose **Hear input**, press **Record**, play, and press again: it goes round. The next press adds more on top, and one more stops it, or plays on if **Then play on** is on. **Undo** takes away what you added last, up to eight layers, and **Redo** brings it back. With **Wait for the bar** it starts and ends in time with the song. A loop lasts up to 60 seconds and is gone when you close the song: **Keep as a clip** puts it on a new track. Exports do not have the loop. See [Each effect in detail](each-effect.md). For a key, search **Looper** in [Shortcuts](shortcuts.md); for a MIDI pedal, put the first switch on a macro. A mute, or stopping the song, stops the loop and keeps it. |
 
 **Mix** blends the original and processed sounds. On Chorus, Flanger and Phaser,
 turn on **Sync** to set the sweep in **Beats** instead of using **Rate**.
@@ -227,12 +228,13 @@ goes back to its own sound, and the line at the bottom says so.
 
 ## Play an effect with notes
 
-**Resonators**, **Filter** and **Pitch and harmony** can take notes from another track, or the chords of the song.
+**Resonators**, **Filter**, **Pitch and harmony** and **Stop and start** can take notes from another track, or the chords of the song.
 
 1. Select the effect and click the field beside **Notes from**, at the top right of the panel. Choose a track, or **Chords of the song**.
 2. Draw notes on that track, or arm it and play. It needs no instrument, and it can be muted. A chord there tunes
    the resonators, and how hard each note is played sets how loud it rings. On the filter, the newest note moves **Cutoff**: at middle C (C4)
    it stays where it is set, and an octave higher it doubles. In **Pitch and harmony**, two notes choose the two voices, for one singer or lead at a time.
+   **Stop and start** stops the sound while a note is held.
 3. Without notes the effect does what its settings say. Turn on **Hold last notes** to keep the last ones until others come.
 
 This also works in the launcher, for frozen tracks and in exports. A track cannot take notes from one that already gets its
