@@ -20,6 +20,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   first effect, and recordings that of their track. Read more in [Choose an instrument](instruments.md).
 - **Select many clips at once.** Shift+click a clip's name strip to take all clips up to it. Ctrl+click adds only one.
   Read more in [Shortcuts](shortcuts.md).
+- **Keep a live voice at one level.** The new effect **Steady level** rides the volume of a microphone, a stream or a group of
+  voices, holds still in pauses and can keep a voice above the music. Read more in [Mixing](mixing.md).
 - **Give a pickup the sound of wood.** Add **Wooden body** under **Colour** to hear a guitar, a violin or another
   hollow instrument. See [Mixing](mixing.md).
 
