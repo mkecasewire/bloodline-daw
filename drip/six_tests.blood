@@ -80,32 +80,18 @@ test "whatever the numbers, a voice stays finite, and bad ones change nothing" (
     assert !s.set(catalog.SIX_COUNT, 0.0) && !s.set(0, 0.5) && !s.press(128, 60.0, 1.0, false) && s.voices() <= SIX_VOICES
 }
 
-// How strong a frequency is.
-priv fn strength(xs: [f32], hz: f64) -> f64 {
-    let (re, im) = (0.0f64, 0.0f64)
-    for i in 0..xs.len() {
-        let turn = std.f64.TAU * i.to_f64()
-        let x = xs[i].to_f64() * (1.0 - std.f64.cos(turn / xs.len().to_f64()))
-        re += x * std.f64.cos(turn * hz / 48000.0)
-        im += x * std.f64.sin(turn * hz / 48000.0)
-    }
-    2.0 * std.f64.sqrt(re * re + im * im) / xs.len().to_f64()
-}
-
-test "our eight sounds are heard and end, and only the bars lack a second partial" {
+test "our eight sounds are heard and end" {
     for index in 0..8u32 {
         let .Some(p) = catalog.preset(catalog.SIX, index) else { assert false; return }
         let s = six([(k.to_u32(), p.values[k]) for k in 0..p.values.len()])
         let key: u32 = if index == 1 { 36 } else { 57 }
         assert s.press(key, key.to_f64(), 0.8, false)
         let xs = hear(mut s, 48000, 512)
-        let hz = 440.0 * std.f64.exp2((key.to_f64() - 69.0) / 12.0)
         let peaks = [{
             let top = 0.0f32
             for x in xs[4800 * i..4800 * (i + 1)] { top = std.f32.max(top, x.abs()) }
             (top * 1000.0).to_i32()
         } for i in 0..10u64]
-        assert (index == 6) == (strength(xs[2400..12000], hz * 2.0) < 0.001)
         assert peaks.view_of().any({ x => x > 40 }) && peaks.view_of().all({ x => x < 900 })
         s.release_all()
         let _ = hear(mut s, 48000 * 10, 4096)

@@ -229,6 +229,7 @@ Click the small keys beside **FX** on a track to open its instrument. Click the 
 | **Acoustic drums** | A drummer in a room, with sticks, brushes or mallets, made from scratch |
 | **Granular** | Clouds of sound made from a recording |
 | **Bloodsynth** | 90 calculated pianos, mallets, drums, strings, winds, basses, leads and pads in one instrument |
+| **Six operators** | Electric pianos, bells and basses from six sine waves, with voices from `.syx` files |
 | **Voices** | A choir or a singing robot, from one to eight singers for each note |
 | **SF2 / SFZ** | Recorded pianos, strings and kits from a file. Drop the `.sf2` or `.sf3` file, or the whole folder of an `.sfz`. |
 | **Hardware synth** | A device on your desk, played over MIDI |
@@ -495,3 +496,7 @@ checks to run for a change.
 [MIT](LICENSE)
 
 Sounds from [Bloodsynth](https://github.com/LordEmonad/bloodsynth) by The Emonad Foundation, under the [MIT licence](bloodsynth/LICENSE).
+
+The sound engine of Six operators comes from Music Synthesizer for Android and [Dexed](https://github.com/asb2m10/dexed), under the
+[Apache License 2.0](drip/LICENSE-Apache-2.0.txt), by way of [Drip Synth](https://github.com/jondot/dripsynth), under the [MIT licence](drip/LICENSE). See
+[the notice](drip/NOTICE).

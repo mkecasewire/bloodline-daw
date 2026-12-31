@@ -21,15 +21,22 @@ priv fn six_chosen(d: Dock) -> u32 { std.num.min(d.pad, 5) }
 
 priv fn six_wiring(x: session.Device) -> u64 { drip.ALGORITHMS[std.f64.clamp(x.params[catalog.SIX_ALGORITHM.to_u64()], 0.0, 31.0).to_u64()] }
 
+// A number that stands for nothing at `middle`.
+priv fn six_signed(value: f64, middle: f64) -> str {
+    let n = value.to_i64() - middle.to_i64()
+    if n > 0 { "+$n" } else if n < 0 { "\u{2212}${-n}" } else { "0" }
+}
+
 /// The words for the settings that are chosen from a list. None for a switch.
 priv fn six_choice(index: u32, value: f64) -> Option<str> {
     let n = value.to_u64()
     if index == catalog.SIX_ALGORITHM { return .Some("Algorithm ${n + 1}") }
     if index == catalog.SIX_LFO + 5 { return .Some(catalog.SIX_WAVES[n].clone()) }
+    if index == catalog.SIX_TRANSPOSE { return .Some(six_signed(value, 24.0)) }
     if index >= catalog.SIX_PITCH { return .None }
     let i = index % catalog.SIX_OP
     if i == catalog.SIX_CURVE || i == catalog.SIX_CURVE + 1 { return .Some(catalog.SIX_CURVES[n].clone()) }
-    if i == catalog.SIX_DETUNE { return .Some(if value == 7.0 { "0" } else if value > 7.0 { "+${n - 7}" } else { "\u{2212}${7 - n}" }) }
+    if i == catalog.SIX_DETUNE { return .Some(six_signed(value, 7.0)) }
     .None
 }
 
