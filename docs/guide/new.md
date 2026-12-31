@@ -1007,6 +1007,7 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Use plugins
 
+- **Open and save plugin sounds.** Drop a VST3 or VST2 sound on a track or save the settings of a VST3 plugin as a file. See [Use plugins](plugins.md).
 - **Use your VST3 plugins on a Mac or on Linux.** The Bloodline Companion can now be downloaded for macOS 11 or newer
   and for Ubuntu, Fedora and Arch too, and finds the plugins made for that system. How to open it the first time is in
   [VST3 and CLAP plugins](plugins.md).

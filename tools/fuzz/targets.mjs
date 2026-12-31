@@ -965,6 +965,8 @@ const CALLS = {
     app_plugin_key_input: ['h', 'id', 'out64'],
     app_plugin_state: ['h', 'id', 'out8'],
     app_plugin_keep: ['h', 'id', 'text'],
+    app_preset_track: ['h', 'time', 'time'],
+    app_add_plugin_preset: ['h', 'id', 'text', 'text'],
     app_plugin_sound: ['h', 'id', 'id', 'time'],
     app_plugin_listens: ['h', 'id', 'channel'],
     app_plugin_status: ['h', 'id', 'channel'],
