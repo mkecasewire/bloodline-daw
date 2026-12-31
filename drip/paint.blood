@@ -1,0 +1,18 @@
+/// Adapted from Drip Synth, https://github.com/jondot/dripsynth at commit 04e031d.
+/// MIT License, Copyright (c) 2026 Dotan J. Nahum. See LICENSE in this folder.
+///
+/// A small software painter: every shape is a distance, and every edge is smooth.
+namespace drip
+
+@inline(always)
+pub fn unit(x: f32) -> f32 { if x < 0.0 { 0.0 } else if x > 1.0 { 1.0 } else { x } }
+
+/// Goes smoothly from 0 at `a` to 1 at `b`.
+@inline(always)
+pub fn ramp(a: f32, b: f32, x: f32) -> f32 {
+    let t = unit((x - a) / (b - a))
+    t * t * (3.0 - 2.0 * t)
+}
+
+@inline(always)
+pub fn length(x: f32, y: f32) -> f32 { std.f32.sqrt(x * x + y * y) }
