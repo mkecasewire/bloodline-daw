@@ -114,8 +114,10 @@ pub const AMPCAP: u32 = 56
 pub const STOPPER: u32 = 57
 /// Turns and delays the waves so that two recordings of one sound add up.
 pub const PHASEFIT: u32 = 53
+/// Lost packets, radio and very low quality audio.
+pub const BADLINE: u32 = 60
 /// Every effect, in menu order.
-pub const EFFECTS: [u32; 57] = [
+pub const EFFECTS: [u32; 58] = [
     EQUALISER, COMPRESSOR, DELAY, REVERB, LIMITER,
     SATURATOR, CHORUS, FLANGER, PHASER, BITCRUSHER,
     GATE, DE_ESSER, STEREO_TOOL, TRANSIENT_SHAPER, GLITCH, DYNAMIC_EQ,
@@ -124,7 +126,7 @@ pub const EFFECTS: [u32; 57] = [
     WARMTH, DRUM_BUS, GRAINS, DISTORTION, LIVE_TUNE, ROTARY, SPECTRAL,
     LARGE_EQ, BUS_GLUE, MAKE_ROOM, LIVE_CLEAN, DOUBLER, VOWEL, CLIPPER, SOFTEN, SURROUND_WIDTH, VOLUME_SHAPE, BODY,
     LEVELLER,
-    STRIP, AROUND, TAPS, PHASEFIT, LOOPER, SPLIT, AMPCAP, STOPPER,
+    STRIP, AROUND, TAPS, PHASEFIT, LOOPER, SPLIT, AMPCAP, STOPPER, BADLINE,
 ]
 
 /// Two oscillators and noise through a resonant low-pass filter, 16 voices.
@@ -270,6 +272,7 @@ pub fn kind_name(kind: u32) -> Option<str> {
         CLIPPER => .Some("Clipper")
         SURROUND_WIDTH => .Some("Width")
         SOFTEN => .Some("Harshness")
+        BADLINE => .Some("Bad line")
         WORN => .Some("Worn tape and vinyl")
         STEP_FX => .Some("Step effect")
         WARMTH => .Some("Bass and air")
@@ -378,6 +381,7 @@ pub fn param(kind: u32, index: u32) -> Option<Param> {
         CLIPPER => clipper_param(index)
         SURROUND_WIDTH => width_param(index)
         SOFTEN => soften_param(index)
+        BADLINE => bad_line_param(index)
         WORN => worn_param(index)
         STEP_FX => step_param(index)
         WARMTH => warmth_param(index)

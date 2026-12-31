@@ -131,6 +131,7 @@ priv fn lively(kind: u32) -> Vec<(u64, f64)> {
         catalog.STRIP => [(catalog.STRIP_CUT, 60.0), (catalog.STRIP_GATE, -30.0), (catalog.STRIP_SQUEEZE, 60.0), (3, 6.0), (4, -4.0), (5, 3.0), (6, 5.0), (catalog.STRIP_WARMTH, 60.0), (catalog.STRIP_LEVEL, 2.0), (catalog.STRIP_MIX, 80.0)]
         catalog.TAPS => [(catalog.TAPS_SPAN.to_u64(), 0.0), (catalog.TAPS_GRID.to_u64(), 6.0), (catalog.TAPS_TIMES.to_u64(), 1.0), (catalog.TAPS_TIMES.to_u64() + 1, 2.5), (catalog.TAPS_TIMES.to_u64() + 2, 4.0), (catalog.TAPS_TIMES.to_u64() + 3, 5.5), (catalog.TAPS_TIMES.to_u64() + 4, 7.0), (catalog.TAPS_ROUND.to_u64(), 60.0), (catalog.TAPS_MIX.to_u64(), 60.0)]
         catalog.AMPCAP => [(catalog.AMPCAP_INPUT, 6.0), (catalog.AMPCAP_LOW, 4.0), (2, -3.0), (3, 5.0), (catalog.AMPCAP_GATE, -40.0), (catalog.AMPCAP_OUTPUT, -3.0), (catalog.AMPCAP_MIX, 80.0)]
+        catalog.BADLINE => [(0, 1.0), (1, 80.0), (3, 4.0), (4, 100.0)]
         catalog.STOPPER => [(catalog.STOPPER_STOP_LENGTH.to_u64(), 0.0), (catalog.STOPPER_STOP_TIME.to_u64(), 0.05), (catalog.STOPPER_START_TIME.to_u64(), 0.05), (catalog.STOPPER_BACK.to_u64(), 0.1)]
         catalog.PHASEFIT => [(catalog.FIT_FLIP, 1.0), (catalog.FIT_DELAY, 1.37), (catalog.FIT_TURN, 2.0), (catalog.FIT_AT, 200.0), (catalog.FIT_MIX, 80.0)]
         catalog.VOLUME_SHAPE => [(catalog.VSHAPE_EVERY.to_u64(), 0.0), (catalog.VSHAPE_CURVE.to_u64(), 7.0), (catalog.VSHAPE_PART.to_u64(), 2.0)]
@@ -237,6 +238,7 @@ test "the kinds and their parameters keep their numbers" {
         "55 Split: Split by, Branches, Border 1 Hz, Border 2 Hz, Border 3 Hz, ${std.text.join(branches, ", ")}",
         "56 Amp capture: Input dB, Low dB, Middle dB, High dB, Gate below dB, Output dB, Mix %",
         "57 Stop and start: Stop, By itself, Stop length, Stop time s, Stop like, Afterwards, Start length, Start time s, Start like, Backwards beats, Catch-up speed x, Mix %",
+        "60 Bad line: Kind, Damage %, Mix %, Gaps /s, Length ms, Fill, Static %",
     ]
     assert KINDS.len() == want.len()
     for i in 0..KINDS.len() {

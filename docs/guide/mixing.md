@@ -64,6 +64,18 @@ mute and effects to change them together.
 - **Duplicate** copies a group with its tracks. **Ungroup** keeps the tracks.
   If you choose **Delete**, use **Delete all** only to remove the contents too.
 
+## Make a voice sound like a bad connection
+
+On the track, choose **Add effect** › **Split, buses and more** › **Bad line**. Try **Tiny voice message**
+for a thin, watery voice. In **Tiny file**, turn up **Damage** to lose more detail in quieter bands.
+
+- **Bad call** evens out the voice and cuts out short pieces. **Gaps** sets how often that happens and
+  **Length** sets how long each break lasts. **Fill** can repeat the last 20 milliseconds or leave silence.
+- **Radio** puts the voice in the centre. Turn up **Static** to hear the hiss between words and a click
+  when the speaker stops.
+
+Lower **Mix** to keep the words clear. At zero you hear the original recording.
+
 ## Share one reverb
 
 1. In the mixer, choose **+ Return**. In the arrangement, use **Return**
