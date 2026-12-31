@@ -76,7 +76,7 @@ fn Keys.start(mut g: Keys, slot: u64, s: Stroke) {
     let phase = 0.0f64
     for v in g.voices { if v.on && v.sound == s.sound { phase = v.phase; break } }
     g.slot = slot
-    g.now = KeysVoice { sound: s.sound, on: true, phase, seed: s.seed, until: std.u64.MAX }
+    g.now = KeysVoice { sound: s.sound, on: true, phase, seed: s.seed, until: std.u64.MAX, left: Pickup.new(g.rate), right: Pickup.new(g.rate) }
     g.strike(mut strike, s.sound)
     let release = if s.short() { std.num.min(g.now.release, 0.036) } else { g.now.release }
     g.now.damp = fall(release * strike.decay, g.rate)
