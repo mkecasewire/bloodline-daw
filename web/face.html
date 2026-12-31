@@ -14,8 +14,9 @@ body { background: #202328; color: #f3f4f6; font: 12px system-ui,sans-serif; use
 header { height: 36px; display: flex; gap: 4px; align-items: center; padding: 0 9px; cursor: grab; touch-action: none }
 header strong, #sounds { white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
 header strong { flex: 1 }
-button { font: inherit; background: #383d45; color: inherit; border: 1px solid #5c626c; padding: 3px 7px; border-radius: 3px; cursor: pointer }
-button:hover, [aria-pressed=true] { background: #465e76; border-color: #8fc6ff }
+/* The app's own controls are buttons too, unseen ones over what it draws. */
+header button, #keys button { font: inherit; background: #383d45; color: inherit; border: 1px solid #5c626c; padding: 3px 7px; border-radius: 3px; cursor: pointer }
+header button:hover, #keys button:hover, header [aria-pressed=true] { background: #465e76; border-color: #8fc6ff }
 #sounds { max-width: 30%; flex: 1 }
 #holder { position: relative; overflow: hidden }
 #surface { position: absolute }
@@ -25,7 +26,7 @@ button:hover, [aria-pressed=true] { background: #465e76; border-color: #8fc6ff }
 #keys button.down, #keys button.lit { background: #75c3ff }
 .corner { position: fixed; width: 12px; height: 12px; touch-action: none; z-index: 3 }
 #stopped { margin: 20px }
-@media (max-width: 550px) { header { gap: 2px } button { padding: 3px } }
+@media (max-width: 550px) { header { gap: 2px } header button { padding: 3px } }
 </style>
 </head>
 <body>

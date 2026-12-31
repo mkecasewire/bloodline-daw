@@ -137,6 +137,9 @@ const earlierExport = `new Promise((done) => {
   }
 })`
 
+/** The instruments by their names in the search. `tools/face_check.mjs` opens the window of each. */
+export const INSTRUMENTS = ['Synth', 'Sampler', 'Drum machine', 'FM synth', 'Wavetable', 'Organ', 'Electric piano', 'Strings', 'Granular', 'Voices', 'Winds and brass', 'Bass line', 'Drum synth', 'Phase synth', 'Chip', 'Accordion', 'Harmonics', 'Transitions', 'Struck', 'Drone', 'Kick maker', 'Acoustic drums', 'Bloodsynth', 'Drip Synth', 'Six operators', 'Four sounds', 'Piano', 'Hardware synth']
+
 export const PANELS = [
   panel('arrangement'),
   panel('audio clip', audio, 'Show the selected clip below the tracks'),
@@ -343,7 +346,7 @@ export const PANELS = [
     ({ name: 'notes ' + lane, open: [notes, 'Edit notes', `Show ${lane} under the notes`], after: ['Show velocity under the notes'] })),
   { name: 'instrument Acoustic drums, hat', open: [...instrument('Acoustic drums').open, { click: 'Hat' }] },
   panel('programs of a hardware synth', notes, 'Use instrument: Hardware synth', 'Programs of the hardware synth…'),
-  ...['Synth', 'Sampler', 'Drum machine', 'FM synth', 'Wavetable', 'Organ', 'Electric piano', 'Strings', 'Granular', 'Voices', 'Winds and brass', 'Bass line', 'Drum synth', 'Phase synth', 'Chip', 'Accordion', 'Harmonics', 'Transitions', 'Struck', 'Drone', 'Kick maker', 'Acoustic drums', 'Bloodsynth', 'Drip Synth', 'Six operators', 'Four sounds', 'Piano', 'Hardware synth'].map(instrument),
+  ...INSTRUMENTS.map(instrument),
   { name: 'instrument Bloodsynth, brass and voices', open: [...instrument('Bloodsynth').open, { click: 'Brass and voices' }] },
   { name: 'instrument Drip Synth, a kit', open: [...instrument('Drip Synth').open, { click: 'Drums', about: 'Group' }, { click: 'Kit dusty crate' }], after: [undo] },
   ...['2', '3'].map((page) => ({ name: `instrument Drip Synth, page ${page}`, open: [...instrument('Drip Synth').open, ...Array(page - 1).fill({ maybe: 'More' })] })),
@@ -508,7 +511,7 @@ export const ACCEPTED = [
 ]
 
 // OFF_TEXT of app/theme.blood and app/themes.blood.
-const FAINT = { light: [0x6b, 0x6d, 0x6f], dark: [0x8d, 0x90, 0x93], contrast: [0xbf, 0xbf, 0xbf] }
+export const FAINT = { light: [0x6b, 0x6d, 0x6f], dark: [0x8d, 0x90, 0x93], contrast: [0xbf, 0xbf, 0xbf] }
 
 const frame = (page) => page.run('new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done())))')
 
