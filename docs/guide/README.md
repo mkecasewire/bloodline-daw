@@ -182,7 +182,7 @@ new issue of the public repository **mkecasewire/bloodline-daw** on GitHub, unde
 ## What does not work yet
 
 - Your songs live in this browser only. [Back them up](storage.md) to a file.
-- VST3 plugins need the [companion app](plugins.md). There is a download for Windows only. On a Mac or Linux you have to build it yourself. VST2 plugins do not run. An [Ableton import](ableton.md) can use the VST3 version of a VST2 plugin.
+- VST3 plugins need the [companion app](plugins.md), which you can download for Windows, Mac and Linux. VST2 plugins do not run. An [Ableton import](ableton.md) can use the VST3 version of a VST2 plugin.
 - How far a pitch bend goes on a VST3 plugin is set in the plugin itself.
 - A VST3 plugin can [listen to one track](plugins.md) only. In a prepared launcher cell the sidechain repeats with the cell.
 - For hardware MIDI synths, [record the return](instruments.md) before exporting.

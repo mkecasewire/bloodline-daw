@@ -308,6 +308,8 @@ pub fn tick_practice(mut m: Model) {
     if next != m.practice.current_speed {
         m.practice.current_speed = next
         apply_practice_speed(mut m)
+        // The new speed starts the song again and forgets the place, but the round goes on.
+        m.practice.last_beat = now_beat
     }
     m.stale = true
 }
@@ -344,24 +346,24 @@ pub fn practice_panel(mut v: ui.View<Msg>, m: Model) {
             }
             v.row("speeds", ui.Box { h: px(26.0), gap: 6.0, align: .Center }) { mut v =>
                 practice_label(mut v, "lbl_from", "From", 42.0, 0, DIM_TEXT)
-                button(mut v, "from_down", "−5", .Plain, 34.0, 24.0, false, Msg.Practice { action: .SetFrom { pct: std.u32.saturating_sub(pr.from_speed, 5) } })
+                change_button(mut v, "from_down", "First speed down", "−5", "${pr.from_speed}%", .Plain, 34.0, 24.0, Msg.Practice { action: .SetFrom { pct: std.u32.saturating_sub(pr.from_speed, 5) } })
                 practice_label(mut v, "val_from", "${pr.from_speed}%", 46.0, ui.FACE_SEMIBOLD, TEXT)
-                button(mut v, "from_up", "+5", .Plain, 34.0, 24.0, false, Msg.Practice { action: .SetFrom { pct: pr.from_speed + 5 } })
+                change_button(mut v, "from_up", "First speed up", "+5", "${pr.from_speed}%", .Plain, 34.0, 24.0, Msg.Practice { action: .SetFrom { pct: pr.from_speed + 5 } })
                 practice_label(mut v, "lbl_to", "To", 28.0, 0, DIM_TEXT)
-                button(mut v, "to_down", "−5", .Plain, 34.0, 24.0, false, Msg.Practice { action: .SetTo { pct: std.u32.saturating_sub(pr.to_speed, 5) } })
+                change_button(mut v, "to_down", "Last speed down", "−5", "${pr.to_speed}%", .Plain, 34.0, 24.0, Msg.Practice { action: .SetTo { pct: std.u32.saturating_sub(pr.to_speed, 5) } })
                 practice_label(mut v, "val_to", "${pr.to_speed}%", 48.0, ui.FACE_SEMIBOLD, TEXT)
-                button(mut v, "to_up", "+5", .Plain, 34.0, 24.0, false, Msg.Practice { action: .SetTo { pct: pr.to_speed + 5 } })
+                change_button(mut v, "to_up", "Last speed up", "+5", "${pr.to_speed}%", .Plain, 34.0, 24.0, Msg.Practice { action: .SetTo { pct: pr.to_speed + 5 } })
             }
             v.row("ramp", ui.Box { h: px(26.0), gap: 6.0, align: .Center }) { mut v =>
                 button(mut v, "ramp_toggle", if pr.ramp { "Faster each time: On" } else { "Faster each time: Off" }, if pr.ramp { .On } else { .Plain }, 152.0, 24.0, false, Msg.Practice { action: .ToggleRamp })
                 practice_label(mut v, "lbl_step", "Step", 36.0, 0, DIM_TEXT)
-                button(mut v, "step_down", "−", .Plain, 24.0, 24.0, false, Msg.Practice { action: .SetStep { pct: std.u32.saturating_sub(pr.step_pct, 1) } })
+                change_button(mut v, "step_down", "Step down", "−", "${pr.step_pct}%", .Plain, 24.0, 24.0, Msg.Practice { action: .SetStep { pct: std.u32.saturating_sub(pr.step_pct, 1) } })
                 practice_label(mut v, "val_step", "${pr.step_pct}%", 38.0, 0, TEXT)
-                button(mut v, "step_up", "+", .Plain, 24.0, 24.0, false, Msg.Practice { action: .SetStep { pct: pr.step_pct + 1 } })
+                change_button(mut v, "step_up", "Step up", "+", "${pr.step_pct}%", .Plain, 24.0, 24.0, Msg.Practice { action: .SetStep { pct: pr.step_pct + 1 } })
                 practice_label(mut v, "lbl_rounds", "every", 44.0, 0, DIM_TEXT)
-                button(mut v, "rounds_down", "−", .Plain, 24.0, 24.0, false, Msg.Practice { action: .SetRounds { n: std.u32.saturating_sub(pr.rounds_per_step, 1) } })
+                change_button(mut v, "rounds_down", "Rounds for each step down", "−", "${pr.rounds_per_step}", .Plain, 24.0, 24.0, Msg.Practice { action: .SetRounds { n: std.u32.saturating_sub(pr.rounds_per_step, 1) } })
                 practice_label(mut v, "val_rounds", "${pr.rounds_per_step}", 26.0, 0, TEXT)
-                button(mut v, "rounds_up", "+", .Plain, 24.0, 24.0, false, Msg.Practice { action: .SetRounds { n: pr.rounds_per_step + 1 } })
+                change_button(mut v, "rounds_up", "Rounds for each step up", "+", "${pr.rounds_per_step}", .Plain, 24.0, 24.0, Msg.Practice { action: .SetRounds { n: pr.rounds_per_step + 1 } })
             }
             for i in top..top + rows {
                 let t = p.tracks[i]
