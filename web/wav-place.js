@@ -152,9 +152,10 @@ export function broadcast(title, start) {
 /**
  * The chunks behind the audio of a WAV file that begins at frame `start` of the song: `markers` { name, s } in seconds of the
  * song, the tempo with the first signature of the plan, and for a `loop` its ends and the root of its `key`. A `loop` that is only a
- * part of the file is { start, end } in frames, without the end itself. `note` is a root that is known by its MIDI number.
+ * part of the file is { start, end } in frames, without the end itself. `loops` are more of these, each with its `kind` (0 forward,
+ * 1 back and forth, 2 backward) and how many `times` it plays, 0 for ever. `note` is a root that is known by its MIDI number.
  */
-export function wavPlace({ rate, start, frames, markers = [], bpm = 0, signature = 4, key = '', loop = false, note }) {
+export function wavPlace({ rate, start, frames, markers = [], bpm = 0, signature = 4, key = '', loop = false, loops = [], note }) {
   const parts = within(markers, { rate, start, frames })
   const root = note ?? (loop ? rootOf(key) : null)
   const chunks = []
@@ -175,15 +176,17 @@ export function wavPlace({ rate, start, frames, markers = [], bpm = 0, signature
     })
     chunks.push(chunk('LIST', join(utf8('adtl'), ...labels)))
   }
-  if (loop || note !== undefined) {
-    chunks.push(chunk('smpl', bytes(loop ? 60 : 36, (view) => {
+  const all = [...(loop ? [{ start: loop.start ?? 0, end: loop.end ?? frames }] : []), ...loops]
+  if (all.length || note !== undefined) {
+    chunks.push(chunk('smpl', bytes(36 + 24 * all.length, (view) => {
       view.setUint32(8, Math.round(1e9 / rate), true)
       view.setUint32(12, root ?? MIDDLE_C, true)
-      if (!loop) return
-      view.setUint32(28, 1, true)
-      // One loop without an end, up to and with its last frame.
-      view.setUint32(44, loop.start ?? 0, true)
-      view.setUint32(48, (loop.end ?? frames) - 1, true)
+      view.setUint32(28, all.length, true)
+      all.forEach(({ start, end, kind = 0, times = 0 }, i) => {
+        const at = 36 + 24 * i
+        // Up to and with its last frame.
+        ;[i, kind, start, end - 1, 0, times].forEach((value, word) => view.setUint32(at + 4 * word, value, true))
+      })
     })))
   }
   if (bpm > 0) {

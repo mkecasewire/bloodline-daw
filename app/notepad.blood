@@ -341,7 +341,7 @@ priv fn draw_notepad_body(mut v: ui.View<Msg>, m: Model) {
             let count_ink = if notepad_near_limit(full) { RED } else { DIM_TEXT }
             let count_style = v.style(ui.Style { font: small, color: .Some(rgb(count_ink)) })
             v.text("count", "${full.len()} / ${session.MAX_NOTEPAD}", count_style)
-            button(mut v, "close", "×", .Plain, 22.0, 20.0, false, Msg.Notepad { msg: .Close })
+            close_button(mut v, "the notepad", "×", 22.0, 20.0, Msg.Notepad { msg: .Close })
         }
         // Editable plain-text lines.
         let total = np.lines.len()
@@ -351,7 +351,7 @@ priv fn draw_notepad_body(mut v: ui.View<Msg>, m: Model) {
                 if i == np.active {
                     v.stack("active", ui.Box { w: .Fill, h: px(NOTE_LINE_H) }) { mut v =>
                         let style = v.style(ui.Style {
-                            bg: .Some(rgb(WHITE)), border_w: 1.0, border: .Some(rgb(ON)), corners: .Sharp
+                            bg: .Some(rgb(WHITE)), border_w: 1.0, border: .Some(rgb(LINK)), corners: .Sharp
                             color: .Some(rgb(TEXT)), pad: ui.Insets.xy(6.0, 0.0)
                         })
                         let spec = ui.FieldSpec { w: .Fill, h: px(NOTE_LINE_H), style, font: .Some(small) }

@@ -1,0 +1,90 @@
+/// Two tracks that are the left and the right side of one stereo track, as programs leave them that keep each channel on its own.
+namespace aaf
+
+/// The common name of a left and a right side, such as "Choir" of "Choir L" and "Choir R" or of "Choir.L.wav" and "Choir.R.wav".
+/// Small letters count only after a separator.
+pub fn stereo_name(left: str, right: str) -> Option<str> {
+    let (a, b) = (left.trim().clone(), right.trim().clone())
+    let n = a.len()
+    if n == 0 || n != b.len() { return .None }
+    let (l, r) = (a.byte(n - 1), b.byte(n - 1))
+    let small = l == 'l' && r == 'r' && n > 1 && separates(a.byte(n - 2))
+    if l == 'L' && r == 'R' || small {
+        let end = n - 1
+        // Only letters of one byte are cut away.
+        if a[0..end] != b[0..end] { return .None }
+        while end > 0 && separates(a.byte(end - 1)) { end -= 1 }
+        return .Some(if end == 0 { "L/R" } else { a[0..end].clone() })
+    }
+    // The ending of a file.
+    let dot = n - 1
+    while dot > 0 && a.byte(dot) != '.' { dot -= 1 }
+    if dot == 0 || b.byte(dot) != '.' || a[dot..] != b[dot..] { return .None }
+    stereo_name(a[0..dot], b[0..dot])
+}
+
+priv fn separates(x: u8) -> bool { x == ' ' || x == '.' || x == '_' || x == '-' || x == '%' }
+
+/// Whether two pans are those of a left and a right side, or say nothing of it.
+pub fn stereo_pans(left: f64, right: f64) -> bool { left == 0.0 && right == 0.0 || left < -0.99 && right > 0.99 }
+
+// Makes one track of each two whose names, or those of all their clips, end in L and R, and that are otherwise the same.
+fn Project.join_sides(mut p: Project) {
+    let gone = [false for _ in p.tracks]
+    let pairs: Map<str, u64> = Map.new()
+    for i in 0..p.tracks.len() {
+        for j in 0..p.tracks.len() {
+            if i == j || gone[i] || gone[j] || !same_sides(p.sounds, p.tracks[i], p.tracks[j]) { continue }
+            let .Some(name) = track_sides(p.tracks[i], p.tracks[j]) else { continue }
+            let clips: Vec<Clip> = []
+            for k in 0..p.tracks[i].clips.len() {
+                let (a, b) = (p.tracks[i].clips[k].clone(), p.tracks[j].clips[k].clone())
+                let key = "${a.sound} ${b.sound}"
+                let sound = pairs.get_cloned(key) ?? p.sounds.len()
+                let title = stereo_name(a.name, b.name) ?? a.name.clone()
+                if sound == p.sounds.len() {
+                    pairs.insert(key, sound)
+                    p.sounds.push(Sound { name: title.clone(), parts: [p.sounds[a.sound].parts[0].clone(), p.sounds[b.sound].parts[0].clone()] })
+                }
+                clips.push(Clip { sound, name: title, ..a })
+            }
+            // It stands where the first of them did.
+            let (stays, goes) = (std.num.min(i, j), std.num.max(i, j))
+            p.tracks[stays] = Track { name, pan: 0.0, clips, ..p.tracks[stays].clone() }
+            gone[goes] = true
+        }
+    }
+    if pairs.is_empty() { return }
+    let tracks: Vec<Track> = []
+    for i in 0..p.tracks.len() { if !gone[i] { tracks.push(p.tracks[i].clone()) } }
+    // Recordings that only the sides had are no longer wanted.
+    let place: Vec<Option<u64>> = [.None for _ in p.sounds]
+    let sounds: Vec<Sound> = []
+    for t in mut tracks { for c in mut t.clips {
+        let at = place[c.sound] ?? sounds.len()
+        if at == sounds.len() { place[c.sound] = .Some(at); sounds.push(p.sounds[c.sound].clone()) }
+        c.sound = at
+    } }
+    p.tracks = tracks
+    p.sounds = sounds
+}
+
+priv fn track_sides(a: Track, b: Track) -> Option<str> {
+    if stereo_name(a.name, b.name) is .Some(name) { return .Some(name) }
+    for i in 0..a.clips.len() { if stereo_name(a.clips[i].name, b.clips[i].name).is_none() { return .None } }
+    .Some(a.name.clone())
+}
+
+priv fn same_sides(sounds: [Sound], a: Track, b: Track) -> bool {
+    if a.clips.is_empty() || a.clips.len() != b.clips.len() || a.mute != b.mute || a.solo != b.solo || !stereo_pans(a.pan, b.pan) || !a.pans.is_empty() || !b.pans.is_empty() { return false }
+    for i in 0..a.clips.len() {
+        let (x, y): (view Clip, view Clip) = (a.clips[i], b.clips[i])
+        if !same_time(x.start, y.start) || !same_time(x.offset, y.offset) || !same_time(x.dur, y.dur) || x.gain != y.gain || x.line != y.line { return false }
+        if !same_time(x.fade_in, y.fade_in) || !same_time(x.fade_out, y.fade_out) || !same_time(x.cross_in, y.cross_in) || !same_time(x.cross_out, y.cross_out) { return false }
+        if !sounds[x.sound].is_single() || !sounds[y.sound].is_single() { return false }
+    }
+    true
+}
+
+// Whether a recording is one channel.
+priv fn Sound.is_single(s: Sound) -> bool { s.parts.len() == 1 && (s.parts[0].pick >= 0 || s.parts[0].channels == 1) }

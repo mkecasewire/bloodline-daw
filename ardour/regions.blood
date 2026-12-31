@@ -60,14 +60,24 @@ fn Reader.audio_regions(mut r: Reader, d: dawproject.Doc, list: u32) -> Vec<Vec<
         let over = lane == 0
         held[lane].push(order[k])
         let at = x.start
+        let inner = r.combined(d, x)?
         let nested = r.nested
+        // What sounds beside the first part of a combined region gets tracks of its own.
+        let parts: Vec<Vec<reaper.Clip>> = [std.mem.replace(mut lanes[lane], [])]
         for (from, to) in if x.mute { silent.clone() } else { covered.clone() } {
             if to <= at { continue }
             if from >= x.end { break }
-            r.piece(d, x, at, from, mut lanes[lane], mut made)?
+            r.piece(d, x, inner, at, from, mut parts, mut made)?
             at = std.f64.max(at, to)
         }
-        r.piece(d, x, at, x.end, mut lanes[lane], mut made)?
+        r.piece(d, x, inner, at, x.end, mut parts, mut made)?
+        for i in 1..parts.len() {
+            if parts[i].is_empty() { continue }
+            if lanes.len() >= MAX_LANES { r.clear += 1; break }
+            lanes.push(parts[i].clone())
+            held.push([order[k]])
+        }
+        lanes[lane] = std.mem.replace(mut parts[0], [])
         // One that is cut into pieces is still one.
         r.nested = std.num.min(r.nested, nested + 1)
         if x.mute { cover(mut silent, x.start, x.end); continue }
@@ -104,9 +114,16 @@ priv fn cover(mut covered: Vec<(f64, f64)>, from: f64, to: f64) {
 }
 
 // What is heard of a region from one second to another.
-fn Reader.piece(mut r: Reader, d: dawproject.Doc, x: Region, from: f64, to: f64, mut out: Vec<reaper.Clip>, mut made: u64) fails { Refused } {
+fn Reader.piece(mut r: Reader, d: dawproject.Doc, x: Region, inner: Option<Vec<Vec<reaper.Clip>>>, from: f64, to: f64, mut out: Vec<Vec<reaper.Clip>>, mut made: u64) fails { Refused } {
     let whole = from <= x.start && to >= x.end
     if !whole && !(to - from > MIN_PIECE_S) { return }
+    if inner is .Some(lanes) {
+        for i in 0..lanes.len() {
+            while out.len() <= i { out.push([]) }
+            for c in lanes[i] { r.part(d, x, c, from, to, mut out[i], mut made)? }
+        }
+        return
+    }
     let .Some((file, gain, channels)) = r.recording(d, x.node)? else { return }
     made += 1
     if made > 2 * MAX_REGIONS { fail refuse("It has more layers of regions than Bloodline can take") }
@@ -115,7 +132,7 @@ fn Reader.piece(mut r: Reader, d: dawproject.Doc, x: Region, from: f64, to: f64,
     let clip = reaper.Clip { name: x.name.clone(), file, start: cut(r.time.beat(from)), dur: to - from, offset: x.offset + from - x.start, gain: std.f64.min(own.abs(), 1000.0), mute: x.mute, channels }
     let line = d.child(x.node, "Envelope")
     if !is_on(text_at(d, line, "default")) && !is_off(text_at(d, x.node, "envelope-active")) {
-        for (time, level) in events_of(d, d.child(line, "AutomationList")) { clip.line.push(reaper.Point { time: r.time.second_of(time) - (from - x.start), value: std.f64.clamp(level, 0.0, 1000.0) }) }
+        clip.line = r.level_line(d, d.child(line, "AutomationList"), x.name, from - x.start)
     }
     if from <= x.start && x.fade_in > 0.0 {
         clip.fade_in = std.f64.min(x.fade_in, clip.dur)
@@ -125,7 +142,89 @@ fn Reader.piece(mut r: Reader, d: dawproject.Doc, x: Region, from: f64, to: f64,
         clip.fade_out = std.f64.min(x.fade_out, clip.dur - clip.fade_in)
         clip.shape_out = reaper.FadeShape { curve: 0.0 - r.fade(d, d.child(x.node, "FadeOut"), x.end - x.start).1 }
     }
+    out[0].push(move clip)
+}
+
+// What a combined region plays, as clips that begin where it does; none for any other region.
+fn Reader.combined(mut r: Reader, d: dawproject.Doc, x: Region) -> Option<Vec<Vec<reaper.Clip>>> fails { Refused } {
+    let .Some(k) = r.known.lookup(text_at(d, x.node, "source-0")) else { return .None }
+    let inner = r.sources[k].inner
+    if inner == 0 || r.depth >= MAX_COMBINED { return .None }
+    r.depth += 1
+    let lanes = r.audio_regions(d, inner)?
+    r.depth -= 1
+    .Some(lanes)
+}
+
+// What is heard of a clip inside a combined region from one second to another.
+fn Reader.part(mut r: Reader, d: dawproject.Doc, x: Region, c: reaper.Clip, from: f64, to: f64, mut out: Vec<reaper.Clip>, mut made: u64) fails { Refused } {
+    // Where the combined region would begin if it were whole.
+    let zero = x.start - x.offset
+    let begin = zero + r.time.second(c.start)
+    let (start, end) = (std.f64.max(begin, from), std.f64.min(begin + c.dur, to))
+    if c.mute || !(end - start > MIN_PIECE_S) { return }
+    made += 1
+    if made > 2 * MAX_REGIONS { fail refuse("It has more layers of regions than Bloodline can take") }
+    let clip = c.clone()
+    let late = start - begin
+    clip.start = cut(r.time.beat(start))
+    clip.dur = end - start
+    clip.offset += late
+    let own = number(d, x.node, "scale-amplitude", 1.0)
+    if own < 0.0 { r.flipped = true }
+    clip.gain = std.f64.min(clip.gain * own.abs(), 1000.0)
+    clip.mute = x.mute
+    for p in mut clip.line { p.time -= late }
+    let line = d.child(x.node, "Envelope")
+    if !is_on(text_at(d, line, "default")) && !is_off(text_at(d, x.node, "envelope-active")) {
+        let own_line = r.level_line(d, d.child(line, "AutomationList"), x.name, start - x.start)
+        if clip.line.is_empty() { clip.line = own_line } else if !own_line.is_empty() { r.rough = true }
+    }
+    clip.fade_in = if late > MIN_PIECE_S { 0.0 } else { std.f64.min(clip.fade_in, clip.dur) }
+    clip.fade_out = if begin + c.dur > end + MIN_PIECE_S { 0.0 } else { std.f64.min(clip.fade_out, clip.dur - clip.fade_in) }
+    // The fades of the combined region go to the parts at its ends.
+    if x.fade_in > 0.0 && start < x.start + x.fade_in {
+        if start - x.start > MIN_PIECE_S || clip.dur < x.fade_in || clip.fade_in >= MIN_LAYER_FADE_S { r.rough = true } else {
+            clip.fade_in = x.fade_in
+            clip.shape_in = reaper.FadeShape { curve: r.fade(d, d.child(x.node, "FadeIn"), x.end - x.start).1 }
+        }
+    }
+    if x.fade_out > 0.0 && end > x.end - x.fade_out {
+        if x.end - end > MIN_PIECE_S || clip.dur - clip.fade_in < x.fade_out || clip.fade_out >= MIN_LAYER_FADE_S { r.rough = true } else {
+            clip.fade_out = x.fade_out
+            clip.shape_out = reaper.FadeShape { curve: 0.0 - r.fade(d, d.child(x.node, "FadeOut"), x.end - x.start).1 }
+        }
+    }
     out.push(move clip)
+}
+
+// The level line of a region as straight lines, in seconds after `from`.
+fn Reader.level_line(mut r: Reader, d: dawproject.Doc, list: u32, whose: str, from: f64) -> Vec<reaper.Point> {
+    let own: Vec<(f64, f64)> = []
+    for (time, level) in r.moves_of(d, list) {
+        let at = r.time.second_of(time) - from
+        if own.is_empty() || at >= own[own.len() - 1].0 { own.push((at, std.f64.clamp(level, 0.0, 1000.0))) }
+    }
+    let shape = shape_of(text_at(d, list, "interpolation-style"))
+    let (line, far) = drawn_of(shape, own, true).points_of(false)
+    if far { r.name_far(whose) }
+    r.moved += line.len()
+    // A clip has no jumps, so a step is a short way.
+    if shape == .Steps { for i in 1..line.len() {
+        if line[i].time == line[i - 1].time { line[i - 1].time = std.f64.max(line[i - 1].time - STEP_S, if i > 1 { line[i - 2].time } else { line[i - 1].time }) }
+    } }
+    line
+}
+
+// The points of automation or a level line. Too many are left out and named.
+fn Reader.moves_of(mut r: Reader, d: dawproject.Doc, list: u32) -> Vec<(str, f64)> {
+    if r.moved < MAX_MOVED {
+        let points = events_of(d, list)
+        r.moved += points.len()
+        if points.len() <= MAX_MOVES { return points }
+    }
+    omit(mut r.out.set, "Lines of more than $MAX_MOVES points, and those after the first $MAX_MOVED points.")
+    []
 }
 
 // The points of a list, each a time and a value.
@@ -133,7 +232,7 @@ priv fn events_of(d: dawproject.Doc, list: u32) -> Vec<(str, f64)> {
     let points: Vec<(str, f64)> = []
     let events = d.child(list, "events")
     if events == 0 { return points }
-    let text = d.text_content(events) catch { dawproject.Refused { .. } => return points }
+    let text = d.long_text(events) catch { dawproject.Refused { .. } => return points }
     let at = ""
     for word in text.replace("\n", " ").split(" ") {
         if word.trim().is_empty() { continue }

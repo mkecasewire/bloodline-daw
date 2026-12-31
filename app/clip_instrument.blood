@@ -128,7 +128,7 @@ priv fn place_clip_sound(mut m: Model) {
     m.song.commit()
     let device = made ?? 0
     m.clip_sound.unsure = if pitch.is_none() { device } else { 0 }
-    let key = pitch_text(if pitch is .Some(p) { std.f64.round(p).to_i32() } else { PLAIN_KEY.to_i32() })
+    let key = m.pitch_text(if pitch is .Some(p) { std.f64.round(p).to_i32() } else { PLAIN_KEY.to_i32() })
     m.notice = if pitch.is_some() { "“${c.name}” is in tune with the keys. Its own pitch is $key." }
         else { "No clear pitch found. “${c.name}” plays as recorded on $key." }
     if x.device != 0 { return }
@@ -160,8 +160,11 @@ fn track_under(mut m: Model, track: u32, name: str) -> Option<u32> {
     if m.song.reorder_track(id, row + 1) { .Some(id) } else { .None }
 }
 
+// "Hum keys", or "Hum keys 2" if there is a track of that name.
+priv fn new_track_name(m: Model, name: str) -> str { free_name(name, [t.name.clone() for t in m.song.project().tracks]) }
+
 priv fn sampler_below(mut m: Model, c: session.Clip) -> Option<u32> {
-    let track = track_below(mut m, c, "${c.name} keys") ?? return .None
+    let track = track_below(mut m, c, new_track_name(m, "${c.name} keys")) ?? return .None
     let id = m.song.set_instrument(track, catalog.SAMPLER) ?? return .None
     let .Some(p) = catalog.param(catalog.SAMPLER, catalog.SAMPLER_LEVEL) else { return .None }
     if m.song.set_device_param(id, catalog.SAMPLER_LEVEL, p.default * c.gain) { .Some(id) } else { .None }
@@ -256,7 +259,7 @@ priv fn clip_on_next_pad(mut m: Model, clip: u32, to: u32) {
     if to == 0 { m.row_added(track) }
     show_instrument(mut m, track)
     if m.dock is .Some(d) { m.dock = .Some(Dock { pad, layer: 0, ..d }) }
-    m.notice = "“${c.name}” is on pad ${pad + 1}, key ${pitch_text((catalog.DRUM_FIRST + pad).to_i32())}."
+    m.notice = "“${c.name}” is on pad ${pad + 1}, key ${m.pitch_text((catalog.DRUM_FIRST + pad).to_i32())}."
 }
 
 /// The entries of the clip menu.

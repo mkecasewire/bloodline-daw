@@ -176,9 +176,27 @@ fn Roll.over_clips(r: Roll) -> Over {
     out
 }
 
+/// The parts of its list that show, each as the beats of the song where it begins and ends and where the list begins: that of the clip
+/// itself, then those of its open linked copies, which can show other takes.
+fn Roll.windows(r: Roll) -> Vec<(f64, f64, f64)> {
+    let out: Vec<(f64, f64, f64)> = [(r.from, r.to, r.origin)]
+    let .Some(h) = r.clips.find_index({ c => c.id == r.clip }) else { return out }
+    let link = r.clips[h].link
+    for c in r.clips { if link != 0 && c.link == link && c.id != r.clip { out.push((c.from, c.to, c.origin)) } }
+    out
+}
+
+/// The first of these parts with a note that starts at a beat of the list. None if it does not show.
+fn window_with(parts: [(f64, f64, f64)], start: f64) -> Option<u64> {
+    parts.find_index({ w => start + w.2 >= w.0 - 0.000001 && start + w.2 < w.1 })
+}
+
 /// Says which frozen tracks a command left alone, or nothing.
 fn left_alone(tracks: Vec<str>) -> str {
-    if tracks.is_empty() { "" } else if tracks.len() == 1 { "${tracks[0]} is frozen, so its notes stay as they are." } else { "${std.text.join(tracks, ", ")} are frozen, so their notes stay as they are." }
+    if tracks.is_empty() { return "" }
+    let locked = [x.clone() for x in tracks if std.text.starts_with(x, "“")].len()
+    let why = if locked == 0 { "frozen" } else if locked == tracks.len() { "locked" } else { "frozen or locked" }
+    if tracks.len() == 1 { "${tracks[0]} is $why, so its notes stay as they are." } else { "${std.text.join(tracks, ", ")} are $why, so their notes stay as they are." }
 }
 
 /// Whether the buttons work on all notes of several clips now.
@@ -480,11 +498,12 @@ fn Model.roll_clips(m: Model, ids: Vec<u32>) -> Vec<RollClip> {
     out
 }
 
-// The name of the frozen track that keeps the notes of a clip: its own, or that of a linked copy.
+// What keeps the notes of a clip as they are: the name of its frozen track, or its own in quotes if it is locked. A linked copy keeps them too.
 priv fn Model.keeps_still(m: Model, c: session.Clip) -> str {
     for x in m.song.project().clips {
         if x.id != c.id && !(c.link is .Some(_) && x.link == c.link) { continue }
         if m.song.track(x.track) is .Some(t) && t.frozen.is_some() { return t.name.clone() }
+        if m.song.is_clip_locked(x.id) { return "“${x.name}”" }
     }
     ""
 }

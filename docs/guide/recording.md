@@ -74,11 +74,34 @@ moment. **Undo** restores the previous arrangement in one step.
 Long takes with many inputs need memory: eight inputs for ten minutes take about 2 GB while you record and
 finish. In the browser's storage they take 1 GB, and twice that for a moment while the song is saved.
 
-If Bloodline reports gaps, listen back at the times in the warning. Close other
-busy tabs or apps and record another take if sound is missing.
+If the computer was too busy and sound is missing, the clip is marked red at each gap. Right-click it and choose
+**Takes › Next gap in the recording** to go from one to the next, and listen there. [Go to the previous gap in the recordings](app)
+goes back. Close other busy tabs or apps and record another take if it can be heard. The marks stay in this browser. They are
+not in a saved song file, and recordings into the launcher and those that come back after a crash have none.
 
 If the browser crashes or the page is reloaded while you record sound, the recording comes
 back when you open Bloodline again, each input on a new track. The last few seconds can be missing.
+
+## Record hands-free
+
+Alone with an instrument? Let Bloodline listen and begin by itself. This is for sound that need not go with the song, which
+stays silent meanwhile.
+
+1. Press **R** on an audio track. Right-click the **Record** button and choose **Wait for sound…**, or click it in the Recording panel.
+2. Look at the meter while you are quiet and while you play, and drag the **mark** between the two.
+3. Choose **End after quiet**: 2 to 10 seconds, or **Never** to end with **Stop**.
+4. Click **Start waiting** and go to the microphone. The window says **WAITING** or **RECORDING** in letters you can read from
+   across the room.
+
+Each piece begins half a second before its sound, so nothing is cut off. A click or a knock alone starts nothing. Play as many pieces
+as you like, then press **Space** or **Stop**.
+
+- **Clips one after the other** puts each piece on the armed tracks at the next bar line, from the start marker on. As with every
+  recording, they take the place of what is there.
+- **Takes of one place** makes takes of all pieces when you stop. The last one plays.
+- You can move the mark while it waits. If it never ends, the room is louder than the mark: drag it to the right.
+- Every piece is stored as soon as it ends. After a crash, the one you were recording comes back too.
+- Closing the window does not end the waiting. The line at the bottom says what happens.
 
 ## Record the song itself
 
@@ -106,8 +129,7 @@ Microphones and the song can be recorded in the same take, on different tracks.
    is behind the loop, it starts there and does not go round. The Recording panel says where it will begin.
 3. Each armed track gets one clip as long as the loop. It plays the last take that you finished.
 
-To hear another take, right-click the clip and choose **Takes › Play take 2 of 5**, or close the
-Recording panel, select the clip and press **−** and **+** beside the take at the bottom left.
+To hear another take, close the Recording panel, select the clip and press **−** and **+** beside the take at the bottom left.
 
 ## Repair one line
 
@@ -179,8 +201,17 @@ Choose **Takes › Names, order and cuts** in the right-click menu.
 - **Blend at its start** and **Blend at its end** set how long the cut between the selected part and the next one blends: from no blend to
   300 milliseconds. A new cut has 10.
 
-**Correct pitch…**, **Clean up…** and other tools work on one recording at a time. To use them on a take that is made of several parts,
-select the parts and choose **Edit › Bounce in place** in the right-click menu first.
+**Correct pitch…**, **Clean up…** and **Cut out pauses…** work on all parts of a take at once, also when only one of them is selected. The
+panel shows and plays the part under the start marker, or the first one. After **Apply** you can still choose other takes: the first two
+tools change all takes of the recording, so each one sounds corrected or clean. They need longer than for one short clip.
+
+You can also select several clips, on one track or on many. All get the same settings, and one **Undo** takes it back. If **Clean up…**
+finds nothing to repair in one of the recordings, for example no hum, its clips stay as they are, the others are done, and the message names
+those left out. If the work on a recording fails, nothing changes and the message names the clip. Notes that you move by hand and a
+place that you mark for the noise count only for the recording that the panel shows. Linked copies that you did not select stay as they are.
+
+Other tools work on one recording at a time. To use them on a take of several parts, select the parts and choose **Edit › Bounce in
+place** in the right-click menu first.
 
 When you are happy, right-click the clip and choose **Takes › Keep only what plays**. The lanes go and the parts stay as ordinary
 clips. The recording stays in the project, so you can still pull out their edges, as far as their own take goes.
@@ -256,6 +287,11 @@ until you close or reload the page. It remembers notes only, not sound from a mi
 
 Arm one instrument track and any number of audio tracks, with **Ctrl+click** on **R** from the second one on. **Record** then writes a clip on each of them, and one undo
 takes back all of them.
+
+## Line up two microphones
+
+Select the recordings of the same moment and choose [Line up](app). They move to where they fit the first. If one would have to
+begin before the song, nothing moves, and **Move the song back by 1 bar** makes room for it and lines up. One **Undo** takes back both.
 
 ## If the recording lands late
 

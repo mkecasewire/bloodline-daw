@@ -57,7 +57,8 @@ left out. **Import** puts one sound on the track where you dropped it, or on a n
 The sounds play on our **Wavetable**, so they come close but are not the same. The two loudest oscillators come in with their
 tuning, unison, one filter, the envelopes, up to three LFOs, six connections, glide and level. Their tables come in as
 own tables, kept in the song, with up to 65 waves each. A table that is not made of drawn waves gets one of ours in its place, and
-the list says so. Effects, a third oscillator and other connections stay behind: add our effects after the instrument
+the list says so. A sound that is silent until an LFO opens it comes in too: an LFO that runs once becomes an envelope. A sound of
+noise alone plays its own recording on our **Sampler**. If nothing would be heard, the list gives the reason. Effects, a third oscillator and other connections stay behind: add our effects after the instrument
 where you miss them.
 
 ## Phase synth: bend a wave
@@ -78,7 +79,7 @@ For a soft start and a bright finish, try a bend of 0.1 on step one and 1 on ste
 
 ## Six operators, and .syx files
 
-Choose **Six operators** and start with one of its eight sounds, such as **Lantern piano**, **Harbour bell** or **Chapel organ**.
+Choose **Six operators** and start with one of its 22 sounds, such as **Lantern piano**, **Iron string bass** or **Winter choir**.
 Each sound has six sine waves, called operators. Some are heard. The others change the tone of the ones below them.
 
 - **Open a .syx file…** takes voices for the Yamaha DX7 and keyboards that share its format, one at a time or 32 in a bank. The voices
@@ -107,7 +108,7 @@ A list shows the sounds, and nothing in your song changes yet.
 - **Listen** plays a sound and shows below the list what is left out of it.
 - **Use** puts one sound on the track where you dropped the file. If you dropped it elsewhere, it goes to the track whose panel is
   open, or to a new one. **Undo** takes it back.
-- **Keep in My sounds** keeps all that are ticked, for every song. See [Save your own sounds](sounds.md).
+- **Keep 3 in My sounds** keeps all that are ticked, here three, for every song. See [Save your own sounds](sounds.md).
 
 The list chooses the instrument. Sounds with tremolo, a pitch envelope or levels that change over the keyboard go to
 **Six operators**, which has all of that. The others go to the **FM synth**. It has four operators and four ways to join them, and the
@@ -164,6 +165,32 @@ Sounds from Bloodsynth by The Emonad Foundation: [Bloodsynth](https://github.com
 [MIT licence](https://github.com/LordEmonad/bloodsynth/blob/6c83175283f56761b7f226380984cc405a7f770e/LICENSE).
 **Licence** in the panel shows it too, also without the internet.
 
+## Play Drip Synth
+
+Choose **Drip Synth**. To find a sound while the song plays:
+
+1. Click a group such as **Neon**, a kind such as **Bass**, or type a word under **Find a sound**. The list then shows only what fits all of
+   them. **All** shows the rest again.
+2. Click a sound. The next note plays it.
+3. Go on with the arrow keys: **Up** and **Down** for the next sound, **Left** and **Right** for the next column. From the search, **Enter**
+   goes to the list. One **Undo** takes back the whole tour; another group, kind or word begins a new one.
+
+**Favourite** at the left keeps the sound you hear, and **Favourites** lists those you kept. They are the stars of **Find a sound** too.
+In a small window, **More** goes on to the other knobs.
+
+- Most knobs start in the middle, **As the sound**, where the sound is as its author made it. Turn them to either side for less or more.
+- **Chord** plays a fifth, a triad or a seventh chord on every key.
+- **Arpeggio** plays the keys you hold one after the other, in the tempo of the song. It also runs while the song stands still.
+- **Playing** chooses between several notes, one note, and one note that slides to the next.
+- **Effects** turns all effects of the sound off. **Echo** and **Space** set how much of them you hear.
+
+The sounds under **Drums** whose names begin with **Kit** have a drum on every key. The panel lists them in place of the envelope, and the note
+editor shows them too. Stop ends every arpeggio, echo and long tail. When automation or a macro moves **Sound**, it only stops at sounds that exist.
+
+Drip Synth by Dotan J. Nahum: [Drip Synth](https://github.com/jondot/dripsynth), under the
+[MIT licence](https://github.com/jondot/dripsynth/blob/04e031d39167e6fae307fef2d22359f8c652bde0/LICENSE), with a part under the Apache
+licence 2.0. **Licence**, **Notice** and **Apache licence** in the panel show them too, also without the internet.
+
 ## Four sounds: glide between them
 
 Choose **Four sounds** and hold a chord. Drag the point in the square on the left: in a corner you hear only the sound of that corner,
@@ -176,7 +203,23 @@ and in between a mix that stays equally loud. **Sound A** to **Sound D** are the
 - **Length** is the time for one round. 8 beats are two bars of 4/4. With **Free**, **Seconds** counts.
 - **Chorus** makes the sound wide. **Cutoff** darkens it, and **Envelope** beside it opens the filter with each note.
 
-Try **Slow clouds** for a pad, **Restless eighths** for a rhythm and **Corner bass** for a bass.
+Try **Slow clouds** for a pad, **Restless eighths** or **Paddle wheel** for a rhythm, **Corner bass** for a bass and **Raindrop strings** for
+plucked notes.
+
+## Piano
+
+Choose **Piano**, then a sound: **Concert grand**, **Jazz club**, **Old upright**, **Saloon** or **Felt upright** are far apart. Nothing is recorded, so
+you can change the instrument itself.
+
+- **Size** goes from a small upright to a concert grand. **Hammer** makes the hammers soft or hard, and **Felt** puts a strip of cloth in
+  front of the strings for a close, quiet sound. Raise **Key noise** with it to hear the wood and the dampers.
+- **Hold the pedal.** Use the pedal of your keyboard. The other strings then ring along, by as much as **Ring along** says, and with a pedal that
+  knows more than up and down a half pedal lets notes fade slowly. In the song, draw automation for **Pedal** to get the same.
+- **Soft pedal** is the left one: rounder and a little quieter.
+- **Lid** and **Distance** say how open the piano is and how far away you sit. **Soundboard** adds more of the wood.
+- **Out of tune** is how long nobody has tuned it. A little is lively; **Saloon** has nearly all of it.
+- **Dampers** sets how fast a note ends after the key, and **Ring** how long it lasts while you hold it. The highest keys have no dampers, as in a
+  real piano, and ring on by themselves.
 
 ## Winds and brass
 

@@ -60,9 +60,47 @@ test('an engine that does not start before a gesture is tried again by it, which
   assert.deepEqual(reports, [])
   it.gesture()
   await settled()
-  assert.deepEqual(reports, ['no module'])
+  assert.deepEqual(reports, ['A part of Bloodline could not be loaded. Check the connection and try again, or reload the page.'])
   works = true
   it.gesture()
   await settled()
   assert.deepEqual(messages, ['plan'])
+})
+
+test('a hundred recordings that come and go again do not stay in the engine', async (t) => {
+  let time = 0
+  t.mock.method(performance, 'now', () => time)
+  const held = new Set()
+  let most = 0
+  AudioWorkletNode = class {
+    connect() {}
+    disconnect() {}
+    port = {
+      postMessage: ({ type, id }) => {
+        if (type === 'begin') held.add(id)
+        if (type === 'drop') held.delete(id)
+        most = Math.max(most, held.size)
+        if (type === 'begin' || type === 'write') queueMicrotask(() => this.port.onmessage({ data: { type: 'answer', ok: true } }))
+      },
+    }
+  }
+  // A whole plan whose only sample is that of an instrument.
+  let sample = 0
+  const readPlan = () => Float64Array.from({ length: 21 }, (_, i) => ({ 1: 120, 11: 1, 14: 1, 20: sample })[i] ?? 0)
+  const store = { sample: async () => ({ rate: 48000, channels: [new Float32Array(100)] }) }
+  const it = createAudio({ store, readPlan, onState() {}, onSound() {}, onPreview() {}, onEngineError: assert.fail, report: assert.fail })
+  for (sample = 1; sample <= 100; sample++) {
+    time += 20_000
+    it.planChanged()
+    await settled()
+    assert(held.has(sample))
+  }
+  // Undo soon after a change finds the one from before still there.
+  assert.equal(most, 3)
+  assert.deepEqual([...held], [98, 99, 100])
+  sample = 1
+  time += 1000
+  it.planChanged()
+  await settled()
+  assert(held.has(1))
 })

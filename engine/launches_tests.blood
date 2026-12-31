@@ -686,3 +686,114 @@ test "cell automation takes over one control in turn and restores it on stop and
         assert near(e.current.plan.tracks[0].gain_now, level)
     }
 }
+
+// Track 1 plays cell 20: 4,000 frames of a sample from one of its frames on. `from` is where that part begins in the project.
+priv fn recorded(sample: f64, offset: f64, from: f64, material: f64) -> Vec<f64> {
+    let c = cell(0.0, 10.0, 20.0, sample, 4000.0)
+    c[4] = offset
+    c[12] = from
+    let words = with_cells(plan([1.0], []), [c])
+    words[13] = material
+    words
+}
+
+// Frame `i` of the part, slow enough that a jump shows.
+priv fn slope(i: u64) -> f32 { i.to_f32() / 4000.0 }
+
+test "a playing cell goes on at the same place in a recording that takes the place of its own, once all of it is there" {
+    let first: Option<Vec<f32>> = .None
+    for block in [7u64, 128, 4096] {
+        let e = open()
+        assert e.begin_sample(3, 1, 9000) && e.write_sample(3, 0, 0, Vec.from_fn(9000) { i => if i < 2000 { 0.0 } else { slope(i - 2000) } })
+        assert e.set_plan(recorded(3.0, 2000.0, 2000.0, 1.0)) == PLAN_OK
+        let _ = send(mut e, 1, GO, 20, 0)
+        let (all, _) = render(mut e, 1000, block)
+        // The plan comes first. Its own recording plays on, also into the next round and while half of the new one is there.
+        assert e.set_plan(recorded(7.0, 0.0, 2000.0, 2.0)) == PLAN_OK
+        let (l, _) = render(mut e, 1000, block)
+        assert near(l[999], slope(1999)) && largest_step(l) < 0.001
+        all.append_copy(l)
+        let back = Vec.from_fn(4000) { i => slope(3999 - i) }
+        assert e.begin_sample(7, 1, 4000) && e.write_sample(7, 0, 0, back[0..2000])
+        let (l, _) = render(mut e, 3000, block)
+        assert near(l[1500], slope(3500)) && near(l[2500], slope(500)) && state(e, 0)[1] == 0.25
+        all.append_copy(l)
+        assert e.write_sample(7, 0, 2000, back[2000..])
+        let (l, _) = render(mut e, 500, block)
+        // From one to the other within 3 ms, which is 24 frames.
+        assert largest_step([all[4999], l[0]]) < 0.05 && largest_step(l) < 0.05 && near(l[24], slope(3999 - 1024)) && near(l[499], slope(2500))
+        assert state(e, 0) == [20.0, 0.375, 0.0, 0.0, 0.0]
+        all.append_copy(l)
+        // Undo brings the old one back in the same way.
+        assert e.set_plan(recorded(3.0, 2000.0, 2000.0, 3.0)) == PLAN_OK
+        let (l, _) = render(mut e, 500, block)
+        assert largest_step([all[5499], l[0]]) < 0.05 && largest_step(l) < 0.05 && near(l[24], slope(1524)) && near(l[499], slope(1999))
+        all.append_copy(l)
+        if first is .Some(want) { assert all == want } else { first = .Some(move all) }
+    }
+}
+
+test "a new recording of another length holds from the next round, and the old one plays until it is there" {
+    let e = open()
+    add_steps(mut e, 3, 9000)
+    assert e.set_plan(recorded(3.0, 2000.0, 2000.0, 1.0)) == PLAN_OK
+    let _ = send(mut e, 1, GO, 20, 0)
+    let _ = render(mut e, 1000, 128)
+    let words = recorded(7.0, 0.0, 0.0, 2.0)
+    words[words.len() - 8] = 3000.0 / RATE
+    assert e.set_plan(words) == PLAN_OK
+    let (l, _) = render(mut e, 4000, 128)
+    assert near(l[2900], 5901.0 / 1024.0) && near(l[3500], 2501.0 / 1024.0)
+    add_constant(mut e, 7, 3000, -0.5)
+    let (l, _) = render(mut e, 100, 128)
+    assert all_near(l[24..], -0.5) && near(state(e, 0)[1].to_f32(), 1100.0 / 3000.0)
+}
+
+// A cell of 45 seconds without a clip of the song beside it.
+priv fn long_cell(sample: f64, frames: f64, material: f64) -> Vec<f64> {
+    let words = with_cells(plan([1.0], []), [cell(0.0, 10.0, 20.0, sample, frames)])
+    words[13] = material
+    words
+}
+
+test "a recording that a cell plays to the end of a long round is kept for that long, also after an edit, and then goes" {
+    let e = open()
+    add_constant(mut e, 3, 360000, 0.5)
+    assert e.set_plan(long_cell(3.0, 360000.0, 1.0)) == PLAN_OK
+    let _ = send(mut e, 1, GO, 20, 0)
+    let _ = render(mut e, 100, 128)
+    // The new one is shorter, so the old one finishes its round.
+    add_constant(mut e, 7, 4000, -0.5)
+    assert e.set_plan(long_cell(7.0, 4000.0, 2.0)) == PLAN_OK
+    let _ = render(mut e, 40 * 8000, 4096)
+    assert !e.release_sample(3)
+    assert e.set_plan(long_cell(7.0, 4000.0, 3.0)) == PLAN_OK
+    let (l, _) = render(mut e, 1000, 128)
+    assert all_near(l, 0.5) && !e.release_sample(3)
+    // Written again after an undo, it does not stop meanwhile.
+    assert e.begin_sample(3, 1, 360000)
+    let (l, _) = render(mut e, 1000, 128)
+    assert all_near(l, 0.5)
+    let (l, _) = render(mut e, 41000, 4096)
+    assert near(l[40999], -0.5) && e.release_sample(3) && !e.drop_sample(3)
+    let (l, _) = render(mut e, 1000, 128)
+    assert all_near(l[..900], -0.5)
+}
+
+test "a cell and a clip that are deleted while they play keep their recordings through their fades" {
+    for live in [true, false] {
+        let e = stage_engine(stage())
+        assert e.play(0.0)
+        if live { let _ = send(mut e, 1, ROW, 10, 0) }
+        let _ = render(mut e, 1000, 128)
+        let gone: u32 = if live { 3 } else { 1 }
+        let words = plan([1.0, 2.0], if live { [clip(0.0, 1.0, 0.0, 0.0, 64000.0)] } else { [clip(1.0, 2.0, 0.0, 0.0, 64000.0)] })
+        words[13] = 2.0
+        assert e.set_plan(words) == PLAN_OK && !e.release_sample(gone)
+        let (l, _) = render(mut e, 1, 1)
+        assert !e.release_sample(gone)
+        let (more, _) = render(mut e, 300, 128)
+        assert (more[0] - l[0]).abs() < 0.1 && largest_step(more) < 0.1
+        assert e.release_sample(gone) && !e.drop_sample(gone)
+    }
+}

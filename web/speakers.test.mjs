@@ -58,6 +58,8 @@ test('each place has the curve that its values say', () => {
     car: [6, -2, 0, -1, -4],
     'large room': [3, 0, 0, -3, -5],
     'one ear': [0, 0, 0, 0, 0],
+    earphones: [-4, 0, 0, 4, 4],
+    club: [8, 0, 0, 0, -2],
   }
   for (const rate of [44100, 48000, 96000]) {
     for (const place of SPEAKERS) {
@@ -85,6 +87,28 @@ test('each place is as loud as the mix, and a loud mix never clips', () => {
   })
 })
 
+test('a small speaker bends loud sound a little and quiet sound hardly, and a car not at all', () => {
+  // The third overtone of 1 kHz against the tone itself, in parts of a hundred.
+  const bent = (way, size) => {
+    const tone = Float32Array.from({ length: 48000 }, (_, i) => size * Math.sin((2 * Math.PI * i) / 48))
+    const [l] = through(way, tone, tone, 48000)
+    const part = (n) => {
+      let [c, s] = [0, 0]
+      for (let i = 24000; i < 48000; i++) {
+        c += l[i] * Math.cos((2 * Math.PI * n * i) / 48)
+        s += l[i] * Math.sin((2 * Math.PI * n * i) / 48)
+      }
+      return Math.hypot(c, s)
+    }
+    return (100 * part(3)) / part(1)
+  }
+  for (const way of [5, 6, 7]) {
+    assert.ok(bent(way, 0.5) > 0.5 && bent(way, 0.5) < 6, `way ${way}: ${bent(way, 0.5)}`)
+    assert.ok(bent(way, 0.02) < 0.4, `way ${way}, quiet: ${bent(way, 0.02)}`)
+  }
+  assert.ok(bent(8, 0.5) < 0.01)
+})
+
 test('one ear has the whole mix on the left, and a kitchen radio is one speaker', () => {
   const [left, right] = mix(48000)
   const [a, b] = through(10, left, right, 48000)
@@ -97,8 +121,8 @@ test('switching while a low tone plays does not click, and stereo is the mix aga
   const tone = Float32Array.from({ length: 48000 }, (_, i) => 0.5 * Math.sin((2 * Math.PI * 110 * i) / 48000))
   // How sharply the line bends, which a click does and a low tone does not.
   const bend = (x) => x.reduce((most, _, i) => (i < 2 ? 0 : Math.max(most, Math.abs(x[i] - 2 * x[i - 1] + x[i - 2]))), 0)
-  for (let way = 5; way < 11; way++) {
-    const next = way === 10 ? 5 : way + 1
+  for (let way = 5; way < 5 + SPEAKERS.length; way++) {
+    const next = way === 4 + SPEAKERS.length ? 5 : way + 1
     // The second change comes while the first still fades, and has to wait for it.
     const [l] = through(0, tone, tone, 48000, [[4992, way], [14976, next], [15104, way], [30080, 0]])
     assert.ok(bend(l) < 0.002, `way ${way}: ${bend(l)}`)
@@ -108,7 +132,7 @@ test('switching while a low tone plays does not click, and stereo is the mix aga
 
 test('a place takes a small part of the time of a block', () => {
   const [left, right] = mix(48000)
-  for (let way = 5; way < 11; way++) {
+  for (let way = 5; way < 5 + SPEAKERS.length; way++) {
     through(way, left, right, 48000)
     const start = performance.now()
     through(way, left, right, 48000)

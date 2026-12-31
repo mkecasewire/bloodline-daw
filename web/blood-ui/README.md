@@ -3,7 +3,7 @@
 `abi.js`, `editor.js`, `host.js`, `render.js`, `trap.js` and `window.js` are copies of `pkg/ui/web/js` from Blood 0.0.28,
 and `ui.wgsl` is its `pkg/ui/linux/shaders.wgsl.inc`. They are under Blood's MIT license, in `LICENSE`.
 
-`changes.js` is Bloodline's own.
+`changes.js` and `from-here.js` are Bloodline's own.
 
 Every change is marked with a `Bloodline:` comment. To update, copy the new files and apply these again:
 
@@ -20,6 +20,7 @@ Every change is marked with a `Bloodline:` comment. To update, copy the new file
 | `host.js` | a value that starts with U+0001 makes a control a slider with its value, or a clip (`controlRole`) | Blood 0.0.28 has no such roles for the browser |
 | `host.js` | `start` also returns `announce`, which speaks a text in the live region | a screen reader hears what changed |
 | `host.js` | a control without a name that is not a text field has no element (`forKeys`) | Blood lists every area that takes the pointer, and Tab stopped at each |
+| `host.js` | after a press on a place without a control, Tab goes on from the closest one (`tabFromHere`, `from-here.js`) | the surface had the focus, and Tab began at the first button of the page |
 | `host.js` | what lies over the page is a group named after the panel's title (`panelTitle`), which is announced when it opens | nothing told a screen reader that a panel had opened |
 | `host.js` | a pointer move waits for the next animation frame and takes the place of its step | a step draws the whole page; stock, every move draws once more |
 | `host.js` | after every step the surface gets the mouse cursor that `app_cursor` names | it tells what a drag will do |
@@ -27,6 +28,7 @@ Every change is marked with a `Bloodline:` comment. To update, copy the new file
 | `host.js` | the canvases have a pixel for each of the screen's when CSS scales the surface | the size of the interface can be chosen |
 | `render.js` | text sits on the baseline CSS would give it | canvas's 'middle' is 1 to 2 pixels higher in system-ui |
 | `render.js` | a system font wider than the usual ones is drawn narrower | Blood guesses the width of a text, and DejaVu Sans lost its last letters |
+| `render.js` | of a text with U+0002 only what stands before it is drawn, in its place in the whole (`paintPart`) | the words that were sung have another colour, and Blood cannot know where they end |
 | `render.js` | the tabular mono face is semibold | the position display |
 | `render.js` | plain rectangles take a short path on Canvas 2D | a waveform is thousands of them |
 | `render.js` | Canvas 2D, and WebGPU only with `?gpu=1` in the address | text lies between the shapes, so WebGPU copies the whole page up to eight times a frame |

@@ -160,3 +160,45 @@ test "a song keeps its lyrics, one without them does not grow, and damaged ones 
     // Words are not sound: a frozen track stays as it is.
     assert s.undo() && s.undo() && s.save() == empty
 }
+
+// `0:0.0 6:1.0`: the letter and the beats after the line of each word that has a time.
+priv fn word_text(x: LyricLine) -> str { std.text.join(["${w.at}:${std.f64.round(w.after * 100.0) / 100.0}" for w in x.words], " ") }
+
+priv fn boats(beat: f64) -> LyricLine {
+    LyricLine { text: "Paper boats sail", beat: .Some(beat), words: [WordTime { at: 0, after: 0.0 }, WordTime { at: 6, after: 1.0 }, WordTime { at: 12, after: 2.0 }] }
+}
+
+test "LRC files have times for words, in and out again" {
+    let s = Session.new()
+    let lrc = "[00:01.00]<00:01.00>Pa<00:01.50>per <00:02.00>b\u{f6}ats <00:03.00>\n[00:05.00] <00:05.00> Two <00:05.50> words\n[00:08.00]Plain <b>line</b>\n"
+    let _ = s.read_lyrics(std.bytes.of_str(lrc), .Lrc, 0.0)?
+    assert lyric_text(s) == "Paper b\u{f6}ats@2.0|Two words@10.0|Plain <b>line</b>@16.0"
+    assert word_text(s.lyrics()[0]) == "0:0.0 2:1.0 6:2.0" && word_text(s.lyrics()[1]) == "0:0.0 4:1.0" && s.lyrics()[2].words.is_empty()
+    let out = s.write_lyrics(.Lrc, 0.0)
+    assert out == "[00:01.00]<00:01.00>Pa<00:01.50>per <00:02.00>b\u{f6}ats\n[00:05.00]<00:05.00>Two <00:05.50>words\n[00:08.00]Plain <b>line</b>\n"
+    let copy = Session.new()
+    let _ = copy.read_lyrics(std.bytes.of_str(out), .Lrc, 0.0)?
+    assert copy.lyrics() == s.lyrics()
+    let line: view LyricLine = s.lyrics()[0]
+    assert line.sung(1.9) == .Some(0) && line.sung(2.0) == .Some(2) && line.sung(4.5) == .Some(11) && s.lyrics()[2].sung(16.0).is_none()
+}
+
+test "the times of words are saved, go along with their line and survive a change of other words" {
+    let s = Session.new()
+    assert s.set_lyrics([boats(4.0), LyricLine { text: "Next", beat: .Some(8.0) }])
+    let saved = s.save()
+    let copy = Session.new()
+    copy.load(std.bytes.of_str(saved))?
+    assert copy.save() == saved && copy.lyrics() == s.lyrics()
+    for (from, to) in [("\"at\":6", "\"at\":60"), ("\"at\":6", "\"at\":0"), ("\"after\":1.0", "\"after\":3.0"), ("\"after\":2.0", "\"after\":1e99")] {
+        let bad = saved.replace(from, to)
+        assert bad != saved && load_reason(mut copy, bad) == "invalid lyrics"
+    }
+    assert s.move_lyric(0, 5.0) && word_text(s.lyrics()[0]) == "0:0.0 6:1.0 12:2.0" && s.undo()
+    assert s.set_lyric_text(0, "Paper kites sail") && word_text(s.lyrics()[0]) == "0:0.0 6:1.0 12:2.0" && s.undo()
+    assert s.set_lyric_text(0, "Paper boat trips sail") && word_text(s.lyrics()[0]) == "0:0.0 6:1.0 17:2.0" && s.undo()
+    // Time inside a line parts its words.
+    assert s.ripple(.Insert, 5.5, 7.5) && word_text(s.lyrics()[0]) == "0:0.0 6:1.0 12:4.0" && s.undo()
+    assert s.ripple(.Repeat, 4.0, 5.5) && word_text(s.lyrics()[0]) == "0:0.0 6:1.0" && s.lyrics()[1].beat == .Some(5.5) && word_text(s.lyrics()[1]) == "0:0.0 6:1.0" && s.undo()
+    assert s.time_lyric(0, .None) && s.lyrics()[0].words.is_empty() && s.undo() && s.save() == saved
+}

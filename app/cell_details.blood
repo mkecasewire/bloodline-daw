@@ -50,6 +50,7 @@ fn Model.cursor_clip(m: Model) -> Option<session.CellClip> {
 pub fn Model.show_cell_details(mut m: Model) {
     m.launch.window = .None
     m.launch.dot = .None
+    m.launch.steps = 0
     m.menu = .CellDetails
     m.choose_cell_lane(0)
 }
@@ -84,13 +85,6 @@ priv fn Model.set_part(mut m: Model, x: session.CellClip, offset: f64, dur: f64)
     let p = m.cursor_place() ?? return false
     let rate = x.rate(m.bpm())
     m.song.set_cell_window(p.row, p.track, offset / rate, dur / rate)
-}
-
-/// Makes a cell so many bars long, or as long as its recording is from there on.
-pub fn Model.cell_bars(mut m: Model, bars: u32) {
-    let x = m.cursor_clip() ?? return
-    let (offset, _) = m.cell_part(x)
-    let _ = m.set_part(x, offset, bars.to_f64() * m.bars().at(0.0))
 }
 
 /// Drags the part that a cell plays, or moves it with the arrow keys. The cell changes once the pointer lets go.
@@ -196,12 +190,13 @@ pub fn cell_settings_id() -> ui.Id { ui.Id.root().child("root").child("menu").ch
 
 priv fn part_msg(act: WindowAct) -> Msg { Msg.Launcher { act: .Window { act } } }
 
-/// Draws the details of the cell under the grid's cursor.
+/// Draws the details of the cell under the grid's cursor, or of all chosen ones.
 pub fn draw_cell_details(mut v: ui.View<Msg>, m: Model) {
+    if m.launch.grid.several() { draw_several_cells(mut v, m); return }
     let p = m.cursor_place() ?? return
     let x = m.cursor_clip() ?? return
     let notes = m.song.has_notes(x)
-    let h: f64 = if notes { 374.0 } else { 456.0 }
+    let h: f64 = if notes { 404.0 } else { 456.0 }
     panel(mut v, m, (m.w - DETAILS_W) / 2.0, (m.h - h) / 2.0, DETAILS_W, h) { mut v =>
         v.stack("cell", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             // A click inside must not close the panel.
@@ -234,6 +229,7 @@ pub fn draw_cell_details(mut v: ui.View<Msg>, m: Model) {
                         }
                     }
                 }
+                if notes { draw_transpose(mut v, m) }
                 draw_cell_lane(mut v, m)
                 v.space()
                 v.row("bottom", ui.Box { h: px(26.0) }) { mut v =>
@@ -290,7 +286,7 @@ priv fn draw_window(mut v: ui.View<Msg>, m: Model, x: session.CellClip, p: Place
         let shade = rgb(BASE).with_alpha(0.7)
         if from > 0.0 { block(mut v, 0.0, 0.0, from, WINDOW_H, shade) }
         if to < WINDOW_W { block(mut v, to, 0.0, WINDOW_W - to, WINDOW_H, shade) }
-        for edge in [std.f64.min(from, WINDOW_W - 3.0), std.f64.max(0.0, to - 3.0)] { block(mut v, std.f64.floor(edge), 0.0, 3.0, WINDOW_H, rgb(ON)) }
+        for edge in [std.f64.min(from, WINDOW_W - 3.0), std.f64.max(0.0, to - 3.0)] { block(mut v, std.f64.floor(edge), 0.0, 3.0, WINDOW_H, rgb(LINK)) }
         let now = m.playing(p.track)
         if now.now == x.id.to_f64() && !held { block(mut v, std.f64.floor(std.f64.clamp(from + (to - from) * now.progress, 0.0, WINDOW_W - 1.0)), 0.0, 1.0, WINDOW_H, rgb(OUTLINE)) }
         if lined { draw_cell_line(mut v, m, x, left, zoom, from, to) }

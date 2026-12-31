@@ -22,7 +22,7 @@ test "the panel starts at once, with all twelve notes, so that no key can be wro
     let r = tune_rig()
     let clip = r.m.picked[0]
     assert r.m.menu is .Tune && r.m.effects == [(67, 0.0)]
-    assert job_request(r.m) == "{\"tool\":\"Correct pitch\",\"clip\":$clip,\"settings\":{\"root\":0,\"steps\":4095,\"strength\":1.0,\"glide\":0.08,\"vibrato\":1,\"own\":[]}}"
+    assert job_request(r.m) == "{\"tool\":\"Correct pitch\",\"clip\":$clip,\"settings\":{\"root\":0,\"steps\":4095,\"strength\":1.0,\"glide\":0.08,\"vibrato\":1,\"own\":[]},\"track\":\"A\"}"
     press_on(mut r, "Key up", 0)
     press_on(mut r, "Key up", 0)
     press_on(mut r, "Scale up", 0)
@@ -123,12 +123,16 @@ test "notes that make no sense are refused" {
     assert r.controls("Note 1").is_empty() && r.controls("Note 2").len() == 1
 }
 
-test "only one recording can be corrected at a time" {
+test "several selected clips are corrected together, and without one the app says what to select" {
     let r = Rig.new()
     r.click(0, at(1.0), strip(0.0))
     r.click(SHIFT, at(5.0), strip(1.0))
     edit_tune(mut r.m, .Open)
-    assert r.m.menu is .None && r.m.notice == "Select one audio clip to correct its pitch."
+    assert r.m.menu is .Tune && r.m.tool_parts.clips.len() == 2 && !job_request(r.m).is_empty()
+    r.key(0, 27.0)
+    r.m.picked.clear()
+    edit_tune(mut r.m, .Open)
+    assert r.m.menu is .None && r.m.notice == "Select one or more audio clips first."
 }
 
 test "the first notes go again if there is no single voice in the end" {

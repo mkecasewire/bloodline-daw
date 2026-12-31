@@ -234,7 +234,7 @@ pub fn derive_palette(o: OwnTheme) -> OwnPalette {
     let white = if is_dark { own_pack(19, 20, 21) } else { pure_white }
     let dark = if is_dark { own_pack(105, 108, 112) } else { own_pack(74, 77, 80) }
 
-    let (on_edge, _) = nudge_contrast(if is_dark { own_mix(accent, pure_white, 0.5) } else { own_mix(accent, pure_black, 0.45) }, bg, 3.0)
+    let (on_edge, _) = nudge_against(if is_dark { own_mix(accent, pure_white, 0.5) } else { own_mix(accent, pure_black, 0.45) }, surfaces, 3.0)
     let fill = own_mix(bg, text, 0.55)
 
     let grid_minor = grid_in

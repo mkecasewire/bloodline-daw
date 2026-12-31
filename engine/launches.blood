@@ -102,6 +102,8 @@ priv struct Grid {
     /// Cells whose old window plays on to the end of its round: the id, and the place of the old notes, which come after
     /// those of all cells.
     past: Vec<(u32, u64)> = []
+    /// The recording that each cell had before, while the new one is not complete. It plays on until then.
+    held: Vec<Option<Clip>> = []
     decks: Vec<Deck>
 }
 
@@ -213,6 +215,7 @@ priv fn new_grid(plan: Plan, notes: [f64], words: [f64], rules: [f64], rate: f64
     let decks = Vec.filled(tracks.len(), Deck {})
     .Some(Grid {
         launcher: move launcher, material, clips: move clips, ids: [c.id for c in cells], decks: move decks
+        held: Vec.filled(cells.len(), Option<Clip>.None)
         beats: move beats, from: move from, notes: move written, curves: move curves, lines: move lines, points: move points, note_rows: move note_rows, bpm: clock.bpm, pace: clock.bpm
         note_beats: [(notes[i * NOTE_WORDS], notes[i * NOTE_WORDS + 1]) for i in 0..notes.len() / NOTE_WORDS]
         noted_at: Vec.filled(cells.len(), clock.bpm), variants: table.variants.clone(), first_variant: move first_variant
@@ -246,6 +249,7 @@ fn Engine.prepare_grid(mut e: Engine, move grid: Grid) {
             let place = if has_past { active_past.lookup(grid.ids[i]) ?? j } else { j }
             if place != j || !grid.same[i] { keep_notes(mut grid, i, e.grid, place) }
         }
+        if was is .Some(j) { grid.held[i] = e.old_recording(j, grid, i) }
     }
     if !grid.curves.is_empty() { e.next.plan.bends = true }
     // The mix that plays can be an older one again, if a newer was replaced before it was heard.
@@ -265,6 +269,20 @@ fn Engine.prepare_grid(mut e: Engine, move grid: Grid) {
     e.next.grid = [move grid]
     e.mark_ready()
 }
+
+// What cell `i` of a new grid plays until its recording is there: that of cell `j` now, at the speed for the new tempo.
+priv fn Engine.old_recording(e: Engine, j: u64, grid: Grid, i: u64) -> Option<Clip> {
+    let next = grid.clips[i]
+    if next.sample == 0 || e.grid.clips[j].sample == 0 || is_whole(e.samples, next.sample) { return .None }
+    let old = e.grid.clips[j]
+    tune(e.grid, j, mut old, e.samples)
+    if old.sample == next.sample || !is_whole(e.samples, old.sample) { return .None }
+    if grid.beats[i] > 0.0 && old.sample < PLUGIN_CYCLE { old.speed = (old.speed.to_f64() * grid.bpm / e.grid.launcher.bpm()).to_f32() }
+    .Some(Clip { sample: old.sample, offset: old.offset, speed: old.speed, joined_in: old.joined_in, joined_out: old.joined_out, ..next })
+}
+
+/// Whether all of a recording is there.
+fn is_whole(samples: [Sample], id: u32) -> bool { samples.any({ s => s.id == id && s.channels[..].all({ c => c.len() > s.frames }) }) }
 
 // Copies the notes of an old window, for the rest of its round.
 priv fn keep_notes(mut g: Grid, cell: u64, old: Grid, place: u64) {
@@ -291,16 +309,37 @@ priv fn find_decks(mut m: Mix, g: Grid) {
     }
 }
 
-/// Tells the launchers which recordings are complete.
+/// Tells the launchers which recordings are complete. A cell that waited for its new one goes on in it at the same place.
 fn Engine.mark_ready(mut e: Engine) {
     if e.grid.ids.is_empty() && e.next.grid.is_empty() { return }
+    for i in 0..e.grid.ids.len() {
+        if e.grid.held[i].is_none() || !is_whole(e.samples, e.grid.clips[i].sample) { continue }
+        e.grid.held[i] = .None
+        e.renew_recording(e.grid.ids[i])
+    }
+    for g in mut e.next.grid {
+        for i in 0..g.ids.len() { if g.held[i].is_some() && is_whole(e.samples, g.clips[i].sample) { g.held[i] = .None } }
+    }
     let done = Set.new<u32>()
     for s in e.samples { if s.channels[..].all({ c => c.len() > s.frames }) { done.insert(s.id) } }
-    let ready = [e.grid.clips[i].sample == 0 || done.contains(e.grid.clips[i].sample) for i in 0..e.grid.clips.len()]
+    let ready = [e.grid.clips[i].sample == 0 || e.grid.held[i].is_some() || done.contains(e.grid.clips[i].sample) for i in 0..e.grid.clips.len()]
     e.grid.launcher.set_ready(ready)
     for g in mut e.next.grid {
-        let waiting = [g.clips[i].sample == 0 || done.contains(g.clips[i].sample) for i in 0..g.clips.len()]
+        let waiting = [g.clips[i].sample == 0 || g.held[i].is_some() || done.contains(g.clips[i].sample) for i in 0..g.clips.len()]
         g.launcher.set_ready(waiting)
+    }
+}
+
+// Fades over to the recording that a cell has now, if it plays and not the rest of an older window.
+priv fn Engine.renew_recording(mut e: Engine, cell: u32) {
+    let (swap, declick) = (e.swap_frames(), to_frame(DECLICK_S, e.rate))
+    for i in 0..e.current.strips.len() {
+        let k = e.current.strips[i].deck
+        let id = e.current.strips[i].id.to_u32()
+        if k == NO_UNIT || e.grid.launcher.source(id) != .Some(launch.Source.Cell(cell)) || e.grid.launcher.renews(id) { continue }
+        let begin = e.grid.launcher.began(id) ?? continue
+        let next = cell_turn(mut e.grid, id, cell, begin, e.samples, declick, e.rate)
+        turn(mut e.grid.decks[k], move next, swap, true)
     }
 }
 
@@ -313,6 +352,14 @@ fn Engine.link_grid(mut e: Engine) {
         if d.was is .Cell(c, _, x) { d.was = .Cell(c, cell_voice(c, x, e.samples, declick), x) }
     }
 }
+
+/// Whether a cell plays this recording or fades out of it, or keeps it because its new one is not complete.
+fn Engine.cell_sounds(e: Engine, sample: u32) -> bool {
+    if e.grid.held.view_of().any({ h => h is .Some(c) && c.sample == sample }) { return true }
+    e.playing && e.grid.decks.view_of().any({ d => turn_plays(d.now, sample) || (d.left > 0 && turn_plays(d.was, sample)) })
+}
+
+priv fn turn_plays(t: Turn, sample: u32) -> bool { if t is .Cell(c, _, _) { c.sample == sample } else { false } }
 
 /// The tempo, the bar and the loop of the plan that plays now.
 fn Engine.time_grid(mut e: Engine) { let _ = e.grid.launcher.set_clock(clock_of(e.current.plan)) }

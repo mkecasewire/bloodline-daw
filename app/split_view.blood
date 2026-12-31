@@ -28,7 +28,7 @@ priv fn split_setting_name(index: u32, name: str) -> str {
 priv fn split_ways() -> Vec<str> { ["All to each", "Frequency", "Middle and sides", "Left and right"] }
 
 // What a branch, counted from 1, gets of the sound.
-fn branch_name(x: session.Device, branch: u32) -> str {
+fn branch_name(notes: NoteNames, x: session.Device, branch: u32) -> str {
     let n = catalog.split_branches(x.params)
     let b = branch.to_u64()
     let by = x.params[catalog.SPLIT_BY]
@@ -38,7 +38,7 @@ fn branch_name(x: session.Device, branch: u32) -> str {
     let hz = [x.params[catalog.SPLIT_BORDERS + i] for i in 0..n - 1]
     hz.sort_by { p, q => p.cmp(q) }
     let .Some(p) = catalog.param(catalog.SPLIT, catalog.SPLIT_BORDERS.to_u32()) else { return "Branch $branch" }
-    let names = [setting_text(p, f) for f in hz]
+    let names = [setting_text(notes, p, f) for f in hz]
     if b == 1 { "Below ${names[0]}" } else if b == n { "Above ${names[n - 2]}" } else { "${names[b - 2]} to ${names[b - 1]}" }
 }
 
@@ -54,11 +54,11 @@ priv fn draw_split_heads(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     let (columns, w) = m.columns(x)
     v.row("heads", ui.Box { h: px(SPLIT_HEADS_H), gap: CELL_GAP.to_f32() }) { mut v =>
         for b in 1..columns.to_u32() { v.row_at("head", b.to_u64(), ui.Box { w: px(w), h: .Fill, align: .Center, justify: .End }) { mut v =>
-            let name = branch_name(x, b)
+            let name = branch_name(m.prefs.notes, x, b)
             let add_w = if w < 130.0 { 21.0 } else { 46.0 }
             write(mut v, name, 0.0, 6.0, w - add_w - 4.0, 14.0, TEXT, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
             button(mut v, "add", if w < 130.0 { "+" } else { "+ Add" }, .Plain, add_w, 21.0, false, Msg.Device { msg: .AddInto { branch: b } })
-            v.describe(0, "Add an effect to $name")
+            teach(mut v, m, .AddToBranch, 0, "Add an effect to $name")
         } }
     }
 }
@@ -66,7 +66,7 @@ priv fn draw_split_heads(mut v: ui.View<Msg>, m: Model, x: session.Device) {
 // What a listener may not expect of these settings, or where the open effect is.
 priv fn split_note(m: Model, d: Dock, x: session.Device) -> str {
     if m.split_around(x.id) is .Some(s) {
-        let name = branch_name(s, x.branch)
+        let name = branch_name(m.prefs.notes, s, x.branch)
         if x.branch.to_u64() > catalog.split_branches(s.params) { return "In branch ${x.branch}, which the Split does not use. Not heard." }
         return if s.on { "In the Split: $name" } else { "In the Split that is switched off. Not heard." }
     }
@@ -76,8 +76,16 @@ priv fn split_note(m: Model, d: Dock, x: session.Device) -> str {
     let used = catalog.split_branches(x.params)
     if inside.view_of().any({ y => y.branch.to_u64() > used }) { return "Effects in branches that are not in use are not heard." }
     if !x.on { return if inside.is_empty() { "" } else { "So are the effects in it." } }
-    if x.params[catalog.SPLIT_BY] == catalog.BY_COPY { return "The branches add up: $used without effects are ${short_number(20.0 * std.f64.log10(used.to_f64()), 0)} dB louder than one." }
+    if !session.split_keeps_level(x.params) { return "Without effects the branches add up to ${short_number(20.0 * std.f64.log10(session.split_level(x.params)), 0)} dB more than the sound itself." }
     if inside.is_empty() { "Add an effect to a branch. Until then the sound stays as it is." } else { "" }
+}
+
+// Only whole copies add up to more than the sound itself.
+priv fn keep_level_button(mut v: ui.View<Msg>, m: Model, x: session.Device) {
+    if x.params[catalog.SPLIT_BY] != catalog.BY_COPY { return }
+    let on = session.split_keeps_level(x.params)
+    button(mut v, "keep", "Keep the level", if on { .On } else { .Plain }, 102.0, 23.0, false, Msg.Device { msg: .KeepLevel { keep: !on } })
+    teach_title(mut v, m, .KeepLevel, if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Turns the branches down together, so that they are no louder than the sound itself, also when you add one")
 }
 
 // In the row of the chain: the branch, so that what belongs together is seen together.
@@ -137,6 +145,15 @@ priv fn stays_out(m: Model, ids: [u32]) -> str {
 fn Model.is_in_split(m: Model, track: u32, at: u64) -> bool {
     let chain = m.chain(track)
     at < chain.len() && chain[at].branch != 0
+}
+
+/// The Split and the branch that end at the end of a chain, if `at` is there and the Split is not one of
+/// the effects that go there. One place further is behind the Split.
+fn Model.last_branch(m: Model, track: u32, at: u64, going: [u32]) -> Option<(u32, u32)> {
+    let chain = m.chain(track)
+    if at == 0 || at != chain.len() { return .None }
+    let .Some(k) = session.split_of(chain, at - 1) else { return .None }
+    if going.any({ id => id == chain[k].id }) { .None } else { .Some((chain[k].id, chain[at - 1].branch)) }
 }
 
 /// Puts effects that were placed behind the last one of a branch into that branch.
@@ -199,7 +216,7 @@ priv fn branch_choices(m: Model) -> Vec<(str, u32, u32)> {
     let x = if m.song.device(d.device) is .Some(x) { x.to_owned() } else { return out }
     if catalog.is_note_effect(x.kind) { return out }
     let .Some(s) = m.near_split(d) else { return out }
-    for b in 1..catalog.split_branches(s.params).to_u32() + 1 { if b != x.branch { out.push(("Move to ${branch_name(s, b)}", s.id, b)) } }
+    for b in 1..catalog.split_branches(s.params).to_u32() + 1 { if b != x.branch { out.push(("Move to ${branch_name(m.prefs.notes, s, b)}", s.id, b)) } }
     if x.branch != 0 { out.push(("Take out of the Split", s.id, 0)) }
     out
 }

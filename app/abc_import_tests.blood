@@ -10,6 +10,10 @@ test "a tune from a list becomes a melody, chords, lyrics and an accompaniment i
     assert control_names(r).contains("The Lantern Jig") && r.m.song.project().tracks.is_empty()
     r.click_on(0, "The Lantern Jig")
     r.click_on(0, "Play the chords too")
+    // The tune with its grace note, and then without.
+    let with_grace = tune_notes(r)
+    r.click_on(0, "Play the ornaments")
+    assert tune_notes(r) + 1 == with_grace
     assert r.m.song.project().tracks.is_empty()
     r.click_on(0, "Import")
     let p = r.m.song.project()
@@ -20,6 +24,11 @@ test "a tune from a list becomes a melody, chords, lyrics and an accompaniment i
     let bass = r.m.song.clip_notes(p.clips[2].id) ?? []
     assert !bass.is_empty() && bass[0].pitch % 12 == 4
     assert r.m.song.undo() && r.m.song.project().tracks.is_empty() && r.m.song.chords().is_empty() && r.m.song.lyrics().is_empty()
+}
+
+priv fn tune_notes(r: Rig) -> u64 {
+    let .Some(a) = r.m.abc else { return 0 }
+    if a.tune is .Some(t) { t.song.tracks[0].notes.len() } else { 0 }
 }
 
 test "text that is not ABC changes nothing and says why" {
@@ -48,8 +57,16 @@ test "the preview of a tune names the tempo, meter and key that a song with clip
     let .Some(a) = r.m.abc else { assert false; return }
     let .Some(t) = a.tune else { assert false; return }
     let lost = [x.1.clone() for x in abc_rows(r.m, a, t) if x.0 == "Left out"]
-    assert lost == ["its key of ${key_words(session.SongKey { tonic: 7, scale: 0 })}", "its tempo of 90 BPM", "its meter of 3/4"]
+    assert lost == ["its key of ${NoteNames {}.key(session.SongKey { tonic: 7, scale: 0 })}", "its tempo of 90 BPM", "its meter of 3/4"]
     r.redraw()
     r.click_on(0, "Import")
     for x in lost { assert r.m.notice.contains(x) }
+}
+
+test "a voice of a tune on channel 10 plays the drum machine" {
+    let r = Rig.empty()
+    assert r.m.open_abc("", std.bytes.of_str("X:1\nT:Beat\nM:2/4\nL:1/4\nK:C\n%%MIDI channel 10\nC,,D,,|\n"), -1.0, -1.0)
+    r.redraw()
+    r.click_on(0, "Import")
+    assert [if t.instrument is .Some(d) { d.kind } else { 0u32 } for t in r.m.song.project().tracks] == [catalog.DRUMS]
 }

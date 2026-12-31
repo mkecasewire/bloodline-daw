@@ -57,3 +57,29 @@ test "timecode names its choices and says how a start time is written" {
     r.redraw()
     assert painted_text(r).contains("Write it as 01:00:00:00.")
 }
+
+test "the loop rests while timecode leads, and the choice of a person counts" {
+    let r = Rig.new()
+    r.m.menu = .Preferences { page: .Sync }
+    assert r.m.song.set_loop(0.0, 4.0) && r.m.song.set_loop_on(true)
+    let led = std.bytes.of_str("{\"on\":true,\"following\":\"Recorder\",\"timecode\":true,\"leads\":true}")
+    let free = std.bytes.of_str("{\"on\":true,\"following\":\"Recorder\",\"timecode\":true}")
+    assert r.m.set_sync(2, led) && !r.m.song.loops() && r.m.song.project().loop_on && r.m.notice.contains("The loop is off")
+    r.redraw()
+    assert painted_text(r).contains("The loop is off while following Recorder.")
+    assert r.m.set_sync(2, free) && r.m.song.loops() && !r.m.sync.loop_rests
+    assert r.m.set_sync(2, led) && !r.m.song.loops()
+    command(mut r.m, Msg.ToggleLoop)
+    assert r.m.song.loops() && r.m.set_sync(2, led) && r.m.song.loops()
+    command(mut r.m, Msg.ToggleLoop)
+    assert r.m.set_sync(0, std.bytes.of_str("{}")) && !r.m.song.loops() && !r.m.song.project().loop_on
+}
+
+test "timecode that the browser allows only in part can be asked for again" {
+    let r = Rig.new()
+    r.m.menu = .Preferences { page: .Sync }
+    assert r.m.set_sync(2, std.bytes.of_str("{\"on\":true,\"timecode\":true,\"partial\":true}"))
+    r.redraw()
+    r.press_button("Ask again")
+    assert r.m.sync.on && r.m.effects.view_of().any({ e => e.0 == SYNC_ON })
+}

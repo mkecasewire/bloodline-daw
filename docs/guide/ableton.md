@@ -18,7 +18,14 @@ and the one you had open stays under **Project › Songs…** in the project men
 3. Click **Import**. A turning wheel with **Loading your track…** shows that Bloodline is working, also while it reads a large set in step 1. There it
    says how far it is, and **Cancel** stops it. You can go on playing and working on your song meanwhile. A list then says what came in, what changed and what was left out. **More** shows the rest of a long one.
    Click a line that names a track to go to it. The song keeps the list: open it again at any time with
-   **What the import changed…** under **Project** in the project menu. **Copy as text** puts it on the clipboard, to send it to somebody.
+   **Project › What the import changed…** in the project menu. **Copy as text** puts it on the clipboard, to send it to somebody.
+
+Each set, clip or preset that you add later gets a list of its own below, with its name and the day. **Remove list** at the
+right takes one away; what was imported stays. **Undo** of an import takes its list along.
+
+If you imported without some files, their clips, pads and samplers wait silently in the song. When you have the files, open the
+list, click **Find missing audio…** and choose one folder: it is searched for the files of all imports in the song. A clip
+that is longer than its recording then ends with it. Files of a removed list are not looked for. A track that is frozen must be unfrozen first.
 
 Locators become the parts of the song above the ruler.
 
@@ -52,6 +59,7 @@ project first, so that one folder is enough.
 | Filter and pitch envelopes in Simpler and Sampler | Attack, decay, sustain and release. A note can open or close the filter and bend in either direction |
 | Drive, a filter that follows note strength or a sine LFO in Hz | The sampled instrument, even with one recording. Drive softens the peaks before filtering. The LFO can move pitch, cutoff and volume |
 | A Sampler with several recordings, or several Simplers in a rack | One instrument with all of them, each on its keys and strengths of the notes, with tuning, level, pan, loop and its crossfade, reverse, one-voice glide, filter and envelopes |
+| A pad of a Drum Rack with several recordings | Up to eight layers, each at the strengths it has in Live. See below |
 | A pad of a Drum Rack with effects of its own | A track in a group, with these effects |
 | More than 16 pads that are played | A second kit in the same group |
 | A Simpler that plays slices | Drum machine with a pad for each slice that is played |
@@ -84,7 +92,8 @@ project first, so that one folder is enough.
 | Envelopes inside clips for volume, pan and sends | Part of the automation of the track |
 | Envelopes inside audio clips for gain | The [level line](arrangement.md) of the clip |
 | Envelopes inside audio clips for a pitch that stays the same | The pitch of the clip |
-| Pitch bend, modulation and pressure inside note clips | The same, under the notes |
+| Pitch bend, modulation and pressure inside note clips | The same, under the notes. The track bends as far as those clips need, up to 24 semitones |
+| Bend, slide and pressure of single notes (MPE) | The same for the same notes. Slide is their brightness. An instrument that plays all notes alike, or one behind an effect that makes notes, keeps them but does not play them, and the list after the import names its track |
 | The sustain pedal inside note clips | Longer notes |
 | The pan of Main | A Stereo tool after the effects of Main |
 | Scenes and clips of the Session View | Rows and cells of the [launcher](launcher.md) |
@@ -155,6 +164,18 @@ instead, with every beat within 5 ms of its place. The list after the import say
 - A bar here holds up to 16 notes. In place of 17/8 the signature before it goes on.
 - A part of a warped clip more than four times faster or slower than its recording is left out.
 
+## Drum pads with several recordings
+
+The strengths of the chains and of the recordings in a Simpler or Sampler become the borders between the
+[layers of the pad](drums.md). Where the recordings fade into each other, **Soft blend** is on for the pad. It reaches up to
+ten steps to each side of a border, even if the fade in Live is longer. A strength that nothing plays in Live stays silent.
+
+- A pad plays one recording at a time. Where Live plays several together, you hear the loudest.
+- With more than eight layers, those with the most strengths stay, and the ones beside them fill the gaps.
+- All layers of a pad share the level, tuning and part of the loudest one.
+
+The list after the import says where this makes a difference and names the first recordings that were left out.
+
 ## Racks
 
 A rack with one chain leaves its devices on the track. If several chains play side by side, the track becomes a group of the
@@ -185,6 +206,8 @@ your VST3 plugins back on their tracks, groups, returns and Main, with the setti
 - A **VST2** plugin becomes its VST3 version, if you have that. Its settings come along if the VST3 version accepts them;
   the list after the import says whether it did.
 - An instrument that you do not have is played by our Synth. It stays in the song behind that.
+  The list after the import says **It stands in, level guessed**: the sound is as loud as our other sounds are, and the fader is as
+  in the set. If it does not fit, change **Level** in the Synth.
 - A VST3 effect that you do not have keeps its place and settings. It plays as soon as it is installed: open **Preferences**,
   **Plugins** and click **Look for new plugins**.
 - To replace all plugins that you do not have, click **… missing plugins** below the list after the import. See
@@ -204,9 +227,9 @@ your VST3 plugins back on their tracks, groups, returns and Main, with the setti
   fewer settings. Drive and movement are approximate. Full filter movement spans six octaves and volume swings by up to
   12 dB. Loop blends need audio before the loop and can cover up to half of it.
 - Other envelopes inside clips: a pitch that moves, other MIDI controllers, and those of devices and plugins.
-- Bends of more than two semitones stop there.
+- Bends of more than 24 semitones, which stop there, and more than 48 for a single note.
 - Automation of a VST2 plugin whose VST3 version has no setting with the same name and value.
 - A send of a return that would feed itself, directly or through others.
 - Automation of the chain selector on a group, a return or Main and in the pads of a drum rack. A plugin macro needs a matching VST3 setting. For a VST2 replacement the setting
   must match by name and value without ambiguity.
-- Notes and clips that are switched off.
+- Notes that are switched off. Clips that are switched off come in muted.

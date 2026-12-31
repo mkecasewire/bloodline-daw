@@ -28,6 +28,8 @@ These are starting points. A custom `Target` accepts −70 to 0 LUFS and
 treble goals are RMS offsets from the middle band, each within ±60 dB.
 For example, `master.Target { low_db: -1.0, ..master.STREAMING }` asks
 for a little more bass than the default −3 dB. Treble defaults to −9 dB.
+Set `peaks_only` to leave out the EQ, width and compression, so that only
+the gain and the limiter work.
 
 At amount 0 every sample is copied bit for bit, even over the ceiling.
 From 0 to 1 the loudness goal moves linearly in LU. The EQ, width and

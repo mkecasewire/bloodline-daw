@@ -40,7 +40,7 @@ test "the panel asks for the chosen effect, its settings and the room before the
     let .Some(p) = catalog.preset(catalog.MULTIBAND, 7) else { fail NotFound {} }
     assert sound.kind == catalog.MULTIBAND && sound.values == p.values
     press_on(mut r, "Band 4", 0)
-    press_on(mut r, "4 Solo", 0)
+    press_on(mut r, switch_of(catalog.MULTIBAND, .Some((catalog.MULTIBAND_GLOBALS + 3 * catalog.MULTIBAND_BAND_PARAMS + 7).to_u32())), 0)
     assert sent(r).values[catalog.MULTIBAND_GLOBALS + 3 * catalog.MULTIBAND_BAND_PARAMS + 7] == 1.0
     pick_effect(mut r, "Room")
     press_on(mut r, "Response", 0)
@@ -69,7 +69,7 @@ test "every effect has a page for every setting, and each fits its slider and fi
             for place in from..to {
                 let i = page_setting(r.m.clip_effect, place)
                 let .Some(p) = catalog.param(kind, i.to_u32()) else { fail NotFound {} }
-                assert !r.controls(p.name).is_empty()
+                assert !r.controls(if is_chosen(p) && p.max == 1.0 { switch_of(kind, .Some(i.to_u32())) } else { p.name }).is_empty()
                 // The general settings of the large equaliser are on every page.
                 if !seen.contains(i) { seen.push(i) }
             }

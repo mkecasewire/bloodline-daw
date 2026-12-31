@@ -3,6 +3,8 @@
 // `chains` are calls in the order in which the page's workers make them. They get random numbers, so that lengths fit together.
 // `limit` is the memory in bytes that a module may need, if 128 MB are not enough.
 
+import { readFileSync } from 'node:fs'
+
 // `sound` is audio and `side` the right side of it, or nothing for mono. A `length` is the frames that a job makes room for.
 const STEREO = ['sound', 'side']
 const OUT = ['out', 'side']
@@ -38,6 +40,9 @@ function pairs(r) {
   return numbers(list)
 }
 
+/** How many numbers describe a sound in `alike/`. With another count every call is refused. */
+export const SIZE = Number(readFileSync(new URL('../../alike/alike.blood', import.meta.url), 'utf8').match(/pub const FEATURES: u64 = (\d+)/)[1])
+
 export const SOUNDS = {
   lab: {
     calls: {
@@ -47,6 +52,7 @@ export const SOUNDS = {
       lab_read: ['job', ...OUT],
       lab_close: ['job'],
       lab_style: ['method', 'out8'],
+      lab_step_styles: ['bar', 'bar', 'out8'],
       lab_steps: ['bar', 'bar', 'beats', 'amount', 'bpm', 'rate', 'method', 'id', 'inout64'],
     },
     opens: { lab_part: 'job', lab_notes: 'job', lab_steps: 'job' },
@@ -101,6 +107,8 @@ export const SOUNDS = {
       edits_loops: ['rate', ...STEREO, 'place', 'place', 'out64'],
       edits_fade_loop: ['sound', 'place', 'place', 'place', 'out'],
       edits_level: ['rate', ...STEREO],
+      edits_quiet: ['rate', ...STEREO, 'place', 'place', 'out64'],
+      edits_cover: ['method', 'rate', ...STEREO, 'place', 'place', 'inout', 'side'],
     },
     opens: {},
     closes: {},
@@ -112,6 +120,13 @@ export const SOUNDS = {
       (r) => {
         const n = r.pick(LENGTHS)
         return [`edits_fade_loop ${n}*${r.pick(LIKE)} ${r.pick([0, 0.5, 1, n / 2])} ${r.pick([n, n - 0.5, 1])} ${r.pick([0, 1, n / 4, n])} ${n}*0`]
+      },
+      // A word that is covered: its borders go to quiet places, and then something lies over it.
+      (r) => {
+        const [n, rate, stereo] = [r.pick(LENGTHS), r.pick(RATES), r.chance(0.5)]
+        const [from, to] = [r.pick([0, 1, 0.5, Math.floor(n / 3), n - 1]), r.pick([n, Math.floor(n / 2), Math.floor(n / 3) + 1, 1])]
+        const audio = sound(r, n, stereo)
+        return [`edits_quiet ${rate} ${audio} ${from} ${to} 2*0`, `edits_cover ${r.below(6)} ${rate} ${audio} ${from} ${to} ${sound(r, n, stereo)}`]
       },
     ],
   },
@@ -263,11 +278,16 @@ export const SOUNDS = {
       beats_finish: ['job', 'out64'],
       beats_close: ['job'],
       beats_map: ['numbers', 'time', 'bpm', 'out64'],
+      beats_parts_open: ['rate'],
+      beats_parts_feed: ['parts', 'method', ...STEREO],
+      beats_parts_likely: ['parts', 'out64'],
+      beats_parts_close: ['parts'],
     },
-    opens: { beats_open: 'job' },
-    closes: { job: 'beats_close' },
+    opens: { beats_open: 'job', beats_parts_open: 'parts' },
+    closes: { job: 'beats_close', parts: 'beats_parts_close' },
     chains: [
       (r) => [`beats_open ${r.pick(RATES)} ${r.pick([0, 3, 4, 6])}`, ...times(1 + r.below(3), ...feed(r, 'beats_feed', r.pick(LENGTHS))), `beats_finish @ ${ROOM}`, `beats_hint @ ${r.pick(['[0,0]', '[4,0.5]', '[3,1e-9,0,1]', '[6,0,0.1,0.6,1.1]', '[4,0,1,1]', '[0,1e308]', '?'])}`, `beats_finish @ ${ROOM}`, 'beats_close @'],
+      (r) => [`beats_parts_open ${r.pick(RATES)}`, ...times(1 + r.below(4), `beats_parts_feed @ ${r.below(6)} ${sound(r, r.pick(LENGTHS))}`), `beats_parts_likely @ ${ROOM}`, `beats_parts_likely @ ${ROOM}`, 'beats_parts_close @'],
       (r) => [`beats_map ${r.pick(['[4,4,0,0.5,1,1.5,0,1,2,3,4,1]', '[4,2,0,1e-9,0,1,2,1]', '[1,1,0,0,1,0]', '[4,0]', '[16,3,0,3599,3600,0,1,15,1,0,2,1]'])} ${r.pick([2, 0.001, 4000])} ? ${ROOM}`],
     ],
   },
@@ -360,8 +380,8 @@ export const SOUNDS = {
     opens: {},
     closes: {},
     chains: [
-      (r) => [`alike_describe ${r.pick(RATES)} ${sound(r, r.pick(LENGTHS))} 20*0`],
-      (r) => [`alike_nearest 20*${r.pick(['noise', 0, 3.4e38, 'NaN'])} ${r.pick([0, 19, 20, 200, 2000])}*${r.pick(['noise', 0, 999, 3.4e38, 'NaN'])} ?`],
+      (r) => [`alike_describe ${r.pick(RATES)} ${sound(r, r.pick(LENGTHS))} ${SIZE}*0`],
+      (r) => [`alike_nearest ${SIZE}*${r.pick(['noise', 0, 3.4e38, 'NaN'])} ${r.pick([0, SIZE - 1, SIZE, 10 * SIZE, 100 * SIZE])}*${r.pick(['noise', 0, 999, 3.4e38, 'NaN'])} ?`],
     ],
   },
 }

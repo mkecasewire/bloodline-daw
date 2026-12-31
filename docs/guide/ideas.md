@@ -29,6 +29,13 @@ With **Notes** under **Add as**, each part is a note clip on a track with an ins
 You can change its [notes](notes.md) and its [sound](instruments.md). With **Audio**, each
 part is a recording that you can cut, repeat and mix.
 
+## Make a rough song from a loop
+
+Once you have a loop with drums, bass, chords and a melody, drag across its bars on all tracks, right-click and choose **Stretch › Make a
+song from this…**. **Make the song** turns it into about two and a half minutes that you can listen to: tracks enter one after
+another, a break has no drums, and everything plays at the end. Press **Listen** first to compare three proposals. It uses only copies
+of your clips, fills and automation, and one **Undo** takes it back. Read more in [Build the whole song](song-parts.md).
+
 ## Drag in a phrase
 
 The **Sounds** list on the left also has over 120 short phrases as notes: chords, bass lines, arpeggios, melodies and drums of
@@ -64,7 +71,9 @@ For some bars only, drag over them on an empty place of the lanes and choose **S
 of the drum track in the bars it writes. The next time you open the panel it uses the same track; choose another one beside **Write on**.
 
 The drummer has two hands and two feet, so everything it writes can be played by a person at the tempo of the song. It counts the
-bars of every [time signature](time.md), such as 6/8 or 3+2+2/8.
+bars of every [time signature](time.md), such as 6/8 or 3+2+2/8. In 5/4, 6/8, 7/8 and 12/8 most styles have a beat of their own,
+with a quiet version for a calm part, a full one for a busier part, and fills that end with the bar. Where a song changes its time
+signature, the drummer changes along.
 
 ## Beatbox a rhythm
 
@@ -87,10 +96,13 @@ Choose **Play and write › Drum steps** in the project menu. Each row is a drum
 in the bar.
 
 1. Click a square to place a hit. Drag up or down to make it louder or softer, and right-click to
-   clear it. **Start from a style** fills the grid for you.
-2. Choose one to four **Bars**, 16 or 32 **Steps per bar** and some **Swing**.
+   clear it. **Start from a style** fills the grid for you. The styles in the time signature of your song come first in the list.
+2. Choose one to four **Bars**, the **Steps per bar** and some **Swing**. A bar of 4/4 has 16 or 32 steps, one of 7/8 has 14 or 28.
 3. The beat repeats while you build it. **Stop loop** silences it and **Play loop** starts it again.
 4. Click **Add to song**. A new track gets a drum machine and a note clip at the start marker.
+
+The panel counts in the time signature at the start marker. Gaps and lines show its groups, such as 3+2+2 in 7/8. For a part of the
+song in another one, move the start marker there and open the panel again. Your beat stays; a shorter bar leaves out its end.
 
 To change the beat later, open the clip's notes and click **Steps**. Read more in
 [Drums](drums.md). The grid of this panel itself is not saved, so add

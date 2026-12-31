@@ -11,6 +11,8 @@ test('each line is on the screen from its time until its end, with the next one 
   assert.deepEqual(wordsAt(words, 1), { now: 'One', next: 'Two', title: false })
   assert.deepEqual(wordsAt(words, 2.5), { now: '', next: 'Two', title: false })
   assert.deepEqual(wordsAt(words, 4), { now: '', next: '', title: false })
+  const timed = [{ ...words[0], words: [{ at: 0, from: 1 }, { at: 1, from: 1.5 }] }]
+  assert.deepEqual(wordsAt(timed, 1.2).sung, [true, false, false])
 })
 
 test('a long line is broken between words', () => {

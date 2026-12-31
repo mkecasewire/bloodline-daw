@@ -1,0 +1,305 @@
+/// Reads the files of MuseScore 1 and 2 by writing the same score in the form of version 3. They have all voices of a bar in one row,
+/// where `tick` counts from the beginning of the score, ties without an end, tuplets that notes name by number, and lines that end by
+/// their number. What each element means was learned from the shape of such files; no code of MuseScore was used.
+namespace scoreread
+
+// The bars as the first staff has them: where they begin, with the end of the last one, how long they are and the ticks of a beat.
+priv struct OldTime { starts: Vec<f64>, lengths: Vec<f64>, division: f64 }
+
+priv fn OldTime.length(t: OldTime, bar: u64) -> f64 { if bar < t.lengths.len() { t.lengths[bar] } else { 4.0 } }
+
+// A number of ticks as a place in a bar.
+priv fn OldTime.within(t: OldTime, bar: u64, ticks: f64) -> f64 {
+    if bar >= t.lengths.len() { return 0.0 }
+    std.f64.clamp(ticks / t.division - t.starts[bar], 0.0, t.lengths[bar])
+}
+
+// The bar that has a place, and where in it.
+priv fn OldTime.find(t: OldTime, ticks: f64) -> (u64, f64) {
+    let (lo, hi) = (0u64, t.lengths.len())
+    while lo + 1 < hi {
+        let mid = (lo + hi) / 2
+        if t.starts[mid] <= ticks / t.division + NEAR { lo = mid } else { hi = mid }
+    }
+    (lo, t.within(lo, ticks))
+}
+
+// The place in a bar, and its tuplets with how much shorter they make a note.
+priv struct OldClock { bar: u64, at: f64 = 0.0, tuplets: Vec<(str, f64)> = [] }
+
+// A line such as a crescendo, until its end is found.
+priv struct OldLine { node: u32, bar: u64, at: f64, to_bar: u64, to: f64, id: str, open: bool = true }
+
+priv const OLD_LINES: [str; 5] = ["Volta", "HairPin", "Ottava", "Pedal", "Trill"]
+priv const OLD_SIGNS: [str; 8] = ["Tempo", "Dynamic", "RehearsalMark", "StaffText", "SystemText", "Harmony", "FiguredBass", "InstrumentChange"]
+
+// The place behind the next closing tag.
+priv fn closing(data: [u8], from: u64) -> u64 {
+    let at = from
+    while at < data.len() && !starts(data, at, "</") { at += 1 }
+    while at < data.len() && data[at] != '>' { at += 1 }
+    if at < data.len() { at + 1 } else { at }
+}
+
+// Where an element ends in the file.
+priv fn Doc.close(d: Doc, n: u32) -> u64 {
+    let end = d.nodes[n.to_u64()].end.to_u64()
+    if d.data[end - 1] == '/' { return end + 1 }
+    let at = end + 1
+    let c = d.first(n)
+    while c != 0 { at = d.close(c); c = d.next(c) }
+    closing(d.data, at)
+}
+
+priv fn Doc.whole(d: Doc, n: u32) -> str {
+    if n == 0 { return "" }
+    std.text.from_utf8_lossy(d.data[d.nodes[n.to_u64()].name.to_u64() - 1..d.close(n)])
+}
+
+// The lines right inside an element that say by ticks where they end.
+priv fn Doc.lines_in(d: Doc, n: u32) -> Vec<u32> {
+    let out: Vec<u32> = []
+    let c = d.first(n)
+    while c != 0 {
+        if OLD_LINES.any({ x => d.is(c, x) }) && d.has(c, "tick2") { out.push(c) }
+        c = d.next(c)
+    }
+    out
+}
+
+/// Writes a score of MuseScore 1 or 2 in the form of version 3. `more` names what could not be understood.
+fn muse_renewed(d: Doc, root: u32, mut more: Vec<str>) -> str fails { Refused } {
+    let score = d.find(root, "Score")
+    if score == 0 { score = root }
+    let bodies = [[m for m in d.all(s, "Measure") if !d.has(m, "multiMeasureRest")] for s in d.all(score, "Staff")]
+    let cells: u64 = 0
+    for b in bodies {
+        if b.len() > MAX_BARS { fail refuse("it has more than $MAX_BARS bars") }
+        cells += b.len()
+    }
+    if cells > MAX_CELLS { fail refuse("it has too many parts and bars") }
+    let first: Vec<u32> = if bodies.is_empty() { [] } else { bodies[0].clone() }
+    let time = old_time(d, score, first)
+    let out = "<museScore version=\"3.01\"><Score><Style><concertPitch>${escaped(d.text(score, "Style/concertPitch"))}</concertPitch></Style>"
+    for name in ["metaTag", "Part"] { for n in d.all(score, name) { out.push(d.whole(n)) } }
+    let strange: u64 = 0
+    // Some files have lines beside the bars, with their ticks.
+    let loose = [d.lines_in(s) for s in d.all(score, "Staff")]
+    for c in d.lines_in(score) {
+        let staff = (std.f64.clamp(d.num(c, "track") ?? 0.0, 0.0, 1_000_000.0) / 4.0).to_u64()
+        if staff < loose.len() { loose[staff].push(c) }
+    }
+    for s in 0..bodies.len() {
+        // What each bar has of lines, and what stands before its voices.
+        let marks: Vec<Vec<(f64, str)>> = Vec.from_fn(bodies[s].len()) { _ => [] }
+        let fronts = Vec.filled(bodies[s].len(), "")
+        let ties = Set.new<u64>()
+        for x in old_lines(d, loose[s], bodies[s], time, mut ties)? { place_line(d, x, mut marks, mut fronts, mut strange) }
+        out.push("<Staff>")
+        for i in 0..bodies[s].len() {
+            old_bar(d, bodies[s][i], i, time, ties, marks[i], fronts[i], mut out)?
+            if out.len() > MAX_BYTES { fail refuse("it is too long") }
+        }
+        out.push("</Staff>")
+    }
+    out.push("</Score></museScore>")
+    if strange > 0 { more.push("$strange octave ${if strange == 1 { "line" } else { "lines" }} of an unknown kind") }
+    out
+}
+
+// Upper and lower number of a signature. Version 1 has up to four upper ones, which are added.
+priv fn old_meter(d: Doc, n: u32) -> (f64, f64) {
+    let top = d.num(n, "sigN") ?? 0.0
+    if top == 0.0 { for name in ["nom1", "nom2", "nom3", "nom4"] { top += d.num(n, name) ?? 0.0 } }
+    (std.f64.clamp(top, 1.0, 255.0), std.f64.clamp(d.num(n, "sigD") ?? d.num(n, "den") ?? 4.0, 1.0, 128.0))
+}
+
+priv fn old_time(d: Doc, score: u32, bars: [u32]) -> OldTime {
+    let division = d.num(score, "Division") ?? 480.0
+    let t = OldTime { starts: [], lengths: [], division: if division >= 1.0 { division } else { 480.0 } }
+    let (at, usual) = (0.0f64, 4.0f64)
+    for n in bars {
+        let sign = d.find(n, "TimeSig")
+        if sign != 0 { let (top, bottom) = old_meter(d, sign); usual = 4.0 * top / bottom }
+        // A pickup, or another bar that is not as long as the signature says.
+        let own = muse_beats(d.attr(n, "len")) ?? usual
+        let length = if own > 0.0 { own } else { usual }
+        t.starts.push(at)
+        t.lengths.push(length)
+        at += length
+    }
+    t
+}
+
+priv fn is_timed(d: Doc, c: u32) -> bool { d.is(c, "Chord") || d.is(c, "Rest") || d.is(c, "RepeatMeasure") }
+
+// How long a chord or rest looks, without its tuplet.
+priv fn old_length(d: Doc, c: u32, bar: f64) -> f64 fails { Refused } {
+    // Two chords that take turns look twice as long as they last, and then the file has both.
+    let own = d.find(c, "duration")
+    if own != 0 && muse_beats("${d.attr(own, "z")}/${d.attr(own, "n")}") is .Some(x) && x > 0.0 { return x }
+    let kind = d.text(c, "durationType")
+    if kind.is_empty() { fail refuse("it was saved by a MuseScore older than version 1. Open it in a newer MuseScore and save it again") }
+    if kind == "measure" { bar } else { muse_length(d, c) }
+}
+
+// Moves on by an element of a bar. Returns how long it looks and what its tuplets make of that.
+priv fn OldClock.step(mut k: OldClock, d: Doc, c: u32, time: OldTime) -> (f64, f64) fails { Refused } {
+    if d.is(c, "tick") {
+        k.at = time.within(k.bar, number(d.inside(c)) ?? 0.0)
+    } else if d.is(c, "Tuplet") {
+        let share = (d.num(c, "normalNotes") ?? 2.0) / (d.num(c, "actualNotes") ?? 3.0) * k.share(d.text(c, "Tuplet"))
+        k.tuplets.push((d.attr(c, "id"), if share > 0.01 && share < 100.0 { share } else { 1.0 }))
+    } else if is_timed(d, c) && !is_early_grace(d, c) && !is_late_grace(d, c) {
+        let looks = old_length(d, c, time.length(k.bar))?
+        let share = k.share(d.text(c, "Tuplet"))
+        k.at = std.f64.min(k.at + looks * share, MAX_BAR)
+        return (looks, share)
+    }
+    (0.0, 1.0)
+}
+
+priv fn OldClock.share(k: OldClock, id: str) -> f64 {
+    // The latest ones come last. A bar has few, and a damaged one cannot make this slow.
+    let n = k.tuplets.len()
+    if !id.is_empty() { for back in 1..std.num.min(n, 256) + 1 { if k.tuplets[n - back].0 == id { return k.tuplets[n - back].1 } } }
+    1.0
+}
+
+// A place and a pitch as one number. The unit holds all notes and usual tuplets as whole numbers.
+priv fn tie_place(at: f64, pitch: f64) -> u64 { std.f64.round(std.f64.max(at, 0.0) * 1_290_240.0).to_u64() * 128 + std.f64.clamp(pitch, 0.0, 127.0).to_u64() }
+
+// The lines of a staff. `ties` gets each place where a tie ends.
+priv fn old_lines(d: Doc, loose: [u32], bars: [u32], time: OldTime, mut ties: Set<u64>) -> Vec<OldLine> fails { Refused } {
+    let out: Vec<OldLine> = []
+    // Those that have no end yet.
+    let open: Vec<u64> = []
+    for i in 0..bars.len() {
+        let k = OldClock { bar: i }
+        let start = if i < time.starts.len() { time.starts[i] } else { 0.0 }
+        let c = d.first(bars[i])
+        while c != 0 {
+            let from = k.at
+            let (looks, share) = k.step(d, c, time)?
+            if d.is(c, "Chord") && looks > 0.0 {
+                for n in d.all(c, "Note") { if d.has(n, "Tie") { let _ = ties.insert(tie_place(start + from + looks * share, d.num(n, "pitch") ?? 0.0)) } }
+            } else if OLD_LINES.any({ x => d.is(c, x) }) {
+                let x = old_line(d, c, i, k.at, time, bars.len())
+                if x.open && open.len() < 64 { open.push(out.len()) }
+                out.push(move x)
+            } else if d.is(c, "endSpanner") {
+                let id = d.attr(c, "id")
+                if open.find_index({ j => out[j].id == id }) is .Some(j) {
+                    let x = open[j]
+                    out[x].to_bar = i
+                    out[x].to = k.at
+                    open = [y for y in open if y != x]
+                }
+            }
+            c = d.next(c)
+        }
+    }
+    if !bars.is_empty() { for c in loose { out.push(old_line(d, c, 0, 0.0, time, bars.len())) } }
+    out
+}
+
+priv fn old_line(d: Doc, c: u32, bar: u64, at: f64, time: OldTime, count: u64) -> OldLine {
+    // Without an end it lasts as long as its bar.
+    let x = OldLine { node: c, bar, at, to_bar: bar, to: time.length(bar), id: d.attr(c, "id") }
+    if d.num(c, "tick") is .Some(t) { let (b, there) = time.find(t); x.bar = std.num.min(b, count - 1); x.at = there; x.to_bar = x.bar; x.to = time.length(x.bar) }
+    if d.num(c, "tick2") is .Some(t) { let (b, there) = time.find(t); x.to_bar = std.num.min(b, count - 1); x.to = there; x.open = false }
+    x
+}
+
+priv fn place_line(d: Doc, x: OldLine, mut marks: Vec<Vec<(f64, str)>>, mut fronts: Vec<str>, mut strange: u64) {
+    let kind = d.name(x.node)
+    let own = d.whole(x.node)
+    if kind == "Volta" {
+        // An end at the beginning of a bar is that of the bar before.
+        let last = if x.to > NEAR || x.to_bar == 0 { x.to_bar } else { x.to_bar - 1 }
+        let size = if last > x.bar { last - x.bar + 1 } else { 1 }
+        fronts[x.bar].push("<Spanner type=\"Volta\">$own<next><location><measures>$size</measures></location></next></Spanner>")
+        return
+    }
+    if kind == "Ottava" {
+        let way = d.text(x.node, "subtype")
+        if way == "0" { own = "<Ottava><subtype>8va</subtype></Ottava>" }
+        else if number(way).is_some() { strange += 1; return }
+    }
+    marks[x.bar].push((x.at, "<Spanner type=\"$kind\">$own<next/></Spanner>"))
+    marks[x.to_bar].push((x.to, "<Spanner type=\"$kind\"><prev/></Spanner>"))
+}
+
+// A bar with a row of its own for each voice.
+priv fn old_bar(d: Doc, bar: u32, i: u64, time: OldTime, ties: Set<u64>, marks: [(f64, str)], front: str, mut out: str) fails { Refused } {
+    let voices: [Vec<(f64, f64, str)>; 4] = [[(at, 0.0, text.clone()) for (at, text) in marks], [], [], []]
+    out.push("<Measure>$front")
+    let k = OldClock { bar: i }
+    let start = if i < time.starts.len() { time.starts[i] } else { 0.0 }
+    let c = d.first(bar)
+    while c != 0 {
+        let at = k.at
+        let (looks, share) = k.step(d, c, time)?
+        let v = std.f64.clamp((d.num(c, "track") ?? 0.0) % 4.0, 0.0, 3.0).to_u64()
+        if is_timed(d, c) {
+            let (before, text) = old_chord(d, c, looks, start + at, ties)
+            let whole = if share == 1.0 { text } else { "<Tuplet><normalNotes>$share</normalNotes><actualNotes>1</actualNotes></Tuplet>$text<endTuplet/>" }
+            voices[v].push((at, k.at - at, "$before$whole"))
+        } else if d.is(c, "KeySig") {
+            let sharps = d.num(c, "accidental") ?? d.num(c, "subtype") ?? 99.0
+            if sharps.abs() <= 7.0 { voices[v].push((at, 0.0, "<KeySig><accidental>$sharps</accidental></KeySig>")) }
+        } else if d.is(c, "TimeSig") {
+            let (top, bottom) = old_meter(d, c)
+            voices[v].push((at, 0.0, "<TimeSig><sigN>$top</sigN><sigD>$bottom</sigD></TimeSig>"))
+        } else if OLD_SIGNS.any({ x => d.is(c, x) }) {
+            voices[v].push((at, 0.0, d.whole(c)))
+        } else if ["startRepeat", "endRepeat", "Marker", "Jump"].any({ x => d.is(c, x) }) { out.push(d.whole(c)) }
+        c = d.next(c)
+    }
+    for voice in voices {
+        if voice.is_empty() { continue }
+        out.push("<voice>")
+        let now: f64 = 0.0
+        for (at, length, text) in voice {
+            if (at - now).abs() > NEAR { out.push("<location><fractions>${at - now}/4</fractions></location>"); now = at }
+            out.push(text)
+            now += length
+        }
+        out.push("</voice>")
+    }
+    out.push("</Measure>")
+}
+
+// A chord, rest or repeated bar in the new form, and what stands before it. `looks` is its length without a tuplet, `at` its place in the score.
+priv fn old_chord(d: Doc, c: u32, looks: f64, at: f64, ties: Set<u64>) -> (str, str) {
+    let kind = d.name(c)
+    let (before, text) = ("", "<$kind><durationType>measure</durationType><duration>$looks/4</duration>")
+    let slide = d.has(c, "Glissando")
+    let x = d.first(c)
+    while x != 0 {
+        if d.is(x, "Articulation") {
+            let name = d.text(x, "subtype")
+            if name.contains("fermata") { before = "<Fermata/>" }
+            let new = if name == "sforzato" { "articAccentAbove" } else if name.contains("marcato") { "articMarcatoAbove" }
+                else if name.contains("staccat") || name.contains("portato") { "articStaccatoAbove" }
+                else {
+                    match name {
+                        "trill" => "ornamentTrill", "turn" => "ornamentTurn", "reverseturn" => "ornamentTurnInverted", "mordent" => "ornamentMordent", "prall" => "ornamentShortTrill"
+                        _ => if name.contains("prall") || name.contains("mordent") { "ornamentOther" } else { "" }
+                    }
+                }
+            if !new.is_empty() { text.push("<Articulation><subtype>$new</subtype></Articulation>") }
+        } else if d.is(x, "Note") {
+            text.push("<Note>")
+            if ties.contains(tie_place(at, d.num(x, "pitch") ?? 0.0)) && looks > 0.0 { text.push("<Spanner type=\"Tie\"><prev/></Spanner>") }
+            if d.has(x, "Tie") { text.push("<Spanner type=\"Tie\"><next/></Spanner>") }
+            // Where these lead is written in other ways, so they are only named.
+            if slide || d.has(x, "Glissando") { text.push("<Spanner type=\"Glissando\"/>"); slide = false }
+            for name in ["pitch", "tpc", "play", "veloType", "velocity"] { text.push(d.whole(d.find(x, name))) }
+            text.push("</Note>")
+        } else if !["Tuplet", "durationType", "duration", "dots", "track"].any({ y => d.is(x, y) }) { text.push(d.whole(x)) }
+        x = d.next(x)
+    }
+    text.push("</$kind>")
+    (before, text)
+}

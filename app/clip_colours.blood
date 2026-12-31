@@ -1,18 +1,32 @@
-/// The panel that gives clips and cells of the launcher a colour of their own.
+/// The panel that gives clips and cells of the launcher a colour of their own, and the command that mutes them.
 namespace app;
 
 priv const COLOURS_W: f64 = 170.0
 
-// What the panel acts on: the cell under the cursor while the launcher is open, otherwise the selected clips.
+// What both act on: the chosen cells while the launcher is open, otherwise the selected clips.
 priv fn Model.to_colour(m: Model) -> Vec<u32> {
     if !m.launch.open { return m.picked.clone() }
-    if m.clip_at(m.cursor_place()) is .Some(id) { [id] } else { [] }
+    m.chosen_clips()
 }
 
-/// Colours the selected clips, or the chosen cell, as one undo step. `.None` lets them follow their track again.
+/// Colours the selected clips, or the chosen cells, as one undo step. `.None` lets them follow their track again.
 pub fn Model.colour_clips(mut m: Model, colour: Option<u32>) {
     let ids = m.to_colour()
     if !ids.is_empty() { let _ = m.song.set_clip_colour(ids, colour) }
+    m.launch.focus = m.launch.open
+}
+
+/// Whether all selected clips, or the chosen cell, are muted.
+pub fn Model.clips_muted(m: Model) -> bool {
+    let ids = m.to_colour()
+    !ids.is_empty() && ids.view_of().all({ id => m.song.clip(id) is .Some(c) && c.mute.is_some() || m.song.cell_of(id) is .Some(c) && c.clip is .Some(x) && x.mute.is_some() })
+}
+
+/// Mutes the selected clips, or the chosen cell, as one undo step. If all of them are muted, they sound again.
+pub fn Model.mute_clips(mut m: Model) {
+    let (ids, mute) = (m.to_colour(), !m.clips_muted())
+    if ids.is_empty() { m.notice = "There is no clip in this cell." }
+    else if m.song.set_clip_mute(ids, mute) { m.notice = "${counted(ids.len(), "clip")} ${if mute { "muted" } else { "no longer muted" }}." }
     m.launch.focus = m.launch.open
 }
 

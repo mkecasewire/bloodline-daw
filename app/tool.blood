@@ -20,15 +20,22 @@ pub struct ToolPanel {
     /// How wide the panel is, and whether it is open before any work was asked for.
     w: f64 = 420.0
     idle: bool = false
+    /// What the panel says while it waits.
+    note: str = ""
 }
 
 // Open or restart a tool on the selected clip. Pass its own menu and JSON settings.
 priv fn start_tool(mut m: Model, menu: Menu, tool: str, settings: str) {
-    if m.picked.len() != 1 { return }
+    let .Some(c) = m.tool_clip() else { return }
+    start_tool_on(mut m, c.id, menu, tool, settings)
+}
+
+priv fn start_tool_on(mut m: Model, clip: u32, menu: Menu, tool: str, settings: str) {
     cancel_tool(mut m)
-    let clip = m.picked[0]
-    let .Some(c) = m.song.clip(clip) else { return }
-    let request = "{\"tool\":${std.json.encode(tool)},\"clip\":$clip,\"settings\":$settings}"
+    let .Some(c) = m.song.lined(clip) else { return }
+    // The new recording gets the name of the track in front. One that only lost takes keeps its own.
+    let track = if tool != DELETE_TAKES && m.song.track(c.track) is .Some(t) { t.name.clone() } else { "" }
+    let request = "{\"tool\":${std.json.encode(tool)},\"clip\":$clip,\"settings\":$settings,\"track\":${std.json.encode(track)}}"
     m.menu = menu
     m.tool = ToolPanel { menu, clip, sample: c.sample, offset: c.offset, dur: c.dur, request: move request, progress: 0.0 }
     m.ask(67, 0.0)
@@ -36,8 +43,8 @@ priv fn start_tool(mut m: Model, menu: Menu, tool: str, settings: str) {
 
 priv fn tool_valid(m: Model) -> bool {
     if (m.menu != m.tool.menu && !m.tool.at_once) || m.tool.clip == 0 { return false }
-    let .Some(c) = m.song.clip(m.tool.clip) else { return false }
-    c.sample == m.tool.sample && c.offset == m.tool.offset && c.dur == m.tool.dur
+    let .Some(c) = m.song.lined(m.tool.clip) else { return false }
+    c.sample == m.tool.sample && c.offset == m.tool.offset && c.dur == m.tool.dur && parts_same(m)
 }
 
 priv fn job_request(m: Model) -> str {
@@ -47,6 +54,7 @@ priv fn job_request(m: Model) -> str {
 priv fn job_progress(mut m: Model, progress: f64) {
     if m.tool.clip == 0 || m.tool.request.is_empty() { return }
     if !tool_valid(m) { cancel_tool(mut m); return }
+    if part_progress(mut m, progress) { return }
     m.tool.progress = progress
     let applied = m.tool.applying
     if progress < 0.0 || progress == 1.0 { m.tool.applying = false }
@@ -59,6 +67,7 @@ priv fn close_tool(mut m: Model) {
     if m.tool.menu is .Beats { m.ask(ADAPT_BEATS, -1.0) }
     if m.menu == m.tool.menu { m.menu = .None }
     m.tool = ToolPanel {}
+    drop_parts(mut m)
     m.stale = true
 }
 
@@ -70,6 +79,7 @@ priv fn cancel_tool(mut m: Model) {
 
 priv fn check_tool(mut m: Model) {
     if m.tool.clip != 0 && !tool_valid(m) { cancel_tool(mut m) }
+    m.leave_tool_cell()
     if !m.deletes_takes() { m.drop_cuts() }
 }
 
@@ -122,13 +132,14 @@ priv const LINE_AFTER: str = "The level line of this clip stays, and works on th
 
 // Each tool draws its controls in the space between the clip name and the progress bar.
 priv fn tool_panel(mut v: ui.View<Msg>, m: Model, title: str, body_h: f64, body: |mut ui.View<Msg>| -> ()) {
-    let .Some(c) = m.song.clip(m.tool.clip) else { return }
+    let .Some(c) = shown_clip(m) else { return }
     let w = m.tool.w
     let idle = m.tool.idle && m.tool.request.is_empty()
+    let more = m.tool_parts.clips.len()
     let lined = !c.line.is_empty()
     let h = 150.0 + body_h + if lined { 22.0 } else { 0.0 }
-    let p = m.tool.progress
-    let ready = p == 1.0 && !m.tool.applying
+    let ready = m.tool.progress == 1.0 && !m.tool.applying
+    let p = if m.tool.applying { parts_done(m) } else { m.tool.progress }
     panel(mut v, m, (m.w - w) / 2.0, (m.h - h) / 2.0, w, h) { mut v =>
         v.stack("dialog", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             // Clicks inside the panel, even on a disabled button, must not dismiss it.
@@ -138,15 +149,15 @@ priv fn tool_panel(mut v: ui.View<Msg>, m: Model, title: str, body_h: f64, body:
             v.col("tool", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(16.0), gap: 6.0 }) { mut v =>
                 line(mut v, "title", title, 14.0, ui.FACE_SEMIBOLD, TEXT)
                 let name = v.style(ui.Style { font: ui.Font.sized(12.0, 0), color: .Some(rgb(DIM_TEXT)) })
-                v.text_box("clip", c.name, .Fill, px(16.0), name)
+                v.text_box("clip", if more > 1 { "${c.name} (+${more - 1} more)" } else { c.name.clone() }, .Fill, px(16.0), name)
                 v.col("body", ui.Box { h: px(body_h), gap: 3.0 }, body)
                 if lined { line(mut v, "lined", LINE_AFTER, 11.0, 0, DIM_TEXT) }
-                let status = if idle { "" } else if m.tool.applying { "Applying…" } else if ready { "Ready to compare" }
+                let status = if idle { m.tool.note.clone() } else if m.tool.applying { "Applying…" } else if ready { "Ready to compare" }
                     else if p < 0.0 { "No result" } else { "Processing ${(p * 100.0).to_u32()}%" }
                 line(mut v, "status", status, 11.0, 0, DIM_TEXT)
                 v.stack("progress", ui.Box { w: .Fill, h: px(4.0) }) { mut v =>
                     block(mut v, 0.0, 0.0, w - 32.0, 4.0, rgb(BASE))
-                    if p > 0.0 { block(mut v, 0.0, 0.0, (w - 32.0) * p, 4.0, rgb(ON)) }
+                    if p > 0.0 { block(mut v, 0.0, 0.0, (w - 32.0) * p, 4.0, rgb(LINK)) }
                 }
                 v.space()
                 v.row("controls", ui.Box { w: .Fill, h: px(26.0), gap: 6.0 }) { mut v =>
@@ -154,7 +165,7 @@ priv fn tool_panel(mut v: ui.View<Msg>, m: Model, title: str, body_h: f64, body:
                     tool_button(mut v, "After", ready, .After)
                     tool_button(mut v, "Stop", p >= 0.0 && !m.tool.applying && !idle, .Stop)
                     v.space()
-                    button(mut v, "cancel", "Cancel", .Plain, 68.0, 26.0, false, Msg.Escape)
+                    button(mut v, "cancel", if m.tool.note.is_empty() { "Cancel" } else { "Close" }, .Plain, 68.0, 26.0, false, Msg.Escape)
                     if p < 0.0 { tool_button(mut v, "Retry", true, .Retry) }
                     else {
                         button(mut v, "apply", "Apply", if ready { .On } else { .Off }, 68.0, 26.0, false, Msg.Tool { action: .Apply })
