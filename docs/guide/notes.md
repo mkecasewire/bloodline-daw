@@ -60,6 +60,25 @@ reaches the clip boundary or another note of the same pitch.
 You hear a note while you draw, hold or drag it. Switch off **Hear** to write in silence. The
 piano keys on the left always play, and you can slide along them.
 
+## Stretch and shape notes by hand
+
+Select two notes or more, with **Select** on. A frame appears around them, with a bar at its right
+edge and a row of small buttons above. Point at one and the line at the bottom says what it does.
+Esc during a drag puts everything back, and each drag is one step to undo.
+
+| To do this | Try this |
+| --- | --- |
+| Play a phrase in half or twice the time | Drag the bar at the right edge. Hold Shift to keep the notes as long as they are, or Alt to ignore the grid. Bends, the modulation wheel and pressure stretch along. |
+| Draw a crescendo | Drag the first button up, or down for softer and softer. |
+| Swell in the middle, or come and go | Drag the second button, a curve, or the third, a wave. Drag the wave sideways for more waves. |
+| Bring soft and loud notes together | Drag the fourth button down. Drag it up to push them further apart. |
+| Split notes into equal parts | Drag the fifth button up. |
+| Let each note last until the next | Click the sixth button. Drag it sideways for an overlap or a gap. |
+| Make one note of several | Click the last button. It joins notes of one pitch that touch. |
+
+The same tools are in the third column of **Change notes…**, with numbers to type. That is also the way with the keyboard,
+or for a single note. [Stretch notes…](app) [Split notes…](app)
+
 ## See only the keys you use
 
 **Fold** leaves out the keys that no open note clip uses, so a melody over four octaves fits in view. With
@@ -194,7 +213,7 @@ selected, only those change.
 
 1. Select notes, or none for all notes of the clip, and choose **Change notes…**.
 2. Pick a change. On the left are the plain ones, such as **Octave up**, **Twice as slow**, **Reverse**
-   and **Strum**. On the right are effects such as **Arpeggiator**, **Chord** and **Note echo**.
+   and **Strum**. In the middle are effects such as **Arpeggiator**, **Chord** and **Note echo**.
 3. The new notes show at once. Press **Space** to hear them with the song.
 4. Drag the settings on the left, or press the arrow keys on them. Double-click one to reset it.
 5. Choose **Apply** or press **Enter** to keep the notes, or **Cancel** or **Esc** to bring back the
@@ -202,6 +221,9 @@ selected, only those change.
 
 Notes that would lie outside the clip or the keyboard are left out, and the panel says how many.
 **Vary a little** uses the same chances for the same **Seed**; change it for another version.
+
+To have all notes of a track fit the chords of the song while it plays, use the effect
+**Follow the chords**. See [Chords of the song](chords.md).
 
 ## Choose which notes play, or hold them
 
@@ -241,6 +263,26 @@ These settings make the small differences:
 
 Keys that you play live are spread in the order you press them, as fast as a chord of four. If the next chord begins before a strum has
 ended, the notes that still wait play at once, so two chords never mix. All settings [can be automated](automation.md).
+
+## Play chords in a rhythm
+
+The effect on notes **Rhythm** plays the chords you hold in a rhythm, all their notes together. The notes in your clips stay long and
+easy to change.
+
+1. Open **FX** on the track, press **+ Add** and choose **Notes: Rhythm**.
+2. Choose a **Rhythm**, from **Offbeats** and **Reggae skank** to **Tresillo**, **Bossa nova** and **Two-step garage**. **Waltz** suits
+   bars of 3/4, **Six-eight** and **Twelve-beat bell** suit 6/8 and 12/8, and **Seven-eight** suits 7/8.
+3. **Length** makes the hits short or long. **Accents** says how much softer the other hits are, and **Swing** delays every
+   second step.
+4. **Bass** gives the lowest note a rhythm of its own, so that one chord plays the bass too. **Held** lets it sound
+   until you let go.
+
+**Spread evenly** puts a number of **Hits** over the **Steps** as evenly as it can: 3 over 8 is a tresillo. **Turn** begins any
+rhythm some steps later. For a rhythm of your own choose **Own steps**, set **Steps** and press the numbered
+buttons: each goes from **Off** to **Hit**, **Hold** and **Accent**. **Step** and **Feel** set how long one lasts.
+
+The steps count from the beginning of the song. Keys that you play live join a hit that already sounds, so you need not be
+exactly in time.
 
 ## Swing, or the feel of another clip
 

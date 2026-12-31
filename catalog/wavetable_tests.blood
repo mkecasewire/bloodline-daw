@@ -5,7 +5,7 @@ test "wavetable sounds have distinct names and cover all factory tables" {
     assert is_instrument(WAVETABLE) && !is_effect(WAVETABLE)
     assert WT_COUNT == param_count(WAVETABLE)
     let names: Vec<str> = []
-    let heard: [bool; 20] = [false; 20]
+    let heard: [u32; 33] = [0; 33]
     for i in 0..preset_count(WAVETABLE) {
         let .Some(p) = preset(WAVETABLE, i) else { assert false; return }
         assert p.name.len() > 0 && !names.contains(p.name)
@@ -13,11 +13,30 @@ test "wavetable sounds have distinct names and cover all factory tables" {
         for table in [WT_TABLE_A, WT_TABLE_B] {
             let id = p.values[table.to_u64()].to_u64()
             assert id < heard.len()
-            heard[id] = true
+            // None needs a recording.
+            assert id != WT_RECORDING.to_u64()
+            heard[id] += 1
         }
     }
-    for used in heard { assert used }
-    assert names.len() >= 30
+    for id in 0..heard.len() { assert heard[id] >= (if id > 20 { 2 } else { 1 }) || id == 20 }
+    assert names.len() == 75
+    // Songs and other lists know them by their places.
+    assert names[0] == "Deep current" && names[34] == "Swaying keys" && names[35] == "Vowel bass" && names[74] == "Rising wind"
     assert preset(WAVETABLE, preset_count(WAVETABLE)) is .None
     assert preset(WAVETABLE, std.u32.MAX) is .None
+}
+
+test "every sound has a group, and the new ones stand together by group" {
+    let known = ["Bass", "Lead", "Keys", "Pluck", "Pad", "Strings", "Brass", "Bells", "Voice", "Moving", "Effect", "Drums"]
+    let last = 0u64
+    for i in 0..preset_count(WAVETABLE) {
+        let .Some(at) = known.find_index({ x => x == wavetable_group(i) }) else { assert false; return }
+        if i >= WT_PRESET_COUNT { assert at >= last; last = at }
+    }
+    assert wavetable_group(preset_count(WAVETABLE)) == "" && wavetable_group(std.u32.MAX) == ""
+}
+
+test "the tables keep their numbers" {
+    for (i, name) in [(0u64, "Saw"), (19, "Air"), (20, "Recording"), (21, "Four vowels"), (32, "Plucked string")] { assert WT_TABLES[i] == name }
+    for index in [WT_TABLE_A, WT_TABLE_B] { assert param(WAVETABLE, index) is .Some(p) && p.max == (WT_TABLES.len() - 1).to_f64() && p.split == WT_RECORDING.to_f64() }
 }

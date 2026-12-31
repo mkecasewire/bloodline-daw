@@ -1140,7 +1140,7 @@ test('createFlacStorage decodes across a bounded parallel worker pool with error
   }
 })
 
-test('createAudio prefetches upcoming samples in parallel ahead of upload() without delaying the first sample', async () => {
+test('createAudio reads upcoming samples in parallel, and one that is ready does not wait for a slower one', async () => {
   const { createAudio } = await import('./audio.js')
   const OriginalAudioContext = globalThis.AudioContext
   const OriginalAudioWorkletNode = globalThis.AudioWorkletNode
@@ -1172,7 +1172,9 @@ test('createAudio prefetches upcoming samples in parallel ahead of upload() with
       nodeInstance = this
       this.port = {
         onmessage: null,
-        postMessage: (msg) => {
+        postMessage: (msg, transfer = []) => {
+          // As a real port does: what is handed over is empty from here on.
+          structuredClone(null, { transfer })
           if (msg.type === 'begin') {
             beganOrder.push(msg.id)
             queueMicrotask(() => this.port.onmessage?.({ data: { type: 'answer', ok: true } }))
@@ -1225,19 +1227,19 @@ test('createAudio prefetches upcoming samples in parallel ahead of upload() with
     assert.ok(startedOrder.length >= 2 && startedOrder.length <= 4, `expected bounded prefetch (got ${startedOrder.length})`)
     assert.ok(maxInFlightLoads <= 4, 'prefetch window must stay bounded')
 
-    // Finish sample 2 before sample 1: upload order must still begin with sample 1!
+    // Finish sample 2 before sample 1, both needed now: what is there goes first.
     const mk = () => ({ rate: 48000, channels: [new Float32Array(128), new Float32Array(128)] })
     if (resolvers.has(2)) resolvers.get(2)(mk())
     await new Promise((r) => setTimeout(r, 10))
-    assert.deepEqual(beganOrder, [], 'upload must wait for sample 1 before uploading sample 2')
+    assert.deepEqual(beganOrder, [2], 'sample 2 must not wait for sample 1')
 
-    // Resolve sample 1 -> upload begins with 1 then 2, and remaining samples prefetch in order.
+    // The remaining samples are read in order.
     for (let i = 1; i <= 6; i++) {
       while (!resolvers.has(i)) await new Promise((r) => setTimeout(r, 5))
       if (i !== 2) resolvers.get(i)(mk())
       await new Promise((r) => setTimeout(r, 10))
     }
-    assert.deepEqual(beganOrder, [1, 2, 3, 4, 5, 6], 'samples must upload in order')
+    assert.deepEqual(beganOrder, [2, 1, 3, 4, 5, 6], 'the rest must upload in order')
     assert.deepEqual(reports, [])
     assert.ok(nodeInstance)
   } finally {
