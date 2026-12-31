@@ -3865,6 +3865,8 @@ track keeps its clips, instrument, devices and lanes, so unfreezing brings back 
   Frozen, it needs neither. Only the whole of such a track can be bounced.
 - After the last clip an export plays on until the last point of an automation lane, at most 30 s, because automation stands
   still once the song stops.
+- A frozen track has one clip in the plan, as long as its render rings on. So `clips_end_s` of the export's settings says where
+  the song's own last clip ends, and an export or its stems end there or with the last sound above -100 dBFS, as without freezing.
 
 ## Sampled copies
 
