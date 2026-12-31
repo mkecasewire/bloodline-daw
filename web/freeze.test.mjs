@@ -515,6 +515,25 @@ test('an export fades the sides of the crossfader, by hand and along its lane', 
   assert(difference(led, mixed((i) => [1 - way(i), way(i)])) < -90, `the lane is ${difference(led, mixed((i) => [1 - way(i), way(i)]))} dB apart`)
 })
 
+test('an export has the automation of a linked fader on each of its tracks', async () => {
+  const app = song(false)
+  const json = app.json()
+  const tracks = json.project.tracks.filter(({ kind }) => kind === 0).map((track) => ({ ...track, group: 0, sends: [] }))
+  const id = json.project.next_id
+  const points = [{ beat: 0, value: 0 }, { beat: 4, value: 1.5 }]
+  const sounding = (more) => {
+    assert(app.load({ ...json, project: { ...json.project, tracks, next_id: id + 1, ...more } }), 'the app refused the song')
+    return listen(app)
+  }
+  // The same lane on the volume of every track, which are all at one level.
+  const level = tracks[0].gain
+  const linked = await sounding({ tracks: tracks.map((track) => ({ ...track, gain: level })), links: [{ id, name: 'All', colour: 0, tracks: tracks.map((track) => track.id) }], main_lanes: [{ target: id, param: 0, points }] })
+  const lanes = [{ target: 0, param: 0, points: points.map((x) => ({ ...x, value: x.value * level })) }]
+  const single = await sounding({ tracks: tracks.map((track) => ({ ...track, lanes })) })
+  assert(linked.sides[0].some((x) => Math.abs(x) > 0.01), 'nothing is heard')
+  assert(difference(linked, single) < -90, `they are ${difference(linked, single)} dB apart`)
+})
+
 test('a frozen group with sides in it sounds as it did, and still fades', async () => {
   const app = song(false)
   const json = app.json()
