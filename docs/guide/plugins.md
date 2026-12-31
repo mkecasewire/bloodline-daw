@@ -1,4 +1,4 @@
-# Use VST3 plugins
+# Use VST3 and CLAP plugins
 
 [First song and guide index](README.md) · [Mixing](mixing.md) · [Instruments](instruments.md)
 
@@ -51,6 +51,14 @@ There is no download for Linux either. The folder `companion` of Bloodline's sou
 open **Preferences**, **Plugins** in Bloodline and click **Look again**. Then go on with **Show a code** above.
 
 It looks for plugins in `~/.vst3`, `/usr/lib/vst3` and `/usr/local/lib/vst3`, and opens their windows. Only plugins made for Linux run.
+
+## CLAP plugins
+
+On Linux the companion also runs CLAP plugins. They stand in the same list as VST3 plugins, with **CLAP** or **VST3** beside each name, and work the same way.
+It finds them in `.clap` in your home folder, in `/usr/lib/clap` and in `/usr/local/lib/clap`. Click **Look for new plugins** after you have installed one.
+
+If a plugin is there as both, choose either. The song keeps the one you chose, and its settings do not fit the other. While a song plays, the
+knobs in the window of a CLAP plugin move a little ahead of what you hear. CLAP plugins do not run on Windows and Mac yet.
 
 ## Open a song with plugins
 

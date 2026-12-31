@@ -1,0 +1,216 @@
+/// Drives "Find similar" with the real buttons and keys, in the place of the host.
+namespace app;
+
+// Answers the search that was asked for last.
+// The down arrow is 63233.
+priv fn similar_answer(mut r: Rig, words: [f64]) -> bool {
+    let turn = [x.1 for x in r.m.effects if x.0 == FIND_SIMILAR]
+    r.m.effects.clear()
+    let ok = !turn.is_empty() && r.m.similar_found(turn[turn.len() - 1].to_u32(), words)
+    if r.m.next_waits() { r.m.choose_similar(0) }
+    r.redraw()
+    ok
+}
+
+// Hands over the recording of the sound that a pad waits for.
+priv fn similar_bring(mut r: Rig, name: str) -> u32 {
+    let wish = [w.id for w in r.m.builtin.wishes if w.goal is .Similar]
+    assert wish.len() == 1
+    let id = sample(mut r.m, name, 0.5)
+    assert r.m.builtin_made(wish[0], id)
+    r.redraw()
+    id
+}
+
+priv fn tried_sample(r: Rig) -> u32 { pads_device(r).samples[(2 * catalog.PAD_LAYERS).to_u64()] }
+
+// The project as it is stored now.
+priv fn similar_stored(r: Rig) -> session.Project {
+    let then = session.Session.new()
+    let saved = r.m.saved()
+    assert (try { then.load(std.bytes.of_str(saved))?; true } catch { session.LoadError { .. } => false })
+    then.project().to_owned()
+}
+
+test "a right click on a sound finds the nearest, the arrow keys play them, and more like this goes on from there" {
+    let r = packs()
+    search(mut r, "round kick")
+    let (x, y) = centre(r.control("Round Kick"))
+    r.send(3, 0, x, y)
+    r.send(4, 2, x, y)
+    r.m.menu = .None
+    r.m.sound_context(0, 60.0, 200.0)
+    r.redraw()
+    r.press_button("Find similar…")
+    assert r.m.menu is .Similar && r.m.similar_ask().contains("\"sound\":0")
+    assert similar_answer(mut r, [600.0, 700.0, 1.0, 5.0, 1.0, own_file(1).to_f64()])
+    assert r.controls("Zoom").len() == 1
+    r.key(0, 63233.0)
+    assert r.m.preview.sound == .Some(5) && r.m.preview.playing && asks(mut r, HEAR_BUILTIN).len() == 1
+    r.key(0, 63233.0)
+    assert r.m.preview.sound == .Some(1)
+    r.key(0, 63233.0)
+    assert r.m.preview.sound == .Some(own_file(1))
+    r.press_button("More like this")
+    assert r.m.similar.name == "Zoom" && r.m.similar_ask().contains("\"sound\":${own_file(1)}")
+    r.key(0, 27.0)
+    assert r.m.menu is .None && !r.m.preview.playing && r.m.preview.sound == .Some(0) && r.m.similar_ask().is_empty()
+}
+
+test "try the next one swaps the sound of the pad while the beat plays, and all of it is one undo step" {
+    let r = pads_rig(1280.0, 720.0)
+    r.press_button("Pad 3")
+    r.m.place(1.0, true)
+    let (before, stored) = (r.m.song.project().to_owned(), similar_stored(r))
+    r.press_button("Edit…")
+    r.press_button("Try the next one")
+    // A drum without a recording is played once by the host.
+    assert r.m.menu is .Similar && r.m.similar_ask().contains("\"plan\":[")
+    // The snares come first, as the pad is named "Snare".
+    let first_id = r.m.similar_ask().split("\"id\":\"")[1].split("\"")[0]
+    assert sounds.SOUNDS.any({ s => s.id == first_id && s.category == sounds.Category.Snare })
+    assert similar_answer(mut r, [2.0, 700.0, 0.0, 9.0]) && r.m.builtin.wishes.is_empty()
+    assert r.m.similar_found(r.m.similar.turn, [600.0, 700.0, 0.0, 5.0, 1.0, 7.0])
+    if r.m.next_waits() { r.m.choose_similar(0) }
+    let first = similar_bring(mut r, "First")
+    assert tried_sample(r) == first && r.m.clock.playing && !r.m.preview.playing
+    // Nearer sounds that are found later do not move the one that plays.
+    assert r.m.similar_found(r.m.similar.turn, [700.0, 700.0, 1.0, 8.0, 5.0, 1.0]) && r.m.similar.found == [5, 8, 1]
+    r.redraw()
+    r.press_button("Try the next one")
+    let second = similar_bring(mut r, "Second")
+    assert tried_sample(r) == second && r.m.song.sample(first).is_none() && r.m.clock.playing
+    // Nothing is stored before it is kept.
+    assert similar_stored(r) == stored
+    r.press_button("Keep it")
+    assert r.m.menu is .None && tried_sample(r) == second && !r.m.song.in_gesture() && r.m.clock.playing
+    r.key(CTRL, 122.0)
+    assert r.m.song.project() == before
+}
+
+test "cancel, undo and another song give the pad its sound back" {
+    let r = pads_rig(1280.0, 720.0)
+    r.press_button("Pad 3")
+    let before = r.m.song.project().to_owned()
+    for how in 0..3u64 {
+        r.m.effects.clear()
+        r.press_button("Edit…")
+        r.press_button("Find similar…")
+        assert similar_answer(mut r, [700.0, 700.0, 1.0, 5.0, 1.0])
+        r.key(0, 63233.0)
+        // While the song rests, the sound is heard by itself.
+        assert r.m.preview.playing
+        let tried = similar_bring(mut r, "Tried")
+        assert tried_sample(r) == tried
+        if how == 0 { r.press_button("Cancel") } else if how == 1 { r.key(CTRL, 122.0) } else { r.m.close_similar() }
+        assert r.m.menu is .None && !r.m.similar.open
+        assert r.m.song.project() == before
+        assert r.m.song.sample(tried).is_none()
+        assert asks(mut r, FIND_SIMILAR).contains(0.0)
+        r.redraw()
+    }
+}
+
+test "keeping a sound that is still being made waits for it" {
+    let r = pads_rig(1280.0, 720.0)
+    r.press_button("Pad 3")
+    r.press_button("Edit…")
+    r.press_button("Find similar…")
+    assert similar_answer(mut r, [700.0, 700.0, 1.0, 5.0, 1.0])
+    r.key(0, 63233.0)
+    r.press_button("Keep it")
+    assert r.m.menu is .Similar
+    let made = similar_bring(mut r, "Late")
+    assert r.m.menu is .None && tried_sample(r) == made && !r.m.song.in_gesture()
+}
+
+test "the played part of a clip is compared, and the chosen sound comes into the song" {
+    let r = Rig.new()
+    let c = r.m.song.project().clips[0].clone()
+    r.m.picked = [c.id]
+    r.m.menu = .Lane { x: 400.0, y: 200.0 }
+    r.redraw()
+    r.press_button("Sound")
+    r.press_button("Find similar…")
+    assert r.m.similar_ask().contains("\"sample\":${c.sample}") && r.m.similar.pad.is_none()
+    // Damaged and late news change nothing.
+    let turn = r.m.similar.turn
+    assert !r.m.similar_found(turn, [std.f64.NAN, 1.0, 1.0]) && !r.m.similar_found(turn + 1, [1.0, 1.0, 1.0])
+    assert similar_answer(mut r, [700.0, 700.0, 1.0, 1.0e9, 5.0]) && r.m.similar.found == [5]
+    r.press_button(r.m.sound_title(5))
+    r.key(0, 13.0)
+    assert r.m.menu is .None
+    assert r.m.builtin.wishes.len() == 1
+    assert r.m.builtin.wishes[0].goal is .Lane { .. }
+}
+
+test "a search that fails ends, and the list fits small windows" {
+    let r = pads_rig(1024.0, 480.0)
+    r.press_button("Pad 3")
+    r.press_button("Edit…")
+    r.press_button("Find similar…")
+    let words: Vec<f64> = [700.0, 700.0, 1.0]
+    for i in 0..30 { words.push(i.to_f64()) }
+    assert similar_answer(mut r, words)
+    for _ in 0..30 { r.key(0, 63233.0) }
+    assert r.m.similar.at == .Some(29) && r.controls(r.m.sound_title(29)).len() == 1
+    let (_, y, _, h) = r.control("Keep it")
+    assert y + h <= 480.0
+    r.press_button("More like this")
+    assert similar_answer(mut r, []) && !r.m.similar.searching && r.m.similar_state() == "Nothing similar was found."
+}
+
+test "a fader of a controller gives the pad its sound back and is the only change" {
+    let r = pads_rig(1280.0, 720.0)
+    r.press_button("Pad 3")
+    let track = r.m.song.project().tracks[0].id
+    let was = tried_sample(r)
+    for come in [true, false] {
+        let gain = r.m.song.project().tracks[0].gain
+        r.press_button("Edit…")
+        r.press_button("Find similar…")
+        assert similar_answer(mut r, [700.0, 700.0, 1.0, 5.0, 1.0])
+        r.key(0, 63233.0)
+        // The second time the sound is still being made.
+        if come { let _ = similar_bring(mut r, "Tried") }
+        assert r.m.control_gesture(0, 1, track, 0.0) && r.m.control_gesture(1, 1, track, if come { 0.3 } else { 0.5 }) && r.m.control_gesture(2, 1, track, 0.0)
+        r.redraw()
+        assert !r.m.similar.open && r.m.builtin.wishes.is_empty() && tried_sample(r) == was
+        let moved = r.m.song.project().tracks[0].gain
+        assert moved != gain
+        r.m.close_similar()
+        assert r.m.song.project().tracks[0].gain == moved
+        assert r.m.song.undo() && r.m.song.project().tracks[0].gain == gain && tried_sample(r) == was
+        assert r.m.song.redo()
+        r.redraw()
+    }
+}
+
+test "a sound that cannot be read is not kept, and can be tried again" {
+    let r = pads_rig(1280.0, 720.0)
+    r.press_button("Pad 3")
+    let before = r.m.song.project().to_owned()
+    r.press_button("Edit…")
+    r.press_button("Find similar…")
+    assert similar_answer(mut r, [700.0, 700.0, 1.0, 5.0, 1.0])
+    // The first one of all fails: nothing is chosen, so nothing can be kept.
+    r.key(0, 63233.0)
+    assert r.m.builtin_made([w.id for w in r.m.builtin.wishes if w.goal is .Similar][0], 0)
+    r.redraw()
+    assert r.m.similar.at.is_none() && r.m.song.project() == before
+    r.key(0, 63233.0)
+    let good = similar_bring(mut r, "Good")
+    // The next one fails while "Keep it" waits for it: the one on the pad is the chosen one again.
+    r.key(0, 63233.0)
+    r.press_button("Keep it")
+    assert r.m.builtin_made([w.id for w in r.m.builtin.wishes if w.goal is .Similar][0], 0)
+    r.redraw()
+    assert r.m.menu is .Similar && r.m.similar.at == .Some(0) && tried_sample(r) == good && r.m.trying_similar()
+    // It is asked for again.
+    r.key(0, 63233.0)
+    assert r.m.similar.at == .Some(1)
+    let second = similar_bring(mut r, "Second")
+    r.press_button("Keep it")
+    assert tried_sample(r) == second && !r.m.song.in_gesture()
+    assert r.m.song.undo() && r.m.song.project() == before
+}
