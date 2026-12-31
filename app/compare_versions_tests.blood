@@ -54,9 +54,9 @@ test "a clip that was muted or is heard again is told" {
     let r = Rig.new()
     let ids = [c.id for c in r.m.song.project().clips]
     let saved = r.m.song.save()
-    assert r.m.song.set_clip_mute([ids[0]], true) && since(r, saved) == "Changed on “A”: 1 clip: “loop” at 1.1.1 (muted)."
+    assert r.m.song.set_clip_mute([ids[0]], true) && since(r, saved) == "Changed on “A”: 1 clip: “loop” at 1.1.1 (now muted)."
     let muted = r.m.song.save()
-    assert r.m.song.set_clip_mute([ids[0]], false) && since(r, muted) == "Changed on “A”: 1 clip: “loop” at 1.1.1 (heard again)."
+    assert r.m.song.set_clip_mute([ids[0]], false) && since(r, muted) == "Changed on “A”: 1 clip: “loop” at 1.1.1 (no longer muted)."
 }
 
 test "time signatures, chords and kept mixes are compared" {
@@ -81,6 +81,20 @@ test "lyrics and the chords above them are compared" {
     assert said.len() == 1 && said[0].place == .Some((16.0, 16.0))
     assert r.m.song.set_lyrics([session.LyricLine { text: "Sing it", ..line.clone() }]) && since(r, with_words) == "The lyrics are different."
     assert r.m.song.set_lyrics([session.LyricLine { beat: .Some(20.0), ..line.clone() }]) && since(r, with_words) == "Lines of the lyrics begin at other times."
+}
+
+test "muted and boxed clips, to-do notes and credits are compared" {
+    let r = Rig.new()
+    let clips = [c.id for c in r.m.song.project().clips if c.track == r.m.song.project().tracks[0].id]
+    let saved = r.m.song.save()
+    assert r.m.song.set_clip_mute([clips[0]], true)
+    assert since(r, saved) == "Changed on “A”: 1 clip: “loop” at 1.1.1 (now muted)."
+    assert r.m.song.undo() && r.m.song.box_clips(clips, "Verse").is_some()
+    assert since(r, saved).contains("(box)")
+    assert r.m.song.undo() && r.m.song.add_to_dos([(4.0, "Louder here")]).is_some()
+    assert since(r, saved) == "The to-do notes are different."
+    assert r.m.song.undo() && r.m.song.set_credits(session.Credits { artist: "Ann" })
+    assert since(r, saved) == "The credits are different."
 }
 
 test "many clips are counted" {

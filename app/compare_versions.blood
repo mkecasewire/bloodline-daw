@@ -241,9 +241,10 @@ priv fn clip_words(then: session.Session, now: session.Session, a: session.Clip,
     if a.gain != b.gain || a.line != b.line { out.push("level") }
     if a.stretch_mode != b.stretch_mode { out.push("way of stretching") }
     if a.curve_in != b.curve_in || a.curve_out != b.curve_out || a.fade_in != b.fade_in || a.fade_out != b.fade_out || a.cross_in != b.cross_in || a.cross_out != b.cross_out { out.push("fades") }
-    if a.mute != b.mute { out.push(if b.mute.is_some() { "muted" } else { "heard again" }) }
     if a.name != b.name { out.push("name") }
     if a.colour != b.colour { out.push("colour") }
+    if a.mute != b.mute { out.push(if b.mute ?? false { "now muted" } else { "no longer muted" }) }
+    if a.boxed != b.boxed { out.push("box") }
     out
 }
 
@@ -383,4 +384,6 @@ priv fn tell_settings(mut out: Telling, then: session.Session, now: session.Sess
     if a.video != b.video { out.push(if a.video.is_none() { "The song now has a video." } else if b.video.is_none() { "The song no longer has a video." } else { "The song has another video, or it starts at another place." }) }
     if a.throws != b.throws { out.push("Notes that play by chance fall differently.") }
     if then.notepad() != now.notepad() { out.push("The notes about the song are different.") }
+    if a.to_dos != b.to_dos { out.push("The to-do notes are different.") }
+    if a.credits != b.credits { out.push("The credits are different.") }
 }

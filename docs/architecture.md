@@ -317,6 +317,7 @@ Songs from before have 4 settings, or 13 with eight sliders; the count is what t
 - Since version 131 a sample may have `covers`: the recording it was made from, where it begins in that one, and the places that are covered; see
   `session/covers.blood`. They belong to the audio, so undo leaves them alone and brings back the recording that has none. An original stays while a
   recording that was made from it is used. Tracks that are sent as a file leave originals and places out, so that nobody gets what was covered.
+  If another clip on them plays the original, it does go along, and the page says so.
 - Version 50 has more settings for Synth, FM and Wavetable, at the end and at rest. `fill_instrument` adds them to older songs and saved sounds.
 - Since version 83 a cell can have `launch` settings for mode, timing and legato. Follow action 8 plays again and 9 through 72 jump to rows 1 through 64.
 - Since version 74 a sample may have `beats`: the parts of the recording whose beats a person corrected, each with its first and last second,

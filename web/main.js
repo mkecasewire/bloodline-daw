@@ -32,7 +32,7 @@ import { registerEdits } from './edits-worker.js'
 import { givePencil } from './pencil.js'
 import { clipSpectrum } from './clip-spectrum.js'
 import { paintView } from './paint-view.js'
-import { addTracks, packTracks, unpackTracks } from './exchange.js'
+import { addTracks, packTracks, uncovered, unpackTracks } from './exchange.js'
 import { connectFolders } from './folders.js'
 import { createFlacStorage } from './flac-storage.js'
 import { createFreezer } from './freeze.js'
@@ -5294,6 +5294,7 @@ function tracksJson() {
 
 function sendTracks() {
   const json = tracksJson()
+  const bare = uncovered(json, projectJson(ui.handle))
   const heard = songAudio()
   enqueue(async () => {
     let done = ''
@@ -5306,6 +5307,7 @@ function sendTracks() {
       const name = `${fileTitle(tracks.length === 1 ? tracks[0].name : `${song} tracks`)}.bloodtracks`
       download(file, name)
       if (missing.length) show(`${files(missing.length)} missing from storage could not be put into ${name}.`)
+      if (bare.length) show(`${name} also holds ${bare.map((x) => `“${x}”`).join(', ')} with nothing covered, because another clip on these tracks plays it. Whoever gets the file can hear what you covered.`)
       done = `Saved ${tracks.length === 1 ? '1 track' : `${tracks.length} tracks`} to ${name}. Your friend can add it with “Add tracks from a file…”.`
     } finally {
       heard.done()
