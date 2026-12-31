@@ -17,6 +17,22 @@ try things on. **Delete…** asks first, and you can't undo it. The song you use
 **New project**, **Project › Load the demo song**, **Open file** and the imports from Ableton and REAPER
 start a new song. The one you had open stays in the list.
 
+## Try a variant
+
+Try a new chorus without losing the first one. Click **Variants** at the top of a wide window,
+or open **Earlier versions…** and click **Try a variant…**. Give the new variant a short name
+and click **Try a variant**. Your first arrangement stays under **Original**. Make your changes
+in the new one. Up to four variants share the recordings in this browser.
+
+- **Switch** saves your edits and opens the other variant at the same time in the song. If the
+  song was playing, it resumes after a short pause. Switching clears the undo history.
+- **What is different** lists changed tracks and the bars where changed clips start.
+- **Take tracks…** opens the [track chooser](sharing.md). Choose the tracks to add as copies.
+- **Keep this one** asks before moving the others to **Earlier versions…**, where you can restore them.
+
+**Back up all songs…** includes each other variant as a separate song with its recordings.
+They come back as independent songs. **Save a copy** includes only the open variant.
+
 ## Back up all songs
 
 Open the project menu and choose **Project › Back up all songs…**, then **Back up**. You get one
