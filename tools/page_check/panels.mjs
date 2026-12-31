@@ -110,6 +110,7 @@ export const PANELS = [
   panel('pack of loops', 'Pack of loops to give away…'),
   panel('undo steps', 'Undo steps…'),
   panel('tidy up', 'Tidy up…'),
+  { name: 'tracks of one song', open: [{ recordings: ['Night Kick.wav', 'Night Bass.wav', 'Night Pad L.wav', 'Night Pad R.wav', 'Night Voice.wav'] }, { run: 'new Promise((done) => setTimeout(done, 3000))' }, 'Open files as the tracks of one song…'], after: [] },
   { name: 'check the notes', open: [notes, 'Edit notes', { press: 'n' }, ...Array(15).fill({ press: 'ArrowDown', modifiers: 2 }), 'Check the notes…'], after: Array(16).fill(undo) },
   panel('key of the song', 'Key of the song…'),
   { name: 'notes from', open: [notes, 'Add a layer', { press: 'Escape' }, 'Notes from…'], after: [undo] },
