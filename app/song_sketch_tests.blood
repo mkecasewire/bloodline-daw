@@ -116,8 +116,30 @@ test "a recording in another song may have the same id as the riser" {
     write_it(mut r)
     let other = loop_rig(5)
     let id = sample(mut other.m, "Unused recording", 1.0)
-    assert r.m.sketch_samples.contains(id)
+    command(mut r.m, .Undo)
+    assert r.m.song.made_undone().contains(id)
     assert r.m.load(other.m.song.save())
     r.redraw()
     assert r.m.files.contains(id) && r.m.song.sample(id).is_some()
+}
+
+test "the riser of a sketch that was taken back stays out of the files after a reload, and a person's own recording stays in" {
+    let r = sketch_rig()
+    let own = sample(mut r.m, "Unused recording", 1.0)
+    r.redraw()
+    let before = r.m.files.clone()
+    assert before.contains(own)
+    write_it(mut r)
+    r.redraw()
+    let with = r.m.files.clone()
+    command(mut r.m, .Undo)
+    let ids = [s.id for s in r.m.song.samples()]
+    let (song, steps) = (r.m.saved_apart(), r.m.saved_steps())
+    let again = loop_rig(5)
+    assert again.m.load(song)
+    assert again.m.song.load_steps(std.bytes.of_str(steps), ids) > 0
+    again.redraw()
+    assert again.m.files == before
+    command(mut again.m, .Redo); again.redraw()
+    assert again.m.files == with
 }

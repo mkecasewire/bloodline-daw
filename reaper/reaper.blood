@@ -18,6 +18,8 @@ pub struct Set {
     pub meters: Vec<(f64, (u32, u32))> = []
     pub numerator: u32 = 4
     pub denominator: u32 = 4
+    /// The number of the first bar, 1 in most projects.
+    pub first_bar: i64 = 1
     pub loop_on: bool = false
     pub loop_start: f64 = 0.0
     pub loop_end: f64 = 0.0
@@ -187,6 +189,12 @@ priv fn project_line(mut r: Reader, f: [str]) fails { Refused } {
             r.set.bpm = bpm
             r.set.numerator = n
             r.set.denominator = d
+        }
+        // The time and the bar that the ruler begins with. The bar is written as the difference to 1.
+        "PROJOFFS" => if f.len() > 2 {
+            let by = number(f, 2)?
+            if by.abs() > 1.0e6 || by != std.f64.round(by) { fail refuse("invalid number of the first measure") }
+            r.set.first_bar = 1 + by.to_i64()
         }
         "LOOP" => r.set.loop_on = whole(f, 1)? != 0
         "SELECTION" | "SELECTION2" => {

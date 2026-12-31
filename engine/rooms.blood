@@ -17,6 +17,7 @@ priv fn prepare_capture(mut d: fx.Device, id: u32, samples: [Sample]) -> bool {
 }
 
 fn Engine.room_changed(mut e: Engine, id: u32) {
+    e.warm_work = true
     for unit in mut e.units {
         if unit.device.amp_capture_changed(id) { e.room_work = true }
         for job in mut unit.room {

@@ -121,7 +121,7 @@ export function createReferences({ pickFile, decode, measure, monitor, position,
     reset()
   }
 
-  async function perform(arg) {
+  async function perform(arg, dropped) {
     if (arg === 9) return reset()
     if (busy) return display('Wait for the song to load.')
     if (blind) {
@@ -142,7 +142,7 @@ export function createReferences({ pickFile, decode, measure, monitor, position,
     let note = ''
     try {
       // Open the picker during the gesture, before waiting for storage.
-      const files = arg === 1 ? await pickFile(true) : null
+      const files = arg === 1 ? dropped ?? await pickFile(true) : null
       songs ??= await store().catch(() => [])
       if (request !== generation) return
       if (stale || arg === 0) {

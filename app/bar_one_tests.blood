@@ -75,3 +75,69 @@ test "the time of the video begins at ten hours, as shown and as typed" {
     type_place(mut r, .FilmClock, "ten")
     assert r.m.notice == "Type hours, minutes, seconds and frames, such as 10:00:00:00." && r.m.film_clock(0.0) == "10:00:00:00"
 }
+
+// A song in 3/4 and then 7/8 with notes from `first` on, whose third bar is bar 1. A part begins there, and one later.
+priv fn counted_song(first: f64) -> Model {
+    let m = Model.new(1280.0, 800.0)
+    assert m.song.set_time([.{ beat: 0.0, bpm: 120.0 }], [.{ bar: 0, beats: 3 }, .{ bar: 1, beats: 7, value: 8 }])
+    let track = m.song.add_track("Lead") ?? 0
+    assert m.song.set_instrument(track, catalog.SYNTH).is_some() && m.song.call_bar_one(2)
+    assert m.song.add_note_clip(track, "Lead", first, 8.0, [notes.Note { start: 0.0, length: 1.0, pitch: 60, velocity: 0.8 }]).is_some()
+    assert m.song.add_marker(6.5, "Verse").is_some() && m.song.add_marker(10.0, "Chorus").is_some()
+    m
+}
+
+priv fn counts_the_same(a: Model, b: Model) -> bool {
+    a.bars() == b.bars() && [(x.beat, x.name.clone()) for x in a.song.project().markers] == [(x.beat, x.name.clone()) for x in b.song.project().markers]
+}
+
+test "bar 1 goes to REAPER as a number and comes back" {
+    let m = counted_song(2.0)
+    m.on_reaper_save(.Instruments)
+    m.on_reaper_save(.Start)
+    m.reaper_save_plan()
+    let text = m.reaper_save_text()
+    assert text.contains("PROJOFFS 0 -2 0\n")
+    for (file, same) in [(text.clone(), true), (text.replace("PROJOFFS 0 -2 0", "PROJOFFS 0 4 0"), false)] {
+        let n = Model.new(1280.0, 800.0)
+        assert n.open_reaper("Song", std.bytes.of_str(file))
+        let .Some(x) = std.mem.replace(mut n.reaper, .None) else { assert false; return }
+        x.importing = true
+        n.reaper = .Some(x)
+        assert n.build_reaper([]) && counts_the_same(m, n) == same && n.bars().one() == if same { 2 } else { 0 }
+    }
+}
+
+test "bar 1 goes to a DAWproject as a marker and comes back" {
+    let m = counted_song(2.0)
+    let xml = m.export_dawproject_xml()
+    assert xml.contains("name=\"Bar 1: Verse\"") && m.export_dawproject_plan().contains("bar 1 is bar 3 there")
+    let n = Model.new(1280.0, 800.0)
+    assert n.open_dawproject("Song", std.bytes.of_str(xml))
+    let .Some(x) = std.mem.replace(mut n.dawproject, .None) else { assert false; return }
+    x.importing = true
+    n.dawproject = .Some(x)
+    assert n.build_dawproject([]) && counts_the_same(m, n)
+}
+
+test "bar 1 goes to a MIDI file as a marker and comes back, but leaves a song with clips alone" {
+    let m = counted_song(2.0)
+    m.export_midi(.Song)
+    let file = m.midi_file.clone()
+    let n = Model.new(1280.0, 800.0)
+    assert n.import_midi("Song.mid", file, -1.0, -1.0) && n.bars() == m.bars() && n.song.project().markers.is_empty()
+    let other = counted_song(2.0)
+    assert other.song.call_bar_one(0) && other.import_midi("Song.mid", file, -1.0, -1.0) && other.bars().one() == 0
+}
+
+test "sheet music begins with bar 1, or with the upbeat before it" {
+    for (first, number) in [(3.5f64, "0"), (6.5, "1"), (20.0, "1")] {
+        let m = counted_song(first)
+        m.export_sheet(.Song)
+        assert m.sheet_file.split("<measure number=")[1].starts_with("\"$number\">")
+    }
+    // The viewer plays along at the time of the song: 3.25 seconds until bar 1.
+    let m = counted_song(6.5)
+    m.show_sheet()
+    assert m.sheet_file.contains("\"first\":1") && m.sheet_file.contains("3.25")
+}

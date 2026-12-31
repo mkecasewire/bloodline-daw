@@ -697,9 +697,11 @@ pub fn app_clip_replace(handle: u64, clip: u32, sample: u32, offset_s: f64, dur_
     let done = if s.model.menu is .Beats { place_straight(mut s.model, clip, sample, offset_s, dur_s) }
         else { take_result(mut s.model, clip, sample, offset_s, dur_s) }
     if !done { return false }
-    if next_part(mut s.model) { s.model.stale = true; return true }
+    if next_part(mut s.model) || next_quick(mut s.model) { s.model.stale = true; return true }
     let cleaned = s.model.menu is .Cleanup
+    let said = last_words(s.model)
     close_tool(mut s.model)
+    if !said.is_empty() { s.model.notice = said }
     if cleaned { rest_cleanup(mut s.model) }
     // Tracks that are edited together have a recording each.
     let _ = s.model.next_cut()
