@@ -5,6 +5,7 @@ import { createAppearance } from './appearance.js'
 import { header, padded } from './backup.js'
 import { createControls } from './controls.js'
 import { LANGUAGES, openLanguage } from './i18n.js'
+import { setNoteNames } from './note-names.js'
 import { openSettings } from './settings.js'
 import { bringSettings, collectSettings, compare, lostKeys, readSettings, writeSettings } from './settings-file.js'
 import { instantiate, lend, pull } from './wasm.js'
@@ -27,6 +28,7 @@ async function computer(t, kept = {}, lists = {}) {
   const host = {
     x, handle, settings, storage, controls, appearance, listenForKeys() {},
     useLanguage: (code) => language.set(code),
+    useNotes: (code) => setNoteNames(settings, code),
     usePluginTags: (tags) => lend(x, [new TextEncoder().encode(JSON.stringify(tags))], (ptr, n) => x.app_use_plugin_tags(handle, ptr, n)),
     useFingers: (mode) => settings.set('midiFingers', mode),
   }
@@ -36,7 +38,7 @@ async function computer(t, kept = {}, lists = {}) {
 
 const mine = {
   shortcuts: 'Split clips\tCtrl+Shift+Y\n!set live\n!playing',
-  theme: 'dark', ownTheme: 'bloodline-theme-1:dark:101418:-5:ff8800:334455:60', size: 120, motion: 'less', language: 6,
+  theme: 'dark', ownTheme: 'bloodline-theme-1:dark:101418:-5:ff8800:334455:60', size: 120, motion: 'less', language: 6, notes: 3,
   notesHeight: 333, instrumentHeight: 222, carryLanes: false, explain: false, panelKeys: false, ruler: 1,
   sounds: JSON.stringify({ stars: [5, 1e15 + 7], used: [3, 1e15 + 7] }),
   pluginTags: { entries: [{ id: 'ABC', tags: 'warm', star: true, hidden: false }], recent: ['ABC'] },

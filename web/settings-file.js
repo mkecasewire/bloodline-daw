@@ -1,6 +1,7 @@
 // A person's settings in one file, to take along to another computer: a tar archive like that of a backup. What is in it comes
 // from anybody. See "A file of settings" in docs/architecture.md.
 import { isOwnTheme, MOTION, READY_OWN_KEYS, SIZES, THEMES } from './appearance.js'
+import { NOTE_CHOICES } from './note-names.js'
 import { header, padded, tarEntry } from './backup.js'
 import { crcUpdate } from './bundle.js'
 import { MODES, parseKnobs } from './follow-knobs.js'
@@ -97,6 +98,7 @@ export const PARTS = [
   { id: 'look', name: 'Colours, size and language', values: {
     theme: ['the theme', oneOf(THEMES)], ownTheme: ['your own colours', (value) => (value === '' || isOwnTheme(value) ? value : undefined)],
     size: ['the size', oneOf(SIZES)], motion: ['movement', oneOf(MOTION)], language: ['the language', oneOf(LANGUAGES.map(({ code }) => code))],
+    notes: ['the names of notes', oneOf(NOTE_CHOICES)],
   } },
   { id: 'work', name: 'Heights of the editors, ruler and explanations', values: {
     notesHeight: ['the height of the note editor', height], instrumentHeight: ['the height of instruments', height],
@@ -327,6 +329,7 @@ export function collectSettings({ settings, storage, controls }) {
     size: settings.get('size') ?? 100,
     motion: settings.get('motion') ?? 'computer',
     language: settings.get('language') ?? 0,
+    notes: settings.get('notes') ?? 1,
     sounds: marks?.stars.length || marks?.used.length ? marks : undefined,
     pluginTags: settings.get('pluginTags')?.entries?.length ? settings.get('pluginTags') : undefined,
     controllers: controls.takeAlong(),
@@ -341,7 +344,7 @@ export const lostKeys = (x, handle, text) => decode(lend(x, [encode(text)], (fro
 
 /**
  * Takes parts of a file in place of what is here, and stores them. `host` has what `collectSettings` needs, the app as `x` and
- * `handle`, `appearance`, and `useLanguage(code)`, `usePluginTags(tags)`, `useFingers(mode)` and `listenForKeys()`. Returns what went wrong, as sentences.
+ * `handle`, `appearance`, and `useLanguage(code)`, `useNotes(code)`, `usePluginTags(tags)`, `useFingers(mode)` and `listenForKeys()`. Returns what went wrong, as sentences.
  */
 export function bringSettings(parts, host) {
   const { settings, storage, x, handle, appearance, controls } = host
@@ -363,6 +366,7 @@ export function bringSettings(parts, host) {
     size: (percent) => appearance.useSize(percent),
     motion: (name) => appearance.useMotion(MOTION.indexOf(name)),
     language: (code) => host.useLanguage(code),
+    notes: (code) => host.useNotes(code),
     notesHeight: (value) => void settings.set('notesHeight', x.app_notes_height(handle, value)),
     instrumentHeight: (value) => void settings.set('instrumentHeight', x.app_instrument_height(handle, value)),
     carryLanes: (on) => void settings.set('carryLanes', !!x.app_carry(handle, on ? 1 : 0)),

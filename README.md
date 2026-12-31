@@ -226,6 +226,7 @@ Click the small keys beside **FX** on a track to open its instrument. Click the 
 | **Synth**, **FM synth**, **Wavetable** | Basses, leads and pads. All three have unison, glide and LFOs. |
 | **Phase synth**, **Harmonics** | Glassy keys, hollow basses and sounds that change slowly |
 | **Bass line** | Sliding, squelching basses |
+| **Piano** | Grands and uprights with pedals, a lid and felt, made by calculation |
 | **Organ**, **Electric piano**, **Strings** | Keys, and plucked or struck sounds |
 | **Struck** | Bells, bars, bowls, glass and plates |
 | **Accordion** | Accordion, harmonica and melodica |

@@ -1,9 +1,11 @@
 namespace catalog
 
 test "instrument names and recording slots follow the saved codes" {
-    assert INSTRUMENTS == [101u32, 102, 103, 104, 105, 106, 107, 108, 109, 110, 112, 113, 114, 115, 116, 117, 118, 119, 120, 121, 122, 123, 124, 125, 126, 127, 128]
+    assert INSTRUMENTS == [101u32, 102, 103, 104, 105, 106, 107, 108, 109, 110, 112, 113, 114, 115, 116, 117, 118, 119, 120, 121, 122, 123, 124, 125, 126, 127, 128, 129]
     assert DRIP == 125 && kind_name(DRIP) == .Some("Drip Synth") && sample_count(DRIP) == 0
     assert param_count(DRIP) == 22 && preset_count(DRIP) == 377
+    assert PIANOFORTE == 129 && kind_name(PIANOFORTE) == .Some("Piano") && sample_count(PIANOFORTE) == 0
+    assert param_count(PIANOFORTE) == 18 && preset_count(PIANOFORTE) == 18
     assert VECTOR == 128 && kind_name(VECTOR) == .Some("Four sounds") && sample_count(VECTOR) == 0
     assert param_count(VECTOR) == 54 && preset_count(VECTOR) == 28
     assert BLOODSYNTH == 124 && kind_name(BLOODSYNTH) == .Some("Bloodsynth") && sample_count(BLOODSYNTH) == 0
