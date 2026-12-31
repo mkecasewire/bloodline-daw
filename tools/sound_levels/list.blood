@@ -1,0 +1,56 @@
+/// The factory sounds, kits and ready chains as WebAssembly exports, for tools/sound_levels.mjs only. It is compiled in a copy of
+/// the workspace.
+namespace listing;
+
+/// A sound of an instrument. `level` is the place of its output level among the values, or -1 if each pad has its own, and `top` the most
+/// it can be. A kit of the
+/// drum machine names the recording of each pad.
+@derive(std.Json)
+priv struct ListedPlayer { kind: u32, index: u32, instrument: str, name: str, group: str, level: i64, top: f64, trim: f64, values: Vec<f64>, pads: Vec<str>, slots: u32 }
+
+@derive(std.Json)
+priv struct ListedStep { kind: u32, values: Vec<f64>, slots: u32 }
+
+@derive(std.Json)
+priv struct ListedChain { index: u32, name: str, group: str, effects: Vec<ListedStep> }
+
+@derive(std.Json)
+priv struct ListedAll { sounds: Vec<ListedPlayer>, chains: Vec<ListedChain> }
+
+priv fn all_sounds() -> str {
+    let list: Vec<ListedPlayer> = []
+    for kind in catalog.INSTRUMENTS {
+        // Its sounds are not in the list yet.
+        if kind == catalog.BLOODSYNTH { continue }
+        let title = catalog.kind_name(kind) ?? ""
+        for index in 0..catalog.preset_count(kind) {
+            if catalog.preset(kind, index) is .Some(p) {
+                let level = if catalog.level_setting(kind) is .Some(i) { i.to_i64() } else { -1 }
+                list.push(ListedPlayer { kind, index, instrument: title.clone(), name: p.name.clone(), group: catalog.sound_group(kind, index), level, top: if level < 0 { 1.0 } else { (catalog.param(kind, level.to_u32()) ?? catalog.Param { name: "", unit: "", min: 0.0, max: 1.0, default: 0.0 }).max }, trim: catalog.sound_trim(kind, index), values: p.values.clone(), pads: [], slots: catalog.sample_count(kind) })
+            }
+        }
+    }
+    for index in 0..catalog.PLAIN_KITS {
+        if catalog.plain_kit(index) is .Some(p) { list.push(ListedPlayer { kind: catalog.DRUMS, index, instrument: "Drum machine", name: p.name.clone(), group: "Drums", level: -1, top: 1.0, trim: 0.0, values: p.values.clone(), pads: [], slots: catalog.sample_count(catalog.DRUMS) }) }
+    }
+    for kit in 0..catalog.KIT_COUNT {
+        list.push(ListedPlayer {
+            kind: catalog.DRUMS, index: catalog.PLAIN_KITS + kit, instrument: "Drum machine", name: catalog.kit_name(kit), group: "Drums", level: -1, top: 1.0, trim: 0.0
+            values: [catalog.kit_value(kit, i) for i in 0..catalog.param_count(catalog.DRUMS)]
+            pads: [catalog.kit_sound(kit, pad) for pad in 0..catalog.DRUM_PADS], slots: catalog.sample_count(catalog.DRUMS)
+        })
+    }
+    let chains: Vec<ListedChain> = []
+    for index in 0..catalog.CHAIN_COUNT {
+        if catalog.chain(index) is .Some(c) { chains.push(ListedChain { index, name: c.name.clone(), group: c.group.clone(), effects: [ListedStep { kind: e.kind, values: e.values.clone(), slots: catalog.sample_count(e.kind) } for e in c.effects] }) }
+    }
+    std.json.encode(ListedAll { sounds: list, chains })
+}
+
+/// Writes the list as JSON if `out` is long enough; returns the bytes it needs.
+@export("list_sounds")
+pub fn list_sounds(mut out: [u8]) -> u32 {
+    let json = all_sounds()
+    if out.len() >= json.len() { for i in 0..json.len() { out[i] = json.byte(i) } }
+    json.len().to_u32()
+}

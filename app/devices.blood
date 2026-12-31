@@ -1149,9 +1149,10 @@ priv fn draw_setting(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u3
     // What a screen reader says.
     let said = if x.kind == catalog.SAMPLED { name } else { p.name }
     let idle = setting_idle(x, index)
+    let waits = m.waiting(x, index).is_some()
     let motion = m.swing(m.setting_control(id, index), value)
     let led = m.song.lane(m.setting_control(id, index)).is_some() || m.song.mover(m.setting_control(id, index)).is_some()
-    let bar = m.control_ink(.Some(m.setting_control(id, index)), FILL)
+    let bar = if waits { BUTTON_EDGE } else { m.control_ink(.Some(m.setting_control(id, index)), FILL) }
     let height = if x.kind == catalog.MULTIBAND || x.kind == catalog.DYNAMIC_EQ { band_height(m) } else { CELL_H }
     v.stack_at("cell", place, ui.Box { w: px(w), h: px(height) }) { mut v =>
         draw_knob(mut v, m, m.setting_control(id, index), -10.0, if is_chosen(p) { 8.0 } else { 1.0 })
@@ -1161,7 +1162,7 @@ priv fn draw_setting(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u3
                 let least = if catalog.is_effect(x.kind) { std.f64.min(62.0, w - 58.0) } else { w - 58.0 }
                 std.f64.clamp(std.f64.max(least, w - 66.0), 44.0, 102.0)
             }
-            write(mut v, name, 0.0, 8.0, w - choice_w - 8.0, 14.0, if led || motion.is_some() { LINK } else { TEXT }, ui.Font.sized(11.0, 0))
+            write(mut v, name, 0.0, 8.0, w - choice_w - 8.0, 14.0, if waits { OFF_TEXT } else if led || motion.is_some() { LINK } else { TEXT }, ui.Font.sized(11.0, 0))
             v.row("choice", ui.Box { w: px(w), h: px(30.0), align: .Center, justify: .End }) { mut v =>
                 if p.max == 1.0 {
                     let on = value != 0.0
@@ -1185,7 +1186,7 @@ priv fn draw_setting(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u3
             })
             return
         }
-        let ink = if idle { OFF_TEXT } else if led || motion.is_some() { LINK } else { TEXT }
+        let ink = if idle || waits { OFF_TEXT } else if led || motion.is_some() { LINK } else { TEXT }
         write(mut v, name, 0.0, 1.0, w * 0.68, 14.0, ink, ui.Font.sized(11.0, 0))
         let what = Editing.Setting { id, index }
         let typing = m.edit is .Some(e) && e.what == what
