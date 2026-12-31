@@ -60,7 +60,9 @@ function open(data, { cell = false, pause } = {}) {
 
   const samples = new Map([[id, { rate: RATE, channels: [data] }]])
   const plan = () => pull(x, Float64Array, (ptr, length) => x.app_plan(h, 0, ptr, length))
-  const begun = Promise.withResolvers()
+  // Node 20 has no Promise.withResolvers.
+  const begun = {}
+  begun.promise = new Promise((resolve) => (begun.resolve = resolve))
   const stretches = createStretches({
     app: {
       ready: () => read('app_stretches', Uint32Array),
