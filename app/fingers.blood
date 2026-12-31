@@ -111,7 +111,7 @@ pub fn Model.refuses(m: Model, msg: Msg) -> bool {
         .Edit { what: .ClipName { .. } } | .Edit { what: .Clip { .. } } | .Edit { what: .Point { .. } } | .LinePoint { .. } => true
         .LevelLine { .. } => !(m.menu is .CellDetails)
         .Tool { .. } | .EditSound { .. } | .Tune { .. } | .ClipEffect { .. } | .Cleanup { .. } | .Voice { .. } | .Cover { .. } | .Web { .. } | .Beats { .. } | .Hear { .. } | .Beatbox { .. } | .Slices { .. } | .Beat { .. } => true
-        .Groove { .. } | .Align { .. } | .Listen { action: .Choose } | .ClipSound { .. } | .NoteTones { .. } | .ClipColour { .. } | .Open { menu: .ClipColour { .. } } => true
+        .Groove { .. } | .Align { .. } | .Listen { action: .Choose } | .ClipSound { .. } | .NoteTones { .. } | .ClipColour { .. } | .MuteClips | .Open { menu: .ClipColour { .. } } => true
         .BeatMarks { .. } | .ChooseTake { .. } | .Takes { msg: .Keep } | .NewNotes { .. } | .DropWheels | .Launcher { act: .CopyClips } => true
         .Render { msg: .Bounce } | .Render { msg: .Flatten { .. } } | .Render { msg: .FlattenNow { .. } } => true
         .Boxed { .. } | .Linked { msg: .Duplicate } | .Linked { msg: .Free } | .PaintOut { .. } | .Pencil { .. } | .Harmony { .. } | .Swell { .. } | .Words { .. } | .PartOrder { .. } | .FitLength { .. } | .LoopSong { .. } => true
@@ -288,10 +288,7 @@ pub fn app_pointer(handle: u64, kind: u32, x: f32, y: f32) -> u32 {
         s.model.stale = true
     }
     if kind == 4 {
-        // Somebody who asks what is here has read the last message.
-        s.model.notice = ""
-        s.model.finger_hint = s.model.explaining() ?? status_text(s.model)
-        s.model.stale = true
+        s.model.finger_holds()
     } else if kind != 3 && !s.model.finger_hint.is_empty() {
         s.model.finger_hint = ""
         s.model.stale = true
@@ -299,6 +296,14 @@ pub fn app_pointer(handle: u64, kind: u32, x: f32, y: f32) -> u32 {
     s.model.fingers.x = x.to_f64()
     s.model.fingers.y = y.to_f64()
     s.model.zone_for(kind, x.to_f64(), y.to_f64()) + if kind == 1 && s.model.on_handle(x.to_f64(), y.to_f64()) { ON_HANDLE } else { 0 }
+}
+
+/// A finger that holds still asks what is here, so it has read the last message.
+fn Model.finger_holds(mut m: Model) {
+    m.notice = ""
+    // The line about a take moves on, so it is not kept.
+    m.finger_hint = if m.taking() || m.cell_taking() { "" } else { m.explaining() ?? status_text(m) }
+    m.stale = true
 }
 
 /// The keys that the buttons at the bottom hold down: 1 Ctrl, or Cmd on a Mac, 2 Shift, 4 Alt.

@@ -1,0 +1,48 @@
+/// Drives the muting of clips in the whole interface.
+namespace app
+
+priv fn muted_clips(r: Rig) -> str {
+    let clips = [c.clone() for c in r.m.song.project().clips]
+    clips.sort_by { a, b => a.start.cmp(b.start) }
+    std.text.join([if c.mute.is_some() { "m" } else { "-" } for c in clips], " ")
+}
+
+test "selected clips are muted by key, menu and search, and are called muted" {
+    let r = Rig.new()
+    r.m.picked = [c.id for c in r.m.song.project().clips if c.start != 4.0]
+    r.redraw()
+    r.key(ALT, 109.0)
+    assert muted_clips(r) == "m - m" && r.m.notice == "2 clips muted."
+    assert [x.0.clone() for x in spoken_controls(r) if x.0.contains(", audio clip, muted, on ")].len() == 2
+    r.m.menu = .Lane { x: 400.0, y: 60.0 }
+    r.redraw()
+    r.press_button("Unmute")
+    assert muted_clips(r) == "- - -" && r.m.notice == "2 clips no longer muted."
+    // If only some are muted, all become so.
+    r.m.song.set_clip_mute([r.m.picked[0]], true)
+    r.run("Mute clips, or let them sound again")
+    assert muted_clips(r) == "m - m"
+    r.key(CTRL, 122.0)
+    assert muted_clips(r).starts_with("m -") && muted_clips(r) != "m - m"
+}
+
+test "a cell of the launcher is muted from its menu" {
+    let r = stage()
+    let cell = r.m.song.set_cell_sample(row_id(r, 0), track_id(r, 0), 1) ?? 0
+    r.redraw()
+    r.key(SHIFT_KEY, 63245.0)
+    r.press_button("Mute")
+    assert r.m.song.cell_of(cell) is .Some(c) && c.clip is .Some(x) && x.mute.is_some()
+    assert r.m.launch.open && r.m.launch.grid.label().contains(", muted")
+}
+
+test "a muted clip is left out of a MIDI file and of sheet music" {
+    let r = Rig.new()
+    let t = r.m.song.project().tracks[0].id
+    let line: Vec<notes.Note> = [notes.Note { start: 0.0, length: 1.0, pitch: 60 }]
+    let a = r.m.song.add_note_clip(t, "A", 32.0, 4.0, line) ?? 0
+    assert r.m.song.add_note_clip(t, "B", 36.0, 4.0, line).is_some()
+    for sheet in [false, true] { assert r.m.midi_song(.Song, sheet).tracks[0].notes.len() == 2 }
+    assert r.m.song.set_clip_mute([a], true)
+    for sheet in [false, true] { let xs = r.m.midi_song(.Song, sheet).tracks[0].notes; assert xs.len() == 1 && xs[0].start == 36.0 }
+}

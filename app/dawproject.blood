@@ -191,7 +191,7 @@ pub fn Model.export_dawproject_plan(m: Model) -> str {
         audio.push(DawprojectExportAudio {
             sample: c.sample, path, clip: c.id, track: c.track, stretched
             start: c.start, start_s: p.bpm.between(0.0, c.start), offset: c.offset, dur: c.dur, dur_s, tempo: c.tempo, pitch: c.pitch
-            gain: clamp_gain(c.gain), fade_in: std.f64.max(0.0, c.fade_in), fade_out: std.f64.max(0.0, c.fade_out)
+            gain: clamp_gain(c.loudness()), fade_in: std.f64.max(0.0, c.fade_in), fade_out: std.f64.max(0.0, c.fade_out)
         })
     }
     for i in 0..p.tracks.len() {
@@ -747,7 +747,9 @@ priv fn session_to_dawproject(song: session.Session, mut lost: DawprojectLost) -
         if idx >= tracks.len() { continue }
         if song.clip_notes(c.id) is .Some(xs) {
             let notes: Vec<dawproject.Note> = []
+            // This format's writer has no muted clips yet, so one comes without its notes.
             for n in xs {
+                if c.mute.is_some() { break }
                 notes.push(dawproject.Note { time: n.start, duration: n.length, channel: 0, key: n.pitch.to_u32(), vel: n.velocity })
             }
             tracks[idx].note_clips.push(dawproject.NoteClip {
@@ -762,14 +764,14 @@ priv fn session_to_dawproject(song: session.Session, mut lost: DawprojectLost) -
                 let dur_s = if c.tempo > 0.0 { p.bpm.between(c.start, c.start + c.dur * c.tempo / 60.0) } else { c.dur }
                 tracks[idx].audio_clips.push(dawproject.AudioClip {
                     name: c.name.clone(), file: path, start: c.start, offset: 0.0, dur: dur_s
-                    gain: clamp_gain(c.gain), fade_in: std.f64.max(0.0, c.fade_in), fade_out: std.f64.max(0.0, c.fade_out)
+                    gain: clamp_gain(c.loudness()), fade_in: std.f64.max(0.0, c.fade_in), fade_out: std.f64.max(0.0, c.fade_out)
                     sample_rate: rate, channels: 2u32, file_dur: dur_s
                 })
             } else {
                 let file_dur = if song.sample(c.sample) is .Some(s) && s.rate > 0.0 { s.frames.to_f64() / s.rate } else { c.dur }
                 tracks[idx].audio_clips.push(dawproject.AudioClip {
                     name: c.name.clone(), file: path, start: c.start, offset: c.offset, dur: c.dur
-                    gain: clamp_gain(c.gain), fade_in: std.f64.max(0.0, c.fade_in), fade_out: std.f64.max(0.0, c.fade_out)
+                    gain: clamp_gain(c.loudness()), fade_in: std.f64.max(0.0, c.fade_in), fade_out: std.f64.max(0.0, c.fade_out)
                     sample_rate: rate, channels: std.num.max(1, chans), file_dur
                 })
             }

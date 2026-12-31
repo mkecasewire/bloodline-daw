@@ -206,7 +206,7 @@ priv fn heard_part(s: Session, part: Part) -> Vec<Clip> {
         if s.track(id) is .Some(t) && t.output is .Some(wire) && output_source(s.p, wire.id) is .Some(track) {
             from.push(track)
         }
-        if !from.is_empty() { for c in s.p.clips { if has(from, c.track) && is_notes(s, c) { clips.push(c.clone()) } } }
+        if !from.is_empty() { for c in s.p.clips { if has(from, c.track) && c.mute.is_none() && is_notes(s, c) { clips.push(c.clone()) } } }
     }
     clips
 }
