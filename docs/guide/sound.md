@@ -50,7 +50,7 @@ While the line crosses a clip, check the pairs of vertical meters on the right.
 
 If you see red marks on the **Main** meters, turn down **Main** and replay the
 passage. If a click always occurs at a cut, try a short [fade](arrangement.md)
-on that edge. If the problem is in a new take, check the [input level](recording.md)
+on that edge. For a click in the middle of a recording, see [Repair a click by drawing](repair.md). If the problem is in a new take, check the [input level](recording.md)
 and keep the page in view while recording.
 
 If it breaks up in many places, the computer may have too much to do.

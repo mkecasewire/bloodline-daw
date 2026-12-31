@@ -120,6 +120,7 @@ and [Drums](drums.md) about the drum machine, the drum synth and the acoustic dr
 - **Accordion** plays free reeds, including harmonica and melodica.
 - **Bloodsynth** holds 90 calculated instruments in one, from a grand piano to pads.
 - **Six operators** makes sounds from six sine waves that change each other, and opens `.syx` files.
+- **Four sounds** puts a sound in each corner of a square and lets a point wander between them.
 - **Winds and brass** blows a tube with a **Flute**, a **Reed** or **Brass** lips.
 - **Chip** has the plain beeps, hisses and quick chords of early computers.
 - **Granular** turns a recording into a cloud of short grains. It is silent until you choose

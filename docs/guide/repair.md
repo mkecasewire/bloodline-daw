@@ -10,6 +10,7 @@ Right-click the clip and look under **Sound**, **Edit audio**, **Takes**, **Time
 | --- | --- |
 | **Clean up…** | Takes out **Noise**, **Hum** or **Clicks**, makes pauses silent with **Silence**, or rebuilds clipped **Peaks**. Choose **Less room** to soften reflections after words. Start at 70% strength, compare before and after, then use **Hear what was removed**. If you hear the ends of words, lower **Strength**. At 0% the sound is unchanged. For noise you can drag over a place that holds nothing else. |
 | **Remove a sound…** | Takes one cough, chair or phone out of a good take. See **Remove a sound from a take** below. |
+| **Draw the wave…** | Repairs one click by hand, sample by sample. See **Repair a click by drawing** below. |
 | **Tidy a voice…** | Turns down pops, breaths and mouth clicks. See **Tidy a voice** below. |
 | **Correct pitch…** | Brings a sung line in tune. See below. |
 | **Add backing voices…** | Sings along with a voice. See below. |
@@ -57,7 +58,10 @@ Select one or more audio clips, right-click and choose **Time › Cut out pauses
 
 - Adjust **Threshold** and **Shortest pause** to find the gaps, and **Before** and **After** to leave a little room around each phrase.
 - Turn on **Close the gaps** to pack spoken words back-to-back from the start of the clip.
-- With several clips selected, turn on **Cut at the same places** to cut them together on the timeline.
+- With several clips selected, **Cut at the same places** cuts them together, and only where all are silent. It turns on by itself for
+  clips on different tracks that sound at the same time, so that two voices stay in step when you close the gaps.
+- To keep a short pause between phrases instead of none, set **Before** and **After** to half of it each.
+- To take out breaths too, raise **Threshold** until they are dimmed.
 
 Press **Cut out pauses** to remove the silence with short fades, or **Split only** to keep every piece in place. One **Undo** restores the original clips.
 If a recording cannot be read, the panel says so and goes by the picture of the waveform instead.
@@ -95,6 +99,25 @@ darker. [Remove a sound…](app)
 
 Everything more than a few milliseconds before or after a shape stays exactly as it was. The original recording stays in the project. A note
 that begins or ends under the noise cannot be brought back, so keep shapes as short and as low as the noise.
+
+## Repair a click by drawing
+
+For one click that **Tidy a voice…** and **Clean up…** did not find. Click the clip at the fault, right-click it and
+choose **Takes › Draw the wave…**. [Draw the wave…](app)
+
+1. Click on the fault in the picture. The view goes close enough to show every sample as a dot. Move with the wheel or the arrow keys,
+   zoom with **Ctrl** and the wheel, and make a quiet wave taller with **Height**.
+2. Choose **Select**, drag over the click and press **Smooth**. It calculates up to 20 ms from the wave on both sides, so the
+   place joins without an edge. Select all of the click, but not much more.
+3. Or choose **Pencil** and drag to draw the samples yourself. Only the samples you go over change. If the view is too far away, the
+   line below the picture says how close to go, and one click goes there.
+4. **Both sides** changes left and right together: the pencil gives them the same wave, and Smooth works out each from its own sound.
+   With **One side**, only the one you draw or select on changes.
+5. **Before** and **After** play half a second on both sides of the last change. **Apply** puts a new recording in the clip, as one step.
+
+The original recording stays in the project, and other clips that use it stay as they are. If the clip has linked copies, **Apply**
+makes it independent of them in the same step. The picture shows the recording
+without the level, fades, tempo and pitch of the clip.
 
 ## Bring a sung line in tune
 

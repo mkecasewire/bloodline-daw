@@ -217,6 +217,9 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Find and make sounds
 
+- **Glide between four sounds with one finger.** Choose **Four sounds** on an instrument track and drag the point in
+  the square, or let it travel along a path in time with the song. Eighteen sounds to start from. See [Each instrument
+  in detail](each-instrument.md).
 - **Find the sound between two sounds.** Choose two sounds of an instrument and move a slider from one to the other,
   or let **Surprise me** make six relatives of the sound you have. Open **Between two sounds…** in the panel of the
   instrument. See [Choose an instrument](instruments.md).
@@ -396,6 +399,8 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Set the tempo and work with video
 
+- **Meet one cut after another.** Go from cut to cut in a video with **Alt+Shift+.** and press **Fit tempo** for each
+  stretch. See [Files and formats](files.md).
 - **Choose how audio follows the tempo.** Right-click one or more clips and open **Stretch** to choose Full, Drums,
   Voice or Tape. Launcher cells have the same choices in **Details…**. See [Time and tempo](time.md).
 - **Make a live recording keep time.** Find the beats of a take that was played without a click, and straighten them,
@@ -424,6 +429,11 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Clean up and correct recordings
 
+- **Edit a conversation without losing step.** **Cut out pauses…** takes several voices at once, and **Shift+Delete**
+  takes an answer out of every track. See [Change and repair recordings](repair.md).
+- **Repair a click by drawing the wave.** See single samples as dots, draw them anew with the **Pencil**, or select up
+  to 20 ms and let **Smooth** calculate them from both sides. [Draw the wave…](app) See [Change and repair
+  recordings](repair.md).
 - **Clean up a recording.** Take out noise, hum or clicks, and hear what was removed. [Clean up the clip…](app) See
   [Change and repair recordings](repair.md).
 - **Bring a sung line in tune.** Select a recording of one voice, choose a key and listen before you keep it. [Correct
@@ -768,6 +778,9 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Export and share
 
+- **Keep who wrote, played and sang.** Fill in names, shares, codes and samples, and copy, print or save a credit
+  sheet. Names stay out of shared copies and pages unless you tick them. [Credits: who wrote, played and sang…](app)
+  See [Export](export.md).
 - **Export the instrumental with one click.** **Versions…** in Export makes the complete song, the instrumental, the
   voices alone and more, all equally long and loud, and a sing-along video if the words have times. See
   [Export](export.md).

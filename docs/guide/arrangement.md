@@ -205,6 +205,7 @@ start of the first clip. With selected time, only the clips in it are cut.
   then select where the other stretch begins and choose **Swap** again. Both get the length of the first.
 - **Fill the selected time** repeats the clip before it on every selected track, up to the end of the selection.
 - **To the start of the next bar** moves the chosen clips together, so that the first begins there.
+- **To the start marker** moves them to the marker, also between two grid lines, such as a frame of a [video](files.md).
 
 As when you drag, a clip replaces what lies where it lands. All of this is in the search too (**Ctrl+K**), and you can give each
 line a key of its own under **Preferences › Keyboard**.

@@ -162,6 +162,20 @@ Sounds from Bloodsynth by The Emonad Foundation: [Bloodsynth](https://github.com
 [MIT licence](https://github.com/LordEmonad/bloodsynth/blob/6c83175283f56761b7f226380984cc405a7f770e/LICENSE).
 **Licence** in the panel shows it too, also without the internet.
 
+## Four sounds: glide between them
+
+Choose **Four sounds** and hold a chord. Drag the point in the square on the left: in a corner you hear only the sound of that corner,
+and in between a mix that stays equally loud. **Sound A** to **Sound D** are the corners. Choose a **Wave** for each, the same as in the Wavetable.
+**Colour** makes a corner dull or bright, **Tune** shifts it in cents, and **Level** makes it softer.
+
+- Record the movement: turn on **Write** and drag the point while the song plays, or draw automation for **Across** and **Up**.
+- Or let the point travel by itself. Set **Path** to **From each note** to begin anew with every note, or to **Runs through** to follow
+  the song. The square then shows the points of the path; drag them. **Points** sets how many there are, up to eight.
+- **Length** is the time for one round. 8 beats are two bars of 4/4. With **Free**, **Seconds** counts.
+- **Chorus** makes the sound wide. **Cutoff** darkens it, and **Envelope** beside it opens the filter with each note.
+
+Try **Slow clouds** for a pad, **Restless eighths** for a rhythm and **Corner bass** for a bass.
+
 ## Winds and brass
 
 Click the name of the sound for flutes, a clarinet, saxophones, a trumpet, a trombone and more. **Woodwind section**, **Brass section** and **Flute choir** are whole groups.

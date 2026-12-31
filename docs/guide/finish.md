@@ -9,7 +9,7 @@ Finish a mix to even out its tone and adjust its loudness. You get a separate
 
 ## Speech goals
 
-In [Export](export.md), choose the whole song and open **Title, artist, picture…**. The speech goal sets the
+In [Export](export.md), choose the whole song and click **For speech…**. The speech goal sets the
 level of the exported mix. It leaves the project alone. **Podcast** aims for −16 LUFS in stereo and **Mono**
 combines the two sides and aims for −19 LUFS. Within half a LU counts as a match.
 

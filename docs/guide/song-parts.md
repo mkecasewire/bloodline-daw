@@ -45,6 +45,8 @@ boundaries with the music.
   the selection.
 - **Time › Remove this time** cuts out the section and pulls later music back to close
   the gap.
+- **Shift+Delete** does the same and also works with clips selected. Use it to take an
+  answer out of a conversation: every voice stays in step.
 - **Time › Repeat this time** inserts a copy after the section and moves later music
   along to make room.
 
