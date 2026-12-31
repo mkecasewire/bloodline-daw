@@ -17,7 +17,7 @@ test "a setting that waits for another is paler, says why and still moves" {
     assert shown_text(r) == "Does nothing while Movement is In time. $plain" && waiting_ink(r, id, catalog.VOW_VOWEL) == OFF_TEXT
     r.tab_to("Vowel")
     let before = if r.m.setting(id, catalog.VOW_VOWEL) is .Some((_, x)) { x } else { -1.0 }
-    r.key(0, 39.0)
+    r.key(0, 63235.0)
     assert r.m.setting(id, catalog.VOW_VOWEL) is .Some((_, now)) && now > before
     assert waiting_why(r, id, catalog.VOW_ATTACK) == "Does nothing while Movement is In time." && waiting_why(r, id, catalog.VOW_TIME) == ""
     // Movement can be different in the next moment.
