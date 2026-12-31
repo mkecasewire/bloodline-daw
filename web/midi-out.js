@@ -19,8 +19,12 @@ const LOST = 700
 const REREAD = 100
 // The places in `settings`; see `catalog.HARDWARE_CHANNEL` and those after it.
 const CHANNEL = 0, BANK = 1, FINE_BANK = 2, PROGRAM_NUMBER = 3, DELAY = 4, VALUES = 5, NUMBERS = 13, CONTROLLERS = 8
+// The program is sent this many ms before the notes that need it, as a device takes a moment to change its sound.
+const PROGRAM_FIRST = 20
 // The pressure of the keys among the moves of a track: behind bend, modulation and the controllers.
 const PRESSED = 2 + CONTROLLERS
+// Behind it bank, fine bank and program, each at this number and its place in `settings`.
+const PICKED = 2 + CONTROLLERS
 
 const key = (pitch) => Number.isInteger(pitch) && pitch >= 0 && pitch <= 127
 const byte = (value) => Math.max(0, Math.min(127, Math.round(value) || 0))
@@ -200,6 +204,12 @@ export function createMidiOut({
     track.playing = track.controls = track.next = null
   }
 
+  /** Has the program and all values sent once more. */
+  function again(track) {
+    track.program = ''
+    track.sent.clear()
+  }
+
   function repeat(track) {
     const { at, pitches, port, channel } = track.again
     if (now() < at) return
@@ -235,8 +245,30 @@ export function createMidiOut({
     send(track, [CONTROL | track.channel, number, amount], at)
   }
 
-  /** The controllers with a number, where the song has them at a position. */
+  /** Bank and program as the song has them just after a position, once for each change and each time the device comes back. */
+  function choose(track, position, at) {
+    const soon = walk(track.song, position, PROGRAM_FIRST)
+    const wanted = [BANK, FINE_BANK, PROGRAM_NUMBER].map((i) => {
+      const steps = track.song.moves.get(PICKED + i)
+      return steps ? Math.round(valueAt(steps, soon)) : track.settings[i]
+    })
+    if (track.program === `${wanted}`) return
+    track.program = `${wanted}`
+    const [bank, fine, program] = wanted
+    const tell = (time) => {
+      if (bank >= 0) send(track, [CONTROL | track.channel, 0, byte(bank)], time)
+      if (fine >= 0) send(track, [CONTROL | track.channel, 32, byte(fine)], time)
+      if (program > 0) send(track, [PROGRAM | track.channel, byte(program - 1)], time)
+    }
+    tell(at)
+    // After a jump another program may still wait in the queue of the port, and would win.
+    if (track.picked > Math.max(at, now())) tell((at = track.picked + 1))
+    track.picked = at
+  }
+
+  /** The program and the controllers with a number, where the song has them at a position. */
   function control(track, position, at) {
+    choose(track, position, at)
     for (let i = 0; i < CONTROLLERS; i++) {
       if (!(track.settings[NUMBERS + i] > 0)) continue
       const curve = track.song.moves.get(i + 2)
@@ -452,8 +484,12 @@ export function createMidiOut({
         track = null
       }
       if (!track) {
-        track = { place, port: null, sounding: new Map(), floors: new Map(), hands: new Set(), sent: new Map(), last: 0, wheels: false, playing: null, controls: null, next: null, again: tracks.get(row.device)?.again ?? null }
+        track = { place, port: null, sounding: new Map(), floors: new Map(), hands: new Set(), sent: new Map(), last: 0, program: '', picked: 0, wheels: false, playing: null, controls: null, next: null, again: tracks.get(row.device)?.again ?? null }
         tracks.set(row.device, track)
+      }
+      if (track.left) {
+        track.left = false
+        again(track)
       }
       if (track.heard && !row.heard) {
         lift(track)
@@ -501,27 +537,15 @@ export function createMidiOut({
           lift(track)
           silence(track)
         }
-        Object.assign(track, { port, playing: null, controls: null, next: null, again: null, last: 0, program: '' })
+        Object.assign(track, { port, playing: null, controls: null, next: null, again: null, last: 0, program: '', picked: 0 })
         track.sounding.clear()
         track.floors.clear()
         track.sent.clear()
       }
-      if (port) choose(track)
-      else if (track.wanted && midi) lost.push(track)
+      if (!port && track.wanted && midi) lost.push(track)
     }
     const text = lost.length ? `${[...new Set(lost.map(({ wanted }) => wanted))].join(' and ')} is not connected, so ${lost.map(({ name }) => name).join(' and ')} cannot be heard. The rest of the song plays.` : ''
     if (text !== said) missing((said = text))
-  }
-
-  /** Bank and program, once for each change and each time the device comes back. */
-  function choose(track) {
-    const [bank, fine, program] = [BANK, FINE_BANK, PROGRAM_NUMBER].map((i) => track.settings[i])
-    if (track.program === `${bank},${fine},${program}`) return
-    track.program = `${bank},${fine},${program}`
-    const at = now()
-    if (bank >= 0) send(track, [CONTROL | track.channel, 0, byte(bank)], at)
-    if (fine >= 0) send(track, [CONTROL | track.channel, 32, byte(fine)], at)
-    if (program > 0) send(track, [PROGRAM | track.channel, byte(program - 1)], at)
   }
 
   function tell(access) {
@@ -576,6 +600,8 @@ export function createMidiOut({
       reported = now()
       if (!tracks.size) return
       if (dirty && playing && !before) load()
+      // Somebody may have turned the device to another sound since.
+      if (playing && !before) for (const track of tracks.values()) track.program = ''
       if (playing) for (const track of tracks.values()) follow(track)
       if (playing || before) tick()
     },
@@ -621,7 +647,7 @@ export function createMidiOut({
       const run = begin(solo, 0, at, position)
       let next = at
       recording = true
-      choose(solo)
+      choose(solo, position, now())
       return {
         step() {
           if (last.playing || track.port !== solo.port || !solo.port || solo.port.state === 'disconnected') {
@@ -640,7 +666,7 @@ export function createMidiOut({
           silence(solo)
           track.again = solo.again
           track.last = solo.last
-          track.sent.clear()
+          again(track)
         },
       }
     },
@@ -671,6 +697,12 @@ export function createMidiOut({
       return true
     },
 
+    /** Sends the program and all values of a track again, for a device that was switched on late or changed by hand. */
+    sendAgain(id) {
+      const track = trackOf(id)
+      if (track) again(track)
+    },
+
     /** Ends every note on every device, also those that nobody here knows of. */
     endNotes() {
       for (const track of tracks.values()) {
@@ -681,13 +713,14 @@ export function createMidiOut({
       }
     },
 
-    /** The page goes away. */
+    /** The page goes away, or another song comes, which sends all of its own. */
     close() {
       for (const track of tracks.values()) {
         lift(track)
         silence(track)
+        track.left = true
       }
-      last = { ...last, playing: false }
+      last = { ...last, playing: false, position: 0 }
     },
   }
 }

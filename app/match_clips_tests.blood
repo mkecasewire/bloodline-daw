@@ -101,3 +101,53 @@ test "too little voice says so and changes nothing" {
     report[0] = 2.0
     assert r.m.alike_found(report) && !r.m.trying_alike() && r.m.alike.problem.contains("too little voice") && r.m.song.save() == before
 }
+
+test "clips above and below a group get the sound of one in it" {
+    for below in [false, true] {
+        let r = Rig.empty()
+        let audio = sample(mut r.m, "Voice", 4.0)
+        let first = r.m.song.add_track("First") ?? 0
+        let good = r.m.song.add_track("Good") ?? 0
+        let last = r.m.song.add_track("Last") ?? 0
+        let group = r.m.song.add_group("Voices") ?? 0
+        assert r.m.song.set_track_group(good, group)
+        let one = r.m.song.add_clip(if below { last } else { first }, audio, 0.0) ?? 0
+        let right = r.m.song.add_clip(good, audio, 8.0) ?? 0
+        r.m.picked = [one]
+        alike(mut r, .Open { good: right })
+        assert r.m.alike_found(voices_report(0.2, 0.2)) && r.m.trying_alike() && r.m.notice.is_empty()
+        alike(mut r, .Apply)
+        let home = sits(r, one).0
+        assert home != first && home != last && home != good && r.m.song.track(home) is .Some(t) && t.name == "Good, matched"
+    }
+}
+
+test "a fader, a mute or a knob of a controller takes a tried match back and keeps its own change" {
+    // Volume as a gesture, then mute as a press.
+    for press in [false, true] {
+        let (r, ids) = verses()
+        let before = r.m.song.save()
+        let track = sits(r, ids[2]).0
+        alike(mut r, .Open { good: ids[2] })
+        assert r.m.alike_found(voices_report(0.2, 0.2)) && r.m.trying_alike()
+        if press { assert r.m.control_gesture(3, 0, track, 0.0) } else {
+            assert r.m.control_gesture(0, 1, track, 0.0) && r.m.control_gesture(1, 1, track, 0.3) && r.m.control_gesture(2, 1, track, 0.0)
+        }
+        r.key(0, 27.0)
+        assert r.m.menu is .None && !r.m.song.in_gesture() && r.m.song.project().tracks.len() == 1 && sits(r, ids[0]) == (track, 1.0)
+        assert r.m.song.track(track) is .Some(t) && (if press { t.mute } else { t.gain != 0.5 })
+        assert r.m.song.undo() && r.m.song.save() == before
+    }
+}
+
+test "another gesture never keeps what was only tried" {
+    let (r, ids) = verses()
+    let before = r.m.song.save()
+    alike(mut r, .Open { good: ids[2] })
+    assert r.m.alike_found(voices_report(0.2, 0.2)) && r.m.song.save() != before
+    r.m.song.begin()
+    assert r.m.song.save() == before && !r.m.trying_alike()
+    r.m.song.commit()
+    r.m.check_alike()
+    assert r.m.menu is .None && r.m.song.save() == before && r.m.song.in_gesture() == false
+}
