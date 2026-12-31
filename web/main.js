@@ -98,6 +98,7 @@ import { pieceName, zipFiles } from './export-zip.js'
 import { melody } from './listen.js'
 import { createZones } from './zones.js'
 import { late, tool } from './late.js'
+import { createKeptExports, LONGEST_S, shrink } from './kept-exports.js'
 import { exportFilename, loadExportPrefs, saveExportPrefs, tagsOf } from './wav.js'
 
 // These scripts are loaded when they are first used, so their functions answer with a promise.
@@ -1114,6 +1115,7 @@ const finish = tool(show, async () => (await import('./master.js')).createFinish
   report: show,
   download,
 }))
+const keptExports = createKeptExports()
 const matcher = tool(show, async () => (await import('./match.js')).createMatch({
   context: audio.context,
   sample: async (id) => pluginTracks.sample(id) ?? store.sample(id),
@@ -1125,6 +1127,7 @@ const matcher = tool(show, async () => (await import('./match.js')).createMatch(
     lend(ui.exports, [data], (...slice) => ui.exports.app_references(ui.handle, ...slice))
     ui.wake()
   },
+  exports: { list: () => keptExports.list(store.song()), remove: keptExports.remove },
   position: () => songPosition,
   pickFile: (multiple = false) => new Promise((resolve) => {
     const input = Object.assign(document.createElement('input'), { type: 'file', accept: 'audio/*', multiple })
@@ -5336,10 +5339,23 @@ async function startVersions(settings) {
   }
 }
 
+const forgetExports = (id) => keptExports.forget(id).catch((error) => console.warn('The exports of a deleted song were not removed', error))
+
+/** Keeps a finished export of the whole song to compare with later. It is a help only, so nobody is told when it fails. */
+async function keepExport(id, name, file) {
+  try {
+    if (file.frames / file.rate > LONGEST_S) return
+    await keptExports.keep(id, name, await shrink(file, { decode: audio.decode, encode }))
+  } catch (error) {
+    console.warn('The export was not kept to compare with', error)
+  }
+}
+
 async function startExport(settings, progress = null) {
   trialWorker?.terminate()
   trialWorker = null
   activeExport?.controller.abort()
+  const owner = store.song()
   const controller = new AbortController()
   const job = { controller, worker: null }
   activeExport = job
@@ -5408,6 +5424,7 @@ async function startExport(settings, progress = null) {
     const note = [answer.speech, files.length > 1 ? `${files.length} files in one ZIP.` : '', exportNote(clippedDb, missing), clicksNote(clicks())].filter(Boolean).join(' ')
     sendExportState(2, 1, peakDb, lufs, blob.size, note || (name.length <= 48 ? `Check your downloads for ${name}.` : 'Check your downloads for the mix.'))
     if (missing) show(`${missing} audio files are missing from storage and are silent in the export.`)
+    if (settings.range === 'song' && !settings.film) keepExport(owner, song, files[0])
   } catch (error) {
     if (apart) throw error
     if (error?.name === 'AbortError' || controller.signal.aborted) {
@@ -5878,7 +5895,10 @@ async function catchIdea(what) {
     const old = store.song()
     if (what !== 1) await emptySong()
     if (what !== 2) name = ideaName(new Date())
-    else if (await store.deleteSong(old)) trackViews.keep(old, [])
+    else if (await store.deleteSong(old)) {
+      trackViews.keep(old, [])
+      forgetExports(old)
+    }
     else show('That song is open in another tab, so it was not deleted.')
   } catch (error) {
     show(error.message)
@@ -5938,7 +5958,10 @@ async function songs(effect, id) {
       if (!(await store.renameSong(id, new TextDecoder().decode(name)))) throw Error(inUse)
     }
     if (effect === SONGS.remove && !(await store.deleteSong(id))) throw Error(inUse)
-    if (effect === SONGS.remove) trackViews.keep(id, [])
+    if (effect === SONGS.remove) {
+      trackViews.keep(id, [])
+      forgetExports(id)
+    }
     // The list shows the last saved name and length.
     if (effect === SONGS.list) await saveNow()
   } catch (error) {
@@ -6296,7 +6319,10 @@ async function bringBack({ songs, templates, sounds, settings: values }, progres
         if (replace && short) problems.push(`The old “${song.name}” is still there.`)
         else if (replace && replace !== store.song()) {
           if (!(await store.deleteSong(replace))) problems.push(`The old “${song.name}” is open in another tab, so it is still there.`)
-          else if (replace === back) back = store.song()
+          else {
+            forgetExports(replace)
+            if (replace === back) back = store.song()
+          }
         }
       } catch (error) {
         problems.push(`“${song.name}”: ${error.message}`)
