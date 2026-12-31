@@ -1119,7 +1119,7 @@ priv fn lane_patch_points(lp: VecPatch<Lane>) -> u64 {
     n
 }
 
-priv fn device_settings_len(d: Device) -> u64 { d.params.len() + d.samples.len() }
+priv fn device_settings_len(d: Device) -> u64 { d.params.len() + d.samples.len() + d.pad_borders.len() }
 
 priv fn track_weight(t: Track) -> (u64, u64) {
     let settings: u64 = 0
@@ -1340,16 +1340,19 @@ pub fn Session.can_undo(s: Session) -> bool {
 /// Whether `redo` would do something.
 pub fn Session.can_redo(s: Session) -> bool { s.take.is_none() && !s.redos.is_empty() }
 
-/// Takes back the last step, committing an open gesture first. False when there is none, and during a take.
+/// Takes back the last step, committing an open gesture first, or only what is tried. False when there is none, and during a take.
 pub fn Session.undo(mut s: Session) -> bool {
     if s.take.is_some() { return false }
+    if s.trial && s.base is .Some(b) && s.p != b { s.cancel(); return true }
     s.commit()
     let u = s.undos.pop() catch { NotFound { .. } => return false }
     s.history_weight = std.u64.saturating_sub(s.history_weight, u.weight)
     s.wrote = 0
     s.rev += 1
     if u.material { new_material(mut s) }
+    let held = s.pressed()
     apply_step_undo(mut s.p, mut u)
+    s.keep_pressed(held)
     s.redos.push(move u)
     sweep_stretches(mut s)
     true
@@ -1363,7 +1366,9 @@ pub fn Session.redo(mut s: Session) -> bool {
     s.wrote = 0
     s.rev += 1
     if u.material { new_material(mut s) }
+    let held = s.pressed()
     apply_step_redo(mut s.p, mut u)
+    s.keep_pressed(held)
     s.history_weight += u.weight
     s.undos.push(move u)
     sweep_stretches(mut s)
@@ -1622,7 +1627,7 @@ priv fn write_plan(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>, curve
     for i in 0..tracks + 1 {
         for d in chains[i] { put_device(mut out, mut at, d, sent_params(d, whole), i, role_of(p, rows_of, d)) }
     }
-    for chain in chains { for d in chain { put(mut out, mut at, d.params[0..sent_params(d, whole)]) } }
+    for chain in chains { for d in chain { put(mut out, mut at, d.params[0..sent_params(d, whole) - d.pad_borders.len()]); put(mut out, mut at, d.pad_borders) } }
     for chain in chains { for d in chain { for x in d.samples { put(mut out, mut at, [x.to_f64()]) } } }
     for i in 0..tracks {
         for x in p.tracks[i].sends {
@@ -1709,7 +1714,7 @@ priv fn changes_of(p: Project) -> Vec<f64> {
 priv fn flag(on: bool) -> f64 { if on { 1.0 } else { 0.0 } }
 
 // Other zones of a sampled instrument make new material, so only a whole plan has them.
-priv fn sent_params(d: Device, whole: bool) -> u64 { if whole { d.params.len() } else { d.params.len() - d.zones().len() } }
+priv fn sent_params(d: Device, whole: bool) -> u64 { d.pad_borders.len() + if whole { d.params.len() } else { d.params.len() - d.zones().len() } }
 
 priv fn put_device(mut out: [f64], mut at: u64, d: Device, params: u64, owner: u64, role: f64) {
     put(mut out, mut at, [
