@@ -12,7 +12,7 @@ fn small_fine(number: i32, rate: f32, single: bool) -> f32 {
 }
 
 // Plays a voice at twice the rate for one block, and takes the extra samples out again.
-fn render_small_fine(mut v: Voice, c: Classic, slow: Slow, shared: Block, poly: Poly, q: PolyBlock, m: MonoBlock, w: Waves, t: Tables, single: bool, hiss: f32, mut two: [f32; 32], mut four: [f32; 64], mut left: [f32; 16], mut right: [f32; 16]) {
+fn render_small_fine(mut v: Voice, c: Classic, slow: Slow, shared: Block, poly: Poly, q: PolyBlock, m: MonoBlock, w: Waves, mut t: Tables, single: bool, hiss: f32, mut two: [f32; 32], mut four: [f32; 64], mut left: [f32; 16], mut right: [f32; 16]) {
     let b = shared
     b.sr *= 2.0
     b.dt *= 0.5
@@ -23,7 +23,7 @@ fn render_small_fine(mut v: Voice, c: Classic, slow: Slow, shared: Block, poly: 
     for part in 0..2 {
         let l: [f32; 16] = [0.0; 16]
         let r: [f32; 16] = [0.0; 16]
-        render_voice(mut v, c, slow, b, poly, q, m, w, t, single, hiss, mut two, mut four, mut l, mut r)
+        render_voice(mut v, c, slow, b, poly, q, m, w, mut t, single, hiss, mut two, mut four, mut l, mut r)
         for i in 0..b.n {
             fine[part * b.n + i] = l[i]
             fine[32 + part * b.n + i] = r[i]

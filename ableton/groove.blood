@@ -66,7 +66,7 @@ pub fn Reader.grooves(mut r: Reader, live: u32) {
 priv fn Reader.part(r: Reader, groove: u32, name: str, low: f64) -> f64 { std.f64.clamp((r.doc.num(groove, name) ?? 0.0) / 100.0, low, 1.0) }
 
 // Whether a clip uses a groove of the pool, and which.
-priv fn Reader.groove_of(r: Reader, clip: u32) -> Option<u64> {
+fn Reader.groove_of(r: Reader, clip: u32) -> Option<u64> {
     let .Some(id) = r.doc.num(clip, "GrooveSettings/GrooveId") else { return .None }
     r.pool.find_index({ g => g.id == id })
 }
@@ -128,25 +128,21 @@ fn Reader.grooved(mut r: Reader, clip: u32, move markers: Vec<(f64, f64)>, secon
 // Counts an audio clip whose groove stays behind.
 pub fn Reader.audio_groove(mut r: Reader, clip: u32) { if r.groove_of(clip).is_some() { r.stiff += 1 } }
 
-// Moves the notes of a clip as its groove does while Live plays them. No note leaves the part of the clip that plays it.
-pub fn Reader.with_groove(mut r: Reader, clip: u32, place: Place, mut notes: Vec<NoteEvent>) {
-    let .Some(k) = r.groove_of(clip) else { return }
-    let g = r.pool[k]
+// Moves a note of a clip as its groove does while Live plays it. No note leaves the part of the clip that plays it.
+fn Reader.with_groove(r: Reader, groove: u64, place: Place, mut n: NoteEvent) {
+    let g = r.pool[groove]
     let edges = if place.loop_on { [place.offset, place.loop_start, place.loop_end] } else { [place.offset, place.offset, place.offset + place.length] }
-    for n in mut notes {
-        let was = n.start
-        let line = std.f64.round(was / g.base)
-        let to = was + (line * g.base - was) * g.quantise + g.chance(was, n.key + 1.0)
-        if g.step(line) is .Some(x) {
-            to += x.late * g.timing
-            n.velocity = std.f64.clamp(n.velocity + (x.velocity - n.velocity) * g.velocity, 1.0, 127.0)
-        }
-        for edge in edges {
-            if was >= edge - 0.000001 { to = std.f64.max(to, std.f64.min(was, edge)) } else { to = std.f64.min(to, std.f64.max(was, edge - GROOVE_EDGE)) }
-        }
-        n.start = to
+    let was = n.start
+    let line = std.f64.round(was / g.base)
+    let to = was + (line * g.base - was) * g.quantise + g.chance(was, n.key + 1.0)
+    if g.step(line) is .Some(x) {
+        to += x.late * g.timing
+        n.velocity = std.f64.clamp(n.velocity + (x.velocity - n.velocity) * g.velocity, 1.0, 127.0)
     }
-    r.swung += 1
+    for edge in edges {
+        if was >= edge - 0.000001 { to = std.f64.max(to, std.f64.min(was, edge)) } else { to = std.f64.min(to, std.f64.max(was, edge - GROOVE_EDGE)) }
+    }
+    n.start = to
 }
 
 // What became of the grooves, for the lists after the import.
