@@ -289,8 +289,8 @@ exactly in time.
 
 ## Swing, or the feel of another clip
 
-1. Select one or several note clips, or the clips of a loop that you [cut at its hits](arrangement.md), and press
-   **Ctrl+K**, then choose **Time › Groove…**. It is also in the menu of a right-click on a clip.
+1. Select one or several note clips, or the clips of a loop that you [cut at its hits](arrangement.md), right-click one
+   and choose **Time › Groove…**. **Ctrl+K** finds it too.
 2. Pick a ready groove. Or click any other clip, with notes or a recording, to take its feel: which steps come early or late,
    and which are louder. A recording must have hits, as drums do.
 3. Press **Space** to hear it with the song, and drag the sliders. **Timing** sets how far notes move, **Strength** how much

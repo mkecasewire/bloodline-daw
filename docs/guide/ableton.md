@@ -70,7 +70,7 @@ project first, so that one folder is enough.
 | Resonators and Vinyl Distortion | Resonators with five notes, and Worn tape and vinyl. The stronger vinyl band colours the whole sound |
 | The sidechain of Compressor | The same, listening to the same track, with its low, high or band pass |
 | The sidechain of a VST2 or VST3 plugin | The plugin listens to the same track, without the gain that Live has there |
-| Automation of volume, pan, sends and those devices | The same; a curve becomes a few straight lines close to it |
+| Automation of volume, pan, sends and those devices | The same. A curve becomes a [bent line](automation.md), or a few straight ones close to it |
 | Automation that switches tracks and effects on and off | Silence in the volume; bands or mix of the effect |
 | Automation of VST3 plugins | The same, also while the plugin is not there |
 | Automation of VST2 plugins | The same in the VST3 version, if it takes over the settings and calls this one the same |
@@ -85,11 +85,11 @@ project first, so that one folder is enough.
 Press **G** to see the launcher. If the arrangement of the set is empty, it opens by itself. As in Live, starting a
 scene silences a track whose slot is empty. Tracks without any clip in the Session View go on with the song.
 Warped clips and clips with notes follow the tempo there too. Follow actions of clips and scenes and the tempos of scenes come
-across; **Any** becomes any other one.
+across; **Any** becomes any other one. A jump to a chosen clip works too, up to row 64.
 
-Colours are the nearest that Bloodline has. A clip keeps its own colour if it looks different from its track. All clips are stretched in one way, which is
-closest to **Complex** in Live. Clips in **Beats**, **Tones** or **Texture** can sound
-different. After the import, clips with dashes under their name are still being stretched.
+Colours are the nearest that Bloodline has. A clip keeps its own colour if it looks different from its track. Warped clips in
+**Beats** use the stretch setting **Drums**, **Tones** uses **Voice**, **Re-Pitch** uses **Tape**, and all others use **Full**. Clips in
+**Beats**, **Tones** or **Texture** can sound different. To choose [another setting](time.md), right-click a clip and open **Stretch**. After the import, clips with dashes under their name are still being stretched.
 What plays next comes first, then the rest of what you can hear, then muted tracks. You can play
 the set meanwhile.
 
@@ -180,8 +180,8 @@ your VST3 plugins back on their tracks, groups, returns and Main, with the setti
 - A part of some grooves. Clips of notes get the timing and strength of their groove, worked into the notes. Warped recordings get
   its timing, but not its **Quantize** and **Velocity**. What **Random** does stays the same each time you open the song. It can all
   differ a little from Live.
-- The time signature of scenes, and follow actions that jump to a chosen clip. Launch modes and quantisation of single clips become
-  what you choose at the top of the launcher.
+- The time signature of scenes. Launch modes, legato and quantisation of single clips come along, but steps in triplets use the straight
+  grid and the shortest is a sixteenth.
 - Devices that have no counterpart here, and plugins that your computer does not have. The list after the import names them.
 - In Simpler and Sampler, repeating envelopes, other LFO shapes, rates in beats and LFO movement of pan. Drum pads keep
   fewer settings. Drive and movement are approximate. Full filter movement spans six octaves and volume swings by up to
@@ -190,6 +190,6 @@ your VST3 plugins back on their tracks, groups, returns and Main, with the setti
 - Bends of more than two semitones stop there.
 - Automation of a VST2 plugin whose VST3 version has no setting with the same name and value.
 - A send of a return that would feed itself, directly or through others.
-- Automation of the chain selector. A plugin macro needs a matching VST3 setting. For a VST2 replacement the setting
+- Automation of the chain selector on a group, a return or Main and in the pads of a drum rack. A plugin macro needs a matching VST3 setting. For a VST2 replacement the setting
   must match by name and value without ambiguity.
 - Notes and clips that are switched off.

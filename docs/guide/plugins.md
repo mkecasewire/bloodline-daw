@@ -3,8 +3,8 @@
 [First song and guide index](README.md) · [Mixing](mixing.md) · [Instruments](instruments.md)
 
 Bloodline’s [effects](mixing.md) and [instruments](instruments.md) run in the browser. To use VST3
-plugins installed on your computer, run **Bloodline Companion** on it. The download is currently
-for Windows only.
+plugins installed on your computer, run **Bloodline Companion** on it. There is a download for
+Windows only. It also runs on a Mac and on Linux if you build it yourself.
 
 ## Connect the companion
 
@@ -15,8 +15,8 @@ for Windows only.
    **Download…** there, save the file from the page that opens and open it.
    After that, the button opens it, and says **Companion on** once it is connected. If you move the file, open it
    once yourself again. Your computer may warn that it doesn’t know the program, because it isn’t signed.
-   On macOS and Linux, **Preferences**, **Plugins** says the companion does not run there yet. Songs still
-   play stored plugin audio. If you built the companion yourself, click **Look again** there.
+   On macOS and Linux there is no button to start it, and **Preferences**, **Plugins** says that the companion does not run there
+   yet. If you built it yourself, start it and click **Look again** there.
 2. If the browser asks, allow Bloodline to open the companion and to reach apps on
    this computer. If it stays missing, check that it’s running and click **Look again**.
 3. Click **Show a code**. Copy the six digits from the companion’s window into
@@ -44,6 +44,13 @@ Plugins must lie in `/Library/Audio/Plug-Ins/VST3`, where installers put them, o
 - VST2 plugins and Audio Units.
 - Plugins made only for Intel processors, on a Mac with an Apple processor. Look for a newer version.
 - A few plugins that macOS does not let the companion load. The Plugins page lists them with the reason.
+
+## On Linux
+
+There is no download for Linux either. The folder `companion` of Bloodline's source code has the program and says how to build it. Start it,
+open **Preferences**, **Plugins** in Bloodline and click **Look again**. Then go on with **Show a code** above.
+
+It looks for plugins in `~/.vst3`, `/usr/lib/vst3` and `/usr/local/lib/vst3`, and opens their windows. Only plugins made for Linux run.
 
 ## Open a song with plugins
 
@@ -193,5 +200,5 @@ listen to and keep the same tempo. A whole song is the safest way to keep a grou
 - A plugin can listen to one track only, also if it has more inputs.
 - VST2 plugins are not supported. An [Ableton set](ableton.md) can use the
   VST3 version of a VST2 plugin.
-- There is no download for macOS or Linux yet. On macOS and Linux, songs still play stored
-  plugin audio, and **Look again** finds a companion you built yourself.
+- There is no download of the companion for macOS or Linux yet, only its source code. Without it, songs
+  still play stored plugin audio.

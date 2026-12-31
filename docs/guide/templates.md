@@ -4,7 +4,8 @@
 
 A template gives you a song to change instead of an empty page. In an empty song, choose one in the middle of the screen or
 click **More styles…** for all of them. At any other time, click the song's name at the top left and choose
-**Project › New from template…**. Bloodline asks before it replaces a song that has tracks and is not saved.
+**Project › New from template…**. It opens as a new song, and the one you had stays in **Project › Songs…**. If this browser
+could not save that one, Bloodline asks first.
 
 Click **Listen** beside a template to hear its main part before you choose. Your own song stops for that and does not change.
 
@@ -53,7 +54,7 @@ recording itself stays clean, so you can choose another amp later. Use headphone
    and raise the volume line of **Music**.
 
 A template is an ordinary song once it is open: rename, move or delete anything. **Undo** right
-after choosing one leaves an empty song. Your old song is in **Project › Earlier versions…** if it was saved.
+after choosing one leaves an empty song. Your old song is in **Project › Songs…**.
 
 ## Keep your own templates
 

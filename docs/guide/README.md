@@ -5,7 +5,6 @@ If you'd rather learn in the app, take a short tour: in an empty song, click **N
 sound, write a melody, and mix and export. A small box says one thing to do, and a blue frame shows where. It goes on once you've done
 it. You can do anything else meanwhile, and close the box with **×** at any time.
 
-
 Make an eight-bar song in ten steps. The melody comes in halfway through.
 You need no recordings or MIDI keyboard. The finished mix lasts about 16 seconds.
 
@@ -117,6 +116,9 @@ Click **Explain** at the bottom right to turn that off, and click it again to br
 If the window is too bright or too small, click the gear at the top right and open **Appearance**.
 It has **Light**, **Dark**, **High contrast** and **The same as this computer**, four ready palettes
 (**Warm dark**, **Cool light**, **Soft evening** and **Stage black**), and sizes from 80% to 150%.
+Under **Language**, choose English, German, Spanish or Dutch. The translations cover the bar at the top, the preferences and
+parts of the menus, and nobody has checked them yet.
+
 Choose a theme, then **Edit and share** to change the background, brightness, accent, grid and strength of
 track colours. Copy the theme text to share it or paste a complete theme there. **Apply** keeps your colours
 in this browser. Bloodline adjusts colours when needed to keep text readable. The computer’s high contrast
@@ -159,18 +161,19 @@ A striped edge marks a missing recording.
 | Share editable parts of a song | [Swap tracks](sharing.md) |
 | Find out why a part is silent | [Sound problems](sound.md) |
 | Use a tablet, a pen or a phone | [Tablets, pens and phones](touch.md) |
+| Rehearse a part at a slower speed | [Practise along with a song](practice.md) |
 | Work faster | [Keyboard and mouse shortcuts](shortcuts.md) |
 
 ## What does not work yet
 
 - Your songs live in this browser only. [Back them up](storage.md) to a file.
-- VST3 plugins need the [companion app](plugins.md), available to download for Windows only. VST2 plugins do not run. An [Ableton import](ableton.md) can use the VST3 version of a VST2 plugin.
+- VST3 plugins need the [companion app](plugins.md). There is a download for Windows only. On a Mac or Linux you have to build it yourself. VST2 plugins do not run. An [Ableton import](ableton.md) can use the VST3 version of a VST2 plugin.
 - How far a pitch bend goes on a VST3 plugin is set in the plugin itself.
-- A VST3 plugin can [listen to one track](plugins.md). In a prepared launcher cell the sidechain repeats with the cell.
+- A VST3 plugin can [listen to one track](plugins.md) only. In a prepared launcher cell the sidechain repeats with the cell.
 - For hardware MIDI synths, [record the return](instruments.md) before exporting.
 - Encrypted instruments, equalisers, and effects set in the file in SF2/SFZ files are not supported.
 - Safari does not support Web MIDI. You can [draw notes in a clip](notes.md), [play with the computer keyboard](playing.md) or import a MIDI file.
 - Firefox cannot keep added sample folders across restarts without the companion app.
 - Screen reader announcements have not been tested with a real screen reader yet.
-- Ableton Live imports leave out some devices, groove randomisation, and some clip envelopes. See [From Ableton Live](ableton.md).
+- Ableton Live imports leave out some devices, parts of the grooves of recordings, and some clip envelopes. See [From Ableton Live](ableton.md).
 - REAPER imports leave out effects and envelopes of single items, stretch markers, automation items and most of REAPER’s own effects. See [Files and formats](files.md).

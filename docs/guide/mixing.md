@@ -301,8 +301,7 @@ Beside the settings, a picture shows what they do. It changes while you drag:
 - **Chorus** and **Flanger** show how late each side is over time, **Phaser** the frequencies it takes away.
 - **Stereo tool** shows sound from all sides as a circle, and what becomes of it: a line up is mono, a wide shape is wide.
 
-In a narrow window the pictures go first and all settings stay.
-In a narrow window some of the numbers are left out.
+In a narrow window the pictures go first, then some of the numbers. All settings stay.
 
 ## Choose a built-in effect
 

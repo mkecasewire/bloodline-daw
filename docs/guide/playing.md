@@ -205,8 +205,8 @@ effect on the track adds a little more.
 - The pitch and modulation wheels and the pressure of the keyboard reach the instrument, both while you play and from the notes in the song. How far a bend goes
   is set in the instrument itself: choose two semitones there to match the rest of Bloodline. What modulation and pressure do
   is up to the instrument, and some ignore them.
-- The sustain pedal holds the notes. The instrument itself doesn't see the pedal, so a piano doesn't add pedal noise or let
-  other strings ring along.
+- The sustain pedal reaches the instrument while you play, so a piano can add its pedal noise. A recording, a freeze and an export
+  keep only the longer notes.
 
 ## If you hear nothing
 

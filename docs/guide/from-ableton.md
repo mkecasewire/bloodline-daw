@@ -75,7 +75,7 @@ whole project folder on the page. See [From Ableton Live](ableton.md) for the fu
 every detail.
 
 - **Keeps:** tracks, groups, returns, colours, volume, pan, mute, solo, sends (including pre-fader and return-to-return), track delay (up to 200 ms), locators as named parts, tempo and time signature changes, warped and unwarped clips, note clips with pitch bend, modulation, pressure and sustain, Session View rows and follow actions, racks with macros (up to 4 deep), Drum Racks, Simpler/Sampler (including multisample zones), common MIDI and audio effects, Operator/Analog/Wavetable approximations, automation (volume, pan, sends, devices, VST3 plugins, and matching VST2 plugins), clip gain/pitch envelopes, and sidechains.
-- **Skips or changes:** Live devices with no counterpart here, VST2 plugins without a matching VST3 version, macOS or Linux plugins, groove randomisation and audio-clip grooves, time signatures with more than 16 notes in a bar (like 17/8), curves in automation (turned into straight lines close to the curve), per-clip warp modes (all audio uses one stretch mode closest to **Complex**), warped clips moving faster or slower than 4x their recording, follow actions that jump to a chosen clip, and muted notes or clips.
+- **Skips or changes:** Live devices with no counterpart here, VST2 plugins without a matching VST3 version, the **Quantize** and **Velocity** of grooves on recordings, time signatures with more than 16 notes in a bar (like 17/8), some curves in automation (turned into a few straight lines close to the curve), warp modes (each becomes the nearest of four stretch settings), warped clips moving faster or slower than 4x their recording, and muted notes or clips.
 
 After importing, **Project › What the import changed…** keeps the full report of what came in,
 what changed and what was left out.
@@ -107,14 +107,14 @@ keep them unless you tick them. You can also put the tracks in that order and in
 - **Short menus and command search.** No menu has more than twelve lines. Entries with **›** open
   more lines beside them. Press **Ctrl+K** to find commands, tracks, clips and files; it also shows
   which menu holds a command.
-- **Audio stretching.** There is one stretch mode (closest to Live's **Complex**). There are no
-  per-clip warp modes (**Beats**, **Tones**, **Texture**) and no manual warp markers. Clips and
-  launcher loops that follow the tempo go along with jumps and slides.
+- **Audio stretching.** Each clip has one of four settings: **Full** (like **Complex**), **Drums** (like **Beats**), **Voice** (like
+  **Tones**) and **Tape** (like **Re-Pitch**). To move one hit, double-click the large waveform and drag the
+  [beat mark](time.md). Clips and launcher loops that follow the tempo go along with jumps and slides.
 - **Automation.** Drag the round handle between two points to bend a line. Clip gain uses **Level line** on
   the audio clip (up to 32 points).
-- **Plugins.** VST3 plugins run through **Bloodline Companion** on Windows. VST2 plugins do not run.
-  There is no [companion download](plugins.md) for macOS or Linux yet. Plugins can listen to one sidechain track only, and do not hear it
-  while you play live or launch cells.
+- **Plugins.** VST3 plugins run through **Bloodline Companion**. VST2 plugins do not run.
+  There is a [download](plugins.md) for Windows only. On macOS and Linux you have to build it yourself. A plugin can listen to one sidechain track only.
+  In a launcher cell that Bloodline prepared, the sidechain repeats with the cell.
 - **Limits.** Up to 256 tracks, groups and returns, 16 effects per track chain, 8 macros per track
   (each moving up to 16 settings), 200,000 notes, and 100 undo steps.
 - **Exporting the launcher.** **Export…** renders the arrangement without the clip launcher. Use

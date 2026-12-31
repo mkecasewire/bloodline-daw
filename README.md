@@ -106,16 +106,19 @@ On a Mac, use **Command** for Ctrl and **Option** for Alt. **Guide** in the proj
 
 ## Save your work
 
-Bloodline saves the current song in this browser as you edit. Look for **Saved** beside its name. The browser holds **one** song at a time,
-and clearing site data erases it, so keep files of your own.
+Bloodline saves the song in this browser as you edit. Look for **Saved** beside its name. The browser keeps all your songs, and
+**Project › Songs…** lists them. Clearing site data erases them, so keep files of your own.
 
 | To do this | Choose |
 | --- | --- |
 | Name the song | **Project › Rename** in the project menu |
 | Keep an editable copy, with its recordings | **Save a copy**, or **Ctrl+S**. You get a `.bloodline` file. |
-| Open one | **Open file**, or **Ctrl+O**. It replaces the current song. |
+| Open such a file | **Open file**, or **Ctrl+O**. It becomes a song of its own. |
+| Go to another song | **Project › Songs…** |
+| Keep all songs in one file | **Project › Back up all songs…** |
+| Try another version of a song | **Variants** at the top of a wide window |
 | Go back to how it was earlier | **Project › Earlier versions…**. Bloodline keeps one about every ten minutes while you work. |
-| Start afresh | **New project**, after you saved a copy |
+| Start afresh | **New project**. The song you had stays in **Songs…**. |
 
 After a crash, open the same address again. The song comes back as it was a second or two before, and so does a recording that was
 under way. [More about saving](docs/guide/storage.md)
@@ -131,8 +134,8 @@ under way. [More about saving](docs/guide/storage.md)
 - **MIDI:** choose **Import › Import MIDI** or drop a `.mid` file. Each part gets a track with a fitting instrument.
 - **Sheet music:** choose **Import › Import sheet music…** or drop a MusicXML file (`.musicxml`, `.mxl`) from MuseScore, Sibelius, Finale or
   Dorico. Repeats and endings are played out.
-- **REAPER:** choose **Import › Import REAPER project…** for its audio, notes, tracks, tempo, automation, sends and
-  VST3 plugins. A list says what stays behind.
+- **Songs from other programs:** the menu **Import** has REAPER, DAWproject (Bitwig Studio, Studio One, Cubase), Guitar Pro, Audacity, LMMS, Renoise
+  and tracker modules. A list says what stays behind. For Ableton Live, see [below](#songs-from-ableton-live).
 - **A video to score:** drop one video. It opens in a small window and keeps step with the song.
 
 [More about files and formats](docs/guide/files.md)
@@ -210,7 +213,7 @@ Notes live in **note clips** on a track with an instrument.
 | Bend notes or add vibrato | The same menu: **Pitch bend**, **Modulation** or **Pressure** |
 
 For a beat, **Play and write › Drum steps** in the project menu gives you a grid of squares to click. To print a part, choose
-**Finish and share › Export sheet music**. [More about notes](docs/guide/notes.md), [ideas and drum steps](docs/guide/ideas.md) and
+**Save and send › Export sheet music**, or **Show as sheet music** to print it from the browser. [More about notes](docs/guide/notes.md), [ideas and drum steps](docs/guide/ideas.md) and
 [other tunings](docs/guide/tunings.md)
 
 ## Instruments
@@ -220,18 +223,24 @@ Click the small keys beside **FX** on a track to open its instrument. Click the 
 | Instrument | Good for |
 | --- | --- |
 | **Synth**, **FM synth**, **Wavetable** | Basses, leads and pads. All three have unison, glide and LFOs. |
+| **Phase synth**, **Harmonics** | Glassy keys, hollow basses and sounds that change slowly |
+| **Bass line** | Sliding, squelching basses |
 | **Organ**, **Electric piano**, **Strings** | Keys, and plucked or struck sounds |
+| **Struck** | Bells, bars, bowls, glass and plates |
+| **Accordion** | Accordion, harmonica and melodica |
 | **Winds and brass** | Flutes, reeds and brass, alone with slurs or as a section |
 | **Chip** | Beeps, quick chords and drums like those of early computers |
 | **Sampler** | One recording across the keyboard |
-| **Drum machine** | 18 kits for styles from trap to brushes, or your own recordings on 16 pads, up to eight layers each |
+| **Drum machine** | 26 kits, from trap and brushes to hand percussion, or your own recordings on 16 pads, up to eight layers each |
 | **Drum synth** | Electronic kicks, snares, hats and more made from scratch, on 16 pads |
 | **Acoustic drums** | A drummer in a room, with sticks, brushes or mallets, made from scratch |
 | **Granular** | Clouds of sound made from a recording |
+| **Drone** | One held note that keeps changing |
+| **Transitions** | Risers, falls, impacts and snare rolls that end on the beat |
 | **Voices** | A choir or a singing robot, from one to eight singers for each note |
 | **SF2 / SFZ** | Recorded pianos, strings and kits from a file. Drop the `.sf2` or `.sf3` file, or the whole folder of an `.sfz`. |
 | **Hardware synth** | A device on your desk, played over MIDI |
-| **VST3 instrument…** | A plugin on your Windows computer. See [VST3 plugins](#vst3-plugins). |
+| **VST3 instrument…** | A plugin on your computer. See [VST3 plugins](#vst3-plugins). |
 
 To use your own version of a sound in other songs, click its name and choose **Save sound…**.
 [More about instruments](docs/guide/instruments.md), [SF2 and SFZ](docs/guide/soundfonts.md) and [your own sounds](docs/guide/sound.md)
@@ -311,11 +320,11 @@ Click **FX** on a track, a group, a return or **Main**, then **+ Add**. Sound ru
 
 | In the menu | Effects |
 | --- | --- |
-| At the top | Equaliser, Compressor, Delay, Reverb, Limiter, and **VST3 plugin…** |
-| **Loudness** | Gate, Transient shaper, Dynamic EQ, Multiband compressor, Duck to the beat, Drum bus, Glue, Harshness, Make room |
-| **Colour** | Saturator, Distortion, Bitcrusher, Glitch, Amp, Resonators, Shifter, Worn tape and vinyl, Bass and air |
-| **Movement** | Chorus, Flanger, Phaser, Step effect, Volume shape, Doubler |
-| **Space and voice** | Grain cloud, De-esser, Stereo tool, Room, Vocoder, Space, Freeze and blur, Pitch and harmony, Width, Live tuning, Noise remover |
+| At the top | **VST3 plugin…**, Equaliser, Compressor, Delay, Reverb, Limiter |
+| **Loudness** | Gate, Transient shaper, Dynamic EQ, Multiband compressor, Duck to the beat, Drum bus, Equaliser 8, Glue, Make room, Clipper, Harshness |
+| **Colour** | Saturator, Bitcrusher, Glitch, Amp, Filter, Shifter, Resonators, Worn tape and vinyl, Bass and air, Distortion, Vowels |
+| **Movement** | Chorus, Flanger, Phaser, Tremolo and pan, Step effect, Rotating speaker, Doubler, Volume shape |
+| **Space and voice** | De-esser, Stereo tool, Room, Vocoder, Echo, Space, Pitch and harmony, Grain cloud, Live tuning, Freeze and blur, Noise remover, Width |
 | **Notes** | Arpeggiator, Chord, Scale, Note echo, Step pattern, Human touch, Which notes, Rhythm, Follow the chords. **Single notes** has Velocity, Note length, Pitch, Random. These change notes before the instrument plays them. |
 
 - **On** switches an effect off for a moment, so you can compare. **A** and **B** hold two versions of its settings.
@@ -348,7 +357,7 @@ Click **Export…**, choose what you need and click **Export**. The file arrives
 
 | Choice | What you get |
 | --- | --- |
-| **Whole mix** | One finished file: WAV, FLAC or Opus, or several formats at once |
+| **Whole mix** | One finished file: WAV, AIFF, FLAC, Opus or AAC, or several formats at once. Not every browser has Opus and AAC. |
 | **Every track on its own** | A ZIP with one WAV for each track, all equally long, for another program |
 | **Whole song**, **Loop**, **Selection**, **Each part** | How much of the song. **Each part** needs [named parts](#arrange-clips). |
 | **With the video** | Your video with the finished music. It shows when the song has one. |
@@ -356,18 +365,18 @@ Click **Export…**, choose what you need and click **Export**. The file arrives
 Muted tracks are left out. If one track is soloed, only that one is in the file, so check **M** and **S** first.
 
 **For streaming or release,** choose **Finish and share › Finish for release…**, pick a goal such as **Streaming** (−14 LUFS), compare before and after, and
-save the WAV. **Export MIDI** and **Export sheet music** are in the same menu. [More about export](docs/guide/export.md) and [finishing a
+save the WAV. **Export MIDI** and **Export sheet music** are under **Save and send**. [More about export](docs/guide/export.md) and [finishing a
 mix](docs/guide/finish.md)
 
 ## Share tracks with a friend
 
-Select the tracks and choose **Finish and share › Send tracks…** in the project menu. You get a `.bloodtracks` file with their clips, notes, effects and recordings, and send it yourself.
+Select the tracks and choose **Save and send › Send tracks…** in the project menu. You get a `.bloodtracks` file with their clips, notes, effects and recordings, and send it yourself.
 Your friend drops it on Bloodline, listens to it alone or with their song, and picks what to add. To share the whole song, send the file from **Save a copy**.
 [More about swapping tracks](docs/guide/sharing.md)
 
 ## Songs from Ableton Live
 
-**Save a copy first.** An import replaces the song you have open and cannot be undone.
+An import makes a new song. The one you have open stays in **Project › Songs…**.
 
 1. Drop the whole folder of the Ableton project on the page, so that its recordings come along. Or choose **Import › Import from Ableton…**, then
    **Open one set…** for a single `.als` file.
@@ -383,7 +392,8 @@ With many sets, choose **Choose folder…** in the same window. The list shows f
 
 ## VST3 plugins
 
-A web page cannot run plugins, so a small Windows program, the **Bloodline Companion**, does it. You need it only for VST3 plugins.
+A web page cannot run plugins, so a small program, the **Bloodline Companion**, does it. You need it only for VST3 plugins. There is a download for
+Windows. On a Mac or Linux you have to [build it yourself](companion/README.md).
 
 On Windows 10 or 11:
 
@@ -405,7 +415,7 @@ Then use your plugins:
 
 Next time, click **Launch Bloodline Companion App** at the top of the page, and keep the companion running while you work. It works with
 the website in Chrome and with Bloodline on your own computer. If you downloaded the companion before 31 December 2026, download it again: older ones do not
-accept the website. VST2 plugins do not run, and there is no download for Mac or Linux yet. [More about plugins](docs/guide/plugins.md)
+accept the website. VST2 plugins do not run. [More about plugins](docs/guide/plugins.md)
 
 ## Preferences
 
@@ -414,9 +424,9 @@ Click the gear at the top right.
 | Page | What you set |
 | --- | --- |
 | **Audio** | Where the sound goes |
-| **Appearance** | A light, dark or high contrast theme, and the size from 80% to 150% |
+| **Appearance** | A light, dark or high contrast theme or your own colours, the size from 80% to 150%, less motion and the language |
 | **Keyboard** | Your own shortcuts |
-| **Files** | How much space the browser uses, and a request to keep your songs safe when space runs low |
+| **Files** | How much space each song uses, backups, and a request to keep your songs safe when space runs low |
 | **Plugins** | The connection to the companion, and your plugins |
 | **Controllers** | MIDI boxes with pads and knobs |
 | **Sync** | Send the beat to drum machines and other programs over MIDI, or follow theirs |
@@ -457,7 +467,7 @@ Click the gear at the top right.
 | A slider does not move | It follows automation or a macro. Right-click it. |
 | The microphone does not open | Allow it in the browser's settings for this page, and close other programs that use it. |
 | **Not saved** beside the name | Keep the page open and press **Ctrl+S**. |
-| My song is gone | Open the same address in the same browser, then look in **Project › Earlier versions…**. |
+| My song is gone | Open the same address in the same browser, then look in **Project › Songs…** and **Project › Earlier versions…**. |
 | Plugins are not found | Check that the companion runs, then click **Look again** in **Preferences › Plugins**. |
 
 [More about sound problems](docs/guide/sound.md). If you found a fault, [open an issue](https://github.com/mkecasewire/bloodline-daw/issues) and say which
@@ -465,8 +475,10 @@ browser you use, what you did and what happened.
 
 ## What does not work yet
 
-- The browser keeps one song at a time. Save a copy before you start another.
-- VST3 plugins need the companion on a Windows computer. VST2 plugins do not run.
+- Your songs live in one browser on one computer. Nothing copies them elsewhere, so [keep backups](#save-your-work).
+- VST3 plugins need the companion. It can be downloaded for Windows only, and on a Mac or Linux you have to build it yourself. VST2 plugins do not run.
+- Bloodline opens MP3 files where the browser can, but does not export them.
+- An import from Ableton Live or another program leaves some things out. The list after it says what.
 - Safari has no MIDI, and Bloodline has not been tested in it. It is made for a computer with a mouse, not for phones.
 
 ## All guide pages
@@ -476,11 +488,11 @@ These pages are also in the app under **Guide**.
 | Topic | Pages |
 | --- | --- |
 | Start | [First song](docs/guide/README.md) · [Templates](docs/guide/templates.md) · [What is new](docs/guide/new.md) |
-| Files | [Files and formats](docs/guide/files.md) · [Saving and backups](docs/guide/storage.md) · [Swap tracks](docs/guide/sharing.md) · [Ableton Live](docs/guide/ableton.md) |
-| Make | [Arrangement](docs/guide/arrangement.md) · [Time and tempo](docs/guide/time.md) · [Notes](docs/guide/notes.md) · [Ideas and drum steps](docs/guide/ideas.md) · [Launcher](docs/guide/launcher.md) · [Recording](docs/guide/recording.md) · [Playing](docs/guide/playing.md) |
+| Files | [Files and formats](docs/guide/files.md) · [Saving and backups](docs/guide/storage.md) · [Swap tracks](docs/guide/sharing.md) · [Coming from Ableton Live](docs/guide/from-ableton.md) · [Songs from Ableton Live](docs/guide/ableton.md) |
+| Make | [Arrangement](docs/guide/arrangement.md) · [Time and tempo](docs/guide/time.md) · [Notes](docs/guide/notes.md) · [Chords](docs/guide/chords.md) · [Lyrics](docs/guide/lyrics.md) · [Ideas, drummer and drum steps](docs/guide/ideas.md) · [Launcher](docs/guide/launcher.md) · [Recording](docs/guide/recording.md) · [Playing](docs/guide/playing.md) · [Practise](docs/guide/practice.md) |
 | Sounds | [Instruments](docs/guide/instruments.md) · [SF2 and SFZ](docs/guide/soundfonts.md) · [Tunings](docs/guide/tunings.md) · [VST3 plugins](docs/guide/plugins.md) · [Sound problems and own sounds](docs/guide/sound.md) |
-| Finish | [Mixing](docs/guide/mixing.md) · [Automation](docs/guide/automation.md) · [Finish for release](docs/guide/finish.md) · [Export](docs/guide/export.md) |
-| Keys | [Keyboard and mouse shortcuts](docs/guide/shortcuts.md) |
+| Finish | [Mixing](docs/guide/mixing.md) · [Automation](docs/guide/automation.md) · [Finish for release](docs/guide/finish.md) · [Album](docs/guide/album.md) · [Export](docs/guide/export.md) |
+| Keys and touch | [Keyboard and mouse shortcuts](docs/guide/shortcuts.md) · [Tablets, pens and phones](docs/guide/touch.md) |
 
 ## Contribute
 

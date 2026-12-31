@@ -49,7 +49,7 @@ loop. Drag its title to move the window and its corner to resize it.
 
 - **Starts at** says where the video begins. Type a bar such as `5.1.1`, or click **At the marker**.
 - **Sound on a track** puts the sound of the video on a new track. The window itself is silent.
-- The cross hides the window. Press Ctrl+K and choose **Video** to show it again.
+- The cross hides the window. Choose **Finish and share › Video** in the project menu to show it again.
 - **Remove** takes the video out of the song. **Undo** brings it back.
 
 A strip under the ruler shows pictures as the browser reads them. Thin lines mark strong cuts. Click there to
@@ -292,7 +292,7 @@ project file stay behind. A project can be up to 64 MiB when unpacked and hold 2
 
 ## Open a tracker module
 
-Choose **Import tracker module…** in the project menu, or drop a `.mod`, `.xm`, `.it` or `.s3m` file on the window. Bloodline shows
+Choose **Import › Import tracker module…** in the project menu, or drop a `.mod`, `.xm`, `.it` or `.s3m` file on the window. Bloodline shows
 its length, channels, samples and what cannot come along. Choose **Import** to open it as a new song.
 
 - Every instrument that plays gets a track with its samples, loops, volumes and tuning. The volume envelopes of XM and IT become
@@ -321,7 +321,7 @@ Audio is read one file at a time so large projects stay within memory. Damaged f
 
 ## Open a Renoise song
 
-Drop an **.xrns** file on the page or choose [Import Renoise song…](app) in the project menu.
+Drop an **.xrns** file on the page or choose **Import › Import Renoise song…** in the project menu.
 The preview lists the sample slots it found, missing recordings and devices left out. Click **Import** to
 make a new song. The current song stays in **Songs**.
 
