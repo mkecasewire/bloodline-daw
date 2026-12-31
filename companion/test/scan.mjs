@@ -10,7 +10,7 @@ import { connectCompanion } from '../../web/companion.js'
 
 async function check(exe, rude) {
   const home = mkdtempSync(join(tmpdir(), 'bloodline-plugins-'))
-  const cache = join(home, 'bloodline-companion/plugins.txt')
+  const cache = join(home, 'bloodline-companion/plugins-kinds.txt')
   const folder = (name) => join(home, '.vst3', name + '.vst3')
   function install(name) {
     const dir = join(folder(name), 'Contents/x86_64-linux')
@@ -74,12 +74,12 @@ async function check(exe, rude) {
     const info = join(resources, 'moduleinfo.json')
     const plugin = {
       CID: '5a1d0c113b7e4f029c6a2d8471e05b94', Category: 'Audio Module Class', Name: 'From file',
-      Vendor: '', Version: '1.0', SDKVersion: 'VST 3.8.0', 'Sub Categories': ['Instrument'], 'Class Flags': 0, Cardinality: 1,
+      Vendor: '', Version: '1.0', SDKVersion: 'VST 3.8.0', 'Sub Categories': ['Instrument', 'Synth', 'Mono'], 'Class Flags': 0, Cardinality: 1,
     }
     writeFileSync(info, JSON.stringify({
       Name: 'Quick', Version: '1.0', 'Factory Info': { Vendor: 'Bloodline', URL: '', 'E-Mail': '', Flags: {} }, Classes: [plugin],
     }))
-    const quick = (a) => a.includes(plugin.CID.toUpperCase() + '\tFrom file\tBloodline\t1.0\t1')
+    const quick = (a) => a.includes(plugin.CID.toUpperCase() + '\tFrom file\tBloodline\t1.0\t1\tSynth, Mono')
     // Both factories would wait. The description must be usable while the other one still waits.
     await scan((a, b) => quick(a) && !b, true)
     await scan((a, b) => quick(a) && b.includes('\tRude\t'))
