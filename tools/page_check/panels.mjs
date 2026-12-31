@@ -46,6 +46,16 @@ const midiPorts = `(() => {
   const port = (id, name) => [id, { id, name, state: 'connected', connection: 'open', onmidimessage: null, send() {}, clear() {}, open: async () => {}, close: async () => {} }]
   navigator.requestMIDIAccess = async () => ({ inputs: new Map([port('in', 'Drum box')]), outputs: new Map([port('out', 'Synth')]), onstatechange: null })
 })()`
+// A file of settings, dropped on the page.
+const settingsFile = `(async () => {
+  const { writeSettings } = await import('./settings-file.js')
+  const values = { shortcuts: 'Split clips\\tCtrl+Shift+Y', theme: 'dark', size: 120, language: 0, grooves: [{ name: 'My swing', beats: 4, steps: 4, hits: [{ beat: 0, strength: 1 }] }],
+    controllers: { assignments: [{ input: 'Launchpad X', channel: 0, type: 'note', number: 11, parameter: 'pad.cell.0.0', mode: 'button' }], surfaces: [], knobs: null } }
+  const dt = new DataTransfer()
+  dt.items.add(new File([await writeSettings({ values, sounds: new Blob(['damaged']), templates: [] })], 'Bloodline settings.bloodsettings'))
+  dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }))
+})()`
+
 // A game controller that holds a chord, bends it and moves a setting, which this computer lacks.
 const heldController = `navigator.getGamepads = () => [{
   index: 0, connected: true, mapping: 'standard', timestamp: 0, axes: [0.6, 0, 0.3, 0],
@@ -178,6 +188,7 @@ export const PANELS = [
   { name: 'zones', open: ['New instrument from recordings…', { recordings: ['Keys C2 soft.wav', 'Keys F#2 soft.wav', 'Keys C3 soft.wav', 'Keys C2 loud.wav', 'Keys F#2 loud.wav', 'Keys C3 loud.wav'] }, { click: 'Loop' }], after: [undo, undo] },
   ...['Audio', 'Appearance', 'Keyboard', 'Files', 'Plugins', 'Controllers', 'Sync'].map((page) => panel('preferences ' + page, 'Preferences: ' + page)),
   panel('second output', 'Second output…'),
+  panel('file of settings', { run: settingsFile }),
   panel('keys of another program', 'Preferences: Keyboard', { click: 'Start from the keys of…' }),
   { name: 'preferences Sync with devices', open: [{ run: midiPorts }, 'Preferences: Sync', { click: 'Turn on' }], after: ['Preferences: Sync', { click: 'Turn off' }, unplugged] },
   { name: 'knobs being turned', open: [...turned.slice(0, 2), { run: 'turnBox(20)' }], after: ['Preferences: Controllers', { click: 'Disconnect' }, unplugged] },
