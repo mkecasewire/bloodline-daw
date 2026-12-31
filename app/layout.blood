@@ -220,6 +220,8 @@ pub fn Model.on_lanes(m: Model, x: f64, y: f64) -> bool {
 
 /// Keeps the view inside the song: scrolling stops where the last clip or the loop ends, or a change that is shown there.
 pub fn Model.clamp_view(mut m: Model) {
+    // The window of an instrument has another size.
+    if m.face.front { return }
     m.zoom = std.f64.clamp(m.zoom, MIN_ZOOM, MAX_ZOOM)
     m.left = std.f64.clamp(m.left, 0.0, if m.change_place() is .Some((_, to)) { std.f64.max(m.end(), to) } else { m.end() })
     m.top = std.f64.clamp(m.top, 0.0, m.lowest())

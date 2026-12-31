@@ -227,6 +227,7 @@ pub fn preset_count(kind: u32) -> u32 {
         TAPS => TAPS_SOUNDS
         LOOPER => LOOPER_SOUNDS.len().to_u32()
         STOPPER => STOPPER_SOUNDS.len().to_u32()
+        ENDLESS => ENDLESS_SOUNDS.len().to_u32()
         PHASEFIT => PHASE_FIT_SOUNDS.len().to_u32()
         DOUBLER => DOUBLER_SOUNDS.len().to_u32()
         MAKE_ROOM => MAKE_ROOM_SOUNDS.len().to_u32()
@@ -258,6 +259,7 @@ pub fn preset_count(kind: u32) -> u32 {
         DRIP => DRIP_SOUNDS.len().to_u32()
         SIX => (SIX_SOUNDS.len() + SIX_MORE.len()).to_u32()
         VECTOR => VECTOR_SOUNDS
+        EKEYS => EKEYS_SOUNDS.len().to_u32()
         PIANOFORTE => PIANOFORTE_SOUNDS.len().to_u32()
         ACID => ACID_PRESETS.len().to_u32()
         DRUM_SYNTH => SYNTH_KITS.len().to_u32()
@@ -400,6 +402,10 @@ pub fn first_preset(kind: u32, index: u32) -> Option<Preset> {
         let p = LOOPER_SOUNDS[i]
         return .Some(filled(LOOPER, p.name, p.values, []))
     }
+    if kind == ENDLESS {
+        let p = ENDLESS_SOUNDS[i]
+        return .Some(filled(ENDLESS, p.name, p.values, []))
+    }
     if kind == STOPPER {
         let p = STOPPER_SOUNDS[i]
         return .Some(filled(STOPPER, p.name, p.values, []))
@@ -455,6 +461,10 @@ pub fn first_preset(kind: u32, index: u32) -> Option<Preset> {
     }
     if kind == GRANULAR {
         let p = if i < GRANULAR_PRESETS.len() { GRANULAR_PRESETS[i] } else { MORE_GRAINS[i - GRANULAR_PRESETS.len()] }
+        return .Some(Preset { name: p.name.clone(), values: p.values[0..p.values.len()].to_vec() })
+    }
+    if kind == EKEYS {
+        let p = EKEYS_SOUNDS[i]
         return .Some(Preset { name: p.name.clone(), values: p.values[0..p.values.len()].to_vec() })
     }
     if kind == PIANOFORTE {

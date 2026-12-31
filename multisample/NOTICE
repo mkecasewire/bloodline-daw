@@ -1,0 +1,12 @@
+The files here whose first lines name KONTRA are Blood versions of parts of its support for Decent Sampler instruments:
+https://github.com/DerpcatMusic/KONTRA at commit e87515297ac3c98a1aae20c9fced728fa9c9b7be, folder
+crates/format/decentsampler.
+
+    KONTRA
+    Copyright 2026 DerpcatMusic and contributors
+
+They are used under the Apache License, Version 2.0, in LICENSE-Apache-2.0.txt. Changed for Bloodline: rewritten in another
+language and fitted to its zones, sliders and effects. Everything else in this folder is Bloodline's own, under the MIT licence.
+
+Nothing was taken from KONTRA's readers of Kontakt, UVI or other protected libraries, from its effects or from the parts it
+has from others. KONTRA and Decent Sampler do not make, sponsor or approve Bloodline.

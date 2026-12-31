@@ -42,6 +42,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
     if msg is .Shortcut { at } { return if m.shortcut(at) is .Some(found) { on(mut m, move found, move cmds) } else { cmds } }
     if m.menu is .Versions && m.versions.busy || m.menu is .Songs && m.songs.busy { return cmds }
     m.note_step(msg)
+    if !(msg is .Hover { .. }) { m.face.done = m.face.done.wrapping_add(1) }
     // Looking at a control closes, ends and clears nothing.
     if msg is .Explain { msg: asked } {
         if !(asked is .Toggle) { m.on_explain(asked); return cmds }
@@ -629,6 +630,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .DropWheels => m.drop_wheels()
         .KeepChords => m.keep_chords()
         .NameKeys { key } => m.open_key_names(key)
+        .OpenFace => m.open_face()
         .Linked { msg: asked } => m.on_linked(asked)
         .Boxed { msg: asked } => m.on_box(asked)
         .CloseNotes => {
