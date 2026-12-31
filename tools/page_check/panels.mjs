@@ -79,6 +79,7 @@ export const PANELS = [
   panel('check the mix', 'Check the mix'),
   panel('first balance', 'First balance…'),
   panel('set list', 'Set list…'),
+  panel('stage', 'Large view for the stage'),
   panel('tuner', 'Tuner'),
   panel('what is heavy', 'What is heavy?'),
   panel('microphone check', 'Check microphone'),

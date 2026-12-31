@@ -8,6 +8,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 
 ## 31 December 2026
 
+- **Read the song from across the room.** The part, the bars left, the chords and the beat fill the window, for the stage or a
+  rehearsal. A pedal can go on to the next part or song. [Large view for the stage](app) Read more in [Launching loops](launcher.md).
 - **Find your own sounds by star, group or search words.** Open [My sounds…](app), pick a sound and
   choose **Rename** to add details. Drag a sound from the Sounds list to a track or launcher column.
   [Save your own sounds](sound.md)

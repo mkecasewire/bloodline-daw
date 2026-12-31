@@ -94,6 +94,7 @@ import { createSteps } from './steps.js'
 import { createStretches, stretchRows, workersFor } from './stretches.js'
 import { createSyncPanel } from './sync-panel.js'
 import { openSetList, onStage } from './setlist.js'
+import { createStageView } from './stage.js'
 import { openListening } from './listening-page.js'
 import { createTemplateSound } from './template-sound.js'
 import { openAlbum } from './album.js'
@@ -255,6 +256,7 @@ const EFFECT = {
   keepViews: 251,
   launch: 154,
   setList: 272,
+  stageView: 297,
   chooseMidi: 138,
   saveMidi: 139,
   loopPack: 283,
@@ -1229,6 +1231,7 @@ const phrase = createPhrase({
 // Before the UI host, whose shortcuts must not see the keys that are notes.
 const playChord = createChordSound(audio.context)
 const grooves = createGrooves(audio, download, status)
+const stageView = createStageView({ settings, go: () => runCommand('Large view for the stage: Start, or go on to the next part') })
 const livePlay = createLivePlay({
   context: audio.context,
   play: playNote,
@@ -1273,7 +1276,7 @@ const livePlay = createLivePlay({
     const [beat = 0, bpm = 120] = pull(ui.exports, Float64Array, (...out) => ui.exports.app_song_place(ui.handle, second, ...out))
     return { playing: songPlaying, beat, bpm }
   },
-  taken: (device, data) => onStage() || controls.takes(device, data),
+  taken: (device, data) => onStage() || stageView.takes(device, data) || controls.takes(device, data),
   onKeys({ octave, velocity }) {
     ui.exports.app_live_keys(ui.handle, octave, velocity)
     ui.wake()
@@ -1931,6 +1934,8 @@ function perform(effect, argument) {
       return trackViews.keep(store.song(), JSON.parse(new TextDecoder().decode(pull(ui.exports, Uint8Array, (ptr, length) => ui.exports.app_track_views(ui.handle, ptr, length)))))
     case EFFECT.storeSounds: return argument < 0 ? copied.paste() : argument ? mySounds.use(argument) : mySounds.keep()
     case EFFECT.soundFile: return [mySounds.save, mySounds.choose, mySounds.keepChosen, mySounds.hear, mySounds.hush, mySounds.forget][argument]?.()
+    case EFFECT.stageView:
+      return settle(stageView.show(argument === 1))
     case EFFECT.setList:
       return settle(openSetList({
         settings, store, context: audio.context, loadEngine,
