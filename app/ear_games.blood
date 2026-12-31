@@ -513,7 +513,7 @@ priv fn draw_ear_answer(mut v: ui.View<Msg>, m: Model, game: EarGame) {
             _ => {
                 let at = g.x + g.wide * (0.5 + x.params[catalog.ST_BALANCE] / 200.0)
                 block(mut v, g.x, g.y + 45.0, g.wide, 2.0, rgb(RULE))
-                block(mut v, std.f64.round(at) - 4.0, g.y + 30.0, 9.0, 32.0, rgb(ON))
+                block(mut v, std.f64.round(at) - 4.0, g.y + 30.0, 9.0, 32.0, rgb(LINK))
                 for (part, name) in [(0.0f64, "Left"), (0.5, "Middle"), (1.0, "Right")] { post(mut v, g, part, name) }
             }
         }
@@ -526,7 +526,7 @@ priv fn draw_ear_curve(mut v: ui.View<Msg>, m: Model, g: Plot, params: [f64]) {
     let points = [
         (g.x + g.wide * i.to_f64() / 120.0, g.y + g.high * std.f64.clamp(0.5 - equaliser_db(params, 20.0 * std.f64.pow(1000.0, i.to_f64() / 120.0), m.rate()) / 30.0, 0.0, 1.0)) for i in 0..121
     ]
-    effect_line(mut v, "line", g, points, ON, 2.0)
+    effect_line(mut v, "line", g, points, LINK, 2.0)
 }
 
 /// Gives the app the best results that the browser kept. False, and no change, for a number that `EarBest.packed` never writes.

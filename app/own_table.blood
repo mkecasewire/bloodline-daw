@@ -290,7 +290,7 @@ priv fn own_table_panel(mut v: ui.View<Msg>, m: Model) {
                         paper(mut v, w, h)
                         for i in 0..PICTURE_LINES {
                             let at = 1.0 - i.to_f64() / (PICTURE_LINES - 1).to_f64()
-                            stack_line(mut v, i, table_line(t.picture, at, 0.0), at, 1.0, w, h, if i + 1 == PICTURE_LINES { 2.0 } else { 1.0 }, if i + 1 == PICTURE_LINES { ON } else { FILL })
+                            stack_line(mut v, i, table_line(t.picture, at, 0.0), at, 1.0, w, h, if i + 1 == PICTURE_LINES { 2.0 } else { 1.0 }, if i + 1 == PICTURE_LINES { LINK } else { FILL })
                         }
                     }
                     v.end_memo(move memo)

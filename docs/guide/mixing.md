@@ -244,6 +244,9 @@ Click **FX** on a track, group, return or Main. Click **+ Add** and pick an effe
 It goes after the selected effect. The sound passes down the list in order.
 A chain holds up to 16 effects. See [VST3 plugins](plugins.md) for other effects.
 
+You can also choose the track, press **Ctrl+K** and type what you want, such as "autotune", "wider" or "louder".
+The search knows such words for every effect.
+
 Select a row to see its controls. Drag a slider or double-click a value to type.
 Hold **Shift** while dragging for finer control. Click **On** to bypass an effect
 and **Off** to restore it. Drag its row or use **Up** and **Down** to move it.
@@ -905,7 +908,7 @@ the voice sings, without a compressor. [More about movement](automation.md)
 
 ## Bring a sung line in tune
 
-Right-click a clip with one voice and choose **Sound › Correct pitch…**. Grey bars show the notes as sung,
+Right-click a clip with one voice and choose **Stretch › Correct pitch…**. Grey bars show the notes as sung,
 blue bars where they go. Press **Before** and **After** to compare, then **Apply**. **Undo** brings the
 old sound back.
 
