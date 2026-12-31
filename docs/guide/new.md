@@ -11,6 +11,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 - **Hear the ornaments of folk tunes and scores.** Grace notes, rolls, trills, mordents, turns, slides and tremolos are played when you
   import sheet music or a tune in ABC notation, and one click leaves them out. [Paste a tune in ABC notation…](app) Read more in
   [Files and formats](files.md).
+- **Use your VST3 plugins on a Mac or on Linux.** The Bloodline Companion can now be downloaded for macOS 11 or newer and for Ubuntu, Fedora and Arch
+  too, and finds the plugins made for that system. Read how to open it the first time in [Plugins](plugins.md).
 - **Send single tracks as MP3 or FLAC.** Every track on its own now comes in all formats of the whole mix.
   [Export song or tracks as WAV…](app) Read more in [Export](export.md).
 - **Run with film recorders, light desks and multitrack machines.** Send MIDI timecode or follow it, at 24, 25, 29.97 or 30 frames, with your own
@@ -24,6 +26,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 - **Find the sound between two sounds.** Choose two sounds of an instrument and move a slider from one to the other, or let
   **Surprise me** make six relatives of the sound you have. Open **Between two sounds…** in the panel of the instrument.
   Read more in [Choose an instrument](instruments.md).
+- **Open karaoke files with their words.** Drop a `.kar` file, or a MIDI file with words. The words become the lyrics with their times,
+  so you can sing from the large view, and an exported MIDI file has them too. [Import MIDI](app) Read more in [Lyrics](lyrics.md).
 - **Get to your takes sooner.** After a recording round the loop, **Show takes** is in the Recording panel, and the next part can begin
   right where the last one ends. Read more in [Recording](recording.md).
 - **Put the hits of a whole kit on the grid from its menu.** Open the menu of the group or of one of its tracks and choose **Tracks
@@ -72,8 +76,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   Read more in [Files and formats](files.md).
 - **Make the song exactly 30 seconds long.** Bloodline proposes which bars stay, for 15, 30, 60 or any number of seconds, and you hear
   the joins first. [Fit to a length…](app) Read more in [The arrangement](arrangement.md).
-- **Use CLAP plugins on Linux.** The companion finds them beside your VST3 plugins, and the list says which is which. If you built the
-  companion yourself, build it again. Read more in [Plugins](plugins.md).
+- **Use CLAP plugins on Linux.** The companion finds them beside your VST3 plugins, and the list says which is which. If you have
+  the companion already, download it again. Read more in [Plugins](plugins.md).
 - **Play with a game controller.** Its buttons play the notes of the song's key or the pads of a kit, the sticks bend and shape the sound,
   and each button can learn something else. [Play with a game controller](app) Read more in [Play an instrument](playing.md).
 - **See what your keyboard sends.** Every key, pedal and knob in plain words, and a short test that offers a better answer to your
@@ -123,6 +127,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 - **Hear songs from other programs closer to how they were written.** Scores slow down at "rit." and "rall." and play the coda after the
   Fine, a Live clip in a cell still plays once and keeps its follow action, and Renoise loops go back and forth. Read more in
   [Files](files.md).
+- **Play guitar through captures of real amps.** Drop a `.nam` file on the new effect **Amp capture** and play through it, live or on a
+  recording. The song keeps the capture and takes it along. Read more in [Mixing](mixing.md).
 - **Do what most tracks need in one effect.** **Channel strip** has a low cut, a gate, a compressor with one setting, four bands of tone,
   warmth and level, with sounds to start from for eight kinds of tracks. Read more in [Mixing](mixing.md).
 - **Draw every single echo.** The new effect **Drawn echoes** plays up to sixteen echoes in time with the song, each with its own level,

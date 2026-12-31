@@ -478,7 +478,8 @@ pub fn Model.place_folder_kit(mut m: Model) {
     m.tidy_kits()
 }
 
-// Puts a file on a pad. What was set by hand on a pad with a recording stays, but the level fits the new sound.
+// Puts a file on a pad. What was set by hand on a pad with a recording stays, but the level fits the new sound
+// and the pitch is its own: the drums may have been tuned to the song by the sound before.
 priv fn Model.put_kit_sound(mut m: Model, id: u32, pad: u32, f: KitFile) -> bool {
     let first = pad * catalog.PAD_PARAMS
     let slot = pad * catalog.PAD_LAYERS
@@ -490,8 +491,8 @@ priv fn Model.put_kit_sound(mut m: Model, id: u32, pad: u32, f: KitFile) -> bool
     let old = x.samples[slot.to_u64()..(slot + catalog.PAD_LAYERS).to_u64()].to_vec()
     // As loud as others of its kind, without a peak over full level.
     let level = std.f64.clamp(std.f64.min(KIT_LOUD[kit_part_index(part)] / f.loud, 0.9 / std.f64.max(0.001, f.peak)), 0.02, 1.0)
-    let values: Vec<(u32, f64)> = [(DRUM_PAD_LEVEL, std.f64.round(level * 100.0) / 100.0), (DRUM_PAD_START, 0.0), (DRUM_PAD_LENGTH, 1.0), (DRUM_PAD_CHOKE, if hat { KIT_CHOKE } else { 0.0 })]
-    if fresh { for x in [(0u32, catalog.PAD_SAMPLE.to_f64()), (DRUM_PAD_PITCH, 0.0), (DRUM_PAD_DECAY, 8.0), (DRUM_PAD_PAN, 0.0), (DRUM_PAD_LAYERS_USED, 1.0)] { values.push(x) } }
+    let values: Vec<(u32, f64)> = [(DRUM_PAD_LEVEL, std.f64.round(level * 100.0) / 100.0), (DRUM_PAD_PITCH, 0.0), (DRUM_PAD_START, 0.0), (DRUM_PAD_LENGTH, 1.0), (DRUM_PAD_CHOKE, if hat { KIT_CHOKE } else { 0.0 })]
+    if fresh { for x in [(0u32, catalog.PAD_SAMPLE.to_f64()), (DRUM_PAD_DECAY, 8.0), (DRUM_PAD_PAN, 0.0), (DRUM_PAD_LAYERS_USED, 1.0)] { values.push(x) } }
     for (index, value) in values { if !m.song.set_device_param(id, first + index, value) { return false } }
     if !m.song.set_device_sample(id, slot, f.sample) { return false }
     for layer in 1..catalog.PAD_LAYERS { if old[layer.to_u64()] != 0 && !m.song.set_device_sample(id, slot + layer, 0) { return false } }
