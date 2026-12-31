@@ -211,6 +211,13 @@ test "noise, silence, a click and a melody are refused" {
     }
 }
 
+test "the end of the note before does not change the pitch of the longest note" {
+    let sound = made_sound(Made { seconds: 0.3, hz: 233.0, release: 0.01 })
+    sound.append_copy(made_sound(Made { seconds: 1.2 }))
+    let t = take_apart(48_000.0, sound, [])?
+    assert (1200.0 * std.f64.log2(t.hz / 220.0)).abs() < 2.0 && t.wobble < 3.0 && (t.seconds - 1.1).abs() < 0.1
+}
+
 test "opposite channels do not cancel, and the words of a note are read back whole" {
     let left = made_sound(Made { seconds: 0.5 })
     let right = [-x for x in left]
