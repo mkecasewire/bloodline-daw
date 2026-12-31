@@ -157,6 +157,7 @@ export const PANELS = [
   panel('correct pitch', audio, 'Correct pitch…'),
   panel('backing voices', audio, 'Add backing voices…'),
   panel('swell before', audio, 'Swell before…'),
+  panel('voice over other music', 'Voice over other music…'),
   panel('clip effect', audio, 'Effect on the clip…'),
   panel('export for Ableton Live', 'Export for Ableton Live…'),
   panel('clean up', audio, 'Clean up the clip…'),

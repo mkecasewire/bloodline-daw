@@ -1436,6 +1436,7 @@ export async function openStore(report, now = Date.now, wanted, { flac, askToKee
 
     /** Metadata of a sample in the active project or a version, without reading its audio pieces. */
     sampleInfo: (id, version) => enqueue(async () => {
+      if (version === undefined && held.has(id)) return sampleInfoOf(held.get(id).sample)
       if (version === undefined && unsaved.has(id)) return sampleInfoOf(unsaved.get(id))
       const key = version === undefined
         ? history?.staged.get(id) ?? history?.links.get(id)
@@ -1448,6 +1449,7 @@ export async function openStore(report, now = Date.now, wanted, { flac, askToKee
 
     /** Read `[from, from + count)` frames of a sample, fetching only the stored pieces that overlap that range. */
     sampleRange: async (id, from, count, version) => {
+      if (version === undefined && held.has(id)) return sliceSample(held.get(id).sample, from, count)
       const record = await enqueue(() => {
         if (version === undefined && unsaved.has(id)) return sliceSample(unsaved.get(id), from, count)
         const key = version === undefined

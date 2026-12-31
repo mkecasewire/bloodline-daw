@@ -104,6 +104,7 @@ import { openListening } from './listening-page.js'
 import { createTemplateSound } from './template-sound.js'
 import { openAlbum } from './album.js'
 import { openSongMix } from './song-mix.js'
+import { createTwoSongs } from './two-songs.js'
 import { GUITAR_PRO, readGuitarPro } from './guitar-pro.js'
 import { createMidiOut } from './midi-out.js'
 import { abletonArchive } from './ableton-export.js'
@@ -226,6 +227,7 @@ const EFFECT = {
   stopVoices: 242,
   makeSwells: 346,
   stopSwells: 347,
+  twoSongs: 395,
   hearIdea: 55,
   stopIdea: 56,
   addIdea: 57,
@@ -792,6 +794,15 @@ const harmonies = createHarmonies({
   load: (id) => audio.load(id), rate: () => audio.sampleRate(),
 })
 const swells = createSwells({ ui: () => ui, store, strays, report: show })
+const twoSongs = createTwoSongs({
+  ui: () => ui, store, strays, report: show, decode: (file) => audio.decode(file),
+  pick: () => new Promise((resolve) => {
+    const input = Object.assign(document.createElement('input'), { type: 'file', accept: 'audio/*' })
+    input.onchange = () => resolve(input.files[0] ?? null)
+    input.oncancel = () => resolve(null)
+    input.click()
+  }),
+})
 const renders = openRenders()
 let stretchModule
 const stretches = createStretches({
@@ -2069,6 +2080,7 @@ function perform(effect, argument) {
     case EFFECT.stopVoices: return harmonies.stop()
     case EFFECT.makeSwells: return swells.start()
     case EFFECT.stopSwells: return swells.stop()
+    case EFFECT.twoSongs: return settle(twoSongs(argument))
     case EFFECT.hearIdea: return ideas.hear()
     case EFFECT.stopIdea: return ideas.stop()
     case EFFECT.hearBuiltin: return builtin.hear()
@@ -4946,6 +4958,7 @@ async function switchSong(enter) {
     }
     // Its recordings belong to the song that goes. In the next one their ids can be other audio.
     swells.stop()
+    twoSongs(0)
     copied.leave()
     if (store.writable()) session.close()
     releaseHardware()

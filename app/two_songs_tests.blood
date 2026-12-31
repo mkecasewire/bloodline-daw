@@ -1,0 +1,87 @@
+/// Tests for "Voice over other music…", with the test in the place of the host.
+namespace app
+
+// Loudness of each beat of 4/4 where whole bars are as loud as `bars` says.
+priv fn loud_bars(bars: [f64]) -> Vec<f64> {
+    let row: Vec<f64> = []
+    for x in bars { for _ in 0..4 { row.push(x) } }
+    row
+}
+
+// An invented voice in A minor at 100. Its first bar is silent, and it sings the eight after that.
+priv fn invented_voice() -> HeardSong {
+    HeardSong { bpm: 100.0, beats: 4, first: 0.5, loose: false, tonic: 9, minor: true, levels: [loud_bars([0.0, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.0])] }
+}
+
+// Chords in C minor at 120: eight bars of chords alone, then 24 with drums and bass.
+priv fn invented_chords() -> HeardSong {
+    let late = loud_bars([if i < 8 { 0.0 } else { 0.3 } for i in 0..32u64])
+    HeardSong { bpm: 120.0, beats: 4, first: 0.25, loose: false, tonic: 0, minor: true, levels: [late.clone(), late, loud_bars([0.1 for _ in 0..32u64])] }
+}
+
+// The panel with two files chosen and taken apart, and its recordings.
+priv fn two_songs_rig() -> (Rig, Vec<u32>) {
+    let r = Rig.new()
+    r.m.on_two_songs(.Open)
+    r.redraw()
+    assert !choose_song_file(mut r.m, 2, 1, "Third")
+    assert choose_song_file(mut r.m, 0, 1, "Song in A minor") && choose_song_file(mut r.m, 1, 2, "Chords")
+    r.redraw()
+    r.press_button("Put together")
+    assert asked(mut r) == "395:3" && two_songs_request(r.m) == "{\"clips\":[0,0],\"files\":[1,2]}"
+    let made: Vec<u32> = [sample(mut r.m, "Voice", 25.0), sample(mut r.m, "Drums", 64.5), sample(mut r.m, "Bass", 64.5), sample(mut r.m, "Rest", 64.5)]
+    let json = std.json.encode(HeardSongs { voice: invented_voice(), music: invented_chords() })
+    assert take_two_songs(mut r.m, 0.5, [], []) && take_two_songs(mut r.m, 1.0, made, std.bytes.of_str(json))
+    r.redraw()
+    (r, made)
+}
+
+test "a voice in A minor at 100 goes three steps up to chords in C minor at 120 and begins where the drums do" {
+    let .Some(p) = plan_voice(invented_voice(), invented_chords(), 25.0) else { return assert false }
+    assert p.pitch == 3.0 && p.tempo == 100.0 && p.lead == 0.0
+    // It sings from its second bar for eight bars.
+    assert (p.offset - 2.9).abs() < 0.000001 && (p.dur - 19.2).abs() < 0.000001
+    assert p.starts.len() == 3 && p.starts[0] == 8 && p.starts.view_of().all({ bar => bar % 4 == 0 && bar < 32 })
+}
+
+test "a voice at half the tempo is counted twice as fast, and one that begins before a bar does so in the song" {
+    let voice = invented_voice()
+    voice.bpm = 62.0
+    voice.levels[0][3] = 0.2
+    let .Some(p) = plan_voice(voice, invented_chords(), 60.0) else { return assert false }
+    assert p.tempo == 124.0 && p.lead == -2.0 && p.starts.view_of().all({ bar => bar > 0 })
+    let silent = invented_voice()
+    silent.levels[0] = loud_bars([0.0, 0.0])
+    assert plan_voice(silent, invented_chords(), 25.0).is_none()
+}
+
+test "the two songs become two groups in one undo step, with tempo, pitch and start still free" {
+    let (r, made) = two_songs_rig()
+    let before = r.m.song.save()
+    r.press_button("Add to the song")
+    assert r.m.menu is .None && r.m.picked.len() == 1 && r.m.notice.contains("permission")
+    let p = r.m.song.project()
+    assert names(r).contains("Voice") && names(r).contains("Chords")
+    let .Some(voice) = r.m.song.clip(r.m.picked[0]) else { return assert false }
+    let rests = [c.clone() for c in p.clips if c.sample == made[3]]
+    let rest: view session.Clip = rests[0]
+    assert voice.sample == made[0] && voice.pitch == 3.0 && voice.tempo == 100.0 && voice.start - rest.start == 32.0
+    assert rest.offset == 0.25 && rest.tempo == 120.0 && rest.pitch == 0.0
+    // Eight bars stay eight bars.
+    assert (voice.end(r.m.bpm()) - voice.start - 32.0).abs() < 0.001
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == before
+}
+
+test "listening to a start leaves nothing in the song, and closing gives the recordings back" {
+    let (r, made) = two_songs_rig()
+    let before = r.m.song.save()
+    r.press_button("Best: bar 9")
+    assert r.m.trying_two_songs() && r.m.clock.playing && r.m.song.project().clips.view_of().any({ c => c.sample == made[0] })
+    r.press_button("Best: bar 9")
+    assert !r.m.clock.playing && r.m.song.save() == before
+    r.press_button("Best: bar 9")
+    let _ = asked(mut r)
+    r.press_button("Cancel")
+    assert r.m.menu is .None && !r.m.clock.playing && r.m.song.save() == before && asked(mut r).contains("395:0")
+}

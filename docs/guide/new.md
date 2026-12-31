@@ -8,6 +8,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 
 ## 31 December 2026
 
+- **Put the voice of one song over the music of another.** Choose two files or clips. Bloodline takes them apart and brings the voice to
+  the tempo and the key of the music. [Voice over other music…](app) Read more in [Arrange clips and automate](arrangement.md).
 - **Catch an idea on the phone.** Tap **Record an idea**, add layers with headphones and take the song to the computer.
   Read more in [Tablets, pens and phones](touch.md).
 - **Do what most tracks need in one effect.** **Channel strip** has a low cut, a gate, a compressor with one setting, four bands of tone,

@@ -2772,6 +2772,15 @@ the ids with `app_swell(1, samples)`; a negative progress means a failure. The a
 Trying them works as for backing voices. Until the panel closes the recordings are strays (`web/strays.js`), which are left out of every
 saved song; the page then drops those that the song does not use.
 
+### A voice over other music
+
+`app/two_songs.blood` holds "Voice over other music…" and `web/two-songs.js` the work on the page. Effect `395` stops at 0, asks for a
+file for the voice at 1 and for the music at 2, which the page keeps and names with `app_two_songs_file(side, number, name)`, and begins
+at 3 with what `app_two_songs_request` describes as JSON. The page finds the beats (`beats.wasm`), the key and the four parts
+(`listen.wasm`) of both, and hands over the voice, drums, bass and rest with `app_two_songs(1, samples, heard)`. `heard` has tempo, key,
+the second of the first bar and how loud each beat of each part is. The app chooses pitch, tempo and starts in `plan_voice`. A negative
+progress means a failure. The recordings are strays, and trying a start works as for a swell.
+
 ### Web effects on a clip
 
 `app/plugins.blood` lists the five approved DaisySP effects for one audio clip. These use the clip tool

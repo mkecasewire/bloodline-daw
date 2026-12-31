@@ -311,7 +311,7 @@ project file stay behind. A project can be up to 64 MiB when unpacked and hold 2
 
 ## Open a tracker module
 
-Choose **Import › Import tracker module…** in the project menu, or drop a `.mod`, `.xm`, `.it` or `.s3m` file on the window. Bloodline shows
+Drop a `.mod`, `.xm`, `.it` or `.s3m` file on the window, or search the commands for **Import tracker module…**. Bloodline shows
 its length, channels, samples and what cannot come along. Choose **Import** to open it as a new song.
 
 - Every instrument that plays gets a track with its samples, loops, volumes and tuning. The volume envelopes of XM and IT become
