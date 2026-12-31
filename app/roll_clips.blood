@@ -92,7 +92,7 @@ fn Roll.other_at(r: Roll, part: RollPart, x: f64, y: f64) -> Option<u64> {
     if r.drawing || (near is .Some(i) && !(r.hit_note(r.clips[i].list, r.clips[i].origin, x, y) is .Empty)) { return near }
     if part is .Velocity {
         if !(roll_hit(r, part, x, y) is .Ramp) { return .None }
-        let reach: f64 = if r.finger { 16.0 } else { 6.0 }
+        let reach: f64 = if r.finger { FINGER_PX } else { 6.0 }
         return for k in r.others() { if picked_of(r.clips[k]).any({ n => std.f64.abs(r.x_of(n.start + r.clips[k].origin) + 3.0 - x) <= reach }) { break .Some(k) } } else { .None }
     }
     if !(roll_hit(r, part, x, y) is .Empty) { return .None }

@@ -237,9 +237,10 @@ function sameDevices(a, b) {
  * - `onErase(on)`: Delete or Backspace went down or up, which erases the notes of the keys that are down while notes are added
  *   to a clip. Returns whether it was used; otherwise the key does what it always does.
  * - `taken(deviceId, data)`: whether a note-on is for something else, such as a pad that launches a clip.
+ * - `tame(deviceId, event)`: the bytes that count in place of those of the event, or null for none; see midi-in.js.
  * - `onKeyboard({ enabled, octave, velocity })`: called when computer keyboard settings change.
  */
-export function createNoteInput({ context, onNote, onFinger, onLift, onControl, onPressure, onRelease, onDevices, onProblem, onKeyboard, onErase = () => false, taken = () => false } = {}) {
+export function createNoteInput({ context, onNote, onFinger, onLift, onControl, onPressure, onRelease, onDevices, onProblem, onKeyboard, onErase = () => false, taken = () => false, tame = (id, event) => event?.data } = {}) {
   const win = typeof globalThis.window !== 'undefined' ? globalThis.window : null
   const doc = typeof globalThis.document !== 'undefined' ? globalThis.document : null
 
@@ -254,6 +255,9 @@ export function createNoteInput({ context, onNote, onFinger, onLift, onControl, 
   const attachedPorts = new Map()
   // Active note and sustain state per MIDI device and channel: deviceId -> Map<channel, { sustainDown, pressed, sustained }>.
   const midiState = new Map()
+
+  // Inputs that are not MIDI devices, such as a game controller. The browser does not list them.
+  const others = new Set()
 
   const mpe = createMpe()
 
@@ -355,17 +359,19 @@ export function createNoteInput({ context, onNote, onFinger, onLift, onControl, 
   function handleMidiMessage(deviceId, event) {
     if (closed) return
     if (selectedId !== null && selectedId !== deviceId) return
-    const parsed = parseMidiMessage(event?.data)
-    const pad = parsed?.kind === 'noteOn' && taken(deviceId, event.data)
-    if (pad) return
+    const data = tame(deviceId, event)
+    // A pad or a learned key counts as the device sent it.
+    const pad = parseMidiMessage(event?.data)?.kind === 'noteOn' && taken(deviceId, event.data)
+    if (pad || !data) return
+    const parsed = parseMidiMessage(data)
     const time = audioTime(midiEventMs(event))
-    if (mpe.hear(deviceId, event?.data)) {
+    if (mpe.hear(deviceId, data)) {
       // What these channels did to all notes until now was meant for one.
       for (const type of ['pitchBend', 'pressure']) emitControl({ type, value: 0, time, channel: 0, source: 'midi', deviceId })
     }
-    const channel = event?.data?.[0] & 0x0f
+    const channel = data[0] & 0x0f
     const master = mpe.master(deviceId, channel)
-    if (master !== undefined && moveFinger(deviceId, channel, event.data, time)) return
+    if (master !== undefined && moveFinger(deviceId, channel, data, time)) return
     if (!parsed) return
 
     switch (parsed.kind) {
@@ -501,6 +507,7 @@ export function createNoteInput({ context, onNote, onFinger, onLift, onControl, 
       }
     }
     for (const deviceId of [...midiState.keys()]) {
+      if (others.has(deviceId)) continue
       if (!byId.has(deviceId) || (selectedId !== null && selectedId !== deviceId)) {
         releaseMidiDevice(deviceId, now)
       }
@@ -691,6 +698,17 @@ export function createNoteInput({ context, onNote, onFinger, onLift, onControl, 
   return {
     connectMidi,
 
+    /** Takes a message from something that is not a MIDI device but plays like one, with its time in milliseconds. */
+    hear(deviceId, data, timeStamp) {
+      others.add(deviceId)
+      handleMidiMessage(deviceId, { data, timeStamp })
+    },
+
+    /** Lets go of all that `hear` got from it. */
+    unplug(deviceId) {
+      if (!closed) releaseMidiDevice(deviceId, audioTime())
+    },
+
     /** Connected MIDI inputs as `{ id, name, manufacturer, state }`. */
     devices: () => lastDevices.map((device) => ({ ...device })),
 
@@ -744,6 +762,9 @@ export function createNoteInput({ context, onNote, onFinger, onLift, onControl, 
     releaseAll: () => {
       if (!closed) releaseAll(audioTime())
     },
+
+    /** Releases what one MIDI input holds: its notes, pedal and wheels. */
+    releaseDevice: (id) => releaseMidiDevice(id, audioTime()),
 
     /** Releases everything held and detaches all listeners and MIDI ports. */
     close,

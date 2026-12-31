@@ -104,7 +104,7 @@ fn Model.voice_to_track(mut m: Model, mut n: NotesPanel) -> bool {
     if done {
         m.song.commit()
         drop_quantise(mut n.roll)
-        for (_, new) in tracks { m.heights.remove(new) }
+        for (_, new) in tracks { m.row_added(new) }
         m.notice = if tracks.len() == 1 { "The new voice is on the track below." } else { "The new voices are on a new track below each melody." }
         if frozen != "" { m.notice = "${m.notice} $frozen" }
         // Shows the stored notes again.

@@ -62,23 +62,29 @@ priv fn has_cells(p: Project, track: u32) -> bool { p.cells.view_of().any({ c =>
 
 /// Has these frozen tracks play live in the plan until the next call, because cells of theirs go through the instrument and the
 /// effects. Those without cells are left out. It changes neither the project nor its history.
-pub fn Session.wake(mut s: Session, tracks: [u32]) {
-    let awake = [t.id for t in s.p.tracks if has(tracks, t.id) && t.frozen.is_some() && has_cells(s.p, t.id)]
-    if s.awake == awake { return }
+pub fn Session.wake(mut s: Session, tracks: [u32]) { s.wake_for(tracks, []) }
+
+/// `wake`, and also for the layers `played` that a hand can play now. One with a VST3 plugin keeps its sound in the plan: the
+/// companion plays the hand, or a built-in instrument beside that sound, without the effects.
+pub fn Session.wake_for(mut s: Session, tracks: [u32], played: [u32]) {
+    let awake = [t.id for t in s.p.tracks if has(tracks, t.id) && t.frozen.is_some() && plays_cells(s.p, t.id)]
+    let at_hand = [t.id for t in s.p.tracks if has(played, t.id) && t.frozen.is_some()]
+    if s.awake == awake && s.at_hand == at_hand { return }
     s.awake = awake
+    s.at_hand = at_hand
     new_material(mut s)
     s.rev += 1
 }
 
 /// Whether `wake` has this track play live.
-pub fn Session.is_awake(s: Session, track: u32) -> bool { has(s.awake, track) }
+pub fn Session.is_awake(s: Session, track: u32) -> bool { has(s.awake, track) || has(s.at_hand, track) }
 
 priv fn with_awake(s: Session, move p: Project) -> Project {
-    for t in mut p.tracks { if has(s.awake, t.id) { t.frozen = .None } }
+    for t in mut p.tracks { if has(s.awake, t.id) || has(s.at_hand, t.id) && last_plugin(s.p, t.id).is_none() { t.frozen = .None } }
     p
 }
 
-priv fn uses_devices(t: Track) -> bool { t.output.is_some() || track_devices(t).view_of().any({ d => d.on }) }
+priv fn uses_devices(t: Track) -> bool { t.output.is_some() || !used_devices(track_devices(t)).is_empty() }
 
 /// The frozen tracks in a group, or the track itself if it is frozen.
 pub fn Session.frozen_tracks(s: Session, id: u32) -> Vec<u32> {
@@ -176,7 +182,26 @@ pub fn Session.render_input(s: Session, part: Part, mut out: [f64]) -> u64 {
         take_fader(s.p, mut made)
     }
     add_note_sources(s.p, mut made)
-    write_plan(made, s.samples, s.lists, s.curves, s.stretches, renders, 1.0, true, Take {}, 0.0, false, mut out)
+    write_plan(made, s.samples, s.lists, s.curves, s.stretches, renders, 1.0, true, Take {}, 0.0, false, [], mut out)
+}
+
+/// An audio clip as it plays without level, fades and crossfades, but longer at its ends by `early` and `late` seconds of the
+/// song, as far as its recording goes.
+pub fn Session.wider(s: Session, c: Clip, early: f64, late: f64) -> Clip {
+    let bpm: view Tempo = s.p.bpm
+    let before = std.f64.min(c.played_in(0.0, early, true, bpm), c.offset)
+    let after = std.f64.max(0.0, std.f64.min(c.played_in(c.dur, late, false, bpm), length_of_sample(s.samples, c.sample) - c.offset - c.dur))
+    Clip {
+        start: c.beat_at(-before, bpm), offset: c.offset - before, dur: before + c.dur + after, gain: 1.0, fade_in: 0.0, fade_out: 0.0, cross_in: 0.0, cross_out: 0.0
+        line: [], curve_in: .None, curve_out: .None, ..c.clone()
+    }
+}
+
+/// Writes the plan of these clips on a track of their own without devices, for the host to render. Returns the length it needs.
+pub fn Session.dry_input(s: Session, clips: Vec<Clip>, mut out: [f64]) -> u64 {
+    if clips.is_empty() { return 0 }
+    let made = alone(s.p, plain_track(clips[0].track, TRACK, []), clips.clone(), [])
+    write_plan(made, s.samples, s.lists, s.curves, s.stretches, [], 1.0, true, Take {}, 0.0, false, [], mut out)
 }
 
 // Adds tracks that are only there to be followed: a new group at level 0 keeps them out of the render.
@@ -439,7 +464,7 @@ priv fn song_of(p: Project, track: u32, ids: Vec<u32>) -> Project {
         if !has(ids, t.id) { continue }
         t.lanes = track_lanes_until(t, macro_end(p))
         t.macros = []
-        t.effects.retain { d => d.on }
+        t.effects = used_devices(t.effects)
         if t.instrument is .Some(d) && !d.on { t.instrument = .None }
         t.sends.retain { x => has(ids, x.to) }
         // As much later or earlier than the track itself as in the song, with the groups around both.
@@ -509,7 +534,7 @@ priv fn key_mark(p: Project, track: u32) -> u64 {
     song.last_mix = .None
     let text = std.json.encode(song)
     // Songs were frozen before there were these, so where they are not used they must not count.
-    for unused in [",\"original\":null", ",\"was_off\":true", ",\"was_off\":false", ",\"delay\":0.0", ",\"before\":false", ",\"throws\":0", ",\"stretch_mode\":0", ",\"macros\":[]", ",\"main_macros\":[]"] { text = std.text.replace(text, unused, "") }
+    for unused in [",\"original\":null", ",\"was_off\":true", ",\"was_off\":false", ",\"delay\":0.0", ",\"before\":false", ",\"throws\":0", ",\"stretch_mode\":0", ",\"macros\":[]", ",\"branch\":0", ",\"main_macros\":[]"] { text = std.text.replace(text, unused, "") }
     // JavaScript keeps numbers up to here exactly.
     std.num.max(std.hash.xxh64(std.bytes.of_str(text), 0) % 9_007_199_254_740_992, 1)
 }

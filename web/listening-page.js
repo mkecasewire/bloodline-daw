@@ -64,7 +64,7 @@ export async function renderListening(options, progress, render) {
     if (missing) throw Error('Some recordings are missing. Find them before sharing the song.')
     const duration = file.frames / file.rate
     seconds = Math.max(seconds, duration)
-    tracks.push({ name: source.name, slider: groups.length > 0, sound: await base64(file.blob), duration, peaks })
+    tracks.push({ name: source.name, slider: groups.length > 0, sound: await base64(new Blob(file.parts, { type: file.mime })), duration, peaks })
   }
   const peaks = new Float32Array(width)
   const first = tracks[0]
