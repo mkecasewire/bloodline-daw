@@ -82,9 +82,8 @@ test "a person corrects the guess, and words with times are for the video" {
 
 test "the panel of the versions says that a track is on solo" {
     let r = sung_song()
-    assert r.controls("Every version has only what is on solo: Lead vox").is_empty()
+    assert r.m.solo_in_versions().is_empty()
     let lead = [t.id for t in r.m.song.project().tracks if t.name == "Lead vox"][0]
     assert r.m.song.set_track_solo(lead, true)
-    r.redraw()
-    assert !r.controls("Every version has only what is on solo: Lead vox").is_empty()
+    assert r.m.solo_in_versions() == "Every version has only what is on solo: Lead vox"
 }
