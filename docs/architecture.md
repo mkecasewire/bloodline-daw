@@ -4099,7 +4099,7 @@ ends the key when the window loses the focus or is hidden, and then waits for a 
 
 `catalog/patchwork.blood` says what each kind of box has: its knobs with their ranges, its sockets, and the sounds. A knob is saved as its way from 0 to 1,
 so a setting keeps one range whatever its box is. A cable is the number of what it comes from: 1 to 16 for a box, 17 to 20 for the height of the
-key, its strength, the wheel and the pressure. On a cable, 1 is full level for a sound, four octaves for a pitch and the whole way for a knob.
+key, its strength, the wheel and the pressure. On a cable, 1 is full level for a sound, four octaves for a pitch and six for a cutoff.
 
 `synth/patchwork.blood` works out one box after the other for eight frames. `catalog.patch_order` puts each box behind those it hears. A loop is opened
 at its lowest box: the cables that lead back there bring what their box gave one step earlier, which is 8 frames at 44.1 and 48 kHz and as long
