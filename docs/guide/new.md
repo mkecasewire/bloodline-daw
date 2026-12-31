@@ -36,6 +36,9 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   settings or **Leave it off**. Read more in [VST3 plugins](plugins.md).
 - **Take plugin audio along.** Include finished VST3 sounds in a song, sent tracks or a backup
   for a computer without the plugins. Read more in [VST3 plugins](plugins.md).
+- **Play bells, bars, bowls, glass and plates with Struck.** A calculated resonant body with seven shapes, morphing between two
+  shapes, mallet hardness and position, bowing for sustained tones, a tube resonator with optional tremolo, and hand-damping or
+  ring-on release. Read more in [Instruments](instruments.md).
 - **Find a plugin by kind or tag.** Group your plugins by maker or kind, star favourites, hide others or return to the last ten.
   [Add effect: VST3 plugin…](app) Read more in [Plugins](plugins.md).
 - **Drop a Live preset on a track.** Drop several together to choose sounds for **My sounds**.

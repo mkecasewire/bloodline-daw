@@ -1,7 +1,7 @@
 namespace catalog
 
 test "every factory sound has a group, and unknown ones stand under More" {
-    for kind in [SYNTH, FM, WAVETABLE, ORGAN, PIANO, STRINGS, GRANULAR, CHOIR, WINDS, ACID, ADDITIVE, CHIP, PHASEBEND, TRANSITIONS, DRONE, REEDBOX] {
+    for kind in [SYNTH, FM, WAVETABLE, ORGAN, PIANO, STRINGS, GRANULAR, CHOIR, WINDS, ACID, ADDITIVE, CHIP, PHASEBEND, STRUCK, TRANSITIONS, DRONE, REEDBOX] {
         for i in 0..preset_count(kind) { assert sound_group(kind, i) != "More" }
         assert sound_group(kind, preset_count(kind)) == "More" && sound_group(kind, std.u32.MAX) == "More"
     }

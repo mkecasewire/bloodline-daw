@@ -1,0 +1,224 @@
+namespace synth
+
+/// Renders `frames` stereo samples from `inst` into zero-initialized buffers.
+priv fn struck_test_render(mut inst: Instrument, frames: u64) -> (Vec<f32>, Vec<f32>) {
+    let l = Vec.filled(frames, 0.0f32)
+    let r = Vec.filled(frames, 0.0f32)
+    let pos = 0u64
+    while pos < frames {
+        let end = std.num.min(frames, pos + MAX_BLOCK)
+        assert inst.render(mut l[pos..end], mut r[pos..end], [], [])
+        pos = end
+    }
+    (l, r)
+}
+
+/// RMS energy of a slice.
+priv fn struck_test_rms(xs: [f32]) -> f64 {
+    if xs.len() == 0 { return 0.0 }
+    let sum = 0.0f64
+    for x in xs {
+        let v = x.to_f64()
+        sum += v * v
+    }
+    std.f64.sqrt(sum / xs.len().to_f64())
+}
+
+/// Peak absolute value of a slice.
+priv fn struck_test_peak(xs: [f32]) -> f64 {
+    let p = 0.0f64
+    for x in xs {
+        let a = std.f64.abs(x.to_f64())
+        if a > p { p = a }
+    }
+    p
+}
+
+/// Ratio of high-frequency energy (first difference) to total signal energy (spectral brightness proxy).
+priv fn struck_test_brightness(xs: [f32]) -> f64 {
+    if xs.len() < 2 { return 0.0 }
+    let diff_e = 0.0f64
+    let sig_e = 0.0f64
+    for i in 1..xs.len() {
+        let d = (xs[i] - xs[i - 1]).to_f64()
+        let v = xs[i].to_f64()
+        diff_e += d * d
+        sig_e += v * v
+    }
+    if sig_e <= 1.0e-12 { 0.0 } else { std.f64.sqrt(diff_e / sig_e) }
+}
+
+test "struck produces finite audible sound for all seven body shapes" {
+    for shape in 0..7u32 {
+        let inst = Instrument.new(STRUCK, 48_000.0) ?? panic_struck()
+        assert inst.set(0, shape.to_f64())
+        assert inst.set(15, 80.0)
+        assert inst.note_on(60, 0.8)
+        let (l, r) = struck_test_render(mut inst, 4800)
+        let p = std.num.max(struck_test_peak(l), struck_test_peak(r))
+        assert p > 0.05
+        assert p < 1.5
+        for i in 0..l.len() {
+            assert std.f32.is_finite(l[i])
+            assert std.f32.is_finite(r[i])
+        }
+    }
+}
+
+priv fn panic_struck() -> Instrument {
+    assert false
+    panic_struck()
+}
+
+test "struck morphs smoothly between two body shapes" {
+    let r_bar = struck_mode_ratio(0, 4, 0.0, 1.0, 1)
+    let r_mid = struck_mode_ratio(0, 4, 0.5, 1.0, 1)
+    let r_bell = struck_mode_ratio(0, 4, 1.0, 1.0, 1)
+    assert std.f64.abs(r_bar - 25.0 / 9.0) < 1.0e-6
+    assert std.f64.abs(r_bell - 1.189) < 1.0e-6
+    assert r_mid < r_bar && r_mid > r_bell
+}
+
+test "struck harder strikes are brighter, not only louder" {
+    let soft = Instrument.new(STRUCK, 48_000.0) ?? panic_struck()
+    assert soft.set(1, 15.0)
+    assert soft.note_on(60, 0.25)
+    let (sl, _) = struck_test_render(mut soft, 2400)
+
+    let hard = Instrument.new(STRUCK, 48_000.0) ?? panic_struck()
+    assert hard.set(1, 95.0)
+    assert hard.note_on(60, 1.0)
+    let (hl, _) = struck_test_render(mut hard, 2400)
+
+    assert struck_test_peak(hl) > struck_test_peak(sl)
+    assert struck_test_brightness(hl) > struck_test_brightness(sl) * 1.15
+}
+
+test "struck re-striking the same key adds energy to the ringing body without restarting" {
+    let inst = Instrument.new(STRUCK, 48_000.0) ?? panic_struck()
+    assert inst.set(4, 6.0)
+    assert inst.note_on(60, 0.6)
+    let _ = struck_test_render(mut inst, 2400)
+    assert inst.voices() == 1
+    // Record rms just before re-strike
+    let (pre_l, _) = struck_test_render(mut inst, 512)
+    let rms_pre = struck_test_rms(pre_l)
+    // Re-strike the same key
+    assert inst.note_on(60, 0.6)
+    assert inst.voices() == 1
+    let (post_l, _) = struck_test_render(mut inst, 512)
+    let rms_post = struck_test_rms(post_l)
+    assert rms_post > rms_pre
+}
+
+test "struck damp mode rings on or damps by hand on note_off" {
+    let ring = Instrument.new(STRUCK, 48_000.0) ?? panic_struck()
+    assert ring.set(4, 8.0)
+    assert ring.set(7, 0.0) // Ring on
+    assert ring.note_on(60, 0.8)
+    let _ = struck_test_render(mut ring, 1024)
+    ring.note_off(60)
+    let _ = struck_test_render(mut ring, 12_000)
+    let (rl, _) = struck_test_render(mut ring, 2048)
+
+    let damp = Instrument.new(STRUCK, 48_000.0) ?? panic_struck()
+    assert damp.set(4, 8.0)
+    assert damp.set(7, 1.0) // By hand
+    assert damp.set(8, 0.05) // 50 ms hand damp
+    assert damp.note_on(60, 0.8)
+    let _ = struck_test_render(mut damp, 1024)
+    damp.note_off(60)
+    let _ = struck_test_render(mut damp, 12_000)
+    let (dl, _) = struck_test_render(mut damp, 2048)
+
+    assert struck_test_rms(rl) > struck_test_rms(dl) * 5.0
+}
+
+test "struck bow keeps the body ringing while held" {
+    let inst = Instrument.new(STRUCK, 48_000.0) ?? panic_struck()
+    assert inst.set(0, 5.0) // Glass
+    assert inst.set(4, 0.6) // Short ring so unbowed would die out
+    assert inst.set(6, 90.0) // Strong bow
+    assert inst.note_on(69, 0.2)
+    let _ = struck_test_render(mut inst, 48_000)
+    let (bl, _) = struck_test_render(mut inst, 4096)
+    assert struck_test_rms(bl) > 0.005
+}
+
+test "struck voice shedding fades out cleanly without clicks" {
+    let inst = Instrument.new(STRUCK, 48_000.0) ?? panic_struck()
+    assert inst.note_on(60, 0.3)
+    assert inst.note_on(64, 0.8)
+    assert inst.note_on(67, 0.8)
+    let _ = struck_test_render(mut inst, 1024)
+    assert inst.voices() == 3
+    let .Some((quiet_id, _)) = inst.quietest() else {
+        assert false
+        return
+    }
+    inst.fade_voice(quiet_id)
+    assert inst.voices() == 3 // still fading until 5 ms passes
+    let (fl, fr) = struck_test_render(mut inst, 512) // ~10 ms > 5 ms fade
+    assert inst.voices() == 2
+    for i in 0..fl.len() {
+        assert std.f32.is_finite(fl[i])
+        assert std.f32.is_finite(fr[i])
+    }
+}
+
+test "struck supports pitch bend, tuning, and multiple rates and block sizes" {
+    for rate in [44_100.0f32, 48_000.0, 96_000.0] {
+        for bs in [1u64, 32, 128, 4096] {
+            let inst = Instrument.new(STRUCK, rate) ?? panic_struck()
+            inst.wheels(2.0, 0.5, 0.4)
+            assert inst.note_on(64, 0.7)
+            let l = Vec.filled(bs, 0.0f32)
+            let r = Vec.filled(bs, 0.0f32)
+            assert inst.render(mut l, mut r, [], [])
+            for i in 0..bs {
+                assert std.f32.is_finite(l[i])
+                assert std.f32.is_finite(r[i])
+            }
+        }
+    }
+}
+
+test "struck retires silent modes on a long low note and restores them on a new strike" {
+    let s = Struck.new(48_000.0)
+    assert s.press(33, 33.0, 0.8, true)
+    assert s.voices_arr[0].mode_on[20]
+    let l = Vec.filled(4096, 0.0f32)
+    let r = Vec.filled(4096, 0.0f32)
+    for _ in 0..47 { assert s.render(mut l, mut r) }
+    assert s.active()
+    assert !s.voices_arr[0].mode_on[20]
+    for m in 0..STRK_MODES {
+        let re = s.voices_arr[0].re[m]
+        let im = s.voices_arr[0].im[m]
+        assert re == 0.0 || re.abs() >= 1.0e-300
+        assert im == 0.0 || im.abs() >= 1.0e-300
+    }
+    assert s.press(33, 33.0, 0.8, true)
+    assert s.voices_arr[0].mode_on[20]
+}
+
+test "struck lets a muted note end" {
+    let inst = Instrument.new(STRUCK, 48_000.0) ?? panic_struck()
+    assert inst.set(15, 0.0)
+    assert inst.note_on(60, 0.8)
+    inst.note_off(60)
+    let (l, _) = struck_test_render(mut inst, 32_000)
+    assert struck_test_peak(l) == 0.0
+    assert !inst.active()
+}
+
+test "struck fades the quietest body over five milliseconds when all sixteen play" {
+    let inst = Instrument.new(STRUCK, 48_000.0) ?? panic_struck()
+    for key in 40..56u32 { assert inst.note_on(key, 0.5) }
+    let _ = struck_test_render(mut inst, 128)
+    assert inst.note_on(60, 0.8)
+    let _ = struck_test_render(mut inst, 239)
+    assert inst.voices() == 17
+    let _ = struck_test_render(mut inst, 2)
+    assert inst.voices() == 16
+}

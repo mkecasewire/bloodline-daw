@@ -1,0 +1,13 @@
+namespace catalog
+
+test "struck params, choices and presets are valid" {
+    assert STRUCK == 120 && is_instrument(STRUCK)
+    assert kind_name(STRUCK) == .Some("Struck")
+    assert sample_count(STRUCK) == 0
+    assert param_count(STRUCK) == STRK_PARAMS && STRK_PARAMS == 16
+    assert param(STRUCK, STRK_PARAMS) is .None && param(STRUCK, std.u32.MAX) is .None
+    assert STRUCK_SHAPES.len() == 7 && STRUCK_DAMPS.len() == 2
+    assert preset_count(STRUCK) >= 16
+    check_patches(STRUCK)
+    for p in params(STRUCK) { assert !p.name.is_empty() && p.accepts(p.default) }
+}

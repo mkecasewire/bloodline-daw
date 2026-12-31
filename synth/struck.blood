@@ -1,0 +1,650 @@
+/// Modal percussion instrument: bars, tubes, plates, bowls, bells, glass and tines.
+///
+/// Each voice drives up to 48 damped coupled-rotation resonances whose frequency ratios are
+/// morphed between two physical body shapes, scaled by Size, excited by a velocity- and
+/// hardness-sensitive striker at Position (plus optional continuous bowing/scraping), and
+/// coupled to a tuned resonator tube with optional vibraphone tremolo.
+/// Re-striking a sounding key adds energy directly into its ringing modes without restarting.
+namespace synth
+
+/// Maximum resonant modes per voice.
+priv const STRK_MODES: u64 = 48
+/// Maximum simultaneous voices (matches engine voice shedding tests).
+priv const STRK_VOICES: u64 = 16
+/// 5 ms fade-out duration when stealing or shedding a voice.
+priv const STRK_FADE_S: f64 = 0.005
+priv const STRK_PI: f64 = 3.141592653589793
+priv const STRK_TAU: f64 = 6.283185307179586
+
+/// Carillon / church bell published partial ratios (prime = 1.0).
+priv const STRK_BELL_RATIOS: [f64; 12] = [
+    1.0, 1.189, 1.500, 2.000, 2.520, 2.756, 3.000, 3.364, 4.000, 4.757, 5.404, 6.267,
+]
+
+/// Returns the mode frequency ratio (>= 1.0) for one body shape (`0..=6`) and mode index `m` (`0..47`).
+priv fn struck_shape_ratio(shape: u32, m: u64) -> f64 {
+    if m == 0 { return 1.0 }
+    let mf = m.to_f64()
+    match shape {
+        // Free-free Euler-Bernoulli bar: ((2m + 3) / 3)^2
+        0 => {
+            let n = 2.0 * mf + 3.0
+            (n * n) / 9.0
+        }
+        // Cylindrical tube / tubular bell: near-harmonic with gentle stiffness stretching
+        1 => (mf + 1.0) * std.f64.sqrt(1.0 + 0.002 * (mf + 1.0) * (mf + 1.0))
+        // 2D circular/rectangular plate: dense inharmonic Chladni modes
+        2 => std.f64.pow(1.0 + 0.62 * mf, 1.12)
+        // Tibetan singing bowl: flexural modes with slight doublet spread
+        3 => {
+            let base = std.f64.pow(1.0 + 1.15 * mf, 1.25)
+            let beat = if m % 2 == 1 { 1.004 } else { 0.996 }
+            base * beat
+        }
+        // Church / carillon bell: published table then smooth upper extension
+        4 => {
+            if m < 12 { STRK_BELL_RATIOS[m] } else { 6.267 + 0.95 * (mf - 11.0) }
+        }
+        // Wine glass / glass harmonica: pure slightly stretched partials
+        5 => std.f64.pow(1.0 + 1.28 * mf, 1.18)
+        // Cantilever tine / kalimba: clamped-free bar with gentle upper compression
+        _ => {
+            if m == 1 { 6.267 }
+            else if m == 2 { 17.55 }
+            else { 17.55 + 7.5 * (mf - 2.0) }
+        }
+    }
+}
+
+/// Computes the morphed and size-scaled mode frequency ratio for mode `m`.
+priv fn struck_mode_ratio(shape_a: u32, shape_b: u32, morph: f64, size: f64, m: u64) -> f64 {
+    if m == 0 { return 1.0 }
+    let ra = struck_shape_ratio(shape_a, m)
+    let rb = struck_shape_ratio(shape_b, m)
+    let r = if morph <= 0.0 {
+        ra
+    } else if morph >= 1.0 {
+        rb
+    } else {
+        std.f64.exp(std.f64.ln(ra) * (1.0 - morph) + std.f64.ln(rb) * morph)
+    }
+    let size_scale = 1.0 / std.f64.sqrt(std.num.clamp(size, 0.25, 4.0))
+    1.0 + (r - 1.0) * size_scale
+}
+
+/// One voice holding up to 48 coupled-rotation modal resonators and a tuned resonator tube.
+priv struct StruckVoice {
+    active: bool = false
+    held: bool = false
+    live: bool = true
+    fading: bool = false
+    pitch: u32 = 0
+    /// Song-tuned MIDI pitch (69.0 = A4 = 440 Hz).
+    place: f64 = 69.0
+    /// Current pitch-wheel offset in semitones.
+    bend: f64 = 0.0
+    /// Unique monotonic order used for stealing/shedding.
+    age: u64 = 0
+    /// Fade-out gain (1.0 -> 0.0 over 5 ms when stolen or shed).
+    fade: f64 = 1.0
+    fade_step: f64 = 0.0
+    /// Complex oscillator states for each mode.
+    re: [f64; 48]
+    im: [f64; 48]
+    /// Per-sample decay * cos(w) and decay * sin(w).
+    dr: [f64; 48]
+    di: [f64; 48]
+    /// Base per-sample rotation (unit-length) without hand damping, for quick retuning.
+    base_decay: [f64; 48]
+    ratios: [f64; 48]
+    freqs: [f64; 48]
+    /// Relative bowing/scraping weights per mode.
+    bow_w: [f64; 48]
+    mode_on: [bool; 48]
+    /// Frames to the next check for quiet modes, independent of the block size.
+    until_check: u64 = 64
+    /// Tuned 2-pole resonator chamber (TPT state-variable filter state).
+    res_s1: f64 = 0.0
+    res_s2: f64 = 0.0
+    res_a1: f64 = 0.0
+    res_a2: f64 = 0.0
+    res_a3: f64 = 0.0
+    res_k: f64 = 0.14
+    /// Vibraphone tremolo LFO phase (radians).
+    trem_phase: f64 = 0.0
+    /// Simple xorshift PRNG state for bowing/scrape friction noise.
+    rng: u64 = 0x9e3779b97f4a7c15
+    /// Gentle 1-pole lowpass state for bowing noise.
+    bow_lp: f64 = 0.0
+    /// Smoothed envelope for quietness / activity tracking.
+    level: f64 = 0.0
+    /// Current release damping multiplier applied per sample when `!held && damp_hand`.
+    rel_active: bool = false
+    /// Pan position in [-1, 1] derived from pitch for natural stereo spread.
+    pan_l: f64 = 0.7071067811865476
+    pan_r: f64 = 0.7071067811865476
+}
+
+priv fn new_struck_voice() -> StruckVoice {
+    StruckVoice {
+        re: [0.0; 48]
+        im: [0.0; 48]
+        dr: [0.0; 48]
+        di: [0.0; 48]
+        base_decay: [0.0; 48]
+        ratios: [1.0; 48]
+        freqs: [440.0; 48]
+        bow_w: [0.0; 48]
+        mode_on: [false; 48]
+    }
+}
+
+/// Modal percussion instrument with 16 voices and room for their fading tails.
+pub struct Struck {
+    priv rate: f64
+    priv shape: u32 = 0
+    priv hardness: f64 = 0.55
+    priv position: f64 = 0.22
+    priv material: f64 = 0.50
+    priv ring: f64 = 3.2
+    priv high_damp: f64 = 0.40
+    priv bow: f64 = 0.0
+    priv damp_hand: bool = true
+    priv release: f64 = 0.25
+    priv resonator: f64 = 0.35
+    priv tremolo: f64 = 0.0
+    priv trem_rate: f64 = 4.5
+    priv shape_b: u32 = 4
+    priv morph: f64 = 0.0
+    priv size: f64 = 1.0
+    priv level: f64 = 0.80
+    priv bend_live: f64 = 0.0
+    priv bend_written: f64 = 0.0
+    priv next_age: u64 = 1
+    priv voices_arr: Vec<StruckVoice>
+    priv mod_live: f64 = 0.0
+    priv mod_written: f64 = 0.0
+    priv press_live: f64 = 0.0
+    priv press_written: f64 = 0.0
+}
+
+/// Builds a new `Struck` instrument at `rate` Hz with default parameters.
+pub fn Struck.new(rate: f64) -> Struck {
+    let vs: Vec<StruckVoice> = []
+    for _ in 0..(2 * STRK_VOICES) { vs.push(new_struck_voice()) }
+    Struck { rate, voices_arr: move vs }
+}
+
+/// Sets parameter `index` (`0..15`) to `value`. Returns `false` if unknown or out of range.
+pub fn Struck.set(mut s: Struck, index: u32, value: f64) -> bool {
+    let .Some(p) = catalog.param(STRUCK, index) else { return false }
+    if !p.accepts(value) { return false }
+    match index {
+        0 => { s.shape = std.f64.round(value).to_u32() }
+        1 => { s.hardness = value / 100.0 }
+        2 => { s.position = value / 100.0 }
+        3 => { s.material = value / 100.0 }
+        4 => { s.ring = value }
+        5 => { s.high_damp = value / 100.0 }
+        6 => { s.bow = value / 100.0 }
+        7 => { s.damp_hand = value >= 0.5 }
+        8 => { s.release = value }
+        9 => { s.resonator = value / 100.0 }
+        10 => { s.tremolo = value / 100.0 }
+        11 => { s.trem_rate = value }
+        12 => { s.shape_b = std.f64.round(value).to_u32() }
+        13 => { s.morph = value / 100.0 }
+        14 => { s.size = value / 100.0 }
+        15 => { s.level = value / 100.0 }
+        _ => { return false }
+    }
+    true
+}
+
+/// Updates live pitch-bend offset in semitones.
+pub fn Struck.tune_live(mut s: Struck, semitones: f64) {
+    if !std.f64.is_finite(semitones) || s.bend_live == semitones { return }
+    s.bend_live = semitones
+    for v in mut s.voices_arr {
+        if v.active && v.live {
+            struck_retune_voice(mut v, s.rate, semitones, s.release)
+        }
+    }
+}
+
+/// Updates written (automation) pitch-bend offset in semitones.
+pub fn Struck.tune_written(mut s: Struck, semitones: f64) {
+    if !std.f64.is_finite(semitones) || s.bend_written == semitones { return }
+    s.bend_written = semitones
+    for v in mut s.voices_arr {
+        if v.active && !v.live {
+            struck_retune_voice(mut v, s.rate, semitones, s.release)
+        }
+    }
+}
+
+/// Updates live modulation wheel and pressure (0..1).
+pub fn Struck.express_live(mut s: Struck, modulation: f64, pressure: f64) {
+    if std.f64.is_finite(modulation) { s.mod_live = std.num.clamp(modulation, 0.0, 1.0) }
+    if std.f64.is_finite(pressure) { s.press_live = std.num.clamp(pressure, 0.0, 1.0) }
+}
+
+/// Updates written modulation wheel and pressure (0..1).
+pub fn Struck.express_written(mut s: Struck, modulation: f64, pressure: f64) {
+    if std.f64.is_finite(modulation) { s.mod_written = std.num.clamp(modulation, 0.0, 1.0) }
+    if std.f64.is_finite(pressure) { s.press_written = std.num.clamp(pressure, 0.0, 1.0) }
+}
+
+/// Tunes the 2-pole resonator chamber filter to `freq` Hz.
+priv fn struck_tune_resonator(mut v: StruckVoice, rate: f64, freq: f64) {
+    let fc = std.num.clamp(freq, 20.0, 0.42 * rate)
+    let g = std.f64.tan(STRK_PI * fc / rate)
+    let k = 0.16
+    let a1 = 1.0 / (1.0 + g * (g + k))
+    let a2 = g * a1
+    v.res_k = k
+    v.res_a1 = a1
+    v.res_a2 = a2
+    v.res_a3 = g * a2
+}
+
+/// Recomputes rotation coefficients `(dr, di)` when pitch bend or release state changes.
+priv fn struck_retune_voice(mut v: StruckVoice, rate: f64, bend: f64, release_s: f64) {
+    v.bend = bend
+    let f0 = 440.0 * std.f64.pow(2.0, (v.place + bend - 69.0) / 12.0)
+    let nyq = 0.46 * rate
+    let rel_mult = if v.rel_active {
+        std.f64.exp(-6.907755278982137 / std.num.max(release_s * rate, 1.0))
+    } else {
+        1.0
+    }
+    for m in 0..STRK_MODES {
+        if !v.mode_on[m] { continue }
+        let fm = f0 * v.ratios[m]
+        if fm >= nyq || fm < 10.0 {
+            v.dr[m] = 0.0
+            v.di[m] = 0.0
+            continue
+        }
+        v.freqs[m] = fm
+        let dec = v.base_decay[m] * rel_mult
+        let w = STRK_TAU * fm / rate
+        v.dr[m] = dec * std.f64.cos(w)
+        v.di[m] = dec * std.f64.sin(w)
+    }
+    struck_tune_resonator(mut v, rate, f0)
+}
+
+/// Snapshot of scalar parameters copied before mutating a voice (avoids overlapping borrows).
+@derive(Copy)
+priv struct StruckParams {
+    rate: f64
+    shape: u32
+    shape_b: u32
+    morph: f64
+    size: f64
+    hardness: f64
+    position: f64
+    material: f64
+    ring: f64
+    high_damp: f64
+    bow: f64
+    bend_live: f64
+    bend_written: f64
+}
+
+priv fn struck_params(s: Struck) -> StruckParams {
+    StruckParams {
+        rate: s.rate
+        shape: s.shape
+        shape_b: s.shape_b
+        morph: s.morph
+        size: s.size
+        hardness: s.hardness
+        position: s.position
+        material: s.material
+        ring: s.ring
+        high_damp: s.high_damp
+        bow: s.bow
+        bend_live: s.bend_live
+        bend_written: s.bend_written
+    }
+}
+
+/// Configures a voice's mode ratios and decay rates from current parameters and adds strike energy.
+priv fn struck_excite(mut v: StruckVoice, p: StruckParams, velocity: f64, add_to_existing: bool) {
+    let bend = if v.live { p.bend_live } else { p.bend_written }
+    let f0 = 440.0 * std.f64.pow(2.0, (v.place + bend - 69.0) / 12.0)
+    let nyq = 0.46 * p.rate
+    let vel = std.num.clamp(velocity, 0.02, 1.0)
+    let vel_gain = std.f64.pow(vel, 0.85)
+    // Harder strikes and faster velocities push the spectral cutoff much higher (brighter, not just louder).
+    let hard = p.hardness
+    let bright_cut = 1.15 + hard * hard * 18.0 + vel * vel * 12.0 + p.material * 4.0
+    let ring_base = p.ring * (0.45 + 1.1 * p.material)
+    // High decay parameter (0..1) accelerates decay of upper partials.
+    let damp_exp = 0.35 + p.high_damp * 2.1 + (1.0 - p.material) * 1.1
+
+    let norm_sum = 0.0f64
+    let amps: [f64; 48] = [0.0; 48]
+
+    for m in 0..STRK_MODES {
+        let ratio = struck_mode_ratio(p.shape, p.shape_b, p.morph, p.size, m)
+        let fm = f0 * ratio
+        if fm >= nyq || fm < 15.0 {
+            v.mode_on[m] = false
+            v.dr[m] = 0.0
+            v.di[m] = 0.0
+            if !add_to_existing {
+                v.re[m] = 0.0
+                v.im[m] = 0.0
+            }
+            continue
+        }
+        v.mode_on[m] = true
+        v.ratios[m] = ratio
+        v.freqs[m] = fm
+        // Decay time for mode m: fundamental uses ring_base, higher modes die faster.
+        let t60 = std.num.max(0.015, ring_base / std.f64.pow(ratio, damp_exp * 0.55))
+        let dec = std.f64.exp(-6.907755278982137 / std.num.max(t60 * p.rate, 1.0))
+        v.base_decay[m] = dec
+        let w = STRK_TAU * fm / p.rate
+        v.dr[m] = dec * std.f64.cos(w)
+        v.di[m] = dec * std.f64.sin(w)
+
+        // Strike position weights modes by |sin((m + 1) * pi * position)|.
+        let pos_w = 0.14 + 0.86 * std.f64.abs(std.f64.sin((m + 1).to_f64() * STRK_PI * p.position))
+        // Velocity + hardness brightness lowpass across mode ratios.
+        let x = (ratio - 1.0) / bright_cut
+        let spec_w = 1.0 / (1.0 + x * x)
+        let m_amp = pos_w * spec_w / std.f64.sqrt(ratio)
+        amps[m] = m_amp
+        v.bow_w[m] = pos_w * (1.0 / (1.0 + 0.12 * (ratio - 1.0) * (ratio - 1.0)))
+        norm_sum += m_amp
+    }
+
+    v.until_check = 64
+    v.rel_active = false
+    let scale = if norm_sum > 0.0 { (0.65 * vel_gain) / std.f64.sqrt(norm_sum) } else { 0.0 }
+    // When bowing is high with soft mallet, soften initial strike slightly.
+    if p.bow > 0.0 && hard < 0.3 {
+        scale *= 1.0 - 0.5 * p.bow
+    }
+
+    for m in 0..STRK_MODES {
+        if !v.mode_on[m] { continue }
+        let impulse = amps[m] * scale
+        if add_to_existing {
+            // Re-strike adds energy directly to the ringing body without clearing existing oscillation.
+            v.im[m] += impulse
+        } else {
+            v.re[m] = 0.0
+            v.im[m] = impulse
+        }
+    }
+
+    // Keep voice centered so left and right match cleanly for mono notes.
+    v.pan_l = 1.0
+    v.pan_r = 1.0
+    struck_tune_resonator(mut v, p.rate, f0)
+}
+
+/// Starts or re-strikes `pitch` at tuned position `place` with `velocity` (`0..1`).
+/// Re-striking a key that is already sounding adds energy to the ringing body instead of restarting it.
+pub fn Struck.press(mut s: Struck, pitch: u32, place: f64, velocity: f64, live: bool) -> bool {
+    if pitch > 127 || !(velocity >= 0.0 && velocity <= 1.0) || !std.f64.is_finite(place) { return false }
+    let vel = velocity
+    if vel <= 0.0 { return true }
+    let p = struck_params(s)
+
+    // 1. Re-strike if this exact key is already sounding and not fading out.
+    for v in mut s.voices_arr {
+        if v.active && !v.fading && v.pitch == pitch {
+            v.held = true
+            v.live = live
+            v.place = place
+            v.age = s.next_age
+            s.next_age += 1
+            struck_excite(mut v, p, vel, true)
+            v.level = std.num.max(v.level, vel)
+            return true
+        }
+    }
+
+    // Leave the stolen voice in its slot for the 5 ms fade, as in Sampled.
+    let free: Option<u64> = .None
+    let sounding = 0u64
+    let quiet = 0u64
+    for i in 0..s.voices_arr.len() {
+        let voice = s.voices_arr[i]
+        if !voice.active {
+            if free.is_none() { free = .Some(i) }
+        } else if !voice.fading {
+            if sounding == 0 || voice.level < s.voices_arr[quiet].level { quiet = i }
+            sounding += 1
+        }
+    }
+    let .Some(slot) = free else { return false }
+    if sounding >= STRK_VOICES {
+        s.voices_arr[quiet].fading = true
+        s.voices_arr[quiet].held = false
+    }
+
+    let v = new_struck_voice()
+    v.active = true
+    v.held = true
+    v.live = live
+    v.fading = false
+    v.pitch = pitch
+    v.place = place
+    v.bend = if live { s.bend_live } else { s.bend_written }
+    v.age = s.next_age
+    s.next_age += 1
+    v.fade = 1.0
+    v.fade_step = 1.0 / std.num.max(STRK_FADE_S * s.rate, 1.0)
+    v.rng = 0x9e3779b97f4a7c15u64 ^ (v.age + 1)
+    v.level = vel
+    struck_excite(mut v, p, vel, false)
+    s.voices_arr[slot] = move v
+    true
+}
+
+/// Transfers a held voice's ownership between live and written wheels and retunes immediately.
+pub fn Struck.hold_as(mut s: Struck, pitch: u32, live: bool) {
+    let rate = s.rate
+    let bend = if live { s.bend_live } else { s.bend_written }
+    let release = s.release
+    for v in mut s.voices_arr {
+        if v.active && v.pitch == pitch && v.live != live {
+            v.live = live
+            struck_retune_voice(mut v, rate, bend, release)
+        }
+    }
+}
+
+/// Releases `pitch`; damps by hand when `STRK_DAMP` is `By hand`, otherwise lets it ring on.
+pub fn Struck.note_off(mut s: Struck, pitch: u32) {
+    for v in mut s.voices_arr {
+        if v.active && v.pitch == pitch {
+            v.held = false
+            if s.damp_hand && !v.rel_active {
+                v.rel_active = true
+                let bend = if v.live { s.bend_live } else { s.bend_written }
+                struck_retune_voice(mut v, s.rate, bend, s.release)
+            }
+        }
+    }
+}
+
+/// Releases all held voices.
+pub fn Struck.release_all(mut s: Struck) {
+    for v in mut s.voices_arr {
+        if v.active && v.held {
+            v.held = false
+            if s.damp_hand && !v.rel_active {
+                v.rel_active = true
+                let bend = if v.live { s.bend_live } else { s.bend_written }
+                struck_retune_voice(mut v, s.rate, bend, s.release)
+            }
+        }
+    }
+}
+
+/// Immediately silences all voices and clears state.
+pub fn Struck.silence(mut s: Struck) {
+    for i in 0..s.voices_arr.len() {
+        s.voices_arr[i] = new_struck_voice()
+    }
+}
+
+/// True if any voice is still sounding.
+pub fn Struck.active(s: Struck) -> bool {
+    for v in s.voices_arr {
+        if v.active { return true }
+    }
+    false
+}
+
+/// Number of currently sounding voices.
+pub fn Struck.voices(s: Struck) -> u64 {
+    let n = 0u64
+    for v in s.voices_arr {
+        if v.active { n += 1 }
+    }
+    n
+}
+
+/// Returns `(voice_age, loudness)` of the quietest sounding voice for shedding.
+pub fn Struck.quietest(s: Struck) -> Option<(u64, f64)> {
+    let best_age = 0u64
+    let best_lvl = 1.0e30
+    let found = false
+    for v in s.voices_arr {
+        if v.active && !v.fading {
+            if !found || v.level < best_lvl {
+                found = true
+                best_age = v.age
+                best_lvl = v.level
+            }
+        }
+    }
+    if found { .Some((best_age, best_lvl)) } else { .None }
+}
+
+/// Smoothly fades out the voice with identifier `voice` over 5 ms (no clicks).
+pub fn Struck.fade_voice(mut s: Struck, voice: u64) {
+    for v in mut s.voices_arr {
+        if v.active && v.age == voice {
+            v.fading = true
+            v.held = false
+        }
+    }
+}
+
+/// Adds this instrument's stereo output into `left` and `right`. Allocates nothing.
+@budget(max_heap_allocs: 0)
+pub fn Struck.render(mut s: Struck, mut left: [f32], mut right: [f32]) -> bool {
+    if left.len() != right.len() { return false }
+    let gain = s.level * 0.60
+    let res_mix = s.resonator * 1.4
+    let trem_inc = STRK_TAU * s.trem_rate / s.rate
+    let env_dec = std.f64.exp(-1.0 / (0.04 * s.rate))
+
+    for v in mut s.voices_arr {
+        if !v.active { continue }
+        let mod_v = if v.live { s.mod_live } else { s.mod_written }
+        let press_v = if v.live { s.press_live } else { s.press_written }
+        // Mod wheel boosts tremolo depth gently; pressure boosts bow/scrape energy.
+        let trem_d = std.num.clamp(s.tremolo + 0.5 * mod_v, 0.0, 1.0)
+        let bow_amt = if v.held { std.num.clamp(s.bow * (1.0 + 0.8 * press_v), 0.0, 1.5) } else { 0.0 }
+        let bow_drive = bow_amt * 0.0022
+
+        for i in 0..left.len() {
+            if !v.active { break }
+
+            // Optional continuous scrape/bow excitation while key is held.
+            let excite = 0.0f64
+            if bow_drive > 0.0 {
+                let x = v.rng
+                x = x ^ (x << 13)
+                x = x ^ (x >> 7)
+                x = x ^ (x << 17)
+                v.rng = x
+                let white = ((x & 0xffff_ffffu64).to_f64() / 2147483648.0) - 1.0
+                v.bow_lp = 0.82 * v.bow_lp + 0.18 * white
+                excite = v.bow_lp * bow_drive
+            }
+
+            let sum = 0.0f64
+            for m in 0..STRK_MODES {
+                if !v.mode_on[m] { continue }
+                let re = v.re[m]
+                let im = v.im[m]
+                if excite != 0.0 {
+                    im += excite * v.bow_w[m]
+                }
+                let nr = re * v.dr[m] - im * v.di[m]
+                let ni = re * v.di[m] + im * v.dr[m]
+                v.re[m] = nr
+                v.im[m] = ni
+                sum += ni
+            }
+
+            // Coupled resonator tube bandpass filter (adds warm hollow body underneath).
+            let out = sum
+            if res_mix > 0.0 {
+                let v3 = sum - v.res_s2
+                let v1 = v.res_a1 * v.res_s1 + v.res_a2 * v3
+                let v2 = v.res_s2 + v.res_a2 * v.res_s1 + v.res_a3 * v3
+                v.res_s1 = 2.0 * v1 - v.res_s1
+                v.res_s2 = 2.0 * v2 - v.res_s2
+                let bp = v.res_k * v1
+                out = sum + res_mix * bp
+            }
+
+            // Optional vibraphone motor tremolo.
+            if trem_d > 0.0 {
+                let lfo = 1.0 - trem_d * 0.48 * (0.5 - 0.5 * std.f64.sin(v.trem_phase))
+                out *= lfo
+                v.trem_phase += trem_inc
+                if v.trem_phase >= STRK_TAU { v.trem_phase -= STRK_TAU }
+            }
+
+            // Voice-stealing / shedding fade-out (5 ms, zero clicks).
+            if v.fading {
+                v.fade -= v.fade_step
+                if v.fade <= 0.0 {
+                    v.fade = 0.0
+                    v.active = false
+                    break
+                }
+                out *= v.fade
+            }
+
+            let sample = out * gain
+            if std.f64.is_finite(sample) {
+                left[i] += (sample * v.pan_l).to_f32()
+                right[i] += (sample * v.pan_r).to_f32()
+                let a = std.f64.abs(sample)
+                v.level = if a > v.level { a } else { v.level * env_dec }
+            }
+
+            // Check both parts of each oscillator well before either can stay subnormal.
+            v.until_check -= 1
+            if v.until_check == 0 {
+                v.until_check = 64
+                if bow_drive == 0.0 {
+                    for m in 0..STRK_MODES {
+                        if v.mode_on[m] && v.re[m].abs() + v.im[m].abs() < 1.0e-15 {
+                            v.mode_on[m] = false
+                            v.re[m] = 0.0
+                            v.im[m] = 0.0
+                        }
+                    }
+                    if !v.fading && v.level < 1.0e-5 { v.active = false }
+                }
+            }
+        }
+    }
+    true
+}
