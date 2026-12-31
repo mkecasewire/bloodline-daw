@@ -99,6 +99,7 @@ export const PARTS = [
     theme: ['the theme', oneOf(THEMES)], ownTheme: ['your own colours', (value) => (value === '' || isOwnTheme(value) ? value : undefined)],
     size: ['the size', oneOf(SIZES)], motion: ['movement', oneOf(MOTION)], language: ['the language', oneOf(LANGUAGES.map(({ code }) => code))],
     notes: ['the names of notes', oneOf(NOTE_CHOICES)],
+    trackColours: ['the colours of tracks', (value) => (Number.isSafeInteger(value) && value >= 0 && value < 4 * 12 ** 10 ? value : undefined)],
   } },
   { id: 'work', name: 'Heights of the editors, ruler and explanations', values: {
     notesHeight: ['the height of the note editor', height], instrumentHeight: ['the height of instruments', height],
@@ -330,6 +331,7 @@ export function collectSettings({ settings, storage, controls }) {
     motion: settings.get('motion') ?? 'computer',
     language: settings.get('language') ?? 0,
     notes: settings.get('notes') ?? 1,
+    trackColours: settings.get('trackColours'),
     sounds: marks?.stars.length || marks?.used.length ? marks : undefined,
     pluginTags: settings.get('pluginTags')?.entries?.length ? settings.get('pluginTags') : undefined,
     controllers: controls.takeAlong(),
@@ -367,6 +369,7 @@ export function bringSettings(parts, host) {
     motion: (name) => appearance.useMotion(MOTION.indexOf(name)),
     language: (code) => host.useLanguage(code),
     notes: (code) => host.useNotes(code),
+    trackColours: (code) => void settings.set('trackColours', x.app_track_hues(handle, code)),
     notesHeight: (value) => void settings.set('notesHeight', x.app_notes_height(handle, value)),
     instrumentHeight: (value) => void settings.set('instrumentHeight', x.app_instrument_height(handle, value)),
     carryLanes: (on) => void settings.set('carryLanes', !!x.app_carry(handle, on ? 1 : 0)),

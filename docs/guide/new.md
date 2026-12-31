@@ -411,6 +411,9 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Arrange clips and parts
 
+- **Know a track by its colour.** Drums, basses, voices and seven other kinds get a colour each, in a whole song at once or by
+  itself for new tracks. A small drawing beside the name shows the kind. [Colour tracks by kind…](app) See [Arrange
+  audio](arrangement.md).
 - **Lock what is finished.** A locked clip or track plays and can be copied, but a wrong drag no longer moves it. The line at the bottom says why, with
   **Unlock**. [Lock clips against changes, or unlock them](app) Read more in [The arrangement](arrangement.md).
 - **Edit a podcast without cutting its music.** Take time out and the music under the voices can run on, hear **Cut out pauses…** before you

@@ -96,6 +96,17 @@ pub fn Session.set_track_colour(mut s: Session, id: u32, colour: u32) -> bool {
     colour < PALETTE_SIZE && edit_track(mut s, id, { mut t => t.colour = colour })
 }
 
+/// Gives a track a palette colour without adding an undo step: it goes with the step that made the track. False when it is not
+/// below `PALETTE_SIZE`, and during a take.
+pub fn Session.tint_track(mut s: Session, id: u32, colour: u32) -> bool {
+    let .Some(i) = track_index(s.p, id) else { return false }
+    if colour >= PALETTE_SIZE || s.take.is_some() { return false }
+    let before = s.p.clone()
+    s.p.tracks[i].colour = colour
+    changed(mut s, before)
+    true
+}
+
 /// Sets a track's gain, clamped to 0 to `MAX_GAIN`.
 pub fn Session.set_track_gain(mut s: Session, id: u32, gain: f64) -> bool {
     gain.is_finite() && edit_track(mut s, id, { mut t => t.gain = std.f64.clamp(gain, 0.0, MAX_GAIN) })

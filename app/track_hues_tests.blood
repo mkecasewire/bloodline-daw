@@ -1,0 +1,85 @@
+/// Tests for the colour and the drawing of each kind of track.
+namespace app;
+
+test "names in English and imported tracks get their kind" {
+    let names: [(str, HueKind); 10] = [("Kick in", .Drums), ("Shaker 2", .Percussion), ("Synth bass", .Bass), ("Gtr left", .Guitar), ("Rhodes", .Keys), ("Cello", .Strings), ("Trumpets and horn", .Wind)
+        ("Lead", .Synth), ("Backing vocals", .Voice), ("Riser", .Effects)]
+    for (name, kind) in names { assert hue_of_name(name) == .Some(kind) }
+    assert hue_of_name("Track 4").is_none() && hue_of_name("Anna").is_none()
+    // Tracks as an import leaves them: a plain name, and an instrument or a file that tells more.
+    let r = Rig.empty()
+    let vox = sample(mut r.m, "lead vox dry.wav", 2.0)
+    let tracks: Vec<u32> = [r.m.song.add_track("${i + 1}-MIDI") ?? 0 for i in 0..4]
+    assert r.m.song.set_instrument(tracks[0], catalog.DRUM_SYNTH).is_some() && r.m.song.set_instrument(tracks[1], catalog.ACID).is_some()
+    assert r.m.song.set_instrument(tracks[2], catalog.STRINGS).is_some() && r.m.song.add_clip(tracks[3], vox, 0.0).is_some()
+    assert [r.m.hue_of_track(t, false) for t in r.m.song.project().tracks] == [Option.Some(HueKind.Drums), .Some(.Bass), .Some(.Strings), .Some(.Voice)]
+}
+
+test "the whole song is coloured by kind in one step, and own colours stay" {
+    let r = Rig.empty()
+    for name in ["Bass", "Drums", "Vocals"] { assert r.m.song.add_track(name).is_some() }
+    assert r.m.song.set_track_colour(r.m.song.project().tracks[1].id, 9)
+    r.redraw()
+    let steps = r.m.song.step_counts().0
+    r.m.on_hues(.Open)
+    r.redraw()
+    r.press_button("Colour 2 tracks")
+    assert [t.colour for t in r.m.song.project().tracks] == [10, 9, 7] && r.m.song.step_counts().0 == steps + 1
+    r.key(CTRL, 122.0)
+    assert [t.colour for t in r.m.song.project().tracks] == [0, 9, 2]
+    r.m.on_hues(.Open)
+    r.redraw()
+    r.click_on(0, "Also change tracks with a colour of their own")
+    r.click_on(0, "Another colour for Drums")
+    r.press_button("Colour 3 tracks")
+    assert [t.colour for t in r.m.song.project().tracks] == [10, 1, 7]
+}
+
+test "new tracks take the colour of their kind if that is wanted, until somebody chooses one" {
+    let r = Rig.empty()
+    r.redraw()
+    r.m.new_track(false)
+    r.redraw()
+    assert r.m.song.project().tracks[0].colour == 0
+    r.m.on_hues(.ToggleNew)
+    assert r.m.effects.view_of().any({ e => e.0 == KEEP_HUES && e.1 == r.m.hues.code() })
+    r.m.new_track(true)
+    r.redraw()
+    let id = r.m.song.project().tracks[1].id
+    // A synth can be anything, and has the colour of synths until it has a name.
+    assert r.m.song.project().tracks[1].colour == 6
+    let steps = r.m.song.step_counts().0
+    assert r.m.song.rename_track(id, "Bass")
+    r.redraw()
+    assert r.m.song.project().tracks[1].colour == 10 && r.m.song.step_counts().0 == steps + 1
+    r.m.colour_tracks(id, 3)
+    r.redraw()
+    assert r.m.song.rename_track(id, "Vocals")
+    r.redraw()
+    assert r.m.song.project().tracks[1].colour == 3
+    // The track that was there before the switch keeps its colour.
+    assert r.m.song.rename_track(r.m.song.project().tracks[0].id, "Vocals")
+    r.redraw()
+    assert r.m.song.project().tracks[0].colour == 0
+}
+
+test "the number for the browser gives back the colours of the kinds, and others change nothing" {
+    let r = Rig.empty()
+    r.m.on_hues(.ToggleNew)
+    r.m.on_hues(.Next { at: 9 })
+    let code = r.m.hues.code()
+    let other = Rig.empty()
+    assert other.m.set_hues(code) && other.m.hues.colours == r.m.hues.colours && other.m.hues.new_tracks && other.m.hues.drawings
+    for bad in [-1.0f64, 0.5, 4.0 * std.f64.pow(12.0, 10.0), std.f64.NAN, std.f64.INFINITY] { assert !other.m.set_hues(bad) }
+    assert other.m.hues.code() == code
+}
+
+test "the head of a track shows its drawing only where the name has room" {
+    let r = Rig.empty()
+    for name in ["Bass", "Bass with a very long name", "Track 3"] { assert r.m.song.add_track(name).is_some() }
+    r.redraw()
+    let rooms = [r.m.hue_room(t, 84.0) for t in r.m.song.project().tracks]
+    assert rooms == [16.0, 0.0, 0.0]
+    r.m.on_hues(.ToggleDrawings)
+    assert r.m.hue_room(r.m.song.project().tracks[0], 84.0) == 0.0
+}

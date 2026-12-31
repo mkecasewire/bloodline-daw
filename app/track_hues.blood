@@ -1,0 +1,316 @@
+/// A colour and a small drawing for each kind of track: drums, basses and voices look the same in every song.
+/// The choice belongs to the person and this browser. A song only holds the colours.
+namespace app;
+
+/// Tells the host the number to keep; see `TrackHues.code`.
+priv const KEEP_HUES: u32 = 1031
+priv const HUES_W: f64 = 440.0
+priv const HUES_ROW: f64 = 28.0
+priv const HUES_H: f64 = 308.0
+
+/// What a track is to the eye.
+@derive(Copy, Eq, Show)
+pub enum HueKind { Drums, Percussion, Bass, Guitar, Keys, Strings, Wind, Synth, Voice, Effects }
+
+/// All kinds, in the order of the panel and of the number that the host keeps.
+pub const HUE_KINDS: [HueKind; 10] = [.Drums, .Percussion, .Bass, .Guitar, .Keys, .Strings, .Wind, .Synth, .Voice, .Effects]
+priv const HUE_NAMES: [str; 10] = ["Drums", "Percussion", "Bass", "Guitar", "Keys", "Strings", "Wind and brass", "Synths", "Voice", "Effects"]
+
+// Words that `kind_of_name` does not know.
+priv const HUE_WORDS: [(str, HueKind); 24] = [
+    ("synth", .Synth), ("cello", .Strings), ("cellos", .Strings), ("viola", .Strings), ("violins", .Strings), ("orchestra", .Strings), ("harp", .Strings)
+    ("trumpet", .Wind), ("trombone", .Wind), ("horn", .Wind), ("horns", .Wind), ("clarinet", .Wind), ("oboe", .Wind), ("whistle", .Wind)
+    ("ukulele", .Guitar), ("banjo", .Guitar), ("mandolin", .Guitar), ("guitars", .Guitar), ("marimba", .Percussion), ("vibraphone", .Percussion)
+    ("accordion", .Keys), ("clav", .Keys), ("speech", .Voice), ("speaker", .Voice)
+]
+
+// The drawings: rectangles in a square of 12 pixels. All are drawn for this app.
+priv const HUE_DRUMS: [(u32, u32, u32, u32); 7] = [(1, 0, 1, 3), (10, 0, 1, 3), (0, 3, 12, 2), (0, 5, 2, 5), (10, 5, 2, 5), (5, 5, 2, 5), (0, 10, 12, 2)]
+priv const HUE_PERCUSSION: [(u32, u32, u32, u32); 4] = [(3, 0, 6, 1), (2, 1, 8, 5), (3, 6, 6, 1), (5, 7, 2, 5)]
+priv const HUE_BASS: [(u32, u32, u32, u32); 6] = [(1, 0, 10, 1), (1, 11, 10, 1), (1, 1, 1, 10), (10, 1, 1, 10), (5, 2, 2, 1), (4, 5, 4, 4)]
+priv const HUE_GUITAR: [(u32, u32, u32, u32); 4] = [(0, 6, 7, 6), (6, 4, 3, 3), (8, 2, 3, 3), (10, 0, 2, 3)]
+priv const HUE_KEYS: [(u32, u32, u32, u32); 6] = [(0, 1, 12, 1), (0, 10, 12, 1), (0, 2, 1, 8), (11, 2, 1, 8), (3, 2, 2, 5), (7, 2, 2, 5)]
+priv const HUE_STRINGS: [(u32, u32, u32, u32); 5] = [(1, 0, 1, 12), (4, 0, 1, 12), (7, 0, 1, 12), (10, 0, 1, 12), (0, 8, 12, 2)]
+priv const HUE_WIND: [(u32, u32, u32, u32); 6] = [(0, 5, 7, 2), (2, 3, 1, 2), (4, 3, 1, 2), (7, 4, 2, 4), (9, 2, 1, 8), (10, 1, 2, 10)]
+priv const HUE_SYNTH: [(u32, u32, u32, u32); 5] = [(0, 2, 2, 9), (2, 2, 3, 2), (5, 2, 2, 9), (7, 9, 3, 2), (10, 2, 2, 9)]
+priv const HUE_VOICE: [(u32, u32, u32, u32); 6] = [(4, 0, 4, 6), (2, 4, 1, 4), (9, 4, 1, 4), (2, 8, 8, 1), (5, 9, 2, 2), (3, 11, 6, 1)]
+priv const HUE_EFFECTS: [(u32, u32, u32, u32); 6] = [(5, 0, 2, 12), (0, 5, 12, 2), (2, 2, 2, 2), (8, 2, 2, 2), (2, 8, 2, 2), (8, 8, 2, 2)]
+
+/// What the panel asks for.
+@derive(Copy)
+pub enum HueMsg {
+    Open
+    /// The next colour for a kind, by its place.
+    Next { at: u64 }
+    /// New tracks get the colour of their kind.
+    ToggleNew
+    /// The heads of the tracks show what they are.
+    ToggleDrawings
+    /// Tracks with a colour of their own get another one too.
+    ToggleOwn
+    Apply
+}
+
+/// The choice of a person, and what is known of the tracks of the song.
+pub struct TrackHues {
+    pub colours: [u32; 10] = [0, 1, 10, 8, 2, 3, 4, 6, 7, 9]
+    pub new_tracks: bool = false
+    pub drawings: bool = true
+    pub also_own: bool = false
+    /// The tracks that were there before; `.None` for a song that just came.
+    priv known: Option<Vec<u32>> = .None
+    /// New tracks with the colour that they had last, which follows what they become until somebody chooses one.
+    priv fresh: Vec<(u32, u32)> = []
+    /// What each track is, for the drawings.
+    priv kinds: Vec<(u32, HueKind)> = []
+    priv revision: Option<u64> = .None
+}
+
+priv fn hue_place(k: HueKind) -> u64 { HUE_KINDS.find_index({ x => x == k }) ?? 0 }
+
+/// The number that the host keeps: a digit of base 12 for each colour, and the two switches above them.
+pub fn TrackHues.code(x: TrackHues) -> f64 {
+    let n: u64 = (if x.new_tracks { 1 } else { 0 }) + (if x.drawings { 2 } else { 0 })
+    for i in 0..10u64 { n = n * 12 + x.colours[9 - i].to_u64() }
+    n.to_f64()
+}
+
+/// Takes such a number. False for one that means nothing.
+pub fn Model.set_hues(mut m: Model, code: f64) -> bool {
+    if !(code >= 0.0 && code < 4.0 * 61917364224.0) || std.f64.floor(code) != code { return false }
+    let n = code.to_u64()
+    for i in 0..10u64 {
+        m.hues.colours[i] = (n % 12).to_u32()
+        n /= 12
+    }
+    m.hues.new_tracks = n % 2 == 1
+    m.hues.drawings = n >= 2
+    m.stale = true
+    true
+}
+
+// The kind that an instrument tells by itself. Those that can be anything, such as a synth, tell nothing.
+priv fn hue_of_instrument(kind: u32) -> Option<HueKind> {
+    match kind {
+        catalog.DRUMS | catalog.DRUM_SYNTH | catalog.ACOUSTIC_KIT | catalog.KICK => .Some(.Drums)
+        catalog.ACID => .Some(.Bass)
+        catalog.PIANO | catalog.PIANOFORTE | catalog.ORGAN | catalog.REEDBOX => .Some(.Keys)
+        catalog.STRINGS => .Some(.Strings)
+        catalog.WINDS => .Some(.Wind)
+        catalog.CHOIR => .Some(.Voice)
+        catalog.STRUCK => .Some(.Percussion)
+        catalog.TRANSITIONS => .Some(.Effects)
+        _ => .None
+    }
+}
+
+/// The kind that a name speaks of.
+pub fn hue_of_name(name: str) -> Option<HueKind> {
+    if kind_of_name(name) is .Some((kind, label)) { return .Some(hue_of_label(kind, label)) }
+    for w in words_of(name) { for (word, kind) in HUE_WORDS { if w == word { return .Some(kind) } } }
+    .None
+}
+
+priv fn hue_of_label(kind: TrackKind, label: str) -> HueKind {
+    match kind {
+        .Drums => if label == "Percussion" || label == "Shaker" { .Percussion } else { .Drums }
+        .Bass => .Bass
+        .Chords => if label == "Guitar" { .Guitar } else if label == "Strings" { .Strings } else if label == "Pad" || label == "Stabs" { .Synth } else { .Keys }
+        .Melody => if label == "Flute" || label == "Saxophone" || label == "Brass" { .Wind } else if label == "Violin" { .Strings } else if label == "Bells" { .Percussion } else { .Synth }
+        .Voice => .Voice
+        .Effects => .Effects
+    }
+}
+
+priv fn hue_of_part(p: advice.Part) -> Option<HueKind> {
+    match p {
+        .Kick | .Snare | .Drums => .Some(.Drums)
+        .Bass => .Some(.Bass)
+        .Voice => .Some(.Voice)
+        .Keys => .Some(.Keys)
+        .Guitar => .Some(.Guitar)
+        .Pad => .Some(.Synth)
+        .Other => .None
+    }
+}
+
+/// What a track is: by its instrument, then by its name, its sound and its files, then by what "First balance…" heard. With
+/// `notes` the notes that it plays count too.
+pub fn Model.hue_of_track(m: Model, t: session.Track, notes: bool) -> Option<HueKind> {
+    if t.kind != session.TRACK { return .None }
+    if t.instrument is .Some(d) && hue_of_instrument(d.kind) is .Some(k) { return .Some(k) }
+    if hue_of_name(t.name) is .Some(k) { return .Some(k) }
+    if t.instrument is .Some(d) && hue_of_name(device_name(d)) is .Some(k) { return .Some(k) }
+    for c in m.song.project().clips {
+        if c.track != t.id { continue }
+        if m.song.sample(c.sample) is .Some(x) && hue_of_name(x.name) is .Some(k) { return .Some(k) }
+        break
+    }
+    if m.levels_start.picks.view_of().find_index({ x => x.id == t.id }) is .Some(i) && hue_of_part(m.levels_start.picks[i].part) is .Some(k) { return .Some(k) }
+    if notes && m.kind_of_track(t) is .Some((kind, label)) { return .Some(hue_of_label(kind, label)) }
+    if t.instrument.is_some() { .Some(.Synth) } else { .None }
+}
+
+// Whether nobody seems to have chosen the colour: it is the one that a new track gets there, or the one of an imported track.
+priv fn plain_hue(row: u64, t: session.Track) -> bool { t.colour.to_u64() == row % session.PALETTE_SIZE.to_u64() || t.colour == t.id % session.PALETTE_SIZE }
+
+/// The tracks that the command colours, each with its new colour.
+priv fn Model.hues_to_give(m: Model) -> Vec<(u32, u32)> {
+    let p = m.song.project()
+    // Imported tracks often have one colour.
+    let grey = p.tracks.len() > 1 && p.tracks.view_of().all({ t => t.colour == p.tracks[0].colour })
+    let out: Vec<(u32, u32)> = []
+    for row in 0..p.tracks.len() {
+        let t = p.tracks[row]
+        if !(m.hues.also_own || grey || plain_hue(row, t)) { continue }
+        let .Some(k) = m.hue_of_track(t, true) else { continue }
+        let colour = m.hues.colours[hue_place(k)]
+        if colour != t.colour { out.push((t.id, colour)) }
+    }
+    out
+}
+
+/// Handles a message of the panel.
+pub fn Model.on_hues(mut m: Model, msg: HueMsg) {
+    m.stale = true
+    match msg {
+        .Open => { m.finish_edit(); m.menu = .Hues; return }
+        .Next { at } => if at < 10 { m.hues.colours[at] = (m.hues.colours[at] + 1) % session.PALETTE_SIZE }
+        .ToggleNew => m.hues.new_tracks = !m.hues.new_tracks
+        .ToggleDrawings => m.hues.drawings = !m.hues.drawings
+        .ToggleOwn => { m.hues.also_own = !m.hues.also_own; return }
+        .Apply => {
+            let all = m.hues_to_give()
+            m.menu = .None
+            if all.is_empty() { return }
+            m.song.begin()
+            for (id, colour) in all { let _ = m.song.set_track_colour(id, colour) }
+            m.song.commit()
+            m.notice = "${counted(all.len(), "track")} coloured by kind. Undo takes it back."
+            return
+        }
+    }
+    m.ask(KEEP_HUES, m.hues.code())
+}
+
+/// Colours new tracks if that is wanted, also when a moment later they get an instrument, a name or a file. It belongs to the step
+/// that made the track, so it is no step of its own.
+pub fn Model.check_hues(mut m: Model) {
+    if m.hues.revision == .Some(m.song.revision()) || m.song.in_gesture() || m.taking() { return }
+    let ids = [t.id for t in m.song.project().tracks]
+    if m.hues.known is .Some(known) {
+        let now = known.clone()
+        for row in 0..ids.len() {
+            if known.contains(ids[row]) { continue }
+            now.push(ids[row])
+            let t = m.song.project().tracks[row]
+            // A copy, or a track of another song, has a colour already.
+            if m.hues.new_tracks && plain_hue(row, t) { m.hues.fresh.push((t.id, t.colour)) }
+        }
+        m.hues.known = .Some(now)
+    } else { m.hues.known = .Some(ids) }
+    let fresh = std.mem.replace(mut m.hues.fresh, [])
+    for (id, had) in fresh {
+        // Undo can bring back a track that is gone now.
+        let .Some(t) = m.song.track(id) else { m.hues.fresh.push((id, had)); continue }
+        if !m.hues.new_tracks || t.colour != had { continue }
+        let colour = if m.hue_of_track(t, false) is .Some(k) { m.hues.colours[hue_place(k)] } else { had }
+        if colour != had { let _ = m.song.tint_track(id, colour) }
+        m.hues.fresh.push((id, colour))
+    }
+    let kinds: Vec<(u32, HueKind)> = []
+    for t in m.song.project().tracks { if m.hue_of_track(t, false) is .Some(k) { kinds.push((t.id, k)) } }
+    m.hues.kinds = move kinds
+    m.hues.revision = .Some(m.song.revision())
+    m.stale = true
+}
+
+/// Forgets the tracks, for another song. The choice stays.
+pub fn Model.forget_hues(mut m: Model) {
+    m.hues.known = .None
+    m.hues.fresh = []
+    m.hues.kinds = []
+    m.hues.revision = .None
+}
+
+/// The width that the drawing takes before the name of a track in its head: 0 if the name would have to be cut for it.
+pub fn Model.hue_room(m: Model, t: session.Track, room: f64) -> f64 {
+    if !m.hues.drawings || !m.hues.kinds.view_of().any({ x => x.0 == t.id }) || room - 16.0 < 7.0 * t.name.len().to_f64() { 0.0 } else { 16.0 }
+}
+
+/// Draws what a track is at a place of its head.
+pub fn draw_track_hue(mut v: ui.View<Msg>, m: Model, id: u32, x: f64, y: f64) {
+    if m.hues.kinds.view_of().find_index({ k => k.0 == id }) is .Some(i) { draw_hue(mut v, m.hues.kinds[i].1, x, y, DIM_TEXT) }
+}
+
+priv fn draw_hue(mut v: ui.View<Msg>, k: HueKind, x: f64, y: f64, ink: u32) {
+    let parts: Vec<(u32, u32, u32, u32)> = match k {
+        .Drums => HUE_DRUMS.to_vec()
+        .Percussion => HUE_PERCUSSION.to_vec()
+        .Bass => HUE_BASS.to_vec()
+        .Guitar => HUE_GUITAR.to_vec()
+        .Keys => HUE_KEYS.to_vec()
+        .Strings => HUE_STRINGS.to_vec()
+        .Wind => HUE_WIND.to_vec()
+        .Synth => HUE_SYNTH.to_vec()
+        .Voice => HUE_VOICE.to_vec()
+        .Effects => HUE_EFFECTS.to_vec()
+    }
+    for (a, b, w, h) in parts { block(mut v, x + a.to_f64(), y + b.to_f64(), w.to_f64(), h.to_f64(), rgb(ink)) }
+}
+
+priv fn hue_tick(mut v: ui.View<Msg>, name: str, note: str, on: bool, msg: HueMsg) {
+    v.stack("row", ui.Box { w: .Fill, h: px(24.0) }) { mut v =>
+        block(mut v, 0.0, 6.0, 12.0, 12.0, rgb(DIM_TEXT))
+        block(mut v, 1.0, 7.0, 10.0, 10.0, rgb(if on { ON } else { WHITE }))
+        write(mut v, name, 22.0, 5.0, HUES_W - 50.0, 14.0, TEXT, ui.Font.sized(11.0, 0))
+        if on { placed(mut v, "tick", 0.0, 6.0) { mut v => icon_at(mut v, .Tick, 12.0, 12.0, WHITE) } }
+        let clear = invisible(mut v)
+        v.button_box("press", name, .Fill, .Fill, clear, Msg.Hues { msg })
+        v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, note)
+    }
+}
+
+/// Draws the panel.
+pub fn draw_hues(mut v: ui.View<Msg>, m: Model) {
+    let count = m.hues_to_give().len()
+    panel(mut v, m, (m.w - HUES_W) / 2.0, (m.h - HUES_H) / 2.0, HUES_W, HUES_H) { mut v =>
+        v.col("hues", ui.Box { h: .Fill, pad: ui.Insets.all(14.0), gap: 4.0 }) { mut v =>
+            whole_line(mut v, "title", "Colour by kind", 14.0, ui.FACE_SEMIBOLD, TEXT)
+            whole_line(mut v, "about", "Press a kind for its next colour. This browser keeps them for all songs.", 11.0, 0, DIM_TEXT)
+            for r in 0..5u64 { v.row_ix(r, ui.Box { h: px(HUES_ROW - 4.0), gap: 8.0 }) { mut v =>
+                for c in 0..2u64 {
+                    let at = r + c * 5
+                    v.row_ix(at, ui.Box { w: px(202.0), h: px(24.0), gap: 8.0, align: .Center }) { mut v =>
+                        v.stack("drawing", ui.Box { w: px(36.0), h: px(24.0) }) { mut v =>
+                            v.decorative()
+                            block(mut v, 0.0, 0.0, 14.0, 24.0, track_colour(m.hues.colours[at]))
+                            draw_hue(mut v, HUE_KINDS[at], 21.0, 6.0, TEXT)
+                        }
+                        value_button(mut v, "next", "Another colour for ${HUE_NAMES[at]}", HUE_NAMES[at], .Plain, 150.0, 24.0, ui.Font.sized(11.0, 0), Msg.Hues { msg: .Next { at } })
+                    }
+                }
+            } }
+            v.col("ticks", ui.Box { h: px(72.0) }) { mut v =>
+                v.col("new", ui.Box { h: px(24.0) }) { mut v => hue_tick(mut v, "New tracks get the colour of their kind", "In every song, until you choose another colour", m.hues.new_tracks, .ToggleNew) }
+                v.col("drawings", ui.Box { h: px(24.0) }) { mut v => hue_tick(mut v, "Show a drawing of the kind beside the name of a track", "Where the name leaves room for it", m.hues.drawings, .ToggleDrawings) }
+                v.col("own", ui.Box { h: px(24.0) }) { mut v => hue_tick(mut v, "Also change tracks with a colour of their own", "Only for the button below", m.hues.also_own, .ToggleOwn) }
+            }
+            v.space()
+            v.row("foot", ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>
+                v.space()
+                button(mut v, "close", "Close", .Plain, 70.0, 26.0, false, Msg.Escape)
+                button(mut v, "apply", if count == 0 { "Nothing to colour" } else { "Colour ${counted(count, "track")}" }, if count == 0 { .Off } else { .On }, 130.0, 26.0, false, Msg.Hues { msg: .Apply })
+            }
+        }
+    }
+}
+
+/// Gets or sets the colours of the kinds and the two switches, as `TrackHues.code` numbers them. Other values query without changing.
+@export("app_track_hues")
+pub fn app_track_hues(handle: u64, code: f64) -> f64 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0.0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let _ = s.model.set_hues(code)
+    s.model.hues.code()
+}

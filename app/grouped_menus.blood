@@ -235,6 +235,7 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Track, "Send and delay", "Link to a fader…", "Link to a fader…")
     (.Track, "", "Group", "Group track")
     (.Track, "Tracks together", "Ungroup", "Ungroup")
+    (.Track, "Tracks together", "Colour by kind…", "Colour tracks by kind…")
     (.Track, "Tracks together", "Edit together", "Edit tracks together")
     (.Track, "Tracks together", "Find hits here", "Find hits on this track")
     (.Track, "Tracks together", "Put hits on the grid", "Put hits on the grid 100%")

@@ -300,6 +300,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .Mixes { msg: asked } => if m.drag.is_none() { m.on_mixes(asked) }
         .Sheet { msg: asked } => if m.drag.is_none() { m.notice = ""; m.finish_edit(); on_sheet(mut m, asked) }
         .Heavy { msg: asked } => if m.drag.is_none() { m.on_heavy(asked) }
+        .Hues { msg: asked } => if m.drag.is_none() { m.on_hues(asked) }
         .Tidy { msg: asked } => if m.drag.is_none() { m.on_tidy(asked) }
         .Microphones { msg: asked } => if m.drag.is_none() { m.on_microphones(asked) }
         .RunOn { msg: asked } => if m.drag.is_none() { m.on_run_on(asked) }
