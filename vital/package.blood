@@ -1,0 +1,5 @@
+/// Reads sounds made for the synth Vital into plain data.
+Package {
+    name: "vital"
+    caps: []
+}

@@ -321,6 +321,17 @@ WAV files of tables made for other synths, with 2,048 samples for each wave, com
 The table is kept in the song, in **My sounds** and in backups. **Save as WAV** writes it as a file that other synths can read too.
 The list of tables shows it as **Own table**, so you can go back to it after trying others. A new sound for the Wavetable removes it.
 
+## Open sounds made for Vital
+
+Drop up to 32 `.vital` files, or choose [Import sounds made for Vital…](app). A list shows each sound, what comes in and what is
+left out. **Import** puts one sound on the track where you dropped it, or on a new track. Several get a track each. One undo takes all of it back.
+
+The sounds play on our **Wavetable**, so they come close but are not the same. The two loudest oscillators come in with their
+tuning, unison, one filter, the envelopes, up to three LFOs, six connections, glide and level. Their tables come in as
+own tables, kept in the song, with up to 65 waves each. A table that is not made of drawn waves gets one of ours in its place, and
+the list says so. Effects, a third oscillator and other connections stay behind: add our effects after the instrument
+where you miss them.
+
 ## Let voices sing
 
 Choose **Voices** in the list of kinds. It sings vowels, not words, and needs no recording.
@@ -426,9 +437,22 @@ hand percussion, from **Conga and bongos** to **Claves and wood**. See [Play han
 - If some could not be made, or the song was closed too early, press **Make them** below the pads.
 - **Ctrl+K** finds the kits too: type **Use drum kit** and a name.
 
-To use your own sounds, drop files on a pad, from **Project audio** or from your computer. Drop several files
-from your computer at once and they go to that pad and those after it. The source becomes **Sample**. In the
+To use a sound of your own, drop a file on a pad, from **Project audio** or from your computer. The source becomes **Sample**. In the
 picture, drag the two handles to set where the sound starts and how much of it plays. The line shows how fast it dies away.
+
+To make a whole kit from your own sounds, drop a folder on the drum machine, or drop several files on its pads. You can also right-click a
+pad and choose **Kit from a folder…**. The names say what is a kick, a snare or a hat. Where they say nothing, Bloodline listens to the
+sounds. Kicks, snares, claps, hats, toms, cymbals and percussion go to their usual pads, so your beat goes on with the new sounds. A pad
+that the folder has nothing for keeps its sound.
+
+- **Another kit** below the pads throws a new one from the same folder. Click the lock on a pad first to keep its sound.
+- With a pad selected, the arrow keys go to the next or the previous sound of the same kind, while the beat plays.
+- The closed and the open hat cut each other off, and the levels of the pads are brought close to each other.
+- Only the sounds on the pads are saved with the song. One **Undo** takes back a whole kit.
+- After you close the page, a folder that you chose stays in the list of **Sounds**. Open its menu there and choose **Make a drum kit of it**
+  to go on. A folder that you dropped has to be dropped again.
+
+To fill the layers of one pad, drop several files on a layer.
 
 Right-click a pad, or press **Edit…** below the pads, to **rename** it, **copy** it to another pad, **swap** it with
 another one or **clear** it. Copies and swaps take the automation of the pad along.
@@ -494,6 +518,22 @@ A harder hit is brighter as well as louder. Each tom has two keys: the
 upper one is struck nearer to the edge. Keys outside those of the drum machine add a second kick (35), a second crash (57), a
 short and a dark one (55 and 52), the bell of the ride (53) and its edge (59). The pitch and modulation wheels bend the drums. Pressure
 and the tuning of the song leave them alone.
+
+## Tune the drums to the song
+
+A kick that rings on a note outside the key makes the bass muddy. Give the song a key with **Key of the song…** first. Then open the
+menu of the track and choose **Sound and layers**, **Tune to the song…**. It is in the menu of a pad too. It works for the drum
+machine, the drum synth, the acoustic drums and sampled drums with one drum on each key.
+
+- Bloodline plays each drum once, silently, and shows the note it rings on. Hats, claps and most snares have **no clear pitch** and
+  stay as they are.
+- A kick goes to the first or the fifth note of the key, whichever is nearer. Another drum goes to the nearest note of the key. None
+  moves by more than three semitones.
+- Press **Play** and compare **Before** and **After**. You hear only the drums and the bass until you switch that off.
+- **Leave** keeps one drum as it is. **Apply** changes the pitch settings of the instrument, and one undo takes all of it back.
+
+The toms of the acoustic drums share one setting, so they move together, by the middle one. For a loop, right-click the clip and choose
+**Stretch**, **Pitch of the kick…**. It says what the kick rings on and changes nothing.
 
 ## Give a drum its own track
 

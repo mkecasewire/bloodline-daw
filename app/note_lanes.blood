@@ -29,7 +29,11 @@ pub fn Roll.lane_h(r: Roll) -> f64 { if r.on_curve() { CURVE_H } else { VELOCITY
 pub fn Roll.on_curve(r: Roll) -> bool { r.lane is .Bend | .Modulation | .Pressure }
 
 priv fn Roll.turns(r: Roll) -> [session.Point] {
-    match r.lane { .Bend => r.wheels.bend.view_of(), .Pressure => r.wheels.pressure.view_of(), _ => r.wheels.modulation.view_of() }
+    wheel_of(r.wheels, r.lane)
+}
+
+priv fn wheel_of(w: session.Wheels, lane: RollLane) -> [session.Point] {
+    match lane { .Bend => w.bend.view_of(), .Pressure => w.pressure.view_of(), _ => w.modulation.view_of() }
 }
 
 /// Chooses what the strip shows.
@@ -219,7 +223,7 @@ priv fn draw_columns(mut r: Roll, picked: [bool], all: bool, a: (f64, f64), b: (
     for i in 0..r.list.len() {
         // The middle of its column.
         let x = r.x_of(r.list[i].start + r.origin) + 3.0
-        if !(all || picked[i]) || x < low.0 - 3.0 || x > high.0 + 3.0 { continue }
+        if !(all || (i < picked.len && picked[i])) || x < low.0 - 3.0 || x > high.0 + 3.0 { continue }
         let part = if high.0 - low.0 < 1.0 { 1.0 } else { std.f64.clamp((x - low.0) / (high.0 - low.0), 0.0, 1.0) }
         let (from, to) = (std.f64.clamp(column_level(low.1), 0.0, 1.0), std.f64.clamp(column_level(high.1), 0.0, 1.0))
         r.list[i] = r.levelled(r.list[i], from + (to - from) * part)
@@ -230,8 +234,16 @@ priv fn draw_columns(mut r: Roll, picked: [bool], all: bool, a: (f64, f64), b: (
 
 /// Whether the selected notes are one group already.
 pub fn Roll.is_group(r: Roll) -> bool {
-    let mine = r.chosen()
-    !mine.is_empty() && mine[0].group != 0 && mine.all({ n => n.group == mine[0].group })
+    let lists: Vec<Vec<notes.Note>> = [r.chosen()]
+    for (_, xs) in r.chosen_beside() { lists.push(xs.clone()) }
+    let some = false
+    for xs in lists {
+        if xs.len() > 1 { some = true }
+        if xs.len() > 1 && !(xs[0].group != 0 && xs.all({ n => n.group == xs[0].group })) { return false }
+    }
+    if some { return true }
+    // A single note that is left of one.
+    lists.any({ xs => !xs.is_empty() && xs[0].group != 0 })
 }
 
 // Drawing
@@ -248,6 +260,10 @@ pub fn draw_note_lane(mut v: ui.View<Msg>, r: Roll) {
     if !r.on_curve() { return draw_velocity(mut v, r) }
     v.stack("curve", ui.Box { w: .Fill, h: .Fill }) { mut v =>
         draw_lane(mut v, r.curve)
+        if r.clips.len() > 1 { v.stack("others", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.decorative()
+            paint_other_curves(mut v, r)
+        } }
         v.stack("outside", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             v.decorative()
             paint_outside(mut v, r, h)
@@ -281,6 +297,19 @@ priv fn paint_ramp(mut v: ui.View<Msg>, r: Roll) {
     })
 }
 
+// The curves of the other clips, faintly in their colours, each as far as its clip goes.
+priv fn paint_other_curves(mut v: ui.View<Msg>, r: Roll) {
+    let p = r.curve.knob.param()
+    let (low, high) = (r.left, r.beat_at(r.grid_w()))
+    for c in r.clips {
+        if c.id == r.clip || c.to <= low || c.from >= high { continue }
+        let xs = window(wheel_of(c.wheels, r.lane), c.from - c.origin, c.to - c.origin, c.origin)
+        if xs.is_empty() { continue }
+        let line = line_between(r.curve, p, xs, std.f64.max(low, c.from), std.f64.min(high, c.to))
+        for (x, w, top, bottom) in columns(line, r.grid_w()) { block(mut v, x, top - 1.0, w, bottom - top + 2.0, track_colour(c.colour).with_alpha(0.55)) }
+    }
+}
+
 // What lies outside the clip has no part in its curve.
 priv fn paint_outside(mut v: ui.View<Msg>, r: Roll, h: f64) {
     let shade = rgb(LANE).with_alpha(0.6)
@@ -301,6 +330,8 @@ pub fn Model.on_note_lane(mut m: Model, move msg: LaneMsg, move cmds: ui.Cmds<Ms
     }
     let held = std.mem.replace(mut m.notes, .None)
     let .Some(n) = move held else { return cmds }
+    // A press where another clip lies draws there.
+    if msg is .Touch { t } && t.phase is .Down && n.roll.clip_at(t.x) is .Some(i) { m.go_beside(mut n, i, .None) }
     n.roll.curve.kept = std.mem.replace(mut m.autos.kept, .None)
     let (out, wheels) = on_curve(mut n.roll, move msg, move cmds)
     m.autos.kept = std.mem.replace(mut n.roll.curve.kept, .None)

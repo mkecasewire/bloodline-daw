@@ -2,8 +2,8 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { gzipSync } from 'node:zlib'
-import { unzip } from '../../web/reaper.js'
 import { RATE, expect, test, wav } from './page.mjs'
 
 test.use({ viewport: { width: 1440, height: 900 } })
@@ -21,6 +21,13 @@ function standIns() {
   const { mediaDevices } = navigator
   // Firefox can run this script in a blank document before opening the app.
   if (!mediaDevices) return
+  // What the engine says last, with the level of the song and then of each track.
+  globalThis.AudioWorkletNode = class extends AudioWorkletNode {
+    constructor(...args) {
+      super(...args)
+      if (args[1] === 'bloodline-engine') this.port.addEventListener('message', ({ data }) => data.peaks && (globalThis.report = data))
+    }
+  }
   mediaDevices.enumerateDevices = async () => [
     { kind: 'audioinput', deviceId: 'm', label: 'Microphone' },
     { kind: 'audiooutput', deviceId: 'default', label: 'Speakers' },
@@ -139,6 +146,69 @@ test('shortcuts still work after a right-click on Dismiss', async ({ page }) => 
   await page.locator('#dismiss').click({ button: 'right' })
   await page.keyboard.press('Control+k')
   await expect(page.getByRole('textbox', { name: 'Find a command, track, clip or audio file' })).toBeFocused()
+  await page.keyboard.press('Escape')
+  await press(page, 'Dismiss')
+})
+
+/** Runs in the companion's worker before its own script: a companion from before folders of sounds, with one instrument. */
+function olderCompanion() {
+  const TONE = { id: '0123456789ABCDEF0123456789ABCD02', name: 'Made-up Tone', vendor: 'Test', version: '1.0', instrument: true, kind: 'Instrument|Synth' }
+  const ANSWERS = {
+    hello: { version: 1, notes: true, settings: true, wheels: true, hands: true, sides: true, paired: false },
+    code: { key: 'ab'.repeat(32) },
+    list: { scanning: false, plugins: [TONE], failed: [] },
+    open: { ...TONE, plugin: 1, latency: 0, side: false, parameters: 0, window: true },
+    settings: { settings: [] },
+  }
+  globalThis.WebSocket = class {
+    constructor() {
+      globalThis.socket = this
+      this.readyState = 0
+      setTimeout(() => {
+        this.readyState = 1
+        this.onopen?.()
+      })
+    }
+
+    send(data) {
+      if (typeof data !== 'string') return
+      const [re, word] = data.split(' ')
+      setTimeout(() => this.onmessage?.({ data: JSON.stringify({ re: Number(re), ...ANSWERS[word] }) }))
+    }
+
+    close() {}
+  }
+}
+
+test('an older companion is said to have stopped only once it has', async ({ page }) => {
+  await page.route('**/companion-worker.js', async (route) => {
+    const response = await route.fetch()
+    await route.fulfill({ response, body: `(${olderCompanion})()\n${await response.text()}` })
+  })
+  const find = async (name) => {
+    await page.keyboard.press('Control+k')
+    await page.getByRole('textbox', { name: 'Find a command, track, clip or audio file' }).fill(name)
+    await page.keyboard.press('Enter')
+  }
+  await find('Preferences: Plugins')
+  await press(page, 'Show a code')
+  await page.getByRole('textbox', { name: 'Code' }).fill('123456')
+  await press(page, 'Pair')
+  await expect(control(page, 'Look for new plugins')).toBeAttached()
+  await page.keyboard.press('Escape')
+  await find('Add instrument track')
+  await press(page, 'Synth')
+  await press(page, 'VST3 instrument…')
+  await press(page, 'Made-up Tone v1.0, Test, Instrument|Synth')
+  await stored(page, (p) => JSON.stringify(p).includes('Made-up Tone'))
+  // The list of plugins comes again.
+  await find('Preferences: Plugins')
+  await press(page, 'Look for new plugins')
+  await page.waitForTimeout(1000)
+  await expect(page.locator('#error')).toHaveText('')
+  // Once it really stops, the page says so.
+  await page.workers().find((worker) => worker.url().endsWith('companion-worker.js')).evaluate(() => socket.onclose())
+  await expect(page.locator('#error')).toHaveText(/^The Bloodline Companion app has stopped/)
   await page.keyboard.press('Escape')
   await press(page, 'Dismiss')
 })
@@ -292,6 +362,154 @@ test('dropping two recordings makes one instrument instead of arrangement clips'
   expect(new Set(project.tracks[0].instrument.samples).size).toBe(2)
 })
 
+test('notes and sound recorded into launcher cells loop, and are there again in the saved file', async ({ page }) => {
+  /** In a round that begins later than the one now, the recorded hum never stops, and the note sounds. */
+  const loops = async () => {
+    const levels = await page.evaluate(async () => {
+      const from = report.time + 2
+      const seen = []
+      while (report.time < from + 2) {
+        await new Promise((done) => setTimeout(done, 10))
+        if (report.time > from) seen.push([report.peaks[2], report.peaks[4]])
+      }
+      return { hum: Math.min(...seen.map(([hum]) => hum)), note: Math.max(...seen.map(([, note]) => note)) }
+    })
+    expect(levels.hum).toBeGreaterThan(0.1)
+    expect(levels.note).toBeGreaterThan(0.01)
+  }
+  await press(page, 'Add audio track')
+  await press(page, 'Instrument track')
+  await press(page, 'Synth')
+  await page.keyboard.press('Escape')
+  const [voice, synth] = await stored(page, (p) => p.tracks.length === 2 && p.tracks)
+  await press(page, `Arm ${voice.name} for recording`)
+  await press(page, `Arm ${synth.name} for recording`)
+  await press(page, 'Keyboard: play an instrument')
+  await command(page, 'Clip launcher or arrangement')
+  await command(page, 'Launcher: Add row')
+  // The length of the recording is only there with the launcher open. The count-in above it has 1 bar too.
+  const oneBar = page.getByRole('button', { name: '1 bar', exact: true })
+  await expect(oneBar).toHaveCount(2)
+  await press(page, 'Off')
+  await oneBar.last().click({ force: true })
+  await page.mouse.click(555, 135)
+  await command(page, 'Launcher: Record into the cell')
+  await page.waitForFunction(() => globalThis.report?.playing)
+  await page.keyboard.down('KeyA')
+  await page.waitForTimeout(500)
+  await page.keyboard.up('KeyA')
+  const outline = (p) => p.cells?.length === 2 && p.cells.map(({ track, clip }) => [track, clip.name, clip.dur])
+  const before = await stored(page, outline)
+  await loops()
+  await press(page, 'Pause (Space)')
+  await press(page, 'Close')
+  const [download] = await Promise.all([page.waitForEvent('download'), page.keyboard.press('Control+s')])
+  const file = { name: 'Cells.bloodline', mimeType: 'application/zip', buffer: readFileSync(await download.path()) }
+  await command(page, 'New project')
+  await expect(control(page, `Arm ${synth.name} for recording`)).toHaveCount(0)
+  await choose(page, () => page.keyboard.press('Control+o'), file)
+  expect(await stored(page, outline, 'current:2')).toEqual(before)
+  await page.mouse.click(555, 135)
+  await command(page, 'Launcher: Launch the row')
+  await page.waitForFunction(() => report.playing)
+  await loops()
+})
+
+/** Title, artist and picture in the tag of a WAV or MP3 file, or in the blocks of a FLAC file. */
+function details(file) {
+  const found = {}
+  if (file.toString('latin1', 0, 4) === 'fLaC') {
+    for (let at = 4, last = false; !last;) {
+      const [kind, size] = [file[at], file.readUIntBE(at + 1, 3)]
+      const block = file.subarray(at + 4, at + 4 + size)
+      last = kind > 127
+      if ((kind & 127) === 4) for (const name of ['TITLE', 'ARTIST']) found[name.toLowerCase()] = block.toString().match(new RegExp(`${name}=([\\w ]+)`))?.[1]
+      if ((kind & 127) === 6) found.picture = block.subarray(block.indexOf('image/jpeg') + 34)
+      at += 4 + size
+    }
+    return found
+  }
+  const names = { TIT2: 'title', TPE1: 'artist', APIC: 'picture' }
+  for (let at = file.lastIndexOf('ID3\x03') + 10; /^[A-Z0-9]{4}$/.test(file.toString('latin1', at, at + 4));) {
+    const name = names[file.toString('latin1', at, at + 4)]
+    const end = at + 10 + file.readUInt32BE(at + 4)
+    const body = file.subarray(at + 10, end)
+    if (name) found[name] = name === 'picture' ? body.subarray(body.indexOf(Buffer.of(0xff, 0xd8))) : body.toString('utf16le', 3)
+    at = end
+  }
+  return found
+}
+
+/** The files in a ZIP that is not compressed, by name. */
+function unzip(zip) {
+  const files = {}
+  for (let at = zip.readUInt32LE(zip.length - 6); zip.readUInt32LE(at) === 0x02014b50;) {
+    const [size, name, from] = [zip.readUInt32LE(at + 24), zip.readUInt16LE(at + 28), zip.readUInt32LE(at + 42)]
+    const start = from + 30 + zip.readUInt16LE(from + 26) + zip.readUInt16LE(from + 28)
+    files[zip.toString('utf8', at + 46, at + 46 + name)] = zip.subarray(start, start + size)
+    at += 46 + name + zip.readUInt16LE(at + 30) + zip.readUInt16LE(at + 32)
+  }
+  return files
+}
+
+test('WAV, FLAC and MP3 carry title, artist and cover, and can be read again, also from an album', async ({ page }) => {
+  const cover = fileURLToPath(new URL('../../docs/design/a-neutral-workbench.png', import.meta.url))
+  /** The file has these details, its cover is a picture, and the browser finds the two seconds of the song in it. */
+  const holds = async (file, title, artist) => {
+    const tags = details(file)
+    expect([tags.title, tags.artist]).toEqual([title, artist])
+    const read = await page.evaluate(async ([file, picture]) => {
+      const bytes = (text) => Uint8Array.from(atob(text), (c) => c.charCodeAt(0))
+      const sound = await new OfflineAudioContext(2, 1, 48000).decodeAudioData(bytes(file).buffer)
+      const { width } = await createImageBitmap(new Blob([bytes(picture)], { type: 'image/jpeg' }))
+      return { width, seconds: sound.duration, peak: sound.getChannelData(0).reduce((a, b) => Math.max(a, Math.abs(b)), 0) }
+    }, [file.toString('base64'), tags.picture.toString('base64')])
+    expect(read.width).toBe(1000)
+    expect(read.seconds).toBeCloseTo(2, 0)
+    expect(read.peak).toBeGreaterThan(0.1)
+  }
+  const saved = async (act) => {
+    const [download] = await Promise.all([page.waitForEvent('download'), act()])
+    return readFileSync(await download.path())
+  }
+
+  await choose(page, () => press(page, 'Import audio'), { name: 'Hum.wav', mimeType: 'audio/wav', buffer: wav(2) })
+  await stored(page, (p) => p.clips.length === 1)
+  await command(page, 'Export song or tracks as WAV…')
+  await press(page, 'Title, artist, picture…')
+  await page.getByRole('textbox', { name: 'Title', exact: true }).fill('First light')
+  await page.getByRole('textbox', { name: 'Artist', exact: true }).fill('Nobody')
+  await choose(page, () => press(page, 'Choose picture…'), cover)
+  await expect(control(page, 'Remove picture')).toBeAttached()
+  await press(page, 'Done')
+  const files = []
+  for (const format of ['WAV', 'FLAC', 'MP3']) {
+    await press(page, format)
+    const file = await saved(() => press(page, 'Export'))
+    await holds(file, 'First light', 'Nobody')
+    files.push({ name: `Again.${format.toLowerCase()}`, mimeType: `audio/${format.toLowerCase()}`, buffer: file })
+  }
+  await page.keyboard.press('Escape')
+  // Straight to the input: with an ordinary Firefox, Playwright hears of its file dialog only once.
+  await page.locator('#files').setInputFiles(files)
+  const { clips } = await stored(page, (p) => p.clips.length === 4 && p)
+  for (const { dur } of clips) expect(dur).toBeCloseTo(2, 0)
+
+  await command(page, 'Put together an album…')
+  const album = page.locator('#album-panel')
+  await album.getByLabel('Artist').pressSequentially('Somebody')
+  await album.getByLabel('Cover').setInputFiles(cover)
+  await expect(album.getByRole('button', { name: 'Remove cover' })).toBeVisible()
+  await album.getByLabel('Add WAVs').setInputFiles(files[0])
+  await album.getByRole('button', { name: 'Add song' }).click()
+  for (const format of ['wav', 'flac', 'mp3']) {
+    await album.getByLabel('File format').selectOption(format)
+    const zip = unzip(await saved(() => album.getByRole('button', { name: 'Download ZIP' }).click()))
+    expect(Object.keys(zip)).toEqual([`01 Again.${format}`, `02 Untitled.${format}`])
+    await holds(zip[`01 Again.${format}`], 'Again', 'Somebody')
+    await holds(zip[`02 Untitled.${format}`], 'Untitled', 'Somebody')
+  }
+
 test('an MP3 and the versions of a song hold its sound', async ({ page }) => {
   const tone = (hz) => wav(2, 1, (i) => 0.25 * Math.sin((2 * Math.PI * hz * i) / RATE))
   await choose(page, () => press(page, 'Import audio'), [['Band', 440], ['Singer', 880]].map(([name, hz]) => ({ name: `${name}.wav`, mimeType: 'audio/wav', buffer: tone(hz) })))
@@ -331,10 +549,10 @@ test('an MP3 and the versions of a song hold its sound', async ({ page }) => {
   }
   const [zipped, zip] = await save('Export versions')
   expect(zipped).toMatch(/\.zip$/)
-  const files = await unzip(new Blob([zip]))
-  const version = async (part) => levels(Buffer.from(await files.find((file) => file.name.includes(part)).arrayBuffer()))
+  const files = unzip(zip)
+  const version = (part) => levels(files[Object.keys(files).find((name) => name.includes(part))])
   const [music, voice] = [await version('Instrumental'), await version('Voices only')]
-  expect(files).toHaveLength(3)
+  expect(Object.keys(files)).toHaveLength(3)
   // Each has its own tone as loud as the song, and nothing of the other.
   expect(Math.abs(music[0] - whole[0])).toBeLessThan(0.5)
   expect(music[1]).toBeLessThan(-60)

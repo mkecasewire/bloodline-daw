@@ -51,12 +51,12 @@ fn electric_steepest(x: [f32]) -> f32 {
     most
 }
 
-test "every bass, lead and pad peaks near -12 dBFS at its home key" {
+test "every bass, lead and pad peaks near -12 dBFS at its home key before the levels are made even" {
     for sound in 60..90u64 {
         let (x, _) = home_key(48000.0, sound, 4096)
         let peak = 0.0f32
         for v in x { peak = std.num.max(peak, v.abs()) }
-        assert peak > 0.178 && peak < 0.355
+        assert peak > 0.178 * loudness(sound).to_f32() && peak < 0.355 * loudness(sound).to_f32()
     }
 }
 
