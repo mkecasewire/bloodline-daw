@@ -456,6 +456,7 @@ priv fn choice_text(kind: u32, index: u32, value: f64) -> str {
         else if kind == catalog.PHASER && index.to_u64() == catalog.PHASER_STAGES { ["4", "6", "8", "12"] }
         else if kind == catalog.WINDS && index == catalog.WINDS_MODEL { ["Flute", "Reed", "Brass"] }
         else if kind == catalog.WINDS && index == catalog.WINDS_WHEEL { ["Vibrato", "Breath"] }
+        else if kind == catalog.CHIP { chip_choices(index) }
         else if kind == catalog.ROTARY && index == catalog.ROTARY_SPEED { ["Slow", "Fast", "Stop"] }
         else if kind == catalog.DRUM_BUS && index == catalog.DB_CHARACTER { [x.clone() for x in catalog.DB_CHARACTERS] }
         else if kind == catalog.SPECTRAL && index.to_u64() == catalog.SPEC_KEEP { ["All", "Strongest", "The rest"] }
@@ -590,7 +591,7 @@ priv fn eq_width(kind: u32) -> f64 { if kind == catalog.LARGE_EQ { LARGE_W } els
 priv fn Model.curve_frame(m: Model) -> Frame {
     let width = if m.dock is .Some(d) && m.song.device(d.device) is .Some(x) { eq_width(x.kind) } else { BAND_W }
     let above = TABS_H + TITLE_H + 1.0
-    Frame { x: FILES_W + 10.0, y: m.dock_top() + above, w: std.f64.max(60.0, m.w - FILES_W - width - 32.0), h: m.editor_h() - above - 10.0 }
+    Frame { x: FILES_W + 10.0, y: m.dock_top() + above, w: std.f64.max(60.0, m.w - FILES_W - width - 32.0 - m.moving_meter_w()), h: m.editor_h() - above - 10.0 }
 }
 
 fn Model.rate(m: Model) -> f64 { if m.host.rate > 0.0 { m.host.rate } else { 48000.0 } }
@@ -779,7 +780,8 @@ priv fn draw_editor(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device) {
         write(mut v, device_name(x), 12.0, 9.0, 200.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
         if !x.on { write(mut v, "Switched off", if x.kind == session.PLUGIN { 230.0 } else if x.kind == catalog.MULTIBAND { 170.0 } else { 130.0 }, 10.0, 100.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0)) }
         if x.kind == catalog.NOTE_PATTERN { draw_pattern_title(mut v, m, d, m.heard(x)) }
-        if catalog.preset_count(x.kind) > 0 {
+        let wide = catalog.preset_count(x.kind) > catalog.effect_preset_count(x.kind)
+        if wide {
             let name = if current_sound(x) is .Some(i) && catalog.preset(x.kind, i) is .Some(p) { p.name } else { "Choose sound" }
             value_button(mut v, "sound", "Effect sound", name, .Field, if x.kind == catalog.LARGE_EQ { 150.0 } else { 210.0 }, 23.0, ui.Font.aligned(11.0, 0, .Center),
                 Msg.Open { menu: .Instrument { menu: .Sounds { first: 0 } } })
@@ -817,8 +819,8 @@ priv fn draw_editor(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device) {
             button(mut v, "on", if on { "Band on" } else { "Band off" }, if on { .On } else { .Plain }, 62.0, 23.0, false, Msg.Device { msg: .Set { index, value: if on { 0.0 } else { 1.0 } } })
             button(mut v, "reset", "Reset", .Plain, 46.0, 23.0, false, Msg.Device { msg: .ResetBand })
         }
-        // An effect with built-in sounds has them in the same list, above.
-        if catalog.preset_count(x.kind) == 0 { effect_sound(mut v, m, x) }
+        // Those with sounds that do not start with the defaults have them in a wider button, above.
+        if !wide { effect_sound(mut v, m, x) }
     }
     if x.kind == session.PLUGIN { draw_plugin(mut v, m, x); return }
     draw_fields(mut v, m, d, x)
@@ -847,6 +849,8 @@ priv fn draw_fields(mut v: ui.View<Msg>, m: Model, d: Dock, stored: session.Devi
         }
         if x.kind == catalog.NOTE_PATTERN { draw_note_pattern(mut v, m, d, x) }
         if x.kind == catalog.DUCKER { draw_ducking(mut v, m, x) } else if has_drawing(x.kind) { draw_transfer(mut v, m, x) }
+        if has_drawing(x.kind) { v.space() }
+        draw_moving_meter(mut v, m, x)
     }
 }
 
@@ -901,7 +905,7 @@ pub fn key_menu(mut v: ui.View<Msg>, m: Model) {
 // Four beats of the level that the ducker leaves.
 priv fn draw_ducking(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     let (columns, each) = m.columns(x)
-    let w = std.f64.min(480.0, m.w - FILES_W - 24.0 - columns.to_f64() * (each + CELL_GAP))
+    let w = std.f64.min(480.0, m.w - FILES_W - 24.0 - m.moving_meter_w() - columns.to_f64() * (each + CELL_GAP))
     if w < 120.0 { return }
     let h = m.editor_h() - TABS_H - TITLE_H - 11.0
     let p = x.params
@@ -979,8 +983,17 @@ fn Model.columns(m: Model, x: session.Device) -> (u64, f64) {
     if x.kind == catalog.LARGE_EQ { return (2, LARGE_CELL) }
     if x.kind == catalog.EQUALISER { return (1, BAND_W) }
     if x.kind == catalog.NOTE_PATTERN { return (1, PATTERN_FIELDS_W) }
+    let columns = m.column_count(x)
+    // A drawing beside the settings and the meter keep their places before the settings get wide.
+    let meter = m.moving_meter_w()
+    let taken = meter + if meter > 0.0 && m.drawing_beside_meter(x) { METER_DRAWING_W } else { 0.0 }
+    let w = (m.w - FILES_W - 24.0 - taken + CELL_GAP) / columns.to_f64() - CELL_GAP
+    (columns, std.f64.clamp(std.f64.floor(w), 60.0, CELL_W))
+}
+
+fn Model.column_count(m: Model, x: session.Device) -> u64 {
     let rows = std.f64.floor((m.editor_h() - 1.0 - TABS_H - TITLE_H) / CELL_H).to_u64()
-    let columns = if x.kind == catalog.MULTIBAND { x.params[0].to_u64() + 1 }
+    if x.kind == catalog.MULTIBAND { x.params[0].to_u64() + 1 }
         else if x.kind == catalog.AMP { 3 }
         else if x.kind == catalog.RESONATORS { RESON_COLUMNS }
         else if x.kind == catalog.STEP_FX { step_columns(m) }
@@ -988,8 +1001,6 @@ fn Model.columns(m: Model, x: session.Device) -> (u64, f64) {
         else if catalog.is_instrument(x.kind) { instrument_columns(m, x.kind) }
         else if x.kind == catalog.NOTE_SCALE { if x.params[catalog.SCALE_SCALE.to_u64()] == catalog.SCALE_OWN.to_f64() { rows_of(17, rows) } else { rows_of(6, rows) } }
         else { std.num.max(1, rows_of(x.params.len(), rows)) }
-    let w = (m.w - FILES_W - 24.0 + CELL_GAP) / columns.to_f64() - CELL_GAP
-    (columns, std.f64.clamp(std.f64.floor(w), 60.0, CELL_W))
 }
 
 /// Where the text field of a setting is, under the panel's `fields`.
@@ -1061,7 +1072,11 @@ priv fn draw_setting(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u3
     let height = if x.kind == catalog.MULTIBAND { band_height(m) } else if voice_grid(m, x.kind) { voice_row(m) } else { CELL_H }
     v.stack_at("cell", place, ui.Box { w: px(w), h: px(height) }) { mut v =>
         if is_chosen(p) {
-            let choice_w = if p.max == 1.0 || x.kind == catalog.MULTIBAND { std.f64.min(w, 44.0) } else { std.f64.clamp(w - 58.0, 44.0, 102.0) }
+            let choice_w = if p.max == 1.0 || x.kind == catalog.MULTIBAND { std.f64.min(w, 44.0) } else {
+                // In a narrow column of an effect the name comes before the width of the list.
+                let least = if catalog.is_effect(x.kind) { std.f64.min(62.0, w - 58.0) } else { w - 58.0 }
+                std.f64.clamp(std.f64.max(least, w - 66.0), 44.0, 102.0)
+            }
             write(mut v, name, 0.0, 8.0, w - choice_w - 8.0, 14.0, if led || motion.is_some() { LINK } else { TEXT }, ui.Font.sized(11.0, 0))
             v.row("choice", ui.Box { w: px(w), h: px(30.0), align: .Center, justify: .End }) { mut v =>
                 if p.max == 1.0 {

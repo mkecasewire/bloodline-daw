@@ -56,7 +56,7 @@ priv fn band_coefs(v: [f64], rate: f64) -> Coefs {
     if v[BAND_ON] == 0.0 { Coefs { g: c.g, k: c.k } } else { c }
 }
 
-priv struct Band {
+struct Band {
     now: Coefs = Coefs {}
     target: Coefs = Coefs {}
     /// What each frame of a glide adds, but multiplies `g` by: a frequency moves evenly in octaves. In a straight
@@ -69,7 +69,7 @@ priv struct Band {
 
 priv fn still_band() -> Band { Band { s1: std.simd.f64x2.splat(0.0), s2: std.simd.f64x2.splat(0.0) } }
 
-priv fn Band.to(mut b: Band, target: Coefs, frames: u64) {
+fn Band.to(mut b: Band, target: Coefs, frames: u64) {
     b.target = target
     b.left = frames
     if frames == 0 {
@@ -88,7 +88,7 @@ priv fn Band.to(mut b: Band, target: Coefs, frames: u64) {
 }
 
 /// Filters one chunk of stereo frames in place.
-priv fn Band.run(mut b: Band, mut xs: [simd<f64, 2>]) {
+fn Band.run(mut b: Band, mut xs: [simd<f64, 2>]) {
     let i: u64 = 0
     while i < xs.len() && b.left > 0 {
         b.left -= 1

@@ -403,3 +403,30 @@ test "Equaliser 8 keeps the old settings, lane and position through save, open a
     assert copy.project() == s.project() && copy.lane(target).is_some()
     assert s.undo() && s.save() == old
 }
+
+test "the chip keeps its settings in a saved song and while it is frozen" {
+    let s = fixture()
+    let id = s.set_instrument(1, catalog.CHIP) ?? 0
+    assert s.device(id) is .Some(d) && d.kind == 117 && d.params.len() == 100 && d.samples.is_empty()
+    assert s.set_device_param(id, catalog.CHIP_LIST, 13.0) && s.set_device_param(id, catalog.CHIP_OWN_PITCH + 2, -7.0) && s.set_device_param(id, catalog.CHIP_DRAWN + 31, 9.0)
+    assert !s.set_device_param(id, 100, 0.0)
+    assert s.add_note_clip(1, "Line", 0.0, 4.0, [notes.Note { start: 0.0, length: 1.0, pitch: 60 }]) is .Some(_)
+    let before = s.project().to_owned()
+    let copy = Session.new()
+    copy.load(std.bytes.of_str(s.save()))?
+    assert copy.project() == before
+    let render = add_sample(mut s, 64_000)
+    assert s.freeze([(1, render)]) && plan_kinds(planned(s)).is_empty()
+    assert s.unfreeze([1]) && s.project() == before && plan_kinds(planned(s)) == [117.0]
+}
+
+test "a saved song brings the width effect back with its settings and its lane" {
+    let s = rack()
+    let id = s.add_effect(1, catalog.SURROUND_WIDTH, 99) ?? 0
+    assert s.set_device_param(id, catalog.WIDE_PITCH.to_u32(), 70.0)
+    let lane = Control { track: 1, target: id, param: catalog.WIDE_MIX.to_u32() }
+    assert s.set_lane_points(lane, [Point { beat: 0.0, value: 0.0 }, Point { beat: 4.0, value: 100.0 }])
+    let copy = Session.new()
+    copy.load(std.bytes.of_str(s.save()))?
+    assert copy.project() == s.project() && copy.lane(lane).is_some()
+}

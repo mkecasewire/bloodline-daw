@@ -1,0 +1,39 @@
+namespace catalog
+
+// Without those that have sounds of their own, such as the amp and the step pattern, or none yet, and Room with its responses.
+priv fn with_starts() -> Vec<u32> {
+    let kinds = [k for k in EFFECTS if effect_preset_count(k) > 0]
+    for k in NOTE_EFFECTS { if effect_preset_count(k) > 0 { kinds.push(k) } }
+    assert kinds.len() >= 25
+    kinds
+}
+
+test "every effect has its defaults and six to twelve more settings, all accepted and different" {
+    for kind in with_starts() {
+        let settings = params(kind)
+        let n = preset_count(kind)
+        assert n >= 7 && n <= 13 && preset(kind, n) is .None && preset(kind, std.u32.MAX) is .None
+        let seen: Vec<Preset> = []
+        for i in 0..n {
+            let .Some(p) = preset(kind, i) else { assert false; return }
+            assert p.values.len() == settings.len()
+            for j in 0..settings.len() { assert settings[j].accepts(p.values[j]) }
+            assert !seen.view_of().any({ x => x.name == p.name || x.values == p.values })
+            seen.push(p)
+        }
+        assert seen[0].name == "Default" && seen[0].values == [p.default for p in settings]
+    }
+}
+
+priv fn echo_of(index: u32, bpm: f64) -> f64 { if preset_at(DELAY, index, bpm) is .Some(p) { p.values[DELAY_TIME] } else { 0.0 } }
+
+test "an echo named after a note length fits the tempo, and the others stay" {
+    let .Some(p) = preset(DELAY, 4) else { assert false; return }
+    assert p.name == "Dotted eighth" && p.values[DELAY_TIME] == 0.375
+    assert echo_of(4, 90.0) == 0.5 && echo_of(0, 90.0) == 0.375 && echo_of(1, 90.0) == 0.11
+    // Three seconds are too long for a quarter note, so it repeats twice as fast.
+    assert echo_of(5, 20.0) == 1.5
+    for bpm in [20.0f64, 400.0] {
+        for i in 0..preset_count(DELAY) { assert echo_of(i, bpm) >= 0.001 && echo_of(i, bpm) <= DELAY_MAX_S }
+    }
+}
