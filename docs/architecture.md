@@ -657,6 +657,14 @@ settled when the key goes down, from the key of the song and, for `CANON_FIT`, t
 Follow the chords does (`catalog.hears_song`). A line begins with the first key and after two beats without any; the mirror and the half
 tempo count from there. `Engine.stop` ends the voices also while nothing plays, through `Effect.let_go`.
 
+Ornaments (216, `notefx/ornaments.blood`) plays what the package `ornaments` calculates for printed ones. `ornament_shapes` asks it once,
+in `Effect.new`, because playing allocates nothing. How long a key will be down is unknown under a hand, so nothing depends on it in a clip
+either: an ornament begins with its key, or `ORNAMENT_LONG` beats later, and its last note or its trill goes on until the key goes up. All
+notes of one key are one voice with that key, one after the other, so its release ends whatever sounds. The key of the song comes
+as for Follow the chords. Free speed keeps the remaining milliseconds of a note as the tempo changes. For this effect the plan
+ends a block at each change of tempo and follows ramps in steps of at most 128 frames at 9,600 frames per beat. The wait for
+a long note and synchronized steps always count beats.
+
 Smooth chords (217, `notefx/smooth_chords.blood`) moves the keys of a chord by octaves, so that the squares of all ways from the notes of the
 chord before are least. Keys within a tenth of a beat form one chord until all keys are up. Keys of one frame are laid together,
 later ones beside them. The effect starts afresh after four beats without a key. Live playing also starts afresh when playback
