@@ -260,6 +260,8 @@ priv fn press(mut m: Model, area: Area, t: Touch) {
 }
 
 priv fn pick_clip(mut m: Model, clip: u32, add: bool, was_picked: bool) {
+    // A click on a copy opens it.
+    m.stay_on(0)
     if !was_picked {
         if !add { m.picked.clear() }
         m.picked.push(clip)
@@ -662,6 +664,7 @@ priv fn release(mut m: Model, t: Touch) {
         if d.grab is .Source { from } { m.drop_source(from, t.x, t.y) }
         if d.grab is .StripEffect { track, id } { m.drop_strip_effect(track, id, t.cmd) }
         m.song.commit()
+        if d.repeat && d.grab is .Edge { clip, .. } { m.stay_on(clip) }
         if !t.alt {
             match d.grab {
                 .Head { id } => if m.top_along(id).len() > 1 { m.say("Moved ${m.top_along(id).len()} tracks.") }

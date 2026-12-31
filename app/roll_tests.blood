@@ -364,3 +364,38 @@ test "notes without the pointer: added one after another, chosen, moved and made
     for _ in 0..40 { r.key(0, 110.0) }
     assert r.d.now.len() == 28 && r.d.roll.spoken_notes().starts_with("The clip ends here.")
 }
+
+test "a drag along a row makes 16 hits on drums, as one undo step, and one note on a piano" {
+    let r = RollRig.new()
+    r.d.roll.drums = ["Kick"]
+    r.push("Draw")
+    // One hit is there, a little late. It stays, and its step gets no other.
+    r.click(ALT, r.at(4.79, 62))
+    assert r.d.now.len() == 4 && r.d.past.len() == 1
+    r.drag(0, r.at(4.1, 62), r.at(7.9, 63))
+    let hits = [n for n in r.d.now if n.pitch == 62]
+    assert hits.len() == 16 && r.d.now.len() == 19 && r.d.past.len() == 2
+    for i in 0..16u64 { assert i == 3 || (hits[i].start == 4.0 + i.to_f64() * 0.25 && hits[i].length == 0.25) }
+    assert hits[3].start > 4.76 && hits[3].start < 4.8
+    r.key(CTRL, 122.0)
+    assert r.d.now.len() == 4 && r.d.past.len() == 1
+    // Backwards the same steps, and with Alt one long hit.
+    r.drag(0, r.at(9.1, 65), r.at(8.1, 65))
+    assert [n.start for n in r.d.now if n.pitch == 65] == [8.0, 8.25, 8.5, 8.75, 9.0]
+    r.drag(ALT, r.at(10.0, 66), r.at(12.0, 66))
+    assert [n.length for n in r.d.now if n.pitch == 66] == [2.0]
+    let piano = RollRig.new()
+    piano.push("Draw")
+    piano.drag(0, piano.at(4.1, 62), piano.at(7.9, 62))
+    assert listed([n for n in piano.d.now if n.pitch == 62]) == "D4:4+4" && piano.d.past.len() == 1
+}
+
+test "hits follow the grid of the song where the clip begins between its lines" {
+    let r = RollRig.new()
+    assert r.d.roll.show([], 16.1, 0.0, 1.0)
+    r.d.roll.drums = ["Kick"]
+    r.push("Draw")
+    let y = GRID_Y + r.d.roll.y_of(60) + 8.0
+    r.drag(0, (GRID_X + r.d.roll.x_of(16.12), y), (GRID_X + r.d.roll.x_of(17.09), y))
+    assert listed(r.d.now) == "C4:0+0.15 C4:0.15+0.25 C4:0.4+0.25 C4:0.65+0.25 C4:0.9+0.1"
+}
