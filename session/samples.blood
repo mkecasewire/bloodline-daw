@@ -248,6 +248,9 @@ pub fn Session.made_undone(mut s: Session) -> Vec<u32> {
     [id for id in s.made if s.sample_undone(id)]
 }
 
+/// Whether a sample is one of `made_undone`.
+pub fn Session.is_made_undone(s: Session, id: u32) -> bool { has(s.made, id) && s.sample_undone(id) }
+
 /// Whether nothing holds a sample any more but steps that were taken back.
 pub fn Session.sample_undone(s: Session, id: u32) -> bool {
     !uses(s.p, id) && !s.undos.view_of().any({ u => step_uses(u, id) }) && !(s.base is .Some(b) && uses(b, id))

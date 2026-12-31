@@ -169,9 +169,8 @@ priv fn swap_choices(m: Model) -> Vec<u32> {
     let old = if m.song.sample(m.swap_sound.old) is .Some(s) { std.text.lower(s.name) } else { return [] }
     let titles = instrument_titles(m)
     let found: Vec<(u64, str, u32)> = []
-    let undone = m.song.made_undone()
     for s in m.song.samples() {
-        if undone.contains(s.id) || s.id == m.swap_sound.old || !m.is_listed(s, titles) || m.song.project().tracks.view_of().any({ t => t.frozen is .Some(f) && f.sample == s.id }) { continue }
+        if m.song.is_made_undone(s.id) || s.id == m.swap_sound.old || !m.is_listed(s, titles) || m.song.project().tracks.view_of().any({ t => t.frozen is .Some(f) && f.sample == s.id }) { continue }
         let name = std.text.lower(s.name)
         let alike: u64 = 0
         while alike < name.len() && alike < old.len() && name.byte(alike) == old.byte(alike) { alike += 1 }
