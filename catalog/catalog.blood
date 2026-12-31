@@ -100,8 +100,10 @@ pub const VOLUME_SHAPE: u32 = 47
 pub const BODY: u32 = 48
 /// Rides the level towards one loudness.
 pub const LEVELLER: u32 = 49
+/// Places the sound anywhere around a listener with headphones.
+pub const AROUND: u32 = 51
 /// Every effect, in menu order.
-pub const EFFECTS: [u32; 49] = [
+pub const EFFECTS: [u32; 50] = [
     EQUALISER, COMPRESSOR, DELAY, REVERB, LIMITER,
     SATURATOR, CHORUS, FLANGER, PHASER, BITCRUSHER,
     GATE, DE_ESSER, STEREO_TOOL, TRANSIENT_SHAPER, GLITCH, DYNAMIC_EQ,
@@ -110,6 +112,7 @@ pub const EFFECTS: [u32; 49] = [
     WARMTH, DRUM_BUS, GRAINS, DISTORTION, LIVE_TUNE, ROTARY, SPECTRAL,
     LARGE_EQ, BUS_GLUE, MAKE_ROOM, LIVE_CLEAN, DOUBLER, VOWEL, CLIPPER, SOFTEN, SURROUND_WIDTH, VOLUME_SHAPE, BODY,
     LEVELLER,
+    AROUND,
 ]
 
 /// Two oscillators and noise through a resonant low-pass filter, 16 voices.
@@ -242,6 +245,7 @@ pub fn kind_name(kind: u32) -> Option<str> {
         WARMTH => .Some("Bass and air")
         SPECTRAL => .Some("Freeze and blur")
         LARGE_EQ => .Some("Equaliser 8")
+        AROUND => .Some("Around the head")
         NOTE_ARPEGGIATOR => .Some("Arpeggiator")
         NOTE_CHORD => .Some("Chord")
         NOTE_SCALE => .Some("Scale")
@@ -337,6 +341,7 @@ pub fn param(kind: u32, index: u32) -> Option<Param> {
         WARMTH => warmth_param(index)
         SPECTRAL => spectral_param(index)
         LARGE_EQ => large_eq_param(index)
+        AROUND => around_param(index)
         NOTE_ARPEGGIATOR | NOTE_CHORD | NOTE_SCALE | NOTE_ECHO | NOTE_VELOCITY | NOTE_LENGTH | NOTE_PITCH | NOTE_RANDOM | NOTE_PASS | NOTE_HUMAN | NOTE_PATTERN | NOTE_RHYTHM | NOTE_FOLLOW_CHORDS | NOTE_CANON | NOTE_HOLD => note_effect_param(kind, index)
         ORGAN | PIANO => keys_param(kind, index)
         SYNTH => if index.to_u64() < SYNTH_PARAMS.len() { .Some(SYNTH_PARAMS[index.to_u64()].clone()) } else { .None }

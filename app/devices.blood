@@ -519,6 +519,7 @@ priv fn choice_text(kind: u32, index: u32, value: f64) -> str {
         else if kind == catalog.VOWEL { catalog.vowel_choices(index) }
         else if kind == catalog.BODY && index == catalog.BODY_MODEL { [name.clone() for name in catalog.BODY_NAMES] }
         else if kind == catalog.BODY && index == catalog.BODY_NOTCH { ["Off", "Manual", "Auto"] }
+        else if kind == catalog.AROUND { catalog.around_choices(index) }
         else if kind == catalog.VOLUME_SHAPE { catalog.volume_shape_choices(index) }
         else if kind == catalog.LEVELLER && index.to_u64() == catalog.LVL_SPEED { [x.clone() for x in catalog.LVL_SPEEDS] }
         else if kind == catalog.STRINGS && index == 0 { ["String", "Struck bar", "Electric piano"] }
@@ -1097,6 +1098,7 @@ priv fn setting_idle(x: session.Device, index: u32) -> bool {
         || synth_idle(x.kind, index, x.params)
         || x.kind == catalog.PITCHER && x.params[catalog.PITCHER_IN_KEY] == 0.0 && (index.to_u64() == catalog.PITCHER_STEPS_1 || index.to_u64() == catalog.PITCHER_STEPS_2)
         || x.kind == catalog.PITCHER && x.params[catalog.PITCHER_IN_KEY] != 0.0 && (index.to_u64() == catalog.PITCHER_VOICE_1 || index.to_u64() == catalog.PITCHER_VOICE_2)
+        || x.kind == catalog.AROUND && catalog.around_idle(index, x.params)
         || x.kind == catalog.LARGE_EQ && large_idle(x.params, index.to_u64())
         || x.kind == catalog.EQUALISER && index.to_u64() % catalog.BAND_PARAMS == catalog.BAND_GAIN
         && x.params[index.to_u64() - 2].to_u32() >= catalog.LOW_CUT

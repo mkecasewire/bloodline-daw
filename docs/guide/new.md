@@ -23,6 +23,9 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 - **Bend one note of a chord on almost every instrument.** Strings, winds, voices, electric piano, grains and more follow each finger of
   an MPE keyboard and each pitch line that you draw. Press harder for more breath, another vowel or a brighter tone.
   [Draw the pitch of single notes, on or off](app) Read more in [Play an instrument](playing.md).
+- **Put a sound behind, above or close to the listener.** The new effect **Around the head** places it by direction, height and distance
+  for headphones, or lets it go round in time with the song. **For speakers** checks the mix without them. Find it under **More** in
+  **Effects**. Read more in [Mixing](mixing.md).
 - **Write a second voice to a melody.** Bloodline adds one to three voices above or below it, a slow line or a bass that fits the
   chords of the song. [Write a second voice…](app) Read more in [Notes](notes.md).
 - **Move several tracks with one fader.** Select tracks anywhere in the song and choose [Link to a fader…](app). Their own faders
