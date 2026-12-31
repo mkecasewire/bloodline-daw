@@ -95,7 +95,7 @@ pub fn commands_on(m: Model, id: u32) -> Vec<Command> {
     if m.ideas.open { idea_commands(mut all, m.ideas) }
     if m.prefs.settings_kept { all.push(Command { name: "Go back to the settings from before a file…", msg: .SettingsBack }) }
     if m.song.is_imported() { all.push(Command { name: "What the import changed…", msg: .Imported { msg: .Open } }) }
-    all.append_move(clip_commands())
+    all.append_move(clip_commands(m.unmix.available))
     all.append_move(view_commands())
     all.append_move(layout_commands())
     let takes = other_takes(m)
@@ -436,6 +436,7 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Play or stop the selected audio file", msg: .TogglePreview },
         Command { name: "Play audio files when selected, on or off", msg: .ToggleAuto },
         Command { name: "Tidy up…", msg: .Tidy { msg: .Open } },
+        Command { name: "Replace a recording everywhere…", msg: .SwapSound { msg: .Open { sample: 0 } } },
         Command { name: "Remove unused audio files…", msg: .Open { menu: .RemoveUnused } },
         Command { name: "Draw notes", msg: .Roll { msg: .Tool { drawing: true } }, needs: .Notes, lanes: true },
         Command { name: "Select notes", msg: .Roll { msg: .Tool { drawing: false } }, needs: .Notes, lanes: true },
@@ -487,7 +488,7 @@ priv fn song_commands() -> Vec<Command> {
     all
 }
 
-priv fn clip_commands() -> Vec<Command> {
+priv fn clip_commands(unmix: bool) -> Vec<Command> {
     [
         Command { name: "Cut", keys: "Ctrl+X", msg: .Copy { cut: true }, lanes: true },
         Command { name: "Copy", keys: "Ctrl+C", msg: .Copy { cut: false }, lanes: true },
@@ -613,14 +614,14 @@ priv fn clip_commands() -> Vec<Command> {
         Command { name: "Turn upside down…", msg: .Tool { action: .Invert }, needs: .Audio, lanes: true },
         Command { name: "Find key and chords", msg: .Listen { action: .Harmony }, needs: .Audio, lanes: true },
         Command { name: "Find its parts…", msg: .FindParts { msg: .Open }, needs: .Audio, lanes: true },
-        Command { name: "Split into parts…", msg: .Listen { action: .Choose }, needs: .Audio, lanes: true },
+        Command { name: "Split into parts…", msg: .Listen { action: .Choose }, needs: if unmix { .AudioClips } else { .Audio }, lanes: true },
         Command { name: "Web effect…", msg: .Web { action: .Choose { index: 0 } }, needs: .Audio, lanes: true },
         Command { name: "Beats…", msg: .Beats { action: .Open }, needs: .Recording, lanes: true },
         Command { name: "Write as tablature…", msg: .Hear { action: .Tab }, needs: .Audio, lanes: true },
         Command { name: "Turn into notes…", msg: .Hear { action: .Open }, needs: .Audio, lanes: true },
         Command { name: "Turn into drums…", msg: .Beatbox { msg: .Open }, needs: .Audio, lanes: true },
         Command { name: "Find sounds like the clip…", msg: .Similar { msg: .Clip }, needs: .Audio, lanes: true },
-        Command { name: "Support with a sound…", msg: .Support { msg: .Open { track: 0 } }, needs: .Clips, lanes: true },
+        Command { name: "Support with a sound…", msg: .Support { msg: .Open { track: 0 } }, needs: .Clips, lanes: true, words: "strengthen reinforce layer replace trigger kick snare" },
         Command { name: "Play as instrument", msg: .ClipSound { msg: .Play }, needs: .Audio, lanes: true },
         Command { name: "Make an instrument of its tones…", msg: .NoteTones { msg: .Open }, needs: .OneNote, lanes: true },
         Command { name: "Put on a drum pad…", msg: .ClipSound { msg: .Pads { x: 400.0, y: 200.0 } }, needs: .Audio, lanes: true },

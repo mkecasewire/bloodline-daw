@@ -173,6 +173,7 @@ priv fn draw_empty(mut v: ui.View<Msg>, m: Model) {
 
 priv fn draw_status(mut v: ui.View<Msg>, m: Model) {
     if !m.import_progress.is_empty() { draw_import(mut v, m); return }
+    if m.listening.action == .AI && !m.listening.reviewing { draw_unmix_progress(mut v, m); return }
     let mid = (m.status_h() - 15.0) / 2.0 + 0.5
     v.stack("status", ui.Box { h: px(m.status_h()) }) { mut v =>
         block(mut v, 0.0, 0.0, m.w, 1.0, rgb(RULE))
@@ -264,6 +265,7 @@ priv fn status_words(m: Model) -> str {
         .Key => "Press a key to hear the instrument, or drag along the keys."
         .Source { .. } => "Drag it onto a control to move that. Click to choose from a list."
         .Room { .. } => ROOM_HOW.clone()
+        .Cable { id, socket, .. } => m.socket_hint(id, socket)
         .NotesEdge => "Drag up or down to change the height of the note editor. Double-click to switch between tall and normal."
         .Fold { .. } => "Click to fold or open the track. Alt+click folds or opens all of them."
         .Knob { knob: .Send { track, to } } => m.send_hint(track, to)
@@ -297,7 +299,7 @@ pub fn Model.cursor(m: Model) -> u32 {
     if m.notes_h() > 0.0 && m.drag.is_none() && m.hover is .None && m.notes is .Some(n) { return n.roll.cursor() }
     if m.auto_touched() is .Some(i) { return m.autos.open[i].auto.cursor() }
     match if m.drag is .Some(d) { d.grab } else { m.hover } {
-        .Header { .. } | .Chord { .. } | .Lyric { .. } | .LoopBar | .Part { .. } | .File { .. } | .Builtin { .. } | .OwnSound { .. } | .ChordPad { .. } | .Cell { .. } | .Head { .. } | .Device { .. } | .StripEffect { .. } | .Band { .. } | .Source { .. } | .PictureHandle { .. } => 1
+        .Header { .. } | .Chord { .. } | .Lyric { .. } | .LoopBar | .Part { .. } | .File { .. } | .Builtin { .. } | .OwnSound { .. } | .ChordPad { .. } | .Cell { .. } | .Head { .. } | .Device { .. } | .StripEffect { .. } | .Band { .. } | .Source { .. } | .Cable { .. } | .PictureHandle { .. } => 1
         .Slip { .. } | .ChordEdge { .. } | .Edge { .. } | .Seam { .. } | .LoopEnd { .. } | .MapEnd { .. } => 2
         .Fade { .. } | .DetailFade { .. } => 3
         .Setting { id, index, .. } if m.has_point(id, index) => 2

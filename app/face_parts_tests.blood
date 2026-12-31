@@ -1,0 +1,209 @@
+/// Tests for the shared drawn parts of instrument face windows.
+namespace app;
+
+priv const FP_UP: f64 = 63232.0
+priv const FP_DOWN: f64 = 63233.0
+priv const FP_LEFT: f64 = 63234.0
+priv const FP_RIGHT: f64 = 63235.0
+
+struct FacePartsRig { m: Model, s: ui.web.Surface<Msg>, t: u64, dev: u32, track: u32 }
+
+priv fn draw_face_parts_rig(m: Model, mut v: ui.View<Msg>) {
+    v.row("root", ui.Box { w: .Fill, h: .Fill, gap: 16.0, pad: ui.Insets.all(16.0) }) { mut v =>
+        if m.dock is .Some(d) && m.song.device(d.device) is .Some(x) {
+            picture_fader(mut v, m, x, catalog.SYNTH_LEVEL, "Level", "fader-metal-1", 56.0, 120.0, 0xd9dde3, 0x2b2f36)
+            picture_switch(mut v, m, x, catalog.SYNTH_ONE_VOICE, "Mono", 60.0, 84.0, 0xd9dde3)
+            picture_choice(mut v, m, x, catalog.SYNTH_FILTER, "Filter", ["LP", "BP", "HP", "NT"], 120.0, 64.0, 0xd9dde3, 0x191b1f, 0x3b82f6)
+            lamp(mut v, 4, "lamp-4", true, .Amber, 18.0)
+            lamp(mut v, 5, "jewel-4", false, .Amber, 18.0)
+            face_screen(mut v, 6, 120.0, 60.0, 0x2b2f36, 0x0c0e10, 0xffffff) { mut v =>
+                write(mut v, "OK", 8.0, 8.0, 40.0, 16.0, 0xd9dde3, ui.Font.sized(11.0, 0))
+            }
+            face_level_meter(mut v, m, 0, 18.0, 80.0, 0x191b1f, 0x22c55e, 0xef4444)
+            face_level_meter(mut v, m, d.track, 18.0, 80.0, 0x191b1f, 0x22c55e, 0xef4444)
+        }
+    }
+}
+
+priv fn FacePartsRig.new() -> FacePartsRig {
+    let m = Model.new(1280.0, 720.0)
+    let track = m.song.add_track("Lead") ?? 0
+    let dev = m.song.set_instrument(track, catalog.SYNTH) ?? 0
+    m.dock = .Some(Dock { track, device: dev, instrument: true })
+    m.levels = [
+        Level { now: 0.4, peak: 0.6 }
+        Level { now: 0.5, peak: 0.7 }
+        Level { now: 0.8, peak: 0.95 }
+        Level { now: 0.92, peak: 1.05 }
+    ]
+    let r = FacePartsRig { m, s: ui.web.Surface.open<Msg>(1280.0, 720.0, false), t: 0, dev, track }
+    r.redraw()
+    r
+}
+
+priv fn FacePartsRig.send(mut r: FacePartsRig, kind: u32, mods: u32, a: f64, b: f64) {
+    r.t += 16000000
+    let k = if kind == 7 { 1.0 } else { 16.0 }
+    let _ = r.s.step_with(mut r.m, r.t, kind, mods, (a * k).to_i32(), (b * k).to_i32(), draw_face_parts_rig, on)
+}
+
+priv fn FacePartsRig.redraw(mut r: FacePartsRig) {
+    r.s.win.invalidate()
+    r.send(0, 0, 0.0, 0.0)
+}
+
+priv fn FacePartsRig.control(r: FacePartsRig, name: str) -> (f64, f64, f64, f64) {
+    let nodes = Vec.filled<ui.engine.A11yNode>(64, ui.engine.A11yNode { id: 0, parent: 0, x: 0.0, y: 0.0, w: 0.0, h: 0.0, label_at: 0, label_len: 0, value_at: 0, value_len: 0, pos_in_set: 0, set_size: 0, role: 0, flags: 0, reserved: 0, pad: 0 })
+    let names = Vec.filled<u8>(4096, 0)
+    let count = r.s.copy_controls(mut nodes).to_u64()
+    let _ = r.s.copy_names(mut names)
+    for n in nodes[0..count] {
+        let at = n.label_at.to_u64()
+        if names[at..at + n.label_len.to_u64()] == std.bytes.of_str(name) {
+            return (n.x.to_f64(), n.y.to_f64(), n.w.to_f64(), n.h.to_f64())
+        }
+    }
+    (0.0, 0.0, 0.0, 0.0)
+}
+
+priv fn FacePartsRig.control_of(r: FacePartsRig, index: u32) -> (f64, f64, f64, f64) {
+    let .Some((p, _)) = r.m.setting(r.dev, index) else { return (0.0, 0.0, 0.0, 0.0) }
+    r.control(p.name)
+}
+
+priv fn FacePartsRig.drag(mut r: FacePartsRig, x0: f64, y0: f64, x1: f64, y1: f64) {
+    r.send(3, 0, x0, y0)
+    r.send(4, 0, x0, y0)
+    r.send(3, 0, x1, y1)
+    r.send(5, 0, x1, y1)
+    r.t += 1000000000
+    r.redraw()
+}
+
+priv fn FacePartsRig.click(mut r: FacePartsRig, x: f64, y: f64) {
+    r.send(3, 0, x, y)
+    r.send(4, 0, x, y)
+    r.send(5, 0, x, y)
+    r.t += 1000000000
+    r.redraw()
+}
+
+priv fn FacePartsRig.key(mut r: FacePartsRig, mods: u32, code: f64) {
+    r.send(7, mods, code, 0.0)
+}
+
+priv fn FacePartsRig.type_text(mut r: FacePartsRig, text: str) {
+    for b in std.bytes.of_str(text) {
+        r.key(0, b.to_f64())
+    }
+    r.key(0, 13.0)
+}
+
+priv fn FacePartsRig.param_value(r: FacePartsRig, index: u32) -> f64 {
+    if r.m.song.device(r.dev) is .Some(x) { x.params[index.to_u64()] } else { -1.0 }
+}
+
+test "face_parts picture_fader responds to drag, arrow keys, and typing" {
+    let r = FacePartsRig.new()
+    let (x, y, w, h) = r.control_of(catalog.SYNTH_LEVEL)
+    assert w > 0.0 && h > 0.0
+    let before = r.param_value(catalog.SYNTH_LEVEL)
+    r.send(3, 0, x + w / 2.0, y + h / 2.0)
+    let hover_ok = r.m.hover is .Handle { .. }
+    assert hover_ok
+    r.send(4, 0, x + w / 2.0, y + h / 2.0)
+    let drag_ok = r.m.drag.is_some()
+    assert drag_ok
+    r.send(3, 0, x + w / 2.0, y + h / 2.0 - 40.0)
+    let mid = r.param_value(catalog.SYNTH_LEVEL)
+    assert mid > before
+    r.send(5, 0, x + w / 2.0, y + h / 2.0 - 40.0)
+    let after_drag = r.param_value(catalog.SYNTH_LEVEL)
+    assert after_drag > before
+    r.key(0, FP_DOWN)
+    let after_key = r.param_value(catalog.SYNTH_LEVEL)
+    assert after_key < after_drag
+    r.click(x + w / 2.0, y + h - 8.0)
+    r.type_text("0.25")
+    assert std.f64.abs(r.param_value(catalog.SYNTH_LEVEL) - 0.25) < 0.05
+}
+
+test "face_parts picture_switch responds to drag, arrow keys, and typing" {
+    let r = FacePartsRig.new()
+    let (x, y, w, h) = r.control_of(catalog.SYNTH_ONE_VOICE)
+    assert w > 0.0 && h > 0.0
+    assert r.param_value(catalog.SYNTH_ONE_VOICE) == 0.0
+    r.drag(x + w / 2.0, y + h / 2.0, x + w / 2.0, y + h / 2.0 - 120.0)
+    assert r.param_value(catalog.SYNTH_ONE_VOICE) == 1.0
+    r.key(0, FP_LEFT)
+    assert r.param_value(catalog.SYNTH_ONE_VOICE) == 0.0
+    r.click(x + w / 2.0, y + h - 8.0)
+    r.type_text("1")
+    assert r.param_value(catalog.SYNTH_ONE_VOICE) == 1.0
+}
+
+test "face_parts picture_choice responds to drag, arrow keys, and typing" {
+    let r = FacePartsRig.new()
+    let (x, y, w, h) = r.control_of(catalog.SYNTH_FILTER)
+    assert w > 0.0 && h > 0.0
+    assert r.param_value(catalog.SYNTH_FILTER) == 0.0
+    r.drag(x + w / 2.0, y + h / 2.0, x + w / 2.0, y + h / 2.0 - 60.0)
+    let after_drag = r.param_value(catalog.SYNTH_FILTER)
+    assert after_drag >= 1.0
+    r.key(0, FP_LEFT)
+    assert r.param_value(catalog.SYNTH_FILTER) < after_drag
+    r.click(x + w / 2.0, y + h - 8.0)
+    r.type_text("0")
+    assert r.param_value(catalog.SYNTH_FILTER) == 0.0
+}
+
+test "face_parts lamp, face_screen, and face_level_meter render without trapping" {
+    let r = FacePartsRig.new()
+    assert r.s.controls.len() >= 3
+    r.m.levels = []
+    r.redraw()
+    assert r.s.controls.len() >= 3
+}
+
+// Everything that is drawn as a rectangle, with its place and size.
+priv fn FacePartsRig.plates(r: FacePartsRig) -> Vec<str> {
+    ["${std.simd.f32x4.lane(q.rect, 0)} ${std.simd.f32x4.lane(q.rect, 1)} ${std.simd.f32x4.lane(q.rect, 2)} ${std.simd.f32x4.lane(q.rect, 3)}" for q in r.s.shell.core.fb.quads]
+}
+
+// Every picture that is drawn, as its name and which one of its strip, and with `places` also where it lies.
+priv fn FacePartsRig.pictures(r: FacePartsRig, places: bool) -> Vec<str> {
+    let bytes = Vec.filled<u8>(16384, 0)
+    let _ = r.s.copy_text(mut bytes)
+    let all: Vec<str> = []
+    for run in r.s.shell.core.fb.runs {
+        let from = run.byte_off.to_u64()
+        if run.byte_len == 0 || bytes[from] != 3 { continue }
+        let name = std.text.from_utf8_slice(bytes[from + 1..from + run.byte_len.to_u64()]) catch { std.Malformed => "not a name" }
+        all.push(if places { "$name at ${std.simd.f32x4.lane(run.rect, 0)} ${std.simd.f32x4.lane(run.rect, 1)}" } else { name.clone() })
+    }
+    all
+}
+
+test "face_parts draw the finished pictures" {
+    let r = FacePartsRig.new()
+    assert r.pictures(false) == ["fader-metal-1 0", "switch-rocker-2 0", "lamp-4 2", "jewel-4 0"]
+    assert r.m.song.set_device_param(r.dev, catalog.SYNTH_ONE_VOICE, 1.0)
+    r.redraw()
+    assert r.pictures(false)[1] == "switch-rocker-2 1"
+}
+
+test "face_parts stand where automation has them, not where they were saved" {
+    let settings = [(catalog.SYNTH_LEVEL, 0.9f64), (catalog.SYNTH_ONE_VOICE, 1.0), (catalog.SYNTH_FILTER, 2.0)]
+    let (still, by_hand, led) = (FacePartsRig.new(), FacePartsRig.new(), FacePartsRig.new())
+    for (index, value) in settings {
+        assert by_hand.m.song.set_device_param(by_hand.dev, index, value)
+        let of = led.m.setting_control(led.dev, index)
+        assert led.m.song.set_lane_points(of, [session.Point { beat: 0.0, value }]) && led.param_value(index) != value
+    }
+    by_hand.redraw()
+    led.redraw()
+    assert led.plates() == by_hand.plates() && led.plates() != still.plates()
+    let (moved, unmoved) = (led.pictures(true), still.pictures(true))
+    assert moved == by_hand.pictures(true) && moved[0] != unmoved[0]
+    assert moved[1].starts_with("switch-rocker-2 1") && unmoved[1].starts_with("switch-rocker-2 0")
+}
