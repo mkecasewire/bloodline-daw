@@ -109,7 +109,7 @@ function gone(error) {
   postMessage({ type: 'gone', why: error.message })
 }
 
-async function start({ key, id, rate, buffer, inputs, outputs, beside }) {
+async function start({ key, url, id, rate, buffer, inputs, outputs, beside }) {
   globalThis.currentFrame = 0
   globalThis.sampleRate = rate
   globalThis.AudioWorkletProcessor = class { port = nextPort }
@@ -130,7 +130,7 @@ async function start({ key, id, rate, buffer, inputs, outputs, beside }) {
     }
   }
   page = await connectCompanion({
-    key, Socket: WebSocket, onEvent, onClose: () => gone(Error('The connection to the driver ended.')),
+    key, url, Socket: WebSocket, onEvent, onClose: () => gone(Error('The connection to the driver ended.')),
     driverBlock(data, socket) {
       try { render.block(data, socket) } catch (error) { gone(error) }
     },

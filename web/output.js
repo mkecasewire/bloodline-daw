@@ -91,7 +91,7 @@ export function createOutput({ media, context, settings, onChange, report, missi
         for (const track of stream.getTracks()) track.stop()
       } catch (error) {
         const why = error?.name === 'NotFoundError' ? 'it found no microphone, which it needs for this' : 'permission was not given'
-        report(`The browser does not show the names of your audio devices: ${why}.`)
+        report(`Bloodline cannot show the names of your audio devices: ${why}.`)
       }
       await refresh()
     },

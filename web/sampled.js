@@ -1,5 +1,6 @@
 // SF2, SF3, SFZ, Decent Sampler and MPC instruments: finds the parts of the chosen files that the app must read, and later only the recordings that
 // the chosen sound plays. A file can be hundreds of megabytes, so nothing else is taken into memory.
+import { wording } from './desktop.js'
 import { sameAudio } from './exchange.js'
 import { AUDIO_NAME, isProgram } from './gather.js'
 import { unzip } from './reaper.js'
@@ -326,7 +327,7 @@ export async function loadSampled(source, song) {
     }
     if (!song.needs()) throw null
     if (packed && !opened && packed === recordings.length) {
-      throw Error(`${name} was not loaded. Its recordings are compressed (Ogg Vorbis), and this browser cannot read them, or they are damaged. Try another browser, or the SF2 file of the same instrument.`)
+      throw Error(`${name} was not loaded. Its recordings are compressed (Ogg Vorbis), and ${wording('this browser', 'Bloodline')} cannot read them, or they are damaged. Try the SF2 file of the same instrument.`)
     }
     const about = [...headers.flatMap(({ rate, loop }) => [rate, ...(loop ?? [-1, -1])]), ...headers.map(({ root }) => root ?? -1)]
     if (!song.finish(ids, Float64Array.from(about))) throw null
