@@ -312,6 +312,7 @@ Right-click the clip and look under **Sound**, **Time** or **Notes** for these. 
 | --- | --- |
 | **Clean up…** | Takes out **Noise**, **Hum** or **Clicks**, makes pauses silent with **Silence**, or rebuilds clipped **Peaks**. Choose **Less room** to soften reflections after words. Start at 70% strength, compare before and after, then use **Hear what was removed**. If you hear the ends of words, lower **Strength**. At 0% the sound is unchanged. For noise you can drag over a place that holds nothing else. |
 | **Remove a sound…** | Takes one cough, chair or phone out of a good take. See **Remove a sound from a take** below. |
+| **Draw the wave…** | Repairs one click by hand, sample by sample. See [Repair a click by drawing](sound.md). |
 | **Tidy a voice…** | Turns down pops, breaths and mouth clicks. See **Tidy a voice** below. |
 | **Correct pitch…** | Brings a sung line in tune. See [Mixing](mixing.md). |
 | **Add backing voices…** | Sings along with a voice. See below. |

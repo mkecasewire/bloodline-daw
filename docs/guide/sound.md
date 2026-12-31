@@ -79,6 +79,24 @@ browser can't switch outputs, use your computer's sound settings instead.
 Not every browser lets a page choose the output. Preferences says so then, and the sound goes to the device
 chosen in your computer's sound settings.
 
+## Repair a click by drawing
+
+For one click that **Tidy a voice…** and **Clean up…** did not find. Click the clip at the fault, right-click it and
+choose **Edit audio › Draw the wave…**. [Draw the wave…](app)
+
+1. Click on the fault in the picture. The view goes close enough to show every sample as a dot. Move with the wheel or the arrow keys,
+   zoom with **Ctrl** and the wheel, and make a quiet wave taller with **Height**.
+2. Choose **Select**, drag over the click and press **Smooth**. It calculates up to 20 ms from the wave on both sides, so the
+   place joins without an edge. Select all of the click, but not much more.
+3. Or choose **Pencil** and drag to draw the samples yourself. Only the samples you go over change. If the view is too far away, the
+   line below the picture says how close to go, and one click goes there.
+4. **Both sides** changes left and right together: the pencil gives them the same wave, and Smooth works out each from its own sound.
+   With **One side**, only the one you draw or select on changes.
+5. **Before** and **After** play half a second on both sides of the last change. **Apply** puts a new recording in the clip, as one step.
+
+The original recording stays in the project, and other clips that use it stay as they are. The picture shows the recording
+without the level, fades, tempo and pitch of the clip.
+
 ## Play hand percussion
 
 Open **Play and write** in the project menu and choose [Percussion beats](app). Type a name or use the arrow keys, then press **Enter**. Bloodline adds a track with a drum kit and one cycle of notes at the start marker. **Undo** takes the track back out.
