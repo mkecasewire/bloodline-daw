@@ -7,7 +7,7 @@ import { delimiter, join, sep } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { buildKey, keepBuild, takeBuild } from './saved_builds.mjs'
 
-export const PACKAGES = ['engine', 'app', 'lab', 'listen', 'edits', 'master', 'play', 'process', 'repair', 'spectro', 'advice', 'stretch', 'tune', 'beats', 'reference', 'align', 'ride', 'voice']
+export const PACKAGES = ['engine', 'app', 'lab', 'listen', 'edits', 'master', 'play', 'process', 'repair', 'spectro', 'advice', 'stretch', 'tune', 'beats', 'reference', 'align', 'ride', 'voice', 'mp3']
 const root = fileURLToPath(new URL('..', import.meta.url))
 
 function stop(message) {
@@ -150,6 +150,13 @@ function attempt(work) {
   }
 }
 
+/** Lets the scripts written in the page itself run, and no others. Browsers hash them with plain line ends. */
+export function allowInlineScripts(html) {
+  const hashes = [...html.replaceAll('\r\n', '\n').matchAll(/<script>(.*?)<\/script>/gs)]
+    .map(([, code]) => `'sha256-${hash(code).digest('base64')}'`)
+  return html.replace("'inline-scripts'", () => hashes.join(' '))
+}
+
 /** List only this build's files. dist/ can also contain leftovers from earlier builds. */
 export function collectSite(folder) {
   const web = join(folder, 'web')
@@ -161,7 +168,7 @@ export function collectSite(folder) {
     if (!statSync(join(web, path)).isFile()) continue
     if (file === 'index.html') {
       const html = readFileSync(join(web, path), 'utf8')
-      writeFileSync(join(dist, path), html.replace('<!-- guide-pages -->', () => {
+      writeFileSync(join(dist, path), allowInlineScripts(html).replace('<!-- guide-pages -->', () => {
         paths.push('guide.html')
         return guidePages(join(folder, 'docs', 'guide'), dist)
       }))
@@ -227,7 +234,8 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
       console.log(`${out}: ${Math.round(found.length / 1024)} KB, saved by an earlier build of the same code`)
       continue
     }
-    const args = ['build', name, '--cdylib', '--target', 'wasm32-unknown-unknown', '-o', out]
+    const opt = name === 'app' ? ['--release', '--opt', 's'] : name === 'engine' ? ['--release', '--opt', '2'] : []
+    const args = ['build', name, '--cdylib', '--target', 'wasm32-unknown-unknown', ...opt, '-o', out]
     const { error, status } = spawnSync('blood', args, { cwd: root, env, stdio: 'inherit' })
     if (error?.code === 'ENOENT') stop('blood was not found on PATH. Install Blood 0.0.28.')
     if (error) stop(`blood could not be started: ${error.message}`)
