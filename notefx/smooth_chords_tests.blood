@@ -1,0 +1,103 @@
+/// Tests for Smooth chords. One beat lasts 24,000 frames.
+namespace notefx
+
+// Chords of a beat, one every `step` beats, with their keys from the lowest up.
+priv fn smooth_input(chords: [Vec<u32>], step: u64) -> Vec<Event> {
+    let out: Vec<Event> = []
+    for i in 0..chords.len {
+        for p in chords[i] { out.push(on(i * step * 24_000, p)) }
+        for p in chords[i] { out.push(off(i * step * 24_000 + 24_000, p)) }
+    }
+    // Ends come before starts.
+    out.sort_by { a, b => if a.frame != b.frame { a.frame.cmp(b.frame) } else if a.on == b.on { a.pitch.cmp(b.pitch) } else if a.on { .Greater } else { .Less } }
+    out
+}
+
+// The chords that come out, each from the lowest note up, the same for blocks of any size. Nothing hangs.
+priv fn smoothed(settings: [(u32, f64)], input: [Event], frames: u64) -> Vec<Vec<u32>> {
+    let out: Vec<Vec<u32>> = []
+    for size in [4096u64, 128, 1000] {
+        let e = make(.Smooth, settings)
+        let got = play(mut e, input, frames, size, true, 0, 0)
+        assert well_formed(got) && e.sounding == 0
+        let chords: Vec<Vec<u32>> = []
+        let at = std.u64.MAX
+        for x in got {
+            if !x.on { continue }
+            if x.frame != at { chords.push([]); at = x.frame }
+            chords[chords.len() - 1].push(x.pitch)
+        }
+        for c in mut chords { c.sort() }
+        assert out.is_empty() || out == chords
+        out = move chords
+    }
+    out
+}
+
+priv const GRIPS: [[u32; 3]; 4] = [[60, 64, 67], [65, 69, 72], [67, 71, 74], [60, 64, 67]]
+
+priv fn grips(times: u64) -> Vec<Vec<u32>> { [GRIPS[i % 4].to_vec() for i in 0..4 * times] }
+
+test "smooth chords move C, F, G and C by three keys at most in each voice and keep their names" {
+    let out = smoothed([], smooth_input(grips(8), 1), 34 * 24_000)
+    assert out.len() == 32 && out[0] == [60u32, 64, 67]
+    for i in 0..out.len() {
+        let names = [p % 12 for p in out[i]]
+        names.sort()
+        let want = [p % 12 for p in GRIPS[i % 4]]
+        want.sort()
+        assert names == want
+        if i > 0 { for k in 0..3u64 { assert (out[i][k].to_i64() - out[i - 1][k].to_i64()).abs() <= 3 } }
+    }
+}
+
+test "smooth chords come out the same from the start and from the first chord after a pause" {
+    let all = [c.clone() for c in grips(1)]
+    // Four beats of silence, then the same again.
+    let input = smooth_input(all, 1)
+    let later = [Event { frame: x.frame + 8 * 24_000, ..x } for x in input]
+    let both = input.clone()
+    for x in later { both.push(x) }
+    let out = smoothed([], both, 13 * 24_000)
+    assert out.len() == 8 && out[0..4] == out[4..8]
+    assert smoothed([], later, 13 * 24_000) == out[4..8].to_vec()
+    // After four beats a chord is as it was played, but for the range. A shorter pause goes on from the chord before.
+    for (wait, next) in [(5u64, [72u32, 76, 79]), (4, [60, 64, 67])] {
+        assert smoothed([], smooth_input([[60, 64, 67], [84, 88, 91]], wait), 13 * 24_000) == [[60u32, 64, 67], next.to_vec()]
+    }
+}
+
+test "smooth chords keep the root lowest, stay in the range, open up and leave voices out" {
+    let input = smooth_input([[48, 52, 55, 58], [53, 57, 60, 63], [55, 59, 62, 65], [60, 64, 67, 72], [41, 45, 48, 51]], 1)
+    for (low, high) in [(36.0f64, 84.0f64), (50.0, 74.0), (60.0, 71.0), (100.0, 11.0)] {
+        let range = [(catalog.SMOOTH_LOW, low), (catalog.SMOOTH_HIGH, high)]
+        for open in [0.0f64, 1.0] {
+            let out = smoothed([range[0], range[1], (catalog.SMOOTH_ROOT, 1.0), (catalog.SMOOTH_OPEN, open)], input, 6 * 24_000)
+            assert out.len() == 5
+            for i in 0..5u64 {
+                for p in out[i] { assert p.to_f64() >= low && p.to_f64() <= std.f64.max(high, low + 11.0) }
+                if high - low >= 24.0 { assert out[i][0] % 12 == [0u32, 5, 7, 0, 5][i] && out[i].len() == 4 }
+            }
+        }
+    }
+    let open = smoothed([(catalog.SMOOTH_OPEN, 1.0)], smooth_input(grips(1), 1), 6 * 24_000)
+    assert open[0] == [60u32, 67, 76]
+    for c in open { assert c[2] - c[0] > 12 }
+    // Without the fifth.
+    assert smoothed([(catalog.SMOOTH_VOICES, 3.0)], input, 6 * 24_000)[0] == [48u32, 52, 58]
+}
+
+test "smooth chords take keys one by one, over the chord before, and the same keys again" {
+    // F comes by hand while C is still down.
+    let keys = [on(0, 60), on(300, 64), on(500, 67), on(24_000, 65), on(24_200, 69), on(24_400, 72), off(24_900, 60), off(25_000, 64), off(25_100, 67), off(48_000, 65), off(48_000, 69), off(48_000, 72)]
+    let e = make(.Smooth, [])
+    let out = play(mut e, keys, 72_000, 128, true, 0, 0)
+    let pitches = starts(out)
+    pitches.sort()
+    assert pitches == [60u32, 60, 64, 65, 67, 69] && well_formed(out) && e.sounding == 0
+    // Without an end between, and with a stop while keys are down.
+    let f = make(.Smooth, [])
+    let twice = play(mut f, [on(0, 60), on(100, 60), on(50_000, 72), on(50_000, 60)], 60_000, 128, true, 0, 0)
+    assert twice.count({ x => x.on }) == 4 && f.sounding == 2
+    assert f.process([], Time {}, 64) && f.sounding == 0
+}

@@ -627,6 +627,11 @@ settled when the key goes down, from the key of the song and, for `CANON_FIT`, t
 Follow the chords does (`catalog.hears_song`). A line begins with the first key and after two beats without any; the mirror and the half
 tempo count from there. `Engine.stop` ends the voices also while nothing plays, through `Effect.let_go`.
 
+Smooth chords (217, `notefx/smooth_chords.blood`) moves the keys of a chord by octaves, so that the squares of all ways from the notes of the
+chord before are least. Keys within a tenth of a beat are one chord; those of one frame are laid together, later ones beside them. It begins
+afresh after four beats without a key, and under a hand also with a start or a jump of the song, whose transport it therefore gets. A plan
+always goes through all notes of a track or a cell, so playback from the middle, an export and a frozen track have the same notes.
+
 ## Tracks edited as one in `session`
 
 - `Track.joined` (since version 110) names the set a track is edited with, by the id of one of its tracks, and whether hits are looked

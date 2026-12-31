@@ -1,0 +1,24 @@
+/// Smooth chords: the effect on notes that lays each chord as near as it can to the one before. `notefx/smooth_chords.blood` plays it.
+namespace catalog
+
+/// Moves the notes of each chord by octaves, so that they are near those of the chord before.
+pub const NOTE_SMOOTH: u32 = 217
+
+/// The lowest key that comes out.
+pub const SMOOTH_LOW: u32 = 0
+/// The highest one. It counts as at least eleven keys above the lowest, so that every note has a place.
+pub const SMOOTH_HIGH: u32 = 1
+/// 1 keeps the lowest key of each chord below its other notes.
+pub const SMOOTH_ROOT: u32 = 2
+/// The most notes of a chord, 0 for all.
+pub const SMOOTH_VOICES: u32 = 3
+/// 1 begins with every second note an octave higher, and so has wide chords.
+pub const SMOOTH_OPEN: u32 = 4
+
+priv const SMOOTH_PARAMS: [Param; 5] = [
+    Param { name: "Lowest key", unit: "key", min: 0.0, max: 116.0, default: 36.0, whole: true }
+    Param { name: "Highest key", unit: "key", min: 11.0, max: 127.0, default: 84.0, whole: true }
+    Param { name: "Lowest note stays the root", unit: "", min: 0.0, max: 1.0, default: 0.0, whole: true }
+    Param { name: "Most voices", unit: "", min: 0.0, max: 8.0, default: 0.0, whole: true }
+    Param { name: "Open", unit: "", min: 0.0, max: 1.0, default: 0.0, whole: true }
+]
