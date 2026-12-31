@@ -1,0 +1,244 @@
+/// The bodies of the plucked strings and the struck bars, for Bloodline's instrument windows.
+/// what=0: a wooden body, a bar of wood, metal and glass, and a tine. what=1: seven struck bodies, each of wood, metal and glass.
+/// what=2: eight mallet heads from soft to hard.
+namespace bloodshot.strings
+
+priv fn v(x: f32, y: f32, z: f32) -> bloodshot.V3 { bloodshot.v3(x, y, z) }
+priv fn p(radius: f32, height: f32) -> bloodshot.Profile3D { bloodshot.profile3d(radius, height) }
+priv fn spot(x: f32, y: f32) -> bloodshot.Point2 { bloodshot.Point2 { x, y } }
+priv fn mix(a: f32, b: f32, t: f32) -> f32 { a + (b - a) * t }
+
+/// One solid of a picture: its mesh, where it stands and what it is made of.
+priv struct Piece { mesh: bloodshot.MeshId, pose: bloodshot.Transform3D, look: bloodshot.Material3D }
+
+pub struct Bench { priv shots: Vec<Vec<Piece>>, priv card: bloodshot.MeshId, priv what: u64 }
+
+impl bloodshot.Painter for Bench {
+    fn draw(r: Bench, sample: bloodshot.Sample, mut stage: bloodshot.Stage, mut v2: ui.View<bloodshot.PreviewMsg>) {
+        v2.stack("strings", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut _v =>
+            let shot = std.num.min(std.f32.floor(bloodshot.secs(sample.t_ns) * 60.0 + 0.5).to_u64(), r.shots.len() - 1)
+            let cam = bloodshot.Camera3D.photograph(v(0.0, 14.0, 0.0), v(0.0, 0.0, 0.0), 13.6, 0.24, 1.38, 40.0).with_up(v(0.0, 0.0, -1.0))
+            stage.scene3d.begin_shutter(cam, cam, bloodshot.Trace3D {
+                spp: 64u32, bounces: 6u32, sample_key: .Some(7u64), denoise_passes: 2u32, coverage_filter: 0.62
+                environment: v(0.30, 0.29, 0.28), exposure: 1.0
+            })
+            for piece in r.shots[shot] { stage.scene3d.instance(piece.mesh, piece.pose, piece.look) }
+            let up = v(0.0, 0.0, -1.0)
+            stage.scene3d.area_light(r.card, v(-3.0, 5.2, -3.8), v(0.0, 0.2, 0.0), up, 5.0, 1.8, v(250.0, 232.0, 205.0))
+            stage.scene3d.area_light(r.card, v(3.4, 4.0, 3.6), v(0.0, 0.2, 0.0), up, 4.0, 0.8, v(38.0, 46.0, 62.0))
+        }
+    }
+}
+
+// Materials
+
+// Grain that runs along the first axis of the picture, light or dark.
+priv fn grain(mut g: bloodshot.Geometry3D, light: (f32, f32, f32), dark: (f32, f32, f32), rings: f32) -> bloodshot.Map3D fails { bloodshot.Error } {
+    let (w, h) = (512u32, 512u32)
+    let pixels: Vec<u8> = []
+    for y in 0..h {
+        for x in 0..w {
+            let (a, b) = (std.f32.TAU * x.to_f32() / w.to_f32(), y.to_f32() / h.to_f32())
+            // It bends slowly and meets itself at the edges.
+            let bend = 0.020 * std.f32.sin(a + 3.0) + 0.012 * std.f32.sin(2.0 * a + 9.0 * std.f32.sin(std.f32.TAU * b))
+            let at = (b + bend) * rings
+            let ring = std.f32.pow(0.5 + 0.5 * std.f32.sin(std.f32.TAU * at + 1.4 * std.f32.sin(std.f32.TAU * at * 0.31)), 2.2)
+            let speck = ((x / 9 * 7919 + y * 104729 + 13) % 97).to_f32() / 97.0
+            let t = std.f32.clamp(0.75 * ring + 0.25 * speck, 0.0, 1.0)
+            for (l, d) in [(light.0, dark.0), (light.1, dark.1), (light.2, dark.2)] { pixels.push(mix(l, d, t).to_u8()) }
+            pixels.push(255)
+        }
+    }
+    g.image(w, h, pixels)?
+}
+
+priv fn wood(map: bloodshot.Map3D, coat: f32) -> bloodshot.Material3D { bloodshot.Material3D { albedo: v(1.0, 1.0, 1.0), albedo_map: map, triplanar_scale: 0.45, roughness: 0.42, clearcoat: coat, coat_roughness: 0.16, coat_ior: 1.5 } }
+priv fn metal(r: f32, g: f32, b: f32, rough: f32) -> bloodshot.Material3D { bloodshot.Material3D { albedo: v(r, g, b), metallic: 1.0, roughness: rough } }
+priv fn paint(r: f32, g: f32, b: f32, rough: f32) -> bloodshot.Material3D { bloodshot.Material3D { albedo: v(r, g, b), roughness: rough } }
+priv fn glass() -> bloodshot.Material3D { bloodshot.Material3D { albedo: v(0.30, 0.50, 0.56), roughness: 0.06, clearcoat: 1.0, coat_roughness: 0.03, coat_ior: 1.6, metallic: 0.35 } }
+
+// Meshes that lie flat, seen from above
+
+priv fn slab(mut g: bloodshot.Geometry3D, x: f32, y: f32, z: f32, radius: f32) -> bloodshot.MeshId { g.add(bloodshot.Mesh3D.slab(v(x, y, z), radius)) }
+priv fn at(x: f32, y: f32, z: f32) -> bloodshot.Transform3D { bloodshot.Transform3D { origin: v(x, y, z) } }
+priv fn along(x: f32, y: f32, z: f32) -> bloodshot.Transform3D { bloodshot.Transform3D.align_y(v(x, y, z), v(1.0, 0.0, 0.0)) }
+
+// A bar with a slightly round top, which catches the light where a flat one looks dull. It lies along its own y.
+priv fn round_bar(half: f32, wide: f32) -> bloodshot.Mesh3D {
+    let rings: Vec<Vec<bloodshot.V3>> = []
+    for (y, size) in [(-half, 0.90f32), (-half + 0.02, 0.97), (-half + 0.06, 1.0), (half - 0.06, 1.0), (half - 0.02, 0.97), (half, 0.90)] {
+        let ring: Vec<bloodshot.V3> = []
+        for i in 0..64u64 {
+            let u = std.f32.TAU * i.to_f32() / 64.0
+            let (c, s) = (std.f32.cos(u), std.f32.sin(u))
+            ring.push(v(0.12 * s, y, wide * size * c))
+        }
+        rings.push(ring)
+    }
+    bloodshot.mesh_loft(rings, bloodshot.LoftSpec { closed_u: true, cap: true })
+}
+
+// The same outline with soft corners: four points between each two, on a curve through all of them.
+priv fn soft(path: [bloodshot.Profile3D]) -> Vec<bloodshot.Profile3D> {
+    let out: Vec<bloodshot.Profile3D> = []
+    let last = path.len() - 1
+    for i in 0..last {
+        let (a, b, c, d) = (path[if i == 0 { 0 } else { i - 1 }], path[i], path[i + 1], path[std.num.min(i + 2, last)])
+        for k in 0..5u64 {
+            let t = k.to_f32() / 5.0
+            out.push(p(std.f32.max(0.0, curve(a.radius, b.radius, c.radius, d.radius, t)), curve(a.height, b.height, c.height, d.height, t)))
+        }
+    }
+    out.push(path[last])
+    out
+}
+
+priv fn curve(a: f32, b: f32, c: f32, d: f32, t: f32) -> f32 { b + 0.5 * t * (c - a + t * (2.0 * a - 5.0 * b + 4.0 * c - d + t * (3.0 * (b - c) + d - a))) }
+
+// The outline of a wooden body around `middle`, with a waist.
+priv fn outline(middle: f32) -> Vec<bloodshot.Point2> {
+    let out: Vec<bloodshot.Point2> = []
+    for i in 0..160u64 {
+        let u = std.f32.TAU * i.to_f32() / 160.0
+        let c = std.f32.cos(u)
+        let wide = 1.42 - 0.16 * c - 0.26 * std.f32.exp(-(c - 0.25) * (c - 0.25) * 9.0)
+        out.push(spot(middle + 2.55 * c, wide * std.f32.sin(u)))
+    }
+    out
+}
+
+// Strings run from LEFT, where the bridge is, to RIGHT in every picture, and so do the bars and the tine.
+priv const LEFT: f32 = -3.95
+priv const RIGHT: f32 = 4.20
+
+priv fn long_bodies(mut g: bloodshot.Geometry3D) -> Vec<Vec<Piece>> fails { bloodshot.Error } {
+    let spruce = grain(mut g, (222.0, 168.0, 104.0), (186.0, 122.0, 66.0), 34.0)?
+    let dark = grain(mut g, (112.0, 62.0, 38.0), (66.0, 34.0, 22.0), 22.0)?
+    let table = slab(mut g, 30.0, 0.2, 20.0, 0.02)
+    let ground = Piece { mesh: table, pose: at(0.0, -1.2, 0.0), look: paint(0.020, 0.017, 0.016, 0.8) }
+    let long = RIGHT - LEFT
+    let centre = (RIGHT + LEFT) / 2.0
+    let out: Vec<Vec<Piece>> = []
+
+    let hole: Vec<bloodshot.Point2> = [spot(-1.25 + 0.56 * std.f32.cos(std.f32.TAU * i.to_f32() / 80.0), 0.56 * std.f32.sin(std.f32.TAU * i.to_f32() / 80.0)) for i in 0..80u64]
+    let top = g.add(bloodshot.Mesh3D.extrude_polygon(outline(-2.60), [hole], bloodshot.ExtrudeOptions { depth: 0.5, bevel: 0.05, bevel_segments: 4u32 }))
+    let floor = g.add(bloodshot.Mesh3D.extrude_polygon(outline(-2.60), [], bloodshot.ExtrudeOptions { depth: 0.1 }))
+    let flat = bloodshot.Transform3D {}.pitch(-std.f32.PI / 2.0)
+    let string: Vec<Piece> = [
+        Piece { mesh: table, pose: at(0.0, -1.2, 0.0), look: paint(0.020, 0.017, 0.016, 0.8) }
+        Piece { mesh: top, pose: flat, look: wood(spruce, 0.7) }
+        Piece { mesh: floor, pose: bloodshot.Transform3D { origin: v(0.0, -0.6, 0.0) }.pitch(-std.f32.PI / 2.0), look: paint(0.030, 0.014, 0.008, 0.8) }
+        Piece { mesh: slab(mut g, 0.34, 0.16, 1.55, 0.06), pose: at(LEFT + 0.02, 0.32, 0.0), look: wood(dark, 0.3) }
+        Piece { mesh: slab(mut g, 6.4, 0.16, 1.00, 0.05), pose: at(2.75, 0.32, 0.0), look: wood(dark, 0.3) }
+    ]
+    // Rings of inlay around the hole, and the frets as an ear divides the string.
+    for (r, look) in [(0.62f32, paint(0.03, 0.02, 0.015, 0.5)), (0.72f32, paint(0.70, 0.62, 0.45, 0.4)), (0.78f32, paint(0.03, 0.02, 0.015, 0.5))] {
+        string.push(Piece { mesh: g.add(bloodshot.Mesh3D.ring(r - 0.03, r, 0.02, 0.004, 120)), pose: at(-1.25, 0.245, 0.0), look })
+    }
+    let fret = slab(mut g, 0.035, 0.05, 0.98, 0.015)
+    for n in 0..14u64 { string.push(Piece { mesh: fret, pose: at(LEFT + long * std.f32.exp2(-n.to_f32() / 12.0), 0.41, 0.0), look: metal(0.80, 0.78, 0.72, 0.25) }) }
+    out.push(string)
+
+    for kind in 0..3u64 {
+        let bars: Vec<Piece> = [ground.clone()]
+        for n in 0..3u64 {
+            let z = (n.to_f32() - 1.0) * 0.98
+            let half = long / 2.0 - 0.0
+            if kind == 0 { bars.push(Piece { mesh: slab(mut g, 2.0 * half, 0.22, 0.80, 0.07), pose: at(centre, 0.0, z), look: wood(dark, 0.6) }) }
+            else { bars.push(Piece { mesh: g.add(round_bar(half, 0.40)), pose: along(centre, 0.0, z), look: if kind == 1 { metal(0.76, 0.76, 0.78, 0.26) } else { glass() } }) }
+            for x in [centre - half * 0.56, centre + half * 0.56] {
+                bars.push(Piece { mesh: g.add(bloodshot.Mesh3D.ring(0.05, 0.10, 0.03, 0.008, 48)), pose: at(x, 0.115, z), look: metal(0.72, 0.62, 0.40, 0.3) })
+                bars.push(Piece { mesh: g.add(bloodshot.Mesh3D.disc(0.055, 32)), pose: at(x, 0.125, z), look: paint(0.0, 0.0, 0.0, 0.9) })
+            }
+        }
+        for x in [centre - long * 0.28, centre + long * 0.28] { bars.push(Piece { mesh: slab(mut g, 0.16, 0.14, 4.0, 0.06), pose: at(x, -0.32, 0.0), look: paint(0.30, 0.05, 0.04, 0.9) }) }
+        out.push(bars)
+    }
+
+    let tine: Vec<Piece> = [ground.clone(), Piece { mesh: slab(mut g, 0.9, 0.5, 2.6, 0.06), pose: at(LEFT - 0.30, 0.0, 0.0), look: metal(0.30, 0.31, 0.33, 0.35) }]
+    for n in 0..3u64 {
+        let z = (n.to_f32() - 1.0) * 0.80
+        tine.push(Piece { mesh: g.add(bloodshot.Mesh3D.cylinder(0.06, long, 48, true)), pose: along(centre, 0.30, z), look: metal(0.86, 0.86, 0.88, 0.16) })
+        tine.push(Piece { mesh: slab(mut g, 5.2, 0.16, 0.34, 0.06), pose: at(LEFT + 2.8, 0.0, z), look: metal(0.62, 0.50, 0.30, 0.30) })
+        tine.push(Piece { mesh: g.add(bloodshot.Mesh3D.lathe([p(0.0, -0.1), p(0.13, -0.1), p(0.13, 0.1), p(0.0, 0.1)], 40)), pose: along(LEFT + 6.4, 0.30, z), look: metal(0.75, 0.55, 0.28, 0.25) })
+    }
+    out.push(tine)
+    out
+}
+
+// The seven struck bodies, in the order of the catalogue: bar, tube, plate, bowl, bell, glass and tine.
+priv fn struck_bodies(mut g: bloodshot.Geometry3D) -> Vec<Vec<Piece>> fails { bloodshot.Error } {
+    let rose = grain(mut g, (150.0, 84.0, 48.0), (88.0, 44.0, 26.0), 20.0)?
+    let table = slab(mut g, 30.0, 0.2, 20.0, 0.02)
+    let ground = Piece { mesh: table, pose: at(0.0, -1.5, 0.0), look: paint(0.018, 0.021, 0.023, 0.8) }
+    // Bells and glasses hang or stand upright in the picture: their axis points to its top.
+    let upright = bloodshot.Transform3D.align_y(v(0.0, 0.0, 0.0), v(0.0, 0.0, -1.0))
+    let bowl: Vec<bloodshot.Profile3D> = [p(1.02 * std.f32.sin(k.to_f32() * 0.0785), -0.95 * std.f32.cos(k.to_f32() * 0.0785)) for k in 0..21u64]
+    for k in 0..20u64 { bowl.push(p(0.93 * std.f32.cos(k.to_f32() * 0.0785), -0.86 * std.f32.sin(k.to_f32() * 0.0785))) }
+    bowl.push(p(0.0, -0.86))
+    // A round plate with a raised middle and fine grooves, as a gong.
+    let plate: Vec<bloodshot.Profile3D> = [p(1.12 * k.to_f32() / 60.0, 0.16 - 0.20 * (k.to_f32() / 60.0) * (k.to_f32() / 60.0) + (if k < 16 { 0.10 * std.f32.cos(k.to_f32() * 0.0982) } else { 0.0 }) + (if k > 18 && k % 6 < 3 { 0.006 } else { 0.0 })) for k in 0..61u64]
+    plate.push(p(1.12, -0.12))
+    let bell = [p(0.0, 0.92), p(0.14, 0.92), p(0.16, 0.74), p(0.40, 0.66), p(0.52, 0.45), p(0.58, 0.10), p(0.68, -0.28), p(0.90, -0.62), p(1.06, -0.76), p(1.07, -0.84), p(0.98, -0.84), p(0.80, -0.62), p(0.0, -0.40)]
+    let goblet = [p(0.70, 0.95), p(0.82, 0.55), p(0.84, 0.25), p(0.70, -0.05), p(0.40, -0.24), p(0.08, -0.34), p(0.06, -0.80), p(0.10, -0.86), p(0.50, -0.93), p(0.52, -0.97), p(0.0, -0.97)]
+    let meshes = [
+        [(g.add(round_bar(1.85, 0.48)), along(0.0, 0.0, 0.0))]
+        [(g.add(bloodshot.Mesh3D.lathe([p(0.26, -1.85), p(0.34, -1.85), p(0.36, -1.82), p(0.36, 1.82), p(0.34, 1.85), p(0.26, 1.85), p(0.26, 1.2)], 96)), along(0.0, 0.0, 0.0))]
+        [(g.add(bloodshot.Mesh3D.lathe(plate, 160)), at(0.0, 0.0, 0.0))]
+        [(g.add(bloodshot.Mesh3D.lathe(bowl, 128)), bloodshot.Transform3D {}.pitch(0.30).scaled(1.08, 1.08, 1.08))]
+        [(g.add(bloodshot.Mesh3D.lathe(soft(bell), 128)), upright)]
+        [(g.add(bloodshot.Mesh3D.lathe(soft(goblet), 128)), upright)]
+        [(g.add(round_bar(1.5, 0.15)), along(0.35, 0.1, 0.0))]
+    ]
+    let block = slab(mut g, 0.62, 0.42, 1.10, 0.06)
+    let cord = slab(mut g, 0.10, 0.10, 3.4, 0.04)
+    let out: Vec<Vec<Piece>> = []
+    for shape in 0..meshes.len() {
+        for kind in 0..3u64 {
+            let shot: Vec<Piece> = [ground.clone()]
+            for (mesh, pose) in meshes[shape] {
+                let look = match kind {
+                    0 => wood(rose, 0.5)
+                    1 => if shape == 3 || shape == 4 { metal(0.80, 0.56, 0.26, 0.22) } else { metal(0.78, 0.78, 0.80, 0.22) }
+                    _ => glass()
+                }
+                shot.push(Piece { mesh, pose, look })
+            }
+            // What the body lies on.
+            if shape == 0 || shape == 1 { for x in [-1.05f32, 1.05f32] { shot.push(Piece { mesh: cord, pose: at(x, -0.42, 0.0), look: paint(0.30, 0.05, 0.04, 0.9) }) } }
+            if shape == 6 { shot.push(Piece { mesh: block, pose: at(-1.25, 0.0, 0.0), look: metal(0.30, 0.31, 0.33, 0.35) }) }
+            out.push(shot)
+        }
+    }
+    out
+}
+
+priv fn mallets(mut g: bloodshot.Geometry3D) -> Vec<Vec<Piece>> {
+    let ball = g.add(bloodshot.Mesh3D.sphere(1.05, 6))
+    let out: Vec<Vec<Piece>> = []
+    for i in 0..8u64 {
+        let t = i.to_f32() / 7.0
+        let look = bloodshot.Material3D { albedo: v(mix(0.80, 0.55, t), mix(0.72, 0.030, t), mix(0.58, 0.025, t)), roughness: mix(0.95, 0.14, t), clearcoat: t, coat_roughness: 0.08, coat_ior: 1.5, fuzz_weight: 0.6 * (1.0 - t), fuzz_color: v(0.95, 0.90, 0.80) }
+        out.push([Piece { mesh: ball, pose: bloodshot.Transform3D {}, look }].to_vec())
+    }
+    out
+}
+
+priv fn film(what: u64) -> bloodshot.Scene<Bench> fails { bloodshot.Error } {
+    let g = bloodshot.Geometry3D {}
+    let shots = if what == 0 { long_bodies(mut g)? } else if what == 1 { struck_bodies(mut g)? } else { mallets(mut g) }
+    let bench = Bench { shots: move shots, card: g.add(bloodshot.Mesh3D.panel()), what }
+    let seq = bloodshot.Seq.new()
+    seq.seek(bloodshot.ms(1100))
+    bloodshot.Scene<Bench> { title: "Strings", duration_ns: bloodshot.ms(1100), rig: move bench, geometry: move g, spec: bloodshot.CanvasSpec.hd1080p60(), tl: seq.compile_timeline()?, audio: [] }
+}
+
+priv fn settings(mut params: bloodshot.FilmParams) -> u64 fails { bloodshot.Error } {
+    params.float(bloodshot.FloatParam { name: "what", domain: .Look, initial: 0.0, min: 0.0, max: 2.0, help: "0 long bodies, 1 struck bodies, 2 mallets" })?.to_u64()
+}
+priv fn bind(mut p: bloodshot.FilmParams) -> Result<u64, bloodshot.Error> { try { .Ok(settings(mut p)?) } catch { e => .Err(e) } }
+priv fn build(n: u64) -> Result<bloodshot.Scene<Bench>, bloodshot.Error> { try { .Ok(film(n)?) } catch { e => .Err(e) } }
+
+pub fn main() -> u8 {
+    provide { bloodshot.FilmHost } { bloodshot.run_parametric_cli(std.os.args(), bind, build) }
+}

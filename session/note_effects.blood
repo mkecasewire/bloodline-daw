@@ -45,7 +45,7 @@ priv fn is_drum_track(t: Track) -> bool {
     t.instrument is .Some(d) && d.on && catalog.is_drums(d.kind)
 }
 
-priv fn kick_beats_from_rows(p: Project, rows: [Vec<[f64; 6]>], except_idx: u64) -> Vec<(f64, f64)> {
+priv fn kick_beats_from_rows(p: Project, rows: [Vec<[f64; 7]>], except_idx: u64) -> Vec<(f64, f64)> {
     let beats: Vec<f64> = []
     for k in 0..p.tracks.len() {
         if k == except_idx || p.tracks[k].mute || !is_drum_track(p.tracks[k]) { continue }

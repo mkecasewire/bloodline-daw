@@ -47,7 +47,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
     if msg is .Explain { msg: asked } {
         if !(asked is .Toggle) { m.on_explain(asked); return cmds }
     }
-    if m.end_clash(msg) || m.end_fill(msg) || m.end_trial(msg) || m.end_voices(msg) || m.end_swells(msg) || m.end_two_songs(msg) || m.end_words(msg) || m.end_order(msg) || m.end_song_trial(msg) || m.end_fit(msg) || m.end_pauses(msg) || m.end_groove(msg) || m.end_chord_trial(msg) || m.end_mix(msg) || m.end_versions(msg) || m.end_sounds(msg) || m.end_similar(msg) || m.end_practice(msg) || m.end_ears(msg) || m.end_other_key(msg) || m.end_levels(msg) || m.end_alike(msg) || m.end_drums(msg) || m.end_blend(msg) { return cmds }
+    if m.end_clash(msg) || m.end_fill(msg) || m.end_trial(msg) || m.end_voices(msg) || m.end_swells(msg) || m.end_two_songs(msg) || m.end_swap(msg) || m.end_words(msg) || m.end_order(msg) || m.end_song_trial(msg) || m.end_fit(msg) || m.end_pauses(msg) || m.end_groove(msg) || m.end_chord_trial(msg) || m.end_mix(msg) || m.end_versions(msg) || m.end_sounds(msg) || m.end_similar(msg) || m.end_practice(msg) || m.end_ears(msg) || m.end_other_key(msg) || m.end_levels(msg) || m.end_alike(msg) || m.end_drums(msg) || m.end_blend(msg) { return cmds }
     let exporting = m.menu is .Export
     let explained = m.explained_now()
     let detail = m.detail_h()
@@ -342,8 +342,13 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             if m.track != track { m.reveal_strip() }
         }
     }
-    if m.listening.source.is_some() && !listen_valid(m) { close_listen(mut m) }
+    if m.listening.source.is_some() && !listen_valid(m) {
+        if m.listening.action == .AI && !same_listen_clip(m) { m.notice = "The clip changed or was deleted. Split its parts again." }
+        close_listen(mut m)
+    }
     m.reduce()
+    // Not in `open_export`: the versions call that in the open dialog, and nobody would look at the video again.
+    if !exporting && m.menu is .Export { m.set_export_film(0.0, "") }
     if exporting != (m.menu is .Export) && m.song.project().video.is_some() {
         m.ask(CHECK_FILM, if exporting { -1.0 } else { 0.0 })
     }
@@ -368,6 +373,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
     m.check_words()
     m.check_swells()
     m.check_two_songs()
+    m.check_swap()
     m.check_order()
     m.check_song_trial()
     m.check_fit()
@@ -625,6 +631,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .Swell { msg: asked } => m.on_swell(asked)
         .WaitSound { msg: asked } => m.on_wait(asked)
         .TwoSongs { msg: asked } => m.on_two_songs(asked)
+        .SwapSound { msg: asked } => m.on_swap(asked)
         .PartOrder { msg: asked } => m.on_order(asked)
         .FitLength { msg: asked } => m.on_fit_length(asked)
         .Instrument { msg: choice } => instrument_command(mut m, choice)
@@ -1069,7 +1076,7 @@ pub fn Model.start_edit(mut m: Model, what: Editing) {
         .Mix { id } => m.mix_name(id)
         .Tidy { id } => m.tidy_name(id) ?? return
         .TakeName { clip, take } => if m.song.clip(clip) is .Some(c) { m.song.take_name(c.sample, take) } else { return }
-        .Setting { id, index } | .Turned { id, index, .. } => if m.setting(id, index) is .Some((p, value)) { setting_text(m.prefs.notes, p, value) } else { return }
+        .Setting { id, index } | .Turned { id, index, .. } => if m.setting(id, index) is .Some((p, value)) { if m.song.device(id) is .Some(x) && patch_text(m.prefs.notes, x, index, value) is .Some(text) { text } else { setting_text(m.prefs.notes, p, value) } } else { return }
         .Drawbars { id, .. } => m.registration(id)
     }
     let field = ui.TextField {}
@@ -1249,6 +1256,7 @@ priv fn context(mut m: Model, area: Area, x: f64, y: f64) {
     if area is .Builtin { index } { m.sound_context(index, x, y); return }
     if area is .Ruler { m.part_context(x, y); return }
     if area is .Lyrics { m.lyrics_context(x); return }
+    if area is .File { sample } { m.select_file(sample, false); m.on_swap(.Open { sample }); return }
     if !(area is .Lanes) { return }
     m.menu = .Lane { x, y }
     let track = m.track_at(y)

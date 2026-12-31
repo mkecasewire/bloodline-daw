@@ -155,8 +155,8 @@ export function createLiveTakes({ tracks, rate, now, send, turn, touch, lift, ke
     wheels: (turned) => of(turned.track).wheels(turned),
     finger: (moved) => of(moved.track).finger(moved),
     lift: (key) => of(key.track).lift(key),
-    /** Only the first of them erases. A round is taken back for all. */
-    back: (on) => (on < 0 ? recorded : recorded.slice(0, 1)).forEach((track) => of(track).back(on)),
+    /** Each erases on its own track. A round is taken back for all. */
+    back: (on) => recorded.forEach((track) => of(track).back(on)),
     /** Whether a take is under way, or one that records a track. */
     active: (track) => (track === undefined ? recorded.length > 0 : recorded.includes(track)),
     end() {
