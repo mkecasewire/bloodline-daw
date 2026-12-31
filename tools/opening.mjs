@@ -1,6 +1,7 @@
 // Measures how long a large song takes from the click until it can be seen, until Play sounds, and until the last chunk is sent, in
 // headless Chrome or Chromium: opened from a file, opened from the list of songs, and with the page.
 // Usage, after building: node tools/opening.mjs [--dist folder] [--rounds n] [--takes n] [--file-only]
+// --file-only stops at first sound, without waiting for background uploads or measuring reopening.
 // Twelve tracks have one recording of three minutes each; --takes says how many. Play is pressed as soon as the song can be seen.
 import { once } from 'node:events'
 import { readFile } from 'node:fs/promises'
@@ -106,10 +107,16 @@ async function round() {
     await until('picture', page, 'seen.picture')
     await page.press(' ')
     await until('sound', page, 'seen.sound')
-    await until('all audio', page, 'performance.now() - seen.audio > 3000')
     const seen = await page.run('window.seen')
-    if (name === 'From a file') reportFile(seen)
-    const times = [seen.picture, seen.sound, seen.audio].map((x) => x - seen.from)
+    const times = [seen.picture - seen.from, seen.sound - seen.from]
+    if (name === 'From a file') {
+      console.log('From a file (ms), first frame and first sound:', ...times.map(Math.round))
+      reportFile(seen)
+    }
+    if (!values['file-only']) {
+      const last = await until('pause in audio uploads', page, 'performance.now() - seen.audio > 3000 && seen.audio')
+      times.push(last - seen.from)
+    }
     if (!results.has(name)) results.set(name, [])
     results.get(name).push(times)
     await page.press(' ')
@@ -158,7 +165,9 @@ try {
   server.close()
 }
 const middle = (list) => [...list].sort((a, b) => a - b)[list.length >> 1]
-console.log('Medians, and all rounds, in ms\n\n| | Can be seen | Play sounds | Last audio sent |\n|---|---:|---:|---:|')
+const columns = ['Can be seen', 'Play sounds']
+if (!values['file-only']) columns.push('Last audio sent')
+console.log(`Medians, and all rounds, in ms\n\n| | ${columns.join(' | ')} |\n|---|${'---:|'.repeat(columns.length)}`)
 for (const [name, rows] of results) {
-  console.log(`| ${name} | ${[0, 1, 2].map((i) => rows.map((x) => Math.round(x[i]))).map((x) => `${middle(x)} (${x.join(', ')})`).join(' | ')} |`)
+  console.log(`| ${name} | ${columns.map((_, i) => rows.map((x) => Math.round(x[i]))).map((x) => `${middle(x)} (${x.join(', ')})`).join(' | ')} |`)
 }
