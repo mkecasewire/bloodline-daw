@@ -212,6 +212,8 @@ priv fn show_change(mut r: Roll) {
     for i in 0..c.list.len() {
         let n = c.list[i]
         let at = n.start + r.origin
+        // Key switches stay in front of the notes they are for.
+        if r.is_switch(n.pitch) { xs.push((n, c.picked[i])); continue }
         // An effect would forget that a note is muted.
         if (all || c.picked[i]) && at >= r.from - 0.000001 && at < r.to && !(effect && n.mute) { mine.push(n) } else { xs.push((n, false)) }
     }

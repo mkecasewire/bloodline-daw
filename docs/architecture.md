@@ -274,7 +274,7 @@ Songs from before have 4 settings, or 13 with eight sliders; the count is what t
   clip can show after `keep_takes`; kept notes get a list of their own instead.
 - Deleting takes: `take_cut` says which parts of the recording stay, `web/takes-worker.js` writes them one after the other through the clip tools, and
   `drop_takes` moves the clips there. The old recording stays while the history uses it.
-- Saved files have version 95, and versions 1 to 94 still open. The number must rise with every new stored field, because
+- Saved files have version 97, and versions 1 to 96 still open. The number must rise with every new stored field, because
   unknown fields are skipped without an error. A file may have 112 MiB, and an import whose waveform would not fit is refused.
 - Version 50 has more settings for Synth, FM and Wavetable, at the end and at rest. `fill_instrument` adds them to older songs and saved sounds.
 - Since version 83 a cell can have `launch` settings for mode, timing and legato. Follow action 8 plays again and 9 through 72 jump to rows 1 through 64.
@@ -1271,6 +1271,9 @@ app_loop_source(h, device: u32, mut out: [f64]) -> u32    3 numbers: the sample 
 app_loop_found(h, device: u32, rows: [f64]) -> bool    rows of beginning and end from 0 to 1, blend in seconds and score; no rows for no loop, one number for a failure
 app_groove(h, hats: u32, mut out: [u8]) -> u32  JSON for a groove file (0) or hi-hat hits in seconds (1), bytes needed
 app_groove_open(h, json: [u8]) -> bool           try a saved groove in the open panel
+app_key_names(h, mut out: [u8]) -> u32         the names of the keys being named as JSON, bytes needed; 0 if their instrument is gone
+app_key_list(text: [u8], mut out: [u8]) -> u32  a list such as "36 Kick" read as JSON, with the number of lines left out
+app_key_names_set(h, text: [u8]) -> bool         names the keys as in a list, one undo step
 app_support_clips(h, mut out: [f64]) -> u32      ids of the clips that "Support with a sound…" wants listened to, in this order
 app_support_hits(h, clip: u32, rows: [f64]) -> bool     rows of seconds in the clip, kind and peak, for the next of them
 app_support_fit(h, sample: u32, words: [f64]) -> bool   what support_fit said about the chosen sound for the hits of all clips; none if it is unusable
@@ -2065,6 +2068,11 @@ written, so that the song stays one undo step.
 clip, and anything else takes it back. `Grooving.kept_lists` and `kept_pieces` remember what was there before the last groove
 that was kept, note by note (`Grain`), so that a second one replaces it. Notes that are not meant (`Grooving.takes`) keep every bit, and
 `between_still` holds the others clear of them. Messages of the launcher's grid go through `groove_in_grid`, so launching works meanwhile. Notes near the middle between two steps move with the steps beside them.
+
+Effect `306` opens the names of the keys of an instrument (`web/key-names.js`). `Device.key_names` holds them since version 97, in order of
+the keys. The rows of key switches lie below all others (`Roll.row_of`, not the pitch, says what is higher), and whatever turns
+notes into chords or another key takes them out with `Session.sounding`.
+
 Effect `279` stops the hi-hat (0), previews a bar (1) or opens the groove library (2). A saved groove holds
 one bar of hits in beats and their strengths. The library lives in the browser, outside the project.
 One whole recording that follows the tempo is not heard in the panel: `app/groove_recording.blood` makes a map of its steps, and the

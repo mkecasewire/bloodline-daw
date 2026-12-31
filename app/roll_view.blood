@@ -229,7 +229,7 @@ priv fn draw_keys(mut v: ui.View<Msg>, r: Roll) {
         v.on_input(|move e| {
             let pitch = r.pitch_at(std.f64.clamp(e.y.to_f64(), 0.0, r.grid_h() - 1.0))
             match e.kind {
-                .Down { button: .Left, .. } => if r.on_row(e.y.to_f64()) { .Send(ask(.Key { pitch: .Some(pitch) })) } else { .Pass }
+                .Down { button: .Left, clicks } => if !r.on_row(e.y.to_f64()) { .Pass } else if clicks == 2 { .Send(Msg.NameKeys { key: .Some(pitch) }) } else { .Send(ask(.Key { pitch: .Some(pitch) })) }
                 .Move => if r.key.is_some() && r.key != .Some(pitch) { .Send(ask(.Key { pitch: .Some(pitch) })) } else { .Pass }
                 .Up { .. } | .Cancel => .Send(ask(.Key { pitch: .None }))
                 _ => .Pass
@@ -358,7 +358,7 @@ priv fn paint_paper(mut v: ui.View<Msg>, r: Roll) {
     // What lies above and below folded rows.
     if r.rows_h() < h { block(mut v, 0.0, 0.0, w, h, rgb(LANE)) }
     for p in r.in_view() {
-        let ink = if r.lock { if tones[(p % 12).to_u64()] { PAPER_SCALE } else { PAPER_DARK } } else if is_black(p) { PAPER_DARK } else { PAPER }
+        let ink = if r.is_switch(p) { FIELD } else if r.lock { if tones[(p % 12).to_u64()] { PAPER_SCALE } else { PAPER_DARK } } else if is_black(p) { PAPER_DARK } else { PAPER }
         block(mut v, 0.0, r.y_of(p), w, PITCH_H - 1.0, rgb(ink))
         // Struck out, to look different from the row of a black key.
         if r.is_silent(p) {
@@ -367,6 +367,8 @@ priv fn paint_paper(mut v: ui.View<Msg>, r: Roll) {
         }
         block(mut v, 0.0, r.y_of(p) + PITCH_H - 1.0, w, 1.0, rgb(LINE_STEP))
     }
+    // The key switches lie apart.
+    for p in r.in_view() { if r.is_switch(p) && r.row_of(p) + 1 == r.switches_shown() { block(mut v, 0.0, r.y_of(p) - 1.0, w, 1.0, rgb(RULE)) } }
     paint_chords(mut v, r)
     paint_lines(mut v, r, h)
     paint_other_parts(mut v, r)
@@ -377,14 +379,14 @@ priv fn paint_chords(mut v: ui.View<Msg>, r: Roll) {
     for c in r.chords {
         let (x0, x1) = (std.f64.max(0.0, std.f64.floor(r.x_of(c.beat))), std.f64.min(r.grid_w(), std.f64.floor(r.x_of(c.end()))))
         if x1 <= x0 { continue }
-        for p in r.in_view() { if c.has(p) { block(mut v, x0, r.y_of(p), x1 - x0, PITCH_H - 1.0, rgb(ON).with_alpha(if p % 12 == c.root.to_i32() { 0.26 } else { 0.15 })) } }
+        for p in r.in_view() { if c.has(p) && !r.is_switch(p) { block(mut v, x0, r.y_of(p), x1 - x0, PITCH_H - 1.0, rgb(ON).with_alpha(if p % 12 == c.root.to_i32() { 0.26 } else { 0.15 })) } }
         block(mut v, x0, 0.0, 1.0, r.grid_h(), rgb(ON).with_alpha(0.5))
     }
 }
 
 priv fn paint_roll(mut v: ui.View<Msg>, r: Roll) {
     let (w, h) = (r.grid_w(), r.grid_h())
-    let (low, high) = (r.pitch_at(h), r.pitch_at(0.0))
+    let (low, high) = (r.row_of(r.pitch_at(h)), r.row_of(r.pitch_at(0.0)))
     for c in r.clips { if c.id != r.clip { paint_behind(mut v, r, c, 0.4, 1.0) } }
     let hue = track_colour(r.colour)
     let edge = ClipInks.of(hue, false).edge
@@ -393,7 +395,8 @@ priv fn paint_roll(mut v: ui.View<Msg>, r: Roll) {
     for front in [false, true] {
         for i in 0..r.list.len() {
             let n = r.list[i]
-            if r.picked[i] != front || n.pitch < low || n.pitch > high { continue }
+            let row = r.row_of(n.pitch)
+            if r.picked[i] != front || row < low || row > high { continue }
             let x0 = std.f64.floor(r.x_of(n.start + r.origin))
             let x1 = std.f64.max(x0 + 3.0, std.f64.floor(r.x_of(n.start + n.length + r.origin)))
             if x1 <= 0.0 || x0 >= w { continue }
@@ -408,10 +411,13 @@ priv fn paint_roll(mut v: ui.View<Msg>, r: Roll) {
                 block(mut v, x0 + 1.0, r.y_of(n.pitch) + PITCH_H - 2.0 - full, x1 - x0 - 2.0, full, if front { rgb(ON) } else if n.mute || r.is_silent(n.pitch) { pale } else { hue })
             }
             if n.group != 0 { block(mut v, x0 + 1.0, r.y_of(n.pitch) + 1.0, std.f64.min(4.0, x1 - x0 - 2.0), 5.0, if front { rgb(ON_EDGE) } else { edge }) }
+            let name = r.name_on(n)
+            let left = std.f64.max(0.0, x0) + 4.0
+            if !name.is_empty() { write(mut v, name, left, r.y_of(n.pitch) + 1.0, x1 - left, 13.0, if n.chance < 0.8 || (n.mute && !front) { TEXT } else { WHITE }, ui.Font.sized(10.5, 0)) }
         }
     }
     let mine = r.chosen()
-    if mine.len() == 1 {
+    if mine.len() == 1 && r.name_on(mine[0]).is_empty() {
         let x = std.f64.max(0.0, r.x_of(mine[0].start + r.origin)) + 4.0
         let room = r.x_of(mine[0].start + mine[0].length + r.origin) - x
         if room >= 20.0 { write(mut v, pitch_text(mine[0].pitch), x, r.y_of(mine[0].pitch) + 1.0, room, 13.0, if mine[0].chance < 0.8 { TEXT } else { WHITE }, ui.Font.sized(10.5, ui.FACE_BOLD)) }
