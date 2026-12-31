@@ -38,6 +38,8 @@ pub struct TrackViews {
     /// Hidden tracks rather than shown ones, so that a new track is always in sight.
     hidden: Map<u32, bool> = Map.new()
     pub kept: Vec<KeptView> = []
+    /// Tracks marked as music that can run on when time is removed. The page keeps them with the views, under an empty name.
+    pub runs_on: Vec<u32> = []
     pub field: ui.TextField = ui.TextField {}
     pub name: ui.TextField = ui.TextField {}
     /// What the choice is called, or why nothing was chosen.
@@ -401,7 +403,9 @@ pub fn draw_hidden_too(mut v: ui.View<Msg>, m: Model) {
 pub fn app_track_views(handle: u64, mut out: [u8]) -> u32 {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
     defer { std.hot.box_put<State>(handle, move s) }
-    give(std.json.encode(s.model.views.kept), mut out)
+    let all = s.model.views.kept.clone()
+    if !s.model.views.runs_on.is_empty() { all.push(KeptView { name: "", tracks: s.model.views.runs_on.clone() }) }
+    give(std.json.encode(all), mut out)
 }
 
 /// Takes the kept views of the song that `app_track_views` wrote. False, and no change, if they are not that.
@@ -409,10 +413,13 @@ pub fn app_track_views(handle: u64, mut out: [u8]) -> u32 {
 pub fn app_use_track_views(handle: u64, json: [u8]) -> bool {
     if json.len() > 1000000 { return false }
     let all = std.json.decode_bytes<Vec<KeptView>>(json) catch { std.json.Bad { .. } => return false }
-    if all.len() > MOST_VIEWS || all.any({ x => x.name.trim().is_empty() || x.name.len() > MOST_NAME || x.tracks.len() > session.MAX_TRACKS }) { return false }
+    let marked: Vec<u32> = []
+    if !all.is_empty() && all[all.len() - 1].name.is_empty() { marked = all[all.len() - 1].tracks.clone(); all.truncate(all.len() - 1) }
+    if marked.len() > session.MAX_TRACKS || all.len() > MOST_VIEWS || all.any({ x => x.name.trim().is_empty() || x.name.len() > MOST_NAME || x.tracks.len() > session.MAX_TRACKS }) { return false }
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
     defer { std.hot.box_put<State>(handle, move s) }
     s.model.views.kept = all
+    s.model.views.runs_on = marked
     s.model.stale = true
     true
 }

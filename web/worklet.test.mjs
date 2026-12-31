@@ -321,6 +321,27 @@ test('a launch waits for a stop to finish, starts the song, and a newer transpor
   assert.equal(posted.at(-1).launches, undefined)
 })
 
+test('launches in one message all wait for a stop to finish and then start the song on one frame', () => {
+  const p = loaded()
+  // A second track with the same cell in the same row, and one in the next row.
+  const words = withCell()
+  p.send({ type: 'plan', words: Float64Array.from([...words, 0, 11, 21, 5, 0, 0.5, 0.25, 0, 0, 0, 1, 0, 0]).map((x, i) => (i === 19 ? 2 : x)) })
+  p.send({ type: 'play', at: 0, seq: 1 })
+  p.render(10)
+  p.send({ type: 'stop', seq: 2 })
+  posted = []
+  const ask = (seq, action, id) => ({ seq, action, id, expected: 0, grid: 0, at: 0.25 })
+  p.send({ type: 'launches', all: [ask(1, 0, 99), ask(2, 0, 20), ask(3, 0, 21)] })
+  p.render(1)
+  assert.deepEqual(posted, [])
+  p.render(3)
+  const answers = posted.filter(({ type }) => type === 'launch')
+  assert.deepEqual(answers.map(({ seq, code }) => [seq, code]), [[1, 4], [2, 0], [3, 0]])
+  assert.deepEqual([answers[1].frame, answers[1].beat], [answers[2].frame, 0.5])
+  // The last one for a track is the one that is heard.
+  assert.equal(p.render(3)[0][0], 0.125)
+})
+
 test('switches that come by themselves are reported once, with their frame on the clock of the context', () => {
   const p = loaded()
   // Two cells of half a second, each followed by the next one, and the second row at 60 bpm.

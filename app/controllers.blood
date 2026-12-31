@@ -357,7 +357,7 @@ priv fn clean_name(name: str) -> str {
 pub fn Model.control_snapshot(m: Model) -> str {
     let p = m.song.project()
     let playing: u32 = if m.clock.playing { 1 } else { 0 }
-    let looping: u32 = if p.loop_on { 1 } else { 0 }
+    let looping: u32 = if m.song.loops() { 1 } else { 0 }
     let recording: u32 = if m.taking() { 1 } else { 0 }
     let out: str = "M\t${norm_gain(p.master_gain)}\t${playing}\t${looping}\t${recording}\t${m.marker}\t${m.bpm().at(m.marker)}\t${meter_norm(m, 0)}"
     for i in 0..p.tracks.len() {
@@ -474,7 +474,7 @@ pub fn Model.control_gesture(mut m: Model, op: u32, kind: u32, track_id: u32, va
                 stop(mut m, at)
                 m.ask(SEEK, at)
             }
-            6 => { let _ = m.song.set_loop_on(!m.song.project().loop_on) }
+            6 => { let _ = m.song.set_loop_on(!m.song.loops()) }
             7 => m.record()
             8 => {
                 let step = if value > 0.0 { value } else { 1.0 }
