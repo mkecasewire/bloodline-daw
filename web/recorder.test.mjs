@@ -1285,6 +1285,26 @@ test('the song goes on being there when an input is closed, and can be let go', 
   assert.throws(() => recorder.start(undefined, null, [SONG]), /Choose an input/)
 })
 
+test('a failed node for the song alone waits for Record with the same sources or a new request', async () => {
+  await recorder.song(2)
+  const made = nodes.length
+  nodes.at(-1).onprocessorerror()
+  await new Promise(setImmediate)
+  assert.equal(nodes.length, made)
+  assert.deepEqual(problems, [['Recording stopped because of an unexpected error.', false]])
+  recorder.start(undefined, null, [SONG, SONG + 1])
+  assert.equal(nodes.length, made + 1)
+  render(BLOCK * 4, (at, count) => Object.assign([], { song: [signal(at, count), signal(at + 1000, count)] }))
+  const { channels } = await recorder.stop()
+  assertSame(channels[0], signal(0, BLOCK * 4))
+  assertSame(channels[1], signal(1000, BLOCK * 4))
+  nodes.at(-1).onprocessorerror()
+  await new Promise(setImmediate)
+  assert.equal(nodes.length, made + 1)
+  await recorder.song(2)
+  assert.equal(nodes.length, made + 2)
+})
+
 test('the microphone check borrows just the chosen input for ten seconds, then restores monitoring', async () => {
   settings = { channelCount: 2, echoCancellation: true }
   await recorder.open()

@@ -140,7 +140,7 @@ test "after a click on the tempo or the position and Escape, Space plays the son
         let r = Rig.new()
         let (x, y, w, h) = r.control(name)
         r.click(mods, x + w / 2.0, y + h / 2.0)
-        if search { r.key(CTRL, 75.0) }
+        if search { r.key(CTRL, 107.0) }
         r.key(0, 27.0)
         r.key(0, 32.0)
         assert r.m.clock.playing && r.m.edit is .None
@@ -154,4 +154,32 @@ test "after a click on the tempo or the position and Escape, Space plays the son
     r.key(0, 27.0)
     r.key(0, 32.0)
     assert !r.m.clock.playing && r.m.edit is .Some(e) && e.what is .Tempo
+}
+
+// Opens the search, closes it with Escape and presses Space.
+priv fn search_and_space(mut r: Rig) {
+    r.key(CTRL, 107.0)
+    r.redraw()
+    assert focused_name(r) == "Find a command, track, clip or audio file"
+    r.key(0, 27.0)
+    r.key(0, 32.0)
+}
+
+test "Escape gives the keyboard back to a text field only if Tab led there" {
+    let r = Rig.new()
+    let fields = [n.id for n in r.s.controls if n.role == TEXT_FIELD]
+    assert !fields.is_empty()
+    for id in fields {
+        let r = Rig.new()
+        let .Some(i) = r.s.controls.view_of().find_index({ n => n.id == id }) else { assert false; return }
+        let n = r.s.controls[i]
+        r.click(0, n.x.to_f64() + n.w.to_f64() / 2.0, n.y.to_f64() + n.h.to_f64() / 2.0)
+        assert r.s.win.focused().bits == id
+        search_and_space(mut r)
+        assert r.m.clock.playing && r.s.win.focused().bits != id
+    }
+    let r = Rig.new()
+    r.tab_to("Filter files by name")
+    search_and_space(mut r)
+    assert !r.m.clock.playing && focused_name(r) == "Filter files by name"
 }
