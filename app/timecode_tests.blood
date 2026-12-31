@@ -1,0 +1,43 @@
+/// Tests for MIDI timecode on the Sync page and on the ruler.
+namespace app;
+
+test "timecode counts every frame of a day once at all four rates" {
+    for rate in [0u32, 1, 2, 3] {
+        let day = timecode_frames([24, 0, 0, 0], rate)
+        let frame: u64 = 0
+        while frame < day {
+            let t = timecode_at(frame, rate)
+            assert timecode_frames(t, rate) == frame
+            assert timecode_parsed(timecode_text(t, rate), rate) == .Some(t)
+            frame += 997
+        }
+        assert timecode_at(day, rate) == [0, 0, 0, 0]
+    }
+    assert timecode_text(timecode_at(1799, 2), 2) == "00:00:59;29" && timecode_text(timecode_at(1800, 2), 2) == "00:01:00;02"
+    assert timecode_text(timecode_at(17982, 2), 2) == "00:10:00;00"
+}
+
+test "timecode takes a start time and refuses one that no day has" {
+    for (text, rate) in [("24:00:00:00", 1u32), ("01:00:00:25", 1), ("01:60:00:00", 1), ("01:00:00", 1), ("", 1), ("1:2:3:x", 1), ("001:00:00:00", 1)] {
+        assert timecode_parsed(text, rate).is_none()
+    }
+    assert timecode_parsed("1:2:3.4", 0) == .Some([1, 2, 3, 4])
+    // This number is dropped.
+    assert timecode_parsed("01:01:00;00", 2) == .Some([1, 1, 0, 2])
+}
+
+test "timecode choices go to the host, come back and are read on the ruler" {
+    let m = sync_fixture()
+    m.sync.on = true
+    on_sync(mut m, .Timecode { msg: .Use { on: true } })
+    on_sync(mut m, .Timecode { msg: .Rate { rate: 2 } })
+    assert m.effects.len() == 2 && m.effects[1].0 == SYNC_APPLY
+    let json = sync_config_json(m.sync)
+    assert json.contains("\"timecode\":true,\"rate\":2,\"start\":\"01:00:00;00\"")
+    let other = sync_fixture()
+    assert other.set_sync(2, std.bytes.of_str("{\"on\":true,\"timecode\":true,\"rate\":2,\"start\":\"10:00:00;00\"}"))
+    assert other.sync.shows_timecode() && other.sync.code.text_at(60.0) == "10:00:59;28" && other.sync.code.text_at(60.06) == "10:01:00;02"
+    assert !other.set_sync(2, std.bytes.of_str("{\"on\":true,\"timecode\":false,\"rate\":4,\"start\":\"10:00:00;00\"}"))
+    assert !other.set_sync(2, std.bytes.of_str("{\"on\":true,\"timecode\":false,\"rate\":1,\"start\":\"now\"}"))
+    assert other.sync.code.on && other.sync.code.rate == 2
+}
