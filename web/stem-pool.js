@@ -1,10 +1,27 @@
 // Does the stems of an export side by side, each worker with one stem at a time.
 
-/** A worker with the `scan` and `write` of `createRenderer`. Both fail if it dies. `sample` as in `exportStems`. */
-function openHand(song, sample, start) {
+/** A worker with the `scan` and `write` of `createRenderer`. Both fail if it dies or stops answering. `sample` as in `exportStems`. */
+function openHand(song, sample, start, timeoutMs = 60_000) {
   const worker = start()
   let job = null
+  let timer = null
+  let waiting = 0
+  const clear = () => {
+    if (timer !== null) {
+      clearTimeout(timer)
+      timer = null
+    }
+  }
+  const arm = () => {
+    clear()
+    if (!job || waiting > 0 || !(timeoutMs > 0)) return
+    const name = job.name
+    timer = setTimeout(() => {
+      fail(Error(`The stem worker for "${name}" stopped responding`))
+    }, timeoutMs)
+  }
   const settle = (how, value) => {
+    clear()
     const { [how]: settled } = job ?? {}
     job = null
     settled?.(value)
@@ -13,15 +30,28 @@ function openHand(song, sample, start) {
 
   worker.onmessage = ({ data }) => {
     if (!job) return
-    if (data.type === 'part') job.report(data.part)
-    else if (data.type === 'done') settle('resolve', data.value)
+    if (data.type === 'part') {
+      arm()
+      job.report(data.part)
+    } else if (data.type === 'done') settle('resolve', data.value)
     else if (data.type === 'failed') fail(Error(data.message))
-    else if (data.type === 'piece') job.put(data.data, data.at).then(() => worker.postMessage({ type: 'written' }), fail)
-    else if (data.type === 'need') {
+    else if (data.type === 'piece') {
+      waiting++
+      clear()
+      job.put(data.data, data.at).then(() => {
+        waiting--
+        worker.postMessage({ type: 'written' })
+        arm()
+      }, fail)
+    } else if (data.type === 'need') {
+      waiting++
+      clear()
       sample(data.id).then((found) => {
+        waiting--
         const channels = found?.channels.slice(0, 2)
         // The page made these copies for this export, so they can move on.
         worker.postMessage({ type: 'sample', id: data.id, sample: found && { rate: found.rate, channels } }, channels?.map(({ buffer }) => buffer) ?? [])
+        arm()
       }).catch(fail)
     }
   }
@@ -32,13 +62,18 @@ function openHand(song, sample, start) {
   worker.onmessageerror = () => fail(Error('A background task could not be read'))
 
   const ask = (message, report, put) => new Promise((resolve, reject) => {
-    job = { resolve, reject, report, put }
+    waiting = 0
+    job = { resolve, reject, report, put, name: message.stem?.track || 'a track' }
+    arm()
     worker.postMessage({ ...message, song }, [message.stem.words.buffer])
   })
   return {
     scan: (stem, report) => ask({ type: 'scan', stem }, report),
     write: (stem, as, report, put) => ask({ type: 'write', stem, as }, report, put),
-    stop: () => worker.terminate(),
+    stop() {
+      clear()
+      worker.terminate()
+    },
   }
 }
 
@@ -50,7 +85,7 @@ function openHand(song, sample, start) {
  * - `room()` is how many jobs to do at once and may change on the way. `budget` is how many bytes of audio all of them may
  *   hold together. A job that is larger is done when no other runs.
  */
-export function createPool({ song, here, sample, room, budget, start = () => new Worker(new URL('./stem-worker.js', import.meta.url), { type: 'module' }) }) {
+export function createPool({ song, here, sample, room, budget, timeoutMs = 60_000, start = () => new Worker(new URL('./stem-worker.js', import.meta.url), { type: 'module' }) }) {
   const waiting = []
   const idle = []
   const hands = new Set()
@@ -61,7 +96,7 @@ export function createPool({ song, here, sample, room, budget, start = () => new
 
   function open() {
     try {
-      const hand = openHand(song, sample, start)
+      const hand = openHand(song, sample, start, timeoutMs)
       hands.add(hand)
       return hand
     } catch (error) {

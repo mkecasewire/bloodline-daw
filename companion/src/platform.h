@@ -106,6 +106,8 @@ struct PluginWindowEvents {
 	std::function<bool (int& width, int& height)> resizing;
 	/** The window is on a screen with another scale. */
 	std::function<void (float scale)> rescaled;
+	/** The user pressed the space bar, and not to write in the plugin. Only Windows tells this so far. */
+	std::function<void (bool shift)> space;
 };
 struct PluginWindow {
 	/** Hidden at first. Null if there can be no windows. */

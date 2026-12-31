@@ -1,0 +1,19 @@
+namespace app;
+
+test "a file that is taken back does not stay chosen" {
+    let r = Rig.new()
+    let id = r.m.song.begin_sample("half", 8000.0, 1, 100) ?? 0
+    r.m.select_file(id, true)
+    r.m.preview_play(true)
+    assert r.m.drop_file(id)
+    assert r.m.preview.sample == 0 && !r.m.preview.playing
+    r.m.preview_play(true)
+    assert r.m.notice == "Select an audio file first."
+}
+
+test "a file that the song uses is not taken back" {
+    let r = Rig.new()
+    let id = r.m.song.project().clips[0].sample
+    r.m.select_file(id, true)
+    assert !r.m.drop_file(id) && r.m.preview.sample == id
+}
