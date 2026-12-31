@@ -138,6 +138,7 @@ last until you copy something else or close the page.
   while a key is held. Set **Damp** to **By hand** to silence notes on release, or **Ring on** to let
   them fade naturally.
 - **Voices** sings, from a quiet choir to a talking robot. See below.
+- **Bass line** plays one note at a time through a steep filter, for acid house and other sliding basses. See below.
 - **Transitions** fills a note with a sweep or drum roll.
 
 ## Lead into the next part with Transitions
@@ -231,7 +232,6 @@ The sounds are calculated, not recorded.
   for the reed, and narrow to wide for the brass. **Breath noise** adds the hiss of the air.
 - Under **Vibrato**, **Amount** begins after **Delay**, so short notes stay plain.
 - **Width** spreads the players of a section from side to side.
-- **Bass line** plays one note at a time through a steep filter, for acid house and other sliding basses. See below.
 
 ## Play chip sounds
 
@@ -406,7 +406,8 @@ for a built-in sound. **Tight kit** has shorter hits than **Studio kit**.
 
 Click the name of the kit for sixteen more: House, Deep house, Techno, Hard techno, Trap, Drill, Boom bap, Lo-fi,
 Drum and bass, Breaks, Garage, Disco, Eighties, Rock, Brushes and Percussion. Each has its own sounds with the
-same drums on the same pads, so a beat works on all of them. Percussion has hand drums, shakers and bells there.
+same drums on the same pads, so a beat works on all of them. Percussion has hand drums, shakers and bells there. Eight more kits have
+hand percussion, from **Conga and bongos** to **Claves and wood**. See [Play hand percussion](sound.md).
 
 - The kit is there at once, and one undo takes it back. Its sounds are made on your computer and join the pads
   one after another; no connection is needed. Below the pads you see how many are still being made.
@@ -533,7 +534,7 @@ piano, strings or a drum kit. The panel shows which keys play which recordings. 
 ## Use a VST3 instrument
 
 Choose **VST3 instrument…** in the list of kinds to play notes through a plugin on
-your Windows computer. See [VST3 plugins](plugins.md).
+your computer. It needs the companion app. See [VST3 plugins](plugins.md).
 
 ## Play a synth or drum machine on your desk
 

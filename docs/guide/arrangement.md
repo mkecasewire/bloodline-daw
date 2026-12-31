@@ -160,7 +160,7 @@ you move clips. **Insert silence here**, **Remove this time** and **Repeat this 
 ## Try another order of the parts
 
 Once your parts have names, right-click the numbered ruler and choose **Order of the parts…**. It is also under
-**Project › Play and write**. Each part is a block with its name, colour and length. What comes before the first name is
+**Play and write** in the project menu. Each part is a block with its name, colour and length. What comes before the first name is
 called **Start**.
 
 1. Drag a block to another place. Drag with **Ctrl** (**Cmd** on a Mac) or press **Copy** to have it twice, and press **Leave out** for a
