@@ -294,6 +294,22 @@ what you play, before any instrument. The clips keep all their notes.
 In the arrangement, held notes go on at most to the end of the track's last clip, and in the launcher to the end of their clip.
 Each round of a loop, or of a clip in the launcher, plays the same notes.
 
+## Keep a chord while you play on
+
+Open **FX** on an instrument track, press **+ Add** and choose **Notes: Hold**. Play a chord and let go: it goes on, and your hands
+are free to turn knobs or play a melody. It works for clips, the launcher and what you play. **Kind of hold** has three choices:
+
+- **Until next chord** keeps notes until you play new ones after you let go of all keys. While a key is still down, new
+  notes join the chord.
+- **Until pressed again** makes each key a switch: press it once to start its note and once more to end it.
+- **Fixed bass note** keeps nothing, but the **Bass note** sounds along as long as you hold any key.
+
+With **Only below**, one hand holds and the other plays freely. At **C3**, keys below C3 hold, and those from C3 up play as usual and
+leave the chord alone. At the top, every key holds.
+
+**Stop**, turning the effect off and choosing another track end all that is held. Changing **Kind of hold** does too. In the
+arrangement, held notes go on at most to the end of the track's last clip, and in the launcher to the end of their clip.
+
 ## Strum chords and play like a person
 
 Chords from a keyboard or the note editor start exactly together. **Human touch** spreads them like the strings of a guitar and makes

@@ -98,6 +98,7 @@ pub fn note_choice_name(setting: str, value: f64) -> Option<str> {
         "Every" => ["", "Every note", "Every 2nd", "Every 3rd", "Every 4th", "Every 5th", "Every 6th", "Every 7th", "Every 8th"]
         "At once" => ["Any number"]
         "Hold notes" => ["Off", "To next chord", "To new keys"]
+        "Kind of hold" => ["Until next chord", "Until pressed again", "Fixed bass note"]
         "Moves" => ["Up", "Down", "Both"]
         "Stroke" => ["Upwards", "Downwards", "In turn"]
         "Line 1" | "Line 2" | "Line 3" => ["As it is", "Upside down", "Half as fast"]
