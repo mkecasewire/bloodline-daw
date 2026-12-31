@@ -149,9 +149,9 @@ test('every colour of the interface comes from the theme', () => {
     if (!name.endsWith('.blood') || /^themes?\.blood$|_tests\.blood$/.test(name)) continue
     const stray = readFileSync(new URL(name, app), 'utf8').match(/0x[\da-f]{6}\b|Color\.(srgb|from_rgb)\(/i)
     assert.equal(stray, null, `app/${name} has a colour of its own: ${stray}. Put it in app/theme.blood and app/themes.blood.`)
-    // These two are dark enough for white text, so a thin bar in them is lost on black.
-    const thin = readFileSync(new URL(name, app), 'utf8').match(/block\(.*, [1-8]\.0, rgb\((ON|RED)\)\)/)
-    assert.equal(thin, null, `app/${name} has a thin bar in ${thin?.[1]}. Use LINK or SIGNAL.`)
+    // These two are dark enough for white text, so a thin bar or a border in them is lost on black.
+    const thin = readFileSync(new URL(name, app), 'utf8').match(/(?:block\(.*, [1-8]\.0, |border: \.Some\(|border_color: )rgb\((ON|RED)\)/)
+    assert.equal(thin, null, `app/${name} has a thin bar or a border in ${thin?.[1]}. Use LINK or SIGNAL.`)
     const rail = readFileSync(new URL(name, app), 'utf8').match(/, (\d+\.0), rgb\((RULE|SOFT_RULE|BUTTON_EDGE)\)\)\n *(if [^\n]*)?block\([^\n]*, \1, rgb\(LINK\)\)/)
     assert.equal(rail, null, `app/${name} has a bar on a rail in ${rail?.[2]}, which is too light in high contrast. Use BUTTON.`)
   }
