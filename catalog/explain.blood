@@ -140,6 +140,7 @@ pub fn explain_pair(kind: u32, across: u32, up: u32) -> Option<str> {
         KICK if up == across + 1 && (across == KICK_PITCH || across == KICK_PITCH + 2) => KICK_FALL_PAIR
         KICK if up == across + 1 && (across == KICK_SHAPE || across == KICK_SHAPE + 2) => KICK_LEVEL_PAIR
         EKEYS if (across, up) == (EK_GAP, EK_HEIGHT) => PICKUP_PAIR
+        PIANOFORTE if (across, up) == (PF_DISTANCE, PF_WIDTH) => MICROPHONES_PAIR
         CHIP if (across, up) == (CHIP_DECAY, CHIP_SUSTAIN) => NOTE_PAIR
         _ => ""
     }
@@ -172,6 +173,7 @@ priv const BRIGHT_STEP_PAIR: str = "Sideways, how long this step takes; up, how 
 priv const PITCH_STEP_PAIR: str = "Sideways, how long this step takes; up, how far the note is above its pitch at its end, and down, below it. Start on the line, where it is in tune."
 priv const KICK_FALL_PAIR: str = "One point of the falling pitch. Sideways, when it comes; up, how high the pitch still is. Start left and low for a snappy kick."
 priv const PICKUP_PAIR: str = "Sideways, how far the pickup is from the tip: left is close, for a stronger bark. Up and down, from its centre, for more of the octave. Start left of the middle, a little high."
+priv const MICROPHONES_PAIR: str = "One of the two microphones. Sideways, how far they are from the strings: further takes in more of the room; up and down, how far apart they are, for a wider sound. Start close, a little apart."
 priv const KICK_LEVEL_PAIR: str = "One point of the fading level. Sideways, when it comes; up, how loud the kick still is. Keep the first one high for a solid body."
 
 /// Words that people may type for a kind when they do not know its name, for the command search. All in small letters.
