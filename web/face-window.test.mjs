@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { facing } from './face-window.js'
+import { close, drag, facing, openFace, resized } from './face-window.js'
 
 test('each call of the window puts it in front and the song back, also after a fault', () => {
   const calls = []
@@ -17,4 +17,136 @@ test('each call of the window puts it in front and the song back, also after a f
   assert.deepEqual(calls, ['front 1', 'step', 'front 0', 'front 1', 'front 0'])
   assert.equal(own.open_surface(760, 400), 7n)
   assert.equal(own.app_revision, undefined)
+})
+
+test('every surface call gives the page back after an exception, and retired surfaces cannot act', () => {
+  const methods = ['step_surface', 'edit_surface', 'read_surface_controls', 'app_cursor', 'app_pointer', 'app_held', 'app_face_info', 'app_face_keys', 'app_face_action', 'app_face_waits']
+  let front = false, closed = 0
+  const own = facing({
+    ...Object.fromEntries(methods.map(name => [name, () => { assert.ok(front); throw Error(name) }])),
+    app_face_front(h, on) { front = !!on; return true },
+    app_face_close() { closed++ },
+  }, 1n, 1, false)
+  for (const method of methods) {
+    assert.throws(() => own[method](), new RegExp(method))
+    assert.equal(front, false)
+  }
+  own.close_surface()
+  own.close_surface()
+  assert.equal(closed, 1)
+  assert.equal(own.step_surface(), 0)
+})
+
+test('all corners keep the opposite point and proportions, and a drag can end outside', () => {
+  const start = { left: 300, top: 280, width: 800, height: 500 }
+  for (const corner of ['nw', 'ne', 'sw', 'se']) {
+    const west = corner.includes('w'), north = corner.includes('n')
+    const end = resized(start, corner, west ? -80 : 80, north ? -40 : 40, { width: 800, height: 400 }, 100, 2)
+    assert.deepEqual(end, { left: west ? 220 : 300, top: north ? 240 : 280, width: 880, height: 540 })
+  }
+  const node = new EventTarget()
+  node.setPointerCapture = id => assert.equal(id, 3)
+  const send = (name, pointerId = 3) => node.dispatchEvent(Object.assign(new Event(name), { pointerId }))
+  let moves = 0, ends = 0
+  drag(node, { pointerId: 3 }, () => moves++, () => ends++)
+  send('pointerup', 9)
+  send('pointermove')
+  send('lostpointercapture')
+  send('pointerup')
+  send('pointermove')
+  assert.deepEqual([moves, ends], [1, 1])
+})
+
+test('open, detach, return, detach, close and reopen, with no hidden-page frame needed for edits', t => {
+  let poll, attached, front, focused = 0, stops = 0, edits = 0, retired = 0
+  const pages = []
+  const setup = {
+    window: { open() {
+      const out = { location: { replace(url) { assert.equal(url, 'face.html') } }, close() { this.closed = true }, focus() { focused++ } }
+      pages.push(out)
+      return out
+    } },
+    document: {
+      activeElement: { isConnected: true, focus() { focused++ } },
+      createElement() { return { style: {}, remove() { attached = false }, contentWindow: { focus() { focused++ } } } },
+      body: { append() { attached = true } },
+    },
+    innerWidth: 1200, innerHeight: 800,
+  }
+  Object.assign(globalThis, setup)
+  t.after(() => { for (const key of Object.keys(setup)) delete globalThis[key] })
+  t.mock.method(globalThis, 'setInterval', work => { poll = work })
+  const x = {
+    memory: { buffer: new ArrayBuffer(512) }, blood_alloc: () => 8, blood_free() {},
+    app_face_front(h, on) { front = on; return true },
+    app_face_open: () => true, app_face_close() { retired++ },
+    app_face_size: () => (800 << 16) + 400, app_face_selected: () => 1, app_shortcuts: () => 0,
+    app_face_waits: () => !!front, app_face_keys: () => 5n,
+    app_face_info(h, ptr) {
+      const data = new TextEncoder().encode('1 5 3\nKick maker\nBright')
+      new Uint8Array(x.memory.buffer, ptr, data.length).set(data)
+      return data.length
+    },
+  }
+  const ui = { handle: 2n, exports: x, wake() {} }
+  function ready() {
+    const { app } = window.faceLink
+    assert.equal(app.open_surface(800, 400), 2n)
+    window.faceLink.ready({ listenFor() {}, close: app.close_surface }, {
+      title(name, sound) { assert.deepEqual([name, sound], ['Kick maker', 'Bright']) },
+      stopped() { stops++ }, keys(bits) { assert.equal(bits, 5n) },
+    })
+  }
+  openFace(ui, 1, { update() { edits++ } })
+  ready()
+  assert.ok(attached)
+  window.faceLink.wake()
+  window.faceLink.detach()
+  ready()
+  assert.ok(!attached)
+  window.faceLink.onFrame()
+  assert.equal(edits, 1)
+  openFace(ui, 1)
+  assert.equal(focused, 1)
+  window.faceLink.detach()
+  ready()
+  assert.ok(pages[0].closed && attached)
+  window.faceLink.detach()
+  ready()
+  pages[1].close()
+  poll()
+  assert.equal(window.faceLink, undefined)
+  assert.equal(retired, 4)
+  openFace(ui, 1)
+  ready()
+  window.faceLink.close('The song stopped')
+  assert.equal(stops, 1)
+  close()
+  assert.equal(retired, 5)
+})
+
+test('pinned face key switches the shared live route to A and restores selected B on release or close', t => {
+  Object.assign(globalThis, {
+    window: {}, innerWidth: 1200, innerHeight: 800,
+    document: { createElement: () => ({ style: {}, remove() {} }), body: { append() {} } },
+  })
+  t.after(() => { for (const key of ['window', 'document', 'innerWidth', 'innerHeight']) delete globalThis[key] })
+  const a = { id: 1, effects: [], layers: [], fingers: true }
+  const b = { id: 2, effects: ['Chord'], layers: [1], fingers: false }
+  let route = b
+  const x = {
+    app_face_selected: () => b.id, app_face_size: () => (900 << 16) + 520,
+    app_face_key(h, down) { route = down ? a : b; return true },
+  }
+  const played = []
+  openFace({ exports: x, handle: 1n, wake() {} }, a.id, { press: pitch => played.push([pitch, route]) })
+  const face = window.faceLink
+  face.pin()
+  face.play(60)
+  face.play(62)
+  face.play(null)
+  face.play(64)
+  face.close()
+  assert.deepEqual(played, [[60, a], [62, a], [null, b], [64, a], [null, b]])
+  assert.equal(route, b)
 })

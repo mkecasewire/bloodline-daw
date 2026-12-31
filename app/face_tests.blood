@@ -57,3 +57,40 @@ test "a window without its instrument says so and does not trap" {
     assert app_face_front(h, 1) && step_surface(h, 1, 0, 0, 0, 0, mut header) != 0
     assert close_surface(h)
 }
+
+test "a pinned face key takes its own note effects, layers and fingers until release" {
+    let h = open_surface(1280.0, 720.0, false)
+    let .Some(s) = std.hot.try_box_take<State>(h) else { assert false; return }
+    let a = s.model.song.add_track("Pinned") ?? 0
+    let b = s.model.song.add_track("Selected") ?? 0
+    let device = s.model.song.set_instrument(a, catalog.SYNTH) ?? 0
+    let _ = s.model.song.set_instrument(b, catalog.ORGAN)
+    let _ = s.model.song.add_effect(b, catalog.NOTE_CHORD, 0)
+    assert s.model.song.set_layer(a, .Some(session.Layer { of: b }))
+    s.model.track = .Some(b)
+    std.hot.box_put<State>(h, move s)
+    assert app_face_open(h, device, 900.0, 520.0, false)
+    let words = [0.0f64; 128]
+    assert app_live_track(h) == b && !app_live_fingers(h)
+    assert app_layers(h, mut words) == 6 && words[0] == a.to_f64() && app_note_effects(h, mut words) > 0
+    assert app_face_key(h, 1) && app_live_track(h) == a && app_live_fingers(h)
+    assert app_layers(h, mut words) == 0 && app_note_effects(h, mut words) == 0
+    assert app_face_key(h, 0) && app_live_track(h) == b && !app_live_fingers(h)
+    assert app_layers(h, mut words) == 6 && app_note_effects(h, mut words) > 0
+    assert app_face_key(h, 1) && app_face_close(h) && app_live_track(h) == b
+    assert close_surface(h)
+}
+
+test "the title of an instrument keeps More inside the window at every width, beside the button Window" {
+    let r = instrument_rig(catalog.SYNTH)
+    for w in [960.0f64, 1009.0, 1010.0, 1024.0, 1056.0, 1079.0, 1080.0, 1199.0, 1200.0, 1280.0] {
+        r.m.w = w
+        r.m.h = 720.0
+        r.s = ui.web.Surface.open<Msg>(w.to_f32(), 720.0, false)
+        r.redraw()
+        let more = r.controls("More")
+        assert more.len() == 1 && r.controls("Window").len() == 1 && r.controls("Remove instrument").len() == 1
+        let (x, _, cw, _) = more[0]
+        assert x + cw <= w
+    }
+}

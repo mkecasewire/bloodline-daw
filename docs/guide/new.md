@@ -268,6 +268,8 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Find and make sounds
 
+- **Play Electric keys.** Choose from sixteen sounds made with tines, reeds and plucked strings.
+  Drag the pickup closer, then play harder to hear the note bark. See [Choose an instrument](instruments.md).
 - **Play a piano that you can change.** Choose **Piano** on an instrument track. Eighteen sounds go from a concert grand to an old upright with felt,
   and the pedal lets the other strings ring along. Open the lid, sit further away or let it go out of tune. Read more in
   [Each instrument in detail](each-instrument.md).
@@ -737,6 +739,9 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
   of Hertz, for slow swirls and endless tunnels, or rings like a bell. See [Effects](effects.md).
 - **Chop, filter and pan in steps.** The effect **Step effect** plays a pattern of up to 32 steps that you draw. Each
   step has a level and can move the cutoff, the side, the pitch or an echo. See [Each effect in
+  detail](each-effect.md).
+- **Climb without an end.** The new effect **Endless** lets a sound, a filter or a phaser rise or fall for as long as you
+  like, in time with the song or by hand. Find it under **Split, buses and more** in **Effects**. See [Each effect in
   detail](each-effect.md).
 - **Let the music stop like a tape or a record.** The new effect **Stop and start** lets a track or the whole song run
   down and up again, runs back like a record pulled by hand, or stumbles in every bar. Find it under **Split, buses and
