@@ -283,7 +283,7 @@ Songs from before have 4 settings, or 13 with eight sliders; the count is what t
   calls `own_boxes`, so that copies get a box of their own. In the app, `with_twins` adds the clips of a closed box to a selection.
 - Clips and cells with the same `link` share their contents (`session/linked.blood`). An edit changes one clip as ever; `finish`
   compares the song with the one before and gives the other copies the same source, gain, level line, pitch and tempo. Code that
-  copies a clip sets `link: .None`; only pieces of a split clip keep it. An edit that moves the window of a clip together with
+  copies a clip sets `link: .None`; `use_recordings` frees several chosen clips from copies that were not chosen; only pieces of a split clip keep it. An edit that moves the window of a clip together with
   its notes must do so for all copies, as `make_room` does. A file whose links are wrong opens with independent clips.
 - `session/takes.blood` builds one take from several. Pieces belong together if they touch and have the same takes, so
   nothing more is saved. `play_take(track, take, from, to)` cuts, joins equal neighbours and sets crossfades of `TAKE_FADE_S`;
@@ -2842,6 +2842,14 @@ the project. Only Apply imports the new audio using `app_import_begin` and `app_
 `app_clip_replace` instead of `app_import_end`. The host stages the recording in storage on success
 and drops failed imports. `Session.replace_audio` changes the clip in one undo step. If the new range
 is longer, it clears space like `trim_end`. Other clips can still play the original recording.
+
+### A tool on several clips
+
+`app/tool_parts.blood` lets "Clean up…" and "Correct pitch…" work on several clips and on best takes. `choose_parts` lists the recordings of the
+clips. Each is worked on once: all of it if a clip has takes, else from 1 s before its first to 1 s after its last chosen clip. The request then has
+`part: { from, dur, name }`, and the worker gets that range as `offset` and `dur`. It must return audio of the same length. Before and After still
+play one clip, and messages begin with `name`. After Apply the app keeps each result of `app_clip_replace` and asks for the next recording. The last
+one calls `Session.use_recordings`, which moves all clips in one undo step. If a recording fails or a clip changed, the results are dropped.
 
 ## Templates
 

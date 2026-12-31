@@ -17,6 +17,9 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 - **Hear the ornaments of folk tunes and scores.** Grace notes, rolls, trills, mordents, turns, slides and tremolos are played when you
   import sheet music or a tune in ABC notation, and one click leaves them out. [Paste a tune in ABC notation…](app) Read more in
   [Files and formats](files.md).
+- **Clean up and tune a best take in one go.** **Correct pitch…**, **Clean up…** and **Cut out pauses…** work on all parts of a take, or on all
+  clips that you select, and your takes stay. **Clean up…** stays open for the next fault. [Clean up the clip…](app)
+  Read more in [Recording](recording.md).
 - **Use your VST3 plugins on a Mac or on Linux.** The Bloodline Companion can now be downloaded for macOS 11 or newer and for Ubuntu, Fedora and Arch
   too, and finds the plugins made for that system. Read how to open it the first time in [Plugins](plugins.md).
 - **Make a clean version for the radio.** Drag over a word and put silence, a tone, the word backwards, a dull version or the music alone
