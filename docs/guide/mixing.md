@@ -94,7 +94,8 @@ Lower **Mix** to keep the words clear. At zero you hear the original recording.
 Click **Off** to enable a send at 0 dB. In the full mixer, click its level
 for **Type its level**, **Reset to 0 dB** or **Remove**. In the small send
 panel, clicking an active send’s level removes it. Deleting a return removes
-its sends. In a short window, open the sends with the button showing their count.
+its sends. When an effects panel leaves little room, click **Sends…** or the send count on the strip.
+Right-click **Main** in the arrangement to open the volume slider’s menu.
 
 ## Let the kick duck the bass (sidechain)
 

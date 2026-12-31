@@ -86,6 +86,11 @@ export class Engine {
     return !!this.x.bl_sample_piece_ready(this.handle, id, piece)
   }
 
+  /** Whether a clip was silent because a piece was not there. */
+  missed() {
+    return !!this.x.bl_sample_missed(this.handle)
+  }
+
   /** Drops one piece of a paged sample to free memory. */
   dropPiece(id, piece) {
     return !!this.x.bl_sample_drop_piece(this.handle, id, piece)

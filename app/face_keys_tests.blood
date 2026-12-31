@@ -1,0 +1,128 @@
+namespace app;
+
+// The window of a new instrument of this kind, in front, at the size it is drawn for.
+priv fn keys_face_rig(kind: u32) -> Rig {
+    let r = instrument_rig(kind)
+    for i in 0..16u32 { if catalog.param(kind, i) is .Some(p) { r.m.song.set_device_param(edited(r), i, p.default) } }
+    let (w, h) = face_size(kind)
+    r.m.face.device = edited(r)
+    r.m.face.front = true
+    r.m.w = w
+    r.m.h = h
+    r.s = face_surface(w.to_f32(), h.to_f32(), false)
+    r.redraw()
+    r
+}
+
+test "every setting of the organ, the electric piano and the accordion is in their windows and takes both ends" {
+    for (kind, count) in [(catalog.ORGAN, 16u64), (catalog.PIANO, 5), (catalog.REEDBOX, 15)] {
+        let r = keys_face_rig(kind)
+        let (w, h) = face_size(kind)
+        for (x, y, cw, ch) in r.controls("") { assert x >= 0.0 && y >= 0.0 && x + cw <= w && y + ch <= h }
+        let seen: u64 = 0
+        for i in 0..16u32 {
+            let .Some(p) = catalog.param(kind, i) else { continue }
+            // These are switches and rows of choices.
+            if kind == catalog.ORGAN && i == catalog.ORGAN_SPEED || kind == catalog.REEDBOX && (i == catalog.REEDBOX_REGISTER || i == catalog.REEDBOX_WHEEL) { continue }
+            seen += 1
+            if kind == catalog.REEDBOX && (i == catalog.REEDBOX_BELLOWS || i == catalog.REEDBOX_DIP) {
+                // Two choices of the wheel have the names of these knobs, so the pointer turns them.
+                let (x, y, cw, _) = r.controls(p.name)[0]
+                r.drag(0, (x + cw / 2.0, y + 40.0), (x + cw / 2.0, y - 400.0))
+                assert turned_to(r, i) == p.max
+                r.drag(0, (x + cw / 2.0, y + 40.0), (x + cw / 2.0, y + 480.0))
+                assert turned_to(r, i) == p.min
+                continue
+            }
+            r.tab_to(p.name)
+            r.key(0, END_KEY)
+            assert turned_to(r, i) == p.max
+            r.tab_to(p.name)
+            r.key(0, HOME)
+            assert turned_to(r, i) == p.min
+        }
+        if kind == catalog.ORGAN {
+            r.press_button("Rotor speed")
+            assert turned_to(r, catalog.ORGAN_SPEED) == 1.0
+            r.press_button("Percussion on or off")
+            assert turned_to(r, 9) == 1.0
+            seen += 1
+        }
+        if kind == catalog.REEDBOX {
+            for i in 0..10u64 {
+                r.press_button(catalog.REEDBOX_REGISTERS[i])
+                assert turned_to(r, catalog.REEDBOX_REGISTER) == i.to_f64()
+            }
+            for (i, name) in [(0.0f64, "Vibrato"), (2.0, "Hands"), (3.0, "Bend down")] {
+                let all = r.controls(name)
+                // A knob has the name of the last choice.
+                let (x, y, cw, ch) = all[all.len() - 1]
+                r.click(0, x + cw / 2.0, y + ch / 2.0)
+                assert turned_to(r, catalog.REEDBOX_WHEEL) == i
+            }
+            seen += 2
+        }
+        assert seen == count
+    }
+}
+
+test "a drag in the windows of the keyboards changes the song in one undo step" {
+    for (kind, name, index, down) in [(catalog.ORGAN, "Drawbar 4′", 3u32, 60.0f64), (catalog.PIANO, "Hammer hardness", 0, -40.0), (catalog.REEDBOX, "Bellows", catalog.REEDBOX_BELLOWS, 40.0)] {
+        let r = keys_face_rig(kind)
+        let before = r.m.song.save()
+        let old = turned_to(r, index)
+        let (x, y, w, _) = r.controls(name)[0]
+        r.drag(0, (x + w / 2.0, y + 40.0), (x + w / 2.0, y + 40.0 + down))
+        assert turned_to(r, index) != old && turned_to(r, index) > old == (kind != catalog.REEDBOX)
+        assert r.m.song.undo() && r.m.song.save() == before
+    }
+}
+
+test "the registration of the organ can be typed in its window" {
+    let r = keys_face_rig(catalog.ORGAN)
+    r.press_button("Registration")
+    write_in(mut r, "88 8000 001")
+    assert r.m.registration(edited(r)) == "88 8000 001"
+}
+
+test "the speaker and the tine move in the window while a key sounds, and the bellows with the level" {
+    for kind in [catalog.ORGAN, catalog.PIANO] {
+        let r = keys_face_rig(kind)
+        if kind == catalog.ORGAN { r.m.song.set_device_param(edited(r), 12, 0.5) }
+        let .Some(d) = r.m.dock else { assert false; return }
+        // The panel of the song is closed.
+        r.m.dock = .None
+        r.m.picked = []
+        r.m.track = .Some(d.track)
+        r.m.turn_rotor(0.1)
+        assert !r.m.rotor.turns
+        r.m.live_play.held[60] = true
+        r.m.turn_rotor(0.1)
+        assert r.m.rotor.turns && r.m.rotor.at > 0.0 && r.m.rotor.device == d.device
+        // Without the window nothing asks for frames.
+        r.m.face.device = 0
+        r.m.turn_rotor(0.1)
+        assert !r.m.rotor.turns
+    }
+    let r = keys_face_rig(catalog.REEDBOX)
+    let .Some(x) = r.m.song.device(edited(r)) else { assert false; return }
+    let dev = x.to_owned()
+    let rest = reed_opening(r.m, dev)
+    let peaks = [0.0f32; 8]
+    peaks[2] = 1.0
+    r.m.meters(peaks)
+    assert reed_opening(r.m, dev) == 11 && rest == 2
+    r.m.rotor.still = true
+    assert reed_opening(r.m, dev) == rest
+}
+
+test "a knob in a window still shows its number while a motion moves it" {
+    let r = keys_face_rig(catalog.PIANO)
+    let of = r.m.setting_control(edited(r), catalog.PIANO_LEVEL)
+    r.m.song.set_device_param(edited(r), catalog.PIANO_LEVEL, 0.437)
+    assert r.m.song.set_motion(of, session.Motion { param: catalog.PIANO_LEVEL, shape: 0, beats: 4.0, depth: 0.1 })
+    r.redraw()
+    let bytes = Vec.filled(65536, 0u8)
+    let n = r.s.copy_text(mut bytes).to_u64()
+    assert std.text.from_utf8_slice(bytes[0..n])?.contains("0.437")
+}

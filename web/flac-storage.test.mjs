@@ -11,7 +11,9 @@ import {
   encodeFlacSample,
   sameFloatBits,
 } from './flac-storage.js'
+import { Engine } from './engine.js'
 import { openStore } from './store.js'
+import { createUploads } from './uploads.js'
 import { alloc, instantiate, lend } from './wasm.js'
 
 const engineModule = new WebAssembly.Module(await readFile(new URL('../dist/engine.wasm', import.meta.url)))
@@ -480,29 +482,6 @@ test('mixture of old raw entries (legacy numeric and v2) and new FLAC entries (s
   for (const { id } of await reopened.versions()) await reopened.deleteVersion(id)
   assert.equal(env.stores.samples.size, 0)
   reopened.close()
-})
-
-test('a part of a compressed recording is read without decoding all of it', async () => {
-  const sound = musicalPcm(100_000, { bits: 16 })
-  const { data, ...head } = compressAndVerify(engineX, sound)
-  const piece = 10_000
-  const samples = new Map([[1, { ...head, data }], [2, { ...head, bytes: data.byteLength, piece }]])
-  for (let at = 0; at < data.byteLength; at += piece) samples.set(asKey([2, 'flac', at]), data.slice(at, at + piece))
-  const env = fakeBrowser({ project: new Map([['current', song('long', [{ id: 1 }, { id: 2 }])]]), samples })
-  env.manualIdle = true
-  const flac = env.flac()
-  const asked = []
-  const s = await env.open({ ...flac, decode: (record) => (asked.push(record.frames), flac.decode(record)) })
-  for (const id of [1, 2]) {
-    assert.equal((await s.sampleInfo(id)).indexed, true)
-    for (const [from, count] of [[0, 5000], [4095, 2], [40_000, 9000], [98_000, 9000], [100_000, 10]]) {
-      asked.length = 0
-      const expected = { rate: 48000, channels: sound.channels.map((one) => one.slice(from, from + count)) }
-      assert.ok(sameFloatBits(await s.sampleRange(id, from, count), expected), `${id} from ${from}`)
-      assert.ok(asked[0] <= count + 2 * 4096, `${asked[0]} frames were decoded for ${count}`)
-    }
-  }
-  s.close()
 })
 
 test('multi-piece raw sample swaps atomically to FLAC and removes all raw piece keys', async () => {
@@ -1302,4 +1281,76 @@ test('several songs: each compresses its own audio, and a copy, a backup and a d
   const broken = await env.open({ ...env.flac(), decode: async () => { throw Error('damaged') } })
   const { samples, missing } = await broken.wholeSong(3)
   assert.deepEqual([samples.size, missing], [0, 1])
+})
+
+test('a part of a packed recording is read without the rest, across blocks and stored pieces', async () => {
+  const source = musicalPcm(50000, { bits: 24 })
+  const { data, ...head } = compressAndVerify(engineX, source)
+  const old = compressAndVerify(engineX, musicalPcm(9000))
+  delete old.frameSizes
+  const piece = 4000
+  const samples = new Map([[1, { ...head, data }], [2, { ...head, bytes: data.length, piece }], [3, old]])
+  for (let at = 0; at < data.length; at += piece) samples.set(asKey([2, 'flac', at]), data.slice(at, at + piece))
+  const env = fakeBrowser({ project: new Map([['current', song('packed', [{ id: 1 }, { id: 2 }, { id: 3 }])]]), samples })
+  env.manualIdle = true
+  const s = await env.open()
+  for (const id of [1, 2]) {
+    assert.deepEqual((await s.sampleInfo(id)).ranged, true)
+    for (const [from, count] of [[0, 10], [4090, 12], [20000, 9000], [49990, 100], [50000, 5], [4096, 4096]]) {
+      const got = await s.sampleRange(id, from, count)
+      got.channels.forEach((channel, side) => assert.deepEqual(channel, source.channels[side].slice(from, from + count)))
+    }
+  }
+  env.readCount = 0
+  await s.sampleRange(2, 30000, 100)
+  assert.ok(env.readCount <= 1 + Math.ceil(data.length / 12 / piece) + 1, `${env.readCount} reads`)
+  // One without a list of its blocks is unpacked whole, as before.
+  assert.equal((await s.sampleInfo(3)).ranged, undefined)
+  assert.equal((await s.sampleRange(3, 5, 7)).channels[0].length, 7)
+  const kept = s.borrow([1])
+  assert.equal((await kept.info(1)).ranged, true)
+  assert.deepEqual((await kept.range(1, 9, 3)).channels[1], source.channels[1].slice(9, 12))
+  kept.done()
+  s.close()
+})
+
+test('a packed hour takes less than 100 MB in the engine while it plays', async () => {
+  const rate = 8000
+  const frames = 3600 * rate
+  const sound = { rate, channels: [0, 1].map((side) => Float32Array.from({ length: frames }, (_, i) => ((i * (side + 3)) % 251) / 32768)) }
+  const record = encodeFlacSample(engineX, sound, { bits: 16, scale: 'pow2' })
+  const s = await fakeBrowser({ project: new Map([['current', song('hour', [{ id: 1 }])]]), samples: new Map([[1, record]]) }).open()
+  const engine = new Engine(engineModule, rate)
+  let now = 0
+  const uploads = createUploads({
+    load: () => assert.fail('read whole'),
+    info: s.sampleInfo,
+    readRange: s.sampleRange,
+    readers: 2,
+    playhead: () => now,
+    makeRoom() {},
+    async request({ type, id, piece, at, parts, channels, frames: length, pieceFrames }) {
+      if (type === 'beginPaged') return { ok: engine.beginPaged(id, channels, length, pieceFrames) }
+      if (type === 'writePiece') return { ok: engine.writePiece(id, piece, at, parts) }
+      return { ok: type === 'readyPiece' ? engine.readyPiece(id, piece) : engine.dropPiece(id, piece) }
+    },
+  })
+  const plan = Float64Array.from([2, 120, 4, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 1, 1, 1, 0, 0, 0, 0, 1, 1, 0, 1, 0, 1, 0, 1, 0, 0, 3600, 1, 0, 0, 1, 0])
+  assert.equal(engine.plan(plan), 0)
+  uploads.want(new Map([[1, [{ start: 0, offset: 0, dur: 3600, speed: 1 }]]]), (error) => { throw error })
+  // Each stretch lies further on than the pieces that are kept.
+  for (now = 0; now < 3600; now += 60) {
+    uploads.advance(true)
+    for (let i = 0; i < 12; i++) await new Promise((resolve) => setTimeout(resolve, 0))
+  }
+  now = 3000
+  uploads.advance(true)
+  await new Promise((resolve) => setTimeout(resolve, 100))
+  engine.x.bl_play(engine.handle, now)
+  engine.render(1000)
+  const from = now * rate
+  assert.ok(engine.left.slice(500).every((x, i) => Math.abs(x - sound.channels[0][from + 500 + i]) < 1e-6))
+  assert.ok(!engine.missed())
+  assert.ok(engine.x.memory.buffer.byteLength < 100e6, `${engine.x.memory.buffer.byteLength} bytes`)
+  s.close()
 })

@@ -154,7 +154,10 @@ export function openSinging({ ui, store, track, input, context, current, transpo
   addEventListener('pagehide', close)
   panel.querySelector('button').onclick = close
   panel.onkeydown = event => { if (event.key === 'Escape') close() }
+  // Space must go on starting the song. A dialog takes the focus, and Space would press Close.
+  const keys = document.activeElement
   panel.show()
+  keys?.focus()
   if (!guides.length) {
     status.textContent = 'Add a track with notes or a clip with a melody first.'
     picker.disabled = true
