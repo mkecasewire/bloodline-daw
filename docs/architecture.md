@@ -2274,6 +2274,9 @@ arrangement, by its button or the G key, and closes the mixer.
 - `Grid.picked` holds several chosen cells by the ids of their rows and tracks. They count only while the cursor is on one of them
   (`Grid.several`). `app/several_cells.blood` changes them: `each_cell` does something to each as one undo step, `chosen_clips` gives their
   clips, and `Session.fill_cells` pastes a block from the cells as they were before. The panels show the values of `lead_place`.
+  A drag of one moves all (`drop_chosen`, `Session.move_cells`) or none. `type_in_cells` sets a typed value in all or in none.
+- A finger held on a cell sets `Grid.choosing`: until the cursor leaves the chosen cells, taps add others. `Grid.finger` tells it from the
+  right button of a mouse, which opens the menu.
 - The number keys begin at `Launcher.pad_row`, like the pads. Shift with Up or Down launches a row, so choosing cells upwards takes Ctrl+Shift.
 - `app/capture.blood` writes down the launches that the engine accepted, with the frame and the beat of the switch. A launch
   drops what its tracks still waited for from the frame it was asked on, as in the engine. At the end the rest becomes
