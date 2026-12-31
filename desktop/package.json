@@ -1,0 +1,17 @@
+{
+  "name": "bloodline",
+  "productName": "Bloodline",
+  "version": "0.1.0",
+  "description": "Record, arrange and mix music",
+  "author": "Bloodline",
+  "license": "MIT",
+  "private": true,
+  "main": "main.cjs",
+  "scripts": {
+    "start": "electron .",
+    "check": "electron check.cjs"
+  },
+  "devDependencies": {
+    "electron": "45.8.3"
+  }
+}

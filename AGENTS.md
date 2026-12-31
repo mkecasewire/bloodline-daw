@@ -53,6 +53,7 @@ Run only what your change can break, once, when the work is finished. This table
 | words, documents, pictures | nothing; for `docs/guide/` `node --test tools/guide.test.mjs` |
 | a Blood package | `blood check && blood lint x/ && blood test x/`, naming only that package |
 | `web/x.js` | `node --test web/x.test.mjs` |
+| `desktop/` | also `npm run check` in `desktop/`, after `npm ci` and `node tools/build.mjs` (one minute) |
 | the engine or its exports | also `node tools/build.mjs engine && node tools/engine_smoke.mjs` |
 | how something existing sounds | also `node tools/sound_check.mjs` |
 | a built-in sound, kit or ready chain | also `node tools/sound_levels.mjs` (a minute); `--write` first for a new sound, which sets its level |
@@ -154,7 +155,7 @@ in the pull request. Non-finite values and length changes fail the comparison. A
 - **Stay in your lane.** Change only the files your task names. If the contract is wrong, say so in the pull request
   instead of quietly working around it.
 - **The smallest change that fully solves it.** No unused options, layers or speculative features. JavaScript has no
-  dependencies and no bundler.
+  dependencies and no bundler; only `desktop/` has its own, named in [docs/design/desktop.md](docs/design/desktop.md).
 - **Bug fixes come with a test that fails without the fix.** Tests check results a caller can see. Do not loosen or delete
   a test to make it pass.
 - **Never trap in a wasm export.** Bad input returns a failure value: a trap in the audio thread silences the app.
