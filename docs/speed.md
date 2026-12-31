@@ -91,3 +91,22 @@ of its functions, and counting what is left over without a reader.
 - An `app.wasm` with the nine readers emptied is 8% smaller, both as it is and compressed. The first start took 534 ms instead of 539 ms, the
   middle of five each, with the files on the same computer. Single starts differed by more than 100 ms.
 - What turns the result of a reader into a song, and the previews, lie in `app/` and use the session. They would not move along.
+
+## Small or fast
+
+On 31 December 2026 the app was built with `--opt s` for some hours. That made `app.wasm` smaller, but its work for each frame grew
+by 20 to 40%, because small functions are then called instead of copied in, most of them in Blood's own UI library. So it has
+`--opt 2` again. The medians of five runs by turns in Node with the song of `tools/large_song.mjs`, app.wasm alone, on the
+computer above without other work:
+
+| Work of one frame | 2f4bde85 (04:45 UTC) | Main, `--opt s` | Main, `--opt 2` |
+|---|---:|---:|---:|
+| Playing | 3.44 ms | 4.47 ms | 4.10 ms |
+| Scrolling along | 3.96 ms | 5.44 ms | 4.29 ms |
+| Zooming | 3.01 ms | 4.17 ms | 3.65 ms |
+| Dragging a clip | 3.53 ms | 4.32 ms | 3.49 ms |
+| Mixer while playing | 2.62 ms | 3.11 ms | 2.58 ms |
+| Dragging a fader | 5.22 ms | 6.84 ms | 5.30 ms |
+| `app.wasm`, compressed | 5.52 MB | 4.93 MB | 6.03 MB |
+
+`--opt 1` is larger still (6.20 MB), and `--opt s --lto full` saves nothing (4.90 MB).

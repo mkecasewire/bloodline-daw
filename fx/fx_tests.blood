@@ -12,6 +12,7 @@ priv fn device(kind: u32, rate: f32, settings: [(u64, f64)]) -> Device {
         let .Some(ir) = move convolve.prepare(rate, [[0.5]], request) else { return panic_device() }
         assert d.install_room(move ir)
     }
+    if kind == AMPCAP { amp_capture_give(mut d, 1, amp_capture_words(48_000)) }
     d
 }
 priv fn panic_device() -> Device {
@@ -129,6 +130,7 @@ priv fn lively(kind: u32) -> Vec<(u64, f64)> {
         catalog.BODY => [(0, 5.0), (2, 75.0), (5, 2.0)]
         catalog.STRIP => [(catalog.STRIP_CUT, 60.0), (catalog.STRIP_GATE, -30.0), (catalog.STRIP_SQUEEZE, 60.0), (3, 6.0), (4, -4.0), (5, 3.0), (6, 5.0), (catalog.STRIP_WARMTH, 60.0), (catalog.STRIP_LEVEL, 2.0), (catalog.STRIP_MIX, 80.0)]
         catalog.TAPS => [(catalog.TAPS_SPAN.to_u64(), 0.0), (catalog.TAPS_GRID.to_u64(), 6.0), (catalog.TAPS_TIMES.to_u64(), 1.0), (catalog.TAPS_TIMES.to_u64() + 1, 2.5), (catalog.TAPS_TIMES.to_u64() + 2, 4.0), (catalog.TAPS_TIMES.to_u64() + 3, 5.5), (catalog.TAPS_TIMES.to_u64() + 4, 7.0), (catalog.TAPS_ROUND.to_u64(), 60.0), (catalog.TAPS_MIX.to_u64(), 60.0)]
+        catalog.AMPCAP => [(catalog.AMPCAP_INPUT, 6.0), (catalog.AMPCAP_LOW, 4.0), (2, -3.0), (3, 5.0), (catalog.AMPCAP_GATE, -40.0), (catalog.AMPCAP_OUTPUT, -3.0), (catalog.AMPCAP_MIX, 80.0)]
         catalog.VOLUME_SHAPE => [(catalog.VSHAPE_EVERY.to_u64(), 0.0), (catalog.VSHAPE_CURVE.to_u64(), 7.0), (catalog.VSHAPE_PART.to_u64(), 2.0)]
         catalog.VOWEL => [(catalog.VOW_MOVEMENT.to_u64(), 1.0), (catalog.VOW_TIME.to_u64(), 4.0), (catalog.VOW_DRIVE.to_u64(), 30.0), (catalog.VOW_MIX.to_u64(), 80.0)]
         catalog.LIVE_TUNE => [(0, 9.0), (1, 0.0), (2, 0.0), (5, 20.0), (6, 3.0), (7, 80.0)]
@@ -228,6 +230,7 @@ test "the kinds and their parameters keep their numbers" {
         "51 Around the head: Direction °, Height °, Distance m, Room %, Turn, In time, Every, Speed Hz, For speakers, Mix %",
         "52 Drawn echoes: Pattern, Grid, Round again %, Mix %, ${std.text.join(echoes, ", ")}",
         "55 Split: Split by, Branches, Border 1 Hz, Border 2 Hz, Border 3 Hz, ${std.text.join(branches, ", ")}",
+        "56 Amp capture: Input dB, Low dB, Middle dB, High dB, Gate below dB, Output dB, Mix %",
     ]
     assert KINDS.len() == want.len()
     for i in 0..KINDS.len() {
@@ -479,6 +482,8 @@ test "neutral settings return the input unchanged" {
             assert d.latency() == 10_240
         } else if kind == SOFTEN {
             assert d.latency() == 2560
+        } else if kind == AMPCAP {
+            assert d.latency() == 40
         } else {
             assert d.latency() == 0
         }
@@ -607,6 +612,8 @@ priv fn bound(kind: u32) -> f32 {
         catalog.SPECTRAL => 12.0
         // Four bands of +12 dB side by side, +18 dB of level and what the compressor makes up.
         catalog.STRIP => 6000.0
+        // The network gives at most 2.1; three bands of +12 dB and +20 dB of output.
+        catalog.AMPCAP => 1400.0
         // Four ways at once, and all-pass filters that gather noise into peaks.
         catalog.SURROUND_WIDTH => 14.0
         // Four copies at +12 dB, panned to one side.
@@ -667,6 +674,8 @@ priv fn rest_seconds(kind: u32, values: [f64]) -> f64 {
         catalog.AROUND => 0.4
         // The low cut at 20 Hz.
         catalog.STRIP => 0.6
+        // What takes the constant part away works at 5 Hz.
+        catalog.AMPCAP => 1.2
         // The filter at 20 Hz.
         catalog.WARMTH => 0.4
         // The delay and the fade of a held moment at 8 kHz, then 120 dB of blur.
@@ -771,6 +780,7 @@ test "long random movement stays bounded: steady level" (seed: u64) { wander(LEV
 test "long random movement stays bounded: around the head" (seed: u64) { wander(AROUND, seed) }
 test "long random movement stays bounded: channel strip" (seed: u64) { wander(STRIP, seed) }
 test "long random movement stays bounded: drawn echoes" (seed: u64) { wander(TAPS, seed) }
+test "long random movement stays bounded: amp capture" (seed: u64) { wander(AMPCAP, seed) }
 test "long random movement stays bounded: width" (seed: u64) { wander(SURROUND_WIDTH, seed) }
 test "long random movement stays bounded: split" (seed: u64) { wander(SPLIT, seed) }
 
@@ -1007,7 +1017,7 @@ test "catalog effect limits and defaults agree with what the device accepts and 
     let input = noise(24000, 0.8, 17)
     for kind in catalog.EFFECTS {
         assert catalog.is_effect(kind) && !catalog.is_instrument(kind)
-        assert catalog.sample_count(kind) == if kind == ROOM { 1 } else { 0 }
+        assert catalog.sample_count(kind) == if kind == ROOM || kind == AMPCAP { 1 } else { 0 }
         let list = catalog.params(kind)
         assert list.len() == catalog.param_count(kind).to_u64()
         let fresh = device(kind, RATE, [])

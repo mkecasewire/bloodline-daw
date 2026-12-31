@@ -61,7 +61,7 @@ test "another instrument within a track makes another track, once" {
     assert clips(r) == "0:0+4 1:0+4"
 }
 
-test "markers name parts of the song, and lyrics go beside it once" {
+test "markers name parts of the song, and lyrics of a Guitar Pro file go beside it once" {
     let song = midi.Song {
         tracks: [gm("Voice", 0, 53, run(4))]
         markers: [midi.Text { beat: 0.0, text: "Verse" }, midi.Text { beat: 2.0, text: " " }, midi.Text { beat: 4.0, text: "Chorus" }, midi.Text { beat: 4.0, text: "Again" }]
@@ -69,18 +69,18 @@ test "markers name parts of the song, and lyrics go beside it once" {
     }
     let r = Rig.empty()
     assert r.m.song.set_notepad("Mine")
-    assert r.m.import_midi("words", file_of(song), -1.0, -1.0)
+    assert place_read_song(mut r.m, "words", song.clone(), [], -1.0, -1.0)
     assert ["${x.name}@${short_number(x.beat, 1)}" for x in r.m.song.project().markers] == ["Verse@0", "Chorus@4"]
     assert r.m.notice.contains("Left out: 1 marker without room")
     assert r.m.song.notepad() == "Mine\n\nHello you\n\nthere"
-    assert r.m.import_midi("words", file_of(song), at(8.0), 400.0) && r.m.song.notepad() == "Mine\n\nHello you\n\nthere"
+    assert place_read_song(mut r.m, "words", song.clone(), [], at(8.0), 400.0) && r.m.song.notepad() == "Mine\n\nHello you\n\nthere"
 
     // Whole words without a single space, and more than fits.
     song.lyrics = [midi.Text { beat: 0.0, text: "so" }, midi.Text { beat: 1.0, text: "long-" }, midi.Text { beat: 1.0, text: "ing" }]
     assert lyrics_of(song) == "so long-ing"
     song.lyrics = [midi.Text { beat: i.to_f64(), text: "0123456789 " } for i in 0..2000u64]
     let old = r.m.song.notepad()
-    assert r.m.import_midi("long", file_of(song), -1.0, -1.0) && r.m.notice.contains("lyrics that are too long") && r.m.song.notepad() == old
+    assert place_read_song(mut r.m, "long", song.clone(), [], -1.0, -1.0) && r.m.notice.contains("lyrics that are too long") && r.m.song.notepad() == old
 }
 
 priv fn sf_place(presets: [(u16, u16)], program: u8, bank: u8, drums: bool) -> Option<u64> {

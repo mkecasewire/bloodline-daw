@@ -736,9 +736,9 @@ pub fn draw_effects(mut v: ui.View<Msg>, m: Model) {
                     draw_effect_meters(mut v, m, d)
                     v.row("end", ui.Box { w: .Hug, h: .Fill, align: .Center, gap: 14.0 }) { mut v =>
                         if d.instrument { panel_keys_button(mut v, m, d) }
-                        // A narrow window has no room for it. The command search still has it.
-                        if d.instrument && m.w - m.column_w() >= m.instrument_row_w(d) { copy_sound_button(mut v, m, d) }
+                        if d.instrument && m.copy_button_fits(d) { copy_sound_button(mut v, m, d) }
                         draw_compare(mut v, m, d)
+                        draw_bend_button(mut v, m, d)
                         draw_add_layer(mut v, m, d)
                         button(mut v, "close", "Close", .Plain, 64.0, 23.0, false, Msg.CloseEffects)
                     }
@@ -889,6 +889,10 @@ priv fn draw_editor(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device) {
         if x.kind == catalog.LIVE_TUNE { tune_title(mut v, m, x) }
         if x.kind == catalog.NOTE_CANON { line(mut v, "rests", m.canon_hint(d.track, m.heard(x)), 11.0, 0, TEXT) }
         if x.kind == catalog.ROOM { room_title(mut v, m, x) }
+        if x.kind == catalog.AMPCAP {
+            button(mut v, "choose_capture", "Choose capture", .Plain, 112.0, 23.0, false, Msg.ChooseCapture)
+            v.describe(0, "Choose a .nam file. You can also drop it on this panel.")
+        }
         if x.kind == catalog.LIVE_CLEAN { draw_learning(mut v, m, x) }
         if x.kind == catalog.RESONATORS { resonators_title(mut v, m, x) }
         if x.kind == catalog.PITCHER && x.notes_from() == .Nowhere && x.params[catalog.PITCHER_IN_KEY] != 0.0 && m.song.song_key() is .Some(k)
@@ -924,6 +928,7 @@ priv fn draw_editor(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device) {
         if !wide { effect_sound(mut v, m, x) }
     }
     if x.kind == session.PLUGIN { draw_plugin(mut v, m, x); return }
+    if x.kind == catalog.AMPCAP { capture_line(mut v, m, x) }
     draw_fields(mut v, m, d, x)
     if x.kind == catalog.ROOM && x.on {
         let warning = room_warning(m)
@@ -1213,9 +1218,7 @@ priv fn draw_setting(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u3
                     }
                 }
             }
-            v.on_input(|move e| {
-                if e.kind is .Down { button: .Right, .. } { pointer(m, e, .Setting { id, index, strip: false }) } else { .Pass }
-            })
+            v.on_input(|move e| { heed(m, e, .Setting { id, index }) })
             return
         }
         let ink = if idle || waits { OFF_TEXT } else if led || motion.is_some() { LINK } else { TEXT }
