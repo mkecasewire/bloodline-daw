@@ -99,6 +99,16 @@ test('everything is painted when the rest of the page may differ', () => {
   assert.deepEqual(changes.next(frame(wave), ['a', 'a'], 1000, 500, 1), [null, null], 'a canvas that was lost')
 })
 
+test('a change right after a frame that was painted whole again is seen', () => {
+  const changes = createChanges()
+  const box = (x) => frame([[x, 0, 9, 9]])
+  for (const x of [0, 20]) changes.next(box(x), ['a', 'a'], 1000, 500, 1)
+  // A picture has arrived.
+  changes.forget()
+  changes.next(box(20), ['a', 'a'], 1000, 500, 1)
+  assert.deepEqual(changes.next(box(40), ['a', 'a'], 1000, 500, 1)[0], [[20, 0, 29, 9], [40, 0, 49, 9]])
+})
+
 test('a part holds only what reaches into it', () => {
   const changes = createChanges()
   const whole = frame([[0, 0, 9, 9], [50, 0, 9, 9], [500, 0, 9, 9, 1, 0x4000]], [[0, 0, 9, 9, 'a'], [50, 0, 9, 9, 'b']],
