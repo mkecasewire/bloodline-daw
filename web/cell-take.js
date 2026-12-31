@@ -63,20 +63,49 @@ export function createCellTake({ audio, recorder, delay, liveTake, app, importSa
       return { frame, latency, beat: at / mine.beat }
     }
     const orders = [...adding.map(({ track, adds }) => ['go', adds, track]), ...stopping.map((id) => ['stop', id, id])]
-    // The cells first: at rest only they start the song. They go out together, so that all begin on one line.
-    const together = Math.max(1, adding.length)
-    const send = async ([action, id, track]) => {
-      const answer = await launch(mine, action, id, grid, Infinity, at)
-      if (!answer.code) mine.waiting.push([track, answer.seq])
-      return answer
-    }
-    const firsts = await Promise.all(orders.slice(0, together).map(send))
-    if (firsts.some(({ code }) => code)) {
+    // Send Go and Stop together in one block so they cannot land on different bars.
+    const cancelWaiting = () => {
       if (!mine.cancelled && !mine.halted) for (const [id, expected] of mine.waiting) audio.launch({ action: 'cancel', id, expected })
-      throw Error(mine.cancelled || mine.halted ? '' : 'The launcher could not start the recording. Try again.')
+      mine.waiting = []
     }
-    await Promise.all(orders.slice(together).map(send))
-    return firsts[0]
+    for (;;) {
+      const list = orders.map(([action, id]) => ({ action, id, grid, at }))
+      const answers = audio.launchAll
+        ? await audio.launchAll(list)
+        : await Promise.all(list.map((asked) => audio.launch(asked)))
+      const accepted = []
+      let retry = false
+      let failed = false
+      let first = null
+      for (let i = 0; i < orders.length; i++) {
+        const [action, id, track] = orders[i]
+        const answer = answers[i]
+        if (!answer.code) {
+          accepted.push([action, id, track, answer])
+          if (action === 'go') {
+            if (!first) first = answer
+            else if (answer.frame !== first.frame) failed = true
+          }
+        } else if (AGAIN.includes(answer.code) && !mine.halted && !mine.cancelled) {
+          retry = true
+        } else {
+          failed = true
+        }
+      }
+      if (!failed && !retry) {
+        for (const [action, id, track, answer] of accepted) {
+          app.accepted(action, id, answer)
+          mine.waiting.push([track, answer.seq])
+        }
+        return first ?? accepted[0][3]
+      }
+      for (const [, , track, answer] of accepted) mine.waiting.push([track, answer.seq])
+      cancelWaiting()
+      if (failed || mine.halted || mine.cancelled) {
+        throw Error(mine.cancelled || mine.halted ? '' : 'The launcher could not start the recording. Try again.')
+      }
+      await wait(RETRY_MS)
+    }
   }
 
   async function begin() {

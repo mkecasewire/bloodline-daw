@@ -128,7 +128,6 @@ fn CellTake.note_tracks(t: CellTake) -> Vec<u32> { [h.at.track for h in t.hands]
 pub fn Model.undo_cell_take(mut m: Model) -> bool {
     if !(m.cell_take.stage is .Running) || !m.cell_take.hands.view_of().any({ h => h.adds && !(h.played.is_empty() && h.turned.is_empty()) }) { return false }
     for h in mut m.cell_take.hands {
-        if !h.adds { continue }
         h.discarded = true
         h.turned.clear()
         h.played.clear()
@@ -384,7 +383,7 @@ pub fn Model.cell_loop(mut m: Model, samples: [u32], seconds: f64) -> Vec<u32> {
     let placed = made.len()
     let dur = std.f64.round(seconds * m.cell_take.bpm / 60.0 * 1000.0) / 1000.0
     for i in 0..m.cell_take.hands.len() {
-        if m.cell_take.hands[i].adds { continue }
+        if m.cell_take.hands[i].adds || m.cell_take.hands[i].discarded { continue }
         let at = m.cell_take.hands[i].at
         m.cell_take.hands[i].dur = dur
         let xs = taken_notes(m, m.cell_take.hands[i], dur, false)
@@ -395,7 +394,7 @@ pub fn Model.cell_loop(mut m: Model, samples: [u32], seconds: f64) -> Vec<u32> {
             made.push(id)
         }
     }
-    for i in 0..m.cell_take.hands.len() { m.keep_cell_wheels(i) }
+    for i in 0..m.cell_take.hands.len() { if !m.cell_take.hands[i].discarded { m.keep_cell_wheels(i) } }
     m.cell_take.made = made.clone()
     if placed < sounds.len() { m.notice = "Not every recording found a cell. You find them under Project audio." }
     made
@@ -422,6 +421,7 @@ pub fn Model.cell_done(mut m: Model) -> bool {
     if stage is .Ending || (stage is .Running && m.cell_take.hands.view_of().any({ h => h.adds })) {
         if stage is .Running { m.song.begin() }
         for i in 0..m.cell_take.hands.len() {
+            if m.cell_take.hands[i].discarded { continue }
             if m.cell_take.hands[i].adds { m.keep_added(i) }
             else if m.cell_take.hands[i].clip != 0 {
                 let xs = taken_notes(m, m.cell_take.hands[i], m.cell_take.hands[i].dur, true)

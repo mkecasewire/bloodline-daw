@@ -65,6 +65,7 @@ function stage({ request = {}, played = () => 0, answers, lost, gaps } = {}) {
     send({ type: 'plan', words: Float64Array.from(now) })
   }
   const held = []
+  const batches = []
   const audio = {
     sampleRate: () => RATE,
     launch({ action, id, grid = 'now', at = 0, expected = 0 }) {
@@ -76,6 +77,10 @@ function stage({ request = {}, played = () => 0, answers, lost, gaps } = {}) {
         asked.set(mine, ({ code, frame, beat, latency }) => resolve({ code, frame, beat, latency, seq: mine }))
         send({ type: 'launch', seq: mine, action: ACTIONS[action], id, expected, grid: GRIDS[grid], at })
       })
+    },
+    launchAll(list) {
+      batches.push(list.map(({ action, id }) => [action, id]))
+      return Promise.all(list.map((asked) => audio.launch(asked)))
     },
     count: async (at, beats) => (log.push(['count', at, beats]), { frame: currentFrame + beats * (RATE / 2), latency: 0 }),
     patch(id, at, channels) {
@@ -143,6 +148,7 @@ function stage({ request = {}, played = () => 0, answers, lost, gaps } = {}) {
   return {
     take,
     log,
+    batches,
     out,
     reports,
     states,
@@ -296,6 +302,7 @@ test('two keyboards begin and end together, and one of them can add to a cell wh
   const mixed = stage({ request: { sounds: 0, keys: 1, adds: 20, joined: 1, more: [2, 0, 0] }, answers: ready })
   mixed.take.begin()
   await mixed.to(BAR + RATE)
+  assert.deepEqual(mixed.batches, [[['go', 20], ['stop', 2]]])
   assert.deepEqual(mixed.log.filter(([name]) => name === 'stop' || name === 'go' || name === 'began'), [['go', 20], ['stop', 2], ['began', false]])
   mixed.take.finish()
   await mixed.to(3 * BAR)
@@ -304,6 +311,7 @@ test('two keyboards begin and end together, and one of them can add to a cell wh
   const adding = stage({ request: { sounds: 0, keys: 1, adds: 20, more: [2, 21, 0] }, answers: ready })
   adding.take.begin()
   await adding.to(BAR + RATE)
+  assert.deepEqual(adding.batches, [[['go', 20], ['go', 21]]])
   assert.deepEqual(adding.log.filter(([name]) => name === 'go'), [['go', 20], ['go', 21]])
   adding.take.finish()
   await adding.to(3 * BAR)
@@ -313,6 +321,15 @@ test('two keyboards begin and end together, and one of them can add to a cell wh
   refused.take.begin()
   await refused.to(1000)
   assert.deepEqual(refused.log.filter(([name]) => name === 'cancel'), [['cancel', 1]])
+
+  const mismatched = stage({
+    request: { sounds: 0, keys: 1, adds: 20, more: [2, 21, 0] },
+    answers: ({ id }) => ({ code: 0, frame: id === 20 ? BAR : 2 * BAR, beat: 0, seq: id, latency: 0 }),
+  })
+  mismatched.take.begin()
+  await mismatched.to(1000)
+  assert.deepEqual(mismatched.log.filter(([name]) => name === 'cancel'), [['cancel', 1], ['cancel', 2]])
+  assert.equal(mismatched.reports.length, 1)
   assert.equal(refused.reports.length, 1)
 })
 
