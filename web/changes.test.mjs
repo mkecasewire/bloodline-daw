@@ -112,6 +112,16 @@ test('what stands beside a view that scrolls is not painted', () => {
   assert(rects.length > 0 && rects.every(([left, top, right, bottom]) => left >= 192 && top >= 96 && right <= 896 && bottom <= 480), JSON.stringify(rects))
 })
 
+test('a change right after a frame that was painted whole again is seen', () => {
+  const changes = createChanges()
+  const box = (x) => frame([[x, 0, 9, 9]])
+  for (const x of [0, 20]) changes.next(box(x), ['a', 'a'], 1000, 500, 1)
+  // A picture has arrived.
+  changes.forget()
+  changes.next(box(20), ['a', 'a'], 1000, 500, 1)
+  assert.deepEqual(changes.next(box(40), ['a', 'a'], 1000, 500, 1)[0], [[20, 0, 29, 9], [40, 0, 49, 9]])
+})
+
 test('a part holds only what reaches into it', () => {
   const changes = createChanges()
   const whole = frame([[0, 0, 9, 9], [50, 0, 9, 9], [500, 0, 9, 9, 1, 0x4000]], [[0, 0, 9, 9, 'a'], [50, 0, 9, 9, 'b']],
@@ -141,4 +151,14 @@ test('the page and what floats above it are compared apart', () => {
   const whole = page(20, 12)
   assert.deepEqual(changes.inside(whole, 1, [0, 0, 500, 9], 1).runs.map((r) => r.text), ['menu'])
   assert.equal(changes.inside(whole, 0, [0, 0, 500, 9], 1).count, 1)
+})
+
+test('a shape that moves after a picture has loaded is painted where it was and where it is', () => {
+  const changes = createChanges()
+  const at = (y) => changes.next(frame([[10, y, 5, 5]]), ['a', 'a'], 1000, 500, 1)
+  at(0)
+  at(0)
+  changes.forget()
+  assert.deepEqual(at(0), [null, null])
+  assert.deepEqual(at(100), [[[10, 0, 15, 5], [10, 100, 15, 105]], []])
 })

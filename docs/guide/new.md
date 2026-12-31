@@ -56,7 +56,9 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
   [Drummer…](app) Read more in [Ideas, drummer and drum steps](ideas.md).
 - **Choose how hard to hit for each recording of a drum.** Drag the borders between the layers of a pad, let **From loudness** set them, or
   blend softly from one to the next. Kits from Hydrogen and the MPC bring their own. Read more in [Instruments](instruments.md).
-- **Add a fill that fits your beat.** On a drum clip, choose from six fills made from its drums and its [swing](words.md#swing), once or
+- **Balance the recordings of a pad.** Press **Levels…** on a drum machine for the level, pan and tune of each layer, or let **Even out**
+  bring them to a line of rising loudness. Kits from Ableton Live, the MPC and Hydrogen bring their own. Read more in [Drums](drums.md).
+- **Add a fill that fits your beat.** On a drum clip, choose from six fills made from its drums and its swing, once or
   every few bars, or leave all but the kick out for a moment. [Add a fill…](app) See [Drums](drums.md).
 - **Put the whole song into another key.** Open **Change the key of the song…** to move the key, [chords](words.md#chord), notes,
   key-following loops, and recordings together (keeping drums intact and voices natural), preview with **Listen**, and
@@ -241,6 +243,8 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
   takes it back. [Who plays which track…](app) See [Play an instrument](playing.md).
 - **See your pitch while singing.** Follow the notes of a track or recording and practise the places furthest off.
   [Sing along…](app) See [Practise along with a song](practice.md).
+- **Record several inputs through a sound driver.** On Windows, choose each input by name and record them together.
+  The driver reports the delay. [Show the recording panel](app) See [Recording](recording.md).
 - **Talk to the singer in another room.** Choose a microphone in [Talk to the band…](app) and hold **Shift+F8**.
   The music gets quieter only in the headphones. See [Recording](recording.md).
 - **Record several players into the launcher.** The round button fills a cell in the row for every armed track, each from its own keyboard
@@ -303,6 +307,9 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
   in [Choose an instrument](instruments.md).
 - **Play a piano that you can change.** Choose **Piano** on an instrument track. Eighteen sounds go from a concert grand to an old upright with felt,
   and the pedal lets the other strings ring along. Open the lid, sit further away or let it go out of tune. Read more in
+  [Each instrument in detail](each-instrument.md).
+- **Strum chords as on a guitar.** Choose **Strummed guitar** on an instrument track. It finds the grip of the chord you hold, or strums the chords
+  of the song by itself in eight patterns. Twenty sounds have six strings, twelve or those of a ukulele. See
   [Each instrument in detail](each-instrument.md).
 - **See the piano from above.** The panel of **Piano** shows its strings trembling as you play and its pedals going down. Drag the lid open, or move
   the microphones across the room. See [Each instrument in detail](each-instrument.md).
@@ -456,6 +463,11 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
   the song. [Programs of the hardware synth…](app) See [Synths and drum machines on your desk](hardware.md).
 - **Play a hardware synth through note effects.** Hold a chord to hear an arpeggio on the connected device. The
   sustain pedal works there too. See [Synths and drum machines on your desk](hardware.md).
+- **Hear the room and the effects of a Decent Sampler instrument.** Its reverb, delay, room recording and other effects
+  come onto the track, and its knobs for them become macros. See [SF2, SFZ and other sampled instruments](soundfonts.md).
+- **Move the knobs of Decent Sampler instruments.** Knobs of the file are sliders in the instrument panel, menus that
+  switch groups are playing styles, and vibrato and the modulation wheel work. See [SF2, SFZ and other sampled
+  instruments](soundfonts.md).
 - **Play Decent Sampler instruments.** Drop the folder of a preset or a library file and choose a sound. [Open a
   Decent Sampler instrument…](app) See [SF2, SFZ and other sampled instruments](soundfonts.md).
 - **Open MPC programs with their samples.** Drop the folder of a pack with `.xpm` files. Pads go on a drum machine
@@ -469,6 +481,9 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Arrange clips and parts
 
+- **Change all selected clips or tracks without a panel.** Press **Ctrl+K** for louder, quieter, fades, pitch, reverse, colours and
+  more, or do what **Clean up**, **Correct pitch** and **Even out** did last once more. See
+  [Keyboard and mouse shortcuts](shortcuts.md).
 - **Lock what is finished.** A locked clip or track plays and can be copied, but a wrong drag no longer moves it. The line at the bottom says why, with
   **Unlock**. [Lock clips against changes, or unlock them](app) Read more in [The arrangement](arrangement.md).
 - **Edit a podcast without cutting its music.** Take time out and the music under the voices can run on, hear **Cut out pauses…** before you
@@ -526,7 +541,8 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 ## Set the tempo and work with video
 
 - **Let bar 1 be where the music begins.** After a pickup or a count, right-click the ruler and call that bar 1. The bars
-  before it are 0 and -1, and nothing moves. The time of a video can begin at 10:00:00:00 too. [Call this bar 1](app) See
+  before it are 0 and -1, and nothing moves. Sheet music begins there, and REAPER, Ableton Live, DAWproject and MIDI files
+  say where it is. The time of a video can begin at 10:00:00:00 too. [Call this bar 1](app) See
   [Time and tempo](time.md).
 - **Put a voice over music at the right tempo.** The tempo that a clip or a file names is used as it is, and what is
   sung before the first bar stays. [Voice over other music…](app) See [Change and repair recordings](repair.md).
@@ -618,6 +634,9 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
   recordings](repair.md).
 - **Put an effect on just one clip.** A reverb on one word, for example. [Effect on the clip…](app) See [Change and
   repair recordings](repair.md).
+- **Strengthen a recorded drum hit by hit.** A picture shows the hits. Drag a line to say how loud they must be, and click a wrong
+  one away. The sound then moves by up to 2 ms at each hit, or turns over, so that it adds to the drum instead of cancelling it.
+  Toms can be chosen too, and sounds from your own pads. [Support with a sound…](app) See [Drums](drums.md).
 - **Put a better kick under a recorded one.** **Support with a sound…** finds the hits of a recorded drum and puts a
   second sound under each. **Replace it** also silences the original. [Support with a sound…](app) See
   [Drums](drums.md).
@@ -654,7 +673,7 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 - **Compare your mix with the file you sent yesterday.** The last three exports of a song stay in the browser. Switch to one
   with **Q**, equally loud and at the same place, or let a blind test tell which you like better. [Reference
   songs…](app) See [Finish a mix for release](finish.md).
-- **Compare your mix with a finished song.** Add a reference, play your mix and press **Q** to switch at the same
+- **Compare your mix with a finished song.** Drop a song on the open reference panel, play your mix and press **Q** to switch at the same
   loudness. [Reference songs…](app) See [Measure, check and compare a mix](check-mix.md).
 - **Match the sound of a song you like.** Compare your mix with a finished song and get settings for an equaliser, a
   compressor and a [limiter](words.md#limiter) that bring it closer. [Match a song…](app) See [Measure, check and compare a
@@ -992,6 +1011,8 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Open songs from Ableton Live
 
+- **Keep the effect racks of Ableton Live in one place.** A rack with two to four chains of effects becomes a **Split** on the same track,
+  with the level, pan, mute and solo of each chain, and its macros. [Import from Ableton…](app) See [From Ableton Live](ableton.md).
 - **Keep wide bends from Live and REAPER.** A bend of an octave now stays an octave when you import a set or a project, and so do bends of single
   notes. They also go to REAPER and Ableton Live when you save for those. Read more in [Ableton Live sets](ableton.md).
 - **Find the missing audio of all imports at once.** Every Ableton set or clip that you add to a song now has a list of its own. Click
@@ -1047,6 +1068,8 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 - **Save the finished song as MP3 or FLAC too.** Finish for release now has every format of the export, with artist, album and
   picture, and says if compressing lifted the peaks above the limit. [Finish for release…](app) Read more in
   [Finish a mix for release](finish.md).
+- **Play and export an hour in little memory.** Long recordings are read bit by bit while they play or go into a mix, also when they were
+  saved packed or at another sample rate. [Export song or tracks as WAV…](app) See [Export](export.md).
 - **Go on working while a file is made.** Every export, copy and sent track is the song at one moment, whatever you change meanwhile.
   [Export song or tracks as WAV…](app) See [Export](export.md).
 - **Make converted files equally loud, even with high peaks.** **Hold the peaks** in [Convert files…](app) turns down only the loudest moments.
@@ -1086,7 +1109,7 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
   next, bar on bar. Open the set as a new song, or download it with a list of titles and times. [Mix songs into a
   set…](app) See [Put together an album](album.md).
 - **Put together an album.** Listen to the joins, even out the loudness and download numbered files together. [Put
-  together an album…](app) See [Put together an album](album.md).
+  together an album…](app) Each file has the ISRC and the credits of its song. See [Put together an album](album.md).
 - **Finish a song for release.** Choose a loudness and compare before and after. [Finish for release…](app) See
   [Finish for release](finish.md).
 - **Take an arrangement to Ableton Live 12.** Save a set with its recordings and optional sound beside the notes.

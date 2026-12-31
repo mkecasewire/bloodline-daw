@@ -214,7 +214,7 @@ pub fn Model.name_keys(m: Model, mut r: Roll, track: u32) {
     let machine = false
     let named: Vec<session.KeyName> = []
     if m.song.track(track) is .Some(t) && t.instrument is .Some(x) {
-        named = x.key_names.clone()
+        named = with_strokes(x)
         machine = catalog.is_drums(x.kind)
         let (first, names) = m.drum_names(x)
         r.first_key = first

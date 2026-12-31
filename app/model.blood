@@ -337,6 +337,7 @@ pub enum Msg {
     Slices { msg: SliceMsg }
     /// For the panel that cuts out silent pauses; see `on_cut_pauses`.
     CutPauses { msg: CutPausesMsg }
+    Quick { msg: QuickMsg }
     /// For the parts of a recording; see `on_find_parts`.
     FindParts { msg: FindPartsMsg }
     Tune { edit: TuneEdit }
@@ -884,6 +885,7 @@ pub struct Model {
     /// The clip of the cell whose tool panel is open, or 0; see `tool_clip`.
     pub tool_cell: u32 = 0
     pub tool_parts: ToolParts = ToolParts {}
+    quick: QuickWork = QuickWork {}
     pub tempo_pitch: TempoPitch = TempoPitch {}
     pub beating: Beating = Beating {}
     pub aligning: AlignState = AlignState {}
@@ -911,8 +913,6 @@ pub struct Model {
     pub cover: CoverPanel = CoverPanel {}
     pub beat: NewBeat = NewBeat {}
     pub loop_song: LoopSong = LoopSong {}
-    /// Risers and crashes made for this project, across all visits to the sketch panel.
-    priv sketch_samples: Vec<u32> = []
     pub harmony: Harmonies = Harmonies {}
     pub words: WordsPanel = WordsPanel {}
     pub swell: SwellBefore = SwellBefore {}
@@ -1106,7 +1106,6 @@ pub fn Model.is_picked(m: Model, clip: u32) -> bool { m.picked.view_of().any({ x
 /// Forgets the selection and view after the project was replaced.
 pub fn Model.reset_view(mut m: Model) {
     m.loading = SongLoading {}
-    m.sketch_samples.clear()
     if m.menu is .Practice { m.menu = .None }
     m.practice = Practice {}
     if m.menu is .EarGames { m.menu = .None }

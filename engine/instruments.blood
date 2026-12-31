@@ -6,6 +6,8 @@ priv const MAX_NOTES: u64 = 200_000
 /// Notes at least this long start late when playback lands inside them. A late drum hit would only be off the beat.
 priv const LATE_S: f64 = 1.0
 priv const NEVER: u64 = std.u64.MAX
+// The strength of a key switch for a plugin or a synth outside, as `session.SWITCH`.
+priv const SWITCH: f64 = 2.0
 
 /// One note in frames.
 @derive(Copy, Eq)
@@ -21,6 +23,9 @@ priv struct Note {
     /// One more than the place of its curves, or 0 without any.
     own: u32 = 0
 }
+
+/// Whether it sounds here in this round. A key switch for something outside never does.
+fn sounds_in(n: Note, round: u64) -> bool { n.velocity <= 1.0 && notes.plays(n.odds, round) }
 
 /// One instrument, its settings and the keys it holds.
 struct Player {
@@ -75,7 +80,7 @@ priv fn read_notes(counts: [f64], words: [f64], tracks: [TrackSpec], rate: f64) 
             let .Some(odds) = whole(w[2], notes.MAX_ODDS) else { return .None }
             if !notes.valid_odds(odds) { return .None }
             if !in_range(w[0], latest, MAX_SECONDS) || !in_range(w[1], w[0], MAX_SECONDS) { return .None }
-            if !in_range(w[3], 0.0, 1.0) { return .None }
+            if !in_range(w[3], 0.0, 1.0) && w[3] != SWITCH { return .None }
             latest = w[0]
             let start = to_frame(w[0], rate)
             let end = std.num.max(start + 1, to_frame(w[1], rate))
@@ -242,7 +247,7 @@ priv fn Player.release_due(mut p: Player, now: u64) {
 /// Releases every written note and every drum hit that still rings; what is left is the instrument's own release.
 /// `over` says that the song has no more notes.
 fn Player.release_all(mut p: Player, over: bool) {
-    if p.soonest == NEVER && !catalog.is_drums(p.kind) && p.kind != synth.SAMPLED && p.kind != synth.BLOODSYNTH && p.kind != synth.DRIP { return }
+    if p.soonest == NEVER && !catalog.is_drums(p.kind) && p.kind != synth.SAMPLED && p.kind != synth.BLOODSYNTH && p.kind != synth.DRIP && p.kind != synth.STRUMMED { return }
     if p.live_keys > 0 {
         for key in 0..128u64 { if p.ends[key] > 0 { p.let_go(key) } }
         p.soonest = NEVER
@@ -300,7 +305,7 @@ priv fn Player.compare(mut p: Player, xs: [Note], now: u64, late: bool, long: u6
     let i = first_note(xs, now)
     while i > 0 && xs[i - 1].reach > now {
         i -= 1
-        if !notes.plays(xs[i].odds, round) { continue }
+        if !sounds_in(xs[i], round) { continue }
         // The last note to start on a key is the one that holds it.
         let key = xs[i].pitch.to_u64()
         if seen[key] { continue }
@@ -330,7 +335,7 @@ priv fn Player.find_style(mut p: Player, xs: [Note], now: u64, round: u64) {
     let i = first_note(xs, now)
     while i > 0 {
         i -= 1
-        if notes.plays(xs[i].odds, round) && p.instrument.is_switch(xs[i].pitch) { p.instrument.switch_to(xs[i].pitch); return }
+        if sounds_in(xs[i], round) && p.instrument.is_switch(xs[i].pitch) { p.instrument.switch_to(xs[i].pitch); return }
     }
 }
 
@@ -355,7 +360,7 @@ fn Player.play(
     let next = if leaving { xs.len() } else { first_note(xs, pos) }
     while now < end {
         while next < xs.len() && xs[next].start == now {
-            if notes.plays(xs[next].odds, round) {
+            if sounds_in(xs[next], round) {
                 if p.stale { p.drain() }
                 p.press(xs[next], round, curves, now)
             }
@@ -372,7 +377,7 @@ fn Player.play(
 /// Adds what the instrument sounds like now.
 fn Player.sound(mut p: Player, pool: [Sample], mut left: [f32], mut right: [f32]) {
     if p.stale { p.drain() }
-    if !p.instrument.active() { return }
+    if !p.instrument.active() { p.instrument.pass(left.len()); return }
     if p.kind == synth.DRUMS && p.places.any({ x => x is .Some(_) }) {
         let bank = [synth.DrumSample { left: [], right: [] }; 128]
         for i in 0..p.places.len() { if recording(pool, p.places[i]) is .Some(r) { bank[i] = r } }
@@ -408,9 +413,10 @@ fn Engine.play_strip(mut e: Engine, i: u64, n: u64) {
     let woke = std.mem.replace(mut e.current.strips[i].resting, false)
     let slot = e.current.players[i]
     if slot == NO_UNIT { return }
-    if e.players[slot].kind == synth.DRIP {
+    if e.players[slot].kind == synth.DRIP || e.players[slot].kind == synth.STRUMMED {
         let (beat, bpm) = beat_at(e.current.plan.paces, e.pos.to_f64(), e.rate)
         e.players[slot].instrument.follow(bpm, e.playing, beat)
+        e.players[slot].instrument.song_chord(chord_from(e.current.plan, e.pos))
     }
     if !e.playing {
         e.players[slot].sound(e.samples, mut e.mix_l[0..n], mut e.mix_r[0..n])
@@ -430,7 +436,27 @@ fn Engine.play_strip(mut e: Engine, i: u64, n: u64) {
     if e.moved || landed || woke {
         e.players[slot].compare(xs, pos, (landed || woke) && !leaving, to_frame(LATE_S, e.rate), round, curves_now(e.current, e.grid, i, e.rate))
     }
-    e.players[slot].play(xs, curves_now(e.current, e.grid, i, e.rate), pos, round, leaving, e.samples, mut e.mix_l[0..n], mut e.mix_r[0..n])
+    // The chords of the song change on their exact frames.
+    let from = 0u64
+    while from < n {
+        let to = n
+        if e.players[slot].kind == synth.STRUMMED {
+            if from > 0 { e.players[slot].instrument.song_chord(chord_from(e.current.plan, e.pos + from)) }
+            to = std.num.min(n, next_chord(e.current.plan, e.pos + from) - e.pos)
+        }
+        e.players[slot].play(xs, curves_now(e.current, e.grid, i, e.rate), pos + from, round, leaving, e.samples, mut e.mix_l[from..to], mut e.mix_r[from..to])
+        from = to
+    }
+}
+
+// The chord of the song at a frame, 0 for none, and the frame where the next one begins.
+priv fn chord_from(p: Plan, at: u64) -> u64 {
+    let i = std.slice.partition_point(p.harmony.view_of()) { x => x.0 <= at }
+    if i == 0 { 0 } else { p.harmony[i - 1].1 }
+}
+priv fn next_chord(p: Plan, at: u64) -> u64 {
+    let i = std.slice.partition_point(p.harmony.view_of()) { x => x.0 <= at }
+    if i < p.harmony.len() { p.harmony[i].0 } else { NEVER }
 }
 
 /// Silences the instrument of a muted strip; its last 5 ms run unheard.

@@ -2,7 +2,7 @@
 namespace session
 
 // Rises with every new stored field, because decoding skips unknown ones without a word.
-priv const VERSION: u64 = 142
+priv const VERSION: u64 = 144
 /// Largest project file, in bytes.
 pub const MAX_FILE: u64 = 117440512
 // Added to the version of a song without its long settings, so that nothing opens it as if it were whole.
@@ -164,6 +164,7 @@ pub fn Session.load(mut s: Session, json: [u8]) fails { LoadError } {
         project.next_id = next_id
     }
     s.samples = samples
+    s.made = []
     s.lists = lists
     s.next_curve = (curves.len() + 1).to_u32()
     s.curves = curves
