@@ -120,6 +120,7 @@ pub fn Model.zone(m: Model, x: f64, y: f64) -> u32 {
     if m.fingers.edit && !(m.notes_h() > 0.0 && m.notes_zone(x, y) == ZONE_PRESS) { return ZONE_HOLD }
     if y < BAR_H || y >= m.h - m.status_h() { return ZONE_HOLD }
     if m.notes_h() > 0.0 && y >= m.h - m.status_h() - m.notes_h() { return m.notes_zone(x, y) }
+    if m.on_pad(x, y) { return ZONE_PRESS }
     if m.dock.is_some() && y >= m.h - m.status_h() - m.dock_h() { return if x < FILES_W { ZONE_SIDEWAYS } else { ZONE_HOLD } }
     if m.launch.open {
         if x < FILES_W { return ZONE_SIDEWAYS }

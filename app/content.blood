@@ -17,6 +17,7 @@ pub fn Model.import_end(mut m: Model, sample: u32, x: f64, y: f64) -> bool {
         m.stale = true
         return true
     }
+    if m.import_on_pad(sample, x, y) is .Some(ok) { return ok }
     if m.mixer && x >= 0.0 && !m.launch.open { return m.import_on_strip(sample, x, y, first) }
     let on_lanes = m.on_lanes(x, y)
     let beat = if on_lanes { m.snapped(m.beat_at(x), false) } else if m.clock.playing { m.playhead() } else { m.marker }
