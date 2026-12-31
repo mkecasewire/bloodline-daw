@@ -23,6 +23,8 @@ pub struct Shortcuts {
     pub line: Vec<LineKey> = []
     /// The keys of the table, each with those its command has now.
     now: Vec<(str, str)> = []
+    /// The commands that have keys now, with the first of them.
+    named: Vec<(str, str)> = []
     filter: ui.TextField = ui.TextField {}
     top: u64 = 0
     /// The command that waits for its new keys.
@@ -127,6 +129,12 @@ pub fn Model.key_or(m: Model, keys: str, other: str) -> str {
     other.clone()
 }
 
+/// The keys that the command with a name has now, or nothing.
+pub fn Model.keys_named(m: Model, name: str) -> str {
+    for (own, keys) in m.shortcuts.named { if own == name { return keys.clone() } }
+    ""
+}
+
 /// A name with its keys after it.
 pub fn Model.with_key(m: Model, name: str, keys: str) -> str {
     let now = m.key_or(keys, "")
@@ -157,6 +165,7 @@ pub fn Model.bind_keys(mut m: Model) {
         n.roll.curve.keys = m.shortcuts.line.clone()
         m.notes = .Some(move n)
     }
+    m.shortcuts.named = [(c.name.clone(), m.keys_of(c)) for c in all if !m.keys_of(c).is_empty()]
     m.shortcuts.now = [(c.keys.clone(), m.keys_of(c)) for c in all if !c.keys.is_empty()]
 }
 

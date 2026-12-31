@@ -87,6 +87,44 @@ test "Stop ends a long echo and an arpeggio of Drip Synth" {
     assert !e.is_ringing() && !sounds_for(mut e, 500)
 }
 
+test "a song that ends with Drip Synth rings out" {
+    let e = drip_player([(catalog.DRIP_ECHO, 1.0)], [note(0, 2000, 60)])
+    assert e.play(0.0)
+    let _ = render(mut e, 2000, 64)
+    e.stop()
+    let _ = render(mut e, 2000, 64)
+    assert sounds_for(mut e, 4000)
+    // A second Stop ends it.
+    e.stop()
+    let _ = render(mut e, 400, 64)
+    assert !e.is_ringing() && !sounds_for(mut e, 500)
+}
+
+test "eight tracks of Drip Synth play, loop and stop together, the same every time and for every block size" {
+    let sounds = [434.0f64, 641.0, 655.0, 659.0, 303.0, 605.0, 15.0, 738.0]
+    let written = [Placed { track: k / 4, start: 500 * (k % 4) + 37 * (k / 4), end: 500 * (k % 4) + 900, pitch: (36 + 5 * (k / 4)).to_u32() } for k in 0..32u64]
+    let words = with_devices(with_notes(plan([k.to_f64() + 1.0 for k in 0..8u64], []), written), [(k.to_f64() + 11.0, k.to_f64(), catalog.DRIP) for k in 0..8u64])
+    let count = catalog.param_count(catalog.DRIP).to_u64()
+    // behind eight tracks and eight devices
+    for k in 0..8u64 { words[116 + k * count + catalog.DRIP_SOUND.to_u64()] = sounds[k] }
+    // round from 0.05 to 0.3 seconds
+    words[4] = 1.0
+    words[5] = 0.05
+    words[6] = 0.3
+    let once: Vec<f32> = []
+    for block in [128u64, 128, 7] {
+        let e = open()
+        assert e.set_plan(words) == PLAN_OK && e.play(0.0)
+        let (l, r) = render(mut e, 6000, block)
+        assert loudest(l[0..2000]) > 0.05 && loudest(l[4000..6000]) > 0.05
+        l.append_copy(r)
+        if block == 128 && once.is_empty() { once = move l } else { assert l == once }
+        e.stop()
+        let _ = render(mut e, 400, block)
+        assert !e.is_ringing() && !sounds_for(mut e, 500)
+    }
+}
+
 test "an arpeggio of Drip Synth that begins after a rest is on the beat, for every block size" {
     let words = drip_words([(catalog.DRIP_ARPEGGIO, 2.0)], [note(5777, 16000, 60), note(5777, 16000, 64)])
     let once: Vec<f32> = []

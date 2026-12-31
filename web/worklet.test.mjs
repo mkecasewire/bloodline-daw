@@ -163,6 +163,29 @@ test('a sample dropped before it was taken in is gone', () => {
   assert.deepEqual(posted.map(({ type, ok }) => [type, ok]), [['answer', false]])
 })
 
+test('a dropped sample that still sounds goes when it has ended, or at once for one that needs the room', () => {
+  const held = (p) => !!p.made.engine.x.bl_sample_drop(p.made.engine.handle, 5)
+  const p = loaded()
+  p.send({ type: 'play', at: 0, seq: 1 })
+  p.render(4)
+  // The plan still plays it. Another one comes 0.4 seconds later, and what is deleted then fades out.
+  p.send({ type: 'drop', id: 5 })
+  assert.equal(p.render(150)[0][0], 0.5)
+  p.send({ type: 'plan', words: PLAN.map((word, i) => i === 13 ? 2 : i === 27 ? 99 : word) })
+  p.render(100)
+  assert(!held(p))
+  for (const [message, there] of [[{ type: 'begin', id: 6, channels: 1, frames: 4 }, true], [{ type: 'begin', id: 6, channels: 1, frames: 4, force: true }, false], [{ type: 'drop', id: 5, now: true }, false]]) {
+    posted = []
+    const q = loaded()
+    q.send({ type: 'play', at: 0, seq: 1 })
+    q.render(4)
+    q.send({ type: 'drop', id: 5 })
+    q.send(message)
+    q.render(4)
+    assert.equal(held(q), there)
+  }
+})
+
 test('a trap gives silence and one error', () => {
   const p = loaded()
   p.send({ type: 'play', at: 0, seq: 1 })

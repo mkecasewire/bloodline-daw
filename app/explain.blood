@@ -15,6 +15,7 @@ pub enum Topic {
     Field { field: ClipField }
     /// A handle that moves two settings at once.
     Pair { id: u32, across: u32, up: u32 }
+    Title { button: TitleButton }
     Volume, MainVolume, Pan, Send, Macro
     Arm, Mute, Solo, Route, Delay, SendLevel, BeforeFader, AddEffect, AddGroup, AddReturn, ClearSolo
     /// The slider and the level of a send, which say the name of the return.
@@ -181,13 +182,14 @@ pub fn Model.explanation(m: Model, topic: Topic) -> Option<str> {
     match topic {
         .Setting { id, index } => {
             let .Some(d) = m.song.device(id) else { return .None }
-            let text = catalog.explain(d.kind, index)
+            let text = catalog.explain(d.kind, index).map({ move t => m.prefs.notes.in_text(t) })
             if m.waiting(d.to_owned(), index) is .Some(why) { .Some(if text is .Some(t) { "$why $t" } else { why }) } else { text }
         }
         .Pair { id, across, up } => {
             let .Some(d) = m.song.device(id) else { return .None }
             catalog.explain_pair(d.kind, across, up)
         }
+        .Title { button } => .Some(title_text(m, button))
         .Field { field } => .Some(clip_field_text(field))
         .SendBy { to } => .Some("To ${track_name(m, to)}. ${control_text(.Send)}")
         .SendTo { to } => .Some("To ${track_name(m, to)}. ${control_text(.SendLevel)}")
@@ -275,7 +277,7 @@ priv fn control_text(topic: Topic) -> str {
         .TailKey => "Lets the kick end on the first note of the key of your song, so that it agrees with the bass."
         .KeepKick => "Makes a recording of the finished kick, for a Sampler, a drum pad or your own sounds."
         .Credit => "Opens a page about who made this instrument, or about what you may do with it."
-        .Setting { .. } | .Pair { .. } | .Field { .. } | .SendBy { .. } | .SendTo { .. } => ""
+        .Setting { .. } | .Pair { .. } | .Title { .. } | .Field { .. } | .SendBy { .. } | .SendTo { .. } => ""
     }
 }
 
