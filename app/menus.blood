@@ -134,6 +134,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .StartLevels => draw_start_levels(mut v, m)
         .Room => draw_room(mut v, m)
         .Alike => alike_panel(mut v, m)
+        .Blend => draw_blend(mut v, m)
         .TuneDrums => draw_tune_drums(mut v, m)
         .References => draw_references(mut v, m)
         .Tuning => draw_tuning(mut v, m)

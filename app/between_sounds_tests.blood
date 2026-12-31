@@ -1,0 +1,113 @@
+/// Tests for "Between two sounds…", with the test in the place of the host that plays the relatives.
+namespace app;
+
+priv const BLEND_RATE: f64 = 16000.0
+
+// A tone of half a second and its rest.
+priv fn blend_tone(hz: f64, level: f64) -> Vec<f32> {
+    [if i < 12000 { (level * std.f64.sin(std.f64.TAU * hz * i.to_f64() / BLEND_RATE)).to_f32() } else { 0.0 } for i in 0..16000u64]
+}
+
+priv fn blend_plan(mut r: Rig) -> u64 { let none: Vec<f64> = []; r.m.blend_input(mut none) }
+
+test "the middle of 100 Hz and 10,000 Hz is 1,000 Hz, and a choice switches in the middle" {
+    let .Some(p) = catalog.param(catalog.SYNTH, catalog.SYNTH_CUTOFF) else { assert false; return }
+    assert (blend_value(p, 100.0, 10000.0, 0.5) - 1000.0).abs() < 0.001
+    assert blend_value(p, 100.0, 10000.0, 0.0) == 100.0 && blend_value(p, 100.0, 10000.0, 1.0) == 10000.0
+    let .Some(time) = catalog.param(catalog.SYNTH, catalog.SYNTH_ATTACK) else { assert false; return }
+    assert (blend_value(time, 0.01, 1.0, 0.5) - 0.1).abs() < 0.001 && blend_value(time, 0.0, 1.0, 0.5).is_finite()
+    let .Some(wave) = catalog.param(catalog.SYNTH, catalog.SYNTH_WAVE_1) else { assert false; return }
+    assert blend_value(wave, 0.0, 3.0, 0.49) == 0.0 && blend_value(wave, 0.0, 3.0, 0.5) == 3.0
+}
+
+test "every setting between two sounds is one that its instrument accepts" {
+    for kind in catalog.INSTRUMENTS {
+        if !has_blends(kind) || sound_count(kind) < 2 { continue }
+        let all = catalog.params(kind)
+        let last = sound_count(kind) - 1
+        if sound(kind, 0) is .Some(a) && sound(kind, last) is .Some(b) {
+            for share in [0.0f64, 0.3, 0.7, 1.0] { for i in 0..all.len() { assert all[i].accepts(blend_value(all[i], a.values[i], b.values[i], share)) } }
+            for seed in 0..4u32 { 
+                let made = blend_relative(kind, a.values, seed > 1, seed)
+                for i in 0..all.len() { assert all[i].accepts(made[i]) }
+            }
+        }
+    }
+}
+
+test "both ends are the sounds themselves, own ones too, and the whole tour is one undo step" {
+    let r = synth_rig()
+    save_as(mut r, "Mine", false)
+    let before = r.m.song.save()
+    r.press_button("Between two sounds…")
+    assert r.m.trying_blend() && r.m.blend.percent == 0.0 && r.m.song.save() == before
+    r.press_button("Sound on the right")
+    assert !r.controls("Mine").is_empty()
+    press_on(mut r, "Warm pad", 0)
+    let .Some(p) = [sound(catalog.SYNTH, i) for i in 0..sound_count(catalog.SYNTH)].find({ x => x is .Some(s) && s.name == "Warm pad" }) ?? .None else { assert false; return }
+    assert synth(r).params == p.values && r.m.sound_label(synth(r)) == "Warm pad"
+    let phrase = r.m.sound_phrase()
+    assert phrase.len() > 2 && phrase[0].to_u32() == r.m.blend.track
+    send(mut r, .Blend { msg: .Slide { at: 0.4, phase: .Down } })
+    send(mut r, .Blend { msg: .Slide { at: 0.4, phase: .Up } })
+    assert synth(r).params != p.values
+    let middle = synth(r).params
+    // A file that is stored meanwhile has the song as it was.
+    assert r.m.saved() == before
+    r.press_button("Save to My sounds")
+    assert r.m.own.book.sounds.view_of().any({ s => s.devices[0].params == middle })
+    r.press_button("Apply")
+    assert r.m.menu is .None && synth(r).params == middle
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == before
+    r.press_button("Between two sounds…")
+    r.press_button("Next sound on the right")
+    assert r.m.song.save() != before
+    r.key(0, 27.0)
+    assert r.m.menu is .None && r.m.song.save() == before
+}
+
+test "a surprise offers six relatives as loud as the sound, without silent, shrill or broken ones" {
+    let r = synth_rig()
+    let old = synth(r).params
+    let level = catalog.SYNTH_LEVEL.to_u64()
+    r.press_button("Between two sounds…")
+    r.m.effects.clear()
+    r.press_button("A little different")
+    assert host_asked(mut r, BLEND_LISTEN) == [BLEND_SECONDS] && blend_plan(mut r) > 0
+    assert r.m.blend_heard(BLEND_RATE, blend_tone(400.0, 0.1), [])
+    let broken = blend_tone(400.0, 0.1)
+    broken[50] = std.f32.NAN
+    // None of these is offered.
+    for bad in [blend_tone(400.0, 0.0), broken, blend_tone(7000.0, 0.1), []] {
+        assert blend_plan(mut r) > 0 && r.m.blend_heard(BLEND_RATE, bad, []) && r.m.blend.relatives.is_empty()
+    }
+    for i in 0..6u64 {
+        assert blend_plan(mut r) > 0
+        // Twice as loud, so its level is halved.
+        assert r.m.blend_heard(BLEND_RATE, blend_tone(400.0, 0.2), [])
+        assert (r.m.blend.relatives[i].params[level] / old[level] - 0.5).abs() < 0.01
+    }
+    assert blend_plan(mut r) == 0 && r.m.blend_done("") && !r.m.blend_done("") && !r.m.blend_heard(BLEND_RATE, [], [])
+    r.redraw()
+    r.press_button("Relative 3")
+    assert synth(r).params == r.m.blend.relatives[2].params && synth(r).params != old
+    // From there one can go on.
+    r.press_button("Very different")
+    assert r.m.blend.relatives.len() == 1 && synth(r).params == r.m.blend.relatives[0].params
+    r.m.effects.clear()
+    r.key(0, 27.0)
+    assert host_asked(mut r, BLEND_LISTEN) == [0.0] && synth(r).params == old && blend_plan(mut r) == 0
+}
+
+test "a silent sound says so, and an instrument of recordings has nothing between" {
+    let r = synth_rig()
+    r.press_button("Between two sounds…")
+    r.press_button("Very different")
+    assert !r.m.blend_heard(BLEND_RATE, blend_tone(400.0, 0.0), []) && !r.m.blend.running && r.m.blend.says.contains("silent")
+    let drums = instrument_rig(catalog.DRUMS)
+    assert drums.controls("Between two sounds…").is_empty()
+    let track = id_of(drums, "A")
+    send(mut drums, .Blend { msg: .Open { track } })
+    assert drums.m.menu is .None && !drums.m.trying_blend() && !drums.m.notice.is_empty()
+}

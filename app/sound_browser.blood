@@ -492,9 +492,14 @@ priv fn Model.phrase_clip(m: Model, track: u32) -> Option<session.Clip> {
 /// What to play for the sound that is tried: the track, the seconds to wait, and rows of start and length in seconds, pitch
 /// and velocity by their start. Empty if nothing is tried.
 pub fn Model.sound_phrase(m: Model) -> Vec<f64> {
+    if m.trying_blend() { return m.phrase_on(m.blend.track, READY_S, m.blend.group) }
     if !m.trying_sound() { return m.bloodsynth_note() }
-    let track = m.browse.dock.track
-    let out: Vec<f64> = [track.to_f64(), m.browse.delay]
+    m.phrase_on(m.browse.dock.track, m.browse.delay, if m.browse.picked is .Some(.Factory { kind, index }) { catalog.sound_group(kind, index) } else { "Keys" })
+}
+
+// The notes of the selected clip, or a phrase that suits a group.
+priv fn Model.phrase_on(m: Model, track: u32, delay: f64, group: str) -> Vec<f64> {
+    let out: Vec<f64> = [track.to_f64(), delay]
     if m.phrase_clip(track) is .Some(c) {
         let xs = m.song.placed_notes(c)
         if !xs.is_empty() {
@@ -508,7 +513,6 @@ pub fn Model.sound_phrase(m: Model) -> Vec<f64> {
             return out
         }
     }
-    let group = if m.browse.picked is .Some(.Factory { kind, index }) { catalog.sound_group(kind, index) } else { "Keys" }
     for (start, length, pitch, velocity) in trial_phrase(group) { for x in [start, length, pitch, velocity] { out.push(x) } }
     out
 }

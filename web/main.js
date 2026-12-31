@@ -35,6 +35,7 @@ import { chooseReturn } from './hardware-record.js'
 import { createGuide, listNews, newsLine } from './help.js'
 import { createHarmonies } from './harmonies.js'
 import { createSwells } from './swell-before.js'
+import { createBlendRelatives } from './between-sounds.js'
 import { createDrumRing } from './drum-ring.js'
 import { createHearNotes } from './hear-notes.js'
 import { createClipPitch } from './clip-pitch.js'
@@ -283,6 +284,7 @@ const EFFECT = {
   listenLevels: 281,
   stopLevels: 282,
   ringDrums: 370,
+  blendRelatives: 410,
   guide: 136,
   news: 206,
   exportFilm: 225,
@@ -1187,6 +1189,7 @@ const freezer = createFreezer({
   report: show,
 })
 const drumRing = createDrumRing({ ui: () => ui, audio, store, wasm: loadEngine })
+const blendRelatives = createBlendRelatives({ ui: () => ui, audio, wasm: loadEngine })
 const capture = createCapture({
   app: captureCalls(),
   audio,
@@ -2042,6 +2045,7 @@ function perform(effect, argument) {
     case EFFECT.listenLevels: return levelCheck.start()
     case EFFECT.stopLevels: return levelCheck.stop()
     case EFFECT.ringDrums: return argument ? drumRing.start() : drumRing.stop()
+    case EFFECT.blendRelatives: return argument ? blendRelatives.start(argument) : blendRelatives.stop()
     case EFFECT.soundNote: return livePlay.sound(argument < 0 ? null : argument >> 7, (argument & 127) / 127)
     case EFFECT.playKey:
       aimKeys()
