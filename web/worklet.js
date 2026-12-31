@@ -65,6 +65,8 @@ class Player extends AudioWorkletProcessor {
     this.layers = createLayerKeys()
     // How many outlets of the engine are on.
     this.outlets = 0
+    // Whether the engine has a second output.
+    this.second = false
     this.port.onmessage = ({ data }) => {
       if (this.failed) return
       try {
@@ -163,6 +165,9 @@ class Player extends AudioWorkletProcessor {
         for (let i = message.sources.length; i < this.outlets; i++) x.bl_outlet(handle, i, 0, 0, 0)
         this.outlets = message.sources.length
         return
+      case 'second':
+        if (lend(x, [Uint32Array.from(message.marks)], (ptr, length) => x.bl_second(handle, message.what, ptr, length))) this.second = message.what > 0
+        return
       case 'skipLate':
         x.bl_skip_late(handle, message.on)
         return
@@ -201,6 +206,9 @@ class Player extends AudioWorkletProcessor {
           this.midi = message.midi ?? 0
           x.bl_note_key(handle, message.pitch, message.velocity, message.on)
         } else if (!message.midi) this.key(message.track, message.pitch, message.velocity, message.on)
+        return
+      case 'lead':
+        this.lead(message.track, message.pitch, message.velocity, message.on)
         return
       case 'repeat':
         x.bl_repeat(handle, message.step)
@@ -306,8 +314,10 @@ class Player extends AudioWorkletProcessor {
   /** Starts or ends a note of a track, and of those that play its notes, at a frame of the next block. */
   key(track, pitch, velocity, on, frame = 0) {
     // A hardware instrument has no voice in the engine. Return the keys after the effects.
-    if (this.midi && this.turned === track) this.port.postMessage({ type: 'midiKey', midi: this.midi, track, pitch, velocity, on })
-    else this.chains.play(track, pitch, velocity, on, frame)
+    if (this.midi && this.turned === track) {
+      this.port.postMessage({ type: 'midiKey', midi: this.midi, track, pitch, velocity, on })
+      this.lead(track, pitch, velocity, on)
+    } else this.chains.play(track, pitch, velocity, on, frame)
     // A held key also ends after its track has lost its layers.
     if (this.layered === track || !on) for (const note of this.layers.key(pitch, velocity, on)) this.chains.play(...note, frame)
   }
@@ -316,10 +326,17 @@ class Player extends AudioWorkletProcessor {
   sound(track, pitch, velocity, on, frame) {
     const { x, handle } = this.engine
     const played = this.played.get(track)
-    if (played) played.stream.note(pitch, velocity, on, frame)
-    else if (!(frame ? x.bl_live_at(handle, frame, track, pitch, velocity, on) : x.bl_live(handle, track, pitch, velocity, on))) return false
+    if (played) {
+      played.stream.note(pitch, velocity, on, frame)
+      this.lead(track, pitch, velocity, on)
+    } else if (!(frame ? x.bl_live_at(handle, frame, track, pitch, velocity, on) : x.bl_live(handle, track, pitch, velocity, on))) return false
     this.quiet = false
     return true
+  }
+
+  /** Has a note that sounds elsewhere play the effects that take their notes from its track. */
+  lead(track, pitch, velocity, on) {
+    this.engine.x.bl_live(this.engine.handle, track, pitch, velocity, on)
   }
 
   /** Has the instrument play what the effects make of the keys. */
@@ -495,6 +512,7 @@ class Player extends AudioWorkletProcessor {
       this.next = currentFrame + left.length
       const song = outputs[1]
       for (let i = 0; i < this.outlets; i++) this.engine.outlet(i, song[2 * i], song[2 * i + 1])
+      if (this.second) this.engine.second(outputs[2][0], outputs[2][1])
       for (const { stream } of this.played.values()) stream.after()
       for (const bus of this.buses.values()) bus.after(this.engine, left.length)
       this.reference?.apply(left, right, position, this.engine.x.bl_playing(this.engine.handle))

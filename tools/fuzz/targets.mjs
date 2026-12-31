@@ -462,6 +462,8 @@ const CALLS = {
     bl_played: ['h', 'id', 'f32', 'same'],
     bl_skip_late: ['h', 'channel'],
     bl_click: ['h', 'time', 'channel', 'channels', 'channel'],
+    bl_second: ['h', 'channel', 'ids'],
+    bl_second_read: ['h', 'out', 'same'],
     bl_outlet: ['h', 'channel', 'id', 'channel', 'frames'],
     bl_outlet_read: ['h', 'channel', 'out', 'same'],
     bl_outside: ['h', 'id', 'frames', 'channel'],
@@ -487,6 +489,7 @@ const CALLS = {
     bl_wave_decode: ['wave', 'bytes', 'channel', 'out'],
     bl_wave_close: ['wave'],
     bl_resample_open: ['rate', 'rate', 'revision', 'channels', 'channel'],
+    bl_resample_loop_open: ['rate', 'rate', 'revision', 'revision'],
     bl_resample_out_frames: ['resampler'],
     bl_resample_next_frame: ['resampler'],
     bl_resample_feed: ['resampler', 'f32', 'same'],
@@ -523,6 +526,8 @@ const CALLS = {
     app_measured: ['h', 'channel', 'levels'],
     app_preview_sample: ['h'],
     app_preview_state: ['h', 'id', 'time', 'channel'],
+    app_seconds: ['h', 'channel', 'channel', 'lines'],
+    app_second: ['h', 'outu32'],
     app_outputs: ['h', 'channel', 'channel', 'lines'],
     app_storage: ['h', 'size64', 'size64', 'channel'],
     app_folder_copies: ['h', 'channel', 'text'],
@@ -564,6 +569,8 @@ const CALLS = {
     app_support_hits: ['h', 'id', 'map'],
     app_support_fit: ['h', 'id', 'map'],
     app_support_failed: ['h'],
+    app_similar_ask: ['h', 'out8'],
+    app_similar_found: ['h', 'id', 'map'],
     app_beatbox_hits: ['h', 'id', 'map'],
     app_table_sound: ['h', 'text', 'rate', 'frames', 'f32'],
     app_table_over: ['h', 'px', 'px'],
@@ -578,12 +585,17 @@ const CALLS = {
     app_paint_found: ['h', 'id', 'map'],
     app_voice_found: ['h', 'id', 'map'],
     app_paint_view: ['h', 'out64'],
+    app_pencil_want: ['h', 'out64'],
+    app_pencil_wave: ['h', 'id', 'at', 'f32', 'same'],
     app_mix_check: ['h', 'time', 'text'],
     app_start_levels: ['h', 'time', 'text'],
     app_drum_ring_request: ['h', 'out8'],
     app_drum_ring_input: ['h', 'channel', 'out64'],
     app_drum_ring_heard: ['h', 'channel', 'rate', 'f32', 'same'],
     app_drum_ring_done: ['h', 'text'],
+    app_blend_input: ['h', 'out64'],
+    app_blend_heard: ['h', 'rate', 'f32', 'same'],
+    app_blend_done: ['h', 'text'],
     app_clashes: ['h', 'json'],
     app_job_request: ['h', 'out8'],
     app_idea: ['h', 'time'],
@@ -644,6 +656,7 @@ const CALLS = {
     app_save_apart: ['h', 'out8'],
     app_setting: ['h', 'text', 'out8'],
     app_steps_save: ['h', 'out8'],
+    app_fault: ['h', 'out8'],
     app_steps_load: ['h', 'json', 'ids'],
     app_load: ['h', 'json'],
     app_demo: ['h', 'ids'],
@@ -691,6 +704,7 @@ const CALLS = {
     app_dawproject_needs: ['h', 'out8'],
     app_dawproject_found: ['h', 'out8'],
     app_renoise_rates: ['h', 'map'],
+    app_renoise_turns: ['h', 'out64'],
     app_dawproject_build: ['h', 'ids'],
     app_dawproject_export: ['h', 'out8'],
     app_dawproject_export_plan: ['h', 'out8'],
@@ -732,6 +746,7 @@ const CALLS = {
     app_file_ready: ['h'],
     app_file_saved: ['h', 'revision'],
     app_midi_import: ['h', 'text', 'midi', 'px', 'px'],
+    app_fm_bank_open: ['h', 'text', 'voices', 'px', 'px'],
     app_six_open: ['h', 'text', 'voices'],
     app_guitarpro_import: ['h', 'text', 'guitar', 'px', 'px'],
     app_midi_file: ['h', 'out8'],
@@ -841,6 +856,14 @@ const CALLS = {
     app_render_request: ['h', 'out8'],
     app_render_input: ['h', 'channel', 'out64'],
     app_render_done: ['h', 'ids'],
+    app_click_track_plan: ['h', 'time', 'out8'],
+    app_click_track_sound: ['h', 'time', 'out'],
+    app_click_track_place: ['h', 'id'],
+    app_click_track_state: ['h', 'channel', 'time', 'text'],
+    app_click_tracks: ['h', 'channel', 'outu32'],
+    app_convert_files_takes: ['h'],
+    app_convert_files_plan: ['h', 'out8'],
+    app_convert_files_news: ['h', 'text'],
     app_loop_pack_plan: ['h', 'out8'],
     app_loop_pack_input: ['h', 'channel', 'out64'],
     app_loop_pack_midi: ['h', 'channel', 'out8'],
@@ -896,6 +919,9 @@ const CALLS = {
     app_export_formats: ['h', 'channel'],
     app_export_load: ['h', 'json'],
     app_listening_info: ['h', 'out8'],
+    app_credits: ['h', 'out8'],
+    app_credits_set: ['h', 'json'],
+    app_credits_leave: ['h'],
     app_song_video: ['h', 'out8'],
     app_fit_name: ['h', 'out8'],
     app_fit_length: ['h', 'channel'],
@@ -926,7 +952,8 @@ const CALLS = {
     app_rescue_added: ['h', 'id', 'time', 'time', 'time', 'out64'],
     app_erase_keys: ['h', 'channels'],
     app_take_lift: ['h', 'time', 'id', 'channels'],
-    app_rescue: ['h', 'ids', 'time', 'time', 'time', 'channels', 'channel'],
+    app_rescue: ['h', 'ids', 'time', 'time', 'time', 'channels', 'channel', 'id'],
+    app_idea_track: ['h'],
     app_cursor: ['h'],
     app_launch: ['h', 'out64'],
     app_launched: ['h', 'channel'],
@@ -945,6 +972,7 @@ const CALLS = {
     app_notes_height: ['h', 'px'],
     app_instrument_height: ['h', 'px'],
     app_restore_view: ['h', 'px', 'time', 'px'],
+    app_restore_track: ['h', 'id'],
     app_wheel: ['h', 'px', 'px', 'delta', 'delta', 'mods'],
     step_surface: ['h', 'kind', 'mods', 'corner', 'corner'],
     edit_surface: ['h', 'command', 'at', 'at', 'text'],
@@ -961,7 +989,7 @@ const CALLS = {
 
 // What gives each kind of handle, and what frees it.
 const OPENERS = {
-  bl_open: 'h', open_surface: 'h', bl_wave_open: 'wave', bl_resample_open: 'resampler', bl_flac_dec_open: 'decoder', bl_flac_open: 'encoder',
+  bl_open: 'h', open_surface: 'h', bl_wave_open: 'wave', bl_resample_open: 'resampler', bl_resample_loop_open: 'resampler', bl_flac_dec_open: 'decoder', bl_flac_open: 'encoder',
   bl_flac_fdec_open: 'reader', bl_dither_open: 'dither', spectro_plan_open: 'h',
 }
 const CLOSERS = Object.fromEntries(Object.keys(OPENERS).map((name) => [name === 'open_surface' ? 'close_surface' : name.replace(/open$/, 'close'), true]))
@@ -1240,7 +1268,7 @@ function calls(name, modules, seeds) {
           const kind = OPENERS[call]
           check(!live.has(result), `${call}: gives a handle that is in use`)
           live.set(result, kind)
-          if (call === 'bl_resample_open' && args[0] === args[1]) copying.add(result)
+          if ((call === 'bl_resample_open' && args[0] === args[1]) || (call === 'bl_resample_loop_open' && args[2] === args[3])) copying.add(result)
           const slot = (slots[kind] ??= [])
           slot.push(result)
           if (kind === 'h') {

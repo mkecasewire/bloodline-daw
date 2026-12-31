@@ -1,0 +1,67 @@
+/// Freezing one track leaves the others as they were, also where an effect moves by itself.
+namespace engine
+
+priv const KEEP_S: f64 = 9.0
+
+priv fn keep_sound(from: u64) -> Vec<f32> {
+    let seed = from
+    [(0.15 * audio.rng_bipolar(mut seed).to_f64() + 0.25 * std.f64.sin(i.to_f64() * 0.03)).to_f32() for i in 0..to_frame(KEEP_S, RATE)]
+}
+
+// A frozen track plays sample 3 in place of sample 1 and the late effect. The Width is on the other track (1) or the main one (2).
+// Soften turns nothing down, for what it does in the middle of a song depends on what came before.
+priv fn keep_plan(owner: f64, frozen: bool) -> Vec<f64> {
+    let length = KEEP_S * RATE
+    let words = plan([1.0, 2.0], [clip(0.0, if frozen { 3.0 } else { 1.0 }, 0.0, 0.0, length), clip(1.0, 2.0, 0.0, 0.0, length)])
+    let devices: Vec<(f64, f64, u32)> = if frozen { [] } else { [(8.0, 0.0, catalog.SOFTEN)] }
+    devices.push((9.0, owner, catalog.SURROUND_WIDTH))
+    let out = with_devices(words, devices)
+    let at = 20 + 6 * 2 + 6 * devices.len() + if frozen { 0 } else { catalog.param_count(catalog.SOFTEN).to_u64() }
+    if !frozen { out[20 + 6 * 2 + 6 * devices.len() + catalog.SOFT_STRENGTH] = 0.0 }
+    out[at + catalog.WIDE_PITCH] = 80.0
+    out[at + catalog.WIDE_CENTS] = 20.0
+    out
+}
+
+// The first second from a place, without what comes before it.
+priv fn keep_play(mut e: Engine, words: [f64], from: f64) -> Vec<f32> {
+    assert e.set_plan(words) == PLAN_OK && e.play(from)
+    let late = e.latency()
+    let (l, r) = render(mut e, late + 8000, 128)
+    e.stop()
+    while e.is_playing() || e.is_ringing() { let _ = render(mut e, 4096, 4096) }
+    let out = l[late..].to_vec()
+    out.append_move(r[late..].to_vec())
+    out
+}
+
+test "freezing a track with a late effect changes no other one that moves freely, from bar 1 and from bar 5" {
+    let first = open()
+    assert first.begin_sample(1, 1, 72_000) && first.write_sample(1, 0, 0, keep_sound(5))
+    let alone = with_devices(plan([1.0], [clip(0.0, 1.0, 0.0, 0.0, KEEP_S * RATE)]), [(8.0, 0.0, catalog.SOFTEN)])
+    alone[settings_at(1) + catalog.SOFT_STRENGTH] = 0.0
+    assert first.set_plan(alone) == PLAN_OK
+    let wait = first.latency()
+    assert wait > 0 && first.play(0.0)
+    let (l, r) = render(mut first, wait + 72_000, 512)
+    let e = open()
+    assert e.begin_sample(1, 1, 72_000) && e.write_sample(1, 0, 0, keep_sound(5))
+    assert e.begin_sample(2, 1, 72_000) && e.write_sample(2, 0, 0, keep_sound(9))
+    assert e.begin_sample(3, 2, 72_000) && e.write_sample(3, 0, 0, l[wait..]) && e.write_sample(3, 1, 0, r[wait..])
+    for owner in [1.0f64, 2.0] {
+        for from in [0.0f64, 8.0] {
+            let before = keep_play(mut e, keep_plan(owner, false), from)
+            let after = keep_play(mut e, keep_plan(owner, true), from)
+            assert loudest(before) > 0.1
+            // -100 dB.
+            for i in 0..before.len() { assert (before[i] - after[i]).abs() < 1.0e-5 }
+        }
+    }
+}
+
+test "a track that is heard earlier than its place still reaches the effects of the main track" {
+    let e = start(routes([Row { delay: -150.0 }, Row {}], [], [(2, catalog.STEREO_TOOL)], [0]))
+    let (l, _) = render(mut e, 500, 100)
+    // It sounds 100 frames into the song, so 50 before the song begins.
+    assert e.latency() == 150 && sounds_at(l).len() == 1 && l[100] != 0.0
+}

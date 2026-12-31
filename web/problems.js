@@ -33,7 +33,8 @@ function classify(kind, error) {
   return kind
 }
 
-function browserName(agent) {
+/** The name and main version of the browser, from its user agent. */
+export function browserName(agent) {
   // The complete user agent can contain device names and custom identifiers.
   if (typeof agent !== 'string') return 'Unknown'
   const browser = agent.match(/\bEdg\/\d{1,4}\b/)?.[0] ?? agent.match(/\b(Firefox|Chrome|Chromium|Version)\/\d{1,4}\b/)?.[0]

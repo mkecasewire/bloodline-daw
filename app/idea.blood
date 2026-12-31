@@ -5,6 +5,8 @@ namespace app;
 /// Asks the host for a song to record in (0 a new one, 1 this one, which has nothing in it), to delete this song (2), or to
 /// hand its file to the share menu (3). It answers the first two with `app_caught`.
 priv const CATCH: u32 = 309
+priv const IDEA_NAME: str = "Idea"
+priv const LAYER_NAME: str = "Layer "
 priv const GAP: f64 = 8.0
 priv const BIG_H: f64 = 56.0
 priv const ROW_H_IDEA: f64 = 40.0
@@ -89,7 +91,7 @@ pub fn Model.caught_song(mut m: Model, name: str) -> bool {
 priv fn Model.catch_layer(mut m: Model) {
     let free = [t.id for t in m.song.project().tracks if t.kind == session.TRACK && t.instrument.is_none() && t.frozen.is_none() && !m.song.project().clips.view_of().any({ c => c.track == t.id })]
     let count = m.song.project().tracks.len()
-    let name = if count == 0 { "Idea" } else { "Layer ${count + 1}" }
+    let name = if count == 0 { IDEA_NAME } else { "$LAYER_NAME${count + 1}" }
     let .Some(track) = if free.is_empty() { m.song.add_track(name) } else { Option.Some(free[0]) } else { m.notice = "The project is full."; return }
     m.disarm()
     m.rec.on_sound = false
@@ -99,6 +101,9 @@ priv fn Model.catch_layer(mut m: Model) {
     m.rec.open = m.rec.open && !m.reduced()
     if m.rec.armed.is_empty() { m.drop_catch() } else { m.catch_input() }
 }
+
+// Whether a track still has a name that `catch_layer` gave it.
+fn Model.is_idea_track(m: Model, id: u32) -> bool { m.song.track(id) is .Some(t) && (t.name == IDEA_NAME || t.name.starts_with(LAYER_NAME)) }
 
 /// Starts to record once the microphone is open, or gives up if it stays closed.
 pub fn Model.catch_input(mut m: Model) {
@@ -241,4 +246,12 @@ pub fn app_caught(handle: u64, name: [u8]) -> bool {
     defer { std.hot.box_put<State>(handle, move s) }
     let text = try { std.text.from_utf8_slice(name)? } catch { std.Malformed => return s.model.caught_song("") }
     s.model.caught_song(if text.len() > MOST_TITLE { "" } else { text })
+}
+
+/// The track that an idea is being recorded on, 0 for none. The host keeps it with the recording, for `app_rescue`.
+@export("app_idea_track")
+pub fn app_idea_track(handle: u64) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    if s.model.idea.stage is .Take && !s.model.rec.armed.is_empty() { s.model.rec.armed[0].track } else { 0 }
 }

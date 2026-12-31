@@ -197,3 +197,19 @@ test "a growing recording is shortened to the chosen bar before the last piece" 
     assert r.m.song.resize_recording(id, 48000) && r.m.song.feed_sample(id, piece, piece)
     assert !r.m.song.resize_recording(id, 96000)
 }
+
+test "Escape in the grid closes the keys, but first takes back a recording that waits" {
+    let r = armed_grid()
+    r.m.use_keys(true)
+    let (x, y) = body(0.0, 0.0)
+    r.click(0, x, y)
+    assert r.m.live_play.on
+    r.key(0, 27.0)
+    assert !r.m.live_play.on && r.m.launch.open
+    r.m.use_keys(true)
+    let _ = cell_asks(mut r)
+    let (gx, gy) = go(0.0, 0.0)
+    r.click(0, gx, gy)
+    r.key(0, 27.0)
+    assert cell_asks(mut r) == [0.0, 2.0] && r.m.live_play.on
+}
