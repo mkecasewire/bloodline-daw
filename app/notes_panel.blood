@@ -229,6 +229,10 @@ pub fn Model.on_notes(mut m: Model, move msg: RollMsg, move cmds: ui.Cmds<Msg>) 
     }
     if msg is .Mark { x, free } { if n.cell { n.marker = n.roll.marked(x, free) } else { m.mark(n.roll.marked(x, free)) } }
     let tell = msg is .Place | .Pick { .. } | .Louder { .. } | .Nudge { .. } | .Shift { .. } | .Stretch { .. } | .Delete | .Duplicate | .SelectAll | .Paste
+    if msg is .Apply && m.voice_to_track(mut n) {
+        m.notes = .Some(move n)
+        return cmds
+    }
     // The copied notes outlive the panel.
     n.roll.copied = std.mem.replace(mut m.copied_notes, [])
     n.roll.copied_from = std.mem.replace(mut m.copied_from, [])
