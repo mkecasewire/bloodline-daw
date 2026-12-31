@@ -141,7 +141,7 @@ const EFFECT = {
   buildReaper: 153,
   saveReaper: 287,
   audacity: 290,
-  ardour: 330,
+  ardour: 403,
   bloodsynthPage: 300,
   chooseDawproject: 222,
   buildDawproject: 223,

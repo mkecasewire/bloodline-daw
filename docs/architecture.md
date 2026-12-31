@@ -1644,7 +1644,7 @@ are ready, and `song_of` in `app/live_song.blood` makes the song from it, as for
 automation, limits and the report. A folder with items gets a separate child for them. Like Live import, replacement clears the
 previous project's undo history. A path that is played both ways is asked for twice; the page reverses the samples of the second.
 
-Ardour import uses `330` to pick the folder of a session. `ardour/` turns the session into a `reaper.Set`, with layers cut to what is
+Ardour import uses `403` to pick the folder of a session. `ardour/` turns the session into a `reaper.Set`, with layers cut to what is
 heard, so the preview, `152`, `153` and the song are those of REAPER. Ardour keeps a stereo recording as two files: `web/ardour.js`
 joins them after decoding.
 
