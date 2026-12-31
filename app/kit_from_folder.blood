@@ -149,6 +149,7 @@ pub fn Model.reads_kit(m: Model, device: u32) -> bool { m.kits.work is .Some(w) 
 priv fn Model.begin_kit(mut m: Model, k: u64, step: Option<(u32, i32)>, order: Vec<u64>) {
     m.kits.turn = if m.kits.turn >= 1000000000 { 1 } else { m.kits.turn + 1 }
     m.kits.work = .Some(KitWork { turn: m.kits.turn, device: m.kits.all[k].device, step, order: order.clone() })
+    if m.taking() { m.notice = "The new sounds come when the recording ends." }
     m.stale = true
     m.ask(FOLDER_KIT, -1.0)
 }
@@ -494,6 +495,7 @@ priv fn Model.put_kit_sound(mut m: Model, id: u32, pad: u32, f: KitFile) -> bool
     let values: Vec<(u32, f64)> = [(DRUM_PAD_LEVEL, std.f64.round(level * 100.0) / 100.0), (DRUM_PAD_PITCH, 0.0), (DRUM_PAD_START, 0.0), (DRUM_PAD_LENGTH, 1.0), (DRUM_PAD_CHOKE, if hat { KIT_CHOKE } else { 0.0 })]
     if fresh { for x in [(0u32, catalog.PAD_SAMPLE.to_f64()), (DRUM_PAD_DECAY, 8.0), (DRUM_PAD_PAN, 0.0), (DRUM_PAD_LAYERS_USED, 1.0)] { values.push(x) } }
     for (index, value) in values { if !m.song.set_device_param(id, first + index, value) { return false } }
+    if fresh && !m.song.set_pad_borders(id, pad, [], false) { return false }
     if !m.song.set_device_sample(id, slot, f.sample) { return false }
     for layer in 1..catalog.PAD_LAYERS { if old[layer.to_u64()] != 0 && !m.song.set_device_sample(id, slot + layer, 0) { return false } }
     // A name for the sound before does not fit the new one.
@@ -643,7 +645,7 @@ pub fn draw_pad_lock(mut v: ui.View<Msg>, m: Model, device: u32, pad: u32, x: f6
 /// Draws the button for another kit below the pads, or says that files are being read. False if the kit came from no folder.
 pub fn draw_folder_kit(mut v: ui.View<Msg>, m: Model, device: u32, w: f64) -> bool {
     if m.reads_kit(device) {
-        v.stack("reading", ui.Box { w: px(w), h: px(21.0) }) { mut v => write(mut v, "Reading…", 0.0, 4.0, w, 14.0, TEXT, ui.Font.sized(11.0, 0)) }
+        v.stack("reading", ui.Box { w: px(w), h: px(21.0) }) { mut v => write(mut v, if m.taking() { "After the take" } else { "Reading…" }, 0.0, 4.0, w, 14.0, TEXT, ui.Font.sized(11.0, 0)) }
         return true
     }
     if !m.has_folder(device) || w < 72.0 { return false }

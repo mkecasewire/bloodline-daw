@@ -9,8 +9,8 @@ priv fn twin_set() -> str {
 }
 
 priv fn rows_with(m: Model, text: str) -> Vec<session.ImportLine> {
-    let .Some(x) = m.song.imported() else { return [] }
-    [l.clone() for l in x.lines if l.text.contains(text)]
+    if !m.song.is_imported() { return [] }
+    [l.clone() for l in m.song.imports()[0].lines if l.text.contains(text)]
 }
 
 test "the list of an import opens again in the saved song, and its lines go to their tracks" {
@@ -18,11 +18,11 @@ test "the list of an import opens again in the saved song, and its lines go to t
     assert [c.name.clone() for c in commands(first) if c.name == "What the import changed…"].is_empty() && first.import_text() == ""
     assert first.open_live("Room", std.bytes.of_str(twin_set())) && first.build_live([])
     let r = Rig.empty()
-    assert r.m.load(first.song.save()) && r.m.song.imported() == first.song.imported()
+    assert r.m.load(first.song.save()) && r.m.song.imports()[0] == first.song.imports()[0]
     let ids = [t.id for t in r.m.song.project().tracks]
     // Both tracks have the same name, and each line has its own.
     assert rows_with(r.m, "The effect Looper")[0].tracks == [ids[0]] && rows_with(r.m, "The effect Corpus")[0].tracks == [ids[1]]
-    assert r.m.song.rename_track(ids[1], "Strings") && r.m.song.imported() == first.song.imported()
+    assert r.m.song.rename_track(ids[1], "Strings") && r.m.song.imports()[0] == first.song.imports()[0]
     r.redraw()
     r.click_on(0, "Project menu")
     r.click_on(0, "What the import changed…")
@@ -46,6 +46,63 @@ test "a new song has no list, and the next import has its own" {
     let m = Model.new(1440.0, 900.0)
     assert m.open_live("Room", std.bytes.of_str(twin_set())) && m.build_live([])
     assert m.open_live("Other", std.bytes.of_str(twin_set())) && m.build_live([])
-    assert m.song.imported() is .Some(x) && x.name == "Other"
+    assert m.song.imports().len == 1 && m.song.imports()[0].name == "Other"
     assert m.song.reset([]) && !m.song.is_imported()
+}
+
+// An audio track with one clip of a second, whose recording is this file.
+priv fn one_sound(file: str) -> str {
+    let sound = "<SampleRef><FileRef>${val("Path", "D:/$file")}</FileRef>${val("DefaultDuration", "8000")}${val("DefaultSampleRate", "8000")}</SampleRef>"
+    let clip = "<AudioClip Id=\"1\" Time=\"0\">${val("CurrentStart", "0")}${val("CurrentEnd", "2")}${val("Name", "Hit")}<Loop>${val("LoopStart", "0")}${val("LoopEnd", "1")}${val("LoopOn", "false")}</Loop>$sound</AudioClip>"
+    "<Ableton><LiveSet><Tracks>${live_strip("AudioTrack", 4, -1, "Hits", [], "", clip, "").replace("ClipTimeable", "Sample")}</Tracks></LiveSet></Ableton>"
+}
+
+priv fn found_sound(mut m: Model) -> u32 {
+    let id = m.song.begin_sample("found", 8000.0, 1, 8000) ?? 0
+    assert m.song.feed_sample(id, Vec.filled<f32>(8000, 0.5), [])
+    id
+}
+
+test "the missing files of two imports are found by one folder, and undo of the second takes its list along" {
+    let r = Rig.empty()
+    r.m.day = "2026-12-31"
+    assert r.m.open_live("Room", std.bytes.of_str(one_sound("kick.wav"))) && r.m.build_live([0])
+    assert !r.m.song.can_undo() && r.m.song.imports().len == 1 && r.m.song.project().clips.len() == 1
+    assert r.m.open_live("Hall", std.bytes.of_str(one_sound("snare.wav")))
+    r.m.add_live_set()
+    assert r.m.build_live([0]) && r.m.song.imports().len == 2 && r.m.song.project().clips.len() == 2
+    assert r.m.song.undo() && r.m.song.imports().len == 1 && r.m.song.imports()[0].name == "Room" && r.m.song.project().clips.len() == 1
+    assert r.m.song.redo()
+
+    // The same after the song was closed.
+    assert r.m.load(r.m.song.save())
+    r.m.open_imported()
+    r.redraw()
+    let text = r.m.import_text()
+    assert text.starts_with("“Room” is imported, 31 December 2026\n\nSilent until found\n- 1 audio file, missing or not readable: kick.wav.\n")
+    assert text.contains("\n“Hall” is imported, 31 December 2026\n\nSilent until found\n- 1 audio file, missing or not readable: snare.wav.\n") && text.split("missing").len() == 3
+    r.press_button("Find missing audio…")
+    let needs = r.m.lost_needs()
+    assert needs.contains("D:/kick.wav") && needs.contains("D:/snare.wav")
+    let kick = found_sound(mut r.m)
+    let snare = found_sound(mut r.m)
+    assert !r.m.fill_lost([kick]) && r.m.lost_needs() == needs && r.m.fill_lost([kick, snare])
+    assert [c.sample for c in r.m.song.project().clips] == [kick, snare] && !r.m.import_text().contains("missing")
+    r.redraw()
+    assert r.controls("Find missing audio…").is_empty()
+    r.press_button("Remove the list of Room")
+    assert r.m.menu is .LeftOut && r.m.song.imports().len == 1 && r.m.song.project().clips.len() == 2
+    r.redraw()
+    r.press_button("Remove the list of Hall")
+    assert r.m.menu is .None && !r.m.song.is_imported()
+}
+
+test "a pad whose recording is missing gets it when it is found" {
+    let m = Model.new(1440.0, 900.0)
+    let simpler = "<OriginalSimpler Id=\"1\"><Player><MultiSampleMap><SampleParts><MultiSamplePart Id=\"0\">${val("SampleStart", "0")}${val("SampleEnd", "8000")}<SampleRef><FileRef>${val("Path", "D:/bell.wav")}</FileRef>${val("DefaultDuration", "8000")}${val("DefaultSampleRate", "8000")}</SampleRef></MultiSamplePart></SampleParts></MultiSampleMap></Player></OriginalSimpler>"
+    let set = "<Ableton><LiveSet><Tracks>${live_strip("MidiTrack", 4, -1, "Bell", [], "", "", simpler)}</Tracks></LiveSet></Ableton>"
+    assert m.open_live("Bells", std.bytes.of_str(set)) && m.build_live([0])
+    assert m.lost_needs().contains("D:/bell.wav")
+    let bell = found_sound(mut m)
+    assert m.fill_lost([bell]) && m.song.project().tracks[0].instrument is .Some(d) && d.samples.contains(bell)
 }

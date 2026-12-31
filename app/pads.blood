@@ -6,6 +6,8 @@ namespace app;
 @derive(Copy, Eq)
 pub enum BoxPad { Cell, Row, Stop, StopAll, BackAll, Capture, Play, Halt, Record, Loop, Up, Down, Left, Right, Fill, Teach, Repeat, Slower, Faster }
 
+/// Rows that the number keys reach.
+priv const ROW_KEYS: u64 = 10
 /// Most rows and tracks that boxes can reach at once.
 priv const PAD_REACH: u64 = 32
 
@@ -128,6 +130,7 @@ pub fn Model.move_pads(mut m: Model, row: u64, col: u64) {
     if m.launch.open {
         m.list_grid()
         m.launch.grid.cursor = GridPos { row: m.launch.pad_row, col: m.launch.pad_col }
+        m.launch.grid.picked.clear()
         m.launch.grid.reveal()
     }
 }
@@ -148,9 +151,33 @@ pub fn draw_pad_frame(mut v: ui.View<Msg>, m: Model) {
     v.col("pad-frame", ui.Box { w: .Fill, h: .Fill }) { mut v =>
         let _ = v.paint_rect(ui.PaintRect {
             at: ui.Rect.new(x.to_f32(), y.to_f32(), w.to_f32(), h.to_f32())
-            fill: ui.Color.clear(), border_w: 2.0, border_color: rgb(ON)
+            fill: ui.Color.clear(), border_w: 2.0, border_color: rgb(LINK)
         })
     }
+}
+
+/// Has the number keys, and the pads with them, begin ten rows further down or up.
+fn Model.move_row_keys(mut m: Model, down: bool) {
+    let count = m.song.project().rows.len()
+    let from = m.launch.pad_row
+    if if down { from + ROW_KEYS >= count } else { from == 0 } { m.notice = if down { "There are no more rows below." } else { "The number keys begin at the first row." }; return }
+    let to = if down { from + ROW_KEYS } else { std.u64.saturating_sub(from, ROW_KEYS) }
+    m.launch.pad_row = to
+    m.launch.focus = true
+    m.list_grid()
+    if m.launch.grid.tracks.len() > 0 {
+        m.launch.grid.cursor.row = to
+        m.launch.grid.first_row = std.num.min(to, count - m.launch.grid.row_count())
+    }
+    let last = std.num.min(to + ROW_KEYS, count)
+    m.notice = "The number keys launch rows ${to + 1} to $last.${if m.controllers.pad_box { " The pads begin there too." } else { "" }}"
+}
+
+// The number key that launches a row, or "".
+fn Model.row_key_at(m: Model, row: u64) -> str {
+    if m.live_play.on || row < m.launch.pad_row || row >= m.launch.pad_row + ROW_KEYS { return "" }
+    let n = ((row - m.launch.pad_row + 1) % ROW_KEYS).to_u32()
+    if row_key_free(m, n) { "$n" } else { "" }
 }
 
 /// Launches a row by its number key: 1 is the first in reach of the pads, 0 the tenth.

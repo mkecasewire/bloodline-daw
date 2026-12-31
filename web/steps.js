@@ -1,9 +1,53 @@
 // The page keeps the editable pattern. Add to song stores only the notes and their instrument.
-import { loadLab, styleNames } from './lab.js'
+import { loadLab } from './lab.js'
 import { signatureOf } from './plugin-clock.js'
-import { alloc, instantiate, lend } from './wasm.js'
+import { toEars } from './to-ears.js'
+import { alloc, changesAt, instantiate, lend, mixPlan, pull } from './wasm.js'
 
 const pads = ['Kick', 'Snare', 'Clap', 'Closed hat', 'Open hat', 'Low tom', 'High tom', 'Cymbal']
+
+/** The signature at a beat of the song, as a plan has it. */
+export function signAt(plan, beat) {
+  let sign = plan[2]
+  if (plan[14] <= 1) return sign
+  // What the launcher does by itself would stand before the changes.
+  if (plan[19]) plan = mixPlan(plan)
+  const at = changesAt(plan)
+  const from = at + 2 + plan[at] * 3
+  for (let i = from; i < from + plan[at + 1] * 2 && plan[i] <= beat; i += 2) sign = plan[i + 1]
+  return sign
+}
+
+/** The notes in each group of a bar, such as 3, 2 and 2, or none if every note of the bar is accented. */
+export function groupsOf(sign) {
+  const { count } = signatureOf(sign)
+  const accents = Math.floor(sign / 8192)
+  const starts = Array.from({ length: count }, (_, i) => i).filter((i) => !i || Math.floor(accents / 2 ** i) % 2)
+  return accents && starts.length < count ? starts.map((start, i) => (starts[i + 1] ?? count) - start) : []
+}
+
+/** For each step of a bar the number of its group. Where a signature has none, four steps are one. */
+export function stepGroups(sign, steps) {
+  const each = steps / signatureOf(sign).count
+  const groups = groupsOf(sign).flatMap((long, i) => Array(long * each).fill(i))
+  return groups.length ? groups : Array.from({ length: steps }, (_, i) => Math.floor(i / 4))
+}
+
+/** The strengths of all pads for bars of another number of steps. Each old step covers `scale` new ones. */
+export function reshape(grid, rows, from, to, scale) {
+  const next = new Float64Array(rows * to.bars * to.steps)
+  for (let row = 0; row < rows; row++) {
+    for (let bar = 0; bar < Math.min(from.bars, to.bars); bar++) {
+      for (let i = 0; i < from.steps; i++) {
+        const step = Math.floor(i * scale)
+        if (step >= to.steps) break
+        const dest = (row * to.bars + bar) * to.steps + step
+        next[dest] = Math.max(next[dest], grid[(row * from.bars + bar) * from.steps + i])
+      }
+    }
+  }
+  return next
+}
 
 // A dedicated worker keeps lab.wasm warm between edits. All pads are centred.
 function render(x, { steps, bars, meter, swing, bpm, rate, style, grid }) {
@@ -31,14 +75,19 @@ function render(x, { steps, bars, meter, swing, bpm, rate, style, grid }) {
 if (typeof WorkerGlobalScope !== 'undefined' && self instanceof WorkerGlobalScope) {
   const x = instantiate(await WebAssembly.compile(await loadLab()))
   self.onmessage = ({ data }) => {
+    if (data.listed) {
+      const text = new TextDecoder().decode(pull(x, Uint8Array, (ptr, n) => x.lab_step_styles(...data.listed, ptr, n)))
+      self.postMessage({ styles: text.trimEnd().split('\n').map((line) => line.split('\t')) })
+      return
+    }
     try {
       const samples = render(x, data)
-      self.postMessage({ samples, audition: data.audition, grid: data.style ? data.grid : null }, [samples.buffer])
+      self.postMessage({ samples, audition: data.audition, grid: data.style ? data.grid : null, steps: data.steps }, [samples.buffer])
     } catch (error) {
       self.postMessage({ error: error.message, audition: data.audition })
     }
   }
-  self.postMessage({ names: styleNames(x) })
+  self.postMessage({ ready: true })
 }
 
 const markup = `
@@ -47,7 +96,7 @@ const markup = `
   box-sizing:border-box; position:fixed; inset:60px 0 0; zoom:var(--size,1);
   width:min(950px,calc(96vw / var(--size,1))); max-height:calc(100dvh / var(--size,1) - 76px);
   padding:0; border:1px solid var(--rule); border-radius:5px; background:var(--field); color:var(--text);
-  font:13px system-ui,sans-serif; box-shadow:0 8px 36px #0004; z-index:10; user-select:none; accent-color:var(--on)
+  font:13px system-ui,sans-serif; box-shadow:0 8px 36px #0004; z-index:10; user-select:none; accent-color:var(--on-ink)
 }
 #drum-steps header,#drum-steps footer,#drum-steps .row {display:flex; flex-wrap:wrap; gap:10px; align-items:center; padding:9px 14px}
 #drum-steps header {background:var(--base); border-bottom:1px solid var(--soft-rule); font-size:14px}
@@ -68,14 +117,16 @@ const markup = `
 #drum-steps .grid span {font:12px/22px system-ui; text-align:center; border-radius:2px}
 #drum-steps .grid button {padding:0; height:30px; cursor:ns-resize; touch-action:none; background:var(--button)}
 #drum-steps .grid button.shade {background:var(--base)}
-#drum-steps .grid button[aria-pressed=true] {background:linear-gradient(to top,var(--on) var(--level),color-mix(in srgb,var(--on) 40%,var(--field)) var(--level))}
-#drum-steps .grid .now {box-shadow:inset 0 0 0 2px #dd8126}
-#drum-steps .grid span.now {background:#ffbd6a; color:#161616}
+#drum-steps .grid button[aria-pressed=true] {background:linear-gradient(to top,var(--on-ink) var(--level),color-mix(in srgb,var(--on-ink) 40%,var(--field)) var(--level))}
+#drum-steps .grid .start {margin-left:5px}
+#drum-steps .grid span.start {font-weight:700; border-left:2px solid var(--text); border-radius:0}
+#drum-steps .grid .now {box-shadow:inset 0 0 0 2px var(--outline),inset 0 0 0 3px var(--field)}
+#drum-steps .grid span.now {background:var(--outline); color:var(--field)}
 </style>
 <header><strong>Drum steps</strong><output data-tempo></output>
 <button class="end" data-play>Stop loop</button><button data-close>Close</button></header>
 <div class="row">
-  <label>Steps per bar <select data-steps><option>16</option><option>32</option></select></label>
+  <label>Steps per bar <select data-steps></select></label>
   <label>Bars <select data-bars><option>1</option><option>2</option><option>3</option><option>4</option></select></label>
   <label>Swing <input data-swing type="range" min="0" max="50"><output data-percent></output></label>
   <label class="end">Style <select data-style></select></label><button data-fill>Start from a style</button>
@@ -88,6 +139,8 @@ const markup = `
 
 /** Opens a non-modal panel so the transport and tempo remain available. */
 export function createSteps({ audio, readPlan, add }) {
+  // `sixteenths` in a bar, and whether it has twice as many steps.
+  let sixteenths = 16, fine = false
   let steps = 16, bars = 1, bar = 0, swing = 0, style = 1
   let grid = new Float64Array(pads.length * steps)
   let refresh
@@ -103,8 +156,9 @@ export function createSteps({ audio, readPlan, add }) {
     document.body.append(panel)
     const get = (name) => panel.querySelector('[data-' + name + ']')
     const worker = new Worker(new URL('./steps.js', import.meta.url), { type: 'module' })
+    let groups = []
     let bpm, sign, meter, samples, active, frame, column
-    let running = true, busy = true, pending = false, fill = 0
+    let running = true, ready = false, busy = true, pending = false, fill = 0
 
     function stop() {
       if (!active) return
@@ -133,7 +187,7 @@ export function createSteps({ audio, readPlan, add }) {
       const gain = ctx.createGain()
       source.buffer = buffer
       source.loop = true
-      source.connect(gain).connect(ctx.destination)
+      source.connect(gain).connect(toEars(ctx))
       source.onended = () => gain.disconnect()
       const now = ctx.currentTime
       gain.gain.setValueAtTime(0, now).linearRampToValueAtTime(0.72, now + 0.004)
@@ -194,24 +248,52 @@ export function createSteps({ audio, readPlan, add }) {
       get('add').disabled = Boolean(fill) || !grid.some(Boolean)
     }
 
+    // The worker answers in turn, so a list on its way only holds back what is asked next.
+    function askStyles() {
+      if (!ready) return
+      const { count, value } = signatureOf(sign)
+      worker.postMessage({ listed: [count, value] })
+    }
+
+    function listStyles(rows) {
+      const { count, value } = signatureOf(sign)
+      const here = count + '/' + value
+      const fits = document.createElement('optgroup'), others = document.createElement('optgroup')
+      fits.label = 'In ' + here
+      others.label = 'In other time signatures'
+      for (const [number, meter, name] of rows) {
+        if (meter === here) fits.append(new Option(name, +number + 1))
+        else others.append(new Option(name + ' · ' + meter, +number + 1))
+      }
+      get('style').replaceChildren(...[fits, others].filter((group) => group.children.length))
+      const chosen = fits.querySelector('[value="' + style + '"]') ?? fits.firstChild ?? others.firstChild
+      style = Number(chosen.value)
+      get('style').value = style
+    }
+
     worker.onmessage = ({ data }) => {
       if (data.audition) {
         if (!data.samples) return
         tap?.stop()
         tap = ctx.createBufferSource()
         tap.buffer = bufferOf(data.samples)
-        tap.connect(ctx.destination)
+        tap.connect(toEars(ctx))
         tap.start()
         return
       }
       busy = false
-      if (data.names) {
-        data.names.forEach((name, i) => get('style').add(new Option(name, i + 1)))
-        get('style').value = style
+      if (data.ready) {
+        ready = true
+        askStyles()
+        return
+      }
+      if (data.styles) {
+        listStyles(data.styles)
         get('fill').disabled = false
         return request()
       }
-      if (data.grid) {
+      // The time signature may have changed since, and with it the length of a bar.
+      if (data.grid && data.steps === steps) {
         grid = data.grid
         draw()
       }
@@ -232,7 +314,8 @@ export function createSteps({ audio, readPlan, add }) {
       const index = row * bars * steps + bar * steps + col
       const button = document.createElement('button')
       button.dataset.col = col
-      button.classList.toggle('shade', Math.floor(col / 4) % 2 === 0)
+      button.classList.toggle('shade', groups[col] % 2 === 0)
+      button.classList.toggle('start', startsGroup(col))
       function paint() {
         const level = Math.round(grid[index] * 100) + '%'
         button.style.setProperty('--level', level)
@@ -270,8 +353,12 @@ export function createSteps({ audio, readPlan, add }) {
       return button
     }
 
+    // Only the groups of a signature that has some are marked.
+    const startsGroup = (col) => col > 0 && groupsOf(sign).length > 1 && groups[col] !== groups[col - 1]
+
     function draw() {
       column = null
+      groups = stepGroups(sign, steps)
       const tabs = get('tabs')
       tabs.replaceChildren()
       for (let i = 0; i < bars; i++) {
@@ -288,6 +375,7 @@ export function createSteps({ audio, readPlan, add }) {
         const number = document.createElement('span')
         number.textContent = col + 1
         number.dataset.col = col
+        number.classList.toggle('start', startsGroup(col))
         table.append(number)
       }
       pads.forEach((name, row) => {
@@ -298,21 +386,20 @@ export function createSteps({ audio, readPlan, add }) {
       })
     }
 
-    get('steps').value = steps
-    get('bars').value = bars
-    get('steps').onchange = get('bars').onchange = () => {
-      const width = Number(get('steps').value), count = Number(get('bars').value)
-      const next = new Float64Array(pads.length * width * count)
-      for (let row = 0; row < pads.length; row++) {
-        for (let i = 0; i < Math.min(bars, count) * steps; i++) {
-          const dest = row * count * width + Math.floor(i * width / steps)
-          next[dest] = Math.max(next[dest], grid[row * bars * steps + i])
-        }
-      }
-      grid = next
+    // Keeps every hit on its place in its bar; what lies behind a shorter bar goes.
+    function resize(count, finer) {
+      const width = sixteenths * (finer ? 2 : 1)
+      const scale = finer === fine ? 1 : finer ? 2 : 0.5
+      grid = reshape(grid, pads.length, { steps, bars }, { steps: width, bars: count }, scale)
+      fine = finer
       steps = width
       bars = count
       bar = Math.min(bar, bars - 1)
+    }
+
+    get('bars').value = bars
+    get('steps').onchange = get('bars').onchange = () => {
+      resize(Number(get('bars').value), get('steps').selectedIndex === 1)
       draw()
       request()
     }
@@ -353,12 +440,23 @@ export function createSteps({ audio, readPlan, add }) {
     }
     refresh = () => {
       const plan = readPlan()
-      if (plan[1] === bpm && plan[2] === sign) return
+      const next = signAt(plan, marker)
+      if (plan[1] === bpm && next === sign) return
+      const turned = next !== sign
       bpm = plan[1]
-      sign = plan[2]
+      sign = next
       const { count, value, beats } = signatureOf(sign)
       meter = beats
-      get('tempo').textContent = +bpm.toFixed(2) + ' BPM · ' + count + '/' + value
+      const parts = groupsOf(sign)
+      get('tempo').textContent = +bpm.toFixed(2) + ' BPM · ' + count + '/' + value + (parts.length > 1 ? ' · ' + parts.join('+') : '')
+      if (turned) {
+        sixteenths = meter * 4
+        resize(bars, fine)
+        get('steps').replaceChildren(...[1, 2].map((times) => new Option(sixteenths * times)))
+        get('steps').selectedIndex = Number(fine)
+        draw()
+        askStyles()
+      }
       request()
     }
     get('close').onclick = () => panel.close()
@@ -371,9 +469,8 @@ export function createSteps({ audio, readPlan, add }) {
       stop()
       panel.remove()
     }
-    draw()
-    panel.show()
     refresh()
+    panel.show()
     tick()
   }
   return { open, changed: () => refresh?.() }

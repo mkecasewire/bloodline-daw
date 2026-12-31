@@ -48,7 +48,7 @@ above the syllable that is sung when it begins. [Lyrics: Sheet with words and ch
 - Within a line, Bloodline spreads the time evenly over the letters. If a chord stands a little off, drag it to its letter,
   or click it and press **←** or **→**. The line then keeps its chords as they are, also when the chord track changes.
   **Use the song’s chords again** puts them all back.
-- [Markers](arrangement.md), and lines in brackets such as `[Chorus]`, become headings.
+- [Named parts](song-parts.md), and lines in brackets such as `[Chorus]`, become headings.
 - **Key** and **Capo** change the chords on paper only. The song keeps sounding as it does. With a capo on fret 2, the sheet shows the
   shapes to play there.
 - **Fit one page** takes the largest letters that need one page. **2** columns help with long songs.
@@ -95,11 +95,22 @@ tracks, and the words become the lyrics, line by line, with their times. Ordinar
 
 - If the song has lyrics already, a preview shows what is in the file. The song keeps its own words unless you tick **Replace the words**.
 - Some files have words but do not say where a line ends. Then lines end after about 40 letters or in a rest.
-- If a file has other words for a second singer, you get those of the part that has the most. The line at the bottom says so.
+- If two singers have different words, both come in, in the order in which they are sung. When the singer changes, the line begins with the
+  name, as in `Ada: Row home`.
+- Old Japanese files in Shift-JIS are recognised, also as `.lrc`.
 - **Save and send › Export MIDI** puts the words into the file of the whole song. A line without a time stays out.
+
+## Words that are coloured as they are sung
+
+Karaoke files, and `.lrc` files with a time before each word (`<00:12.34>`), have times for single words. Bloodline keeps them. The
+**Large view** and the stage view colour each word when it begins. So do the video with the lyrics, the version to sing to and the
+[page to listen](sharing.md). A line without such times looks the same from beginning to end.
+
+- **LRC** and **Export MIDI** write the times of the words again.
+- The words move with their line, also when you change the tempo or fit the song to a length.
+- Change a word, and the others keep their times. **No time** takes them all away. You cannot set the time of a single word by hand.
 
 ## Good to know
 
-- Times belong to whole lines. A file with a time for every single word opens, but those times stay in the text as they are.
-- `.lrc` and `.srt` files must be in UTF-8, which nearly all programs write. Others are refused, and nothing changes.
+- `.lrc` and `.srt` files must be in UTF-8, which nearly all programs write, or in Shift-JIS. Others are refused, and nothing changes.
 - Lyrics are plain text. Bold or colours in a subtitle file show as the signs they are written with.

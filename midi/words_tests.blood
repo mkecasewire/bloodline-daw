@@ -64,7 +64,7 @@ test "what is no word stays out" {
     assert song.lyrics.is_empty() && song.title.is_empty() && word_lines(song.lyrics).is_empty()
 }
 
-test "words that a file has twice come once, and those of other singers are counted" {
+test "words that a file has twice come once, and other singers come in with their names" {
     let both: Vec<u8> = []
     for x in ["row ", "home"] { say(mut both, 24, 1, "/$x"); say(mut both, 0, 5, x) }
     let song = song_of([both])
@@ -76,7 +76,43 @@ test "words that a file has twice come once, and those of other singers are coun
     let two: Vec<u8> = []
     for x in ["row ", "home"] { say(mut two, 24, 5, x) }
     let parts = song_of([other, later, two])
-    assert shown(word_lines(parts.lyrics)) == "0.25 row home | 1.25 late" && parts.other_words == 1
+    assert shown(word_lines(parts.lyrics)) == "0.25 row home | 1.25 late" && parts.other_words == 0
+    assert shown(parts.word_lines()) == "0.25 Singer 2: row home | 0.3125 Singer 1: hum | 1.25 Singer 2: late"
+}
+
+test "two singers come one after the other, marked with their names" {
+    let (ada, bo) = (Vec<u8>.new(), Vec<u8>.new())
+    say(mut ada, 0, 3, "Ada")
+    for x in ["/Row ", "home", "/and ", "stay"] { say(mut ada, 48, 1, x) }
+    say(mut bo, 0, 3, "Bo")
+    say(mut bo, 72, 1, "\\Wait ")
+    for x in ["for ", "me"] { say(mut bo, 96, 1, x) }
+    let song = song_of([ada, bo])
+    let lines = song.word_lines()
+    assert shown(lines) == "0.5 Ada: Row home | 0.75 Bo: Wait for me | 1.5 Ada: and stay" && song.other_words == 0
+    assert lines[1].words == [(4u32, 0.75f64), (9, 1.75), (13, 2.75)]
+}
+
+test "an accent split over two events is one letter" {
+    let split: Vec<u8> = []
+    put_event(mut split, 0, 5, [67, 97, 102, 0xc3])
+    put_event(mut split, 48, 5, [0xa9, 32])
+    say(mut split, 48, 5, "noir")
+    let line = word_lines(song_of([split]).lyrics)[0].clone()
+    assert line.text == "Caf\u{e9} noir" && line.words == [(0u32, 0.0f64), (5, 1.0)]
+}
+
+test "old Japanese files are in Shift-JIS, also with a letter split over two events" {
+    let old: Vec<u8> = []
+    // The song of rain, \u{96e8}\u{306e}\u{6b4c}, as its title, and then its words.
+    put_event(mut old, 0, 1, [64, 84, 0x89, 0x4a, 0x82, 0xcc, 0x89, 0xcc])
+    put_event(mut old, 0, 1, [47, 0x89, 0x4a, 0x82])
+    put_event(mut old, 48, 1, [0xcc])
+    put_event(mut old, 48, 1, [0x95, 0x5c])
+    let song = song_of([old])
+    assert song.title == "\u{96e8}\u{306e}\u{6b4c}" && word_lines(song.lyrics)[0].text == "\u{96e8}\u{306e}\u{8868}"
+    // German in Latin-1 can look like it, but has no kana.
+    assert japanese_text([77, 0xe4, 100, 99, 104, 101, 110]).is_none() && japanese_text([0x82, 0xa0, 0x82]).is_none() && japanese_text([0x82, 0xa0]) == .Some("\u{3042}")
 }
 
 test "letters are UTF-8 if all are, or else Latin-1" {
@@ -100,6 +136,12 @@ test "words written and read again are the same lines at the same beats" {
     let .Ok(file) = write(Song { tracks: [Track { channel: 0, notes: [Note { start: 0.0, length: 1.0, pitch: 60, velocity: 90 }] }], lyrics: events }) else { assert false; return }
     let .Ok(got) = read(file.bytes) else { assert false; return }
     assert word_lines(got.song.lyrics) == lines
+    // So do the words in them, in a song without any space too, and never after the next line began.
+    let timed = [WordLine { beat: .Some(1.0), text: "Paper", words: [(0u32, 1.0f64), (2, 1.5)] }, WordLine { beat: .Some(2.0), text: "well-known", words: [(0u32, 2.0f64), (5, 2.5)] }]
+    assert word_lines(word_events(timed)) == timed
+    timed[0].words[1].1 = 2.25
+    let kept = word_lines(word_events(timed))
+    assert kept[0].text == "Paper" && kept[0].words.is_empty() && kept[1] == timed[1]
     // A line without a time has no place in a MIDI file.
     assert word_events([WordLine { beat: .None, text: "never sung" }]).is_empty()
 }

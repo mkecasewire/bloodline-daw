@@ -251,6 +251,25 @@ test('exports recording, instrument (beside muted), frozen, and stretched tracks
   assert.ok(peakDiffDb(gotStretch.channels[1], refStretch[1]) < -80)
 })
 
+test('muted clips stay in the file, disabled, and a stretched one has its sound', async () => {
+  const project = makeMixedProject()
+  for (const t of project.tracks) for (const c of [...t.audioClips, ...t.noteClips]) c.mute = t.name !== 'Recording'
+  const plan = makeMixedPlan()
+  // The plan plays a muted clip at gain 0.
+  const at = 20 + 4 * 6 + 2 * 9
+  assert.deepEqual([...plan.slice(at, at + 2)], [3, 104])
+  plan[at + 5] = 0
+  const result = await exportDawprojectArchive({
+    module: await loadEngineModule(), rate: RATE, plan, exportPlan: makeMixedExportPlan(), project, mode: 'none',
+    sample: async () => makeSine(RATE / 2, 220),
+  })
+  const read = await readDawproject(result.file)
+  const mute = (name) => read.project.tracks.find((t) => t.name === name)
+  assert.deepEqual([mute('Recording').audioClips[0].mute, mute('Synth').noteClips[0].mute, mute('Stretched').audioClips[0].mute], [false, true, true])
+  assert.equal(mute('Synth').noteClips[0].notes.length, 1)
+  assert.ok(read.audio.get('audio/clip-400.wav').channels[0].some((x) => Math.abs(x) > 0.1))
+})
+
 test('replace mode replaces instrument note clips with rendered audio', async () => {
   const module = await loadEngineModule()
   const frames = Math.round(0.5 * RATE)
@@ -467,4 +486,32 @@ test('ten-minute song streams with bounded memory', async () => {
   assert.ok(afterHeap - beforeHeap < 30 * 1024 * 1024)
   const read = await readDawproject(result.file)
   assert.equal(read.audio.get('audio/sample-1.wav').channels[0].length, frames)
+})
+
+test('a track with a Split goes along as sound beside its muted recording', async () => {
+  const module = await loadEngineModule()
+  // Two whole copies of a recording side by side: twice as loud.
+  const split = [0, 2, 500, 3000, 8000, ...Array(16).fill(0)]
+  const plan = Float64Array.from([
+    2, 120, 4, 0, 0, 0, 0, 1, 1, 1, split.length, 0, 0, 1, 1, 1, 0, 0, 0, 0,
+    10, 1, 0, 1, 0, 1, 11, 0, 0, 55, split.length, 0, ...split, 0, 1, 0, 0, 0.5, 1, 0, 0, 1, 0,
+  ])
+  const samples = new Map([[1, makeSine(RATE / 2, 440, RATE, 0.2)]])
+  const clip = { name: 'Take', file: 'audio/sample-1.wav', start: 0, offset: 0, dur: 0.5, gain: 1, fadeIn: 0, fadeOut: 0, sampleRate: RATE, channels: 2, fileDur: 0.5 }
+  const track = (name, more) => ({ id: name, name, colour: '#808080', kind: 'track', parent: null, gain: 1, pan: 0, mute: false, solo: false, sends: [], audioClips: [], noteClips: [], ...more })
+  const project = {
+    title: 'Split', bpm: 120, numerator: 4, denominator: 4, tempos: [], signatures: [], markers: [],
+    tracks: [track('Bass', { gain: 0.5, audioClips: [clip] }), track('Master', { kind: 'master' })],
+  }
+  const exportPlan = {
+    name: 'Split', duration_s: 0.5, rate: RATE, renders: [{ track: 10, id: 'Bass', name: 'Bass', path: 'audio/track-10.wav', instrument: false, split: true }],
+    audio: [{ sample: 1, path: 'audio/sample-1.wav', clip: 1, track: 10, stretched: false, start: 0, start_s: 0, offset: 0, dur: 0.5, dur_s: 0.5, tempo: 0, pitch: 0 }],
+  }
+  const result = await exportDawprojectArchive({ module, rate: RATE, plan, exportPlan, project, mode: 'none', sample: async (id) => samples.get(id) ?? null })
+  const read = await readDawproject(result.file)
+  const [own, sound] = read.project.tracks
+  assert.ok(own.mute && !sound.mute && sound.name === 'Bass (sound)' && Math.abs(sound.gain - 0.5) < 1e-6)
+  assert.ok(result.leftOut.some((x) => x.startsWith('1 track(s) with a Split')))
+  const [left] = read.audio.get('audio/track-10.wav').channels
+  assert.ok(peakDiffDb(left, samples.get(1).channels[0].map((x) => 2 * x)) < -80)
 })

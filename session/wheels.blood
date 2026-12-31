@@ -165,7 +165,7 @@ priv fn wheel_rows(lists: Vec<NoteList>, p: Project, take: Take) -> Vec<WheelRow
     for t in 0..p.tracks.len() {
         let id = p.tracks[t].id
         if take.silences(id) { continue }
-        let clips = [i for i in 0..p.clips.len() if p.clips[i].track == id && list_index(lists, p.clips[i].sample).is_some()]
+        let clips = [i for i in 0..p.clips.len() if p.clips[i].track == id && p.clips[i].mute.is_none() && list_index(lists, p.clips[i].sample).is_some()]
         clips.sort_by { a, b => p.clips[a].start.cmp(p.clips[b].start) }
         for param in 0..TURNS {
             let out: Vec<Point> = []
@@ -239,6 +239,7 @@ priv fn cell_wheel_rows(lists: Vec<NoteList>, p: Project, take: Take) -> Vec<(u6
         if take.covers(cell.track) { continue }
         place += 1
         let .Some(x) = cell.clip else { continue }
+        if x.mute.is_some() { continue }
         let .Some(k) = list_index(lists, x.sample) else { continue }
         for param in 0..TURNS {
             let points = placed_turns(lists[k].wheels.curve(param), as_clip(x), p.bpm)

@@ -78,11 +78,11 @@ priv fn next_way(values: [f64], way: f64, up: bool, fine: bool) -> f64 {
 }
 
 /// What a move does, in words.
-priv fn way_text(values: [f64], way: f64) -> str {
+priv fn way_text(names: NoteNames, values: [f64], way: f64) -> str {
     let range = values[catalog.STEP_RANGE.to_u64()]
     match values[catalog.STEP_MOVES.to_u64()].to_u32() {
         catalog.STEP_FILTER => if catalog.param(catalog.STEP_FX, catalog.STEP_CUTOFF) is .Some(p) {
-            setting_text(p, std.f64.round(catalog.step_cutoff(values[catalog.STEP_CUTOFF.to_u64()], way, range)))
+            setting_text(names, p, std.f64.round(catalog.step_cutoff(values[catalog.STEP_CUTOFF.to_u64()], way, range)))
         } else { "" }
         catalog.STEP_PAN => pan_text(way * range / 10_000.0)
         catalog.STEP_PITCH => {
@@ -166,7 +166,7 @@ priv fn paint_lane(mut v: ui.View<Msg>, m: Model, x: session.Device, ways: bool,
         let size = std.f64.round(wide * (i + 1).to_f64()) - left - 1.0
         // Groups of four are easier to count.
         if i / 4 % 2 == 1 { block(mut v, LANE_NAMES_W + left, top, size + 1.0, h, rgb(MAP_VIEW)) }
-        let ink = if m.control_ink(.Some(m.setting_control(id, first + i.to_u32())), plain) == RED { RED } else { plain }
+        let ink = if m.control_ink(.Some(m.setting_control(id, first + i.to_u32())), plain) == SIGNAL { SIGNAL } else { plain }
         if ways {
             let y = std.f64.round(h / 2.0 * (1.0 - value / 100.0))
             block(mut v, LANE_NAMES_W + left, top + std.f64.min(y, h / 2.0), size, std.f64.max(2.0, std.f64.abs(y - h / 2.0)), rgb(ink))
@@ -174,7 +174,7 @@ priv fn paint_lane(mut v: ui.View<Msg>, m: Model, x: session.Device, ways: bool,
             let high = std.f64.max(2.0, std.f64.round(h * value / 100.0))
             block(mut v, LANE_NAMES_W + left, top + h - high, size, high, rgb(ink))
         }
-        if playing == .Some(i) { block(mut v, LANE_NAMES_W + left, top + h, size, 3.0, rgb(RED)) }
+        if playing == .Some(i) { block(mut v, LANE_NAMES_W + left, top + h, size, 3.0, rgb(SIGNAL)) }
     }
     if ways { block(mut v, LANE_NAMES_W, top + h / 2.0, w, 1.0, rgb(DIM_TEXT)) }
 }
@@ -191,7 +191,7 @@ priv fn press_pattern(mut v: ui.View<Msg>, m: Model, x: session.Device, ways: bo
             let value = x.params[index.to_u64()]
             let clear = invisible(mut v)
             v.button_box("press", p.name, .Fill, .Fill, clear, Msg.Edit { what: .Setting { id, index } })
-            describe_slider_about(mut v, travel_of(p, value), if ways { way_text(x.params, value) } else { setting_text(p, value) }, m.about(.Some(.Setting { id, index })))
+            describe_slider_about(mut v, travel_of(p, value), if ways { way_text(m.prefs.notes, x.params, value) } else { setting_text(m.prefs.notes, p, value) }, m.about(.Some(.Setting { id, index })))
             for fine in [false, true] {
                 for (key, up) in [(ui.KeyIn.Up, true), (.Down, false)] {
                     let to = if ways { next_way(x.params, value, up, fine) } else {
@@ -225,7 +225,7 @@ priv fn paint_ties(mut v: ui.View<Msg>, x: session.Device, n: u64, w: f64, top: 
         let left = LANE_NAMES_W + std.f64.round(wide * i.to_f64())
         let size = LANE_NAMES_W + std.f64.round(wide * (i + 1).to_f64()) - left - 1.0
         block(mut v, left, top, size, TIE_H, rgb(BUTTON_EDGE))
-        block(mut v, left + 1.0, top + 1.0, size - 2.0, TIE_H - 2.0, rgb(if x.params[catalog.STEP_TIES.to_u64() + i] != 0.0 { ON } else { BUTTON }))
+        block(mut v, left + 1.0, top + 1.0, size - 2.0, TIE_H - 2.0, rgb(if x.params[catalog.STEP_TIES.to_u64() + i] != 0.0 { LINK } else { BUTTON }))
     }
 }
 

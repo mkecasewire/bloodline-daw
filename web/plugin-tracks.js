@@ -140,10 +140,11 @@ const isWheel = ({ setting }) => setting === BEND || setting === MODULATION || s
 /**
  * `app` calls the `app_plugin_*` functions, `audio` is what `createAudio` returns, `newEngine()` resolves to an `Engine` at
  * the output's rate, `kept` is what `openRenders` returns, `later` is `setTimeout`, `most` is the memory for cells in bytes,
- * `openMs` is how long a plugin may take to open before the others go on,
+ * `song()` is the number of the open song, `lacking(silent, loose)` gets the tracks whose stored sound went to make room and those
+ * whose sound found none, `openMs` is how long a plugin may take to open before the others go on,
  * and `flushMs` how long saving waits for the last settings of all plugins.
  */
-export function createPluginTracks({ app, audio, newEngine, report, kept, portable, settings, fault = () => {}, later = setTimeout, most = MOST_CELL_BYTES, openMs = OPEN_MS, flushMs = FLUSH_MS }) {
+export function createPluginTracks({ app, audio, newEngine, report, kept, song = () => 0, lacking = () => {}, portable, settings, fault = () => {}, later = setTimeout, most = MOST_CELL_BYTES, openMs = OPEN_MS, flushMs = FLUSH_MS }) {
   let companion = null
   let installed = new Set()
   let lastSound = FIRST_RENDER
@@ -203,6 +204,18 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, portab
   // Sample id to the digest of its audio, by which stored results are found again.
   const prints = new Map()
 
+  let toldLacking = ''
+  /** Tells which tracks lack a stored sound because there was no room, once for each change. */
+  function tellLacking() {
+    const all = [...tracks.values()].filter((track) => !track.gone)
+    const lists = [all.filter((track) => track.removed && !track.sound && (!companion || track.stages.some((stage) => stage.status === STATUS.missing))), all.filter((track) => track.loose && track.sound)].map((list) => list.map(({ id }) => id))
+    const text = JSON.stringify(lists)
+    if (text === toldLacking) return
+    toldLacking = text
+    lacking(...lists)
+  }
+  const ownerOf = (track) => ({ song: song(), track: track.id })
+
   function setStatus(stage, status) {
     if (stage.status === status) return
     stage.status = status
@@ -250,7 +263,7 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, portab
   const outputsOf = ({ stages: [instrument] }) => (instrument && usable(instrument) ? (instrument.routes ?? []).filter(([, pair]) => pair < instrument.names?.length) : [])
   /** Whether a track needs a sound of its own first, rather than changes in the one it has. */
   const needsNew = (track) =>
-    !track.sound || track.sound.routes !== track.routes || (track.sound.outputs?.length ?? 0) !== outputsOf(track).length || track.sound.device !== track.stages.at(-1)?.device || track.sound.channels[0].length < framesOf(track)
+    !track.sound || track.sound.borrowed > 0 || track.sound.routes !== track.routes || (track.sound.outputs?.length ?? 0) !== outputsOf(track).length || track.sound.device !== track.stages.at(-1)?.device || track.sound.channels[0].length < framesOf(track)
 
   /** Whether a plugin gets the sound of the track that it listens to. */
   const hears = (stage) => !!stage.side && usable(stage) && stage.listening
@@ -686,7 +699,8 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, portab
   async function recall(track, tried = false) {
     if (track.routes) return false
     const key = await keyOf(track)
-    let found = key && (await kept.get(key))
+    let found = key && (await kept.get(key, ownerOf(track)))
+    track.removed = !!key && !found && !!kept.wasRemoved?.(key)
     if (portable && (!companion || track.stages.some((stage) => (tried ? !usable(stage) : !installed.has(stage.plugin))))) {
       const records = await portable.read()
       if (records?.length) {
@@ -721,7 +735,10 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, portab
     const key = await keyOf(track)
     if (!key || key === track.key || track.gone || track.dirty || track.behind || batch.includes(track)) return
     const frames = Math.ceil(sound.seconds * sound.rate)
-    await kept.put(key, { rate: sound.rate, seconds: sound.seconds, channels: sound.channels.map((data) => data.slice(0, frames)), missing: track.stages.filter((stage) => !usable(stage)).map((stage) => stage.plugin) })
+    const fits = await kept.put(key, { rate: sound.rate, seconds: sound.seconds, channels: sound.channels.map((data) => data.slice(0, frames)), missing: track.stages.filter((stage) => !usable(stage)).map((stage) => stage.plugin) }, ownerOf(track))
+    track.loose = fits === false
+    tellLacking()
+    if (track.loose) return
     if (portable && track.stages.every(usable) && !track.gone) {
       const fingerprint = await keyOf(track, true)
       if (fingerprint && !track.gone && !track.dirty) await portable.remember(track.id, key, fingerprint)
@@ -842,7 +859,7 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, portab
         if (cell.left) return cell.sound && forgetCell(cell)
         const key = await cellKey(cell)
         // A turn of a knob that is not in the project yet is not in the key either.
-        const found = key && !chainOf(cell).some((stage) => stage.edited || stage.crashed) ? await kept.get(key) : undefined
+        const found = key && !chainOf(cell).some((stage) => stage.edited || stage.crashed) ? await kept.get(key, ownerOf({ id: cell.track })) : undefined
         const fits = found?.channels[0].length === cycleOf(cell)
         const channels = fits ? found.channels : await cycle(cell, false)
         if (!channels || !same()) return
@@ -881,7 +898,7 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, portab
     if (!fine()) return
     const key = await cellKey(cell)
     if (!key || key === cell.key || !fine()) return
-    await kept.put(key, { rate: cell.sound.rate, seconds: cell.sound.seconds, channels: cell.sound.channels.map((data) => data.slice()) })
+    await kept.put(key, { rate: cell.sound.rate, seconds: cell.sound.seconds, channels: cell.sound.channels.map((data) => data.slice()) }, ownerOf({ id: cell.track }))
     // A copy of the cell may still use the older one.
     if (cell.key && ![...cells.values()].some((other) => other !== cell && other.key === cell.key)) await kept.drop(cell.key)
     cell.key = key
@@ -950,6 +967,7 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, portab
       for (const stage of track.stages) setStatus(stage, STATUS.offline)
     }
     if ((track.sound || (await recall(track))) && !companion) for (const stage of track.stages) setStatus(stage, STATUS.stored)
+    tellLacking()
   }
 
   /** Opens the plugin of a stage. If that takes too long, it goes on by itself, and its track is processed again after that. */
@@ -1387,6 +1405,7 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, portab
       clearTimeout(track.timer)
       track.timer = later(() => settle(store(track)), STORE_MS)
     }
+    tellLacking()
   }
 
   /** How many frames to go on by now to stay just ahead of the playhead. Undefined once there is no turn to follow. */
@@ -1562,6 +1581,32 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, portab
     stage.held = undefined
     const chain = track.stages.filter(usable)
     audio.playStream({ track: id, ...liveInputs(chain), port: companion.stream(chain.map((one) => one.number)), bpm, beatsPerBar, clock: companion.sides ? stage.clock : undefined, held, wheels: companion.wheels ? [...stage.wheeled] : undefined, lanes: lanesByHand(track) })
+    track.singing = null
+    sing(track)
+  }
+
+  /**
+   * While a take adds notes to a track, its instrument also plays those of the song live, as there is no time to process them
+   * ahead of playback.
+   */
+  function sing(track) {
+    if (track.lent || !(track.adds || track.singing)) return
+    if (!track.live) {
+      track.singing = null
+      if (!track.adds) return
+      mixByHand()
+      // This comes back here.
+      return reachFor(track.id)
+    }
+    const [{ words }] = track.stages
+    const early = track.stages.filter(usable).reduce((sum, stage) => sum + stage.latency, 0)
+    const text = track.adds ? `${track.adds} ${early}` : ''
+    if (track.singing?.words === words && track.singing.text === text) return
+    track.singing = text ? { words, text } : null
+    if (!text) return audio.streamNotes(track.byHand, null)
+    const rate = audio.sampleRate()
+    const [start, end] = track.adds.map((x) => Math.round(x * rate))
+    audio.streamNotes(track.byHand, { presses: pressesOf(words, rate), loop: end > start ? { start, end } : null, early })
   }
 
   /** Something is played by hand now, so groups, returns and the main track are mixed live. */
@@ -1854,6 +1899,7 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, portab
       } else if (laned) relane(track)
       track.muted = list[0].muted
       track.level = list[0].level
+      track.adds = list[0].adds
       track.bus = list[0].bus
       if (track.end !== list[0].end && !(moved && first > 0)) changed = true
       track.end = list[0].end
@@ -1876,6 +1922,8 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, portab
     }
     syncCells()
     arrange()
+    for (const track of tracks.values()) sing(track)
+    tellLacking()
     return rows.length > 0
   }
 
@@ -1905,6 +1953,16 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, portab
 
     /** Call it whenever the project changed. False if it has no plugins. */
     sync: () => sync(),
+
+    /** Keeps the sounds that found no room, and makes those again that went. The second needs the companion. */
+    keepAgain() {
+      toldLacking = ''
+      for (const track of tracks.values()) {
+        if (track.loose) settle(store(track))
+        else if (track.removed && !track.sound) wake(track)
+      }
+      tellLacking()
+    },
 
     /** Before saving a copy, collect edits still waiting for the half-second timer. A plugin that hangs keeps its last ones. */
     async flush() {
@@ -1978,6 +2036,7 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, portab
       const track = tracks.get(id)
       if (!track?.live) return
       track.live = false
+      track.singing = null
       if (track.dirty) wake(track)
     },
 
@@ -2116,6 +2175,19 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, portab
     /** The processed sound of a track or a launcher cell by its id, as a sample. */
     sample: (id) => [...tracks.values(), ...cells.values()].find((one) => one.sound?.id === id)?.sound ??
       [...tracks.values()].flatMap((one) => one.sound?.outputs ?? []).find((pair) => pair.id === id),
+
+    /**
+     * The processed sound of all tracks as it is now, for an export: `sample(id)` as above. Until `done()`, a track that changes gets
+     * a new sound instead of a change in this one.
+     */
+    borrow() {
+      const sounds = [...tracks.values()].flatMap((one) => (one.sound ? [one.sound] : []))
+      for (const sound of sounds) sound.borrowed = (sound.borrowed ?? 0) + 1
+      return {
+        sample: (id) => sounds.flatMap((sound) => [sound, ...(sound.outputs ?? [])]).find((one) => one.id === id),
+        done() { for (const sound of sounds.splice(0)) sound.borrowed-- },
+      }
+    },
 
     /** Resolves once nothing is being processed. */
     async settled() {

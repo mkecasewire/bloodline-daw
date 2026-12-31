@@ -6,8 +6,9 @@ import { Engine } from './engine.js'
 import { zipFiles } from './export-zip.js'
 import { flacTags, wavTags } from './file-tags.js'
 import { fileName } from './stems.js'
+import { toEars } from './to-ears.js'
 import { breathe, chunks, lend, planSamples, pull } from './wasm.js'
-import { encodeFlac, encodeWav, renderMix, resampleChannels } from './wav.js'
+import { encodeFlac, encodeWav, renderMix, resampleChannels, songSpan, turnedDown } from './wav.js'
 
 export const RATE = 48000
 const LIMIT = -1.1 // leave room for rounding to 24 bits
@@ -35,7 +36,7 @@ export async function readTrack(track, host, engine, signal) {
   if (!song) throw Error('This song is no longer in the browser.')
   if (song.missing) throw Error('A recording is missing from this song.')
   const { x } = host
-  const plan = host.withHiddenApp(app => {
+  const { plan, span } = host.withHiddenApp(app => {
     if (!host.loadInto(app, song.json)) throw Error('Could not open this song.')
     const read = (name, Type, ...args) => pull(x, Type, (ptr, len) => x[name](app, ...args, ptr, len))
     // Finished stretches may have been deleted to make room. This copy of the app then says that they are to be made.
@@ -44,7 +45,10 @@ export async function readTrack(track, host, engine, signal) {
     if (plugins.some(p => !p.frozen) || read('app_stretch_next', Float64Array).length) {
       throw Error('Export this song with its plugins and stretched clips as a WAV first.')
     }
-    return withoutClicks(read('app_plan', Float64Array, 0), findClicks((what) => read('app_click_tracks', Uint32Array, what)))
+    return {
+      plan: withoutClicks(read('app_plan', Float64Array, 0), findClicks((what) => read('app_click_tracks', Uint32Array, what))),
+      span: songSpan(JSON.parse(new TextDecoder().decode(read('app_export_settings', Uint8Array)))),
+    }
   })
   for (const id of planSamples(plan)) {
     const sample = song.samples.get(id)
@@ -57,7 +61,7 @@ export async function readTrack(track, host, engine, signal) {
       await breathe()
     }
   }
-  return renderMix(engine, plan, RATE, { signal })
+  return renderMix(engine, plan, RATE, { ...span, signal })
 }
 
 // The same integrated loudness and oversampled peak as Finish for release.
@@ -117,7 +121,7 @@ export async function assemble(album, module, signal, read, consume) {
     signal.throwIfAborted()
     const engine = new Engine(module, RATE)
     try {
-      const { blocks, frames } = await read(track, engine)
+      const { blocks, frames, peak } = await read(track, engine)
       signal.throwIfAborted()
       const join = index + 1 === album.tracks.length ? 0 : Math.round(track.seconds * RATE)
       const overlap = Math.max(0, -join)
@@ -140,7 +144,8 @@ export async function assemble(album, module, signal, read, consume) {
       const correction = Math.min(0, LIMIT - after.peak)
       if (correction < 0) adjust(blocks, correction)
       const mix = { blocks, frames: frames + join, peak: 1 }
-      const stats = { before: before.loudness, after: after.loudness + correction, peak: after.peak + correction }
+      // The export of a song that is too loud for a file is turned down, and its loudness is said as that.
+      const stats = { before: before.loudness + turnedDown(peak), after: after.loudness + correction, peak: after.peak + correction }
       signal.throwIfAborted()
       await consume({ track, index, mix, start, stats, engine, pause, blend: previous?.[0].length ?? 0 })
       start += mix.frames
@@ -244,7 +249,7 @@ export function play(context, pieces, signal) {
   }
   const source = context.createBufferSource()
   source.buffer = buffer
-  source.connect(context.destination)
+  source.connect(toEars(context))
   return new Promise(resolve => {
     const stop = () => source.stop()
     signal.addEventListener('abort', stop)

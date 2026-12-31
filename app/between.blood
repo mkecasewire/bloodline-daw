@@ -97,7 +97,7 @@ fn Model.ready_text(m: Model) -> str {
     if !m.rec.between.on {
         let p = m.song.project()
         // Sound from the song itself can start with the first note, wherever the marker is.
-        if p.loop_on && m.marker < p.loop_end && !m.waits_for_sound() { return "Ready to record from ${session.position_text(p.loop_start, m.bars())}, round the loop" }
+        if m.song.loops() && m.marker < p.loop_end && !m.waits_for_sound() { return "Ready to record from ${session.position_text(p.loop_start, m.bars())}, round the loop" }
         return "Ready to record at ${session.position_text(m.marker, m.bars())}"
     }
     let (a, b) = m.rec.between.marks ?? return "Select the part to record on the lanes"
@@ -130,7 +130,7 @@ fn draw_marks(mut v: ui.View<Msg>, m: Model) {
     let .Some((a, b)) = if m.song.between() is .Some(x) { Option.Some(x) } else { m.rec.between.marks } else { return }
     let from = std.f64.floor(m.x_of(a))
     let to = std.f64.floor(m.x_of(b))
-    block(mut v, from, RULER_H - 4.0, to - from, 3.0, rgb(RED))
-    block(mut v, from, 14.0, 2.0, RULER_H - 15.0, rgb(RED))
-    block(mut v, to - 2.0, 14.0, 2.0, RULER_H - 15.0, rgb(RED))
+    block(mut v, from, RULER_H - 4.0, to - from, 3.0, rgb(SIGNAL))
+    block(mut v, from, 14.0, 2.0, RULER_H - 15.0, rgb(SIGNAL))
+    block(mut v, to - 2.0, 14.0, 2.0, RULER_H - 15.0, rgb(SIGNAL))
 }

@@ -1,4 +1,4 @@
-/// Reads sounds made for the synth Vital into plain data: its settings by name, its connections, and the waves of its three tables.
+/// Reads sounds made for the synth Vital into plain data: its settings by name, its connections, the waves of its three tables, the shapes of its LFOs and its recording.
 ///
 /// A file is JSON. This was written from the names in such files alone, without the code of Vital. A table has groups of
 /// components with `keyframes`, each with a `position` from 0 to 256 and a cycle in `wave_data`: 2,048 numbers of 32 bits in Base64.
@@ -16,6 +16,9 @@ priv const MAX_FRAMES: u64 = 4096
 priv const MIN_CYCLE: u64 = 16
 priv const MAX_CYCLE: u64 = 8192
 priv const MAX_TEXT: u64 = 60
+/// The most frames of a recording: 40 seconds.
+pub const MAX_RECORDING: u64 = 1_764_000
+priv const MAX_POINTS: u64 = 200
 
 /// Why a file is not read, as the end of a sentence.
 pub struct Refused { pub reason: str }
@@ -37,6 +40,32 @@ pub struct Table {
     pub thinned: bool = false
 }
 
+/// The drawn shape of an LFO: places from 0 to 1, each with a level from 0 to 1, and how each line to the next one bends.
+pub struct Shape { pub points: Vec<(f64, f64)> = [], pub bends: Vec<f64> = [] }
+
+/// The level of a shape at a place from 0 to 1. A bend counts as the power of e by which its line slows down.
+pub fn Shape.at(s: Shape, place: f64) -> f64 {
+    if s.points.is_empty() { return 0.0 }
+    for i in 1..s.points.len() {
+        let (a, b) = (s.points[i - 1], s.points[i])
+        if place > b.0 || b.0 <= a.0 { continue }
+        let part = std.f64.clamp((place - a.0) / (b.0 - a.0), 0.0, 1.0)
+        let bend = if i <= s.bends.len() { s.bends[i - 1] } else { 0.0 }
+        if bend.abs() > 0.01 { part = (std.f64.exp(bend * part) - 1.0) / (std.f64.exp(bend) - 1.0) }
+        return a.1 + part * (b.1 - a.1)
+    }
+    s.points[s.points.len() - 1].1
+}
+
+/// The recording that a sound plays beside its oscillators, which often is noise.
+pub struct Recording {
+    pub name: str = ""
+    pub rate: f64 = 44100.0
+    /// Numbers from -1 to 1 of its first channel. None if they are damaged or more than `MAX_RECORDING`.
+    pub samples: Vec<f32> = []
+    pub stereo: bool = false
+}
+
 /// One sound.
 pub struct Sound {
     pub name: str = ""
@@ -47,6 +76,9 @@ pub struct Sound {
     pub tables: Vec<Table> = []
     /// How many points the shape of each LFO has.
     pub shapes: Vec<u64> = []
+    /// Those shapes themselves.
+    pub drawn: Vec<Shape> = []
+    pub recording: Recording = Recording {}
 }
 
 /// The value of a setting, or `other` for one that the file does not have.
@@ -103,8 +135,9 @@ priv fn read_settings(at: std.json.Cursor, mut out: Sound) -> bool fails { std.j
             .Array => {
                 if f.key_eq("modulations") { out.connections = read_connections(f.value)? }
                 if f.key_eq("wavetables") { out.tables = read_tables(f.value)? }
-                if f.key_eq("lfos") { out.shapes = read_shapes(f.value)? }
+                if f.key_eq("lfos") { read_shapes(f.value, mut out)? }
             }
+            .Object => if f.key_eq("sample") { out.recording = read_recording(f.value)? }
             _ => ()
         }
     }
@@ -130,20 +163,68 @@ priv fn read_connections(at: std.json.Cursor) -> Vec<Connection> fails { std.jso
     out
 }
 
-priv fn read_shapes(at: std.json.Cursor) -> Vec<u64> fails { std.json.Bad } {
+priv fn read_shapes(at: std.json.Cursor, mut out: Sound) fails { std.json.Bad } {
     let c = at
-    let out: Vec<u64> = []
+    out.shapes.clear()
+    out.drawn.clear()
     loop {
-        if out.len() >= 8 { break }
+        if out.shapes.len() >= 8 { break }
         let .Some(e) = c.next_elem()? else { break }
         let points: u64 = 0
+        let numbers: Vec<f64> = []
+        let shape = Shape {}
         if e.kind()? == .Object {
             loop {
                 let .Some(f) = e.next_field()? else { break }
                 if f.key_eq("num_points") && f.value.kind()? == .Number { points = f.value.as_u64() catch { std.json.Bad { .. } => 0 } }
+                if f.key_eq("points") { numbers = read_numbers(f.value, 2 * MAX_POINTS)? }
+                if f.key_eq("powers") { shape.bends = [std.f64.clamp(x, -30.0, 30.0) for x in read_numbers(f.value, MAX_POINTS)?] }
             }
         }
-        out.push(points)
+        // They are drawn from above, so 0 is the highest level.
+        for i in 0..std.num.min(numbers.len() / 2, points) { shape.points.push((std.f64.clamp(numbers[2 * i], 0.0, 1.0), 1.0 - std.f64.clamp(numbers[2 * i + 1], 0.0, 1.0))) }
+        out.shapes.push(points)
+        out.drawn.push(move shape)
+    }
+}
+
+// The first numbers of a list. Anything else in it counts as 0, so that the rest keep their places.
+priv fn read_numbers(at: std.json.Cursor, most: u64) -> Vec<f64> fails { std.json.Bad } {
+    let c = at
+    let out: Vec<f64> = []
+    if c.kind()? != .Array { return out }
+    loop {
+        if out.len() >= most { break }
+        let .Some(e) = c.next_elem()? else { break }
+        let x = if e.kind()? == .Number { e.as_f64() catch { std.json.Bad { .. } => 0.0 } } else { 0.0 }
+        out.push(if x.is_finite() { x } else { 0.0 })
+    }
+    out
+}
+
+// The audio is numbers of 16 bits in Base64.
+priv fn read_recording(at: std.json.Cursor) -> Recording fails { std.json.Bad } {
+    let c = at
+    let out = Recording {}
+    loop {
+        let .Some(f) = c.next_field()? else { break }
+        if f.key_eq("name") { out.name = short_text(f.value)? }
+        if f.key_eq("sample_rate") && f.value.kind()? == .Number {
+            let rate = f.value.as_f64() catch { std.json.Bad { .. } => 0.0 }
+            if rate >= 8000.0 && rate <= 192000.0 { out.rate = rate }
+        }
+        if f.key_eq("samples_stereo") && f.value.kind()? == .Str { out.stereo = !f.value.as_str()?.is_empty() }
+        if f.key_eq("samples") && f.value.kind()? == .Str {
+            let text = f.value.as_str()?
+            // Four letters are three bytes.
+            if text.len() > MAX_RECORDING / 3 * 8 + 4 { continue }
+            let bytes = std.enc.base64_decode_vec(std.bytes.of_str(text), .Standard) catch { std.Malformed => continue }
+            if bytes.len() % 2 != 0 { continue }
+            out.samples = [{
+                let word = bytes[2 * i].to_i32() + 256 * bytes[2 * i + 1].to_i32()
+                (if word >= 32768 { word - 65536 } else { word }).to_f32() / 32768.0
+            } for i in 0..bytes.len() / 2]
+        }
     }
     out
 }

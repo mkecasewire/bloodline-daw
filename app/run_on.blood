@@ -1,0 +1,88 @@
+/// Closing a gap on the voices while the music under them runs on. "Remove this time" and "Delete and close the gap" cut every track; where music
+/// lies under what was cut, the status bar offers this instead.
+namespace app;
+
+/// What was cut last from every track, and which tracks can run on instead. It counts only until the song changes.
+pub struct RunOn { from: f64, to: f64, tracks: Vec<u32>, name: str, steps: (u64, u64) }
+
+@derive(Copy)
+pub enum RunOnMsg {
+    /// Marks this track, or all chosen ones with it, or takes the marks away.
+    Mark { track: u32 }
+    /// Takes the offer.
+    Use
+    Dismiss
+}
+
+pub fn Model.on_run_on(mut m: Model, msg: RunOnMsg) {
+    match msg {
+        .Mark { track } => {
+            m.menu = .None
+            let ids = m.along(track)
+            let on = !m.views.runs_on.contains(track)
+            m.views.runs_on.retain { id => !ids.contains(id) }
+            if on { m.views.runs_on.append_move(move ids) }
+            m.notice = if on { "Marked as music. Removing time then offers to let it run on." } else { "No longer marked as music." }
+            m.ask(KEEP_VIEWS, 0.0)
+        }
+        .Use => if m.offers_run_on() && m.run_on is .Some(x) {
+            let (from, to, tracks) = (x.from, x.to, x.tracks.clone())
+            let long = m.bpm().between(from, to)
+            m.run_on = .None
+            if !m.song.undo() { return }
+            if m.song.remove_beside(from, to, tracks) { m.notice = "The music runs on. Removed ${short_number(long, 1)} seconds from the other tracks." }
+            else { m.song.redo(); m.notice = "The other tracks cannot move alone here." }
+        }
+        .Dismiss => m.run_on = .None
+    }
+}
+
+/// Finds the music between two beats, before they are cut out of every track.
+pub fn Model.find_run_on(m: Model, from: f64, to: f64) -> Option<RunOn> {
+    if !m.song.closes_beside(from) { return .None }
+    let p = m.song.project()
+    let tracks: Vec<u32> = []
+    let name = ""
+    for t in p.tracks {
+        if tracks.contains(t.id) || !m.is_music(t) { continue }
+        let all = m.with_members([t.id])
+        // Music further on moves along with what is said there.
+        if !p.clips.view_of().any({ c => all.contains(c.track) && c.start < to && c.end(p.bpm) > from }) { continue }
+        name = if name.is_empty() { "“${t.name}”" } else { "several tracks" }
+        tracks.append_move(move all)
+    }
+    if tracks.is_empty() || !p.clips.view_of().any({ c => !tracks.contains(c.track) }) { return .None }
+    .Some(RunOn { from, to, tracks, name, steps: (0, 0) })
+}
+
+priv fn Model.is_music(m: Model, t: session.Track) -> bool { m.views.runs_on.contains(t.id) || m.ducks_under_voice(t) }
+
+/// Whether a track is music under voices, itself or in a group that is.
+pub fn Model.runs_on(m: Model, t: session.Track) -> bool {
+    m.is_music(t) || t.group != 0 && m.song.track(t.group) is .Some(g) && m.runs_on(g)
+}
+
+// Whether an effect turns the track down while another one with recordings sounds. Drums that a bass makes room for are no voice.
+priv fn Model.ducks_under_voice(m: Model, t: session.Track) -> bool {
+    t.effects.view_of().any({ d =>
+        if !d.on || d.key == 0 || !(d.kind == catalog.COMPRESSOR || d.kind == catalog.MAKE_ROOM) { return false }
+        let .Some(key) = m.song.track(d.key) else { return false }
+        if m.kind_of_track(key) is .Some((kind, _)) && kind != .Voice { return false }
+        let voices = m.with_members([d.key])
+        m.song.project().clips.view_of().any({ c => voices.contains(c.track) && m.song.sample(c.sample).is_some() })
+    })
+}
+
+/// Whether the status bar offers to let the music run on.
+pub fn Model.offers_run_on(m: Model) -> bool { m.run_on is .Some(x) && x.steps == m.song.step_counts() && !m.taking() && m.drag.is_none() }
+
+/// What the offer says after the last message.
+pub fn Model.run_on_text(m: Model) -> str {
+    let what = if m.run_on is .Some(x) { "The music on ${x.name} was cut too." } else { "" }
+    if m.notice.is_empty() { what } else { "${m.notice}  $what" }
+}
+
+/// The buttons before the offer in the status bar.
+pub fn run_on_buttons(mut v: ui.View<Msg>, m: Model) {
+    offer_buttons(mut v, m, "Close the gap only on the voices", "Leave the music cut", Msg.RunOn { msg: .Use }, Msg.RunOn { msg: .Dismiss })
+}

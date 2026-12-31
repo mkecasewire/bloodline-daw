@@ -920,7 +920,7 @@ fn Engine.play_at(mut e: Engine, times: u64, turning: bool, outer: Block, slow: 
             if poly.on == 1 { peak = std.f32.max(peak, mix_in(own_two[..n * 2], from, to, mut two)) }
             if !going { e.loud[i] = std.f32.max(peak, e.loud[i] * calm) }
         }
-        if single { e.funnel.run(over, n, four, mut l, mut r) }
+        if single { e.funnel.run(over, mono_clean(choice(e.target[P_PRESET], SOUND_SLOTS), b.sr), n, four, mut l, mut r) }
         if poly.on == 1 { e.desk.run(e.live[P_HPF], b.sr, n, two, mut l, mut r) }
         // what the ducking turns down comes first, and then the rest
         for turn in 0..2 {

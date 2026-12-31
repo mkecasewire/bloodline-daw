@@ -1,0 +1,26 @@
+/// The loop while the song follows another machine, whose time goes straight on.
+namespace session
+
+/// Whether playback goes round the loop: it is on, and does not rest while the song follows another machine.
+pub fn Session.loops(s: Session) -> bool { s.p.loop_on && !s.loop_rests() }
+
+/// Whether a loop that is on is left out for now.
+pub fn Session.loop_rests(s: Session) -> bool { s.p.loop_on && s.led && !s.loop_woken }
+
+/// Has the loop rest while the song is led by another machine, without a change to the project. It stays awake once somebody
+/// changes it. True if that changes what plays. A take keeps the loop it began with, so ask again after it.
+pub fn Session.set_led(mut s: Session, led: bool) -> bool {
+    if s.led == led || s.take.is_some() { return false }
+    let before = s.loops()
+    s.led = led
+    s.loop_woken = false
+    if s.loops() == before { return false }
+    s.rev += 1
+    true
+}
+
+// Somebody chose the loop, which counts more than the machine that leads.
+priv fn wake_loop(mut s: Session) {
+    if s.loop_rests() { s.rev += 1 }
+    s.loop_woken = true
+}

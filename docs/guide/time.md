@@ -95,7 +95,7 @@ These controls are for unlinked audio clips without takes.
 
 Right-click the numbered ruler where the change should come and choose **Tempo and time
 signature…**, then **Change the tempo at…**, and type the new tempo. It holds until the next change. For a gradual change, open
-the same menu and choose **Glide to…**: the tempo then moves there in a straight line from
+the same menu and choose **Glide to** with the new tempo: the tempo then moves there in a straight line from
 the change before.
 
 The same menu sets the **time signature** from that bar on, also between 4/4 and 7/8.
@@ -111,7 +111,7 @@ as they are and sound the same.
 ## Make a live recording keep time
 
 A recording played without a click speeds up and slows down. Right-click its clip and choose
-**Time › Beats…**. After a moment the beats show as lines over the waveform. Red lines begin a bar.
+**Stretch › Beats…**. After a moment the beats show as lines over the waveform. Red lines begin a bar.
 
 - If the lines are twice too close or too far apart, click **Half as fast** or **Twice as fast**.
 - Drag a line that is off the beat to its place. The lines beside it follow, up to the next one

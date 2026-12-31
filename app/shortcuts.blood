@@ -56,10 +56,11 @@ priv const LIST_X: f64 = 148.0
 priv const WORDS_W: f64 = 250.0
 priv const KEY_ROW_H: f64 = 25.0
 // Names of keys and the codes of web/blood-ui/host.js.
-priv const KEY_NAMES: [(str, ui.KeyIn, u32); 15] = [
+priv const KEY_NAMES: [(str, ui.KeyIn, u32); 16] = [
     ("Space", .Space, 32), ("Enter", .Enter, 13), ("Escape", .Escape, 27), ("Tab", .Tab, 9), ("Backspace", .Backspace, 127)
     ("Delete", .Delete, 63272), ("Home", .Home, 63273), ("End", .End, 63275), ("Page Up", .PageUp, 63276), ("Page Down", .PageDown, 63277)
     ("Up", .Up, 63232), ("Down", .Down, 63233), ("Left", .Left, 63234), ("Right", .Right, 63235), ("Menu", .Char { ch: 63285 }, 63285)
+    ("Insert", .Char { ch: 63271 }, 63271)
 ]
 // In the mixer the clips are out of sight, and these act on the chosen track.
 priv const MIXER_TOO: [str; 7] = ["Copy", "Delete the selection", "Duplicate the selection", "Rename clip", "Open the right-click menu", "Go to the previous clip", "Go to the next clip"]
@@ -97,7 +98,7 @@ priv fn key_code(key: ui.KeyIn) -> u32 {
 pub fn refused_keys(text: str) -> str {
     let .Some((key, mods)) = parse_keys(text) else { return "Bloodline cannot use that key." }
     if key is .Tab | .Escape | .Enter { return "Tab, Enter and Escape move through the page, press and close. They stay as they are." }
-    if key is .Char { ch } && ch >= 63000 { return "The menu key opens menus. It stays as it is." }
+    if key is .Char { ch: 63285 } { return "The menu key opens menus. It stays as it is." }
     if mods.cmd && key is .Char { ch: 't' | 'n' | 'w' } { return "The browser keeps $text for its tabs and windows. A page never sees it." }
     if mods.cmd && key is .Char { ch } && ch >= 48 && ch <= 57 { return "The browser goes to another tab with $text." }
     if mods.cmd && key is .PageUp | .PageDown { return "The browser goes to another tab with $text." }
@@ -105,6 +106,12 @@ pub fn refused_keys(text: str) -> str {
     if key is .F { n: 11 | 12 } || key is .F { n: 4 } && mods.opt { return "The browser or the computer uses $text." }
     if mods.cmd && key is .Char { ch: 'q' } { return "Ctrl+Q closes some browsers." }
     ""
+}
+
+/// The same in this browser: Firefox keeps more keys than others.
+fn Model.refused_here(m: Model, text: str) -> str {
+    if m.prefs.firefox && parse_keys(text) is .Some((.Char { ch: 'p' }, mods)) && mods.cmd && mods.shift && !mods.opt { return "Firefox opens a private window with $text." }
+    refused_keys(text)
 }
 
 /// The keys of a command now.
@@ -153,9 +160,20 @@ pub fn Model.bind_keys(mut m: Model) {
     m.shortcuts.now = [(c.keys.clone(), m.keys_of(c)) for c in all if !c.keys.is_empty()]
 }
 
+// Nobody can leave a rest while "Step by step" is off, so in the launcher the key 0 is for its tenth row then.
+priv fn Model.gives_way(m: Model, b: Bound) -> bool { m.launch.open && !m.step_notes.on && b.name == "Step: Rest" }
+
 // Whether a number key still launches a row or sets how keys repeat, because the person gave it to no command. Keys of a line count only there.
 priv fn row_key_free(m: Model, n: u32) -> bool {
-    !m.shortcuts.bound.view_of().any({ b => !(b.reach is .Line) && b.key == .Char { ch: 48 + n } && b.mods == ui.Mods {} })
+    !m.shortcuts.bound.view_of().any({ b => !(b.reach is .Line) && !m.gives_way(b) && b.key == .Char { ch: 48 + n } && b.mods == ui.Mods {} })
+}
+
+// Keys that the launcher has while it is open, for the host to pass on: Ctrl+Shift with the arrows, and Shift with the page keys.
+priv const LAUNCHER_KEYS: [str; 6] = ["3 63232 0", "3 63233 0", "3 63234 0", "3 63235 0", "2 63276 0", "2 63277 0"]
+
+// Whether nobody gave Shift with a page key to a command that works in the launcher.
+priv fn page_key_free(m: Model, key: ui.KeyIn) -> bool {
+    !m.shortcuts.bound.view_of().any({ b => !(b.reach is .Line) && !b.lanes && b.key == key && b.mods == ui.Mods { shift: true } })
 }
 
 /// Listens for the shortcuts that make sense now.
@@ -164,7 +182,7 @@ pub fn hear_keys(mut v: ui.View<Msg>, m: Model) {
     for at in 0..m.shortcuts.bound.len() {
         let b: view Bound = m.shortcuts.bound[at]
         if b.reach is .Line { continue }
-        if b.lanes && m.launch.open { continue }
+        if b.lanes && m.launch.open || m.gives_way(b) { continue }
         if b.lanes && m.mixer && !(b.name == "Paste" && !m.desk.held.is_empty()) && (m.track.is_none() || !MIXER_TOO[0..].any({ x => x == b.name })) { continue }
         // While a name is typed, letters are letters and the view stays. Enter presses the control that has the focus.
         if m.edit.is_some() && b.key is .Char { .. } | .PageUp | .PageDown && !b.mods.cmd && !b.mods.opt { continue }
@@ -178,6 +196,7 @@ pub fn hear_keys(mut v: ui.View<Msg>, m: Model) {
     }
     if !m.launch.open { return }
     for n in 0..10u32 { if row_key_free(m, n) { v.key(.Char { ch: 48 + n }, ui.Mods {}, Msg.Launcher { act: .RowKey { n } }) } }
+    for (key, down) in [(ui.KeyIn.PageUp, false), (.PageDown, true)] { if page_key_free(m, key) { v.key(key, ui.Mods { shift: true }, Msg.Launcher { act: .Tens { down } }) } }
 }
 
 /// The message of a shortcut. What is missing goes to the status bar.
@@ -233,7 +252,7 @@ pub fn Model.press_keys(mut m: Model, text: str) {
     let .Some(name) = m.shortcuts.waiting.clone() else { return }
     m.stale = true
     if text == "Escape" { m.shortcuts.waiting = .None; m.tell_keys("Nothing was changed."); return }
-    let why = refused_keys(text)
+    let why = m.refused_here(text)
     if !why.is_empty() { m.tell_keys("$why Press other keys, or Escape."); return }
     m.shortcuts.waiting = .None
     let .Some((key, mods)) = parse_keys(text) else { return }
@@ -326,7 +345,7 @@ pub fn keys_page(mut v: ui.View<Msg>, m: Model, w: f64) {
     write(mut v, s.note, LIST_X, under + 4.0, w - LIST_X - 14.0, 14.0, TEXT, ui.Font.sized(11.0, 0))
     if list.is_empty() { write(mut v, "No command has all of these words.", LIST_X, 72.0, 300.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0)) }
     placed(mut v, "search", LIST_X, 34.0) { mut v =>
-        let style = v.style(ui.Style { bg: .Some(rgb(WHITE)), border_w: 1.0, border: .Some(rgb(ON)), corners: .Sharp, color: .Some(rgb(TEXT)), pad: ui.Insets.xy(6.0, 0.0) })
+        let style = v.style(ui.Style { bg: .Some(rgb(WHITE)), border_w: 1.0, border: .Some(rgb(LINK)), corners: .Sharp, color: .Some(rgb(TEXT)), pad: ui.Insets.xy(6.0, 0.0) })
         let spec = ui.FieldSpec { w: px(230.0), h: px(26.0), style, font: .Some(ui.Font.sized(12.0, 0)) }
         v.text_field("text", "Find a command or its keys", s.filter, spec, |move change| Msg.Shortcuts { msg: .Filter { change } })
         v.on_key(.Escape, ui.Mods {}, Msg.Escape)
@@ -393,7 +412,7 @@ priv fn give(text: str, mut out: [u8]) -> u32 {
 pub fn app_shortcuts(handle: u64, mut out: [u8]) -> u32 {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
     defer { std.hot.box_put<State>(handle, move s) }
-    let lines: Vec<str> = []
+    let lines = [x.clone() for x in LAUNCHER_KEYS]
     for i in 0..s.model.shortcuts.bound.len() {
         let b: view Bound = s.model.shortcuts.bound[i]
         // The keys of a line that others have too are on the list already.
@@ -425,7 +444,7 @@ pub fn read_key_changes(m: Model, all: str) -> (u32, Vec<(str, str)>) {
     for line in all.replace("Add effect: VST3 plugin…\t", "Add effect: Plugin…\t").split("\n") {
         if key_set_of(line) is .Some(n) { set = n; continue }
         let parts = [x.clone() for x in line.split("\t")]
-        if parts.len() != 2 || !names.contains(parts[0]) || (!parts[1].is_empty() && !refused_keys(parts[1]).is_empty()) { continue }
+        if parts.len() != 2 || !names.contains(parts[0]) || (!parts[1].is_empty() && !m.refused_here(parts[1]).is_empty()) { continue }
         if changed.view_of().any({ x => x.0 == parts[0] }) { continue }
         changed.push((parts[0].clone(), parts[1].clone()))
     }

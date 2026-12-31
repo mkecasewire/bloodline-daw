@@ -15,7 +15,7 @@ pub struct Access {
 // Clips in view are elements for screen readers. Each costs time in every frame, so there is a limit. The selected clips are
 // always among them, and the arrow keys select every clip in turn.
 priv const CLIPS_NAMED: u64 = 64
-// web/blood-ui/host.js reads what follows this sign in a control's value: `slider`, percent, text and what it does, `clip`,
+// web/blood-ui/host.js reads what follows this sign in a control's value: `slider`, percent, text, what it does and `describe_placed`, `clip`,
 // or `drawn`, two empty places and what it is.
 priv const ROLE_MARK: str = "\u{1}"
 
@@ -26,6 +26,13 @@ pub fn describe_slider(mut v: ui.View<Msg>, at: f64, text: str) { describe_slide
 pub fn describe_slider_about(mut v: ui.View<Msg>, at: f64, text: str, about: str) {
     let percent = if at.is_finite() { std.f64.round(std.f64.clamp(at, 0.0, 1.0) * 100.0).to_u32() } else { 0 }
     v.describe(0, "${ROLE_MARK}slider${ROLE_MARK}${percent}${ROLE_MARK}${text}${if about.is_empty() { "" } else { "${ROLE_MARK}${about}" }}")
+}
+
+/// The same for a slider that goes to the place that is pressed: the exact place of its handle is added, where the page puts the press of a
+/// finger, so that the finger moves it from where it stands. See `grip` in `web/blood-ui/touch.js`.
+pub fn describe_placed(mut v: ui.View<Msg>, at: f64, text: str, about: str) {
+    let place = if at.is_finite() { std.f64.clamp(at, 0.0, 1.0) } else { 0.0 }
+    v.describe(0, "${ROLE_MARK}slider${ROLE_MARK}${std.f64.round(place * 100.0).to_u32()}${ROLE_MARK}${text}${ROLE_MARK}${about}${ROLE_MARK}${place}")
 }
 
 /// Tells that the last control is a picture to draw or drag on, so that a finger does that and does not scroll the dialog.
@@ -40,7 +47,7 @@ pub fn spoken_beat(beat: f64, meter: session.Meter) -> str {
 /// What a clip is called: its name, kind, track and place.
 pub fn Model.clip_label(m: Model, c: session.Clip) -> str {
     let track = if m.song.track(c.track) is .Some(t) { t.name.clone() } else { "" }
-    "${c.name}, ${if m.has_notes(c) { "note clip" } else { "audio clip" }}${if c.link.is_some() && m.has_link([c.id]) { " with linked copies" } else { "" }} on $track, ${spoken_beat(c.start, m.bars())} to ${spoken_beat(c.end(m.bpm()), m.bars())}"
+    "${c.name}, ${if m.has_notes(c) { "note clip" } else { "audio clip" }}${if c.link.is_some() && m.has_link([c.id]) { " with linked copies" } else { "" }}${if c.mute.is_some() { ", muted," } else { "" }} on $track, ${spoken_beat(c.start, m.bars())} to ${spoken_beat(c.end(m.bpm()), m.bars())}"
 }
 
 /// Puts an element over each clip in view, for the keyboard and screen readers. The pointer does not reach them: `draw_ground` lies above.

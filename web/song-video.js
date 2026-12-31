@@ -2,6 +2,7 @@
 import { available, box, full, uint, word, zeros } from './encode.js'
 import { join } from './file-tags.js'
 import { filmFile } from './film-export.js'
+import { paintSung, sungLetters, sungPart } from './sung.js'
 import { breathe } from './wasm.js'
 
 export const FPS = 30
@@ -95,13 +96,16 @@ export function lookOf({ blocks, frames }, rate, fps = FPS) {
   return { wave, fps, bands: Uint8Array.from(levels, (db) => Math.max(0, Math.min(1, 1 + (db - loudest) / RANGE_DB)) * 255) }
 }
 
-/** The words at a time: those that are sung, and those that come next. `lines` are `{ from, to, text }` in seconds. */
+/** The words at a time: those that are sung, and those that come next. `lines` are `{ from, to, text }` in seconds, and
+ * `words` if these have times. Then `sung` says which letters were sung. */
 export function wordsAt(lines, time) {
   // A line that begins between two pictures belongs to the nearer one.
   const t = time + 0.5 / FPS
-  const now = lines.filter(({ from, to }) => from <= t && t < to).map(({ text }) => text).join('\n')
+  const here = lines.filter(({ from, to }) => from <= t && t < to)
+  const now = here.map(({ text }) => text).join('\n')
   const next = lines.find(({ from }) => from > t)
-  return { now, next: next && (now || next.from - t < SOON_S) ? next.text : '' }
+  const shown = { now, next: next && (now || next.from - t < SOON_S) ? next.text : '' }
+  return here.some(({ words }) => words) ? { ...shown, sung: here.flatMap(({ text, words }) => sungLetters(text, words, t)) } : shown
 }
 
 // Drawing
@@ -179,13 +183,21 @@ export function createPainter(w, h, scene) {
     return result
   }
 
-  function write(context, { rows, size, weight }, x, top, alpha) {
+  // What was not sung yet of a line whose words have times is pale.
+  function write(context, { rows, size, weight }, x, top, alpha, sung) {
     context.font = `${weight} ${size}px ${FONT}`
-    context.globalAlpha = alpha
     context.fillStyle = ink
     context.textAlign = 'center'
     context.textBaseline = 'middle'
-    for (const [i, row] of rows.entries()) context.fillText(row, x, top + (i + 0.5) * size * 1.2)
+    let at = 0
+    for (const [i, row] of rows.entries()) {
+      const { part, next } = sungPart(row, sung ?? [], at)
+      at = next
+      paintSung(context, row, part, x, (done) => {
+        context.globalAlpha = sung && !done ? alpha * 0.5 : alpha
+        context.fillText(row, x, top + (i + 0.5) * size * 1.2)
+      })
+    }
     context.globalAlpha = 1
     return rows.length * size * 1.2
   }
@@ -265,13 +277,13 @@ export function createPainter(w, h, scene) {
     context.drawImage(still, 0, 0)
     move(context, time)
     if (!lines) return
-    const { now, next } = wordsAt(lines, time)
+    const { now, next, sung } = wordsAt(lines, time)
     const { x, y, width, size } = place.words
     const large = now && fit(context, now, size, width, 700, 3)
     const small = next && fit(context, next, size * 0.55, width, 400, 2)
     const height = large ? large.rows.length * large.size * 1.2 : size * 1.2
     // The present line stays in its place whatever follows it.
-    if (large) write(context, large, x, y - height / 2, 1)
+    if (large) write(context, large, x, y - height / 2, 1, sung)
     if (small) write(context, small, x, y + height / 2 + size * 0.3, 0.65)
   }
 }
@@ -282,6 +294,18 @@ const configOf = (codec, [width, height]) => ({
   codec, width, height, framerate: FPS, bitrate: Math.round(width * height * 3.5), latencyMode: 'quality',
   ...(codec.startsWith('avc1') && { avc: { format: 'avc' } }),
 })
+
+// Firefox takes several times as long for a picture with 'quality', which looks the same here. The file gets about a third larger.
+const TRIED = 8
+const SLOW_MS = 40
+
+/** The same settings, or faster ones if this browser is slow with them. It tries the first pictures. */
+async function quickEnough(work) {
+  if (work.count <= 10 * TRIED) return work.config
+  const from = performance.now()
+  await encodePictures({ ...work, count: TRIED, onProgress: null })
+  return performance.now() - from > TRIED * SLOW_MS ? { ...work.config, latencyMode: 'realtime' } : work.config
+}
 
 /** `count` pictures as packets in the order of decoding: `{ data: Blob, sizes, shown, keys, description }`. Closes all it opened. */
 async function encodePictures({ config, count, canvas, paint, onProgress, signal }) {
@@ -396,7 +420,9 @@ export async function makeVideo({ size, seconds, sound, format, paint, tags, onP
   const canvas = Object.assign(document.createElement('canvas'), { width: size[0], height: size[1] })
   const context = canvas.getContext('2d', { alpha: false })
   const count = Math.max(1, Math.ceil(seconds * FPS - 1e-6))
-  const pictures = await encodePictures({ config: configOf(format.codec, size), count, canvas, paint: (time) => paint(context, time), onProgress, signal })
+  const work = { config: configOf(format.codec, size), count, canvas, paint: (time) => paint(context, time), onProgress, signal }
+  const config = await quickEnough(work)
+  const pictures = await encodePictures({ ...work, config })
   return filmFile({ file: pictures.data, film: filmOf(pictures, format.codec, size), sound, start: 0, tags, signal })
 }
 

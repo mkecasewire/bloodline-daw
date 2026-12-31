@@ -17,7 +17,7 @@ priv const SHEET_TUNINGS: [str; 5] = ["Guitar 6", "Drop D", "Guitar 7", "Bass 4"
 
 priv fn sheet_part(m: Model, id: u32) -> session.SheetPart {
     for p in m.song.project().sheet_choices().parts { if p.track == id { return p.clone() } }
-    let drums = m.song.track(id) is .Some(t) && t.instrument is .Some(d) && catalog.is_drums(d.kind)
+    let drums = m.prints_drums(id)
     session.SheetPart { track: id, staff: if drums { .Drums } else { .Notes }, open: score.tuning(0) }
 }
 
@@ -71,7 +71,7 @@ pub fn draw_sheet(mut v: ui.View<Msg>, m: Model, id: u32) {
                 }
                 v.row("strings", ui.Box { h: px(74.0), gap: 6.0 }) { mut v =>
                     for i in 0..p.open.len() { v.col_ix(i, ui.Box { w: px(54.0), gap: 4.0 }) { mut v =>
-                        let name = pitch_text(p.open[i].to_i32())
+                        let name = m.pitch_text(p.open[i].to_i32())
                         let number = p.open.len() - i
                         letter_button(mut v, "up", "Raise string $number from $name", "+", .Plain, 54.0, 23.0, Msg.Sheet { msg: .String { at: i, by: 1 } })
                         whole_line(mut v, "note", name, 12.0, ui.FACE_SEMIBOLD, TEXT)
@@ -141,10 +141,11 @@ priv fn finish_sheet(m: Model, ids: [u32], scope: MidiScope, from: f64, mut buil
         if p.staff is .Tab | .Both {
             let missing = built.parts[i].tablature(p.open, p.staff == .Both)
             if !missing.is_empty() {
-                let names = [pitch_text(x.to_i32()) for x in missing]
+                let names = [m.pitch_text(x.to_i32()) for x in missing]
                 lines.push("${built.parts[i].name} could not fit ${std.text.join(names, ", ")} on the strings.")
             }
         }
+        if p.staff is .Drums { built.parts[i].drum_names = m.names_on_keys(ids[i]) }
         if sheet.singer == ids[i] { sheet_words(m.song.notepad(), mut built.parts[i], mut lines) }
     }
     if !sheet.chords { return }

@@ -3,7 +3,7 @@ import { bindEditor } from './editor.js'
 import { openWindow } from './window.js'
 import { load, renderer } from './render.js'
 import { isClip, settling } from './settle.js' // Bloodline
-import { gestures, HOLD_MS, ZONE } from './touch.js' // Bloodline
+import { aim, gestures, grip, HOLD_MS, ON_HANDLE, ZONE } from './touch.js' // Bloodline
 
 // Browsers wrap `setTimeout` delays past signed 32-bit int max to 1 ms.
 export const MAX_TIMEOUT_MS = 2_147_483_647
@@ -316,7 +316,7 @@ const HELD_CURSORS = { grab: 'grabbing' }
 // Bloodline: the keys that the stock host drops, by the codes of the app. Ctrl also matches Cmd on a Mac.
 const NAMED_KEYS = {
   ' ': 32, Home: 63273, End: 63275, PageUp: 63276, PageDown: 63277, Delete: 63272, Backspace: 127, ArrowUp: 63232, ArrowDown: 63233,
-  ArrowLeft: 63234, ArrowRight: 63235, ContextMenu: 63285, '\u2212': 45,
+  ArrowLeft: 63234, ArrowRight: 63235, ContextMenu: 63285, Insert: 63271, '\u2212': 45,
 }
 const KEY_TEXT = {
   ' ': 'Space', PageUp: 'Page Up', PageDown: 'Page Down', ArrowUp: 'Up', ArrowDown: 'Down', ArrowLeft: 'Left', ArrowRight: 'Right',
@@ -1054,7 +1054,7 @@ export async function start(opts = {}) {
     else failRuntime(err, true)
   }
   const [wasmRes, renRes] = await Promise.allSettled([
-    opts.wasmBytes ?? load(opts.wasmUrl).then(r => r.arrayBuffer()), // Bloodline: reuse the bytes hashed for reports.
+    opts.wasmModule ?? load(opts.wasmUrl).then(r => r.arrayBuffer()), // Bloodline: compiled while the scripts load.
     renderer(back, onDeviceLost, overlayBack, opts.problems), // Bloodline
   ])
   let destroyRenderer = renRes.status === 'fulfilled' ? renRes.value[2] : () => {}
@@ -1413,7 +1413,7 @@ export async function start(opts = {}) {
       return ui.exports.app_pointer(ui.handle, ['mouse', 'touch', 'pen', 'lifted', 'rested'].indexOf(type), x, y)
     }
     const zoneAt = (x, y) => {
-      const zone = tell('touch', x, y)
+      const zone = tell('touch', x, y) & ~ON_HANDLE
       if (zone === ZONE.press || zone === ZONE.pad) return zone
       const controls = controlsAt({ x, y })
       const slider = controls.find(c => c.value?.startsWith('\u0001slider'))
@@ -1421,6 +1421,16 @@ export async function start(opts = {}) {
       const [, , wide, high] = slider.rect
       // A knob with its name may be wider than high, and turns up and down all the same.
       return wide < high ? ZONE.upright : wide < 2 * high ? ZONE.hold : ZONE.sideways
+    }
+    // How far the press of the first finger lies from the finger, which a small control beside it draws to itself.
+    let shift = [0, 0]
+    const drawn = ({ x, y }) => {
+      const zone = tell('touch', x, y)
+      if (zone & ON_HANDLE || zone === ZONE.press || zone === ZONE.pad || !lastFrame) return [0, 0]
+      const all = lastFrame.controls.map(c => ({ rect: c.rect, value: c.value, over: !!(c.flags & CTRL_OVERLAY) }))
+      const to = aim(lastFrame.modal ? all.filter(c => c.over) : all, x, y)
+      const slider = controlsAt(to).find(c => c.value?.startsWith('\u0001slider'))
+      return [(slider ? grip(slider, to.x) : to.x) - x, to.y - y]
     }
     // As the wheel of a mouse, which the page and the app know already. A factor zooms.
     const turn = (x, y, dx, dy, factor) => {
@@ -1480,6 +1490,8 @@ export async function start(opts = {}) {
       const pt = at(e)
       if (!pt) return true
       const pen = e.pointerType === 'pen'
+      if (type === 'down' && e.isPrimary) shift = pen || held ? [0, 0] : drawn(pt)
+      if (!pen && e.isPrimary) { pt.x += shift[0]; pt.y += shift[1] }
       const event = { type, id: e.pointerId, ...pt, t: e.timeStamp, pen, wide: Math.max(e.width || 0, e.height || 0) }
       // Another finger or a palm beside one that holds something says nothing about the pointer in use.
       if (type === 'down' && (pen || !held)) {

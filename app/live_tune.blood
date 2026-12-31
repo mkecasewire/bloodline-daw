@@ -42,6 +42,6 @@ fn tune_settings(x: session.Device) -> Vec<u32> {
 fn tune_title(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     line(mut v, "delay", "Delay 0 ms. Sung notes come about one wave later at most.", 11.0, 0, DIM_TEXT)
     if m.off_key(x) && m.song.song_key() is .Some(k) {
-        value_button(mut v, "song", "Use the key of the song", "Use ${key_words(k)}", .Plain, 150.0, 23.0, ui.Font.aligned(11.0, 0, .Center), Msg.Device { msg: .SongKey })
+        value_button(mut v, "song", "Use the key of the song", "Use ${m.key_words(k)}", .Plain, 150.0, 23.0, ui.Font.aligned(11.0, 0, .Center), Msg.Device { msg: .SongKey })
     }
 }

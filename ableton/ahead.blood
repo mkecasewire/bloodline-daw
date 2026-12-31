@@ -31,6 +31,15 @@ struct Taking {
     // As many notes as the set may still have, and whether there were more.
     room: u64
     more: bool = false
+    // The lists of what single notes do, what was made of them by the number of the note, and whether some do more than bend, slide and press.
+    lists: Vec<u32> = []
+    fingers: Vec<Finger> = []
+    of_note: Map<u64, u32> = Map.new<u64, u32>()
+    points: u64 = 0
+    points_room: u64
+    touched: bool = false
+    // Some of that did not fit.
+    short: bool = false
     keys: Vec<u32>
     key: f64 = 0.0
     next: u32 = 0
@@ -105,7 +114,9 @@ fn Reader.course_at(r: Reader, events: u32, from: f64) -> Course {
 fn Reader.new_taking(r: Reader, clip: u32, place: Place) -> Taking {
     let keys = r.doc.all(r.doc.find(clip, "Notes/KeyTracks"), "KeyTrack")
     keys.reverse()
-    Taking { clip, place, groove: r.groove_of(clip), room: MAX_NOTES - r.notes_read, keys }
+    let lists = r.doc.all(r.doc.find(clip, "Notes/PerNoteEventStore/EventLists"), "PerNoteEventList")
+    lists.reverse()
+    Taking { clip, place, groove: r.groove_of(clip), room: MAX_NOTES - r.notes_read, lists, points_room: std.u64.saturating_sub(MAX_POINTS, r.points_read), keys }
 }
 
 // Does about as much as reading `PIECE` notes. True when all notes are there in order.
@@ -113,6 +124,10 @@ fn Reader.go_taking(r: Reader, mut t: Taking) -> bool {
     if t.ready { return true }
     // Notes without a length take time as well.
     let left = PIECE
+    while left > 0 {
+        let .Some(list) = t.lists.try_pop() else { break }
+        left = std.u64.saturating_sub(left, 1 + r.finger(mut t, list))
+    }
     while left > 0 && !t.more && (t.next != 0 || !t.keys.is_empty()) {
         left -= 1
         if t.next == 0 {
@@ -128,12 +143,73 @@ fn Reader.go_taking(r: Reader, mut t: Taking) -> bool {
         let n = r.note_event(node, t.key)
         if !(n.length > 0.0) || n.length > FAR || n.start.abs() > FAR { continue }
         if t.notes.len() == t.room { t.more = true; break }
+        if !t.fingers.is_empty() && number_of(r.doc.amount(node, "NoteId")) is .Some(id) { n.finger = t.of_note.remove(id) ?? 0 }
         if t.groove is .Some(g) { r.with_groove(g, t.place, mut n) }
         t.notes.push(n)
     }
     if left < PIECE { return false }
     t.sort()
     t.ready
+}
+
+// The number of a note in its clip.
+priv fn number_of(x: Option<f64>) -> Option<u64> { if x is .Some(n) && n >= 0.0 && n < 1.0e15 { .Some(n.to_u64()) } else { .None } }
+
+// What Live calls the three movements of a finger: the pitch, the pressure, and the slide, which is controller 74.
+priv const PITCH: str = "-2"
+priv const PRESS: str = "-1"
+priv const SLIDE: str = "74"
+
+// Reads one list of events of a single note: how it bends, slides or is pressed. Returns how many events it looked at.
+fn Reader.finger(r: Reader, mut t: Taking, list: u32) -> u64 {
+    let events = r.doc.child(list, "Events")
+    let next = if events == 0 { 0 } else { r.doc.first(events) }
+    let what = r.doc.attr(list, "CC")
+    let known = what == PITCH || what == PRESS || what == SLIDE
+    let made: Vec<Point> = []
+    let last: Option<Point> = .None
+    let curve: Option<Bend> = .None
+    let seen: u64 = 0
+    while next != 0 {
+        let node = next
+        next = r.doc.next(node)
+        seen += 1
+        let (.Some(time), .Some(value)) = (r.doc.amount(node, "TimeOffset"), r.doc.amount(node, "Value")) else { continue }
+        if !known {
+            t.touched = t.touched || value != 0.0
+            continue
+        }
+        if time > FAR || (last is .Some(b) && time < b.time) { continue }
+        let p = Point { time, value: std.f64.clamp(value, -8192.0, 8192.0) }
+        let way: Vec<Point> = []
+        if last is .Some(b) && curve is .Some(x) && time > b.time && p.value != b.value {
+            x.split(b, p, 0.0, 1.0, 0, mut way)
+            seen += 9
+        }
+        way.push(p)
+        if t.points + made.len() + way.len() > t.points_room { t.short = true; break }
+        for q in way { made.push(Point { time: std.f64.max(q.time, 0.0), value: finger_value(what, q.value) }) }
+        last = .Some(p)
+        curve = r.bend(node)
+    }
+    if !made.view_of().any({ p => p.value != 0.0 }) { return seen }
+    let .Some(id) = number_of(r.doc.amount(list, "NoteId")) else { return seen }
+    t.points += made.len()
+    let at = t.of_note.get(id) ?? 0
+    if at == 0 {
+        t.fingers.push(Finger {})
+        at = t.fingers.len().to_u32()
+        t.of_note.insert(id, at)
+    }
+    let i = at.to_u64() - 1
+    if what == PITCH { t.fingers[i].bend = made } else if what == SLIDE { t.fingers[i].brightness = made } else { t.fingers[i].pressure = made }
+    seen
+}
+
+// A slide rests in the middle, at 64.
+priv fn finger_value(what: str, x: f64) -> f64 {
+    if what == PITCH { return std.f64.clamp(x / 8192.0, -1.0, 1.0) }
+    if what == SLIDE { std.f64.clamp((x - 64.0) / 63.0, -1.0, 1.0) } else { std.f64.clamp(x / 127.0, 0.0, 1.0) }
 }
 
 // Equal starts stay in the order of the file.

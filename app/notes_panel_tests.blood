@@ -66,7 +66,7 @@ test "notes are written, moved, taken back and found again" {
     assert r.m.notes.is_none() && r.m.picked.len() == 1
     r.key(0, ENTER)
     assert r.m.notes.is_some()
-    r.pick("Close")
+    r.pick("Close the notes")
     assert r.m.notes.is_none()
     r.twice(lane(6.0, 0.0))
     assert r.m.notes is .Some(n) && n.roll.list.len() == 2
@@ -75,6 +75,15 @@ test "notes are written, moved, taken back and found again" {
     assert written(r) == "4+4: "
     r.key(CTRL, 122.0)
     assert r.m.notes.is_none() && written(r) == "" && r.m.song.project().tracks[0].instrument.is_none()
+}
+
+test "a drag right after a tap on the same clip moves it and leaves its notes closed" {
+    let r = writing()
+    r.key(0, 27.0)
+    r.press(0, at(6.0), strip(0.0))
+    r.send(5, 0, at(6.0), strip(0.0))
+    r.drag(0, (at(6.0), strip(0.0)), (at(10.0), strip(0.0)))
+    assert r.m.notes.is_none() && written(r).starts_with("8+4")
 }
 
 test "an edit is one undo step and keeps what is selected and in view" {
@@ -315,7 +324,7 @@ test "moving and trimming the clip keeps the zoom and the place" {
 
 // What the host was asked to sound since the last time: key and velocity, or "-" for the end of a note.
 priv fn Rig.asked_notes(mut r: Rig) -> str {
-    let out = [if x < 0.0 { "-" } else { "${pitch_text((x / 128.0).to_i32())}:${x.to_u32() % 128}" } for (e, x) in r.m.effects if e == 193]
+    let out = [if x < 0.0 { "-" } else { "${NoteNames {}.pitch((x / 128.0).to_i32())}:${x.to_u32() % 128}" } for (e, x) in r.m.effects if e == 193]
     r.m.effects = []
     std.text.join(out, " ")
 }
@@ -391,4 +400,13 @@ test "the open clip stays open after it is repeated, until a copy is clicked" {
     assert r.m.notes is .Some(x) && x.clip == clip && r.m.picked == copies
     r.click(0, at(9.0), y)
     assert r.m.notes is .Some(x) && x.clip == copies[0]
+}
+
+test "the zoom buttons of the note editor name the keys that show the whole clip" {
+    let r = writing()
+    let (x, y, w, h) = r.controls("Zoom +")[0]
+    r.move_to(0, x + w / 2.0, y + h / 2.0)
+    assert status_text(r.m) == "Shift+W shows the whole clip."
+    r.move_to(0, x + w / 2.0, y + 100.0)
+    assert !status_text(r.m).contains("Shift+W")
 }

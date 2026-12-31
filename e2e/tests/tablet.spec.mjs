@@ -56,6 +56,8 @@ test('a finger draws on the pictures of a dialog', async ({ page }) => {
   await tap(page, named(page, 'Load the demo song'))
   const lead = named(page, 'Lead, audio clip on Lead, bar 9 beat 1 to bar 13 beat 1')
   await expect(lead).toBeAttached({ timeout: 40_000 })
+  // The page takes no edits until the demo is whole.
+  await expect(page.locator('#hold[open]')).toHaveCount(0)
   await expect(page.getByRole('button', { name: /^Chords, audio clip/ })).toHaveCount(6)
   const clip = await lead.boundingBox()
   await page.touchscreen.tap(clip.x + 40, clip.y + 7)

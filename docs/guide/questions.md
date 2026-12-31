@@ -142,7 +142,7 @@ in [Keyboard and mouse shortcuts](app).
 
 ## My plugin does not show
 
-- Plugins need the Bloodline Companion, a small program for Windows. [Preferences: Plugins](app) says whether it is running and how to get it.
+- Plugins need the Bloodline Companion, a small program for Windows, Mac and Linux. [Preferences: Plugins](app) says whether it is running and how to get it.
 - Only VST3 and CLAP plugins work. A plugin that you have only as VST2 or Audio Unit does not show.
 - Did you install it just now? Press **Look for new plugins** on that page. Below it stand the files that could not be opened.
 - In the list of plugins, press **Hidden** to see if you hid it.
@@ -198,7 +198,7 @@ Keep the page open and press [Save a copy](app) first. The file in your download
 ## My song is quieter than other songs
 
 Finished songs are made louder at the end. Open [Finish for release…](app), choose **Streaming** or **Loud**, press **Start** and compare
-**Hear before** with **Hear after**. **Save WAV** makes the louder file, and your song stays as it was.
+**Hear before** with **Hear after**. **Save WAV** makes the louder file, or an MP3 if you choose that **Format**, and your song stays as it was.
 
 If the export says that it turned the song down, a few loud hits use up the room. Turn those down, or put a **Limiter** on **Main**.
 

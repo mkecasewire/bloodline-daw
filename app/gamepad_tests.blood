@@ -12,16 +12,16 @@ priv fn gamepad_rig(kind: u32) -> Rig {
     r
 }
 
-priv fn gamepad_row(m: Model) -> Vec<i32> { [m.gamepad_keys(b)[0] for b in GAMEPAD_NOTES] }
+priv fn gamepad_row(m: Model) -> Vec<i32> { [m.gamepad_keys(0, b)[0] for b in GAMEPAD_NOTES] }
 
 test "the buttons play the notes of the key, and the shoulders change the octave" {
     let r = gamepad_rig(catalog.SYNTH)
     let _ = r.m.song.set_song_key(.Some(session.SongKey { tonic: 9, scale: 1 }))
-    assert !r.m.gamepad.drums
+    assert !r.m.gamepad_drums(0)
     assert gamepad_row(r.m) == [69, 71, 72, 74, 76, 77, 79, 81]
-    r.m.press_shoulder(false)
+    r.m.press_shoulder(0, false)
     assert gamepad_row(r.m)[0] == 57
-    for _ in 0..20u32 { r.m.press_shoulder(true) }
+    for _ in 0..20u32 { r.m.press_shoulder(0, true) }
     // No scale reaches past the highest key.
     for scale in 0..12u32 { for tonic in 0..12u32 {
         let _ = r.m.song.set_song_key(.Some(session.SongKey { tonic, scale }))
@@ -29,7 +29,7 @@ test "the buttons play the notes of the key, and the shoulders change the octave
     } }
     // Five notes go on in the next octave.
     let _ = r.m.song.set_song_key(.Some(session.SongKey { tonic: 0, scale: 9 }))
-    r.m.gamepad.octave = 4
+    r.m.gamepad.players[0].octave = 4
     assert gamepad_row(r.m) == [60, 62, 64, 67, 69, 72, 74, 76]
 }
 
@@ -37,13 +37,13 @@ test "a shoulder button makes chords of the key" {
     let r = gamepad_rig(catalog.SYNTH)
     let _ = r.m.song.set_song_key(.Some(session.SongKey { tonic: 0, scale: 0 }))
     r.m.on_gamepad(.Chords)
-    assert r.m.gamepad_keys(13) == [60]
-    r.m.gamepad.held[LEFT_SHOULDER] = true
-    assert r.m.gamepad_keys(13) == [60, 64, 67] && r.m.gamepad_keys(14) == [62, 65, 69]
-    r.m.gamepad.held[RIGHT_SHOULDER] = true
-    assert r.m.gamepad_keys(0) == [67, 71, 74, 77]
-    r.m.press_shoulder(true)
-    assert r.m.gamepad.octave == 4
+    assert r.m.gamepad_keys(0, 13) == [60]
+    r.m.gamepad.players[0].held[LEFT_SHOULDER] = true
+    assert r.m.gamepad_keys(0, 13) == [60, 64, 67] && r.m.gamepad_keys(0, 14) == [62, 65, 69]
+    r.m.gamepad.players[0].held[RIGHT_SHOULDER] = true
+    assert r.m.gamepad_keys(0, 0) == [67, 71, 74, 77]
+    r.m.press_shoulder(0, true)
+    assert r.m.gamepad.players[0].octave == 4
 }
 
 test "a shoulder button that learned something else makes no chords" {
@@ -51,29 +51,29 @@ test "a shoulder button that learned something else makes no chords" {
     let _ = r.m.song.set_song_key(.Some(session.SongKey { tonic: 0, scale: 0 }))
     r.m.on_gamepad(.Chords)
     for shoulder in [LEFT_SHOULDER, RIGHT_SHOULDER] {
-        let _ = r.m.press_gamepad(shoulder, 2)
-        assert r.m.gamepad.held[shoulder] && r.m.press_gamepad(13, 1) == 60.0
-        let _ = r.m.press_gamepad(shoulder, 0)
-        let _ = r.m.press_gamepad(shoulder, 1)
-        assert r.m.press_gamepad(13, 1) > 128.0
-        let _ = r.m.press_gamepad(shoulder, 0)
+        let _ = r.m.press_gamepad(0, shoulder, 2)
+        assert r.m.gamepad.players[0].held[shoulder] && r.m.press_gamepad(0, 13, 1) == 60.0
+        let _ = r.m.press_gamepad(0, shoulder, 0)
+        let _ = r.m.press_gamepad(0, shoulder, 1)
+        assert r.m.press_gamepad(0, 13, 1) > 128.0
+        let _ = r.m.press_gamepad(0, shoulder, 0)
     }
 }
 
 test "on a kit the buttons are its pads" {
     let r = gamepad_rig(catalog.DRUMS)
-    assert r.m.gamepad.drums
+    assert r.m.gamepad_drums(0)
     assert gamepad_row(r.m) == [36, 37, 38, 39, 40, 41, 42, 43]
-    r.m.press_shoulder(true)
+    r.m.press_shoulder(0, true)
     assert gamepad_row(r.m)[7] == 51
-    assert r.m.gamepad_keys(8).is_empty()
+    assert r.m.gamepad_keys(0, 8).is_empty()
 }
 
 test "a controller is read only for the open panel, or a track that plays with the panel closed" {
     let r = gamepad_rig(catalog.SYNTH)
     assert r.m.wants_gamepad()
     assert r.m.followed().len() == STICK_KNOBS
-    r.click(0, r.control("Close").0 + 5.0, r.control("Close").1 + 5.0)
+    r.click(0, r.control("Close the game controller").0 + 5.0, r.control("Close the game controller").1 + 5.0)
     assert !r.m.gamepad.on && !r.m.wants_gamepad() && r.m.followed().is_empty()
     r.m.use_gamepad(true)
     r.redraw()
@@ -98,5 +98,64 @@ test "the picture names a learned button and forgets it again" {
     r.redraw()
     let (x, y, _, _) = r.control("Forget this")
     r.click(0, x + 5.0, y + 5.0)
+    assert r.m.effects == [(92, 101.0)]
+}
+
+// Chooses another track, as a click on it does.
+priv fn gamepad_track(mut r: Rig, name: str, kind: u32) -> u32 {
+    let track = r.m.song.add_track(name) ?? 0
+    let _ = r.m.song.set_instrument(track, kind)
+    choose_track(mut r.m, track)
+    track
+}
+
+test "the buttons become drums with the track, and what was chosen for each kind of track stays" {
+    let r = gamepad_rig(catalog.SYNTH)
+    let _ = gamepad_track(mut r, "Kit", catalog.DRUMS)
+    assert r.m.gamepad_drums(0) && gamepad_row(r.m)[0] == 36
+    r.m.on_gamepad(.Drums)
+    assert !r.m.gamepad_drums(0)
+    let _ = gamepad_track(mut r, "Lead", catalog.SYNTH)
+    assert !r.m.gamepad_drums(0)
+    let _ = gamepad_track(mut r, "Other kit", catalog.DRUM_SYNTH)
+    assert !r.m.gamepad_drums(0)
+}
+
+test "the switches come back from one number" {
+    let (r, again) = (gamepad_rig(catalog.SYNTH), gamepad_rig(catalog.SYNTH))
+    r.m.on_gamepad(.Drums)
+    r.m.on_gamepad(.Chords)
+    r.m.on_gamepad(.Keep)
+    again.m.choose_gamepad(0, r.m.gamepad_choices())
+    assert again.m.gamepad_drums(0) && again.m.gamepad.players[0].chords && again.m.gamepad.kept
+    assert again.m.gamepad_choices() == r.m.gamepad_choices() && !again.m.gamepad.players[1].chords
+}
+
+test "a second controller plays another track, with an octave of its own" {
+    let r = gamepad_rig(catalog.SYNTH)
+    let first = r.m.live_track()
+    assert r.m.second_gamepad_track() == 0
+    let kit = gamepad_track(mut r, "Kit", catalog.DRUMS)
+    let bass = gamepad_track(mut r, "Bass", catalog.SYNTH)
+    choose_track(mut r.m, first)
+    assert r.m.second_gamepad_track() == kit && r.m.gamepad_drums(1) && !r.m.gamepad_drums(0)
+    r.m.gamepad.players[1].connected = 1
+    r.redraw()
+    let (x, y, _, _) = r.control("Another track")
+    r.click(0, x + 5.0, y + 5.0)
+    assert r.m.second_gamepad_track() == bass
+    let _ = r.m.press_gamepad(1, RIGHT_SHOULDER, 1)
+    assert r.m.press_gamepad(1, 13, 1) == r.m.press_gamepad(0, 13, 1) + 12.0
+    // Never the track of the first.
+    choose_track(mut r.m, bass)
+    assert r.m.second_gamepad_track() == first
+}
+
+test "the panel names what a stick has learned and forgets it" {
+    let r = gamepad_rig(catalog.SYNTH)
+    assert r.m.set_controllers(1, "P0 0\nF0 0 0\nAMain volume (Note 3, ch 1)\nAPlay (game controller left stick up)")
+    r.m.on_gamepad(.Pick { button: 10 })
+    assert r.m.gamepad_words([]) == "Left stick: Play (up)" && r.m.gamepad_taught(11).is_empty()
+    r.m.on_gamepad(.Forget)
     assert r.m.effects == [(92, 101.0)]
 }

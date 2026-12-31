@@ -6,6 +6,52 @@
 /** What the app says about a place (`app_pointer`): what a finger that sets off there does. */
 export const ZONE = { hold: 0, scroll: 1, sideways: 2, upright: 3, press: 4, pad: 5 }
 
+/** Added to a zone where a finger is on a handle that the app draws, which keeps it. */
+export const ON_HANDLE = 8
+
+// Whatever can be pressed takes at least this many pixels each way for a finger.
+const TARGET = 40
+// Beside a small mark with nothing around it a finger may land this far from its edge.
+const BESIDE = 16
+
+/**
+ * Where a finger that lands at x and y presses: there, or at the edge of the nearest small control beside it.
+ * `controls` are those of the page, each with `rect` (left, top, width, height), `value` and whether it lies `over` the page.
+ * What the finger hit itself keeps it, except that a larger control around small ones, such as a track header, gives way to them.
+ */
+export function aim(controls, x, y) {
+  const beside = ([left, top, w, h]) => [Math.max(left - x, x - left - w, 0), Math.max(top - y, y - top - h, 0)]
+  const inside = ([left, top, w, h]) => x >= left && x < left + w && y >= top && y < top + h
+  const size = (c) => c.rect[2] * c.rect[3]
+  const hit = controls.filter((c) => inside(c.rect)).sort((a, b) => b.over - a.over || size(a) - size(b))[0]
+  const around = ([left, top, w, h]) => !hit || (left >= hit.rect[0] && top >= hit.rect[1] && left + w <= hit.rect[0] + hit.rect[2] && top + h <= hit.rect[1] + hit.rect[3])
+  let best = null, least = Infinity
+  for (const c of controls) {
+    const [, , w, h] = c.rect
+    // The app itself widens the ends of clips.
+    if (c === hit || !(w > 0 && h > 0) || c.value?.startsWith('\u0001clip') || (hit && c.over !== hit.over) || !around(c.rect)) continue
+    const spare = !hit && w < TARGET && h < TARGET ? BESIDE : 0
+    const [dx, dy] = beside(c.rect)
+    if (dx > Math.max((TARGET - w) / 2, spare) || dy > Math.max((TARGET - h) / 2, spare)) continue
+    const off = Math.hypot(dx, dy)
+    if (off < least) [best, least] = [c.rect, off]
+  }
+  if (!best) return { x, y }
+  const [left, top, w, h] = best
+  const within = (v, from, size) => Math.min(Math.max(v, from + Math.min(1, size / 2)), from + size - Math.min(1, size / 2))
+  return { x: within(x, left, w), y: within(y, top, h) }
+}
+
+/**
+ * Where the press of a finger at x goes on a slider that jumps to the place that is pressed: to its handle, so that the finger moves it
+ * from where it stands. Such a slider names the place of its handle, from 0 to 1, after its explanation (`describe_placed` in the app).
+ */
+export function grip({ rect: [left, , wide], value }, x) {
+  const [, kind, , , , place] = value?.split('\u0001') ?? []
+  // The very edge is outside.
+  return kind === 'slider' && place ? left + Math.min(wide * place, wide - 1 / 16) : x
+}
+
 /** Pixels a finger may tremble before it moves something. */
 export const SLOP = 8
 const PEN_SLOP = 4
@@ -19,6 +65,8 @@ export const PALM = 70
 const SPREAD = 16
 const TWICE_MS = 350
 const TWICE_PX = 28
+// So long the app takes two presses for a double click.
+const DOUBLE_MS = 400
 // A finger that rests before it is lifted throws nothing.
 const STILL_MS = 60
 
@@ -120,7 +168,8 @@ export function gestures(other = () => false) {
     if (zone === ZONE.hold || (zone === ZONE.sideways && across) || (zone === ZONE.upright && !across)) {
       state = 'hold'
       first.still = false
-      return [['down', first.from.x, first.from.y], ['move', e.x, e.y]]
+      // A drag soon after a tap is no double click, which a cancel makes the app forget.
+      return [...(tapped && e.t - tapped.t <= DOUBLE_MS ? [['cancel']] : []), ['down', first.from.x, first.from.y], ['move', e.x, e.y]]
     }
     state = 'scroll'
     return scrollTo(e)

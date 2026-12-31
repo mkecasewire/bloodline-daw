@@ -33,7 +33,7 @@ test "the panel asks for Main, then the chosen track and one beside it, and for 
     r.press_button("Goal for the loudness")
     assert r.m.mix_view.seen.len() <= 2 && !r.m.view_sources().contains(b)
     r.m.effects.clear()
-    r.press_button("Close")
+    r.press_button("Close the meters")
     assert r.m.effects == [(VIEW_MIX, 0.0)] && r.m.mix_view.seen.is_empty()
 }
 
@@ -115,7 +115,7 @@ test "listening in mono shows a sign, leaves the song and its plan alone, and en
     assert r.m.effects.contains((LISTEN_AS, 1.0)) && r.controls("Listening in mono \u{00D7}").len() == 1
     assert r.m.song.revision() == revision && plan_words(r) == plan
     // In every view, also once the panel is closed.
-    r.press_button("Close")
+    r.press_button("Close the meters")
     r.key(0, 109.0)
     assert r.m.mixer && r.controls("Listening in mono \u{00D7}").len() == 1
     r.press_button("Listening in mono \u{00D7}")

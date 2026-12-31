@@ -64,6 +64,8 @@ async function command(page, name) {
   await search.fill(name)
   await expect(control(page, name)).toBeAttached()
   await page.keyboard.press('Enter')
+  // Until it has closed, it hides the rest of the page and takes the keys.
+  await expect(search).toHaveCount(0)
 }
 
 /** Does something that asks for a file, and answers with `files`. */
@@ -403,7 +405,7 @@ test('notes and sound recorded into launcher cells loop, and are there again in 
   const before = await stored(page, outline)
   await loops()
   await press(page, 'Pause (Space)')
-  await press(page, 'Close')
+  await press(page, 'Close the keyboard')
   const [download] = await Promise.all([page.waitForEvent('download'), page.keyboard.press('Control+s')])
   const file = { name: 'Cells.bloodline', mimeType: 'application/zip', buffer: readFileSync(await download.path()) }
   await command(page, 'New project')
@@ -477,7 +479,7 @@ test('WAV, FLAC and MP3 carry title, artist and cover, and can be read again, al
   await choose(page, () => press(page, 'Import audio'), { name: 'Hum.wav', mimeType: 'audio/wav', buffer: wav(2) })
   await stored(page, (p) => p.clips.length === 1)
   await command(page, 'Export song or tracks as WAV…')
-  await press(page, 'Title, artist, picture…')
+  await press(page, 'Details…')
   await page.getByRole('textbox', { name: 'Title', exact: true }).fill('First light')
   await page.getByRole('textbox', { name: 'Artist', exact: true }).fill('Nobody')
   await choose(page, () => press(page, 'Choose picture…'), cover)

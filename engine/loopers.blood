@@ -1,0 +1,129 @@
+/// The loopers of an engine that is played live. An export opens an engine of its own and never asks for them, so there
+/// the sound passes.
+namespace engine
+
+/// Numbers `Engine.read_loops` writes for each looper.
+priv const LOOP_WORDS: u64 = 4
+
+/// Gives loopers that come in later plans their memory, as many as `catalog.LOOPERS`.
+pub fn Engine.let_loops(mut e: Engine) { e.lets_loop = true }
+
+/// Gives a new looper its memory, unless too many have some already.
+priv fn let_looper(mut device: fx.Device, units: Vec<Unit>) {
+    if device.kind() != catalog.LOOPER { return }
+    let count = 0u64
+    for u in units { if u.device.loop_state().is_some() { count += 1 } }
+    if count < catalog.LOOPERS { device.let_loop() }
+}
+
+fn Engine.has_loops(e: Engine) -> bool { e.units.view_of().any({ u => u.kind == catalog.LOOPER && u.device.loops() }) }
+
+/// Keeps the chains of running loopers awake, also in a stopped song.
+@budget(max_heap_allocs: 0)
+fn Engine.wake_loops(mut e: Engine) {
+    if !e.has_loops() { return }
+    let woke = false
+    for i in 0..=e.current.strips.len() {
+        let main = i == e.current.strips.len()
+        let c = if main { e.current.main } else { e.current.strips[i].chain }
+        let runs = false
+        for k in c.first..c.limit {
+            let slot = e.current.slots[k]
+            if slot == NO_UNIT || !e.units[slot].device.loops() { continue }
+            // A muted track does nothing, so its loop stops too.
+            if !main && e.current.strips[i].off { e.units[slot].device.reset() } else { runs = true }
+        }
+        if !runs { continue }
+        woke = true
+        if main { e.current.main.asleep = false; e.current.main.quiet = 0 }
+        else { e.current.strips[i].chain.asleep = false; e.current.strips[i].chain.quiet = 0 }
+    }
+    if woke && !e.live() && e.count_left == 0 { e.ring() }
+}
+
+/// Ends the loops with the song and keeps them.
+fn Engine.stop_loops(mut e: Engine) { for u in mut e.units { if u.kind == catalog.LOOPER { u.device.stop_loop() } } }
+
+/// Nothing is heard any more, so loops that ring on would start the engine again.
+fn Engine.end_loops(mut e: Engine) { for u in mut e.units { if u.kind == catalog.LOOPER { u.device.reset() } } }
+
+/// Tells the loopers when the next bar of the song reaches them.
+@budget(max_heap_allocs: 0)
+fn Engine.tell_bars(mut e: Engine, clock: EffectClock) {
+    if !e.playing || !e.units.view_of().any({ u => u.kind == catalog.LOOPER }) { return }
+    for k in 0..e.current.slots.len() {
+        let slot = e.current.slots[k]
+        if slot == NO_UNIT || e.units[slot].kind != catalog.LOOPER { continue }
+        let (frame, _) = clock.heard(e.current.late[k], 0)
+        e.units[slot].device.next_bar(.Some(to_bar(e.current.plan, std.f64.max(0.0, frame), e.rate)))
+    }
+}
+
+/// Frames from a frame of the song to its next bar line, 0 on one.
+priv fn to_bar(p: Plan, frame: f64, rate: f64) -> u64 {
+    // A frame earlier, because lines are rounded to frames.
+    let (beat, _) = beat_at(p.paces, std.f64.max(0.0, frame - 1.0), rate)
+    let i = bar_at(p.bars, beat)
+    let b = p.bars[i]
+    let line = b.beat + std.f64.ceil(std.f64.max(0.0, beat - b.beat) / b.beats) * b.beats
+    if i + 1 < p.bars.len() { line = std.f64.min(line, p.bars[i + 1].beat) }
+    let at = song_beat_frame(p.paces, line, rate)
+    let here = frame.to_u64()
+    if at >= here { return at - here }
+    let after = line + b.beats
+    if i + 1 < p.bars.len() && line < p.bars[i + 1].beat { after = std.f64.min(after, p.bars[i + 1].beat) }
+    std.u64.saturating_sub(song_beat_frame(p.paces, after, rate), here)
+}
+
+/// Writes for each looper with memory its id, what it does, the seconds of its loop and the place in it, if `out` holds
+/// them all; returns the values needed. What it does is 0 empty, 1 recording, 2 playing, 3 adding or 4 stopped, and 5
+/// more while it waits.
+@budget(max_heap_allocs: 0)
+pub fn Engine.read_loops(e: Engine, mut out: [f64]) -> u64 {
+    let need = 0u64
+    // An effect that has just been taken out is still there, but Undo has to bring it back before the next plan.
+    for slot in e.current.slots { if slot != NO_UNIT && e.units[slot].device.loop_state() is .Some(s) {
+        if need + LOOP_WORDS <= out.len() {
+            let mode: f64 = match s.mode { .Empty => 0.0, .Recording => 1.0, .Playing => 2.0, .Adding => 3.0, .Stopped => 4.0 }
+            out[need] = e.units[slot].id.to_f64()
+            out[need + 1] = mode + if s.waits { 5.0 } else { 0.0 }
+            out[need + 2] = s.frames.to_f64() / e.rate
+            out[need + 3] = s.at.to_f64() / e.rate
+        }
+        need += LOOP_WORDS
+    } }
+    need
+}
+
+/// Writes the loop of an effect as it plays, from a frame on; returns the frames of one round, 0 without a loop.
+@budget(max_heap_allocs: 0)
+pub fn Engine.read_loop(e: Engine, device: u64, at: u64, mut left: [f32], mut right: [f32]) -> u64 {
+    for u in e.units { if u.id == device { return u.device.read_loop(at, mut left, mut right) } }
+    0
+}
+
+/// Lets the loopers of later plans record. An engine for an export never calls it.
+@export("bl_let_loops")
+pub fn bl_let_loops(handle: u64) -> bool {
+    let .Some(e) = std.hot.try_box_take<Engine>(handle) else { return false }
+    defer { std.hot.box_put<Engine>(handle, move e) }
+    e.let_loops()
+    true
+}
+
+/// What the loopers do; see `Engine.read_loops`.
+@export("bl_loops")
+pub fn bl_loops(handle: u64, mut out: [f64]) -> u32 {
+    let .Some(e) = std.hot.try_box_take<Engine>(handle) else { return 0 }
+    defer { std.hot.box_put<Engine>(handle, move e) }
+    e.read_loops(mut out).to_u32()
+}
+
+/// Part of the loop of an effect; see `Engine.read_loop`.
+@export("bl_loop_read")
+pub fn bl_loop_read(handle: u64, device: u32, at: u32, mut left: [f32], mut right: [f32]) -> u32 {
+    if left.len != right.len { return 0 }
+    let .Some(e) = std.hot.try_box_take<Engine>(handle) else { return 0 }
+    defer { std.hot.box_put<Engine>(handle, move e) }
+    e.read_loop(device.to_u64(), at.to_u64(), mut left, mut right).to_u32()
+}

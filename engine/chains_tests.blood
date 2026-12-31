@@ -44,28 +44,52 @@ priv fn through(c: catalog.Chain, left: [f32], right: [f32]) -> (Vec<f32>, Vec<f
     assert e.begin_sample(1, 2, left.len().to_u32()) && e.write_sample(1, 0, 0, left) && e.write_sample(1, 1, 0, right)
     let owner = if c.group == "Main" { 1.0f64 } else { 0.0 }
     let words = with_devices(plan([1.0], [clip(0.0, 1.0, 0.0, 0.0, CHAIN_S * RATE)]), [(10.0 + i.to_f64(), owner, c.effects[i].kind) for i in 0..c.effects.len()])
+    for i in 0..c.effects.len() { words[26 + 6 * i + 2] = c.effects[i].branch.to_f64() * 65_536.0 }
     let at = settings_at(c.effects.len())
     for x in c.effects { for value in x.values { words[at] = value; at += 1 } }
     assert e.set_plan(words) == PLAN_OK && e.play(0.0)
     render(mut e, left.len(), 512)
 }
 
-test "no ready chain makes a usual recording more than 3 dB louder, and none on Main goes over -1 dBFS" {
-    for group in catalog.CHAIN_GROUPS {
+// The chains from `from` up to `to` that were made with sounds of these groups.
+priv fn not_much_louder(from: u32, to: u32, groups: [str]) {
+    for group in groups {
         let (left, right) = source_for(group)
         let dry = loudness_of(left, right)
         // From a quiet recording to a loud one.
         for level in [-26.0f64, -14.0] {
             let gain = std.f64.pow(10.0, (level - dry) / 20.0).to_f32()
             let (l, r) = ([x * gain for x in left], [x * gain for x in right])
-            for index in 0..catalog.CHAIN_COUNT {
+            for index in from..to {
                 let .Some(c) = catalog.chain(index) else { assert false; return }
-                if c.group != group { continue }
+                // Bringing a quiet recording up is what Steady level is for.
+                if c.suits != group || (level < -20.0 && c.effects.view_of().any({ e => e.kind == catalog.LEVELLER })) { continue }
                 let (a, b) = through(c, l, r)
                 let now = loudness_of(a, b)
                 assert now <= level + 3.0 && now >= level - 16.0
-                if group == "Main" { assert std.num.max(loudest(a), loudest(b)) <= 0.8913 }
+                if c.group == "Main" { assert std.num.max(loudest(a), loudest(b)) <= 0.8913 }
             }
         }
     }
+}
+
+test "no ready chain makes a usual recording more than 3 dB louder, and none on Main goes over -1 dBFS" { not_much_louder(0, catalog.FIRST_JOB, catalog.CHAIN_GROUPS[0..7]) }
+test "no chain for a job on voices and drums makes a recording more than 3 dB louder" { not_much_louder(catalog.FIRST_JOB, catalog.CHAIN_COUNT, catalog.CHAIN_GROUPS[0..2]) }
+test "no chain for a job on the rest makes a recording more than 3 dB louder, and none on Main goes over -1 dBFS" { not_much_louder(catalog.FIRST_JOB, catalog.CHAIN_COUNT, catalog.CHAIN_GROUPS[2..7]) }
+
+test "a chain for a job leaves the usual sound of its kind as loud as it was, to 1 dB" {
+    let off: Vec<str> = []
+    for suits in catalog.CHAIN_GROUPS[0..7] {
+        let (left, right) = source_for(suits)
+        let gain = std.f64.pow(10.0, (-20.0 - loudness_of(left, right)) / 20.0).to_f32()
+        let (l, r) = ([x * gain for x in left], [x * gain for x in right])
+        for i in 0..catalog.CHAIN_JOBS.len() {
+            if catalog.CHAIN_JOBS[i].suits != suits { continue }
+            let .Some(c) = catalog.chain(catalog.FIRST_JOB + i.to_u32()) else { assert false; return }
+            let (a, b) = through(c, l, r)
+            let by = loudness_of(a, b) + 20.0
+            if std.f64.abs(by) > 1.0 { off.push("${c.name}: $by") }
+        }
+    }
+    assert std.text.join(off, "; ") == ""
 }

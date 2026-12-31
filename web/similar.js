@@ -3,7 +3,8 @@
 import { lend, pull } from './wasm.js'
 
 // A new way to describe sounds needs a new number, or the old descriptions stay.
-const DATABASE = 'bloodline-alike-1'
+const DATABASE = 'bloodline-alike-2'
+const OLD_DATABASE = 'bloodline-alike-1'
 // Files read at the same time.
 const READERS = 2
 // Longer files are read as a whole too, and nobody looks for them this way.
@@ -27,7 +28,10 @@ export function openDescriptions() {
     opened ??= (() => {
       const request = indexedDB.open(DATABASE, 1)
       request.onupgradeneeded = () => request.result.createObjectStore('items')
-      return done(request)
+      return done(request).then((database) => {
+        indexedDB.deleteDatabase(OLD_DATABASE)
+        return database
+      })
     })()
     return (await opened).transaction('items', mode).objectStore('items')
   }

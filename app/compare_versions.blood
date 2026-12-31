@@ -5,7 +5,7 @@ namespace app;
 pub struct Difference { pub text: str, pub track: u32 = 0, pub place: Option<(f64, f64)> = .None }
 
 // The sentences so far, and what the next ones are about.
-priv struct Telling { list: Vec<Difference> = [], track: u32 = 0, place: Option<(f64, f64)> = .None }
+priv struct Telling { names: NoteNames = NoteNames {}, list: Vec<Difference> = [], track: u32 = 0, place: Option<(f64, f64)> = .None }
 
 priv fn Telling.at(mut t: Telling, track: u32, place: Option<(f64, f64)>) {
     t.track = track
@@ -24,8 +24,8 @@ priv const MOST_NAMED: u64 = 3
 
 /// The sentences, in the order of the tracks, then the launcher, the main track and the settings of the song. Each says how
 /// it was `then` and how it is `now`.
-pub fn differences(then: session.Session, now: session.Session) -> Vec<Difference> {
-    let out = Telling {}
+pub fn differences(names: NoteNames, then: session.Session, now: session.Session) -> Vec<Difference> {
+    let out = Telling { names }
     let (a, b): (view session.Project, view session.Project) = (then.project(), now.project())
     tell_tracks(mut out, a, b)
     tell_clips(mut out, then, now)
@@ -53,7 +53,7 @@ priv fn enumerate(names: Vec<str>) -> str {
 // "2 clips: a and b", or only "7 clips".
 priv fn amount(n: u64, one: str, names: Vec<str>) -> str {
     let list = enumerate(names)
-    "${if n == 1 { "1 $one" } else { "$n ${one}s" }}${if list.is_empty() { "" } else { ": $list" }}"
+    "${if n == 1 { "1 $one" } else if one.ends_with("x") { "$n ${one}es" } else { "$n ${one}s" }}${if list.is_empty() { "" } else { ": $list" }}"
 }
 
 priv fn sort_of(t: session.Track) -> str { if t.kind == session.GROUP { "Group" } else if t.kind == session.RETURN { "Return" } else { "Track" } }
@@ -104,6 +104,9 @@ priv fn tell_track(mut out: Telling, a: session.Project, b: session.Project, x: 
     if x.layer != y.layer {
         out.push(if y.layer is .Some(l) { "$name now plays the notes of “${name_of_track(b, l.of)}”, or others of them." } else { "$name no longer plays the notes of another track." })
     }
+    if x.side != y.side { out.push("$name is at another end of the crossfader.") }
+    if x.output != y.output { out.push("$name plays another output of an instrument.") }
+    if x.joined != y.joined { out.push("$name is edited together with other tracks than before.") }
     if x.sends != y.sends { tell_sends(mut out, a, b, x, y) }
     if x.instrument is .Some(i) && y.instrument is .Some(k) {
         if i.id != k.id || device_name(i) != device_name(k) { out.push(was("The instrument of $name", device_name(i), device_name(k))) } else { tell_device(mut out, i, k, name) }
@@ -140,8 +143,8 @@ priv fn tell_devices(mut out: Telling, a: [session.Device], b: [session.Device],
     for d in b { for c in a { if c.id == d.id { tell_device(mut out, c, d, of) } } }
 }
 
-priv fn setting_words(kind: u32, index: u32, p: catalog.Param, value: f64) -> str {
-    if is_switch(p) { on_off(value >= 0.5) } else if p.whole { choice_text(kind, index, value) } else { setting_text(p, value) }
+priv fn setting_words(names: NoteNames, kind: u32, index: u32, p: catalog.Param, value: f64) -> str {
+    if is_switch(p) { on_off(value >= 0.5) } else if p.whole { choice_text(names, kind, index, value) } else { setting_text(names, p, value) }
 }
 
 priv fn tell_device(mut out: Telling, a: session.Device, b: session.Device, of: str) {
@@ -159,12 +162,13 @@ priv fn tell_device(mut out: Telling, a: session.Device, b: session.Device, of: 
         count += 1
         if count > MOST_NAMED { continue }
         let index = i.to_u32()
-        if catalog.param(b.kind, index) is .Some(p) { moved.push("${p.name} was ${setting_words(b.kind, index, p, a.params[i])}, now ${setting_words(b.kind, index, p, b.params[i])}") }
+        if catalog.param(b.kind, index) is .Some(p) { moved.push("${p.name} was ${setting_words(out.names, b.kind, index, p, a.params[i])}, now ${setting_words(out.names, b.kind, index, p, b.params[i])}") }
     }
     if count > MOST_NAMED || a.params.len() != b.params.len() || moved.len() < count { out.push("$what has other settings${if count > 0 { ", $count of them" } else { "" }}.") }
     else if count > 0 { out.push("$what: ${std.text.join(moved, "; ")}.") }
     if a.branch != b.branch { out.push(if b.branch == 0 { "$what is no longer in a branch of a Split." } else { "$what is now in branch ${b.branch} of a Split." }) }
     if a.plugin != b.plugin { out.push("$what has other settings.") }
+    if a.pad_borders != b.pad_borders { out.push("$what plays the layers of its pads at other strengths.") }
     if a.samples != b.samples { out.push("$what plays other sounds.") }
     if catalog.takes_notes(b.kind) { if a.key != b.key || a.played != b.played { out.push("$what is played by other notes.") } }
     else if a.key != b.key || a.key_before != b.key_before { out.push("$what follows another track.") }
@@ -231,13 +235,17 @@ priv fn clip_words(then: session.Session, now: session.Session, a: session.Clip,
     let out: Vec<str> = []
     if !same_source(then, now, a.id, a.sample, b.sample) { out.push(if now.clip_notes(b.id).is_some() { "notes" } else { "recording" }) }
     if a.takes != b.takes { out.push("take") }
+    if a.takes.is_some() && b.takes.is_some() && then.take_marks(a.sample) != now.take_marks(b.sample) { out.push("marks on takes") }
     if a.dur != b.dur { out.push("length") } else if a.offset != b.offset && a.takes == b.takes { out.push("part of the recording") }
     if a.tempo != b.tempo { out.push("tempo") }
     if a.pitch != b.pitch { out.push("pitch") }
     if a.gain != b.gain || a.line != b.line { out.push("level") }
-    if a.fade_in != b.fade_in || a.fade_out != b.fade_out || a.cross_in != b.cross_in || a.cross_out != b.cross_out { out.push("fades") }
+    if a.stretch_mode != b.stretch_mode { out.push("way of stretching") }
+    if a.curve_in != b.curve_in || a.curve_out != b.curve_out || a.fade_in != b.fade_in || a.fade_out != b.fade_out || a.cross_in != b.cross_in || a.cross_out != b.cross_out { out.push("fades") }
     if a.name != b.name { out.push("name") }
     if a.colour != b.colour { out.push("colour") }
+    if a.mute != b.mute { out.push(if b.mute ?? false { "now muted" } else { "no longer muted" }) }
+    if a.boxed != b.boxed { out.push("box") }
     out
 }
 
@@ -312,6 +320,34 @@ priv fn tell_cells(mut out: Telling, then: session.Session, now: session.Session
     for (n, how) in [(new, "New"), (gone, "Deleted"), (other, "Changed")] { if n > 0 { out.push("$how in the launcher: ${amount(n, "cell", [])}.") } }
 }
 
+// Lines have no ids, so only the stretch between the first and the last difference is known.
+priv fn tell_lyrics(mut out: Telling, a: [session.LyricLine], b: [session.LyricLine]) {
+    let (head, least) = (0u64, std.num.min(a.len, b.len))
+    while head < least && a[head] == b[head] { head += 1 }
+    let tail = 0u64
+    while tail < least - head && a[a.len - 1 - tail] == b[b.len - 1 - tail] { tail += 1 }
+    let place: Option<(f64, f64)> = .None
+    for x in b[head..b.len - tail] { if x.beat is .Some(at) { place = cover(place, at, at) } }
+    for x in a[head..a.len - tail] { if x.beat is .Some(at) { place = cover(place, at, at) } }
+    out.at(0, place)
+    out.push(if a.len == 0 { "The song now has lyrics." } else if b.len == 0 { "The song no longer has lyrics." }
+        else if a.len != b.len { "The lyrics had ${amount(a.len, "line", [])}, now ${b.len}." }
+        else if [x.text.clone() for x in a] == [x.text.clone() for x in b] { if [x.beat for x in a] == [x.beat for x in b] { "The chords above the lyrics are different." } else { "Lines of the lyrics begin at other times." } }
+        else { "The lyrics are different." })
+    out.at(0, .None)
+}
+
+priv fn tell_mixes(mut out: Telling, then: session.Session, now: session.Session) {
+    let (a, b) = (then.mixes(), now.mixes())
+    let new = ["“${x.1}”" for x in b if !a.any({ y => y.0 == x.0 })]
+    let gone = ["“${x.1}”" for x in a if !b.any({ y => y.0 == x.0 })]
+    let other = ["“${x.1}”" for x in b if a.any({ y => y.0 == x.0 }) && !then.same_mix(now, x.0)]
+    if !new.is_empty() { out.push("New: ${amount(new.len(), "kept mix", new)}.") }
+    if !gone.is_empty() { out.push("Deleted: ${amount(gone.len(), "kept mix", gone)}.") }
+    for x in b { for y in a { if x.0 == y.0 && x.1 != y.1 { out.push("The kept mix “${y.1}” is now called “${x.1}”.") } } }
+    if !other.is_empty() { out.push("Changed: ${amount(other.len(), "kept mix", other)}.") }
+}
+
 priv fn tell_settings(mut out: Telling, then: session.Session, now: session.Session) {
     let (a, b): (view session.Project, view session.Project) = (then.project(), now.project())
     if a.name != b.name { out.push("The song was called “${a.name}”, now “${b.name}”.") }
@@ -322,10 +358,14 @@ priv fn tell_settings(mut out: Telling, then: session.Session, now: session.Sess
         let (x, y) = (a.beats_per_bar.signatures(), b.beats_per_bar.signatures())
         out.push(if x.len() == 1 && y.len() == 1 { was("The time signature", x[0].full_text(), y[0].full_text()) } else { "The time signature changes at other places, or to others." })
     }
-    if a.key != b.key { out.push(was("The key of the song", if a.key is .Some(k) { key_words(k) } else { "not set" }, if b.key is .Some(k) { key_words(k) } else { "not set" })) }
+    if a.key != b.key { out.push(was("The key of the song", if a.key is .Some(k) { out.names.key(k) } else { "not set" }, if b.key is .Some(k) { out.names.key(k) } else { "not set" })) }
     if a.tuning != b.tuning { out.push(was("The tuning", if a.tuning is .Some(t) { t.name.clone() } else { "equal temperament" }, if b.tuning is .Some(t) { t.name.clone() } else { "equal temperament" })) }
+    if a.details != b.details { out.push("The details of the song for exported files are different.") }
+    let order = [t.id for t in b.tracks if a.tracks.view_of().any({ x => x.id == t.id })]
+    if [t.id for t in a.tracks if order.contains(t.id)] != order { out.push("The tracks are in another order.") }
     if a.chords != b.chords { out.push("The chords of the song are different.") }
-    if then.mixes() != now.mixes() { out.push("The song has other kept mixes.") }
+    if a.lyrics != b.lyrics { tell_lyrics(mut out, a.lyrics, b.lyrics) }
+    tell_mixes(mut out, then, now)
     if a.markers != b.markers {
         let new = ["“${x.name}”" for x in b.markers if !a.markers.view_of().any({ y => y.id == x.id })]
         let gone = ["“${x.name}”" for x in a.markers if !b.markers.view_of().any({ y => y.id == x.id })]
@@ -350,8 +390,13 @@ priv fn tell_settings(mut out: Telling, then: session.Session, now: session.Sess
         out.push("The loop is at another place.")
         out.at(0, .None)
     }
+    if a.crossfader != b.crossfader { out.push("The crossfader is different.") }
+    if a.links != b.links { out.push("The faders that move together are different.") }
+    if a.sheet != b.sheet { out.push("The settings for sheet music are different.") }
     if a.metronome != b.metronome { out.push("The metronome was ${on_off(a.metronome)}, now ${on_off(b.metronome)}.") }
     if a.video != b.video { out.push(if a.video.is_none() { "The song now has a video." } else if b.video.is_none() { "The song no longer has a video." } else { "The song has another video, or it starts at another place." }) }
     if a.throws != b.throws { out.push("Notes that play by chance fall differently.") }
     if then.notepad() != now.notepad() { out.push("The notes about the song are different.") }
+    if a.to_dos != b.to_dos { out.push("The to-do notes are different.") }
+    if a.credits != b.credits { out.push("The credits are different.") }
 }

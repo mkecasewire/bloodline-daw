@@ -20,6 +20,9 @@ pub struct AbcImport {
     unknown: u64 = 0
     simpler: u64 = 0
     pub play: bool = false
+    // Which tune it is, and whether its ornaments stay out.
+    index: u64 = 0
+    plain: bool = false
     pub field: ui.TextField = ui.TextField {}
     x: f64 = -1.0
     y: f64 = -1.0
@@ -36,6 +39,8 @@ pub enum AbcMsg {
     Page { page: u64 }
     /// Whether the chords are played too.
     Play
+    /// Whether grace notes and other ornaments are played.
+    Ornaments
     Build
 }
 
@@ -68,13 +73,14 @@ fn AbcImport.pick(mut a: AbcImport, index: u64) -> bool {
     a.simpler = found.simpler
     a.play = false
     a.page = 0
+    a.index = index
     a.tune = .Some(tune)
     true
 }
 
 fn AbcImport.read(a: AbcImport, index: u64) -> abc.Tune fails { abc.Refused } {
     let .Some(b) = a.book else { fail abc.Refused { reason: "" } }
-    b.read(index)?
+    if a.plain { b.read_plain(index)? } else { b.read(index)? }
 }
 
 fn AbcImport.why(a: AbcImport) -> str {
@@ -140,6 +146,10 @@ priv fn abc_command(mut m: Model, move msg: AbcMsg, mut cmds: ui.Cmds<Msg>) {
         .List => { a.tune = .None; a.page = 0 }
         .Page { page } => a.page = page
         .Play => a.play = !a.play
+        .Ornaments => {
+            a.plain = !a.plain
+            a.tune = .Some(try { a.read(a.index)? } catch { abc.Refused { .. } => { a.plain = !a.plain; m.abc = .Some(a); m.menu = .Abc; return } })
+        }
         _ => ()
     }
     m.abc = .Some(a)
@@ -151,7 +161,7 @@ priv fn build_abc(mut m: Model, a: AbcImport) {
     let .Some(t) = a.tune else { return }
     if m.taking() { m.notice = stop_first("import a tune"); return }
     let song = t.song.clone()
-    for i in 0..song.tracks.len() { song.tracks[i].program = .Some(midi.Program { beat: 0.0, number: TUNE_SOUND }) }
+    for i in 0..song.tracks.len() { if song.tracks[i].channel != DRUM_CHANNEL { song.tracks[i].program = .Some(midi.Program { beat: 0.0, number: TUNE_SOUND }) } }
     if a.play { for x in accompany(t, a.chords) { song.tracks.push(x.clone()) } }
     let key: Option<session.SongKey> = .None
     if t.key is .Some(k) { key = .Some(abc_key(k)) }
@@ -168,7 +178,7 @@ priv fn abc_losses(m: Model, a: AbcImport, t: abc.Tune) -> Vec<str> {
     if t.key is .Some(k) {
         let (key, has) = (abc_key(k), m.song.song_key())
         // Only a song without clips and without a key takes it.
-        if has != .Some(key) && (has.is_some() || !m.song.project().clips.is_empty()) { out.push("its key of ${key_words(key)}") }
+        if has != .Some(key) && (has.is_some() || !m.song.project().clips.is_empty()) { out.push("its key of ${m.key_words(key)}") }
     }
     if a.unknown > 0 { out.push("${counted(a.unknown, "chord name")} that the chord track does not know") }
     if a.simpler > 0 { out.push("the added notes of ${counted(a.simpler, "chord")}") }
@@ -179,7 +189,7 @@ priv fn abc_losses(m: Model, a: AbcImport, t: abc.Tune) -> Vec<str> {
 priv fn place_lines(mut m: Model, lines: [session.LyricLine], replace: bool, at: f64, mut left_out: Vec<str>) {
     if lines.is_empty() { return }
     if !replace && !m.song.lyrics().is_empty() { left_out.push("the words, because the song has lyrics"); return }
-    if m.song.set_lyrics([session.LyricLine { text: l.text.clone(), beat: if l.beat is .Some(b) { .Some(b + at) } else { .None } } for l in lines]) { m.lyrics.lane = true } else { left_out.push("words without room") }
+    if m.song.set_lyrics([session.LyricLine { beat: if l.beat is .Some(b) { .Some(b + at) } else { .None }, ..l.clone() } for l in lines]) { m.lyrics.lane = true } else { left_out.push("words without room") }
 }
 
 // The accompaniment
@@ -253,7 +263,7 @@ priv fn ask_abc(move msg: AbcMsg) -> Msg { Msg.Abc { msg: move msg } }
 // Two columns: what it is, and what comes in. The last ones are what is left out.
 priv fn abc_rows(m: Model, a: AbcImport, t: abc.Tune) -> Vec<(str, str)> {
     let out: Vec<(str, str)> = []
-    for x in t.song.tracks { out.push((x.name.clone(), "${general_name(TUNE_SOUND)}, ${counted(x.notes.len(), "note")}")) }
+    for x in t.song.tracks { out.push((x.name.clone(), "${if x.channel == DRUM_CHANNEL { "Drums" } else { general_name(TUNE_SOUND) }}, ${counted(x.notes.len(), "note")}")) }
     if !a.chords.is_empty() {
         let over = if m.song.chords().is_empty() { "" } else { ", if the song has none there" }
         out.push(("Chord track", "${counted(a.chords.len(), "chord")}$over"))
@@ -266,9 +276,9 @@ priv fn abc_rows(m: Model, a: AbcImport, t: abc.Tune) -> Vec<(str, str)> {
     out
 }
 
-priv fn abc_summary(t: abc.Tune) -> str {
+priv fn abc_summary(names: NoteNames, t: abc.Tune) -> str {
     let repeats = if t.played == t.written { "" } else { " (${t.played} with repeats)" }
-    let key = if t.key is .Some(k) { ", ${key_words(abc_key(k))}" } else { "" }
+    let key = if t.key is .Some(k) { ", ${names.key(abc_key(k))}" } else { "" }
     "${counted(t.written, "bar")}$repeats, ${t.numerator}/${t.denominator}$key, ${tempo_text(t.bpm)}"
 }
 
@@ -289,7 +299,7 @@ priv fn draw_abc(mut v: ui.View<Msg>, m: Model, a: AbcImport) {
             let bold = ui.Font.sized(13.0, ui.FACE_SEMIBOLD)
             if a.tune is .Some(t) {
                 write(mut v, "Import “${t.title}”", 16.0, 12.0, w - 32.0, 18.0, TEXT, bold)
-                write(mut v, abc_summary(t), 16.0, 33.0, w - 32.0, 16.0, TEXT, small)
+                write(mut v, abc_summary(m.prefs.notes, t), 16.0, 33.0, w - 32.0, 16.0, TEXT, small)
                 for i in page * size..end {
                     let y = 60.0 + (i - page * size).to_f64() * row_h
                     let lost = rows[i].0 == "Left out"
@@ -303,10 +313,14 @@ priv fn draw_abc(mut v: ui.View<Msg>, m: Model, a: AbcImport) {
                     for i in page * size..end { v.row_ix(i, ui.Box { h: px(24.0) }) { mut v => item(mut v, "tune", book.tunes[i].title, w - 16.0, false, ask_abc(.Pick { index: i })) } }
                 }
             }
-            if !a.chords.is_empty() && !listing {
-                v.row("band", ui.Box { pad: ui.Insets { left: 16.0, top: (h - 76.0).to_f32(), right: 0.0, bottom: 0.0 } }) { mut v =>
-                    button(mut v, "play", "Play the chords too", if a.play { .On } else { .Plain }, 150.0, 26.0, false, ask_abc(.Play))
-                    v.describe(if a.play { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Adds a guitar and a bass")
+            let decorated = if a.tune is .Some(t) { t.ornaments > 0 } else { false }
+            if !listing && (decorated || !a.chords.is_empty()) {
+                v.row("band", ui.Box { pad: ui.Insets { left: 16.0, top: (h - 76.0).to_f32(), right: 0.0, bottom: 0.0 }, gap: 8.0 }) { mut v =>
+                    if !a.chords.is_empty() {
+                        button(mut v, "play", "Play the chords too", if a.play { .On } else { .Plain }, 150.0, 26.0, false, ask_abc(.Play))
+                        v.describe(if a.play { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Adds a guitar and a bass")
+                    }
+                    if decorated { ornaments_button(mut v, !a.plain, ask_abc(.Ornaments)) }
                 }
             }
             v.row("actions", ui.Box { pad: ui.Insets { left: 16.0, top: (h - 39.0).to_f32(), right: 16.0, bottom: 0.0 }, gap: 8.0, w: .Fill, h: .Fill }) { mut v =>
@@ -326,7 +340,7 @@ priv fn draw_abc_paste(mut v: ui.View<Msg>, m: Model, a: AbcImport) {
     panel(mut v, m, (m.w - w) / 2.0, (m.h - h) / 2.0, w, h) { mut v =>
         v.col("abc", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(14.0), gap: 9.0 }) { mut v =>
             line(mut v, "title", "Paste a tune in ABC notation", 13.0, ui.FACE_SEMIBOLD, TEXT)
-            let style = v.style(ui.Style { bg: .Some(rgb(FIELD)), border_w: 1.0, border: .Some(rgb(ON)), corners: .Sharp, color: .Some(rgb(TEXT)), pad: ui.Insets.xy(6.0, 0.0) })
+            let style = v.style(ui.Style { bg: .Some(rgb(FIELD)), border_w: 1.0, border: .Some(rgb(LINK)), corners: .Sharp, color: .Some(rgb(TEXT)), pad: ui.Insets.xy(6.0, 0.0) })
             v.text_field("text", "Paste the whole text here", a.field, ui.FieldSpec { w: .Fill, h: px(24.0), style, font: .Some(ui.Font.sized(12.0, 0)) }, |move change| ask_abc(.Type { change }))
             v.on_key(.Escape, ui.Mods {}, Msg.Escape)
             line(mut v, "help", "Nothing changes in the song before you see what is in it.", 11.0, 0, DIM_TEXT)

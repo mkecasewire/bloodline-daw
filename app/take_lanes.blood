@@ -129,7 +129,7 @@ priv fn Model.seam_reach(m: Model, c: session.Clip, other: u32, y: f64) -> f64 {
     let lane = m.song.lane_take(c, std.f64.floor(std.f64.max(0.0, y) / TAKE_H).to_u32())
     let beside = if m.song.clip(other) is .Some(x) && x.takes is .Some(t) { Option<u32>.Some(t.take) } else { Option<u32>.None }
     let here = if c.takes is .Some(t) { Option<u32>.Some(t.take) } else { Option<u32>.None }
-    let near = if lane.is_some() && (lane == here || lane == beside) { m.reach(EDGE_PX, 16.0) } else { m.reach(SILENT_EDGE_PX, 6.0) }
+    let near = if lane.is_some() && (lane == here || lane == beside) { m.reach(EDGE_PX, FINGER_PX) } else { m.reach(SILENT_EDGE_PX, 6.0) }
     std.f64.min(near, (c.end(m.bpm()) - c.start) * m.zoom / 4.0)
 }
 
