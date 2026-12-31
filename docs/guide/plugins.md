@@ -1,4 +1,4 @@
-# Use VST3 plugins
+# Use VST3 and CLAP plugins
 
 [First song and guide index](README.md) · [Mixing](mixing.md) · [Instruments](instruments.md)
 
@@ -44,6 +44,14 @@ Plugins must lie in `/Library/Audio/Plug-Ins/VST3`, where installers put them, o
 - VST2 plugins and Audio Units.
 - Plugins made only for Intel processors, on a Mac with an Apple processor. Look for a newer version.
 - A few plugins that macOS does not let the companion load. The Plugins page lists them with the reason.
+
+## CLAP plugins
+
+On Linux the companion also runs CLAP plugins. They stand in the same list as VST3 plugins, with **CLAP** or **VST3** beside each name, and work the same way.
+It finds them in `.clap` in your home folder, in `/usr/lib/clap` and in `/usr/local/lib/clap`. Click **Look for new plugins** after you have installed one.
+
+If a plugin is there as both, choose either. The song keeps the one you chose, and its settings do not fit the other. While a song plays, the
+knobs in the window of a CLAP plugin move a little ahead of what you hear. CLAP plugins do not run on Windows and Mac yet.
 
 ## Open a song with plugins
 

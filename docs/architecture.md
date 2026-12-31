@@ -62,7 +62,7 @@ Two WebAssembly modules, both Blood, both with zero host imports. JavaScript is 
 | `app/` | Blood package, builds `app.wasm` | everything on screen, input, waveform peaks |
 | `web/` | JavaScript | page, worklet, file decoding, storage |
 | `tools/` | Node scripts | build and dev server |
-| `companion/` | C++, a separate Windows program | running VST3 plugins for the page, see [the design](design/companion.md) |
+| `companion/` | C++, a separate Windows program | running VST3 plugins for the page, and CLAP plugins on Linux, see [the design](design/companion.md) |
 
 ## Rules
 
@@ -2907,7 +2907,8 @@ part of the song do not wait.
 
 ## Plugins on tracks
 
-A VST3 effect is a device of kind `session.PLUGIN` in the chain of a track, group, return or the main track, all called
+What is said here of VST3 plugins holds for CLAP plugins too: their ids begin with `434C4150`, which `plugin_format` tells from
+those of VST3 classes. A VST3 effect is a device of kind `session.PLUGIN` in the chain of a track, group, return or the main track, all called
 tracks here. A VST3 instrument is one in `Track.instrument` and comes first. The engine never sees it: the page processes the track ahead of playback with the [companion
 app](design/companion.md) and gives the engine the result as a sample.
 
