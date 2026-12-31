@@ -34,6 +34,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 
 - **Keep playing after a plugin stops.** The song goes on without it. Click **Try again** to reopen it with its last saved
   settings or **Leave it off**. Read more in [VST3 plugins](plugins.md).
+- **Take plugin audio along.** Include finished VST3 sounds in a song, sent tracks or a backup
+  for a computer without the plugins. Read more in [VST3 plugins](plugins.md).
 - **Find a plugin by kind or tag.** Group your plugins by maker or kind, star favourites, hide others or return to the last ten.
   [Add effect: VST3 plugin…](app) Read more in [Plugins](plugins.md).
 - **Drop a Live preset on a track.** Drop several together to choose sounds for **My sounds**.
