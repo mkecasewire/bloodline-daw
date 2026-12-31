@@ -96,9 +96,12 @@ pub fn Model.link_lines(m: Model) -> str {
 
 /// A gesture of a controller on a link: 0 begins, 1 moves and 2 ends it. While it is written, the project waits.
 pub fn Model.link_gesture(mut m: Model, op: u32, id: u32, value: f64) -> bool {
-    if op == 2 { m.song.commit(); m.stale = true; return true }
+    if op == 2 { m.song.commit_beside(); m.stale = true; return true }
     if m.link(id).is_none() { return false }
-    if op == 0 { if !m.writes_to(session.link_fader(id)) { m.song.begin() } } else { m.set_knob(.Link { id }, gain_from_norm(value)) }
+    let writes = m.writes_to(session.link_fader(id))
+    if op == 0 { if !writes { m.song.begin_beside() } }
+    else if writes { m.set_knob(.Link { id }, gain_from_norm(value)) }
+    else { let _ = m.lasting({ mut m => m.set_knob(.Link { id }, gain_from_norm(value)); true }) }
     m.stale = true
     true
 }

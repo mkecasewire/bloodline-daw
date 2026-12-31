@@ -371,6 +371,8 @@ pub enum Msg {
     /// For the words of the song; see `on_lyrics`.
     Lyrics { msg: LyricsMsg }
     Drip { msg: DripMsg }
+    /// The list in the window of Bloodsynth.
+    Forge { msg: ForgeMsg }
     /// For the notes to oneself; see `on_to_do`.
     ToDo { msg: ToDoMsg }
     /// For the large view for the stage; see `on_stage`.
@@ -407,6 +409,7 @@ pub enum Msg {
     Pencil { msg: PencilMsg }
     Voice { msg: VoiceMsg }
     Cover { msg: CoverMsg }
+    Throw { msg: ThrowMsg }
     ToggleAuto
     RemoveUnused
     DuplicateTrack { id: u32 }
@@ -915,6 +918,7 @@ pub struct Model {
     pub pencil: Pencil = Pencil {}
     pub voice: VoicePanel = VoicePanel {}
     pub cover: CoverPanel = CoverPanel {}
+    pub throwing: ThrowHold = ThrowHold {}
     pub beat: NewBeat = NewBeat {}
     pub loop_song: LoopSong = LoopSong {}
     pub harmony: Harmonies = Harmonies {}
@@ -1071,6 +1075,7 @@ pub struct Model {
     pub sound_tour: Option<(u32, u64)> = .None
     pub ringing: Ringing = Ringing {}
     pub drip: DripView = DripView {}
+    pub forge: ForgeView = ForgeView {}
     pub release: SongVersions = SongVersions {}
     pub desk: EffectDesk = EffectDesk {}
     /// Something outside a UI message changed the picture.

@@ -29,6 +29,7 @@ pub fn explain(kind: u32, index: u32) -> Option<str> {
         STOPPER => pick(STOPPER_TEXTS, i)
         ENDLESS => pick(ENDLESS_TEXTS, i)
         CROWD => pick(CROWD_TEXTS, i)
+        THROW => pick(THROW_TEXTS, i)
         GLITCH => pick(GLITCH_TEXTS, i)
         DYNAMIC_EQ => pick(DYNAMIC_TEXTS, i % DYNEQ_BAND_PARAMS)
         AMP => pick(AMP_TEXTS, i)
@@ -297,6 +298,7 @@ pub fn search_words(kind: u32) -> str {
         CROWD => "choir gang vocals unison stadium football chant many voices people group clap audience shout backing"
         STOPPER => "tape stop record vinyl turntable brake spin back rewind slow down"
         SINGBACK => "feedback sustain sustainer infinite guitar hold howl squeal overtone"
+        THROW => "throw dub delay echo reverb word phrase end tail duck vocal"
         LOOPER => "loop pedal record overdub layers live repeat"
         KICK => "bass drum 808 909 sub hardstyle techno"
         _ => ""
@@ -531,6 +533,23 @@ priv const STOPPER_TEXTS: [str; 12] = [
     "How far the sound runs back after slowing down, like a record pulled back by hand. It has to fit in the time of the stop, so a short one goes back less.",
     "How fast you hear what you missed. Near one it takes long and hardly sounds higher; at two it is an octave higher and soon back in time. Ten seconds are kept.",
     "Blends the stopped sound with the one that goes on. At full only the effect is heard.",
+]
+
+priv const THROW_TEXTS: [str; 14] = [
+    "Hold this on to send the sound into the echo and room. Turn it off whenever you want and the tail rings on.",
+    "Sets the echo spacing in time with the song. Choose Free to set the time in milliseconds instead.",
+    "Delay time in milliseconds when Echo time is set to Free.",
+    "How strongly each echo repeats into the next. Higher settings last longer.",
+    "How much of the thrown sound and its echo go into the room reverb.",
+    "How long the room tail lingers before fading away.",
+    "Turns the echo and room down while the voice keeps singing, then lets them rise again in the gaps.",
+    "How much of the thrown tail is added to the plain sound. At 0 % the sound passes unchanged.",
+    "Watches for sound followed by a pause and automatically throws the last word before the pause.",
+    "How long the silence must last before By itself triggers a throw.",
+    "Shortest time between two automatic throws, so dense phrases are not thrown too often.",
+    "How loud the sound must be to count as singing for By itself.",
+    "Softens high frequencies on the echo repeats and in the room.",
+    "Bounces echo repeats between the left and right speakers.",
 ]
 
 priv const LOOPER_TEXTS: [str; 9] = [

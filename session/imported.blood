@@ -68,7 +68,7 @@ pub fn Session.keep_import(mut s: Session, move list: ImportList) {
 
 /// Adds the list of an import into this song. With `joins`, the last undo step is that import, and takes the list along.
 pub fn Session.add_import(mut s: Session, move list: ImportList, joins: bool) {
-    s.commit()
+    s.commit_all()
     let before = s.p.clone()
     if s.p.imports.len() >= MAX_IMPORTS {
         // One that still misses something is of more use.

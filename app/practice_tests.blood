@@ -319,3 +319,90 @@ test "settings from a plugin window stay after an ear game, which closes first" 
     assert t.model.song.device(device) is .Some(d) && d.plugin is .Some(x) && t.model.song.settings(x.active_state()) == "QUJD"
     std.hot.box_put<State>(h, move t)
 }
+
+priv fn practised_track(r: Rig) -> session.Track { r.m.song.project().tracks[0].clone() }
+
+test "a track muted in the mixer while practising stays muted, and one undo takes it back" {
+    let r = Rig.new()
+    let id = practised_track(r).id
+    let steps = r.m.song.step_counts().0
+    let bpm = r.m.song.project().bpm.start()
+    r.m.practice.from_speed = 50
+    open_practice(mut r.m)
+    let _ = on(mut r.m, .ToggleMute { id }, ui.Cmds.new<Msg>())
+    // It is heard at once, and practice goes on at its own speed.
+    assert r.m.practice.open && r.m.menu is .Practice && practised_track(r).mute && r.m.song.project().bpm.start() == bpm * 0.5
+    let _ = on(mut r.m, .ToggleSolo { id }, ui.Cmds.new<Msg>())
+    let _ = on(mut r.m, .ToggleSolo { id }, ui.Cmds.new<Msg>())
+    close_practice(mut r.m)
+    assert practised_track(r).mute && !practised_track(r).solo && r.m.song.project().bpm.start() == bpm && r.m.song.step_counts().0 == steps + 3
+    assert r.m.song.undo() && r.m.song.undo() && practised_track(r).mute
+    assert r.m.song.undo() && !practised_track(r).mute && r.m.song.project().bpm.start() == bpm
+    assert r.m.song.redo() && practised_track(r).mute
+}
+
+test "what the practice panel mutes is only tried, and the last one outside counts" {
+    let r = Rig.new()
+    let id = practised_track(r).id
+    let steps = r.m.song.step_counts().0
+    open_practice(mut r.m)
+    on_practice(mut r.m, .MuteTrack { id })
+    assert practised_track(r).mute
+    close_practice(mut r.m)
+    assert !practised_track(r).mute && r.m.song.step_counts().0 == steps
+    // Muted in the panel, then on and muted again in the mixer.
+    open_practice(mut r.m)
+    on_practice(mut r.m, .MuteTrack { id })
+    r.m.switch_tracks(id, false)
+    assert !practised_track(r).mute
+    r.m.switch_tracks(id, false)
+    on_practice(mut r.m, .MuteTrack { id })
+    assert !practised_track(r).mute
+    close_practice(mut r.m)
+    assert practised_track(r).mute
+}
+
+test "a controller's fader, mute and knob stay when a panel that tries something closes" {
+    let r = Rig.new()
+    let id = practised_track(r).id
+    let steps = r.m.song.step_counts().0
+    open_practice(mut r.m)
+    on_practice(mut r.m, .QuietTrack { id })
+    assert r.m.control_gesture(3, 0, id, 0.0) && r.m.control_gesture(3, 2, id, 0.0)
+    assert r.m.control_gesture(0, 1, id, 0.0) && r.m.control_gesture(1, 1, id, 0.3) && r.m.control_gesture(1, 1, id, 0.5) && r.m.control_gesture(2, 1, id, 0.0)
+    let gain = practised_track(r).gain
+    // The mute, the fader and what is still tried.
+    assert r.m.practice.open && r.m.song.step_counts().0 == steps + 3
+    // Quiet begins from the new level.
+    on_practice(mut r.m, .QuietTrack { id })
+    assert std.f64.abs(practised_track(r).gain - gain * 0.35) < 0.0001
+    close_practice(mut r.m)
+    assert practised_track(r).mute && practised_track(r).gain == gain && r.m.armed_at(id).is_some()
+    assert r.m.song.undo() && practised_track(r).gain != gain && practised_track(r).mute && r.m.song.undo() && !practised_track(r).mute
+    // The preview of another key goes, a fader that is still held stays one step.
+    open_other_key(mut r.m)
+    on_other_key(mut r.m, .Step { by: 2 })
+    assert r.m.control_gesture(3, 1, id, 0.0) && r.m.control_gesture(0, 1, id, 0.0) && r.m.control_gesture(1, 1, id, 0.3)
+    on_other_key(mut r.m, .Step { by: 1 })
+    assert practised_track(r).solo && r.m.other_key.open
+    cancel_other_key(mut r.m)
+    assert r.m.control_gesture(1, 1, id, 0.5) && r.m.control_gesture(2, 1, id, 0.0)
+    assert practised_track(r).solo && practised_track(r).gain == gain && r.m.song.step_counts().0 == steps + 2
+    assert r.m.song.undo() && practised_track(r).gain != gain && r.m.song.undo() && !practised_track(r).solo
+}
+
+test "a knob that follows the instrument stays after practising" {
+    let r = Rig.new()
+    r.with_knobs("F8 0 0")
+    let (_, synth) = r.synth()
+    let index = r.m.followed()[1].param.to_u64()
+    let steps = r.m.song.step_counts().0
+    open_practice(mut r.m)
+    assert r.m.follow_gesture(5, 1, 0.2) && r.m.follow_gesture(5, 1, 0.3)
+    let set = if r.m.song.device(synth) is .Some(x) { x.params[index] } else { -1.0 }
+    // Closed while it is still turned.
+    close_practice(mut r.m)
+    assert r.m.follow_gesture(6, 1, 0.0) && r.m.song.step_counts().0 == steps + 1
+    assert r.m.song.device(synth) is .Some(x) && x.params[index] == set
+    assert r.m.song.undo() && r.m.song.device(synth) is .Some(y) && y.params[index] != set
+}

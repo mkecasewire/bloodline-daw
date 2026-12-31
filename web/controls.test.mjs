@@ -458,6 +458,19 @@ test('pads switch the repeating of held keys on and off and change its rate', as
   assert.deepEqual(asked, [[4, 11, 0, 0], [4, 12, 0, 0], [4, 13, 0, 0]])
 })
 
+test('a pad throws for as long as it is held', async () => {
+  const { midi, asked, controls } = launcher()
+  const pads = midi.addInput('p', 'Pads')
+  await controls.learn('pad.throw')
+  pads.send([0x90, 20, 100])
+  pads.send([0x90, 20, 0])
+  asked.length = 0
+  pads.send([0x90, 20, 100])
+  assert.deepEqual(asked, [[4, 15, 0, 0]])
+  pads.send([0x90, 20, 0])
+  assert.deepEqual(asked.slice(1), [[4, 16, 0, 0]])
+})
+
 test('what was kept for a box is used once it is connected, but not over what was assigned to it since', async () => {
   const { midi, settings, asked, reports, controls } = launcher()
   const kept = (number, parameter) => ({ input: 'Pads', channel: 0, type: 'note', number, parameter, mode: 'button' })
