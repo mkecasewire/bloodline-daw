@@ -1,0 +1,64 @@
+/// The wavetable with a table that a person brought along, as a recording of the song.
+namespace engine
+
+// One note of A3 on a wavetable whose oscillator A plays sample 5, at 8 kHz.
+priv fn own_table_plan(sample: f64) -> Vec<f64> {
+    let words = with_devices(with_notes(plan([1.0], []), [Placed { track: 0, start: 0, end: 7000, pitch: 57, velocity: 1.0 }]), [(9.0, 0.0, catalog.WAVETABLE)])
+    let at = settings_at(1)
+    for (k, x) in [(catalog.WT_TABLE_A, 20.0f64), (catalog.WT_POSITION_A, 0.0), (catalog.WT_MIX, 0.0), (catalog.WT_CUTOFF, 20_000.0)] { words[at + k.to_u64()] = x }
+    words[at + catalog.param_count(catalog.WAVETABLE).to_u64()] = sample
+    words
+}
+
+// Three whole waves of the overtone `h`.
+priv fn overtone(h: u64) -> Vec<f32> { [(0.8 * std.f64.sin(std.f64.TAU * (h * i % 2048).to_f64() / 2048.0)).to_f32() for i in 0..6144u64] }
+
+priv fn turns_up(xs: [f32]) -> u64 {
+    let n = 0u64
+    for i in 1..xs.len() { if xs[i - 1] < 0.0 && xs[i] >= 0.0 { n += 1 } }
+    n
+}
+
+test "a table of one's own plays once it has arrived and is made, and another one takes its place" {
+    let e = open()
+    assert e.set_plan(own_table_plan(5.0)) == PLAN_OK && e.play(0.0)
+    finish_room(mut e)
+    // Silent without the recording, and while only a part of it is there.
+    let (none, _) = render(mut e, 1000, 128)
+    assert silent(none) && e.begin_sample(5, 1, 6144)
+    let data = overtone(2)
+    assert e.write_sample(5, 0, 0, data[0..4000])
+    finish_room(mut e)
+    let (part, _) = render(mut e, 500, 128)
+    assert silent(part) && e.write_sample(5, 0, 4000, data[4000..])
+    assert e.room_step()
+    finish_room(mut e)
+    assert e.play(0.0)
+    let (two, _) = render(mut e, 4000, 128)
+    // 220 Hz and its second overtone: 440 in a second.
+    assert turns_up(two[2000..]) >= 108 && turns_up(two[2000..]) <= 112
+    // Other audio under the same number.
+    assert e.begin_sample(5, 1, 6144) && e.write_sample(5, 0, 0, overtone(4))
+    finish_room(mut e)
+    assert e.play(0.0)
+    let (four, _) = render(mut e, 4000, 128)
+    assert turns_up(four[2000..]) >= 217 && turns_up(four[2000..]) <= 223
+    // Without a recording it is a sine, as before.
+    assert e.set_plan(own_table_plan(0.0)) == PLAN_OK
+    let _ = render(mut e, 1000, 128)
+    finish_room(mut e)
+    assert e.play(0.0)
+    let (sine, _) = render(mut e, 4000, 128)
+    assert turns_up(sine[2000..]) >= 53 && turns_up(sine[2000..]) <= 57
+}
+
+test "playing a table of one's own allocates nothing" {
+    let e = open()
+    assert e.begin_sample(5, 1, 6144) && e.write_sample(5, 0, 0, overtone(3))
+    assert e.set_plan(own_table_plan(5.0)) == PLAN_OK && e.play(0.0)
+    let _ = render(mut e, 256, 128)
+    finish_room(mut e)
+    let before = std.perf.heap_allocs()
+    assert render_without_heap(mut e, 20) == 2560
+    assert std.perf.heap_allocs() == before
+}

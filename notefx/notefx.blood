@@ -252,8 +252,8 @@ pub fn Effect.process(mut e: Effect, input: [Event], time: Time, frames: u64) ->
     let jumped = false
     // Held keys that follow the chords go on through a stop.
     if e.ending || (e.playing && !time.playing && e.kind != .FollowChords) {
-        // A stop ends what `Pass` holds and the voices of a canon, but not the keys that are down.
-        if (e.kind == .Pass || e.kind == .Canon) && !e.ending { e.let_go() } else { e.end_all(0); e.forget_keys() }
+        // A stop ends what `Pass` and `Hold` hold and the voices of a canon, but not the keys that are down.
+        if (e.kind == .Pass || e.kind == .Canon || e.kind == .Hold) && !e.ending { e.let_go() } else { e.end_all(0); e.forget_keys() }
         e.begin_again()
     } else if time.playing && (!e.playing || (time.beat - e.expected).abs() > JUMP) {
         e.end_timed()
@@ -268,6 +268,7 @@ pub fn Effect.process(mut e: Effect, input: [Event], time: Time, frames: u64) ->
     if jumped && e.kind == .Rhythm { e.rhythm_again() }
     e.drop_released_keys(0)
     e.time_held()
+    if e.kind == .Hold { e.time_hold() }
     e.find_harmony()
 
     e.run(input, frames)
@@ -422,7 +423,8 @@ priv fn Effect.press(mut e: Effect, x: Event) {
         e.hold_key(x)
         return
     }
-    e.release(x.pitch, x.frame)
+    // `Hold` asks first whether it keeps the key.
+    if e.kind != .Hold { e.release(x.pitch, x.frame) }
     let start = e.clock + x.frame.to_f64() * e.speed
     e.refresh(start)
     let v = Voice { key: x.pitch, pitch: x.pitch, velocity: x.velocity, start }
@@ -475,6 +477,7 @@ priv fn Effect.press(mut e: Effect, x: Event) {
         }
         .FollowChords => e.press_fitting(v, x.frame)
         .Canon => e.press_canon(v, x.frame)
+        .Hold => e.press_hold(v, x.frame)
     }
 }
 
@@ -537,6 +540,7 @@ fn Effect.release(mut e: Effect, pitch: u32, frame: u64) {
         return
     }
     if e.kind == .Human { e.touch_end(pitch, frame); return }
+    if e.kind == .Hold { e.release_hold(pitch, frame); return }
     let time = e.clock + frame.to_f64() * e.speed
     if e.kind == .Canon { e.lift_canon(pitch, time) }
     for i in 0..VOICES {
