@@ -61,10 +61,11 @@ pub fn draw_piano_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
 fn Model.grand_keys_down(m: Model, x: session.Device) -> [bool; 128] {
     if !x.on { return [false; 128] }
     let down = m.sounding_keys()
-    if m.dock is .Some(d) {
-        let struck = m.lit_keys(d.track)
-        for k in 0..128u64 { down[k] = down[k] || struck[k] }
-    }
+    let .Some(t) = m.panel_track() else { return down }
+    if !m.song.project().audible(t) { return down }
+    // Held and arranged notes are already in down. Only add cell and layer strikes.
+    if m.playing(t.id).now > 0.0 { m.light_from(session.Layer { of: t.id }, mut down) }
+    if t.layer is .Some(layer) { m.light_from(layer, mut down) }
     down
 }
 

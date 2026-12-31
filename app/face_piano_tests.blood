@@ -57,6 +57,14 @@ test "a key of the Piano's window stays down as long as its note" {
             assert s.model.grand_keys_down(x)[60] && !s.model.grand_keys_down(x)[61]
             s.model.place(1.6, true)
             assert !s.model.grand_keys_down(x)[60]
+            // A pad pressed on another track cannot play this piano.
+            s.model.drums.down = .Some(0)
+            assert !s.model.grand_keys_down(x)[catalog.DRUM_FIRST.to_u64()]
+            s.model.drums.down = .None
+            // Even inside the strike window a muted note stays dark.
+            assert s.model.song.set_track_mute(track, true)
+            s.model.place(0.03, true)
+            assert !s.model.grand_keys_down(x)[60]
         }
         std.hot.box_put<State>(h, move s)
     }
