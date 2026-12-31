@@ -423,7 +423,7 @@ priv fn ear_result(right: u32, level: u32) -> str {
 
 /// Draws the panel.
 pub fn ears_panel(mut v: ui.View<Msg>, m: Model) {
-    let h = if m.ears.game.is_none() { 316.0 } else { 352.0 }
+    let h = if m.ears.game.is_none() { 316.0 } else { 376.0 }
     panel(mut v, m, (m.w - EAR_W) / 2.0, (m.h - h) / 2.0, EAR_W, h) { mut v =>
         v.col("ears", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(16.0), gap: 8.0 }) { mut v =>
             if m.ears.game is .Some(game) { draw_ear_game(mut v, m, game) } else { draw_ear_list(mut v, m) }
@@ -483,7 +483,8 @@ priv fn draw_ear_game(mut v: ui.View<Msg>, m: Model, game: EarGame) {
         whole_line(mut v, "fact", "${if chosen == q.right { "Right." } else { "Not this time." }} ${q.fact}", 12.0, ui.FACE_SEMIBOLD, TEXT)
         if x.finished {
             whole_line(mut v, "result", "${x.right} of $EAR_QUESTIONS right, up to level ${x.reached}.${if x.record { " Your best so far." } else { "" }}", 12.0, 0, TEXT)
-        } else { draw_ear_answer(mut v, m, game) }
+        }
+        draw_ear_answer(mut v, m, game)
     }
     v.space()
     v.row("end", ui.Box { w: .Fill, h: px(26.0), gap: 8.0 }) { mut v =>
