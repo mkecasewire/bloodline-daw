@@ -54,3 +54,11 @@ test "a sound of Drip Synth is tried on the keys where it is at home" {
         (drip_phrase(i.to_u32(), [(0.0, 1.0, 60.0, 0.8), (1.0, 1.0, 64.0, 0.8)])[0].2 - drip.home_key(catalog.DRIP_SOUNDS[i].number).to_f64()).abs() > 6.0]
     assert far.is_empty()
 }
+
+test "on its way between two sounds, the Sound field names the one that plays" {
+    let r = instrument_rig(catalog.DRIP)
+    let of = r.m.setting_control(edited(r), catalog.DRIP_SOUND)
+    assert r.m.song.set_lane_points(of, [lane_point(0.0, 0.0), lane_point(4.0, 1.0)])
+    r.m.place(session.beats_to_seconds(3.0, r.m.bpm()), false)
+    assert r.m.led(of) == .Some(1.0)
+}

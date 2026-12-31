@@ -84,7 +84,8 @@ pub fn Model.led(m: Model, of: session.Control) -> Option<f64> {
     let .Some(l) = m.song.lane(of) else { return m.led_by_macro(of) }
     let value = l.value_at(m.playhead())
     let .Some(r) = m.song.control_range(of) else { return .Some(value) }
-    .Some(if r.gaps { catalog.nearest_drip(value) } else if r.whole { std.f64.round(value) } else { value })
+    let near = if r.whole { std.f64.round(value) } else { value }
+    .Some(if r.gaps { catalog.nearest_drip(near) } else { near })
 }
 
 /// Says why a control does not move, if a lane has the say over it.

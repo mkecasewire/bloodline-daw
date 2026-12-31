@@ -1,0 +1,383 @@
+/// Finds the hits of a beatbox recording and tells its sounds apart. Nothing is known about the voice beforehand: hits
+/// that sound alike become a group, and the groups are compared with each other to say which drum each one means.
+namespace beatbox
+
+/// What a group of hits becomes. The numbers are part of `beatbox_hear`.
+@derive(Copy, Eq, Show)
+pub enum Drum { Kick, Snare, Clap, ClosedHat, OpenHat }
+
+/// One hit. The group is an index into `Beatbox.groups`.
+@derive(Copy)
+pub struct Hit {
+    /// In seconds.
+    pub time: f64
+    /// How long it sounds, in seconds.
+    pub length: f64
+    /// The highest amplitude.
+    pub peak: f64
+    pub group: u64
+}
+
+/// The tempo that was spoken: `start` is a time in seconds on its grid of sixteenths, at the first hit.
+@derive(Copy)
+pub struct Pace { pub bpm: f64, pub start: f64 }
+
+pub struct Beatbox {
+    pub hits: Vec<Hit> = []
+    /// Which drum each group is most like, at most `MOST_GROUPS`.
+    pub groups: Vec<Drum> = []
+    /// None for fewer than four hits.
+    pub pace: Option<Pace> = .None
+}
+
+/// More kinds of sound than this nobody keeps apart in a beat.
+pub const MOST_GROUPS: u64 = 5
+
+priv const BANDS: u64 = 14
+/// Between two looks at the sound, in seconds.
+priv const HOP_S: f64 = 0.005
+/// Two hits are at least this far apart, in seconds. "Ka" is a click and then a vowel, but one hit.
+priv const APART_S: f64 = 0.09
+/// The longest part of a hit that is looked at, in seconds.
+priv const LONG_S: f64 = 0.35
+/// A hit makes the bands this much stronger on average, in dB.
+priv const RISE_DB: f64 = 4.5
+/// What is this much below the loudest moment is silence, in dB.
+priv const DEEP_DB: f64 = 50.0
+/// Hits that are compared with each other one by one. Any beyond that go to the nearest group.
+priv const COMPARED: u64 = 240
+
+/// Listens to a whole recording at 8 to 192 kHz. An empty right channel is mono. Gives none if it cannot be read.
+pub fn hear(rate: f64, left: [f32], right: [f32]) -> Option<Beatbox> {
+    if !(rate >= 8000.0 && rate <= 192_000.0) || left.len() > 100_000_000 || (!right.is_empty() && right.len() != left.len()) { return .None }
+    let x = mono(left, right)
+    let (bands, floor) = spectra(rate, x)
+    let starts = onsets(bands, floor)
+    let out = Beatbox {}
+    let marks: Vec<[f64; 16]> = []
+    for i in 0..starts.len() {
+        let from = starts[i]
+        // The next hit is already in the window just before it.
+        let until = std.num.min(bands.len(), if i + 1 < starts.len() { std.num.max(from + 4, starts[i + 1] - 1) } else { bands.len() })
+        let to = std.num.min(until, from + (LONG_S / HOP_S).to_u64())
+        let length = ring(bands, from, to)
+        marks.push(mark(bands, floor, from, to, length))
+        out.hits.push(Hit { time: exact(rate, x, from), length, peak: loudest(rate, x, from, to), group: 0 })
+    }
+    if out.hits.is_empty() { return .Some(move out) }
+    let (of, count) = sort_out(marks)
+    for i in 0..of.len() { out.hits[i].group = of[i] }
+    out.groups = name_groups(marks, of, count)
+    out.pace = pace(out.hits)
+    .Some(move out)
+}
+
+priv fn clean(v: f32) -> f32 { if v.is_finite() { std.f32.clamp(v, -1.0e5, 1.0e5) } else { 0.0 } }
+
+priv fn mono(left: [f32], right: [f32]) -> Vec<f32> {
+    if right.is_empty() { return [clean(v) for v in left] }
+    let both: f64 = 0.0
+    for i in 0..left.len() { both += clean(left[i]).to_f64() * clean(right[i]).to_f64() }
+    // Two sides the wrong way round would cancel each other.
+    let sign: f32 = if both < 0.0 { -0.5 } else { 0.5 }
+    [0.5 * clean(left[i]) + sign * clean(right[i]) for i in 0..left.len()]
+}
+
+// The power of the bands every `HOP_S` in dB, and what counts as silence in each.
+priv fn spectra(rate: f64, x: [f32]) -> (Vec<[f64; 14]>, [f64; 14]) {
+    let n: u64 = 128
+    while n.to_f64() < rate * 0.015 { n *= 2 }
+    let fft = stretch.Fft.new(n)
+    let window: Vec<f32> = Vec.from_fn(n) { i => (0.5 - 0.5 * std.f64.cos(std.f64.TAU * i.to_f64() / n.to_f64())).to_f32() }
+    // Equal steps in pitch from 60 Hz to 14 kHz, or to the end of a slower recording.
+    let top = std.f64.min(14_000.0, rate * 0.45)
+    let band_of: Vec<u64> = Vec.from_fn(n / 2) { j =>
+        let hz = std.f64.max(1.0, j.to_f64() * rate / n.to_f64())
+        let at = std.f64.floor(BANDS.to_f64() * std.f64.ln(hz / 60.0) / std.f64.ln(top / 60.0))
+        std.f64.clamp(at, 0.0, BANDS.to_f64() - 1.0).to_u64()
+    }
+    let out: Vec<[f64; 14]> = []
+    let k: u64 = 0
+    let most: f64 = 1.0e-20
+    loop {
+        let middle = (k.to_f64() * HOP_S * rate).to_u64()
+        if middle >= x.len() { break }
+        for j in 0..n {
+            let at = middle + j
+            fft.re[j] = if at >= n / 2 && at - n / 2 < x.len() { window[j] * x[at - n / 2] } else { 0.0 }
+            fft.im[j] = 0.0
+        }
+        fft.transform()
+        let power: [f64; 14] = [0.0; 14]
+        for j in 1..n / 2 {
+            let (a, b) = (fft.re[j].to_f64(), fft.im[j].to_f64())
+            power[band_of[j]] += a * a + b * b
+        }
+        for b in 0..BANDS { most = std.f64.max(most, power[b]) }
+        out.push(power)
+        k += 1
+    }
+    let least = 10.0 * std.f64.log10(most) - DEEP_DB
+    for k in 0..out.len() { for b in 0..BANDS { out[k][b] = std.f64.max(least, 10.0 * std.f64.log10(out[k][b] + 1.0e-20)) } }
+    // The hum and hiss of the room is what each band has a quarter of the time.
+    let floor: [f64; 14] = [least; 14]
+    if !out.is_empty() {
+        for b in 0..BANDS {
+            let levels = [p[b] for p in out]
+            levels.sort_by { a, c => a.cmp(c) }
+            floor[b] = std.f64.min(levels[levels.len() / 4] + 6.0, levels[levels.len() - 1])
+        }
+    }
+    (out, floor)
+}
+
+// How much stronger the bands got on average within two looks, in dB.
+priv fn rise(bands: [[f64; 14]], floor: [f64; 14], k: u64) -> f64 {
+    let sum: f64 = 0.0
+    for b in 0..BANDS {
+        let now = std.f64.max(floor[b], bands[k][b])
+        let before = floor[b]
+        for i in std.u64.saturating_sub(k, 5)..std.u64.saturating_sub(k, 1) { before = std.f64.max(before, bands[i][b]) }
+        sum += std.f64.max(0.0, now - before)
+    }
+    sum / BANDS.to_f64()
+}
+
+// The looks at which hits begin.
+priv fn onsets(bands: [[f64; 14]], floor: [f64; 14]) -> Vec<u64> {
+    let rises = [rise(bands, floor, k) for k in 0..bands.len()]
+    let out: Vec<u64> = []
+    let last: f64 = 0.0
+    let apart = (APART_S / HOP_S).to_u64()
+    for k in 0..rises.len() {
+        if rises[k] < RISE_DB { continue }
+        let highest = true
+        for i in std.u64.saturating_sub(k, 4)..std.num.min(rises.len(), k + 5) {
+            if rises[i] > rises[k] || (rises[i] == rises[k] && i < k) { highest = false }
+        }
+        if !highest { continue }
+        if !out.is_empty() && k - out[out.len() - 1] < apart {
+            // Only a much clearer one takes the place of a breath or a smack of the lips just before it.
+            if rises[k] < 2.0 * last { continue }
+            out.truncate(out.len() - 1)
+        }
+        out.push(k)
+        last = rises[k]
+    }
+    out
+}
+
+// How long a hit keeps within 15 dB of its loudest moment, in seconds.
+priv fn ring(bands: [[f64; 14]], from: u64, to: u64) -> f64 {
+    let levels = [level(bands[k]) for k in from..to]
+    let most: f64 = -1000.0
+    for v in levels { most = std.f64.max(most, v) }
+    let last: u64 = 0
+    for i in 0..levels.len() {
+        if levels[i] > most - 15.0 { last = i } else if i > last + 4 { break }
+    }
+    (last + 1).to_f64() * HOP_S
+}
+
+priv fn level(bands: [f64; 14]) -> f64 {
+    let sum: f64 = 0.0
+    for b in 0..BANDS { sum += std.f64.pow(10.0, bands[b] / 10.0) }
+    10.0 * std.f64.log10(sum + 1.0e-20)
+}
+
+// What a hit sounds like apart from its loudness: the level of each band against the strongest one in steps of 10 dB, where
+// the middle of its power lies in octaves, and how long it is as octaves of time.
+priv fn mark(bands: [[f64; 14]], floor: [f64; 14], from: u64, to: u64, length: f64) -> [f64; 16] {
+    let power: [f64; 14] = [0.0; 14]
+    let end = std.num.min(to, from + 20)
+    for k in from..end { for b in 0..BANDS { if bands[k][b] > floor[b] { power[b] += std.f64.pow(10.0, bands[k][b] / 10.0) } } }
+    let (most, sum, places) = (1.0e-20f64, 1.0e-20f64, 0.0f64)
+    for b in 0..BANDS {
+        most = std.f64.max(most, power[b])
+        sum += power[b]
+        places += power[b] * b.to_f64()
+    }
+    let out: [f64; 16] = [0.0; 16]
+    for b in 0..BANDS { out[b] = std.f64.max(-3.0, std.f64.log10(power[b] / most + 1.0e-20)) }
+    out[BRIGHT] = places / sum
+    out[LENGTH] = std.f64.log2(std.f64.max(0.02, length))
+    out
+}
+
+/// Where a mark has the middle of the power, in bands, and the length.
+priv const BRIGHT: u64 = 14
+priv const LENGTH: u64 = 15
+
+priv fn distance(a: [f64; 16], b: [f64; 16]) -> f64 {
+    let sum: f64 = 0.0
+    for i in 0..BANDS { sum += (a[i] - b[i]) * (a[i] - b[i]) }
+    let bright = (a[BRIGHT] - b[BRIGHT]) / 3.0
+    let long = (a[LENGTH] - b[LENGTH]) / 1.5
+    std.f64.sqrt(sum / BANDS.to_f64() + bright * bright + long * long)
+}
+
+/// Two groups nearer than this are the same sound said twice.
+priv const SAME: f64 = 0.45
+
+// Joins the two groups that are most alike again and again, and stops where the next step would be much wider than the last.
+// Gives the group of each hit and their number.
+priv fn sort_out(marks: [[f64; 16]]) -> (Vec<u64>, u64) {
+    let n = std.num.min(marks.len(), COMPARED)
+    // Evenly from the whole recording.
+    let taken = [i * marks.len() / n for i in 0..n]
+    let far: Vec<Vec<f64>> = [[distance(marks[a], marks[b]) for b in taken] for a in taken]
+    let of: Vec<u64> = [i for i in 0..n]
+    let size = Vec.filled<f64>(n, 1.0)
+    let steps: Vec<(u64, u64, f64)> = []
+    for _ in 1..n {
+        let (a, b, near) = (0u64, 0u64, std.f64.INFINITY)
+        for i in 0..n {
+            if size[i] == 0.0 { continue }
+            for j in i + 1..n { if size[j] > 0.0 && far[i][j] < near { near = far[i][j]; a = i; b = j } }
+        }
+        steps.push((a, b, near))
+        for i in 0..n {
+            let mean = (size[a] * far[a][i] + size[b] * far[b][i]) / (size[a] + size[b])
+            far[a][i] = mean
+            far[i][a] = mean
+        }
+        size[a] += size[b]
+        size[b] = 0.0
+    }
+    let count = group_count(steps)
+    for i in 0..n - count { for j in 0..n { if of[j] == steps[i].1 { of[j] = steps[i].0 } } }
+    // Number them in the order in which they are first heard.
+    let names: Vec<u64> = []
+    for g in of { if !names.contains(g) { names.push(g) } }
+    let middles = [middle([marks[taken[i]] for i in 0..n if of[i] == g]) for g in names]
+    let out: Vec<u64> = []
+    for m in marks {
+        let best: u64 = 0
+        for g in 1..middles.len() { if distance(m, middles[g]) < distance(m, middles[best]) { best = g } }
+        out.push(best)
+    }
+    (out, middles.len())
+}
+
+// The most groups that the next join would throw together although they are clearly apart: it is easy to give two groups the
+// same drum, but nobody can take one apart.
+priv fn group_count(steps: [(u64, u64, f64)]) -> u64 {
+    let n = steps.len() + 1
+    let best: u64 = 1
+    let widest: f64 = 1.0
+    for count in 2..std.num.min(n, MOST_GROUPS) + 1 {
+        // This step goes from `count` groups to one fewer.
+        let next = steps[n - count].2
+        if next < SAME { break }
+        let last = std.f64.max(0.25, if count < n { steps[n - count - 1].2 } else { 0.0 })
+        if next > 1.6 * last { best = count } else if best == 1 && next / last > widest { widest = next / last; best = count }
+    }
+    best
+}
+
+priv fn middle(xs: [[f64; 16]]) -> [f64; 16] {
+    let out: [f64; 16] = [0.0; 16]
+    for x in xs { for i in 0..16u64 { out[i] += x[i] / xs.len().to_f64() } }
+    out
+}
+
+/// From here on a sound is mostly hiss, in bands: about 3 kHz.
+priv const HISS: f64 = 9.6
+/// Below this it is mostly thump, in bands: about 300 Hz.
+priv const THUMP: f64 = 4.0
+
+// Which drum each group is, by comparing them from dark to bright.
+priv fn name_groups(marks: [[f64; 16]], of: [u64], count: u64) -> Vec<Drum> {
+    let middles = [middle([marks[i] for i in 0..marks.len() if of[i] == g]) for g in 0..count]
+    let out = Vec.filled<Drum>(count, .Snare)
+    let order = [g for g in 0..count]
+    order.sort_by { a, b => middles[a][BRIGHT].cmp(middles[b][BRIGHT]) }
+    let darkest = order[0]
+    let kick = middles[darkest][BRIGHT] < THUMP || (count > 1 && middles[darkest][BRIGHT] < HISS - 1.0)
+    if kick { out[darkest] = .Kick }
+    let rest = [g for g in order if !(kick && g == darkest)]
+    // A clap can hiss too, but less than the brightest sound does.
+    let brightest = middles[order[order.len() - 1]][BRIGHT]
+    let hats = [g for g in rest if middles[g][BRIGHT] >= std.f64.max(HISS, brightest - 1.2)]
+    // On a table nothing hisses. The brightest of three sounds is the hat then.
+    if hats.is_empty() && rest.len() > 1 { hats.push(rest[rest.len() - 1]) }
+    let longest = 0.0f64
+    for g in hats { longest = std.f64.max(longest, std.f64.exp2(middles[g][LENGTH])) }
+    for g in hats {
+        let long = std.f64.exp2(middles[g][LENGTH])
+        out[g] = if long == longest && long > (if hats.len() > 1 { 0.05 } else { 0.16 }) { .OpenHat } else { .ClosedHat }
+    }
+    // Hands have no skin under their noise: a sound much brighter than the snare is the clap.
+    let backs = [g for g in rest if !hats.contains(g)]
+    for g in backs { if middles[g][BRIGHT] > middles[backs[0]][BRIGHT] + 2.0 { out[g] = .Clap } }
+    out
+}
+
+// The highest amplitude of a hit.
+priv fn loudest(rate: f64, x: [f32], from: u64, to: u64) -> f64 {
+    let first = std.f64.max(0.0, (from.to_f64() - 1.0) * HOP_S * rate).to_u64()
+    let peak: f32 = 0.0
+    for i in first..std.num.min(x.len(), (to.to_f64() * HOP_S * rate).to_u64()) { peak = std.f32.max(peak, x[i].abs()) }
+    peak.to_f64()
+}
+
+// The time near a look at which the sound begins: where the next 3 ms are strongest against the 6 ms before. Differences let
+// a hiss over the end of a thump count.
+priv fn exact(rate: f64, x: [f32], look: u64) -> f64 {
+    let ms = rate / 1000.0
+    let at = look.to_f64() * HOP_S * rate
+    let first = std.f64.max(0.0, at - 18.0 * ms).to_u64()
+    let sums: Vec<f64> = [0.0]
+    let last = std.num.min(x.len(), (at + 18.0 * ms).to_u64())
+    for i in first..last {
+        let d = (x[i] - if i > 0 { x[i - 1] } else { 0.0 }).to_f64()
+        sums.push(sums[sums.len() - 1] + d * d)
+    }
+    let n = last - first
+    let (after, before) = ((3.0 * ms).to_u64(), (6.0 * ms).to_u64())
+    let most: f64 = 0.0
+    for i in 0..n { most = std.f64.max(most, sums[std.num.min(n, i + after)] - sums[i]) }
+    let (best, place) = (0.0f64, look.to_f64() * HOP_S)
+    for i in 0..n {
+        let score = (sums[std.num.min(n, i + after)] - sums[i]) / (0.5 * (sums[i] - sums[std.u64.saturating_sub(i, before)]) + 0.02 * most + 1.0e-20)
+        if score > best { best = score; place = (first + i).to_f64() / rate }
+    }
+    place
+}
+
+// The tempo between 65 and 180 whose sixteenths the hits lie on best. Of several that fit, one with
+// more hits on eighths and nearer to the middle wins.
+priv fn pace(hits: [Hit]) -> Option<Pace> {
+    if hits.len() < 4 { return .None }
+    // A long recording wanders: its first minute says enough.
+    let xs = [h.time - hits[0].time for h in hits if h.time < hits[0].time + 60.0]
+    if xs.len() < 4 { return .None }
+    let (best, found) = (0.0f64, 120.0f64)
+    let bpm = 65.0f64
+    while bpm <= 180.0 {
+        let score = 0.0f64
+        for (parts, weight) in [(4.0f64, 1.0f64), (2.0, 0.15)] {
+            let (a, b) = lean(xs, bpm, parts)
+            score += weight * std.f64.sqrt(a * a + b * b)
+        }
+        let off = std.f64.log2(bpm / 105.0)
+        score *= std.f64.exp(-0.25 * off * off)
+        if score > best { best = score; found = bpm }
+        bpm += 0.1
+    }
+    let (a, b) = lean(xs, found, 4.0)
+    // How late the hits are on average against a grid that begins with the first one.
+    let late = std.f64.atan2(b, a) / std.f64.TAU * 15.0 / found
+    .Some(Pace { bpm: std.f64.round(found * 10.0) / 10.0, start: std.f64.max(0.0, hits[0].time + late) })
+}
+
+// The times as turns of a wheel that goes around `parts` times a beat, and where they lie on average: far out if all agree.
+priv fn lean(times: [f64], bpm: f64, parts: f64) -> (f64, f64) {
+    let (a, b) = (0.0f64, 0.0f64)
+    for t in times {
+        let turn = std.f64.TAU * t * bpm / 60.0 * parts
+        a += std.f64.cos(turn)
+        b += std.f64.sin(turn)
+    }
+    (a / times.len().to_f64(), b / times.len().to_f64())
+}

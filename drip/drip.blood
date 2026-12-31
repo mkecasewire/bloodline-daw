@@ -227,6 +227,11 @@ pub fn Instrument.touch(mut i: Instrument, pitch: u32, live: bool, bend: f64, br
     true
 }
 
+/// Whether a key is down, held by a hand or by the song.
+pub fn Instrument.holds(i: Instrument, pitch: u32, live: bool) -> bool {
+    pitch < 128 && i.keys[pitch.to_u64()] >= 0 && i.e.fingers.down[pitch.to_u64()].key.live == live
+}
+
 /// Set the original instrument's shared modulation, pressure and expression controls, each from 0 to 1.
 pub fn Instrument.perform(mut i: Instrument, modulation: f64, pressure: f64, expression: f64) -> bool {
     if !(modulation >= 0.0 && modulation <= 1.0 && pressure >= 0.0 && pressure <= 1.0 && expression >= 0.0 && expression <= 1.0) { return false }

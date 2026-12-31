@@ -3,7 +3,7 @@ Package {
     name: "glitch"
     caps: [.Fs]
     deps: [
-        Dep { name: "catalog", caps: [] },
+        Dep { name: "catalog", caps: [] }, Dep { name: "rates", caps: [] },
         Dep { name: "audio", source: .Blood, caps: [.Fs] },
     ]
 }
