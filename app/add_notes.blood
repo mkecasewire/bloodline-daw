@@ -263,11 +263,12 @@ fn draw_added(mut v: ui.View<Msg>, m: Model, track: u32) {
     let room = tall - CLIP_HEAD_H - 4.0
     let each = std.f64.min(6.0, room / std.num.max(1, high - low + 1).to_f64())
     let top = y + CLIP_HEAD_H + 2.0 + (room - each * (high - low + 1).to_f64()) / 2.0
-    for (list, ink) in [(old.clone(), DIM_TEXT), (x.notes.clone(), SIGNAL)] {
+    // The notes that were there are thinner than the new ones.
+    for (list, ink, share) in [(old.clone(), DIM_TEXT, 0.5f64), (x.notes.clone(), SIGNAL, 1.0)] {
         for n in list {
             let a = std.f64.max(from, std.f64.floor(m.x_of(n.start)))
             let b = std.f64.min(to, std.f64.max(a + 1.0, std.f64.floor(m.x_of(n.start + n.length)) - 1.0))
-            if b > a { block(mut v, a, std.f64.floor(top + (high - n.pitch).to_f64() * each), b - a, std.f64.max(1.0, std.f64.floor(each) - 1.0), rgb(ink)) }
+            if b > a { block(mut v, a, std.f64.floor(top + (high - n.pitch).to_f64() * each), b - a, std.f64.max(1.0, std.f64.floor((std.f64.floor(each) - 1.0) * share)), rgb(ink)) }
         }
     }
     write(mut v, "Adding notes", from + 5.0, y + 1.0, to - from - 7.0, 13.0, WHITE, ui.Font.sized(10.5, ui.FACE_BOLD))
