@@ -35,3 +35,18 @@ export function createLayerKeys() {
     },
   }
 }
+
+/**
+ * The layers with effects on notes of their own, as `{ track, effects, layers }`, each before the layers that play what comes out of it.
+ * `words` are those of `app_layers`, and `read(track)` gives those of `app_layer_chain`.
+ */
+export function layerChains(words, read) {
+  const chains = []
+  for (let i = 0; i + SIZE <= words.length; i += SIZE) {
+    const row = read(words[i])
+    if (!row.length) continue
+    const layers = row.slice(1 + row[0])
+    chains.push({ track: words[i], effects: row.slice(1, 1 + row[0]), layers }, ...layerChains(layers, read))
+  }
+  return chains
+}

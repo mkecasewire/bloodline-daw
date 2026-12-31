@@ -940,7 +940,7 @@ fn Engine.play_at(mut e: Engine, times: u64, turning: bool, outer: Block, slow: 
                 if early != (turn == 0) { continue }
                 let own_l: [f32; 16] = [0.0; 16]
                 let own_r: [f32; 16] = [0.0; 16]
-                render_drum(mut h, b.sr, tune, b.decay, b.bright, hiss, n, mut own_l, mut own_r)
+                render_drum(mut h, b, tune, hiss, mut own_l, mut own_r)
                 let to = if going { std.f32.max(from - fade, 0.0) } else { 1.0 }
                 let peak = std.f32.max(mix_in(own_l[..n], from, to, mut l), mix_in(own_r[..n], from, to, mut r))
                 if going {
