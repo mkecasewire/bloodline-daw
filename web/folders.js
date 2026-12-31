@@ -3,7 +3,7 @@ import { gather, decodeAll } from './gather.js'
 import { indexOf } from './live-sets.js'
 
 /** Connects the folder picker and drop target to the page's import queue. */
-export function connectFolders({ picker, enqueue, show, status, decode, loading, openOurFile, openLiveSet, openVideo, importMidi, importFile }) {
+export function connectFolders({ picker, enqueue, show, status, decode, loading, openOurFile, openLiveSet, openVideo, importMidi, importScore, importFile }) {
   const progress = (text) => status('\x1f' + text)
   const pending = new Set()
   picker.addEventListener('change', () => {
@@ -64,26 +64,29 @@ export function connectFolders({ picker, enqueue, show, status, decode, loading,
         if (notice) messages.push(notice)
         const sounds = []
         const midi = []
+        const scores = []
         for (const item of files) {
           const { path, kind } = item
           if (kind === 'audio' || kind === 'video') sounds.push(item)
           else if (!folder && kind === 'midi') midi.push(item)
+          else if (!folder && kind === 'score') scores.push(item)
           else {
-            const reason = /\.rpp$/i.test(path) ? 'a REAPER project' : { live: 'a Live set', lmms: 'an LMMS project', project: 'a project', midi: 'a MIDI file' }[kind] || 'not audio or video'
+            const reason = /\.rpp$/i.test(path) ? 'a REAPER project' : { live: 'a Live set', lmms: 'an LMMS project', project: 'a project', midi: 'a MIDI file', score: 'sheet music' }[kind] || 'not audio or video'
             messages.push(`${path} was skipped: ${reason}.`)
           }
         }
-        // Loose MIDI files make note clips, with their own import report from the app.
-        for (const { file, path } of midi) {
+        for (const { path } of scores.splice(1)) messages.push(`${path} was skipped: open sheet music one file at a time.`)
+        // Loose MIDI files make note clips, with their own import report from the app. Sheet music shows what is in it first.
+        for (const { file, path, kind } of [...midi, ...scores]) {
           if (signal.aborted) break
           try {
-            await importMidi(file, ...point)
+            await (kind === 'score' ? importScore : importMidi)(file, ...point)
           } catch (error) {
             if (error instanceof WebAssembly.RuntimeError) throw error
             messages.push(`${path} was not imported: ${error.message}.`)
           }
         }
-        if (midi.length && !sounds.length && !messages.length && !signal.aborted) return
+        if (midi.length + scores.length && !sounds.length && !messages.length && !signal.aborted) return
         const ids = new Map()
         let duplicates = 0
         const result = await decodeAll(sounds, {
