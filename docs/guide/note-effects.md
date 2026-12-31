@@ -33,7 +33,7 @@ from top to bottom, and always before the effects on the sound.
 ## Scale: stay in a scale
 
 Open **FX** on the track, press **+ Add** and choose **Notes › Scale**. Choose the **Tonic** and the **Scale**, and every wrong
-key plays the nearest right one: from your keyboard, from clips and from the launcher, also into a VST3 instrument.
+key plays the nearest right one: from your keyboard, from clips and from the launcher, also into a plugin instrument.
 Clips keep the notes you wrote, so you can change or remove the scale at any time.
 
 - **Drop other keys** makes wrong keys silent instead.
@@ -44,7 +44,7 @@ Clips keep the notes you wrote, so you can change or remove the scale at any tim
 ## Step pattern: rhythms and melodies in steps
 
 Add **Notes › Step pattern** and hold a chord. It plays up to 32 steps in time with the song, over and over. Clips, the launcher
-and VST3 instruments play the same pattern.
+and plugin instruments play the same pattern.
 
 - **Start from a pattern.** The button at the top right has 52: bass lines, arpeggios, chord rhythms and melodies. **Listen** plays one
   with the instrument of the track, over two chords in the key of the song, before you choose it. They fit any chord you
