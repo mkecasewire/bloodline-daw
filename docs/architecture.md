@@ -974,6 +974,9 @@ transposition. The follower gets what leaves the source's effects on notes, then
   lists what was begun and is still needed; what is not listed is to be thrown away. Only a practice gesture
   requests new audio, so that tempo changes keep the pitch. The song saves without these temporary renders, and
   closing practice drops them along with the temporary tempo, loop and mix.
+- What a person changes beside a practice gesture, in the mixer or with a controller, stays when it ends, as a step of its own:
+  `Model.lasting` in `app/practice.blood` makes such an edit first in the song (`step_beside`) and then in what practice shows
+  (`step_back`). `begin_beside` and `commit_beside` make one step of a fader's way. Without practice they are `begin` and `commit`.
   `start_stretch` lets a clip play audio that is not complete, unless other audio of its pitch stands in. `end_stretch` hands
   the result in, with 0 frames if it failed; that one is not tried again until the project is loaded or `drop_stretch` is called.
   `drop_stretch` is also for audio that is no longer in storage.
