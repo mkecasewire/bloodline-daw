@@ -16,6 +16,11 @@ test "after Escape the focus is on the button of the menu that a panel was opene
     r.tab_to("Instrument")
     r.key(0, 27.0)
     assert r.m.menu is .None && focused_name(r) == "A menu"
+    // Space still plays the song.
+    r.key(0, 32.0)
+    assert r.m.clock.playing && r.m.menu is .None
+    r.key(0, 32.0)
+    assert !r.m.clock.playing
     r.key(0, 13.0)
     r.tab_to("Instrument")
     r.key(0, 13.0)

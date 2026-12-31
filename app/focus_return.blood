@@ -72,7 +72,7 @@ priv fn Openings.note(mut o: Openings, before: [ui.engine.A11yNode], after: [ui.
     if shown.is_empty() { return }
     let path: Vec<Opener> = []
     if from != 0 { path.push(Opener { id: from, near: neighbours(before, from) }) }
-    if o.opening_of(before, after, from) is .Some(i) {
+    if from != 0 && o.opening_of(before, after, from) is .Some(i) {
         for x in o.list[i].path { if x.id != from && path.len() < PATH_KEPT { path.push(Opener { id: x.id, near: x.near.clone() }) } }
     }
     if o.list.len() >= OPENINGS_KEPT { o.list = [x.clone() for x in o.list[1..]] }
