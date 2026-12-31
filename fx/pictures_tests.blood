@@ -1,0 +1,139 @@
+/// The pictures against what the effects make of a sound.
+namespace fx
+
+priv fn effect_with(kind: u32, rate: f32, changes: [(u64, f64)]) -> (Device, Vec<f64>) {
+    let d = Device.new(kind, rate) ?? panic_device()
+    let v = [p.default for p in params(kind)]
+    for (index, value) in changes {
+        assert d.set(index.to_u32(), value)
+        v[index] = value
+    }
+    (move d, move v)
+}
+
+/// Runs a sound of any length and gives both sides.
+priv fn ran(mut d: Device, sound: [f32]) -> (Vec<f32>, Vec<f32>) {
+    let left = sound.to_vec()
+    let right = sound.to_vec()
+    let at: u64 = 0
+    while at < sound.len() {
+        let to = std.num.min(at + 512, sound.len())
+        d.process(mut left[at..to], mut right[at..to])
+        at = to
+    }
+    (move left, move right)
+}
+
+test "the picture of the saturator is the wave that comes out" {
+    let each: u64 = 96
+    for curve in 0..4u64 {
+        for (drive, tone, output, mix) in [(9.0f64, SAT_TONE_OFF, 0.0f64, 100.0f64), (12.0, 1500.0, -6.0, 100.0), (6.0, SAT_TONE_OFF, 3.0, 40.0)] {
+            let (d, v) = effect_with(SATURATOR, 48000.0, [(SAT_CURVE, curve.to_f64()), (SAT_DRIVE, drive), (SAT_TONE, tone), (SAT_OUTPUT, output), (SAT_MIX, mix)])
+            let sound = [picture_wave((i % each).to_f64() / each.to_f64()).to_f32() for i in 0..500 * each]
+            let (left, _) = ran(mut d, sound)
+            let shown = picture_saturated(v, each)
+            assert shown.len() == 2 * each
+            for i in 0..2 * each {
+                let heard = left[400 * each + i + d.latency().to_u64()].to_f64()
+                // The filter that puts the tube's middle back turns 500 Hz by a fiftieth, which the picture leaves out.
+                assert std.f64.abs(shown[i] - heard) < (if curve == SAT_TUBE.to_u64() { 0.03 } else { 0.012 })
+            }
+        }
+    }
+}
+
+test "the picture of the bitcrusher is the wave that comes out" {
+    for (bits, rate, mix) in [(3.0f64, 12_000.0f64, 100.0f64), (24.0, 4000.0, 100.0), (4.0, 192_000.0, 50.0)] {
+        let (d, v) = effect_with(BITCRUSHER, 44100.0, [(CRUSH_BITS, bits), (CRUSH_RATE, rate), (CRUSH_MIX, mix)])
+        let shown = picture_crushed(v, 44100.0)
+        let (left, _) = ran(mut d, [picture_wave(i.to_f64() * PICTURE_HZ / 44100.0).to_f32() for i in 0..shown.len()])
+        for i in 0..shown.len() { assert shown[i] == left[i].to_f64() }
+    }
+}
+
+test "the picture of the transient shaper is the hit that comes out at any rate" {
+    for (attack, sustain) in [(100.0f64, 0.0f64), (-100.0, 0.0), (0.0, 100.0), (60.0, -80.0), (0.0, 0.0)] {
+        let (d, v) = effect_with(TRANSIENT_SHAPER, 48000.0, [(TS_ATTACK, attack), (TS_SUSTAIN, sustain)])
+        let shown = picture_shaped_hit(v, 0.02, 3200)
+        let (left, _) = ran(mut d, [picture_hit(i.to_f64() / 48000.0 - 0.12).to_f32() for i in 0..3 * 4800u64])
+        for i in 0..3200u64 { assert std.f64.abs(20.0 * std.f64.log10(shown[i] / left[4800 + 3 * i].to_f64())) < 1.0 }
+    }
+    let v = [100.0f64, 0.0]
+    let most: f64 = 0.0
+    for x in picture_shaped_hit(v, 0.02, 3200) { most = std.f64.max(most, x) }
+    assert most > 1.0
+}
+
+test "the picture of the stereo tool is where the sides end up" {
+    for (width, balance, left_way, right_way) in [(0.0f64, 0.0f64, 0.0f64, 0.0f64), (200.0, 0.0, 0.0, 0.0), (100.0, -40.0, 0.0, 0.0), (50.0, 30.0, 1.0, 0.0), (120.0, 0.0, 0.0, 1.0)] {
+        let (d, v) = effect_with(STEREO_TOOL, 48000.0, [(ST_WIDTH, width), (ST_BALANCE, balance), (ST_INVERT_L, left_way), (ST_INVERT_R, right_way)])
+        let shown = picture_width(v, 24)
+        for i in 0..24u64 {
+            let left = [std.f64.cos(TAU_F64 * i.to_f64() / 24.0).to_f32(); 4]
+            let right = [std.f64.sin(TAU_F64 * i.to_f64() / 24.0).to_f32(); 4]
+            d.process(mut left, mut right)
+            assert shown[i] == (left[3].to_f64(), right[3].to_f64())
+        }
+        if width == 0.0 { for (l, r) in shown { assert std.f64.abs(l - r) < 1.0e-6 } }
+    }
+}
+
+test "chorus and flanger are as late as their pictures say" {
+    let rate: f64 = 48000.0
+    for kind in [CHORUS, FLANGER] {
+        // One round in half a second, in time with a song at 60 beats a minute.
+        let (d, v) = effect_with(kind, 48000.0, [(CHORUS_SYNC, 1.0), (CHORUS_BEATS, 0.5), (CHORUS_DEPTH, 80.0), (CHORUS_FEEDBACK, 0.0), (CHORUS_SPREAD, 50.0), (CHORUS_MIX, 100.0)])
+        assert d.set_tempo(60.0)
+        assert std.f64.abs(picture_turns(v, 60.0) - 2.0) < 1.0e-9
+        let gap: u64 = 1200
+        let (left, right) = ran(mut d, [if i % gap == 0 { 1.0 } else { 0.0f32 } for i in 0..40 * gap])
+        for click in 0..39u64 {
+            for (side, ahead) in [(left.clone(), 0.0f64), (right.clone(), 0.25)] {
+                let best: u64 = 0
+                for i in 0..gap { if side[click * gap + i].abs() > side[click * gap + best].abs() { best = i } }
+                let turn = 2.0 * (click * gap + best).to_f64() / rate + ahead
+                assert std.f64.abs(picture_lag(kind, v, turn, rate) * rate / 1000.0 - best.to_f64()) < 1.6
+            }
+        }
+    }
+    let v = [0.0f64, 0.25, 4.0]
+    assert picture_turns(v, 200.0) == 0.25
+}
+
+test "the phaser is silent at the notches of its picture" {
+    for stages in 0..4u64 {
+        let (_, v) = effect_with(PHASER, 48000.0, [(PHASER_STAGES, stages.to_f64())])
+        for hz in picture_notches(v, 0.25, 48000.0) {
+            let (d, v) = effect_with(PHASER, 48000.0, [(PHASER_STAGES, stages.to_f64()), (PHASER_RATE, 0.05), (PHASER_DEPTH, 75.0), (PHASER_FEEDBACK, 0.0), (PHASER_MIX, 50.0)])
+            // A quarter of a round passes first, where the sweep turns and so stands nearly still.
+            let wait: u64 = 5 * 48000 - 4800
+            let sound = [if i < wait { 0.0 } else { std.f64.sin(TAU_F64 * hz * i.to_f64() / 48000.0).to_f32() } for i in 0..wait + 9600]
+            let (left, _) = ran(mut d, sound)
+            let most = 0.0f32
+            for x in left[wait + 4000..wait + 5600] { most = std.num.max(most, x.abs()) }
+            assert most < 0.03
+            assert picture_notches(v, 0.25, 48000.0).contains(hz)
+        }
+        assert picture_notches(v, 0.25, 48000.0).len() == [2u64, 3, 4, 6][stages]
+    }
+}
+
+test "the tail of the reverb starts and dies as its picture says" {
+    for (size, decay, delay, damping) in [(100.0f64, 1.8f64, 10.0f64, 50.0f64), (60.0, 1.0, 100.0, 0.0), (150.0, 3.0, 0.0, 80.0)] {
+        let (d, v) = effect_with(REVERB, 48000.0, [(REVERB_SIZE, size), (REVERB_DECAY, decay), (REVERB_PRE_DELAY, delay), (REVERB_DAMPING, damping), (REVERB_MIX, 100.0)])
+        let (left, right) = ran(mut d, [if i < 480 { std.f64.sin(TAU_F64 * 8000.0 * i.to_f64() / 48000.0).to_f32() } else { 0.0f32 } for i in 0..96000u64])
+        let first = left.find_index({ x => x.abs() > 1.0e-5 }) ?? 0
+        assert std.f64.abs(first.to_f64() / 48000.0 - picture_first_echo(v)) < 0.002
+        let high = picture_high_decay(v, 48000.0)
+        assert high <= decay + 1.0e-9
+        // Two windows, a quarter of the decay apart.
+        let from = first + 4800
+        let far = (high * 0.25 * 48000.0).to_u64()
+        let level = [{
+            let sum: f64 = 0.0
+            for i in at..at + 4800 { sum += left[i].to_f64() * left[i].to_f64() + right[i].to_f64() * right[i].to_f64() }
+            10.0 * std.f64.log10(sum)
+        } for at in [from, from + far]]
+        assert std.f64.abs(level[0] - level[1] - 15.0) < 2.5
+    }
+}

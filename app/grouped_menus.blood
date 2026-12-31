@@ -54,9 +54,12 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Project, "Project", "New from template…", "New from template…")
     (.Project, "Project", "Earlier versions…", "Earlier versions…")
     (.Project, "Project", "Load the demo song", "Load the demo song")
+    (.Project, "Project", "Add tracks from a file…", "Add tracks from a file…")
+    (.Project, "Project", "What the import changed…", "What the import changed…")
     (.Project, "Project", "Tidy up…", "Tidy up…")
     (.Project, "Project", "First steps…", "First steps…")
     (.Project, "Play and write", "Ideas", "Ideas")
+    (.Project, "Play and write", "Drummer…", "Drummer…")
     (.Project, "Play and write", "Notes", "Notes")
     (.Project, "Play and write", "Play an instrument", "Play an instrument")
     (.Project, "Play and write", "New instrument from recordings…", "New instrument from recordings…")
@@ -78,8 +81,6 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Project, "Import", "Import Audacity project…", "Import Audacity project…")
     (.Project, "Import", "Import LMMS project…", "Import LMMS project…")
     (.Project, "Import", "Import tracker module…", "Import tracker module…")
-    (.Project, "Import", "Add tracks from a file…", "Add tracks from a file…")
-    (.Project, "Import", "What the import changed…", "What the import changed…")
     (.Project, "Finish and share", "Meters", "Meters")
     (.Project, "Finish and share", "First balance…", "First balance…")
     (.Project, "Finish and share", "What is heavy?", "What is heavy?")
@@ -88,6 +89,7 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Project, "Finish and share", "Find clashes…", "Find clashes…")
     (.Project, "Finish and share", "Match a song…", "Match a song…")
     (.Project, "Finish and share", "Finish for release…", "Finish for release…")
+    (.Project, "Finish and share", "REAPER project…", "Save as REAPER project…")
     (.Project, "Finish and share", "Export MIDI", "Export MIDI of the song")
     (.Project, "Finish and share", "Export sheet music", "Export sheet music of the song")
     (.Project, "Finish and share", "A page to listen…", "A page to listen…")
@@ -262,7 +264,7 @@ pub fn entries(m: Model) -> Vec<Entry> {
             let why = missing_on(m, c.needs, id)
             let e = Entry { group: group.clone(), label: label.clone(), keys, why, on: false, msg: c.msg.clone() }
             match kind {
-                .Project => e.on = match label { "Mixer" => m.mixer, "Clip launcher" => m.launch.open, "Ideas" => m.ideas.open, "Notes" => m.notepad.open, "Play an instrument" => m.live_play.on, "Chord pads" => m.chord_pads.on, _ => false }
+                .Project => e.on = match label { "Mixer" => m.mixer, "Clip launcher" => m.launch.open, "Ideas" => m.ideas.open, "Drummer…" => m.drummer.open, "Notes" => m.notepad.open, "Play an instrument" => m.live_play.on, "Chord pads" => m.chord_pads.on, _ => false }
                 .Clip | .Empty => clip_entry(m, mut e)
                 .Track => track_entry(m, id, mut e)
                 .Cell => cell_entry(m, mut e)

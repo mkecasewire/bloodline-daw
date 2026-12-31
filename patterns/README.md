@@ -34,6 +34,12 @@ let alternative = idea.another(.Melody, 152)
   up to 5/256 beat of timing variation and 12/128 of velocity variation.
   Style swing remains at zero humanisation. Invalid settings return `.None`.
 
+`drum_part(style, human, bass, part)` writes the drums of one part of a song in bars of any time signature, for
+styles below `DRUMMER_COUNT` (`drummer_name`). Give each `DrumBar` its start, signature, accents and fastest tempo;
+`drum_manner` suggests from a part's name how it is played. Notes are in beats of the song, in order. Two hands and two
+feet can play them, also across parts: each hand rests `HAND_S`, the kick `KICK_S` and the pedal `PEDAL_S` seconds
+between hits.
+
 The generator uses its own counter-based SplitMix64 mixer. Each decision has a
 fixed integer address. Times and velocities divide integer counts by powers of
 two, so playback settings and floating-point library versions cannot change
