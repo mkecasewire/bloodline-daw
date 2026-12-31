@@ -1085,15 +1085,15 @@ pub fn draw_export(mut v: ui.View<Msg>, m: Model) {
 
             // Action buttons
             v.row("buttons", ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>
-                if !running { button(mut v, "live", "Ableton Live…", .Plain, 112.0, 26.0, false, Msg.ExportAct { act: .Ableton }) }
-                if !running { button(mut v, "post", "Video for posting…", .Plain, 134.0, 26.0, false, Msg.ExportAct { act: .SongVideo }) }
+                if !running { button(mut v, "live", "Ableton Live…", .Plain, 104.0, 26.0, false, Msg.ExportAct { act: .Ableton }) }
+                if !running { button(mut v, "post", "Video for posting…", .Plain, 128.0, 26.0, false, Msg.ExportAct { act: .SongVideo }) }
                 v.space()
                 if running {
                     button(mut v, "stop", "Stop", .Record, 88.0, 26.0, false, Msg.ExportAct { act: .Stop })
                 } else {
-                    button(mut v, "close", "Close", .Plain, 80.0, 26.0, false, Msg.ExportAct { act: .Close })
+                    button(mut v, "close", "Close", .Plain, 64.0, 26.0, false, Msg.ExportAct { act: .Close })
                     let can_start = dur > 0.0 && !m.export_too_big()
-                    button(mut v, "go", "Export", if can_start { .On } else { .Off }, 96.0, 26.0, false, Msg.ExportAct { act: .Start })
+                    button(mut v, "go", "Export", if can_start { .On } else { .Off }, 88.0, 26.0, false, Msg.ExportAct { act: .Start })
                     if !can_start { v.describe(ui.DISABLED, "") }
                 }
             }
