@@ -161,8 +161,6 @@ pub enum DeviceMsg {
     TuneBoom
     /// Moves the focus to a step of the step effect.
     GoToStep { index: u32 }
-    /// Gives live tuning the key of the song.
-    SongKey
 }
 
 /// Handles a message of the panel. Those that move or remove a row keep the keyboard's focus in the list.
@@ -185,7 +183,6 @@ pub fn Model.on_device(mut m: Model, msg: DeviceMsg, mut cmds: ui.Cmds<Msg>) {
             }
             if made is .Some(id) { m.tune_to_key(id) }
             if made is .Some(id) { in_song_key(mut m, id) }
-            if made is .Some(id) && kind == catalog.LIVE_TUNE { m.tune_to_song(id) }
             m.song.commit()
             if made is .Some(id) {
                 m.pick_device(id)
@@ -243,11 +240,6 @@ pub fn Model.on_device(mut m: Model, msg: DeviceMsg, mut cmds: ui.Cmds<Msg>) {
         }
         .SongKey => {
             m.song.begin()
-            m.tune_to_song(d.device)
-            m.song.commit()
-        }
-        .SongKey => {
-            m.song.begin()
             in_song_key(mut m, d.device)
             m.song.commit()
         }
@@ -260,6 +252,7 @@ pub fn Model.on_device(mut m: Model, msg: DeviceMsg, mut cmds: ui.Cmds<Msg>) {
 pub fn names_key(kind: u32, index: u64) -> bool { kind == catalog.PITCHER && (index == catalog.PITCHER_KEY || index == catalog.PITCHER_SCALE) }
 
 priv fn in_song_key(mut m: Model, id: u32) {
+    if m.song.device(id) is .Some(x) && x.kind == catalog.LIVE_TUNE { m.tune_to_song(id) }
     if m.song.device(id) is .Some(x) && x.kind == catalog.PITCHER && m.song.song_key() is .Some(k) {
         let _ = m.song.set_device_param(id, catalog.PITCHER_KEY.to_u32(), k.tonic.to_f64())
         let _ = m.song.set_device_param(id, catalog.PITCHER_SCALE.to_u32(), k.scale.to_f64())
@@ -273,7 +266,7 @@ pub fn is_chosen(p: catalog.Param) -> bool { p.whole && ((p.max <= 20.0 && p.max
 priv fn start_own_scale(mut m: Model, id: u32, index: u32, value: f64) -> bool {
     if index == catalog.TUNE_SCALE && value == catalog.TUNE_OWN.to_f64() && m.song.device(id) is .Some(d) && d.kind == catalog.LIVE_TUNE {
         let x = d.to_owned()
-        if x.params[index.to_u64()] != value { start_own_notes(mut m, x) }
+        if x.params[index.to_u64()] != value { live_tune_own_notes(mut m, x) }
         return true
     }
     if index != catalog.SCALE_SCALE || value != catalog.SCALE_OWN.to_f64() { return false }

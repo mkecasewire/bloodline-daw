@@ -4,7 +4,7 @@ namespace fx
 priv const AH: [(f64, f64, f64); 3] = [(700.0, 130.0, 1.0), (1220.0, 160.0, 0.5), (2600.0, 250.0, 0.25)]
 priv const EE: [(f64, f64, f64); 3] = [(270.0, 60.0, 1.0), (2290.0, 90.0, 0.3), (3000.0, 150.0, 0.2)]
 
-priv fn sung(seconds: f64, rate: f64, midi: f64 -> f64) -> Vec<f32> { sung_as(AH, seconds, rate, midi) }
+priv fn live_tune_sung(seconds: f64, rate: f64, midi: f64 -> f64) -> Vec<f32> { sung_as(AH, seconds, rate, midi) }
 
 /// A calculated voice: overtones under three formants, up to 5 kHz. `midi` gives the pitch at each second.
 priv fn sung_as(vowel: [(f64, f64, f64); 3], seconds: f64, rate: f64, midi: f64 -> f64) -> Vec<f32> {
@@ -93,7 +93,7 @@ test "a voice that is off by a known number of cents comes out within one cent" 
     for rate in [44_100.0f64, 48_000.0, 96_000.0] {
         for note in [38.0f64, 45.0, 57.0, 69.0, 83.0] {
             for off in [-0.4f64, 0.3] {
-                let x = sung(0.45, rate, { _ => note + off })
+                let x = live_tune_sung(0.45, rate, { _ => note + off })
                 assert (cents(x, 0.3, 0.4, note + off, rate)).abs() < 0.5
                 assert (cents(tuned(x, rate, HARD), 0.3, 0.4, note, rate)).abs() < 1.0
                 // Half of the way.
@@ -110,7 +110,7 @@ test "the pitch is found within 25 ms from 70 to 1000 Hz, also after a leap and 
             let note = 69.0 + 12.0 * std.f64.log2(hz / 440.0)
             let from = (0.01 * rate).to_u64()
             let x = silence(from)
-            x.append_copy(sung(0.25, rate, { _ => note }))
+            x.append_copy(live_tune_sung(0.25, rate, { _ => note }))
             assert found_after(x, from, note, rate) <= most
             let hum = noise(x.len(), 0.01, 5)
             for i in 0..x.len() { x[i] += hum[i] }
@@ -122,7 +122,7 @@ test "the pitch is found within 25 ms from 70 to 1000 Hz, also after a leap and 
             assert found_after(sung_as(EE, 0.25, rate, { _ => note }), 0, note, rate) <= most
         }
         for to in [72.0f64, 48.0, 67.0, 53.0] {
-            let x = sung(0.4, rate, { t => if t < 0.2 { 60.0 } else { to } })
+            let x = live_tune_sung(0.4, rate, { t => if t < 0.2 { 60.0 } else { to } })
             assert found_after(x, (0.2 * rate).to_u64(), to, rate) <= most
         }
     }
@@ -130,7 +130,7 @@ test "the pitch is found within 25 ms from 70 to 1000 Hz, also after a leap and 
 
 test "leaps of an octave are followed, and come out in tune" {
     // A quarter of a second on each note, 30 cents too high.
-    let x = sung(1.0, 48_000.0, { t => 50.3 + if t < 0.25 { 0.0 } else if t < 0.5 { 12.0 } else if t < 0.75 { 24.0 } else { 12.0 } })
+    let x = live_tune_sung(1.0, 48_000.0, { t => 50.3 + if t < 0.25 { 0.0 } else if t < 0.5 { 12.0 } else if t < 0.75 { 24.0 } else { 12.0 } })
     let y = tuned(x, 48_000.0, HARD)
     for (at, note) in [(0.0f64, 50.0f64), (0.25, 62.0), (0.5, 74.0), (0.75, 62.0)] {
         assert cents(x, at + 0.05, at + 0.2, note + 0.3, 48_000.0).abs() < 1.0
@@ -154,7 +154,7 @@ test "noise, breath, S sounds and silence pass unchanged in the same frame" {
         assert l == x && r == x
     }
     // An S between two notes: 30 ms after it begins the voice is gone from it.
-    let word = sung(0.6, 48_000.0, { _ => 57.4 })
+    let word = live_tune_sung(0.6, 48_000.0, { _ => 57.4 })
     for i in 9600..19_200u64 { word[i] = s_sound[i] }
     let y = tuned(word, 48_000.0, HARD)
     assert y[..500] == word[..500] && y[11_040..19_200] == word[11_040..19_200]
@@ -174,7 +174,7 @@ priv fn behind(x: [f32], y: [f32], at: u64, most: u64) -> u64 {
 
 test "a voice begins in the same frame and is never much more than a wave late" {
     // In tune already, so it comes out as it was sung, only later by a time that can be measured.
-    let x = sung(0.5, 48_000.0, { _ => 45.0 })
+    let x = live_tune_sung(0.5, 48_000.0, { _ => 45.0 })
     let y = tuned(x, 48_000.0, HARD)
     let start = 0u64
     while y[start] == x[start] { start += 1 }
@@ -185,7 +185,7 @@ test "a voice begins in the same frame and is never much more than a wave late" 
     // 40 cents too high, pieces are left out or repeated, and none is more than 1.4 waves old.
     let u = new_live_tune(48_000.0)
     for i in 0..catalog.TUNE_PARAMS { live_tune_set(mut u, i, params(LIVE_TUNE)[i.to_u64()].default, true) }
-    for sample in sung(1.0, 48_000.0, { _ => 45.4 }) {
+    for sample in live_tune_sung(1.0, 48_000.0, { _ => 45.4 }) {
         let (l, r) = ([sample], [sample])
         live_tune_process(mut u, mut l, mut r)
         if u.running { assert u.new.at - u.new.from >= -1.0e-6 && u.new.at - u.new.from < 1.4 * u.period + LT_NEAREST }
@@ -206,7 +206,7 @@ priv fn spread(xs: [f32], midi: f64, rate: f64) -> (f64, f64) {
 }
 
 test "vibrato is flattened or stays, around the note" {
-    let x = sung(1.0, 48_000.0, { t => 57.1 + 0.35 * std.f64.sin(TAU * 5.5 * t) })
+    let x = live_tune_sung(1.0, 48_000.0, { t => 57.1 + 0.35 * std.f64.sin(TAU * 5.5 * t) })
     let (a, b) = spread(x, 57.0, 48_000.0)
     assert b - a > 55.0
     let (c, d) = spread(tuned(x, 48_000.0, HARD), 57.0, 48_000.0)
@@ -216,7 +216,7 @@ test "vibrato is flattened or stays, around the note" {
 }
 
 test "a slow speed takes its time, and errors within the range are left alone" {
-    let x = sung(1.0, 48_000.0, { _ => 57.4 })
+    let x = live_tune_sung(1.0, 48_000.0, { _ => 57.4 })
     let slow = tuned(x, 48_000.0, [(2, 200.0), HARD[1]])
     // After one, two and four times the speed.
     for (at, left) in [(0.2f64, 0.368f64), (0.4, 0.135), (0.8, 0.018)] { assert (cents(slow, at, at + 0.05, 57.0, 48_000.0) - 40.0 * left).abs() < 5.0 }
@@ -226,7 +226,7 @@ test "a slow speed takes its time, and errors within the range are left alone" {
 
 test "notes go to the scale of the key, or to the single notes that are on" {
     // Between C and D: D is nearer. In A major there is C sharp, in C major there is not.
-    let x = sung(0.4, 48_000.0, { _ => 61.2 })
+    let x = live_tune_sung(0.4, 48_000.0, { _ => 61.2 })
     for (key, scale, want) in [(9.0f64, 0.0f64, 61.0f64), (0.0, 0.0, 62.0), (0.0, 12.0, 61.0), (0.0, 1.0, 60.0 + 2.0)] {
         assert cents(tuned(x, 48_000.0, [HARD[0], HARD[1], (0, key), (1, scale)]), 0.3, 0.38, want, 48_000.0).abs() < 1.0
     }
@@ -253,7 +253,7 @@ priv fn colour_of(xs: [f32], midi: f64) -> f64 {
 }
 
 test "formants stay where they were sung, or move without the note" {
-    let x = sung(0.6, 48_000.0, { _ => 48.0 })
+    let x = live_tune_sung(0.6, 48_000.0, { _ => 48.0 })
     let own: Vec<(u64, f64)> = [HARD[0], HARD[1], (1, catalog.TUNE_OWN.to_f64())]
     // Only F: five semitones up.
     for i in 0..12u64 { own.push((catalog.TUNE_NOTES.to_u64() + i, if i == 5 { 1.0 } else { 0.0 })) }
@@ -270,7 +270,7 @@ test "formants stay where they were sung, or move without the note" {
 }
 
 test "a voice sounds the same in blocks of any size, and like new after a reset" {
-    let x = sung(0.5, 44_100.0, { t => 57.4 + 2.0 * t })
+    let x = live_tune_sung(0.5, 44_100.0, { t => 57.4 + 2.0 * t })
     let input = noise(x.len(), 0.3, 8)
     for i in 0..x.len() { if i % 9000 < 7000 { input[i] = x[i] } }
     let d = device(LIVE_TUNE, 44_100.0, lively(LIVE_TUNE))
@@ -285,7 +285,7 @@ test "a voice sounds the same in blocks of any size, and like new after a reset"
 }
 
 test "both sides of a stereo voice keep their place" {
-    let x = sung(0.4, 48_000.0, { _ => 57.4 })
+    let x = live_tune_sung(0.4, 48_000.0, { _ => 57.4 })
     let left = x.clone()
     let right = [0.25f32 * s for s in x]
     let d = device(LIVE_TUNE, RATE, HARD)
@@ -294,7 +294,7 @@ test "both sides of a stereo voice keep their place" {
 }
 
 test "a mix of 0 returns a voice bit for bit, at once and after a glide" {
-    let x = sung(0.5, 48_000.0, { _ => 57.4 })
+    let x = live_tune_sung(0.5, 48_000.0, { _ => 57.4 })
     assert tuned(x, 48_000.0, [HARD[0], HARD[1], (catalog.TUNE_MIX.to_u64(), 0.0)]) == x
     let d = device(LIVE_TUNE, RATE, HARD)
     let (a, _) = both(mut d, x[..12_000])
@@ -322,7 +322,7 @@ test "no setting clicks when it jumps while a voice sounds" {
 test "live tuning: ten seconds of full noise at both ends of every setting stay finite and within the limit" {
     let left = noise(48_000, 1.0, 41)
     let right = noise(48_000, 1.0, 42)
-    let voice = sung(1.0, 48_000.0, { t => 45.0 + 30.0 * t })
+    let voice = live_tune_sung(1.0, 48_000.0, { t => 45.0 + 30.0 * t })
     let d = device(LIVE_TUNE, RATE, [])
     let list = params(LIVE_TUNE)
     for round in 0..20u64 {
