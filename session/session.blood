@@ -96,6 +96,9 @@ pub struct Track {
     /// A separate stereo output of an instrument, by device id and bus number (1 to 7).
     @std.Json(omit_empty)
     pub output: Option<OutputPair> = .None
+    /// Semitones that the pitch wheel bends its instrument either way; none for the usual two. A layer bends as far as its source.
+    @std.Json(omit_empty)
+    pub bend_range: Option<u32> = .None
     /// The tracks it is edited together with; see `edit_together.blood`.
     @std.Json(omit_empty)
     pub joined: Option<Joined> = .None
@@ -570,7 +573,7 @@ priv fn new_material(mut s: Session) {
 }
 
 priv fn same_routes(a: Track, b: Track) -> bool {
-    if a.id != b.id || a.kind != b.kind || a.group != b.group || a.sends.len() != b.sends.len() || a.delay != b.delay || a.layer != b.layer || a.output != b.output { return false }
+    if a.id != b.id || a.kind != b.kind || a.group != b.group || a.sends.len() != b.sends.len() || a.delay != b.delay || a.layer != b.layer || a.bend_range != b.bend_range || a.output != b.output { return false }
     for i in 0..a.sends.len() {
         if a.sends[i].id != b.sends[i].id || a.sends[i].to != b.sends[i].to || a.sends[i].before != b.sends[i].before { return false }
     }
@@ -831,6 +834,8 @@ priv struct TrackPatch {
     @std.Json(omit_empty)
     layer: std.FieldPatch<Layer> = .Unchanged
     @std.Json(omit_empty)
+    bend_range: std.FieldPatch<u32> = .Unchanged
+    @std.Json(omit_empty)
     side: std.FieldPatch<Side> = .Unchanged
     @std.Json(omit_empty)
     output: std.FieldPatch<OutputPair> = .Unchanged
@@ -867,6 +872,7 @@ priv fn diff_track(index: u64, a: Track, b: Track) -> Option<TrackPatch> {
         delay: diff_opt(a.delay, b.delay)
         frozen: diff_patch(a.frozen, b.frozen)
         layer: diff_patch(a.layer, b.layer)
+        bend_range: diff_patch(a.bend_range, b.bend_range)
         side: diff_patch(a.side, b.side)
         output: diff_patch(a.output, b.output)
         joined: diff_patch(a.joined, b.joined)
@@ -892,6 +898,7 @@ priv fn apply_track_patch(mut t: Track, mut p: TrackPatch) {
     swap_opt(mut t.delay, mut p.delay)
     swap_patch(mut t.frozen, mut p.frozen)
     swap_patch(mut t.layer, mut p.layer)
+    swap_patch(mut t.bend_range, mut p.bend_range)
     swap_patch(mut t.side, mut p.side)
     swap_patch(mut t.output, mut p.output)
     swap_patch(mut t.joined, mut p.joined)
@@ -1519,6 +1526,9 @@ priv fn write_plan(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>, curve
             }
         }
     }
+    // How far the pitch wheel bends a track, as another one.
+    let reaches = if whole { bend_reaches(p) } else { [] }
+    for (i, at) in reaches { if renders[i].is_none() { lanes.push(LaneRow { row: [0.0, i.to_f64(), 4.0], points: at.view_of() }) } }
     let fades = fades_of(p)
     if whole {
         let repeat = repeat_of(p, tracks, 0, CROSSFADER)

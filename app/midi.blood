@@ -230,7 +230,9 @@ priv fn place_part(mut m: Model, t: midi.Track, fingers: [session.NoteCurves], p
     m.heights.remove(track)
     m.song.set_track_gain(track, BAND_GAIN)
     if give_general(mut m, track, program, drums) && m.song.add_note_clip(track, name, at + shift, dur, m.song.own_curves(xs, fingers)) is .Some(clip) {
-        return .Some((clip, lost, silent, !m.song.set_clip_wheels(clip, read_wheels(t, shift))))
+        let range = bend_reach(t)
+        m.song.set_bend_range(track, range)
+        return .Some((clip, lost, silent, !m.song.set_clip_wheels(clip, read_wheels(t, shift, range))))
     }
     m.song.delete_track(track)
     .None
@@ -259,7 +261,7 @@ priv fn list_expression(song: midi.Song, mut left_out: Vec<str>) {
         if has_wide_bends(t) { bends = true }
     }
     if controls { left_out.push("other controllers than volume, pan, the pedal and modulation") }
-    if bends { left_out.push("what bends go beyond two semitones") }
+    if bends { left_out.push("what bends go beyond ${session.MAX_BEND_RANGE} semitones") }
 }
 
 // The tempos and time signatures from a beat on, which becomes beat 0. A MIDI file has no ramps, so on those every beat has

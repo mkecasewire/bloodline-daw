@@ -388,6 +388,7 @@ priv fn compare_track(p: Project, a: Track, b: Track) -> Step {
         return step(if b.sends.len() > a.sends.len() { "Add a send to $name" } else if b.sends.len() < a.sends.len() { "Remove a send of $name" } else { "Change a send of $name" })
     }
     if a.lanes != b.lanes { return compare_lanes(a.lanes, b.lanes, name) }
+    if a.bend_range != b.bend_range { return step("Change how far the pitch wheel bends $name") }
     if a.delay != b.delay { return step("Change the delay of $name") }
     if a.motions != b.motions { return step("Change how $name moves by itself") }
     if a.macros != b.macros { return step(macro_change(a.macros.len(), b.macros.len(), name)) }

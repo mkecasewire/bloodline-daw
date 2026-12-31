@@ -148,3 +148,67 @@ test "written pressure is heard on everything but drums, the same for every bloc
         assert (x == live) == catalog.is_drums(kind)
     }
 }
+
+// The range of the wheel of track 0, before the wheels.
+priv fn with_range(move words: Vec<f64>, semitones: f64) -> Vec<f64> {
+    words[17] += 1.0
+    words[18] += 1.0
+    words.append_copy([0.0, 0.0, 4.0, 1.0])
+    words.append_copy([0.0, semitones])
+    words
+}
+
+test "a range of twelve semitones is an octave from the hand and from the song, on every instrument" {
+    for kind in synth.KINDS {
+        if kind == catalog.BLOODSYNTH || kind == catalog.TRANSITIONS || kind == catalog.DRUMS { continue }
+        let key: u32 = if catalog.is_drums(kind) { catalog.DRUM_FIRST } else { 57 }
+        let sounds: Vec<Vec<f32>> = []
+        for (semitones, bend) in [(2.0f64, 0.0f64), (12.0, 1.0)] {
+            let e = wheel_player(kind, [])
+            let words = with_devices(with_notes(plan([1.0], []), []), [(9.0, 0.0, kind)])
+            tune_simply(mut words, kind)
+            assert e.set_plan(with_range(move words, semitones)) == PLAN_OK
+            press(mut e, key)
+            assert e.wheels(1, bend, 0.0, 0.0)
+            let _ = render(mut e, 1024, 128)
+            let (l, _) = render(mut e, 3072, 128)
+            sounds.push(move l)
+        }
+        let (still, up) = (wheel_pitch(sounds[0]), wheel_pitch(sounds[1]))
+        if !((up / still - 2.0).abs() < 0.02) { dbg((kind, still, up)) }
+        assert (up / still - 2.0).abs() < 0.02
+        let words = with_devices(with_notes(plan([1.0], []), [note(0, 20000, key)]), [(9.0, 0.0, kind)])
+        tune_simply(mut words, kind)
+        let e = wheel_player(kind, [])
+        words[17] = 2.0
+        words[18] = 2.0
+        words.append_copy([0.0, 0.0, 4.0, 1.0, 3.0, 0.0, 0.0, 1.0, 0.0, 12.0, 0.0, 1.0])
+        assert e.set_plan(words) == PLAN_OK && e.play(0.0)
+        let _ = render(mut e, 1024, 128)
+        assert (wheel_pitch(render(mut e, 3072, 128).0) / still - 2.0).abs() < 0.02
+    }
+}
+
+test "the range stays with a short plan, goes with the next whole one, and is refused off 1 to 24" {
+    let e = wheel_player(catalog.SYNTH, [])
+    let words = with_devices(with_notes(plan([1.0], []), []), [(9.0, 0.0, catalog.SYNTH)])
+    tune_simply(mut words, catalog.SYNTH)
+    for bad in [0.0f64, 0.9, 24.1, -12.0, std.f64.NAN] { assert e.set_plan(with_range(words.clone(), bad)) == PLAN_AUTOMATION }
+    words[13] = 41.0
+    assert e.set_plan(with_range(words.clone(), 12.0)) == PLAN_OK
+    press(mut e, 57)
+    assert e.wheels(1, 1.0, 0.0, 0.0)
+    let _ = render(mut e, 4096, 128)
+    // Only the head, the tracks and the devices.
+    let short = words[..words.len() - 1].to_vec()
+    short[14] = 0.0
+    assert e.set_plan(short) == PLAN_OK
+    let _ = render(mut e, 4096, 128)
+    assert (wheel_pitch(render(mut e, 4096, 128).0) - 440.0).abs() < 1.0
+    words[13] = 42.0
+    assert e.set_plan(words) == PLAN_OK
+    let _ = render(mut e, 4096, 128)
+    assert (wheel_pitch(render(mut e, 4096, 128).0) - 246.94165).abs() < 0.5
+    assert e.set_plan(with_range(move words, 24.0)) == PLAN_OK
+    assert render_without_heap(mut e, 50) == 6400
+}

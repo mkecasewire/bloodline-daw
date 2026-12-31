@@ -190,7 +190,7 @@ priv fn Winds.aim(w: Winds, mut t: WindVoice, n: Note, v: Values, age: u64, jump
         vibrato = v.now(catalog.WINDS_VIBRATO) / 100.0 * std.num.min(1.0, since / VIBRATO_RISE_S) * audio.fast_sin01(t.sway.to_f32()).to_f64()
     }
     let wheels = if n.live { v.wheels } else { v.written }
-    let bend = if v.target(catalog.WINDS_WHEEL) == 1.0 { 2.0 * wheels.bend } else { wheels.offset }
+    let bend = if v.target(catalog.WINDS_WHEEL) == 1.0 { wheels.bent() } else { wheels.offset }
     let fast = w.rate * w.over.to_f64()
     let hz = 440.0 * std.f64.exp2((n.place + bend + n.finger.offset + t.motion.slide + vibrato - 69.0) / 12.0)
     while hz < WINDS_LOWEST { hz *= 2.0 }

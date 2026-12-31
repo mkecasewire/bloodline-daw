@@ -29,6 +29,8 @@ priv const REPEATS: f64 = 4_294_967_296.0
 priv const MIN_REPEAT: f64 = 0.001
 /// `Lane.param` of what the volume of a track is multiplied with, whatever moves that: its side of the crossfader.
 priv const FADE: u64 = 3
+/// `Lane.param` of how many semitones the pitch wheel bends the instrument of a track, which has one point and never moves either.
+priv const BEND_RANGE: u64 = 4
 
 /// A track (0), device (1), send (2), the wheels of the notes on a track (3) or in a cell (4) or, while a plan is read, clip (5), and its run of points in the plan.
 /// Send indices follow the engine's order after grouping by source.
@@ -118,9 +120,9 @@ priv fn read_automation(rows: [f64], data: [f64], tracks: u64, devices: [DeviceS
         let min = 0.0f64
         let max = MAX_GAIN
         if what == 0 {
-            if param > FADE || (index == tracks && param > 0) || (param == DELAY && count != 1) { return .None }
+            if param > BEND_RANGE || (index == tracks && param > 0) || ((param == DELAY || param == BEND_RANGE) && count != 1) { return .None }
             // Linked faders raise it above 1.
-            if param == FADE { max = MAX_GAIN } else if param > 0 { min = -1.0; max = 1.0 }
+            if param == FADE { max = MAX_GAIN } else if param == BEND_RANGE { min = 1.0; max = synth.MAX_BEND } else if param > 0 { min = -1.0; max = 1.0 }
         } else if what == 1 {
             if index >= devices.len() || param >= devices[index].count { return .None }
             let .Some(p) = catalog.param(devices[index].kind, param.to_u32()) else { return .None }

@@ -267,6 +267,8 @@ pub struct Roll {
     /// Whether presses draw the pitch of notes, and whether the instrument plays that.
     pub bending: bool = false
     pub bends_each: bool = true
+    /// Semitones that the pitch wheel bends the track of the notes; see `bend_by`.
+    priv bend_range: u32 = session.BEND_RANGE
     // The bends of the notes by their `curve`, the line being drawn, and new lines by the place of their note.
     priv lines: Map<u32, Vec<session.Point>> = Map.new()
     priv line: Option<PitchLine> = .None

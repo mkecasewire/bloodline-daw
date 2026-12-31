@@ -725,6 +725,7 @@ pub fn draw_effects(mut v: ui.View<Msg>, m: Model) {
                         // A narrow window has no room for it. The command search still has it.
                         if d.instrument && m.w - m.column_w() >= 802.0 { copy_sound_button(mut v, m, d) }
                         draw_compare(mut v, m, d)
+                        draw_bend_button(mut v, m, d)
                         draw_add_layer(mut v, m, d)
                         button(mut v, "close", "Close", .Plain, 64.0, 23.0, false, Msg.CloseEffects)
                     }

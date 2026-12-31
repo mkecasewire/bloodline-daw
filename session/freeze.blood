@@ -146,7 +146,7 @@ priv fn alone(p: Project, t: Track, move clips: Vec<Clip>, move effects: Vec<Dev
     made.clips = clips
     made.tracks = [Track {
         id: t.id, name: t.name.clone(), colour: 0, gain: 1.0, pan: 0.0, mute: false, solo: false
-        instrument: t.instrument.clone(), output: t.output, effects, lanes: [l.clone() for l in track_lanes_until(t, macro_end(p)) if l.target != 0]
+        bend_range: chosen_range(p, t.id), instrument: t.instrument.clone(), output: t.output, effects, lanes: [l.clone() for l in track_lanes_until(t, macro_end(p)) if l.target != 0]
     }]
     prune_lanes(mut made)
     made
@@ -198,7 +198,7 @@ priv fn same_content(a: Project, b: Project, id: u32) -> bool {
     let .Some(k) = track_index(b, id) else { return false }
     let x: view Track = a.tracks[i]
     let y: view Track = b.tracks[k]
-    x.instrument == y.instrument && x.layer == y.layer && x.effects == y.effects && device_lanes(x) == device_lanes(y)
+    x.instrument == y.instrument && x.layer == y.layer && x.bend_range == y.bend_range && x.effects == y.effects && device_lanes(x) == device_lanes(y)
         && [Clip { link: .None, ..c.clone() } for c in a.clips if c.track == id] == [Clip { link: .None, ..c.clone() } for c in b.clips if c.track == id]
 }
 

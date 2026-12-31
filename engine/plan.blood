@@ -201,6 +201,8 @@ priv struct Plan {
     /// While a row of the launcher has its own tempo, that is in `paces` and the song's are here.
     spare: Vec<Pace> = [Pace { beat: 0.0, second: 0.0, bpm: 120.0 }]
     paced: bool = false
+    /// How far the pitch wheel bends the instrument of each track, in semitones; none if all have the usual range.
+    bend_ranges: Vec<f64> = []
     /// Where each key sounds, for `tune_keys`; none in equal temperament.
     tuning: Option<[f64; 128]> = .None
 }
@@ -271,8 +273,8 @@ priv fn read_plan(words: [f64], rate: f64) -> Result<Plan, u32> {
     let .Some(clip_count) = whole(words[15], MAX_CLIPS) else { return .Err(PLAN_HEADER) }
     let .Some(note_count) = whole(words[16], MAX_NOTES) else { return .Err(PLAN_NOTE) }
     // Each clip may have a line, with a point more at both ends than the project counts.
-    let .Some(lane_count) = whole(words[17], MAX_LANES + MAX_CLIPS + MAX_TRACKS + MAX_CURVE_POINTS) else { return .Err(PLAN_AUTOMATION) }
-    let .Some(point_count) = whole(words[18], MAX_POINTS + 2 * MAX_CLIPS + MAX_TRACKS + MAX_CURVE_POINTS) else { return .Err(PLAN_AUTOMATION) }
+    let .Some(lane_count) = whole(words[17], MAX_LANES + MAX_CLIPS + 2 * MAX_TRACKS + MAX_CURVE_POINTS) else { return .Err(PLAN_AUTOMATION) }
+    let .Some(point_count) = whole(words[18], MAX_POINTS + 2 * MAX_CLIPS + 2 * MAX_TRACKS + MAX_CURVE_POINTS) else { return .Err(PLAN_AUTOMATION) }
     if point_count < lane_count || (lane_count == 0 && point_count != 0) { return .Err(PLAN_AUTOMATION) }
     let .Some(cell_count) = whole(words[19], MAX_CELLS) else { return .Err(PLAN_CELL) }
     let material_rows = clip_count + note_count + lane_count + point_count + cell_count
@@ -463,6 +465,7 @@ priv fn read_plan(words: [f64], rate: f64) -> Result<Plan, u32> {
             else { return .Err(PLAN_AUTOMATION) }
         auto
     }
+    let bend_ranges: Vec<f64> = []
     // The automation of cells, the lines over them and the curves of notes come last.
     let first_cell = std.slice.partition_point(lanes.view_of()) { l => l.what < CELL_MOVES }
     let cell_lanes = lanes[first_cell..].to_vec()
@@ -481,7 +484,13 @@ priv fn read_plan(words: [f64], rate: f64) -> Result<Plan, u32> {
         }
         // Nor are the delays of tracks lanes.
         for row in lanes { if row.what == 0 && row.param == DELAY { tracks[row.index].delay = std.f64.round(points[row.first].value * rate).to_i64() } }
-        lanes.retain { l => l.what != 0 || l.param != DELAY }
+        // The ranges of the pitch wheels neither.
+        for row in lanes {
+            if row.what != 0 || row.param != BEND_RANGE { continue }
+            if bend_ranges.is_empty() { bend_ranges = Vec.filled(track_count, synth.USUAL_BEND) }
+            bend_ranges[row.index] = points[row.first].value
+        }
+        lanes.retain { l => l.what != 0 || (l.param != DELAY && l.param != BEND_RANGE) }
         if lanes.len() > MAX_LANES { return .Err(PLAN_AUTOMATION) }
     }
     if clip_count > 1 && !clips_sorted {
@@ -512,6 +521,7 @@ priv fn read_plan(words: [f64], rate: f64) -> Result<Plan, u32> {
         tracks: move tracks
         devices: move devices
         params: move params
+        bend_ranges: move bend_ranges
         zones: move zones
         device_samples: move device_samples
         sends: move sends

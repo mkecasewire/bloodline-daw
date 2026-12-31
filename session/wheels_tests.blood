@@ -175,3 +175,63 @@ test "a bent line of a wheel is heard as its curve, also in a clip cut in its mi
     assert !s.set_clip_wheels(id, Wheels { bend: [Point { beat: 0.0, value: 0.0, bend: std.f64.NAN }, Point { beat: 1.0, value: 1.0 }] })
     assert s.undo() && s.save() == plain && !plain.contains("bows")
 }
+
+// How far the wheel bends each track according to the plan, for those that the plan names.
+priv fn reaches_in(w: Vec<f64>) -> str {
+    let (lanes, points) = (w[17].to_u64(), w[18].to_u64())
+    let row = w.len() - 10 * w[19].to_u64() - 2 * points - 4 * lanes
+    let at = row + 4 * lanes
+    let out: Vec<str> = []
+    for i in 0..lanes {
+        let l = w[row + 4 * i..row + 4 * i + 4]
+        if l[0] == 0.0 && l[2] == 4.0 { assert l[3] == 1.0 && w[at] == 0.0; out.push("${l[1]}=${w[at + 1]}") }
+        at += 2 * l[3].to_u64()
+    }
+    std.text.join(out, " ")
+}
+
+test "how far the wheel bends a track goes into the plan, a copy, the file and undo, and nothing changes for two semitones" {
+    let (s, _) = bent()
+    let track = s.project().tracks[0].id
+    let before = read_words(s, 0.0)
+    let text = s.save()
+    assert s.bend_range(track) == 2 && !text.contains("bend_range") && s.set_bend_range(track, 2) && s.save() == text
+    assert s.set_bend_range(track, 12) && s.bend_range(track) == 12
+    let wide = read_words(s, before[13])
+    // The running engine gets a whole plan, whose curves are the ones there were.
+    assert wide[14] > 0.0 && reaches_in(wide) == "0.0=12.0" && heard_wheel(s, 0.0) == "4.0=0.0 12.0=1.0"
+    assert s.set_bend_range(track, 99) && s.bend_range(track) == 24 && s.undo() && s.bend_range(track) == 12
+    let copy = s.duplicate_track(track) ?? 0
+    assert s.bend_range(copy) == 12 && s.undo()
+    let json = s.save()
+    let again = Session.new()
+    again.load(std.bytes.of_str(json))?
+    assert again.project() == s.project()
+    for bad in ["0", "25"] { assert load_reason(mut again, json.replace("\"bend_range\":12", "\"bend_range\":$bad")) == "invalid track" }
+    assert s.undo() && s.bend_range(track) == 2 && read_words(s, 0.0)[14..] == before[14..]
+    assert s.redo() && s.bend_range(track) == 12 && !s.set_bend_range(99, 3)
+}
+
+test "layers bend as far as their source, and a frozen track is rendered with its range and keeps it" {
+    let (s, _) = bent()
+    let track = s.project().tracks[0].id
+    let layer = s.add_layer(track, "Layer") ?? 0
+    assert s.set_instrument(layer, catalog.SYNTH).is_some()
+    assert s.set_bend_range(track, 7) && s.bend_range(layer) == 7 && !s.set_bend_range(layer, 3)
+    assert reaches_in(read_words(s, 0.0)) == "1.0=7.0 2.0=7.0"
+    for id in [track, layer] {
+        let none: [f64; 0] = []
+        let words = Vec.filled<f64>(s.render_input(Part.Track { id }, mut none[..]), 0.0)
+        let _ = s.render_input(Part.Track { id }, mut words)
+        assert reaches_in(words).starts_with("0.0=7.0")
+    }
+    let sound = s.begin_sample("Render", 8000.0, 1, 48000) ?? 0
+    assert s.feed_sample(sound, Vec.filled<f32>(48000, 0.5), [])
+    let free = s.project().to_owned()
+    assert s.freeze([(layer, sound)]) && s.track(layer) is .Some(t) && t.plays_frozen(s.project().bpm)
+    // The sound of the layer was made with the old range.
+    assert s.set_bend_range(track, 5) && s.track(layer) is .Some(t) && !t.plays_frozen(s.project().bpm)
+    assert s.undo() && s.undo() && s.project() == free && s.freeze([(track, sound)])
+    assert !s.set_bend_range(track, 5) && s.take_refusal() && s.bend_range(track) == 7
+    assert reaches_in(read_words(s, 0.0)) == "2.0=7.0"
+}
