@@ -755,6 +755,8 @@ const CALLS = {
     app_ruler_mode: ['h', 'id'],
     app_tours: ['h', 'id'],
     app_live_midi: ['h', 'text'],
+    app_midi_in: ['h', 'text'],
+    app_midi_came: ['h', 'words'],
     app_live_fingers: ['h'],
     app_surface_keys: ['h'],
     app_surface_at: ['h', 'time', 'time', 'time', 'out64'],

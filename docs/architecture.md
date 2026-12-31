@@ -970,6 +970,13 @@ Other tracks that play the notes of that track come as `{ type: 'layers', track,
 key, softest and loudest strength from 1 to 127, and the semitones to add. The worklet starts them in the same block, and `web/layers.js` remembers
 what each held key started. The page itself plays layers on hardware synths, and all layers of a hardware synth.
 
+`web/midi-in.js` keeps three settings for each device in the settings of the person, under `midiDevices`, for at most 32 devices: how
+strength answers, a pedal that is turned round, and a channel that is left out. `note-input.js` asks it for the bytes that count before
+it plays them. Pads and learned controls get them as they came. A device lets go of all it holds before one of its settings changes. Request
+`332` opens (1) and closes (0) the view of `app/midi_in_view.blood`, and only then the messages also go to the app, gathered for 40 ms. Larger
+numbers change a setting: 1000 times the place of the device, from 1, and 0 to 2 for the curve, 10 or 11 for the pedal as it comes or
+turned, 20 for no channel left out or 21 to 36 for that channel.
+
 Held keys can repeat (`engine/repeat.blood`, `app/repeat.blood`). Request `253` gives the beats between two hits, 0 for off. Then
 `live-play.js` sends keys as `{ type: 'repeatKey' }` in place of `live`, and pressure as the strength of the pads it belongs to
 in place of the wheel. Of a finger that is told apart, only the pressure counts then. Before each block the worklet asks `bl_repeat_hits`, which follows the tempo map, the loop, a count-in and a jump, and
@@ -1489,6 +1496,8 @@ app_live_note(h, pitch: u32, on: bool) -> bool   a key went down or up on any ke
 app_grip_plan(h, mut out: [f64]) -> u32          plan that strums the grip clicked last on Strings; numbers needed, 0 before the first
 app_chord_pad(h, pad: u32, on: bool) -> f64      a chord pad (from 0) went down or up; going down returns its way to play from 1, plus 128 times each key, each next one 128 times more
 app_live_midi(h, names: [u8]) -> bool            MIDI keyboards are allowed; those that are connected, one a line
+app_midi_in(h, text: [u8]) -> bool               for the open view “What comes in”: the devices, a line each with curve (0 softer, 1 as is, 2 harder), pedal turned (0 or 1), channel left out (0 to 15, −1 none) and name, with tabs between
+app_midi_came(h, words: [f64]) -> bool           for the same view: for each message the place of the device in those lines, the time in milliseconds and three bytes, as they came
 app_live_fingers(h) -> bool                      whether the instrument played by hand bends each note on its own
 app_surface_keys(h) -> f64                       changes when the keys of the surface to play on move or change; 0 while it is closed
 app_surface_at(h, x: f64, y: f64, row: f64, mut out: [f64]) -> u32   for a finger there that began at the height `row`: the pitch of the key, its place as a pitch, the loudness, 1 for Snap, 1 for modulation; returns 5, or 0 beside the surface

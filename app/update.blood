@@ -123,6 +123,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .Ride { msg: act } => on_ride(mut m, act)
         .Support { msg: act } => on_support(mut m, act)
         .Beatbox { msg: act } => on_beatbox(mut m, act)
+        .MidiIn { msg: act } => if m.drag.is_none() { on_midi_in(mut m, act) }
         .OwnTable { msg: act } => on_own_table(mut m, act)
         .PaintOut { msg: act } => on_paint(mut m, act)
         .Voice { msg: act } => on_voice(mut m, act)
@@ -295,6 +296,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
     check_ride(mut m)
     check_support(mut m)
     check_beatbox(mut m)
+    check_midi_in(mut m)
     check_own_table(mut m)
     place_clip_sound(mut m)
     check_beat(mut m)
