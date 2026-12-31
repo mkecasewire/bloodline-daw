@@ -27,6 +27,7 @@ pub enum Topic {
     // What is on a panel without being a setting.
     Pad, KitPiece, KitPlace, Layer, Operator, Mover, Shape, Band, Source, Registration, Hear
     ChooseFile, OwnTable, SaveTable, EchoShape, AddEcho, NoteSteps, FitPhase, AddToBranch
+    LayerBorder, SoftBlend, ByLoudness, Evenly, KickCurve, TailKey, KeepKick, Credit
 }
 
 @derive(Copy)
@@ -123,6 +124,9 @@ priv fn topic_of_area(area: Area) -> Option<Topic> {
         .Handle { id, across, up } => topic_of_handle(id, across, up)
         // Columns side by side share their explanation.
         .Columns { id, first, .. } => .Some(.Setting { id, index: first })
+        .NotePattern => .Some(.NoteSteps)
+        .Source { .. } => .Some(.Source)
+        .PadBorder { .. } => .Some(.LayerBorder)
         _ => .None
     }
 }
@@ -140,6 +144,7 @@ priv fn topic_of_grab(grab: Grab) -> Option<Topic> {
         .Columns { id, first, .. } => .Some(.Setting { id, index: first })
         .NotePattern => .Some(.NoteSteps)
         .Source { .. } => .Some(.Source)
+        .PadBorder { .. } => .Some(.LayerBorder)
         .DetailFade { right, .. } => .Some(.Field { field: if right { .FadeOut } else { .FadeIn } })
         _ => .None
     }
@@ -149,7 +154,7 @@ priv fn topic_of_grab(grab: Grab) -> Option<Topic> {
 priv fn topic_of_handle(id: u32, across: Option<u32>, up: Option<u32>) -> Option<Topic> {
     match (across, up) {
         (.Some(index), .None) | (.None, .Some(index)) => .Some(.Setting { id, index })
-        (.Some(across), .Some(up)) => .Some(.Pair { id, across, up })
+        (.Some(side), .Some(high)) => .Some(.Pair { id, across: side, up: high })
         _ => .None
     }
 }
@@ -256,6 +261,14 @@ priv fn control_text(topic: Topic) -> str {
         .NoteSteps => "Each column is a step in time, each row a note that you hold. Click to put a note there; start with one on every step."
         .FitPhase => "Listens to another track and finds the settings with which the two give the most bass. Choose the bass for a kick."
         .AddToBranch => "Adds an effect that changes only this part of the sound. The other parts stay as they are."
+        .LayerBorder => "Where soft hits end and louder ones begin, for the recordings on both sides. Drag it left to hear the louder one sooner."
+        .SoftBlend => "On, two recordings sound together where they meet, so that you do not hear the change. Start with it off."
+        .ByLoudness => "Puts the recordings in order from quiet to loud, and plays each for hits about as strong. Good for several hits of one drum."
+        .Evenly => "Gives each recording an equal share of the hits, from soft to loud."
+        .KickCurve => "Shows how the pitch of the kick falls, or how its loudness fades. Start with the pitch, and drag its two points."
+        .TailKey => "Lets the kick end on the first note of the key of your song, so that it agrees with the bass."
+        .KeepKick => "Makes a recording of the finished kick, for a Sampler, a drum pad or your own sounds."
+        .Credit => "Opens a page about who made this instrument, or about what you may do with it."
         .Setting { .. } | .Pair { .. } | .Field { .. } | .SendBy { .. } | .SendTo { .. } => ""
     }
 }

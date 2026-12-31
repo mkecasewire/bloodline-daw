@@ -984,7 +984,7 @@ priv fn draw_fields(mut v: ui.View<Msg>, m: Model, d: Dock, stored: session.Devi
             if x.kind == catalog.TAPS { draw_taps(mut v, m, x) }
             if x.kind == catalog.NOTE_RHYTHM { draw_rhythm_steps(mut v, m, x) }
             if x.kind == catalog.LOOPER { draw_looper_note(mut v, m) }
-            if x.kind == catalog.DRIP { drip_credit(mut v) }
+            if x.kind == catalog.DRIP { drip_credit(mut v, m) }
         }
         if x.kind == catalog.NOTE_PATTERN { draw_note_pattern(mut v, m, d, x) }
         if x.kind == catalog.DUCKER { draw_ducking(mut v, m, x) } else { draw_effect_picture(mut v, m, x) }

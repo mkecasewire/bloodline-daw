@@ -678,10 +678,12 @@ priv fn drum_layers(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device) {
         v.row("blend", ui.Box { w: px(each - 8.0), h: px(23.0), justify: .End }) { mut v =>
             write(mut v, "Soft blend", 0.0, 5.0, each - 52.0, 14.0, TEXT, ui.Font.sized(11.0, 0))
             button(mut v, "press", if blend { "On" } else { "Off" }, if blend { .On } else { .Plain }, 40.0, 23.0, false, Msg.Drum { msg: .Blend { on: !blend } })
-            v.describe(if blend { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Soft blend: layers sound together where they meet")
+            teach(mut v, m, .SoftBlend, if blend { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Soft blend: layers sound together where they meet")
         }
         button(mut v, "loudness", "From loudness", .Plain, 88.0, 23.0, false, Msg.Drum { msg: .ByLoudness })
+        teach(mut v, m, .ByLoudness, 0, "")
         button(mut v, "evenly", "Evenly", .Plain, 46.0, 23.0, false, Msg.Drum { msg: .Evenly })
+        teach(mut v, m, .Evenly, 0, "")
     }
     v.row("used", ui.Box { h: px(23.0), gap: next.to_f32() }) { mut v =>
         drum_choice(mut v, m, x, first + DRUM_PAD_LAYERS_USED, "Layers", each, 52.0, left, LAYERS_H + BORDERS_H + 58.0)
@@ -739,7 +741,7 @@ priv fn layer_borders(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device,
                 block(mut v, 3.0, 5.0, 5.0, h - 10.0, rgb(TEXT))
                 let clear = invisible(mut v)
                 v.button_box("press", "Border between layers $k and ${k + 1}", .Fill, .Fill, clear, Msg.Drum { msg: .Border { layer: k, by: 0 } })
-                describe_slider(mut v, (border - 1).to_f64() / 126.0, "layer ${k + 1} from velocity $border")
+                describe_slider_about(mut v, (border - 1).to_f64() / 126.0, "layer ${k + 1} from velocity $border", m.about(.Some(.LayerBorder)))
                 for (key, by) in [(ui.KeyIn.Right, 1i32), (.Up, 1), (.Left, -1), (.Down, -1)] {
                     v.on_key(key, ui.Mods {}, Msg.Drum { msg: .Border { layer: k, by } })
                     v.on_key(key, ui.Mods { shift: true }, Msg.Drum { msg: .Border { layer: k, by: 10 * by } })
