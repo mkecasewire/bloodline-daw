@@ -78,6 +78,8 @@ pub struct Instrument {
     priv seed: u64
     priv order: u64 = 0
     priv filter: f32 = 1.0
+    /// The set level on its way to a new one.
+    priv level: f64 = 0.0
     priv live_ratio: f64 = 1.0
     priv written_ratio: f64 = 1.0
 }
@@ -335,7 +337,7 @@ priv fn Voice.mix(mut v: Voice, s: Source, ratio: f64) -> Pair {
     Pair { l: l * boost, r: r * boost }
 }
 
-priv fn Voice.frame(mut v: Voice, s: Source, p: Values, target: u64, filter: f32, ratio: f64, mut seed: u64) -> Pair {
+priv fn Voice.frame(mut v: Voice, s: Source, p: Values, level: f64, target: u64, filter: f32, ratio: f64, mut seed: u64) -> Pair {
     let size = s.l.len().to_f64()
     let head = p.get(POSITION) * (size - 1.0) + v.offset
     if v.grains.len() > target {
@@ -368,7 +370,7 @@ priv fn Voice.frame(mut v: Voice, s: Source, p: Values, target: u64, filter: f32
         v.stop()
         return Pair {}
     }
-    let amp = (v.env.level * v.velocity * p.get(LEVEL)).to_f32() * (1.0 - v.fade)
+    let amp = (v.env.level * v.velocity * level).to_f32() * (1.0 - v.fade)
     v.last = Pair {
         l: bounded(v.filtered.l * amp + v.fade * v.carry.l)
         r: bounded(v.filtered.r * amp + v.fade * v.carry.r)
@@ -384,6 +386,9 @@ pub fn Instrument.render(mut i: Instrument, mut left: [f32], mut right: [f32], s
     if left.len() != right.len() || left.len() > MAX_BLOCK { return false }
     if !sample_r.is_empty() && sample_r.len() != sample_l.len() { return false }
     if left.is_empty() { return true }
+    if i.voices.all({ v => v.order == 0 }) { i.level = i.values.get(LEVEL) }
+    // From silence to full level in 10 ms, so that a jump of the setting does not click.
+    let step = 100.0 / i.rate
     let repeat = i.values.get(LOOP) == 1.0
     let size = sample_l.len()
     let from = if repeat { (i.values.get(LOOP_START) * size.to_f64()).to_u64() } else { 0 }
@@ -403,11 +408,12 @@ pub fn Instrument.render(mut i: Instrument, mut left: [f32], mut right: [f32], s
         let playing: u64 = 0
         for v in i.voices { if v.order != 0 { playing += 1 } }
         if playing == 0 { break }
+        i.level += std.f64.clamp(i.values.get(LEVEL) - i.level, -step, step)
         let target = std.num.min(i.values.get(DENSITY).to_u64(), MAX_GRAINS / playing)
         for v in mut i.voices {
             if v.order == 0 { continue }
             let ratio = if v.live { i.live_ratio } else { i.written_ratio }
-            let sample = v.frame(source, i.values, target, i.filter, ratio, mut i.seed)
+            let sample = v.frame(source, i.values, i.level, target, i.filter, ratio, mut i.seed)
             left[k] += sample.l
             right[k] += sample.r
         }

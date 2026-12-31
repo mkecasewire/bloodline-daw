@@ -222,3 +222,16 @@ test "struck fades the quietest body over five milliseconds when all sixteen pla
     let _ = struck_test_render(mut inst, 2)
     assert inst.voices() == 16
 }
+
+test "the level of Struck jumps without a click" {
+    let inst = Instrument.new(STRUCK, 48_000.0) ?? panic_struck()
+    assert inst.note_on(48, 0.8)
+    let (before, _) = struck_test_render(mut inst, 9600)
+    assert inst.set(15, 0.0)
+    let (after, _) = struck_test_render(mut inst, 960)
+    before.append_copy(after)
+    let usual = 0.0f32
+    for i in 9000u64..9600 { usual = std.num.max(usual, (before[i] - before[i - 1]).abs()) }
+    for i in 9600u64..10_560 { assert (before[i] - before[i - 1]).abs() < 1.5 * usual }
+    assert struck_test_peak(before[10_200..]) == 0.0
+}

@@ -221,3 +221,15 @@ test "every block size from 1 through 4096 agrees with a full block" {
         assert left == l && right == r
     }
 }
+
+test "the level jumps without a click" {
+    let i = instrument(48_000.0)
+    let tone = sine(220.0)
+    assert i.note_on(60, 0.8)
+    let (before, _) = play(mut i, tone, [], 24_050, 128)
+    assert before[24_049].abs() > 0.05
+    assert i.set(LEVEL, 0.0)
+    let (after, _) = play(mut i, tone, [], 960, 128)
+    assert (after[0] - before[24_049]).abs() < 0.01
+    assert after[600..].all({ x => x == 0.0 })
+}

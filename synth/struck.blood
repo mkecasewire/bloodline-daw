@@ -151,13 +151,13 @@ pub struct Struck {
     priv bow: f64 = 0.0
     priv damp_hand: bool = true
     priv release: f64 = 0.25
-    priv resonator: f64 = 0.35
+    priv resonator: Smooth = Smooth { now: 0.35, target: 0.35 }
     priv tremolo: f64 = 0.0
     priv trem_rate: f64 = 4.5
     priv shape_b: u32 = 4
     priv morph: f64 = 0.0
     priv size: f64 = 1.0
-    priv level: f64 = 0.80
+    priv level: Smooth = Smooth { now: 0.80, target: 0.80 }
     priv bend_live: f64 = 0.0
     priv bend_written: f64 = 0.0
     priv next_age: u64 = 1
@@ -189,16 +189,24 @@ pub fn Struck.set(mut s: Struck, index: u32, value: f64) -> bool {
         6 => { s.bow = value / 100.0 }
         7 => { s.damp_hand = value >= 0.5 }
         8 => { s.release = value }
-        9 => { s.resonator = value / 100.0 }
+        9 => { s.resonator = s.toward(s.resonator, value / 100.0) }
         10 => { s.tremolo = value / 100.0 }
         11 => { s.trem_rate = value }
         12 => { s.shape_b = std.f64.round(value).to_u32() }
         13 => { s.morph = value / 100.0 }
         14 => { s.size = value / 100.0 }
-        15 => { s.level = value / 100.0 }
+        15 => { s.level = s.toward(s.level, value / 100.0) }
         _ => { return false }
     }
     true
+}
+
+/// `from` on its way to `target`, or there at once while nothing sounds.
+priv fn Struck.toward(s: Struck, from: Smooth, target: f64) -> Smooth {
+    if s.voices_arr.all({ v => !v.active }) { return Smooth { now: target, target } }
+    if from.target == target { return from }
+    let ticks = std.f64.ceil(SMOOTH_S * s.rate)
+    Smooth { now: from.now, target, step: (target - from.now) / ticks, left: ticks.to_u32() }
 }
 
 /// Updates live pitch-bend offset in semitones.
@@ -545,8 +553,6 @@ pub fn Struck.fade_voice(mut s: Struck, voice: u64) {
 @budget(max_heap_allocs: 0)
 pub fn Struck.render(mut s: Struck, mut left: [f32], mut right: [f32]) -> bool {
     if left.len() != right.len() { return false }
-    let gain = s.level * 0.60
-    let res_mix = s.resonator * 1.4
     let trem_inc = STRK_TAU * s.trem_rate / s.rate
     let env_dec = std.f64.exp(-1.0 / (0.04 * s.rate))
 
@@ -558,9 +564,15 @@ pub fn Struck.render(mut s: Struck, mut left: [f32], mut right: [f32]) -> bool {
         let trem_d = std.num.clamp(s.tremolo + 0.5 * mod_v, 0.0, 1.0)
         let bow_amt = if v.held { std.num.clamp(s.bow * (1.0 + 0.8 * press_v), 0.0, 1.5) } else { 0.0 }
         let bow_drive = bow_amt * 0.0022
+        let level = s.level
+        let resonator = s.resonator
 
         for i in 0..left.len() {
             if !v.active { break }
+            level.tick()
+            resonator.tick()
+            let gain = level.now * 0.60
+            let res_mix = resonator.now * 1.4
 
             // Optional continuous scrape/bow excitation while key is held.
             let excite = 0.0f64
@@ -645,6 +657,10 @@ pub fn Struck.render(mut s: Struck, mut left: [f32], mut right: [f32]) -> bool {
                 }
             }
         }
+    }
+    for _ in 0..left.len() {
+        s.level.tick()
+        s.resonator.tick()
     }
     true
 }
