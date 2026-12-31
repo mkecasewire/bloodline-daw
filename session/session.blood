@@ -204,6 +204,9 @@ pub struct Project {
     /// See `lyrics.blood`.
     @std.Json(omit_empty)
     pub lyrics: Vec<LyricLine> = []
+    /// See `to_do.blood`.
+    @std.Json(omit_empty)
+    pub to_dos: Vec<ToDo> = []
     // See `mixes.blood`.
     @std.Json(omit_empty)
     priv mixes: Vec<Mix> = []
@@ -988,6 +991,8 @@ priv struct ProjectDelta {
     @std.Json(omit_empty)
     lyrics: Option<Vec<LyricLine>> = .None
     @std.Json(omit_empty)
+    to_dos: Option<Vec<ToDo>> = .None
+    @std.Json(omit_empty)
     mixes: Option<Vec<Mix>> = .None
     @std.Json(omit_empty)
     mix_devices: Option<Vec<Device>> = .None
@@ -1028,6 +1033,7 @@ priv fn diff_projects(a: Project, b: Project) -> ProjectDelta {
         chords: diff_opt(a.chords, b.chords)
         take_books: diff_opt(a.take_books, b.take_books)
         lyrics: diff_opt(a.lyrics, b.lyrics)
+        to_dos: diff_opt(a.to_dos, b.to_dos)
         mixes: diff_opt(a.mixes, b.mixes)
         mix_devices: diff_opt(a.mix_devices, b.mix_devices)
         last_mix: diff_patch(a.last_mix, b.last_mix)
@@ -1063,6 +1069,7 @@ priv fn apply_delta(mut p: Project, mut d: ProjectDelta) {
     swap_opt(mut p.chords, mut d.chords)
     swap_opt(mut p.take_books, mut d.take_books)
     swap_opt(mut p.lyrics, mut d.lyrics)
+    swap_opt(mut p.to_dos, mut d.to_dos)
     swap_opt(mut p.mixes, mut d.mixes)
     swap_opt(mut p.mix_devices, mut d.mix_devices)
     swap_patch(mut p.last_mix, mut d.last_mix)
@@ -1132,7 +1139,8 @@ priv fn delta_weight(d: ProjectDelta) -> u64 {
     let markers: u64 = if d.markers is .Some(xs) { xs.len() } else { 0 }
     let chords: u64 = if d.chords is .Some(xs) { xs.len() / 4 } else { 0 }
     let lyrics: u64 = if d.lyrics is .Some(xs) { xs.len() / 4 } else { 0 }
-    clips + cells + markers + chords + lyrics + (settings + points) / 8
+    let to_dos: u64 = if d.to_dos is .Some(xs) { xs.len() } else { 0 }
+    clips + cells + markers + chords + lyrics + to_dos + (settings + points) / 8
 }
 
 priv fn delta_uses(d: ProjectDelta, sample: u32) -> bool {

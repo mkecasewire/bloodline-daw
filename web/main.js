@@ -1839,6 +1839,10 @@ function perform(effect, argument) {
         const ok = exports.app_listening_jump(handle, seconds)
         ui.wake()
         return ok
+      }, (notes) => {
+        const ok = lend(exports, [new TextEncoder().encode(JSON.stringify(notes))], (...slices) => exports.app_listening_notes(handle, ...slices))
+        ui.wake()
+        return ok
       })
     }
     case EFFECT.songVideo: {

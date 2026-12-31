@@ -79,6 +79,7 @@ pub fn Session.order_parts(mut s: Session, order: [u64]) -> bool {
     }
     order_loop(mut s.p, moves)
     order_markers(mut s.p, before, moves)
+    order_to_dos(mut s.p, before, moves)
     order_clips(mut s.p, before, moves)
     thaw_changed(mut s.p, before)
     finish(mut s, move before)

@@ -51,6 +51,22 @@ the song, and **Undo** brings the old ones back. The buttons beside **Save as** 
 | **SRT** | Subtitles for a video. Only lines with a time are in it. If the song has a [video](files.md), times count from its first picture. |
 | **Text** | Reading and playing along. The [chords of the song](chords.md) stand above the words, about where they change. |
 
+## Notes to yourself
+
+“Breath too loud here”, “try a second voice”: write it down where it is to be done.
+
+1. Press **Shift+Enter**. The note belongs to the selected time or clip, or else to the start marker. While the song plays, it belongs
+   to the moment you hear. [To do: add a note here](app)
+2. Type the note and press **Enter**. It is now chosen in the list, and **Enter** once more plays from two bars before it.
+
+A small flag above the ruler marks each open note. Click it to open the list. Notes that are still open come first. Tick the
+box of one when it is done, and its flag goes away. Click a note to change its words in
+the field above, or press **Delete** to remove it. [To do: notes to yourself](app)
+
+Notes are saved with the song and stay at their place when you insert or remove time before them. When you repeat a part, a note
+stays in the first one. What your listeners write on [a page to listen](sharing.md) appears in the same list.
+A template that keeps no clips keeps no notes either.
+
 ## Good to know
 
 - Times belong to whole lines. A file with a time for every single word opens, but those times stay in the text as they are.

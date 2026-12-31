@@ -2,7 +2,7 @@
 namespace session
 
 // Rises with every new stored field, because decoding skips unknown ones without a word.
-priv const VERSION: u64 = 115
+priv const VERSION: u64 = 118
 /// Largest project file, in bytes.
 pub const MAX_FILE: u64 = 117440512
 // Added to the version of a song without its long settings, so that nothing opens it as if it were whole.
@@ -147,6 +147,7 @@ pub fn Session.load(mut s: Session, json: [u8]) fails { LoadError } {
         for c in project.clips { next_id = std.num.max(next_id, std.num.max(c.id, c.link ?? 0) + 1) }
         for r in project.rows { next_id = std.num.max(next_id, r.id + 1) }
         for x in project.markers { next_id = std.num.max(next_id, x.id + 1) }
+        for x in project.to_dos { next_id = std.num.max(next_id, x.id + 1) }
         for c in project.cells { if c.clip is .Some(x) { next_id = std.num.max(next_id, std.num.max(x.id, x.link ?? 0) + 1) } }
         project.next_id = next_id
     }
@@ -304,6 +305,7 @@ priv fn check_project(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>) fa
     for r in p.rows { ids.push(r.id) }
     for l in p.links { ids.push(l.id) }
     for x in p.markers { ids.push(x.id) }
+    for x in p.to_dos { ids.push(x.id) }
     for c in p.cells { if c.clip is .Some(x) { ids.push(x.id) } }
     for id in ids { check(valid_item_id(id) && id < p.next_id, "invalid id")? }
     check(valid_id(p.next_id), "invalid id")?
@@ -371,6 +373,7 @@ priv fn check_project(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>) fa
     check_markers(p)?
     check_chords(p)?
     check_lyrics(p)?
+    check_to_dos(p)?
     check_macros(p)?
     check_links(p)?
     check_crossfader(p)?

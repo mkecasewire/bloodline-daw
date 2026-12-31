@@ -108,6 +108,7 @@ act on the selected track. With a mixer strip in focus, use **Left** or
 | `+` or `-`, also with Ctrl | Zoom in or out around the start marker, or the playhead during playback. |
 | Page Up or Page Down | Move one screen earlier or later in the song. |
 | Shift+M | Name the part of the song that begins at the start marker. |
+| Shift+Enter | Write a [note to yourself](lyrics.md) at the selection or the start marker. During playback, at the playhead. |
 | Shift+Page Up or Shift+Page Down | Go to the previous or next part. During playback, jump there. |
 | Double-click the numbered ruler | Loop the part of the song there. |
 | Wheel over tracks | Scroll up or down. |

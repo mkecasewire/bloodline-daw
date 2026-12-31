@@ -75,6 +75,7 @@ export const PANELS = [
   toggled('ideas', 'Ideas'),
   toggled('drummer', 'Drummer…'),
   toggled('notepad', 'Notes'),
+  toggled('to do', 'To do: notes to yourself'),
   toggled('lyrics', 'Lyrics'),
   toggled('lyrics lane', 'Lyrics: Show or hide the lane'),
   toggled('lyrics large', 'Lyrics: Large view for singing'),

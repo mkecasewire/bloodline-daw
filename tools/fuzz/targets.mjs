@@ -857,6 +857,7 @@ const CALLS = {
     app_listening_info: ['h', 'out8'],
     app_song_video: ['h', 'out8'],
     app_listening_jump: ['h', 'time'],
+    app_listening_notes: ['h', 'json'],
     app_export_settings: ['h', 'out8'],
     app_export_picture: ['h', 'text'],
     app_export_film: ['h', 'time', 'text'],
