@@ -2,9 +2,12 @@
 import { decodeWaveBlob } from './decode.js'
 import { instantiate } from './wasm.js'
 
+// Made for the first file, whose message brings the bytes.
+let exports
+
 onmessage = async ({ data: { wasm, file, rate } }) => {
   try {
-    const exports = instantiate(new WebAssembly.Module(wasm))
+    exports ??= instantiate(new WebAssembly.Module(wasm))
     const result = await decodeWaveBlob(exports, file, rate)
     if (!result) {
       postMessage({ ok: false })

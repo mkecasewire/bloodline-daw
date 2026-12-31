@@ -1,0 +1,14 @@
+/// The copies in a folder, in the preferences.
+namespace app;
+
+test "the files page offers copies in a folder, and what helps when they stop" {
+    let r = Rig.new()
+    r.m.menu = .Preferences { page: .Files }
+    for (state, name, argument) in [(0u32, "Save a copy", 3.0f64), (1, "Keep copies in a folder…", 0.0), (2, "Another folder…", 0.0), (2, "Stop copying", 2.0), (3, "Allow…", 1.0), (4, "Try again", 1.0)] {
+        r.m.prefs.copies = FolderCopies { state, text: "One\nTwo" }
+        r.m.effects.clear()
+        r.redraw()
+        r.click_on(0, name)
+        assert r.m.effects.view_of().any({ e => e == (299, argument) }) && r.m.menu == (Menu.Preferences { page: .Files })
+    }
+}

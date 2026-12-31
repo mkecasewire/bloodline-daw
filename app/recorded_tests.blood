@@ -90,8 +90,17 @@ test "only a time after zero is offered, and bad reports are refused" {
     assert !r.m.offers_places() && clips(r) == START
 
     let h = open_surface(1440.0, 900.0, false)
-    assert !app_import_recorded(h, 999, 1.0) && !app_import_recorded(0, 1, 1.0)
+    assert !app_import_recorded(h, 999, 1.0, true) && !app_import_recorded(0, 1, 1.0, true)
     let id = app_import_begin(h, std.bytes.of_str("a"), 8000.0, 1, 800)
-    for bad in [-1.0f64, std.f64.NAN, std.f64.INFINITY, 1.0e9] { assert !app_import_recorded(h, id, bad) }
-    assert app_import_recorded(h, id, 12.5)
+    for bad in [-1.0f64, std.f64.NAN, std.f64.INFINITY, 1.0e9] { assert !app_import_recorded(h, id, bad, true) }
+    assert app_import_recorded(h, id, 12.5, true)
+}
+
+test "a time from an earlier visit is known but not offered" {
+    let h = open_surface(1440.0, 900.0, false)
+    let id = app_import_begin(h, std.bytes.of_str("a"), 8000.0, 1, 800)
+    assert app_import_recorded(h, id, 12.5, false)
+    let .Some(s) = std.hot.try_box_take<State>(h) else { assert false; return }
+    assert recorded_at(s.model, id) == .Some(12.5) && s.model.recorded.fresh.is_empty()
+    std.hot.box_put<State>(h, move s)
 }

@@ -49,9 +49,11 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Project, "Save and send", "Save a copy", "Save a copy")
     (.Project, "Save and send", "Export MIDI", "Export MIDI of the song")
     (.Project, "Save and send", "Show as sheet music", "Show as sheet music")
+    (.Project, "Save and send", "Chords to play", "Chords to play: guitar, ukulele and piano")
     (.Project, "Save and send", "Export sheet music", "Export sheet music of the song")
     (.Project, "Save and send", "REAPER project…", "Save as REAPER project…")
     (.Project, "Save and send", "A page to listen…", "A page to listen…")
+    (.Project, "Save and send", "Mix songs into a set…", "Mix songs into a set…")
     (.Project, "Save and send", "Send tracks…", "Send tracks as a file…")
     (.Project, "", "Export…", "Export song or tracks as WAV…")
     (.Project, "Project", "Rename", "Rename the project")
@@ -140,6 +142,7 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Clip, "Edit audio", "Tidy a voice…", "Tidy a voice…")
     (.Clip, "Edit audio", "Cut out pauses…", "Cut out pauses…")
     (.Clip, "Edit audio", "Reverse", "Edit audio: Reverse")
+    (.Clip, "Edit audio", "Swell before…", "Swell before…")
     (.Clip, "Edit audio", "Normalise…", "Edit audio: Normalise…")
     (.Clip, "Edit audio", "Remove silence at the ends", "Edit audio: Remove silence at the ends")
     (.Clip, "Edit audio", "Make mono", "Edit audio: Make mono")
@@ -199,8 +202,12 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Track, "Send and delay", "Crossfader side A", "Put track on side A of the crossfader")
     (.Track, "Send and delay", "Crossfader side B", "Put track on side B of the crossfader")
     (.Track, "Send and delay", "Off the crossfader", "Take track off the crossfader")
+    (.Track, "Send and delay", "Link to a fader…", "Link to a fader…")
     (.Track, "", "Group", "Group track")
-    (.Track, "", "Ungroup", "Ungroup")
+    (.Track, "Tracks together", "Ungroup", "Ungroup")
+    (.Track, "Tracks together", "Edit together", "Edit tracks together")
+    (.Track, "Tracks together", "Find hits here", "Find hits on this track")
+    (.Track, "Tracks together", "Put hits on the grid", "Put hits on the grid 100%")
     (.Track, "Freeze and flatten", "Freeze", "Freeze track or its tracks")
     (.Track, "Freeze and flatten", "Unfreeze", "Unfreeze track or its tracks")
     (.Track, "Freeze and flatten", "Flatten to audio", "Flatten track to audio")
@@ -291,7 +298,7 @@ pub fn entries(m: Model) -> Vec<Entry> {
             let why = missing_on(m, c.needs, id)
             let e = Entry { group: group.clone(), label: label.clone(), keys, why, on: false, msg: c.msg.clone() }
             match kind {
-                .Project => e.on = match label { "Mixer" => m.mixer, "Clip launcher" => m.launch.open, "Ideas" => m.ideas.open, "Drummer…" => m.drummer.open, "Notes" => m.notepad.open, "Lyrics" => m.lyrics.open, "Play an instrument" => m.live_play.on, "Chord pads" => m.chord_pads.on, _ => false }
+                .Project => e.on = match label { "Mixer" => m.mixer, "Clip launcher" => m.launch.open, "Ideas" => m.ideas.open, "Drummer…" => m.drummer.open, "Notes" => m.notepad.open, "Lyrics" => m.lyrics.open, "Play an instrument" => m.live_play.on, "Chord pads" => m.chord_pads.on, "Chords to play" => m.chord_shapes.open, _ => false }
                 .Clip | .Empty => clip_entry(m, mut e)
                 .Track => track_entry(m, id, mut e)
                 .Cell => cell_entry(m, mut e)
@@ -364,6 +371,9 @@ priv fn track_entry(m: Model, id: u32, mut e: Entry) {
         "Delete" => { e.label = "Delete$all"; e.keys = m.key_or("Delete", "") }
         "Paste" | "Paste settings only" => { e.label = "${e.label}$all"; if m.desk.held.is_empty() { e.why = NOTHING_HELD } }
         "Group" => e.label = "Group$all"
+        "Edit together" => { e.label = "Edit together$all"; e.on = m.is_together(id) }
+        "Find hits here" => { e.on = m.finds_hits(id); if m.song.joined_tracks(id).is_empty() { e.why = "Choose “Edit together” for this track and others first." } }
+        "Put hits on the grid" => if m.detail_clip().is_none() { e.why = "Select a clip first." }
         "Split all drums" => if !(m.song.track(id) is .Some(t) && t.instrument is .Some(d) && catalog.has_pads(d.kind)) {
             // Audio has no drums to split, but may be a voice. The menu has no room for both.
             if m.song.project().clips.view_of().any({ c => c.track == id && m.song.sample(c.sample).is_some() }) { e.label = "Even out…"; e.msg = .Ride { msg: .Open { track: id } }; e.why = "" }
@@ -427,10 +437,10 @@ priv fn effect_entries(m: Model) -> Vec<Entry> {
 
 priv fn effect_group(kind: u32) -> str {
     match kind {
-        catalog.EQUALISER | catalog.COMPRESSOR | catalog.DELAY | catalog.REVERB | catalog.LIMITER => ""
-        catalog.GATE | catalog.LARGE_EQ | catalog.TRANSIENT_SHAPER | catalog.MULTIBAND | catalog.DUCKER | catalog.DYNAMIC_EQ | catalog.DRUM_BUS | catalog.MAKE_ROOM | catalog.CLIPPER | catalog.BUS_GLUE | catalog.SOFTEN => "Loudness"
+        catalog.EQUALISER | catalog.COMPRESSOR | catalog.DELAY | catalog.REVERB => ""
+        catalog.GATE | catalog.LARGE_EQ | catalog.TRANSIENT_SHAPER | catalog.MULTIBAND | catalog.DYNAMIC_EQ | catalog.DRUM_BUS | catalog.MAKE_ROOM | catalog.CLIPPER | catalog.BUS_GLUE | catalog.SOFTEN | catalog.LEVELLER | catalog.LIMITER => "Loudness"
         catalog.SATURATOR | catalog.DISTORTION | catalog.AMP | catalog.BITCRUSHER | catalog.GLITCH | catalog.FILTER | catalog.RESONATORS | catalog.SHIFTER | catalog.WORN | catalog.WARMTH | catalog.VOWEL | catalog.BODY => "Colour"
-        catalog.CHORUS | catalog.FLANGER | catalog.PHASER | catalog.TREMOLO | catalog.ROTARY | catalog.STEP_FX | catalog.VOLUME_SHAPE | catalog.DOUBLER => "Movement"
+        catalog.CHORUS | catalog.FLANGER | catalog.PHASER | catalog.TREMOLO | catalog.ROTARY | catalog.STEP_FX | catalog.VOLUME_SHAPE | catalog.DUCKER | catalog.DOUBLER => "Movement"
         catalog.ROOM | catalog.STEREO_TOOL | catalog.VOCODER | catalog.DE_ESSER | catalog.ECHO | catalog.SPACE | catalog.GRAINS | catalog.SPECTRAL | catalog.PITCHER | catalog.SURROUND_WIDTH | catalog.LIVE_TUNE | catalog.LIVE_CLEAN => "Space and voice"
         _ => "More"
     }
@@ -522,6 +532,7 @@ priv fn group_label(lang: Language, name: str) -> str {
         "Takes" => "menu.group.takes"
         "Send and delay" => "menu.group.send_delay"
         "Freeze and flatten" => "menu.group.freeze_flatten"
+        "Tracks together" => "menu.group.tracks_together"
         "Export" => "menu.group.export"
         "Row and track" => "menu.group.row_track"
         "Loudness" => "menu.group.loudness"

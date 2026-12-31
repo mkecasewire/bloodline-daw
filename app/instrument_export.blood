@@ -1,0 +1,201 @@
+/// Saving a sampled instrument or a drum kit as an SFZ file with its recordings. A window says what gets lost before it does.
+namespace app;
+
+// The request to the host; see docs/architecture.md. Its number is twice the device, and one more for FLAC.
+priv const SAVE_SFZ: u32 = 244
+
+priv const SFZ_W: f64 = 460.0
+priv const SFZ_LINE: u64 = 74
+// More lines than this end in "and more".
+priv const SFZ_LINES: u64 = 6
+// Pads that only cut themselves get a group of their own, above those of the kit.
+priv const OWN_GROUP: i64 = 101
+
+/// What the window asks for.
+@derive(Copy)
+pub enum SfzMsg {
+    /// Opens the window for the instrument in the panel, or on the chosen track.
+    Open
+    Save
+}
+
+@derive(std.Json)
+priv struct SfzRecording { sample: u32, path: str }
+
+@derive(std.Json)
+priv struct SfzPack { name: str, text: str, recordings: Vec<SfzRecording> }
+
+// Zones as they sound now, the recordings that they name, and what they cannot say.
+priv struct SfzParts { zones: Vec<multisample.Placed>, choices: multisample.Choices = multisample.Choices {}, samples: Vec<u32>, lost: Vec<str> = [] }
+
+priv fn sfz_device(m: Model) -> Option<u32> {
+    let track = if m.dock is .Some(d) && d.instrument { d.track } else { chosen_track(m) ?? return .None }
+    if m.song.track(track) is .Some(t) && t.instrument is .Some(d) && (d.kind == catalog.SAMPLED || d.kind == catalog.DRUMS) { .Some(d.id) } else { .None }
+}
+
+/// Opens the window or asks the host to save.
+pub fn Model.on_sfz(mut m: Model, msg: SfzMsg) {
+    match msg {
+        .Open => if sfz_device(m) is .Some(device) { m.menu = .SaveSfz { device, flac: false } } else { m.notice = "Select a track with a drum machine or an SF2 or SFZ instrument first." }
+        .Save => {
+            let .SaveSfz { device, flac } = m.menu else { return }
+            if sfz_of(m, device, flac) is .Some((pack, _)) && !pack.recordings.is_empty() {
+                m.ask(SAVE_SFZ, 2.0 * device.to_f64() + if flac { 1.0 } else { 0.0 })
+                m.menu = .None
+            }
+        }
+    }
+}
+
+// The settings of the panel go into the zones: a file has no other place for them. The usual level leaves the zones as they are.
+priv fn export_parts(x: session.Device) -> Option<SfzParts> {
+    let .Some((zones, choices)) = multisample.read_zones(x.zones()) else { return .None }
+    let usual = if catalog.param(x.kind, catalog.SAMPLED_LEVEL) is .Some(p) { p.default } else { 1.0 }
+    let level = x.params[catalog.SAMPLED_LEVEL.to_u64()] / usual
+    let release = x.params[catalog.SAMPLED_RELEASE.to_u64()]
+    for p in mut zones {
+        p.zone.tune += x.params[catalog.SAMPLED_TUNE.to_u64()]
+        p.zone.gain *= level
+        p.zone.velocity_depth *= x.params[catalog.SAMPLED_VELOCITY.to_u64()]
+        p.zone.amp.release = std.f64.min(p.zone.amp.release * release, 100.0)
+    }
+    if !choices.styles.is_empty() { choices.style = std.num.min(x.params[catalog.SAMPLED_STYLE.to_u64()].to_u64(), choices.styles.len() - 1) }
+    for i in 0..choices.sliders.len() { choices.sliders[i].start = x.params[catalog.SAMPLED_SLIDER.to_u64() + i] }
+    .Some(SfzParts { zones, choices, samples: x.samples.clone() })
+}
+
+priv fn pad_setting(x: session.Device, pad: u32, index: u32) -> f64 { x.params[(pad * catalog.PAD_PARAMS + index).to_u64()] }
+
+// One key for each pad. The drums that are calculated have no recording to write.
+priv fn drum_parts(m: Model, x: session.Device) -> SfzParts {
+    let out = SfzParts { zones: [], samples: [] }
+    let names = m.pad_names(x)
+    let without: Vec<str> = []
+    let rings = false
+    for pad in 0..catalog.DRUM_PADS {
+        let used = layers_used(x, pad)
+        let level = pad_setting(x, pad, DRUM_PAD_LEVEL)
+        let before = out.zones.len()
+        if level == 0.0 || pad_setting(x, pad, DRUM_PAD_START) >= 1.0 || pad_setting(x, pad, DRUM_PAD_LENGTH) == 0.0 { continue }
+        let group = pad_setting(x, pad, DRUM_PAD_CHOKE).to_i64()
+        let cuts = pad_setting(x, pad, DRUM_PAD_CUT) == 1.0
+        let turns = pad_setting(x, pad, DRUM_PAD_TURNS) == 1.0
+        if pad_setting(x, pad, 0) == catalog.PAD_SAMPLE.to_f64() { for layer in 0..used {
+            let id = x.samples[(pad * catalog.PAD_LAYERS + layer).to_u64()]
+            let .Some(s) = m.song.sample(id) else { continue }
+            let recording = out.samples.find_index({ k => k == id }) ?? out.samples.len()
+            if recording == out.samples.len() { out.samples.push(id) }
+            let end = pad_setting(x, pad, DRUM_PAD_START) + pad_setting(x, pad, DRUM_PAD_LENGTH)
+            let (soft, loud) = if turns || used == 1 { (0u32, 127u32) } else { velocity_range(used, layer) }
+            // A pad turns one side down for its pan. An instrument moves a recording with one channel between the sides instead.
+            let pan = pad_setting(x, pad, DRUM_PAD_PAN)
+            let (left, right) = (std.f64.min(1.0, 1.0 - pan), std.f64.min(1.0, 1.0 + pan))
+            let (place, gain) = if s.channels > 1 { (pan, level) } else { (std.f64.atan2(right, left) * 4.0 / std.f64.PI - 1.0, level * std.f64.sqrt(left * left + right * right)) }
+            let key = catalog.DRUM_FIRST + pad
+            out.zones.push(multisample.Placed {
+                zone: multisample.Zone {
+                    recording, key_low: key.to_u8(), key_high: key.to_u8(), velocity_low: soft.to_u8(), velocity_high: loud.to_u8()
+                    root: key.to_f64(), tune: 100.0 * pad_setting(x, pad, DRUM_PAD_PITCH), loop_kind: .OneShot, gain, pan: place
+                    velocity_depth: pad_setting(x, pad, DRUM_PAD_VELOCITY), velocity_curve: 1.0
+                    amp: multisample.Envelope { attack: 0.001, decay: pad_setting(x, pad, DRUM_PAD_DECAY), sustain: 0.0, release: 0.04 }
+                    filter: .Some(multisample.Filter { kind: .Low1, cutoff: pad_setting(x, pad, DRUM_PAD_LOW_PASS) })
+                    group: if group > 0 { group } else if cuts { OWN_GROUP + pad.to_i64() } else { 0 }
+                    stopped_by: if group > 0 { group } else if cuts { OWN_GROUP + pad.to_i64() } else { 0 }
+                    round_length: if turns { used.to_u64() } else { 1 }, round_place: if turns { layer.to_u64() } else { 0 }
+                }
+                start: pad_setting(x, pad, DRUM_PAD_START) * s.seconds(), end: if end < 1.0 { end * s.seconds() } else { 0.0 }
+            })
+        } }
+        if out.zones.len() > before { if group > 0 && !cuts { rings = true } }
+        else if names[pad.to_u64()] != "Empty" { without.push(names[pad.to_u64()].clone()) }
+    }
+    if !without.is_empty() { out.lost.push("the pads without a recording (${std.text.join(without, ", ")})") }
+    if rings { out.lost.push("pads of a choke group that ring on when they are hit again") }
+    out
+}
+
+// The file, and what is not in it. None if there is no such instrument any more.
+priv fn sfz_of(m: Model, device: u32, flac: bool) -> Option<(SfzPack, Vec<str>)> {
+    let .Some(x) = m.song.device(device) else { return .None }
+    let drums = x.kind == catalog.DRUMS
+    if !drums && x.kind != catalog.SAMPLED { return .None }
+    let parts = if drums { drum_parts(m, x) } else { export_parts(x) ?? return .None }
+    let title = sfz_title(m, x)
+    let ending = if flac { "flac" } else { "wav" }
+    let recordings: Vec<SfzRecording> = []
+    let written: Vec<multisample.Written> = []
+    let taken = Set.new<str>()
+    for id in parts.samples {
+        let (name, rate) = if m.song.sample(id) is .Some(s) { (s.name.clone(), s.rate) } else { ("Missing", 48000.0f64) }
+        let plain = multisample.safe_name(recording_name(name, title))
+        let path = "samples/$plain.$ending"
+        let n = 2u64
+        while !taken.insert(std.text.lower(path)) { path = "samples/$plain ($n).$ending"; n += 1 }
+        written.push(multisample.Written { path: path.clone(), rate })
+        recordings.push(SfzRecording { sample: id, path })
+    }
+    let file = multisample.write_sfz(parts.zones, parts.choices, written)
+    let lost = parts.lost.clone()
+    for text in file.lost { lost.push(text.clone()) }
+    .Some((SfzPack { name: multisample.safe_name(if title.is_empty() { "Instrument" } else { title }), text: file.text.clone(), recordings }, lost))
+}
+
+// A drum kit has the name of its track.
+priv fn sfz_title(m: Model, x: session.Device) -> str {
+    if x.kind == catalog.SAMPLED { return sampled_name(m, x) }
+    for t in m.song.project().tracks { if t.instrument is .Some(d) && d.id == x.id { return t.name.clone() } }
+    ""
+}
+
+/// The window.
+pub fn draw_save_sfz(mut v: ui.View<Msg>, m: Model, device: u32, flac: bool) {
+    let .Some((pack, lost)) = sfz_of(m, device, flac) else { return }
+    let some = !pack.recordings.is_empty()
+    let about = if !some { "Nothing here plays a recording, so there is nothing to save." }
+        else if lost.is_empty() { "An SFZ file has a place for all of it." }
+        else { "Not in the file: ${std.text.join(lost, ", ")}." }
+    let all = lines_of(about, SFZ_LINE)
+    let shown = std.num.min(all.len(), SFZ_LINES)
+    let h = 194.0 + 15.0 * shown.to_f64()
+    panel(mut v, m, (m.w - SFZ_W) / 2.0, std.f64.max(40.0, (m.h - h) / 3.0), SFZ_W, h) { mut v =>
+        v.col("sfz", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(14.0), gap: 8.0 }) { mut v =>
+            whole_line(mut v, "title", "Save ${pack.name} as SFZ", 14.0, ui.FACE_SEMIBOLD, TEXT)
+            whole_line(mut v, "size", "A ZIP with ${counted(pack.recordings.len(), "recording")}, for Bloodline and other samplers.", 11.0, 0, DIM_TEXT)
+            v.stack("lost", ui.Box { w: .Fill, h: px(15.0 * shown.to_f64()) }) { mut v =>
+                for i in 0..shown {
+                    let more = i + 1 == shown && all.len() > shown
+                    write(mut v, if more { "${all[i]} …" } else { all[i].clone() }, 0.0, 15.0 * i.to_f64(), SFZ_W - 28.0, 14.0, TEXT, ui.Font.sized(11.0, 0))
+                }
+            }
+            v.row("format", ui.Box { h: px(23.0), align: .Center, gap: 4.0 }) { mut v =>
+                write(mut v, "Recordings as", 0.0, 4.0, 90.0, 14.0, TEXT, ui.Font.sized(11.0, 0))
+                v.space()
+                for (name, on) in [("WAV", false), ("FLAC", true)] {
+                    button(mut v, name, name, if flac == on { .On } else { .Plain }, 60.0, 23.0, true, Msg.Open { menu: .SaveSfz { device, flac: on } })
+                    v.describe(if flac == on { ui.SELECTED | ui.SELECTABLE } else { ui.SELECTABLE }, "Recordings as $name")
+                }
+            }
+            v.stack("rights", ui.Box { w: .Fill, h: px(30.0) }) { mut v =>
+                write(mut v, "Is a sound in it that you bought, or that came with an app or a plugin?", 0.0, 0.0, SFZ_W - 28.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
+                write(mut v, "Then check that you may hand it on.", 0.0, 15.0, SFZ_W - 28.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
+            }
+            v.space()
+            v.row("bottom", ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>
+                v.space()
+                button(mut v, "cancel", "Cancel", .Plain, 80.0, 26.0, false, Msg.Escape)
+                button(mut v, "save", "Save", if some { .On } else { .Off }, 80.0, 26.0, false, Msg.SaveSfz { msg: .Save })
+                if !some { v.describe(ui.DISABLED, "") }
+            }
+        }
+    }
+}
+
+/// Writes an instrument as JSON if `out` is long enough: its name, the text of its SFZ file, and the path of each recording
+/// beside it, in FLAC files if `flac` is not 0. Returns the bytes it needs, 0 if there is no such instrument.
+@export("app_zones_sfz")
+pub fn app_zones_sfz(handle: u64, device: u32, flac: u32, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let .Some((pack, _)) = sfz_of(s.model, device, flac != 0) else { return 0 }
+    copy_text(std.json.encode(pack), mut out)
+}
