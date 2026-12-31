@@ -1,0 +1,64 @@
+/// Several recordings on one pad of a Live drum rack: which of them plays at which strength of a note.
+namespace app;
+
+// A step of strength at which Live plays nothing.
+const NO_LIVE_ZONE: u64 = 1_000_000_000
+
+// What a pad plays from soft to loud: zones by number with the lowest strength of each, at most `catalog.PAD_LAYERS`. `covered` are
+// those that sound only together with a louder one, and `over` those without a place.
+struct LivePad { steps: Vec<(u64, u32)>, blend: bool, covered: Vec<u64>, over: Vec<u64> }
+
+// Our pad plays one recording at a time, so the loudest counts.
+fn live_pad(zones: [ableton.Zone], picks: [u64]) -> LivePad {
+    let steps: Vec<(u64, u32)> = []
+    for v in 1..128u32 {
+        let best = loudest_zone(zones, picks, v)
+        if steps.is_empty() || steps[steps.len() - 1].0 != best { steps.push((best, v)) }
+    }
+    let covered = [i for i in picks if !steps.view_of().any({ x => x.0 == i })]
+    let played = [i for i in picks if !covered.contains(i)]
+    // The narrowest go where there are too many, and the one below each goes on.
+    while steps.len() > catalog.PAD_LAYERS.to_u64() {
+        let short = 0u64
+        let least = 128u32
+        for k in 0..steps.len() {
+            let wide = (if k + 1 < steps.len() { steps[k + 1].1 } else { 128 }) - steps[k].1
+            if wide < least { least = wide; short = k }
+        }
+        let kept: Vec<(u64, u32)> = []
+        for k in 0..steps.len() {
+            if k == short || !kept.is_empty() && kept[kept.len() - 1].0 == steps[k].0 { continue }
+            kept.push((steps[k].0, if kept.is_empty() { 1 } else { steps[k].1 }))
+        }
+        steps = kept
+    }
+    let over = [i for i in played if !steps.view_of().any({ x => x.0 == i })]
+    // The pad has one switch for all its borders: most of them decide.
+    let (soft, hard): (u64, u64) = (0, 0)
+    for k in 1..steps.len() { if zones_blend(zones, steps[k - 1].0, steps[k].0) { soft += 1 } else { hard += 1 } }
+    LivePad { blend: soft > 0 && soft >= hard, steps, covered, over }
+}
+
+// The zone that is loudest at a strength. Of equals the one with fewer strengths, so that the other is still heard beside it.
+priv fn loudest_zone(zones: [ableton.Zone], picks: [u64], strength: u32) -> u64 {
+    let best = NO_LIVE_ZONE
+    let most = 0.0
+    for i in picks {
+        let z: view ableton.Zone = zones[i]
+        if strength < z.soft || strength > z.loud { continue }
+        let level = z.gain * z.key_fade.level(z.low_key.to_f64()) * z.velocity_fade.level(strength.to_f64())
+        if best == NO_LIVE_ZONE || level > most || level == most && z.loud - z.soft < zones[best].loud - zones[best].soft {
+            best = i
+            most = level
+        }
+    }
+    best
+}
+
+// Whether two zones sound together while one of them gets quieter towards the other.
+priv fn zones_blend(zones: [ableton.Zone], below: u64, above: u64) -> bool {
+    if below == NO_LIVE_ZONE || above == NO_LIVE_ZONE { return false }
+    let (a, b): (view ableton.Zone, view ableton.Zone) = (zones[below], zones[above])
+    let (from, to) = (std.num.max(a.soft, b.soft), std.num.min(a.loud, b.loud))
+    from <= to && (a.velocity_fade.level(to.to_f64()) < 1.0 || b.velocity_fade.level(from.to_f64()) < 1.0)
+}
