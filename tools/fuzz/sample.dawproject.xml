@@ -75,9 +75,14 @@
           </Clips>
         </Clip>
       </Clips>
+      <Clips track="tr_1" timeUnit="seconds">
+        <Clip time="20.0" duration="2.0"><Audio id="audio_1" channels="1" sampleRate="44100" duration="4.0"><File path="audio/clap.wav"/></Audio></Clip>
+        <Clip time="22.0" duration="1.5" playStart="0.5" fadeInTime="-0.2" reference="audio_1"/>
+      </Clips>
       <Clips track="tr_2" timeUnit="beats">
+        <Clip time="8.0" duration="4.0" contentTimeUnit="beats" reference="notes_1"/>
         <Clip name="Chords" time="0.0" duration="4.0" contentTimeUnit="beats" playStart="0.0" playStop="4.0" enable="true">
-          <Notes timeUnit="beats">
+          <Notes id="notes_1" timeUnit="beats">
             <Note time="0.0" duration="2.0" channel="0" key="60" vel="0.75"/>
             <Note time="0.0" duration="2.0" channel="0" key="64" vel="0.65"/>
           </Notes>

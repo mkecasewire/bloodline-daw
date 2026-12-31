@@ -1,8 +1,8 @@
 /// Reads the bars of one part.
 namespace scoreread
 
-// How long a grace note is, in beats. They come before the beat, so that the notes they belong to stay in time.
-priv const GRACE: f64 = 0.125
+// The most notes of a chord that make room for grace notes after it.
+priv const MAX_CHORD: u64 = 64
 // How loud notes without a mark are, and how much an accent adds.
 priv const MIDDLE: f64 = 72.0
 priv const ACCENT: f64 = 16.0
@@ -56,16 +56,31 @@ struct Sound {
     to: bool = false
     // How far to move it if there is no time before the first beat.
     lead: f64 = 0.0
+    // The group of a grace note and its place there, from 1. For other notes the groups that they give time to, before and after them.
+    grace: u32 = 0
+    rank: u32 = 0
+    early: u32 = 0
+    tail: u32 = 0
     swings: bool = true
     program: Option<u8> = .None
     // Rolled upwards, or downwards below 0, and how much later that makes it.
     roll: i32 = 0
     late: f64 = 0.0
-    // How it is decorated, and the semitones to the notes above and below it.
-    ornament: Ornament = .None
+    // How it is decorated, and the semitones to the notes above and below it, which can have signs of their own.
+    ornament: ornaments.Kind = .None
     above: i32 = 2
     below: i32 = -2
+    signed_above: bool = false
+    signed_below: bool = false
+    // Its line or space, from 1, and its sign. The slide that begins here, from 1.
+    line: u64 = 0
+    alter: i32 = 0
+    slide: u32 = 0
 }
+
+// Grace notes that are played together, in time of the note after them, or of the one before if `late`.
+@derive(Copy)
+struct GraceGroup { count: u64, long: bool, late: bool }
 
 struct PartBar {
     sounds: Vec<Sound> = []
@@ -75,6 +90,7 @@ struct PartBar {
     levels: Vec<(f64, f64)> = []
     accents: Vec<f64> = []
     wedges: Vec<Wedge> = []
+    graces: Vec<GraceGroup> = []
 }
 
 @derive(Copy, Eq)
@@ -96,6 +112,16 @@ struct PartReader {
     at: f64 = 0.0
     last: f64 = 0.0
     graces: Vec<(u64, Sound)> = []
+    group: GraceGroup = GraceGroup { count: 0, long: false, late: false }
+    // The group before the note or chord that is being read, and a tremolo, which is written on the first note of a chord.
+    led: u32 = 0
+    trembles: ornaments.Kind = .None
+    // Where the slides of the part lead, and those that have no end yet, by their number.
+    slides: Vec<Option<u8>> = []
+    sliding: [u32; 17] = [0; 17]
+    // Whether to leave all ornaments out, and how many there are.
+    plain: bool = false
+    found: u64 = 0
 }
 
 priv fn PartReader.beats(r: PartReader, d: Doc, n: u32) -> f64 fails { Refused } {
@@ -122,10 +148,10 @@ fn PartReader.bar(mut r: PartReader, d: Doc, n: u32, mut bar: Bar, mut lost: Los
         if d.is(c, "note") {
             r.note(d, c, mut bar, mut out, mut lost)?
         } else if d.is(c, "backup") {
-            r.place_graces(mut out)
+            r.place_graces(mut out, false)
             r.move_to(r.at - r.beats(d, c)?)?
         } else if d.is(c, "forward") {
-            r.place_graces(mut out)
+            r.place_graces(mut out, false)
             r.move_to(r.at + r.beats(d, c)?)?
         } else if d.is(c, "attributes") {
             r.attributes(d, c, mut bar)
@@ -143,9 +169,10 @@ fn PartReader.bar(mut r: PartReader, d: Doc, n: u32, mut bar: Bar, mut lost: Los
         end = std.f64.max(end, r.at)
         c = d.next(c)
     }
-    r.place_graces(mut out)
+    r.place_graces(mut out, false)
     bar.length = std.f64.max(bar.length, end)
     out.sounds.sort_by { a, b => by_beat(a.at, b.at).then(a.pitch.cmp(b.pitch)) }
+    follow_signs(mut out.sounds)
     out.pedals.sort_by { a, b => by_beat(a.0, b.0) }
     if !out.pedals.is_empty() { r.pedal = out.pedals[out.pedals.len() - 1].1 }
     out
@@ -155,13 +182,23 @@ priv fn by_beat(a: f64, b: f64) -> Ordering {
     if a < b { .Less } else if a > b { .Greater } else { .Equal }
 }
 
-// Puts the grace notes that wait before the current place.
-priv fn PartReader.place_graces(mut r: PartReader, mut out: PartBar) {
+// Makes a group of the grace notes that wait. They belong to the note that begins here, or else to the one that ends here.
+priv fn PartReader.place_graces(mut r: PartReader, mut out: PartBar, note: bool) {
+    r.led = 0
     if r.graces.is_empty() { return }
-    let count = r.graces[r.graces.len() - 1].0 + 1
-    let step = std.f64.min(GRACE, 1.0 / count.to_f64())
-    let lead = step * count.to_f64()
-    for (i, s) in r.graces { out.sounds.push(Sound { at: r.at - lead + step * i.to_f64(), length: step, lead, ..s }) }
+    let late = r.group.late || !note
+    out.graces.push(GraceGroup { count: r.graces[r.graces.len() - 1].0 + 1, long: r.group.long, late })
+    let group = out.graces.len().to_u32()
+    if late {
+        let i = out.sounds.len()
+        let from = std.u64.saturating_sub(i, MAX_CHORD)
+        while i > from && out.sounds[i - 1].at == r.last {
+            i -= 1
+            let s = out.sounds[i]
+            if s.grace == 0 && !s.to && (s.at + s.length - r.at).abs() < NEAR { out.sounds[i].tail = group }
+        }
+    } else { r.led = group }
+    for (i, s) in r.graces { out.sounds.push(Sound { at: r.at, grace: group, rank: (i + 1).to_u32(), ..s }) }
     r.graces.clear()
 }
 
@@ -216,25 +253,33 @@ priv fn PartReader.note(mut r: PartReader, d: Doc, n: u32, mut bar: Bar, mut out
     let length = r.beats(d, n)?
     let (chord, grace, cue) = (d.has(n, "chord"), d.has(n, "grace"), d.has(n, "cue"))
     if !chord {
-        if !grace { r.place_graces(mut out) }
-        r.last = r.at
-        if !grace { r.move_to(r.at + length)? }
+        if !grace { r.place_graces(mut out, length > 0.0 && !cue && !d.has(n, "rest")) }
+        if !grace { r.last = r.at; r.move_to(r.at + length)? }
     }
     let marks = d.find(n, "notations")
     if marks != 0 {
-        if d.has(marks, "slide") || d.has(marks, "glissando") { lost.slides += 1 }
         if d.has(marks, "fermata") && !chord && !grace && length > 0.0 { bar.holds.push((r.last, r.at)) }
     }
     for l in d.all(n, "lyric") { r.sing(d, l) }
     if d.has(n, "rest") { return }
     if cue || d.has(n, "grace/cue") { lost.cues += 1; return }
     if length <= 0.0 && !grace { return }
+    if grace {
+        r.found += 1
+        if r.plain { lost.graces += 1; return }
+    }
 
     let id = d.attr(d.find(n, "instrument"), "id")
     let sound = r.instruments.find_index({ i => i.id == id }) ?? 0
     let program = r.instruments[sound].program
     let signs = d.find(marks, "ornaments")
-    let (ornament, above, below) = (if signs == 0 { Ornament.None } else { ornament_of(d, signs) }, 2i32, -2i32)
+    let (ornament, above, below) = (if signs == 0 { ornaments.Kind.None } else { ornament_of(d, signs) }, 2i32, -2i32)
+    if ornament != .None {
+        r.found += 1
+        if r.plain { ornament = .None }
+    }
+    if chord && ornament == .None { ornament = r.trembles } else { r.trembles = if ornament is .Tremolo { .. } { ornament } else { .None } }
+    let (line, own, signed_above, signed_below) = (0u64, 0i32, false, false)
     let free = d.find(n, "unpitched")
     let pitch = if free != 0 {
         let own = r.instruments[sound].key
@@ -243,7 +288,7 @@ priv fn PartReader.note(mut r: PartReader, d: Doc, n: u32, mut bar: Bar, mut out
             lost.drums += 1
             return
         }
-        ornament = .None
+        if !(ornament is .Tremolo { .. }) { ornament = .None }
         key
     } else {
         let at = d.find(n, "pitch")
@@ -253,11 +298,16 @@ priv fn PartReader.note(mut r: PartReader, d: Doc, n: u32, mut bar: Bar, mut out
         let exact = 12.0 * ((d.num(at, "octave") ?? 4.0) + 1.0) + step.to_f64() + alter + r.transpose
         if std.f64.round(exact) < 0.0 || std.f64.round(exact) > 127.0 { lost.range += 1; return }
         if std.f64.round(exact) != exact { lost.microtones += 1 }
+        let letter = "CDEFGAB".find(d.text(at, "step")) ?? 0
+        own = std.f64.clamp(std.f64.round(alter), -2.0, 2.0).to_i32()
+        let octave = d.num(at, "octave") ?? 4.0
+        if octave >= 0.0 && octave < (LINES / 7 - 1).to_f64() { line = octave.to_u64() * 7 + letter + 1 }
         if ornament != .None {
-            let letter = "CDEFGAB".find(d.text(at, "step")) ?? 0
-            let own = std.f64.clamp(std.f64.round(alter), -2.0, 2.0).to_i32()
-            above = neighbour(letter.to_i32(), own, r.fifths, true, ornament_sign(d, signs, false))
-            below = neighbour(letter.to_i32(), own, r.fifths, false, ornament_sign(d, signs, true))
+            let (over, under) = (ornament_sign(d, signs, false), ornament_sign(d, signs, true))
+            signed_above = over.is_some()
+            signed_below = under.is_some()
+            above = neighbour(letter.to_i32(), own, r.fifths, true, over)
+            below = neighbour(letter.to_i32(), own, r.fifths, false, under)
         }
         std.f64.round(exact).to_u8()
     }
@@ -265,7 +315,8 @@ priv fn PartReader.note(mut r: PartReader, d: Doc, n: u32, mut bar: Bar, mut out
     if signs != 0 && ornament == .None && !(d.has(signs, "wavy-line") && !d.has(signs, "tremolo")) { lost.ornaments += 1 }
     let rolled = d.find(marks, "arpeggiate")
     let roll = if rolled == 0 || grace { 0 } else if d.attr(rolled, "direction") == "down" { -1 } else { 1 }
-    let s = Sound { at: r.last, length, pitch, program, swings: !d.has(n, "time-modification"), roll, ornament, above, below }
+    let s = Sound { at: r.last, length, pitch, program, swings: !d.has(n, "time-modification"), roll, early: r.led, ornament, above, below, signed_above, signed_below, line, alter: own }
+    if marks != 0 { s.slide = r.slide(d, marks, pitch, grace || free != 0, mut lost) }
     for path in ["tie", "notations/tied"] {
         let up = path.split("/")
         let parent = if up.len() > 1 { marks } else { n }
@@ -281,8 +332,39 @@ priv fn PartReader.note(mut r: PartReader, d: Doc, n: u32, mut bar: Bar, mut out
     }
     if number(d.attr(n, "dynamics")) is .Some(x) && x > 0.0 { s.velocity = std.f64.clamp(x * 0.9, 1.0, 127.0) }
     if !grace { out.sounds.push(s); return }
+    let sign = d.find(n, "grace")
+    let late = !d.attr(sign, "steal-time-previous").is_empty()
+    if late != r.group.late { r.place_graces(mut out, true); s.early = 0 }
+    let long = !late && d.attr(sign, "slash") != "yes" && !(["16th", "32nd", "64th"].any({ x => d.text(n, "type") == x }))
+    r.group = GraceGroup { count: 0, long, late }
     let index = if r.graces.is_empty() { 0 } else { r.graces[r.graces.len() - 1].0 + if chord { 0u64 } else { 1 } }
-    r.graces.push((index, Sound { from: false, to: false, swings: false, ornament: .None, ..s }))
+    r.graces.push((index, Sound { from: false, to: false, swings: false, ornament: .None, early: 0, ..s }))
+}
+
+// Ends and begins the slides at a note. Returns the one that begins here, from 1. Those of drums and grace notes are not played.
+priv fn PartReader.slide(mut r: PartReader, d: Doc, marks: u32, pitch: u8, never: bool, mut lost: Lost) -> u32 {
+    let out: u32 = 0
+    for way in ["stop", "start"] {
+        for kind in ["slide", "glissando"] {
+            for c in d.all(marks, kind) {
+                let type = d.attr(c, "type")
+                if way == "start" && type != "start" && type != "stop" { lost.slides += 1 }
+                if type != way { continue }
+                let k = std.f64.clamp(number(d.attr(c, "number")) ?? 1.0, 1.0, 16.0).to_u64()
+                if way == "stop" {
+                    if r.sliding[k] > 0 { r.slides[(r.sliding[k] - 1).to_u64()] = .Some(pitch) }
+                    r.sliding[k] = 0
+                    continue
+                }
+                r.found += 1
+                if r.plain || never || out > 0 { lost.slides += 1; continue }
+                r.slides.push(.None)
+                out = r.slides.len().to_u32()
+                r.sliding[k] = out
+            }
+        }
+    }
+    out
 }
 
 // The drum that is usually written on a line, for files that do not say it.

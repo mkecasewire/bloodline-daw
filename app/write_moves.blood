@@ -119,6 +119,12 @@ pub fn Model.held_from(m: Model, of: session.Control) -> Option<f64> {
     .None
 }
 
+/// Where the hand has a control that is being written, without the lane that a trim adds it to.
+pub fn Model.hand_value(m: Model, of: session.Control) -> Option<f64> {
+    for h in m.moves.held { if h.of == of { return .Some(h.value) } }
+    .None
+}
+
 /// Whether any control is in the hand.
 pub fn Model.is_writing(m: Model) -> bool { m.moves.held.view_of().any({ h => !h.resting }) }
 

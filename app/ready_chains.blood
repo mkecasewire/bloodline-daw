@@ -6,7 +6,7 @@ priv const GROUPS_W: f64 = 84.0
 priv const READY_ROW_H: f64 = 38.0
 priv const READY_HEAD_H: f64 = 26.0
 // As many rows as the largest group has, so that the list keeps its size.
-priv const READY_ROWS: f64 = 6.0
+priv const READY_ROWS: f64 = 8.0
 priv const READY_H: f64 = READY_HEAD_H + READY_ROWS * READY_ROW_H
 // Fewer own chains at a time than in other lists, because the ready ones stand below them.
 priv const OWN_ROWS: u64 = 5
@@ -52,10 +52,12 @@ priv fn Model.put_chain(mut m: Model, index: u32, replace: bool) {
     let first = 0u32
     let ok = true
     if replace { for x in m.sound_effects(d.track) { ok = ok && (x.branch != 0 || m.song.remove_device(x.id)) } }
+    let split = 0u32
     for e in c.effects {
-        let made: Option<u32> = if ok { add_saved(mut m, d.track, ready_device(e), session.MAX_EFFECTS) } else { .None }
+        let made: Option<u32> = if !ok { .None } else if e.branch == 0 { add_saved(mut m, d.track, ready_device(e), session.MAX_EFFECTS) } else { add_in_branch(mut m, d.track, split, e) }
         let .Some(id) = made else { ok = false; break }
         if first == 0 { first = id }
+        if e.kind == catalog.SPLIT { split = id }
     }
     if !ok {
         m.song.cancel()
@@ -67,12 +69,18 @@ priv fn Model.put_chain(mut m: Model, index: u32, replace: bool) {
     m.pick_device(first)
 }
 
-priv fn ready_device(e: catalog.ChainEffect) -> session.Device { session.Device { id: 0, kind: e.kind, on: true, params: e.values.clone() } }
+// Puts an effect at the end of its branch of a Split.
+priv fn add_in_branch(mut m: Model, track: u32, split: u32, e: catalog.ChainEffect) -> Option<u32> {
+    let id = m.song.add_to_branch(split, e.branch, e.kind)?
+    if fill_device(mut m, track, id, ready_device(e), []) { .Some(id) } else { .None }
+}
+
+priv fn ready_device(e: catalog.ChainEffect) -> session.Device { session.Device { id: 0, kind: e.kind, on: true, params: e.values.clone(), branch: e.branch } }
 
 // Whether these effects are this chain, unchanged.
 priv fn is_chain(devices: [session.Device], c: catalog.Chain) -> bool {
     if devices.len() != c.effects.len() { return false }
-    for i in 0..devices.len() { if !devices[i].on || devices[i].kind != c.effects[i].kind || devices[i].params != c.effects[i].values { return false } }
+    for i in 0..devices.len() { if !devices[i].on || devices[i].kind != c.effects[i].kind || devices[i].branch != c.effects[i].branch || devices[i].params != c.effects[i].values { return false } }
     true
 }
 

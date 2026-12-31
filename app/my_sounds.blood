@@ -371,7 +371,7 @@ fn Model.save_sound(mut m: Model, name: str, chain: bool, over: u32) {
 // Using
 
 // Gives a device the settings of a saved one. Only what differs is changed, because every change copies the project.
-priv fn fill_device(mut m: Model, track: u32, id: u32, from: session.Device, pairs: [(u32, u32)]) -> bool {
+fn fill_device(mut m: Model, track: u32, id: u32, from: session.Device, pairs: [(u32, u32)]) -> bool {
     let .Some(found) = m.song.device(id) else { return false }
     let old = found.to_owned()
     if old.params.len() != from.params.len() || old.samples.len() != from.samples.len() { return false }

@@ -139,7 +139,7 @@ pub fn Model.sounding_keys(m: Model) -> [bool; 128] {
     if !m.clock.playing || m.playing(t.id).now != 0.0 || !p.audible(t) { return out }
     let beat = m.playhead()
     for c in p.clips {
-        if c.track != t.id || beat < c.start || beat >= c.start + c.dur { continue }
+        if c.track != t.id || c.mute.is_some() || beat < c.start || beat >= c.start + c.dur { continue }
         let at = beat - c.start + c.offset
         for n in m.song.clip_notes(c.id) ?? [] {
             if !n.mute && n.start <= at && at < n.start + n.length && n.pitch >= 0 && n.pitch < 128 { out[n.pitch.to_u64()] = true }
