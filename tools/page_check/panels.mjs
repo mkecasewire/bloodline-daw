@@ -187,6 +187,8 @@ export const PANELS = [
   { name: 'sidechain', open: [audio, 'Add effect: Compressor', 'Sidechain: listen to another track…'], after: [undo] },
   { name: 'effect Which notes', open: [notes, 'Add effect on notes: Which notes'], after: [undo] },
   panel('sampled copy', notes, 'Make a sampled copy of the instrument…'),
+  { name: 'tune in ABC notation', open: [{ drop: fileURLToPath(new URL('../fuzz/sample.abc', import.meta.url)) }, { click: 'The Lantern Jig' }], after: [] },
+  { name: 'paste a tune', open: ['Paste a tune in ABC notation…'], after: [] },
   { name: 'tracker module', open: [{ drop: fileURLToPath(new URL('../fuzz/sample.xm', import.meta.url)) }], after: [] },
   { name: 'effect Human touch', open: [notes, 'Add effect on notes: Human touch'], after: [undo] },
   { name: 'effect Step pattern', open: [notes, 'Add effect on notes: Step pattern'], after: [undo] },

@@ -138,6 +138,7 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Import MIDI", msg: .ImportMidi },
         Command { name: "Export for Ableton Live…", msg: .ExportAct { act: .Ableton } },
         Command { name: "Import sheet music…", msg: .Score { msg: .Choose } },
+        Command { name: "Paste a tune in ABC notation…", msg: .Abc { msg: .Paste } },
         Command { name: "Import Guitar Pro…", msg: .ImportGuitarPro },
         Command { name: "Import from Ableton…", msg: .OpenLiveSet },
         Command { name: "Look through Ableton sets…", msg: .LiveSets { msg: .Open } },
