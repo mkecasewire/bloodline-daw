@@ -50,7 +50,7 @@ pub enum FingerKey { Edit, Shift, Ctrl, Alt, Files }
 /// Whether there is only room for the view for listening.
 pub fn Model.reduced(m: Model) -> bool { m.w > 0.0 && m.w < REDUCED_W }
 
-priv fn Model.folds_files(m: Model) -> bool { m.w < WIDE_W && !m.launch.open && !m.fingers.files }
+fn Model.folds_files(m: Model) -> bool { m.w < WIDE_W && !m.launch.open && !m.fingers.files }
 
 /// The width of the files, or of the strip that opens them.
 pub fn Model.files_w(m: Model) -> f64 { if m.reduced() { 0.0 } else if m.folds_files() { RAIL_W } else { FILES_W } }
