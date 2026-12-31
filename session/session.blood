@@ -89,6 +89,9 @@ pub struct Track {
     /// The track whose notes it plays besides its own.
     @std.Json(omit_empty)
     pub layer: Option<Layer> = .None
+    /// A separate stereo output of an instrument, by device id and bus number (1 to 7).
+    @std.Json(omit_empty)
+    pub output: Option<OutputPair> = .None
 }
 
 /// A piece of a sample, or a window on a list of notes, on a track. `start` is in beats; `offset`, `dur` and the fades
@@ -498,7 +501,7 @@ priv fn new_material(mut s: Session) {
 }
 
 priv fn same_routes(a: Track, b: Track) -> bool {
-    if a.id != b.id || a.kind != b.kind || a.group != b.group || a.sends.len() != b.sends.len() || a.delay != b.delay || a.layer != b.layer { return false }
+    if a.id != b.id || a.kind != b.kind || a.group != b.group || a.sends.len() != b.sends.len() || a.delay != b.delay || a.layer != b.layer || a.output != b.output { return false }
     for i in 0..a.sends.len() {
         if a.sends[i].id != b.sends[i].id || a.sends[i].to != b.sends[i].to || a.sends[i].before != b.sends[i].before { return false }
     }
@@ -522,6 +525,7 @@ priv fn finish(mut s: Session, move before: Project) -> bool {
     if locked { s.refused = true }
     prune_keys(mut s.p)
     prune_layers(mut s.p)
+    prune_outputs(mut s.p)
     check_keys(mut s.p)
     if locked || s.p.tracks.len() > MAX_TRACKS || s.p.clips.len() > MAX_CLIPS || send_count(s.p) > MAX_SENDS
         || device_count(s.p) > MAX_DEVICES || motion_count(s.p) > MAX_MOTIONS || plugin_text(s.texts, s.p) > MAX_PLUGIN_TEXT

@@ -1257,3 +1257,41 @@ test('tempo changes go to a companion that knows them, and are said to be missin
     assert.equal(log.reports.length, sides ? 0 : 1)
   }
 })
+
+test('plugin output pairs share latency and go away with their tracks', async () => {
+  const rows = [{ device: 5, instrument: true, words: song([[0.1, 0.5, 36, 0.5]]), outputs: [{ id: 12, pair: 2 }, { id: 17, pair: 7 }] }]
+  const { tracks, log, heard } = rig({ rows })
+  const companion = fakeKeys(100)
+  const { open, process } = companion
+  companion.open = async (...args) => ({ ...await open(...args), outputs: Array.from({ length: 8 }, (_, i) => 'Drum ' + i) })
+  companion.process = async (id, request) => {
+    const sound = await process(id, request)
+    if (request.pairs === 1) return sound
+    assert.equal(request.pairs, 8)
+    return { ...sound, outputs: Array.from({ length: 8 }, (_, i) => [sound.left, sound.right].map((x) => x.map((v) => v * (i + 1)))) }
+  }
+  tracks.use(companion, list)
+  tracks.sync()
+  await tracks.settled()
+  close(heard(5)[800] - noise[800], 0.5)
+  close(heard(12)[799], 0)
+  close(heard(12)[800], 1.5)
+  close(heard(17)[800], 4)
+  rows[0].outputs = []
+  tracks.sync()
+  await tracks.settled()
+  assert.deepEqual([...log.sounds.keys()], [5])
+})
+
+test('plugin output pairs on an older companion explain stereo fallback once', async () => {
+  const rows = [{ device: 5, instrument: true, words: song([[0.1, 0.5, 36, 0.5]]), outputs: [{ id: 12, pair: 2 }] }]
+  const { tracks, log, heard } = rig({ rows })
+  tracks.use(fakeKeys(), list)
+  tracks.sync()
+  await tracks.settled()
+  tracks.sync()
+  await tracks.settled()
+  assert.equal(log.reports.filter((message) => message.includes('first stereo pair')).length, 1)
+  close(heard(5)[800] - noise[800], 0.5)
+  assert.equal(heard(12), undefined)
+})

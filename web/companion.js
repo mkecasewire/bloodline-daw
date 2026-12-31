@@ -8,7 +8,7 @@ const HEAD = 48
 const NOTE = 16
 // Bytes of a file in one answer.
 const PART = 256 * 1024
-const [AUDIO, STATE, VST2_STATE, SIDE_AUDIO] = [1, 2, 3, 5]
+const [AUDIO, STATE, VST2_STATE, SIDE_AUDIO, PAIR_AUDIO] = [1, 2, 3, 5, 6]
 // Parts of a file on their way at once.
 const PARTS = 4
 const GONE = 'The companion app has stopped.'
@@ -221,12 +221,13 @@ export async function connectCompanion({ key, onEvent = () => {}, onClose = () =
      * `{ at, setting, value }`, one setting after the other, with straight lines between them. `side` has the two channels
      * for the second input, which gets silence without it.
      */
-    async process(plugin, { left, right, side, at, bpm, beatsPerBar, notes = [], moves = [] }) {
+    async process(plugin, { left, right, side, at, bpm, beatsPerBar, notes = [], moves = [], pairs = 1 }) {
+      if (!Number.isInteger(pairs) || pairs < 1 || pairs > 8 || (pairs > 1 && side)) throw Error('Invalid plugin output count.')
       const frames = left.length
       const channels = side ? [left, right, ...side] : [left, right]
       const after = HEAD + frames * 4 * channels.length
       const data = await send((re) => {
-        const view = message(side ? SIDE_AUDIO : AUDIO, re, plugin, after - HEAD + (notes.length + moves.length) * NOTE)
+        const view = message(pairs > 1 ? PAIR_AUDIO : side ? SIDE_AUDIO : AUDIO, re, plugin, after - HEAD + (notes.length + moves.length) * NOTE)
         view.setUint32(12, frames, true)
         view.setFloat64(16, at, true)
         view.setFloat64(24, bpm, true)
@@ -248,7 +249,14 @@ export async function connectCompanion({ key, onEvent = () => {}, onClose = () =
         }
         return view.buffer
       }, plugin)
+      const header = new DataView(data)
+      if (data.byteLength !== HEAD + frames * pairs * 8 ||
+        (pairs > 1 && (header.getUint32(0, true) !== PAIR_AUDIO || header.getUint32(44, true) !== pairs || header.getUint32(12, true) !== frames))) {
+        throw Error('Unexpected plugin output layout.')
+      }
+      const pair = (bus) => [0, 1].map((side) => new Float32Array(data, HEAD + (bus * 2 + side) * frames * 4, frames))
       return {
+        ...(pairs > 1 ? { outputs: Array.from({ length: pairs }, (_, i) => pair(i)) } : {}),
         left: new Float32Array(data, HEAD, frames),
         right: new Float32Array(data, HEAD + frames * 4, frames),
         count: new DataView(data).getUint32(40, true),

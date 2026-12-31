@@ -166,7 +166,7 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
   const framesOf = (track) => Math.ceil((track.end + TAIL_S) * audio.sampleRate())
   /** Whether a track needs a sound of its own first, rather than changes in the one it has. */
   const needsNew = (track) =>
-    !track.sound || track.sound.device !== track.stages.at(-1)?.device || track.sound.channels[0].length < framesOf(track)
+    !track.sound || track.sound.routes !== track.routes || track.sound.device !== track.stages.at(-1)?.device || track.sound.channels[0].length < framesOf(track)
 
   /** Whether a plugin gets the sound of the track that it listens to. */
   const hears = (stage) => !!stage.side && usable(stage) && stage.listening
@@ -174,7 +174,7 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
   /** The tracks whose sounds go into a track, those inside a group or all for the main track, or into what its plugins listen to. */
   function before(track) {
     const ids = new Set(track.stages.flatMap((stage) => [...stage.sounds, ...(stage.side?.sounds ?? [])]))
-    return [...tracks.values()].filter((other) => other !== track && other.sound && ids.has(other.sound.id))
+    return [...tracks.values()].filter((other) => other !== track && other.sound && (ids.has(other.sound.id) || other.sound.outputs?.some((pair) => ids.has(pair.id))))
   }
 
   const shows = (track) => track.stages.some((stage) => stage.shown)
@@ -539,6 +539,7 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
 
   /** Uses the stored result of a track. False if there is none that fits. */
   async function recall(track) {
+    if (track.routes) return false
     const key = await keyOf(track)
     const found = key && (await kept.get(key))
     if (!found || track.gone || again) return false
@@ -556,6 +557,7 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
 
   /** Stores the result of a track, unless it changes again or a plugin failed. */
   async function store(track) {
+    if (track.routes) return
     if (track.gone || track.dirty || track.behind || batch.includes(track) || !track.sound || !track.stages.every((stage) => stage.status === STATUS.ready || stage.status === STATUS.missing)) return
     // What a hand is writing is not in the project yet.
     if (track.stages.some((stage) => stage.written.size)) return
@@ -806,6 +808,14 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
         stage.wheeled = new Set()
         Object.assign(stage, { number: opened.plugin, latency: opened.latency, window: opened.window, takesSide: !!opened.side, listening: false, stale: !!app.state(stage.device) })
         if (stage.closed) return void companion.close(stage.number).catch(() => {})
+        if (stage.instrument) {
+          stage.names = Array.isArray(opened.outputs) ? opened.outputs.slice(0, 8).map((name, i) => String(name).trim() || `Output ${i + 1}`) : []
+          app.outputs?.(stage.device, stage.names)
+          if (stage.routes?.length && !stage.names.length && !stage.warned) {
+            report(`${stage.name}: this companion provides the first stereo pair only. Update it for separate outputs.`)
+            stage.warned = true
+          }
+        }
         if (companion.sides) app.listens(stage.device, stage.takesSide)
       } catch (error) {
         if (opened) companion?.close(opened.plugin).catch(() => {})
@@ -993,6 +1003,12 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
       const room = Math.ceil(frames / (ROOM_S * rate)) * ROOM_S * rate
       const device = track.stages.at(-1).device
       const sound = fresh ? { id: ++lastSound, device, rate, channels: [new Float32Array(room), new Float32Array(room)] } : track.sound
+      if (fresh && track.routes) {
+        sound.routes = track.routes
+        const instrument = track.stages[0]
+        sound.outputs = instrument.routes.filter(([, pair]) => pair < instrument.names?.length && usable(instrument)).map(([target, pair]) =>
+          ({ id: ++lastSound, device: target, pair, rate, channels: [new Float32Array(room), new Float32Array(room)] }))
+      }
       parts.push({ track, sound, frames, chain: [...track.stages] })
       await blame(track, async () => {
         for (const [place, stage] of track.stages.entries()) await ready(stage, place, frames)
@@ -1011,8 +1027,20 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
       if (fresh) await audio.provide(sound.id)
       if (track.gone) continue
       app.sound(sound.device, sound.id, sound.seconds)
+      for (const output of sound.outputs ?? []) {
+        if (fresh) await audio.provide(output.id)
+        if (track.gone) break
+        let tail = frames
+        while (tail && Math.abs(output.channels[0][tail - 1]) <= SILENCE && Math.abs(output.channels[1][tail - 1]) <= SILENCE) tail--
+        output.seconds = Math.max(track.end, tail / rate)
+        app.sound(output.device, output.id, output.seconds)
+      }
       const before = old.get(track)
       if (fresh && before) {
+        for (const output of before.outputs ?? []) {
+          if (!sound.outputs?.some((next) => next.device === output.device)) app.sound(output.device, 0, 0)
+          later(() => audio.dropSample(output.id), 1000)
+        }
         if (before.device !== sound.device) app.sound(before.device, 0, 0)
         // The plan that no longer needs it is on its way.
         later(() => audio.dropSample(before.id), 1000)
@@ -1127,7 +1155,17 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
         const notes = stage.instrument ? presses(stage, at, first.length) : []
         const moves = [...movesIn(movesOf(stage), at, first.length, sound.rate), ...(companion.sides ? clockIn(stage.clock, at, first.length, sound.rate) : [])]
         const side = hears(stage) ? listen(stage.side, first.length) : undefined
-        const { left, right } = await companion.process(stage.number, { left: first, right: second, side, at, bpm, beatsPerBar, notes, moves })
+        const pairs = stage.instrument && sound.outputs?.length ? stage.names.length : 1
+        const { left, right, outputs } = await companion.process(stage.number, { left: first, right: second, side, at, bpm, beatsPerBar, notes, moves, pairs })
+        if (outputs && !track.live && !track.gone && !part.dropped) {
+          // Tap each bus at the instrument, before any inserts on its first pair.
+          const start = at - stage.latency
+          const from = Math.max(part.from, start)
+          const until = Math.min(to, start + first.length)
+          if (from < until) for (const output of sound.outputs) {
+            write({ ...part, sound: output }, from, outputs[output.pair].map((channel) => channel.slice(from - start, until - start)))
+          }
+        }
         // Its plugins now belong to the hand.
         if (track.live) return
         sides = stage.instrument ? mixDry(stage, sides, [left, right]) : [left, right]
@@ -1271,6 +1309,10 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
     const { sound } = track
     track.sound = null
     if (!sound) return
+    for (const output of sound.outputs ?? []) {
+      app.sound(output.device, 0, 0)
+      later(() => audio.dropSample(output.id), 1000)
+    }
     app.sound(sound.device, 0, 0)
     later(() => audio.dropSample(sound.id), 1000)
   }
@@ -1341,6 +1383,7 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
         }
         // A frozen track has the plugin in its sound already, so only its launcher cells need it.
         stage.frozen = row.frozen
+        if (stage.instrument) stage.routes = (row.outputs ?? []).map(({ id, pair }) => [id, pair])
         changed ||= track.stages[place] !== stage
         const words = app.input(row.device)
         if (!sameWords(stage.words, words)) {
@@ -1373,6 +1416,9 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
         }
         return stage
       })
+      const routes = chain[0]?.routes?.length ? JSON.stringify(chain[0].routes) : undefined
+      if (track.routes !== routes) changed = true
+      track.routes = routes
       track.stages = chain
       if (laned) relane(track)
       track.level = list[0].level
@@ -1555,7 +1601,8 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
     },
 
     /** The processed sound of a track or a launcher cell by its id, as a sample. */
-    sample: (id) => [...tracks.values(), ...cells.values()].find((one) => one.sound?.id === id)?.sound,
+    sample: (id) => [...tracks.values(), ...cells.values()].find((one) => one.sound?.id === id)?.sound ??
+      [...tracks.values()].flatMap((one) => one.sound?.outputs ?? []).find((pair) => pair.id === id),
 
     /** Resolves once nothing is being processed. */
     async settled() {

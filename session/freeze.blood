@@ -38,7 +38,11 @@ pub fn Track.plays_frozen(t: Track, bpm: Tempo) -> bool { t.frozen is .Some(f) &
 // place of all of them, or else what the host made from plugins.
 priv fn stand_in(t: Track, bpm: Tempo, ready: Vec<Render>) -> Option<(Render, u64)> {
     if t.plays_frozen(bpm) && t.frozen is .Some(f) { return .Some((Render { device: 0, sample: f.sample, seconds: f.seconds }, track_devices(t).len())) }
-    render_of(track_devices(t), ready)
+    let made = render_of(track_devices(t), ready)
+    if made.is_none() && t.output.is_some() {
+        for r in ready { if r.device == t.id && r.cell == 0 { return .Some((r, 0)) } }
+    }
+    made
 }
 
 /// The tracks that `freeze` can turn into audio: the ordinary ones in a group, or the track itself, that have clips and a
@@ -73,7 +77,7 @@ priv fn with_awake(s: Session, move p: Project) -> Project {
     p
 }
 
-priv fn uses_devices(t: Track) -> bool { track_devices(t).view_of().any({ d => d.on }) }
+priv fn uses_devices(t: Track) -> bool { t.output.is_some() || track_devices(t).view_of().any({ d => d.on }) }
 
 /// The frozen tracks in a group, or the track itself if it is frozen.
 pub fn Session.frozen_tracks(s: Session, id: u32) -> Vec<u32> {
@@ -139,7 +143,7 @@ priv fn alone(p: Project, t: Track, move clips: Vec<Clip>, move effects: Vec<Dev
     made.clips = clips
     made.tracks = [Track {
         id: t.id, name: t.name.clone(), colour: 0, gain: 1.0, pan: 0.0, mute: false, solo: false
-        instrument: t.instrument.clone(), effects, lanes: [l.clone() for l in track_heard_lanes(t) if l.target != 0]
+        instrument: t.instrument.clone(), output: t.output, effects, lanes: [l.clone() for l in track_heard_lanes(t) if l.target != 0]
     }]
     prune_lanes(mut made)
     made

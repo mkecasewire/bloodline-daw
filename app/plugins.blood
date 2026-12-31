@@ -25,6 +25,8 @@ pub struct Vst {
     pub status: Map<u32, u32> = Map.new()
     /// Whether a plugin has a second input, for those that the companion opened.
     pub listens: Map<u32, bool> = Map.new()
+    pub outputs: Map<u32, Vec<str>> = Map.new()
+    pub choosing_output: u32 = 0
     pub lanes: PluginLanes = PluginLanes {}
     pub stands: Stands = Stands {}
 }
@@ -36,6 +38,8 @@ pub enum PluginMsg {
     Turn { forward: bool }
     Add { id: str }
     Window { device: u32 }
+    Outputs { device: u32 }
+    Separate { device: u32, pair: u32 }
     Resolve { device: u32 }
     /// Asks which setting to automate.
     Automate { device: u32 }
@@ -126,6 +130,20 @@ pub fn Model.on_plugin(mut m: Model, move msg: PluginMsg, mut cmds: ui.Cmds<Msg>
             }
         }
         .Window { device } => m.ask(PLUGIN_WINDOW, device.to_f64())
+        .Outputs { device } => {
+            let names = m.vst.outputs.get(device) ?? []
+            if names.len() < 2 {
+                m.notice = if names.is_empty() { "This companion delivers the first stereo pair only. Update it to use more outputs." } else { "This plugin has one stereo output." }
+            } else { m.vst.choosing_output = if m.vst.choosing_output == device { 0 } else { device } }
+        }
+        .Separate { device, pair } => {
+            let names = m.vst.outputs.get(device) ?? []
+            if pair == 0 || pair.to_u64() >= names.len() { return }
+            let name = names[pair.to_u64()].clone()
+            if m.song.add_plugin_output(device, pair, name).is_some() {
+                m.notice = "Added a track for $name. Delete the track to remove the route."
+            } else { m.notice = "That output already has a track, or there is no room for it." }
+        }
         .Automate { device } => m.choose_setting(device, mut cmds)
         .Lead { device, setting } => m.lead_setting(device, setting, mut cmds)
         .Stand { msg: asked } => m.on_stand(move asked, mut cmds)
@@ -216,6 +234,17 @@ pub fn draw_plugin(mut v: ui.View<Msg>, m: Model, x: session.Device) {
         let pad = ui.Insets { left: 12.0, top: 48.0, right: 0.0, bottom: 0.0 }
         v.row("buttons", ui.Box { w: .Fill, h: .Fill, gap: 8.0, pad }) { mut v =>
             if frozen { return }
+            if m.vst.choosing_output == device && m.plays(device) {
+                button(mut v, "done", "Done", .On, 58.0, 26.0, false, Msg.Plugin { msg: .Outputs { device } })
+                let names = m.vst.outputs.get(device) ?? []
+                let width = std.f64.clamp((m.w - FILES_W - 140.0) / std.f64.max(1.0, names.len().to_f64() - 1.0) - 8.0, 48.0, 124.0)
+                for i in 1..names.len() {
+                    let pair = i.to_u32()
+                    let here = m.song.project().tracks.view_of().any({ t => t.output == .Some(session.OutputPair { id: device, pair }) })
+                    button(mut v, "pair-$i", names[i], if here { .On } else { .Plain }, width, 26.0, here, Msg.Plugin { msg: .Separate { device, pair } })
+                }
+                return
+            }
             original_button(mut v, x)
             if m.is_lost(x) { button(mut v, "replace", "Replace…", if m.vst.known.is_empty() { .Plain } else { .On }, 90.0, 26.0, false, Msg.Plugin { msg: .Stand { msg: .Choose { device, all: true } } }) }
             if match_found {
@@ -225,6 +254,7 @@ pub fn draw_plugin(mut v: ui.View<Msg>, m: Model, x: session.Device) {
             } else if !unsupported && x.on && status != 3 {
                 button(mut v, "window", "Open its window", .On, 130.0, 26.0, false, Msg.Plugin { msg: .Window { device } })
                 if m.plugin_runs(device) {
+                    if m.plays(device) { button(mut v, "outputs", "Outputs…", .Plain, 92.0, 26.0, false, Msg.Plugin { msg: .Outputs { device } }) }
                     button(mut v, "automate", "Automate a setting…", .Plain, 150.0, 26.0, false, Msg.Plugin { msg: .Automate { device } })
                 }
             }
@@ -355,6 +385,19 @@ pub fn app_plugin_status(handle: u64, device: u32, status: u32) -> bool {
     defer { std.hot.box_put<State>(handle, move s) }
     if status > 6 || s.model.song.device(device).is_none() { return false }
     s.model.vst.status.insert(device, status)
+    s.model.stale = true
+    true
+}
+
+/// The companion's stereo pair names, starting with the main output. Empty from an older companion.
+@export("app_plugin_outputs")
+pub fn app_plugin_outputs(handle: u64, device: u32, json: [u8]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    if json.len() > 8192 || !s.model.plays(device) { return false }
+    let names = std.json.decode_bytes<Vec<str>>(json) catch { std.json.Bad { .. } => return false }
+    if names.len() > 8 { return false }
+    s.model.vst.outputs.insert(device, names)
     s.model.stale = true
     true
 }
