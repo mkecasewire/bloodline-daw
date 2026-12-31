@@ -126,13 +126,13 @@ export function songDetails(json, plan) {
 
 /**
  * The steady grid of a recording from the words of `beats_finish`: `{ bpm, beats, value, first, loose }`, with the second where its
- * first bar begins. `loose` says that its beats do not lie on such a grid.
+ * first bar begins. `loose` says that its beats do not lie on such a grid. `known` is the tempo that the recording is said to have.
  */
-export function gridOf([beats, count, ...rest], { rate, channels }) {
+export function gridOf([beats, count, ...rest], { rate, channels }, known = 0) {
   if (count < 8) throw Error('No beat was found in this file.')
   const times = rest.slice(0, count)
   const steps = times.slice(1).map((t, i) => t - times[i]).sort((a, b) => a - b)
-  const step = steps[steps.length >> 1]
+  const step = known ? 60 / known : steps[steps.length >> 1]
   // The number of each beat. Some may be missing.
   const at = [0]
   for (let i = 1; i < count; i++) at.push(at[i - 1] + Math.max(1, Math.round((times[i] - times[i - 1]) / step)))
@@ -144,6 +144,8 @@ export function gridOf([beats, count, ...rest], { rate, channels }) {
   // Nearly all songs have a whole tempo, or half of one.
   const whole = Math.round(bpm * 2) / 2
   if (seconds * Math.abs(bpm - whole) / bpm < 0.03) bpm = whole
+  // A written tempo is often rounded. Only a long recording can be measured more exactly than that.
+  if (known && !(seconds >= 60 && Math.abs(bpm - known) <= 0.5)) bpm = known
   const beat = 60 / bpm
   let first = mean - middle * beat
   const loose = Math.sqrt(times.reduce((sum, t, i) => sum + (t - first - at[i] * beat) ** 2, 0) / count) > 0.025
@@ -319,8 +321,8 @@ export async function finishedFiles(engine, name, tracks, set, signal, report = 
   ]
 }
 
-/** Listens to a finished file in a worker and returns the words of `beats_finish`. */
-export function findBeats(sound, signal) {
+/** Listens to a finished file in a worker and returns the words of `beats_finish`. `tempo` is its own if that is known. */
+export function findBeats(sound, signal, tempo = 0) {
   const worker = new Worker(new URL('./beats-worker.js', import.meta.url), { type: 'module' })
   return new Promise((resolve, reject) => {
     signal.addEventListener('abort', () => reject(signal.reason), { once: true })
@@ -330,7 +332,7 @@ export function findBeats(sound, signal) {
       if (data.words) resolve(data.words)
     }
     worker.postMessage(sound)
-    worker.postMessage({ hints: [0, 0], turn: 0 })
+    worker.postMessage({ hints: [0, tempo ? 60 / tempo : 0], turn: 0 })
   }).finally(() => worker.terminate())
 }
 

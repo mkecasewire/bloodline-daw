@@ -4,6 +4,7 @@ import { levelSpeech } from './chapters.js'
 import { encode } from './encode.js'
 import { Engine } from './engine.js'
 import { aiffTags, flacTags, join, wavTags } from './file-tags.js'
+import { kWeighting } from './k-weighting.js'
 import { TABLE_RATE } from './own-table.js'
 import { alloc, breathe, chunks, lend, mixPlan, placeLanes, planLanesEnd, planSamples, planSeconds, pull } from './wasm.js'
 import { aiffPlace, broadcast, toAiff, toFrame, wavHead, wavPlace } from './wav-place.js'
@@ -351,11 +352,14 @@ export async function resampleMix(mix, sourceRate, targetRate, options = {}) {
   return { blocks, frames: outFrames, peak }
 }
 
-/** Brings a mix that was calculated at a finer rate down to `targetRate` with `convert/`. Its overtones above half of that are gone. With `loop` its ends stay neighbours. */
+/**
+ * Brings a mix to `targetRate` with `convert/`. Overtones above half of that are gone. With `loop` its ends stay neighbours. Resolves to
+ * nothing if `convert/` does not take these rates or lengths.
+ */
 export async function bringDown(x, mix, sourceRate, targetRate, targetFrames, { loop = false, onProgress, signal } = {}) {
   const handle = loop ? x.bl_resample_loop_open(sourceRate, targetRate, BigInt(mix.frames), BigInt(targetFrames))
     : x.bl_resample_open(sourceRate, targetRate, BigInt(mix.frames), 2, 0)
-  if (!handle) throw Error(`The export cannot go from ${sourceRate} to ${targetRate} Hz`)
+  if (!handle) return
   const bytes = BLOCK * 4
   const memory = Array.from({ length: 4 }, () => alloc(x, bytes))
   const view = (i, length) => new Float32Array(x.memory.buffer, memory[i], length)
@@ -408,18 +412,26 @@ export async function bringDown(x, mix, sourceRate, targetRate, targetFrames, { 
 }
 
 /** A sample of one or two channels at another rate, made with `convert/`. */
-export async function sampleAtRate(x, { rate, channels }, targetRate) {
+export async function sampleAtRate(x, { rate, channels }, targetRate, signal) {
   const { length } = channels[0]
   const frames = Math.max(1, Math.round((length * targetRate) / rate))
-  const { blocks } = await bringDown(x, { frames: length, blocks: [[channels[0], channels[1] ?? channels[0]]] }, rate, targetRate, frames)
+  const made = await bringDown(x, { frames: length, blocks: [[channels[0], channels[1] ?? channels[0]]] }, rate, targetRate, frames, { signal })
+  if (!made) throw Error(`Sound cannot go from ${rate} to ${targetRate} Hz`)
   return {
     rate: targetRate,
     channels: channels.map((_, side) => {
       const whole = new Float32Array(frames)
-      blocks.forEach((block, i) => whole.set(block[side], i * BLOCK))
+      made.blocks.forEach((block, i) => whole.set(block[side], i * BLOCK))
       return whole
     }),
   }
+}
+
+/** `resampleChannels` with the filter of `convert/`, which is longer and quicker, where it takes these rates. `x` is an engine. */
+export async function convertChannels(x, channels, sourceRate, targetRate, signal) {
+  const taken = (rate) => rate >= 8000 && rate <= 192000
+  if (sourceRate === targetRate || sourceRate === TABLE_RATE || !taken(sourceRate) || !taken(targetRate)) return resampleChannels(channels, sourceRate, targetRate)
+  return (await sampleAtRate(x, { rate: sourceRate, channels: channels.slice(0, 2) }, targetRate, signal)).channels
 }
 
 /** Resamples raw sample channels (`Float32Array[]`) to `targetRate` with at most two channels. A table of waves stays as it is. */
@@ -464,48 +476,6 @@ export function exportGain(peak, { format = 'wav', bits = 24, normalize = false,
   }
   if (holdsFloats(format, bits)) return 1
   return 1 / Math.max(1, peak)
-}
-
-/** ITU-R BS.1770-4 K-weighting biquad coefficients at any sample rate in 8000..=192000 Hz. */
-function kWeighting(rate) {
-  let s1
-  if (rate === 48000) {
-    s1 = { b0: 1.53512485958697, b1: -2.69169618940638, b2: 1.19839281085285, a1: -1.69065929318241, a2: 0.73248077421585 }
-  } else {
-    const f0 = 1681.974450955533
-    const q = 0.7071752369554196
-    const k = Math.tan((Math.PI * f0) / rate)
-    const vh = 10 ** (3.999843853973347 / 20)
-    const vb = vh ** 0.4996667741545416
-    const a0 = 1 + k / q + k * k
-    s1 = {
-      b0: (vh + (vb * k) / q + k * k) / a0,
-      b1: (2 * (k * k - vh)) / a0,
-      b2: (vh - (vb * k) / q + k * k) / a0,
-      a1: (2 * (k * k - 1)) / a0,
-      a2: (1 - k / q + k * k) / a0,
-    }
-  }
-  let s2
-  if (rate === 48000) {
-    s2 = { b0: 1.0, b1: -2.0, b2: 1.0, a1: -1.99004745483398, a2: 0.99007225036621 }
-  } else {
-    const f0 = 38.13547087602444
-    const q = 0.5003270373238773
-    const kRef = Math.tan((Math.PI * f0) / 48000)
-    const a0Ref = 1 + kRef / q + kRef * kRef
-    const k = Math.tan((Math.PI * f0) / rate)
-    const a0 = 1 + k / q + k * k
-    const b0 = a0Ref / a0
-    s2 = {
-      b0,
-      b1: -2 * b0,
-      b2: b0,
-      a1: (2 * (k * k - 1)) / a0,
-      a2: (1 - k / q + k * k) / a0,
-    }
-  }
-  return { s1, s2 }
 }
 
 /** Measures output peak (linear and dBFS) and ITU-R BS.1770-4 integrated loudness (LUFS). */
@@ -980,7 +950,7 @@ export async function exportFiles({
         missing++
         continue
       }
-      const channels = resampleChannels(sample.channels, sample.rate, workRate)
+      const channels = await convertChannels(engine.x, sample.channels, sample.rate, workRate, signal)
       if (!engine.begin(id, channels.length, channels[0].length)) {
         throw Error(finer ? 'The project holds too much audio for a finer export. Turn Finer off.' : 'The project holds too much audio to export')
       }
@@ -1046,9 +1016,8 @@ export async function exportFiles({
         }
         const report = (p) => onProgress(0.5 + ((r + (i + p) / rendered.length) / rates.length) * 0.15, 'Resampling…')
         report(0)
-        made.push(finer
-          ? await bringDown(engine.x, mix, workRate, rate, targetFrames, { loop: foldTail, onProgress: report, signal })
-          : await resampleMix(mix, workRate, rate, { periodic: foldTail, targetFrames, onProgress: report, signal }))
+        made.push(await bringDown(engine.x, mix, workRate, rate, targetFrames, { loop: foldTail, onProgress: report, signal })
+          ?? await resampleMix(mix, workRate, rate, { periodic: foldTail, targetFrames, onProgress: report, signal }))
       }
       // One gain for all, or the parts of a song would not be as loud as in it.
       const peak = made.reduce((high, mix) => Math.max(high, mix.peak), settings.least_peak ?? 0)

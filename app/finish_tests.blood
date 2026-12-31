@@ -69,3 +69,43 @@ test "an empty song has nothing to finish, and a missed goal is told in plain wo
     let silent = [-120.0f64, -120.0, -120.0, -120.0, -120.0, -120.0, -14.0, -1.0, -1.0, 0.0]
     assert finish_words(silent).0 == "The song is silent, so there was nothing to work on."
 }
+
+test "the finished song is saved in a format of the export, with its details, and the export says what it leaves out" {
+    let r = opened()
+    r.m.set_export_formats(FORMAT_OPUS)
+    assert !r.m.finishing(4, [0.0], "Too early")
+    r.click_on(0, "Start")
+    assert r.m.finishing(3, DONE, "")
+    r.redraw()
+    assert r.controls("AAC").is_empty() && r.controls("320 kbps").is_empty()
+    r.click_on(0, "MP3")
+    r.click_on(0, "320 kbps")
+    // The details of the export, and back.
+    r.click_on(0, "Title, artist, picture\u{2026}")
+    r.m.export_ui.artist.set("Ada")
+    r.click_on(0, "Done")
+    assert r.m.menu is .Finish
+    r.click_on(0, "Save MP3")
+    assert r.m.effects[r.m.effects.len() - 1] == (150, 1.0)
+    let json = r.m.finished_file_json()
+    assert json.contains("\"format\":\"mp3\"") && json.contains("\"bitrate\":320000") && json.contains("\"artist\":\"Ada\"")
+    assert r.m.finishing(4, [1.0], "Over") && r.m.finish.saved == "Over" && r.m.finish.over
+    assert !r.m.finishing(4, [], "")
+    // Only MP3 has 320 kbit/s.
+    r.redraw()
+    r.click_on(0, "Opus")
+    assert r.m.finish.saved == "" && r.m.finished_file_json().contains("\"bitrate\":256000")
+    // The choice stays with the settings.
+    r.click_on(0, "Change settings")
+    assert r.m.finish.format is .Opus
+    r.click_on(0, "Close")
+    r.click_on(0, "Export\u{2026}")
+    r.click_on(0, "Finish for release\u{2026}")
+    assert r.m.menu is .Finish
+    // Another song was never finished.
+    r.click_on(0, "Close")
+    assert r.m.load(r.m.song.save())
+    r.redraw()
+    r.click_on(0, "Export\u{2026}")
+    assert r.controls("Finish for release\u{2026}").is_empty()
+}

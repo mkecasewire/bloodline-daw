@@ -4,6 +4,10 @@ namespace beats
 /// What it costs, in standard deviations, when a bar is cut short or a beat is added.
 priv const BROKEN_BAR: f64 = 8.0
 
+/// How far the first beats of three or six have to stand out before they count. Where all beats are alike the best score stays
+/// below one, and in a song that has such bars it is above four.
+priv const CLEAR_BAR: f64 = 2.0
+
 priv struct Bars { length: u32, place: Vec<u32> }
 
 // Chooses the bar length whose first beats stand out most from the rest.
@@ -28,6 +32,7 @@ priv fn find_bars(ear: Ear, found: Found, hints: Hints) -> Bars {
         for i in 0..place.len() { if place[i] == 0 { sum += accents[i]; firsts += 1.0 } }
         // Four in a bar is the usual answer when the others are no better.
         let score = sum / std.f64.sqrt(std.f64.max(firsts, 1.0)) * (if length == 4 { 1.1 } else { 1.0 })
+        if length != 4 && hints.beats_per_bar == 0 && score < CLEAR_BAR { continue }
         if score > best_score {
             best_score = score
             best = Bars { length, place: move place }

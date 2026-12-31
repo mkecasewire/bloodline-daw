@@ -1078,6 +1078,8 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
     }).finally(() => { swaps-- })
   }
 
+  // The version that has the song from before the last restore.
+  let left
   // Save the outgoing project, then replace the bytes and links together.
   async function restore(id, variant = false) {
     if (!writable) return false
@@ -1095,7 +1097,7 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
           next.versions[0].variant = true
           next.activeVariant = target.name
           remove(next, versions, [id], song)
-        } else keep(next, versions, song, current, time, match)
+        } else left = keep(next, versions, song, current, time, match)
         next.staged.clear()
         next.links = target.links
         next.snapshot = variant ? undefined : id
@@ -1757,6 +1759,9 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
     /** The number of the open song. */
     song: () => song,
 
+    /** Does `work`, which writes something beside the songs. If the disk is full, what can be made again gives way, as for a song. */
+    squeeze,
+
     /**
      * The songs, the last changed first: `{ id, name, changed, seconds, bytes }`. `search` adds what the search needs. It is the
      * build of the app, which tries songs again that another build could not read.
@@ -2085,6 +2090,11 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
       } catch (error) {
         throw Error(explain(error))
       }
+    }),
+    /** The version that leads back to the song as it was before the last `restoreVersion`. */
+    leftVersion: () => enqueue(() => {
+      const { time, name } = history?.versions.find((v) => v.id === left) ?? {}
+      return time && { time, name }
     }),
     restoreVersion: (id) => swap(() => id !== undefined && restore(id)),
     deleteVersion: (id) => enqueue(async () => {

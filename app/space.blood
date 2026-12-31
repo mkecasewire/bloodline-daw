@@ -4,11 +4,11 @@ namespace app;
 
 priv const SPACE: u32 = 254
 priv const SPACE_ROWS: u64 = 4
-priv const SPACE_H: f64 = 426.0
+priv const SPACE_H: f64 = 467.0
 
 /// What can be deleted. Its number is part of the request.
 @derive(Copy, Eq)
-pub enum Spare { Plugins, Unused, Versions, Stretched, Videos, Doubles }
+pub enum Spare { Plugins, Unused, Versions, Stretched, Videos, Doubles, Exports }
 
 /// What the panel and its commands ask for.
 @derive(Copy)
@@ -26,7 +26,7 @@ pub enum SpaceMsg {
 priv struct SpaceSong { id: u64, name: str, project: f64, steps: f64, recordings: f64, frozen: f64, unused: f64, stretched: f64, versions: f64, shared: f64, unnamed: u64, alike: u64 = 0 }
 
 @derive(std.Json)
-priv struct SpaceList { open: u64, writable: bool, note: str, plugins: f64, videos: f64, library: f64, shared: f64, other: f64, songs: Vec<SpaceSong> }
+priv struct SpaceList { open: u64, writable: bool, note: str, plugins: f64, videos: f64, library: f64, temporary: f64 = 0.0, shared: f64, other: f64, songs: Vec<SpaceSong> }
 
 /// What the panel shows.
 pub struct SpaceView {
@@ -65,8 +65,8 @@ pub fn Model.on_space(mut m: Model, msg: SpaceMsg) {
 }
 
 priv fn Model.make_room(mut m: Model, what: Spare) {
-    let of = if what is .Plugins | .Videos { 0u64 } else if m.space.song is .Some(id) { id } else { return }
-    let number: u64 = match what { .Plugins => 1, .Unused => 2, .Versions => 3, .Stretched => 4, .Videos => 5, .Doubles => 6 }
+    let of = if what is .Plugins | .Videos | .Exports { 0u64 } else if m.space.song is .Some(id) { id } else { return }
+    let number: u64 = match what { .Plugins => 1, .Unused => 2, .Versions => 3, .Stretched => 4, .Videos => 5, .Doubles => 6, .Exports => 7 }
     m.space.asking = .None
     m.space.busy = true
     m.ask(SPACE, (of * 8 + number).to_f64())
@@ -82,7 +82,7 @@ pub fn Model.show_space(mut m: Model, json: [u8]) -> bool {
     m.space.asking = .None
     if json.len() > 8388608 { return false }
     let list = std.json.decode_bytes<SpaceList>(json) catch { std.json.Bad { .. } => return false }
-    if !is_size(list.plugins) || !is_size(list.videos) || !is_size(list.library) || !is_size(list.shared) || !is_size(list.other) || list.note.len() > 512 { return false }
+    if !is_size(list.plugins) || !is_size(list.videos) || !is_size(list.library) || !is_size(list.temporary) || !is_size(list.shared) || !is_size(list.other) || list.note.len() > 512 { return false }
     for x in list.songs {
         if x.id == 0 || x.id > 1125899906842623 { return false }
         for bytes in [x.project, x.steps, x.recordings, x.frozen, x.unused, x.stretched, x.versions, x.shared] { if !is_size(bytes) { return false } }
@@ -137,6 +137,7 @@ priv fn space_question(what: Spare, unnamed: u64) -> (str, str) {
         .Unused => ("Remove recordings that no clip uses? What undo needs stays. You cannot undo this.", "Remove files")
         .Versions => ("Delete ${unnamed} earlier versions, with recordings only they use? You cannot undo this.", "Delete versions")
         .Videos => ("Delete the videos? After a reload, a song asks for its video file again.", "Delete")
+        .Exports => ("Remove these files? If you still download an export, let it finish first, here and in other tabs.", "Remove files")
         .Stretched | .Doubles => ("", "")
     }
 }
@@ -209,8 +210,13 @@ priv fn space_songs(mut v: ui.View<Msg>, state: SpaceView, list: SpaceList) {
                 if list.videos > 0.0 && !state.busy { button(mut v, "clear", "Delete…", .Plain, 86.0, 24.0, false, Msg.Space { msg: .Clear { what: .Videos } }) }
             }
         }
+        v.col("exports", ui.Box { w: .Fill, h: px(36.0) }) { mut v =>
+            space_row(mut v, "Temporary files of large exports", "They go with a later export, an hour or more after they were made.", .Some(list.temporary)) { mut v =>
+                if list.temporary > 0.0 && !state.busy { button(mut v, "clear", "Remove…", .Plain, 86.0, 24.0, false, Msg.Space { msg: .Clear { what: .Exports } }) }
+            }
+        }
         v.col("library", ui.Box { w: .Fill, h: px(36.0) }) { mut v =>
-            space_row(mut v, "Kept for all songs", "Own sounds and templates, reference songs, lists of folders.", .Some(list.library)) { mut _v => () }
+            space_row(mut v, "Kept for all songs", "Own sounds and templates, reference songs, up to 200 MB of exports.", .Some(list.library)) { mut _v => () }
         }
     }
 }
