@@ -26,6 +26,7 @@ pub struct Refused { pub reason: str }
 pub struct Session { pub set: reaper.Set, pub rights: Vec<str> }
 
 /// The MIDI files of the session, one after another in `bytes`, with the path and the length of each.
+@derive(Copy)
 pub struct MidiFiles { pub paths: [str], pub sizes: [u64], pub bytes: [u8] }
 
 priv fn refuse(reason: str) -> Refused { Refused { reason: reason.clone() } }
@@ -71,7 +72,11 @@ struct Reader {
 
 priv fn omit(mut set: reaper.Set, text: str) { if set.left_out.len() < MAX_LEFT_OUT && !set.left_out.contains(text) { set.left_out.push(text.clone()) } }
 
-priv fn text_at(d: dawproject.Doc, n: u32, name: str) -> str { d.attr(n, name) catch { dawproject.Refused { .. } => "" } }
+// A text that is too long counts as none.
+priv fn text_at(d: dawproject.Doc, n: u32, name: str) -> str {
+    let long = ""
+    d.attr(n, name) catch { dawproject.Refused { .. } => long }
+}
 
 priv fn parsed(text: str) -> Option<f64> {
     if text.is_empty() || text.len() > 40 { return .None }

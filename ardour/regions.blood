@@ -40,11 +40,9 @@ fn Reader.audio_regions(mut r: Reader, d: dawproject.Doc, list: u32) -> Vec<reap
     for i in order {
         let x: view Region = all[i]
         let at = x.start
-        let hidden = false
         for (from, to) in covered {
             if to <= at { continue }
             if from >= x.end { break }
-            hidden = true
             r.piece(d, x, at, from, mut out, mut made)?
             at = std.f64.max(at, to)
         }
