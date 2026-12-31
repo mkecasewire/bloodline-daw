@@ -399,7 +399,7 @@ export function showSheet(song, keepPaper) {
     #sheet-view :is(button,select) { border: 1px solid var(--button-edge); background: var(--button); color: inherit; font: inherit; padding: 5px 9px; max-width: 200px }
     #sheet-view button:hover { background: var(--button-hover) }
     #sheet-view [data-print], #sheet-view [data-print]:hover { background: var(--on); color: var(--white-ink) }
-    #sheet-view section { flex: 1; overflow: auto; padding: 20px; background: #626468 }
+    #sheet-view section { flex: 1; overflow: auto; padding: 20px; background: var(--base) }
     #sheet-view svg { display: block; width: var(--zoom); margin: 0 auto 16px; box-shadow: 0 2px 6px #17191c55 }
     #sheet-view .playing { fill: #c2e4f3; fill-opacity: .55 }
     #sheet-view footer { padding: 7px 12px; font-size: 12px }
