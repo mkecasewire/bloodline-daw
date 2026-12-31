@@ -215,7 +215,7 @@ test "the kinds and their parameters keep their numbers" {
         "46 Width: Wide by pitch %, Wide by time %, Wide by tone %, Wide by phase %, Middle below Hz, Widen above Hz, Turn %, Narrow if too wide %, Mix %, Pitch difference cents, Time difference ms, Widen up to Hz",
         "47 Volume shape: Every, Curve, Amount %, Smooth ms, Part, Split at Hz, Hits, Hit level dB, Points, Place 1 %, Level 1 %, Place 2 %, Level 2 %, Place 3 %, Level 3 %, Place 4 %, Level 4 %, Place 5 %, Level 5 %, Place 6 %, Level 6 %, Place 7 %, Level 7 %, Place 8 %, Level 8 %",
         "48 Wooden body: Body, Size %, How much body %, Air %, Tame the pickup %, Notch, Cut at Hz, Mix %",
-        "50 Channel strip: Low cut Hz, Gate below dB, Compress %, Low dB, Low mid dB, High mid dB, High dB, Warmth %, Level dB, Mix %, Low cut on, Gate on, Compressor on, Tone on, Warmth on, Level on, Tone first, Speed, Low at Hz, Low mid at Hz, High mid at Hz, High at Hz",
+        "50 Channel strip: Low cut Hz, Gate below dB, Compress %, Low dB, Low mid dB, High mid dB, High dB, Warmth %, Level dB, Mix %, Cut on, Gate on, Comp on, Tone on, Warm on, Level on, Tone first, Speed, Low at Hz, Low mid at Hz, High mid at Hz, High at Hz",
     ]
     assert KINDS.len() == want.len()
     for i in 0..KINDS.len() {
