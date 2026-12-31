@@ -39,6 +39,8 @@ pub enum LauncherAct { Toggle, Start { start: Start }, Do { action: GridAction }
 pub struct Launcher {
     pub open: bool = false
     pub grid: Grid = Grid {}
+    /// Input (0 keyboard, 1 pointer, then pads), track and held clip.
+    pub gates: Vec<(u64, u32, u32)> = []
     pub start: Start = .Bar
     pub playing: Vec<Playing> = []
     /// Launches for the host: action, id, start, expected and the second to start a song at rest.
@@ -122,7 +124,7 @@ priv fn fill_grid(mut g: Grid, song: session.Session) {
         let .Some(row) = g.rows.find_index({ r => r.id == c.row }) else { continue }
         let .Some(col) = cols.get_cloned(c.track) else { continue }
         g.cells[row * g.tracks.len() + col] = if c.clip is .Some(x) {
-            GridCell { id: x.id, kind: .Audio, colour: x.colour, linked: x.link is .Some(k) && links.contains(k), name: x.name.clone(), beats: short_number(x.beats(p.bpm), 1), notes: song.has_notes(x), waits: song.cell_waits(x.id), sign: follow_sign(x.then, bar), follows: follow_text(x.then, bar) }
+            GridCell { id: x.id, kind: .Audio, gate: x.launch is .Some(a) && (a.mode == 1 || a.mode == 3), colour: x.colour, linked: x.link is .Some(k) && links.contains(k), name: x.name.clone(), beats: short_number(x.beats(p.bpm), 1), notes: song.has_notes(x), waits: song.cell_waits(x.id), sign: follow_sign(x.then, bar), follows: follow_text(x.then, bar) }
         } else { GridCell { kind: .Stop } }
     }
 }
@@ -224,7 +226,13 @@ pub fn Model.launch_answer(mut m: Model, code: u32) {
 pub fn Model.on_launcher(mut m: Model, move msg: GridMsg) {
     let at: Option<Touch> = if msg is .Pointer { t, .. } { .Some(t) } else { .None }
     let _ = on_grid(mut m.launch.grid, move msg, ui.Cmds.new<GridMsg>())
+    if at is .Some(t) && t.phase is .Up | .Cancel { let _ = m.release_cell(1) }
     if at is .Some(t) && t.phase is .Move && m.on_launch_button(t.x + FILES_W, t.y + BAR_H) && m.carry_cell(at) { return }
+    if m.launch.grid.action is .Launch && at is .Some(t) && t.phase is .Down {
+        if m.clip_at(m.place_at(m.launch.grid.from)) is .Some(id) { let _ = m.press_cell(id, 1) }
+        m.launch.grid.action = .None
+        return
+    }
     if m.launch.grid.action is .None { return }
     m.finish_edit()
     m.notice = ""
@@ -385,19 +393,51 @@ fn Model.send_launch(mut m: Model, action: f64, id: f64, expected: f64) -> bool 
 
 /// Launches a cell, and with it the tracks that play the notes of its track.
 pub fn Model.launch_cell(mut m: Model, clip: u32) -> bool {
-    if !m.send_launch(GO, clip.to_f64(), 0.0) { return false }
+    m.press_cell(clip, 0)
+}
+
+fn Model.press_cell(mut m: Model, clip: u32, input: u64) -> bool {
+    let .Some(c) = m.song.cell_of(clip) else { return false }
+    let .Some(x) = c.clip else { return false }
+    let track = c.track
+    let settings = x.launch ?? session.CellLaunch {}
+    let p = m.playing(track)
+    if settings.mode == 2 && ((p.seq > 0.0 && p.next == clip.to_f64()) || (p.seq <= 0.0 && p.now == clip.to_f64())) {
+        return m.stop_cell(track, settings.timing)
+    }
+    let gate = settings.mode == 1 || settings.mode == 3
+    if gate && m.launch.gates.view_of().any({ x => x.0 == input }) { return true }
+    let style = settings.timing + if settings.mode == 3 { 16 } else { 0 } + if settings.legato { 32 } else { 0 }
+    if !m.send_launch(GO, clip.to_f64(), style.to_f64()) { return false }
+    m.launch.gates.retain { g => g.1 != track }
+    if gate { m.launch.gates.push((input, track, clip)) }
     for (track, cell) in m.song.layer_cells(clip) {
-        let _ = if cell == 0 { m.send_launch(STOP_TRACK, track.to_f64(), 0.0) } else { m.send_launch(GO, cell.to_f64(), 0.0) }
+        let _ = if cell == 0 { m.send_launch(STOP_TRACK, track.to_f64(), 0.0) } else { m.send_launch(GO, cell.to_f64(), style.to_f64()) }
         m.mark_stop(track, 0, false)
     }
     true
 }
 
+// Releases affect only their own pad or key. A different clip may have taken over meanwhile.
+fn Model.release_cell(mut m: Model, input: u64) -> bool {
+    let .Some(i) = m.launch.gates.find_index({ g => g.0 == input }) else { return false }
+    let (_, track, clip) = m.launch.gates[i]
+    m.launch.gates.retain { g => g.0 != input }
+    let .Some(c) = m.song.cell_of(clip) else { return false }
+    let .Some(x) = c.clip else { return false }
+    m.stop_cell(track, (x.launch ?? session.CellLaunch {}).timing)
+}
+
 /// Stops a track, and with it those that play its notes.
 pub fn Model.stop_track(mut m: Model, track: u32) -> bool {
-    if !m.send_launch(STOP_TRACK, track.to_f64(), 0.0) { return false }
+    m.stop_cell(track, 0)
+}
+
+priv fn Model.stop_cell(mut m: Model, track: u32, timing: u32) -> bool {
+    if !m.send_launch(STOP_TRACK, track.to_f64(), timing.to_f64()) { return false }
+    m.launch.gates.retain { g => g.1 != track }
     for id in m.following_layers(track) {
-        let _ = m.send_launch(STOP_TRACK, id.to_f64(), 0.0)
+        let _ = m.send_launch(STOP_TRACK, id.to_f64(), timing.to_f64())
         m.mark_stop(id, 0, false)
     }
     true

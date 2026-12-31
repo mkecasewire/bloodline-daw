@@ -70,6 +70,7 @@ pub struct GridCell {
     /// When it starts by itself, if nobody does anything.
     pub coming: str = ""
     pub record: GridRecord = .None
+    pub gate: bool = false
 }
 
 /// One request for the caller. Copy to the same slot means copy to the clipboard.
@@ -302,6 +303,10 @@ priv fn Grid.pointer(mut g: Grid, t: Touch, time: u64, right: bool) {
         g.press = .None
         let .Some(hit) = g.hit(t.x, t.y) else { return }
         if right { g.emit(.Menu, hit.pos); return }
+        if hit.part is .Go && g.valid(hit.pos) && g.cells[hit.pos.row * g.tracks.len() + hit.pos.col].gate {
+            g.play(hit.pos)
+            return
+        }
         g.press = .Some(GridPress { hit, start: t, time, first_row: g.first_row, first_col: g.first_col })
         return
     }

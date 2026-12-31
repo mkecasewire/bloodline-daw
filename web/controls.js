@@ -389,6 +389,10 @@ export function createControls({
       if (entry.coalesced) coalescing = null
       gesture(OP.commit, entry.target.kind, entry.target.trackId, 0)
     },
+    release(key) {
+      const pad = padOf(key)
+      if (pad?.name === 'cell') gesture(OP.pad, 10, pad.row, pad.col)
+    },
     press(key, value = 0) {
       const pad = padOf(key)
       if (pad) {

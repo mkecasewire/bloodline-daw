@@ -36,14 +36,17 @@ priv fn read_then(w: [f64]) -> Option<Option<launch.Then>> {
 }
 
 priv fn step_of(x: f64) -> Option<launch.Step> {
-    .Some(match whole(x, 6) ?? return .None {
+    .Some(match whole(x, 72) ?? return .None {
         0 => .Stay
         1 => .Stop
         2 => .Next
         3 => .Previous
         4 => .First
         5 => .Last
-        _ => .Other
+        6 => .Other
+        7 => return .None
+        8 => .Again
+        row => .Jump(row - 9)
     })
 }
 

@@ -175,6 +175,7 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Launcher: Record into the cell", msg: .Launcher { act: .Record }, needs: .Launcher },
         Command { name: "Launcher: Groove of the cell…", msg: .Groove { msg: .OpenCell }, needs: .Launcher },
         Command { name: "Launcher: Rename the cell", msg: .Launcher { act: .Do { action: .Rename } }, needs: .Launcher },
+        Command { name: "Launcher: How the cell starts…", msg: .Launcher { act: .Follow { act: .Open { row: false } } }, needs: .Launcher },
         Command { name: "Launcher: What follows the cell…", msg: .Launcher { act: .Follow { act: .Open { row: false } } }, needs: .Launcher },
         Command { name: "Launcher: Row: next and tempo…", msg: .Launcher { act: .Follow { act: .Open { row: true } } }, needs: .Launcher },
         Command { name: "Launcher: New notes in the cell", msg: .Launcher { act: .NewNotes }, needs: .Launcher },
