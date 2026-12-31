@@ -1,7 +1,7 @@
 namespace catalog
 
 test "instrument names and recording slots follow the saved codes" {
-    assert INSTRUMENTS == [101u32, 102, 103, 104, 105, 106, 107, 108, 109, 110, 112, 113, 114, 115, 117, 122, 123, 116]
+    assert INSTRUMENTS == [101u32, 102, 103, 104, 105, 106, 107, 108, 109, 110, 112, 113, 114, 115, 117, 122, 123, 116, 119]
     assert REEDBOX == 123 && kind_name(REEDBOX) == .Some("Accordion") && sample_count(REEDBOX) == 0
     assert param_count(REEDBOX) == 15 && preset_count(REEDBOX) == 16
     assert kind_name(DRUMS) == .Some("Drum machine") && kind_name(FM) == .Some("FM synth")

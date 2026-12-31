@@ -229,6 +229,7 @@ pub fn preset_count(kind: u32) -> u32 {
         NOTE_PATTERN => PATTERN_STARTS.len.to_u32()
         PHASEBEND => PHASE_SOUNDS
         ADDITIVE => ADDITIVE_SOUNDS.len().to_u32()
+        TRANSITIONS => TRANSITION_SOUNDS
         CHOIR => VOICES_SOUNDS
         WINDS => WINDS_PRESETS.len().to_u32()
         REEDBOX => REEDBOX_SOUNDS.len().to_u32()
@@ -247,6 +248,7 @@ pub fn preset(kind: u32, index: u32) -> Option<Preset> {
     if kind == WAVETABLE { return wavetable_preset(index) }
     if kind == NOTE_PATTERN { return pattern_preset(index) }
     if kind == PHASEBEND { return .Some(phase_bend_preset(index)) }
+    if kind == TRANSITIONS { return .Some(transition_preset(index)) }
     if kind == CHOIR { return .Some(voices_preset(index)) }
     if kind == DRUM_SYNTH { return .Some(drum_synth_preset(index)) }
     if kind == CHIP { return .Some(chip_preset(index)) }

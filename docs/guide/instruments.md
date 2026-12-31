@@ -73,6 +73,20 @@ silent until you choose an instrument again.
   an audio file on the left of the panel. Then step through its presets: each makes something else of the same file, such as
   **Deep frozen hum**, **Stuttering gate** or **Broken radio**.
 - **Voices** sings, from a quiet choir to a talking robot. See below.
+- **Transitions** fills a note with a sweep or drum roll.
+
+## Lead into the next part with Transitions
+
+Draw one note that ends where the next part starts. The sound fits that note, even across a tempo slide.
+Make the note longer for a slower build. To try a sound from the keyboard, set **Live length** in seconds.
+Lift the key to stop it early or use the pedal to keep it going.
+
+- Choose **Climb**, **Noise rise** or **Fall** under **Kind**. The key sets the pitch and **Sweep** sets the
+  distance in semitones. Try 12 for an octave.
+- **Impact** starts with a hit and leaves a low rumble. **Reverse impact** builds towards the hit.
+  **Swish** rushes past in the middle of the note. **Snare roll** starts slowly and gets faster.
+- Set **Start bright** low and **End bright** high to open up the sound. Add **Roughness** for a noisier
+  sound or **Width** to spread it across the speakers. **Tail** changes the decay inside the note.
 
 ## Shape how a note begins and ends
 

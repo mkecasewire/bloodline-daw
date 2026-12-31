@@ -164,3 +164,16 @@ test "accordion keys can ring under the pedal without allocating" {
     assert quiet(l[2000..]) && std.perf.heap_allocs() == before
     assert play_close(h)
 }
+
+test "transitions use a live length unless the pedal or hand lets go earlier" {
+    let h = play_open(8000.0)
+    assert play_choose(h, catalog.TRANSITIONS, 0) && play_set(h, catalog.TRANSITION_WIDTH, 0.0)
+    assert play_set(h, catalog.TRANSITION_TIME, 0.25)
+    assert play_note(h, 60, 0.8)
+    let l = listen(h, 2100)
+    assert audible(l[1800..2000]) && quiet(l[2000..])
+    assert play_sustain(h, true) && play_note(h, 60, 0.8) && play_release(h, 60)
+    assert audible(listen(h, 800)[600..])
+    assert play_sustain(h, false) && quiet(listen(h, 500)[100..])
+    assert play_close(h)
+}
