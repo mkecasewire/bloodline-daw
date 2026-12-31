@@ -498,7 +498,7 @@ whether Bloodline may use MIDI; choose **Allow MIDI** in the panel if you said n
 Bloodline sends the program when you open the song and each time you press Play. If you switched the device on later or
 turned its knobs, press **Send now** to send the program and all values of the track again.
 
-To choose sounds by name, click **Choose a program** beside the output. Type a name for the program that is set, or press
+To choose sounds by name, click **Programs…** beside the output. Type a name for the program that is set, or press
 **Open a list…** and choose a text file with one program to a line, such as `5 Electric piano`. A line `Bank 2` or
 `Bank 2 32` says in which bank the lines after it are. Then click a name to hear it on the device.
 

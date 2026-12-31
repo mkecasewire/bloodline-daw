@@ -124,11 +124,13 @@ pub fn Model.on_hardware(mut m: Model, move msg: HardwareMsg) {
 /// Draws the settings of a hardware synth.
 pub fn draw_hardware(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device) {
     let port = port_of(x)
+    // What the other buttons leave of the row, down to the smallest window.
+    let room = m.w - FILES_W - 558.0
     v.row("title", ui.Box { h: px(TITLE_H), align: .Center, gap: 6.0, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
         button(mut v, "kind", device_name(x), .Field, 116.0, 23.0, false, Msg.Open { menu: .Instrument { menu: .Kinds } })
         button(mut v, "on", if x.on { "On" } else { "Off" }, if x.on { .On } else { .Plain }, 44.0, 23.0, false, Msg.Device { msg: .Switch { id: x.id } })
-        value_button(mut v, "output", "MIDI output", if port.is_empty() { "Choose an output" } else { port }, .Field, 150.0, 23.0, ui.Font.sized(11.0, 0), Msg.Hardware { msg: .Outputs })
-        value_button(mut v, "program", "Program and its name", m.program_text(x), .Field, 150.0, 23.0, ui.Font.sized(11.0, 0), program_msg(.Open))
+        value_button(mut v, "output", "MIDI output", if port.is_empty() { "Choose an output" } else { port }, .Field, std.f64.clamp(room * 0.55, 106.0, 200.0), 23.0, ui.Font.sized(11.0, 0), Msg.Hardware { msg: .Outputs })
+        value_button(mut v, "program", "Program and its name", m.program_text(x), .Field, std.f64.clamp(room * 0.45, 86.0, 150.0), 23.0, ui.Font.sized(11.0, 0), program_msg(.Open))
         button(mut v, "names", "Name controllers…", .Plain, 126.0, 23.0, false, Msg.Hardware { msg: .Names })
         button(mut v, "end", "End all notes", .Plain, 92.0, 23.0, false, Msg.Hardware { msg: .EndNotes })
         button(mut v, "remove", "Remove instrument", .Plain, 132.0, 23.0, false, Msg.Device { msg: .Remove })

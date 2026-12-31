@@ -39,7 +39,7 @@ priv fn Model.program_now(m: Model, x: session.Device) -> (f64, f64, f64) {
 /// The chosen program of a hardware synth in words.
 pub fn Model.program_text(m: Model, x: session.Device) -> str {
     let (bank, fine, program) = m.program_now(x)
-    if program < 1.0 { return "Choose a program" }
+    if program < 1.0 { return "Programs…" }
     let name = if x.outlet is .Some(o) { o.program_name(bank, fine, program) } else { "" }
     if name.is_empty() { "Program ${program.to_u32()}" } else { "${program.to_u32()} $name" }
 }
