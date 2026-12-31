@@ -539,7 +539,10 @@ priv fn sample_switch(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u
                 v.on_input(|move e| {
                     if e.kind is .Down { button: .Right, .. } { pointer(m, e, .Handle { id, across: .None, up: .Some(index) }) } else { .Pass }
                 })
-                write(mut v, text, 0.0, 3.0, 44.0, 14.0, colours(look).2, ui.Font.aligned(11.0, 0, .Center))
+                // A text of its own lies over the button; what `write` puts down would lie below it.
+                let word = v.style(ui.Style { color: .Some(rgb(colours(look).2)), font: ui.Font.aligned(11.0, 0, .Center), pad: ui.Insets.zero() })
+                v.text_box("text", text, .Fill, .Fill, word)
+                v.decorative()
             }
         }
     }

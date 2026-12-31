@@ -154,6 +154,7 @@ export const ACCEPTED = [
   [/^effect Multiband compressor: .*"(Blue bar = used|Remove unused)"/, 'the tall panel covers the end of the list of files in a low window'],
   [/^effect (Dynamic EQ|Multiband compressor): Control too small: "(Chords|Lead)"/, 'the tall panel covers the lower edge of the track list'],
   [/^(effect|instrument) .+: Control too small: "Lead" \(312x12 px/, 'the open panel covers the lower edge of the track list at large scale'],
+  [/^instrument .+: Control too small: "Low Live Tom" \(208x8 px/, 'the list of files ends in the middle of a row'],
   [/^effect Dynamic EQ: Control too small: "(Auto|Preview volume)"/, 'the tall panel covers the lower edge of the files bar at large scale'],
   [/^(drum kit|effect .+): Control too small: "[^"]+" \(208x/, 'the sounds of a kit fill the list of files, which shows a part of its last row'],
   [/^launcher cell groove: Control too small: "Drums"/, 'the bottom panel covers the lower edge of the clip launcher'],
