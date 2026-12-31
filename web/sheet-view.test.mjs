@@ -64,6 +64,6 @@ test('tablature has a line for each string with the frets on them, and no clef o
   for (const mark of staff.bars[0]) mark.heads = [{ pitch: 45, y: 10, fret: 5 }]
   const [page] = sheetPages(song, 'A4', 0)
   assert.equal(page.match(/M111 [\d.]+L798/g).length, 6)
-  assert.equal(page.match(/y="44" font-size="12"[^>]*>5</g).length, 8)
+  assert.equal(page.match(/y="43\.6" font-size="10"[^>]*>5</g).length, 8)
   assert.doesNotMatch(page, /ellipse|♭/)
 })

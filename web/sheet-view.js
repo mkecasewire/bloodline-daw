@@ -82,9 +82,9 @@ function drawFrets(staff, index, positions, width, rhythm) {
     const up = poly && !m.voice, dir = up ? -1 : 1
     if (rhythm && !m.heads.length) body += group(x, (bottom - 32) / 2 + (poly ? (up ? -11 : 11) : 0), rest(m.full ? 1 : m.value))
     for (const h of m.heads) {
-      const fret = h.before ? `(${h.fret})` : String(h.fret), room = 7 * fret.length + 2
-      body += `<rect x="${x - room / 2}" y="${h.y * 4 - 5}" width="${room}" height="10" fill="white"/>`
-        + text(x, h.y * 4 + 4, fret, 12, center + ' font-family="sans-serif"')
+      const fret = h.before ? `(${h.fret})` : String(h.fret), room = 6 * fret.length + 2
+      body += `<rect x="${x - room / 2}" y="${h.y * 4 - 4}" width="${room}" height="8" fill="white"/>`
+        + text(x, h.y * 4 + 3.6, fret, 10, center + ' font-family="sans-serif"')
     }
     if (!rhythm) continue
     const name = chord(m.heads)
@@ -92,7 +92,7 @@ function drawFrets(staff, index, positions, width, rhythm) {
       body += text(x, -36, name, 13, center + ' font-family="sans-serif" font-weight="600"')
       named = m.at
     }
-    if (m.lyric) body += text(x, bottom + 46, m.lyric, 12, center)
+    if (m.lyric) body += text(x, bottom + 50, m.lyric, 12, center)
     if (m.three) body += text(x + 14, up ? -26 : bottom + 32, '3', 12, 'font-style="italic"')
     if (!m.heads.length) continue
     const from = up ? -8 : bottom + 8, end = from + dir * (m.value === 2 ? 8 : 16)
@@ -230,7 +230,7 @@ export function sheetPages(song, paper = 'A4', part = -1) {
           if (staff === batch[0].staff) marks += text(2, -37, c.i + 1, 10, 'font-family="sans-serif"')
           marks += group(c.margin, 0, staff.clef === 'tab' ? drawFrets(staff, c.i, positions, width, first) : drawMeasure(staff, c.i, positions, width))
           if (first) for (const d of p.dynamics) if (d.bar === c.i) {
-            marks += text(c.margin + (positions.get(d.at) ?? 8), bottom + (staff.clef === 'tab' ? 34 : 26), d.text, 15, center + ' font-style="italic" font-weight="bold"')
+            marks += text(c.margin + (positions.get(d.at) ?? 8), bottom + (staff.clef === 'tab' ? 38 : 26), d.text, 15, center + ' font-style="italic" font-weight="bold"')
           }
           marks += line(0, 0, 0, bottom)
           body += `<g transform="translate(${LEFT + x * scale} ${base}) scale(${scale} 1)"><rect data-bar="${c.i}" y="-44" width="${width + c.margin}" height="${bottom + 94}" fill="transparent"/>${marks}</g>`
