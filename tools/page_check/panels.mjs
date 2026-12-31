@@ -258,6 +258,7 @@ export const THEMES = ['light', 'dark', 'contrast']
 export const ACCEPTED = [
   [/^practice: Cut off: "1:10"$/, 'the times above the tracks end at the edge of a small window'],
   [/Cut off: "(Drums|Bass|Chords|Lead|Melody|Loop 8 bars)"$/, 'names in the song end where their clip or part does'],
+  [/^sound like this one: Cut off: "Drums, matched"$/, 'the name of the new track ends where its header does'],
   [/^notes from: Cut off: "(Instrument \d|Melody layers)"$/, 'the names of tracks in a group end where their header does'],
   [/^phrases: Controls overlap: "Slow tide" .* and "Give this sound a star"/, 'the star of a chosen sound lies on its row'],
   [/^phrases: (Cut off|Hard to read): "0:40"/, 'the times under the tracks end at the edge of the window at large scale'],

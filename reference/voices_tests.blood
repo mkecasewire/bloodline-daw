@@ -74,7 +74,6 @@ test "a phrase through a known filter comes back within 2 dB, whatever the pause
     ]
     assert r.heard is .Both
     let off = worst(r, filter, -3.0)
-    let _ = dbg("off ${off} level ${r.level_db}")
     assert off < 2.0
 }
 
@@ -104,6 +103,5 @@ test "the recording with more room is known by how its words end" {
     let near = words(6.0, 0.05, 0.00001, 0.12, 4)
     let far = words(6.0, 0.05, 0.00001, 0.5, 4)
     let r = match_voices(mut heard(near), mut heard(far))
-    let _ = dbg("rooms ${r.source_room} ${r.goal_room}")
     assert r.source_room > 0.0 && r.goal_room > 1.8 * r.source_room && (r.goal_room - 0.5).abs() < 0.15
 }

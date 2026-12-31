@@ -37,7 +37,6 @@ priv const SHAPES: [VoiceBand; 6] = [
 priv const FIRST: u64 = 6
 priv const LAST: u64 = 27
 
-@derive(Copy)
 priv struct Piece { power: f64, bands: [f32; 31] }
 
 /// Listens to the recordings of one side, one after another.
@@ -153,14 +152,14 @@ priv fn VoiceEar.tone(mut e: VoiceEar) -> Option<Tone> {
     // Without pauses the quietest part is voice too, not noise.
     let paused = quiet < 0.1 * loud
     let least = std.f64.max(loud * 0.003, if paused { 4.0 * quiet } else { 0.0 })
-    let voiced = [p for p in e.pieces if p.power >= least]
+    let voiced = [i for i in 0..powers.len() if powers[i] >= least]
     if voiced.len() < 10 { return .None }
     let out = Tone { bands: [0.0; 31], usable: [false; 31], room: 0.0 }
     let most = 0.0f64
     for b in 0..31u64 {
         let noise = if paused { part_of([power_in(p, b) for p in e.pieces], 0.1) } else { 0.0 }
         let sum = 0.0f64
-        for p in voiced { sum += power_in(p, b) }
+        for i in voiced { sum += power_in(e.pieces[i], b) }
         let mean = sum / voiced.len().to_f64()
         out.bands[b] = std.f64.max(0.0, mean - noise)
         out.usable[b] = mean > 2.0 * noise
