@@ -44,6 +44,8 @@ export function openKeyNames({ exports: x, handle, wake }, download) {
       #key-names .rows div { display:flex; align-items:center; gap:8px; padding:1px 0 }
       #key-names .rows span { width:64px; text-align:right }
       #key-names .rows input:not([type=checkbox]) { flex:1; padding:2px 6px }
+      #key-names .rows label { display:flex; align-items:center; gap:6px }
+      #key-names [type=checkbox] { width:18px; height:18px; margin:0 }
       #key-names .grow { flex:1 }
     </style>
     <h2 id="key-names-title">Names of the keys</h2>
