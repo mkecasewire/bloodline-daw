@@ -149,7 +149,7 @@ There are four ways to move the vowel:
 
 - Draw it: right-click **Vowel** and choose **Show automation lane**.
 - With your touch: **To vowel** beside **Velocity** says how many letters a hard note goes further. At 4, a soft note sings A and the hardest U.
-- With the modulation wheel: **Wheel to vowel** does the same. The wheel then adds less vibrato.
+- With the modulation wheel: **Wheel vowel** does the same. The wheel then adds less vibrato.
 - In time with the song: under **Vowel steps**, turn **Length** to the length of a step, then set the number of **Steps** and the vowel of each. The
   steps begin again with every note. Try **Marching vowels** and **Talking machine**.
 
