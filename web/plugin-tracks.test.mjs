@@ -191,6 +191,52 @@ test('plugins of several tracks open at the same time, but not all at once', asy
   for (const { device } of rows) assert.equal(log.status.get(device), STATUS.ready)
 })
 
+test('opening favours the playhead, then later clips, then muted tracks, even on first sync', async () => {
+  const rows = Array.from({ length: 6 }, (_, i) => ({
+    device: i + 1, track: i + 1, plugin: String(i), muted: i === 0, words: input(7, 2),
+  }))
+  rows[1].words[28] = 4
+  const { tracks, states } = rig({ rows, playhead: { position: 1, playing: false } })
+  const companion = fakeCompanion()
+  const opened = []
+  const { open, setState } = companion
+  companion.open = async (id) => {
+    opened.push(id)
+    return open(id)
+  }
+  let saved
+  companion.setState = async (n, bytes) => {
+    saved = bytes
+    return setState(n, bytes)
+  }
+  const bytes = Uint8Array.from({ length: 65539 }, (_, i) => i + 1)
+  states.set(1, toBase64(bytes))
+  tracks.use(companion, rows.map(({ plugin: id }) => ({ id })))
+  tracks.sync()
+  await tracks.settled()
+  assert.deepEqual(opened, ['2', '3', '4', '5', '1', '0'])
+  assert.deepEqual(saved, bytes)
+})
+
+test('a stored track is heard while the companion opens its plugin', async () => {
+  const kept = memory()
+  kept.get = async () => ({ seconds: 2, rate: RATE, channels: [noise, noise] })
+  const { tracks, heard, log } = rig({ rows: [{ device: 5 }], kept })
+  const companion = fakeCompanion()
+  const { open } = companion
+  let resume
+  companion.open = (id) => new Promise((resolve) => { resume = () => resolve(open(id)) })
+  tracks.use(companion, list)
+  tracks.sync()
+  for (let i = 0; i < 100 && !heard(5); i++) await new Promise((resolve) => setTimeout(resolve, 5))
+  const before = heard(5)
+  resume()
+  await tracks.settled()
+  assert.equal(before?.[500], noise[500])
+  assert.equal(log.status.get(5), STATUS.ready)
+  assert.equal(heard(5), before)
+})
+
 test('a track is heard as soon as its own plugin is done, even if another takes long', async () => {
   const { tracks, log } = rig({ rows: [{ device: 5 }, { device: 6, track: 2, plugin: 'B' }] })
   const companion = fakeCompanion()
@@ -710,6 +756,13 @@ test('a result made without a missing plugin is stored, until that plugin is the
   await alone.tracks.settled()
   close(alone.heard(6)[100], noise[100])
   assert.equal(alone.log.status.get(6), STATUS.stored)
+  const restarted = fakeCompanion()
+  let processed = false
+  const { process } = restarted
+  restarted.process = (...args) => { processed = true; return process(...args) }
+  alone.tracks.use(restarted, [...list, { id: 'C' }])
+  await alone.tracks.settled()
+  assert.equal(processed, true)
   const later = rig({ rows, kept })
   later.tracks.sync()
   later.tracks.use(fakeCompanion(), [...list, { id: 'C' }])
@@ -941,7 +994,7 @@ test('while a window is open, playing sound runs past its plugin in step, and th
 })
 
 test('with an open window a turned knob is processed at the playhead alone until the song stops, and other tracks go on', async () => {
-  const began = Date.now()
+  let began
   const playhead = { playing: false, get position() { return this.playing ? 0.3 + (Date.now() - began) / 1000 : 0.3 } }
   const rows = [{ device: 5 }, { device: 9, plugin: 'B', track: 0 }]
   const { tracks, log, heard } = rig({ rows, playhead })
@@ -961,6 +1014,8 @@ test('with an open window a turned knob is processed at the playhead alone until
   }
   tracks.show(5)
   await wait(20)
+  // Loading plugins can take longer than the whole clip. The playhead starts when playback does.
+  began = Date.now()
   playhead.playing = true
   await play(100)
   seen.length = 0

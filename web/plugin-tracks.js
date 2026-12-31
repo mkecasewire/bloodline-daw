@@ -1,7 +1,7 @@
 // Runs tracks through VST3 plugins ahead of playback. See "Plugins on tracks" in docs/architecture.md.
 import { BEND, MODULATION, PRESSURE, movesIn } from './played-stream.js'
 import { clockIn, clockOf, toldBeats } from './plugin-clock.js'
-import { breathe, chunks, planNotes, planSamples, renameClips } from './wasm.js'
+import { breathe, chunks, planActiveAt, planNotes, planSamples, renameClips } from './wasm.js'
 
 // The numbers of `app_plugin_status`.
 export const STATUS = { offline: 0, working: 1, ready: 2, missing: 3, stopped: 4, refused: 5, stored: 6 }
@@ -72,7 +72,14 @@ export function toBase64(bytes) {
 const hex = (bytes) => Array.from(new Uint8Array(bytes), (b) => b.toString(16).padStart(2, '0')).join('')
 const digest = async (bytes) => hex(await crypto.subtle.digest('SHA-256', bytes))
 
-const fromBase64 = (text) => Uint8Array.from(atob(text), (c) => c.charCodeAt(0))
+// A plugin can have several MB of settings. Avoid building an array of individual characters.
+function fromBase64(text) {
+  if (Uint8Array.fromBase64) return Uint8Array.fromBase64(text)
+  const raw = atob(text)
+  const bytes = new Uint8Array(raw.length)
+  for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i)
+  return bytes
+}
 const sameWords = (a, b) => a?.length === b.length && a.every((x, i) => x === b[i])
 
 /**
@@ -224,7 +231,8 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
   }
 
   function start() {
-    busy ??= work().finally(() => {
+    // Let sync finish collecting tracks before the first one takes an opening slot.
+    busy ??= Promise.resolve().then(work).finally(() => {
       busy = null
       following = false
       batch = []
@@ -431,7 +439,16 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
       if (changed.length) return changed.sort((a, b) => a.level - b.level)
     }
     const level = Math.min(...waiting.map((track) => track.level))
-    return waiting.filter((track) => track.level === level)
+    const group = waiting.filter((track) => track.level === level)
+    if (group.length < 2) return group
+    const { position } = audio.playhead()
+    const now = [], later = [], muted = []
+    for (const track of group) {
+      if (track.muted) muted.push(track)
+      else if (planActiveAt(track.stages[0].words, position)) now.push(track)
+      else later.push(track)
+    }
+    return [...now, ...later, ...muted]
   }
 
   /** Whether the companion is too old for the lanes or the wheels of a plugin, and for its second input or tempo changes. */
@@ -471,11 +488,13 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
   /** Processes what no stored result fits. */
   async function processTogether(list) {
     const open = []
-    // A stored result that still fits saves the work, and is heard while the plugins open.
-    await allOf(list.map((track) => blame(track, async () => track.sound || recall(track))))
-    await allOf(list.flatMap((track) => track.stages.map((stage) => blame(track, () => inTurn(() => prepare(stage))))))
+    // A matching render can play even while its plugin is in the queue or showing a dialog.
+    const opening = list.flatMap((track) => track.stages.map((stage) => blame(track, () => inTurn(() => prepare(stage)))))
+    const stored = list.filter((track) => !track.sound).map((track) => blame(track, () => recall(track)))
+    await allOf([...opening, ...stored])
     for (const track of list) {
       await blame(track, async () => {
+        // A stored result that still fits saves the work.
         if (track.fits) {
           for (const stage of track.stages) if (stage.status !== STATUS.missing) setStatus(stage, usable(stage) ? STATUS.ready : STATUS.stored)
         } else if (!track.stages.some(usable) || !track.end) {
@@ -1381,6 +1400,7 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
       })
       track.stages = chain
       if (laned) relane(track)
+      track.muted = list[0].muted
       track.level = list[0].level
       track.bus = list[0].bus
       if (track.end !== list[0].end) changed = true
@@ -1437,6 +1457,8 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
       if (other) toldHands = toldClock = false
       arrange()
       if (companion) for (const track of tracks.values()) if (other || track.stages.some((stage) => !usable(stage))) {
+        // A result recalled offline may have been made without a now available plugin.
+        if (track.sound?.missing?.some((plugin) => installed.has(plugin))) track.fits = false
         wake(track)
         for (const cell of cells.values()) if (tracks.get(cell.track) === track && !cell.sound?.ready) cell.dirty = true
       }
