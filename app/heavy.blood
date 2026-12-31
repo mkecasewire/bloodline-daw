@@ -110,7 +110,7 @@ pub fn Model.measured_effects(mut m: Model, values: [f32]) -> bool {
         let us = values[3 * i + 2]
         if !(lo >= 0.0 && lo <= 65535.0 && hi >= 0.0 && hi <= 65535.0 && us > 0.0 && us <= 1000000.0) { return false }
         let id = lo.to_u32() + hi.to_u32() * 65536
-        if timed.get(id).is_some() { return false }
+        if (timed.get(id) ?? 0) != 0 { return false }
         let .Some(d) = m.song.device(id) else { return false }
         if !d.on || d.plugin.is_some() || !catalog.is_effect(d.kind) { return false }
         timed.insert(id, std.num.max(1u32, std.f64.round(us.to_f64()).to_u32()))
