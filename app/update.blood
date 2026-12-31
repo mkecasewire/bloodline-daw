@@ -329,6 +329,7 @@ priv fn command(mut m: Model, move msg: Msg) {
             m.ask(SEEK, at)
         }
         .MarkerHome => {
+            m.strip.paused_from = .None
             m.marker = 0.0
             m.left = 0.0
             if m.clock.playing {
@@ -568,6 +569,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .Tuner => m.ask(OPEN_TUNER, 0.0)
         .OpenAlbum => m.ask(OPEN_ALBUM, 0.0)
         .Video => m.ask(SHOW_VIDEO, 0.0)
+        .Picture { action } => m.on_picture(action)
         .DrumSteps => m.ask(OPEN_STEPS, m.marker)
         .Arm { id } => m.arm_along(id)
         .Record => m.record()

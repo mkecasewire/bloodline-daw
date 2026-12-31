@@ -36,6 +36,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   Underlines show which track buttons are on, and an exclamation mark warns of overload. [Preferences: Appearance](app)
   Read more in [First song](README.md).
 - **Play a set on stage.** Order saved songs and cue the next one with Space or a pad. [Set list…](app) Read more in [Launching loops](launcher.md).
+- **See the video along the timeline.** Step through pictures, snap clips to cuts and fit the tempo to two moments.
+  [Video](app) Read more in [Files](files.md).
 - **See and shape how clips blend.** The waves of a crossfade are as loud as they sound. Below the tracks you see how long it is, can
   type another length and choose its curve: equal loudness, straight or quick. Drag the line of any fade up or down to bend it.
   Blended clips now stay blended when the tempo changes. Read more in [The arrangement](arrangement.md).

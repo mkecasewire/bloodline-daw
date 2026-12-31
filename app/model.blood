@@ -391,6 +391,7 @@ pub enum Msg {
     OpenAlbum
     Mic { action: MicAction }
     Video
+    Picture { action: Picture }
     DrumSteps
     Arm { id: u32 }
     /// Starts or ends a take.
@@ -604,6 +605,7 @@ pub struct Model {
     pub files_top: u64
     pub filter: ui.TextField
     pub grid: session.Grid
+    pub strip: VideoStrip = VideoStrip {}
     pub ruler: RulerMode = .Bars
     pub snap_seconds: bool = false
     pub snapping: bool

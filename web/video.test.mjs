@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { resolveObjectURL } from 'node:buffer'
 import { test } from 'node:test'
-import { createVideo, extractAudio, videoStep } from './video.js'
+import { createVideo, extractAudio, pictureCache, pictureCut, pictureTiles, videoStep } from './video.js'
 
 const video = { currentTime: 1, duration: 10, paused: false, seeking: false }
 const report = (position, playing = true) => ({ position, playing, at: 1000 })
@@ -18,6 +18,18 @@ test('holds either end outside the picture and catches up when the song enters i
   assert.deepEqual(videoStep(report(1), 1000, -2, video), { play: true, seek: 3, rate: 1 })
   assert.deepEqual(videoStep(report(8), 1000, -2, video), { play: false, seek: 10, rate: 1 })
   assert.deepEqual(videoStep(report(20), 1000, 0, video), { play: false, seek: 10, rate: 1 })
+})
+
+test('every step by one frame aims inside the frame, whose beginning a file rounds to milliseconds', () => {
+  for (const fps of [24000 / 1001, 24, 25, 30000 / 1001, 30, 60]) {
+    for (let frame = 0; frame < 9 * fps; frame++) {
+      const { seek } = videoStep({ position: 2 + frame / fps, playing: false, at: 0, fps }, 0, 2, video)
+      const begin = (n) => Math.round(1000 * n / fps) / 1000
+      assert.ok(seek >= begin(frame) && seek < begin(frame + 1), `frame ${frame} at ${fps}: ${seek}`)
+    }
+  }
+  assert.equal(videoStep({ ...report(12, false), fps: 24 }, 1000, 0, video).seek, 10)
+  assert.equal(videoStep({ ...report(1, false), fps: 24 }, 1000, 2, video).seek, 0)
 })
 
 test('corrects small drift in both directions without a seek', () => {
@@ -282,4 +294,30 @@ test('rejects large audio extractions before reading the file', async () => {
   const file = { name: 'long.mov', size: 129 * 2 ** 20, arrayBuffer: () => (read = true) }
   await assert.rejects(extractAudio(file), /long.mov.*128 MiB/)
   assert.equal(read, false)
+})
+
+test('a synthetic video cut is located to one picture at fractional and whole frame rates, a fade is ignored', async () => {
+  const pixels = (level) => new Uint8ClampedArray(72 * 40 * 4).fill(level)
+  for (const fps of [24000 / 1001, 30000 / 1001, 60]) {
+    const first = Math.floor(fps)
+    const cut = Math.round(1.23 * fps)
+    const found = await pictureCut(first, Math.floor(1.5 * fps), (frame) => pixels(frame < cut ? 18 : 210))
+    assert.ok(Math.abs(found - cut) <= 1)
+  }
+  assert.equal(await pictureCut(0, 15, (frame) => pixels(frame * 16)), null)
+})
+
+test('a video starting before the song shows its later pictures, with the last one clipped to duration', () => {
+  assert.deepEqual(pictureTiles([2, 3, 4], -144, 3.5, 30), [
+    { x: 0, width: 72, frame: 60 }, { x: 72, width: 36, frame: 90 },
+  ])
+  assert.deepEqual(pictureTiles([-0.5, 0.5], 36, 4, 30), [{ x: 36, width: 36, frame: 0 }])
+})
+
+test('an hour of thumbnails stays below 3 MiB of retained pixel data', () => {
+  const cache = pictureCache()
+  for (let i = 0; i < 3600; i++) cache.keep(i * 30, { frame: i * 30 })
+  assert.ok(cache.size * 72 * 40 * 4 < 3 * 1024 * 1024)
+  assert.equal(cache.get(0), undefined)
+  assert.equal(cache.get(3599 * 30).frame, 3599 * 30)
 })
