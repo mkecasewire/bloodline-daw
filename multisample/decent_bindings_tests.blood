@@ -1,0 +1,155 @@
+namespace multisample
+
+// Two groups, each with one recording, and what stands around them.
+priv fn ds_preset(around: str, first: str, second: str) -> Loaded {
+    let read = read_decent("", "<DecentSampler>$around<groups><group tags='low,both' $first<sample path='a.wav' loNote='40' hiNote='80'/></group><group tags='high,both' $second<sample path='b.wav' loNote='40' hiNote='80'/></group></groups></DecentSampler>")
+    match move read { .Ok(d) => d, .Err(_) => Loaded { instrument: Instrument {}, left_out: [] } }
+}
+
+// What a route adds with its slider at `v`.
+priv fn ds_moved(d: Loaded, zone: u64, target: Target, v: f64) -> f64 {
+    let sum = 0.0
+    for x in d.instrument.zones[zone].routes { if x.target == target { sum += x.moved(v, d.instrument.choices.curves) } }
+    sum
+}
+
+priv fn ds_near(a: f64, b: f64, by: f64) -> bool { (a - b).abs() <= by }
+
+test "a Decent Sampler knob on the cutoff of one group moves only that group" {
+    let d = ds_preset("<ui><tab><labeled-knob label='Bright' minValue='0' maxValue='1' value='0.5'>
+        <binding type='effect' level='group' position='1' effectIndex='1' parameter='FX_FILTER_FREQUENCY' translation='linear' translationOutputMin='100' translationOutputMax='1600'/>
+    </labeled-knob></tab></ui>", ">", "><effects><effect type='gain'/><effect type='lowpass' frequency='500' resonance='0.7'/></effects>")
+    let z = d.instrument.zones
+    assert z.len() == 2 && z[0].filter.is_none() && z[0].routes.is_empty()
+    assert d.instrument.choices.sliders == [Slider { name: "Bright", start: 0.5 }]
+    let .Some(f) = z[1].filter else { assert false; return }
+    assert ds_near(f.cutoff, 100.0, 0.001) && ds_near(ds_moved(d, 1, .Cutoff, 1.0), 4800.0, 0.001)
+    // In the middle the file means 850 Hz.
+    assert ds_near(f.cutoff * std.f64.exp2(ds_moved(d, 1, .Cutoff, 0.5) / 1200.0), 850.0, 1.0)
+    assert uses(d, "gain") == 1 && d.left_out.len() == 1
+}
+
+test "a Decent Sampler knob on the filter of the whole instrument stands in for the slider Tone" {
+    let knob = "<ui><labeled-knob label='Colour' value='1'><binding type='effect' level='instrument' position='0' parameter='FX_FILTER_FREQUENCY' translation='table' translationTable='0,33;0.5,1000;1,22000'/></labeled-knob></ui>"
+    let d = ds_preset("$knob<effects><effect type='lowpass' frequency='22000'/></effects>", ">", ">")
+    assert std.text.join([s.name.clone() for s in d.instrument.choices.sliders], ",") == "Colour" && d.left_out.is_empty()
+    for z in 0..2u64 {
+        let .Some(f) = d.instrument.zones[z].filter else { assert false; return }
+        // Within one of the 128 places of a curve: the table bends sharply at 0.5, and its corner lies between two of them.
+        for (v, low, high) in [(0.0f64, 32.9f64, 33.1f64), (0.25, 501.0, 532.0), (0.5, 984.0, 1331.0), (0.75, 11169.0, 11831.0), (1.0, 21990.0, 22010.0)] {
+            let hz = f.cutoff * std.f64.exp2(ds_moved(d, z, .Cutoff, v) / 1200.0)
+            assert hz > low && hz < high
+        }
+    }
+    let plain = ds_preset("<effects><effect type='lowpass' frequency='2000'/></effects>", ">", ">")
+    assert std.text.join([s.name.clone() for s in plain.instrument.choices.sliders], ",") == "Tone"
+}
+
+test "Decent Sampler knobs move level, pan, tuning and the envelope of all zones, a group or a tag" {
+    let d = ds_preset("<ui>
+        <labeled-knob label='Low' value='1'><binding type='amp' level='tag' tags='low' parameter='AMP_VOLUME' translation='linear' translationOutputMin='0' translationOutputMax='0.5'/></labeled-knob>
+        <control parameterName='Place' minValue='-100' maxValue='100' value='0'><binding type='amp' level='group' position='0' parameter='PAN'/></control>
+        <labeled-knob label='Tune' minValue='-12' maxValue='12' value='0'><binding type='amp' level='instrument' parameter='GLOBAL_TUNING'/></labeled-knob>
+        <labeled-knob label='Shape' maxValue='4' value='1'>
+            <binding type='amp' level='instrument' parameter='ENV_ATTACK'/><binding type='amp' level='instrument' parameter='ENV_DECAY'/>
+            <binding type='amp' level='instrument' parameter='ENV_RELEASE' translation='linear' translationOutputMin='3' translationOutputMax='1'/>
+            <binding type='amp' level='instrument' parameter='ENV_SUSTAIN' translation='linear' translationOutputMin='1' translationOutputMax='0.25'/>
+        </labeled-knob></ui>", "volume='0.5' tuning='1'>", ">")
+    let z = d.instrument.zones
+    assert d.left_out.is_empty() && [s.start for s in d.instrument.choices.sliders] == [1.0, 0.5, 0.5, 0.25]
+    assert z[0].gain == 0.5 && ds_near(ds_moved(d, 0, .Amplitude, 1.0), 0.5, 1.0e-9) && ds_moved(d, 0, .Amplitude, 0.0) == 0.0
+    assert z[1].gain == 1.0 && !z[1].routes.any({ x => x.target is .Amplitude | .Pan })
+    assert ds_near(ds_moved(d, 0, .Pan, 0.0), -1.0, 1.0e-9) && ds_near(ds_moved(d, 0, .Pan, 0.5), 0.0, 1.0e-9) && ds_near(ds_moved(d, 0, .Pan, 1.0), 1.0, 1.0e-9)
+    // The group itself is a semitone higher, and stays so.
+    assert ds_near(z[0].tune, -1100.0, 1.0e-9) && ds_near(z[1].tune, -1200.0, 1.0e-9) && ds_near(ds_moved(d, 1, .Pitch, 1.0), 2400.0, 1.0e-9)
+    assert z[0].amp.attack == 0.0 && ds_moved(d, 0, .Attack, 1.0) == 4.0 && ds_moved(d, 0, .Decay, 0.5) == 2.0
+    assert z[0].amp.release == 3.0 && ds_moved(d, 0, .Release, 1.0) == -2.0 && z[0].amp.sustain == 1.0 && ds_moved(d, 0, .Sustain, 1.0) == -0.75
+    // As it is saved.
+    let words = choice_words(d.instrument.choices)
+    for x in z { push_zone(mut words, x, 48000.0, .None) }
+    let .Some((again, choices)) = read_zones(words) else { assert false; return }
+    assert [x.zone.routes.clone() for x in again] == [x.routes.clone() for x in z] && choices == d.instrument.choices
+}
+
+test "an LFO of a Decent Sampler file on the pitch has its speed, depth and delay, and a knob can move them" {
+    let d = ds_preset("<ui><labeled-knob label='Vibrato' value='0.5'><binding type='modulator' level='instrument' position='1' parameter='MOD_AMOUNT'/></labeled-knob></ui>
+        <modulators><envelope attack='0.2' decay='0.3' sustain='0' modAmount='0.5'><binding type='amp' level='group' position='1' parameter='GROUP_TUNING' translation='linear' translationOutputMin='0' translationOutputMax='12'/></envelope>
+        <lfo shape='triangle' frequency='5.5' modAmount='0.5' delayTime='0.4'><binding type='amp' level='group' position='0' parameter='GROUP_TUNING' translation='linear' translationOutputMin='0' translationOutputMax='0.4'/></lfo>
+        <lfo shape='random'/></modulators>", ">", ">")
+    let z = d.instrument.zones
+    assert z[0].lfos.len() == 1 && z[1].lfos.is_empty()
+    let l = z[0].lfos[0]
+    assert l.rate == 5.5 && l.delay == 0.4 && l.shape == .Triangle
+    assert l.pitch == 0.0 && ds_near(ds_moved(d, 0, .LfoPitch, 0.5), 20.0, 1.0e-9)
+    assert z[0].pitch_depth == 0.0 && z[1].pitch_depth == 600.0 && z[1].pitch_envelope.attack == 0.2 && z[1].pitch_envelope.sustain == 0.0
+    assert uses(d, "lfo random") == 1 && d.left_out.len() == 1
+}
+
+test "controller 1 of a Decent Sampler file is the modulation wheel" {
+    let knob = "<ui><label text='Hello'/><labeled-knob label='Air' value='0.25'><binding type='amp' level='instrument' parameter='AMP_VOLUME'/></labeled-knob></ui>"
+    let d = ds_preset("$knob<midi><cc number='1'><binding type='control' level='ui' position='1' parameter='VALUE'/></cc><cc number='20'><binding type='control' level='ui' position='1' parameter='VALUE'/></cc></midi>", ">", ">")
+    assert d.instrument.choices.sliders == [Slider { name: "Air", start: 0.25, wheel: true }] && uses(d, "cc N") == 1
+    let direct = ds_preset("<midi><cc number='1'><binding type='amp' level='tag' tags='high' parameter='AMP_VOLUME' translation='linear' translationOutputMin='1' translationOutputMax='0'/></cc></midi>", ">", ">")
+    assert direct.instrument.choices.sliders.is_empty() && direct.left_out.is_empty() && direct.instrument.zones[0].routes.is_empty()
+    let r = direct.instrument.zones[1].routes[0]
+    assert r.source == 0 && r.target == .Amplitude && ds_near(ds_moved(direct, 1, .Amplitude, 0.0), 1.0, 1.0e-9) && ds_moved(direct, 1, .Amplitude, 1.0) == 0.0
+}
+
+test "a menu of a Decent Sampler file that turns groups on and off chooses a playing style" {
+    let turn = "parameter='ENABLED' translation='fixed_value' translationValue="
+    let menu = "<ui><menu value='2'>
+        <option name='Soft'><binding type='general' level='group' position='0' $turn'true'/><binding type='general' level='group' position='1' $turn'false'/></option>
+        <option name='Hard'><binding type='general' level='group' position='0' $turn'false'/><binding type='general' level='group' position='1' $turn'true'/></option>
+        <option name='Both'><binding type='general' level='tag' tags='both' $turn'true'/></option>
+    </menu></ui>"
+    let d = ds_preset(menu, "enabled='true'>", "enabled='true'>")
+    let c = d.instrument.choices
+    assert std.text.join([s.name.clone() for s in c.styles], ",") == "Soft,Hard,Both" && [s.key for s in c.styles] == [37, 38, 39] && c.style == 1 && d.left_out.is_empty()
+    for (style, count, first) in [(37u8, 1u64, 0u64), (38, 1, 1), (39, 2, 0)] {
+        let x = choose_now(d.instrument, 60, 100, 0, 0.0, Moment { style: .Some(style) })
+        assert x.count == count && d.instrument.zones[x.hits[0].zone].recording == first
+    }
+    // One that sets something else stays where the file opens.
+    let other = ds_preset("<ui><button text='Loud' value='1'><state name='Off'><binding level='instrument' type='amp' parameter='AMP_VOLUME' translation='fixed_value' translationValue='0.25'/></state>
+        <state name='On'><binding level='instrument' type='amp' parameter='AMP_VOLUME' translation='fixed_value' translationValue='0.75'/></state></button></ui>", "enabled='false'>", ">")
+    assert other.instrument.zones.len() == 1 && other.instrument.zones[0].recording == 1 && other.instrument.zones[0].gain == 0.75
+    assert other.instrument.choices.styles.is_empty() && uses(other, "Loud") == 1
+}
+
+test "a Decent Sampler file with 40 knobs keeps 32 and names the others" {
+    let ui = "<ui>"
+    for i in 0..40u64 {
+        let name = "Knob "
+        name.push_scalar(65 + (i / 8).to_u32())
+        name.push_scalar(65 + (i % 8).to_u32())
+        ui.push("<labeled-knob label='$name' value='0.5'><binding type='amp' level='group' position='${i}' parameter='AMP_VOLUME'/></labeled-knob>")
+    }
+    ui.push("</ui>")
+    let groups = ""
+    for i in 0..40u64 { groups.push("<group><sample path='a.wav'/></group>") }
+    let .Ok(d) = read_decent("", "<DecentSampler>$ui<groups>$groups</groups></DecentSampler>") else { assert false; return }
+    assert d.instrument.choices.sliders.len() == 32 && d.instrument.choices.sliders[31].name == "Knob DH"
+    assert d.left_out.len() == 8 && uses(d, "Knob EA") == 1 && uses(d, "Knob EH") == 1
+    // Those stay where the file has them.
+    assert d.instrument.zones[39].gain == 0.5 && d.instrument.zones[39].routes.is_empty()
+}
+
+test "tags of a Decent Sampler file in odd places do no harm" {
+    for bad in ["<binding/>", "<midi><knob><binding/></knob><cc><binding/></cc></midi>", "<option><binding/></option>", "<menu/><menu><option/></menu>", "<ui><button value='9'/><menu value='-3'><option/></menu></ui>",
+        "<lfo><binding/></lfo>", "<modulators><lfo frequency='x'><binding parameter='PITCH' translation='table' translationTable='1;2'/></lfo></modulators>", "<x><state><binding/></state></x>", "<effects><effect type='lowpass' frequency='-1'/></effects>"] {
+        let d = ds_preset(bad, ">", ">")
+        assert d.instrument.zones.len() == 2
+    }
+}
+
+test "Decent Sampler never reopens every disabled group when the opening state is silent" {
+    let disabled = "<groups><group enabled='false'><sample path='a.wav'/></group></groups>"
+    assert read_decent("", "<DecentSampler>$disabled</DecentSampler>") is .Err(.Empty)
+    // This sample spans the keyboard, leaving no spare keys for the menu.
+    let menu = "<ui><menu value='2'>
+        <option name='On'/>
+        <option name='Off'><binding type='general' level='group' position='0' parameter='ENABLED' translation='fixed_value' translationValue='false'/></option>
+    </menu></ui>"
+    let all = "<groups><group><sample path='a.wav'/></group></groups>"
+    assert read_decent("", "<DecentSampler>$menu$all</DecentSampler>") is .Err(.Empty)
+}

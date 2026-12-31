@@ -85,6 +85,8 @@ priv struct Voice {
     amp: Contour = Contour {}
     attack: f64 = 1.0
     decay: f64 = 0.0
+    /// The level that the envelope falls to.
+    sustain: f64 = 1.0
     release: f64 = 0.0
     sweep: Contour = Contour {}
     filter: LowPass = LowPass {}
@@ -335,6 +337,7 @@ priv fn Sampled.sound(mut s: Sampled, hit: multisample.Hit, key: u32, place: f64
         gain: (z.gain + (hit.gain - z.gain) * follow) * hit.fade
         attack: 1.0 / std.f64.max(1.0, time_of(z, .Attack, moment.controls, curves[..], z.amp.attack) * s.rate)
         decay: fall(time_of(z, .Decay, moment.controls, curves[..], z.amp.decay) * s.rate)
+        sustain: std.f64.min(1.0, time_of(z, .Sustain, moment.controls, curves[..], z.amp.sustain))
         amp: Contour { wait: z.amp.delay * s.rate }
     }
     if z.glide > 0.0 && moment.joined && !moment.release {
@@ -568,7 +571,6 @@ fn Sampled.render(mut s: Sampled, at: u64, mut left: [f32], mut right: [f32], a:
         let pan_l = if stereo { std.f64.min(1.0, 1.0 - r.zone.pan) } else { r.pan_l }
         let pan_r = if stereo { std.f64.min(1.0, 1.0 + r.zone.pan) } else { r.pan_r }
         let hold = r.zone.amp.hold * s.rate
-        let sustain = r.zone.amp.sustain
         let filtered = !r.open
         let kind_of = if r.zone.filter is .Some(f) { f.kind } else { multisample.FilterKind.Low2 }
         let combed = filtered && kind_of == .Comb
@@ -583,7 +585,7 @@ fn Sampled.render(mut s: Sampled, at: u64, mut left: [f32], mut right: [f32], a:
                 v.looped = true
             }
             if v.pos >= end { v.used = false; break }
-            let g = v.step(hold, sustain) * v.gain * (s.level + s.level_step * (at + k).to_f64()) * v.opening
+            let g = v.step(hold, v.sustain) * v.gain * (s.level + s.level_step * (at + k).to_f64()) * v.opening
             v.opening = std.f64.min(1.0, v.opening + 1.0 / cut)
             if !looping { g *= std.f64.min(1.0, (end - v.pos) / v.speed / cut) }
             if v.fading {

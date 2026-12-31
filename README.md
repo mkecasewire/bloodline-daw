@@ -527,4 +527,7 @@ The sound engine of Six operators comes from Music Synthesizer for Android and [
 [Apache License 2.0](drip/LICENSE-Apache-2.0.txt), by way of [Drip Synth](https://github.com/jondot/dripsynth), under the [MIT licence](drip/LICENSE). See
 [the notice](drip/NOTICE).
 
+Parts of the reader for Decent Sampler instruments come from [KONTRA](https://github.com/DerpcatMusic/KONTRA) by DerpcatMusic and
+contributors, under the [Apache License 2.0](multisample/LICENSE-Apache-2.0.txt). See [its notice](multisample/NOTICE).
+
 [NOTICE](NOTICE) names work of others that Bloodline learned from.

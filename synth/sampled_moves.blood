@@ -55,7 +55,7 @@ fn ZoneMotion.follow(mut m: ZoneMotion, z: multisample.Zone, controls: [f64; 33]
             .LfoCutoff => { depths[k][1] += x }
             .LfoVolume => { depths[k][2] += x }
             .LfoRate => { depths[k][3] += x }
-            .Attack | .Decay | .Release => {}
+            .Attack | .Decay | .Release | .Sustain => {}
         }
     }
     for g in z.gates { out.factor *= g.level(controls[std.num.min(g.source.to_u64(), multisample.MAX_SLIDERS)]) }
@@ -86,7 +86,7 @@ fn ZoneMotion.steer(mut m: ZoneMotion, to: Moved, at_once: bool) {
     }
 }
 
-/// The seconds that controllers add to one of the times of the level's envelope.
+/// One of the times of the level's envelope in seconds, or its sustain, with what controllers add.
 priv fn time_of(z: multisample.Zone, target: multisample.Target, controls: [f64; 33], curves: [Vec<f64>], seconds: f64) -> f64 {
     let out = seconds
     for r in z.routes { if r.target == target { out += r.moved(controls[std.num.min(r.source.to_u64(), multisample.MAX_SLIDERS)], curves) } }

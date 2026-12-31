@@ -4,6 +4,9 @@
   <ui width="812" height="375"><tab name="main">
     <labeled-knob x="10" y="20" label="Tone" type="float" minValue="20" maxValue="22000" value="2000"><binding type="effect" level="instrument" position="0" parameter="FX_FILTER_FREQUENCY"/></labeled-knob>
     <labeled-knob label="Volume" value="0.8"/><control label="Größe" value="3"/>
+    <labeled-knob label="Air" value="0.5"><binding type="amp" level="tag" tags="noise,soft" parameter="AMP_VOLUME" translation="table" translationTable="0,0;0.5,0.2;1,2"/><binding type="amp" level="group" position="1" parameter="ENV_ATTACK" translation="linear" translationOutputMin="3" translationOutputMax="0.01"/></labeled-knob>
+    <control parameterName="Vibrato" maxValue="1" value="0"><binding type="modulator" position="0" parameter="MOD_AMOUNT"/><binding type="amp" level="instrument" parameter="PAN" translationReversed="true"/></control>
+    <menu value="2"><option name="Long"><binding type="general" level="group" position="1" parameter="ENABLED" translation="fixed_value" translationValue="false"/></option><option name="All"><binding type="general" level="group" position="1" parameter="ENABLED" translation="fixed_value" translationValue="true"/></option></menu>
   </tab></ui>
   <groups volume="-3dB" attack="0.01" decay="0.5" sustain="0.7" release="0.3" globalTuning="0">
     <group name="Long" loNote="24" hiNote="96" rootNote="60" loVel="1" hiVel="90" seqMode="round_robin" seqLength="2" loopEnabled="true" loopStart="100" loopEnd="4000" loopCrossfade="50">
@@ -17,6 +20,6 @@
     <group trigger="release" tags="noise"><sample path="Samples/stop.wav" loNote="0" hiNote="127" end="-1"/></group>
   </groups>
   <effects><effect type="lowpass" resonance="0.7" frequency="8000"/><effect type="reverb" wetLevel="0.4" mix="0.2"/></effects>
-  <midi><cc number="1"><binding level="ui" type="control" parameter="value"/></cc></midi>
-  <modulators><lfo shape="sine" frequency="2"/><modulator amount="1"/></modulators>
+  <midi><cc number="1"><binding level="ui" type="control" position="3" parameter="value"/></cc><cc number="11"><binding level="group" position="0" type="amp" parameter="GROUP_TUNING" translationOutputMin="-1" translationOutputMax="1"/></cc></midi>
+  <modulators><lfo shape="sine" frequency="2" delayTime="0.1"><binding type="amp" level="group" position="0" parameter="GROUP_TUNING" translationOutputMin="0" translationOutputMax="0.3"/></lfo><envelope attack="0.1" decay="1" sustain="0.5" release="1" modAmount="0.5"><binding type="effect" level="instrument" position="0" parameter="FX_FILTER_FREQUENCY" modBehavior="add" translationOutputMin="0" translationOutputMax="4000"/></envelope><modulator amount="1"/></modulators>
 </DecentSampler>

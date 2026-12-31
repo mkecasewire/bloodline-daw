@@ -404,6 +404,9 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
   the song. [Programs of the hardware synth…](app) See [Synths and drum machines on your desk](hardware.md).
 - **Play a hardware synth through note effects.** Hold a chord to hear an arpeggio on the connected device. The
   sustain pedal works there too. See [Synths and drum machines on your desk](hardware.md).
+- **Move the knobs of Decent Sampler instruments.** Knobs of the file are sliders in the instrument panel, menus that
+  switch groups are playing styles, and vibrato and the modulation wheel work. See [SF2, SFZ and other sampled
+  instruments](soundfonts.md).
 - **Play Decent Sampler instruments.** Drop the folder of a preset or a library file and choose a sound. [Open a
   Decent Sampler instrument…](app) See [SF2, SFZ and other sampled instruments](soundfonts.md).
 - **Open MPC programs with their samples.** Drop the folder of a pack with `.xpm` files. Pads go on a drum machine

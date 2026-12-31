@@ -762,6 +762,7 @@ priv fn Level.moved(mut l: Level, name: str, controller: u64, by: Option<f64>, c
         "ampeg_attack" => .Attack
         "ampeg_decay" => .Decay
         "ampeg_release" => .Release
+        "ampeg_sustain" => { amount /= 100.0; .Sustain }
         _ => {
             let .Some((id, part)) = lfo_name(name) else { return false }
             let found: Target = match part { "pitch" => .LfoPitch, "cutoff" => .LfoCutoff, "volume" => .LfoVolume, "freq" => .LfoRate, _ => return false }

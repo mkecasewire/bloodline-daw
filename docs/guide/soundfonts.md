@@ -31,8 +31,16 @@ instrument in a sample folder. If a recording is missing, choose the whole folde
 
 Choose a sound to load only its recordings. **Edit zones…** shows which keys play each one.
 Groups can change sound with the strength of the note, take turns on repeated keys or play when you let go.
-A loop blend is made in a copy of the recording. Level, filter frequency and reverb mix carry over where
-they have a matching control. The instrument panel names settings that could not be used.
+A loop blend is made in a copy of the recording. The instrument panel names settings that could not be used.
+
+- **Knobs** of the file become sliders in the instrument panel, up to 32, with their names and where they stand. They move
+  level, pan, tuning, the envelope and the filter of the whole instrument or a part of it, and the speed and depth of slow movements.
+- **A menu or button** that turns groups on and off becomes a playing style: choose it in the panel, or with the keys just
+  below the lowest one that sounds. Other menus stay as the file opens.
+- **Slow movements** (LFOs) and envelopes of the file move the pitch, filter or level of each note.
+- **The modulation wheel** moves what the file gives it.
+
+The first filter of the file is used. Without a knob for it there is a slider **Tone**. A reverb knob sets the reverb on the track.
 
 ## MPC programs
 
