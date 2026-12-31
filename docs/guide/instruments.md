@@ -122,6 +122,7 @@ last until you copy something else or close the page.
   reset, and click the number to type one. Under **Ring**, drag the squares in the picture.
   **Voices** and **Winds and brass** have the same knobs.
 - **Accordion** plays free reeds, including harmonica and melodica. See below.
+- **Bloodsynth** holds 90 calculated instruments in one, from a grand piano to pads. See below.
 - **Winds and brass** blows a tube with a **Flute**, a **Reed** or **Brass** lips. **Play winds and brass** below has more.
 - **Chip** has the plain beeps, hisses and quick chords of early computers. **Play chip sounds** below has more.
 - **Granular** turns a recording into a cloud of short grains. It is silent until you choose
@@ -178,6 +179,23 @@ On the right are three pictures: **Volume shape**, **Bend shape** and **Pitch sh
 sideways for the time to reach it, and up or down for its value, or click a number below to type it. The fifth value holds until you let go, then the sixth step starts immediately. Volume
 always ends at silence. The bend values multiply the two bend controls. Pitch values are in semitones.
 For a soft start and a bright finish, try a bend of 0.1 on step one and 1 on step five.
+
+## Play the instruments of Bloodsynth
+
+Choose **Bloodsynth** and pick an instrument under **Sound**, where they stand by family, or click the name of the
+sound to search. There are 90.
+
+- **Tight** makes notes shorter. **Bright** adds high tones and **Warm** takes them away.
+- **Grit** roughens the sound, or adds breath and the noise of the bow. **Punch** sets how hard a note begins.
+- **Articulation** plays the notes as they are, short, with an accent or softly.
+- **Dynamics** sets how much brighter a note gets when you play it harder.
+- **Round robin** gives repeated notes four small variations in turn. Turn it off to have every note the same.
+
+Drums ring on after a short note and fade when you press Stop.
+
+Sounds from Bloodsynth by The Emonad Foundation: [Bloodsynth](https://github.com/LordEmonad/bloodsynth), under the
+[MIT licence](https://github.com/LordEmonad/bloodsynth/blob/6c83175283f56761b7f226380984cc405a7f770e/LICENSE).
+**Licence** in the panel shows it too, also without the internet.
 
 ## Play accordion, harmonica and melodica
 
