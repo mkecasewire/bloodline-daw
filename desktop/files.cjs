@@ -32,7 +32,7 @@ module.exports = function openFiles(app, answer, page, argv = process.argv, deve
     token ??= randomUUID()
     return { token, path: waiting[0], name: basename(waiting[0]) }
   })
-  return async function serve(request) {
+  async function serve(request) {
     if (!token || request.method !== 'GET' || request.url !== 'bloodline://app/open/' + token ||
         request.headers.get('X-Bloodline-Open') !== '1') return new Response(null, { status: 404 })
     token = undefined
@@ -52,4 +52,5 @@ module.exports = function openFiles(app, answer, page, argv = process.argv, deve
       'Last-Modified': info.mtime.toUTCString(), 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
     } })
   }
+  return Object.assign(serve, { add, waiting: () => waiting.length > 0 })
 }

@@ -1,6 +1,8 @@
 // The program that shows Bloodline in a window of its own. See docs/design/desktop.md.
-const { app, BrowserWindow, ipcMain, net, protocol, session, shell } = require('electron')
+const electron = require('electron')
+const { app, BrowserWindow, ipcMain, net, protocol, session, shell } = electron
 const { install } = require('./window.cjs')
+const mac = process.platform === 'darwin' && require('./mac.cjs')
 const { existsSync } = require('node:fs')
 const { join, resolve, sep } = require('node:path')
 const { pathToFileURL } = require('node:url')
@@ -47,11 +49,12 @@ function answer(name, work) {
 }
 
 function open() {
-  window = install(require('electron'), answer, bounds => new BrowserWindow({
+  window = install(electron, answer, bounds => new BrowserWindow({
     ...bounds, show: false, backgroundColor: '#c8c9ca', autoHideMenuBar: true,
     // The song plays on while the window is hidden.
     webPreferences: { preload: join(__dirname, 'preload.cjs'), sandbox: true, contextIsolation: true, backgroundThrottling: false, spellcheck: false, devTools: false },
   }))
+  if (mac) mac.behave(electron, window, serveOpened.add)
   window.once('ready-to-show', () => window.show())
   window.on('closed', () => { window = undefined })
   const page = window.webContents
@@ -73,9 +76,14 @@ else {
   })
   app.on('window-all-closed', () => app.quit())
   app.whenReady().then(() => {
+    // Not while a file waits: the moved program would not get it.
+    if (mac && !serveOpened.waiting() && mac.moveIn(electron)) return
     protocol.handle('bloodline', require('./companion.cjs')(app, answer, serve, () => window?.webContents))
     const { defaultSession } = session
-    defaultSession.setPermissionRequestHandler((page, name, done) => done(ours(page?.getURL()) && ALLOWED.has(name)))
+    defaultSession.setPermissionRequestHandler(async (page, name, done, details) => {
+      const allowed = ours(page?.getURL()) && ALLOWED.has(name)
+      done(allowed && (!mac || name !== 'media' || !details.mediaTypes?.includes('audio') || await mac.mayRecord(electron, window)))
+    })
     defaultSession.setPermissionCheckHandler((page, name, origin) => ours(origin.replace(/\/$/, '')) && ALLOWED.has(name))
     answer('about', () => ({ version: app.getVersion(), system: process.platform }))
     open()

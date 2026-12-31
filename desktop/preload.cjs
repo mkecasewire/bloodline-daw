@@ -3,7 +3,7 @@ const { contextBridge, ipcRenderer, webUtils } = require('electron')
 
 // A name is taken only from here, so that the page cannot reach anything else.
 const ASKS = ['about', 'windowState', 'opened', 'companion']
-const EVENTS = ['prepareClose', 'stayOpen', 'files-waiting', 'companion-changed']
+const EVENTS = ['prepareClose', 'stayOpen', 'files-waiting', 'companion-changed', 'menu']
 
 contextBridge.exposeInMainWorld('bloodlineDesktop', {
   system: process.platform,

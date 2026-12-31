@@ -21,7 +21,11 @@ module.exports = function companion(app, answer, serve, page, launch = spawn) {
       // The installed app asks for a driver's inputs itself. Never touch the browser companion's consent.
       writeFileSync(join(folder, 'inputs.txt'), 'yes', { mode: 0o600 })
       const key = randomBytes(32).toString('hex')
-      const run = child = launch(program, ['--app', folder, String(previous)], { windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] })
+      const run = child = launch(program, ['--app', folder, String(previous)], {
+        // The windows of plugins follow this program on a Mac. See plugin_window.mm.
+        ...(process.platform === 'darwin' && { env: { ...process.env, BLOODLINE_APP: String(process.pid) } }),
+        windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'],
+      })
       let line = '', port
       const timer = setTimeout(() => run.kill(), 10000)
       run.on('error', () => { clearTimeout(timer); resolve(null) })
