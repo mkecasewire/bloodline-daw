@@ -1,0 +1,5 @@
+/// The levels and home keys of the wave sounds.
+namespace drip
+
+// Decibels to add to a sound, and its home key.
+fn wave_level(_number: u32) -> (f32, u32) { (0.0, 60) }
