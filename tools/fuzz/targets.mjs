@@ -802,6 +802,7 @@ const CALLS = {
     app_copied: ['h', 'out8'],
     app_copied_place: ['h', 'ids'],
     app_plugin_list: ['h', 'out8'],
+    app_stage_sheet: ['h', 'out8'],
     app_plugin_input: ['h', 'id', 'out64'],
     app_plugin_key_input: ['h', 'id', 'out64'],
     app_plugin_state: ['h', 'id', 'out8'],
