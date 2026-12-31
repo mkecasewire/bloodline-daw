@@ -35,7 +35,7 @@ priv fn pad_effects(devices: [Device]) -> (Vec<Device>, Vec<Device>) {
 // The keys that a track plays.
 priv fn heard_keys(t: Track) -> Vec<bool> {
     let heard = Vec.filled(128, false)
-    for c in t.note_clips { if !c.off { for n in c.notes { if !n.off { heard[std.f64.clamp(n.key, 0.0, 127.0).to_u64()] = true } } } }
+    for c in t.note_clips { for n in c.notes { if !n.off { heard[std.f64.clamp(n.key, 0.0, 127.0).to_u64()] = true } } }
     for x in t.slots { if x.held is .Notes { clip, .. } { for n in clip.notes { if !n.off { heard[std.f64.clamp(n.key, 0.0, 127.0).to_u64()] = true } } } }
     heard
 }

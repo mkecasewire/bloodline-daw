@@ -127,7 +127,7 @@ export function createOwnTables({ ui, pick, decode, decodeAt, read, keep, downlo
       }
       const { exports: x, handle } = ui()
       const waves = pull(x, Float32Array, (ptr, n) => x.app_table_made(handle, id, ptr, n))
-      if (waves.length) await keep(id, { rate: TABLE_RATE, channels: [waves] })
+      if (waves.length) await keep(id, { rate: x.app_table_rate(handle, id) || TABLE_RATE, channels: [waves] })
     },
 
     async save(id) {

@@ -89,7 +89,7 @@ export function clipsOf(xml) {
   return tracks.map((clips) => Object.assign(clips.map(({ audio, values, markers }) => {
     const number = (name) => Number(values.get(name) ?? 0)
     const [start, end] = [number('CurrentStart'), number('CurrentEnd')]
-    if (values.get('Disabled') === 'true' || !(end > start) || start < 0) return
+    if (!(end > start) || start < 0) return
     let from = number('Loop/LoopStart') + number('Loop/StartRelative')
     if (audio && values.get('IsWarped') === 'true') {
       // The second of the recording at which the clip begins.

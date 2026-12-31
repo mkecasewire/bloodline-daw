@@ -302,7 +302,7 @@ priv fn add_instrument(mut out: LiveDevices, set: ableton.Set, strip: ableton.St
     if catalog.preset(device.kind, choice) is .Some(p) {
         device.params = p.values.clone()
         let what = if found is .Some(d) { live_name(d) } else { "The instrument" }
-        let text = "$what is replaced by our $label with the sound “${p.name}”."
+        let text = "$what is replaced by our $label with the sound “${p.name}”. It stands in, level guessed."
         if found.is_none() { out.guess = .Some(text.clone()) }
         out.changed.push(move text)
     }
