@@ -1352,7 +1352,7 @@ selected track. A message of a device goes to one of them. `createSharedKeys` ke
 - `Model.rec.keys` is the first armed track with notes, for whoever has no track of their own. Others can be armed beside it only if they have a player
   (`notes_fit`), and are in `rec.more`. A take has a `Hand` for each. `app_note_tracks` names them, and the exports that take notes say for which one.
 - `end_takes` gets the notes of the others too, so all is one undo step. A piece that comes back after a crash is one step for each track.
-- Only the first track can erase. Request `446` with -1 takes back the last round of the one track, and -2 minus the round that of all.
+- Keys erase on the track that their keyboard plays. Request `446` with -1 takes back the last round of the one track, and -2 minus the round that of all.
 - `web/last-played.js` keeps parts for each player. What sounded at the same time as the last part goes with it to `app_keep_played`.
 
 ### Playing on a surface
@@ -1461,7 +1461,9 @@ it fills and turns the keys into notes; `web/cell-take.js` counts the frames. `a
   recorder has so far (`soFar`), `app_cell_loop` makes the cells, the plan goes out at once, and the cells are launched on that line.
   The rest of the sound arrives while the beginning of the cell plays and goes into the same sample with `patch`; then
   `app_import_again` has the waveform drawn anew. The engine asks `sample` for recordings that are not stored yet.
-- Notes added to a cell are only in the plan until the end (`try_notes`), so all rounds are one undo step.
+- Each track armed for notes has a `CellHand`. Cells that are added to are launched together, before the stops of the other tracks. If each
+  already plays, nothing is launched and the recording joins them.
+- Notes added to a cell are only in the plan until the end (`try_notes_of`), so all rounds are one undo step.
 - If the song stops, the cells are made up to the next possible end and nothing is launched. A lost input ends it on the bar with what there is.
 
 ### Keeping what was just played
@@ -1962,7 +1964,7 @@ app_switches(h, values: [f64]) -> bool           layout of bl_switches, with the
 app_capture(h, action: u32, id: u32, frame: f64, asked: f64, beat: f64) -> bool    a launch the engine accepted, for capturing
 app_capture_key(h, track: u32, at: f64, ahead: f64, pitch: u32, velocity: f64, on: bool) -> bool    a key that was heard `ahead` seconds after the song was at second `at`
 app_practice_key(h, track: u32, at: f64, ahead: f64, pitch: u32) -> bool    the same while practising; `ahead` is negative before the end of a count-in
-app_cell_take(h, mut out: [f64]) -> u32          a recording into cells to begin, 11 numbers, see `cell_request` in app/cell_take.blood; 0 if none
+app_cell_take(h, mut out: [f64]) -> u32          a recording into cells to begin, 11 numbers and 3 for each further track of notes, see `cell_request` in app/cell_take.blood; 0 if none
 app_cell_began(h, joined: bool) -> bool          its first beat has come; joined if its notes go into a cell that plays already
 app_cell_loop(h, samples: [u32], seconds: f64) -> bool    makes the cells, a sample for each track that records sound
 app_cell_ids(h, mut out: [u32]) -> u32           the cells just made, to launch
