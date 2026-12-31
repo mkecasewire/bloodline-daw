@@ -569,3 +569,14 @@ test "wooden body and its automation reach the track render after reopening a so
     let plan = part_plan(copy, part)
     assert plan_kinds(plan) == [48.0] && plan == part_plan(s, part)
 }
+
+test "steady level keeps its settings, its automation and the track it stays above in a saved file" {
+    let s = rack()
+    let id = s.add_effect(1, catalog.LEVELLER, 99) ?? 0
+    assert s.set_device_param(id, catalog.LVL_GOAL.to_u32(), -16.0) && s.set_device_key(id, 2, false)
+    assert s.add_point(Control { track: 1, target: id, param: catalog.LVL_ABOVE.to_u32() }, 2.0, 9.0)
+    let copy = Session.new()
+    copy.load(std.bytes.of_str(s.save()))?
+    assert copy.project() == s.project()
+    assert copy.device(id) is .Some(d) && d.kind == 49 && d.params.len() == 7 && d.params[0] == -16.0 && d.key == 2
+}
