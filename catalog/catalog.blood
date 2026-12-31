@@ -171,6 +171,8 @@ pub const PHASEBEND: u32 = 122
 pub const REEDBOX: u32 = 123
 /// 90 calculated instruments by The Emonad Foundation; see `bloodsynth.blood`.
 pub const BLOODSYNTH: u32 = 124
+/// 377 sounds of Drip Synth by Dotan J. Nahum; see `drip.blood`.
+pub const DRIP: u32 = 125
 /// Six sine operators with the settings of the keyboards of 1983, which open `.syx` files.
 pub const SIX: u32 = 126
 /// A kick drawn as a curve of its pitch and one of its level.
@@ -180,10 +182,10 @@ pub const VECTOR: u32 = 128
 /// Sweeps that fit between two notes or parts.
 pub const TRANSITIONS: u32 = 119
 /// Every kind of instrument that the engine runs.
-pub const INSTRUMENTS: [u32; 26] = [
+pub const INSTRUMENTS: [u32; 27] = [
     SYNTH, SAMPLER, DRUMS, FM, WAVETABLE, ORGAN, PIANO,
     STRINGS, GRANULAR, SAMPLED, ACID, CHOIR, DRUM_SYNTH, WINDS,
-    ADDITIVE, CHIP, ACOUSTIC_KIT, TRANSITIONS, STRUCK, DRONE, PHASEBEND, REEDBOX, BLOODSYNTH, SIX,
+    ADDITIVE, CHIP, ACOUSTIC_KIT, TRANSITIONS, STRUCK, DRONE, PHASEBEND, REEDBOX, BLOODSYNTH, DRIP, SIX,
     KICK, VECTOR,
 ]
 
@@ -200,6 +202,8 @@ pub struct Param {
     /// Above 0, a list of choices in two parts: up to this one, and those that came later. What moves by itself stays in its part,
     /// so that old songs keep their sound.
     pub split: f64 = 0.0
+    /// Its whole numbers have gaps: only those in `DRIP_RUNS` are accepted.
+    pub gaps: bool = false
 }
 
 priv fn knob(name: str, unit: str, min: f64, max: f64, default: f64) -> Param {
@@ -305,6 +309,7 @@ pub fn kind_name(kind: u32) -> Option<str> {
         WINDS => .Some("Winds and brass")
         REEDBOX => .Some("Accordion")
         BLOODSYNTH => .Some("Bloodsynth")
+        DRIP => .Some("Drip Synth")
         SIX => .Some("Six operators")
         VECTOR => .Some("Four sounds")
         ACOUSTIC_KIT => .Some("Acoustic drums")
@@ -393,6 +398,7 @@ pub fn param(kind: u32, index: u32) -> Option<Param> {
         DRONE => if index.to_u64() < DRONE_PARAMS.len() { .Some(DRONE_PARAMS[index.to_u64()].clone()) } else { .None }
         KICK => if index.to_u64() < KICK_PARAMS.len() { .Some(KICK_PARAMS[index.to_u64()].clone()) } else { .None }
         CHOIR => if index.to_u64() < VOICES_PARAMS.len() { .Some(VOICES_PARAMS[index.to_u64()].clone()) } else { .None }
+        DRIP => if index.to_u64() < DRIP_PARAMS.len() { .Some(DRIP_PARAMS[index.to_u64()].clone()) } else { .None }
         BLOODSYNTH => if index.to_u64() < BLOODSYNTH_PARAMS.len() { .Some(BLOODSYNTH_PARAMS[index.to_u64()].clone()) } else { .None }
         SIX => six_param(index)
         VECTOR => if index.to_u64() < VECTOR_PARAMS.len() { .Some(VECTOR_PARAMS[index.to_u64()].clone()) } else { .None }
@@ -414,7 +420,7 @@ pub fn params(kind: u32) -> Vec<Param> {
 
 /// Whether the setting is in range and, for a switch or choice, a whole number.
 pub fn Param.accepts(p: Param, value: f64) -> bool {
-    value >= p.min && value <= p.max && (!p.whole || std.f64.floor(value) == value)
+    value >= p.min && value <= p.max && (!p.whole || std.f64.floor(value) == value) && (!p.gaps || nearest_drip(value) == value)
 }
 
 /// Whether this is an effect.
