@@ -71,7 +71,7 @@ priv fn hear_panel(mut v: ui.View<Msg>, m: Model) {
                 let what = if m.hearing.mode == 1 { "melody" } else { "drums" }
                 write(mut v, "Listening for $what… ${(p * 100.0).to_u32()}%", 16.0, 98.0, w - 32.0, 16.0, TEXT, ui.Font.sized(11.0, 0))
                 block(mut v, 16.0, 119.0, w - 32.0, 5.0, rgb(BASE))
-                block(mut v, 16.0, 119.0, (w - 32.0) * p, 5.0, rgb(ON))
+                block(mut v, 16.0, 119.0, (w - 32.0) * p, 5.0, rgb(LINK))
             } else {
                 let what = if m.hearing.grid { "Start notes on the nearest grid line." } else { "Keep the timing of the recording." }
                 write(mut v, what, 16.0, 105.0, w - 32.0, 16.0, DIM_TEXT, ui.Font.sized(11.0, 0))

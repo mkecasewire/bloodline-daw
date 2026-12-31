@@ -1,5 +1,6 @@
 // The "Tidy a voice…" tool of a clip: `tidyVoice` turns down pops, breaths and mouth clicks, and its worker.
 import { CHUNK, alloc, instantiate, lend } from './wasm.js'
+import { fetchPart } from './late.js'
 
 const STEP = 65536
 const NONE = new Float32Array(0)
@@ -64,7 +65,7 @@ function marks(x, handle) {
 if (typeof WorkerGlobalScope !== 'undefined' && location.href === import.meta.url) {
   onmessage = async ({ data }) => {
     try {
-      const response = await fetch(new URL('./voice.wasm', import.meta.url))
+      const response = await fetchPart(new URL('./voice.wasm', import.meta.url))
       if (!response.ok) throw Error(`voice.wasm could not be loaded (${response.status})`)
       const x = instantiate(new WebAssembly.Module(await response.arrayBuffer()))
       const result = tidyVoice(x, data, (progress) => postMessage({ progress }))

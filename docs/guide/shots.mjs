@@ -239,8 +239,6 @@ try {
   ].map(([name, sound]) => wave('Our Song ' + name, 57.6, sound)))
   await boxOf('Open as the tracks of one song')
   await click('Open as the tracks of one song')
-  await boxOf('Kind of Overheads: No kind')
-  await click('Kind of Overheads: No kind')
   const open = await boxOf('Open as a song')
   await shot('band-tracks', open, around(open, 480, 370, 30, 24))
 

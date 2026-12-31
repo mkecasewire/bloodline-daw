@@ -340,8 +340,8 @@ pub fn draw_tidy(mut v: ui.View<Msg>, m: Model) {
 
 priv fn tidy_tick(mut v: ui.View<Msg>, name: str, note: str, on: bool, w: f64, msg: TidyMsg) {
     v.stack("row", ui.Box { w: px(w), h: px(TIDY_ROW_H) }) { mut v =>
-        block(mut v, 6.0, 7.0, 12.0, 12.0, rgb(if on { ON } else { DIM_TEXT }))
-        if !on { block(mut v, 7.0, 8.0, 10.0, 10.0, rgb(WHITE)) }
+        block(mut v, 6.0, 7.0, 12.0, 12.0, rgb(DIM_TEXT))
+        block(mut v, 7.0, 8.0, 10.0, 10.0, rgb(if on { ON } else { WHITE }))
         let wide = if note.is_empty() { 0.0 } else { 150.0 }
         if w > 30.0 { write(mut v, name, 28.0, 6.0, w - 34.0 - wide, 14.0, TEXT, ui.Font.sized(11.0, 0)) }
         if !note.is_empty() { write(mut v, note, w - 156.0, 6.0, 150.0, 14.0, DIM_TEXT, ui.Font.aligned(11.0, 0, .Right)) }

@@ -89,7 +89,7 @@ pub fn NoteTool.params(t: NoteTool) -> Vec<catalog.Param> {
 }
 
 /// The name of a choice in an effect on notes. `.None` for a setting that is a number.
-pub fn note_choice_name(setting: str, value: f64) -> Option<str> {
+pub fn note_choice_name(notes: NoteNames, setting: str, value: f64) -> Option<str> {
     let names: Vec<str> = match setting {
         "Order" => ["Up", "Down", "Up and down", "As played", "Random", "Down and up", "Outside in", "Inside out", "All at once"]
         "Repeats" => ["Endless"]
@@ -113,7 +113,7 @@ pub fn note_choice_name(setting: str, value: f64) -> Option<str> {
         "Step" => ["1/1", "1/2", "1/4", "1/8", "1/16", "1/32"]
         "Feel" => ["Straight", "Triplet", "Dotted"]
         "Place" => ["Above", "Below", "Slow line", "Bass line"]
-        "Tonic" => [x.clone() for x in PITCH_NAMES]
+        "Tonic" => [notes.tone(i) for i in 0..12i32]
         "Scale" => [x.clone() for x in notefx.SCALE_NAMES]
         _ => []
     }
@@ -123,12 +123,12 @@ pub fn note_choice_name(setting: str, value: f64) -> Option<str> {
 }
 
 /// What a setting shows.
-pub fn NoteTool.value_text(t: NoteTool, index: u64, value: f64) -> str {
+pub fn NoteTool.value_text(t: NoteTool, names: NoteNames, index: u64, value: f64) -> str {
     let p = t.params()[index]
-    if note_choice_name(p.name, value) is .Some(name) { return name }
+    if note_choice_name(names, p.name, value) is .Some(name) { return name }
     match p.name {
         "Direction" => ["Upwards", "Downwards", "By turns"][std.f64.max(0.0, value).to_u64()]
-        "Lowest key" | "Highest key" => pitch_text(value.to_i32())
+        "Lowest key" | "Highest key" => names.pitch(value.to_i32())
         _ => if is_switch(p) { if value == 1.0 { "On" } else { "Off" } }
             else if p.unit == "beats" { "${short_number(value, 2)} beats" }
             else if p.whole { "${if value < 0.0 { "\u{2212}" } else { "" }}${std.f64.abs(value).to_u32()}${if p.unit.is_empty() { "" } else { " ${p.unit}" }}" }
@@ -386,7 +386,7 @@ pub fn draw_changing(mut v: ui.View<Msg>, r: Roll, c: Changing) {
         let count = "${c.before} ${if c.before == 1 { "note" } else { "notes" }} \u{2192} ${c.after}"
         write(mut v, if c.left_out == 0 { count } else { "$count, ${c.left_out} left out" }, 10.0, 28.0, w - 20.0, 14.0, TEXT, ui.Font.sized(11.0, 0))
         let params = c.tool.params()
-        for i in 0..params.len() { draw_change_setting(mut v, c, i, params[i]) }
+        for i in 0..params.len() { draw_change_setting(mut v, r.note_names, c, i, params[i]) }
         if c.tool == .Second { draw_another(mut v) }
         v.space()
         v.row("buttons", ui.Box { h: px(24.0), gap: 6.0 }) { mut v =>
@@ -399,9 +399,9 @@ pub fn draw_changing(mut v: ui.View<Msg>, r: Roll, c: Changing) {
 priv fn ask_change(msg: ChangeMsg) -> Msg { Msg.Roll { msg: .Change { msg } } }
 
 // A name and a bar with the value on it. Drag the bar, click a switch, use the arrow keys, or double-click for the default.
-priv fn draw_change_setting(mut v: ui.View<Msg>, c: Changing, i: u64, p: catalog.Param) {
+priv fn draw_change_setting(mut v: ui.View<Msg>, names: NoteNames, c: Changing, i: u64, p: catalog.Param) {
     let value = c.values[i]
-    let text = c.tool.value_text(i, value)
+    let text = c.tool.value_text(names, i, value)
     let switch = is_switch(p)
     let sliding = c.sliding is .Some(x) && x == i
     v.row_ix(i, ui.Box { h: px(CHANGE_ROW_H) }) { mut v =>
@@ -411,11 +411,11 @@ priv fn draw_change_setting(mut v: ui.View<Msg>, c: Changing, i: u64, p: catalog
             let on = switch && value == 1.0
             block(mut v, 0.0, 0.0, CHANGE_BAR_W, CHANGE_ROW_H - 2.0, rgb(BUTTON_EDGE))
             block(mut v, 1.0, 1.0, CHANGE_BAR_W - 2.0, CHANGE_ROW_H - 4.0, rgb(if on { ON } else { BUTTON }))
-            if !switch { block(mut v, 1.0, CHANGE_ROW_H - 5.0, (CHANGE_BAR_W - 2.0) * (value - p.min) / (p.max - p.min), 2.0, rgb(ON)) }
+            if !switch { block(mut v, 1.0, CHANGE_ROW_H - 5.0, (CHANGE_BAR_W - 2.0) * (value - p.min) / (p.max - p.min), 2.0, rgb(LINK)) }
             write(mut v, text, 0.0, 1.0, CHANGE_BAR_W, 14.0, if on { WHITE } else { TEXT }, ui.Font.aligned(10.5, 0, .Center))
             let clear = invisible(mut v)
             v.button_box("press", p.name, .Fill, .Fill, clear, if switch { ask_change(.Step { index: i, up: value == 0.0 }) } else { ask_change(.Reset { index: i }) })
-            if switch { v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "") } else { describe_slider(mut v, (value - p.min) / (p.max - p.min), text) }
+            if switch { v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "") } else { describe_placed(mut v, (value - p.min) / (p.max - p.min), text, "") }
             v.on_key(.Right, ui.Mods {}, ask_change(.Step { index: i, up: true }))
             v.on_key(.Up, ui.Mods {}, ask_change(.Step { index: i, up: true }))
             v.on_key(.Left, ui.Mods {}, ask_change(.Step { index: i, up: false }))

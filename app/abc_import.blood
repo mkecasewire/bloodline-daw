@@ -178,7 +178,7 @@ priv fn abc_losses(m: Model, a: AbcImport, t: abc.Tune) -> Vec<str> {
     if t.key is .Some(k) {
         let (key, has) = (abc_key(k), m.song.song_key())
         // Only a song without clips and without a key takes it.
-        if has != .Some(key) && (has.is_some() || !m.song.project().clips.is_empty()) { out.push("its key of ${key_words(key)}") }
+        if has != .Some(key) && (has.is_some() || !m.song.project().clips.is_empty()) { out.push("its key of ${m.key_words(key)}") }
     }
     if a.unknown > 0 { out.push("${counted(a.unknown, "chord name")} that the chord track does not know") }
     if a.simpler > 0 { out.push("the added notes of ${counted(a.simpler, "chord")}") }
@@ -189,7 +189,7 @@ priv fn abc_losses(m: Model, a: AbcImport, t: abc.Tune) -> Vec<str> {
 priv fn place_lines(mut m: Model, lines: [session.LyricLine], replace: bool, at: f64, mut left_out: Vec<str>) {
     if lines.is_empty() { return }
     if !replace && !m.song.lyrics().is_empty() { left_out.push("the words, because the song has lyrics"); return }
-    if m.song.set_lyrics([session.LyricLine { text: l.text.clone(), beat: if l.beat is .Some(b) { .Some(b + at) } else { .None } } for l in lines]) { m.lyrics.lane = true } else { left_out.push("words without room") }
+    if m.song.set_lyrics([session.LyricLine { beat: if l.beat is .Some(b) { .Some(b + at) } else { .None }, ..l.clone() } for l in lines]) { m.lyrics.lane = true } else { left_out.push("words without room") }
 }
 
 // The accompaniment
@@ -276,9 +276,9 @@ priv fn abc_rows(m: Model, a: AbcImport, t: abc.Tune) -> Vec<(str, str)> {
     out
 }
 
-priv fn abc_summary(t: abc.Tune) -> str {
+priv fn abc_summary(names: NoteNames, t: abc.Tune) -> str {
     let repeats = if t.played == t.written { "" } else { " (${t.played} with repeats)" }
-    let key = if t.key is .Some(k) { ", ${key_words(abc_key(k))}" } else { "" }
+    let key = if t.key is .Some(k) { ", ${names.key(abc_key(k))}" } else { "" }
     "${counted(t.written, "bar")}$repeats, ${t.numerator}/${t.denominator}$key, ${tempo_text(t.bpm)}"
 }
 
@@ -299,7 +299,7 @@ priv fn draw_abc(mut v: ui.View<Msg>, m: Model, a: AbcImport) {
             let bold = ui.Font.sized(13.0, ui.FACE_SEMIBOLD)
             if a.tune is .Some(t) {
                 write(mut v, "Import “${t.title}”", 16.0, 12.0, w - 32.0, 18.0, TEXT, bold)
-                write(mut v, abc_summary(t), 16.0, 33.0, w - 32.0, 16.0, TEXT, small)
+                write(mut v, abc_summary(m.prefs.notes, t), 16.0, 33.0, w - 32.0, 16.0, TEXT, small)
                 for i in page * size..end {
                     let y = 60.0 + (i - page * size).to_f64() * row_h
                     let lost = rows[i].0 == "Left out"
@@ -340,7 +340,7 @@ priv fn draw_abc_paste(mut v: ui.View<Msg>, m: Model, a: AbcImport) {
     panel(mut v, m, (m.w - w) / 2.0, (m.h - h) / 2.0, w, h) { mut v =>
         v.col("abc", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(14.0), gap: 9.0 }) { mut v =>
             line(mut v, "title", "Paste a tune in ABC notation", 13.0, ui.FACE_SEMIBOLD, TEXT)
-            let style = v.style(ui.Style { bg: .Some(rgb(FIELD)), border_w: 1.0, border: .Some(rgb(ON)), corners: .Sharp, color: .Some(rgb(TEXT)), pad: ui.Insets.xy(6.0, 0.0) })
+            let style = v.style(ui.Style { bg: .Some(rgb(FIELD)), border_w: 1.0, border: .Some(rgb(LINK)), corners: .Sharp, color: .Some(rgb(TEXT)), pad: ui.Insets.xy(6.0, 0.0) })
             v.text_field("text", "Paste the whole text here", a.field, ui.FieldSpec { w: .Fill, h: px(24.0), style, font: .Some(ui.Font.sized(12.0, 0)) }, |move change| ask_abc(.Type { change }))
             v.on_key(.Escape, ui.Mods {}, Msg.Escape)
             line(mut v, "help", "Nothing changes in the song before you see what is in it.", 11.0, 0, DIM_TEXT)

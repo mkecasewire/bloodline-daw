@@ -1,6 +1,7 @@
 // Plays a part of a template before it is chosen. See "Templates" in docs/architecture.md.
 import { toEars } from './to-ears.js'
 import { lend, mixPlan, pull } from './wasm.js'
+import { workerFault } from './late.js'
 
 // How much of a template is heard, and how long its end fades, in seconds.
 const LENGTH = 18
@@ -120,7 +121,7 @@ export function createTemplateSound({ ui, hidden, context, loadEngine, ended, re
         if (mine !== turn) return
         if (!worker) {
           worker = start()
-          worker.onerror = (event) => fail(Error(event.message || 'a background task failed'))
+          worker.onerror = (event) => fail(Error(workerFault(event)))
           worker.onmessage = ({ data }) => {
             if (data.turn !== turn) return
             if (data.error) return fail(Error(data.error))

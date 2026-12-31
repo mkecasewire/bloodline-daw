@@ -19,7 +19,7 @@ priv fn midi_in_send(mut r: Rig, device: f64, bytes: [f64]) {
 
 test "MIDI messages come out in plain words" {
     let words = [(0x90i32, 48i32, 84i32), (0x80, 48, 0), (0x91, 61, 1), (0xb0, 64, 127), (0xb0, 64, 0), (0xb0, 64, 40), (0xb0, 21, 64), (0xb0, 1, 9), (0xe0, 0, 64), (0xe0, 0, 0), (0xe0, 127, 127), (0xd0, 30, 0), (0xc0, 4, 0), (0xfa, 0, 0)]
-    assert std.text.join([midi_in_words(s, a, b) for (s, a, b) in words], "; ") == "C3, strength 84; C3 let go; C#4, strength 1, channel 2; Pedal down; Pedal up; Pedal at 40; Knob 21 at 64; Modulation wheel at 9; Pitch wheel in the middle; Pitch wheel down 100%; Pitch wheel up 100%; Pressure 30; Sound 5 chosen; Start"
+    assert std.text.join([midi_in_words(NoteNames {}, s, a, b) for (s, a, b) in words], "; ") == "C3, strength 84; C3 let go; C#4, strength 1, channel 2; Pedal down; Pedal up; Pedal at 40; Knob 21 at 64; Modulation wheel at 9; Pitch wheel in the middle; Pitch wheel down 100%; Pitch wheel up 100%; Pressure 30; Sound 5 chosen; Start"
 }
 
 test "the view shows the last forty messages, the held keys and the tempo of a clock in one line" {

@@ -293,7 +293,8 @@ priv fn old_chord(d: Doc, c: u32, looks: f64, at: f64, ties: Set<u64>) -> (str, 
             text.push("<Note>")
             if ties.contains(tie_place(at, d.num(x, "pitch") ?? 0.0)) && looks > 0.0 { text.push("<Spanner type=\"Tie\"><prev/></Spanner>") }
             if d.has(x, "Tie") { text.push("<Spanner type=\"Tie\"><next/></Spanner>") }
-            if slide || d.has(x, "Glissando") { text.push("<Spanner type=\"Glissando\"><next/></Spanner>"); slide = false }
+            // Where these lead is written in other ways, so they are only named.
+            if slide || d.has(x, "Glissando") { text.push("<Spanner type=\"Glissando\"/>"); slide = false }
             for name in ["pitch", "tpc", "play", "veloType", "velocity"] { text.push(d.whole(d.find(x, name))) }
             text.push("</Note>")
         } else if !["Tuplet", "durationType", "duration", "dots", "track"].any({ y => d.is(x, y) }) { text.push(d.whole(x)) }

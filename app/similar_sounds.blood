@@ -442,6 +442,7 @@ priv fn similar_row(mut v: ui.View<Msg>, m: Model, at: u64, x: f64, y: f64, w: f
     v.col_at("sound", at, ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: x.to_f32(), top: y.to_f32(), right: 0.0, bottom: 0.0 } }) { mut v =>
         let style = v.style(ui.Style {
             bg: .Some(rgb(if on { ON } else { FIELD })), hover_bg: .Some(rgb(if on { ON } else { ROW_PICKED })), pressed_bg: .Some(rgb(if on { ON } else { PANEL }))
+            border_w: chosen_edge(on), border: .Some(rgb(ON_EDGE))
             corners: .Sharp, font: ui.Font.sized(0.0, 0)
         })
         v.stack("row", ui.Box { w: px(w), h: px(ITEM_H) }) { mut v =>

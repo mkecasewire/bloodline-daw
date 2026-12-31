@@ -110,6 +110,8 @@ and [Drums](drums.md) about the drum machine, the drum synth and the acoustic dr
   **Fast** and **Slow** switch it. **Spin time** sets how long the change takes, and the picture turns
   at the speed it has reached. Try **Soft reed** and **Spinning brass**, then **Gospel shout**,
   **Reggae bubble** and **Great church organ**.
+- **Piano** is an upright or a grand made by calculation, with its pedals, its lid and its mechanics. Begin with **Concert grand**, **Old
+  upright** or **Felt upright**. See [Each instrument in detail](each-instrument.md).
 - **Electric piano** responds to how hard you play. Raise **Hammer hardness** for
   a brighter strike or **Pickup colour** for more bite. The pictures show the hammer, the pickup and the wave
   they make. **Tremolo depth** adds a pulse. Compare **Felt hammers** and **Bell attack**, or
@@ -190,7 +192,7 @@ Press **Add a layer** in the instrument panel, choose a second instrument, and b
 stands in a group with the first one, so one fader moves the whole sound. A track can have any number of layers.
 
 A layer is an ordinary track that takes notes from another one. To set this yourself, or to change it, right-click a track and
-choose **Sound and layers**, **Notes from…**. Notes that you draw on a layer play besides those it takes.
+choose **Sound and layers › Notes from…**. Notes that you draw on a layer play besides those it takes.
 
 - **Lowest key** and **Highest key** choose a part of the keyboard. Give the bass the keys up to B3 and the piano those from C4 to
   split the keyboard between two sounds.

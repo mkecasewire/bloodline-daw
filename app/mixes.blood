@@ -290,7 +290,7 @@ pub fn draw_mixes(mut v: ui.View<Msg>, m: Model) {
                     button(mut v, "keep", "Keep this mix", .On, 98.0, 24.0, false, ask_mix(.Keep))
                     button(mut v, "export", "Export each as WAV", if all.is_empty() { .Off } else { .Plain }, 126.0, 24.0, false, ask_mix(.Export))
                     v.describe(if all.is_empty() { ui.DISABLED } else { 0 }, "Writes the whole song once for every mix, in one ZIP.")
-                    button(mut v, "close", "Close", .Plain, 50.0, 24.0, false, ask_mix(.Toggle))
+                    close_button(mut v, "the mixes", "Close", 50.0, 24.0, ask_mix(.Toggle))
                 }
                 v.col("about", ui.Box { h: px(30.0) }) { mut v =>
                     whole_line(mut v, "first", "Volume, pan, mute, sends, effects and macros of all tracks and Main.", 11.0, 0, DIM_TEXT)

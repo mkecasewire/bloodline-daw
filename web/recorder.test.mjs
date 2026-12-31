@@ -3,6 +3,9 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { beforeEach, test } from 'node:test'
 import { SONG, createRecorder, explain, findDelay, findTakes, startTake, Take, testSound } from './recorder.js'
+import { createSoundWait, stackTakes } from './wait-sound.js'
+import { setFlagsFromString } from 'node:v8'
+import { runInNewContext } from 'node:vm'
 import { chunks } from './wasm.js'
 
 const RATE = 48000
@@ -524,8 +527,9 @@ test('gaps stay silent and in place, and are reported without flooding the user'
     render(BLOCK * 10)
     render(BLOCK * gap, () => [])
   }
-  const { channels } = await recorder.stop()
+  const { channels, gaps } = await recorder.stop()
   assert.equal(channels[0].length, BLOCK * 786)
+  assert.deepEqual(gaps, [[10, 6], [26, 375], [411, 375]].map(([at, frames]) => ({ at: BLOCK * at, frames: BLOCK * frames })))
   assertSame(channels[0].subarray(BLOCK * 401, BLOCK * 411), signal(BLOCK * 401, BLOCK * 10))
   const place = 'at the start of the recording. What follows is in time.'
   assert.deepEqual(problems, [
@@ -1097,6 +1101,155 @@ test('a take can wait for the first sound of a song at rest', async () => {
   render(BLOCK * 4, () => Object.assign([], { song: [new Float32Array(BLOCK)] }))
   const left = await none.stop()
   assert.ok(left.channels[0].length <= left.offset * RATE)
+})
+
+/** A quiet room with sound in it from one second to another, all of its frames different. */
+const phrases = (...times) => (from, frames) =>
+  [Float32Array.from({ length: frames }, (_, i) => {
+    const at = (from + i) / RATE
+    return value(from + i) * (times.some(([begin, end]) => at >= begin && at < end) ? 1 : 0.01)
+  })]
+
+/** Waits for sound on `recorder`. Returns the pieces that came, what was told and what a crash would bring back. */
+function waitFor(quiet, place = async () => true) {
+  const log = { heard: [], pieces: [], kept: new Map(), info: null }
+  const wait = createSoundWait({
+    recorder: () => recorder,
+    heard: (on) => log.heard.push(on),
+    keep: {
+      begin: (info) => (log.info = info),
+      piece: (frame, channels) => log.kept.set(frame, channels[0]),
+      async end(before = Infinity) {
+        for (const frame of log.kept.keys()) if (frame < before) log.kept.delete(frame)
+      },
+    },
+    place(recording, last) {
+      log.pieces.push({ ...recording, last })
+      return place(log.pieces.length)
+    },
+  })
+  wait.begin({ use: [0], mark: 0.05, quiet, rate: RATE, info: { at: 3 } })
+  return Object.assign(wait, { log })
+}
+const settled = () => new Promise(setImmediate)
+
+test('three phrases become three recordings, each from half a second before it, and a click starts none', async () => {
+  settings = { channelCount: 1 }
+  await recorder.open()
+  // Clicks of 20 ms in the quiet, then three phrases with two seconds of quiet as the end.
+  const room = phrases([0.5, 0.52], [1.3, 1.32], [3, 4], [7, 9.5], [12, 12.4])
+  const wait = waitFor(2)
+  render(RATE * 2.5, room)
+  assert.deepEqual(wait.log.heard, [])
+  for (let i = 0; i < 14; i++) {
+    render(RATE, room)
+    await settled()
+  }
+  await wait.stop()
+  assert.deepEqual(wait.log.heard, [true, false, true, false, true, false])
+  const { pieces, kept, info } = wait.log
+  assert.deepEqual(pieces.map(({ last }) => last), [false, false, false, true])
+  assert.equal(pieces[3].channels[0].length, 0)
+  for (const [i, [begin, end]] of [[3, 4], [7, 9.5], [12, 12.4]].entries()) {
+    const { startTime, channels: [data] } = pieces[i]
+    const from = Math.round(startTime * RATE)
+    assert.ok(Math.abs(startTime - (begin - 0.5)) < 0.012, `phrase ${i + 1} begins at ${startTime}`)
+    assert.ok(Math.abs(startTime + data.length / RATE - (end + 2)) < 0.02)
+    assertSame(data, Float32Array.from(room(from, data.length)[0]), `phrase ${i + 1}`)
+  }
+  assert.deepEqual([info.waits, info.at, kept.size], [true, 3, 0])
+  assert.deepEqual(problems, [])
+})
+
+test('a phrase that begins while the page is busy storing the last one is whole', async () => {
+  await recorder.open()
+  const room = phrases([1, 2], [4.4, 5.5])
+  const wait = waitFor(2)
+  render(RATE * 3.9, room)
+  // The page hears of the end of the first phrase more than a second after the second one has begun.
+  context.frozen = []
+  render(RATE * 1.7, room)
+  thaw()
+  render(RATE * 3, room)
+  await wait.stop()
+  const [, second] = wait.log.pieces
+  const from = Math.round(second.startTime * RATE)
+  assert.ok(second.startTime < 4.4 && second.startTime + second.channels[0].length / RATE > 5.5)
+  assertSame(second.channels[0], room(from, second.channels[0].length)[0])
+})
+
+test('what was recorded of a phrase stays for a crash until it is stored, and a failure keeps it and ends the waiting', async () => {
+  await recorder.open()
+  const room = phrases([1, 3], [6, 9])
+  const wait = waitFor(2, (count) => (count === 1 ? Promise.reject(Error('no room')) : Promise.resolve(true)))
+  render(RATE * 2.5, room)
+  // The page could close here: all but the last half second is there, from before the beginning on.
+  const frames = [...wait.log.kept].reduce((sum, [, data]) => sum + data.length, 0)
+  assert.ok(Math.min(...wait.log.kept.keys()) < RATE && frames > 1.4 * RATE)
+  render(RATE * 3, room)
+  await settled()
+  await settled()
+  assert.equal(wait.active(), false)
+  assert.deepEqual(wait.log.pieces.map(({ last }) => last), [false, true])
+  assert.ok(wait.log.kept.size > 0)
+})
+
+test('an input that is unplugged in a phrase keeps it, and without an end it goes on until stopped', async () => {
+  await recorder.open()
+  const wait = waitFor(0)
+  const room = phrases([1, 2], [9, 10])
+  render(RATE * 11, room)
+  track.onended()
+  await wait.stop()
+  assert.equal(problems[0][1], true)
+  assert.equal(wait.log.pieces.length, 1)
+  assertSame(wait.log.pieces[0].channels[0], room(Math.round(wait.log.pieces[0].startTime * RATE), wait.log.pieces[0].channels[0].length)[0])
+  assert.ok(wait.log.pieces[0].channels[0].length > 10.4 * RATE)
+})
+
+/** All of the takes made of `pieces`, a list of channels each. */
+async function stacked(pieces) {
+  const { rate, sides, frames, pass, chunkFrames, readChunk } = stackTakes(pieces.map((channels, id) => ({ id: id + 1, rate: RATE, channels: channels.length, frames: channels[0].length })))
+  assert.equal(rate, RATE)
+  const whole = Array.from({ length: sides }, () => [])
+  for (let at = 0; at * chunkFrames < frames; at++) {
+    const parts = await readChunk(at, async (id) => ({ rate, channels: pieces[id - 1] }))
+    parts.forEach((data, i) => whole[i].push(...data.subarray(0, frames - at * chunkFrames)))
+  }
+  return { whole, pass }
+}
+
+test('pieces of different lengths become takes of the length of the longest', async () => {
+  const { whole, pass } = await stacked([[Float32Array.of(1, 2)], [Float32Array.of(3, 4, 5), Float32Array.of(6, 7, 8)]])
+  assert.deepEqual([pass, whole], [3, [[1, 2, 0, 3, 4, 5], [1, 2, 0, 6, 7, 8]]])
+  // Longer than the parts that they are made in, and beginning anywhere in them.
+  const lengths = [20000, 50001, 1]
+  const long = await stacked(lengths.map((n, k) => [Float32Array.from({ length: n }, (_, i) => k * 100000 + i + 1)]))
+  assert.equal(long.pass, 50001)
+  assert.deepEqual(long.whole[0], lengths.flatMap((n, k) => Array.from({ length: 50001 }, (_, i) => i < n ? k * 100000 + i + 1 : 0)))
+})
+
+test('takes out of an evening of pieces need less than 60 MB at once', async () => {
+  setFlagsFromString('--expose_gc')
+  const gc = runInNewContext('gc')
+  // Three hours in 180 stereo pieces of a minute, 4 GB in all.
+  const frames = 60 * 48000
+  const takes = stackTakes(Array.from({ length: 180 }, (_, id) => ({ id: id + 1, rate: 48000, channels: 2, frames })))
+  gc()
+  const before = process.memoryUsage().arrayBuffers
+  let most = 0
+  let read = 0
+  for (let at = 0; at * takes.chunkFrames < takes.frames; at += 20) {
+    await takes.readChunk(at, async () => {
+      read++
+      const channels = [new Float32Array(frames), new Float32Array(frames)]
+      gc()
+      most = Math.max(most, process.memoryUsage().arrayBuffers - before)
+      return { rate: 48000, channels }
+    })
+  }
+  assert.equal(read, 180)
+  assert(most < 60e6, `${Math.round(most / 1e6)} MB`)
 })
 
 test('a page that is busy for three seconds loses nothing of the song, and one that keeps up sends every chunk back', async () => {

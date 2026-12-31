@@ -61,10 +61,10 @@ priv fn Model.bloodsynth_sound(m: Model, x: session.Device) -> u32 {
 pub fn Model.on_bloodsynth(mut m: Model, msg: BloodsynthMsg, mut cmds: ui.Cmds<Msg>) {
     let .Some((d, now)) = m.open_bloodsynth() else { return }
     match msg {
-        .Pick { sound } => m.tour_bloodsynth(d.device, now, sound)
+        .Pick { sound } => m.tour_sound(d.device, catalog.BLOODSYNTH_SOUND, now.to_f64(), sound.to_f64())
         .Step { by, home } => {
             let to = bloodsynth_after(now, by)
-            m.tour_bloodsynth(d.device, now, to)
+            m.tour_sound(d.device, catalog.BLOODSYNTH_SOUND, now.to_f64(), to.to_f64())
             if m.open_bloodsynth() is .Some((_, sound)) && sound == to { cmds.focus(home.child("sounds").child("sound").index(to.to_u64() % 10).child("press")) }
         }
         .Listen => {
@@ -84,18 +84,19 @@ priv fn bloodsynth_after(now: u32, by: i64) -> u32 {
     all[std.num.clamp(from + by, 0, all.len().to_i64() - 1).to_u64()]
 }
 
-// Chooses a sound. As long as nothing else changes the song, one choice after the other stays a single undo step.
-priv fn Model.tour_bloodsynth(mut m: Model, id: u32, now: u32, to: u32) {
+// Chooses a sound. As long as nothing else changes the song, one choice after the other stays a single undo step. `index` is the
+// setting with the sound. Drip Synth uses it too.
+fn Model.tour_sound(mut m: Model, id: u32, index: u32, now: f64, to: f64) {
     if now == to { return }
-    let of = m.setting_control(id, catalog.BLOODSYNTH_SOUND)
+    let of = m.setting_control(id, index)
     // While the choice is written into a lane, or a lane has the say, the song itself does not change.
-    if m.writes_to(of) || m.led(of).is_some() { let _ = write_setting(mut m, id, catalog.BLOODSYNTH_SOUND, to.to_f64()); return }
-    if m.bloodsynth_tour == .Some((id, m.song.revision())) { let _ = m.song.undo() }
-    m.bloodsynth_tour = .None
+    if m.writes_to(of) || m.led(of).is_some() { let _ = write_setting(mut m, id, index, to); return }
+    if m.sound_tour == .Some((id, m.song.revision())) { let _ = m.song.undo() }
+    m.sound_tour = .None
     let before = m.song.revision()
-    let _ = write_setting(mut m, id, catalog.BLOODSYNTH_SOUND, to.to_f64())
+    let _ = write_setting(mut m, id, index, to)
     // Back where the tour began there is no step to go on with.
-    if m.song.revision() != before { m.bloodsynth_tour = .Some((id, m.song.revision())) }
+    if m.song.revision() != before { m.sound_tour = .Some((id, m.song.revision())) }
 }
 
 /// What Listen plays, as `Model.sound_phrase` has it.

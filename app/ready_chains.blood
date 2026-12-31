@@ -157,6 +157,7 @@ priv fn ready_row(mut v: ui.View<Msg>, c: catalog.Chain, index: u32, on: bool) {
     v.stack("chain", ui.Box { w: px(w), h: px(READY_ROW_H) }) { mut v =>
         let style = v.style(ui.Style {
             bg: .Some(rgb(if on { ON } else { FIELD })), hover_bg: .Some(rgb(if on { ON } else { ROW_PICKED })), pressed_bg: .Some(rgb(if on { ON } else { PANEL }))
+            border_w: chosen_edge(on), border: .Some(rgb(ON_EDGE))
             corners: .Sharp, font: ui.Font.sized(0.0, 0)
         })
         v.button_box("press", c.name, .Fill, .Fill, style, ready_msg(.Choose { index }))

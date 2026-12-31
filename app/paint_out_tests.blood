@@ -105,6 +105,8 @@ test "a click on a tone takes the way that was found, and forgets a place withou
     press_on(mut r, "Undo shape", 0)
     r.click(0, x + w / 4.0, y + h / 4.0)
     assert take_paint_found(mut r.m, clip, [0.0]) && r.m.paint.steps.is_empty() && job_request(r.m) == ""
+    r.click(0, x + w / 4.0, y + h / 4.0)
+    assert take_paint_found(mut r.m, clip, [-3.0]) && r.m.paint.steps.is_empty() && r.m.paint.note.contains("too loud")
 }
 
 test "applying is one undo step, and Stop and Escape leave nothing behind" {
