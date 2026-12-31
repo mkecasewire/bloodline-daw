@@ -62,6 +62,9 @@ export const PANELS = [
   toggled('meters', 'Meters'),
   toggled('ideas', 'Ideas'),
   toggled('notepad', 'Notes'),
+  toggled('lyrics', 'Lyrics'),
+  toggled('lyrics lane', 'Lyrics: Show or hide the lane'),
+  toggled('lyrics large', 'Lyrics: Large view for singing'),
   toggled('play an instrument', 'Play an instrument'),
   { name: 'chord pads', open: ['Chord pads', { click: 'Change the chosen pad' }], after: ['Chord pads'] },
   { name: 'record only the selection', open: [audio, 'Record only the selection, or everything'], after: ['Record only the selection, or everything', { press: 'Escape' }] },
@@ -232,6 +235,7 @@ export const ACCEPTED = [
   [/^(effect|instrument) .+: Control too small: "Lead" \(312x12 px/, 'the open panel covers the lower edge of the track list at large scale'],
   [/^effect Dynamic EQ: Control too small: "(Auto|Preview volume)"/, 'the tall panel covers the lower edge of the files bar at large scale'],
   [/^(drum kit|built-in sounds|(effect|instrument) .+): Control too small: "[^"]+" \(208x/, 'a long list of files or sounds scrolls and shows a part of its last row'],
+  [/^lyrics lane: Control too small: "Chords" \(285x13\.5 px/, 'the track list is scrolled, and this header ends under the lane at large scale'],
   [/^launcher cell groove: Control too small: "Drums"/, 'the bottom panel covers the lower edge of the clip launcher'],
   [/^(guide|what is new): Controls overlap: .*"(Beats per bar|Play \(Space\)|Stop and return to the start marker|Loop \(Ctrl\+L\)|Metronome|Record|Go to position|Tap)"/, 'the guide takes a part of the width while it is open at large scale'],
 ]

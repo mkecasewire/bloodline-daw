@@ -63,6 +63,7 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Project, "Play and write", "Chord pads", "Chord pads")
     (.Project, "Play and write", "Drum steps", "Drum steps")
     (.Project, "Play and write", "Chord track", "Show or hide the chord track")
+    (.Project, "Play and write", "Lyrics", "Lyrics")
     (.Project, "Play and write", "Order of the parts…", "Order of the parts…")
     (.Project, "Play and write", "Tuner", "Tuner")
     (.Project, "Play and write", "Video", "Video")
@@ -259,7 +260,7 @@ pub fn entries(m: Model) -> Vec<Entry> {
             let why = missing_on(m, c.needs, id)
             let e = Entry { group: group.clone(), label: label.clone(), keys, why, on: false, msg: c.msg.clone() }
             match kind {
-                .Project => e.on = match label { "Mixer" => m.mixer, "Clip launcher" => m.launch.open, "Ideas" => m.ideas.open, "Notes" => m.notepad.open, "Play an instrument" => m.live_play.on, "Chord pads" => m.chord_pads.on, _ => false }
+                .Project => e.on = match label { "Mixer" => m.mixer, "Clip launcher" => m.launch.open, "Ideas" => m.ideas.open, "Notes" => m.notepad.open, "Lyrics" => m.lyrics.open, "Play an instrument" => m.live_play.on, "Chord pads" => m.chord_pads.on, _ => false }
                 .Clip | .Empty => clip_entry(m, mut e)
                 .Track => track_entry(m, id, mut e)
                 .Cell => cell_entry(m, mut e)

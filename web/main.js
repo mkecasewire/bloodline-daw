@@ -226,6 +226,8 @@ const EFFECT = {
   chooseMidi: 138,
   saveMidi: 139,
   saveSheet: 168,
+  chooseLyrics: 288,
+  saveLyrics: 289,
   finish: 148,
   listenFinished: 149,
   finishedFile: 150,
@@ -277,6 +279,10 @@ const FIND_MS = 2000
 // What `saveMidi` is asked for: everything, one track or the selected clips.
 const MIDI_NAMES = ['Bloodline song.mid', 'Bloodline track.mid', 'Bloodline clips.mid']
 // Fallback names for `saveSheet` when the project has none.
+// The limit of `Session.read_lyrics`.
+const MAX_LYRICS_BYTES = 1 << 20
+// What `saveLyrics` is asked for, with its type.
+const LYRICS_FILES = [['.lrc', 'text/plain'], ['.srt', 'application/x-subrip'], ['.txt', 'text/plain']]
 const SHEET_NAMES = ['Bloodline song', 'Bloodline track', 'Bloodline clips']
 
 const surface = document.getElementById('surface')
@@ -318,6 +324,7 @@ const folderPicker = document.getElementById('audio-folder')
 const projectPicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.bloodline,.bloodtracks,.bloodbackup' })
 const picturePicker = Object.assign(document.createElement('input'), { type: 'file', accept: 'image/*' })
 const midiPicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.mid,.midi', multiple: true })
+const lyricsPicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.lrc,.srt' })
 const scorePicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.musicxml,.mxl,.xml' })
 
 let ui = null
@@ -1641,6 +1648,10 @@ function perform(effect, argument) {
       return saveMidi(MIDI_NAMES[argument])
     case EFFECT.saveSheet:
       return saveSheet(argument)
+    case EFFECT.chooseLyrics:
+      return lyricsPicker.click()
+    case EFFECT.saveLyrics:
+      return saveLyrics(argument)
     case EFFECT.newProject:
       media.stop(true)
       cancelDemo()
@@ -2303,7 +2314,7 @@ function addSteps({ steps, bars, meter, swing, grid }) {
 const media = connectFolders({
   picker: document.getElementById('import-folder'),
   enqueue: (job) => enqueue(() => { problems.step('import'); return job() }),
-  show, status, decode: audio.decode, loading: trackCard, openOurFile, openLiveSet, openTracker, openVideo: (file) => film.open(file), importMidi, importScore, importGuitarPro, importFile,
+  show, status, decode: audio.decode, loading: trackCard, openOurFile, openLiveSet, openTracker, openVideo: (file) => film.open(file), importMidi, importScore, importGuitarPro, importLyrics, importFile,
 })
 
 /** Feeding the last frame already fills Project audio. A point also places the sample on the lanes. */
@@ -2744,16 +2755,39 @@ function saveMidi(name) {
   download(new Blob([bytes], { type: 'audio/midi' }), name)
 }
 
+/** Hands a lyrics file to the app, which says in the status bar what came of it. */
+async function importLyrics(file) {
+  if (file.size > MAX_LYRICS_BYTES) throw Error('it is larger than 1 MB, too large for lyrics')
+  const { exports, handle } = ui
+  const bytes = new Uint8Array(await file.arrayBuffer())
+  status('')
+  lend(exports, [new TextEncoder().encode(file.name), bytes], (...slices) => exports.app_lyrics_open(handle, ...slices))
+  ui.wake()
+}
+
+function saveLyrics(kind) {
+  const { exports, handle } = ui
+  const bytes = pull(exports, Uint8Array, (ptr, length) => exports.app_lyrics_file(handle, ptr, length))
+  if (!bytes.length) return
+  const [ending, type] = LYRICS_FILES[kind]
+  download(new Blob([bytes], { type }), `${songTitle(handle) || 'Bloodline lyrics'}${ending}`)
+}
+
+/** The song's own name as the name of a file, or nothing. */
+function songTitle(handle) {
+  try {
+    const raw = JSON.parse(new TextDecoder().decode(projectJson(handle))).project.name.trim()
+    if (raw && raw !== 'Untitled') return fileTitle(raw).trim()
+  } catch {}
+  return ''
+}
+
 function saveSheet(kind) {
   const { exports, handle } = ui
   const bytes = pull(exports, Uint8Array, (ptr, length) => exports.app_sheet_file(handle, ptr, length))
   if (!bytes.length) return
   const fallback = SHEET_NAMES[kind] ?? SHEET_NAMES[0]
-  let base = ''
-  try {
-    const raw = JSON.parse(new TextDecoder().decode(projectJson(handle))).project.name.trim()
-    if (raw && raw !== 'Untitled') base = fileTitle(raw).trim()
-  } catch {}
+  const base = songTitle(handle)
   const suffix = kind === 1 ? ' track' : kind === 2 ? ' clips' : ''
   const name = `${base ? `${base}${suffix}` : fallback}.musicxml`
   download(new Blob([bytes], { type: 'application/vnd.recordare.musicxml+xml' }), name)
@@ -4073,7 +4107,7 @@ async function measureWav(wav) {
   return pull(x, Float32Array, (ptr, length) => x.bl_measured(handle, ptr, length))
 }
 
-for (const input of [picker, midiPicker, scorePicker]) {
+for (const input of [picker, midiPicker, scorePicker, lyricsPicker]) {
   input.addEventListener('change', () => {
     const files = [...input.files]
     input.value = ''

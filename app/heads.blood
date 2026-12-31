@@ -28,6 +28,7 @@ pub fn draw_heads(mut v: ui.View<Msg>, m: Model) {
         v.rect("rule", ui.Box { h: px(1.0), style: rule })
         draw_chords_head(mut v, m)
         draw_views_head(mut v, m)
+        draw_lyrics_head(mut v, m)
         let clip = v.style(ui.Style { clip_children: true })
         v.stack("tracks", ui.Box { h: .Fill, style: clip }) { mut v =>
             let rows = m.rows()
