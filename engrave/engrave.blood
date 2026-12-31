@@ -32,8 +32,16 @@ priv struct Part { name: str, keys: Vec<i8>, staves: Vec<Staff> = [], dynamics: 
 @derive(std.Json)
 priv struct Bar { second: f64, top: u8, bottom: u32, length: u64 }
 
+// The note that is counted, as a part of a whole one, with its dots.
 @derive(std.Json)
-priv struct Pages { title: str, note: str, paper: str, first: i64, bars: Vec<Bar> = [], parts: Vec<Part> = [] }
+priv struct Tempo { bar: u64, at: u64, value: u8, dots: u8, bpm: f64 }
+
+@derive(std.Json)
+priv struct Pages { title: str, note: str, paper: str, first: i64, bars: Vec<Bar> = [], parts: Vec<Part> = [], tempos: Vec<Tempo> = [] }
+
+priv fn part_of_whole(value: score.Value) -> u8 {
+    match value { .Breve => 0, .Whole => 1, .Half => 2, .Quarter => 4, .Eighth => 8, .Sixteenth => 16, .ThirtySecond => 32 }
+}
 
 priv fn place(h: score.Head, top: i64, shift: i8) -> Head {
     let sign = if !h.accidental { "" } else { match h.alter { -2 => "♭♭", -1 => "♭", 0 => "♮", 1 => "♯", _ => "♯♯" } }
@@ -57,7 +65,7 @@ priv fn staff(s: score.Staff) -> Staff {
         let marks: Vec<Mark> = []
         for v in 0..m.voices.len() {
             for e in m.voices[v] {
-                let value: u8 = match e.value { .Breve => 0, .Whole => 1, .Half => 2, .Quarter => 4, .Eighth => 8, .Sixteenth => 16, .ThirtySecond => 32 }
+                let value = part_of_whole(e.value)
                 let lyric = if e.lyric is .Some(l) { l.text.clone() } else { "" }
                 let heads: Vec<Head> = []
                 // One sign is enough for a chord with two open drums.
@@ -92,6 +100,7 @@ pub fn pages(song: score.Score, seconds: [f64], note: str, letter: bool) -> str 
         let b = song.bars[i]
         out.bars.push(Bar { second: seconds[i], top: b.numerator, bottom: b.denominator, length: b.length })
     }
+    for t in song.tempos { out.tempos.push(Tempo { bar: t.bar, at: t.at, value: part_of_whole(t.value), dots: t.dots, bpm: std.f64.round(t.bpm * 10.0) / 10.0 }) }
     for p in song.parts {
         let part = Part { name: p.name.clone(), keys: [p.sharps(b) for b in song.bars], staves: [staff(s) for s in p.staves] }
         for d in p.dynamics {

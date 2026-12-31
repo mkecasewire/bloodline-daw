@@ -95,7 +95,7 @@ pub fn Model.measured_load(mut m: Model, values: [f32]) -> bool {
     m.heavy.gaps = if count < 0.0 { "Gap count unavailable" }
         else if times.is_empty() { "Gaps: ${count.to_u32()}" }
         else { "Gaps: ${count.to_u32()}   Recent reports near ${std.text.join(times, ", ")} s" }
-    m.stale = true
+    m.ticked = true
     true
 }
 
@@ -117,7 +117,7 @@ pub fn Model.measured_effects(mut m: Model, values: [f32]) -> bool {
     }
     m.heavy.timed = move timed
     m.rank_effects()
-    m.stale = true
+    m.ticked = true
     true
 }
 

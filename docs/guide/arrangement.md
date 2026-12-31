@@ -50,7 +50,7 @@ selection are grey.
 - **Delete** leaves a gap. Later music stays in time.
 - **Split** cuts selected clips at the start marker. Select the clips first, then click
   the ruler to set the marker inside them. Both pieces stay selected. With a time selection,
-  Split cuts at both ends of the range.
+  Split cuts at both ends of the range. A held note goes on in the piece after the cut.
 - **Edit › Join** puts two continuous pieces of the same file back together. They must
   touch on one track, have matching gain, both be [muted](words.md#mute) or neither, and have no fades where they meet.
 - **Edit › Rename** changes the selected clip's name. **Select all clips** in the menu of an empty place, or **Ctrl+A**, selects the
@@ -145,6 +145,12 @@ Right-click a track name or open its small menu.
 - Choose a colour, **Rename**, **Duplicate** or **Delete**. Here the command
   affects the track and its clips. **Instrument** opens the sound controls
   for an ordinary track. **New note clip** opens an empty clip for writing notes.
+- **Tracks together › Colour by kind…** gives drums, basses, voices and seven other kinds a colour each. The kind
+  comes from the instrument, then the name, then the sound file, what [First balance](mixing.md)
+  heard, and the notes. Press a kind for its next colour; this browser keeps them for all songs. Tracks that you gave a colour stay
+  as they are unless you tick **Also change tracks with a colour of their own**. One Undo takes it back. Tick **New tracks get the colour of their kind** and new tracks follow by themselves. The same window opens
+  with **Colours of tracks…** in Preferences, under **Appearance**.
+- A small drawing before the name shows the kind, where the name leaves room for it.
 - **Group** puts the track in a new group. **Tracks together › Ungroup** keeps the members.
   With a [return track](words.md#return-track) present, **Send and delay › Send to…** routes a copy of the sound to it.
   See [Mixing](mixing.md).

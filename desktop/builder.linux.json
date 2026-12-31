@@ -32,11 +32,14 @@
     "maintainer": "Bloodline contributors",
     "fileAssociations": [
       { "ext": "bloodline", "mimeType": "application/x-bloodline", "description": "Bloodline song" },
-      { "ext": "bloodbackup", "mimeType": "application/x-bloodbackup", "description": "Bloodline backup" }
+      { "ext": "bloodbackup", "mimeType": "application/x-bloodbackup", "description": "Bloodline backup" },
+      { "ext": "als", "mimeType": "application/x-ableton-live-set", "description": "Ableton Live set" },
+      { "ext": "rpp", "mimeType": "application/x-reaper-project", "description": "REAPER project" },
+      { "ext": "dawproject", "mimeType": "application/x-dawproject", "description": "DAWproject" },
+      { "ext": "flp", "mimeType": "application/x-fl-studio-project", "description": "FL Studio project" }
     ],
     "mimeTypes": [
-      "application/x-ableton-live-set", "application/x-reaper-project", "application/x-dawproject",
-      "application/x-fl-studio-project", "audio/midi", "audio/x-midi", "audio/vnd.wave",
+      "audio/midi", "audio/x-midi", "audio/vnd.wave",
       "audio/x-wav", "audio/flac", "audio/mpeg", "audio/x-aiff"
     ]
   },

@@ -29,6 +29,7 @@ test "a fill changes only its place, in one step, and is heard before it is adde
     let file = r.m.song.save()
     r.run("Add a fill")
     r.pick("Listen to Around the kit")
+    assert !r.m.control_gesture(4, 17, 0, 0.0)
     assert r.m.clock.playing && drum_notes(r, id) != before && r.m.saved() == file
     r.pick("Stop Around the kit")
     assert !r.m.clock.playing && drum_notes(r, id) == before
