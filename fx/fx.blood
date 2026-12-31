@@ -87,8 +87,10 @@ pub const WORN: u32 = catalog.WORN
 pub const STEP_FX: u32 = catalog.STEP_FX
 /// Freezes, blurs, thins out and moves the spectrum.
 pub const SPECTRAL: u32 = catalog.SPECTRAL
+/// Draws the volume over every beat, or after every hit.
+pub const VOLUME_SHAPE: u32 = catalog.VOLUME_SHAPE
 /// Every kind, in menu order.
-pub const KINDS: [u32; 40] = catalog.EFFECTS
+pub const KINDS: [u32; 41] = catalog.EFFECTS
 
 /// The name of an effect, or `.None` for any other kind.
 pub fn kind_name(kind: u32) -> Option<str> {
@@ -140,6 +142,7 @@ priv enum Unit {
     GrainCloud(GrainCloud)
     Distortion(Distortion)
     Vowel(Vowel)
+    VolumeShape(VolumeShape)
     Clipper(Clipper)
     Worn(Worn)
     StepFx(StepFx)
@@ -213,6 +216,7 @@ pub fn Device.new(kind: u32, rate: f32) -> Option<Device> {
         catalog.DRUM_BUS => .DrumBus(new_drum_bus(hz))
         catalog.DISTORTION => .Distortion(new_distortion(hz))
         catalog.VOWEL => .Vowel(new_vowel(hz))
+        catalog.VOLUME_SHAPE => .VolumeShape(new_volume_shape(hz))
         catalog.CLIPPER => .Clipper(new_clipper(hz))
         catalog.WORN => .Worn(new_worn(hz))
         catalog.STEP_FX => .StepFx(new_step_fx(hz))
@@ -390,6 +394,10 @@ pub fn Device.set(mut d: Device, index: u32, value: f64) -> bool {
             vowel_set(mut u, i, value, snap)
             d.unit = .Vowel(move u)
         }
+        .VolumeShape(u) => {
+            volume_shape_set(mut u, i, value, snap)
+            d.unit = .VolumeShape(move u)
+        }
         .Clipper(u) => {
             clipper_set(mut u, i, value, snap)
             d.unit = .Clipper(move u)
@@ -485,6 +493,10 @@ pub fn Device.set_tempo(mut d: Device, bpm: f64) -> bool {
             vowel_set_tempo(mut u, bpm)
             d.unit = .Vowel(move u)
         }
+        .VolumeShape(u) => {
+            volume_shape_set_tempo(mut u, bpm)
+            d.unit = .VolumeShape(move u)
+        }
         other => {
             d.unit = move other
         }
@@ -503,6 +515,7 @@ pub fn Device.process(mut d: Device, mut left: [f32], mut right: [f32]) {
         .Shifter(u) => shifter_place(u)
         .Tremolo(u) => tremolo_place(u)
         .Vowel(u) => vowel_beat(u)
+        .VolumeShape(u) => volume_shape_place(u)
         .GrainCloud(u) => grain_cloud_place(u)
         .StepFx(u) => step_fx_place(u)
         _ => (0.0f64, DEFAULT_BPM)
@@ -654,6 +667,10 @@ pub fn Device.process_at(mut d: Device, mut left: [f32], mut right: [f32], beat:
         .Vowel(u) => {
             vowel_process(mut u, mut left, mut right, beat, bpm)
             d.unit = .Vowel(move u)
+        }
+        .VolumeShape(u) => {
+            volume_shape_process(mut u, mut left, mut right, beat, bpm, fresh)
+            d.unit = .VolumeShape(move u)
         }
         .Clipper(u) => {
             clipper_process(mut u, mut left, mut right)
@@ -853,6 +870,10 @@ pub fn Device.reset(mut d: Device) {
             vowel_reset(mut u)
             d.unit = .Vowel(move u)
         }
+        .VolumeShape(u) => {
+            volume_shape_reset(mut u)
+            d.unit = .VolumeShape(move u)
+        }
         .Clipper(u) => {
             clipper_reset(mut u)
             d.unit = .Clipper(move u)
@@ -915,6 +936,7 @@ pub fn Device.reduction(d: Device) -> f32 {
         .DrumBus(u) => drum_bus_reduction(u)
         .Clipper(u) => clipper_reduction(u)
         .SurroundWidth(u) => surround_width_lost(u)
+        .VolumeShape(u) => volume_shape_reduction(u)
         _ => 0.0
     }
 }
