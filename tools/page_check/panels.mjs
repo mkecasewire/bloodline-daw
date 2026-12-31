@@ -7,7 +7,7 @@ import { textFaults, watchText } from './text.mjs'
 
 /**
  * A line is a name and the steps to it. A step is a command of the search (Ctrl+K), `{ click }` for a control by its name,
- * `{ maybe }` for one that only a narrow window has,
+ * `{ menu }` for a right-click on one, `{ maybe }` for one that only a narrow window has,
  * `audio` or `notes` for selecting a clip of that kind, `{ press }` for a key, `{ recordings }` with names to drop, `at` a control if it says so, or `{ run }` for a script in the page. Escape closes the panel;
  * `after` has the steps that are needed besides.
  */
@@ -193,6 +193,8 @@ export const PANELS = [
   panel('drum kit', notes, 'Use drum kit: Drum and bass'),
   { name: 'instrument Bass line steps', open: [...instrument('Bass line').open, { click: 'Steps' }, { click: 'Another pattern' }], after: [undo, undo] },
   { name: 'sidechain', open: [audio, 'Add effect: Compressor', 'Sidechain: listen to another track…'], after: [undo] },
+  { name: 'move by itself', open: [notes, 'Add effect: Delay', { menu: 'Mix' }, { click: 'Move by itself' }], after: [undo, undo] },
+  { name: 'move by itself, played', open: [notes, 'Use instrument: Synth', 'Instrument of the track', { menu: 'Cutoff' }, { click: 'Move by itself' }, { click: 'Strength' }], after: [undo, undo, undo] },
   { name: 'effect Which notes', open: [notes, 'Add effect on notes: Which notes'], after: [undo] },
   panel('sampled copy', notes, 'Make a sampled copy of the instrument…'),
   { name: 'tracker module', open: [{ drop: fileURLToPath(new URL('../fuzz/sample.xm', import.meta.url)) }], after: [] },
@@ -347,7 +349,10 @@ async function step(page, what) {
       dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }))
     })()`)
   } else if (what.click) await page.click(...await find(page, what.click, what.about))
-  else if (what.maybe) {
+  else if (what.menu) {
+    const [x, y] = await find(page, what.menu)
+    for (const type of ['mousePressed', 'mouseReleased']) await page.send('Input.dispatchMouseEvent', { type, x, y, button: 'right', clickCount: 1 })
+  } else if (what.maybe) {
     const at = await spot(page, what.maybe, '', 'body')
     if (at) await page.click(...at)
   } else {
