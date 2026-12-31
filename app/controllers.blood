@@ -408,12 +408,16 @@ priv fn Model.end_tries(mut m: Model) {
     m.check_chords()
     m.check_mix()
     m.check_versions()
+    m.check_blend()
     m.stale = true
 }
 
 /// Applies a gesture or button press from a MIDI controller. False when refused; never traps.
 pub fn Model.control_gesture(mut m: Model, op: u32, kind: u32, track_id: u32, value: f64) -> bool {
     if !value.is_finite() { return false }
+    // A fader, a knob, mute or solo change the song itself, not a match that is only tried.
+    if m.trying_alike() && (op == 0 || op == 5 || (op == 3 && kind < 2)) { m.close_alike() }
+    if m.trying_blend() && (op == 0 || op == 5 || (op == 3 && kind < 2)) { m.close_blend() }
     if m.end_fill_by_hand(op == 3 && kind == 4) { return true }
     // A change from a controller takes back what is only being tried, or it would be lost or kept with it. Pads and the transport may play it.
     if op < 3 || op == 5 || (op == 3 && kind != 4 && kind != 5 && kind < 8) { m.end_similar_by_hand(); m.end_tries() }

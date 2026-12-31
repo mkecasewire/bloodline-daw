@@ -270,6 +270,14 @@ pub fn app_versions_done(handle: u64) -> bool {
     was
 }
 
+// The versions keep the solo of the song. Says so, or nothing.
+fn Model.solo_in_versions(m: Model) -> str {
+    let p = m.song.project()
+    let names = [t.name.clone() for t in p.tracks if t.solo]
+    for l in p.links { if l.solo { names.push(l.name.clone()) } }
+    if names.is_empty() { "" } else { short_names("Every version has only what is on solo: ", names) }
+}
+
 // Drawing
 
 priv fn versions_fit(m: Model) -> u64 { std.f64.clamp(std.f64.floor((m.h - 50.0 - VERSIONS_TOP - VERSIONS_FOOT) / VERSION_ROW_H), 3.0, 14.0).to_u64() }
@@ -294,7 +302,9 @@ pub fn draw_versions_export(mut v: ui.View<Msg>, m: Model) {
     panel(mut v, m, (m.w - EXPORT_W) / 2.0, std.f64.max(20.0, (m.h - h) / 2.0), EXPORT_W, h) { mut v =>
         v.col("versions", ui.Box { h: .Fill, gap: 6.0, pad: ui.Insets { left: 16.0, top: 14.0, right: 16.0, bottom: 14.0 } }) { mut v =>
             whole_line(mut v, "title", "Versions of the song", 13.0, ui.FACE_SEMIBOLD, TEXT)
-            whole_line(mut v, "about", "All go through the same Main, are equally long and as loud as in the song.", 11.0, 0, DIM_TEXT)
+            let solo = m.solo_in_versions()
+            if solo.is_empty() { whole_line(mut v, "about", "All go through the same Main, are equally long and as loud as in the song.", 11.0, 0, DIM_TEXT) }
+            else { whole_line(mut v, "solo", solo, 11.0, ui.FACE_SEMIBOLD, RED) }
             v.col("kinds", ui.Box { h: px(VERSION_ROW_H * VERSION_KINDS.len().to_f64()) }) { mut v => for i in 0..VERSION_KINDS.len() { release_row(mut v, m, i, inner, running) } }
             whole_line(mut v, "which", if x.any(.Lead) || x.any(.Backing) { "Which tracks are voices? Correct what was guessed wrong." } else { "No track looks like a voice. Choose those that are." }, 11.0, ui.FACE_SEMIBOLD, TEXT)
             v.col("tracks", ui.Box { h: px(VERSION_ROW_H * shown.to_f64()) }) { mut v => for i in top..top + shown { voice_row(mut v, m, x.roles[i].0, x.roles[i].1, inner, running) } }

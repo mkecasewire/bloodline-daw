@@ -292,12 +292,12 @@ priv fn paint_grip_shape(mut v: ui.View<Msg>, g: harmony.GripShape, w: f64, h: f
     for i in 0..g.strings { block(mut v, left + i.to_f64() * gap - 1.0, y0, 2.0, fret_h * rows.to_f64(), rgb(DETAIL_RULE)) }
     let dot = std.f64.min(gap, fret_h) * 0.72
     if g.barre_span() is .Some((a, b)) {
-        paint_round(mut v, left + a.to_f64() * gap - dot / 2.0, y0 + ((g.low - first).to_f64() + 0.5) * fret_h - dot / 2.0, (b - a).to_f64() * gap + dot, dot, ON)
+        paint_round(mut v, left + a.to_f64() * gap - dot / 2.0, y0 + ((g.low - first).to_f64() + 0.5) * fret_h - dot / 2.0, (b - a).to_f64() * gap + dot, dot, LINK)
     }
     let ring = std.f64.min(dot * 0.55, y0 - 8.0)
     for i in 0..g.strings {
         let x = left + i.to_f64() * gap
-        if g.frets[i] > 0 { paint_round(mut v, x - dot / 2.0, y0 + ((g.frets[i] - first).to_f64() + 0.5) * fret_h - dot / 2.0, dot, dot, ON) }
+        if g.frets[i] > 0 { paint_round(mut v, x - dot / 2.0, y0 + ((g.frets[i] - first).to_f64() + 0.5) * fret_h - dot / 2.0, dot, dot, LINK) }
         if g.frets[i] == 0 {
             paint_round(mut v, x - ring / 2.0, y0 - 7.0 - ring, ring, ring, TEXT)
             paint_round(mut v, x - ring / 2.0 + 2.0, y0 - 5.0 - ring, ring - 4.0, ring - 4.0, FIELD)

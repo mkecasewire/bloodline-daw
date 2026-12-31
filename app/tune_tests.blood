@@ -130,3 +130,15 @@ test "only one recording can be corrected at a time" {
     edit_tune(mut r.m, .Open)
     assert r.m.menu is .None && r.m.notice == "Select one audio clip to correct its pitch."
 }
+
+test "the first notes go again if there is no single voice in the end" {
+    let r = tune_rig()
+    let clip = r.m.picked[0]
+    assert take_tune_notes(mut r.m, clip, [0.1, 0.6, 56.6, 57.0])
+    r.redraw()
+    assert r.controls("Note 1").len() == 1
+    assert take_tune_notes(mut r.m, clip, [])
+    job_progress(mut r.m, -1.0)
+    r.redraw()
+    assert r.controls("Note 1").is_empty() && r.m.menu is .Tune
+}

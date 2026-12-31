@@ -82,7 +82,7 @@ async function visitor(browser, profile) {
       await press('Project')
       await page.waitForTimeout(150)
       await press('Earlier versions…')
-      await page.locator('button[aria-label="Compare"]').first().waitFor({ state: 'attached' })
+      await page.locator('button[aria-label="What changed"]').first().waitFor({ state: 'attached' })
     },
     /** Every version of every song that has a name or is older than an hour: its name, time, tempo and audio as checksums. */
     async versions() {
@@ -313,7 +313,7 @@ test('versions are named, compared, copied, backed up and brought back, with the
   await from.press('Save name')
   await expect(from.page.locator('button[aria-label="Rename…"]')).toHaveCount(1)
   await from.page.screenshot({ path: test.info().outputPath('versions.png') })
-  await from.page.locator('button[aria-label="Compare"]').last().click({ force: true })
+  await from.page.locator('button[aria-label="What changed"]').last().click({ force: true })
   await from.page.locator('button[aria-label="Back to the list"]').waitFor({ state: 'attached' })
   await from.page.screenshot({ path: test.info().outputPath('compared.png') })
   await from.press('Close')
