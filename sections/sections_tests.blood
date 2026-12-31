@@ -103,6 +103,11 @@ test "without a beat a change lies on a bar of the song and is a guess" {
     assert parts(sound, []).is_empty()
 }
 
+test "without a part that comes back, the loudest is the chorus" {
+    let made = [Part { start: 10.0 * i.to_f64(), letter: i.to_u32(), sure: 1.0, loud: [-20.0f64, -17.0, -14.0, -18.0, -25.0][i] } for i in 0..5u64]
+    assert std.text.join(guess_names(made), " ") == "Intro Verse Chorus Bridge Outro"
+}
+
 test "the exports take back what makes no sense" {
     assert sections_open(100.0) == 0
     let h = sections_open(8000.0)

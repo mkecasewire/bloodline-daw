@@ -320,24 +320,26 @@ pub fn letter_name(letter: u32) -> str {
     if letter < 26 { "$at" } else { "${letter_name(letter / 26 - 1)}$at" }
 }
 
-/// Guesses what the parts are for from what repeats and how loud it is: of what comes back, the loudest is the chorus and the rest are
-/// verses. What comes once is an intro, an outro or a bridge. Parts with the same letter get the same name, others a number behind it.
+/// Guesses what the parts are for from what repeats and how loud it is: the loudest of those that come back, or of all if none does, is
+/// the chorus. What comes once is an intro at the start, an outro at the end and after a chorus a bridge. The rest are verses. Parts with the same letter get the same name, others a number behind it.
 pub fn guess_names(parts: [Part]) -> Vec<str> {
     let most = 0u32
     for p in parts { most = std.num.max(most, p.letter + 1) }
     let (chorus, loudest) = (most, -1000.0f64)
+    let once = most.to_u64() == parts.len()
     for letter in 0..most {
         let all = [p.loud for p in parts if p.letter == letter]
         let sum = 0.0f64
         for x in all { sum += x }
-        if all.len() > 1 && sum / all.len().to_f64() > loudest { loudest = sum / all.len().to_f64(); chorus = letter }
+        if (all.len() > 1 || once) && sum / all.len().to_f64() > loudest { loudest = sum / all.len().to_f64(); chorus = letter }
     }
+    let first = parts.find_index({ p => p.letter == chorus }) ?? 0
     let names: Vec<str> = []
     let kinds: Vec<str> = []
     for letter in 0..most {
         let places = [i for i in 0..parts.len() if parts[i].letter == letter]
         let name = if letter == chorus { "Chorus" } else if places.len() > 1 { "Verse" } else if places.contains(0) { "Intro" }
-            else if places.contains(parts.len() - 1) { "Outro" } else { "Bridge" }
+            else if places.contains(parts.len() - 1) { "Outro" } else if places[0] > first { "Bridge" } else { "Verse" }
         let before = 0u64
         for x in kinds { if x == name { before += 1 } }
         names.push(if before == 0 { name.clone() } else { "$name ${before + 1}" })

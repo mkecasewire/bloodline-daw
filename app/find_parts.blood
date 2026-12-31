@@ -28,6 +28,8 @@ pub struct FindParts {
     /// For each part its marker in the song, 0 while it is a guess and `GONE` when it was taken away.
     marks: Vec<u32> = []
     words: bool = false
+    /// The song has the bars of the recording.
+    on_bars: bool = false
     note: str = ""
 }
 
@@ -36,10 +38,14 @@ priv const FIND_PARTS: u32 = 365
 priv const STOP_PARTS: u32 = 366
 priv const GONE: u32 = std.u32.MAX
 priv const FIND_PARTS_W: f64 = 720.0
-priv const FIND_PARTS_H: f64 = 236.0
+priv const FIND_PARTS_H: f64 = 258.0
 priv const PARTS_WAVE_H: f64 = 72.0
 /// A border this near to a bar line of the song lies on it, in seconds.
 priv const ON_BAR_S: f64 = 0.04
+/// If the song has the bars of the recording, a border may be this much of a bar beside its line, where the beat is hard to hear. That is
+/// so if at least this many borders, and all there are, lie so near.
+priv const NEAR_BAR: f64 = 0.15
+priv const ENOUGH_NEAR: u64 = 3
 /// A part that the song already names this near keeps its name.
 priv const SAME_PART_S: f64 = 0.5
 
@@ -110,7 +116,14 @@ priv fn open_find_parts(mut m: Model) {
 priv fn part_beat(m: Model, c: session.Clip, part: sections.Part) -> f64 {
     let beat = std.f64.max(0.0, c.beat_at(part.start, m.bpm()))
     let bar = m.bars().beat_of(std.f64.round(m.bars().bars(beat)))
+    if m.find_parts.on_bars && beside_bar(m, beat) <= NEAR_BAR { return bar }
     if std.f64.abs(m.bpm().between(std.f64.min(bar, beat), std.f64.max(bar, beat))) <= ON_BAR_S { bar } else { beat }
+}
+
+// How far a beat is from the nearest bar line, in bars.
+priv fn beside_bar(m: Model, beat: f64) -> f64 {
+    let at = m.bars().bars(beat)
+    std.f64.abs(at - std.f64.round(at))
 }
 
 priv fn found_names(x: FindParts, words: bool) -> Vec<str> {
@@ -201,6 +214,8 @@ priv fn take_parts(mut m: Model, clip: u32, progress: f64, rows: [f64]) -> bool 
     }
     let sure = [i for i in 0..found.len() if found[i].sure >= sections.GUESS]
     m.find_parts.marks = Vec.filled(found.len(), 0u32)
+    let bpm = m.bpm()
+    m.find_parts.on_bars = found.len() > ENOUGH_NEAR && found[1..].all({ p => beside_bar(m, source.beat_at(p.start, bpm)) <= NEAR_BAR })
     m.find_parts.found = found
     m.agree_parts(sure)
     m.check_find_parts()
@@ -271,9 +286,13 @@ pub fn paint_guesses(mut v: ui.View<Msg>, m: Model, guesses: [(u64, str, f64, f6
 
 priv fn pale(letter: u32) -> ui.Color { track_colour(letter).with_alpha(0.35) }
 
-/// Writes the guesses, with a button over each that agrees with it.
-pub fn draw_guesses(mut v: ui.View<Msg>, m: Model, guesses: [(u64, str, f64, f64)]) {
+/// Writes the guesses. This goes before the buttons of the names, or they hide it.
+pub fn write_guesses(mut v: ui.View<Msg>, guesses: [(u64, str, f64, f64)]) {
     for (_, name, from, to) in guesses { if to - from > 3.0 { write(mut v, name, from + 6.0, NAME_Y + 1.0, to - from - 7.0, 13.0, TEXT, ui.Font.sized(10.5, 0)) } }
+}
+
+/// Puts a button over each guess that agrees with it.
+pub fn draw_guesses(mut v: ui.View<Msg>, m: Model, guesses: [(u64, str, f64, f64)]) {
     for (i, name, from, to) in guesses {
         let left = std.f64.max(0.0, from)
         let pad = ui.Insets { left: left.to_f32(), top: NAME_Y.to_f32(), right: 0.0, bottom: 0.0 }
@@ -294,7 +313,7 @@ priv fn find_parts_text(x: FindParts) -> str {
     let left = guesses_left(x)
     let first = "${x.found.len()} parts. Those with the same name sound alike."
     if left == 0 { return "$first Their names are over the ruler." }
-    "$first ${if left == 1 { "The pale one is a guess" } else { "The $left pale ones are guesses" }}: click one to agree."
+    "$first ${if left == 1 { "The pale one is a guess: click it to agree." } else { "The $left pale ones are guesses: click one to agree." }}"
 }
 
 priv fn find_parts_panel(mut v: ui.View<Msg>, m: Model) {

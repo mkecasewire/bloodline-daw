@@ -47,6 +47,12 @@ test "sure borders become named parts in one step, and a guess waits until the p
     assert part_names_of(r) == "A@0.0 B@8.0 A@17.0"
 }
 
+test "in a song with the bars of the recording, borders a little beside them lie on them" {
+    let (r, id) = with_song()
+    assert take_parts(mut r.m, id, 1.0, [0.0, 0.0, 1.0, -20.0, 4.2, 1.0, 0.9, -12.0, 7.8, 0.0, 0.8, -20.0, 12.25, 2.0, 0.9, -25.0])
+    assert part_names_of(r) == "A@0.0 B@8.0 A@16.0 C@24.0"
+}
+
 test "one undo takes all found names away, and a name that a person gave stays" {
     let (r, id) = with_song()
     assert r.m.song.add_marker(8.25, "My verse").is_some()
