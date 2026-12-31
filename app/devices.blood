@@ -811,6 +811,7 @@ priv fn draw_fields(mut v: ui.View<Msg>, m: Model, d: Dock, stored: session.Devi
         if x.kind == catalog.NOTE_PATTERN { draw_note_pattern(mut v, m, d, x) }
         if x.kind == catalog.DUCKER { draw_ducking(mut v, m, x) } else if has_drawing(x.kind) { draw_transfer(mut v, m, x) }
         if has_drawing(x.kind) { v.space() }
+        draw_side_envelope(mut v, m, x)
         draw_moving_meter(mut v, m, x)
     }
 }
@@ -943,7 +944,7 @@ fn Model.columns(m: Model, x: session.Device) -> (u64, f64) {
     let columns = m.column_count(x)
     // A drawing beside the settings and the meter keep their places before the settings get wide.
     let meter = m.moving_meter_w()
-    let taken = meter + if meter > 0.0 && m.drawing_beside_meter(x) { METER_DRAWING_W } else { 0.0 }
+    let taken = meter + side_envelope_w(x.kind) + if meter > 0.0 && m.drawing_beside_meter(x) { METER_DRAWING_W } else { 0.0 }
     let w = (m.w - FILES_W - 24.0 - taken + CELL_GAP) / columns.to_f64() - CELL_GAP
     (columns, std.f64.clamp(std.f64.floor(w), 60.0, CELL_W))
 }

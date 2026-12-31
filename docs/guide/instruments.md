@@ -93,7 +93,8 @@ Lift the key to stop it early or use the pedal to keep it going.
 
 ## Shape how a note begins and ends
 
-Under **Envelope**, Strings, Voices, and Winds and brass draw the level of a note as a curve. In Strings the box is called **Ring**.
+Under **Envelope**, instruments such as Voices, Strings, Chip, Harmonics and Accordion draw the level of a note as a curve. Some have
+only an attack and a release. In Strings the box is called **Ring**, and Phase synth has six steps for each of its curves.
 
 - **Attack** is the time from silence to the loudest level. Drag the first square sideways.
 - **Decay** is the time to fall to the level of a held note, and **Sustain** is that level. Drag the second square sideways and up or down.
@@ -113,8 +114,8 @@ Try **Detune B** at 7 cents to hear a slow beat or 1200 cents for an octave. **R
 lines for metallic tones. **Noise** replaces some of B with hiss. Set **Vibrato** in cents and its rate in Hz.
 The wheel adds vibrato, and **Pressure** chooses what happens when you press a held key harder.
 
-Use **More** to shape volume, bend and pitch separately. Each has six steps. Set the time to reach each
-value in seconds. The fifth value holds until you let go, then the sixth step starts immediately. Volume
+On the right are three pictures: **Volume shape**, **Bend shape** and **Pitch shape**. Each has six steps. Drag a square
+sideways for the time to reach it, and up or down for its value, or click a number below to type it. The fifth value holds until you let go, then the sixth step starts immediately. Volume
 always ends at silence. The bend values multiply the two bend controls. Pitch values are in semitones.
 For a soft start and a bright finish, try a bend of 0.1 on step one and 1 on step five.
 

@@ -51,7 +51,7 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
   Read more in [Keyboard and mouse shortcuts](shortcuts.md).
 - **Play from the clip you click.** Clicking the name of a clip now also moves the start marker to its beginning, so **Space** plays from
   there. To split a clip, click it first and then place the marker inside it. Read more in [The arrangement](arrangement.md).
-- **See and drag the envelope of a note.** Voices, Winds and brass, and Strings draw attack, decay, sustain and release as a curve. Drag its
+- **See and drag the envelope of a note.** Voices, Winds and brass, Strings, Chip, Harmonics and Accordion draw attack, decay, sustain and release as a curve. Drag its
   squares to change them. [Instrument of the track](app) Read more in [Instruments](instruments.md).
 - **Turn knobs on Strings, Voices, and Winds and brass.** Drag a knob up or down, or turn the wheel over it. In the
   Synth, drag the square in the picture of the filter. Drag the strip above any instrument up for more room.
