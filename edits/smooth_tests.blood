@@ -1,0 +1,62 @@
+/// Smooth: what it brings back, and what it leaves alone.
+namespace edits
+
+priv fn tones(rate: f64, n: u64, parts: [(f64, f64)]) -> Vec<f32> {
+    let out: Vec<f32> = []
+    for i in 0..n {
+        let x: f64 = 0.0
+        for (hz, level) in parts { x += level * std.f64.sin(std.f64.TAU * hz * i.to_f64() / rate + hz) }
+        out.push(x.to_f32())
+    }
+    out
+}
+
+// How loud the difference is in a range, in dB below the loudness of the whole.
+priv fn smooth_error(a: [f32], b: [f32], from: u64, to: u64) -> f64 {
+    let (off, all) = (0.0f64, 0.0f64)
+    for i in from..to { let d = (a[i] - b[i]).to_f64(); off += d * d }
+    for v in b { all += v.to_f64() * v.to_f64() }
+    10.0 * std.f64.log10((off / (to - from).to_f64() + 1.0e-30) / (all / b.len().to_f64()))
+}
+
+test "a click in a sine is gone after Smooth, to 40 dB below the clean one" {
+    for rate in [44100.0f64, 48000.0, 96000.0] {
+        for hz in [60.0f64, 440.0, 5000.0] {
+            // A click of 1 ms, and the longest selection.
+            for wide in [rate * 0.001, rate * 0.02] {
+                let clean = tones(rate, 20000, [(hz, 0.5)])
+                let x = clean.clone()
+                let (from, to) = (9000u64, 9000 + wide.to_u64())
+                for i in from..to { x[i] += if i % 2 == 0 { 0.8 } else { -0.7 } }
+                assert smooth(mut x, from, to)
+                assert smooth_error(x, clean, from, to) < -40.0
+                assert x[0..from] == clean[0..from] && x[to..] == clean[to..]
+            }
+        }
+    }
+}
+
+test "a chord goes on through a click, and at the edge of a recording nothing jumps" {
+    let clean = tones(48000.0, 12000, [(110.0, 0.3), (220.0, 0.2), (331.0, 0.2), (1250.0, 0.05)])
+    let x = clean.clone()
+    for i in 6000..6100u64 { x[i] = 0.9 }
+    assert smooth(mut x, 6000, 6100) && smooth_error(x, clean, 6000, 6100) < -40.0
+    for (from, to) in [(0u64, 60u64), (11940, 12000)] {
+        let x = clean.clone()
+        for i in from..to { x[i] = -1.0 }
+        assert smooth(mut x, from, to) && smooth_error(x, clean, from, to) < -20.0
+    }
+}
+
+test "silence, tiny recordings and broken samples give finite results" {
+    let still: Vec<f32> = Vec.filled(3000, 0.0)
+    for i in 1000..1010u64 { still[i] = 1.0 }
+    assert smooth(mut still, 1000, 1010) && !still.any({ v => v != 0.0 })
+    let few: Vec<f32> = [0.0, 9.0, 0.5]
+    assert smooth(mut few, 1, 2) && few == [0.0f32, 0.25, 0.5]
+    let odd: Vec<f32> = Vec.filled(500, 0.25)
+    odd[100] = std.f32.NAN
+    odd[300] = std.f32.INFINITY
+    assert smooth(mut odd, 200, 210) && !odd[200..210].any({ v => !v.is_finite() })
+    for (from, to) in [(0u64, 3u64), (2, 2), (2, 1), (1, 4)] { assert !smooth(mut few, from, to) }
+}

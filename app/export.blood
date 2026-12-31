@@ -1140,6 +1140,7 @@ pub fn draw_export(mut v: ui.View<Msg>, m: Model) {
                         export_choice(mut v, "n10", "\u{2212}1 dB", e.normalize && e.target_tenths == -10, running, 56.0, Msg.ExportAct { act: .Normalize { on: true, target_tenths: -10 } })
                         export_choice(mut v, "n30", "\u{2212}3 dB", e.normalize && e.target_tenths == -30, running, 56.0, Msg.ExportAct { act: .Normalize { on: true, target_tenths: -30 } })
                     }
+                    if !m.export_is_film() && m.export_effective_range() is .Song { button(mut v, "speech", "For speech\u{2026}", if running { .Off } else { .Plain }, 92.0, 24.0, false, Msg.ExportAct { act: .Details { on: true } }) }
                 }
             }
 

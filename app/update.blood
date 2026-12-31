@@ -139,6 +139,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .MidiIn { msg: act } => if m.drag.is_none() { on_midi_in(mut m, act) }
         .OwnTable { msg: act } => on_own_table(mut m, act)
         .PaintOut { msg: act } => on_paint(mut m, act)
+        .Pencil { msg: act } => on_pencil(mut m, act)
         .Voice { msg: act } => on_voice(mut m, act)
         .Click { msg: x } => m.on_click(x)
         .EditSound { edit } => if m.drag.is_none() { edit_sound(mut m, edit) }
@@ -521,6 +522,10 @@ priv fn command(mut m: Model, move msg: Msg) {
         .ChooseTake { clip, take } => { let all = m.whole(clip); let _ = m.song.choose_take_together(all, take) }
         .Takes { msg: asked } => m.on_takes(asked)
         .ScaleTempo { sample, by } => m.scale_tempo(sample, by)
+        .CloseGap => {
+            if m.range.is_none() && m.picked_span() is .Some((from, to)) { m.range = .Some(Range { from, to, tracks: [c.track for c in m.song.project().clips if m.picked.contains(c.id)] }) }
+            if m.range.is_some() && !m.asks_first(.Time { edit: .Remove }) { ripple_time(mut m, .Remove) }
+        }
         .Ripple { edit } => if m.range.is_some() && !m.asks_first(.Time { edit }) { ripple_time(mut m, edit) }
         .Repeat { how } => apply_repeat(mut m, how)
         .Layout { msg: asked } => m.on_layout(asked)
