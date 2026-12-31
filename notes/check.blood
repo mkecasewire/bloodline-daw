@@ -1,0 +1,141 @@
+/// Finds notes that are probably mistakes, and repairs those where the right result is clear.
+namespace notes
+
+/// What may be wrong with a note.
+@derive(Copy, Eq, Show)
+pub enum Flaw {
+    /// Another note starts on its key at almost the same time, and is as long or longer.
+    Double
+    /// It still sounds when the next note on its key begins.
+    Overlap
+    Tiny
+    /// The instrument has no sound for it.
+    Unplayable
+    /// Velocity 1 to 5 of 127, or none.
+    Soft
+    /// Away from the beat, while nearly all others are on it.
+    OffBeat
+    /// Not in the key, or against the chord.
+    OutOfKey
+}
+
+/// A flaw of the note at a place in the list. A note has one of a kind at most.
+@derive(Copy, Eq, Show)
+pub struct Flawed { pub flaw: Flaw, pub index: u64 }
+
+/// A chord between two beats, with a bit for each pitch class, C = 1.
+@derive(Copy)
+pub struct ChordSpan { pub from: f64, pub to: f64, pub tones: u32 }
+
+/// What the notes are held against.
+pub struct CheckRules {
+    /// Notes shorter than this are tiny, and those that start closer together on one key are doubles, in beats.
+    pub moment: f64 = 0.03
+    /// Where beat 0 of the list lies on the beats of the song.
+    pub origin: f64 = 0.0
+    /// Drums may be short and have no key.
+    pub drums: bool = false
+    /// Whether there is a sound, by pitch * 128 + velocity from 0 to 127; empty if there always is.
+    pub playable: Vec<bool> = []
+    /// The pitch classes of the key as bits, C = 1; 0 without a key.
+    pub key: u32 = 0
+    /// In order and without overlaps, on the beats of the song.
+    pub chords: Vec<ChordSpan> = []
+}
+
+/// The loudest velocity that counts as a mistake, of 127.
+priv const SOFT: f64 = 5.5
+priv const ON_BEAT: f64 = 0.01
+priv const OFF_BEAT: f64 = 0.03
+// Fewer notes do not show where the beat is.
+priv const FEWEST: u64 = 8
+
+/// Everything that may be wrong, in order of the starts. Muted notes are left out.
+pub fn find_flaws(xs: [Note], rules: CheckRules) -> Vec<Flawed> fails { Invalid } {
+    check_notes(xs)?
+    if !between(rules.moment, 0.0, LIMIT) || !between(rules.origin, -LIMIT, LIMIT) || (!rules.playable.is_empty() && rules.playable.len() != 128 * 128) { fail .BadSetting }
+    let order = [i for i in 0..xs.len if !xs[i].mute]
+    order.sort_by { a, b => xs[a].start.cmp(xs[b].start) }
+    let doubled = Vec.filled(xs.len, false)
+    let over = Vec.filled(xs.len, false)
+    // The last note on each key that is no double.
+    let last = Vec.filled(128, xs.len)
+    let on: u64 = 0
+    for i in order {
+        let n = xs[i]
+        if from_beat(n.start + rules.origin) <= ON_BEAT { on += 1 }
+        let p = n.pitch.to_u64()
+        let k = last[p]
+        if k < xs.len {
+            let before = xs[k]
+            if n.start - before.start < rules.moment {
+                if n.length <= before.length { doubled[i] = true; continue }
+                doubled[k] = true
+                over[k] = false
+            } else if before.start + before.length > n.start + MIN_LENGTH { over[k] = true }
+        }
+        last[p] = i
+    }
+    let steady = order.len() >= FEWEST && on * 5 >= order.len() * 4
+    let out: Vec<Flawed> = []
+    let chord = 0u64
+    for i in order {
+        let n = xs[i]
+        // Nothing else matters about a note that is there twice.
+        if doubled[i] { out.push(Flawed { flaw: .Double, index: i }); continue }
+        if over[i] { out.push(Flawed { flaw: .Overlap, index: i }) }
+        if !rules.drums && n.length < rules.moment { out.push(Flawed { flaw: .Tiny, index: i }) }
+        let velocity = std.f64.round(n.velocity * 127.0).to_u64()
+        if !rules.playable.is_empty() && !rules.playable[n.pitch.to_u64() * 128 + velocity] { out.push(Flawed { flaw: .Unplayable, index: i }) }
+        if n.velocity * 127.0 < SOFT { out.push(Flawed { flaw: .Soft, index: i }) }
+        let at = n.start + rules.origin
+        if steady && from_beat(at) >= OFF_BEAT { out.push(Flawed { flaw: .OffBeat, index: i }) }
+        while chord < rules.chords.len() && rules.chords[chord].to <= at + MIN_LENGTH { chord += 1 }
+        let tones = if chord < rules.chords.len() && rules.chords[chord].from <= at + MIN_LENGTH { rules.chords[chord].tones } else { 0 }
+        if !rules.drums && clashes(n, rules.key, tones) { out.push(Flawed { flaw: .OutOfKey, index: i }) }
+    }
+    out
+}
+
+// How far a beat is from the nearest thirty-second or triplet sixteenth.
+priv fn from_beat(beat: f64) -> f64 {
+    let gap = 1.0f64
+    for step in [0.125f64, 1.0 / 6.0] { gap = std.f64.min(gap, std.f64.abs(beat - std.f64.round(beat / step) * step)) }
+    gap
+}
+
+priv fn has_tone(tones: u32, pitch: i32) -> bool { (tones >> (pitch % 12).to_u32()) & 1 == 1 }
+
+// Notes of the chord are always right. Others must be in the key, and may not stay a semitone above a note of the chord.
+priv fn clashes(n: Note, key: u32, chord: u32) -> bool {
+    if has_tone(chord, n.pitch) { return false }
+    if key != 0 && !has_tone(key, n.pitch) { return true }
+    chord != 0 && n.length >= 1.0 && has_tone(chord, n.pitch + 11)
+}
+
+/// Whether `repair_flaws` knows what to do.
+pub fn Flaw.is_clear(flaw: Flaw) -> bool { flaw is .Double | .Overlap | .Tiny }
+
+/// Takes out doubles and tiny notes, and ends a note where the next one on its key begins. Other flaws change nothing.
+pub fn repair_flaws(xs: [Note], found: [Flawed]) -> Vec<Note> fails { Invalid } {
+    check_notes(xs)?
+    let gone = Vec.filled(xs.len, false)
+    let cut = Vec.filled(xs.len, false)
+    for f in found {
+        if f.index >= xs.len { fail .BadSetting }
+        if f.flaw is .Double | .Tiny { gone[f.index] = true }
+        if f.flaw is .Overlap { cut[f.index] = true }
+    }
+    let order = [i for i in 0..xs.len if !gone[i] && !xs[i].mute]
+    order.sort_by { a, b => xs[a].start.cmp(xs[b].start) }
+    let out = xs.to_vec()
+    // The start of the next note on each key.
+    let next = Vec.filled(128, std.f64.INFINITY)
+    for k in 0..order.len() {
+        let i = order[order.len() - 1 - k]
+        let p = xs[i].pitch.to_u64()
+        if cut[i] && next[p] < xs[i].start + xs[i].length { out[i].length = std.f64.max(MIN_LENGTH, next[p] - xs[i].start) }
+        next[p] = xs[i].start
+    }
+    [out[i] for i in 0..out.len() if !gone[i]]
+}
