@@ -174,6 +174,21 @@ A clip that goes on into the next part stays whole while the two parts stay toge
 short fade. A video stays where it is, and frozen tracks that this changes play live again. With the keyboard, **Up** and **Down** move
 the chosen block and **Delete** leaves it out.
 
+## Fit the song to 15, 30 or 60 seconds
+
+For a video, a spot or a contest that needs an exact length, right-click the numbered ruler and choose
+[Fit to a length…](app).
+
+1. Press **15 s**, **30 s** or **60 s**, or type a length such as `45` or `1:30` and press **Enter**. A length beyond that of the song
+   repeats bars.
+2. Compare up to three ways. Each lists the bars that stay. They keep the beginning, the end and, if there is room, a chorus. A part called
+   Chorus, Hook, Refrain or Drop counts as one; without such a name Bloodline looks for the bars that come again most.
+3. Press **Listen** for all of it, or **Hear join 1** for the place where two pieces meet. Press it again for the next join and the end.
+4. Press **Open as a variant**. The new song opens as **30 seconds**. The long one stays as it was under [Variants](storage.md).
+
+The tempo changes by 3% at most, and recordings follow it. The last sounds fade out in time, so **Export** with **Whole song** gives a file of
+exactly that length. Lyrics and a video keep their place, and frozen tracks may play live again.
+
 ## Shape the level inside a clip
 
 For a word that is too loud, or a swell that belongs to one clip, select the clip and turn on **Level line** in its details at

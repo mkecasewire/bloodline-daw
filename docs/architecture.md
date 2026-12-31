@@ -687,6 +687,9 @@ transposition. The follower gets what leaves the source's effects on notes, then
   automation with the bars.
 - `session/part_order.blood`: `song_parts` lists the named parts and `order_parts` puts them in another order, as `ripple` moves time.
   Parts that stay side by side move as one piece. Everywhere else clips are cut at the border and get a fade of 10 ms. A video stays.
+- `session/fit_length.blood`: `fit_ways` proposes which bars play for a song of so many seconds, and `fit_length` moves them with the code of
+  `order_parts`, changes the tempo by at most 3% and lets the volume of the main track end at 0 where the song does. A song whose main track
+  ends so (`silent_from`) has exactly that length when the mix of the whole song is exported (`ends` in the settings).
 - `session/carry.blood` takes automation along when clips are moved, copied, pasted, repeated or deleted. A trim takes away what lies
   under the piece that it cuts off, and a split changes nothing. It takes the curve
   under them from the project before the edit, lays it over the lanes at the new place, and adds points at the edges only
@@ -1597,6 +1600,8 @@ app_export_formats(h, mask: u32)                 compressed formats the browser 
 app_export_load(h, json: [u8]) -> bool           restores remembered export dialog choices; false leaves them untouched
 app_listening_info(h, mut out: [u8]) -> u32      request 258, the title, top-level groups, named parts and seconds as JSON
 app_song_video(h, mut out: [u8]) -> u32          request 350, name, artist, length, start marker and timed lyrics for a video to post, as JSON
+app_fit_name(h, mut out: [u8]) -> u32            request 308, the name of the variant for a song of another length; 0 bytes if nobody asked
+app_fit_length(h, go: bool) -> bool              the long song is kept, so the open one takes its new length; with false it stays
 app_listening_jump(h, seconds: f64) -> bool       moves the start marker to a note from a listener, refused while recording
 app_export_settings(h, mut out: [u8]) -> u32     JSON of current export choices and resolved range; writes only if `out` holds it
 app_export_state(h, state: u32, progress: f32, peak_db: f32, lufs: f32, bytes: f64, note: [u8])

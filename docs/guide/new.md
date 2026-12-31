@@ -16,6 +16,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 - **Open a folder of single tracks as a song.** Drop the recordings of a band or a remix contest, then choose **Open as the tracks of one song**
   at the bottom. They get names, colours, groups and a grid in one step. [Open files as the tracks of one song…](app)
   Read more in [Files and formats](files.md).
+- **Make the song exactly 30 seconds long.** Bloodline proposes which bars stay, for 15, 30, 60 or any number of seconds, and you hear
+  the joins first. [Fit to a length…](app) Read more in [The arrangement](arrangement.md).
 - **Catch an idea on the phone.** Tap **Record an idea**, add layers with headphones and take the song to the computer.
   Read more in [Tablets, pens and phones](touch.md).
 - **Do what most tracks need in one effect.** **Channel strip** has a low cut, a gate, a compressor with one setting, four bands of tone,

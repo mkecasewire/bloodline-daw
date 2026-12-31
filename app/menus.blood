@@ -169,6 +169,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .Words => words_panel(mut v, m)
         .SwellBefore => swell_panel(mut v, m)
         .PartOrder => order_panel(mut v, m)
+        .FitLength => fit_panel(mut v, m)
         .Groove => groove_panel(mut v, m)
         .Chord => draw_chord_panel(mut v, m)
         .ChordNotes => draw_chord_notes(mut v, m)
