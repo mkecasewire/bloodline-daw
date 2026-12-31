@@ -283,7 +283,7 @@ pub fn search_words(kind: u32) -> str {
         STRINGS_SECTION => "orchestra violin viola cello double bass ensemble pizzicato tremolo legato staccato"
         REEDBOX => "harmonica melodica bandoneon squeezebox folk musette"
         JUNEBUG => "synthin juno 106 chorus analog warm pad strings polysynth 80s"
-        SIX => "dx7 fm syx sysex 80s electric piano bells yamaha"
+        SIX => "dx7 fm syx sysex 80s electric piano bells yamaha synthin"
         BLOODSYNTH => "piano harpsichord strings real orchestra guitar brass keys"
         DRIP => "chiptune 8-bit retro presets arpeggio bass lead pad pluck bells drums"
         EKEYS => "electric piano keyboard tine reed plucked string pickup tremolo"

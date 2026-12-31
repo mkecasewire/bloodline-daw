@@ -87,6 +87,11 @@ struct SixSound {
     // Speed, delay, pitch, level, restart, wave, strength in the pitch.
     lfo: [u32; 7]
     level: f64
+    // Four rates and four levels of the pitch.
+    pitch: [u32; 8] = [99, 99, 99, 99, 50, 50, 50, 50]
+    transpose: u32 = 24
+    // 1 for each operator that keeps its pitch on all keys.
+    fixed: [u32; 6] = [0; 6]
     ops: [[u32; 16]; 6]
 }
 
@@ -139,7 +144,8 @@ priv const SIX_SOUNDS: [SixSound; 8] = [
 
 priv fn six_preset(index: u32) -> Preset {
     let i = index.to_u64()
-    let s = if i < SIX_SOUNDS.len() { SIX_SOUNDS[i] } else { SIX_MORE[i - SIX_SOUNDS.len()] }
+    let own = SIX_SOUNDS.len() + SIX_MORE.len()
+    let s = if i < SIX_SOUNDS.len() { SIX_SOUNDS[i] } else if i < own { SIX_MORE[i - SIX_SOUNDS.len()] } else { SIX_SYNTHIN[i - own] }
     // Without the names, as the name of a sound is looked up in each picture.
     let values = [(six_range(k) ?? (0.0, 0.0)).1 for k in 0..SIX_LEVEL + 1]
     for op in 0..6u64 {
@@ -147,10 +153,13 @@ priv fn six_preset(index: u32) -> Preset {
         let o = s.ops[op]
         for k in 0..8u64 { values[at + k] = o[k].to_f64() }
         for (k, from) in [(16u64, 8u64), (18, 9), (19, 10), (20, 11), (15, 12), (13, 13), (10, 14), (14, 15)] { values[at + k] = o[from].to_f64() }
+        values[at + SIX_FIXED.to_u64()] = s.fixed[op].to_f64()
     }
+    for k in 0..8u64 { values[SIX_PITCH.to_u64() + k] = s.pitch[k].to_f64() }
     values[SIX_ALGORITHM.to_u64()] = s.algorithm.to_f64()
     values[SIX_FEEDBACK.to_u64()] = s.feedback.to_f64()
     for k in 0..7u64 { values[SIX_LFO.to_u64() + k] = s.lfo[k].to_f64() }
+    values[SIX_TRANSPOSE.to_u64()] = s.transpose.to_f64()
     values[SIX_LEVEL.to_u64()] = s.level
     Preset { name: s.name.clone(), values }
 }
