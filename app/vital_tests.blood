@@ -188,7 +188,8 @@ test "a sound for Vital that is only noise plays its recording on our Sampler" {
     let p = r.m.song.project()
     let .Some(d) = p.tracks[0].instrument else { assert false; return }
     assert d.kind == catalog.SAMPLED && r.m.song.sample(d.samples[0]) is .Some(x) && x.rate == 22050.0 && x.frames == 4000 && r.m.table.made[0].1 == waves
-    let .Some(z) = multisample.read_zone(d.zones()[0..multisample.ZONE_WORDS]) else { assert false; return }
+    let .Some((zones, _)) = multisample.read_zones(d.zones()) else { assert false; return }
+    let z: view multisample.Placed = zones[0]
     // The same pitch on every key, round and round, and gone within a fraction of a second.
     assert z.zone.key_track == 0.0 && z.zone.loop_kind == .Always && z.zone.amp.attack <= 0.001 && z.zone.amp.sustain == 0.0 && vital_near(z.zone.amp.decay, 0.0625 / 0.2007)
     assert z.zone.filter is .Some(f) && f.kind == .High2 && vital_near(f.cutoff, 880.0)
