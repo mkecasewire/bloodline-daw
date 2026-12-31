@@ -16,7 +16,14 @@ pub struct NoteEvent {
     /// How far the velocity may go up or down, from -127 to 127.
     pub range: f64 = 0.0
     pub off: bool
+    /// One more than the place of what it does in the `fingers` of its clip, or 0.
+    pub finger: u32 = 0
 }
+
+/// What one note does while it sounds, with times in beats from its beginning and lines between the points: its pitch from -1 to 1, as far as
+/// the instrument bends a single note, its brightness from -1 to 1 and the pressure on its key from 0 to 1.
+@derive(Eq)
+pub struct Finger { pub bend: Vec<Point> = [], pub brightness: Vec<Point> = [], pub pressure: Vec<Point> = [] }
 
 /// A clip of notes. `colour` is Live's palette index. A clip that is `off` stays silent.
 @derive(Eq)
@@ -27,6 +34,7 @@ pub struct NoteClip {
     pub place: Place
     pub notes: Vec<NoteEvent>
     pub envelopes: Vec<Envelope>
+    pub fingers: Vec<Finger> = []
 }
 
 // A note clip of a track's arrangement. False once there are too many.
@@ -59,11 +67,13 @@ pub fn Reader.note_clip(mut r: Reader, clip: u32, place: Place, targets: Vec<Tar
     }
     r.note_clips += 1
     let taking = r.take_notes(clip, place)
-    if taking.more { r.set.cut_short = true }
+    r.points_read += taking.points
+    if taking.touched { r.touched += 1 }
+    if taking.more || taking.short { r.set.cut_short = true }
     if taking.groove.is_some() { r.swung += 1 }
     r.notes_read += taking.notes.len()
     .Some(NoteClip {
-        name: r.doc.text(clip, "Name"), colour: r.clip_colour(clip), off: r.doc.on(clip, "Disabled"), place, notes: taking.notes
+        name: r.doc.text(clip, "Name"), colour: r.clip_colour(clip), off: r.doc.on(clip, "Disabled"), place, notes: taking.notes, fingers: taking.fingers
         envelopes: r.envelopes(clip, place, targets)
     })
 }
