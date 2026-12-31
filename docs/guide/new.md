@@ -8,6 +8,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 
 ## 31 December 2026
 
+- **Play with your fingers or the mouse.** Slide on rows of keys to bend each note on its own, and record it.
+  [Play on a surface](app) Read more in [Play an instrument](playing.md).
 - **Find your own sounds by star, group or search words.** Open [My sounds…](app), pick a sound and
   choose **Rename** to add details. Drag a sound from the Sounds list to a track or launcher column.
   [Save your own sounds](sound.md)

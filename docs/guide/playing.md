@@ -24,7 +24,8 @@ This skips those effects across the song while the piano panel is open or **Hear
 ## Use the computer keyboard
 
 Click outside any text field. At first, **A** plays middle C (C4) at 80% loudness.
-The piano picture shows which keys are down. Clicking it doesn't play a note.
+The piano picture shows which keys are down. Clicking it doesn't play a note, but
+the surface below does.
 
 | Keys | What they play |
 | --- | --- |
@@ -41,6 +42,22 @@ MIDI notes 36 to 51, starting at C2.
 
 While the panel is open, these keys play the instrument or change how you play.
 Use **Close**, **Esc** or the piano button to get the usual shortcuts back.
+
+## Play with your fingers or the mouse
+
+Open the piano panel and click **Surface**, or choose **Play on a surface** in the command search (**Ctrl+K**). Each row of keys is a
+fourth above the one below. White keys belong to the scale of the song, and a blue line marks its first note. Without a
+[key for the song](notes.md), the surface uses the one that fits your notes best.
+
+- Touch a key to play it. Slide sideways to bend the note, and up or down to press harder. Each finger bends its own note, and with the
+  mouse you play one at a time.
+- **Snap** starts each note in tune. It glides while your finger moves, and settles on the key under it when you rest. Without
+  **Snap**, a note starts exactly where you touch, also between two keys.
+- **Only the scale** leaves out the keys that don't belong. **Octave −** and **Octave +** move the surface lower or higher.
+- **Pressure** or **Modulation** chooses what up and down does. Pressure belongs to each finger, modulation to all notes together.
+
+A note ends when you lift the finger or slide off the surface. Bends are recorded with the notes. Some instruments have one pitch for all
+notes and follow what your fingers do together. The panel says so. **Piano** brings the piano back.
 
 ## Repeat held keys
 

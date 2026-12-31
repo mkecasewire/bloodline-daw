@@ -4,9 +4,9 @@
 namespace app;
 
 priv const SURFACE_W: f64 = 780.0
-priv const SURFACE_KEY_W: f64 = 46.0
-priv const SURFACE_KEY_H: f64 = 42.0
-priv const SURFACE_Y: f64 = 40.0
+const SURFACE_KEY_W: f64 = 46.0
+const SURFACE_KEY_H: f64 = 42.0
+const SURFACE_Y: f64 = 40.0
 priv const MOST_ROWS: f64 = 5.0
 // Below the keys: a line of words and two rows of buttons.
 priv const SURFACE_FOOT: f64 = 92.0
@@ -42,7 +42,7 @@ pub enum SurfaceMsg {
 
 // Where the keys lie in the window.
 @derive(Copy)
-priv struct SurfaceKeys { x: f64, y: f64, columns: i64, rows: i64 }
+struct SurfaceKeys { x: f64, y: f64, columns: i64, rows: i64 }
 
 /// Handles a message of the surface.
 pub fn Model.on_surface(mut m: Model, msg: SurfaceMsg) {
@@ -66,7 +66,7 @@ priv fn Model.surface_key(m: Model) -> session.SongKey { m.song.song_key() ?? m.
 
 priv fn Model.surface_w(m: Model) -> f64 { std.f64.clamp(m.w - 16.0, 320.0, SURFACE_W) }
 
-priv fn Model.surface_keys(m: Model) -> SurfaceKeys {
+fn Model.surface_keys(m: Model) -> SurfaceKeys {
     let w = m.surface_w()
     let below = m.h - m.status_h() - m.detail_h() - 8.0
     let columns = std.f64.floor((w - 24.0) / SURFACE_KEY_W)
@@ -76,7 +76,7 @@ priv fn Model.surface_keys(m: Model) -> SurfaceKeys {
     SurfaceKeys { x: left, y: top, columns: columns.to_i64(), rows: rows.to_i64() }
 }
 
-priv fn surface_h(rows: f64) -> f64 { SURFACE_Y + rows * SURFACE_KEY_H + SURFACE_FOOT }
+fn surface_h(rows: f64) -> f64 { SURFACE_Y + rows * SURFACE_KEY_H + SURFACE_FOOT }
 
 // How many steps of the scale come nearest to a fourth.
 priv fn steps_to_fourth(tones: Vec<i32>) -> i64 {
