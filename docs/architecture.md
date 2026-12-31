@@ -467,6 +467,7 @@ without new project fields or a new plan version.
 | 126 | Six operators | The 145 numbers of a voice in the order and ranges of the published file format (21 for each operator, the sixth first, then pitch, algorithm, feedback, starts, vibrato and transpose), then level; see `catalog/six.blood` |
 | 127 | Kick maker | Tail note, fine tuning, follow the keys, length, fall from, fall time, drive, click with its sound, pitch and length, brightness, place and height of the two points of the pitch and its curve, the same for the level, stop with the key, velocity, level |
 | 128 | Four sounds | The point across and up, waves A to D (numbers of the Wavetable's tables; 20 is a sine), cutoff, resonance, filter envelope, chorus and its speed, path, its length, seconds and points, attack, decay, sustain, release, the same for the filter, colours, tunes and levels of A to D, velocity, pressure, level, then the place across and up of each of the eight points |
+| 129 | Piano | Size, hammer, felt, lid, distance, width, out of tune, pedal, soft pedal, ring along, key noise, soundboard, strike at, ring, dampers, stretch, velocity, level |
 | 112 | Bass line | Square wave, tune, cutoff, resonance, filter envelope, decay, accent, accent over, slide, drive, level, pressure |
 | 114 | Drum synth | Sixteen pads of twelve settings each: model, pitch, fall, decay, tone, noise, snap, drive, character, level, pan, choke group |
 | 118 | Acoustic drums | Played with, close, above, room, level, size, tuning, damping, distance, room length, variation, velocity, width, snare wires, snare buzz, hat opening, then tuning, length and level of kick, snare, toms, hat, ride and crashes |
@@ -518,6 +519,13 @@ wheel when its setting says so.
 edges over sixteen, which is 8 frames late. A list moves pitch, level and pulse width 50 or 60 times a second, counted from the start
 of the note on the clock of eight frames. A list that stays on a silent step ends its note. The own list lies in the settings, and its
 steps and the drawn wave are whole numbers. Noise starts the same with each note.
+
+`synth/pianoforte.blood` is the piano (129, `PIANOFORTE`; `PIANO` is the electric one). A note is up to 128 decaying sines, two or three for
+each overtone of a stiff string: one loud and short, the others weak, long and a little out of tune. The hammer sets their levels as the note
+starts, so hammer, felt, soft pedal, tuning, strike and ring count from the next note on; the rest moves at once. `pf_stretch` is the
+stretched tuning, which comes on top of the tuning of the song. All notes run through 32 resonances of a soundboard, 192 free strings
+that only sound while the pedal is down, a lid and a small room. The pedal is the larger of the setting and `bl_pedal`, and a half pedal damps
+slowly. In a song only the setting is heard: a take makes notes as long as the pedal held them, and does not write the setting.
 
 `synth/voicing.blood` holds what Synth, FM, Wavetable and Sampler share: the keys of one voice that slides, the copies of a note,
 the LFOs and the pitch envelope. All copies of a note are one voice for `shed`, which lets them go together.
@@ -1130,7 +1138,7 @@ pressure follows that, and the Sampler takes it as vibrato. In the others `Finge
 | Drone, Harmonics | the setting for brightness, towards its ends |
 | Electric piano | the colour of the pickup |
 | Kick maker | the drive |
-| Strings, Struck, Chip, Grains | the overtones of the voice, up to 9 dB either way (`strings/shine.blood`; its own in `granular/`) |
+| Strings, Struck, Chip, Grains, Piano | the overtones of the voice, up to 9 dB either way (`strings/shine.blood`; its own in `granular/`) |
 
 The voices of a `Note` read their own `Touched`. Instruments that keep their own voices get theirs from `Fingers`, by key, with `touch`,
 on the same eight-frame clock. A finger at rest leaves every sample as it was.
