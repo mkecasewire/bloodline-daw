@@ -22,7 +22,8 @@ priv const MAX_CELL_LINE: u64 = 128
 priv const CELL_MOVES: u64 = 9
 /// `Lane.param` of the delay of a track, which has one point and never moves.
 priv const DELAY: u64 = 2
-/// Added to the `param` of a lane whose end repeats. Its first pair is no point: when the repeating part begins, and its length.
+/// Added to the `param` of a lane once for each part of it that repeats. The first pair is then no point: when the last of these parts
+/// begins, and how long one round takes. Two pairs follow for each part before: the same, and when it ends with a 0.
 priv const REPEATS: f64 = 4_294_967_296.0
 /// The shortest part that repeats, in seconds.
 priv const MIN_REPEAT: f64 = 0.001
@@ -45,6 +46,9 @@ priv struct Lane {
     /// From this second on it goes round, every `round` seconds. 0 for one that ends.
     from: f64 = 0.0
     round: f64 = 0.0
+    /// How many parts before that repeat too. They lie before the points of the lane, two for each: when it begins and how long a
+    /// round takes, and when it ends.
+    parts: u64 = 0
 }
 
 /// Time in seconds, without rounding to the sample grid.
@@ -73,7 +77,9 @@ priv fn read_automation(rows: [f64], data: [f64], tracks: u64, devices: [DeviceS
         let limit = if what == 0 || what == WHEELS { tracks } else if what == 1 { devices.len() } else if what == 2 { sends.len() } else if what == CELL_WHEELS || what == CELL_LINES { cells } else if what == LINES { clips } else if what == NOTE_CURVES { notes } else { cell_notes }
         let .Some(index) = whole(row[1], limit) else { return .None }
         let repeats = code < WHEELS && row[2] >= REPEATS
-        let .Some(param) = whole(if repeats { row[2] - REPEATS } else { row[2] }, 4_294_967_295) else { return .None }
+        if repeats && !(row[2] < REPEATS * MAX_POINTS.to_f64()) { return .None }
+        let cycles = if repeats { std.f64.floor(row[2] / REPEATS) } else { 0.0 }
+        let .Some(param) = whole(row[2] - cycles * REPEATS, 4_294_967_295) else { return .None }
         let first = points.len()
         let .Some(count) = whole(row[3], total - next) else { return .None }
         let lane = Lane { what: code, index, param, first, count }
@@ -83,6 +89,19 @@ priv fn read_automation(rows: [f64], data: [f64], tracks: u64, devices: [DeviceS
             lane.round = data[next * POINT_WORDS + 1]
             next += 1
             count -= 1
+            lane.parts = cycles.to_u64() - 1
+            if count < 2 * lane.parts { return .None }
+            let ended = 0.0f64
+            for _ in 0..lane.parts {
+                let (begins, length, ends) = (data[next * POINT_WORDS], data[next * POINT_WORDS + 1], data[(next + 1) * POINT_WORDS])
+                if !in_range(begins, ended, lane.from) || !in_range(length, MIN_REPEAT, MAX_SECONDS) || !in_range(ends, begins, lane.from) { return .None }
+                points.push(Point { at: begins, value: length })
+                points.push(Point { at: ends, value: 0.0 })
+                ended = ends
+                next += 2
+                count -= 2
+            }
+            lane.first = points.len()
             lane.count = count
         }
         if count == 0 { return .None }
@@ -238,7 +257,21 @@ priv fn lane_value(points: [Point], time: f64) -> f64 {
 // The value of a lane at a second of the song.
 priv fn lane_now(all: [Point], l: Lane, time: f64) -> f64 {
     // A nanosecond more, so that no rounding holds a jump back for a step.
-    let at = if l.round > 0.0 && time >= l.from { time + 1e-9 - l.round * std.f64.floor((time + 1e-9 - l.from) / l.round) } else { time }
+    let now = time + 1e-9
+    let at = if l.round > 0.0 && time >= l.from { now - l.round * std.f64.floor((now - l.from) / l.round) } else { time }
+    if time < l.from && l.parts > 0 {
+        // The last part that has begun.
+        let parts = all[l.first - 2 * l.parts..l.first]
+        let (low, high) = (0u64, l.parts)
+        while low < high {
+            let middle = (low + high) / 2
+            if parts[2 * middle].at <= now { low = middle + 1 } else { high = middle }
+        }
+        if low > 0 && now < parts[2 * low - 1].at {
+            let part = parts[2 * low - 2]
+            at = now - part.value * std.f64.floor((now - part.at) / part.value)
+        }
+    }
     lane_value(all[l.first..l.first + l.count], at)
 }
 

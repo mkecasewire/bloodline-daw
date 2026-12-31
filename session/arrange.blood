@@ -239,7 +239,7 @@ priv fn place_keys(mut p: Project, old: [u32]) {
 // Gives the motions the new ids of the tracks they follow. If any would go round in a circle, all that follow end.
 priv fn place_followed(mut p: Project, old: [u32]) {
     let ids = [(old[i], p.tracks[i].id) for i in 0..std.num.min(old.len(), p.tracks.len())]
-    for t in mut p.tracks { rename_followed(mut t, ids); rename_layer(mut t, ids) }
+    for t in mut p.tracks { rename_followed(mut t, ids); rename_layer(mut t, ids); rename_joined(mut t, ids) }
     prune_layers(mut p)
     if !layers_fit(p) { for t in mut p.tracks { t.layer = .None } }
     for d in mut p.main_effects {
