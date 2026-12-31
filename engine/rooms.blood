@@ -1,4 +1,4 @@
-/// Prepares impulse responses and tables of waves between render calls, using only complete recordings.
+/// Prepares impulse responses, captures of amps and tables of waves between render calls, using only complete recordings.
 namespace engine
 
 priv fn prepare_room(mut u: Unit, rate: f32, id: u32, samples: [Sample]) -> bool {
@@ -9,8 +9,16 @@ priv fn prepare_room(mut u: Unit, rate: f32, id: u32, samples: [Sample]) -> bool
     u.room[0].step(mut u.device, rate, id, 0, [])
 }
 
+// A recording that is not there stands for no capture; one that is still coming in changes nothing yet.
+priv fn prepare_capture(mut d: fx.Device, id: u32, samples: [Sample]) -> bool {
+    let .Some(i) = samples.find_index({ s => s.id == id && id != 0 }) else { return d.amp_capture_step(id, .Some([])) }
+    let s: view Sample = samples[i]
+    d.amp_capture_step(id, if s.channels.len() > 0 && s.channels[0].len() > s.frames { .Some(s.channels[0][..s.frames]) } else { .None })
+}
+
 fn Engine.room_changed(mut e: Engine, id: u32) {
     for unit in mut e.units {
+        if unit.device.amp_capture_changed(id) { e.room_work = true }
         for job in mut unit.room {
             if job.changed(id) { e.room_work = true }
         }
@@ -39,8 +47,12 @@ pub fn Engine.room_step(mut e: Engine) -> bool {
         if d.kind == catalog.WAVETABLE && e.current.players[d.owner] != NO_UNIT {
             if prepare_tables(mut e.players[e.current.players[d.owner]], e.samples) { return true }
         }
-        if d.kind != catalog.ROOM { continue }
+        if d.kind != catalog.ROOM && d.kind != catalog.AMPCAP { continue }
         let id = e.current.plan.device_samples[d.first_slot]
+        if d.kind == catalog.AMPCAP {
+            if prepare_capture(mut e.units[e.current.slots[i]].device, id, e.samples) { return true }
+            continue
+        }
         if prepare_room(mut e.units[e.current.slots[i]], e.rate.to_f32(), id, e.samples) { return true }
     }
     e.room_work = false

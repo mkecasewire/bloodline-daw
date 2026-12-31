@@ -1,0 +1,112 @@
+/// The words of karaoke files and ordinary MIDI files. All of them are invented.
+namespace midi
+
+priv fn put_event(mut out: Vec<u8>, delta: u8, kind: u8, data: [u8]) {
+    for b in [delta, 0xff, kind, data.len().to_u8()] { out.push(b) }
+    for b in data { out.push(b) }
+}
+
+priv fn say(mut out: Vec<u8>, delta: u8, kind: u8, text: str) { put_event(mut out, delta, kind, [text.byte(i) for i in 0..text.len()]) }
+
+// A file with a note, and then these tracks.
+priv fn with_tracks(tracks: Vec<Vec<u8>>) -> Vec<u8> {
+    let file = smf_header(1, (1 + tracks.len()).to_u8())
+    append_track(mut file, [0, 0x90, 60, 90, 96, 0x80, 60, 0, 0, 0xff, 0x2f, 0])
+    for t in tracks {
+        let all = t.clone()
+        for b in [0u8, 0xff, 0x2f, 0] { all.push(b) }
+        append_track(mut file, all)
+    }
+    file
+}
+
+priv fn song_of(tracks: Vec<Vec<u8>>) -> Song { match read(with_tracks(tracks)) { .Ok(d) => move d.song, .Err(_) => Song {} } }
+
+// `0.5 Hello | gap | 3.0 (pause)`
+priv fn shown(lines: Vec<WordLine>) -> str {
+    std.text.join([if x.beat is .Some(b) { "$b ${if x.text.is_empty() { "(pause)" } else { x.text }}" } else { "gap" } for x in lines], " | ")
+}
+
+test "a karaoke file gives its title, language and lines" {
+    let about: Vec<u8> = []
+    say(mut about, 0, 3, "Soft karaoke")
+    say(mut about, 0, 1, "@KMIDI KARAOKE FILE")
+    let words: Vec<u8> = []
+    say(mut words, 0, 3, "Words")
+    for x in ["@LENGL", "@TThe Paper Boat", "@TNobody"] { say(mut words, 0, 1, x) }
+    for x in ["\\Pa", "per ", "boat,", "/row ", "to ", "me", "\\and/or ", "stay"] { say(mut words, 48, 1, x) }
+    let song = song_of([about, words])
+    assert song.title == "The Paper Boat" && song.language == "ENGL" && song.other_words == 0
+    assert shown(word_lines(song.lyrics)) == "0.5 Paper boat, | 2.0 row to me | gap | 3.5 and/or stay"
+}
+
+test "lyric events with line breaks give the same, and words without spaces are parted" {
+    let spaced: Vec<u8> = []
+    for x in ["Pa", "per ", "boat,\r", "row ", "home\r\n", "\r", "now"] { say(mut spaced, 48, 5, x) }
+    assert shown(word_lines(song_of([spaced]).lyrics)) == "0.5 Paper boat, | 2.0 row home | gap | 3.5 now"
+    let bare: Vec<u8> = []
+    for x in ["Pa-", "per", "boat\n", "row", "wait-"] { say(mut bare, 48, 5, x) }
+    assert shown(word_lines(song_of([bare]).lyrics)) == "0.5 Paper boat | 2.0 row wait-"
+}
+
+test "without marks a line ends at a word, after forty letters or in a rest" {
+    let all: Vec<Text> = [Text { beat: i.to_f64() * 0.5, text: if i % 2 == 0 { "wa" } else { "ter " } } for i in 0..40u64]
+    let lines = word_lines(all)
+    assert lines.len() == 3 && lines.all({ x => x.text.starts_with("water") && x.text.ends_with("water") })
+    assert shown(word_lines([Text { beat: 0.0, text: "a long first line " }, Text { beat: 4.0, text: "next" }])) == "0.0 a long first line | 4.0 next"
+}
+
+test "what is no word stays out" {
+    let made: Vec<u8> = []
+    say(mut made, 0, 3, "Piano")
+    for x in ["Made by nobody", "in a kitchen", ""] { say(mut made, 10, 1, x) }
+    let song = song_of([made])
+    assert song.lyrics.is_empty() && song.title.is_empty() && word_lines(song.lyrics).is_empty()
+}
+
+test "words that a file has twice come once, and those of other singers are counted" {
+    let both: Vec<u8> = []
+    for x in ["row ", "home"] { say(mut both, 24, 1, "/$x"); say(mut both, 0, 5, x) }
+    let song = song_of([both])
+    assert shown(word_lines(song.lyrics)) == "0.25 row | 0.5 home" && song.other_words == 0
+    let other: Vec<u8> = []
+    say(mut other, 30, 5, "hum")
+    let later: Vec<u8> = []
+    say(mut later, 120, 5, "\rlate")
+    let two: Vec<u8> = []
+    for x in ["row ", "home"] { say(mut two, 24, 5, x) }
+    let parts = song_of([other, later, two])
+    assert shown(word_lines(parts.lyrics)) == "0.25 row home | 1.25 late" && parts.other_words == 1
+}
+
+test "letters are UTF-8 if all are, or else Latin-1" {
+    let plain: Vec<u8> = []
+    say(mut plain, 0, 5, "Größe ")
+    say(mut plain, 0, 5, "水")
+    assert word_lines(song_of([plain]).lyrics)[0].text == "Größe 水"
+    let old: Vec<u8> = []
+    put_event(mut old, 0, 5, [71, 114, 0xf6, 0xdf, 101, 32])
+    put_event(mut old, 0, 5, [0xc3, 0xa9, 0x92, 0x81, 0x9c])
+    assert word_lines(song_of([old]).lyrics)[0].text == "Größe Ã©’ œ"
+}
+
+test "words written and read again are the same lines at the same beats" {
+    let lines = [
+        WordLine { beat: .Some(0.5), text: "Paper boat" }, WordLine { beat: .Some(2.0), text: "/ row \\" }, WordLine { beat: .Some(3.25), text: "" }
+        WordLine { beat: .None, text: "" }, WordLine { beat: .Some(8.0), text: "@Teal, wait-" }, WordLine { beat: .Some(8.0), text: "Größe" }
+    ]
+    let events = word_events(lines)
+    assert word_lines(events) == lines
+    let .Ok(file) = write(Song { tracks: [Track { channel: 0, notes: [Note { start: 0.0, length: 1.0, pitch: 60, velocity: 90 }] }], lyrics: events }) else { assert false; return }
+    let .Ok(got) = read(file.bytes) else { assert false; return }
+    assert word_lines(got.song.lyrics) == lines
+    // A line without a time has no place in a MIDI file.
+    assert word_events([WordLine { beat: .None, text: "never sung" }]).is_empty()
+}
+
+test "a million bytes of marks and texts end soon" {
+    let text = "\r/\\ ".repeat(200_000)
+    assert word_lines([Text { beat: 0.0, text }]).len() == 200_000
+    let many = [Text { beat: i.to_f64(), text: "/a" } for i in 0..100_000u64]
+    assert word_lines(many).len() == 100_000
+}
