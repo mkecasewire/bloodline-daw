@@ -55,3 +55,46 @@ test "a second voice goes to a new track with the same instrument, in one undo s
     r.key(CTRL, 122.0)
     assert r.m.song.save() == saved
 }
+
+test "a second voice leaves the notes that are not chosen as they are, in the clip and on a new track" {
+    let (r, first) = with_melody()
+    // A long C4 that is not chosen, right where a voice below E4 would go.
+    assert r.m.song.set_song_key(.Some(session.SongKey { tonic: 0, scale: 0 })) && r.m.song.rename_chord(if r.m.song.clip(first) is .Some(c) { c.start } else { 0.0 }, 0, 0, 0)
+    assert r.m.song.set_clip_notes(first, [roll_note(0.0, 4.0, 60), roll_note(1.0, 1.0, 64)])
+    let before = notes_of(r, first)
+    r.redraw()
+    let at = if r.m.song.clip(first) is .Some(c) { c.start } else { 0.0 }
+    let p = r.spot(at + 1.5, 64)
+    r.click(0, p.0, p.1)
+    on(mut r.m, .Roll { msg: .Change { msg: .Pick { ix: SECOND_VOICE } } }, ui.Cmds.new())
+    r.redraw()
+    r.pick("Apply")
+    assert r.m.song.clip_notes(first) is .Some(xs) && xs.len == 3 && xs[0].pitch == 60 && xs[0].length == 4.0
+    r.key(CTRL, 122.0)
+    assert notes_of(r, first) == before
+    r.click(0, p.0, p.1)
+    on(mut r.m, .Roll { msg: .Change { msg: .Pick { ix: SECOND_VOICE } } }, ui.Cmds.new())
+    r.redraw()
+    r.pick("On a new track")
+    r.pick("Apply")
+    let made = r.m.song.project().clips.find_index({ c => c.name == "Second voice" }) ?? 99
+    assert notes_of(r, first) == before && r.m.song.clip_notes(r.m.song.project().clips[made].id) is .Some(xs) && xs.len == 1
+}
+
+test "applying a second voice on a new track keeps the copied notes, also where the launcher refuses it" {
+    let (r, _) = with_melody()
+    for cell in [false, true] {
+        r.m.copied_notes = [roll_note(0.0, 1.0, 50)]
+        r.m.copied_from = [7]
+        on(mut r.m, .Roll { msg: .Change { msg: .Pick { ix: SECOND_VOICE } } }, ui.Cmds.new())
+        on(mut r.m, .Roll { msg: .Change { msg: .Step { index: VOICE_TRACK, up: true } } }, ui.Cmds.new())
+        let held = std.mem.replace(mut r.m.notes, .None)
+        let .Some(n) = move held else { assert false; return }
+        n.cell = cell
+        r.m.notes = .Some(move n)
+        let tracks = r.m.song.project().tracks.len()
+        on(mut r.m, .Roll { msg: .Apply }, ui.Cmds.new())
+        assert r.m.song.project().tracks.len() == if cell { tracks } else { tracks + 1 }
+        assert r.m.copied_notes == [roll_note(0.0, 1.0, 50)] && r.m.copied_from == [7]
+    }
+}

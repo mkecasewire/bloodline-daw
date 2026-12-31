@@ -32,6 +32,8 @@ pub const BASS_LEAP: i32 = 12
 
 // Starts closer than this are one.
 priv const VOICE_TOUCH: f64 = 0.001
+// Notes on one key that overlap by less only touch.
+priv const SAME_KEY: f64 = 0.000001
 // A rest that ends a phrase, in beats, and the length from which a note must belong to the chord.
 priv const VOICE_REST: f64 = 1.0
 priv const VOICE_LONG: f64 = 1.0
@@ -39,11 +41,13 @@ priv const VOICE_LONG: f64 = 1.0
 priv const NO_CHORD_TONE: f64 = 20000.0
 priv const TOO_WIDE: f64 = 3000.0
 priv const PARALLEL: f64 = 400.0
+priv const VOICE_TRIES: u64 = 4
 
-priv struct VoiceSlot { from: f64, to: f64, velocity: f64, span: u64, settled: bool, first: bool }
+priv struct VoiceSlot { from: f64, to: f64, velocity: f64, span: u64, settled: bool, first: bool, last_span: u64 }
 
 /// Notes that go with a melody. Of notes that start together, the highest one is the melody; muted notes do not count.
-pub fn second_voice(xs: [Note], chords: [Harmony], o: SecondVoice) -> Vec<Note> fails { Invalid } {
+/// No new note shares a key with one of `xs` or `others` while that sounds. Where no pitch is left, a voice rests.
+pub fn second_voice(xs: [Note], others: [Note], chords: [Harmony], o: SecondVoice) -> Vec<Note> fails { Invalid } {
     if o.tonic < 0 || o.tonic > 11 || o.voices < 1 || o.voices > 3 || !between(o.bar, 1.0, LIMIT) || !between(o.first_bar.abs(), 0.0, LIMIT) {
         fail .BadSetting
     }
@@ -51,7 +55,24 @@ pub fn second_voice(xs: [Note], chords: [Harmony], o: SecondVoice) -> Vec<Note> 
     if melody.is_empty() { return [] }
     let key = scale_bits(o.tonic, o.scale)
     let spans = voice_spans(melody, chords, o, key)
+    // Each voice is written after the one before it, which can leave the next one no way without a broken rule. Then other
+    // voices are tried, and those that break the fewest stay.
+    let best: Option<(u64, Vec<Note>)> = .None
+    for again in 0..VOICE_TRIES {
+        let (made, broken) = write_voices(xs, others, melody, spans, SecondVoice { seed: std.num.min(o.seed, 1000000) + again * 1000003, ..o }, key)
+        if best is .Some((least, _)) && least <= broken { continue }
+        best = .Some((broken, made))
+        if broken == 0 { break }
+    }
+    if best is .Some((_, made)) { made.clone() } else { [] }
+}
+
+// All voices for one seed, and how often they break a rule for their steps.
+priv fn write_voices(xs: [Note], others: [Note], melody: Vec<Note>, spans: [Harmony], o: SecondVoice, key: u32) -> (Vec<Note>, u64) {
     let rng = std.rand.seeded(o.seed)
+    let broken = 0u64
+    let there = xs.to_vec()
+    for n in others { there.push(n) }
     let lines: Vec<Vec<Note>> = [melody.clone()]
     for k in 0..o.voices {
         let line: VoiceLine = if o.line == .Bass && k > 0 { .Slow } else { o.line }
@@ -59,12 +80,21 @@ pub fn second_voice(xs: [Note], chords: [Harmony], o: SecondVoice) -> Vec<Note> 
         // The further voices of a bass lie between it and the melody, and all others go on outwards.
         let beside = if o.line == .Bass && k == 1 { 0u64 } else { lines.len() - 1 }
         let floor: Option<u64> = if o.line == .Bass && k > 0 { .Some(1) } else { .None }
-        let made = write_voice(xs, lines, beside, floor, slots, spans, line, o, key, mut rng)
+        let made = write_voice(there, lines, beside, floor, slots, spans, line, o, key, mut rng)
+        // Nothing can go on outwards from a voice without a note.
+        if made.is_empty() { break }
+        for n in made { there.push(n) }
+        let leap = if line == .Bass { BASS_LEAP } else { VOICE_LEAP }
+        for i in 1..made.len() {
+            let moves: Vec<(i32, i32)> = []
+            for l in lines { if around_beat(l, made[i].start) is .Some(m) { moves.push(m) } }
+            if step_cost(made[i - 1].pitch, made[i].pitch, leap, line, moves) >= PARALLEL { broken += 1 }
+        }
         lines.push(made)
     }
     let out: Vec<Note> = []
     for k in 1..lines.len() { for n in lines[k] { out.push(n) } }
-    out
+    (out, broken)
 }
 
 priv fn scale_bits(tonic: i32, scale: Scale) -> u32 {
@@ -163,7 +193,10 @@ priv fn melody_slots(melody: [Note], spans: [Harmony]) -> Vec<VoiceSlot> {
         let n = melody[i]
         while span + 1 < spans.len && spans[span].to <= n.start + VOICE_TOUCH { span += 1 }
         let ends = i + 1 == melody.len || melody[i + 1].start - n.start - n.length >= VOICE_REST
-        out.push(VoiceSlot { from: n.start, to: n.start + n.length, velocity: n.velocity, span, settled: ends || n.length >= VOICE_LONG - VOICE_TOUCH, first: i == 0 })
+        // The end of a phrase belongs to the chord that it ends on.
+        let last_span = span
+        while ends && last_span + 1 < spans.len && spans[last_span].to < n.start + n.length - VOICE_TOUCH { last_span += 1 }
+        out.push(VoiceSlot { last_span, from: n.start, to: n.start + n.length, velocity: n.velocity, span, settled: ends || n.length >= VOICE_LONG - VOICE_TOUCH, first: i == 0 })
     }
     out
 }
@@ -190,7 +223,7 @@ priv fn chord_slots(melody: [Note], spans: [Harmony], line: VoiceLine, bar: f64)
             // No short rest is left of a chord.
             let to = if whole - from < 1.5 * piece { whole } else { from + piece }
             while at + 1 < i && melody[at + 1].start <= from + VOICE_TOUCH { at += 1 }
-            out.push(VoiceSlot { from, to, velocity: melody[at].velocity, span, settled: true, first: from <= spans[span].from + VOICE_TOUCH })
+            out.push(VoiceSlot { last_span: span, from, to, velocity: melody[at].velocity, span, settled: true, first: from <= spans[span].from + VOICE_TOUCH })
             from = to
         }
     }
@@ -233,12 +266,12 @@ priv fn roughness(a: i32, b: i32) -> f64 {
 }
 
 priv fn write_voice(
-    xs: [Note], lines: [Vec<Note>], beside: u64, floor: Option<u64>, slots: [VoiceSlot], spans: [Harmony], line: VoiceLine, o: SecondVoice, key: u32
+    there: [Note], lines: [Vec<Note>], beside: u64, floor: Option<u64>, slots: [VoiceSlot], spans: [Harmony], line: VoiceLine, o: SecondVoice, key: u32
     mut rng: std.rand.Rng
 ) -> Vec<Note> {
     // For every place the pitches in question, the cost of the best way to each and where that came from.
     let ways: Vec<Vec<(i32, f64, u64)>> = []
-    let sorted = xs.to_vec()
+    let sorted = there.to_vec()
     sorted.sort_by { a, b => a.start.cmp(b.start) }
     let old = 0u64
     // The further voices lie close to the first.
@@ -248,6 +281,8 @@ priv fn write_voice(
         let s = slots[i]
         let span = spans[s.span]
         let next = heard_between(lines[beside], s.from, s.to)
+        // Where the voice beside it found no place, there is none further out.
+        if beside > 0 && next.is_empty() { ways.push([]); continue }
         let (low, high) = (127i32, 0i32)
         for (p, _) in next {
             low = std.num.min(low, p)
@@ -276,22 +311,24 @@ priv fn write_voice(
         let moves: Vec<(i32, i32)> = []
         for l in lines { if around_beat(l, s.from) is .Some(m) { moves.push(m) } }
         let taken: Vec<i32> = []
-        while old < sorted.len() && sorted[old].start + sorted[old].length <= s.from { old += 1 }
+        while old < sorted.len() && sorted[old].start + sorted[old].length <= s.from + SAME_KEY { old += 1 }
         for n in sorted[old..] {
-            if n.start >= s.to - VOICE_TOUCH { break }
-            if n.start + n.length > s.from + VOICE_TOUCH { taken.push(n.pitch) }
+            if n.start >= s.to - SAME_KEY { break }
+            if n.start + n.length > s.from + SAME_KEY { taken.push(n.pitch) }
         }
-        let good = allowed_over(span.tones, key)
+        // A tone of the chord at the end, and if possible also of the one at the start.
+        let ending = spans[s.last_span].tones
+        let fits = if ending & span.tones != 0 { ending & span.tones } else { ending }
+        let good = allowed_over(span.tones, key) | fits
         let here: Vec<(i32, f64, u64)> = []
         for p in std.num.clamp(from - 7, 0, 127)..=std.num.clamp(to + 7, 0, 127) {
             let taste = rng.unit()
-            if !in_tones(good, p) { continue }
+            if !in_tones(good, p) || taken.contains(p) { continue }
             let cost = if o.seed == 1 { 0.0 } else { 1.8 * taste }
-            if !in_tones(span.tones, p) { cost += if s.settled { NO_CHORD_TONE } else { 0.5 } }
+            if !in_tones(fits, p) { cost += if s.settled { NO_CHORD_TONE } else { 0.5 } }
             if p < from { cost += 100.0 + 20.0 * (from - p).to_f64() }
             if p > to { cost += 100.0 + 20.0 * (p - to).to_f64() }
             cost += 0.12 * (p - want).abs().to_f64()
-            if taken.contains(p) { cost += 150.0 }
             for heard in others { for (q, share) in heard { cost += share * roughness(p, q) } }
             if line == .Bass {
                 // The bass of the chord where that begins, and then something else.
@@ -299,7 +336,7 @@ priv fn write_voice(
                 if s.first && !root { cost += 6.0 } else if !s.first && root { cost += 0.8 }
             }
             let (best, back) = (std.f64.INFINITY, 0u64)
-            if i == 0 { best = 0.0 } else {
+            if i == 0 || ways[i - 1].is_empty() { best = 0.0 } else {
                 for k in 0..ways[i - 1].len() {
                     let (q, spent, _) = ways[i - 1][k]
                     let way = spent + step_cost(q, p, leap, line, moves)
@@ -314,19 +351,25 @@ priv fn write_voice(
         ways.push(here)
     }
     let out: Vec<Note> = []
-    let at = 0u64
-    let least = std.f64.INFINITY
-    let end = ways[slots.len - 1].view_of()
-    for k in 0..end.len { if end[k].1 < least { least = end[k].1; at = k } }
+    let next: Option<u64> = .None
     for back in 0..slots.len {
         let i = slots.len - 1 - back
         let s = slots[i]
+        // A rest, before which another way ends.
+        if ways[i].is_empty() { next = .None; continue }
+        let at = next ?? cheapest(ways[i])
         let (pitch, _, from) = ways[i][at]
-        at = from
+        next = .Some(from)
         out.push(Note { start: s.from, length: std.f64.max(MIN_LENGTH, s.to - s.from), pitch, velocity: 0.85 * s.velocity })
     }
     out.reverse()
     if line == .Slow { tied(out) } else { out }
+}
+
+priv fn cheapest(ways: [(i32, f64, u64)]) -> u64 {
+    let at = 0u64
+    for k in 1..ways.len { if ways[k].1 < ways[at].1 { at = k } }
+    at
 }
 
 // The cost of going from one pitch to the next, while the other lines go as `moves` says.

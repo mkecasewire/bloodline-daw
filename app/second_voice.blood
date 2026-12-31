@@ -20,8 +20,8 @@ fn second_params() -> Vec<catalog.Param> {
     ]
 }
 
-/// The new notes alone, for a melody whose beats count from beat `origin` of the song.
-fn second_notes(xs: [notes.Note], values: [f64], origin: f64, chords: [session.SongChord], key: Option<session.SongKey>, meter: Option<session.Meter>) -> Vec<notes.Note> {
+/// The new notes alone, for a melody whose beats count from beat `origin` of the song. They keep off the keys of `others`.
+fn second_notes(xs: [notes.Note], others: [notes.Note], values: [f64], origin: f64, chords: [session.SongChord], key: Option<session.SongKey>, meter: Option<session.Meter>) -> Vec<notes.Note> {
     if xs.is_empty() { return [] }
     let line: notes.VoiceLine = if values[VOICE_LINE] == 0.0 { .Above } else if values[VOICE_LINE] == 1.0 { .Below } else if values[VOICE_LINE] == 2.0 { .Slow } else { .Bass }
     let around: Vec<notes.Harmony> = []
@@ -44,7 +44,7 @@ fn second_notes(xs: [notes.Note], values: [f64], origin: f64, chords: [session.S
     }
     let first = first_start(xs) + origin
     let (bar, at) = if meter is .Some(m) { (std.f64.max(1.0, m.at(first)), m.beat_of(std.f64.floor(m.bars(first) + 0.00001))) } else { (4.0f64, 0.0f64) }
-    notes.second_voice(xs, around, notes.SecondVoice {
+    notes.second_voice(xs, others, around, notes.SecondVoice {
         line, open: values[VOICE_WIDE] == 1.0, voices: values[VOICE_COUNT].to_u64(), tonic, scale, bar, first_bar: at - origin, seed: values[VOICE_TRY].to_u64()
     }) catch { notes.Invalid.BadNote | notes.Invalid.BadSetting | notes.Invalid.TooLarge => [] }
 }

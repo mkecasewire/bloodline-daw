@@ -37,7 +37,7 @@ test "second voices to a known tune keep to the scale, the chords, their range a
     let (tune, chords) = known_tune()
     let scale = scale_bits(0, .Major)
     for line in [VoiceLine.Above, .Below, .Slow, .Bass] { for open in [false, true] { for voices in 1..4u64 { for seed in 1..9u64 {
-        let made = second_voice(tune, chords, SecondVoice { line, open, voices, seed })?
+        let made = second_voice(tune, [], chords, SecondVoice { line, open, voices, seed })?
         let all = each_voice(made)
         assert all.len() == voices
         let lines: Vec<Vec<Note>> = [tune.clone()]
@@ -59,14 +59,14 @@ test "second voices to a known tune keep to the scale, the chords, their range a
             }
             lines.push(all[k].clone())
         }
-        assert second_voice(tune, chords, SecondVoice { line, open, voices, seed })? == made
+        assert second_voice(tune, [], chords, SecondVoice { line, open, voices, seed })? == made
     } } } }
 }
 
 test "another try gives another voice, and a voice near the tune is mostly thirds and sixths" {
     let (tune, chords) = known_tune()
-    let plain = second_voice(tune, chords, SecondVoice { line: .Below })?
-    assert second_voice(tune, chords, SecondVoice { line: .Below, seed: 2 })? != plain && plain.len() == tune.len()
+    let plain = second_voice(tune, [], chords, SecondVoice { line: .Below })?
+    assert second_voice(tune, [], chords, SecondVoice { line: .Below, seed: 2 })? != plain && plain.len() == tune.len()
     let sweet = 0u64
     for i in 0..plain.len() { if (tune[i].pitch - plain[i].pitch) % 12 is 3 | 4 | 8 | 9 { sweet += 1 } }
     assert sweet * 10 >= plain.len() * 6
@@ -76,11 +76,11 @@ test "without chords a second voice keeps to the key, and odd input is refused o
     let (tune, _) = known_tune()
     let up = [Note { pitch: n.pitch + 2, ..n } for n in tune]
     for line in [VoiceLine.Above, .Below, .Slow, .Bass] {
-        for n in second_voice(up, [], SecondVoice { line, tonic: 2, voices: 2 })? { assert in_tones(scale_bits(2, .Major), n.pitch) }
-        for pitch in [0i32, 127] { assert !second_voice([Note { start: 0.0, length: 1.0, pitch }], [], SecondVoice { line, voices: 3 })?.is_empty() }
+        for n in second_voice(up, [], [], SecondVoice { line, tonic: 2, voices: 2 })? { assert in_tones(scale_bits(2, .Major), n.pitch) }
+        for pitch in [0i32, 127] { assert !second_voice([Note { start: 0.0, length: 1.0, pitch }], [], [], SecondVoice { line, voices: 3 })?.is_empty() }
     }
-    assert second_voice([], [], SecondVoice { line: .Above })?.is_empty()
-    assert (second_voice(tune, [], SecondVoice { line: .Above, voices: 4 }) catch { Invalid.BadSetting | Invalid.BadNote | Invalid.TooLarge => [] }).is_empty()
+    assert second_voice([], [], [], SecondVoice { line: .Above })?.is_empty()
+    assert (second_voice(tune, [], [], SecondVoice { line: .Above, voices: 4 }) catch { Invalid.BadSetting | Invalid.BadNote | Invalid.TooLarge => [] }).is_empty()
 }
 
 test "a chord from outside the key takes the place of its neighbour" {
@@ -88,6 +88,39 @@ test "a chord from outside the key takes the place of its neighbour" {
     let tones = 1u32 << 4 | 1u32 << 8 | 1u32 << 11
     let xs = [Note { start: i.to_f64() * 0.5, length: 0.5, pitch: [71i32, 72, 74, 76][i % 4] } for i in 0..8u64]
     for seed in 1..9u64 {
-        for n in second_voice(xs, [Harmony { from: 0.0, to: 4.0, tones, bass: 4 }], SecondVoice { line: .Below, seed })? { assert n.pitch % 12 != 7 && n.pitch % 12 != 9 }
+        for n in second_voice(xs, [], [Harmony { from: 0.0, to: 4.0, tones, bass: 4 }], SecondVoice { line: .Below, seed })? { assert n.pitch % 12 != 7 && n.pitch % 12 != 9 }
     }
+}
+
+test "a voice rests where the keyboard has no pitch for it" {
+    // Above G9 over E major nothing is left, and below C-1 over F sharp major.
+    let e = Harmony { from: 0.0, to: 1.0, tones: 1u32 << 4 | 1u32 << 8 | 1u32 << 11, bass: 4 }
+    let f = Harmony { from: 0.0, to: 1.0, tones: 1u32 << 6 | 1u32 << 10 | 1u32 << 1, bass: 6 }
+    let high = [Note { start: 0.0, length: 1.0, pitch: 127 }, Note { start: 1.0, length: 1.0, pitch: 76 }]
+    for voices in 1..4u64 {
+        let o = SecondVoice { line: .Above, open: true, voices, tonic: 4 }
+        assert second_voice(high[0..1], [], [e], o)?.is_empty()
+        // The voice comes in with the next note.
+        let made = second_voice(high, [], [e, Harmony { from: 1.0, to: 2.0, ..e }], o)?
+        assert made.len() >= 1 && made.all({ n => n.start == 1.0 && n.pitch > 76 })
+        assert second_voice([Note { pitch: 0, ..high[0] }], [], [f], SecondVoice { line: .Bass, voices, tonic: 6 })?.all({ n => n.pitch != 0 })
+        assert second_voice([Note { pitch: 0, ..high[0] }], [], [f], SecondVoice { line: .Below, open: true, voices, tonic: 6 })?.is_empty()
+    }
+}
+
+test "new voices keep off the keys of other notes" {
+    let tune = [Note { start: 1.0, length: 1.0, pitch: 64 }]
+    let c = Harmony { from: 0.0, to: 4.0, tones: 0b10010001, bass: 0 }
+    let there = [Note { start: 0.0, length: 4.0, pitch: 60 }]
+    assert second_voice(tune, [], [c], SecondVoice { line: .Below })?.all({ n => n.pitch == 60 })
+    let made = second_voice(tune, there, [c], SecondVoice { line: .Below })?
+    assert made.len() == 1 && made[0].pitch != 60
+}
+
+test "the last note of a phrase fits the chord that it ends on" {
+    let chords = [Harmony { from: 0.0, to: 2.0, tones: 0b10010001, bass: 0 }, Harmony { from: 2.0, to: 4.0, tones: 0b1000100100, bass: 2 }]
+    for line in [VoiceLine.Above, .Below] { for seed in 1..9u64 {
+        let made = second_voice([Note { start: 0.0, length: 4.0, pitch: 69 }], [], chords, SecondVoice { line, seed })?
+        assert made.len() == 1 && in_tones(chords[1].tones, made[0].pitch)
+    } }
 }

@@ -154,7 +154,7 @@ pub fn NoteTool.run(t: NoteTool, xs: [notes.Note], values: [f64], origin: f64, f
             }
             .Effect { kind } => session.play_notes(kind, xs, values, origin, to)
             .Shape { tool } => tool.run(xs, values)?
-            .Second => second_notes(xs, values, origin, [], .None, .None)
+            .Second => second_notes(xs, [], values, origin, [], .None, .None)
         }
     } catch { notes.Invalid.BadNote | notes.Invalid.BadSetting | notes.Invalid.TooLarge => return (xs.to_vec(), 0) }
     let lost = if t is .Effect { .. } | .Shape { .. } | .Second { 0 } else { xs.len() - made.len() }
@@ -228,7 +228,7 @@ priv fn show_change(mut r: Roll) {
         if (all || c.picked[i]) && at >= r.from - 0.000001 && at < r.to && !(effect && n.mute) { mine.push(n) } else { xs.push((n, false)) }
     }
     let second = c.tool == .Second
-    let (made, lost) = if second { (second_notes(mine, c.values, r.origin, r.chords, r.key_named, .Some(r.meter.clone())), 0u64) } else { c.tool.run(mine, c.values, r.origin, r.from, r.to) }
+    let (made, lost) = if second { (second_notes(mine, c.list, c.values, r.origin, r.chords, r.key_named, .Some(r.meter.clone())), 0u64) } else { c.tool.run(mine, c.values, r.origin, r.from, r.to) }
     // A second voice joins the melody, and only its notes are selected.
     if second { for n in mine { xs.push((n, false)) } }
     c.before = mine.len()

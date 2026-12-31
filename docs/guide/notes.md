@@ -254,7 +254,8 @@ To have all notes of a track fit the chords of the song while it plays, use the 
 The voice keeps to the [chords of the song](chords.md). Where there are none, it keeps to the key of the song, or to the key that the
 melody seems to have. **New voices** writes up to three at once, for a choir or strings. Of notes that start together, the
 highest one counts as the melody. Switch on **On a new track** to have the voices below on a track of their own, with the
-same instrument and effects. For a cell of the launcher they always stay in the cell.
+same instrument and effects. Notes that you did not select stay as they are, and the voices keep off their keys while they sound.
+For a cell of the launcher they always stay in the cell.
 
 ## Choose which notes play, or hold them
 
