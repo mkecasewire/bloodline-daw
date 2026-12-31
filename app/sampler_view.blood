@@ -533,7 +533,7 @@ priv fn sample_switch(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u
     let id = x.id
     let on = x.params[index.to_u64()] != 0.0
     let idle = setting_idle(x, index)
-    let ink = if idle { OFF_TEXT } else if m.control_ink(.Some(m.setting_control(id, index)), TEXT) == TEXT { TEXT } else { LINK }
+    let ink = if idle || m.waiting(x, index).is_some() { OFF_TEXT } else if m.control_ink(.Some(m.setting_control(id, index)), TEXT) == TEXT { TEXT } else { LINK }
     v.stack_at("switch", index.to_u64(), ui.Box { w: px(w), h: px(38.0) }) { mut v =>
         write(mut v, name, 0.0, 0.0, w, 14.0, ink, ui.Font.aligned(11.0, 0, .Center))
         v.stack("place", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: ((w - 44.0) / 2.0).to_f32(), top: 16.0, right: 0.0, bottom: 0.0 } }) { mut v =>
