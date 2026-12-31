@@ -177,6 +177,12 @@ priv fn paint_clip_lines(mut v: ui.View<Msg>, over: OverClips, w: f64, h: f64) {
 // Whether clips are dragged without the song changing yet; see `Model.lifted`.
 priv fn is_lifting(m: Model) -> bool { !m.lifted.is_empty() && m.drag.is_some() }
 
+/// A clip where a drag would drop it, or where it is.
+pub fn Model.clip_in_hand(m: Model, id: u32) -> Option<session.Clip> {
+    if is_lifting(m) { for c in m.lifted { if c.id == id { return .Some(c.clone()) } } }
+    if m.song.clip(id) is .Some(c) { .Some(c.to_owned()) } else { .None }
+}
+
 // The clips in the hand, where they would land. The lanes under them are kept meanwhile.
 priv fn draw_lifted(mut v: ui.View<Msg>, m: Model, rows: [Row]) {
     if !is_lifting(m) { return }
