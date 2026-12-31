@@ -268,7 +268,7 @@ line a key of its own under **Preferences › Keyboard**.
 
 You have eight good bars and no song? Drag across them on all the tracks they use, or select their clips. Right-click and choose
 **Edit › Make a song from this…**. It takes 4 to 32 bars. In the [clip launcher](launcher.md), right-click a cell and choose
-**Row and track › Make a song from this…** to use its whole row.
+**Use elsewhere › Make a song from this…** to use its whole row.
 
 1. Choose one of the six plans at the top, such as **Pop, 3 minutes** or **Short video, 30 s**. The length fits your tempo in whole
    bars, and the line at the bottom says how long the song will be.
@@ -512,7 +512,7 @@ Select the tracks with Shift or Ctrl, right-click one of them and choose **Track
 joins the tracks inside. A thin line beside the colour of the headers shows which tracks belong together.
 
 Click a clip and those at the same place on the other tracks are selected too. Moving, trimming, splitting, fading, copying,
-deleting, sliding the sound inside and choosing takes then change all of them alike, so the microphones stay in time with
+deleting, sliding the sound inside, and choosing or deleting takes then change all of them alike, so the microphones stay in time with
 each other. A track without a clip there stays as it is. Volume, pan and effects remain separate.
 
 To change one clip alone, hold **Alt** while you press it. The same entry takes the tracks apart again.

@@ -924,6 +924,7 @@ pub struct Model {
     pub stretching: u64 = 0
     pub live_play: LivePlay = LivePlay {}
     pub midi_in: MidiInView = MidiInView {}
+    pub late_names: LateNames = LateNames {}
     pub play_surface: PlaySurface = PlaySurface {}
     pub panel_keys: PanelKeys = PanelKeys {}
     pub rotor: Rotor = Rotor {}

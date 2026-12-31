@@ -302,7 +302,8 @@ Songs from before have 4 settings, or 13 with eight sliders; the count is what t
 - `Takes.first` says where the first round begins, and is missing in songs from before version 83. `Clip.only` is the part of its recording that a
   clip can show after `keep_takes`; kept notes get a list of their own instead.
 - Deleting takes: `take_cut` says which parts of the recording stay, `web/takes-worker.js` writes them one after the other through the clip tools, and
-  `drop_takes` moves the clips there. The old recording stays while the history uses it.
+  `drop_takes` moves the clips there. The old recording stays while the history uses it. On tracks edited together `takes_together` names a clip of
+  each recording. The worker makes one after the other, and `drop_takes_together` moves all clips after the last, as one undo step.
 - Saved files have version 127, and versions 1 to 126 still open. The number must rise with every new stored field, because
   unknown fields are skipped without an error. A file may have 112 MiB, and an import whose waveform would not fit is refused.
 - Version 50 has more settings for Synth, FM and Wavetable, at the end and at rest. `fill_instrument` adds them to older songs and saved sounds.
@@ -959,6 +960,15 @@ through everything (`lateness`, `Moment` in `engine/delays.blood`). Instruments 
 notes begin on time. A level that a motion follows is not delayed. After a stop lanes stay where the song was heard last.
 Motions, and effects that go with the song's beat, go on from where they were, which is ahead of that by the delay.
 
+What an effect moves by itself (an LFO without tempo, the taps of Width, chance, the windows of a spectrum) counts its own frames
+from when its chain wakes. So that freezing a track with a late effect does not move that moment on other tracks, groups or Main:
+
+- Nothing wakes a chain before the place where playback began has reached it (`lead_in` in `engine/pool.blood`). What comes
+  sooner is only the lead-in of an effect that hears ahead, which a render does not have.
+- When playback begins in the middle of a song, chains that hear other tracks (groups, returns, Main, those with a key) wake exactly then.
+- Once nothing sounds any more after a stop, all effects that ran are reset, so each start from rest is like an export. A held cloud
+  or spectrum stays. A start while effects still ring goes on with them, and freezing during playback moves nothing back.
+
 The delay of a track is part of the same waiting: a later track gets a longer way to its outputs and returns, and for an
 earlier one all others do (`way` and `due` in `engine/delays.blood`). So it holds in exports, stems and frozen tracks too.
 A key moves with the track it is taken from. Where tracks have delays, ordinary tracks do as much of their waiting as they can
@@ -1120,7 +1130,7 @@ While one does (`bl_mixes_live`), these are mixed live, and what reaches such a 
   after that.
 - `BusStream` in `web/played-stream.js` gives the engine an answer only in the block it is meant for. Without one, the engine fades to the
   sound without the plugin, equally late, in 3 ms. It tries again after half a second in time, then after 1, 2, 4 and 8. Every
-  third gap adds two blocks to the way, up to 24.
+  third gap adds two blocks to the way, up to 24, and each time all is at rest takes two back, down to the usual number.
 - Lanes of the plugins go along, read where the sound left the timeline.
 
 ### Chord pads
@@ -1265,7 +1275,7 @@ lead-in comes to the app as none. `end_takes` cuts it to the marks and blends it
 While it records, `web/recorder.js` hands over a copy of the sound every half second, and `rescue` in `web/store.js` keeps it
 among the samples, one entry for each channel, where the clean-up leaves it alone. It is deleted once the project is saved with the recording. If the
 page finds one when it starts, it imports it, reading one channel at a time, and calls `app_rescue`, which makes a track
-for each recording. `web/live-take.js` hands over the
+for each recording. `app_idea_track` names the track of an idea when it begins; if that is still empty, it goes in the same undo step. `web/live-take.js` hands over the
 played notes in the same way, a quarter of a second after they were played, and `app_rescue_notes` puts them on their track.
 
 ### When the page ends without warning
@@ -1581,7 +1591,7 @@ app_plugin_input(h, device: u32, mut out: [f64]) -> u32     the engine plan of w
 app_plugin_key_input(h, device: u32, mut out: [f64]) -> u32   the engine plan of the track that a plugin listens to, 0 if there is none
 app_plugin_listens(h, device: u32, has: bool) -> bool       whether a plugin has a second input, for its panel
 app_plugin_state(h, device: u32, mut out: [u8]) -> u32      its settings in base64, empty while untouched
-app_plugin_keep(h, device: u32, state: [u8]) -> bool        new settings, one undo step, closes practice; false during a drag
+app_plugin_keep(h, device: u32, state: [u8]) -> bool        new settings, one undo step, closes practice and ear games; false during a drag
 app_plugin_sound(h, device: u32, sample: u32, seconds: f64) -> bool     the engine sample with its result; 0 seconds takes it back
 app_loading(h, left: u32, total: u32, slow: u32, name: [u8]) -> f64   how much the song still loads, whether to show it, and a plugin among it; 0 left starts a song that waits; returns the second where Play starts
 app_plugin_status(h, device: u32, status: u32) -> bool      0 no companion, 1 processing, 2 ready, 3 not on this computer, 4 stopped by itself, 5 cannot be used, 6 no companion but a stored result
@@ -1599,6 +1609,7 @@ app_clicks(h, mut out: [f64]) -> u32             the metronome: level in dB, sou
 app_use_clicks(h, level: f64, sound: u32, parts: u32, time: u32) -> bool   restores the first four; false for bad values
 app_carry(h, set: u32) -> bool                   whether automation goes along with clips; 1 and 0 set it, others only ask
 app_room(h, state: u32) -> bool                  the room: 0 never measured, 1 measured, 2 evened out while listening
+app_restore_track(h, track: u32) -> bool         after a reload, chooses the track that was played last; false if it has no instrument now
 app_explain(h, set: u32) -> bool                 whether controls are explained in the status bar; 1 and 0 set it, others only ask
 app_notes_height(h, set: f64) -> f64             the height given to the note editor, 0 for the window's; a negative `set` only asks
 app_instrument_height(h, set: f64) -> f64        the same for the panel of an instrument
@@ -1643,7 +1654,8 @@ app_input_levels(h, levels: [f32])               the peak of each channel since 
 app_input_routes(h, mut out: [u32]) -> u32       four words for each armed audio track: id, first channel from 1, channels (1 or 2), 0; or for sound of the song id, 0, the id of its source (0 for Main), 1 if after its level; words needed
 app_input_delay(h, trip_s: f64, late_s: f64, measured: bool) -> bool     how late you hear yourself: from playing a sound to having it recorded, and what effects add
 app_take(h, ids: [u32], offset_s: f64, pass_s: f64, takes: u32, take: u32) -> bool    ends a take, with a sample for each of `app_input_routes`; none when nothing was recorded; `takes` rounds of `pass_s`, of which `take` (from 0) plays
-app_rescue(h, ids: [u32], at_s: f64, offset_s: f64, pass_s: f64, takes: u32, take: u32) -> bool    the same for recordings that were cut off, each on a new track from second `at_s` of the song
+app_rescue(h, ids: [u32], at_s: f64, offset_s: f64, pass_s: f64, takes: u32, take: u32, idea: u32) -> bool    the same for recordings that were cut off, each on a new track from second `at_s` of the song; the track `idea` goes if it is still as it was made
+app_idea_track(h) -> u32    the track that an idea is being recorded on, or 0
 app_rescue_notes(h, track: u32, at_s: f64, whole_s: f64, until_s: f64, events: [f64]) -> bool    the notes of a take that was cut off, which went round from until_s back to at_s, 0 without a loop; four numbers an event: 0 key up, 1 key down, 2 wheels, 3 pressure, then the second of the take and pitch (128 more for a hit that a held key repeated) and velocity, bend and modulation, or pressure and 0
 app_rescue_added(h, track: u32, at_s: f64, whole_s: f64, until_s: f64, events: [f64]) -> bool    the same for a take that added its notes to the clips on the track, which keep theirs
 app_erase_keys(h, on: bool) -> bool              Delete went down or up; while a take adds notes, the keys that are down erase theirs. False if it is not for that
@@ -3139,8 +3151,8 @@ scale, −1 to leave it as sung, else the MIDI pitch, at most an octave away. `t
 The job is registered as one that works in pieces: `web/clip-job.js` fills the worker's memory with the part of the recording
 that it asks for in `need`, takes a part of the result from `made`, and sends the same memory back. So neither side copies a long
 recording at once. The worker sends `found` while it listens and `notes` with the end of its result. The host hands both
-over with `app_tune_notes(handle, clip, rows)`, the last before it reports the result. The panel keeps them, with the
-choices made by hand, while a change starts the job again. The exports are not in `stretch/`, because those would also end up in the engine.
+over with `app_tune_notes(handle, clip, rows)`, the last before it reports the result. An empty `found` takes the first notes back,
+because no single voice was there in the end. The panel keeps them, with the choices made by hand, while a change starts the job again. The exports are not in `stretch/`, because those would also end up in the engine.
 
 ### Backing voices
 
