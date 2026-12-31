@@ -408,7 +408,8 @@ priv fn command(mut m: Model, move msg: Msg) {
         .Spectrum { on } => m.spectrum = on
         .Edit { what } => m.start_edit(what)
         .Open { menu } => {
-            if menu is .Track { id } { choose_track(mut m, id) }
+            // The menu is for all selected tracks if this is one of them.
+            if menu is .Track { id } && !m.chosen_tracks().contains(id) { choose_track(mut m, id) }
             if menu is .AddEffect && m.dock is .Some(d) { m.dock = .Some(Dock { into: 0, ..d }) }
             m.menu = menu
         }
@@ -822,7 +823,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         }
         .Sync { msg: sync_msg } => {
             m.menu = .Preferences { page: .Sync }
-            on_sync(mut m, sync_msg)
+            on_sync(mut m, move sync_msg)
         }
         _ => ()
     }
