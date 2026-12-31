@@ -1,0 +1,40 @@
+/// The curve under a trim, without the app around it.
+namespace app;
+
+priv const LEVEL: Trim = Trim { ratio: true, min: 0.0, max: 4.0 }
+priv const SUM: Trim = Trim { ratio: false, min: -1.0, max: 1.0 }
+
+// The largest difference from what every moment should be.
+priv fn farthest(t: Trim, lane: [session.Point], hand: [session.Point], from: f64) -> f64 {
+    let got = t.curve(lane, hand, from)
+    assert in_order(got)
+    let worst: f64 = 0.0
+    for i in 0..400 {
+        let beat = hand[0].beat + (hand[hand.len - 1].beat - hand[0].beat) * (i.to_f64() + 0.5) / 400.0
+        let want = t.moved(curve_at(lane, beat, true), from, curve_at(hand, beat, true))
+        worst = std.f64.max(worst, std.f64.abs(curve_at(got, beat, true) - want))
+    }
+    worst
+}
+
+test "a hand that stands still keeps every bend and jump, with no point more than at its ends" {
+    let lane = [session.Point { beat: 0.0, value: 0.2, bend: 0.4 }, lane_point(8.0, 0.8), lane_point(8.0, 0.1), session.Point { beat: 16.0, value: 0.4, bend: -0.7 }, lane_point(20.0, 0.0)]
+    let hand = [lane_point(2.0, 0.5), lane_point(18.0, 0.5)]
+    for t in [LEVEL, SUM] {
+        let got = t.curve(lane, hand, 0.4)
+        assert got.len() == 5 && got[0].beat == 2.0 && got[4].beat == 18.0 && std.f64.abs(got[0].bend - 0.3) < 0.000001 && std.f64.abs(got[3].bend + 0.35) < 0.000001
+        assert farthest(t, lane, hand, 0.4) < 0.000001
+    }
+}
+
+test "a moving hand, the edges of the range and silence are followed closely" {
+    let lane = [session.Point { beat: 0.0, value: 0.2, bend: 0.4 }, lane_point(8.0, 0.8), lane_point(8.0, 0.1), lane_point(16.0, 0.4)]
+    let hand = [lane_point(1.0, 0.4), lane_point(6.0, 0.7), lane_point(9.0, 0.3), lane_point(9.0, 0.6), lane_point(20.0, 0.1)]
+    assert farthest(LEVEL, lane, hand, 0.4) < 0.004 && farthest(SUM, lane, hand, 0.4) < 0.004
+    // Beyond the edge it lies on the edge.
+    let up = [lane_point(0.0, 1.0), lane_point(16.0, 1.0)]
+    assert farthest(SUM, lane, up, 0.4) < 0.01
+    for p in SUM.curve(lane, up, 0.4) { assert p.value <= 1.0 }
+    // Silence stays silent under a factor, and a fader taken at silence adds instead.
+    assert LEVEL.moved(0.0, 0.5, 1.0) == 0.0 && LEVEL.moved(1.0, 0.0, 0.5) == 1.5
+}

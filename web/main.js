@@ -1,5 +1,7 @@
 // Connects app.wasm to the browser. See "Host glue" in docs/architecture.md.
-import { createAudio, LAUNCH_GRIDS, LAUNCHES, loadEngine } from './audio.js'
+import { createAudio, LAUNCH_GRIDS, LAUNCHES, loadEngine, SHED } from './audio.js'
+import { createGapLog } from './load.js'
+import { createComparison } from './load-worker.js'
 import { connectBeats } from './beats.js'
 import { createPhrasePlayer } from './phrases.js'
 import { makePart } from './lab.js'
@@ -128,6 +130,7 @@ const EFFECT = {
   chooseScala: 188,
   loadSampled: 178,
   measure: 14,
+  showLoad: 293,
   measureFile: 15,
   mixJob: 250,
   tidyJob: 296,
@@ -220,6 +223,8 @@ const EFFECT = {
   trimClip: 100,
   checkMix: 130,
   stopCheck: 131,
+  listenLevels: 281,
+  stopLevels: 282,
   guide: 136,
   news: 206,
   exportFilm: 225,
@@ -418,7 +423,17 @@ function takeBack(text) {
 }
 function drawNotice() {
   notice.setAttribute('role', lines.size ? 'alert' : 'status')
-  notice.textContent = [...lines, updateText].filter(Boolean).join('\n')
+  notice.replaceChildren()
+  for (const text of [...lines, updateText].filter(Boolean)) {
+    if (notice.childNodes.length) notice.append('\n')
+    if (!Object.values(SHED).includes(text)) notice.append(text)
+    else {
+      const button = document.createElement('button')
+      button.textContent = text + ' What is heavy?'
+      button.onclick = () => { takeBack(text); runCommand('What is heavy?') }
+      notice.append(button)
+    }
+  }
   notice.hidden = !notice.textContent
 }
 /** Shows what the host is busy with in the app's status bar; empty clears it. */
@@ -1656,6 +1671,11 @@ function perform(effect, argument) {
       return enqueue(trackCard.around(buildLiveSet))
     case EFFECT.measure:
       return audio.measure(argument)
+    case EFFECT.showLoad:
+      audio.showLoad(!!argument)
+      compareEffects(!!argument)
+      if (argument) showMeasured(2, songPlaying ? gaps.read(audio.opened(), null, -1) : gaps.current)
+      return
     case EFFECT.lendSound:
       return lendSound(argument)
     case EFFECT.watch:
@@ -1705,8 +1725,10 @@ function perform(effect, argument) {
     case EFFECT.micCheck: return settle(import('./mic-check.js').then(({ openMicCheck }) =>
       openMicCheck(audio.context(), recorder, argument, inputRoutes().find(route => route.track === argument), inputName, runCommand)))
     case EFFECT.tuner: return settle(import('./tuner-panel.js').then(({ openTuner }) => openTuner(audio.context(), settings)))
-    case EFFECT.checkMix: return startCheck()
-    case EFFECT.stopCheck: return stopCheck()
+    case EFFECT.checkMix: return mixCheck.start()
+    case EFFECT.stopCheck: return mixCheck.stop()
+    case EFFECT.listenLevels: return levelCheck.start()
+    case EFFECT.stopLevels: return levelCheck.stop()
     case EFFECT.soundNote: return livePlay.sound(argument < 0 ? null : argument >> 7, (argument & 127) / 127)
     case EFFECT.repeat: return livePlay.repeat(argument)
     case EFFECT.groove: return grooves(ui, argument)
@@ -1993,6 +2015,7 @@ function pluginCalls() {
     texts: (device, setting, all) =>
       woken(lend(ui.exports, [new TextEncoder().encode(JSON.stringify(all))], (ptr, length) => ui.exports.app_plugin_texts(ui.handle, device, setting, ptr, length))),
     writes: () => !!ui.exports.app_plugin_writes(ui.handle),
+    stays: (device, setting) => !!ui.exports.app_plugin_stays(ui.handle, device, setting),
     turned: (device, setting, phase, value) => woken(ui.exports.app_plugin_turned(ui.handle, device, setting, phase, value)),
     moved: (device, setting) => woken(ui.exports.app_plugin_moved(ui.handle, device, setting)),
     listens: (device, has) => woken(ui.exports.app_plugin_listens(ui.handle, device, has ? 1 : 0)),
@@ -2129,59 +2152,64 @@ async function finishedPlan({ silent = false } = {}) {
 }
 
 // Analysis never borrows the playback engine. A replacement or Stop invalidates pending sample reads.
-let runningCheck = null
-function stopCheck() {
-  runningCheck?.worker?.terminate()
-  runningCheck = null
-}
-
-async function startCheck() {
-  stopCheck()
-  const check = {}
-  runningCheck = check
-  function update(progress, bytes = new Uint8Array()) {
-    if (runningCheck !== check) return
-    const { exports, handle } = ui
-    const accepted = lend(exports, [bytes], (p, n) => exports.app_mix_check(handle, progress, p, n))
-    if (!accepted && progress >= 0) return fail(Error('The mix report could not be displayed.'))
-    if (progress === 1 || progress < 0) stopCheck()
-    ui.wake()
+// `answer` is the function of the app that takes progress and the result, `calls` what the analyser is asked.
+function createCheck(answer, calls) {
+  let running = null
+  function stop() {
+    running?.worker?.terminate()
+    running = null
   }
-  function fail(error) {
-    update(-1, new TextEncoder().encode(error.message?.slice(0, 512) || 'The mix check failed.'))
-  }
-  try {
-    const [plan, wasm] = await Promise.all([finishedPlan(), loadEngine()])
-    if (runningCheck !== check) return
-    const worker = new Worker(new URL('./advice-worker.js', import.meta.url), { type: 'module' })
-    check.worker = worker
-    worker.onerror = fail
-    worker.onmessage = async ({ data }) => {
-      if (runningCheck !== check) return
-      try {
-        if (data.id !== undefined) {
-          const sample = await audio.load(data.id)
-          // The sample may also be in use by the file player or a plugin. Never detach it.
-          if (runningCheck === check) worker.postMessage({ sample })
-        } else if (data.error) fail(Error(data.error))
-        else if (data.result) {
-          const { exports, handle } = ui
-          if (data.clashes && exports.app_clashes) {
-            const cb = typeof data.clashes === 'string' ? new TextEncoder().encode(data.clashes) : data.clashes
-            lend(exports, [cb], (p, n) => exports.app_clashes(handle, p, n))
-          }
-          update(1, data.result)
-        }
-        else update(data.progress)
-      } catch (error) {
-        fail(error)
-      }
+  async function start() {
+    stop()
+    const check = {}
+    running = check
+    function update(progress, bytes = new Uint8Array()) {
+      if (running !== check) return
+      const { exports, handle } = ui
+      const accepted = lend(exports, [bytes], (p, n) => exports[answer](handle, progress, p, n))
+      if (!accepted && progress >= 0) return fail(Error('The mix report could not be displayed.'))
+      if (progress === 1 || progress < 0) stop()
+      ui.wake()
     }
-    worker.postMessage({ plan, wasm, rate: audio.sampleRate() }, [plan.buffer])
-  } catch (error) {
-    fail(error)
+    function fail(error) {
+      update(-1, new TextEncoder().encode(error.message?.slice(0, 512) || 'The mix check failed.'))
+    }
+    try {
+      const [plan, wasm] = await Promise.all([finishedPlan(), loadEngine()])
+      if (running !== check) return
+      const worker = new Worker(new URL('./advice-worker.js', import.meta.url), { type: 'module' })
+      check.worker = worker
+      worker.onerror = fail
+      worker.onmessage = async ({ data }) => {
+        if (running !== check) return
+        try {
+          if (data.id !== undefined) {
+            const sample = await audio.load(data.id)
+            // The sample may also be in use by the file player or a plugin. Never detach it.
+            if (running === check) worker.postMessage({ sample })
+          } else if (data.error) fail(Error(data.error))
+          else if (data.result) {
+            const { exports, handle } = ui
+            if (calls === 'advice' && data.clashes) {
+              const cb = typeof data.clashes === 'string' ? new TextEncoder().encode(data.clashes) : data.clashes
+              lend(exports, [cb], (p, n) => exports.app_clashes(handle, p, n))
+            }
+            update(1, data.result)
+          }
+          else update(data.progress)
+        } catch (error) {
+          fail(error)
+        }
+      }
+      worker.postMessage({ plan, wasm, calls, rate: audio.sampleRate() }, [plan.buffer])
+    } catch (error) {
+      fail(error)
+    }
   }
+  return { start, stop }
 }
+const mixCheck = createCheck('app_mix_check', 'advice')
+const levelCheck = createCheck('app_start_levels', 'advice_balance')
 
 // The numbers of `app_storage`.
 const KEPT = { no: 0, yes: 1, refused: 2, unknown: 3 }
@@ -2284,6 +2312,8 @@ async function saveNow(force = false) {
 
 // Whether the song played at the last report.
 let heardPlaying = false
+const gaps = createGapLog()
+const compareEffects = createComparison(readPlan, () => audio.opened()?.sampleRate, values => showMeasured(3, values))
 
 function onState(state) {
   const { position, time, playing, mixing = false, peaks, measured, effect, views = [], cuts = new Float64Array(0), latency, launches = new Float64Array(0), switches } = state
@@ -2308,6 +2338,10 @@ function onState(state) {
   lend(exports, [launches], (ptr, length) => exports.app_launches(handle, ptr, length))
   if (playing) cellTake.heard(state)
   else if (heardPlaying) cellTake.halt()
+  if (playing && !heardPlaying) gaps.begin(audio.opened())
+  if (state.load !== undefined && (playing || heardPlaying)) {
+    showMeasured(2, gaps.read(audio.opened(), position, playing ? state.load : -1))
+  } else if (!playing && heardPlaying) gaps.read(audio.opened(), null, -1)
   heardPlaying = playing
   // Six numbers for each track. The second is what it plays and the fifth what comes next.
   if (playing) pluginTracks.watch()
@@ -2322,7 +2356,7 @@ function onState(state) {
   ui.wake()
 }
 
-/** `kind` is 0 for what plays and 1 for the exported file. */
+/** `kind` is 0 for what plays, 1 for the exported file, 2 for engine load and gaps, 3 for effect timings. */
 function showMeasured(kind, values) {
   lend(ui.exports, [values], (ptr, length) => ui.exports.app_measured(ui.handle, kind, ptr, length))
   ui.wake()

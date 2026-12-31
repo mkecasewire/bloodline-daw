@@ -170,7 +170,7 @@ pub struct Drag {
 }
 
 @derive(Copy, Eq)
-pub enum Menu { None, Songs, Chord, ChordNotes, Dawproject, UndoSteps, SongKey, Layers, Macro { of: session.Control, x: f64 }, MoveWith { of: session.Control, x: f64, y: f64 }, StandIns, StandIn { device: u32 }, StandMemory, Assign, Clicks, Effect { x: f64, y: f64 }, ClipColour { x: f64, y: f64 }, HardwareOutputs, HardwareNames, Following, Delay { id: u32 }, Tuning, KeepPlayed, SampleFolder { root: u32 }, Align, Groove, LiveSets, Invert, Project, Repeat, Signature, Grid, Keys, RemoveUnused, Inputs, PickInput { track: u32 }, FewInputs, OpenFile, Lane { x: f64, y: f64 }, Track { id: u32 }, Replace { demo: bool }, LiveSet, LeftOut, Preferences { page: Page }, AddEffect, Plugins, Choice { index: u32, x: f64, y: f64 }, Route { id: u32 }, Sends { id: u32 }, Send { track: u32, to: u32 }, DeleteGroup { id: u32 }, Idea { list: IdeaList }, Normalise, Follow, Finish, Tracks, Instrument { menu: InstrumentMenu }, BassStep { step: u64, octave: bool, x: f64, y: f64 }, Cell, CellDetails, ReplaceCell, FlattenCells { id: u32 }, Reaper, TempoPitch, Versions, Control { of: session.Control, x: f64, y: f64 }, Key, Find, HearNotes, Time { x: f64, y: f64 }, MySounds { view: SoundsView }, Capture, Strips, Templates, UseTemplate { which: Template }, Listen, Export, Sampled, Zones { device: u32 }, MixCheck, Practice, WebEffect, BuiltinKey, Part { id: u32, x: f64 }, Ruler { x: f64 }, ClipEffect, Pads { x: f64, y: f64 }, Slices, Motion { of: session.Control, x: f64, y: f64 }, Tune, Beats, PluginSettings { device: u32 }, Cleanup, PaintOut, NewBeat, LoopSong, Harmonies, Match, Followed { of: session.Control, x: f64, y: f64 }, CutPauses, FirstSteps, NoteCheck, Score, CopySound, Ride, PartOrder, Lmms, Tracker, TrackViews, HiddenToo, ClipLayout { cut: bool, x: f64, y: f64 }, FadeCurve { clip: u32, right: bool }, Tidy, Clashes, Voice, References, ReaperSave, Drummer { list: DrummerList }, Audacity }
+pub enum Menu { None, Heavy, Songs, Chord, ChordNotes, Dawproject, UndoSteps, Sheet { id: u32 }, SongKey, Layers, Macro { of: session.Control, x: f64 }, MoveWith { of: session.Control, x: f64, y: f64 }, StandIns, StandIn { device: u32 }, StandMemory, Assign, Clicks, Effect { x: f64, y: f64 }, ClipColour { x: f64, y: f64 }, HardwareOutputs, HardwareNames, Following, Delay { id: u32 }, Tuning, KeepPlayed, SampleFolder { root: u32 }, Align, Groove, LiveSets, Invert, Project, Repeat, Signature, Grid, Keys, RemoveUnused, Inputs, PickInput { track: u32 }, FewInputs, OpenFile, Lane { x: f64, y: f64 }, Track { id: u32 }, Replace { demo: bool }, LiveSet, LeftOut, Preferences { page: Page }, AddEffect, Plugins, Choice { index: u32, x: f64, y: f64 }, Route { id: u32 }, Sends { id: u32 }, Send { track: u32, to: u32 }, DeleteGroup { id: u32 }, Idea { list: IdeaList }, Normalise, Follow, Finish, Tracks, Instrument { menu: InstrumentMenu }, BassStep { step: u64, octave: bool, x: f64, y: f64 }, Cell, CellDetails, ReplaceCell, FlattenCells { id: u32 }, Reaper, TempoPitch, Versions, Control { of: session.Control, x: f64, y: f64 }, Key, Find, HearNotes, Time { x: f64, y: f64 }, MySounds { view: SoundsView }, Capture, Strips, Templates, UseTemplate { which: Template }, Listen, Export, Sampled, Zones { device: u32 }, MixCheck, Practice, WebEffect, BuiltinKey, Part { id: u32, x: f64 }, Ruler { x: f64 }, ClipEffect, Pads { x: f64, y: f64 }, Slices, Motion { of: session.Control, x: f64, y: f64 }, Tune, Beats, PluginSettings { device: u32 }, Cleanup, PaintOut, NewBeat, LoopSong, Harmonies, Match, Followed { of: session.Control, x: f64, y: f64 }, CutPauses, FirstSteps, NoteCheck, Score, CopySound, StartLevels, WriteWays { x: f64, y: f64 }, MoveLanes { track: u32 }, LostLanes, Ride, PartOrder, Lmms, Tracker, TrackViews, HiddenToo, ClipLayout { cut: bool, x: f64, y: f64 }, FadeCurve { clip: u32, right: bool }, Tidy, Clashes, Voice, References, ReaperSave, Drummer { list: DrummerList }, Audacity }
 
 @derive(Copy, Eq)
 pub enum Editing { Name, Signature { new_bar: bool }, Point { clip: u32, point: u64, field: PointField }, Tempo, Position, Part { id: u32 }, Row { id: u32 }, RowTempo { id: u32 }, ClipName { id: u32 }, Track { id: u32 }, Clip { id: u32, field: ClipField }, Setting { id: u32, index: u32 }, Turned { id: u32, index: u32, home: ui.Id }, Level { knob: Knob }, Delay { id: u32 }, Macro { of: session.Control }, Mix { id: u32 }, Tidy { id: u32 }, TakeName { clip: u32, take: u32 } }
@@ -298,6 +298,7 @@ pub enum Msg {
     PartOrder { msg: OrderMsg }
     /// For the panel that gives clips a groove; see `on_groove`.
     Groove { msg: GrooveMsg }
+    StartLevels { msg: LevelsMsg }
     /// For the chords of the song; see `on_chords`.
     Chords { msg: ChordMsg }
     CheckMix { action: CheckAction }
@@ -375,6 +376,7 @@ pub enum Msg {
     ImportMidi
     ImportGuitarPro
     ExportMidi { scope: MidiScope }
+    Sheet { msg: SheetMsg }
     ExportSheet { scope: MidiScope }
     FindAudio
     /// Takes the recordings of a Live set that have only the right name.
@@ -471,6 +473,8 @@ pub enum Msg {
     ToggleAutos
     /// Writes moved controls into their lanes; see `write_moves.blood`.
     ToggleWrite
+    /// How moves are written, and work on whole lanes; see `on_lane_tool`.
+    LaneTool { msg: LaneToolMsg }
     /// Lets automation go along with clips, or keeps it in place.
     ToggleCarry
     ToggleTrackAutos { id: u32 }
@@ -498,6 +502,7 @@ pub enum Msg {
     CopySound { msg: CopySoundMsg }
     Crossfader { msg: CrossfaderMsg }
     KeepPlayed { act: KeepAct }
+    Heavy { msg: HeavyMsg }
     UndoSteps { msg: StepMsg }
     Tidy { msg: TidyMsg }
     /// For "Check the notes…".
@@ -646,6 +651,7 @@ pub struct Model {
     pub capture: Capture = Capture {}
     pub fade: FadeBar = FadeBar {}
     pub last: LastPlayed = LastPlayed {}
+    pub heavy: Heavy = Heavy {}
     pub undo_steps: UndoSteps = UndoSteps {}
     pub tidy: Tidy = Tidy {}
     pub note_check: NoteCheck = NoteCheck {}
@@ -686,6 +692,7 @@ pub struct Model {
     pub harmony: Harmonies = Harmonies {}
     pub part_order: PartOrder = PartOrder {}
     pub groove: Grooving = Grooving {}
+    pub levels_start: StartLevels = StartLevels {}
     pub chords: ChordLine = ChordLine {}
     /// The targets last used to normalise a clip.
     pub normal: Normal = Normal {}
@@ -736,6 +743,7 @@ pub struct Model {
     pub midi_file: Vec<u8> = []
     /// The MusicXML file made last, for the host to save.
     pub sheet_file: str = ""
+    pub sheet: SheetOptions = SheetOptions {}
     pub swap: Swap = Swap {}
     /// The export dialog choices and progress.
     pub export_ui: ExportState
@@ -828,6 +836,7 @@ pub fn Model.reset_view(mut m: Model) {
     close_ideas(mut m)
     reset_drummer(mut m)
     reset_notepad(mut m)
+    m.sheet = SheetOptions {}
     reset_mix_view(mut m)
     m.clip_sound = ClipSound {}
     m.reset_copy()
@@ -844,6 +853,7 @@ pub fn Model.reset_view(mut m: Model) {
     m.builtin.phrases = PhraseList {}
     m.render = .None
     clear_check(mut m)
+    m.forget_levels()
     m.clashes = Clashes {}
     m.preview = Preview { gain: m.preview.gain, auto: m.preview.auto }
     m.clipboard = .None
@@ -873,7 +883,7 @@ pub fn Model.reset_view(mut m: Model) {
     m.takes_open.clear()
     m.views = TrackViews {}
     m.take_panel = TakePanel { open: m.take_panel.open }
-    m.moves = Moves { on: m.moves.on, pass: m.moves.pass }
+    m.moves = Moves { on: m.moves.on, pass: m.moves.pass, way: m.moves.way }
     m.left = 0.0
     m.before_zoom = .None
     m.zoom = START_ZOOM

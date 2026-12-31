@@ -45,6 +45,10 @@ pub struct Device {
     pub name: str
     pub on: bool
     pub params: Vec<Param>
+    /// The 64 partials of Operator's first oscillator, from the fundamental up, when drawn.
+    pub harmonics: Vec<f64> = []
+    /// Nonzero Wavetable matrix entries as destination, source column and amount.
+    pub matrix: Vec<(str, u32, f64)> = []
     pub chains: Vec<Chain>
     /// The XML node of a moving rack selector, zero if fixed.
     pub selector: u32 = 0
@@ -174,6 +178,24 @@ pub fn Reader.device_list(mut r: Reader, list: u32, depth: u64) -> Vec<Device> {
         if !kind.contains("PluginDevice") && !kind.starts_with("MxDevice") { r.params(d, "", mut params) }
         // 0 for stereo, 1 for left and right apart, 2 for middle and sides. Unlike a setting it has no `Manual`.
         if kind == "Eq8" && r.doc.num(d, "Mode") is .Some(value) { params.push(Param { name: "Mode", value }) }
+        // These two banks of values also have no Manual element.
+        let harmonics: Vec<f64> = []
+        let matrix: Vec<(str, u32, f64)> = []
+        if kind == "Operator" {
+            let wave = r.doc.find(d, "Operator.0/UserHarmonics")
+            if wave != 0 { for i in 0..64 { harmonics.push(r.doc.num(wave, "Harmonics.$i") ?? 0.0) } }
+        }
+        if kind == "InstrumentVector" {
+            for row in r.doc.all(r.doc.child(d, "ModulationConnections"), "ModulationConnectionsForInstrumentVector") {
+                let target = r.doc.attr(row, "TargetId")
+                if target.len() > 128 { continue }
+                for i in 0..13u32 {
+                    let amount = r.doc.num(row, "ModulationAmounts.$i") ?? 0.0
+                    if amount != 0.0 { matrix.push((target.clone(), i, amount)) }
+                }
+                if matrix.len() >= MAX_PARAMS { r.set.cut_short = true; break }
+            }
+        }
         let chains: Vec<Chain> = []
         let branches = r.branches(d)
         for b in branches {
@@ -199,7 +221,7 @@ pub fn Reader.device_list(mut r: Reader, list: u32, depth: u64) -> Vec<Device> {
         let (side, side_before) = r.side(d)
         made.push(Device {
             selector: r.changing_racks.get_cloned(d) ?? 0
-            kind, name, on: r.doc.text(d, "On/Manual") != "false", params, chains, plugin, side, side_before
+            kind, name, on: r.doc.text(d, "On/Manual") != "false", params, harmonics, matrix, chains, plugin, side, side_before
             switches: r.switches(r.doc.child(d, "On")), bend: r.doc.num(d, "Globals/PitchBendRange")
         })
         d = r.doc.next(d)

@@ -1,0 +1,36 @@
+/// MusicXML chord symbols, above the first staff.
+namespace score
+
+/// A chord at a tick of the song. Root and bass count semitones from C.
+@derive(Eq)
+pub struct ChordSymbol { pub tick: u64, pub root: u32, pub bass: u32, pub suffix: str }
+
+priv fn put_class(mut out: std.bytes.Bytes, name: str, pitch: u32, sharps: i8) {
+    let (step, alter, _) = spell(60 + (pitch % 12).to_i64(), sharps)
+    let letter = "CDEFGAB"[step.to_u64()..step.to_u64() + 1]
+    out.push_str("<$name><$name-step>$letter</$name-step>")
+    if alter != 0 { out.push_str("<$name-alter>$alter</$name-alter>") }
+    out.push_str("</$name>")
+}
+
+priv fn put_symbol(mut out: std.bytes.Bytes, c: ChordSymbol, sharps: i8, offset: i64) {
+    let kind = match c.suffix {
+        "m" => "minor", "dim" => "diminished", "aug" => "augmented"
+        "sus2" => "suspended-second", "sus4" | "7sus4" => "suspended-fourth"
+        "maj7" => "major-seventh", "m7" => "minor-seventh", "7" => "dominant"
+        "dim7" => "diminished-seventh", "m7b5" => "half-diminished", "mMaj7" => "major-minor"
+        "5" => "power", "6" => "major-sixth", "m6" => "minor-sixth"
+        "9" => "dominant-ninth", "m9" => "minor-ninth", "maj9" => "major-ninth"
+        _ => "major"
+    }
+    out.push_str("<harmony placement=\"above\">")
+    put_class(mut out, "root", c.root, sharps)
+    out.push_str("<kind>$kind</kind>")
+    if c.bass != c.root { put_class(mut out, "bass", c.bass, sharps) }
+    if c.suffix == "add9" || c.suffix == "7sus4" {
+        let degree: u64 = if c.suffix == "add9" { 9 } else { 7 }
+        out.push_str("<degree><degree-value>$degree</degree-value><degree-alter>0</degree-alter><degree-type>add</degree-type></degree>")
+    }
+    if offset != 0 { out.push_str("<offset>$offset</offset>") }
+    out.push_str("<staff>1</staff></harmony>\n")
+}

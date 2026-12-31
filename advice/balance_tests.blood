@@ -1,0 +1,115 @@
+/// Made-up tracks of each kind: what they are taken for, how loud they become and what stays as it is.
+namespace advice
+
+priv const EAR_RATE: f64 = 16_000.0
+priv const EAR_S: f64 = 8.0
+
+// The same phrase of 8 seconds from a function of the time, with a share that differs between the sides.
+priv fn played(id: u32, wave: f64 -> f64, apart: f64 -> f64) -> Heard {
+    let .Some(ear) = move Ear.new(EAR_RATE.to_f32(), id) else { assert false; return silence(id, 0) }
+    let n = (EAR_S * EAR_RATE).to_u64()
+    let l: Vec<f32> = Vec.with_capacity(n)
+    let r: Vec<f32> = Vec.with_capacity(n)
+    for i in 0..n {
+        let t = i.to_f64() / EAR_RATE
+        let (x, d) = (wave(t), apart(t))
+        l.push((x + d).to_f32())
+        r.push((x - d).to_f32())
+    }
+    // Blocks of any length give the same.
+    assert ear.feed(l[0..777], r[0..777]) && !ear.feed(l[0..2], r[0..1]) && ear.feed(l[777..], r[777..])
+    (move ear).finish()
+}
+
+priv fn silence(id: u32, stretches: u64) -> Heard {
+    Heard { id, lufs: -120.0, under: 0.0, lows: 0.0, warmth: 0.0, middle: 0.0, highs: 0.0, punch: 0.0, tone: 0.0, width: 0.0, loud: Vec.filled(stretches, -120.0f64), peaks: Vec.filled(stretches, -120.0f64) }
+}
+
+priv fn sine(hz: f64, t: f64) -> f64 { std.f64.sin(std.f64.TAU * hz * t) }
+
+// Repeatable noise between -1 and 1.
+priv fn hiss(t: f64) -> f64 {
+    let x = std.u64.wrapping_mul((t * EAR_RATE + 0.5).to_u64() + 1, 0x9E3779B97F4A7C15)
+    x = std.u64.wrapping_mul(x ^ (x >> 29), 0xBF58476D1CE4E5B9)
+    ((x ^ (x >> 32)) & 0xFFFF).to_f64() / 32768.0 - 1.0
+}
+
+// The time since the last of the hits that come every `every` seconds from `first` on; long ago before the first.
+priv fn since(t: f64, first: f64, every: f64) -> f64 { if t < first { 9.0 } else { (t - first) - every * std.f64.floor((t - first) / every) } }
+priv fn dying(t: f64, s: f64) -> f64 { std.f64.exp(-t / s) }
+
+priv fn kick(t: f64) -> f64 { let a = since(t, 0.0, 0.5); 0.8 * dying(a, 0.06) * std.f64.sin(std.f64.TAU * (50.0 * a + 1.2 * (1.0 - dying(a, 0.02)))) }
+priv fn snare(t: f64) -> f64 { let a = since(t, 0.5, 1.0); 0.5 * dying(a, 0.05) * (0.7 * sine(190.0, a) + 0.4 * hiss(t)) }
+priv fn hat(t: f64) -> f64 { 0.1 * dying(since(t, 0.0, 0.25), 0.02) * hiss(t) }
+priv fn bass(t: f64) -> f64 { 0.3 * sine(55.0, t) + 0.1 * sine(110.0, t) + 0.03 * sine(165.0, t) }
+priv fn chord(t: f64) -> f64 { 0.05 * (sine(220.0, t) + sine(277.0, t) + sine(330.0, t) + sine(880.0, t)) }
+priv fn melody(t: f64) -> f64 { 0.2 * dying(since(t, 0.0, 0.5), 0.6) * (sine(440.0, t) + 0.5 * sine(880.0, t) + 0.05 * sine(60.0, t)) }
+priv fn nothing(_t: f64) -> f64 { 0.0 }
+
+test "each kind of track is known from its sound, or from its name when the sound does not say" {
+    let k = played(1, { t => kick(t) }, { t => nothing(t) })
+    let s = played(2, { t => snare(t) }, { t => nothing(t) })
+    let kit = played(3, { t => kick(t) + snare(t) + hat(t) }, { t => nothing(t) })
+    let b = played(4, { t => bass(t) }, { t => nothing(t) })
+    let p = played(5, { t => chord(t) }, { t => 0.05 * sine(331.0, t) })
+    let v = played(6, { t => melody(t) }, { t => nothing(t) })
+    for (h, part) in [(k.clone(), Part.Kick), (s.clone(), .Snare), (kit.clone(), .Drums), (b.clone(), .Bass), (p.clone(), .Pad), (v.clone(), .Other)] {
+        assert guess(h, "Audio 3", .None) == part && h.fits(20)
+    }
+    for (name, part) in [("Lead Vox 2", Part.Voice), ("E-Piano", .Keys), ("GTR_left", .Guitar), ("Bass guitar", .Bass), ("Bass Drum", .Kick), ("Kick2", .Kick), ("808", .Bass), ("Hi-Hat", .Drums), ("Streicher", .Pad)] {
+        assert guess(v, name, .Some(.Drums)) == part
+    }
+    // Part of a word is no name, and then the instrument says more than the sound.
+    assert guess(v, "Padua", .None) == .Other && guess(v, "Trapped", .Some(.Keys)) == .Keys
+}
+
+priv fn stand(at: u64, part: Part) -> Stand { Stand { at, part, gain: 1.0, pan: 0.0 } }
+priv fn change(x: Move) -> f64 { 20.0 * std.f64.log10(x.gain) }
+
+test "each track comes to the loudness of its part, and Main keeps room" {
+    let rows = [
+        played(1, { t => kick(t) }, { t => nothing(t) }), played(2, { t => snare(t) }, { t => nothing(t) })
+        played(3, { t => bass(t) }, { t => nothing(t) }), played(4, { t => chord(t) }, { t => nothing(t) })
+        played(5, { t => melody(t) }, { t => nothing(t) }), played(6, { t => 0.25 * melody(t) }, { t => nothing(t) })
+    ]
+    let mix = played(0, { t => kick(t) + snare(t) + bass(t) + chord(t) + 1.25 * melody(t) }, { t => nothing(t) })
+    let parts = [Part.Kick, .Snare, .Bass, .Keys, .Voice, .Guitar]
+    let b = balance(mix, rows, [stand(i, parts[i]) for i in 0..6], 1.0, true)
+    for i in 0..6u64 { assert !b.moves[i].short && (rows[i].lufs + change(b.moves[i]) - parts[i].goal()).abs() < 0.01 }
+    // The guitar and the keys go to two sides, and nothing else moves.
+    assert b.moves[5].pan == -0.3 && b.moves[3].pan == 0.3 && b.moves[0].pan == 0.0 && b.moves[4].pan == 0.0
+    // The voice has a little rumble to lose. The kick and the bass keep theirs, and the keys have none.
+    assert ((b.moves[4].low_cut ?? 0.0) - 80.0).abs() < 0.01 && b.moves[0].low_cut.is_none() && b.moves[2].low_cut.is_none() && b.moves[3].low_cut.is_none()
+    assert (b.before - mix.lufs).abs() < 0.2 && b.after < b.before
+    // Halfway there, and not at all.
+    let half = balance(mix, rows, [stand(i, parts[i]) for i in 0..6], 0.5, true)
+    assert (change(half.moves[2]) - 0.5 * change(b.moves[2])).abs() < 0.0001 && half.moves[5].pan == -0.15
+    let none = balance(mix, rows, [stand(i, parts[i]) for i in 0..6], 0.0, true)
+    assert none.moves.all({ x => x.gain == 1.0 && x.pan == 0.0 && x.low_cut.is_none() }) && none.main == 0.0 && (none.after - none.before).abs() < 0.0001
+}
+
+test "silent tracks and those that must stay are left alone, and the others fit to what stays" {
+    let v = played(1, { t => 0.1 * melody(t) }, { t => nothing(t) })
+    let k = played(2, { t => kick(t) }, { t => nothing(t) })
+    let rows = [v.clone(), silence(2, 20), k.clone()]
+    let still = Stand { volume_free: false, pan_free: false, cut_free: false, ..stand(0, .Voice) }
+    let b = balance(v, rows, [still, stand(1, .Drums), stand(2, .Kick)], 1.0, false)
+    assert b.moves[0].gain == 1.0 && b.moves[0].low_cut.is_none() && b.moves[1].gain == 1.0 && b.main == 0.0
+    // The kick stands to the voice as it would if both had moved.
+    let off = std.f64.clamp(v.lufs - Part.Voice.goal(), -12.0, 12.0)
+    assert (k.lufs + change(b.moves[2]) - Part.Kick.goal() - off).abs() < 0.01
+    // A fader that is down stays, and one that would have to go too far says so.
+    let quiet = played(3, { t => 0.01 * melody(t) }, { t => nothing(t) })
+    let c = balance(v, [quiet.clone(), quiet.clone()], [Stand { gain: 0.0, ..stand(0, .Voice) }, stand(1, .Keys)], 1.0, true)
+    assert c.moves[0].gain == 0.0 && c.moves[1].short && (c.moves[1].gain - MOST_GAIN).abs() < 0.0001
+}
+
+test "tracks of one part that play together share its loudness, and a group's volume counts" {
+    let a = played(1, { t => melody(t) }, { t => nothing(t) })
+    let xs = [stand(0, .Voice), stand(1, .Voice)]
+    let two = balance(a, [a.clone(), a.clone()], xs, 1.0, true)
+    let one = balance(a, [a.clone()], [stand(0, .Voice)], 1.0, true)
+    assert (change(one.moves[0]) - change(two.moves[0]) - 3.01).abs() < 0.01
+    let low = balance(a, [a.clone()], [Stand { above: -4.0, ..stand(0, .Voice) }], 1.0, true)
+    assert (change(low.moves[0]) - change(one.moves[0]) - 4.0).abs() < 0.01
+}

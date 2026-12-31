@@ -313,7 +313,7 @@ priv fn draw_tools(mut v: ui.View<Msg>, m: Model, shown: u64) {
             button(mut v, "clear", "Clear solo", .Link, 60.0, 23.0, false, Msg.ClearSolo)
             teach(mut v, m, .ClearSolo, 0, "")
         }
-        draw_write(mut v, m, 23.0)
+        draw_write(mut v, m, 23.0, if p.tracks.view_of().any({ t => t.solo }) { 472.0 } else { 407.0 }, BAR_H + TOOLS_H)
         button(mut v, "mixes", "Mixes", if m.mixing.open { .On } else { .Plain }, 60.0, 23.0, false, Msg.Mixes { msg: .Toggle })
         teach(mut v, m, .Mixes, if m.mixing.open { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
         if m.hidden_count() > 0 {
