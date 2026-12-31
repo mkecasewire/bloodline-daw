@@ -923,8 +923,8 @@ test('while a window is open, playing sound runs past its plugin in step, and th
   assert.equal(seen.length, 0)
 })
 
-test('with an open window a turned knob is processed at the playhead alone until the song stops, and other tracks go on', async () => {
-  const began = Date.now()
+test('with an open window a turned knob is processed at the playhead alone until the song stops, and other tracks go on', async (t) => {
+  let began
   const playhead = { playing: false, get position() { return this.playing ? 0.3 + (Date.now() - began) / 1000 : 0.3 } }
   const rows = [{ device: 5 }, { device: 9, plugin: 'B', track: 0 }]
   const { tracks, log, heard } = rig({ rows, playhead })
@@ -944,7 +944,10 @@ test('with an open window a turned knob is processed at the playhead alone until
   }
   tracks.show(5)
   await wait(20)
+  // The sound lasts two seconds: what came before must not use them up on a slow computer.
+  began = Date.now()
   playhead.playing = true
+  t.after(() => (playhead.playing = false))
   await play(100)
   seen.length = 0
   companion.open_.get(1).gain = 2
