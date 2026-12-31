@@ -251,6 +251,25 @@ test('exports recording, instrument (beside muted), frozen, and stretched tracks
   assert.ok(peakDiffDb(gotStretch.channels[1], refStretch[1]) < -80)
 })
 
+test('muted clips stay in the file, disabled, and a stretched one has its sound', async () => {
+  const project = makeMixedProject()
+  for (const t of project.tracks) for (const c of [...t.audioClips, ...t.noteClips]) c.mute = t.name !== 'Recording'
+  const plan = makeMixedPlan()
+  // The plan plays a muted clip at gain 0.
+  const at = 20 + 4 * 6 + 2 * 9
+  assert.deepEqual([...plan.slice(at, at + 2)], [3, 104])
+  plan[at + 5] = 0
+  const result = await exportDawprojectArchive({
+    module: await loadEngineModule(), rate: RATE, plan, exportPlan: makeMixedExportPlan(), project, mode: 'none',
+    sample: async () => makeSine(RATE / 2, 220),
+  })
+  const read = await readDawproject(result.file)
+  const mute = (name) => read.project.tracks.find((t) => t.name === name)
+  assert.deepEqual([mute('Recording').audioClips[0].mute, mute('Synth').noteClips[0].mute, mute('Stretched').audioClips[0].mute], [false, true, true])
+  assert.equal(mute('Synth').noteClips[0].notes.length, 1)
+  assert.ok(read.audio.get('audio/clip-400.wav').channels[0].some((x) => Math.abs(x) > 0.1))
+})
+
 test('replace mode replaces instrument note clips with rendered audio', async () => {
   const module = await loadEngineModule()
   const frames = Math.round(0.5 * RATE)

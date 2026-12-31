@@ -429,12 +429,15 @@ pub fn Model.on_export(mut m: Model, act: ExportAct) {
     match act {
         .Listening => {
             m.menu = .None
-            if m.taking() || m.cell_taking() { m.notice = stop_first("share the song") }
+            let silent = m.silent_export()
+            if !silent.is_empty() { m.notice = silent }
+            else if m.taking() || m.cell_taking() { m.notice = stop_first("share the song") }
             else { m.ask(258, 0.0) }
         }
         .SongVideo => {
             m.menu = .None
-            if m.song.project().clips.is_empty() { m.notice = "There is nothing to export yet." }
+            let silent = m.silent_export()
+            if !silent.is_empty() { m.notice = silent }
             else if m.taking() || m.cell_taking() { m.notice = stop_first("make a video") }
             else { m.ask(SONG_VIDEO, 0.0) }
         }
@@ -493,6 +496,12 @@ pub fn Model.on_export(mut m: Model, act: ExportAct) {
                     else if m.export_ui.dawproject_replace { 2.0 }
                     else { 1.0 }
                 m.ask(EFF_DAWPROJECT_EXPORT, mode)
+                return
+            }
+            let silent = m.silent_export()
+            if !silent.is_empty() {
+                m.export_ui.run = .Failed
+                m.export_ui.note = silent
                 return
             }
             let (start_s, end_s) = m.export_bounds_s()

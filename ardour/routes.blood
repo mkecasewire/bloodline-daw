@@ -117,6 +117,7 @@ fn Reader.read_routes(mut r: Reader, d: dawproject.Doc, list: u32, midi_files: M
         if t.parent is .Some(p) { t.parent = .Some(row[p]) }
         for s in mut t.sends { s.to = row[s.to] }
     }
+    r.join_sides()
 }
 
 priv fn reaper.Effect.clone_effect(e: reaper.Effect) -> reaper.Effect {
@@ -204,21 +205,21 @@ priv fn moves(d: dawproject.Doc, n: u32, read: u32) -> bool {
 }
 
 // The automation of a control, if it is switched on: its points in beats, the values times `by` and more by `add`, and its element.
-fn Reader.course(r: Reader, d: dawproject.Doc, n: u32, name: str, by: f64, add: f64) -> (Vec<reaper.Point>, u32) {
+fn Reader.course(mut r: Reader, d: dawproject.Doc, n: u32, whose: str, name: str, by: f64, add: f64) -> (Vec<reaper.Point>, u32) {
     let made: Vec<reaper.Point> = []
     for list in d.all(d.child(n, "Automation"), "AutomationList") {
         let state = text_at(d, list, "state")
         if text_at(d, list, "automation-id") != name || state.is_empty() || state == "Off" || state == "Manual" { continue }
-        let steps = text_at(d, list, "interpolation-style") == "Discrete"
-        let points = events_of(d, list)
-        if points.is_empty() || points.len() > MAX_MOVES { continue }
+        let points = r.moves_of(d, list)
+        if points.is_empty() { continue }
+        let own: Vec<(f64, f64)> = []
         for (time, value) in points {
             let at = r.time.beat_of(time)
-            let k = made.len()
-            if k > 0 && at < made[k - 1].time { continue }
-            if steps && k > 0 { let before = made[k - 1].value; made.push(reaper.Point { time: at, value: before }) }
-            made.push(reaper.Point { time: at, value: std.f64.clamp(value * by + add, -1.0, 1000.0) })
+            if own.is_empty() || at >= own[own.len() - 1].0 { own.push((at, std.f64.clamp(value, 0.0, 1000.0))) }
         }
+        let (line, far) = drawn_of(shape_of(text_at(d, list, "interpolation-style")), own, name == "gain").points_of(true)
+        if far { r.name_far(whose) }
+        for p in line { made.push(reaper.Point { time: p.time, value: std.f64.clamp(p.value * by + add, -1.0, 1000.0), bend: p.bend }) }
         return (made, list)
     }
     (made, 0)
@@ -228,7 +229,8 @@ fn Reader.chain(mut r: Reader, d: dawproject.Doc, n: u32, midi: bool) -> Chain {
     let out = Chain {}
     let (faded, alone) = (false, midi)
     if text_at(d, n, "phase-invert").contains("1") { r.flipped = true }
-    let (position, read) = r.course(d, d.child(n, "Pannable"), "pan-azimuth", 2.0, -1.0)
+    let whose = text_at(d, n, "name")
+    let (position, read) = r.course(d, d.child(n, "Pannable"), whose, "pan-azimuth", 2.0, -1.0)
     out.position = position
     for p in mut out.position { p.value = std.f64.min(p.value, 1.0) }
     let moving = moves(d, d.child(n, "Pannable"), read) || moves(d, n, 0)
@@ -239,7 +241,7 @@ fn Reader.chain(mut r: Reader, d: dawproject.Doc, n: u32, midi: bool) -> Chain {
         let on = !is_off(text_at(d, x, "active"))
         let read: u32 = 0
         if kind == "amp" && out.volume.is_empty() {
-            let (volume, list) = r.course(d, x, "gain", 1.0, 0.0)
+            let (volume, list) = r.course(d, x, whose, "gain", 1.0, 0.0)
             out.volume = volume
             read = list
         }
