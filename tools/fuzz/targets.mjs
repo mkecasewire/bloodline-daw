@@ -602,7 +602,7 @@ const CALLS = {
     app_recordings_place: ['h'],
     app_zones_job: ['h', 'out8'],
     app_zones_done: ['h', 'id', 'words'],
-    app_zones_sfz: ['h', 'out8'],
+    app_zones_sfz: ['h', 'id', 'id', 'out8'],
     app_live_clip: ['h', 'text', 'xml', 'time', 'time'],
     app_live_preset: ['h', 'text', 'xml', 'time', 'time'],
     app_live_sound: ['text', 'xml', 'out8'],

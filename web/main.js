@@ -105,7 +105,7 @@ import { GUITAR_PRO, readGuitarPro } from './guitar-pro.js'
 import { createMidiOut } from './midi-out.js'
 import { abletonArchive } from './ableton-export.js'
 import { liveStems } from './stems.js'
-import { breathe, chunks, drainEffects, lend, mixPlan, planBpm, planSamples, pull } from './wasm.js'
+import { breathe, chunks, drainEffects, lend, mixPlan, planBpm, planSamples, pull, instantiate } from './wasm.js'
 import { pieceName, zipFiles } from './export-zip.js'
 import { runTidyJob } from './tidy.js'
 import { melody } from './listen.js'
@@ -677,6 +677,7 @@ const zones = createZones({
   decode: (file) => audio.decode(file),
   melody,
   zip: zipFiles,
+  engine: async () => instantiate(await WebAssembly.compile(await loadEngine())),
   download,
   status,
 })
@@ -1867,7 +1868,7 @@ function perform(effect, argument) {
     case EFFECT.zoneJob:
       return enqueue(() => zones.work(argument))
     case EFFECT.saveZones:
-      return enqueue(zones.save)
+      return enqueue(() => zones.save(argument))
     case EFFECT.chooseScala:
       return chooseScala()
     case EFFECT.loadSampled:
