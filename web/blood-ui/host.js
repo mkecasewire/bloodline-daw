@@ -2,9 +2,9 @@ import { EV, A11Y_ACT, ROLE, A11Y_FLAG, CTRL_OVERLAY, EDIT_OP, STRIDE } from './
 import { bindEditor } from './editor.js'
 import { openWindow } from './window.js'
 import { load, renderer } from './render.js'
-import { fromHere } from './from-here.js' // Bloodline
+import { fromHere, pressPlace } from './from-here.js' // Bloodline
 import { isClip, settling } from './settle.js' // Bloodline
-import { aim, gestures, grip, HOLD_MS, ON_HANDLE, ZONE } from './touch.js' // Bloodline
+import { gestures, landing, reachable, HOLD_MS, ON_HANDLE, ZONE } from './touch.js' // Bloodline
 
 // Browsers wrap `setTimeout` delays past signed 32-bit int max to 1 ms.
 export const MAX_TIMEOUT_MS = 2_147_483_647
@@ -1413,10 +1413,11 @@ export async function start(opts = {}) {
       using = type === 'lifted' || type === 'rested' ? 'touch' : type
       return ui.exports.app_pointer(ui.handle, ['mouse', 'touch', 'pen', 'lifted', 'rested'].indexOf(type), x, y)
     }
+    const placed = c => ({ rect: c.rect, value: c.value, over: !!(c.flags & CTRL_OVERLAY) })
     const zoneAt = (x, y) => {
       const zone = tell('touch', x, y) & ~ON_HANDLE
       if (zone === ZONE.press || zone === ZONE.pad) return zone
-      const controls = controlsAt({ x, y })
+      const controls = reachable(controlsAt({ x, y }).map(placed), lastFrame?.modal)
       const slider = controls.find(c => c.value?.startsWith('\u0001slider'))
       if (!slider) return controls.some(c => c.value?.startsWith('\u0001drawn')) ? ZONE.hold : zone
       const [, , wide, high] = slider.rect
@@ -1428,10 +1429,8 @@ export async function start(opts = {}) {
     const drawn = ({ x, y }) => {
       const zone = tell('touch', x, y)
       if (zone & ON_HANDLE || zone === ZONE.press || zone === ZONE.pad || !lastFrame) return [0, 0]
-      const all = lastFrame.controls.map(c => ({ rect: c.rect, value: c.value, over: !!(c.flags & CTRL_OVERLAY) }))
-      const to = aim(lastFrame.modal ? all.filter(c => c.over) : all, x, y)
-      const slider = controlsAt(to).find(c => c.value?.startsWith('\u0001slider'))
-      return [(slider ? grip(slider, to.x) : to.x) - x, to.y - y]
+      const to = landing(lastFrame.controls.map(placed), lastFrame.modal, x, y)
+      return [to.x - x, to.y - y]
     }
     // As the wheel of a mouse, which the page and the app know already. A factor zooms.
     const turn = (x, y, dx, dy, factor) => {
@@ -1517,12 +1516,14 @@ export async function start(opts = {}) {
       if (!isTextTarget(e.target)) e.preventDefault()
     })
     // Bloodline: Tab after a press on a place without a control; see from-here.js.
-    let pressed = null
+    const pressed = pressPlace()
+    for (const el of [access, accessOverlay]) listen(el, 'focusin', pressed.forget)
     const tabFromHere = e => {
-      if (!pressed || document.activeElement !== surface) return
+      const at = pressed.take()
+      if (!at || document.activeElement !== surface) return
       const all = [...(access.inert ? [] : access.children), ...accessOverlay.children]
         .filter(el => !el.disabled && !el.dataset.offscreen && el.tabIndex >= 0)
-      const next = fromHere(all.map(el => { const r = el.getBoundingClientRect(); return [r.x, r.y, r.width, r.height] }), pressed.clientX, pressed.clientY, e.shiftKey)
+      const next = fromHere(all.map(el => { const r = el.getBoundingClientRect(); return [r.x, r.y, r.width, r.height] }), ...at, e.shiftKey)
       if (!next) return
       sync?.focusEl(all[next.at], false)
       if (next.lands) e.preventDefault()
@@ -1537,7 +1538,7 @@ export async function start(opts = {}) {
     }, { capture: true })
     listen(surface, 'pointerdown', e => {
       if (tornDown) return
-      pressed = e // Bloodline
+      pressed.press(e) // Bloodline
       lastInputWasPointer = true
       blurredSinceInput = false
       sync?.noteTab(false)

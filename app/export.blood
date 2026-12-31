@@ -172,6 +172,8 @@ pub struct ExportState {
     priv typed: bool = false
     // The state of the song that the fields show.
     priv details_seen: u64 = 0
+    /// Whether the open panel has kept something with the song already, so that all of it is one undo step.
+    priv details_kept: bool = false
     // What is remembered on this computer for songs without details, never what only the open song says.
     priv last_artist: str = ""
     priv last_album: str = ""
@@ -1269,7 +1271,7 @@ pub fn draw_export(mut v: ui.View<Msg>, m: Model) {
                     .Running => {
                         let pct = std.f64.round(e.progress * 100.0).to_u32()
                         let stage = if e.note.is_empty() { "Exporting\u{2026}" } else { e.note.clone() }
-                        v.text("status", "$stage $pct%", strong_style)
+                        whole_line(mut v, "status", "$stage $pct%", 11.0, ui.FACE_SEMIBOLD, TEXT)
                         v.stack("progress", ui.Box { h: px(10.0) }) { mut v =>
                             let bar_w = EXPORT_W - 32.0
                             block(mut v, 0.0, 0.0, bar_w, 10.0, rgb(RULE))

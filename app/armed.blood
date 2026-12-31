@@ -215,7 +215,14 @@ priv fn draw_armed_row(mut v: ui.View<Msg>, m: Model, a: Armed, w: f64) {
         if there {
             block(mut v, from, 6.0, std.f64.round(long * std.f64.min(1.0, level_at(a.level))), 8.0, rgb(METER_LEVEL))
             let peak = std.f64.round(long * std.f64.min(1.0, level_at(a.peak)))
-            if peak >= 2.0 { block(mut v, from - 2.0 + peak, 6.0, 2.0, 8.0, rgb(if a.peak >= 1.0 { SIGNAL } else { METER_PEAK })) }
+            if peak >= 2.0 {
+                block(mut v, from - 2.0 + peak, 6.0, 2.0, 8.0, rgb(METER_PEAK))
+                if a.peak >= 1.0 { block(mut v, from - 5.0 + peak, 6.0, 3.0, 8.0, rgb(SIGNAL)) }
+            }
+            // Where it gets too loud; see `limit_line`.
+            let limit = from + std.f64.round(long * UNITY)
+            block(mut v, limit, 6.0, 1.0, 8.0, rgb(METER_PEAK))
+            block(mut v, limit - 1.0, 6.0, 1.0, 8.0, rgb(METER))
         }
         write(mut v, if !there { "Not there" } else if a.peak >= 1.0 { "Too loud" } else { gain_text(a.peak) }, w - 54.0, 3.0, 52.0, 14.0, if !there || a.peak >= 1.0 { RED } else { DIM_TEXT }, ui.Font.sized(10.5, 0))
         v.row("pick", ui.Box { h: px(20.0), pad: ui.Insets { left: 66.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>

@@ -205,8 +205,9 @@ Choose **Takes › Names, order and cuts** in the right-click menu.
 panel shows and plays the part under the start marker, or the first one. After **Apply** you can still choose other takes: the first two
 tools change all takes of the recording, so each one sounds corrected or clean. They need longer than for one short clip.
 
-You can also select several clips, on one track or on many. All get the same settings, and one **Undo** takes it back. If one of the
-recordings fails, for example because it has no hum, nothing changes and the message names the clip. Notes that you move by hand and a
+You can also select several clips, on one track or on many. All get the same settings, and one **Undo** takes it back. If **Clean up…**
+finds nothing to repair in one of the recordings, for example no hum, its clips stay as they are, the others are done, and the message names
+those left out. If the work on a recording fails, nothing changes and the message names the clip. Notes that you move by hand and a
 place that you mark for the noise count only for the recording that the panel shows. Linked copies that you did not select stay as they are.
 
 Other tools work on one recording at a time. To use them on a take of several parts, select the parts and choose **Edit › Bounce in
@@ -264,7 +265,7 @@ Build a beat kick first, then snare, then hats, all in one clip.
   **Erase the keys I hold** does the same without the second hand.
 - If you edit the clip while you record, your edit stays and the new notes join it.
 - If the browser crashes, the notes come back into the clip, without those you had taken back or erased.
-- VST3 instruments and hardware synths play each round again too. While you record, a VST3 instrument leaves out the wheel movements
+- Plugin instruments and hardware synths play each round again too. While you record, a plugin instrument leaves out the wheel movements
   that are already in the clip, as you hold the wheels. You hear them after you stop.
 
 Choose **New clip** to record as before.

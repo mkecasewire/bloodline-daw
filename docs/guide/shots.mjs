@@ -131,7 +131,7 @@ try {
   await click('Stop')
   await click('Add to song')
   await button('Melody menu').waitFor()
-  await click('Close')
+  await click('Close the ideas')
   await press('Control+d')
   await press('w')
   await startsAt('5.1.1')
@@ -304,6 +304,66 @@ try {
   await page.waitForTimeout(1500) // The recordings are read.
   const gaps = await boxOf('Close the gaps')
   await shot('podcast-pauses', gaps, around(gaps, 16, 270, 770, 74))
+
+  await fresh()
+  await click('Load the demo song')
+  await button('Lead menu').waitFor({ timeout: 60000 })
+  // Double-click the number of a slider in the panel and type another.
+  async function setting(name, value) {
+    const { x, y, width } = await page.getByRole('slider', { name, exact: true }).boundingBox()
+    await page.mouse.dblclick(x + width - 14, y + 8, { delay: 30 })
+    await frame()
+    await page.keyboard.type(value)
+    await press('Enter')
+  }
+  await click('Effects of Chords')
+  await click('+ Add')
+  await click('Equaliser')
+  await click('Shape')
+  await click('Low cut')
+  await setting('Band 1 frequency', '180')
+  await click('+ Add')
+  await click('Loudness and tone')
+  await click('Make room')
+  await click('Sidechain track')
+  const inMenu = await button('Lead').last().boundingBox()
+  await page.mouse.click(inMenu.x + 20, inMenu.y + 10, { delay: 50 })
+  await frame()
+  await setting('Amount', '5')
+  await page.mouse.move(700, 500)
+  await frame()
+  await shot('make-room', 'Sidechain track', { x: 0, y: 572, width: 1234, height: 260 })
+  await click('Effects of Lead')
+  await click('+ Add')
+  await click('Compressor')
+  await click('Close the effects')
+  await click('Add a return')
+  await click('Effects of Return 1')
+  await click('+ Add')
+  await click('Reverb')
+  await click('Close the effects')
+  await click('Mixer')
+  for (const [name, level] of [['Drums', '0'], ['Bass', '-8'], ['Chords', '-9'], ['Lead', '-5']]) {
+    await click(`Type the ${name} level`)
+    await page.keyboard.type(level)
+    await press('Enter')
+  }
+  // The level of a send stands above the right end of its slider: a click turns it on, another opens its menu.
+  let level
+  for (const name of ['Chords', 'Lead']) {
+    const send = await page.getByRole('slider', { name: name + ' to Reverb', exact: true }).boundingBox()
+    level = { x: send.x + 58, y: send.y - 18, width: 58, height: 18 }
+    for (let i = 0; i < 2; i++) {
+      await page.mouse.click(level.x + 47, level.y + 9, { delay: 50 })
+      await page.waitForTimeout(600) // Two quick clicks would count as a double click.
+    }
+    await click('Type its level')
+    await page.keyboard.type('-10')
+    await press('Enter')
+  }
+  await page.mouse.move(900, 600)
+  await frame()
+  await shot('evening-mixing', level, { x: 0, y: 100, width: 652, height: 420 })
   for (const file of await readdir(new URL('.', import.meta.url))) {
     if (!file.endsWith('.md')) continue
     const text = await readFile(new URL(file, import.meta.url), 'utf8')

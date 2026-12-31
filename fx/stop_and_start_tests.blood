@@ -80,11 +80,11 @@ test "after a stop comes silence, the present sound, or nothing until the key is
     assert e.set(catalog.STOPPER_STOP, 1.0)
     stopper_part(mut e, mut wet, 4800, 96_000, 128)
     assert wet[4900..16_700] != dry[4900..16_700] && wet[17_000..] == dry[17_000..]
-    // A song that begins in the midst of a stop is silent.
+    // Starting in a held stop passes the sound until the next press.
     let f = stopper(48_000.0, [(catalog.STOPPER_STOP, 1.0)])
     wet = dry.clone()
     stopper_part(mut f, mut wet, 0, 48_000, 128)
-    assert peak(wet[0..48_000]) == 0.0
+    assert wet[0..48_000] == dry[0..48_000]
 }
 
 test "backwards runs back as far as it says" {

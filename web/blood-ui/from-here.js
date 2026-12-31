@@ -15,3 +15,17 @@ export function fromHere(rects, x, y, back) {
   const [left, top] = rects[at]
   return { at, lands: (left > x || top > y) !== back }
 }
+
+/** Remembers the last press until one Tab has used it or a control has the keyboard. After that Tab starts at the first control again. */
+export function pressPlace() {
+  let place = null
+  return {
+    press: ({ clientX, clientY }) => { place = [clientX, clientY] },
+    forget: () => { place = null },
+    take: () => {
+      const last = place
+      place = null
+      return last
+    },
+  }
+}
