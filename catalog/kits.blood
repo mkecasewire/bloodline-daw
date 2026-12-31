@@ -306,25 +306,25 @@ priv const KITS: [Kit; 24] = [
     Kit { name: "Conga and bongos", low_pass: 17500.0, pads: [
         ("conga-bass", 0.0, 0.0, 1.0), ("claves-rose", 0.0, -0.12, 0.49), ("conga-open", 0.0, 0.0, 0.93), ("conga-slap", 0.0, 0.1, 0.86),
         ("conga-mute", 0.0, -0.08, 0.79), ("hembra", 0.0, 0.2, 0.98), ("axatse-ti", 0.0, -0.21, 0.43), ("macho", 0.0, 0.18, 0.99),
-        ("caxixi-soft", 0.0, -0.2, 0.35), ("bongo-tap", 0.0, 0.12, 1.0), ("shekere", 0.0, -0.21, 0.57), ("conga-slap-strong", 0.0, -0.08, 1.0),
+        ("caxixi-soft", 0.0, -0.2, 0.35), ("bongo-tap", 0.0, 0.12, 1.0), ("shekere-medium", 0.0, -0.21, 0.57), ("conga-slap-strong", 0.0, -0.08, 1.0),
         ("macho-strong", 0.0, -0.2, 1.0), ("agogo-big", 0.0, 0.23, 0.72), ("agogo-small", 0.0, -0.28, 1.0), ("campana", 0.0, 0.18, 0.52),
     ] },
     Kit { name: "Djembe and dunun", low_pass: 17750.0, pads: [
-        ("djembe-bass", 0.0, 0.0, 1.0), ("slit", 0.0, -0.12, 0.44), ("djembe-tone", 0.0, 0.0, 0.83), ("djembe-slap", 0.0, 0.1, 0.77),
-        ("kpanlogo", 0.0, -0.08, 0.71), ("dunun", 0.0, 0.2, 0.88), ("axatse-ti", 0.0, -0.21, 0.39), ("djembe-bass-soft", 0.0, 0.18, 0.89),
-        ("axatse-pa-soft", 0.0, -0.2, 0.31), ("djembe-tone-strong", 0.0, 0.12, 0.9), ("shekere", 0.0, -0.21, 0.51), ("djembe-slap-strong", 0.0, -0.08, 0.92),
+        ("djembe-bass-medium", 0.0, 0.0, 1.0), ("slit", 0.0, -0.12, 0.44), ("djembe-tone", 0.0, 0.0, 0.83), ("djembe-slap-medium", 0.0, 0.1, 0.77),
+        ("kpanlogo", 0.0, -0.08, 0.71), ("dunun-medium", 0.0, 0.2, 0.88), ("axatse-ti", 0.0, -0.21, 0.39), ("djembe-bass-soft", 0.0, 0.18, 0.89),
+        ("axatse-pa-soft", 0.0, -0.2, 0.31), ("djembe-tone-strong", 0.0, 0.12, 0.9), ("shekere-medium", 0.0, -0.21, 0.51), ("djembe-slap-strong", 0.0, -0.08, 0.92),
         ("kpanlogo-strong", 0.0, -0.2, 0.93), ("gankogui-low", 0.0, 0.23, 0.65), ("gankogui-high", 0.0, -0.28, 0.95), ("slit-strong", 0.0, 0.18, 0.47),
     ] },
     Kit { name: "Darbuka and riq", low_pass: 18000.0, pads: [
-        ("darbuka-dum", 0.0, 0.0, 1.0), ("darbuka-ka", 0.0, -0.12, 0.44), ("darbuka-tek", 0.0, 0.0, 0.83), ("riq-tak", 0.0, 0.1, 0.77),
+        ("darbuka-dum", 0.0, 0.0, 1.0), ("darbuka-ka", 0.0, -0.12, 0.44), ("darbuka-tek-medium", 0.0, 0.0, 0.83), ("riq-tak", 0.0, 0.1, 0.77),
         ("riq-dum", 0.0, -0.08, 0.71), ("bendir-dum", 0.0, 0.2, 0.88), ("axatse-ti", 0.0, -0.21, 0.39), ("darbuka-dum-soft", 0.0, 0.18, 0.89),
-        ("riq-jingles-soft", 0.0, -0.2, 0.31), ("darbuka-tek-strong", 0.0, 0.12, 0.9), ("shekere", 0.0, -0.21, 0.51), ("darbuka-ka-strong", 0.0, -0.08, 0.92),
+        ("riq-jingles-soft", 0.0, -0.2, 0.31), ("darbuka-tek-strong", 0.0, 0.12, 0.9), ("shekere-medium", 0.0, -0.21, 0.51), ("darbuka-ka-strong", 0.0, -0.08, 0.92),
         ("riq-tak-strong", 0.0, -0.2, 0.93), ("riq-jingles-strong", 0.0, 0.23, 0.65), ("bendir-edge", 0.0, -0.28, 0.95), ("daf", 0.0, 0.18, 0.47),
     ] },
     Kit { name: "Bendir and daf", low_pass: 18250.0, pads: [
         ("bendir-dum", 0.0, 0.0, 1.0), ("bendir-edge", 0.0, -0.12, 0.49), ("daf", 0.0, 0.0, 0.93), ("riq-tak", 0.0, 0.1, 0.86),
         ("riq-dum", 0.0, -0.08, 0.79), ("darbuka-dum", 0.0, 0.2, 0.98), ("axatse-ti", 0.0, -0.21, 0.43), ("bendir-dum-soft", 0.0, 0.18, 0.99),
-        ("riq-jingles-soft", 0.0, -0.2, 0.35), ("bendir-edge-strong", 0.0, 0.12, 1.0), ("shekere", 0.0, -0.21, 0.57), ("darbuka-tek", 0.0, -0.08, 1.0),
+        ("riq-jingles-soft", 0.0, -0.2, 0.35), ("bendir-edge-strong", 0.0, 0.12, 1.0), ("shekere-medium", 0.0, -0.21, 0.57), ("darbuka-tek-medium", 0.0, -0.08, 1.0),
         ("darbuka-ka", 0.0, -0.2, 1.0), ("riq-jingles-strong", 0.0, 0.23, 0.72), ("daf-strong", 0.0, -0.28, 1.0), ("slit", 0.0, 0.18, 0.52),
     ] },
     Kit { name: "Tabla pair", low_pass: 18500.0, pads: [
@@ -335,20 +335,20 @@ priv const KITS: [Kit; 24] = [
     ] },
     Kit { name: "Gankogui and axatse", low_pass: 18750.0, pads: [
         ("kpanlogo", 0.0, 0.0, 1.0), ("slit", 0.0, -0.12, 0.49), ("gankogui-high", 0.0, 0.0, 0.93), ("gankogui-low", 0.0, 0.1, 0.86),
-        ("axatse-pa", 0.0, -0.08, 0.79), ("dunun", 0.0, 0.2, 0.98), ("axatse-ti", 0.0, -0.21, 0.43), ("djembe-bass", 0.0, 0.18, 0.99),
-        ("axatse-pa-soft", 0.0, -0.2, 0.35), ("djembe-tone", 0.0, 0.12, 1.0), ("shekere", 0.0, -0.21, 0.57), ("djembe-slap", 0.0, -0.08, 1.0),
+        ("axatse-pa", 0.0, -0.08, 0.79), ("dunun-medium", 0.0, 0.2, 0.98), ("axatse-ti", 0.0, -0.21, 0.43), ("djembe-bass-medium", 0.0, 0.18, 0.99),
+        ("axatse-pa-soft", 0.0, -0.2, 0.35), ("djembe-tone", 0.0, 0.12, 1.0), ("shekere-medium", 0.0, -0.21, 0.57), ("djembe-slap-medium", 0.0, -0.08, 1.0),
         ("kpanlogo-strong", 0.0, -0.2, 1.0), ("agogo-big", 0.0, 0.23, 0.72), ("agogo-small", 0.0, -0.28, 1.0), ("campana", 0.0, 0.18, 0.52),
     ] },
     Kit { name: "Agogô and caxixi", low_pass: 19000.0, pads: [
         ("conga-bass", 0.0, 0.0, 1.0), ("claves-rose", 0.0, -0.12, 0.49), ("agogo-big", 0.0, 0.0, 0.93), ("agogo-small", 0.0, 0.1, 0.86),
         ("claves-hollow", 0.0, -0.08, 0.79), ("hembra", 0.0, 0.2, 0.98), ("caxixi", 0.0, -0.21, 0.43), ("conga-open", 0.0, 0.18, 0.99),
-        ("axatse-pa-soft", 0.0, -0.2, 0.35), ("conga-mute", 0.0, 0.12, 1.0), ("shekere", 0.0, -0.21, 0.57), ("bongo-tap", 0.0, -0.08, 1.0),
+        ("axatse-pa-soft", 0.0, -0.2, 0.35), ("conga-mute", 0.0, 0.12, 1.0), ("shekere-medium", 0.0, -0.21, 0.57), ("bongo-tap", 0.0, -0.08, 1.0),
         ("conga-slap", 0.0, -0.2, 1.0), ("campana", 0.0, 0.23, 0.72), ("macho", 0.0, -0.28, 1.0), ("slit", 0.0, 0.18, 0.52),
     ] },
     Kit { name: "Claves and wood", low_pass: 19250.0, pads: [
         ("conga-bass", 0.0, 0.0, 1.0), ("claves-rose", 0.0, -0.12, 0.49), ("claves-hollow", 0.0, 0.0, 0.93), ("slit", 0.0, 0.1, 0.86),
         ("conga-mute", 0.0, -0.08, 0.79), ("hembra", 0.0, 0.2, 0.98), ("axatse-ti", 0.0, -0.21, 0.43), ("conga-open", 0.0, 0.18, 0.99),
-        ("caxixi-soft", 0.0, -0.2, 0.35), ("macho", 0.0, 0.12, 1.0), ("shekere", 0.0, -0.21, 0.57), ("bongo-tap", 0.0, -0.08, 1.0),
+        ("caxixi-soft", 0.0, -0.2, 0.35), ("macho", 0.0, 0.12, 1.0), ("shekere-medium", 0.0, -0.21, 0.57), ("bongo-tap", 0.0, -0.08, 1.0),
         ("conga-slap", 0.0, -0.2, 1.0), ("agogo-big", 0.0, 0.23, 0.72), ("agogo-small", 0.0, -0.28, 1.0), ("campana", 0.0, 0.18, 0.52),
     ] },
 ]

@@ -1,0 +1,147 @@
+/// Additive free reeds. Each register admits air to one or more ranks.
+namespace synth
+
+priv const REEDBOX_VOICES: u64 = 16
+
+// Bass, middle, sharp middle, treble. Harmonica and melodica have one tongue.
+priv const REEDBOX_RANKS: [[f32; 4]; 10] = [
+    [0.0, 1.0, 0.0, 0.0], [0.0, 0.76, 0.65, 0.0], [0.68, 0.73, 0.0, 0.0],
+    [0.78, 0.0, 0.0, 0.63], [1.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 1.0],
+    [0.0, 0.67, 0.59, 0.45], [0.48, 0.61, 0.48, 0.41],
+    [0.0, 1.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0],
+]
+
+@derive(Copy)
+struct Reed {
+    phase: f64 = 0.0
+    step: f64 = 0.0
+    partials: [f32; 7] = [0.0; 7]
+}
+
+@derive(Copy)
+struct ReedKey {
+    register: u64 = 0
+    reeds: [Reed; 4] = [Reed {}; 4]
+    amp: Rates = Rates { attack: 1.0, decay: 0.0, release: 0.0 }
+    gain: Line = Line {}
+    stroke: f64 = 0.0
+    click: f32 = 0.0
+    air: f32 = 0.0
+    last: f32 = 0.0
+    random: u64 = 0
+}
+
+struct Reedbox {
+    voices: Vec<ReedKey>
+    rate: f64
+    click_fall: f32
+}
+
+fn Reedbox.new(rate: f64) -> Reedbox {
+    Reedbox { rate, voices: Vec.filled(2 * REEDBOX_VOICES, ReedKey {}), click_fall: fall(0.025 * rate).to_f32() }
+}
+
+fn Reedbox.start(mut box: Reedbox, slot: u64, n: Note, v: Values) {
+    let key = ReedKey {
+        register: v.target(catalog.REEDBOX_REGISTER).to_u64()
+        random: audio.hash_event_seed(NOISE_SEED, 123, n.pitch)
+        click: 0.72 * v.now(catalog.REEDBOX_CLICK).to_f32()
+    }
+    // Give a pair a little head start so the same note also speaks in unison.
+    key.reeds[2].phase = 0.18
+    let air = reedbox_aim(mut key, n, v, box.rate, true)
+    let attack = v.target(catalog.REEDBOX_ATTACK) * (1.0 + 3.0 * (1.0 - air))
+    key.amp = Rates.new(attack, 1.0, v.target(catalog.REEDBOX_RELEASE), box.rate)
+    box.voices[slot] = key
+}
+
+fn Reedbox.tick(mut box: Reedbox, mut notes: Notes, mut v: Values) {
+    for slot in 0..box.voices.len() {
+        let n = notes.slots[slot]
+        if !n.used { continue }
+        v.enter(REEDBOX, n.pitch, notes.ages[slot])
+        let air = reedbox_aim(mut box.voices[slot], n, v, box.rate, false)
+        notes.slots[slot].gain = air * v.now(catalog.REEDBOX_LEVEL)
+        v.leave()
+    }
+}
+
+// A free reed interrupts the air once each cycle. Its asymmetry supplies the even
+// harmonics. More pressure sharpens the pulse, and cupped hands muffle the top.
+priv fn reedbox_aim(mut key: ReedKey, n: Note, v: Values, rate: f64, jump: bool) -> f64 {
+    let wheels = if n.live { v.wheels } else { v.written }
+    let wheel = v.target(catalog.REEDBOX_WHEEL)
+    let force = std.f64.min(1.0, wheels.pressed[2] + if wheel == 1.0 { wheels.depth } else { 0.0 })
+    let base = n.target_gain(v.now(catalog.REEDBOX_VELOCITY), v.now(catalog.REEDBOX_BELLOWS))
+    let air = base + (1.0 - base) * force
+    if !jump { key.stroke = std.f64.fract(key.stroke + v.beat_rate * v.target(catalog.REEDBOX_SPEED) * TICK.to_f64() / rate) }
+    let shake = v.now(catalog.REEDBOX_SHAKE)
+    if shake > 0.0 { air *= 1.0 - 0.5 * shake * (1.0 - std.f64.cos(std.f64.TAU * key.stroke)) }
+    let hands = v.now(catalog.REEDBOX_HANDS)
+    if wheel == 2.0 { hands += (1.0 - hands) * wheels.depth }
+    let bend = if wheel == 0.0 { wheels.offset } else { 2.0 * wheels.bend }
+    let dip = v.now(catalog.REEDBOX_DIP) + if wheel == 3.0 { 2.0 * wheels.depth } else { 0.0 }
+    let pitch = 440.0 * std.f64.exp2((n.place + bend - dip - 69.0) / 12.0) / rate
+    let detune = std.f64.exp2(v.now(catalog.REEDBOX_BEATING) / 1200.0)
+    let steps = [0.5 * pitch, pitch, pitch * detune, 2.0 * pitch]
+    let colour = (v.now(catalog.REEDBOX_BRIGHT) * (0.3 + 0.7 * air) * (0.16 + 0.84 * hands)).to_f32()
+    let shape = match key.register {
+        8 => [0.82f32, 0.69, 0.38, 0.50, 0.18, 0.22]
+        9 => [0.30f32, 0.91, 0.10, 0.38, 0.07, 0.20]
+        _ => [0.62f32, 0.75, 0.29, 0.44, 0.22, 0.24]
+    }
+    for i in 0..4u64 {
+        let level = REEDBOX_RANKS[key.register][i]
+        if level == 0.0 { continue }
+        key.reeds[i].step = steps[i]
+        for h in 0..7u64 {
+            // Fade a harmonic out from 40% of the rate to Nyquist.
+            let keep = std.f64.clamp(5.0 - 10.0 * steps[i] * (h + 1).to_f64(), 0.0, 1.0)
+            let weight = if h == 0 { 1.0f32 } else { shape[h - 1] * colour * if h < 3 { 1.0 } else { colour } }
+            key.reeds[i].partials[h] = level * weight * keep.to_f32()
+        }
+    }
+    key.air = 0.048 * v.now(catalog.REEDBOX_AIR).to_f32()
+    let gain = (0.08 + 0.92 * air) * (0.8 + 0.2 * hands) * v.now(catalog.REEDBOX_LEVEL)
+    key.gain.aim(gain.to_f32(), TICK.to_f32(), jump)
+    air
+}
+
+@inline
+priv fn reedbox_sample(mut r: Reed) -> f32 {
+    let angle = r.phase.to_f32()
+    r.phase = std.f64.fract(r.phase + r.step)
+    // sin((h+1)x) = 2 cos(x) sin(hx) - sin((h-1)x).
+    let twice = 2.0 * audio.fast_sin01(angle + 0.25)
+    let previous = 0.0f32
+    let current = audio.fast_sin01(angle)
+    let sum = 0.0f32
+    for weight in r.partials {
+        sum += current * weight
+        let next = twice * current - previous
+        previous = current
+        current = next
+    }
+    sum
+}
+
+fn Reedbox.render(mut box: Reedbox, mut notes: Notes, at: u64, mut left: [f32], mut right: [f32]) {
+    for slot in 0..box.voices.len() {
+        if !notes.slots[slot].used { continue }
+        let key = box.voices[slot]
+        let n = notes.slots[slot]
+        for k in 0..left.len() {
+            let noise = audio.rng_bipolar(mut key.random)
+            let sum = (noise - key.last) * (key.air + key.click)
+            key.last = noise
+            key.click *= box.click_fall
+            for reed in mut key.reeds { if reed.step > 0.0 { sum += reedbox_sample(mut reed) } }
+            let x = sum * key.gain.at(at + k) * n.step(key.amp, 1.0, notes.fade_step).to_f32()
+            left[k] += x
+            right[k] += x
+            if !n.used { break }
+        }
+        notes.slots[slot] = n
+        box.voices[slot] = key
+    }
+}

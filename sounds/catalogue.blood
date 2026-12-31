@@ -1,8 +1,8 @@
 /// Every entry. Ids are permanent: add new ones, but never rename or reuse one.
 namespace sounds
 
-/// The whole library: one-shots by category, loops by set, then the one-shots for the drum kits.
-pub const SOUNDS: [Sound; 242] = [
+/// The whole library: one-shots by category, loops by set, then further one-shots.
+pub const SOUNDS: [Sound; 443] = [
     Sound { id: "kick-round", name: "Round Kick", category: .Kick, tags: "deep soft warm", stereo: false, recipe: .Shot(.KickRound) },
     Sound { id: "kick-punch", name: "Punch Kick", category: .Kick, tags: "house club solid", stereo: false, recipe: .Shot(.KickPunch) },
     Sound { id: "kick-dust", name: "Dusty Kick", category: .Kick, tags: "lofi hiphop vintage", stereo: false, recipe: .Shot(.KickDust) },
@@ -198,6 +198,315 @@ pub const SOUNDS: [Sound; 242] = [
     Sound { id: "maracas", name: "Maracas", category: .Percussion, tags: "shaker short hand latin", stereo: false, recipe: .Shot(.Maracas) },
     Sound { id: "hand-drum", name: "Hand Drum", category: .Tom, tags: "deep skin wood", stereo: false, recipe: .Shot(.HandDrum) },
     Sound { id: "guiro", name: "Guiro", category: .Percussion, tags: "scrape wood latin", stereo: false, recipe: .Shot(.Guiro) },
+    Sound { id: "anchor-kick", name: "Anchor Kick", category: .Kick, tags: "sub heavy slow", stereo: false, recipe: .Shot(.AnchorKick) },
+    Sound { id: "cellar-kick", name: "Cellar Kick", category: .Kick, tags: "deep growl bass", stereo: false, recipe: .Shot(.CellarKick) },
+    Sound { id: "quake-kick", name: "Quake Kick", category: .Kick, tags: "trap falling long", stereo: false, recipe: .Shot(.QuakeKick) },
+    Sound { id: "dub-kick", name: "Dub Kick", category: .Kick, tags: "deep soft reggae", stereo: false, recipe: .Shot(.DubKick) },
+    Sound { id: "tunnel-kick", name: "Tunnel Kick", category: .Kick, tags: "techno rolling club", stereo: false, recipe: .Shot(.TunnelKick) },
+    Sound { id: "throb-kick", name: "Throb Kick", category: .Kick, tags: "bass warm", stereo: false, recipe: .Shot(.ThrobKick) },
+    Sound { id: "boomer-kick", name: "Boomer Kick", category: .Kick, tags: "long hard dance", stereo: false, recipe: .Shot(.BoomerKick) },
+    Sound { id: "plunge-kick", name: "Plunge Kick", category: .Kick, tags: "pitch dive synth", stereo: false, recipe: .Shot(.PlungeKick) },
+    Sound { id: "wool-kick", name: "Wool Kick", category: .Kick, tags: "soft jazz mellow", stereo: false, recipe: .Shot(.WoolKick) },
+    Sound { id: "canvas-kick", name: "Canvas Kick", category: .Kick, tags: "muted warm skin", stereo: false, recipe: .Shot(.CanvasKick) },
+    Sound { id: "leather-kick", name: "Leather Kick", category: .Kick, tags: "rock beater", stereo: false, recipe: .Shot(.LeatherKick) },
+    Sound { id: "mallet-kick", name: "Mallet Kick", category: .Kick, tags: "wood acoustic", stereo: false, recipe: .Shot(.MalletKick) },
+    Sound { id: "stomp-kick", name: "Stomp Kick", category: .Kick, tags: "heavy foot", stereo: false, recipe: .Shot(.StompKick) },
+    Sound { id: "brick-kick", name: "Brick Kick", category: .Kick, tags: "distorted techno", stereo: false, recipe: .Shot(.BrickKick) },
+    Sound { id: "gravel-kick", name: "Gravel Kick", category: .Kick, tags: "dirty rough", stereo: false, recipe: .Shot(.GravelKick) },
+    Sound { id: "fuzz-kick", name: "Fuzz Kick", category: .Kick, tags: "hard bass grit", stereo: false, recipe: .Shot(.FuzzKick) },
+    Sound { id: "pulse-kick", name: "Pulse Kick", category: .Kick, tags: "clean dance", stereo: false, recipe: .Shot(.PulseKick) },
+    Sound { id: "pop-kick", name: "Pop Kick", category: .Kick, tags: "small bright", stereo: false, recipe: .Shot(.PopKick) },
+    Sound { id: "skip-kick", name: "Skip Kick", category: .Kick, tags: "garage short", stereo: false, recipe: .Shot(.SkipKick) },
+    Sound { id: "zip-kick", name: "Zip Kick", category: .Kick, tags: "fast hard", stereo: false, recipe: .Shot(.ZipKick) },
+    Sound { id: "puff-kick", name: "Puff Kick", category: .Kick, tags: "soft short", stereo: false, recipe: .Shot(.PuffKick) },
+    Sound { id: "pin-kick", name: "Pin Kick", category: .Kick, tags: "tiny click minimal", stereo: false, recipe: .Shot(.PinKick) },
+    Sound { id: "spring-kick", name: "Spring Kick", category: .Kick, tags: "bouncy synth", stereo: false, recipe: .Shot(.SpringKick) },
+    Sound { id: "laser-kick", name: "Laser Kick", category: .Kick, tags: "electro pitch", stereo: false, recipe: .Shot(.LaserKick) },
+    Sound { id: "dart-kick", name: "Dart Kick", category: .Kick, tags: "breaks snap", stereo: false, recipe: .Shot(.DartKick) },
+    Sound { id: "floor-kick", name: "Floor Kick", category: .Kick, tags: "club house", stereo: false, recipe: .Shot(.FloorKick) },
+    Sound { id: "dome-kick", name: "Dome Kick", category: .Kick, tags: "full resonant", stereo: false, recipe: .Shot(.DomeKick) },
+    Sound { id: "fist-kick", name: "Fist Kick", category: .Kick, tags: "punch mid", stereo: false, recipe: .Shot(.FistKick) },
+    Sound { id: "paper-kick", name: "Paper Kick", category: .Kick, tags: "thin high", stereo: false, recipe: .Shot(.PaperKick) },
+    Sound { id: "piston-kick", name: "Piston Kick", category: .Kick, tags: "industrial drive", stereo: false, recipe: .Shot(.PistonKick) },
+    Sound { id: "barrel-snare", name: "Barrel Snare", category: .Snare, tags: "low heavy", stereo: false, recipe: .Shot(.BarrelSnare) },
+    Sound { id: "chest-snare", name: "Chest Snare", category: .Snare, tags: "deep backbeat", stereo: false, recipe: .Shot(.ChestSnare) },
+    Sound { id: "oak-snare", name: "Oak Snare", category: .Snare, tags: "wood body", stereo: false, recipe: .Shot(.OakSnare) },
+    Sound { id: "piccolo-snare", name: "Piccolo Snare", category: .Snare, tags: "high bright", stereo: false, recipe: .Shot(.PiccoloSnare) },
+    Sound { id: "march-snare", name: "March Snare", category: .Snare, tags: "parade ring", stereo: false, recipe: .Shot(.MarchSnare) },
+    Sound { id: "wire-snare", name: "Wire Snare", category: .Snare, tags: "rattle long", stereo: false, recipe: .Shot(.WireSnare) },
+    Sound { id: "stone-snare", name: "Stone Snare", category: .Snare, tags: "hard rock", stereo: false, recipe: .Shot(.StoneSnare) },
+    Sound { id: "rope-snare", name: "Rope Snare", category: .Snare, tags: "loose dry", stereo: false, recipe: .Shot(.RopeSnare) },
+    Sound { id: "ghost-snare", name: "Ghost Snare", category: .Snare, tags: "muted tick", stereo: false, recipe: .Shot(.GhostSnare) },
+    Sound { id: "sand-snare", name: "Sand Snare", category: .Snare, tags: "brush soft", stereo: false, recipe: .Shot(.SandSnare) },
+    Sound { id: "silk-snare", name: "Silk Snare", category: .Snare, tags: "airy brush", stereo: false, recipe: .Shot(.SilkSnare) },
+    Sound { id: "tape-snare", name: "Tape Snare", category: .Snare, tags: "vintage narrow", stereo: false, recipe: .Shot(.TapeSnare) },
+    Sound { id: "box-snare", name: "Box Snare", category: .Snare, tags: "lofi dull", stereo: false, recipe: .Shot(.BoxSnare) },
+    Sound { id: "whip-snare", name: "Whip Snare", category: .Snare, tags: "bright snap", stereo: false, recipe: .Shot(.WhipSnare) },
+    Sound { id: "cut-snare", name: "Cut Snare", category: .Snare, tags: "breaks short", stereo: false, recipe: .Shot(.CutSnare) },
+    Sound { id: "edge-snare", name: "Edge Snare", category: .Snare, tags: "tight rim", stereo: false, recipe: .Shot(.EdgeSnare) },
+    Sound { id: "arena-snare", name: "Arena Snare", category: .Snare, tags: "rock long", stereo: false, recipe: .Shot(.ArenaSnare) },
+    Sound { id: "hiss-snare", name: "Hiss Snare", category: .Snare, tags: "electro white", stereo: false, recipe: .Shot(.HissSnare) },
+    Sound { id: "can-snare", name: "Can Snare", category: .Snare, tags: "metal ringing", stereo: false, recipe: .Shot(.CanSnare) },
+    Sound { id: "punchy-snare", name: "Punchy Snare", category: .Snare, tags: "club layered", stereo: false, recipe: .Shot(.PunchySnare) },
+    Sound { id: "palm-clap", name: "Palm Clap", category: .Clap, tags: "dry hands", stereo: true, recipe: .Shot(.PalmClap) },
+    Sound { id: "flick-clap", name: "Flick Clap", category: .Clap, tags: "snappy high", stereo: true, recipe: .Shot(.FlickClap) },
+    Sound { id: "crowd-clap", name: "Crowd Clap", category: .Clap, tags: "many wide", stereo: true, recipe: .Shot(.CrowdClap) },
+    Sound { id: "duo-clap", name: "Duo Clap", category: .Clap, tags: "double hollow", stereo: true, recipe: .Shot(.DuoClap) },
+    Sound { id: "studio-clap", name: "Studio Clap", category: .Clap, tags: "pop clean", stereo: true, recipe: .Shot(.StudioClap) },
+    Sound { id: "hall-clap", name: "Hall Clap", category: .Clap, tags: "large dark", stereo: true, recipe: .Shot(.HallClap) },
+    Sound { id: "smack-clap", name: "Smack Clap", category: .Clap, tags: "sharp single", stereo: true, recipe: .Shot(.SmackClap) },
+    Sound { id: "flam-clap", name: "Flam Clap", category: .Clap, tags: "staggered wide", stereo: true, recipe: .Shot(.FlamClap) },
+    Sound { id: "cup-clap", name: "Cup Clap", category: .Clap, tags: "low hollow", stereo: true, recipe: .Shot(.CupClap) },
+    Sound { id: "spray-clap", name: "Spray Clap", category: .Clap, tags: "air bright", stereo: true, recipe: .Shot(.SprayClap) },
+    Sound { id: "needle-hat", name: "Needle Hat", category: .Hat, tags: "cymbal closed tiny", stereo: false, recipe: .Shot(.NeedleHat) },
+    Sound { id: "tin-hat", name: "Tin Hat", category: .Hat, tags: "cymbal closed metal", stereo: false, recipe: .Shot(.TinHat) },
+    Sound { id: "steam-hat", name: "Steam Hat", category: .Hat, tags: "cymbal half open hiss", stereo: true, recipe: .Shot(.SteamHat) },
+    Sound { id: "velvet-hat", name: "Velvet Hat", category: .Hat, tags: "cymbal soft dark", stereo: false, recipe: .Shot(.VelvetHat) },
+    Sound { id: "chick-hat", name: "Chick Hat", category: .Hat, tags: "cymbal pedal crisp", stereo: false, recipe: .Shot(.ChickHat) },
+    Sound { id: "frost-hat", name: "Frost Hat", category: .Hat, tags: "cymbal open bright", stereo: true, recipe: .Shot(.FrostHat) },
+    Sound { id: "loose-hat", name: "Loose Hat", category: .Hat, tags: "cymbal slosh open", stereo: true, recipe: .Shot(.LooseHat) },
+    Sound { id: "muted-hat", name: "Muted Hat", category: .Hat, tags: "cymbal foot closed", stereo: false, recipe: .Shot(.MutedHat) },
+    Sound { id: "grain-hat", name: "Grain Hat", category: .Hat, tags: "cymbal rough vintage", stereo: false, recipe: .Shot(.GrainHat) },
+    Sound { id: "bead-hat", name: "Bead Hat", category: .Hat, tags: "cymbal closed high", stereo: false, recipe: .Shot(.BeadHat) },
+    Sound { id: "chatter-hat", name: "Chatter Hat", category: .Hat, tags: "cymbal half open", stereo: true, recipe: .Shot(.ChatterHat) },
+    Sound { id: "trash-hat", name: "Trash Hat", category: .Hat, tags: "cymbal open gritty", stereo: true, recipe: .Shot(.TrashHat) },
+    Sound { id: "silvery-hat", name: "Silvery Hat", category: .Hat, tags: "cymbal long bright", stereo: true, recipe: .Shot(.SilveryHat) },
+    Sound { id: "brush-hat", name: "Brush Hat", category: .Hat, tags: "cymbal soft wash", stereo: true, recipe: .Shot(.BrushHat) },
+    Sound { id: "glass-ride", name: "Glass Ride", category: .Hat, tags: "cymbal high ring", stereo: true, recipe: .Shot(.GlassRide) },
+    Sound { id: "copper-ride", name: "Copper Ride", category: .Hat, tags: "cymbal warm ring", stereo: true, recipe: .Shot(.CopperRide) },
+    Sound { id: "heavy-ride", name: "Heavy Ride", category: .Hat, tags: "cymbal low bell", stereo: true, recipe: .Shot(.HeavyRide) },
+    Sound { id: "tape-ride", name: "Tape Ride", category: .Hat, tags: "cymbal vintage dry", stereo: true, recipe: .Shot(.TapeRide) },
+    Sound { id: "tiny-splash", name: "Tiny Splash", category: .Hat, tags: "cymbal thin quick", stereo: true, recipe: .Shot(.TinySplash) },
+    Sound { id: "fast-splash", name: "Fast Splash", category: .Hat, tags: "cymbal short bright", stereo: true, recipe: .Shot(.FastSplash) },
+    Sound { id: "white-crash", name: "White Crash", category: .Hat, tags: "cymbal bright wash", stereo: true, recipe: .Shot(.WhiteCrash) },
+    Sound { id: "rust-crash", name: "Rust Crash", category: .Hat, tags: "cymbal trash gritty", stereo: true, recipe: .Shot(.RustCrash) },
+    Sound { id: "wide-crash", name: "Wide Crash", category: .Hat, tags: "cymbal big wash", stereo: true, recipe: .Shot(.WideCrash) },
+    Sound { id: "fog-crash", name: "Fog Crash", category: .Hat, tags: "cymbal soft dark", stereo: true, recipe: .Shot(.FogCrash) },
+    Sound { id: "thin-crash", name: "Thin Crash", category: .Hat, tags: "cymbal light shimmer", stereo: true, recipe: .Shot(.ThinCrash) },
+    Sound { id: "djembe-bass", name: "Djembe Bass", category: .Percussion, tags: "skin west africa hand", stereo: false, recipe: .Shot(.DjembeBass) },
+    Sound { id: "djembe-slap", name: "Djembe Slap", category: .Percussion, tags: "skin west africa hand", stereo: false, recipe: .Shot(.DjembeSlap) },
+    Sound { id: "squeeze-drum", name: "Squeeze Drum", category: .Percussion, tags: "skin pitch west africa", stereo: false, recipe: .Shot(.SqueezeDrum) },
+    Sound { id: "dunun", name: "Dunun", category: .Percussion, tags: "skin low west africa", stereo: false, recipe: .Shot(.Dunun) },
+    Sound { id: "bata", name: "Bata", category: .Percussion, tags: "skin hand cuba", stereo: false, recipe: .Shot(.Bata) },
+    Sound { id: "surdo", name: "Surdo", category: .Percussion, tags: "low brazil samba", stereo: false, recipe: .Shot(.Surdo) },
+    Sound { id: "repinique", name: "Repinique", category: .Percussion, tags: "high brazil samba", stereo: false, recipe: .Shot(.Repinique) },
+    Sound { id: "pandeiro-tap", name: "Pandeiro Tap", category: .Percussion, tags: "hand brazil jingle", stereo: false, recipe: .Shot(.PandeiroTap) },
+    Sound { id: "cajon-bass", name: "Cajon Bass", category: .Percussion, tags: "wood peru box", stereo: false, recipe: .Shot(.CajonBass) },
+    Sound { id: "cajon-slap", name: "Cajon Slap", category: .Percussion, tags: "wood peru box", stereo: false, recipe: .Shot(.CajonSlap) },
+    Sound { id: "bombo", name: "Bombo", category: .Percussion, tags: "low argentina skin", stereo: false, recipe: .Shot(.Bombo) },
+    Sound { id: "tabla-dayan", name: "Tabla Dayan", category: .Percussion, tags: "india skin ringing", stereo: false, recipe: .Shot(.TablaDayan) },
+    Sound { id: "tabla-bayan", name: "Tabla Bayan", category: .Percussion, tags: "india skin bend", stereo: false, recipe: .Shot(.TablaBayan) },
+    Sound { id: "dhol", name: "Dhol", category: .Percussion, tags: "punjab stick drum", stereo: false, recipe: .Shot(.Dhol) },
+    Sound { id: "darbuka-doum", name: "Darbuka Doum", category: .Percussion, tags: "low goblet skin", stereo: false, recipe: .Shot(.DarbukaDoum) },
+    Sound { id: "darbuka-tek", name: "Darbuka Tek", category: .Percussion, tags: "high goblet skin", stereo: false, recipe: .Shot(.DarbukaTek) },
+    Sound { id: "bendir", name: "Bendir", category: .Percussion, tags: "frame north africa", stereo: false, recipe: .Shot(.Bendir) },
+    Sound { id: "bodhran", name: "Bodhran", category: .Percussion, tags: "frame ireland hand", stereo: false, recipe: .Shot(.Bodhran) },
+    Sound { id: "taiko", name: "Taiko", category: .Percussion, tags: "large japan skin", stereo: false, recipe: .Shot(.Taiko) },
+    Sound { id: "tsuzumi", name: "Tsuzumi", category: .Percussion, tags: "japan pitch hand", stereo: false, recipe: .Shot(.Tsuzumi) },
+    Sound { id: "kendang", name: "Kendang", category: .Percussion, tags: "indonesia hand drum", stereo: false, recipe: .Shot(.Kendang) },
+    Sound { id: "slit-drum", name: "Slit Drum", category: .Percussion, tags: "wood hollow", stereo: false, recipe: .Shot(.SlitDrum) },
+    Sound { id: "bamboo-tap", name: "Bamboo Tap", category: .Percussion, tags: "wood bright", stereo: false, recipe: .Shot(.BambooTap) },
+    Sound { id: "temple-block", name: "Temple Block", category: .Percussion, tags: "wood hollow", stereo: false, recipe: .Shot(.TempleBlock) },
+    Sound { id: "castanet", name: "Castanet", category: .Percussion, tags: "wood spain click", stereo: false, recipe: .Shot(.Castanet) },
+    Sound { id: "cowbell", name: "Cowbell", category: .Percussion, tags: "metal latin", stereo: false, recipe: .Shot(.Cowbell) },
+    Sound { id: "gankoqui", name: "Gankoqui", category: .Percussion, tags: "metal bell ghana", stereo: false, recipe: .Shot(.Gankoqui) },
+    Sound { id: "bonang", name: "Bonang", category: .Percussion, tags: "indonesia gong metal", stereo: false, recipe: .Shot(.Bonang) },
+    Sound { id: "gong", name: "Gong", category: .Percussion, tags: "metal deep", stereo: false, recipe: .Shot(.Gong) },
+    Sound { id: "finger-cymbal", name: "Finger Cymbal", category: .Percussion, tags: "metal bell bright", stereo: false, recipe: .Shot(.FingerCymbal) },
+    Sound { id: "thunder-impact", name: "Thunder Impact", category: .Impact, tags: "low rumble", stereo: true, recipe: .Shot(.ThunderImpact) },
+    Sound { id: "thunder-swell", name: "Thunder Swell", category: .Riser, tags: "reverse sweep low rumble", stereo: true, recipe: .Shot(.ThunderSwell) },
+    Sound { id: "blast-impact", name: "Blast Impact", category: .Impact, tags: "big noise", stereo: true, recipe: .Shot(.BlastImpact) },
+    Sound { id: "blast-swell", name: "Blast Swell", category: .Riser, tags: "reverse sweep big noise", stereo: true, recipe: .Shot(.BlastSwell) },
+    Sound { id: "anvil-impact", name: "Anvil Impact", category: .Impact, tags: "steel bright", stereo: true, recipe: .Shot(.AnvilImpact) },
+    Sound { id: "anvil-swell", name: "Anvil Swell", category: .Riser, tags: "reverse sweep steel bright", stereo: true, recipe: .Shot(.AnvilSwell) },
+    Sound { id: "door-impact", name: "Door Impact", category: .Impact, tags: "slam wood", stereo: true, recipe: .Shot(.DoorImpact) },
+    Sound { id: "door-swell", name: "Door Swell", category: .Riser, tags: "reverse sweep slam wood", stereo: true, recipe: .Shot(.DoorSwell) },
+    Sound { id: "cavern-impact", name: "Cavern Impact", category: .Impact, tags: "dark stone", stereo: true, recipe: .Shot(.CavernImpact) },
+    Sound { id: "cavern-swell", name: "Cavern Swell", category: .Riser, tags: "reverse sweep dark stone", stereo: true, recipe: .Shot(.CavernSwell) },
+    Sound { id: "shatter-impact", name: "Shatter Impact", category: .Impact, tags: "glass high", stereo: true, recipe: .Shot(.ShatterImpact) },
+    Sound { id: "shatter-swell", name: "Shatter Swell", category: .Riser, tags: "reverse sweep glass high", stereo: true, recipe: .Shot(.ShatterSwell) },
+    Sound { id: "drop-impact", name: "Drop Impact", category: .Impact, tags: "fall sub", stereo: true, recipe: .Shot(.DropImpact) },
+    Sound { id: "drop-swell", name: "Drop Swell", category: .Riser, tags: "reverse sweep fall sub", stereo: true, recipe: .Shot(.DropSwell) },
+    Sound { id: "pipes-impact", name: "Pipes Impact", category: .Impact, tags: "metal factory", stereo: true, recipe: .Shot(.PipesImpact) },
+    Sound { id: "pipes-swell", name: "Pipes Swell", category: .Riser, tags: "reverse sweep metal factory", stereo: true, recipe: .Shot(.PipesSwell) },
+    Sound { id: "whack-impact", name: "Whack Impact", category: .Impact, tags: "fast crack", stereo: true, recipe: .Shot(.WhackImpact) },
+    Sound { id: "whack-swell", name: "Whack Swell", category: .Riser, tags: "reverse sweep fast crack", stereo: true, recipe: .Shot(.WhackSwell) },
+    Sound { id: "crush-impact", name: "Crush Impact", category: .Impact, tags: "distorted mid", stereo: true, recipe: .Shot(.CrushImpact) },
+    Sound { id: "crush-swell", name: "Crush Swell", category: .Riser, tags: "reverse sweep distorted mid", stereo: true, recipe: .Shot(.CrushSwell) },
+    Sound { id: "switch-click", name: "Switch Click", category: .Percussion, tags: "noise plastic", stereo: true, recipe: .Shot(.SwitchClick) },
+    Sound { id: "key-click", name: "Key Click", category: .Percussion, tags: "noise keyboard", stereo: true, recipe: .Shot(.KeyClick) },
+    Sound { id: "latch", name: "Latch", category: .Percussion, tags: "noise door metal", stereo: true, recipe: .Shot(.Latch) },
+    Sound { id: "clock-tick", name: "Clock Tick", category: .Percussion, tags: "noise tick", stereo: true, recipe: .Shot(.ClockTick) },
+    Sound { id: "vinyl-pop", name: "Vinyl Pop", category: .Percussion, tags: "noise record", stereo: true, recipe: .Shot(.VinylPop) },
+    Sound { id: "vinyl-crackle", name: "Vinyl Crackle", category: .Percussion, tags: "noise record dust", stereo: true, recipe: .Shot(.VinylCrackle) },
+    Sound { id: "paper-tear", name: "Paper Tear", category: .Percussion, tags: "noise scrape", stereo: true, recipe: .Shot(.PaperTear) },
+    Sound { id: "fabric-rustle", name: "Fabric Rustle", category: .Percussion, tags: "noise cloth", stereo: true, recipe: .Shot(.FabricRustle) },
+    Sound { id: "foot-scuff", name: "Foot Scuff", category: .Percussion, tags: "noise shoe floor", stereo: true, recipe: .Shot(.FootScuff) },
+    Sound { id: "room-air", name: "Room Air", category: .Percussion, tags: "noise hiss", stereo: true, recipe: .Shot(.RoomAir) },
+    Sound { id: "room-hum", name: "Room Hum", category: .Percussion, tags: "noise low", stereo: true, recipe: .Shot(.RoomHum) },
+    Sound { id: "room-vent", name: "Room Vent", category: .Percussion, tags: "noise fan wind", stereo: true, recipe: .Shot(.RoomVent) },
+    Sound { id: "breath", name: "Breath", category: .Percussion, tags: "noise soft", stereo: true, recipe: .Shot(.Breath) },
+    Sound { id: "rain-drop", name: "Rain Drop", category: .Percussion, tags: "noise water", stereo: true, recipe: .Shot(.RainDrop) },
+    Sound { id: "radio-static", name: "Radio Static", category: .Percussion, tags: "noise tuning", stereo: true, recipe: .Shot(.RadioStatic) },
+    Sound { id: "anvil", name: "Anvil", category: .Percussion, tags: "techno industrial metal clank", stereo: false, recipe: .Shot(.Anvil) },
+    Sound { id: "djembe", name: "Djembe", category: .Percussion, tags: "afro hand skin african", stereo: false, recipe: .Shot(.Djembe) },
+    Sound { id: "talking-drum", name: "Talking Drum", category: .Percussion, tags: "afro african bend squeeze", stereo: false, recipe: .Shot(.TalkingDrum) },
+    Sound { id: "shekere", name: "Shekere", category: .Percussion, tags: "afro beads shaker gourd", stereo: false, recipe: .Shot(.Shekere) },
+    Sound { id: "guitar-scratch", name: "Guitar Scratch", category: .Percussion, tags: "funk disco muted strum wah", stereo: false, recipe: .Shot(.GuitarScratch) },
+    Sound { id: "tom-great", name: "Great Drum", category: .Tom, tags: "cinematic taiko epic deep", stereo: true, recipe: .Shot(.GreatDrum) },
+    Sound { id: "bass-log", name: "Log Drum", category: .Bass, tags: "afro amapiano dancehall wooden", stereo: false, root: .Some(36), recipe: .Shot(.LogDrum) },
+    Sound { id: "riser-siren", name: "Siren Riser", category: .Riser, tags: "dancehall rave techno alarm build", stereo: true, recipe: .Shot(.RiserSiren) },
+    Sound { id: "riser-choir", name: "Choir Riser", category: .Riser, tags: "cinematic ambient voices vocal build", stereo: true, recipe: .Shot(.RiserChoir) },
+    Sound { id: "riser-roll", name: "Snare Roll", category: .Riser, tags: "disco garage drums build fill", stereo: true, recipe: .Shot(.RiserRoll) },
+    Sound { id: "impact-sub", name: "Sub Drop", category: .Impact, tags: "garage techno bass falling deep", stereo: true, recipe: .Shot(.ImpactSub) },
+    Sound { id: "impact-zap", name: "Zap", category: .Impact, tags: "dancehall synthwave laser echo", stereo: true, recipe: .Shot(.ImpactZap) },
+    Sound { id: "vox-ah", name: "Ah Chop", category: .Stab, tags: "garage voice vocal vox chop", stereo: true, root: .Some(60), recipe: .Shot(.VoxAh) },
+    Sound { id: "vox-hey", name: "Hey Chop", category: .Stab, tags: "dancehall disco voice vocal vox shout chop", stereo: true, root: .Some(60), recipe: .Shot(.VoxHey) },
+    Sound { id: "vox-choir", name: "Choir Stab", category: .Stab, tags: "chord voice vocal vox chop cinematic synthwave", stereo: true, root: .Some(48), recipe: .Shot(.VoxChoir) },
+    Sound {
+        id: "foundry-drums", name: "Foundry Drums", category: .DrumLoop, tags: "techno warehouse dark industrial driving fourfloor metal clap", stereo: true
+        timing: .Some(Loop { set: "Foundry", tempo: 132.0, beats: 8, key: "F# minor" }), recipe: .Loop(.Foundry, .Drums)
+    },
+    Sound {
+        id: "foundry-drums-calm", name: "Foundry Calm Drums", category: .DrumLoop, tags: "techno warehouse dark industrial calm fourfloor minimal rim soft", stereo: true
+        timing: .Some(Loop { set: "Foundry", tempo: 132.0, beats: 8, key: "F# minor" }), recipe: .Loop(.Foundry, .CalmDrums)
+    },
+    Sound {
+        id: "foundry-bass", name: "Foundry Bass", category: .BassLoop, tags: "techno warehouse dark industrial acid squelch resonant sequence", stereo: false, root: .Some(30)
+        timing: .Some(Loop { set: "Foundry", tempo: 132.0, beats: 16, key: "F# minor" }), recipe: .Loop(.Foundry, .Bass)
+    },
+    Sound {
+        id: "foundry-bass-calm", name: "Foundry Calm Bass", category: .BassLoop, tags: "techno warehouse dark industrial calm rumble low offbeat pulsing", stereo: false, root: .Some(30)
+        timing: .Some(Loop { set: "Foundry", tempo: 132.0, beats: 16, key: "F# minor" }), recipe: .Loop(.Foundry, .CalmBass)
+    },
+    Sound {
+        id: "foundry-chords", name: "Foundry Chords", category: .ChordLoop, tags: "techno warehouse dark industrial dub stab echo", stereo: true, root: .Some(30)
+        timing: .Some(Loop { set: "Foundry", tempo: 132.0, beats: 16, key: "F# minor" }), recipe: .Loop(.Foundry, .Chords)
+    },
+    Sound {
+        id: "foundry-texture", name: "Foundry Texture", category: .Texture, tags: "techno warehouse dark industrial drone pumping noise metal", stereo: true, root: .Some(30)
+        timing: .Some(Loop { set: "Foundry", tempo: 132.0, beats: 16, key: "F# minor" }), recipe: .Loop(.Foundry, .Texture)
+    },
+    Sound {
+        id: "stairwell-drums", name: "Stairwell Drums", category: .DrumLoop, tags: "garage ukgarage twostep shuffle swing skippy snare", stereo: true
+        timing: .Some(Loop { set: "Stairwell", tempo: 130.0, beats: 8, key: "A# minor" }), recipe: .Loop(.Stairwell, .Drums)
+    },
+    Sound {
+        id: "stairwell-drums-calm", name: "Stairwell Calm Drums", category: .DrumLoop, tags: "garage ukgarage twostep shuffle calm swing rim sparse soft", stereo: true
+        timing: .Some(Loop { set: "Stairwell", tempo: 130.0, beats: 8, key: "A# minor" }), recipe: .Loop(.Stairwell, .CalmDrums)
+    },
+    Sound {
+        id: "stairwell-bass", name: "Stairwell Bass", category: .BassLoop, tags: "garage ukgarage twostep shuffle organ bouncing syncopated", stereo: false, root: .Some(34)
+        timing: .Some(Loop { set: "Stairwell", tempo: 130.0, beats: 16, key: "A# minor" }), recipe: .Loop(.Stairwell, .Bass)
+    },
+    Sound {
+        id: "stairwell-bass-calm", name: "Stairwell Calm Bass", category: .BassLoop, tags: "garage ukgarage twostep shuffle calm sub deep long", stereo: false, root: .Some(34)
+        timing: .Some(Loop { set: "Stairwell", tempo: 130.0, beats: 16, key: "A# minor" }), recipe: .Loop(.Stairwell, .CalmBass)
+    },
+    Sound {
+        id: "stairwell-chords", name: "Stairwell Chords", category: .ChordLoop, tags: "garage ukgarage twostep shuffle organ skippy vocal chops", stereo: true, root: .Some(34)
+        timing: .Some(Loop { set: "Stairwell", tempo: 130.0, beats: 16, key: "A# minor" }), recipe: .Loop(.Stairwell, .Chords)
+    },
+    Sound {
+        id: "stairwell-texture", name: "Stairwell Texture", category: .Texture, tags: "garage ukgarage twostep shuffle voices vocal crackle air", stereo: true, root: .Some(34)
+        timing: .Some(Loop { set: "Stairwell", tempo: 130.0, beats: 16, key: "A# minor" }), recipe: .Loop(.Stairwell, .Texture)
+    },
+    Sound {
+        id: "lagoon-drums", name: "Lagoon Drums", category: .DrumLoop, tags: "afro dancehall afrobeats tropical dembow bell talking djembe", stereo: true
+        timing: .Some(Loop { set: "Lagoon", tempo: 104.0, beats: 8, key: "A minor" }), recipe: .Loop(.Lagoon, .Drums)
+    },
+    Sound {
+        id: "lagoon-drums-calm", name: "Lagoon Calm Drums", category: .DrumLoop, tags: "afro dancehall afrobeats tropical calm dembow rim shaker soft", stereo: true
+        timing: .Some(Loop { set: "Lagoon", tempo: 104.0, beats: 8, key: "A minor" }), recipe: .Loop(.Lagoon, .CalmDrums)
+    },
+    Sound {
+        id: "lagoon-bass", name: "Lagoon Bass", category: .BassLoop, tags: "afro dancehall afrobeats tropical log amapiano slide syncopated", stereo: false, root: .Some(33)
+        timing: .Some(Loop { set: "Lagoon", tempo: 104.0, beats: 16, key: "A minor" }), recipe: .Loop(.Lagoon, .Bass)
+    },
+    Sound {
+        id: "lagoon-bass-calm", name: "Lagoon Calm Bass", category: .BassLoop, tags: "afro dancehall afrobeats tropical calm sub round long", stereo: false, root: .Some(33)
+        timing: .Some(Loop { set: "Lagoon", tempo: 104.0, beats: 16, key: "A minor" }), recipe: .Loop(.Lagoon, .CalmBass)
+    },
+    Sound {
+        id: "lagoon-chords", name: "Lagoon Chords", category: .ChordLoop, tags: "afro dancehall afrobeats tropical organ offbeat guitar plucked", stereo: true, root: .Some(33)
+        timing: .Some(Loop { set: "Lagoon", tempo: 104.0, beats: 16, key: "A minor" }), recipe: .Loop(.Lagoon, .Chords)
+    },
+    Sound {
+        id: "lagoon-texture", name: "Lagoon Texture", category: .Texture, tags: "afro dancehall afrobeats tropical waves sea kalimba mallet", stereo: true, root: .Some(33)
+        timing: .Some(Loop { set: "Lagoon", tempo: 104.0, beats: 16, key: "A minor" }), recipe: .Loop(.Lagoon, .Texture)
+    },
+    Sound {
+        id: "skyline-drums", name: "Skyline Drums", category: .DrumLoop, tags: "synthwave retro eighties outrun driving gated toms", stereo: true
+        timing: .Some(Loop { set: "Skyline", tempo: 118.0, beats: 8, key: "C# minor" }), recipe: .Loop(.Skyline, .Drums)
+    },
+    Sound {
+        id: "skyline-drums-calm", name: "Skyline Calm Drums", category: .DrumLoop, tags: "synthwave retro eighties outrun calm halftime gated sparse", stereo: true
+        timing: .Some(Loop { set: "Skyline", tempo: 118.0, beats: 8, key: "C# minor" }), recipe: .Loop(.Skyline, .CalmDrums)
+    },
+    Sound {
+        id: "skyline-bass", name: "Skyline Bass", category: .BassLoop, tags: "synthwave retro eighties outrun gallop sixteenths analogue", stereo: false, root: .Some(37)
+        timing: .Some(Loop { set: "Skyline", tempo: 118.0, beats: 16, key: "C# minor" }), recipe: .Loop(.Skyline, .Bass)
+    },
+    Sound {
+        id: "skyline-bass-calm", name: "Skyline Calm Bass", category: .BassLoop, tags: "synthwave retro eighties outrun calm long analogue held", stereo: false, root: .Some(37)
+        timing: .Some(Loop { set: "Skyline", tempo: 118.0, beats: 16, key: "C# minor" }), recipe: .Loop(.Skyline, .CalmBass)
+    },
+    Sound {
+        id: "skyline-chords", name: "Skyline Chords", category: .ChordLoop, tags: "synthwave retro eighties outrun brass polysynth stabs bold", stereo: true, root: .Some(37)
+        timing: .Some(Loop { set: "Skyline", tempo: 118.0, beats: 16, key: "C# minor" }), recipe: .Loop(.Skyline, .Chords)
+    },
+    Sound {
+        id: "skyline-texture", name: "Skyline Texture", category: .Texture, tags: "synthwave retro eighties outrun bells arpeggio glass shimmer", stereo: true, root: .Some(37)
+        timing: .Some(Loop { set: "Skyline", tempo: 118.0, beats: 16, key: "C# minor" }), recipe: .Loop(.Skyline, .Texture)
+    },
+    Sound {
+        id: "glacier-drums", name: "Glacier Drums", category: .DrumLoop, tags: "ambient cinematic film slow epic taiko great hall toms", stereo: true
+        timing: .Some(Loop { set: "Glacier", tempo: 78.0, beats: 16, key: "D major" }), recipe: .Loop(.Glacier, .Drums)
+    },
+    Sound {
+        id: "glacier-drums-calm", name: "Glacier Calm Drums", category: .DrumLoop, tags: "ambient cinematic film slow calm heartbeat soft brush sparse", stereo: true
+        timing: .Some(Loop { set: "Glacier", tempo: 78.0, beats: 16, key: "D major" }), recipe: .Loop(.Glacier, .CalmDrums)
+    },
+    Sound {
+        id: "glacier-bass", name: "Glacier Bass", category: .BassLoop, tags: "ambient cinematic film slow bowed cello drone swelling", stereo: false, root: .Some(38)
+        timing: .Some(Loop { set: "Glacier", tempo: 78.0, beats: 16, key: "D major" }), recipe: .Loop(.Glacier, .Bass)
+    },
+    Sound {
+        id: "glacier-bass-calm", name: "Glacier Calm Bass", category: .BassLoop, tags: "ambient cinematic film slow calm sub deep drone sine", stereo: false, root: .Some(38)
+        timing: .Some(Loop { set: "Glacier", tempo: 78.0, beats: 16, key: "D major" }), recipe: .Loop(.Glacier, .CalmBass)
+    },
+    Sound {
+        id: "glacier-chords", name: "Glacier Chords", category: .ChordLoop, tags: "ambient cinematic film slow strings swelling piano wide", stereo: true, root: .Some(38)
+        timing: .Some(Loop { set: "Glacier", tempo: 78.0, beats: 16, key: "D major" }), recipe: .Loop(.Glacier, .Chords)
+    },
+    Sound {
+        id: "glacier-texture", name: "Glacier Texture", category: .Texture, tags: "ambient cinematic film slow choir voices vocal glass air", stereo: true, root: .Some(38)
+        timing: .Some(Loop { set: "Glacier", tempo: 78.0, beats: 16, key: "D major" }), recipe: .Loop(.Glacier, .Texture)
+    },
+    Sound {
+        id: "mirrorball-drums", name: "Mirrorball Drums", category: .DrumLoop, tags: "funk disco dance seventies fourfloor openhat congas tambourine", stereo: true
+        timing: .Some(Loop { set: "Mirrorball", tempo: 116.0, beats: 8, key: "B minor" }), recipe: .Loop(.Mirrorball, .Drums)
+    },
+    Sound {
+        id: "mirrorball-drums-calm", name: "Mirrorball Calm Drums", category: .DrumLoop, tags: "funk disco dance seventies calm groove dusty soft congas", stereo: true
+        timing: .Some(Loop { set: "Mirrorball", tempo: 116.0, beats: 8, key: "B minor" }), recipe: .Loop(.Mirrorball, .CalmDrums)
+    },
+    Sound {
+        id: "mirrorball-bass", name: "Mirrorball Bass", category: .BassLoop, tags: "funk disco dance seventies octaves walking fingered", stereo: false, root: .Some(35)
+        timing: .Some(Loop { set: "Mirrorball", tempo: 116.0, beats: 16, key: "B minor" }), recipe: .Loop(.Mirrorball, .Bass)
+    },
+    Sound {
+        id: "mirrorball-bass-calm", name: "Mirrorball Calm Bass", category: .BassLoop, tags: "funk disco dance seventies calm plucked fingered sparse", stereo: false, root: .Some(35)
+        timing: .Some(Loop { set: "Mirrorball", tempo: 116.0, beats: 16, key: "B minor" }), recipe: .Loop(.Mirrorball, .CalmBass)
+    },
+    Sound {
+        id: "mirrorball-chords", name: "Mirrorball Chords", category: .ChordLoop, tags: "funk disco dance seventies guitar scratch electric keys wah", stereo: true, root: .Some(35)
+        timing: .Some(Loop { set: "Mirrorball", tempo: 116.0, beats: 16, key: "B minor" }), recipe: .Loop(.Mirrorball, .Chords)
+    },
+    Sound {
+        id: "mirrorball-texture", name: "Mirrorball Texture", category: .Texture, tags: "funk disco dance seventies strings high tambourine run", stereo: true, root: .Some(35)
+        timing: .Some(Loop { set: "Mirrorball", tempo: 116.0, beats: 16, key: "B minor" }), recipe: .Loop(.Mirrorball, .Texture)
+    },
     // Separate strikes for the soft, ordinary and strong strokes.
     Sound { id: "conga-bass-soft", name: "Conga bass soft", category: .Percussion, tags: "hand Cuba tumba", stereo: false, recipe: .Hand(0, 0) },
     Sound { id: "conga-bass", name: "Conga bass", category: .Percussion, tags: "hand Cuba tumba", stereo: false, recipe: .Hand(0, 1) },
@@ -221,16 +530,16 @@ pub const SOUNDS: [Sound; 242] = [
     Sound { id: "bongo-tap", name: "Bongo fingertip", category: .Percussion, tags: "hand Cuba", stereo: false, recipe: .Hand(6, 1) },
     Sound { id: "bongo-tap-strong", name: "Bongo fingertip strong", category: .Percussion, tags: "hand Cuba", stereo: false, recipe: .Hand(6, 2) },
     Sound { id: "djembe-bass-soft", name: "Djembe bass soft", category: .Percussion, tags: "hand West Africa", stereo: false, recipe: .Hand(7, 0) },
-    Sound { id: "djembe-bass", name: "Djembe bass", category: .Percussion, tags: "hand West Africa", stereo: false, recipe: .Hand(7, 1) },
+    Sound { id: "djembe-bass-medium", name: "Djembe bass medium", category: .Percussion, tags: "hand West Africa", stereo: false, recipe: .Hand(7, 1) },
     Sound { id: "djembe-bass-strong", name: "Djembe bass strong", category: .Percussion, tags: "hand West Africa", stereo: false, recipe: .Hand(7, 2) },
     Sound { id: "djembe-tone-soft", name: "Djembe tone soft", category: .Percussion, tags: "hand West Africa", stereo: false, recipe: .Hand(8, 0) },
     Sound { id: "djembe-tone", name: "Djembe tone", category: .Percussion, tags: "hand West Africa", stereo: false, recipe: .Hand(8, 1) },
     Sound { id: "djembe-tone-strong", name: "Djembe tone strong", category: .Percussion, tags: "hand West Africa", stereo: false, recipe: .Hand(8, 2) },
     Sound { id: "djembe-slap-soft", name: "Djembe slap soft", category: .Percussion, tags: "hand West Africa", stereo: false, recipe: .Hand(9, 0) },
-    Sound { id: "djembe-slap", name: "Djembe slap", category: .Percussion, tags: "hand West Africa", stereo: false, recipe: .Hand(9, 1) },
+    Sound { id: "djembe-slap-medium", name: "Djembe slap medium", category: .Percussion, tags: "hand West Africa", stereo: false, recipe: .Hand(9, 1) },
     Sound { id: "djembe-slap-strong", name: "Djembe slap strong", category: .Percussion, tags: "hand West Africa", stereo: false, recipe: .Hand(9, 2) },
     Sound { id: "dunun-soft", name: "Dunun soft", category: .Percussion, tags: "hand West Africa", stereo: false, recipe: .Hand(10, 0) },
-    Sound { id: "dunun", name: "Dunun", category: .Percussion, tags: "hand West Africa", stereo: false, recipe: .Hand(10, 1) },
+    Sound { id: "dunun-medium", name: "Dunun medium", category: .Percussion, tags: "hand West Africa", stereo: false, recipe: .Hand(10, 1) },
     Sound { id: "dunun-strong", name: "Dunun strong", category: .Percussion, tags: "hand West Africa", stereo: false, recipe: .Hand(10, 2) },
     Sound { id: "kpanlogo-soft", name: "Kpanlogo open soft", category: .Percussion, tags: "hand Ghana", stereo: false, recipe: .Hand(11, 0) },
     Sound { id: "kpanlogo", name: "Kpanlogo open", category: .Percussion, tags: "hand Ghana", stereo: false, recipe: .Hand(11, 1) },
@@ -239,7 +548,7 @@ pub const SOUNDS: [Sound; 242] = [
     Sound { id: "darbuka-dum", name: "Darbuka dum", category: .Percussion, tags: "hand Egypt goblet", stereo: false, recipe: .Hand(12, 1) },
     Sound { id: "darbuka-dum-strong", name: "Darbuka dum strong", category: .Percussion, tags: "hand Egypt goblet", stereo: false, recipe: .Hand(12, 2) },
     Sound { id: "darbuka-tek-soft", name: "Darbuka tek soft", category: .Percussion, tags: "hand Egypt goblet", stereo: false, recipe: .Hand(13, 0) },
-    Sound { id: "darbuka-tek", name: "Darbuka tek", category: .Percussion, tags: "hand Egypt goblet", stereo: false, recipe: .Hand(13, 1) },
+    Sound { id: "darbuka-tek-medium", name: "Darbuka tek medium", category: .Percussion, tags: "hand Egypt goblet", stereo: false, recipe: .Hand(13, 1) },
     Sound { id: "darbuka-tek-strong", name: "Darbuka tek strong", category: .Percussion, tags: "hand Egypt goblet", stereo: false, recipe: .Hand(13, 2) },
     Sound { id: "darbuka-ka-soft", name: "Darbuka ka soft", category: .Percussion, tags: "hand Egypt goblet", stereo: false, recipe: .Hand(14, 0) },
     Sound { id: "darbuka-ka", name: "Darbuka ka", category: .Percussion, tags: "hand Egypt goblet", stereo: false, recipe: .Hand(14, 1) },
@@ -314,7 +623,7 @@ pub const SOUNDS: [Sound; 242] = [
     Sound { id: "axatse-ti", name: "Axatse up", category: .Percussion, tags: "hand Ghana shaker", stereo: false, recipe: .Hand(37, 1) },
     Sound { id: "axatse-ti-strong", name: "Axatse up strong", category: .Percussion, tags: "hand Ghana shaker", stereo: false, recipe: .Hand(37, 2) },
     Sound { id: "shekere-soft", name: "Shekere soft", category: .Percussion, tags: "hand West Africa shaker", stereo: false, recipe: .Hand(38, 0) },
-    Sound { id: "shekere", name: "Shekere", category: .Percussion, tags: "hand West Africa shaker", stereo: false, recipe: .Hand(38, 1) },
+    Sound { id: "shekere-medium", name: "Shekere medium", category: .Percussion, tags: "hand West Africa shaker", stereo: false, recipe: .Hand(38, 1) },
     Sound { id: "shekere-strong", name: "Shekere strong", category: .Percussion, tags: "hand West Africa shaker", stereo: false, recipe: .Hand(38, 2) },
     Sound { id: "caxixi-soft", name: "Caxixi soft", category: .Percussion, tags: "hand Brazil shaker", stereo: false, recipe: .Hand(39, 0) },
     Sound { id: "caxixi", name: "Caxixi", category: .Percussion, tags: "hand Brazil shaker", stereo: false, recipe: .Hand(39, 1) },

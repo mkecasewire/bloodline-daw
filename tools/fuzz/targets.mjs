@@ -432,6 +432,7 @@ const CALLS = {
     app_import_feed: ['h', 'id', 'f32', 'same'],
     app_import_tempo: ['h', 'id', 'bpm'],
     app_stretch_next: ['h', 'out64'],
+    app_stretch_map: ['h', 'id', 'out64'],
     app_stretch_started: ['h', 'id', 'frames'],
     app_stretch_done: ['h', 'id', 'frames'],
     app_stretch_drop: ['h', 'id'],
@@ -542,11 +543,12 @@ const CALLS = {
     app_appearance: ['h', 'channel', 'channel', 'percent'],
     app_language: ['h', 'channel'],
     app_template: ['h', 'channel'],
+    app_template_heard: ['h'],
     app_companion: ['h', 'channel', 'frames', 'text'],
     app_system: ['h', 'channel'],
     app_controllers: ['h', 'channel', 'text'],
     app_control_snapshot: ['h', 'out8'],
-    app_control_gesture: ['h', 'channel', 'channel', 'id', 'time'],
+    app_control_gesture: ['h', 'command', 'channel', 'id', 'time'],
     app_controller_learn: ['h', 'out8'],
     app_sync: ['h', 'channel', 'json'],
     app_sync_config: ['h', 'out8'],
@@ -566,6 +568,7 @@ const CALLS = {
     app_sounds_heard: ['h'],
     app_sounds_same: ['h', 'id', 'id'],
     app_sound_place: ['h', 'id', 'ids'],
+    app_loading: ['h', 'channel', 'channel', 'channel', 'text'],
     app_plugin_list: ['h', 'out8'],
     app_plugin_input: ['h', 'id', 'out64'],
     app_plugin_key_input: ['h', 'id', 'out64'],
@@ -582,6 +585,8 @@ const CALLS = {
     app_plugin_moved: ['h', 'id', 'id'],
     app_stand_ins: ['h', 'out8'],
     app_use_stand_ins: ['h', 'json'],
+    app_track_views: ['h', 'out8'],
+    app_use_track_views: ['h', 'json'],
     app_plugin_writes: ['h'],
     app_plugin_turned: ['h', 'id', 'id', 'channel', 'time'],
     app_render_request: ['h', 'out8'],
@@ -609,6 +614,7 @@ const CALLS = {
     app_press_keys: ['h', 'text'],
     app_live_keys: ['h', 'channel', 'time'],
     app_live_note: ['h', 'id', 'channel'],
+    app_chord_pad: ['h', 'id', 'channel'],
     app_step_note: ['h', 'id', 'time', 'channel'],
     app_ruler_mode: ['h', 'id'],
     app_tours: ['h', 'id'],
@@ -621,6 +627,8 @@ const CALLS = {
     app_match: ['h', 'channel', 'out64', 'text'],
     app_export_formats: ['h', 'channel'],
     app_export_load: ['h', 'json'],
+    app_listening_info: ['h', 'out8'],
+    app_listening_jump: ['h', 'time'],
     app_export_settings: ['h', 'out8'],
     app_export_picture: ['h', 'text'],
     app_export_film: ['h', 'time', 'text'],
@@ -641,7 +649,7 @@ const CALLS = {
     app_last_played: ['h', 'channel'],
     app_song_place: ['h', 'time', 'out64'],
     app_keep_played: ['h', 'id', 'channel', 'time', 'time', 'bpm', 'out64'],
-    app_rescue_notes: ['h', 'id', 'time', 'time', 'channel', 'out64'],
+    app_rescue_notes: ['h', 'id', 'time', 'time', 'time', 'out64'],
     app_rescue: ['h', 'ids', 'time', 'time', 'time', 'channels', 'channel'],
     app_cursor: ['h'],
     app_launch: ['h', 'out64'],
@@ -695,7 +703,7 @@ function argument(r, kind) {
   if (kind === 'map') return r.pick(['[0,0,1,1]', '[0,0,0.5,1,1,1.5]', '[0,0,1,0]', '[1,1,0,0]', '[0,0,1]', '[0,0,1e-9,1e6]', '[]', '4*NaN'])
   if (kind === 'plan') return r.pick(['plan', 'plan', 'plan', '[1]', '[]', '12*0', '4096*NaN'])
   // The first is a scale that moves each key up by one.
-  if (kind === 'words') return r.pick(['[203,18,0,13,0,0,0,127,2,3,4,5,6,7,8,9,10,11,12,13,0]', '[206,1,0.5,1,0,3,0,0.25,4,9,4,1]', '[201,21,0,1,4,0,0.5,0,1,0,12,0,0,2,0,3,0,0,0,1,4,0,1,2,2,2,0,5,8,0,6,1,-4,1]', '[206,1,0.5,1,0,1e15,0,0]', '[211,9,20,100,0.1,1,0,1,4,2,50,1,7,3,0,2,3,1,5,0]', '[210,9,30,2,50,20,8,10,20,50,0,1,0,2,0,0,4,200]', '[209,39,5,5,1,0.3,2,1,7,102399596,115199437,15999438,95999999,7999436,110399437,123199598,12799839,92799436,4799597,107199438,119999839,20799596,100799437,1599438,103999999,116799436,17599437,97599598,9599839,111999436,113599597,14399438,94399839,6399596,108799437,121599438,22399999,91199436,3199437,105599598,118399839,1,0,2,0,1,4,32]', '[]', '[203,18]', '[1,0]', '[203,18,99,99,9,99,-1,200,14,3,4,5,6,7,8,9,10,11,12,13]', '20*NaN', '20*1e300'])
+  if (kind === 'words') return r.pick(['[203,18,0,13,0,0,0,127,2,3,4,5,6,7,8,9,10,11,12,13,0]', '[206,1,0.5,1,0,3,0,0.25,4,9,4,1]', '[201,21,0,1,4,0,0.5,0,1,0,12,0,0,2,0,3,0,0,0,1,4,0,1,2,2,2,0,5,8,0,6,1,-4,1]', '[206,1,0.5,1,0,1e15,0,0]', '[212,42,2,5,16,0,4,0,0.8,25,0,1,1,0,0,0,1,0,0,0,1,0,0,0,1,0,0,0,1,0,0,0,1,0,0,0,1,0,0,0,1,0,0,0,1,9,2,0,1,2,3]', '[211,9,20,100,0.1,1,0,1,4,2,50,1,7,3,0,2,3,1,5,0]', '[210,9,30,2,50,20,8,10,20,50,0,1,0,2,0,0,4,200]', '[209,39,5,5,1,0.3,2,1,7,102399596,115199437,15999438,95999999,7999436,110399437,123199598,12799839,92799436,4799597,107199438,119999839,20799596,100799437,1599438,103999999,116799436,17599437,97599598,9599839,111999436,113599597,14399438,94399839,6399596,108799437,121599438,22399999,91199436,3199437,105599598,118399839,1,0,2,0,1,4,32]', '[]', '[203,18]', '[1,0]', '[203,18,99,99,9,99,-1,200,14,3,4,5,6,7,8,9,10,11,12,13]', '[213,5,1,40,48,1,1,2,1000,3,0,0,1,68719476735,2,30212620945,0,2,0,0,2,1]', '20*NaN', '20*1e300'])
   if (kind === 'ids') return r.pick(['[1,2,3,4]', '[1,1,1,1]', '[4,3,2,1]', '[1]', '[]', '[0,0,0,0]', '9*1'])
   if (kind === 'revision') return String(r.pick([0, 1, 2, 5, 10, 2 ** 53]))
   if (kind.startsWith('out')) return `${r.pick([...LENGTHS, 100000])}*0`

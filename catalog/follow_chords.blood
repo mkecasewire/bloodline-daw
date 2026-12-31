@@ -1,0 +1,24 @@
+/// Follow the chords: the effect that has every note fit the chords of the song. `notefx/follow_chords.blood` plays it.
+namespace catalog
+
+/// Has notes fit the chords of the song.
+pub const NOTE_FOLLOW_CHORDS: u32 = 213
+
+/// Where notes that do not fit go: 0 to the nearest note of the chord, 1 to that of its scale, 2 nowhere, but they are played softer.
+pub const FOLLOW_TO: u32 = 0
+/// How hard the notes that do not fit are played with choice 2, in percent of their strength. 0 leaves them out.
+pub const FOLLOW_OTHERS: u32 = 1
+/// Keys below this one go to the bass note of the chord. 0 for none.
+pub const FOLLOW_BASS: u32 = 2
+/// 1 takes the keys as if they were played over C, and turns them to the root of the chord.
+pub const FOLLOW_FROM_C: u32 = 3
+/// 1 has notes that are held go along when the chord changes, 0 lets them stay.
+pub const FOLLOW_HELD: u32 = 4
+
+priv const FOLLOW_PARAMS: [Param; 5] = [
+    Param { name: "Notes go to", unit: "", min: 0.0, max: 2.0, default: 0.0, whole: true }
+    Param { name: "Other notes", unit: "%", min: 0.0, max: 100.0, default: 40.0 }
+    Param { name: "Bass below", unit: "key", min: 0.0, max: 127.0, default: 0.0, whole: true }
+    Param { name: "Played in C", unit: "", min: 0.0, max: 1.0, default: 0.0, whole: true }
+    Param { name: "Held notes follow", unit: "", min: 0.0, max: 1.0, default: 1.0, whole: true }
+]
