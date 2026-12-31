@@ -294,7 +294,10 @@ pub fn draw_versions_export(mut v: ui.View<Msg>, m: Model) {
     panel(mut v, m, (m.w - EXPORT_W) / 2.0, std.f64.max(20.0, (m.h - h) / 2.0), EXPORT_W, h) { mut v =>
         v.col("versions", ui.Box { h: .Fill, gap: 6.0, pad: ui.Insets { left: 16.0, top: 14.0, right: 16.0, bottom: 14.0 } }) { mut v =>
             whole_line(mut v, "title", "Versions of the song", 13.0, ui.FACE_SEMIBOLD, TEXT)
-            whole_line(mut v, "about", "All go through the same Main, are equally long and as loud as in the song.", 11.0, 0, DIM_TEXT)
+            let solo = [t.name.clone() for t in m.song.project().tracks if t.solo]
+            for l in m.song.project().links { if l.solo { solo.push(l.name.clone()) } }
+            if solo.is_empty() { whole_line(mut v, "about", "All go through the same Main, are equally long and as loud as in the song.", 11.0, 0, DIM_TEXT) }
+            else { whole_line(mut v, "solo", "Every version has only what is on solo${short_names(": ", solo)}", 11.0, ui.FACE_SEMIBOLD, RED) }
             v.col("kinds", ui.Box { h: px(VERSION_ROW_H * VERSION_KINDS.len().to_f64()) }) { mut v => for i in 0..VERSION_KINDS.len() { release_row(mut v, m, i, inner, running) } }
             whole_line(mut v, "which", if x.any(.Lead) || x.any(.Backing) { "Which tracks are voices? Correct what was guessed wrong." } else { "No track looks like a voice. Choose those that are." }, 11.0, ui.FACE_SEMIBOLD, TEXT)
             v.col("tracks", ui.Box { h: px(VERSION_ROW_H * shown.to_f64()) }) { mut v => for i in top..top + shown { voice_row(mut v, m, x.roles[i].0, x.roles[i].1, inner, running) } }

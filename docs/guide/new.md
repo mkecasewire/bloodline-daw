@@ -8,6 +8,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 
 ## 31 December 2026
 
+- **Send single tracks as MP3 or FLAC.** Every track on its own now comes in all formats of the whole mix.
+  [Export song or tracks as WAV…](app) Read more in [Export](export.md).
 - **Catch an idea on the phone.** Tap **Record an idea**, add layers with headphones and take the song to the computer.
   Read more in [Tablets, pens and phones](touch.md).
 - **Do what most tracks need in one effect.** **Channel strip** has a low cut, a gate, a compressor with one setting, four bands of tone,

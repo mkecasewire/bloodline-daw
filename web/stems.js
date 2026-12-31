@@ -1,10 +1,10 @@
-// Exporting every track as its own WAV file, together in one ZIP. Holds the audio of a few files at a time.
+// Exporting every track as its own file, together in one ZIP. Holds the audio of a few files at a time.
 import { PACK_FOLDER, crcUpdate, deleteOldPacks, writeArchive } from './bundle.js'
 import { Engine } from './engine.js'
 import { createPool } from './stem-pool.js'
 import { breathe, changesAt, chunks, mixPlan, planBpm, planLanesEnd, planSamples, planSeconds, wholePlan } from './wasm.js'
 import { broadcast, toFrame, wavHead, wavPlace } from './wav-place.js'
-import { resampleChannels } from './wav.js'
+import { MAX_EXPORT_FRAMES, encodeFile, exportFilename, holdsFloats, resampleChannels } from './wav.js'
 
 const BLOCK = 4096
 // Blocks between pauses, and in one piece of a file: a few milliseconds of work.
@@ -30,7 +30,7 @@ const LANES_TAIL_SECONDS = 30
 const ADDITIVE = new Set([1, 3, 4, 13])
 const MAX_ZIP_BYTES = 0xfffffffe
 const NOTE_NAME = 'About these stems.txt'
-const TOO_LARGE = 'These stems are too large for one ZIP (over 4 GB). Choose a shorter range or fewer bits.'
+const TOO_LARGE = 'These stems are too large for one ZIP (over 4 GB). Choose MP3, FLAC, a shorter range or fewer bits.'
 const SCRATCH_FOLDER = 'bloodline-stems-tmp'
 const SCRATCH_KEEP_MS = 60 * 60 * 1000
 const WORKER_TIMEOUT_MS = 60_000
@@ -41,13 +41,15 @@ const LEAN_BYTES = 128 << 20
 const encoder = new TextEncoder()
 
 /**
- * Renders the tracks of a whole plan, before the volume and effects of the main track, into a ZIP of stereo WAV files
+ * Renders the tracks of a whole plan, before the volume and effects of the main track, into a ZIP of stereo files
  * of equal length.
  *
  * - `module` is the compiled engine.wasm and `rate` the sample rate of the files.
  * - `saved` is the parsed JSON of `app_save`, for the names.
  * - `sample(id)` resolves to `{ rate, channels }`, or to nothing if the sample is missing. Workers keep the channels.
- * - `bits` is 16 (with dither), 24 or 32 (float). `range` is 'song', 'loop' or `[from, to]` in seconds.
+ * - `format` is that of `encodeFile`, and `rate` one that it can have. `bitrate` is for MP3, Opus and AAC. Files that are not WAV are
+ *   encoded whole, a few at a time, because their size is only known afterwards.
+ * - `bits` is 16 (with dither), 24 or 32 (float, only in WAV and AIFF). `range` is 'song', 'loop' or `[from, to]` in seconds.
  * - `tracks` is 'heard', which leaves out what mute and solo silence, or 'all'.
  * - `effects` false leaves out all effects, and the returns with them. Instruments, levels and automation stay.
  * - `groups` true adds a file for each group, in a folder of its own.
@@ -65,14 +67,15 @@ const encoder = new TextEncoder()
  */
 export async function exportStems(
   {
-    module, rate, plan, saved, sample, bits = 24, range = 'song', tracks = 'heard', effects = true, groups = false, place = null,
+    module, rate, plan, saved, sample, format = 'wav', bits: wanted = 24, bitrate = 192000, range = 'song', tracks = 'heard', effects = true, groups = false, place = null,
     room = () => 1, budget = 0, start, scratch, workerTimeoutMs = WORKER_TIMEOUT_MS,
   },
   onProgress = () => {},
   signal,
 ) {
   signal?.throwIfAborted()
-  if (![16, 24, 32].includes(bits)) throw Error('Choose 16, 24 or 32 bits')
+  if (![16, 24, 32].includes(wanted)) throw Error('Choose 16, 24 or 32 bits')
+  const bits = wanted === 32 && !holdsFloats(format, wanted) ? 24 : wanted
   if (tracks !== 'heard' && tracks !== 'all') throw Error('Choose the tracks that are heard, or all of them')
   if (!(plan[0] === 2 || plan[0] === 3) || !wholePlan(plan)) throw Error('Stems need a whole plan, version 2 or 3')
   const [from, to] = span(plan, range)
@@ -96,7 +99,7 @@ export async function exportStems(
       track.sends = track.sends.filter((send) => send === one || !song.routes.has(send.to))
     }
   }
-  const stems = listStems(song, lateTracks(song, () => new Engine(module, rate)), { effects, groups })
+  const stems = listStems(song, lateTracks(song, () => new Engine(module, rate)), { effects, groups, extension: exportFilename('', format).split('.').pop() })
   if (!stems.length) throw Error('No track can be heard, so there are no stems to export')
   const uneven = unevenGroups(song, stems)
   const bare = song.tracks.filter((track) => track.row[4] === GROUP && track.row[3] && track.clips.length).map(({ name }) => name)
@@ -117,7 +120,8 @@ export async function exportStems(
   // Effects and notes may ring on after the end of a whole song. The first pass finds out for how long.
   let frames = base
   // Refused before any work. The names and the note, which hardly weigh anything, are counted below.
-  if (stems.length * fileSize() > MAX_ZIP_BYTES) throw Error(TOO_LARGE)
+  if ((format === 'wav' || format === 'aiff') && stems.length * fileSize() > MAX_ZIP_BYTES) throw Error(TOO_LARGE)
+  if (format !== 'wav' && frames > MAX_EXPORT_FRAMES) throw Error('The arrangement is too long to export')
 
   const missing = new Set()
   const scans = range === 'song' || bits !== 32
@@ -138,10 +142,10 @@ export async function exportStems(
   const pool = createPool({ song: shape, here: createRenderer({ ...shape, sample, signal }), sample, room, budget, start, timeoutMs: workerTimeoutMs })
   const weigh = weights(saved, rate, stop)
 
-  /** One pass over a stem. `work` gets a renderer, the stem and a function for its progress. */
-  async function pass(i, first, work, getExtra) {
+  /** One pass over a stem, for which it holds `more` bytes than its recordings. `work` gets a renderer, the stem and a function for its progress. */
+  async function pass(i, first, work, getExtra, more = 0) {
     const words = stems[i].plan()
-    const result = await pool.run(weigh(words), (hand) => {
+    const result = await pool.run(weigh(words) + more, (hand) => {
       const extra = typeof getExtra === 'function' ? getExtra() : (getExtra ?? {})
       return work(hand, { track: stems[i].track, words: words.slice(), ...extra }, (part) => report(first + i, part))
     })
@@ -276,13 +280,21 @@ export async function exportStems(
     }
     // Integers cannot go past full scale. One gain for all keeps the balance between the stems.
     const gain = bits === 32 ? 1 : 1 / Math.max(1, peak)
-    const size = fileSize()
     const writes = scans ? stems.length : 0
-    const note = encoder.encode(describe({ plan, saved, song, rate, bits, range, from, to, tracks, effects, stems, gain, uneven, bare, plugins, frozen }))
+    const encoded = format === 'wav' ? null : await Promise.all(stems.map(async (_, i) => {
+      const extra = { frames, gain, format, bits, bitrate, place: place && { rate, start: first, frames, signature: plan[2], ...place } }
+      const as = () => (!scratchFull && cached.has(i) ? { ...extra, cache: temp.spec(i) } : extra)
+      // Twice its sound: the audio, and what the encoder makes of it.
+      const { blob } = await pass(i, writes, (hand, stem, progress) => hand.encode(stem, as(), progress), null, frames * 16)
+      await temp?.remove(i)
+      return blob
+    }))
+    const size = fileSize()
+    const note = encoder.encode(describe({ plan, saved, song, rate, bits, range, from, to, tracks, effects, stems, gain, uneven, bare, plugins, frozen, format, bitrate }))
     // The ZIP writer takes one character for each byte of a name.
     const entries = [
       { name: NOTE_NAME, size: note.length, chunks: () => [note] },
-      ...stems.map((stem, i) => ({
+      ...stems.map((stem, i) => (encoded ? { name: String.fromCharCode(...encoder.encode(stem.file)), size: encoded[i].size, chunks: () => read(encoded[i]) } : {
         name: String.fromCharCode(...encoder.encode(stem.file)),
         size,
         async write(put) {
@@ -512,7 +524,61 @@ export function createRenderer({ module, rate, bits, from, base, stop, rings, sa
       }
       return { crc, missing }
     },
+
+    /** Makes a file in another format, with what `encodeFile` takes. `cache` is where `scan` kept the sound. Resolves to a `blob`. */
+    async encode(stem, { frames, gain, cache, ...as }, report) {
+      const blocks = []
+      let kept = 0
+      const keep = (left, right) => {
+        blocks.push([left, right])
+        kept += left.length
+      }
+      missing = []
+      const file = await readScratch(cache)
+      if (file) {
+        while (kept < Math.min(frames, file.size / 8)) {
+          const sound = new Float32Array(await file.slice(kept * 8, (kept + Math.min(BLOCK * BLOCKS_PER_SLICE, frames - kept)) * 8).arrayBuffer())
+          for (let at = 0; at < sound.length; at += 2 * BLOCK) {
+            const sides = [0, 1].map(() => new Float32Array(Math.min(BLOCK, sound.length / 2 - at / 2)))
+            for (let i = 0; i < sides[0].length; i++) {
+              sides[0][i] = sound[at + 2 * i]
+              sides[1][i] = sound[at + 2 * i + 1]
+            }
+            keep(...sides)
+          }
+          report(kept / frames / 2)
+          await pause()
+        }
+      } else {
+        await prepare(stem)
+        while (kept < frames) {
+          renderSlice(kept, frames, (left, right) => keep(left.slice(), right.slice()))
+          report(kept / frames / 2)
+          await pause()
+        }
+      }
+      // What is shorter than the others is silent from there on.
+      while (kept < frames) keep(...[0, 1].map(() => new Float32Array(Math.min(BLOCK, frames - kept))))
+      const { parts, mime } = await encodeFile(engine.x, { blocks, frames, peak: 1 / gain }, rate, { ...as, bits }, (part) => report(0.5 + part / 2), signal)
+      return { blob: new Blob(parts, { type: mime }), missing }
+    },
   }
+}
+
+/** The sound of a stem that `openScratchWriter` kept, or null. */
+async function readScratch(spec) {
+  if (!spec?.name) return null
+  try {
+    const base = await (await navigator.storage.getDirectory()).getDirectoryHandle(spec.folder)
+    return await (await (await base.getDirectoryHandle(spec.run)).getFileHandle(spec.name)).getFile()
+  } catch {
+    return null
+  }
+}
+
+async function* read(blob) {
+  const size = 1 << 20
+  for (let at = 0; at < blob.size; at += size) yield new Uint8Array(await blob.slice(at, at + size).arrayBuffer())
 }
 
 function span(plan, range) {
@@ -784,7 +850,7 @@ function only(song, needed) {
 }
 
 /** The files to write, each with its name and its plan. */
-function listStems(song, late, { effects, groups }) {
+function listStems(song, late, { effects, groups, extension = 'wav' }) {
   const digits = Math.max(2, String(song.tracks.length).length)
   const stems = []
   for (const [i, track] of song.tracks.entries()) {
@@ -798,7 +864,7 @@ function listStems(song, late, { effects, groups }) {
       throw Error(`A song with ${MAX_TRACKS} tracks leaves no room to export returns and sidechains. Delete a track, or export without effects.`)
     }
     // The number keeps equal names apart.
-    const file = `${String(i + 1).padStart(digits, '0')} ${fileName(track.name)}.wav`
+    const file = `${String(i + 1).padStart(digits, '0')} ${fileName(track.name)}.${extension}`
     stems.push({
       id: track.row[0], track: track.name,
       kind,
@@ -829,16 +895,17 @@ export function fileName(name) {
   return name.toWellFormed().replace(/[\p{Cc}<>:"/\\|?*]/gu, '_').replace(/^[. ]+|[. ]+$/g, '') || 'Untitled'
 }
 
-function describe({ plan, saved, song, rate, bits, range, from, to, tracks, effects, stems, gain, uneven, bare, plugins, frozen }) {
+function describe({ plan, saved, song, rate, bits, range, from, to, tracks, effects, stems, gain, uneven, bare, plugins, frozen, format, bitrate }) {
   const decibels = (value) => (value ? `${(20 * Math.log10(value)).toFixed(2)} dB` : 'silent')
   const main = plan[7]
   const count = (kind) => stems.filter((stem) => stem.kind === kind).length
+  const quality = ['mp3', 'opus', 'aac'].includes(format) ? `${bitrate / 1000} kbit/s` : bits === 32 ? '32-bit float' : bits === 16 ? '16-bit with dither' : '24-bit'
   const [ordinary, returns] = [count(0), count(RETURN)]
   const lines = [
     `Stems of "${saved.project.name}", exported from Bloodline`,
     '',
     `${ordinary} of ${song.tracks.filter(({ row }) => row[4] === 0).length} tracks. ${tracks === 'heard' ? 'Tracks silenced by mute or solo are left out.' : 'Muted tracks are included.'}`,
-    `Stereo WAV, ${rate} Hz, ${bits === 32 ? '32-bit float' : bits === 16 ? '16-bit with dither' : '24-bit'}, ${planBpm(plan)} bpm.`,
+    `Stereo ${format === 'opus' ? 'Opus' : format.toUpperCase()}, ${rate} Hz, ${quality}, ${planBpm(plan)} bpm.`,
     range === 'song'
       ? 'Every file covers the whole song, until the last sound has died away.'
       : `Every file covers the song from ${from.toFixed(3)} s to ${to.toFixed(3)} s.`,

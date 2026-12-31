@@ -69,6 +69,18 @@ test('a finer export is as long and as loud, and lies at the same place', async 
   }
 })
 
+test('a finer loop with its tail folded in has as little that does not belong as one without', async () => {
+  // Its length is no whole number of frames at any rate.
+  for (const rate of [0, 44100]) {
+    const loop = { range: 'loop', start_s: 0.4, end_s: 1.700006, finer: true, rate }
+    const [cut, folded] = [await run(loop, HARD, 1.45), await run({ ...loop, fold_tail: true }, HARD, 1.45)]
+    assert.equal(folded.frames, cut.frames)
+    let most = 0
+    for (let i = 4000; i < cut.frames - 4000; i++) most = Math.max(most, Math.abs(folded.left[i] - cut.left[i]))
+    assert.ok(most < 1e-4, `${rate}: ${most}`)
+  }
+})
+
 test('finer versions of a song are as long as the longest of them', async () => {
   const version = async (seconds, least) => {
     const { longest, files: [file] } = await exportFiles({

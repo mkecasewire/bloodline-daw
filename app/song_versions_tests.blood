@@ -79,3 +79,12 @@ test "a person corrects the guess, and words with times are for the video" {
     assert job.contains("{\"name\":\"Chorus\",\"start_s\":2.0,") && job.contains("\"film\":\"wav\"")
     assert job.contains("\"words\":[{\"text\":\"One\",\"start_s\":1.0,\"end_s\":2.0},{\"text\":\"Two\",\"start_s\":2.0,\"end_s\":2.5}]")
 }
+
+test "the panel of the versions says that a track is on solo" {
+    let r = sung_song()
+    assert r.controls("Every version has only what is on solo: Lead vox").is_empty()
+    let lead = [t.id for t in r.m.song.project().tracks if t.name == "Lead vox"][0]
+    assert r.m.song.set_track_solo(lead, true)
+    r.redraw()
+    assert !r.controls("Every version has only what is on solo: Lead vox").is_empty()
+}

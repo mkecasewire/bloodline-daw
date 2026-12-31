@@ -676,9 +676,8 @@ pub fn Model.export_effective_range(m: Model) -> ExportRange {
     }
 }
 
-/// Effective format: WAV for tracks on their own, or if the remembered compressed format is unavailable.
+/// Effective format: WAV if the remembered compressed format is unavailable.
 pub fn Model.export_effective_format(m: Model) -> ExportFormat {
-    if m.export_ui.stems { return .Wav }
     if m.export_is_film() && m.export_ui.webm { return .Opus }
     if m.export_is_film() { return if m.export_ui.film_plain || !format_supported(.Aac, m.export_ui.formats_mask) { .Wav } else { .Aac } }
     if format_supported(m.export_ui.format, m.export_ui.formats_mask) { m.export_ui.format } else { .Wav }
@@ -764,14 +763,15 @@ priv fn Model.export_bytes_of(m: Model, format: ExportFormat) -> u64 {
     let files = if m.export_ui.stems { m.export_files() } else if m.export_effective_range() is .Parts { m.export_parts().len() } else { 1 }
     let count = files.to_f64()
     // Parts share the song. Tracks are all as long as it.
-    let frames = std.f64.max(1.0, std.f64.round(dur * m.export_rate_of(format).to_f64())) * if m.export_ui.stems { count } else { 1.0 }
+    let times = if m.export_ui.stems { count } else { 1.0 }
+    let frames = std.f64.max(1.0, std.f64.round(dur * m.export_rate_of(format).to_f64())) * times
     let bits = if format is .Flac { std.num.min(24, m.export_effective_bits()) } else { m.export_effective_bits() }
     let frame_bytes = (bits / 8).to_f64() * if m.spoken_goal() is .Mono { 1.0 } else { 2.0 }
     clamp_u64(match format {
         .Wav | .Aiff => (if bits == 32 { 58.0 } else { 44.0 }) * count + frames * frame_bytes
         .Flac => 42.0 * count + frames * frame_bytes * if bits == 16 { 0.6 } else { 0.65 }
-        .Mp3 => 4096.0 * count + dur * m.export_effective_bitrate().to_f64() / 8.0
-        .Opus | .Aac => 4096.0 * count + dur * std.num.min(256000, m.export_ui.bitrate).to_f64() / 8.0
+        .Mp3 => 4096.0 * count + times * dur * m.export_effective_bitrate().to_f64() / 8.0
+        .Opus | .Aac => 4096.0 * count + times * dur * std.num.min(256000, m.export_ui.bitrate).to_f64() / 8.0
     })
 }
 
@@ -795,8 +795,8 @@ pub fn Model.export_settings_json(m: Model) -> str {
         .Selection => "selection"
         .Parts => "parts"
     }
-    // The choice for a mix is remembered while tracks are exported.
-    let format = format_name(if m.export_ui.stems || m.export_is_film() { m.export_ui.format } else { m.export_effective_format() })
+    // The choice for a mix is remembered while a video is exported.
+    let format = format_name(if m.export_is_film() { m.export_ui.format } else { m.export_effective_format() })
     let parts = [
         ExportPart { name: x.0.clone(), start_s: session.beats_to_seconds(x.1, m.bpm()), end_s: session.beats_to_seconds(x.2, m.bpm()), bpm: steady_bpm(m, x.1, x.2) }
         for x in m.export_parts() if range == "parts" || (range == "song" && !m.export_ui.stems)
@@ -871,7 +871,7 @@ pub fn draw_export(mut v: ui.View<Msg>, m: Model) {
     let (start_s, end_s) = m.export_bounds_s()
     let dur = std.f64.max(0.0, end_s - start_s)
     let (est_bytes, exact) = m.export_expected_bytes()
-    // Tracks on their own have a row of choices in place of the format and the normalising.
+    // Tracks on their own have a row of choices in place of more formats, the normalising and the details.
     let is_parts = eff_range is .Parts
     let lossless = m.writes_floats() || m.export_writes(.Flac)
     let placed = m.writes_floats() && !m.export_is_film() && !e.dawproject
@@ -885,7 +885,7 @@ pub fn draw_export(mut v: ui.View<Msg>, m: Model) {
     let words_row = !m.song.lyrics().is_empty()
     let film_h = if !film_row { 0.0 } else if e.film_note.is_empty() { 34.0 } else { 58.0 }
     let as_is = if m.export_finer() { m.as_they_are() } else { "" }
-    let h = film_h + if words_row { 34.0 } else { 0.0 } + if is_film { -34.0 } else { 0.0 } + 330.0 + 34.0 + if silent.is_empty() { 0.0 } else { 24.0 } + if is_loop { 32.0 } else { 0.0 } + if is_parts { 34.0 } else { 0.0 } + if e.stems { -34.0 } else { 68.0 } + if lossless && lossy { 34.0 } else { 0.0 } + if placed { 34.0 } else { 0.0 } + if m.can_be_finer() { 34.0 } else { 0.0 } + if as_is.is_empty() { 0.0 } else { 24.0 }
+    let h = film_h + if words_row { 34.0 } else { 0.0 } + if is_film { -34.0 } else { 0.0 } + 330.0 + 34.0 + if silent.is_empty() { 0.0 } else { 24.0 } + if is_loop { 32.0 } else { 0.0 } + if is_parts { 34.0 } else { 0.0 } + if e.stems { 0.0 } else { 68.0 } + if lossless && lossy { 34.0 } else { 0.0 } + if placed { 34.0 } else { 0.0 } + if m.can_be_finer() { 34.0 } else { 0.0 } + if as_is.is_empty() { 0.0 } else { 24.0 }
 
     panel(mut v, m, (m.w - EXPORT_W) / 2.0, std.f64.max(40.0, (m.h - h) / 2.0), EXPORT_W, h) { mut v =>
         let pad = ui.Insets { left: 16.0, top: 14.0, right: 16.0, bottom: 14.0 }
@@ -987,7 +987,7 @@ pub fn draw_export(mut v: ui.View<Msg>, m: Model) {
             }
 
             // Format row (only formats this browser can write)
-            if !e.stems && !e.dawproject {
+            if !e.dawproject {
                 v.row("format", ui.Box { h: px(26.0), align: .Center, gap: 8.0 }) { mut v =>
                     v.text_box("label", if is_film { "Sound" } else { "Format" }, px(LABEL_W), px(16.0), label_style)
                     if is_film && e.webm {
