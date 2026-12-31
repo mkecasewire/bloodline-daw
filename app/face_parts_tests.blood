@@ -11,11 +11,11 @@ struct FacePartsRig { m: Model, s: ui.web.Surface<Msg>, t: u64, dev: u32, track:
 priv fn draw_face_parts_rig(m: Model, mut v: ui.View<Msg>) {
     v.row("root", ui.Box { w: .Fill, h: .Fill, gap: 16.0, pad: ui.Insets.all(16.0) }) { mut v =>
         if m.dock is .Some(d) && m.song.device(d.device) is .Some(x) {
-            picture_fader(mut v, m, x, catalog.SYNTH_LEVEL, "Level", 56.0, 120.0, 0xd9dde3, 0x2b2f36, 0x5c6370)
-            picture_switch(mut v, m, x, catalog.SYNTH_ONE_VOICE, "Mono", 60.0, 84.0, 0xd9dde3, 0x2b2f36, 0x3b82f6)
+            picture_fader(mut v, m, x, catalog.SYNTH_LEVEL, "Level", "fader-metal-1", 56.0, 120.0, 0xd9dde3, 0x2b2f36)
+            picture_switch(mut v, m, x, catalog.SYNTH_ONE_VOICE, "Mono", 60.0, 84.0, 0xd9dde3)
             picture_choice(mut v, m, x, catalog.SYNTH_FILTER, "Filter", ["LP", "BP", "HP", "NT"], 120.0, 64.0, 0xd9dde3, 0x191b1f, 0x3b82f6)
-            lamp(mut v, 4, true, 0xff7a45, 0x2b2f36, 10.0)
-            lamp(mut v, 5, false, 0xff7a45, 0x2b2f36, 10.0)
+            lamp(mut v, 4, "lamp-4", true, .Amber, 18.0)
+            lamp(mut v, 5, "jewel-4", false, .Amber, 18.0)
             face_screen(mut v, 6, 120.0, 60.0, 0x2b2f36, 0x0c0e10, 0xffffff) { mut v =>
                 write(mut v, "OK", 8.0, 8.0, 40.0, 16.0, 0xd9dde3, ui.Font.sized(11.0, 0))
             }
@@ -170,6 +170,28 @@ priv fn FacePartsRig.plates(r: FacePartsRig) -> Vec<str> {
     ["${std.simd.f32x4.lane(q.rect, 0)} ${std.simd.f32x4.lane(q.rect, 1)} ${std.simd.f32x4.lane(q.rect, 2)} ${std.simd.f32x4.lane(q.rect, 3)}" for q in r.s.shell.core.fb.quads]
 }
 
+// Every picture that is drawn, as its name and which one of its strip, and with `places` also where it lies.
+priv fn FacePartsRig.pictures(r: FacePartsRig, places: bool) -> Vec<str> {
+    let bytes = Vec.filled<u8>(16384, 0)
+    let _ = r.s.copy_text(mut bytes)
+    let all: Vec<str> = []
+    for run in r.s.shell.core.fb.runs {
+        let from = run.byte_off.to_u64()
+        if run.byte_len == 0 || bytes[from] != 3 { continue }
+        let name = std.text.from_utf8_slice(bytes[from + 1..from + run.byte_len.to_u64()]) catch { _ => "" }
+        all.push(if places { "$name at ${std.simd.f32x4.lane(run.rect, 0)} ${std.simd.f32x4.lane(run.rect, 1)}" } else { name.clone() })
+    }
+    all
+}
+
+test "face_parts draw the finished pictures" {
+    let r = FacePartsRig.new()
+    assert r.pictures(false) == ["fader-metal-1 0", "switch-rocker-2 0", "lamp-4 2", "jewel-4 0"]
+    assert r.m.song.set_device_param(r.dev, catalog.SYNTH_ONE_VOICE, 1.0)
+    r.redraw()
+    assert r.pictures(false)[1] == "switch-rocker-2 1"
+}
+
 test "face_parts stand where automation has them, not where they were saved" {
     let settings = [(catalog.SYNTH_LEVEL, 0.9f64), (catalog.SYNTH_ONE_VOICE, 1.0), (catalog.SYNTH_FILTER, 2.0)]
     let (still, by_hand, led) = (FacePartsRig.new(), FacePartsRig.new(), FacePartsRig.new())
@@ -181,4 +203,7 @@ test "face_parts stand where automation has them, not where they were saved" {
     by_hand.redraw()
     led.redraw()
     assert led.plates() == by_hand.plates() && led.plates() != still.plates()
+    let (moved, unmoved) = (led.pictures(true), still.pictures(true))
+    assert moved == by_hand.pictures(true) && moved[0] != unmoved[0]
+    assert moved[1].starts_with("switch-rocker-2 1") && unmoved[1].starts_with("switch-rocker-2 0")
 }

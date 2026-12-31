@@ -4069,6 +4069,8 @@ ends the key when the window loses the focus or is hidden, and then waits for a 
   theme: the colours of the theme are not applied in the window. Texts need 4.5 to 1 against their ground, as everywhere.
 - **Parts.** `picture_knob` is a knob from pictures, `picture` any picture; `knob`, `envelope_box`, `filter_box`, `choice_row` and `picture_handle`
   of the panels work too. `at_place` puts a part somewhere.
+  `app/face_parts.blood` has `picture_fader`, `picture_switch` and `lamp` from the pictures, and, drawn, `picture_choice`, `face_screen` and
+  `face_level_meter`.
 - **Pictures** lie in `web/art/`, each a strip with its pictures below each other, whose number the name ends with. A text that begins with U+0003 draws one
   (`web/blood-ui/pictures.js`), in the order of texts, so above every rectangle and line of its layer. `art/README.md` says how to render them.
 - Host request `470` opens the window with the instrument as its argument.

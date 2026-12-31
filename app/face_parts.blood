@@ -1,4 +1,4 @@
-/// Shared drawn controls for instrument face windows: faders, switches, segmented choices, lamps, screens, and level meters.
+/// Shared controls for instrument face windows: faders, switches, segmented choices, lamps, screens, and level meters.
 ///
 /// Every interactive control delegates dragging, arrow keys, typing, undo, automation, and screen reader metadata to `turning`
 /// and `typing_field` so face parts behave identically to `picture_knob`.
@@ -25,8 +25,15 @@ priv fn fp_meter_channel(m: Model, track: u32) -> Option<u64> {
     .None
 }
 
-/// A vertical fader with groove, active fill, cap handle, label above, and value readout below.
-pub fn picture_fader(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u32, name: str, w: f64, h: f64, ink: u32, track: u32, cap: u32) {
+// Paints a picture of `web/art/` whose thing is 126 by 214 of 160 by 256 pixels, as the caps and the rocker are, so that the thing itself
+// is `h` high, with its middle at `cx` and its top at `y`.
+priv fn fp_tall(mut v: ui.View<Msg>, strip: str, frame: u32, cx: f64, y: f64, h: f64) {
+    let unit = h / 214.0
+    picture(mut v, strip, frame, cx - 80.0 * unit, y - 21.0 * unit, 160.0 * unit, 256.0 * unit)
+}
+
+/// A vertical fader with a groove, its fill, a cap from a picture such as "fader-metal-1", its name above and its value below.
+pub fn picture_fader(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u32, name: str, strip: str, w: f64, h: f64, ink: u32, track: u32) {
     let .Some((p, _)) = m.setting(x.id, index) else { return }
     let of = m.setting_control(x.id, index)
     let idle = setting_idle(x, index)
@@ -34,8 +41,7 @@ pub fn picture_fader(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u3
     let low = std.f64.max(19.0, h - 17.0)
     let slot_y = 19.0
     let slot_h = std.f64.max(16.0, low - slot_y - 6.0)
-    let cap_w = std.f64.clamp(w * 0.56, 16.0, 30.0)
-    let cap_h = 12.0
+    let cap_h = std.f64.clamp(slot_h * 0.36, 14.0, 40.0)
     let rail_w = 4.0
     let cx = std.f64.floor(w / 2.0)
     v.stack_at("picture-fader", index.to_u64(), ui.Box { w: px(w), h: px(h) }) { mut v =>
@@ -52,11 +58,9 @@ pub fn picture_fader(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u3
             if m.swing(of, now) is .Some(way) {
                 let ya = slot_y + (1.0 - std.f64.clamp(travel_of(p, way.high), 0.0, 1.0)) * (slot_h - cap_h) + cap_h / 2.0
                 let yb = slot_y + (1.0 - std.f64.clamp(travel_of(p, way.low), 0.0, 1.0)) * (slot_h - cap_h) + cap_h / 2.0
-                fp_plate(mut v, cx + rail_w / 2.0 + 3.0, ya, 2.0, std.f64.max(1.0, yb - ya), ink, 1.0, 0.0, ink)
+                fp_plate(mut v, cx + cap_h * 63.0 / 214.0 + 3.0, ya, 2.0, std.f64.max(1.0, yb - ya), ink, 1.0, 0.0, ink)
             }
-            let cap_y = slot_y + (1.0 - at) * (slot_h - cap_h)
-            fp_plate(mut v, cx - cap_w / 2.0, cap_y, cap_w, cap_h, cap, 2.0, 1.0, ink)
-            fp_plate(mut v, cx - cap_w / 2.0 + 3.0, cap_y + cap_h / 2.0 - 0.5, cap_w - 6.0, 1.0, ink, 0.0, 0.0, ink)
+            fp_tall(mut v, strip, 0, cx, slot_y + (1.0 - at) * (slot_h - cap_h), cap_h)
         }
         if !(m.edit is .Some(e) && typing_here(e, x.id, index)) {
             write(mut v, if idle { "Off" } else { said_value(m.prefs.notes, x, index, p, now) }, 0.0, low, w, 15.0, ink, ui.Font.aligned(11.0, ui.FACE_SEMIBOLD, .Center))
@@ -67,26 +71,17 @@ pub fn picture_fader(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u3
     }
 }
 
-/// A two-position toggle/rocker switch with label above and value readout below, wired through `turning` and `typing_field`.
-pub fn picture_switch(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u32, name: str, w: f64, h: f64, ink: u32, off_bg: u32, on_bg: u32) {
+/// A rocker switch from pictures with its name above and its value below, wired through `turning` and `typing_field`.
+pub fn picture_switch(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u32, name: str, w: f64, h: f64, ink: u32) {
     let .Some((p, _)) = m.setting(x.id, index) else { return }
     let idle = setting_idle(x, index)
     let now = m.value_now(x, index)
     let low = std.f64.max(19.0, h - 17.0)
-    let sw_w = std.f64.clamp(w * 0.48, 22.0, 32.0)
-    let sw_h = std.f64.clamp(low - 24.0, 24.0, 44.0)
-    let sx = std.f64.floor((w - sw_w) / 2.0)
+    let sw_h = std.f64.clamp(low - 22.0, 22.0, 52.0)
     let sy = std.f64.floor(17.0 + (low - 17.0 - sw_h) / 2.0)
-    let is_on = !idle && travel_of(p, now) >= 0.5
     v.stack_at("picture-switch", index.to_u64(), ui.Box { w: px(w), h: px(h) }) { mut v =>
         write(mut v, name, 0.0, 0.0, w, 15.0, ink, ui.Font.aligned(11.0, 0, .Center))
-        let body_bg = if is_on { on_bg } else { off_bg }
-        fp_plate(mut v, sx, sy, sw_w, sw_h, body_bg, 4.0, 1.0, ink)
-        if !idle {
-            let thumb_h = std.f64.floor(sw_h * 0.44)
-            let thumb_y = if is_on { sy + 2.0 } else { sy + sw_h - thumb_h - 2.0 }
-            fp_plate(mut v, sx + 2.0, thumb_y, sw_w - 4.0, thumb_h, ink, 2.0, 0.0, ink)
-        }
+        if !idle { fp_tall(mut v, "switch-rocker-2", if travel_of(p, now) >= 0.5 { 1 } else { 0 }, w / 2.0, sy, sw_h) }
         if !(m.edit is .Some(e) && typing_here(e, x.id, index)) {
             write(mut v, if idle { "Off" } else { said_value(m.prefs.notes, x, index, p, now) }, 0.0, low, w, 15.0, ink, ui.Font.aligned(11.0, ui.FACE_SEMIBOLD, .Center))
         }
@@ -127,33 +122,17 @@ pub fn picture_choice(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u
     }
 }
 
-/// An indicator lamp with a soft glow ring when lit.
-pub fn lamp(mut v: ui.View<Msg>, key: u64, on: bool, color: u32, off_color: u32, size: f64) {
-    let s = std.f64.max(4.0, size)
-    let pad = if on { 3.0 } else { 1.0 }
-    let outer = s + pad * 2.0
-    v.stack_at("lamp", key, ui.Box { w: px(outer), h: px(outer) }) { mut v =>
+/// The colours of a lit `lamp`, as the pictures of "lamp-4" and "jewel-4" have them after the dark one.
+pub enum LampColor { Red, Amber, Green }
+
+/// A lamp from the pictures "lamp-4" or "jewel-4", `size` wide and high with its ring, dark or lit.
+pub fn lamp(mut v: ui.View<Msg>, key: u64, strip: str, on: bool, color: LampColor, size: f64) {
+    v.stack_at("lamp", key, ui.Box { w: px(size), h: px(size) }) { mut v =>
         v.decorative()
-        if on {
-            let _ = v.paint_rect(ui.PaintRect {
-                at: ui.Rect.new(0.0, 0.0, outer.to_f32(), outer.to_f32())
-                fill: rgb(color).with_alpha(0.28)
-                radius: (outer / 2.0).to_f32()
-                border_w: 0.0
-                border_color: rgb(color)
-            })
-        }
-        fp_plate(mut v, pad, pad, s, s, if on { color } else { off_color }, s / 2.0, 1.0, if on { color } else { off_color })
-        if on {
-            let hi = std.f64.max(2.0, s * 0.28)
-            let _ = v.paint_rect(ui.PaintRect {
-                at: ui.Rect.new((pad + s * 0.22).to_f32(), (pad + s * 0.18).to_f32(), hi.to_f32(), hi.to_f32())
-                fill: rgb(0xffffff).with_alpha(0.55)
-                radius: (hi / 2.0).to_f32()
-                border_w: 0.0
-                border_color: rgb(0xffffff)
-            })
-        }
+        let lit: u32 = match color { .Red => 1, .Amber => 2, .Green => 3 }
+        // The ring is 140 of the 160 pixels of a picture.
+        let all = size * 160.0 / 140.0
+        picture(mut v, strip, if on { lit } else { 0 }, (size - all) / 2.0, (size - all) / 2.0, all, all)
     }
 }
 
