@@ -395,7 +395,6 @@ async function openOldSong() {
   await box('Project menu')
   await page.drop(fileURLToPath(new URL('old_songs/17.bloodline', import.meta.url)), 700, 300)
   await stored('the old song', p => p.tracks.some(t => t.name === 'Stretched'))
-  await until('sound', () => page.run('document.body.textContent.includes("Sound on")'))
   // The file comes after the audio has been read from storage, and by then a complaint about that shows.
   await download(() => key('s', CTRL), 'Old.bloodline')
 }

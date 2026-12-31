@@ -55,6 +55,7 @@ class Player extends AudioWorkletProcessor {
     // The track whose keys repeat.
     this.repeating = 0
     this.repeats = false
+    this.midi = 0
     // The track whose keys other tracks play too, or 0, and what they play.
     this.layered = 0
     this.layers = createLayerKeys()
@@ -181,8 +182,10 @@ class Player extends AudioWorkletProcessor {
         return
       case 'live':
         // Heard in the block that comes next.
-        if (this.turned === message.track) x.bl_note_key(handle, message.pitch, message.velocity, message.on)
-        else this.key(message.track, message.pitch, message.velocity, message.on)
+        if (this.turned === message.track) {
+          this.midi = message.midi ?? 0
+          x.bl_note_key(handle, message.pitch, message.velocity, message.on)
+        } else if (!message.midi) this.key(message.track, message.pitch, message.velocity, message.on)
         return
       case 'repeat':
         x.bl_repeat(handle, message.step)
@@ -203,6 +206,7 @@ class Player extends AudioWorkletProcessor {
         this.turn(1)
         if (this.turned !== message.track) this.changeEffects(new Float64Array(0))
         this.changeEffects(message.words)
+        if (this.turned !== message.track || !message.words.length) this.midi = 0
         this.turned = message.words.length ? message.track : 0
         return
       case 'layers':
@@ -267,6 +271,8 @@ class Player extends AudioWorkletProcessor {
   hit(track, rows) {
     if (!rows.length) return
     const { x, handle } = this.engine
+    // The page plays the hits on synths outside the computer.
+    this.midi = 0
     for (const [frame, pitch, velocity] of rows) {
       // Effects on notes work block by block.
       if (this.turned === track) x.bl_note_key(handle, pitch, velocity, velocity > 0)
@@ -278,7 +284,9 @@ class Player extends AudioWorkletProcessor {
 
   /** Starts or ends a note of a track, and of those that play its notes, at a frame of the next block. */
   key(track, pitch, velocity, on, frame = 0) {
-    this.sound(track, pitch, velocity, on, frame)
+    // A hardware instrument has no voice in the engine. Return the keys after the effects.
+    if (this.midi && this.turned === track) this.port.postMessage({ type: 'midiKey', midi: this.midi, track, pitch, velocity, on })
+    else this.sound(track, pitch, velocity, on, frame)
     // A held key also ends after its track has lost its layers.
     if (this.layered === track || !on) for (const note of this.layers.key(pitch, velocity, on)) this.sound(...note, frame)
   }

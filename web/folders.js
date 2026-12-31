@@ -89,7 +89,7 @@ export function connectFolders({ picker, enqueue, show, status, decode, loading,
         for (const { file, path, kind } of [...midi, ...scores]) {
           if (signal.aborted) break
           try {
-            await (kind === 'score' ? importScore : (kind === 'midi' ? importMidi) : importGuitarPro)(file, ...point)
+            await (kind === 'score' ? importScore : kind === 'midi' ? importMidi : importGuitarPro)(file, ...point)
           } catch (error) {
             if (error instanceof WebAssembly.RuntimeError) throw error
             messages.push(`${path} was not imported: ${error.message}.`)
