@@ -72,6 +72,56 @@ test "a finger out of range is refused, and so is one on an instrument that bend
     for bad in [Finger { bend: 48.1 }, Finger { bend: nan }, Finger { brightness: -1.1 }, Finger { pressure: -0.1 }, Finger { pressure: nan }] {
         assert !i.touch(57, true, bad) && !i.touch_on(57, 0.8, true, bad)
     }
-    let drums = Instrument.new(DRUMS, 48000.0) ?? return
-    assert !drums.touch(DRUM_FIRST, true, Finger {})
+    for kind in [DRUMS, ORGAN] {
+        let i = Instrument.new(kind, 48000.0) ?? return
+        assert i.live_note(DRUM_FIRST, 0.8) && !i.touch(DRUM_FIRST, true, Finger {})
+    }
+}
+
+// Changes that a finger makes to one note, in the instruments that leave its slide and pressure to the breath, vowel or brightness.
+priv const PUSHED: [u32; 11] = [PIANO, STRINGS, STRUCK, ADDITIVE, DRONE, CHOIR, WINDS, REEDBOX, CHIP, GRANULAR, KICK]
+
+priv fn pushed_sound(kind: u32, f: Finger, later: bool) -> Vec<f32> {
+    let i = Instrument.new(kind, 48000.0) ?? return []
+    // From A there is no way down.
+    if kind == CHOIR { assert i.set(catalog.VOICES_VOWEL, 2.0) }
+    // A saw for the grains.
+    let saw = Vec.from_fn(48000) { k => (k % 218).to_f32() / 436.0 - 0.25 }
+    assert i.touch_on(57, 0.8, false, if later { Finger {} } else { f })
+    if later { assert i.touch(57, false, f) }
+    let (l, r) = (Vec.filled(9600, 0.0f32), Vec.filled(9600, 0.0f32))
+    for k in 0..75u64 { assert i.render(mut l[k * 128..k * 128 + 128], mut r[k * 128..k * 128 + 128], saw, []) }
+    l
+}
+
+test "slide and pressure move breath, vowel or brightness, from the start of a note or later" {
+    for kind in PUSHED {
+        let rest = pushed_sound(kind, Finger {}, false)
+        for later in [false, true] {
+            let up = pushed_sound(kind, Finger { brightness: 1.0 }, later)
+            let down = pushed_sound(kind, Finger { brightness: -1.0 }, later)
+            assert up != rest && down != rest && up != down
+            for xs in [up, down] { assert xs.view_of().all({ x => x.is_finite() && x.abs() < 4.0 }) }
+            // Pressure goes the way of a slide up, and both together go no further.
+            for f in [Finger { pressure: 1.0 }, Finger { brightness: 1.0, pressure: 1.0 }] { assert pushed_sound(kind, f, false) == pushed_sound(kind, Finger { brightness: 1.0 }, false) }
+        }
+    }
+}
+
+test "a finger of its own shapes each instrument at the furthest ends without a trap, and rests again with the next note" {
+    for kind in PUSHED {
+        let i = Instrument.new(kind, 48000.0) ?? return
+        let tone = Vec.from_fn(48000) { k => (0.3 * std.f64.sin(k.to_f64() * 0.0288)).to_f32() }
+        for (key, bend) in [(0u32, -48.0f64), (127, 48.0), (60, 48.0), (61, -48.0)] {
+            assert i.touch_on(key, 1.0, true, Finger { bend, brightness: 1.0, pressure: 1.0 })
+            assert i.touch(key, true, Finger { bend: -bend, brightness: -1.0 })
+            let (l, r) = ([0.0f32; 512], [0.0f32; 512])
+            for _ in 0..8 { assert i.render(mut l, mut r, tone, []) }
+            for x in l { assert x.is_finite() && x.abs() < 16.0 }
+            i.note_off(key)
+        }
+        assert i.live_note(60, 0.5)
+        assert i.fingers.keys.is_empty() || i.fingers.keys[60].now == Finger {}
+        for n in i.notes.slots { if n.held { assert n.finger.now == Finger {} } }
+    }
 }

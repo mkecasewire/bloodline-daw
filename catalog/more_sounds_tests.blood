@@ -32,7 +32,9 @@ test "every keyboard, Strings and Granular sound has a name of its own and a gro
 
 test "the old sounds keep their places" {
     for (kind, index, name) in [(ORGAN, 0u32, "Soft reed"), (ORGAN, 3, "Open pipes"), (PIANO, 0, "Felt hammers"), (PIANO, 3, "Copper bite")
-        (STRINGS, 0, "Nylon guitar"), (STRINGS, 9, "Bright electric piano"), (GRANULAR, 0, "Held air"), (GRANULAR, 7, "Silver swarm")] {
+        (STRINGS, 0, "Nylon guitar"), (STRINGS, 9, "Bright electric piano"), (GRANULAR, 0, "Held air"), (GRANULAR, 7, "Silver swarm")
+        (DRONE, 0, "Open water"), (DRONE, 15, "Last crossing"), (ADDITIVE, 15, "Round bass"), (PHASEBEND, 15, "Orbit call"), (ACID, 17, "Octave down")
+        (REEDBOX, 15, "Soft melodica"), (WINDS, 17, "Brass section"), (CHOIR, 19, "Glass android"), (CHIP, 19, "Prize")] {
         let .Some(p) = preset(kind, index) else { assert false; return }
         assert p.name == name
     }

@@ -23,7 +23,8 @@ priv struct RepeatKey {
 struct Repeat {
     /// Beats from one line to the next, 0 while it is off.
     step: f64 = 0.0
-    keys: [RepeatKey; 128] = [RepeatKey {}; 128]
+    /// One for each of the 128 keys. Not inline: every call from outside moves the whole `Engine`.
+    keys: Vec<RepeatKey>
     down: u64 = 0
     /// The song ran in the block before.
     ran: bool = false
@@ -32,6 +33,8 @@ struct Repeat {
     clock: u64 = 0
     bpm: f64 = 0.0
 }
+
+priv fn new_repeat() -> Repeat { Repeat { keys: Vec.filled(128, RepeatKey {}) } }
 
 /// A note played by hand that begins or ends inside the next block.
 @derive(Copy)
@@ -43,7 +46,10 @@ priv fn round_frame(x: f64) -> u64 { (std.f64.max(0.0, x) + 0.5).to_u64() }
 /// sounds with `repeat_key` before. False, changing nothing, for other values.
 pub fn Engine.set_repeat(mut e: Engine, step: f64) -> bool {
     if step != 0.0 && !in_range(step, 1.0 / 32.0, 4.0) { return false }
-    if step == 0.0 { e.repeat = Repeat {} } else { e.repeat.step = step }
+    if step == 0.0 {
+        std.slice.fill(mut e.repeat.keys[..], RepeatKey {})
+        e.repeat = Repeat { keys: std.mem.take(mut e.repeat.keys) }
+    } else { e.repeat.step = step }
     true
 }
 

@@ -317,6 +317,14 @@ pub fn pressure_setting(kind: u32) -> Option<u32> {
     }
 }
 
+/// Whether an instrument bends each of its notes on its own. In the others all notes share the wheels.
+pub fn bends_each(kind: u32) -> bool {
+    match kind {
+        SYNTH | SAMPLER | FM | WAVETABLE | PIANO | STRINGS | GRANULAR | STRUCK | ADDITIVE | DRONE | CHOIR | WINDS | REEDBOX | CHIP | PHASEBEND | KICK => true
+        _ => false
+    }
+}
+
 /// How many controllers a hardware synth can have.
 pub const HARDWARE_CONTROLLERS: u32 = 8
 /// The settings of a hardware synth. A bank, program or controller number at its smallest value is not sent.

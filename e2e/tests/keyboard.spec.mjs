@@ -8,13 +8,29 @@ const errors = []
 test.beforeEach(async ({ page }) => {
   errors.length = 0
   page.on('pageerror', (error) => errors.push(error))
+  // Everything that is said, as a screen reader gets it: the next text soon takes the place of the last one on the page.
+  await page.addInitScript(() => {
+    globalThis.said = []
+    new MutationObserver((changes) => {
+      const regions = new Set(changes.map(({ target }) => (target.closest ? target : target.parentElement)?.closest('[aria-live]')))
+      for (const region of regions) if (region?.textContent) said.push(region.textContent)
+    }).observe(document, { subtree: true, childList: true, characterData: true })
+  })
   await page.goto('/')
   await expect(page.getByRole('button', { name: 'Play (Space)' })).toBeAttached()
 })
 test.afterEach(() => expect(errors).toEqual([]))
 
 const focused = (page) => page.locator(':focus')
-const heard = (page, text) => expect(page.locator('[aria-live]', { hasText: text })).toBeAttached()
+
+/** Waits until a text is said that was not asked for before. A failure lists what was said instead. */
+const heard = (page, text) =>
+  expect.poll(() => page.evaluate((text) => {
+    const at = said.findIndex((x) => (typeof text === 'string' ? x.includes(text) : text.test(x)))
+    if (at < 0) return said
+    said.splice(0, at + 1)
+    return 'heard'
+  }, text), `Said: ${text}`).toBe('heard')
 
 /** Presses keys one after another, a frame apart as people do. */
 async function keys(page, ...list) {

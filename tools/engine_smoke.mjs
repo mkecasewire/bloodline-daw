@@ -37,6 +37,10 @@ function plan(trackCount, clips) {
 const h = x.bl_open(RATE)
 assert.notEqual(h, 0n)
 assert.equal(x.bl_open(1), 0n)
+// Every open page holds an engine. What only some songs need is made when a plan asks for it.
+const idle = x.memory.buffer.byteLength / 1048576
+console.log(`memory at rest: ${idle.toFixed(1)} MB`)
+assert.ok(idle < 4, `an engine without a song takes ${idle.toFixed(1)} MB`)
 assert.equal(x.bl_sample_begin(h, 1, 1, 536870911), 0)
 
 const sine = Float32Array.from({ length: RATE * 2 }, (_, i) => 0.5 * Math.sin((2 * Math.PI * 440 * i) / RATE))

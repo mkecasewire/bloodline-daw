@@ -237,3 +237,12 @@ test "every preset is complete and has a sensible level" {
         assert !i.active()
     }
 }
+
+test "the low pass of the synth is a plain one at every rate, since its voices run at 96,000 Hz for a song at 48,000 Hz too" {
+    for rate in [44_100.0f64, 48_000.0, 96_000.0] {
+        let i = plain(0.0, rate)
+        assert i.note_on(57, 1.0)
+        let _ = play(mut i, [], 1000)
+        for a in i.analogs { for t in a.tones { assert t.filter.low[0].high == 0.0 && t.filter.low[0].band == 0.0 } }
+    }
+}

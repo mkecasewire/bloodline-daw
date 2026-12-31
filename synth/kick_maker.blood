@@ -109,7 +109,7 @@ priv fn KickHit.aim(mut h: KickHit, mut n: Note, v: Values, rate: f64) {
     h.step_step = (h.pace(n, v, rate) - h.step) / TICK.to_f64()
     h.level_step = (h.shape.at(h.frame.to_f64() / h.length).to_f32() - h.level) / TICK.to_f32()
     h.frame = now
-    let (push, gain) = catalog.kick_push(v.now(catalog.KICK_DRIVE))
+    let (push, gain) = catalog.kick_push(toward(v.now(catalog.KICK_DRIVE), n.finger.now.push()))
     // The harmonics of a high start would fold back.
     let soft = std.f64.min(1.0, 0.02 / std.f64.max(0.000001, h.step))
     h.push = (0.05 + (push - 0.05) * soft).to_f32()
