@@ -90,7 +90,7 @@ priv fn drawbar(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u32, h:
         block(mut v, middle - 12.0, cap + 1.0, 24.0, CAP_H - 2.0, bar_colour(index))
         if m.swing(of, value) is .Some(s) {
             let (from, to) = (std.f64.clamp(s.low, p.min, p.max) / p.max, std.f64.clamp(s.high, p.min, p.max) / p.max)
-            block(mut v, middle + 15.0, BAR_TOP + CAP_H / 2.0 + way * from, 2.0, std.f64.max(1.0, way * (to - from)), rgb(ON))
+            block(mut v, middle + 15.0, BAR_TOP + CAP_H / 2.0 + way * from, 2.0, std.f64.max(1.0, way * (to - from)), rgb(LINK))
             if s.now is .Some(now) { block(mut v, middle + 14.0, BAR_TOP + CAP_H / 2.0 - 1.0 + way * std.f64.clamp(now, p.min, p.max) / p.max, 4.0, 3.0, rgb(RED)) }
         }
         write(mut v, p.name.replace("Drawbar ", ""), 0.0, 0.0, BAR_W, 14.0, ink, ui.Font.aligned(11.0, 0, .Center))
@@ -237,7 +237,7 @@ priv fn draw_rotor(mut v: ui.View<Msg>, m: Model, x: session.Device) {
             let middle = ui.canvas.Pt.new(r.to_f32(), r.to_f32())
             c.arc(middle, (r - 6.0).to_f32(), 0.0, (2.0 * std.f64.PI).to_f32(), ui.canvas.StrokeStyle { width: 2.0, ink: rgb(RULE) })
             // The horn from above, with the weight behind it.
-            let ink = rgb(if heard { ON } else { RULE })
+            let ink = rgb(if heard { LINK } else { RULE })
             for side in [-0.42f64, 0.42] { c.line(rotor_point(m.rotor.at, 0.0, 2.0), rotor_point(m.rotor.at, side, r - 11.0), ui.canvas.StrokeStyle { width: 3.0, ink }) }
             c.line(rotor_point(m.rotor.at, -0.42, r - 11.0), rotor_point(m.rotor.at, 0.42, r - 11.0), ui.canvas.StrokeStyle { width: 3.0, ink })
             c.line(rotor_point(m.rotor.at, 0.0, 0.0), rotor_point(m.rotor.at, std.f64.PI, r - 16.0), ui.canvas.StrokeStyle { width: 6.0, ink })
@@ -257,9 +257,7 @@ priv fn rotor_switch(mut v: ui.View<Msg>, m: Model, x: session.Device) {
             let style = button_style(mut v, if on { .On } else { .Plain }, true, ui.Font.aligned(13.0, if on { ui.FACE_SEMIBOLD } else { 0 }, .Center))
             v.button_box(key, name, .Fill, px(high), style, Msg.Device { msg: .Set { index, value } })
             v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, p.name)
-            v.on_input(|move e| {
-                if e.kind is .Down { button: .Right, .. } { pointer(m, e, .Handle { id, across: .None, up: .Some(index) }) } else { .Pass }
-            })
+            v.on_input(|move e| { heed(m, e, .Setting { id, index }) })
         }
     }
 }
@@ -274,7 +272,7 @@ priv fn draw_hammer(mut v: ui.View<Msg>, m: Model, x: session.Device, w: f64, h:
         v.decorative()
         paper(mut v, w, h)
         let y = std.f64.round(h * 0.42)
-        let ink = rgb(if x.on { ON } else { RULE })
+        let ink = rgb(if x.on { LINK } else { RULE })
         // The tine and what holds it.
         block(mut v, 12.0, y - 10.0, 10.0, 20.0, rgb(FILL))
         block(mut v, 22.0, y - 1.0, w - 58.0, 3.0, rgb(TEXT))
@@ -377,9 +375,7 @@ priv fn style_buttons(mut v: ui.View<Msg>, m: Model, x: session.Device, first: u
                 let on = now == i.to_f64()
                 button(mut v, "style", all[i].1, if on { .On } else { .Plain }, STYLE_W - 4.0, STYLE_H - 4.0, false, Msg.Device { msg: .Set { index: catalog.SAMPLED_STYLE, value: i.to_f64() } })
                 v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Playing style, also with the key ${pitch_text(all[i].0)}")
-                v.on_input(|move e| {
-                    if e.kind is .Down { button: .Right, .. } { pointer(m, e, .Handle { id, across: .None, up: .Some(catalog.SAMPLED_STYLE) }) } else { .Pass }
-                })
+                v.on_input(|move e| { heed(m, e, .Setting { id, index: catalog.SAMPLED_STYLE }) })
             } }
         } }
     }

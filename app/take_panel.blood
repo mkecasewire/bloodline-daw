@@ -225,7 +225,7 @@ priv fn Model.mark_place(mut m: Model, good: bool) {
 
 // The marks show only in the lanes.
 priv fn Model.open_lanes(mut m: Model, track: u32) -> bool {
-    if !m.shows_takes(track) && take_count(m, track) > 0 {
+    if !m.shows_takes(track) && m.take_count(track) > 0 {
         m.takes_open.retain { x => x != track }
         m.takes_open.push(track)
         if m.is_folded(track) { m.fold(track, false) }

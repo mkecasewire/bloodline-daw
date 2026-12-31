@@ -47,6 +47,8 @@ fn Reader.read_routes(mut r: Reader, d: dawproject.Doc, list: u32, midi_files: M
                 if all.len() >= MAX_ROUTES { fail refuse("It has more than $MAX_ROUTES tracks and buses") }
                 let midi = text_at(d, n, "midi-playlist")
                 let audio = text_at(d, n, "audio-playlist")
+                // Up to version 5 a part of the track names its playlist.
+                if audio.is_empty() { audio = text_at(d, d.child(n, "Diskstream"), "playlist") }
                 all.push(Route { node: n, name, order: number(d, info, "order", all.len().to_f64()), playlist: if midi.is_empty() { audio } else { midi.clone() }, midi: !midi.is_empty() || text_at(d, n, "default-type") == "midi" })
             }
         }
