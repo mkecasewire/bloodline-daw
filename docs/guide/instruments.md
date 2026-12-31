@@ -110,6 +110,8 @@ and [Drums](drums.md) about the drum machine, the drum synth and the acoustic dr
   **Fast** and **Slow** switch it. **Spin time** sets how long the change takes, and the picture turns
   at the speed it has reached. Try **Soft reed** and **Spinning brass**, then **Gospel shout**,
   **Reggae bubble** and **Great church organ**.
+- **Piano** is an upright or a grand made by calculation, with its pedals, its lid and its mechanics. Begin with **Concert grand**, **Old
+  upright** or **Felt upright**. See [Each instrument in detail](each-instrument.md).
 - **Electric piano** responds to how hard you play. Raise **Hammer hardness** for
   a brighter strike or **Pickup colour** for more bite. The pictures show the hammer, the pickup and the wave
   they make. **Tremolo depth** adds a pulse. Compare **Felt hammers** and **Bell attack**, or
@@ -240,9 +242,9 @@ Knobs that you automate, slides from note to note and drums that cut each other 
 Drop an `.sf2` or `.sf3` file or the folder of an `.sfz` instrument on Bloodline to play a recorded
 piano, strings or a drum kit. The panel shows which keys play which recordings. See [SF2 and SFZ instruments](soundfonts.md).
 
-## Use a VST3 instrument
+## Use a VST3 or CLAP instrument
 
-Choose **VST3 instrument…** in the list of kinds to play notes through a plugin on
+Choose **Plugin…** in the list of kinds to play notes through a plugin on
 your computer. It needs the companion app. See [VST3 plugins](plugins.md).
 
 ## Remove the instrument

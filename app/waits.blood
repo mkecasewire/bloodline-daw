@@ -8,7 +8,7 @@ pub fn Model.waiting(m: Model, x: session.Device, index: u32) -> Option<str> {
         let of = m.setting_control(x.id, other)
         if m.song.lane(of).is_some() || m.song.mover(of).is_some() || m.song.motion(of).is_some() { continue }
         let value = x.params[other.to_u64()]
-        if !need.met(value) && catalog.param(x.kind, other) is .Some(p) { return .Some("Does nothing while ${waited_name(p.name)} is ${waited_value(x, other, p, value)}.") }
+        if !need.met(value) && catalog.param(x.kind, other) is .Some(p) { return .Some("Does nothing while ${waited_name(p.name)} is ${waited_value(m.prefs.notes, x, other, p, value)}.") }
     }
     .None
 }
@@ -20,9 +20,9 @@ priv fn waited_name(name: str) -> str {
     if std.text.lower(whole).ends_with(" on") { whole.replace(" on", "").replace(" On", "") } else { whole }
 }
 
-priv fn waited_value(x: session.Device, index: u32, p: catalog.Param, value: f64) -> str {
+priv fn waited_value(names: NoteNames, x: session.Device, index: u32, p: catalog.Param, value: f64) -> str {
     if p.whole && p.max == 1.0 { return if value == 0.0 { "off" } else { "on" } }
-    if !is_chosen(p) { return setting_text(p, value) }
-    let word = note_choice(x, index, value) ?? choice_text(x.kind, index, value)
+    if !is_chosen(p) { return setting_text(names, p, value) }
+    let word = note_choice(names, x, index, value) ?? choice_text(names, x.kind, index, value)
     if word == "Off" { "off" } else { word }
 }

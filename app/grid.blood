@@ -137,6 +137,10 @@ pub struct Grid {
     pub cursor: GridPos = GridPos {}
     /// Several chosen cells, by the ids of their rows and tracks. They count only while the cursor is on one of them.
     pub picked: Vec<(u32, u32)> = []
+    /// A finger was held on a cell, so taps add others.
+    choosing: bool = false
+    /// The pointer used now is a finger.
+    pub finger: bool = false
     /// Where a block chosen with Shift begins.
     anchor: GridPos = GridPos {}
     pub first_row: u64 = 0
@@ -205,6 +209,34 @@ priv fn Grid.ids_at(g: Grid, p: GridPos) -> (u32, u32) { (g.rows[p.row].id, g.tr
 
 /// Whether several cells are chosen, empty ones included.
 pub fn Grid.several(g: Grid) -> bool { g.picked.len() > 1 && g.valid(g.cursor) && g.picked.contains(g.ids_at(g.cursor)) }
+
+/// Whether a tap adds a cell to those chosen, or takes it out.
+pub fn Grid.adds(g: Grid) -> bool { g.choosing && g.valid(g.cursor) && g.picked.contains(g.ids_at(g.cursor)) }
+
+/// Chooses these cells, with the cursor on one of them.
+pub fn Grid.choose(mut g: Grid, places: Vec<(u32, u32)>, cursor: GridPos) {
+    g.picked = places.clone()
+    g.cursor = cursor
+    g.anchor = cursor
+    g.selected = .Some(cursor)
+}
+
+// A finger held on a cell begins to choose, or adds that cell. False on a chosen one and on an empty place, which show the menu.
+priv fn Grid.hold(mut g: Grid, hit: GridHit) -> bool {
+    let p = hit.pos
+    if !(hit.part is .Body | .Go | .Handle) || !g.filled(p) || g.adds() && g.picked.contains(g.ids_at(p)) { return false }
+    if g.adds() { g.pick_also(p) } else { g.choose([g.ids_at(p)], p) }
+    g.choosing = true
+    g.emit(.Choose, p)
+    true
+}
+
+priv fn Grid.filled(g: Grid, p: GridPos) -> bool { g.valid(p) && g.cells[p.row * g.tracks.len() + p.col].kind != .Empty }
+
+// Whether a cell shows the handle by which a finger drags it, and with it all chosen ones.
+priv fn Grid.has_handle(g: Grid, p: GridPos) -> bool {
+    g.touch && g.filled(p) && if g.several() { g.picked.contains(g.ids_at(p)) } else { g.selected == .Some(p) }
+}
 
 // Chooses the block from where it began to a place.
 priv fn Grid.pick_to(mut g: Grid, p: GridPos) {
@@ -293,9 +325,7 @@ pub fn Grid.hit(g: Grid, x: f64, y: f64) -> Option<GridHit> {
             let kind = g.cells[pos.row * g.tracks.len() + pos.col].kind
             let record = g.cells[pos.row * g.tracks.len() + pos.col].record
             if local < 44.0 && (kind is .Audio | .Stop || record != .None) { part = .Go }
-            else if g.touch && g.selected == .Some(pos) && local >= GRID_TRACK - 44.0 && kind != .Empty {
-                part = .Handle
-            }
+            else if local >= GRID_TRACK - 44.0 && g.has_handle(pos) { part = .Handle }
         }
     }
     .Some(GridHit { part, pos })
@@ -367,7 +397,10 @@ priv fn Grid.pointer(mut g: Grid, t: Touch, time: u64, right: bool) {
     if t.phase is .Down {
         g.press = .None
         let .Some(hit) = g.hit(t.x, t.y) else { return }
-        if right { g.emit(.Menu, hit.pos); return }
+        if right {
+            if !(g.finger && g.hold(hit)) { g.emit(.Menu, hit.pos) }
+            return
+        }
         if hit.part is .Go && g.valid(hit.pos) && g.cells[hit.pos.row * g.tracks.len() + hit.pos.col].gate {
             g.play(hit.pos)
             return
@@ -407,6 +440,10 @@ priv fn Grid.pointer(mut g: Grid, t: Touch, time: u64, right: bool) {
     } else if (held.start.shift || held.start.cmd) && end.part is .Body | .Handle && g.valid(g.cursor) {
         if held.start.shift { g.pick_to(src) } else { g.pick_also(src) }
         g.emit(.Choose, g.cursor)
+    } else if g.adds() && end.part is .Body | .Handle && g.filled(src) && g.picked != [g.ids_at(src)] {
+        g.pick_also(src)
+        g.selected = .Some(g.cursor)
+        g.emit(.Choose, g.cursor)
     } else { g.tap(end, held.start.clicks >= 2, held.start.cmd) }
 }
 
@@ -443,7 +480,8 @@ pub fn on_grid(mut g: Grid, move msg: GridMsg, move cmds: ui.Cmds<GridMsg>) -> u
         .Key { key, mods } => grid_key(mut g, key, mods)
         .Open => if !g.typing && g.valid(g.cursor) { g.emit(.Details, g.cursor) }
     }
-    if !g.picked.is_empty() && !g.several() { g.picked.clear() }
+    if !g.adds() { g.choosing = false }
+    if !g.picked.is_empty() && !g.several() && !g.choosing { g.picked.clear() }
     cmds
 }
 
@@ -472,7 +510,7 @@ fn Grid.label(g: Grid) -> str {
     let armed = if track.armed { " Armed." } else { "" }
     let many = if g.several() { " ${g.picked.len()} cells chosen." } else { "" }
     let side = if track.side is .Some(x) { " Side ${side_name(x)} of the crossfader." } else { "" }
-    let move_hint = if g.touch && g.selected == .Some(p) && cell.kind != .Empty { " Move $name." } else { "" }
+    let move_hint = if g.has_handle(p) { " Move $name." } else { "" }
     "Clip launcher. $row, ${track.name}, $sound. $name$state$coming.$follows$leads$play$move_hint Shift L launches $row. X stops ${track.name}. B returns ${track.name} to Song.$mute$solo$armed$side$many"
 }
 
@@ -522,7 +560,7 @@ priv fn grid_key(mut g: Grid, key: ui.KeyIn, mods: ui.Mods) {
         if dragging { return }
         if g.details { g.emit(.CloseDetails, p) }
         else if g.valid(p) && g.cells[p.row * g.tracks.len() + p.col].state is .Next { g.emit(.Cancel, p) }
-        else if g.several() { g.picked.clear() }
+        else if g.several() || g.adds() { g.picked.clear() }
         else { g.emit(.Escape, p) }
         return
     }
@@ -635,8 +673,9 @@ priv fn grid_strip(mut v: ui.View<GridMsg>, t: GridTrack, x: f64, bottom: f64) {
     grid_block(mut v, x + w - 1.0, 0.0, 1.0, GRID_TOP, rgb(RULE))
     let queued = t.state is .Next && !t.target.is_empty()
     let ends = !queued && !t.coming.is_empty()
-    let state = if queued { "Next ${t.target}" } else if ends { "Stop ${t.coming}" } else if t.second { "2nd out" } else { grid_source_text(t.state) }
-    let room = if queued || ends { 69.0 } else { 46.0 }
+    // The two lines below say that something is next, so the name keeps its room.
+    let state = if queued { t.target.clone() } else if ends { "Stop ${t.coming}" } else if t.second { "2nd out" } else { grid_source_text(t.state) }
+    let room = if ends { 69.0 } else { 46.0 }
     grid_write(mut v, t.name, x + 9.0, 6.0, w - room - 18.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
     grid_write(mut v, state, x + w - room - 6.0, 6.0, room, if queued { LINK } else { DIM_TEXT }, ui.Font.aligned(10.5, 0, .Right))
     grid_line(mut v, t.state, t.progress, x + 5.0, 26.0, w - 8.0)
@@ -752,7 +791,7 @@ priv fn paint_launcher_grid(g: Grid, mut v: ui.View<GridMsg>) {
         }
         grid_write(mut v, "Drop a loop here to make a cell", GRID_LEFT + 20.0, GRID_TOP + 20.0 + below, 300.0, TEXT, ui.Font.sized(12.0, 0))
     }
-    let several = g.several()
+    let several = g.several() || g.adds()
     for i in 0..rows {
         let row = i + g.first_row
         let y = GRID_TOP + i.to_f64() * h
@@ -779,7 +818,7 @@ priv fn paint_launcher_grid(g: Grid, mut v: ui.View<GridMsg>) {
             let focus = g.focused && g.cursor.row == row && g.cursor.col == col
             let index = row * g.tracks.len() + col
             if index < g.cells.len() {
-                grid_content(mut v, g.cells[index], x, y, h, track_colour(g.cells[index].colour ?? g.tracks[col].colour), g.touch && selected)
+                grid_content(mut v, g.cells[index], x, y, h, track_colour(g.cells[index].colour ?? g.tracks[col].colour), g.has_handle(GridPos { row, col }))
             }
             if selected { grid_border(mut v, x, y, GRID_TRACK - 1.0, h - 1.0, ui.Color.clear(), OUTLINE) }
             if picked { for by in [0.0f64, 1.0] { grid_border(mut v, x + by, y + by, GRID_TRACK - 1.0 - 2.0 * by, h - 1.0 - 2.0 * by, ui.Color.clear(), ON) } }

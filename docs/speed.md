@@ -80,6 +80,21 @@ time runs until after the frame with the first picture. Medians of five, then al
   first visit, which this does not measure.
 - Tried without a gain: starting to compile from a script written in the page itself.
 
+## The first visit over a slow line
+
+Measured for [#948](https://github.com/mkecasewire/bloodline/pull/948) on 31 December 2026 with `node tools/first_visit.mjs`: headless Chromium with an empty
+profile, 1.5 Mbit/s for everything together, 150 ms until each answer, files packed with gzip. Space is pressed as soon as the editor is there.
+
+| | Main | With #948 |
+|---|---:|---:|
+| First thing seen | 1.0 s | 1.0 s |
+| Editor there | 40.3 s, 7.47 MB | 40.2 s, 7.48 MB |
+| Play sounds | 49.0 s, 9.09 MB | 47.1 s, 8.72 MB |
+| Everything stored for use without a network | 73.6 s, 12.90 MB | 78.9 s, 12.90 MB |
+
+- The line is busy the whole time, so only fewer bytes would bring the editor sooner. `app.wasm` is 6.8 of the 7.5 MB.
+- Play came later because the files for use without a network shared the line with the engine. Now they wait for it.
+
 ## What has helped
 
 
