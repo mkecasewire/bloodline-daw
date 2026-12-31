@@ -462,3 +462,78 @@ test "an armed track shows its round button before there is any row, and it reco
     r.redraw()
     assert r.m.launch.grid.cells[0].record is .Waiting
 }
+
+test "a cell and a row that play are not cleared by a wrong key" {
+    let r = stage()
+    r.drag(0, list_row(0.0), body(0.0, 0.0))
+    r.click(0, body(0.0, 0.0).0, body(0.0, 0.0).1)
+    let id = r.m.launch.grid.cells[0].id.to_f64()
+    let a = track_id(r, 0).to_f64()
+    assert r.m.set_playing([a, id, 0.5, 0.0, 0.0, 0.0])
+    r.key(0, DELETE)
+    assert cells(r) == "Row A/A:beat" && r.m.notice.contains("Stop it before")
+    r.m.launcher_act(.DeleteRow)
+    assert r.m.song.project().rows.len() == 2 && r.m.notice.contains("This row plays")
+    assert r.m.set_playing([])
+    r.key(0, DELETE)
+    assert cells(r).is_empty()
+}
+
+test "moving the start marker to the beginning leaves cells that play alone" {
+    let r = stage()
+    r.m.marker = 8.0
+    r.m.place(5.0, true)
+    let a = track_id(r, 0).to_f64()
+    assert r.m.set_playing([a, -1.0, 0.0, 0.0, 0.0, 0.0])
+    r.m.effects.clear()
+    let _ = on(mut r.m, .MarkerHome, ui.Cmds.new<Msg>())
+    assert r.m.marker == 0.0 && r.m.effects.is_empty() && r.m.notice.contains("play on")
+    // Without cells it goes to the beginning, as in the song.
+    assert r.m.set_playing([])
+    let _ = on(mut r.m, .MarkerHome, ui.Cmds.new<Msg>())
+    assert !r.m.effects.is_empty()
+}
+
+test "Ctrl+D duplicates the row and goes to the copy" {
+    let r = stage()
+    r.drag(0, list_row(0.0), body(0.0, 0.0))
+    r.click(0, body(0.0, 0.0).0, body(0.0, 0.0).1)
+    r.key(CTRL, 100.0)
+    assert cells(r) == "Row A/A:beat Row A/A:beat" && r.m.launch.grid.cursor.row == 1
+    assert r.m.song.rename_row(row_id(r, 1), "Row 2")
+    r.redraw()
+    r.key(CTRL, 100.0)
+    assert [x.name.clone() for x in r.m.song.project().rows] == ["Row A", "Row 2", "Row 4", "Row B"]
+}
+
+test "a new row comes into view" {
+    let r = stage()
+    for i in 0..30 { let _ = r.m.song.add_row("More $i") }
+    r.redraw()
+    r.m.launcher_act(.Do { action: .AddRow })
+    let g = r.m.launch.grid
+    assert g.cursor.row == 32 && g.first_row + g.visible_rows() == 33
+}
+
+test "the row that plays is marked, and named while it is out of sight" {
+    let r = stage()
+    r.drag(0, list_row(0.0), body(0.0, 0.0))
+    for i in 0..30 { let _ = r.m.song.add_row("More $i") }
+    r.redraw()
+    let id = r.m.launch.grid.cells[0].id.to_f64()
+    assert r.m.set_playing([track_id(r, 0).to_f64(), id, 0.5, 0.0, 0.0, 0.0])
+    r.redraw()
+    assert r.m.launch.grid.rows[0].live && !r.m.launch.grid.rows[1].live && !r.m.launcher_hint().contains("out of sight")
+    r.m.launch.grid.scroll(0.0, 5000.0)
+    assert r.m.launcher_hint().contains("Playing out of sight: Row A.")
+    assert r.m.set_playing([])
+    r.redraw()
+    assert !r.m.launch.grid.rows[0].live
+}
+
+test "the level below a track fits its place" {
+    let r = stage()
+    assert r.m.song.set_track_gain(track_id(r, 0), 0.25)
+    r.redraw()
+    assert r.m.launch.grid.tracks[0].level == "\u{2212}12.0"
+}

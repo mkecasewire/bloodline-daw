@@ -49,6 +49,9 @@ there are some, the tempo and the beat. [Large view for the stage](app)
 
 Bloodline asks before it replaces a cell. **Undo** works here too.
 
+To build a long set, fill one row and press **Ctrl+D**. The copy goes below it with all its cells, its tempo and what follows it,
+so you only change what differs. **Edit › Duplicate row** in the menu of a cell does the same.
+
 ## Automate a cell
 
 Open **Details…** on a cell. Click the control name to step through volume, pan, built-in device settings and sends.
@@ -130,6 +133,13 @@ times slower or faster than a loop that follows it.
 
 A row leaves tracks without a cell alone. To make a row silence a track, right-click the empty
 cell and choose **Insert stop**.
+
+What plays has the full colour of its track, and the row it is in has a dark name. If that row is out of view, the bottom line
+names it.
+
+With the keyboard, **Shift+Down** launches the row below and **Shift+Up** the one above, so one key goes through a whole
+set. **Page Down** and **Page Up** move through the rows without launching. A cell or a row that plays cannot be cleared or deleted
+by a wrong key: stop it first. **Move the start marker to the beginning** leaves cells that play alone while the launcher is open.
 
 Moving the playhead or stopping returns every track to the song. An export contains the song
 without the launcher.

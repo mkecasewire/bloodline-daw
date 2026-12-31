@@ -19,6 +19,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   [Saving and backups](storage.md).
 - **Delete a take from all microphones at once.** On tracks that are edited together, **Delete** and **Delete hidden** in the panel for
   takes work on all of them, as one step to undo. Read more in [Recording](recording.md).
+- **Play a long set with fewer keys.** In the launcher, **Ctrl+D** duplicates a row, **Shift+Down** launches the next one, and what
+  plays has the full colour of its track. A wrong key no longer clears a cell that plays. Read more in [Launching loops](launcher.md).
 - **Build a beat in rounds.** Record the kick, then the snare, then the hats into the same clip while the loop goes round.
   Take back a round or erase a key without stopping. Press **R** on an instrument track and choose **Add to the clip**.
   Read more in [Recording](recording.md).
