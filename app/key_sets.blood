@@ -31,6 +31,7 @@ pub struct KeySetLook {
 }
 
 /// What the list asks for.
+@derive(Copy)
 pub enum KeySetMsg {
     Open
     Choose { set: u32 }
@@ -401,15 +402,6 @@ pub fn key_set_page(mut v: ui.View<Msg>, m: Model, look: KeySetLook, w: f64) {
     let small = ui.Font.sized(11.0, 0)
     let from_file = look.file.is_some()
     write(mut v, if from_file { "The keys of the file" } else { "Start from the keys of" }, KEY_SET_X, 12.0, 300.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
-    placed(mut v, "programs", KEY_SET_X, 34.0) { mut v => v.row("row", ui.Box { h: px(24.0), gap: 5.0 }) { mut v =>
-        for i in 1..KEY_SET_NAMES.len() {
-            v.col_ix(i, ui.Box { w: px(90.0), h: px(24.0) }) { mut v =>
-                let on = !from_file && look.set.to_u64() == i
-                button(mut v, "set", KEY_SET_NAMES[i], if on { .On } else { .Plain }, 90.0, 24.0, false, key_set_ask_for(.Choose { set: i.to_u32() }))
-                v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Shows which keys would change")
-            }
-        }
-    } }
     let changes = [1u32 for x in look.rows if x.now != x.then].len()
     let mac_words = if look.set == KEY_SET_LOGIC && !(m.prefs.system is .Mac) { " Logic is for a Mac only: read Ctrl for its Command and Alt for its Option." } else if m.prefs.system is .Mac { " Ctrl is Command and Alt is Option." } else { "" }
     let count = if changes == 0 { "No keys change." } else if changes == 1 { "The keys of 1 command change." } else { "The keys of $changes commands change." }
@@ -427,7 +419,17 @@ pub fn key_set_page(mut v: ui.View<Msg>, m: Model, look: KeySetLook, w: f64) {
         write(mut v, key_set_words(look.rows[ix].then), then_x, y, 82.0, 14.0, TEXT, ui.Font.sized(11.0, if look.rows[ix].now != look.rows[ix].then { ui.FACE_BOLD } else { 0 }))
         write(mut v, look.rows[ix].lost, lost_x, y, 88.0, 14.0, DIM_TEXT, small)
     }
-    write(mut v, "The browser or the computer keeps the keys in the last column.", KEY_SET_X, h - 100.0, 330.0, 14.0, DIM_TEXT, small)
+    write(mut v, "The browser, the computer or this page needs the last column.", KEY_SET_X, h - 100.0, 330.0, 14.0, DIM_TEXT, small)
+    // Text is painted before the controls of its container, so all of it comes first.
+    placed(mut v, "programs", KEY_SET_X, 34.0) { mut v => v.row("row", ui.Box { h: px(24.0), gap: 5.0 }) { mut v =>
+        for i in 1..KEY_SET_NAMES.len() {
+            v.col_ix(i, ui.Box { w: px(90.0), h: px(24.0) }) { mut v =>
+                let on = !from_file && look.set.to_u64() == i
+                button(mut v, "set", KEY_SET_NAMES[i], if on { .On } else { .Plain }, 90.0, 24.0, false, key_set_ask_for(.Choose { set: i.to_u32() }))
+                v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Shows which keys would change")
+            }
+        }
+    } }
     placed(mut v, "turn", w - 148.0, h - 104.0) { mut v => group(mut v, "box") { mut v =>
         button(mut v, "back", "Earlier", if look.top > 0 { .Plain } else { .Off }, 64.0, 22.0, true, key_set_ask_for(.Turn { down: false }))
         button(mut v, "on", "Later", if look.top + shown < look.rows.len() { .Plain } else { .Off }, 64.0, 22.0, true, key_set_ask_for(.Turn { down: true }))
