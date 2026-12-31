@@ -14,6 +14,14 @@ priv fn loose_clips() -> (Rig, [u32; 3]) {
     (r, ids)
 }
 
+// The notes that the engine gets, four numbers each at the end of the plan.
+priv fn planned_notes(r: Rig) -> Vec<f64> {
+    let out = Vec.filled(4000, 0.0f64)
+    let len = r.m.plan(0.0, mut out)
+    assert len <= 4000
+    out[len - 4 * out[16].to_u64()..len].to_vec()
+}
+
 priv fn arpeggio(r: Rig) -> u64 { if r.m.notes is .Some(n) && n.roll.changing is .Some(c) { c.before } else { 0 } }
 
 test "an arpeggio over clips of two tracks shows and sounds, and is one undo step" {
@@ -84,10 +92,16 @@ test "linked copies are changed once, and each clip keeps the key switches of it
     let low = (r.m.song.clip(ids[2]) ?? return).track
     let synth = r.m.song.set_instrument(low, catalog.SYNTH) ?? 0
     assert r.m.song.name_keys(synth, [session.KeyName { key: 58, name: "Slap", is_switch: true }])
+    // A third one that is not open changes as well.
+    let far = r.m.song.duplicate_linked([copy])[0]
     r.open([ids[0], copy, ids[2]])
+    let old = planned_notes(r)
     r.pick("Change all…")
     r.pick("Octave up")
+    let tried = planned_notes(r)
+    assert tried != old && r.m.notes is .Some(n) && n.roll.clips.view_of().any({ c => c.id == copy && c.list[0].pitch == 72 })
     r.pick("Apply")
+    assert planned_notes(r) == tried && r.m.song.clip_notes(far) is .Some(xs) && xs[0].pitch == 72
     assert listing(r, [ids[0], copy, ids[2]]) == "C5:1+1 E5:2+1; C5:1+1 E5:2+1; A#3:1+1 B4:2.5+1"
 }
 

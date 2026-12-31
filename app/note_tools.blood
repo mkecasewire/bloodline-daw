@@ -247,8 +247,35 @@ priv fn show_change(mut r: Roll) {
     } }
     for (k, by) in factors { r.clips[k].factor = .Some(by) }
     r.notice = left_alone(c.over.frozen)
+    let own = c.stays_in_clip()
     r.changing = .Some(move c)
+    if own { show_copies(mut r) }
 }
+
+// Shows the open linked copies of the changed clips as they will be.
+priv fn show_copies(mut r: Roll) {
+    let made = r.tried_lists()
+    for (id, list) in made {
+        let .Some(x) = r.clips.find_index({ c => c.id == id }) else { continue }
+        let link = r.clips[x].link
+        if link == 0 { continue }
+        for k in 0..r.clips.len() {
+            let other = r.clips[k].id
+            if r.clips[k].link != link || made.any({ m => m.0 == other }) { continue }
+            let none = Vec.filled(list.len(), false)
+            if other == r.clip {
+                r.list = list.clone()
+                r.picked = none
+            } else {
+                r.clips[k].list = list.clone()
+                r.clips[k].picked = none
+            }
+        }
+    }
+}
+
+// Whether the result replaces the notes of the clip. A second voice can go to a track of its own.
+fn Changing.stays_in_clip(c: Changing) -> bool { !(c.tool == .Second && c.values[VOICE_TRACK] == 1.0) }
 
 // The same for the clip in the place of the active one, which has its old notes.
 priv fn show_change_here(mut r: Roll, mut c: Changing) {
@@ -285,6 +312,20 @@ fn Roll.tried_lists(r: Roll) -> Vec<(u32, Vec<notes.Note>)> {
     let .Some(c) = r.changing else { return [] }
     let out: Vec<(u32, Vec<notes.Note>)> = if c.over.here { [(r.clip, r.list.clone())] } else { [] }
     for k in c.over.beside { out.push((r.clips[k].id, r.clips[k].list.clone())) }
+    out
+}
+
+/// The same with every linked copy of those clips, open or not, since each gets the new notes as well.
+fn Model.tried_with_copies(m: Model, r: Roll) -> Vec<(u32, Vec<notes.Note>)> {
+    let out = r.tried_lists()
+    if r.changing is .Some(c) && !c.stays_in_clip() { return out }
+    let p = m.song.project()
+    let linked = [(c.id, c.link ?? 0) for c in p.clips if c.link.is_some()]
+    for c in p.cells { if c.clip is .Some(x) && x.link.is_some() { linked.push((x.id, x.link ?? 0)) } }
+    for (id, list) in r.tried_lists() {
+        let .Some(of) = linked.find_index({ x => x.0 == id }) else { continue }
+        for x in linked { if x.1 == linked[of].1 && !out.any({ o => o.0 == x.0 }) { out.push((x.0, list.clone())) } }
+    }
     out
 }
 
