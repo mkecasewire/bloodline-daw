@@ -22,14 +22,16 @@ const module = readFile(new URL('../dist/app.wasm', import.meta.url)).then((byte
 
 test('an invented sound with two waves is read, shown and leaves the song alone until Import', async () => {
   const x = instantiate(await module)
-  const sounds = await readVital([new File([sound()], 'a.vital'), new File([sound().slice(0, 900)], 'b.vital')], () => x)
+  const { sounds, waves } = await readVital([new File([sound()], 'a.vital'), new File([sound().slice(0, 900)], 'b.vital')], () => x)
   assert.deepEqual([sounds[0].name, sounds[0].params.length, sounds[0].params[1]], ['Two waves', 62, 0.25])
   assert.ok(sounds[0].left_out.includes('effect: reverb'))
-  assert.deepEqual(sounds[1], { name: 'b', params: [], came: '', left_out: ['this sound: the file is damaged'] })
+  assert.deepEqual([sounds[0].tables, waves.length], [[2], 2 * FRAMES])
+  assert.ok(waves.every((x) => Math.abs(x) <= 1) && Math.max(...waves) > 0.99)
+  assert.deepEqual(sounds[1], { name: 'b', params: [], came: '', left_out: ['this sound: the file is damaged'], tables: [] })
   const h = x.open_surface(1440, 900, 0)
   const save = () => new TextDecoder().decode(pull(x, Uint8Array, (ptr, size) => x.app_save(h, ptr, size)))
   const before = save()
-  assert.equal(lend(x, [new TextEncoder().encode(JSON.stringify(sounds))], (ptr, size) => x.app_vital_open(h, ptr, size, -1, -1)), 1)
+  assert.equal(lend(x, [new TextEncoder().encode(JSON.stringify(sounds)), waves], (...slices) => x.app_vital_open(h, ...slices, -1, -1)), 1)
   assert.equal(save(), before)
 })
 
@@ -38,21 +40,21 @@ test('a file of 30 MB is read by the worker, and a trap or a file too large spoi
   const file = new File([sound(2800)], 'large.vital')
   assert.ok(file.size > 30e6)
   const start = performance.now()
-  const [large] = await readVital([file], () => instantiate(x))
-  t.diagnostic(`${(file.size / 1e6).toFixed(1)} MB read in ${Math.round(performance.now() - start)} ms, ${JSON.stringify(large).length} characters for the page`)
-  assert.equal(large.params.length, 62)
+  const { sounds: [large], waves } = await readVital([file], () => instantiate(x))
+  t.diagnostic(`${(file.size / 1e6).toFixed(1)} MB read in ${Math.round(performance.now() - start)} ms, ${waves.length / FRAMES} waves for the page`)
+  assert.deepEqual([large.params.length, waves.length / FRAMES], [62, 65])
   // All that the page itself does with it.
   const app = instantiate(x)
   const h = app.open_surface(1440, 900, 0)
   const at = performance.now()
-  assert.equal(lend(app, [new TextEncoder().encode(JSON.stringify([large]))], (ptr, size) => app.app_vital_open(h, ptr, size, -1, -1)), 1)
+  assert.equal(lend(app, [new TextEncoder().encode(JSON.stringify([large])), waves], (...slices) => app.app_vital_open(h, ...slices, -1, -1)), 1)
   const pause = performance.now() - at
   t.diagnostic(`the page is busy for ${pause.toFixed(1)} ms`)
   assert.ok(pause < 100, `${pause} ms`)
   const huge = Object.defineProperty(new File([''], 'huge.vital'), 'size', { value: 1e9 })
   const trap = { ...instantiate(x), app_vital_read: () => { throw new WebAssembly.RuntimeError('unreachable') } }
   const makes = [trap, instantiate(x)]
-  const answers = await readVital([huge, new File([sound()], 'a.vital'), new File([sound()], 'b.vital')], () => makes.shift())
+  const { sounds: answers } = await readVital([huge, new File([sound()], 'a.vital'), new File([sound()], 'b.vital')], () => makes.shift())
   assert.deepEqual(answers.map((s) => s.left_out[0]).slice(0, 2), ['this sound: the file is larger than 64 MB', 'this sound: the file cannot be read'])
   assert.equal(answers[2].params.length, 62)
 })

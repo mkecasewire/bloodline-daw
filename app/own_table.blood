@@ -1,0 +1,410 @@
+/// "Own table…" of the wavetable: a table of waves that a person brings along, cut from a recording.
+///
+/// `web/own-table.js` reads the file; the cutting is `synth.cut_table`. The song keeps the finished table as a recording of its own
+/// whose rate is `catalog.OWN_TABLE_RATE`, in slot 0 of the device for oscillator A and in slot 1 for B.
+namespace app;
+
+// Requests to the host; see docs/architecture.md. The first has 0 to choose a file, a sample id to keep the table that was just
+// made for it, and a negative id to give the audio of one that has no picture yet.
+priv const OWN_TABLE: u32 = 297
+priv const OWN_TABLE_FILE: u32 = 298
+
+priv const MAKE_W: f64 = 460.0
+priv const MAKE_H: f64 = 396.0
+priv const MAKE_PICTURE_H: f64 = 200.0
+priv const MAKE_SLIDE_W: f64 = 260.0
+/// The longest recording that is cut, in seconds.
+priv const MAKE_LONG_S: f64 = 60.0
+/// The steps of the first and the last place.
+priv const MAKE_STEPS: f64 = 200.0
+/// The waves that a picture keeps, and the points of each.
+priv const PICTURE_WAVES: u64 = 33
+
+/// The two places in the recording.
+@derive(Copy, Eq)
+pub enum TableEnd { First, Last }
+
+/// What the panel and the buttons of the wavetable ask for. Side 0 is oscillator A, side 1 is B.
+@derive(Copy)
+pub enum OwnTableMsg {
+    Choose { side: u32 }
+    Save { side: u32 }
+    Slide { end: TableEnd, at: f64 }
+    Nudge { end: TableEnd, up: bool }
+    LetGo
+    Use
+}
+
+/// A table as its picture shows it: rows of `WAVE_STEPS` points from -1 to 1.
+priv struct TablePicture { id: u32 = 0, points: Vec<f32> = [] }
+
+/// A recording that is being cut, and the pictures of the tables that the song has. Nothing here is saved or undone.
+pub struct OwnTables {
+    pictures: Vec<TablePicture> = []
+    /// Tables whose audio the host was asked for.
+    asked: Vec<u32> = []
+    /// Where the table goes. Device 0 for nowhere.
+    device: u32 = 0
+    side: u32 = 0
+    name: str = ""
+    /// The recording, mixed to one channel. Empty while the panel is closed.
+    sound: Vec<f32> = []
+    rate: f64 = 0.0
+    /// The length of the waves of a file that is a table already, or 0.
+    wave: u64 = 0
+    first: f64 = 0.0
+    last: f64 = 1.0
+    held: Option<TableEnd> = .None
+    cut: Option<synth.CutTable> = .None
+    picture: Vec<f32> = []
+    /// Grows with every new picture.
+    drawn: u64 = 0
+    /// Tables that the host has yet to keep, by their ids.
+    made: Vec<(u32, Vec<f32>)> = []
+}
+
+priv fn on_own_table(mut m: Model, msg: OwnTableMsg) {
+    match msg {
+        .Choose { side } => if m.dock is .Some(d) && aim_table(mut m, d.device, side) { m.ask(OWN_TABLE, 0.0) }
+        .Save { side } => if m.dock is .Some(d) && own_table_of(m, d.device, side) is .Some(id) { m.ask(OWN_TABLE_FILE, id.to_f64()) }
+        .Slide { end, at } => { move_end(mut m, end, at); m.table.held = .Some(end) }
+        .Nudge { end, up } => {
+            let step = if up { 1.0f64 } else { -1.0 } / MAKE_STEPS
+            move_end(mut m, end, if end is .First { m.table.first + step } else { m.table.last + step })
+        }
+        .LetGo => m.table.held = .None
+        .Use => use_table(mut m)
+    }
+    m.stale = true
+}
+
+priv fn aim_table(mut m: Model, device: u32, side: u32) -> bool {
+    if side > 1 || m.taking() || !(m.song.device(device) is .Some(x) && x.kind == catalog.WAVETABLE) { return false }
+    if m.song.project().tracks.view_of().any({ t => t.frozen.is_some() && t.instrument is .Some(x) && x.id == device }) { m.notice = "Unfreeze the track first."; return false }
+    m.table.device = device
+    m.table.side = side
+    true
+}
+
+/// The recording that holds the table of one oscillator.
+priv fn own_table_of(m: Model, device: u32, side: u32) -> Option<u32> {
+    let .Some(x) = m.song.device(device) else { return .None }
+    if x.kind != catalog.WAVETABLE || side.to_u64() >= x.samples.len() || x.samples[side.to_u64()] == 0 { return .None }
+    .Some(x.samples[side.to_u64()])
+}
+
+// A file
+
+/// Opens the panel with a recording. `wave` is the length of its waves if it is a table already, else 0.
+pub fn Model.table_sound(mut m: Model, name: str, rate: f64, wave: u64, sound: [f32]) -> bool {
+    let (device, side) = (m.table.device, m.table.side)
+    if device == 0 || !aim_table(mut m, device, side) { return false }
+    m.stale = true
+    let long = sound.len().to_f64() > MAKE_LONG_S * rate
+    let part = if long { sound[0..(MAKE_LONG_S * rate).to_u64()] } else { sound }
+    let .Some(cut) = synth.cut_table(part, rate, wave, 0.0, 1.0) else {
+        m.notice = "No table can be made of “$name”: it is silent or too short."
+        return false
+    }
+    m.finish_edit()
+    m.menu = .OwnTable
+    m.notice = if long { "Only the first minute of “$name” is used." } else { "" }
+    m.table.name = name.clone()
+    m.table.sound = part.to_vec()
+    m.table.rate = rate
+    m.table.wave = wave
+    m.table.first = 0.0
+    m.table.last = 1.0
+    m.table.held = .None
+    show_cut(mut m, .Some(move cut))
+    true
+}
+
+/// Whether a file dropped here becomes a table: over the panel of a wavetable. It goes to the oscillator under the pointer, else to A.
+pub fn Model.table_over(mut m: Model, x: f64, y: f64) -> bool {
+    let .Some(d) = m.dock else { return false }
+    if !d.instrument || y < m.dock_top() || y > m.h - m.status_h() || x < 0.0 || x > m.w || !(m.menu is .None) { return false }
+    let b = m.wave_spot(x, y) is .Some(i) && i >= catalog.WT_TABLE_B && i < catalog.WT_MIX
+    aim_table(mut m, d.device, if b { 1 } else { 0 })
+}
+
+priv fn move_end(mut m: Model, end: TableEnd, at: f64) {
+    if !at.is_finite() || m.table.sound.is_empty() { return }
+    let step = 1.0 / MAKE_STEPS
+    let to = std.f64.round(at * MAKE_STEPS) / MAKE_STEPS
+    let (first, last) = match end {
+        .First => (std.f64.clamp(to, 0.0, m.table.last - step), m.table.last)
+        .Last => (m.table.first, std.f64.clamp(to, m.table.first + step, 1.0))
+    }
+    if first == m.table.first && last == m.table.last { return }
+    m.table.first = first
+    m.table.last = last
+    let cut = synth.cut_table(m.table.sound, m.table.rate, m.table.wave, first, last)
+    show_cut(mut m, move cut)
+}
+
+priv fn show_cut(mut m: Model, move cut: Option<synth.CutTable>) {
+    m.table.picture = if cut is .Some(x) { table_points(x.waves) } else { [] }
+    m.table.cut = move cut
+    m.table.drawn += 1
+}
+
+// Escape, a click beside the panel or the end of its device closes it.
+priv fn check_own_table(mut m: Model) {
+    if !m.table.sound.is_empty() && !(m.menu is .OwnTable && !m.taking() && m.song.device(m.table.device).is_some()) { close_own_table(mut m) }
+    // Pictures of the tables on view that came with the song.
+    let .Some(d) = m.dock else { return }
+    for side in 0..2u32 {
+        let .Some(id) = own_table_of(m, d.device, side) else { continue }
+        if m.table.asked.contains(id) || m.table.pictures.view_of().any({ p => p.id == id }) { continue }
+        m.table.asked.push(id)
+        m.ask(OWN_TABLE, -id.to_f64())
+    }
+}
+
+priv fn close_own_table(mut m: Model) {
+    m.table.sound = []
+    m.table.cut = .None
+    m.table.picture = []
+    m.table.held = .None
+    if m.menu is .OwnTable { m.menu = .None }
+    m.stale = true
+}
+
+// Another song has other recordings under the same ids.
+priv fn reset_own_tables(mut m: Model) {
+    close_own_table(mut m)
+    m.table = OwnTables { drawn: m.table.drawn + 1 }
+}
+
+// One undo step: the recording, its place in the device and the choice of the table.
+priv fn use_table(mut m: Model) {
+    if !(m.menu is .OwnTable) || m.song.in_gesture() { return }
+    let (device, side) = (m.table.device, m.table.side)
+    let waves = if m.table.cut is .Some(x) { x.waves.clone() } else { return }
+    let setting = if side == 0 { catalog.WT_TABLE_A } else { catalog.WT_TABLE_B }
+    let .Some(id) = m.song.begin_sample(m.table.name, catalog.OWN_TABLE_RATE.to_f64(), 1, waves.len()) else {
+        m.notice = "The project has no room for another recording."
+        return
+    }
+    m.song.begin()
+    if !m.song.feed_sample(id, waves, waves) || !m.song.set_device_sample(device, side, id) {
+        m.song.cancel()
+        let _ = m.drop_file(id)
+        m.notice = "The table does not fit into this project. Nothing was changed."
+        return
+    }
+    let _ = write_setting(mut m, device, setting, catalog.WT_RECORDING.to_f64())
+    m.song.commit()
+    m.table.pictures.push(TablePicture { id, points: m.table.picture.clone() })
+    let count = waves.len() / synth.OWN_WAVE
+    m.table.made.push((id, move waves))
+    m.ask(OWN_TABLE, id.to_f64())
+    close_own_table(mut m)
+    m.notice = "Oscillator ${if side == 0 { "A" } else { "B" }} plays “${m.table.name}”, ${counted(count, "wave")}."
+}
+
+/// Takes the audio of a table of the song for its picture.
+pub fn Model.table_picture(mut m: Model, id: u32, waves: [f32]) -> bool {
+    if !m.table.asked.contains(id) || m.table.pictures.view_of().any({ p => p.id == id }) || waves.len() < synth.OWN_WAVE || waves.len() > synth.OWN_MOST * synth.OWN_WAVE { return false }
+    m.table.pictures.push(TablePicture { id, points: table_points(waves) })
+    m.table.drawn += 1
+    m.stale = true
+    true
+}
+
+// The picture
+
+// Up to `PICTURE_WAVES` of the waves, evenly from the first to the last, each point the middle of the frames it stands for.
+priv fn table_points(waves: [f32]) -> Vec<f32> {
+    let count = waves.len() / synth.OWN_WAVE
+    let rows = std.num.min(count, PICTURE_WAVES)
+    let each = synth.OWN_WAVE / WAVE_STEPS
+    let out: Vec<f32> = Vec.with_capacity(rows * WAVE_STEPS)
+    let top = 1.0e-6f32
+    for r in 0..rows {
+        let from = if rows > 1 { r * (count - 1) / (rows - 1) } else { 0 } * synth.OWN_WAVE
+        for k in 0..WAVE_STEPS {
+            let sum = 0.0f32
+            for x in waves[from + k * each..from + (k + 1) * each] { if x.is_finite() { sum += std.f32.clamp(x, -1000.0, 1000.0) } }
+            out.push(sum / each.to_f32())
+            top = std.f32.max(top, (sum / each.to_f32()).abs())
+        }
+    }
+    for x in mut out { x /= top }
+    out
+}
+
+// One wave of a picture with the warp that the instrument gives it; see `WaveOsc.own`.
+priv fn table_line(points: [f32], position: f64, warp: f64) -> Vec<f64> {
+    let rows = points.len() / WAVE_STEPS
+    if rows == 0 { return [] }
+    let place = std.f64.clamp(position, 0.0, 1.0) * (rows - 1).to_f64()
+    let r = std.num.min(place.to_u64(), rows - 1)
+    let u = place - r.to_f64()
+    let plain = [{
+        let a = points[r * WAVE_STEPS + k].to_f64()
+        if u > 0.0 && r + 1 < rows { a + u * (points[(r + 1) * WAVE_STEPS + k].to_f64() - a) } else { a }
+    } for k in 0..WAVE_STEPS]
+    let odd = std.f64.max(0.0, 1.0 - (warp - 1.0).abs())
+    let octave = std.f64.max(0.0, warp - 1.0)
+    let heard = [plain[k] - 0.5 * odd * (plain[k] + plain[(k + WAVE_STEPS / 2) % WAVE_STEPS]) for k in 0..WAVE_STEPS]
+    [(1.0 - 0.7 * octave) * heard[k % WAVE_STEPS] + 0.7 * octave * plain[2 * k % WAVE_STEPS] for k in 0..WAVE_STEPS + 1]
+}
+
+// The points of the table that one oscillator of a device has, none without one.
+priv fn table_points_of(m: Model, x: session.Device, side: u64) -> Vec<f32> {
+    if side >= x.samples.len() { return [] }
+    let id = x.samples[side]
+    for p in m.table.pictures { if p.id == id { return p.points.clone() } }
+    []
+}
+
+// The two buttons beside the picture of an oscillator.
+priv fn own_buttons(mut v: ui.View<Msg>, m: Model, x: session.Device, side: u32, w: f64, h: f64) {
+    v.col("own", ui.Box { w: px(w), h: px(h), gap: 4.0 }) { mut v =>
+        v.rect("space", ui.Box { h: px(14.0) })
+        button(mut v, "make", "Own table…", .Plain, w, 23.0, false, Msg.OwnTable { msg: .Choose { side } })
+        v.describe(0, "Make a table of a recording. You can also drop the file here.")
+        let there = own_table_of(m, x.id, side).is_some()
+        button(mut v, "save", "Save as WAV", if there { .Plain } else { .Off }, w, 23.0, false, Msg.OwnTable { msg: .Save { side } })
+        v.describe(if there { 0 } else { ui.DISABLED }, if there { "Save the own table of this oscillator" } else { "This oscillator has no own table" })
+    }
+}
+
+// The panel
+
+priv fn own_table_panel(mut v: ui.View<Msg>, m: Model) {
+    let t: view OwnTables = m.table
+    if t.sound.is_empty() { return }
+    let y = std.f64.max(0.0, (m.h - MAKE_H) / 2.0)
+    panel(mut v, m, (m.w - MAKE_W) / 2.0, y, MAKE_W, MAKE_H) { mut v =>
+        v.col("table", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(14.0), gap: 6.0 }) { mut v =>
+            line(mut v, "title", "Own table for oscillator ${if t.side == 0 { "A" } else { "B" }}", 13.0, ui.FACE_SEMIBOLD, TEXT)
+            whole_line(mut v, "name", t.name, 11.0, 0, DIM_TEXT)
+            let (w, h) = (MAKE_W - 30.0, MAKE_PICTURE_H)
+            v.stack("picture", ui.Box { w: px(w), h: px(h) }) { mut v =>
+                v.decorative()
+                if v.begin_memo("lines", t.drawn) is .Some(memo) {
+                    v.stack("paper", ui.Box { w: px(w), h: px(h) }) { mut v =>
+                        paper(mut v, w, h)
+                        for i in 0..PICTURE_LINES {
+                            let at = 1.0 - i.to_f64() / (PICTURE_LINES - 1).to_f64()
+                            stack_line(mut v, i, table_line(t.picture, at, 0.0), at, 1.0, w, h, if i + 1 == PICTURE_LINES { 2.0 } else { 1.0 }, if i + 1 == PICTURE_LINES { ON } else { FILL })
+                        }
+                    }
+                    v.end_memo(move memo)
+                }
+            }
+            table_slider(mut v, t, .First, "First place", t.first)
+            table_slider(mut v, t, .Last, "Last place", t.last)
+            let words = table_words(t)
+            whole_line(mut v, "words", words, 11.0, 0, TEXT)
+            v.space()
+            v.row("buttons", ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>
+                v.space()
+                button(mut v, "cancel", "Cancel", .Plain, 80.0, 26.0, false, Msg.Escape)
+                let ready = t.cut.is_some()
+                button(mut v, "use", "Use", if ready { .On } else { .Off }, 80.0, 26.0, false, Msg.OwnTable { msg: .Use })
+                v.describe(if ready { 0 } else { ui.DISABLED }, words)
+            }
+        }
+    }
+}
+
+priv const PICTURE_LINES: u64 = 17
+
+priv fn table_words(t: OwnTables) -> str {
+    let .Some(cut) = t.cut else { return "There is no sound between these places, or too little of it." }
+    let waves = counted(cut.waves.len() / synth.OWN_WAVE, "wave")
+    if t.wave > 0 { return "$waves, as they are in the file." }
+    if cut.hz > 0.0 { return "$waves, cut at the pitch of ${short_number(cut.hz, 1)} Hz." }
+    "$waves. No clear pitch was found, so it is cut into pieces of the same length."
+}
+
+priv fn table_slider(mut v: ui.View<Msg>, t: OwnTables, end: TableEnd, name: str, at: f64) {
+    let text = if t.wave > 0 {
+        let all = t.sound.len() / t.wave
+        let place = if end is .First { std.num.min((at * all.to_f64() + 0.001).to_u64() + 1, all) } else { std.num.clamp(std.f64.ceil(at * all.to_f64() - 0.001).to_u64(), 1, all) }
+        "Wave $place"
+    } else { "${short_number(at * t.sound.len().to_f64() / t.rate, 2)} s" }
+    let held = t.held == .Some(end)
+    let w = MAKE_SLIDE_W
+    v.row(name, ui.Box { h: px(20.0), gap: 8.0, align: .Center }) { mut v =>
+        let caption = v.style(ui.Style { font: ui.Font.sized(11.0, 0), color: .Some(rgb(TEXT)) })
+        v.text_box("label", name, px(70.0), px(16.0), caption)
+        v.stack("slider", ui.Box { w: px(w), h: px(20.0) }) { mut v =>
+            block(mut v, 0.0, 7.0, w, 6.0, rgb(TROUGH))
+            block(mut v, w * t.first, 7.0, w * (t.last - t.first), 6.0, rgb(FILL))
+            block(mut v, (w - 3.0) * at, 4.0, 3.0, 12.0, rgb(TEXT))
+            let clear = invisible(mut v)
+            v.button_box("press", name, .Fill, .Fill, clear, Msg.OwnTable { msg: .LetGo })
+            describe_slider(mut v, at, text)
+            for (key, up) in [(ui.KeyIn.Right, true), (.Up, true), (.Left, false), (.Down, false)] { v.on_key(key, ui.Mods {}, Msg.OwnTable { msg: .Nudge { end, up } }) }
+            v.on_input(|move e| {
+                let slide = Msg.OwnTable { msg: .Slide { end, at: (e.x / std.f32.max(1.0, e.rect.w)).to_f64() } }
+                match e.kind {
+                    .Down { button: .Left, .. } => .Send(move slide)
+                    .Move if held => .Send(move slide)
+                    .Up { .. } | .Cancel if held => .Send(Msg.OwnTable { msg: .LetGo })
+                    _ => .Pass
+                }
+            })
+        }
+        v.text_box("value", text, px(70.0), px(16.0), caption)
+    }
+}
+
+// Exports
+
+/// Opens the panel for a table with a recording mixed to one channel, for the oscillator that asked. `wave` is the length of the waves if
+/// the file is a table already, else 0. False if nothing can be made of it.
+@export("app_table_sound")
+pub fn app_table_sound(handle: u64, name: [u8], rate: f64, wave: u32, sound: [f32]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let text = try { std.text.from_utf8_slice(name)? } catch { std.Malformed => return false }
+    if !(rate >= 8000.0 && rate <= 192_000.0) { return false }
+    let took = s.model.table_sound(clean_name(text), rate, wave.to_u64(), sound)
+    check_own_table(mut s.model)
+    took
+}
+
+/// Whether a file dropped at this point of the surface becomes a table. If so, `app_table_sound` puts it there.
+@export("app_table_over")
+pub fn app_table_over(handle: u64, x: f64, y: f64) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    x.is_finite() && y.is_finite() && s.model.table_over(x, y)
+}
+
+/// Writes the audio of a table that was just made as this sample if `out` is long enough, and then forgets it. Returns the numbers needed.
+@export("app_table_made")
+pub fn app_table_made(handle: u64, id: u32, mut out: [f32]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let .Some(k) = s.model.table.made.find_index({ x => x.0 == id }) else { return 0 }
+    let need = s.model.table.made[k].1.len()
+    if out.len() < need { return need.to_u32() }
+    for i in 0..need { out[i] = s.model.table.made[k].1[i] }
+    s.model.table.made.retain({ x => x.0 != id })
+    need.to_u32()
+}
+
+/// Takes the audio of a table of the song, for its picture.
+@export("app_table_picture")
+pub fn app_table_picture(handle: u64, id: u32, waves: [f32]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.table_picture(id, waves)
+}
+
+/// Writes the name of a recording of the song.
+@export("app_table_name")
+pub fn app_table_name(handle: u64, id: u32, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let name = if s.model.song.sample(id) is .Some(x) { x.name.clone() } else { return 0 }
+    if out.len() >= name.len() { for i in 0..name.len() { out[i] = name.byte(i) } }
+    name.len().to_u32()
+}

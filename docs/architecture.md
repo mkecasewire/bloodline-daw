@@ -23,7 +23,7 @@ Two WebAssembly modules, both Blood, both with zero host imports. JavaScript is 
 | `synth/`, `organ/`, `strings/` | pure Blood packages | instruments, including drawbar organ, electric piano, plucked or struck strings, winds and brass, and a chip |
 | `bloodsynth/` | pure Blood package | the 90 calculated instruments of [Bloodsynth](https://github.com/LordEmonad/bloodsynth), one file for each group; `built` says which are there, and the app offers only those. Its `LICENSE` is copied into the site |
 | `tracker/` | pure Blood package | reading MOD, S3M, XM and IT modules: plays them through once and gives notes, curves and samples |
-| `vital/` | pure Blood package | reading sounds made for Vital: settings, connections, and the harmonics of their tables |
+| `vital/` | pure Blood package | reading sounds made for Vital: settings, connections, and the waves of their tables |
 | `remix/` | pure Blood package | a new order for the slices of a loop |
 | `midi/` | pure Blood package | reading and writing MIDI files |
 | `guitarpro/` | pure Blood package | reading Guitar Pro files into the song of `midi/` |
@@ -275,7 +275,7 @@ Songs from before have 4 settings, or 13 with eight sliders; the count is what t
   clip can show after `keep_takes`; kept notes get a list of their own instead.
 - Deleting takes: `take_cut` says which parts of the recording stay, `web/takes-worker.js` writes them one after the other through the clip tools, and
   `drop_takes` moves the clips there. The old recording stays while the history uses it.
-- Saved files have version 97, and versions 1 to 96 still open. The number must rise with every new stored field, because
+- Saved files have version 101, and versions 1 to 97 still open. The number must rise with every new stored field, because
   unknown fields are skipped without an error. A file may have 112 MiB, and an import whose waveform would not fit is refused.
 - Version 50 has more settings for Synth, FM and Wavetable, at the end and at rest. `fill_instrument` adds them to older songs and saved sounds.
 - Since version 83 a cell can have `launch` settings for mode, timing and legato. Follow action 8 plays again and 9 through 72 jump to rows 1 through 64.
@@ -286,7 +286,11 @@ Songs from before have 4 settings, or 13 with eight sliders; the count is what t
   number there, so whatever copies a note takes them along. The numbers belong to one session: notes for another go through `own_curves`.
 - Since version 83 a point of a level line may have a `bend`, and a list of notes `bows`: for each line of its wheels that bends the
   number of the curve, the place of the point where the line begins, and the bend.
-- Version 82 has more tables for Wavetable, from 21 on; 20 stays the recording. A macro keeps shares of a slider, so those of older
+- Since version 101 a Wavetable has two `samples`, the own table of oscillator A and that of B, 0 for none; the table setting 20 plays it. A table is
+  a mono recording of 1 to 256 waves of 2,048 frames whose rate is `catalog.OWN_TABLE_RATE`, 65,535. The rate is only a mark: `needsConversion` and
+  `resampleChannels` leave such a recording as it is. `synth.cut_table` makes one, `app/own_table.blood` is the panel, and `Engine.room_step` prepares it for
+  playing, one wave with each call: ten copies of each wave with fewer and fewer overtones, of which a note takes the richest that fits.
+- Version 82 has more tables for Wavetable, from 21 on; 20 stays the person's own. A macro keeps shares of a slider, so those of older
   songs, those of kept mixes too, are fitted to the longer list. A motion or a connection of a table never leaves its part of the list (`Param.split`).
 - Since version 35 `Project.tuning` holds the name, the root and the 128 places of the plan, not the Scala text. `set_tuning` is
   one undo step and checks the table. A song without it is saved as before.
@@ -478,6 +482,10 @@ Its count begins with the song and, for a hand, again after each jump. What it h
 chord or `Effect.let_go`, which `Engine.stop` calls also while nothing plays. In a plan, held notes end with the last clip of the track
 or with the cell, so that what a track plays, and its frozen sound, depend on that track alone.
 
+Hold (215, `notefx/hold.blood`) keeps notes by the same rules, but takes keys one by one. A held note also ends when its key or the choice
+of `HOLD_WAY` no longer fits the settings, at the exact beat when a lane changes them (`Effect.hold_ends`). The bass note sounds as long as
+a key does with which it started, so no key that goes up can leave it behind.
+
 Human touch (210, `notefx/human.blood`) spreads chords and makes small differences. Notes that start on one frame are a chord, and so are
 keys within 30 ms of its first. When the next chord begins, notes that still wait start at once. What chance decides comes from
 the seed, the beat and the key, so it is the same each time; while the song stands still the notes are counted instead.
@@ -498,6 +506,11 @@ Follow the chords (213, `notefx/follow_chords.blood`) gets the key and the chord
 number `notefx.SONG_HARMONY`. Its points hold a `Harmony` each, which lasts until the next. They reach a hand with the other words of
 `app_note_effects`, and a plan through `through_effects`. A cell has no place in the song, so it gets the key only. A change of the chords or
 the key makes a new plan where a track has this effect, and has such a track that is frozen play live again (`key_mark`).
+
+Canon (214, `notefx/canon.blood`) starts up to three voices for each key, which lag behind it as the repeats of an echo do. Where each goes is
+settled when the key goes down, from the key of the song and, for `CANON_FIT`, the chord at the time the voice will play. It gets both as
+Follow the chords does (`catalog.hears_song`). A line begins with the first key and after two beats without any; the mirror and the half
+tempo count from there. `Engine.stop` ends the voices also while nothing plays, through `Effect.let_go`.
 
 ## Crossfades in `session`
 
@@ -1280,6 +1293,11 @@ app_support_clips(h, mut out: [f64]) -> u32      ids of the clips that "Support 
 app_support_hits(h, clip: u32, rows: [f64]) -> bool     rows of seconds in the clip, kind and peak, for the next of them
 app_support_fit(h, sample: u32, words: [f64]) -> bool   what support_fit said about the chosen sound for the hits of all clips; none if it is unusable
 app_support_failed(h)                            closes the panel, the clips could not be listened to
+app_table_sound(h, name: [u8], rate: f64, wave: u32, sound: [f32]) -> bool    opens "Own table…" with a mono recording; `wave` is the length of its waves if it is a table, else 0
+app_table_over(h, x: f64, y: f64) -> bool       whether a file dropped here becomes a table, of which app_table_sound then has the audio
+app_table_made(h, id: u32, mut out: [f32]) -> u32    audio of the table that was just made as this sample; forgotten once it is written
+app_table_picture(h, id: u32, waves: [f32]) -> bool    audio of a table of the song, for its picture
+app_table_name(h, id: u32, mut out: [u8]) -> u32    name of a recording of the song
 app_hits(h, clip: u32, rows: [f64]) -> bool      rows of seconds in the clip, least sensitivity and fade seconds; see “Cutting at hits”
 app_harmony_request(h, mut out: [u8]) -> u32      JSON bytes needed, 0 while the panel for backing voices is closed
 app_harmony(h, clip: u32, progress: f64, samples: [u32]) -> bool   progress of the voices; see “Backing voices”
@@ -1308,8 +1326,8 @@ app_demo(h, ids: [u32]) -> bool                  replaces the project with the d
 app_midi_import(h, name: [u8], file: [u8], x: f32, y: f32) -> bool     adds its parts as tracks where it was dropped; negative x at the start marker
 app_midi_file(h, mut out: [u8]) -> u32           the MIDI file made last; bytes needed, writes only if `out` is large enough
 app_score_open(h, name: [u8], file: [u8], x: f32, y: f32) -> bool      shows what is in a MusicXML file, in UTF-8 and not packed; Import adds it like a MIDI file
-app_vital_read(name: [u8], file: [u8], mut out: [u8]) -> u32           JSON of what comes in of a sound made for Vital; `web/vital-worker.js` calls it, away from the page
-app_vital_open(h, sounds: [u8], x: f32, y: f32) -> bool                shows a JSON list of those, at most 32, before Import puts them on tracks
+app_vital_read(name: [u8], file: [u8], mut out: [u8]) -> u32           the length of a JSON text in 4 bytes, that text about a sound made for Vital, and the waves of its tables as f32; `web/vital-worker.js` calls it, away from the page
+app_vital_open(h, sounds: [u8], waves: [f32], x: f32, y: f32) -> bool   shows a JSON list of those, at most 32, and the waves of all, before Import puts them on tracks
 app_sheet_file(h, mut out: [u8]) -> u32          the latest MusicXML (168) or staff JSON (252); bytes needed, writes only if `out` is large enough
 app_lyrics_open(h, name: [u8], file: [u8]) -> bool        replaces the lyrics with those of an .lrc or .srt file; false and no change if it cannot be read
 app_lyrics_file(h, mut out: [u8]) -> u32         the lyrics file made last; bytes needed, writes only if `out` is large enough
@@ -1579,6 +1597,9 @@ have is split in pauses in the same undo step.
 Support with a sound: `291` listens to the clips of the panel (1) or stops (0); `292` compares the sample in its argument with their hits.
 See “Supporting a recorded drum”.
 
+Own tables: `297` with 0 chooses a file, with a sample id stores the table that `app_table_made` gives (an import of sounds made for Vital asks once for each table), and with a negative id wants the audio of
+that sample for `app_table_picture`. `298` saves the sample in its argument as a WAV file with a `clm ` note. `web/own-table.js` does both.
+
 Clip tool effects use **67** with argument **0** to start a job or **1** to apply its prepared result.
 **100** trims the clip to the range of the prepared result.
 **68** stops the job and discards its result. **69** controls listening (0 stop, 1 Before, 2 After, 3 what a repair removed: Before minus After).
@@ -1784,7 +1805,8 @@ What is deleted, and what never is:
   `songs/N.versions/K.bloodline`, `K` counted from 1 without a gap. That file has only the recordings that neither the song nor a
   version before it has. `shared` lists the others as `[sample, place, other]`: what `other` is in version `place`, or in the song
   for 0. The format is still 1: a Bloodline from before them passes over these entries.
-- `store.versionsOf` lists the versions of a song with the bytes that each adds, and `store.audio` reads their recordings, one
+- `store.versionsOf` lists the versions of a song with the bytes that each adds (one that cannot be read comes without `json`, and the
+  summary of the backup counts it), and `store.audio` reads their recordings, one
   version at a time. `store.addVersion` stores one in a transaction of its own and never deletes anything to make room. Its `since` is the time
   it came back, from which its age counts. If one is missing at the end, the song that was to be replaced stays.
 - `personal` names the settings that may go in and out. Never add `companionKey` or a device: they belong to one computer.
@@ -2598,15 +2620,23 @@ frames. The new recording starts at offset zero and the clip keeps its position 
 tune_open(rate: f64) -> u64
 tune_feed(job: u64, left: [f32], right: [f32]) -> bool
 tune_find(job: u64, root: u32, steps: u32, own: [f64], mut out: [f64]) -> u32    start, end, pitch sung and target of each note
-tune_correct(job: u64, strength: f64, glide: f64, vibrato: f64, left, right, mut out_left, mut out_right) -> bool
+tune_hear(job: u64, seconds: f64) -> f64           ends the feeding and listens to the next seconds; how much is done, up to 1, or -1
+tune_first(job: u64, root: u32, steps: u32, own: [f64], mut out: [f64]) -> u32   the notes found so far, as tune_find writes them
+tune_start(job: u64, strength: f64, glide: f64, vibrato: f64) -> bool            begins to correct, after tune_find
+tune_change(job: u64, left: [f32], right: [f32], mut out_left: [f32], mut out_right: [f32]) -> u32   the same audio again, and the next frames of the result; how many
 tune_close(job: u64) -> bool
 ```
 
-`steps` has a bit for each semitone above `root`. `own` has a number for each note, or none: 0 for the nearest note of the
+`steps` has a bit for each semitone above `root`. `own` has a number for each of the first notes, or none: 0 for the nearest note of the
 scale, −1 to leave it as sung, else the MIDI pitch, at most an octave away. `tune_find` returns 0 unless it hears one voice.
-The worker returns `notes` with its audio. The host hands them over with `app_tune_notes(handle, clip, rows)` before it
-reports the result. The panel keeps them, with the choices made by hand, while a change starts the job again. The exports
-are not in `stretch/`, because those would also end up in the engine.
+`tune_hear` settles what lies before a moment without any pitch, so the notes of `tune_first` are the first of those that
+`tune_find` gives in the end. `stretch.Tuner` holds back only a few periods of a voiced part, however long it is.
+
+The job is registered as one that works in pieces: `web/clip-job.js` fills the worker's memory with the part of the recording
+that it asks for in `need`, takes a part of the result from `made`, and sends the same memory back. So neither side copies a long
+recording at once. The worker sends `found` while it listens and `notes` with the end of its result. The host hands both
+over with `app_tune_notes(handle, clip, rows)`, the last before it reports the result. The panel keeps them, with the
+choices made by hand, while a change starts the job again. The exports are not in `stretch/`, because those would also end up in the engine.
 
 ### Backing voices
 

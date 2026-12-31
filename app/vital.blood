@@ -13,15 +13,14 @@ priv const VITAL_ROW: f64 = 20.0
 priv const MAX_VITAL: u64 = 32
 priv const MAX_LEFT_OUT: u64 = 40
 priv const VITAL_SLOTS: u32 = 6
-// A table that sounds the same at all of its places.
-priv const STILL: f64 = 0.999
 
 /// A sound as our Wavetable plays it. Without settings it does not come in, and `left_out` says why.
+/// `tables` has the number of waves of its own table for each of our oscillators, 0 for one of ours. The waves go beside it.
 @derive(std.Json)
-pub struct VitalSound { pub name: str, pub params: Vec<f64>, pub came: str, pub left_out: Vec<str> }
+pub struct VitalSound { pub name: str, pub params: Vec<f64>, pub came: str, pub left_out: Vec<str>, pub tables: Vec<u32> = [] }
 
-/// Sounds that wait for the user to choose Import, and the track for a single one, or 0 for new tracks.
-pub struct VitalImport { pub sounds: Vec<VitalSound>, pub track: u32, pub page: u64 = 0 }
+/// Sounds that wait for the user to choose Import, the waves of all their tables in order, and the track for a single one, or 0 for new tracks.
+pub struct VitalImport { pub sounds: Vec<VitalSound>, pub waves: Vec<f32>, pub track: u32, pub page: u64 = 0 }
 
 /// Actions of the preview.
 @derive(Copy, Eq)
@@ -29,8 +28,7 @@ pub enum VitalMsg { Choose, Page { page: u64 }, Build }
 
 // Turning a sound into settings
 
-// `still` has the oscillators whose table sounds the same everywhere, so that nothing may move ours.
-priv struct VitalVoice { s: vital.Sound, d: session.Device, lost: Vec<str> = [], still: Vec<u64> = [] }
+priv struct VitalVoice { s: vital.Sound, d: session.Device, lost: Vec<str> = [], tables: Vec<u32> = [], waves: Vec<f32> = [] }
 
 fn VitalVoice.get(v: VitalVoice, name: str, other: f64) -> f64 { v.s.value(name, other) }
 
@@ -51,67 +49,28 @@ priv fn vital_seconds(root: f64) -> f64 { let x = std.f64.clamp(root, 0.0, 3.0);
 
 priv fn vital_key_hz(key: f64) -> f64 { 440.0 * std.f64.exp2((std.f64.clamp(key, -60.0, 200.0) - 69.0) / 12.0) }
 
-// How much two sounds are alike, from 0 to 1, by the sizes of their harmonics.
-priv fn alike(a: [f64], b: [f64]) -> f64 {
-    let (dot, x, y) = (0.0f64, 0.0f64, 0.0f64)
-    for h in 0..16u64 {
-        dot += a[h].abs() * b[h].abs()
-        x += a[h] * a[h]
-        y += b[h] * b[h]
-    }
-    if x == 0.0 || y == 0.0 { 0.0 } else { dot / std.f64.sqrt(x * y) }
-}
-
-/// Our table closest to one of the file, and the place in ours if the other stays the same at all of its places. The first and
-/// the last of these places say less than those near `position`, where the sound begins.
-priv fn nearest_table(t: vital.Table, position: f64) -> (u32, Option<f64>) {
-    let still = t.cycles[1..4].all({ c => alike(t.cycles[0], c) > STILL })
-    let best: (u32, Option<f64>, f64) = (0, .None, -1.0)
-    for table in 0..catalog.wave_table_count() {
-        if table == catalog.WT_RECORDING { continue }
-        let score = 0.0
-        for i in 0..13u64 {
-            let place = i.to_f64() / 12.0
-            let .Some(ours) = catalog.wave_harmonics(table, place, 0.0) else { continue }
-            if still {
-                let one = alike(t.cycles[0], ours)
-                if one > best.2 + 0.000001 { best = (table, .Some(place), one) }
-            } else {
-                let k = std.num.min(i / 4, 2)
-                let part = place * 3.0 - k.to_f64()
-                let theirs: [f64; 16] = [0.0; 16]
-                for h in 0..16u64 { theirs[h] = t.cycles[k][h] * (1.0 - part) + t.cycles[k + 1][h] * part }
-                score += alike(theirs, ours) / (1.0 + 4.0 * (place - position).abs())
-            }
-        }
-        if !still && score > best.2 { best = (table, .None, score) }
-    }
-    (best.0, best.1)
-}
-
-// Fills one of our two oscillators from theirs. Returns the name of our table.
-fn VitalVoice.oscillator(mut v: VitalVoice, theirs: u64, ours: u32) -> str {
+// Fills one of our two oscillators from theirs, with its table if it has drawn waves.
+fn VitalVoice.oscillator(mut v: VitalVoice, theirs: u64, ours: u32) {
     let osc = "osc_$theirs"
-    let position = std.f64.clamp(v.get("${osc}_wave_frame", 0.0) / 256.0, 0.0, 1.0)
-    let (table, place): (u32, Option<f64>) = (0, .None)
+    let table: u32 = 0
     let name = ""
+    let count: u32 = 0
     if theirs <= v.s.tables.len() {
         let t: view vital.Table = v.s.tables[theirs - 1]
         name = if t.name.is_empty() { "" } else { " “${t.name}”" }
-        if t.measured {
-            let (a, b) = nearest_table(t, position)
-            table = a
-            place = b
-            if b.is_some() { v.still.push(theirs) }
+        if !t.waves.is_empty() {
+            table = catalog.WT_RECORDING
+            count = (t.waves.len() / vital.WAVE).to_u32()
+            for x in t.waves { v.waves.push(x) }
         }
-        v.lose(t.altered && t.measured, "changes made to the table$name")
+        v.lose(t.altered && count > 0, "changes made to the table$name")
+        v.lose(t.thinned, "some waves of the table$name, which has more than ${vital.MOST_WAVES} places")
     }
+    v.tables.push(count)
     v.put(catalog.WT_TABLE_A + 4 * ours, table.to_f64())
-    v.put(catalog.WT_POSITION_A + 4 * ours, place ?? position)
+    v.put(catalog.WT_POSITION_A + 4 * ours, v.get("${osc}_wave_frame", 0.0) / 256.0)
     v.put(catalog.WT_WARP_A + 4 * ours, 0.0)
-    let label = catalog.WT_TABLES[table.to_u64()]
-    let measured = theirs <= v.s.tables.len() && v.s.tables[theirs - 1].measured
-    v.lost.push("table$name of oscillator $theirs: our “$label” ${if measured { "comes closest" } else { "takes its place" }}")
+    v.lose(count == 0, "table$name of oscillator $theirs, which has no drawn waves: our “${catalog.WT_TABLES[table.to_u64()]}” takes its place")
     let cents = (std.f64.clamp(v.get("${osc}_transpose", 0.0), -96.0, 96.0) + std.f64.clamp(v.get("${osc}_tune", 0.0), -1.0, 1.0)) * 100.0
     let near = cents
     while near > 2400.0 { near -= 1200.0 }
@@ -120,7 +79,6 @@ fn VitalVoice.oscillator(mut v: VitalVoice, theirs: u64, ours: u32) -> str {
     v.lose(near != cents, "octaves of oscillator $theirs beyond our two")
     v.lose(v.get("${osc}_spectral_morph_type", 0.0) != 0.0 || v.get("${osc}_distortion_type", 0.0) != 0.0, "warp of oscillator $theirs")
     v.lose(v.get("${osc}_midi_track", 1.0) < 0.5, "fixed pitch of oscillator $theirs")
-    label
 }
 
 fn VitalVoice.envelope(mut v: VitalVoice, theirs: u64, at: u32) {
@@ -233,7 +191,6 @@ fn VitalVoice.connect(mut v: VitalVoice, used: [u64], filter: Option<u64>) -> u3
             v.put(catalog.WT_VELOCITY, std.f64.max(v.d.params[catalog.WT_VELOCITY.to_u64()], amount))
             continue
         }
-        if v.still.any({ n => to == "osc_${n}_wave_frame" }) { continue }
         let words = "${from.replace("_", " ")} to ${to.replace("_", " ")}"
         let .Some((goal, scale)) = v.target(to, used, filter) else { v.lose(true, words); continue }
         let bipolar = v.is_on("${one}_bipolar")
@@ -265,7 +222,7 @@ fn VitalVoice.connect(mut v: VitalVoice, used: [u64], filter: Option<u64>) -> u3
 }
 
 /// What our Wavetable makes of a sound.
-priv fn sound_from_vital(name: str, move s: vital.Sound) -> VitalSound {
+priv fn sound_from_vital(name: str, move s: vital.Sound) -> (VitalSound, Vec<f32>) {
     let title = if s.name.is_empty() { name.clone() } else { s.name.clone() }
     let v = VitalVoice { s: move s, d: new_device(catalog.WAVETABLE) }
     // Levels are square roots of what is heard.
@@ -274,7 +231,7 @@ priv fn sound_from_vital(name: str, move s: vital.Sound) -> VitalSound {
         let level = std.f64.clamp(v.get("osc_${n}_level", 0.7071), 0.0, 1.0)
         if v.is_on("osc_${n}_on") && level > 0.0 { loud.push((n, level * level)) }
     }
-    if loud.is_empty() { return VitalSound { name: title, params: [], came: "", left_out: ["this sound: none of its oscillators is on"] } }
+    if loud.is_empty() { return (VitalSound { name: title, params: [], came: "", left_out: ["this sound: none of its oscillators is on"] }, []) }
     if loud.len() == 3 {
         let least: u64 = 0
         for i in 1..3u64 { if loud[i].1 <= loud[least].1 { least = i } }
@@ -283,10 +240,9 @@ priv fn sound_from_vital(name: str, move s: vital.Sound) -> VitalSound {
     }
     let used = [x.0 for x in loud]
     let total = 0.0
-    let tables: Vec<str> = []
     for i in 0..loud.len() {
         total += loud[i].1
-        tables.push(v.oscillator(loud[i].0, i.to_u32()))
+        v.oscillator(loud[i].0, i.to_u32())
     }
     v.put(catalog.WT_MIX, if loud.len() == 2 { loud[1].1 / total } else { 0.0 })
     // Both of ours have the same copies: those of the louder one.
@@ -315,38 +271,52 @@ priv fn sound_from_vital(name: str, move s: vital.Sound) -> VitalSound {
     for (key, what) in [("chorus", "chorus"), ("compressor", "compressor"), ("delay", "delay"), ("distortion", "distortion"), ("eq", "equaliser"), ("filter_fx", "filter among the effects"), ("flanger", "flanger"), ("phaser", "phaser"), ("reverb", "reverb")] {
         v.lose(v.is_on("${key}_on"), "effect: $what")
     }
-    let came = "${std.text.join(tables, " and ")}${if filter.is_some() { ", filter" } else { "" }}, ${counted(connections.to_u64(), "connection")}"
+    let own = [n for n in v.tables if n > 0].len()
+    let came = "${counted(loud.len(), "oscillator")}, ${counted(own, "table")}${if filter.is_some() { ", filter" } else { "" }}, ${counted(connections.to_u64(), "connection")}"
     let left_out = v.lost.clone()
     if left_out.len() > MAX_LEFT_OUT {
         let more = left_out.len() - MAX_LEFT_OUT
         left_out.truncate(MAX_LEFT_OUT)
         left_out.push("$more more")
     }
-    VitalSound { name: title, params: v.d.params.clone(), came, left_out }
+    (VitalSound { name: title, params: v.d.params.clone(), came, left_out, tables: v.tables.clone() }, v.waves.clone())
 }
 
-priv fn vital_sound(name: [u8], file: [u8]) -> VitalSound {
+priv fn vital_sound(name: [u8], file: [u8]) -> (VitalSound, Vec<f32>) {
     let title = if name.len() > 4096 { "Sound" } else { sound_name(std.text.from_utf8_slice(name) catch { std.Malformed => "Sound" }) ?? "Sound" }
-    try { sound_from_vital(title, vital.read(file)?) } catch { vital.Refused { reason } => VitalSound { name: title, params: [], came: "", left_out: ["this sound: $reason"] } }
+    try { sound_from_vital(title, vital.read(file)?) } catch { vital.Refused { reason } => (VitalSound { name: title, params: [], came: "", left_out: ["this sound: $reason"] }, []) }
 }
 
-/// What comes in of a file and what does not, as JSON for `app_vital_open`. It needs no open song, so that a worker can read a
-/// large file. Writes only if `out` holds it, and returns the bytes it needs.
+/// What comes in of a file and what does not, for `app_vital_open`: the length of the JSON in 4 bytes, the JSON, and the waves of its tables as
+/// 32-bit numbers. It needs no open song, so that a worker can read a large file. Writes only if `out` holds it, and returns the bytes it needs.
 @export("app_vital_read")
 pub fn app_vital_read(name: [u8], file: [u8], mut out: [u8]) -> u32 {
-    let json = std.json.encode(vital_sound(name, file))
-    if out.len() >= json.len() { for i in 0..json.len() { out[i] = json.byte(i) } }
-    json.len().to_u32()
+    let (sound, waves) = vital_sound(name, file)
+    let json = std.json.encode(sound)
+    let need = 4 + json.len() + 4 * waves.len()
+    if out.len() < need { return need.to_u32() }
+    put_word(mut out, 0, json.len().to_u32())
+    for i in 0..json.len() { out[4 + i] = json.byte(i) }
+    for i in 0..waves.len() { put_word(mut out, 4 + json.len() + 4 * i, waves[i].to_bits()) }
+    need.to_u32()
 }
+
+priv fn put_word(mut out: [u8], at: u64, word: u32) { for k in 0..4u64 { out[at + k] = ((word >> (8 * k.to_u32())) & 255).to_u8() } }
 
 // The preview
 
-/// Shows sounds that `app_vital_read` has read, as a JSON list, without touching the song. A single one goes on the track
+/// Shows sounds that `app_vital_read` has read, as a JSON list and the waves of all of them, without touching the song. A single one goes on the track
 /// where it was dropped. False if the list makes no sense or a take is running.
-pub fn Model.open_vital(mut m: Model, json: [u8], x: f64, y: f64) -> bool {
+pub fn Model.open_vital(mut m: Model, json: [u8], waves: [f32], x: f64, y: f64) -> bool {
     if !x.is_finite() || !y.is_finite() { return false }
     let sounds = std.json.decode_bytes<Vec<VitalSound>>(json) catch { std.json.Bad { .. } => return false }
     if sounds.is_empty() || sounds.len() > MAX_VITAL { return false }
+    let count: u64 = 0
+    for s in sounds {
+        if s.tables.len() > 2 || s.tables.any({ n => n.to_u64() > vital.MOST_WAVES }) { return false }
+        for n in s.tables { count += n.to_u64() }
+    }
+    if waves.len() != count * vital.WAVE || waves.any({ v => !(v >= -1.0 && v <= 1.0) }) { return false }
     for s in sounds { if !s.params.is_empty() && s.params.len() != catalog.WT_COUNT.to_u64() || s.left_out.len() > MAX_LEFT_OUT + 1 { return false } }
     m.finish_edit()
     m.cancel_drag()
@@ -354,7 +324,7 @@ pub fn Model.open_vital(mut m: Model, json: [u8], x: f64, y: f64) -> bool {
     if m.taking() { m.notice = stop_first("import sounds"); return false }
     let track = if sounds.len() == 1 && m.on_lanes(x, y) { m.track_at(y) ?? 0 } else { 0 }
     m.notice = ""
-    m.vital = .Some(VitalImport { sounds, track: if m.takes_sound(track) { track } else { 0 } })
+    m.vital = .Some(VitalImport { sounds, waves: waves.to_vec(), track: if m.takes_sound(track) { track } else { 0 } })
     m.menu = .Vital
     true
 }
@@ -380,16 +350,34 @@ priv fn vital_command(mut m: Model, msg: VitalMsg) {
     if m.taking() { m.notice = stop_first("import sounds"); return }
     let count: u64 = 0
     let last: u32 = 0
+    let at: u64 = 0
+    let kept: Vec<(u32, u64, u64)> = []
     m.song.begin()
     for s in x.sounds {
+        let (first, tables) = (at, s.tables.clone())
+        for n in tables { at += n.to_u64() * vital.WAVE }
         if s.params.is_empty() { continue }
         let track = if x.track != 0 && m.takes_sound(x.track) { x.track } else { m.song.add_track(s.name) ?? 0 }
         // Settings from outside go through the same limits as those of a hand.
         let d = new_device(catalog.WAVETABLE)
         for i in 0..s.params.len() { let _ = set_value(mut d, i, s.params[i]) }
+        let from = first
+        let whole = true
+        for i in 0..tables.len() {
+            let to = from + tables[i].to_u64() * vital.WAVE
+            if to == from { continue }
+            let part = x.waves[from..to]
+            if m.song.begin_sample("${s.name} ${if i == 0 { "A" } else { "B" }}", catalog.OWN_TABLE_RATE.to_f64(), 1, part.len()) is .Some(id) {
+                kept.push((id, from, to))
+                whole = whole && m.song.feed_sample(id, part, part)
+                d.samples[i] = id
+            } else { whole = false }
+            from = to
+        }
         let own = OwnSound { id: 0, name: s.name.clone(), chain: false, devices: [d] }
-        if track == 0 || place_devices(mut m, own, SoundGoal { id: 0, track, device: 0 }, []).is_none() {
+        if !whole || track == 0 || place_devices(mut m, own, SoundGoal { id: 0, track, device: 0 }, [(k.0, k.0) for k in kept]).is_none() {
             m.song.cancel()
+            for k in kept { let _ = m.drop_file(k.0) }
             m.notice = "The sounds do not fit in this song, so nothing was changed."
             return
         }
@@ -398,6 +386,13 @@ priv fn vital_command(mut m: Model, msg: VitalMsg) {
     }
     if count == 0 { m.song.cancel(); return }
     m.song.commit()
+    // The host stores the tables like those of "Own table…".
+    for (id, from, to) in kept {
+        m.table.pictures.push(TablePicture { id, points: table_points(x.waves[from..to]) })
+        m.table.drawn += 1
+        m.table.made.push((id, x.waves[from..to].to_vec()))
+        m.ask(OWN_TABLE, id.to_f64())
+    }
     choose_track(mut m, last)
     m.check_dock()
     m.notice = "Imported ${counted(count, "sound")} made for Vital."
@@ -445,10 +440,10 @@ priv fn draw_vital(mut v: ui.View<Msg>, m: Model, x: VitalImport) {
     }
 }
 
-/// Shows what `app_vital_read` said of one or more files, as a JSON list, before they are imported.
+/// Shows what `app_vital_read` said of one or more files, as a JSON list and the waves of all, before they are imported.
 @export("app_vital_open")
-pub fn app_vital_open(handle: u64, sounds: [u8], x: f32, y: f32) -> bool {
+pub fn app_vital_open(handle: u64, sounds: [u8], waves: [f32], x: f32, y: f32) -> bool {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
     defer { std.hot.box_put<State>(handle, move s) }
-    s.model.open_vital(sounds, x.to_f64(), y.to_f64())
+    s.model.open_vital(sounds, waves, x.to_f64(), y.to_f64())
 }

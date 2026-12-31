@@ -6,5 +6,6 @@ onmessage = async ({ data: { files } }) => {
   const response = await fetch(new URL('./app.wasm', import.meta.url))
   if (!response.ok) throw Error(`app.wasm could not be loaded (${response.status})`)
   const module = await WebAssembly.compile(await response.arrayBuffer())
-  postMessage(await readVital(files, () => instantiate(module)))
+  const read = await readVital(files, () => instantiate(module))
+  postMessage(read, [read.waves.buffer])
 }

@@ -18,7 +18,7 @@ priv fn vital_file(name: str, settings: str, connections: str) -> str {
     "{\"preset_name\":\"$name\",\"settings\":{$settings,\"wavetables\":[$table,$table,$table],\"modulations\":[$connections]}}"
 }
 
-priv fn vital_said(file: str) -> VitalSound { vital_sound(std.bytes.of_str("File"), std.bytes.of_str(file)) }
+priv fn vital_said(file: str) -> VitalSound { vital_sound(std.bytes.of_str("File"), std.bytes.of_str(file)).0 }
 
 fn VitalSound.at(s: VitalSound, index: u32) -> f64 { s.params[index.to_u64()] }
 
@@ -36,23 +36,16 @@ test "a sound made for Vital brings its two loudest oscillators, filter, envelop
     assert s.at(catalog.WT_SOURCE) == 1.0 && s.at(catalog.WT_DESTINATION) == catalog.WT_CUTOFF.to_f64() && vital_near(s.at(catalog.WT_AMOUNT), 0.3 * 1.0703)
     // An LFO that only goes up from the setting is a sine around a higher one.
     assert s.at(catalog.WT_SOURCE + 3) == 3.0 && vital_near(s.at(catalog.WT_AMOUNT + 3), 0.2) && vital_near(s.at(catalog.WT_POSITION_A), 0.7)
-    assert s.came.ends_with(", filter, 2 connections")
+    assert s.came == "2 oscillators, 2 tables, filter, 2 connections" && s.tables == [2, 2] && s.at(catalog.WT_TABLE_A) == 20.0 && s.at(catalog.WT_TABLE_B) == 20.0
     for line in ["oscillator 2, the quietest of three", "effect: reverb", "macro control 1 to osc 1 level", "unison of oscillator 1 on its own", "way of an oscillator around the filter"] { assert s.left_out.contains(line) }
-    assert !s.left_out.any({ x => x.contains("chorus") }) && s.left_out.any({ x => x.starts_with("table “Pair” of oscillator 1: our “") && x.ends_with("” comes closest") })
+    assert !s.left_out.any({ x => x.contains("chorus") || x.starts_with("table") })
 }
 
-test "tables of sounds for Vital find the closest of ours" {
-    for table in 0..catalog.wave_table_count() {
-        if table == catalog.WT_RECORDING { continue }
-        let t = vital.Table { measured: true }
-        for i in 0..4u64 { if catalog.wave_harmonics(table, i.to_f64() / 3.0, 0.0) is .Some(x) { t.cycles[i] = x } }
-        let (found, _) = nearest_table(t, 0.5)
-        assert found == table
-    }
-    // Table that stands still on the brightest saw, wherever the file is in it.
-    let still = vital.Table { measured: true }
-    if catalog.wave_harmonics(0, 1.0, 0.0) is .Some(x) { still.cycles = [x; 4] }
-    assert nearest_table(still, 0.0) == (0, .Some(1.0))
+test "a table without drawn waves is named, and one of ours takes its place" {
+    let s = vital_said("{\"settings\":{\"osc_1_on\":1,\"osc_1_level\":0.5,\"wavetables\":[{\"name\":\"Grain\",\"groups\":[{\"components\":[{\"type\":\"Audio File Source\"}]}]}]}}")
+    assert s.at(catalog.WT_TABLE_A) == 0.0 && s.tables == [0] && s.came == "1 oscillator, 0 tables, 0 connections"
+    assert s.left_out == ["table “Grain” of oscillator 1, which has no drawn waves: our “${catalog.WT_TABLES[0]}” takes its place"]
+    assert vital.WAVE == synth.OWN_WAVE && vital.MOST_WAVES <= synth.OWN_MOST
 }
 
 test "strange numbers in a sound for Vital stay inside our ranges" {
@@ -68,32 +61,45 @@ test "strange numbers in a sound for Vital stay inside our ranges" {
 }
 
 test "sounds for Vital show a preview, and Import is one undo step" {
-    let one = std.json.encode(vital_said(vital_file("One", "\"osc_1_on\":1,\"osc_1_level\":0.7,\"delay_on\":1", "")))
+    let (sound, waves) = vital_sound([], std.bytes.of_str(vital_file("One", "\"osc_1_on\":1,\"osc_1_level\":0.7,\"delay_on\":1", "")))
+    let one = std.json.encode(sound)
+    let both = waves.clone()
+    both.append_cloned(waves)
     let two = std.json.encode(vital_said("{}"))
     let r = Rig.empty()
     let before = r.m.song.save()
-    assert r.m.open_vital(std.bytes.of_str("[$one,$two,$one]"), -1.0, -1.0) && r.m.menu is .Vital && r.m.song.save() == before
+    assert r.m.open_vital(std.bytes.of_str("[$one,$two,$one]"), both, -1.0, -1.0) && r.m.menu is .Vital && r.m.song.save() == before
     r.redraw()
     r.press_button("Import")
     let p = r.m.song.project()
     assert r.m.menu is .None && [t.name.clone() for t in p.tracks] == ["One", "One"] && r.m.notice == "Imported 2 sounds made for Vital."
     assert p.tracks[0].instrument is .Some(d) && d.kind == catalog.WAVETABLE && d.params[catalog.WT_ATTACK.to_u64()] < 0.01
-    assert r.m.song.undo() && r.m.song.save() == before
+    // Each has its table as a recording of its own, which the host stores.
+    let ids = [if t.instrument is .Some(d) { d.samples[0] } else { 0 } for t in p.tracks]
+    assert ids[0] != 0 && ids[1] != 0 && ids[0] != ids[1]
+    for id in ids {
+        assert r.m.song.sample(id) is .Some(x) && x.rate == 65_535.0 && x.frames == 4096
+        assert r.m.effects.contains((OWN_TABLE, id.to_f64())) && r.m.table.made.any({ x => x.0 == id && x.1 == waves })
+    }
+    assert r.m.song.undo() && r.m.song.project().tracks.is_empty() && !r.m.song.can_undo()
+    let before = r.m.song.save()
     // Cancel changes nothing, and neither does a list that makes no sense.
-    assert r.m.open_vital(std.bytes.of_str("[$one]"), -1.0, -1.0)
+    assert r.m.open_vital(std.bytes.of_str("[$one]"), waves, -1.0, -1.0)
     r.redraw()
     r.press_button("Cancel")
     assert r.m.vital.is_none() && r.m.song.save() == before
-    for text in ["", "[]", "{}", "[1]", "[{\"name\":\"a\",\"params\":[1],\"came\":\"\",\"left_out\":[]}]"] { assert !r.m.open_vital(std.bytes.of_str(text), -1.0, -1.0) }
-    assert !r.m.open_vital(std.bytes.of_str("[$one]"), std.f64.NAN, 0.0)
+    for text in ["", "[]", "{}", "[1]", "[{\"name\":\"a\",\"params\":[1],\"came\":\"\",\"left_out\":[]}]"] { assert !r.m.open_vital(std.bytes.of_str(text), [], -1.0, -1.0) }
+    assert !r.m.open_vital(std.bytes.of_str("[$one]"), waves, std.f64.NAN, 0.0)
+    // Waves that do not belong to the list.
+    assert !r.m.open_vital(std.bytes.of_str("[$one]"), waves[1..], -1.0, -1.0) && !r.m.open_vital(std.bytes.of_str("[$one]"), Vec.filled(waves.len(), std.f32.NAN), -1.0, -1.0)
 }
 
 test "one sound for Vital goes on the instrument track where it was dropped" {
     let r = Rig.empty()
     let id = r.m.song.add_track("Keys") ?? 0
     r.redraw()
-    let one = std.json.encode(vital_said(vital_file("One", "\"osc_1_on\":1,\"osc_1_level\":0.7", "")))
-    assert r.m.open_vital(std.bytes.of_str("[$one]"), r.m.timeline_x() + 5.0, r.m.lanes_y() + 5.0)
+    let (sound, waves) = vital_sound([], std.bytes.of_str(vital_file("One", "\"osc_1_on\":1,\"osc_1_level\":0.7", "")))
+    assert r.m.open_vital(std.bytes.of_str("[${std.json.encode(sound)}]"), waves, r.m.timeline_x() + 5.0, r.m.lanes_y() + 5.0)
     r.redraw()
     r.press_button("Import")
     let p = r.m.song.project()
