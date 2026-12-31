@@ -151,3 +151,16 @@ test "phase synth keeps a live note while the pedal is down" {
     assert play_sustain(h, false) && quiet(listen(h, 2000)[1700..])
     assert play_close(h)
 }
+
+test "accordion keys can ring under the pedal without allocating" {
+    let h = play_open(8000.0)
+    assert play_choose(h, catalog.REEDBOX, 7)
+    let l = [0.0f32; 2048]
+    let r = l
+    let before = std.perf.heap_allocs()
+    assert play_sustain(h, true) && play_note(h, 60, 0.8) && play_release(h, 60)
+    assert play_render(h, mut l, mut r) && audible(l[2000..])
+    assert play_sustain(h, false) && play_render(h, mut l, mut r)
+    assert quiet(l[2000..]) && std.perf.heap_allocs() == before
+    assert play_close(h)
+}

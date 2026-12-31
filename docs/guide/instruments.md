@@ -59,6 +59,7 @@ silent until you choose an instrument again.
   Drag a knob up or down, or turn the wheel over it. Hold Shift for fine changes, double-click to
   reset, and click the number to type one. Under **Ring**, drag the squares in the picture.
   **Voices** and **Winds and brass** have the same knobs.
+- **Accordion** plays free reeds, including harmonica and melodica. See below.
 - **Winds and brass** blows a tube with a **Flute**, a **Reed** or **Brass** lips. **Play winds and brass** below has more.
 - **Chip** has the plain beeps, hisses and quick chords of early computers. **Play chip sounds** below has more.
 - **Granular** turns a recording into a cloud of short grains. It is silent until you choose
@@ -92,6 +93,24 @@ Use **More** to shape volume, bend and pitch separately. Each has six steps. Set
 value in seconds. The fifth value holds until you let go, then the sixth step starts immediately. Volume
 always ends at silence. The bend values multiply the two bend controls. Pitch values are in semitones.
 For a soft start and a bright finish, try a bend of 0.1 on step one and 1 on step five.
+
+## Play accordion, harmonica and melodica
+
+Choose **Accordion**. Try **Village dance** for two reeds that beat against each other.
+Turn **Beating** up for a faster shimmer. It sets the distance between the middle reeds in cents.
+
+- **Register** chooses the reeds for each new note. **Clarinet** plays one middle reed and **Violin** plays both.
+  **Bassoon** plays an octave below, **Piccolo** an octave above. **Bandoneon** pairs low and middle,
+  **Organ** low and high, **Musette** both middle reeds and high. **Master** plays all four.
+- **Bellows** sets how hard the air pushes. Lower it for a slower, softer start, then press a key harder
+  or use a breath controller to swell and brighten the note. Raise **Velocity** to hear more of how hard
+  you strike the key. **Key click** and **Air** add the mechanism and the hiss of breath.
+- **Shake** pulses the bellows in time with the song. **Per beat** sets the number of pulses in a beat.
+- Try **Open harmonica** and use the modulation wheel to bend down by up to two semitones.
+  Try **Cupped hands** to open your hands with the wheel instead. **Hands open** and **Bend down**
+  also work without a wheel. For a lighter, hollow tone, try **School melodica**.
+- **Wheel** chooses between vibrato, pushing the bellows, opening the hands and bending down.
+  The pitch wheel bends either way as usual.
 
 ## Play winds and brass
 
