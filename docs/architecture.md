@@ -1734,7 +1734,7 @@ app_key_list(text: [u8], mut out: [u8]) -> u32  a list such as "36 Kick" read as
 app_key_names_set(h, text: [u8]) -> bool         names the keys as in a list, one undo step
 app_support_clips(h, mut out: [f64]) -> u32      ids of the clips that "Support with a sound…" wants listened to, in this order
 app_support_hits(h, clip: u32, rows: [f64]) -> bool     rows of seconds in the clip, kind and peak, for the next of them
-app_support_fit(h, sample: u32, words: [f64]) -> bool   what support_fit said about the chosen sound for the hits of all clips; none if it is unusable
+app_support_fit(h, sample: u32, words: [f64]) -> bool   what `fitSound` found for the chosen sound and the hits of all clips; none if it is unusable
 app_support_failed(h)                            closes the panel, the clips could not be listened to
 app_table_sound(h, name: [u8], rate: f64, wave: u32, sound: [f32]) -> bool    opens "Own table…" with a mono recording; `wave` is the length of its waves if it is a table, else 0
 app_table_over(h, x: f64, y: f64) -> bool       whether a file dropped here becomes a table, of which app_table_sound then has the audio
@@ -2812,12 +2812,18 @@ within 21 ms and `stretch_hits` does not say which drum it is and begins up to 5
 after what a clip plays, and leaves out hits there.
 
 `support_fit` compares the first 20 ms of a sound, from where it begins, with the recording at each time. It writes that beginning in seconds and the
-peak, then for each time the sum of the products and the most this could be. The app adds up those of the chosen hits, and turns
-the sound over if less than −0.1 of the most is left. Both return the numbers needed, 0 if refused, and write only if `out` holds them.
+peak, then for each time the sum of the products and the most this could be. Both return the numbers needed, 0 if refused, and write only if `out` holds them.
 
 A chosen sound comes into the project at once through a built-in wish with the goal `Support`, and goes again if it is not used.
+`fitSound` in `web/support.js` asks for 33 places around each hit, 0.125 ms apart, so up to 2 ms each way but never before the clip. It gives
+`app_support_fit` the beginning and the peak, then five numbers for each hit: by how many seconds to move the sound so that it adds most and how
+much that is, both again for the sound upside down, and the most this could be at the hit. The app adds up those of the chosen hits, and turns
+the sound over if it then adds more by 0.1 of the most.
+
 Apply makes everything in one undo step: a track with a drum machine whose first pad starts where the sound begins, the gain, pan and delay
-of the original, a Stereo tool that inverts both channels if needed, and one note clip. The lines over the clips come from `Model.support_marks`.
+of the original, a Stereo tool that inverts both channels if needed, and one note clip. The move is in the start of each note, which the engine
+plays to the frame. A note cannot turn its sound over, so hits that only lose with the way of the others get a second such track.
+The lines over the clips come from `Model.support_marks`, the picture in the panel from `app/support_wave.blood`.
 
 ## Drums from the mouth
 
