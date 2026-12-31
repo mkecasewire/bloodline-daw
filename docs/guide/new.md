@@ -139,7 +139,7 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 - **Paste a folk tune and hear it.** Copy a tune in ABC notation from the web and press Ctrl+V in an empty song, or
   drop an `.abc` file. Its chords can play along. [Paste a tune in ABC notation…](app) See [Open songs from other
   programs](import.md).
-- **Open scores of MuseScore as they are.** Drop a `.mscz` file of MuseScore 3 or 4 on the arrangement. Chord names,
+- **Open scores of MuseScore as they are.** Drop a `.mscz` file of MuseScore 1 to 4 on the arrangement. Chord names,
   repeats, words and loudness come along, and a preview shows what stays out. [Import sheet music…](app) See [Open
   songs from other programs](import.md).
 - **Print a score.** View the song or one part on A4 or Letter paper. [Show as sheet music](app) See [Sheet
@@ -762,6 +762,8 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
   [Open songs from other programs](import.md).
 - **Keep the bends of an Ardour session.** Volume and pan that Ardour bends sound as they did there, and two tracks for the left and the
   right side become one, also from AAF. Read more in [Open songs from other programs](import.md).
+- **Open the old scores of the web.** Scores that were saved by MuseScore 1 and 2 now open as they are, and strummed
+  chords of Guitar Pro sound string by string. [Import sheet music…](app) See [Open songs from other programs](import.md).
 - **Bring in more of an Ardour session.** Automation of volume and pan, level lines, muted and combined regions come along, and layers that sound
   together get tracks side by side. [Import Ardour session…](app) Read more in [Open songs from other programs](import.md).
 - **Bring in more of an AAF session.** Mute, solo and moving pan come along, and you can give every channel of a surround recording a
@@ -820,6 +822,9 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Open songs from Ableton Live
 
+- **Find the missing audio of all imports at once.** Every Ableton set or clip that you add to a song now has a list of its own. Click
+  **Find missing audio…** below the lists, and one folder is searched for the files of all of them.
+  Read more in [Bring in a song from Ableton Live](ableton.md).
 - **Drop a whole Ableton project.** The set opens with its recordings, and its locators become the parts of the song.
   [Import from Ableton…](app) See [From Ableton Live](ableton.md).
 - **See all your Ableton sets at once.** Choose a folder and read which sets have all their sounds and plugins before

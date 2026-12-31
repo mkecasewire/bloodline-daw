@@ -2,6 +2,8 @@
 /// by number, so that equal ones are stored once.
 namespace guitarpro
 
+priv const ORNAMENTS: [str; 4] = ["Turn", "InvertedTurn", "UpperMordent", "LowerMordent"]
+
 // The elements of one list by their id.
 priv struct List { nodes: Map<u64, u64> }
 
@@ -156,7 +158,8 @@ priv fn read_player(d: Doc, n: u64, mut score: Score, mut players: Vec<Player>) 
 
 priv fn read_bar(d: Doc, n: u64, mut score: Score) fails { Refused } {
     let b = Bar {}
-    if score.bars.len() > 0 { let last = score.bars[score.bars.len() - 1].clone(); b.numerator = last.numerator; b.denominator = last.denominator }
+    if score.bars.len() > 0 { let last = score.bars[score.bars.len() - 1].clone(); b.numerator = last.numerator; b.denominator = last.denominator; b.sharps = last.sharps }
+    if decimal(d.word(d.child(n, "Key"), "AccidentalCount")) is .Some(x) && x.abs() <= 7.0 { b.sharps = x.to_i32() }
     let time = d.word(n, "Time").split("/")
     if time.len() == 2 {
         b.numerator = std.num.min(number(time[0]) ?? 0, 255).to_u32()
@@ -220,6 +223,7 @@ priv fn read_beat(d: Doc, n: u64, x: Lists, player: Player, staff: u64, mut scor
         add_bend(d, n, "WhammyBar", mut score.parts[p].points)
     }
     let moved = score.parts[p].points.len() - points
+    let first = score.parts[p].bars[bar].len()
     for id in numbers(d.word(n, "Notes")) {
         let .Some(note) = x.notes.at(id ?? continue) else { fail damaged() }
         work.on(d, note)?
@@ -232,6 +236,15 @@ priv fn read_beat(d: Doc, n: u64, x: Lists, player: Player, staff: u64, mut scor
             score.parts[p].bars[bar].push(hit)
         }
     }
+    let brush = d.word(property(d, n, "Brush"), "Direction")
+    let way = if brush.is_empty() { d.word(n, "Arpeggio") } else { brush }
+    if way.is_empty() && property(d, n, "Rasgueado") == 0 || player.drums { return }
+    let time = STRUM
+    for more in d.all(d.child(n, "XProperties"), "XProperty") {
+        // In parts of a quarter note.
+        if d.attr(more, "id") == "687935489" && number(d.word(more, "Int")) is .Some(ticks) && ticks > 0 { time = ticks.to_f64() / 960.0 }
+    }
+    strum(mut score.parts[p].bars[bar], first, start, time, way != "Up")
 }
 
 // Places are per cent of the note, values per cent of a whole tone.
@@ -275,6 +288,15 @@ priv fn kit_key(element: u64, variation: u64) -> i32 {
         15 => if variation == 2 { 53 } else { 51 }
         _ => 52
     }
+}
+
+// The semitones to the next note of a key, up for 1 and down for -1.
+priv fn scale_step(key: i32, sharps: i32, way: i32) -> i32 {
+    for k in 1..3i32 {
+        // Each sharp moves the scale up by seven semitones. 1,200 only keeps the number above 0.
+        if ((key + way * k - sharps * 7 + 1200) % 12) is 0 | 2 | 4 | 5 | 7 | 9 | 11 { return way * k }
+    }
+    way * 2
 }
 
 // `.None` for a note that has no pitch here.
@@ -339,5 +361,13 @@ priv fn read_note(d: Doc, n: u64, player: Player, staff: u64, mut score: Score, 
     if !d.word(n, "AntiAccent").is_empty() && d.word(n, "AntiAccent") != "None" { x.velocity *= 0.5 }
     if property(d, n, "Muted") != 0 { x.length = std.f64.min(x.length, 0.06); x.velocity *= 0.7 }
     if property(d, n, "PalmMuted") != 0 { x.length = std.f64.min(x.length * 0.5, 0.25); x.ring = false }
+    // Version 7 and later have ornaments.
+    let kind = d.word(n, "Ornament")
+    if !player.drums && ORNAMENTS.find_index({ o => o == kind }) is .Some(k) {
+        let sharps = score.bars[score.bars.len() - 1].sharps
+        x.ornament = k + 1
+        x.above = scale_step(x.key, sharps, 1)
+        x.below = scale_step(x.key, sharps, -1)
+    }
     .Some(x)
 }
