@@ -495,8 +495,8 @@ export function createUploads({
     missing(at, seconds = SOON_S) {
       const all = []
       for (const entry of waiting) {
-        const { id, wanted, clips, sent, there, frames, rate } = entry
-        if (!wanted) continue
+        const { id, wanted, idle, clips, sent, there, frames, rate } = entry
+        if (!wanted || idle !== undefined) continue
         const dues = sent ? chunksNeededAt(clips, frames, rate, at) : [neededAt(clips, 0, at)]
         if (dues.some((due, i) => due <= at + seconds && sent?.[i] !== THERE)) all.push({ id, there })
       }

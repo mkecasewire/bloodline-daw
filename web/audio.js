@@ -282,8 +282,8 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     },
     readers: READERS,
   })
-  // Where the song was when it last looked for recordings that are late, and how often in a row it found one.
-  let looked = 0
+  // Playback clock time when it last looked for recordings that are late, and how often in a row it found one.
+  let looked = -Infinity
   let late = 0
   const waiting = []
   // Count-ins that wait for an answer, by their transport number.
@@ -490,15 +490,18 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
       uploads.advance()
       heardAt = message.time ?? clock().currentTime
       if (playing) listenForLate()
-      else late = 0
+      else {
+        late = 0
+        looked = -Infinity
+      }
       onState(message)
     }
   }
 
   /** Says so when the song has come to a recording that has not arrived. One that is a moment late is not worth a word. */
   function listenForLate() {
-    if (Math.abs(position - looked) < LATE_S) return
-    looked = position
+    if (heardAt - looked < LATE_S) return
+    looked = heardAt
     late = uploads.missing(position, 0).length ? late + 1 : 0
     if (late === 2) report(LATE)
   }
