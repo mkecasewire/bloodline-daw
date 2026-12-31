@@ -10,6 +10,16 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 
 - **Move several tracks with one fader.** Select tracks anywhere in the song and choose [Link to a fader…](app). Their own faders
   stay where they are. Read more in [Mixing](mixing.md).
+- **Hold a chord with no hands.** The new effect **Hold** keeps notes after you let go, until the next chord or until you press their
+  keys again, or adds a bass note to all you play. Read more in [Notes](notes.md).
+- **Open scores of MuseScore as they are.** Drop a `.mscz` file of MuseScore 3 or 4 on the arrangement. Chord names, repeats, words
+  and loudness come along, and a preview shows what stays out. [Import sheet music…](app) Read more in [Files](files.md).
+- **Make a beat in fewer clicks.** In **Steps**, drag along a row to fill it. Every row in view now takes clicks.
+  Read more in [Notes](notes.md).
+- **Find what is what in a big song.** Tracks without a name of their own take that of the sound you choose, returns that of their
+  first effect, and recordings that of their track. Read more in [Choose an instrument](instruments.md).
+- **Select many clips at once.** Shift+click a clip's name strip to take all clips up to it. Ctrl+click adds only one.
+  Read more in [Shortcuts](shortcuts.md).
 - **Give a pickup the sound of wood.** Add **Wooden body** under **Colour** to hear a guitar, a violin or another
   hollow instrument. See [Mixing](mixing.md).
 
