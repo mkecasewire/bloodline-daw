@@ -45,6 +45,7 @@ import { createFindParts } from './find-parts.js'
 import { createSampleLend } from './sample-lend.js'
 import { createSlicing } from './slice-worker.js'
 import { createSupport } from './support.js'
+import { createSimilar } from './similar.js'
 import { createBeatbox } from './beatbox.js'
 import { createOwnTables } from './own-table.js'
 import { createCutPauses } from './cut-pauses.js'
@@ -244,6 +245,7 @@ const EFFECT = {
   stopHits: 134,
   supportListen: 291,
   supportSound: 292,
+  findSimilar: 400,
   beatboxListen: 390,
   beatboxHear: 391,
   ownTable: 297,
@@ -800,6 +802,7 @@ const sampleFolders = createSampleFolders({
   inform,
   takeBack,
 })
+const similar = createSimilar({ ui: () => ui, folders: sampleFolders, read: (id) => store.sample(id), decode: (file) => audio.decode(file), report: show })
 const folderKits = createFolderKits({
   ui: () => ui,
   recordings: (id) => sampleFolders.recordings(id),
@@ -2218,6 +2221,7 @@ function perform(effect, argument) {
     case EFFECT.hearTemplate: return templateSound.hear(argument)
     case EFFECT.supportListen: return argument ? support.listen() : support.stop()
     case EFFECT.supportSound: return support.compare(argument)
+    case EFFECT.findSimilar: return similar.search(argument)
     case EFFECT.beatboxListen: return beatbox.listen(argument)
     case EFFECT.beatboxHear: return beatbox.hear(argument)
     case EFFECT.ownTable: return ownTables.perform(argument)
@@ -5430,6 +5434,7 @@ async function switchSong(enter) {
     stopRide()
     alike.stop()
     support.stop()
+    similar.stop()
     beatbox.stop()
     clipJobs.perform(68, 0, audio.preview) // Cancel prepared audio before sample IDs change.
     audio.preview.select(0)

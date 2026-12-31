@@ -561,6 +561,8 @@ const CALLS = {
     app_support_hits: ['h', 'id', 'map'],
     app_support_fit: ['h', 'id', 'map'],
     app_support_failed: ['h'],
+    app_similar_ask: ['h', 'out8'],
+    app_similar_found: ['h', 'id', 'map'],
     app_beatbox_hits: ['h', 'id', 'map'],
     app_table_sound: ['h', 'text', 'rate', 'frames', 'f32'],
     app_table_over: ['h', 'px', 'px'],
