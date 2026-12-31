@@ -227,6 +227,7 @@ function sameDevices(a, b) {
  * - `onNote({ type, pitch, velocity, time, channel, source, deviceId, finger? })`: called on note-on (`'on'`) and note-off (`'off'`).
  *   A keyboard with a channel for each finger says where the `finger` is, `{ bend, brightness, pressure }` as in mpe.js.
  * - `onFinger({ pitch, finger, time, channel, deviceId })`: called when the finger on a key that is down moves.
+ * - `onLift({ pitch, time, channel, deviceId })`: called when a key goes up while the pedal holds its note, whose note-off comes later.
  * - `onControl({ type, value, time, channel, source, deviceId, down? })`: called for `'sustain'`, `'pitchBend'`,
  *   `'modulation'` and `'pressure'`. Pressure of single keys counts as that of the hardest pressed one.
  * - `onPressure({ pitch, value, channel, deviceId })`: how hard one key is pressed, or all of the channel without a `pitch`.
@@ -238,7 +239,7 @@ function sameDevices(a, b) {
  * - `taken(deviceId, data)`: whether a note-on is for something else, such as a pad that launches a clip.
  * - `onKeyboard({ enabled, octave, velocity })`: called when computer keyboard settings change.
  */
-export function createNoteInput({ context, onNote, onFinger, onControl, onPressure, onRelease, onDevices, onProblem, onKeyboard, onErase = () => false, taken = () => false } = {}) {
+export function createNoteInput({ context, onNote, onFinger, onLift, onControl, onPressure, onRelease, onDevices, onProblem, onKeyboard, onErase = () => false, taken = () => false } = {}) {
   const win = typeof globalThis.window !== 'undefined' ? globalThis.window : null
   const doc = typeof globalThis.document !== 'undefined' ? globalThis.document : null
 
@@ -389,6 +390,7 @@ export function createNoteInput({ context, onNote, onFinger, onControl, onPressu
         if (state.keyPressures.delete(parsed.pitch)) pressHardest(state, time, channel, deviceId)
         if (state.sustainDown || midiState.get(deviceId)?.get(master)?.sustainDown) {
           state.sustained.add(parsed.pitch)
+          onLift?.({ pitch: parsed.pitch, time, channel, deviceId })
         } else {
           emitNote({ type: 'off', pitch: parsed.pitch, velocity: parsed.velocity, time, channel, source: 'midi', deviceId })
         }
@@ -444,7 +446,10 @@ export function createNoteInput({ context, onNote, onFinger, onControl, onPressu
         state.keyPressures.clear()
         pressHardest(state, time, channel, deviceId)
         if (state.sustainDown) {
-          for (const pitch of pressed) state.sustained.add(pitch)
+          for (const pitch of pressed) {
+            state.sustained.add(pitch)
+            onLift?.({ pitch, time, channel, deviceId })
+          }
         } else {
           for (const pitch of pressed) {
             emitNote({ type: 'off', pitch, velocity: 0, time, channel, source: 'midi', deviceId })

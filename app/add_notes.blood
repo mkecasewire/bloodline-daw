@@ -11,6 +11,8 @@ pub struct AddNotes {
     held: bool = false
     /// The keys that erased, and when.
     erased: Vec<Played> = []
+    /// Keys that are up although their notes go on, by the pedal. They erase nothing.
+    lifted: Vec<i32> = []
 }
 
 // What the notes are wanted for: to be heard in the next rounds, for the picture, or for the project.
@@ -55,14 +57,32 @@ priv fn Model.turn_erasing(mut m: Model) {
         for p in mut m.rec.add.erased { if p.to.is_none() { p.to = .Some(std.f64.max(now, p.from)) } }
         return
     }
-    for p in m.rec.played { if p.to.is_none() && !p.repeats { m.rec.add.erased.push(Played { from: std.f64.max(now, p.from), ..p }) } }
-    m.rec.played.retain { p => p.to.is_some() }
+    let lifted = m.rec.add.lifted.clone()
+    for p in m.rec.played { if p.to.is_none() && !p.repeats && !lifted.contains(p.pitch) { m.rec.add.erased.push(Played { from: std.f64.max(now, p.from), ..p }) } }
+    m.rec.played.retain { p => p.to.is_some() || lifted.contains(p.pitch) }
+}
+
+/// A key went up at a second of the take while the pedal holds its note, or down again. Its note goes on, but it erases no more.
+pub fn Model.lift_key(mut m: Model, at: f64, pitch: u32, up: bool) -> bool {
+    if !m.song.adds_notes() || !(m.rec.stage is .CountIn | .Running) || !(at.abs() <= LONGEST_TAKE) || pitch > 127 { return false }
+    let key = pitch.to_i32()
+    m.rec.add.lifted.retain { k => k != key }
+    if up {
+        m.rec.add.lifted.push(key)
+        m.end_erasing(at, key)
+    }
+    m.stale = true
+    true
+}
+
+priv fn Model.end_erasing(mut m: Model, at: f64, key: i32) {
+    for p in mut m.rec.add.erased { if p.pitch == key && p.to.is_none() { p.to = .Some(std.f64.max(at, p.from)) } }
 }
 
 /// A key went down or up. True if it erases instead of being a note.
 fn Model.erase_key(mut m: Model, at: f64, key: i32, on: bool) -> bool {
-    for p in mut m.rec.add.erased { if p.pitch == key && p.to.is_none() { p.to = .Some(std.f64.max(at, p.from)) } }
-    if !on || !m.erases_notes() { return false }
+    m.end_erasing(at, key)
+    if !on || !m.erases_notes() || m.rec.add.lifted.contains(key) { return false }
     if m.rec.add.erased.len() < MOST_PLAYED { m.rec.add.erased.push(Played { from: at, pitch: key, velocity: 0.0 }) }
     true
 }
@@ -250,6 +270,14 @@ pub fn app_erase_keys(handle: u64, on: bool) -> bool {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
     defer { std.hot.box_put<State>(handle, move s) }
     s.model.hold_erase(on)
+}
+
+/// A key went up under the pedal, or down again; see `Model.lift_key`.
+@export("app_take_lift")
+pub fn app_take_lift(handle: u64, at: f64, pitch: u32, up: bool) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.lift_key(at, pitch, up)
 }
 
 /// The notes of a take that was cut off while it added them to clips; see `Model.rescue_notes`.

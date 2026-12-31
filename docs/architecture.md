@@ -1072,7 +1072,8 @@ before `9` that the take has notes. A take of notes alone ends at once in the ap
 With **Add to the clip** (`app/add_notes.blood`) the notes join the clips that are there. `take_adds` has the session go on playing the
 clips of that track. What was played and erased stays apart from them, in beats of the song: `try_added` lets the plan play it from the next round on, and
 `end_takes` puts it into the clips as they are at that moment (`session/add_notes.blood`), so what was edited, moved or deleted during the take stays
-so. Notes with no clip under them get one in the gap. A take that was cut off comes back with `app_rescue_added`, which adds as well.
+so. Notes with no clip under them get one in the gap. As the pedal delays the end of a note, `app_take_lift` tells when its key went up: only keys that are
+down erase. A take that was cut off comes back with `app_rescue_added`, which adds as well.
 
 ### Recording into cells of the launcher
 
@@ -1455,6 +1456,7 @@ app_rescue_notes(h, track: u32, at_s: f64, whole_s: f64, until_s: f64, events: [
 app_rescue_added(h, track: u32, at_s: f64, whole_s: f64, until_s: f64, events: [f64]) -> bool    the same for a take that added its notes to the clips on the track, which keep theirs
 app_erase_keys(h, on: bool) -> bool              Delete went down or up; while a take adds notes, the keys that are down erase theirs. False if it is not for that
 app_take_note(h, at_s: f64, pitch: u32, velocity: f64, on: bool) -> bool     a key played during a take, from its first beat; negative in the count-in
+app_take_lift(h, at_s: f64, pitch: u32, up: bool) -> bool     a key went up while the pedal holds its note, or down again; false unless the take adds notes
 app_take_repeat(h, at_s: f64, pitch: u32, velocity: f64, on: bool) -> bool     the same for a hit of a held key that repeats
 app_take_wheels(h, at_s: f64, bend: f64, modulation: f64, pressure: f64) -> bool     where both wheels and the pressure are from a second of the take on
 app_take_finger(h, at_s: f64, pitch: u32, what: u32, value: f64) -> bool     the finger on one key: `what` 0 is its bend (−48 to 48 semitones), 1 its brightness (−1 to 1), 2 its pressure (0 to 1)

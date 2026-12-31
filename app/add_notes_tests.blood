@@ -107,6 +107,22 @@ test "a held key erases its notes as the song passes them, by Delete or by the b
     assert sheet(r, id) == "0+4 0:0.5:36 2:0.5:36"
 }
 
+test "a key that is up erases nothing while the pedal holds its note, and that note stays" {
+    let (r, id) = adding_rig(true)
+    adding_until(mut r, 1.5)
+    // This one goes up under the pedal. Then another is held with Delete.
+    assert r.m.take_note(0.5, 36, 0.5, true) && r.m.lift_key(0.6, 36, true) && r.m.take_note(0.7, 38, 0.5, true) && r.m.hold_erase(true)
+    adding_until(mut r, 3.0)
+    // Down again it erases, but only until it goes up. A repeat that the pedal keeps going is played, too.
+    assert r.m.take_note(1.5, 36, 0.0, false) && r.m.lift_key(1.5, 36, false) && r.m.take_note(1.5, 36, 0.5, true) && r.m.lift_key(1.75, 36, true)
+    assert r.m.lift_key(1.7, 45, true) && r.m.take_note(1.75, 45, 0.5, true, true) && r.m.take_note(1.875, 45, 0.0, false, true)
+    adding_until(mut r, 7.0)
+    assert r.m.take_note(3.5, 36, 0.0, false) && r.m.take_note(3.5, 38, 0.0, false) && r.m.hold_erase(false)
+    r.m.record()
+    assert sheet(r, id) == "0+4 0:0.5:36 1:1:36 2:0.5:36 3.5:0.3:45"
+    assert !app_take_lift(0, 0.0, 36, true) && !r.m.lift_key(0.0, 36, true)
+}
+
 test "the pedal and the wheels join too, and the bend that was there stays outside the new one" {
     let (r, id) = adding_rig(true)
     let clip = r.m.song.project().clips[0].id

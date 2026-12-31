@@ -97,16 +97,14 @@ priv fn added_lists(p: Project, lists: Vec<NoteList>, track: u32, x: AddedNotes)
         if wheels != out[i].wheels { out[i].wheels = move wheels; out[i].changed = true }
     }
     out.retain { y => y.changed }
-    // The rest gets a clip in each gap.
+    // The rest gets a clip in each gap. A clip without notes that was played over gives way, so it bounds none of them.
     let rest = [x.notes[j] for j in 0..x.notes.len() if loose[j]]
     rest.sort_by { a, b => a.start.cmp(b.start) }
+    let bounds = [(c.start, c.end(bpm)) for c in p.clips if c.track == track && !rest.view_of().any({ n => is_under(c, n.start, bpm) })]
     let known = out.len()
     for n in rest {
         let (from, to) = (x.from, x.to)
-        for c in p.clips {
-            if c.track != track || is_under(c, n.start, bpm) { continue }
-            if c.start > n.start { to = std.f64.min(to, c.start) } else { from = std.f64.max(from, c.end(bpm)) }
-        }
+        for (a, b) in bounds { if a > n.start { to = std.f64.min(to, a) } else { from = std.f64.max(from, b) } }
         if to - from < MIN_CLIP_S { continue }
         let i = out.len()
         if i > known && out[i - 1].start == from { i -= 1 }

@@ -765,6 +765,7 @@ const CALLS = {
     app_rescue_notes: ['h', 'id', 'time', 'time', 'time', 'out64'],
     app_rescue_added: ['h', 'id', 'time', 'time', 'time', 'out64'],
     app_erase_keys: ['h', 'channels'],
+    app_take_lift: ['h', 'time', 'id', 'channels'],
     app_rescue: ['h', 'ids', 'time', 'time', 'time', 'channels', 'channel'],
     app_cursor: ['h'],
     app_launch: ['h', 'out64'],

@@ -1184,6 +1184,7 @@ const liveTake = createLiveTake({
   send: (at, pitch, velocity, on, repeats) => ui.exports[repeats ? 'app_take_repeat' : 'app_take_note'](ui.handle, at, pitch, velocity, on),
   turn: (...wheels) => ui.exports.app_take_wheels(ui.handle, ...wheels),
   touch: (...finger) => ui.exports.app_take_finger(ui.handle, ...finger),
+  lift: (...key) => ui.exports.app_take_lift(ui.handle, ...key) && ui.wake(),
   now: () => audio.context().currentTime,
   keep: (events, seconds) => store.rescue.notes(++notesKept, { events, seconds }),
 })
@@ -1284,6 +1285,7 @@ const livePlay = createLivePlay({
     ui.wake()
   },
   onHeard: heard,
+  onLift: liveTake.lift,
   onErase(on) {
     const used = Boolean(ui && !appFailed && ui.exports.app_erase_keys(ui.handle, on))
     if (used) ui.wake()

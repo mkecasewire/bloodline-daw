@@ -42,6 +42,19 @@ test "added notes join the clips as they are when the take ends, and get a clip 
     assert !s.try_added(x) && !s.take_adds()
 }
 
+test "notes around and over audio get one clip that takes its place, and audio that is not played over stays" {
+    let s = Session.new()
+    let track = s.add_track("Keys") ?? 0
+    // At 120 BPM a second is two beats.
+    let sample = add_sample(mut s, 8000)
+    assert s.add_clip(track, sample, 2.0).is_some()
+    for (second, sheet) in [(3.0f64, "0+8 1:50 3:51"), (5.0, "0+2 1:50 2+2 4+4 5:51")] {
+        assert s.begin_takes([], track, 0.0) && s.take_adds()
+        let _ = s.end_takes([], 0.0, added_take(AddedNotes { notes: [added_note(1.0, 0.5, 50), added_note(second, 0.5, 51)], from: 0.0, to: 8.0 }))
+        assert added_sheet(s, track) == sheet && s.undo()
+    }
+}
+
 test "linked copies take in what is played over any of them, and other takes of a clip stay as they are" {
     let s = Session.new()
     let track = s.add_track("Keys") ?? 0
