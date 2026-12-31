@@ -254,7 +254,7 @@ priv fn xm_with_cells(cells: [u64]) -> Vec<u8> {
 
 test "a slide in the effect and one in the volume column of a row leave the volume moves in order" {
     // Down by 4 and up by 1 in each of the five ticks after the first, from 64.
-    let m = read(xm_with_cells([0x9F, 49, 1, 0x40, 10, 0x04, 0x80, 0x86, 0x71, 10, 0x80]))?
+    let m = read(xm_with_cells([0x9F, 49, 1, 0x71, 10, 0x04, 0x80]))?
     let levels = m.lines[0].levels.clone()
     for k in 1..levels.len() { assert levels[k].beat >= levels[k - 1].beat }
     let reached = levels.any({ x => std.f64.abs(x.value - 49.0 / 64.0) < 0.0001 })
