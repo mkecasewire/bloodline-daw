@@ -112,10 +112,12 @@ pub const LOOPER: u32 = 54
 pub const AMPCAP: u32 = 56
 /// Lets the sound run down and up again like a tape or a record.
 pub const STOPPER: u32 = 57
+/// Puts a pure low tone under a kick or a bass.
+pub const DEEP: u32 = 59
 /// Turns and delays the waves so that two recordings of one sound add up.
 pub const PHASEFIT: u32 = 53
 /// Every effect, in menu order.
-pub const EFFECTS: [u32; 57] = [
+pub const EFFECTS: [u32; 58] = [
     EQUALISER, COMPRESSOR, DELAY, REVERB, LIMITER,
     SATURATOR, CHORUS, FLANGER, PHASER, BITCRUSHER,
     GATE, DE_ESSER, STEREO_TOOL, TRANSIENT_SHAPER, GLITCH, DYNAMIC_EQ,
@@ -125,6 +127,7 @@ pub const EFFECTS: [u32; 57] = [
     LARGE_EQ, BUS_GLUE, MAKE_ROOM, LIVE_CLEAN, DOUBLER, VOWEL, CLIPPER, SOFTEN, SURROUND_WIDTH, VOLUME_SHAPE, BODY,
     LEVELLER,
     STRIP, AROUND, TAPS, PHASEFIT, LOOPER, SPLIT, AMPCAP, STOPPER,
+    DEEP,
 ]
 
 /// Two oscillators and noise through a resonant low-pass filter, 16 voices.
@@ -278,6 +281,7 @@ pub fn kind_name(kind: u32) -> Option<str> {
         AROUND => .Some("Around the head")
         AMPCAP => .Some("Amp capture")
         STOPPER => .Some("Stop and start")
+        DEEP => .Some("Deep end")
         NOTE_ARPEGGIATOR => .Some("Arpeggiator")
         NOTE_CHORD => .Some("Chord")
         NOTE_SCALE => .Some("Scale")
@@ -387,6 +391,7 @@ pub fn param(kind: u32, index: u32) -> Option<Param> {
         AROUND => around_param(index)
         AMPCAP => amp_capture_param(index)
         STOPPER => stopper_param(index)
+        DEEP => deep_end_param(index)
         NOTE_ARPEGGIATOR | NOTE_CHORD | NOTE_SCALE | NOTE_ECHO | NOTE_VELOCITY | NOTE_LENGTH | NOTE_PITCH | NOTE_RANDOM | NOTE_PASS | NOTE_HUMAN | NOTE_PATTERN | NOTE_RHYTHM | NOTE_FOLLOW_CHORDS | NOTE_CANON | NOTE_HOLD | NOTE_SMOOTH => note_effect_param(kind, index)
         ORGAN | PIANO => keys_param(kind, index)
         SYNTH => if index.to_u64() < SYNTH_PARAMS.len() { .Some(SYNTH_PARAMS[index.to_u64()].clone()) } else { .None }
