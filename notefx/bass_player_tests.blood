@@ -84,3 +84,77 @@ test "bass player chords too passes held notes through and releases cleanly" {
     assert stopped.contains(60) && stopped.contains(64) && stopped.contains(67)
     assert e.sounding == 0 && !e.is_busy()
 }
+
+test "bass player with the kick follows syncopated SONG_KICK beats and is silent without kicks" {
+    let .Some(e) = bass_new() else { assert false; return }
+    assert e.set(catalog.BASS_STYLE, 5.0)
+    // Syncopated kick beats at 0.5 and 2.25.
+    assert e.follow([(SONG_KICK, [(0.5, 1.0), (2.25, 1.0)])])
+    let frames_per_block: u64 = 2048
+    let beat_len: f64 = 2.0 / 48000.0
+    let hits: Vec<f64> = []
+    let beat: f64 = 0.0
+    let first = true
+    while beat < 3.0 {
+        let input = if first { first = false; bass_chord([60, 64, 67], 0, true) } else { [] }
+        assert e.process(input, Time { beat, bpm: 120.0, playing: true }, frames_per_block)
+        for ev in e.events() {
+            if ev.on { hits.push(beat + ev.frame.to_f64() * beat_len) }
+        }
+        beat += frames_per_block.to_f64() * beat_len
+    }
+    assert hits.len() == 2
+    assert (hits[0] - 0.5).abs() < 0.02
+    assert (hits[1] - 2.25).abs() < 0.02
+    // Muted kick track (empty / 0.0) plays nothing.
+    e.reset()
+    assert e.follow([(SONG_KICK, [(0.0, 0.0)])])
+    let quiet = bass_step(mut e, bass_chord([60, 64, 67], 0, true), 0.0, true)
+    assert [ev for ev in quiet if ev.on].is_empty()
+}
+
+test "bass player octaves alternates root and octave at default busyness" {
+    let .Some(e) = bass_new() else { assert false; return }
+    assert e.set(catalog.BASS_STYLE, 2.0)
+    assert e.set(catalog.BASS_BUSY, 0.5)
+    assert e.set(catalog.BASS_LOW, 28.0)
+    assert e.set(catalog.BASS_HIGH, 52.0)
+    let frames_per_block: u64 = 2048
+    let beat_len: f64 = 2.0 / 48000.0
+    let pitches: Vec<u32> = []
+    let beat: f64 = 0.0
+    let first = true
+    while beat < 3.5 {
+        let input = if first { first = false; bass_chord([60, 64, 67], 0, true) } else { [] }
+        assert e.process(input, Time { beat, bpm: 120.0, playing: true }, frames_per_block)
+        for ev in e.events() {
+            if ev.on { pitches.push(ev.pitch) }
+        }
+        beat += frames_per_block.to_f64() * beat_len
+    }
+    assert pitches.len() >= 2
+    assert pitches[0] == 36 && pitches[1] == 48
+    let _ = bass_step(mut e, bass_chord([60, 64, 67], 0, false), beat, true)
+    assert e.sounding == 0 && !e.is_busy()
+}
+
+test "bass player held clamps narrow range and finds inverted triad root" {
+    // Low 36, High 37, held G (pc 7): must stay inside [36, 37] rather than jumping to 43.
+    let .Some(narrow) = bass_new() else { assert false; return }
+    assert narrow.set(catalog.BASS_STYLE, 6.0)
+    assert narrow.set(catalog.BASS_LOW, 36.0)
+    assert narrow.set(catalog.BASS_HIGH, 37.0)
+    let evs = bass_step(mut narrow, bass_chord([55], 0, true), 0.0, true)
+    let started = [ev.pitch for ev in evs if ev.on]
+    assert started.len() == 1 && started[0] >= 36 && started[0] <= 37
+
+    // First-inversion C major (E-G-C): root should be C (pc 0), not E (pc 4).
+    let .Some(inv) = bass_new() else { assert false; return }
+    assert inv.set(catalog.BASS_STYLE, 6.0)
+    assert inv.set(catalog.BASS_LOW, 28.0)
+    assert inv.set(catalog.BASS_HIGH, 52.0)
+    let evs2 = bass_step(mut inv, bass_chord([64, 67, 72], 0, true), 0.0, true)
+    let started2 = [ev.pitch for ev in evs2 if ev.on]
+    assert !started2.is_empty() && started2[started2.len() - 1] % 12 == 0
+}
+

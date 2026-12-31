@@ -41,14 +41,58 @@ priv fn harmonies(p: Project, placed: bool) -> Vec<(f64, f64)> {
     out
 }
 
-/// The effects on notes that are on, for a track played by hand. Each has its kind, the number of settings and the
-/// settings, then the number of its lanes, and for each its setting, the number of points and their beats and values. The
-/// chords of the song come as one more lane.
-pub fn Session.note_effect_words(s: Session, track: u32) -> Vec<f64> {
-    if s.held.is_empty() { words_for_hand(s.p, track) } else { words_for_hand(with_held(s.p, s.held), track) }
+priv fn is_drum_track(t: Track) -> bool {
+    t.effects.view_of().any({ d => d.on && (d.kind == catalog.DRUMS || d.kind == catalog.DRUM_SYNTH) })
 }
 
-priv fn words_for_hand(p: Project, track: u32) -> Vec<f64> {
+priv fn kick_beats_from_rows(p: Project, rows: [Vec<[f64; 6]>], except_idx: u64) -> Vec<(f64, f64)> {
+    let beats: Vec<f64> = []
+    for k in 0..p.tracks.len() {
+        if k == except_idx || p.tracks[k].mute || !is_drum_track(p.tracks[k]) { continue }
+        for r in rows[k] {
+            if r[2] == 35.0 || r[2] == 36.0 { beats.push(r[5]) }
+        }
+    }
+    beats.sort_by { a, b => a.cmp(b) }
+    let out: Vec<(f64, f64)> = []
+    for b in beats {
+        if out.is_empty() || b > out[out.len() - 1].0 + TOUCH { out.push((b, 1.0)) }
+    }
+    out
+}
+
+priv fn kick_beats_from_lists(p: Project, lists: Vec<NoteList>, except_track: u32) -> Vec<(f64, f64)> {
+    let beats: Vec<f64> = []
+    for c in p.clips {
+        if c.track == except_track { continue }
+        let .Some(t) = track_index(p, c.track) else { continue }
+        if p.tracks[t].mute || !is_drum_track(p.tracks[t]) { continue }
+        let .Some(k) = list_index(lists, c.sample) else { continue }
+        let xs: view Vec<notes.Note> = lists[k].notes
+        let (from, to) = window(xs, c)
+        for j in from..to {
+            let n = xs[j]
+            if n.mute || (n.pitch != 35 && n.pitch != 36) { continue }
+            let (start, _) = heard_from_to(c, n, p.bpm)
+            beats.push(start)
+        }
+    }
+    beats.sort_by { a, b => a.cmp(b) }
+    let out: Vec<(f64, f64)> = []
+    for b in beats {
+        if out.is_empty() || b > out[out.len() - 1].0 + TOUCH { out.push((b, 1.0)) }
+    }
+    out
+}
+
+/// The effects on notes that are on, for a track played by hand. Each has its kind, the number of settings and the
+/// settings, then the number of its lanes, and for each its setting, the number of points and their beats and values. The
+/// chords of the song come as one more lane, and kick beats for Bass player as another.
+pub fn Session.note_effect_words(s: Session, track: u32) -> Vec<f64> {
+    if s.held.is_empty() { words_for_hand(s.p, s.lists, track) } else { words_for_hand(with_held(s.p, s.held), s.lists, track) }
+}
+
+priv fn words_for_hand(p: Project, lists: Vec<NoteList>, track: u32) -> Vec<f64> {
     let out: Vec<f64> = []
     let .Some(i) = track_index(p, track) else { return out }
     let t: view Track = p.tracks[i]
@@ -59,12 +103,20 @@ priv fn words_for_hand(p: Project, track: u32) -> Vec<f64> {
         out.push(d.params.len().to_f64())
         for x in d.params { out.push(x) }
         let chords = catalog.hears_song(d.kind)
-        out.push((lanes.count({ l => l.target == d.id }) + if chords { 1 } else { 0 }).to_f64())
+        let wants_kicks = d.kind == catalog.NOTE_BASSPLAYER
+        let kicks = if wants_kicks { kick_beats_from_lists(p, lists, track) } else { [] }
+        let extra = (if chords { 1 } else { 0 }) + (if !kicks.is_empty() { 1 } else { 0 })
+        out.push((lanes.count({ l => l.target == d.id }) + extra).to_f64())
         if chords {
             let all = harmonies(p, true)
             out.push(notefx.SONG_HARMONY.to_f64())
             out.push(all.len().to_f64())
             for (beat, value) in all { out.push(beat); out.push(value) }
+        }
+        if !kicks.is_empty() {
+            out.push(notefx.SONG_KICK.to_f64())
+            out.push(kicks.len().to_f64())
+            for (beat, value) in kicks { out.push(beat); out.push(value) }
         }
         for l in lanes {
             if l.target != d.id { continue }
@@ -96,7 +148,7 @@ priv fn longest(d: Device, courses: [(u32, Vec<(f64, f64)>)]) -> Vec<f64> {
 
 // Runs rows of the plan, `[start, end, pitch, velocity]` in beats, through the effects of a chain, whose settings follow
 // `lanes` and `chords`, and count milliseconds at the tempo `pace`. Nothing sounds from beat `to` on, or later if the effects have `tails` that go on after it.
-priv fn through_effects(chain: Vec<Device>, lanes: [Lane], chords: Vec<(f64, f64)>, rows: Vec<[f64; 4]>, to: f64, tails: bool, pace: Tempo) -> Vec<[f64; 4]> {
+priv fn through_effects(chain: Vec<Device>, lanes: [Lane], chords: Vec<(f64, f64)>, kicks: Vec<(f64, f64)>, rows: Vec<[f64; 4]>, to: f64, tails: bool, pace: Tempo) -> Vec<[f64; 4]> {
     if rows.is_empty() || !changes_notes(chain) { return rows.clone() }
     let end = to
     let xs = [notes.Note { start: r[0], length: r[1] - r[0], pitch: r[2].to_i32(), velocity: r[3] } for r in rows]
@@ -105,6 +157,7 @@ priv fn through_effects(chain: Vec<Device>, lanes: [Lane], chords: Vec<(f64, f64
             let courses = courses_of(lanes, d.id)
             if tails { end += kind.tail(longest(d, courses)) }
             if catalog.hears_song(d.kind) { courses.push((notefx.SONG_HARMONY, chords.clone())) }
+            if d.kind == catalog.NOTE_BASSPLAYER && !kicks.is_empty() { courses.push((notefx.SONG_KICK, kicks.clone())) }
             xs = play_through(kind, xs, d.params, courses, 0.0, end, pace)
         }
     }
