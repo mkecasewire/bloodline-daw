@@ -17,7 +17,7 @@ priv fn find(data: [u8], at: u64, byte: u8) -> u64 fails { Refused } {
 priv fn starts(data: [u8], at: u64, word: str) -> bool { at + word.len() <= data.len() && std.bytes.eq(data[at..at + word.len()], std.bytes.of_str(word)) }
 
 // Text that is not UTF-8 is an old name in letters that nobody can tell. It becomes empty.
-priv fn text_of(data: [u8]) -> str { std.text.from_utf8_slice(data) catch { std.Malformed => "" } }
+priv fn text_of(data: [u8]) -> str { std.text.from_utf8_slice(data) catch { std.Malformed => return "" } }
 
 priv fn parse(data: [u8], mut w: Work) fails { Refused } {
     let open: Vec<str> = []
