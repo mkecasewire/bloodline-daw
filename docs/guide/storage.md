@@ -75,7 +75,7 @@ changes, Bloodline reminds you when it starts. You can switch that off in the ba
 
 1. Open the project menu at the top left. Choose **Project › Rename** to give the song a name.
    Press **Enter**. Renaming alone does not make a copy.
-2. Choose **Save a copy** or press **Ctrl+S**. Wait for the `.bloodline` download.
+2. Choose **Save and send › Save a copy** or press **Ctrl+S**. Wait for the `.bloodline` download.
    Keep it somewhere safe. Each download captures the song as it was when you saved it.
 3. To work on that copy, choose **Open file** or press **Ctrl+O**. Pick the file.
 

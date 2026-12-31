@@ -462,12 +462,12 @@ Choose **Import › Import MIDI** in the project menu to place notes at the star
 or [drop a MIDI file](files.md) on the timeline. Each imported part starts on
 its own track at about −6 dB. Double-click a clip to edit the notes.
 
-Choose **Finish and share › Export MIDI** in the project menu for the whole song.
+Choose **Save and send › Export MIDI** in the project menu for the whole song.
 To [export just one part](export.md), right-click a track name or selected note clips.
 
 ## Read and print sheet music
 
-Choose **Play and write › Show as sheet music** in the project menu. If the song is playing, a blue strip marks the
+Choose **Save and send › Show as sheet music** in the project menu. If the song is playing, a blue strip marks the
 current bar. Choose **Full score** or a single part, pick A4 or Letter and zoom in to read. The zoom only changes the screen.
 **Print…** and **Save as PDF…** open the browser's print dialog. Choose your printer or the PDF destination there.
 
@@ -479,7 +479,7 @@ together on a staff. Dense passages can crowd the page. Use the MusicXML file be
 Bloodline can save notes as a `.musicxml` file (MusicXML 4.0) that notation programs such as MuseScore,
 Dorico, Finale or Sibelius can open.
 
-- Click the project name at the top left and choose **Play and write › Export sheet music** to save the whole song, with each
+- Click the project name at the top left and choose **Save and send › Export sheet music** to save the whole song, with each
   track that has notes as a part.
 - Open a track's menu and choose **Export › Export sheet music** to save that track on its own.
 - Select one or more note clips, right-click them and choose **Notes › Export sheet music** to save just those clips.

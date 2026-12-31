@@ -46,7 +46,13 @@ pub const MOST_LINES: u64 = 12
 priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Project, "", "New project", "New project")
     (.Project, "", "Open file", "Open file")
-    (.Project, "", "Save a copy", "Save a copy")
+    (.Project, "Save and send", "Save a copy", "Save a copy")
+    (.Project, "Save and send", "Export MIDI", "Export MIDI of the song")
+    (.Project, "Save and send", "Show as sheet music", "Show as sheet music")
+    (.Project, "Save and send", "Export sheet music", "Export sheet music of the song")
+    (.Project, "Save and send", "REAPER project…", "Save as REAPER project…")
+    (.Project, "Save and send", "A page to listen…", "A page to listen…")
+    (.Project, "Save and send", "Send tracks…", "Send tracks as a file…")
     (.Project, "", "Export…", "Export song or tracks as WAV…")
     (.Project, "Project", "Rename", "Rename the project")
     (.Project, "Project", "Songs…", "Songs…")
@@ -59,7 +65,6 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Project, "Project", "Load the demo song", "Load the demo song")
     (.Project, "Project", "Tidy up…", "Tidy up…")
     (.Project, "Project", "First steps…", "First steps…")
-    (.Project, "Project", "What is heavy?", "What is heavy?")
     (.Project, "Play and write", "Ideas", "Ideas")
     (.Project, "Play and write", "Drummer…", "Drummer…")
     (.Project, "Play and write", "Notes", "Notes")
@@ -71,8 +76,6 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Project, "Play and write", "Order of the parts…", "Order of the parts…")
     (.Project, "Play and write", "Tuner", "Tuner")
     (.Project, "Play and write", "Video", "Video")
-    (.Project, "Play and write", "Show as sheet music", "Show as sheet music")
-    (.Project, "Play and write", "Export sheet music", "Export sheet music of the song")
     (.Project, "Import", "Import audio", "Import audio")
     (.Project, "Import", "Import a folder…", "Import a folder…")
     (.Project, "Import", "Import MIDI", "Import MIDI")
@@ -87,16 +90,13 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Project, "Import", "Import tracker module…", "Import tracker module…")
     (.Project, "Finish and share", "Meters", "Meters")
     (.Project, "Finish and share", "First balance…", "First balance…")
+    (.Project, "Finish and share", "What is heavy?", "What is heavy?")
     (.Project, "Finish and share", "Check the mix", "Check the mix")
     (.Project, "Finish and share", "Reference songs…", "Reference songs…")
     (.Project, "Finish and share", "Find clashes…", "Find clashes…")
     (.Project, "Finish and share", "Match a song…", "Match a song…")
     (.Project, "Finish and share", "Finish for release…", "Finish for release…")
     (.Project, "Finish and share", "Put together an album…", "Put together an album…")
-    (.Project, "Finish and share", "REAPER project…", "Save as REAPER project…")
-    (.Project, "Finish and share", "Export MIDI", "Export MIDI of the song")
-    (.Project, "Finish and share", "A page to listen…", "A page to listen…")
-    (.Project, "Finish and share", "Send tracks…", "Send tracks as a file…")
     (.Project, "", "Mixer", "Mixer or arrangement")
     (.Project, "", "Clip launcher", "Clip launcher or arrangement")
     (.Project, "", "Preferences", "Preferences: Audio")
@@ -477,6 +477,7 @@ priv fn group_label(lang: Language, name: str) -> str {
         "Project" => "menu.group.project"
         "Play and write" => "menu.group.play_write"
         "Import" => "menu.group.import"
+        "Save and send" => "menu.group.save_send"
         "Finish and share" => "menu.group.finish_share"
         "Edit" => "menu.group.edit"
         "Sound" => "menu.group.sound"
