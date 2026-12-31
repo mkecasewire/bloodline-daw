@@ -245,13 +245,21 @@ priv fn Reader.beat(mut r: Reader, mut score: Score, mut neck: Neck, p: u64, bar
     if flags & 4 != 0 { let _ = r.text()? }
     let whammy: Vec<Turn> = []
     let vibrato = false
-    if flags & 8 != 0 { r.beat_effects(mut whammy, mut vibrato)? }
+    let rings: u32 = 0
+    if flags & 8 != 0 { r.beat_effects(mut whammy, mut vibrato, mut rings)? }
     if flags & 16 != 0 { r.mix_change(mut score, p, bar, at)? }
     let strings = r.byte()?
     let first = score.parts[p].bars[bar].len()
     for k in 0..7u64 {
         if (strings >> (6 - k).to_u32()) & 1 == 0 { continue }
         r.note(mut score, mut neck, p, bar, k, at, length)?
+    }
+    if rings != 0 && !neck.drums {
+        for k in first..score.parts[p].bars[bar].len() {
+            let x = score.parts[p].bars[bar][k]
+            let fret = neck.frets[x.string]
+            if x.at == at { score.parts[p].bars[bar][k].key += if rings & 4 != 0 { harmonic(fret.to_f64()) - fret } else { 12 } }
+        }
     }
     // The bar of the guitar moves all strings; a note's own bend goes first.
     if !whammy.is_empty() {
@@ -264,8 +272,8 @@ priv fn Reader.beat(mut r: Reader, mut score: Score, mut neck: Neck, p: u64, bar
         let _ = r.byte()?
         if r.byte()? & 8 != 0 { r.skip(1)? }
     }
-    // An empty place takes no time.
-    if status != 0 { at += length }
+    // An empty place takes no time, and what an older version left in it does not sound.
+    if status != 0 { at += length } else { score.parts[p].bars[bar].truncate(first) }
 }
 
 priv fn Reader.chord(mut r: Reader) fails { Refused } {
@@ -284,8 +292,10 @@ priv fn Reader.chord(mut r: Reader) fails { Refused } {
     }
 }
 
-priv fn Reader.beat_effects(mut r: Reader, mut whammy: Vec<Turn>, mut vibrato: bool) fails { Refused } {
+priv fn Reader.beat_effects(mut r: Reader, mut whammy: Vec<Turn>, mut vibrato: bool, mut rings: u32) fails { Refused } {
     let flags = r.byte()?
+    // Version 3 has harmonics here: 4 is a natural one, 8 one made by the player.
+    if r.major == 3 { rings = flags & 12 }
     let more = if r.major > 3 { r.byte()? } else { 0 }
     vibrato = flags & 3 != 0
     if flags & 32 != 0 {
@@ -407,8 +417,11 @@ priv fn Reader.note_effects(mut r: Reader, mut score: Score, mut x: Hit, p: u64,
     }
     if more & 16 != 0 {
         let kind = r.byte()?
-        if r.major == 5 { if kind == 2 { r.skip(3)? } else if kind == 3 { r.skip(1)? } }
-        x.key = if kind == 1 { open + harmonic(fret) } else { x.key + 12 }
+        let above: f64 = 12.0
+        if r.major == 5 { if kind == 2 { r.skip(3)? } else if kind == 3 { above = (r.byte()?.to_i32() - fret).to_f64() } }
+        // Version 4 names three places for the finger that touches the string.
+        if r.major == 4 { above = match kind { 15 => 5.0, 17 => 7.0, _ => 12.0 } }
+        x.key = if kind == 1 { open + harmonic(fret.to_f64()) } else { x.key + harmonic(above) }
     }
     if more & 32 != 0 {
         let other = open + r.signed()?

@@ -151,9 +151,7 @@ priv fn bloodsynth_button(mut v: ui.View<Msg>, m: Model, id: u32, key: str, i: u
         let style = button_style(mut v, if on { .On } else { .Plain }, false, ui.Font.aligned(11.0, 0, .Center))
         v.button_box("press", name, .Fill, .Fill, style, Msg.Instrument { msg: .Bloodsynth { msg: .Pick { sound } } })
         v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, if key == "family" { "Family" } else { "Sound" })
-        v.on_input(|move e| {
-            if e.kind is .Down { button: .Right, .. } { pointer(m, e, .Handle { id, across: .None, up: .Some(catalog.BLOODSYNTH_SOUND) }) } else { .Pass }
-        })
+        v.on_input(|move e| { heed(m, e, .Setting { id, index: catalog.BLOODSYNTH_SOUND }) })
         for (press, by) in [(ui.KeyIn.Right, 1i64), (.Down, 1), (.Left, -1), (.Up, -1), (.Home, -90), (.End, 90)] {
             v.on_key(press, ui.Mods {}, Msg.Instrument { msg: .Bloodsynth { msg: .Step { by, home } } })
         }

@@ -279,6 +279,7 @@ priv fn six_strip(mut v: ui.View<Msg>, m: Model, x: session.Device) {
         let now = six_choice(catalog.SIX_ALGORITHM, x.params[catalog.SIX_ALGORITHM.to_u64()]) ?? ""
         let (_, tall) = six_menu_size()
         button(mut v, "algorithm", now, .Field, w, 23.0, false, Msg.Open { menu: .Choice { index: catalog.SIX_ALGORITHM, x: 8.0, y: std.f64.max(8.0, m.dock_top() - tall) } })
+        v.on_input(|move e| { heed(m, e, .Setting { id: x.id, index: catalog.SIX_ALGORITHM }) })
         v.describe(0, "How the six operators are wired")
         button(mut v, "file", "Open a .syx file…", .Plain, w, 23.0, false, Msg.Instrument { msg: .SixFile { track: 0 } })
         v.describe(0, "One voice or a bank of 32, as the DX7 and its relatives keep them")

@@ -255,8 +255,9 @@ pub fn draw_take_heads(mut v: ui.View<Msg>, m: Model, t: session.Track, top: f64
                 block(mut v, 0.0, TAKE_H - 1.0, HEADS_W, 1.0, rgb(ROW_RULE))
                 write(mut v, name, 32.0, 9.0, 120.0, 15.0, if hears { TEXT } else { DIM_TEXT }, ui.Font.sized(11.0, if hears { ui.FACE_SEMIBOLD } else { 0 }))
                 v.row("listen", ui.Box { h: px(TAKE_H - 1.0), align: .Center, justify: .End, pad: ui.Insets { left: 0.0, top: 0.0, right: 28.0, bottom: 0.0 } }) { mut v =>
-                    value_button(mut v, "hear", "Listen to ${if name.starts_with("Take ") { "take ${name[5..]}" } else { name }} of ${t.name}", "Listen", if hears { .On } else { .Plain }, 54.0, 22.0, ui.Font.aligned(11.0, 0, .Center), Msg.Takes { msg: .Hear { track: t.id, take } })
-                    v.describe(if hears { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Plays this take in the song, in place of the parts you chose")
+                    value_button_with(mut v, "hear", "Listen to ${if name.starts_with("Take ") { "take ${name[5..]}" } else { name }} of ${t.name}", "Listen", if hears { .On } else { .Plain }, 54.0, 22.0, ui.Font.aligned(11.0, 0, .Center), Msg.Takes { msg: .Hear { track: t.id, take } }) { mut v =>
+                        v.describe(if hears { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Plays this take in the song, in place of the parts you chose")
+                    }
                 }
             }
         }

@@ -13,7 +13,7 @@ import { Engine } from './engine.js'
 import { packProject, unpackProject } from './bundle.js'
 import { connectListening } from './clip-listen.js'
 import { harmony } from './listen.js'
-import { createBuiltin, createMaker } from './builtin.js'
+import { createBuiltin, createMaker, makeUnfinished, noteUnfinished } from './builtin.js'
 import { createFolderKits } from './kit-from-folder.js'
 import { createSampleFolders } from './sample-folders.js'
 import { connectClipJobs } from './clip-job.js'
@@ -52,6 +52,7 @@ import { createSupport } from './support.js'
 import { createSimilar } from './similar.js'
 import { createBeatbox } from './beatbox.js'
 import { createOwnTables } from './own-table.js'
+import { createAmpCaptures } from './amp-capture.js'
 import { createCutPauses } from './cut-pauses.js'
 import { isArdour, joined, readArdour } from './ardour.js'
 import { isAudacity, openAudacity } from './audacity.js'
@@ -267,6 +268,7 @@ const EFFECT = {
   beatboxHear: 391,
   ownTable: 297,
   ownTableFile: 298,
+  ampCapture: 333,
   findPauses: 262,
   stopPauses: 263,
   findParts: 365,
@@ -460,7 +462,7 @@ const folderPicker = document.getElementById('audio-folder')
 const projectPicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.bloodline,.bloodtracks,.bloodbackup,.bloodtemplate' })
 const comparePicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.bloodline' })
 const picturePicker = Object.assign(document.createElement('input'), { type: 'file', accept: 'image/*' })
-const midiPicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.mid,.midi', multiple: true })
+const midiPicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.mid,.midi,.kar', multiple: true })
 const programPicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.txt,.csv,.nam,text/plain' })
 const lyricsPicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.lrc,.srt,.cho,.crd,.chopro,.chordpro,.chord,.pro' })
 const vitalPicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.vital', multiple: true })
@@ -756,6 +758,17 @@ const ownTables = createOwnTables({
   download,
   report: show,
 })
+const ampCaptures = createAmpCaptures({
+  ui: () => ui,
+  pick: () => new Promise((resolve) => {
+    const input = Object.assign(document.createElement('input'), { type: 'file', accept: '.nam' })
+    input.onchange = () => resolve(input.files[0] ?? null)
+    input.oncancel = () => resolve(null)
+    input.click()
+  }),
+  keep: (id, sample) => store.putSample(id, sample),
+  report: show,
+})
 const support = createSupport({ ui: () => ui, read: (id) => store.sample(id), report: show })
 const beatbox = createBeatbox({ ui: () => ui, read: (id) => store.sample(id), report: show, preview: () => audio.preview, select: selectPreview })
 const cutPauses = createCutPauses({ ui: () => ui, store })
@@ -822,8 +835,9 @@ const builtin = createBuiltin({
   read: (id) => store.sample(id),
   report: show,
   status,
-  make: (request, rate) => request.phrase ? makePhrase(request, rate) : (request.file === undefined ? makeBuiltin(request, rate) : sampleFolders.make(request)),
+  make: (request, rate) => (request.file === undefined ? makeRequested(request, rate) : sampleFolders.make(request)),
 })
+const makeRequested = (request, rate) => (request.phrase ? makePhrase(request, rate) : makeBuiltin(request, rate))
 const sampleFolders = createSampleFolders({
   app: {
     news(news) {
@@ -1649,6 +1663,8 @@ const saved = await store.project().catch((error) => {
 })
 try {
   if (binary.error) throw binary.error
+  // Before the song is opened, because the engine then asks for all of its audio.
+  const kits = saved && store.writable() ? await makeUnfinished(store.song(), { samples: samplesOf(saved), has: store.has, make: makeRequested, keep: store.putSample }) : []
   const reading = saved && store.steps()
   const opened = await start({ wasmBytes: binary.wasmBytes, onFrame, problems, onAppError })
   binary.wasmBytes = null
@@ -1661,6 +1677,7 @@ try {
     show(`The saved project could not be opened. ${whyRefused(saved, projectJson(opened.handle))} It is kept, but changes are not saved until you start a new project.`)
   } else if (saved) {
     useSteps(steps)
+    if (kits.length) lend(opened.exports, [Uint32Array.from(kits)], (ptr, length) => opened.exports.app_kits_finish(opened.handle, ptr, length))
     // Only resume the view of the autosave. Opening a file starts with its own fit.
     const view = settings.get('arrangement')
     if (validView(view)) opened.exports.app_restore_view(opened.handle, view.zoom, view.left, view.top)
@@ -1673,6 +1690,8 @@ try {
       opened.exports.app_export_load(opened.handle, ptr, length),
     )
   }
+  // Taken up. A page that closes notes what is left then.
+  if (saved && store.writable()) noteUnfinished(store.song(), { sounds: {}, kits: [] })
   sendTrackViews()
   sendRecorded()
   if (settings.get('carryLanes') === false) opened.exports.app_carry(opened.handle, 0)
@@ -2139,7 +2158,7 @@ function perform(effect, argument) {
     }
     case EFFECT.chooseMidi:
       if (argument === 2) return vitalPicker.click()
-      midiPicker.accept = argument ? GUITAR_PRO : '.mid,.midi'
+      midiPicker.accept = argument ? GUITAR_PRO : '.mid,.midi,.kar'
       return (argument ? scorePicker : midiPicker).click()
     case EFFECT.convertFiles: return settle(convertFiles.perform(argument))
     case EFFECT.loopPack:
@@ -2277,6 +2296,7 @@ function perform(effect, argument) {
     case EFFECT.beatboxHear: return beatbox.hear(argument)
     case EFFECT.ownTable: return ownTables.perform(argument)
     case EFFECT.ownTableFile: return ownTables.save(argument)
+    case EFFECT.ampCapture: return ampCaptures.perform(argument)
     case EFFECT.findPauses: return cutPauses.start(argument)
     case EFFECT.stopPauses: return cutPauses.stop()
     case EFFECT.findParts: return findParts.start(argument)
@@ -2909,7 +2929,8 @@ function saveBeforeLeaving() {
   if (!ui || appFailed || restoring || !store.writable()) return
   const { exports, handle } = ui
   const [json, read] = strays.ids.size ? [withoutStrays()] : songParts()
-  if (json.length) store.leave(json, read)
+  if (json.length) store.leave(json, read, undoSteps())
+  noteUnfinished(store.song(), builtin.unfinished())
   // Under the name `carry`, earlier versions could store false without being asked.
   settings.set('carryLanes', !!exports.app_carry(handle, 2))
   settings.set('explain', !!exports.app_explain(handle, 2))
@@ -3397,9 +3418,20 @@ async function keepRecordings(made) {
   if (await saveNow(true)) store.rescue.end()
 }
 
+/** The list of audio in a saved song, empty for a damaged one. */
+function samplesOf(json) {
+  try {
+    return JSON.parse(new TextDecoder().decode(json)).samples ?? []
+  } catch {
+    return []
+  }
+}
+
 /** Says what the page before did not finish, which the song cannot show by itself. */
 function tellCutOff() {
-  const { name, lost } = store.cutOff()
+  const { name, lost: gone } = store.cutOff()
+  // Built-in sounds were made again.
+  const lost = gone.filter((id) => !store.has(id))
   if (name) show(`The page closed while ${name} was being imported, so its song was not made. Import it again.`)
   if (!lost.length) return
   const names = JSON.parse(new TextDecoder().decode(saved)).samples.filter(({ id }) => lost.includes(id)).map((sample) => sample.name)
@@ -5586,6 +5618,7 @@ addEventListener('drop', (event) => {
   const kit = folderKits.drop(event.dataTransfer, entries, files, surfacePoint(event))
   if (kit) return void settle(kit)
   if (ownTables.takes(files, surfacePoint(event))) return enqueue(() => ownTables.open(files[0]))
+  if (ampCaptures.takes(files, surfacePoint(event))) return enqueue(() => ampCaptures.open(files[0]))
   media.start(event.dataTransfer, surfacePoint(event), () => openWhole(entries, files))
 })
 
