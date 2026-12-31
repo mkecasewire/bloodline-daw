@@ -15,6 +15,7 @@ priv fn look(n: u64) -> Look {
     match n {
         1 => Look { body: v(0.78, 0.76, 0.72), metallic: 1.0, rough: 0.28, coat: 0.0, line: v(0.02, 0.02, 0.02), plate: v(0.05, 0.05, 0.055) }
         2 => Look { body: v(0.62, 0.55, 0.42), metallic: 0.0, rough: 0.35, coat: 0.6, line: v(0.05, 0.03, 0.02), plate: v(0.10, 0.045, 0.02) }
+        3 => Look { body: v(0.83, 0.56, 0.22), metallic: 1.0, rough: 0.24, coat: 0.0, line: v(0.03, 0.015, 0.01), plate: v(0.05, 0.04, 0.035) }
         _ => Look { body: v(0.045, 0.046, 0.05), metallic: 0.0, rough: 0.38, coat: 0.5, line: v(0.95, 0.93, 0.88), plate: v(0.05, 0.05, 0.055) }
     }
 }
@@ -65,7 +66,7 @@ priv fn film(n: u64) -> bloodshot.Scene<Bench> fails { bloodshot.Error } {
 }
 
 priv fn settings(mut params: bloodshot.FilmParams) -> u64 fails { bloodshot.Error } {
-    params.float(bloodshot.FloatParam { name: "look", domain: .Look, initial: 0.0, min: 0.0, max: 2.0, help: "0 black plastic, 1 metal, 2 cream" })?.to_u64()
+    params.float(bloodshot.FloatParam { name: "look", domain: .Look, initial: 0.0, min: 0.0, max: 3.0, help: "0 black plastic, 1 metal, 2 cream, 3 brass" })?.to_u64()
 }
 priv fn bind(mut p: bloodshot.FilmParams) -> Result<u64, bloodshot.Error> { try { .Ok(settings(mut p)?) } catch { e => .Err(e) } }
 priv fn build(n: u64) -> Result<bloodshot.Scene<Bench>, bloodshot.Error> { try { .Ok(film(n)?) } catch { e => .Err(e) } }
