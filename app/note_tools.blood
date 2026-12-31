@@ -93,6 +93,7 @@ pub fn note_choice_name(setting: str, value: f64) -> Option<str> {
         "Hold notes" => ["Off", "To next chord", "To new keys"]
         "Moves" => ["Up", "Down", "Both"]
         "Stroke" => ["Upwards", "Downwards", "In turn"]
+        "Line 1" | "Line 2" | "Line 3" => ["As it is", "Upside down", "Half as fast"]
         "Notes go to" => ["The chord", "Its scale", "Softer"]
         "Step" => ["1/1", "1/2", "1/4", "1/8", "1/16", "1/32"]
         "Feel" => ["Straight", "Triplet", "Dotted"]
@@ -212,6 +213,8 @@ priv fn show_change(mut r: Roll) {
     for i in 0..c.list.len() {
         let n = c.list[i]
         let at = n.start + r.origin
+        // Key switches stay in front of the notes they are for.
+        if r.is_switch(n.pitch) { xs.push((n, c.picked[i])); continue }
         // An effect would forget that a note is muted.
         if (all || c.picked[i]) && at >= r.from - 0.000001 && at < r.to && !(effect && n.mute) { mine.push(n) } else { xs.push((n, false)) }
     }

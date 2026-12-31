@@ -177,3 +177,30 @@ test "a frozen track with launcher clips plays live from a launch until Back, an
     assert r.m.menu is .None && r.m.song.frozen_tracks(id).is_empty() && r.m.song.project().tracks[1].name == "A (audio)"
     assert r.m.song.cell(row, id).is_some() && r.m.song.track(id) is .Some(x) && x.effects.len() == 1
 }
+
+test "freeze its tracks leaves a named synth live without its input or MIDI output" {
+    for closed in [true, false] {
+        let r = Rig.empty()
+        let group = r.m.song.add_group("Keys") ?? 0
+        let soft = r.m.song.add_track("Piano") ?? 0
+        let box = r.m.song.add_track("Lead") ?? 0
+        for id in [soft, box] {
+            assert r.m.song.set_track_group(id, group)
+            let device = r.m.song.set_instrument(id, if id == soft { catalog.SYNTH } else { catalog.HARDWARE }) ?? 0
+            if id == box { assert r.m.song.set_outlet(device, session.Outlet { port: "Box", names: [] }) }
+            assert r.m.song.add_note_clip(id, "Note", 0.0, 10.0, [notes.Note { start: 0.0, length: 1.0, pitch: 60 }]).is_some()
+        }
+        if !closed { r.m.rec.input = INPUT_OPEN }
+        assert r.m.set_midi_outputs(2, std.bytes.of_str(if closed { "[\"Box\"]" } else { "[]" }))
+        r.m.on_render(.Freeze { id: group })
+        assert r.m.render is .Some(job) && job.parts.len() == 1 && job.parts[0].track() == soft
+        assert make_audio(mut r) == 1 && r.m.song.frozen_tracks(group) == [soft]
+        assert r.m.notice.contains("Lead") && r.m.notice.contains(if closed { "input closed" } else { "no MIDI output" })
+    }
+}
+
+test "hardware resume points follow the tempo and bar changes" {
+    let r = Rig.empty()
+    assert r.m.song.set_signature(1, 3) && r.m.song.set_tempo(4.0, 60.0, false)
+    assert r.m.return_bars(1.0, 8.0) == [2.0, 5.0]
+}
