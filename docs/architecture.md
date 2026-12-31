@@ -36,6 +36,7 @@ Two WebAssembly modules, both Blood, both with zero host imports. JavaScript is 
 | `phrases/` | pure Blood package, used by the app | chords, bass lines, arpeggios, melodies and drums as steps of a scale |
 | `sounds/` | pure Blood package | built-in drum sounds and loops: the list in the app, the audio in the engine |
 | `loops/` | Blood package, used by `listen/` | parts of a recording that can repeat unheard, where its sound begins and its pitch |
+| `resynth/` | Blood package, used by `listen/` and `app/` | one note taken apart into its multiples over time, and the settings with which the Wavetable and Harmonics play them |
 | `wave/`, `harmony/`, `transcribe/`, `separate/`, `patterns/` | pure Blood packages, not connected yet | sample files, key and chords, audio to notes, splitting recordings, pattern ideas |
 | `convolve/` | pure Blood package, used by `fx/` | preparation and playback of impulse responses |
 | `spectro/` | Blood package, builds `spectro.wasm` | frequency analysis for the clip detail |
@@ -1281,6 +1282,8 @@ app_hear_mode(h) -> u32                           1 melody, 2 drums, 0 if inacti
 app_hear_progress(h, value: f64)                 fraction complete, −1 on failure
 app_hear_place(h, data: [f64]) -> bool           rows of start seconds, duration seconds, MIDI pitch and velocity
 app_clip_pitch(h, clip: u32, rows: [f64]) -> bool rows of seconds, MIDI pitch and cents; false if nothing waits for this clip
+app_note_source(h, clip: u32, mut out: [f64]) -> u32    3 numbers: the recording of the clip whose note is to be taken apart, and the start and length of the part in seconds; 0 if it does not wait
+app_note_tones(h, clip: u32, rows: [f64]) -> bool   the note as job 5 of `listen/` gives it, one number for a refusal, none for a failure; false if nothing waits for this clip
 app_loop_source(h, device: u32, mut out: [f64]) -> u32    3 numbers: the sample of the Sampler that waits for a loop, and the first and last place to search, from 0 to 1; 0 if it does not wait
 app_loop_found(h, device: u32, rows: [f64]) -> bool    rows of beginning and end from 0 to 1, blend in seconds and score; no rows for no loop, one number for a failure
 app_groove(h, hats: u32, mut out: [u8]) -> u32  JSON for a groove file (0) or hi-hat hits in seconds (1), bytes needed
@@ -1978,6 +1981,20 @@ clip to `web/listen.js` and answers with `app_clip_pitch`; on a failure with no 
 `app/clip_instrument.blood` then sets a sampler to the part of the recording that the clip uses, on a new track or on the one
 the clip was dropped on, as one undo step. An answer waits for the end of a drag, and is dropped if the clip has changed.
 A clear pitch sets the root and tune settings. Without one, key 60 plays the clip as recorded. Drum pads need no pitch and are filled at once.
+
+## An instrument of the tones of a note
+
+**Instrument of its tones…** sends effect `312` with the clip id. `web/note-tones.js` asks `app_note_source` for the recording and the part, at
+most 8 seconds, and runs `tones` of `web/listen.js` on it, job 5 of `listen/` with the package `resynth/`. After the 5, `listen_finish` gives
+the pitch in Hz, the seconds followed, attack and release in seconds, 1 if it was held, the noise beside the multiples, the share of tones that are
+no multiples, the swing of the pitch in cents, the number of multiples, and rows of their strengths. One number instead says why
+not: 1 too short, 2 no pitch, 3 tones that are no multiples, 4 a pitch that moves. The words go to `app_note_tones`.
+
+`resynth/tones.blood` corrects the pitch of `transcribe` with the turning of the low multiples, reads the recording so that every wave has
+equally many frames, which takes vibrato out, and measures up to 128 multiples at up to 128 moments. `resynth/play.blood` has two ways to
+play them. The Wavetable gets an own table with a wave for each moment, and envelope 2 goes through it once in the time of the recording on every
+key. Harmonics gets the nearest of its two colours, damping, noise, attack and release. `app/note_to_synth.blood` shows both beside the
+recording and sets the chosen one on a new track, as one undo step. An answer is dropped if the clip has changed.
 
 ## Finding a loop
 

@@ -536,6 +536,8 @@ const CALLS = {
     app_samples_shift: ['h', 'id'],
     app_clip_pitch: ['h', 'id', 'map'],
     app_loop_source: ['h', 'id', 'out64'],
+    app_note_source: ['h', 'id', 'out64'],
+    app_note_tones: ['h', 'id', 'map'],
     app_loop_found: ['h', 'id', 'map'],
     app_sample_wanted: ['h', 'out64'],
     app_sample_lent: ['h', 'id', 'frames', 'f32', 'same'],

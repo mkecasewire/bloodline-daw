@@ -35,6 +35,7 @@ import { createHarmonies } from './harmonies.js'
 import { createHearNotes } from './hear-notes.js'
 import { createClipPitch } from './clip-pitch.js'
 import { createFindLoop } from './find-loop.js'
+import { createNoteTones } from './note-tones.js'
 import { createSampleLend } from './sample-lend.js'
 import { createSlicing } from './slice-worker.js'
 import { createSupport } from './support.js'
@@ -202,6 +203,7 @@ const EFFECT = {
   stopHearing: 164,
   clipPitch: 192,
   findLoop: 265,
+  takeApart: 312,
   keepKeys: 230,
   copyImport: 228,
   findHits: 133,
@@ -617,6 +619,7 @@ const spectrum = clipSpectrum(surface, store, show)
 const hearNotes = createHearNotes({ ui: () => ui, store, report: show })
 const findPitch = createClipPitch({ ui: () => ui, store })
 const findLoop = createFindLoop({ ui: () => ui, store })
+const takeApart = createNoteTones({ ui: () => ui, store })
 const lendSound = createSampleLend({ ui: () => ui, store })
 const slicing = createSlicing({ ui: () => ui, store })
 const ownTables = createOwnTables({
@@ -1982,6 +1985,7 @@ function perform(effect, argument) {
     case EFFECT.stopHearing: return hearNotes.stop()
     case EFFECT.clipPitch: return findPitch(argument)
     case EFFECT.findLoop: return findLoop(argument)
+    case EFFECT.takeApart: return takeApart(argument)
     case EFFECT.findHits: return slicing.start(argument)
     case EFFECT.stopHits: return slicing.stop()
     case EFFECT.hearTemplate: return templateSound.hear(argument)

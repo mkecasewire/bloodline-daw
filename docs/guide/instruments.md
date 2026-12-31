@@ -307,6 +307,22 @@ WAV files of tables made for other synths, with 2,048 samples for each wave, com
 The table is kept in the song, in **My sounds** and in backups. **Save as WAV** writes it as a file that other synths can read too.
 The list of tables shows it as **Own table**, so you can go back to it after trying others. A new sound for the Wavetable removes it.
 
+## Make an instrument of one note
+
+Hum a note, or cut one out of a record, and play it over the whole keyboard. High keys last as long as low ones and change as slowly.
+
+1. Trim an audio clip to one note, or drag across the note to select its time.
+2. Right-click it and choose **Sound › Instrument of its tones…**. Bloodline finds the pitch and follows up to 128 multiples of it, for up to 8 seconds.
+3. The panel shows how strong each multiple is and says what fits. Press **Wavetable** or **Harmonics** for a new track that plays it.
+   One **Undo** takes the track away.
+
+- The **Wavetable** plays each multiple as strong as it was, and changes and dies away as the recording did.
+- **Harmonics** comes near with a few knobs that you can go on turning. It suits plain sounds, and a held note stays as loud as it began.
+- The **Sampler** plays the recording itself. Take it for bells, whose tones are no multiples, and where breath or a hard strike matters.
+
+Vibrato is taken out, and the Wavetable leaves out breath and noise. A vowel shifts with the keys, so a voice sounds like a smaller person far
+above its own pitch and like a larger one far below. Noise, drums, chords, slides and melodies are refused with the reason.
+
 ## Let voices sing
 
 Choose **Voices** in the list of kinds. It sings vowels, not words, and needs no recording.

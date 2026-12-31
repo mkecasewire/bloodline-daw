@@ -8,6 +8,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 
 ## 31 December 2026
 
+- **Hum a note and play it on every key.** Right-click a clip of one note and choose **Sound › Instrument of its tones…**. High keys are as slow
+  as low ones, unlike a tape that is speeded up. Read more in [Instruments](instruments.md).
 - **Make a wavetable from your own recording.** Drop a sung note or a WAV file of waves on an oscillator of the Wavetable, choose the part
   you like and play it. Read more in [Instruments](instruments.md).
 - **Hold a chord with no hands.** The new effect **Hold** keeps notes after you let go, until the next chord or until you press their

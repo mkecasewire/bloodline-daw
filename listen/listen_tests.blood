@@ -103,3 +103,15 @@ test "a loop job gives the start, the pitch and loops of a held note, and one wo
     assert quiet != 0 && listen_feed(quiet, Vec.filled<f32>(100, 0.0), []) && listen_finish(quiet, mut out) == 1 && listen_close(quiet)
     assert listen_open(4, 7999, 1, 100) == 0
 }
+
+test "a single note job gives the note in words, and one word more for a refusal" {
+    let wave = Vec.from_fn(16000) { i => (0.4 * std.f64.sin(std.f64.TAU * 220.0 * i.to_f64() / 16000.0)).to_f32() }
+    let h = listen_open(5, 16000, 2, 16000)
+    assert h != 0 && listen_feed(h, wave, wave)
+    let out = Vec.filled(20_000, 0.0f64)
+    let size = listen_finish(h, mut out)
+    assert size > 10 && listen_close(h) && out[0] == 5.0 && (out[1] - 220.0).abs() < 0.1
+    assert resynth.read_tones(out[1..size.to_u64()]).is_some()
+    let quiet = listen_open(5, 16000, 1, 100)
+    assert listen_feed(quiet, Vec.filled<f32>(100, 0.0), []) && listen_finish(quiet, mut out) == 2 && out[1] == 1.0 && listen_close(quiet)
+}
