@@ -310,7 +310,6 @@ if (rude) {
 }
 
 // Meters that are slow to draw must leave a plugin time for everything else in its window. It is left out where a system shows no windows yet.
-let slow = ''
 const metered = rude && (await companion.open(rude.id, 48000))
 if (metered && !metered.window) await companion.close(metered.plugin)
 if (metered?.window) {
@@ -325,7 +324,8 @@ if (metered?.window) {
   const settings = await companion.settingsOf(number)
   assert.equal(settings[3].value, 0, 'the sound was not interrupted')
   const shown = Math.round(settings[4].value * 1000)
-  if (shown < 50) slow = `it was told its meters only ${shown} times in two seconds, while its window moved ${during} times`
+  // Its window moves by a timer of 30 ms. A computer that cannot keep up with that draws fewer meters too.
+  assert.ok(shown >= Math.min(50, 0.9 * during), `it was told its meters only ${shown} times in two seconds, while its window moved ${during} times`)
   await companion.close(number)
   step(`a window with slow meters moves while sound runs (${during} times in two seconds, meters ${shown} times)`)
 }
@@ -561,6 +561,4 @@ if (system.visit) {
   await system.quit(exe)
   step('the address that it registers starts it')
 }
-// A slow computer fails here too, so this comes after all that does not depend on its speed.
-assert.equal(slow, '', slow)
 process.exit()
