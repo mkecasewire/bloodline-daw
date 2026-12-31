@@ -1,5 +1,6 @@
 // Bloodline: finds which parts of the page changed since the frame before, so that only those are painted again.
 // While a song plays that is the playhead, the meters and the clock, and not every waveform.
+import { pace } from './settle.js'
 import { STRIDE, QUAD, QUAD_KIND, QUAD_OVERLAY, STROKE, STROKE_KIND } from './abi.js'
 
 // More rectangles than this are joined, and a frame that changes more of the page than this is painted whole.
@@ -10,6 +11,13 @@ const LOOK = 64
 // Looking takes time, so a frame with more separate changes, or more changed items, than this is painted whole.
 const MOST_CHANGES = 300
 const MOST_CHANGED = 3000
+// Then the page is compared by squares of this many pixels, and is painted whole only if more of it than this differs.
+const CELL = 32
+const MOST_CELLS = 0.9
+// In as many rectangles: each looks through the whole page once more.
+const MOST_PARTS = 3
+// With fewer changes than on this part of the page, the next frame is compared thing by thing again.
+const FEW = 0.2
 const WORDS = STRIDE.quad / 4
 const STROKE_WORDS = STRIDE.stroke / 4
 
@@ -46,7 +54,7 @@ const waste = (a, b) =>
 const joined = (a, b) => [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])]
 
 /** A few rectangles as `[left, top, right, bottom]` in device pixels. They may cross: each is cleared before it is painted. */
-export function createRegion(width, height) {
+export function createRegion(width, height, most = MOST_AREA, count = MOST_RECTS) {
   const rects = []
   return {
     rects,
@@ -69,10 +77,10 @@ export function createRegion(width, height) {
             if (more < least) { least = more; first = i; second = k }
           }
         }
-        if (least > 0 && rects.length <= MOST_RECTS) break
+        if (least > 0 && rects.length <= count) break
         rects.push(joined(rects.splice(second, 1)[0], rects.splice(first, 1)[0]))
       }
-      return rects.reduce((sum, one) => sum + area(one), 0) <= MOST_AREA * width * height
+      return rects.reduce((sum, one) => sum + area(one), 0) <= most * width * height
     },
   }
 }
@@ -124,6 +132,77 @@ function pick(words, wanted, size) {
   return bytes(kept)
 }
 
+const mix = (sum, v) => Math.imul(sum ^ v, 0x01000193)
+/** A number for what a text says and how it looks. */
+function runSum(r, words) {
+  let sum = 0x811c9dc5
+  for (const text of [r.text, r.ink]) for (let i = 0; i < text.length; i++) sum = mix(sum, text.charCodeAt(i))
+  const numbers = [r.x, r.y, r.w, r.h, r.face, r.size, r.scaleY, r.align, r.band, ...(r.bounds ?? []), ...(r.radii ?? [])]
+  words.set(numbers)
+  const whole = new Uint32Array(words.buffer)
+  for (let i = 0; i < numbers.length; i++) sum = mix(sum, whole[i])
+  return sum
+}
+
+/** For each square of the page a number made from everything in it, in order, or null when something has no clear place. */
+function cells(frame, layer, columns, rows, scale) {
+  const { quads, strokes, runs } = frame
+  const sums = new Int32Array(columns * rows)
+  const add = (sum, x, y, w, h) => {
+    if (!Number.isFinite(x + y + w + h)) return false
+    // One pixel more on each side, for smooth edges and rounding.
+    const left = Math.max(0, Math.floor((x * scale - 1) / CELL)), right = Math.min(columns - 1, Math.floor(((x + w) * scale + 1) / CELL))
+    const top = Math.max(0, Math.floor((y * scale - 1) / CELL)), bottom = Math.min(rows - 1, Math.floor(((y + h) * scale + 1) / CELL))
+    for (let row = top; row <= bottom; row++) for (let at = row * columns + left; at <= row * columns + right; at++) sums[at] = mix(sums[at], sum) + 1
+    return true
+  }
+  const sumOf = (words, at, size) => {
+    let sum = 0x811c9dc5
+    for (let k = 0; k < size; k++) sum = mix(sum, words[at + k])
+    return sum
+  }
+  const floats = new Float32Array(quads.buffer), lines = new Float32Array(strokes.buffer)
+  for (const i of frame.quadsOf[layer]) {
+    const at = i * WORDS, r = at + QUAD.rect / 4
+    // What reaches out of its box is painted with every part, so all of the page depends on it.
+    const placed = reaches(quads, i) ? add(sumOf(quads, at, WORDS), 0, 0, columns * CELL, rows * CELL)
+      : add(sumOf(quads, at, WORDS), floats[r], floats[r + 1], floats[r + 2], floats[r + 3])
+    if (!placed) return null
+  }
+  for (const i of frame.strokesOf[layer]) if (!add(sumOf(strokes, i * STROKE_WORDS, STROKE_WORDS), ...strokeBox(lines, strokes, i))) return null
+  const words = new Float32Array(17)
+  for (const i of frame.runsOf[layer]) if (!add(runSum(runs[i], words), runs[i].x, runs[i].y, runs[i].w, runs[i].h)) return null
+  return sums
+}
+
+/** The rectangles around the squares that differ, or null if that is nearly the whole page. */
+function changedCells(before, now, layer, width, height, scale) {
+  const columns = Math.ceil(width / CELL), rows = Math.ceil(height / CELL)
+  // A page that scrolls on is compared in every frame, so the numbers of this one serve for the next one too.
+  const of = (frame) => frame.cells[layer] ??= cells(frame, layer, columns, rows, scale)
+  const a = of(before), b = of(now)
+  if (!a || !b) return null
+  const region = createRegion(width, height, MOST_CELLS, MOST_PARTS)
+  // Rows with the same squares next to each other make one rectangle.
+  let open = []
+  for (let row = 0; row <= rows; row++) {
+    const spans = []
+    for (let x = 0; row < rows && x < columns; x++) {
+      if (a[row * columns + x] === b[row * columns + x]) continue
+      const from = x
+      while (x < columns && a[row * columns + x] !== b[row * columns + x]) x++
+      spans.push([from, x])
+    }
+    const next = []
+    for (const [from, to] of spans) next.push(open.find((o) => o.from === from && o.to === to) ?? { from, to, top: row })
+    for (const o of open) {
+      if (!next.includes(o) && !region.add(o.from * CELL, o.top * CELL, (o.to - o.from) * CELL, (row - o.top) * CELL, 1)) return null
+    }
+    open = next
+  }
+  return region.rects
+}
+
 /** The places in a list of the items of the page, and of those that float above it. */
 function sorted(count, floats) {
   const layers = [[], []]
@@ -133,9 +212,14 @@ function sorted(count, floats) {
 
 /** Remembers the frame before. The page and what floats above it have canvases of their own, so each is compared with itself:
  * moving through an open menu leaves the page below it alone. Layer 0 is the page and 1 what floats above it. */
-export function createChanges() {
+export function createChanges(now = () => performance.now()) {
   let last = null
   let spare = new Uint32Array(0)
+  // Whether the frame before of each layer had too many changes to look at one by one. Then the next one is not tried either.
+  const many = [false, false]
+  // Canvas rounds smooth edges a little differently in a part, so all is painted once more when the page is still. That is before
+  // the elements of the page settle, which always brings one more frame.
+  const paces = [pace(now, 2), pace(now, 2)], rough = [false, false]
   return {
     /** The next frame is painted whole. The spare array goes too, or the next two frames would share it and seem equal. */
     forget() { last = null; spare = new Uint32Array(0) },
@@ -155,7 +239,7 @@ export function createChanges() {
       const strokes = new Uint32Array(strokeCount * STROKE_WORDS)
       bytes(strokes).set(bytes(frame.strokes).subarray(0, 4 * strokes.length))
       last = {
-        keys, quads, clips, strokes, runs,
+        keys, quads, clips, strokes, runs, cells: [null, null],
         quadsOf: sorted(count, (i) => quads[i * WORDS + QUAD.flags / 4] & QUAD_OVERLAY),
         strokesOf: sorted(strokeCount, (i) => strokes[i * STROKE_WORDS + STROKE.meta / 4 + 2] & QUAD_OVERLAY),
         runsOf: sorted(runs.length, (i) => runs[i].overlay),
@@ -186,9 +270,27 @@ export function createChanges() {
           const was = before[name + 'Of'][layer], is = last[name + 'Of'][layer]
           return compare(was.length, is.length, (i, j) => same(was[i], is[j]), box(before[name], was), box(last[name], is))
         }
+        const squares = () => {
+          const goesOn = paces[layer].moving()
+          paces[layer].moved()
+          // One big change by itself is painted whole.
+          if (!goesOn) {
+            many[layer] = false
+            return null
+          }
+          const rects = changedCells(before, last, layer, width, height, scale)
+          many[layer] = !rects || rects.reduce((sum, one) => sum + area(one), 0) > FEW * width * height
+          rough[layer] = !!rects
+          return rects
+        }
+        if (rough[layer] && !paces[layer].moving()) {
+          many[layer] = rough[layer] = false
+          return null
+        }
+        if (many[layer]) return squares()
         return differ('quads', sameWords(before.quads, quads, WORDS), quad) &&
           differ('strokes', sameWords(before.strokes, strokes, STROKE_WORDS), stroke) &&
-          differ('runs', (i, j) => sameRun(before.runs[i], runs[j]), run) ? region.rects : null
+          differ('runs', (i, j) => sameRun(before.runs[i], runs[j]), run) ? region.rects : squares()
       })
     },
     /** The last frame with only the quads, strokes and text runs of a layer that touch `rect`. */
