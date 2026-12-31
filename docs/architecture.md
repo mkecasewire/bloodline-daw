@@ -555,7 +555,8 @@ session edit, so undo and save need no separate preset field.
 ### Drip Synth
 
 `drip/` has an engine of its own. `synth` hands it notes, wheels and what one finger does (`catalog.bends_each`), and `app/drip_panel.blood`
-adds to the common panel the menu of its sounds by group and the credit.
+has its panel: the list with its filters, the knobs, and the credit. A tour through the list is one undo step (`Model.tour_sound`, shared with
+Bloodsynth) until something else changes the song, the list is filtered in another way or an instrument is opened.
 
 - **Numbers with gaps.** The sound is saved by its number in the original, from 0 to 753, and not every number has a sound. Its
   setting has `catalog.Param.gaps`: `accepts` is false for such a number, so a file or `set_device_param` with one is refused. `Slider.stepped`

@@ -147,7 +147,7 @@ fn Model.drip_sections(m: Model, x: session.Device) -> Vec<(str, f64)> {
     if kit { out.push(("Drums on the keys", section_w(drip_drums(m).2))) }
     out.push(("Tone", section_w(3.0 * DRIP_KNOB_W)))
     if !kit { out.push(("Envelope", section_w(2.0 * DRIP_KNOB_W))) }
-    out.push(("Playing", section_w(DRIP_CHOICES_W)))
+    out.push(("Notes", section_w(DRIP_CHOICES_W)))
     out.push(("Effects and level", section_w(6.0 * DRIP_KNOB_W)))
     out
 }
@@ -170,7 +170,7 @@ priv fn draw_drip(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device) {
                         knob_row(mut v, m, x, [(catalog.DRIP_ATTACK, "Attack"), (catalog.DRIP_DECAY, "Decay")], DRIP_KNOB_W)
                         knob_row(mut v, m, x, [(catalog.DRIP_SUSTAIN, "Sustain"), (catalog.DRIP_RELEASE, "Release")], DRIP_KNOB_W)
                     }
-                    "Playing" => for (index, name) in [(catalog.DRIP_PLAYING, "Notes"), (catalog.DRIP_CHORD, "Chord"), (catalog.DRIP_ARPEGGIO, "Arpeggio")] {
+                    "Notes" => for (index, name) in [(catalog.DRIP_PLAYING, "Playing"), (catalog.DRIP_CHORD, "Chord"), (catalog.DRIP_ARPEGGIO, "Arpeggio")] {
                         v.col_at("way", index.to_u64(), ui.Box { h: px(16.0 + CHOICE_H) }) { mut v =>
                             v.stack("name", ui.Box { w: px(DRIP_CHOICES_W), h: px(16.0) }) { mut v => write(mut v, name, 0.0, 0.0, DRIP_CHOICES_W, 14.0, m.name_ink(x, index), ui.Font.sized(11.0, 0)) }
                             choice_row(mut v, m, x, index, [], DRIP_CHOICES_W)
