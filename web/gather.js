@@ -16,6 +16,7 @@ const NAMES = [
   ['midi', /\.(midi?|rmi)$/i],
   ['score', /\.(musicxml|mxl)$/i],
   ['live', /\.als$/i],
+  ['renoise', /\.xrns$/i],
   ['dawproject', /\.dawproject$/i],
   ['project', /\.bloodline$/i],
 ]

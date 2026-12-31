@@ -31,6 +31,7 @@ import { createClipPitch } from './clip-pitch.js'
 import { createSlicing } from './slice-worker.js'
 import { createCutPauses } from './cut-pauses.js'
 import { matchReaper, reaperDrop, reaperProject, turned } from './reaper.js'
+import { isRenoise, openRenoisePreview } from './renoise.js'
 import { encodeSampleWavFloat32, findDawproject, isDawprojectFile, matchDawprojectPaths, openDawprojectPreview, packDawprojectStream, streamDawprojectAudio } from './dawproject-import.js'
 import { parseProjectXml } from './dawproject.js'
 import { exportDawprojectArchive } from './dawproject-export.js'
@@ -1348,7 +1349,7 @@ function perform(effect, argument) {
         dawprojectSet = null
         return
       }
-      return chooseDawprojectFile()
+      return chooseDawprojectFile(argument === 1)
     case EFFECT.buildDawproject: {
       const pending = dawprojectSet
       return enqueue(() => buildDawproject(pending))
@@ -2730,8 +2731,8 @@ async function buildReaper(pending) {
 // DAWproject import/export state. Audio entries are streamed one at a time to keep memory bounded.
 let dawprojectSet = null
 
-function chooseDawprojectFile() {
-  const input = Object.assign(document.createElement('input'), { type: 'file', accept: '.dawproject,application/zip' })
+function chooseDawprojectFile(renoise) {
+  const input = Object.assign(document.createElement('input'), { type: 'file', accept: renoise ? '.xrns' : '.dawproject,application/zip' })
   input.onchange = () => {
     const file = input.files?.[0]
     if (file) enqueue(() => openDawproject(file))
@@ -2740,13 +2741,13 @@ function chooseDawprojectFile() {
 }
 
 async function openDawproject(blob) {
-  if (!isDawprojectFile(blob)) return
+  if (!isDawprojectFile(blob) && !isRenoise(blob)) return
   dawprojectSet?.abort?.abort()
   const abort = new AbortController()
-  status('Reading DAWproject…')
+  status(isRenoise(blob) ? 'Reading Renoise song…' : 'Reading DAWproject…')
   const { exports, handle } = ui
   try {
-    const { name, projectBytes, entries } = await openDawprojectPreview(blob, abort.signal)
+    const { name, projectBytes, entries } = await (isRenoise(blob) ? openRenoisePreview : openDawprojectPreview)(blob, abort.signal)
     status('')
     if (!lend(exports, [new TextEncoder().encode(name), projectBytes], (...slices) => exports.app_dawproject_open(handle, ...slices))) {
       ui.wake()
@@ -2774,18 +2775,19 @@ async function buildDawproject(pending) {
   try {
     await streamDawprojectAudio(blob, entries, paths, async (index, bytes, path) => {
       if (!bytes) return
-      const file = new File([bytes], path.split('/').at(-1) || 'audio.wav', { type: 'audio/wav' })
+      const name = entries.get(path).path.split('/').at(-1)
+      const file = new File([bytes], name, { type: /\.flac$/i.test(name) ? 'audio/flac' : 'audio/wav' })
       ids[index] = await strays.add(samples, path, await audio.decode(file))
     }, {
       signal: abort.signal,
       progress: ({ index, total }) => {
-        status(total ? `Reading DAWproject audio ${index + 1} of ${total}…` : '')
+        status(total ? `Reading project audio ${index + 1} of ${total}…` : '')
       },
     })
     if (pending !== dawprojectSet || abort.signal.aborted) return
     status('')
     const ok = await buildSong(samples, () => lend(exports, [new Uint8Array(ids.buffer)], (p, n) => exports.app_dawproject_build(handle, p, n >> 2)))
-    if (!ok) inform('The DAWproject did not fit.')
+    if (!ok) inform('The project did not fit.')
     dawprojectSet = null
     ui.wake()
   } catch (error) {
@@ -3665,6 +3667,7 @@ async function openWhole(entries, files) {
   const recordings = holdsInstrument(selection) ? [] : zones.wanted(selection)
   if (recordings.length) await openRecordings(recordings)
   else if (holdsInstrument(selection)) await openInstrument(selection)
+  else if (selection.some(isRenoise)) await openDawproject(selection.find(isRenoise))
   else if (findDawproject(selection)) await openDawproject(findDawproject(selection))
   else if (selection.some((file) => /\.rpp$/i.test(file.name)) || (!folders && files.some((file) => /\.zip$/i.test(file.name)))) await openReaper(selection)
   else return false
