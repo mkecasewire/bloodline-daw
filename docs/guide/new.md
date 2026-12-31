@@ -8,7 +8,7 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 
 ## 31 December 2026
 
-- **Send a sound through several chains side by side.** [Add effect: Split](app) divides it by frequency, into middle and sides, left
+- **Send a sound through several chains side by side.** Add **Split** to divide it by frequency, into middle and sides, left
   and right, or whole copies, in up to four branches with their own effects. Read more in [Mixing](mixing.md).
 - **Play the 90 instruments of Bloodsynth.** Choose **Bloodsynth** on an instrument track and pick one under **Sound**. The sounds
   are calculated, and come from Bloodsynth by The Emonad Foundation. Read more in [Choose an instrument](instruments.md).
