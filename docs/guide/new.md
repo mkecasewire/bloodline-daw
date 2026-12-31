@@ -15,6 +15,8 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
   impacts, swells and small noises. See [Files and formats](files.md).
 - **Take your mix along in a DAWproject.** Automation of volume, pan, sends and mute, tempo slides, equalisers, compressors, gates and
   limiters now come in and go out with the tracks. [Import DAWproject…](app) Read more in [Files](files.md).
+- **Repair clipped peaks.** Clean up can now rebuild recordings that were too loud, under **Peaks**, and lowers the level if the
+  rebuilt peaks need headroom. [Clean up the clip…](app) Read more in [The arrangement](arrangement.md).
 - **See that your Ableton track is loading.** A turning wheel appears as soon as you open a Live set and stays until the song is there. It also
   names the recording it is working on. [Import from Ableton…](app) Read more in [From Ableton Live](ableton.md).
 - **Turn several tracks together.** Drag volume, pan, send or headers of chosen tracks together (hold **Alt** for one), arm them with **R**, select with **Shift+Left/Right** in the mixer, and spread pans with **Even spread**. Read more in [Mixing](mixing.md).
