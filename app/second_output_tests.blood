@@ -35,7 +35,7 @@ test "a track and a cell are marked from their menus, and the song stays as it i
     assert r.m.second.marks.is_empty()
 }
 
-test "a marked group takes its tracks along, a return is marked too, and the top line and the stage say how many" {
+test "a marked group takes its tracks along, a return is marked too, and the top line says how many" {
     let r = Rig.new()
     let id = r.m.song.project().tracks[0].id
     let group = r.m.song.add_group("Drums") ?? 0
