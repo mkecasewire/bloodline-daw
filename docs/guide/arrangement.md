@@ -113,7 +113,10 @@ Select one or more audio clips, right-click and choose **Edit audio › Cut out 
 
 - Adjust **Threshold** and **Shortest pause** to find the gaps, and **Before** and **After** to leave a little room around each phrase.
 - Turn on **Close the gaps** to pack spoken words back-to-back from the start of the clip.
-- With several clips selected, turn on **Cut at the same places** to cut them together on the timeline.
+- With several clips selected, **Cut at the same places** cuts them together, and only where all are silent. It turns on by itself for
+  clips on different tracks that sound at the same time, so that two voices stay in step when you close the gaps.
+- To keep a short pause between phrases instead of none, set **Before** and **After** to half of it each.
+- To take out breaths too, raise **Threshold** until they are dimmed.
 
 Press **Cut out pauses** to remove the silence with short fades, or **Split only** to keep every piece in place. One **Undo** restores the original clips.
 If a recording cannot be read, the panel says so and goes by the picture of the waveform instead.
@@ -226,6 +229,7 @@ start of the first clip. With selected time, only the clips in it are cut.
   then select where the other stretch begins and choose **Swap** again. Both get the length of the first.
 - **Fill the selected time** repeats the clip before it on every selected track, up to the end of the selection.
 - **To the start of the next bar** moves the chosen clips together, so that the first begins there.
+- **To the start marker** moves them to the marker, also between two grid lines, such as a frame of a [video](files.md).
 
 As when you drag, a clip replaces what lies where it lands. All of this is in the search too (**Ctrl+K**), and you can give each
 line a key of its own under **Preferences › Keyboard**.
@@ -275,6 +279,8 @@ boundaries with the music.
   the selection.
 - **Time › Remove this time** cuts out the section and pulls later music back to close
   the gap.
+- **Shift+Delete** does the same and also works with clips selected. Use it to take an
+  answer out of a conversation: every voice stays in step.
 - **Time › Repeat this time** inserts a copy after the section and moves later music
   along to make room.
 

@@ -5091,6 +5091,8 @@ async function switchSong(enter) {
     drawNotice()
     sendHostState(SAVE.saving)
     const done = await enter()
+    // The cover of one song does not belong on the next.
+    if (exportPicture) setExportPicture(null)
     controls.dark()
     clearTimeout(saveTimer)
     saveTimer = 0

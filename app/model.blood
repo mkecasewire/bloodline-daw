@@ -267,6 +267,8 @@ pub enum Msg {
     MarkerToSelection
     Duplicate
     Ripple { edit: session.Ripple }
+    /// Removes the selected time, or the time of the selected clips, from every track.
+    CloseGap
     OpenRepeat
     RepeatCount { change: ui.FieldChange }
     Repeat { how: session.Repeat }

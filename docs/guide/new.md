@@ -8,6 +8,10 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 
 ## 31 December 2026
 
+- **Edit a conversation without losing step.** **Cut out pauses…** takes several voices at once, and **Shift+Delete** takes an answer
+  out of every track. Read more in [The arrangement](arrangement.md).
+- **Meet one cut after another.** Go from cut to cut in a video with **Alt+Shift+.** and press **Fit tempo** for each stretch.
+  Read more in [Files](files.md).
 - **Catch an idea on the phone.** Tap **Record an idea**, add layers with headphones and take the song to the computer.
   Read more in [Tablets, pens and phones](touch.md).
 - **Do what most tracks need in one effect.** **Channel strip** has a low cut, a gate, a compressor with one setting, four bands of tone,

@@ -532,7 +532,8 @@ priv fn podcast_song(mut m: Model) {
     put_clips(mut m, bass, "Bass line", 0, 4, 4, root_steps([41, 38, 34, 36], 1, [(0, 5, 0), (6, 3, 0), (10, 2, 7), (12, 3, 0)], 0.8))
     let bar = [(36u32, "X-----x-x-------"), (37, "----x-------x---"), (42, "x-o-x-o-x-o-x-o-")]
     put_clips(mut m, drums, "Beat", 0, 4, 4, drum_bars([bar, bar, bar, bar], 0.04))
-    move_over(mut m, music, 0, session.VOLUME, [(0, 1.0), (12, 1.0), (16, 0.0)])
+    // It comes back once these clips are over, so that music put there later is heard.
+    move_over(mut m, music, 0, session.VOLUME, [(0, 1.0), (12, 1.0), (16, 0.0), (17, 1.0)])
     name_parts(mut m, [(0, "Opening music"), (4, "Welcome"), (16, "Talk")], (0, 4))
     choose_track(mut m, host)
 }

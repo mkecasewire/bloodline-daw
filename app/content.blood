@@ -147,8 +147,11 @@ pub fn Model.add_loop(mut m: Model, sample: u32, target: Option<u32>, beat: f64,
 pub fn Model.place_clip(mut m: Model, sample: u32, target: Option<u32>, beat: f64) -> bool {
     let name = if m.song.sample(sample) is .Some(s) && s.complete() { s.name.clone() } else { return false }
     // Groups and returns hold no clips.
-    let lane: Option<u32> = if target is .Some(t) && m.song.track(t) is .Some(x) && x.kind != session.TRACK { .None } else { target }
+    let kind = if target is .Some(t) && m.song.track(t) is .Some(x) { x.kind } else { session.TRACK }
+    let lane: Option<u32> = if kind != session.TRACK { .None } else { target }
     let track = lane ?? m.song.add_track(name) ?? 0
+    // The new track joins the group, whose effects are meant for what is put there.
+    if kind == session.GROUP && target is .Some(group) { let _ = m.song.set_track_group(track, group) }
     let .Some(id) = m.song.add_clip(track, sample, std.f64.clamp(beat, 0.0, session.MAX_BEATS)) else { return false }
     let mode = suggested_stretch(m, sample)
     if mode != session.STRETCH_FULL { let _ = m.song.set_clip_mode(id, mode) }
