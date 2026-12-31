@@ -72,10 +72,7 @@ pub struct Motion {
     on: i32 = 0,
     /// Whether a slot wants something. `on` stays up a little longer, to come to rest softly.
     wants: i32 = 0,
-    /// The song in sixteenth notes, which runs on by itself while nothing plays.
-    beat: f64 = 0.0,
-    seen: f64 = 0.0,
-    turn: [f32; 3] = [0.0; 3],
+    turn: [f64; 3] = [0.0; 3],
     round: [i32; 3] = [0; 3],
     /// Seconds since the first key, for the fade.
     since: f32 = 0.0,
@@ -162,28 +159,28 @@ pub fn Motion.press(mut m: Motion, deep: [f32; 2208], note: i32, vel: f32, first
     for k in 0..ENVELOPES { if first || deep[M_SHAPE + k * 8 + 5] < 0.5 { m.stage[k] = 1 } }
 }
 
-fn Motion.run_wave(mut m: Motion, deep: [f32; 2208], k: u64, dt: f32, bpm: f32) {
+fn Motion.run_wave(mut m: Motion, deep: [f32; 2208], k: u64, dt: f32, beat: f64, tempo: f64) {
     let at = M_WAVE + k * 8
     let beats = BEATS[choice(deep[at + 2], 15).to_u64()]
     let once = deep[at + 5] >= 0.5
     if beats > 0.0 && !once && deep[at + 4] < 0.5 {
         // it is where the song is
-        let x = m.beat / beats.to_f64()
+        let x = beat / beats.to_f64()
         let whole = std.f64.floor(x)
-        m.turn[k] = std.f32.min((x - whole).to_f32(), 0.99999)
+        m.turn[k] = x - whole
         m.round[k] = (whole.to_i64() & 1023).to_i32()
     } else {
-        m.turn[k] += dt * (if beats > 0.0 { bpm / 15.0 / beats } else { wave_hz(deep[at + 1]) })
+        m.turn[k] += dt.to_f64() * (if beats > 0.0 { tempo / beats.to_f64() } else { wave_hz(deep[at + 1]).to_f64() })
         if m.turn[k] >= 1.0 {
             if once {
                 m.turn[k] = 1.0
             } else {
-                m.turn[k] -= std.f32.floor(m.turn[k])
+                m.turn[k] -= std.f64.floor(m.turn[k])
                 m.round[k] = (m.round[k] + 1) & 1023
             }
         }
     }
-    let v = wave_at(choice(deep[at], 7), m.turn[k], k.to_u32(), m.round[k])
+    let v = wave_at(choice(deep[at], 7), m.turn[k].to_f32(), k.to_u32(), m.round[k])
     let fade = long_time(deep[at + 3])
     m.says[k] = if m.since < fade { v * m.since / fade } else { v }
 }
@@ -214,9 +211,9 @@ fn Motion.run_shape(mut m: Motion, deep: [f32; 2208], k: u64, dt: f32, held: boo
 }
 
 /// Moves everything on, and adds it to the knobs. The other sources are in `says` by now.
-pub fn Motion.step(mut m: Motion, deep: [f32; 2208], mut live: [f32; 74], dt: f32, bpm: f32, held: bool) {
+pub fn Motion.step(mut m: Motion, deep: [f32; 2208], mut live: [f32; 74], dt: f32, beat: f64, tempo: f64, held: bool) {
     m.since += dt
-    for k in 0..WAVES { m.run_wave(deep, k, dt, bpm) }
+    for k in 0..WAVES { m.run_wave(deep, k, dt, beat, tempo) }
     for k in 0..ENVELOPES { m.run_shape(deep, k, dt, held) }
     let busy = m.wants == 1
     m.pitch = 0.0
@@ -254,13 +251,6 @@ fn Engine.motion_key(mut e: Engine, note: i32, vel: f32, first: bool) { e.motion
 /// Adds the movement to `e.live`, which starts out as a copy of `e.now`.
 fn Engine.move_knobs(mut e: Engine, dt: f32) {
     if e.motion.on == 0 { return }
-    // a host tells the time once in a while, and in between it runs on
-    if e.beat != e.motion.seen {
-        e.motion.beat = e.beat
-        e.motion.seen = e.beat
-    } else {
-        e.motion.beat += (dt * e.bpm() / 15.0).to_f64()
-    }
     let held = false
     for i in 0..VOICES { if e.voices[i].active == 1 && e.voices[i].held == 1 { held = true } }
     // drums are hit and never held, so there an envelope runs until it has rung out
@@ -275,6 +265,6 @@ fn Engine.move_knobs(mut e: Engine, dt: f32) {
     e.motion.says[12] = e.motion.vel
     e.motion.says[13] = e.motion.key
     e.motion.says[14] = e.motion.luck
-    e.motion.says[15] = std.num.max(e.step, 0).to_f32() / 15.0
-    e.motion.step(e.deep, mut e.live, dt, e.bpm(), held)
+    e.motion.says[15] = e.step.to_f32() / 15.0
+    e.motion.step(e.deep, mut e.live, dt, e.beat, e.pace() * e.sr.to_f64(), held)
 }
