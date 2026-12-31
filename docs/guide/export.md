@@ -13,6 +13,8 @@
 4. Check your downloads for a file with the name of your song, or **Bloodline mix.wav** if it has none.
    Play it back before closing the song.
 
+![Use Export at the bottom of the window to download your mix.](export.png)
+
 The whole song runs from the beginning of bar 1 to the end of the last clip, and on until its effects have
 died away. **Loop** exports the loop and **Selection** the time or the clips you selected. The metronome stays out.
 For **Loop**, turn on **Fold tail to start** to carry what still rings at the end over to the beginning, so
@@ -86,13 +88,13 @@ project, [save a copy](storage.md).
 
 ## Take notes to another program
 
-Choose **Export MIDI** from the menu for what you want to keep.
+Choose **Export MIDI** in the group for what you want to keep.
 
 | Open this menu | What you get |
 | --- | --- |
-| Project name | **Bloodline song.mid** with the song's note parts |
-| Arrow by a track with notes | **Bloodline track.mid** with one track at its place in the song |
-| Right-click selected note clips | **Bloodline clips.mid** with the selection starting at the beginning of the file |
+| Project name › **Finish and share** | **Bloodline song.mid** with the song's note parts |
+| Arrow by a track with notes › **Export** | **Bloodline track.mid** with one track at its place in the song |
+| Right-click selected note clips › **Notes** | **Bloodline clips.mid** with the selection starting at the beginning of the file |
 
 For printed notes, [save them as sheet music](notes.md) instead.
 

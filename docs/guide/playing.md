@@ -13,6 +13,8 @@ Your notes go through the selected track's instrument, effects and volume contro
 3. If the track has no instrument, click **Choose one** and [pick a sound](instruments.md).
    In an empty song, click **Add a synth** to make a track.
 
+![The piano button between Launch and Mixer opens the keyboard for playing by hand.](playing.png)
+
 Changing tracks ends the notes you're holding. You can leave the panel open as you
 work on the song.
 

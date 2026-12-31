@@ -7,6 +7,8 @@ saved Bloodline song. To bring sounds into the current song, choose an import co
 
 ## Place a recording
 
+![In the project menu, Import audio is the first item under Import.](files.png)
+
 - To line up several recordings, stop playback. Click the numbered ruler where they should
   start. Choose **Import › Import audio** (or click **Import audio** at the top right) and select the files together. They start at the marker
   on separate tracks. A selected empty track can take the first file.
@@ -180,7 +182,7 @@ Session View, note clips, automation, your VST3 plugins and the closest effects 
 
 ## Import a REAPER project
 
-Import makes a new song. The one you have open stays in **Songs…** in the project menu.
+Import makes a new song. The one you have open stays in **Project › Songs…** in the project menu.
 
 1. Open the project menu and choose **Import › Import REAPER project…**. Select one `.rpp`
    file, optionally with its recordings, or a ZIP containing the project. You can also
@@ -214,7 +216,7 @@ choose the project and then its audio folder.
 
 ## Import a DAWproject
 
-Choose **Import DAWproject…** in the project menu, or drop a `.dawproject` file (or a folder containing one) on the window. Bloodline opens a preview showing the tracks, clips, length, markers, audio status, and anything left out. Choose **Import** to open it as a new song.
+Choose **Import › Import DAWproject…** in the project menu, or drop a `.dawproject` file (or a folder containing one) on the window. Bloodline opens a preview showing the tracks, clips, length, markers, audio status, and anything left out. Choose **Import** to open it as a new song.
 
 The mix comes along too:
 

@@ -7,6 +7,8 @@ part makes the others hard to hear.
 
 ## Balance the tracks
 
+![Drag the volume slider to the right of the piano button on the Drums track.](mixing.png)
+
 In the arrangement, drag the long slider under a track name to change its volume.
 At **0.0 dB** the level stays the same. All the way left is **Off**.
 The short slider pans the sound between speakers. **C** is centre.

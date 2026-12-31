@@ -19,6 +19,8 @@ and Main mix other tracks and can’t play instruments.
 4. [Write notes](notes.md) or [play the instrument](playing.md) to hear it.
    Click **On** to silence it and **Off** to bring it back.
 
+![Click the little keys next to FX on the Bass track to open its instrument.](instruments.png)
+
 Drag a slider, or double-click its value, type and press **Enter**. You can also
 use **Tab** to reach a control and the arrows to adjust a slider. Hold **Shift**
 for smaller steps. **Earlier** and **More** show other settings.

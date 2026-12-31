@@ -5,6 +5,8 @@
 This page maps the words and keys you know from Ableton Live to Bloodline, summarises what an
 import brings across, and notes what works differently.
 
+![Open Clip launcher in the project menu for the equivalent of Session View.](from-ableton.png)
+
 ## Words
 
 | In Ableton Live | In Bloodline |
@@ -68,7 +70,7 @@ On a Mac, use **Command** for Ctrl and **Option** for Alt. You can change any sh
 
 ## What an import keeps and skips
 
-To open a `.als` file, choose **Import › Import from Ableton…** in the project menu or drop the
+To open an `.als` file, choose **Import › Import from Ableton…** in the project menu, then **Open one set…**. Or drop the
 whole project folder on the page. See [From Ableton Live](ableton.md) for the full table and
 every detail.
 
@@ -80,7 +82,7 @@ what changed and what was left out.
 
 ## What works differently
 
-- **Your songs live in the browser.** They are saved as you edit, and **Songs…** in the project menu lists them. Choose **Save a
+- **Your songs live in the browser.** They are saved as you edit, and **Project › Songs…** in the project menu lists them. Choose **Save a
   copy** to download one as a `.bloodline` file with its audio, or [back up all of them](storage.md) in one file.
 - **Short menus and command search.** No menu has more than twelve lines. Entries with **›** open
   more lines beside them. Press **Ctrl+K** to find commands, tracks, clips and files; it also shows
@@ -89,10 +91,10 @@ what changed and what was left out.
   per-clip warp modes (**Beats**, **Tones**, **Texture**) and no manual warp markers. Clips that
   follow the tempo are cut at tempo jumps and cannot play through tempo slides. Launcher loops do
   follow slides.
-- **Automation.** Lanes use straight segments between points. Clip gain uses **Level line** on
+- **Automation.** Drag the round handle between two points to bend a line. Clip gain uses **Level line** on
   the audio clip (up to 32 points).
-- **Plugins.** VST3 plugins run through **Bloodline Companion** on Windows. There is no VST2 or
-  macOS/Linux plugin support. Plugins can listen to one sidechain track only, and do not hear it
+- **Plugins.** VST3 plugins run through **Bloodline Companion** on Windows. VST2 plugins do not run.
+  There is no [companion download](plugins.md) for macOS or Linux yet. Plugins can listen to one sidechain track only, and do not hear it
   while you play live or launch cells.
 - **Limits.** Up to 256 tracks, groups and returns, 16 effects per track chain, 8 macros per track
   (each moving up to 16 settings), 200,000 notes, and 100 undo steps.

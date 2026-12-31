@@ -8,6 +8,8 @@ Click the number beside **Tap**, type a tempo from 20 to 400 beats per minute
 (BPM) and press **Enter**. Or click **Tap** on each beat. Bloodline starts
 averaging the gaps on the second tap. One **Undo** takes back a series of taps.
 
+![Tap sits between the tempo and the time signature. Click it once on each beat.](time.png)
+
 Click **4/4** to choose another time signature, such as **3/4**, **6/8** or **7/8**. For any other, click
 the last line of the list and type 1 to 16 over 2, 4, 8 or 16, such as `11/8`.
 The tempo always counts quarter notes, so a bar of 7/8 is as long as three and a half of its beats.
