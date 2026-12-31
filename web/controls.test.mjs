@@ -314,6 +314,37 @@ test('a knob moves the crossfader in one step, only while a track is on a side',
   controls.close()
 })
 
+test('a knob moves a linked fader in one step, until that is deleted', async () => {
+  const midi = fakeMidi()
+  const knob = midi.addInput('k1', 'Knobs')
+  const turned = []
+  const reports = []
+  let line = '\nL\t7\t0.5\tVoices'
+  const app = fakeApp()
+  const clock = fakeClock()
+  const controls = createControls({
+    settings: openSettings(() => memoryStorage()), readSnapshot: () => app.snapshot() + line,
+    gesture: (...args) => {
+      turned.push(args)
+      if (args[0] === 1) line = `\nL\t7\t${args[3]}\tVoices`
+      return true
+    }, navigator: midi.navigator, clock,
+    report: (state, text) => reports.push(text),
+  })
+  await controls.learn('link.id.7')
+  for (const value of [64, 127]) knob.send([0xb0, 8, value])
+  clock.advance(500)
+  assert.ok(turned.every(([, kind, id]) => kind === 33 && id === 7))
+  assert.deepEqual([turned.map(([op]) => op).join(''), turned[1][3]], ['012', 1])
+  assert.match(reports.join(), /AVoices \(CC 8, ch 1\)/)
+  line = ''
+  controls.sync()
+  turned.length = 0
+  knob.send([0xb0, 8, 10])
+  assert.deepEqual(turned, [])
+  controls.close()
+})
+
 test('Mackie desk pairing sends feedback on app changes and survives unplug/replug', async () => {
   const midi = fakeMidi()
   const inPort = midi.addInput('m-in', 'Desk In')

@@ -48,6 +48,7 @@ import { createGrooves } from './grooves.js'
 import { openKeyNames } from './key-names.js'
 import { savePack } from './loop-pack.js'
 import { createChordSound } from './chord-sound.js'
+import { createGripSound } from './grip-sound.js'
 import { createLayerKeys } from './layers.js'
 import { createLivePlay } from './live-play.js'
 import { toAudioTime } from './note-input.js'
@@ -79,6 +80,7 @@ import { createOutput } from './output.js'
 import { outputDelay } from './output-time.js'
 import { COMPANION_PAGE, createPlugins, detectSystem, startCompanion } from './plugins.js'
 import { createPluginTracks } from './plugin-tracks.js'
+import { handOver, ideaName } from './idea.js'
 import { SONG, createRecorder, findTakes, startTake } from './recorder.js'
 import { openRenders } from './render-store.js'
 import { createAppearance, editColours, MOTION, SIZES, THEMES } from './appearance.js'
@@ -104,7 +106,7 @@ import { GUITAR_PRO, readGuitarPro } from './guitar-pro.js'
 import { createMidiOut } from './midi-out.js'
 import { abletonArchive } from './ableton-export.js'
 import { liveStems } from './stems.js'
-import { breathe, chunks, drainEffects, lend, mixPlan, planBpm, planSamples, pull } from './wasm.js'
+import { breathe, chunks, drainEffects, lend, mixPlan, planBpm, planSamples, pull, instantiate } from './wasm.js'
 import { pieceName, zipFiles } from './export-zip.js'
 import { runTidyJob } from './tidy.js'
 import { melody } from './listen.js'
@@ -196,6 +198,8 @@ const EFFECT = {
   ownTemplate: 255,
   findOutputs: 213,
   endNotes: 214,
+  sendAgain: 320,
+  choosePrograms: 321,
   syncOff: 95,
   syncOn: 96,
   syncApply: 97,
@@ -238,6 +242,7 @@ const EFFECT = {
   hearPhrase: 236,
   keepSoundMarks: 237,
   hearChord: 245,
+  hearGrip: 331,
   groove: 279,
   keyNames: 306,
   usePads: 294,
@@ -249,6 +254,7 @@ const EFFECT = {
   album: 261,
   micCheck: 271,
   room: 378,
+  catchIdea: 309,
   video: 80,
   drumSteps: 121,
   trimClip: 100,
@@ -369,6 +375,7 @@ const folderPicker = document.getElementById('audio-folder')
 const projectPicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.bloodline,.bloodtracks,.bloodbackup,.bloodtemplate' })
 const picturePicker = Object.assign(document.createElement('input'), { type: 'file', accept: 'image/*' })
 const midiPicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.mid,.midi', multiple: true })
+const programPicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.txt,.csv,.nam,text/plain' })
 const lyricsPicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.lrc,.srt' })
 const scorePicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.musicxml,.mxl,.xml,.mscz,.mscx' })
 
@@ -672,6 +679,7 @@ const zones = createZones({
   decode: (file) => audio.decode(file),
   melody,
   zip: zipFiles,
+  engine: async () => instantiate(await WebAssembly.compile(await loadEngine())),
   download,
   status,
 })
@@ -1168,7 +1176,7 @@ const controls = createControls({
   report: sendControllers,
 })
 addEventListener('keyup', (event) => {
-  if (event.code === 'KeyL' && ui && !appFailed && ui.exports.app_control_gesture(ui.handle, 4, 11, 0, 0)) {
+  if (event.code === 'KeyL' && ui && !appFailed && ui.exports.app_control_gesture(ui.handle, 4, 14, 0, 0)) {
     for (const [effect, argument] of drainEffects(ui.exports, ui.handle)) perform(effect, argument)
     ui.wake()
   }
@@ -1252,6 +1260,12 @@ const phrase = createPhrase({
 })
 // Before the UI host, whose shortcuts must not see the keys that are notes.
 const playChord = createChordSound(audio.context)
+const playGrip = createGripSound({
+  context: audio.context,
+  plan: () => pull(ui.exports, Float64Array, (ptr, length) => ui.exports.app_grip_plan(ui.handle, ptr, length)),
+  make: renderPart,
+  report: show,
+})
 const grooves = createGrooves(audio, download, status)
 const livePlay = createLivePlay({
   context: audio.context,
@@ -1499,6 +1513,7 @@ try {
     )
   }
   sendTrackViews()
+  sendRecorded()
   if (settings.get('carryLanes') === false) opened.exports.app_carry(opened.handle, 0)
   usePluginTags(opened, settings.get('pluginTags'))
   // Controls are explained until somebody turns that off.
@@ -1517,6 +1532,8 @@ try {
   if (ruler === 0 || ruler === 1 || ruler === 2) opened.exports.app_ruler_mode(opened.handle, ruler)
   const tours = settings.get('tours')
   if (Number.isInteger(tours) && tours >= 0) opened.exports.app_tours(opened.handle, tours)
+  // The keys of another program are not the same on a Mac.
+  opened.exports.app_system(opened.handle, detectSystem())
   const keys = settings.get('shortcuts')
   if (typeof keys === 'string') lend(opened.exports, [new TextEncoder().encode(keys)], (ptr, length) => opened.exports.app_set_key_changes(opened.handle, ptr, length))
   const marks = settings.get('sounds')
@@ -1525,7 +1542,6 @@ try {
   // The host gives a control the keyboard only while the page's focus is inside the surface.
   if (document.activeElement === document.body) surface.focus({ preventScroll: true })
   if (matchMedia('(pointer: coarse)').matches) ui.exports.app_touch(ui.handle, 1)
-  ui.exports.app_system(ui.handle, detectSystem())
   sendAppearance()
   sendHostState(store.writable() ? SAVE.saved : SAVE.failed)
   settle(output.refresh())
@@ -1845,7 +1861,7 @@ function perform(effect, argument) {
     case EFFECT.zoneJob:
       return enqueue(() => zones.work(argument))
     case EFFECT.saveZones:
-      return enqueue(zones.save)
+      return enqueue(() => zones.save(argument))
     case EFFECT.chooseScala:
       return chooseScala()
     case EFFECT.loadSampled:
@@ -1869,7 +1885,7 @@ function perform(effect, argument) {
     case EFFECT.readSetCopies:
       return liveSets.readCopies()
     case EFFECT.buildLiveSet:
-      return enqueue(trackCard.around(buildLiveSet))
+      return enqueue(trackCard.around(() => buildLiveSet(!!argument)))
     case EFFECT.measure:
       return audio.measure(argument)
     case EFFECT.showLoad:
@@ -1894,6 +1910,8 @@ function perform(effect, argument) {
     case EFFECT.tidyJob:
       return enqueue(() => runTidyJob(tidyHost))
     case EFFECT.keepKeys:
+      if (argument === 2) return chooseKeys()
+      if (argument) return download(new Blob([pull(ui.exports, Uint8Array, (ptr, length) => ui.exports.app_key_file(ui.handle, ptr, length))], { type: 'text/plain' }), 'Bloodline keys.txt')
       settings.set('shortcuts', new TextDecoder().decode(pull(ui.exports, Uint8Array, (ptr, length) => ui.exports.app_key_changes(ui.handle, ptr, length))))
       return listenForKeys()
     case EFFECT.copyImport: {
@@ -1905,6 +1923,8 @@ function perform(effect, argument) {
     }
     case EFFECT.saveFile:
       return saveCopy()
+    case EFFECT.catchIdea:
+      return argument === 3 ? saveCopy(shareFile) : enqueue(() => catchIdea(argument))
     case EFFECT.chooseFile:
       return projectPicker.click()
     case EFFECT.openFile: {
@@ -1959,6 +1979,9 @@ function perform(effect, argument) {
     case EFFECT.hearChord:
       audio.resume()
       return playChord(argument)
+    case EFFECT.hearGrip:
+      audio.resume()
+      return settle(playGrip())
     case EFFECT.usePads: return livePlay.usePads(!!argument)
     case EFFECT.playPad:
       audio.resume()
@@ -2134,6 +2157,10 @@ function perform(effect, argument) {
     case EFFECT.endNotes:
       releaseHardware()
       return midiOut.endNotes()
+    case EFFECT.sendAgain:
+      return midiOut.sendAgain(argument)
+    case EFFECT.choosePrograms:
+      return programPicker.click()
     case EFFECT.syncOn:
       return settle(syncPanel.enable())
     case EFFECT.syncApply:
@@ -2724,7 +2751,7 @@ async function importFile({ file, tags, sample }, point, previous, signal) {
     if (signal.aborted) return
     id = await importSample(name, sample)
     if (bpm) exports.app_import_tempo(handle, id, bpm)
-    if (sample.recorded >= 0) exports.app_import_recorded(handle, id, sample.recorded)
+    if (sample.recorded >= 0) exports.app_import_recorded(handle, id, sample.recorded, 1)
   }
   if (point && !exports.app_import_end(handle, id, ...point)) {
     if (!previous) exports.app_import_cancel(handle, id)
@@ -3300,6 +3327,20 @@ async function openRecordings(files) {
   if (source) instrument = source
 }
 
+function chooseKeys() {
+  const input = Object.assign(document.createElement('input'), { type: 'file', accept: '.txt' })
+  input.onchange = () => {
+    const [file] = input.files
+    if (file) enqueue(async () => {
+      // The app refuses more than 64 KB, so there is no need to read more.
+      const bytes = new Uint8Array(await file.slice(0, 2 ** 16 + 1).arrayBuffer())
+      if (!lend(ui.exports, [bytes], (ptr, length) => ui.exports.app_open_key_file(ui.handle, ptr, length))) status('This is not a file of keys that Bloodline saved.')
+      ui.wake()
+    })
+  }
+  input.click()
+}
+
 // A tuning is a Scala scale, and may have a keyboard map in a file of its own.
 function chooseScala() {
   const input = Object.assign(document.createElement('input'), { type: 'file', multiple: true, accept: '.scl,.kbm' })
@@ -3652,12 +3693,15 @@ async function buildDawproject(pending) {
   const { exports, handle } = ui
   const { blob, entries, paths, abort } = pending
   const ids = new Uint32Array(paths.length)
+  const rates = new Float64Array(paths.length)
   const samples = new Map()
   try {
+    const renoise = isRenoise(blob) && (await import('./renoise.js'))
     await streamDawprojectAudio(blob, entries, paths, async (index, bytes, path) => {
       if (!bytes) return
       const name = entries.get(path).path.split('/').at(-1)
       const file = new File([bytes], name, { type: /\.flac$/i.test(name) ? 'audio/flac' : 'audio/wav' })
+      if (renoise) rates[index] = renoise.renoiseRate(bytes)
       ids[index] = await strays.add(samples, path, await audio.decode(file))
     }, {
       signal: abort.signal,
@@ -3667,6 +3711,7 @@ async function buildDawproject(pending) {
     })
     if (pending !== dawprojectSet || abort.signal.aborted) return
     status('')
+    if (renoise) lend(exports, [rates], (p, n) => exports.app_renoise_rates(handle, p, n))
     const ok = await buildSong(samples, () => lend(exports, [new Uint8Array(ids.buffer)], (p, n) => exports.app_dawproject_build(handle, p, n >> 2)))
     if (!ok) inform('The project did not fit.')
     dawprojectSet = null
@@ -3879,7 +3924,7 @@ async function openPresets(presets, point, signal) {
   if (skipped.length) show(`Skipped ${skipped.length} presets. Drop them separately to check their recordings and devices. ${skipped.slice(0, 3).join(', ')}`)
 }
 
-/** `beside` looks where the list of sets found the set. A drop point means a preset. */
+/** `beside` looks where the list of sets found the set. A drop point means a preset or a clip. */
 async function openLiveSet(file, beside, point) {
   status(`Reading ${file.name}…`)
   const { exports, handle } = ui
@@ -3889,9 +3934,10 @@ async function openLiveSet(file, beside, point) {
     // Only reconnect to a companion the user has paired. An offline import keeps disabled slots.
     if (plugins.known()) await plugins.find().catch(() => useCompanion(null))
     if (handle !== ui.handle) return
-    const name = new TextEncoder().encode(file.name.replace(/\.(?:als|ad[gv])$/i, ''))
+    const name = new TextEncoder().encode(file.name.replace(/\.(?:al[cs]|ad[gv])$/i, ''))
     status('')
-    opened = !!lend(exports, [name, xml], (...slices) => point ? exports.app_live_preset(handle, ...slices, ...point) : exports.app_live_open(handle, ...slices))
+    const place = /\.alc$/i.test(file.name) ? exports.app_live_clip : exports.app_live_preset
+    opened = !!lend(exports, [name, xml], (...slices) => point ? place(handle, ...slices, ...point) : exports.app_live_open(handle, ...slices))
   } catch (error) {
     if (error instanceof WebAssembly.RuntimeError) return onAppError(error)
     status('')
@@ -3991,8 +4037,8 @@ function tellFound() {
   ui.wake()
 }
 
-/** Decodes and converts the audio that was found, then opens the set as a new song. */
-async function buildLiveSet() {
+/** Decodes and converts the audio that was found, then opens the set as a new song, or puts it into the open one if it `adds`. */
+async function buildLiveSet(adds) {
   const { exports, handle } = ui
   const set = liveSet
   // No plugin is opened while the user is still deciding whether to import the set.
@@ -4009,8 +4055,8 @@ async function buildLiveSet() {
     }
   }
   if (handle !== ui.handle || set !== liveSet) return
-  if (set.preset) {
-    return buildSet({ ...set, name: set.file.name }, exports.app_live_build, 'The preset did not fit on this track.', {
+  if (set.preset || adds) {
+    return buildSet({ ...set, name: set.file.name }, exports.app_live_build, adds ? `${set.file.name} was not added: there is no room for it in this song.` : 'The preset did not fit on this track.', {
       cancelled: () => liveSet !== set, preset: true,
     })
   }
@@ -4240,17 +4286,18 @@ function fileName(json) {
   return fileTitle(JSON.parse(new TextDecoder().decode(json)).project.name)
 }
 
-function saveCopy() {
+/** `give(file, name)` hands the file over. It downloads unless something else is asked for. */
+function saveCopy(give) {
   enqueue(async () => {
     await pluginTracks.flush()
     const json = projectJson(ui.handle)
-    if (json.length) await saveProjectFile(json, ui.exports.app_revision(ui.handle))
+    if (json.length) await saveProjectFile(json, ui.exports.app_revision(ui.handle), give)
   })
 }
 
 const files = (count) => `${count} audio ${count === 1 ? 'file' : 'files'}`
 
-async function saveProjectFile(whole, saved) {
+async function saveProjectFile(whole, saved, give = download) {
   let done = ''
   status('Saving a copy…')
   try {
@@ -4273,12 +4320,14 @@ async function saveProjectFile(whole, saved) {
     if (included === null) return
     const file = await packProject(json, samples, included)
     const name = `${fileName(json)}.bloodline`
-    download(file, name)
+    const handed = await give(file, name)
+    // Nobody has the file.
+    if (handed === 'closed') return
     const missing = ids.length - samples.size
     if (missing) show(`${files(missing)} missing from storage could not be put into ${name}.`)
     // Opening another project may skip its question only if this file holds everything.
     if (!missing && !unused) ui.exports.app_file_saved(ui.handle, saved)
-    done = unused ? `Saved ${name} without ${files(unused)} that no clip uses.` : `Check your downloads for ${name}. Use Open file to edit this copy.`
+    done = handed === 'shared' ? `Shared ${name}. On the computer, choose Open file.` : unused ? `Saved ${name} without ${files(unused)} that no clip uses.` : `Check your downloads for ${name}. Use Open file to edit this copy.`
   } finally {
     status(done)
   }
@@ -4681,6 +4730,20 @@ for (const input of [picker, midiPicker, scorePicker, lyricsPicker]) {
   })
 }
 
+programPicker.addEventListener('change', async () => {
+  const [file] = programPicker.files
+  programPicker.value = ''
+  if (!file) return
+  try {
+    if (file.size > 1 << 20) throw Error('The list is larger than 1 MB.')
+    const bytes = new Uint8Array(await file.arrayBuffer())
+    lend(ui.exports, [bytes], (...slice) => ui.exports.app_programs_open(ui.handle, ...slice))
+    ui.wake()
+  } catch (error) {
+    show(error.message)
+  }
+})
+
 picturePicker.addEventListener('change', async () => {
   const [file] = picturePicker.files
   picturePicker.value = ''
@@ -4696,7 +4759,7 @@ picturePicker.addEventListener('change', async () => {
 setPicker.addEventListener('change', () => {
   const [file] = setPicker.files
   setPicker.value = ''
-  if (file) enqueue(trackCard.around(() => openLiveSet(file)))
+  if (file) enqueue(trackCard.around(() => openLiveSet(file, undefined, /\.alc$/i.test(file.name) ? [-1, -1] : undefined)))
 })
 
 projectPicker.addEventListener('change', () => {
@@ -4882,6 +4945,7 @@ async function switchSong(enter) {
   } finally {
     tab.song = store.song()
     sendTrackViews()
+    sendRecorded()
     if (store.writable()) session.open()
     restoring = false
     forceWhole = true
@@ -4907,6 +4971,11 @@ function replaceSong(json = withHiddenApp(projectJson)) {
 function sendTrackViews() {
   const views = trackViews.of(store.song())
   if (views.length) lend(ui.exports, [new TextEncoder().encode(JSON.stringify(views))], (ptr, length) => ui.exports.app_use_track_views(ui.handle, ptr, length))
+}
+
+/** Tells the app when the stored files of the open song were recorded. */
+function sendRecorded() {
+  for (const [id, seconds] of store.recorded()) ui.exports.app_import_recorded(ui.handle, id, seconds, 0)
 }
 
 /** Only the open text and its recording links change. Keep the transport where it was. */
@@ -4976,6 +5045,26 @@ function emptySong(template = 0) {
     replaceSong()
     if (template && ui.exports.app_template(ui.handle, template)) await saveNow(true)
   })
+}
+
+const shareFile = (file, name) => handOver(file, name, { download })
+
+/** Gets a song ready for an idea (0 a new one, 1 the open one, which is empty), or deletes the open song (2). */
+async function catchIdea(what) {
+  let name = ''
+  try {
+    const old = store.song()
+    if (what !== 1) await emptySong()
+    if (what !== 2) name = ideaName(new Date())
+    else if (await store.deleteSong(old)) trackViews.keep(old, [])
+    else show('That song is open in another tab, so it was not deleted.')
+  } catch (error) {
+    show(error.message)
+  }
+  // The microphone takes a moment, so the song is stored under its name before anything can be cut off.
+  const goes = lend(ui.exports, [new TextEncoder().encode(name)], (ptr, length) => ui.exports.app_caught(ui.handle, ptr, length))
+  ui.wake()
+  if (goes) await saveNow(true)
 }
 
 async function openSong(id) {

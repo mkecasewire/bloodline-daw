@@ -63,6 +63,20 @@ mute and effects to change them together.
 - **Duplicate** copies a group with its tracks. **Ungroup** keeps the tracks.
   If you choose **Delete**, use **Delete all** only to remove the contents too.
 
+## One fader for tracks that lie apart
+
+Tracks can move together without being in a group. Select them with **Ctrl-click** and choose
+**Send and delay › Link to a fader…** in a track menu. Type a name. A narrow strip at the right of the mixer turns all of them up or down by the same number of dB.
+
+- The tracks' own faders stay where they are. A thin line on each shows where it is with the link, and the number beside it
+  how much the link adds. A track may belong to several links, which add up.
+- **M** and **S** on the strip mute or solo all its tracks. Their own buttons stay as they are.
+- Click the name to rename or colour the fader, add or take out the selected tracks, open its [automation](automation.md)
+  or assign it to a controller. The number below the name selects its tracks.
+- **Delete, keep the levels** moves what the fader did to the tracks. **Delete** brings the tracks back to their own levels.
+
+No sound runs through this fader, so it has no effects and no meter. Use a group for those.
+
 ## Share one reverb
 
 1. In the mixer, choose **+ Return**. In the arrangement, use **Return**
@@ -314,8 +328,7 @@ Beside the settings, a picture shows what they do. It changes while you drag:
 - **Chorus** and **Flanger** show how late each side is over time, **Phaser** the frequencies it takes away.
 - **Stereo tool** shows sound from all sides as a circle, and what becomes of it: a line up is mono, a wide shape is wide.
 
-In a narrow window the pictures go first and all settings stay.
-In a narrow window some of the numbers are left out.
+In a narrow window the pictures go first, then some of the numbers. All settings stay.
 
 ## Choose a built-in effect
 
@@ -369,6 +382,7 @@ In a narrow window some of the numbers are left out.
 | **Bass and air** | Add overtones that the sound does not have yet, so that a deep bass is heard on a phone and a dull recording opens up. |
 | **Width** | Make a mono sound wide so that nothing is lost on a phone, or tame one that is too wide. |
 | **Freeze and blur** | Hold a moment of the sound, smear it, or keep only its strongest tones. |
+| **Channel strip** | Do what most tracks need in one place: low cut, gate, compressor, tone, warmth and level. |
 | **Glue** | Hold drums, voices or the whole mix together. It turns loud moments down slowly and gently. |
 
 **Glue** belongs on a group or on **Main**. Lower **Threshold** until it turns down by 2 to 4 dB at the loudest moments. With
@@ -379,6 +393,19 @@ another track, like the **Compressor**.
 
 **Mix** blends the original and processed sounds. On Chorus, Flanger and Phaser,
 turn on **Sync** to set the sweep in **Beats** instead of using **Rate**.
+
+## Give a track all it usually needs
+
+**Channel strip** stands under **More** in the menu of effects. It does nothing until you turn something, so go from left to right:
+
+1. Raise **Low cut** until the rumble is gone, and **Gate below** until the pauses are quiet.
+2. Raise **Compress** until loud and quiet moments lie closer together. The meter shows how far it turns the sound down.
+3. Shape the tone with **Low**, **Low mid**, **High mid** and **High**, and thicken it with **Warmth**.
+4. Set **Level** so that the track is as loud as before, or press **Match level**.
+
+The other settings have a switch for each part, to hear what it does, and the frequencies of the four bands. With **Tone first** the
+compressor hears the changed tone. The sounds to start from fit a voice, guitar, bass, kick, snare, overheads, piano and
+strings; set **Gate below** again for your recording. A part that is off costs no computing power. For finer work, use the single effects.
 
 ## Make a sound speak
 
