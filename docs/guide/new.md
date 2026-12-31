@@ -1032,7 +1032,7 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
   next, bar on bar. Open the set as a new song, or download it with a list of titles and times. [Mix songs into a
   set…](app) See [Put together an album](album.md).
 - **Put together an album.** Listen to the joins, even out the loudness and download numbered files together. [Put
-  together an album…](app) See [Put together an album](album.md).
+  together an album…](app) Each file has the ISRC and the credits of its song. See [Put together an album](album.md).
 - **Finish a song for release.** Choose a loudness and compare before and after. [Finish for release…](app) See
   [Finish for release](finish.md).
 - **Take an arrangement to Ableton Live 12.** Save a set with its recordings and optional sound beside the notes.

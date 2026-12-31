@@ -1213,7 +1213,7 @@ const songListen = tool(show, async () => (await import('./song-listen.js')).cre
 const matcher = tool(show, async () => (await import('./match.js')).createMatch({
   context: audio.context,
   sample: async (id) => pluginTracks.sample(id) ?? store.sample(id),
-  readPlan: finishedPlan,
+  readPlan: () => songReady(false).then(() => planNow(false, 'app_match_plan')),
   readSpan: exportSpan,
   send: sendMatch,
   monitor: audio.reference,
@@ -3177,10 +3177,10 @@ async function finishedPlan({ silent = false } = {}) {
 }
 
 /** The same plan as the song is now, for one who has waited with `songReady`. */
-function planNow(silent) {
+function planNow(silent, name) {
   const unheard = pluginTracks.unheard()
   if (unheard.length) show(`These plugins are not in the result, because they are not running: ${unheard.join(', ')}.`)
-  return silent ? readPlan() : withoutClicks(readPlan(), clicks())
+  return silent ? readPlan() : withoutClicks(readPlan(0, name), clicks())
 }
 
 /** Resolves once all that `finishedPlan` waits for is there. What is read of the song before anything else is awaited belongs together. */
@@ -3366,11 +3366,11 @@ function importSong(job, forget) {
   })
 }
 
-function readPlan(material = 0) {
+function readPlan(material = 0, name = 'app_plan') {
   if (appFailed) return new Float64Array(0)
   const { exports, handle } = ui
   try {
-    return pull(exports, Float64Array, (ptr, length) => exports.app_plan(handle, material, ptr, length))
+    return pull(exports, Float64Array, (ptr, length) => exports[name](handle, material, ptr, length))
   } catch (error) {
     if (error instanceof WebAssembly.RuntimeError) onAppError(error)
     throw error

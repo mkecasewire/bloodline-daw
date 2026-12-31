@@ -1662,6 +1662,7 @@ The `ui.web` surface exports (`open_surface`, `step_surface`, `edit_surface`, `c
 ```
 app_revision(h) -> u64                           changes when the plan or anything saved changes
 app_plan(h, material: f64, mut out: [f64]) -> u32    words needed, writes only if out is large enough
+app_match_plan(h, material: f64, mut out: [f64]) -> u32    the same without the effects that Match a song replaces, and with Main at 0 dB unless it moves by itself
 app_effect(h) -> u32                             next request to the host, 0 when there are none
 app_effect_arg(h) -> f64                         argument of the effect just returned
 app_transport(h, position_s: f64, playing: bool)
@@ -3753,6 +3754,8 @@ Host requests are `165` (start: `goal * 1000 + percent`), `166` (listen: `1` bef
 (`0` stop/discard, `1` choose reference file). The host reports back through `app_match(h, state, values, text)`:
 `0` failed (`text` gives the reason), `1` mixing progress, `2` fitting progress, `3` ready with 30 numbers (the 21 from
 `reference_suggest_report` plus the 9 goal profile numbers), `4` reference file chosen (`text` is its name).
+The host measures the plan of `app_match_plan`: what the three effects will hear, in front of the fader of Main. So **Add to Main** sets that
+fader to 0 dB, or lower where the result asks for it, unless automation moves it.
 
 ## Comparing with references and earlier exports
 

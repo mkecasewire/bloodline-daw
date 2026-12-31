@@ -14,6 +14,9 @@ The list, cover and WAV files stay in this browser. Nothing changes in the songs
    −16 LUFS. It raises a quiet song by at most 6 dB. Use **Trim** to keep a song a little quieter or louder.
    The peak limit of −1.1 dBTP takes priority, even with **Even out** off.
 4. Edit the titles. Fill in the album, artist and year and choose a cover once for all files. Track numbers follow the order.
+   The ISRC, the composer and the other details come from **Credits…** and **Details…** of each song, so fill them in there
+   first. The list shows the ISRC below the title. If you leave the artist or the year of
+   the album empty, each file takes those of its song.
 5. Choose WAV, FLAC or MP3 and **Download ZIP**. You get numbered stereo files at 48 kHz, WAV and FLAC with 24 bits, MP3 at 256 kbps. A pause ends the
    preceding file. A blend starts the next one. Play them without added gaps to hear the joins as you set them.
 
