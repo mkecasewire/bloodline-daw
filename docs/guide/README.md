@@ -147,7 +147,7 @@ A striped edge marks a missing recording.
 | Write a melody or a beat | [Writing notes](notes.md) |
 | Find the chords of a song, or write some without knowing theory | [Chords of the song](chords.md) |
 | Write the words of a song and sing them from the screen | [Lyrics](lyrics.md) |
-| Leave notes to yourself at a place in the song | [Notes to yourself](lyrics.md#notes-to-yourself) |
+| Leave notes to yourself at a place in the song | [Notes to yourself](lyrics.md) |
 | Play with a computer keyboard or MIDI controller | [Play an instrument](playing.md) |
 | Pick a sound or load a sample | [Instruments](instruments.md) |
 | Play an SF2 or SFZ instrument | [SF2 and SFZ instruments](soundfonts.md) |
