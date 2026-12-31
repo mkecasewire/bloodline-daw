@@ -65,6 +65,7 @@ sounds come first in the same list. The recordings of an instrument are kept too
 
 To keep all effects of a track together, open **FX**, click **Chains** and choose
 **Save chain…**. Choosing a chain replaces the effects on the track. **Undo** brings them back.
+Below your own chains stand the [ready ones](mixing.md) that come with Bloodline.
 
 **My sounds…**, in the same lists, is where you rename, replace and delete them. They live
 in this browser, so clearing site data erases them. To keep a copy, tick the sounds you want and
