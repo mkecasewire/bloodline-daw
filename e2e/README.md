@@ -28,6 +28,17 @@ A change in `web/` needs no build, except one in `index.html`. Arguments go to P
 npm --prefix e2e test -- --project=firefox tests/storage
 ```
 
+## Check panels in WebKit
+
+Set `WEBKIT_PANELS=all` to open the demo and check each panel at 1440 × 900 in the light theme.
+To look at one panel again, use part of its name. The pictures go in the test's `panels` folder
+under `e2e/out/results-alone/`. These commands set `CI=1` to skip the unit tests.
+
+```sh
+CI=1 WEBKIT_PANELS=all npm --prefix e2e test -- --project=webkit
+CI=1 WEBKIT_PANELS=limiter npm --prefix e2e test -- --project=webkit tests/webkit-panels.spec.mjs
+```
+
 ## How it works
 
 - `run.mjs` puts `dist/`, `web/` and `page/` together in `out/site`, serves that with `tools/serve.mjs`, and
