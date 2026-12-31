@@ -8,6 +8,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 
 ## 31 December 2026
 
+- **Keep your choices for printed notes.** Tablature, drum notes, chord names and the paper stay with the song, and more
+  staves fit on a page. Read more in [Notes](notes.md).
 - **Catch an idea on the phone.** Tap **Record an idea**, add layers with headphones and take the song to the computer.
   Read more in [Tablets, pens and phones](touch.md).
 - **Do what most tracks need in one effect.** **Channel strip** has a low cut, a gate, a compressor with one setting, four bands of tone,
@@ -85,9 +87,6 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 - **Give a macro a swing.** Right-click it and choose **Move by itself**. Click its name to make individual settings start
   slowly or quickly. See [Mixing](mixing.md).
 - **Keep rack changes from Live.** Import a set with an automated chain selector to hear the same switches and blends.
-- **Keep your choices for printed notes.** Tablature, drum notes, chord names and the paper stay with the song, and more
-  staves fit on a page. Read more in [Notes](notes.md).
-- **Print a score.** View the song or one part on A4 or Letter paper. [Show as sheet music](app) Read more in [Notes](notes.md).
 - **Print a score.** View the song or one part on A4 or Letter paper. [Show as sheet music](app) Read more in
   [Notes](notes.md).
 - **See when the audio engine is struggling.** Compare effects on your computer and freeze a track or turn off an effect.
