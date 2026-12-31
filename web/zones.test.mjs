@@ -12,7 +12,7 @@ import { zipFiles } from './export-zip.js'
 const RATE = 24000
 const text = (s) => new TextEncoder().encode(s)
 const load = async (name) => instantiate(await WebAssembly.compile(await readFile(new URL(`../dist/${name}.wasm`, import.meta.url))))
-const edits = await load('edits')
+const [edits, engine] = await Promise.all([load('edits'), load('engine')])
 
 // A tone after a quarter of a second of silence.
 const tone = (hz, seconds, level = 0.5) => Float32Array.from({ length: seconds * RATE }, (_, i) =>
@@ -48,7 +48,7 @@ async function openApp(melody) {
   }
   const zones = createZones({
     ui: () => ({ exports: x, handle, wake() {} }), read: async (id) => store.get(id), add, cancel: (id) => x.app_import_cancel(handle, id),
-    keep: (id, sample) => store.set(id, sample), decode, melody, zip: zipFiles, download: (blob, name) => saved.push([blob, name]), status() {},
+    keep: (id, sample) => store.set(id, sample), decode, melody, zip: zipFiles, engine: async () => engine, download: (blob, name) => saved.push([blob, name]), status() {},
   })
   const song = {
     rate: RATE, decode, add, needs: () => json('app_sampled_needs'), cancel: (id) => x.app_import_cancel(handle, id),
@@ -76,7 +76,8 @@ test('an instrument of recordings is loaded, saved as SFZ and read again', async
   assert.equal(heard.length, 3)
   await loadSampled(source, app.song)
   assert.equal(app.store.size, 3)
-  await app.zones.save()
+  const device = () => app.json('app_save').project.tracks[0].instrument.id
+  await app.zones.save(2 * device())
   const [[blob, name]] = app.saved
   assert.equal(name, 'Piano.zip')
   const unpacked = await unzip(new File([blob], name))
@@ -89,6 +90,15 @@ test('an instrument of recordings is loaded, saved as SFZ and read again', async
   const ids = app.json('app_save').samples.map((s) => s.id)
   await loadSampled(again.source, app.song)
   assert.deepEqual(app.json('app_save').samples.map((s) => s.id), ids)
+  // As FLAC, but not the one that is louder than such a file can hold.
+  for (const data of app.store.get(ids[0]).channels) data[RATE / 2] = 1.5
+  await app.zones.save(2 * device() + 1)
+  const small = await unzip(new File([app.saved[1][0]], 'Piano.zip'))
+  const names = small.map((x) => x.webkitRelativePath || x.name).filter((x) => x.startsWith('samples/')).sort()
+  assert.equal(names.filter((x) => x.endsWith('.flac')).length, 2)
+  const written = await small.find((x) => x.name.endsWith('.sfz')).text()
+  assert.deepEqual([...written.matchAll(/sample=(.+)\n/g)].map((x) => x[1]).sort(), names)
+  for (const x of small.filter((x) => x.name.endsWith('.flac'))) assert.equal(await x.slice(0, 4).text(), 'fLaC')
 })
 
 test('recordings nobody waits for any more are let go', async () => {
