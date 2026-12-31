@@ -83,6 +83,8 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
   bossa pattern or one of 27 more. Make your own from up to 32 steps. See [Effects on notes](note-effects.md).
 - **Strum chords and play like a person.** The new effect on notes **Human touch** spreads the notes of a chord and
   makes small differences in time, strength and length. See [Effects on notes](note-effects.md).
+- **Let your chords move smoothly.** Play every chord with the same grip, and the new effect **Smooth chords** lays each
+  as near as it can to the one before, like a pianist. [Effects of the track](app) See [Effects on notes](note-effects.md).
 - **Play rhythms and melodies in steps.** Hold a chord, and the new effect on notes **Step pattern** plays it in up to
   32 steps. Start from one of twelve patterns or draw your own. [Effects of the track](app) See [Effects on
   notes](note-effects.md).
