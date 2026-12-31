@@ -40,7 +40,8 @@ click **Import**, or **Cancel** to leave the song as it is.
 - Ties and triplets keep their time, and instruments such as a clarinet sound at the pitch you hear. Marks such as
   **p** and **ff** set how loud the notes are, and crescendos and diminuendos lead from one to the next. Pedal marks hold the notes.
 - Grace notes, trills, mordents, turns, tremolos and slides become notes, as fast as a player would play them at this tempo. They
-  take their time from their own note, so the beat stays. **Play the ornaments** in the preview turns them off.
+  take their time from their own note, so the beat stays. A tremolo between two chords plays them in turn, and a slide to nowhere
+  falls off at the end of its note. **Play the ornaments** in the preview turns them off.
 - Arpeggios are rolled. At a fermata the tempo halves, so that the note lasts longer
   and the bars stay in place.
 - A pickup bar takes the end of the first bar, so that the bars after it are where the song has its bar lines.
@@ -67,9 +68,9 @@ can also drop an `.abc` file, or choose one with **Import sheet music…**.
 - **Play the chords too** adds a guitar and a bass that follow the chord names.
 
 - Grace notes `{ga}`, rolls `~`, trills `T`, mordents, turns, slides and tremolos are played as notes of the key. Click **Play the
-  ornaments** to have the plain tune.
-- Jumps such as `!D.C.alfine!` and `!D.S.alcoda!` are played out, with the last ending of each repeat. Only the first jump counts, and
-  none in a tune whose sections have an order of their own.
+  ornaments** to have the plain tune. Grace notes before a rest are left out.
+- Jumps such as `!D.C.alfine!` and `!D.S.alcoda!` are played out, with the last ending of each repeat. A second jump on the way is followed too,
+  but none in a tune whose sections have an order of their own.
 
 Other signs, such as those for bows and staccato, and instructions for printing do not come in. A tune without a tempo plays at 120 BPM.
 A tempo that is only a number, such as `Q:60`, counts quarter notes, or the beat of 6/8 and its like. A voice with `%%MIDI channel 10`
