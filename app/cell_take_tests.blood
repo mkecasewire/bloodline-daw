@@ -132,6 +132,35 @@ test "while a cell is recorded, what would disturb it has to wait, and a wrong c
     assert !r.m.cell_taking() && r.m.notice.starts_with("Arm a track") && r.m.rec.open
 }
 
+test "a cell overdub leaves a modulation sweep alone when the wheel stays up" {
+    let r = armed_grid()
+    let at = Place { row: row_id(r, 0), track: track_id(r, 0) }
+    let id = r.m.song.set_cell_notes(at.row, at.track, "Riff", 4.0, [notes.Note { start: 0.0, length: 1.0, pitch: 40, velocity: 1.0 }]) ?? 0
+    let sweep: Vec<session.Point> = [session.Point { beat: 0.0, value: 0.0 }, session.Point { beat: 1.0, value: 0.7 }]
+    assert r.m.song.set_clip_wheels(id, session.Wheels { modulation: sweep.clone() })
+    r.m.record_cell(0)
+    assert r.m.cell_began(false) && r.m.take_wheels(0.0, 0.0, 0.7, 0.0)
+    play_key(mut r, 0.1, 0.2, 60)
+    assert r.m.take_wheels(0.3, 0.5, 0.7, 0.0) && r.m.cell_done()
+    assert r.m.song.clip_wheels(id) is .Some(w) && w.modulation == sweep && !w.bend.is_empty()
+}
+
+test "a cell overdub keeps the last round of movement for each wheel" {
+    let r = armed_grid()
+    let at = Place { row: row_id(r, 0), track: track_id(r, 0) }
+    let id = r.m.song.set_cell_notes(at.row, at.track, "Riff", 4.0, [notes.Note { start: 0.0, length: 1.0, pitch: 40, velocity: 1.0 }]) ?? 0
+    let beat = 60.0 / r.m.bpm().start()
+    r.m.record_cell(0)
+    assert r.m.cell_began(false)
+    assert r.m.take_wheels(beat, 0.5, 0.4, 0.0) && r.m.take_wheels(beat * 3.0, 0.8, 0.9, 0.0)
+    assert r.m.take_wheels(beat * 5.0, 0.8, 0.3, 0.0) && r.m.take_wheels(beat * 6.0, 0.8, 0.1, 0.0)
+    assert r.m.take_wheels(beat * 9.0, 0.8, 0.1, 0.6) && r.m.cell_done()
+    let .Some(w) = r.m.song.clip_wheels(id) else { assert false; return }
+    assert w.bend[0].value == 0.0 && w.bend[w.bend.len() - 1].value == 0.8
+    assert w.modulation[0].value == 0.9 && w.modulation[w.modulation.len() - 1].value == 0.1
+    assert !w.pressure.is_empty()
+}
+
 test "a pad starts a cell and blinks while the held note, wheels and pressure arrive" {
     let r = armed_grid()
     let track = track_id(r, 0)

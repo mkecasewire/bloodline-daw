@@ -156,25 +156,43 @@ pub fn Model.cell_wheels(mut m: Model, x: Turned) -> bool {
     true
 }
 
-// An overdub only replaces lanes that moved. Keep the other curves of the clip.
-priv fn Model.keep_cell_wheels(mut m: Model) {
-    let t = m.cell_take
-    if t.turned.is_empty() || t.dur <= 0.0 { return }
-    let .Some(w) = m.song.clip_wheels(t.clip) else { return }
-    let next = w.to_owned()
-    let turns: Vec<Turned> = []
+// For an overdub, keep the last round in which this wheel moved. The position sent at the start is where it
+// already stood. Every message gives all three positions, even when only one of them changed.
+priv fn cell_wheel_curve(t: CellTake, value: Turned -> f64) -> Option<Vec<session.Point>> {
+    let points: Vec<session.Point> = []
+    let last = 0.0
+    let start = -1.0
     for x in t.turned {
         let at = std.f64.max(0.0, x.at * t.bpm / 60.0) + t.phase
-        if t.adds { at -= std.f64.floor(at / t.dur) * t.dur } else if at >= t.dur { continue }
-        turns.push(Turned { at: t.offset + at, ..x })
+        let position = value(x)
+        if !t.adds {
+            if at >= t.dur { break }
+            points.push(session.Point { beat: t.offset + at, value: position })
+            continue
+        }
+        if x.at <= 0.0 { last = position; continue }
+        if position == last { continue }
+        let round = std.f64.floor(at / t.dur) * t.dur
+        if round != start {
+            start = round
+            points.clear()
+            points.push(session.Point { beat: t.offset, value: last })
+        }
+        points.push(session.Point { beat: t.offset + (at - start), value: position })
+        last = position
     }
-    turns.sort_by { a, b => a.at.cmp(b.at) }
-    let bend = session.wheel_curve([session.Point { beat: x.at, value: x.bend } for x in turns])
-    let modulation = session.wheel_curve([session.Point { beat: x.at, value: x.modulation } for x in turns])
-    let pressure = session.wheel_curve([session.Point { beat: x.at, value: x.pressure } for x in turns])
-    if !bend.is_empty() { next.bend = move bend }
-    if !modulation.is_empty() { next.modulation = move modulation }
-    if !pressure.is_empty() { next.pressure = move pressure }
+    if points.is_empty() { .None } else { .Some(session.wheel_curve(points)) }
+}
+
+priv fn Model.keep_cell_wheels(mut m: Model) {
+    if m.cell_take.turned.is_empty() || m.cell_take.dur <= 0.0 { return }
+    m.cell_take.turned.sort_by { a, b => a.at.cmp(b.at) }
+    let t = m.cell_take
+    let .Some(w) = m.song.clip_wheels(t.clip) else { return }
+    let next = w.to_owned()
+    if cell_wheel_curve(t, { x => x.bend }) is .Some(curve) { next.bend = move curve }
+    if cell_wheel_curve(t, { x => x.modulation }) is .Some(curve) { next.modulation = move curve }
+    if cell_wheel_curve(t, { x => x.pressure }) is .Some(curve) { next.pressure = move curve }
     if !m.song.set_clip_wheels(t.clip, next) { m.notice = "The wheel movements did not fit in the project." }
 }
 
