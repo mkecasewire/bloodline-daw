@@ -2,6 +2,7 @@
 namespace abc
 
 // A bar as all voices have it together.
+// `pace` is the tempo it begins with.
 priv struct Frame { length: u64 = 0, opens: bool = false, again: u64 = 0, ends: bool = false, rounds: Vec<(u64, u64)> = [], meter: Meter = Meter {}, pace: f64 = 120.0 }
 
 fn Reader.frames(r: Reader) -> Vec<Frame> {
@@ -176,7 +177,7 @@ fn Reader.write_time(mut r: Reader, frames: [Frame], order: [u64], starts: [u64]
             if out.song.signatures.len() < MAX_CHORDS { out.song.signatures.push(midi.Signature { beat: if n == 0 { 0.0 } else { beats(starts[n]) }, numerator: m.top.to_u8(), denominator: m.bottom.to_u32() }) }
         }
         // A repeat goes back to the tempo it began with.
-        let begins = if i == 0 { out.bpm } else { frames[i - 1].pace }
+        let begins = frames[i].pace
         if n > 0 && begins != pace && out.song.tempos.len() < MAX_CHORDS { pace = begins; out.song.tempos.push(midi.Tempo { beat: beats(starts[n]), bpm: pace }) }
         for x in r.sections { if x.1 == i && out.song.markers.len() < 500 { out.song.markers.push(midi.Text { beat: beats(starts[n]), text: x.0.clone() }) } }
         for v in r.voices {

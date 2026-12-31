@@ -43,6 +43,11 @@ test "a repeat with endings" {
     assert played("|:C::D:|E")? == "CCDDE" && played("|::C::|D")? == "CCCD"
 }
 
+test "a tempo inside a bar holds until a repeat goes back" {
+    let tempos = [(x.beat, x.bpm) for x in one("X:1\nM:2/4\nL:1/4\nQ:1/4=120\nK:C\n|:C [Q:1/4=90] D|E F|G A:|\n")?.song.tempos]
+    assert tempos == [(0.0, 120.0), (1.0, 90.0), (6.0, 120.0), (7.0, 90.0)]
+}
+
 test "sections play in the order of the head" {
     let t = one("X:1\nM:1/4\nL:1/4\nP:A(BA)2\nK:C\nP:A\nC|\nP:B\nD|\n")?
     assert pitches(t) == [60, 62, 60, 62, 60] && [m.text.clone() for m in t.song.markers] == ["A", "B", "A", "B", "A"]

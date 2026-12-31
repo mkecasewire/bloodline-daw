@@ -37,3 +37,19 @@ test "the panel for a tune has the keyboard, so that a text can be pasted at onc
     r.redraw()
     assert r.m.menu is .Abc && r.s.win.focused() == abc_field_id()
 }
+
+test "the preview of a tune names the tempo, meter and key that a song with clips keeps from it" {
+    let r = Rig.empty()
+    assert r.m.open_abc("", std.bytes.of_str("X:1\nT:Base\nM:4/4\nL:1/4\nQ:1/4=120\nK:C\nCDEF|\n"), -1.0, -1.0)
+    r.redraw()
+    r.click_on(0, "Import")
+    assert r.m.song.project().clips.len() == 1
+    assert r.m.open_abc("", std.bytes.of_str("X:1\nT:Waltz\nM:3/4\nL:1/4\nQ:1/4=90\nK:G\nGAB|\n"), -1.0, -1.0)
+    let .Some(a) = r.m.abc else { assert false; return }
+    let .Some(t) = a.tune else { assert false; return }
+    let lost = [x.1.clone() for x in abc_rows(r.m, a, t) if x.0 == "Left out"]
+    assert lost == ["its key of ${key_words(session.SongKey { tonic: 7, scale: 0 })}", "its tempo of 90 BPM", "its meter of 3/4"]
+    r.redraw()
+    r.click_on(0, "Import")
+    for x in lost { assert r.m.notice.contains(x) }
+}

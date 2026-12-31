@@ -156,15 +156,20 @@ priv fn build_abc(mut m: Model, a: AbcImport) {
     let key: Option<session.SongKey> = .None
     if t.key is .Some(k) { key = .Some(abc_key(k)) }
     let lines = [session.LyricLine { text: w.text.clone(), beat: w.beat } for w in t.words]
-    if m.place_sung(t.title, song, [], "", lines, key, a.chords, abc_losses(a, t), a.x, a.y) && !a.chords.is_empty() { m.chords.shown = true }
+    if m.place_sung(t.title, song, [], "", lines, key, a.chords, abc_losses(m, a, t), a.x, a.y) && !a.chords.is_empty() { m.chords.shown = true }
 }
 
 priv fn abc_key(k: abc.Key) -> session.SongKey {
     session.SongKey { tonic: k.tonic.to_u32(), scale: match k.mode { .Major => 0, .Minor => 1, .Dorian => 4, .Phrygian => 5, .Lydian => 6, .Mixolydian => 7, .Locrian => 8 } }
 }
 
-priv fn abc_losses(a: AbcImport, t: abc.Tune) -> Vec<str> {
+priv fn abc_losses(m: Model, a: AbcImport, t: abc.Tune) -> Vec<str> {
     let out = [x.clone() for x in t.left_out]
+    if t.key is .Some(k) {
+        let (key, has) = (abc_key(k), m.song.song_key())
+        // Only a song without clips and without a key takes it.
+        if has != .Some(key) && (has.is_some() || !m.song.project().clips.is_empty()) { out.push("its key of ${key_words(key)}") }
+    }
     if a.unknown > 0 { out.push("${counted(a.unknown, "chord name")} that the chord track does not know") }
     if a.simpler > 0 { out.push("the added notes of ${counted(a.simpler, "chord")}") }
     out
@@ -254,7 +259,8 @@ priv fn abc_rows(m: Model, a: AbcImport, t: abc.Tune) -> Vec<(str, str)> {
         out.push(("Chord track", "${counted(a.chords.len(), "chord")}$over"))
     }
     if !t.words.is_empty() && m.song.lyrics().is_empty() { out.push(("Lyrics", counted(t.words.len(), "line"))) }
-    for x in abc_losses(a, t) { out.push(("Left out", x.clone())) }
+    for x in abc_losses(m, a, t) { out.push(("Left out", x.clone())) }
+    if !m.song.project().clips.is_empty() { for x in unkept_time(m, t.song, m.landing(a.x, a.y), false, false, 0) { out.push(("Left out", x.clone())) } }
     if !t.words.is_empty() && !m.song.lyrics().is_empty() { out.push(("Left out", "the words, because the song has lyrics")) }
     if out[out.len() - 1].0 != "Left out" { out.push(("Left out", "nothing")) }
     out
