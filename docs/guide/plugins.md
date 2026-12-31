@@ -245,3 +245,11 @@ listen to and keep the same tempo. A whole song is the safest way to keep a grou
 - A plugin can listen to one track only, also if it has more inputs.
 - VST2 plugins are not supported. An [Ableton set](ableton.md) can use the
   VST3 version of a VST2 plugin.
+
+## Open or save a plugin sound
+
+With the companion connected, drop one **.vstpreset** file on a track. Bloodline checks the plugin ID and uses the first active copy of that plugin on the track. If it is missing from the track, you can add it. Adding an instrument replaces the previous instrument. **Undo** takes back the whole change.
+
+A **.fxp** sound or **.fxb** bank from VST2 needs a VST3 version that identifies itself as the replacement for that exact plugin. Bloodline passes the saved block of settings to it. Some plugins refuse old settings. Files that list individual parameter values instead of a block are unsupported.
+
+To keep a sound outside Bloodline, open the VST3 plugin and click **Save file…** beside **Keep…**, or search for **Save the sound as a file**. Your download is a **.vstpreset** with the settings that make the sound. It does not include the plugin, its window layout or any recordings it uses.
