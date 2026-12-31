@@ -101,7 +101,7 @@ pub fn read_programs(text: str) -> ProgramList {
 // A number of one to three digits.
 priv fn small_number(word: str) -> Option<u32> {
     if word.len() > 3 { return .None }
-    let n = std.text.parse_u64(word) catch { _ => return .None }
+    let n = std.text.parse_u64(word) catch { std.Malformed { .. } | std.Overflow { .. } => return .None }
     .Some(n.to_u32())
 }
 
