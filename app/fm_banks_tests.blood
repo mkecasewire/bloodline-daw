@@ -94,3 +94,13 @@ test "a wrong sum is told, and a damaged file changes nothing" {
     assert opens(mut r, file)
     assert r.m.own.offer is .Some(o) && o.fm is .Some(b) && b.about.starts_with("The file has a wrong check sum") && o.rows.len() == 32
 }
+
+test "the same voice twice in a file is one row, with its own words" {
+    let r = synth_rig()
+    let twice = dx_bank()
+    for x in dx_bank() { twice.push(x) }
+    assert opens(mut r, twice)
+    let .Some(o) = r.m.own.offer else { std.r#test.fail_msg("no list"); return }
+    assert o.rows.len() == 32 && o.rows[31].sound.name == "SOUND 31"
+    for k in 0..32u64 { assert o.rows[k].close == o.rows[k].lost.is_empty() }
+}

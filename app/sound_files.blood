@@ -23,6 +23,9 @@ priv struct Offered {
     have: bool
     update: bool = false
     chosen: bool
+    /// Of a voice of a DX7: whether nearly all of it came across, and what did not.
+    close: bool = false
+    lost: Vec<str> = []
 }
 
 /// The open file.
@@ -78,6 +81,7 @@ pub fn Model.offer_sounds(mut m: Model, json: [u8]) -> bool {
         m.notice = if offer.bad == 0 { "There are no sounds in ${offer.name}." } else { "The sounds in ${offer.name} cannot be read. The file is damaged, or made by a different version of Bloodline." }
         return false
     }
+    for pair in file.matches { offer.matches.insert(pair.incoming, pair.stored) }
     m.show_offer(offer)
     true
 }
@@ -88,12 +92,11 @@ fn Model.show_offer(mut m: Model, move offer: SoundOffer) {
     // Combine repeated rows of the file before comparing their details with the library.
     let within: Map<u32, u32> = Map.new()
     for x in theirs.samples { within.insert(x.id, x.id) }
-    for pair in file.matches { offer.matches.insert(pair.incoming, pair.stored) }
-    offer.rows.clear()
-    for s in theirs.sounds {
-        if offer.rows.find_index({ row => same_sound(theirs, row.sound, theirs, s, within) }) is .Some(k) {
-            join_details(mut offer.rows[k].sound, s)
-        } else { offer.rows.push(Offered { sound: s.clone(), have: false, chosen: true }) }
+    let rows = std.mem.replace(mut offer.rows, [])
+    for next in move rows {
+        if offer.rows.find_index({ row => same_sound(theirs, row.sound, theirs, next.sound, within) }) is .Some(k) {
+            join_details(mut offer.rows[k].sound, next.sound)
+        } else { offer.rows.push(next) }
     }
     for row in mut offer.rows {
         if m.own.book.sounds.find_index({ x => same_sound(m.own.book, x, theirs, row.sound, offer.matches) }) is .Some(i) {
