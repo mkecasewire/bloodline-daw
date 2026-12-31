@@ -1468,6 +1468,21 @@ test('a clip that moves while a long song is still in pieces leaves nothing out'
   assert.deepEqual(log.reports, [])
 })
 
+test('a long song that grows while it is in pieces is heard to its new end', async () => {
+  const rows = longRows()
+  const { tracks, log, heard } = rig({ rows, recording: hour })
+  tracks.sync()
+  tracks.use(slowCompanion(), list)
+  await until(() => log.sounds.has(9))
+  rows[0].words = input(7, LONG)
+  rows[0].words[28] = 15
+  for (const row of rows) row.end = LONG + 15
+  tracks.sync()
+  await tracks.settled()
+  close(heard(5)[74 * RATE + 7], hour[59 * RATE + 7])
+  for (const id of [5, 9]) assert.ok(log.sounds.get(id)[1] >= LONG + 15, `${id} ends after ${log.sounds.get(id)[1]} s`)
+})
+
 test('moving a late clip keeps the earlier sound, even with a slow answer, and matches a full mix', async () => {
   const row = { device: 5, words: input(7, 2), end: 24 }
   row.words[28] = 20

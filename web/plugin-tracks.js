@@ -1204,6 +1204,12 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
   /** Processes what is missing of long tracks, first what is heard next. False if something changed on the way. */
   async function fill(parts) {
     const rate = audio.sampleRate()
+    for (const { sound, frames } of parts) {
+      // The song may have become longer, or an effect may ring on for longer now.
+      if (sound.seconds >= frames / rate) continue
+      sound.seconds = frames / rate
+      app.sound(sound.device, sound.id, sound.seconds)
+    }
     try {
       for (;;) {
         const at = Math.floor(heardAt() * rate)
