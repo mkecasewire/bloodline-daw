@@ -229,7 +229,7 @@ priv fn paint_echoes(mut v: ui.View<Msg>, m: Model, x: session.Device, there: [u
         // Up is to the right.
         let y = std.f64.round(if lane == 1 { h / 2.0 * (1.0 - value / 100.0) } else { h * (1.0 - value / 100.0) })
         let foot = if lane == 1 { h / 2.0 } else { h }
-        block(mut v, left, top + std.f64.min(std.f64.min(y, foot), h - 3.0), TAPS_BAR, std.f64.max(3.0, std.f64.abs(y - foot)), rgb(ink))
+        moved_bar(mut v, left, top + std.f64.min(std.f64.min(y, foot), h - 3.0), TAPS_BAR, std.f64.max(3.0, std.f64.abs(y - foot)), ink)
     }
 }
 
