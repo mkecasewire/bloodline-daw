@@ -1,0 +1,71 @@
+/// What the buttons in the title of an instrument or effect do, with the keys that a person has for them.
+namespace app;
+
+/// The buttons in that row. Add and the band buttons, which are elsewhere too, are topics of their own.
+@derive(Copy, Eq)
+pub enum TitleButton {
+    // Of instruments.
+    Kind, Switch, Sound, EarlierSound, NextSound, BetweenSounds, Original, RemoveInstrument
+    SoundFile, Zones, SaveSfz, Style, BassSettings, BassSteps
+    MidiOutput, Program, Controllers, EndNotes
+    // Of effects.
+    Chains, EffectSound, Sidechain, BeforeOrAfter, NotesFrom, HoldNotes, SongKey, EightBands, ResetBand
+    KeepLevel, Recording, Capture, LearnNoise, KeepLoop, RedoLayer, KeepLayers, TuneBoom, SpreadNotes
+}
+
+// What a button does, and the name of the command that does the same, or nothing.
+priv fn title_words(button: TitleButton) -> (str, str) {
+    match button {
+        .Kind => ("Chooses another instrument for this track. The notes stay, but the settings of this one are lost.", "")
+        .Switch => ("Turns this off and on again, with its settings kept. Use it to hear what it adds to the song.", "")
+        .Sound => ("Opens the sounds of this instrument, and your own. Choose one that comes close, then turn one knob at a time.", "Find a sound…")
+        .EarlierSound => ("Takes the sound before this one. Go through them while the song plays, to hear which one fits.", "")
+        .NextSound => ("Takes the sound after this one. Go through them while the song plays, to hear which one fits.", "")
+        .BetweenSounds => ("Makes a new sound that lies between two others. Start in the middle and move towards the one you like more.", "Between two sounds…")
+        .Original => ("Goes back to the plugin that was missing when the song was opened. It has to be installed by now.", "")
+        .RemoveInstrument => ("Takes the instrument off the track, which is silent then. The notes stay, and Undo brings it back.", "")
+        .SoundFile => ("Opens a file of recorded sounds, SF2 or SFZ, such as a piano or an orchestra. Many are free to download.", "Open a Decent Sampler instrument…")
+        .Zones => ("Shows which recording plays on which keys and how hard they are played, so that you can change it.", "Zones of the instrument…")
+        .SaveSfz => ("Saves the instrument with its recordings as an SFZ file, to play it in other programs.", "Save the instrument as SFZ…")
+        .Style => ("Chooses how the notes are played, such as long or short. Start with the first one.", "")
+        .BassSettings => ("Shows the knobs of the bass. Start with a sound, then turn how bright it is.", "")
+        .BassSteps => ("Shows the bass line step by step, to write notes, accents and slides. Start with a few notes on one key.", "")
+        .MidiOutput => ("Chooses the connection that your synth listens to. Without one it gets no notes.", "")
+        .Program => ("Chooses the sound of your synth by its number. The song remembers it and sends it before it plays.", "Programs of the hardware synth…")
+        .Controllers => ("Gives the knobs below the names that they have on your synth.", "")
+        .EndNotes => ("Ends every note on the synth. Use it if one goes on although no key is held.", "")
+        .Chains => ("Keeps all effects of this track under a name, or puts on a chain that is ready or that you kept.", "")
+        .EffectSound => ("Opens settings that are ready to use, and your own. Choose one that comes close, then turn one knob at a time.", "")
+        .Sidechain => ("Chooses another track that this effect listens to. Take the kick, for example, to make room for it in the bass.", "Sidechain: listen to another track…")
+        .BeforeOrAfter => ("Whether the effect hears the other track before or after the effects there. Before stays the same whatever you change on them.", "")
+        .NotesFrom => ("Chooses a track with notes, or the chords of the song, to play this effect. Without it the settings decide.", "Notes from: play this effect with a track or the chords…")
+        .HoldNotes => ("On, the last notes go on where the track has none. Off, the settings of the effect take over there.", "")
+        .SongKey => ("Sets the notes of this effect to the key of the song, so that it sounds right with the rest.", "")
+        .EightBands => ("Gives you eight bands instead of these. It sounds the same until you change something.", "Turn into Equaliser 8")
+        .ResetBand => ("Puts this band back to where it started. The other bands stay as they are.", "")
+        .KeepLevel => ("On, more branches do not make the sound louder. Leave it on to compare fairly.", "")
+        .Recording => ("Chooses a recording of a room, such as a hand clap in a church, and lets the track sound as if it were there.", "")
+        .Capture => ("Opens a file with the sound of a real amplifier. Many are free to download; the files end in .nam.", "")
+        .LearnNoise => ("Listens for a second to learn what the noise is. Play a place where nobody speaks or plays, then press it.", "Learn the noise with the open Noise remover")
+        .KeepLoop => ("Puts what the looper plays on a track of its own. Until then the loop is not part of the song.", "Looper: keep as a clip")
+        .RedoLayer => ("Brings back the layer that Undo took away last. Use both to hear the loop with and without it.", "Looper: redo the last layer")
+        .KeepLayers => ("Puts the recording and every layer on tracks of their own, below each other, to change one without the rest.", "Looper: keep the layers")
+        .TuneBoom => ("Moves the deep tone to the closest first note of the key of the song, so that it agrees with the bass.", "Tune Boom to the key of the song")
+        .SpreadNotes => ("Spreads the notes as evenly as they fit, which gives many well-known rhythms. Try 3 or 5 notes in 8 steps.", "")
+    }
+}
+
+/// What a button in the title does, with its keys now if it has any.
+pub fn title_text(m: Model, button: TitleButton) -> str {
+    let (text, command) = title_words(button)
+    let keys = m.keys_named(command)
+    if keys.is_empty() { text } else { "$text Key: $keys." }
+}
+
+/// Explains the button of the title just drawn. `flags` and `value` are what `describe` says of it anyway.
+pub fn teach_title(mut v: ui.View<Msg>, m: Model, button: TitleButton, flags: u8, value: str) { teach(mut v, m, .Title { button }, flags, value) }
+
+/// A `value_button` of the title that is explained.
+pub fn title_button(mut v: ui.View<Msg>, m: Model, button: TitleButton, key: str, label: str, text: str, look: Look, w: f64, h: f64, font: ui.Font, move msg: Msg) {
+    value_button_with(mut v, key, label, text, look, w, h, font, move msg) { mut v => teach_title(mut v, m, button, 0, text) }
+}

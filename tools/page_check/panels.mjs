@@ -57,6 +57,13 @@ const settingsFile = `(async () => {
   dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }))
 })()`
 
+// A REAPER project with single notes that bend, without a word how far.
+const bendsProject = `(() => {
+  const dt = new DataTransfer()
+  dt.items.add(new File(['<REAPER_PROJECT 0.1 "7.0" 0\\nTEMPO 60 4 4\\n<TRACK\\n<ITEM\\nLENGTH 1\\n<SOURCE MIDI\\nHASDATA 1 960 QN\\nE 0 91 3c 64\\nE 0 92 40 64\\nE 0 e1 00 40\\nE 480 e2 00 50\\nE 480 81 3c 00\\nE 0 82 40 00\\nE 0 b0 7b 00\\n>\\n>\\n>\\n>'], 'Bends.rpp'))
+  dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }))
+})()`
+
 // The tracks of a friend with parts, lyrics and a chord, dropped on the page.
 const friendsTracks = `(async () => {
   const { pack, TRACKS_ENTRY } = await import('./bundle.js')
@@ -336,7 +343,8 @@ export const PANELS = [
   panel('programs of a hardware synth', notes, 'Use instrument: Hardware synth', 'Programs of the hardware synth…'),
   ...['Synth', 'Sampler', 'Drum machine', 'FM synth', 'Wavetable', 'Organ', 'Electric piano', 'Strings', 'Granular', 'Voices', 'Winds and brass', 'Bass line', 'Drum synth', 'Phase synth', 'Chip', 'Accordion', 'Harmonics', 'Transitions', 'Struck', 'Drone', 'Kick maker', 'Acoustic drums', 'Bloodsynth', 'Drip Synth', 'Six operators', 'Four sounds', 'Piano', 'Strummed guitar', 'Hardware synth'].map(instrument),
   { name: 'instrument Bloodsynth, brass and voices', open: [...instrument('Bloodsynth').open, { click: 'Brass and voices' }] },
-  { name: 'instrument Drip Synth, sounds', open: [...instrument('Drip Synth').open, { click: 'Sound' }, { click: 'Wave' }] },
+  { name: 'instrument Drip Synth, a kit', open: [...instrument('Drip Synth').open, { click: 'Drums', about: 'Group' }, { click: 'Kit dusty crate' }], after: [undo] },
+  ...['2', '3'].map((page) => ({ name: `instrument Drip Synth, page ${page}`, open: [...instrument('Drip Synth').open, ...Array(page - 1).fill({ maybe: 'More' })] })),
   { name: 'instrument Six operators, voices of a file', open: [...instrument('Six operators').open, { run: voices }, { click: 'Open a .syx file…' }] },
   { name: 'instrument Six operators, algorithms', open: [...instrument('Six operators').open, { click: 'Algorithm 6' }] },
   { name: 'instrument Kick maker, level', open: [...instrument('Kick maker').open, { click: 'Level curve' }] },
@@ -357,6 +365,7 @@ export const PANELS = [
   { name: 'effect Which notes', open: [notes, 'Add effect on notes: Which notes'], after: [undo] },
   { name: 'tune drums', open: [notes, 'Use instrument: Drum machine', 'Key of the song…', { click: 'Use C major' }, { press: 'Escape' }, 'Tune the drums to the song…', { click: 'After' }], after: [undo, undo] },
   panel('sampled copy', notes, 'Make a sampled copy of the instrument…'),
+  { name: 'REAPER project with bends', open: [{ run: bendsProject }, shows('Bend by 2 semitones')], after: [] },
   { name: 'MPC program', open: [{ drop: fileURLToPath(new URL('../fuzz/sample.xpm', import.meta.url)) }], after: [] },
   { name: 'tune in ABC notation', open: [{ drop: fileURLToPath(new URL('../fuzz/sample.abc', import.meta.url)) }, { click: 'The Lantern Jig' }], after: [] },
   { name: 'tunes in ABC notation', open: [{ drop: fileURLToPath(new URL('../fuzz/sample.abc', import.meta.url)) }], after: [] },

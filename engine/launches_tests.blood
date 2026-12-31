@@ -748,3 +748,52 @@ test "a new recording of another length holds from the next round, and the old o
     let (l, _) = render(mut e, 100, 128)
     assert all_near(l[24..], -0.5) && near(state(e, 0)[1].to_f32(), 1100.0 / 3000.0)
 }
+
+// A cell of 45 seconds without a clip of the song beside it.
+priv fn long_cell(sample: f64, frames: f64, material: f64) -> Vec<f64> {
+    let words = with_cells(plan([1.0], []), [cell(0.0, 10.0, 20.0, sample, frames)])
+    words[13] = material
+    words
+}
+
+test "a recording that a cell plays to the end of a long round is kept for that long, also after an edit, and then goes" {
+    let e = open()
+    add_constant(mut e, 3, 360000, 0.5)
+    assert e.set_plan(long_cell(3.0, 360000.0, 1.0)) == PLAN_OK
+    let _ = send(mut e, 1, GO, 20, 0)
+    let _ = render(mut e, 100, 128)
+    // The new one is shorter, so the old one finishes its round.
+    add_constant(mut e, 7, 4000, -0.5)
+    assert e.set_plan(long_cell(7.0, 4000.0, 2.0)) == PLAN_OK
+    let _ = render(mut e, 40 * 8000, 4096)
+    assert !e.release_sample(3)
+    assert e.set_plan(long_cell(7.0, 4000.0, 3.0)) == PLAN_OK
+    let (l, _) = render(mut e, 1000, 128)
+    assert all_near(l, 0.5) && !e.release_sample(3)
+    // Written again after an undo, it does not stop meanwhile.
+    assert e.begin_sample(3, 1, 360000)
+    let (l, _) = render(mut e, 1000, 128)
+    assert all_near(l, 0.5)
+    let (l, _) = render(mut e, 41000, 4096)
+    assert near(l[40999], -0.5) && e.release_sample(3) && !e.drop_sample(3)
+    let (l, _) = render(mut e, 1000, 128)
+    assert all_near(l[..900], -0.5)
+}
+
+test "a cell and a clip that are deleted while they play keep their recordings through their fades" {
+    for live in [true, false] {
+        let e = stage_engine(stage())
+        assert e.play(0.0)
+        if live { let _ = send(mut e, 1, ROW, 10, 0) }
+        let _ = render(mut e, 1000, 128)
+        let gone: u32 = if live { 3 } else { 1 }
+        let words = plan([1.0, 2.0], if live { [clip(0.0, 1.0, 0.0, 0.0, 64000.0)] } else { [clip(1.0, 2.0, 0.0, 0.0, 64000.0)] })
+        words[13] = 2.0
+        assert e.set_plan(words) == PLAN_OK && !e.release_sample(gone)
+        let (l, _) = render(mut e, 1, 1)
+        assert !e.release_sample(gone)
+        let (more, _) = render(mut e, 300, 128)
+        assert (more[0] - l[0]).abs() < 0.1 && largest_step(more) < 0.1
+        assert e.release_sample(gone) && !e.drop_sample(gone)
+    }
+}

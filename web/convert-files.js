@@ -11,6 +11,7 @@ import { readTags } from './tags.js'
 import { alloc, instantiate, lend, pull } from './wasm.js'
 import { aiffPlace, broadcast, toAiff, wavPlace } from './wav-place.js'
 import { encodeFlac, encodeWav, exportFilename, measureAudio, rateOf, resampleMix, scaleMix } from './wav.js'
+import { fetchPart, workerFault } from './late.js'
 
 // Below this the meter has heard nothing: silence, or less than the 400 ms that it needs.
 const UNHEARD = -70
@@ -229,7 +230,8 @@ function inWorker(job, transfer, signal) {
     stop = () => reject(signal.reason)
     signal.addEventListener('abort', stop)
     worker.onmessage = ({ data }) => data.error ? reject(Error(data.error)) : resolve(data)
-    worker.onerror = worker.onmessageerror = () => reject(Error('a background task failed'))
+    worker.onerror = (event) => reject(Error(workerFault(event)))
+    worker.onmessageerror = () => reject(Error('a background task failed'))
     worker.postMessage(job, transfer)
   }).finally(() => {
     signal.removeEventListener('abort', stop)
@@ -341,7 +343,7 @@ export const convertApp = (ui) => ({
 })
 
 async function fetchMaster() {
-  const response = await fetch(new URL('./master.wasm', import.meta.url))
+  const response = await fetchPart(new URL('./master.wasm', import.meta.url))
   if (!response.ok) throw Error(`master.wasm could not be loaded (${response.status})`)
   return response.arrayBuffer()
 }

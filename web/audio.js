@@ -7,6 +7,7 @@ import { evenPreviews } from './to-ears.js'
 import { createUploads } from './uploads.js'
 import { breathe, chunks, mixPlan, planMaterial, planPlaces, planSamples, samplesSoon, wholePlan } from './wasm.js'
 import { encodeWav, monoFiles, renderMix } from './wav.js'
+import { arrive, fetchPart, workerFault } from './late.js'
 
 // Samples read and decoded at the same time, as many as there are workers for it.
 const READERS = Math.min(4, Math.max(1, globalThis.navigator?.hardwareConcurrency || 4))
@@ -19,6 +20,8 @@ const MIXED_BY_BROWSER = [4, 6]
 export const LAUNCHES = { go: 0, row: 1, stop: 2, back: 3, stopAll: 4, backAll: 5, cancel: 6 }
 // Frames of a loop that the audio thread hands over at once.
 const LOOP_PART = 8192
+// Parts of a loop with all its layers that the audio thread copies at once.
+const LAYER_PARTS = 4
 export const LAUNCH_GRIDS = { now: 0, beat: 1, bar: 2 }
 // What the person reads when the computer is too slow, by what gave way.
 export const SHED = {
@@ -36,7 +39,7 @@ const NO_ENGINE = { code: 1, frame: -1, beat: 0 }
 let engineBytes
 /** The bytes of engine.wasm, fetched once. */
 export function loadEngine() {
-  engineBytes ??= fetch(new URL('./engine.wasm', import.meta.url)).then((response) => {
+  engineBytes ??= fetchPart(new URL('./engine.wasm', import.meta.url)).then((response) => {
     if (!response.ok) throw Error(`The audio engine could not be loaded (HTTP ${response.status})`)
     return response.arrayBuffer()
   })
@@ -57,7 +60,7 @@ async function decodeWithWorker(job, rate) {
   try {
     result = await new Promise((resolve, reject) => {
       worker.onmessageerror = () => reject(Error('a background task failed'))
-      worker.onerror = (event) => reject(Error(event.message?.replace(/^Uncaught Error: /, '') || 'a background task failed'))
+      worker.onerror = (event) => reject(Error(workerFault(event)))
       worker.onmessage = ({ data }) => resolve(data)
       worker.postMessage({ ...job, wasm, rate })
     })
@@ -317,7 +320,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     if (!target.audioWorklet) throw Error('Audio needs a secure address: use https or localhost')
     const parts = Promise.all([
       loadEngine(),
-      target.audioWorklet.addModule(new URL('./worklet.js', import.meta.url)),
+      arrive(() => target.audioWorklet.addModule(new URL('./worklet.js', import.meta.url))),
     ])
     // Whatever becomes of an output that was replaced meanwhile, the new one counts.
     const [wasm] = await parts.catch((error) => {
@@ -518,6 +521,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     if (waitForRooms) soon.then(() => target.postMessage({ type: 'roomsReady', serial }))
   }
 
+  /** The audio thread keeps what still sounds with it until that ends. */
   function drop(id) {
     if (uploads.drop(id) && port && !failed) port.postMessage({ type: 'drop', id })
   }
@@ -795,6 +799,33 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
       return { rate: context.sampleRate, channels }
     },
 
+    /** What a looper has as `read` of web/loop-layers.js, all its parts together, with `rate`. Null if there is nothing or it changed meanwhile. */
+    async readLayers(device) {
+      await open()
+      resume()
+      if (failed) return null
+      const from = port
+      let all = null
+      for (let at = 0; !all || at * 1024 < all.frames; at += LAYER_PARTS) {
+        const id = ++loopParts
+        const { read } = await new Promise((resolve) => {
+          loops.set(id, resolve)
+          port.postMessage({ type: 'readLayers', id, device, from: at, count: LAYER_PARTS })
+        })
+        if (!read || port !== from || (all && (all.edits !== read.edits || all.half !== read.half || all.backwards !== read.backwards))) return null
+        if (all) all.parts.push(...read.parts)
+        else all = read
+      }
+      return { ...all, rate: context.sampleRate }
+    },
+
+    /** Presses a looper past its settings; see `bl_loop_press`. */
+    pressLoop(device, which) {
+      open()
+        .then(() => (resume(), port?.postMessage({ type: 'pressLoop', device, which })))
+        .catch((error) => report(error.message))
+    },
+
     /** Include the engine's current load in the usual meter reports. */
     showLoad(on) {
       showLoad = on
@@ -874,7 +905,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
 
     /** Forgets every sample, for a new project. */
     dropSamples() {
-      for (const id of uploads.ids()) port.postMessage({ type: 'drop', id })
+      for (const id of uploads.ids()) port.postMessage({ type: 'drop', id, now: true })
       uploads.clear()
     },
 
@@ -898,9 +929,9 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
       const kind = await sniffFormat(file)
       if (kind && typeof Worker !== 'undefined') {
         const rate = ensureContext().sampleRate
-        const result = await decodeWithWorker({ file }, rate).catch(() => ({ ok: false }))
+        const result = await decodeWithWorker({ file }, rate).catch((error) => ({ ok: false, fault: error.message }))
         if (result?.ok) return result.sample
-        if (kind === 'aiff') throw Error('it could not be read as AIFF')
+        if (kind === 'aiff') throw Error(result.fault ?? 'it could not be read as AIFF')
       }
       const channels = []
       let rate

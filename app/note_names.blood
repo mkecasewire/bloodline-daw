@@ -86,6 +86,25 @@ pub fn NoteNames.parse_pitch(x: NoteNames, text: str) -> Option<i32> {
     if pitch >= 0 && pitch < PITCHES { .Some(pitch) } else { .None }
 }
 
+/// A text in which the usual names of keys, such as E1, become those that are shown. A letter without an octave is only a note
+/// after the word "note": others are names of tones, waves and vowels.
+pub fn NoteNames.in_text(x: NoteNames, text: str) -> str {
+    let out: Vec<str> = []
+    let usual = NoteNames {}
+    let last = ""
+    for word in text.split(" ") {
+        let end = word.len()
+        while end > 0 && (word.byte(end - 1) == 46 || word.byte(end - 1) == 44) { end -= 1 }
+        let name = word[0..end].clone()
+        let letter = end > 0 && word.byte(0) >= 65 && word.byte(0) <= 71
+        let shown = if letter && end == 1 && last == "note" { x.shown(name) }
+            else if letter && usual.parse_pitch(name) is .Some(p) { x.pitch(p) } else { name }
+        out.push("$shown${word[end..]}")
+        last = word.clone()
+    }
+    std.text.join(out, " ")
+}
+
 /// The number that the host keeps: three middle Cs for each way.
 pub fn NoteNames.code(x: NoteNames) -> u32 {
     let way: u32 = match x.way { .Letters => 0, .German => 1, .Syllables => 2 }
