@@ -16,6 +16,8 @@ pub enum InstrumentMsg {
     Reveal
     /// A source of the wavetable that begins to move a setting.
     Connect { from: u32, to: u32 }
+    /// For the drawn kit of the acoustic drums.
+    Kit { msg: KitMsg }
 }
 
 /// Choices for the current track.
@@ -85,6 +87,7 @@ priv fn instrument_command(mut m: Model, msg: InstrumentMsg) {
         .Assign { sample } => if m.dock is .Some(d) { let _ = assign_sample(mut m, d, sample) }
         .Reveal => reveal_sample(mut m)
         .Connect { from, to } => m.connect_wave(from, to)
+        .Kit { msg: asked } => m.on_kit_msg(asked)
     }
 }
 
@@ -337,6 +340,7 @@ priv fn draw_instrument(mut v: ui.View<Msg>, m: Model, d: Dock) {
     // Sections break into pages of their own.
     let pages = if x.kind == catalog.STRINGS { m.section_count(strings_sections()) } else if x.kind == catalog.CHOIR { m.section_count(choir_sections()) } else if x.kind == catalog.WINDS { m.section_count(winds_sections()) } else if x.kind == catalog.SYNTH { m.synth_page_count() } else if x.kind == catalog.WAVETABLE { m.section_count(wave_sections()) } else if x.kind == catalog.FM { m.section_count(m.fm_sections(d, x)) } else if x.kind == catalog.DRUMS { 1 } else { rows_of(total, page_size(m, x.kind)) }
     if has_sample_view(x.kind) { pages = m.sample_pages(x.kind) }
+    if x.kind == catalog.ACOUSTIC_KIT { pages = m.kit_pages(d) }
     let page = std.num.min(d.page.to_u64(), pages - 1)
     v.row("title", ui.Box { h: px(TITLE_H), align: .Center, gap: 6.0, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
         button(mut v, "kind", catalog.kind_name(x.kind) ?? "", .Field, 116.0, 23.0, false, Msg.Open { menu: .Instrument { menu: .Kinds } })
@@ -349,6 +353,7 @@ priv fn draw_instrument(mut v: ui.View<Msg>, m: Model, d: Dock) {
         if pages > 1 { setting_pages(mut v, page, pages) }
     }
     if x.kind == catalog.SYNTH { draw_synth(mut v, m, d, x); return }
+    if x.kind == catalog.ACOUSTIC_KIT { draw_acoustic_kit(mut v, m, d, x); return }
     if x.kind == catalog.WAVETABLE { draw_wavetable(mut v, m, d, m.heard(x)); return }
     if x.kind == catalog.ACID && d.page == BASS_STEPS_PAGE { draw_bass_steps(mut v, m, d, x); return }
     if has_sample_view(x.kind) { draw_sample_view(mut v, m, d, x); return }

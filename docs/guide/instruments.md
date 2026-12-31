@@ -428,15 +428,21 @@ The pitch and modulation wheels bend the drums. Pressure and the tuning of the s
 recordings, and it plays the same keys as the drum machine. Start from one of its 18 sounds, such as **Small jazz kit**,
 **Brushes** or **Big rock**.
 
+The panel shows the kit from above, as the drummer sees it. Click a drum or a cymbal to hear it and to choose it: its **Tuning**,
+**Length** and **Level** stand beside the kit. Where you click matters, as with a stick: near the edge of the snare is its rim, and the
+middle of the ride its bell. The buttons below the knobs play the same, and some more, such as **Foot** for the hat. The pieces light
+up while the song plays. The three toms share their settings, and so do the two crashes.
+
 - **Played with** chooses sticks, brushes or mallets.
 - **Close** is the microphones at each drum, **Above** the pair over the kit, and **Room** what the walls send back. Turn **Close** down
-  and the others up to move away from the drums. **Distance** moves the pair further from the kit, and **Room length** makes the room larger.
+  and the others up to move away from the drums. **Distance** moves the pair further from the kit, and **Length**
+  makes the room larger. You can also drag the microphones and the corner of the room in the drawing.
 - **Size** makes all drums larger and lower. **Tuning** moves the whole kit, and **Damping** is a cloth on the skins.
 - **Variation** sets how much one hit differs from the next. At 0 every hit lands on the same spot.
-- **Snare wires** is the rattle of the snare, and **Snare buzz** how much of it answers the kick and the toms.
-- **Hat opening** is how far the open hat opens. A closed hat or the foot ends it.
+- Choose the snare for its **Wires**, the rattle, and **Buzz from others**, how much of it answers the kick and the toms.
+- Choose the hat for how far the open hat opens. A closed hat or the foot ends it.
 
-The next page has **tuning**, **length** and **level** of each drum. A harder hit is brighter as well as louder. Each tom has two keys: the
+A harder hit is brighter as well as louder. Each tom has two keys: the
 upper one is struck nearer to the edge. Keys outside those of the drum machine add a second kick (35), a second crash (57), a
 short and a dark one (55 and 52), the bell of the ride (53) and its edge (59). The pitch and modulation wheels bend the drums. Pressure
 and the tuning of the song leave them alone.

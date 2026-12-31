@@ -8,6 +8,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 
 ## 31 December 2026
 
+- **Click the drums themselves.** Acoustic drums shows its kit from above: click a drum or a cymbal to hear and tune it, and
+  watch the pieces light up. Three faders mix the microphones beside a drawing of the room. Read more in [Instruments](instruments.md).
 - **Find your own sounds by star, group or search words.** Open [My sounds…](app), pick a sound and
   choose **Rename** to add details. Drag a sound from the Sounds list to a track or launcher column.
   [Save your own sounds](sound.md)
