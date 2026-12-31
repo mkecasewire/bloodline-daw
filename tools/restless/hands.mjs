@@ -3,7 +3,9 @@ import { readFileSync } from 'node:fs'
 import { readFile, rename, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
+import { fileURLToPath } from 'node:url'
 import { open } from '../browser.mjs'
+import { writeLiveSong } from '../live_song.mjs'
 
 const PROBE = readFileSync(new URL('probe.js', import.meta.url), 'utf8')
 export const ALT = 1
@@ -11,7 +13,11 @@ export const CTRL = 2
 export const SHIFT = 8
 export const SIZE = { w: 1440, h: 900 }
 const LANES = { x: 208, y: 98, row: 66 }
-const [PLAY, PAUSE, SEARCH] = ['Play (Space)', 'Pause (Space)', 'Find a command, track, clip or audio file']
+const SEARCH = 'Find a command, track, clip or audio file'
+// The robot may have chosen another language.
+const WORDS = ['i18n', 'i18n_nl'].map((file) => readFileSync(new URL(`../../app/${file}.blood`, import.meta.url), 'utf8')).join('')
+const inAll = (key) => [...WORDS.matchAll(new RegExp(`"${key}" => \\.Some\\("([^"]+)"`, 'g'))].map(([, word]) => word + ' (Space)')
+const [PLAY, PAUSE] = ['bar.play', 'bar.pause'].map(inAll)
 const CODES = { Home: 36, End: 35, PageUp: 33, PageDown: 34, Delete: 46, F2: 113, F10: 121 }
 // What the app rightly says in words: a refused file, a silent test microphone, a program that is not there.
 const EXPECTED_ERRORS = /ERR_CONNECTION_REFUSED|WebSocket connection to 'ws:\/\/(127\.0\.0\.1|localhost)|Permissions? policy|AudioContext was not allowed/
@@ -44,6 +50,7 @@ export async function hands(address) {
     '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', '--autoplay-policy=no-user-gesture-required',
   ])
   const files = { 'tone.wav': join(page.profile, 'tone.wav'), 'notes.mid': join(page.profile, 'notes.mid'), 'damaged.bloodline': join(page.profile, 'damaged.bloodline') }
+  files['Harbour Project'] = await writeLiveSong(page.profile)
   await writeFile(files['tone.wav'], wav())
   await writeFile(files['notes.mid'], MIDI)
   await writeFile(files['damaged.bloodline'], 'PK\x03\x04 not really')
@@ -112,7 +119,9 @@ export async function hands(address) {
   }
 
   async function drop(name, at) {
-    const data = { items: [], files: [files[name]], dragOperationsMask: 1 }
+    // A name with a folder is a file of the repository, such as a kept song of an old version.
+    const file = files[name] ?? fileURLToPath(new URL('../../' + name, import.meta.url))
+    const data = { items: [], files: [file], dragOperationsMask: 1 }
     for (const type of ['dragEnter', 'dragOver', 'drop']) await page.send('Input.dispatchDragEvent', { type, x: at.x, y: at.y, data })
     await delay(150)
   }
@@ -166,7 +175,7 @@ export async function hands(address) {
 
   // The field may stick out of a small window, so what matters is that it takes the typing.
   const searching = (yes) => until(async () => ((await ask('look')).focus === SEARCH) === yes, 6000)
-  const shows = (name) => until(async () => (await ask('controls')).some((c) => c.name === name), 6000)
+  const shows = (names) => until(async () => (await ask('controls')).some((c) => names.includes(c.name)), 6000)
 
   async function stuck(verb) {
     const { focus, status, notice } = await ask('look')
@@ -179,14 +188,14 @@ export async function hands(address) {
     if (!(await searching(true))) throw new Fault('Ctrl+K does not open the search any more')
     await press('Escape')
     if (!(await searching(false))) throw new Fault('Escape does not close the search any more')
-    if ((await ask('controls')).some((c) => c.name === PAUSE)) await press(' ')
+    if ((await ask('controls')).some((c) => PAUSE.includes(c.name))) await press(' ')
     if (!(await shows(PLAY))) await stuck('stop')
-    for (const [name, verb] of [[PAUSE, 'play'], [PLAY, 'stop']]) {
+    for (const [names, verb] of [[PAUSE, 'play'], [PLAY, 'stop']]) {
       await press(' ')
-      if (await shows(name)) continue
+      if (await shows(names)) continue
       // On a busy computer the button may lag behind the sound, and the key then did the opposite.
       await press(' ')
-      if (!(await shows(name))) await stuck(verb)
+      if (!(await shows(names))) await stuck(verb)
       said.set(`The song did not ${verb} until the second press`, 1)
     }
   }

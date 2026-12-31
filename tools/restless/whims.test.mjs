@@ -24,3 +24,9 @@ test('the middle of a note clip stays under the pointer at changing tempos', () 
   const spot = robot.spot({ song: { project }, view: [48, 0, 0], size: { w: 1280, h: 720 }, lanes: { x: 208, y: 98, row: 66 } })
   assert.deepEqual(spot, { x: 352, y: 105 })
 })
+
+test('half of the runs begin with a song that is there already', () => {
+  const opening = (which) => new Whims({ chance: () => true, pick: (list) => list[which < 0 ? list.length - 1 : 0] }).opening()
+  assert.match(opening(0)[0].file, /^tools\/old_songs\/\d+\.bloodline$/)
+  assert.equal(opening(-1)[0].file, 'Harbour Project')
+})

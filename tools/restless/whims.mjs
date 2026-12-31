@@ -1,5 +1,5 @@
 // Chooses what the robot does next. It prefers what the screen offers, above all what has just appeared.
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { ALT, CTRL, SHIFT, SIZE } from './hands.mjs'
 
 // Names are read where they are written, so that new ones take part at once.
@@ -10,7 +10,13 @@ const COMMANDS = [
   ...names('app/line_keys.blood', /(?:point|bend_key)\("([^"]+)"/g, 'Point: '),
   ...names('app/lane_range.blood', /on_range\("([^"]+)"/g, 'Automation: '),
   ...names('app/first_steps.blood', /^ +\"(?:beat|sound|melody|mix)\" => \"([^"]+)\"/gm, 'First steps: '),
+  ...names('app/lane_range.blood', /\("([^"]+)", \.(?:RampUp|RampDown|Sine|Triangle|Steps)\)/g, 'Automation shape: '),
+  ...['Bars', 'Time', 'Both'].map((name) => 'Ruler: ' + name),
+  ...['Adaptive', 'Bar', '1/2', '1/4', '1/8', '1/16', 'Off'].map((name) => 'Grid: ' + name),
+  ...['3/4', '4/4', '7/8', '12/8'].map((name) => 'Time signature: ' + name),
 ]
+// Songs that use what a robot seldom makes by itself: macros, cells with rules, tunings, layers, bent notes.
+const OLD_SONGS = readdirSync(new URL('../old_songs', import.meta.url)).filter((name) => name.endsWith('.bloodline')).map((name) => 'tools/old_songs/' + name)
 
 // Follow the same three lists as track_commands. Guessing the prefix used to ask for
 // instruments as effects and never tried a note effect with the right command.
@@ -49,9 +55,10 @@ export class Whims {
     this.seen = new Set()
   }
 
-  /** What a run begins with: an empty song, the demo song, or some tracks. */
+  /** What a run begins with: an empty song, the demo song, a kept song, a template, an Ableton set, or some tracks. */
   opening() {
     const { random: r } = this
+    if (r.chance(0.5)) return this.whole()
     const demo = [{ do: 'find', name: 'Load the demo song' }, { do: 'wait', ms: 20000, tracks: 4 }]
     return r.pick([
       [],
@@ -64,6 +71,17 @@ export class Whims {
       [{ do: 'drop', file: 'tone.wav', x: 500, y: 200 }, { do: 'drop', file: 'notes.mid', x: 700, y: 200 }],
       [{ do: 'find', name: 'Add instrument track' }, { do: 'click', x: 260, y: 140, count: 2 }],
     ])
+  }
+
+  /** A song that is there already. */
+  whole() {
+    const { random: r } = this
+    const there = { do: 'wait', ms: 8000, tracks: 1 }
+    return r.pick([
+      () => [{ do: 'drop', file: r.pick(OLD_SONGS), x: 500, y: 300 }, there],
+      () => [{ do: 'find', name: 'New from template…' }, { do: 'click', on: r.pick(['Beat', 'Song', 'Voice', 'Loops']) + ' template' }, there],
+      () => [{ do: 'drop', file: 'Harbour Project', x: 500, y: 300 }, { do: 'wait', ms: 3000 }, { do: 'click', on: 'Import' }, { do: 'wait', ms: 20000, tracks: 4 }],
+    ].flatMap((make, i) => Array(i ? 1 : 3).fill(make)))()
   }
 
   device() {
