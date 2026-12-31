@@ -136,3 +136,62 @@ test "two operators at the same pitch leave no offset, and a note that is let go
     for i in 0..ys.len() { if ys[i] != 0.0 { last = i } }
     assert ys[last].abs() < 0.001
 }
+
+// The loudest sample from `at` on, over 20 ms.
+priv fn top_at(xs: [f32], at: u64) -> f64 {
+    let top = 0.0f32
+    for x in xs[at..at + 960] { top = std.f32.max(top, x.abs()) }
+    top.to_f64()
+}
+
+priv fn db(x: f64) -> f64 { 20.0 * std.f64.log10(x) }
+
+// The depth of the tremolo in decibels and its turns in 4 s, for a depth and the sensitivity of operator 1. A square wave holds both ends,
+// so that they can be measured.
+priv fn trembles(depth: f64, sense: f64) -> (f64, u32) {
+    let s = six([(catalog.SIX_LFO, 35.0), (catalog.SIX_LFO + 1, 0.0), (catalog.SIX_LFO + 3, depth), (catalog.SIX_LFO + 4, 1.0), (catalog.SIX_LFO + 5, 3.0), (catalog.six_op(0) + 14, sense)])
+    assert s.press(81, 81.0, 0.8, false)
+    let xs = hear(mut s, 48000 * 5, 512)
+    let tops = [top_at(xs, 24000 + 480 * i) for i in 0..400u64]
+    let (low, high) = (tops[0], tops[0])
+    for x in tops { low = std.f64.min(low, x); high = std.f64.max(high, x) }
+    let turns = 0u32
+    for i in 1..tops.len() { if tops[i - 1] < (low + high) / 2.0 && tops[i] >= (low + high) / 2.0 { turns += 1 } }
+    (db(high / std.f64.max(low, 0.0000001)), turns)
+}
+
+test "tremolo has the speed and the depth of its numbers" {
+    // Speed 35 is 5.8 Hz, so 4 s hold 23.2 turns.
+    let (half, turns) = trembles(50.0, 3.0)
+    assert (half - 9.0).abs() < 0.3 && (turns == 23 || turns == 24)
+    let (whole, _) = trembles(99.0, 3.0)
+    assert whole > 60.0
+    let (weak, _) = trembles(50.0, 1.0)
+    assert weak > 0.3 && weak < half / 2.0
+    let (none, _) = trembles(99.0, 0.0)
+    assert none < 0.05
+}
+
+test "a falling pitch envelope is at its published pitch at three times" {
+    // It starts at level 99, 127/32 octaves up, and goes down to level 50 at rate 50, 41/21.3 octaves in a second.
+    let at = catalog.SIX_PITCH
+    let s = six([(at, 99.0), (at + 1, 50.0), (at + 4, 99.0), (at + 5, 50.0), (at + 6, 50.0), (at + 7, 99.0)])
+    assert s.press(45, 45.0, 0.8, false)
+    let xs = hear(mut s, 48000 * 3, 512)
+    for (seconds, octaves) in [(0.5f64, 3.0061f64), (1.5, 1.0812), (2.5, 0.0)] {
+        // The mean over 40 ms, in which it moves evenly.
+        let from = ((seconds - 0.02) * 48000.0).to_u64()
+        assert (std.f64.log2(hertz_of(xs[from..from + 1920], 48000.0) / 110.0) - octaves).abs() < 0.03
+    }
+}
+
+test "a level that falls over the keyboard is right at three keys" {
+    // At depth 50 on the straight curve an octave is four groups of keys, or 16 steps of 0.7526 dB.
+    let op = catalog.six_op(0)
+    let tops = [{
+        let s = six([(op + catalog.SIX_BREAK, 39.0), (op + catalog.SIX_BREAK + 2, 50.0), (op + catalog.SIX_BREAK + 4, 0.0)])
+        assert s.press(key, key.to_f64(), 0.8, false)
+        top_at(hear(mut s, 24000, 512), 12000)
+    } for key in [60u32, 72, 84]]
+    for i in 0..2u64 { assert (db(tops[i] / tops[i + 1]) - 12.04).abs() < 0.3 }
+}

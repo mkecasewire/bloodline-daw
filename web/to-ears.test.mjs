@@ -1,0 +1,82 @@
+// Run after `node tools/build.mjs engine`: node --test web/to-ears.test.mjs
+import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+import { test } from 'node:test'
+import { play } from './album.js'
+import { createPreview } from './preview.js'
+import { evenPreviews, toEars } from './to-ears.js'
+import { exportFiles } from './wav.js'
+
+const BANDS = [[[63, -9, 4], [140, -5, 3]], []]
+
+// Enough of an output to follow where a sound goes.
+class Node {
+  to = []
+  gain = { value: 1, setValueAtTime() {}, setTargetAtTime() {}, cancelScheduledValues() {}, linearRampToValueAtTime() {} }
+  frequency = {}
+  Q = {}
+  constructor(kind) { this.kind = kind }
+  connect(node, from = 0, at = 0) { this.to.push({ node, from, at }); return node }
+  disconnect(node) { this.to = node ? this.to.filter((way) => way.node !== node) : [] }
+  start() {}
+  stop() {}
+}
+class Output {
+  currentTime = 0
+  sampleRate = 48000
+  destination = new Node('speakers')
+  sources = []
+  createGain = () => new Node('gain')
+  createBiquadFilter = () => new Node('filter')
+  createChannelSplitter = () => new Node('split')
+  createChannelMerger = () => new Node('merge')
+  createBuffer = (count, length, rate) => ({ duration: length / rate, copyToChannel() {} })
+  createBufferSource = () => { this.sources.push(new Node('source')); return this.sources.at(-1) }
+}
+class Page extends Output {}
+const old = globalThis.AudioContext
+globalThis.AudioContext = Page
+test.after(() => (globalThis.AudioContext = old))
+
+// The filters that each way from a node to the speakers has, by the side it takes.
+function ways(node, side = 'both', filters = []) {
+  if (node.kind === 'speakers') return [[side, ...filters]]
+  return node.to.flatMap(({ node: next, from }) =>
+    ways(next, node.kind === 'split' ? from : side, node.kind === 'filter' ? [...filters, [node.frequency.value, node.gain.value, node.Q.value]] : filters))
+}
+
+test('previews and the album go through the bands of their side, also after a change and with a new output', async () => {
+  for (const context of [new Page(), new Page()]) {
+    evenPreviews(null)
+    createPreview({ context: () => context, store: {}, report() {}, onState() {} })
+    play(context, [[new Float32Array(9), new Float32Array(9)]], new AbortController().signal)
+    assert.deepEqual(ways(context.sources[0]), [['both']])
+    evenPreviews(BANDS)
+    // The old way fades out for a moment.
+    await new Promise((resolve) => setTimeout(resolve, 450))
+    assert.deepEqual(ways(context.sources[0]), [[0, ...BANDS[0]], [1]])
+    assert.equal(toEars(context), toEars(context))
+  }
+})
+
+test('an export is the same with and without the evened room', async () => {
+  evenPreviews(null)
+  const module = new WebAssembly.Module(await readFile(new URL('../dist/engine.wasm', import.meta.url)))
+  const wave = Float32Array.from({ length: 48000 }, (_, i) => 0.5 * Math.sin((2 * Math.PI * 63 * i) / 48000))
+  const plan = Float64Array.from([2, 120, 4, 1, 1, 0, 8, 1, 1, 0, 0, 0, 0, 1, 1, 1, 0, 0, 0, 0, 1, 1, 0, 1, 0, 1, 0, 1, 1, 0, 1, 1, 0, 0, 1, 0])
+  const file = async () => {
+    const { files } = await exportFiles({
+      module, plan, samples: new Map([[1, { rate: 48000, channels: [wave, wave] }]]), projectRate: 48000,
+      settings: { range: 'song', format: 'wav', bits: 24, rate: 48000 },
+    })
+    return Buffer.concat(files[0].parts)
+  }
+  const without = await file()
+  evenPreviews(BANDS)
+  assert.ok((await file()).equals(without))
+  assert.ok(without.some((x, i) => i > 100 && x))
+  // Whatever the browser renders into a file has its own end and never the way to the ears.
+  const offline = new Output()
+  assert.equal(toEars(offline), offline.destination)
+  assert.equal(offline.sources.length, 0)
+})

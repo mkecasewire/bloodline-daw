@@ -1,5 +1,7 @@
 # Put together an album
 
+[First song and guide index](README.md) · [Finish for release](finish.md) · [Export](export.md)
+
 Open the project menu and choose **Finish and share › Put together an album…**. [Put together an album…](app)
 The list, cover and WAV files stay in this browser. Nothing changes in the songs.
 
@@ -24,7 +26,7 @@ The album works through one song at a time. **Stop** cancels the whole job. The 
 ## Mix songs into a set
 
 An album keeps its songs apart. In a set for a party or a stream, each song runs into the next in time.
-Choose **Project** then **Save and send** then [Mix songs into a set…](app).
+Open the project menu and choose **Save and send**, then [Mix songs into a set…](app).
 
 1. Choose a saved song and **Add song**, or use **Add files** for finished WAV, FLAC or MP3 files. For a file, Bloodline
    finds the tempo, the key and the first bar. Correct **Tempo** and **First bar (s)** if the join sounds out of step.

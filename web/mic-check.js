@@ -1,5 +1,6 @@
 // The recorder plays three quiet sweeps in the first two seconds. Measure the room after their echoes have died away.
 import { findDelay } from './recorder.js'
+import { toEars } from './to-ears.js'
 
 // Power at one frequency over one second (Goertzel).
 function tone(data, hz) {
@@ -105,7 +106,7 @@ export function openMicCheck(context, recorder, track, route, inputName, runComm
     recording = null
     source = context.createBufferSource()
     source.buffer = buffer
-    source.connect(context.destination)
+    source.connect(toEars(context))
     source.onended = () => {
       source.disconnect()
       source = null
