@@ -119,7 +119,7 @@ last until you copy something else or close the page.
   reset, and click the number to type one. Under **Ring**, drag the squares in the picture.
   **Voices** and **Winds and brass** have the same knobs.
 - **Accordion** plays free reeds, including harmonica and melodica. See below.
-- **Bloodsynth** holds many calculated instruments in one, from a grand piano to pads. See below.
+- **Bloodsynth** holds 90 calculated instruments in one, from a grand piano to pads. See below.
 - **Winds and brass** blows a tube with a **Flute**, a **Reed** or **Brass** lips. **Play winds and brass** below has more.
 - **Chip** has the plain beeps, hisses and quick chords of early computers. **Play chip sounds** below has more.
 - **Granular** turns a recording into a cloud of short grains. It is silent until you choose
@@ -180,7 +180,7 @@ For a soft start and a bright finish, try a bend of 0.1 on step one and 1 on ste
 ## Play the instruments of Bloodsynth
 
 Choose **Bloodsynth** and pick an instrument under **Sound**, where they stand by family, or click the name of the
-sound to search. The panel lists only instruments that can be played already.
+sound to search. There are 90.
 
 - **Tight** makes notes shorter. **Bright** adds high tones and **Warm** takes them away.
 - **Grit** roughens the sound, or adds breath and the noise of the bow. **Punch** sets how hard a note begins.
