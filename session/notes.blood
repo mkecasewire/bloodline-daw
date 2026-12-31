@@ -452,21 +452,20 @@ priv fn cell_rows(lists: Vec<NoteList>, p: Project, take: Take) -> Vec<Vec<[f64;
 priv fn save_lists(s: Session, p: Project) -> Vec<SavedList> {
     let used = Vec.filled(s.lists.len(), false)
     mark_lists(s.lists, p, mut used)
-    let saved: Vec<SavedList> = []
-    for k in 0..s.lists.len() {
-        if !used[k] { continue }
-        let words = Vec.with_capacity<f64>(s.lists[k].notes.len() * NOTE_WORDS)
-        for n in s.lists[k].notes {
-            for x in [n.start, n.length, n.pitch.to_f64(), n.velocity, flag(n.mute)] { words.push(x) }
-        }
-        let odds: Vec<f64> = []
-        for i in 0..s.lists[k].notes.len() {
-            let n = s.lists[k].notes[i]
-            if n.varies() { for x in [i.to_f64(), n.chance, n.range, n.group.to_f64()] { odds.push(x) } }
-        }
-        saved.push(SavedList { id: s.lists[k].id, notes: words, odds, curves: save_curves(s.curves, s.lists[k].notes), bend: words_of(s.lists[k].wheels.bend), modulation: words_of(s.lists[k].wheels.modulation), pressure: words_of(s.lists[k].wheels.pressure), bows: bows_of(s.lists[k].wheels) })
+    [save_list(s, k) for k in 0..s.lists.len() if used[k]]
+}
+
+priv fn save_list(s: Session, k: u64) -> SavedList {
+    let words = Vec.with_capacity<f64>(s.lists[k].notes.len() * NOTE_WORDS)
+    for n in s.lists[k].notes {
+        for x in [n.start, n.length, n.pitch.to_f64(), n.velocity, flag(n.mute)] { words.push(x) }
     }
-    saved
+    let odds: Vec<f64> = []
+    for i in 0..s.lists[k].notes.len() {
+        let n = s.lists[k].notes[i]
+        if n.varies() { for x in [i.to_f64(), n.chance, n.range, n.group.to_f64()] { odds.push(x) } }
+    }
+    SavedList { id: s.lists[k].id, notes: words, odds, curves: save_curves(s.curves, s.lists[k].notes), bend: words_of(s.lists[k].wheels.bend), modulation: words_of(s.lists[k].wheels.modulation), pressure: words_of(s.lists[k].wheels.pressure), bows: bows_of(s.lists[k].wheels) }
 }
 
 priv fn load_lists(saved: Vec<SavedList>, mut curves: Vec<KeptCurves>) -> Vec<NoteList> fails { LoadError } {
