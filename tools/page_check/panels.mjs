@@ -137,6 +137,8 @@ export const PANELS = [
   { name: 'launcher several cells', open: ['Clip launcher or arrangement', 'Launcher: Add row', 'Launcher: New notes in the cell', 'Launcher: Duplicate row', { press: 'ArrowUp', modifiers: 10 }, 'Launcher: Transpose the cells…'], after: ['Clip launcher or arrangement'] },
   { name: 'launcher cell fill', open: ['Clip launcher or arrangement', 'Launcher: Add row', 'Launcher: New notes in the cell', 'Use instrument: Drum machine', { click: 'Replace instrument' }, 'Launcher: Add a fill to the cell…'], after: ['Clip launcher or arrangement', undo] },
   { name: 'launcher cell groove', open: ['Clip launcher or arrangement', 'Launcher: Add row', 'Launcher: New notes in the cell', 'Launcher: Groove of the cell…'], after: ['Clip launcher or arrangement'] },
+  { name: 'launcher cell effect', open: [audio, 'Copy to launcher', 'Clip launcher or arrangement', 'Launcher: Effect on the cell…'], after: ['Clip launcher or arrangement', undo] },
+  { name: 'launcher cell clean up', open: [audio, 'Copy to launcher', 'Clip launcher or arrangement', 'Launcher: Clean up the cell…'], after: ['Clip launcher or arrangement', undo] },
   { name: 'launcher cell colour', open: ['Clip launcher or arrangement', 'Launcher: Add row', 'Launcher: New notes in the cell', 'Launcher: Colour of the cell…'], after: ['Clip launcher or arrangement'] },
   { name: 'launcher cell start', open: ['Clip launcher or arrangement', 'Launcher: Add row', 'Launcher: New notes in the cell', 'Launcher: How the cell starts…'], after: ['Clip launcher or arrangement'] },
   { name: 'launcher cell automation', open: ['Clip launcher or arrangement', 'Launcher: Add row', 'Launcher: New notes in the cell', 'Launcher: Cell automation…'], after: ['Clip launcher or arrangement'] },
@@ -423,6 +425,9 @@ export const LEFT_OUT = {
   'Export the video with the music…': 'needs a Chrome-decodable video file (ffmpeg is not available here to generate one)',
   'Launcher: Details of the cell…': 'the panel of "Start and length of the cell…"',
   'Launcher: What follows the cell…': 'a menu',
+  'Launcher: Normalise the cell…': 'the panel of "Edit audio: Normalise…"',
+  'Launcher: Correct the pitch of the cell…': 'the panel of "Correct pitch…"',
+  'Launcher: Turn the cell upside down…': 'the panel of "Turn upside down…"',
   'Launcher: Row: next and tempo…': 'a menu',
   'Launcher: Make a song from the row…': 'the panel of "Make a song from this…"',
   'Key of the built-in loops…': 'a menu',
@@ -794,6 +799,8 @@ export async function panelFaults(open, { theme, size, folder, readPng, only = P
     await step(page, 'Load the demo song')
     // Six pages make the demo song at once, which takes 11 seconds on a quick computer.
     await find(page, 'Drums menu', '', 'body', 60000)
+    // Until the demo is whole, the page takes no edits; see `web/hold.js`.
+    for (const end = Date.now() + 60000; Date.now() < end && await page.run("document.getElementById('hold')?.open === true"); ) await delay(30)
     for (const what of ['Add return', 'Add instrument track', 'Rename track', { type: 'Melody' }, { press: 'Enter' }, { click: 'Synth' }, { press: 'Escape' }, 'New note clip on the track']) await step(page, what)
     for (const { name, open: steps, after = [] } of only) {
       const from = page.errors.length

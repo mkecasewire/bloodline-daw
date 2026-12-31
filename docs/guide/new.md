@@ -103,7 +103,7 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
   in the note editor, in the steps and in exported sheet music. **Fold** leaves only the drums of the kit. Read more in [Notes](notes.md).
 - **Change the notes of several clips in one go.** Select a chord part and its bass line and open them together.
   **Change all…** and **Quantise all** take every open clip, the strip under the notes shows them all, and one undo
-  takes a change back. [Edit notes](app) See [Writing notes](notes.md).
+  takes a change back. Takes that do not show stay as they are. [Edit notes](app) See [Writing notes](notes.md).
 - **Stretch and shape notes by hand.** Drag the right edge of selected notes to play them in half or twice the time.
   The buttons above draw a crescendo or a swell, and split and join notes. [Stretch notes…](app) See [Writing
   notes](notes.md).
@@ -234,6 +234,9 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Find and make sounds
 
+- **Say what is wrong and get a chain for it.** Forty ready chains are named after what they repair or do, such as **Voice sounds
+  thin**, **Room is too large** and **Drums further back**. Press Ctrl+K and type `thin` or `muddy`, then turn the two or three macros that
+  come along. [Ready chains of effects…](app) Read more in [Effects](effects.md).
 - **Start from 32 new sounds and chains.** Fourteen sounds for **Six operators**, ten for **Four sounds**, and eight chains for voice,
   drums and bass that work on a part of the sound with **Split**. [Ready chains of effects…](app) Read more in
   [Each instrument in detail](each-instrument.md) and [Effects](effects.md).
@@ -726,6 +729,8 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 - **Change a loop in the launcher while it plays.** Right-click a cell of notes and open **Notes**: add a fill,
   quantise, vary, strum, make chords, change the octave, reverse, or play it twice as fast or slow. It does not stop
   for that. See [Launching loops](launcher.md).
+- **Reverse a loop while it plays.** Right-click a cell of audio and open **Sound**: reverse, clean up, normalise, correct
+  the pitch or add an effect. The cell goes on at the same place. See [Launching loops](launcher.md).
 - **Listen on headphones while the room hears the mix.** Choose a [Second output…](app) for the click, and mark tracks
   and cells with **Listen first** to hear them before the audience does. See [Launching loops](launcher.md).
 - **Make a click for the band.** Get the metronome as a file for the stage, with a count-in and a calculated voice
@@ -781,10 +786,15 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 - **Open a DAWproject as it was.** Clips lie right where the tempo changes, crossfades stay crossfades, and linked clips still change together.
   A file with too many clips brings the tracks that fit. Read more in
   [Open songs from other programs](import.md).
+- **Keep the bends of an Ardour session.** Volume and pan that Ardour bends sound as they did there, and two tracks for the left and the
+  right side become one, also from AAF. Read more in [Open songs from other programs](import.md).
 - **Open the old scores of the web.** Scores that were saved by MuseScore 1 and 2 now open as they are, and strummed
   chords of Guitar Pro sound string by string. [Import sheet music…](app) See [Open songs from other programs](import.md).
 - **Bring in more of an Ardour session.** Automation of volume and pan, level lines, muted and combined regions come along, and layers that sound
   together get tracks side by side. [Import Ardour session…](app) Read more in [Open songs from other programs](import.md).
+- **Keep muted clips from other programs.** Clips that are switched off in an AAF session, an Ardour session or a DAWproject come in muted,
+  so **Alt+M** makes them heard. Saved as AAF or DAWproject, muted clips stay muted there too. Read more in
+  [Open songs from other programs](import.md).
 - **Bring in more of an AAF session.** Mute, solo and moving pan come along, and you can give every channel of a surround recording a
   track of its own. [Import AAF session…](app) Read more in [Open songs from other programs](import.md).
 - **Open karaoke files with their words.** Drop a `.kar` file, or a MIDI file with words. The words become the lyrics
@@ -870,6 +880,8 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
   Live](ableton.md).
 - **Hear a whole Sampler from Ableton.** A piano or a string section with many recordings now plays the right one on
   every key. [Import from Ableton…](app) See [From Ableton Live](ableton.md).
+- **Hit drum pads from Ableton softly or hard.** Layers of a Drum Rack pad now play at the strengths they have in Live,
+  with their soft edges. [Import from Ableton…](app) See [From Ableton Live](ableton.md).
 - **Open Ableton sets that use old plugins.** A VST2 plugin finds its VST3 version on your computer, and its
   automation follows if both call the setting the same. See [From Ableton Live](ableton.md).
 - **Keep the movement of an Ableton set.** Bend and modulation, the pedal, level lines, switches and the automation of
@@ -886,6 +898,8 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 - **Save the finished song as MP3 or FLAC too.** Finish for release now has every format of the export, with artist, album and
   picture, and says if compressing lifted the peaks above the limit. [Finish for release…](app) Read more in
   [Finish a mix for release](finish.md).
+- **Go on working while a file is made.** Every export, copy and sent track is the song at one moment, whatever you change meanwhile.
+  [Export song or tracks as WAV…](app) See [Export](export.md).
 - **Make converted files equally loud, even with high peaks.** **Hold the peaks** in [Convert files…](app) turns down only the loudest moments.
   Markers and loops now stay in WAV files, and the list names what a new file has lost. Read more in [Export](export.md).
 - **Take layered instruments to REAPER, Ableton Live and AAF.** Each layer arrives as a track of its own beside the first, with the notes that

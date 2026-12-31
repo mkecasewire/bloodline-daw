@@ -305,6 +305,16 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Cell, "Notes", "Reverse", "Launcher: Reverse the notes of the cell")
     (.Cell, "Notes", "Twice as fast", "Launcher: Notes of the cell twice as fast")
     (.Cell, "Notes", "Twice as slow", "Launcher: Notes of the cell twice as slow")
+    (.Cell, "Sound", "Reverse", "Launcher: Reverse the sound of the cell")
+    (.Cell, "Sound", "Effect…", "Launcher: Effect on the cell…")
+    (.Cell, "Sound", "Clean up…", "Launcher: Clean up the cell…")
+    (.Cell, "Sound", "Normalise…", "Launcher: Normalise the cell…")
+    (.Cell, "Sound", "Correct pitch…", "Launcher: Correct the pitch of the cell…")
+    (.Cell, "Sound", "Remove silence at the ends", "Launcher: Remove silence at the ends of the cell")
+    (.Cell, "Sound", "Make mono", "Launcher: Make the cell mono")
+    (.Cell, "Sound", "Swap left and right", "Launcher: Swap left and right of the cell")
+    (.Cell, "Sound", "Remove offset", "Launcher: Remove the offset of the cell")
+    (.Cell, "Sound", "Turn upside down…", "Launcher: Turn the cell upside down…")
     (.Cell, "", "Stop grid", "Launcher: Stop grid")
 ] }
 
@@ -337,7 +347,7 @@ pub fn entries(m: Model) -> Vec<Entry> {
     let all = commands_on(m, id)
     let out: Vec<Entry> = []
     for (of, group, label, name) in menu_places() {
-        if of != kind || (kind is .Cell && group == "Notes" && !m.cell_takes(label)) { continue }
+        if of != kind || (kind is .Cell && !m.cell_takes(group, label)) { continue }
         for c in all {
             if c.name != name { continue }
             let keys = if kind is .Cell { cell_keys(label) } else { m.keys_of(c) }
@@ -494,9 +504,11 @@ priv fn several_entry(m: Model, mut e: Entry) {
     }
 }
 
-// What changes notes is only in the menu of a cell that has some, and a fill only in that of drums.
-priv fn Model.cell_takes(m: Model, label: str) -> bool {
-    if label == "Add a fill…" { m.has_cell_drums() } else { m.clip_at(m.cursor_place()) is .Some(id) && m.song.clip_notes(id).is_some() }
+// What changes notes is only in the menu of a cell that has some, a fill only in that of drums, and what changes sound only in that of audio.
+priv fn Model.cell_takes(m: Model, group: str, label: str) -> bool {
+    if group != "Notes" && group != "Sound" { return true }
+    if label == "Add a fill…" { return m.has_cell_drums() }
+    m.clip_at(m.cursor_place()) is .Some(id) && m.song.clip_notes(id).is_some() == (group == "Notes")
 }
 
 // The effects people add most, and the others by what they do. A kind that is not named here is in "More", which

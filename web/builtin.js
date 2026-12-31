@@ -30,11 +30,21 @@ export function renderBuiltin(x, request, rate) {
 const unfinishedKey = (song) => `bloodline.unfinished:${song}`
 
 /** Notes for the next page what a closing one had not finished in a song, or that nothing is left: see `unfinished` of `createBuiltin`. */
-export function noteUnfinished(song, { sounds, kits }) {
+export function noteUnfinished(song, { sounds, kits, coming = [] }) {
   try {
-    if (kits.length || Object.keys(sounds).length) localStorage.setItem(unfinishedKey(song), JSON.stringify({ sounds, kits }))
+    if (kits.length || coming.length || Object.keys(sounds).length) localStorage.setItem(unfinishedKey(song), JSON.stringify({ sounds, kits, coming }))
     else localStorage.removeItem(unfinishedKey(song))
   } catch {}
+}
+
+/** What the page before had not placed in this song yet, for `app_sounds_finish`, or null. */
+export function unfinishedSounds(song) {
+  try {
+    const { coming } = JSON.parse(localStorage.getItem(unfinishedKey(song))) ?? {}
+    return Array.isArray(coming) && coming.length ? new TextEncoder().encode(JSON.stringify(coming)) : null
+  } catch {
+    return null
+  }
 }
 
 /**
@@ -226,10 +236,14 @@ export function createBuiltin({ ui, rate, preview, select, importSample, cancel,
       silence()
     },
     place,
-    /** What a page that closes now does not finish: `{ sounds, kits }`, what the audio was made from by id, and the drum machines that wait. */
+    /**
+     * What a page that closes now does not finish: `{ sounds, kits, coming }`, what the audio was made from by id, the drum machines
+     * that wait, and the sounds that are not placed yet.
+     */
     unfinished() {
       const { exports: x, handle } = ui()
-      return { sounds: Object.fromEntries(storing), kits: [...pull(x, Uint32Array, (ptr, n) => x.app_kits_coming(handle, ptr, n))] }
+      const coming = JSON.parse(new TextDecoder().decode(pull(x, Uint8Array, (ptr, n) => x.app_sounds_coming(handle, ptr, n))) || '[]')
+      return { sounds: Object.fromEntries(storing), kits: [...pull(x, Uint32Array, (ptr, n) => x.app_kits_coming(handle, ptr, n))], coming }
     },
     /** Takes what the preview player reports. False if the sound is not one of these. */
     onPreview(id, seconds, playing) {

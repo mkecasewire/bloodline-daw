@@ -1705,7 +1705,7 @@ priv fn write_plan(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>, curve
             let in_beats = x.tempo != 0.0
             put(mut out, mut at, [
                 track, c.row.to_f64(), x.id.to_f64(), r.sample.to_f64(), 0.0, if in_beats { x.beats(p.bpm) } else { x.dur }, flag(x.mute.is_none()), 0.0, 0.0
-                flag(x.once), 1.0, flag(in_beats), x.offset
+                flag(x.once), 1.0, flag(in_beats), plan_from(samples, x.sample, x.offset)
             ])
         } else if c.clip is .Some(x) && has_lists && list_index(lists, x.sample).is_some() {
             put(mut out, mut at, [track, c.row.to_f64(), x.id.to_f64(), 0.0, count, x.dur, 1.0, 0.0, 0.0, flag(x.once), 1.0, 1.0, x.offset])
@@ -1716,7 +1716,7 @@ priv fn write_plan(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>, curve
             let pace = if in_beats { p.bpm.start() / x.tempo } else { 1.0 }
             put(mut out, mut at, [
                 track, c.row.to_f64(), x.id.to_f64(), sample.to_f64(), offset, if in_beats { x.beats(p.bpm) } else { x.dur }, if x.mute.is_some() { 0.0 } else { x.gain }
-                x.fade_in / pace, x.fade_out / pace, if seamless { 2.0 } else { flag(x.once) }, speed, flag(in_beats), x.offset
+                x.fade_in / pace, x.fade_out / pace, if seamless { 2.0 } else { flag(x.once) }, speed, flag(in_beats), plan_from(samples, x.sample, x.offset)
             ])
         } else {
             put(mut out, mut at, [track, c.row.to_f64(), 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0])

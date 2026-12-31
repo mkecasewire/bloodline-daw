@@ -115,6 +115,8 @@ const beat = [[36, 0, 0.25, 110], [38, 1, 0.25, 90], [42, 0.5, 0.25, 60], [42, 1
 const bend = ' CurveControl1X="0.5" CurveControl1Y="0" CurveControl2X="0.5" CurveControl2Y="1"'
 const ramp = (low, high) => [[0, low], [8, high, bend], [16, low], [16, high], [24, low]]
 
+const strengths = (soft, fullLow, fullHigh, loud) => `<VelocityRange>${v('Min', soft)}${v('Max', loud)}${v('CrossfadeMin', fullLow)}${v('CrossfadeMax', fullHigh)}</VelocityRange>`
+
 /** Each kind of set by its name. `x` writes it in the form of a version. */
 const KINDS = {
   'warped loops': (x) => x.set(x.strip('AudioTrack', { clips: x.audio([0, 16], [0, 4], { markers: steady, mode: 0 }) + x.audio([16, 21.5], [0, 4, 3], { markers: steady, pitch: -5, cents: 30, mode: 6, fades: [0.1, 0.2] }) + x.audio([32, 40], [-2, 6], { markers: steady, looped: false, gain: 0.4 }) })
@@ -132,6 +134,10 @@ const KINDS = {
   'drum rack and samplers': (x) => x.set(x.strip('MidiTrack', { clips: x.notes([0, 16], [0, 4], [...beat, [98, 2, 1]]), devices: x.rack('DrumGroupDevice', all(range(20), (i) => x.chain('DrumBranch', x.simpler('OriginalSimpler', x.part(`pad${i}.wav`, 0, 127), i % 3) + (i === 1 ? x.device('Saturator') : ''), `<BranchInfo>${v('ReceivingNote', 92 - i)}${v('SendingNote', 60)}${v('ChokeGroup', i % 2)}</BranchInfo>`))) + x.device('Compressor2') })
     + x.strip('MidiTrack', { clips: x.notes([0, 8], [0, 8], [[48, 0, 2], [72, 2, 2]]), devices: x.device('MidiArpeggiator') + x.simpler('OriginalSimpler', x.part('one.wav', 0, 127)) })
     + x.strip('MidiTrack', { clips: x.notes([0, 8], [0, 8], [[48, 0, 2], [72, 2, 2]]), devices: x.simpler('MultiSampler', x.part('low.wav', 0, 59) + x.part('high.wav', 60, 127)) })
+    // A snare whose three chains play at different strengths, and a kick with ten recordings that fade into each other.
+    + x.strip('MidiTrack', { clips: x.notes([0, 8], [0, 8], [[38, 0, 1, 20], [38, 1, 1, 60], [38, 2, 1, 120], [36, 3, 1, 90]]), devices: x.rack('DrumGroupDevice',
+      x.chain('DrumBranch', x.rack('InstrumentGroupDevice', all([[1, 30], [31, 90], [91, 127]], ([soft, loud], i) => x.chain('InstrumentBranch', x.simpler('OriginalSimpler', x.part(`snare${i}.wav`, 0, 127)), `<ZoneSettings><KeyRange>${v('Min', 0)}${v('Max', 127)}${v('CrossfadeMin', 0)}${v('CrossfadeMax', 127)}</KeyRange>${strengths(soft, soft, loud, loud)}</ZoneSettings>`))), `<BranchInfo>${v('ReceivingNote', 90)}${v('SendingNote', 60)}${v('ChokeGroup', 0)}</BranchInfo>`)
+      + x.chain('DrumBranch', x.simpler('MultiSampler', all(range(10), (i) => x.part(`kick${i}.wav`, 0, 127).replace(/<VelocityRange>.*?<\/VelocityRange>/, strengths(1 + 12 * i, (i ? 5 : 1) + 12 * i, i < 9 ? 12 + 12 * i : 127, i < 9 ? 16 + 12 * i : 127)))), `<BranchInfo>${v('ReceivingNote', 92)}${v('SendingNote', 60)}${v('ChokeGroup', 0)}</BranchInfo>`)) })
     // Eight ranges of keys with three strengths, which fade into each other.
     + x.strip('MidiTrack', { clips: x.notes([0, 8], [0, 8], [[30, 0, 2, 20], [60, 2, 2, 60], [84, 4, 2, 127]]), devices: x.simpler('MultiSampler', all(range(24), (i) => x.part(`piano${i}.wav`, 24 + 8 * (i % 8), 33 + 8 * (i % 8))
       .replace(/<VelocityRange>.*?<\/VelocityRange>/, `<VelocityRange>${v('Min', 1 + 40 * (i >> 3))}${v('Max', 47 + 40 * (i >> 3))}${v('CrossfadeMin', (i >> 3 ? 8 : 1) + 40 * (i >> 3))}${v('CrossfadeMax', 40 + 40 * (i >> 3))}</VelocityRange>`))) })),

@@ -5,14 +5,21 @@
 /// that has a constant, and its number of layers, and for each of those the length of its filter, how far apart it reads, its curve,
 /// the slope of that and whether it is gated. An LSTM has the size of its memory. The weights follow in the order of the file. What comes
 /// after them does not count.
+///
+/// `VERSION_2` has 13 more numbers for each part of a WaveNet, before its layers: how many come out of the curve, the groups of the filter,
+/// those of the way to the next layer (0 without one), the outputs of the way to the head (0 without one) and its groups, and for each of the
+/// eight places in `FILMS` 0, `SCALE` or `SHIFT`. In a filter with groups each part of the outputs reads only its part of the inputs.
 namespace captures;
 
 pub const MAGIC: f32 = 5_128_013.0
 pub const VERSION: f32 = 1.0
+pub const VERSION_2: f32 = 2.0
 pub const WAVENET: f32 = 1.0
 pub const LSTM: f32 = 2.0
 /// The loudness of a capture that does not say it.
 pub const NO_LOUDNESS: f32 = 1000.0
+/// Captures that say how loud they are come out as loud as this, in dB.
+pub const LEVEL: f64 = -18.0
 
 priv const AT_KIND: u64 = 2
 priv const AT_RATE: u64 = 3
@@ -21,6 +28,12 @@ priv const AT_PARTS: u64 = 5
 priv const AT_WEIGHTS: u64 = 6
 priv const AT_FIRST: u64 = 7
 priv const HEAD: u64 = 8
+
+/// Where the input can scale what goes through a layer (FiLM, feature-wise linear modulation), in the order of the weights.
+priv const FILMS: [str; 8] = ["conv_pre_film", "conv_post_film", "input_mixin_pre_film", "input_mixin_post_film", "activation_pre_film", "activation_post_film", "layer1x1_post_film", "head1x1_post_film"]
+/// The input only scales, or it also moves.
+priv const SCALE: u64 = 1
+priv const SHIFT: u64 = 2
 
 priv const TANH: f32 = 0.0
 priv const RELU: f32 = 1.0
@@ -41,16 +54,38 @@ pub const MOST_WORK: u64 = 60_000
 
 priv fn valid_rate(rate: f64) -> bool { rate >= 44_100.0 && rate <= 192_000.0 && rate == std.f64.round(rate) }
 
-/// One filter of a network: how many go in and come out, its length and how far apart it reads.
+/// One filter of a network: how many go in and come out, its length, how far apart it reads and its groups.
 @derive(Copy)
-priv struct Filter { inputs: u64, outputs: u64, kernel: u64 = 1, apart: u64 = 1, constant: bool = true }
+priv struct Filter { inputs: u64, outputs: u64, kernel: u64 = 1, apart: u64 = 1, constant: bool = true, groups: u64 = 1 }
 
-fn Filter.weights(f: Filter) -> u64 { f.outputs * (f.inputs * f.kernel + if f.constant { 1 } else { 0 }) }
+fn Filter.fits(f: Filter) -> bool { f.groups > 0 && f.inputs % f.groups == 0 && f.outputs % f.groups == 0 }
+fn Filter.weights(f: Filter) -> u64 { f.outputs * (f.inputs / f.groups * f.kernel + if f.constant { 1 } else { 0 }) }
+
+/// The first input that the outputs `4 * g` and up read, and how many. Its outputs are of `parts`, of which each begins a new four.
+priv fn reach_of(f: Filter, parts: u64, g: u64) -> (u64, u64) {
+    let size = f.outputs / parts
+    let wide = (size + 3) / 4
+    let from = g / wide * size + 4 * (g % wide)
+    let last = std.num.min(from + 3, (g / wide + 1) * size - 1)
+    let (outputs, inputs) = (f.outputs / f.groups, f.inputs / f.groups)
+    let first = from / outputs * inputs
+    (first, (last / outputs + 1) * inputs - first)
+}
+
+/// Multiplications for each frame. Four outputs that are calculated together read all inputs that one of them needs.
+fn Filter.work(f: Filter, parts: u64) -> u64 {
+    if f.groups == 1 { return f.weights() }
+    let sum = f.outputs
+    for g in 0..parts * ((f.outputs / parts + 3) / 4) { sum += 4 * reach_of(f, parts, g).1 * f.kernel }
+    sum
+}
+
 fn Filter.memory(f: Filter) -> u64 { (f.kernel - 1) * f.apart * f.inputs }
 
 @derive(Copy)
 priv struct LayerShape { filter: Filter, shape: f32, slope: f32, gated: bool }
-priv struct ArrayShape { enter: Filter, layers: Vec<LayerShape>, leave: Filter }
+/// `middle` come out of the curve; `next` and `head` are the ways from there to the next layer and to the head.
+priv struct ArrayShape { enter: Filter, layers: Vec<LayerShape>, leave: Filter, middle: u64, next: Option<Filter>, head: Option<Filter>, films: [u64; 8] }
 
 /// What the list says before the weights.
 priv struct Shape { rate: f64, loudness: Option<f64>, arrays: Vec<ArrayShape> = [], cells: u64 = 0, hidden: u64 = 0, first: u64, weights: u64, work: u64 }
@@ -73,7 +108,7 @@ pub fn work(words: [f32]) -> Option<u64> { if move shape_of(words) is .Some(s) {
 pub fn rate_of(words: [f32]) -> Option<f64> { if move shape_of(words) is .Some(s) { .Some(s.rate) } else { .None } }
 
 priv fn shape_of(words: [f32]) -> Option<Shape> {
-    if words.len() < HEAD || words[0] != MAGIC || words[1] != VERSION { return .None }
+    if words.len() < HEAD || words[0] != MAGIC || (words[1] != VERSION && words[1] != VERSION_2) { return .None }
     let rate = words[AT_RATE].to_f64()
     if !valid_rate(rate) { return .None }
     let db = words[AT_LOUDNESS]
@@ -100,28 +135,50 @@ priv fn shape_of(words: [f32]) -> Option<Shape> {
             let layers = n.some(MOST_LAYERS)?
             // Each part takes what the one before it gives.
             if inputs != into || (i > 0 && channels != head) { return .None }
+            let (middle, groups, next, to_head) = (channels, 1u64, Option.Some(Filter { inputs: channels, outputs: channels }), Option<Filter>.None)
+            let films: [u64; 8] = [0u64; 8]
+            if words[1] == VERSION_2 {
+                middle = n.some(MOST_CHANNELS)?
+                groups = n.some(MOST_CHANNELS)?
+                let next_groups = n.count(MOST_CHANNELS)?
+                next = if next_groups == 0 { .None } else { .Some(Filter { inputs: middle, outputs: channels, groups: next_groups }) }
+                let outputs = n.count(MOST_CHANNELS)?
+                let head_groups = n.some(MOST_CHANNELS)?
+                if outputs > 0 { to_head = .Some(Filter { inputs: middle, outputs, groups: head_groups }) }
+                for k in 0..8u64 { films[k] = n.count(SHIFT)? }
+            }
+            if next.is_none() && (middle != channels || films[6] != 0) || to_head.is_none() && films[7] != 0 { return .None }
+            for f in [next, to_head] { if f is .Some(f) { if !f.fits() { return .None } } }
+            let summed = if to_head is .Some(f) { f.outputs } else { middle }
+            if i > 0 && summed != head { return .None }
             into = channels
             head = out
-            let a = ArrayShape { enter: Filter { inputs, outputs: channels, constant: false }, layers: [], leave: Filter { inputs: channels, outputs: out, kernel, constant } }
+            let a = ArrayShape { enter: Filter { inputs, outputs: channels, constant: false }, layers: [], leave: Filter { inputs: summed, outputs: out, kernel, constant }, middle, next, head: to_head, films }
             need += a.enter.weights() + a.leave.weights()
+            s.work += a.enter.weights() + a.leave.weights()
             memory += a.leave.memory()
             for _ in 0..layers {
-                let filter = Filter { inputs: channels, outputs: channels, kernel: n.some(MOST_KERNEL)?, apart: n.some(MOST_DILATION)? }
+                let filter = Filter { inputs: channels, outputs: middle, kernel: n.some(MOST_KERNEL)?, apart: n.some(MOST_DILATION)?, groups }
                 let shape = n.count(4)?.to_f32()
                 if n.at >= words.len() { return .None }
                 let slope = words[n.at]
                 n.at += 1
                 if !(slope.abs() <= 1.0) { return .None }
                 let gated = n.count(1)? == 1
-                if gated { filter.outputs = 2 * channels }
-                need += filter.weights() + filter.outputs + channels * (channels + 1)
+                if gated { filter.outputs = 2 * middle }
+                if !filter.fits() { return .None }
+                // The input goes to every output of the filter.
+                need += filter.weights() + filter.outputs
+                s.work += filter.work(if gated { 2 } else { 1 }) + filter.outputs
+                for f in [next, to_head] { if f is .Some(f) { need += f.weights(); s.work += f.work(1) } }
+                let sizes: [u64; 8] = [channels, filter.outputs, 1, filter.outputs, filter.outputs, middle, channels, summed]
+                for k in 0..8u64 { need += 2 * films[k] * sizes[k]; s.work += 2 * films[k] * sizes[k] }
                 memory += filter.memory()
                 a.layers.push(LayerShape { filter, shape, slope, gated })
             }
             s.arrays.push(move a)
         }
         if head != 1 { return .None }
-        s.work = need
         need += 1
     } else { return .None }
     if n.at != first || need != weights || s.work > MOST_WORK || memory > MOST_MEMORY || words.len() < first + weights { return .None }

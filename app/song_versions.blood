@@ -183,6 +183,8 @@ priv fn SongVersions.mutes(x: SongVersions, kind: VersionKind, role: VoiceRole) 
 priv fn Model.start_versions(mut m: Model) {
     clear_export_result(mut m.export_ui)
     if m.taking() || m.cell_taking() { m.notice = stop_first("export the song"); return }
+    let silent = m.silent_export()
+    if !silent.is_empty() { m.export_ui.note = silent; return }
     if m.chosen_versions().is_empty() { m.export_ui.note = "Tick at least one version."; return }
     m.song.begin_trial()
     m.release.running = true
