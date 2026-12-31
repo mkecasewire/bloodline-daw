@@ -7,6 +7,8 @@ namespace fx
 /// The most frames one `Device.process` call takes.
 pub const MAX_BLOCK: u64 = 4096
 
+/// Degraded digital audio and radio.
+pub const BADLINE: u32 = catalog.BADLINE
 /// Device kinds. The codes are saved in projects, so they never change.
 pub const EQUALISER: u32 = catalog.EQUALISER
 /// Stereo-linked compressor.
@@ -121,7 +123,7 @@ pub const STOPPER: u32 = catalog.STOPPER
 /// Turns and delays the waves so that two recordings of one sound add up.
 pub const PHASEFIT: u32 = catalog.PHASEFIT
 /// Every kind, in menu order.
-pub const KINDS: [u32; 57] = catalog.EFFECTS
+pub const KINDS: [u32; 58] = catalog.EFFECTS
 
 /// The name of an effect, or `.None` for any other kind.
 pub fn kind_name(kind: u32) -> Option<str> {
@@ -185,6 +187,7 @@ priv enum Unit {
     Doubler(Doubler)
     MakeRoom(MakeRoom)
     Clipper(Clipper)
+    BadLine(BadLine)
     Worn(Worn)
     StepFx(StepFx)
     Warmth(Warmth)
@@ -292,6 +295,7 @@ pub fn Device.new(kind: u32, rate: f32) -> Option<Device> {
         catalog.DOUBLER => .Doubler(new_doubler(hz))
         catalog.MAKE_ROOM => .MakeRoom(new_make_room(hz))
         catalog.CLIPPER => .Clipper(new_clipper(hz))
+        catalog.BADLINE => .BadLine(new_bad_line(hz))
         catalog.WORN => .Worn(new_worn(hz))
         catalog.STEP_FX => .StepFx(new_step_fx(hz))
         catalog.WARMTH => .Warmth(new_warmth(hz))
@@ -527,6 +531,10 @@ pub fn Device.set(mut d: Device, index: u32, value: f64) -> bool {
             clipper_set(mut u, i, value, snap)
             d.unit = .Clipper(move u)
         }
+        .BadLine(u) => {
+            bad_line_set(mut u, i, value, snap)
+            d.unit = .BadLine(move u)
+        }
         .Worn(u) => {
             worn_set(mut u, i, value, snap)
             d.unit = .Worn(move u)
@@ -580,6 +588,10 @@ pub fn Device.set(mut d: Device, index: u32, value: f64) -> bool {
 pub fn Device.set_seed(mut d: Device, seed: u64) {
     let fresh = d.fresh
     match move d.unit {
+        .BadLine(u) => {
+            bad_line_seed(mut u, seed, fresh)
+            d.unit = .BadLine(move u)
+        }
         .Worn(u) => {
             worn_seed(mut u, seed, fresh)
             d.unit = .Worn(move u)
@@ -900,6 +912,10 @@ pub fn Device.process_at(mut d: Device, mut left: [f32], mut right: [f32], beat:
             clipper_process(mut u, mut left, mut right)
             d.unit = .Clipper(move u)
         }
+        .BadLine(u) => {
+            bad_line_process(mut u, mut left, mut right)
+            d.unit = .BadLine(move u)
+        }
         .Worn(u) => {
             worn_process(mut u, mut left, mut right)
             d.unit = .Worn(move u)
@@ -1210,6 +1226,10 @@ pub fn Device.reset(mut d: Device) {
         .Clipper(u) => {
             clipper_reset(mut u)
             d.unit = .Clipper(move u)
+        }
+        .BadLine(u) => {
+            bad_line_reset(mut u)
+            d.unit = .BadLine(move u)
         }
         .Worn(u) => {
             worn_reset(mut u)

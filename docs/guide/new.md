@@ -603,6 +603,9 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Add effects
 
+- **Make a voice break up like a phone call.** Try **Bad line** for missing syllables, two-way radio
+  chatter or the watery sound of a tiny audio file. See [Mixing](mixing.md).
+
 - **Find Split where you look for it.** The groups in the menu of effects have new names, and some effects moved. **Split**,
   **Channel strip**, **Glue** and **Drum bus** are now under **Split, buses and more**. See [Effects](effects.md).
 - **Bring a bass from its cable and from its amp together.** Add **Phase fit** under **Split, buses and more** to one of them, press **Fit to…** and choose the
