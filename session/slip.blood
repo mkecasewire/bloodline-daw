@@ -36,5 +36,6 @@ pub fn Session.slip_clips(mut s: Session, ids: [u32], beats: f64) -> bool {
         let last = std.f64.max(c.offset, reach(c, length) - after_take(c) - c.dur)
         s.p.clips[i].offset = std.f64.clamp(to, first, last)
     }
+    slip_evenly(mut s, before, ids)
     finish(mut s, move before)
 }

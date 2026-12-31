@@ -58,6 +58,7 @@ pub fn Session.export_tracks(s: Session, ids: [u32]) -> Option<str> {
     prune_lanes(mut small.p)
     prune_keys(mut small.p)
     prune_layers(mut small.p)
+    prune_joined(mut small.p)
     small.samples = [x.clone() for x in s.samples if uses(small.p, x.id)]
     small.lists = [x.clone() for x in s.lists if uses(small.p, x.id)]
     .Some(small.save())
@@ -182,6 +183,7 @@ priv fn bring(mut s: Session, file: [u8], samples: [(u32, u32)], in_time: bool) 
         }
         rename_followed(mut made, rows)
         rename_layer(mut made, rows)
+        rename_joined(mut made, rows)
         s.p.tracks.push(move made)
     }
     for c in other.p.clips {

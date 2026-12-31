@@ -381,6 +381,8 @@ priv fn compare_track(p: Project, a: Track, b: Track) -> Step {
     if a.solo != b.solo { return step(if b.solo { "Solo $name" } else { "End the solo of $name" }) }
     if a.gain != b.gain { return step("Change the volume of $name") }
     if a.pan != b.pan { return step("Change the pan of $name") }
+    if a.joined.is_some() != b.joined.is_some() { return step(if b.joined.is_some() { "Edit $name together with others" } else { "Edit $name on its own" }) }
+    if a.joined != b.joined { return step("Choose where $name is listened to for hits") }
     if a.sends != b.sends {
         return step(if b.sends.len() > a.sends.len() { "Add a send to $name" } else if b.sends.len() < a.sends.len() { "Remove a send of $name" } else { "Change a send of $name" })
     }

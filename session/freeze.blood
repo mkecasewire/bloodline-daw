@@ -326,6 +326,7 @@ priv fn track_below(mut p: Project, i: u64, what: str) -> Option<u32> {
     t.effects = []
     t.frozen = .None
     t.layer = .None
+    t.joined = .None
     let ids = [(x.id, if x.id == p.tracks[i].id { t.id } else { x.id }) for x in p.tracks]
     rename_followed(mut t, ids)
     renew_parts(mut p, mut t)
@@ -470,6 +471,7 @@ priv fn key_mark(p: Project, track: u32) -> u64 {
     let tracks: Vec<Track> = []
     for t in song.tracks {
         let x = t.clone()
+        x.joined = .None
         x.id = renamed(rows, t.id)
         x.group = renamed(rows, t.group)
         x.name = ""

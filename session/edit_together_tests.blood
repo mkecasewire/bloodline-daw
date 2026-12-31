@@ -1,0 +1,156 @@
+/// Tests for tracks that are edited as one.
+namespace session
+
+priv const KIT_RATE: f64 = 48000.0
+
+// Four microphones at 97 beats a minute, whose clips begin at beat 1.3. Each hears the same moment some whole frames later than the
+// first. Sample 2 has a hit on each second, 1.02 s into the clip and so on.
+priv fn miked_kit() -> Session {
+    let s = Session.new()
+    for name in ["Kick", "Snare", "Left", "Right"] { s.add_track(name) }
+    let n = 80000u64
+    let id = s.begin_sample("kit", 8000.0, 1, n) ?? 0
+    s.feed_sample(id, [if i % 8000 < 400 && i >= 8000 { 0.8f32 } else { 0.0 } for i in 0..n], [])
+    s.set_bpm(97.0)
+    for k in 0u32..4 {
+        let c = s.add_clip(k + 1, id, 1.3) ?? 0
+        assert s.trim_end(c, s.p.bpm.after(1.3, 8.0 - k.to_f64()))
+        let i = clip_index(s.p, c) ?? 0
+        s.p.clips[i].offset = (k * 37).to_f64() / KIT_RATE
+        s.p.clips[i].dur = 7.5
+    }
+    assert s.join_tracks([1, 2, 3, 4])
+    s
+}
+
+priv fn miked_on(s: Session, track: u32) -> Vec<Clip> {
+    let xs = [c.clone() for c in s.p.clips if c.track == track]
+    xs.sort_by { a, b => a.start.cmp(b.start) }
+    xs
+}
+
+// As the engine rounds.
+priv fn mike_frame(x: f64) -> i64 { std.f64.floor(x * KIT_RATE + 0.5001).to_i64() }
+
+// Whether all tracks have as many clips as the first, cut at the same frames, and each hears the same frames later than it as at first.
+priv fn mikes_in_phase(s: Session) -> bool {
+    let lead = miked_on(s, 1)
+    for k in 1u32..4 {
+        let xs = miked_on(s, k + 1)
+        if xs.len() != lead.len() { return false }
+        for i in 0..xs.len() {
+            let (a, b) = (lead[i].clone(), xs[i].clone())
+            if mike_frame(beats_to_seconds(a.start, s.p.bpm)) != mike_frame(beats_to_seconds(b.start, s.p.bpm)) { return false }
+            if mike_frame(beats_to_seconds(a.end(s.p.bpm), s.p.bpm)) != mike_frame(beats_to_seconds(b.end(s.p.bpm), s.p.bpm)) { return false }
+            if mike_frame(b.offset) - mike_frame(a.offset) != (k * 37).to_i64() { return false }
+        }
+    }
+    true
+}
+
+test "split, move, trim and slide keep four tracks in phase, each as one step" {
+    let s = miked_kit()
+    assert mikes_in_phase(s)
+    let first = miked_on(s, 2)[0].id
+    let all = s.twins(first)
+    assert all.len() == 3 && !has(all, first)
+    all.push(first)
+    let old = s.p.clone()
+    let made = s.split_clips(all, 4.77)
+    assert made.len() == 4 && mikes_in_phase(s)
+    assert s.twins(made[0]).len() == 3
+    assert s.move_clips(made, 0.377, 0) && mikes_in_phase(s)
+    let others = [id for id in made if id != made[2]]
+    assert s.trim_together(made[2], others, false, 5.91) && mikes_in_phase(s)
+    assert s.slip_clips(made, 0.211) && mikes_in_phase(s)
+    // Here the recording of the first track leaves no room, so none of them slides.
+    let now = s.p.clone()
+    assert s.slip_clips(all, 0.5) && s.p == now
+    // And here that of the last one ends first.
+    assert s.slip_clips(made, -50.0) && mikes_in_phase(s) && s.p != now && s.undo()
+    for _ in 0..4 { assert s.undo() }
+    assert s.p == old && mikes_in_phase(s)
+}
+
+test "all edges stop where the first recording ends" {
+    let s = miked_kit()
+    let id = miked_on(s, 1)[0].id
+    let others = s.twins(id)
+    let end = edge_of(s, others[2], true)
+    assert s.trim_together(id, others, true, 90.0) && mikes_in_phase(s)
+    assert s.clip(others[2]) is .Some(c) && (c.offset + c.dur - 10.0).abs() < 0.000001 && c.end(s.p.bpm) > 8.0
+    assert s.undo() && edge_of(s, others[2], true) == end
+}
+
+test "hits go to the same frames on all tracks, and undo brings the recording back" {
+    let s = miked_kit()
+    let old = s.p.clone()
+    let id = miked_on(s, 1)[0].id
+    let hits = s.hits_together(id)
+    assert hits.len() == 7
+    let marks = [(x, std.f64.round(x)) for x in hits]
+    assert !s.shift_together(id, 0.0, marks, true).is_empty()
+    assert mikes_in_phase(s)
+    // Each hit now begins on its beat, on every track, and no gap is left.
+    for t in 1u32..5 {
+        let xs = miked_on(s, t)
+        assert xs.len() == 9
+        for (hit, beat) in marks {
+            let inside = s.p.bpm.between(1.3, hit) + ((t - 1) * 37).to_f64() / KIT_RATE
+            assert xs.view_of().any({ c => c.start < beat && c.end(s.p.bpm) > beat && (c.offset + c.inside(beat, s.p.bpm) - inside).abs() < 0.000001 })
+        }
+        for i in 1..xs.len() { assert (xs[i].start - xs[i - 1].end(s.p.bpm)).abs() < 0.000001 && xs[i].cross_in > 0.003 }
+    }
+    assert s.undo() && s.p == old
+}
+
+test "a joined track without a clip there stays empty, and one clip that lies elsewhere is no twin" {
+    let s = miked_kit()
+    let gone = miked_on(s, 3)[0].id
+    assert s.delete_clips([gone])
+    let far = miked_on(s, 4)[0].id
+    assert s.move_clips([far], 100.0, 0)
+    let id = miked_on(s, 1)[0].id
+    assert s.twins(id) == [miked_on(s, 2)[0].id]
+    let marks = [(x, std.f64.round(x)) for x in s.hits_together(id)]
+    assert !s.shift_together(id, 0.0, marks, true).is_empty()
+    assert miked_on(s, 3).is_empty() && miked_on(s, 4).len() == 1 && miked_on(s, 2).len() == miked_on(s, 1).len()
+}
+
+test "nothing is changed on any track if one of them is frozen" {
+    let s = miked_kit()
+    let id = miked_on(s, 1)[0].id
+    let others = s.twins(id)
+    let i = track_index(s.p, 4) ?? 0
+    s.p.tracks[i].frozen = .Some(Frozen { sample: 1, seconds: 1.0, bpm: s.p.bpm.clone() })
+    let old = s.p.clone()
+    assert !s.trim_together(id, others, true, 5.0) && s.p == old
+    assert s.shift_together(id, 0.0, [(4.0, 4.1)], true).is_empty() && s.p == old
+}
+
+test "where the tempo changes, clips with different beginnings keep their distance in time" {
+    let s = miked_kit()
+    assert s.set_tempo(20.0, 140.0, false)
+    let id = miked_on(s, 2)[0].id
+    assert s.trim_start(id, 3.3)
+    let ids = s.twins(id)
+    ids.push(id)
+    assert s.move_clips(ids, 18.0, 0)
+    let (a, b) = (miked_on(s, 1)[0].clone(), miked_on(s, 2)[0].clone())
+    assert (s.p.bpm.between(a.start, b.start) - 2.0 * 60.0 / 97.0).abs() < 0.0000001
+}
+
+test "joining is saved, can be undone, and copies of a whole kit belong together" {
+    let s = miked_kit()
+    assert s.find_hits_on(2, true)
+    let copy = Session.new()
+    copy.load(std.bytes.of_str(s.save()))?
+    assert copy.joined_tracks(3) == [1, 2, 3, 4] && copy.track(2) is .Some(t) && t.joined == Option.Some(Joined { set: 1, hits: true })
+    // One microphone alone is copied on its own, and the others stay together without the first.
+    let twin = s.duplicate_track(2) ?? 0
+    assert s.joined_tracks(twin).is_empty() && s.delete_track(1)
+    assert s.joined_tracks(2) == [2, 3, 4]
+    assert s.part_tracks([2, 3]) && s.joined_tracks(4).is_empty()
+    assert s.undo() && s.joined_tracks(2) == [2, 3, 4]
+    assert !s.join_tracks([2])
+}

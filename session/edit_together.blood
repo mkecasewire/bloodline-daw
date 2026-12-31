@@ -1,0 +1,346 @@
+/// Tracks that are edited as one, such as the microphones of a drum kit. What was heard at one moment on all of them stays at one
+/// moment: every edit here moves, cuts or slides all clips by the same time, or changes nothing.
+///
+/// Tracks belong together when their `joined` names the same track of theirs.
+namespace session
+
+/// Marks a track that is edited together with others.
+@derive(Copy, Eq, std.Json)
+pub struct Joined {
+    /// One of the tracks, whose id names them all.
+    pub set: u32
+    /// Hits are looked for on this one.
+    pub hits: bool = false
+}
+
+// A cut lies this many seconds before a hit, so that its crossfade is over when the hit begins.
+priv const BEFORE_HIT_S: f64 = 0.008
+priv const HIT_FADE_S: f64 = 0.004
+// Two hits within this many seconds are one, heard by several microphones.
+priv const SAME_HIT_S: f64 = 0.03
+// What is played again up to the old end, if the last hit moved forward.
+priv const LAST_PIECE_S: f64 = 0.01
+priv const SAME_PLACE_S: f64 = 0.000000001
+
+/// The tracks that are edited together with a track, itself among them, in the order of the project. None if it is on its own.
+pub fn Session.joined_tracks(s: Session, track: u32) -> Vec<u32> {
+    let .Some(t) = s.track(track) else { return [] }
+    let .Some(j) = t.joined else { return [] }
+    [x.id for x in s.p.tracks if x.joined is .Some(k) && k.set == j.set]
+}
+
+// Groups stand for the tracks in them.
+priv fn plain_tracks(p: Project, ids: [u32]) -> Vec<u32> {
+    let all: Vec<u32> = []
+    for id in ids { all.append_move(family(p, id)) }
+    [t.id for t in p.tracks if t.kind == TRACK && has(all, t.id)]
+}
+
+/// Edits tracks together from now on, or those in a group. They leave the tracks they belonged to. False for fewer than two.
+pub fn Session.join_tracks(mut s: Session, ids: [u32]) -> bool {
+    let all = plain_tracks(s.p, ids)
+    if all.len() < 2 { return false }
+    let before = s.p.clone()
+    for t in mut s.p.tracks { if has(all, t.id) { t.joined = .Some(Joined { set: all[0], hits: t.joined is .Some(j) && j.hits }) } }
+    finish(mut s, move before)
+}
+
+/// Lets tracks, or those in a group, be edited on their own again. False if none was joined.
+pub fn Session.part_tracks(mut s: Session, ids: [u32]) -> bool {
+    let all = [id for id in plain_tracks(s.p, ids) if !s.joined_tracks(id).is_empty()]
+    if all.is_empty() { return false }
+    let before = s.p.clone()
+    for t in mut s.p.tracks { if has(all, t.id) { t.joined = .None } }
+    finish(mut s, move before)
+}
+
+/// Whether hits are looked for on a joined track. False if it is on its own.
+pub fn Session.find_hits_on(mut s: Session, track: u32, on: bool) -> bool {
+    let i = track_index(s.p, track) ?? return false
+    let j = s.p.tracks[i].joined ?? return false
+    let before = s.p.clone()
+    s.p.tracks[i].joined = .Some(Joined { hits: on, ..j })
+    finish(mut s, move before)
+}
+
+// One track alone is not joined, and the name of a set is always one of its tracks.
+priv fn prune_joined(mut p: Project) {
+    if !p.tracks.view_of().any({ t => t.joined.is_some() }) { return }
+    // The set, its first track and how many it has.
+    let sets: Vec<(u32, u32, u64, bool)> = []
+    for t in mut p.tracks {
+        if t.kind != TRACK { t.joined = .None }
+        let .Some(j) = t.joined else { continue }
+        if sets.find_index({ x => x.0 == j.set }) is .Some(k) {
+            sets[k].2 += 1
+            sets[k].3 = sets[k].3 || t.id == j.set
+        } else { sets.push((j.set, t.id, 1, t.id == j.set)) }
+    }
+    for t in mut p.tracks {
+        let .Some(j) = t.joined else { continue }
+        let .Some(k) = sets.find_index({ x => x.0 == j.set }) else { continue }
+        t.joined = if sets[k].2 < 2 { .None } else if sets[k].3 { .Some(j) } else { .Some(Joined { set: sets[k].1, ..j }) }
+    }
+}
+
+// For copies of tracks: `ids` holds the old and new ids of those that were copied together.
+priv fn rename_joined(mut t: Track, ids: [(u32, u32)]) {
+    let .Some(j) = t.joined else { return }
+    t.joined = if ids.find_index({ x => x.0 == j.set }) is .Some(k) { .Some(Joined { set: ids[k].1, ..j }) } else { .None }
+}
+
+/// The clips at the same place on the tracks that are edited together with that of a clip, at most one on each: those that lie
+/// over it for more than half of the longer one. Without the clip itself.
+pub fn Session.twins(s: Session, id: u32) -> Vec<u32> {
+    let .Some(c) = s.clip(id) else { return [] }
+    let tracks = s.joined_tracks(c.track)
+    if tracks.is_empty() { return [] }
+    let end = c.end(s.p.bpm)
+    let out: Vec<u32> = []
+    for x in s.p.clips {
+        if x.track == c.track || !has(tracks, x.track) || x.start >= end { continue }
+        let to = x.end(s.p.bpm)
+        let both = std.f64.min(end, to) - std.f64.max(c.start, x.start)
+        if both > 0.5 * std.f64.max(end - c.start, to - x.start) { out.push(x.id) }
+    }
+    out
+}
+
+// Runs several edits as one. If one fails, or a track is frozen, all are taken back.
+priv fn as_one(mut s: Session, f: (mut Session) -> bool) -> bool {
+    let own = s.base.is_none()
+    if own { s.begin() }
+    let before = s.p.clone()
+    let refused = std.mem.replace(mut s.refused, false)
+    let done = f(mut s) && !s.refused
+    if !done && s.p != before {
+        changed(mut s, before)
+        s.p = before
+        sweep(mut s)
+    }
+    s.refused = s.refused || refused
+    if own { s.commit() }
+    done
+}
+
+priv fn edge_of(s: Session, id: u32, right: bool) -> f64 {
+    if s.clip(id) is .Some(c) { if right { c.end(s.p.bpm) } else { c.start } } else { 0.0 }
+}
+
+/// Moves an edge of a clip to a beat, and that of the others by the same time. All stop where the first of them has to.
+pub fn Session.trim_together(mut s: Session, id: u32, others: [u32], right: bool, beat: f64) -> bool {
+    if !beat.is_finite() || s.clip(id).is_none() { return false }
+    if others.is_empty() { return if right { s.trim_end(id, beat) } else { s.trim_start(id, beat) } }
+    let bpm = s.p.bpm.clone()
+    let all: Vec<(u32, f64)> = [(id, edge_of(s, id, right))]
+    for x in others { all.push((x, edge_of(s, x, right))) }
+    let from = all[0].1
+    let start = s.p.clone()
+    as_one(mut s) { mut s =>
+        let by = bpm.between(from, std.f64.max(0.0, beat))
+        let done = true
+        for again in [false, true] {
+            let least = by
+            for (x, old) in all {
+                // Equal edges stay equal to the last digit.
+                let at = bpm.after(if (old - from).abs() <= TOUCH { from } else { old }, by)
+                done = done && if right { s.trim_end(x, at) } else { s.trim_start(x, at) }
+                let went = bpm.between(old, edge_of(s, x, right))
+                if went.abs() < least.abs() { least = went }
+            }
+            if again || !done || (least - by).abs() <= SAME_PLACE_S { break }
+            by = least
+            s.p = start.clone()
+        }
+        done
+    }
+}
+
+/// Plays a take in all of these clips.
+pub fn Session.choose_take_together(mut s: Session, ids: [u32], take: u32) -> bool {
+    as_one(mut s) { mut s =>
+        let any = false
+        for id in ids { any = s.choose_take(id, take) || any }
+        any
+    }
+}
+
+/// `play_take`, with the same take in the same beats on the other tracks. Those without takes there stay as they are.
+pub fn Session.play_take_together(mut s: Session, track: u32, others: [u32], lane: u32, from: f64, to: f64) -> bool {
+    let take: Option<u32> = .None
+    for c in s.p.clips {
+        if take.is_none() && c.track == track && c.start < to && c.end(s.p.bpm) > from { take = s.lane_take(c, lane) }
+    }
+    as_one(mut s) { mut s =>
+        if !s.play_take(track, lane, from, to) { return false }
+        // Lanes can have another order on each recording, the takes have not.
+        if take is .Some(k) { for x in others { if x != track { let _ = play_by(mut s, x, from, to, { _ => .Some(k) }) } } }
+        true
+    }
+}
+
+/// `move_seam`, with the seams at the same place on the other tracks.
+pub fn Session.move_seam_together(mut s: Session, left: u32, others: [u32], beat: f64) -> bool {
+    let at = edge_of(s, left, true)
+    let own = if s.clip(left) is .Some(c) { c.track } else { return false }
+    let beside: Vec<u32> = []
+    for x in others {
+        if x == own { continue }
+        for (i, _) in seams(s.p, x) {
+            if s.p.bpm.between(at, s.p.clips[i].end(s.p.bpm)).abs() < MIN_CLIP_S { beside.push(s.p.clips[i].id) }
+        }
+    }
+    as_one(mut s) { mut s =>
+        let done = s.move_seam(left, beat)
+        for id in beside { done = s.move_seam(id, beat) && done }
+        done
+    }
+}
+
+// Where the tempo changes, the same beats are not the same time. Clips of joined tracks that begin at different beats then keep
+// their distance in seconds, unless they follow the tempo. `old` is where they came from.
+priv fn keep_distance(p: Project, old: [Clip], mut group: Vec<Clip>) {
+    if p.bpm.is_steady() { return }
+    let first: Vec<(u32, u64)> = []
+    for i in 0..group.len() {
+        if old[i].tempo != 0.0 { continue }
+        let t = track_index(p, old[i].track) ?? continue
+        let .Some(j) = p.tracks[t].joined else { continue }
+        let .Some(k) = first.find_index({ x => x.0 == j.set }) else { first.push((j.set, i)); continue }
+        let lead = first[k].1
+        if old[i].start == old[lead].start { continue }
+        group[i].start = std.f64.clamp(p.bpm.after(group[lead].start, p.bpm.between(old[lead].start, old[i].start)), 0.0, MAX_BEATS)
+    }
+}
+
+// After a slide: clips on joined tracks all go as far as the one with the least room.
+priv fn slip_evenly(mut s: Session, before: Project, ids: [u32]) {
+    let places = clip_places(before)
+    // The set, the tempo of the source, and the least that one moved.
+    let least: Vec<(u32, f64, f64)> = []
+    let found: Vec<(u64, u64, f64)> = []
+    for i in 0..s.p.clips.len() {
+        let c: view Clip = s.p.clips[i]
+        if !has(ids, c.id) || is_notes(s, c) { continue }
+        let t = track_index(s.p, c.track) ?? continue
+        let .Some(j) = s.p.tracks[t].joined else { continue }
+        let was = before.clips[places.get_cloned(c.id) ?? continue].offset
+        let by = c.offset - was
+        let k = least.find_index({ x => x.0 == j.set && x.1 == c.tempo }) ?? least.len()
+        if k == least.len() { least.push((j.set, c.tempo, by)) } else if by.abs() < least[k].2.abs() { least[k].2 = by }
+        found.push((i, k, was))
+    }
+    for (i, k, was) in found { s.p.clips[i].offset = was + least[k].2 }
+}
+
+/// Where hits are, in beats, in a clip and those at the same place: on the tracks chosen for that, or else in the clip itself.
+pub fn Session.hits_together(s: Session, id: u32) -> Vec<f64> {
+    let own = s.clip(id) ?? return []
+    let all = s.twins(id)
+    all.push(id)
+    let chosen = [x for x in all if s.clip(x) is .Some(c) && s.track(c.track) is .Some(t) && t.joined is .Some(j) && j.hits]
+    if chosen.is_empty() { return s.clear_hits(own) }
+    let hits: Vec<f64> = []
+    for x in chosen { if s.clip(x) is .Some(c) { hits.append_move(s.clear_hits(c)) } }
+    std.slice.sort_f64(mut hits)
+    let out: Vec<f64> = []
+    for x in hits { if out.is_empty() || s.p.bpm.between(out[out.len() - 1], x) >= SAME_HIT_S { out.push(x) } }
+    out
+}
+
+// From `at` on, all clips play what they had at beat `was` when the song is at beat `now`.
+@derive(Copy)
+priv struct Shifted { at: f64, was: f64, now: f64 }
+
+// The source of a clip at a beat, counted from its left edge, once what was at `was` is at `now`.
+priv fn shifted_source(c: Clip, x: Shifted, beat: f64, bpm: Tempo) -> f64 {
+    c.inside(x.was, bpm) + if c.tempo == 0.0 { bpm.between(x.now, beat) } else { (beat - x.now) * (60.0 / c.tempo) }
+}
+
+/// Moves places in a clip, and in all that lies there on the tracks edited with it, to other beats: each mark is a beat and where it
+/// goes, in order. The sound before the first moves by `by` beats. Nothing is stretched, because that would change each recording in
+/// its own way: all are cut at the same moments. Where a gap would open, what comes before the later part is heard, and where
+/// they would overlap, the earlier part ends. With `fixed` the end stays where it is. Returns the pieces, or none if that is not possible.
+pub fn Session.shift_together(mut s: Session, id: u32, by: f64, marks: [(f64, f64)], fixed: bool) -> Vec<u32> {
+    let lead = (s.clip(id) ?? return []).clone()
+    let tracks = s.joined_tracks(lead.track)
+    if tracks.is_empty() || !by.is_finite() || lead.start + by < 0.0 { return [] }
+    let bpm = s.p.bpm.clone()
+    let (start, end) = (lead.start, lead.end(bpm))
+    // Fades stay whole.
+    let (first, last, tail): (f64, f64, f64) = (0.0, 0.0, LAST_PIECE_S)
+    let faded = false
+    let all = s.twins(id)
+    all.push(id)
+    for x in all {
+        let c = s.clip(x) ?? continue
+        start = std.f64.min(start, c.start)
+        end = std.f64.max(end, c.end(bpm))
+    }
+    for x in all {
+        let c = s.clip(x) ?? continue
+        if is_notes(s, c) { return [] }
+        first = std.f64.max(first, bpm.between(start, c.beat_at(c.fade_in, bpm)) + c.cross_in)
+        last = std.f64.max(last, bpm.between(c.beat_at(c.dur - c.fade_out, bpm), end) + c.cross_out)
+        tail = std.f64.max(tail, c.cross_out)
+        faded = faded || c.fade_out > 0.0
+    }
+    if start + by < 0.0 { return [] }
+    let cuts: Vec<Shifted> = [Shifted { at: start + by, was: start, now: start + by }]
+    for (from, to) in marks {
+        if !within(from, 0.0, MAX_BEATS) || !within(to, 0.0, MAX_BEATS) { return [] }
+        let (was, now) = (bpm.after(from, -BEFORE_HIT_S), bpm.after(to, -BEFORE_HIT_S))
+        let x = cuts[cuts.len() - 1]
+        // Room for the crossfade on both sides.
+        if bpm.between(x.was, was) < BEFORE_HIT_S || bpm.between(x.now, now) < BEFORE_HIT_S { continue }
+        if bpm.between(start, was) < first || bpm.between(was, end) < std.f64.max(last, 2.0 * tail) { continue }
+        if (bpm.between(x.was, was) - bpm.between(x.now, now)).abs() < 0.00002 { continue }
+        cuts.push(Shifted { at: std.f64.min(now, content_end(lead, x, was, bpm)), was, now })
+    }
+    let x = cuts[cuts.len() - 1]
+    let stop = content_end(lead, x, end, bpm)
+    if fixed && cuts.len() > 1 {
+        // The old end is heard once more up to where it was.
+        let at = std.f64.min(stop, bpm.after(end, -tail))
+        if !faded && at > x.now { cuts.push(Shifted { at, was: end, now: end }); stop = end }
+        stop = std.f64.min(stop, end)
+    }
+    let before = s.p.clone()
+    let made: Vec<Clip> = []
+    let gone: Vec<u32> = []
+    for c in before.clips {
+        let c_end = c.end(bpm)
+        if !has(tracks, c.track) || c_end <= start + TOUCH || c.start >= end - TOUCH { continue }
+        if is_notes(s, c) { return [] }
+        let whole = c.start >= start - TOUCH && c_end <= end + TOUCH
+        if whole { gone.push(c.id) }
+        let (low, high): (f64, f64) = if whole { (0.0, c.dur) } else { (std.f64.max(0.0, c.inside(start, bpm)), std.f64.min(c.dur, c.inside(end, bpm))) }
+        let own = whole
+        for k in 0..cuts.len() {
+            let final = k + 1 == cuts.len()
+            let from = shifted_source(c, cuts[k], cuts[k].at, bpm)
+            let to = shifted_source(c, cuts[k], if final { stop } else { cuts[k + 1].at }, bpm)
+            let (a, b) = (std.f64.max(low, from), std.f64.min(high, to))
+            if b - a < MIN_CLIP_S { continue }
+            let y = c.clone()
+            // On all tracks a cut is the same number, so that it is the same frame.
+            y.start = if a - from <= SAME_PLACE_S { cuts[k].at } else if c.tempo == 0.0 { bpm.after(cuts[k].now, a - c.inside(cuts[k].was, bpm)) } else { cuts[k].now + (a - c.inside(cuts[k].was, bpm)) * (c.tempo / 60.0) }
+            y.offset = c.offset + a
+            y.dur = b - a
+            if !(k == 0 && a <= SAME_PLACE_S) { y.fade_in = 0.0; y.curve_in = .None; y.cross_in = if k > 0 && a - from <= SAME_PLACE_S { HIT_FADE_S } else { 0.0 } }
+            if !final || !(whole || high == c.dur) { y.fade_out = 0.0; y.curve_out = .None; y.cross_out = if !final && to - b <= SAME_PLACE_S { HIT_FADE_S } else { 0.0 } }
+            fit_fades(mut y)
+            if own { own = false } else { y.id = new_id(mut s.p) }
+            made.push(move y)
+        }
+    }
+    let ids = [y.id for y in made]
+    remove_clips(mut s.p, gone)
+    place(mut s.p, move made)
+    if finish(mut s, move before) { ids } else { [] }
+}
+
+// The beat at which the part that begins with `x` reaches what was at beat `was`.
+priv fn content_end(lead: Clip, x: Shifted, was: f64, bpm: Tempo) -> f64 {
+    if lead.tempo == 0.0 { bpm.after(x.now, bpm.between(x.was, was)) } else { x.now + was - x.was }
+}

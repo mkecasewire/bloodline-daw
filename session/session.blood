@@ -96,6 +96,9 @@ pub struct Track {
     /// A separate stereo output of an instrument, by device id and bus number (1 to 7).
     @std.Json(omit_empty)
     pub output: Option<OutputPair> = .None
+    /// The tracks it is edited together with; see `edit_together.blood`.
+    @std.Json(omit_empty)
+    pub joined: Option<Joined> = .None
 }
 
 /// A piece of a sample, or a window on a list of notes, on a track. `start` is in beats; `offset`, `dur` and the fades
@@ -585,6 +588,7 @@ priv fn finish(mut s: Session, move before: Project) -> bool {
     prune_keys(mut s.p)
     prune_layers(mut s.p)
     prune_outputs(mut s.p)
+    prune_joined(mut s.p)
     check_keys(mut s.p)
     if locked || s.p.tracks.len() > MAX_TRACKS || s.p.clips.len() > MAX_CLIPS || send_count(s.p) > MAX_SENDS
         || device_count(s.p) > MAX_DEVICES || motion_count(s.p) > MAX_MOTIONS || plugin_text(s.texts, s.p) > MAX_PLUGIN_TEXT
@@ -781,6 +785,7 @@ priv struct TrackPatch {
     layer: Option<Option<Layer>> = .None
     side: Option<Option<Side>> = .None
     output: Option<Option<OutputPair>> = .None
+    joined: Option<Option<Joined>> = .None
 }
 
 priv enum TrackListPatch {
@@ -813,6 +818,7 @@ priv fn diff_track(index: u64, a: Track, b: Track) -> Option<TrackPatch> {
         layer: diff_opt(a.layer, b.layer)
         side: diff_opt(a.side, b.side)
         output: diff_opt(a.output, b.output)
+        joined: diff_opt(a.joined, b.joined)
     })
 }
 
@@ -837,6 +843,7 @@ priv fn apply_track_patch(mut t: Track, mut p: TrackPatch) {
     swap_opt(mut t.layer, mut p.layer)
     swap_opt(mut t.side, mut p.side)
     swap_opt(mut t.output, mut p.output)
+    swap_opt(mut t.joined, mut p.joined)
 }
 
 priv fn diff_tracks(before: [Track], after: [Track]) -> TrackListPatch {
