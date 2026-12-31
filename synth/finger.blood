@@ -22,7 +22,7 @@ pub fn Finger.is_valid(f: Finger) -> bool {
 pub fn Finger.is_resting(f: Finger) -> bool { f.bend == 0.0 && f.brightness == 0.0 && f.pressure == 0.0 }
 
 /// Whether each note of an instrument can bend on its own. The others have wheels for all of them only.
-pub fn bends_each(kind: u32) -> bool { kind == SYNTH || kind == FM || kind == WAVETABLE || kind == SAMPLER }
+pub fn bends_each(kind: u32) -> bool { kind == SYNTH || kind == FM || kind == WAVETABLE || kind == PHASEBEND || kind == SAMPLER }
 
 // The finger on a voice: a straight line of 10 ms to where it went last, as the wheels move.
 @derive(Copy)

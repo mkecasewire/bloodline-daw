@@ -302,6 +302,7 @@ pub fn Session.cycle_input(s: Session, cell: u32, device: u32, bpm: f64, mut out
     let alone = empty_project()
     alone.bpm = Tempo.steady(bpm)
     alone.tuning = s.p.tuning.clone()
+    alone.key = s.p.key
     let effects = [d.clone() for d in chain[from..at]]
     let rounds: u64 = if x.once { 1 } else { 2 }
     if after is .Some(id) {
@@ -498,6 +499,8 @@ priv fn chain_input(s: Session, p: Project, track: u32, effects: Vec<Device>, af
     alone.bpm = p.bpm.clone()
     alone.beats_per_bar = p.beats_per_bar.clone()
     alone.tuning = p.tuning.clone()
+    alone.key = p.key
+    alone.chords = p.chords.clone()
     let known = renders.clone()
     if after is .Some(id) { known.push(Render { device: id, sample: FIRST_RENDER, seconds: 0.0 }) }
     if after.is_some() || kind_of(p, track) == .Some(TRACK) {

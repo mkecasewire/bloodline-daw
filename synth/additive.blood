@@ -1,0 +1,160 @@
+/// Harmonics. Sines in each octave share a phase clock, so the cost of
+/// playing a note grows with the number of octaves, not the number of sines.
+namespace synth
+
+priv const ADDITIVE_VOICES: u64 = 16
+priv const ADDITIVE_TOP: [u64; 6] = [3, 7, 15, 31, 63, 128]
+priv const ADDITIVE_SIZE: u64 = 4096
+priv const ADDITIVE_TURN: f64 = 4_294_967_296.0
+
+struct Additive {
+    rate: f64
+    limit: f64
+    bank: Vec<simd<f32, 4>>
+    voices: Vec<AdditiveVoice>
+}
+
+struct AdditiveVoice {
+    amp: Rates = Rates { attack: 1.0, decay: 0.0, release: 0.0 }
+    cycle: f64 = 0.75
+    decay: f64 = 1.0
+    root: u32 = 0
+    stride: u32 = 0
+    level: f32 = 0.0
+    octaves: u64 = 0
+    phase: [u32; 6] = [0; 6]
+    speed: [u32; 6] = [0; 6]
+    weight: [f32; 6] = [0.0; 6]
+    colour: simd<f32, 4> = std.simd.f32x4.splat(0.0)
+    seed: u64 = 0
+    air: f32 = 0.0
+    noise: f32 = 0.0
+}
+
+// Fourier series with initial weights 1/h. The four columns are the odd
+// and even overtones, then the same two with a comb of period five.
+// Read all four together and mix them in the proportions of this note.
+fn Additive.new(rate: f64) -> Additive {
+    let sine = Vec.filled(ADDITIVE_SIZE, 0.0f32)
+    for k in 0..ADDITIVE_SIZE {
+        sine[k] = std.f64.sin(std.f64.TAU * k.to_f64() / ADDITIVE_SIZE.to_f64()).to_f32()
+    }
+    let bank = Vec.filled(ADDITIVE_TOP.len() * (ADDITIVE_SIZE + 1), std.simd.f32x4.splat(0.0))
+    let first = 2u64
+    for band in 0..ADDITIVE_TOP.len() {
+        let at = band * (ADDITIVE_SIZE + 1)
+        for h in first..ADDITIVE_TOP[band] + 1 {
+            let gap = (0.5 + 0.5 * std.f64.cos(std.f64.TAU * (h - 1).to_f64() / 5.0)).to_f32()
+            let odd = (h % 2).to_f32() / h.to_f32()
+            let even = (1 - h % 2).to_f32() / h.to_f32()
+            let gains = std.simd.f32x4.from_array([odd, even, odd * gap, even * gap])
+            for k in 0..ADDITIVE_SIZE {
+                let x = sine[(h * k) % ADDITIVE_SIZE]
+                bank[at + k] = bank[at + k] + std.simd.f32x4.splat(x) * gains
+            }
+        }
+        // The extra entry stays at zero, the first sample of the next turn.
+        first = ADDITIVE_TOP[band] + 1
+    }
+    Additive {
+        rate
+        limit: std.f64.min(0.5, 20_000.0 / rate)
+        bank: move bank
+        voices: Vec.filled(ADDITIVE_VOICES * 2, AdditiveVoice {})
+    }
+}
+
+fn Additive.start(mut d: Additive, slot: u64, n: Note, v: Values) {
+    let t = AdditiveVoice {
+        amp: Rates.new(v.target(catalog.ADDITIVE_ATTACK), 1.0, v.target(catalog.ADDITIVE_RELEASE), d.rate)
+        seed: audio.hash_event_seed(NOISE_SEED, ADDITIVE, n.pitch)
+    }
+    t.aim(n, v, d.rate, d.limit)
+    d.voices[slot] = move t
+}
+
+fn Additive.tick(mut d: Additive, mut notes: Notes, mut v: Values) {
+    aim_gains(mut notes, mut v, ADDITIVE, TICK.to_f64())
+    for k in 0..d.voices.len() {
+        let n = notes.slots[k]
+        if !n.used { continue }
+        v.enter(ADDITIVE, n.pitch, notes.ages[k])
+        d.voices[k].aim(n, v, d.rate, d.limit)
+        v.leave()
+    }
+}
+
+@inline
+priv fn additive_blend(v: Values, a: u32, b: u32, mix: f64) -> f64 {
+    v.now(a) + mix * (v.now(b) - v.now(a))
+}
+
+fn AdditiveVoice.aim(mut t: AdditiveVoice, n: Note, v: Values, rate: f64, limit: f64) {
+    let dt = TICK.to_f64() / rate
+    let start = v.now(catalog.ADDITIVE_MIX)
+    let wave = 0.5 + 0.5 * audio.fast_sin01(t.cycle.to_f32()).to_f64()
+    let mix = start + (1.0 - start) * wave * v.now(catalog.ADDITIVE_MOTION)
+    t.cycle = std.f64.fract(t.cycle + dt * v.now(catalog.ADDITIVE_RATE))
+    let bright = additive_blend(v, catalog.ADDITIVE_BRIGHT_A, catalog.ADDITIVE_BRIGHT_B, mix)
+    let tilt = additive_blend(v, catalog.ADDITIVE_EVEN_A, catalog.ADDITIVE_EVEN_B, mix).to_f32()
+    let spread = additive_blend(v, catalog.ADDITIVE_SPREAD_A, catalog.ADDITIVE_SPREAD_B, mix)
+    let comb = additive_blend(v, catalog.ADDITIVE_COMB_A, catalog.ADDITIVE_COMB_B, mix).to_f32()
+    t.noise = additive_blend(v, catalog.ADDITIVE_NOISE_A, catalog.ADDITIVE_NOISE_B, mix).to_f32()
+    let odd = std.f32.min(1.0, 2.0 * (1.0 - tilt))
+    let even = std.f32.min(1.0, 2.0 * tilt)
+    t.colour = std.simd.f32x4.from_array([odd * (1.0 - comb), even * (1.0 - comb), odd * comb, even * comb])
+
+    let step = 440.0 * std.f64.exp2((n.place + n.bend(v) - 69.0) / 12.0) / rate
+    t.stride = (std.f64.min(0.5, step) * ADDITIVE_TURN).to_u32()
+    t.level = std.f64.clamp(5.0 - 5.0 * step / limit, 0.0, 1.0).to_f32()
+    // Each octave gets another factor of the brightness and the decay.
+    // Stretch each clock independently, keeping the fundamental in tune.
+    let ratio = bright * 1.18 * t.decay
+    let damp = v.now(catalog.ADDITIVE_DAMP)
+    t.decay *= 1.0 - 4.0 * damp * damp * dt
+    let level = 1.0f64
+    t.octaves = 0
+    for band in 0..ADDITIVE_TOP.len() {
+        let octave = (band + 1).to_f64()
+        let speed = step * (1.0 + spread * spread * octave * (0.095 + 0.016 * octave))
+        let high = speed * ADDITIVE_TOP[band].to_f64() / limit
+        // Fade the entire group before its highest partial can fold back.
+        if high >= 1.0 { break }
+        level *= ratio
+        t.weight[band] = (level * std.f64.min(1.0, 5.0 - 5.0 * high)).to_f32()
+        t.speed[band] = (speed * ADDITIVE_TURN).to_u32()
+        t.octaves += 1
+    }
+}
+
+fn Additive.render(mut d: Additive, mut notes: Notes, at: u64, mut left: [f32], mut right: [f32]) {
+    for slot in 0..d.voices.len() {
+        if !notes.slots[slot].used { continue }
+        additive_note(mut d.voices[slot], d.bank, mut notes.slots[slot], notes.fade_step, at, mut left, mut right)
+    }
+}
+
+priv fn additive_note(mut t: AdditiveVoice, bank: [simd<f32, 4>], mut n: Note, fade: f64,
+                      at: u64, mut left: [f32], mut right: [f32]) {
+    for k in 0..left.len() {
+        let sum = std.simd.f32x4.splat(0.0)
+        for band in 0..t.octaves {
+            // Twelve bits choose the sample and twenty interpolate to the next one.
+            let p = t.phase[band]
+            let index = band * (ADDITIVE_SIZE + 1) + (p >> 20).to_u64()
+            let part = std.simd.f32x4.splat((p & 0xFFFFF).to_f32() / 1_048_576.0)
+            let a = bank[index]
+            sum = sum + (a + part * (bank[index + 1] - a)) * std.simd.f32x4.splat(t.weight[band])
+            t.phase[band] = p.wrapping_add(t.speed[band])
+        }
+        let root = audio.fast_sin01(t.root.to_f32() * (1.0 / 4_294_967_296.0))
+        t.root = t.root.wrapping_add(t.stride)
+        t.air += 0.35 * (audio.rng_bipolar(mut t.seed) - t.air)
+        let tone = (root + t.noise * t.air) * t.level + std.simd.f32x4.reduce_add(sum * t.colour)
+        let gain = n.step(t.amp, 1.0, fade) * (n.gain + n.gain_step * (at + k).to_f64())
+        let x = tone * gain.to_f32()
+        left[k] += x
+        right[k] += x
+        if !n.used { break }
+    }
+}
