@@ -1,7 +1,7 @@
 // The panel for backing up all songs and bringing them back. What it does is in backup.js and main.js.
 import { desktop } from './desktop.js'
 import { addsLittle } from './backup.js'
-import { alreadyHere, downloaded, groups } from './move-songs.js'
+import { alreadyHere, downloaded, groups, wantedSongs } from './move-songs.js'
 
 const size = (bytes) => (bytes < 1e6 ? 'under 1 MB' : bytes < 1e9 ? `${Math.round(bytes / 1e6)} MB` : `${(bytes / 1e9).toFixed(1)} GB`)
 const count = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`
@@ -224,7 +224,7 @@ export function openBackup({ moveTo, fromBrowser, songs, last, remind, onRemind,
       add(label, 'small', `${date(song.changed)}, ${length(song.seconds)}, ${size(song.bytes)}${song.versions.length ? `, with ${count(song.versions.length, 'earlier version')}` : ''}${here ? `. A song of that name is here, last changed ${date(here.changed)}.` : ''}`)
       const how = here && add(row, 'select', '', { ariaLabel: `What to do with ${song.name}` })
       if (how) for (const text of ['Keep both', 'Replace the one here']) how.add(new Option(text))
-      return { song, here, box, how }
+      return { song, same, here, box, how }
     })
     const more = add(body, 'p')
     const templates = found.templates.length > 0 && tick(more, `${count(found.templates.length, 'template')} of your own, added to the ones here`, true).box
@@ -235,7 +235,7 @@ export function openBackup({ moveTo, fromBrowser, songs, last, remind, onRemind,
     const go = button('Bring back', async () => {
       const choice = {
         songs: rows.filter(({ box }) => box.checked).map(({ song, here, how }) => ({ song, replace: how?.selectedIndex === 1 ? here.id : 0 })),
-        all: found.songs,
+        all: wantedSongs(rows.map(({ song, same, box }) => ({ song, same, chosen: box.checked }))),
         templates: templates?.checked ? found.templates : [],
         sounds: sounds?.checked ? found.sounds : null,
         settings: settings?.checked ? found.settings : null,
