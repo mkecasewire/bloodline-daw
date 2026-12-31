@@ -69,8 +69,17 @@ test "the kept loop of a track that only the player hears is not heard by the ro
     assert r.m.loop_kept(id, samples) && asked(mut r).contains("302:0")
     let made = [c.track for c in r.m.song.project().clips if r.m.picked.contains(c.id)]
     assert made.len() == 2 && r.m.listens_first(made[0]) && r.m.listens_first(made[1])
-    // The number of a track that undo took away must not mark another.
-    assert r.m.song.undo() && !r.m.listens_first(r.m.song.add_track("Choir") ?? own)
+    // Redo brings the marks back, and a new track that gets the number of one that undo took away is not marked.
+    let _ = on(mut r.m, .Undo, ui.Cmds.new<Msg>())
+    assert r.m.second.marks == [own]
+    let _ = on(mut r.m, .Redo, ui.Cmds.new<Msg>())
+    assert r.m.second.marks.len() == 3 && r.m.listens_first(made[0]) && r.m.listens_first(made[1])
+    let _ = on(mut r.m, .Undo, ui.Cmds.new<Msg>())
+    let choir = r.m.song.add_track("Choir") ?? own
+    assert made.contains(choir) && !r.m.listens_first(choir)
+    let _ = on(mut r.m, .Undo, ui.Cmds.new<Msg>())
+    let _ = on(mut r.m, .Redo, ui.Cmds.new<Msg>())
+    assert !r.m.listens_first(choir) && r.m.second.marks == [own]
 }
 
 priv fn quiet_sample(mut r: Rig, name: str) -> u32 {

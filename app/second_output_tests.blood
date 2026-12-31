@@ -95,12 +95,18 @@ test "the copy of a marked track or group is marked too, with its cells, and the
     assert r.m.second.marks.is_empty() && r.m.apart_note().is_empty()
 }
 
-test "the export window names what is marked, and DAWproject has all of it" {
+test "the export window makes room to name what is marked, but not for DAWproject, which has all of it" {
     let r = Rig.new()
     let id = r.m.song.project().tracks[0].id
     assert r.m.song.rename_track(id, "Cue")
+    r.click_on(0, "Export\u{2026}")
+    let mix = r.controls("Whole mix")[0].1
+    r.click_on(0, "DAWproject")
+    let whole = r.controls("Whole mix")[0].1
     r.m.second.chosen = 1
     r.m.second.marks = [id]
-    r.click_on(0, "Export\u{2026}")
-    let _ = r.control("Left out, marked Listen first: Cue")
+    r.redraw()
+    assert r.m.apart_note() == "Left out, marked Listen first: Cue" && r.controls("Whole mix")[0].1 == whole
+    r.click_on(0, "Whole mix")
+    assert r.controls("Whole mix")[0].1 > mix
 }

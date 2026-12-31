@@ -183,7 +183,8 @@ such as 3 and 4, or in Chrome and Edge another device. The metronome then plays 
 Right-click a cell and choose **Edit › Listen first**, or right-click a track and choose **Send and delay › Listen first**.
 You hear it in your headphones and Main does not have it. Choose it again to let everybody hear it. Marked tracks show
 **2nd out** and play there without their sends. You can also mark a return, or a group with all its tracks: these then
-play without the effects and the volume of the group. The top line and the large view for the stage say how many are marked. When a cell that is not marked takes over on the same track, the notes and echoes
+play without the effects and the volume of the group. A copy of a marked track is marked too, and so is a loop that you keep from its **Looper**.
+The export window names the marked tracks, because an export leaves them out. The top line and the large view for the stage say how many are marked. When a cell that is not marked takes over on the same track, the notes and echoes
 of the marked one end at once, so that nobody else hears them.
 
 With **The whole mix with them** you also hear Main in your headphones. Other channels of the same device are exactly in time.

@@ -133,7 +133,7 @@ test('a loop of the Looper plays on when the waiting for sound ends', async ({ p
   await page.keyboard.press('Enter')
   await press(page, 'Start waiting')
   await page.waitForTimeout(1500)
-  await page.getByRole('dialog', { name: 'Wait for sound' }).getByRole('button', { name: 'Stop', exact: true }).click({ force: true })
+  await press(page, 'Stop')
   await expect(control(page, 'Start waiting')).toBeAttached()
   await page.waitForTimeout(300)
   expect(await doing()).toBe(2)
