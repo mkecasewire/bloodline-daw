@@ -17,6 +17,8 @@ struct Bar {
     key: Option<(i8, bool)> = .None
     tempos: Vec<(f64, f64)> = []
     tempo: f64 = 0.0
+    // Where words such as "rit." begin to slow it down, and "a tempo", which is false, takes that back.
+    paces: Vec<(f64, bool)> = []
     // Where in a pair of eighths the second one is played, and how long the pair is.
     new_swing: Option<(f64, f64)> = .None
     swing: (f64, f64)
@@ -36,6 +38,8 @@ struct Bar {
     // How far a jump back plays, if it says so.
     al_coda: bool = false
     al_fine: bool = false
+    // From the Fine on to the coda.
+    then_coda: bool = false
     // Chord symbols, `.None` where the one before ends, and where notes are held.
     chords: Vec<(f64, Option<Chord>)> = []
     holds: Vec<(f64, f64)> = []
@@ -464,6 +468,7 @@ priv fn PartReader.direction(mut r: PartReader, d: Doc, n: u32, mut bar: Bar, mu
         let way = swell_word(said)
         if way != 0.0 { out.wedges.push(Wedge { at, way, open: true }); worded = false }
         else if leaves || jump_words(said, mut bar) { worded = false }
+        else if sound == 0 && beat.is_none() && pace_word(said) is .Some(slower) { bar.paces.push((at, slower)); worded = false }
     }
     if worded && sound == 0 && r.first { lost.words += 1 }
     if sound != 0 { r.sound(d, sound, at, mut bar, mut out) }

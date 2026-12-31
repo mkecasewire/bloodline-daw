@@ -124,3 +124,14 @@ test "the last note of a phrase fits the chord that it ends on" {
         assert made.len() == 1 && in_tones(chords[1].tones, made[0].pitch)
     } }
 }
+
+test "a second voice looks only at notes that can still sound, also under one held all through" {
+    let xs: Vec<Note> = [Note { start: 0.0, length: 400.0, pitch: 40, velocity: 0.5 }]
+    for i in 0..400u64 { xs.push(Note { start: i.to_f64(), length: 0.9, pitch: 60 + (i % 12).to_i32(), velocity: 0.5 }) }
+    let keys = KeysInUse.new(xs)
+    for i in 0..400u64 {
+        keys.go_to(i.to_f64(), i.to_f64() + 1.0)
+        let pitch = 60 + (i % 12).to_i32()
+        assert keys.open.len() == 2 && keys.has(40) && keys.has(pitch) && !keys.has(pitch + 1)
+    }
+}

@@ -1,0 +1,7 @@
+/// Describes sounds by numbers and finds those that are alike. Builds `alike.wasm`.
+Package {
+    name: "alike"
+    caps: [.Fs]
+    deps: [Dep { name: "audio", source: .Blood, caps: [.Fs] }]
+    ffi: Ffi { symbols: ["alike_*"] }
+}

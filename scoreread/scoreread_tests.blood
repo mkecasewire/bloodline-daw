@@ -166,7 +166,7 @@ test "sixty parts, the volume of each, and a score by bars" {
 }
 
 test "what is left out is named" {
-    let extra = "<harmony/><figured-bass/><direction><direction-type><wedge type=\"crescendo\"/></direction-type></direction><direction><direction-type><words>rit.</words></direction-type></direction>"
+    let extra = "<harmony/><figured-bass/><direction><direction-type><wedge type=\"crescendo\"/></direction-type></direction><direction><direction-type><words>dolce</words></direction-type></direction>"
     let trill = "<notations><ornaments><tremolo type=\"start\">3</tremolo></ornaments></notations>"
     let half = "<note><pitch><step>C</step><alter>0.5</alter><octave>4</octave></pitch><duration>1</duration></note>"
     let m = music(score(FLUTE, ["<measure>$IN_FOUR$extra${note("C4 2", trill)}${note("C4 2", "<cue/>")}$half${note("C9 1", "")}${note("B9 1", "")}<barline><fermata/></barline></measure>"]))?

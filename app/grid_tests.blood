@@ -213,3 +213,31 @@ test "a grid name double click identifies the row or track to rename" {
         r.now += 1000000000
     }
 }
+
+test "a cell that plays has the full colour of its track" {
+    let hue = track_colour(3)
+    let cell = GridCell { kind: .Audio }
+    assert grid_ground(cell, hue) == rgb(FIELD)
+    cell.state = .Live
+    assert grid_ground(cell, hue) == hue
+}
+
+test "Page Down and Page Up go through the rows by what shows" {
+    let r = GridRig.new(false)
+    assert r.click(224, 96) == .Select
+    let page = r.g.visible_rows()
+    let _ = r.key(0, 63277)
+    assert r.g.cursor == GridPos { row: page, col: 0 } && r.g.first_row > 0
+    for _ in 0..9 { let _ = r.key(0, 63277) }
+    assert r.g.cursor.row == 63
+    for _ in 0..9 { let _ = r.key(0, 63276) }
+    assert r.g.cursor.row == 0 && r.g.first_row == 0 && r.g.action == .None
+}
+
+test "Shift with Down or Up launches the row there, and does nothing at the ends" {
+    let r = GridRig.new(false)
+    assert r.click(224, 96) == .Select
+    assert r.key(2, 63233) == .LaunchRow && r.g.from.row == 1 && r.g.cursor.row == 1
+    assert r.key(2, 63232) == .LaunchRow && r.g.from.row == 0
+    assert r.key(2, 63232) == .None && r.g.cursor.row == 0
+}
