@@ -194,6 +194,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             else if m.ideas.open { close_ideas(mut m) }
             else if m.chord_shapes.open { m.chord_shapes.open = false }
             else if m.lyrics.large { m.lyrics.large = false }
+            else if m.words_open() { m.close_word_times() }
             else if m.lyrics.open { m.keep_words(); m.lyrics.open = false }
             else if m.to_do.open { m.keep_to_do(); m.to_do.open = false }
             else if m.drummer.open { m.drummer.open = false }

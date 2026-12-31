@@ -332,7 +332,7 @@ priv fn tell_lyrics(mut out: Telling, a: [session.LyricLine], b: [session.LyricL
     out.at(0, place)
     out.push(if a.len == 0 { "The song now has lyrics." } else if b.len == 0 { "The song no longer has lyrics." }
         else if a.len != b.len { "The lyrics had ${amount(a.len, "line", [])}, now ${b.len}." }
-        else if [x.text.clone() for x in a] == [x.text.clone() for x in b] { if [x.beat for x in a] == [x.beat for x in b] { "The chords above the lyrics are different." } else { "Lines of the lyrics begin at other times." } }
+        else if [x.text.clone() for x in a] == [x.text.clone() for x in b] { if [x.beat for x in a] == [x.beat for x in b] { if [x.words.clone() for x in a] != [x.words.clone() for x in b] { "Words of the lyrics are sung at other times." } else { "The chords above the lyrics are different." } } else { "Lines of the lyrics begin at other times." } }
         else { "The lyrics are different." })
     out.at(0, .None)
 }

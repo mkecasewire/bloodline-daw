@@ -1,0 +1,527 @@
+/// The times of single words in the panel of the lyrics: tapped along while the song plays, dragged over the waveform of the voice,
+/// or guessed from the notes that begin there.
+namespace app;
+
+@derive(Copy)
+pub enum WordMsg {
+    Toggle
+    /// The chosen line begins again, or the one before it if none of its words was tapped. The song goes back too.
+    Back
+    /// The next or the previous line with words.
+    Line { later: bool }
+    /// Another track is the voice.
+    Voice { later: bool }
+    /// First times from the notes of the voice, for the chosen line or for every line whose words have none.
+    Guess { all: bool }
+    /// Takes the times of the words away. The line keeps its own.
+    Clear
+    /// A press, a move and the end of a drag on the picture, from 0 at its left edge to 1.
+    Press { at: f64 }
+    Drag { at: f64 }
+    Lift
+    Drop
+    /// Chooses the word beside the chosen one, or moves that by 10 ms.
+    Pick { later: bool }
+    Step { later: bool }
+    /// A press of a key on the picture.
+    Ignore
+}
+
+/// What belongs to the view. The times are in the session.
+pub struct WordsView {
+    pub open: bool = false
+    /// The word of the chosen line that the next tap is for.
+    next: u64 = 0
+    /// Taps with one number are one undo step. 0 while nothing plays.
+    run: u64 = 0
+    runs: u64 = 0
+    /// The track of the voice, or 0 for the most likely one.
+    voice: u32 = 0
+    picked: Option<u64> = .None
+    /// A word that the pointer holds: where it was pressed and where it is now, in beats.
+    drag: Option<(f64, f64)> = .None
+    /// The lines whose times are only a guess, as the song was then.
+    guessed: u64 = 0
+}
+
+// The numbers of taps are far from those of recorded moves, which share the mark of the session.
+priv const FIRST_RUN: u64 = 1099511627776
+priv const WORDS_WAVE_H: f64 = 118.0
+priv const WORD_NUDGE_S: f64 = 0.01
+// Around the line in the picture, and the least and the most that it shows, in seconds.
+priv const AROUND_S: f64 = 0.4
+priv const LEAST_VIEW_S: f64 = 2.0
+priv const MOST_VIEW_S: f64 = 30.0
+// How long before a line the song goes back.
+priv const BEFORE_LINE_S: f64 = 2.0
+
+/// Another line is chosen: its first word comes next.
+pub fn WordsView.leave_line(mut w: WordsView) {
+    w.next = 0
+    w.picked = .None
+    w.drag = .None
+}
+
+/// Whether the panel shows the times of words.
+pub fn Model.words_open(m: Model) -> bool { m.lyrics_open() && m.lyrics.words.open }
+
+/// Goes back to the list of the lines.
+pub fn Model.close_word_times(mut m: Model) {
+    m.lyrics.words.open = false
+    m.lyrics.words.leave_line()
+    m.stale = true
+}
+
+priv fn ask_words(msg: WordMsg) -> Msg { ask_lyrics(.Words { msg }) }
+
+/// Handles a message of this part of the panel.
+pub fn Model.on_word_times(mut m: Model, msg: WordMsg, mut cmds: ui.Cmds<Msg>) {
+    m.stale = true
+    if msg is .Toggle {
+        if m.words_open() { m.close_word_times(); cmds.focus(lyric_field_id()); return }
+        if m.song.lyric_after(.None).is_none() { m.notice = "The song has no lyrics yet. Open Lyrics and paste them."; return }
+        m.leave_mixer()
+        m.lyrics.open = true
+        let at = m.lyrics.chosen ?? m.lyric_now() ?? 0
+        if m.song.lyrics()[at].text.is_empty() { at = m.song.lyric_after(.Some(at)) ?? m.song.lyric_after(.None) ?? 0 }
+        m.choose_lyric(.Some(at))
+        m.lyrics.words.open = true
+        return
+    }
+    if !m.words_open() { return }
+    if m.taking() && !(msg is .Line { .. } | .Voice { .. } | .Ignore) { m.notice = stop_first("change the lyrics"); return }
+    match msg {
+        .Toggle | .Ignore => ()
+        .Back => m.back_a_line()
+        .Line { later } => if m.line_beside(later) is .Some(i) { m.choose_lyric(.Some(i)) }
+        .Voice { later } => {
+            let all = m.voice_tracks()
+            if all.is_empty() { m.notice = "No track has audio or notes yet."; return }
+            let at = all.find_index({ x => m.voice_track() == .Some(x) }) ?? 0
+            m.lyrics.words.voice = all[(at + if later { 1u64 } else { all.len() - 1 }) % all.len()]
+        }
+        .Guess { all } => m.guess_words(all)
+        .Clear => {
+            let i = m.lyrics.chosen ?? return
+            if m.song.lyrics()[i].beat is .Some(b) { let _ = m.song.time_words(i, b, [], 0); m.lyrics.words.leave_line() }
+        }
+        .Press { at } => {
+            let beat = m.word_beat(at) ?? return
+            m.lyrics.words.picked = m.word_under(beat)
+            m.lyrics.words.drag = if m.lyrics.words.picked.is_some() { .Some((beat, beat)) } else { .None }
+        }
+        .Drag { at } => {
+            let beat = m.word_beat(at) ?? return
+            if m.lyrics.words.drag is .Some(d) { m.lyrics.words.drag = .Some((d.0, beat)) }
+        }
+        .Lift => {
+            let moved = m.dragged_word()
+            m.lyrics.words.drag = .None
+            if moved is .Some(x) { m.move_word(x.0, x.1) }
+        }
+        .Drop => m.lyrics.words.drag = .None
+        .Pick { later } => {
+            let n = m.word_moments().len()
+            if n == 0 { return }
+            m.lyrics.words.picked = .Some(if m.lyrics.words.picked is .Some(k) { if later { std.num.min(k + 1, n - 1) } else { std.u64.saturating_sub(k, 1) } } else if later { 0 } else { n - 1 })
+        }
+        .Step { later } => if m.lyrics.words.picked is .Some(k) {
+            let all = m.word_moments()
+            if k < all.len() { m.move_word(k, m.bpm().after(all[k].1, if later { WORD_NUDGE_S } else { -WORD_NUDGE_S })) }
+        } else { m.notice = "Choose a word first." }
+    }
+}
+
+/// Keeps the taps and the chosen word in step with the song.
+pub fn Model.check_word_times(mut m: Model) {
+    if !m.clock.playing { m.lyrics.words.run = 0 }
+    if !m.lyrics.words.open { return }
+    if m.lyrics.chosen.is_none() || m.lyrics.words.picked is .Some(k) && k >= m.word_moments().len() { m.lyrics.words.picked = .None; m.lyrics.words.drag = .None }
+    if m.lyrics.chosen.is_none() {
+        if m.song.lyric_after(.None) is .Some(i) { m.choose_lyric(.Some(i)) } else { m.close_word_times() }
+    }
+}
+
+priv fn Model.line_beside(m: Model, later: bool) -> Option<u64> {
+    let i = m.lyrics.chosen ?? return m.song.lyric_after(.None)
+    if later { return m.song.lyric_after(.Some(i)) }
+    for n in 0..i { if !m.song.lyrics()[i - 1 - n].text.is_empty() { return .Some(i - 1 - n) } }
+    .None
+}
+
+// Tapping
+
+/// The next word of the chosen line is sung now. The first one begins its line.
+pub fn Model.tap_word(mut m: Model) {
+    m.stale = true
+    let i = m.lyrics.chosen ?? return
+    if !m.clock.playing { m.notice = "Play the song first. Then press ${m.key_or("T", "Tap")} as each word is sung."; return }
+    let starts = session.word_starts(m.song.lyrics()[i].text)
+    let k = m.lyrics.words.next
+    if k >= starts.len() { return }
+    let now = m.lyric_beat()
+    let (beat, words): (f64, Vec<session.WordTime>) = (now, [])
+    if k > 0 {
+        let x: view session.LyricLine = m.song.lyrics()[i]
+        beat = x.beat ?? now
+        // Undo may have taken some away.
+        words = [w for w in x.words if w.at < starts[k]]
+        if now < (x.last_word() ?? now) - 0.001 && words.len() == x.words.len() { m.notice = "The song is before the word that you tapped last. Click Back to do this line again."; return }
+    }
+    words.push(session.WordTime { at: starts[k], after: std.f64.max(0.0, now - beat) })
+    if m.lyrics.words.run == 0 {
+        m.lyrics.words.runs += 1
+        m.lyrics.words.run = FIRST_RUN + m.lyrics.words.runs
+    }
+    if !m.song.time_words(i, beat, words, m.lyrics.words.run) { m.notice = "This word cannot begin here."; return }
+    m.lyrics.lane = true
+    m.lyrics.words.picked = .None
+    m.lyrics.words.drag = .None
+    m.lyrics.words.next = k + 1
+    if k + 1 < starts.len() { return }
+    if m.song.lyric_after(.Some(i)) is .Some(next) { m.choose_lyric(.Some(next)) } else { m.notice = "That was the last word." }
+}
+
+priv fn Model.back_a_line(mut m: Model) {
+    let i = m.lyrics.chosen ?? return
+    if m.lyrics.words.next == 0 {
+        let before = m.line_beside(false)
+        if before is .Some(k) { i = k } else { m.notice = "This is the first line." }
+    }
+    m.choose_lyric(.Some(i))
+    let b = m.song.lyrics()[i].beat ?? return
+    let run = m.lyrics.words.run
+    m.mark(std.f64.max(0.0, m.bpm().after(b, -BEFORE_LINE_S)))
+    m.lyrics.words.run = run
+}
+
+// Dragging
+
+// The words of the chosen line that have a time: the letter where each begins, and the beat. A word that is dragged is where it is held.
+priv fn Model.word_moments(m: Model) -> Vec<(u32, f64)> {
+    let i = m.lyrics.chosen ?? return []
+    let x: view session.LyricLine = m.song.lyrics()[i]
+    let b = x.beat ?? return []
+    let out = [(w.at, b + w.after) for w in x.words]
+    if m.dragged_word() is .Some(d) && d.0 < out.len() { out[d.0].1 = d.1 }
+    out
+}
+
+// The beats between which a word stays: its neighbours, also those in the lines around.
+priv fn Model.word_room(m: Model, i: u64, k: u64) -> (f64, f64) {
+    let all = m.song.lyrics()
+    let x: view session.LyricLine = all[i]
+    let b = x.beat ?? return (0.0, 0.0)
+    let at = b + x.words[k].after
+    let (low, high) = (b, at)
+    if k > 0 { low = b + x.words[k - 1].after } else if x.words[0].at == 0 && x.words[0].after == 0.0 {
+        low = 0.0
+        for n in 0..i {
+            let .Some(before) = all[i - 1 - n].beat else { continue }
+            let last = all[i - 1 - n].last_word() ?? before
+            low = if last <= at { last } else { before }
+            break
+        }
+    }
+    if k + 1 < x.words.len() { high = b + x.words[k + 1].after } else {
+        high = session.MAX_BEATS
+        for n in i + 1..all.len { if all[n].beat is .Some(next) { high = std.f64.max(at, next); break } }
+    }
+    (low, high)
+}
+
+// The word that the pointer holds and the beat where it is now. `.None` for a click.
+priv fn Model.dragged_word(m: Model) -> Option<(u64, f64)> {
+    let (from, to) = m.lyrics.words.drag ?? return .None
+    let k = m.lyrics.words.picked ?? return .None
+    let i = m.lyrics.chosen ?? return .None
+    let x: view session.LyricLine = m.song.lyrics()[i]
+    if from == to || k >= x.words.len() { return .None }
+    let (low, high) = m.word_room(i, k)
+    .Some((k, std.f64.clamp((x.beat ?? 0.0) + x.words[k].after + to - from, low, high)))
+}
+
+// The first word takes the beginning of its line along, and the others stay.
+priv fn Model.move_word(mut m: Model, k: u64, to: f64) {
+    let i = m.lyrics.chosen ?? return
+    let x = m.song.lyrics()[i].clone()
+    let b = x.beat ?? return
+    if k >= x.words.len() { return }
+    let (low, high) = m.word_room(i, k)
+    let beat = std.f64.clamp(to, low, high)
+    let from = if k == 0 && x.words[0].at == 0 && x.words[0].after == 0.0 { beat } else { b }
+    let words = [session.WordTime { at: x.words[n].at, after: std.f64.max(0.0, if n == k { beat } else { b + x.words[n].after } - from) } for n in 0..x.words.len()]
+    let _ = m.song.time_words(i, from, words, 0)
+}
+
+// The beats that the picture shows: the chosen line, or what comes from the start marker for one without a time.
+fn Model.words_span(m: Model) -> (f64, f64) {
+    let bpm = m.bpm()
+    let i = m.lyrics.chosen ?? return (0.0, 1.0)
+    let x: view session.LyricLine = m.song.lyrics()[i]
+    let .Some(b) = x.beat else { return (m.marker, bpm.after(m.marker, 8.0)) }
+    let end = b
+    for s in m.song.lyric_spans() { if s.0 == i { end = s.2 } }
+    end = std.f64.max(bpm.after(b, LEAST_VIEW_S), std.f64.min(bpm.after(b, MOST_VIEW_S), end))
+    (std.f64.max(0.0, bpm.after(b, -AROUND_S)), bpm.after(std.f64.max(end, x.last_word() ?? end), AROUND_S))
+}
+
+priv fn Model.word_beat(m: Model, at: f64) -> Option<f64> {
+    if !at.is_finite() { return .None }
+    let (from, to) = m.words_span()
+    .Some(from + std.f64.clamp(at, 0.0, 1.0) * (to - from))
+}
+
+// The last word that begins before a beat, or a little behind it.
+priv fn Model.word_under(m: Model, beat: f64) -> Option<u64> {
+    let (from, to) = m.words_span()
+    let near = (to - from) * 0.015
+    let found: Option<u64> = .None
+    let all = m.word_moments()
+    for k in 0..all.len() { if all[k].1 <= beat + near { found = .Some(k) } }
+    found
+}
+
+// Guessing
+
+priv fn Model.voice_tracks(m: Model) -> Vec<u32> { [t.id for t in m.song.project().tracks if m.song.project().clips.any({ c => c.track == t.id })] }
+
+// The track chosen in the panel, or else the first that is called after a voice, or the first with audio.
+priv fn Model.voice_track(m: Model) -> Option<u32> {
+    let all = m.voice_tracks()
+    if all.contains(m.lyrics.words.voice) { return .Some(m.lyrics.words.voice) }
+    for id in all {
+        let name = std.text.lower(track_name(m, id))
+        if ["voice", "vocal", "vox", "sing", "gesang", "stimme"].any({ x => name.contains(x) }) { return .Some(id) }
+    }
+    for id in all { if m.song.project().clips.any({ c => c.track == id && !m.has_notes(c) }) { return .Some(id) } }
+    if all.is_empty() { .None } else { .Some(all[0]) }
+}
+
+// Where notes begin on a track between two beats, and where the last one ends.
+priv fn Model.voice_notes(m: Model, track: u32, from: f64, to: f64) -> (Vec<f64>, f64) {
+    let bpm = m.bpm()
+    let out: Vec<f64> = []
+    let last = from
+    for c in m.song.project().clips {
+        if c.track != track || c.mute == .Some(true) || c.start >= to || c.end(bpm) <= from { continue }
+        if m.has_notes(c) {
+            for n in m.song.placed_notes(c) { if n.start >= from - 0.01 && n.start < to { out.push(std.f64.max(from, n.start)); last = std.f64.max(last, std.f64.min(to, n.start + n.length)) } }
+            continue
+        }
+        let a = std.f64.max(0.0, c.inside(from, bpm))
+        let b = std.f64.min(c.dur, c.inside(to, bpm))
+        if b <= a { continue }
+        let peaks = Vec.filled(std.num.min(6000, std.f64.ceil((b - a) / ONSET_S).to_u64()), session.Peak { min: 0.0, max: 0.0 })
+        if !m.song.peaks(c.sample, c.offset + a, c.offset + b, mut peaks) { continue }
+        let each = (b - a) / peaks.len().to_f64()
+        let (starts, end) = onsets([std.f64.max(p.max.to_f64(), -p.min.to_f64()) for p in peaks])
+        for x in starts { out.push(c.beat_at(a + x.to_f64() * each, bpm)) }
+        if end > 0 { last = std.f64.max(last, c.beat_at(a + end.to_f64() * each, bpm)) }
+    }
+    out.sort_by({ a, b => a.cmp(b) })
+    (out, last)
+}
+
+// Seconds of a step in the search for beginnings.
+priv const ONSET_S: f64 = 0.01
+
+// The steps where a sound begins or becomes much louder, at least 80 ms apart, and the one after the last that can be heard.
+priv fn onsets(level: Vec<f64>) -> (Vec<u64>, u64) {
+    let top = 0.0f64
+    for x in level { top = std.f64.max(top, x) }
+    let out: Vec<u64> = []
+    let end = 0u64
+    if top < 0.001 { return (out, end) }
+    let quiet = top * 0.06
+    for i in 0..level.len() {
+        if level[i] > quiet { end = i + 1 } else { continue }
+        // The least of the 60 ms before, against the most of the 30 ms from here.
+        let (before, here) = (std.f64.INFINITY, 0.0f64)
+        for k in std.u64.saturating_sub(i, 6)..i { before = std.f64.min(before, level[k]) }
+        for k in i..std.num.min(level.len(), i + 3) { here = std.f64.max(here, level[k]) }
+        if i == 0 { before = 0.0 }
+        if here > 1.8 * (before + quiet * 0.5) && (out.is_empty() || i >= out[out.len() - 1] + 8) { out.push(i) }
+    }
+    (out, end)
+}
+
+// Each word where it would be if the time went evenly over the letters, moved to a note that begins nearby. The order stays.
+priv fn guessed_words(starts: Vec<u32>, letters: u32, from: f64, notes: Vec<f64>, end: f64) -> Vec<f64> {
+    let first = if notes.is_empty() { from } else { notes[0] }
+    let long = std.f64.max(0.01, end - first)
+    let wanted = [first + long * at.to_f64() / std.num.max(1, letters).to_f64() for at in starts]
+    // The least sum of ways for the first words with the first notes, where a word may also stay beside all notes.
+    let alone = long * 0.25
+    let (n, k) = (wanted.len(), std.num.min(notes.len(), 400))
+    let cost = Vec.filled((n + 1) * (k + 1), 0.0f64)
+    for i in 1..n + 1 {
+        for j in 0..k + 1 {
+            let best = cost[(i - 1) * (k + 1) + j] + alone
+            if j > 0 {
+                best = std.f64.min(best, cost[i * (k + 1) + j - 1])
+                best = std.f64.min(best, cost[(i - 1) * (k + 1) + j - 1] + std.f64.abs(wanted[i - 1] - notes[j - 1]))
+            }
+            cost[i * (k + 1) + j] = best
+        }
+    }
+    let out = wanted.clone()
+    let (i, j) = (n, k)
+    while i > 0 {
+        let here = cost[i * (k + 1) + j]
+        if j > 0 && here == cost[i * (k + 1) + j - 1] { j -= 1; continue }
+        if j > 0 && here == cost[(i - 1) * (k + 1) + j - 1] + std.f64.abs(wanted[i - 1] - notes[j - 1]) { out[i - 1] = notes[j - 1]; j -= 1 }
+        i -= 1
+    }
+    let last = from
+    for x in mut out { x = std.f64.max(last, x); last = x }
+    out
+}
+
+priv fn Model.guess_words(mut m: Model, all: bool) {
+    let track = m.voice_track()
+    let lines = [x.clone() for x in m.song.lyrics()]
+    let (done, heard, untimed) = (0u64, 0u64, 0u64)
+    for (i, from, to) in m.song.lyric_spans() {
+        if if all { !lines[i].words.is_empty() } else { m.lyrics.chosen != .Some(i) } { continue }
+        let (notes, end) = if track is .Some(id) { m.voice_notes(id, from, to) } else { (Vec.filled(0, 0.0f64), from) }
+        if !notes.is_empty() { heard += 1 }
+        let starts = session.word_starts(lines[i].text)
+        let letters: u32 = 0
+        for _ in lines[i].text.chars() { letters += 1 }
+        let places = guessed_words(starts, letters, from, notes, if notes.is_empty() { to } else { end })
+        // The line itself stays where somebody set it, and its first word with it.
+        lines[i].words = [session.WordTime { at: starts[k], after: if k == 0 { 0.0 } else { std.f64.max(0.0, places[k] - from) } } for k in 0..starts.len()]
+        done += 1
+    }
+    if !all && m.lyrics.chosen is .Some(i) && lines[i].beat.is_none() { untimed = 1 }
+    if untimed > 0 { m.notice = "Give the line its time first: tap its first word, or go back to the lines."; return }
+    if done == 0 { m.notice = "No line with a time is left whose words have none."; return }
+    if !m.song.set_lyrics(lines) { return }
+    m.lyrics.words.leave_line()
+    m.lyrics.words.guessed = m.song.revision()
+    let whose = if track is .Some(id) { track_name(m, id) } else { "" }
+    m.notice = if heard == 0 { "Only a guess: no notes begin on ${if whose.is_empty() { "any track" } else { whose }}, so the words are spread evenly." }
+        else { "Only a guess, from the notes that begin on $whose. Listen, and drag the words that are wrong." }
+}
+
+// Drawing
+
+/// Draws the times of the words of the chosen line in place of the list, `w` wide.
+pub fn draw_word_times(mut v: ui.View<Msg>, m: Model, w: f64) {
+    let all = m.song.lyrics()
+    let row = ui.Box { h: px(24.0), gap: 6.0, align: .Center }
+    v.col("body", ui.Box { w: .Fill, h: .Fill, gap: 8.0, pad: ui.Insets.all(10.0) }) { mut v =>
+        v.row("head", ui.Box { h: px(22.0), gap: 6.0, align: .Center }) { mut v =>
+            line(mut v, "title", "Times of the words", 12.0, ui.FACE_SEMIBOLD, TEXT)
+            v.space()
+            button(mut v, "lines", "Back to the lines", .Plain, 112.0, 22.0, false, ask_words(.Toggle))
+            close_button(mut v, "the lyrics", "×", 22.0, 20.0, ask_lyrics(.Toggle))
+        }
+        let i = m.lyrics.chosen ?? return
+        if i >= all.len { return }
+        let x: view session.LyricLine = all[i]
+        let starts = session.word_starts(x.text)
+        v.row("line", row) { mut v =>
+            time_button(mut v, "before", "Previous line", "\u{2190}", m.line_beside(false).is_some(), .Line { later: false })
+            time_button(mut v, "after", "Next line", "\u{2192}", m.line_beside(true).is_some(), .Line { later: true })
+            line(mut v, "which", "Line ${i + 1} of ${all.len}", 11.0, 0, DIM_TEXT)
+            v.space()
+            let with = [t.beat for t in all if !t.words.is_empty()].len()
+            line(mut v, "count", "${counted(with, "line")} with times for the words", 11.0, 0, DIM_TEXT)
+        }
+        let whole = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_SEMIBOLD), color: .Some(rgb(TEXT)) })
+        v.text_box("text", x.text, .Fill, px(16.0), whole)
+        draw_moments(mut v, m, x, w)
+        v.row("voice", row) { mut v =>
+            let id = m.voice_track()
+            line(mut v, "label", "Voice", 11.0, 0, DIM_TEXT)
+            time_button(mut v, "earlier", "The track before is the voice", "\u{2190}", id.is_some(), .Voice { later: false })
+            let name = v.style(ui.Style { font: ui.Font.aligned(11.0, ui.FACE_SEMIBOLD, .Center), color: .Some(rgb(TEXT)) })
+            v.text_box("name", if id is .Some(t) { track_name(m, t) } else { "No track yet" }, px(112.0), px(16.0), name)
+            time_button(mut v, "later", "The next track is the voice", "\u{2192}", id.is_some(), .Voice { later: true })
+            v.space()
+            button(mut v, "guess", "Guess this line", .Plain, 94.0, 24.0, false, ask_words(.Guess { all: false }))
+            v.describe(0, "First times from the notes that begin on the track of the voice")
+            button(mut v, "all", "Guess all lines", .Plain, 94.0, 24.0, false, ask_words(.Guess { all: true }))
+            v.describe(0, "Guesses for every line with a time whose words have none")
+        }
+        let next = m.lyrics.words.next
+        let word = if next < starts.len() { x.part(starts[next], if next + 1 < starts.len() { starts[next + 1] } else { std.u32.MAX }) } else { "" }
+        v.stack("next", ui.Box { w: .Fill, h: px(40.0), style: fill(mut v, MAIN) }) { mut v =>
+            write(mut v, "Next word", 8.0, 12.0, 64.0, 16.0, DIM_TEXT, ui.Font.sized(11.0, 0))
+            write(mut v, word, 74.0, 6.0, w - 82.0, 28.0, TEXT, ui.Font.sized(20.0, ui.FACE_SEMIBOLD))
+        }
+        v.row("taps", row) { mut v =>
+            button(mut v, "tap", m.with_key("Tap", "T"), .On, 92.0, 24.0, false, ask_lyrics(.Tap))
+            v.describe(0, "The next word is sung now")
+            button(mut v, "back", "Back a line", .Plain, 80.0, 24.0, false, ask_words(.Back))
+            v.describe(0, "The song goes back, and the line is tapped again")
+            v.space()
+            button(mut v, "clear", "No times", if x.words.is_empty() { .Off } else { .Plain }, 66.0, 24.0, false, ask_words(.Clear))
+            v.describe(0, "Takes the times of the words of this line away")
+        }
+        let hint = if m.lyrics.words.guessed == m.song.revision() { "These times are only a guess. Listen, and drag the words that are wrong." }
+            else if m.clock.playing { "Tap as each word begins. The first one begins its line." }
+            else if x.words.is_empty() { "Play the song and tap along, or let Bloodline guess." }
+            else { "Drag a word, or click it and press \u{2190} or \u{2192} for 10 ms." }
+        line(mut v, "hint", hint, 11.0, 0, DIM_TEXT)
+    }
+}
+
+priv fn time_button(mut v: ui.View<Msg>, key: str, name: str, sign: str, on: bool, msg: WordMsg) {
+    value_button_with(mut v, key, name, sign, if on { .Plain } else { .Off }, 24.0, 22.0, ui.Font.aligned(11.0, 0, .Center), ask_words(msg)) { mut v => if !on { v.describe(ui.DISABLED, "") } }
+}
+
+// The voice, with a mark where each word begins and the words in two rows, so that short ones find room.
+priv fn draw_moments(mut v: ui.View<Msg>, m: Model, x: session.LyricLine, w: f64) {
+    let (from, to) = m.words_span()
+    let zoom = w / std.f64.max(0.001, to - from)
+    let moments = m.word_moments()
+    v.stack("picture", ui.Box { w: px(w), h: px(WORDS_WAVE_H) }) { mut v =>
+        let clip = v.style(ui.Style { bg: .Some(rgb(TROUGH)), clip_children: true })
+        v.stack("painted", ui.Box { w: .Fill, h: .Fill, style: clip }) { mut v =>
+            v.decorative()
+            let track = m.voice_track() ?? 0
+            let bpm = m.bpm()
+            let peaks: Vec<session.Peak> = []
+            for c in m.song.project().clips {
+                if c.track != track || c.start >= to || c.end(bpm) <= from { continue }
+                let a = std.f64.max(0.0, std.f64.floor((c.start - from) * zoom))
+                let b = std.f64.min(w, std.f64.floor((c.end(bpm) - from) * zoom))
+                if b <= a { continue }
+                if m.has_notes(c) { paint_notes(mut v, m, c, (a, b), from, zoom, 40.0, WORDS_WAVE_H - 44.0, rgb(DIM_TEXT)) }
+                else { paint_wave(mut v, m, c, a, (b - a).to_u64(), from + a / zoom, zoom, 40.0 + (WORDS_WAVE_H - 40.0) / 2.0, (WORDS_WAVE_H - 44.0) / 2.0, rgb(DIM_TEXT), mut peaks) }
+            }
+            for k in 0..moments.len() {
+                let left = std.f64.floor((moments[k].1 - from) * zoom)
+                let on = m.lyrics.words.picked == .Some(k)
+                // As far as the next word in the same row.
+                let right = if k + 2 < moments.len() { std.f64.floor((moments[k + 2].1 - from) * zoom) - 3.0 } else { w }
+                let y = if k % 2 == 0 { 2.0 } else { 20.0 }
+                let word = x.part(moments[k].0, if k + 1 < moments.len() { moments[k + 1].0 } else { std.u32.MAX })
+                block(mut v, left, y, if on { 3.0 } else { 1.0 }, WORDS_WAVE_H - y, rgb(if on { LINK } else { ON_EDGE }))
+                write(mut v, word, left + 5.0, y, std.f64.max(0.0, right - left - 5.0), 15.0, if on { LINK } else { TEXT }, ui.Font.sized(11.0, if on { ui.FACE_SEMIBOLD } else { 0 }))
+            }
+            let now = (m.lyric_beat() - from) * zoom
+            if now >= 0.0 && now < w { block(mut v, std.f64.floor(now), 0.0, 1.0, WORDS_WAVE_H, rgb(RED)) }
+        }
+        let clear = invisible(mut v)
+        v.button_box("press", "Words over the voice", .Fill, .Fill, clear, ask_words(.Ignore))
+        let chosen = if m.lyrics.words.picked is .Some(k) && k < moments.len() { "${x.part(moments[k].0, if k + 1 < moments.len() { moments[k + 1].0 } else { std.u32.MAX })} at ${clock_text(session.beats_to_seconds(moments[k].1, m.bpm()), 2)}. " } else { "" }
+        v.describe(0, "${chosen}The up and down arrow keys choose a word, left and right move it by 10 ms.")
+        for (key, later) in [(ui.KeyIn.Up, false), (.Down, true)] { v.on_key(key, ui.Mods {}, ask_words(.Pick { later })) }
+        for (key, later) in [(ui.KeyIn.Left, false), (.Right, true)] { v.on_key(key, ui.Mods {}, ask_words(.Step { later })) }
+        let held = m.lyrics.words.drag.is_some()
+        v.on_input(|move e| {
+            let at = (e.x / std.f32.max(1.0, e.rect.w)).to_f64()
+            match e.kind {
+                .Down { button: .Left, .. } => .Send(ask_words(.Press { at }))
+                .Move if held => .Send(ask_words(.Drag { at }))
+                .Up { .. } if held => .Send(ask_words(.Lift))
+                .Cancel if held => .Send(ask_words(.Drop))
+                _ => .Pass
+            }
+        })
+    }
+}
