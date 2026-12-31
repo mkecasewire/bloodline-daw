@@ -78,3 +78,18 @@ test "a performance that does not fit changes nothing" {
     ] { assert s.capture([played(1, 0.0, 4.0, .None), bad.clone()]).is_none() && s.project() == before }
     assert s.capture([]) is .Some(none) && none.is_empty() && s.project() == before
 }
+
+test "a loop that follows the tempo is written into a slide as whole clips on its beats" {
+    let s = fixture()
+    assert s.set_bpm(80.0) && s.set_tempo(4.0, 80.0, false) && s.set_tempo(20.0, 160.0, true)
+    // Two seconds at 120 bpm: four beats.
+    let .Some(loop_clip) = looped(2.0, false) else { fail NotFound {} }
+    let .Some(made) = s.capture([played(1, 2.0, 17.0, .Some(CellClip { tempo: 120.0, fade_out: 0.0, ..loop_clip }))]) else { fail NotFound {} }
+    let bpm = s.project().bpm.clone()
+    let clips = [x.clone() for x in s.project().clips if x.track == 1]
+    assert made.len() == 4 && clips.len() == 4
+    for i in 0..4u64 {
+        let beat = 2.0 + 4.0 * i.to_f64()
+        assert (clips[i].start - beat).abs() < 1e-9 && (clips[i].end(bpm) - std.f64.min(17.0, beat + 4.0)).abs() < 1e-6 && clips[i].offset == 1.0
+    }
+}

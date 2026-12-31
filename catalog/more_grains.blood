@@ -1,0 +1,66 @@
+/// More sounds for Granular. They follow the old ones in `preset`; add new ones at the end.
+/// What they sound like depends on the recording: the levels fit a steady tone of ordinary loudness.
+namespace catalog
+
+/// Sorted by group. The values read as in `GRANULAR_PRESETS`.
+pub const MORE_GRAINS: [GranularPreset; 12] = [
+    GranularPreset { name: "Grinding drone bass", values: [
+        0.1, 0.1, 1.0, 0.0, 0.6, 0.0,   90.0, 6.0, 0.1,
+        0.01, 9.0, 0.1, 0.0, 0.1,   60.0, 0.0,   0.01, 0.4, 0.9, 0.3, 1100.0, 0.329, 15.0,
+    ] },
+    GranularPreset { name: "Buzzing grain lead", values: [
+        0.05, 0.2, 1.0, 0.0, 0.7, 0.0,   14.0, 3.0, 0.15,
+        0.0, 0.0, 0.0, 0.0, 0.1,   60.0, 0.0,   0.008, 0.4, 0.85, 0.15, 9000.0, 0.303, 22.0,
+    ] },
+    GranularPreset { name: "Dry grain pluck", values: [
+        0.0, 0.7, 0.0, 0.0, 1.0, 0.0,   30.0, 4.0, 0.2,
+        0.0, 3.0, 0.0, 0.0, 0.15,   60.0, 0.0,   0.001, 0.6, 0.0, 0.12, 7000.0, 0.377, 17.0,
+    ] },
+    GranularPreset { name: "Deep frozen hum", values: [
+        0.3, 0.0, 1.0, 0.0, 1.0, 0.0,   420.0, 24.0, 0.5,
+        0.01, 18.0, 0.5, 0.15, 0.9,   72.0, 0.0,   0.6, 1.0, 0.9, 1.8, 3200.0, 0.316, 11.0,
+    ] },
+    GranularPreset { name: "Slow tape crawl", values: [
+        0.0, 0.06, 1.0, 0.0, 1.0, 0.0,   260.0, 10.0, 0.5,
+        0.008, 28.0, 0.3, 0.1, 0.3,   60.0, -12.0,   1.2, 1.0, 0.85, 2.5, 1400.0, 0.327, 13.0,
+    ] },
+    GranularPreset { name: "Crowded ensemble", values: [
+        0.08, 0.4, 1.0, 0.02, 0.9, 0.0,   230.0, 32.0, 0.4,
+        0.06, 24.0, 0.5, 0.2, 0.9,   60.0, 0.0,   0.16, 0.6, 0.9, 0.6, 5200.0, 0.286, 19.0,
+    ] },
+    GranularPreset { name: "Octave glitter", values: [
+        0.03, 0.3, 1.0, 0.0, 1.0, 0.0,   45.0, 20.0, 0.4,
+        0.05, 6.0, 0.8, 0.7, 1.0,   48.0, 0.0,   0.02, 1.2, 0.45, 1.2, 0.0, 0.358, 14.0,
+    ] },
+    GranularPreset { name: "Stuttering gate", values: [
+        0.02, 0.5, 1.0, 0.0, 1.0, 0.0,   110.0, 1.0, 0.08,
+        0.0, 0.0, 0.0, 0.0, 0.5,   60.0, 0.0,   0.003, 0.3, 1.0, 0.1, 0.0, 0.206, 12.0,
+    ] },
+    GranularPreset { name: "Racing scanner", values: [
+        0.0, 4.0, 1.0, 0.0, 1.0, 0.0,   35.0, 5.0, 0.3,
+        0.0, 0.0, 0.0, 0.0, 0.6,   60.0, 0.0,   0.005, 0.3, 0.9, 0.2, 0.0, 0.264, 21.0,
+    ] },
+    GranularPreset { name: "Backward breath", values: [
+        0.6, -1.0, 1.0, 0.0, 1.0, 1.0,   300.0, 6.0, 0.45,
+        0.02, 4.0, 0.2, 0.1, 0.5,   60.0, 0.0,   1.0, 0.5, 1.0, 0.5, 0.0, 0.229, 16.0,
+    ] },
+    GranularPreset { name: "Rattling beads", values: [
+        0.1, 0.4, 1.0, 0.0, 1.0, 0.0,   9.0, 2.0, 0.3,
+        0.15, 300.0, 1.0, 0.9, 1.0,   60.0, 0.0,   0.002, 0.6, 0.6, 0.3, 0.0, 0.422, 18.0,
+    ] },
+    GranularPreset { name: "Broken radio", values: [
+        0.0, 1.0, 1.0, 0.0, 1.0, 0.0,   130.0, 2.0, 0.05,
+        0.8, 0.0, 0.8, 1.0, 0.4,   60.0, 0.0,   0.003, 0.3, 0.9, 0.12, 2400.0, 0.447, 20.0,
+    ] },
+]
+
+// The first line is for the old sounds.
+priv const GRANULAR_GROUPS: [str; 20] = [
+    "Pad", "Pad", "Effect", "Lead", "Effect", "Bass", "Pluck", "Pad",
+    "Bass", "Lead", "Pluck", "Pad", "Pad", "Strings", "Bells", "Moving", "Moving", "Effect", "Effect", "Effect",
+]
+
+/// The group that the browser lists a sound of Granular under, by its place in `preset`. Empty past the last.
+pub fn granular_group(index: u32) -> str {
+    if index.to_u64() < GRANULAR_GROUPS.len() { GRANULAR_GROUPS[index.to_u64()].clone() } else { "" }
+}

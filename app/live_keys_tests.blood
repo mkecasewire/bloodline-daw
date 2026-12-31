@@ -212,7 +212,7 @@ test "pressure is kept with the notes, thinned out, and comes back after a sudde
     r.m.effects.clear()
     // The events of a take that was cut off: kind 3 is pressure.
     let (q, keys) = keyed(120.0)
-    assert q.m.rescue_notes(keys, 2.0, 2.0, false, [1.0, 0.0, 60.0, 0.8, 3.0, 0.5, 0.5, 0.0, 3.0, 1.0, 0.0, 0.0])
+    assert q.m.rescue_notes(keys, 2.0, 2.0, 0.0, [1.0, 0.0, 60.0, 0.8, 3.0, 0.5, 0.5, 0.0, 3.0, 1.0, 0.0, 0.0])
     let back = q.m.song.clip_wheels(q.m.song.project().clips[0].id) ?? return
     assert std.text.join(["${short_number(x.beat, 2)}=${short_number(x.value, 2)}" for x in back.pressure], " ").starts_with("0=0 1=0 1=0.5 2=0.5 2=0")
     assert id == r.m.song.project().tracks[0].id
@@ -289,20 +289,20 @@ test "notes that were cut off come back where they were played" {
     let (r, id) = keyed(120.0)
     // From beat 4, or 2 s: a key and one that was still down, with a move of the wheel.
     let events = [2.0f64, -1.0, 0.0, 0.5, 1.0, 0.5, 60.0, 0.8, 0.0, 1.0, 60.0, 0.0, 1.0, 1.5, 64.0, 0.8]
-    assert !r.m.rescue_notes(id, std.f64.NAN, 2.0, false, events) && !r.m.rescue_notes(id, 2.0, 2.0, false, events[0..3])
+    assert !r.m.rescue_notes(id, std.f64.NAN, 2.0, 0.0, events) && !r.m.rescue_notes(id, 2.0, 2.0, 0.0, events[0..3])
     let before = r.m.song.save()
-    assert r.m.rescue_notes(id, 2.0, 1.75, false, events)
+    assert r.m.rescue_notes(id, 2.0, 1.75, 0.0, events)
     assert sheet(r, id) == "4+4 1:1:60 3:0.5:64" && !r.m.taking() && r.m.rec.keys == .Some(id)
     r.m.song.undo()
     assert r.m.song.save() == before
     // Round a loop of two seconds, and on a new track if the old one is gone.
     assert r.m.song.set_loop(4.0, 8.0) && r.m.song.set_loop_on(true)
-    assert r.m.rescue_notes(99, 2.0, 3.0, true, [1.0, 0.5, 60.0, 0.8, 0.0, 1.0, 60.0, 0.0, 1.0, 2.5, 62.0, 0.8])
+    assert r.m.rescue_notes(99, 2.0, 3.0, 4.0, [1.0, 0.5, 60.0, 0.8, 0.0, 1.0, 60.0, 0.0, 1.0, 2.5, 62.0, 0.8])
     let made = r.m.track ?? 0
     assert made != id && r.m.song.clip(r.m.picked[0]) is .Some(c) && c.takes is .Some(t) && t.count == 2
     // Nothing worth a clip.
-    assert !r.m.rescue_notes(id, 2.0, 1.0, false, []) && !r.m.taking()
-    assert !app_rescue_notes(0, id, 0.0, 1.0, false, [])
+    assert !r.m.rescue_notes(id, 2.0, 1.0, 0.0, []) && !r.m.taking()
+    assert !app_rescue_notes(0, id, 0.0, 1.0, 0.0, [])
 }
 
 test "the count-in says how many beats are left, also in bars that end within a beat" {

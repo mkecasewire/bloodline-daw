@@ -47,12 +47,15 @@ priv fn repeat_pattern(mut s: Session, group: [Clip], from: f64, to: f64, how: R
     let made: Vec<u32> = []
     let placed: Vec<Clip> = []
     let pairs: Vec<(Clip, Clip)> = []
+    let copies = group.to_vec()
+    keep_inner_blends(mut copies, project.bpm)
     let separate = group.len() > 1 && step < span - TOUCH
     for n in 1..=count {
         // Always measure from the original, including when the period is fractional.
         let by = step * n.to_f64()
-        for source in group {
-            let c = source.clone()
+        for i in 0..group.len() {
+            let source = group[i].clone()
+            let c = copies[i].clone()
             c.start = source.start + by
             c.link = .None
             if how is .Until { beat } {
@@ -71,7 +74,7 @@ priv fn repeat_pattern(mut s: Session, group: [Clip], from: f64, to: f64, how: R
             }
             c.id = new_id(mut project)
             made.push(c.id)
-            if s.carries() { pairs.push((source.clone(), c.clone())) }
+            if s.carries() { pairs.push((source, c.clone())) }
             placed.push(move c)
         }
         // In a pattern, the next copy may cover only some tracks.

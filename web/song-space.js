@@ -68,7 +68,7 @@ export function tally(songs, sizes) {
       for (const [sample, key] of links) add(key, versions.get(id)?.stretched.has(sample) ? 'stretched' : 'versions')
     }
     for (const key of kinds.keys()) owners.set(key, (owners.get(key) ?? 0) + 1)
-    return { id, name, kinds, project: audio?.bytes ?? 0, text: [...versions.values()].reduce((sum, x) => sum + (x?.bytes ?? 0), 0), unnamed: history.versions.filter((v) => !v.name).length }
+    return { id, name, kinds, project: audio?.bytes ?? 0, text: [...versions.values()].reduce((sum, x) => sum + (x?.bytes ?? 0), 0), unnamed: history.versions.filter((v) => !v.name && !v.variant).length }
   })
   const result = { songs: [], shared: 0, other: 0 }
   for (const { id, name, kinds, project, text, unnamed } of rows) {

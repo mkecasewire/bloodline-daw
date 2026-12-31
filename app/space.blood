@@ -216,7 +216,7 @@ priv fn space_details(mut v: ui.View<Msg>, x: SpaceSong, open: bool, writable: b
     let may = !busy && (!open || writable)
     kind_row(mut v, "recordings", "Recordings and the song itself", if x.shared > 0.0 { "The song needs them. ${size_text(x.shared)} more is shared with other songs." } else { "The song needs them." }, x.recordings + x.project, .None)
     kind_row(mut v, "unused", "Unused files", if open { "In no clip, instrument or frozen track." } else { "Open this song to remove them." }, x.unused, if may && open && x.unused > 0.0 { .Some(("Remove…", .Unused)) } else { .None })
-    kind_row(mut v, "versions", "Earlier versions", "Those you named stay. You can delete them one by one in Earlier versions.", x.versions, if may && x.unnamed > 0 { .Some(("Delete…", .Versions)) } else { .None })
+    kind_row(mut v, "versions", "Earlier versions", "Those you named stay, and so do the variants of the song.", x.versions, if may && x.unnamed > 0 { .Some(("Delete…", .Versions)) } else { .None })
     kind_row(mut v, "frozen", "Frozen tracks", "Unfreeze a track to do without its sound.", x.frozen, .None)
     kind_row(mut v, "stretched", "Stretched sound", if open { "The song keeps what it plays. The rest is made again when needed." } else { "Made again when you open the song." }, x.stretched, if may && x.stretched > 0.0 { .Some(("Clear", .Stretched)) } else { .None })
 }

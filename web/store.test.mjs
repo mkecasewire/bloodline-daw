@@ -1046,6 +1046,32 @@ test('deleting earlier versions keeps named ones, shared recordings and all that
   assert.deepEqual(await s.sample(2), tone(0.02))
 })
 
+test('making room leaves the variants of a song alone, with their recordings and stretched sound', async () => {
+  const env = browser()
+  const s = await env.open()
+  await put(s, 'one', { used: [1], stretched: [[2, 1]] })
+  await s.tryVariant('Fast')
+  await put(s, 'one', { used: [3] })
+  await s.keepVersion()
+  const look = async () => {
+    const { active, others } = await s.variants()
+    assert.deepEqual([active, others.map(({ name }) => name)], ['Fast', ['Original']])
+    for (const id of [1, 2]) assert.deepEqual(await s.sample(id, others[0].id), tone(id / 100))
+    return others[0].id
+  }
+  for (const what of ['versions', 'stretched']) await s.makeRoom(1, what)
+  const original = await look()
+  assert.equal((await s.space()).songs[0].unnamed, 0)
+  // The same from another song.
+  await s.newSong()
+  await put(s, 'two', { used: [1] })
+  for (const what of ['versions', 'stretched']) await s.makeRoom(1, what)
+  await s.openSong(1)
+  assert.equal(await look(), original)
+  assert.equal(await s.switchVariant(original), true)
+  assert.deepEqual([await s.sample(1), await s.sample(2)], [tone(0.01), tone(0.02)])
+})
+
 test('stretched sound goes only if its recording is there, and never from under the song that plays', async () => {
   const env = browser()
   const s = await env.open()
@@ -1223,4 +1249,63 @@ test('random work in several songs never loses a recording that a song or a kept
       }
     }
   }
+})
+
+test('variants survive a reload and keep their own changes and recordings through a backup', async () => {
+  const { backupSongs, readBackupSong } = await import('./song-variants.js')
+  const { writeBackup, readBackup, readSong } = await import('./backup.js')
+  const env = browser()
+  let s = await env.open()
+  const first = song('Song', [{ id: 1 }])
+  await s.putSample(1, audio(1))
+  await s.saveProject(first)
+  await s.tryVariant('Second')
+  assert.equal(env.audioCount(), 1)
+  await s.putSample(1, audio(2))
+  const second = song('Edited', [{ id: 1 }])
+  await s.saveProject(second)
+  s = await env.open()
+  const { active, others: [original] } = await s.variants()
+  assert.equal(active, 'Second')
+  assert.equal(original.name, 'Original')
+  assert.equal(await s.deleteVersion(original.id), false)
+  assert.ok(await s.switchVariant(original.id))
+  assert.deepEqual(await s.project(), first)
+  assert.deepEqual(await s.sample(1), audio(1))
+  await s.saveProject(song('Changed again'))
+  for (const { id } of await s.versions()) await s.deleteVersion(id)
+  const [other] = (await s.variants()).others
+  assert.ok(await s.switchVariant(other.id))
+  assert.deepEqual(await s.project(), second)
+  assert.deepEqual(await s.sample(1), audio(2))
+  assert.ok(await s.switchVariant((await s.variants()).others[0].id))
+  assert.deepEqual(await s.project(), song('Changed again'))
+  const parts = []
+  await writeBackup({
+    songs: await backupSongs(s), read: (id) => readBackupSong(s, id),
+    open: async () => ({ most: Infinity, put: (bytes, at) => parts.push({ at, data: new Blob([bytes]) }), close() {}, abort: async () => {} }),
+  })
+  const backup = await readBackup(new Blob(parts.sort((a, b) => a.at - b.at).map((part) => part.data)))
+  assert.ok(backup.complete)
+  assert.deepEqual(backup.songs.map((row) => row.name), ['Changed again', 'Changed again — Second'])
+  assert.deepEqual((await readSong(backup.songs[1])).samples.get(1), audio(2))
+  await s.finishVariants()
+  assert.deepEqual((await s.variants()).others, [])
+  const [kept] = await s.versions()
+  assert.equal(kept.name, 'Second')
+  assert.deepEqual(await s.sample(1, kept.id), audio(2))
+})
+
+test('variants stop at four and a failed switch leaves every variant intact', async () => {
+  const env = browser()
+  const s = await env.open()
+  await s.saveProject(song('first'))
+  for (const name of ['Two', 'Three', 'Four']) await s.tryVariant(name)
+  await assert.rejects(s.tryVariant('Five'), /Four/)
+  await s.saveProject(song('last'))
+  const before = await s.variants()
+  env.quota = 1
+  assert.equal(await s.switchVariant(before.others[0].id), false)
+  assert.deepEqual(await s.variants(), before)
+  assert.deepEqual(await s.project(), song('last'))
 })

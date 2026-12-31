@@ -527,7 +527,7 @@ export async function openStore(report, now = Date.now, wanted, { flac, askToKee
   // autosaves. Compare both the bytes and the recordings behind the sample ids.
   async function matchingSnapshot() {
     if (!current || history.snapshot) return history.snapshot
-    const latest = history.versions[0]
+    const latest = history.versions.find((v) => !v.variant)
     if (!latest || latest.links.size !== history.links.size) return
     for (const [id, key] of history.links) if (latest.links.get(id) !== key) return
     if (sameBytes(await readVersion(latest.id), current)) return latest.id
@@ -745,20 +745,30 @@ export async function openStore(report, now = Date.now, wanted, { flac, askToKee
   }
 
   // Save the outgoing project, then replace the bytes and links together.
-  async function restore(id) {
+  async function restore(id, variant = false) {
     if (!writable) return false
     try {
+      const target = history.versions.find((v) => v.id === id)
+      if (!target || !!target.variant !== variant) return false
       const json = await readVersion(id)
       if (!json) return false
       const time = now()
-      const match = await matchingSnapshot()
-      await write((next, versions, projects) => {
-        keep(next, versions, song, current, time, match)
+      const match = variant ? undefined : await matchingSnapshot()
+      const replace = (next, versions, projects) => {
+        // Exchange the open text and its audio links with one named version in the same transaction.
+        if (variant) {
+          keep(next, versions, song, current, time, undefined, next.activeVariant)
+          next.versions[0].variant = true
+          next.activeVariant = target.name
+          remove(next, versions, [id], song)
+        } else keep(next, versions, song, current, time, match)
         next.staged.clear()
-        next.links = next.versions.find((v) => v.id === id).links
-        next.snapshot = id
+        next.links = target.links
+        next.snapshot = variant ? undefined : id
         projects.put(json, songKey(PROJECT_KEY, song))
-      }, id, json)
+      }
+      if (variant) await commit(replace, json)
+      else await write(replace, id, json)
       current = json
       dropLeft(song)
       unsaved.clear()
@@ -921,7 +931,7 @@ export async function openStore(report, now = Date.now, wanted, { flac, askToKee
       old = own ? history : await readProject(songKey(HISTORY_KEY, id))
       if (!old) throw Error('This song was saved by an old Bloodline. Open it once, and try again.')
       if (what === 'versions') {
-        const ids = old.versions.filter((v) => !v.name).map((v) => v.id)
+        const ids = old.versions.filter((v) => !v.name && !v.variant).map((v) => v.id)
         if (ids.length) drop = (next, versions) => remove(next, versions, ids, id)
         return
       }
@@ -930,7 +940,9 @@ export async function openStore(report, now = Date.now, wanted, { flac, askToKee
       // What the open song plays would only be made again at once.
       const playing = new Set(own ? [...old.links.values(), ...old.staged.values()] : [])
       for (const [version, audio] of await audioOfVersions(id, old)) {
-        const { links } = old.versions.find((v) => v.id === version)
+        const { links, variant } = old.versions.find((v) => v.id === version)
+        // People switch to a variant while they listen.
+        if (variant) continue
         spare.set(version, remakeable(links, audio, whole).filter((x) => !playing.has(links.get(x))))
       }
       if (!own) spare.set(undefined, remakeable(old.links, readAudio(await readProject(songKey(PROJECT_KEY, id))), whole))
@@ -1156,14 +1168,16 @@ export async function openStore(report, now = Date.now, wanted, { flac, askToKee
      * Any song as it was last saved, `{ json, samples, missing }` with the number of recordings that are not there. Read at
      * once, so that another tab cannot change it halfway. Undefined if there is no such song.
      */
-    wholeSong: (id) => enqueue(async () => {
-      let json, history
+    wholeSong: (id, version, name) => enqueue(async () => {
+      let json
       const reads = new Map()
-      await transaction(db, 'readonly', (projects, samples) => {
-        projects.get(songKey(PROJECT_KEY, id)).onsuccess = ({ target }) => (json = target.result)
+      await transaction(db, 'readonly', (projects, samples, versions) => {
+        const text = version ? versions.get(versionKey(version, id)) : projects.get(songKey(PROJECT_KEY, id))
         projects.get(songKey(HISTORY_KEY, id)).onsuccess = ({ target }) => {
+          json = text.result
           if (!json) return
-          for (const sample of savedSampleIds(json) ?? []) reads.set(sample, getSample(samples, target.result?.links.get(sample) ?? sample))
+          const row = version ? target.result?.versions.find((v) => v.id === version) : target.result
+          for (const sample of savedSampleIds(json) ?? []) reads.set(sample, getSample(samples, row?.links.get(sample) ?? sample))
         }
       })
       if (!json) return
@@ -1173,7 +1187,13 @@ export async function openStore(report, now = Date.now, wanted, { flac, askToKee
         const sample = result?.format === 'flac' ? await flac?.decode(result).catch(() => undefined) : result
         if (sample) samples.set(key, sample)
       }
-      return { json, samples, missing: reads.size - samples.size }
+      return { json: name ? renamed(json, name) : json, samples, missing: reads.size - samples.size }
+    }),
+
+    /** Inactive variants to include as ordinary songs in a backup. */
+    backupVariants: (id) => enqueue(async () => {
+      const index = await transaction(db, 'readonly', (projects) => projects.get(songKey(HISTORY_KEY, id)))
+      return (index?.versions ?? []).filter((v) => v.variant).map(({ id, name, time, seconds }) => ({ id, name, changed: time, seconds }))
     }),
 
     /** The saved JSON of any song. */
@@ -1320,13 +1340,42 @@ export async function openStore(report, now = Date.now, wanted, { flac, askToKee
     /** Does `work` while no other tab shows the open song, or fails with a sentence for the user. */
     alone: (work) => (writable && navigator.locks ? alone(song, work) : Promise.reject(Error(IN_USE))),
 
+    // Inactive variants are named versions. They share the same recording links and cannot be pruned.
+    variants: () => enqueue(() => ({
+      active: history.activeVariant ?? 'Original',
+      others: history.versions.filter((v) => v.variant).map(({ id, name }) => ({ id, name })),
+    })),
+    tryVariant: (label) => enqueue(async () => {
+      const name = label.trim()
+      if (!writable || !current) throw Error('Save this song first.')
+      const others = history.versions.filter((v) => v.variant)
+      if (others.length >= 3) throw Error('Four variants are already in use.')
+      if (!name || new TextEncoder().encode(name).length > 80) throw Error('Choose a short name for this variant.')
+      const active = history.activeVariant ?? 'Original'
+      if (active === name || others.some((v) => v.name === name)) throw Error('Choose a different name.')
+      await commit((next, versions) => {
+        keep(next, versions, song, current, now(), undefined, active)
+        next.versions[0].variant = true
+        next.activeVariant = name
+        next.snapshot = undefined
+      })
+    }),
+    switchVariant: (id) => swap(() => restore(id, true)),
+    finishVariants: () => enqueue(async () => {
+      if (!writable) throw Error('This song is read-only.')
+      await commit((next) => {
+        for (const v of next.versions) delete v.variant
+        delete next.activeVariant
+      })
+    }),
+
     /** Newest first. Metadata only, without loading project JSON or audio. */
-    versions: () => enqueue(() => history?.versions.map(({ links, ...info }) => info) ?? []),
+    versions: () => enqueue(() => history?.versions.filter((v) => !v.variant).map(({ links, ...info }) => info) ?? []),
     keepVersion: (name = '') => enqueue(() => writable && checkpoint(name.trim())),
     readVersion: (id) => enqueue(() => readVersion(id)),
     restoreVersion: (id) => swap(() => id !== undefined && restore(id)),
     deleteVersion: (id) => enqueue(async () => {
-      if (!writable || !history.versions.some((v) => v.id === id)) return false
+      if (!writable || !history.versions.some((v) => !v.variant && v.id === id)) return false
       try {
         await commit((next, versions) => remove(next, versions, [id], song))
         return true

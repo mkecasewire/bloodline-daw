@@ -99,9 +99,7 @@ pub fn Model.toggle_follow(mut m: Model, clip: u32) {
     let known = if m.song.sample(sample) is .Some(s) { s.bpm } else { return }
     let new = if tempo != 0.0 { 0.0 } else if known > 0.0 { known } else if m.song.clip(clip) is .Some(c) { m.bpm().change(c.start).bpm } else { m.bpm().start() }
     if !(if place is .Some((row, track)) { m.song.set_cell_tempo(row, track, new) } else { m.song.set_clip_tempo(clip, new) }) {
-        m.notice = if m.song.clip(clip) is .Some(c) && !m.bpm().holds(c.start, c.end(m.bpm())) {
-            "This clip cannot follow the tempo, because the tempo slides while it plays."
-        } else { "The song's tempo is too far from that of the clip." }
+        m.notice = "The song's tempo is too far from that of the clip."
     }
 }
 
