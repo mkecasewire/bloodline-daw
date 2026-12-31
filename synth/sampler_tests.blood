@@ -123,12 +123,13 @@ test "a loop repeats its exact length" {
     set_all(mut i, [(SAMPLER_LOOP, 1.0), (SAMPLER_END, 0.75), (SAMPLER_LOOP_START, 0.25), (SAMPLER_CROSSFADE, 0.005)])
     assert i.note_on(60, 1.0)
     let xs = play(mut i, sample, 20_000)
-    // Frames 1000 to 3000 repeat; the 240 frames before 3000 cross over to those before 1000.
+    // Frames 1000 to 3000 repeat; the 240 frames before 3000 cross over to those before 1000, with even power because it is noise.
     for k in 0..20_000u64 {
         let at = if k < 1000 { k } else { 1000 + (k - 1000) % 2000 }
         let into = if at < 2760 { 0.0f32 } else { (at - 2760).to_f32() / 240.0 }
         let other = if at < 2760 { 0.0f32 } else { sample[at - 2000] }
-        assert (xs[k] - (sample[at] * (1.0 - into) + other * into)).abs() < 0.00001
+        let power = std.f32.sqrt(into * into + (1.0 - into) * (1.0 - into))
+        assert (xs[k] - (sample[at] * (1.0 - into) + other * into) / power).abs() < 0.00001
     }
 }
 
@@ -180,6 +181,17 @@ test "the crossfade hides a seam that does not fit" {
     // The sine's own largest step is 0.023.
     assert steps[0] > 0.2
     assert steps[1] < 0.03
+}
+
+test "a loop of steady noise keeps its level in the middle of the crossfade" {
+    let sample = hiss(30_000)
+    let i = bare()
+    set_all(mut i, [(SAMPLER_LOOP, 1.0), (SAMPLER_LOOP_START, 1.0 / 3.0), (SAMPLER_CROSSFADE, 0.2)])
+    assert i.note_on(60, 1.0)
+    let xs = play(mut i, sample, 30_000)
+    // The blend begins 9600 frames before the end. A straight one loses 3 dB in its middle.
+    let change = 20.0 * std.f64.log10(rms(xs[24_200..26_200]) / rms(xs[12_000..20_000]))
+    assert change.abs() < 0.5
 }
 
 test "a loop over the whole recording has no click with a crossfade" {

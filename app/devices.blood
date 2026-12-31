@@ -520,6 +520,7 @@ priv fn choice_text(kind: u32, index: u32, value: f64) -> str {
         else if kind == catalog.BODY && index == catalog.BODY_MODEL { [name.clone() for name in catalog.BODY_NAMES] }
         else if kind == catalog.BODY && index == catalog.BODY_NOTCH { ["Off", "Manual", "Auto"] }
         else if kind == catalog.VOLUME_SHAPE { catalog.volume_shape_choices(index) }
+        else if kind == catalog.LEVELLER && index.to_u64() == catalog.LVL_SPEED { [x.clone() for x in catalog.LVL_SPEEDS] }
         else if kind == catalog.STRINGS && index == 0 { ["String", "Struck bar", "Electric piano"] }
         else if kind == catalog.STRUCK && (index == catalog.STRK_SHAPE || index == catalog.STRK_SHAPE_B) { [x.clone() for x in catalog.STRUCK_SHAPES] }
         else if kind == catalog.STRUCK && index == catalog.STRK_DAMP { [x.clone() for x in catalog.STRUCK_DAMPS] }
@@ -917,12 +918,10 @@ priv fn draw_fields(mut v: ui.View<Msg>, m: Model, d: Dock, stored: session.Devi
             } }
             if x.kind == catalog.STEP_FX { draw_pattern(mut v, m, x) }
             if x.kind == catalog.NOTE_RHYTHM { draw_rhythm_steps(mut v, m, x) }
-            if x.kind == catalog.BLOODSYNTH { bloodsynth_credit(mut v) }
         }
         if x.kind == catalog.NOTE_PATTERN { draw_note_pattern(mut v, m, d, x) }
         if x.kind == catalog.DUCKER { draw_ducking(mut v, m, x) } else { draw_effect_picture(mut v, m, x) }
         if has_drawing(x.kind) { v.space() }
-        draw_side_envelope(mut v, m, x)
         draw_moving_meter(mut v, m, x)
     }
 }
@@ -1060,7 +1059,7 @@ fn Model.columns(m: Model, x: session.Device) -> (u64, f64) {
     if x.kind == catalog.NOTE_PATTERN { return (1, PATTERN_FIELDS_W) }
     let columns = m.column_count(x)
     // A picture beside the settings and the meter keep their places before the settings get wide.
-    let w = (m.w - FILES_W - 24.0 - m.moving_meter_w() - side_envelope_w(x.kind) + CELL_GAP) / columns.to_f64() - CELL_GAP
+    let w = (m.w - FILES_W - 24.0 - m.moving_meter_w() + CELL_GAP) / columns.to_f64() - CELL_GAP
     (columns, m.beside_picture(x.kind, columns) ?? std.f64.clamp(std.f64.floor(w), 60.0, CELL_W))
 }
 
@@ -1235,7 +1234,6 @@ pub fn draw_choices(mut v: ui.View<Msg>, m: Model, index: u32, item: |mut ui.Vie
     let .Some((p, value)) = m.setting(d.device, index) else { return }
     let .Some(found) = m.song.device(d.device) else { return }
     let device = found.to_owned()
-    if lists_bloodsynth(device.kind, index) { bloodsynth_choices(mut v, m, value, item); return }
     let rows = m.choice_rows(index)
     let count = (p.max - p.min).to_u64() + 1
     v.row("columns", ui.Box { h: .Fill }) { mut v =>
@@ -1264,7 +1262,6 @@ pub fn Model.choice_rows(m: Model, index: u32) -> u64 {
 
 /// The width and height of that menu.
 pub fn Model.choice_size(m: Model, index: u32) -> (f64, f64) {
-    if m.dock is .Some(d) && m.song.device(d.device) is .Some(x) && lists_bloodsynth(x.kind, index) { return bloodsynth_size(m) }
     let rows = m.choice_rows(index)
     (rows_of(m.choices(index).to_u64(), rows).to_f64() * SETTING_MENU_W, rows.to_f64() * ITEM_H)
 }
