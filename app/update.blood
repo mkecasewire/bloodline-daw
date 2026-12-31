@@ -602,6 +602,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .Harmony { msg: asked } => m.on_harmony(asked)
         .Words { msg: asked } => m.on_words(asked)
         .Swell { msg: asked } => m.on_swell(asked)
+        .WaitSound { msg: asked } => m.on_wait(asked)
         .TwoSongs { msg: asked } => m.on_two_songs(asked)
         .PartOrder { msg: asked } => m.on_order(asked)
         .FitLength { msg: asked } => m.on_fit_length(asked)

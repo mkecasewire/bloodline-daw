@@ -300,7 +300,7 @@ priv fn finish_progress(mut v: ui.View<Msg>, f: Finish) {
     let step = if mixing { "Step 1 of 2: mixing the song, ${(f.progress * 100.0).to_u32()}%" } else { "Step 2 of 2: working on the sound" }
     write(mut v, step, 16.0, 88.0, INNER_W, 15.0, TEXT, small)
     block(mut v, 16.0, 110.0, INNER_W, 4.0, rgb(BASE))
-    block(mut v, 16.0, 110.0, INNER_W * if mixing { f.progress * 0.5 } else { 0.5 + f.progress * 0.5 }, 4.0, rgb(ON))
+    block(mut v, 16.0, 110.0, INNER_W * if mixing { f.progress * 0.5 } else { 0.5 + f.progress * 0.5 }, 4.0, rgb(LINK))
     write(mut v, if mixing { "" } else { "This step takes the longest. A long song can need a minute or more." }, 16.0, 124.0, INNER_W, 15.0, DIM_TEXT, small)
     write(mut v, "You can close this and keep working. The result will be waiting here.", 16.0, 142.0, INNER_W, 15.0, DIM_TEXT, small)
 }

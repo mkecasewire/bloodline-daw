@@ -542,7 +542,7 @@ priv fn sample_switch(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u
                 let style = button_style(mut v, look, false, ui.Font.sized(0.0, 0))
                 let text = if idle || !on { "Off" } else { "On" }
                 v.button_box("press", p.name, .Fill, .Fill, style, Msg.Device { msg: .Set { index, value: if on { 0.0 } else { 1.0 } } })
-                v.describe(0, text)
+                v.describe(pressed(on), "")
                 v.on_input(|move e| { heed(m, e, .Setting { id, index }) })
                 v.stack("word", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                     v.decorative()
@@ -708,7 +708,7 @@ priv fn sample_grip(mut v: ui.View<Msg>, m: Model, x: session.Device, frames: u6
     let id = x.id
     let value = x.params[index.to_u64()]
     let wide = if tag.is_empty() { SAMPLE_GRIP_W } else { SAMPLE_TAG_W }
-    let ink = m.control_ink(.Some(m.setting_control(id, index)), ON)
+    let ink = m.control_ink(.Some(m.setting_control(id, index)), LINK)
     if here >= 0.0 && here < w && !tag.is_empty() {
         v.stack_at("line", index.to_u64(), ui.Box { w: .Fill, h: .Fill }) { mut v =>
             v.decorative()
@@ -724,7 +724,7 @@ priv fn sample_grip(mut v: ui.View<Msg>, m: Model, x: session.Device, frames: u6
                 block(mut v, 5.0, 5.0, 11.0, 11.0, rgb(ink))
             } else {
                 block(mut v, 0.0, 0.0, wide, SAMPLE_TAG_H, rgb(ink))
-                write(mut v, tag, 0.0, 4.0, wide, 14.0, WHITE, ui.Font.aligned(11.0, ui.FACE_SEMIBOLD, .Center))
+                write(mut v, tag, 0.0, 4.0, wide, 14.0, ON_LINK, ui.Font.aligned(11.0, ui.FACE_SEMIBOLD, .Center))
             }
             let clear = invisible(mut v)
             v.button_box("press", "${p.name} handle", .Fill, .Fill, clear, Msg.Edit { what: .Turned { id, index, home: numbers.child("readout").index(index.to_u64()).child("typing") } })
