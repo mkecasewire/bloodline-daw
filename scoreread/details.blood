@@ -277,7 +277,7 @@ priv fn jump_words(text: str, mut bar: Bar) -> bool {
     if start || sign {
         if start { bar.from_start = true } else { bar.from_sign = true }
         if said.contains(" coda ") && !said.contains(" fine ") { bar.al_coda = true }
-        if said.contains(" fine ") { bar.al_fine = true }
+        if said.contains(" fine ") { bar.al_fine = true; bar.then_coda = said.contains(" coda ") }
         return true
     }
     if said.contains(" to coda ") || said.contains(" al coda ") || said.contains(" alla coda ") { bar.to_coda = true; return true }

@@ -77,6 +77,9 @@ test "jumps in English and Italian words, with repeats and a coda together" {
     }
     let fine = "${bar(IN_FOUR, "C4 8", in_words("Fine"))}${bar("", "D4 8", in_words("Da Capo al Fine"))}${bar("", "E4 8", "")}"
     assert letters(music(flute(fine))?) == "CDC"
+    // The coda after the Fine.
+    let both = "${bar(IN_FOUR, "C4 8", "")}${bar("", "D4 8", in_words("Fine"))}${bar("", "E4 8", in_words("D.C. al Fine e poi la Coda"))}${bar(sign("coda"), "F4 8", "")}"
+    assert letters(music(flute(both))?) == "CDECDF"
     // The same sign twice, without "to". The Fine is not for this jump, but for the one after the coda.
     let twice = "${bar(IN_FOUR, "C4 8", in_words("Fine"))}${bar("", "D4 8", sign("coda"))}${bar("", "E4 8", in_words("D.C. al Coda"))}${bar(sign("coda"), "F4 8", in_words("D.C. al Fine"))}"
     assert letters(music(flute(twice))?) == "CDECDFC"

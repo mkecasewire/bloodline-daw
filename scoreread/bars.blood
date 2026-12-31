@@ -36,6 +36,8 @@ struct Bar {
     // How far a jump back plays, if it says so.
     al_coda: bool = false
     al_fine: bool = false
+    // From the Fine on to the coda.
+    then_coda: bool = false
     // Chord symbols, `.None` where the one before ends, and where notes are held.
     chords: Vec<(f64, Option<Chord>)> = []
     holds: Vec<(f64, f64)> = []
