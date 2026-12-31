@@ -298,6 +298,7 @@ export function openRoomCheck({ context, rooms, findOutput = async () => {}, inp
       #room-check button.primary { background: var(--on); color: var(--white-ink) }
       #room-check .which { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin: 10px 0 }
       #room-check select, #room-check .name { color: inherit; background: var(--button); font: inherit; border: 1px solid var(--button-edge); padding: 4px 6px; max-width: 200px }
+      #room-check .use { margin-bottom: 10px }
       #room-check .result > label { display: flex; gap: 6px; align-items: center; margin: 10px 0 }
       #room-check .curve { background: #242b31; color: #fff }
       #room-check svg { display: block; width: 100% }
@@ -469,7 +470,11 @@ export function openRoomCheck({ context, rooms, findOutput = async () => {}, inp
     sure = false
     show()
   }
-  get('.use').onclick = () => rooms.use(room)
+  get('.use').onclick = () => {
+    rooms.use(room)
+    // The button is gone now.
+    box.focus()
+  }
   remove.onclick = () => {
     if (sure) rooms.remove(room)
     sure = !sure
