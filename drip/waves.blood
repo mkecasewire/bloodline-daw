@@ -545,7 +545,7 @@ fn render_waves(mut v: Voice, w: Waves, t: Tables, b: Block, semis: f32, step: f
         }
         // its own envelope, on top of the one everybody shares
         if s.stage == 0 {
-            s.env += b.dt / (0.001 + layer.attack)
+            s.env += b.dt / (0.001 + layer.attack * b.quick)
             if s.env >= 1.0 {
                 s.env = 1.0
                 s.stage = 1
