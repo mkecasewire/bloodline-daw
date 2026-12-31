@@ -346,6 +346,8 @@ export function createRecorder({ context: browser, driver = null, onLevel, onPro
   let monitoring = false
   // How many channels of the song there are.
   let songs = 0
+  // After a failure, wait for a new recording or a change of sources before trying the song alone again.
+  let retrySong = false
 
   context.addEventListener?.('statechange', () => {
     if (context.state !== 'running') interrupt('Recording stopped because the browser or the system paused the sound.')
@@ -452,12 +454,17 @@ export function createRecorder({ context: browser, driver = null, onLevel, onPro
     node.onprocessorerror = () => lose(opened, 'Recording stopped because of an unexpected error.')
     listenToSong(songs ? node : null)
     if (songs) node.port.postMessage({ type: 'song', channels: songs })
+    retrySong = false
     return opened
   }
 
   /** Without a device, a node for the song alone. */
   async function openSong() {
     await loadWorklet()
+    connectSong()
+  }
+
+  function connectSong() {
     if (input || !songs || context.state === 'closed') return
     const node = createNode(0)
     input = attach({ track: null, node, monitor: null, nodes: [node], channels: 0 })
@@ -489,6 +496,8 @@ export function createRecorder({ context: browser, driver = null, onLevel, onPro
     if (from !== input) return
     if (recording() && !measuring) interrupt(text)
     else onProblem(text, false)
+    // A node for the song alone that fails would be made and fail again without end.
+    retrySong = !from.channels
     close()
     onLost()
   }
@@ -503,7 +512,7 @@ export function createRecorder({ context: browser, driver = null, onLevel, onPro
     node.port.postMessage({ type: 'close' })
     for (const part of nodes) part.disconnect()
     if (channels) onLevel(new Float32Array(0))
-    if (songs) openSong().catch((error) => onProblem(error.message, false))
+    if (songs && !retrySong) openSong().catch((error) => onProblem(error.message, false))
   }
 
   function receive(from, message) {
@@ -775,6 +784,8 @@ export function createRecorder({ context: browser, driver = null, onLevel, onPro
      * meanwhile is not lost. The result has a `stop` like that of the recorder, for this recording only.
      */
     start(at = context.currentTime, onPiece = null, use, { sound = false, wait = null, onBegin = null, onEnd = null } = {}) {
+      // An unchanged routing sends no new song() request. The failed node already loaded the worklet.
+      if (retrySong && use?.every((channel) => channel >= SONG)) connectSong()
       requireReady()
       const missing = use?.find((channel) => (channel < SONG ? !(channel < input.channels) : !(channel < SONG + songs)))
       if (missing !== undefined) throw Error(`The browser offers no input ${missing + 1} of this device, only ${input.channels}.`)
