@@ -24,7 +24,8 @@ test('importing ten minutes of stereo while playing leaves no gap, and it is sav
     // Making the long file held up the page before there was anything to hear.
     const underruns = () => bl.context().playbackStats?.underrunEvents
     const before = underruns()
-    // Which step each one is noticed in, and after how many milliseconds.
+    // Which step each one is noticed in, and after how many milliseconds. Chromium counts anew about once a second, so it
+    // may have been in the step before.
     const late = []
     let doing = 'decode'
     const start = performance.now()
@@ -53,7 +54,7 @@ test('importing ten minutes of stereo while playing leaves no gap, and it is sav
       if (Math.abs(value - source[at]) > 1e-6) wrong++
       at = (at + 1) % source.length
     }
-    await new Promise((resolve) => setTimeout(resolve, 40))
+    await new Promise((resolve) => setTimeout(resolve, 1200))
     clearInterval(look)
     await bl.store.saveProject(bl.project('long', [1, 2]))
     return { usual, stall, wrong, frames: left.length, underruns: late, reports: bl.reports }

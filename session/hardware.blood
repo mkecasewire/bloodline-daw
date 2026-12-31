@@ -46,6 +46,9 @@ priv struct HardwareMove {
     what: u32
     // Time and value by turns.
     points: Vec<f64>
+    // From when on they repeat and how long that takes, if they do.
+    @std.Json(omit_empty)
+    round: Vec<f64> = []
 }
 
 // Like the row of a track, but in beats from the beginning of the cell.
@@ -128,7 +131,8 @@ pub fn Session.hardware(s: Session) -> str {
         if !has(played, t.id) { continue }
         let moves: Vec<HardwareMove> = []
         for w in wheels { if w.track == i { moves.push(HardwareMove { what: wheel_move(w.param.to_u32()), points: seconds_of(w.points, p.bpm) }) } }
-        for l in t.lanes { if l.target == d.id { moves.push(HardwareMove { what: setting_move(l.param), points: seconds_of(l.points, p.bpm) }) } }
+        let row = track_index(s.p, t.id) ?? 0
+        for l in round_lanes(s.p, row) { if l.target == d.id { moves.push(HardwareMove { what: setting_move(l.param), points: seconds_of(l.points, p.bpm), round: round_of(s.p, row, l) }) } }
         let cells: Vec<HardwareCell> = []
         let place: u64 = 0
         for c in p.cells {
@@ -143,7 +147,7 @@ pub fn Session.hardware(s: Session) -> str {
         }
         rows.push(HardwareRow {
             track: t.id, device: d.id, name: t.name.clone(), port: if d.outlet is .Some(x) { x.port.clone() } else { "" }
-            heard: audible[track_index(s.p, t.id) ?? 0], settings: d.params.clone(), notes: flat(notes[i]), moves, cells
+            heard: audible[row], settings: d.params.clone(), notes: flat(notes[i]), moves, cells
         })
     }
     let around = s.goes_round()

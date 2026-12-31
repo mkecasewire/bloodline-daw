@@ -62,6 +62,8 @@ column, and **Then** shows what to press instead. Click **Use these keys** to ta
 | G | Open the clip launcher or go back to the arrangement. |
 | 1 to 9, and 0 | With the launcher open, launch the first ten rows. If [pads](launcher.md) were moved down, count from their first row. |
 | Alt+T or Alt+Shift+T | Add an audio track or an instrument track. |
+| Alt+1 to Alt+8 | Show a [kept view](arrangement.md) of the tracks. |
+| Alt+`,` or Alt+`.` | Go one picture back or forward in the [video](files.md). |
 | Esc | Cancel a drag, typed edit or count-in. Close a menu or panel. |
 
 ## Edit the arrangement
