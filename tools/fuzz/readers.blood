@@ -156,8 +156,11 @@ pub fn read_decent(data: [u8]) -> u32 {
 }
 
 priv fn play_loaded(data: [u8], x: multisample.Instrument) -> u32 {
+    // The app refuses these too, with a notice.
+    if x.zones.len() > multisample.MAX_STORED || x.recordings.len() > multisample.MAX_RECORDINGS { return 2 }
     let words = multisample.choice_words(x.choices)
     for z in x.zones { multisample.push_zone(mut words, z, 48_000.0, .None) }
+    if words.len() / multisample.ZONE_WORDS > multisample.MAX_ROWS { return 2 }
     if !multisample.valid_zones(words, x.recordings.len()) { return BAD_OUTPUT + 1 }
     let sounds: Vec<Vec<f32>> = []
     for r in x.recordings {
