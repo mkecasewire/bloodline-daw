@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { createUploads, neededAt } from './uploads.js'
+import { LONG_SECONDS, createUploads, neededAt, neededPieces } from './uploads.js'
 import { CHUNK } from './wasm.js'
 
 const RATE = CHUNK // one chunk is one second
@@ -170,4 +170,95 @@ test('a sample that plans no longer use can go after a while, but not one that i
   assert.deepEqual(uploads.unused(), [2])
   plan(1)
   assert.deepEqual(uploads.unused(), [2])
+})
+
+test('neededPieces prioritizes playhead + lookahead, then loop range, then clip starts', () => {
+  const rate = 1000
+  const pieceFrames = 1000 // 1 second per piece
+  const totalFrames = 20_000
+  const clips = [
+    { start: 0, offset: 0, dur: 20, speed: 1 },
+    { start: 30, offset: 15, dur: 5, speed: 1 },
+  ]
+  const order = neededPieces(clips, pieceFrames, rate, totalFrames, 10, { start: 4, end: 6 })
+  assert.deepEqual(order, [10, 11, 4, 5, 0, 15])
+})
+
+test('long recordings stream in pieces within budget and never evict the currently playing piece', async () => {
+  const rate = 1000
+  const pieceFrames = 2000 // 2 seconds per piece, 8000 bytes mono
+  const totalFrames = (LONG_SECONDS + 10) * rate
+  const maxResidentBytes = 2 * pieceFrames * 4 // room for exactly 2 pieces
+  const resident = new Set()
+  const events = []
+  let now = 10 // inside piece 5
+  let fullLoads = 0
+
+  const uploads = createUploads({
+    readers: 2,
+    pieceFrames,
+    maxResidentBytes,
+    playhead: () => now,
+    loop: () => ({ start: 4, end: 6 }), // piece 2
+    makeRoom() {},
+    info: async () => ({ rate, channels: 1, frames: totalFrames }),
+    readRange: async (_id, from, count) => {
+      events.push(['readRange', from, count])
+      return { rate, channels: [Float32Array.from({ length: count }, (_, i) => from + i)] }
+    },
+    load: async () => {
+      fullLoads++
+      return { rate, channels: [new Float32Array(100)] }
+    },
+    request: async (message) => {
+      if (message.type === 'beginPaged') events.push(['beginPaged', message.id, message.channels, message.frames, message.pieceFrames])
+      else if (message.type === 'writePiece') events.push(['writePiece', message.piece, message.at, message.parts[0].length])
+      else if (message.type === 'readyPiece') {
+        resident.add(message.piece)
+        events.push(['readyPiece', message.piece])
+      } else if (message.type === 'dropPiece') {
+        resident.delete(message.piece)
+        events.push(['dropPiece', message.piece])
+      }
+      assert(resident.size <= 2, `resident pieces exceeded budget: ${[...resident]}`)
+      return { ok: true }
+    },
+  })
+
+  uploads.want(new Map([[1, [{ start: 0, offset: 0, dur: totalFrames / rate, speed: 1 }]]]), assert.fail)
+  await settled()
+  await settled()
+  assert.equal(fullLoads, 0, 'long recording must not call full load()')
+  assert.deepEqual([...resident].sort((a, b) => a - b), [5, 6])
+  assert.equal(events[0][0], 'beginPaged')
+
+  // Jump playhead to piece 12 (24 s); piece 5/6 are no longer playing and must give way to 12 and 13.
+  now = 24
+  uploads.want(new Map([[1, [{ start: 0, offset: 0, dur: totalFrames / rate, speed: 1 }]]]), assert.fail)
+  await settled()
+  await settled()
+  assert.ok(resident.has(12), 'playing piece must be resident')
+  assert.ok(resident.size <= 2)
+  assert.ok(events.some((e) => e[0] === 'dropPiece'), 'eviction should drop stale pieces')
+
+  // Short recording still uses the contiguous load() path.
+  const shortLoads = []
+  const shortUploads = createUploads({
+    readers: 2,
+    playhead: () => 0,
+    makeRoom() {},
+    info: async () => ({ rate, channels: 1, frames: LONG_SECONDS * rate }),
+    readRange: async () => { assert.fail('short recording must not use readRange') },
+    load: async (id) => {
+      shortLoads.push(id)
+      return { rate, channels: [new Float32Array(128)] }
+    },
+    request: async (message) => {
+      assert.notEqual(message.type, 'beginPaged')
+      return { ok: true }
+    },
+  })
+  shortUploads.want(new Map([[2, [{ start: 0, offset: 0, dur: 1, speed: 1 }]]]), assert.fail)
+  await settled()
+  assert.deepEqual(shortLoads, [2])
 })

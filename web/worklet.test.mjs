@@ -1040,3 +1040,55 @@ test('the stream of a plugin gets the notes of the song on the beat in each roun
   ])
   assert.ok(last[0] >= 420 * BLOCK && last[0] <= 424 * BLOCK)
 })
+
+test('worklet routes paged sample messages through the incoming queue with exact ABI args', () => {
+  const p = player()
+  const calls = []
+  const origX = p.made.engine.x
+  const handle = p.made.engine.handle
+  p.made.engine.x = {
+    ...origX,
+    bl_playing: () => 0,
+    bl_position: () => 0,
+    bl_latency: () => 0,
+    bl_sample_begin_paged: (h, id, channels, frames, pieceFrames) => {
+      calls.push(['beginPaged', h === handle, id, channels, frames, pieceFrames])
+      return 1
+    },
+    bl_sample_write_piece: (h, id, channel, piece, at, ptr, len) => {
+      const data = new Float32Array(origX.memory.buffer, ptr, len).slice()
+      calls.push(['writePiece', h === handle, id, channel, piece, at, data[0], len])
+      return 1
+    },
+    bl_sample_piece_ready: (h, id, piece) => {
+      calls.push(['readyPiece', h === handle, id, piece])
+      return 1
+    },
+    bl_sample_drop_piece: (h, id, piece) => {
+      calls.push(['dropPiece', h === handle, id, piece])
+      return 1
+    },
+  }
+  p.made.failed = false
+  posted = []
+
+  p.send({ type: 'beginPaged', id: 7, channels: 2, frames: 1_000_000, pieceFrames: 262_144 })
+  p.send({ type: 'writePiece', id: 7, piece: 3, at: 128, parts: [new Float32Array([0.25, 0.5]), new Float32Array([-0.25, -0.5])] })
+  p.send({ type: 'readyPiece', id: 7, piece: 3 })
+  p.send({ type: 'dropPiece', id: 7, piece: 3 })
+
+  assert.deepEqual(calls, [
+    ['beginPaged', true, 7, 2, 1_000_000, 262_144],
+    ['writePiece', true, 7, 0, 3, 128, 0.25, 2],
+    ['writePiece', true, 7, 1, 3, 128, -0.25, 2],
+    ['readyPiece', true, 7, 3],
+    ['dropPiece', true, 7, 3],
+  ])
+  assert.deepEqual(posted.map((m) => [m.type, m.ok]), [
+    ['answer', true],
+    ['answer', true],
+    ['answer', true],
+    ['answer', true],
+  ])
+  assert.equal(typeof posted[1].position, 'number')
+})
