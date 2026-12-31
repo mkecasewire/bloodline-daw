@@ -359,3 +359,11 @@ test('the original under covered places is worked on instead of what the clip pl
   assert.equal(await jobs.apply(), true)
   assert.equal(stored.get(8).channels[0].length, 400)
 })
+
+test('a new recording has the name of its track in front', async (t) => {
+  const { jobs, imported } = setup(t)
+  globalThis.Worker = WebWorker
+  await jobs.start({ ...request, track: 'Voice' })
+  await jobs.apply()
+  assert.equal(imported[0].tool, 'Voice - Turn upside down')
+})

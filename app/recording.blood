@@ -402,6 +402,7 @@ pub fn Model.take(mut m: Model, samples: [u32], offset: f64, pass: f64, takes: u
     let adds = played.added.is_some()
     let some = !played.notes.is_empty() || (played.added is .Some(x) && !x.notes.is_empty())
     let made = m.song.end_takes(samples, offset, played, rounds)
+    let _ = m.explain_locked()
     if made.is_empty() {
         if some { m.notice = "The notes did not fit in the project." }
         return false
@@ -411,9 +412,9 @@ pub fn Model.take(mut m: Model, samples: [u32], offset: f64, pass: f64, takes: u
     if m.song.clip(made[0]) is .Some(c) { m.track = .Some(c.track) }
     // Whether each recording found its place.
     let kept = !samples.is_empty() && samples.len() == armed.len() && !samples.any({ x => x == 0 })
-        && [id for id in made if m.song.clip(id) is .Some(c) && armed.contains(c.track)].len() == armed.len()
+        && [id for id in made if m.song.clip(id) is .Some(c) && samples.any({ x => x == c.sample })].len() == armed.len()
     // Marks are for takes, which added notes do not make.
-    m.keep_marks([id for id in made if !adds || (m.song.clip(id) is .Some(c) && armed.contains(c.track))])
+    m.keep_marks([id for id in made if !adds || (m.song.clip(id) is .Some(c) && samples.any({ x => x == c.sample }))])
     m.picked = made
     if kept { m.offer_mic_check(samples, offset) }
     kept

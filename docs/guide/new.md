@@ -264,6 +264,9 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 - **Hear every song of a set as it was made.** In **Mix songs into a set** a song is stretched only until its own tempo is reached. Songs that
   change their tempo or time signature between the joins can take part too. [Mix songs into a set…](app) Read more in
   [Put together an album](album.md).
+- **Pick a kick that suits the song.** Sixteen more sounds for **Kick maker**, such as **Trunk of the car** for hip-hop, **Attic dust**,
+  **Iron stamp** and **In your key**, which takes its last note from the key you play. **Four sounds** has two basses and two leads that stay
+  as loud as they began for as long as you hold a note, such as **Floorboard bass**. Read more in [Drums](drums.md).
 - **Draw your own kick.** Choose **Kick maker** on an instrument track. Drag two points for how the pitch falls and two for how
   the level falls, add a click, tune the end to the key of the song, and send the result to a drum pad. Read more in
   [Drums](drums.md).
@@ -408,6 +411,8 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Arrange clips and parts
 
+- **Lock what is finished.** A locked clip or track plays and can be copied, but a wrong drag no longer moves it. The line at the bottom says why, with
+  **Unlock**. [Lock clips against changes, or unlock them](app) Read more in [The arrangement](arrangement.md).
 - **Edit a podcast without cutting its music.** Take time out and the music under the voices can run on, hear **Cut out pauses…** before you
   apply it, and put parts where sentences begin. Read more in [Build the whole song](song-parts.md).
 - **Try a verse without its second guitar.** Select clips and press **Alt+M**: they turn pale and silent, also in exports, and stay where
@@ -809,7 +814,7 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 - **Copy tracks to another song with their words.** The parts, lyrics and chords come along, and in a song that has its own you tick
   which to use. A track you bring back from an earlier version joins its group again. Read more in [Swap tracks](sharing.md).
 - **Hear the ornaments of folk tunes and scores.** Grace notes, rolls, trills, mordents, turns, slides and tremolos are played when you
-  import sheet music or a tune in ABC notation, and one click leaves them out. [Paste a tune in ABC notation…](app) Read more in
+  import sheet music or a tune in ABC notation, also tremolos between two chords, and one click leaves them out. [Paste a tune in ABC notation…](app) Read more in
   [Open songs from other programs](import.md).
 - **Save crossfades and linked clips in a DAWproject.** They now go along to other programs, and are there again when you open the file.
   Read more in [Export](export.md).
@@ -835,6 +840,9 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 - **Hear songs from other programs closer to how they were written.** Scores slow down at "rit." and "rall." and play
   the coda after the Fine, a Live clip in a cell still plays once and keeps its follow action, and Renoise loops go
   back and forth. See [Open songs from other programs](import.md).
+- **See and change what an import had to guess.** A REAPER project whose single notes bend without saying how far now offers
+  2 semitones instead of 48. An instrument says which root keys came from its recordings, and files that you open as one song can
+  have 3, 4 or 6 beats in a bar. Tracks from another song bring its key and tuning only with a tick. See [Open songs from other programs](import.md) and [Files and formats](files.md).
 - **Open a folder of single tracks as a song.** Drop the recordings of a band or a remix contest, then choose **Open
   as the tracks of one song** at the bottom. They get names, colours, groups and a grid in one step. [Open files as
   the tracks of one song…](app) See [Files and formats](files.md).
@@ -1064,8 +1072,9 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 - **Say what went wrong, without giving anything away.** Click **?** and choose **Something went wrong…** for a text
   with the version, your browser and the last steps, but no names, words or notes. You read it, change it, and copy or
   save it yourself. [Something went wrong…](app) See [Your first song](README.md).
-- **Ask what a knob does.** Point at a control, and the line at the bottom says what you hear when it goes up.
-  **Explain** at the bottom right turns it off. [Explain controls on or off](app) See [Your first song](README.md).
+- **Ask what a knob or button does.** Point at a control, and the line at the bottom says what you hear when it goes up.
+  The buttons in the title of an instrument or effect say what they do, with their keys if you gave them any. **Explain**
+  at the bottom right turns it off. [Explain controls on or off](app) See [Your first song](README.md).
 - **Find any command by typing.** Press **Ctrl+K** and type what you want to do. See [Keyboard and mouse
   shortcuts](shortcuts.md).
 - **Use the keys you know from another program.** Start from those of Ableton Live, FL Studio, Logic, Cubase or

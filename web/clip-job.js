@@ -1,4 +1,5 @@
 import { lend, pull } from './wasm.js'
+import { workerFault } from './late.js'
 
 // The built-in phase tool also uses this module as its worker entry point.
 // postMessage copied the input, so the original is still available for Before.
@@ -81,7 +82,7 @@ export function createClipJobs({ read, sample, importSample, replace, progress, 
       stop()
       failed(named(job, message))
     }
-    worker.onerror = (event) => fail(event.message || 'The clip tool failed')
+    worker.onerror = (event) => fail(workerFault(event))
     worker.onmessageerror = () => fail('Could not read the clip tool result')
     worker.onmessage = ({ data }) => {
       if (job !== current || job.after) return
@@ -119,10 +120,10 @@ export function createClipJobs({ read, sample, importSample, replace, progress, 
     else worker.postMessage({ settings, rate, channels, offset, dur })
   }
 
-  function start({ tool, clip, settings, part }) {
+  function start({ tool, clip, settings, part, track = '' }) {
     stop()
     return new Promise((resolve) => {
-      const job = current = { tool, clip, resolve, name: part?.name }
+      const job = current = { tool, clip, track, resolve, name: part?.name }
       progress(0)
       run(job, settings, part).catch((error) => {
         if (job !== current) return
@@ -142,7 +143,8 @@ export function createClipJobs({ read, sample, importSample, replace, progress, 
     try {
       const { rate, channels, offset, dur } = result
       const sample = { rate, channels }
-      imported = await importSample(result.settings?.name ?? job.tool, sample)
+      const name = result.settings?.name ?? (job.tool === 'invert' ? 'Turn upside down' : job.tool)
+      imported = await importSample(job.track ? `${job.track} - ${name}` : name, sample)
       if (job !== current || !imported?.id || !replace(job.clip, imported.id, offset, dur, sample)) {
         throw Error('The clip could not be replaced')
       }
@@ -244,8 +246,8 @@ export function connectClipJobs({ ui, store, importSample, enqueue, report, forg
       const audio = sample && await store.sample(sample)
       return audio && { ...audio, sample, offset, dur, fadeIn, fadeOut, gain, line }
     },
-    async importSample(tool, sample) {
-      const id = await importSample(tool === 'invert' ? 'Turn upside down' : tool, sample)
+    async importSample(name, sample) {
+      const id = await importSample(name, sample)
       return { id, cancel: () => ui().exports.app_import_cancel(ui().handle, id) }
     },
     replace(clip, id, offset, dur, sample) {
