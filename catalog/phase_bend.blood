@@ -1,0 +1,118 @@
+/// Phase synth. A sine spends more time in some parts of its cycle than others.
+namespace catalog
+
+/// The shape towards which the first line bends.
+pub const PHASE_WAVE_A: u32 = 0
+/// Shape of the second line.
+pub const PHASE_WAVE_B: u32 = 1
+/// Maximum bend of line A.
+pub const PHASE_BEND_A: u32 = 2
+/// Maximum bend of line B.
+pub const PHASE_BEND_B: u32 = 3
+/// Share of line B.
+pub const PHASE_MIX: u32 = 4
+/// How far B is from A.
+pub const PHASE_DETUNE: u32 = 5
+/// Share of the product of the two lines.
+pub const PHASE_RING: u32 = 6
+/// Share of noise in the second line.
+pub const PHASE_NOISE: u32 = 7
+/// Vibrato depth.
+pub const PHASE_VIBRATO: u32 = 8
+/// Vibrato cycles per second.
+pub const PHASE_RATE: u32 = 9
+/// Velocity sensitivity.
+pub const PHASE_VELOCITY: u32 = 10
+/// Overall level.
+pub const PHASE_LEVEL: u32 = 11
+/// What pressing a held key does.
+pub const PHASE_PRESSURE: u32 = 12
+/// First of six times alternating with targets. The fifth holds until key up.
+pub const PHASE_VOLUME_ENV: u32 = 13
+/// Start of the bend envelope. Its levels scale both lines.
+pub const PHASE_BEND_ENV: u32 = 24
+/// Start of the pitch envelope, in semitones.
+pub const PHASE_PITCH_ENV: u32 = 36
+
+/// Shapes in saved order. At zero bend every shape is a sine.
+pub const PHASE_WAVES: [str; 7] = ["Saw", "Square", "Pulse", "Double sine", "Falling whistle", "Bell whistle", "Rising whistle"]
+
+priv const PHASE_PARAMS: [Param; 48] = [
+    Param { name: "Wave A", unit: "", min: 0.0, max: 6.0, default: 0.0, whole: true },
+    Param { name: "Wave B", unit: "", min: 0.0, max: 6.0, default: 4.0, whole: true },
+    Param { name: "Bend A", unit: "", min: 0.0, max: 1.0, default: 0.72 },
+    Param { name: "Bend B", unit: "", min: 0.0, max: 1.0, default: 0.56 },
+    Param { name: "Mix", unit: "", min: 0.0, max: 1.0, default: 0.35 },
+    Param { name: "Detune B", unit: "cents", min: -2400.0, max: 2400.0, default: 6.0 },
+    Param { name: "Ring", unit: "", min: 0.0, max: 1.0, default: 0.0 },
+    Param { name: "Noise", unit: "", min: 0.0, max: 1.0, default: 0.0 },
+    Param { name: "Vibrato", unit: "cents", min: 0.0, max: 100.0, default: 0.0 },
+    Param { name: "Vibrato rate", unit: "Hz", min: 0.2, max: 12.0, default: 5.2 },
+    Param { name: "Velocity", unit: "", min: 0.0, max: 1.0, default: 0.7 },
+    Param { name: "Level", unit: "", min: 0.0, max: 1.0, default: 0.117 },
+    Param { name: "Pressure", unit: "", min: 0.0, max: 3.0, default: 0.0, whole: true },
+    Param { name: "Volume time 1", unit: "s", min: 0.001, max: 6.0, default: 0.005 },
+    Param { name: "Volume 1", unit: "", min: 0.0, max: 1.0, default: 1.0 },
+    Param { name: "Volume time 2", unit: "s", min: 0.001, max: 6.0, default: 0.04 },
+    Param { name: "Volume 2", unit: "", min: 0.0, max: 1.0, default: 0.94 },
+    Param { name: "Volume time 3", unit: "s", min: 0.001, max: 6.0, default: 0.08 },
+    Param { name: "Volume 3", unit: "", min: 0.0, max: 1.0, default: 0.85 },
+    Param { name: "Volume time 4", unit: "s", min: 0.001, max: 6.0, default: 0.15 },
+    Param { name: "Volume 4", unit: "", min: 0.0, max: 1.0, default: 0.82 },
+    Param { name: "Volume time 5", unit: "s", min: 0.001, max: 6.0, default: 0.15 },
+    Param { name: "Volume 5", unit: "", min: 0.0, max: 1.0, default: 0.8 },
+    Param { name: "Volume time 6", unit: "s", min: 0.001, max: 6.0, default: 0.2 },
+    Param { name: "Bend time 1", unit: "s", min: 0.001, max: 6.0, default: 0.003 },
+    Param { name: "Bend 1", unit: "", min: 0.0, max: 1.0, default: 1.0 },
+    Param { name: "Bend time 2", unit: "s", min: 0.001, max: 6.0, default: 0.04 },
+    Param { name: "Bend 2", unit: "", min: 0.0, max: 1.0, default: 0.8 },
+    Param { name: "Bend time 3", unit: "s", min: 0.001, max: 6.0, default: 0.06 },
+    Param { name: "Bend 3", unit: "", min: 0.0, max: 1.0, default: 0.6 },
+    Param { name: "Bend time 4", unit: "s", min: 0.001, max: 6.0, default: 0.12 },
+    Param { name: "Bend 4", unit: "", min: 0.0, max: 1.0, default: 0.46 },
+    Param { name: "Bend time 5", unit: "s", min: 0.001, max: 6.0, default: 0.15 },
+    Param { name: "Bend 5", unit: "", min: 0.0, max: 1.0, default: 0.4 },
+    Param { name: "Bend time 6", unit: "s", min: 0.001, max: 6.0, default: 0.1 },
+    Param { name: "Bend 6", unit: "", min: 0.0, max: 1.0, default: 0.0 },
+    Param { name: "Pitch time 1", unit: "s", min: 0.001, max: 6.0, default: 0.002 },
+    Param { name: "Pitch 1", unit: "st", min: -24.0, max: 24.0, default: 0.0 },
+    Param { name: "Pitch time 2", unit: "s", min: 0.001, max: 6.0, default: 0.03 },
+    Param { name: "Pitch 2", unit: "st", min: -24.0, max: 24.0, default: 0.0 },
+    Param { name: "Pitch time 3", unit: "s", min: 0.001, max: 6.0, default: 0.05 },
+    Param { name: "Pitch 3", unit: "st", min: -24.0, max: 24.0, default: 0.0 },
+    Param { name: "Pitch time 4", unit: "s", min: 0.001, max: 6.0, default: 0.08 },
+    Param { name: "Pitch 4", unit: "st", min: -24.0, max: 24.0, default: 0.0 },
+    Param { name: "Pitch time 5", unit: "s", min: 0.001, max: 6.0, default: 0.12 },
+    Param { name: "Pitch 5", unit: "st", min: -24.0, max: 24.0, default: 0.0 },
+    Param { name: "Pitch time 6", unit: "s", min: 0.001, max: 6.0, default: 0.1 },
+    Param { name: "Pitch 6", unit: "st", min: -24.0, max: 24.0, default: 0.0 },
+]
+
+priv const PHASE_SOUNDS: u32 = 16
+
+// Waves, bends, mix, detune, ring, noise, vibrato, speed, velocity, level. Extra settings are envelope points below.
+priv fn phase_bend_preset(index: u32) -> Preset {
+    let attack = PHASE_VOLUME_ENV
+    let release = PHASE_VOLUME_ENV + 10
+    let sustain = PHASE_VOLUME_ENV + 9
+    let bend = PHASE_BEND_ENV
+    let pitch = PHASE_PITCH_ENV
+    match index {
+        0 => filled(PHASEBEND, "Pearl keys", [], [])
+        1 => filled(PHASEBEND, "Glass steps", [3.0, 5.0, 0.9, 0.65, 0.36, 1201.0, 0.18, 0.0, 0.0, 5.2, 0.7, 0.233], [(release, 0.65), (sustain, 0.35), (bend + 9, 0.15)])
+        2 => filled(PHASEBEND, "Bent brass", [0.0, 1.0, 0.88, 0.6, 0.4, -9.0, 0.0, 0.02, 4.0, 4.4, 0.7, 0.112], [(attack, 0.036), (bend, 0.09), (bend + 9, 0.7), (pitch + 1, -0.7)])
+        3 => filled(PHASEBEND, "Water clock", [5.0, 3.0, 0.68, 0.76, 0.3, 705.0, 0.35, 0.0, 0.0, 5.0, 0.7, 0.361], [(release, 0.6), (pitch + 1, 5.0), (sustain, 0.18)])
+        4 => filled(PHASEBEND, "Night bus", [1.0, 0.0, 0.58, 0.67, 0.48, -1200.0, 0.0, 0.0, 0.0, 5.2, 0.6, 0.100], [(release, 0.065), (bend + 9, 0.15)])
+        5 => filled(PHASEBEND, "Rubber heel", [2.0, 1.0, 0.96, 0.55, 0.55, -1200.0, 0.12, 0.0, 0.0, 5.2, 0.65, 0.115], [(release, 0.05), (pitch + 1, 9.0), (bend + 2, 0.012)])
+        6 => filled(PHASEBEND, "Slow glass", [3.0, 6.0, 0.76, 0.8, 0.46, 9.0, 0.08, 0.0, 7.0, 4.1, 0.7, 0.149], [(attack, 0.35), (release, 1.6), (bend, 0.85)])
+        7 => filled(PHASEBEND, "Painted sky", [0.0, 4.0, 0.52, 0.71, 0.55, -12.0, 0.0, 0.05, 8.0, 4.6, 0.7, 0.145], [(attack, 0.24), (release, 1.35), (bend + 7, 0.1), (bend + 8, 1.2), (bend + 9, 0.85)])
+        8 => filled(PHASEBEND, "Toy organ", [1.0, 3.0, 0.8, 1.0, 0.45, 0.0, 0.0, 0.0, 2.0, 6.4, 0.4, 0.083], [(bend + 9, 1.0), (release, 0.045)])
+        9 => filled(PHASEBEND, "Paper flute", [2.0, 6.0, 0.2, 0.48, 0.26, 1200.0, 0.0, 0.15, 10.0, 5.6, 0.8, 0.104], [(attack, 0.06), (pitch + 1, -1.0), (bend + 9, 0.12)])
+        10 => filled(PHASEBEND, "Lit wire", [0.0, 2.0, 0.95, 0.92, 0.26, 4.0, 0.0, 0.0, 6.0, 5.3, 0.7, 0.101], [(bend + 9, 0.94), (release, 0.1)])
+        11 => filled(PHASEBEND, "Steam valve", [4.0, 6.0, 1.0, 0.96, 0.5, 10.0, 0.05, 0.09, 0.0, 5.2, 0.7, 0.156], [(bend + 2, 0.22), (bend + 4, 0.27), (release, 0.35)])
+        12 => filled(PHASEBEND, "Alloy bell", [3.0, 5.0, 0.46, 0.84, 0.4, 1667.0, 0.71, 0.0, 0.0, 5.2, 0.7, 0.332], [(sustain, 0.15), (release, 1.8), (bend + 9, 0.03)])
+        13 => filled(PHASEBEND, "Soft circuit", [0.0, 3.0, 0.09, 0.27, 0.45, 3.0, 0.0, 0.0, 0.0, 5.2, 0.82, 0.124], [(attack, 0.012), (release, 0.3)])
+        14 => filled(PHASEBEND, "Fret lights", [2.0, 4.0, 0.79, 0.3, 0.47, -4.0, 0.2, 0.04, 0.0, 5.2, 0.75, 0.241], [(sustain, 0.3), (bend + 3, 0.4), (bend + 9, 0.12), (pitch + 1, 0.35)])
+        _ => filled(PHASEBEND, "Orbit call", [6.0, 5.0, 0.86, 0.75, 0.4, 1197.0, 0.18, 0.0, 14.0, 4.5, 0.72, 0.159], [(attack, 0.05), (bend, 0.32), (pitch + 1, -12.0), (pitch + 2, 0.14), (pitch + 11, 7.0), (release, 0.38)])
+    }
+}

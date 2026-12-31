@@ -23,6 +23,7 @@ At the bottom left, about the song, when you press **Play**:
 - The song is empty. Add a clip to hear something.
 - Nothing plays after this place. Click the ruler above a clip, then press Play.
 - The loop has no clips in it. Move it over a clip, or press Ctrl+L to turn it off.
+- The tracks that play from here are on the silent side of the crossfader. Move it in the mixer to hear them.
 - The tracks that play from here are muted. Click a highlighted M to hear one.
 - Only soloed tracks are heard, and none of them plays from here. Click Clear solo above the tracks.
 - The Main slider is at Off. Raise it to hear the song.
@@ -47,6 +48,8 @@ While the line crosses a clip, check the pairs of vertical meters on the right.
 
 ## Choose where sound goes
 
+![The gear to the right of the question mark opens Preferences.](sound.png)
+
 Click the gear at the top right, or choose **Preferences** in the project menu.
 Under **Audio**, choose a device or **The computer's default output**.
 
@@ -65,6 +68,7 @@ sounds come first in the same list. The recordings of an instrument are kept too
 
 To keep all effects of a track together, open **FX**, click **Chains** and choose
 **Save chain…**. Choosing a chain replaces the effects on the track. **Undo** brings them back.
+Below your own chains stand the [ready ones](mixing.md) that come with Bloodline.
 
 **My sounds…**, in the same lists, is where you rename, replace and delete them. They live
 in this browser, so clearing site data erases them. To keep a copy, tick the sounds you want and

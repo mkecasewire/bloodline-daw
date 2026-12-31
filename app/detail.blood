@@ -37,11 +37,24 @@ pub fn Model.detail_beat(m: Model, x: f64) -> f64 {
     if m.song.clip(id) is .Some(c) { c.start + (x - DETAIL_X) / m.detail_zoom(c) } else { 0.0 }
 }
 
-// Where the fades end and begin in a detail `w` wide.
+// Where the fades and crossfades end and begin in a detail `w` wide.
 priv fn fades_at(m: Model, c: session.Clip, w: f64) -> (f64, f64) {
-    if m.bpm().is_steady() { return (c.fade_in / c.dur * w, (1.0 - c.fade_out / c.dur) * w) }
-    let zoom = m.detail_zoom(c)
-    ((c.beat_at(c.fade_in, m.bpm()) - c.start) * zoom, (c.beat_at(c.dur - c.fade_out, m.bpm()) - c.start) * zoom)
+    let lines = detail_fades(m, c, w, 0.0, 1.0)
+    (lines[0].bx, lines[1].bx)
+}
+
+// Where a second of the clip's source lies in a detail `w` wide.
+priv fn Model.detail_at(m: Model, c: session.Clip, at: f64, w: f64) -> f64 {
+    if m.bpm().is_steady() { at / c.dur * w } else { (c.beat_at(at, m.bpm()) - c.start) * m.detail_zoom(c) }
+}
+
+/// The lines of the fades at the start and the end of the clip in a detail `w` wide, between two heights.
+pub fn detail_fades(m: Model, c: session.Clip, w: f64, top: f64, bottom: f64) -> [FadeLine; 2] {
+    let f = fades_of(m, c, blends_of(m, c))
+    [
+        FadeLine { ax: m.detail_at(c, f.into.silent, w), ay: bottom, bx: m.detail_at(c, f.into.full, w), by: top, curve: f.into.curve }
+        FadeLine { ax: m.detail_at(c, f.out.silent, w), ay: bottom, bx: m.detail_at(c, f.out.full, w), by: top, curve: f.out.curve }
+    ]
 }
 
 // The middles of the fade handles, from the waveform's left edge.
@@ -84,8 +97,7 @@ pub fn Model.clip_text(m: Model, c: session.Clip, field: ClipField) -> str {
         .Length => session.length_text(end - c.start, bar.change(c.start))
         .Gain => gain_text(c.gain)
         // In seconds of the song.
-        .FadeIn => "${std.text.fmt_f64_fixed(c.fade_in / c.speed(m.bpm()), 2)} s"
-        .FadeOut => "${std.text.fmt_f64_fixed(c.fade_out / c.speed(m.bpm()), 2)} s"
+        .FadeIn | .FadeOut => "${std.text.fmt_f64_fixed(fade_seconds(m, c, field is .FadeOut), 2)} s"
         .Tempo | .Pitch => clip_sound_text(field, c.tempo, c.pitch)
     }
 }
@@ -105,7 +117,7 @@ pub fn Model.set_clip_text(mut m: Model, id: u32, field: ClipField, text: str) -
         let .Some(value) = parse_sound(field, text) else { return false }
         return if field is .Pitch { m.song.set_cell_pitch(row, track, value) } else { m.song.set_cell_tempo(row, track, value) }
     }
-    let (start, same, speed) = if m.song.clip(id) is .Some(c) { (c.start, m.clip_text(c, field) == text.trim(), c.speed(m.bpm())) } else { return true }
+    let (start, same) = if m.song.clip(id) is .Some(c) { (c.start, m.clip_text(c, field) == text.trim()) } else { return true }
     // The text may be rounded, so leaving it as it is must not move anything.
     if same { return true }
     let bar = m.bars()
@@ -114,8 +126,7 @@ pub fn Model.set_clip_text(mut m: Model, id: u32, field: ClipField, text: str) -
         .End => if session.parse_position(text, bar) is .Some(at) && at > start { m.song.trim_end(id, at) } else { false }
         .Length => if session.parse_length(text, bar.change(start)) is .Some(by) && by > 0.0 { m.song.trim_end(id, start + by) } else { false }
         .Gain => if parse_gain(text) is .Some(gain) { m.song.set_clip_gain(id, gain) } else { false }
-        .FadeIn => if parse_number(text, "s") is .Some(s) && s >= 0.0 { m.song.set_fade_in(id, s * speed) } else { false }
-        .FadeOut => if parse_number(text, "s") is .Some(s) && s >= 0.0 { m.song.set_fade_out(id, s * speed) } else { false }
+        .FadeIn | .FadeOut => if parse_number(text, "s") is .Some(s) && s >= 0.0 { set_fade_seconds(mut m, id, field is .FadeOut, s) } else { false }
         .Tempo => if parse_sound(field, text) is .Some(x) { m.song.set_clip_tempo(id, x) } else { false }
         .Pitch => if parse_sound(field, text) is .Some(x) { m.song.set_clip_pitch(id, x) } else { false }
     }
@@ -177,6 +188,7 @@ pub fn draw_detail(mut v: ui.View<Msg>, m: Model) {
                         // Notes have no level and no fades.
                         if 2 * row + i >= 3 && m.has_notes(c) { continue }
                         let (name, field) = fields[2 * row + i]
+                        if row == 2 { draw_fade_field(mut v, m, c, i == 1); continue }
                         draw_field(mut v, m, c.id, m.clip_text(c, field), i, name, field)
                     }
                     if m.has_notes(c) { return }
@@ -295,16 +307,13 @@ priv fn paint_detail(mut v: ui.View<Msg>, m: Model, c: session.Clip, hue: ui.Col
     block(mut v, 0.0, std.f64.floor(mid), w, 1.0, bar_ink)
     block(mut v, 0.0, DETAIL_RULER_H, w, 1.0, rgb(RULE))
     let peaks: Vec<session.Peak> = []
-    paint_wave(mut v, m, c, 0.0, w.to_u64(), c.start, zoom, mid, body / 2.0 - 2.0, detail_ink(hue), mut peaks)
+    paint_faded(mut v, m, c, fades_of(m, c, blends_of(m, c)), 0.0, w.to_u64(), c.start, zoom, mid, body / 2.0 - 2.0, detail_ink(hue), mut peaks)
     paint_notes(mut v, m, c, (0.0, w), c.start, zoom, top + 2.0, body - 4.0, detail_ink(hue))
     paint_dashes(mut v, (m.marker - c.start) * zoom, w, DETAIL_RULER_H, h)
-    let (a, b) = fades_at(m, c, w)
-    v.canvas_static("fades", ui.Size { w: w.to_f32(), h: h.to_f32() }, |mut ctx| {
-        let pen = ui.canvas.StrokeStyle { width: 1.5, ink: rgb(OUTLINE) }
-        let up = top.to_f32() + 1.0
-        if a > 0.0 { ctx.line(ui.canvas.Pt.new(0.5, h.to_f32()), ui.canvas.Pt.new(a.to_f32(), up), pen) }
-        if b < w { ctx.line(ui.canvas.Pt.new(b.to_f32(), up), ui.canvas.Pt.new(w.to_f32() - 0.5, h.to_f32()), pen) }
-    })
+    let lines = detail_fades(m, c, w, top + 1.0, h)
+    v.canvas_static("fades", ui.Size { w: w.to_f32(), h: h.to_f32() }) { mut ctx =>
+        for l in lines { if l.ax != l.bx { draw_fade(mut ctx, l, ui.canvas.StrokeStyle { width: 1.5, ink: rgb(OUTLINE) }) } }
+    }
     v.stack("over", ui.Box { w: .Fill, h: .Fill }) { mut v =>
         v.decorative()
         let (left, right) = detail_handles(m, c)

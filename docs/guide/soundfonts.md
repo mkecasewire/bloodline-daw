@@ -25,7 +25,9 @@ instrument share its recordings.
 
 ## Make one from your own recordings
 
-1. Press Ctrl+K and choose **New instrument from recordings…**.
+![In the project menu, choose Import, then New instrument from recordings.](soundfonts.png)
+
+1. Open the project menu and choose **Import › New instrument from recordings…**, or find it with **Ctrl+K**.
 2. Drop all recordings of the instrument on the window, or a folder or ZIP of them. **New instrument from
    recordings…** in the window opens them from a list.
 3. Bloodline reads the keys from the names, listens to those without one, and shows the zones.

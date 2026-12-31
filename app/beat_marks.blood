@@ -88,8 +88,8 @@ pub fn paint_marks(mut v: ui.View<Msg>, m: Model, id: u32, ink: ui.Color) -> boo
         let n = (c.end(m.bpm()) - c.start) * zoom
         paint_wave(mut v, m, c, x, n.to_u64(), c.start, zoom, h / 2.0, h / 2.0 - 10.0, ink, mut peaks)
         if c.id != xs[0].id {
-            block(mut v, x - 1.0, 0.0, 2.0, h, TEXT)
-            block(mut v, x - 4.0, 0.0, 8.0, 8.0, TEXT)
+            block(mut v, x - 1.0, 0.0, 2.0, h, rgb(TEXT))
+            block(mut v, x - 4.0, 0.0, 8.0, 8.0, rgb(TEXT))
         }
     }
     true

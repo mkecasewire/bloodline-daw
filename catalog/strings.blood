@@ -22,7 +22,7 @@ pub struct StringsPreset {
     pub values: [f64; 11]
 }
 
-/// Ten factory presets for Strings across plucked strings, struck bars and electric piano.
+/// The first ten factory presets for Strings, across plucked strings, struck bars and electric piano. `MORE_STRINGS` follows.
 pub const STRINGS_PRESETS: [StringsPreset; 10] = [
     StringsPreset { name: "Nylon guitar", values: [0.0, 0.36, 0.3, 0.28, 0.48, 2.8, 0.16, 0.18, 0.2, 0.67, 0.85] },
     StringsPreset { name: "Steel guitar", values: [0.0, 0.78, 0.8, 0.14, 0.88, 4.0, 0.23, 0.12, 0.5, 0.48, 0.76] },

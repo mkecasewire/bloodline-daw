@@ -1,0 +1,14 @@
+namespace catalog
+
+test "each choice of the bus compressor has a name, and each time and ratio a number" {
+    assert BUS_GLUE == 39 && takes_key(BUS_GLUE) && !looks_ahead(BUS_GLUE)
+    assert param_count(BUS_GLUE).to_u64() == GLUE_PARAMS && preset_count(BUS_GLUE) == 6
+    let list = params(BUS_GLUE)
+    for i in 0..list.len() {
+        let names = bus_glue_choices(i.to_u32())
+        assert names.len() == (if list[i].whole && list[i].max > 1.0 { list[i].max.to_u64() + 1 } else { 0u64 })
+    }
+    assert GLUE_RATIOS.len() == bus_glue_choices(GLUE_RATIO.to_u32()).len()
+    assert GLUE_ATTACKS.len() == bus_glue_choices(GLUE_ATTACK.to_u32()).len()
+    assert GLUE_RELEASES.len() + 1 == bus_glue_choices(GLUE_RELEASE.to_u32()).len()
+}

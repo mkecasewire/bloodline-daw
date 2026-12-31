@@ -46,7 +46,8 @@ pub fn Job.set(mut j: Job, index: u32, value: f64) -> bool {
             done
         }
         .Room(d, response) => {
-            let chosen = index == ROOM_RESPONSE && value >= 0.0 && value < convolve.PRESET_COUNT.to_f64() && std.f64.floor(value) == value
+            let chosen = index == ROOM_RESPONSE && value >= 0.0 && value < convolve.RESPONSE_COUNT.to_f64()
+                && value != catalog.ROOM_RECORDING.to_f64() && std.f64.floor(value) == value
             let done = chosen || d.set(index, value)
             j.unit = .Room(move d, if chosen { value.to_u32() } else { response })
             done

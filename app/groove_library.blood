@@ -1,0 +1,89 @@
+/// More ready grooves, a one-bar preview and the feel of a clip to take to a different song.
+namespace app
+
+priv const GROOVE_HOST: u32 = 279
+
+priv fn groove_choices(mut v: ui.View<Msg>, g: Grooving) {
+    let labels = ["Classic", "Swings", "Feel", "Styles"]
+    v.row("pages", ui.Box { h: px(22.0), gap: 4.0 }) { mut v =>
+        for index in 0..labels.len() {
+            let on = index == g.page
+            button(mut v, labels[index], labels[index], if on { .On } else { .Plain }, 63.0, 22.0, false, ask_groove(.Page { index }))
+            v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+        }
+    }
+    let rows: u64 = if g.page == 0 { 7 } else { 5 }
+    let first = if g.page == 0 { 0 } else { 14 + (g.page - 1) * 10 }
+    v.row("ready", ui.Box { h: px(rows.to_f64() * 23.0), gap: 6.0 }) { mut v =>
+        for side in 0..2u64 { v.col_ix(side, ui.Box { w: px(131.0), gap: 1.0 }) { mut v =>
+            for i in first + side * rows..first + (side + 1) * rows {
+                let on = g.source.is_none() && g.ready.to_u64() == i
+                let label = notes.GROOVE_NAMES[i]
+                button(mut v, label, label, if on { .On } else { .Plain }, 131.0, 22.0, false, ask_groove(.Ready { index: i.to_u32() }))
+                v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+            }
+        } }
+    }
+    v.row("library", ui.Box { h: px(22.0), gap: 6.0 }) { mut v =>
+        button(mut v, "listen", "Hi-hat", .Plain, 92.0, 22.0, false, ask_groove(.Listen))
+        button(mut v, "keep", "Keep this feel…", .Plain, 170.0, 22.0, false, ask_groove(.Library))
+    }
+}
+
+@derive(std.Json)
+priv struct SavedGroove { name: str, beats: f64, steps: u32, hits: Vec<notes.Hit> }
+
+priv fn groove_text(m: Model, hats: bool) -> str {
+    if !m.trying_groove() { return "" }
+    let g = m.groove
+    let .Some(shape) = g.shape(m.bars().at(m.marker)) else { return "" }
+    let step = shape.beats / shape.steps.len().to_f64()
+    if hats {
+        let xs = [notes.Note { pitch: 42, start: i.to_f64() * step, length: 0.04, velocity: 0.75 } for i in 0..shape.steps.len()]
+        let made = g.apply(xs, shape.beats, 0)
+        let seconds = 60.0 / m.bpm().at(m.marker)
+        return std.json.encode([notes.Hit { beat: n.start * seconds, strength: n.velocity } for n in made])
+    }
+    // Keep only one bar, even for a very long clip. An early first hit belongs just before the next bar.
+    let hits: Vec<notes.Hit> = []
+    for i in 0..shape.steps.len() {
+        if shape.steps[i] is .Some(x) {
+            let beat = i.to_f64() * step + x.shift
+            hits.push(notes.Hit { beat: if beat < 0.0 { beat + shape.beats } else { beat }, strength: x.strength })
+        }
+    }
+    let name = if g.source is .Some((title, _)) { title.clone() } else { notes.GROOVE_NAMES[g.ready.to_u64()].clone() }
+    std.json.encode(SavedGroove { name, beats: shape.beats, steps: g.steps, hits: move hits })
+}
+
+priv fn read_groove(mut m: Model, json: [u8]) -> bool {
+    if !m.trying_groove() || json.len() > 65536 { return false }
+    let x = std.json.decode_bytes<SavedGroove>(json) catch { std.json.Bad { .. } => return false }
+    if x.name.trim().is_empty() || x.name.len() > 256 || x.hits.is_empty() || x.hits.len() > 1024 { return false }
+    if !(x.beats >= 0.5 && x.beats <= 256.0) || (x.steps != 2 && x.steps != 4) { return false }
+    for h in x.hits {
+        if !(h.beat >= 0.0 && h.beat < x.beats && h.strength >= 0.0 && h.strength <= 1.0) { return false }
+    }
+    m.forget_source()
+    m.groove.source = .Some((move x.name, x.beats))
+    m.groove.hits = move x.hits
+    m.groove.steps = x.steps
+    m.try_groove()
+    true
+}
+
+/// Writes one groove as JSON, or the hits for a plain hi-hat at the current tempo. Returns the bytes needed.
+@export("app_groove")
+pub fn app_groove(handle: u64, hats: u32, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    give(groove_text(s.model, hats != 0), mut out)
+}
+
+/// Tries a previously saved groove. Refuses it without changing anything when it cannot be read.
+@export("app_groove_open")
+pub fn app_groove_open(handle: u64, json: [u8]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    read_groove(mut s.model, json)
+}
