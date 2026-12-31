@@ -268,7 +268,7 @@ Songs from before have 4 settings, or 13 with eight sliders; the count is what t
   clip can show after `keep_takes`; kept notes get a list of their own instead.
 - Deleting takes: `take_cut` says which parts of the recording stay, `web/takes-worker.js` writes them one after the other through the clip tools, and
   `drop_takes` moves the clips there. The old recording stays while the history uses it.
-- Saved files have version 86, and versions 1 to 85 still open. The number must rise with every new stored field, because
+- Saved files have version 88, and versions 1 to 87 still open. The number must rise with every new stored field, because
   unknown fields are skipped without an error. A file may have 112 MiB, and an import whose waveform would not fit is refused.
 - Version 50 has more settings for Synth, FM and Wavetable, at the end and at rest. `fill_instrument` adds them to older songs and saved sounds.
 - Since version 83 a cell can have `launch` settings for mode, timing and legato. Follow action 8 plays again and 9 through 72 jump to rows 1 through 64.
@@ -559,7 +559,7 @@ launcher have no line. In the app, `app/level.blood` finds, drags and draws it, 
 
 ## Lyrics in `session`
 
-- `Project.lyrics` (since version 86, absent when empty) holds at most 2,000 `LyricLine`s in the order they are sung: plain text of at
+- `Project.lyrics` (since version 88, absent when empty) holds at most 2,000 `LyricLine`s in the order they are sung: plain text of at
   most 1,000 bytes and the beat where it begins, or none yet. Beats never fall from one line to the next; `check_lyrics` refuses a file
   that breaks this. A line lasts until the next one with a beat, and the last for five seconds. An empty line with a beat is
   a pause, and one without a beat is only a gap between verses.
