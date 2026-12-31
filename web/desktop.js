@@ -185,11 +185,12 @@ export const wording = (website, program) => desktop ? program : website
 
 // News headlines also appear at startup, before the other pages load.
 export function desktopNews(guide) {
-  if (desktop?.system !== 'linux') return
+  const system = { linux: 'Linux', darwin: 'Mac' }[desktop?.system]
+  if (!system) return
   for (const title of guide.querySelectorAll('#guide-new li > strong:first-child')) {
     if (title.textContent.includes('Windows')) {
-      title.textContent = title.textContent.replace('on Windows and Linux', 'on Linux')
-        .replace('in the Windows program', 'in the Linux program')
+      title.textContent = title.textContent.replace('on Windows and Linux', system === 'Mac' ? 'on a Mac' : 'on Linux')
+        .replace('in the Windows program', `in the ${system} program`)
     }
   }
 }
@@ -203,21 +204,37 @@ function section(article, title, replacement) {
   else heading.remove()
 }
 
+// The pages name the keys of Windows and Linux, some with those of a Mac beside them.
+function macKeys(item) {
+  if (!/Ctrl|on a Mac/i.test(item.textContent)) return
+  item.innerHTML = item.innerHTML
+    .replace(/\s*\(<strong>Cmd<\/strong> on a Mac\)/g, '')
+    .replace(/\s*On a Mac, hold\s+<strong>Command\+Option<\/strong>\./, '')
+    .replace(/On a Mac, use <strong>Command<\/strong> for Ctrl\s+and <strong>Option<\/strong> for Alt\./, 'Where it says <strong>Alt</strong>, press <strong>Option</strong>.')
+    .replaceAll('Ctrl', 'Cmd')
+}
+
 export function desktopGuide(guide) {
   if (!desktop) return
   const page = name => guide.querySelector('#guide-' + name)
-  const linux = desktop.system === 'linux'
-  const platform = page(linux ? 'linux' : 'windows')
-  const other = page(linux ? 'windows' : 'linux')
-  for (const link of guide.querySelectorAll(`a[href="#${other.id}"]`)) {
-    const row = link.closest('tr')
-    if (row) row.remove()
-    else {
-      link.href = '#' + platform.id
-      link.textContent = platform.querySelector('h1').textContent
+  const mac = desktop.system === 'darwin'
+  // What only Windows has goes from both of the others.
+  const other = mac || desktop.system === 'linux'
+  const own = mac ? 'mac' : other ? 'linux' : 'windows'
+  const platform = page(own)
+  for (const name of ['windows', 'mac', 'linux']) {
+    if (name === own) continue
+    const wrong = page(name)
+    for (const link of guide.querySelectorAll(`a[href="#${wrong.id}"]`)) {
+      const row = link.closest('tr')
+      if (row) row.remove()
+      else {
+        link.href = '#' + platform.id
+        link.textContent = platform.querySelector('h1').textContent
+      }
     }
+    wrong.remove()
   }
-  other.remove()
   const instructions = title => [...platform.querySelectorAll('h2')].find(node => node.textContent === title).nextElementSibling
   const storage = page('storage')
   const plugins = page('plugins')
@@ -227,15 +244,19 @@ export function desktopGuide(guide) {
   section(page('questions'), 'My song is gone', instructions('Find your songs and copies'))
   plugins.querySelector('p + p').replaceWith(instructions('Use plugins').cloneNode(true))
   for (const name of ['Connect the companion', 'On a Mac', 'On Linux', 'Coming from Windows']) section(plugins, name)
-  for (const item of guide.querySelectorAll('article:not(#guide-windows):not(#guide-linux) :is(p, li)')) {
+  if (mac) for (const item of guide.querySelectorAll('article:not(#guide-mac) :is(p, li, td)')) macKeys(item)
+  for (const item of guide.querySelectorAll(`article:not(#${platform.id}) :is(p, li)`)) {
     const text = item.textContent
-    if (linux && /^(Windows:|Mac:)/.test(text)) item.remove()
-    else if (linux && text.startsWith('This guide names the keys')) item.remove()
-    else if (linux && text.startsWith('Plugins. VST3 plugins run through')) {
+    if (other && (mac ? /^(Windows:|Linux:)/ : /^(Windows:|Mac:)/).test(text)) item.remove()
+    else if (other && text.startsWith('This guide names the keys')) {
+      if (mac) item.innerHTML = 'Where this guide says <strong>Alt</strong>, press <strong>Option</strong>.'
+      else item.remove()
+    } else if (mac && text.startsWith('Logic is made for a Mac.')) item.remove()
+    else if (other && /^Plugins\. Plugins run through/.test(text)) {
       item.replaceChildren('Plugins. Bloodline includes the companion. ', text.slice(text.indexOf('VST2')))
-    } else if (linux && text.includes('On Windows, Space also plays')) {
+    } else if (other && text.includes('On Windows, Space also plays')) {
       item.innerHTML = item.innerHTML.replace(/ On Windows, .*?the plugin\./, '')
-    } else if (linux && text.startsWith('See the sound in more plugins.')) {
+    } else if (other && text.startsWith('See the sound in more plugins.')) {
       item.innerHTML = item.innerHTML.replace(/, and on Windows .*?too\./, '.')
     } else if (/^(Chrome and Edge pass on|Firefox cannot keep|Safari does not support|Use Chrome, Edge or Firefox|When little space is left|Clearing site data|The song is open in another tab|If you have an older companion)/.test(text)) item.remove()
     else if (text.startsWith('Come back tomorrow.')) {
@@ -245,15 +266,15 @@ export function desktopGuide(guide) {
     else if (text.startsWith('A web page only gets')) item.remove()
     else if (text.startsWith('Chrome and Edge remember the folder')) item.textContent = 'Choose a folder to make its sounds available in Bloodline.'
     else if (text.startsWith('Plugins need the Bloodline Companion')) item.textContent = 'Bloodline includes the companion. Check Preferences under Plugins.'
-    else if (/^VST3 plugins need the companion/.test(text)) item.textContent = 'Bloodline supports VST3 and CLAP plugins. VST2 plugins do not run.'
+    else if (/^Plugins need the companion/.test(text)) item.textContent = 'Bloodline supports VST3 and CLAP plugins. VST2 plugins do not run.'
     else if (text.startsWith('If the letters play and the MIDI')) item.textContent = 'Check that the keyboard is connected and MIDI access is allowed.'
   }
   // Preserve links, command buttons and formatting when a few words differ.
-  for (const article of guide.querySelectorAll('article:not(#guide-windows):not(#guide-linux)')) {
+  for (const article of guide.querySelectorAll(`article:not(#${platform.id})`)) {
     const nodes = document.createTreeWalker(article, NodeFilter.SHOW_TEXT)
     while (nodes.nextNode()) {
       const node = nodes.currentNode
-      if (linux && node.data.includes('Windows')) {
+      if (other && node.data.includes('Windows')) {
         node.data = node.data.replace('The folders of Windows and of programs', 'System and program folders')
       }
       if (!/browser|site data|tab\b|chrome|firefox|same address|pair|page (closed|open|crashes)/i.test(node.data) || node.parentElement.matches('button, code')) continue

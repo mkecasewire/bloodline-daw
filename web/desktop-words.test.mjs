@@ -22,7 +22,7 @@ test('the installed program never asks to protect site data or warns about site 
 })
 
 // Exercise the real guide DOM without building or running the editor.
-for (const system of ['win32', 'linux']) test(`the installed guide has About and ${system} help without site-only advice`, { skip: !process.env.BLOODLINE_BROWSER }, async t => {
+for (const system of ['win32', 'linux', 'darwin']) test(`the installed guide has About and ${system} help without site-only advice`, { skip: !process.env.BLOODLINE_BROWSER }, async t => {
   const root = mkdtempSync(join(tmpdir(), 'bloodline-words-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   cpSync(new URL('../docs/guide/', import.meta.url), join(root, 'docs/guide'), { recursive: true })
@@ -55,6 +55,10 @@ for (const system of ['win32', 'linux']) test(`the installed guide has About and
   if (system === 'linux') {
     assert.ok(shown.words.includes('AppImage') && shown.words.includes('~/.local/share/Bloodline'))
     assert.equal(shown.words.match(/.{0,25}(?:Windows|%LOCALAPPDATA%).{0,25}/g), null)
+  } else if (system === 'darwin') {
+    assert.ok(shown.words.includes('Open Anyway') && shown.words.includes('~/Library/Application Support/Bloodline') && !shown.words.includes('AppImage'))
+    assert.equal(shown.words.match(/.{0,25}(?:Windows|%LOCALAPPDATA%|Ctrl|Cmd on a Mac|Command\+|use Command).{0,25}/g), null)
+    assert.ok(shown.words.includes('Cmd+K') && shown.words.includes('press Option'))
   } else {
     assert.ok(shown.words.includes('Smart App Control') && !shown.words.includes('AppImage'))
   }
