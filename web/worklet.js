@@ -319,6 +319,9 @@ class Player extends AudioWorkletProcessor {
         if (!message.streamOnly && x.bl_pedal(handle, track, value)) this.quiet = false
         return
       }
+      case 'control':
+        if (Number.isInteger(message.setting) && Number.isFinite(message.value)) this.played.get(message.track)?.stream.control(message.setting, message.value)
+        return
       case 'launch':
         this.launches.push(message)
         return
@@ -593,6 +596,7 @@ class Player extends AudioWorkletProcessor {
       }
       for (const bus of this.buses.values()) bus.before(this.engine, left.length)
       if (!this.roomWait && !this.incoming.length) this.engine.x.bl_room_step?.(this.engine.handle)
+      if (!this.incoming.length) this.engine.x.bl_warm_step?.(this.engine.handle)
       const position = this.reference ? this.engine.x.bl_position(this.engine.handle) : 0
       const busy = this.load.overloaded(() => this.engine.render(left.length, true), left.length)
       if (busy && !this.quiet) this.shed()

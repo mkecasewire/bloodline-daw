@@ -142,3 +142,31 @@ test('leaving the page keeps complete bars and records the unfinished bar again'
   assert.equal(data.length, 7 * rate)
   assert.deepEqual([data[0], data[rate / 4], data[2 * rate - 1], data[2 * rate]], [0, 1, 1, 2])
 })
+
+test('the driver return uses named channels and keeps the delay saved for browser audio', async t => {
+  const measure = {}, start = {}, status = {}, labels = []
+  const select = { add: option => labels.push(option.text) }
+  const dialog = {
+    setAttribute() {}, showModal() {}, close() {}, remove() {},
+    querySelector: key => key === 'select' ? select : key === '[role=status]' ? status : {},
+    querySelectorAll: () => [measure, {}, start],
+  }
+  globalThis.document = { createElement: () => dialog, body: { append() {} } }
+  globalThis.Option = class { constructor(text) { this.text = text } }
+  t.after(() => { delete globalThis.document; delete globalThis.Option })
+  const settings = { delays: { Desk: 0.05 } }
+  const choosing = chooseReturn(rows, {
+    recorder: {
+      opened: () => true, recording: () => false, inputChannels: () => 2, driver: {},
+      channelNames: ['Left', 'Right'], latency: () => ({ total: 0.012 }),
+    },
+    context: {}, delay: 0.05, settings, inputName: 'Desk', remember: change => Object.assign(settings, change),
+  })
+  assert.deepEqual(labels, ['Left', 'Left + Right', 'Right'])
+  assert.match(status.textContent, /driver 12.0 ms/)
+  assert.equal(measure.hidden, true)
+  start.onclick()
+  const chosen = await choosing
+  chosen.close()
+  assert.deepEqual(settings.delays, { Desk: 0.05 })
+})

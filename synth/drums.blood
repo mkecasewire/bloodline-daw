@@ -18,6 +18,10 @@ pub struct DrumSample {
     pub right: [f32]
 }
 
+// The gain of a layer, and its place and tuning, which add to those of the pad.
+@derive(Copy)
+priv struct LayerOwn { gain: f64 = 1.0, pan: f64 = 0.0, tune: f64 = 0.0 }
+
 priv struct Hit {
     source: u32 = 0
     group: u32 = 0
@@ -27,6 +31,9 @@ priv struct Hit {
     beside_pos: f64 = 0.0
     share: f64 = 1.0
     beside_share: f64 = 0.0
+    /// What the layers add of their own.
+    own: LayerOwn = LayerOwn {}
+    beside_own: LayerOwn = LayerOwn {}
     pos: f64 = 0.0
     end: f64 = 1.0
     phase: f64 = 0.0
@@ -44,11 +51,19 @@ priv struct Drums {
     next: [u32; 16] = [0; 16]
     /// As in `catalog.valid_pad_borders`, all 0 without any.
     borders: [f64; 128] = [0.0; 128]
+    /// The numbers of each layer that follow them there.
+    mix: [f64; 384] = [0.0; 384]
+}
+
+priv fn layer_own(d: Drums, layer: u64) -> LayerOwn {
+    let at = layer * catalog.LAYER_MIX.to_u64()
+    let db = d.mix[at]
+    LayerOwn { gain: if db == 0.0 { 1.0 } else { std.f64.pow(10.0, db / 20.0) }, pan: d.mix[at + 1], tune: d.mix[at + 2] }
 }
 
 /// The layer that a velocity plays, another that sounds along or `NO_LAYER`, and the gains of the two.
 priv fn layer_for(row: [f64], layers: u32, velocity: f64) -> (u32, u64, (f64, f64)) {
-    let blend = row[0] == 1.0
+    let blend = row[0] != 0.0
     let alone: (f64, f64) = (1.0, 0.0)
     if layers < 2 { return (0, NO_LAYER, alone) }
     if !blend && row[1] == 0.0 { return (std.num.min(layers - 1, (velocity * layers.to_f64()).to_u32()), NO_LAYER, alone) }
@@ -58,7 +73,7 @@ priv fn layer_for(row: [f64], layers: u32, velocity: f64) -> (u32, u64, (f64, f6
     for k in 1..layers { if at >= borders[k.to_u64()] { layer = k } }
     if !blend { return (layer, NO_LAYER, alone) }
     for k in 1..layers.to_u64() {
-        let reach = catalog.blend_reach(borders, layers, k)
+        let reach = catalog.blend_reach(borders, layers, k, row[0] == 2.0)
         let into = (at - borders[k]) / (2.0 * reach) + 0.5
         if into > 0.0 && into < 1.0 {
             let turn = into * std.f64.PI / 2.0
@@ -109,6 +124,8 @@ priv fn drum_start(mut d: Drums, slot: u64, n: Note, v: Values) {
         beside_pos: start
         share: shares.0
         beside_share: shares.1
+        own: layer_own(d, first + layer.to_u64())
+        beside_own: if beside == NO_LAYER { LayerOwn {} } else { layer_own(d, first + beside) }
         pos: start
         end: std.num.min(1.0, start + v.target(base + 3))
         noise: n.order
@@ -152,9 +169,9 @@ priv fn drum_read(data: [f32], pos: f64) -> f64 {
 priv fn drum_hit(mut hit: Hit, mut n: Note, v: Values, rate: f64, fade: f64, mut left: [f32], mut right: [f32],
                  a: [f32], b: [f32]) {
     let base = (n.pitch - DRUM_FIRST) * PAD_PARAMS
-    let speed = std.f64.exp2((v.now(base + 1) + n.bend(v)) / 12.0)
-    let pan = v.now(base + 5)
-    let gain = n.target_gain(v.now(base + 8), v.now(base + 6))
+    let speed = std.f64.exp2((v.now(base + 1) + n.bend(v) + hit.own.tune) / 12.0)
+    let pan = std.f64.clamp(v.now(base + 5) + hit.own.pan, -1.0, 1.0)
+    let gain = n.target_gain(v.now(base + 8), v.now(base + 6)) * hit.own.gain
     let alpha = 1.0 - std.f64.exp(-std.f64.TAU * v.now(base + 7) / rate)
     let size = if hit.source == PAD_SAMPLE { a.len.to_f64() } else { rate }
     if size == 0.0 { n.used = false; return }
@@ -175,17 +192,29 @@ priv fn drum_hit(mut hit: Hit, mut n: Note, v: Values, rate: f64, fade: f64, mut
     }
 }
 
-// Two recordings of a pad in a soft blend. Each goes at its own pace and ends where it ends.
+// Two recordings of a pad in a soft blend. Each goes at its own pace and ends where it ends. The pan comes last, unless they lie in
+// different places: then each has its own.
 priv fn drum_blend(mut hit: Hit, mut n: Note, v: Values, rate: f64, fade: f64, mut left: [f32], mut right: [f32], soft: DrumSample, loud: DrumSample) {
     let base = (n.pitch - DRUM_FIRST) * PAD_PARAMS
-    let speed = std.f64.exp2((v.now(base + 1) + n.bend(v)) / 12.0)
-    let pan = v.now(base + 5)
+    let speed = std.f64.exp2((v.now(base + 1) + n.bend(v) + hit.own.tune) / 12.0)
+    let speed2 = std.f64.exp2((v.now(base + 1) + n.bend(v) + hit.beside_own.tune) / 12.0)
+    let place = std.f64.clamp(v.now(base + 5) + hit.own.pan, -1.0, 1.0)
+    let place2 = std.f64.clamp(v.now(base + 5) + hit.beside_own.pan, -1.0, 1.0)
+    let apart = place != place2
+    let pan = if apart { 0.0 } else { place }
+    let (share, share2) = (hit.share * hit.own.gain, hit.beside_share * hit.beside_own.gain)
     let gain = n.target_gain(v.now(base + 8), v.now(base + 6))
     let alpha = 1.0 - std.f64.exp(-std.f64.TAU * v.now(base + 7) / rate)
     for j in 0..left.len() {
-        let (l, r) = drum_part(soft, mut hit.pos, hit.end, hit.share, speed, rate)
-        let (l2, r2) = drum_part(loud, mut hit.beside_pos, hit.end, hit.beside_share, speed, rate)
+        let (l, r) = drum_part(soft, mut hit.pos, hit.end, share, speed, rate)
+        let (l2, r2) = drum_part(loud, mut hit.beside_pos, hit.end, share2, speed2, rate)
         if hit.pos >= hit.end && hit.beside_pos >= hit.end && l == 0.0 && l2 == 0.0 && r == 0.0 && r2 == 0.0 { n.used = false; break }
+        if apart {
+            l *= std.f64.min(1.0, 1.0 - place)
+            r *= std.f64.min(1.0, 1.0 + place)
+            l2 *= std.f64.min(1.0, 1.0 - place2)
+            r2 *= std.f64.min(1.0, 1.0 + place2)
+        }
         hit.low_l += alpha * (l + l2 - hit.low_l)
         hit.low_r += alpha * (r + r2 - hit.low_r)
         let level = gain * n.step(hit.rates, 0.0, fade)

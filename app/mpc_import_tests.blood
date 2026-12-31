@@ -74,7 +74,7 @@ test "a pad plays the layer that is there when the louder one cannot be read" {
 }
 
 test "the layers of a pad keep the strengths of the file" {
-    let kit = MPC_KIT.replace("<Layer number='1'><SampleName>closed</SampleName></Layer>", "<Layer number='1'><SampleName>closed</SampleName><VelEnd>99</VelEnd></Layer><Layer number='2'><SampleName>kick</SampleName><VelStart>100</VelStart></Layer>")
+    let kit = MPC_KIT.replace("<Layer number='1'><SampleName>closed</SampleName></Layer>", "<Layer number='1'><SampleName>closed</SampleName><Volume>0.5</Volume><VelEnd>99</VelEnd></Layer><Layer number='2'><SampleName>kick</SampleName><VelStart>100</VelStart></Layer>")
     let m = Model.new(1440.0, 900.0)
     assert m.open_sampled(1, "Pack", mpc_folder(kit, ["kick.wav", "closed.wav", "open.wav"]), 0)
     if m.sampled.mpc is .Some(x) { assert !mpc_lines(x).any({ l => l.1.contains("too many") }) }
@@ -83,6 +83,8 @@ test "the layers of a pad keep the strengths of the file" {
     assert m.add_sampled(ids, [-0.0; 9])
     let d = instrument_of(m)
     assert d.samples[16..18].to_vec() == [ids[1], ids[0]] && session.pad_borders(d, 2) == [100]
+    let own = session.layer_mixes(d, 2)
+    assert (own[0].level + 6.0206).abs() < 0.001 && own[1].level == 0.0 && (d.params[2 * 13 + 6] - 0.7).abs() < 0.001
 }
 
 test "key groups become an instrument in the Sampler" {

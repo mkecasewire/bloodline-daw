@@ -64,6 +64,8 @@ test "Down goes from the search of Drip Synth to the list, as Enter does" {
     r.press_button("Bass")
     let found = r.m.drip_found()
     r.tab_to("Search the sounds of Drip Synth")
+    // The page keeps Down in a text field unless the field says that it has a list.
+    assert spoken_controls(r).view_of().any({ x => x.0 == "Search the sounds of Drip Synth" && x.2 & ui.SELECTABLE != 0 })
     r.key(0, DOWN)
     assert drip_now(r) == drip_number(found[0])
     r.key(0, DOWN)

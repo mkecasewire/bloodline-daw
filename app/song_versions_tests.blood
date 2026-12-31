@@ -97,7 +97,7 @@ test "a person corrects the guess, and words with times are for the video" {
     r.press_button("Another part")
     r.press_button("Export versions")
     let job = r.m.versions_job()
-    assert job.contains("{\"name\":\"Chorus\",\"start_s\":2.0,") && job.contains("\"film\":\"wav\"")
+    assert job.contains("{\"name\":\"Chorus\",\"start_s\":2.0,") && job.contains("\"film\":\"mp3\"")
     assert job.contains("\"words\":[{\"text\":\"One\",\"start_s\":1.0,\"end_s\":2.0},{\"text\":\"Two\",\"start_s\":2.0,\"end_s\":2.5}]")
 }
 
