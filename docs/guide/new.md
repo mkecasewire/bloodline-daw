@@ -18,6 +18,9 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   sound and choose its drum. Read more in [Ideas](ideas.md).
 - **Export with fewer harsh tones.** The song is calculated at twice the rate, and you see how long that takes.
   [Export in finer quality…](app) Read more in [Export](export.md).
+- **Bend one note of a chord on almost every instrument.** Strings, winds, voices, electric piano, grains and more follow each finger of
+  an MPE keyboard and each pitch line that you draw. Press harder for more breath, another vowel or a brighter tone.
+  [Draw the pitch of single notes, on or off](app) Read more in [Play an instrument](playing.md).
 - **Write a second voice to a melody.** Bloodline adds one to three voices above or below it, a slow line or a bass that fits the
   chords of the song. [Write a second voice…](app) Read more in [Notes](notes.md).
 - **Move several tracks with one fader.** Select tracks anywhere in the song and choose [Link to a fader…](app). Their own faders
