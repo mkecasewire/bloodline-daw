@@ -15,6 +15,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 - **Bend the level of a loop by hand.** Drag the round handle in the middle of the **Level line** in a cell's **Details…**.
   Read more in [Launching loops](launcher.md).
 - **Choose the grid for hits.** [Edit beat marks](app) has a button for it beside **50%** and **100%**. Read more in [Time and tempo](time.md).
+- **Record only where you want to.** **R** on a track now lets go of the tracks you armed before, so a second voice no longer records
+  over the first. Ctrl+click **R** to record on several at once. [Show the recording panel](app) Read more in [Recording](recording.md).
 - **Catch an idea on the phone.** Tap **Record an idea**, add layers with headphones and take the song to the computer.
   Read more in [Tablets, pens and phones](touch.md).
 - **Do what most tracks need in one effect.** **Channel strip** has a low cut, a gate, a compressor with one setting, four bands of tone,
