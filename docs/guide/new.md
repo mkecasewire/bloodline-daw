@@ -265,6 +265,8 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 - **Play a whole string orchestra.** Choose **String section** on an instrument track for violins, violas, cellos and basses with up to
   sixteen players a note: long, short, plucked or trembling. The modulation wheel bows harder, and with **Divide** a chord is shared out
   among the groups. Eighteen sounds to start from. Read more in [Choose an instrument](instruments.md).
+- **Play Electric keys.** Choose from sixteen sounds made with tines, reeds and plucked strings.
+  Drag the pickup closer, then play harder to hear the note bark. See [Choose an instrument](instruments.md).
 - **Play a piano that you can change.** Choose **Piano** on an instrument track. Eighteen sounds go from a concert grand to an old upright with felt,
   and the pedal lets the other strings ring along. Open the lid, sit further away or let it go out of tune. Read more in
   [Each instrument in detail](each-instrument.md).

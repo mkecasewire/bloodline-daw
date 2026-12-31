@@ -187,6 +187,10 @@ priv fn tune_simply(mut words: Vec<f64>, kind: u32) {
             words[at + index.to_u64()] = 0.0
         }
         words[at + catalog.ADDITIVE_ATTACK.to_u64()] = 0.001
+    } else if kind == catalog.EKEYS {
+        words[at + catalog.EK_HAMMER.to_u64()] = 0.0
+        words[at + catalog.EK_GAP.to_u64()] = 1.0
+        words[at + catalog.EK_HEIGHT.to_u64()] = 0.5
     } else if kind == catalog.PIANOFORTE {
         // As little above the note as there can be, and nothing around it.
         for (index, value) in [
