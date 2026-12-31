@@ -1,0 +1,55 @@
+/// Settings of Crowd, which turns one voice into many, and sounds to start from.
+namespace catalog
+
+/// How many people there are.
+pub const CROWD_PEOPLE: u32 = 0
+/// How well they keep together: 0 is a pub, 100 a trained choir.
+pub const CROWD_TOGETHER: u32 = 1
+/// Who they are: a place in `CROWD_VOICES`.
+pub const CROWD_WHO: u32 = 2
+/// Metres to the middle of them.
+pub const CROWD_FAR: u32 = 3
+/// How much each one changes all the time.
+pub const CROWD_ALIVE: u32 = 4
+/// How far left and right they stand.
+pub const CROWD_WIDTH: u32 = 5
+/// Takes the bass off them.
+pub const CROWD_LOW_CUT: u32 = 6
+/// How much of them there is against the one voice.
+pub const CROWD_MIX: u32 = 7
+/// Number of parameters.
+pub const CROWD_PARAMS: u32 = 8
+
+/// Who sings, in saved order.
+pub const CROWD_VOICES: [str; 3] = ["Men", "Women", "Both"]
+/// The most people.
+pub const CROWD_MOST: u64 = 32
+
+priv fn crowd_param(index: u32) -> Option<Param> {
+    match index {
+        CROWD_PEOPLE => .Some(Param { name: "How many", unit: "", min: 4.0, max: 32.0, default: 16.0, whole: true })
+        CROWD_TOGETHER => .Some(knob("How together", "%", 0.0, 100.0, 60.0))
+        CROWD_WHO => .Some(choice("Men or women", 2.0, 2.0))
+        CROWD_FAR => .Some(knob("How far away", "m", 1.0, 60.0, 6.0))
+        CROWD_ALIVE => .Some(knob("Movement", "%", 0.0, 100.0, 50.0))
+        CROWD_WIDTH => .Some(knob("Width", "%", 0.0, 100.0, 80.0))
+        CROWD_LOW_CUT => .Some(knob("Low cut", "Hz", 20.0, 1000.0, 100.0))
+        CROWD_MIX => .Some(knob("Mix", "%", 0.0, 100.0, 70.0))
+        _ => .None
+    }
+}
+
+/// The words for the values of a setting. Empty for a slider.
+pub fn crowd_choices(index: u32) -> Vec<str> { if index == CROWD_WHO { [x.clone() for x in CROWD_VOICES] } else { [] } }
+
+priv struct CrowdSound { name: str, values: [f64; 8] }
+
+priv const CROWD_SOUNDS: [CrowdSound; 6] = [
+    //                                             people, together, who, far, movement, width, low cut, mix
+    CrowdSound { name: "Trained choir", values: [16.0, 90.0, 2.0, 8.0, 40.0, 80.0, 100.0, 75.0] }
+    CrowdSound { name: "Gang that shouts the hook", values: [8.0, 65.0, 0.0, 2.0, 50.0, 90.0, 150.0, 70.0] }
+    CrowdSound { name: "Football stadium", values: [32.0, 20.0, 0.0, 45.0, 70.0, 100.0, 120.0, 100.0] }
+    CrowdSound { name: "Late night in the pub", values: [12.0, 0.0, 2.0, 5.0, 100.0, 70.0, 100.0, 85.0] }
+    CrowdSound { name: "One clap becomes a hundred", values: [32.0, 35.0, 2.0, 20.0, 60.0, 100.0, 200.0, 90.0] }
+    CrowdSound { name: "Soft women behind a voice", values: [10.0, 85.0, 1.0, 10.0, 40.0, 100.0, 250.0, 35.0] }
+]
