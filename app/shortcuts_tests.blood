@@ -68,6 +68,28 @@ test "keys of the browser are refused with the reason, and Escape changes nothin
     assert !r.m.waits_for_keys() && r.m.key_or("+", "") == "+" && r.m.shortcuts.changed.is_empty()
 }
 
+test "Insert is a key like others, and FL Studio splits clips with it" {
+    let r = keyboard_page()
+    change(mut r, "Zoom in", "Insert")
+    assert r.m.key_or("+", "") == "Insert"
+    let (set, hands) = read_key_changes(r.m, "!set fl")
+    r.m.shortcuts.set = set
+    r.m.shortcuts.changed = hands
+    r.m.bind_keys()
+    assert set != 0 && r.m.shortcuts.bound.view_of().any({ b => b.name == "Split clips" && key_code(b.key) == 63271 })
+}
+
+test "Firefox keeps the keys of its private window, also when they come from another browser" {
+    let r = keyboard_page()
+    assert read_key_changes(r.m, "Undo\tCtrl+Shift+P").1.len() == 1
+    r.m.prefs.firefox = true
+    assert read_key_changes(r.m, "Undo\tCtrl+Shift+P").1.is_empty()
+    change(mut r, "Zoom in", "Ctrl+Shift+P")
+    assert r.m.waits_for_keys() && r.m.shortcuts.note.starts_with("Firefox opens a private window")
+    change(mut r, "Zoom in", "Ctrl+Alt+P")
+    assert !r.m.waits_for_keys()
+}
+
 test "a command can have no keys, and gets its own back" {
     let r = keyboard_page()
     r.m.on_shortcuts(.Change { name: "Undo" })

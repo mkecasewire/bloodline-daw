@@ -1429,7 +1429,8 @@ priv fn place_note(mut r: Roll) {
     for n in r.chosen() { if !(last is .Some(x) && x.start + x.length >= n.start + n.length) { last = .Some(n) } }
     let made = if last is .Some(x) { notes.Note { start: x.start + x.length, ..x } } else {
         let at = if r.marker >= r.from && r.marker < r.to { r.marker } else { r.from }
-        let first = if r.drums.is_empty() { 60 } else { catalog.DRUM_FIRST.to_i32() }
+        let kick = catalog.DRUM_FIRST.to_i32()
+        let first = if r.drums.is_empty() { 60 } else if is_drum(r.key_name(kick)) { kick } else { r.first_key }
         notes.Note { start: at - r.origin, length: r.some_unit(), pitch: if r.lock { r.locked(first) } else { first }, velocity: NEW_VELOCITY }
     }
     let room = r.to - r.origin - made.start

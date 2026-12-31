@@ -36,6 +36,8 @@ pub struct Sample {
     pub beats: Vec<BeatPart> = []
     /// Whether the app made it as a click for the band; see `band_clicks.blood`.
     pub click: bool = false
+    /// What it was made from, if places in it are covered.
+    priv covers: Option<Covers> = .None
     priv fed: u64
     // Range of the peak being built.
     priv lo: f32
@@ -218,16 +220,20 @@ fn valid_beats(parts: [BeatPart], seconds: f64) -> bool {
     true
 }
 
-/// Forgets a sample, for a cancelled or failed import. False if a clip, cell, device or frozen track, now or in the undo history, uses it.
+/// Forgets a sample, for a cancelled or failed import. False if a clip, cell, device or frozen track, now or in the undo
+/// history, uses it, or a recording that was made from it by covering places.
 pub fn Session.drop_sample(mut s: Session, id: u32) -> bool {
     let .Some(k) = sample_index(s.samples, id) else { return false }
-    if uses(s.p, id) || s.undos.view_of().any({ u => step_uses(u, id) }) || s.redos.view_of().any({ u => step_uses(u, id) }) {
-        return false
-    }
-    if s.base is .Some(b) && uses(b, id) { return false }
+    if in_use(s, id) || s.samples.view_of().any({ x => x.covers is .Some(c) && c.sample == id && in_use(s, x.id) }) { return false }
     if s.samples[k].complete() { s.rev += 1 }
     s.samples.retain { x => x.id != id }
     true
+}
+
+// Now or in the undo history.
+priv fn in_use(s: Session, id: u32) -> bool {
+    uses(s.p, id) || s.undos.view_of().any({ u => step_uses(u, id) }) || s.redos.view_of().any({ u => step_uses(u, id) })
+        || s.base is .Some(b) && uses(b, id)
 }
 
 priv fn uses(p: Project, sample: u32) -> bool {

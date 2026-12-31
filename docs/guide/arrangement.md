@@ -363,6 +363,7 @@ Right-click the clip and look under **Sound**, **Edit audio**, **Takes**, **Time
 | **Remove a sound…** | Takes one cough, chair or phone out of a good take. See **Remove a sound from a take** below. |
 | **Draw the wave…** | Repairs one click by hand, sample by sample. See [Repair a click by drawing](sound.md). |
 | **Tidy a voice…** | Turns down pops, breaths and mouth clicks. See **Tidy a voice** below. |
+| **Cover a word…** | Puts silence, a tone or something else over words that must not be heard. See **Cover a word** below. |
 | **Correct pitch…** | Brings a sung line in tune. See [Mixing](mixing.md). |
 | **Add backing voices…** | Sings along with a voice. See below. |
 | **Match the timing…** | Moves the words of doubled voices to where the lead sings them. Needs two or more clips. See below. |
@@ -489,6 +490,27 @@ air on a p or b, **Breaths**, and **Clicks** of the lips and tongue. [Tidy a voi
 
 It can be wrong, so listen first. With music or much noise under the voice the panel warns you, because then the marks are often wrong.
 Recordings at 8 kHz hold too little to tell an f from a breath.
+
+## Cover a word
+
+For a version that radio can play, some words must not be heard. Drag across the word in the arrangement, or select the clip, then
+right-click and choose **Takes › Cover a word…**. [Cover a word…](app)
+
+1. Zoom in with **+** and drag over the word in the picture. Its borders move to the quietest place within 30 ms and get short fades,
+   so a drag that is a bit off does not click.
+2. Choose what is heard instead: **Silence**, **A tone**, the word **Backwards**, a **Dull** version that keeps only its melody, or the
+   **Music alone** in a finished stereo mix.
+3. Press **After** to hear the place with two seconds before and after it.
+4. The list holds every covered place. Click one to choose another way or move its start and end by 10 ms, or press **×** to take it back.
+   If the song has [lyrics](lyrics.md) with times, click a line beside the list to go there.
+5. **Apply** puts a new recording in the clip, as one step to undo. Everything outside the places stays exactly as it was.
+
+Open the panel again on the same clip, even after you saved and closed the song, and the places are still there to change or take back. The
+original recording stays in the project, and in a copy of the song that you save. Send an export if nobody may hear the words.
+If you change the clip with another audio edit afterwards, the list starts again from the result.
+
+**Music alone** is an estimate. It needs a stereo mix with the voice in the middle, and some of the voice can stay audible. Listen to
+every place before you give the song away.
 
 ## Work with tracks
 
