@@ -117,5 +117,5 @@ test "a chain with a Split is kept in My sounds and comes back with its branches
     r.m.use_sound(id, false)
     assert branched(r) == old
     // A branch without a Split is no sound.
-    assert !r.m.load_sounds(std.bytes.of_str(book.replace("\"kind\":48", "\"kind\":13")))
+    assert !r.m.load_sounds(std.bytes.of_str(book.replace("\"kind\":49", "\"kind\":13")))
 }

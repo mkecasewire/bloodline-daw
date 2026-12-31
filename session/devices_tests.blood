@@ -543,3 +543,18 @@ test "make room keeps its settings, its automation and the track it follows in a
     assert copy.device(id) is .Some(d) && d.kind == 40 && d.params.len() == 9 && d.params[0] == 11.0 && d.key == 2 && d.key_before
     assert copy.delete_track(2) && copy.device(id) is .Some(d) && d.key == 0
 }
+
+test "wooden body and its automation reach the track render after reopening a song" {
+    let s = short_song()
+    assert s.add_clip(1, 1, 0.0).is_some()
+    let id = s.add_effect(1, catalog.BODY, 0) ?? 0
+    let lane = Control { track: 1, target: id, param: catalog.BODY_AMOUNT }
+    assert s.set_device_param(id, catalog.BODY_MODEL, 6.0)
+    assert s.set_lane_points(lane, [Point { beat: 0.0, value: 0.0 }, Point { beat: 4.0, value: 100.0 }])
+    let copy = Session.new()
+    copy.load(std.bytes.of_str(s.save()))?
+    assert copy.project() == s.project() && copy.lane(lane) is .Some(l) && l.value_at(2.0) == 50.0
+    let part = Part.Track { id: 1 }
+    let plan = part_plan(copy, part)
+    assert plan_kinds(plan) == [48.0] && plan == part_plan(s, part)
+}

@@ -81,7 +81,7 @@ test "a Split comes back from a file as it was, and a damaged one is refused" {
     let copy = Session.new()
     copy.load(std.bytes.of_str(text))?
     assert copy.project() == s.project() && planned_branches(copy) == planned_branches(s)
-    for (from, to) in [("\"branch\":1", "\"branch\":5"), ("\"branch\":1", "\"branch\":3"), ("\"kind\":48,", "\"kind\":13,")] {
+    for (from, to) in [("\"branch\":1", "\"branch\":5"), ("\"branch\":1", "\"branch\":3"), ("\"kind\":49,", "\"kind\":13,")] {
         assert text.contains(from) && (try copy.load(std.bytes.of_str(text.replace(from, to)))).is_err()
     }
     assert copy.project() == s.project()

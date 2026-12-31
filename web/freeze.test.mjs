@@ -216,7 +216,7 @@ test('a track with a Split sounds the same frozen, with a limiter in one branch 
   const audio = json.project.tracks[1]
   const [limiter, delay] = audio.effects
   // Three ranges of frequencies, the highest one turned down.
-  const split = { ...delay, id: 150, kind: 48, params: [1, 3, 200, 1500, 8000, ...Array(16).fill(0)] }
+  const split = { ...delay, id: 150, kind: 49, params: [1, 3, 200, 1500, 8000, ...Array(16).fill(0)] }
   split.params[13] = -6
   audio.effects = [split, { ...limiter, branch: 1, params: [-12, 50] }, { ...delay, branch: 3 }]
   assert(app.load(json), 'the app refused the Split')

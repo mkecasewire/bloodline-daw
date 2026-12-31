@@ -2,7 +2,7 @@
 namespace catalog
 
 /// Divides the sound into branches, each with effects of its own, and adds them up again.
-pub const SPLIT: u32 = 48
+pub const SPLIT: u32 = 49
 /// The most branches.
 pub const SPLIT_MOST: u64 = 4
 

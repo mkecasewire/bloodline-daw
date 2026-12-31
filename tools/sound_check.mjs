@@ -159,7 +159,7 @@ const songs = [
   // Three ranges. A limiter in one looks ahead, so the others wait for it.
   { name: 'Split with a late effect and automation', live: true, stereo: true, project: { next_id: 100 }, tracks: [{
     effects: [
-      { id: 50, kind: 48, on: true, params: [1, 3, 300, 3000, 8000, 0, 0, 0, 0, -3, -50, 0, 0, 0, 50, 0, 0, 0, 0, 0, 0] },
+      { id: 50, kind: 49, on: true, params: [1, 3, 300, 3000, 8000, 0, 0, 0, 0, -3, -50, 0, 0, 0, 50, 0, 0, 0, 0, 0, 0] },
       { id: 51, kind: 5, on: true, branch: 1, params: [-20, 100] },
       { id: 52, kind: 3, on: true, branch: 3, params: [0.1, 40, 100, 8000, 0, 30] },
     ],
