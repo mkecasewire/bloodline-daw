@@ -302,10 +302,19 @@ pub fn Model.midi_parts(m: Model, scope: MidiScope, whole_bars: bool) -> (midi.S
             if c.track != t.id || (scope is .Clips && !m.is_picked(c.id)) { continue }
             shown.push(c.clone())
             for n in notes.likely(m.song.placed_notes(c)) {
-                out.push(midi.Note {
-                    start: std.f64.max(0.0, n.start - from), length: n.length, pitch: n.pitch.to_u8()
-                    velocity: std.f64.clamp(std.f64.round(n.velocity * 127.0), 1.0, 127.0).to_u8(), mark: n.curve
-                })
+                out.push(midi_note(n, from))
+            }
+        }
+        // A layer has what it plays, from the plan. Sheet music has the source only.
+        let taken = if whole_bars || scope is .Clips { [] } else { m.song.layer_notes(t.id) }
+        if !taken.is_empty() {
+            out.clear()
+            for n in taken { out.push(midi_note(n, 0.0)) }
+            let sources = m.song.taken_from(t.id)
+            while !sources.is_empty() && !shown.any({ c => !m.song.placed_wheels(c).is_empty() }) {
+                let id = sources[0]
+                sources.drop_front(1)
+                shown = [c.clone() for c in p.clips if c.track == id]
             }
         }
         if out.is_empty() { continue }
@@ -322,10 +331,18 @@ pub fn Model.midi_parts(m: Model, scope: MidiScope, whole_bars: bool) -> (midi.S
     (move song, move ids, from)
 }
 
+priv fn midi_note(n: notes.Note, from: f64) -> midi.Note {
+    midi.Note {
+        start: std.f64.max(0.0, n.start - from), length: n.length, pitch: n.pitch.to_u8()
+        velocity: std.f64.clamp(std.f64.round(n.velocity * 127.0), 1.0, 127.0).to_u8(), mark: n.curve
+    }
+}
+
 /// What the status bar says if some of the exported notes play by chance, or nothing.
 pub fn Model.chance_note(m: Model, scope: MidiScope) -> str {
+    let taken = if scope is .Track { id } { m.song.taken_from(id) } else { [] }
     for c in m.song.project().clips {
-        let wanted = match scope { .Song => true, .Track { id } => id == c.track, .Clips => m.is_picked(c.id) }
+        let wanted = match scope { .Song => true, .Track { id } => id == c.track || taken.contains(c.track), .Clips => m.is_picked(c.id) }
         if wanted && m.song.placed_notes(c).any({ n => n.varies() }) {
             return "Of the notes that play by chance, it has those above 50% and the likeliest of each group."
         }

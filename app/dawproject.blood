@@ -647,8 +647,25 @@ priv fn session_to_dawproject(song: session.Session, mut lost: DawprojectLost) -
         export_mix(mut tracks[i], t.effects, t.lanes, sends, frozen_ids.view_of().any({ id => id == t.id }), mut lost)
     }
 
+    // A layer has one clip with all that it plays, from the plan.
+    let layered: Vec<u32> = []
+    for i in 0..p.tracks.len() {
+        let t: view session.Track = p.tracks[i]
+        if frozen_ids.any({ id => id == t.id }) { continue }
+        let xs = song.layer_notes(t.id)
+        if xs.is_empty() { continue }
+        let start = std.f64.floor(xs[0].start)
+        let end = start
+        for n in xs { end = std.f64.max(end, n.start + n.length) }
+        layered.push(t.id)
+        tracks[i].note_clips.push(dawproject.NoteClip {
+            name: t.name.clone(), start, offset: 0.0, dur: end - start
+            notes: [dawproject.Note { time: n.start - start, duration: n.length, channel: 0, key: n.pitch.to_u32(), vel: n.velocity } for n in xs]
+        })
+    }
+
     for c in p.clips {
-        if frozen_ids.any({ id => id == c.track }) { continue }
+        if frozen_ids.any({ id => id == c.track }) || layered.contains(c.track) && song.clip_notes(c.id).is_some() { continue }
         let idx = track_ids.len()
         for j in 0..track_ids.len() {
             if track_ids[j] == c.track { idx = j }

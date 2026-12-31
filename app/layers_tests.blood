@@ -99,9 +99,58 @@ test "the host hears which tracks sound with the keys" {
     assert r.m.layer_words() == [b.to_f64(), 48.0, 60.0, 20.0, 100.0, 12.0]
     choose_track(mut r.m, b)
     assert r.m.layer_words().is_empty()
+    // The companion plays one with a plugin.
     let _ = r.m.song.set_plugin_instrument(b, "72C4DB717A4D459AB97E51745D84B39D", "Serum", "Xfer")
     choose_track(mut r.m, t)
-    assert r.m.layer_words().is_empty()
+    assert r.m.layer_words() == [b.to_f64(), 48.0, 60.0, 20.0, 100.0, 12.0]
+}
+
+test "a frozen layer wakes while there is something to play it with" {
+    let (r, t) = layer_rig()
+    let b = r.m.song.project().tracks[1].id
+    r.m.song.set_instrument(b, catalog.FM)
+    r.m.song.set_layer(b, .Some(session.Layer { of: t }))
+    let sound = test_sample(mut r.m, "frozen", 48000) ?? 0
+    assert r.m.song.freeze([(b, sound)])
+    choose_track(mut r.m, t)
+    r.redraw()
+    assert !r.m.song.is_awake(b)
+    on(mut r.m, .Live { msg: .Toggle }, ui.Cmds.new())
+    assert r.m.song.is_awake(b) && r.m.layer_words().len() == 6
+    on(mut r.m, .Live { msg: .Toggle }, ui.Cmds.new())
+    assert !r.m.song.is_awake(b)
+    // A cell of the source wakes it before it starts.
+    let row = r.m.song.add_row("One") ?? 0
+    let cell = r.m.song.set_cell_notes(row, t, "Loop", 4.0, [notes.Note { start: 0.0, length: 1.0, pitch: 60 }]) ?? 0
+    assert r.m.launch_cell(cell) && r.m.song.is_awake(b) && r.m.song.layer_cells(cell).len() == 1
+}
+
+// The notes of each part of the MIDI file made last, as pitch:start+length@velocity.
+priv fn parts_of(m: Model) -> Vec<str> {
+    let .Ok(got) = midi.read(m.midi_file) else { assert false; return [] }
+    ["${t.name} ${std.text.join(["${n.pitch}:${short_number(n.start, 3)}+${short_number(n.length, 3)}@${n.velocity}" for n in t.notes], " ")}" for t in got.song.tracks]
+}
+
+test "MIDI and DAWproject files have the notes of a layer on its own track, and sheet music says that it has not" {
+    let (r, t) = layer_rig()
+    let b = r.m.song.project().tracks[1].id
+    r.m.song.set_plugin_instrument(b, "72C4DB717A4D459AB97E51745D84B39D", "Serum", "Xfer")
+    r.m.song.set_layer(b, .Some(session.Layer { of: t, low: 61, transpose: 12 }))
+    r.m.export_midi(.Song)
+    let layer = "B 73:17+0.5@127 74:18+0.5@127 75:19+0.5@127"
+    assert parts_of(r.m) == ["A 60:16+0.5@127 61:17+0.5@127 62:18+0.5@127 63:19+0.5@127", layer.clone()]
+    r.m.export_midi(.Track { id: b })
+    assert parts_of(r.m) == [layer]
+    let xml = r.m.export_dawproject_xml()
+    let got = dawproject.read_project(std.bytes.of_str(xml)) catch { dawproject.Refused { .. } => { assert false; return } }
+    assert [x.note_clips.len() for x in got.tracks][0..2] == [1, 1]
+    let c: view dawproject.NoteClip = got.tracks[1].note_clips[0]
+    assert (c.start, c.dur) == (17.0, 2.5) && [(n.time, n.duration, n.key) for n in c.notes] == [(0.0, 0.5, 73), (1.0, 0.5, 74), (2.0, 0.5, 75)]
+    r.m.export_sheet(.Song)
+    assert r.m.sheet_file.contains("<part-name>A</part-name>") && !r.m.sheet_file.contains("<part-name>B</part-name>")
+    assert r.m.notice.contains("Notes that a layer takes from another track are only on that track.")
+    r.m.export_sheet(.Track { id: b })
+    assert r.m.notice == "“B” takes its notes from “A”, and they are only on that track."
 }
 
 test "a cell takes the layers of its track along, and so do stop and back" {

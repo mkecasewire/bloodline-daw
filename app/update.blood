@@ -285,6 +285,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
     m.check_levels()
     m.check_chords()
     m.check_lyrics()
+    m.wake_frozen()
     m.check_mix()
     m.check_sounds()
     m.follow_song_key()

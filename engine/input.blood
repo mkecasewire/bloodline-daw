@@ -17,6 +17,9 @@ struct Input {
 /// Most inputs heard at a time.
 priv const MAX_INPUTS: u64 = 64
 
+/// Most instruments outside the engine that are played by hand at a time: one on the track itself and those on its layers.
+priv const MAX_PLAYED: u64 = 16
+
 priv fn new_input() -> Input { Input { left: Vec.filled(MAX_BLOCK, 0.0), right: Vec.filled(MAX_BLOCK, 0.0) } }
 
 /// Sends an input, by its number from 0, to the track with this id, or nowhere for 0. It fades out and in. Several can go to
@@ -36,13 +39,23 @@ pub fn Engine.give_input(mut e: Engine, input: u64, left: [f32], right: [f32]) -
     true
 }
 
-/// Gives the sound of an instrument outside the engine that is played by hand, for the next render of a track. As
-/// `give_input` otherwise. False for a track that is unknown or silent, too.
+/// Gives the sound of an instrument outside the engine that is played by hand, for the next render of a track. Several tracks can
+/// each get one. As `give_input` otherwise. False for a track that is unknown or silent, too, and for more than `MAX_PLAYED`.
 pub fn Engine.give_played(mut e: Engine, track: u32, left: [f32], right: [f32]) -> bool {
     let .Some(i) = e.current.strips.view_of().find_index({ s => s.id == track.to_u64() }) else { return false }
     if !e.current.plan.tracks[i].audible { return false }
-    e.played.wanted = track.to_u64()
-    if !e.played.take(left, right, e.rate) { return false }
+    let id = track.to_u64()
+    let place = e.played.view_of().find_index({ x => x.wanted == id })
+    if place.is_none() {
+        // A place that is empty in this block has lost its instrument, and the new one fades in there.
+        place = e.played.view_of().find_index({ x => x.wanted == 0 })
+        if place.is_none() { place = e.played.view_of().find_index({ x => x.frames == 0 }) }
+        let .Some(k) = place else { return false }
+        e.played[k].wanted = id
+        e.played[k].level = Ramp {}
+    }
+    let .Some(k) = place else { return false }
+    if !e.played[k].take(left, right, e.rate) { return false }
     if !e.live() { e.ring() }
     true
 }
@@ -68,7 +81,7 @@ priv fn Input.take(mut x: Input, left: [f32], right: [f32], rate: f64) -> bool {
 fn Engine.mix_input(mut e: Engine, index: u64, n: u64) {
     let id = e.current.strips[index].id
     for x in e.inputs { x.mix(id, mut e.mix_l[0..n], mut e.mix_r[0..n]) }
-    e.played.mix(id, mut e.mix_l[0..n], mut e.mix_r[0..n])
+    for x in e.played { x.mix(id, mut e.mix_l[0..n], mut e.mix_r[0..n]) }
 }
 
 priv fn Input.mix(x: Input, track: u64, mut left: [f32], mut right: [f32]) {
@@ -81,7 +94,7 @@ priv fn Input.mix(x: Input, track: u64, mut left: [f32], mut right: [f32]) {
 }
 
 /// Whether the next frames hold sound that was given.
-fn Engine.given(e: Engine) -> bool { e.inputs.view_of().any({ x => x.frames > 0 }) || e.played.frames > 0 }
+fn Engine.given(e: Engine) -> bool { e.inputs.view_of().any({ x => x.frames > 0 }) || e.played.view_of().any({ x => x.frames > 0 }) }
 
 /// Whether a track sounds by hand or has an input, but ends in a group or the main track whose sound was made ahead of playback.
 fn Engine.lost_by_hand(e: Engine) -> bool {
@@ -89,7 +102,7 @@ fn Engine.lost_by_hand(e: Engine) -> bool {
     for i in 0..m.strips.len() {
         let id = m.strips[i].id
         let slot = m.players[i]
-        if !((slot != NO_UNIT && e.players[slot].live_keys > 0) || e.inputs.view_of().any({ x => x.frames > 0 && x.track == id }) || (e.played.frames > 0 && e.played.track == id)) { continue }
+        if !((slot != NO_UNIT && e.players[slot].live_keys > 0) || e.inputs.view_of().any({ x => x.frames > 0 && x.track == id }) || e.played.view_of().any({ x => x.frames > 0 && x.track == id })) { continue }
         if m.main_first < m.voices.len() { return true }
         let at = i
         while m.plan.tracks[at].out < m.strips.len() {

@@ -64,6 +64,9 @@ pub fn Session.layer_choices(s: Session, track: u32) -> Vec<u32> {
     [t.id for t in s.p.tracks if t.kind == TRACK && t.id != track && !has(note_sources(s.p, t.id), track)]
 }
 
+/// The tracks that this one takes notes from, the nearest first.
+pub fn Session.taken_from(s: Session, track: u32) -> Vec<u32> { note_sources(s.p, track) }
+
 /// The tracks that take their notes straight from this one.
 pub fn Session.layers_of(s: Session, track: u32) -> Vec<u32> { [t.id for t in s.p.tracks if t.layer is .Some(l) && l.of == track] }
 
@@ -92,13 +95,18 @@ pub fn Session.add_layer(mut s: Session, track: u32, name: str) -> Option<u32> {
     if finish(mut s, move before) { .Some(id) } else { .None }
 }
 
-/// What other tracks play when a key goes down on this one.
+/// All tracks that take notes from this one, also through others.
+pub fn Session.layers_under(s: Session, track: u32) -> Vec<u32> { [t.id for t in s.p.tracks if t.layer.is_some() && has(note_sources(s.p, t.id), track)] }
+
+/// What other tracks play when a key goes down on this one. The layers of a layer with effects on notes are left out, because they
+/// get what comes out of those; ask for that layer.
 pub fn Session.live_layers(s: Session, track: u32) -> Vec<LiveLayer> {
     let out: Vec<LiveLayer> = [LiveLayer { track, low: 0, high: 127, soft: 1, loud: 127, transpose: 0 }]
     let next: u64 = 0
     while next < out.len() {
         let x = out[next]
         next += 1
+        if next > 1 && track_index(s.p, x.track) is .Some(i) && changes_notes(s.p.tracks[i].effects) { continue }
         for t in s.p.tracks {
             let .Some(l) = t.layer else { continue }
             if l.of != x.track || out.view_of().any({ y => y.track == t.id }) { continue }
@@ -214,8 +222,7 @@ priv fn times_played(p: Project, track: u32) -> u64 {
 priv fn is_certain(t: Then) -> bool { (t.chance == 0.0 || t.first == t.second) && t.first != OTHER || t.chance == 1.0 && t.second != OTHER }
 
 // The project with a cell for each layer beside those of its source, where the layer has none itself, behind all others. It has the same
-// list of notes; `cell_rows` limits them. Audio stops a layer, and so does what cannot be played: plugins and frozen
-// tracks have no sound for these cells.
+// list of notes; `cell_rows` limits them. Audio stops a layer.
 priv fn with_layer_cells(move p: Project, lists: Vec<NoteList>) -> Project {
     if p.cells.is_empty() { return p }
     let .Some(links) = links_of(p) else { return p }
@@ -223,13 +230,12 @@ priv fn with_layer_cells(move p: Project, lists: Vec<NoteList>) -> Project {
     for i in links.order {
         if links.source[i] == NO_ROW { continue }
         let (id, source) = (p.tracks[i].id, p.tracks[links.source[i]].id)
-        let plays = !p.tracks[i].plays_frozen(p.bpm) && last_plugin(p, id).is_none()
         let own = [c.row for c in p.cells if c.track == id]
         let more: Vec<Cell> = []
         for c in p.cells {
             if c.track != source || has(own, c.row) { continue }
             let clip: Option<CellClip> = .None
-            if plays && c.clip is .Some(x) && list_index(lists, x.sample).is_some() {
+            if c.clip is .Some(x) && list_index(lists, x.sample).is_some() {
                 let new = (std.hash.xxh64(std.bytes.of_str("${x.id}:$id"), 0) % LAYER_CELL + LAYER_CELL).to_u32()
                 let then = if x.then is .Some(t) && is_certain(t) { x.then } else { Option<Then>.None }
                 if used.insert(new) { clip = .Some(CellClip { id: new, then, ..x.clone() }) }
@@ -247,7 +253,7 @@ pub fn Session.layer_cells(s: Session, clip: u32) -> Vec<(u32, u32)> {
     let out: Vec<(u32, u32)> = []
     let .Some(c) = s.cell_of(clip) else { return out }
     if s.layers_of(c.track).is_empty() { return out }
-    let made = with_layer_cells(with_awake(s, s.p.clone()), s.lists)
+    let made = with_layer_cells(s.p.clone(), s.lists)
     let from: Vec<u32> = [c.track]
     let next: u64 = 0
     while next < from.len() {
@@ -261,3 +267,59 @@ pub fn Session.layer_cells(s: Session, clip: u32) -> Vec<(u32, u32)> {
     }
     out
 }
+
+// All cells that play, also those that layers get from their sources.
+priv fn played_cells(s: Session) -> Vec<Cell> {
+    if s.p.cells.is_empty() || links_of(s.p).is_none() { return s.p.cells.clone() }
+    let made = with_layer_cells(Project { bpm: s.p.bpm.clone(), tracks: s.p.tracks.clone(), cells: s.p.cells.clone(), rows: s.p.rows.clone(), ..empty_project() }, s.lists)
+    made.cells
+}
+
+// A cell by the id that the engine knows it by.
+priv fn played_cell(s: Session, id: u32) -> Option<Cell> {
+    if s.cell_of(id) is .Some(c) { return .Some(c.to_owned()) }
+    if id.to_u64() < LAYER_CELL { return .None }
+    for c in played_cells(s) { if c.clip is .Some(x) && x.id == id { return .Some(c.clone()) } }
+    .None
+}
+
+// Whether cells play on a track, its own or those of a track that it takes notes from.
+priv fn plays_cells(p: Project, track: u32) -> bool { has_cells(p, track) || note_sources(p, track).view_of().any({ id => has_cells(p, id) }) }
+
+// The tracks that give a layer the notes of a cell, without any sound, and the track that has the cell itself.
+priv fn cell_sources(p: Project, c: Cell) -> (Vec<Track>, u32) {
+    let made: Vec<Track> = []
+    for id in note_sources(p, c.track) {
+        let .Some(i) = track_index(p, id) else { continue }
+        let effects = [d.clone() for d in p.tracks[i].effects if catalog.is_note_effect(d.kind)]
+        let own = cell_index(p, c.row, id).is_some()
+        made.push(Track { gain: 0.0, layer: if own { .None } else { p.tracks[i].layer }, ..plain_track(id, TRACK, move effects) })
+        if own { return (move made, id) }
+    }
+    (move made, c.track)
+}
+
+/// The notes that a layer plays in the song, its own and those it takes, in beats and in order. Of notes by chance it has those
+/// of `notes.likely`. Empty for a track that takes no notes from another one.
+pub fn Session.layer_notes(s: Session, track: u32) -> Vec<notes.Note> {
+    if !(s.track(track) is .Some(t) && t.layer.is_some()) { return [] }
+    let ids = note_sources(s.p, track)
+    ids.push(track)
+    let p = Project {
+        bpm: s.p.bpm.clone(), beats_per_bar: s.p.beats_per_bar.clone(), key: s.p.key, chords: s.p.chords.clone()
+        tracks: [Track { lanes: track_lanes_until(t, live_end(s.p)), ..t.clone() } for t in s.p.tracks if has(ids, t.id)]
+        clips: [c.clone() for c in s.p.clips if has(ids, c.track)], ..empty_project()
+    }
+    let used = [c.sample for c in p.clips]
+    let lists = [NoteList { notes: [notes.Note { chance: 1.0, range: 0.0, group: 0, ..n } for n in notes.likely(x.notes)], ..x.clone() } for x in s.lists if has(used, x.id)]
+    let i = track_index(p, track) ?? return []
+    let out: Vec<notes.Note> = []
+    for r in note_rows(lists, p, Take {}, p.heard_ends())[i] {
+        let (start, end) = (whole_beats(r[0], p.bpm), whole_beats(r[1], p.bpm))
+        if end > start { out.push(notes.Note { start, length: end - start, pitch: r[2].to_i32(), velocity: r[3], curve: r[4].to_u32() }) }
+    }
+    out
+}
+
+// The beat at a second, without the trace that the way through seconds leaves behind the last digit.
+priv fn whole_beats(second: f64, bpm: Tempo) -> f64 { std.f64.round(seconds_to_beats(second, bpm) * 1000000.0) / 1000000.0 }

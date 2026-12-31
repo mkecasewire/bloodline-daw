@@ -254,6 +254,7 @@ pub fn app_live_midi(handle: u64, names: [u8]) -> bool {
     let new_names = [n.clone() for n in text.split("\n") if !n.is_empty()]
     if new_names.len() < old_count { s.model.release_all_step_notes() }
     s.model.live_play.names = new_names
+    s.model.wake_frozen()
     s.model.stale = true
     true
 }

@@ -126,6 +126,11 @@ pub fn Model.following_layers(m: Model, track: u32) -> Vec<u32> {
     out
 }
 
+/// The frozen layers that play live because the person has something to play them with. The sound of the song stays as it is.
+pub fn Model.layers_at_hand(m: Model) -> Vec<u32> {
+    if m.live_play.on || m.chord_pads.on || !m.live_play.names.is_empty() { m.song.layers_under(m.live_track()) } else { [] }
+}
+
 /// The button beside the views of an instrument.
 pub fn draw_add_layer(mut v: ui.View<Msg>, m: Model, d: Dock) {
     if !d.instrument || m.song.device(d.device).is_none() { return }
@@ -201,7 +206,8 @@ priv fn draw_limit(mut v: ui.View<Msg>, key: str, name: str, value: str, what: L
 }
 
 /// The tracks that sound with keys played by hand on `app_live_track`, if `out` has room: for each its id, lowest and highest key,
-/// softest and loudest strength from 1 to 127, and semitones to add. Returns the numbers it needs.
+/// softest and loudest strength from 1 to 127, and semitones to add. Returns the numbers it needs. The layers of a layer with effects
+/// on notes are in `app_layer_chain` instead.
 @export("app_layers")
 pub fn app_layers(handle: u64, mut out: [f64]) -> u32 {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
@@ -211,11 +217,28 @@ pub fn app_layers(handle: u64, mut out: [f64]) -> u32 {
     words.len().to_u32()
 }
 
-// Plugins sound live on one track only, and a frozen track has no instrument to play.
-fn Model.layer_words(m: Model) -> Vec<f64> {
+/// What a layer with effects on notes makes of its keys, if `out` has room: the number of words for its effects, those as
+/// `app_note_effects` has them, and the tracks that play what comes out as `app_layers` has them. Returns the numbers it needs, 0 for a
+/// track without such effects.
+@export("app_layer_chain")
+pub fn app_layer_chain(handle: u64, track: u32, mut out: [f64]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let words = s.model.song.note_effect_words(track)
+    if words.is_empty() { return 0 }
+    words.insert(0, words.len().to_f64()) catch { NotFound { .. } => return 0 }
+    words.append_move(s.model.words_for(track))
+    if out.len() >= words.len() { for i in 0..words.len() { out[i] = words[i] } }
+    words.len().to_u32()
+}
+
+fn Model.layer_words(m: Model) -> Vec<f64> { m.words_for(m.live_track()) }
+
+priv fn Model.words_for(m: Model, track: u32) -> Vec<f64> {
     let out: Vec<f64> = []
-    for l in m.song.live_layers(m.live_track()) {
-        if m.song.track(l.track) is .Some(t) && t.frozen.is_none() && t.instrument is .Some(x) && x.kind != session.PLUGIN {
+    for l in m.song.live_layers(track) {
+        // One without an instrument can still have layers behind its effects.
+        if m.song.track(l.track) is .Some(t) && (t.instrument.is_some() || !m.song.layers_of(l.track).is_empty()) {
             for n in [l.track.to_f64(), l.low.to_f64(), l.high.to_f64(), l.soft.to_f64(), l.loud.to_f64(), l.transpose.to_f64()] { out.push(n) }
         }
     }

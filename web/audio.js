@@ -150,13 +150,14 @@ export function planSender(read, post, now = () => performance.now(), later = se
 /**
  * `store` holds the samples, `onState({ position, playing, peaks, launches })` hears from the engine, `onSound()` hears when output
  * starts or stops. `onEngineError(error)` handles a broken engine, `report(text)` other problems. `processed(id)` returns the sound of a track that ran
- * through plugins, which is not in the store. `onPlayed(track)` hears that the sound of `playStream` has ended,
+ * through plugins, which is not in the store. `onPlayed(track)` hears that the sound of a `playStream` has ended,
+ * `onLayerKey(track, pitch, velocity, on)` gets what the effects on notes of a layer made for an instrument that is not in the engine,
  * `onHits(track, hits)` tells what repeating keys played, as `{ pitch, velocity, time }` on the audio clock, with velocity 0 for an end,
  * `onLate(device, times)` that a stream of `openBus` came too late, and `onCells(any)` whether the song has launcher cells. `onRenew()` hears that
  * there is a new AudioContext, perhaps with another sample rate: whatever used the old one has to start again. `onLoading()` hears
  * that `loading` may have changed.
  */
-export function createAudio({ store, readPlan, onState, onSound, report, onPreview, onEngineError, processed = () => undefined, onMidiKey = () => {}, onPlayed = () => {}, onHits = () => {}, onLate = () => {}, onCells = () => {}, onRenew = () => {}, onLoading = () => {} }) {
+export function createAudio({ store, readPlan, onState, onSound, report, onPreview, onEngineError, processed = () => undefined, onMidiKey = () => {}, onLayerKey = () => {}, onPlayed = () => {}, onHits = () => {}, onLate = () => {}, onCells = () => {}, onRenew = () => {}, onLoading = () => {} }) {
   let context = null
   // Another sample rate than the output's own, if `renew` got one.
   let rate
@@ -181,8 +182,8 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
   // The list of `reach`.
   let reach = []
   let cells = false
-  // The stream of `playStream`, and how many blocks after a key its sound came last time.
-  let played = null
+  // The track of each `playStream` to the number of its stream, and how many blocks after a key the sound came last time.
+  const played = new Map()
   let pedal = null
   // The last message about effects on notes, for the next engine.
   let turning = null
@@ -339,9 +340,10 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
   function receive(node, message) {
     if (message.type === 'midiKey') {
       if (message.midi === midi) onMidiKey(message.track, message.pitch, message.velocity, message.on)
-    } else if (message.type === 'played') {
+    } else if (message.type === 'layerKey') onLayerKey(message.track, message.pitch, message.velocity, message.on)
+    else if (message.type === 'played') {
       lead = message.lead - 1
-      if (message.id === played?.id) endPlayed()
+      for (const [track, id] of played) if (message.id === id) endPlayed(track)
     } else if (message.type === 'hits') onHits(message.track, message.hits)
     else if (message.type === 'late') onLate(message.device, message.times)
     else if (message.type === 'answer') waiting.shift()?.(message)
@@ -402,10 +404,8 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     launches.clear()
   }
 
-  function endPlayed() {
-    const { track } = played ?? {}
-    played = null
-    if (track) onPlayed(track)
+  function endPlayed(track) {
+    for (const one of track ? [track] : [...played.keys()]) if (played.delete(one)) onPlayed(one)
   }
 
   // Send keys and wheels in order, including those played while the worklet starts.
@@ -568,9 +568,9 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
       port?.postMessage({ type: 'repeatPress', pitch, pressure })
     },
 
-    /** Has other tracks sound with the keys for a track, as `app_layers` writes them. */
-    layers(track, words) {
-      layering = { type: 'layers', track, words }
+    /** Has other tracks sound with the keys for a track, as `app_layers` writes them, and some through effects of their own, from `layerChains`. */
+    layers(track, words, chains = []) {
+      layering = { type: 'layers', track, words, chains }
       port?.postMessage(layering)
     },
 
@@ -591,13 +591,12 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
 
     /**
      * Until `onPlayed`, `live` plays this track through a stream of the companion: `{ track, port, bpm, beatsPerBar, held, wheels, lanes }`,
-     * as in `PlayedStream`. There is one at a time.
+     * as in `PlayedStream`. There is one at a time for each track.
      */
     playStream(stream) {
-      endPlayed()
-      played = { id: ++streams, track: stream.track }
+      played.set(stream.track, ++streams)
       lead = Math.max(lead, this.blocks())
-      sendLive({ type: 'played', id: played.id, lead, ...stream }, [stream.port])
+      sendLive({ type: 'played', id: streams, lead, ...stream }, [stream.port])
       if (pedal?.track === stream.track && pedal.value) sendLive({ ...pedal, streamOnly: true })
     },
 

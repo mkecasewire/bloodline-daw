@@ -643,7 +643,7 @@ pub fn missing_on(m: Model, needs: Need, id: u32) -> str {
         .Track => (kind.is_some(), "Select a track first.")
         .Plain => (kind == .Some(session.TRACK), "Select an audio or instrument track first.")
         .Group => (kind == .Some(session.GROUP), "Select a group first.")
-        .NoteTrack => (clips.any({ c => c.track == id && m.song.clip_notes(c.id).is_some() }), "Select a track with note clips first.")
+        .NoteTrack => (clips.any({ c => (c.track == id || m.song.taken_from(id).contains(c.track)) && m.song.clip_notes(c.id).is_some() }), "Select a track with note clips first.")
         .Frozen => (!m.song.frozen_tracks(id).is_empty(), "Freeze the track first.")
         .Launcher => (m.launch.open, "Open the clip launcher first.")
         .Effect => (!m.chosen_effects().is_empty(), "Open the effects of a track and select one first.")

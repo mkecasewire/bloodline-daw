@@ -62,19 +62,25 @@ priv fn has_cells(p: Project, track: u32) -> bool { p.cells.view_of().any({ c =>
 
 /// Has these frozen tracks play live in the plan until the next call, because cells of theirs go through the instrument and the
 /// effects. Those without cells are left out. It changes neither the project nor its history.
-pub fn Session.wake(mut s: Session, tracks: [u32]) {
-    let awake = [t.id for t in s.p.tracks if has(tracks, t.id) && t.frozen.is_some() && has_cells(s.p, t.id)]
-    if s.awake == awake { return }
+pub fn Session.wake(mut s: Session, tracks: [u32]) { s.wake_for(tracks, []) }
+
+/// `wake`, and also for the layers `played` that a hand can play now. One with a VST3 plugin keeps its sound in the plan, because the
+/// companion plays the hand.
+pub fn Session.wake_for(mut s: Session, tracks: [u32], played: [u32]) {
+    let awake = [t.id for t in s.p.tracks if has(tracks, t.id) && t.frozen.is_some() && plays_cells(s.p, t.id)]
+    let at_hand = [t.id for t in s.p.tracks if has(played, t.id) && t.frozen.is_some()]
+    if s.awake == awake && s.at_hand == at_hand { return }
     s.awake = awake
+    s.at_hand = at_hand
     new_material(mut s)
     s.rev += 1
 }
 
 /// Whether `wake` has this track play live.
-pub fn Session.is_awake(s: Session, track: u32) -> bool { has(s.awake, track) }
+pub fn Session.is_awake(s: Session, track: u32) -> bool { has(s.awake, track) || has(s.at_hand, track) }
 
 priv fn with_awake(s: Session, move p: Project) -> Project {
-    for t in mut p.tracks { if has(s.awake, t.id) { t.frozen = .None } }
+    for t in mut p.tracks { if has(s.awake, t.id) || has(s.at_hand, t.id) && last_plugin(s.p, t.id).is_none() { t.frozen = .None } }
     p
 }
 

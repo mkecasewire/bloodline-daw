@@ -179,6 +179,27 @@ test "the sound of an instrument outside the engine goes through the effects and
     assert !sounds_after(mut f, 1000) && !f.give_played(1, l, r)
 }
 
+test "instruments outside the engine sound on many tracks at once, and new ones take the places of those that ended" {
+    let ids = [i.to_f64() for i in 1..41u64]
+    let e = open()
+    assert e.set_plan(plan(ids, [])) == PLAN_OK
+    let (l, r) = voice(0, 128)
+    let left = Vec.filled<f32>(128, 0.0)
+    let right = Vec.filled<f32>(128, 0.0)
+    for first in [1u32, 21] {
+        for _ in 0..20 {
+            for k in 0..MAX_PLAYED.to_u32() { assert e.give_played(first + k, l, r) }
+            assert !e.give_played(first + 18, l, r)
+            let peaks = Vec.filled<f32>(e.meter_count(), 0.0)
+            e.read_meters(mut peaks)
+            let _ = e.render(mut left, mut right)
+        }
+        let peaks = Vec.filled<f32>(e.meter_count(), 0.0)
+        e.read_meters(mut peaks)
+        for k in 0..40u64 { assert (peaks[2 + 2 * k] > 0.4) == (k + 1 >= first.to_u64() && k + 1 < first.to_u64() + MAX_PLAYED) }
+    }
+}
+
 test "what is played by hand is heard although a sound stands in for the main track, until playback starts again" {
     // A silent clip stands in for all that reaches the main track. Track 4 is two groups below it.
     let e = routed_engine(covered_plan(6.0, 0.0))

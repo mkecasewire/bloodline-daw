@@ -2,6 +2,7 @@
 import { createEars } from './ears.js'
 import { Engine } from './engine.js'
 import { HeardInputs } from './heard-inputs.js'
+import { createLayerChains } from './layer-chains.js'
 import { createLayerKeys } from './layers.js'
 import { createLoad } from './load.js'
 import { liveSides } from './live-sides.js'
@@ -43,14 +44,14 @@ class Player extends AudioWorkletProcessor {
     this.showLoad = false
     // How much gives way because the computer is too slow. It goes back to 0 only at rest, so it cannot flutter.
     this.level = 0
-    // The instrument in the companion that is played by hand.
-    this.played = null
+    // The instruments in the companion that are played by hand: track to `{ id, stream }`.
+    this.played = new Map()
     // Device id to how late sound comes back to its place, and to the stream that brings it.
     this.reach = new Map()
     this.buses = new Map()
     this.listen = liveSides()
-    // The last message about the wheels.
-    this.wheels = null
+    // Where the hand has the wheels of each track.
+    this.wheels = new Map()
     // The track whose keys go through effects on notes, or 0.
     this.turned = 0
     // The track whose keys repeat.
@@ -74,6 +75,10 @@ class Player extends AudioWorkletProcessor {
       const module = new WebAssembly.Module(processorOptions.wasm)
       this.engine = new Engine(module, sampleRate)
       this.heard = new HeardInputs(this.engine)
+      this.chains = createLayerChains(this.engine, (track, pitch, velocity, on, frame, made) => {
+        // The page plays the synths outside the computer, but it does not know what effects make here.
+        if (!this.sound(track, pitch, velocity, on, frame) && made) this.port.postMessage({ type: 'layerKey', track, pitch, velocity, on })
+      })
       try {
         warmUp(module, sampleRate)
       } catch {
@@ -175,10 +180,11 @@ class Player extends AudioWorkletProcessor {
       case 'streamLanes': {
         const { track, device, lanes } = message
         const bus = this.buses.get(device)
-        const stream = bus ?? (track && this.played?.track === track ? this.played.stream : undefined)
+        const played = this.played.get(track)?.stream
+        const stream = bus ?? played
         if (stream && 'sources' in message) this.listen(this.engine, stream, message.sources)
         if (bus) bus.moves = lanes
-        if (track && this.played?.track === track) this.played.stream.lanes = lanes
+        if (played) played.lanes = lanes
         return
       }
       case 'closeBus':
@@ -217,14 +223,18 @@ class Player extends AudioWorkletProcessor {
         this.turn(1)
         this.layered = message.words.length ? message.track : 0
         this.layers.set(message.words)
+        this.chains.set(message.chains ?? [])
         return
-      case 'played':
-        this.endPlayed()
-        this.played = { id: message.id, track: message.track, stream: new PlayedStream({ ...message, rate: sampleRate }) }
-        this.listen(this.engine, this.played.stream, message.sources)
-        this.turnPlayed()
+      case 'played': {
+        const { id, track } = message
+        this.endPlayed(track)
+        const stream = new PlayedStream({ ...message, rate: sampleRate })
+        this.played.set(track, { id, stream })
+        this.listen(this.engine, stream, message.sources)
+        this.turnPlayed(track)
         this.quiet = false
         return
+      }
       case 'express':
         x.bl_express(handle, message.track, message.pitch, message.bend, message.brightness, message.pressure)
         return
@@ -232,17 +242,18 @@ class Player extends AudioWorkletProcessor {
         const { track, bend, modulation, pressure } = message
         // Do not let a bad id wrap to another track at the u32 boundary.
         if (Number.isInteger(track) && track > 0 && track <= 0xffffffff && Number.isFinite(bend) && Number.isFinite(modulation) && Number.isFinite(pressure)) {
-          x.bl_wheels(handle, track, bend, modulation, pressure)
-          if (this.layered === track) for (const id of this.layers.tracks()) x.bl_wheels(handle, id, bend, modulation, pressure)
-          this.wheels = message
-          this.turnPlayed()
+          for (const id of [track, ...(this.layered === track ? [...this.layers.tracks(), ...this.chains.tracks()] : [])]) {
+            x.bl_wheels(handle, id, bend, modulation, pressure)
+            this.wheels.set(id, [bend, modulation, pressure])
+            this.turnPlayed(id)
+          }
         }
         return
       }
       case 'pedal': {
         const { track, value } = message
         if (!Number.isInteger(track) || track <= 0 || track > 0xffffffff || !Number.isFinite(value)) return
-        if (this.played?.track === track) this.played.stream.pedal(value)
+        this.played.get(track)?.stream.pedal(value)
         if (!message.streamOnly && x.bl_pedal(handle, track, value)) this.quiet = false
         return
       }
@@ -258,7 +269,7 @@ class Player extends AudioWorkletProcessor {
         x.bl_play(handle, message.at)
         break
       case 'stop':
-        this.endPlayed()
+        for (const track of this.played.keys()) this.endPlayed(track)
         x.bl_stop(handle)
         break
       case 'seek':
@@ -291,23 +302,25 @@ class Player extends AudioWorkletProcessor {
   key(track, pitch, velocity, on, frame = 0) {
     // A hardware instrument has no voice in the engine. Return the keys after the effects.
     if (this.midi && this.turned === track) this.port.postMessage({ type: 'midiKey', midi: this.midi, track, pitch, velocity, on })
-    else this.sound(track, pitch, velocity, on, frame)
+    else this.chains.play(track, pitch, velocity, on, frame)
     // A held key also ends after its track has lost its layers.
-    if (this.layered === track || !on) for (const note of this.layers.key(pitch, velocity, on)) this.sound(...note, frame)
+    if (this.layered === track || !on) for (const note of this.layers.key(pitch, velocity, on)) this.chains.play(...note, frame)
   }
 
-  /** Starts or ends a note of an instrument, here or in the companion. */
+  /** Starts or ends a note of an instrument, here or in the companion. False if it is in neither. */
   sound(track, pitch, velocity, on, frame) {
-    if (this.played?.track === track) this.played.stream.note(pitch, velocity, on, frame)
-    else if (frame) {
-      if (this.engine.x.bl_live_at(this.engine.handle, frame, track, pitch, velocity, on)) this.quiet = false
-    } else if (this.engine.x.bl_live(this.engine.handle, track, pitch, velocity, on)) this.quiet = false
+    const { x, handle } = this.engine
+    const played = this.played.get(track)
+    if (played) played.stream.note(pitch, velocity, on, frame)
+    else if (!(frame ? x.bl_live_at(handle, frame, track, pitch, velocity, on) : x.bl_live(handle, track, pitch, velocity, on))) return false
+    this.quiet = false
+    return true
   }
 
   /** Has the instrument play what the effects make of the keys. */
   turn(frames) {
-    if (!this.turned) return
-    for (const [pitch, velocity] of this.engine.keys(frames)) this.key(this.turned, pitch, velocity, velocity > 0)
+    if (this.turned) for (const [pitch, velocity] of this.engine.keys(frames)) this.key(this.turned, pitch, velocity, velocity > 0)
+    this.chains.turn(frames)
   }
 
   changeEffects(words) {
@@ -381,17 +394,18 @@ class Player extends AudioWorkletProcessor {
     this.port.postMessage({ type: 'shed', what: '' })
   }
 
-  turnPlayed() {
-    const { track, bend, modulation, pressure } = this.wheels ?? {}
-    if (track && this.played?.track === track) this.played.stream.turn(bend, modulation, pressure)
+  turnPlayed(track) {
+    const wheels = this.wheels.get(track)
+    if (wheels) this.played.get(track)?.stream.turn(...wheels)
   }
 
-  endPlayed() {
-    if (!this.played) return
-    const { id, stream } = this.played
+  endPlayed(track) {
+    const played = this.played.get(track)
+    if (!played) return
+    const { id, stream } = played
+    this.played.delete(track)
     this.port.postMessage({ type: 'played', id, lead: stream.lead })
     stream.end()
-    this.played = null
   }
 
   closeBus(device) {
@@ -457,11 +471,13 @@ class Player extends AudioWorkletProcessor {
       this.heard.give(input)
       if (this.repeats) this.hit(this.repeating, this.engine.hits(left.length))
       this.turn(left.length)
-      if (this.played) {
-        const { x, handle } = this.engine
-        const on = this.played.stream.pull(left, right, x.bl_playing(handle) ? Math.round(this.made() * sampleRate) : undefined)
-        this.engine.played(this.played.track, left, right)
-        if (!on) this.endPlayed()
+      if (this.played.size) {
+        const at = this.engine.x.bl_playing(this.engine.handle) ? Math.round(this.made() * sampleRate) : undefined
+        for (const [track, { stream }] of this.played) {
+          const on = stream.pull(left, right, at)
+          this.engine.played(track, left, right)
+          if (!on) this.endPlayed(track)
+        }
       }
       for (const bus of this.buses.values()) bus.before(this.engine, left.length)
       if (!this.roomWait && !this.incoming.length) this.engine.x.bl_room_step?.(this.engine.handle)
@@ -473,7 +489,7 @@ class Player extends AudioWorkletProcessor {
       this.next = currentFrame + left.length
       const song = outputs[1]
       for (let i = 0; i < this.outlets; i++) this.engine.outlet(i, song[2 * i], song[2 * i + 1])
-      this.played?.stream.after()
+      for (const { stream } of this.played.values()) stream.after()
       for (const bus of this.buses.values()) bus.after(this.engine, left.length)
       this.reference?.apply(left, right, position, this.engine.x.bl_playing(this.engine.handle))
       this.ears.apply(left, right)

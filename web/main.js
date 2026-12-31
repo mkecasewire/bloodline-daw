@@ -46,7 +46,7 @@ import { createIdeas } from './ideas.js'
 import { createGrooves } from './grooves.js'
 import { savePack } from './loop-pack.js'
 import { createChordSound } from './chord-sound.js'
-import { createLayerKeys } from './layers.js'
+import { createLayerKeys, layerChains } from './layers.js'
 import { createLivePlay } from './live-play.js'
 import { toAudioTime } from './note-input.js'
 import { convertPluginSettings, decodeSetFile, findOnComputer, unpackSet } from './live-set.js'
@@ -721,8 +721,9 @@ const audioStore = { sample: (id) => listening.sample(id) ?? trying.get(id) ?? i
 const audio = createAudio({
   onMidiKey(track, pitch, velocity, on) {
     midiOut.play(track, pitch, velocity, on)
-    for (const note of layerKeys.key(pitch, velocity, on)) midiOut.play(...note)
+    for (const note of layerKeys.key(pitch, velocity, on)) playLayer(note)
   },
+  onLayerKey: (...note) => midiOut.play(...note),
   store: audioStore, readPlan: enginePlan, onState, onPreview, report: show, processed: (id) => cellTake.sample(id) ?? stretches.sample(id) ?? pluginTracks.sample(id),
   onHits: heardHits,
   onPlayed: (track) => pluginTracks.played(track),
@@ -1185,6 +1186,14 @@ const midiOut = createMidiOut({
   missing: (text) => trouble('hardware', text),
 })
 const layerKeys = createLayerKeys()
+// All tracks that sound with the keys, and those of them whose own effects change the notes first. The audio thread does that.
+let layerTracks = []
+let effected = new Set()
+
+/** A note of a layer: on a hardware synth, or else in the engine if the track that is played is `outside`. */
+function playLayer(note, outside = false, time) {
+  if (effected.has(note[0]) || !midiOut.play(...note, time)) outside && audio.live(...note)
+}
 
 /** A note that was played by hand was heard. */
 function heard(note) {
@@ -1197,7 +1206,7 @@ function heardHits(track, hits) {
   if (!ui || appFailed) return
   for (const { pitch, velocity, time } of hits) {
     midiOut.play(track, pitch, velocity, velocity > 0, time)
-    for (const note of layerKeys.key(pitch, velocity, velocity > 0)) midiOut.play(...note, time)
+    for (const note of layerKeys.key(pitch, velocity, velocity > 0)) playLayer(note, false, time)
     heard({ type: velocity > 0 ? 'on' : 'off', pitch, velocity, time, track, repeats: true })
   }
   ui.wake()
@@ -1205,10 +1214,11 @@ function heardHits(track, hits) {
 
 /** Starts or ends a note on a track, wherever its instrument is. */
 function playNote(track, pitch, velocity, on) {
+  if (on) pluginTracks.join(layerTracks)
   if (noteEffects && midiOut.has(track)) return audio.live(track, pitch, velocity, on, true)
   const outside = midiOut.play(track, pitch, velocity, on)
   // The engine plays the layers of what it plays. Hardware synths are not in it.
-  for (const note of layerKeys.key(pitch, velocity, on)) midiOut.play(...note) || (outside && audio.live(...note))
+  for (const note of layerKeys.key(pitch, velocity, on)) playLayer(note, outside)
   outside || pluginTracks.play(track, pitch, velocity, on) || audio.live(track, pitch, velocity, on)
 }
 
@@ -1234,16 +1244,19 @@ const livePlay = createLivePlay({
   play: playNote,
   repeat: {
     step: audio.repeat,
-    key: (...key) => pluginTracks.play(...key, audio.repeatKey) || audio.repeatKey(...key),
+    key(...key) {
+      if (key.at(-1)) pluginTracks.join(layerTracks)
+      pluginTracks.play(...key, audio.repeatKey) || audio.repeatKey(...key)
+    },
     press: audio.repeatPress,
   },
   hardwarePedal(track, down) {
     midiOut.pedal(track, down)
-    for (const layer of layerKeys.tracks()) midiOut.pedal(layer, down)
+    for (const layer of layerTracks) midiOut.pedal(layer, down)
   },
   wheels(track, ...turn) {
     const outside = midiOut.wheels(track, ...turn)
-    for (const layer of layerKeys.tracks()) midiOut.wheels(layer, ...turn) || (outside && audio.wheels(layer, ...turn))
+    for (const layer of layerTracks) midiOut.wheels(layer, ...turn) || (outside && audio.wheels(layer, ...turn))
     outside || audio.wheels(track, ...turn)
   },
   pedal: audio.pedal,
@@ -1607,11 +1620,14 @@ function announce() {
 /** Tells the audio engine which effects change the notes that are played by hand, and which tracks play them too, if that is new. */
 function changeNotes(track) {
   const others = pull(ui.exports, Float64Array, (ptr, length) => ui.exports.app_layers(ui.handle, ptr, length))
-  const list = others.length ? `${track}:${others}` : ''
+  const chains = layerChains(others, (id) => pull(ui.exports, Float64Array, (ptr, length) => ui.exports.app_layer_chain(ui.handle, id, ptr, length)))
+  const list = others.length ? `${track}:${others}|${chains.map((chain) => Object.values(chain).join(';')).join('|')}` : ''
   if (list !== layers) {
     layers = list
     layerKeys.set(others)
-    audio.layers(track, others)
+    effected = new Set(chains.map((chain) => chain.track))
+    layerTracks = [others, ...chains.map((chain) => chain.layers)].flatMap((words) => [...words].filter((_, i) => i % 6 === 0))
+    audio.layers(track, others, chains)
   }
   const words = pull(ui.exports, Float64Array, (ptr, length) => ui.exports.app_note_effects(ui.handle, ptr, length))
   const key = words.length ? `${track}:${words}` : ''

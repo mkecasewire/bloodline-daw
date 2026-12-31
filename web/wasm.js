@@ -199,6 +199,9 @@ export function renameClips(plan, name) {
 /** Where the notes begin. A short plan has none and no counts of them. */
 const notesAt = (plan) => clipsAt(plan) + plan[15] * CLIP_WORDS + (wholePlan(plan) ? plan[8] : 0)
 
+/** How many of the notes are on the first track. Those of a plugin's own track come first, before those of tracks it takes notes from. */
+export const firstNotes = (plan) => (wholePlan(plan) && plan[8] ? plan[notesAt(plan) - plan[8]] : plan[16])
+
 /** The notes of a whole plan, each as start and end in seconds, key and velocity. */
 export function planNotes(plan) {
   const from = notesAt(plan)

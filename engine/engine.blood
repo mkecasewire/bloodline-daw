@@ -130,7 +130,9 @@ priv fn has_active_voice(voices: [Voice], pos: u64, n: u64) -> bool {
 }
 
 priv fn Engine.has_input_for(e: Engine, id: u64) -> bool {
-    if e.played.frames > 0 && e.played.track == id { return true }
+    for x in e.played {
+        if x.frames > 0 && x.track == id { return true }
+    }
     for x in e.inputs {
         if x.frames > 0 && x.track == id { return true }
     }
@@ -341,10 +343,12 @@ pub struct Engine {
     priv outlets: Vec<Outlet> = []
     /// What the Meters panel shows, from the outlets after those.
     priv views: Vec<Viewed> = []
-    /// The sound of an instrument outside the engine that is played by hand.
-    priv played: Input
-    /// Effects between keys played by hand and the instrument.
+    /// The sounds of instruments outside the engine that are played by hand, on a track and its layers.
+    priv played: Vec<Input>
+    /// Effects between keys played by hand and the instrument, and those of layers, with an empty place for the ones in `hand`.
     priv hand: Hand
+    priv hands: Vec<Hand> = []
+    priv hand_at: u64 = 0
     /// Keys that strike again while they are held, and notes played by hand that begin inside a block.
     priv repeat: Repeat = Repeat {}
     priv due: Vec<Due>
@@ -372,7 +376,7 @@ pub fn Engine.new(rate: f32) -> Option<Engine> {
         mix_l: Vec.filled(STEP, 0.0)
         mix_r: Vec.filled(STEP, 0.0)
         inputs: []
-        played: new_input()
+        played: [new_input() for _ in 0..MAX_PLAYED]
         hand: new_hand()
         due: Vec.with_capacity<Due>(MAX_DUE)
     })
@@ -757,6 +761,7 @@ pub fn Engine.count_in(mut e: Engine, at: f64, beats: f64) -> u32 {
 pub fn Engine.stop(mut e: Engine) {
     // Also while nothing plays, when the effects see no difference.
     for x in mut e.hand.chain { x.let_go() }
+    for h in mut e.hands { for x in mut h.chain { x.let_go() } }
     let stopping = if e.jump is .Some(j) { !j.play } else { e.tailing && e.count_left == 0 }
     if stopping {
         e.fade = ramp_at(e.fade.now)
@@ -968,7 +973,7 @@ pub fn Engine.render(mut e: Engine, mut left: [f32], mut right: [f32]) -> u64 {
         take = std.num.min(take, until - done)
         if e.live() {
             for x in mut e.inputs { x.at = done }
-            e.played.at = done
+            for x in mut e.played { x.at = done }
             e.render_run(mut left[done..done + take], mut right[done..done + take])
             if !e.watch.is_empty() { settle_watch(mut e.watch[0], take) }
             e.pass_outlets(done, take)
@@ -1024,7 +1029,7 @@ pub fn Engine.render(mut e: Engine, mut left: [f32], mut right: [f32]) -> u64 {
     }
     if !e.watch.is_empty() && !e.live() { rest_watch(mut e.watch[0]) }
     for x in mut e.inputs { x.frames = 0 }
-    e.played.frames = 0
+    for x in mut e.played { x.frames = 0 }
     if sounding || e.live() { e.feed_views(n) }
     if !e.live() { e.rest_outlets() }
     for o in mut e.current.outsides { o.frames = 0 }
