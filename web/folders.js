@@ -71,7 +71,7 @@ export function connectFolders({ picker, enqueue, show, status, decode, loading,
           else if (!folder && (kind === 'midi' || kind === 'guitarpro')) midi.push(item)
           else if (!folder && kind === 'score') scores.push(item)
           else {
-            const reason = /\.rpp$/i.test(path) ? 'a REAPER project' : { live: 'a Live set', project: 'a project', midi: 'a MIDI file', score: 'sheet music', guitarpro: 'a Guitar Pro file' }[kind] || 'not audio or video'
+            const reason = /\.rpp$/i.test(path) ? 'a REAPER project' : { live: 'a Live set', audacity: 'an Audacity project', project: 'a project', midi: 'a MIDI file', score: 'sheet music', guitarpro: 'a Guitar Pro file' }[kind] || 'not audio or video'
             messages.push(`${path} was skipped: ${reason}.`)
           }
         }

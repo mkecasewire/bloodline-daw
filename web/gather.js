@@ -18,6 +18,7 @@ const NAMES = [
   ['guitarpro', /\.gp[345x]?$/i],
   ['live', /\.als$/i],
   ['dawproject', /\.dawproject$/i],
+  ['audacity', /\.aup[34]?$/i],
   ['project', /\.bloodline$/i],
 ]
 
@@ -136,7 +137,7 @@ async function holdsLiveSet(file) {
   }
 }
 
-/** 'audio', 'video', 'midi', 'score', 'guitarpro', 'live', 'project' or 'other'. The name counts only where the first bytes do not tell. */
+/** 'audio', 'video', 'midi', 'score', 'guitarpro', 'live', 'dawproject', 'audacity', 'project' or 'other'. The name counts only where the first bytes do not tell. */
 export async function kindOf(file) {
   const b = new Uint8Array(await file.slice(0, HEAD_BYTES).arrayBuffer())
   const text = new TextDecoder('latin1').decode(b)

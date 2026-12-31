@@ -31,6 +31,7 @@ import { createHearNotes } from './hear-notes.js'
 import { createClipPitch } from './clip-pitch.js'
 import { createSlicing } from './slice-worker.js'
 import { createCutPauses } from './cut-pauses.js'
+import { isAudacity, openAudacity } from './audacity.js'
 import { matchReaper, reaperDrop, reaperProject, turned } from './reaper.js'
 import { encodeSampleWavFloat32, findDawproject, isDawprojectFile, matchDawprojectPaths, openDawprojectPreview, packDawprojectStream, streamDawprojectAudio } from './dawproject-import.js'
 import { parseProjectXml } from './dawproject.js'
@@ -114,6 +115,7 @@ const EFFECT = {
   chooseReaper: 151,
   addReaperAudio: 152,
   buildReaper: 153,
+  audacity: 290,
   chooseDawproject: 222,
   buildDawproject: 223,
   exportDawproject: 224,
@@ -1414,6 +1416,16 @@ function perform(effect, argument) {
       const pending = reaperSet
       return enqueue(() => buildReaper(pending))
     }
+    case EFFECT.audacity:
+      if (argument < 0) {
+        audacityProject = null
+        return
+      }
+      if (argument < 2) return chooseAudacityFiles(!!argument)
+      {
+        const pending = audacityProject
+        return enqueue(() => importAudacity(pending))
+      }
     case EFFECT.chooseDawproject:
       if (argument < 0) {
         dawprojectSet?.abort?.abort()
@@ -2831,6 +2843,82 @@ async function buildReaper(pending) {
   }
 }
 
+// An Audacity project whose preview is open. Its audio is read only after Import.
+let audacityProject = null
+
+function chooseAudacityFiles(folder) {
+  const input = Object.assign(document.createElement('input'), { type: 'file', webkitdirectory: folder, accept: folder ? '' : '.aup3,.aup4,.aup' })
+  input.onchange = () => {
+    const files = [...input.files]
+    if (files.length) enqueue(() => folder ? findAudacityAudio(files) : openAudacityProject(files))
+  }
+  input.click()
+}
+
+async function openAudacityProject(files) {
+  const { exports, handle } = ui
+  status('Reading Audacity project…')
+  try {
+    const project = await openAudacity(files)
+    const { name, packed, data } = project
+    if (lend(exports, [new TextEncoder().encode(name), data], (...slices) => exports.app_audacity_open(handle, packed, ...slices))) {
+      project.needs = JSON.parse(new TextDecoder().decode(pull(exports, Uint8Array, (ptr, size) => exports.app_audacity_needs(handle, ptr, size))))
+      audacityProject = project
+      findAudacityAudio([])
+    }
+  } finally {
+    status('')
+    ui.wake()
+  }
+}
+
+function findAudacityAudio(files) {
+  if (!audacityProject) return
+  audacityProject.add(files)
+  const { pieces, missing } = audacityProject.count(audacityProject.needs)
+  ui.exports.app_audacity_found(ui.handle, pieces, missing)
+  ui.wake()
+}
+
+async function importAudacity(project) {
+  if (!project || project !== audacityProject) return
+  problems.step('import')
+  const { exports, handle } = ui
+  const { sounds } = project.needs
+  const ids = new Uint32Array(sounds.length)
+  const lost = new Uint32Array(sounds.length)
+  const samples = new Map()
+  const cancelled = () => project !== audacityProject || handle !== ui.handle
+  const done = store.importing(project.name)
+  try {
+    for (const [i, sound] of sounds.entries()) {
+      const part = (share) => status(`Reading ${sound.name}: ${Math.floor((100 * (i + share)) / sounds.length)}% of the audio…`)
+      const read = await project.read(sound, { cancelled, progress: part })
+      if (cancelled()) return
+      lost[i] = read.lost
+      ids[i] = await strays.add(samples, sound.name, read.sample).catch((error) => {
+        if (error instanceof WebAssembly.RuntimeError || error instanceof RangeError) throw error
+        return 0
+      })
+    }
+    if (cancelled()) return
+    trackCard.tell('Opening the song…')
+    const build = () => lend(exports, [ids, lost], (...slices) => exports.app_audacity_build(handle, ...slices))
+    if (!(await buildSong(samples, build))) throw Error('The Audacity project did not fit.')
+    audacityProject = null
+  } catch (error) {
+    if (error instanceof WebAssembly.RuntimeError) return onAppError(error)
+    // The app goes back to the preview.
+    if (!cancelled()) lend(exports, [], () => exports.app_audacity_build(handle, 0, 0, 0, 0))
+    throw error instanceof RangeError ? Error('There is not enough memory for the audio of this project.') : error
+  } finally {
+    done()
+    strays.drop(samples)
+    status('')
+    if (!appFailed) ui.wake()
+  }
+}
+
 // DAWproject import/export state. Audio entries are streamed one at a time to keep memory bounded.
 let dawprojectSet = null
 
@@ -3789,6 +3877,7 @@ async function openWhole(entries, files) {
   const recordings = holdsInstrument(selection) ? [] : zones.wanted(selection)
   if (recordings.length) await openRecordings(recordings)
   else if (holdsInstrument(selection)) await openInstrument(selection)
+  else if (selection.some((file) => isAudacity(file.name))) await openAudacityProject(selection)
   else if (findDawproject(selection)) await openDawproject(findDawproject(selection))
   else if (selection.some((file) => /\.rpp$/i.test(file.name)) || (!folders && files.some((file) => /\.zip$/i.test(file.name)))) await openReaper(selection)
   else return false

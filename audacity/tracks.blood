@@ -1,0 +1,210 @@
+/// Makes tracks, clips and recordings of what the project file says.
+namespace audacity
+
+priv fn finish(move w: Work) -> Project fails { Refused } {
+    if !w.seen { fail refuse("It is not an Audacity project.") }
+    let p = std.mem.replace(mut w.p, Project {})
+    let total: f64 = 0.0
+    for s in mut w.strips {
+        for c in mut s.clips {
+            if c.follows > 0.0 { c.stretch *= c.follows / p.bpm }
+            total += c.frames
+        }
+    }
+    let known: Map<u64, u64> = Map.new<u64, u64>()
+    let (simple, odd) = (0u64, 0u64)
+    let k: u64 = 0
+    while k < w.strips.len() {
+        let pair = w.strips[k].linked && k + 1 < w.strips.len() && w.strips[k + 1].rate == w.strips[k].rate
+        let both = pair && matching(w.strips[k].clips, w.strips[k + 1].clips)
+        for side in 0..(if pair && !both { 2u64 } else { 1u64 }) {
+            let s: view Strip = w.strips[k + side]
+            let head: view Strip = w.strips[k]
+            let name = track_name(head.name, p.tracks.len())
+            let t = Track { name: name.clone(), gain: head.gain, pan: head.pan, mute: head.mute, solo: head.solo }
+            if pair && !both {
+                t.name = "$name ${if side == 0 { "left" } else { "right" }}"
+                t.pan = if side == 0 { -1.0 } else { 1.0 }
+            }
+            for i in 0..s.clips.len() {
+                let c: view Part = s.clips[i]
+                let length = c.frames / s.rate
+                let (hidden, dur) = (c.left / c.stretch, length - (c.left + c.right) / c.stretch)
+                if !(dur > 0.0) || !c.stretch.is_finite() { continue }
+                let (line, exact) = level_line(c.points, c.stretch, length, hidden, hidden + dur)
+                if !exact { simple += 1 }
+                let channels: Vec<Vec<Piece>> = [pieces_of(c)?]
+                if both { channels.push(pieces_of(w.strips[k + 1].clips[i])?) }
+                let start = c.offset + c.left
+                // What lies before the start of the song stays hidden.
+                let cut = std.f64.max(-start, 0.0) / c.stretch
+                if cut >= dur { odd += 1; continue }
+                let sound = keep_sound(mut p.sounds, mut known, Sound { name: if c.name.trim().is_empty() { name.clone() } else { c.name.clone() }, rate: s.rate, frames: c.frames.to_u64(), channels })
+                t.clips.push(Clip { name: c.name.clone(), sound, start: std.f64.max(start, 0.0), offset: hidden + cut, dur: dur - cut, stretch: c.stretch, cents: c.cents, line })
+            }
+            p.tracks.push(move t)
+        }
+        k += if pair { 2 } else { 1 }
+    }
+    if p.tracks.len() > MAX_TRACKS { fail refuse("It has more tracks than a song can hold.") }
+    let frames: f64 = 0.0
+    for s in p.sounds { frames += s.frames.to_f64() * s.channels.len().to_f64() }
+    if frames > MAX_FRAMES { fail refuse("It has more audio than a browser can hold.") }
+    if p.sounds.len() > MAX_SOUNDS { join_sounds(mut p) }
+    sort_labels(mut p)
+    if w.ranges > 0 { p.left_out.push("The ends of labels that mark a range.") }
+    if simple > 0 { p.left_out.push("Fine steps of level lines with very many points.") }
+    if odd > 0 { p.left_out.push("Clips before the start of the song.") }
+    if w.linked > 0 { p.left_out.push("Audio that the project only points to, in other files. Those places are silent.") }
+    p
+}
+
+// Whether two channels were cut alike, so that they make one stereo track.
+priv fn matching(a: [Part], b: [Part]) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() {
+        let (x, y): (view Part, view Part) = (a[i], b[i])
+        if x.frames != y.frames || (x.offset - y.offset).abs() > 0.00001 || (x.left - y.left).abs() > 0.00001 || (x.right - y.right).abs() > 0.00001
+            || x.stretch != y.stretch || x.cents != y.cents || x.points != y.points { return false }
+    }
+    true
+}
+
+// A piece lasts until the next one begins.
+priv fn pieces_of(c: Part) -> Vec<Piece> fails { Refused } {
+    let out: Vec<Piece> = []
+    let at: f64 = 0.0
+    for k in 0..c.pieces.len() {
+        let end = if k + 1 < c.pieces.len() { c.starts[k + 1] } else { c.frames }
+        if c.starts[k] > at { out.push(Piece { frames: (c.starts[k] - at).to_u64() }) }
+        if c.starts[k] < at || end < c.starts[k] || end > c.frames { fail refuse("The order of its audio is damaged.") }
+        out.push(Piece { frames: (end - c.starts[k]).to_u64(), ..c.pieces[k].clone() })
+        at = end
+    }
+    if at < c.frames { out.push(Piece { frames: (c.frames - at).to_u64() }) }
+    out
+}
+
+// Clips that were copied share their pieces, and so one recording.
+priv fn keep_sound(mut sounds: Vec<Sound>, mut known: Map<u64, u64>, x: Sound) -> u64 {
+    let mark: u64 = 14695981039346656037 ^ x.frames ^ (x.rate.to_u64() << 40)
+    for c in x.channels {
+        for q in c {
+            mark = (mark ^ q.id).wrapping_mul(1099511628211)
+            mark = (mark ^ q.frames).wrapping_mul(1099511628211)
+            for i in 0..q.file.len() { mark = (mark ^ q.file.byte(i).to_u64()).wrapping_mul(1099511628211) }
+        }
+        mark = (mark ^ 7).wrapping_mul(1099511628211)
+    }
+    if (try known.get(mark)) is .Ok(k) && sounds[k].rate == x.rate && sounds[k].channels == x.channels { return k }
+    known.insert(mark, sounds.len())
+    sounds.push(x.clone())
+    sounds.len() - 1
+}
+
+// One recording for each track, with its clips one after another. Clips share it as they shared the ones before.
+priv fn join_sounds(mut p: Project) {
+    let old = std.mem.replace(mut p.sounds, [])
+    let places: Map<u64, u64> = Map.new<u64, u64>()
+    let left = [x.frames for x in old]
+    for i in 0..p.tracks.len() {
+        if p.tracks[i].clips.is_empty() { continue }
+        let first = p.tracks[i].clips[0].sound
+        let whole = Sound { name: p.tracks[i].name.clone(), rate: old[first].rate, frames: 0, channels: [[] for _ in old[first].channels] }
+        places.clear()
+        for c in mut p.tracks[i].clips {
+            let from = places.get(c.sound) ?? whole.frames
+            if !places.contains(c.sound) {
+                places.insert(c.sound, from)
+                for n in 0..whole.channels.len() { for q in old[c.sound].channels[n] { whole.channels[n].push(q.clone()) } }
+                whole.frames += left[c.sound]
+            }
+            let shift = from.to_f64() / whole.rate
+            c.offset += shift
+            for q in mut c.line { q.at += shift }
+            c.sound = p.sounds.len()
+        }
+        p.sounds.push(move whole)
+    }
+}
+
+// The level between two points of Audacity goes evenly in decibels, that of a level line evenly in level. So a curve becomes a few
+// straight lines, no more than `MAX_LINE` points, taken where they matter most. False if it could not come close.
+priv fn level_line(points: [Point], stretch: f64, length: f64, from: f64, to: f64) -> (Vec<Point>, bool) {
+    let xs: Vec<Point> = []
+    let steps = if points.len() > 500 { 2u64 } else { 12u64 }
+    for k in 0..points.len() {
+        let b = Point { at: points[k].at / stretch, level: points[k].level }
+        if !b.at.is_finite() { continue }
+        if k > 0 && !xs.is_empty() {
+            let a = xs[xs.len() - 1]
+            if b.at < a.at { continue }
+            let (low, high) = (std.f64.max(a.level, 0.0000001), std.f64.max(b.level, 0.0000001))
+            let turn = std.f64.ln(high / low)
+            if turn.abs() > 0.05 && b.at - a.at > 0.002 * steps.to_f64() {
+                for i in 1..steps {
+                    let share = i.to_f64() / steps.to_f64()
+                    xs.push(Point { at: a.at + (b.at - a.at) * share, level: low * std.f64.exp(turn * share) })
+                }
+            }
+        }
+        xs.push(b)
+    }
+    if xs.is_empty() { return ([], true) }
+    // Only the part that is heard, and at both of its ends.
+    let heard: Vec<Point> = [Point { at: from, level: level_at(xs, from) }]
+    for x in xs {
+        if x.at >= to { break }
+        // A jump takes a millisecond.
+        if x.at > from { heard.push(Point { at: std.f64.max(x.at, heard[heard.len() - 1].at + 0.001), level: x.level }) }
+    }
+    while heard.len() > 1 && heard[heard.len() - 1].at + 0.001 > to { heard.truncate(heard.len() - 1) }
+    heard.push(Point { at: std.f64.min(std.f64.max(to, heard[heard.len() - 1].at + 0.001), length), level: level_at(xs, to) })
+    if heard.view_of().all({ x => (x.level - heard[0].level).abs() < 0.0001 }) {
+        return (if (heard[0].level - 1.0).abs() < 0.0001 { [] } else { [heard[0]] }, true)
+    }
+    let taken: Vec<u64> = [0, heard.len() - 1]
+    while true {
+        let (worst, place, at) = (0.004f64, 0u64, 0u64)
+        for s in 1..taken.len() {
+            let (a, b) = (heard[taken[s - 1]], heard[taken[s]])
+            for i in taken[s - 1] + 1..taken[s] {
+                let x = heard[i]
+                let off = (x.level - a.level - (b.level - a.level) * (x.at - a.at) / (b.at - a.at)).abs()
+                if off > worst { worst = off; place = i; at = s }
+            }
+        }
+        if place == 0 { return ([heard[i] for i in taken], true) }
+        if taken.len() >= MAX_LINE { return ([heard[i] for i in taken], worst < 0.05) }
+        taken.push(place)
+        taken.sort()
+    }
+    ([], false)
+}
+
+priv fn level_at(xs: [Point], at: f64) -> f64 {
+    // The last point at or before it.
+    let (low, high) = (0u64, xs.len())
+    while low < high { let mid = (low + high) / 2; if xs[mid].at <= at { low = mid + 1 } else { high = mid } }
+    if low == 0 { return xs[0].level }
+    if low == xs.len() { return xs[low - 1].level }
+    let (a, b) = (xs[low - 1], xs[low])
+    a.level + (b.level - a.level) * (at - a.at) / (b.at - a.at)
+}
+
+// Named places in order. Those at the same time share one.
+priv fn sort_labels(mut p: Project) {
+    let all = std.mem.replace(mut p.labels, [])
+    all.sort_by { a, b => if a.at < b.at { .Less } else if a.at > b.at { .Greater } else { .Equal } }
+    for x in all {
+        let name = if x.name.trim().is_empty() { "Label ${p.labels.len() + 1}" } else { x.name.trim().clone() }
+        let at = std.f64.max(x.at, 0.0)
+        let n = p.labels.len()
+        if n > 0 && at - p.labels[n - 1].at < 0.0005 {
+            if p.labels[n - 1].name.len() + name.len() < 200 { p.labels[n - 1].name = "${p.labels[n - 1].name} / $name" }
+            continue
+        }
+        if n >= MAX_LABELS { p.left_out.push("Labels after the first $MAX_LABELS."); break }
+        p.labels.push(Label { at, name })
+    }
+}

@@ -224,6 +224,25 @@ Projects can be up to 32 MiB. Use a regular, unencrypted ZIP with stored or
 deflated files and up to 512 MiB of expanded contents. For a larger collection,
 choose the project and then its audio folder.
 
+## Import an Audacity project
+
+Choose **Import › Import Audacity project…** in the project menu, or drop the project on the window. Import makes a new song. The one
+you have open stays in **Songs…**.
+
+- **Audacity 3 and 4:** choose the `.aup3` or `.aup4` file. It holds everything. Close it in Audacity first.
+- **Audacity 1.3 to 2.4:** drop the `.aup` file together with the folder of the same name that ends in `_data`, or drop the folder that
+  has both. If you choose only the `.aup` file, use **Choose folder…** in the preview.
+
+The preview shows the tracks, clips and length, and names what stays behind. Tracks keep their names, volume, pan and mute. Clips keep
+their places, their hidden ends, their stretch and pitch, and their volume envelopes as [level lines](arrangement.md). Labels become
+named parts of the song. A stereo track whose two channels were cut in different places becomes two tracks, left and right.
+
+Live effects, the time track, MIDI tracks and the ends of labels that mark a range do not come along. Render the effects in Audacity
+first if you need them. Audio that is missing stays silent, and **What the import changed…** in the project menu says how much.
+
+The project file itself can be very large, because only the audio in use is read, piece by piece. That audio must fit in the
+memory of the browser.
+
 ## Import a DAWproject
 
 Choose **Import DAWproject…** in the project menu, or drop a `.dawproject` file (or a folder containing one) on the window. Bloodline opens a preview showing the tracks, clips, length, markers, audio status, and anything left out. Choose **Import** to open it as a new song.
