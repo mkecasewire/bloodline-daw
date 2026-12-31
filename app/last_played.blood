@@ -109,7 +109,7 @@ priv fn Model.put_played(mut m: Model, replace: bool, bpm: Option<f64>) {
     if bpm.is_none() && !replace && m.covers(track, x) { m.menu = .KeepPlayed; return }
     let made: Vec<u32> = []
     if bpm.is_some() {
-        if m.song.add_note_clip(track, name, x.start, x.dur, x.notes) is .Some(id) {
+        if m.song.add_note_clip(track, name, x.start, x.dur, m.song.own_curves(x.notes, x.curves)) is .Some(id) {
             // Without room for the wheels the notes still count.
             let _ = m.song.set_clip_wheels(id, x.wheels)
             made.push(id)
@@ -137,7 +137,7 @@ priv fn Model.played_clip(mut m: Model, track: u32, run: Option<SongRun>, move e
     }
     let first = first_key(events) ?? 0.0
     let last = first
-    for i in 0..count { if events[4 * i] != 2.0 { last = std.f64.max(last, events[4 * i + 1]) } }
+    for i in 0..count { if events[4 * i] < 2.0 || events[4 * i] == 3.0 { last = std.f64.max(last, events[4 * i + 1]) } }
     let from = m.marker
     let round: Option<(f64, f64)> = .None
     // The clip begins this many seconds after second 0.

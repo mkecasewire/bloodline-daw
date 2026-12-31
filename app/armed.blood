@@ -70,6 +70,17 @@ fn Model.add_armed(mut m: Model, track: u32) {
     m.rec.armed.push(Armed { track, pick: pick ?? Pick {} })
 }
 
+/// Arms a track for sound if its remembered input or another free input is available.
+/// Returns false without arming if every input offered by the browser is already in use.
+fn Model.try_add_armed(mut m: Model, track: u32) -> bool {
+    let pick: Option<Pick> = .None
+    for (id, p) in m.rec.known { if id == track && m.is_free(p) { pick = .Some(p) } }
+    if pick.is_none() { for first in 1..MAX_CHANNELS + 1 { if m.is_free(Pick { first }) { pick = .Some(Pick { first }); break } } }
+    let .Some(found) = pick else { return false }
+    m.rec.armed.push(Armed { track, pick: found })
+    true
+}
+
 /// Lets go of one track. Its input is remembered for the next time.
 fn Model.drop_armed(mut m: Model, track: u32) {
     let .Some(i) = m.armed_at(track) else { return }

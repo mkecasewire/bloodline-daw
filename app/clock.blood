@@ -72,6 +72,7 @@ pub fn Model.tick(mut m: Model, now: u64) {
     m.hold_marks()
     m.check_tracks()
     m.check_hint()
+    m.check_tour()
     if !m.clock.playing { return }
     m.stale = true
     let reached = m.position()

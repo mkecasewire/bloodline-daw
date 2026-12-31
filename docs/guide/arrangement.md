@@ -21,7 +21,7 @@ is selected. **Shift+Z** goes back to the previous view.
 
 | Grab here | What happens |
 | --- | --- |
-| Name strip across the top of a clip | Click to select. Shift-click or Ctrl-click to add or remove a clip. Drag to move the selection. Ctrl-drag makes a copy. |
+| Name strip across the top of a clip | Click to select. The start marker goes to the beginning of the clip, so **Space** plays from there; a song that is playing goes on. Shift-click or Ctrl-click to add or remove a clip. Drag to move the selection. Ctrl-drag makes a copy. |
 | Waveform or empty space | Click to place the start marker and clear the selection. Drag to select a stretch of time. Drag across rows to include more tracks. Ctrl+Alt-drag slides the sound inside the clip. |
 | Left or right edge, halfway down | Drag inward to trim. Pull back out to reveal more of the recording, up to its end. |
 | Square just below the name strip | Pull the left one right to fade in. Pull the right one left to fade out. Zoom in if you can't see the handles. |
@@ -45,8 +45,8 @@ selection are grey.
   space on the destination track and choose **Paste**. The marker moves to the
   end of the copy, ready for another paste.
 - **Delete** leaves a gap. Later music stays in time.
-- **Split** cuts selected clips at the start marker. Click the ruler to set the
-  marker inside a clip first. Both pieces stay selected. With a time selection,
+- **Split** cuts selected clips at the start marker. Select the clips first, then click
+  the ruler to set the marker inside them. Both pieces stay selected. With a time selection,
   Split cuts at both ends of the range.
 - **Edit › Join** puts two continuous pieces of the same file back together. They must
   touch on one track, have matching gain and have no fades where they meet.
@@ -80,6 +80,17 @@ Press **Cut** for one clip per slice. Mute, move or repeat them like any other c
 
 To make the loop swing, select its clips and choose **Time › Groove…**: see
 **Swing, or the feel of another clip** in [Writing notes](notes.md).
+
+## Cut out pauses
+
+Select one or more audio clips, right-click and choose **Edit audio › Cut out pauses…**. The waveform shows the sound that stays bright and the pauses dimmed.
+
+- Adjust **Threshold** and **Shortest pause** to find the gaps, and **Before** and **After** to leave a little room around each phrase.
+- Turn on **Close the gaps** to pack spoken words back-to-back from the start of the clip.
+- With several clips selected, turn on **Cut at the same places** to cut them together on the timeline.
+
+Press **Cut out pauses** to remove the silence with short fades, or **Split only** to keep every piece in place. One **Undo** restores the original clips.
+If a recording cannot be read, the panel says so and goes by the picture of the waveform instead.
 
 ## Blend two clips
 

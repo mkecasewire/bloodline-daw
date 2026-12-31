@@ -40,7 +40,7 @@ test "the song starts one to four bars earlier, and only the selection is replac
         let before = r.m.song.project().to_owned()
         r.click_on(0, "Start recording")
         // No count-in, the marks at beats 8 and 12, and the start.
-        assert r.m.effects == [(86, 0.0), (246, 4.0), (247, 6.0), (9, from / 2.0)] && r.m.rec.from == from
+        assert r.m.effects == [(86, 0.0), (287, 4.0), (288, 6.0), (9, from / 2.0)] && r.m.rec.from == from
         r.m.transport(from / 2.0 + 0.001, true)
         r.m.input_levels([0.5])
         assert r.m.rec.armed[0].wave.is_empty() && r.m.take_text().starts_with("Lead-in. Voice records from 3.1.1 to 4.1.1.")
@@ -84,7 +84,7 @@ test "with the loop on, each round has its lead-in and ends on a bar line" {
     // The marker is behind the loop, which plays no part here.
     r.m.marker = 16.0
     r.m.record()
-    assert r.m.effects == [(86, 0.0), (246, 4.0), (247, 5.5), (172, 6.0), (9, 2.0)]
+    assert r.m.effects == [(86, 0.0), (287, 4.0), (288, 5.5), (172, 6.0), (9, 2.0)]
     begin_song(mut r)
     pass(mut r, 5.0)
     // One second into the second round of four: still its lead-in.
@@ -142,7 +142,7 @@ test "a tempo change in the lead-in and an odd bar move the start, not the marks
     select(mut r, 9.0, 12.0, voice)
     r.m.record()
     // From the bar line before the mark a bar earlier: beats 4 to 6 at 120, then 60 bpm.
-    assert r.m.effects == [(86, 0.0), (246, 6.0), (247, 9.0), (9, 2.0)]
+    assert r.m.effects == [(86, 0.0), (287, 6.0), (288, 9.0), (9, 2.0)]
     r.m.record()
     let id = sample(mut r.m, "take", 9.0)
     assert r.m.take([id], 0.0, 0.0, 1, 0) && r.m.song.clip(r.m.picked[0]) is .Some(c) && c.start == 9.0 && c.offset == 4.0 && c.dur == 3.0
@@ -153,7 +153,7 @@ test "at the start of the song a count-in takes the place of the missing bars" {
     select(mut r, 4.0, 8.0, voice)
     r.m.on_between(.Lead { bars: 3 })
     r.m.record()
-    assert r.m.effects == [(86, 8.0), (246, 2.0), (247, 4.0), (9, 0.0)] && r.m.take_text().contains(" in 8 beats. Escape")
+    assert r.m.effects == [(86, 8.0), (287, 2.0), (288, 4.0), (9, 0.0)] && r.m.take_text().contains(" in 8 beats. Escape")
 }
 
 test "it needs a part, keeps the last selection, and ends with the song" {

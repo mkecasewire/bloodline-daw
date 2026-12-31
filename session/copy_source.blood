@@ -1,0 +1,47 @@
+/// A track by itself that plays single notes, for turning its instrument into recordings. It is a session of its own, so the
+/// song can change meanwhile.
+namespace session
+
+/// A session with only this track: its instrument, and with `effects` also those after it, at full level and the first
+/// tempo of the song. Automation, what follows other tracks and effects on notes stay out. `.None` for a track that has no
+/// instrument in use, is frozen, or plays outside the computer.
+pub fn Session.source_of(s: Session, track: u32, effects: bool) -> Option<Session> {
+    let .Some(i) = track_index(s.p, track) else { return .None }
+    let t: view Track = s.p.tracks[i]
+    if !(t.instrument is .Some(d) && d.on) || t.frozen.is_some() || t.plays_outside() { return .None }
+    let made = Session.new()
+    made.p.bpm = Tempo.steady(s.p.bpm.at(0.0))
+    let one = Track { id: track, instrument: t.instrument.clone(), ..plain_track(track, TRACK, []) }
+    if effects { one.effects = [d.clone() for d in t.effects if d.on && !catalog.is_note_effect(d.kind)] }
+    for d in mut one.effects { d.key = 0 }
+    edit_motions(mut one) { mut all => all.retain { x => x.track == 0 } }
+    let used: Vec<u32> = []
+    for d in track_devices(one) { for id in d.samples { used.push(id) } }
+    // Only their lengths matter here, not their pictures.
+    for x in s.samples {
+        if has(used, x.id) {
+            made.samples.push(Sample { id: x.id, name: x.name.clone(), channels: x.channels, frames: x.frames, rate: x.rate, bpm: 0.0, fed: x.fed, lo: 0.0, hi: 0.0, levels: [] })
+        }
+    }
+    made.p.tracks = [move one]
+    made.p.next_id = s.p.next_id
+    made.next_sample = s.next_sample
+    made.texts = s.texts.clone()
+    .Some(move made)
+}
+
+/// Has the track of a `source_of` play these notes and nothing else. Here they count in seconds, and the track goes on for
+/// `seconds`. False for a note that is not valid.
+pub fn Session.play_notes(mut s: Session, xs: [notes.Note], seconds: f64) -> bool {
+    if s.p.tracks.is_empty() || !within(seconds, MIN_CLIP_S, 3600.0) { return false }
+    let per = s.p.bpm.at(0.0) / 60.0
+    let .Some(clean) = tidy([notes.Note { start: n.start * per, length: n.length * per, ..n } for n in xs]) else { return false }
+    s.lists.clear()
+    let sample = add_list(mut s, move clean, Wheels {})
+    let track = s.p.tracks[0].id
+    let id = new_id(mut s.p)
+    s.p.clips = [Clip { id, track, sample, name: "Notes", start: 0.0, offset: 0.0, dur: seconds * per, gain: 1.0, fade_in: 0.0, fade_out: 0.0, tempo: NOTE_TEMPO }]
+    new_material(mut s)
+    s.rev += 1
+    true
+}

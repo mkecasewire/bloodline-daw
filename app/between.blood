@@ -2,8 +2,8 @@
 namespace app;
 
 /// Tell the host where the two marks are, in seconds, before a take between them.
-priv const TAKE_FROM: u32 = 246
-priv const TAKE_TO: u32 = 247
+priv const TAKE_FROM: u32 = 287
+priv const TAKE_TO: u32 = 288
 /// The longest lead-in, in bars.
 priv const MOST_LEAD: u32 = 4
 
