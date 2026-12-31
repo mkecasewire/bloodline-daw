@@ -575,7 +575,7 @@ priv fn project_material_changed(p: Project, other: Project) -> bool {
     } else { true } && same_chain(p.main_effects, other.main_effects) && p.main_lanes == other.main_lanes
         && same_macro_lanes(p.main_lanes, p.main_macros, other.main_macros, p.main_effects)
     // One signature is in the head of every plan, several only in a whole one.
-    let same_bars = p.beats_per_bar == other.beats_per_bar || (p.beats_per_bar.is_steady() && other.beats_per_bar.is_steady())
+    let same_bars = p.beats_per_bar.list == other.beats_per_bar.list || (p.beats_per_bar.is_steady() && other.beats_per_bar.is_steady())
     let same_clips = p.clips.len() == other.clips.len() && for i in 0..p.clips.len() {
         if !same_clip_sound(p.clips[i], other.clips[i]) { break false }
     } else { true }
