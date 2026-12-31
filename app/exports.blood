@@ -501,7 +501,19 @@ pub fn app_appearance(handle: u64, wanted: u32, theme: u32, percent: u32, motion
     s.model.prefs.motion = motion
     s.model.prefs.calm = calm
     s.surface.win.prefer(if calm { .Instant } else { .Full })
-    s.repaint = Repaint.of(look)
+    s.repaint = Repaint.of(look, s.model.prefs.apart)
+    true
+}
+
+/// Chooses the track colours that the next `app_appearance` and `app_own_theme` paint: 0 the usual ones, 1 the second set, whose
+/// neighbours also differ in brightness. The song keeps its colours. False changes nothing.
+@export("app_track_colours")
+pub fn app_track_colours(handle: u64, chosen: u32) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    if chosen > 1 { return false }
+    s.model.prefs.apart = chosen == 1
+    s.model.stale = true
     true
 }
 
@@ -522,7 +534,7 @@ pub fn app_own_theme(handle: u64, text: [u8]) -> bool {
     let p = derive_palette(own)
     s.model.prefs.own_key = words.clone()
     s.model.prefs.own_note = if p.moved { p.note.clone() } else { "" }
-    s.repaint = .Some(Repaint.of_own(own))
+    s.repaint = .Some(Repaint.of_own(own, s.model.prefs.apart))
     s.model.stale = true
     true
 }

@@ -6,7 +6,7 @@ struct State {
     surface: ui.web.Surface<app.Msg>
     // The argument of the last effect given to the host.
     arg: f64
-    /// None while the theme is light.
+    /// None while the theme is light, with the usual track colours.
     repaint: Option<Repaint>
     /// Cached plan words from a size-query call in `app_plan`, consumed by the matching fill call.
     plan_cache: Vec<f64> = []
