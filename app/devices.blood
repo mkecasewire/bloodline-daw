@@ -349,17 +349,17 @@ priv fn start_own_curve(mut m: Model, id: u32, index: u32, value: f64) -> bool {
 }
 
 // The note `step` semitones above the tonic of a scale.
-priv fn scale_note(tonic: f64, step: u64) -> str { "${PITCH_NAMES[(tonic.to_u64() + step) % 12]}" }
+priv fn scale_note(names: NoteNames, tonic: f64, step: u64) -> str { names.tone(tonic.to_i32() + step.to_i32()) }
 
 // What a setting of an effect on notes shows. `.None` for any other.
-priv fn note_choice(x: session.Device, index: u32, value: f64) -> Option<str> {
+priv fn note_choice(names: NoteNames, x: session.Device, index: u32, value: f64) -> Option<str> {
     let .Some(p) = catalog.param(x.kind, index) else { return .None }
     if !catalog.is_note_effect(x.kind) { return .None }
-    if x.kind != catalog.NOTE_SCALE || index < catalog.SCALE_SCALE { return note_choice_name(p.name, value) }
-    if index == catalog.SCALE_SCALE { return .Some(note_choice_name(p.name, value) ?? "Own notes") }
+    if x.kind != catalog.NOTE_SCALE || index < catalog.SCALE_SCALE { return note_choice_name(names, p.name, value) }
+    if index == catalog.SCALE_SCALE { return .Some(note_choice_name(names, p.name, value) ?? "Own notes") }
     let tonic = x.params[catalog.SCALE_TONIC.to_u64()]
     let i = value.to_u64()
-    .Some(if i == 0 { "No note" } else if i == 13 { "${scale_note(tonic, 0)} above" } else { scale_note(tonic, i - 1) })
+    .Some(if i == 0 { "No note" } else if i == 13 { "${scale_note(names, tonic, 0)} above" } else { scale_note(names, tonic, i - 1) })
 }
 
 priv fn focus_row(m: Model, mut cmds: ui.Cmds<Msg>) {
@@ -407,10 +407,10 @@ priv fn vowel_text(value: f64) -> str {
 }
 
 /// A value with its unit.
-pub fn setting_text(p: catalog.Param, value: f64) -> str {
+pub fn setting_text(names: NoteNames, p: catalog.Param, value: f64) -> str {
     if sample_position(p) { return "${short_number(value * 100.0, 2)}%" }
     if p.unit == "or none" { return if value == p.min { "None" } else { "${value.to_u32()}" } }
-    if p.unit == "key" { return "${pitch_text(value.to_i32())} / ${value.to_u32()}" }
+    if p.unit == "key" { return "${names.pitch(value.to_i32())} / ${value.to_u32()}" }
     if p.unit == "sung vowel" { return vowel_text(value) }
     if p.unit == "vowel" { return catalog.vowel_text(value) }
     let thousands = p.unit == "Hz" && value >= 1000.0
@@ -424,12 +424,12 @@ pub fn setting_text(p: catalog.Param, value: f64) -> str {
 }
 
 /// A typed value; `.None` if it is not a number in range.
-pub fn parse_setting(p: catalog.Param, text: str) -> Option<f64> {
+pub fn parse_setting(names: NoteNames, p: catalog.Param, text: str) -> Option<f64> {
     if sample_position(p) {
         if parse_number(text, "%") is .Some(x) && p.accepts(x / 100.0) { return .Some(x / 100.0) }
         return .None
     }
-    if p.unit == "key" && parse_pitch(text) is .Some(pitch) { return .Some(pitch.to_f64()) }
+    if p.unit == "key" && names.parse_pitch(text) is .Some(pitch) { return .Some(pitch.to_f64()) }
     if p.unit == "sung vowel" { for i in 0..5u64 { if std.text.lower(text.trim()) == std.text.lower(VOWELS[i]) { return .Some(i.to_f64()) } } }
     if p.unit == "vowel" { return catalog.vowel_place(text) }
     let value: Option<f64> = if p.unit == "Hz" {
@@ -445,18 +445,18 @@ pub fn parse_setting(p: catalog.Param, text: str) -> Option<f64> {
 pub fn Model.set_setting_text(mut m: Model, id: u32, index: u32, text: str) {
     let .Some((p, old)) = m.setting(id, index) else { return }
     // The text may be rounded, so leaving it as it is must not change anything.
-    if text.trim() == setting_text(p, old) { return }
-    if parse_setting(p, text) is .Some(x) { let _ = write_setting(mut m, id, index, x) } else {
-        m.notice = "${p.name} goes from ${setting_text(p, p.min)} to ${setting_text(p, p.max)}."
+    if text.trim() == setting_text(m.prefs.notes, p, old) { return }
+    if parse_setting(m.prefs.notes, p, text) is .Some(x) { let _ = write_setting(mut m, id, index, x) } else {
+        m.notice = "${p.name} goes from ${setting_text(m.prefs.notes, p, p.min)} to ${setting_text(m.prefs.notes, p, p.max)}."
     }
 }
 
 // Kinds do not name their choices, so those a user has to tell apart are named here.
-priv fn choice_text(kind: u32, index: u32, value: f64) -> str {
+priv fn choice_text(notes: NoteNames, kind: u32, index: u32, value: f64) -> str {
     if value < 0.0 { return "\u{2212}${short_number(-value, 0)}" }
     if catalog.is_note_effect(kind) && catalog.param(kind, index) is .Some(p) {
         if kind == catalog.NOTE_SCALE && index == catalog.SCALE_SCALE && value == catalog.SCALE_OWN.to_f64() { return "Own notes" }
-        if note_choice_name(p.name, value) is .Some(name) { return name }
+        if note_choice_name(notes, p.name, value) is .Some(name) { return name }
     }
     if kind == catalog.NOTE_RHYTHM && index >= catalog.RHYTHM_STEP_1 { return ["Off", "Hit", "Hold", "Accent"][value.to_u64()].clone() }
     if kind == catalog.NOTE_PATTERN && index == catalog.PATTERN_DIRECTION { return pattern_direction(value) }
@@ -494,7 +494,7 @@ priv fn choice_text(kind: u32, index: u32, value: f64) -> str {
     }
     if kind == catalog.PITCHER {
         let i = value.to_u64()
-        if index.to_u64() == catalog.PITCHER_KEY { return PITCH_NAMES[i].clone() }
+        if index.to_u64() == catalog.PITCHER_KEY { return notes.tone(i.to_i32()) }
         if index.to_u64() == catalog.PITCHER_SCALE { return catalog.PITCHER_SCALES[i].0.clone() }
     }
     if kind == catalog.LARGE_EQ {
@@ -548,7 +548,7 @@ priv fn choice_text(kind: u32, index: u32, value: f64) -> str {
         else if kind == catalog.WINDS && index == catalog.WINDS_WHEEL { ["Vibrato", "Breath"] }
         else if kind == catalog.CHIP { chip_choices(index) }
         else if kind == catalog.VECTOR { vector_choices(index) }
-        else if kind == catalog.LIVE_TUNE { catalog.live_tune_choices(index) }
+        else if kind == catalog.LIVE_TUNE { if index == catalog.TUNE_KEY { [notes.tone(i) for i in 0..12i32] } else { catalog.live_tune_choices(index) } }
         else if kind == catalog.ROTARY && index == catalog.ROTARY_SPEED { ["Slow", "Fast", "Stop"] }
         else if kind == catalog.DRUM_BUS && index == catalog.DB_CHARACTER { [x.clone() for x in catalog.DB_CHARACTERS] }
         else if kind == catalog.SPECTRAL && index.to_u64() == catalog.SPEC_KEEP { ["All", "Strongest", "The rest"] }
@@ -559,6 +559,7 @@ priv fn choice_text(kind: u32, index: u32, value: f64) -> str {
         else if kind == catalog.AROUND { catalog.around_choices(index) }
         else if kind == catalog.STRIP && index.to_u64() == catalog.STRIP_SPEED { [x.clone() for x in catalog.STRIP_SPEEDS] }
         else if kind == catalog.VOLUME_SHAPE { catalog.volume_shape_choices(index) }
+        else if kind == catalog.STOPPER { catalog.stopper_choices(index) }
         else if kind == catalog.LEVELLER && index.to_u64() == catalog.LVL_SPEED { [x.clone() for x in catalog.LVL_SPEEDS] }
         else if kind == catalog.TAPS { catalog.taps_choices(index) }
         else if kind == catalog.STRINGS && index == 0 { ["String", "Struck bar", "Electric piano"] }
@@ -576,16 +577,17 @@ priv fn choice_text(kind: u32, index: u32, value: f64) -> str {
 
 // Drags
 
-/// Moves a setting by the way the pointer has gone since the press, or to the pointer if the press was on the slider.
+/// Moves a setting by the way the pointer has gone since the press, or to the pointer if the press was on the slider. A finger
+/// moves the slider from where it stands, wherever it landed.
 pub fn Model.drag_setting(mut m: Model, id: u32, index: u32, strip: bool, d: Drag, t: Touch) {
     if m.drag_point(id, index, d, t) { return }
     let .Some((p, stored)) = m.setting(id, index) else { return }
     let old = m.held_from(m.setting_control(id, index)) ?? stored
     let w = std.f64.max(1.0, t.width)
-    let from = if strip && !d.shift { (d.x - t.left) / w } else { travel_of(p, old) }
+    let from = if strip && !d.shift && !m.fingers.now { (d.x - t.left) / w } else { travel_of(p, old) }
     // Up counts too, unless the hand is following the slider.
     let way = t.x - d.x + if strip { 0.0 } else { d.y - t.y }
-    if way == 0.0 && !strip { return }
+    if way == 0.0 && !(strip && !m.fingers.now) { return }
     let _ = write_setting(mut m, id, index, value_at(p, from + way / w * if d.shift { 0.1 } else { 1.0 }))
 }
 
@@ -924,7 +926,7 @@ priv fn draw_editor(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device) {
         if x.kind == catalog.RESONATORS { resonators_title(mut v, m, x) }
         if x.kind == catalog.PITCHER && x.notes_from() == .Nowhere && x.params[catalog.PITCHER_IN_KEY] != 0.0 && m.song.song_key() is .Some(k)
             && (x.params[catalog.PITCHER_KEY] != k.tonic.to_f64() || x.params[catalog.PITCHER_SCALE] != k.scale.to_f64()) {
-            button(mut v, "song_key", "Use the song's key, ${key_words(k)}", .Plain, 260.0, 23.0, false, Msg.Device { msg: .SongKey })
+            button(mut v, "song_key", "Use the song's key, ${m.key_words(k)}", .Plain, 260.0, 23.0, false, Msg.Device { msg: .SongKey })
         }
         if x.kind == catalog.DRUM_BUS { boom_button(mut v, m, x) }
         if m.has_sidechain() { draw_key(mut v, m, x) }
@@ -1209,14 +1211,16 @@ priv fn draw_setting(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u3
         if index.to_u64() % catalog.DYNEQ_BAND_PARAMS == catalog.BAND_ON { "Band $band" }
         else { p.name.replace("Band $band ", "") }
     } else if x.kind == catalog.NOTE_SCALE && index >= catalog.SCALE_MAP {
-        "${scale_note(x.params[catalog.SCALE_TONIC.to_u64()], (index - catalog.SCALE_MAP).to_u64())} plays"
+        "${scale_note(m.prefs.notes, x.params[catalog.SCALE_TONIC.to_u64()], (index - catalog.SCALE_MAP).to_u64())} plays"
+    } else if x.kind == catalog.LIVE_TUNE && index >= catalog.TUNE_NOTES {
+        m.tone((index - catalog.TUNE_NOTES).to_i32())
     } else if x.kind == catalog.SAMPLED {
         slider_name(x, index) ?? p.name.clone()
     } else if x.kind == catalog.HARDWARE { hardware_name(x, index) }
     else if x.kind == catalog.SPLIT { split_setting_name(index, p.name) }
     else if x.kind == catalog.NOTE_RHYTHM && index == catalog.RHYTHM_BASS { "Bass" } else { p.name.clone() }
     // What a screen reader says.
-    let said = if x.kind == catalog.SAMPLED { name } else { p.name }
+    let said = if x.kind == catalog.SAMPLED || x.kind == catalog.LIVE_TUNE { name } else { p.name }
     let idle = setting_idle(x, index)
     let waits = m.waiting(x, index).is_some()
     let motion = m.swing(m.setting_control(id, index), value)
@@ -1247,7 +1251,7 @@ priv fn draw_setting(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u3
                     let left = fields + (place % columns).to_f64() * (w + CELL_GAP) + w - choice_w - 2.0
                     let top = m.dock_top() + 1.0 + TABS_H + TITLE_H + row.to_f64() * height + 27.0 + if x.kind == catalog.SPLIT { SPLIT_HEADS_H } else { 0.0 }
                     group(mut v, "box") { mut v =>
-                        let chosen = note_choice(x, index, value) ?? choice_text(x.kind, index, value)
+                        let chosen = note_choice(m.prefs.notes, x, index, value) ?? choice_text(m.prefs.notes, x.kind, index, value)
                         value_button_with(mut v, "value", if x.kind == catalog.NOTE_RHYTHM { p.name } else { name }, chosen, .Field, choice_w, 21.0, ui.Font.aligned(11.0, 0, .Center), Msg.Open { menu: if lists_drip(x.kind, index) { .DripSounds { bank: drip_bank(value), x: left, y: top } } else { .Choice { index, x: left, y: top } } }) { mut v =>
                             teach(mut v, m, .Setting { id, index }, 0, chosen)
                         }
@@ -1261,7 +1265,7 @@ priv fn draw_setting(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u3
         write(mut v, name, 0.0, 1.0, w * 0.68, 14.0, ink, ui.Font.sized(11.0, 0))
         let what = Editing.Setting { id, index }
         let typing = m.edit is .Some(e) && e.what == what
-        if !typing { write(mut v, if idle { "Off" } else { setting_text(p, value) }, w * 0.5, 1.0, w * 0.5, 14.0, ink, ui.Font.aligned(11.0, ui.FACE_SEMIBOLD, .Right)) }
+        if !typing { write(mut v, if idle { "Off" } else { setting_text(m.prefs.notes, p, value) }, w * 0.5, 1.0, w * 0.5, 14.0, ink, ui.Font.aligned(11.0, ui.FACE_SEMIBOLD, .Right)) }
         let at = std.f64.round(w * travel_of(p, value))
         // A setting with a middle fills from there.
         let zero = if p.min < 0.0 && p.max > 0.0 { std.f64.round(w * travel_of(p, 0.0)) } else { 0.0 }
@@ -1274,7 +1278,7 @@ priv fn draw_setting(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u3
         block(mut v, std.f64.clamp(at - 1.0, 0.0, w - 3.0), 18.0, 3.0, 10.0, rgb(TEXT))
         let clear = invisible(mut v)
         v.button_box("press", said, .Fill, .Fill, clear, Msg.Edit { what })
-        describe_slider_about(mut v, travel_of(p, value), m.with_knob(setting_text(p, value), m.setting_control(id, index)), m.about(.Some(.Setting { id, index })))
+        describe_slider_about(mut v, travel_of(p, value), m.with_knob(setting_text(m.prefs.notes, p, value), m.setting_control(id, index)), m.about(.Some(.Setting { id, index })))
         for fine in [false, true] {
             for (key, up) in [(ui.KeyIn.Right, true), (.Up, true), (.Left, false), (.Down, false)] {
                 v.on_key(key, ui.Mods { shift: fine }, Msg.Device { msg: .Nudge { index, up, fine } })
@@ -1319,7 +1323,7 @@ pub fn draw_choices(mut v: ui.View<Msg>, m: Model, index: u32, item: |mut ui.Vie
         for c in 0..rows_of(count, rows) { v.col_ix(c, ui.Box { w: px(SETTING_MENU_W) }) { mut v =>
             for i in c * rows..std.num.min(count, (c + 1) * rows) { v.col_ix(i, ui.Box {}) { mut v =>
                 let x = p.min + i.to_f64()
-                item(mut v, note_choice(device, index, x) ?? choice_text(device.kind, index, x), x == value, Msg.Device { msg: .Set { index, value: x } })
+                item(mut v, note_choice(m.prefs.notes, device, index, x) ?? choice_text(m.prefs.notes, device.kind, index, x), x == value, Msg.Device { msg: .Set { index, value: x } })
             } }
         } }
     }

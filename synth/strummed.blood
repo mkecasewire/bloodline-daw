@@ -639,11 +639,17 @@ fn Strummed.render(mut s: Strummed, mut left: [f32], mut right: [f32]) {
         if !sounds && s.tail > 0 { run = std.num.min(run, s.tail) }
         s.render_run(mut left[done..done + run], mut right[done..done + run])
         done += run
-        s.beat += run.to_f64() * s.beat_step
-        s.gather -= std.num.min(s.gather, run)
+        s.pass(run)
         if s.waits is .Some(x) { s.waits = .Some(x - std.num.min(x, run)) }
         for d in mut s.dues { if d.on { d.left -= std.num.min(d.left, run) } }
     }
+    s.pass(left.len() - done)
+}
+
+/// Goes on in the song by so many frames.
+fn Strummed.pass(mut s: Strummed, frames: u64) {
+    s.beat += frames.to_f64() * s.beat_step
+    s.gather -= std.num.min(s.gather, frames)
 }
 
 priv fn Strummed.sounds(s: Strummed) -> bool { s.voices.any({ v => v.gain > 0.0 }) || s.squeak.aim + s.squeak.now + s.click.aim + s.click.now > 0.0 }

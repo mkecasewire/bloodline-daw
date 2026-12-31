@@ -364,7 +364,7 @@ priv fn Player.play(
 /// Adds what the instrument sounds like now.
 fn Player.sound(mut p: Player, pool: [Sample], mut left: [f32], mut right: [f32]) {
     if p.stale { p.drain() }
-    if !p.instrument.active() { return }
+    if !p.instrument.active() { p.instrument.pass(left.len()); return }
     if p.kind == synth.DRUMS && p.places.any({ x => x is .Some(_) }) {
         let bank = [synth.DrumSample { left: [], right: [] }; 128]
         for i in 0..p.places.len() { if recording(pool, p.places[i]) is .Some(r) { bank[i] = r } }

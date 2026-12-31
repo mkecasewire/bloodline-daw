@@ -10,7 +10,7 @@ test "Boom takes the nearest note of the key of the song, which is asked for if 
     r.click_on(0, "Effects of A")
     let _ = on(mut r.m, .Device { msg: .Add { kind: catalog.DRUM_BUS } }, ui.Cmds.new())
     r.redraw()
-    assert boom_is(r, 33.0) && choice_text(catalog.DRUM_BUS, catalog.DB_CHARACTER, 2.0) == "Hard"
+    assert boom_is(r, 33.0) && choice_text(NoteNames {}, catalog.DRUM_BUS, catalog.DB_CHARACTER, 2.0) == "Hard"
     r.press_button("Key of the song…")
     assert r.m.menu is .SongKey && boom_is(r, 33.0)
     r.m.menu = .None

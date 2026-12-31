@@ -17,14 +17,13 @@ test "a strummed guitar keeps its settings when saved and opened" {
     assert copy.project() == s.project() && copy.device(id) is .Some(d) && d.kind == 130 && d.params[0] == 1.0
 }
 
-// What the plan says of the chords: beats and their words.
-priv fn chord_row(s: Session, words: Vec<f64>) -> Vec<f64> { words[words.len() - 2 * chord_points(s.p).len()..].to_vec() }
+// The beats of the last `n` points of a plan, which are those of the chords.
+priv fn last_beats(xs: Vec<f64>, n: u64) -> Vec<f64> { [xs[xs.len() - 2 * n + 2 * k] for k in 0..n] }
 
 test "the engine gets the chords for a strummed guitar, with their roots, and a new plan when they change" {
     let (s, id) = with_guitar()
     let points = chord_points(s.p)
-    let word = 0b1001000010u32 | 0b10000 | 9 << 12 | 1 << 16 | 9 << 17
-    assert points[1] == Point { beat: 4.0, value: (0b1000010010u32 | 9 << 12 | 1 << 16 | 9 << 17).to_f64() } || word == 0
+    assert points[1] == Point { beat: 4.0, value: (0b1000010010u32 | 9 << 12 | 1 << 16 | 9 << 17).to_f64() }
     assert points[2].value.to_u64() >> 12 == (4 | 1 << 4 | 2 << 5)
     let with = planned(s)
     s.set_device_on(id, false)
@@ -35,7 +34,7 @@ test "the engine gets the chords for a strummed guitar, with their roots, and a 
 }
 
 test "a guitar that strums the chords makes the song as long as they are, and is frozen and flattened without a clip" {
-    let (s, id) = with_guitar()
+    let (s, _) = with_guitar()
     assert s.project().length() == 12.0 && s.part_start(.Track { id: 1 }) == .Some(4.0) && s.part_end(.Track { id: 1 }) == 12.0
     assert part_plan(s, Part.Track { id: 1 }).len() > 20 && s.can_freeze(1) == [1]
     let render = add_sample(mut s, 104_000)
@@ -46,7 +45,6 @@ test "a guitar that strums the chords makes the song as long as they are, and is
     // With the pattern off it sounds only where it has notes.
     let (still, own) = with_guitar()
     assert still.set_device_param(own, catalog.STRUM_PATTERN, 0.0) && still.project().length() == 0.0 && still.can_freeze(1).is_empty()
-    let _ = id
 }
 
 test "a part of a strummed track has only the chords inside it" {
@@ -54,6 +52,5 @@ test "a part of a strummed track has only the chords inside it" {
     assert s.add_note_clip(1, "", 6.0, 4.0, [notes.Note { start: 0.0, length: 1.0, pitch: 60 }]) is .Some(_)
     let words = part_plan(s, Part.Range { track: 1, from: 6.0, to: 9.0 })
     let whole = part_plan(s, Part.Track { id: 1 })
-    let beats = |xs: Vec<f64>, n: u64| [xs[xs.len() - 2 * n + 2 * k] for k in 0..n]
-    assert beats(words, 4) == [0.0, 6.0, 8.0, 9.0] && beats(whole, 4) == [0.0, 4.0, 8.0, 12.0]
+    assert last_beats(words, 4) == [0.0, 6.0, 8.0, 9.0] && last_beats(whole, 4) == [0.0, 4.0, 8.0, 12.0]
 }
