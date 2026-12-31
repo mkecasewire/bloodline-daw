@@ -1,0 +1,66 @@
+/// The panels of Voices and of Winds and brass.
+namespace app;
+
+// Every setting of an instrument, with its own name, on one of the pages.
+priv fn breath_all_there(kind: u32, w: f64, h: f64) {
+    let r = instrument_rig(kind)
+    r.m.w = w
+    r.m.h = h
+    r.s = ui.web.Surface.open<Msg>(w.to_f32(), h.to_f32(), false)
+    if kind == catalog.CHOIR { r.m.song.set_device_param(edited(r), catalog.VOICES_STEPS, 8.0) }
+    let found: Vec<u32> = []
+    // While the vowels step, the vowel itself rests.
+    for step in [0.0f64, 3.0] {
+        if kind == catalog.CHOIR { r.m.song.set_device_param(edited(r), catalog.VOICES_STEP, step) }
+        for page in 0..r.m.section_count(if kind == catalog.CHOIR { choir_sections().to_vec() } else { winds_sections().to_vec() }) {
+            instrument_command(mut r.m, .Page { page })
+            r.redraw()
+            for i in 0..catalog.param_count(kind) {
+                let .Some(p) = catalog.param(kind, i) else { continue }
+                let choices = if is_chosen(p) && (p.max == 1.0 || i == catalog.WINDS_MODEL && kind == catalog.WINDS) { [choice_text(kind, i, p.min), "Off"].to_vec() } else { [p.name].to_vec() }
+                for name in choices { for (x, y, cw, ch) in r.controls(name) {
+                    if y <= r.m.dock_top() + TABS_H + TITLE_H { continue }
+                    assert x >= FILES_W && x + cw <= w && y + ch <= h - STATUS_H
+                    if !found.contains(i) { found.push(i) }
+                } }
+            }
+        }
+    }
+    assert found.len() == catalog.param_count(kind).to_u64()
+}
+
+test "every setting of Voices is on its panel, wide and narrow" {
+    breath_all_there(catalog.CHOIR, 1600.0, 900.0)
+    breath_all_there(catalog.CHOIR, 1024.0, 640.0)
+}
+
+test "every setting of Winds and brass is on its panel, wide and narrow" {
+    breath_all_there(catalog.WINDS, 1600.0, 900.0)
+    breath_all_there(catalog.WINDS, 1024.0, 640.0)
+}
+
+test "the envelope of Voices is drawn from its four settings, and its handle moves decay and sustain in one undo step" {
+    let r = instrument_rig(catalog.CHOIR)
+    let .Some(d) = r.m.song.device(edited(r)) else { assert false; return }
+    let x = d.to_owned()
+    let e = Envelope { attack: .Some(catalog.VOICES_ATTACK), decay: .Some(catalog.VOICES_DECAY), sustain: .Some(catalog.VOICES_SUSTAIN), release: .Some(catalog.VOICES_RELEASE) }
+    let tall = std.f64.min(240.0, r.m.section_room()) - NUMBERED_H - 2.0
+    let (line, _) = r.m.envelope_line(x, e, BREATH_ENVELOPE_W, tall)
+    let (ax, ay, _, _) = r.control("Attack")
+    let at = (ax + line[2].0, ay - 2.0 - tall + line[2].1)
+    let before = r.m.song.save()
+    r.drag(0, at, (at.0 - 15.0, at.1 + 20.0))
+    let .Some(now) = r.m.song.device(x.id) else { assert false; return }
+    for i in [catalog.VOICES_DECAY, catalog.VOICES_SUSTAIN] { assert now.params[i.to_u64()] < x.params[i.to_u64()] }
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == before
+}
+
+test "the wheel of Winds and brass is a choice of two words" {
+    let r = instrument_rig(catalog.WINDS)
+    instrument_command(mut r.m, .Page { page: r.m.section_count(winds_sections()) - 1 })
+    r.redraw()
+    assert r.controls("Off").is_empty() && r.controls("Vibrato").len() == 1
+    r.press_button("Breath")
+    assert r.m.song.device(edited(r)) is .Some(d) && d.params[catalog.WINDS_WHEEL.to_u64()] == 1.0
+}
