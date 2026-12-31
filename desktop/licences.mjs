@@ -5,8 +5,17 @@ import { fileURLToPath } from 'node:url'
 
 const project = fileURLToPath(new URL('../', import.meta.url))
 
+// These name the MIT licence in package.json and have no text of it, neither in the package nor in their repository.
+const WITHOUT_TEXT = ['lazy-val']
+
+/** On a Mac everything lies within Bloodline.app, also the notices of Electron. */
+function resourcesOf(out) {
+  const mac = readdirSync(out).find(name => name.endsWith('.app'))
+  return mac ? join(out, mac, 'Contents/Resources') : join(out, 'resources')
+}
+
 export function licences(out, packages, root = project) {
-  const resources = join(out, 'resources')
+  const resources = resourcesOf(out)
   const site = join(resources, 'site')
   const folder = join(site, 'licences')
   mkdirSync(folder, { recursive: true })
@@ -19,14 +28,15 @@ export function licences(out, packages, root = project) {
   }
   add('Bloodline', join(root, 'LICENSE'))
   add('Bloodline notices', join(root, 'NOTICE'))
-  add('Electron', join(out, existsSync(join(out, 'LICENSE.electron.txt')) ? 'LICENSE.electron.txt' : 'LICENSE'))
-  add('Chromium', join(out, 'LICENSES.chromium.html'))
+  const beside = existsSync(join(resources, 'LICENSES.chromium.html')) ? resources : out
+  add('Electron', join(beside, existsSync(join(beside, 'LICENSE.electron.txt')) ? 'LICENSE.electron.txt' : 'LICENSE'))
+  add('Chromium', join(beside, 'LICENSES.chromium.html'))
   add('Bloodsynth', join(site, 'bloodsynth/LICENSE.txt'))
   add('Drip', join(site, 'drip/LICENSE.txt'))
   add('Drip notices', join(site, 'drip/NOTICE.txt'))
   add('Apache 2.0', join(site, 'drip/LICENSE-Apache-2.0.txt'))
 
-  if (['BloodlineCompanion', 'BloodlineCompanion.exe'].some(file => existsSync(join(resources, 'companion', file)))) {
+  if (['BloodlineCompanion', 'BloodlineCompanion.exe', 'Bloodline Companion.app'].some(file => existsSync(join(resources, 'companion', file)))) {
     const companion = join(root, 'companion')
     const notices = new Set(['LICENSE-clap.txt', 'LICENSE-vst3sdk.txt', ...readdirSync(companion).filter(file => /^(LICENSE|NOTICE)/i.test(file))])
     for (const file of notices) add('Companion · ' + file, join(companion, file))
@@ -35,8 +45,13 @@ export function licences(out, packages, root = project) {
   // Use the installed modules, including nested dependencies. Development tools are not shipped.
   for (const path of packages.files.filter(path => /(^|\/)node_modules\/(?:@[^/]+\/)?[^/]+\/package\.json$/.test(path))) {
     const dir = path.slice(0, -'package.json'.length)
-    const { name, version } = JSON.parse(packages.read(path))
+    const { name, version, author, license } = JSON.parse(packages.read(path))
     const notices = packages.files.filter(file => file.startsWith(dir) && /^(licen[sc]e|notice)([.-][^/]*)?$/i.test(file.slice(dir.length)))
+    if (!notices.length && WITHOUT_TEXT.includes(name) && license === 'MIT') {
+      const words = readFileSync(join(root, 'LICENSE'), 'utf8')
+      add(name + ' ' + version, 'mit.txt', `${name} ${version} by ${author}. Its package.json names the MIT licence:\n\n${words.slice(words.indexOf('Permission is hereby granted'))}`)
+      continue
+    }
     if (!notices.length) throw Error('Missing licence for ' + name)
     for (const file of notices) add(name + ' ' + version + ' · ' + file.slice(dir.length), file, packages.read(file))
   }
@@ -45,7 +60,7 @@ export function licences(out, packages, root = project) {
 }
 
 export default async function afterPack({ appOutDir }) {
-  const app = join(appOutDir, 'resources/app')
+  const app = join(resourcesOf(appOutDir), 'app')
   if (existsSync(app + '.asar')) {
     const { listPackage, extractFile } = await import('@electron/asar')
     const files = listPackage(app + '.asar', { isPack: false }).map(path => path.replaceAll('\\', '/').replace(/^\//, ''))

@@ -4,8 +4,11 @@ const { randomBytes } = require('node:crypto')
 const { mkdirSync, writeFileSync } = require('node:fs')
 const { join } = require('node:path')
 
+// On a Mac it stays a whole .app, because its helpers need the Info.plist to stay out of the Dock.
+const PACKED = { win32: 'BloodlineCompanion.exe', darwin: 'Bloodline Companion.app/Contents/MacOS/Bloodline Companion' }
+
 module.exports = function companion(app, answer, serve, page, launch = spawn) {
-  const program = app.isPackaged ? join(process.resourcesPath, 'companion', process.platform === 'win32' ? 'BloodlineCompanion.exe' : 'BloodlineCompanion') : process.env.BLOODLINE_COMPANION
+  const program = app.isPackaged ? join(process.resourcesPath, 'companion', PACKED[process.platform] ?? 'BloodlineCompanion') : process.env.BLOODLINE_COMPANION
   const folder = join(app.getPath('userData'), 'companion')
   let child, quitting = false
   app.once('will-quit', () => {

@@ -45,6 +45,7 @@ This is fixed with the first release: moving it later would lose songs. Dragging
 
 The whole `Bloodline Companion.app` lies inside the program, because its helpers need their own `Info.plist` to stay out of the Dock. This copy has an identifier of its own and **does not announce the address
 `bloodline-companion:`**. Otherwise macOS could start it when the website asks for the separate companion.
+It is signed again together with the program and with the same three exceptions, because joining the two processors rewrites every `Info.plist`.
 
 ## One window
 
