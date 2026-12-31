@@ -438,6 +438,8 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Set the tempo and work with video
 
+- **Put a voice over music at the right tempo.** The tempo that a clip or a file names is used as it is, and what is
+  sung before the first bar stays. [Voice over other music…](app) See [Change and repair recordings](repair.md).
 - **Run with film recorders, light desks and multitrack machines.** Send MIDI timecode or follow it, at 24, 25, 29.97
   or 30 frames, with your own start time. [Preferences: Sync](app) See [Synths and drum machines on your
   desk](hardware.md).
@@ -511,8 +513,6 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 - **Let a reversed swell lead into a word.** Right-click one or more clips and choose **Edit audio › Swell before…**
   for a reverb that grows and ends where the clip begins. [Swell before…](app) See [Change and repair
   recordings](repair.md).
-- **Put a voice over music at the right tempo.** The tempo that a clip or a file names is used as it is, and what is
-  sung before the first bar stays. [Voice over other music…](app) See [Change and repair recordings](repair.md).
 - **Put the voice of one song over the music of another.** Choose two files or clips. Bloodline takes them apart and
   brings the voice to the tempo and the key of the music. [Voice over other music…](app) See [Change and repair
   recordings](repair.md).
@@ -570,7 +570,7 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 - **Find Split where you look for it.** The groups in the menu of effects have new names, and some effects moved. **Split**,
   **Channel strip**, **Glue** and **Drum bus** are now under **Split, buses and more**. See [Effects](effects.md).
-- **Bring a bass from its cable and from its amp together.** Add **Phase fit** under **Split, buses and more** to one of them, press **Fit to…** and choose the
+- **Bring a bass from its cable and from its amp together.** Add **Phase fit** under **More** to one of them, press **Fit to…** and choose the
   other. It listens to eight seconds and finds the setting with the most bass. See [Each effect in detail](each-effect.md).
 - **Play guitar through captures of real amps.** Drop a `.nam` file on the new effect **Amp capture** and play through
   it, live or on a recording. The song keeps the capture and takes it along. See [Each effect in
@@ -608,25 +608,25 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
   group of voices, holds still in pauses and can keep a voice above the music. See [Change and repair
   recordings](repair.md).
 - **Let the voice through.** The new effect **Make room** turns down only the frequencies that the voice has at that
-  moment. Find it under **Loudness and tone** in **Effects**. See [Each effect in detail](each-effect.md).
+  moment. Find it under **Loudness** in **Effects**. See [Each effect in detail](each-effect.md).
 - **Pump without a second track.** The new effect **Volume shape** moves the volume along a curve on every beat. Find
   it under **Movement** in **Effects**. See [Each effect in detail](each-effect.md).
 - **Make drums hit with one effect.** **Drum bus** drives, sharpens and squeezes a drum track or group, and adds a low
   note to every kick that can follow the key of the song. See [Each effect in detail](each-effect.md).
 - **Hold a group or the whole mix together.** The new effect **Glue** is a slow and gentle compressor with few choices
-  and a release that adapts to the music. Find it under **Split, buses and more** in **Effects**. See [Each effect in
+  and a release that adapts to the music. Find it under **Loudness** in **Effects**. See [Each effect in
   detail](each-effect.md).
 - **Cut off the peaks of drums cleanly with Clipper.** Shave peaks at the ceiling with a hard or soft knee, and listen
-  to what is removed with **Hear cut**. Find it under **Loudness and tone** in **Effects**. See [Each effect in
+  to what is removed with **Hear cut**. Find it under **Loudness** in **Effects**. See [Each effect in
   detail](each-effect.md).
 - **Take the whistle out of a voice.** The new effect **Harshness** finds ringing tones by itself and turns them down
-  only while they are there. Find it under **Loudness and tone** in **Effects**. See [Each effect in detail](each-effect.md).
+  only while they are there. Find it under **Loudness** in **Effects**. See [Each effect in detail](each-effect.md).
 - **Adjust the middle or sides with eight bands.** Add Equaliser 8 or keep your four existing bands with [Turn into
   Equaliser 8](app). Try a steep cut, a notch or a tilt. See [Each effect in detail](each-effect.md).
 - **Hear the bass on a phone, and open up a dull recording.** The new effect **Bass and air** adds overtones that an
   equaliser cannot turn up, and the track stays as loud as it was. See [Each effect in detail](each-effect.md).
 - **Take away noise and hum while it plays.** The new effect **Noise remover** cleans a microphone or a guitar at
-  once, also while you record. Find it under **Loudness and tone** in **Effects**. See [Each effect in
+  once, also while you record. Find it under **Space and voice** in **Effects**. See [Each effect in
   detail](each-effect.md).
 - **Correct a voice while singing.** The new effect **Live tuning** brings each note to the key of the song, from
   hidden help to hard and instant. It adds no delay. See [Each effect in detail](each-effect.md).
@@ -642,7 +642,7 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 - **Add warm, moving echoes to any track.** The effect **Echo** gives you stereo and ping-pong echoes synced to the
   tempo, with tape age, ducking, blur, reverse and freeze. [Effects of the track](app) See [Effects](effects.md).
 - **Draw every single echo.** The new effect **Drawn echoes** plays up to sixteen echoes in time with the song, each
-  with its own level, place and brightness. Find it under **Space and voice** in **Effects**. See [Each effect in
+  with its own level, place and brightness. Find it under **More** in **Effects**. See [Each effect in
   detail](each-effect.md).
 - **Try twenty new spaces.** In the effect **Room**, open **Response** to put a track in a cabin, a hall or even a
   telephone, or choose a recording of any other room. [Effects of the track](app) See [Each effect in
@@ -655,7 +655,7 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
   detail](each-effect.md).
 - **Put a sound behind, above or close to the listener.** The new effect **Around the head** places it by direction,
   height and distance for headphones, or lets it go round in time with the song. **For speakers** checks the mix
-  without them. Find it under **Space and voice** in **Effects**. See [Each effect in detail](each-effect.md).
+  without them. Find it under **More** in **Effects**. See [Each effect in detail](each-effect.md).
 - **Distort a sound, or only a part of it.** **Distortion** has twelve kinds from warm to destroyed, up to three
   bands, a gate, feedback and six sounds to start from. Add it in the effects of a track. See [Each effect in
   detail](each-effect.md).
@@ -713,7 +713,6 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 - **Stop a set and go on with it.** In the launcher, **Space** now keeps the cells that ran: press it again and they start together. **Capture**
   can begin while cells play, and also writes the notes you play and the tempos of rows. Read more in [Launching loops](launcher.md).
 - **Loop yourself with one pedal.** Add **Looper** under **More**: press, play, press, and it goes round. Add more on top, take the
-- **Loop yourself with one pedal.** Add **Looper** under **Split, buses and more**: press, play, press, and it goes round. Add more on top, take the
   last layer away, and keep the loop as a clip. See [Mixing](mixing.md).
 - **Change a loop in the launcher while it plays.** Right-click a cell of notes and open **Notes**: add a fill,
   quantise, vary, strum, make chords, change the octave, reverse, or play it twice as fast or slow. It does not stop
