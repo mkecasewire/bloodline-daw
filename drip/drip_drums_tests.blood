@@ -133,3 +133,16 @@ test "every sound of Drums peaks near -12 dBFS at its home key" {
     }
     assert odd == ""
 }
+
+test "a single drum ends after its key, also with Sustain turned up" {
+    for sound in 444..480u32 {
+        let i = drums_with(sound)
+        assert i.set(catalog.DRIP_SUSTAIN, 1.0)
+        let key = home_key(sound)
+        let _ = i.press(key, key.to_f64(), 0.8, false)
+        let _ = drums_play(mut i, 0.1)
+        i.note_off(key)
+        let _ = drums_play(mut i, 20.0)
+        assert !i.active()
+    }
+}

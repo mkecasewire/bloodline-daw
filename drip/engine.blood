@@ -230,6 +230,9 @@ fn Engine.strike(mut e: Engine, kit: i32, note: i32, vel: f32, live: bool) {
     start_drum(mut e.drums[pick], kit, note, vel, live, e.clock)
 }
 
+// The longest that a struck drum rings by itself. Some never quite fall to nothing.
+const DRUM_SECONDS: f32 = 8.0
+
 fn Engine.stop(mut e: Engine, id: u64) {
     for v in mut e.voices {
         if v.active == 1 && v.held == 1 && v.key.id == id {
@@ -477,7 +480,7 @@ fn Engine.block(mut e: Engine, n: u64) -> Block {
         sixteenth: 15.0 / e.bpm(),
         lean: if e.tone < 0.0 { e.tone * 2.0 } else { e.tone * 0.7 },
         quick: std.f32.exp2(std.f32.min(e.attack, 0.0) * 5.0),
-        whole: if e.rings { 1000.0 } else { e.gesture * gesture_time(p) },
+        whole: if e.rings { DRUM_SECONDS } else { e.gesture * gesture_time(p) },
         fourth: p[P_NOISE],
     }
 }
