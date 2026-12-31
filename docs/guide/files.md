@@ -60,6 +60,8 @@ Many recorders and studio programs write a time into their WAV files. If new fil
 WAV and AIFF files work in every browser. The browser decodes the rest: MP3 and FLAC work in Chromium. If it cannot
 read a file, try saving a mono or stereo WAV in the program that made it.
 
+To turn many files into another format without a song, use [Convert files…](app). [Export](export.md) says how, and what a new file can keep.
+
 ## Write music for a video
 
 Drop one video on the arrangement. It opens in a small window and keeps step with the song when you play, jump or
