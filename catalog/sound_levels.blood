@@ -26,6 +26,7 @@ pub fn level_setting(kind: u32) -> Option<u32> {
         SIX => SIX_LEVEL
         VECTOR => VECTOR_LEVEL
         KICK => KICK_LEVEL
+        PIANOFORTE => PF_LEVEL
         STRINGS | GRANULAR => named_level(kind)?
         _ => return .None
     })
@@ -161,6 +162,10 @@ pub fn sound_trim(kind: u32, index: u32) -> f64 {
             3.2, 5.2, 5.2, 3.8, 2.8, 4.4, 3.5, 2.1, 0.3, 9.7, 0.5, 3.9, 7.0, 6.8, 7.5, 8.0, 3.6, 2.3, 9.0, 1.2,
             5.3, 3.4,
         ], index)
+        // Piano
+        129 => in_list([
+            -4.6, -3.5, -2.0, -2.7, -4.8, -2.7, -0.1, -7.4, -2.7, -3.3, -1.7, -2.4, -2.5, 0.7, -4.0, -5.2, -4.1, -6.1,
+        ], index)
         // Kick maker
         127 => in_list([
             -9.3, -9.8, -9.6, -0.4, -8.8, -10.0, -9.0, -8.4, -9.8, -9.8, -8.9, -9.7, 3.4, -9.0, -0.7, -9.8, -10.5, 0.8,
@@ -205,7 +210,7 @@ pub fn stand_in_params(kind: u32) -> Vec<f64> {
     let out = [p.default for p in params(kind)]
     let trim: f64 = match kind {
         FM => -7.5, WAVETABLE => 3.7, ORGAN => -10.7, PIANO => -6.4, GRANULAR => -1.6, ACID => 1.6, CHOIR => 3.1, WINDS => -5.9, ADDITIVE => -1.6
-        TRANSITIONS => 3.7, STRUCK => -1.4, DRONE => 4.2, PHASEBEND => 3.5, REEDBOX => 4.2, VECTOR => 3.7
+        TRANSITIONS => 3.7, STRUCK => -1.4, DRONE => 4.2, PHASEBEND => 3.5, REEDBOX => 4.2, VECTOR => 3.7, PIANOFORTE => -3.5
         _ => 0.0
     }
     let i = level_setting(kind) ?? named_level(kind) ?? return out

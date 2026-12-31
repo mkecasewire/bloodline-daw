@@ -124,9 +124,16 @@ function rangePlan(plan, endSec, endFrame, rate) {
   return { plan: placeLanes(out, (what, index) => (what === CLIP_LINE ? places.get(index) : index)), tailFrames: Math.max(0, tailEndFrame - endFrame) }
 }
 
+/** The options of `renderMix` for a whole song that has to end as its export does. `settings` are those of `app_export_settings`. */
+export const songSpan = ({ clips_end_s: clips, silent_s: silent }) =>
+  silent > 0 ? { endSec: silent, ringOut: false } : clips > 0 ? { leastSec: clips } : {}
+
+/** How much a file is turned down so that a mix with this peak does not clip, in dB, at most 0. */
+export const turnedDown = (peak = 0) => -20 * Math.log10(Math.max(1, peak))
+
 /**
  * Renders a whole arrangement (letting effects ring out) or a chosen range. The engine must already hold its samples.
- * What rings out goes on to the last sound, but at least to second `leastSec`.
+ * What rings out goes on to the last sound over `silence`, but at least to second `leastSec`.
  * Calling `renderMix(engine, plan, rate)` with no options matches whole-song export bit for bit.
  */
 export async function renderMix(engine, plan, rate, options = {}) {
@@ -136,6 +143,7 @@ export async function renderMix(engine, plan, rate, options = {}) {
     endSec = songEnd,
     leastSec = endSec,
     ringOut = options.endSec === undefined && !options.foldTail,
+    silence = SILENCE,
     foldTail = false,
     maxFrames = MAX_WAV24_FRAMES,
     onProgress,
@@ -183,7 +191,7 @@ export async function renderMix(engine, plan, rate, options = {}) {
       for (let i = 0; i < kept; i++) {
         const level = Math.abs(data[i])
         peak = Math.max(peak, level)
-        if (ringOut && level > SILENCE) end = Math.max(end, length + i + 1)
+        if (ringOut && level > silence) end = Math.max(end, length + i + 1)
       }
     }
     blocks.push(block)
@@ -802,10 +810,14 @@ export function loadExportPrefs(storage = globalThis.localStorage) {
   }
 }
 
-/** Saves export dialog settings JSON to browser storage, ignoring quota or privacy-mode errors. */
+/**
+ * Saves export dialog settings JSON to browser storage, ignoring quota or privacy-mode errors. The words of the song may be
+ * long, and like the sheet of its details they are not a choice to remember.
+ */
 export function saveExportPrefs(json, storage = globalThis.localStorage) {
   try {
-    storage?.setItem?.(PREFS_KEY, typeof json === 'string' ? json : new TextDecoder().decode(json))
+    const settings = JSON.parse(typeof json === 'string' ? json : new TextDecoder().decode(json))
+    storage?.setItem?.(PREFS_KEY, JSON.stringify({ ...settings, lyrics: undefined, sheet: undefined }))
     return true
   } catch {
     return false
@@ -838,12 +850,16 @@ function pieceOf({ blocks, peak }, from, to) {
 /** The details of one file: those of the song, and for a part its name, its place in the row and its own tempo. */
 export function tagsOf(settings, picture, piece, track, tracks) {
   const song = settings.title?.trim() || (settings.name === 'Untitled' ? '' : settings.name)
+  const whole = !piece && (settings.range ?? 'song') === 'song'
   return {
-    ...(!piece && settings.episode && { episode: settings.episode }),
-    ...(!piece && (settings.range ?? 'song') === 'song' && settings.parts?.length && { chapters: settings.parts }),
+    ...(!piece && (settings.episode ? { episode: settings.episode } : settings.number && { track: settings.number })),
+    // An ISRC stands for one recording of the whole song.
+    ...(whole && !settings.film && { isrc: settings.isrc, lyrics: settings.lyrics }),
+    composer: settings.composer, lyricist: settings.lyricist, genre: settings.genre, language: settings.language,
+    copyright: settings.copyright, explicit: settings.explicit,
+    ...(whole && settings.parts?.length && { chapters: settings.parts }),
     title: piece ? (song ? `${song} - ${piece.name}` : piece.name) : song,
     artist: settings.artist, album: settings.album || (piece && song), year: settings.year, key: settings.key,
-    composer: settings.composer, isrc: settings.isrc,
     bpm: piece ? piece.bpm : settings.bpm, picture, ...(piece && { track, tracks }),
   }
 }

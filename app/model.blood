@@ -561,12 +561,15 @@ pub enum Msg {
     UseMotion { motion: u32 }
     /// The interface language code for `app_language` (0 English, 1 German, 2 Spanish, 6 Dutch).
     UseLanguage { lang: u32 }
+    /// How notes are called: see `NoteNames.code`.
+    UseNotes { code: u32 }
     /// Sends the sound to a device of the list, counted from 1; 0 is the computer's own choice.
     UseOutput { place: u32 }
     AllowOutputs
     KeepStorage
     FolderCopies { action: CopiesAction }
     SettingsFile { bring: bool }
+    SettingsBack
     /// Starts the companion app, which has told Windows where it is.
     StartCompanion
     /// Opens the page to download the companion app from.
@@ -1120,6 +1123,8 @@ pub fn Model.reset_view(mut m: Model) {
     m.launch = Launcher { open: m.launch.open, start: m.launch.start, grid: Grid { touch: m.launch.grid.touch }, playing: m.launch.playing.clone(), tempo: m.launch.tempo }
     m.chords = ChordLine { shown: !m.song.chords().is_empty() }
     m.lyrics = LyricsView.of(m.song)
+    m.export_ui.words = false
+    m.fill_details()
     m.to_do = ToDoView {}
     m.picked.clear()
     m.range = .None

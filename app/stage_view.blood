@@ -79,11 +79,11 @@ fn Model.stage_at(m: Model, at: f64, looped: bool) -> StageNow {
         if p.markers.is_empty() { next = "" }
     }
     let left = std.f64.max(0.0, std.f64.ceil(m.bars().bars(to) - m.bars().bars(at) - 0.001))
-    let chord = if m.song.chord_at(at) is .Some(c) { c.text() } else { "" }
+    let chord = if m.song.chord_at(at) is .Some(c) { m.chord_text(c) } else { "" }
     let chord_next = ""
-    for c in m.song.chords() { if c.beat > at + 0.001 && !(round && c.beat >= end - 0.001) { chord_next = c.text(); break } }
+    for c in m.song.chords() { if c.beat > at + 0.001 && !(round && c.beat >= end - 0.001) { chord_next = m.chord_text(c); break } }
     if round && chord_next.is_empty() {
-        for c in m.song.chords() { if c.end() > from + 0.001 && c.beat < end { chord_next = c.text(); break } }
+        for c in m.song.chords() { if c.end() > from + 0.001 && c.beat < end { chord_next = m.chord_text(c); break } }
     }
     StageNow { part, next, bars: left.to_u64(), chord, chord_next }
 }
