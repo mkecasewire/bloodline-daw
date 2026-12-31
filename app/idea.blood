@@ -217,6 +217,7 @@ priv fn draw_catching(mut v: ui.View<Msg>, m: Model, w: f64, h: f64) {
     v.stack("level", ui.Box { h: px(24.0) }) { mut v =>
         block(mut v, 0.0, 18.0, w, 6.0, rgb(TROUGH))
         if !m.rec.armed.is_empty() { block(mut v, 0.0, 18.0, w * std.f64.min(1.0, level_at(m.rec.armed[0].level)), 6.0, rgb(SIGNAL)) }
+        block(mut v, std.f64.round(w * UNITY), 16.0, 1.0, 8.0, rgb(TEXT))
         write(mut v, text, 0.0, 0.0, w, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
     }
     let tall = h - 24.0 - GAP

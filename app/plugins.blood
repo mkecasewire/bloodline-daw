@@ -50,6 +50,7 @@ pub enum PluginMsg {
     Turn { forward: bool }
     Add { id: str }
     Window { device: u32 }
+    SaveFile { device: u32 }
     Outputs { device: u32 }
     Separate { device: u32, pair: u32 }
     Resolve { device: u32 }
@@ -162,6 +163,7 @@ pub fn Model.on_plugin(mut m: Model, move msg: PluginMsg, mut cmds: ui.Cmds<Msg>
             }
         }
         .Window { device } => m.ask(PLUGIN_WINDOW, device.to_f64())
+        .SaveFile { device } => m.ask(PLUGIN_PRESET, -device.to_f64())
         .Outputs { device } => {
             let names = m.vst.outputs.get(device) ?? []
             if names.len() < 2 {

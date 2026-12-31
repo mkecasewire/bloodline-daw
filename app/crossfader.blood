@@ -224,7 +224,7 @@ priv fn draw_fade_slider(mut v: ui.View<Msg>, m: Model, place: f64, w: f64) {
         let x = std.f64.clamp(std.f64.round(w * place) - 8.0, 0.0, w - 17.0)
         block(mut v, x, 3.0, 17.0, 24.0, rgb(TEXT))
         block(mut v, x + 1.0, 4.0, 15.0, 22.0, rgb(FIELD))
-        block(mut v, x + 7.0, 5.0, 3.0, 20.0, rgb(m.control_ink(.Some(session.crossfader()), TEXT)))
+        moved_bar(mut v, x + 7.0, 5.0, 3.0, 20.0, m.control_ink(.Some(session.crossfader()), TEXT))
         knob_input(mut v, m, .Crossfader, "Crossfader", fade_text(place), .Knob { knob: .Crossfader })
     }
 }

@@ -1,4 +1,5 @@
 // The renderer runs in the export worker. Only player() travels with the song.
+import { showOmissions } from './listen-first.js'
 const bitrate = 128000
 const limit = 200
 const width = 960
@@ -399,7 +400,7 @@ export function readNotes(text, seconds) {
 // The list of this window for each song. The notes also go into the song, where nothing but To do changes.
 const bySong = new Map()
 
-export function openListening(info, song, start, stop, jump, keep) {
+export function openListening(info, song, start, stop, jump, keep, omissions) {
   const panel = document.createElement('dialog')
   panel.id = 'listening-page'
   panel.setAttribute('aria-labelledby', 'listening-title')
@@ -429,6 +430,7 @@ export function openListening(info, song, start, stop, jump, keep) {
     <label hidden><input type="checkbox"> Include a volume slider for each group</label>
     <label class="credits" hidden><input type="checkbox"> Show names, what they did and copyright</label>
     <label class="credits lyrics" hidden><input type="checkbox" checked> Show the lyrics while they are sung</label>
+    <div class="omissions"></div>
     <p class="hint" hidden></p>
     <footer><span class="size"></span><button class="save">Save HTML</button></footer>
     <section>
@@ -440,6 +442,7 @@ export function openListening(info, song, start, stop, jump, keep) {
   const get = selector => panel.querySelector(selector)
   const save = get('.save')
   const groups = get('input')
+  const include = showOmissions(get('.omissions'), omissions)
   const names = get('.credits input')
   const lyrics = get('.lyrics input')
   const status = get('[role=status]')
@@ -467,17 +470,17 @@ export function openListening(info, song, start, stop, jump, keep) {
   let running = false
   save.onclick = async () => {
     if (running) return stop()
-    running = groups.disabled = names.disabled = lyrics.disabled = true
+    running = include.disabled = groups.disabled = names.disabled = lyrics.disabled = true
     save.textContent = 'Stop'
     status.textContent = 'Preparing…'
     try {
-      const bytes = await start({ name: info.name, format, bitrate, listening: { ...info, groups: chosen(), credits: names.checked ? info.credits : null, lines: lyrics.checked ? info.lines : [] } },
+      const bytes = await start({ include_marked: include.checked, name: info.name, format, bitrate, listening: { ...info, groups: chosen(), credits: names.checked ? info.credits : null, lines: lyrics.checked ? info.lines : [] } },
         (p, stage) => { status.textContent = `${stage} ${Math.round(p * 100)}%` })
       status.textContent = `Saved ${(bytes / 1e6).toFixed(2)} MB. Send the HTML file to your listeners.`
     } catch (error) {
       status.textContent = error.name === 'AbortError' ? 'Stopped.' : error.message
     } finally {
-      running = groups.disabled = names.disabled = lyrics.disabled = false
+      running = include.disabled = groups.disabled = names.disabled = lyrics.disabled = false
       save.textContent = 'Save HTML'
     }
   }

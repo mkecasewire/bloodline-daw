@@ -295,6 +295,14 @@ void run_main () {
 }
 void stop_main () { PostMessageW (messages, WM_QUIT, 0, 0); }
 
+struct WindowsBell : Bell {
+	HANDLE event {CreateEventW (nullptr, FALSE, FALSE, nullptr)};
+	~WindowsBell () override { CloseHandle (event); }
+	void ring () override { SetEvent (event); }
+	void wait (int milliseconds) override { WaitForSingleObject (event, static_cast<DWORD> (milliseconds)); }
+};
+std::unique_ptr<Bell> Bell::make () { return std::make_unique<WindowsBell> (); }
+
 void prepare_sound_thread () {
 	_mm_setcsr (_mm_getcsr () | 0x8040);
 	SetThreadPriority (GetCurrentThread (), THREAD_PRIORITY_ABOVE_NORMAL);
