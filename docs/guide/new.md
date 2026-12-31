@@ -8,6 +8,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 
 ## 31 December 2026
 
+- **Keep wide bends from Live and REAPER.** A bend of an octave now stays an octave when you import a set or a project, and so do bends of single
+  notes. They also go to REAPER and Ableton Live when you save for those. Read more in [Ableton Live sets](ableton.md).
 - **Use your VST3 plugins on a Mac or on Linux.** The Bloodline Companion can now be downloaded for macOS 11 or newer and for Ubuntu, Fedora and Arch
   too, and finds the plugins made for that system. Read how to open it the first time in [Plugins](plugins.md).
 - **Send single tracks as MP3 or FLAC.** Every track on its own now comes in all formats of the whole mix.

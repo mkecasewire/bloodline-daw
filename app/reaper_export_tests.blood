@@ -239,3 +239,26 @@ test "REAPER renders an instrument layer that plays only the source track's note
     let set = reaper.read(std.bytes.of_str(m.reaper_save_text()))?
     assert set.tracks.view_of().any({ t => t.name == "Instrument 2" && !t.mute && t.clips.len() == 1 && t.clips[0].dur == 2.0 })
 }
+
+test "bends of an octave go to REAPER and come back, of the wheel and of a single note" {
+    let m = Model.new(1280.0, 800.0)
+    let track = m.song.add_track("Lead") ?? 0
+    let curve = m.song.keep_curves(session.NoteCurves { bend: [session.Point { beat: 0.0, value: 0.0 }, session.Point { beat: 1.0, value: 12.0 }] }) ?? 0
+    let list = [notes.Note { start: 0.0, length: 2.0, pitch: 60 }, notes.Note { start: 0.0, length: 2.0, pitch: 64, curve }]
+    let clip = m.song.add_note_clip(track, "Riff", 4.0, 4.0, list) ?? 0
+    assert m.song.set_bend_range(track, 12)
+    assert m.song.set_clip_wheels(clip, session.Wheels { bend: [session.Point { beat: 0.0, value: 0.0 }, session.Point { beat: 2.0, value: 1.0 }] })
+    let (_, text) = saved(mut m)
+    let n = Model.new(1280.0, 800.0)
+    assert n.open_reaper("Back", std.bytes.of_str(text))
+    n.on_import()
+    assert n.build_reaper([])
+    let p = n.song.project()
+    let c = p.clips[0].clone()
+    assert n.song.bend_range(p.tracks[0].id) == 12
+    let bend = n.song.placed_wheels(c).bend
+    assert (session.Lane { target: 0, param: 0, points: bend.clone() }.value_at(5.0) - 0.5).abs() < 0.02 && (bend[bend.len() - 1].value - 1.0).abs() < 0.001
+    let back = n.song.clip_notes(c.id) ?? []
+    assert back.len() == 2 && [n.song.curves_of(x).is_some() for x in back] == [false, true]
+    assert n.song.curves_of(back[1]) is .Some(x) && (x.bend[x.bend.len() - 1].value - 12.0).abs() < 0.02 && (x.bend[x.bend.len() - 1].beat - 1.0).abs() < 0.05
+}

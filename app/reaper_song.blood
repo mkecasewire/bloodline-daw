@@ -41,6 +41,11 @@ struct Conversion {
     events: u64 = 0
     full: u64 = 0
     no_pad: u64 = 0
+    // Messages that made curves of single notes, and the notes that found no room for theirs.
+    finger_messages: u64 = 0
+    rigid: u64 = 0
+    // How far the wheels of the track being made go, as its items say.
+    said: f64 = 0.0
     plugins: u32 = 0
     changed: Vec<str> = []
     left_out: Vec<str> = []
@@ -273,7 +278,10 @@ fn Conversion.track(mut c: Conversion, project: reaper.Set, i: u64, vst: Vst) {
     if track_at(c.set.tracks, spot.own) is .Some(row) {
         let clips = c.audio(t.clips, spot.own.to_u32() + 1)
         let parts: Vec<ableton.NoteClip> = []
+        c.said = 0.0
         for p in t.parts { if c.part(project.scores[p.score], p) is .Some(x) { parts.push(move x) } }
+        own.bend = .Some(ITEM_REACH)
+        own.said = .Some(c.said)
         if !parts.is_empty() { c.instrument(mut own, t, project.scores, vst) }
         // Bends of a lane end where the pan of items works on it too.
         if !clips.1.is_empty() { c.set.tracks[row].strip.position = unbent(c.set.tracks[row].strip.position) }
@@ -466,23 +474,39 @@ fn Conversion.part(mut c: Conversion, s: reaper.Score, p: reaper.Part) -> Option
     offset = std.f64.max(offset, 0.0)
     let around = loops && offset + own > s.length + NEAR
     let (first, last) = if around { (0.0f64, s.length) } else { (offset, offset + own) }
+    let hands = hands_of(s)
+    c.said = std.f64.max(c.said, hands.said)
     let list: Vec<ableton.NoteEvent> = []
+    let fingers: Vec<ableton.Finger> = []
     for n in s.notes {
         if n.start < first - NEAR || n.start >= last - NEAR { continue }
         c.events += 1
         if c.events > MAX_EVENTS { break }
+        let finger: u32 = 0
+        if c.finger(hands, n, p.rate) is .Some(x) { fingers.push(move x); finger = fingers.len().to_u32() }
         // A note never sounds beyond its item.
         list.push(ableton.NoteEvent {
-            start: n.start / p.rate, length: std.f64.min(n.length, last - n.start) / p.rate, key: n.key.to_f64(), velocity: n.velocity.to_f64(), release: 64.0, chance: 1.0, off: n.off
+            start: n.start / p.rate, length: std.f64.min(n.length, last - n.start) / p.rate, key: n.key.to_f64(), velocity: n.velocity.to_f64(), release: 64.0, chance: 1.0, off: n.off, finger
         })
     }
     if c.events > MAX_EVENTS { c.full += 1; return .None }
     let envelopes: Vec<ableton.Envelope> = []
     let others = false
+    // How many bends of each channel came.
+    let bent = Vec.filled(16, 0u64)
     for x in s.controls {
+        let k = (x.channel & 15).to_u64()
+        // Those of a finger are with its notes.
+        if hands.alone[k] && (x.number == reaper.BEND || x.number == reaper.PRESSURE || x.number == BRIGHTNESS.to_u32()) { continue }
+        let value = x.value
+        if x.number == reaper.BEND {
+            value = hands.bends[k][bent[k]].value / ITEM_REACH
+            value *= if value > 0.0 { 8191.0 } else { 8192.0 }
+            bent[k] += 1
+        }
         // The numbers that the import from Live has for these: two more than those of MIDI, after the wheel and the pressure.
         let target = if x.number == reaper.BEND { BEND_WHEEL } else if x.number == reaper.PRESSURE { KEY_PRESSURE } else if x.number == 1 { MODULATION_WHEEL } else if x.number == 64 { SUSTAIN_PEDAL } else {
-            if x.number != reaper.PROGRAM { others = true }
+            if x.number != reaper.PROGRAM && !(x.number < 128 && is_kept(x.number.to_u8())) { others = true }
             continue
         }
         if x.at >= last { continue }
@@ -493,11 +517,11 @@ fn Conversion.part(mut c: Conversion, s: reaper.Score, p: reaper.Part) -> Option
         let n = envelopes[k].points.len()
         // It holds until it changes.
         envelopes[k].points.push(ableton.Point { time: x.at / p.rate, value: envelopes[k].points[n - 1].value })
-        envelopes[k].points.push(ableton.Point { time: x.at / p.rate, value: x.value })
+        envelopes[k].points.push(ableton.Point { time: x.at / p.rate, value })
     }
     if others { c.controls += 1 }
     .Some(ableton.NoteClip {
-        name: p.name.clone(), colour: if p.colour >= 0x1000000 { .Some(reaper_colour(p.colour, 0)) } else { .None }, off: p.mute, notes: list, envelopes
+        name: p.name.clone(), colour: if p.colour >= 0x1000000 { .Some(reaper_colour(p.colour, 0)) } else { .None }, off: p.mute, notes: list, envelopes, fingers
         place: ableton.Place { start: p.start + early, length: p.length - early, offset: offset / p.rate, loop_on: around, loop_start: 0.0, loop_end: s.length / p.rate }
     })
 }
@@ -512,6 +536,7 @@ fn Conversion.tell(mut c: Conversion, project: reaper.Set) {
     if c.mono > 0 { c.left_out.push("The choice of channels of ${ableton.count(c.mono, "item")}. All channels play.") }
     if c.muted > 0 { c.changed.push("${ableton.count(c.muted, "muted item")}: imported with zero gain.") }
     if c.controls > 0 { c.left_out.push("Controllers in ${ableton.count(c.controls, "MIDI item")} other than bend, modulation, pressure and the pedal.") }
+    if c.rigid > 0 { c.left_out.push("The bends of ${ableton.count(c.rigid, "single note")}, because the project is full.") }
     if c.full > 0 { c.left_out.push("${ableton.count(c.full, "MIDI item")}, because the project has too many notes.") }
     if c.no_pad > 0 { c.left_out.push("${ableton.count(c.no_pad, "note")} on keys that our drum machine has no drum for.") }
     let moves = project.tracks.view_of().any({ t => !t.moves.volume.is_empty() || t.sends.view_of().any({ x => !x.moves.volume.is_empty() }) })

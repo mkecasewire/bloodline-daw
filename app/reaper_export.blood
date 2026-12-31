@@ -313,8 +313,7 @@ priv fn Model.reaper_item(m: Model, c: session.Clip, end: f64, into: (f64, f64, 
     let dur = std.f64.max(session.MIN_CLIP_S, bpm.between(c.start, end))
     if m.song.holds_notes(c) {
         let wheels = m.song.placed_wheels(c)
-        let notes = [reaper.OutNote { start: n.start - c.start, length: n.length, key: std.num.clamp(n.pitch, 0, 127).to_u32(), velocity: n.velocity } for n in m.song.placed_notes(c) if n.start < end]
-        let part = reaper.OutPart { length: end - c.start, notes, bend: placed_from(wheels.bend, c.start), modulation: placed_from(wheels.modulation, c.start), pressure: placed_from(wheels.pressure, c.start) }
+        let part = part_for_reaper(m.song, c, end, placed_from(wheels.bend, c.start), placed_from(wheels.modulation, c.start), placed_from(wheels.pressure, c.start))
         return reaper.OutItem { name: c.name.clone(), start, dur, colour, holds: .Midi { part } }
     }
     let rate = c.speed(bpm)

@@ -5,6 +5,7 @@ import { gunzipSync } from 'node:zlib'
 import { abletonArchive, liveXml } from './ableton-export.js'
 import { indexDawproject, readDawprojectEntry } from './dawproject-import.js'
 import { liveStems } from './stems.js'
+import { instantiate, lend, pull } from './wasm.js'
 
 const track = { id: 1, name: 'A & B', colour: 7, gain: 0.75, pan: -0.5, group: 4,
   sends: [{ id: 6, to: 3, gain: 0.3 }], lanes: [
@@ -82,4 +83,33 @@ test('the optional sound uses an isolated track from the real engine', async () 
   const { blob, frames } = await render(1)
   assert.equal(frames, 4800)
   assert.ok(new DataView(await blob.arrayBuffer()).getFloat32(400, true) > 0)
+})
+
+test('an octave of the wheel and of a single note is in the notes of the set, and comes back', async () => {
+  // The wheel goes up by 12 semitones in two beats, then stays. The third note goes down by 6 from its middle on.
+  const list = { id: 2, notes: [0, 2, 60, 1, 0, 2, 1, 62, 1, 0, 3, 1, 64, 1, 0], bend: [0, 0, 2, 1], curves: [2, 3, 0, 0, 0, 0, 0.5, 0, 0.5, -6] }
+  const project = { ...saved.project, bpm: 120, tracks: [{ id: 2, name: 'Bass', gain: 1, bend_range: 12 }], clips: [{ track: 2, name: 'Notes', sample: 2, tempo: 60, start: 0, offset: 0, dur: 4, gain: 1 }] }
+  const xml = liveXml({ ...saved, project, notes: [list] }, new Map())
+  const events = [...xml.matchAll(/<PerNoteEventList [^>]*NoteId="(\d+)" CC="-2">(.*?)<\/PerNoteEventList>/g)]
+  assert.deepEqual(events.map(([, , x]) => [...x.matchAll(/TimeOffset="(.*?)" Value="(.*?)"/g)].map((m) => [+m[1], +m[2]])),
+    [[[0, 0], [2, 2048]], [[0, 2048], [1, 2048]], [[0, 2048], [0.5, 2048], [0.5, 1024], [1, 1024]]])
+  for (const [, id] of events) assert.equal(xml.match(new RegExp(`<MidiNoteEvent [^>]*NoteId="${id}"`, 'g')).length, 1)
+
+  const x = await instantiate(await WebAssembly.compile(await readFile(new URL('../dist/app.wasm', import.meta.url))))
+  const h = x.open_surface(1280, 800, 0)
+  const encode = (s) => new TextEncoder().encode(s)
+  assert(lend(x, [encode('Set'), encode(xml)], (...slices) => x.app_live_open(h, ...slices)))
+  assert(lend(x, [new Uint32Array(0)], (ptr, n) => x.app_live_build(h, ptr, n)))
+  const back = JSON.parse(new TextDecoder().decode(pull(x, Uint8Array, (ptr, n) => x.app_save(h, ptr, n))))
+  assert.deepEqual(back.notes[0].curves, [0, 2, 0, 0, 0, 0, 2, 12, 1, 2, 0, 0, 0, 12, 1, 12, 2, 4, 0, 0, 0, 12, 0.5, 12, 0.5, 6, 1, 6])
+})
+
+test('a wheel with a bent line keeps its course in a set', () => {
+  const list = { id: 2, notes: [0, 1, 60, 1, 0], bend: [0, 0, 1, 1], bows: [0, 0, 0.25] }
+  const project = { ...saved.project, clips: [{ ...clip, track: 2, sample: 2, tempo: 60 }] }
+  const xml = liveXml({ ...saved, project, notes: [list] }, new Map())
+  const values = [...xml.matchAll(/<PerNoteEvent TimeOffset="(.*?)" Value="(.*?)"/g)].map((m) => +m[2])
+  // Two semitones are 341, and half way it has gone 1 / (e^1.5 + 1) of that.
+  assert.equal(values.at(-1), 341)
+  assert.equal(values[4], Math.round(8192 / 24 / (Math.exp(1.5) + 1)))
 })

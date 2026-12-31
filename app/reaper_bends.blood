@@ -1,0 +1,83 @@
+/// How far bends go in the MIDI items of a REAPER project, and notes that bend on their own there, in the form of MPE. An item can have all
+/// sixteen channels.
+namespace app;
+
+// How far the wheel of a track from REAPER goes in what the import from Live gets: further than any message can ask for.
+priv const ITEM_REACH: f64 = 129.0
+// Most messages that the curves of single notes are made from, in all items.
+priv const MAX_FINGER_MESSAGES: u64 = 1000000
+
+// How far the wheel bends in a MIDI item that moves it, as far as the item says.
+priv fn said_range(channels: [midi.Track], alone: [bool]) -> f64 {
+    let most = BEND_RANGE
+    for i in 0..channels.len { if !alone[i] && !channels[i].bends.is_empty() && parameter(channels[i], 0) is .Some(x) { most = std.f64.max(most, x.to_f64()) } }
+    most
+}
+
+// What the channels of a MIDI item do. A channel that is `alone` belongs to one finger.
+priv struct Hands { alone: Vec<bool>, said: f64, bends: Vec<Vec<session.Point>>, brightness: Vec<Vec<session.Point>>, pressure: Vec<Vec<session.Point>> }
+
+priv fn hands_of(s: reaper.Score) -> Hands {
+    let channels = [midi.Track { channel: i.to_u8() } for i in 0..16u32]
+    for x in s.controls {
+        let k = (x.channel & 15).to_u64()
+        if x.number == reaper.BEND { channels[k].bends.push(midi.Bend { beat: x.at, value: std.f64.clamp(x.value + 8192.0, 0.0, 16383.0).to_u16() }) }
+        else if x.number == reaper.PRESSURE { channels[k].pressures.push(midi.Pressure { beat: x.at, value: seven_bits(x.value) }) }
+        else if x.number < 128 { channels[k].controls.push(midi.Control { beat: x.at, number: x.number.to_u8(), value: seven_bits(x.value) }) }
+    }
+    let alone = [in_zone(channels[0], i.to_u8()) || in_zone(channels[15], i.to_u8()) for i in 0..16u32]
+    if !alone.contains(true) {
+        // A recording can lack the announcement. Then several channels bend, and none of their notes are on the first.
+        let used = Vec.filled(16, false)
+        for n in s.notes { used[(n.channel & 15).to_u64()] = true }
+        if !used[0] && [i for i in 1..16u64 if used[i] && !channels[i].bends.is_empty()].len() > 1 { alone = [i > 0 for i in 0..16u64] }
+    }
+    // One finger can say it for all.
+    let range = FINGER_RANGE
+    for i in 0..16u64 { if alone[i] && parameter(channels[i], 0) is .Some(x) { range = x.to_f64(); break } }
+    let hands = Hands { said: said_range(channels, alone), alone, bends: [], brightness: [], pressure: [] }
+    for i in 0..16u64 {
+        hands.bends.push(bend_moves(channels[i], if hands.alone[i] { range } else { BEND_RANGE }))
+        hands.brightness.push(if hands.alone[i] { brightness_moves(channels[i]) } else { [] })
+        hands.pressure.push(if hands.alone[i] { pressure_moves(channels[i]) } else { [] })
+    }
+    hands
+}
+
+priv fn seven_bits(x: f64) -> u8 { std.f64.clamp(x, 0.0, 127.0).to_u8() }
+
+// What a note of an item does on its own, with `rate` beats of the item in one of the song. `.None` for nothing.
+fn Conversion.finger(mut c: Conversion, h: Hands, n: reaper.Note, rate: f64) -> Option<ableton.Finger> {
+    let k = (n.channel & 15).to_u64()
+    if !h.alone[k] { return .None }
+    let end = n.start + n.length
+    let count = moves_between(h.bends[k], n.start, end) + moves_between(h.brightness[k], n.start, end) + moves_between(h.pressure[k], n.start, end)
+    if count > MAX_FINGER_MESSAGES - c.finger_messages { c.rigid += 1; return .None }
+    c.finger_messages += count
+    let x = session.finger_curves(moves_within(h.bends[k], n.start, end), moves_within(h.brightness[k], n.start, end), moves_within(h.pressure[k], n.start, end))
+    if x.is_empty() { return .None }
+    .Some(ableton.Finger { bend: slower(x.bend, rate, session.MAX_NOTE_BEND), brightness: slower(x.brightness, rate, 1.0), pressure: slower(x.pressure, rate, 1.0) })
+}
+
+priv fn moves_between(xs: [session.Point], from: f64, to: f64) -> u64 { std.slice.partition_point(xs) { x => x.beat < to } - std.slice.partition_point(xs) { x => x.beat <= from && x.beat < to } }
+
+priv fn slower(xs: [session.Point], rate: f64, most: f64) -> Vec<ableton.Point> { [ableton.Point { time: x.beat / rate, value: std.f64.clamp(x.value / most, -1.0, 1.0) } for x in xs] }
+
+// The notes and wheels of a clip on this track for REAPER, whose places count from beat `start`. Notes that bend on their own get channels of
+// their own.
+priv fn part_for_reaper(s: session.Session, c: session.Clip, end: f64, move bend: Vec<reaper.OutPoint>, move modulation: Vec<reaper.OutPoint>, move pressure: Vec<reaper.OutPoint>) -> reaper.OutPart {
+    let placed = [n for n in s.placed_notes(c) if n.start < end]
+    let part = reaper.OutPart { length: end - c.start, bend, modulation, pressure, range: s.bend_range(c.track) }
+    if !placed.view_of().any({ n => s.curves_of(n).is_some() }) {
+        part.notes = [reaper.OutNote { start: n.start - c.start, length: n.length, key: std.num.clamp(n.pitch, 0, 127).to_u32(), velocity: n.velocity } for n in placed]
+        return part
+    }
+    let whole = midi.Track { channel: 0, notes: [midi.Note { start: n.start - c.start, length: n.length, pitch: std.num.clamp(n.pitch, 0, 127).to_u8(), velocity: std.f64.round(std.f64.clamp(n.velocity * 127.0, 1.0, 127.0)).to_u8(), mark: n.curve } for n in placed] }
+    for t in spread_track(s, whole) {
+        for n in t.notes { part.notes.push(reaper.OutNote { start: n.start, length: n.length, key: n.pitch.to_u32(), velocity: n.velocity.to_f64() / 127.0, channel: t.channel }) }
+        for x in t.controls { part.others.push(reaper.Control { at: x.beat, channel: t.channel, number: x.number.to_u32(), value: x.value.to_f64() }) }
+        for x in t.bends { part.others.push(reaper.Control { at: x.beat, channel: t.channel, number: reaper.BEND, value: x.value.to_f64() - 8192.0 }) }
+        for x in t.pressures { part.others.push(reaper.Control { at: x.beat, channel: t.channel, number: reaper.PRESSURE, value: x.value.to_f64() }) }
+    }
+    part
+}
