@@ -1,0 +1,353 @@
+/// Turns samples into the frames of an MP3 file, a granule of 576 samples at a time.
+namespace mp3
+
+/// The samples by which a decoder is late, and what this encoder adds before the music. Players that do not read the first frame
+/// take exactly these for granted.
+priv const DECODER_DELAY: u64 = 529
+priv const ENCODER_DELAY: u64 = 576
+
+/// The filters of both sides together are late by 1057 samples. This much silence makes that the sum of the two.
+priv const SILENCE: u64 = 48
+
+/// The longest reach back, and what a decoder must be able to keep: the lines of a frame of 320 kbit/s at 48 kHz.
+priv const MOST_BACK: u64 = 511
+priv const DECODER_BYTES: u64 = 960
+
+/// The samples that are kept: four granules, and what the window of the filters needs before them.
+priv const KEPT: u64 = 4 * GRANULE
+
+priv struct Side {
+    pcm: Vec<f32>
+    // Three granules of subbands.
+    slots: Vec<f32>
+    watch: Watch = Watch {}
+}
+
+// One granule, transformed but not yet coded.
+priv struct Analysed {
+    kind: u64
+    lines: [Vec<f32>; 2]
+    allowed: [Vec<f32>; 2]
+}
+
+/// Encodes audio that arrives in pieces.
+pub struct Encoder {
+    priv shape: Shape
+    priv long: Vec<u64>
+    priv short: Vec<u64>
+    priv filters: Filters
+    priv tools: Tools
+    priv layouts: [Layout; 2]
+    priv hear_long: Listener
+    priv hear_short: Listener
+    priv sides: Vec<Side>
+    // The samples of the granule that is not full yet.
+    priv held: u64
+    priv taken: u64 = 0
+    priv granules: u64 = 0
+    // Whether the last thirds of the granule before begin suddenly, and whether the two granules before are short.
+    priv sudden: [bool; 3] = [false; 3]
+    priv wants_short: [bool; 2] = [false; 2]
+    priv waiting: Vec<Analysed>
+    priv cut: u64
+    // Frames as they will be written. The free places among them are for lines that come later.
+    priv out: Vec<u8> = []
+    priv free: Vec<(u64, u64)> = []
+    priv ready: u64 = 0
+    priv frames: u64 = 0
+    priv bytes: u64 = 0
+    priv music: u16 = 0
+    priv spare: u64 = 0
+    priv need: f32 = 0.0
+    priv done: bool = false
+}
+
+/// An encoder for 44,100 or 48,000 Hz, one or two channels and 128, 192, 256 or 320 kbit/s.
+pub fn Encoder.new(rate: u64, channels: u64, kbps: u64) -> Option<Encoder> {
+    if (rate != 44100 && rate != 48000) || channels == 0 || channels > 2 { return .None }
+    if kbps != 128 && kbps != 192 && kbps != 256 && kbps != 320 { return .None }
+    let long = if rate == 48000 { LONG_48.to_vec() } else { LONG_44.to_vec() }
+    let short = if rate == 48000 { SHORT_48.to_vec() } else { SHORT_44.to_vec() }
+    // What lies above costs many bits and is hardly heard.
+    let cut_hz: u64 = match kbps / channels { 64 => 16000, 96 => 18000, 128 => 19000, _ => 20000 }
+    let hz = rate.to_f64()
+    .Some(Encoder {
+        shape: Shape { rate, channels, kbps }
+        filters: Filters.new()
+        tools: Tools.new()
+        layouts: [Layout.new(long, short, false), Layout.new(long, short, true)]
+        hear_long: Listener.new(1024, long, 576, hz)
+        hear_short: Listener.new(256, short, 192, hz)
+        long, short
+        sides: [Side { pcm: Vec.filled(512 + KEPT, 0.0), slots: Vec.filled(3 * GRANULE, 0.0) } for _i in 0..channels]
+        held: SILENCE
+        waiting: []
+        cut: cut_hz * 1152 / rate
+    })
+}
+
+/// Takes more samples. One channel leaves `right` empty. False if the lengths differ or the file is finished.
+pub fn Encoder.write(mut e: Encoder, left: [f32], right: [f32]) -> bool {
+    if e.done || right.len() != if e.shape.channels == 2 { left.len() } else { 0 } { return false }
+    let at: u64 = 0
+    while at < left.len() {
+        let n = std.num.min(GRANULE - e.held, left.len() - at)
+        for side in 0..e.shape.channels {
+            let from = if side == 0 { left[at..at + n] } else { right[at..at + n] }
+            let to = 512 + KEPT - GRANULE + e.held
+            for i in 0..n {
+                // What is no number would spoil everything after it.
+                e.sides[side].pcm[to + i] = if from[i].is_finite() { std.f32.clamp(from[i], -8.0, 8.0) } else { 0.0 }
+            }
+        }
+        at += n
+        e.held += n
+        e.taken += n
+        if e.held == GRANULE { e.granule() }
+    }
+    true
+}
+
+/// Encodes what is left. False if that was done before.
+pub fn Encoder.finish(mut e: Encoder) -> bool {
+    if e.done { return false }
+    let frames = (e.taken + ENCODER_DELAY + DECODER_DELAY + 1151) / 1152
+    // The part of the last granule that nothing was written to is still silent.
+    while e.frames < frames { e.granule() }
+    e.done = true
+    e.ready = e.out.len()
+    e.free.clear()
+    true
+}
+
+/// The number of bytes that are ready.
+pub fn Encoder.waiting(e: Encoder) -> u64 { e.ready }
+
+/// Moves what is ready to the front of `out`, which must have room for it.
+pub fn Encoder.take(mut e: Encoder, mut out: [u8]) -> u64 {
+    let n = e.ready
+    if n == 0 || out.len() < n { return n }
+    for i in 0..n { out[i] = e.out[i] }
+    e.music = check_sum(e.music, e.out.view_range(0, n))
+    e.bytes += n
+    e.out.drop_front(n)
+    for f in mut e.free { f.0 -= n; f.1 -= n }
+    e.ready = 0
+    n
+}
+
+/// The frame that goes before all others, once everything is finished and taken.
+pub fn Encoder.head(e: Encoder) -> Option<Vec<u8>> {
+    if !e.done || e.ready > 0 { return .None }
+    let after = e.frames * 1152 - ENCODER_DELAY - e.taken
+    .Some(e.shape.first_frame(e.frames, e.bytes, ENCODER_DELAY, after, e.cut * e.shape.rate / 1152, e.music))
+}
+
+// Takes the newest granule in and codes the one before it, whose windows depend on this one.
+priv fn Encoder.granule(mut e: Encoder) {
+    let sudden: [bool; 3] = [false; 3]
+    for side in mut e.sides {
+        side.slots.copy_within(0, GRANULE, 2 * GRANULE)
+        let from = 512 + KEPT - GRANULE
+        for slot in 0..SLOTS {
+            let row: [f32; 32] = [0.0; 32]
+            e.filters.split(side.pcm, from + BANDS * (slot + 1), mut row)
+            for band in 0..BANDS { side.slots[2 * GRANULE + BANDS * slot + band] = row[band] }
+        }
+        let watch = side.watch
+        let found = watch.look(side.slots[2 * GRANULE..3 * GRANULE])
+        side.watch = watch
+        for i in 0..3u64 { if found[i] { sudden[i] = true } }
+    }
+    // A long window reaches half a granule further on both sides than the short ones in its place.
+    let now = sudden[0] || sudden[1] || e.sudden[1] || e.sudden[2]
+    let kind = if e.wants_short[1] || (e.wants_short[0] && now) { SHORT } else if e.wants_short[0] { STOP } else if now { START } else { NORMAL }
+    e.sudden = sudden
+    e.wants_short = [kind == SHORT, now]
+    if e.granules > 0 { e.analyse(kind) }
+    e.granules += 1
+    for side in mut e.sides {
+        side.pcm.copy_within(0, GRANULE, 512 + KEPT - GRANULE)
+        for i in 512 + KEPT - GRANULE..512 + KEPT { side.pcm[i] = 0.0 }
+    }
+    e.held = 0
+    if e.waiting.len() == 2 { e.frame() }
+}
+
+priv fn Encoder.analyse(mut e: Encoder, kind: u64) {
+    let both = e.shape.channels == 2
+    let lines: [Vec<f32>; 2] = [Vec.filled(GRANULE, 0.0), Vec.filled(GRANULE, 0.0)]
+    let allowed: [Vec<f32>; 2] = [Vec.filled(39, 0.0), Vec.filled(39, 0.0)]
+    for i in 0..e.shape.channels {
+        e.filters.lines(e.sides[i].slots[0..2 * GRANULE], kind, e.short, mut lines[i])
+        if kind == SHORT {
+            for b in 0..13u64 {
+                let width = e.short[b + 1] - e.short[b]
+                for w in 0..3u64 {
+                    for k in 0..width { if e.short[b] + k >= e.cut / 3 { lines[i][3 * e.short[b] + w * width + k] = 0.0 } }
+                }
+            }
+        } else {
+            for k in e.cut..GRANULE { lines[i][k] = 0.0 }
+        }
+    }
+    // The middle of the long window lies 240 samples before the end of the first of the three granules that are kept.
+    let middle = 512 + KEPT - 2 * GRANULE - 240
+    let share: [[f32; 22]; 2] = [[1.0; 22], [1.0; 22]]
+    if kind == SHORT {
+        for w in 0..3u64 {
+            let from = middle + 192 * w - 192 - 128
+            let right = if both { 1u64 } else { 0u64 }
+            let (a, b) = ([1.0f32; 22], [1.0f32; 22])
+            e.hear_short.hear(e.sides[0].pcm[from..from + 256], e.sides[right].pcm[from..from + 256], mut a, mut b)
+            for band in 0..13u64 {
+                allowed[0][3 * band + w] = a[band]
+                allowed[1][3 * band + w] = b[band]
+            }
+        }
+    } else {
+        let from = middle - 512
+        let right = if both { 1u64 } else { 0u64 }
+        let (a, b) = ([1.0f32; 22], [1.0f32; 22])
+        e.hear_long.hear(e.sides[0].pcm[from..from + 1024], e.sides[right].pcm[from..from + 1024], mut a, mut b)
+        share = [a, b]
+        for band in 0..22u64 {
+            allowed[0][band] = share[0][band]
+            allowed[1][band] = share[1][band]
+        }
+    }
+    // From the share to the energy.
+    let which: u64 = if kind == SHORT { 1 } else { 0 }
+    let bands = e.layouts[which].edges.len() - 1
+    for i in 0..e.shape.channels {
+        for b in 0..bands {
+            let quiet = if kind == SHORT { e.hear_short.quiet[b / 3] } else { e.hear_long.quiet[b] }
+            let energy = energy_of(lines[i], e.layouts[which].edges[b], e.layouts[which].edges[b + 1])
+            allowed[i][b] = std.f32.max(quiet, allowed[i][b] * energy)
+        }
+    }
+    e.waiting.push(Analysed { kind, lines: move lines, allowed: move allowed })
+}
+
+priv fn energy_of(lines: [f32], from: u64, to: u64) -> f32 {
+    let sum: f32 = 0.0
+    for i in from..to { sum += lines[i] * lines[i] }
+    sum
+}
+
+// About how many bits the lines need so that the noise stays hidden.
+priv fn bits_needed(lines: [f32], allowed: [f32], at: Layout) -> f32 {
+    let sum: f32 = 0.0
+    for b in 0..at.edges.len() - 1 {
+        let (from, to) = (at.edges[b], at.edges[b + 1])
+        let energy = energy_of(lines, from, to)
+        if energy > allowed[b] { sum += (to - from).to_f32() * 0.5f32 * std.f32.log2(1.0f32 + energy / allowed[b]) }
+    }
+    sum
+}
+
+// Codes two granules as a frame.
+priv fn Encoder.frame(mut e: Encoder) {
+    let granules = std.mem.replace(mut e.waiting, [])
+    let channels = e.shape.channels
+    let layouts = [if g.kind == SHORT { 1u64 } else { 0u64 } for g in granules]
+    // Middle and side, if that needs fewer bits. The noise of either then reaches both ears, so the stricter ear decides.
+    let middle_side = false
+    if channels == 2 {
+        let (apart, together) = (0.0f32, 0.0f32)
+        let turned: Vec<Analysed> = []
+        for g in 0..2u64 {
+            let at = e.layouts[layouts[g]]
+            let m: Vec<f32> = []
+            let s: Vec<f32> = []
+            for i in 0..GRANULE {
+                let (l, r) = (granules[g].lines[0][i], granules[g].lines[1][i])
+                m.push((l + r) * 0.70710678f32)
+                s.push((l - r) * 0.70710678f32)
+            }
+            let strict = [std.f32.min(granules[g].allowed[0][b], granules[g].allowed[1][b]) for b in 0..39u64]
+            for i in 0..2u64 { apart += bits_needed(granules[g].lines[i], granules[g].allowed[i], at) }
+            together += bits_needed(m, strict, at) + bits_needed(s, strict, at)
+            turned.push(Analysed { kind: granules[g].kind, lines: [move m, move s], allowed: [strict.clone(), strict.clone()] })
+        }
+        if together < apart {
+            middle_side = true
+            granules = move turned
+        }
+    }
+
+    let needs: Vec<f32> = []
+    for g in 0..2u64 { for i in 0..channels { needs.push(bits_needed(granules[g].lines[i], granules[g].allowed[i], e.layouts[layouts[g]])) } }
+    let need: f32 = 0.0
+    for n in needs { need += n }
+
+    // Some frames are one byte longer, so that the rate is right on average.
+    let base = e.shape.frame_bytes()
+    let longer = (e.frames + 1) * 144_000 * e.shape.kbps / e.shape.rate - e.frames * 144_000 * e.shape.kbps / e.shape.rate > base
+    let size = base + if longer { 1 } else { 0 }
+    let own = size - e.shape.head_bytes()
+    let most_spare = std.num.min(MOST_BACK, DECODER_BYTES - std.num.min(DECODER_BYTES, base + 1))
+    let room = 8 * (own + e.spare)
+    // A frame that needs more than those before it takes from what they saved.
+    let mean = 8.0f32 * own.to_f32()
+    let usual = if e.need > 0.0f32 { e.need } else { need }
+    let ratio = if usual > 0.0f32 { std.f32.clamp(need / usual, 0.5, 2.0) } else { 1.0 }
+    e.need = usual * 0.95f32 + need * 0.05f32
+    let wanted = if ratio > 1.0f32 { mean + (ratio - 1.0f32) * 0.5f32 * mean } else { mean * (0.75f32 + 0.25f32 * ratio) }
+    let half_full = 8.0f32 * (own.to_f32() + e.spare.to_f32() * 0.8f32)
+    let goal = std.num.clamp(std.f32.min(wanted, half_full).to_u64(), room - std.num.min(room, 8 * most_spare), room)
+
+    let coded: Vec<Coded> = []
+    let left = goal
+    let needs_left = need + 1.0f32
+    for g in 0..2u64 {
+        for i in 0..channels {
+            let n = g * channels + i
+            let parts = (2 * channels - n).to_f32()
+            let part = left.to_f32() * (0.2f32 / parts + 0.8f32 * (needs[n] + 1.0f32 / parts) / std.f32.max(1.0e-6f32, needs_left))
+            let bits = std.num.min(MOST_BITS, std.num.min(left, part.to_u64()))
+            let at = e.layouts[layouts[g]]
+            let c = quantise(e.tools, granules[g].lines[i], granules[g].kind, at, e.long, granules[g].allowed[i], bits)
+            left -= c.bits()
+            needs_left = std.f32.max(0.0, needs_left - needs[n])
+            coded.push(move c)
+        }
+    }
+
+    let main = Bits {}
+    for n in 0..coded.len() { coded[n].put(mut main, e.layouts[layouts[n / channels]], e.long) }
+    main.align()
+    // What may not be saved for later is filled with zeros.
+    while own + e.spare - main.bytes.len() > most_spare { main.bytes.push(0) }
+
+    let head = Bits {}
+    e.shape.put_head(mut head, longer, middle_side)
+    e.shape.put_side(mut head, e.spare, coded)
+    let start = e.out.len()
+    e.out.append_copy(head.bytes)
+    e.free.push((start + e.shape.head_bytes(), start + size))
+    e.out.resize_u8(start + size, 0)
+    e.spare = own + e.spare - main.bytes.len()
+    let at: u64 = 0
+    while at < main.bytes.len() {
+        let (from, to) = e.free[0]
+        let n = std.num.min(to - from, main.bytes.len() - at)
+        for i in 0..n { e.out[from + i] = main.bytes[at + i] }
+        at += n
+        if from + n == to { e.free.drop_front(1) } else { e.free[0].0 = from + n }
+    }
+    e.frames += 1
+    // Every frame before the first free place is complete.
+    e.ready = if e.free.is_empty() { e.out.len() } else { std.num.min(e.ready_before(e.free[0].0), e.out.len()) }
+}
+
+// Where the frame begins that holds the place `at`: its head stands right before the lines that begin or go on there.
+priv fn Encoder.ready_before(e: Encoder, at: u64) -> u64 {
+    let start = e.ready
+    loop (from: u64 = start) {
+        let longer = (e.out[from + 2] >> 1) & 1 == 1
+        let next = from + e.shape.frame_bytes() + if longer { 1 } else { 0 }
+        if next > at || next >= e.out.len() { break from }
+        continue(next)
+    }
+}

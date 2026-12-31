@@ -1,0 +1,221 @@
+/// A small decoder, written from the description of the format, that the tests of the encoder check it with.
+namespace mp3
+
+priv struct Reading { bytes: Vec<u8>, at: u64 = 0 }
+
+priv fn Reading.bits(mut r: Reading, count: u64) -> u64 {
+    let v: u64 = 0
+    for _i in 0..count {
+        v = 2 * v + ((r.bytes[r.at / 8] >> (7 - r.at % 8).to_u8()) & 1).to_u64()
+        r.at += 1
+    }
+    v
+}
+
+priv fn Reading.code(mut r: Reading, table: u64) -> u64 {
+    let c = codes_of(table)
+    let count: u64 = if table >= 32 { 16 } else { c.side * c.side }
+    let (code, length) = (0u64, 0u64)
+    while length < 19 {
+        code = 2 * code + r.bits(1)
+        length += 1
+        for i in 0..count { if CODE_LENGTH[c.from + i].to_u64() == length && CODE[c.from + i].to_u64() == code { return i } }
+    }
+    assert false
+    0
+}
+
+priv fn Reading.signed(mut r: Reading, value: u64) -> i64 {
+    if value > 0 && r.bits(1) == 1 { -value.to_i64() } else { value.to_i64() }
+}
+
+pub fn Reading.pair(mut r: Reading, table: u64) -> (i64, i64) {
+    if table == 0 { return (0, 0) }
+    let i = r.code(table)
+    let side = codes_of(table).side
+    let x = i / side
+    let y = i % side
+    if table >= 16 && x == 15 { x += r.bits(EXTRA_BITS[table - 16]) }
+    let sx = r.signed(x)
+    if table >= 16 && y == 15 { y += r.bits(EXTRA_BITS[table - 16]) }
+    let sy = r.signed(y)
+    (sx, sy)
+}
+
+/// What the tests want to know of a file.
+priv struct Heard {
+    left: Vec<f32> = []
+    right: Vec<f32> = []
+    frames: u64 = 0
+    short: u64 = 0
+    middle_side: u64 = 0
+    /// How far back the lines of a frame began at most.
+    back: u64 = 0
+}
+
+priv struct Described {
+    length: u64, pairs: u64, gain: u64, compress: u64, kind: u64, tables: [u64; 3], first: u64, second: u64
+    raised: bool, coarse: bool, quad_table: u64
+}
+
+/// Decodes frames without the first one that only describes the file.
+priv fn decode(bytes: [u8]) -> Heard {
+    let h = Heard {}
+    let main: Vec<u8> = []
+    let f = Filters.new()
+    let late: Vec<Vec<f64>> = [Vec.filled(576, 0.0), Vec.filled(576, 0.0)]
+    let past: Vec<Vec<f64>> = [Vec.filled(1024, 0.0), Vec.filled(1024, 0.0)]
+    let from: u64 = 0
+    while from + 4 <= bytes.len() {
+        let r = Reading { bytes: bytes[from..std.num.min(bytes.len(), from + 36)].to_vec() }
+        assert r.bits(16) == 0xfffb
+        let kbps = [0u64, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320][r.bits(4)]
+        let rate: u64 = if r.bits(2) == 1 { 48000 } else { 44100 }
+        let size = 144_000 * kbps / rate + if r.bits(2) >= 2 { 1 } else { 0 }
+        let channels: u64 = if r.bits(2) == 3 { 1 } else { 2 }
+        let middle_side = r.bits(2) == 2
+        let _ = r.bits(4)
+        let back = r.bits(9)
+        // No band repeats its factors in the second granule.
+        assert r.bits(if channels == 2 { 11 } else { 9 }) == 0
+        let sides: Vec<Described> = []
+        for _i in 0..2 * channels {
+            let d = Described {
+                length: r.bits(12), pairs: r.bits(9), gain: r.bits(8), compress: r.bits(4), kind: 0, tables: [0; 3], first: 0, second: 0
+                raised: false, coarse: false, quad_table: 0
+            }
+            if r.bits(1) == 1 {
+                d.kind = r.bits(2)
+                assert d.kind != 0 && r.bits(1) == 0
+                d.tables = [r.bits(5), r.bits(5), 0]
+                assert r.bits(9) == 0
+            } else {
+                d.tables = [r.bits(5), r.bits(5), r.bits(5)]
+                d.first = r.bits(4)
+                d.second = r.bits(3)
+            }
+            d.raised = r.bits(1) == 1
+            d.coarse = r.bits(1) == 1
+            d.quad_table = r.bits(1)
+            assert d.pairs <= 288
+            sides.push(d)
+        }
+        assert from + size <= bytes.len() && back <= main.len()
+        let begin = main.len() - back
+        h.back = std.num.max(h.back, back)
+        for i in from + if channels == 2 { 36 } else { 21 }..from + size { main.push(bytes[i]) }
+        let m = Reading { bytes: main[begin..main.len()].to_vec() }
+        let long: Vec<u64> = if rate == 48000 { LONG_48.to_vec() } else { LONG_44.to_vec() }
+        let short: Vec<u64> = if rate == 48000 { SHORT_48.to_vec() } else { SHORT_44.to_vec() }
+        for g in 0..2u64 {
+            let lines: Vec<Vec<f64>> = [Vec.filled(576, 0.0), Vec.filled(576, 0.0)]
+            for c in 0..channels { read_lines(mut m, sides[g * channels + c], long, short, mut lines[c]) }
+            if middle_side {
+                h.middle_side += 1
+                for i in 0..576u64 {
+                    let (a, b) = (lines[0][i], lines[1][i])
+                    lines[0][i] = (a + b) / std.f64.sqrt(2.0)
+                    lines[1][i] = (a - b) / std.f64.sqrt(2.0)
+                }
+            }
+            if sides[g * channels].kind == 2 { h.short += 1 }
+            for c in 0..channels {
+                let sound = sound_of(f, mut lines[c], sides[g * channels + c].kind, short, mut late[c], mut past[c])
+                for x in sound { if c == 0 { h.left.push(x.to_f32()) } else { h.right.push(x.to_f32()) } }
+            }
+        }
+        h.frames += 1
+        from += size
+    }
+    assert from == bytes.len()
+    h
+}
+
+priv fn read_lines(mut m: Reading, d: Described, long: [u64], short: [u64], mut out: [f64]) {
+    let end = m.at + d.length
+    // The scale factors, then for each line how much finer its steps are.
+    let edges: Vec<u64> = [0]
+    if d.kind == 2 { for b in 0..13u64 { for _w in 0..3u64 { edges.push(edges[edges.len() - 1] + short[b + 1] - short[b]) } } } else { edges = long.to_vec() }
+    let (low, all): (u64, u64) = if d.kind == 2 { (18, 36) } else { (11, 21) }
+    let finer: Vec<f64> = []
+    for b in 0..edges.len() - 1 {
+        let factor = if b < low { m.bits(LOW_BITS[d.compress]) } else if b < all { m.bits(HIGH_BITS[d.compress]) } else { 0 }
+        if d.raised && d.kind != 2 { factor += RAISED[b] }
+        for _i in edges[b]..edges[b + 1] { finer.push(factor.to_f64() * if d.coarse { 1.0 } else { 0.5 }) }
+    }
+    let (one, two): (u64, u64) = if d.kind == 0 { (long[d.first + 1], long[std.num.min(22, d.first + d.second + 2)]) } else { (36, 576) }
+    let values: Vec<i64> = Vec.filled(580, 0)
+    for p in 0..d.pairs {
+        let table = if 2 * p < one { d.tables[0] } else if 2 * p < two { d.tables[1] } else { d.tables[2] }
+        let (x, y) = m.pair(table)
+        values[2 * p] = x
+        values[2 * p + 1] = y
+    }
+    let i = 2 * d.pairs
+    while m.at < end {
+        let which = m.code(32 + d.quad_table)
+        for k in 0..4u64 { values[i + k] = m.signed((which >> (3 - k)) & 1) }
+        i += 4
+        assert i <= 576
+    }
+    // The codes end exactly where the length says.
+    assert m.at == end
+    for i in 0..576u64 {
+        let v = values[i].to_f64()
+        let size = std.f64.pow(v.abs(), 4.0 / 3.0) * std.f64.exp2((d.gain.to_f64() - 210.0) / 4.0 - finer[i])
+        out[i] = if v < 0.0 { -size } else { size }
+    }
+}
+
+// The 576 samples of a granule.
+priv fn sound_of(f: Filters, mut lines: [f64], kind: u64, short: [u64], mut late: [f64], mut past: [f64]) -> Vec<f64> {
+    if kind == 2 {
+        let apart: Vec<f64> = Vec.filled(576, 0.0)
+        let from: u64 = 0
+        for b in 0..13u64 { for w in 0..3u64 { for k in short[b]..short[b + 1] { apart[k / 6 * 18 + 6 * w + k % 6] = lines[from]; from += 1 } } }
+        for i in 0..576u64 { lines[i] = apart[i] }
+    } else {
+        for band in 1..32u64 {
+            for i in 0..8u64 {
+                let (a, b) = (lines[18 * band - 1 - i], lines[18 * band + i])
+                let (keep, cross) = (f.keep[i].to_f64(), f.cross[i].to_f64())
+                lines[18 * band - 1 - i] = a * keep - b * cross
+                lines[18 * band + i] = b * keep + a * cross
+            }
+        }
+    }
+    let slots: Vec<f64> = Vec.filled(576, 0.0)
+    for band in 0..32u64 {
+        let x: [f64; 36] = [0.0; 36]
+        if kind == 2 {
+            for w in 0..3u64 { for n in 0..12u64 { for k in 0..6u64 {
+                x[6 + 6 * w + n] += lines[18 * band + 6 * w + k] * lapped_cosine(12, n, k) * lapped_window(2, n)
+            } } }
+        } else {
+            for n in 0..36u64 { for k in 0..18u64 { x[n] += lines[18 * band + k] * lapped_cosine(36, n, k) * lapped_window(kind, n) } }
+        }
+        for n in 0..18u64 {
+            let v = x[n] + late[18 * band + n]
+            slots[32 * n + band] = if band % 2 == 1 && n % 2 == 1 { -v } else { v }
+            late[18 * band + n] = x[18 + n]
+        }
+    }
+    let out: Vec<f64> = []
+    for slot in 0..18u64 {
+        for i in 0..960u64 { past[1023 - i] = past[959 - i] }
+        for i in 0..64u64 {
+            let v = 0.0f64
+            for k in 0..32u64 { v += std.f64.cos(((16 + i) * (2 * k + 1)).to_f64() * std.f64.PI / 64.0) * slots[32 * slot + k] }
+            past[i] = v
+        }
+        for j in 0..32u64 {
+            let sum = 0.0f64
+            for i in 0..8u64 {
+                sum += past[128 * i + j] * window_at(64 * i + j).to_f64() / 65536.0
+                sum += past[128 * i + 96 + j] * window_at(64 * i + 32 + j).to_f64() / 65536.0
+            }
+            out.push(sum)
+        }
+    }
+    out
+}

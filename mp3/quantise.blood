@@ -1,0 +1,369 @@
+/// Chooses scale factors and steps so that a granule fits in its bits and the noise goes where it is heard least.
+namespace mp3
+
+/// The largest value that a code can hold: 15 and 13 more bits.
+priv const LARGEST: f32 = 8206.0
+
+/// The most bits for one channel of a granule, because its length has 12 bits.
+priv const MOST_BITS: u64 = 4095
+
+/// Tables that the search uses all the time.
+pub struct Tools {
+    // The 4/3 power of every value.
+    powers: Vec<f32>
+    // `2 ^ (-3/16 * gain)` for the 256 gains, and `2 ^ (gain / 4)`.
+    finer: Vec<f32>
+    steps: Vec<f32>
+    // The length of every code, with the signs.
+    lengths: Vec<u64>
+}
+
+priv const TABLES: [u64; 17] = [1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 12, 13, 15, 16, 24, 32, 33]
+
+pub fn Tools.new() -> Tools {
+    let lengths: Vec<u64> = [n.to_u64() for n in CODE_LENGTH]
+    for t in TABLES {
+        let c = codes_of(t)
+        for i in 0..if c.side == 4 && t >= 32 { 16u64 } else { c.side * c.side } {
+            lengths[c.from + i] += if t >= 32 { std.u64.popcount(i) } else {
+                (if i / c.side > 0 { 1u64 } else { 0u64 }) + if i % c.side > 0 { 1u64 } else { 0u64 }
+            }
+        }
+    }
+    Tools {
+        powers: [std.f64.pow(i.to_f64(), 4.0 / 3.0).to_f32() for i in 0..8210u64]
+        finer: [std.f64.exp2(-0.1875 * (g.to_f64() - 210.0)).to_f32() for g in 0..256u64]
+        steps: [std.f64.exp2(0.25 * (g.to_f64() - 210.0)).to_f32() for g in 0..256u64]
+        lengths
+    }
+}
+
+/// How the values of one channel of a granule are written.
+pub struct Coded {
+    kind: u64 = 0
+    values: [u32; 576] = [0; 576]
+    minus: [bool; 576] = [false; 576]
+    gain: u64 = 210
+    // For each band, and for a short block for each of its three windows in turn.
+    factors: [u64; 39] = [0; 39]
+    coarse: bool = false
+    raised: bool = false
+    compress: u64 = 0
+    pairs: u64 = 0
+    quads: u64 = 0
+    quad_table: u64 = 0
+    tables: [u64; 3] = [0; 3]
+    // The bands in the first two regions, less one.
+    first: u64 = 0
+    second: u64 = 0
+    factor_bits: u64 = 0
+    value_bits: u64 = 0
+}
+
+pub fn Coded.bits(c: Coded) -> u64 { c.factor_bits + c.value_bits }
+
+/// The codes for pairs whose larger value is at most `top`, with the bits they take.
+priv fn best_table(tools: Tools, values: [u32]) -> (u64, u64) {
+    let top: u32 = 0
+    for v in values { top = std.num.max(top, v) }
+    if top == 0 { return (0, 0) }
+    let candidates: [u64; 3] = if top == 1 { [1, 1, 1] } else if top == 2 { [2, 3, 3] } else if top == 3 { [5, 6, 6] }
+        else if top <= 5 { [7, 8, 9] } else if top <= 7 { [10, 11, 12] } else if top <= 15 { [13, 15, 15] }
+        else { [with_extra(16, top), with_extra(24, top), 24] }
+    let a = codes_of(candidates[0])
+    let b = codes_of(candidates[1])
+    let sums: [u64; 3] = [0; 3]
+    if top > 15 {
+        let long: u64 = 0
+        for i in 0..values.len() / 2 {
+            let (x, y) = (values[2 * i].to_u64(), values[2 * i + 1].to_u64())
+            if x >= 15 { long += 1 }
+            if y >= 15 { long += 1 }
+            let at = 16 * std.num.min(x, 15) + std.num.min(y, 15)
+            sums[0] += tools.lengths[a.from + at]
+            sums[1] += tools.lengths[b.from + at]
+        }
+        sums[0] += long * EXTRA_BITS[candidates[0] - 16]
+        sums[1] += long * EXTRA_BITS[candidates[1] - 16]
+        return if sums[1] < sums[0] { (candidates[1], sums[1]) } else { (candidates[0], sums[0]) }
+    }
+    let c = codes_of(candidates[2])
+    for i in 0..values.len() / 2 {
+        let at = a.side * values[2 * i].to_u64() + values[2 * i + 1].to_u64()
+        sums[0] += tools.lengths[a.from + at]
+        sums[1] += tools.lengths[b.from + at]
+        sums[2] += tools.lengths[c.from + at]
+    }
+    let best: u64 = 0
+    for i in 1..3u64 { if sums[i] < sums[best] { best = i } }
+    (candidates[best], sums[best])
+}
+
+// The first of eight tables from `from` whose extra bits hold `top`.
+priv fn with_extra(from: u64, top: u32) -> u64 {
+    let t = from
+    while (15 + (1u64 << EXTRA_BITS[t - 16]) - 1) < top.to_u64() && t < from + 7 { t += 1 }
+    t
+}
+
+/// Finds the pairs, the quads and the tables for the values, and the bits they take. `edges` are the bands of a long block.
+/// With `thorough` it tries every way to divide the pairs into three regions.
+priv fn Coded.count(mut c: Coded, tools: Tools, edges: [u64], thorough: bool) {
+    let end: u64 = GRANULE
+    while end > 0 && c.values[end - 1] == 0 { end -= 1 }
+    end += end % 2
+    let start = end
+    let sums: [u64; 2] = [0; 2]
+    let (a, b) = (codes_of(32), codes_of(33))
+    // Four values at a time from the end, as long as none is above one.
+    let quads: u64 = 0
+    while start >= 4 {
+        let i: u64 = 0
+        let small = true
+        for k in start - 4..start {
+            if c.values[k] > 1 { small = false }
+            i = 2 * i + std.num.min(1, c.values[k].to_u64())
+        }
+        if !small { break }
+        sums[0] += tools.lengths[a.from + i]
+        sums[1] += tools.lengths[b.from + i]
+        start -= 4
+        quads += 1
+    }
+    c.pairs = start / 2
+    c.quads = quads
+    c.quad_table = if sums[1] < sums[0] { 1 } else { 0 }
+    let quad_bits = std.num.min(sums[0], sums[1])
+    c.tables = [0; 3]
+    if c.kind != NORMAL {
+        // The first region of the other kinds always has 36 lines.
+        let cut = std.num.min(36, start)
+        let (one, one_bits) = best_table(tools, c.values[0..cut])
+        let (two, two_bits) = best_table(tools, c.values[cut..start])
+        c.tables = [one, two, 0]
+        c.value_bits = quad_bits + one_bits + two_bits
+        return
+    }
+    if start == 0 {
+        c.first = 0
+        c.second = 0
+        c.value_bits = quad_bits
+        return
+    }
+    let used: u64 = 1
+    while edges[used] < start { used += 1 }
+    c.value_bits = std.u64.MAX
+    let firsts = if thorough { 1..std.num.min(16, used) + 1 } else { let k = std.num.clamp(used / 3, 1, 16); k..k + 1 }
+    // What the last region costs from each band on is needed again and again.
+    let lasts: [(u64, u64); 23] = [(0, 0); 23]
+    let known: [bool; 23] = [false; 23]
+    for first in firsts {
+        let (one, one_bits) = best_table(tools, c.values[0..std.num.min(start, edges[first])])
+        if one_bits + quad_bits >= c.value_bits { break }
+        let seconds = if thorough { 1..9u64 } else { let k = std.num.clamp(used / 3, 1, 8); k..k + 1 }
+        for second in seconds {
+            let cut = std.num.min(22, first + second)
+            let (two, two_bits) = best_table(tools, c.values[std.num.min(start, edges[first])..std.num.min(start, edges[cut])])
+            if one_bits + two_bits + quad_bits >= c.value_bits { break }
+            if !known[cut] {
+                lasts[cut] = best_table(tools, c.values[std.num.min(start, edges[cut])..start])
+                known[cut] = true
+            }
+            let (three, three_bits) = lasts[cut]
+            let all = quad_bits + one_bits + two_bits + three_bits
+            if all < c.value_bits {
+                c.value_bits = all
+                c.first = first - 1
+                c.second = second - 1
+                c.tables = [one, two, three]
+            }
+            if first + second >= 22 { break }
+        }
+    }
+}
+
+/// The bands of a block in the order in which its lines are written.
+pub struct Layout {
+    edges: Vec<u64>
+    // How many of the bands have a scale factor, and how many of those are the lower ones.
+    scaled: u64
+    low: u64
+}
+
+pub fn Layout.new(long: [u64], short: [u64], is_short: bool) -> Layout {
+    if !is_short { return Layout { edges: long.to_vec(), scaled: 21, low: 11 } }
+    let edges: Vec<u64> = [0]
+    for b in 0..13u64 {
+        for _w in 0..3u64 { edges.push(edges[edges.len() - 1] + short[b + 1] - short[b]) }
+    }
+    Layout { edges, scaled: 36, low: 18 }
+}
+
+// Finds the smallest choice of bits that holds the factors.
+priv fn Coded.pack_factors(mut c: Coded, at: Layout) {
+    let (low, high) = (0u64, 0u64)
+    for b in 0..at.low { low = std.num.max(low, c.factors[b]) }
+    for b in at.low..at.scaled { high = std.num.max(high, c.factors[b]) }
+    c.factor_bits = std.u64.MAX
+    for i in 0..16u64 {
+        if low >> LOW_BITS[i] != 0 || high >> HIGH_BITS[i] != 0 { continue }
+        let bits = at.low * LOW_BITS[i] + (at.scaled - at.low) * HIGH_BITS[i]
+        if bits < c.factor_bits {
+            c.factor_bits = bits
+            c.compress = i
+        }
+    }
+}
+
+/// How many quarters of a power of two the scale factor makes the steps of a band finer.
+priv fn Coded.finer_by(c: Coded, band: u64, scaled: u64) -> u64 {
+    if band >= scaled { return 0 }
+    let raised = if c.raised { RAISED[band] } else { 0 }
+    (c.factors[band] + raised) * if c.coarse { 4 } else { 2 }
+}
+
+// Sets the factors so that the steps of each band are finer by at least as many quarters as `wanted`, where they can be.
+priv fn Coded.set_factors(mut c: Coded, wanted: [f32], at: Layout) {
+    let (low, high) = (0.0f32, 0.0f32)
+    for b in 0..at.low { low = std.f32.max(low, wanted[b]) }
+    for b in at.low..at.scaled { high = std.f32.max(high, wanted[b]) }
+    c.coarse = low > 30.0f32 || high > 14.0f32
+    let unit: f32 = if c.coarse { 4.0 } else { 2.0 }
+    let raw: [u64; 39] = [0; 39]
+    for b in 0..at.scaled { raw[b] = std.f32.clamp(std.f32.round(wanted[b] / unit), 0.0, 30.0).to_u64() }
+    c.raised = c.kind != SHORT
+    if c.raised { for b in at.low..at.scaled { if raw[b] < RAISED[b] { c.raised = false } } }
+    for b in 0..at.scaled {
+        c.factors[b] = std.num.min(raw[b] - if c.raised { RAISED[b] } else { 0 }, if b < at.low { 15 } else { 7 })
+    }
+    c.pack_factors(at)
+}
+
+// Rounds every line for the gain. False if a value is too large.
+priv fn Coded.round_all(mut c: Coded, tools: Tools, scaled_up: [f32], loudest: f32, end: u64) -> bool {
+    let k = tools.finer[c.gain]
+    if !(loudest * k < LARGEST) { return false }
+    // Half would be the middle. A little less gives the smallest error with these uneven steps.
+    for i in 0..end { c.values[i] = (scaled_up[i] * k + 0.4054f32).to_u32() }
+    true
+}
+
+// The gain with the finest steps that fit in `room` bits.
+priv fn Coded.fit(mut c: Coded, tools: Tools, scaled_up: [f32], edges: [u64], room: u64) {
+    let loudest: f32 = 0.0
+    let end: u64 = 0
+    for i in 0..GRANULE {
+        if scaled_up[i] > 0.0f32 { end = i + 1 }
+        loudest = std.f32.max(loudest, scaled_up[i])
+    }
+    for i in end..GRANULE { c.values[i] = 0 }
+    let (low, high) = (0u64, 255u64)
+    while low < high {
+        c.gain = (low + high) / 2
+        let fits = c.round_all(tools, scaled_up, loudest, end)
+        if fits {
+            c.count(tools, edges, false)
+            fits = c.value_bits <= room
+        }
+        if fits { high = c.gain } else { low = c.gain + 1 }
+    }
+    c.gain = high
+    let _ = c.round_all(tools, scaled_up, loudest, end)
+    c.count(tools, edges, true)
+    // The better division of the regions often leaves room for finer steps.
+    while c.gain > 0 {
+        c.gain -= 1
+        let fits = c.round_all(tools, scaled_up, loudest, end)
+        if fits {
+            c.count(tools, edges, true)
+            fits = c.value_bits <= room
+        }
+        if !fits {
+            c.gain += 1
+            let _ = c.round_all(tools, scaled_up, loudest, end)
+            c.count(tools, edges, true)
+            break
+        }
+    }
+}
+
+/// How often the search moves noise from one band to another.
+priv const TRIES: u64 = 4
+
+/// Writes `lines` in at most `room` bits. `allowed` is the energy of the noise that each band can hide.
+priv fn quantise(tools: Tools, lines: [f32], kind: u64, at: Layout, long: [u64], allowed: [f32], room: u64) -> Coded {
+    let bands = at.edges.len() - 1
+    let best = Coded { kind }
+    let size: [f32; 576] = [0.0; 576]
+    let root: [f32; 576] = [0.0; 576]
+    let any = false
+    for i in 0..GRANULE {
+        size[i] = lines[i].abs()
+        root[i] = std.f32.sqrt(size[i])
+        if lines[i] != 0.0f32 { any = true }
+    }
+    if !any || room < 32 { return best }
+
+    // The coarsest step for each band whose noise stays hidden, in quarters of a power of two.
+    let step: [f32; 39] = [0.0; 39]
+    let matters: [bool; 39] = [false; 39]
+    for b in 0..bands {
+        let (energy, roots) = (0.0f32, 0.0f32)
+        for i in at.edges[b]..at.edges[b + 1] {
+            energy += size[i] * size[i]
+            roots += root[i]
+        }
+        matters[b] = energy > allowed[b]
+        // The steps grow with the values, so the noise is `sqrt(value) * step ^ 1.5 / 6.75`.
+        if matters[b] { step[b] = 2.6667f32 * std.f32.log2(6.75f32 * allowed[b] / std.f32.max(1.0e-20f32, roots)) }
+    }
+    let scaled_up: [f32; 576] = [0.0; 576]
+    let wanted: [f32; 39] = [0.0; 39]
+    let least = std.f32.INFINITY
+    let trial = Coded { kind }
+    for i in 0..GRANULE { trial.minus[i] = lines[i] < 0.0f32 }
+    for try_number in 0..TRIES {
+        let coarsest = -std.f32.INFINITY
+        for b in 0..at.scaled { if matters[b] { coarsest = std.f32.max(coarsest, step[b]) } }
+        for b in 0..at.scaled { wanted[b] = if matters[b] { coarsest - step[b] } else { 0.0 } }
+        trial.set_factors(wanted, at)
+        // Few bits go to the lines rather than to the factors.
+        if 3 * trial.factor_bits > room {
+            trial.factors = [0; 39]
+            trial.coarse = false
+            trial.raised = false
+            trial.pack_factors(at)
+        }
+        for b in 0..bands {
+            let k = std.f32.exp2(0.1875f32 * trial.finer_by(b, at.scaled).to_f32())
+            for i in at.edges[b]..at.edges[b + 1] { scaled_up[i] = size[i].sqrt() * root[i].sqrt() * k }
+        }
+        trial.fit(tools, scaled_up, long, room - trial.factor_bits)
+        // Measure the noise, and give finer steps to the bands where it is heard most.
+        let (sum, logs, count) = (0.0f32, 0.0f32, 0.0f32)
+        let heard: [f32; 39] = [0.0; 39]
+        for b in 0..bands {
+            let exact = tools.steps[trial.gain] * std.f32.exp2(-0.25f32 * trial.finer_by(b, at.scaled).to_f32())
+            let noise: f32 = 0.0
+            for i in at.edges[b]..at.edges[b + 1] {
+                let off = size[i] - tools.powers[trial.values[i].to_u64()] * exact
+                noise += off * off
+            }
+            let ratio = noise / std.f32.max(1.0e-20f32, allowed[b])
+            sum += ratio
+            if matters[b] && b < at.scaled {
+                heard[b] = std.f32.log2(ratio + 1.0e-6f32)
+                logs += heard[b]
+                count += 1.0f32
+            }
+        }
+        if sum < least {
+            least = sum
+            best = trial.clone()
+        }
+        if count == 0.0f32 || try_number + 1 == TRIES { break }
+        let mean = logs / count
+        for b in 0..at.scaled { if matters[b] { step[b] -= std.f32.clamp(1.8f32 * (heard[b] - mean), -8.0, 8.0) } }
+    }
+    best
+}

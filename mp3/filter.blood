@@ -1,0 +1,138 @@
+/// From samples to 576 frequency lines for each granule: 32 subbands, then a lapped transform in each.
+namespace mp3
+
+priv const GRANULE: u64 = 576
+priv const SLOTS: u64 = 18
+priv const BANDS: u64 = 32
+
+/// The kinds of windows, by the numbers of the standard.
+priv const NORMAL: u64 = 0
+priv const START: u64 = 1
+priv const SHORT: u64 = 2
+priv const STOP: u64 = 3
+
+/// The tables of the filters.
+pub struct Filters {
+    window: Vec<f32>
+    cosines: Vec<f32>
+    // One row of 36 for each of 18 lines, for each kind of window. The short kind holds rows of 12 for 6 lines.
+    lapped: Vec<Vec<f32>>
+    keep: [f32; 8]
+    cross: [f32; 8]
+}
+
+priv fn lapped_window(kind: u64, n: u64) -> f64 {
+    let long = std.f64.sin(std.f64.PI / 36.0 * (n.to_f64() + 0.5))
+    match kind {
+        1 => if n < 18 { long } else if n < 24 { 1.0 } else if n < 30 { std.f64.sin(std.f64.PI / 12.0 * (n.to_f64() - 17.5)) } else { 0.0 }
+        2 => std.f64.sin(std.f64.PI / 12.0 * (n.to_f64() + 0.5))
+        3 => if n < 6 { 0.0 } else if n < 12 { std.f64.sin(std.f64.PI / 12.0 * (n.to_f64() - 5.5)) } else if n < 18 { 1.0 } else { long }
+        _ => long
+    }
+}
+
+/// The cosine that both directions of the lapped transform of `size` samples use.
+priv fn lapped_cosine(size: u64, n: u64, k: u64) -> f64 {
+    std.f64.cos(std.f64.PI / (2 * size).to_f64() * (2 * n + 1 + size / 2).to_f64() * (2 * k + 1).to_f64())
+}
+
+pub fn Filters.new() -> Filters {
+    let lapped: Vec<Vec<f32>> = []
+    for kind in 0..4u64 {
+        let size: u64 = if kind == SHORT { 12 } else { 36 }
+        let row: Vec<f32> = []
+        for k in 0..size / 2 {
+            for n in 0..size { row.push((lapped_window(kind, n) * lapped_cosine(size, n, k) * 4.0 / size.to_f64()).to_f32()) }
+        }
+        lapped.push(row)
+    }
+    let cosines: Vec<f32> = []
+    for i in 0..16u64 {
+        for m in 0..32u64 { cosines.push(std.f64.cos(((2 * i + 1) * m).to_f64() * std.f64.PI / 64.0).to_f32()) }
+    }
+    let keep: [f32; 8] = [0.0; 8]
+    let cross: [f32; 8] = [0.0; 8]
+    for i in 0..8u64 {
+        let c = TURNS[i]
+        keep[i] = (1.0 / std.f64.sqrt(1.0 + c * c)).to_f32()
+        cross[i] = (c / std.f64.sqrt(1.0 + c * c)).to_f32()
+    }
+    Filters {
+        window: [(window_at(i).to_f64() / 65536.0 / 32.0).to_f32() for i in 0..512]
+        cosines, lapped, keep, cross
+    }
+}
+
+/// Splits the 32 samples that end before `end` into the 32 subbands. The 480 samples before them count too.
+pub fn Filters.split(f: Filters, pcm: [f32], end: u64, mut out: [f32]) {
+    let x = pcm[end - 512..end]
+    let y: [f32; 64] = [0.0; 64]
+    for j in 0..8u64 {
+        for k in 0..64u64 { y[k] += f.window[64 * j + k] * x[511 - 64 * j - k] }
+    }
+    // The cosines are even around 16 and odd around 48, so half of the sums are enough.
+    let u: [f32; 32] = [0.0; 32]
+    u[0] = y[16]
+    for m in 1..=16u64 { u[m] = y[16 + m] + y[16 - m] }
+    for m in 17..32u64 { u[m] = y[16 + m] - y[80 - m] }
+    for i in 0..16u64 {
+        let row = f.cosines[32 * i..32 * i + 32]
+        let (even, odd) = (0.0f32, 0.0f32)
+        for m in 0..16u64 {
+            even += row[2 * m] * u[2 * m]
+            odd += row[2 * m + 1] * u[2 * m + 1]
+        }
+        out[i] = even + odd
+        out[31 - i] = even - odd
+    }
+}
+
+/// The lines of a granule from two granules of subbands, 32 values for each of the 36 slots. The lines of three short blocks
+/// follow each other within every scale factor band.
+pub fn Filters.lines(f: Filters, slots: [f32], kind: u64, short_bands: [u64], mut out: [f32]) {
+    let table = f.lapped[kind]
+    let x: [f32; 36] = [0.0; 36]
+    let apart: [f32; 576] = [0.0; 576]
+    for band in 0..BANDS {
+        for n in 0..36u64 {
+            let v = slots[BANDS * n + band]
+            // The filter bank turns every second subband round.
+            x[n] = if band % 2 == 1 && n % 2 == 1 { -v } else { v }
+        }
+        if kind == SHORT {
+            for w in 0..3u64 {
+                for k in 0..6u64 {
+                    let sum: f32 = 0.0
+                    for n in 0..12u64 { sum += table[12 * k + n] * x[6 + 6 * w + n] }
+                    apart[192 * w + 6 * band + k] = sum
+                }
+            }
+        } else {
+            for k in 0..SLOTS {
+                let row = table[36 * k..36 * k + 36]
+                let sum: f32 = 0.0
+                for n in 0..36u64 { sum += row[n] * x[n] }
+                out[SLOTS * band + k] = sum
+            }
+        }
+    }
+    if kind == SHORT {
+        let to: u64 = 0
+        for b in 0..13u64 {
+            for w in 0..3u64 {
+                for k in short_bands[b]..short_bands[b + 1] {
+                    out[to] = apart[192 * w + k]
+                    to += 1
+                }
+            }
+        }
+        return
+    }
+    for band in 1..BANDS {
+        for i in 0..8u64 {
+            let (a, b) = (out[SLOTS * band - 1 - i], out[SLOTS * band + i])
+            out[SLOTS * band - 1 - i] = a * f.keep[i] + b * f.cross[i]
+            out[SLOTS * band + i] = b * f.keep[i] - a * f.cross[i]
+        }
+    }
+}

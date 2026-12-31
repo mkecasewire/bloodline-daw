@@ -1,0 +1,61 @@
+namespace mp3
+
+test "the codes of every table are complete and none begins another" {
+    for t in TABLES {
+        let c = codes_of(t)
+        let count: u64 = if t >= 32 { 16 } else { c.side * c.side }
+        let sum: u64 = 0
+        for i in c.from..c.from + count {
+            let (length, code) = (CODE_LENGTH[i].to_u64(), CODE[i].to_u64())
+            assert length >= 1 && length <= 19 && code >> length == 0
+            sum += 1u64 << (19 - length)
+            for j in c.from..c.from + count {
+                let other = CODE_LENGTH[j].to_u64()
+                assert i == j || other < length || CODE[j].to_u64() >> (other - length) != code
+            }
+        }
+        // Together the codes use up every row of bits there is.
+        assert sum == 1u64 << 19
+    }
+}
+
+test "every pair of every table is read back" {
+    for table in 1..32u64 {
+        if table == 4 || table == 14 { continue }
+        let side = codes_of(table).side
+        let b = Bits {}
+        let top = if table < 16 { side - 1 } else { 14 + (1u64 << EXTRA_BITS[table - 16]) }
+        let pairs: Vec<(u64, u64)> = []
+        for x in 0..side { for y in 0..side { pairs.push((x, y)) } }
+        pairs.push((top, 0))
+        pairs.push((1, top))
+        for p in pairs { put_pair(mut b, table, p.0, p.1, p.0 % 2 == 1, p.1 % 3 == 1) }
+        let end = 8 * b.bytes.len() + b.used
+        b.align()
+        let r = Reading { bytes: b.bytes.clone() }
+        for p in pairs {
+            let (x, y) = r.pair(table)
+            assert x.abs() == p.0.to_i64() && y.abs() == p.1.to_i64()
+            assert (x < 0) == (p.0 % 2 == 1) && (y < 0) == (p.1 % 3 == 1)
+        }
+        assert r.at == end
+    }
+}
+
+test "the bands grow and fill the spectrum" {
+    for bands in [LONG_44.to_vec(), LONG_48.to_vec(), SHORT_44.to_vec(), SHORT_48.to_vec()] {
+        assert bands[0] == 0 && bands[bands.len() - 1] == if bands.len() == 23 { 576 } else { 192 }
+        for b in 1..bands.len() { assert bands[b] > bands[b - 1] && bands[b] % 2 == 0 }
+        // Up to the last band, each is at least as wide as the one before.
+        for b in 2..bands.len() { assert bands[b] - bands[b - 1] >= bands[b - 1] - bands[b - 2] }
+    }
+}
+
+test "the window has no step in it" {
+    // The rows of 64 change their sign in turn. Without that the window is one smooth curve.
+    let smooth = [if (i / 64) % 2 == 1 { -window_at(i) } else { window_at(i) } for i in 0..512]
+    for i in 3..512u64 {
+        let bend = smooth[i] - 3 * smooth[i - 1] + 3 * smooth[i - 2] - smooth[i - 3]
+        assert bend >= -8 && bend <= 8
+    }
+}

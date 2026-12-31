@@ -1,0 +1,127 @@
+namespace mp3
+
+priv fn hiss(n: u64, seed: u64, level: f32) -> Vec<f32> {
+    let s = seed
+    let out: Vec<f32> = []
+    for _i in 0..n {
+        s = (s * 1_103_515_245 + 12345) % 2_147_483_648
+        out.push((s.to_f64() / 1_073_741_824.0 - 1.0).to_f32() * level)
+    }
+    out
+}
+
+priv fn hum(n: u64, hz: f64, rate: u64, level: f64) -> Vec<f32> {
+    [(level * std.f64.sin(std.f64.TAU * hz * i.to_f64() / rate.to_f64())).to_f32() for i in 0..n]
+}
+
+/// Encodes and decodes, and cuts off what the first frame says.
+priv fn through(left: [f32], right: [f32], rate: u64, kbps: u64) -> Heard {
+    let .Some(e) = Encoder.new(rate, if right.is_empty() { 1 } else { 2 }, kbps) else { assert false; return Heard {} }
+    // Pieces of an odd length, as they may come.
+    let at: u64 = 0
+    let bytes: Vec<u8> = []
+    while at < left.len() {
+        let n = std.num.min(1777, left.len() - at)
+        assert e.write(left[at..at + n], if right.is_empty() { [] } else { right[at..at + n] })
+        at += n
+        take_all(mut e, mut bytes)
+    }
+    assert e.finish() && !e.finish()
+    take_all(mut e, mut bytes)
+    let h = decode(bytes)
+    let .Some(head) = e.head() else { assert false; return h }
+    let tag = if right.is_empty() { 21u64 } else { 36 }
+    assert head[tag] == 73 && head[tag + 1] == 110
+    let number = { (at: u64) -> u64 => head[at].to_u64() * 16_777_216 + head[at + 1].to_u64() * 65536 + head[at + 2].to_u64() * 256 + head[at + 3].to_u64() }
+    assert number(tag + 8) == h.frames && number(tag + 12) == bytes.len() + head.len()
+    let cuts = number(tag + 140)
+    let before = cuts >> 20
+    let after = (cuts >> 8) & 4095
+    assert h.frames * 1152 == before + after + left.len()
+    h.left = h.left[before + 529..before + 529 + left.len()].to_vec()
+    if !right.is_empty() { h.right = h.right[before + 529..before + 529 + left.len()].to_vec() }
+    h
+}
+
+priv fn take_all(mut e: Encoder, mut bytes: Vec<u8>) {
+    let piece: Vec<u8> = Vec.zeroed_u8(e.waiting())
+    let _ = e.take(mut piece)
+    bytes.append_copy(piece)
+}
+
+/// How far the error lies below the sound, in dB.
+priv fn clear_by(sound: [f32], heard: [f32]) -> f64 {
+    let (all, off) = (0.0f64, 1.0e-20f64)
+    for i in 0..sound.len() {
+        let d = (sound[i] - heard[i]).to_f64()
+        all += (sound[i] * sound[i]).to_f64()
+        off += d * d
+    }
+    10.0 * std.f64.log10(all / off)
+}
+
+test "a tone comes back in its place at every rate" {
+    for rate in [44100u64, 48000] {
+        for kbps in [128u64, 192, 256, 320] {
+            let a = hum(9001, 997.0, rate, 0.5)
+            let b = hum(9001, 1503.0, rate, 0.4)
+            let h = through(a, b, rate, kbps)
+            assert clear_by(a, h.left) > 50.0 && clear_by(b, h.right) > 50.0
+        }
+    }
+}
+
+test "one channel, and the same sound on both sides" {
+    let a = hum(7000, 440.0, 44100, 0.5)
+    assert clear_by(a, through(a, [], 44100, 128).left) > 50.0
+    let h = through(a, a, 44100, 128)
+    assert clear_by(a, h.left) > 50.0 && clear_by(a, h.right) > 50.0
+    assert h.middle_side == 2 * h.frames
+}
+
+test "a hit after silence gets short blocks and no noise before it" {
+    let n: u64 = 12000
+    let a = hiss(n, 7, 0.6)
+    for i in 0..n { a[i] = if i < 6000 { 0.0 } else { a[i] * std.f64.exp(-(i - 6000).to_f64() / 400.0).to_f32() } }
+    let h = through(a, a, 44100, 128)
+    assert h.short >= 1
+    let early = 0.0f32
+    for i in 0..5700u64 { early = std.f32.max(early, h.left[i].abs()) }
+    assert early < 0.002
+    assert clear_by(a, h.left) > 5.0
+}
+
+test "frames save bits for those that need more, within what a decoder keeps" {
+    let n: u64 = 40000
+    let a = hum(n, 300.0, 44100, 0.3)
+    let b = hiss(n, 3, 0.3)
+    for i in 0..n { if i / 6000 % 2 == 1 { a[i] = b[i] } }
+    let h = through(a, b, 44100, 128)
+    assert h.back > 100 && h.back <= 511
+}
+
+test "extreme, broken and missing samples do no harm" {
+    let bad: Vec<f32> = [if i % 5 == 0 { std.f32.NAN } else if i % 5 == 1 { std.f32.INFINITY } else if i % 5 == 2 { -1.0e30f32 } else { 3.0e-40f32 } for i in 0..5000u64]
+    let loud: Vec<f32> = [if i / 7 % 2 == 0 { 8.0 } else { -8.0 } for i in 0..5000u64]
+    for kbps in [128u64, 320] {
+        let h = through(bad, loud, 48000, kbps)
+        assert h.left.view_of().all({ x => x.is_finite() }) && h.right.view_of().all({ x => x.is_finite() })
+    }
+    assert through([], [], 44100, 192).left.is_empty()
+    assert through([0.5], [], 44100, 192).left.len() == 1
+    let quiet: Vec<f32> = Vec.filled(4000, 0.0)
+    assert through(quiet, quiet, 48000, 320).left.view_of().all({ x => x == 0.0f32 })
+}
+
+test "the exports refuse what they cannot use" {
+    assert mp3_open(32000, 2, 128) == 0 && mp3_open(44100, 3, 128) == 0 && mp3_open(44100, 0, 128) == 0 && mp3_open(48000, 2, 100) == 0
+    let out: [u8; 4] = [0; 4]
+    assert !mp3_write(0, [], []) && !mp3_finish(0) && mp3_take(0, mut out) == 0 && mp3_head(0, mut out) == 0 && !mp3_close(0)
+    let h = mp3_open(44100, 2, 192)
+    assert h != 0 && !mp3_write(h, [0.0], []) && mp3_head(h, mut out) == 0
+    assert mp3_finish(h) && !mp3_finish(h) && !mp3_write(h, [0.0], [0.0])
+    // Nothing is lost if there is no room for it.
+    let need = mp3_take(h, mut out)
+    assert need > 4 && mp3_take(h, mut out) == need && mp3_head(h, mut out) == 0
+    assert mp3_close(h) && !mp3_close(h)
+}

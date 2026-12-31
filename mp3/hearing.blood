@@ -1,0 +1,175 @@
+/// A simple model of hearing: how much noise each scale factor band may hold before somebody hears it, and where a sound
+/// begins so suddenly that short blocks are needed.
+namespace mp3
+
+/// One band of the ear's scale.
+pub struct Listener {
+    size: u64
+    hann: Vec<f32>
+    turns: Vec<f32>
+    // The lines of the spectrum that belong to each band, and those that tell whether it holds a tone.
+    from: Vec<u64>
+    to: Vec<u64>
+    // How much of the masker in band `m` reaches band `b`, at `bands * b + m`.
+    spread: Vec<f32>
+    quiet: Vec<f32>
+}
+
+priv fn bark(hz: f64) -> f64 { 13.0 * std.f64.atan(0.00076 * hz) + 3.5 * std.f64.atan((hz / 7500.0) * (hz / 7500.0)) }
+
+/// The quietest tone that people hear, as the energy of one line. Full scale is taken for 96 dB.
+priv fn quietest(hz: f64) -> f64 {
+    let k = std.f64.max(0.02, hz / 1000.0)
+    let db = 3.64 * std.f64.pow(k, -0.8) - 6.5 * std.f64.exp(-0.6 * (k - 3.3) * (k - 3.3)) + 0.001 * k * k * k * k
+    std.f64.pow(10.0, (std.f64.min(db, 90.0) - 96.0) / 10.0)
+}
+
+/// `edges` are the bands in lines, `lines` of which reach up to half of `rate`.
+pub fn Listener.new(size: u64, edges: [u64], lines: u64, rate: f64) -> Listener {
+    let bands = edges.len() - 1
+    let hz = rate / 2.0 / lines.to_f64()
+    let middle = [bark((edges[b] + edges[b + 1]).to_f64() / 2.0 * hz) for b in 0..bands]
+    let spread: Vec<f32> = []
+    for b in 0..bands {
+        for m in 0..bands {
+            let up = middle[b] - middle[m]
+            let db = if up < 0.0 { 27.0 * up } else { -12.0 * up }
+            spread.push(std.f64.pow(10.0, db / 10.0).to_f32())
+        }
+    }
+    let scale = (size / 2).to_f64() / lines.to_f64()
+    let quiet: Vec<f32> = []
+    for b in 0..bands {
+        let least = std.f64.INFINITY
+        for k in edges[b]..edges[b + 1] { least = std.f64.min(least, quietest((k.to_f64() + 0.5) * hz)) }
+        quiet.push(least.to_f32())
+    }
+    Listener {
+        size
+        hann: [(0.5 - 0.5 * std.f64.cos(std.f64.TAU * (i.to_f64() + 0.5) / size.to_f64())).to_f32() for i in 0..size]
+        turns: [
+            (if i % 2 == 0 { std.f64.cos(std.f64.TAU * (i / 2).to_f64() / size.to_f64()) } else { -std.f64.sin(std.f64.TAU * (i / 2).to_f64() / size.to_f64()) }).to_f32()
+            for i in 0..size
+        ]
+        from: [std.f64.round(edges[b].to_f64() * scale).to_u64() for b in 0..bands]
+        to: [std.f64.round(edges[b + 1].to_f64() * scale).to_u64() for b in 0..bands]
+        spread
+        quiet
+    }
+}
+
+/// A Fourier transform in place, of a power of two.
+priv fn transform(mut re: [f32], mut im: [f32], turns: [f32]) {
+    let n = re.len()
+    let j: u64 = 0
+    for i in 1..n {
+        let bit = n / 2
+        while j & bit != 0 {
+            j ^= bit
+            bit /= 2
+        }
+        j ^= bit
+        if i < j {
+            let (a, b) = (re[i], im[i])
+            re[i] = re[j]
+            im[i] = im[j]
+            re[j] = a
+            im[j] = b
+        }
+    }
+    let half: u64 = 1
+    while half < n {
+        let step = n / (2 * half)
+        for k in 0..half {
+            let (c, s) = (turns[2 * k * step], turns[2 * k * step + 1])
+            let i = k
+            while i < n {
+                let (a, b) = (re[i + half] * c - im[i + half] * s, re[i + half] * s + im[i + half] * c)
+                re[i + half] = re[i] - a
+                im[i + half] = im[i] - b
+                re[i] += a
+                im[i] += b
+                i += 2 * half
+            }
+        }
+        half *= 2
+    }
+}
+
+/// The share of the energy of each band that may be noise, for two channels at once. `left` and `right` hold `size` samples.
+pub fn Listener.hear(l: Listener, left: [f32], right: [f32], mut share_left: [f32], mut share_right: [f32]) {
+    let n = l.size
+    let re = [left[i] * l.hann[i] for i in 0..n]
+    let im = [right[i] * l.hann[i] for i in 0..n]
+    transform(mut re, mut im, l.turns)
+    let a: Vec<f32> = Vec.filled(n / 2, 0.0)
+    let b: Vec<f32> = Vec.filled(n / 2, 0.0)
+    for k in 0..n / 2 {
+        let o = (n - k) % n
+        let (lr, li) = (re[k] + re[o], im[k] - im[o])
+        let (rr, ri) = (im[k] + im[o], re[o] - re[k])
+        a[k] = lr * lr + li * li
+        b[k] = rr * rr + ri * ri
+    }
+    l.shares(a, mut share_left)
+    l.shares(b, mut share_right)
+}
+
+priv fn Listener.shares(l: Listener, power: [f32], mut share: [f32]) {
+    let bands = l.from.len()
+    let energy: Vec<f32> = Vec.filled(bands, 0.0)
+    let masks: Vec<f32> = Vec.filled(bands, 0.0)
+    for b in 0..bands {
+        let sum: f32 = 0.0
+        for k in l.from[b]..l.to[b] { sum += power[k] }
+        energy[b] = sum
+        // Few lines cannot tell a tone from noise, so the neighbours help.
+        let (from, to) = (l.from[b], l.to[b])
+        while to - from < 9 {
+            if from > 1 { from -= 1 }
+            if to < power.len() { to += 1 }
+        }
+        let (all, logs) = (0.0f32, 0.0f32)
+        for k in from..to {
+            all += power[k]
+            logs += std.f32.ln(power[k] + 1.0e-20f32)
+        }
+        let count = (to - from).to_f32()
+        // Noise has a flatness of about -2.5 dB, a tone a much lower one.
+        let flat = 4.343f32 * (logs / count - std.f32.ln(all / count + 1.0e-20f32))
+        let tone = std.f32.clamp((-3.0f32 - flat) / 12.0f32, 0.0, 1.0)
+        // Noise hides more than a tone does.
+        masks[b] = sum * std.f32.pow(10.0, -(6.0f32 + tone * 14.0f32) / 10.0f32)
+    }
+    for b in 0..bands {
+        let sum: f32 = 0.0
+        for m in 0..bands { sum += l.spread[bands * b + m] * masks[m] }
+        share[b] = if energy[b] > 1.0e-20f32 { std.f32.min(1.0, sum / energy[b]) } else { 1.0 }
+    }
+}
+
+/// How sudden a rise calls for short blocks, and the energy of six slots below which nothing does.
+priv const SUDDEN: f32 = 10.0
+priv const FAINT: f32 = 1.0e-5
+
+/// Remembers how loud the subbands were, in thirds of a granule.
+@derive(Copy)
+pub struct Watch { low: [f32; 3] = [0.0; 3], high: [f32; 3] = [0.0; 3] }
+
+/// Which thirds of these 18 slots hold a sudden beginning.
+pub fn Watch.look(mut w: Watch, slots: [f32]) -> [bool; 3] {
+    let found: [bool; 3] = [false; 3]
+    for third in 0..3u64 {
+        let (low, high) = (0.0f32, 0.0f32)
+        for slot in 6 * third..6 * third + 6 {
+            for band in 1..8u64 { low += slots[BANDS * slot + band] * slots[BANDS * slot + band] }
+            for band in 8..BANDS { high += slots[BANDS * slot + band] * slots[BANDS * slot + band] }
+        }
+        let before_low = std.f32.max(FAINT / SUDDEN, std.f32.max((w.low[0] + w.low[1] + w.low[2]) / 3.0f32, w.low[2]))
+        let before_high = std.f32.max(FAINT / SUDDEN, std.f32.max((w.high[0] + w.high[1] + w.high[2]) / 3.0f32, w.high[2]))
+        found[third] = low > SUDDEN * before_low || high > SUDDEN * before_high
+        w.low = [w.low[1], w.low[2], low]
+        w.high = [w.high[1], w.high[2], high]
+    }
+    found
+}
