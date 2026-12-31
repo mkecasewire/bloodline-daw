@@ -52,7 +52,7 @@ in the same process uses too. An AppImage would have nothing more to hold.
 `src/` holds what is the same everywhere, and includes no header of any system. What it needs from one is in `src/platform.h`. Each of
 `src/windows/`, `src/linux/` and `src/mac/` implements that and `src/files.h`, and has `main` and a `sources.cmake` with its files, its parts of the
 VST3 kit and how its programs are linked, so that `CMakeLists.txt` stays as it is. `clap.cpp` runs CLAP plugins the way
-`plugin.cpp` runs VST3 plugins, and `clap_system` of each system loads them. The one for macOS has never been built. `check.mjs` does the same with `test/windows.mjs`, `test/linux.mjs`
+`plugin.cpp` runs VST3 plugins, and `clap_system` of each system loads them. `check.mjs` does the same with `test/windows.mjs`, `test/linux.mjs`
 and `test/mac.mjs`.
 
 `driver.h` is what the companion needs from a [driver for sound](../docs/design/sound-driver.md), and `driver.cpp` the process that holds one. Only Windows
@@ -71,7 +71,7 @@ Build with `-DTEST_PLUGIN=ON`, copy `Rude.vst3` into a folder `VST3` next to the
 `node companion/check.mjs <path to BloodlineCompanion.exe>` with Node 22. `node --test web/companion.test.mjs` tests the page's
 side alone. On Linux, set `WINE=wine` and `LANG=C.UTF-8` for the first, and run it under `xvfb-run`.
 
-`test/clap.mjs` tests CLAP plugins with some of its own, which it copies to where the companion looks and takes away again:
+`test/clap.mjs` tests CLAP plugins with some of its own, which it puts into a temporary folder:
 `node companion/test/clap.mjs <path to BloodlineCompanion.exe> <path to RudeClap.clap>`. Under Wine it needs `openbox` and `xdotool` too.
 On Windows and on a Mac themselves it leaves out the window of the plugin.
 

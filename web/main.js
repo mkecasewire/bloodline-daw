@@ -74,6 +74,7 @@ import { createOutput } from './output.js'
 import { createSecondOutput } from './second-output.js'
 import { createListenFirst } from './listen-first.js'
 import { heardPosition, outputDelay } from './output-time.js'
+import { openPluginList } from './plugin-list.js'
 import { COMPANION_PAGE, createPlugins, detectSystem, startCompanion } from './plugins.js'
 import { createPluginTracks } from './plugin-tracks.js'
 import { handOver, ideaName } from './idea.js'
@@ -1169,6 +1170,7 @@ const matcher = tool(show, async () => (await import('./match.js')).createMatch(
   context: audio.context,
   sample: async (id) => pluginTracks.sample(id) ?? store.sample(id),
   readPlan: finishedPlan,
+  readSpan: exportSpan,
   send: sendMatch,
   monitor: audio.reference,
   store: (songs) => songs ? store.squeeze(() => library(songs)) : library(),
@@ -2583,6 +2585,7 @@ function perform(effect, argument) {
     case EFFECT.enterCode:
       return settle(plugins.enterCode(argument))
     case EFFECT.scanPlugins:
+      if (argument) return settle(openPluginList(liveCompanion, settings))
       return settle(plugins.scan())
     case EFFECT.pluginPreset:
       return settle(plugins.preset(argument, mySounds, pluginTracks))
@@ -2662,14 +2665,14 @@ const SLEPT = 'The computer slept or paused the sound, so the song stopped where
 const AGAIN = 'The audio device stopped, so Bloodline opened it again. Press Shift+Space to go on from there, or Play to start at the marker.'
 
 /** There is a new output. The recorder belongs to the old one. */
-function renewed() {
+function renewed(switching) {
   matcher.resetReferences()
   recorder?.interrupt('Recording stopped because the audio device stopped.')
   recorder?.song(0)
   recorder?.close()
   recorder = null
   songPlaying = false
-  trouble('sound', AGAIN, true)
+  if (!switching) trouble('sound', AGAIN, true)
   settle(output.refresh())
   if (inputWanted) settle(openInput(inputWanted))
   songSources()
@@ -5983,6 +5986,7 @@ const mixHost = {
     ui.wake()
   },
   plan: () => exportPlan(),
+  span: exportSpan,
   bounce: (plan, span) => audio.bounce(plan, span),
   loudness: async (wav) => (await measureWav(wav))[4],
   zip: zipFiles,

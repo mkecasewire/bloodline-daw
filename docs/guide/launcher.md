@@ -118,9 +118,9 @@ notes takes its feel.
 
 ## Plugins
 
-Cells play through the VST3 plugins of their track, instruments included. Bloodline prepares them
+Cells play through the plugins of their track, instruments included. Bloodline prepares them
 ahead, so a cell launches without a wait. Until then it says **Not ready**: a recording plays without
-the plugins, and notes for a VST3 instrument are silent. Changing a knob prepares the cells again.
+the plugins, and notes for a plugin instrument are silent. Changing a knob prepares the cells again.
 Prepared cells are kept in this browser and also play without the companion app.
 
 Plugins on groups, returns and the main track are heard with cells too, if the companion app runs. The sound then goes
@@ -295,7 +295,7 @@ A row brings its whole next row, with its Stops and its tempo, if you started it
 **Tempo of the row** changes the tempo when that row starts, on its beat, also when it comes by itself. A row without a tempo
 leaves it as it is. While it differs from the song's tempo, tracks that would play the song are silent, and the bottom line
 shows the tempo. Any **Back** returns to the song and its tempo. Loops that do not follow the tempo keep their speed.
-Bloodline prepares VST3 cells at the tempo of the row and at changes in the song. The plugin receives that tempo too.
+Bloodline prepares cells with plugins at the tempo of the row and at changes in the song. The plugin receives that tempo too.
 While **Not ready** shows, the previous cycle keeps its pitch. It may end early or be cut short at the next beat boundary.
 Track volume follows the row's beats. The prepared cycles share 256 MB. Older sounds give way to those about to play.
 

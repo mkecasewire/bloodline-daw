@@ -368,6 +368,7 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Track colours: Easy to tell apart", msg: .UseTheme { theme: 10 } },
         Command { name: "Preferences: Keyboard", msg: .Preferences { page: .Keyboard } },
         Command { name: "Preferences: Files", msg: .Preferences { page: .Files } },
+        Command { name: "Plugin list…", msg: .PluginList, words: "failures crashes formats" },
         Command { name: "Preferences: Plugins", msg: .Preferences { page: .Plugins } },
         Command { name: "My sounds…", msg: .MySound { msg: .ShowAll } },
         Command { name: "Missing plugins…", msg: .Plugin { msg: .Stand { msg: .List } } },
@@ -736,6 +737,7 @@ priv fn track_commands(id: u32) -> Vec<Command> {
         Command { name: "Tune the kick to the key of the song", msg: .Kick { msg: .Tune }, needs: .Device },
         Command { name: "Kick to Sampler, drum pad or My sounds…", msg: .Kick { msg: .Where }, needs: .Device },
         Command { name: "Tune Boom to the key of the song", msg: .Device { msg: .TuneBoom } },
+        Command { name: "Tune the Deep end of a kick to the key of the song", msg: .Device { msg: .TuneDeep } },
         Command { name: "Add effect: Plugin…", msg: .Find { msg: .AddPlugin }, needs: .Track, track: true, words: "vst vst3 clap" },
     ]
     for kind in catalog.EFFECTS {

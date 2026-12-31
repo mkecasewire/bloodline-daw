@@ -38,7 +38,15 @@ Measured on 31 December 2026: 128 frames of stereo at 48 kHz from a local progra
 of pretended work, in Chromium without a window on Linux with four processors. The way took 0.4 ms at the median. With the work it was 0.9 ms
 at the median, 1.5 ms for 99 of 100, 4 ms for 999 of 1,000, and 6.4 ms at worst. The page did nothing else meanwhile.
 
-So the margin begins at **8 ms**. With buffers of 128 frames that makes about 12 ms from the engine to the speakers, against the 40 ms above, and roughly
+A second measurement used the actual worker and engine in Node 24 on Linux while other builds were running.
+The stand-in sent 256 blocks of 128 frames at 48 kHz with two inputs and two outputs, one request at a time,
+as soon as the previous answer arrived. With 40 tracks playing the round trip took **0.57 ms at the median,
+23.61 ms for 99 of 100 and 418.44 ms at worst**. This includes the stand-in reading the reply. The test had
+no browser window, scrolling or real driver. It shows that long pauses can exceed even the maximum margin.
+
+The margin begins at **8 ms** or the length of one packet, whichever is longer. When a packet ends partway
+through a 128-frame block, the worker needs two packets to finish its first answer. In that case the minimum
+is two packet lengths. If the minimum exceeds 40 ms, the page asks for a smaller buffer and keeps browser sound. With buffers of 128 frames that makes about 12 ms from the engine to the speakers, against the 40 ms above, and roughly
 16 ms from an input to the speakers. **These two are estimates.** Nothing was measured on Windows, in Firefox, with a real driver or beside a busy
 page. The last pull request of the round measures it with a cable and decides whether the guide recommends it.
 
@@ -118,7 +126,7 @@ frame `n` is heard as frame `n + margin` of the output. Answers come in order, a
 const output = await openDriverOutput({ key, id, rate, buffer, inputs, outputs, onLate, onReset, onGone })
 output.node(name, options)   // like an AudioWorkletNode of `worklet.js` or `recorder-worklet.js`: port, connect, disconnect, onprocessorerror
 output.clock                 // what others ask an AudioContext for: currentTime, sampleRate, state, baseLatency (0), outputLatency, getOutputTimestamp()
-output.beside                // a port that takes what the page plays: { left, right }, at the page's own pace
+output.beside                // a MessagePort taking { left, right, rate } at the pace of the preview context
 output.info                  // names of inputs and outputs, in and out delay, margin, late
 output.close()
 ```
@@ -129,6 +137,17 @@ output.close()
 - The recorder and the engine run in the same worker, on the same frames. So the place of a recording is exact: input delay, output delay and margin are known, and
   nobody has to measure.
 - The `AudioContext` stays, at the driver's rate, for what the page plays beside the engine. It makes no sound itself.
+
+### Previews on the driver
+
+On a fresh preview context call `openBeside(context, output)` from `web/beside.js` before giving it to players. It replaces
+the destination immediately, then loads the worklet and transfers `output.beside` to it. The promise gives a handle with
+`close()`. If the context closes, previews end by themselves. Failure here affects only previews. Make a new context
+for a new output, including a return to the browser.
+
+In the worker give the other end of the channel to `new BesideMixer(port, rate)` from the same module, at the driver's rate.
+Call `mix(left, right)` on each block of Main after the engine and before sending it back, and `close()` at the end. Both
+channels are Float32Arrays. The mixer follows the preview clock even when its rate differs from the driver's.
 
 ## Who builds what
 
