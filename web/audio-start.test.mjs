@@ -99,6 +99,7 @@ test('a hundred recordings that come and go again do not stay in the engine', as
   assert.equal(most, 3)
   assert.deepEqual([...held], [98, 99, 100])
   sample = 1
+  time += 1000
   it.planChanged()
   await settled()
   assert(held.has(1))
