@@ -321,7 +321,7 @@ as they were. Use **Undo** to go back.
 
 ## More for one audio clip
 
-Right-click the clip and look under **Sound**, **Time** or **Notes** for these. Each leaves the original recording in the project.
+Right-click the clip and look under **Sound**, **Edit audio**, **Takes**, **Time** or **Notes** for these. Each leaves the original recording in the project.
 
 | Command | What it does |
 | --- | --- |
