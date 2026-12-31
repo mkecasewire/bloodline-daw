@@ -224,34 +224,55 @@ priv fn play_once(frames: [Frame], from: u64, mut out: Vec<u64>) {
     }
 }
 
-// The order with the first jump back. False if there is none, or a sign that it needs is missing: then all plays as without it.
-fn Reader.jump_back(mut r: Reader, frames: [Frame], mut out: Vec<u64>) -> bool {
-    let .Some(at) = frames.find_index({ f => f.signs.jump.is_some() }) else { return false }
-    let jump = frames[at].signs.jump ?? Jump { segno: false, coda: false, fine: false }
+// The way of a jump: where it goes back to, and whether it ends at the Fine or leaves for the coda. `.None` if a sign that it needs
+// is missing. "D.C." alone goes to the coda too, if there is one and no Fine.
+priv fn way_of(frames: [Frame], at: u64, codas: u64, fines: bool) -> Option<(u64, bool, bool)> {
+    let .Some(jump) = frames[at].signs.jump else { return .None }
     let from: u64 = 0
     if jump.segno {
         let k = at + 1
         while k > 0 && frames[k - 1].signs.segno.is_none() { k -= 1 }
-        if k == 0 { return false }
+        if k == 0 { return .None }
         from = frames[k - 1].signs.segno ?? 0
     }
+    let fine = !jump.coda && fines
+    if jump.coda && codas < 2 || jump.fine && !fine { return .None }
+    .Some((from, fine, codas >= 2 && !fine))
+}
+
+// The order with the jumps back, each of them once. False if there is none that can be followed: then all plays as without them.
+fn Reader.jump_back(mut r: Reader, frames: [Frame], mut out: Vec<u64>) -> bool {
     let codas = [i for i in 0..frames.len if frames[i].signs.leave.is_some()]
-    let fine = !jump.coda && frames.any({ f => f.signs.fine })
-    if jump.coda && codas.len() < 2 || jump.fine && !fine { return false }
-    // "D.C." alone goes to the coda too, if there is one and no Fine.
-    let coda = codas.len() >= 2 && !fine
-    if !play_section(frames, 0, at + 1, mut out) { r.lost.long = true; return true }
+    let fines = frames.any({ f => f.signs.fine })
+    let first: u64 = 0
+    while first < frames.len && way_of(frames, first, codas.len(), fines).is_none() { first += 1 }
+    if first == frames.len { return false }
+    if !play_section(frames, 0, first + 1, mut out) { r.lost.long = true; return true }
     if out.is_empty() { return false }
-    let path: Vec<u64> = []
-    play_once(frames, from, mut path)
-    for i in path {
-        if coda && i >= (frames[codas[0]].signs.leave ?? 0) { break }
-        out.push(i)
-        if fine && frames[i].signs.fine { break }
+    let taken: Vec<bool> = Vec.filled(frames.len, false)
+    let next: Option<u64> = .Some(first)
+    while next is .Some(at) && out.len() <= MAX_BARS {
+        next = .None
+        taken[at] = true
+        let (from, fine, coda) = way_of(frames, at, codas.len(), fines) ?? (0, false, false)
+        let path: Vec<u64> = []
+        play_once(frames, from, mut path)
+        if coda {
+            let leave = frames[codas[0]].signs.leave ?? 0
+            let k: u64 = 0
+            while k < path.len() && path[k] < leave { k += 1 }
+            path.truncate(k)
+            play_once(frames, frames[codas[1]].signs.land, mut path)
+        }
+        for i in path {
+            out.push(i)
+            if fine && frames[i].signs.fine { break }
+            // Another jump on the way is followed too.
+            if !taken[i] && way_of(frames, i, codas.len(), fines).is_some() { next = .Some(i); break }
+        }
     }
-    if coda { play_once(frames, frames[codas[1]].signs.land, mut out) }
     if out.len() > MAX_BARS { out.truncate(MAX_BARS); r.lost.long = true }
     r.lost.jumps = 0
-    for i in at + 1..frames.len { if frames[i].signs.jump.is_some() { r.lost.jumps += 1 } }
+    for i in 0..frames.len { if frames[i].signs.jump.is_some() && !taken[i] { r.lost.jumps += 1 } }
     true
 }

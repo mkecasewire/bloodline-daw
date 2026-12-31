@@ -1,6 +1,7 @@
 // A person's settings in one file, to take along to another computer: a tar archive like that of a backup. What is in it comes
 // from anybody. See "A file of settings" in docs/architecture.md.
 import { isOwnTheme, MOTION, READY_OWN_KEYS, SIZES, THEMES } from './appearance.js'
+import { NOTE_CHOICES } from './note-names.js'
 import { header, padded, tarEntry } from './backup.js'
 import { crcUpdate } from './bundle.js'
 import { MODES, parseKnobs } from './follow-knobs.js'
@@ -24,16 +25,16 @@ const PIECE = 1024 ** 2
 // From here on the numbers of sounds are those of one browser; see `OWN_CODE` in app/sound_browser.blood.
 const OWN_CODE = 1e15
 
-const GROOVES = 'bloodline-grooves'
-const KEY_NAMES = 'bloodline-key-names'
+export const GROOVES = 'bloodline-grooves'
+export const KEY_NAMES = 'bloodline-key-names'
 
 const encode = (text) => new TextEncoder().encode(text)
 const decode = (bytes) => new TextDecoder().decode(bytes)
 const isText = (value, most) => typeof value === 'string' && value.length <= most
 const isName = (value, most) => isText(value, most) && !!value.trim()
-const whole = (value, from, to) => Number.isInteger(value) && value >= from && value <= to
+export const whole = (value, from, to) => Number.isInteger(value) && value >= from && value <= to
 const between = (value, from, to) => Number.isFinite(value) && value >= from && value <= to
-const same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
+export const same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
 const count = (n, one, more = `${one}s`) => `${n} ${n === 1 ? one : more}`
 const quoted = (names) => names.map((name) => `“${name}”`).join(', ')
 
@@ -50,8 +51,9 @@ function each(list, most, read, lost) {
   return kept
 }
 
-function favourites(value) {
-  const codes = (list, most) => (Array.isArray(list) && list.length <= most ? list.filter((code) => whole(code, 0, OWN_CODE - 1)) : null)
+/** Favourite and last used sounds, without those that a person made: their numbers mean nothing in another browser. */
+export function favourites(value, most = OWN_CODE - 1) {
+  const codes = (list, longest) => (Array.isArray(list) && list.length <= longest ? list.filter((code) => whole(code, 0, most)) : null)
   const [stars, used] = [codes(value?.stars, 2000), codes(value?.used, 30)]
   return stars && used ? { stars: stars.slice(0, 1000), used } : undefined
 }
@@ -61,18 +63,18 @@ function clicks(value) {
   return Number.isFinite(level) && whole(sound, 0, 2) && whole(parts, 1, 4) && whole(time, 0, 2) ? { level, sound, parts, time } : undefined
 }
 
-function controllers(value, lost) {
+export function controllers(value, lost, longest = 200) {
   const assignments = each(value?.assignments, 4096, (item) => {
     const { input, channel, type, number, parameter, mode } = item ?? {}
-    return isName(input, 200) && whole(channel, 0, 15) && ['note', 'cc'].includes(type) && whole(number, 0, 127)
+    return isName(input, longest) && whole(channel, 0, 15) && ['note', 'cc'].includes(type) && whole(number, 0, 127)
       && isText(parameter, 100) && /^[\w.]+$/.test(parameter) && (mode === 'button' || MODES.includes(mode))
       ? { input, channel, type, number, parameter, mode } : undefined
   }, lost)
   const surfaces = each(value?.surfaces, 1, (pair) =>
-    (isName(pair?.input, 200) && isName(pair.output, 200) ? { input: pair.input, output: pair.output } : undefined), lost)
+    (isName(pair?.input, longest) && isName(pair.output, longest) ? { input: pair.input, output: pair.output } : undefined), lost)
   if (!assignments || !surfaces) return undefined
   const { list, here, macros } = parseKnobs(value.knobs)
-  const knobs = list.filter(({ input }) => isName(input, 200)).map(({ input, channel, number, mode }) => ({ input, channel, number, mode }))
+  const knobs = list.filter(({ input }) => isName(input, longest)).map(({ input, channel, number, mode }) => ({ input, channel, number, mode }))
   return assignments.length || surfaces.length || knobs.length || here || macros ? { assignments, surfaces, knobs: { list: knobs, here, macros } } : undefined
 }
 
@@ -91,18 +93,19 @@ const keyNames = (value, lost) => each(value, MAX_LIST, (item) =>
  * The parts to tick. `values` has what is in one: how to call it and what gives it back checked. Nothing else gets into a file or
  * out of one. A part `adds` when its lists join those here and only take the place of the same name.
  */
-const PARTS = [
+export const PARTS = [
   { id: 'keys', name: 'Shortcuts', values: { shortcuts: ['the keys', (value) => (isText(value, MAX_TEXT) ? value : undefined)] } },
   { id: 'look', name: 'Colours, size and language', values: {
     theme: ['the theme', oneOf(THEMES)], ownTheme: ['your own colours', (value) => (value === '' || isOwnTheme(value) ? value : undefined)],
     size: ['the size', oneOf(SIZES)], motion: ['movement', oneOf(MOTION)], language: ['the language', oneOf(LANGUAGES.map(({ code }) => code))],
+    notes: ['the names of notes', oneOf(NOTE_CHOICES)],
   } },
   { id: 'work', name: 'Heights of the editors, ruler and explanations', values: {
     notesHeight: ['the height of the note editor', height], instrumentHeight: ['the height of instruments', height],
     carryLanes: ['automation that goes along', flag], explain: ['explanations', flag], panelKeys: ['keys below an instrument', flag],
     ruler: ['the ruler', oneOf([0, 1, 2])],
   } },
-  { id: 'favourites', name: 'Favourite sounds and plugins', values: { sounds: ['favourite sounds', favourites], pluginTags: ['favourite plugins', pluginTags] } },
+  { id: 'favourites', name: 'Favourite sounds and plugins', values: { sounds: ['favourite sounds', (value) => favourites(value)], pluginTags: ['favourite plugins', pluginTags] } },
   { id: 'record', name: 'Metronome and count-in', values: { clicks: ['the metronome', clicks] } },
   { id: 'controllers', name: 'Controllers', values: { controllers: ['assignments', controllers], midiFingers: ['fingers of a keyboard', oneOf([0, 1, 2])] } },
   { id: 'grooves', name: 'Grooves', adds: true, values: { grooves: ['a groove', grooves] } },
@@ -110,7 +113,7 @@ const PARTS = [
 ]
 
 /** The usable values of a part. `left` is told by name what is not. */
-function clean(part, values, left) {
+export function clean(part, values, left) {
   const kept = {}
   for (const [key, value] of Object.entries(values)) {
     const known = Object.hasOwn(part.values, key) && part.values[key]
@@ -125,7 +128,8 @@ function clean(part, values, left) {
   return kept
 }
 
-async function crcOf(blob) {
+/** The CRC-32 of a file. */
+export async function crcOf(blob) {
   let crc = 0xffffffff
   for (let at = 0; at < blob.size; at += PIECE) crc = crcUpdate(crc, new Uint8Array(await blob.slice(at, at + PIECE).arrayBuffer()))
   return (crc ^ 0xffffffff) >>> 0
@@ -227,13 +231,35 @@ export async function readSettings(blob) {
 
 const THEME_NAMES = { light: 'Light', dark: 'Dark', contrast: 'High contrast', computer: 'The theme of the computer' }
 
-function tells(id, values) {
-  if (id === 'keys') {
+const RULERS = ['bars', 'time', 'bars and time']
+const CLICKS = ['Click', 'Wood', 'Beep']
+const BETWEEN = ['', 'eighths', 'triplets', 'sixteenths']
+const CLICK_TIMES = ['', 'while recording', 'count-in only']
+const some = (words) => words.filter(Boolean).join(', ')
+// The app takes 0 for the height it chooses itself.
+const high = (name, value) => value !== undefined && `${name} ${value ? `${Math.round(value)} high` : 'at the usual height'}`
+const onOff = (name, value) => value !== undefined && `${name} ${value ? 'on' : 'off'}`
+
+/** What a part holds, in a few words. Empty if there is nothing in it. */
+export function tells(id, values) {
+  if (id === 'keys' && values.shortcuts) {
     const lines = values.shortcuts.split('\n').filter((line) => line && line !== '!playing')
     const own = lines.filter((line) => !line.startsWith('!')).length
     return [lines.length > own && 'The keys of a program', own && `${count(own, 'command')} with other keys`].filter(Boolean).join(', ')
   }
-  if (id === 'look') return [values.ownTheme ? 'Your own colours' : THEME_NAMES[values.theme], values.size && `${values.size}%`, LANGUAGES.find(({ code }) => code === values.language)?.name].filter(Boolean).join(', ')
+  if (id === 'look') {
+    return some([values.ownTheme ? 'Your own colours' : THEME_NAMES[values.theme], values.size && `${values.size}%`,
+      { less: 'less motion', full: 'full motion' }[values.motion], LANGUAGES.find(({ code }) => code === values.language)?.name])
+  }
+  if (id === 'work') {
+    const { notesHeight, instrumentHeight, ruler, explain, carryLanes, panelKeys } = values
+    return some([high('notes', notesHeight), high('instruments', instrumentHeight),
+      RULERS[ruler] && `ruler with ${RULERS[ruler]}`, onOff('explanations', explain), onOff('automation with clips', carryLanes), onOff('keys below an instrument', panelKeys)])
+  }
+  if (id === 'record' && values.clicks) {
+    const { level, sound, parts, time } = values.clicks
+    return some([`${CLICKS[sound]} at ${`${Math.round(level)}`.replace('-', '−')} dB`, BETWEEN[parts - 1], CLICK_TIMES[time]])
+  }
   if (id === 'favourites') return [values.sounds?.stars.length && count(values.sounds.stars.length, 'sound'), values.pluginTags?.entries.length && count(values.pluginTags.entries.length, 'plugin')].filter(Boolean).join(', ')
   if (id === 'controllers') {
     const { assignments = [], surfaces = [], knobs } = values.controllers ?? {}
@@ -253,14 +279,16 @@ function made(id, here) {
 }
 
 /**
- * What to show of the parts of a file beside `here`, the values of `collectSettings`: `{ id, name, text, replaces, ticked, equal }`.
- * `replaces` says what would be gone. What a person made here is not ticked for that.
+ * What to show of the parts of a file beside `here`, the values of `collectSettings`: `{ id, name, now, comes, replaces, ticked, equal }`.
+ * `now` is what is here and `comes` what is in the file. `replaces` says what of a person's own would be gone, and that is not ticked.
  */
 export function compare(parts, here) {
   return parts.map(({ id, values }) => {
     const part = PARTS.find((one) => one.id === id)
-    const mine = clean(part, Object.fromEntries(Object.keys(values).filter((key) => here[key] !== undefined).map((key) => [key, here[key]])), () => {})
-    const about = { id, name: part.name, text: tells(id, values) }
+    // A theme puts own colours away.
+    const touched = [...new Set([...Object.keys(values), ...(values.theme ? ['ownTheme'] : [])])]
+    const mine = clean(part, Object.fromEntries(touched.filter((key) => here[key] !== undefined).map((key) => [key, here[key]])), () => {})
+    const about = { id, name: part.name, now: tells(id, mine), comes: tells(id, values) }
     if (part.adds) {
       const [rows, old = []] = [values[id], mine[id]]
       const others = rows.filter((row) => !old.some((one) => same(one, row)))
@@ -269,12 +297,11 @@ export function compare(parts, here) {
     }
     const equal = Object.keys(values).every((key) => same(mine[key], values[key]))
     const own = !equal && made(id, mine)
-    const there = own ? tells(id, mine) : ''
-    return { ...about, equal, ticked: !equal && !own, replaces: equal || !Object.keys(mine).length ? '' : own ? `Replaces yours here${there ? `: ${there}` : ''}.` : 'Replaces the choice here.' }
+    return { ...about, equal, ticked: !equal && !own, replaces: own ? 'Replaces what you made here.' : '' }
   })
 }
 
-function saved(storage, key) {
+export function saved(storage, key) {
   try {
     return JSON.parse(storage.getItem(key) ?? undefined)
   } catch {
@@ -302,6 +329,7 @@ export function collectSettings({ settings, storage, controls }) {
     size: settings.get('size') ?? 100,
     motion: settings.get('motion') ?? 'computer',
     language: settings.get('language') ?? 0,
+    notes: settings.get('notes') ?? 1,
     sounds: marks?.stars.length || marks?.used.length ? marks : undefined,
     pluginTags: settings.get('pluginTags')?.entries?.length ? settings.get('pluginTags') : undefined,
     controllers: controls.takeAlong(),
@@ -316,7 +344,7 @@ export const lostKeys = (x, handle, text) => decode(lend(x, [encode(text)], (fro
 
 /**
  * Takes parts of a file in place of what is here, and stores them. `host` has what `collectSettings` needs, the app as `x` and
- * `handle`, `appearance`, and `useLanguage(code)`, `usePluginTags(tags)`, `useFingers(mode)` and `listenForKeys()`. Returns what went wrong, as sentences.
+ * `handle`, `appearance`, and `useLanguage(code)`, `useNotes(code)`, `usePluginTags(tags)`, `useFingers(mode)` and `listenForKeys()`. Returns what went wrong, as sentences.
  */
 export function bringSettings(parts, host) {
   const { settings, storage, x, handle, appearance, controls } = host
@@ -338,12 +366,13 @@ export function bringSettings(parts, host) {
     size: (percent) => appearance.useSize(percent),
     motion: (name) => appearance.useMotion(MOTION.indexOf(name)),
     language: (code) => host.useLanguage(code),
-    notesHeight: (value) => settings.set('notesHeight', x.app_notes_height(handle, value)),
-    instrumentHeight: (value) => settings.set('instrumentHeight', x.app_instrument_height(handle, value)),
-    carryLanes: (on) => settings.set('carryLanes', !!x.app_carry(handle, on ? 1 : 0)),
-    explain: (on) => settings.set('explain', !!x.app_explain(handle, on ? 1 : 0)),
-    panelKeys: (on) => settings.set('panelKeys', !!x.app_panel_keys(handle, on ? 1 : 0)),
-    ruler: (mode) => settings.set('ruler', x.app_ruler_mode(handle, mode)),
+    notes: (code) => host.useNotes(code),
+    notesHeight: (value) => void settings.set('notesHeight', x.app_notes_height(handle, value)),
+    instrumentHeight: (value) => void settings.set('instrumentHeight', x.app_instrument_height(handle, value)),
+    carryLanes: (on) => void settings.set('carryLanes', !!x.app_carry(handle, on ? 1 : 0)),
+    explain: (on) => void settings.set('explain', !!x.app_explain(handle, on ? 1 : 0)),
+    panelKeys: (on) => void settings.set('panelKeys', !!x.app_panel_keys(handle, on ? 1 : 0)),
+    ruler: (mode) => void settings.set('ruler', x.app_ruler_mode(handle, mode)),
     sounds(marks) {
       if (!give('app_sound_marks_load', JSON.stringify(marks))) return false
       settings.set('sounds', read('app_sound_marks'))

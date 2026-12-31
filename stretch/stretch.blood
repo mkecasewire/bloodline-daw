@@ -38,6 +38,8 @@ pub struct Settings {
 priv const MAX_FRAMES: u64 = 4_294_967_295
 /// Samples louder than this are clipped, to keep every calculation finite.
 priv const LOUDEST: f32 = 1000.0
+// Quieter samples, at -300 dB, count as silence: their products would be numbers next to nothing, which take ten times as long.
+priv const QUIETEST: f32 = 1.0e-15
 /// Source frames taken in beyond those needed at once.
 priv const SLACK: i64 = 32_768
 
@@ -152,7 +154,7 @@ pub fn Stretcher.feed(mut s: Stretcher, left: [f32], right: [f32]) -> u64 {
 priv fn Stretcher.clean(s: Stretcher, x: f32) -> f32 {
     if !std.f32.is_finite(x) { return 0.0 }
     // An exact copy keeps even absurd values.
-    if s.plain && s.reader.radius == 0 { x } else { std.f32.clamp(x, -LOUDEST, LOUDEST) }
+    if s.plain && s.reader.radius == 0 { x } else if x.abs() < QUIETEST { 0.0 } else { std.f32.clamp(x, -LOUDEST, LOUDEST) }
 }
 
 /// Writes the next output frames and returns how many: fewer than asked for if more source is needed or the end is

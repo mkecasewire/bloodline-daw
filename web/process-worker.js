@@ -1,5 +1,6 @@
 // The "Effect…" tool of a clip: `processClip` puts one effect on the part of a recording that a clip plays, and its worker.
 import { alloc, instantiate } from './wasm.js'
+import { fetchPart } from './late.js'
 
 const PIECE = 4096
 /** The most that is kept of what rings on after the clip, in seconds. */
@@ -84,7 +85,7 @@ function render(x, { kind, values, bpm, beat }, rate, input, progress) {
 if (typeof WorkerGlobalScope !== 'undefined' && location.href === import.meta.url) {
   onmessage = async ({ data }) => {
     try {
-      const response = await fetch(new URL('./process.wasm', import.meta.url))
+      const response = await fetchPart(new URL('./process.wasm', import.meta.url))
       if (!response.ok) throw Error(`process.wasm could not be loaded (${response.status})`)
       const x = instantiate(new WebAssembly.Module(await response.arrayBuffer()))
       const result = processClip(x, data, (progress) => postMessage({ progress }))

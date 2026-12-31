@@ -329,18 +329,47 @@ test "noise remover: the frame that ends a hop leaves half of the work to the ne
         live_clean_set(mut u, CLEAN_MIX, 100.0, true)
         let (l, r) = (noise(u.hop + 1, 0.1, 1), noise(u.hop + 1, 0.1, 2))
         live_clean_process(mut u, mut l[..u.hop], mut r[..u.hop])
-        assert u.hops == 1 && u.owes_filter == (quick == 1.0) && u.owes_sound == (quick == 0.0)
+        assert u.hops == 1 && u.owes_gains && u.owes_filter == (quick == 1.0) && u.owes_sound == (quick == 0.0)
         live_clean_process(mut u, mut l[u.hop..], mut r[u.hop..])
-        assert u.hops == 1 && !u.owes_filter && !u.owes_sound
+        assert u.hops == 1 && !u.owes_gains && !u.owes_filter && !u.owes_sound
         // Nothing is left of it after a start from the beginning.
         live_clean_process(mut u, mut l[..u.hop - 1], mut r[..u.hop - 1])
         assert u.owes_filter || u.owes_sound
         live_clean_reset(mut u)
-        assert !u.owes_filter && !u.owes_sound
+        assert !u.owes_gains && !u.owes_filter && !u.owes_sound
+    }
+}
+
+test "noise remover: sides that are alike take the short way, and sound as they do by the long one" {
+    for rate in [8000.0f64, 44_100.0, 96_000.0] {
+        let n = frames_in(1.5, rate)
+        let xs = clean_sum_of(clean_made_up_voice(n, rate), noise(n, 0.02, 9))
+        for quick in [0.0f64, 1.0] {
+            let (one, two) = (new_live_clean(rate), new_live_clean(rate))
+            for (i, x) in [(CLEAN_AMOUNT, 24.0f64), (CLEAN_CARE, 60.0), (CLEAN_FLOOR, -80.0), (CLEAN_HUM, 1.0), (CLEAN_OVERTONES, 6.0), (CLEAN_QUICK, quick), (CLEAN_MIX, 100.0)] {
+                live_clean_set(mut one, i, x, true)
+                live_clean_set(mut two, i, x, true)
+            }
+            let (l, r) = (xs.clone(), xs.clone())
+            // The other side is louder by next to nothing, so they are never alike.
+            let (a, b) = (xs.clone(), [1.000001 * x for x in xs])
+            live_clean_process(mut one, mut l, mut r)
+            live_clean_process(mut two, mut a, mut b)
+            assert one.was_one && !two.was_one
+            for i in 0..n { assert (l[i] - a[i]).abs() < 1.0e-5 && (r[i] - l[i]).abs() < 1.0e-6 }
+        }
     }
 }
 
 test "noise remover: the quick sums give what the plain ones do" {
+    for i in 0..=100u64 {
+        let x = CLEAN_LEAST + (1.0 - CLEAN_LEAST) * i.to_f64() / 100.0
+        assert (std.simd.f32x4.lane(clean_ln(splat(x.to_f32())), 1).to_f64() - std.f64.ln(x)).abs() < 2.0e-5
+        let (size, turn) = (std.f64.ln(x), 0.1 * i.to_f64() - 5.0)
+        let (c, s) = clean_turned_exp(splat(size.to_f32()), splat(turn.to_f32()))
+        assert (std.simd.f32x4.lane(c, 0).to_f64() - x * std.f64.cos(turn)).abs() < 2.0e-5
+        assert (std.simd.f32x4.lane(s, 3).to_f64() - x * std.f64.sin(turn)).abs() < 2.0e-5
+    }
     for i in 0..=400u64 {
         let x = -38.0 + 0.19 * i.to_f64()
         let y = std.simd.f32x4.lane(clean_exp(splat(x.to_f32())), 2).to_f64()

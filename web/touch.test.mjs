@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { aim, gestures, HOLD_MS, PALM, ZONE } from './blood-ui/touch.js'
+import { aim, gestures, grip, HOLD_MS, PALM, ZONE } from './blood-ui/touch.js'
 
 const { hold, scroll, sideways, upright, press, pad } = ZONE
 // [type, id, x, y, time, more]
@@ -151,4 +151,12 @@ test('a drag soon after a tap is no double click', () => {
   const drag = (t) => [['down', 2, 10, 10, t, { zone: hold }], ['move', 2, 30, 10, t + 50]]
   assert.deepEqual(names([...tap, ...drag(200)]), ['down', 'up', 'cancel', 'down', 'move'])
   assert.deepEqual(names([...tap, ...drag(600)]), ['down', 'up', 'down', 'move'])
+})
+
+test('a finger on a slider that goes to the press takes its handle, and other sliders stay where it landed', () => {
+  const rect = [100, 20, 200, 22]
+  assert.equal(grip({ rect, value: '\u0001slider\u000125\u0001-12 dB\u0001\u00010.25' }, 280), 150)
+  assert.equal(grip({ rect, value: '\u0001slider\u0001100\u00016 dB\u0001\u00011' }, 120), 300 - 1 / 16)
+  assert.equal(grip({ rect, value: '\u0001slider\u000125\u0001C\u0001Moves it.' }, 280), 280)
+  assert.equal(grip({ rect }, 280), 280)
 })
