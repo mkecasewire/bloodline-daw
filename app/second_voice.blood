@@ -51,10 +51,10 @@ fn second_notes(xs: [notes.Note], others: [notes.Note], values: [f64], origin: f
 
 /// Goes on to the next try that differs from what shows.
 fn another_voice(mut r: Roll) {
-    let before = r.list.clone()
+    let before = r.tried_lists()
     for _ in 0..12 {
         with_setting(mut r, VOICE_TRY) { mut c, _ => c.values[VOICE_TRY] = if c.values[VOICE_TRY] >= LAST_TRY { 1.0 } else { c.values[VOICE_TRY] + 1.0 } }
-        if r.list != before { return }
+        if r.tried_lists() != before { return }
     }
 }
 
@@ -74,26 +74,51 @@ fn Model.voice_to_track(mut m: Model, mut n: NotesPanel) -> bool {
         m.notice = "Voices for a cell of the launcher stay in the cell. Switch off On a new track."
         return true
     }
-    let made: Vec<notes.Note> = []
-    for i in 0..n.roll.list.len() { if n.roll.picked[i] { made.push(n.roll.list[i]) } }
-    let .Some(clip) = m.song.clip(n.clip) else { return true }
-    let from_track = clip.track
-    let name = if m.song.track(from_track) is .Some(t) { "${t.name}, second voice" } else { return true }
-    let (from, to, by) = (n.roll.from, n.roll.to, n.roll.from - n.roll.origin)
-    for x in mut made { x.start = std.f64.max(0.0, x.start - by) }
-    let all = m.song.copy_sound(from_track)
-    if made.is_empty() { return true }
+    // The new notes of each clip, for the track it is on.
+    let all: Vec<(u32, f64, f64, Vec<notes.Note>)> = []
+    let c = n.roll.changing
+    let frozen = if c is .Some(c) { left_alone(c.over.frozen) } else { "" }
+    if c is .Some(c) && c.over.here { all.push((n.clip, n.roll.from, n.roll.to, voices_of(n.roll.list, n.roll.picked, n.roll.from - n.roll.origin))) }
+    if c is .Some(c) { for k in c.over.beside {
+        let x = n.roll.clips[k]
+        all.push((x.id, x.from, x.to, voices_of(x.list, x.picked, x.from - x.origin)))
+    } }
+    let tracks: Vec<(u32, u32)> = []
+    let done = true
     m.song.begin()
-    if m.song.add_track_like(from_track, all) is .Some(id) && m.song.rename_track(id, name) && m.song.add_note_clip(id, "Second voice", from, to - from, made).is_some() {
+    for (id, from, to, made) in all {
+        if made.is_empty() { continue }
+        let track = if m.song.clip(id) is .Some(clip) { clip.track } else { continue }
+        if !tracks.view_of().any({ t => t.0 == track }) {
+            let name = if m.song.track(track) is .Some(t) { "${t.name}, second voice" } else { continue }
+            let sound = m.song.copy_sound(track)
+            if m.song.add_track_like(track, sound) is .Some(new) && m.song.rename_track(new, name) { tracks.push((track, new)) } else { done = false; break }
+        }
+        let at = tracks.view_of().find_index({ t => t.0 == track }) ?? 0
+        if m.song.add_note_clip(tracks[at].1, "Second voice", from, to - from, made).is_none() { done = false; break }
+    }
+    if tracks.is_empty() && done {
+        m.song.cancel()
+        return true
+    }
+    if done {
         m.song.commit()
         drop_quantise(mut n.roll)
-        m.heights.remove(id)
-        m.notice = "The new voice is on the track below."
+        for (_, new) in tracks { m.heights.remove(new) }
+        m.notice = if tracks.len() == 1 { "The new voice is on the track below." } else { "The new voices are on a new track below each melody." }
+        if frozen != "" { m.notice = "${m.notice} $frozen" }
         // Shows the stored notes again.
         n.seen = 0
     } else {
         m.song.cancel()
-        m.notice = "The new track could not be made. Switch off On a new track to keep the voice in this clip."
+        m.notice = "The new track could not be made. Switch off On a new track to keep the voice in its clip."
     }
     true
+}
+
+// The selected notes, with beats from the start of a clip that is a window from `by` on.
+priv fn voices_of(list: [notes.Note], picked: [bool], by: f64) -> Vec<notes.Note> {
+    let out: Vec<notes.Note> = []
+    for i in 0..list.len { if picked[i] { out.push(notes.Note { start: std.f64.max(0.0, list[i].start - by), ..list[i] }) } }
+    out
 }
