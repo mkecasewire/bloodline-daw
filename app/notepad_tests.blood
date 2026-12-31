@@ -19,7 +19,7 @@ priv fn notepad_type(mut r: Rig, text: str) {
     let end = r.m.notepad.field.value.len()
     let change = ui.FieldChange {
         operation: .Type
-        selection: ui.FieldSelection { anchor: end, caret: end }
+        selection: ui.doc.Selection { anchor: end, caret: end }
         text: text.clone()
         time_ns: r.t
         basis: .Some(r.m.notepad.field.rev)
