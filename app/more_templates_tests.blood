@@ -20,7 +20,7 @@ test "every style is chosen from the list, saved and opened, and undone in one s
         answer(mut r)
         let saved = r.m.song.save()
         assert r.m.song.project().bpm.change(0.0).bpm == bpm
-        assert !r.m.launch.open && r.m.track.is_some()
+        assert r.m.launch.open == (which == .LiveTechno) && r.m.track.is_some()
         r.key(CTRL, 122.0)
         assert r.m.song.save() == empty
         assert r.m.rec.armed.is_empty()
@@ -60,7 +60,7 @@ test "all notes but those of drums and noise belong to the key of the song" {
         let heard: u64 = 0
         for c in p.clips {
             let .Some(t) = r.m.song.track(c.track) else { assert false; return }
-            if t.instrument is .Some(d) && d.kind == catalog.DRUMS { continue }
+            if t.instrument is .Some(d) && d.kind is catalog.DRUMS | catalog.DRUM_SYNTH | catalog.ACOUSTIC_KIT { continue }
             for n in r.m.song.clip_notes(c.id) ?? [] {
                 assert scale.view_of().any({ x => (n.pitch - key.tonic.to_i32() - x) % 12 == 0 })
                 heard += 1

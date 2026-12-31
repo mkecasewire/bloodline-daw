@@ -150,6 +150,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .PaintOut { msg: act } => on_paint(mut m, act)
         .Pencil { msg: act } => on_pencil(mut m, act)
         .Voice { msg: act } => on_voice(mut m, act)
+        .Cover { msg: act } => on_cover(mut m, act)
         .Click { msg: x } => m.on_click(x)
         .EditSound { edit } => if m.drag.is_none() { edit_sound(mut m, edit) }
         .Tune { edit } => if m.drag.is_none() { edit_tune(mut m, edit) }
@@ -582,6 +583,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .Fade { msg: asked } => m.on_fade(asked)
         .ClipColour { colour } => m.colour_clips(colour)
         .ClipSound { msg: asked } => m.on_clip_sound(asked)
+        .Kick { msg: asked } => m.on_kick(asked)
         .FindLoop => m.find_loop()
         .Slices { msg: asked } => m.on_slices(asked)
         .CutPauses { msg: asked } => m.on_cut_pauses(asked)
@@ -640,6 +642,8 @@ priv fn command(mut m: Model, move msg: Msg) {
         .MeasureFile => m.measure_file()
         .MatchLevel => m.match_level()
         .LearnNoise => m.learn_noise()
+        .Looper { msg: asked } => m.on_looper(asked)
+        .FitPhase { track } => m.fit_phase(track)
         .Finish { action } => m.on_finish(action)
         .Match { action } => m.on_match(action)
         .References { action } => m.on_reference(action)

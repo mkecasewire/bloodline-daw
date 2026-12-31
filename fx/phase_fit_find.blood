@@ -1,0 +1,313 @@
+/// Finds the settings of Phase fit with which two recordings of one sound have the most low end together.
+///
+/// `PhaseEar` listens. It takes both sounds down to about 6 kHz and adds up, for each low frequency, how strong either is and
+/// how they lie to each other (their cross-spectrum, by overlapping Hann windows as Welch 1967). `best_phase_fit` then
+/// needs no more audio: the settings only turn each frequency by a known angle, so the energy of the sum follows from these numbers.
+namespace fx
+
+/// Frequencies that are compared, from about 23 to 580 Hz.
+pub const PHASE_BINS: u64 = 96
+priv const PHASE_FIRST: u64 = 4
+/// Numbers for each: the energy of the sound, that of the other one, and the real and imaginary part of the two together.
+priv const PHASE_EACH: u64 = 4
+/// What `PhaseEar.read` writes: seconds in which both could be heard, the distance of the frequencies in Hz, then the numbers.
+pub const PHASE_HEARD: u64 = 2 + PHASE_BINS * PHASE_EACH
+priv const PHASE_WINDOW: u64 = 1024
+priv const PHASE_HOP: u64 = 512
+/// Below this energy in the lows a window counts as silence: -70 dB.
+priv const PHASE_SILENT: f64 = 1.0e-7
+/// No number is larger, so any count of them can be added.
+priv const PHASE_LARGEST: f64 = 1.0e9
+/// Two recordings that agree less than this at their best are not of the same sound.
+priv const PHASE_ALIKE: f64 = 0.35
+/// A simpler setting wins if it is worse by no more than this.
+priv const PHASE_SIMPLER: f64 = 0.002
+
+/// Listens to a sound and to the one that it should fit. Mono: what counts is where both meet.
+pub struct PhaseEar {
+    priv every: u64
+    priv count: u64 = 0
+    priv step: f64
+    /// Two low-pass filters in a row for each sound, the same for both, so the angle between the two stays.
+    priv low: [[Svf64; 2]; 2]
+    priv ring_a: Vec<f32>
+    priv ring_b: Vec<f32>
+    priv pos: u64 = 0
+    priv filled: u64 = 0
+    priv wait: u64 = 0
+    priv window: Vec<f32>
+    priv re: Vec<f32>
+    priv im: Vec<f32>
+    priv seconds: f64 = 0.0
+    priv sums: Vec<f64>
+}
+
+/// An ear for a rate from 8000 to 192000.
+pub fn PhaseEar.new(rate: f32) -> Option<PhaseEar> {
+    if !(rate >= 8000.0 && rate <= 192_000.0) { return .None }
+    let hz = rate.to_f64()
+    let every = std.num.max(1, std.f64.round(hz / 6000.0).to_u64())
+    let low = [[svf64_new(); 2]; 2]
+    for i in 0..2u64 {
+        // Butterworth of the fourth order. What folds back onto the lows is 55 dB down.
+        svf64_tune(mut low[i][0], hz, 1000.0, 0.5411961)
+        svf64_tune(mut low[i][1], hz, 1000.0, 1.3065630)
+    }
+    .Some(PhaseEar {
+        every, step: hz / every.to_f64(), low
+        ring_a: Vec.filled(PHASE_WINDOW, 0.0), ring_b: Vec.filled(PHASE_WINDOW, 0.0)
+        window: Vec.from_fn(PHASE_WINDOW) { i => (0.5 - 0.5 * std.f64.cos(TAU_F64 * i.to_f64() / PHASE_WINDOW.to_f64())).to_f32() }
+        re: Vec.filled(PHASE_WINDOW, 0.0), im: Vec.filled(PHASE_WINDOW, 0.0), sums: Vec.filled(PHASE_BINS * PHASE_EACH, 0.0)
+    })
+}
+
+/// Hears both sounds. Does nothing unless all four lengths are the same.
+@budget(max_heap_allocs: 0)
+pub fn PhaseEar.feed(mut e: PhaseEar, left: [f32], right: [f32], other_left: [f32], other_right: [f32]) {
+    let n = left.len()
+    if right.len() != n || other_left.len() != n || other_right.len() != n { return }
+    for i in 0..n {
+        let a = 0.5 * (within(finite(left[i]), LOUDEST).to_f64() + within(finite(right[i]), LOUDEST).to_f64())
+        let b = 0.5 * (within(finite(other_left[i]), LOUDEST).to_f64() + within(finite(other_right[i]), LOUDEST).to_f64())
+        for stage in 0..2u64 {
+            a = svf64_step(mut e.low[0][stage], a).0
+            b = svf64_step(mut e.low[1][stage], b).0
+        }
+        e.count += 1
+        if e.count < e.every { continue }
+        e.count = 0
+        e.ring_a[e.pos] = a.to_f32()
+        e.ring_b[e.pos] = b.to_f32()
+        e.pos = (e.pos + 1) % PHASE_WINDOW
+        e.filled = std.num.min(PHASE_WINDOW, e.filled + 1)
+        e.wait += 1
+        if e.filled == PHASE_WINDOW && e.wait >= PHASE_HOP {
+            e.wait = 0
+            e.add_window()
+            for stage in 0..2u64 { svf64_flush(mut e.low[0][stage]); svf64_flush(mut e.low[1][stage]) }
+        }
+    }
+}
+
+priv fn PhaseEar.add_window(mut e: PhaseEar) {
+    for i in 0..PHASE_WINDOW {
+        let at = (e.pos + i) % PHASE_WINDOW
+        e.re[i] = e.ring_a[at] * e.window[i]
+        e.im[i] = e.ring_b[at] * e.window[i]
+    }
+    // Two real sounds as the parts of one complex one; its spectrum and that mirrored tell them apart.
+    audio.fft_radix2_inplace(mut e.re, mut e.im, PHASE_WINDOW)
+    let scale = 16.0 / (PHASE_WINDOW * PHASE_WINDOW).to_f64()
+    let (whole_a, whole_b) = (0.0f64, 0.0f64)
+    for round in 0..2u64 {
+        // Only windows with both sounds count.
+        if round == 1 && !(whole_a > PHASE_SILENT && whole_b > PHASE_SILENT) { return }
+        for b in 0..PHASE_BINS {
+            let k = PHASE_FIRST + b
+            let (r, i) = (e.re[k].to_f64(), e.im[k].to_f64())
+            let (mr, mi) = (e.re[PHASE_WINDOW - k].to_f64(), e.im[PHASE_WINDOW - k].to_f64())
+            let (ar, ai) = (0.5 * (r + mr), 0.5 * (i - mi))
+            let (br, bi) = (0.5 * (i + mi), 0.5 * (mr - r))
+            if round == 0 {
+                whole_a += scale * (ar * ar + ai * ai)
+                whole_b += scale * (br * br + bi * bi)
+                continue
+            }
+            let at = b * PHASE_EACH
+            e.sums[at] += scale * (ar * ar + ai * ai)
+            e.sums[at + 1] += scale * (br * br + bi * bi)
+            e.sums[at + 2] += scale * (ar * br + ai * bi)
+            e.sums[at + 3] += scale * (ai * br - ar * bi)
+        }
+    }
+    e.seconds += PHASE_HOP.to_f64() / e.step
+}
+
+/// Writes what was heard since the last call, if `out` holds `PHASE_HEARD` numbers, and begins anew.
+@budget(max_heap_allocs: 0)
+pub fn PhaseEar.read(mut e: PhaseEar, mut out: [f32]) {
+    if out.len() < PHASE_HEARD { return }
+    out[0] = std.num.min(e.seconds, 1000.0).to_f32()
+    out[1] = (e.step / PHASE_WINDOW.to_f64()).to_f32()
+    for i in 0..e.sums.len() {
+        out[2 + i] = std.num.clamp(e.sums[i], -PHASE_LARGEST, PHASE_LARGEST).to_f32()
+        e.sums[i] = 0.0
+    }
+    e.seconds = 0.0
+}
+
+/// Forgets everything.
+@budget(max_heap_allocs: 0)
+pub fn PhaseEar.reset(mut e: PhaseEar) {
+    for sound in 0..2u64 { for stage in 0..2u64 { svf64_reset(mut e.low[sound][stage]) } }
+    e.count = 0
+    e.filled = 0
+    e.wait = 0
+    e.seconds = 0.0
+    std.slice.fill(mut e.sums, 0.0)
+}
+
+/// Settings of Phase fit that make the most of both sounds.
+@derive(Copy)
+pub struct PhaseSettings {
+    /// A value for every setting, in saved order.
+    pub values: [f64; 6]
+    /// How well both agree with these, 0 to 100; see `phase_agreement`.
+    pub agreement: f64
+    /// The other sound is the earlier one, so delaying that one would fit better.
+    pub other_first: bool
+}
+
+/// What the settings do to a wave at `hz`, as the real and imaginary part.
+priv fn phase_fit_turn(turn: f64, delay_s: f64, at: f64, sharp: f64, hz: f64, rate: f64) -> (f64, f64) {
+    let (s, c) = std.f64.sin_cos(-TAU_F64 * hz * delay_s)
+    if turn == catalog.FIT_OFF { return (c, s) }
+    let w = std.f64.tan(PI_F64 * hz / rate) / std.f64.tan(PI_F64 * std.num.min(at, 0.48 * rate) / rate)
+    // The filter is (p - iq) / (p + iq).
+    let (p, q): (f64, f64) = if turn == catalog.FIT_HALF { (1.0, w) } else { (1.0 - w * w, w / sharp) }
+    let size = p * p + q * q
+    let (re, im) = ((p * p - q * q) / size, -2.0 * p * q / size)
+    (c * re - s * im, c * im + s * re)
+}
+
+/// How well both sounds agree with these settings of Phase fit: 0 if they cancel, 50 if they have nothing to do with each other,
+/// 100 if every wave adds up. `heard` has the layout of `PhaseEar.read`. None without sound or for numbers that make no sense.
+pub fn phase_agreement(heard: [f64], rate: f64, values: [f64]) -> Option<f64> {
+    let whole = heard_whole(heard, rate) ?? return .None
+    if values.len() != catalog.FIT_PARAMS { return .None }
+    let mix = values[catalog.FIT_MIX] / 100.0
+    let sign = if values[catalog.FIT_FLIP] == 0.0 { mix } else { -mix }
+    let (sum, most) = (0.0f64, 0.0f64)
+    for b in 0..PHASE_BINS {
+        let x = heard[2 + b * PHASE_EACH..]
+        let hz = (PHASE_FIRST + b).to_f64() * heard[1]
+        let (re, im) = phase_fit_turn(values[catalog.FIT_TURN], values[catalog.FIT_DELAY] / 1000.0, values[catalog.FIT_AT], values[catalog.FIT_SHARP], hz, rate)
+        re = 1.0 - mix + sign * re
+        im = sign * im
+        sum += x[2] * re - x[3] * im
+        most += std.f64.sqrt(x[0] * x[1] * (re * re + im * im))
+    }
+    // With the mix in between, the sound may cancel itself.
+    if most <= 1.0e-9 * whole { return .Some(50.0) }
+    .Some(std.num.clamp(50.0 + 50.0 * sum / most, 0.0, 100.0))
+}
+
+/// The most that both could add up to, if there is anything to compare.
+priv fn heard_whole(heard: [f64], rate: f64) -> Option<f64> {
+    if heard.len() != PHASE_HEARD || !(rate >= 8000.0 && rate <= 192_000.0) || !(heard[1] > 1.0 && heard[1] < 20.0) { return .None }
+    let whole = 0.0f64
+    for b in 0..PHASE_BINS {
+        let x = heard[2 + b * PHASE_EACH..]
+        for i in 0..PHASE_EACH { if !(x[i].abs() <= 1.0e15) { return .None } }
+        if x[0] < 0.0 || x[1] < 0.0 { return .None }
+        whole += std.f64.sqrt(x[0] * x[1])
+    }
+    if whole > 1.0e-12 { .Some(whole) } else { .None }
+}
+
+/// One place in the search: seconds, and the logarithms of the frequency and of the sharpness.
+@derive(Copy)
+priv struct FitPlace { at: [f64; 3], fit: f64 }
+
+priv const FIT_AT_LOW: f64 = 20.0
+priv const FIT_AT_HIGH: f64 = 1000.0
+priv const FIT_SHARP_LOW: f64 = 0.3
+priv const FIT_SHARP_HIGH: f64 = 3.0
+
+/// The settings with the most low end when both sounds play, or none if there is too little of the same in them.
+pub fn best_phase_fit(heard: [f64], rate: f64) -> Option<PhaseSettings> {
+    let whole = heard_whole(heard, rate) ?? return .None
+    let pairs = [{
+        let x = heard[2 + b * PHASE_EACH..]
+        ((PHASE_FIRST + b).to_f64() * heard[1], x[2] / whole, x[3] / whole)
+    } for b in 0..PHASE_BINS]
+    let best: Option<(f64, FitPlace)> = .None
+    for turn in [catalog.FIT_OFF, catalog.FIT_HALF, catalog.FIT_FULL] {
+        let found = search(pairs, rate, turn, false)
+        // The least that does it: a filter is added only for something in return.
+        if best is .Some((_, old)) && found.fit.abs() <= old.fit.abs() + PHASE_SIMPLER { continue }
+        best = .Some((turn, found))
+    }
+    let .Some((turn, p)) = best else { return .None }
+    let early = std.num.max(search(pairs, rate, catalog.FIT_OFF, true).fit.abs(), search(pairs, rate, catalog.FIT_HALF, true).fit.abs())
+    let other_first = early > p.fit.abs() + 0.05
+    if std.num.max(early, p.fit.abs()) < PHASE_ALIKE { return .None }
+    let values: [f64; 6] = [
+        if p.fit < 0.0 { 1.0 } else { 0.0 }, tidy(p.at[0] * 1000.0, 1000.0, 0.0, 10.0), turn,
+        if turn == catalog.FIT_OFF { 120.0 } else { tidy(std.f64.exp(p.at[1]), 10.0, FIT_AT_LOW, FIT_AT_HIGH) }
+        if turn == catalog.FIT_FULL { tidy(std.f64.exp(p.at[2]), 100.0, FIT_SHARP_LOW, FIT_SHARP_HIGH) } else { 0.7 }, 100.0,
+    ]
+    .Some(PhaseSettings { values, agreement: phase_agreement(heard, rate, values) ?? 50.0, other_first })
+}
+
+priv fn tidy(x: f64, parts: f64, low: f64, high: f64) -> f64 { std.num.clamp(std.f64.round(x * parts) / parts, low, high) }
+
+/// How much is won or, below 0, lost at a place. The sign says which way up.
+priv fn fit_there(pairs: [(f64, f64, f64)], rate: f64, turn: f64, at: [f64; 3]) -> f64 {
+    let sum = 0.0f64
+    let (hz, sharp) = (std.f64.exp(at[1]), std.f64.exp(at[2]))
+    for (f, re, im) in pairs {
+        let (c, s) = phase_fit_turn(turn, at[0], hz, sharp, f, rate)
+        sum += re * c - im * s
+    }
+    // Of delays that do as well, such as one more round of a steady note, the shortest.
+    sum * (1.0 - at[0].abs())
+}
+
+/// The best place for one kind of turn: a coarse look everywhere, then smaller and smaller steps (Hooke and Jeeves 1961). `early`
+/// looks at sounds that would have to come sooner.
+priv fn search(pairs: [(f64, f64, f64)], rate: f64, turn: f64, early: bool) -> FitPlace {
+    let way = if early { -1.0 } else { 1.0 }
+    let (ats, sharps): (u64, u64) = if turn == catalog.FIT_OFF { (1, 1) } else if turn == catalog.FIT_HALF { (24, 1) } else { (24, 5) }
+    let spread = std.f64.ln(FIT_AT_HIGH / FIT_AT_LOW) / 23.0
+    let wide = std.f64.ln(FIT_SHARP_HIGH / FIT_SHARP_LOW) / 4.0
+    // What the delays do is the same for every filter.
+    let steps: u64 = 81
+    let late: Vec<(f64, f64)> = []
+    for d in 0..steps { for (f, re, im) in pairs {
+        let (s, c) = std.f64.sin_cos(-TAU_F64 * f * way * d.to_f64() * 0.000125)
+        late.push((re * c - im * s, re * s + im * c))
+    } }
+    let best = FitPlace { at: [0.0; 3], fit: 0.0 }
+    for i in 0..ats { for j in 0..sharps {
+        let ln_at = std.f64.ln(FIT_AT_LOW) + i.to_f64() * spread
+        let ln_sharp = std.f64.ln(FIT_SHARP_LOW) + j.to_f64() * wide
+        let turns = [phase_fit_turn(turn, 0.0, std.f64.exp(ln_at), std.f64.exp(ln_sharp), p.0, rate) for p in pairs]
+        for d in 0..steps {
+            let sum = 0.0f64
+            let row = late[d * pairs.len()..]
+            for b in 0..pairs.len() { sum += row[b].0 * turns[b].0 - row[b].1 * turns[b].1 }
+            let delay = d.to_f64() * 0.000125
+            sum *= 1.0 - delay
+            if sum.abs() > best.fit.abs() { best = FitPlace { at: [way * delay, ln_at, ln_sharp], fit: sum } }
+        }
+    } }
+    let sizes: [f64; 3] = [0.0000625, 0.5 * spread, 0.5 * wide]
+    let axes: u64 = if turn == catalog.FIT_OFF { 1 } else if turn == catalog.FIT_HALF { 2 } else { 3 }
+    let size = 1.0f64
+    for _ in 0..400u64 {
+        if size < 0.0005 { break }
+        let from = best
+        for axis in 0..axes { for by in [size, -size] {
+            let at = best.at
+            at[axis] = fit_within(at[axis] + by * sizes[axis], axis, way)
+            let fit = fit_there(pairs, rate, turn, at)
+            if fit.abs() > best.fit.abs() { best = FitPlace { at, fit } }
+        } }
+        if best.fit.abs() <= from.fit.abs() { size *= 0.5; continue }
+        // Further along the same way, for as long as it goes up.
+        for _ in 0..20u64 {
+            let at = best.at
+            for axis in 0..axes { at[axis] = fit_within(at[axis] + (best.at[axis] - from.at[axis]), axis, way) }
+            let fit = fit_there(pairs, rate, turn, at)
+            if fit.abs() <= best.fit.abs() { break }
+            best = FitPlace { at, fit }
+        }
+    }
+    best
+}
+
+priv fn fit_within(x: f64, axis: u64, way: f64) -> f64 {
+    if axis == 0 { return if way > 0.0 { std.num.clamp(x, 0.0, 0.01) } else { std.num.clamp(x, -0.01, 0.0) } }
+    if axis == 1 { std.num.clamp(x, std.f64.ln(FIT_AT_LOW), std.f64.ln(FIT_AT_HIGH)) } else { std.num.clamp(x, std.f64.ln(FIT_SHARP_LOW), std.f64.ln(FIT_SHARP_HIGH)) }
+}

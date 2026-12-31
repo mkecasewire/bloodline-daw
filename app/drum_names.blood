@@ -1,0 +1,66 @@
+/// The names of the drums on the keys of any instrument, for the rows of the note editor, the steps and printed notes. A name
+/// that somebody typed (`Device.key_names`) comes before all of these; see `Roll.key_name`.
+namespace app
+
+// The place of the drums in `catalog.BLOODSYNTH_FAMILIES`.
+priv const BLOODSYNTH_DRUMS: u64 = 2
+
+/// The drums of an instrument: the first key with one, and the names from there on. None if its keys are not known to be drums.
+/// A percussion sound of Bloodsynth is one drum at the key where it is at home; the other keys play it higher or lower.
+pub fn Model.drum_names(m: Model, x: session.Device) -> (i32, Vec<str>) {
+    if catalog.is_drums(x.kind) { return (catalog.DRUM_FIRST.to_i32(), m.pad_names(x)) }
+    if x.kind == catalog.BLOODSYNTH {
+        let sound = x.params[catalog.BLOODSYNTH_SOUND.to_u64()].to_u64()
+        if sound / 10 != BLOODSYNTH_DRUMS { return (0, []) }
+        return (catalog.BLOODSYNTH_SOUNDS[sound].key.to_i32(), [catalog.BLOODSYNTH_SOUNDS[sound].name.clone()])
+    }
+    let names: Vec<str> = if x.kind == catalog.SAMPLED { m.kit_names(x).1 } else { [] }
+    if names.is_empty() && typed_drums(x) {
+        names = Vec.filled(PITCHES.to_u64(), "")
+        for k in x.key_names { if !k.is_switch { names[k.key.to_u64()] = k.name.clone() } }
+    }
+    let first = names.find_index({ n => !n.is_empty() }) ?? 0
+    (first.to_i32(), names[first..].to_vec())
+}
+
+// Whether the names given to the keys tell of a drum kit: a kick and a snare are among them.
+priv fn typed_drums(x: session.Device) -> bool {
+    let keys = patterns.drum_keys([(k.key.to_i32(), k.name.clone()) for k in x.key_names if !k.is_switch])
+    !keys.kicks.is_empty() && !keys.snares.is_empty()
+}
+
+/// Whether the keys of a track play different drums, as on a drum machine or a sampled kit.
+pub fn Model.plays_drums(m: Model, track: u32) -> bool {
+    m.song.track(track) is .Some(t) && t.instrument is .Some(x) && x.kind != catalog.BLOODSYNTH && !m.drum_names(x).1.is_empty()
+}
+
+/// Whether the notes of a track are printed as drums. A sampled instrument with a recording for each key can also be a melodic one,
+/// so its names have to tell.
+fn Model.prints_drums(m: Model, track: u32) -> bool {
+    m.song.track(track) is .Some(t) && t.instrument is .Some(x) && (catalog.is_drums(x.kind) || typed_drums(x))
+}
+
+/// The name of the drum on every key of a track, as the note editor shows it; empty for a key without one.
+fn Model.names_on_keys(m: Model, track: u32) -> Vec<str> {
+    let out = Vec.filled(PITCHES.to_u64(), "")
+    let .Some(t) = m.song.track(track) else { return out }
+    let .Some(x) = t.instrument else { return out }
+    let (first, names) = m.drum_names(x)
+    for i in 0..names.len() { if is_drum(names[i]) { out[first.to_u64() + i] = names[i].clone() } }
+    for k in x.key_names { if !k.is_switch { out[k.key.to_u64()] = k.name.clone() } }
+    out
+}
+
+/// Whether the name of a row stands for something that sounds.
+fn is_drum(name: str) -> bool { !(name.is_empty() || name == "Empty" || name == "Silent") }
+
+// Names the keys of a drum kit from a SoundFont as General MIDI has them, but for those that `typed` names already.
+priv fn name_general(mut m: Model, id: u32, zones: Vec<multisample.Zone>, typed: Vec<session.KeyName>) {
+    let names = typed.clone()
+    for i in 0..catalog.GENERAL_DRUMS.len {
+        let key = catalog.GENERAL_DRUM_FIRST + i.to_u32()
+        if typed.view_of().any({ k => k.key == key }) || !zones.view_of().any({ z => z.key_low.to_u32() <= key && z.key_high.to_u32() >= key }) { continue }
+        names.push(session.KeyName { key, name: catalog.GENERAL_DRUMS[i].clone() })
+    }
+    let _ = m.song.name_keys(id, names)
+}
