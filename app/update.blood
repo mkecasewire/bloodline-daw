@@ -103,6 +103,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .TempoPitch { index, change } => type_tempo_pitch(mut m, index, change)
         .Tool { action } => if action is .Retry && m.menu is .TempoPitch && m.tool.request.is_empty() { open_tempo_pitch(mut m, false) } else { tool_action(mut m, action) }
         .Beats { action } => if m.drag.is_none() { on_beats(mut m, action) }
+        .SaveSfz { msg: asked } => if m.drag.is_none() { m.on_sfz(asked) }
         .Zones { msg: asked } => if m.drag.is_none() { on_zones(mut m, asked) }
         .Align { action } => if m.drag.is_none() { on_align(mut m, action) }
         .Recorded { act } => if m.drag.is_none() { m.on_recorded(act) }
@@ -313,6 +314,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
     m.check_mix_view()
     m.hush_finish()
     m.check_template()
+    m.check_starts()
     m.hush_match()
     m.check_tracks()
     m.list_files()
