@@ -271,7 +271,7 @@ Songs from before have 4 settings, or 13 with eight sliders; the count is what t
   clip can show after `keep_takes`; kept notes get a list of their own instead.
 - Deleting takes: `take_cut` says which parts of the recording stay, `web/takes-worker.js` writes them one after the other through the clip tools, and
   `drop_takes` moves the clips there. The old recording stays while the history uses it.
-- Saved files have version 95, and versions 1 to 90 still open. The number must rise with every new stored field, because
+- Saved files have version 95, and versions 1 to 94 still open. The number must rise with every new stored field, because
   unknown fields are skipped without an error. A file may have 112 MiB, and an import whose waveform would not fit is refused.
 - Version 50 has more settings for Synth, FM and Wavetable, at the end and at rest. `fill_instrument` adds them to older songs and saved sounds.
 - Since version 83 a cell can have `launch` settings for mode, timing and legato. Follow action 8 plays again and 9 through 72 jump to rows 1 through 64.
@@ -648,6 +648,10 @@ transposition. The follower gets what leaves the source's effects on notes, then
   and commands. The interface says "part", because "start marker" already means something else.
 
 ## Stretched clips in `session`
+
+- Version 91 adds `stretch_mode` to clips, audio cells and cached renders. Full (0) is the existing sound and the default for
+  older songs. Drums (1) uses the splicer, Voice (2) shifts a monophonic line with the tuner before stretching it, and
+  Tape (3) plays the source at its new speed without a render; where the tempo changes it is always played in pieces. Cached audio must match the mode too.
 
 - An audio clip with a `tempo`, that of its audio, follows the song: it lasts `dur * tempo / 60` beats and plays at
   `Clip.speed`, the song's tempo divided by its own. `pitch` is in semitones. A tempo change that would take the speed of a
@@ -1233,7 +1237,7 @@ app_import_feed(h, id: u32, left: [f32], right: [f32]) -> bool       in order; u
 app_import_again(h, id: u32) -> bool             feeds a stored sample anew, all of it, after a part of it changed
 app_import_tempo(h, id: u32, bpm: f64) -> bool   the tempo recognised in it, before app_import_end
 app_import_recorded(h, id: u32, at_s: f64) -> bool   where its file says it was recorded, offered in the status bar; not saved
-app_stretch_next(h, mut out: [f64]) -> u32       the stretched audio to make, the most urgent first, 12 numbers each: id, sample, speed, semitones, the beginning and length of a window in seconds (length 0 for the whole sample), 1 if that is a part and 0 if it is a loop, the second of the sample where it is needed first, the seconds until then, 1 if other audio stands in, and how many heard clips and how many silent ones wait
+app_stretch_next(h, mut out: [f64]) -> u32       the stretched audio to make, the most urgent first, 13 numbers each: id, sample, speed, semitones, the beginning and length of a window in seconds (length 0 for the whole sample), 1 if that is a part and 0 if it is a loop, the second of the sample where it is needed first, the seconds until then, 1 if other audio stands in, and how many heard clips and how many silent ones wait, then the stretch mode
 app_stretch_map(h, id: u32, mut out: [f64]) -> u32     how its speed changes on the way: pairs of seconds in its part of the recording and in the result, from 0 to the end; none for an even speed
 app_stretch_started(h, id: u32, frames: u32) -> bool  a part of it can be played now; false if nobody wants it
 app_stretch_done(h, id: u32, frames: u32) -> bool     it is in the engine; frames 0 means it cannot be made; false if nobody wants it now
@@ -1296,6 +1300,8 @@ app_lyrics_file(h, mut out: [u8]) -> u32         the lyrics file made last; byte
 app_host_state(h, save: u32, sound: u32, sample_rate: f32)       save 0 saved, 1 saving, 2 not saved; sound 0 off, 1 on
 app_versions(h, json: [u8]) -> bool              fills the open Earlier versions panel
 app_songs(h, json: [u8]) -> bool                 fills the open Songs panel
+app_space(h, json: [u8]) -> bool                 fills the open panel Space; false if it was closed or the sums are damaged
+app_space_unused(h) -> bool                      removes the unused files of the open song that undo does not need; false while something is recorded or dragged
 app_backup(h, text: [u8])                        when all songs were last backed up, for the empty page
 app_song_name(h, out: [u8]) -> u32               the new name of a song, for effect 161
 app_version_name(h, mut out: [u8]) -> u32        UTF-8 name to keep; bytes needed, writes only if `out` is large enough
@@ -1710,6 +1716,33 @@ its audio. Nothing in the app opens it: it is there for a repair.
   bytes }] }`, the last changed first; opening a song closes the panel instead.
 - The app asks before it leaves a project only when the host says it is not saved.
 
+### Space
+
+Effect `254` serves the panel **Space**: 0 asks for the sums, 1 clears the sound from plugins, and a song times 8 plus 2 removes the
+unused files of the open song, plus 3 deletes the versions without a name of any song, and plus 4 its stretched audio. The
+host answers each with `app_space` and `{ open, writable, note, plugins, shared, other, songs: [{ id, name, project, recordings, frozen,
+unused, stretched, versions, shared, unnamed }] }` in bytes, the largest song first.
+
+`store.space` weighs each stored sound once and keeps the size while the page is open; `web/song-space.js` adds them up. A sound
+that several songs use is in the `shared` of the list, once, and for information in that of each song. `project` and `versions`
+have the JSON too, and `other` what no song has: a recording that was cut off and the copy from before several songs.
+
+What is deleted, and what never is:
+
+- Only links are taken away. `collect` then deletes audio in the same transaction, after reading the links of all songs, of
+  their versions and of imports under way. A full disk or a closed page leaves everything as it was.
+- Unused files go through `Session.drop_sample`, which knows undo, redo, launcher cells, frozen tracks, instruments and kept mixes.
+  Only the open song can do that.
+- Versions with a name stay, and so do variants of the song with all of their audio. Stretched audio goes only where all of the recording it was made from is stored with it. The open song
+  keeps the stretched audio it plays; another one makes it again when it is opened.
+- Another tab may still need a song. One that writes it holds `bloodline-song:<number>`. One that only reads it holds
+  `bloodline-reader:<number>`, shared, for as long as it shows the song; clearing or deleting a song first takes that lock
+  alone, and is refused otherwise. Without locks in the browser nothing is cleared.
+- A song with changes in `localStorage` from a page that was cut off has to be opened first.
+- Sound from plugins asks first: it can be made again only with the companion and every one of the plugins.
+
+`web/main.js` compares the browser's estimate each minute and warns once when less than 1 GB, or a tenth, is left.
+
 ## Backups
 
 `web/backup.js` writes and reads `.bloodbackup`, a tar archive: `bloodline-backup.json` with the format and time,
@@ -1919,6 +1952,8 @@ says that they are no longer wanted. `web/slice-worker.js` sends the part that t
 ```
 stretch_hits(rate: f32, left: [f32], right: [f32], mut out: [f64]) -> u32
 stretch_open(rate: f32, speed: f64, semitones: f64, frames: u32) -> u64   begins what `bl_stretch` does at once; 0 if refused
+stretch_drums(rate: f32, speed: f64, map: [f64], semitones: f64, frames: u32) -> u64   as stretch_open with the rhythm splicer; `map` as below, or empty for one speed
+stretch_voice(rate: f32, semitones: f64, mut left: [f32], mut right: [f32]) -> bool   shifts the pitch of a voice in place
 stretch_open_map(rate: f32, map: [f64], semitones: f64, frames: u32) -> u64   the same with a speed that changes: pairs of seconds in the recording and in the result, from 0 to the end
 stretch_frames(h: u64) -> u32                                             length of the result
 stretch_feed(h: u64, left: [f32], right: [f32]) -> u32                    the next frames of the recording; how many it took
@@ -2209,7 +2244,8 @@ apart from the songs, so that no change to a song or its audio can reach one. `a
 
 The context menu of one audio clip sends its clip id with effect `60` for key and chords, `61` for hits, tones
 and remainder, `62` for centre and sides (stereo only), or `63` for repeating and changing sounds. Effect `64`
-stops the job. The panel closes on Escape, deletion or a change to the source. The worker is disposable.
+with zero stops the job, with a clip id starts drums, bass, voice and rest, and with −1 to −4 auditions a
+part, −5 stops the preview and −6 accepts the group. At 90% the single word 4 offers the preview. The panel closes on Escape, deletion or a change to the source. The worker is disposable.
 
 `web/clip-listen.js` reads the clip through `app_clip_source`. For harmony it sends the played window to
 `web/listen.js`. The harmony result of `listen_finish` starts with 0, then primary and runner-up keys, each
@@ -2517,7 +2553,7 @@ the original BPM divided by the new BPM. Bars use the song tempo and time signat
 uses `ToolPanel.at_once` with the recording’s recognised tempo and zero pitch change. If a loop is a whole
 number of bars to within half a source frame, Fit uses that exact bar count at the new tempo.
 
-`web/stretch-job.js` takes `{ ratio, semitones }` and sends just the selected range to `bl_warp` with the
+`web/stretch-job.js` takes `{ ratio, semitones, mode }`. Drums and Voice use `stretch.wasm` at 0.25 to 4 times the length and ±24 semitones. Tape takes its pitch from the ratio. Full and Tape send the selected range to `bl_warp` with the
 map `[0, 0, dur, dur * ratio]`. The panel and worker enforce the same limits. Pitch is within ±48 semitones,
 `ratio * 2^(semitones / 12)` must be between 0.25 and 4, and neither end of the map can exceed 200 million
 frames. The new recording starts at offset zero and the clip keeps its position in the song.

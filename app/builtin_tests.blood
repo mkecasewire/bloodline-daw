@@ -163,3 +163,22 @@ test "a sound dragged onto a drum pad plays from it" {
     assert r.m.song.device(drums) is .Some(d) && d.samples[(2 * catalog.PAD_LAYERS).to_u64()] == id
     assert r.m.song.project().clips.is_empty()
 }
+
+test "every row of the list is drawn whole, whatever the height of the window" {
+    for tall in 0..24u64 {
+        let r = Rig.new()
+        r.m.h = 600.0 + tall.to_f64()
+        r.s = ui.web.Surface.open<Msg>(1440.0, r.m.h.to_f32(), false)
+        r.redraw()
+        r.press_button("Sounds")
+        r.click(0, 60.0, row(0.0))
+        let fit = r.m.files_fit()
+        assert fit > 3 && r.m.builtin.rows.len() > fit
+        let last = if r.m.builtin.rows[fit - 1] is .Sound { index } { index } else { 0 }
+        let next = if r.m.builtin.rows[fit] is .Sound { index } { index } else { 0 }
+        assert last > 0 && next > 0
+        assert r.controls(sounds.SOUNDS[last].name).len() == 1 && r.controls(sounds.SOUNDS[next].name).is_empty()
+        let (_, _, _, h) = r.controls(sounds.SOUNDS[last].name)[0]
+        assert h >= FILE_H - 1.0
+    }
+}

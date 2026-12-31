@@ -1,7 +1,9 @@
+import { partsPreview } from './parts-preview.js'
 import { harmony, separate } from './listen.js'
 import { breathe, chunks, lend, pull } from './wasm.js'
 
 const methods = {
+  64: ['four', ['Drums', 'Bass', 'Voice', 'Rest']],
   61: ['hits', ['Hits', 'Tones', 'Remainder']],
   62: ['centre', ['Centre', 'Sides']],
   63: ['repeat', ['Repeating', 'Changing']],
@@ -51,16 +53,21 @@ async function place(x, handle, parts, names, reply, store, signal) {
 }
 
 /** Dispatch clip requests 60–64. A stopped or superseded job cannot deliver a result. */
-export function connectListening({ ui, store, enqueue, report }) {
+export function connectListening({ ui, store, enqueue, report, preview }) {
   let current
-  return (effect, clip) => {
+  const audition = partsPreview(preview)
+  function dispatch(effect, clip) {
+    // Effect 64 with a clip starts Four, zero cancels, negative values control the preview.
+    if (effect === 64 && clip < 0) return audition.control(-clip)
+    audition.clear()
     current?.abort()
-    if (effect === 64) return
+    if (effect === 64 && !clip) return
     const job = current = new AbortController()
     const { signal } = job
     enqueue(async () => {
       if (signal.aborted) return
       const { exports: x, handle, wake } = ui()
+      let staged = false
       function reply(progress, words = []) {
         signal.throwIfAborted()
         const accepted = lend(x, [Float64Array.from(words)], (ptr, n) => x.app_listen(handle, clip, progress, ptr, n))
@@ -84,14 +91,29 @@ export function connectListening({ ui, store, enqueue, report }) {
           const [method, names] = methods[effect]
           const parts = await separate(source, method, (p) => reply(p * 0.9), signal)
           signal.throwIfAborted()
-          await place(x, handle, parts, names, reply, store, signal)
+          if (method === 'four') {
+            reply(0.9, [4])
+            staged = true
+            audition.stage(parts, offset, duration, () => enqueue(async () => {
+              if (signal.aborted) return
+              try {
+                await place(x, handle, parts, names, reply, store, signal)
+              } catch (error) {
+                if (!signal.aborted && x.app_listen(handle, clip, -1, 0, 0)) report(error.message)
+              } finally {
+                if (job === current) current = null
+                wake()
+              }
+            }))
+          } else await place(x, handle, parts, names, reply, store, signal)
         }
       } catch (error) {
         if (!signal.aborted && x.app_listen(handle, clip, -1, 0, 0)) report(error.message)
       } finally {
-        if (job === current) current = null
+        if (!staged && job === current) current = null
         wake()
       }
     })
   }
+  return Object.assign(dispatch, { sample: audition.sample, playing: audition.playing })
 }
