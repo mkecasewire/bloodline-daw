@@ -229,7 +229,7 @@ pub fn Model.on_device(mut m: Model, msg: DeviceMsg, mut cmds: ui.Cmds<Msg>) {
         }
         .Pattern { msg: asked } => m.on_pattern(asked)
         .InKey => m.tune_to_key(d.device)
-        .Set { index, value } => if !start_own_scale(mut m, d.device, index, value) && !start_own_notes(mut m, d.device, index, value) { let _ = write_setting(mut m, d.device, index, value) }
+        .Set { index, value } => if !start_own_scale(mut m, d.device, index, value) && !start_own_notes(mut m, d.device, index, value) && !start_own_curve(mut m, d.device, index, value) { let _ = write_setting(mut m, d.device, index, value) }
         .Follow { track } => {
             let before = if m.song.device(d.device) is .Some(x) { x.key_before } else { false }
             let _ = m.song.set_device_key(d.device, track, before)
@@ -280,6 +280,20 @@ priv fn start_own_scale(mut m: Model, id: u32, index: u32, value: f64) -> bool {
     let map = notefx.scale_map(old.to_u32())
     m.song.begin()
     for i in 0..12u32 { m.song.set_device_param(id, catalog.SCALE_MAP + i, map[i.to_u64()]) }
+    m.song.set_device_param(id, index, value)
+    m.song.commit()
+    true
+}
+
+// A curve of one's own begins with the points of the curve before it.
+priv fn start_own_curve(mut m: Model, id: u32, index: u32, value: f64) -> bool {
+    if index != catalog.VSHAPE_CURVE || value != catalog.VSHAPE_OWN.to_f64() { return false }
+    let old = if m.song.device(id) is .Some(x) && x.kind == catalog.VOLUME_SHAPE { x.params[index.to_u64()] } else { return false }
+    if old == value { return true }
+    let curve = catalog.VSHAPE_CURVES[old.to_u64()]
+    m.song.begin()
+    m.song.set_device_param(id, catalog.VSHAPE_COUNT, curve.count.to_f64())
+    for i in 0..curve.points.len() { m.song.set_device_param(id, catalog.VSHAPE_POINTS + i.to_u32(), curve.points[i]) }
     m.song.set_device_param(id, index, value)
     m.song.commit()
     true
@@ -423,6 +437,7 @@ priv fn choice_text(kind: u32, index: u32, value: f64) -> str {
         else if kind == catalog.GLITCH && index == catalog.GLITCH_MODE { ["Bypass", "Repeat", "Reverse", "Tape", "Gate", "Low-pass sweep", "High-pass sweep"] }
         else if kind == catalog.GLITCH && index == catalog.GLITCH_DIVISION { ["1/4", "1/8", "1/16", "1/32", "1/64"] }
         else if kind == catalog.SYNTH || kind == catalog.FM || kind == catalog.WAVETABLE || (kind == catalog.CHOIR && index == catalog.VOICES_STEP) { synth_choices(kind, index) }
+        else if kind == catalog.DRONE && index == catalog.DRONE_WHEEL { ["Vibrato", "Brightness", "Threat"] }
         else if kind == catalog.SAMPLER { ["Off", "Low pass", "Band pass", "High pass", "Notch"] }
         else if kind == catalog.DRUMS && index % catalog.PAD_PARAMS == 0 { ["Kick", "Snare", "Hat", "Clap", "Tom", "Cymbal", "Sample"] }
         else if kind == catalog.DRUM_SYNTH && index % catalog.SYNTH_PAD_PARAMS == catalog.PAD_MODEL { [x.clone() for x in catalog.DRUM_MODELS] }
@@ -459,6 +474,7 @@ priv fn choice_text(kind: u32, index: u32, value: f64) -> str {
         else if kind == catalog.SPECTRAL && index.to_u64() == catalog.SPEC_KEEP { ["All", "Strongest", "The rest"] }
         else if kind == catalog.SPECTRAL && index.to_u64() == catalog.SPEC_WINDOW { ["Short", "Medium", "Long", "Longest"] }
         else if kind == catalog.VOWEL { catalog.vowel_choices(index) }
+        else if kind == catalog.VOLUME_SHAPE { catalog.volume_shape_choices(index) }
         else if kind == catalog.STRINGS && index == 0 { ["String", "Struck bar", "Electric piano"] }
         else if kind == catalog.FILTER && index.to_u64() == catalog.FLT_TYPE { [x.clone() for x in catalog.FLT_TYPES] }
         else if kind == catalog.FILTER && index.to_u64() == catalog.FLT_SLOPE { [x.clone() for x in catalog.FLT_SLOPES] }
@@ -827,6 +843,7 @@ priv fn draw_fields(mut v: ui.View<Msg>, m: Model, d: Dock, stored: session.Devi
         if x.kind == catalog.NOTE_PATTERN { draw_note_pattern(mut v, m, d, x) }
         if x.kind == catalog.DUCKER { draw_ducking(mut v, m, x) } else { draw_effect_picture(mut v, m, x) }
         if has_drawing(x.kind) { v.space() }
+        draw_side_envelope(mut v, m, x)
         draw_moving_meter(mut v, m, x)
     }
 }
@@ -958,7 +975,7 @@ fn Model.columns(m: Model, x: session.Device) -> (u64, f64) {
     if x.kind == catalog.NOTE_PATTERN { return (1, PATTERN_FIELDS_W) }
     let columns = m.column_count(x)
     // A picture beside the settings and the meter keep their places before the settings get wide.
-    let w = (m.w - FILES_W - 24.0 - m.moving_meter_w() + CELL_GAP) / columns.to_f64() - CELL_GAP
+    let w = (m.w - FILES_W - 24.0 - m.moving_meter_w() - side_envelope_w(x.kind) + CELL_GAP) / columns.to_f64() - CELL_GAP
     (columns, m.beside_picture(x.kind, columns) ?? std.f64.clamp(std.f64.floor(w), 60.0, CELL_W))
 }
 
@@ -969,7 +986,7 @@ fn Model.column_count(m: Model, x: session.Device) -> u64 {
         else if x.kind == catalog.RESONATORS { RESON_COLUMNS }
         else if x.kind == catalog.STEP_FX { step_columns(m) }
         else if x.kind == catalog.HARDWARE || x.kind == catalog.DISTORTION || x.kind == catalog.NOTE_RHYTHM { 5 }
-        else if catalog.is_instrument(x.kind) { instrument_columns(m) }
+        else if catalog.is_instrument(x.kind) { instrument_columns(m, x.kind) }
         else if x.kind == catalog.NOTE_SCALE { if x.params[catalog.SCALE_SCALE.to_u64()] == catalog.SCALE_OWN.to_f64() { rows_of(17, rows) } else { rows_of(6, rows) } }
         else if x.kind == catalog.LIVE_TUNE { rows_of(tune_settings(x).len(), rows) }
         else { std.num.max(1, rows_of(x.params.len(), rows)) }
@@ -1133,7 +1150,10 @@ pub fn Model.choices(m: Model, index: u32) -> f64 {
 
 /// How many of them stand below each other in the menu, which gets another column where the window ends.
 pub fn Model.choice_rows(m: Model, index: u32) -> u64 {
-    std.num.clamp(std.f64.floor((m.h - 20.0) / ITEM_H).to_u64(), 1, std.num.max(1, m.choices(index).to_u64()))
+    let count = std.num.max(1, m.choices(index).to_u64())
+    // The named responses of Room run down two columns.
+    let room = m.dock is .Some(d) && m.song.device(d.device) is .Some(x) && x.kind == catalog.ROOM && index == catalog.ROOM_SOURCE
+    std.num.clamp(std.f64.floor((m.h - 20.0) / ITEM_H).to_u64(), 1, if room { rows_of(count, 2) } else { count })
 }
 
 /// The width and height of that menu.

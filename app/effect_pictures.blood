@@ -39,7 +39,7 @@ priv fn picture_most(kind: u32) -> f64 { if has_levels(kind) || kind == catalog.
 /// How wide each column of settings is beside a picture; `.None` if the effect has none or the window is too narrow.
 pub fn Model.beside_picture(m: Model, kind: u32, columns: u64) -> Option<f64> {
     if !has_drawing(kind) { return .None }
-    let room = m.w - FILES_W - 24.0 - m.moving_meter_w()
+    let room = m.w - FILES_W - 24.0 - m.moving_meter_w() - side_envelope_w(kind)
     let n = columns.to_f64()
     let each = std.f64.clamp(std.f64.floor((room - PICTURE_WISH) / n) - CELL_GAP, PICTURE_CELL, CELL_W)
     if room - n * (each + CELL_GAP) < PICTURE_LEAST { .None } else { .Some(each) }
@@ -51,7 +51,7 @@ pub fn Model.picture_plot(m: Model, x: session.Device) -> Option<Frame> {
     let (columns, _) = m.columns(x)
     let .Some(each) = m.beside_picture(x.kind, columns) else { return .None }
     let used = columns.to_f64() * (each + CELL_GAP)
-    let w = std.f64.min(picture_most(x.kind), m.w - FILES_W - 24.0 - m.moving_meter_w() - used)
+    let w = std.f64.min(picture_most(x.kind), m.w - FILES_W - 24.0 - m.moving_meter_w() - side_envelope_w(x.kind) - used)
     let top = m.dock_top() + 1.0 + TABS_H + TITLE_H
     .Some(Frame { x: FILES_W + 12.0 + used + PLOT_X, y: top + PLOT_Y, w: w - PLOT_X - 8.0, h: m.editor_h() - TABS_H - TITLE_H - 11.0 - PLOT_Y - 20.0 })
 }

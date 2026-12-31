@@ -139,6 +139,7 @@ pub fn Grab.clip(g: Grab) -> Option<u32> {
         .Slip { clip } => .Some(clip)
         .Level { clip, point: _ } => .Some(clip)
         .AddLevel { clip } => .Some(clip)
+        .BendLevel { clip, point: _ } => .Some(clip)
         _ => .None
     }
 }
@@ -188,7 +189,7 @@ priv fn press(mut m: Model, area: Area, t: Touch) {
         m.choose_more(id, t.shift)
         return
     }
-    if grab is .Body { clip } | .Level { clip, .. } | .AddLevel { clip } | .FadeCurve { clip, .. } && t.cmd && t.alt { grab = .Slip { clip } }
+    if grab is .Body { clip } | .Level { clip, .. } | .AddLevel { clip } | .FadeCurve { clip, .. } | .BendLevel { clip, .. } && t.cmd && t.alt { grab = .Slip { clip } }
     if t.clicks == 2 && !(grab is .Slip { .. }) {
         if grab is .NotesEdge { m.toggle_tall_notes(); return }
         if grab is .InstrumentEdge { m.toggle_tall_instrument(); return }
@@ -213,6 +214,7 @@ priv fn press(mut m: Model, area: Area, t: Touch) {
         if area is .Lanes && grab is .Lane && m.notes_at(t.x, t.y) { return }
         if grab is .TakeLane { track, take } { fill_take(mut m, track, take, m.beat_at(t.x)); return }
         if grab is .Level { clip, point } { let _ = m.song.remove_level_point(clip, point); return }
+        if grab is .BendLevel { clip, point } { let _ = m.song.bend_level_line(clip, point, 0.0); return }
         if grab is .File { sample } { m.add_file(sample); return }
         if grab is .Builtin { index } { m.add_builtin(index); return }
         if grab is .Knob { knob } | .Fader { knob } { m.set_knob(knob, reset_value(knob)); return }
@@ -309,6 +311,7 @@ priv fn apply(mut m: Model, d: Drag, t: Touch) {
         }
         .Level { clip, point } => if clip_of(d, clip) is .Some(c) { drag_level(mut m, c, .Some(point), d.beat, by, t.y - d.y, t.alt) }
         .AddLevel { clip } => if clip_of(d, clip) is .Some(c) { drag_level(mut m, c, .None, d.beat, by, t.y - d.y, t.alt) }
+        .BendLevel { clip, point } => if clip_of(d, clip) is .Some(c) { drag_bow(mut m, c, point, (t.y - d.y) * if t.shift { 0.1 } else { 1.0 }) }
         .TakeLane { track, take } => drag_take(mut m, d, track, take, t)
         .Seam { left } => drag_seam(mut m, d, left, t)
         .Fade { clip, right } => {
@@ -670,6 +673,8 @@ priv fn click(mut m: Model, d: Drag, t: Touch) {
         .Body { clip: _ } => place_marker(mut m, d, t)
         .TakeLane { track, take: _ } => pick_piece(mut m, track, d.beat)
         .AddLevel { clip } => if clip_of(d, clip) is .Some(c) { let _ = add_dot(mut m, c, d.beat) }
+        // On a bent line one click is the first half of the two that make it straight.
+        .BendLevel { clip, point } => if clip_of(d, clip) is .Some(c) && c.line[point].bend == 0.0 { let _ = add_dot(mut m, c, d.beat) }
         .Lane => place_marker(mut m, d, t)
         .Ruler | .ChordLane => seek(mut m, d, t)
         .Chord { beat } => m.hear_chord_at(beat)

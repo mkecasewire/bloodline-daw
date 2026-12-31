@@ -1,0 +1,116 @@
+namespace synth
+
+// Keep just the energy of each ten-second piece. Different sums imply different samples.
+@timeout(ms: 120000)
+test "a drone held for ten minutes keeps moving at an even level and survives summing to mono" {
+    let i = make(DRONE, 44100.0)
+    assert i.note_on(50, 0.8)
+    let powers: Vec<f64> = []
+    let low = std.f64.INFINITY
+    let high = 0.0f64
+    let previous = 0.0f32
+    let worst = 0.0f32
+    let left = Vec.filled(2205, 0.0f32)
+    let right = left.clone()
+    for _ in 0..60 {
+        let mono = 0.0f64
+        let stereo = 0.0f64
+        for _ in 0..200 {
+            std.slice.fill(mut left, 0.0f32)
+            std.slice.fill(mut right, 0.0f32)
+            assert i.render(mut left, mut right, [], [])
+            for j in 0..left.len() {
+                let l = left[j]
+                let r = right[j]
+                let x = 0.5 * (l + r)
+                mono += (x * x).to_f64()
+                stereo += 0.5 * (l * l + r * r).to_f64()
+                worst = std.f32.max(worst, (x - previous).abs())
+                previous = x
+            }
+        }
+        assert mono > 1.0 && mono > 0.75 * stereo
+        assert !powers.any({ p => p == mono })
+        powers.push(mono)
+        low = std.f64.min(low, mono)
+        high = std.f64.max(high, mono)
+    }
+    let spread = 10.0 * std.f64.log10(high / low)
+    let _ = dbg("Drone ten-second energy spread $spread dB, greatest step $worst")
+    assert spread < 6.0 && worst < 0.065
+}
+
+priv fn drone_chord(rate: f64, block: u64) -> (Vec<f32>, Vec<f32>) {
+    let i = make(DRONE, rate)
+    assert i.set(catalog.DRONE_RISE, 0.008)
+    for pitch in [40u32, 47, 52, 56, 59, 64] { assert i.note_on(pitch, 0.8) }
+    let l = Vec.filled(12288, 0.0f32)
+    let r = l.clone()
+    let at = 0u64
+    while at < l.len() {
+        if at == 4096 { assert i.song_wheels(-0.5, 1.0, 0.7) }
+        if at == 8192 {
+            let .Some((slot, _)) = i.quietest() else { assert false; return (move l, move r) }
+            i.fade_voice(slot)
+            assert i.voices() == 5
+        }
+        assert i.render(mut l[at..at + block], mut r[at..at + block], [], [])
+        at += block
+    }
+    (move l, move r)
+}
+
+test "drone playback and export blocks agree while a chord bends and sheds a voice" {
+    for rate in [44100.0f64, 48000.0, 96000.0] {
+        let (l, r) = drone_chord(rate, 128)
+        assert peak(l) > 0.02 && largest_step(l) < 0.12 && largest_step(r) < 0.12 && l != r
+        let copy = drone_chord(rate, 4096)
+        assert l == copy.0 && r == copy.1
+    }
+}
+
+test "the drone follows the song tuning and the live wheel can brighten a plain held key" {
+    let i = pure(DRONE)
+    assert i.set(catalog.DRONE_WHEEL, 1.0)
+    i.tune_keys(only(60, 61.5))
+    assert i.live_note(60, 0.9)
+    let hz = hertz(61.5)
+    let still = play(mut i, [], 14400)
+    assert cents_off(still[4800..], hz, 48000.0).abs() < 0.5
+    assert i.wheels(0.0, 1.0, 0.0)
+    let bright = play(mut i, [], 6000)
+    assert level_at(bright[800..], 3.0 * hz, 48000.0) > 0.01
+}
+
+test "drone starting sounds reach a useful level after the fade in" {
+    let outliers: Vec<u32> = []
+    for index in 0..catalog.preset_count(DRONE) {
+        let .Some(p) = catalog.preset(DRONE, index) else { assert false; return }
+        let i = make(DRONE, 48000.0)
+        for k in 0..p.values.len() { assert i.set(k.to_u32(), p.values[k]) }
+        // The longest attack takes several seconds. Match sustained levels.
+        assert i.set(catalog.DRONE_RISE, 0.005) && i.note_on(57, 0.8)
+        let (l, r) = play_stereo(mut i, [], 48000)
+        let both: Vec<f32> = Vec.with_capacity(96000)
+        for k in 0..l.len() { both.push(l[k]); both.push(r[k]) }
+        let loud = audio.measure_lufs(both, 48000).integrated_lufs
+        let _ = dbg("Drone sound $index LUFS $loud")
+        if !(loud > -24.0 && loud < -16.0 && peak(both) < 0.8) { outliers.push(index) }
+    }
+    assert outliers.is_empty()
+}
+
+test "six drone notes beside six of the Synth" {
+    for kind in [SYNTH, DRONE] {
+        let i = make(kind, 48000.0)
+        for key in [40u32, 47, 52, 56, 59, 64] { assert i.note_on(key, 0.8) }
+        let _ = play_stereo(mut i, [], 4800)
+        let a = [0.0f32; 128]
+        let b = a
+        let start = std.perf.now_ns()
+        for _ in 0..96 { assert i.render(mut a, mut b, [], []) }
+        let ns = (std.perf.now_ns() - start) / 96
+        let _ = dbg("kind=$kind ns_per_128_block=$ns")
+        assert ns > 0 && peak(a) > 0.01
+    }
+}

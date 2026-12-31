@@ -86,15 +86,17 @@ pub const STEP_FX: u32 = 30
 pub const SPECTRAL: u32 = 37
 /// Makes a sound wide and keeps what is heard in mono.
 pub const SURROUND_WIDTH: u32 = 46
+/// Draws the volume over every beat.
+pub const VOLUME_SHAPE: u32 = 47
 /// Every effect, in menu order.
-pub const EFFECTS: [u32; 42] = [
+pub const EFFECTS: [u32; 43] = [
     EQUALISER, COMPRESSOR, DELAY, REVERB, LIMITER,
     SATURATOR, CHORUS, FLANGER, PHASER, BITCRUSHER,
     GATE, DE_ESSER, STEREO_TOOL, TRANSIENT_SHAPER, GLITCH, DYNAMIC_EQ,
     AMP, MULTIBAND, ROOM, DUCKER, VOCODER, FILTER, ECHO,
     SPACE, PITCHER, SHIFTER, RESONATORS, TREMOLO, WORN, STEP_FX,
     WARMTH, DRUM_BUS, GRAINS, DISTORTION, LIVE_TUNE, ROTARY, SPECTRAL, BUS_GLUE,
-    VOWEL, CLIPPER, SOFTEN, SURROUND_WIDTH,
+    VOWEL, CLIPPER, SOFTEN, SURROUND_WIDTH, VOLUME_SHAPE,
 ]
 
 /// Two oscillators and noise through a resonant low-pass filter, 16 voices.
@@ -123,6 +125,8 @@ pub const HARDWARE: u32 = 111
 pub const CHOIR: u32 = 113
 /// Two colours built from up to 128 harmonics.
 pub const ADDITIVE: u32 = 116
+/// Slow layers of beating tones, breath, rumble and sparks.
+pub const DRONE: u32 = 121
 /// Flutes, reeds and brass made by calculation.
 pub const WINDS: u32 = 115
 /// Kick, snare, toms and cymbals made by calculation, in a room.
@@ -140,10 +144,10 @@ pub const REEDBOX: u32 = 123
 /// Sweeps that fit between two notes or parts.
 pub const TRANSITIONS: u32 = 119
 /// Every kind of instrument that the engine runs.
-pub const INSTRUMENTS: [u32; 20] = [
+pub const INSTRUMENTS: [u32; 21] = [
     SYNTH, SAMPLER, DRUMS, FM, WAVETABLE, ORGAN, PIANO,
     STRINGS, GRANULAR, SAMPLED, ACID, CHOIR, DRUM_SYNTH, WINDS,
-    ADDITIVE, CHIP, ACOUSTIC_KIT, TRANSITIONS, PHASEBEND, REEDBOX,
+    ADDITIVE, CHIP, ACOUSTIC_KIT, TRANSITIONS, DRONE, PHASEBEND, REEDBOX,
 ]
 
 /// One parameter of a kind. Its index is its position in `params`, and never changes.
@@ -207,6 +211,7 @@ pub fn kind_name(kind: u32) -> Option<str> {
         GRAINS => .Some("Grain cloud")
         DISTORTION => .Some("Distortion")
         VOWEL => .Some("Vowels")
+        VOLUME_SHAPE => .Some("Volume shape")
         CLIPPER => .Some("Clipper")
         SURROUND_WIDTH => .Some("Width")
         SOFTEN => .Some("Harshness")
@@ -241,6 +246,7 @@ pub fn kind_name(kind: u32) -> Option<str> {
         PHASEBEND => .Some("Phase synth")
         ADDITIVE => .Some("Harmonics")
         TRANSITIONS => .Some("Transitions")
+        DRONE => .Some("Drone")
         CHOIR => .Some("Voices")
         WINDS => .Some("Winds and brass")
         REEDBOX => .Some("Accordion")
@@ -290,6 +296,7 @@ pub fn param(kind: u32, index: u32) -> Option<Param> {
         GRAINS => grains_param(index)
         DISTORTION => distortion_param(index)
         VOWEL => vowel_param(index)
+        VOLUME_SHAPE => volume_shape_param(index)
         CLIPPER => clipper_param(index)
         SURROUND_WIDTH => width_param(index)
         SOFTEN => soften_param(index)
@@ -312,6 +319,7 @@ pub fn param(kind: u32, index: u32) -> Option<Param> {
         PHASEBEND => if index.to_u64() < PHASE_PARAMS.len() { .Some(PHASE_PARAMS[index.to_u64()].clone()) } else { .None }
         ADDITIVE => if index.to_u64() < ADDITIVE_PARAMS.len() { .Some(ADDITIVE_PARAMS[index.to_u64()].clone()) } else { .None }
         TRANSITIONS => if index.to_u64() < TRANSITION_PARAMS.len() { .Some(TRANSITION_PARAMS[index.to_u64()].clone()) } else { .None }
+        DRONE => if index.to_u64() < DRONE_PARAMS.len() { .Some(DRONE_PARAMS[index.to_u64()].clone()) } else { .None }
         CHOIR => if index.to_u64() < VOICES_PARAMS.len() { .Some(VOICES_PARAMS[index.to_u64()].clone()) } else { .None }
         REEDBOX => if index.to_u64() < REEDBOX_PARAMS.len() { .Some(REEDBOX_PARAMS[index.to_u64()].clone()) } else { .None }
         WINDS => if index.to_u64() < WINDS_PARAMS.len() { .Some(WINDS_PARAMS[index.to_u64()].clone()) } else { .None }

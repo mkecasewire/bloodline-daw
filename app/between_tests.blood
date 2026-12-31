@@ -120,7 +120,7 @@ test "notes count only between the marks, over three rounds" {
     r.m.record()
     assert sheet(r, id) == "0+8 1:1:40 9:1:40 13:1:40 12+4 1:1:40 9:1:40 13:1:40 8+4 0:1:60 3:1:70 4:1:61 7:1:70 8:1:62 11:1:70"
     let c = r.m.song.clip(r.m.picked[0]) ?? { assert false; return }
-    assert c.takes == .Some(session.Takes { count: 3, take: 2, pass: 4.0 })
+    assert c.takes == .Some(session.Takes { count: 3, take: 2, pass: 4.0, first: .Some(0.0) })
     assert r.m.song.undo() && r.m.song.save() == before
 }
 
