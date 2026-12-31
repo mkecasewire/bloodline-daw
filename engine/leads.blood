@@ -36,7 +36,16 @@ priv struct Led {
 }
 
 @derive(Copy)
-priv struct LeadNote { due: u64 = 0, key: u32 = 0, pitch: f64 = 0.0, strength: f64 = 0.0 }
+priv struct LeadNote {
+    due: u64 = 0
+    key: u32 = 0
+    pitch: f64 = 0.0
+    strength: f64 = 0.0
+    /// For how many frames the note has sounded already.
+    age: u64 = 0
+    /// Whether the key is down already, so that only its note is put right.
+    renews: bool = false
+}
 
 @derive(Copy)
 priv struct LeadKey {
@@ -45,7 +54,8 @@ priv struct LeadKey {
     live: f64 = 0.0
     kept: f64 = 0.0
     pitch: f64 = 0.0
-    since: u64 = 0
+    /// When it began, on the clock of the lead: below 0 for a note from before that.
+    since: i64 = 0
 }
 
 /// What plays an effect. It belongs to its unit, so it goes on through every plan.
@@ -148,7 +158,7 @@ priv fn hand_over(mut u: Unit) {
 // The newest last. Of notes that begin together, the lower ones first.
 fn Lead.sounding(l: Lead) -> ([fx.PlayedKey; 16], u64) {
     let keys = [fx.PlayedKey { key: 0, pitch: 0.0, strength: 0.0 }; 16]
-    let since = [0u64; 16]
+    let since = [0i64; 16]
     let count = 0u64
     for key in 0..128u64 {
         let k = l.keys[key]
@@ -189,8 +199,11 @@ priv fn Lead.take(mut l: Lead, x: LeadNote, live: bool, rate: f64) {
     if x.strength > 0.0 {
         if x.pitch < 0.0 { return }
         // What was only kept makes way for new notes.
-        l.drop_kept()
-        if was.written == 0.0 && was.live == 0.0 { l.keys[key].since = x.due }
+        if !x.renews { l.drop_kept() }
+        let since = x.due.to_i64() - x.age.to_i64()
+        if (if live { was.written } else { was.live }) > 0.0 { since = std.num.max(was.since, since) }
+        if x.renews && since == was.since && x.pitch == was.pitch && x.strength == was.written { return }
+        l.keys[key].since = since
         l.keys[key].pitch = x.pitch
     } else if (if live { was.live } else { was.written }) == 0.0 { return }
     if live { l.keys[key].live = x.strength } else { l.keys[key].written = x.strength }
@@ -198,7 +211,7 @@ priv fn Lead.take(mut l: Lead, x: LeadNote, live: bool, rate: f64) {
     if x.strength > 0.0 || !l.keeps || l.keys[key].live > 0.0 || l.keys[key].written > 0.0 { return }
     // A chord is let go of one key after the other and stays whole, but a note that came later replaces this one.
     let together = to_frame(CHORD_S, rate)
-    for k in l.keys { if (k.live > 0.0 || k.written > 0.0) && k.since > was.since + together { return } }
+    for k in l.keys { if (k.live > 0.0 || k.written > 0.0) && k.since > was.since + together.to_i64() { return } }
     l.keys[key].kept = if live { was.live } else { was.written }
 }
 
@@ -227,7 +240,7 @@ priv fn Lead.take_due(mut l: Lead, at: u64, rate: f64) -> bool {
 }
 
 /// Sends a change on its way that leaves the timeline at frame `at` of this run.
-priv fn Lead.send(mut l: Lead, at: u64, key: u32, pitch: f64, strength: f64, rate: f64) {
+priv fn Lead.send(mut l: Lead, at: u64, x: LeadNote, rate: f64) {
     if l.waiting == MAX_LEAD_NOTES {
         let first = l.notes[l.next]
         l.take(first, false, rate)
@@ -236,7 +249,7 @@ priv fn Lead.send(mut l: Lead, at: u64, key: u32, pitch: f64, strength: f64, rat
     }
     let due = l.clock + at + l.delay
     if l.waiting > 0 { due = std.num.max(due, l.notes[(l.next + l.waiting - 1) % MAX_LEAD_NOTES].due) }
-    l.notes[(l.next + l.waiting) % MAX_LEAD_NOTES] = LeadNote { due, key, pitch, strength }
+    l.notes[(l.next + l.waiting) % MAX_LEAD_NOTES] = LeadNote { due, ..x }
     l.waiting += 1
 }
 
@@ -345,67 +358,57 @@ priv fn Lead.begin(mut l: Lead, rate: f64) {
     l.ends = [0; 128]
     l.soonest = NEVER
     l.harmony = 0
-    l.send(0, ALL_KEYS, 0.0, 0.0, rate)
+    l.send(0, LeadNote { key: ALL_KEYS }, rate)
 }
 
 /// Compares the held keys with the notes under the playhead, as `Player.compare` does, but takes all of them. If playback `begins`
-/// where there is none, an effect that keeps notes gets those that it would have kept.
+/// there, the effect gets what it would have if the notes before had played.
 priv fn Lead.compare(mut l: Lead, xs: [Note], now: u64, round: u64, begins: bool, tuning: Option<[f64; 128]>, rate: f64) {
+    let last = first_note(xs, now)
+    // Only the newest note and what sounded with it count for that.
+    let from = now
+    if begins {
+        let k = last
+        while k > 0 && !notes.plays(xs[k - 1].odds, round) { k -= 1 }
+        if k > 0 { from = xs[k - 1].start }
+    }
     let under: [u64; 128] = [NO_UNIT; 128]
     let seen = [false; 128]
-    let any = false
-    let last = first_note(xs, now)
     let i = last
-    while i > 0 && xs[i - 1].reach > now {
+    while i > 0 && xs[i - 1].reach > from {
         i -= 1
         let key = xs[i].pitch.to_u64()
         if seen[key] || !notes.plays(xs[i].odds, round) { continue }
         seen[key] = true
-        if xs[i].end > now { under[key] = i; any = true }
+        if xs[i].end > from { under[key] = i }
     }
-    if begins && l.keeps && !any && l.source != NO_UNIT { l.find_kept(xs[0..last], round, tuning, rate) }
     for key in 0..128u64 {
         if under[key] != NO_UNIT {
             let n = xs[under[key]]
-            if l.ends[key] == 0 { l.press(n, 0, round, tuning, rate) }
+            l.press(n, 0, now - n.start, l.ends[key] > 0, round, tuning, rate)
             l.ends[key] = n.end
         } else if l.ends[key] > 0 {
             l.ends[key] = 0
-            l.send(0, key.to_u32(), 0.0, 0.0, rate)
+            l.send(0, LeadNote { key: key.to_u32() }, rate)
         }
+    }
+    l.find_end()
+    while l.soonest <= now { l.lift_ended(l.soonest, 0, rate) }
+}
+
+// Lets go of the keys whose notes have ended by frame `now` of the song.
+priv fn Lead.lift_ended(mut l: Lead, now: u64, at: u64, rate: f64) {
+    for key in 0..128u64 {
+        if l.ends[key] == 0 || l.ends[key] > now { continue }
+        l.ends[key] = 0
+        l.send(at, LeadNote { key: key.to_u32() }, rate)
     }
     l.find_end()
 }
 
-// Plays the last chord of some notes that are over: those that sounded where the last of them ended.
-priv fn Lead.find_kept(mut l: Lead, xs: [Note], round: u64, tuning: Option<[f64; 128]>, rate: f64) {
-    let end = 0u64
-    let i = xs.len()
-    while i > 0 && xs[i - 1].reach > end {
-        i -= 1
-        if notes.plays(xs[i].odds, round) { end = std.num.max(end, xs[i].end) }
-    }
-    if end == 0 { return }
-    let begun = 0u64
-    let together = to_frame(CHORD_S, rate)
-    i = xs.len()
-    while i > 0 && xs[i - 1].reach + together >= end {
-        i -= 1
-        if notes.plays(xs[i].odds, round) && xs[i].end == end { begun = std.num.max(begun, xs[i].start) }
-    }
-    i = xs.len()
-    while i > 0 && xs[i - 1].reach + together >= end {
-        i -= 1
-        // Those of the same chord may have ended a little before.
-        let with = xs[i].end == end || (xs[i].end + together >= end && xs[i].start + together >= begun)
-        if !with || !notes.plays(xs[i].odds, round) { continue }
-        l.press(xs[i], 0, round, tuning, rate)
-    }
-    for key in 0..128u32 { l.send(0, key, 0.0, 0.0, rate) }
-}
-
-priv fn Lead.press(mut l: Lead, n: Note, at: u64, round: u64, tuning: Option<[f64; 128]>, rate: f64) {
-    l.send(at, n.pitch, place_of(tuning, n.pitch), std.f64.max(1.0 / 127.0, notes.strength_in(n.odds, n.velocity.to_f64(), round)), rate)
+priv fn Lead.press(mut l: Lead, n: Note, at: u64, age: u64, renews: bool, round: u64, tuning: Option<[f64; 128]>, rate: f64) {
+    let strength = std.f64.max(1.0 / 127.0, notes.strength_in(n.odds, n.velocity.to_f64(), round))
+    l.send(at, LeadNote { key: n.pitch, pitch: place_of(tuning, n.pitch), strength, age, renews }, rate)
 }
 
 priv fn Lead.find_end(mut l: Lead) {
@@ -419,17 +422,10 @@ priv fn Lead.play(mut l: Lead, xs: [Note], pos: u64, n: u64, round: u64, leaving
     let next = if leaving { xs.len() } else { first_note(xs, pos) }
     let now = pos
     while now < end {
-        if l.soonest <= now {
-            for key in 0..128u64 {
-                if l.ends[key] == 0 || l.ends[key] > now { continue }
-                l.ends[key] = 0
-                l.send(now - pos, key.to_u32(), 0.0, 0.0, rate)
-            }
-            l.find_end()
-        }
+        if l.soonest <= now { l.lift_ended(now, now - pos, rate) }
         while next < xs.len() && xs[next].start == now {
             if notes.plays(xs[next].odds, round) {
-                l.press(xs[next], now - pos, round, tuning, rate)
+                l.press(xs[next], now - pos, 0, false, round, tuning, rate)
                 l.ends[xs[next].pitch.to_u64()] = xs[next].end
                 l.find_end()
             }
@@ -458,12 +454,12 @@ priv fn Lead.follow_harmony(mut l: Lead, p: Plan, pos: u64, n: u64, begins: bool
 
 priv fn Lead.change_harmony(mut l: Lead, at: u64, word: u64, tuning: Option<[f64; 128]>, rate: f64) {
     if word == l.harmony { return }
-    for pass in 0..2u64 {
-        for key in 0..128u32 {
-            let (was, is) = (in_harmony(l.harmony, key), in_harmony(word, key))
-            if pass == 0 && was && !is { l.send(at, key, 0.0, 0.0, rate) }
-            if pass == 1 && is && !was { l.send(at, key, place_of(tuning, key), 1.0, rate) }
-        }
+    // A chord takes the place of the one before as a whole, also where they share notes or the last one was kept.
+    if word != 0 { l.send(at, LeadNote { key: ALL_KEYS }, rate) }
+    for key in 0..128u32 {
+        if in_harmony(word, key) {
+            l.send(at, LeadNote { key, pitch: place_of(tuning, key), strength: 1.0 }, rate)
+        } else if word == 0 && in_harmony(l.harmony, key) { l.send(at, LeadNote { key }, rate) }
     }
     l.harmony = word
 }

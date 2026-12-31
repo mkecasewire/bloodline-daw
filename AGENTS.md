@@ -55,6 +55,7 @@ Run only what your change can break, once, when the work is finished. This table
 | `web/x.js` | `node --test web/x.test.mjs` |
 | the engine or its exports | also `node tools/build.mjs engine && node tools/engine_smoke.mjs` |
 | how something existing sounds | also `node tools/sound_check.mjs` |
+| a built-in sound, kit or ready chain | also `node tools/sound_levels.mjs` (a minute); `--write` first for a new sound, which sets its level |
 | the saved file | also `node tools/old_songs.mjs` |
 | a file reader or a wasm export | also `node tools/fuzz.mjs <target>`, that target only |
 | `ableton/` or `app/live_*.blood` | also `node tools/live_sets.mjs` |
@@ -94,7 +95,7 @@ The sections below explain the tools. They are for the cases in the table, not a
 
 After a change to a file reader or a wasm export, run `node tools/fuzz.mjs [target] [--seconds n] [--seed n]`. It feeds
 damaged files and hostile numbers to the built code, so run `node tools/build.mjs` first. The targets are `project`,
-`steps`, `plan`, `app`, `engine`, `flac`, `midi`, `wave`, `ableton`, `score`, `musescore` and `sampled`. Name yours: it takes 10 seconds. Without one, all run.
+`steps`, `plan`, `app`, `engine`, `flac`, `midi`, `wave`, `ableton`, `score`, `musescore`, `vital` and `sampled`. Name yours: it takes 10 seconds. Without one, all run.
 
 - A failure is a trap, a call of more than two seconds, too much memory, output that is not finite, or a refused load
   that changed the project. It is made smaller and saved in `out/fuzz/`, with the command that repeats it.

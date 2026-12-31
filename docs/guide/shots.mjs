@@ -83,15 +83,15 @@ try {
   // Keep both names of a menu path in view.
   const menu = { x: 70, y: 0, width: 400, height: 340 }
   await click('Project menu')
-  await shot('from-ableton', 'Clip launcher', { ...menu, width: 200 })
   await click('Project')
   await shot('templates', 'New from template…', menu)
   await shot('storage', 'Songs…', menu)
   await click('Import')
   await shot('files', 'Import audio', { ...menu, height: 418 })
   await shot('ableton', 'Import from Ableton…', { ...menu, height: 418 })
-  await click('Play and write')
   await shot('soundfonts', 'New instrument from recordings…', { ...menu, height: 418 })
+  await click('Play and write')
+  await shot('from-ableton', 'Clip launcher', { ...menu, height: 460 })
   await shot('chords', 'Chord track', { ...menu, height: 418 })
   await shot('ideas-menu', 'Ideas', { ...menu, height: 418 })
   // Ideas uses the clock when its panel opens to choose the first pattern.

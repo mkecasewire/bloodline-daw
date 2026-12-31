@@ -178,6 +178,73 @@ test "an effect keeps the last chord if it should, also when playback begins beh
     }
 }
 
+test "playback that starts in the middle gives an effect the notes that it would have by then, in their order" {
+    let songs: [Vec<Placed>; 5] = [
+        // The newer one is lower.
+        [note(1000, 9000, 72), note(2000, 9000, 48)]
+        // A chord of which one note ends first.
+        [note(1000, 8000, 60), note(1000, 3000, 67)]
+        // A short note over a long one, which goes on or ends as well.
+        [note(1000, 8000, 60), note(2000, 3000, 64)]
+        [note(1000, 2500, 60), note(1500, 2000, 64), note(1500, 3000, 67)]
+        // The same key again before its first note ends, and one between them.
+        [note(1000, 9000, 60), note(1500, 9000, 64), note(2000, 9000, 60), note(7000, 7100, 62)]
+    ]
+    for xs in songs {
+        for role in [2.0f64, 2.0 + KEEPS.to_f64()] {
+            let words = led_plan(catalog.FILTER, role, xs)
+            let whole = led_engine(words)
+            for at in 1..17u64 {
+                let _ = render(mut whole, 625, 125)
+                let part = led_engine(words)
+                assert part.seek((at * 625 - 125).to_f64() / RATE)
+                let _ = render(mut part, 125, 125)
+                assert led_keys(part) == led_keys(whole)
+            }
+        }
+    }
+}
+
+test "round a loop the notes that go on stand where they do when playback starts there" {
+    // The higher one is the newer one, also after the loop has come round.
+    let words = led_plan(catalog.FILTER, 2.0, [note(0, 2500, 48), note(500, 9000, 72)])
+    words[4] = 1.0
+    words[5] = 1000.0 / RATE
+    words[6] = 4000.0 / RATE
+    let e = led_engine(words)
+    let _ = render(mut e, 1500, 125)
+    assert led_keys(e) == [48, 72]
+    let _ = render(mut e, 1500, 125)
+    assert led_keys(e) == [72]
+    let _ = render(mut e, 1500, 125)
+    assert led_keys(e) == [48, 72]
+}
+
+priv fn led_chord(classes: u64, bass: u64) -> f64 { (classes | bass << 12 | 1 << 16).to_f64() }
+
+test "a chord of the song replaces the one before as a whole, also if it has fewer notes or shares some" {
+    // C major 7, C major, A minor over E, then nothing.
+    let lane: Vec<f64> = [0.0, 2.0, 4.0, 4.0, 1000.0 / RATE, led_chord(0b100010010001, 0), 2000.0 / RATE, led_chord(0b10010001, 0), 3000.0 / RATE, led_chord(0b1000010001, 4), 4000.0 / RATE, 0.0]
+    for keeps in [false, true] {
+        let words = led_plan(catalog.RESONATORS, if keeps { 3.0 + KEEPS.to_f64() } else { 3.0 }, [])
+        words[17] = 1.0
+        words[18] = 4.0
+        words.append_copy(lane)
+        let whole = led_engine(words)
+        let _ = render(mut whole, 1000, 125)
+        let wants: [Vec<u32>; 4] = [[36, 55, 59, 60, 64], [36, 55, 60, 64], [40, 57, 60, 64], if keeps { [40, 57, 60, 64] } else { [] }]
+        for want in wants {
+            let _ = render(mut whole, 500, 125)
+            assert led_keys(whole) == want
+            let part = led_engine(words)
+            assert part.seek(whole.position())
+            let _ = render(mut part, 125, 125)
+            assert led_keys(part) == want
+            let _ = render(mut whole, 500, 125)
+        }
+    }
+}
+
 test "keys by hand play the effect, also of a track without an instrument and in a stopped song" {
     let words = led_plan(catalog.RESONATORS, 2.0, [note(1000, 3000, 57)])
     let e = led_engine(words)
