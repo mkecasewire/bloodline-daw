@@ -427,6 +427,48 @@ pub fn app_appearance(handle: u64, wanted: u32, theme: u32, percent: u32, motion
     true
 }
 
+/// Applies a custom theme from its share text or one of the ready preset keys; empty text keeps the look set by app_appearance.
+/// False changes nothing.
+@export("app_own_theme")
+pub fn app_own_theme(handle: u64, text: [u8]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let words = try { std.text.from_utf8_slice(text)? } catch { std.Malformed => return false }
+    if words.is_empty() {
+        s.model.prefs.own_key = ""
+        s.model.prefs.own_note = ""
+        s.model.stale = true
+        return true
+    }
+    let own = if find_ready_own(words) is .Some(t) { t } else if decode_own_theme(words) is .Some(t) { t } else { return false }
+    let p = derive_palette(own)
+    s.model.prefs.own_key = words.clone()
+    s.model.prefs.own_note = if p.moved { p.note.clone() } else { "" }
+    s.repaint = .Some(Repaint.of_own(own))
+    s.model.stale = true
+    true
+}
+
+/// Writes the current palette for editing, starting from the displayed theme if there is no custom palette.
+@export("app_theme_text")
+pub fn app_theme_text(handle: u64, shown: u32, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let base: Theme = match shown { 0 => .Light, 1 => .Dark, 2 => .Contrast, _ => return 0 }
+    let key = s.model.prefs.own_key
+    let own = if find_ready_own(key) is .Some(t) { t } else if decode_own_theme(key) is .Some(t) { t } else {
+        OwnTheme {
+            base, background: theme_colour(base, BASE), brightness: 0
+            accent: theme_colour(base, ON), grid: theme_colour(base, GRID_MINOR), tracks: 100
+        }
+    }
+    let text = encode_own_theme(own)
+    if out.len() >= text.len() {
+        for i in 0..text.len() { out[i] = text.byte(i) }
+    }
+    text.len().to_u32()
+}
+
 /// Gets or sets the interface language: 0 English, 1 German, 2 Spanish. Other values query without changing.
 @export("app_language")
 pub fn app_language(handle: u64, code: u32) -> u32 {

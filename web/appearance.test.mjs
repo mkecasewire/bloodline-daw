@@ -81,6 +81,41 @@ test('damaged settings fall back to the standard look', () => {
   assert.deepEqual(page(store).appearance.now(), [0, 0, 100])
 })
 
+test('custom themes persist in the browser, clear cleanly, and yield to system high contrast', () => {
+  const store = disk()
+  const queries = computer({ contrast: false })
+  const first = page(store, queries)
+  first.appearance.useTheme(4)
+  assert.equal(first.appearance.ownTheme(), 'warm-dark')
+  assert.equal(first.root.dataset.ownTheme, 'warm-dark')
+  const second = page(store, queries)
+  assert.equal(second.appearance.ownTheme(), 'warm-dark')
+  queries.contrast.tell(true)
+  assert.equal(second.appearance.ownTheme(), '')
+  assert.equal(second.appearance.now()[1], 2)
+  assert.equal(second.root.dataset.theme, 'contrast')
+  queries.contrast.tell(false)
+  assert.equal(second.appearance.ownTheme(), 'warm-dark')
+  second.appearance.useTheme(0)
+  assert.equal(second.appearance.ownTheme(), '')
+  assert.equal(second.root.dataset.ownTheme, undefined)
+})
+
+test('custom colours replace manual high contrast and use their own base on the page', () => {
+  const { root, appearance } = page(disk())
+  appearance.useTheme(2)
+  for (const [i, base] of ['dark', 'light', 'dark', 'contrast'].entries()) {
+    appearance.useTheme(4 + i)
+    assert.equal(root.dataset.theme, base)
+    assert.equal(appearance.now()[1], THEMES.indexOf(base))
+  }
+  const shared = 'bloodline-theme-1:light:dddddd:-5:224466:888888:45'
+  assert.equal(appearance.setOwnTheme(shared), true)
+  assert.equal(root.dataset.theme, 'light')
+  assert.equal(appearance.setOwnTheme(shared + '0'), false)
+  assert.equal(appearance.ownTheme(), shared)
+})
+
 // The tables of app/theme.blood and app/themes.blood.
 const light = Object.fromEntries([...read('../app/theme.blood').matchAll(/^pub const (\w+): u32 = 0x(\w{6})$/gm)].map(([, name, hex]) => [name, hex.toLowerCase()]))
 function table(name) {
