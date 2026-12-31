@@ -3,13 +3,13 @@
 [First song and guide index](README.md) · [Writing notes](notes.md) · [Shortcuts](shortcuts.md)
 
 You can play along with the song or try a sound while playback is stopped.
-Your notes go through the selected track's instrument, effects and volume control.
+Your notes go through the selected [track](words.md#track)'s instrument, [effects](words.md#effect) and volume control.
 
 ## Choose a track
 
 1. Click the piano button near the top right. On a narrow screen, open the project menu
    and choose **Play and write › Play an instrument**.
-2. Click a track name or one of its clips. The panel shows which track you're playing.
+2. Click a track name or one of its [clips](words.md#clip). The panel shows which track you're playing.
 3. If the track has no instrument, click **Choose one** and [pick a sound](instruments.md).
    In an empty song, click **Add a synth** to make a track.
 
@@ -18,7 +18,7 @@ Your notes go through the selected track's instrument, effects and volume contro
 Changing tracks ends the notes you're holding. You can leave the panel open as you
 work on the song.
 
-If the panel names effects that delay your notes, choose **Leave out effects** before playing or recording.
+If the panel names effects that [delay](words.md#latency) your notes, choose **Leave out effects** before playing or recording.
 This skips those effects across the song while the piano panel is open or **Hear yourself** is on, and leaves exports unchanged.
 
 ## Use the computer keyboard
@@ -30,7 +30,7 @@ the surface below does.
 | Keys | What they play |
 | --- | --- |
 | A S D F G H J | The white keys from C to B. |
-| K L semicolon apostrophe | C, D, E and F in the next octave. |
+| K L semicolon apostrophe | C, D, E and F in the next [octave](words.md#octave). |
 | W E T Y U | The black keys above C, D, F, G and A. |
 | O P | The next two black keys. |
 | Z and X | Move down or up an octave. |
@@ -38,7 +38,7 @@ the surface below does.
 
 The letters show the positions on a QWERTY keyboard. The same positions work on
 other layouts. For the drum machine, press **Z** twice from C4. Its pads use
-MIDI notes 36 to 51, starting at C2.
+[MIDI](words.md#midi) notes 36 to 51, starting at C2.
 
 While the panel is open, these keys play the instrument or change how you play.
 Use **Close**, **Esc** or the piano button to get the usual shortcuts back.
@@ -59,7 +59,7 @@ permission for this site: allow that, and then MIDI itself.
 ## If you hear nothing
 
 Check the track name in the panel. Look for a missing or switched-off instrument,
-a muted track or another track playing solo. If some notes of a chord are missing, try fewer
+a [muted](words.md#mute) track or another track playing [solo](words.md#solo). If some notes of a [chord](words.md#chord) are missing, try fewer
 keys together. Many computer keyboards have a limit.
 
 If the sound comes late, use wired headphones or speakers. Bluetooth adds a delay that
@@ -70,7 +70,7 @@ To keep what you play, [record it as notes](recording.md).
 ## Play with your fingers or the mouse
 
 Open the piano panel and click **Surface**, or choose **Play on a surface** in the command search (**Ctrl+K**). Each row of keys is a
-fourth above the one below. White keys belong to the scale of the song, and a blue line marks its first note. Without a
+fourth above the one below. White keys belong to the [scale](words.md#scale) of the song, and a blue line marks its first note. Without a
 [key for the song](notes.md), the surface uses the one that fits your notes best.
 
 - Touch a key to play it. Slide sideways to bend the note, and up or down to press harder. Each finger bends its own note, and with the
@@ -80,7 +80,7 @@ fourth above the one below. White keys belong to the scale of the song, and a bl
 - **Only the scale** leaves out the keys that don't belong. **Octave −** and **Octave +** move the surface lower or higher.
 - **Pressure** or **Modulation** chooses what up and down does. Pressure belongs to each finger, modulation to all notes together.
 
-A note ends when you lift the finger or slide off the surface. Bends are recorded with the notes. Some instruments have one pitch for all
+A note ends when you lift the finger or slide off the surface. Bends are recorded with the notes. Some instruments have one [pitch](words.md#pitch) for all
 notes and follow what your fingers do together. The panel says so. **Piano** brings the piano back.
 
 ## Play chords with one key
@@ -100,7 +100,7 @@ While the panel is open, a MIDI keyboard plays only pads. Close it with **Close*
   repeat the chord in time with the song while you hold the pad.
 - **Change** opens the settings of the pad you played last: the **Kind** of chord, the **Order** of its notes, how wide apart they are,
   and a **Bass** note below. **Nearest** keeps all pads close to each other, so changes sound smooth.
-- Drag a pad onto a track with an instrument to write one bar of it. Elsewhere on the lanes it gets a new track with a synth.
+- Drag a pad onto a track with an instrument to write one [bar](words.md#bar) of it. Elsewhere on the lanes it gets a new track with a [synth](words.md#synthesiser).
   **Write as notes** does the same at the start marker.
 
 Chords record like other notes, and **Keep what I just played** knows them too. The settings of the pads are not saved with the song.
@@ -132,7 +132,7 @@ machine and every other instrument.
    half as long again.
 3. Hold one or more keys. You can change the rate while you hold them.
 
-While the song plays, the hits fall on its beats, also when the tempo changes, so a key that you press between two of
+While the song plays, the hits fall on its [beats](words.md#beat), also when the [tempo](words.md#tempo) changes, so a key that you press between two of
 them waits for the next. When the song stands still, the first key is heard at once, and the rest follow at the song's tempo.
 **Stop** ends the hits until you press again.
 
@@ -150,18 +150,18 @@ them waits for the next. When the song stands still, the first key is heard at o
 - To switch Repeat on or off or change the rate from a controller, right-click **Play** at the top and choose
   **Repeat held keys**, **Repeat slower** or **Repeat faster**. Then press the button or pad for it.
 - Repeat stays on when you close the panel. **Repeat held keys** in the command search switches it too.
-- When you [record](recording.md), the hits become notes exactly on the grid. To let them swing, right-click the new clip and
+- When you [record](recording.md), the hits become notes exactly on the [grid](words.md#grid). To let them [swing](words.md#swing), right-click the new clip and
   choose **Time › Groove…**.
 
 ## Bend a note or add vibrato
 
 Hold a note or a chord. Move the pitch wheel up or down to bend the live notes by two
-semitones, or further if you choose so below. Return it to the centre to play in tune. Raise the modulation wheel for vibrato.
+[semitones](words.md#semitone), or further if you choose so below. Return it to the centre to play in tune. Raise the modulation wheel for vibrato.
 At the top it moves the pitch half a semitone either way, five times a second.
 
 Both wheels affect the notes you play on the selected track, including the computer keys.
 Notes that are already in the song keep their own bends. If you play the same key as a written note, the most recent
-attack takes over until one lets go. On drums, the wheel changes the sound of the hit on
+[attack](words.md#attack) takes over until one lets go. On drums, the wheel changes the sound of the hit on
 that pad. It does not select another pad.
 
 Switching tracks or leaving the window resets both wheels. Unplugging a keyboard resets
@@ -179,7 +179,7 @@ the [pitch bend under the notes](notes.md). Choose from 1 to 24 semitones, up an
 track and choose **Choose how far the pitch wheel bends…**.
 
 This counts for the whole track, while you play, in recordings and in exports. Bends that are in its notes already change with
-it. A layer bends as far as the track whose notes it plays. A plugin or a synth outside the computer has a range of its own,
+it. A layer bends as far as the track whose notes it plays. A [plugin](words.md#plugin) or a synth outside the computer has a range of its own,
 which you set there. The curve stays, so you can go back at any time.
 
 ## Press harder for more
@@ -188,7 +188,7 @@ If your keyboard has aftertouch, press a key harder after you struck it. **Press
 **Wavetable** and the **Bass line** says what that does:
 
 - **Vibrato**, half as deep as the modulation wheel goes. This is the choice until you change it.
-- **Filter** opens it by up to two octaves. In the FM synth, **Brightness** does the same.
+- [**Filter**](words.md#filter) opens it by up to two octaves. In the FM synth, **Brightness** does the same.
 - **Level** makes the notes up to twice as loud.
 - **Nothing** for a keyboard that sends pressure when you don't want it.
 
@@ -206,14 +206,14 @@ What sliding up and pressing harder do depends on the instrument:
 | Instrument | What the finger does |
 | --- | --- |
 | Synth, FM synth, Wavetable, Phase synth | Sliding up is brighter. Pressing does what **Pressure** says. |
-| Sampler | Sliding up is brighter. Pressing adds vibrato. |
+| [Sampler](words.md#sampler) | Sliding up is brighter. Pressing adds vibrato. |
 | Drip Synth | Sliding up is brighter. Pressing is brighter too, with vibrato |
 | Winds and brass, Accordion | Both give more breath or air. |
 | Voices | Both move the vowel towards U. Sliding down moves it towards A. |
 | Drone, Harmonics, Strings, Struck, Chip, Electric piano, Piano, Grains | Both are brighter. |
 
 Recording into the song keeps what each finger did, and the note editor shows the pitch as [a line over the note](notes.md). Instruments
-with one pitch for all their notes, such as the organ and plugins, follow what your fingers do together, and the panel says so. A recording in the launcher keeps the notes but not the fingers.
+with one pitch for all their notes, such as the organ and plugins, follow what your fingers do together, and the panel says so. A recording in the [launcher](words.md#launcher) keeps the notes but not the fingers.
 
 ## Turn the sound with your knobs
 
@@ -234,7 +234,7 @@ effects, the knobs move the instrument of the selected track.
   says where the value and the knob are. If you'd rather hear it move at once, choose **From where it is**. Endless knobs always
   move at once, and Bloodline finds out by itself which ones are endless.
 - **First on the knobs** puts the [macros of the track](effects.md) before the other settings.
-- A knob that you assigned by hand to a volume, a pan or a macro keeps that job.
+- A knob that you assigned by hand to a volume, a [pan](words.md#pan) or a macro keeps that job.
 - Turning is one step to undo. With **Write** on, it is written into the [automation](automation.md) while the song plays,
   like moving a slider.
 
@@ -288,8 +288,8 @@ Each MIDI keyboard and game controller can have a track of its own, so that two 
 3. To record together, hold **Ctrl** (**Cmd** on a Mac) and click **R** on each of the tracks. Then press **Record**.
 
 Each track gets a clip with what its own player played, and one undo takes back all of them. A track on which nobody played stays as it was.
-**Add to the clip** works for all of them too: **Ctrl+Z** during the recording takes back the last round of everyone. Only whoever plays
-the first armed track can erase with **Erase the keys I hold**.
+**Add to the clip** works for all of them too: **Ctrl+Z** during the recording takes back the last round of everyone. While
+**Delete** or **Erase the keys I hold** is down, each held key erases its notes on the track that its keyboard plays, and nowhere else.
 
 - **Keep what I just played** brings a clip for each person who played, on their own tracks, also as one undo.
 - The choice is remembered in this browser by the name of the device. In another song, it counts for a track of the same name.
@@ -297,7 +297,7 @@ the first armed track can erase with **Erase the keys I hold**.
 - Two people can share one track. A note that both hold ends when the last one lets go.
 - If you unplug a keyboard, only its own notes end. Plug it in again, and it has its track back.
 - **Repeat**, chord pads and effects on notes work for the selected track.
-- A recording into the launcher gets only the notes of the first armed track. **Keep what I just played** has the others.
+- A recording into the [launcher](launcher.md) fills a cell for each of you.
 
 ## Play a plugin instrument
 
@@ -310,7 +310,7 @@ effect on the track adds a little more.
 - The pitch and modulation wheels and the pressure of the keyboard reach the instrument, both while you play and from the notes in the song. How far a bend goes
   is set in the instrument itself: choose two semitones there to match the rest of Bloodline. What modulation and pressure do
   is up to the instrument, and some ignore them.
-- The sustain pedal reaches the instrument while you play, so a piano can add its pedal noise. A recording, a freeze and an export
+- The sustain pedal reaches the instrument while you play, so a piano can add its pedal noise. A recording, a [freeze](words.md#freeze) and an export
   keep only the longer notes.
 
 ## See what your keyboard sends

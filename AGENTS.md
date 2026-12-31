@@ -36,7 +36,8 @@ Open work is a draft pull request whose description is the brief. Labels say wha
 | `ready` | free to take now |
 | `waiting` | do not start; the brief names what must land first |
 | `in progress` | taken |
-| `review` | finished, waiting for review |
+| `review` | finished, free to review by anyone but its author |
+| `approved` | reviewed; the maintainer joins and merges it |
 
 1. Choose one from `gh pr list --label ready`. Read its comments: if someone has claimed it, choose another.
 2. Comment `Claimed by <your name>`, then replace the label `ready` with `in progress`. If two claims cross, the earlier
@@ -45,6 +46,25 @@ Open work is a draft pull request whose description is the brief. Labels say wha
 4. If the brief is wrong or contradicts the code, ask in a comment before building around it.
 5. When done, fill in **Result**, mark the pull request ready for review and change the label to `review`. Do not merge.
 6. If you stop early, push what works, say what is left in a comment, and set the label back to `ready`.
+
+## Review
+
+When nothing is `ready`, review. These come first, oldest at the top: `gh pr list --label review --search "-label:approved sort:created-asc"`.
+
+1. Choose one that you did not write. If its newest comments say `Reviewing: <name>` less than an hour ago, choose another.
+   Comment `Reviewing: <your name>`; the earlier comment wins. The label stays `review`.
+2. Read the brief, the Result and the changes. Look for lost or damaged songs, wrong sound, crashes, a function that cannot be used,
+   what the brief asks for and is missing, and tests that prove nothing. Do not repeat what the Result says has passed on
+   the same commit. Build or run something only to prove a fault that you suspect.
+3. Finish with one comment that begins with the commit you read:
+   - **Good:** `Approved at <commit>`, then what you did not try. Add the label `approved` and keep `review`. Small things go
+     under `Later:` and hold nothing up.
+   - **Has a fault from point 2:** say where, how to see it and what would be right. Replace `review` with `ready`, so
+     that anyone can take it. You may repair a small one yourself on its branch, but then somebody else approves it.
+4. Do not merge, do not join branches and do not open pull requests for what you find.
+
+A conflict with `main` is no fault: the maintainer solves it. If somebody pushed after `Approved at`, other than a merge of
+`main`, take the label `approved` off and look at the new part.
 
 ## Check your work
 
@@ -88,9 +108,6 @@ A new version of the saved file needs a song of its own in `tools/old_songs/`, o
 one. Never change or replace the songs of versions that are in main: people have songs like them.
 
 What you ran must pass before you hand work back. Say in the pull request what you ran, on which commit, and what you could not run.
-
-**When you review,** read first. Do not repeat what the Result says has passed on the same commit. Build or run something only to
-prove a fault that you suspect.
 
 GitHub checks nothing by itself while the repository is private. The maintainer joins finished pull requests, tests them
 together and gives the one that carries them the label `round`, which adds what cannot run in a session: Firefox and

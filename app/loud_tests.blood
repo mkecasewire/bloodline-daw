@@ -1,0 +1,25 @@
+/// The loudest track after a sound that was far too loud, and the switch for it.
+namespace app;
+
+test "the loudest track is named, and none when only the sum is far too loud" {
+    let r = Rig.new()
+    let count = r.m.song.project().tracks.len()
+    assert count >= 2
+    let peaks: Vec<f32> = [1.0f32 for _ in 0..2 + 2 * count]
+    peaks[0] = 100.0
+    r.m.meters(peaks)
+    assert r.m.loudest() == ""
+    peaks[2] = 5.0
+    peaks[5] = 90.0
+    r.m.meters(peaks)
+    assert r.m.loudest() == r.m.song.project().tracks[1].name
+}
+
+test "the switch in the preferences turns the fade for loud noise off and on" {
+    let r = Rig.new()
+    r.run("Preferences: Audio")
+    r.press_button("Loud noise fades out")
+    assert r.m.effects.contains((LOUD_GUARD, 0.0)) && !r.m.prefs.loud_guard
+    r.press_button("Loud noise is let through")
+    assert r.m.effects.contains((LOUD_GUARD, 1.0)) && r.m.prefs.loud_guard
+}

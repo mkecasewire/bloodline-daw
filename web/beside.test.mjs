@@ -128,3 +128,14 @@ test('preview and direct routes reach only the sender, with or without a silent 
     assert.equal(ctx.destination.to, null)
   }
 })
+
+test('previews still reach the driver if the browser loses its own device just before', async () => {
+  const ctx = new Context()
+  globalThis.AudioWorkletNode = class extends Node {
+    port = { postMessage: data => { this.worker = data } }
+  }
+  ctx.setSinkId = async () => { ctx.dispatchEvent(new Event('error')) }
+  const output = { beside: {} }
+  await openBeside(ctx, output)
+  assert.equal(ctx.destination.to?.worker, output.beside)
+})

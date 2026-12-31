@@ -1,0 +1,77 @@
+/// "Call this bar 1", and a video whose time begins elsewhere, as they are chosen, shown and typed.
+namespace app;
+
+priv fn type_place(mut r: Rig, what: Editing, text: str) {
+    r.m.start_edit(what)
+    if r.m.edit is .Some(e) {
+        let field = e.field.clone()
+        field.set(text)
+        r.m.edit = .Some(Edit { what: e.what, field, focused: true })
+    } else { assert false }
+    r.m.finish_edit()
+    r.redraw()
+}
+
+test "the menu of the ruler calls a bar bar 1, and what is typed and shown goes by it" {
+    let r = Rig.empty()
+    let before = r.m.song.project().to_owned()
+    r.m.zoom = 24.0
+    r.m.grid = .Quarter
+    on(mut r.m, .Context { area: .Ruler, x: at(8.1), y: RULER_Y + 20.0 }, ui.Cmds.new())
+    r.redraw()
+    r.press_button("Call this bar 1")
+    assert r.m.notice == "What was bar 3 is bar 1 now, and the song begins with bar -1. Nothing has moved." && r.m.marker == 8.0
+    assert [ruler_label(x, r.m.bars()) for x in [0.0f64, 4.0, 8.0, 12.0]] == ["-1", "0", "1", "2"]
+    for (text, beat) in [("bar 1", 8.0f64), ("bar -1", 0.0), ("0.3", 6.0), ("2.1.1", 12.0)] {
+        type_place(mut r, .Position, text)
+        assert r.m.marker == beat
+    }
+    type_place(mut r, .Position, "bar -2")
+    assert r.m.marker == 12.0 && spoken_beat(4.0, r.m.bars()) == "bar 0 beat 1"
+    // The notes of the song link to the same bars.
+    assert find_bar_refs("Bar 1, bar -1, bar 0 and bar -2", r.m.bars().number(0)) == [1, -1, 0]
+    jump_to_bar(mut r.m, -1)
+    assert r.m.marker == 0.0
+    jump_to_bar(mut r.m, -2)
+    assert r.m.notice == "Bar numbers start at -1."
+    // At the first bar it counts as before again.
+    r.run("Call this bar 1")
+    assert r.m.song.project() == before && r.m.notice == "The song counts from its first bar again."
+}
+
+test "sheet music has the same numbers, and a MIDI file says that it has not" {
+    let r = Rig.empty()
+    let track = r.m.song.add_track("Lead") ?? 0
+    assert r.m.song.set_instrument(track, catalog.SYNTH).is_some()
+    let clip = r.m.song.add_note_clip(track, "Lead", 0.0, 12.0, [notes.Note { start: 0.0, length: 1.0, pitch: 60, velocity: 0.8 }, notes.Note { start: 8.0, length: 1.0, pitch: 64, velocity: 0.8 }]) ?? 0
+    assert clip != 0 && r.m.song.call_bar_one(2)
+    r.m.export_sheet(.Song)
+    for n in ["-1", "0", "1"] { assert r.m.sheet_file.contains("<measure number=\"$n\">") }
+    r.m.show_sheet()
+    assert r.m.sheet_file.contains("\"first\":-1")
+    r.m.export_midi(.Song)
+    assert r.m.notice.contains("bar 1 is bar 3 there.")
+    // A selection is a piece of its own.
+    r.m.picked = [clip]
+    r.m.export_sheet(.Clips)
+    assert r.m.sheet_file.contains("<measure number=\"1\">") && !r.m.sheet_file.contains("<measure number=\"0\">")
+}
+
+test "the time of the video begins at ten hours, as shown and as typed" {
+    let r = Rig.new()
+    r.run("Time at the start of the video")
+    assert r.m.notice == "Open a video first."
+    assert r.m.song.set_video("Film", 123.0, 0.0) && r.m.film_clock(1.5) == "00:00:01:12"
+    r.run("Time at the start of the video")
+    assert r.m.menu is .Ruler { .. } && r.m.edit is .Some(e) && e.what is .FilmClock
+    r.redraw()
+    assert r.controls("Time at the start of the song").len() == 1
+    type_place(mut r, .FilmClock, "10:00:00:00")
+    assert r.m.film_clock(1.5) == "10:00:01:12" && r.m.parse_place("10:00:02:00") is .Some(x) && x == session.seconds_to_beats(2.0, r.m.bpm())
+    assert r.m.parse_place("09:59:59:00").is_none()
+    // The frames of another rate leave the hour alone.
+    r.m.strip.fps = 30000.0 / 1001.0
+    assert r.m.film_clock(0.0) == "10:00:00:00"
+    type_place(mut r, .FilmClock, "ten")
+    assert r.m.notice == "Type hours, minutes, seconds and frames, such as 10:00:00:00." && r.m.film_clock(0.0) == "10:00:00:00"
+}

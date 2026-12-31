@@ -26,6 +26,8 @@ const DROPOUT_FRAMES = 64
 const DROPOUT_LEVEL = 0.003
 // How much of the level of a frame still counts one frame later: next to nothing after 2 ms.
 const LEVEL_DECAY = 0.95
+// An input that was just opened may take this long until its first sound.
+const OPENING_SECONDS = 0.1
 // Audio time that falls behind the clock by more than this within one window means lost sound.
 const SLIP_MS = 20
 const SLIPS_PER_SECOND = 2
@@ -327,11 +329,13 @@ export function findDelay(channels, rate) {
  * channel about 30 times a second while an input is open. `onProblem(text, ended, passing)` tells the user about problems;
  * when `ended` is true, the recording is over and `stop()` returns what there is. A `passing` one need not stay. Methods that fail throw an Error to show.
  * `onSolved(text)` hears that a problem is over, and `onLost()` that the input went away by itself.
+ * `beforeRecord()` runs before every capture, including hardware returns and input checks.
  * `listen(node)` connects the sound of an input that was opened to where `monitor` plays it. The recording never has
  * anything done to it on the way there. `listenToSong(node)` connects the sound of the song to the second input of a node.
  * With `song`, `onLevel` gets the peaks of the song's channels second.
  */
-export function createRecorder({ context, onLevel, onProblem, onSolved = () => {}, onLost = () => {}, listenToSong = () => {}, listen = (node) => node.connect(context.destination) }) {
+export function createRecorder({ context, onLevel, onProblem, onSolved = () => {}, onLost = () => {}, beforeRecord = () => {},
+  listenToSong = () => {}, listen = (node) => node.connect(context.destination) }) {
   const rate = context.sampleRate
   let worklet = null
   // Identifies the last call of `open` or `close`; an older one that is still waiting for the user gives up.
@@ -510,6 +514,7 @@ export function createRecorder({ context, onLevel, onProblem, onSolved = () => {
     take.quiet = 0
     if (message.type === 'begin') {
       take.audio.begin(message.at)
+      take.opening = message.opening
       take.kept = message.at
       take.onBegin?.(message.at)
     } else if (message.type === 'audio') {
@@ -535,6 +540,8 @@ export function createRecorder({ context, onLevel, onProblem, onSolved = () => {
 
   function reportLoss({ at, frames, silent }) {
     if (measuring) return
+    // Firefox needs a moment until a new input delivers. Nobody has begun by then.
+    if (take.opening && at === 0 && frames <= rate * OPENING_SECONDS) return
     const place = at < rate / 10 ? 'at the start of the recording' : `${seconds(at / rate)} into the recording`
     if (frames === Infinity) {
       onProblem(`The input fell completely silent ${place}. Check that it is still connected.`, false)
@@ -554,6 +561,7 @@ export function createRecorder({ context, onLevel, onProblem, onSolved = () => {
   }
 
   function begin(from, onPiece, use = Array.from({ length: input.channels }, (_, i) => i), { sound = false, wait = null, onBegin = null, onEnd = null } = {}) {
+    beforeRecord()
     take = {
       onPiece,
       onBegin,
@@ -568,6 +576,7 @@ export function createRecorder({ context, onLevel, onProblem, onSolved = () => {
       over: false,
       gaps: [],
       longest: 0,
+      opening: false,
       quiet: 0,
       timer: 0,
       result: null,
@@ -735,6 +744,8 @@ export function createRecorder({ context, onLevel, onProblem, onSolved = () => {
 
     /** Whether an input is open. */
     opened: () => !!input?.track,
+    // Let Talk exclude this device, including the system default, without sharing the stream.
+    inputDevice: () => input?.track?.getSettings(),
     inputChannels: () => input?.channels ?? 0,
 
     /** How many channels of the song can be recorded, which `use` counts from `SONG`. They need no input. */
