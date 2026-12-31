@@ -38,7 +38,7 @@ priv fn last_notes(m: Model) -> Vec<notes.Note> { if m.song.clip_notes(m.picked[
 
 test "a sound goes under the kicks, in time and as loud as each, as one undo step" {
     let (r, id) = supporting()
-    let before = r.m.song.project().clone()
+    let before = r.m.song.project().to_owned()
     let count = before.tracks.len()
     assert take_support_hits(mut r.m, id, DRUM_ROWS)
     let made = with_sound(mut r, HELPS)

@@ -1,0 +1,160 @@
+/// The effects of a REAPER project as the closest ones that Bloodline has, and its plug-ins.
+namespace app
+
+// The devices of a chain, in the form that the import from Live has for them.
+fn Conversion.devices(mut c: Conversion, effects: Vec<reaper.Effect>) -> LiveDevices {
+    let out = LiveDevices {}
+    let ours: Vec<str> = []
+    let over: u64 = 0
+    for e in effects {
+        let drafts: Vec<Draft> = match e.kind {
+            .Plugin { plugin: p } => {
+                c.plugins += 1
+                let settings: Vec<ableton.PluginSetting> = []
+                let unnamed: u64 = 0
+                for x in e.moved {
+                    // One of a VST3 plug-in without its number, such as the switch that REAPER adds, cannot be found again.
+                    if x.id.is_none() && !p.vst2 { unnamed += 1; continue }
+                    settings.push(ableton.PluginSetting { id: x.id ?? 0, name: x.name.clone(), points: [point_of(y) for y in x.points] })
+                }
+                if unnamed > 0 { out.left_out.push("Automation of ${many(unnamed, "setting")} of ${e.name}.") }
+                if e.wet < 0.999 { out.changed.push(all_of(e)) }
+                out.plugins.push(LivePlugin { name: e.name.clone(), on: e.on, at: out.effects.len(), plugin: .Some(ableton.Plugin {
+                    source: c.plugins, vst2: p.vst2, id: p.id.clone(), name: e.name.clone(), vendor: p.vendor.clone(), state: p.state.clone(), instrument: p.instrument, damaged: p.damaged, moved: settings
+                }) })
+                continue
+            }
+            .Equaliser { bands, gain } => reaper_equaliser(mut out, bands, gain)
+            .Compressor { settings } => reaper_compressor(mut out, settings)
+            .Delay { settings } => reaper_delay(settings)
+            .Other { what } => {
+                out.left_out.push("The effect ${e.name} ($what).")
+                continue
+            }
+        }
+        if drafts.is_empty() { continue }
+        if e.wet < 0.999 { out.changed.push(all_of(e)) }
+        if !e.moved.is_empty() { out.left_out.push("Automation of ${many(e.moved.len(), "setting")} of ${e.name}.") }
+        if !ours.contains(e.name) { ours.push(e.name.clone()) }
+        let cut: Vec<str> = []
+        for x in drafts { for u in x.cut { if !cut.contains(u) { cut.push(u.clone()) } } }
+        if !cut.is_empty() { out.changed.push("${e.name}: ${std.text.join(cut, ", ")} went to the end of our range.") }
+        for x in move drafts {
+            let y = x
+            y.device.on = e.on
+            add_draft(mut out, mut over, move y)
+        }
+    }
+    if !ours.is_empty() { out.changed.push("REAPER's ${std.text.join(ours, ", ")} became the closest effect here, with its settings.") }
+    if over > 0 { out.left_out.push("${many(over, "effect")} after the first ${session.MAX_EFFECTS}.") }
+    out
+}
+
+priv fn all_of(e: reaper.Effect) -> str { "${e.name} is heard in full. REAPER mixes in ${std.f64.round(e.wet * 100.0).to_u64()} % of it." }
+
+// Puts a value in and remembers what went to the end of our range.
+fn Draft.place(mut x: Draft, param: u64, value: f64) {
+    if !set_value(mut x.device, param, value) && catalog.param(x.device.kind, param.to_u32()) is .Some(p) { x.cut.push(p.name.clone()) }
+}
+
+priv fn gain_draft(gain: f64) -> Option<Draft> {
+    let db = std.f64.clamp(gain_db(gain), -MAX_BOOST_DB, MAX_BOOST_DB)
+    if db.abs() < 0.05 { .None } else { .Some(level_draft(db)) }
+}
+
+priv fn reaper_equaliser(mut out: LiveDevices, bands: Vec<reaper.Band>, gain: f64) -> Vec<Draft> {
+    let made: Vec<Draft> = []
+    let full = catalog.BANDS
+    let (unknown, shelves): (u64, bool) = (0, false)
+    for b in bands {
+        if !b.on { continue }
+        let shape = match b.shape {
+            .LowShelf => catalog.LOW_SHELF
+            .HighShelf => catalog.HIGH_SHELF
+            .Bell | .Notch => catalog.BELL
+            .LowPass => catalog.HIGH_CUT
+            .HighPass => catalog.LOW_CUT
+            .BandPass | .AllPass | .Unknown => { unknown += 1; continue }
+        }
+        if full == catalog.BANDS {
+            made.push(Draft { device: quiet_equaliser() })
+            full = 0
+        }
+        let x = made.len() - 1
+        let k = full * catalog.BAND_PARAMS
+        full += 1
+        // The usual relation of a width in octaves to a Q.
+        let wide = std.f64.exp2(std.f64.clamp(b.octaves, 0.01, 10.0))
+        let shelf = b.shape == .LowShelf || b.shape == .HighShelf
+        if shelf { shelves = true }
+        made[x].place(k + catalog.BAND_ON, 1.0)
+        made[x].place(k + catalog.BAND_SHAPE, shape.to_f64())
+        made[x].place(k + catalog.BAND_FREQ, b.hz)
+        made[x].place(k + catalog.BAND_GAIN, if b.shape == .Notch { -24.0 } else if shape == catalog.LOW_CUT || shape == catalog.HIGH_CUT { 0.0 } else { std.f64.max(-150.0, gain_db(b.gain)) })
+        made[x].place(k + catalog.BAND_Q, if shelf { PLAIN_Q } else { std.f64.sqrt(wide) / (wide - 1.0) })
+    }
+    if unknown > 0 { out.left_out.push("${many(unknown, "band")} of ReaEQ that let only a part through or turn the phase.") }
+    if shelves { out.changed.push("The shelves of ReaEQ have our usual slope.") }
+    if gain_draft(gain) is .Some(x) { made.push(move x) }
+    made
+}
+
+priv fn reaper_compressor(mut out: LiveDevices, s: reaper.Compressor) -> Vec<Draft> {
+    let x = Draft { device: new_device(catalog.COMPRESSOR) }
+    x.place(catalog.COMP_THRESHOLD, gain_db(s.threshold))
+    x.place(catalog.COMP_RATIO, s.ratio)
+    x.place(catalog.COMP_ATTACK, s.attack)
+    x.place(catalog.COMP_RELEASE, s.release)
+    x.place(catalog.COMP_KNEE, s.knee)
+    if s.ahead > 0.0 { out.left_out.push("The look-ahead of ReaComp.") }
+    if s.filtered { out.left_out.push("The filter in front of the detector of ReaComp.") }
+    let made: Vec<Draft> = []
+    // Dry and wet side by side are a mix, and a level after it. The wet level alone is a make-up gain, which only goes up.
+    let dry = s.dry > 0.0001
+    if dry { x.place(catalog.COMP_MIX, 100.0 * s.wet / (s.dry + s.wet)) }
+    let up = !dry && s.wet >= 1.0
+    if up { x.place(catalog.COMP_MAKEUP, gain_db(s.wet)) }
+    made.push(move x)
+    if !up && gain_draft(s.dry + s.wet) is .Some(y) { made.push(move y) }
+    made
+}
+
+priv fn reaper_delay(s: reaper.Delay) -> Vec<Draft> {
+    let x = Draft { device: new_device(catalog.DELAY) }
+    x.place(catalog.DELAY_TIME, s.seconds)
+    x.place(catalog.DELAY_FEEDBACK, if s.feedback <= -120.0 { 0.0 } else { 100.0 * db_gain(s.feedback) })
+    x.place(catalog.DELAY_LOW_CUT, catalog.LOW_CUT_OFF)
+    x.place(catalog.DELAY_HIGH_CUT, catalog.HIGH_CUT_OFF)
+    x.place(catalog.DELAY_PING_PONG, 0.0)
+    let (dry, wet) = (db_gain(s.dry), db_gain(s.input) * db_gain(s.wet))
+    if dry + wet > 0.0 { x.place(catalog.DELAY_MIX, 100.0 * wet / (dry + wet)) }
+    let made = [move x]
+    if gain_draft(dry + wet) is .Some(y) { made.push(move y) }
+    made
+}
+
+// Gives a track with notes the instrument of ours that fits them, for when it has none that plays.
+fn Conversion.instrument(mut c: Conversion, mut own: LiveDevices, t: reaper.Track, scores: Vec<reaper.Score>, vst: Vst) {
+    let plays = false
+    for x in own.plugins { if x.on && x.plugin is .Some(p) && p.instrument && !(vst.match_live(p, []).1 is .Missing | .NoVersion) { plays = true } }
+    let name = t.name.lower()
+    let (on_drums, others): (u64, u64) = (0, 0)
+    for p in t.parts { for n in scores[p.score].notes { if n.channel == DRUM_PART { on_drums += 1 } else { others += 1 } } }
+    let drums = !plays && (on_drums > others || ["drum", "kit", "perc", "beat"].any({ x => name.contains(x) }))
+    let (kind, choice) = if drums { (catalog.DRUMS, 0u32) } else { (catalog.SYNTH, sound_for(name)) }
+    let device = new_device(kind)
+    let text = "The instrument is our drum machine."
+    if drums {
+        for key in 0..128u8 {
+            let to = drum_key(key)
+            if to != key.to_i32() { own.moved.push((key.to_u32(), to.to_u32())) }
+        }
+        for p in t.parts { for n in scores[p.score].notes { if !has_pad(drum_key(n.key)) { c.no_pad += 1 } } }
+    } else if catalog.preset(kind, choice) is .Some(p) {
+        device.params = p.values.clone()
+        text = "The instrument is our Synth with the sound “${p.name}”."
+    }
+    own.guess = .Some(text.clone())
+    own.changed.push(move text)
+    own.instrument = .Some(move device)
+}

@@ -33,6 +33,13 @@ priv struct Placement {
     bends: bool
 }
 
+/// A zone that a controller starts: its place, whether the controller is there now, and how often it came.
+@derive(Copy)
+priv struct Turned { zone: u64, there: bool = false, times: u64 = 0 }
+
+/// Stands for no key in a voice.
+priv const NO_KEY: u32 = 128
+
 @derive(Copy, Eq)
 priv enum Phase { Delay, Attack, Hold, Decay, Sustain, Release, Off }
 
@@ -92,8 +99,16 @@ struct Sampled {
     style: Option<u8> = .None
     /// The file says what the modulation wheel does. Otherwise it is vibrato, as in the other instruments.
     own_wheel: bool = false
-    /// The slider that the wheel moves up from where it stands, from 1, or 0.
+    /// The slider that the wheel moves up from where it stands, from 1, or 0, and the one of the pedal.
     lifted: u64 = 0
+    pressed: u64 = 0
+    /// Where the pedal under the player's foot is, from 0 to 1.
+    pedal: Smooth = Smooth {}
+    turned: Vec<Turned> = []
+    /// The last slider that a zone follows.
+    reach: u64 = 0
+    /// What the combs of the voices keep, `comb_room` frames for each side of each voice. Empty without a comb.
+    lines: Vec<f32> = []
     /// Some zones play on release, and some of those get weaker while the key is down.
     ends: bool = false
     fades: bool = false
@@ -130,10 +145,17 @@ fn Sampled.set_zones(mut s: Sampled, words: [f64]) -> bool {
     let plain: Vec<multisample.Zone> = Vec.with_capacity(count)
     s.switches = [false; 128]
     s.lifted = 0
-    for i in 0..choices.sliders.len() { if choices.sliders[i].wheel { s.lifted = i + 1 } }
+    s.pressed = 0
+    for i in 0..choices.sliders.len() {
+        if choices.sliders[i].wheel { s.lifted = i + 1 }
+        if choices.sliders[i].pedal { s.pressed = i + 1 }
+    }
     s.own_wheel = s.lifted > 0
     s.ends = false
     s.fades = false
+    s.turned = []
+    s.reach = std.num.max(s.lifted, s.pressed)
+    let combs = false
     for p in read {
         let z: view multisample.Zone = p.zone
         let moves = !z.lfos.is_empty() || !z.routes.is_empty() || !z.gates.is_empty() || z.pitch_depth != 0.0
@@ -145,6 +167,14 @@ fn Sampled.set_zones(mut s: Sampled, words: [f64]) -> bool {
         let turn = std.f64.PI / 4.0 * (z.pan + 1.0)
         if z.style is .Some(keys) { for k in 0..128u64 { if k >= keys.0.to_u64() && k <= keys.1.to_u64() { s.switches[k] = true } } }
         if z.routes.any({ x => x.source == 0 }) || z.gates.any({ x => x.source == 0 }) { s.own_wheel = true }
+        for x in z.routes { s.reach = std.num.max(s.reach, x.source.to_u64()) }
+        for x in z.gates { s.reach = std.num.max(s.reach, x.source.to_u64()) }
+        if z.trigger == .Control {
+            s.reach = std.num.max(s.reach, z.turned.source.to_u64())
+            s.turned.push(Turned { zone: zones.len() })
+            if z.turned.source == 0 { s.own_wheel = true }
+        }
+        if z.filter is .Some(f) && f.kind == .Comb { combs = true }
         if z.trigger == .Release { s.ends = true; if z.release_loss > 0.0 { s.fades = true } }
         plain.push(p.zone.clone())
         zones.push(Placement {
@@ -158,6 +188,7 @@ fn Sampled.set_zones(mut s: Sampled, words: [f64]) -> bool {
     }
     s.instrument = multisample.Instrument { zones: move plain, choices: move choices }
     s.zones = move zones
+    s.lines = Vec.filled(if combs { SAMPLED_SLOTS * 2 * comb_room(s.rate) } else { 0 }, 0.0f32)
     for v in mut s.voices { v = Voice {} }
     s.forget()
     true
@@ -211,6 +242,8 @@ fn Sampled.fade_voice(mut s: Sampled, voice: u64) { if voice < s.voices.len() &&
 fn Sampled.settle(mut s: Sampled, v: Values) {
     s.level = v.now(SAMPLED_LEVEL)
     s.level_step = 0.0
+    s.pedal.now = s.pedal.target
+    s.pedal.left = 0
 }
 
 /// The same for the same key, press and song, so that an export sounds like playback.
@@ -221,12 +254,38 @@ priv fn chance_of(key: u32, turn: u64) -> f64 {
 }
 
 /// The modulation wheel and the sliders, from 0 to 1.
-priv fn Sampled.controls(s: Sampled, live: bool, values: Values) -> [f64; 9] {
-    let out = [0.0f64; 9]
+priv fn Sampled.controls(s: Sampled, live: bool, values: Values) -> [f64; 33] {
+    let out = [0.0f64; 33]
     out[0] = std.f64.clamp(if live { values.wheels.depth } else { values.written.depth }, 0.0, 1.0)
-    for i in 1..9u32 { out[i.to_u64()] = values.now(SAMPLED_SLIDER + i - 1) }
+    for i in 1..s.reach + 1 { out[i] = values.now(SAMPLED_SLIDER + (i - 1).to_u32()) }
     if s.lifted > 0 { out[s.lifted] += (1.0 - out[s.lifted]) * out[0] }
+    if s.pressed > 0 && live { out[s.pressed] += (1.0 - out[s.pressed]) * s.pedal.now }
     out
+}
+
+/// Notes where the controllers are that start zones, and with `sound` starts those they just arrived at. They stand where they are
+/// going. The hand and the song move them together.
+fn Sampled.listen(mut s: Sampled, mut values: Values, sound: bool) {
+    if s.turned.is_empty() { return }
+    let controls = [0.0f64; 33]
+    controls[0] = std.f64.clamp(std.f64.max(values.wheels.modulation, values.written.modulation), 0.0, 1.0)
+    for i in 1..s.reach + 1 { controls[i] = values.target(SAMPLED_SLIDER + (i - 1).to_u32()) }
+    if s.lifted > 0 { controls[s.lifted] += (1.0 - controls[s.lifted]) * controls[0] }
+    if s.pressed > 0 { controls[s.pressed] += (1.0 - controls[s.pressed]) * s.pedal.target }
+    s.presses += 1
+    for i in 0..s.turned.len() {
+        let there = multisample.arrived(s.instrument.zones[s.turned[i].zone], controls)
+        let came = there && !s.turned[i].there
+        s.turned[i].there = there
+        if !came || !sound { continue }
+        let (zone, times) = (s.turned[i].zone, s.turned[i].times)
+        s.turned[i].times = times + 1
+        let moment = multisample.Moment { style: s.style, down: s.down, controls }
+        let chance = chance_of(NO_KEY + s.instrument.zones[zone].turned.source.to_u32(), times)
+        let .Some(hit) = multisample.answer(s.instrument, zone, times, chance, moment) else { continue }
+        s.choke(zone)
+        if !s.sound(hit, NO_KEY, NO_KEY.to_f64(), 127, false, moment, 0.0, mut values) { return }
+    }
 }
 
 fn Sampled.press(mut s: Sampled, key: u32, place: f64, velocity: f64, live: bool, mut values: Values) {
@@ -252,32 +311,36 @@ priv fn Sampled.begin(mut s: Sampled, key: u32, place: f64, loud: u8, turn: u64,
     s.presses += 1
     let chosen = multisample.choose_now(s.instrument, key.to_u8(), loud, turn, chance_of(key, turn), moment)
     for i in 0..chosen.count { s.choke(chosen.hits[i].zone) }
+    for i in 0..chosen.count { if !s.sound(chosen.hits[i], key, place, loud, live, moment, held, mut values) { return } }
+}
+
+/// Starts a voice. False if there is no room.
+priv fn Sampled.sound(mut s: Sampled, hit: multisample.Hit, key: u32, place: f64, loud: u8, live: bool, moment: multisample.Moment, held: f64, mut values: Values) -> bool {
     let follow = values.now(SAMPLED_VELOCITY)
-    for i in 0..chosen.count {
-        let hit = chosen.hits[i]
-        let .Some(slot) = s.room() else { return }
-        let z: view multisample.Zone = s.zones[hit.zone].zone
-        let pitch = if place == key.to_f64() { hit.speed } else { hit.speed * std.f64.exp2((place - key.to_f64()) * z.key_track / 1200.0) }
-        let v = Voice {
-            used: true, held: !moment.release, live, key, press: s.presses, zone: hit.zone, pitch
-            pos: s.zones[hit.zone].start, opening: if s.zones[hit.zone].start > 0.0 { 0.0 } else { 1.0 }
-            // `hit.gain` follows velocity in full.
-            gain: z.gain + (hit.gain - z.gain) * follow
-            attack: 1.0 / std.f64.max(1.0, time_of(z, .Attack, moment.controls, z.amp.attack) * s.rate)
-            decay: fall(time_of(z, .Decay, moment.controls, z.amp.decay) * s.rate)
-            amp: Contour { wait: z.amp.delay * s.rate }
-        }
-        if moment.release && z.release_loss > 0.0 { v.gain *= std.f64.pow(10.0, -std.f64.min(z.release_loss * held, 200.0) / 20.0) }
-        if z.filter is .Some(f) {
-            v.sweep.wait = f.envelope.delay * s.rate
-            v.motion.tilt = f.key_track * (key.to_f64() - f.key_center) + f.velocity * loud.to_f64() / 127.0
-        }
-        if z.pitch_depth != 0.0 { v.motion.lift = opened(z.pitch_envelope, s.rate) }
-        values.enter(SAMPLED, key, 0)
-        s.aim(mut v, values)
-        values.leave()
-        s.voices[slot] = v
+    let .Some(slot) = s.room() else { return false }
+    let curves: view Vec<Vec<f64>> = s.instrument.choices.curves
+    let z: view multisample.Zone = s.zones[hit.zone].zone
+    let pitch = if place == key.to_f64() { hit.speed } else { hit.speed * std.f64.exp2((place - key.to_f64()) * z.key_track / 1200.0) }
+    let v = Voice {
+        used: true, held: !moment.release, live, key, press: s.presses, zone: hit.zone, pitch
+        pos: s.zones[hit.zone].start, opening: if s.zones[hit.zone].start > 0.0 { 0.0 } else { 1.0 }
+        // `hit.gain` follows velocity in full.
+        gain: (z.gain + (hit.gain - z.gain) * follow) * hit.fade
+        attack: 1.0 / std.f64.max(1.0, time_of(z, .Attack, moment.controls, curves[..], z.amp.attack) * s.rate)
+        decay: fall(time_of(z, .Decay, moment.controls, curves[..], z.amp.decay) * s.rate)
+        amp: Contour { wait: z.amp.delay * s.rate }
     }
+    if moment.release && z.release_loss > 0.0 { v.gain *= std.f64.pow(10.0, -std.f64.min(z.release_loss * held, 200.0) / 20.0) }
+    if z.filter is .Some(f) {
+        v.sweep.wait = f.envelope.delay * s.rate
+        v.motion.tilt = f.key_track * (if key == NO_KEY { 0.0 } else { key.to_f64() - f.key_center }) + f.velocity * loud.to_f64() / 127.0
+    }
+    if z.pitch_depth != 0.0 { v.motion.lift = opened(z.pitch_envelope, s.rate) }
+    values.enter(SAMPLED, key, 0)
+    s.aim(mut v, values)
+    values.leave()
+    s.voices[slot] = v
+    true
 }
 
 /// Fades the voices of earlier presses that a new zone stops, such as an open hi-hat.
@@ -313,7 +376,7 @@ priv fn Sampled.let_go(mut s: Sampled, i: u64, values: Values) {
     let v = s.voices[i]
     v.held = false
     let z: view multisample.Zone = s.zones[v.zone].zone
-    let release = if z.routes.is_empty() { z.amp.release } else { time_of(z, .Release, s.controls(v.live, values), z.amp.release) }
+    let release = if z.routes.is_empty() { z.amp.release } else { time_of(z, .Release, s.controls(v.live, values), s.instrument.choices.curves, z.amp.release) }
     v.release = fall(std.f64.max(MIN_RELEASE_S, release * values.target(SAMPLED_RELEASE)) * s.rate)
     v.amp.phase = .Release
     v.sweep.phase = .Release
@@ -344,7 +407,13 @@ fn Sampled.release_all(mut s: Sampled, mut values: Values) {
     for key in 0..128u32 { if s.down[key.to_u64()] { s.lift(key, mut values) } }
     for i in 0..s.voices.len() { if s.voices[i].used && s.voices[i].held { s.let_go(i, values) } }
     s.turns = [0; 128]
+    for t in mut s.turned { t.times = 0 }
     s.choose_style(values.target(SAMPLED_STYLE))
+}
+
+/// Where the pedal under the player's foot goes.
+fn Sampled.step_on(mut s: Sampled, value: f64, ticks: u32) {
+    s.pedal = Smooth { now: s.pedal.now, target: value, step: (value - s.pedal.now) / ticks.to_f64(), left: ticks }
 }
 
 fn Sampled.silence(mut s: Sampled) { s.forget(); for v in mut s.voices { if v.used { v.held = false; v.fading = true } } }
@@ -361,7 +430,7 @@ priv fn Sampled.aim(s: Sampled, mut v: Voice, values: Values) {
     let moved = Moved {}
     if p.moves {
         let tick = TICK.to_f64() / s.rate
-        moved = v.motion.follow(p.zone, s.controls(v.live, values), v.age.to_f64() * tick, tick)
+        moved = v.motion.follow(p.zone, s.controls(v.live, values), s.instrument.choices.curves, v.age.to_f64() * tick, tick)
         v.motion.steer(moved, v.age == 0)
     }
     let tune = values.now(SAMPLED_TUNE) / 100.0 + bend + moved.cents / 100.0
@@ -373,18 +442,21 @@ priv fn Sampled.aim(s: Sampled, mut v: Voice, values: Values) {
     }
     let .Some(f) = p.zone.filter else { return }
     let cents = f.depth * v.sweep.level + moved.cutoff
-    if p.open || v.swept == .Some(cents) { return }
+    // The delay of a comb is on its way for one tick.
+    if p.open || (v.swept == .Some(cents) && f.kind != .Comb) { return }
     v.swept = .Some(cents)
     let hz = std.f64.clamp(f.cutoff * std.f64.exp2(std.f64.clamp(cents, -24000.0, 24000.0) / 1200.0), 10.0, 0.45 * s.rate)
     let g = std.f64.tan(std.f64.PI * hz / s.rate)
     let k = p.damping
-    if p.staged { v.stages.tune(f.kind, g, k / 1.4142135623730951); return }
+    if f.kind == .Comb { v.stages.tune_comb(hz, k / 1.4142135623730951, s.rate); return }
+    if p.staged { v.stages.tune(f.kind, g, k / 1.4142135623730951, f.gain); return }
     let a = 1.0 / (1.0 + g * (g + k))
     v.filter.a = [a.to_f32(), (g * a).to_f32(), (g * g * a).to_f32()]
 }
 
 fn Sampled.tick(mut s: Sampled, mut values: Values) {
     s.clock += 1
+    s.pedal.tick()
     s.level += s.level_step * TICK.to_f64()
     s.level_step = (values.now(SAMPLED_LEVEL) - s.level) / TICK.to_f64()
     for i in 0..s.voices.len() {
@@ -457,6 +529,7 @@ priv fn Voice.step(mut v: Voice, hold: f64, sustain: f64) -> f64 {
 /// is empty, all read `a` and `b`.
 fn Sampled.render(mut s: Sampled, at: u64, mut left: [f32], mut right: [f32], a: [f32], b: [f32], bank: [DrumSample]) {
     let fade_step = 1.0 / (FADE_S * s.rate)
+    let keep = comb_room(s.rate)
     let cut = std.f64.max(1.0, CUT_S * s.rate)
     for i in 0..s.voices.len() {
         if !s.voices[i].used { continue }
@@ -478,6 +551,7 @@ fn Sampled.render(mut s: Sampled, at: u64, mut left: [f32], mut right: [f32], a:
         let sustain = r.zone.amp.sustain
         let filtered = !r.open
         let kind_of = if r.zone.filter is .Some(f) { f.kind } else { multisample.FilterKind.Low2 }
+        let combed = filtered && kind_of == .Comb
         for k in 0..left.len() {
             if v.amp.phase == .Delay {
                 v.amp.wait -= 1.0
@@ -506,9 +580,15 @@ fn Sampled.render(mut s: Sampled, at: u64, mut left: [f32], mut right: [f32], a:
                 x += (x2 - x) * part
                 y += (y2 - y) * part
             }
-            if filtered && r.staged {
-                x = colour(kind_of, v.stages.a, v.stages.k, mut v.stages.left, x)
-                y = if stereo { colour(kind_of, v.stages.a, v.stages.k, mut v.stages.right, y) } else { x }
+            if combed {
+                let line = 2 * i * keep
+                x = comb(mut s.lines[line..line + keep], v.stages.kept, v.stages.mix[0], v.stages.mix[1], x)
+                y = if stereo { comb(mut s.lines[line + keep..line + 2 * keep], v.stages.kept, v.stages.mix[0], v.stages.mix[1], y) } else { x }
+                v.stages.kept += 1
+                v.stages.mix[1] += v.stages.mix[2]
+            } else if filtered && r.staged {
+                x = colour(kind_of, v.stages.a, v.stages.k, v.stages.mix, mut v.stages.left, x)
+                y = if stereo { colour(kind_of, v.stages.a, v.stages.k, v.stages.mix, mut v.stages.right, y) } else { x }
             } else if filtered {
                 x = low_pass(v.filter.a, mut v.filter.left, x)
                 y = if stereo { low_pass(v.filter.a, mut v.filter.right, y) } else { x }

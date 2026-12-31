@@ -200,6 +200,12 @@ priv fn start_of(x: [f64], ms: f64, from: f64, count: f64) -> u64 {
         let score = (sums[std.num.min(x.len(), i + after)] - sums[i]) / ((sums[i] - sums[std.u64.saturating_sub(i, before)]) / 2.0 + floor)
         if score > best { best = score; at = i }
     }
+    // A drum with a soft edge is strongest a little after its start: go back to where it first stands out from what was there.
+    let back = std.num.max(first, std.u64.saturating_sub(at, (1.5 * ms).to_u64()))
+    let (was, top) = (0.0f64, 0.0f64)
+    for i in std.u64.saturating_sub(back, before)..back { was = std.f64.max(was, x[i].abs()) }
+    for i in at..std.num.min(x.len(), at + 2 * before) { top = std.f64.max(top, x[i].abs()) }
+    for i in back..at { if x[i].abs() > 1.5 * was + 0.02 * top { return i } }
     at
 }
 
