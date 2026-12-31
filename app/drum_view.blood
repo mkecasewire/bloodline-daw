@@ -724,7 +724,7 @@ priv fn layer_borders(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device,
     }
     if blend {
         for k in 1..used.to_u64() {
-            let reach = catalog.blend_reach(row, used, k)
+            let reach = catalog.blend_reach(row, used, k, session.wide_blend(x, pad))
             let (a, b) = (strength_x(inside, row[k] - reach), strength_x(inside, row[k] + reach))
             for i in 0..std.f64.floor(b - a).to_u64() {
                 let part = i.to_f64() / (b - a)

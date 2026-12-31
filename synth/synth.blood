@@ -736,9 +736,12 @@ pub fn Instrument.set_zones(mut i: Instrument, words: [f64]) -> bool {
     false
 }
 
-/// Tells a drum machine at which strengths its layers play, as in `catalog.valid_pad_borders`. Allocates nothing. The next hits follow it.
+/// Tells a drum machine at which strengths its layers play and what each has of its own, as in `catalog.valid_pad_borders`. Allocates nothing. The next hits follow it.
 pub fn Instrument.set_pad_borders(mut i: Instrument, words: [f64]) {
-    for d in mut i.drums { for k in 0..128 { d.borders[k] = if k < words.len() { words[k] } else { 0.0 } } }
+    for d in mut i.drums {
+        for k in 0..128 { d.borders[k] = if k < words.len() { words[k] } else { 0.0 } }
+        for k in 0..384 { d.mix[k] = if 128 + k < words.len() { words[128 + k] } else { 0.0 } }
+    }
 }
 
 /// Whether keys choose playing styles.
