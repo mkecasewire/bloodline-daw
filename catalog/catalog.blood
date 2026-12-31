@@ -208,12 +208,12 @@ pub const PATCHWORK: u32 = 133
 /// Sweeps that fit between two notes or parts.
 pub const TRANSITIONS: u32 = 119
 /// Every kind of instrument that the engine runs.
-pub const INSTRUMENTS: [u32; 33] = [
+pub const INSTRUMENTS: [u32; 34] = [
     SYNTH, SAMPLER, DRUMS, FM, WAVETABLE, ORGAN, PIANO,
     STRINGS, GRANULAR, SAMPLED, ACID, CHOIR, DRUM_SYNTH, WINDS,
     ADDITIVE, CHIP, ACOUSTIC_KIT, TRANSITIONS, STRUCK, DRONE, PHASEBEND,
     REEDBOX, BLOODSYNTH, DRIP, SIX, KICK, VECTOR, PIANOFORTE,
-    STRINGS_SECTION, BASSGUITAR, PATCHWORK, EKEYS, STRUMMED, PIPES,
+    STRUMMED, STRINGS_SECTION, BASSGUITAR, PATCHWORK, EKEYS, PIPES,
 ]
 
 /// One parameter of a kind. Its index is its position in `params`, and never changes.
