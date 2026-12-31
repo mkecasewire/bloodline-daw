@@ -44,7 +44,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
     if msg is .Explain { msg: asked } {
         if !(asked is .Toggle) { m.on_explain(asked); return cmds }
     }
-    if m.end_clash(msg) || m.end_trial(msg) || m.end_voices(msg) || m.end_order(msg) || m.end_groove(msg) || m.end_chord_trial(msg) || m.end_mix(msg) || m.end_sounds(msg) || m.end_practice(msg) || m.end_levels(msg) { return cmds }
+    if m.end_clash(msg) || m.end_trial(msg) || m.end_voices(msg) || m.end_swells(msg) || m.end_order(msg) || m.end_groove(msg) || m.end_chord_trial(msg) || m.end_mix(msg) || m.end_sounds(msg) || m.end_practice(msg) || m.end_ears(msg) || m.end_levels(msg) { return cmds }
     let exporting = m.menu is .Export
     let detail = m.detail_h()
     let outdated = m.song.outdated()
@@ -62,6 +62,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .Typed { change } => if m.edit is .Some(e) { m.edit = .Some(typed(e, change)) }
         .Version { action } => m.version(move action, mut cmds)
         .Song { action } => m.on_songs(move action, mut cmds)
+        .Catch { act } => m.on_catch(act)
         .Space { msg: asked } => m.on_space(asked)
         .OwnTemplate { msg: asked } => m.on_own_template(move asked, mut cmds)
         .Filter { change } => {
@@ -272,7 +273,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
                 || m.menu is .References && other is .References { .. } | .PlayStop
                  || other is .ScrollReport { .. }
                 || m.menu is .Macro { .. } && other is .Nudge { .. } | .ResetKnob { .. }
-                || m.trying_groove() || m.moving_notes() || m.practice.open || m.trying_levels() || m.browse.open
+                || m.trying_groove() || m.moving_notes() || m.practice.open || m.ears.open || m.trying_levels() || m.browse.open
             if !stays { m.menu = .None }
             let track = m.track
             command(mut m, move other)
@@ -297,6 +298,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
     check_beat(mut m)
     m.check_zones()
     m.check_harmony()
+    m.check_swells()
     m.check_order()
     m.check_groove()
     m.check_tour()
@@ -514,6 +516,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .Drum { msg: asked } => m.on_drum(asked)
         .LoopSong { msg: asked } => m.on_loop_song(asked)
         .Harmony { msg: asked } => m.on_harmony(asked)
+        .Swell { msg: asked } => m.on_swell(asked)
         .PartOrder { msg: asked } => m.on_order(asked)
         .Instrument { msg: choice } => instrument_command(mut m, choice)
         .Bass { msg: act } => on_bass(mut m, act)
@@ -624,12 +627,14 @@ priv fn command(mut m: Model, move msg: Msg) {
         .Mic { action } => m.mic_action(action)
         .Tuner => m.ask(OPEN_TUNER, 0.0)
         .OpenAlbum => m.ask(OPEN_ALBUM, 0.0)
+        .OpenSongMix => m.ask(OPEN_SONG_MIX, 0.0)
         .Video => m.ask(SHOW_VIDEO, 0.0)
         .Picture { action } => m.on_picture(action)
         .DrumSteps => m.ask(OPEN_STEPS, m.marker)
         .Arm { id } => m.arm_along(id)
         .Record => if m.practice.open { m.notice = "Recording is off while practising so takes stay at the song's speed." } else { m.record() }
         .Practice { action } => on_practice(mut m, action)
+        .Ears { action } => m.on_ears(action)
         .CloseRecorder => m.rec.open = false
         .OpenInput => m.open_input()
         .ChooseInput { device } => m.choose_input(device)
@@ -720,6 +725,7 @@ priv fn command(mut m: Model, move msg: Msg) {
             m.menu = .Preferences { page: .Files }
             m.ask(KEEP_STORAGE, 0.0)
         }
+        .FolderCopies { action } => m.use_folder_copies(action)
         .StartCompanion => {
             m.menu = .Preferences { page: .Plugins }
             m.ask(PREFERENCES, 0.0)
@@ -802,6 +808,7 @@ priv fn replace(mut m: Model, demo: bool) {
 
 priv fn replace_now(mut m: Model, demo: bool) {
     close_practice(mut m)
+    m.close_ears()
     stop(mut m, 0.0)
     // The project stays until the host has saved it and has a new song.
     m.menu = .None

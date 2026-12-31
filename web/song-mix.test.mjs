@@ -1,0 +1,153 @@
+import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+import { test } from 'node:test'
+import { findBeats, hearBeats } from './beats-worker.js'
+import { Engine } from './engine.js'
+import { clock, finishedFiles, gridOf, keepSound, keysFit, makeSet, problem, renderSet, songDetails } from './song-mix.js'
+import { openStretch } from './stretch-loop.js'
+import { beatSeconds } from './tempo.js'
+import { instantiate } from './wasm.js'
+
+const compile = async (name) => WebAssembly.compile(await readFile(new URL(`../dist/${name}.wasm`, import.meta.url)))
+const engineModule = await compile('engine')
+const stretchModule = await compile('stretch')
+const app = instantiate(await compile('app'))
+const RATE = 48000
+const { signal } = new AbortController()
+
+// In place of the worker.
+const options = { stretch: () => stretchModule, signal, work: (question) => { const step = openStretch(question); return { step, stop() {} } } }
+
+// An invented song: a drum on each beat, louder and with a bass on the first of a bar.
+function song(bpm, bars, first = 0, tail = 0.5) {
+  const out = new Float32Array(Math.round((first + bars * 240 / bpm + tail) * RATE))
+  for (let k = 0; k < bars * 4; k++) {
+    const from = Math.round((first + k * 60 / bpm) * RATE)
+    for (let i = 0; i < 0.05 * RATE; i++) out[from + i] += Math.exp(-i / (0.01 * RATE)) * ((k % 4 ? 0.3 : 0.5) * Math.sin(2 * Math.PI * 1000 * i / RATE) + (k % 4 ? 0 : 0.4) * Math.sin(2 * Math.PI * 80 * i / RATE))
+  }
+  return out
+}
+
+const sound = (data) => ({ ...keepSound({ blocks: [[data, data]], frames: data.length }, -100), gain: 1 })
+const track = (title, bpm, bars, kind = 0, join = 8) => ({ title, bpm, bars, kind, join, first: 0, beats: 4, value: 4, key: null })
+
+async function render(set, from, to) {
+  const engine = new Engine(engineModule, RATE)
+  const all = []
+  await renderSet(engine, set, from, to, signal, ({ blocks }) => { for (const [left] of blocks) all.push(...left) })
+  return Float32Array.from(all)
+}
+
+// The seconds at which a drum starts near each of these places.
+function hits(data, places, from) {
+  return places.map((place) => {
+    const [a, b] = [place - 0.05, place + 0.05].map((s) => Math.max(0, Math.round((s - from) * RATE)))
+    let peak = 0
+    for (let i = a; i < b; i++) peak = Math.max(peak, Math.abs(data[i]))
+    assert.ok(peak > 0.005, `nothing is heard at ${place}`)
+    for (let i = a; i < b; i++) if (Math.abs(data[i]) > 0.3 * peak) return from + i / RATE
+  })
+}
+
+test('bars of 120 and 126 beats a minute lie on each other within 5 ms through the join, and after it on the bars of the song', async () => {
+  const tracks = [track('One', 120, 24, 1), track('Two', 126, 40)]
+  const ready = [song(120, 24), song(126, 40)].map(sound)
+  const set = await makeSet(app, 'Set', tracks, ready, options)
+  const { project } = JSON.parse(new TextDecoder().decode(set.json))
+  // 16 bars at 120 before the join.
+  assert.deepEqual(set.starts, [0, 32])
+  const [first, second] = [...set.samples.keys()]
+  const alone = (id) => ({ ...set, async sample(wanted) {
+    const own = wanted === first ? first : second
+    const audio = await set.sample(wanted)
+    return own === id ? audio : { ...audio, channels: audio.channels.map((side) => new Float32Array(side.length)) }
+  } })
+  const [from, to] = [31, 76]
+  const [a, b] = [await render(alone(first), from, to), await render(alone(second), from, to)]
+  // The first song fades out in the last two bars of the join, and the first drum of the second begins at silence.
+  const together = Array.from({ length: 30 }, (_, k) => 32.5 + k * 0.5)
+  const [one, two] = [hits(a, together, from), hits(b, together, from)]
+  const apart = one.map((second, k) => Math.abs(second - two[k]))
+  const worst = Math.max(...apart)
+  assert.ok(worst < 0.005, `${worst * 1000} ms apart`)
+  // Eight bars of sliding, and some at its own tempo.
+  const later = Array.from({ length: 56 }, (_, k) => beatSeconds(96 + k, project.bpm))
+  const off = Math.max(...hits(b, later, from).map((second, k) => Math.abs(second - later[k])))
+  assert.ok(off < 0.005, `${off * 1000} ms off the bars`)
+  const steps = later.slice(1).map((second, k) => second - later[k])
+  assert.ok(Math.abs(steps[0] - 0.5) < 0.001 && Math.abs(steps.at(-1) - 60 / 126) < 1e-9)
+  console.log(`join: ${(worst * 1000).toFixed(2)} ms apart at most, after it: ${(off * 1000).toFixed(2)} ms`)
+})
+
+test('the basses change over at one moment, and both songs are loud beside it', async () => {
+  const tone = (hz, bpm, bars) => Float32Array.from({ length: Math.round(bars * 240 / bpm * RATE) }, (_, i) => 0.2 * Math.sin(2 * Math.PI * hz * i / RATE))
+  const tracks = [track('One', 120, 17, 1), track('Two', 120, 17)]
+  const level = (data, hz) => {
+    let [re, im] = [0, 0]
+    data.forEach((v, i) => { re += v * Math.cos(2 * Math.PI * hz * i / RATE); im += v * Math.sin(2 * Math.PI * hz * i / RATE) })
+    return 20 * Math.log10(2 * Math.hypot(re, im) / data.length / 0.2)
+  }
+  const bass = await makeSet(app, 'Set', tracks, [tone(50, 120, 17), tone(60, 120, 17)].map(sound), options)
+  // The join goes from 18 to 34 seconds.
+  const before = await render(bass, 23, 24)
+  const after = await render(bass, 27, 28)
+  assert.ok(level(before, 50) > -1 && level(before, 60) < -18, `${level(before, 50)} ${level(before, 60)}`)
+  assert.ok(level(after, 60) > -1 && level(after, 50) < -18, `${level(after, 60)} ${level(after, 50)}`)
+})
+
+test('the finished file is as long as the set, and its list has the right times', async () => {
+  const tracks = [track('One', 120, 24, 2), track('Two', 126, 40, 0), track('Three', 120, 20)]
+  const set = await makeSet(app, 'Set', tracks, [song(120, 24), song(126, 40), song(120, 20)].map(sound), options)
+  const engine = new Engine(engineModule, RATE)
+  const [wav, list] = await finishedFiles(engine, 'My set', tracks, set, signal)
+  // Two begins after 24 bars of 2 seconds. It has 8 bars at 120, 8 on the way to 126 and 16 more before Three comes.
+  const slide = 60 / (6 / 32) * Math.log(126 / 120)
+  const three = 48 + 16 + slide + 16 * 240 / 126
+  assert.ok(Math.abs(set.starts[2] - three) < 1e-6)
+  assert.equal((await list.blob.text()).replace('\ufeff', ''), `0:00  One\r\n0:48  Two\r\n${clock(three)}  Three\r\n`)
+  assert.deepEqual([wav.name, list.name], ['My set.wav', 'My set.txt'])
+  const view = new DataView(await wav.blob.arrayBuffer())
+  const seconds = view.getUint32(40, true) / 6 / RATE
+  // Its last half second is after the bars.
+  const end = three + 8 * 240 / 126 + 60 / (6 / 32) * Math.log(126 / 120) + 4 * 2 + 0.5
+  assert.ok(Math.abs(seconds - end) < 0.01, `${seconds} instead of ${end}`)
+})
+
+test('each song is heard from its first drum, wherever the cut lies', async () => {
+  // Cuts at 24 seconds, between two looks for the next song, and at 62, after the first piece of the file.
+  const tracks = [track('One', 120, 12, 2), track('Two', 120, 19, 2), track('Three', 120, 10)]
+  const set = await makeSet(app, 'Set', tracks, [12, 19, 10].map((bars) => sound(song(120, bars, 0, 0))), options)
+  assert.deepEqual(set.starts, [0, 24, 62])
+  const all = await render(set, 0, 66)
+  for (const start of set.starts) {
+    const peak = all.subarray(start * RATE, (start + 0.05) * RATE).reduce((most, v) => Math.max(most, Math.abs(v)), 0)
+    assert.ok(peak > 0.3, `${peak} at ${start}`)
+  }
+})
+
+test('the grid of a finished file: its tempo and where its first bar begins', async () => {
+  const beats = instantiate(await compile('beats'))
+  for (const [bpm, first] of [[126, 0.31], [120, 1.2], [97.5, 0.05]]) {
+    const channels = [song(bpm, 40, first)]
+    const job = hearBeats(beats, { rate: RATE, channels })
+    const grid = gridOf(findBeats(beats, job, [0, 0]), { rate: RATE, channels })
+    beats.beats_close(job)
+    assert.equal(grid.bpm, bpm)
+    const bar = grid.beats * 60 / bpm
+    assert.ok(Math.abs(grid.first - first % bar) < 0.003, `${grid.first} instead of ${first}`)
+    assert.ok(!grid.loose)
+  }
+})
+
+test('keys that go together, songs that are too short, and songs without one tempo', () => {
+  const key = (tonic, scale) => ({ tonic, scale })
+  assert.ok(keysFit(key(0, 0), key(9, 1)) && keysFit(key(0, 0), key(7, 0)) && keysFit(key(9, 1), key(4, 1)) && keysFit(null, key(1, 0)))
+  assert.ok(!keysFit(key(0, 0), key(1, 0)) && !keysFit(key(0, 0), key(0, 1)))
+  assert.equal(problem([track('One', 120, 9), track('Two', 126, 9)]), undefined)
+  assert.match(problem([track('One', 120, 8), track('Two', 126, 9)]), /“One” has 8 bars/)
+  assert.match(problem([track('One', 120, 9), track('Two', 126, 16), track('Three', 126, 16)]), /“Two” has 16 bars/)
+  assert.match(problem([track('One', 120, 9), { ...track('Two', 126, 9), beats: 3 }]), /3\/4/)
+  const json = (project) => new TextEncoder().encode(JSON.stringify({ project }))
+  assert.throws(() => songDetails(json({ bpm: [{ beat: 0, bpm: 100 }, { beat: 8, bpm: 120 }], beats_per_bar: 4 }), new Float64Array(20)), /changes its tempo/)
+  assert.deepEqual([clock(0), clock(59.9999), clock(245), clock(3845)], ['0:00', '1:00', '4:05', '1:04:05'])
+})
