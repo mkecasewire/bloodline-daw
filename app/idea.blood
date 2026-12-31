@@ -119,8 +119,10 @@ pub fn Model.catch_input(mut m: Model) {
 pub fn Model.catch_end(mut m: Model) {
     if m.taking() || !(m.idea.stage is .Take) { return }
     m.drop_catch()
-    m.place(0.0, false)
     m.marker = 0.0
+    m.place(0.0, false)
+    // The engine stands where the take ended.
+    m.ask(3, 0.0)
     m.fit()
     m.stale = true
 }

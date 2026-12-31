@@ -15,7 +15,7 @@ priv fn caught(tap: bool) -> Rig {
         r.m.idea.bpm = 96.0
     }
     r.press_button("Record an idea")
-    assert asked(mut r) == "297:1"
+    assert asked(mut r).contains("297:1")
     assert r.m.caught_song("Idea, today")
     assert r.m.song.project().name == "Idea, today" && asked(mut r).contains("8:1")
     assert !r.m.taking()

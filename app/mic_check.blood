@@ -59,6 +59,8 @@ fn Model.offer_mic_check(mut m: Model, samples: [u32], offset: f64) {
         if peak < 1.0 && peak > 1.0 / 127.0 { continue }
         let track = m.rec.armed[i].track
         m.track = .Some(track)
+        // A phone has no panel for the check.
+        if m.reduced() { m.notice = if peak >= 1.0 { "Too loud. Hold the phone further away." } else { "Almost silent. Hold the phone closer." }; return }
         let problem = if peak >= 1.0 { "may have clipped" } else { "is almost silent" }
         m.notice = "The take on ${track_name(m, track)} $problem. Try Check microphone in the Recording panel or Ctrl+K."
         return

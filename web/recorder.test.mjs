@@ -683,6 +683,23 @@ test('audio time that stands still for seconds does not end the recording early'
   assertSame((await result).channels[0], signal(0, BLOCK * 20))
 })
 
+test('the screen stays on while something is recorded', async () => {
+  const locks = []
+  navigator.wakeLock = { request: async () => { const lock = { on: true, release: async () => (lock.on = false) }; locks.push(lock); return lock } }
+  await recorder.open()
+  recorder.start(0)
+  await new Promise(setImmediate)
+  assert.deepEqual(locks.map(({ on }) => on), [true])
+  // The browser lets go of it with the page, and it is asked for again.
+  page.dispatchEvent(new Event('visibilitychange'))
+  await new Promise(setImmediate)
+  assert.deepEqual(locks.map(({ on }) => on), [false, true])
+  render(BLOCK)
+  await recorder.stop()
+  await new Promise(setImmediate)
+  assert.ok(locks.every(({ on }) => !on))
+})
+
 test('a hidden page keeps recording and warns', async () => {
   await recorder.open()
   recorder.start(0)
