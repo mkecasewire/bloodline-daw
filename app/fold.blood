@@ -76,7 +76,7 @@ priv fn Roll.wanted(r: Roll) -> Vec<bool> {
     let tones = r.in_scale()
     for p in 0..PITCHES {
         let name = r.key_name(p)
-        if (!name.is_empty() && name != "Empty") || (r.fold is .Scale && tones[(p % 12).to_u64()]) { out[p.to_u64()] = true }
+        if is_drum(name) || (r.fold is .Scale && tones[(p % 12).to_u64()]) { out[p.to_u64()] = true }
     }
     if out.any({ x => x }) { out } else { Vec.filled(PITCHES.to_u64(), true) }
 }
@@ -201,6 +201,7 @@ pub fn draw_fold_button(mut v: ui.View<Msg>, r: Roll) {
     let to: Fold = if r.fold is .Scale || (r.fold is .Used && r.lock) { .Scale } else { .Used }
     let text = if r.fold is .Scale { "In scale" } else { "Fold" }
     value_button(mut v, "fold", "Fold the keys", text, if r.fold is .Off { .Plain } else { .On }, FOLD_W, 23.0, ui.Font.aligned(11.0, 0, .Center), Msg.Roll { msg: .Fold { to } })
+    if !r.drums.is_empty() && !(to is .Scale) { v.describe(0, "Only the drums of this kit") }
 }
 
 /// Width of the button.
@@ -210,17 +211,14 @@ priv const FOLD_W: f64 = 50.0
 /// begins folded.
 pub fn Model.name_keys(m: Model, mut r: Roll, track: u32) {
     r.drums = []
-    r.first_key = catalog.DRUM_FIRST.to_i32()
     let machine = false
     let named: Vec<session.KeyName> = []
     if m.song.track(track) is .Some(t) && t.instrument is .Some(x) {
         named = x.key_names.clone()
         machine = catalog.is_drums(x.kind)
-        if machine { r.drums = m.pad_names(x) } else if x.kind == catalog.SAMPLED {
-            let (first, names) = m.kit_names(x)
-            r.first_key = first
-            r.drums = names
-        }
+        let (first, names) = m.drum_names(x)
+        r.first_key = first
+        r.drums = names
     }
     r.take_names(named)
     let had: Option<Folded> = m.folds.get_cloned(track)
@@ -231,11 +229,6 @@ pub fn Model.name_keys(m: Model, mut r: Roll, track: u32) {
         r.scale = f.scale
     }
     r.fold_to(to)
-}
-
-/// Whether the keys of a track play drums, as on a drum machine or a sampled kit.
-pub fn Model.plays_drums(m: Model, track: u32) -> bool {
-    m.song.track(track) is .Some(t) && t.instrument is .Some(x) && (x.kind == catalog.DRUMS || (x.kind == catalog.SAMPLED && !m.kit_names(x).1.is_empty()))
 }
 
 // The first key of a sampled kit and the names from there on. An instrument with a zone over several keys is none.

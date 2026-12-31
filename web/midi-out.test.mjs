@@ -478,6 +478,27 @@ test('a scheduled clip end and an earlier hand release cannot defer to each othe
   assert.deepEqual(s.hanging(), [])
 })
 
+test('each round of a loop plays the notes that a take has added since, and one that is erased while it sounds ends', async () => {
+  const track = row({ notes: [0, 0.1, 60, 1] })
+  const s = await studio([track], { loop: [0, 1] }).open()
+  s.play(0)
+  s.run(500)
+  track.notes = [0, 0.1, 60, 1, 0.3, 0.4, 62, 1]
+  await s.out.changed()
+  s.run(1000)
+  track.notes = [0, 0.1, 60, 1, 0.3, 0.4, 62, 1, 0.8, 3, 64, 1]
+  s.out.changed()
+  s.run(1350)
+  // It has gone on for a while in this round.
+  track.notes = [0, 0.1, 60, 1, 0.3, 0.4, 62, 1]
+  s.out.changed()
+  s.run(1000)
+  assertOns(s.notes(), [[60, 1000], [60, 2000], [62, 2300], [64, 2800], [60, 3000], [62, 3300], [64, 3800], [60, 4000], [62, 4300]])
+  s.stop()
+  s.run(400)
+  assert.deepEqual(s.hanging(), [])
+})
+
 test('the notes that a recording of the synth plays end in time, and at once when it is stopped', async () => {
   const s = await studio([row({ notes: [0, 0.2, 60, 1, 0.5, 9, 64, 1] })]).open()
   const run = s.out.record(1, 0, s.time / 1000)

@@ -14,6 +14,14 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   [Export song or tracks as WAV…](app) Read more in [Export](export.md).
 - **Run with film recorders, light desks and multitrack machines.** Send MIDI timecode or follow it, at 24, 25, 29.97 or 30 frames, with your own
   start time. [Preferences: Sync](app) Read more in [Play an instrument](playing.md).
+- **Start from the newest sounds.** Six more templates: **Film**, **Synth pop**, **Band session**, **Rainy lo-fi**, **Live techno** and
+  **Interview**. Listen to each before you choose. [New from template…](app) Read more in [Templates](templates.md).
+- **Read the names of the drums in every kit.** Drum kits of SoundFonts, kits of your own recordings and named drum plugins show their drums
+  in the note editor, in the steps and in exported sheet music. **Fold** leaves only the drums of the kit. Read more in [Notes](notes.md).
+- **Take layered instruments to REAPER, Ableton Live and AAF.** Each layer arrives as a track of its own beside the first, with the notes that
+  it plays. [Save as REAPER project…](app) Read more in [Export](export.md).
+- **Build a beat in rounds on a plugin or a hardware synth.** With **Add to the clip**, VST3 instruments and synths outside the computer
+  now play what you added in the rounds before, while you go on recording. Read more in [Recording](recording.md).
 - **Listen on headphones while the room hears the mix.** Choose a [Second output…](app) for the click, and mark tracks and cells
   with **Listen first** to hear them before the audience does. Read more in [Launching loops](launcher.md).
 - **Change a loop in the launcher while it plays.** Right-click a cell of notes and open **Notes**: add a fill, quantise, vary, strum, make
@@ -23,6 +31,14 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 - **Find the sound between two sounds.** Choose two sounds of an instrument and move a slider from one to the other, or let
   **Surprise me** make six relatives of the sound you have. Open **Between two sounds…** in the panel of the instrument.
   Read more in [Choose an instrument](instruments.md).
+- **Take your settings to another computer.** One file has your shortcuts, colours, controllers, own sounds and templates, and you tick
+  what to bring in. [Save my settings…](app) Read more in [Saving and backups](storage.md).
+- **Keep the clips of a chorus together.** Put clips of several tracks into a box, and one click moves, copies, splits or deletes them
+  all. Double-click to change a single one. [Put clips into a box, or take it away](app) Read more in [The arrangement](arrangement.md).
+- **Write down what to do where it is to be done.** Press **Shift+Enter** while you listen, type “breath too loud” and press **Enter**. A flag
+  marks the place, and a list keeps what is still open. [To do: notes to yourself](app) Read more in [Lyrics](lyrics.md).
+- **Bend further with the pitch wheel.** Click **Bend 2 st** above an instrument and choose up to 24 semitones for its track. MIDI
+  files with wide bends come in and go out whole. Read more in [Play an instrument](playing.md).
 - **Open karaoke files with their words.** Drop a `.kar` file, or a MIDI file with words. The words become the lyrics with their times,
   so you can sing from the large view, and an exported MIDI file has them too. [Import MIDI](app) Read more in [Lyrics](lyrics.md).
 - **Get to your takes sooner.** After a recording round the loop, **Show takes** is in the Recording panel, and the next part can begin
@@ -226,6 +242,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   watch the pieces light up. Three faders mix the microphones beside a drawing of the room. Read more in [Instruments](instruments.md).
 - **Give a pickup the sound of wood.** Add **Wooden body** under **Colour** to hear a guitar, a violin or another
   hollow instrument. See [Mixing](mixing.md).
+- **Bring a bass from its cable and from its amp together.** Add **Phase fit** under **More** to one of them, press **Fit to…** and choose the
+  other. It listens to eight seconds and finds the setting with the most bass. See [Mixing](mixing.md).
 - **Name the keys of a drum plugin or an orchestra library.** Double-click a key in the note editor, use a ready list, or mark
   key switches, which then stay where they are when you transpose or quantise. [Name the keys…](app) Read more in [Notes](notes.md).
 - **Play the 90 instruments of Bloodsynth.** Choose **Bloodsynth** on an instrument track, a family and a sound. The sounds
