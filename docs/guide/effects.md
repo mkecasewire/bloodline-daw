@@ -7,7 +7,7 @@
 An effect changes the sound of all that a track plays. Click **FX** on a track, group, return or Main. Click **+ Add** and pick an effect, or type a part of its name, such as
 “comp”, and press **Enter**. In the mixer every strip has its own **+ Add**.
 It goes after the selected effect. The sound passes down the list in order.
-A chain holds up to 16 effects. See [VST3 plugins](plugins.md) for other effects.
+A chain holds up to 16 effects. See [Plugins](plugins.md) for other effects.
 
 You can also choose the track, press **Ctrl+K** and type what you want, such as "autotune", "wider" or "louder".
 The search knows such words for every effect.
@@ -222,7 +222,7 @@ To take several, hold **Ctrl** and click their names, or **Shift** to select all
 With several tracks selected, **Ctrl+V** pastes onto all of them. You can copy an
 instrument or the whole sound of a track the same way: see [Choose an instrument](instruments.md).
 
-Settings, movement, macros, the track that a sidechain follows and the settings of a VST3 plugin come along. Automation comes
+Settings, movement, macros, the track that a sidechain follows and the settings of a plugin come along. Automation comes
 along while **Move automation with clips** is on. If following that track would send sound round in a circle, the effect
 goes back to its own sound, and the line at the bottom says so.
 

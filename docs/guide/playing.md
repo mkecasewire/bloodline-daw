@@ -63,7 +63,7 @@ a muted track or another track playing solo. If some notes of a chord are missin
 keys together. Many computer keyboards have a limit.
 
 If the sound comes late, use wired headphones or speakers. Bluetooth adds a delay that
-Bloodline can't remove. For a VST3 instrument, check that the companion is running.
+Bloodline can't remove. For a plugin instrument, check that the companion is running.
 
 To keep what you play, [record it as notes](recording.md).
 
@@ -238,7 +238,7 @@ effects, the knobs move the instrument of the selected track.
 - Turning is one step to undo. With **Write** on, it is written into the [automation](automation.md) while the song plays,
   like moving a slider.
 
-The knobs are remembered in this browser, not in the song. A VST3 plugin has its own window for its settings, so the knobs
+The knobs are remembered in this browser, not in the song. A plugin has its own window for its settings, so the knobs
 reach only the macros that move them.
 
 ## Play with a game controller
@@ -278,13 +278,13 @@ by itself when you select a track with a kit, and off on the others. If you chan
 Playing records like a MIDI keyboard. What the buttons and sticks have learned is remembered in this browser, not in the
 song. So are the three switches, for each kind of controller.
 
-## Play a VST3 instrument
+## Play a plugin instrument
 
-Select a track with a VST3 instrument and play. The Bloodline Companion app must be running and connected. The
-sound comes about 15 to 20 ms later than that of a built-in instrument, and the first note a little later still. Each VST3
+Select a track with a plugin instrument and play. The Bloodline Companion app must be running and connected. The
+sound comes about 15 to 20 ms later than that of a built-in instrument, and the first note a little later still. Each plugin
 effect on the track adds a little more.
 
-- Effects on the track work as usual, VST3 effects too. VST3 effects on a group, a return or the main track add
+- Effects on the track work as usual, plugin effects too. Plugin effects on a group, a return or the main track add
   about 20 ms each time the sound goes through one of these. For the least delay, switch them off while you play.
 - The pitch and modulation wheels and the pressure of the keyboard reach the instrument, both while you play and from the notes in the song. How far a bend goes
   is set in the instrument itself: choose two semitones there to match the rest of Bloodline. What modulation and pressure do

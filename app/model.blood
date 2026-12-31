@@ -586,6 +586,7 @@ pub enum Msg {
     TypeCode { change: ui.FieldChange }
     EnterCode
     ScanPlugins
+    PluginList
     Controllers { msg: ControllerMsg }
     /// Replaces the project without asking.
     ReplaceNow { demo: bool }
