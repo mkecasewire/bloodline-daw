@@ -256,7 +256,7 @@ export function createMidiOut({
     const soon = walk(track.song, position, PROGRAM_FIRST)
     const wanted = [BANK, FINE_BANK, PROGRAM_NUMBER].map((i) => {
       const steps = track.song.moves.get(PICKED + i)
-      return steps ? Math.round(valueAt(steps, soon)) : track.settings[i]
+      return steps ? Math.round(valueAt(steps.points, soon, steps.round)) : track.settings[i]
     })
     if (track.program === `${wanted}`) return
     track.program = `${wanted}`
