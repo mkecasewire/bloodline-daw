@@ -1,0 +1,97 @@
+/// Keys of other programs, taken as a set.
+namespace app;
+
+priv fn key_set_rig() -> Rig {
+    let r = Rig.new()
+    r.m.menu = .Preferences { page: .Keyboard }
+    r
+}
+
+priv fn key_set_ask(mut r: Rig, move msg: KeySetMsg) { r.m.on_shortcuts(.Sets { msg }) }
+
+priv fn key_set_keys_of(r: Rig, name: str) -> str {
+    for c in commands(r.m) { if c.name == name { return r.m.keys_of(c) } }
+    "no such command"
+}
+
+test "in every set each command exists, and no key stands for two commands or is one that cannot be used" {
+    for system in [1u32, 2] { for set in 1..KEY_SET_NAMES.len() {
+        let r = key_set_rig()
+        assert r.m.set_system(system)
+        key_set_ask(mut r, .Choose { set: set.to_u32() })
+        key_set_ask(mut r, .Take)
+        let all = commands(r.m)
+        for (name, _, _, instead) in key_set_lines(set.to_u32()) {
+            assert all.view_of().any({ c => c.name == name })
+            assert instead.is_empty() || !key_set_lost(instead, true)
+        }
+        let seen: Vec<str> = []
+        for c in all {
+            let keys = r.m.keys_of(c)
+            if c.reach is .Line || keys.is_empty() { continue }
+            assert !seen.contains(keys)
+            // What the page shows is what the key does.
+            let .Some((key, mods)) = parse_keys(keys) else { continue }
+            assert r.m.shortcuts.bound.view_of().any({ b => b.name == c.name && b.key == key && b.mods == mods })
+            seen.push(keys)
+        }
+    } }
+}
+
+test "a set is seen before it is taken, and a key of the browser is named with its replacement" {
+    let r = key_set_rig()
+    r.redraw()
+    r.click_on(0, "Start from the keys of…")
+    r.redraw()
+    r.click_on(0, "Ableton Live")
+    let .Some(look) = r.m.shortcuts.look.clone() else { assert false; return }
+    let rows = look.rows.clone()
+    assert rows.view_of().any({ x => x.name == "Snap to the grid on or off" && x.lost == "Ctrl+4" && x.then == "Alt+Shift+G" })
+    assert rows.view_of().any({ x => x.name == "Clip launcher or arrangement" && x.lost == "Tab" && x.then == "G" })
+    assert r.m.shortcuts.set == 0 && key_set_keys_of(r, "Metronome on or off") == ""
+    r.click_on(0, "Use these keys")
+    r.m.menu = .None
+    r.redraw()
+    let on = r.m.song.project().metronome
+    r.key(0, 111.0)
+    assert r.m.song.project().metronome != on
+}
+
+test "a change by hand stays in a set and after a reload, or is replaced when asked" {
+    let h = open_surface(1440.0, 900.0, false)
+    assert app_system(h, 1) && app_set_key_changes(h, std.bytes.of_str("Undo\tO\n!set live"))
+    let out = Vec.filled<u8>(400, 0)
+    let first = (std.text.from_utf8_slice(out[0..app_key_changes(h, mut out).to_u64()]) ?? "").clone()
+    assert first == "Undo\tO\n!set live"
+    assert close_surface(h)
+
+    let r = key_set_rig()
+    let (set, hands) = read_key_changes(r.m, first)
+    r.m.shortcuts.set = set
+    r.m.shortcuts.changed = hands
+    r.m.bind_keys()
+    assert key_set_keys_of(r, "Undo") == "O" && key_set_keys_of(r, "Metronome on or off") == "" && key_set_keys_of(r, "Zoom back") == "X"
+    key_set_ask(mut r, .Choose { set: 5 })
+    key_set_ask(mut r, .Take)
+    assert key_set_keys_of(r, "Undo") == "O" && key_set_keys_of(r, "Split clips") == "S"
+    key_set_ask(mut r, .Choose { set: 1 })
+    key_set_ask(mut r, .Keep)
+    key_set_ask(mut r, .Take)
+    assert key_set_keys_of(r, "Undo") == "Ctrl+Z" && key_set_keys_of(r, "Metronome on or off") == "O" && r.m.shortcuts.changed.is_empty()
+    r.m.on_shortcuts(.ResetAll)
+    assert r.m.shortcuts.given.is_empty() && key_set_keys_of(r, "Zoom back") == "Shift+Z"
+}
+
+test "a file of keys comes back, is seen first, and another file is refused" {
+    let h = open_surface(1440.0, 900.0, false)
+    assert app_set_key_changes(h, std.bytes.of_str("Undo\tCtrl+U\n!set reaper"))
+    let out = Vec.filled<u8>(400, 0)
+    let file = (std.text.from_utf8_slice(out[0..app_key_file(h, mut out).to_u64()]) ?? "").clone()
+    assert app_set_key_changes(h, std.bytes.of_str("")) && app_key_changes(h, mut out) == 0
+    assert app_open_key_file(h, std.bytes.of_str(file.replace("\n", "\r\n"))) && app_key_changes(h, mut out) == 0
+    assert !app_open_key_file(h, std.bytes.of_str("Undo\tCtrl+B")) && !app_open_key_file(0, std.bytes.of_str(file))
+    assert close_surface(h)
+    let r = key_set_rig()
+    let (set, hands) = read_key_changes(r.m, file)
+    assert set == 5 && hands == [("Undo", "Ctrl+U")]
+}

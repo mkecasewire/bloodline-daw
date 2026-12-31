@@ -1482,6 +1482,8 @@ try {
   if (ruler === 0 || ruler === 1 || ruler === 2) opened.exports.app_ruler_mode(opened.handle, ruler)
   const tours = settings.get('tours')
   if (Number.isInteger(tours) && tours >= 0) opened.exports.app_tours(opened.handle, tours)
+  // The keys of another program are not the same on a Mac.
+  opened.exports.app_system(opened.handle, detectSystem())
   const keys = settings.get('shortcuts')
   if (typeof keys === 'string') lend(opened.exports, [new TextEncoder().encode(keys)], (ptr, length) => opened.exports.app_set_key_changes(opened.handle, ptr, length))
   const marks = settings.get('sounds')
@@ -1490,7 +1492,6 @@ try {
   // The host gives a control the keyboard only while the page's focus is inside the surface.
   if (document.activeElement === document.body) surface.focus({ preventScroll: true })
   if (matchMedia('(pointer: coarse)').matches) ui.exports.app_touch(ui.handle, 1)
-  ui.exports.app_system(ui.handle, detectSystem())
   sendAppearance()
   sendHostState(store.writable() ? SAVE.saved : SAVE.failed)
   settle(output.refresh())
@@ -1850,6 +1851,8 @@ function perform(effect, argument) {
     case EFFECT.tidyJob:
       return enqueue(() => runTidyJob(tidyHost))
     case EFFECT.keepKeys:
+      if (argument === 2) return chooseKeys()
+      if (argument) return download(new Blob([pull(ui.exports, Uint8Array, (ptr, length) => ui.exports.app_key_file(ui.handle, ptr, length))], { type: 'text/plain' }), 'Bloodline keys.txt')
       settings.set('shortcuts', new TextDecoder().decode(pull(ui.exports, Uint8Array, (ptr, length) => ui.exports.app_key_changes(ui.handle, ptr, length))))
       return listenForKeys()
     case EFFECT.copyImport: {
@@ -3240,6 +3243,20 @@ async function openRecordings(files) {
 }
 
 // A tuning is a Scala scale, and may have a keyboard map in a file of its own.
+function chooseKeys() {
+  const input = Object.assign(document.createElement('input'), { type: 'file', accept: '.txt' })
+  input.onchange = () => {
+    const [file] = input.files
+    if (file) enqueue(async () => {
+      // The app refuses more than 64 KB, so there is no need to read more.
+      const bytes = new Uint8Array(await file.slice(0, 2 ** 16 + 1).arrayBuffer())
+      if (!lend(ui.exports, [bytes], (ptr, length) => ui.exports.app_open_key_file(ui.handle, ptr, length))) status('This is not a file of keys that Bloodline saved.')
+      ui.wake()
+    })
+  }
+  input.click()
+}
+
 function chooseScala() {
   const input = Object.assign(document.createElement('input'), { type: 'file', multiple: true, accept: '.scl,.kbm' })
   input.onchange = () => {

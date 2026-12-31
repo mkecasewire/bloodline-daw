@@ -14,6 +14,10 @@ pub struct Bound {
 pub struct Shortcuts {
     /// The commands whose keys were changed, with their new keys; empty is none.
     changed: Vec<(str, str)> = []
+    /// The program whose keys the others have, from KEY_SET_NAMES, what these are, and the set being looked at.
+    pub set: u32 = 0
+    given: Vec<(str, str)> = []
+    pub look: Option<KeySetLook> = .None
     pub bound: Vec<Bound> = []
     /// Those of automation lanes and level lines.
     pub line: Vec<LineKey> = []
@@ -42,9 +46,10 @@ pub enum ShortcutMsg {
     ResetAll
     /// Announcements while the song plays, on or off.
     Announce
+    Sets { msg: KeySetMsg }
 }
 
-/// The request that asks the host to keep the changed keys.
+/// The request that asks the host to keep the changed keys (0), save them as a file (1) or choose such a file (2).
 pub const KEEP_KEYS: u32 = 230
 priv const KEY_ROWS: u64 = 11
 priv const LIST_X: f64 = 148.0
@@ -95,6 +100,7 @@ pub fn refused_keys(text: str) -> str {
     if key is .Char { ch } && ch >= 63000 { return "The menu key opens menus. It stays as it is." }
     if mods.cmd && key is .Char { ch: 't' | 'n' | 'w' } { return "The browser keeps $text for its tabs and windows. A page never sees it." }
     if mods.cmd && key is .Char { ch } && ch >= 48 && ch <= 57 { return "The browser goes to another tab with $text." }
+    if mods.cmd && key is .PageUp | .PageDown { return "The browser goes to another tab with $text." }
     if key is .F { n: 5 } || mods.cmd && key is .Char { ch: 'r' } { return "The browser reloads the page with $text." }
     if key is .F { n: 11 | 12 } || key is .F { n: 4 } && mods.opt { return "The browser or the computer uses $text." }
     if mods.cmd && key is .Char { ch: 'q' } { return "Ctrl+Q closes some browsers." }
@@ -104,6 +110,7 @@ pub fn refused_keys(text: str) -> str {
 /// The keys of a command now.
 pub fn Model.keys_of(m: Model, c: Command) -> str {
     for (name, keys) in m.shortcuts.changed { if name == c.name { return keys.clone() } }
+    for (name, keys) in m.shortcuts.given { if name == c.name { return keys.clone() } }
     c.keys.clone()
 }
 
@@ -123,8 +130,10 @@ pub fn Model.with_key(m: Model, name: str, keys: str) -> str {
 pub fn Model.bind_keys(mut m: Model) {
     let out: Vec<Bound> = []
     let all = commands(m)
+    let (given, _) = key_set_keys(all, m.shortcuts.set, m.prefs.system is .Mac, m.shortcuts.changed)
+    m.shortcuts.given = given
     for chosen in [true, false] { for c in all {
-        let changed = m.shortcuts.changed.view_of().any({ x => x.0 == c.name })
+        let changed = m.shortcuts.changed.view_of().any({ x => x.0 == c.name }) || m.shortcuts.given.view_of().any({ x => x.0 == c.name })
         if changed != chosen { continue }
         let texts: Vec<str> = if changed { [m.keys_of(c)] } else { c.own_keys() }
         for text in texts {
@@ -211,7 +220,7 @@ priv fn key_lines(m: Model) -> Vec<Command> {
     out
 }
 
-priv fn Model.tell_keys(mut m: Model, text: str) {
+pub fn Model.tell_keys(mut m: Model, text: str) {
     m.shortcuts.note = text.clone()
     m.say(text)
 }
@@ -242,12 +251,12 @@ pub fn Model.press_keys(mut m: Model, text: str) {
     m.tell_keys("$text now does: $name.")
 }
 
-// Gives a command its keys, or takes the change back when they are the table's own.
+// Gives a command its keys, or takes the change back when they are the table's own or those of the set.
 priv fn Model.set_keys(mut m: Model, name: str, keys: str) {
     m.shortcuts.changed.retain { x => x.0 != name }
-    let own = commands(m).find_index({ c => c.name == name && c.keys == keys }).is_some()
-    if !own { m.shortcuts.changed.push((name.clone(), keys.clone())) }
     m.bind_keys()
+    let own = commands(m).find_index({ c => c.name == name && m.keys_of(c) == keys }).is_some()
+    if !own { m.shortcuts.changed.push((name.clone(), keys.clone())); m.bind_keys() }
     m.ask(KEEP_KEYS, 0.0)
 }
 
@@ -281,17 +290,20 @@ pub fn Model.on_shortcuts(mut m: Model, msg: ShortcutMsg) {
         }
         .ResetAll => {
             m.shortcuts.changed.clear()
+            m.shortcuts.set = 0
             m.shortcuts.waiting = .None
             m.bind_keys()
             m.ask(KEEP_KEYS, 0.0)
             m.tell_keys("All commands have their own keys again.")
         }
         .Announce => { m.access.playing = !m.access.playing; m.ask(KEEP_KEYS, 0.0) }
+        .Sets { msg: asked } => m.on_key_sets(asked)
     }
 }
 
 /// Scrolls the list of the page.
 pub fn Model.scroll_keys(mut m: Model, rows: i64) {
+    if m.shortcuts.look.is_some() { m.scroll_key_set(rows); return }
     let most = std.u64.saturating_sub(key_lines(m).len(), key_rows(m))
     m.shortcuts.top = std.num.min(scrolled(m.shortcuts.top, rows), most)
     m.stale = true
@@ -306,6 +318,7 @@ pub fn keys_page_h(m: Model) -> f64 { 104.0 + KEY_ROW_H * key_rows(m).to_f64() +
 /// Draws the page. `w` is the width of the panel.
 pub fn keys_page(mut v: ui.View<Msg>, m: Model, w: f64) {
     let s = m.shortcuts
+    if s.look is .Some(look) { key_set_page(mut v, m, look, w); return }
     let list = key_lines(m)
     let shown = key_rows(m)
     let under = 68.0 + KEY_ROW_H * shown.to_f64()
@@ -351,7 +364,14 @@ pub fn keys_page(mut v: ui.View<Msg>, m: Model, w: f64) {
         if s.clash is .Some(x) {
             button(mut v, "take", "Use ${x.1} here instead", .On, 210.0, 24.0, false, Msg.Shortcuts { msg: .Take })
             button(mut v, "leave", "Leave it", .Plain, 74.0, 24.0, false, Msg.Shortcuts { msg: .Cancel })
-        } else if !s.changed.is_empty() { button(mut v, "all", "Reset all keys", .Plain, 104.0, 24.0, false, Msg.Shortcuts { msg: .ResetAll }) }
+        } else {
+            button(mut v, "sets", "Start from the keys of…", .Plain, 156.0, 24.0, false, Msg.Shortcuts { msg: .Sets { msg: .Open } })
+            button(mut v, "all", "Back to Bloodline's keys", if s.changed.is_empty() && s.set == 0 { .Off } else { .Plain }, 156.0, 24.0, false, Msg.Shortcuts { msg: .ResetAll })
+            button(mut v, "save", "Save…", .Plain, 64.0, 24.0, false, Msg.Shortcuts { msg: .Sets { msg: .Save } })
+            v.describe(0, "Saves your keys as a small file")
+            button(mut v, "open", "Open…", .Plain, 64.0, 24.0, false, Msg.Shortcuts { msg: .Sets { msg: .ChooseFile } })
+            v.describe(0, "Opens a file of keys and shows what it changes")
+        }
     } }
     placed(mut v, "announce", LIST_X, under + 58.0) { mut v =>
         button(mut v, "press", if m.access.playing { "Announcing also while playing" } else { "Announce also while playing" }, if m.access.playing { .On } else { .Plain }, 210.0, 24.0, false, Msg.Shortcuts { msg: .Announce })
@@ -386,14 +406,29 @@ pub fn app_shortcuts(handle: u64, mut out: [u8]) -> u32 {
 }
 
 /// Writes what the person changed, for the host to keep, and returns the number of bytes: a line for each command with its
-/// name, a tab and its keys, and `!playing` if announcements go on while the song plays.
+/// name, a tab and its keys, `!set` with the program whose keys the others have, and `!playing` if announcements go on while the song plays.
 @export("app_key_changes")
 pub fn app_key_changes(handle: u64, mut out: [u8]) -> u32 {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
     defer { std.hot.box_put<State>(handle, move s) }
     let lines = ["${x.0}\t${x.1}" for x in s.model.shortcuts.changed]
+    if s.model.shortcuts.set != 0 { lines.push(key_set_line(s.model.shortcuts.set)) }
     if s.model.access.playing { lines.push("!playing") }
     give(std.text.join(lines, "\n"), mut out)
+}
+
+/// The set and the changes by hand in such text. What cannot be used is left out.
+pub fn read_key_changes(m: Model, all: str) -> (u32, Vec<(str, str)>) {
+    let names = [c.name.clone() for c in commands(m)]
+    let (set, changed): (u32, Vec<(str, str)>) = (0, [])
+    for line in all.split("\n") {
+        if key_set_of(line) is .Some(n) { set = n; continue }
+        let parts = [x.clone() for x in line.split("\t")]
+        if parts.len() != 2 || !names.contains(parts[0]) || (!parts[1].is_empty() && !refused_keys(parts[1]).is_empty()) { continue }
+        if changed.view_of().any({ x => x.0 == parts[0] }) { continue }
+        changed.push((parts[0].clone(), parts[1].clone()))
+    }
+    (set, changed)
 }
 
 /// Takes back what `app_key_changes` gave. Lines for unknown commands and keys that cannot be used are left out. False if
@@ -405,16 +440,10 @@ pub fn app_set_key_changes(handle: u64, text: [u8]) -> bool {
     if text.len() > 65536 { return false }
     let all = std.text.from_utf8_slice(text) ?? ""
     if all.is_empty() && !text.is_empty() { return false }
-    let names = [c.name.clone() for c in commands(s.model)]
-    s.model.shortcuts.changed.clear()
-    s.model.access.playing = false
-    for line in all.split("\n") {
-        if line == "!playing" { s.model.access.playing = true; continue }
-        let parts = [x.clone() for x in line.split("\t")]
-        if parts.len() != 2 || !names.contains(parts[0]) || (!parts[1].is_empty() && !refused_keys(parts[1]).is_empty()) { continue }
-        if s.model.shortcuts.changed.view_of().any({ x => x.0 == parts[0] }) { continue }
-        s.model.shortcuts.changed.push((parts[0].clone(), parts[1].clone()))
-    }
+    let (set, changed) = read_key_changes(s.model, all)
+    s.model.shortcuts.set = set
+    s.model.shortcuts.changed = changed
+    s.model.access.playing = all.split("\n").any({ x => x == "!playing" })
     s.model.bind_keys()
     s.model.stale = true
     true

@@ -654,6 +654,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         }
         .ClearOver { id } => m.overs.retain { x => x != id }
         .Preferences { page } => {
+            m.shortcuts.look = .None
             m.menu = .Preferences { page }
             m.ask(PREFERENCES, 0.0)
             if page is .Plugins { m.ask(FIND_COMPANION, 0.0) }

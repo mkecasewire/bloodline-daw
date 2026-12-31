@@ -1,0 +1,477 @@
+/// The keys of other programs, to start from in Preferences: Keyboard. A set lies between the table of commands and what a person changed by hand.
+namespace app;
+
+/// The program whose keys are in force, counted from 1. 0 is Bloodline itself.
+pub const KEY_SET_NAMES: [str; 6] = ["Bloodline", "Ableton Live", "FL Studio", "Logic", "Cubase", "REAPER"]
+// How the host and a file write them. Never change one that people may have saved.
+priv const KEY_SET_IDS: [str; 6] = ["bloodline", "live", "fl", "logic", "cubase", "reaper"]
+priv const KEY_SET_LOGIC: u32 = 3
+priv const KEY_SET_HEAD: str = "Bloodline keys"
+priv const KEY_SET_X: f64 = 148.0
+priv const KEY_SET_ROW_H: f64 = 20.0
+
+/// A command in the list of what a set changes.
+pub struct KeySetRow {
+    pub name: str
+    pub now: str
+    pub then: str
+    /// The keys of the program, if they cannot be used here.
+    pub lost: str
+}
+
+/// A set, or a file of keys, that a person looks at before it is taken.
+pub struct KeySetLook {
+    pub set: u32 = 0
+    /// Whether the keys changed by hand stay.
+    pub keep: bool = true
+    /// The keys changed by hand in an opened file.
+    file: Option<Vec<(str, str)>> = .None
+    pub rows: Vec<KeySetRow> = []
+    pub top: u64 = 0
+}
+
+/// What the list asks for.
+pub enum KeySetMsg {
+    Open
+    Choose { set: u32 }
+    Keep
+    Turn { down: bool }
+    Take
+    Cancel
+    /// Saves the keys as a file, or asks for one.
+    Save
+    ChooseFile
+}
+
+// A line is a command, its keys on Windows, its keys on a Mac, and those to use where the first cannot be; without them the command keeps
+// its own if they are free. As everywhere, Ctrl is Command and Alt is Option on a Mac; "Control" is the other key there. "" is no keys on that system.
+priv fn key_set_lines(set: u32) -> Vec<(str, str, str, str)> {
+    match set {
+        // The manual of Live 12, "Live Keyboard Shortcuts".
+        1 => [
+            ("Play or stop", "Space", "Space", ""),
+            ("Continue from where playback stopped", "Shift+Space", "Shift+Space", ""),
+            ("Move the start marker to the beginning", "Home", "Home", ""),
+            ("Record or stop recording", "F9", "F9", ""),
+            ("Undo", "Ctrl+Z", "Ctrl+Z", ""),
+            ("Redo", "Ctrl+Y", "Ctrl+Shift+Z", ""),
+            ("New project", "Ctrl+N", "Ctrl+N", "Alt+N"),
+            ("Open file", "Ctrl+O", "Ctrl+O", ""),
+            ("Save a copy", "Ctrl+S", "Ctrl+S", ""),
+            ("Export song or tracks as WAV…", "Ctrl+Shift+R", "Ctrl+Shift+R", "Alt+Shift+R"),
+            ("Export MIDI of the selected clips", "Ctrl+Shift+E", "Ctrl+Shift+E", ""),
+            ("Preferences: Audio", "Ctrl+,", "Ctrl+,", ""),
+            ("Metronome on or off", "O", "O", ""),
+            ("Clip launcher or arrangement", "Tab", "Tab", ""),
+            ("Mixer or arrangement", "Ctrl+Alt+M", "Ctrl+Alt+M", ""),
+            ("Loop selection", "Ctrl+L", "Ctrl+L", ""),
+            ("Add audio track", "Ctrl+T", "Ctrl+T", ""),
+            ("Add instrument track", "Ctrl+Shift+T", "Ctrl+Shift+T", ""),
+            ("Add return", "Ctrl+Alt+T", "Ctrl+Alt+T", "Alt+R"),
+            ("Group track", "Ctrl+G", "Ctrl+G", ""),
+            ("Ungroup", "Ctrl+Shift+G", "Ctrl+Shift+G", ""),
+            ("Solo track on or off", "S", "S", ""),
+            ("Choose track to record", "C", "C", ""),
+            ("Freeze track or its tracks", "Ctrl+Alt+Shift+F", "Ctrl+Alt+Shift+F", ""),
+            ("Show or hide automation", "A", "A", ""),
+            ("Cut", "Ctrl+X", "Ctrl+X", ""),
+            ("Copy", "Ctrl+C", "Ctrl+C", ""),
+            ("Paste", "Ctrl+V", "Ctrl+V", ""),
+            ("Duplicate the selection", "Ctrl+D", "Ctrl+D", ""),
+            ("Delete the selection", "Delete", "Delete", ""),
+            ("Select all clips", "Ctrl+A", "Ctrl+A", ""),
+            ("Split clips", "Ctrl+E", "Ctrl+E", ""),
+            ("Join clips", "Ctrl+J", "Ctrl+J", ""),
+            ("Rename clip", "Ctrl+R", "Ctrl+R", ""),
+            ("New note clip", "Ctrl+Shift+M", "Ctrl+Shift+M", ""),
+            ("Crossfade, or remove the crossfade", "Ctrl+Alt+F", "Ctrl+Alt+F", ""),
+            ("Edit audio: Reverse", "R", "R", ""),
+            ("Quantise notes", "Ctrl+U", "Ctrl+U", ""),
+            ("Insert silence here", "Ctrl+I", "Ctrl+I", ""),
+            ("Remove this time", "Ctrl+Shift+Delete", "Ctrl+Shift+Delete", ""),
+            ("Repeat this time", "Ctrl+Shift+D", "Ctrl+Shift+D", ""),
+            ("Snap to the grid on or off", "Ctrl+4", "Ctrl+4", "Alt+Shift+G"),
+            ("Show the whole song", "W", "W", ""),
+            ("Zoom to the selection", "Z", "Z", ""),
+            ("Zoom back", "X", "X", ""),
+            ("Zoom in", "Ctrl++", "Ctrl++", ""),
+            ("Zoom out", "Ctrl+-", "Ctrl+-", ""),
+        ]
+        // The online manual of FL Studio, "Keyboard & mouse shortcuts".
+        2 => [
+            ("Play or stop", "Space", "Space", ""),
+            ("Move the start marker to the beginning", "Home", "Home", ""),
+            ("Record or stop recording", "R", "R", ""),
+            ("Undo", "Ctrl+Z", "Ctrl+Z", ""),
+            ("Open file", "Ctrl+O", "Ctrl+O", ""),
+            ("Save a copy", "Ctrl+S", "Ctrl+S", ""),
+            ("Export song or tracks as WAV…", "Ctrl+R", "Ctrl+R", "Alt+Shift+R"),
+            ("Export MIDI of the song", "Ctrl+Shift+M", "Ctrl+Shift+M", ""),
+            ("Preferences: Controllers", "F10", "F10", ""),
+            ("Metronome on or off", "Ctrl+M", "Ctrl+M", "Alt+Shift+M"),
+            ("Mixer or arrangement", "F9", "F9", ""),
+            ("Edit notes", "F7", "F7", ""),
+            ("Solo track on or off", "S", "S", ""),
+            ("Cut", "Ctrl+X", "Ctrl+X", ""),
+            ("Copy", "Ctrl+C", "Ctrl+C", ""),
+            ("Paste", "Ctrl+V", "Ctrl+V", ""),
+            ("Duplicate the selection", "Ctrl+B", "Ctrl+B", ""),
+            ("Delete the selection", "Delete", "Delete", ""),
+            ("Select all clips", "Ctrl+A", "Ctrl+A", ""),
+            ("Split clips", "Insert", "Insert", ""),
+            ("Join clips", "Ctrl+G", "Ctrl+G", ""),
+            ("Rename clip", "F2", "F2", ""),
+            ("Quantise notes", "Alt+Q", "Alt+Q", ""),
+            ("Insert silence here", "Ctrl+Insert", "Ctrl+Insert", "Ctrl+I"),
+            ("Remove this time", "Ctrl+Delete", "Ctrl+Delete", ""),
+            ("Name this part", "Alt+T", "Alt+T", ""),
+            ("Snap to the grid on or off", "Backspace", "Backspace", ""),
+            ("Show the whole song", "Shift+4", "Shift+4", ""),
+            ("Zoom to the selection", "Shift+5", "Shift+5", ""),
+            ("Zoom in", "Page Up", "Page Up", ""),
+            ("Zoom out", "Page Down", "Page Down", ""),
+        ]
+        // The tables of key commands in the Logic Pro User Guide for Mac: global, various windows, tracks, and tracks and editors.
+        KEY_SET_LOGIC => [
+            ("Play or stop", "", "Space", ""),
+            ("Move the start marker to the beginning", "", "Enter", ""),
+            ("Record or stop recording", "", "R", ""),
+            ("Keep what I just played", "", "Shift+R", ""),
+            ("Undo", "", "Ctrl+Z", ""),
+            ("Redo", "", "Ctrl+Shift+Z", ""),
+            ("New project", "", "Ctrl+Shift+N", "Alt+N"),
+            ("New from template…", "", "Ctrl+N", "Alt+Shift+N"),
+            ("Open file", "", "Ctrl+O", ""),
+            ("Save a copy", "", "Ctrl+S", ""),
+            ("Export MIDI of the selected clips", "", "Ctrl+Alt+E", ""),
+            ("Preferences: Audio", "", "Ctrl+,", ""),
+            ("Metronome on or off", "", "K", ""),
+            ("Loop on or off", "", "C", ""),
+            ("Loop selection", "", "Ctrl+U", ""),
+            ("Tempo and time signature changes…", "", "Alt+Shift+T", ""),
+            ("Mixer or arrangement", "", "X", ""),
+            ("Show or hide automation", "", "A", ""),
+            ("Add audio track", "", "Ctrl+Alt+A", ""),
+            ("Add instrument track", "", "Ctrl+Alt+S", ""),
+            ("Duplicate the track without clips", "", "Ctrl+D", ""),
+            ("Delete track", "", "Ctrl+Backspace", ""),
+            ("Rename track", "", "Shift+Enter", "Shift+F2"),
+            ("Choose track to record", "", "Control+R", "Alt+Shift+A"),
+            ("Group track", "", "Ctrl+Shift+G", ""),
+            ("Ungroup", "", "Ctrl+Shift+U", ""),
+            ("Cut", "", "Ctrl+X", ""),
+            ("Copy", "", "Ctrl+C", ""),
+            ("Paste", "", "Ctrl+V", ""),
+            ("Select all clips", "", "Ctrl+A", ""),
+            ("Split clips", "", "Ctrl+T", ""),
+            ("Join clips", "", "Ctrl+J", ""),
+            ("Repeat the selection…", "", "Ctrl+R", "Alt+Shift+R"),
+            ("Rename clip", "", "Shift+N", ""),
+            ("Bounce in place", "", "Control+B", "Alt+B"),
+            ("Crossfade, or remove the crossfade", "", "Control+Alt+X", "Alt+Shift+X"),
+            ("Move clips earlier", "", "Alt+Left", ""),
+            ("Move clips later", "", "Alt+Right", ""),
+            ("Quantise notes", "", "Q", ""),
+            ("Insert silence here", "", "Control+Ctrl+I", "Alt+I"),
+            ("Remove this time", "", "Control+Ctrl+X", "Alt+X"),
+            ("Repeat this time", "", "Control+Ctrl+R", "Alt+R"),
+            ("Name this part", "", "Alt+'", ""),
+            ("Go to the previous part", "", "Alt+,", ""),
+            ("Go to the next part", "", "Alt+.", ""),
+            ("Snap to the grid on or off", "", "Ctrl+G", ""),
+            ("Zoom to the selection", "", "Z", ""),
+            ("Zoom in", "", "Ctrl+Right", ""),
+            ("Zoom out", "", "Ctrl+Left", ""),
+        ]
+        // The operation manual of Cubase, "The default key commands". Its * and / are those of the number pad.
+        4 => [
+            ("Play or stop", "Space", "Space", ""),
+            ("Record or stop recording", "*", "*", ""),
+            ("Keep what I just played", "Shift+*", "Shift+*", ""),
+            ("Move the start marker to the selection", "L", "L", ""),
+            ("Undo", "Ctrl+Z", "Ctrl+Z", ""),
+            ("Redo", "Ctrl+Shift+Z", "Ctrl+Shift+Z", ""),
+            ("New project", "Ctrl+N", "Ctrl+N", "Alt+N"),
+            ("Open file", "Ctrl+O", "Ctrl+O", ""),
+            ("Save a copy", "Ctrl+S", "Ctrl+S", ""),
+            ("Preferences: Keyboard", "Shift+F4", "Shift+F4", ""),
+            ("Metronome on or off", "C", "C", ""),
+            ("Loop on or off", "/", "/", ""),
+            ("Loop selection", "Alt+P", "Alt+P", ""),
+            ("Type the tempo", "Shift+T", "Shift+T", ""),
+            ("Tempo and time signature changes…", "Ctrl+T", "Ctrl+T", "Alt+Y"),
+            ("Mixer or arrangement", "F3", "F3", ""),
+            ("Video", "F8", "F8", ""),
+            ("Chord pads", "Ctrl+Shift+C", "Ctrl+Shift+C", ""),
+            ("Mute track on or off", "M", "M", ""),
+            ("Solo track on or off", "S", "S", ""),
+            ("Choose track to record", "R", "R", ""),
+            ("Delete track", "Shift+Delete", "Shift+Delete", ""),
+            ("Cut", "Ctrl+X", "Ctrl+X", ""),
+            ("Copy", "Ctrl+C", "Ctrl+C", ""),
+            ("Paste", "Ctrl+V", "Ctrl+V", ""),
+            ("Duplicate the selection", "Ctrl+D", "Ctrl+D", ""),
+            ("Repeat the selection…", "Ctrl+K", "Ctrl+K", "Alt+K"),
+            ("Delete the selection", "Delete", "Delete", ""),
+            ("Select all clips", "Ctrl+A", "Ctrl+A", ""),
+            ("Split clips", "Alt+X", "Alt+X", ""),
+            ("Crossfade, or remove the crossfade", "X", "X", ""),
+            ("Move clips earlier", "Ctrl+Left", "Ctrl+Left", ""),
+            ("Move clips later", "Ctrl+Right", "Ctrl+Right", ""),
+            ("Trim the start earlier", "Alt+Left", "Alt+Left", ""),
+            ("Trim the start later", "Alt+Right", "Alt+Right", ""),
+            ("Trim the end earlier", "Alt+Shift+Left", "Alt+Shift+Left", ""),
+            ("Trim the end later", "Alt+Shift+Right", "Alt+Shift+Right", ""),
+            ("Edit notes", "Enter", "Enter", ""),
+            ("Quantise notes", "Q", "Q", ""),
+            ("Insert silence here", "Ctrl+Shift+E", "Ctrl+Shift+E", ""),
+            ("Remove this time", "Shift+Backspace", "Shift+Backspace", ""),
+            ("Name this part", "Insert", "", ""),
+            ("Go to the previous part", "Shift+B", "Shift+B", ""),
+            ("Go to the next part", "Shift+N", "Shift+N", ""),
+            ("Snap to the grid on or off", "J", "J", ""),
+            ("Show the whole song", "Shift+F", "Shift+F", ""),
+            ("Zoom to the selection", "Alt+S", "Alt+S", ""),
+            ("Zoom in", "H", "H", ""),
+            ("Zoom out", "G", "G", ""),
+        ]
+        // The REAPER Quick Start and the summary of default shortcuts at cockos.com; the user guide says that Ctrl is Command on a Mac.
+        5 => [
+            ("Play or stop", "Space", "Space", ""),
+            ("Move the start marker to the beginning", "Home", "Home", ""),
+            ("Move the start marker to the end", "End", "End", ""),
+            ("Record or stop recording", "Ctrl+R", "Ctrl+R", "Alt+R"),
+            ("Loop on or off", "R", "R", ""),
+            ("Undo", "Ctrl+Z", "Ctrl+Z", ""),
+            ("Redo", "Ctrl+Shift+Z", "Ctrl+Shift+Z", ""),
+            ("Undo steps…", "Ctrl+Alt+Z", "Ctrl+Alt+Z", ""),
+            ("New project", "Ctrl+N", "Ctrl+N", "Alt+N"),
+            ("Open file", "Ctrl+O", "Ctrl+O", ""),
+            ("Save a copy", "Ctrl+S", "Ctrl+S", ""),
+            ("Import audio", "Insert", "Insert", "Alt+I"),
+            ("Export song or tracks as WAV…", "Ctrl+Alt+R", "Ctrl+Alt+R", "Alt+Shift+R"),
+            ("Preferences: Audio", "Ctrl+P", "Ctrl+P", ""),
+            ("Mixer or arrangement", "Ctrl+M", "Ctrl+M", "Alt+Shift+M"),
+            ("Add audio track", "Ctrl+T", "Ctrl+T", ""),
+            ("Mute track on or off", "Alt+M", "Alt+M", ""),
+            ("Cut", "Ctrl+X", "Ctrl+X", ""),
+            ("Copy", "Ctrl+C", "Ctrl+C", ""),
+            ("Paste", "Ctrl+V", "Ctrl+V", ""),
+            ("Delete the selection", "Delete", "Delete", ""),
+            ("Select all clips", "Ctrl+A", "Ctrl+A", ""),
+            ("Split clips", "S", "S", ""),
+            ("Crossfade, or remove the crossfade", "X", "X", ""),
+            ("Show or hide takes", "Ctrl+L", "Ctrl+L", ""),
+            ("Name this part", "M", "M", ""),
+            ("Go to the previous part", "[", "[", ""),
+            ("Go to the next part", "]", "]", ""),
+            ("Snap to the grid on or off", "Alt+S", "Alt+S", ""),
+            ("Show the whole song", "Ctrl+Page Down", "Ctrl+Page Down", ""),
+            ("Zoom to the selection", "Ctrl+Page Up", "Ctrl+Page Up", ""),
+            ("Zoom in", "+", "+", ""),
+            ("Zoom out", "-", "-", ""),
+        ]
+        _ => []
+    }
+}
+
+// Whether the keys of a program cannot be used here: what a person may not choose either, and what macOS or the command search needs.
+priv fn key_set_lost(keys: str, mac: bool) -> bool {
+    if !refused_keys(keys).is_empty() || keys == "Ctrl+K" { return true }
+    if !mac { return false }
+    let .Some((key, mods)) = parse_keys(keys) else { return true }
+    let .Char { ch } = key else { return false }
+    // Command+M and Command+H put windows away and Command+comma opens the settings of the browser. Option writes another character for signs.
+    if mods.cmd && !mods.shift && (ch == 'm' || ch == 'h' || ch == ',') { return true }
+    mods.opt && !(ch >= 'a' && ch <= 'z' || ch >= 48 && ch <= 57 || ch == ',' || ch == '.')
+}
+
+/// The keys that a set gives to commands, where they differ from their own, and the keys of the program that cannot be used here.
+/// What was changed by hand comes first. A command whose keys the set gives to another one has none.
+pub fn key_set_keys(all: [Command], set: u32, mac: bool, hands: [(str, str)]) -> (Vec<(str, str)>, Vec<(str, str)>) {
+    let given: Vec<(str, str)> = []
+    let lost: Vec<(str, str)> = []
+    if set == 0 { return (given, lost) }
+    // The keys of a line may do something else outside it.
+    let taken = [x.1.clone() for x in hands if !all.any({ c => c.name == x.0 && c.reach is .Line })]
+    let done: Vec<str> = []
+    // The program's own keys come before the replacements.
+    for replace in [false, true] { for (name, win, apple, instead) in key_set_lines(set) {
+        if done.contains(name) || hands.any({ x => x.0 == name }) { continue }
+        let keys = if mac || set == KEY_SET_LOGIC { apple } else { win }
+        let .Some(at) = all.find_index({ c => c.name == name }) else { continue }
+        if keys.is_empty() { continue }
+        let own = all[at].own_keys()
+        let there = own.contains(keys) || !key_set_lost(keys, mac)
+        if !replace && !there { lost.push((name.clone(), keys.clone())); continue }
+        let use_keys = if there { keys.clone() } else if instead.is_empty() { all[at].keys.clone() } else { instead.clone() }
+        done.push(name.clone())
+        if use_keys.is_empty() || taken.contains(use_keys) { given.push((name.clone(), "")); continue }
+        // Where the keys are among its own, all of these go on working.
+        if !own.contains(use_keys) { given.push((name.clone(), use_keys.clone())) }
+        taken.push(use_keys)
+    } }
+    for c in all {
+        if c.reach is .Line || c.keys.is_empty() || done.contains(c.name) || hands.any({ x => x.0 == c.name }) || !taken.contains(c.keys) { continue }
+        let free = [x.clone() for x in c.own_keys() if !taken.contains(x)]
+        given.push((c.name.clone(), if free.is_empty() { "" } else { free[0].clone() }))
+    }
+    (given, lost)
+}
+
+/// The set of a saved line such as "!set live".
+pub fn key_set_of(line: str) -> Option<u32> {
+    if !line.starts_with("!set ") { return .None }
+    for i in 0..KEY_SET_IDS.len() { if line[5..line.len()] == KEY_SET_IDS[i] { return .Some(i.to_u32()) } }
+    .None
+}
+
+/// The line that keeps a set.
+pub fn key_set_line(set: u32) -> str { "!set ${KEY_SET_IDS[set.to_u64()]}" }
+
+// Seeing a set before it is taken
+
+// Works out again what the chosen set would change.
+priv fn Model.look_again(mut m: Model) {
+    let .Some(look) = std.mem.replace(mut m.shortcuts.look, .None) else { return }
+    let hands = if look.file is .Some(list) { list.clone() } else if look.keep { m.shortcuts.changed.clone() } else { [] }
+    let all = commands(m)
+    let (given, lost) = key_set_keys(all, look.set, m.prefs.system is .Mac, hands)
+    look.rows = []
+    look.top = 0
+    for c in all {
+        let now = m.keys_of(c)
+        let then = if hands.find_index({ x => x.0 == c.name }) is .Some(i) { hands[i].1.clone() } else if given.find_index({ x => x.0 == c.name }) is .Some(i) { given[i].1.clone() } else { c.keys.clone() }
+        let gone = if lost.find_index({ x => x.0 == c.name }) is .Some(i) { lost[i].1.clone() } else { "" }
+        if now != then || !gone.is_empty() { look.rows.push(KeySetRow { name: c.name.clone(), now, then, lost: gone }) }
+    }
+    m.shortcuts.look = .Some(move look)
+}
+
+/// Handles the list.
+pub fn Model.on_key_sets(mut m: Model, msg: KeySetMsg) {
+    match msg {
+        .Open => { m.shortcuts.waiting = .None; m.shortcuts.note = ""; m.shortcuts.look = .Some(KeySetLook { set: if m.shortcuts.set == 0 { 1 } else { m.shortcuts.set } }); m.look_again() }
+        .Choose { set } => {
+            if set.to_u64() >= KEY_SET_NAMES.len() { return }
+            let keep = if m.shortcuts.look is .Some(look) { look.keep } else { true }
+            m.shortcuts.look = .Some(KeySetLook { set, keep })
+            m.look_again()
+        }
+        .Keep => if std.mem.replace(mut m.shortcuts.look, .None) is .Some(look) {
+            m.shortcuts.look = .Some(KeySetLook { keep: !look.keep, ..look })
+            m.look_again()
+        }
+        .Turn { down } => m.scroll_key_set(if down { key_set_shown(m).to_i64() } else { -key_set_shown(m).to_i64() })
+        .Take => if std.mem.replace(mut m.shortcuts.look, .None) is .Some(look) {
+            m.shortcuts.set = look.set
+            let name = KEY_SET_NAMES[look.set.to_u64()].clone()
+            let from_file = look.file.is_some()
+            if look.file is .Some(list) { m.shortcuts.changed = list.clone() } else if !look.keep { m.shortcuts.changed.clear() }
+            m.shortcuts.top = 0
+            m.bind_keys()
+            m.ask(KEEP_KEYS, 0.0)
+            m.tell_keys(if from_file { "The keys of the file are in use." } else { "The keys of $name are in use." })
+        }
+        .Cancel => m.shortcuts.look = .None
+        .Save => m.ask(KEEP_KEYS, 1.0)
+        .ChooseFile => m.ask(KEEP_KEYS, 2.0)
+    }
+}
+
+/// Scrolls the list of what changes.
+pub fn Model.scroll_key_set(mut m: Model, rows: i64) {
+    let shown = key_set_shown(m)
+    if std.mem.replace(mut m.shortcuts.look, .None) is .Some(look) {
+        look.top = std.num.min(scrolled(look.top, rows), std.u64.saturating_sub(look.rows.len(), shown))
+        m.shortcuts.look = .Some(move look)
+    }
+    m.stale = true
+}
+
+priv fn key_set_shown(m: Model) -> u64 { std.f64.max(1.0, (keys_page_h(m) - 210.0) / KEY_SET_ROW_H).to_u64() }
+
+priv fn key_set_ask_for(move msg: KeySetMsg) -> Msg { .Shortcuts { msg: .Sets { msg } } }
+priv fn key_set_words(keys: str) -> str { if keys.is_empty() { "none" } else { keys.clone() } }
+
+/// Draws the sets and what the chosen one changes, in the place of the page.
+pub fn key_set_page(mut v: ui.View<Msg>, m: Model, look: KeySetLook, w: f64) {
+    let h = keys_page_h(m)
+    let shown = key_set_shown(m)
+    let small = ui.Font.sized(11.0, 0)
+    let from_file = look.file.is_some()
+    write(mut v, if from_file { "The keys of the file" } else { "Start from the keys of" }, KEY_SET_X, 12.0, 300.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
+    placed(mut v, "programs", KEY_SET_X, 34.0) { mut v => v.row("row", ui.Box { h: px(24.0), gap: 5.0 }) { mut v =>
+        for i in 1..KEY_SET_NAMES.len() {
+            v.col_ix(i, ui.Box { w: px(90.0), h: px(24.0) }) { mut v =>
+                let on = !from_file && look.set.to_u64() == i
+                button(mut v, "set", KEY_SET_NAMES[i], if on { .On } else { .Plain }, 90.0, 24.0, false, key_set_ask_for(.Choose { set: i.to_u32() }))
+                v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Shows which keys would change")
+            }
+        }
+    } }
+    let changes = [1u32 for x in look.rows if x.now != x.then].len()
+    let mac_words = if look.set == KEY_SET_LOGIC && !(m.prefs.system is .Mac) { " Logic is for a Mac only: read Ctrl for its Command and Alt for its Option." } else if m.prefs.system is .Mac { " Ctrl is Command and Alt is Option." } else { "" }
+    let count = if changes == 0 { "No keys change." } else if changes == 1 { "The keys of 1 command change." } else { "The keys of $changes commands change." }
+    write(mut v, "$count$mac_words", KEY_SET_X, 66.0, w - KEY_SET_X - 14.0, 14.0, TEXT, small)
+    let (now_x, then_x, lost_x) = (KEY_SET_X + 218.0, KEY_SET_X + 304.0, KEY_SET_X + 390.0)
+    write(mut v, "Now", now_x, 86.0, 80.0, 14.0, DIM_TEXT, small)
+    write(mut v, "Then", then_x, 86.0, 80.0, 14.0, DIM_TEXT, small)
+    write(mut v, "Cannot be used", lost_x, 86.0, 88.0, 14.0, DIM_TEXT, small)
+    for i in 0..shown {
+        let ix = look.top + i
+        if ix >= look.rows.len() { break }
+        let y = 104.0 + KEY_SET_ROW_H * i.to_f64()
+        write(mut v, look.rows[ix].name, KEY_SET_X, y, 212.0, 14.0, TEXT, small)
+        write(mut v, key_set_words(look.rows[ix].now), now_x, y, 82.0, 14.0, TEXT, small)
+        write(mut v, key_set_words(look.rows[ix].then), then_x, y, 82.0, 14.0, TEXT, ui.Font.sized(11.0, if look.rows[ix].now != look.rows[ix].then { ui.FACE_BOLD } else { 0 }))
+        write(mut v, look.rows[ix].lost, lost_x, y, 88.0, 14.0, DIM_TEXT, small)
+    }
+    write(mut v, "The browser or the computer keeps the keys in the last column.", KEY_SET_X, h - 100.0, 330.0, 14.0, DIM_TEXT, small)
+    placed(mut v, "turn", w - 148.0, h - 104.0) { mut v => group(mut v, "box") { mut v =>
+        button(mut v, "back", "Earlier", if look.top > 0 { .Plain } else { .Off }, 64.0, 22.0, true, key_set_ask_for(.Turn { down: false }))
+        button(mut v, "on", "Later", if look.top + shown < look.rows.len() { .Plain } else { .Off }, 64.0, 22.0, true, key_set_ask_for(.Turn { down: true }))
+    } }
+    let mine = m.shortcuts.changed.len()
+    if mine > 0 && !from_file { placed(mut v, "keep", KEY_SET_X, h - 72.0) { mut v =>
+        button(mut v, "press", if look.keep { "Keys changed by hand stay" } else { "Keys changed by hand are replaced" }, if look.keep { .On } else { .Plain }, 220.0, 24.0, false, key_set_ask_for(.Keep))
+        v.describe(if look.keep { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Whether the keys that you changed yourself stay as they are")
+    } }
+    placed(mut v, "answer", KEY_SET_X, h - 38.0) { mut v => v.row("row", ui.Box { h: px(24.0), gap: 8.0 }) { mut v =>
+        button(mut v, "take", "Use these keys", .On, 120.0, 24.0, false, key_set_ask_for(.Take))
+        button(mut v, "leave", "Leave it", .Plain, 74.0, 24.0, false, key_set_ask_for(.Cancel))
+    } }
+}
+
+// A file of keys
+
+/// Writes the person's keys as a small text file and returns the number of bytes.
+@export("app_key_file")
+pub fn app_key_file(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let lines: Vec<str> = [KEY_SET_HEAD, key_set_line(s.model.shortcuts.set)]
+    for x in s.model.shortcuts.changed { lines.push("${x.0}\t${x.1}") }
+    let text = std.text.join(lines, "\n")
+    if out.len() >= text.len() { for i in 0..text.len() { out[i] = text.byte(i) } }
+    text.len().to_u32()
+}
+
+/// Shows what such a file would change. False if it is not one.
+@export("app_open_key_file")
+pub fn app_open_key_file(handle: u64, text: [u8]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    if text.len() > 65536 { return false }
+    let all = std.text.from_utf8_slice(text) ?? ""
+    // An editor on Windows may have changed the ends of the lines.
+    let lines = [x.trim_end().clone() for x in all.split("\n")]
+    if lines.is_empty() || lines[0] != KEY_SET_HEAD { return false }
+    let (set, hands) = read_key_changes(s.model, all.replace("\r", ""))
+    s.model.shortcuts.waiting = .None
+    s.model.menu = .Preferences { page: .Keyboard }
+    s.model.shortcuts.look = .Some(KeySetLook { set, file: .Some(hands) })
+    s.model.look_again()
+    s.model.stale = true
+    true
+}

@@ -392,6 +392,7 @@ pub fn Model.set_companion(mut m: Model, state: u32, plugins: u32, text: str) ->
 pub fn Model.set_system(mut m: Model, system: u32) -> bool {
     let kind: System = match system { 0 => .Unknown, 1 => .Windows, 2 => .Mac, 3 => .Linux, _ => return false }
     m.prefs.system = kind
+    m.bind_keys()
     m.stale = true
     true
 }
