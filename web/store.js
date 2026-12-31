@@ -1078,6 +1078,8 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
     }).finally(() => { swaps-- })
   }
 
+  // The version that has the song from before the last restore.
+  let left
   // Save the outgoing project, then replace the bytes and links together.
   async function restore(id, variant = false) {
     if (!writable) return false
@@ -1095,7 +1097,7 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
           next.versions[0].variant = true
           next.activeVariant = target.name
           remove(next, versions, [id], song)
-        } else keep(next, versions, song, current, time, match)
+        } else left = keep(next, versions, song, current, time, match)
         next.staged.clear()
         next.links = target.links
         next.snapshot = variant ? undefined : id
@@ -2088,6 +2090,11 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
       } catch (error) {
         throw Error(explain(error))
       }
+    }),
+    /** The version that leads back to the song as it was before the last `restoreVersion`. */
+    leftVersion: () => enqueue(() => {
+      const { time, name } = history?.versions.find((v) => v.id === left) ?? {}
+      return time && { time, name }
     }),
     restoreVersion: (id) => swap(() => id !== undefined && restore(id)),
     deleteVersion: (id) => enqueue(async () => {

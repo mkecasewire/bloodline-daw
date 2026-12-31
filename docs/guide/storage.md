@@ -147,7 +147,7 @@ Click **Save a copy** in that line.
 - **Temporary files of large exports**: also in the list of all songs. The browser builds a large export in them. They go with a
   later export, an hour or more after they were made. Let a download finish before you remove them.
 
-**Kept for all songs** counts your own sounds and templates, reference songs, and the lists of your folders and albums.
+**Kept for all songs** counts your own sounds and templates, reference songs, the last exports of your songs, and the lists of your folders and albums.
 Delete those where you use them.
 
 Unused files, versions, plugin sound, videos and temporary files ask first, and you cannot undo it. A recording stays as long as one song needs
