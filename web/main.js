@@ -61,6 +61,7 @@ import { trySteps } from './kept-steps.js'
 import { openKeyNames } from './key-names.js'
 import { clicksNote, findClicks, makeClick, withoutClicks } from './click-track.js'
 import { savePack } from './loop-pack.js'
+import { convertApp, createConvertFiles } from './convert-files.js'
 import { createChordSound } from './chord-sound.js'
 import { createGripSound } from './grip-sound.js'
 import { createLayerKeys, layerChains } from './layers.js'
@@ -322,6 +323,7 @@ const EFFECT = {
   saveMidi: 139,
   loopPack: 283,
   clickTrack: 314,
+  convertFiles: 310,
   fitLength: 308,
   saveSheet: 168,
   chooseLyrics: 288,
@@ -698,6 +700,7 @@ const findLoop = createFindLoop({ ui: () => ui, store })
 const takeApart = createNoteTones({ ui: () => ui, store })
 const lendSound = createSampleLend({ ui: () => ui, store })
 const slicing = createSlicing({ ui: () => ui, store })
+const convertFiles = createConvertFiles({ app: convertApp(() => (appFailed ? null : ui)), loadEngine, download })
 const ownTables = createOwnTables({
   ui: () => ui,
   pick: () => new Promise((resolve) => {
@@ -2136,6 +2139,7 @@ function perform(effect, argument) {
       if (argument === 2) return vitalPicker.click()
       midiPicker.accept = argument ? GUITAR_PRO : '.mid,.midi'
       return (argument ? scorePicker : midiPicker).click()
+    case EFFECT.convertFiles: return settle(convertFiles.perform(argument))
     case EFFECT.loopPack:
       return argument < 0 ? packing?.abort() : saveLoopPack()
     case EFFECT.clickTrack:
@@ -5496,6 +5500,7 @@ addEventListener('drop', (event) => {
   // Taken now, because dropped data is gone after the event.
   const entries = [...(event.dataTransfer.items ?? [])].map((item) => item.webkitGetAsEntry?.()).filter(Boolean)
   const files = [...event.dataTransfer.files]
+  if (convertFiles.takes()) return settle(convertFiles.add(event.dataTransfer))
   const kit = folderKits.drop(event.dataTransfer, entries, files, surfacePoint(event))
   if (kit) return void settle(kit)
   if (ownTables.takes(files, surfacePoint(event))) return enqueue(() => ownTables.open(files[0]))

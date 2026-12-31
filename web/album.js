@@ -15,7 +15,8 @@ const BLOCK = 4096
 const pad = n => String(n).padStart(2, '0')
 const stereo = n => [new Float32Array(n), new Float32Array(n)]
 
-function blocksOf(channels) {
+/** Sound in the blocks that the writers take. */
+export function blocksOf(channels) {
   const blocks = []
   for (let i = 0; i < channels[0].length; i += BLOCK) blocks.push(channels.map(side => side.subarray(i, i + BLOCK)))
   return blocks

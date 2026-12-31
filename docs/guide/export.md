@@ -256,6 +256,27 @@ Make a pack for other people, or for a sampler with pads: one ZIP with a WAV fil
 A loop that is too loud for its file is turned down. A loop with a VST3 plugin stays out, and Bloodline
 names it: bounce the clip first to take it along.
 
+## Convert files at once
+
+Turn a pile of sound files into another format without opening them in a song.
+
+1. Open the project menu and choose **Save and send › Convert files…**.
+2. Click **Choose files…** or drop files or a folder on the window. The list shows length, rate, bits, channels and loudness.
+3. Choose the format and what else should change. **Keep** and **As it is** leave the rate and the channels alone.
+   MP3 and AAC files have 44.1 or 48 kHz: with **Keep** every other rate becomes 48 kHz. Opus files always have 48 kHz. The other formats
+   keep rates from 8 to 192 kHz.
+4. Choose where the new files go, then click **Convert**. **Stop** ends the work.
+
+- **Loudness** makes all files equally loud, measured in LUFS as streaming services do. **Peaks to** is a limit that no file passes. A file is
+  only turned up or down, so one with high peaks can stay quieter. The list then says **held by its peaks**.
+- **Cut silence** removes what is quieter than you choose at both ends. **Fades** softens both ends.
+- `{number}` and `{name}` in the file names are filled in for each file. Equal names get a number.
+- **Into a folder…** is there if the browser can write into folders, as Chrome and Edge can. A file that is already in the folder is never replaced.
+- Title, artist, album, year, track number, tempo, key and most cover pictures stay. A loop and its root note stay in WAV and AIFF.
+- Sound with more than two channels becomes stereo.
+
+Your own files are only read, and the open song stays as it is. A file that cannot be read is marked, and the others go on.
+
 ## Take notes to another program
 
 Choose **Export MIDI** in the group for what you want to keep.

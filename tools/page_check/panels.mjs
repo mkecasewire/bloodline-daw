@@ -136,6 +136,8 @@ export const PANELS = [
   panel('AAF export', 'Save as AAF session…'),
   panel('pack of loops', 'Pack of loops to give away…'),
   panel('click for the band', 'Click for the band…'),
+  panel('convert files', 'Convert files…', { recordings: ['Kick.wav', 'Snare.wav'] }),
+  panel('convert files to MP3', 'Convert files…', { click: 'MP3' }),
   panel('undo steps', 'Undo steps…'),
   panel('tidy up', 'Tidy up…'),
   { name: 'tracks of one song', open: [{ recordings: ['Night Kick.wav', 'Night Bass.wav', 'Night Pad L.wav', 'Night Pad R.wav', 'Night Voice.wav'] }, { run: 'new Promise((done) => setTimeout(done, 3000))' }, 'Open files as the tracks of one song…'], after: [] },

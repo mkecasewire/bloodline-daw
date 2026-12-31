@@ -22,6 +22,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 - **See what changed since an earlier version.** Read it track by track, click a line to see its place, and bring one track back with its
   recordings. It also compares your song with a file that a friend sent back. [Compare with an earlier version…](app) Read more in
   [Saving and backups](storage.md).
+- **Convert a pile of files at once.** Give many sound files another format, rate or loudness and cut the silence at their ends, without
+  touching the song. [Convert files…](app) Read more in [Export](export.md).
 - **Build a beat in rounds.** Record the kick, then the snare, then the hats into the same clip while the loop goes round.
   Take back a round or erase a key without stopping. Press **R** on an instrument track and choose **Add to the clip**.
   Read more in [Recording](recording.md).
