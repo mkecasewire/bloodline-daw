@@ -147,7 +147,7 @@ fn Analog.tick(mut a: Analog, notes: Notes, mut v: Values) {
     let course = SYNTH_MOVERS.read(v, seconds)
     for i in 0..a.tones.len() {
         if !notes.slots[i].used { continue }
-        v.enter(SYNTH, notes.slots[i].pitch, notes.ages[i])
+        v.enter(SYNTH, notes.slots[i].pitch, notes.slots[i].hit, notes.ages[i])
         let t = a.tones[i]
         let own = if alone { SYNTH_MOVERS.read(v, seconds) } else { course }
         t.motion.step(own, a.bend, notes.slots[i].held)

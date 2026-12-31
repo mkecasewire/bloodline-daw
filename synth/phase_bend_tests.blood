@@ -35,7 +35,7 @@ test "phase synth has sixteen playable sounds at a similar level" {
     let i = make(PHASEBEND, 48_000.0)
     let ok = true
     for index in 0..catalog.preset_count(PHASEBEND) {
-        let .Some(sound) = catalog.preset(PHASEBEND, index) else { assert false; return }
+        let .Some(sound) = catalog.first_preset(PHASEBEND, index) else { assert false; return }
         for k in 0..sound.values.len() { assert i.set(k.to_u32(), sound.values[k]) }
         for key in [57u32, 60, 64, 69] { assert i.note_on(key, 0.8) }
         let xs = play(mut i, [], 48_000)

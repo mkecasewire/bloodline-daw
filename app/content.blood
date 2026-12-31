@@ -10,6 +10,7 @@ pub fn Model.import_end(mut m: Model, sample: u32, x: f64, y: f64) -> bool {
     if !x.is_finite() || !y.is_finite() { return false }
     m.finish_edit()
     m.cancel_drag()
+    cancel_other_key(mut m)
     let first = m.song.project().clips.is_empty() && m.song.project().cells.is_empty()
     if m.on_grid_area(x, y) {
         if !m.import_in_grid(sample, x, y) { return false }

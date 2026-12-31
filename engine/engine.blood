@@ -519,6 +519,7 @@ priv fn Engine.activate(mut e: Engine) {
         swap_material(mut e.current.plan, mut e.next.plan)
         e.current.plan.whole = true
         keep_levels(mut e.current, e.next.plan)
+        read_hands(mut e.current, e.players)
         read_controls(mut e.current.plan, e.current.late, e.current.done, e.moment(0))
         apply_settings(e.current, mut e.units)
         apply_players(mut e.current, mut e.players, e.samples)
@@ -550,6 +551,7 @@ priv fn Engine.activate(mut e: Engine) {
     std.mem.swap(mut e.current, mut e.next)
     swap_lines(mut e.current, mut e.old)
     if e.current.latency != e.old.latency { e.click_left = 0 }
+    read_hands(mut e.current, e.players)
     read_controls(mut e.current.plan, e.current.late, e.current.done, e.moment(0))
     update_sends(mut e.current, e.old, live, smooth)
     apply_settings(e.current, mut e.units)

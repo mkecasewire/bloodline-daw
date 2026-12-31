@@ -338,6 +338,17 @@ WAV files of tables made for other synths, with 2,048 samples for each wave, com
 The table is kept in the song, in **My sounds** and in backups. **Save as WAV** writes it as a file that other synths can read too.
 The list of tables shows it as **Own table**, so you can go back to it after trying others. A new sound for the Wavetable removes it.
 
+## Open sounds made for Vital
+
+Drop up to 32 `.vital` files, or choose [Import sounds made for Vital…](app). A list shows each sound, what comes in and what is
+left out. **Import** puts one sound on the track where you dropped it, or on a new track. Several get a track each. One undo takes all of it back.
+
+The sounds play on our **Wavetable**, so they come close but are not the same. The two loudest oscillators come in with their
+tuning, unison, one filter, the envelopes, up to three LFOs, six connections, glide and level. Their tables come in as
+own tables, kept in the song, with up to 65 waves each. A table that is not made of drawn waves gets one of ours in its place, and
+the list says so. Effects, a third oscillator and other connections stay behind: add our effects after the instrument
+where you miss them.
+
 ## Let voices sing
 
 Choose **Voices** in the list of kinds. It sings vowels, not words, and needs no recording.
