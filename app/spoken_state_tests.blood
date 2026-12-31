@@ -37,3 +37,29 @@ test "changing the key names the track of each switch, and tells the chosen key"
     r.redraw()
     assert !is_chosen_one(r, "Move $name")
 }
+
+test "a switch is called after what it switches, and its state is told as a state" {
+    for (effect, kind, setting, name) in [
+        ("Compressor", catalog.COMPRESSOR, catalog.COMP_KEY_LISTEN.to_u32(), "Compressor, listen to sidechain")
+        ("Noise remover", catalog.LIVE_CLEAN, catalog.CLEAN_FOLLOW, "Noise remover, follow")
+        ("Room", catalog.ROOM, catalog.ROOM_MATCH, "Room, match level")
+    ] {
+        let r = effects_rig()
+        add_named(mut r, effect)
+        assert switch_of(kind, .Some(setting)) == name
+        let before = is_chosen_one(r, name)
+        press_on(mut r, name, 0)
+        assert is_chosen_one(r, name) != before && spoken_value(r, name) != "On"
+        assert is_chosen_one(r, "$effect on or off")
+        press_on(mut r, "$effect on or off", 0)
+        assert !is_chosen_one(r, "$effect on or off")
+        assert states(r, "On").is_empty() && states(r, "Off").is_empty()
+    }
+}
+
+test "the switches of an effect all have names of their own" {
+    for kind in catalog.EFFECTS {
+        let names = [switch_of(kind, .Some(k)) for k in 0..catalog.param_count(kind) if catalog.param(kind, k) is .Some(p) && p.whole && p.max == 1.0]
+        for k in 0..names.len() { assert names.find_index({ x => x == names[k] }) == .Some(k) }
+    }
+}

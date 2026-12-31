@@ -1,0 +1,88 @@
+/// The tools for sound in the menu of a launcher cell: the same work as for a clip, one step of Undo, and the cell plays on.
+namespace app
+
+priv struct CellSounds { r: Rig, track: u32, clip: u32, cell: u32 }
+
+// The first clip of the rig, with a level line, selected, and a cell with the same, whose menu is open while it plays.
+priv fn cell_sounds() -> CellSounds {
+    let r = Rig.new()
+    let track = r.m.song.project().tracks[0].id
+    let clip = r.m.song.project().clips[0].id
+    assert r.m.song.add_level_point(clip, 0.5, 0.0).is_some() && r.m.song.add_level_point(clip, 2.0, 2.0).is_some()
+    let row = r.m.song.add_row("One") ?? 0
+    let cell = r.m.song.set_cell_clip(row, track, clip) ?? 0
+    assert clip != 0 && cell != 0
+    r.m.picked = [clip]
+    let x = CellSounds { r, track, clip, cell }
+    open_sound_menu(mut x)
+    assert x.r.m.set_playing([track.to_f64(), cell.to_f64(), 0.5, 0.0, 0.0, 0.0])
+    x
+}
+
+priv fn open_sound_menu(mut x: CellSounds) {
+    x.r.m.show_launcher(true)
+    x.r.m.list_grid()
+    x.r.m.launch.grid.cursor = GridPos { row: 0, col: x.r.m.launch.grid.tracks.find_index({ t => t.id == x.track }) ?? 0 }
+    x.r.m.menu = .Cell
+    x.r.redraw()
+}
+
+test "each tool for the sound of a cell asks for what it asks for a clip, and puts it there in one step while the cell plays" {
+    for (label, name) in [("Reverse", "Edit audio: Reverse"), ("Normalise…", "Edit audio: Normalise…"), ("Clean up…", "Clean up the clip…"), ("Correct pitch…", "Correct pitch…")
+        ("Make mono", "Edit audio: Make mono"), ("Swap left and right", "Edit audio: Swap left and right"), ("Remove offset", "Edit audio: Remove offset"), ("Turn upside down…", "Turn upside down…")] {
+        let x = cell_sounds()
+        let made = sample(mut x.r.m, "made", 2.0)
+        x.r.m.menu = .None
+        x.r.m.show_launcher(false)
+        for c in commands(x.r.m) { if c.name == name { let _ = on(mut x.r.m, c.msg.clone(), ui.Cmds.new()) } }
+        let wanted = job_request(x.r.m)
+        assert wanted.contains("\"clip\":${x.clip},") && take_result(mut x.r.m, x.clip, made, 0.0, 2.0)
+        close_tool(mut x.r.m)
+        let c = x.r.m.song.lined(x.clip) ?? { fail NotFound {} }
+        let before = x.r.m.song.save()
+        open_sound_menu(mut x)
+        x.r.press_button(label)
+        assert job_request(x.r.m) == wanted.replace("\"clip\":${x.clip},", "\"clip\":${x.cell},")
+        assert take_result(mut x.r.m, x.cell, made, 0.0, 2.0)
+        close_tool(mut x.r.m)
+        x.r.redraw()
+        let y = x.r.m.song.lined(x.cell) ?? { fail NotFound {} }
+        assert y.sample == made && y.offset == c.offset && y.dur == c.dur && y.line == c.line
+        assert x.r.m.launch.requests.is_empty() && x.r.m.playing(x.track).now == x.cell.to_f64()
+        x.r.key(CTRL, 122.0)
+        assert x.r.m.song.save() == before
+        // The menu of a clip is about the selected clip again.
+        assert x.r.m.tool_cell == 0 && x.r.m.picked == [x.clip]
+    }
+}
+
+test "an effect on a cell keeps its length, and every change of the panel is for the cell" {
+    let x = cell_sounds()
+    x.r.press_button("Effect…")
+    assert x.r.m.menu is .ClipEffect && sent(x.r).room == 0.0 && x.r.m.tool_on_cell()
+    pick_effect(mut x.r, "Delay")
+    assert sent(x.r).kind == catalog.DELAY && job_request(x.r.m).contains("\"clip\":${x.cell},")
+    // An edit of the cell under it ends the work. Afterwards the tools are for clips again.
+    let row = x.r.m.song.project().rows[0].id
+    assert x.r.m.song.set_cell_window(row, x.track, 0.0, 1.0)
+    x.r.redraw()
+    let _ = on(mut x.r.m, .Escape, ui.Cmds.new())
+    assert x.r.m.menu is .None && x.r.m.tool.clip == 0 && x.r.m.tool_cell == 0
+}
+
+test "removing silence shortens a cell in one step, and a cell of notes has none of these tools" {
+    let x = cell_sounds()
+    let before = x.r.m.song.save()
+    x.r.press_button("Remove silence at the ends")
+    assert job_request(x.r.m).contains("\"clip\":${x.cell},") && trim_clip(mut x.r.m, x.cell, 0.5, 1.0)
+    let c = x.r.m.song.lined(x.cell) ?? { fail NotFound {} }
+    assert c.offset == 0.5 && c.dur == 1.0 && !trim_clip(mut x.r.m, x.cell, 0.0, 1.0)
+    x.r.key(CTRL, 122.0)
+    assert x.r.m.song.save() == before
+    let row = x.r.m.song.project().rows[0].id
+    assert x.r.m.song.set_cell_notes(row, x.track, "Notes", 4.0, []).is_some()
+    open_sound_menu(mut x)
+    assert !entries(x.r.m).any({ e => e.group == "Sound" })
+    let _ = on(mut x.r.m, .CellSound { tool: .Edit { edit: .Reverse } }, ui.Cmds.new())
+    assert x.r.m.notice == "Choose a cell with audio first." && job_request(x.r.m) == ""
+}

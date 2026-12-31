@@ -331,7 +331,7 @@ priv fn drummer_inside(mut v: ui.View<Msg>, m: Model) {
             button(mut v, "up", "Parts above", if top == 0 { .Off } else { .Plain }, 84.0, 24.0, false, Msg.Drummer { msg: .Scroll { by: -(shown.to_i64()) } })
             button(mut v, "down", "Parts below", if top + shown >= rows.len() { .Off } else { .Plain }, 84.0, 24.0, false, Msg.Drummer { msg: .Scroll { by: shown.to_i64() } })
         }
-        button(mut v, "close", "Close", .Plain, 54.0, 24.0, false, Msg.Drummer { msg: .Toggle })
+        close_button(mut v, "the drummer", "Close", 54.0, 24.0, Msg.Drummer { msg: .Toggle })
     }
 }
 
