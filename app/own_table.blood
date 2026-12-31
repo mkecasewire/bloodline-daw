@@ -265,10 +265,10 @@ priv fn own_buttons(mut v: ui.View<Msg>, m: Model, x: session.Device, side: u32,
     v.col("own", ui.Box { w: px(w), h: px(h), gap: 4.0 }) { mut v =>
         v.rect("space", ui.Box { h: px(14.0) })
         button(mut v, "make", "Own table…", .Plain, w, 23.0, false, Msg.OwnTable { msg: .Choose { side } })
-        v.describe(0, "Make a table of a recording. You can also drop the file here.")
+        teach(mut v, m, .OwnTable, 0, "Make a table of a recording. You can also drop the file here.")
         let there = own_table_of(m, x.id, side).is_some()
         button(mut v, "save", "Save as WAV", if there { .Plain } else { .Off }, w, 23.0, false, Msg.OwnTable { msg: .Save { side } })
-        v.describe(if there { 0 } else { ui.DISABLED }, if there { "Save the own table of this oscillator" } else { "This oscillator has no own table" })
+        teach(mut v, m, .SaveTable, if there { 0 } else { ui.DISABLED }, if there { "Save the own table of this oscillator" } else { "This oscillator has no own table" })
     }
 }
 

@@ -36,6 +36,8 @@ test.beforeEach(async ({ page }) => {
   await page.goto('/')
   await tap(page, page.getByRole('button', { name: 'Load the demo song' }))
   await expect(page.getByRole('button', { name: 'Mute Drums' })).toBeAttached({ timeout: 40_000 })
+  // The page takes no edits until the demo is whole.
+  await expect(page.locator('#hold[open]')).toHaveCount(0)
   // Wait for the song to be fitted into the window.
   await expect(chords(page)).toHaveCount(6)
 })

@@ -59,6 +59,7 @@ project first, so that one folder is enough.
 | Filter and pitch envelopes in Simpler and Sampler | Attack, decay, sustain and release. A note can open or close the filter and bend in either direction |
 | Drive, a filter that follows note strength or a sine LFO in Hz | The sampled instrument, even with one recording. Drive softens the peaks before filtering. The LFO can move pitch, cutoff and volume |
 | A Sampler with several recordings, or several Simplers in a rack | One instrument with all of them, each on its keys and strengths of the notes, with tuning, level, pan, loop and its crossfade, reverse, one-voice glide, filter and envelopes |
+| A pad of a Drum Rack with several recordings | Up to eight layers, each at the strengths it has in Live. See below |
 | A pad of a Drum Rack with effects of its own | A track in a group, with these effects |
 | More than 16 pads that are played | A second kit in the same group |
 | A Simpler that plays slices | Drum machine with a pad for each slice that is played |
@@ -162,6 +163,18 @@ instead, with every beat within 5 ms of its place. The list after the import say
   than four times faster or slower than its recording somewhere in the song is left out.
 - A bar here holds up to 16 notes. In place of 17/8 the signature before it goes on.
 - A part of a warped clip more than four times faster or slower than its recording is left out.
+
+## Drum pads with several recordings
+
+The strengths of the chains and of the recordings in a Simpler or Sampler become the borders between the
+[layers of the pad](drums.md). Where the recordings fade into each other, **Soft blend** is on for the pad. It reaches up to
+ten steps to each side of a border, even if the fade in Live is longer. A strength that nothing plays in Live stays silent.
+
+- A pad plays one recording at a time. Where Live plays several together, you hear the loudest.
+- With more than eight layers, those with the most strengths stay, and the ones beside them fill the gaps.
+- All layers of a pad share the level, tuning and part of the loudest one.
+
+The list after the import says where this makes a difference and names the first recordings that were left out.
 
 ## Racks
 
