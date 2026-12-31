@@ -119,6 +119,7 @@ pub fn Model.chord_command(mut m: Model, msg: Msg) -> bool {
         .Copy { cut } => {
             m.chords.copied = [session.SongChord { beat: c.beat - first, ..c } for c in mine]
             m.clipboard = .None
+            m.launch.copied = .Nothing
             m.desk.held.clear()
             if cut { let _ = m.song.delete_chords([c.beat for c in mine]) }
         }

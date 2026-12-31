@@ -5,6 +5,7 @@
 #define G_DISABLE_CAST_CHECKS
 #include "system.h"
 #include "../companion.h"
+#include "../driver.h"
 #include <gdk/gdkx.h>
 #include <gio/gdesktopappinfo.h>
 #include <glib-unix.h>
@@ -55,7 +56,7 @@ static struct Toolkit {
 	}
 } gtk;
 
-static GtkWidget *window, *message, *code, *sets, *folders;
+static GtkWidget *window, *message, *code, *sets, *inputs, *folders;
 /** The question that is open, or the window. */
 static GtkWidget* front;
 static bool code_shown;
@@ -188,6 +189,7 @@ void show_status (const Shown& now) {
 	}
 	showing = true;
 	gtk.gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (sets), now.sets);
+	gtk.gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (inputs), now.inputs);
 	showing = false;
 	gtk.gtk_widget_set_sensitive (folders, now.folders);
 }
@@ -195,6 +197,11 @@ void show_status (const Shown& now) {
 static void on_sets () {
 	if (showing) return;
 	answer_sets (gtk.gtk_toggle_button_get_active (GTK_TOGGLE_BUTTON (sets)));
+	refresh ();
+}
+static void on_inputs () {
+	if (showing) return;
+	answer_inputs (gtk.gtk_toggle_button_get_active (GTK_TOGGLE_BUTTON (inputs)));
 	refresh ();
 }
 static void on_forget () {
@@ -228,9 +235,11 @@ static void make_window () {
 	gtk.gtk_label_set_yalign (GTK_LABEL (message), 0);
 
 	sets = gtk.gtk_check_button_new_with_mnemonic ("_Let Bloodline find Ableton Live sets on all drives");
+	inputs = gtk.gtk_check_button_new_with_mnemonic ("Let Bloodline _hear the inputs of sound drivers");
 	auto* forget = gtk.gtk_button_new_with_mnemonic ("_Disconnect all pages\u2026");
 	folders = gtk.gtk_button_new_with_mnemonic ("_Forget sound folders\u2026");
 	connect (sets, "clicked", G_CALLBACK (on_sets));
+	connect (inputs, "clicked", G_CALLBACK (on_inputs));
 	connect (forget, "clicked", G_CALLBACK (on_forget));
 	connect (folders, "clicked", G_CALLBACK (on_folders));
 
@@ -238,7 +247,7 @@ static void make_window () {
 	for (auto* button : {forget, folders}) gtk.gtk_box_pack_start (GTK_BOX (row), button, TRUE, TRUE, 0);
 	auto* all = gtk.gtk_box_new (GTK_ORIENTATION_VERTICAL, 10);
 	gtk.gtk_container_set_border_width (GTK_CONTAINER (all), 20);
-	for (auto* part : {message, code, sets, row}) gtk.gtk_box_pack_start (GTK_BOX (all), part, FALSE, FALSE, 0);
+	for (auto* part : {message, code, sets, inputs, row}) if (part != inputs || HAS_DRIVERS) gtk.gtk_box_pack_start (GTK_BOX (all), part, FALSE, FALSE, 0);
 	gtk.gtk_container_add (GTK_CONTAINER (window), all);
 }
 
