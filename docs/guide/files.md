@@ -150,10 +150,27 @@ the song, and lyrics go to the notes beside the song. Other controllers do not
 carry over. Files in the MPE form, where each note bends on its own, come in as one part with the bends on their notes, and
 tracks with such notes are exported that way. A song holds up to 200,000 notes.
 
-If you use a SoundFont (`.sf2`), its panel opens after the import. Choose the file if it is not
+If you use a SoundFont (`.sf2` or `.sf3`), its panel opens after the import. Choose the file if it is not
 open, then **Use it for all parts of your MIDI file**. You can also do that later: [open the
 file](soundfonts.md) and the same line is on top of its sounds.
 Check the status line for anything left out.
+
+## Import sheet music
+
+MuseScore, Sibelius, Finale and Dorico save MusicXML. Choose **Import › Import sheet music…**, or drop a `.musicxml`,
+`.mxl` or `.xml` file on the arrangement. A preview shows the parts, the bars and the tempo, and what is left out. Then
+click **Import**, or **Cancel** to leave the song as it is.
+
+- Each part gets its own track, with its name and the instrument of ours that suits it. Drum parts play the drum machine.
+- Repeats, endings and jumps such as D.C. al Fine are played out. After a jump, repeats are played once.
+- Ties, triplets and grace notes keep their time, and instruments such as a clarinet sound at the pitch you hear. Marks such as
+  **p** and **ff** set how loud the notes are. Pedal marks hold the notes.
+- A pickup bar takes the end of the first bar, so that the bars after it are where the song has its bar lines.
+- A song without clips takes over the tempo, the time signature and the key. Rehearsal marks become named parts of the song, and
+  lyrics go to the notes beside the song.
+
+Chord symbols, crescendos, trills, arpeggios, fermatas and written words such as "rit." are not played. The preview and the
+status line count them. A file can be up to 32 MB, and 20,000 bars with its repeats.
 
 ## Import from Ableton Live
 
@@ -175,11 +192,21 @@ Import makes a new song. The one you have open stays in **Songs…** in the proj
    leave their clips out. If a file cannot be read, the preview returns so you can
    replace it or choose to skip it.
 
-Folders become groups. A folder’s own clips go on a separate track in that group.
-Bloodline uses the chosen take, the initial tempo and the closest track colours.
-It trims overlapping clips and clips that run past the end of a recording.
-Playback rate, pitch changes, effects, MIDI and automation do not transfer.
-Render those parts to audio in REAPER first if you need their exact sound.
+What comes along:
+
+- Audio items with their name, volume, pan, fades, loops, playback rate and pitch, also when they play backwards or
+  only a part of a file. Where two items overlap at their ends, they cross over.
+- MIDI items with their notes, bend, modulation, pressure and pedal. They play on the plugin of the track. Without
+  one, a track with drums gets the drum machine and any other the Synth.
+- The tempo and its changes, time signatures such as 3/4 or 7/8, markers and regions.
+- Folders as groups, colours, volume, pan and mute with their automation, sends, and tracks that receive them.
+- VST3 plugins with their settings and automation, if you have the plugins. ReaEQ, ReaComp and the JS effect
+  **delay/delay** become our closest effects.
+
+What stays behind is in the list before you import, and later under **What the import changed…** in the project menu.
+The main things are effects and envelopes of single items, stretch markers, automation items, the settings of VST2
+plugins, and REAPER’s other effects such as ReaDelay. Only the chosen take and the lanes that
+play come in. Render those parts to audio in REAPER first if you need their exact sound.
 
 Projects can be up to 32 MiB. Use a regular, unencrypted ZIP with stored or
 deflated files and up to 512 MiB of expanded contents. For a larger collection,
@@ -189,4 +216,4 @@ choose the project and then its audio folder.
 
 Choose **Import DAWproject…** in the project menu, or drop a `.dawproject` file (or a folder containing one) on the window. Bloodline opens a preview showing the tracks, clips, length, markers, audio status, and anything left out. Choose **Import** to open it as a new song.
 
-Audio is read one file at a time so large projects stay within memory. Damaged files are refused without changing the open song.
+Audio is read one file at a time so large projects stay within memory. Damaged files are refused without changing the open song. To save a song as `.dawproject` with instrument, frozen, and stretched audio, see [Export](export.md).

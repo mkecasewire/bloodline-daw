@@ -7,14 +7,15 @@ priv const MAX_DEPTH: u64 = 16
 priv const MAX_DEFINES: u64 = 10_000
 priv const MAX_PATH: u64 = 1024
 priv const MAX_CONDITIONS: u64 = 64
+priv const MAX_BENDS: u64 = 1000
 
 /// How a zone depends on a controller of the file. The numbers of sliders are not known before the end of the text.
 @derive(Copy)
 priv struct Condition { controller: u64, kind: GateKind = .Within, low: f64 = 0.0, high: f64 = 127.0 }
 
-/// A controller that moves a setting.
+/// A controller that moves a setting, along a curve with the number of the file. A curve without an amount moves nothing.
 @derive(Copy)
-priv struct Move { controller: u64, target: Target, lfo: u8, amount: f64 }
+priv struct Move { controller: u64, target: Target, lfo: u8, amount: Option<f64> = .None, curve: u64 = 0 }
 
 /// The settings of one header. A lower header starts as a copy of the one above it.
 priv struct Level {
@@ -33,6 +34,10 @@ priv struct Level {
     /// What it needs that is not known here.
     unknown: str = ""
     conditions: Vec<Condition> = []
+    /// The controller that starts it instead of a key.
+    turned: Option<Condition> = .None
+    /// The crossfades with controllers are straight lines.
+    line: bool = false
     moves: Vec<Move> = []
     /// The names of the LFOs in the zone: their number, or 1000 and more for the three of the first version.
     lfos: Vec<u64> = []
@@ -45,10 +50,13 @@ priv struct Level {
 }
 
 /// A finished zone whose recording has no number yet.
-priv struct Pending { zone: Zone, path: str, conditions: Vec<Condition>, moves: Vec<Move> }
+priv struct Pending { zone: Zone, path: str, conditions: Vec<Condition>, turned: Option<Condition>, moves: Vec<Move> }
+
+/// The points of a curve that the file gives.
+priv struct Bend { number: Option<u64> = .None, points: [Option<f64>; 128] = [.None; 128] }
 
 @derive(Copy, Eq)
-priv enum Header { Control, Global, Master, Group, Zone, Other }
+priv enum Header { Control, Global, Master, Group, Zone, Curve, Other }
 
 priv struct Sfz {
     left_out: Tally = Tally {}
@@ -68,13 +76,14 @@ priv struct Sfz {
     /// The names of controllers.
     labels: Map<u64, str> = Map.new<u64, str>()
     controllers: [f64; 128] = [0.0; 128]
+    bends: Vec<Bend> = []
     /// Files being read, to find circles.
     open: Vec<str> = []
 }
 
 /// Reads an SFZ instrument. `include` returns the file at a path below the instrument's folder, or `None`.
 ///
-/// Zones that need something unknown, such as the pedal, are left out, because they would otherwise sound with every note.
+/// Zones that need something unknown, such as the key before, are left out, because they would otherwise sound with every note.
 pub fn read_sfz(text: [u8], include: |str| -> Option<Vec<u8>>) -> Result<Loaded, Error> { try load_sfz("", text, include) }
 
 /// Reads an SFZ file that lies in `folder` of a larger one. All paths then count from the larger one, and `..` may go up
@@ -91,13 +100,14 @@ priv fn load_sfz(home: str, text: [u8], include: |str| -> Option<Vec<u8>>) -> Lo
     r.finish_zone()?
 
     let (sources, sliders) = r.sliders()
+    let (curves, places) = r.curves()
     r.styles.sort_by { a, b => a.key.cmp(b.key) }
     let style = if r.default_switch is .Some(k) { r.styles.find_index({ x => x.key.to_i64() == k }) ?? 0 } else { 0 }
-    let instrument = Instrument { choices: Choices { whole: true, styles: r.styles.clone(), style, sliders } }
+    let instrument = Instrument { choices: Choices { whole: true, styles: r.styles.clone(), style, sliders, curves } }
     let numbers = Map.new<str, u64>()
     for p in std.mem.replace(mut r.pending, []) {
         let zone = p.zone.clone()
-        if !r.connect(mut zone, p, sources) { r.left_out.add("zone for a controller"); continue }
+        if !r.connect(mut zone, p, sources, places) { r.left_out.add("zone for a controller"); continue }
         let n = numbers.lookup(p.path) ?? instrument.recordings.len()
         if n == instrument.recordings.len() {
             numbers.insert(p.path.clone(), n)
@@ -110,7 +120,6 @@ priv fn load_sfz(home: str, text: [u8], include: |str| -> Option<Vec<u8>>) -> Lo
     Loaded { instrument: move instrument, left_out: r.left_out.list() }
 }
 
-/// The sustain pedal lengthens notes before they get here, so that it can not be followed.
 priv const PEDAL: u64 = 64
 priv const WHEEL: u64 = 1
 
@@ -120,26 +129,80 @@ priv fn Sfz.sliders(r: Sfz) -> ([Option<u8>; 128], Vec<Slider>) {
     let used = [false; 128]
     for p in r.pending {
         for c in p.conditions { used[c.controller] = true }
-        for m in p.moves { used[m.controller] = true }
+        for m in p.moves { if m.amount.is_some() { used[m.controller] = true } }
+        if p.turned is .Some(c) { used[c.controller] = true }
     }
     let sources: [Option<u8>; 128] = [.None; 128]
     let sliders: Vec<Slider> = []
     for named in [true, false] {
         for n in 0..128u64 {
-            if !used[n] || n == PEDAL || r.labels.contains(n) != named { continue }
+            if !used[n] || r.labels.contains(n) != named { continue }
             // A wheel that rests at the bottom needs no slider.
             if n == WHEEL && r.controllers[n] == 0.0 { sources[n] = .Some(0); continue }
             if sliders.len() == MAX_SLIDERS { continue }
-            let name = if named { r.labels.lookup(n) ?? "" } else if n == WHEEL { "Modulation" } else { "Controller $n" }
-            sliders.push(Slider { name, start: r.controllers[n] / 127.0, wheel: n == WHEEL })
+            let name = if named { r.labels.lookup(n) ?? "" } else if n == WHEEL { "Modulation" } else if n == PEDAL { "Sustain pedal" } else { "Controller $n" }
+            sliders.push(Slider { name, start: r.controllers[n] / 127.0, wheel: n == WHEEL, pedal: n == PEDAL })
             sources[n] = .Some(sliders.len().to_u8())
         }
     }
     (sources, sliders)
 }
 
+// The most curves in the settings of a file.
+priv const MAX_NUMBER: u64 = 254
+
+/// The curves that zones follow, and the place of each number among them, counted from 1. 0 is a straight line.
+priv fn Sfz.curves(mut r: Sfz) -> (Vec<Vec<f64>>, [u8; 255]) {
+    let curves: Vec<Vec<f64>> = []
+    let places: [u8; 255] = [0; 255]
+    let looked = [false; 255]
+    for p in r.pending {
+        for m in p.moves {
+            if m.amount.is_none() || m.curve == 0 || looked[m.curve] { continue }
+            looked[m.curve] = true
+            let .Some(c) = r.curve(m.curve) else { r.left_out.add("unknown curve"); continue }
+            if curves.len() == MAX_CURVES { r.left_out.add("curve"); continue }
+            curves.push(c)
+            places[m.curve] = curves.len().to_u8()
+        }
+    }
+    (curves, places)
+}
+
+/// Those up to 6 are always there: two sides, falling, both, the square, and the two of a crossfade with equal power.
+priv fn Sfz.curve(r: Sfz, number: u64) -> Option<Vec<f64>> {
+    let out: Vec<f64> = Vec.filled(128, 0.0)
+    if number <= 6 {
+        for i in 0..128u64 {
+            let x = i.to_f64() / 127.0
+            out[i] = match number { 1 => 2.0 * x - 1.0, 2 => 1.0 - x, 3 => 1.0 - 2.0 * x, 4 => x * x, 5 => std.f64.sqrt(x), 6 => std.f64.sqrt(1.0 - x), _ => x }
+        }
+        return .Some(out)
+    }
+    // The last one with a number counts.
+    let found: Option<u64> = .None
+    for i in 0..r.bends.len() { if r.bends[i].number == .Some(number) { found = .Some(i) } }
+    let .Some(k) = found else { return .None }
+    let points = r.bends[k].points
+    out[0] = points[0] ?? 0.0
+    let from: u64 = 0
+    for i in 1..128u64 {
+        if points[i].is_none() && i < 127 { continue }
+        let to = points[i] ?? 1.0
+        for j in from + 1..i + 1 { out[j] = out[from] + (to - out[from]) * (j - from).to_f64() / (i - from).to_f64() }
+        from = i
+    }
+    .Some(out)
+}
+
 /// Gives a zone its controllers. False if one that stays put keeps it silent.
-priv fn Sfz.connect(mut r: Sfz, mut z: Zone, p: Pending, sources: [Option<u8>; 128]) -> bool {
+priv fn Sfz.connect(mut r: Sfz, mut z: Zone, p: Pending, sources: [Option<u8>; 128], curves: [u8; 255]) -> bool {
+    if p.turned is .Some(c) {
+        // One that stays put never gets there.
+        let .Some(source) = sources[c.controller] else { return false }
+        z.trigger = .Control
+        z.turned = Gate { source, low: limit(c.low, 0.0, 127.0), high: limit(c.high, 0.0, 127.0) }
+    }
     for c in p.conditions {
         if sources[c.controller] is .Some(source) && z.gates.len() < MAX_ROUTES {
             z.gates.push(Gate { source, kind: c.kind, low: limit(c.low, 0.0, 127.0), high: limit(c.high, 0.0, 127.0) })
@@ -151,8 +214,9 @@ priv fn Sfz.connect(mut r: Sfz, mut z: Zone, p: Pending, sources: [Option<u8>; 1
         z.gain *= level
     }
     for m in p.moves {
+        let .Some(amount) = m.amount else { continue }
         if sources[m.controller] is .Some(source) && z.routes.len() < MAX_ROUTES {
-            z.routes.push(Route { source, target: m.target, lfo: m.lfo, amount: m.amount })
+            z.routes.push(Route { source, target: m.target, lfo: m.lfo, amount, curve: curves[m.curve] })
         } else { r.left_out.add("controller N") }
     }
     // An LFO that nothing hears only costs time.
@@ -379,9 +443,14 @@ priv fn Sfz.start(mut r: Sfz, name: str) fails { Error } {
         "master" => .Master
         "group" => .Group
         "region" => .Zone
+        "curve" => .Curve
         _ => .Other
     }
     if r.header == .Other { r.left_out.add("<$name>") }
+    if r.header == .Curve {
+        if r.bends.len() == MAX_BENDS { fail .Limit }
+        r.bends.push(Bend {})
+    }
     let .Some(first) = level_of(r.header) else { return }
     let base = if first == 0 { Level {} } else { r.levels[first - 1].clone() }
     for i in first..4 { r.levels[i] = base.clone() }
@@ -396,6 +465,8 @@ priv fn Sfz.setting(mut r: Sfz, name: str, value: str) {
     let used = false
     if r.header == .Control {
         used = r.control(name, value)
+    } else if r.header == .Curve {
+        used = r.bends[r.bends.len() - 1].set(name, value)
     } else if name == "sw_default" {
         r.default_switch = r.key(value)
         used = r.default_switch.is_some()
@@ -404,6 +475,19 @@ priv fn Sfz.setting(mut r: Sfz, name: str, value: str) {
         for i in first..4 { used = r.levels[i].set(name, value, key) }
     }
     if !used { r.left_out.add(name) }
+}
+
+priv fn Bend.set(mut b: Bend, name: str, value: str) -> bool {
+    let .Some(x) = number(value) else { return false }
+    if name == "curve_index" {
+        // Those below 7 cannot be replaced.
+        if x < 7.0 || x > MAX_NUMBER.to_f64() { return false }
+        b.number = .Some(x.to_u64())
+        return true
+    }
+    let .Some(n) = controller(name, "v") else { return false }
+    b.points[n] = .Some(limit(x, -100.0, 100.0))
+    true
 }
 
 priv fn Sfz.control(mut r: Sfz, name: str, value: str) -> bool {
@@ -466,7 +550,8 @@ priv fn Level.set(mut l: Level, name: str, value: str, key: Option<i64>) -> bool
         }
         // The keys that choose a style are those the zones name.
         "sw_lokey" | "sw_hikey" => return key.is_some()
-        "lokey" | "hikey" | "key" | "pitch_keycenter" | "sw_last" | "sw_lolast" | "sw_hilast" | "sw_down" | "fil_keycenter" => {
+        "lokey" | "hikey" | "key" | "pitch_keycenter" | "sw_last" | "sw_lolast" | "sw_hilast" | "sw_down" | "fil_keycenter"
+        | "xfin_lokey" | "xfin_hikey" | "xfout_lokey" | "xfout_hikey" => {
             let .Some(k) = key else { return false }
             if name == "lokey" || name == "key" { l.key_low = k }
             if name == "hikey" || name == "key" { l.key_high = k }
@@ -475,6 +560,7 @@ priv fn Level.set(mut l: Level, name: str, value: str, key: Option<i64>) -> bool
             if name == "sw_lolast" { l.last_switch = .Some((k, if l.last_switch is .Some(old) { old.1 } else { 127 })) }
             if name == "sw_hilast" { l.last_switch = .Some((if l.last_switch is .Some(old) { old.0 } else { 0 }, k)) }
             if name == "sw_down" { l.held_key = .Some(k) }
+            if name.starts_with("xf") { l.zone.key_fade = .Some(faded(l.zone.key_fade, name, limit(k.to_f64(), 0.0, 127.0))) }
             if name == "fil_keycenter" { l.filter.key_center = limit(k.to_f64(), 0.0, 127.0) }
             return true
         }
@@ -501,10 +587,19 @@ priv fn Level.set(mut l: Level, name: str, value: str, key: Option<i64>) -> bool
         }
         // Without these it would sound with every note.
         "sw_previous" => { l.unknown = name.clone(); return true }
+        "xf_velcurve" | "xf_keycurve" | "xf_cccurve" => {
+            if value != "gain" && value != "power" { return false }
+            let linear = value == "gain"
+            if name == "xf_velcurve" { l.zone.velocity_fade = .Some(Crossfade { linear, ..l.zone.velocity_fade ?? Crossfade {} }) }
+            if name == "xf_keycurve" { l.zone.key_fade = .Some(Crossfade { linear, ..l.zone.key_fade ?? Crossfade {} }) }
+            if name == "xf_cccurve" { l.line = linear }
+            return true
+        }
         "fil_type" => {
-            let kinds: [(str, FilterKind); 10] = [
+            let kinds: [(str, FilterKind); 16] = [
                 ("lpf_1p", .Low1), ("lpf_2p", .Low2), ("lpf_4p", .Low4), ("lpf_6p", .Low6), ("hpf_1p", .High1)
                 ("hpf_2p", .High2), ("hpf_4p", .High4), ("hpf_6p", .High6), ("bpf_2p", .Band2), ("brf_2p", .Notch2)
+                ("bpf_1p", .Band1), ("brf_1p", .Notch1), ("apf_1p", .All1), ("comb", .Comb), ("lsh", .LowShelf), ("hsh", .HighShelf)
             ]
             let found = kinds.find_index({ k => k.0 == value })
             l.known_filter = found.is_some()
@@ -520,18 +615,32 @@ priv fn Level.set(mut l: Level, name: str, value: str, key: Option<i64>) -> bool
     if controller(name, "xfin_hicc") is .Some(n) { return l.fade(n, .FadeIn, x, false) }
     if controller(name, "xfout_locc") is .Some(n) { return l.fade(n, .FadeOut, x, true) }
     if controller(name, "xfout_hicc") is .Some(n) { return l.fade(n, .FadeOut, x, false) }
-    if name.starts_with("on_locc") || name.starts_with("on_hicc") {
-        l.unknown = "trigger other than a key"
+    for (prefix, low) in [("on_locc", true), ("on_hicc", false)] {
+        let .Some(n) = controller(name, prefix) else { continue }
+        // -1 is no controller.
+        if x < 0.0 { l.turned = .None; return true }
+        let old = l.turned ?? Condition { controller: n }
+        if old.controller != n { return false }
+        l.turned = .Some(if low { Condition { low: x, ..old } } else { Condition { high: x, ..old } })
         return true
+    }
+    if name.starts_with("on_") { return false }
+    let bend = name.rfind("_curvecc") catch { NotFound => 0 }
+    if bend > 0 {
+        if controller(name[bend..], "_curvecc") is .Some(n) && x >= 0.0 && x <= MAX_NUMBER.to_f64() { return l.moved(name[0..bend], n, .None, x.to_u64()) }
+        return false
     }
     for end in ["_oncc", "_cc", "cc"] {
         let at = name.rfind(end) catch { NotFound => continue }
         let .Some(n) = controller(name[at..], end) else { continue }
-        return l.moved(name[0..at], n, x)
+        return l.moved(name[0..at], n, .Some(x), 0)
     }
     match name {
         "lovel" => { l.zone.velocity_low = limit(x, 0.0, 127.0).to_u8() }
         "hivel" => { l.zone.velocity_high = limit(x, 0.0, 127.0).to_u8() }
+        "xfin_lovel" | "xfin_hivel" | "xfout_lovel" | "xfout_hivel" => {
+            l.zone.velocity_fade = .Some(faded(l.zone.velocity_fade, name, limit(x, 0.0, 127.0)))
+        }
         "lorand" => { l.zone.random_low = x }
         "hirand" => { l.zone.random_high = x }
         "seq_length" => { l.zone.round_length = limit(x, 1.0, 1000.0).to_u64() }
@@ -557,6 +666,7 @@ priv fn Level.set(mut l: Level, name: str, value: str, key: Option<i64>) -> bool
         "amp_veltrack" => { l.zone.velocity_depth = limit(x, -100.0, 100.0) / 100.0 }
         "cutoff" => { l.cutoff = .Some(limit(x, 1.0, 100000.0)) }
         "resonance" => { l.filter.resonance = limit(x, 0.0, 96.0) }
+        "fil_gain" => { l.filter.gain = limit(x, -96.0, 96.0) }
         "fil_keytrack" => { l.filter.key_track = limit(x, -1200.0, 1200.0) }
         "fil_veltrack" => { l.filter.velocity = limit(x, -9600.0, 9600.0) }
         "pitcheg_depth" => { l.zone.pitch_depth = limit(x, -12000.0, 12000.0) }
@@ -573,6 +683,14 @@ priv fn Level.set(mut l: Level, name: str, value: str, key: Option<i64>) -> bool
         }
     }
     true
+}
+
+// A crossfade with one of its ends elsewhere.
+priv fn faded(old: Option<Crossfade>, name: str, x: f64) -> Crossfade {
+    let c = old ?? Crossfade {}
+    if name.starts_with("xfin_lo") { c.in_low = x } else if name.starts_with("xfin_hi") { c.in_high = x }
+        else if name.starts_with("xfout_lo") { c.out_low = x } else { c.out_high = x }
+    c
 }
 
 priv fn Envelope.set(mut e: Envelope, name: str, x: f64) -> bool {
@@ -631,10 +749,10 @@ priv fn Level.lfo(mut l: Level, id: u64, part: str, x: f64) -> bool {
     true
 }
 
-/// A setting that a controller moves, such as `volume_oncc7`.
-priv fn Level.moved(mut l: Level, name: str, controller: u64, x: f64) -> bool {
+/// A setting that a controller moves, such as `volume_oncc7`, or without an amount the curve of one.
+priv fn Level.moved(mut l: Level, name: str, controller: u64, by: Option<f64>, curve: u64) -> bool {
     let lfo: u8 = 0
-    let amount = limit(x, -9600.0, 9600.0)
+    let amount = limit(by ?? 0.0, -9600.0, 9600.0)
     let target: Target = match name {
         "tune" | "pitch" => .Pitch
         "volume" | "gain" => .Volume
@@ -652,8 +770,11 @@ priv fn Level.moved(mut l: Level, name: str, controller: u64, x: f64) -> bool {
             found
         }
     }
-    let new = Move { controller, target, lfo, amount }
-    if l.moves.find_index({ m => m.controller == controller && m.target == target && m.lfo == lfo }) is .Some(i) { l.moves[i] = new; return true }
+    let new = Move { controller, target, lfo, curve, amount: if by.is_some() { .Some(amount) } else { .None } }
+    if l.moves.find_index({ m => m.controller == controller && m.target == target && m.lfo == lfo }) is .Some(i) {
+        l.moves[i] = if by.is_some() { Move { curve: l.moves[i].curve, ..new } } else { Move { amount: l.moves[i].amount, ..new } }
+        return true
+    }
     if l.moves.len() == MAX_ROUTES { return false }
     l.moves.push(new)
     true
@@ -687,6 +808,9 @@ priv fn Sfz.finish_zone(mut r: Sfz) fails { Error } {
     let low = std.num.max(0, l.key_low)
     let high = std.num.min(127, l.key_high)
     let place = l.round_place - 1
+    // A controller plays it on the keys -1 to -1 too.
+    let turned: Option<Condition> = if z.trigger == .Release { .None } else { l.turned }
+    if turned.is_some() { low = 0; high = 127 }
     if low > high || z.velocity_low > z.velocity_high || place >= z.round_length || z.random_low >= z.random_high {
         r.left_out.add("zone that never plays")
         return
@@ -701,7 +825,7 @@ priv fn Sfz.finish_zone(mut r: Sfz) fails { Error } {
     z.gain = from_db(limit(db, -144.0, 48.0)) * l.amplitude / 100.0
     if l.known_filter && l.cutoff is .Some(cutoff) { z.filter = .Some(Filter { cutoff, ..l.filter }) }
     // Nobody would let go of a loop.
-    if z.trigger == .Release { z.loop_kind = .OneShot }
+    if z.trigger == .Release || turned.is_some() { z.loop_kind = .OneShot }
     if l.held_key is .Some(k) {
         if k < 0 || k > 127 { r.left_out.add("zone that never plays"); return }
         z.held_key = .Some(k.to_u8())
@@ -714,5 +838,7 @@ priv fn Sfz.finish_zone(mut r: Sfz) fails { Error } {
             if r.styles[i].name.is_empty() { r.styles[i].name = l.switch_label.clone() }
         } else { r.styles.push(Style { key: first, name: l.switch_label.clone() }) }
     }
-    r.pending.push(Pending { zone: move z, path: move path, conditions: l.conditions.clone(), moves: l.moves.clone() })
+    let conditions = l.conditions.clone()
+    if l.line { for c in mut conditions { if c.kind != .Within { c.kind = if c.kind == .FadeIn { .LineIn } else { .LineOut } } } }
+    r.pending.push(Pending { zone: move z, path: move path, conditions, turned, moves: l.moves.clone() })
 }

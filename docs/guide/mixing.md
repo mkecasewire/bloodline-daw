@@ -30,6 +30,12 @@ strip to reset the peaks of all, and play the passage again.
 You can change levels while listening. To keep those moves, click **Write** at the top of
 the mixer, or draw them in a lane. See [Automation](automation.md).
 
+Select several tracks with **Shift-click**, **Ctrl-click**, or **Shift+Left** and **Shift+Right** in the mixer.
+Dragging a volume, pan, send or header moves all of them together, keeping their distances even if one hits an end.
+A slider that starts at silence moves only those that are silent too. Dragged headers end up side by side.
+Hold **Alt** to move one alone. Press **R** to arm all chosen tracks that have a free input. Choose
+**Send and delay › Even spread** (or search **Even spread**) to fan their pans from left to right.
+
 ## See more of the mixer
 
 - **Narrow** at the top makes all strips narrow, so that about 40 fit on a wide screen. To change just one, click

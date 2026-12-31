@@ -56,6 +56,7 @@ const songs = [
     lanes: [{ target: 900, param: 3, points: [{ beat: 0, value: 0 }, { beat: 1, value: 100 }] }],
   }] },
   { name: 'Seek', live: true, seek: 0.5 },
+  { name: 'Recorded instrument', seconds: 0.5, instrument: true },
   { name: 'New plan', live: true, edit: { gain: 0.2 } },
   // Kind 25: a fifth below that slides up an octave, a second voice and doubles, beside a dry track.
   { name: 'Pitch and harmony', live: true, project: { next_id: 1000 }, tracks: [{
@@ -147,6 +148,16 @@ function audio(song, rate) {
   return song.stereo ? [tone(173), tone(311)] : [tone(173)]
 }
 
+// An SFZ instrument as songs saved it with 13 settings: two loudnesses with a filter, an LFO, a slider and the pitch envelope.
+function instrument(id, sample) {
+  const zone = (soft, loud, cutoff) => [
+    0, 0, 127, soft, loud, 60, 0, 100, 0, 0, 2, 0.05, 0.4, 1, 0, 1, 2, 0, 0.01, 0, 0.1, 0.5, 0.2, 0, 0, 1, 0, 0, 1, cutoff, 6, 1200, 0, 0.1, 0, 0, 1, 0,
+    -1, 7, 8, 300, 12, 0.2, 20, 6, 24, 40, 100, 1, 101, 4, 103, 2400, ...Array(22).fill(0),
+  ]
+  const settings = [0, 1, 1, 0.5, 0, 0.3, ...Array(7).fill(0)]
+  return { id, kind: 110, on: true, samples: [sample], params: [...settings, ...zone(0, 63, 900), ...zone(64, 127, 2500)] }
+}
+
 function arrange(project, song) {
   if (song.demo) {
     // Four bars where all four voices play. The full demo would exceed ten seconds.
@@ -206,6 +217,13 @@ function prepare({ app, engine, wasm }, song) {
     const saved = JSON.parse(new TextDecoder().decode(bytes))
     arrange(saved.project, song)
     if (song.notes) saved.notes = song.notes
+    if (song.instrument) {
+      const { project } = saved, [track] = project.tracks, [clip] = project.clips
+      track.instrument = instrument(project.next_id++, clip.sample)
+      // Start, length, key, velocity and mute of each note.
+      saved.notes = [{ id: 900, notes: [[0, 1, 60, 0.3, 0], [0.5, 1, 72, 0.9, 0], [1, 0.5, 48, 0.6, 0]].flat() }]
+      Object.assign(clip, { sample: 900, dur: 2, tempo: 60 })
+    }
     const plan = load(saved)
     let edit
     if (song.edit) {
