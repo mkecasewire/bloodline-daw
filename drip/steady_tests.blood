@@ -164,3 +164,36 @@ test "a driven Drip Synth sound makes no thump, and a note struck again does not
     let _ = i.press(48, 48.0, 0.8, false)
     assert i.voices() == 1 && i.e.voices[0].pan == pan
 }
+
+test "a prepared Drip Synth sound makes no wave table while it plays, and sounds the same" {
+    for sound in [655u32, 680, 700] {
+        let first = steady_open(sound, true)
+        let ready = steady_open(sound, true)
+        ready.prepare()
+        let made = ready.e.tables.made
+        for i in [36u32, 44, 52, 60, 68, 76] { assert first.press(i, i.to_f64(), 0.8, false) && ready.press(i, i.to_f64(), 0.8, false) }
+        let a = steady_run(mut first, 9600, 128)
+        assert steady_peak(a) > 0.01 && a == steady_run(mut ready, 9600, 128)
+        assert made >= 12 && ready.e.tables.made == made
+    }
+}
+
+test "after a change of the sound Drip Synth makes one wave table in a block, also at rest" {
+    let i = steady_open(655, true)
+    i.prepare()
+    let _ = i.set(catalog.DRIP_SOUND, 680.0)
+    let before = std.perf.heap_allocs()
+    let l = [0.0f32; 128]
+    let r = [0.0f32; 128]
+    let blocks = 0u64
+    let made = i.e.tables.made
+    while blocks < 48 {
+        assert i.render(mut l, mut r)
+        blocks += 1
+        assert i.e.tables.made <= made + blocks
+    }
+    let all = i.e.tables.made
+    assert all > made
+    i.prepare()
+    assert i.e.tables.made == all && std.perf.heap_allocs() == before
+}
