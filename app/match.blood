@@ -147,12 +147,23 @@ pub fn Model.match_plan(mut m: Model, posted: f64, mut out: [f64]) -> u64 {
     m.song.plan_without(m.matched_before(), m.main_free(), posted, mut out)
 }
 
+// The volume in dB that Main must get for the suggested level, if it is not there yet and no automation moves it.
+fn Model.match_main(m: Model) -> Option<f64> {
+    let r = m.match_song.report
+    if r[M_ENABLED] == 0.0 || !m.main_free() { return .None }
+    let to = if r[M_TRIM] < -0.05 { r[M_TRIM] } else { 0.0 }
+    let now = m.song.project().master_gain
+    // A fader all the way down has no level in dB, and is never there yet.
+    if now > 0.0 && (20.0 * std.f64.log10(now) - to).abs() <= 0.05 { .None } else { .Some(to) }
+}
+
 /// Adds or replaces the three matched effects (EQ, compressor, limiter) at the end of Main as one undo step.
 /// Only replaces device IDs previously added by this panel, leaving all other effects on Main untouched.
 pub fn Model.apply_match(mut m: Model) {
     if !(m.match_song.stage is .Ready) || m.match_song.report.len() != MATCH_REPORT { return }
     let r = m.match_song.report
     let enabled = r[M_ENABLED] != 0.0
+    let main = m.match_main()
     m.song.begin()
     for id in m.matched_before() { let _ = m.song.remove_device(id) }
     let at = m.song.project().main_effects.len()
@@ -172,18 +183,15 @@ pub fn Model.apply_match(mut m: Model) {
         let _ = m.song.set_device_on(limit_id, false)
     }
     let trim = r[M_TRIM]
-    let main_free = m.main_free()
-    let main = if trim < -0.05 { trim } else { 0.0 }
-    let moves = enabled && main_free && (main - m.match_song.main_db).abs() > 0.05
-    if moves { let _ = m.song.set_master_gain(std.f64.pow(10.0, main / 20.0)) }
+    if main is .Some(db) { let _ = m.song.set_master_gain(std.f64.pow(10.0, db / 20.0)) }
     m.song.commit()
     m.match_song.added = [eq_id, comp_id, limit_id]
     m.match_song.revision = m.song.revision()
     m.notice = if !enabled {
         "Added three bypassed effects to Main (no change was needed)."
-    } else if moves {
-        "Added equaliser, compressor and limiter to Main, and set the volume of Main to ${signed(main)} dB to reach the level."
-    } else if trim < -0.05 && !main_free {
+    } else if main is .Some(db) {
+        "Added equaliser, compressor and limiter to Main, and set the volume of Main to ${signed(db)} dB to reach the level."
+    } else if trim < -0.05 && !m.main_free() {
         "Added to Main. Lower Main by ${signed(trim.abs())} dB to reach the suggested level."
     } else {
         "Added equaliser, compressor and limiter to Main."
@@ -280,8 +288,9 @@ pub fn match_diff_words(report: [f64], goal: u32) -> str {
     "${out}."
 }
 
-/// Plain-English list of suggested settings and the reason for each.
-pub fn match_control_lines(report: [f64]) -> Vec<str> {
+/// Plain-English list of suggested settings and the reason for each. `main` is the volume that Main will get, and `by_hand`
+/// says that automation moves Main, so that the person must lower it.
+pub fn match_control_lines(report: [f64], main: Option<f64>, by_hand: bool) -> Vec<str> {
     let lines: Vec<str> = []
     if report.len() != MATCH_REPORT { return lines }
     if report[M_ENABLED] == 0.0 {
@@ -310,7 +319,9 @@ pub fn match_control_lines(report: [f64]) -> Vec<str> {
     }
     lines.push("Limiter: ceiling at ${signed(ceiling)} dB to keep peaks safe.")
     let trim = report[M_TRIM]
-    if trim < -0.05 {
+    if main is .Some(db) {
+        lines.push("Trim: Main goes to ${signed(db)} dB after the limiter.")
+    } else if by_hand && trim < -0.05 {
         lines.push("Trim: turn Main down by ${signed(trim.abs())} dB after the limiter.")
     }
     lines
@@ -407,7 +418,7 @@ priv fn match_result(mut v: ui.View<Msg>, m: Model) {
     let small = ui.Font.sized(11.0, 0)
     let diff = match_diff_words(ms.report, ms.goal)
     write(mut v, diff, 16.0, 64.0, MATCH_INNER, 15.0, TEXT, small)
-    let lines = match_control_lines(ms.report)
+    let lines = match_control_lines(ms.report, m.match_main(), !m.main_free())
     let shown = std.num.min(8, lines.len())
     for i in 0..shown {
         write(mut v, lines[i], 16.0, 88.0 + i.to_f64() * 17.0, MATCH_INNER, 15.0, DIM_TEXT, small)
