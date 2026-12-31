@@ -3,7 +3,10 @@ import { CHUNK } from './wasm.js'
 
 // Chunks on their way to the audio thread at once: few enough not to stall playback during large imports.
 const IN_FLIGHT = 2
-// As many when the song would otherwise get there first. The audio thread takes in one for each block.
+// While the song plays the audio thread takes in one for each block, however many wait. A sound card often asks for four blocks at once, and
+// with fewer chunks than that some of them take in nothing, which makes a large song arrive half as fast.
+const IN_FLIGHT_PLAYING = 4
+// As many when the song would otherwise get there first.
 const IN_FLIGHT_LATE = 8
 // Samples are read ahead until this many bytes of them wait for their turn, so that a song is not in memory twice.
 const MOST_WAITING = 128 * 1024 * 1024
@@ -138,7 +141,7 @@ function piecePriorities(clips, pieceFrames, rate, totalFrames, playhead, loop) 
  * `playhead()` is the place in the song in seconds, `makeRoom(id)` drops what nothing plays, and `readers` is how many
  * samples are read at the same time. `changed()` hears that a sample has arrived, that what is heard soon has, or that one is no
  * longer wanted. `playing()` says whether the song plays. `clock()` tells the time in milliseconds. Optional `info(id)` and `readRange(id, from, count)` stream recordings longer than `LONG_SECONDS`
- * in pieces without loading the full file into memory.
+ * in pieces without loading the full file into memory, and shorter ones in parts, so that nothing is read again for its rest.
  */
 export function createUploads({
   load,
@@ -176,6 +179,36 @@ export function createUploads({
     if (!entry.sent) return void (entry.due = neededAt(entry.clips, 0, now))
     entry.dues = chunksNeededAt(entry.clips, entry.frames, entry.rate, now)
     pick(entry)
+    // After a jump the part in memory may be the wrong one. It gives way to the one that is heard soon.
+    const { sample, sent, dues } = entry
+    if (!sample || sample.channels[0].length >= entry.frames || entry.due <= now + SOON_S) return
+    if (dues.some((due, i) => !sent[i] && due <= now + SOON_S)) letGo(entry)
+  }
+
+  /** Forgets what was read of a sample. What is left of it gets its turn like a sample that was not read yet. */
+  function letGo(entry) {
+    held -= bytes(entry.sample)
+    entry.sample = null
+    entry.reading = false
+    pick(entry)
+  }
+
+  /**
+   * What to read next of a recording that the store gives in parts: what has not been sent from the chunk that is needed first on. If that is
+   * heard soon, only as much as a start, so that no other one waits for it.
+   */
+  async function readPart(entry, { frames, rate }) {
+    const sent = entry.sent ?? new Uint8Array(Math.ceil(frames / CHUNK))
+    const dues = chunksNeededAt(entry.clips, frames, rate, ordered)
+    let first = -1
+    for (let i = 0; i < sent.length; i++) if (!sent[i] && !(first >= 0 && dues[first] <= dues[i])) first = i
+    const most = dues[first] <= ordered + SOON_S ? Math.ceil((AHEAD_S * rate) / CHUNK) : sent.length
+    let end = first + 1
+    while (end < sent.length && end - first < most && !sent[end]) end++
+    const at = first * CHUNK
+    const count = Math.min(frames, end * CHUNK) - at
+    const sample = await readRange(entry.id, at, count)
+    return sample?.channels[0]?.length === count ? { rate, frames, at, channels: sample.channels } : undefined
   }
 
   function pick(entry) {
@@ -360,11 +393,12 @@ export function createUploads({
       entry.reading = true
       reading++
       const whole = () => load(entry.id, entry.sent ? undefined : heardSoon(entry.clips, ordered))
-      // The rest of one that was read in part is no question of pages any more.
-      const loadEntry = info && readRange && !entry.sent && timeline(entry.clips)
-        ? info(entry.id).then((meta) => {
+      const loadEntry = info && readRange && timeline(entry.clips)
+        ? Promise.resolve(entry.meta ?? info(entry.id)).then((meta) => {
           if (!current(entry)) return
-          if (meta && timeline(entry.clips) && meta.frames > LONG_SECONDS * meta.rate) {
+          entry.meta = meta
+          // The rest of one that was read in part is no question of pages any more.
+          if (!entry.sent && meta && timeline(entry.clips) && meta.frames > LONG_SECONDS * meta.rate) {
             entry.paged = true
             entry.rate = meta.rate
             entry.channels = meta.channels
@@ -382,7 +416,9 @@ export function createUploads({
             pumpPaged(entry)
             return
           }
-          return whole()
+          // The start of a file that was just opened is still in memory, which only `load` knows. FLAC is never read twice for its rest.
+          const long = meta && timeline(entry.clips) && meta.frames > 2 * AHEAD_S * meta.rate
+          return long && (entry.sent ? meta.frames === entry.frames : meta.format) ? readPart(entry, meta) : whole()
         })
         : whole()
       loadEntry.then((sample) => {
@@ -453,15 +489,12 @@ export function createUploads({
             read()
           }, () => {})
         } else {
-          // Only a part was read. The rest gets its turn like a sample that was not read yet.
-          held -= bytes(sample)
-          entry.sample = null
-          entry.reading = false
-          pick(entry)
+          // Only a part was read.
+          letGo(entry)
         }
       }
       flying.push(written)
-      const most = playing() && due < ordered + SOON_S ? IN_FLIGHT_LATE : IN_FLIGHT
+      const most = !playing() ? IN_FLIGHT : due < ordered + SOON_S ? IN_FLIGHT_LATE : IN_FLIGHT_PLAYING
       while (flying.length >= most) await flying.shift()
     }
     running = false
