@@ -203,6 +203,7 @@ pub fn jump_summary(beat: f64, tempo: session.Tempo, meter: session.Meter) -> st
 pub fn Model.jump_to(mut m: Model, beat: f64) {
     if !beat.is_finite() { return }
     let at = std.f64.clamp(beat, 0.0, session.MAX_BEATS)
+    m.strip.paused_from = .None
     m.marker = at
     if m.clock.playing {
         m.end_capture()

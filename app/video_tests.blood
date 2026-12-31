@@ -67,3 +67,19 @@ test "video strip fits both ends to beats and leaves the video start alone" {
     assert_near(session.beats_to_seconds(10.0, r.m.bpm()), 5.3, 0.000001)
     assert r.m.song.undo() && r.m.bpm().points().len() == 1
 }
+
+test "video pause holds the playhead until a frame step or a new marker" {
+    let r = Rig.new()
+    assert r.m.song.set_video("Film", 123.0, 0.0)
+    r.m.marker = 2.0
+    r.m.place(1.0, true)
+    r.m.place(4.5, false)
+    r.m.transport(4.5, false)
+    assert r.m.picture_time() == 4.5 && r.m.marker == 2.0
+    r.m.on_picture(.Mark)
+    assert_near(r.m.song.project().markers[0].beat, 9.0, 0.000001)
+    r.m.on_picture(.Later)
+    assert_near(r.m.picture_time(), 4.5 + 1.0 / 24.0, 0.000001)
+    r.m.mark(2.0)
+    assert r.m.picture_time() == 1.0
+}

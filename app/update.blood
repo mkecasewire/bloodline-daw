@@ -302,6 +302,7 @@ priv fn command(mut m: Model, move msg: Msg) {
             m.ask(SEEK, at)
         }
         .MarkerHome => {
+            m.strip.paused_from = .None
             m.marker = 0.0
             m.left = 0.0
             if m.clock.playing {

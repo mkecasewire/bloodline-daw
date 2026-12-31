@@ -695,6 +695,7 @@ priv fn seek(mut m: Model, d: Drag, t: Touch) { m.mark(std.f64.min(session.MAX_B
 /// Puts the start marker at a beat, and during playback the playhead too.
 pub fn Model.mark(mut m: Model, beat: f64) {
     if m.taking() { m.notice = stop_first("move the playhead"); return }
+    m.strip.paused_from = .None
     m.marker = beat
     if m.clock.playing {
         let at = session.beats_to_seconds(m.marker, m.bpm())

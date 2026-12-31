@@ -282,9 +282,34 @@ function decoder(file, fps) {
       if (closed) throw Error('Video closed')
       const hit = cache.get(frame)
       if (hit) return hit.data
-      const seek = wait('seeked')
-      video.currentTime = Math.min((frame + 0.5) / fps, Math.max(0, video.duration - 0.001))
-      await seek
+      const target = Math.min((frame + 0.5) / fps, Math.max(0, video.duration - 0.001))
+      // A seek can finish while drawImage still sees the preceding frame. Listen before
+      // seeking because the compositor can also deliver the new frame before seeked.
+      let callback, timer
+      const shown = new Promise(resolve => {
+        if (!video.requestVideoFrameCallback) return
+        function presented(_, { mediaTime }) {
+          if (Math.abs(mediaTime - target) <= 1 / fps) resolve()
+          else callback = video.requestVideoFrameCallback(presented)
+        }
+        callback = video.requestVideoFrameCallback(presented)
+      })
+      try {
+        const seek = wait('seeked')
+        video.currentTime = target
+        await seek
+        // A seek within one source frame may present nothing new. Allow another
+        // paint cycle on older browsers and bound the wait on a hidden page.
+        const fallback = new Promise(resolve => {
+          timer = setTimeout(resolve, 250)
+          if (!video.requestVideoFrameCallback) requestAnimationFrame(() => requestAnimationFrame(resolve))
+        })
+        await Promise.race([shown, fallback])
+      } finally {
+        clearTimeout(timer)
+        if (callback !== undefined) video.cancelVideoFrameCallback(callback)
+      }
+      if (closed) throw Error('Video closed')
       ctx.drawImage(video, 0, 0, WIDTH, HEIGHT)
       const image = ctx.getImageData(0, 0, WIDTH, HEIGHT)
       cache.keep(frame, image)

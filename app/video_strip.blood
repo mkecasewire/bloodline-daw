@@ -8,6 +8,8 @@ priv const VIDEO_RATES: [f64; 8] = [24.0, 25.0, 30000.0 / 1001.0, 30.0, 48.0, 50
 /// The last rate in the cycle is followed by 23.976.
 pub struct VideoStrip {
     pub fps: f64 = 24.0
+    /// Keep the paused playhead until the user moves the start marker.
+    pub paused_from: Option<f64> = .None
     pub cuts: Vec<f64> = []
     pub file: str = ""
     pub size: f64 = 0.0
@@ -23,7 +25,7 @@ pub fn Model.strip_h(m: Model) -> f64 {
 }
 
 priv fn Model.picture_time(m: Model) -> f64 {
-    if m.clock.playing { m.position() } else { session.beats_to_seconds(m.marker, m.bpm()) }
+    if m.clock.playing || m.strip.paused_from == .Some(m.marker) { m.position() } else { session.beats_to_seconds(m.marker, m.bpm()) }
 }
 
 /// Surface rectangle, rate, marker in song seconds, x of the file start, then file seconds at each tile boundary.
@@ -126,7 +128,7 @@ pub fn draw_video_lines(mut v: ui.View<Msg>, m: Model) {
         block(mut v, x, LANES_Y, 2.0, VIDEO_STRIP_H, rgb(OUTLINE))
         block(mut v, x, LANES_Y, 1.0, VIDEO_STRIP_H, rgb(WHITE))
     }
-    let at = m.x_of(if m.clock.playing { m.playhead() } else { m.marker })
+    let at = m.x_of(session.seconds_to_beats(m.picture_time(), m.bpm()))
     if at >= 0.0 && at < w { block(mut v, m.timeline_x() + std.f64.floor(at), LANES_Y, 2.0, VIDEO_STRIP_H, rgb(SIGNAL)) }
 }
 
@@ -136,7 +138,7 @@ pub fn draw_video_head(mut v: ui.View<Msg>, m: Model) {
     let bg = fill(mut v, PANEL)
     v.col("film", ui.Box { h: px(VIDEO_STRIP_H), align: .Center, style: bg }) { mut v =>
         v.row("time", ui.Box { w: .Hug, h: px(20.0), gap: 8.0, align: .Center }) { mut v =>
-            line(mut v, "clock", frame_clock(m.picture_time(), m.strip.fps), 11.0, ui.FACE_MONO, TEXT)
+            whole_line(mut v, "clock", frame_clock(m.picture_time(), m.strip.fps), 11.0, ui.FACE_MONO, TEXT)
             button(mut v, "fps", "${short_number(m.strip.fps, 3)} fps", .Plain, 82.0, 18.0, false, Msg.Picture { action: .Rate })
             v.describe(0, "Change the number of video frames per second")
         }
@@ -165,7 +167,7 @@ pub fn Model.on_picture(mut m: Model, action: Picture) {
             m.jump_to(session.seconds_to_beats(sec, m.bpm()))
         }
         .Mark => {
-            if m.clock.playing { m.marker = std.f64.clamp(m.playhead(), 0.0, session.MAX_BEATS) }
+            m.marker = std.f64.clamp(session.seconds_to_beats(m.picture_time(), m.bpm()), 0.0, session.MAX_BEATS)
             m.on_part(.Add)
         }
         .Fit => m.fit_pictures(film.start)
