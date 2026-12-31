@@ -119,12 +119,20 @@ Click **Save a copy** in that line.
 - **Unused files**: recordings that no clip, instrument or frozen track uses. What undo needs stays. Open the song first.
 - **Earlier versions**: the versions without a name, and recordings that only they use. Those you named stay, and so do
   the variants of the song.
+- **Undo steps**: what you can still take back in that song. They have no button.
 - **Stretched sound**: you lose nothing. Bloodline makes it again from your recordings. The open song keeps what it plays.
 - **Sound from plugins**: tracks play without their plugins until the companion app has made it again. It needs all of
   those plugins. This one is in the list of all songs.
+- **Videos beside your songs**: also in the list of all songs. After a reload, a song asks for its video file again.
 
-Unused files, versions and plugin sound ask first, and you cannot undo it. A recording stays as long as one song needs
+**Kept for all songs** counts your own sounds and templates, reference songs, and the lists of your folders and albums.
+Delete those where you use them.
+
+Unused files, versions, plugin sound and videos ask first, and you cannot undo it. A recording stays as long as one song needs
 it. If a song is open in another tab, close that tab first. To free all that a song takes, delete it in **Songs…**.
+
+If the browser has no space left for a change or a recording, Bloodline first removes the sound from plugins, the undo steps of
+all songs and the videos by itself. Then the oldest versions without a name go. If that is not enough, it says what was not saved.
 
 When little space is left, Bloodline warns you with a button that leads here. Some browsers do not tell how full the disk
 is, so keep an eye on it yourself too, and make backups.

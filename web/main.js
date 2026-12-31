@@ -108,7 +108,7 @@ import { readScore } from './score.js'
 import { roomBands, roomState } from './room.js'
 import { readSet } from './set-reader.js'
 import { openSettings } from './settings.js'
-import { askToKeep, nearlyFull, total } from './song-space.js'
+import { askToKeep, nearlyFull, total, weighLibrary } from './song-space.js'
 import { openTrackViews } from './track-views.js'
 import { openLanguage } from './i18n.js'
 import { SOUNDS_FILE } from './sound-file.js'
@@ -385,7 +385,7 @@ const LYRICS_FILES = [['.lrc', 'text/plain'], ['.srt', 'application/x-subrip'], 
 const SHEET_NAMES = ['Bloodline song', 'Bloodline track', 'Bloodline clips']
 
 const surface = document.getElementById('surface')
-const settings = openSettings()
+const settings = openSettings(undefined, () => show('Your last change to the settings was not stored, because the browser has no storage space left for them. It lasts until you close this page.'))
 const trackViews = openTrackViews(settings)
 const appearance = createAppearance({ settings, root: document.documentElement, media: (query) => matchMedia(query), onChange: sendAppearance })
 const language = openLanguage(settings)
@@ -665,13 +665,18 @@ const tab = {
   },
 }
 const flac = createFlacStorage(loadEngine)
+const renders = openRenders()
+const videos = openVideos()
 const store = await openStore((text, error) => {
   show(text)
   if (error) {
     if (ui) storageProblem(error)
     else openingError = error
   }
-}, Date.now, tab.song, { flac, askToKeep: () => askToKeep({ storage: navigator.storage, settings, tell: say }) })
+}, Date.now, tab.song, {
+  flac, askToKeep: () => askToKeep({ storage: navigator.storage, settings, tell: say }),
+  dropSounds: () => renders.clear().catch(() => false), dropVideos: () => videos.clear().catch(() => false),
+})
 tab.song = store.song()
 // Audio that waits in the app for the song it will belong to, which is not the open one.
 const strays = createStrays({
@@ -864,7 +869,6 @@ const twoSongs = createTwoSongs({
     input.click()
   }),
 })
-const renders = openRenders()
 let stretchModule
 const stretches = createStretches({
   app: stretchCalls(), store, audio, cache: renders, report: show, room: () => workersFor(songPlaying),
@@ -950,7 +954,7 @@ const film = createFilm({
     start: (place) => changeVideo('app_video_start', place),
     sound: (id) => ui.exports.app_video_sound(ui.handle, id),
   },
-  files: openVideos(),
+  files: videos,
   onFile: () => ui.wake(),
   settings,
   enqueue,
@@ -2730,23 +2734,24 @@ async function sendStorage(refused = false) {
 /** Shows in the open panel "Space" what everything takes, the largest song first. `note` may be made from all bytes counted. */
 async function tellSpace(note = '') {
   await sendStorage()
-  const [found, plugins] = [await store.space(), await renders.size()]
+  const [found, plugins, films, library] = await Promise.all([store.space(), renders.size(), videos.size(), weighLibrary()])
   const size = (x) => total({ songs: [x], shared: 0, other: 0 })
   found.songs.sort((a, b) => size(b) - size(a))
-  const bytes = total(found) + plugins
+  const bytes = total(found) + plugins + films
   const text = typeof note === 'function' ? note(bytes) : note
-  const json = new TextEncoder().encode(JSON.stringify({ ...found, writable: store.writable(), note: text, plugins }))
+  const json = new TextEncoder().encode(JSON.stringify({ ...found, writable: store.writable(), note: text, plugins, videos: films, library }))
   if (appFailed) return
   lend(ui.exports, [json], (ptr, n) => ui.exports.app_space(ui.handle, ptr, n))
   ui.wake()
 }
 
-/** Deletes what the panel "Space" asks for: 1 is the sound from plugins, and else a song times 8 with 2, 3 or 4. */
+/** Deletes what the panel "Space" asks for: 1 is the sound from plugins, 5 the videos, and else a song times 8 with 2, 3 or 4. */
 async function makeRoom(argument) {
   const [id, what] = [Math.floor(argument / 8), argument % 8]
   try {
-    const before = total(await store.space()) + (await renders.size())
+    const before = total(await store.space()) + (await renders.size()) + (await videos.size())
     if (what === 1) await renders.clear()
+    else if (what === 5) await videos.clear()
     else if (what === 2) {
       if (id !== store.song()) throw Error('Another song is open now. Nothing was removed.')
       await store.alone(async () => {
