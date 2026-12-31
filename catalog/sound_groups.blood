@@ -50,12 +50,15 @@ pub fn sound_group(kind: u32, index: u32) -> str {
         DRONE => if index < preset_count(DRONE) { "Moving" } else { "" }
         BLOODSYNTH => bloodsynth_group(index)
         REEDBOX => if index < preset_count(REEDBOX) { "Winds" } else { "" }
+        KICK => kick_group(index)
         DRUMS | DRUM_SYNTH | ACOUSTIC_KIT => "Drums"
         _ => ""
     }
     for g in SOUND_GROUPS { if g == group { return group } }
     "More"
 }
+
+priv fn kick_group(index: u32) -> str { match index { 3 => "Bass", 12 | 14 | 17 => "Effect", _ => "Drums" } }
 
 // By the nine families, ten sounds each. The last six strings are plucked, and the last four of the brass sing.
 priv fn bloodsynth_group(index: u32) -> str {

@@ -1,0 +1,132 @@
+/// A kick drawn as two curves: how its pitch falls to the tail, and how its level falls to silence. The engine and the picture
+/// in the panel read the curves with the same functions.
+namespace catalog
+
+/// The note that the kick ends on.
+pub const KICK_TAIL: u32 = 0
+/// Cents beside that note.
+pub const KICK_FINE: u32 = 1
+/// Whether the key that is played is the tail, in place of `KICK_TAIL`.
+pub const KICK_FOLLOW: u32 = 2
+/// Seconds until silence.
+pub const KICK_LENGTH: u32 = 3
+/// How far above the tail the pitch starts, in semitones.
+pub const KICK_FROM: u32 = 4
+/// Seconds until the pitch has reached the tail.
+pub const KICK_FALL: u32 = 5
+/// How hard the tone is driven.
+pub const KICK_DRIVE: u32 = 6
+/// Level of the click.
+pub const KICK_CLICK: u32 = 7
+/// What the click is made of; see `KICK_CLICKS`.
+pub const KICK_CLICK_KIND: u32 = 8
+/// Where the click lies.
+pub const KICK_CLICK_HZ: u32 = 9
+/// Seconds until the click has fallen by 60 dB.
+pub const KICK_CLICK_TIME: u32 = 10
+/// The high cut for everything.
+pub const KICK_TONE: u32 = 11
+/// The two points of the pitch: place, height, place, height. Places are shares of the fall time, heights of the whole fall.
+pub const KICK_PITCH: u32 = 12
+/// How much of each part of the pitch happens at its beginning.
+pub const KICK_PITCH_CURVE: u32 = 16
+/// The two points of the level in the same way: places are shares of the length.
+pub const KICK_SHAPE: u32 = 17
+/// How much of each part of the level happens at its beginning.
+pub const KICK_SHAPE_CURVE: u32 = 21
+/// Whether letting go of the key ends the kick.
+pub const KICK_STOP: u32 = 22
+/// How much harder strikes increase the volume.
+pub const KICK_VELOCITY: u32 = 23
+/// Overall gain.
+pub const KICK_LEVEL: u32 = 24
+/// The click, in saved order.
+pub const KICK_CLICKS: [str; 3] = ["Noise", "Short tone", "Both"]
+
+priv const KICK_PARAMS: [Param; 25] = [
+    Param { name: "Tail note", unit: "key", min: 24.0, max: 60.0, default: 31.0, whole: true }
+    Param { name: "Fine tuning", unit: "cents", min: -100.0, max: 100.0, default: 0.0 }
+    Param { name: "Follow the keys", unit: "", min: 0.0, max: 1.0, default: 0.0, whole: true }
+    Param { name: "Length", unit: "s", min: 0.05, max: 4.0, default: 0.5 }
+    Param { name: "Fall from", unit: "st", min: 0.0, max: 72.0, default: 40.0 }
+    Param { name: "Fall time", unit: "s", min: 0.005, max: 1.0, default: 0.12 }
+    Param { name: "Drive", unit: "", min: 0.0, max: 1.0, default: 0.25 }
+    Param { name: "Click", unit: "", min: 0.0, max: 1.0, default: 0.3 }
+    Param { name: "Click sound", unit: "", min: 0.0, max: 2.0, default: 0.0, whole: true }
+    Param { name: "Click pitch", unit: "Hz", min: 200.0, max: 12000.0, default: 3000.0 }
+    Param { name: "Click length", unit: "s", min: 0.001, max: 0.05, default: 0.008 }
+    Param { name: "Brightness", unit: "Hz", min: 200.0, max: 20000.0, default: 12000.0 }
+    Param { name: "Pitch place 1", unit: "", min: 0.0, max: 1.0, default: 0.15 }
+    Param { name: "Pitch height 1", unit: "", min: 0.0, max: 1.0, default: 0.4 }
+    Param { name: "Pitch place 2", unit: "", min: 0.0, max: 1.0, default: 0.45 }
+    Param { name: "Pitch height 2", unit: "", min: 0.0, max: 1.0, default: 0.12 }
+    Param { name: "Pitch curve", unit: "", min: 0.0, max: 1.0, default: 0.4 }
+    Param { name: "Level place 1", unit: "", min: 0.0, max: 1.0, default: 0.3 }
+    Param { name: "Level height 1", unit: "", min: 0.0, max: 1.0, default: 0.9 }
+    Param { name: "Level place 2", unit: "", min: 0.0, max: 1.0, default: 0.65 }
+    Param { name: "Level height 2", unit: "", min: 0.0, max: 1.0, default: 0.4 }
+    Param { name: "Level curve", unit: "", min: 0.0, max: 1.0, default: 0.25 }
+    Param { name: "Stop with the key", unit: "", min: 0.0, max: 1.0, default: 0.0, whole: true }
+    Param { name: "Velocity", unit: "", min: 0.0, max: 1.0, default: 0.5 }
+    Param { name: "Level", unit: "", min: 0.0, max: 1.0, default: 0.34 }
+]
+
+/// A line from 1 to 0 through two points.
+@derive(Copy)
+pub struct KickCurve {
+    pub place: [f64; 4] = [0.0, 0.3, 0.6, 1.0]
+    pub height: [f64; 4] = [1.0, 0.6, 0.3, 0.0]
+    pub bend: f64 = 0.0
+}
+
+/// The curve through two points of place and height. The earlier one comes first whatever their order, and no part is shorter
+/// than `least` of the whole, which must be below a third.
+pub fn kick_curve(first: (f64, f64), second: (f64, f64), bend: f64, least: f64) -> KickCurve {
+    let (a, b) = if first.0 <= second.0 { (first, second) } else { (second, first) }
+    let one = std.f64.clamp(a.0, least, 1.0 - 2.0 * least)
+    KickCurve { place: [0.0, one, std.f64.clamp(b.0, one + least, 1.0 - least), 1.0], height: [1.0, a.1, b.1, 0.0], bend: 6.0 * bend }
+}
+
+/// The height at a place, 0 from the end on.
+pub fn KickCurve.at(c: KickCurve, x: f64) -> f64 {
+    if x >= 1.0 { return 0.0 }
+    let k = if x < c.place[1] { 0u64 } else if x < c.place[2] { 1 } else { 2 }
+    let way = std.f64.max(0.0, x - c.place[k]) / (c.place[k + 1] - c.place[k])
+    if c.bend > 0.01 { way = (1.0 - std.f64.exp(-c.bend * way)) / (1.0 - std.f64.exp(-c.bend)) }
+    c.height[k] + (c.height[k + 1] - c.height[k]) * way
+}
+
+/// The curve of the pitch for the settings of a kick, over the fall time.
+pub fn kick_pitch_curve(p: [f64; 4], bend: f64, fall: f64) -> KickCurve { kick_curve((p[0], p[1]), (p[2], p[3]), bend, 0.0005 / fall) }
+
+/// The curve of the level, over the length. The shortest part is long enough not to click.
+pub fn kick_level_curve(p: [f64; 4], bend: f64, length: f64) -> KickCurve { kick_curve((p[0], p[1]), (p[2], p[3]), bend, 0.004 / length) }
+
+/// How far the drive pushes the tone into the bend of its curve, and the gain that makes up for it.
+pub fn kick_push(drive: f64) -> (f64, f64) { (0.05 + 8.0 * drive * drive, 1.0 - 0.4 * drive) }
+
+/// A complete starting sound.
+pub struct KickPreset { pub name: str, pub values: [f64; 25] }
+
+/// Kicks for many kinds of music, and what else a falling tone can be.
+// Tail, fine, follow, length / from, fall, drive / click, sound, pitch, length, brightness / pitch points, curve / level points, curve / stop, velocity, level.
+pub const KICK_SOUNDS: [KickPreset; 18] = [
+    KickPreset { name: "Round house", values: [31.0, 0.0, 0.0, 0.5,  40.0, 0.12, 0.25,  0.3, 0.0, 3000.0, 0.008, 12000.0,  0.15, 0.4, 0.45, 0.12, 0.4,  0.3, 0.9, 0.65, 0.4, 0.25,  0.0, 0.5, 0.34] }
+    KickPreset { name: "Warehouse", values: [29.0, 0.0, 0.0, 0.42,  46.0, 0.09, 0.62,  0.45, 0.0, 1800.0, 0.012, 7000.0,  0.12, 0.45, 0.4, 0.14, 0.45,  0.35, 0.95, 0.7, 0.45, 0.1,  0.0, 0.35, 0.30] }
+    KickPreset { name: "Long low", values: [29.0, 0.0, 0.0, 1.6,  30.0, 0.07, 0.12,  0.18, 1.0, 2200.0, 0.006, 6000.0,  0.2, 0.35, 0.5, 0.1, 0.5,  0.15, 0.85, 0.5, 0.42, 0.3,  0.0, 0.5, 0.31] }
+    KickPreset { name: "Low keys", values: [33.0, 0.0, 1.0, 2.2,  24.0, 0.05, 0.34,  0.15, 1.0, 2500.0, 0.005, 5000.0,  0.2, 0.4, 0.5, 0.1, 0.5,  0.3, 0.9, 0.7, 0.55, 0.15,  1.0, 0.45, 0.23] }
+    KickPreset { name: "Tight and dry", values: [34.0, 0.0, 0.0, 0.2,  38.0, 0.06, 0.2,  0.5, 0.0, 4200.0, 0.006, 15000.0,  0.18, 0.42, 0.5, 0.12, 0.35,  0.3, 0.8, 0.6, 0.3, 0.2,  0.0, 0.5, 0.47] }
+    KickPreset { name: "Beater on skin", values: [33.0, 0.0, 0.0, 0.28,  22.0, 0.05, 0.1,  0.7, 0.0, 2400.0, 0.018, 8000.0,  0.2, 0.4, 0.5, 0.15, 0.3,  0.15, 0.7, 0.5, 0.25, 0.4,  0.0, 0.7, 0.69] }
+    KickPreset { name: "Hard edge", values: [32.0, 0.0, 0.0, 0.36,  56.0, 0.16, 1.0,  0.35, 2.0, 3600.0, 0.01, 14000.0,  0.1, 0.5, 0.4, 0.2, 0.5,  0.5, 1.0, 0.8, 0.6, 0.0,  0.0, 0.2, 0.26] }
+    KickPreset { name: "Rolling bass drum", values: [28.0, 0.0, 0.0, 0.75,  34.0, 0.2, 0.45,  0.2, 0.0, 1500.0, 0.01, 4000.0,  0.12, 0.36, 0.35, 0.16, 0.45,  0.2, 0.75, 0.6, 0.5, 0.1,  0.0, 0.4, 0.30] }
+    KickPreset { name: "Two steps", values: [36.0, 0.0, 0.0, 0.3,  44.0, 0.08, 0.3,  0.55, 2.0, 5200.0, 0.007, 16000.0,  0.15, 0.38, 0.45, 0.1, 0.4,  0.25, 0.9, 0.55, 0.35, 0.2,  0.0, 0.5, 0.41] }
+    KickPreset { name: "Soft felt", values: [31.0, 0.0, 0.0, 0.45,  16.0, 0.06, 0.05,  0.12, 0.0, 700.0, 0.02, 2200.0,  0.2, 0.5, 0.5, 0.2, 0.2,  0.2, 0.7, 0.5, 0.3, 0.3,  0.0, 0.75, 0.54] }
+    KickPreset { name: "Cardboard box", values: [40.0, 0.0, 0.0, 0.16,  20.0, 0.035, 0.35,  0.65, 0.0, 900.0, 0.03, 5000.0,  0.25, 0.4, 0.55, 0.15, 0.3,  0.25, 0.7, 0.5, 0.25, 0.3,  0.0, 0.6, 0.57] }
+    KickPreset { name: "Needle drop", values: [30.0, 0.0, 0.0, 0.4,  70.0, 0.1, 0.18,  0.0, 0.0, 3000.0, 0.008, 18000.0,  0.08, 0.5, 0.3, 0.18, 0.6,  0.3, 0.85, 0.65, 0.4, 0.2,  0.0, 0.4, 0.38] }
+    KickPreset { name: "Slow fall", values: [26.0, 0.0, 0.0, 1.1,  36.0, 0.7, 0.4,  0.15, 0.0, 2000.0, 0.01, 7000.0,  0.2, 0.55, 0.6, 0.2, 0.2,  0.35, 0.9, 0.7, 0.5, 0.1,  0.0, 0.4, 0.19] }
+    KickPreset { name: "Double bounce", values: [31.0, 0.0, 0.0, 0.6,  30.0, 0.35, 0.3,  0.3, 1.0, 2800.0, 0.008, 9000.0,  0.2, 0.05, 0.4, 0.4, 0.3,  0.25, 0.35, 0.4, 0.8, 0.2,  0.0, 0.5, 0.34] }
+    KickPreset { name: "Film impact", values: [24.0, 0.0, 0.0, 3.2,  44.0, 0.3, 0.55,  0.6, 0.0, 600.0, 0.05, 3000.0,  0.1, 0.4, 0.4, 0.12, 0.4,  0.1, 0.7, 0.4, 0.35, 0.35,  0.0, 0.4, 0.29] }
+    KickPreset { name: "Wooden knock", values: [45.0, 0.0, 0.0, 0.14,  12.0, 0.02, 0.15,  0.6, 1.0, 1100.0, 0.02, 9000.0,  0.3, 0.4, 0.6, 0.15, 0.2,  0.2, 0.6, 0.5, 0.2, 0.4,  0.0, 0.6, 0.73] }
+    KickPreset { name: "Tuned toms", values: [45.0, 0.0, 1.0, 0.6,  14.0, 0.12, 0.12,  0.3, 0.0, 1600.0, 0.015, 8000.0,  0.25, 0.4, 0.55, 0.15, 0.2,  0.2, 0.65, 0.5, 0.3, 0.35,  0.0, 0.7, 0.45] }
+    KickPreset { name: "Laser toy", values: [43.0, 0.0, 0.0, 0.3,  72.0, 0.28, 0.3,  0.0, 0.0, 3000.0, 0.008, 20000.0,  0.3, 0.6, 0.6, 0.3, 0.1,  0.4, 0.8, 0.7, 0.45, 0.1,  0.0, 0.4, 0.23] }
+]

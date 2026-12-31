@@ -86,6 +86,7 @@ pub fn explain(kind: u32, index: u32) -> Option<str> {
         ACOUSTIC_KIT => pick(ACOUSTIC_KIT_TEXTS, if index < AK_PIECES { i } else { AK_PIECES.to_u64() + (index - AK_PIECES).to_u64() % 3 })
         TRANSITIONS => pick(TRANSITIONS_TEXTS, i)
         DRONE => pick(DRONE_TEXTS, i)
+        KICK => pick(KICK_TEXTS, i)
         PHASEBEND => explain_phase_bend(index)
         REEDBOX => pick(REEDBOX_TEXTS, i)
         BLOODSYNTH => pick(BLOODSYNTH_TEXTS, i)
@@ -709,6 +710,34 @@ priv const STRUCK_TEXTS: [str; 16] = [
     "Blends from the first body to the second. In the middle lies one that does not exist; start at 0%.",
     "How large the body is. Up moves the overtones closer together and down spreads them; the note stays the same. Start at 100%.",
     LEVEL_TEXT,
+]
+
+priv const KICK_TEXTS: [str; 25] = [
+    "The note that the kick ends on. Choose the first note of the key of your song so that kick and bass agree; start between E1 and A1.",
+    "Moves that note a little, in hundredths of a semitone. Leave it at 0 unless something beside the kick is out of tune.",
+    "On, the key you play is the note the kick ends on, for bass lines made of kicks. Off, every key plays the same kick.",
+    "How long it takes until the kick is silent. Short leaves room for the bass, long fills it; start at 0.4 to 0.6 s.",
+    "How far above its last note the kick starts. More sounds harder and more electronic, little sounds like a drum with a skin; start at 40.",
+    "How long the pitch takes to come down. Very short is a click with a tone behind it, long is a falling laser; start at 0.1 s.",
+    "Makes the kick thicker and louder on small speakers, up to a rough buzz. Start at 0.25.",
+    "How loud the short knock at the beginning is. It helps the kick through a full mix; start at 0.3.",
+    "What the knock is made of: noise like a beater, a short tone like a tick, or both.",
+    "Where the knock lies. Low sounds like wood or felt, high like a plastic beater; start at 3 kHz.",
+    "How long the knock lasts. A few thousandths of a second are a tick, more is a slap; start at 0.008 s.",
+    "Takes away everything above this point. Lower it for a soft and distant kick, raise it for a sharp one.",
+    "When the falling pitch passes its first point, as a part of the fall time. Early makes a snappier start.",
+    "How high the pitch still is at its first point: 1 is where it began, 0 is its last note.",
+    "When the falling pitch passes its second point, as a part of the fall time.",
+    "How high the pitch still is at its second point. Above the first one, the kick bounces up again.",
+    "How round the lines between the points of the pitch are. At 0 they are straight, at 1 each falls fast and then settles.",
+    "When the level passes its first point, as a part of the length.",
+    "How loud the kick still is at its first point. Keep it high for a solid body.",
+    "When the level passes its second point, as a part of the length.",
+    "How loud the kick still is at its second point. Keep it high for a long boom that ends quickly.",
+    "How round the lines between the points of the level are. At 0 they are straight, at 1 each falls fast and then settles.",
+    "On, the kick ends when you let go of the key, which suits bass lines. Off, it always plays to its end.",
+    "How much softly played notes are quieter and have less of a knock. At 0 every hit is the same; start at 0.5.",
+    "How loud the instrument is. Set it so that the kick is easy to hear beside the bass, then use the fader of the track.",
 ]
 
 priv const GRANULAR_TEXTS: [str; 23] = [
