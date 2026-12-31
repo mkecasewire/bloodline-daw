@@ -130,6 +130,8 @@ pub struct Grid {
     pub tracks: Vec<GridTrack> = []
     pub cells: Vec<GridCell> = []
     pub touch: bool = false
+    /// The Command key of a Mac does what Ctrl does elsewhere.
+    pub mac: bool = false
     pub typing: bool = false
     pub details: bool = false
     pub focused: bool = false
@@ -523,7 +525,8 @@ pub fn draw_grid(g: Grid, mut v: ui.View<GridMsg>) {
         let style = v.style(ui.Style { font: ui.Font.sized(0.0, 0), corners: .Sharp,
             bg: clear, hover_bg: clear, pressed_bg: clear })
         v.button_box("cursor", g.label(), .Fill, .Fill, style, GridMsg.Open)
-        v.describe(0, "Arrows move. Ctrl Shift with the arrows chooses several cells. Shift with Up or Down launches the row there. Ctrl D duplicates the row. Enter opens Details. F2 renames. Shift B for All back. Shift F10 opens the menu for Stop grid, Add row, Mute, Solo and Insert stop.")
+        let help = "Arrows move. Ctrl Shift with the arrows chooses several cells. Shift with Up or Down launches the row there. Ctrl D duplicates the row. Enter opens Details. F2 renames. Shift B for All back. Shift F10 opens the menu for Stop grid, Add row, Mute, Solo and Insert stop."
+        v.describe(0, if g.mac { help.replace("Ctrl", "Cmd") } else { help })
         if !g.typing { grid_bindings(mut v) }
         v.on_input(|move e| { grid_input(e) })
     }

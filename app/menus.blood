@@ -437,11 +437,11 @@ priv fn keys_help(mut v: ui.View<Msg>, m: Model) {
         ("Esc", "Take back a drag, or close a menu"),
     ]
     let rows: Vec<(str, str)> = []
-    for c in commands(m) { let keys = m.keys_of(c); if !keys.is_empty() && !(c.reach is .Line) { rows.push((keys, c.name.clone())) } }
+    for c in commands(m) { let keys = m.keys_of(c); if !keys.is_empty() && !(c.reach is .Line) { rows.push((m.with_own_keys(keys), c.name.clone())) } }
     // Lines move together in a low window. Where they would touch, the keys are left to their page in the preferences.
     if m.h < 14.0 * ((rows.len() + mouse.len() + 4) / 3).to_f64() + 82.0 { rows.clear() }
     let keyed = rows.len()
-    for x in mouse { rows.push((x.0.clone(), x.1.clone())) }
+    for x in mouse { rows.push((m.with_own_keys(x.0), x.1.clone())) }
     // Three columns of the same length. The mouse comes last, below an empty row and its title.
     let split = (rows.len() + 4) / 3
     let wide = std.f64.min(350.0, (m.w - 20.0) / 3.0)

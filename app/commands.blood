@@ -1065,7 +1065,7 @@ priv fn findable(m: Model) -> Vec<Found> {
     for (name, place) in move menu_paths() { if !paths.contains_str(name) { paths.put(move name, move place) } }
     for c in commands(m) {
         let why = missing(m, c.needs)
-        let keys = m.keys_of(c)
+        let keys = m.with_own_keys(m.keys_of(c))
         let side = if !keys.is_empty() { keys } else if c.track && why.is_empty() { target_name(m) } else { "" }
         all.push(Found { target: .Command { name: c.name.clone() }, name: c.name.clone(), side, why, words: c.words.clone(), place: (paths.get_str(c.name) ?? "").clone() })
     }
