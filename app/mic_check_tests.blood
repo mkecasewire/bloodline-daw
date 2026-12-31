@@ -1,0 +1,37 @@
+namespace app
+
+test "microphone check opens even when permission was refused and can ask again" {
+    let r = ready()
+    let track = r.m.rec.armed[0].track
+    r.m.input_state(INPUT_REFUSED, 0)
+    r.redraw()
+    r.press_button("Check microphone")
+    assert r.m.effects == [(271u32, track.to_f64())]
+    r.m.effects.clear()
+    r.run("Try opening the microphone again")
+    assert asked(mut r) == "8:1"
+}
+
+test "microphone check changes the armed pair and adds a low cut in one undo step" {
+    let r = ready()
+    let track = r.m.rec.armed[0].track
+    r.m.pick_input(track, Pick { first: 1, pair: true })
+    r.run("Record the right input in mono")
+    assert r.m.input_routes() == [track, 2, 1, 0]
+    r.run("Cut below 80 Hz on the armed track")
+    assert r.m.song.track(track) is .Some(t) && t.effects.len() == 1 && t.effects[0].kind == catalog.EQUALISER
+        && t.effects[0].params[catalog.BAND_SHAPE] == catalog.LOW_CUT.to_f64() && t.effects[0].params[catalog.BAND_FREQ] == 80.0
+    assert r.m.song.undo() && r.m.song.track(track) is .Some(t) && t.effects.is_empty()
+}
+
+test "microphone check is offered after a clipped or almost silent take" {
+    for level in [0.001f32, 0.5, 1.0] {
+        let r = ready()
+        r.m.record()
+        r.m.record()
+        let data = [level for _ in 0..8000]
+        let id = r.m.song.begin_sample("Take", 8000.0, 1, data.len()) ?? 0
+        assert r.m.song.feed_sample(id, data, data) && r.m.take([id], 0.0, 0.0, 1, 0)
+        assert status_text(r.m).contains("Check microphone") == (level != 0.5)
+    }
+}

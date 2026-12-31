@@ -347,3 +347,11 @@ test "a copy goes into another song with its own recordings, and follows no trac
     // A recording that did not come leaves an empty slot.
     assert other.device(other.paste_effects([held[0].with_recordings([])], 1, 0).ids[0]) is .Some(g) && g.samples == [0]
 }
+
+test "an undone edit is still there to repeat after switching between A and B" {
+    let s = rack()
+    assert s.set_track_gain(1, 0.25) && s.undo()
+    assert s.switch_settings(8)
+    assert s.redo() && s.track(1) is .Some(t) && t.gain == 0.25
+    assert s.undo() && s.track(1) is .Some(u) && u.gain != 0.25
+}

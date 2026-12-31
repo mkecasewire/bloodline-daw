@@ -214,6 +214,39 @@ Projects can be up to 32 MiB. Use a regular, unencrypted ZIP with stored or
 deflated files and up to 512 MiB of expanded contents. For a larger collection,
 choose the project and then its audio folder.
 
+## Import an LMMS project
+
+Choose **Import › Import LMMS project…** in the project menu and select one `.mmp` or `.mmpz` file, or drop it on the window.
+You can bring its recordings along: select or drop them with the project, drop the folder that holds them, or a ZIP of it.
+
+1. The preview lists the recordings that the project names, and what changes or stays behind. LMMS often names a file only by its
+   place in its own sample folder. Use **Choose folder…** and pick that folder to supply all of them at once.
+2. Click **Import**. It makes a new song, and the one you have open stays in **Songs…**. The list stays with the new song.
+
+What comes along:
+
+- Notes, sample tracks, tempo, time signature, volume, pan, and the automation of tempo, volume and pan.
+- Beats and basslines. Each of their instruments becomes a track, with the notes written out as often as the beat plays.
+- Channels of the mixer. A channel with several tracks becomes a group. One with a single track becomes part of that track.
+- AudioFileProcessor becomes our Sampler, TripleOscillator and Kicker our Synth, and LB302 our Bass line, with settings that come near.
+  Any other instrument gets the closest of ours. Expect to adjust the sounds.
+
+Effects, arpeggios, stacked chords, controllers, slides inside notes, plugins, other automation and recordings kept inside the
+project file stay behind. A project can be up to 64 MiB when unpacked and hold 200,000 notes.
+
+## Open a tracker module
+
+Choose **Import tracker module…** in the project menu, or drop a `.mod`, `.xm`, `.it` or `.s3m` file on the window. Bloodline shows
+its length, channels, samples and what cannot come along. Choose **Import** to open it as a new song.
+
+- Every instrument that plays gets a track with its samples, loops, volumes and tuning. The volume envelopes of XM and IT become
+  attack, decay, sustain and release.
+- Slides, vibrato and chords of quick notes bend the notes, and moves of the volume become automation. A track has one pitch
+  wheel and one fader, so where notes of the same instrument overlap, these moves are left out.
+- The song plays once, up to where it would start again. The main volume begins at −6 dB, because many channels add up.
+- Tremolo, moves from left to right, filters, and notes that begin inside a sample do not carry over.
+  **What the import changed…** counts them.
+
 ## Import a DAWproject
 
 Choose **Import › Import DAWproject…** in the project menu, or drop a `.dawproject` file (or a folder containing one) on the window. Bloodline opens a preview showing the tracks, clips, length, markers, audio status, and anything left out. Choose **Import** to open it as a new song.
@@ -229,3 +262,17 @@ Other effects and plugins are left out, and the preview says how many. **Save as
 curves become short straight lines, and the message at the end counts what was left out.
 
 Audio is read one file at a time so large projects stay within memory. Damaged files are refused without changing the open song. To save a song as `.dawproject` with instrument, frozen, and stretched audio, see [Export](export.md).
+
+## Open a Renoise song
+
+Drop an **.xrns** file on the page or choose [Import Renoise song…](app) in the project menu.
+The preview lists the sample slots it found, missing recordings and devices left out. Click **Import** to
+make a new song. The current song stays in **Songs**.
+
+Patterns become editable notes in playing order. Tempo and lines per beat set their positions.
+When one track uses several instruments or sample offsets, Bloodline gives each its own track.
+A single sample plays in Sampler. Several samples use their key and velocity zones.
+WAV and FLAC playback depends on the browser.
+
+Check the mix after importing. Volume and pan curves are approximate. Cuts and retriggers
+on note lines come across, but slides, plugin sounds, effects and sample loops do not.

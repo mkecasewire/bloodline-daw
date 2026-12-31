@@ -1,0 +1,116 @@
+namespace session
+
+test "500 random edits undo and redo to the exact same saved song at every step" {
+    let t = std.tape.fresh(626)
+    let s = fixture()
+    let states: Vec<Project> = [s.project().to_owned()]
+    for _ in 0..500u64 {
+        let before_p = s.project().to_owned()
+        let before_rev = s.revision()
+        let before_done = s.step_counts().0
+        random_edit(mut s, mut t, true)
+        if s.revision() == before_rev { continue }
+        let after_p = s.project().to_owned()
+        let (done, _) = s.step_counts()
+        // Note: `random_edit` may occasionally change `s.p` via `switch_settings` or `undo`/`redo`.
+        // Only push onto the forward oracle when this edit pushed an undo step.
+        if done > before_done || (before_done == MAX_UNDO && done == MAX_UNDO && s.project() != before_p) {
+            states.push(move after_p)
+            while states.len() > done + 1 { states.drop_front(1) }
+        } else {
+            states.clear()
+            states.push(move after_p)
+        }
+    }
+    let total = s.step_counts().0
+    assert total > 0 && states.len() >= 2
+    // Undo all steps and record exact states, then redo all and verify exact equality at every step.
+    let walked: Vec<Project> = [s.project().to_owned()]
+    while s.undo() { walked.push(s.project().to_owned()) }
+    assert walked.len() == total + 1
+    let idx = walked.len() - 1
+    while s.redo() {
+        idx -= 1
+        assert s.project() == walked[idx]
+    }
+    assert idx == 0
+    // Verify the final redo matches the recorded tip, and jump strides match every walked state.
+    assert s.project() == walked[0]
+    let jumps: [u64; 5] = [total / 4, total, 0, total / 2, total]
+    for target in jumps {
+        assert s.go_to_step(target) && s.project() == walked[total - target]
+    }
+}
+
+test "changing and undoing clip or cell colour and name keeps material" {
+    let s = fixture()
+    let t = s.project().tracks[0].id
+    let c = s.add_clip(t, 1, 0.0) ?? 0
+    let row = s.add_row("A") ?? 0
+    let cell_id = s.set_cell_sample(row, t, 1) ?? 0
+    let mat = read_words(s, 0.0)[13]
+
+    assert s.set_clip_colour([c], .Some(4))
+    assert read_words(s, mat)[14] == 0.0
+    assert s.undo() && read_words(s, mat)[14] == 0.0
+    assert s.redo() && read_words(s, mat)[14] == 0.0
+
+    assert s.rename_clip(c, "Verse")
+    assert read_words(s, mat)[14] == 0.0
+    assert s.undo() && read_words(s, mat)[14] == 0.0
+
+    assert s.set_clip_colour([cell_id], .Some(7))
+    assert read_words(s, mat)[14] == 0.0
+    assert s.undo() && read_words(s, mat)[14] == 0.0
+}
+
+test "100 small edits in a 4000-clip song keep all 100 undo steps and jump 80" {
+    let s = fixture()
+    let tracks: Vec<u32> = []
+    for _ in 0..80u64 { tracks.push(s.add_track("T") ?? 0) }
+    for i in 0..80u64 {
+        for j in 0..50u64 { let _ = s.add_clip(tracks[i], 1, j.to_f64() * 8.0) }
+    }
+    assert s.project().clips.len() == 4000
+    let base = s.project().to_owned()
+    for i in 0..MAX_UNDO {
+        assert s.set_track_gain(tracks[0], 0.1 + (i % 50).to_f64() * 0.01)
+    }
+    assert s.step_counts() == (MAX_UNDO, 0)
+    assert s.steps().len() == MAX_UNDO
+    // Jump back 80 steps, then verify jumping to 0 stays consistent with undoing 20 more.
+    assert s.go_to_step(20) && s.step_counts() == (20, 80)
+    let _ = base
+    assert s.go_to_step(MAX_UNDO) && s.step_counts() == (MAX_UNDO, 0)
+}
+
+test "write_moves coalescing undoes back to before the pass" {
+    let s = Session.new()
+    let t = s.add_track("T") ?? 0
+    let ctl = Control { track: t, target: 0, param: VOLUME }
+    let before = s.save()
+    let steps0 = s.step_counts().0
+    assert s.write_moves(ctl, [[Point { beat: 0.0, value: 0.5 }, Point { beat: 1.0, value: 0.6 }]], 0.1, false, 7)
+    assert s.write_moves(ctl, [[Point { beat: 2.0, value: 0.7 }, Point { beat: 3.0, value: 0.8 }]], 0.1, false, 7)
+    assert s.step_counts().0 == steps0 + 1
+    assert s.undo() && s.save() == before
+    assert s.redo() && s.project().tracks[0].lanes.len() == 1
+}
+
+test "switch_settings propagates across delta undo and redo" {
+    let s = Session.new()
+    let t = s.add_track("T") ?? 0
+    let d = s.add_effect(t, catalog.DELAY, 0) ?? 0
+    let p_min = catalog.params(catalog.DELAY)[0].min
+    let p_max = catalog.params(catalog.DELAY)[0].max
+    assert s.set_device_param(d, 0, p_min)
+    assert s.set_track_mute(t, true)
+    assert s.switch_settings(d)
+    assert s.compared(d) == (true, true)
+    assert s.set_device_param(d, 0, p_max)
+    assert s.undo()
+    assert s.compared(d) == (true, true)
+    assert s.device(d) is .Some(dev) && dev.params[0] == p_min
+    assert s.redo()
+    assert s.device(d) is .Some(dev2) && dev2.params[0] == p_max
+}

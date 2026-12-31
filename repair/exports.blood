@@ -87,19 +87,6 @@ pub fn repair_read(handle: u64, at: u32, mut left: [f32], mut right: [f32]) -> b
     true
 }
 
-/// Writes `[repaired, long_flat, gain_db]` for the current repair. Returns 3, or 0 for a bad handle, no job, or short slice.
-@export("repair_info")
-pub fn repair_info(handle: u64, mut out: [f64]) -> u32 {
-    if out.len() < 3 { return 0 }
-    let .Some(b) = std.hot.try_box_take<Bench>(handle) else { return 0 }
-    defer { std.hot.box_put<Bench>(handle, move b) }
-    let .Some(j) = b.job else { return 0 }
-    out[0] = j.report.repaired.to_f64()
-    out[1] = j.report.long_flat.to_f64()
-    out[2] = j.report.gain_db
-    3
-}
-
 /// Writes [start, end, ...] frame pairs found by `Sample.sound` into `out`.
 /// Returns the total number of `u32` elements needed (2 * spans.len()).
 @export("repair_sound")
@@ -117,6 +104,19 @@ pub fn repair_sound(handle: u64, threshold: f32, gap: u32, padding: u32, mut out
         written += 2
     }
     if written > limit { std.u32.MAX } else { written.to_u32() }
+}
+
+/// Writes `[repaired, long_flat, gain_db]` for the current repair. Returns 3, or 0 for a bad handle, no job, or short slice.
+@export("repair_info")
+pub fn repair_info(handle: u64, mut out: [f64]) -> u32 {
+    if out.len() < 3 { return 0 }
+    let .Some(b) = std.hot.try_box_take<Bench>(handle) else { return 0 }
+    defer { std.hot.box_put<Bench>(handle, move b) }
+    let .Some(j) = b.job else { return 0 }
+    out[0] = j.report.repaired.to_f64()
+    out[1] = j.report.long_flat.to_f64()
+    out[2] = j.report.gain_db
+    3
 }
 
 /// Forgets a recording and its repair.
