@@ -6,6 +6,9 @@ After an update, a line at the bottom left names what was added. The buttons on 
 need a clip or a track first, and the line at the bottom then says which. To return here, open the project menu, choose
 **Guide** and then **Pages › What is new**.
 
+Entries marked **New** came since you last read this page to its end. **Only these** hides the others, and **Mark all as seen**
+takes the marks away.
+
 All of this came between 29 and 31 December 2026. It is sorted by what you may want to do, with the newest or most useful first.
 
 ## Ten good ones to start with
@@ -955,6 +958,8 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Find your way
 
+- **See at once what an update added.** On this page, **New** stands before what came since you last read it, and
+  **Only these** hides the rest. See [Your first song](README.md).
 - **Say what went wrong, without giving anything away.** Click **?** and choose **Something went wrong…** for a text
   with the version, your browser and the last steps, but no names, words or notes. You read it, change it, and copy or
   save it yourself. [Something went wrong…](app) See [Your first song](README.md).
