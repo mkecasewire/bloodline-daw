@@ -1951,17 +1951,20 @@ the right recordings again, including any whose sample ids were reused.
   press on a note of another clip, or beside the active one on its track (`Roll.other_at`), makes that clip active: `on_notes` goes
   to it first. `take_rest` gives the new lists of the others, and `Session.set_notes_of` stores all as one undo step. Of linked
   copies one holds the selection (`gather`), and the session gives the change to the others. `Roll.rest` has the clips from before a
-  drag or a quantising that shows.
+  drag, a quantising or a change of notes that shows. `Roll.over_clips` says which clips a command takes: those with selected notes, or
+  all without any, linked copies once, and no clip on a frozen track (`RollClip.frozen`). `enter` takes the wheels of a clip along, and
+  `take_rest_wheels` gives those that changed. `clip_at` is the clip that a press under the notes goes to.
 - `Roll.rows_shown` holds the pitches that have a row, from the lowest on: all 128, or fewer with `Roll.fold` (`app/fold.blood`).
   Heights go through `y_of`, `pitch_at` and `in_view`; ask `hides` before painting a note that may have no row.
 - `Roll.behind` holds the notes of other tracks and `Roll.parts` the tracks that have some; `app/other_parts.blood` fills both in
   `lay_parts`. They take no input. `Model.parts` keeps the choice of tracks. The grid's lines and these notes are drawn
   apart from the clip's own notes, so a drag of notes does not draw them again.
 - `Roll.changing` is a change of notes that shows but is not applied, from `app/note_tools.blood`: `NoteTool.run` turns one
-  list into another with `notes/` or, block by block, with an effect of `notefx/`. `sync_notes` hands the shown list to
-  `Session.try_notes`, which puts it in the engine's plan and leaves the project, its file and its undo history alone.
+  list into another with `notes/` or, block by block, with an effect of `notefx/`. `sync_notes` hands the shown lists to
+  `Session.try_notes_of`, which puts them in the engine's plan and leaves the project, its file and its undo history alone.
 - `.Second` (`app/second_voice.blood`) adds notes instead of changing them. `notes.second_voice` takes the cheapest way through the pitches
-  that the chords and the key allow; the same `seed` gives the same notes. `voice_to_track` applies them on a new track.
+  that the chords and the key allow; the same `seed` gives the same notes. `voice_to_track` applies them on a new track,
+  one for each track with a melody.
 - `app/note_check.blood` is "Check the notes…". `notes.find_flaws` finds, `notes.repair_flaws` repairs, and `Roll.go_to` shows a
   note. It looks only at notes inside the window of a clip. The session cuts overlaps on a key as it stores a list, so
   a double there is a very short note right before a whole one.

@@ -125,7 +125,7 @@ priv struct RollDrag {
 }
 
 // Quantising shown but not applied yet, with the list and the selection before it, and the wheels before it if they go along.
-priv struct Quantising { percent: f64, changed: u64, dropped: u64, list: Vec<notes.Note>, picked: Vec<bool>, wheels: Option<session.Wheels> = .None }
+priv struct Quantising { percent: f64, changed: u64, dropped: u64, list: Vec<notes.Note>, picked: Vec<bool>, wheels: Option<session.Wheels> = .None, frozen: Vec<str> = [] }
 
 /// A clip shown in the editor: the one being edited, or another whose notes are pale behind it. `from` and `to` are its
 /// ends and `origin` is where beat 0 of its list lies, in beats of the song. `picked` has an entry for each note of a clip
@@ -141,6 +141,13 @@ pub struct RollClip {
     pub track: u32
     pub picked: Vec<bool> = []
     pub link: u32 = 0
+    /// Its bends, modulation and pressure, and the key switches of its track.
+    pub wheels: session.Wheels = session.Wheels {}
+    pub switches: Vec<i32> = []
+    /// The name of the frozen track that keeps it from changing, or empty.
+    pub frozen: str = ""
+    /// What a change that shows made the notes longer by, for the lines over them.
+    pub factor: Option<f64> = .None
 }
 
 priv struct Typing { field: NoteField, text: ui.TextField, focused: bool }
@@ -227,6 +234,11 @@ pub struct Roll {
     priv stretched: Option<Stretched> = .None
     priv made_wheels: Option<session.Wheels> = .None
     priv made_factor: Option<f64> = .None
+    // The same for `made_rest`.
+    priv rest_wheels: Vec<(u32, session.Wheels)> = []
+    priv rest_factors: Vec<(u32, f64)> = []
+    // The key switches of another clip, while `in_clip` has it in the place of the active one.
+    priv guest: Option<Vec<i32>> = .None
     priv shape_text: str = ""
     priv zoom: f64 = 0.0
     priv left: f64 = 0.0
@@ -997,22 +1009,31 @@ priv fn show_quantise(mut r: Roll, percent: f64) {
         r.notice = "Choose a grid to quantise to."
         return
     }
-    let (list, picked) = (r.list.clone(), r.picked.clone())
-    // Without a selection, all notes of the clip.
-    let .Some((changed, dropped, ways)) = quantise_list(mut r, percent, r.others().is_empty() && !(picked.any { x => x })) else { return }
-    let wheels: Option<session.Wheels> = .None
-    // Only the clip being edited shows its wheels, so those of the others stay.
-    if r.with_curves && changed > 0 && !r.wheels.is_empty() {
-        wheels = .Some(r.wheels.clone())
-        r.wheels = moved_wheels(r.wheels, ways)
-        r.fit_curve()
+    let over = r.over_clips()
+    if !over.here && over.beside.is_empty() {
+        r.notice = left_alone(over.frozen)
+        return
     }
+    let (list, picked) = (r.list.clone(), r.picked.clone())
+    let (changed, dropped): (u64, u64) = (0, 0)
+    let wheels: Option<session.Wheels> = .None
     r.keep_rest()
-    for k in r.others() { r.in_clip(k) { mut c => if quantise_list(mut c, percent, false) is .Some(x) {
+    if over.here && quantise_list(mut r, percent, over.whole) is .Some(x) {
+        changed = x.0
+        dropped = x.1
+        if r.with_curves && changed > 0 && !r.wheels.is_empty() {
+            wheels = .Some(r.wheels.clone())
+            r.wheels = moved_wheels(r.wheels, x.2)
+            r.fit_curve()
+        }
+    }
+    for k in over.beside { r.in_clip(k) { mut c => if quantise_list(mut c, percent, over.whole) is .Some(x) {
         changed += x.0
         dropped += x.1
+        if c.with_curves && x.0 > 0 && !c.wheels.is_empty() { c.wheels = moved_wheels(c.wheels, x.2) }
     } } }
-    r.quantising = .Some(Quantising { percent, changed, dropped, list, picked, wheels })
+    r.notice = left_alone(over.frozen)
+    r.quantising = .Some(Quantising { percent, changed, dropped, list, picked, wheels, frozen: over.frozen })
 }
 
 // Quantises the selected notes of the clip being edited, or all. How many it changes, and how many are left out.
@@ -1059,6 +1080,7 @@ priv fn drop_quantise(mut r: Roll) {
     let changing = std.mem.replace(mut r.changing, .None)
     if move changing is .Some(c) {
         r.stretched = .None
+        r.restore_rest()
         r.list = c.list
         r.picked = c.picked
     }
@@ -1251,9 +1273,14 @@ priv fn command_roll(mut r: Roll, move msg: RollMsg) {
                 r.finish(q.list)
                 if r.made.is_some() && q.wheels.is_some() { r.made_wheels = .Some(r.wheels.clone()) }
                 r.finish_rest()
+                r.notice = left_alone(q.frozen)
             }
             let changing = std.mem.replace(mut r.changing, .None)
-            if move changing is .Some(c) { r.finish(c.list) }
+            if move changing is .Some(c) {
+                r.finish(c.list)
+                r.finish_rest()
+                r.notice = left_alone(c.over.frozen)
+            }
             return
         }
         .Open { menu } => {
@@ -1296,7 +1323,7 @@ priv fn command_roll(mut r: Roll, move msg: RollMsg) {
             if !r.lock && r.fold is .Scale { r.fold_to(.Used) }
         }
         .Fold { to } => r.fold_to(if r.fold == to { .Off } else { to })
-        .Quantise => if r.list.is_empty() { r.notice = "There are no notes to quantise." } else { show_quantise(mut r, 100.0) }
+        .Quantise => if r.list.is_empty() && r.clips.view_of().all({ c => c.list.is_empty() }) { r.notice = "There are no notes to quantise." } else { show_quantise(mut r, 100.0) }
         .Nudge { later } => {
             let by = r.within_all(mine, r.chosen_beside(), if later { r.some_unit() } else { -r.some_unit() })
             r.change_each(false) { _, _, them => shifted(them, by) }
@@ -1451,13 +1478,17 @@ priv fn paste_notes(mut r: Roll) {
 
 fn Roll.tell_left_out(mut r: Roll, n: u64) { if n > 0 { r.notice = "$n ${if n == 1 { "note" } else { "notes" }} would start after the end of the clip and ${if n == 1 { "was" } else { "were" }} left out." } }
 
-// Makes the selected notes one group, of which exactly one plays, or parts the one they are.
+// Makes the selected notes of each clip one group, of which exactly one plays, or parts the ones they are.
 priv fn group_notes(mut r: Roll) {
-    let mine = r.chosen()
+    let sizes: Vec<u64> = [r.chosen().len()]
     let apart = r.is_group()
-    if !apart && mine.len() < 2 { r.notice = "Select two or more notes first. One of them then plays in each round."; return }
-    let made = [notes.Note { group: if apart { 0 } else { 1 }, ..n } for n in mine]
-    r.change(notes.regroup(made, [r.list[i] for i in 0..r.list.len() if !r.picked[i]]), false)
+    for (_, xs) in r.chosen_beside() { sizes.push(xs.len()) }
+    if !apart && !(sizes.any({ n => n > 1 })) { r.notice = "Select two or more notes first. One of them then plays in each round."; return }
+    r.change_each(false) { c, _, them =>
+        if !apart && them.len < 2 { them.to_vec() } else {
+            notes.regroup([notes.Note { group: if apart { 0 } else { 1 }, ..n } for n in them], [c.list[i] for i in 0..c.list.len() if !c.picked[i]])
+        }
+    }
 }
 
 /// How many clips there is room for beside the grid.

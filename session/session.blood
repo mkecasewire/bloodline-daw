@@ -255,7 +255,7 @@ pub struct Session {
     // What the host is stretching at the moment.
     priv making: Vec<Wanted> = []
     // Notes that a clip plays for now; see `try_notes`. Neither saved nor undone.
-    priv tried: Option<(u32, Vec<notes.Note>)> = .None
+    priv tried: Vec<(u32, Vec<notes.Note>)> = []
     // See `hear_take`. Neither saved nor undone.
     priv heard_take: Option<(u32, u32)> = .None
     // The frozen tracks that play live, see `wake`.
@@ -319,7 +319,7 @@ priv fn replace_project(mut s: Session, move p: Project) {
     s.named.clear()
     s.stretches.clear()
     s.making.clear()
-    s.tried = .None
+    s.tried = []
     s.heard_take = .None
     s.awake = []
     s.held.clear()
@@ -1316,7 +1316,7 @@ pub fn Session.set_master_gain(mut s: Session, gain: f64) -> bool {
 /// During a take it leaves out the clips and cells of the tracks being recorded.
 pub fn Session.plan(s: Session, posted: f64, mut out: [f64]) -> u64 {
     let whole = posted != s.material.to_f64()
-    if s.held.is_empty() && s.tried.is_none() && s.heard_take.is_none() && s.awake.is_empty() && s.quieter == 1.0 && !s.marked() && (s.p.cells.is_empty() || !s.p.tracks.view_of().any({ t => t.layer.is_some() })) { return write_plan(s.p, s.samples, s.lists, s.curves, s.playable_stretches(), s.renders, s.material.to_f64(), whole, s.take.clone() ?? Take {}, s.pace, true, mut out) }
+    if s.held.is_empty() && s.tried.is_empty() && s.heard_take.is_none() && s.awake.is_empty() && s.quieter == 1.0 && !s.marked() && (s.p.cells.is_empty() || !s.p.tracks.view_of().any({ t => t.layer.is_some() })) { return write_plan(s.p, s.samples, s.lists, s.curves, s.playable_stretches(), s.renders, s.material.to_f64(), whole, s.take.clone() ?? Take {}, s.pace, true, mut out) }
     let (p, lists) = with_tried(turned_down(s, with_heard(s, with_awake(s, with_held(s.p, s.held)))), s.lists, s.tried)
     write_plan(with_layer_cells(open_between(s, p), lists), s.samples, lists, s.curves, s.playable_stretches(), s.renders, s.material.to_f64(), whole, s.take.clone() ?? Take {}, s.pace, true, mut out)
 }

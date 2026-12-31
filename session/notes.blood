@@ -158,33 +158,43 @@ pub fn Session.set_notes_of(mut s: Session, all: [(u32, Vec<notes.Note>)]) -> bo
 
 /// Lets a clip play other notes in the plan, until the next call; `.None` ends it. It changes neither the project nor its
 /// history. False for a clip without notes, an invalid note, and beyond `MAX_NOTES`.
-pub fn Session.try_notes(mut s: Session, id: u32, xs: Option<[notes.Note]>) -> bool {
-    let next: Option<(u32, Vec<notes.Note>)> = .None
-    if xs is .Some(list) {
-        if s.tried is .Some(t) && t.0 == id && t.1.view_of() == list { return true }
+pub fn Session.try_notes(mut s: Session, id: u32, xs: Option<[notes.Note]>) -> bool { 
+    let all: Vec<(u32, Vec<notes.Note>)> = if xs is .Some(list) { [(id, list.to_vec())] } else { [] }
+    s.try_notes_of(all)
+}
+
+/// The same for several clips at once. False, changing nothing, if one of them fails.
+pub fn Session.try_notes_of(mut s: Session, all: [(u32, Vec<notes.Note>)]) -> bool {
+    if s.tried.view_of() == all { return true }
+    let next: Vec<(u32, Vec<notes.Note>)> = []
+    for (id, xs) in all {
         if s.clip_notes(id).is_none() { return false }
-        let .Some(clean) = tidy(list) else { return false }
-        next = .Some((id, clean))
-    } else if s.tried.is_none() { return true }
-    s.tried = next
+        let .Some(clean) = tidy(xs) else { return false }
+        next.push((id, clean))
+    }
+    s.tried = move next
     new_material(mut s)
     s.rev += 1
     true
 }
 
-// The project and its lists with the tried notes in their clip, whose copies keep theirs.
-priv fn with_tried(p: Project, lists: Vec<NoteList>, tried: Option<(u32, Vec<notes.Note>)>) -> (Project, Vec<NoteList>) {
+// The project and its lists with the tried notes in their clips, whose copies keep theirs.
+priv fn with_tried(p: Project, lists: Vec<NoteList>, tried: Vec<(u32, Vec<notes.Note>)>) -> (Project, Vec<NoteList>) {
     let (out, all) = (p.clone(), lists.clone())
-    if tried is .Some(t) && clip_index(out, t.0) is .Some(i) {
-        // Lists are in order of id, and none reaches this one.
-        all.push(NoteList { id: std.u32.MAX, notes: t.1.clone() })
-        out.clips[i].sample = std.u32.MAX
-    } else if tried is .Some(t) {
+    for k in 0..tried.len() {
+        let t: view (u32, Vec<notes.Note>) = tried[k]
+        // Lists are in order of id, and none reaches these.
+        let sample = std.u32.MAX - (tried.len() - 1 - k).to_u32()
+        if clip_index(out, t.0) is .Some(i) {
+            all.push(NoteList { id: sample, notes: t.1.clone() })
+            out.clips[i].sample = sample
+            continue
+        }
         for c in mut out.cells {
             let .Some(x) = c.clip.clone() else { continue }
             if x.id != t.0 { continue }
-            all.push(NoteList { id: std.u32.MAX, notes: t.1.clone() })
-            c.clip = .Some(CellClip { sample: std.u32.MAX, ..x })
+            all.push(NoteList { id: sample, notes: t.1.clone() })
+            c.clip = .Some(CellClip { sample, ..x })
         }
     }
     (out, all)
