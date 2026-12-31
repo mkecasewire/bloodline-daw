@@ -117,6 +117,12 @@ Try "djembe" for a bass stroke and a slap, or "noise" for clicks, crackle and ro
 Search for "thunder" to find a swell and its matching impact. Place the end of the swell
 and the start of the impact on the same beat.
 
+**Sung notes** has forty single voices without words: held "ah", "oh", "ey" and "ooh" in low and high voices, breathy ones, short
+stabs, falls and slides. Put one on a sampler to play it on the keys; most are sung on a C. **Sung phrases** has twenty of one or two
+bars that follow the tempo and the key like the other loops. They come in five sets, each with a hook, chops, a short answer and
+voices behind: **Lantern** (house), **Paperback** (lo-fi), **Neon** (garage), **Coral** (pop) and **Halo** (slow). Try "chopped",
+"pitched", "breathy" or "room" in the search.
+
 [Playable loops](sound.md) are notes. Drag one below the tracks for a new instrument track or onto an instrument
 track to play the notes with that instrument. Other sounds become files in **Project audio**. If you change the tempo later, drag the
 loop in again to get it at the new tempo.
