@@ -1,0 +1,46 @@
+/// Window controls share the rack's settings, including both ways to move between the four sounds.
+namespace app;
+
+priv fn texture_controls(r: Rig, id: u32) {
+    let .Some(device) = r.m.song.device(id) else { assert false; return }
+    for i in 0..catalog.param_count(device.kind) {
+        if setting_idle(device, i) { continue }
+        let .Some(p) = catalog.param(device.kind, i) else { assert false; return }
+        let controls = r.controls(p.name)
+        assert !controls.is_empty()
+        for (x, y, w, h) in controls {
+            assert x >= 0.0 && y >= 0.0 && w > 0.0 && h > 0.0 && x + w <= r.m.w && y + h <= r.m.h
+        }
+    }
+}
+
+test "texture faces expose every setting and a knob changes the song in one undo step" {
+    for (kind, index) in [(catalog.ADDITIVE, catalog.ADDITIVE_MIX), (catalog.VECTOR, catalog.VECTOR_CUTOFF), (catalog.DRONE, catalog.DRONE_BRIGHT)] {
+        let r = Rig.empty()
+        let track = r.m.song.add_track("Keys") ?? 0
+        let id = r.m.song.set_instrument(track, kind) ?? 0
+        let (w, h) = face_size(kind)
+        r.m.w = w
+        r.m.h = h
+        r.m.face = FaceNow { front: true, device: id }
+        r.m.dock = .Some(Dock { track, device: id, instrument: true })
+        r.s = ui.web.Surface.open<Msg>(w.to_f32(), h.to_f32(), false)
+        r.redraw()
+        texture_controls(r, id)
+        let .Some(p) = catalog.param(kind, index) else { assert false; return }
+        let (x, y, width, height) = r.controls(p.name)[0]
+        let at = (x + width / 2.0, y + height / 2.0)
+        let before = r.m.song.save()
+        let value = turned_to(r, index)
+        r.drag(0, at, (at.0, at.1 - 24.0))
+        assert turned_to(r, index) > value
+        assert r.m.song.undo() && r.m.song.save() == before
+        if kind == catalog.VECTOR {
+            assert r.m.song.set_device_param(id, catalog.VECTOR_PATH, 1.0)
+            assert r.m.song.set_device_param(id, catalog.VECTOR_LENGTH, 0.0)
+            assert r.m.song.set_device_param(id, catalog.VECTOR_POINTS, 8.0)
+            r.redraw()
+            texture_controls(r, id)
+        }
+    }
+}
