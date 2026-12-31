@@ -1,0 +1,166 @@
+/// Automation in the details of a launcher cell. The same editor draws and changes the song's lanes.
+namespace app;
+
+priv const CELL_LANE: u32 = 4294967294
+
+pub struct CellLaneEditor {
+    clip: u32
+    of: session.Control
+    lane: AutoLane
+    period: f64 = 0.0
+}
+
+fn Model.choose_cell_lane(mut m: Model, by: i32) {
+    let old = std.mem.replace(mut m.launch.cell_lane, .None)
+    let p = m.cursor_place() ?? return
+    let .Some(c) = m.song.cell(p.row, p.track) else { return }
+    let .Some(x) = c.clip else { return }
+    let choices = [of for of in controls_of(m, p.track) if !of.is_macro() && m.song.control_range(of).is_some() && m.song.control_value(of).is_some()]
+    let n = choices.len()
+    if n == 0 { return }
+    let i: u64 = 0
+    if by != 0 && old is .Some(e) {
+        let was = choices.find_index({ of => of == e.of }) ?? 0
+        i = if by > 0 { (was + 1) % n } else { (was + n - 1) % n }
+    } else if !x.lanes.is_empty() {
+        i = choices.find_index({ of => of.target == x.lanes[0].target && of.param == x.lanes[0].param }) ?? 0
+    }
+    let of = choices[i]
+    let home = cell_settings_id().child("cell-lane")
+    let lane = AutoLane.new(CELL_LANE, home, home, knob_name(m, of), lane_knob(m, of), m.song.control_value(of) ?? 0.0)
+    lane.h = 88.0
+    lane.fixed = true
+    m.launch.cell_lane = .Some(CellLaneEditor { clip: x.id, of, lane })
+    m.sync_cell_lane()
+}
+
+fn Model.sync_cell_lane(mut m: Model) {
+    if !(m.menu is .CellDetails) { return }
+    let .Some(e) = std.mem.replace(mut m.launch.cell_lane, .None) else { return }
+    let .Some(c) = m.song.cell_of(e.clip) else { return }
+    let .Some(x) = c.clip else { return }
+    if x.lanes.find_index({ l => l.target == e.of.target && l.param == e.of.param }) is .Some(i) {
+        let l = x.lanes[i]
+        if !e.lane.shows(l.points) { let _ = e.lane.show(l.points) }
+        e.period = l.period ?? 0.0
+    } else if !e.lane.shows([]) { let _ = e.lane.show([]) }
+    let length = x.beats(m.bpm())
+    let span = if e.period > 0.0 { e.period } else { length }
+    let now = m.playing(c.track)
+    let beat = if now.now == e.clip.to_f64() { std.f64.rem_euclid(length * now.progress, span) } else { 0.0 }
+    e.lane.place(WINDOW_W, WINDOW_W / span, 0.0, m.fine_lines(), beat)
+    m.launch.cell_lane = .Some(move e)
+}
+
+fn Model.cycle_cell_period(mut m: Model) {
+    let .Some(e) = std.mem.replace(mut m.launch.cell_lane, .None) else { return }
+    let n = e.period
+    e.period = if n < 1.0 { 1.0 } else if n < 2.0 { 2.0 } else if n < 4.0 { 4.0 } else if n < 8.0 { 8.0 } else if n < 16.0 { 16.0 } else { 0.0 }
+    if m.song.cell_of(e.clip) is .Some(c) && c.clip is .Some(x) && x.lanes.find_index({ l => l.target == e.of.target && l.param == e.of.param }) is .Some(i) {
+        let points = x.lanes[i].points.clone()
+        let _ = m.song.set_cell_lane(e.clip, e.of, points, e.period)
+    }
+    m.launch.cell_lane = .Some(move e)
+    m.sync_cell_lane()
+}
+
+fn Model.on_cell_lane(mut m: Model, move msg: LaneMsg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    if !(m.menu is .CellDetails) { return cmds }
+    let .Some(e) = std.mem.replace(mut m.launch.cell_lane, .None) else { return cmds }
+    let out = on_lane(mut e.lane, move msg, move cmds)
+    if e.lane.take() is .Some(xs) && !m.song.set_cell_lane(e.clip, e.of, xs, e.period) { m.notice = "Could not change this cell's automation." }
+    m.launch.cell_lane = .Some(move e)
+    out
+}
+
+priv fn draw_cell_lane(mut v: ui.View<Msg>, m: Model) {
+    let .Some(e) = m.launch.cell_lane else { return }
+    v.row("cell-control", ui.Box { h: px(24.0), gap: 4.0 }) { mut v =>
+        let font = ui.Font.aligned(11.0, 0, .Center)
+        value_button(mut v, "prev", "Previous control", "‹", .Plain, 24.0, 24.0, font, part_msg(.Lane { next: false }))
+        value_button(mut v, "next", "Next control", e.lane.name, .Plain, 246.0, 24.0, font, part_msg(.Lane { next: true }))
+        let period = if e.period == 0.0 { "With cell" } else { "${short_number(e.period, 2)} beats" }
+        value_button(mut v, "period", "Automation length", period, .Plain, 112.0, 24.0, font, part_msg(.Period))
+    }
+    v.stack("cell-lane", ui.Box { w: px(WINDOW_W), h: px(88.0) }) { mut v => draw_lane(mut v, e.lane) }
+}
+
+// Remember the cell and the offset of its loop from the song when the hand takes the control.
+fn Model.written_cell(m: Model, of: session.Control) -> Option<(u32, f64)> {
+    if of.is_macro() || m.song.control_value(of).is_none() { return .None }
+    let p = m.playing(of.track)
+    if !(p.now > 0.0 && p.now <= 4294967295.0) { return .None }
+    let c = m.song.cell_of(p.now.to_u32()) ?? return .None
+    let .Some(x) = c.clip else { return .None }
+    .Some((x.id, x.beats(m.bpm()) * p.progress - m.playhead()))
+}
+
+fn Model.keep_cell_move(mut m: Model, t: (u32, f64), of: session.Control, runs: [Vec<session.Point>]) {
+    let c = m.song.cell_of(t.0) ?? return
+    let .Some(x) = c.clip else { return }
+    let period = 0.0f64
+    let xs: Vec<session.Point> = []
+    if x.lanes.find_index({ l => l.target == of.target && l.param == of.param }) is .Some(i) {
+        period = x.lanes[i].period ?? 0.0
+        xs = x.lanes[i].points.clone()
+    }
+    let length = if period > 0.0 { period } else { x.beats(m.bpm()) }
+    for run in runs {
+        if run.is_empty() { continue }
+        let end = run[run.len() - 1].beat
+        let from = std.f64.rem_euclid(run[0].beat + t.1, length)
+        let to = std.f64.rem_euclid(end + t.1, length)
+        if end - run[0].beat >= length { xs.clear() }
+        else if from <= to { xs.retain { p => p.beat < from || p.beat > to } }
+        else { xs.retain { p => p.beat > to && p.beat < from } }
+        for p in run {
+            if p.beat > end - length { xs.push(session.Point { beat: std.f64.rem_euclid(p.beat + t.1, length), value: p.value }) }
+        }
+    }
+    xs.sort_by { a, b => a.beat.cmp(b.beat) }
+    if !m.song.set_cell_lane(t.0, of, xs, period) { m.notice = "Could not write this cell's automation." }
+}
+
+// A Live mixer envelope is relative to the level on its strip. Send names count all returns in the set.
+fn Builder.cell_envelopes(mut b: Builder, set: ableton.Set, strip: ableton.Strip, moves: [ableton.Envelope], first: f64) -> Vec<session.Lane> {
+    let out: Vec<session.Lane> = []
+    let left = false
+    let i = b.song.tracks.find_index({ t => t.id == strip_id(strip) }) ?? return []
+    for e in moves {
+        if e.points.is_empty() { continue }
+        let pan = e.target == "pan"
+        let param = if pan { session.PAN } else { session.VOLUME }
+        let target: u32 = 0
+        let value = if pan { strip.pan } else { strip.gain }
+        if e.target.starts_with("send ") {
+            for k in 0..std.num.min(set.returns.len(), strip.sends.len()) {
+                if e.target != "send ${k + 1}" { continue }
+                for s in b.song.tracks[i].sends { if s.to == strip_id(set.returns[k]) { target = s.id; value = strip.sends[k] } }
+            }
+        }
+        if !is_clear(e) || (!pan && e.target != "volume" && target == 0) || out.view_of().any({ l => l.target == target && l.param == param }) {
+            if moves_any([e.clone()]) { left = true }
+            continue
+        }
+        let start = first
+        let period: Option<f64> = .None
+        if e.own is .Some(p) {
+            start = p.offset
+            let n = p.loop_end - p.loop_start
+            if p.loop_on && n >= session.MIN_CELL_BEATS && n <= session.MAX_BEATS { period = .Some(n) }
+        }
+        let line = in_factors(e)
+        let points: Vec<session.Point> = []
+        let limit = if pan { 1.0 } else { session.MAX_GAIN }
+        let low = if pan { -1.0 } else { 0.0 }
+        put_point(mut points, 0.0, std.f64.clamp(together(value, value_on(line.points, start, true), pan), low, limit))
+        for p in line.points {
+            if p.time > start && p.time - start <= session.MAX_BEATS {
+                put_point(mut points, p.time - start, std.f64.clamp(together(value, p.value, pan), low, limit))
+            }
+        }
+        if room_for_cell(mut b, points.len()) { out.push(session.Lane { target, param, points, period }) }
+    }
+    if left { b.envelopes += 1 }
+    out
+}

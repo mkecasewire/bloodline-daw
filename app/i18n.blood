@@ -269,6 +269,10 @@ pub fn all_text_keys() -> Vec<str> { [
     "prefs.audio.hidden_3"
     "prefs.audio.show_devices"
     "prefs.audio.default_output"
+    "prefs.motion.auto"
+    "prefs.motion.less"
+    "prefs.motion.full"
+    "prefs.motion.description"
     "prefs.appearance.colours"
     "prefs.appearance.size"
     "prefs.appearance.language"
@@ -403,6 +407,10 @@ priv fn en_text(key: str) -> Option<str> {
         "prefs.audio.hidden_3" => .Some("Bloodline does not record: it lets go of the microphone at once.")
         "prefs.audio.show_devices" => .Some("Show my devices")
         "prefs.audio.default_output" => .Some("The computer's default output")
+        "prefs.motion.auto" => .Some("Auto motion")
+        "prefs.motion.less" => .Some("Less motion")
+        "prefs.motion.full" => .Some("Full motion")
+        "prefs.motion.description" => .Some("Auto follows the computer. Less motion follows playback by pages and stops animations.")
         "prefs.appearance.colours" => .Some("Colours")
         "prefs.appearance.size" => .Some("Size of the interface")
         "prefs.appearance.language" => .Some("Language")
@@ -540,6 +548,10 @@ priv fn de_text(key: str) -> Option<str> {
         "prefs.audio.hidden_3" => .Some("Bloodline nimmt nichts auf und gibt es sofort frei.")
         "prefs.audio.show_devices" => .Some("Geräte anzeigen")
         "prefs.audio.default_output" => .Some("Standardausgabe des Computers")
+        "prefs.motion.auto" => .Some("Automatisch")
+        "prefs.motion.less" => .Some("Weniger")
+        "prefs.motion.full" => .Some("Volle Bewegung")
+        "prefs.motion.description" => .Some("Automatisch folgt dem System. Weniger Bewegung blättert seitenweise und stoppt Animationen.")
         "prefs.appearance.colours" => .Some("Farben")
         "prefs.appearance.size" => .Some("Größe der Oberfläche")
         "prefs.appearance.language" => .Some("Sprache")
@@ -677,6 +689,10 @@ priv fn es_text(key: str) -> Option<str> {
         "prefs.audio.hidden_3" => .Some("Bloodline no graba: libera el micrófono de inmediato.")
         "prefs.audio.show_devices" => .Some("Mostrar dispositivos")
         "prefs.audio.default_output" => .Some("Salida predeterminada del equipo")
+        "prefs.motion.auto" => .Some("Automático")
+        "prefs.motion.less" => .Some("Reducido")
+        "prefs.motion.full" => .Some("Movimiento total")
+        "prefs.motion.description" => .Some("El modo automático sigue al sistema. El modo reducido avanza por páginas y detiene las animaciones.")
         "prefs.appearance.colours" => .Some("Colores")
         "prefs.appearance.size" => .Some("Tamaño de la interfaz")
         "prefs.appearance.language" => .Some("Idioma")

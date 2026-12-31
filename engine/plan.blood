@@ -184,6 +184,7 @@ priv struct Plan {
     note_rows: Vec<u64> = []
     /// Sorted by what, index and parameter, with the points left in plan order.
     lanes: Vec<Lane> = []
+    cell_lanes: Vec<Lane> = []
     points: Vec<Point> = []
     /// The curves of single notes, made of `points` in frames, and those of the cells' notes, in beats.
     curves: Vec<NoteCurve> = []
@@ -462,7 +463,10 @@ priv fn read_plan(words: [f64], rate: f64) -> Result<Plan, u32> {
             else { return .Err(PLAN_AUTOMATION) }
         auto
     }
-    // The lines over cells and the curves of notes come last.
+    // The automation of cells, the lines over them and the curves of notes come last.
+    let first_cell = std.slice.partition_point(lanes.view_of()) { l => l.what < CELL_MOVES }
+    let cell_lanes = lanes[first_cell..].to_vec()
+    lanes.truncate(first_cell)
     let cell_lines = take_curves(mut lanes, mut points, CELL_LINES, 1.0)
     let cell_curves = take_curves(mut lanes, mut points, CELL_CURVES, 1.0)
     let curves = take_curves(mut lanes, mut points, NOTE_CURVES, rate)
@@ -516,6 +520,7 @@ priv fn read_plan(words: [f64], rate: f64) -> Result<Plan, u32> {
         notes: move notes
         note_rows: move note_rows
         lanes: move lanes
+        cell_lanes: move cell_lanes
         points: move points
         bends: !curves.is_empty() || !cell_curves.is_empty()
         curves: move curves

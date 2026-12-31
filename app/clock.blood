@@ -35,7 +35,11 @@ pub fn Model.playhead(m: Model) -> f64 { session.seconds_to_beats(m.position(), 
 
 /// Puts the playhead at a position now.
 pub fn Model.place(mut m: Model, at: f64, playing: bool) {
-    if m.clock.playing && !playing { m.end_capture() }
+    if playing { m.strip.paused_from = .None }
+    if m.clock.playing && !playing {
+        m.end_capture()
+        m.strip.paused_from = .Some(m.marker)
+    }
     m.clock = Clock { playing, at, since: m.clock.now, now: m.clock.now }
 }
 
@@ -66,6 +70,7 @@ pub fn Model.tick(mut m: Model, now: u64) {
     m.sync_sample_view()
     m.place_builtins()
     m.list_grid()
+    m.sync_cell_lane()
     m.sync_notes()
     m.tick_fade()
     m.tick_moves()
@@ -91,7 +96,7 @@ pub fn Model.tick(mut m: Model, now: u64) {
     if m.follow && !m.follow_paused && m.drag.is_none() {
         let beat = m.playhead()
         let x = m.x_of(beat)
-        if m.centre_playhead {
+        if m.centres_playhead() {
             m.left = std.f64.max(0.0, beat - m.timeline_w() * 0.5 / m.zoom)
         } else if x < 0.0 || x > m.timeline_w() {
             m.left = beat

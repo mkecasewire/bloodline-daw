@@ -95,6 +95,7 @@ priv fn spectrum_at(xs: [f32], hz: f64, rate: f64) -> f64 {
 /// Settings that make a kind do a lot, and let a low tone through.
 priv fn lively(kind: u32) -> Vec<(u64, f64)> {
     match kind {
+        catalog.LARGE_EQ => [(8, 6.0), (49, 3.0), (20, 1.0), (44, 3.0)]
         catalog.EQUALISER => [(BAND_GAIN, 12.0), (5 + BAND_GAIN, -9.0), (5 + BAND_Q, 6.0), (10 + BAND_SHAPE, 4.0), (15 + BAND_GAIN, 7.0)]
         catalog.COMPRESSOR => [(COMP_THRESHOLD, -30.0), (COMP_ATTACK, 1.0), (COMP_MAKEUP, 6.0), (COMP_MIX, 80.0)]
         catalog.DELAY => [(DELAY_TIME, 0.013), (DELAY_FEEDBACK, 80.0), (DELAY_PING_PONG, 1.0), (DELAY_MIX, 50.0)]
@@ -158,6 +159,9 @@ test "the kinds and their parameters keep their numbers" {
             dynamics.push("$b $name")
         }
     }
+    let eight: Vec<str> = []
+    for b in 1..=8 { for field in ["on", "shape", "frequency Hz", "gain dB", "Q"] { eight.push("Band $b $field") } }
+    for field in ["slope", "channel"] { for b in 1..=8 { eight.push("Band $b $field") } }
     let steps: Vec<str> = []
     for what in ["level %", "move %", "tied"] { for i in 1..=32 { steps.push("Step $i $what") } }
     let want = [
@@ -198,6 +202,7 @@ test "the kinds and their parameters keep their numbers" {
         "35 Live tuning: Key, Scale, Speed ms, Amount %, Leave alone cents, Keep vibrato %, Formants st, Mix %, C, C#, D, D#, E, F, F#, G, G#, A, A#, B",
         "36 Rotating speaker: Speed, Mix %, Drive %, Balance %, Mic angle °, Mic distance %, Horn slow Hz, Horn fast Hz, Drum slow Hz, Drum fast Hz, Horn time s, Drum time s",
         "37 Freeze and blur: Freeze, Fade s, Blur s, Smear %, Tones to keep, Strongest tones, Gate dB, Shift Hz, Stretch %, Window, Mix %",
+        "38 Equaliser 8: ${std.text.join(eight, ", ")}, Mix %, Listen, Match level",
         "39 Glue: Threshold dB, Ratio, Attack, Release, Makeup dB, Mix %, At most dB, Less bass Hz, Mid/side, Colour %",
         "40 Make room: Amount dB, Threshold dB, Attack ms, Release ms, From Hz, To Hz, Mid only, Listen, Mix %",
         "41 Noise remover: Follow, Amount dB, Care %, Floor dB, Hum, Tones, Quick, Mix %, 25 Hz dB, 40 Hz dB, 63 Hz dB, 100 Hz dB, 160 Hz dB, 250 Hz dB, 400 Hz dB, 630 Hz dB, 1 kHz dB, 1.6 kHz dB, 2.5 kHz dB, 4 kHz dB, 6.3 kHz dB, 10 kHz dB, 16 kHz dB",
@@ -223,7 +228,7 @@ test "the kinds and their parameters keep their numbers" {
         assert param(kind, parts.len().to_u32()) is .None
         assert device(kind, RATE, []).kind() == kind
     }
-    for unknown in [0u32, 38, std.u32.MAX] {
+    for unknown in [0u32, 9999, std.u32.MAX] {
         assert kind_name(unknown) is .None
         assert param(unknown, 0) is .None
         assert params(unknown).is_empty()

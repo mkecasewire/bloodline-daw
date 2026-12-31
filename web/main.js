@@ -62,6 +62,7 @@ import { createStrays } from './strays.js'
 import { createLiveTake } from './live-take.js'
 import { showSheet, markSheet } from './sheet-view.js'
 import { createFilm } from './film.js'
+import { videoStrip } from './video.js'
 import { createFinish } from './master.js'
 import { createMatch } from './match.js'
 import { startOffline } from './offline.js'
@@ -90,6 +91,7 @@ import { openStore, savedSampleIds, whyRefused } from './store.js'
 import { createSteps } from './steps.js'
 import { createStretches, stretchRows, workersFor } from './stretches.js'
 import { createSyncPanel } from './sync-panel.js'
+import { openSetList, onStage } from './setlist.js'
 import { openListening } from './listening-page.js'
 import { createTemplateSound } from './template-sound.js'
 import { openAlbum } from './album.js'
@@ -159,6 +161,7 @@ const EFFECT = {
   preferences: 40,
   useTheme: 88,
   useSize: 89,
+  useMotion: 91,
   useLanguage: 231,
   hearTemplate: 238,
   allowOutputs: 41,
@@ -249,6 +252,7 @@ const EFFECT = {
   keepStandIns: 220,
   keepViews: 251,
   launch: 154,
+  setList: 272,
   chooseMidi: 138,
   saveMidi: 139,
   loopPack: 283,
@@ -408,7 +412,7 @@ seeSpace.onclick = () => {
 reload.after(seeSpace)
 
 function canReload() {
-  return !songPlaying && !previewPlaying && !take && !storing && !saveTimer && !pendingSaves && saveState === SAVE.saved
+  return !onStage() && !songPlaying && !previewPlaying && !take && !storing && !saveTimer && !pendingSaves && saveState === SAVE.saved
 }
 
 function refreshReload() {
@@ -798,6 +802,7 @@ const film = createFilm({
     sound: (id) => ui.exports.app_video_sound(ui.handle, id),
   },
   files: openVideos(),
+  onFile: () => ui.wake(),
   settings,
   enqueue,
   async importSound(name, sample, place) {
@@ -813,6 +818,18 @@ const film = createFilm({
   status,
   onDone: () => surface.focus({ preventScroll: true }),
 })
+
+const pictures = videoStrip(surface, (cuts) => {
+  lend(ui.exports, [cuts], (ptr, n) => ui.exports.app_video_cuts(ui.handle, ptr, n))
+  ui.wake()
+}, show)
+
+function updatePictures() {
+  const file = film.file()
+  const words = file ? pull(ui.exports, Float64Array, (ptr, n) => ui.exports.app_video_strip(ui.handle, ptr, n)) : []
+  pictures(file, words)
+  if (words.length && !songPlaying) film.follow({ position: words[5], fps: words[4], playing: false, at: performance.now() }, () => 0)
+}
 
 function changeVideo(name, text, ...rest) {
   const changed = lend(ui.exports, [new TextEncoder().encode(text)], (ptr, length) => ui.exports[name](ui.handle, ptr, length, ...rest))
@@ -985,7 +1002,7 @@ const ownTemplates = createOwnTemplates({
     ui.wake()
   },
   song: store.song,
-  json: songJson,
+  json: () => projectJson(ui.handle),
   sample: (id) => store.sample(id),
   make: (whole, name, clips) => withHiddenApp((app) => {
     if (!loadInto(app, whole) || !lend(ui.exports, [new TextEncoder().encode(name)], (ptr, n) => ui.exports.app_own_make(app, ptr, n, clips ? 1 : 0))) return null
@@ -1089,7 +1106,7 @@ const controls = createControls({
     return bytes.length ? new TextDecoder().decode(bytes) : ''
   },
   gesture: (op, kind, trackId, value) => {
-    if (!ui || appFailed) return false
+    if (!ui || appFailed || onStage()) return false
     const ok = Boolean(ui.exports.app_control_gesture(ui.handle, op, kind, trackId, value))
     // A launch goes to the engine now, before anything is drawn.
     for (const [effect, argument] of drainEffects(ui.exports, ui.handle)) perform(effect, argument)
@@ -1228,7 +1245,7 @@ const livePlay = createLivePlay({
     const [beat = 0, bpm = 120] = pull(ui.exports, Float64Array, (...out) => ui.exports.app_song_place(ui.handle, second, ...out))
     return { playing: songPlaying, beat, bpm }
   },
-  taken: controls.takes,
+  taken: (device, data) => onStage() || controls.takes(device, data),
   onKeys({ octave, velocity }) {
     ui.exports.app_live_keys(ui.handle, octave, velocity)
     ui.wake()
@@ -1492,6 +1509,7 @@ function onFrame() {
   try {
     announce()
     update()
+    updatePictures()
   } catch (error) {
     if (error instanceof WebAssembly.RuntimeError) onAppError(error)
     else show(`Something went wrong: ${error.message}`)
@@ -1522,7 +1540,7 @@ function update() {
   for (const [effect, argument] of drainEffects(ui.exports, ui.handle)) perform(effect, argument)
   const track = ui.exports.app_live_track(ui.handle)
   // The notes on the track before end first, through its own effects.
-  livePlay.setTrack(track, ui.exports.app_live_fingers(ui.handle))
+  livePlay.setTrack(onStage() ? 0 : track, ui.exports.app_live_fingers(ui.handle))
   const now = ui.exports.app_revision(ui.handle)
   // Their lanes can be long, so they are read only when they may have changed.
   if (notesSeen !== `${track}:${now}`) changeNotes(track)
@@ -1885,6 +1903,19 @@ function perform(effect, argument) {
       return trackViews.keep(store.song(), JSON.parse(new TextDecoder().decode(pull(ui.exports, Uint8Array, (ptr, length) => ui.exports.app_track_views(ui.handle, ptr, length)))))
     case EFFECT.storeSounds: return argument < 0 ? copied.paste() : argument ? mySounds.use(argument) : mySounds.keep()
     case EFFECT.soundFile: return [mySounds.save, mySounds.choose, mySounds.keepChosen, mySounds.hear, mySounds.hush, mySounds.forget][argument]?.()
+    case EFFECT.setList:
+      return settle(openSetList({
+        settings, store, context: audio.context, loadEngine,
+        closed() { refreshReload(); ui.wake() },
+        save: () => store.writable() && saveCurrent(),
+        plan: json => withHiddenApp(handle => {
+          if (!loadInto(handle, json)) throw Error('This song cannot be opened.')
+          const plugins = pull(ui.exports, Uint8Array, (...out) => ui.exports.app_plugin_list(handle, ...out))
+          if (JSON.parse(new TextDecoder().decode(plugins) || '[]').some(x => !x.frozen)) throw Error('Freeze tracks with plugins or export a stereo mix first.')
+          if (ui.exports.app_hardware(handle, 0, 0)) throw Error('Record the hardware synths as audio first.')
+          return pull(ui.exports, Float64Array, (...out) => ui.exports.app_plan(handle, 0, ...out))
+        }),
+      }))
     case EFFECT.launch:
       return settle(launch())
     case EFFECT.alignStart: return startAlign()
@@ -1977,6 +2008,8 @@ function perform(effect, argument) {
         return editColours(new TextDecoder().decode(bytes), appearance)
       }
       return appearance.useTheme(argument)
+    case EFFECT.useMotion:
+      return appearance.useMotion(argument)
     case EFFECT.useSize:
       return appearance.useSize(argument)
     case EFFECT.useLanguage:
@@ -2431,8 +2464,22 @@ function projectJson(handle) {
   return pull(ui.exports, Uint8Array, (ptr, length) => ui.exports.app_save(handle, ptr, length))
 }
 
-/** The open song as JSON, without the audio that waits for another one. */
-function songJson() {
+// Bytes of the last save, so that the next one is asked for in one call, which writes the whole song.
+let savedBytes = 0
+
+/** The open song for the store: its JSON with keys for very long settings, and what reads them. Take both at once. */
+function songParts() {
+  const { exports, handle } = ui
+  const json = pull(exports, Uint8Array, (ptr, length) => exports.app_save_apart(handle, ptr, length), savedBytes)
+  // Room for a few more clips.
+  savedBytes = json.length + 65536
+  const read = (key) => lend(exports, [new TextEncoder().encode(key)], (at, n) =>
+    pull(exports, Uint8Array, (ptr, length) => exports.app_setting(handle, at, n, ptr, length)))
+  return [json, read]
+}
+
+/** The whole open song, without the audio that waits for another one. */
+function withoutStrays() {
   const json = projectJson(ui.handle)
   if (!strays.ids.size || !json.length) return json
   return withHiddenApp((app) => {
@@ -2452,8 +2499,8 @@ function saveBeforeLeaving() {
   // Moving the view alone doesn't change the project revision or start the save timer.
   if (!ui || appFailed || restoring || !store.writable()) return
   const { exports, handle } = ui
-  const json = songJson()
-  if (json.length) store.leave(json)
+  const [json, read] = strays.ids.size ? [withoutStrays()] : songParts()
+  if (json.length) store.leave(json, read)
   // Under the name `carry`, earlier versions could store false without being asked.
   settings.set('carryLanes', !!exports.app_carry(handle, 2))
   settings.set('explain', !!exports.app_explain(handle, 2))
@@ -2471,18 +2518,19 @@ async function saveNow(force = false) {
   clearTimeout(saveTimer)
   saveTimer = 0
   problems.step('save')
-  let json
+  let stored
   const saving = ui.exports.app_revision(ui.handle)
   try {
-    json = songJson()
+    const [json, read] = strays.ids.size ? [withoutStrays()] : songParts()
+    // Empty when the app is already closed.
+    if (!json.length) return false
+    stored = store.saveProject(json, read)
   } catch (error) {
     onAppError(error)
     return false
   }
-  // Empty when the app is already closed.
-  if (!json.length) return false
   pendingSaves++
-  const ok = await store.saveProject(json)
+  const ok = await stored
   // A newer save can be queued in the store even after its timer fired.
   pendingSaves--
   if (ok) {
@@ -2507,7 +2555,7 @@ function onState(state) {
   songPosition = position
   songSeen = time
   // The sound is heard a little after it is made.
-  film.follow({ position, playing, at: performance.now() }, () => (audio.opened() ? outputDelay(audio.opened()) : 0))
+  if (playing || heardPlaying || !film.file()) film.follow({ position, playing, at: performance.now() }, () => (audio.opened() ? outputDelay(audio.opened()) : 0))
   lastPlayed.song({ time, position, playing })
   const { exports, handle } = ui
   // Wait for real playback. Starting the worklet and loading samples can take seconds.
@@ -4571,7 +4619,7 @@ folderPicker.addEventListener('change', () => {
 /** Repaints the app in the theme the page has. It leaves the song and the sound alone. */
 function sendAppearance() {
   if (!ui || appFailed) return
-  ui.exports.app_appearance(ui.handle, ...appearance.now())
+  ui.exports.app_appearance(ui.handle, ...appearance.now(), ...appearance.motion())
   if (ui.exports.app_own_theme) {
     const bytes = new TextEncoder().encode(appearance.ownTheme())
     lend(ui.exports, [bytes], (p, n) => ui.exports.app_own_theme(ui.handle, p, n))

@@ -528,7 +528,7 @@ priv fn project_material_changed(p: Project, other: Project) -> bool {
     let same_cells = p.cells.len() == other.cells.len() && for i in 0..p.cells.len() {
         if !same_cell_sound(p.cells[i], other.cells[i]) { break false }
     } else { true }
-    !same_tracks || ((has_macro_motion(p) || has_macro_motion(other)) && p != other) || !same_bars || p.bpm != other.bpm || p.tuning != other.tuning || p.throws != other.throws || !same_clips || !same_cells || !same_rows(p.rows, other.rows) || !same_fades(p, other)
+    !same_tracks || ((has_macro_motion(p) || has_macro_motion(other)) && p != other) || !same_bars || p.bpm != other.bpm || p.tuning != other.tuning || p.throws != other.throws || !same_clips || !same_cells || cell_bases_changed(p, other) || !same_rows(p.rows, other.rows) || !same_fades(p, other)
         || ((p.key != other.key || p.chords != other.chords) && p.tracks.view_of().any({ t => follows_chords(t) }))
 }
 
@@ -544,7 +544,7 @@ priv fn same_cell_sound(a: Cell, b: Cell) -> bool {
     if a.clip is .Some(x) && b.clip is .Some(y) {
         return x.id == y.id && x.sample == y.sample && x.offset == y.offset && x.dur == y.dur
             && x.gain == y.gain && x.fade_in == y.fade_in && x.fade_out == y.fade_out && x.line == y.line
-            && x.once == y.once && x.tempo == y.tempo && x.pitch == y.pitch && x.stretch_mode == y.stretch_mode && x.then == y.then && x.link == y.link && x.launch == y.launch
+            && x.once == y.once && x.tempo == y.tempo && x.pitch == y.pitch && x.stretch_mode == y.stretch_mode && x.then == y.then && x.link == y.link && x.launch == y.launch && x.lanes == y.lanes
     }
     a.clip.is_none() && b.clip.is_none()
 }
@@ -1379,11 +1379,11 @@ priv fn write_plan(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>, curve
     let led = has_lanes && needs_heard_lanes(p)
     let copy = if led { without_macros(p) } else { empty_project() }
     let plain: view Project = if led { copy } else { p }
-    let lanes = if has_lanes {
-        let dev_ids: Vec<(u32, u32)> = Vec.with_capacity(device_count)
-        for chain in chains { for d in chain { dev_ids.push((d.id, d.kind)) } }
-        lane_rows(plain, p, dev_ids)
-    } else { [] }
+    let dev_ids: Vec<(u32, u32)> = Vec.with_capacity(device_count)
+    if has_lanes || cells > 0 { for chain in chains { for d in chain { dev_ids.push((d.id, d.kind)) } } }
+    let lanes = if has_lanes { lane_rows(plain, p, dev_ids) } else { [] }
+    let cell_moves = if cells > 0 { cell_lane_rows(plain, take, dev_ids) } else { [] }
+    for (key, xs) in cell_moves { lanes.push(LaneRow { row: key, points: xs.view_of() }) }
     let wheels = if whole && has_lists { wheel_rows(lists, p, take) } else { [] }
     for w in wheels { if renders[w.track].is_none() { lanes.push(LaneRow { row: [3.0, w.track.to_f64(), w.param.to_f64()], points: w.points.view_of() }) } }
     let turned = if whole && has_lists { cell_wheel_rows(lists, p, take) } else { [] }
@@ -1489,7 +1489,7 @@ priv fn write_plan(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>, curve
     for (place, xs) in cell_lines { put(mut out, mut at, [8.0, place.to_f64(), 0.0, xs.len().to_f64()]) }
     for l in lanes {
         if l.repeat is .Some((from, beats)) { put(mut out, mut at, [beats_to_seconds(from, p.bpm), p.bpm.between(from, from + beats)]) }
-        for x in l.points { put(mut out, mut at, [beats_to_seconds(x.beat, p.bpm), x.value]) }
+        for x in l.points { put(mut out, mut at, [if l.row[0] >= 9.0 { x.beat } else { beats_to_seconds(x.beat, p.bpm) }, x.value]) }
     }
     for i in lined { for x in heard_as[i].2.line { put(mut out, mut at, [x.0, x.1]) } }
     for (_, _, xs) in bent { for x in xs { put(mut out, mut at, [x.0, x.1]) } }

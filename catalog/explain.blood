@@ -9,6 +9,7 @@ pub fn explain(kind: u32, index: u32) -> Option<str> {
     if index >= param_count(kind) { return .None }
     match kind {
         EQUALISER => pick(BAND_TEXTS, i % BAND_PARAMS)
+        LARGE_EQ => if i < LARGE_SLOPE { pick(BAND_TEXTS, i % BAND_PARAMS) } else { pick(LARGE_EQ_TEXTS, if i < LARGE_CHANNEL { 0 } else if index < LARGE_MIX { 1 } else { i - LARGE_MIX.to_u64() + 2 }) }
         COMPRESSOR => pick(COMPRESSOR_TEXTS, i)
         DELAY => pick(DELAY_TEXTS, i)
         REVERB => pick(REVERB_TEXTS, i)
@@ -324,6 +325,14 @@ priv const ROOM_TEXTS: [str; 9] = [
     "How loud the sound itself is, without the room. Start at 100 %, or at 0 % on a return.",
     "How loud the room is. Up puts the sound further away; start at 25 %, or 100 % on a return.",
     "Which room you hear. Paper Baffle is small, Wide Slaps has clear echoes, Velvet Tail is long, and Recording is your own file.",
+]
+
+priv const LARGE_EQ_TEXTS: [str; 5] = [
+    "How sharply this part cuts off what lies beyond it. A higher number removes more and sounds less natural; start with a low one."
+    "Whether this part changes both sides, only the left or right one, only the middle, or only what differs between the sides."
+    "How much of the changed sound you hear. At 100 % only the changed sound is left, at 0 % you hear the original."
+    "Plays only what one of the parts works on, so that you can find the right place. Turn it off when you are done."
+    "Keeps the sound as loud as it was before, so that you judge the change and not the loudness."
 ]
 
 priv const DUCKER_TEXTS: [str; 5] = [

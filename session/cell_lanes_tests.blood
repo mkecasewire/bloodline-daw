@@ -1,0 +1,31 @@
+/// A launcher lane keeps its beat values on disk and becomes ordinary automation when placed.
+namespace session
+
+test "cell automation follows tempo, copies both ways and repeats through a capture" {
+    let s = grid_fixture()
+    let .Some(id) = s.set_cell_sample(4, 1, 1) else { fail NotFound {} }
+    let pan = Control { track: 1, target: 0, param: PAN }
+    assert s.set_cell_tempo(4, 1, 60.0)
+    assert s.set_cell_lane(id, pan, [Point { beat: 0.0, value: -1.0 }, Point { beat: 2.0, value: 1.0 }], 2.0)
+    assert !s.set_cell_lane(id, pan, [], -1.0)
+    assert s.set_bpm(120.0)
+    let other = fixture()
+    other.load(std.bytes.of_str(s.save()))?
+    assert s.save() == other.save()
+    let .Some(clip) = other.add_cell_clip(4, 1, 1, 2.0) else { fail NotFound {} }
+    assert other.lane(pan) is .Some(l) && l.value_at(2.5) == -0.5 && l.value_at(5.5) == 0.5
+    let .Some(next) = other.set_cell_clip(5, 1, clip) else { fail NotFound {} }
+    assert other.cell_of(next) is .Some(c) && c.clip is .Some(x) && x.lanes.len() == 1 && x.lanes[0].value_at(0.5) == -0.5
+    let .Some(c) = s.cell_of(id) else { fail NotFound {} }
+    let take = played(1, 1.0, 12.0, c.clip.clone())
+    assert s.capture([take]).is_some()
+    assert s.lane(pan) is .Some(l) && l.value_at(9.5) == -0.5 && l.value_at(11.5) == -0.5
+}
+
+test "a new lane in a cell reaches the engine with a whole plan" {
+    let s = grid_fixture()
+    let .Some(id) = s.set_cell_sample(4, 1, 1) else { fail NotFound {} }
+    let material = read_words(s, 0.0)[13]
+    assert s.set_cell_lane(id, Control { track: 1, target: 0, param: PAN }, [Point { beat: 0.0, value: -1.0 }, Point { beat: 2.0, value: 1.0 }], 0.0)
+    assert read_words(s, 0.0)[13] != material && s.undo() && read_words(s, 0.0)[13] != material
+}

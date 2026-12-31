@@ -23,6 +23,8 @@ priv enum Hold { Start, End, Whole, Fresh }
 /// the beats and 0 dB.
 @derive(Copy)
 pub enum WindowAct {
+    Lane { next: bool }
+    Period
     Down { at: f64, y: f64, twice: bool }
     Move { at: f64, y: f64, free: bool }
     Up
@@ -49,6 +51,7 @@ pub fn Model.show_cell_details(mut m: Model) {
     m.launch.window = .None
     m.launch.dot = .None
     m.menu = .CellDetails
+    m.choose_cell_lane(0)
 }
 
 // The beats there are to choose from. Notes go on for as long as one likes, but the strip ends a bar after them.
@@ -95,6 +98,8 @@ pub fn Model.window_act(mut m: Model, act: WindowAct) {
     let x = m.cursor_clip() ?? return
     if !(m.menu is .CellDetails) { return }
     match act {
+        .Lane { next } => m.choose_cell_lane(if next { 1 } else { -1 })
+        .Period => m.cycle_cell_period()
         .Down { at, y, twice } => {
             m.launch.window = .None
             m.notice = ""
@@ -196,7 +201,7 @@ pub fn draw_cell_details(mut v: ui.View<Msg>, m: Model) {
     let p = m.cursor_place() ?? return
     let x = m.cursor_clip() ?? return
     let notes = m.song.has_notes(x)
-    let h: f64 = if notes { 246.0 } else { 328.0 }
+    let h: f64 = if notes { 374.0 } else { 456.0 }
     panel(mut v, m, (m.w - DETAILS_W) / 2.0, (m.h - h) / 2.0, DETAILS_W, h) { mut v =>
         v.stack("cell", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             // A click inside must not close the panel.
@@ -229,6 +234,7 @@ pub fn draw_cell_details(mut v: ui.View<Msg>, m: Model) {
                         }
                     }
                 }
+                draw_cell_lane(mut v, m)
                 v.space()
                 v.row("bottom", ui.Box { h: px(26.0) }) { mut v =>
                     value_button(mut v, "follows", "How this cell starts and what follows", "Start / follow…", if x.then.is_some() { .On } else { .Plain }, 100.0, 26.0, ui.Font.aligned(11.0, 0, .Center), Msg.Launcher { act: .Follow { act: .Open { row: false } } })

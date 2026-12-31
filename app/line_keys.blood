@@ -146,6 +146,7 @@ priv fn is_move(msg: LaneMsg) -> bool { msg is .Nudge { .. } | .Shift { .. } | .
 
 /// Handles a message of a lane, reads out what came of a key and makes moves of one selection in a row one undo step.
 pub fn Model.on_lane_key(mut m: Model, id: u32, move msg: LaneMsg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    if id == CELL_LANE { return m.on_cell_lane(move msg, move cmds) }
     if msg is .Hover { .. } { return m.on_auto(id, move msg, move cmds) }
     let (told, moves) = (is_told(msg), is_move(msg))
     let line = LineAt.Lane { id }

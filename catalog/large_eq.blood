@@ -1,0 +1,101 @@
+/// The first twenty settings are the four-band Equaliser's, in the same order.
+namespace catalog
+
+/// Eight equaliser bands.
+pub const LARGE_BANDS: u64 = 8
+/// First of the eight cut steepness choices, 6 to 48 dB per octave.
+pub const LARGE_SLOPE: u64 = 40
+/// First of the eight channel choices.
+pub const LARGE_CHANNEL: u64 = 48
+/// Dry to wet in percent.
+pub const LARGE_MIX: u32 = 56
+/// Hear a single band's change, or zero for the whole sound.
+pub const LARGE_LISTEN: u32 = 57
+/// Adjust the output level to the input.
+pub const LARGE_MATCH: u32 = 58
+/// Remove one frequency.
+pub const LARGE_NOTCH: u32 = 5
+/// Opposite shelves that cross at the chosen frequency.
+pub const LARGE_TILT: u32 = 6
+
+priv fn large_eq_param(index: u32) -> Option<Param> {
+    let i = index.to_u64()
+    if index == LARGE_MIX { return .Some(knob("Mix", "%", 0.0, 100.0, 100.0)) }
+    if index == LARGE_LISTEN { return .Some(choice("Listen", 8.0, 0.0)) }
+    if index == LARGE_MATCH { return .Some(choice("Match level", 1.0, 0.0)) }
+    if index > LARGE_MATCH { return .None }
+    if i >= LARGE_CHANNEL {
+        let names = ["Band 1 channel", "Band 2 channel", "Band 3 channel", "Band 4 channel", "Band 5 channel", "Band 6 channel", "Band 7 channel", "Band 8 channel"]
+        return .Some(choice(names[i - LARGE_CHANNEL], 4.0, 0.0))
+    }
+    if i >= LARGE_SLOPE {
+        let names = ["Band 1 slope", "Band 2 slope", "Band 3 slope", "Band 4 slope", "Band 5 slope", "Band 6 slope", "Band 7 slope", "Band 8 slope"]
+        return .Some(choice(names[i - LARGE_SLOPE], 7.0, 1.0))
+    }
+    let names = [
+        "Band 1 on", "Band 1 shape", "Band 1 frequency", "Band 1 gain", "Band 1 Q",
+        "Band 2 on", "Band 2 shape", "Band 2 frequency", "Band 2 gain", "Band 2 Q",
+        "Band 3 on", "Band 3 shape", "Band 3 frequency", "Band 3 gain", "Band 3 Q",
+        "Band 4 on", "Band 4 shape", "Band 4 frequency", "Band 4 gain", "Band 4 Q",
+        "Band 5 on", "Band 5 shape", "Band 5 frequency", "Band 5 gain", "Band 5 Q",
+        "Band 6 on", "Band 6 shape", "Band 6 frequency", "Band 6 gain", "Band 6 Q",
+        "Band 7 on", "Band 7 shape", "Band 7 frequency", "Band 7 gain", "Band 7 Q",
+        "Band 8 on", "Band 8 shape", "Band 8 frequency", "Band 8 gain", "Band 8 Q",
+    ]
+    let b = i / BAND_PARAMS
+    let name = names[i]
+    let shapes = [LOW_SHELF, BELL, BELL, HIGH_SHELF, LOW_CUT, BELL, BELL, HIGH_CUT]
+    let hz = [100.0f64, 400.0, 2500.0, 8000.0, 40.0, 1000.0, 4800.0, 16000.0]
+    .Some(match i % BAND_PARAMS {
+        BAND_ON => choice(name, 1.0, if b < 4 { 1.0 } else { 0.0 })
+        BAND_SHAPE => choice(name, 6.0, shapes[b].to_f64())
+        BAND_FREQ => knob(name, "Hz", 20.0, 20_000.0, hz[b])
+        BAND_GAIN => knob(name, "dB", -24.0, 24.0, 0.0)
+        _ => knob(name, "", 0.1, 18.0, 0.71)
+    })
+}
+
+// A section has the transfer dry + (band s + low) / (s² + k s + 1). The two shelves
+// of a tilt use opposite half gains. Cuts use Butterworth conjugate pole pairs, plus
+// one real pole for odd orders. For 12 dB retain the original Equaliser's resonance.
+/// One of four sections of an Equaliser 8 band for both processing and drawing. Returns g, k, dry, band and low.
+pub fn large_section(v: [f64], b: u64, stage: u64, rate: f64) -> Option<(f64, f64, f64, f64, f64)> {
+    let first = b * BAND_PARAMS
+    if v[first] == 0.0 { return .None }
+    let shape = v[first + BAND_SHAPE].to_u32()
+    let w = std.f64.tan(std.f64.PI * std.num.min(v[first + BAND_FREQ], 0.49 * rate) / rate)
+    let k = 1.0 / v[first + BAND_Q]
+    if shape == LOW_CUT || shape == HIGH_CUT {
+        let order = 1 + v[LARGE_SLOPE + b].to_u64()
+        if stage * 2 >= order { return .None }
+        if stage * 2 + 1 == order {
+            return .Some(if shape == LOW_CUT { (w, 2.0, 1.0, -1.0, -1.0) } else { (w, 2.0, 0.0, 1.0, 1.0) })
+        }
+        let damp = if order == 2 { k } else { 2.0 * std.f64.sin(std.f64.PI * (stage.to_f64() + 0.5) / order.to_f64()) }
+        return .Some(if shape == LOW_CUT { (w, damp, 1.0, -damp, -1.0) } else { (w, damp, 0.0, 0.0, 1.0) })
+    }
+    if stage > 0 && (shape != LARGE_TILT || stage > 1) { return .None }
+    if shape == LARGE_NOTCH { return .Some((w, k, 1.0, -k, 0.0)) }
+    let gain = v[first + BAND_GAIN]
+    if shape == LARGE_TILT {
+        shape = if stage == 0 { LOW_SHELF } else { HIGH_SHELF }
+        gain *= if stage == 0 { -0.5 } else { 0.5 }
+    }
+    let a = std.f64.pow(10.0, gain / 40.0)
+    .Some(match shape {
+        LOW_SHELF => (w / std.f64.sqrt(a), k, 1.0, k * (a - 1.0), a * a - 1.0)
+        BELL => (w, k / a, 1.0, k / a * (a * a - 1.0), 0.0)
+        _ => (w * std.f64.sqrt(a), k, a * a, k * (1.0 - a) * a, 1.0 - a * a)
+    })
+}
+
+priv fn large_eq_preset(index: u32) -> Preset {
+    match index {
+        0 => filled(LARGE_EQ, "Clear low rumble", [], [(20, 1.0), (22, 32.0), (44, 3.0)])
+        1 => filled(LARGE_EQ, "Bass in the middle", [], [(20, 1.0), (22, 120.0), (44, 3.0), (52, 4.0)])
+        2 => filled(LARGE_EQ, "Air at the sides", [], [(17, 6800.0), (18, 3.0), (51, 4.0)])
+        3 => filled(LARGE_EQ, "Voice over the mix", [], [(7, 300.0), (8, -2.5), (13, 2.0), (49, 3.0), (50, 3.0), (LARGE_MATCH, 1.0)])
+        4 => filled(LARGE_EQ, "Soften a bright mix", [], [(6, 6.0), (7, 900.0), (8, -4.0)])
+        _ => filled(LARGE_EQ, "Remove 50 Hz hum", [], [(6, 5.0), (7, 50.0), (9, 16.0), (11, 5.0), (12, 100.0), (14, 16.0)])
+    }
+}
