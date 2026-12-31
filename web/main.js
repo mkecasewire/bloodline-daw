@@ -48,6 +48,7 @@ import { createGrooves } from './grooves.js'
 import { openKeyNames } from './key-names.js'
 import { savePack } from './loop-pack.js'
 import { createChordSound } from './chord-sound.js'
+import { createGripSound } from './grip-sound.js'
 import { createLayerKeys } from './layers.js'
 import { createLivePlay } from './live-play.js'
 import { toAudioTime } from './note-input.js'
@@ -104,7 +105,7 @@ import { GUITAR_PRO, readGuitarPro } from './guitar-pro.js'
 import { createMidiOut } from './midi-out.js'
 import { abletonArchive } from './ableton-export.js'
 import { liveStems } from './stems.js'
-import { breathe, chunks, drainEffects, lend, mixPlan, planBpm, planSamples, pull } from './wasm.js'
+import { breathe, chunks, drainEffects, lend, mixPlan, planBpm, planSamples, pull, withoutTracks } from './wasm.js'
 import { pieceName, zipFiles } from './export-zip.js'
 import { runTidyJob } from './tidy.js'
 import { melody } from './listen.js'
@@ -198,6 +199,8 @@ const EFFECT = {
   ownTemplate: 255,
   findOutputs: 213,
   endNotes: 214,
+  sendAgain: 320,
+  choosePrograms: 321,
   syncOff: 95,
   syncOn: 96,
   syncApply: 97,
@@ -240,6 +243,7 @@ const EFFECT = {
   hearPhrase: 236,
   keepSoundMarks: 237,
   hearChord: 245,
+  hearGrip: 331,
   groove: 279,
   keyNames: 306,
   usePads: 294,
@@ -370,6 +374,7 @@ const folderPicker = document.getElementById('audio-folder')
 const projectPicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.bloodline,.bloodtracks,.bloodbackup,.bloodtemplate' })
 const picturePicker = Object.assign(document.createElement('input'), { type: 'file', accept: 'image/*' })
 const midiPicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.mid,.midi', multiple: true })
+const programPicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.txt,.csv,.nam,text/plain' })
 const lyricsPicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.lrc,.srt' })
 const scorePicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.musicxml,.mxl,.xml,.mscz,.mscx' })
 
@@ -1019,7 +1024,7 @@ let songSeen = 0
 const finish = createFinish({
   context: audio.context,
   sample: async (id) => pluginTracks.sample(id) ?? store.sample(id),
-  readPlan: finishedPlan,
+  readPlan: (options) => exportPlan(options),
   send: sendFinish,
   position: () => songPosition,
   name: () => fileName(projectJson(ui.handle)),
@@ -1254,6 +1259,12 @@ const phrase = createPhrase({
 })
 // Before the UI host, whose shortcuts must not see the keys that are notes.
 const playChord = createChordSound(audio.context)
+const playGrip = createGripSound({
+  context: audio.context,
+  plan: () => pull(ui.exports, Float64Array, (ptr, length) => ui.exports.app_grip_plan(ui.handle, ptr, length)),
+  make: renderPart,
+  report: show,
+})
 const grooves = createGrooves(audio, download, status)
 const livePlay = createLivePlay({
   context: audio.context,
@@ -1894,7 +1905,7 @@ function perform(effect, argument) {
     case EFFECT.listenAs:
       return audio.listenAs(argument)
     case EFFECT.measureFile:
-      return enqueue(async () => measureFile(await finishedPlan()))
+      return enqueue(async () => measureFile(await exportPlan()))
     case EFFECT.mixJob:
       return enqueue(async () => (await import('./mixes.js')).runMixJob(mixHost))
     case EFFECT.bloodsynthPage:
@@ -1965,6 +1976,9 @@ function perform(effect, argument) {
     case EFFECT.hearChord:
       audio.resume()
       return playChord(argument)
+    case EFFECT.hearGrip:
+      audio.resume()
+      return settle(playGrip())
     case EFFECT.usePads: return livePlay.usePads(!!argument)
     case EFFECT.playPad:
       audio.resume()
@@ -2146,6 +2160,10 @@ function perform(effect, argument) {
     case EFFECT.endNotes:
       releaseHardware()
       return midiOut.endNotes()
+    case EFFECT.sendAgain:
+      return midiOut.sendAgain(argument)
+    case EFFECT.choosePrograms:
+      return programPicker.click()
     case EFFECT.syncOn:
       return settle(syncPanel.enable())
     case EFFECT.syncApply:
@@ -2424,6 +2442,9 @@ async function finishedPlan({ silent = false } = {}) {
   if (unheard.length) show(`These plugins are not in the result, because they are not running: ${unheard.join(', ')}.`)
   return readPlan()
 }
+
+/** The same for a file that others get: without the tracks that only the second output has. */
+const exportPlan = async (options) => withoutTracks(await finishedPlan(options), secondOutput.only())
 
 // Analysis never borrows the playback engine. A replacement or Stop invalidates pending sample reads.
 // `answer` is the function of the app that takes progress and the result, `calls` what the analyser is asked.
@@ -4482,7 +4503,7 @@ async function startExport(settings, progress = null) {
     // The place of the video and its file, as they are now.
     const shot = settings.film ? { file: film.file(), start: settings.start_s - film.at() } : null
     if (shot) Object.assign(settings, { format: settings.film, also: [], place: false })
-    const plan = await finishedPlan({ silent: !!settings.stems })
+    const plan = await exportPlan({ silent: !!settings.stems })
     controller.signal.throwIfAborted()
     const projectRate = audio.sampleRate()
     const wasm = await loadEngine()
@@ -4624,7 +4645,7 @@ const mixHost = {
     lend(ui.exports, [Float32Array.from(loud)], (ptr, length) => ui.exports.app_mix_done(ui.handle, ptr, length))
     ui.wake()
   },
-  plan: finishedPlan,
+  plan: () => exportPlan(),
   bounce: (plan, span) => audio.bounce(plan, span),
   loudness: async (wav) => (await measureWav(wav))[4],
   zip: zipFiles,
@@ -4692,6 +4713,20 @@ for (const input of [picker, midiPicker, scorePicker, lyricsPicker]) {
     media.start(files, [-1, -1])
   })
 }
+
+programPicker.addEventListener('change', async () => {
+  const [file] = programPicker.files
+  programPicker.value = ''
+  if (!file) return
+  try {
+    if (file.size > 1 << 20) throw Error('The list is larger than 1 MB.')
+    const bytes = new Uint8Array(await file.arrayBuffer())
+    lend(ui.exports, [bytes], (...slice) => ui.exports.app_programs_open(ui.handle, ...slice))
+    ui.wake()
+  } catch (error) {
+    show(error.message)
+  }
+})
 
 picturePicker.addEventListener('change', async () => {
   const [file] = picturePicker.files

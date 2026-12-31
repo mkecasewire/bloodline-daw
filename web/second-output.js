@@ -283,6 +283,9 @@ export function createSecondOutput({ audio, media, settings, onChange, missing, 
       tell()
     },
 
+    /** The ids of what only it has now, which an export leaves out. */
+    only: () => (settings.get('second') ? marks : []),
+
     /** The main sound is about to go to another device, where these channels may be speakers. `refresh` opens it again. */
     leave: close,
 

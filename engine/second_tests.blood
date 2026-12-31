@@ -69,6 +69,53 @@ test "a marked cell is not in the main sound from its first frame on, and the ne
     assert near(room[6900], 0.0) && is_quiet(player[6000..])
 }
 
+// Track 1 has an organ and an echo, a clip of the song and four cells: 20 and 21 are marked, 22 and 23 are not. 21 and 23 are notes.
+// `other` changes only what the marked cells play. Gives the main sound and the second output of a set that goes through all.
+priv fn set_with_secrets(other: bool) -> (Vec<f32>, Vec<f32>) {
+    let words = with_cells(plan([1.0], [clip(0.0, 1.0, 0.0, 0.0, 64000.0)]), [
+        cell(0.0, 10.0, 20.0, if other { 6.0 } else { 3.0 }, 4000.0), cell(0.0, 11.0, 22.0, 4.0, 4000.0)
+    ])
+    let noted = with_note_cells(words, [
+        ([0.0, 12.0, 21.0, 4.0, 0.0], [[0.0, 4.0, if other { 65.0 } else { 72.0 }]]), ([0.0, 13.0, 23.0, 4.0, 0.0], [[0.0, 4.0, 60.0]])
+    ])
+    let full = with_devices(noted, [(9.0, 0.0, catalog.SYNTH), (10.0, 0.0, catalog.DELAY), (11.0, 0.0, catalog.LIMITER)])
+    let e = open()
+    add_constant(mut e, 1, 64000, 0.25)
+    add_steps(mut e, 3, 4000)
+    add_constant(mut e, 4, 4000, -0.25)
+    add_constant(mut e, 6, 4000, 0.75)
+    assert e.set_plan(full) == PLAN_OK && e.set_second(SECOND_MARKED, [20, 21]) && e.play(0.0)
+    let (main, second) = both_outputs(mut e, 1000)
+    let seq = 0u32
+    // From the song to a marked cell and back, among cells and among notes, stopped with its echo, and faster than a fade.
+    for (action, id, frames) in [(GO, 20u32, 3000u64), (GO, 22, 3000), (GO, 21, 3000), (GO, 23, 3000), (GO, 21, 1000), (GO, 20, 500), (2u32, 1, 700), (GO, 22, 2000), (GO, 20, 10), (GO, 22, 10), (GO, 21, 1500), (3, 1, 3000)] {
+        seq += 1
+        let _ = send(mut e, seq, action, id, 0)
+        let (a, b) = both_outputs(mut e, frames)
+        main.append_copy(a)
+        second.append_copy(b)
+    }
+    (main, second)
+}
+
+test "nothing of a marked cell reaches the main sound when it takes over a track that plays, or when another follows it" {
+    let (main, second) = set_with_secrets(false)
+    let (same, heard) = set_with_secrets(true)
+    assert main == same && second != heard
+    // The others are there from their first frames on.
+    assert !is_quiet(main[..1000]) && is_quiet(main[1200..4000]) && !is_quiet(main[4000..4200]) && !is_quiet(second[1000..1200])
+}
+
+test "a track changes sides without a click" {
+    let e = stage_engine(stage())
+    assert e.set_second(SECOND_MARKED, [20]) && e.play(0.0)
+    let _ = both_outputs(mut e, 1024)
+    assert e.set_second(SECOND_MARKED, [1, 20])
+    let (main, second) = both_outputs(mut e, 1024)
+    assert near(main[1000], 0.25) && near(second[1000], 0.5) && main[0] > 0.6 && second[0] < 0.1
+    assert largest_step(main) < 0.05 && largest_step(second) < 0.05
+}
+
 test "a marked track is as late as the main sound, whatever its effects" {
     // The band's first track goes into a group and to a return. Marked, nothing of it is in either.
     let e = band()

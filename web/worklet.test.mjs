@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises'
 import { beforeEach, test } from 'node:test'
 import { planSender } from './audio.js'
 import { Engine } from './engine.js'
+import { withoutTracks } from './wasm.js'
 import { renderMix } from './wav.js'
 
 const RATE = 48000
@@ -842,7 +843,7 @@ test('a hardware key returns to MIDI after the note effects, with its matching r
   assert.deepEqual(keys.map(({ midi, track, pitch, on }) => [midi, track, pitch, on]), [[3, 1, 60, true], [3, 1, 60, false]])
 })
 
-test('the second output has the click and what is marked, and an export has the song without a click', async () => {
+test('the second output has the click and what is marked, and an export has neither', async () => {
   const p = loaded()
   const words = PLAN.slice()
   words[3] = 1
@@ -853,12 +854,14 @@ test('the second output has the click and what is marked, and an export has the 
   const [main, , second] = out()
   p.made.process([[]], [main, Array(32).fill(new Float32Array(BLOCK)), second])
   assert.ok(main[0].every((x) => x === 0) && second[0].some((x) => Math.abs(x - 0.5) > 0.01) && second[0].some((x) => x !== 0))
-  // The mark is not in the plan, and nobody tells the engine of an export about it.
   const engine = new Engine(new WebAssembly.Module(wasm), RATE)
   engine.begin(5, 1, RATE)
   for (let at = 0; at < RATE; at += 16000) engine.write(5, at, [new Float32Array(16000).fill(0.5)])
-  const { blocks } = await renderMix(engine, words, RATE)
-  assert.ok(blocks[0][0].subarray(1000, 4000).every((x) => Math.abs(x - 0.5) < 1e-6))
+  const { blocks } = await renderMix(engine, withoutTracks(words, [1]), RATE)
+  assert.ok(blocks.every((sides) => sides.every((side) => side.every((x) => x === 0))))
+  // Without marks it has the track, still without the click.
+  const { blocks: all } = await renderMix(engine, withoutTracks(words, []), RATE)
+  assert.ok(all[0][0].subarray(1000, 4000).every((x) => Math.abs(x - 0.5) < 1e-6))
   // Without a second output the third pair stays as it is.
   p.send({ type: 'second', what: 0, marks: [] })
   const [, , rest] = out()

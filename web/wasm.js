@@ -120,6 +120,28 @@ function clipsAt(plan) {
   return deviceSamplesAt(plan) + plan[11] + plan[12] * SEND_WORDS
 }
 
+/**
+ * The plan with these tracks muted, for an export. Fails where a plugin on a group, a return or the main track was applied before,
+ * because its sound already has them.
+ */
+export function withoutTracks(plan, ids) {
+  const words = plan.slice()
+  const count = plan[8]
+  let some = false
+  for (let i = 0; i < count; i++) {
+    const at = HEADER_WORDS + i * TRACK_WORDS
+    if (!ids.includes(plan[at]) || !plan[at + 3]) continue
+    words[at + 3] = 0
+    some = true
+  }
+  for (let i = 0, at = clipsAt(plan); some && i < plan[15]; i++, at += CLIP_WORDS) {
+    if (plan[at] === count || plan[HEADER_WORDS + plan[at] * TRACK_WORDS + 4]) {
+      throw Error('A plugin on a group, a return or Main already has the tracks marked Listen first in its sound. Take the marks away to export.')
+    }
+  }
+  return words
+}
+
 /** Where the tuning begins, which ends a plan of version 3. */
 const tuningAt = (plan) => plan.length - (plan[0] === 3 ? TUNING_WORDS : 0)
 

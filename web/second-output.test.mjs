@@ -108,9 +108,11 @@ test('other channels of the same device play beside the first two, and closing t
   assert.deepEqual([r.context.destination.options.channelCount, r.context.destination.to[0][0]], [2, destination])
   r.second.hold([7], true)
   assert.deepEqual(r.sent.at(-1), { what: 2, marks: [7] })
+  assert.deepEqual(r.second.only(), [7])
   await r.second.use(0)
   assert.deepEqual([destination.channelCount, destination.channelInterpretation, r.node, r.context.destination], [2, 'speakers', null, destination])
   assert.deepEqual(r.sent.at(-1), { what: 0, marks: [7] })
+  assert.deepEqual(r.second.only(), [])
 })
 
 test('a second device that disappears leaves the main sound alone, and comes back by itself', async () => {

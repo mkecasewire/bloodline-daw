@@ -128,15 +128,15 @@ such as 3 and 4, or in Chrome and Edge another device. The metronome then plays 
 
 Right-click a cell and choose **Edit › Listen first**, or right-click a track and choose **Send and delay › Listen first**.
 You hear it in your headphones and Main does not have it. Choose it again to let everybody hear it. Marked tracks show
-**2nd out** and play there without their sends. When a cell that is not marked takes over on the same track, echoes of the marked one can still reach Main, so keep
-a track for trying things out.
+**2nd out** and play there without their sends. When a cell that is not marked takes over on the same track, the notes and echoes
+of the marked one end at once, so that nobody else hears them.
 
 With **The whole mix with them** you also hear Main in your headphones. Other channels of the same device are exactly in time.
 Another device is a little late, so use it for listening and not for exact timing. If it goes away, Main plays on without
 the click and the marked sounds.
 
 The marks last until you open another song or reload the page: mark a guide track again before a show. They are not in the
-song, so an export has the marked tracks. It never has the metronome.
+song. While a second output is chosen, an export leaves the marked tracks out. It never has the metronome.
 
 ## Give a cell its own start
 

@@ -438,7 +438,7 @@ pub fn Engine.set_plan(mut e: Engine, all: [f64]) -> u32 {
     e.next = Mix { plan: move plan, strips: move strips, voices: [] }
     prepare_routes(mut e.next, e.current)
     prepare_chains(mut e.next, e.current, mut e.units, e.rate.to_f32(), e.skips_late, e.reaches)
-    prepare_players(mut e.next, e.current, mut e.players, e.kit, e.samples)
+    prepare_players(mut e.next, e.current, mut e.players, e.kit, e.rate.to_f32(), e.samples)
     e.prepare_grid(move grid)
     prepare_keys(mut e.next)
     prepare_delays(mut e.next, e.current)
@@ -1097,6 +1097,7 @@ priv fn Engine.render_run(mut e: Engine, mut left: [f32], mut right: [f32]) {
         let slot = e.current.strips[i].bus
         let silent_in = false
         if slot == 0 {
+            e.watch_deck(i)
             let s = e.current.strips[i]
             let deck_quiet = s.deck == NO_UNIT || (e.grid.decks[s.deck].left == 0 && e.grid.decks[s.deck].now is .Song)
             let can_skip_chain = s.chain.asleep && !s.is_key && !s.is_followed && !s.line.is_used() &&
@@ -1169,7 +1170,7 @@ priv fn Engine.render_run(mut e: Engine, mut left: [f32], mut right: [f32]) {
                               e.current.keys, e.current.key_of, e.current.late, mut e.mix_l[0..n], mut e.mix_r[0..n])
         feed_keys(mut e.current.keys, i, true, e.mix_l[0..n], e.mix_r[0..n])
         hear_track(mut e.current.plan.followers, i, true, e.mix_l[0..n], e.mix_r[0..n])
-        if !heard && !e.current.strips[i].line.is_used() {
+        if !heard && !e.current.strips[i].line.is_used() && !e.current.strips[i].aside.lingers() {
             if !e.current.strips[i].is_steady() {
                 advance_strip_silent(mut e.current.strips[i], mut e.current.taps, n)
             }
@@ -1177,7 +1178,7 @@ priv fn Engine.render_run(mut e: Engine, mut left: [f32], mut right: [f32]) {
             continue
         }
         e.fill_outlets(i, n)
-        if !e.second.is_empty() || e.current.strips[i].aside.share.now != 1.0 { e.take_aside(i, n) }
+        if !e.second.is_empty() || e.current.strips[i].aside.is_busy() { e.take_aside(i, n) }
         route(mut e.current.strips[i], mut e.current.taps, mut e.current.buses,
               mut e.mix_l[0..n], mut e.mix_r[0..n])
         // Once a mute has arrived, the next run or the next plan finds the strip switched off.
@@ -1303,7 +1304,7 @@ priv fn Engine.measure(mut e: Engine, left: [f32], right: [f32]) {
 priv fn Engine.render_removed(mut e: Engine, edge: Edge, n: u64) {
     for i in 0..e.old.strips.len() {
         let s = e.old.strips[i]
-        if s.aside.share.now == 0.0 { continue }
+        if s.aside.marked { continue }
         if s.kept || s.bus != 0 || s.out != 0 || s.send_start != s.send_end { continue }
         if !no_effects(s.chain) || s.line.is_used() { continue }
         std.slice.fill(mut e.mix_l[0..n], 0.0)
