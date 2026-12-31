@@ -12,6 +12,8 @@ pub struct ClipEffect {
     list: EffectList = .Closed
     /// The setting whose slider is held.
     held: Option<u32> = .None
+    /// The pale setting under the pointer or the keyboard; the last line says why it does nothing.
+    pointed: Option<u32> = .None
     problem: str = ""
 }
 
@@ -31,6 +33,7 @@ pub enum ClipEffectMsg {
     Slide { index: u32, travel: f64 }
     LetGo
     Nudge { index: u32, up: bool, fine: bool }
+    Point { index: Option<u32> }
     Type { index: u32, change: ui.FieldChange }
 }
 
@@ -91,7 +94,11 @@ priv fn on_clip_effect(mut m: Model, move msg: ClipEffectMsg) {
     let kind = m.clip_effect.kind
     match move msg {
         .Open | .Ignore => ()
-        .Show { list } => m.clip_effect.list = if m.clip_effect.list == list { .Closed } else { list }
+        .Show { list } => {
+            m.clip_effect.list = if m.clip_effect.list == list { .Closed } else { list }
+            m.clip_effect.pointed = .None
+        }
+        .Point { index } => m.clip_effect.pointed = index
         .Choose { kind } => {
             if catalog.param(kind, 0).is_none() { return }
             m.clip_effect.list = .Closed
@@ -106,7 +113,10 @@ priv fn on_clip_effect(mut m: Model, move msg: ClipEffectMsg) {
             use_values(mut m, [if names_key(kind, i) { m.clip_effect.values[i] } else { values[i] } for i in 0..p.values.len()])
             run_effect(mut m)
         }
-        .Page { page } => m.clip_effect.page = std.num.min(page, effect_pages(m.clip_effect).2 - 1)
+        .Page { page } => {
+            m.clip_effect.page = std.num.min(page, effect_pages(m.clip_effect).2 - 1)
+            m.clip_effect.pointed = .None
+        }
         .Set { index, value } => {
             m.clip_effect.list = .Closed
             if set_effect(mut m, index, value) { run_effect(mut m) }
@@ -219,6 +229,22 @@ priv fn run_effect(mut m: Model) {
     start_tool(mut m, .ClipEffect, "effect", std.json.encode(settings))
 }
 
+// Why a setting does nothing at the moment; see `Model.waiting`.
+priv fn effect_waits(m: Model, index: u64) -> Option<str> {
+    m.waiting(session.Device { id: std.u32.MAX, kind: m.clip_effect.kind, on: true, params: m.clip_effect.values.clone() }, index.to_u32())
+}
+
+// The last line: why the setting under the pointer does nothing, or else something about the settings in view.
+priv fn effect_hint(m: Model) -> str {
+    let e = m.clip_effect
+    if e.list is .Closed {
+        if e.pointed is .Some(i) && effect_waits(m, i.to_u64()) is .Some(why) { return why }
+        let (from, to) = shown_range(e)
+        for i in from..to { if effect_waits(m, page_setting(e, i)).is_some() { return "Pale settings do nothing at the moment. Point at one to see why." } }
+    }
+    "What rings on is kept for up to 10 seconds, as far as there is room."
+}
+
 // Drawing
 
 priv fn effect_panel(mut v: ui.View<Msg>, m: Model) {
@@ -241,7 +267,7 @@ priv fn effect_panel(mut v: ui.View<Msg>, m: Model) {
         }
         if paged { page_buttons(mut v, e, pages) }
         match e.list {
-            .Closed => effect_settings(mut v, e, from, to)
+            .Closed => effect_settings(mut v, m, from, to)
             .Effects => list_of(mut v, [(catalog.kind_name(k) ?? "", k == e.kind) for k in kinds], |i| Msg.ClipEffect { msg: .Choose { kind: kinds[i] } })
             .Sounds => {
                 let sounds = [p for i in 0..catalog.preset_count(e.kind) if catalog.preset_at(e.kind, i, bpm) is .Some(p)]
@@ -255,7 +281,7 @@ priv fn effect_panel(mut v: ui.View<Msg>, m: Model) {
                 list_of(mut v, names, |i| Msg.ClipEffect { msg: .Set { index, value: values[i] } })
             }
         }
-        if e.problem.is_empty() { line(mut v, "hint", "What rings on is kept for up to 10 seconds, as far as there is room.", 11.0, 0, DIM_TEXT) }
+        if e.problem.is_empty() { line(mut v, "hint", effect_hint(m), 11.0, 0, DIM_TEXT) }
         else { line(mut v, "problem", e.problem, 11.0, ui.FACE_SEMIBOLD, RED) }
     }
 }
@@ -295,32 +321,39 @@ priv fn list_of(mut v: ui.View<Msg>, names: [(str, bool)], choose: |u64| -> Msg)
     }
 }
 
-priv fn effect_settings(mut v: ui.View<Msg>, e: ClipEffect, from: u64, to: u64) {
+priv fn effect_settings(mut v: ui.View<Msg>, m: Model, from: u64, to: u64) {
+    let e = m.clip_effect
     let rows = rows_of(to - from, 2)
     v.col("settings", ui.Box { h: px(rows.to_f64() * EFFECT_ROW_H) }) { mut v =>
         for row in 0..rows { v.row_ix(row, ui.Box { h: px(EFFECT_ROW_H), gap: 20.0 }) { mut v =>
             for i in from + 2 * row..std.num.min(to, from + 2 * row + 2) {
                 let k = page_setting(e, i)
-                if catalog.param(e.kind, k.to_u32()) is .Some(p) { clip_setting(mut v, e, k, p) }
+                if catalog.param(e.kind, k.to_u32()) is .Some(p) { clip_setting(mut v, e, k, p, effect_waits(m, k)) }
             }
         } }
     }
 }
 
-priv fn clip_setting(mut v: ui.View<Msg>, e: ClipEffect, i: u64, p: catalog.Param) {
+priv fn clip_setting(mut v: ui.View<Msg>, e: ClipEffect, i: u64, p: catalog.Param, why: Option<str>) {
     let w = EFFECT_COLUMN
+    let waits = why.is_some()
+    let about = why ?? ""
     let index = i.to_u32()
     let value = e.values[i]
     v.stack_at("setting", i, ui.Box { w: px(w), h: px(EFFECT_ROW_H) }) { mut v =>
-        write(mut v, p.name, 0.0, 4.0, w - 78.0, 14.0, TEXT, ui.Font.sized(11.0, 0))
+        write(mut v, p.name, 0.0, 4.0, w - 78.0, 14.0, if waits { OFF_TEXT } else { TEXT }, ui.Font.sized(11.0, 0))
         let chosen = setting_choices(e.kind, index, p)
         if chosen {
             v.row("choice", ui.Box { w: px(w), h: px(24.0), justify: .End }) { mut v => group(mut v, "box") { mut v =>
                 if p.max == 1.0 {
                     let on = value != 0.0
                     value_button(mut v, "press", p.name, if on { "On" } else { "Off" }, if on { .On } else { .Plain }, 44.0, 22.0, ui.Font.aligned(11.0, 0, .Center), Msg.ClipEffect { msg: .Set { index, value: if on { 0.0 } else { 1.0 } } })
+                    v.describe(0, about)
+                    v.on_input(|move x| { point_at(e, index, waits, x) })
                 } else {
                     value_button(mut v, "press", p.name, choice_text(e.kind, index, value), .Field, 88.0, 22.0, ui.Font.aligned(11.0, 0, .Center), Msg.ClipEffect { msg: .Show { list: .Choices { index } } })
+                    v.describe(0, about)
+                    v.on_input(|move x| { point_at(e, index, waits, x) })
                 }
             } }
             return
@@ -331,11 +364,11 @@ priv fn clip_setting(mut v: ui.View<Msg>, e: ClipEffect, i: u64, p: catalog.Para
             let zero = if p.min < 0.0 && p.max > 0.0 { std.f64.round(w * travel_of(p, 0.0)) } else { 0.0 }
             block(mut v, 0.0, 5.0, w, 6.0, rgb(RULE))
             block(mut v, 1.0, 6.0, w - 2.0, 4.0, rgb(TROUGH))
-            block(mut v, std.f64.min(at, zero), 5.0, std.f64.abs(at - zero), 6.0, rgb(FILL))
+            block(mut v, std.f64.min(at, zero), 5.0, std.f64.abs(at - zero), 6.0, rgb(if waits { BUTTON_EDGE } else { FILL }))
             block(mut v, std.f64.clamp(at - 1.0, 0.0, w - 3.0), 3.0, 3.0, 10.0, rgb(TEXT))
             let clear = invisible(mut v)
             v.button_box("press", p.name, .Fill, .Fill, clear, Msg.ClipEffect { msg: .Ignore })
-            describe_slider(mut v, travel_of(p, value), setting_text(p, value))
+            describe_slider_about(mut v, travel_of(p, value), setting_text(p, value), about)
             for fine in [false, true] {
                 for (key, up) in [(ui.KeyIn.Right, true), (.Up, true), (.Left, false), (.Down, false)] {
                     v.on_key(key, ui.Mods { shift: fine }, Msg.ClipEffect { msg: .Nudge { index, up, fine } })
@@ -349,7 +382,7 @@ priv fn clip_setting(mut v: ui.View<Msg>, e: ClipEffect, i: u64, p: catalog.Para
                     .Down { button: .Left, clicks } => .Send(if clicks == 2 { Msg.ClipEffect { msg: .Set { index, value: default } } } else { move slide })
                     .Move if held => .Send(move slide)
                     .Up { .. } | .Cancel if held => .Send(Msg.ClipEffect { msg: .LetGo })
-                    _ => .Pass
+                    _ => point_at(e, index, waits, x)
                 }
             })
         } }
@@ -362,5 +395,15 @@ priv fn clip_setting(mut v: ui.View<Msg>, e: ClipEffect, i: u64, p: catalog.Para
             v.text_field("value", p.name, e.fields[i], spec, |move change| Msg.ClipEffect { msg: .Type { index, change } })
             v.on_key(.Escape, ui.Mods {}, Msg.Escape)
         }
+    }
+}
+
+// Tells the panel which pale setting the pointer or the keyboard is on.
+priv fn point_at(e: ClipEffect, index: u32, waits: bool, x: ui.InputEvent) -> ui.Reply<Msg> {
+    let here = e.pointed == .Some(index)
+    match x.kind {
+        .Move | .Focus if waits && !here => .Send(Msg.ClipEffect { msg: .Point { index: .Some(index) } })
+        .Leave | .Blur if here => .Send(Msg.ClipEffect { msg: .Point { index: .None } })
+        _ => .Pass
     }
 }

@@ -89,6 +89,7 @@ pub fn app_template_heard(handle: u64) -> bool {
 pub fn Model.use_template(mut m: Model, which: Template) {
     stop(mut m, 0.0)
     m.menu = .None
+    m.template_folded = m.all_folded([])
     m.ask(NEW_PROJECT, template_place(which).to_f64() + 1.0)
 }
 
@@ -112,6 +113,8 @@ pub fn Model.make_template(mut m: Model, which: Template) {
         .Podcast => podcast_song(mut m)
     }
     m.song.commit()
+    if m.template_folded { m.fold_new() }
+    m.template_folded = false
     m.mixer = false
     if m.launch.open != (which is .Loops) { m.show_launcher(which is .Loops) }
     m.fit()

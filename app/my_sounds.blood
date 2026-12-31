@@ -270,6 +270,7 @@ fn Model.store_sounds(mut m: Model) {
     m.own.book.samples = [x.clone() for x in old if used.get(x.id) ?? false]
     m.own.book.sounds.sort_by { a, b => std.text.lower(a.name).cmp(std.text.lower(b.name)) }
     m.list_builtin()
+    m.find_again()
     m.stale = true
 }
 
@@ -1168,6 +1169,7 @@ pub fn Model.load_sounds(mut m: Model, json: [u8]) -> bool {
     m.own.picked = 0
     m.own.ask = .Nothing
     m.list_builtin()
+    m.find_again()
     true
 }
 

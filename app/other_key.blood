@@ -270,7 +270,7 @@ pub fn other_key_panel(mut v: ui.View<Msg>, m: Model) {
     let pages = shown_tracks.len() > TRACKS_SHOWN
     let held = recordings(m)
     let w = std.f64.min(OTHER_KEY_W, std.f64.floor(m.w) - 24.0)
-    let h = 232.0 + (if pages { TRACKS_SHOWN + 1 } else { rows }).to_f64() * 32.0 + ok.warnings.len().to_f64() * 23.0
+    let h = 232.0 + (if pages { TRACKS_SHOWN + 1 } else { rows }).to_f64() * 32.0 + ok.warnings.len().to_f64() * 23.0 + if ok.from.is_none() { 23.0 } else { 0.0 }
     let cur_tonic = ok.from ?? 0
     let tgt_tonic = session.shift_tonic(cur_tonic, ok.semitones)
     let cur_name = PITCH_NAMES[cur_tonic.to_u64() % 12]
@@ -292,6 +292,7 @@ pub fn other_key_panel(mut v: ui.View<Msg>, m: Model) {
                     button(mut v, "k", name, if ok.from.is_none() { .Off } else if on { .On } else { .Plain }, 38.0, 22.0, false, Msg.OtherKey { action: .SetKey { tonic: i } })
                 } }
             }
+            if ok.from.is_none() { v.col("why", ui.Box { h: px(15.0) }) { mut v => whole_line(mut v, "line", "To choose a target, set Key of the song… first. − and + work without it.", 11.0, 0, TEXT) } }
             if ok.audio_secs > 0.05 {
                 let est = std.num.max(1, std.f64.round(ok.audio_secs).to_u32())
                 whole_line(mut v, "est", "Audio stretching: ~$est s in the background. Voices keep their tone.", 11.0, 0, DIM_TEXT)

@@ -696,6 +696,18 @@ test('with Main bypassed the files are the mix, and the chains of a rack are in 
   }
 })
 
+test('the text file names the tracks that are heard only in the plugins of a rack', async () => {
+  // Drums and Bass reach Main only through Sum, whose finished sound stands for them. Pad also sends there.
+  const plan = planOf(
+    [track(1, { gain: 0 }), track(2, { gain: 0 }), track(3), track(4, { kind: 2 })],
+    [clip(0, 1, 0, 1), clip(1, 2, 0, 1), clip(2, 3, 0, 1), clip(3, FIRST_RENDER, 0, 1)],
+    { sends: [[0, 3 + 4, 1], [1, 3 + 4, 1], [2, 3, 0.5]] },
+  )
+  const { stems, note } = await run({ plan, saved: savedOf('Rack', ['Drums', 'Bass', 'Pad', 'Sum']), bits: 32, range: [0, 1] })
+  assert.deepEqual(stems.map((stem) => peakOf(stem) > 0.01), [false, false, true, true])
+  assert.match(note, /^"Drums", "Bass": silent in their own files\. .*the return "Sum"/m)
+})
+
 test('a chain that squeezes several tracks together is named', async () => {
   const plan = planOf([track(1, { gain: 0 }), track(2, { gain: 0 }), track(3, { kind: 2 })], [clip(0, 1, 0, 1), clip(1, 2, 0, 1)], {
     devices: [[2, ...EFFECT.compressor]], sends: [[0, 5, 1], [1, 5, 1]],
