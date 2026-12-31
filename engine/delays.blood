@@ -260,9 +260,9 @@ pub fn Engine.latency(e: Engine) -> u64 {
 fn Engine.heard(e: Engine) -> u64 { e.moment(0).frame(e.current.latency) }
 
 /// How late the sound that a control works on is, for a track (0), a device (1) or a send (2). The main track comes after
-/// the others in `done`. Instruments play on time.
-priv fn lateness(p: Plan, late: [u64], done: [u64], what: u64, index: u64) -> u64 {
-    if done.is_empty() { 0 } else if what == 1 { late[index] } else { done[if what == 2 { p.sends[index].from } else { index }] }
+/// the others in `done`. Instruments play on time. The levels of the branches of a Split work where it adds them up.
+priv fn lateness(p: Plan, late: [u64], joins: [u64], done: [u64], what: u64, index: u64, param: u64) -> u64 {
+    if done.is_empty() { 0 } else if what == 1 { late[index] + if param >= catalog.SPLIT_FIRST { joins[index] } else { 0 } } else { done[if what == 2 { p.sends[index].from } else { index }] }
 }
 
 /// A moment of playback, from which to look back at what left the timeline before.

@@ -193,3 +193,68 @@ priv fn step_place(chain: [Device], k: u64, down: bool) -> Option<(u64, u32)> {
 priv fn check_branches(chain: Vec<Device>) fails { LoadError } {
     check(branches_in_order(chain), "an effect is in a missing branch")?
 }
+
+/// Whether a Split without effects in it is no louder than the sound that goes in: always, unless it adds up whole copies.
+pub fn split_keeps_level(params: [f64]) -> bool { params[catalog.SPLIT_BY] != catalog.BY_COPY || split_level(params) < 1.01 }
+
+/// How many times as loud as the sound itself the branches in use come out at their volumes. Copies add up, and of parts of the
+/// sound the loudest counts.
+pub fn split_level(params: [f64]) -> f64 {
+    let sum = 0.0f64
+    let most = 0.0f64
+    for b in 0..catalog.split_branches(params) {
+        let x = branch_gain(params, b)
+        sum += x
+        most = std.f64.max(most, x)
+    }
+    if params[catalog.SPLIT_BY] == catalog.BY_COPY { sum } else { most }
+}
+
+priv fn branch_gain(params: [f64], branch: u64) -> f64 {
+    let db = params[catalog.split_param_of(branch, catalog.SPLIT_VOLUME)]
+    if db <= catalog.SPLIT_SILENT { 0.0 } else { std.f64.pow(10.0, db / 20.0) }
+}
+
+// Turns all branches in use up or down by the same amount until they come out `level` times as loud as the sound. Silent ones stay so.
+priv fn level_split(mut params: Vec<f64>, level: f64) {
+    let now = split_level(params)
+    if now <= 0.0 || level <= 0.0 { return }
+    for b in 0..catalog.split_branches(params) {
+        let x = branch_gain(params, b) * level / now
+        if x > 0.0 { params[catalog.split_param_of(b, catalog.SPLIT_VOLUME)] = std.f64.clamp(20.0 * std.f64.log10(x), catalog.SPLIT_SILENT + 0.1, 12.0) }
+    }
+}
+
+/// Has a Split divide the sound in another way or into more or fewer branches: `index` is `SPLIT_BY` or `SPLIT_COUNT`. If it kept the level
+/// before, as every new one does, the volumes of its branches change so that it still does. One that was louder, as in songs from
+/// before this, keeps its volumes.
+pub fn Session.divide_split(mut s: Session, id: u32, index: u32, value: f64) -> bool {
+    let old = if s.device(id) is .Some(x) && x.kind == catalog.SPLIT { x.params.clone() } else { return false }
+    if index.to_u64() != catalog.SPLIT_BY && index.to_u64() != catalog.SPLIT_COUNT || !value.is_finite() { return false }
+    let .Some(p) = catalog.param(catalog.SPLIT, index) else { return false }
+    let new = old.clone()
+    new[index.to_u64()] = std.f64.clamp(std.f64.round(value), p.min, p.max)
+    let copies = old[catalog.SPLIT_BY] == catalog.BY_COPY || new[catalog.SPLIT_BY] == catalog.BY_COPY
+    if copies && split_keeps_level(old) {
+        let (before, now) = (catalog.split_branches(old), catalog.split_branches(new))
+        // A copy that joins is as loud as the others are on average.
+        if old[catalog.SPLIT_BY] == catalog.BY_COPY {
+            let mean = split_level(old) / before.to_f64()
+            for b in before..now { new[catalog.split_param_of(b, catalog.SPLIT_VOLUME)] = if mean <= 0.0 { catalog.SPLIT_SILENT } else { std.f64.max(20.0 * std.f64.log10(mean), catalog.SPLIT_SILENT) } }
+        }
+        level_split(mut new, split_level(old))
+    }
+    edit_device(mut s, id) { mut d => d.params = new.clone() }
+}
+
+/// Turns the branches of a Split down until whole copies are together as loud as the sound itself, or, with `keep` off, up until the
+/// loudest is as loud as that. The balance between them stays.
+pub fn Session.keep_split_level(mut s: Session, id: u32, keep: bool) -> bool {
+    let new = if s.device(id) is .Some(x) && x.kind == catalog.SPLIT { x.params.clone() } else { return false }
+    let loudest = 0.0f64
+    for b in 0..catalog.split_branches(new) { loudest = std.f64.max(loudest, branch_gain(new, b)) }
+    if loudest <= 0.0 { return false }
+    let level = if keep { 1.0 } else { split_level(new) / loudest }
+    level_split(mut new, level)
+    edit_device(mut s, id) { mut d => d.params = new.clone() }
+}

@@ -31,6 +31,9 @@ export function createClipJobs({ read, sample, importSample, replace, progress, 
   const inPieces = new Set()
   let current = null
 
+  // Which of several clips a message is about.
+  const named = (job, message) => job.name ? `${job.name}: ${message}` : message
+
   function stop() {
     const job = current
     if (!job) return
@@ -40,15 +43,18 @@ export function createClipJobs({ read, sample, importSample, replace, progress, 
     progress(-1)
   }
 
-  async function run(job, settings) {
+  async function run(job, settings, part) {
     const url = tools.get(job.tool)
     if (!url) throw Error('Unknown clip tool')
     const source = inside(await read(job.clip))
     if (job !== current) return
     if (!source || !validAudio(source)) throw Error('The clip audio is missing')
     job.before = { ...source, settings }
-    const { rate, dur } = source
-    let { channels, offset } = source
+    // A tool on several clips works on more of the recording than this one plays, up to all of it.
+    const range = part ? inside({ ...source, offset: part.from, dur: part.dur }) : source
+    if (!validAudio(range)) throw Error('The clip audio is missing')
+    const { rate, dur } = range
+    let { channels, offset } = range
     // Words are covered in the original again, not in what was made of it before.
     if (settings.original) {
       const original = await sample(settings.original.sample)
@@ -61,7 +67,7 @@ export function createClipJobs({ read, sample, importSample, replace, progress, 
     const fail = (message) => {
       if (job !== current || job.after) return
       stop()
-      report(message)
+      report(named(job, message))
     }
     worker.onerror = (event) => fail(event.message || 'The clip tool failed')
     worker.onmessageerror = () => fail('Could not read the clip tool result')
@@ -86,10 +92,12 @@ export function createClipJobs({ read, sample, importSample, replace, progress, 
       const made = data && inside({ channels: data.channels ?? job.pieces, offset: data.offset, dur: data.dur, rate })
       if (!made || !validAudio(made)) return fail('The clip tool returned invalid audio')
       job.after = { ...job.before, ...made }
+      // Heard and shown is only the clip.
+      if (part) Object.assign(job.after, inside({ ...job.after, offset: Math.max(0, made.offset + source.offset - part.from), dur: source.dur }))
       worker.terminate()
       job.worker = null
       if (data.notes) notes(job.clip, data.notes)
-      if (data.message) report(data.message)
+      if (data.message) report(named(job, data.message))
       job.resolve(true)
       progress(1)
     }
@@ -97,15 +105,15 @@ export function createClipJobs({ read, sample, importSample, replace, progress, 
     else worker.postMessage({ settings, rate, channels, offset, dur })
   }
 
-  function start({ tool, clip, settings }) {
+  function start({ tool, clip, settings, part }) {
     stop()
     return new Promise((resolve) => {
-      const job = current = { tool, clip, resolve }
+      const job = current = { tool, clip, resolve, name: part?.name }
       progress(0)
-      run(job, settings).catch((error) => {
+      run(job, settings, part).catch((error) => {
         if (job !== current) return
         stop()
-        report(error.message)
+        report(named(job, error.message))
       })
     })
   }
@@ -131,7 +139,7 @@ export function createClipJobs({ read, sample, importSample, replace, progress, 
       if (job === current) {
         job.applying = false
         progress(1)
-        report(error.message)
+        report(named(job, error.message))
       }
       return false
     }

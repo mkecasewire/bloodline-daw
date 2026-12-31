@@ -1,0 +1,69 @@
+/// That notes, wheels, tempo and Stop reach Drip Synth. Its sounds have tests of their own in `drip/`.
+namespace synth
+
+priv fn a_drip(sound: f64) -> Instrument {
+    let i = make(DRIP, 48_000.0)
+    assert i.set(catalog.DRIP_SOUND, sound)
+    i
+}
+
+test "Drip Synth knows the sounds that the catalog accepts, and refuses the others" {
+    let i = make(DRIP, 48_000.0)
+    let .Some(p) = param(DRIP, catalog.DRIP_SOUND) else { assert false; return }
+    for n in 0..760u32 { assert i.set(catalog.DRIP_SOUND, n.to_f64()) == p.accepts(n.to_f64()) && drip.known(n) == p.accepts(n.to_f64()) }
+}
+
+test "written and played keys of Drip Synth each follow their own wheels" {
+    for live in [false, true] {
+        let (still, bent, other) = (a_drip(3.0), a_drip(3.0), a_drip(3.0))
+        // Before the first note a wheel is where it goes at once.
+        assert if live { bent.wheels(1.0, 0.0, 0.0) && other.song_wheels(1.0, 0.0, 0.0) } else { bent.song_wheels(1.0, 0.0, 0.0) && other.wheels(1.0, 0.0, 0.0) }
+        assert still.start_note(48, 0.8, live) && bent.start_note(48, 0.8, live) && other.start_note(48, 0.8, live)
+        let plain = play_stereo(mut still, [], 4800)
+        assert peak(plain.0) > 0.01
+        assert play_stereo(mut other, [], 4800) == plain
+        assert play_stereo(mut bent, [], 4800) != plain
+    }
+}
+
+test "one key of Drip Synth bends on its own" {
+    let (still, bent) = (a_drip(3.0), a_drip(3.0))
+    assert still.note_on(48, 0.8) && bent.touch_on(48, 0.8, false, Finger { bend: 3.0 })
+    assert play_stereo(mut still, [], 4800) != play_stereo(mut bent, [], 4800)
+    assert bent.touch(48, false, Finger { pressure: 1.0 }) && !bent.touch(48, false, Finger { bend: 49.0 })
+}
+
+// The frames in which a held chord begins its steps, counted by the voices.
+priv fn drip_steps(bpm: f64) -> u64 {
+    let i = a_drip(3.0)
+    assert i.set(catalog.DRIP_ARPEGGIO, 2.0) && i.set(catalog.DRIP_EFFECTS, 0.0) && i.set(catalog.DRIP_RELEASE, -1.0)
+    for key in [48u32, 60, 72] { assert i.note_on(key, 0.8) }
+    let count = 0u64
+    let last = 0.0f64
+    for k in 0..3000u64 {
+        i.follow(bpm, true, k.to_f64() * 16.0 / 48_000.0 * bpm / 60.0)
+        let _ = play_stereo(mut i, [], 16)
+        // A step starts with the voice at its strongest, and `quietest` falls to the released one.
+        let now = i.voices().to_f64()
+        if now > last { count += 1 }
+        last = now
+    }
+    count
+}
+
+test "an arpeggio of Drip Synth goes with the tempo" {
+    let (slow, fast) = (drip_steps(60.0), drip_steps(120.0))
+    assert slow >= 3 && fast >= 2 * slow - 2 && fast <= 2 * slow + 2
+}
+
+test "silence ends an echo of Drip Synth, and releasing its keys does not" {
+    let i = a_drip(0.0)
+    assert i.set(catalog.DRIP_ECHO, 1.0) && i.note_on(60, 0.8)
+    let _ = play_stereo(mut i, [], 9600)
+    i.release_all()
+    let _ = play_stereo(mut i, [], 9600)
+    assert i.active()
+    i.silence()
+    let _ = play_stereo(mut i, [], 960)
+    assert !i.active() && peak(play_stereo(mut i, [], 960).0) == 0.0
+}

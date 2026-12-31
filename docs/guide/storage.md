@@ -200,7 +200,8 @@ while you make changes. Each song has its own.
    Click a line to see its place in the arrangement. Nothing in the song changes until you click **Restore this version**.
 4. Was only one track better? Click **Bring this track back…** beside its name. The [track chooser](sharing.md) opens, where you
    can listen to it alone or with the song. **Add to song** puts it below the others with its recordings, in one undo step, and the
-   track you have now stays. Sends to a return and the effects of the main track do not come along.
+   track you have now stays. It sends to the returns that are still in the song, and the [mixes you kept](mixing.md) set it again. A
+   return that you deleted and the effects of the main track do not come along.
 5. To keep the song as it is now, type a **Version name** and click **Keep this version**. To keep one
    from the list, click **Name…** beside it.
 
