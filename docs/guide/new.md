@@ -14,11 +14,15 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 - **Print a score.** View the song or one part on A4 or Letter paper. [Show as sheet music](app) Read more in [Notes](notes.md).
 - **See when the audio engine is struggling.** Compare effects on your computer and freeze a track or turn off an effect.
   [What is heavy?](app) Read more in [Sound problems](sound.md).
+- **Choose how audio follows the tempo.** Right-click one or more clips and open **Stretch** to choose Full, Drums, Voice or Tape.
+  Launcher cells have the same choices in **Details…**. Read more in [Time and tempo](time.md).
 - **Bring in parallel effects on groups, returns and Main.** Ableton racks can open with a return for each chain.
   [Import from Ableton…](app) Read more in [From Ableton Live](ableton.md).
 
 ## 30 December 2026
 
+- **Find a plugin by kind or tag.** Group your plugins by maker or kind, star favourites, hide others or return to the last ten.
+  [Add effect: VST3 plugin…](app) Read more in [Plugins](plugins.md).
 - **Drop a Live preset on a track.** Drop several together to choose sounds for **My sounds**.
   Read more in [From Ableton Live](ableton.md).
 - **Hold a pad and let it repeat.** For fast hi-hats and rolls, held keys and pads strike again from 1/4 to 1/64, also as triplets or
@@ -48,6 +52,11 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 - **Take away noise and hum while it plays.** The new effect **Noise remover** cleans a microphone or a guitar at once, also while you
   record. It follows the noise by itself or learns it from one second. Find it under **Space and voice** in **Effects**. Read more in
   [Mixing](mixing.md).
+- **See what takes space, and make some.** A new panel shows how much each song uses: recordings, unused files, earlier versions, frozen and
+  stretched sound. Its buttons say what you lose before anything is deleted. Bloodline also warns you before the space runs out.
+  [Space: what the songs take…](app) Read more in [Saving and backups](storage.md).
+- **Listen to four parts of a recording.** Try drums, bass, voice and the rest, then add them as a group.
+  [Split into parts…](app) Read more in [The arrangement](arrangement.md).
 - **Record a loop from a pad.** Press an empty cell on an armed track, play, then press again. See the notes as you play and keep your pedal, wheels and pressure. Read more in [Clip launcher](launcher.md).
 - **Put a better kick under a recorded one.** **Support with a sound…** finds the hits of a recorded drum, to a fraction of a millisecond, and
   puts a second sound under each, as loud as the hit. It comes as a drum track that you can edit. **Replace it** also silences the

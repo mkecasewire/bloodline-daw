@@ -126,3 +126,13 @@ test "invalid length cancels the preview and Retry restores a usable job" {
     on(mut m, .Tool { action: .Retry }, ui.Cmds.new())
     assert !job_request(m).is_empty() && m.effects.len() == 1 && m.effects[0] == (67, 0.0)
 }
+
+test "stretch choice reaches the preview and Live modes map to the matching sound" {
+    let m = tempo_loop()
+    choose_stretch(mut m, session.STRETCH_DRUMS)
+    open_tempo_pitch(mut m, false)
+    let job = std.json.decode_bytes<StretchRequest>(std.bytes.of_str(job_request(m)))?
+    assert job.settings.mode == session.STRETCH_DRUMS
+    assert live_stretch(0) == session.STRETCH_DRUMS && live_stretch(1) == session.STRETCH_VOICE
+    assert live_stretch(2) == session.STRETCH_FULL && live_stretch(3) == session.STRETCH_TAPE && live_stretch(4) == session.STRETCH_FULL
+}

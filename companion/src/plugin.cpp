@@ -76,6 +76,8 @@ public:
 	Plugin (Pipe& pipe, uint32_t number) : pipe (pipe), number (number) {}
 
 	std::string open (const std::string& path, const std::string& id, double rate);
+	/** False if its file could not even be opened. */
+	bool loaded () const { return module != nullptr; }
 	std::string about ();
 	void close ();
 	/** Another thread: answers messages until the companion closes the pipe. */
@@ -181,10 +183,17 @@ private:
 	uint32 PLUGIN_API release () override { return 1000; }
 };
 
+/** Only the first line, and never where the file is, which pages do not learn. */
+static std::string without_path (std::string why) {
+	why = why.substr (0, why.find (" for path "));
+	for (auto& c : why) if (static_cast<unsigned char> (c) < 32) c = ' ';
+	return why.empty () ? "It could not be opened" : why;
+}
+
 std::string Plugin::open (const std::string& path, const std::string& id, double rate) {
 	std::string why;
 	module = VST3::Hosting::Module::create (path, why);
-	if (!module) return "The plugin's file could not be opened: " + why;
+	if (!module) return without_path (why);
 	static Host host;
 	PluginContextFactory::instance ().setPluginContext (&host);
 	auto factory = module->getFactory ();
@@ -752,6 +761,10 @@ static int run_plugin (Pipe& pipe, uint32_t number, const std::string& re, const
 	static Plugin plugin (pipe, number);
 	auto why = plugin.open (path, id, rate);
 	if (!why.empty ()) {
+		if (!plugin.loaded ()) {
+			pipe.send (Pipe::BROKEN, why.data (), why.size ());
+			return 1;
+		}
 		auto text = failure (re, why);
 		pipe.send (Pipe::REFUSED, text.data (), text.size ());
 		return 1;
@@ -802,17 +815,23 @@ static std::optional<ModuleInfo> description (const std::string& path) {
 	return info;
 }
 
-static int run_scan (Pipe& pipe, const std::string& path) {
+/** `described` takes the word of the maker's description, if there is one. */
+static int run_scan (Pipe& pipe, const std::string& path, bool described) {
 	std::string why, text;
 	auto clean = [] (std::string part) {
 		for (auto& c : part) if (static_cast<unsigned char> (c) < 32) c = ' ';
 		return part.empty () ? std::string (" ") : part;
 	};
 	auto add = [&] (const std::string& id, const std::string& name, const std::string& vendor, const std::string& version, const auto& kinds) {
-		bool instrument = std::find (kinds.begin (), kinds.end (), "Instrument") != kinds.end ();
-		text += id + "\t" + clean (name) + "\t" + clean (vendor) + "\t" + clean (version) + "\t" + (instrument ? "1" : "0") + "\n";
+		bool instrument = false;
+		std::string others;
+		for (auto& kind : kinds) {
+			if (kind == "Instrument") instrument = true;
+			else if (kind != "Fx") others += (others.empty () ? "" : ", ") + clean (kind);
+		}
+		text += id + "\t" + clean (name) + "\t" + clean (vendor) + "\t" + clean (version) + "\t" + (instrument ? "1" : "0") + "\t" + others + "\n";
 	};
-	if (auto info = description (path)) {
+	if (auto info = described ? description (path) : std::nullopt) {
 		for (auto& c : info->classes)
 			if (c.category == kVstAudioEffectClass)
 				add (c.cid, c.name, c.vendor.empty () ? info->factoryInfo.vendor : c.vendor, c.version, c.subCategories);
@@ -821,8 +840,7 @@ static int run_scan (Pipe& pipe, const std::string& path) {
 	}
 	auto module = VST3::Hosting::Module::create (path, why);
 	if (!module) {
-		// Pages never learn where files are.
-		text = clean (why.substr (0, why.find (" for path ")));
+		text = without_path (why);
 		pipe.send (Pipe::REFUSED, text.data (), text.size ());
 		return 1;
 	}
@@ -840,9 +858,9 @@ static int run_scan (Pipe& pipe, const std::string& path) {
 
 int run_helper (Pipe& pipe, const std::vector<std::string>& arguments) {
 	auto is = [&] (const char* word, size_t count) { return arguments.size () == count && arguments[0] == word; };
-	if (!is ("scan", 2) && !is ("plugin", 6)) return 2;
+	if (!is ("scan", 2) && !is ("try", 2) && !is ("plugin", 6)) return 2;
 	start_main ();
-	if (is ("scan", 2)) return run_scan (pipe, arguments[1]);
+	if (!is ("plugin", 6)) return run_scan (pipe, arguments[1], is ("scan", 2));
 	auto number = static_cast<uint32_t> (strtoul (arguments[1].c_str (), nullptr, 10));
 	return run_plugin (pipe, number, arguments[2], arguments[3], strtod (arguments[4].c_str (), nullptr), arguments[5]);
 }

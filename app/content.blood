@@ -150,6 +150,8 @@ pub fn Model.place_clip(mut m: Model, sample: u32, target: Option<u32>, beat: f6
     let lane: Option<u32> = if target is .Some(t) && m.song.track(t) is .Some(x) && x.kind != session.TRACK { .None } else { target }
     let track = lane ?? m.song.add_track(name) ?? 0
     let .Some(id) = m.song.add_clip(track, sample, std.f64.clamp(beat, 0.0, session.MAX_BEATS)) else { return false }
+    let mode = suggested_stretch(m, sample)
+    if mode != session.STRETCH_FULL { let _ = m.song.set_clip_mode(id, mode) }
     m.picked = [id]
     m.range = .None
     m.track = .Some(track)

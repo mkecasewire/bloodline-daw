@@ -26,7 +26,8 @@ page ──WebSocket on 127.0.0.1:47813── companion ──pipes── one pr
 
 The companion itself never loads a plugin. A plugin that crashes or hangs takes only its own process with it, and the page
 is told. A file that crashes or takes over 30 s while scanning is remembered as failed, and is tried again only when
-the file changes or the user asks.
+the file changes or the user asks. If the maker describes the plugin in `moduleinfo.json`, scanning takes that and does not open the
+file. Should it then fail to open when it is first used, it counts as failed from there on.
 
 Windows gives a window time to draw and to run its timers only once no other message is left. A plugin may report new values with
 every piece of audio, so these are collected and shown up to 60 times a second, less often if a plugin is slow to show them.
@@ -115,7 +116,7 @@ answer is JSON with the same number as `re`, and `error` in words if it failed. 
 1 hello <key or ->            {"re":1,"version":1,"notes":true,"settings":true,"files":true,"sets":true,"folders":true,"wheels":true,"hands":true,"sides":true,"paired":true}
 2 pair                        {"re":2}                       shows a code in the companion's window
 3 code 123456                 {"re":3,"key":"<64 hex digits>"}
-4 list                        {"re":4,"scanning":false,"plugins":[{"id","name","vendor","version","instrument"}],"failed":[{"file","why"}]}
+4 list                        {"re":4,"scanning":false,"plugins":[{"id","name","vendor","version","instrument","kind"}],"failed":[{"file","why"}]}
 5 scan                        {"re":5}                       looks for new and changed files, and tries failed ones again
 6 open <id> <sample rate>     {"re":6,"plugin":1,"name","vendor","version","latency":0,"side":true,"parameters":519,"window":true}
 7 show 1 / hide 1             {"re":7}                       the plugin's own window

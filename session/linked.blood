@@ -13,7 +13,7 @@ priv fn linked_clips(p: Project) -> Vec<Clip> {
 
 // Cells have no level line.
 priv fn same_contents(a: Clip, b: Clip) -> bool {
-    a.sample == b.sample && a.tempo == b.tempo && a.pitch == b.pitch && a.gain == b.gain && (a.line == b.line || a.track == 0 || b.track == 0)
+    a.sample == b.sample && a.tempo == b.tempo && a.pitch == b.pitch && a.stretch_mode == b.stretch_mode && a.gain == b.gain && (a.line == b.line || a.track == 0 || b.track == 0)
 }
 
 priv fn same_part(a: Clip, b: Clip) -> bool { (a.offset - b.offset).abs() < TOUCH && (a.dur - b.dur).abs() < TOUCH }
@@ -27,7 +27,7 @@ priv fn new_fades(was: Clip, now: Clip) -> (bool, bool) {
 // Another copy after an edit made `now` out of `was`. A new sound, made from the part that one shows, fits only copies that
 // show the same part: `.None` for the others.
 priv fn follow_edit(c: Clip, was: Clip, now: Clip, notes: bool) -> Option<Clip> {
-    let x = Clip { gain: now.gain, tempo: now.tempo, pitch: now.pitch, ..c.clone() }
+    let x = Clip { gain: now.gain, tempo: now.tempo, pitch: now.pitch, stretch_mode: now.stretch_mode, ..c.clone() }
     if now.track != 0 { x.line = now.line.clone() }
     let (fade_in, fade_out) = new_fades(was, now)
     if notes {
@@ -55,7 +55,7 @@ priv fn put_linked(mut p: Project, c: Clip) {
         if clip_index(p, c.id) is .Some(i) { p.clips[i] = c.clone() }
     } else if cell_of(p, c.id) is .Some(i) && p.cells[i].clip is .Some(x) {
         p.cells[i].clip = .Some(CellClip {
-            sample: c.sample, offset: c.offset, dur: c.dur, gain: c.gain, fade_in: c.fade_in, fade_out: c.fade_out, tempo: c.tempo, pitch: c.pitch, link: c.link, ..x.clone()
+            sample: c.sample, offset: c.offset, dur: c.dur, gain: c.gain, fade_in: c.fade_in, fade_out: c.fade_out, tempo: c.tempo, pitch: c.pitch, stretch_mode: c.stretch_mode, link: c.link, ..x.clone()
         })
     }
 }
