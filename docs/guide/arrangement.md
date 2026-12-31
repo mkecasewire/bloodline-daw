@@ -276,6 +276,7 @@ air on a p or b, **Breaths**, and **Clicks** of the lips and tongue. [Tidy a voi
 1. Set how far each kind is turned down. Breaths only become quieter, because a voice without any sounds odd. Move a slider all the way
    to the right to take them out, or to the left to keep them as they are.
 2. Click a mark to leave that place alone. It becomes a thin line. Click it again to turn it down.
+   Marks that lie close together go as one until you zoom in.
 3. Zoom in with **+** and move with the arrows. **Before** and **After** play the part in view, and **Hear what was removed** plays only
    what is taken away.
 4. **Apply** puts a new recording in the clip, as one step to undo. The original recording stays in the project.

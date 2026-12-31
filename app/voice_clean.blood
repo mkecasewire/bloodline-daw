@@ -34,8 +34,8 @@ pub enum VoiceMsg {
     Slide { kind: u64, at: f64 }
     LetGo
     Nudge { kind: u64, up: bool }
-    /// Leaves a mark alone, or turns it down again.
-    Keep { mark: u64 }
+    /// Leaves the marks of a kind from `first` to `last` alone, or turns them down again if all of them are.
+    Keep { kind: u64, first: u64, last: u64 }
     Zoom { closer: bool }
     Go { later: bool }
 }
@@ -43,12 +43,12 @@ pub enum VoiceMsg {
 priv const MOST_VOICE: f64 = 60.0
 priv const VOICE_W: f64 = 640.0
 priv const VOICE_WAVE_H: f64 = 64.0
-priv const VOICE_LANE_H: f64 = 18.0
+priv const VOICE_LANE_H: f64 = 20.0
+// The least width of a place to click.
+priv const VOICE_SPOT: f64 = 18.0
 priv const VOICE_GUTTER: f64 = 78.0
 // Seconds in view at the closest.
 priv const VOICE_CLOSEST: f64 = 1.0
-// More marks than this in one picture cannot be told apart.
-priv const VOICE_SHOWN: u64 = 300
 priv const VOICE_KINDS: [(str, str); 3] = [("Pops", "Pop"), ("Breaths", "Breath"), ("Clicks", "Click")]
 
 priv fn on_voice(mut m: Model, msg: VoiceMsg) {
@@ -76,8 +76,9 @@ priv fn on_voice(mut m: Model, msg: VoiceMsg) {
             m.voice.downs[kind] = std.f64.clamp(old + if up { 1.0 } else { -1.0 }, 0.0, MOST_VOICE)
             if m.voice.downs[kind] != old { run_voice(mut m) }
         }
-        .Keep { mark } => if mark < m.voice.marks.len() {
-            m.voice.marks[mark].kept = !m.voice.marks[mark].kept
+        .Keep { kind, first, last } => if first <= last && last < m.voice.marks.len() {
+            let keep = m.voice.marks[first..last + 1].any({ k => k.kind == kind && !k.kept })
+            for i in first..last + 1 { if m.voice.marks[i].kind == kind { m.voice.marks[i].kept = keep } }
             run_voice(mut m)
         }
         .Zoom { closer } => {
@@ -199,34 +200,61 @@ priv fn voice_picture(mut v: ui.View<Msg>, m: Model) {
             v.decorative()
             block(mut v, VOICE_GUTTER, 0.0, w, h, rgb(TROUGH))
             for i in seen {
-                if marks[i].kept || p.downs[marks[i].kind] == 0.0 { continue }
+                let kept = marks[i].kept || p.downs[marks[i].kind] == 0.0
                 let from = std.f64.max(0.0, (marks[i].from - p.left) * zoom)
                 let to = std.f64.min(w, (marks[i].to - p.left) * zoom)
-                block(mut v, VOICE_GUTTER + from, 0.0, std.f64.max(1.0, to - from), VOICE_WAVE_H, ui.Color.mix_srgb(rgb(TROUGH), rgb(ON), 0.35))
+                if !kept { block(mut v, VOICE_GUTTER + from, 0.0, std.f64.max(1.0, to - from), VOICE_WAVE_H, ui.Color.mix_srgb(rgb(TROUGH), rgb(ON), 0.35)) }
+                let lane = VOICE_WAVE_H + marks[i].kind.to_f64() * VOICE_LANE_H
+                let (bar, at) = (std.f64.max(3.0, to - from), std.f64.min(from, w - 3.0))
+                if kept { block(mut v, VOICE_GUTTER + at, lane + 9.0, bar, 3.0, rgb(FILL)) } else { block(mut v, VOICE_GUTTER + at, lane + 4.0, bar, 13.0, rgb(ON)) }
             }
             for k in 0..3u64 { block(mut v, VOICE_GUTTER, VOICE_WAVE_H + k.to_f64() * VOICE_LANE_H, w, 1.0, rgb(BASE)) }
             let peaks: Vec<session.Peak> = std.Vec.filled(w.to_u64(), session.Peak { min: 0.0, max: 0.0 })
             paint_wave_part(mut v, m, clip, VOICE_GUTTER, w.to_u64(), p.left, p.span / w, VOICE_WAVE_H / 2.0, VOICE_WAVE_H / 2.0 - 2.0, rgb(TEXT), mut peaks)
             for k in 0..3u64 {
                 let n = [x for x in marks if x.kind == k].len()
-                write(mut v, "${VOICE_KINDS[k].0} $n", 0.0, VOICE_WAVE_H + k.to_f64() * VOICE_LANE_H + 1.0, VOICE_GUTTER - 6.0, 16.0, TEXT, ui.Font.sized(12.0, 0))
+                write(mut v, "${VOICE_KINDS[k].0} $n", 0.0, VOICE_WAVE_H + k.to_f64() * VOICE_LANE_H + 2.0, VOICE_GUTTER - 6.0, 16.0, TEXT, ui.Font.sized(12.0, 0))
             }
         }
-        for i in seen[0..std.num.min(seen.len(), VOICE_SHOWN)] {
-            let x = marks[i]
-            let wide = std.f64.max(6.0, std.f64.round((x.to - x.from) * zoom))
-            let from = std.f64.clamp(std.f64.round((x.from - p.left) * zoom), 0.0, w - 6.0)
-            placed_at(mut v, "mark", i, VOICE_GUTTER + from, VOICE_WAVE_H + x.kind.to_f64() * VOICE_LANE_H + 2.0) { mut v =>
-                v.stack("bar", ui.Box { w: px(std.f64.min(wide, w - from)), h: px(VOICE_LANE_H - 3.0) }) { mut v =>
-                    let bar = std.f64.min(wide, w - from)
-                    if x.kept { block(mut v, 0.0, 6.0, bar, 3.0, rgb(FILL)) } else { block(mut v, 0.0, 0.0, bar, VOICE_LANE_H - 3.0, rgb(ON)) }
+        let spots = voice_spots(marks, seen, p.left, zoom, w)
+        for i in 0..spots.len() {
+            let x = spots[i]
+            let what = VOICE_KINDS[x.kind]
+            let at = short_number(marks[x.first].from, 2)
+            placed_at(mut v, "mark", i, VOICE_GUTTER + x.from, VOICE_WAVE_H + x.kind.to_f64() * VOICE_LANE_H + 1.0) { mut v =>
+                v.stack("spot", ui.Box { w: px(x.to - x.from), h: px(VOICE_LANE_H - 1.0) }) { mut v =>
                     let clear = invisible(mut v)
-                    v.button_box("press", "${VOICE_KINDS[x.kind].1} at ${short_number(x.from, 2)} s", .Fill, .Fill, clear, voice_ask(.Keep { mark: i }))
-                    v.describe(if x.kept { ui.SELECTABLE } else { ui.SELECTABLE | ui.SELECTED }, if x.kept { "Left alone" } else { "Turned down" })
+                    let name = if x.count == 1 { "${what.1} at $at s" } else { "${x.count} ${what.0} from $at s" }
+                    v.button_box("press", name, .Fill, .Fill, clear, voice_ask(.Keep { kind: x.kind, first: x.first, last: x.last }))
+                    let kept = !marks[x.first..x.last + 1].any({ k => k.kind == x.kind && !k.kept })
+                    v.describe(if kept { ui.SELECTABLE } else { ui.SELECTABLE | ui.SELECTED }, if kept { "Left alone" } else { "Turned down" })
                 }
             }
         }
     }
+}
+
+// Where to click for a mark, in pixels of the picture. Marks too close to click apart share one, until the view is closer.
+@derive(Copy)
+priv struct VoiceSpot { kind: u64, first: u64, last: u64, count: u64, from: f64, to: f64 }
+
+priv fn voice_spots(marks: [VoiceMark], seen: Vec<u64>, left: f64, zoom: f64, w: f64) -> Vec<VoiceSpot> {
+    let out: Vec<VoiceSpot> = []
+    for kind in 0..3u64 {
+        for i in seen {
+            if marks[i].kind != kind { continue }
+            let (a, b) = (std.f64.max(0.0, (marks[i].from - left) * zoom), std.f64.min(w, (marks[i].to - left) * zoom))
+            let wide = std.f64.max(VOICE_SPOT, std.f64.ceil(b - a))
+            let from = std.f64.clamp(std.f64.floor((a + b - wide) / 2.0), 0.0, w - wide)
+            let n = out.len()
+            if n > 0 && out[n - 1].kind == kind && from < out[n - 1].to + 1.0 {
+                out[n - 1].last = i
+                out[n - 1].count += 1
+                out[n - 1].to = std.f64.max(out[n - 1].to, from + wide)
+            } else { out.push(VoiceSpot { kind, first: i, last: i, count: 1, from, to: from + wide }) }
+        }
+    }
+    out
 }
 
 priv fn voice_slider(mut v: ui.View<Msg>, m: Model, kind: u64) {
