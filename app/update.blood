@@ -44,7 +44,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
     if msg is .Explain { msg: asked } {
         if !(asked is .Toggle) { m.on_explain(asked); return cmds }
     }
-    if m.end_clash(msg) || m.end_fill(msg) || m.end_trial(msg) || m.end_voices(msg) || m.end_swells(msg) || m.end_order(msg) || m.end_groove(msg) || m.end_chord_trial(msg) || m.end_mix(msg) || m.end_versions(msg) || m.end_sounds(msg) || m.end_practice(msg) || m.end_ears(msg) || m.end_levels(msg) || m.end_alike(msg) || m.end_drums(msg) { return cmds }
+    if m.end_clash(msg) || m.end_fill(msg) || m.end_trial(msg) || m.end_voices(msg) || m.end_swells(msg) || m.end_order(msg) || m.end_groove(msg) || m.end_chord_trial(msg) || m.end_mix(msg) || m.end_versions(msg) || m.end_sounds(msg) || m.end_practice(msg) || m.end_ears(msg) || m.end_other_key(msg) || m.end_levels(msg) || m.end_alike(msg) || m.end_drums(msg) { return cmds }
     let exporting = m.menu is .Export
     let detail = m.detail_h()
     let outdated = m.song.outdated()
@@ -118,7 +118,9 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .Chords { msg: asked } => if m.drag.is_none() { m.on_chords(move asked) }
         .Stage { msg: asked } => if m.drag.is_none() { m.on_stage(asked) }
         .Lyrics { msg: asked } => if m.drag.is_none() { m.on_lyrics(move asked, mut cmds) }
+        .Abc { msg: asked } => abc_command(mut m, move asked, mut cmds)
         .SongKey { msg: asked } => if m.drag.is_none() { on_song_key(mut m, asked) }
+        .OtherKey { action } => if m.drag.is_none() { on_other_key(mut m, action) }
         .Together { msg: asked } => if m.drag.is_none() { m.notice = ""; if m.taking() { m.notice = stop_first("edit tracks together") } else { m.on_together(asked) } }
         .Layers { msg: asked } => if m.drag.is_none() { m.notice = ""; on_layers(mut m, asked) }
         .ClipEffect { msg: act } => on_clip_effect(mut m, move act)
@@ -142,10 +144,13 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             if m.menu is .MySounds { view: .Offer } { m.close_offer() }
             if m.menu is .Reaper { m.reaper = .None; m.ask(152, -1.0) }
             if m.menu is .Audacity { m.audacity = .None; m.ask(AUDACITY_FILE, -1.0) }
+            if m.menu is .Aaf { m.aaf = .None; m.ask(AAF_FILE, -1.0) }
             if m.menu is .Tracker { m.tracker = .None; m.ask(TRACKER_FILE, -1.0) }
             if m.menu is .Dawproject { m.dawproject = .None; m.ask(EFF_DAWPROJECT_OPEN, -1.0) }
             if m.menu is .Lmms { m.lmms = .None; m.ask(EFF_LMMS_OPEN, -1.0) }
             if m.menu is .Score { m.score = .None }
+            if m.menu is .Vital { m.vital = .None }
+            if m.menu is .Abc { m.abc = .None }
             if m.menu is .LoopSong { m.leave_loop_song() }
             if m.menu is .Align { cancel_align(mut m); return cmds }
             if m.controllers.state is .Learning { m.on_controllers(.CancelLearn) }
@@ -280,7 +285,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
                  || other is .ScrollReport { .. }
                 || m.menu is .Macro { .. } && other is .Nudge { .. } | .ResetKnob { .. }
                 || m.menu is .Room && other is .PlayStop | .Undo | .Redo
-                || m.trying_groove() || m.moving_notes() || m.practice.open || m.ears.open || m.trying_levels() || m.trying_alike() || m.trying_drums() || m.browse.open
+                || m.trying_groove() || m.moving_notes() || m.practice.open || m.ears.open || m.other_key.open || m.trying_levels() || m.trying_alike() || m.trying_drums() || m.browse.open
             if !stays { m.menu = .None }
             let track = m.track
             command(mut m, move other)
@@ -319,7 +324,9 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
     m.check_mix()
     m.check_versions()
     m.check_sounds()
-    m.follow_song_key()
+    m.check_other_key()
+    // A key that is only being tried changes no other place.
+    if !m.other_key.open { m.follow_song_key() }
     check_slices(mut m)
     check_cut_pauses(mut m)
     m.check_find_parts()
@@ -584,11 +591,13 @@ priv fn command(mut m: Model, move msg: Msg) {
         .ReplaceNow { demo } => replace_now(mut m, demo)
         .Reaper { msg: action } => reaper_command(mut m, action)
         .Audacity { msg: action } => audacity_command(mut m, action)
+        .Aaf { msg: action } => aaf_command(mut m, action)
         .Tracker { msg: action } => tracker_command(mut m, action)
         .ReaperSave { msg: action } => m.on_reaper_save(action)
         .Dawproject { msg: action } => dawproject_command(mut m, action)
         .Lmms { msg: action } => lmms_command(mut m, action)
         .Score { msg: action } => score_command(mut m, action)
+        .Vital { msg: action } => vital_command(mut m, action)
         .Time { msg: action } => on_time(mut m, action)
         .Sampled { msg: action } => sampled_command(mut m, action)
         .Tuning { msg: action } => on_tuning(mut m, action)
@@ -822,6 +831,7 @@ priv fn replace(mut m: Model, demo: bool) {
 }
 
 priv fn replace_now(mut m: Model, demo: bool) {
+    cancel_other_key(mut m)
     close_practice(mut m)
     m.close_ears()
     stop(mut m, 0.0)

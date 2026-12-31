@@ -19,7 +19,7 @@ priv fn twelve_harmonics() -> Vec<f32> {
 
 priv fn with_sound(kind: u32, index: u32) -> Instrument {
     let i = make(kind, 48_000.0)
-    let sound = catalog.preset(kind, index) ?? catalog.Preset { name: "", values: [] }
+    let sound = catalog.first_preset(kind, index) ?? catalog.Preset { name: "", values: [] }
     for k in 0..sound.values.len() { assert i.set(k.to_u32(), sound.values[k]) }
     i
 }
@@ -34,7 +34,7 @@ priv fn listen_to(mut i: Instrument, sample: [f32], frames: u64) -> Vec<f32> {
 
 // Seconds from the end of a key to silence. Dampers of the keyboards are fixed. The release of Strings is for 60 of 113 dB.
 priv fn tail_of(kind: u32, index: u32) -> f64 {
-    let .Some(p) = catalog.preset(kind, index) else { return 0.0 }
+    let .Some(p) = catalog.first_preset(kind, index) else { return 0.0 }
     if kind == ORGAN { 0.05 } else if kind == PIANO { 0.26 } else if kind == STRINGS { 2.0 * p.values[6] } else { p.values[19] }
 }
 
@@ -43,7 +43,7 @@ test "a held chord of every later sound is about as loud as the others, stays be
     let sample = twelve_harmonics()
     for (kind, first, quiet, loud) in MORE {
         for index in first..catalog.preset_count(kind) {
-            let name = (catalog.preset(kind, index) ?? catalog.Preset { name: "", values: [] }).name.clone()
+            let name = (catalog.first_preset(kind, index) ?? catalog.Preset { name: "", values: [] }).name.clone()
             let keys: Vec<u32> = if name.contains("bass") { [36, 43, 48] } else { [57, 60, 64, 69] }
             let i = with_sound(kind, index)
             for key in keys { assert i.note_on(key, 0.8) }
@@ -83,7 +83,7 @@ test "every later sound plays at three pitches and answers to velocity" {
 @timeout(ms: 120000)
 test "a held string of every later sound rings out, and a chord of six stays below full scale" {
     for index in 10..catalog.preset_count(STRINGS) {
-        let .Some(sound) = catalog.preset(STRINGS, index) else { assert false; return }
+        let .Some(sound) = catalog.first_preset(STRINGS, index) else { assert false; return }
         let i = with_sound(STRINGS, index)
         assert i.note_on(60, 1.0)
         // The setting is for 60 dB; a string goes to rest after 113 at most.
