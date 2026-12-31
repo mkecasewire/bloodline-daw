@@ -124,7 +124,7 @@ priv fn is_curve(x: session.Device) -> bool { x.kind == catalog.EQUALISER && x.o
 
 /// What equalisers with these settings do together, in dB, at `PICTURE_STEPS` + 1 frequencies from 20 Hz to 20 kHz.
 pub fn picture_line(all: [Vec<f64>], rate: f64) -> Vec<f64> {
-    let filters: Vec<Filter> = []
+    let filters: Vec<BandFilter> = []
     for v in all { for b in 0..catalog.BANDS { if band_filter(v, b, rate) is .Some(f) { filters.push(f) } } }
     [{
         let at = warped(20.0 * std.f64.pow(1000.0, i.to_f64() / PICTURE_STEPS.to_f64()), rate)

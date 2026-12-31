@@ -234,6 +234,19 @@ pub fn Model.step_strip(mut m: Model, right: bool, mut cmds: ui.Cmds<Msg>) {
     cmds.focus(strip_path(next).child("grip"))
 }
 
+/// Extends the track selection to the next or previous strip.
+pub fn Model.step_strip_more(mut m: Model, right: bool, mut cmds: ui.Cmds<Msg>) {
+    let tracks = [t.id for t in m.song.project().tracks]
+    let chosen = m.chosen_tracks()
+    // The end of the selection that moves is the one away from the strip it began with.
+    let far: Option<u32> = if chosen.is_empty() { m.track } else if m.track == .Some(chosen[0]) { .Some(chosen[chosen.len() - 1]) } else { .Some(chosen[0]) }
+    let .Some(i) = tracks.find_index({ id => far == .Some(id) }) else { return }
+    let next = tracks[if right { std.num.min(i + 1, tracks.len() - 1) } else { std.u64.saturating_sub(i, 1) }]
+    m.choose_more(next, true)
+    m.reveal_strip()
+    cmds.focus(strip_path(next).child("grip"))
+}
+
 /// Adds a group above the selected ordinary tracks and puts them into it, as one undo step.
 pub fn Model.add_group(mut m: Model) {
     let wanted: Vec<u32> = if m.range is .Some(r) { r.tracks.clone() }
@@ -333,6 +346,8 @@ priv fn draw_strip(mut v: ui.View<Msg>, m: Model, ix: u64, w: f64) {
         v.describe(if chosen { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Strip ${ix + 1}. Enter renames it, the arrows go to the next.")
         v.on_key(.Left, ui.Mods {}, Msg.StepStrip { right: false })
         v.on_key(.Right, ui.Mods {}, Msg.StepStrip { right: true })
+        v.on_key(.Left, ui.Mods { shift: true }, Msg.StepStripMore { right: false })
+        v.on_key(.Right, ui.Mods { shift: true }, Msg.StepStripMore { right: true })
         v.on_input(|move e| { pointer(m, e, .Strip { id }) })
         v.col("controls", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             v.stack("title", ui.Box { h: px(STRIP_TITLE_H) }) { mut v =>
