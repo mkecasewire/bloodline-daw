@@ -139,7 +139,7 @@ fn Percussion.start(mut g: Percussion, slot: u64, s: Stroke) {
     g.now.damp = fall(release * strike.decay, g.rate)
     if strike.short is .Some(seconds) { g.now.until = (seconds * g.rate).to_u64() }
     g.now.drive = strike.drive.to_f32()
-    g.now.gain = PERCUSSION_LEVELS[s.sound - 20] * s.velocity
+    g.now.gain = loudness(s.sound) * PERCUSSION_LEVELS[s.sound - 20] * s.velocity
     g.voices[slot] = g.now
 }
 
