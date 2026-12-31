@@ -82,7 +82,7 @@ pub struct GridCell {
 pub enum GridAction {
     None, Select, Launch, LaunchRow, Stop, Back, StopAll, BackAll, Cancel, Details, Rename,
     Move, Copy, Paste, Clear, Menu, AddRow, Mute, Solo, Side, InsertStop, CloseDetails, Transport,
-    RenameRow, RenameTrack, Record, SelectRow, SelectTrack, DropFile, DropClip
+    RenameRow, RenameTrack, Record, SelectRow, SelectTrack, DropFile, DropClip, Escape
 }
 
 /// A surface event for this view alone.
@@ -452,6 +452,7 @@ priv fn grid_key(mut g: Grid, key: ui.KeyIn, mods: ui.Mods) {
         if dragging { return }
         if g.details { g.emit(.CloseDetails, p) }
         else if g.valid(p) && g.cells[p.row * g.tracks.len() + p.col].state is .Next { g.emit(.Cancel, p) }
+        else { g.emit(.Escape, p) }
         return
     }
     if !g.valid(p) {
