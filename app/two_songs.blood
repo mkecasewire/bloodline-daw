@@ -188,6 +188,12 @@ pub fn Model.forget_two_songs(mut m: Model) {
     m.stale = true
 }
 
+/// Forgets the clips that were chosen, whose numbers mean other clips in another song. Files stay with the host.
+pub fn Model.forget_song_sides(mut m: Model) {
+    m.forget_two_songs()
+    for i in 0..2u64 { if m.two_songs.sides[i].clip != 0 { m.two_songs.sides[i] = SongSide {} } }
+}
+
 /// Handles a message of the panel.
 pub fn Model.on_two_songs(mut m: Model, msg: TwoSongsMsg) {
     if msg is .Open {
@@ -237,6 +243,8 @@ priv fn hear_two_songs(mut m: Model, start: u64) {
     m.song.begin_practice()
     m.two_songs.trial = true
     let .Some((_, at)) = put_two_songs(mut m) else { quiet_two_songs(mut m); no_room_for_two(mut m); return }
+    // A loop over the old song would jump back before the new music. The gesture gives it back.
+    let _ = m.song.set_loop_on(false)
     let from = std.f64.max(0.0, at - 2.0 * m.bars().at(at))
     play(mut m, session.beats_to_seconds(from, m.bpm()))
 }

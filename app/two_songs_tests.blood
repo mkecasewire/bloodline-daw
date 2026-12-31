@@ -85,3 +85,32 @@ test "listening to a start leaves nothing in the song, and closing gives the rec
     r.press_button("Cancel")
     assert r.m.menu is .None && !r.m.clock.playing && r.m.song.save() == before && asked(mut r).contains("395:0")
 }
+
+test "a loop over the old song is off while a start is heard, and back after cancel and after adding" {
+    for last in ["Cancel", "Add to the song"] {
+        let (r, _) = two_songs_rig()
+        r.m.song.begin()
+        assert r.m.song.set_loop(0.0, 16.0) && r.m.song.set_loop_on(true)
+        r.m.song.commit()
+        r.redraw()
+        r.press_button("Best: bar 9")
+        assert r.m.clock.playing && !r.m.song.project().loop_on
+        r.press_button(last)
+        let p = r.m.song.project()
+        assert !r.m.clock.playing && p.loop_on && (p.loop_start, p.loop_end) == (0.0, 16.0)
+    }
+}
+
+test "clips chosen in one song are not chosen in the next, and are when the panel opens again in the same song" {
+    let r = Rig.new()
+    for i in 0..2u64 { r.m.two_songs.sides[i] = SongSide { name: "Old", clip: r.m.song.project().clips[0].id } }
+    r.m.on_two_songs(.Open)
+    assert two_songs_chosen(r.m)
+    r.key(0, 27.0)
+    r.m.on_two_songs(.Open)
+    assert two_songs_chosen(r.m)
+    r.key(0, 27.0)
+    r.m.reset_view()
+    r.m.on_two_songs(.Open)
+    assert !two_songs_chosen(r.m) && r.m.two_songs.sides[0].name.is_empty()
+}
