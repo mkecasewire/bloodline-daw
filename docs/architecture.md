@@ -1968,11 +1968,11 @@ drawn over the clips until `app/ride.blood` applies them with `Session.set_level
 have is split in pauses in the same undo step.
 
 Sound like this one: `312` compares the voices in the clips of the panel in `web/alike-worker.js` (1), or stops that (0). `app_alike_clips`
-gives `[good, clip...]`. The worker plays each clip with its gain and level line into the `reference_voices_*` functions of
+gives `[good, clip...]`, without the clips that are left out. The worker plays each clip with its gain and level line into the `reference_voices_*` functions of
 `reference.wasm`, which average the spectrum while the voice sounds, take away the noise of the pauses and fit six broad bands and a
-level, none beyond 9 dB. `app_alike_found` takes the 28 numbers of `reference_voices_finish`: 0 (or 1 and 2 if the good or the other
+level, none beyond 9 dB. `app_alike_found` takes the numbers of `reference_voices_finish`: 0 (or 1 and 2 if the good or the other
 clips have too little voice), shape, frequency, Q and gain of each band, the level, and how long each side dies away after words, in
-seconds for 60 dB or 0 if noise hides it. No numbers stand for a failure. `app/match_clips.blood` holds the result in an open gesture
+seconds for 60 dB or 0 if noise hides it. After these 28 comes the level that each clip needs by itself behind the bands. No numbers stand for a failure. `app/match_clips.blood` holds the result in an open gesture
 while its panel is open, as "First balance…" does, on a copy of the good clip's track.
 
 Support with a sound: `291` listens to the clips of the panel (1) or stops (0); `292` compares the sample in its argument with their hits.
@@ -3325,11 +3325,15 @@ align_words_way(found: [f64], amount: f64, first: f64, last: f64, mut out: [f64]
 seconds before and after the double. `align/words.blood` describes both clips a hundred times a second as `follow` does, but evens out
 neighbouring bands, so that a third above still counts as the same words. Its path stays within the limit and may wait in pauses. It
 gives each moment a shift in seconds and a kind: sung, a pause, or something else, which never moves. `align_words_way` scales the
-shifts by "How close" and returns rows of a second of the song, where it goes and the kind of what begins there.
+shifts by "How close" and returns rows of a second of the song, where it goes and the kind of what begins there. Where the sound does not
+match, `align/octaves.blood` compares the melodies without their octave, and that way is taken if the parts lie octaves apart.
+
+The lead is every chosen clip on its track. `joinLead` makes them one, with at most a second of silence for a gap. The request has the
+`points` of each double's level line, and `placeOf` finds where they go.
 
 `moveWords` stretches each sung part with `openStretch` in the way of a voice, copies what only moves, and copies pauses at their own speed.
-The page imports a recording for each double that changes. It hands over with `app_words_found(index, [before, after, furthest, from, to, ...])` how
-far the recording goes beyond the clip and where something else is sung, then the sample ids with `app_words(1, ids)`, 0 for one that stays.
+The page imports a recording for each double that changes. It hands over with `app_words_found(index, [before, after, furthest, point..., from, to, ...])` how
+far the recording goes beyond the clip, the new place of each point of the level line and where something else is sung, then the sample ids with `app_words(1, ids)`, 0 for one that stays.
 While they are tried, the song holds them in a gesture that is always taken back, as for backing voices.
 
 ### A swell before a clip

@@ -233,7 +233,7 @@ export const PANELS = [
   panel('export for Ableton Live', 'Export for Ableton Live…'),
   panel('clean up', audio, 'Clean up the clip…'),
   panel('even out', audio, 'Even out…'),
-  { name: 'sound like this one', open: [audio, 'Duplicate the selection', 'Select the previous clip too', 'Sound like this one…'], after: [undo] },
+  { name: 'sound like this one', open: [audio, 'Duplicate the selection', 'Duplicate the selection', 'Select the previous clip too', 'Select the previous clip too', 'Sound like this one…'], after: [undo, undo] },
   panel('remove a sound', audio, 'Remove a sound…'),
   panel('tidy a voice', audio, 'Tidy a voice…'),
   panel('draw the wave', audio, 'Draw the wave…'),

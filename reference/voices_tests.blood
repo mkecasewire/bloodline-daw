@@ -105,3 +105,12 @@ test "the recording with more room is known by how its words end" {
     let r = match_voices(mut heard(near), mut heard(far))
     assert r.source_room > 0.0 && r.goal_room > 1.8 * r.source_room && (r.goal_room - 0.5).abs() < 0.15
 }
+
+test "each of several recordings gets the level that it needs by itself" {
+    let x = words(4.0, 0.05, 0.0002, 0.1, 2)
+    let two = heard(x)
+    assert two.begin(48_000.0)
+    let _ = two.feed([0.5 * v for v in x], [])
+    let r = match_voices(mut two, mut heard(x))
+    assert r.each_db.len() == 2 && r.each_db[0].abs() < 0.1 && (r.each_db[1] - 6.02).abs() < 0.1
+}
