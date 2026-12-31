@@ -470,6 +470,7 @@ without new project fields or a new plan version.
 | 127 | Kick maker | Tail note, fine tuning, follow the keys, length, fall from, fall time, drive, click with its sound, pitch and length, brightness, place and height of the two points of the pitch and its curve, the same for the level, stop with the key, velocity, level |
 | 128 | Four sounds | The point across and up, waves A to D (numbers of the Wavetable's tables; 20 is a sine), cutoff, resonance, filter envelope, chorus and its speed, path, its length, seconds and points, attack, decay, sustain, release, the same for the filter, colours, tunes and levels of A to D, velocity, pressure, level, then the place across and up of each of the eight points |
 | 129 | Piano | Size, hammer, felt, lid, distance, width, out of tune, pedal, soft pedal, ring along, key noise, soundboard, strike at, ring, dampers, stretch, velocity, level |
+| 133 | Patchwork | Level, attack, release, velocity, pressure, then sixteen boxes of thirteen settings each: kind, six knobs from 0 to 1, where its three cables come from, and how much of each it takes; see [Patchwork](#patchwork) |
 | 112 | Bass line | Square wave, tune, cutoff, resonance, filter envelope, decay, accent, accent over, slide, drive, level, pressure |
 | 114 | Drum synth | Sixteen pads of twelve settings each: model, pitch, fall, decay, tone, noise, snap, drive, character, level, pan, choke group |
 | 118 | Acoustic drums | Played with, close, above, room, level, size, tuning, damping, distance, room length, variation, velocity, width, snare wires, snare buzz, hat opening, then tuning, length and level of kick, snare, toms, hat, ride and crashes |
@@ -1208,7 +1209,7 @@ tracks resets them all.
 pitch offset per instrument. A move takes 10 ms on the eight-frame control clock. Bend covers the range of the track
 either way, two semitones unless `Track.bend_range` says otherwise (`Session.set_bend_range`; a layer has that of its source). The engine takes
 it from the plan, and a change of it takes 10 ms too. Zones of a sampled instrument with a range of their own keep it while the track has the usual one. Modulation adds a 5 Hz sine vibrato up to half a semitone deep. Existing phases, envelopes and
-sample positions continue. What pressure does is a setting of the synth, the FM synth, the wavetable synth, Four sounds and the Bass line
+sample positions continue. What pressure does is a setting of the synth, the FM synth, the wavetable synth, Four sounds, Patchwork and the Bass line
 (`catalog.pressure_setting`): vibrato half as deep as that of the wheel, a filter up to two octaves further open (the brightness of the FM synth), a level up to
 6 dB higher, or nothing. The winds and Accordion take it as more air.
 The other instruments take it as vibrato, and drums ignore it. Without pressure every sample is as it was. Written attacks follow a second pair of
@@ -4066,9 +4067,25 @@ ends the key when the window loses the focus or is hidden, and then waits for a 
 - `app/vector_view.blood` is the panel of Four sounds, drawn through `newer_sections`. The path of a written note counts from the start of the song or of
   the note (`Instrument.path_from`), at the tempo with which the plan starts, as motions that begin with each note do. `synth/vector.blood`
   makes the four waves equally strong and evens out what is in tune among them, so that the mix is as loud everywhere.
+- `app/patchwork.blood` is the panel of Patchwork, also through `newer_sections`. `Area.Cable` is a socket: 1 to 20 give something, numbered as in the
+  saved cables, and those from 32 on take something, three for each box. While a cable is dragged the song already has it, so it is heard at once.
 - `app/fm_view.blood` draws the FM synth. For the wave and the overtones it plays `audio.FmVoice`, the voice of the engine, with every
   operator at its full level, and only when a ratio, a level, the feedback or the order changed. Its test compares them with `synth`.
 - Colours come from `app/theme.blood`. A new page of an instrument needs a line in `tools/page_check/panels.mjs`; see `morePages` there.
+
+## Patchwork
+
+`catalog/patchwork.blood` says what each kind of box has: its knobs with their ranges, its sockets, and the sounds. A knob is saved as its way from 0 to 1,
+so a setting keeps one range whatever its box is. A cable is the number of what it comes from: 1 to 16 for a box, 17 to 20 for the height of the
+key, its strength, the wheel and the pressure. On a cable, 1 is full level for a sound, four octaves for a pitch and the whole way for a knob.
+
+`synth/patchwork.blood` works out one box after the other for eight frames. `catalog.patch_order` puts each box behind those it hears. A loop is opened
+at its lowest box: the cables that lead back there bring what their box gave one step earlier, which is 8 frames at 44.1 and 48 kHz and as long
+at higher rates. All others have no delay. Each box stays within a fixed level and nothing that is not finite gets past one, so no loop can run away; the
+sum of all voices bends from 0.7 on and never passes full level. A cable, a kind or a choice that changes fades out for 5 ms, changes, and fades in.
+All memory, also that of the four delays of each voice, is made with the instrument.
+
+A file whose numbers are no patch (`catalog.is_patch`) opens with an empty one, and `Session.emptied_patches` names the tracks for the message.
 
 ## Freezing and bouncing
 

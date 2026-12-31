@@ -247,6 +247,9 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Find and make sounds
 
+- **Build an instrument from boxes and cables.** Choose **Patchwork** on an instrument track. Start from one of eight small patches that say
+  what to try, or from one of twelve finished sounds, and draw a cable from the right side of a box to the left side of another. Read more
+  in [Choose an instrument](instruments.md).
 - **Play a piano that you can change.** Choose **Piano** on an instrument track. Eighteen sounds go from a concert grand to an old upright with felt,
   and the pedal lets the other strings ring along. Open the lid, sit further away or let it go out of tune. Read more in
   [Each instrument in detail](each-instrument.md).
