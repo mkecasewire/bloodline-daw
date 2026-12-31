@@ -23,8 +23,8 @@ pub fn delay_frames(kind: u32, settings: [f64], rate: f64) -> u64 {
         SATURATOR | DISTORTION => 19
         CLIPPER => 27
         LIMITER => std.f64.round(0.002 * rate).to_u64()
-        // Above 72,000 Hz two devices at half the rate take turns.
-        SPECTRAL => if rate >= 72_000.0 { 20_480 } else { 10_240 }
+        // From 72,000 Hz on, two devices at half the rate take turns, and each of them does so again from 144,000 Hz on.
+        SPECTRAL => if rate >= 144_000.0 { 40_960 } else if rate >= 72_000.0 { 20_480 } else { 10_240 }
         PITCHER => std.f64.round((if is_on(settings, PITCHER_WAY) { 0.031 } else { 0.011 }) * rate).to_u64()
         SOFTEN => {
             let size = 1u64 << std.num.clamp(std.f64.round(std.f64.log2(rate * 0.0427)), 8.0, 13.0).to_u64()
