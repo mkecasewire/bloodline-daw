@@ -158,7 +158,8 @@ Make a pack for other people, or for a sampler with pads: one ZIP with a WAV fil
 - **MIDI too** puts the notes of a loop beside it.
 - The files also hold the tempo, the key and the ends of the loop, which many samplers read.
 
-A loop that is too loud for its file is turned down. A track with a VST3 plugin cannot be used directly: bounce the clip first.
+A loop that is too loud for its file is turned down. A loop with a VST3 plugin stays out, and Bloodline
+names it: bounce the clip first to take it along.
 
 ## Take notes to another program
 
