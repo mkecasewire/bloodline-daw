@@ -110,10 +110,12 @@ pub const TAPS: u32 = 52
 pub const LOOPER: u32 = 54
 /// Plays captures of amps and pedals.
 pub const AMPCAP: u32 = 56
+/// Lets the sound run down and up again like a tape or a record.
+pub const STOPPER: u32 = 57
 /// Turns and delays the waves so that two recordings of one sound add up.
 pub const PHASEFIT: u32 = 53
 /// Every effect, in menu order.
-pub const EFFECTS: [u32; 56] = [
+pub const EFFECTS: [u32; 57] = [
     EQUALISER, COMPRESSOR, DELAY, REVERB, LIMITER,
     SATURATOR, CHORUS, FLANGER, PHASER, BITCRUSHER,
     GATE, DE_ESSER, STEREO_TOOL, TRANSIENT_SHAPER, GLITCH, DYNAMIC_EQ,
@@ -122,7 +124,7 @@ pub const EFFECTS: [u32; 56] = [
     WARMTH, DRUM_BUS, GRAINS, DISTORTION, LIVE_TUNE, ROTARY, SPECTRAL,
     LARGE_EQ, BUS_GLUE, MAKE_ROOM, LIVE_CLEAN, DOUBLER, VOWEL, CLIPPER, SOFTEN, SURROUND_WIDTH, VOLUME_SHAPE, BODY,
     LEVELLER,
-    STRIP, AROUND, TAPS, PHASEFIT, LOOPER, SPLIT, AMPCAP,
+    STRIP, AROUND, TAPS, PHASEFIT, LOOPER, SPLIT, AMPCAP, STOPPER,
 ]
 
 /// Two oscillators and noise through a resonant low-pass filter, 16 voices.
@@ -275,6 +277,7 @@ pub fn kind_name(kind: u32) -> Option<str> {
         LARGE_EQ => .Some("Equaliser 8")
         AROUND => .Some("Around the head")
         AMPCAP => .Some("Amp capture")
+        STOPPER => .Some("Stop and start")
         NOTE_ARPEGGIATOR => .Some("Arpeggiator")
         NOTE_CHORD => .Some("Chord")
         NOTE_SCALE => .Some("Scale")
@@ -382,6 +385,7 @@ pub fn param(kind: u32, index: u32) -> Option<Param> {
         LARGE_EQ => large_eq_param(index)
         AROUND => around_param(index)
         AMPCAP => amp_capture_param(index)
+        STOPPER => stopper_param(index)
         NOTE_ARPEGGIATOR | NOTE_CHORD | NOTE_SCALE | NOTE_ECHO | NOTE_VELOCITY | NOTE_LENGTH | NOTE_PITCH | NOTE_RANDOM | NOTE_PASS | NOTE_HUMAN | NOTE_PATTERN | NOTE_RHYTHM | NOTE_FOLLOW_CHORDS | NOTE_CANON | NOTE_HOLD => note_effect_param(kind, index)
         ORGAN | PIANO => keys_param(kind, index)
         SYNTH => if index.to_u64() < SYNTH_PARAMS.len() { .Some(SYNTH_PARAMS[index.to_u64()].clone()) } else { .None }
@@ -446,7 +450,7 @@ pub fn looks_ahead(kind: u32) -> bool { delay_frames(kind, [], 48000.0) > 0 }
 pub fn takes_key(kind: u32) -> bool { kind == COMPRESSOR || kind == VOCODER || kind == BUS_GLUE || kind == MAKE_ROOM || kind == LEVELLER || kind == PHASEFIT }
 
 /// Whether the notes of a track, or the chords of the song, can play this effect. None of these takes a key too.
-pub fn takes_notes(kind: u32) -> bool { kind == RESONATORS || kind == FILTER || kind == PITCHER }
+pub fn takes_notes(kind: u32) -> bool { kind == RESONATORS || kind == FILTER || kind == PITCHER || kind == STOPPER }
 
 /// Whether this is an instrument.
 pub fn is_instrument(kind: u32) -> bool {
