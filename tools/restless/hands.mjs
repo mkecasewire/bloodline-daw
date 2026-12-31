@@ -59,6 +59,8 @@ export async function hands(address) {
   // A button for a file opens nothing; files come in by dropping them.
   await page.send('Page.setInterceptFileChooserDialog', { enabled: true })
   let size = SIZE
+  // Whether a key may do something else now, by “Change the keys…”.
+  let rekeyed = false
   // Each message of the app, and after how many steps it was there.
   const said = new Map()
 
@@ -184,6 +186,7 @@ export async function hands(address) {
 
   /** Whether the search opens and closes and the song starts and stops, whatever happened before. */
   async function obeys() {
+    if (rekeyed) return
     await press('k', CTRL)
     if (!(await searching(true))) throw new Fault('Ctrl+K does not open the search any more')
     await press('Escape')
@@ -204,6 +207,7 @@ export async function hands(address) {
     async click({ count = 1, button = 'left', mods = 0, ...step }) {
       const at = await place(step)
       if (!at) return
+      rekeyed ||= /^(Change|Remove) the keys of /.test(step.on)
       await mouse('mouseMoved', at.x, at.y, { button: 'none', modifiers: mods })
       for (let clickCount = 1; clickCount <= count; clickCount++) {
         await mouse('mousePressed', at.x, at.y, { button, buttons: BUTTONS[button], clickCount, modifiers: mods })
