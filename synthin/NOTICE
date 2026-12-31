@@ -1,0 +1,12 @@
+`junebug/`, `synth80/`, `juniper/`, `minnow/`, `sibyl/`, `synthkit/` and this folder come from Synthin by binpas, https://github.com/binpas/synthin, at commit 4644f23
+(30 December 2026). They were changed for Bloodline: they are played by calls instead of MIDI, follow the wheels of
+Bloodline, and leave out the windows, the plugins, the Push 2 and the limiter. The lists of their settings and sounds
+are in `catalog/synthin.blood` and the files that it names, such as `catalog/junebug.blood`.
+
+Synthin had no licence file at that commit. It is used here with the permission of its creator. Asked in public on X
+"can i incorporate these into bloodline with credit to your repo?", the creator answered on 31 December 2026:
+
+    Yeah go for it. I'll probably be adding more soon too
+
+So keep this notice with the code and with every copy of the app, and keep the credit in the app. This notice does not
+claim that Synthin itself is under the MIT licence.

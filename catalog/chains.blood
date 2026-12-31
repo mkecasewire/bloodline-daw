@@ -140,21 +140,21 @@ pub fn chain(index: u32) -> Option<Chain> {
             bands([(LOW_CUT, 45.0, 0.0, 0.71), (HIGH_SHELF, 8000.0, -4.0, 0.71)]), squeeze(-18.0, 3.0, 15.0, 140.0, 3.5),
         ])
         10 => chain_of(1, "Crushed drums", "Presses a kit flat until its room pumps, with the dry hits beside it.", [
-            with(COMPRESSOR, [(COMP_THRESHOLD, -34.0), (COMP_RATIO, 12.0), (COMP_ATTACK, 1.0), (COMP_RELEASE, 60.0), (COMP_MAKEUP, 6.0), (COMP_MIX, 60.0)]),
+            with(COMPRESSOR, [(COMP_THRESHOLD, -34.0), (COMP_RATIO, 12.0), (COMP_ATTACK, 1.0), (COMP_RELEASE, 60.0), (COMP_MAKEUP, 6.0), (COMP_MIX, 36.0)]),
             heat(SAT_HARD, 9.0, 12_000.0, -3.0, 70.0), with(LIMITER, [(LIMIT_CEILING, -3.0), (LIMIT_RELEASE, 50.0)]),
         ])
         11 => chain_of(1, "Big room drums", "Puts a dry kit into a large hall and keeps the kick in the middle.", [
-            punch(15.0, 10.0), space(160.0, 2.4, 15.0, 40.0, 150.0, 22.0), squeeze(-18.0, 3.0, 20.0, 180.0, 3.8), stereo(120.0, 120.0),
+            punch(15.0, 10.0), space(160.0, 2.4, 15.0, 40.0, 150.0, 13.0), squeeze(-18.0, 3.0, 20.0, 110.0, 3.8), stereo(120.0, 120.0),
         ])
-        12 => chain_of(1, "Dry kick, wet rest", "Leaves the lows of a kit dry and sends all above into a wide room.", split_up(BY_FREQUENCY, [160.0], [(0.0, 0.0), (0.0, 0.0)], [[squeeze(-18.0, 3.0, 20.0, 110.0, 1.5)], [space(110.0, 1.3, 8.0, 40.0, 250.0, 26.0), stereo(130.0, 0.0)]], []))
-        13 => chain_of(1, "Drums with a loud twin", "Mixes a flattened, dirty copy under a clean kit, which keeps its hits.", split_up(BY_COPY, [], [(-2.0, 0.0), (-11.0, 0.0)], [[], [squeeze(-36.0, 12.0, 1.0, 70.0, 12.0), heat(SAT_HARD, 8.0, 9000.0, -4.0, 80.0)]], []))
+        12 => chain_of(1, "Dry kick, wet rest", "Leaves the lows of a kit dry and sends all above into a wide room.", split_up(BY_FREQUENCY, [160.0], [(0.0, 0.0), (2.3, 0.0)], [[squeeze(-18.0, 3.0, 20.0, 110.0, 1.5)], [space(110.0, 1.3, 8.0, 40.0, 250.0, 26.0), stereo(130.0, 0.0)]], []))
+        13 => chain_of(1, "Drums with a loud twin", "Mixes a flattened, dirty copy under a clean kit, which keeps its hits.", split_up(BY_COPY, [], [(-1.0, 0.0), (-11.0, 0.0)], [[], [squeeze(-36.0, 12.0, 1.0, 70.0, 12.0), heat(SAT_HARD, 8.0, 9000.0, -4.0, 80.0)]], []))
         14 => chain_of(1, "Short lows, crisp highs", "Shortens the boom of a kit, warms its middle and sharpens its cymbals.", split_up(BY_FREQUENCY, [140.0, 4000.0], [(1.0, 0.0), (-0.5, 0.0), (0.0, 0.0)], [[punch(10.0, -45.0)], [heat(SAT_TUBE, 6.0, 12_000.0, -5.0, 50.0)], [punch(25.0, -20.0), stereo(125.0, 0.0)]], []))
         15 => chain_of(2, "Even bass", "Holds all notes of a bass at the same level, low and in the middle.", [
             bands([(LOW_CUT, 30.0, 0.0, 0.71), (BELL, 250.0, -2.0, 0.9)]), squeeze(-24.0, 4.0, 5.0, 160.0, 10.4), stereo(100.0, 120.0), ceiling(120.0),
         ])
         16 => chain_of(2, "Driven bass", "Plays a bass through a loud amp, so that small speakers bring it too.", [
-            squeeze(-20.0, 3.0, 10.0, 120.0, 0.0), guitar_amp([4.0, 0.0, 0.0, -60.0, 65.0, 55.0, 60.0, 50.0, 35.0, 3.0, 35.0, 5.1]),
-            bands([(LOW_CUT, 35.0, 0.0, 0.71), (BELL, 900.0, 1.5, 0.8)]),
+            squeeze(-20.0, 3.0, 10.0, 120.0, 0.0), guitar_amp([4.0, 0.0, 0.0, -60.0, 65.0, 55.0, 60.0, 50.0, 35.0, 3.0, 35.0, 7.0]),
+            bands([(LOW_CUT, 35.0, 0.0, 0.71), (BELL, 900.0, 1.5, 0.8), (BELL, 85.0, -5.0, 2.2)]),
         ])
         17 => chain_of(2, "Only the sub", "Leaves only the deepest part of a bass, steady and in the middle.", [
             bands([(LOW_CUT, 28.0, 0.0, 0.71), (HIGH_CUT, 160.0, 0.0, 0.71)]), squeeze(-22.0, 4.0, 20.0, 200.0, 8.4), stereo(0.0, 0.0),

@@ -48,9 +48,13 @@ pub fn Model.choose_more(mut m: Model, id: u32, through: bool) {
 /// Mutes or solos the track and those selected with it, all to the state that the track itself gets.
 pub fn Model.switch_tracks(mut m: Model, id: u32, solo: bool) {
     let on = if m.song.track(id) is .Some(t) { if solo { !t.solo } else { !t.mute } } else { return }
-    m.song.begin()
-    for x in m.along(id) { let _ = if solo { m.song.set_track_solo(x, on) } else { m.song.set_track_mute(x, on) } }
-    m.song.commit()
+    let all = m.along(id)
+    m.song.begin_beside()
+    let _ = m.lasting({ mut m =>
+        for x in all { let _ = if solo { m.song.set_track_solo(x, on) } else { m.song.set_track_mute(x, on) } }
+        true
+    })
+    m.song.commit_beside()
 }
 
 /// Colours the track and those selected with it.

@@ -348,6 +348,14 @@ test "no note hangs after random events" (seed: u64) {
         if kind == catalog.BLOODSYNTH || kind == DRIP || kind == PIANOFORTE { continue }
         let i = if catalog.is_drums(kind) { pure(kind) } else { make(kind, 48_000.0) }
         if kind == SAMPLER { assert i.set(SAMPLER_LOOP, 1.0) }
+        // The echo and room of a synth of Synthin ring for seconds, and some of its releases are longer; in Minnow the decay is the release.
+        // Only its notes count here.
+        for index in 0..param_count(kind) {
+            if catalog.synthin_control(kind, index) is .Some(c) {
+                if c.key == "delay_mix" || c.key == "reverb_mix" { assert i.set(index, 0.0) }
+                if (c.name.contains("elease") || c.name.contains("ecay")) && c.unit == "s" { assert i.set(index, 0.1) }
+            }
+        }
         let state = seed + 1
         let one_by_one = seed % 2 == 0
         for _ in 0..300 {

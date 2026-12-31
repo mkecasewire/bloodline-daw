@@ -1,0 +1,5 @@
+/// Minnow of Synthin: its voices, and how they join the engine of `synthkit`. See ../synthin/NOTICE.
+Package {
+    name: "minnow"
+    deps: [Dep { name: "catalog", caps: [] }, Dep { name: "synthkit", caps: [] }]
+}

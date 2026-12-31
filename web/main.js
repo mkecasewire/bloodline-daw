@@ -100,6 +100,7 @@ import { createWayBack, timeOf } from './settings-before.js'
 import { collectSettings, compare, lostKeys, readSettings, SETTINGS_FILE, writeSettings } from './settings-file.js'
 import { openSettingsFile } from './settings-panel.js'
 import { askToKeep, warnAboutSpace, total, weighLibrary } from './song-space.js'
+import { createThrowKey } from './throw-key.js'
 import { openTrackViews } from './track-views.js'
 import { openLanguage } from './i18n.js'
 import { readNoteNames, setNoteNames } from './note-names.js'
@@ -2028,6 +2029,15 @@ try {
   if (appFailed) throw Error('The editor stopped during startup.')
   document.getElementById('opening')?.remove()
   ui = opened
+  // After the interface has its listeners, so that it sees what a key did.
+  createThrowKey({
+    held: () => !appFailed && ui.exports.app_control_gesture(ui.handle, 4, 17, 0, 0),
+    lift() {
+      ui.exports.app_control_gesture(ui.handle, 4, 16, 1, 0)
+      for (const [effect, argument] of drainEffects(ui.exports, ui.handle)) perform(effect, argument)
+      ui.wake()
+    },
+  })
   settle(unmix.start())
   if (saved && !lend(opened.exports, [saved], (ptr, length) => opened.exports.app_load(opened.handle, ptr, length))) {
     store.protect()
@@ -2558,7 +2568,8 @@ function perform(effect, argument) {
       return enqueue(async () => (await arrive(() => import('./mixes.js'))).runMixJob(mixHost))
     case EFFECT.creditPage:
       return window.open(['https://github.com/LordEmonad/bloodsynth', 'bloodsynth/LICENSE.txt', 'https://github.com/jondot/dripsynth',
-        'drip/LICENSE.txt', 'drip/NOTICE.txt', 'drip/LICENSE-Apache-2.0.txt'][argument], '_blank', 'noopener')
+        'drip/LICENSE.txt', 'drip/NOTICE.txt', 'drip/LICENSE-Apache-2.0.txt', 'https://github.com/binpas/synthin',
+        'synthin/NOTICE.txt'][argument], '_blank', 'noopener')
     case EFFECT.sixFile:
       return chooseSixVoices()
     case EFFECT.tidyJob:
