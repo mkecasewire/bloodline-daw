@@ -73,9 +73,10 @@ pub fn MpcProgram.first_bank(p: MpcProgram) -> MpcProgram {
 }
 
 /// The zones of a pad for each of the fewest equal steps of strength, at most eight, that give what the file asks for. Only the
-/// loudest of those that sound together fits. For a pad with turns, its layers in order.
-pub fn MpcProgram.steps(p: MpcProgram, pad: MpcPad) -> Vec<u64> {
-    let all = [i for i in pad.first..pad.first + pad.count]
+/// loudest of those that sound together fits. For a pad with turns, its layers in order. `there` says which recordings can
+/// be played: a layer without its recording takes no place from the others.
+pub fn MpcProgram.steps(p: MpcProgram, pad: MpcPad, there: [bool]) -> Vec<u64> {
+    let all = [i for i in pad.first..pad.first + pad.count if there[p.instrument.zones[i].recording]]
     if pad.turns { return [i for i in all[0..std.num.min(all.len(), 8)]] }
     let best = [loudest_at(p.instrument.zones, all, v) for v in 1..128u8]
     for n in 1..9u64 {
@@ -102,8 +103,13 @@ priv fn loudest_at(zones: [Zone], picks: [u64], velocity: u8) -> Option<u64> {
     best
 }
 
+// A pad or key group as it stands in the file.
+priv struct MpcPart { number: u64, own: Map<str, str>, layers: Vec<Map<str, str>> }
+
 priv struct MpcReader {
     program: Map<str, str> = Map.new<str, str>()
+    // The settings of the program can follow the pads and key groups that they change, so these wait for the end.
+    waiting: Vec<MpcPart> = []
     // The one of the pad or key group being read, and its layers.
     own: Map<str, str> = Map.new<str, str>()
     layers: Vec<Map<str, str>> = []
@@ -251,8 +257,9 @@ priv fn MpcReader.recording(mut r: MpcReader, path: str, files: [str], layer: Ma
     .Some(at)
 }
 
-// The end of a pad or key group.
+// Makes the zones of the pad or key group being read.
 priv fn MpcReader.finish(mut r: MpcReader, path: str, files: [str]) fails { Error } {
+    if r.pads.any({ p => p.number == r.number }) { fail .Damaged }
     let layers = std.mem.replace(mut r.layers, [])
     let first = r.zones.len()
     if mpc_on(r.own, "Mute", false) {
@@ -398,7 +405,9 @@ priv fn mpc_read(path: str, s: str, files: [str]) -> MpcProgram fails { Error } 
             }
             open = .None
             if tag.name == "Layer" && stack.contains("Instrument") { r.layers.push(std.mem.replace(mut layer, Map.new<str, str>())) }
-            if tag.name == "Instrument" { r.finish(path, files)? }
+            if tag.name == "Instrument" {
+                r.waiting.push(MpcPart { number: r.number, own: std.mem.replace(mut r.own, Map.new<str, str>()), layers: std.mem.replace(mut r.layers, []) })
+            }
             continue
         }
         if stack.len() >= 64 { fail .Limit }
@@ -419,13 +428,19 @@ priv fn mpc_read(path: str, s: str, files: [str]) -> MpcProgram fails { Error } 
             r.number = n.to_u64() - 1
             r.own = Map.new<str, str>()
             r.layers.clear()
-            if r.pads.any({ p => p.number == n.to_u64() - 1 }) { fail .Damaged }
         } else if tag.name == "Layer" { layer = Map.new<str, str>() }
         open = if tag.empty { .None } else { .Some(at) }
         if !tag.empty { stack.push(tag.name.clone()) }
     }
     if !stack.is_empty() { fail .Truncated }
     if !seen { fail .Damaged }
+    for part in move std.mem.replace(mut r.waiting, []) {
+        let MpcPart { number, own, layers } = move part
+        r.number = number
+        r.own = own
+        r.layers = layers
+        r.finish(path, files)?
+    }
     if r.zones.is_empty() { fail .Empty }
     r.pads.sort_by { a, b => a.number.cmp(b.number) }
     let title = r.program.lookup("ProgramName") ?? ""

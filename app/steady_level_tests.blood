@@ -1,0 +1,9 @@
+namespace app
+
+test "steady level is in the menu, shows its speed in words and can listen to another track" {
+    let r = effects_rig()
+    add_named(mut r, "Steady level")
+    assert r.m.song.device(edited(r)) is .Some(d) && d.kind == catalog.LEVELLER && d.params == [p.default for p in catalog.params(catalog.LEVELLER)]
+    assert r.m.has_sidechain() && effect_group(catalog.LEVELLER) == "Loudness"
+    for i in 0..catalog.LVL_SPEEDS.len() { assert choice_text(catalog.LEVELLER, catalog.LVL_SPEED.to_u32(), i.to_f64()) == catalog.LVL_SPEEDS[i] }
+}

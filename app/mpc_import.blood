@@ -115,7 +115,7 @@ priv fn add_mpc_drums(mut m: Model, name: str, p: multisample.MpcProgram, ids: [
     m.menu = .None
     m.notice = if missing == 0 { "" } else {
         let first = [p.instrument.recordings[i].name.clone() for i in 0..ids.len() if ids[i] == 0][0]
-        "${if missing == 1 { "1 recording was" } else { "$missing recordings were" }} not found. The pads that need them are silent. Missing: $first."
+        "${if missing == 1 { "1 recording was" } else { "$missing recordings were" }} not found. Pads with nothing else to play are silent. Missing: $first."
     }
     if old.is_none() { m.heights.remove(done[0]); choose_track(mut m, done[0]) }
     open_instrument(mut m, done[0])
@@ -128,6 +128,7 @@ priv fn mpc_letter(bank: u64) -> str { ["A", "B", "C", "D", "E", "F", "G", "H"][
 priv fn mpc_drums(mut m: Model, track: u32, p: multisample.MpcProgram, pads: [multisample.MpcPad], ids: [u32], about: [f64]) -> bool {
     let device = m.song.set_instrument(track, catalog.DRUMS) ?? return false
     let groups = mpc_groups(p, pads)
+    let there = [id != 0 for id in ids]
     // A pad that the program does not use is silent.
     for k in 0..catalog.DRUM_PADS {
         let at = k * catalog.PAD_PARAMS
@@ -136,7 +137,7 @@ priv fn mpc_drums(mut m: Model, track: u32, p: multisample.MpcProgram, pads: [mu
     }
     for pad in pads {
         let k = (pad.number % multisample.MPC_BANK).to_u32()
-        let steps = p.steps(pad)
+        let steps = p.steps(pad, there)
         let .Some(first) = steps.find_index({ i => i != multisample.NO_ZONE }) else { continue }
         let z: view multisample.Zone = p.instrument.zones[steps[first]]
         for i in 0..steps.len() {
@@ -220,8 +221,9 @@ priv fn mpc_losses(p: multisample.MpcProgram, mut out: Vec<(str, str)>) {
     let bent: u64 = 0
     let loud: u64 = 0
     for pad in p.pads {
-        let steps = p.steps(pad)
-        let all = [i for i in pad.first..pad.first + pad.count]
+        let steps = p.steps(pad, p.found)
+        // The missing ones have a line of their own.
+        let all = [i for i in pad.first..pad.first + pad.count if p.found[p.instrument.zones[i].recording]]
         if all.any({ i => !steps.contains(i) }) { together += 1 }
         let z: view multisample.Zone = p.instrument.zones[pad.first]
         for i in all {

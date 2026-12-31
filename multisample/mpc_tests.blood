@@ -30,7 +30,9 @@ test "a drum program gives its pads, choke groups, parts and layers" {
     assert z[0].start == 100 && z[0].end == .Some(900) && z[0].gain == 0.5 && z[1].end.is_none()
     assert z[2].stopped_by == 5 && stops(z[3], z[2]) && !stops(z[0], z[2]) && z[2].pan == -0.5 && z[2].tune == -150.0
     assert p.pads[0].cut && !p.pads[1].cut && p.pads[2].number == 16
-    assert p.steps(p.pads[0]) == [0, 1] && p.steps(p.pads[1]) == [2]
+    let all = [true, true, true, true]
+    assert p.steps(p.pads[0], all) == [0, 1] && p.steps(p.pads[1], all) == [2]
+    assert p.steps(p.pads[0], p.found) == [0, NO_ZONE]
     assert p.left_out.len() == 1 && p.left_out[0].name.contains("LFO")
     let first = p.first_bank()
     assert first.pads.len() == 2 && first.instrument.recordings.len() == 3 && first.found == [true, false, true]
@@ -43,9 +45,12 @@ test "layers of a pad are divided by strength, by turns, and by the loudest" {
     body.push(mpc_pad(2, "<ZonePlay>0</ZonePlay>", [kick.clone(), hat.clone()]))
     body.push(mpc_pad(3, "<ZonePlay>1</ZonePlay>", ["$kick<Volume>0.4</Volume>", hat]))
     let .Ok(p) = read_mpc("Pack/Kit.xpm", mpc_file("Drum", "", body), MPC_FILES) else { assert false; return }
-    let uneven = p.steps(p.pads[0])
+    let uneven = p.steps(p.pads[0], p.found)
     assert uneven == [0, 0, 0, 1]
-    assert p.pads[1].turns && p.steps(p.pads[1]) == [2, 3] && p.steps(p.pads[2]) == [5]
+    assert p.pads[1].turns && p.steps(p.pads[1], p.found) == [2, 3] && p.steps(p.pads[2], p.found) == [5]
+    // Without the hat, the quieter kick is heard at every strength.
+    let kicks = [true, false]
+    assert p.steps(p.pads[2], kicks) == [4] && p.steps(p.pads[1], kicks) == [2] && p.steps(p.pads[0], kicks) == [0, 0, 0, NO_ZONE]
 }
 
 test "key groups become zones over the keys" {
@@ -62,6 +67,19 @@ test "key groups become zones over the keys" {
     let low = choose(p.instrument, 48, 100, 0, 0.0)
     assert low.count == 1 && low.hits[0].zone == 0 && low.hits[0].speed == 2.0
     assert choose(p.instrument, 72, 100, 0, 0.0).hits[0].zone == 1 && choose(p.instrument, 72, 100, 1, 0.0).hits[0].zone == 2
+}
+
+test "settings of the program count also when they follow its pads or key groups" {
+    let layer = ["<SampleName>kick</SampleName><RootNote>61</RootNote>"]
+    for (kind, tune) in [("Keygroup", 1300.0f64), ("Drum", 100.0)] {
+        let head = "<KeygroupMasterTranspose>12</KeygroupMasterTranspose><Volume>0.353973</Volume><Pan>0.25</Pan><TuneCoarse>1</TuneCoarse>"
+        let late = mpc_file(kind, "", mpc_pad(1, "", layer)).replace("</Instruments>", "</Instruments>$head")
+        for text in [mpc_file(kind, head, mpc_pad(1, "", layer)), late] {
+            let .Ok(p) = read_mpc("Pack/Kit.xpm", text, MPC_FILES) else { assert false; return }
+            let z: view Zone = p.instrument.zones[0]
+            assert z.tune == tune && z.pan == -0.5 && (z.gain - 0.5).abs() < 0.001
+        }
+    }
 }
 
 test "damaged and other files are refused, and strange numbers do no harm" {

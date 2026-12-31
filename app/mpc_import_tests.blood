@@ -60,6 +60,19 @@ test "other banks get tracks of their own, and a missing recording is named" {
     assert m.song.undo() && m.song.project().tracks.is_empty()
 }
 
+test "a pad plays the layer that is there when the louder one cannot be read" {
+    let kit = MPC_KIT.replace("<Layer number='1'><SampleName>closed</SampleName></Layer>", "<Layer number='1'><SampleName>closed</SampleName><SliceStart>400</SliceStart><SliceEnd>800</SliceEnd></Layer><Layer number='2'><SampleName>kick</SampleName><Volume>0.4</Volume></Layer>")
+    let m = Model.new(1440.0, 900.0)
+    assert m.open_sampled(1, "Pack", mpc_folder(kit, ["kick.wav", "closed.wav", "open.wav"]), 0)
+    mpc_import(mut m)
+    // The file of the hat is in the folder, but damaged.
+    let ids = [add_tone(mut m, 4000), 0, add_tone(mut m, 4200)]
+    assert m.add_sampled(ids, [-0.0; 9]) && m.notice.contains("Missing: closed")
+    let d = instrument_of(m)
+    let at = 2 * catalog.PAD_PARAMS.to_u64()
+    assert d.samples[2 * 8] == ids[0] && d.params[at + 2] == 0.0 && d.params[at + 3] == 1.0 && (d.params[at + 6] - 0.28).abs() < 0.001
+}
+
 test "key groups become an instrument in the Sampler" {
     let m = Model.new(1440.0, 900.0)
     assert m.open_sampled(1, "Pack", mpc_folder(MPC_KEYS, ["low.wav", "high.wav"]), 0)

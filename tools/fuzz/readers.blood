@@ -374,7 +374,7 @@ pub fn read_mpc(data: [u8]) -> u32 {
     if !multisample.valid_zones(words, p.instrument.recordings.len()) { return BAD_OUTPUT + 1 }
     for pad in p.pads {
         if pad.number >= multisample.MPC_PADS || pad.count == 0 || pad.first + pad.count > zones { return BAD_OUTPUT + 2 }
-        let steps = p.steps(pad)
+        let steps = p.steps(pad, [true for _ in p.found])
         if steps.is_empty() || steps.len() > 8 || steps.any({ i => i != multisample.NO_ZONE && (i < pad.first || i >= pad.first + pad.count) }) { return BAD_OUTPUT + 3 }
     }
     let first = p.first_bank()

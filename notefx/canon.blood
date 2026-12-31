@@ -1,0 +1,98 @@
+/// Canon: up to three voices play the line again, later, in other places of the key, upside down or half as fast.
+///
+/// Where a voice goes is settled when the key goes down. It is a note that lags behind its key, as those of an echo do, so it lasts as
+/// long as the key did and ends with it.
+namespace notefx
+
+/// A line begins anew after a pause of this many beats.
+priv const CANON_PAUSE: f64 = 2.0
+/// A voice that is half as fast takes so many beats of a line, or it would fall behind without end.
+priv const CANON_HALF: f64 = 32.0
+
+/// The line that the voices follow: when it began and on which key, and when the last key went up.
+@derive(Copy)
+struct CanonLine { on: bool = false, start: f64 = 0.0, pitch: i64 = 0, up: f64 = 0.0 }
+
+/// How long the longest voice goes on after its last key.
+fn canon_tail(values: [f64]) -> f64 {
+    let out: f64 = 0.0
+    for i in 0..catalog.CANON_VOICES {
+        let at = (i * catalog.CANON_PARTS).to_u64()
+        if values[at + catalog.CANON_LEVEL.to_u64()] == 0.0 { continue }
+        out = std.f64.max(out, values[at + catalog.CANON_DELAY.to_u64()] + if values[at + catalog.CANON_WAY.to_u64()] == 2.0 { CANON_HALF } else { 0.0 })
+    }
+    out
+}
+
+// Places in a scale: how many of its notes lie below a key, and how far the key is above the nearest one down.
+priv fn canon_place(bits: u32, pitch: i64) -> (i64, i64) {
+    let off: i64 = 0
+    while !has_class(bits, pitch - off) { off += 1 }
+    let at = pitch - off + 24
+    let place = at / 12 * bits.popcount().to_i64()
+    for k in 0..at % 12 { if has_class(bits, k) { place += 1 } }
+    (place, off)
+}
+
+priv fn canon_pitch(bits: u32, place: i64) -> i64 {
+    let n = bits.popcount().to_i64()
+    let octave = std.i64.div_floor(place, n)
+    let left = place - octave * n
+    let k: i64 = 0
+    while !has_class(bits, k) || left > 0 {
+        if has_class(bits, k) { left -= 1 }
+        k += 1
+    }
+    octave * 12 + k - 24
+}
+
+// Whether a note rubs against a chord: it is outside its scale, or a semitone from one of its notes.
+priv fn canon_clashes(h: Harmony, pitch: i64) -> bool {
+    if h.chord == 0 || has_class(h.chord, pitch) { return false }
+    !has_class(scale_over(h), pitch) || has_class(h.chord, pitch - 1) || has_class(h.chord, pitch + 1)
+}
+
+/// Starts the note of a key, and has the voices follow it.
+fn Effect.press_canon(mut e: Effect, v: Voice, frame: u64) {
+    let paused = !(e.down.any { d => d }) && v.start - e.line.up >= CANON_PAUSE - ROUNDING
+    if !e.line.on || paused { e.line = CanonLine { on: true, start: v.start, pitch: v.pitch.to_i64(), up: v.start } }
+    e.down[v.pitch.to_u64()] = true
+    e.add(v, frame)
+    let along = v.start - e.line.start
+    for i in 0..catalog.CANON_VOICES {
+        let at = i * catalog.CANON_PARTS
+        let velocity = v.velocity * e.value(at + catalog.CANON_LEVEL) / 100.0
+        if velocity < SOFTEST { continue }
+        let way = e.value(at + catalog.CANON_WAY)
+        if way == 2.0 && along >= CANON_HALF { continue }
+        let lag = e.value(at + catalog.CANON_DELAY) + if way == 2.0 { along } else { 0.0 }
+        // While the song stands still, what it has here holds.
+        let h = if e.song.is_empty() { Harmony {} } else { harmony_of(e.song[e.harmony_at(if e.playing { v.start + lag } else { e.clock })].1) }
+        let bits = if h.scale != 0 { h.scale } else { scale_bits(0, 0) }
+        let steps = e.value(at + catalog.CANON_STEPS).to_i64()
+        let (place, off) = canon_place(bits, v.pitch.to_i64())
+        let pitch = if way == 1.0 {
+            let (axis, beside) = canon_place(bits, e.line.pitch)
+            canon_pitch(bits, 2 * axis - place + steps) + 2 * beside - off
+        } else { canon_pitch(bits, place + steps) + off }
+        if pitch < 0 || pitch > 127 { continue }
+        if e.value(catalog.CANON_FIT) == 1.0 && canon_clashes(h, pitch) { pitch = nearest_of(h.chord, pitch) }
+        e.add(Voice { pitch: pitch.to_u32(), velocity, lag, start: v.start + lag, bend: if way == 2.0 { 1.0 } else { 0.0 }, ..v }, frame)
+    }
+}
+
+/// Remembers when the last key went up.
+fn Effect.lift_canon(mut e: Effect, pitch: u32, time: f64) {
+    if !e.down[pitch.to_u64()] { return }
+    e.down[pitch.to_u64()] = false
+    e.line.up = time
+}
+
+/// Ends the voices now, or has them never begin. Keys that are down go on.
+fn Effect.silence_canon(mut e: Effect) {
+    e.line = CanonLine {}
+    for v in mut e.voices {
+        if !v.used || (v.key != NO_KEY && v.lag == 0.0) { continue }
+        if v.sounding { v.key = NO_KEY; v.end = e.clock } else { v.used = false }
+    }
+}
