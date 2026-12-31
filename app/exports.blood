@@ -365,7 +365,7 @@ pub fn app_live_build(handle: u64, ids: [u32]) -> bool {
     s.model.build_live(ids)
 }
 
-/// Writes the list of the song's import as text if `out` is long enough; returns the bytes it needs, 0 without an import.
+/// Writes the lists of the song's imports as text if `out` is long enough; returns the bytes it needs, 0 without an import.
 @export("app_import_text")
 pub fn app_import_text(handle: u64, mut out: [u8]) -> u32 {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
@@ -666,7 +666,7 @@ pub fn app_clip_source(handle: u64, clip: u32, mut out: [f64]) -> u32 {
     need.to_u32()
 }
 
-/// Applies a complete recording to one clip in its own undo step.
+/// Applies a complete recording to one clip in its own undo step. Of several for the clips of one tool, the last applies all.
 @export("app_clip_replace")
 pub fn app_clip_replace(handle: u64, clip: u32, sample: u32, offset_s: f64, dur_s: f64) -> bool {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
@@ -675,7 +675,10 @@ pub fn app_clip_replace(handle: u64, clip: u32, sample: u32, offset_s: f64, dur_
     let done = if s.model.menu is .Beats { place_straight(mut s.model, clip, sample, offset_s, dur_s) }
         else { take_result(mut s.model, clip, sample, offset_s, dur_s) }
     if !done { return false }
+    if next_part(mut s.model) { s.model.stale = true; return true }
+    let cleaned = s.model.menu is .Cleanup
     close_tool(mut s.model)
+    if cleaned { rest_cleanup(mut s.model) }
     // Tracks that are edited together have a recording each.
     let _ = s.model.next_cut()
     s.model.prune()

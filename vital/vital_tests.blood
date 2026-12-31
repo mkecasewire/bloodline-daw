@@ -60,3 +60,13 @@ priv fn is_refused(data: [u8]) -> bool {
     let _ = read(data) catch { Refused { reason } => return !reason.is_empty() }
     false
 }
+
+test "the shape of an LFO and the recording beside the oscillators are read" {
+    let more = "{\"settings\":{\"osc_1_level\":0.5,\"lfos\":[{\"num_points\":3,\"points\":[0,1,0.25,0,1,1,9,9],\"powers\":[0,-2,0]},{\"num_points\":2,\"points\":[\"a\",null]}],\"sample\":{\"name\":\"Hiss\",\"length\":3,\"sample_rate\":48000,\"samples\":\"AAAAQACA\"}}}"
+    let s = read(std.bytes.of_str(more))?
+    assert s.shapes == [3u64, 2] && s.drawn[0].at(0.0) == 0.0 && s.drawn[0].at(0.125) == 0.5 && s.drawn[0].at(0.25) == 1.0 && s.drawn[0].at(1.0) == 0.0
+    // A bend below 0 is quick at first.
+    assert s.drawn[0].at(0.625) < 0.3 && s.drawn[1].at(0.5) == 1.0
+    assert s.recording.name == "Hiss" && s.recording.rate == 48000.0 && s.recording.samples == [0.0f32, 0.5, -1.0] && !s.recording.stereo
+    for text in ["\"AAA\"", "\"AA==\"", "7", "\"?\""] { assert read(std.bytes.of_str(more.replace("\"AAAAQACA\"", text)))?.recording.samples.is_empty() }
+}
