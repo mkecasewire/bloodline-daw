@@ -135,6 +135,10 @@ pub struct Effect {
     /// Kick-hit beats from another track for `BassPlayer` With the kick, and count of played bass steps for Octaves.
     kicks: Vec<f64> = []
     bass_played: u64 = 0
+    /// The clock at the first key of its chord, when `Held` looks at the keys again, NaN for never, and the root that it played last.
+    bass_since: f64 = std.f64.NAN
+    bass_due: f64 = std.f64.NAN
+    bass_root: u32 = 0
 }
 
 /// An effect with its default settings, or `.None` for a rate outside 8000..=192000.
@@ -356,8 +360,8 @@ priv fn Effect.run(mut e: Effect, input: [Event], frames: u64) {
             if e.kind == .Human { next = e.touch_keys(input, next); continue }
             if e.kind == .Ornaments { next = e.ornament_keys(input, next); continue }
             if e.kind == .Smooth { next = e.smooth_keys(input, next); continue }
-            if e.kind == .Rhythm {
-                next = e.rhythm_keys(input, next)
+            if e.kind == .Rhythm || e.kind == .BassPlayer {
+                next = if e.kind == .Rhythm { e.rhythm_keys(input, next) } else { e.bass_keys(input, next) }
                 step = e.first_step(now)
                 continue
             }
@@ -373,7 +377,7 @@ priv fn Effect.run(mut e: Effect, input: [Event], frames: u64) {
         } else {
             e.play_step(step, now)
             // Settings that moved may have moved the grid.
-            step = if e.courses.is_empty() { step + 1.0 } else { e.first_step(now + 1) }
+            step = if e.courses.is_empty() && e.kind != .BassPlayer { step + 1.0 } else { e.first_step(now + 1) }
         }
     }
 }

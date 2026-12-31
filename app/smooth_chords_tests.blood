@@ -8,6 +8,6 @@ test "smooth chords show their settings and switch the root on" {
     let id = r.m.song.add_effect(track, catalog.NOTE_SMOOTH, 0) ?? 0
     r.m.dock = .Some(Dock { track, device: id })
     r.redraw()
-    press_on(mut r, "Lowest note stays the root", 0)
+    press_on(mut r, switch_of(catalog.NOTE_SMOOTH, .Some(catalog.SMOOTH_ROOT)), 0)
     assert r.m.song.device(id) is .Some(d) && d.params[catalog.SMOOTH_ROOT.to_u64()] == 1.0
 }

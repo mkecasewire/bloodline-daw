@@ -19,8 +19,14 @@ priv const BASS_OFFBEAT: u32 = 4
 priv const BASS_KICK: u32 = 5
 priv const BASS_HELD: u32 = 6
 
+/// Keys this near in beats belong together: those of a strummed chord, a chord a little before the beat, and keys let go one by one.
+priv const BASS_NEAR: f64 = 0.1
+// Steps of `Held` that are no change of the song's chords.
+priv const BASS_NOW: f64 = -1.0
+priv const BASS_DUE: f64 = -2.0
+
 /// Finds the pitch class (0..=11, C = 0) of the held keys' root.
-/// Recognizes inverted major/minor triads (e.g. E-G-C -> C), otherwise uses the lowest held key.
+/// Recognizes inverted major/minor triads (e.g. E-G-C -> C), one on the lowest key first (A-C-E-G -> A), otherwise uses the lowest held key.
 priv fn Effect.bass_held_root(e: Effect) -> Option<u32> {
     if e.keys.is_empty() { return .None }
     let mask: u32 = 0
@@ -30,7 +36,8 @@ priv fn Effect.bass_held_root(e: Effect) -> Option<u32> {
         if k < lowest { lowest = k }
     }
     // Check if any held pitch class forms a major or minor triad (root + major/minor 3rd + 5th).
-    for pc in 0..12u32 {
+    for i in 0..12u32 {
+        let pc = (lowest + i) % 12
         if ((mask >> pc) & 1) == 0 { continue }
         let fifth = ((mask >> ((pc + 7) % 12)) & 1) != 0
         let maj3 = ((mask >> ((pc + 4) % 12)) & 1) != 0
@@ -57,6 +64,21 @@ priv fn Effect.bass_roots(e: Effect, time: f64) -> Option<(u32, Option<u32>)> {
         }
     }
     if e.bass_held_root() is .Some(r) { .Some((r, .None)) } else { .None }
+}
+
+/// The third and the fifth over a root, in semitones, as the chord of the song or the held keys have them, or else the key.
+priv fn Effect.bass_tones(e: Effect, time: f64, root: u32) -> (i64, i64) {
+    let h = if e.song.is_empty() { harmony_of(0) } else { harmony_of(e.song[e.harmony_at(time)].1) }
+    let chord = h.chord
+    if e.value(catalog.BASS_SOURCE) == 1.0 || chord == 0 {
+        chord = 0
+        for k in e.keys { chord |= 1u32 << (k % 12) }
+    }
+    let at = root.to_i64()
+    let third: i64 = if has_class(chord, at + 4) { 4 } else if has_class(chord, at + 3) { 3 }
+        else if has_class(h.scale, at + 3) && !has_class(h.scale, at + 4) { 3 } else { 4 }
+    let fifth: i64 = if has_class(chord, at + 7) { 7 } else if has_class(chord, at + 6) { 6 } else if has_class(chord, at + 8) { 8 } else { 7 }
+    (third, fifth)
 }
 
 /// Places a pitch class inside `[low, high]`, nearest to the middle of the range.
@@ -137,22 +159,44 @@ priv fn Effect.bass_velocity(e: Effect) -> f64 {
     std.f64.clamp((sum / e.keys.len().to_f64()) * e.value(catalog.BASS_LEVEL), 0.0, 1.0)
 }
 
-/// Handles a key press for `BassPlayer`.
+/// Handles all keys of one frame, from `next` on, and returns the first event after them. The root is that of all of them.
+fn Effect.bass_keys(mut e: Effect, input: [Event], next: u64) -> u64 {
+    let frame = input[next].frame
+    let time = e.clock + frame.to_f64() * e.speed
+    let i = next
+    let pressed = false
+    while i < input.len && input[i].frame == frame {
+        if input[i].on { e.press(input[i]); pressed = true } else { e.release(input[i].pitch, frame) }
+        i += 1
+    }
+    if e.keys.is_empty() { return i }
+    if e.value(catalog.BASS_STYLE).to_u32() == BASS_HELD {
+        // Keys that go up one by one are no new chord.
+        if pressed { e.bass_start_held(time, frame) } else { e.bass_due = time + BASS_NEAR }
+        return i
+    }
+    if !pressed || time - e.bass_since > BASS_NEAR { return i }
+    if e.bass_since == time {
+        if e.value(catalog.BASS_STYLE).to_u32() != BASS_KICK { e.bass_play_step(0.0, frame, time) }
+    } else if e.voices.any({ v => v.used && v.by == BASS_VOICE }) && e.bass_roots(time) is .Some((root, _)) && root != e.bass_root {
+        e.bass_played = 0
+        e.bass_play_step(0.0, frame, time)
+    }
+    i
+}
+
+/// Handles a key press for `BassPlayer`. `bass_keys` plays the bass after the last key of the frame.
 fn Effect.press_bass(mut e: Effect, v: Voice, frame: u64) {
     let key = v.key.to_u64()
-    let was_empty = e.keys.is_empty()
+    if e.keys.is_empty() {
+        e.bass_since = v.start
+        e.bass_played = 0
+        if !e.playing { e.grid = v.start }
+    }
     e.down[key] = true
     e.strength[key] = v.velocity
     if !e.keys.contains(v.key) { e.keys.push(v.key) }
     if e.value(catalog.BASS_CHORDS_TOO) == 1.0 { e.add(v, frame) }
-    if was_empty && !e.playing { e.grid = v.start }
-    if was_empty { e.bass_played = 0 }
-    let style = e.value(catalog.BASS_STYLE).to_u32()
-    if style == BASS_HELD {
-        e.bass_start_held(v.start, frame)
-    } else if was_empty && style != BASS_KICK {
-        e.bass_play_step(0.0, frame, v.start)
-    }
 }
 
 /// Handles a key release for `BassPlayer`.
@@ -174,13 +218,13 @@ fn Effect.release_bass(mut e: Effect, pitch: u32, frame: u64) {
     if kept == 0 {
         e.stop_bass(frame)
         e.bass_played = 0
-    } else if e.value(catalog.BASS_STYLE).to_u32() == BASS_HELD {
-        e.bass_start_held(e.clock + frame.to_f64() * e.speed, frame)
+        e.bass_due = std.f64.NAN
     }
 }
 
 /// Starts or updates the sustained root note in `Held` style.
 priv fn Effect.bass_start_held(mut e: Effect, time: f64, frame: u64) {
+    e.bass_due = std.f64.NAN
     let .Some((root_pc, _)) = e.bass_roots(time) else { e.stop_bass(frame); return }
     let pitch = bass_in_range(root_pc, e.value(catalog.BASS_LOW), e.value(catalog.BASS_HIGH))
     if e.voices.any({ v => v.used && v.by == BASS_VOICE && v.pitch == pitch }) { return }
@@ -204,14 +248,27 @@ fn Effect.bass_time(e: Effect, step: f64) -> f64 {
         let idx = std.f64.round(step).to_u64()
         return if idx < e.kicks.len() { e.kicks[idx] - e.origin } else { 1_000_000_000.0 }
     }
+    if e.value(catalog.BASS_STYLE).to_u32() == BASS_HELD {
+        if step == BASS_NOW { return e.clock }
+        if step == BASS_DUE { return e.bass_due }
+        return if step < e.song.len().to_f64() { e.song[step.to_u64()].0 - e.origin } else { 1_000_000_000.0 }
+    }
     e.grid + step * e.bass_step_beats()
+}
+
+/// The next time that `Held` looks for its root: at the start of a block that has lost the note, as after a jump, a while after keys went
+/// up, or with the chord of the song.
+priv fn Effect.first_held_step(e: Effect, frame: u64, from: f64) -> f64 {
+    if frame == 0 && !e.voices.any({ v => v.used && v.by == BASS_VOICE }) { return BASS_NOW }
+    let change = if e.playing && !e.song.is_empty() { (e.harmony_at(from - ROUNDING) + 1).to_f64() } else { 1_000_000_000.0 }
+    if e.bass_due < e.bass_time(change) { BASS_DUE } else { change }
 }
 
 /// First bass step at or after `frame`.
 fn Effect.first_bass_step(e: Effect, frame: u64) -> f64 {
     let style = e.value(catalog.BASS_STYLE).to_u32()
-    if style == BASS_HELD { return 1_000_000_000.0 }
     let from = e.clock + frame.to_f64() * e.speed - ROUNDING
+    if style == BASS_HELD { return e.first_held_step(frame, from) }
     if style == BASS_KICK {
         let lo: u64 = 0
         let hi = e.kicks.len()
@@ -231,6 +288,13 @@ fn Effect.first_bass_step(e: Effect, frame: u64) -> f64 {
 fn Effect.play_bass(mut e: Effect, step: f64, frame: u64) {
     let start = e.bass_time(step)
     if start >= 999_999_999.0 { return }
+    if e.value(catalog.BASS_STYLE).to_u32() == BASS_HELD {
+        if !e.courses.is_empty() { e.refresh(start) }
+        e.bass_start_held(start, frame)
+        return
+    }
+    // The chord that has just begun has this note already.
+    if e.voices.any({ v => v.used && v.by == BASS_VOICE && v.start == e.bass_since && start - v.start < BASS_NEAR }) { return }
     e.bass_play_step(step, frame, start)
 }
 
@@ -255,22 +319,24 @@ priv fn Effect.bass_play_step(mut e: Effect, step: f64, frame: u64, start: f64) 
         _ => (beat_in_bar == 0) || (beat_in_bar == 2 && busy >= 0.2) || (busy >= 0.55)
     }
     if !play { return }
+    e.bass_root = root_pc
     let root_pitch = bass_in_range(root_pc, low, high).to_i64()
+    let (third, fifth) = e.bass_tones(start, root_pc)
     let target: i64 = match style {
         BASS_ROOTS => root_pitch
-        BASS_ROOT_FIFTH => if e.bass_played % 2 == 1 { root_pitch + 7 } else { root_pitch }
-        BASS_OCTAVES => if e.bass_played % 2 == 1 { root_pitch + 12 } else { root_pitch }
+        BASS_ROOT_FIFTH => if e.bass_played % 2 == 1 { root_pitch + fifth } else { root_pitch }
+        BASS_OCTAVES => if e.bass_played % 2 == 0 { root_pitch } else if root_pitch + 12 <= std.f64.round(high).to_i64() { root_pitch + 12 } else { root_pitch - 12 }
         BASS_WALKING => {
             if beat_in_bar == 0 { root_pitch }
-            else if beat_in_bar == 1 { if strict > 0.6 { root_pitch + 4 } else { root_pitch + 2 } }
-            else if beat_in_bar == 2 { root_pitch + 7 }
+            else if beat_in_bar == 1 { if strict > 0.6 { root_pitch + third } else { root_pitch + 2 } }
+            else if beat_in_bar == 2 { root_pitch + fifth }
             else {
                 if next_root is .Some(nr) { bass_approach(root_pitch + 7, nr, strict) }
-                else if strict > 0.8 { root_pitch + 7 } else { root_pitch + 11 }
+                else if strict > 0.8 { root_pitch + fifth } else { root_pitch + 11 }
             }
         }
-        BASS_OFFBEAT => if step_in_bar == 5 || step_in_bar == 7 { root_pitch + 7 } else { root_pitch }
-        BASS_KICK => if e.bass_played % 2 == 1 && busy >= 0.7 && strict < 0.8 { root_pitch + 7 } else { root_pitch }
+        BASS_OFFBEAT => if step_in_bar == 5 || step_in_bar == 7 { root_pitch + fifth } else { root_pitch }
+        BASS_KICK => if e.bass_played % 2 == 1 && busy >= 0.7 && strict < 0.8 { root_pitch + fifth } else { root_pitch }
         _ => root_pitch
     }
     let pitch = bass_clamp_octave(target, low, high)
