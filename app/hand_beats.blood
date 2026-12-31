@@ -1,0 +1,36 @@
+/// Put one percussion cycle at the start marker, with editable notes on its own drum machine.
+namespace app
+
+priv fn add_hand_beat(mut m: Model, index: u64) {
+    if index >= patterns.HAND_BEATS.len() { return }
+    if m.taking() || m.cell_taking() { m.notice = stop_first("add percussion"); return }
+    let b: view patterns.HandBeat = patterns.HAND_BEATS[index]
+    let kit = PLAIN_KITS + catalog.KIT_COUNT
+    for i in 0..catalog.KIT_COUNT { if catalog.kit_name(i) == b.kit { kit = PLAIN_KITS + i } }
+    if kit == PLAIN_KITS + catalog.KIT_COUNT { return }
+    let xs = [notes.Note { start: n.start, length: n.length, pitch: n.pitch, velocity: n.velocity } for n in b.notes()]
+    m.finish_edit()
+    m.cancel_drag()
+    let first = m.marker == 0.0 && m.song.project().clips.is_empty() && m.bars().is_steady()
+    m.song.begin()
+    // A cycle always has its written length. Do not move the bar lines of an existing arrangement.
+    if first { let _ = m.song.put_signature(session.Signature { bar: 0, beats: b.top, value: b.bottom, accents: b.accents }) }
+    let track = add_part(mut m, b.kit, 1, PART_GAIN, catalog.DRUMS, kit)
+    let device = if m.song.track(track) is .Some(t) && t.instrument is .Some(d) { d.id } else { 0 }
+    let clip = m.song.add_note_clip(track, b.name, m.marker, b.length(), xs)
+    if device == 0 || clip.is_none() {
+        m.song.cancel()
+        m.notice = "There is no room for another percussion track."
+        return
+    }
+    m.fill_kit(device, kit)
+    m.song.commit()
+    m.heights.remove(track)
+    m.track = .Some(track)
+    m.picked = [clip ?? 0]
+    m.range = .None
+    m.on_track = false
+    m.reveal_picked()
+    m.notice = "Added ${b.name} (${b.top}/${b.bottom}) with ${b.kit}."
+    m.stale = true
+}

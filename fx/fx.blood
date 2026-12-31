@@ -77,6 +77,8 @@ pub const DRUM_BUS: u32 = catalog.DRUM_BUS
 pub const GRAINS: u32 = catalog.GRAINS
 /// Bends the sound in up to three bands, from warm to destroyed.
 pub const DISTORTION: u32 = catalog.DISTORTION
+/// Takes away steady noise and the hum of the mains.
+pub const LIVE_CLEAN: u32 = catalog.LIVE_CLEAN
 /// Shapes the sound like the vowels of a voice, by hand, in time or by loudness.
 pub const VOWEL: u32 = catalog.VOWEL
 /// Makes one voice or guitar sound like several.
@@ -100,7 +102,7 @@ pub const VOLUME_SHAPE: u32 = catalog.VOLUME_SHAPE
 /// Eight equaliser bands with independent channel choices.
 pub const LARGE_EQ: u32 = catalog.LARGE_EQ
 /// Every kind, in menu order.
-pub const KINDS: [u32; 46] = catalog.EFFECTS
+pub const KINDS: [u32; 47] = catalog.EFFECTS
 
 /// The name of an effect, or `.None` for any other kind.
 pub fn kind_name(kind: u32) -> Option<str> {
@@ -153,6 +155,7 @@ priv enum Unit {
     DrumBus(DrumBus)
     GrainCloud(GrainCloud)
     Distortion(Distortion)
+    LiveClean(LiveClean)
     Vowel(Vowel)
     VolumeShape(VolumeShape)
     Doubler(Doubler)
@@ -232,6 +235,7 @@ pub fn Device.new(kind: u32, rate: f32) -> Option<Device> {
         catalog.BUS_GLUE => .BusGlue(new_bus_glue(hz))
         catalog.DRUM_BUS => .DrumBus(new_drum_bus(hz))
         catalog.DISTORTION => .Distortion(new_distortion(hz))
+        catalog.LIVE_CLEAN => .LiveClean(new_live_clean(hz))
         catalog.VOWEL => .Vowel(new_vowel(hz))
         catalog.VOLUME_SHAPE => .VolumeShape(new_volume_shape(hz))
         catalog.DOUBLER => .Doubler(new_doubler(hz))
@@ -417,6 +421,10 @@ pub fn Device.set(mut d: Device, index: u32, value: f64) -> bool {
         .Distortion(u) => {
             distortion_set(mut u, i, value, snap)
             d.unit = .Distortion(move u)
+        }
+        .LiveClean(u) => {
+            live_clean_set(mut u, i, value, snap)
+            d.unit = .LiveClean(move u)
         }
         .Vowel(u) => {
             vowel_set(mut u, i, value, snap)
@@ -717,6 +725,10 @@ pub fn Device.process_at(mut d: Device, mut left: [f32], mut right: [f32], beat:
             distortion_process(mut u, mut left, mut right)
             d.unit = .Distortion(move u)
         }
+        .LiveClean(u) => {
+            live_clean_process(mut u, mut left, mut right)
+            d.unit = .LiveClean(move u)
+        }
         .Vowel(u) => {
             vowel_process(mut u, mut left, mut right, beat, bpm)
             d.unit = .Vowel(move u)
@@ -943,6 +955,10 @@ pub fn Device.reset(mut d: Device) {
             distortion_reset(mut u)
             d.unit = .Distortion(move u)
         }
+        .LiveClean(u) => {
+            live_clean_reset(mut u)
+            d.unit = .LiveClean(move u)
+        }
         .Vowel(u) => {
             vowel_reset(mut u)
             d.unit = .Vowel(move u)
@@ -998,6 +1014,7 @@ pub fn Device.latency(d: Device) -> u32 {
         .Distortion(u) => distortion_latency(u)
         .Amp(u) => u.latency()
         .Multiband(u) => u.latency()
+        .LiveClean(u) => live_clean_latency(u)
         .Pitcher(u) => pitcher_latency(u)
         .Clipper(u) => clipper_latency(u)
         .Spectral(_) => SPECTRAL_DELAY.to_u32()

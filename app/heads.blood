@@ -74,6 +74,9 @@ priv fn draw_head(mut v: ui.View<Msg>, m: Model, row: Row) {
         }
         block(mut v, indent, 0.0, 7.0, tall, if audible { track_colour(t.colour) } else { ClipInks.of(track_colour(t.colour), true).head })
         block(mut v, 0.0, tall, m.heads_w(), 1.0, rgb(ROW_RULE))
+        // A strip at the edge of the lanes that is too thin to hit has no controls; a drag keeps what it holds.
+        let seen = std.f64.min(row.y + row.h, m.lanes_h()) - std.f64.max(row.y, 0.0)
+        if seen < 18.0 && m.drag.is_none() { return }
         // The whole header is the handle for selecting, renaming and reordering; its controls lie above it.
         let clear = invisible(mut v)
         v.button_box("grip", t.name, .Fill, .Fill, clear, Msg.Edit { what: .Track { id } })

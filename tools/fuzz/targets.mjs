@@ -211,7 +211,7 @@ function ableton(modules, seeds) {
   return {
     extension: 'xml',
     units: tags,
-    make: (r) => damageXml(r, LIVE),
+    make: (r) => damageXml(r, r.pick([LIVE, LIVE, '<Ableton><GroupDevicePreset><Device><Reverb/></Device></GroupDevicePreset></Ableton>'])),
     run(bytes, beat) {
       const app = new App(modules, beat)
       app.load(text.encode(seeds.projects[0]))
@@ -223,7 +223,11 @@ function ableton(modules, seeds) {
       check(app.call('app_live_sets', app.handle, text.encode(JSON.stringify(news))), 'app_live_sets: refuses what app_live_summary said')
       if (!app.call('app_live_open', app.handle, text.encode('Set'), bytes.slice())) {
         check(same(), 'app_live_open: a refused set changed the project')
-        return false
+        app.call('app_live_sound', text.encode('Sound'), bytes.slice(), new Uint8Array(4096))
+        if (!app.call('app_live_preset', app.handle, text.encode('Sound'), bytes.slice(), -1, -1)) {
+          check(same(), 'app_live_preset: a refused preset changed the project')
+          return false
+        }
       }
       const json = new Uint8Array(app.call('app_live_needs', app.handle, new Uint8Array(0)) >>> 0)
       app.call('app_live_needs', app.handle, json)
@@ -372,6 +376,11 @@ const CALLS = {
     bl_note_effects: ['h', 'words', 'out64'],
     bl_note_key: ['h', 'id', 'time', 'channel'],
     bl_note_keys: ['h', 'id', 'out64'],
+    bl_repeat: ['h', 'time'],
+    bl_repeat_key: ['h', 'id', 'time', 'channel'],
+    bl_repeat_press: ['h', 'id', 'time'],
+    bl_repeat_hits: ['h', 'frames', 'out64'],
+    bl_live_at: ['h', 'frames', 'id', 'id', 'time', 'channel'],
     bl_latency: ['h'],
     bl_shed: ['h', 'level'],
     bl_hear: ['h', 'channel', 'id'],
@@ -455,6 +464,7 @@ const CALLS = {
     app_import_begin: ['h', 'text', 'rate', 'channels', 'frames'],
     app_import_feed: ['h', 'id', 'f32', 'same'],
     app_import_tempo: ['h', 'id', 'bpm'],
+    app_import_recorded: ['h', 'id', 'time'],
     app_stretch_next: ['h', 'out64'],
     app_stretch_map: ['h', 'id', 'out64'],
     app_stretch_started: ['h', 'id', 'frames'],
@@ -562,6 +572,8 @@ const CALLS = {
     app_zones_job: ['h', 'out8'],
     app_zones_done: ['h', 'id', 'words'],
     app_zones_sfz: ['h', 'out8'],
+    app_live_preset: ['h', 'text', 'xml', 'time', 'time'],
+    app_live_sound: ['text', 'xml', 'out8'],
     app_live_open: ['h', 'text', 'xml'],
     app_live_needs: ['h', 'out8'],
     app_live_report: ['h', 'out8'],
@@ -708,6 +720,7 @@ const CALLS = {
     app_input_levels: ['h', 'f32'],
     app_input_delay: ['h', 'time', 'time', 'channel'],
     app_take_note: ['h', 'time', 'id', 'channel', 'channels'],
+    app_take_repeat: ['h', 'time', 'id', 'channel', 'channels'],
     app_take_wheels: ['h', 'time', 'time', 'time', 'time'],
     app_take_finger: ['h', 'time', 'channel', 'channel', 'time'],
     app_cell_take: ['h', 'out64'],
@@ -733,6 +746,7 @@ const CALLS = {
     app_held: ['h'],
     app_view: ['h', 'channel'],
     app_carry: ['h', 'channel'],
+    app_explain: ['h', 'channel'],
     app_clicks: ['h', 'out64'],
     app_use_clicks: ['h', 'time', 'channel', 'channels', 'channel'],
     app_notes_height: ['h', 'px'],

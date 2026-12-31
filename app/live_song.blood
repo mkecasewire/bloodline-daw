@@ -146,6 +146,7 @@ fn Builder.strip(mut b: Builder, set: ableton.Set, s: ableton.Strip, kind: u32, 
     let louder = drawn.to_vec()
     // A track that is switched off is silent, and so are its sends.
     if !s.switches.is_empty() { louder.push(Course { target: "volume", points: as_steps(s.switches) }) }
+    if !s.selection.is_empty() { louder.push(Course { target: "volume", points: s.selection.clone() }) }
     let gain = b.course(b.with_drawn(s.volume, s.gain, louder, "volume"), s.gain, 0, session.VOLUME, mut lanes)
     let pan = b.course(b.with_drawn(s.position, s.pan, drawn, "pan"), s.pan, 0, session.PAN, mut lanes)
     let sends: Vec<session.Send> = []
@@ -595,6 +596,7 @@ fn Builder.launcher(mut b: Builder, set: ableton.Set, placed: [(u64, LiveDevices
                 filled.push(k)
                 b.cells += 1
                 clip.then = then_of(t.slots[k].follow)
+                clip.gain *= t.slots[k].share
                 let slot = t.slots[k]
                 if slot.mode != 0 || slot.timing != 0 || slot.legato { clip.launch = .Some(session.CellLaunch { mode: slot.mode, timing: slot.timing, legato: slot.legato }) }
                 let made = session.Cell { row: k.to_u32() + 1, track, clip: .Some(clip.clone()) }
@@ -602,7 +604,7 @@ fn Builder.launcher(mut b: Builder, set: ableton.Set, placed: [(u64, LiveDevices
             }
         }
         // A track that was never launched goes on with the song.
-        if filled.is_empty() { continue }
+        if filled.is_empty() && !t.slots.view_of().any({ slot => slot.share == 0.0 }) { continue }
         for k in kept {
             if used[k] && k < t.slots.len() && t.slots[k].stops && filled.find_index({ x => x == k }).is_none() {
                 b.song.cells.push(session.Cell { row: k.to_u32() + 1, track, clip: .None })

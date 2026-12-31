@@ -239,7 +239,8 @@ priv fn likeness(x: Lost, k: Known) -> u64 {
     if maker { 1 } else { 0 }
 }
 
-priv const OWN_SIGNS: [(str, u32); 83] = [
+priv const OWN_SIGNS: [(str, u32); 87] = [
+    ("denois", catalog.LIVE_CLEAN), ("noisereduc", catalog.LIVE_CLEAN), ("noiseremov", catalog.LIVE_CLEAN), ("dehum", catalog.LIVE_CLEAN)
     ("autotune", catalog.LIVE_TUNE), ("pitchcorrect", catalog.LIVE_TUNE)
     ("equaliser8", catalog.LARGE_EQ), ("eq8", catalog.LARGE_EQ)
     ("resonator", catalog.RESONATORS), ("corpus", catalog.RESONATORS)

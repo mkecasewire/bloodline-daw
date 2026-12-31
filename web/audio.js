@@ -151,11 +151,12 @@ export function planSender(read, post, now = () => performance.now(), later = se
  * `store` holds the samples, `onState({ position, playing, peaks, launches })` hears from the engine, `onSound()` hears when output
  * starts or stops. `onEngineError(error)` handles a broken engine, `report(text)` other problems. `processed(id)` returns the sound of a track that ran
  * through plugins, which is not in the store. `onPlayed(track)` hears that the sound of `playStream` has ended,
+ * `onHits(track, hits)` tells what repeating keys played, as `{ pitch, velocity, time }` on the audio clock, with velocity 0 for an end,
  * `onLate(device, times)` that a stream of `openBus` came too late, and `onCells(any)` whether the song has launcher cells. `onRenew()` hears that
  * there is a new AudioContext, perhaps with another sample rate: whatever used the old one has to start again. `onLoading()` hears
  * that `loading` may have changed.
  */
-export function createAudio({ store, readPlan, onState, onSound, report, onPreview, onEngineError, processed = () => undefined, onMidiKey = () => {}, onPlayed = () => {}, onLate = () => {}, onCells = () => {}, onRenew = () => {}, onLoading = () => {} }) {
+export function createAudio({ store, readPlan, onState, onSound, report, onPreview, onEngineError, processed = () => undefined, onMidiKey = () => {}, onPlayed = () => {}, onHits = () => {}, onLate = () => {}, onCells = () => {}, onRenew = () => {}, onLoading = () => {} }) {
   let context = null
   // Another sample rate than the output's own, if `renew` got one.
   let rate
@@ -185,6 +186,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
   let pedal = null
   // The last message about effects on notes, for the next engine.
   let turning = null
+  let repeating = null
   let midi = 1
   let layering = null
   let streams = 0
@@ -319,6 +321,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     if (hearing.length) port.postMessage({ type: 'hear', inputs: hearing })
     if (reach.length) port.postMessage({ type: 'reach', list: reach })
     if (turning) port.postMessage(turning)
+    if (repeating) port.postMessage(repeating)
     if (layering) port.postMessage(layering)
     // One that takes the place of another goes on at the same place in the song.
     if (position) port.postMessage({ type: 'seek', at: position, seq })
@@ -339,7 +342,8 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     } else if (message.type === 'played') {
       lead = message.lead - 1
       if (message.id === played?.id) endPlayed()
-    } else if (message.type === 'late') onLate(message.device, message.times)
+    } else if (message.type === 'hits') onHits(message.track, message.hits)
+    else if (message.type === 'late') onLate(message.device, message.times)
     else if (message.type === 'answer') waiting.shift()?.(message)
     else if (message.type === 'failed') fail(node, Error(message.message))
     else if (message.type === 'count') {
@@ -546,6 +550,22 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     noteEffects(track, words) {
       turning = { type: 'noteEffects', track, words }
       port?.postMessage(turning)
+    },
+
+    /** Has keys repeat every `step` beats while they are held, or not any more for 0. See `bl_repeat`. */
+    repeat(step) {
+      repeating = { type: 'repeat', step }
+      port?.postMessage(repeating)
+    },
+
+    /** Holds a key that repeats, or lets go of it. `onHits` hears what it plays. */
+    repeatKey(track, pitch, velocity, on) {
+      sendLive({ type: 'repeatKey', track, pitch, velocity, on })
+    },
+
+    /** How hard a repeating key is pressed, from 0 to 1. */
+    repeatPress(pitch, pressure) {
+      port?.postMessage({ type: 'repeatPress', pitch, pressure })
     },
 
     /** Has other tracks sound with the keys for a track, as `app_layers` writes them. */

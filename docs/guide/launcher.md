@@ -12,7 +12,7 @@ Each column is a track. Each row is a set of loops that belong together, such as
 
 ## Play a set
 
-Open **Project › Set list…** from the project menu, **Row and track › Set list…** from a cell, or search for **Set list** with **Ctrl+K**.
+Open **Finish and share › Set list…** from the project menu, **Row and track › Set list…** from a cell, or search for **Set list** with **Ctrl+K**.
 
 1. Choose a saved song and press **Add song**. Use **Up** and **Down** to put the songs in order. Add a note for each one. The list stays in this browser. **Remove** only takes a song off the list.
 2. Choose how each song comes in. **After the last sound** waits for the previous song and its effects to finish. **On the next beat** cuts across to the next song when you give the cue.
@@ -150,7 +150,8 @@ The pedal and the wheels are not recorded into cells. Clips launched while you r
 
 ## Launch with pads and number keys
 
-While the launcher is open, **1** to **9** launch the first nine rows and **0** the tenth.
+While the launcher is open, **1** to **9** launch the first nine rows and **0** the tenth. With the
+piano panel open they set how [held keys repeat](playing.md) instead.
 
 A box with pads works too, and it goes on working while the launcher is closed.
 

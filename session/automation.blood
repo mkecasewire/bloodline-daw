@@ -98,9 +98,9 @@ priv fn range_in(chain: Vec<Device>, id: Control) -> Option<ControlRange> {
 
 priv fn setting_range(kind: u32, index: u32) -> Option<ControlRange> {
     if kind == catalog.ROOM && !catalog.room_moves(index) { return .None }
+    if catalog.sets_delay(kind, index) { return .None }
     if kind == catalog.HARDWARE && (index < catalog.HARDWARE_VALUES || index >= catalog.HARDWARE_NUMBERS) { return .None }
     if kind == catalog.NOTE_PATTERN && index >= catalog.PATTERN_STEP { return .None }
-    if catalog.sets_delay(kind, index) { return .None }
     if kind == PLUGIN { return .Some(ControlRange { min: 0.0, max: 1.0, whole: false }) }
     let .Some(x) = catalog.param(kind, index) else { return .None }
     .Some(ControlRange { min: x.min, max: x.max, whole: x.whole })

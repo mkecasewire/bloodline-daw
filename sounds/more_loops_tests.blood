@@ -21,6 +21,23 @@ test "ids stay as they are, in the same order" {
         "skyline-bass-calm skyline-chords skyline-texture glacier-drums glacier-drums-calm glacier-bass",
         "glacier-bass-calm glacier-chords glacier-texture mirrorball-drums mirrorball-drums-calm mirrorball-bass",
         "mirrorball-bass-calm mirrorball-chords mirrorball-texture",
+        "conga-bass-soft conga-bass conga-bass-strong conga-open-soft conga-open conga-open-strong conga-slap-soft",
+        "conga-slap conga-slap-strong conga-mute-soft conga-mute conga-mute-strong macho-soft macho macho-strong",
+        "hembra-soft hembra hembra-strong bongo-tap-soft bongo-tap bongo-tap-strong djembe-bass-soft",
+        "djembe-bass-medium djembe-bass-strong djembe-tone-soft djembe-tone djembe-tone-strong djembe-slap-soft",
+        "djembe-slap-medium djembe-slap-strong dunun-soft dunun-medium dunun-strong kpanlogo-soft kpanlogo",
+        "kpanlogo-strong darbuka-dum-soft darbuka-dum darbuka-dum-strong darbuka-tek-soft darbuka-tek-medium",
+        "darbuka-tek-strong darbuka-ka-soft darbuka-ka darbuka-ka-strong riq-dum-soft riq-dum riq-dum-strong",
+        "riq-tak-soft riq-tak riq-tak-strong riq-jingles-soft riq-jingles riq-jingles-strong bendir-dum-soft",
+        "bendir-dum bendir-dum-strong bendir-edge-soft bendir-edge bendir-edge-strong daf-soft daf daf-strong",
+        "tabla-ge-soft tabla-ge tabla-ge-strong tabla-na-soft tabla-na tabla-na-strong tabla-tin-soft tabla-tin",
+        "tabla-tin-strong tabla-ti-soft tabla-ti tabla-ti-strong tabla-ka-soft tabla-ka tabla-ka-strong",
+        "tabla-dha-soft tabla-dha tabla-dha-strong tabla-dhin-soft tabla-dhin tabla-dhin-strong claves-rose-soft",
+        "claves-rose claves-rose-strong claves-hollow-soft claves-hollow claves-hollow-strong slit-soft slit",
+        "slit-strong agogo-big-soft agogo-big agogo-big-strong agogo-small-soft agogo-small agogo-small-strong",
+        "gankogui-low-soft gankogui-low gankogui-low-strong gankogui-high-soft gankogui-high gankogui-high-strong",
+        "campana-soft campana campana-strong axatse-pa-soft axatse-pa axatse-pa-strong axatse-ti-soft axatse-ti",
+        "axatse-ti-strong shekere-soft shekere-medium shekere-strong caxixi-soft caxixi caxixi-strong",
     ]
     let at: u64 = 0
     for line in ids {
