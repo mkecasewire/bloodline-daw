@@ -205,6 +205,7 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Sing and record
 
+- **Repair gaps in a recording.** Red marks stay in saved songs, rescued takes and launcher cells. [Repair gaps](recording.md) from the large waveform.
 - **Sing word by word.** Karaoke files and `.lrc` files with a time for each word keep those times, and the words change colour as they are
   sung: in the large view, in videos and on the page to listen. Two singers come in with their names, and old Japanese files are
   readable. Read more in [Lyrics](lyrics.md).

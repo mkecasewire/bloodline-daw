@@ -199,6 +199,12 @@ globalThis.AudioWorkletProcessor = class {
 }
 globalThis.registerProcessor = (_, type) => (Processor = type)
 await import('./recorder-worklet.js')
+// Finish registering both processors before a filtered test can open a recorder.
+const RecorderProcessor = Processor
+await import('./worklet.js')
+const Player = Processor
+Processor = RecorderProcessor
+const wasm = await readFile(new URL('../dist/engine.wasm', import.meta.url))
 
 class FakeNode {
   // Each node this one feeds, with the output it is connected to.
@@ -784,12 +790,6 @@ test('lists the inputs, with a number where the browser hides the name', async (
 })
 
 // --- A take of the song, with the real engine on the same audio thread
-
-const RecorderProcessor = Processor
-await import('./worklet.js')
-const Player = Processor
-Processor = RecorderProcessor
-const wasm = await readFile(new URL('../dist/engine.wasm', import.meta.url))
 
 // 137 beats per minute with the metronome on, so that every beat clicks, and nothing else.
 const CLICKS = Float64Array.from([2, 137, 4, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0])

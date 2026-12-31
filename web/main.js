@@ -1139,6 +1139,7 @@ async function startRide(whole) {
   }
 }
 clipJobs.register('Delete takes', new URL('./takes-worker.js', import.meta.url))
+clipJobs.register('Repair gaps', new URL('./gap-repair.js', import.meta.url))
 clipJobs.register('cleanup', new URL('./repair-worker.js', import.meta.url))
 clipJobs.register('voice', new URL('./voice-worker.js', import.meta.url))
 clipJobs.register('paint', new URL('./paint-worker.js', import.meta.url))
@@ -1597,7 +1598,7 @@ const cellTake = createCellTake({
     },
     accepted: (action, id, { frame, asked, beat }) => ui.exports.app_capture(ui.handle, LAUNCHES[action], id, frame, asked, beat),
   },
-  importSample,
+  importSample, keepGaps,
   stream: {
     begin: (name, rate, count, frames) => lend(ui.exports, [new TextEncoder().encode(name)], (ptr, n) => ui.exports.app_import_begin(ui.handle, ptr, n, rate, count, frames)),
     resize: (id, frames) => ui.exports.app_cell_frames(ui.handle, id, frames),
@@ -3749,7 +3750,7 @@ function keepGaps(ids, { rate, gaps }) {
   if (!gaps.length) return
   const rows = ids.flatMap((id) => gaps.flatMap(({ at, frames }) => [id, at / rate, frames / rate]))
   if (!lend(ui.exports, [Float64Array.from(rows)], (ptr, length) => ui.exports.app_use_gaps(ui.handle, ptr, length))) return
-  recordingGaps.keep(store.song(), [...recordingGaps.of(store.song()), ...rows])
+  show(`${gaps.length} recording gap${gaps.length === 1 ? '' : 's'} marked — try Freeze on tracks with heavy effects before recording again.`)
   status('Sound is missing where the clip is marked red. “Next gap in the recording” in the clip menu, under Takes, goes from one to the next.')
   ui.wake()
 }
@@ -3764,7 +3765,7 @@ async function importTake({ parts, names }, rate, channels, made) {
 }
 
 /** Hands a piece to the app that waited for sound, and stores it with the song. After the `last` one the app waits no longer. */
-async function placePiece({ rate, channels, error }, last) {
+async function placePiece({ rate, channels, gaps = [], error }, last) {
   const mine = take
   const made = []
   let handed = false
@@ -3776,6 +3777,7 @@ async function placePiece({ rate, channels, error }, last) {
       const ids = Uint32Array.from(made, ([id]) => id)
       handed = true
       const placed = last ? endTake(ids) : lend(ui.exports, [ids], (ptr, length) => ui.exports.app_wait_piece(ui.handle, ptr, length))
+      keepGaps(made.map(([id]) => id), { rate, gaps })
       if (!placed) show('Not every recording fitted on its track. You find them under Project audio.')
     } else if (last) {
       endTake([])
@@ -3817,6 +3819,13 @@ async function stackPieces() {
       made.push([await importParts(`Takes ${new Date().toLocaleTimeString()}`, { rate, sides, frames, parts: parts() }), takes])
     }
     if (!lend(ui.exports, [Uint32Array.from(made, ([id]) => id)], (ptr, length) => ui.exports.app_wait_stack(ui.handle, ptr, length, pass))) throw Error('there is no room for them')
+    const marks = []
+    for (const [index, id] of ids.entries()) {
+      const rows = pull(ui.exports, Float64Array, (ptr, n) => ui.exports.app_sample_gaps(ui.handle, id, ptr, n))
+      const start = Math.floor(index / tracks) * pass
+      for (let i = 0; i < rows.length; i += 2) marks.push(made[index % tracks][0], start + rows[i], rows[i + 1])
+    }
+    if (marks.length) lend(ui.exports, [Float64Array.from(marks)], (ptr, n) => ui.exports.app_use_gaps(ui.handle, ptr, n))
     ui.wake()
   } catch (error) {
     if (error instanceof WebAssembly.RuntimeError) return onAppError(error)
@@ -3865,7 +3874,7 @@ function tellCutOff() {
 /** Brings back what a crash or a reload cut off: sound on a track of its own, and notes on theirs. Or says how old the song is. */
 async function recover(starting = false) {
   if (starting) tellCutOff()
-  const { rate, waits, played: began, loop, at, from, end, channels, parts, track, adds, idea = 0, notes = [] } = (await store.rescue.read()) ?? {}
+  const { rate, waits, played: began, loop, at, from, end, channels, parts, track, adds, idea = 0, notes = [], gaps = [] } = (await store.rescue.read()) ?? {}
   // Pieces that waited for sound begin with the first one that is not stored.
   const played = waits ? from : began
   const last = channels ? end : 0
@@ -3901,6 +3910,7 @@ async function recover(starting = false) {
         for (const [id] of made) ui.exports.app_import_cancel(ui.handle, id)
         throw Error('there is no room for it in the project')
       }
+      keepGaps(made.map(([id]) => id), { rate, gaps })
       back.push(`${Math.round((last - Math.max(from, played)) / rate)} seconds of sound${made.length > 1 ? ` from ${made.length} tracks` : ''}`)
     }
     if (notes.length) {
