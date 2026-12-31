@@ -21,7 +21,7 @@ priv fn swells_made(mut r: Rig, seconds: f64) -> Vec<u32> {
 
 test "a swell is a clip on a new track below that ends where the clip begins, in one undo step" {
     let r = swell_rig([8.0])
-    assert r.m.menu is .SwellBefore && asked(mut r) == "306:0"
+    assert r.m.menu is .SwellBefore && asked(mut r) == "346:0"
     assert swell_request(r.m).contains("\"take\":0.5,\"seconds\":2.0")
     let made = swells_made(mut r, 1.9)
     let before = r.m.song.save()

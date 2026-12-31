@@ -2642,8 +2642,8 @@ the tracks in a gesture that is always taken back, as for a new beat.
 
 ### A swell before a clip
 
-`app/swell_before.blood` holds "Swell before…" and `web/swell-before.js` its worker. Effect `306` asks for what `app_swell_request`
-describes as JSON, and `307` ends the work. The worker turns the beginning of each clip around, sends it through a room of
+`app/swell_before.blood` holds "Swell before…" and `web/swell-before.js` its worker. Effect `346` asks for what `app_swell_request`
+describes as JSON, and `347` ends the work. The worker turns the beginning of each clip around, sends it through a room of
 `process.wasm` with `processClip`, and turns around what rings on after it. The page imports a recording for each clip and hands over
 the ids with `app_swell(1, samples)`; a negative progress means a failure. The app places each so that it ends where its clip begins.
 Trying them works as for backing voices.

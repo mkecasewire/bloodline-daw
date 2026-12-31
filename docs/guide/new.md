@@ -8,7 +8,7 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 
 ## 31 December 2026
 
-- **Let a reversed swell lead into a word.** Right-click one or more clips and choose **Sound › Swell before…** for a reverb that
+- **Let a reversed swell lead into a word.** Right-click one or more clips and choose **Edit audio › Swell before…** for a reverb that
   grows and ends where the clip begins. [Swell before…](app) Read more in [Arrangement](arrangement.md).
 - **Make a beat in fewer clicks.** In **Steps**, drag along a row to fill it. Every row in view now takes clicks.
   Read more in [Notes](notes.md).

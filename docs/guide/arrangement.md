@@ -287,6 +287,7 @@ backwards, open **Edit audio** and choose **Reverse**.
 | Edit audio command | What changes |
 | --- | --- |
 | **Reverse** | Plays the selected clip from end to beginning. |
+| **Swell before…** | Lets a reversed reverb grow into the clip. See below. |
 | **Normalise…** | Changes the whole clip's level. Use **Highest peak** for the loudest instant in dBFS or **Loudness** for the overall level in LUFS. Adjust the target with **−** and **+**. Loudness can fall short to keep peaks under −1 dB. |
 | **Remove silence at the ends** | Trims quiet ends. The part you keep stays in time. Pauses in the middle stay too. |
 | **Make mono** | Combines left and right into one channel. |
@@ -298,7 +299,7 @@ Listen with **Before** and **After**. **Stop** ends the preview or stops a job
 in progress. **Retry** starts a stopped job again. **Apply** keeps the result.
 **Cancel** leaves the clip alone.
 
-The other edits take effect straight away. **Remove silence at the ends** trims
+**Swell before…** has a panel of its own. The other edits take effect straight away. **Remove silence at the ends** trims
 the existing clip. The other commands under **Edit audio** make a new recording
 of just the part the clip plays. Other clips using the original recording stay
 as they were. Use **Undo** to go back.
@@ -314,7 +315,6 @@ Right-click the clip and look under **Sound**, **Time** or **Notes** for these. 
 | **Tidy a voice…** | Turns down pops, breaths and mouth clicks. See **Tidy a voice** below. |
 | **Correct pitch…** | Brings a sung line in tune. See [Mixing](mixing.md). |
 | **Add backing voices…** | Sings along with a voice. See below. |
-| **Swell before…** | Lets a reversed reverb grow into the clip. See below. |
 | **Beats…** | Makes a live recording keep time. See [Time and tempo](time.md). |
 | **Effect…** | Puts one effect, such as a reverb or an amp, on just this clip. Choose **Effect** and set it, listen, then **Apply**. What rings on is kept for up to 10 seconds, as far as there is room before the next clip. |
 | **Web effect…** | Works the same way with five extra effects from the DaisySP collection. |
@@ -357,7 +357,7 @@ wobble, sing odd notes or are not found at all. Put reverb on the track instead 
 ## Let a swell lead into a word
 
 Before the first word of a chorus, a reverb that runs backwards pulls the listener in. Select the clip that begins with the word,
-right-click it and choose **Sound › Swell before…**. It works for several clips at once.
+right-click it and choose **Edit audio › Swell before…**. It works for several clips at once.
 
 1. Set **Length**, from 1 to 16 beats. The swell always ends where the clip begins. Near the beginning of the song it is shorter.
 2. **Made from** is how much of the beginning of the clip goes into the reverb. One beat is mostly the first word.
