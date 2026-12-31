@@ -69,3 +69,29 @@ test "more than 256 pieces of level lines on the screen are all drawn" {
     // Each of the 12 lines has 31 pieces.
     assert r.s.shell.core.fb.strokes.len() - before == 372
 }
+
+// How many squares of the size of a point are painted.
+priv fn dots_painted(r: Rig) -> u64 {
+    let n: u64 = 0
+    for q in r.s.shell.core.fb.quads {
+        let rect = std.simd.f32x4.to_array(q.rect)
+        if rect[2] == DOT_SIZE.to_f32() && rect[3] == DOT_SIZE.to_f32() { n += 1 }
+    }
+    n
+}
+
+test "the points of a cell's line are painted, and its bend is drawn in pieces" {
+    let r = detailed(16.0)
+    r.press_button("Level line")
+    let bare = dots_painted(r)
+    draw_on_cell(mut r, 0, (4.0, 1.0), (4.0, 0.5))
+    draw_on_cell(mut r, 0, (8.0, 0.5), (8.0, 1.5))
+    r.redraw()
+    assert dots_painted(r) == bare + 2
+    let strokes = r.s.shell.core.fb.strokes.len()
+    r.tab_to("Level line of break")
+    r.key(CTRL, L_LEFT)
+    r.key(CTRL, L_UP)
+    r.redraw()
+    assert cell_line_text(r) == "4:0.5 8:1.5" && r.s.shell.core.fb.strokes.len() > strokes
+}

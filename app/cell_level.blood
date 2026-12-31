@@ -94,6 +94,12 @@ priv fn draw_cell_line(mut v: ui.View<Msg>, m: Model, x: session.CellClip, left:
     let way: Vec<(f64, f64)> = [(from, level_y(c.level_at((left + from / zoom) / rate), WINDOW_H))]
     for p in c.straight_line() { if p.at >= c.offset && p.at <= c.offset + c.dur { way.push(((p.at * rate - left) * zoom, level_y(p.level, WINDOW_H))) } }
     way.push((to, level_y(c.level_at((left + to / zoom) / rate), WINDOW_H)))
+    // What is painted has to come before the first picture.
+    if m.launch.dot is .None && m.level_point(c) is .Some(k) {
+        let (px, py) = ((c.line[k].at * rate - left) * zoom, level_y(c.line[k].level, WINDOW_H))
+        block(mut v, std.f64.round(px) - 6.0, std.f64.round(py) - 6.0, 12.0, 12.0, rgb(OUTLINE))
+    }
+    for (px, py) in places { grip(mut v, std.f64.round(px - DOT_SIZE / 2.0), std.f64.round(py - DOT_SIZE / 2.0), DOT_SIZE) }
     let done: u64 = 1
     while done < way.len() {
         // A canvas draws only so many.
@@ -105,11 +111,6 @@ priv fn draw_cell_line(mut v: ui.View<Msg>, m: Model, x: session.CellClip, left:
         })
         done = next
     }
-    if m.launch.dot is .None && m.level_point(c) is .Some(k) {
-        let (px, py) = ((c.line[k].at * rate - left) * zoom, level_y(c.line[k].level, WINDOW_H))
-        block(mut v, std.f64.round(px) - 6.0, std.f64.round(py) - 6.0, 12.0, 12.0, rgb(OUTLINE))
-    }
-    for (px, py) in places { grip(mut v, std.f64.round(px - DOT_SIZE / 2.0), std.f64.round(py - DOT_SIZE / 2.0), DOT_SIZE) }
     level_keys(mut v, m, c, "line", px(WINDOW_W), px(WINDOW_H))
 }
 
