@@ -60,7 +60,7 @@ pub const EKEYS: u32 = catalog.EKEYS
 /// A piano with pedals, a lid and a soundboard, 24 voices.
 pub const PIANOFORTE: u32 = catalog.PIANOFORTE
 /// Every kind of instrument.
-pub const KINDS: [u32; 29] = catalog.INSTRUMENTS
+pub const KINDS: [u32; 30] = catalog.INSTRUMENTS
 
 /// Those that work out tables when they are made, which takes longer than a block of sound.
 pub const SLOW_KINDS: [u32; 5] = [SAMPLER, GRANULAR, SAMPLED, ADDITIVE, PHASEBEND]
