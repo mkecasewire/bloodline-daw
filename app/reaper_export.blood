@@ -97,7 +97,7 @@ priv fn plays_notes(t: session.Track) -> bool { t.instrument is .Some(d) && d.on
 // Whether a track comes as audio beside what is on it.
 priv fn Model.renders_for_reaper(m: Model, t: session.Track) -> bool {
     t.kind == session.TRACK && !t.plays_outside() && (m.reaper_save.instruments && plays_notes(t) || m.reaper_save.effects && effects_on(t))
-        && m.song.project().clips.view_of().any({ c => c.track == t.id })
+        && m.song.part_end(.Track { id: t.id }) > 0.0
 }
 
 /// What a REAPER project cannot take along, one line for each track or kind of thing.

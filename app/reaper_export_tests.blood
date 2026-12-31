@@ -223,3 +223,19 @@ test "the panel lists what stays behind, starts and stops" {
     empty.m.on_reaper_save(.Open)
     assert empty.m.menu is .None && !empty.m.notice.is_empty()
 }
+
+test "REAPER renders an instrument layer that plays only the source track's notes" {
+    let m = Model.new(1280.0, 800.0)
+    let keys = m.song.add_track("Keys") ?? 0
+    assert m.song.set_instrument(keys, catalog.SYNTH).is_some()
+    assert m.song.add_note_clip(keys, "Source", 0.0, 4.0, [.{ start: 0.0, length: 1.0, pitch: 60, velocity: 1.0 }]).is_some()
+    let layer = m.song.add_layer(keys, "Instrument 2") ?? 0
+    assert layer != 0 && m.song.set_instrument(layer, catalog.SYNTH).is_some()
+    let (plan, _) = saved(mut m)
+    assert plan.contains("Media/01 Keys rendered.wav") && plan.contains("Media/02 Instrument 2 rendered.wav")
+    let none: [f64; 0] = []
+    assert m.reaper_save_rendered(0, 2.0)
+    assert m.reaper_save_input(1, mut none[..]) > 0 && m.reaper_save_rendered(1, 2.0)
+    let set = reaper.read(std.bytes.of_str(m.reaper_save_text()))?
+    assert set.tracks.view_of().any({ t => t.name == "Instrument 2" && !t.mute && t.clips.len() == 1 && t.clips[0].dur == 2.0 })
+}
