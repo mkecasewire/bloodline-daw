@@ -17,7 +17,7 @@ priv const SHEET_TUNINGS: [str; 5] = ["Guitar 6", "Drop D", "Guitar 7", "Bass 4"
 
 priv fn sheet_part(m: Model, id: u32) -> session.SheetPart {
     for p in m.song.project().sheet_choices().parts { if p.track == id { return p.clone() } }
-    let drums = m.song.track(id) is .Some(t) && t.instrument is .Some(d) && catalog.is_drums(d.kind)
+    let drums = m.prints_drums(id)
     session.SheetPart { track: id, staff: if drums { .Drums } else { .Notes }, open: score.tuning(0) }
 }
 
@@ -145,6 +145,7 @@ priv fn finish_sheet(m: Model, ids: [u32], scope: MidiScope, from: f64, mut buil
                 lines.push("${built.parts[i].name} could not fit ${std.text.join(names, ", ")} on the strings.")
             }
         }
+        if p.staff is .Drums { built.parts[i].drum_names = m.names_on_keys(ids[i]) }
         if sheet.singer == ids[i] { sheet_words(m.song.notepad(), mut built.parts[i], mut lines) }
     }
     if !sheet.chords { return }

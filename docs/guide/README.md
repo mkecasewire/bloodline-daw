@@ -147,6 +147,7 @@ A striped edge marks a missing recording.
 | Write a melody or a beat | [Writing notes](notes.md) |
 | Find the chords of a song, or write some without knowing theory | [Chords of the song](chords.md) |
 | Write the words of a song and sing them from the screen | [Lyrics](lyrics.md) |
+| Leave notes to yourself at a place in the song | [Notes to yourself](lyrics.md) |
 | Play with a computer keyboard or MIDI controller | [Play an instrument](playing.md) |
 | Pick a sound or load a sample | [Instruments](instruments.md) |
 | Play an SF2 or SFZ instrument | [SF2 and SFZ instruments](soundfonts.md) |
@@ -181,7 +182,7 @@ new issue of the public repository **mkecasewire/bloodline-daw** on GitHub, unde
 ## What does not work yet
 
 - Your songs live in this browser only. [Back them up](storage.md) to a file.
-- VST3 plugins need the [companion app](plugins.md). There is a download for Windows only. On a Mac or Linux you have to build it yourself. VST2 plugins do not run. An [Ableton import](ableton.md) can use the VST3 version of a VST2 plugin.
+- VST3 plugins need the [companion app](plugins.md), which you can download for Windows, Mac and Linux. VST2 plugins do not run. An [Ableton import](ableton.md) can use the VST3 version of a VST2 plugin.
 - How far a pitch bend goes on a VST3 plugin is set in the plugin itself.
 - A VST3 plugin can [listen to one track](plugins.md) only. In a prepared launcher cell the sidechain repeats with the cell.
 - For hardware MIDI synths, [record the return](instruments.md) before exporting.

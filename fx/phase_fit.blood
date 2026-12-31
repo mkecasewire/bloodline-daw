@@ -1,0 +1,182 @@
+/// Turns and delays the waves of one recording so that it adds up with another one of the same sound.
+///
+/// A delay finer than a frame, then none, one first-order or one second-order all-pass filter, then a sign. None of them changes how
+/// loud any frequency is. The whole frames of the delay come from a ring and the rest from a first-order all-pass
+/// filter (Thiran 1971), which is exact for low notes and needs no frames ahead, so the effect is never late by itself.
+///
+/// The filters are the trapezoidal ones of `smooth.blood`; their turns follow from the bilinear transform, and `phase_fit_turn`
+/// uses the same formula to look for the best settings.
+namespace fx
+
+priv const FIT_MOST_S: f64 = 0.01
+/// `Tap` counts in this many parts of a frame.
+priv const FIT_PARTS: f64 = 256.0
+/// A shorter wait than this many parts is none: the filter for it would ring at the very top.
+priv const FIT_LEAST: u64 = 4
+
+/// A place in the ring, and the filter for what is left of a frame.
+@derive(Copy)
+priv struct FitHead {
+    parts: u64 = 0
+    whole: u64 = 0
+    a: f64 = 0.0
+    x: [f64; 2]
+    y: [f64; 2]
+}
+
+@derive(Copy)
+priv struct FitSide {
+    one: f64 = 0.0
+    two: Svf64 = Svf64 {}
+}
+
+priv struct PhaseFit {
+    rate: f64
+    line_l: Vec<f64>
+    line_r: Vec<f64>
+    pos: u64 = 0
+    frame: u64 = 0
+    delay: Tap = Tap { now: 0, next: 0, want: 0 }
+    heads: [FitHead; 2]
+    fade: u64
+    /// How much of the first-order and of the second-order filter there is.
+    half: Glide = Glide {}
+    full: Glide = Glide {}
+    at: Glide = Glide { now: 120.0, target: 120.0 }
+    sharp: Glide = Glide { now: 0.7, target: 0.7 }
+    sign: Glide = Glide { now: 1.0, target: 1.0 }
+    mix: Glide = Glide {}
+    /// The first-order filter's coefficient; the second-order ones are in the sides.
+    g: f64 = 0.0
+    sides: [FitSide; 2]
+}
+
+priv fn new_phase_fit(rate: f64) -> PhaseFit {
+    let size = pow2_ring_cap(frames_in(FIT_MOST_S, rate) + 4)
+    PhaseFit {
+        rate, line_l: Vec.filled(size, 0.0), line_r: Vec.filled(size, 0.0)
+        heads: [FitHead { x: [0.0; 2], y: [0.0; 2] }; 2], fade: frames_in(TAP_FADE_S, rate), sides: [FitSide {}; 2]
+    }
+}
+
+priv fn phase_fit_tune(mut u: PhaseFit) {
+    let g = std.f64.tan(PI_F64 * std.num.min(u.at.now, 0.48 * u.rate) / u.rate)
+    u.g = g / (1.0 + g)
+    // `svf64_tune` allows no Q below 0.5, so the filter is set here.
+    let k = 1.0 / u.sharp.now
+    let a1 = 1.0 / (1.0 + g * (g + k))
+    for s in mut u.sides {
+        s.two.k = k
+        s.two.a1 = a1
+        s.two.a2 = g * a1
+        s.two.a3 = g * g * a1
+    }
+}
+
+/// A head that waits this many parts of a frame, as if the last sound had always been there.
+priv fn PhaseFit.head(u: PhaseFit, parts: u64) -> FitHead {
+    if parts < FIT_LEAST { return FitHead { x: [0.0; 2], y: [0.0; 2] } }
+    let frames = parts.to_f64() / FIT_PARTS
+    // The filter takes between half a frame and one and a half, or less where nothing else is left.
+    let whole = if frames < 0.5 { 0 } else { std.f64.floor(frames - 0.5).to_u64() }
+    let rest = frames - whole.to_f64()
+    let size = u.line_l.len()
+    let before = back(u.pos, whole + 1, size)
+    let last = [u.line_l[before], u.line_r[before]]
+    FitHead { parts, whole, a: (1.0 - rest) / (1.0 + rest), x: last, y: last }
+}
+
+priv fn phase_fit_set(mut u: PhaseFit, index: u64, value: f64, snap: bool) {
+    let n: u64 = if snap { 0 } else { frames_in(GLIDE_S, u.rate) }
+    match index {
+        catalog.FIT_FLIP => glide_to(mut u.sign, if value == 0.0 { 1.0 } else { -1.0 }, n)
+        catalog.FIT_DELAY => {
+            let parts = std.f64.round(value / 1000.0 * u.rate * FIT_PARTS).to_u64()
+            tap_to(mut u.delay, if parts < FIT_LEAST { 0 } else { parts }, snap)
+            if snap { u.heads[0] = u.head(u.delay.now) }
+        }
+        catalog.FIT_TURN => {
+            glide_to(mut u.half, if value == catalog.FIT_HALF { 1.0 } else { 0.0 }, n)
+            glide_to(mut u.full, if value == catalog.FIT_FULL { 1.0 } else { 0.0 }, n)
+        }
+        catalog.FIT_AT => exp_glide_to(mut u.at, value, n)
+        catalog.FIT_SHARP => exp_glide_to(mut u.sharp, value, n)
+        _ => glide_to(mut u.mix, value / 100.0, n)
+    }
+    if snap { phase_fit_tune(mut u) }
+}
+
+priv fn phase_fit_reset(mut u: PhaseFit) {
+    std.slice.fill(mut u.line_l, 0.0)
+    std.slice.fill(mut u.line_r, 0.0)
+    u.pos = 0
+    u.frame = 0
+    tap_to(mut u.delay, u.delay.want, true)
+    u.heads[0] = u.head(u.delay.now)
+    for g in [0u64, 1] { u.sides[g].one = 0.0; svf64_reset(mut u.sides[g].two) }
+    glide_to(mut u.half, u.half.target, 0)
+    glide_to(mut u.full, u.full.target, 0)
+    exp_glide_to(mut u.at, u.at.target, 0)
+    exp_glide_to(mut u.sharp, u.sharp.target, 0)
+    glide_to(mut u.sign, u.sign.target, 0)
+    glide_to(mut u.mix, u.mix.target, 0)
+    phase_fit_tune(mut u)
+}
+
+@inline
+priv fn fit_read(mut h: FitHead, line: [f64], pos: u64, side: u64) -> f64 {
+    let x = line[back(pos, h.whole, line.len())]
+    if h.parts == 0 { return x }
+    let y = settle_f64(h.a * (x - h.y[side]) + h.x[side])
+    h.x[side] = x
+    h.y[side] = y
+    y
+}
+
+priv fn phase_fit_process(mut u: PhaseFit, mut left: [f32], mut right: [f32]) {
+    let size = u.line_l.len()
+    for i in 0..left.len() {
+        if u.at.left > 0 || u.sharp.left > 0 {
+            let _ = exp_glide_next(mut u.at)
+            let _ = exp_glide_next(mut u.sharp)
+            phase_fit_tune(mut u)
+        }
+        let half = glide_next(mut u.half)
+        let full = glide_next(mut u.full)
+        let sign = glide_next(mut u.sign)
+        let mix = glide_next(mut u.mix).to_f32()
+        if u.delay.left == 0 && u.delay.want != u.delay.now { u.heads[1] = u.head(u.delay.want) }
+        let blend = tap_blend(mut u.delay, u.fade).to_f64()
+        let moving = u.delay.left > 0
+        u.line_l[u.pos] = within(left[i], LOUDEST).to_f64()
+        u.line_r[u.pos] = within(right[i], LOUDEST).to_f64()
+        let wet = [0.0f64, 0.0]
+        for side in 0..2u64 {
+            let x = if side == 0 { fit_read(mut u.heads[0], u.line_l, u.pos, 0) } else { fit_read(mut u.heads[0], u.line_r, u.pos, 1) }
+            if moving {
+                let next = if side == 0 { fit_read(mut u.heads[1], u.line_l, u.pos, 0) } else { fit_read(mut u.heads[1], u.line_r, u.pos, 1) }
+                x += blend * (next - x)
+            }
+            // Twice the low part less the sound is a first-order all-pass filter.
+            let v = (x - u.sides[side].one) * u.g
+            let low = v + u.sides[side].one
+            u.sides[side].one = low + v
+            let (lp, bp, hp) = svf64_step(mut u.sides[side].two, x)
+            wet[side] = sign * (x * (1.0 - half - full) + half * (2.0 * low - x) + full * (lp - bp + hp))
+        }
+        left[i] = mixed(left[i], wet[0].to_f32(), mix)
+        right[i] = mixed(right[i], wet[1].to_f32(), mix)
+        if moving {
+            tap_advance(mut u.delay)
+            if u.delay.left == 0 { u.heads[0] = u.heads[1] }
+        }
+        u.pos = if u.pos + 1 == size { 0 } else { u.pos + 1 }
+        u.frame += 1
+        if u.frame % 64 == 0 {
+            for side in 0..2u64 {
+                u.sides[side].one = settle_f64(u.sides[side].one)
+                svf64_flush(mut u.sides[side].two)
+            }
+        }
+    }
+}

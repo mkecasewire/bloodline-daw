@@ -3,7 +3,7 @@ namespace app;
 
 priv const MODULATION: u8 = 1
 priv const PEDAL: u8 = 64
-// How far the wheel bends in a song, in semitones, and in a file that does not say.
+// How far the wheel bends in a file that does not say, in semitones.
 priv const BEND_RANGE: f64 = 2.0
 
 // Whether nothing is lost when a controller is not mentioned: 6, 38, 100 and 101 only set how far bends go.
@@ -48,6 +48,8 @@ fn bend_moves(t: midi.Track, range: f64) -> Vec<session.Point> {
             k += 1
             if c.number == 101 { high = c.value }
             if c.number == 100 { low = c.value }
+            // Of a maker's own parameters.
+            if c.number == 98 || c.number == 99 { high = 127 }
             if high != 0 || low != 0 { continue }
             if c.number == 6 { whole = c.value.to_f64() }
             if c.number == 38 { cents = c.value.to_f64() }
@@ -58,11 +60,28 @@ fn bend_moves(t: midi.Track, range: f64) -> Vec<session.Point> {
     out
 }
 
-priv fn has_wide_bends(t: midi.Track) -> bool { bend_moves(t, BEND_RANGE).any({ x => x.value.abs() > BEND_RANGE + 0.001 }) }
+// How far the wheel of a new track goes for a part: the furthest that the file says, in whole semitones that a track can have.
+fn bend_reach(t: midi.Track) -> u32 {
+    let (high, low) = (127u8, 127u8)
+    let (whole, cents) = (0.0f64, 0.0f64)
+    let furthest: Option<f64> = .None
+    for c in t.controls {
+        if c.number == 101 { high = c.value }
+        if c.number == 100 { low = c.value }
+        if c.number == 98 || c.number == 99 { high = 127 }
+        if high != 0 || low != 0 || (c.number != 6 && c.number != 38) { continue }
+        if c.number == 6 { whole = c.value.to_f64() } else { cents = c.value.to_f64() }
+        furthest = .Some(std.f64.max(furthest ?? 0.0, whole + cents / 100.0))
+    }
+    std.f64.clamp(std.f64.ceil(furthest ?? BEND_RANGE), 1.0, session.MAX_BEND_RANGE.to_f64()).to_u32()
+}
 
-// The curves of a part for a clip that starts at beat `shift` of the file.
-priv fn read_wheels(t: midi.Track, shift: f64) -> session.Wheels {
-    let bend = [session.Point { beat: x.beat - shift, value: std.f64.clamp(x.value / BEND_RANGE, -1.0, 1.0) }
+// Whether a file bends further than any track can.
+priv fn has_wide_bends(t: midi.Track) -> bool { bend_moves(t, BEND_RANGE).any({ x => x.value.abs() > session.MAX_BEND_RANGE.to_f64() + 0.001 }) }
+
+// The curves of a part for a clip that starts at beat `shift` of the file, on a track whose wheel bends by `range`.
+priv fn read_wheels(t: midi.Track, shift: f64, range: u32) -> session.Wheels {
+    let bend = [session.Point { beat: x.beat - shift, value: std.f64.clamp(x.value / range.to_f64(), -1.0, 1.0) }
                 for x in bend_moves(t, BEND_RANGE) if x.beat - shift <= session.MAX_BEATS]
     let modulation = [session.Point { beat: c.beat - shift, value: c.value.to_f64() / 127.0 }
                       for c in t.controls if c.number == MODULATION && c.beat - shift <= session.MAX_BEATS]
@@ -71,6 +90,7 @@ priv fn read_wheels(t: midi.Track, shift: f64) -> session.Wheels {
 }
 
 // Adds the messages that make the wheels follow the clips of one track, with beat `from` of the song as the file's start.
+// They begin with how far the pitch wheel bends, unless it never moves and that is as usual.
 priv fn write_wheels(s: session.Session, move clips: Vec<session.Clip>, from: f64, mut t: midi.Track) {
     clips.sort_by { a, b => a.start.cmp(b.start) }
     let bend: u16 = 8192
@@ -97,6 +117,11 @@ priv fn write_wheels(s: session.Session, move clips: Vec<session.Clip>, from: f6
             t.pressures.push(midi.Pressure { beat: std.f64.max(0.0, x.beat - from), value })
         }
     }
+    let range = if clips.is_empty() { session.BEND_RANGE } else { s.bend_range(clips[0].track) }
+    if t.bends.is_empty() && range == session.BEND_RANGE { return }
+    let all = chosen_parameter(0, range.to_u8())
+    all.append_move(std.mem.replace(mut t.controls, []))
+    t.controls = move all
 }
 
 // A curve as positions close enough together to sound smooth. A clip without one brings the wheel back to rest.

@@ -219,10 +219,12 @@ pub fn preset_count(kind: u32) -> u32 {
         VOWEL => VOWEL_SOUNDS.len().to_u32()
         AROUND => AROUND_SOUNDS.len().to_u32()
         STRIP => CHANNEL_STRIP_SOUNDS.len().to_u32()
+        AMPCAP => AMP_CAPTURE_SOUNDS.len().to_u32()
         VOLUME_SHAPE => VSHAPE_SOUNDS.len().to_u32()
         BODY => BODY_SOUNDS.len().to_u32()
         LEVELLER => STEADY_LEVEL_SOUNDS.len().to_u32()
         TAPS => TAPS_SOUNDS
+        PHASEFIT => PHASE_FIT_SOUNDS.len().to_u32()
         DOUBLER => DOUBLER_SOUNDS.len().to_u32()
         MAKE_ROOM => MAKE_ROOM_SOUNDS.len().to_u32()
         CLIPPER => CLIPPER_SOUNDS.len().to_u32()
@@ -358,12 +360,20 @@ pub fn first_preset(kind: u32, index: u32) -> Option<Preset> {
         let p = AROUND_SOUNDS[i]
         return .Some(Preset { name: p.name.clone(), values: p.values[0..p.values.len()].to_vec() })
     }
+    if kind == AMPCAP {
+        let p = AMP_CAPTURE_SOUNDS[i]
+        return .Some(Preset { name: p.name.clone(), values: p.values[0..p.values.len()].to_vec() })
+    }
     if kind == VOWEL {
         let p = VOWEL_SOUNDS[i]
         return .Some(Preset { name: p.name.clone(), values: p.values[0..p.values.len()].to_vec() })
     }
     if kind == SOFTEN {
         let p = SOFTEN_SOUNDS[i]
+        return .Some(Preset { name: p.name.clone(), values: p.values[0..p.values.len()].to_vec() })
+    }
+    if kind == PHASEFIT {
+        let p = PHASE_FIT_SOUNDS[i]
         return .Some(Preset { name: p.name.clone(), values: p.values[0..p.values.len()].to_vec() })
     }
     if kind == BODY {
