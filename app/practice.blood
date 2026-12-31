@@ -18,6 +18,8 @@ pub enum PracticeAction {
     SoloTrack { id: u32 }
     LowerVoice
     ToggleLoop
+    /// Goes on in the list of tracks, or back.
+    Turn { down: bool }
 }
 
 /// Temporary practice session state. Closing always restores the saved song settings.
@@ -35,10 +37,15 @@ pub struct Practice {
     pub orig_bpm: f64 = 120.0
     pub gains: Vec<(u32, f64)> = []
     pub status: str = ""
+    /// Tracks scrolled past at the top of the list.
+    pub top: u64 = 0
 }
 
 priv const PRACTICE_MIN_PCT: u32 = 50
 priv const PRACTICE_MAX_PCT: u32 = 100
+/// Tracks that the list shows at once, and the height of each.
+priv const PRACTICE_ROWS: u64 = 6
+priv const PRACTICE_ROW_H: f64 = 34.0
 
 /// Computes the playback speed percentage after `completed_rounds` loop passes.
 pub fn next_practice_speed(from: u32, to: u32, step: u32, rounds_per_step: u32, completed_rounds: u32, ramp: bool) -> u32 {
@@ -52,11 +59,34 @@ pub fn next_practice_speed(from: u32, to: u32, step: u32, rounds_per_step: u32, 
 priv fn apply_practice_speed(mut m: Model) {
     if !m.practice.open || !m.practice.steady_ok { return }
     let target = m.practice.orig_bpm * m.practice.current_speed.to_f64() / 100.0
+    let (was, beat) = (m.bpm().start(), m.playhead())
     if !m.song.follow_bpm(target) {
         m.practice.status = "This tempo could not be applied to every clip."
     } else {
         m.practice.status = ""
     }
+    // The engine counts in seconds, which are other beats now.
+    if m.clock.playing && m.bpm().start() != was { practise_on(mut m, beat) }
+}
+
+// Goes on playing at a beat, or where the loop begins if that is outside it.
+priv fn practise_on(mut m: Model, beat: f64) {
+    let p = m.song.project()
+    let at = if p.loop_on && (beat < p.loop_start || beat >= p.loop_end) { p.loop_start } else { beat }
+    m.practice.last_beat = -1.0
+    play(mut m, session.beats_to_seconds(at, m.bpm()))
+}
+
+// The gain of a track before it was made quiet, and whether it is quiet now.
+priv fn quiet_state(m: Model, t: session.Track) -> (f64, bool) {
+    let base = if m.practice.gains.find_index({ s => s.0 == t.id }) is .Some(i) { m.practice.gains[i].1 } else { t.gain }
+    (base, t.gain < base * 0.75)
+}
+
+/// Scrolls the list of tracks.
+pub fn Model.scroll_practice(mut m: Model, rows: i64) {
+    m.practice.top = std.num.min(scrolled(m.practice.top, rows), std.u64.saturating_sub(m.song.project().tracks.len(), PRACTICE_ROWS))
+    m.stale = true
 }
 
 priv fn find_single_stereo_clip(m: Model) -> Option<u32> {
@@ -89,6 +119,7 @@ pub fn open_practice(mut m: Model) {
     m.practice.to_speed = to
     m.practice.current_speed = from
     m.practice.completed_rounds = 0
+    m.practice.top = 0
     m.practice.last_beat = -1.0
     m.practice.steady_ok = steady
     m.practice.orig_bpm = orig_bpm
@@ -98,10 +129,41 @@ pub fn open_practice(mut m: Model) {
         let _ = m.song.set_loop(rng.from, rng.to)
         let _ = m.song.set_loop_on(true)
     }
+    // Recordings slow down with the notes, at their own pitch. Closing takes this back too.
+    if steady {
+        let own = [c.clone() for c in m.song.project().clips if (c.tempo == 0.0 || c.stretch_mode == session.STRETCH_TAPE) && m.song.sample(c.sample).is_some()]
+        // A frozen track plays live at another tempo anyway, and refuses changes to its clips.
+        let _ = m.song.unfreeze([c.track for c in own])
+        for c in own {
+            if c.tempo == 0.0 { let _ = m.song.set_clip_tempo(c.id, orig_bpm) }
+            // Tape goes lower as it goes slower, so the clip is stretched instead, at the pitch that Tape gives it now.
+            if c.stretch_mode == session.STRETCH_TAPE {
+                let _ = m.song.set_clip_pitch(c.id, tape_pitch(c.tempo, orig_bpm))
+                let _ = m.song.set_clip_mode(c.id, session.STRETCH_FULL)
+            }
+        }
+        let cells = [(c.row, c.track, x.tempo) for c in m.song.project().cells if c.clip is .Some(x) && x.tempo != 0.0
+            && x.stretch_mode == session.STRETCH_TAPE && m.song.sample(x.sample).is_some() && follows_song(m, c.row)]
+        for (row, track, tempo) in cells {
+            let _ = m.song.set_cell_pitch(row, track, tape_pitch(tempo, orig_bpm))
+            let _ = m.song.set_cell_mode(row, track, session.STRETCH_FULL)
+        }
+    }
     apply_practice_speed(mut m)
+    // Outside the loop, practice would only begin once the song gets there.
+    if m.clock.playing && m.song.project().loop_on {
+        let beat = m.playhead()
+        if beat < m.song.project().loop_start || beat >= m.song.project().loop_end { practise_on(mut m, beat) }
+    }
     m.menu = .Practice
     m.stale = true
 }
+
+// Whether a row of the launcher has no tempo of its own.
+priv fn follows_song(m: Model, row: u32) -> bool { !m.song.project().rows.view_of().any({ r => r.id == row && r.tempo != 0.0 }) }
+
+// How many semitones higher Tape plays audio of `tempo` in a song of `bpm`. Audio without a tempo keeps its pitch.
+priv fn tape_pitch(tempo: f64, bpm: f64) -> f64 { if tempo == 0.0 { 0.0 } else { std.f64.log2(bpm / tempo) * 12.0 } }
 
 /// Closes the practice panel and restores the exact original tempo, loop and track settings.
 pub fn close_practice(mut m: Model) {
@@ -193,10 +255,8 @@ pub fn on_practice(mut m: Model, action: PracticeAction) {
         }
         .QuietTrack { id } => {
             if m.song.track(id) is .Some(t) {
-                let base = if m.practice.gains.find_index({ s => s.0 == id }) is .Some(i) {
-                    m.practice.gains[i].1
-                } else { t.gain }
-                let next = if t.gain < base * 0.75 { base } else { base * 0.35 }
+                let (base, quiet) = quiet_state(m, t)
+                let next = if quiet { base } else { base * 0.35 }
                 let _ = m.song.set_track_gain(id, next)
                 m.stale = true
             }
@@ -213,6 +273,7 @@ pub fn on_practice(mut m: Model, action: PracticeAction) {
                 m.stale = true
             }
         }
+        .Turn { down } => m.scroll_practice(if down { PRACTICE_ROWS.to_i64() } else { -PRACTICE_ROWS.to_i64() })
         .LowerVoice => {
             if find_single_stereo_clip(m) is .Some(cid) {
                 close_practice(mut m)
@@ -230,11 +291,15 @@ pub fn on_practice(mut m: Model, action: PracticeAction) {
 pub fn tick_practice(mut m: Model) {
     if !m.practice.open { return }
     if !m.song.practising() || m.menu != .Practice { close_practice(mut m); return }
-    if !m.clock.playing || !m.song.project().loop_on { return }
+    // Playing again from an earlier place is not a round.
+    if !m.clock.playing || !m.song.project().loop_on { m.practice.last_beat = -1.0; return }
     let now_beat = m.playhead()
     let prev = m.practice.last_beat
+    let half = (m.song.project().loop_end - m.song.project().loop_start) / 2.0
+    // After a new round begins, a late report can put the playhead back before the end of the loop for a moment.
+    if prev >= 0.0 && now_beat > prev + half { return }
     m.practice.last_beat = now_beat
-    if prev < 0.0 || now_beat >= prev - 0.01 { return }
+    if prev < 0.0 || now_beat >= prev - half { return }
     m.practice.completed_rounds += 1
     let next = next_practice_speed(
         m.practice.from_speed, m.practice.to_speed, m.practice.step_pct,
@@ -243,6 +308,8 @@ pub fn tick_practice(mut m: Model) {
     if next != m.practice.current_speed {
         m.practice.current_speed = next
         apply_practice_speed(mut m)
+        // The new speed starts the song again and forgets the place, but the round goes on.
+        m.practice.last_beat = now_beat
     }
     m.stale = true
 }
@@ -256,10 +323,12 @@ priv fn practice_label(mut v: ui.View<Msg>, key: str, text: str, width: f32, fac
 pub fn practice_panel(mut v: ui.View<Msg>, m: Model) {
     let pr = m.practice
     let p = m.song.project()
-    let rows = std.num.min(p.tracks.len(), 6)
+    let count = p.tracks.len()
+    let rows = std.num.min(count, PRACTICE_ROWS)
+    let top = std.num.min(pr.top, count - rows)
     let has_stereo = find_single_stereo_clip(m).is_some()
     let w = std.f64.clamp(m.w - 24.0, 480.0, 580.0)
-    let h = 266.0 + rows.to_f64() * 28.0 + (if has_stereo { 32.0 } else { 0.0 })
+    let h = 228.0 + rows.to_f64() * PRACTICE_ROW_H + (if count > rows { 34.0 } else { 0.0 }) + (if has_stereo { 34.0 } else { 0.0 }) + (if pr.status.is_empty() { 0.0 } else { 23.0 })
     panel(mut v, m, (m.w - w) / 2.0, (m.h - h) / 2.0, w, h) { mut v =>
         v.col("practice", ui.Box { h: .Fill, pad: ui.Insets.all(14.0), gap: 8.0 }) { mut v =>
             v.row("title", ui.Box { h: px(24.0), justify: .SpaceBetween, align: .Center }) { mut v =>
@@ -296,14 +365,20 @@ pub fn practice_panel(mut v: ui.View<Msg>, m: Model) {
                 practice_label(mut v, "val_rounds", "${pr.rounds_per_step}", 26.0, 0, TEXT)
                 button(mut v, "rounds_up", "+", .Plain, 24.0, 24.0, false, Msg.Practice { action: .SetRounds { n: pr.rounds_per_step + 1 } })
             }
-            for i in 0..rows {
+            for i in top..top + rows {
                 let t = p.tracks[i]
                 v.row_ix(i, ui.Box { h: px(26.0), gap: 6.0, align: .Center }) { mut v =>
-                    practice_label(mut v, "name", t.name.clone(), 200.0, 0, TEXT)
-                    v.space()
-                    button(mut v, "quiet", "Quiet", .Plain, 54.0, 22.0, false, Msg.Practice { action: .QuietTrack { id: t.id } })
+                    practice_label(mut v, "name", t.name.clone(), (w - 208.0).to_f32(), 0, TEXT)
+                    button(mut v, "quiet", "Quiet", if quiet_state(m, t).1 { .On } else { .Plain }, 54.0, 22.0, false, Msg.Practice { action: .QuietTrack { id: t.id } })
                     button(mut v, "mute", "Mute", if t.mute { .On } else { .Plain }, 54.0, 22.0, false, Msg.Practice { action: .MuteTrack { id: t.id } })
                     button(mut v, "solo", "Solo", if t.solo { .On } else { .Plain }, 54.0, 22.0, false, Msg.Practice { action: .SoloTrack { id: t.id } })
+                }
+            }
+            if count > rows {
+                v.row("turn", ui.Box { h: px(26.0), gap: 6.0, align: .Center }) { mut v =>
+                    button(mut v, "earlier", "Earlier tracks", if top > 0 { .Plain } else { .Off }, 96.0, 24.0, false, Msg.Practice { action: .Turn { down: false } })
+                    button(mut v, "later", "Later tracks", if top + rows < count { .Plain } else { .Off }, 96.0, 24.0, false, Msg.Practice { action: .Turn { down: true } })
+                    practice_label(mut v, "shown", "Tracks ${top + 1} to ${top + rows} of $count", 180.0, 0, DIM_TEXT)
                 }
             }
             if has_stereo {

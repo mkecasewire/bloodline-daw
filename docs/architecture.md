@@ -21,12 +21,16 @@ Two WebAssembly modules, both Blood, both with zero host imports. JavaScript is 
 | `fx/`, `glitch/`, `dyneq/`, `amp/`, `multiband/`, `vocoder/` | pure Blood packages | effects, including beat-based processing, dynamic EQ, guitar and bass amps, multiband compression and a vocoder |
 | `multisample/` | pure Blood package | reads SF2, SFZ, Decent Sampler and MPC instruments into zones, and says which zones a key plays |
 | `synth/`, `organ/`, `strings/` | pure Blood packages | instruments, including drawbar organ, electric piano, plucked or struck strings, winds and brass, and a chip |
+| `hydrogen/` | pure Blood package | reading a song or the `drumkit.xml` of a kit of Hydrogen into plain data, each combination of patterns once |
 | `bloodsynth/` | pure Blood package | the 90 calculated instruments of [Bloodsynth](https://github.com/LordEmonad/bloodsynth), one file for each group; `built` says which are there, and the app offers only those. Its `LICENSE` is copied into the site |
+| `drip/` | pure Blood package | [Drip Synth](https://github.com/jondot/dripsynth) and, in `classic.blood` and `six.blood`, the engine of Six operators; `NOTICE` has the credits. Its licences are copied into the site |
+| `sysex/` | pure Blood package | reads the voices of six-operator keyboards from `.syx` files |
 | `tracker/` | pure Blood package | reading MOD, S3M, XM and IT modules: plays them through once and gives notes, curves and samples |
 | `vital/` | pure Blood package | reading sounds made for Vital: settings, connections, and the waves of their tables |
 | `remix/` | pure Blood package | a new order for the slices of a loop |
 | `midi/` | pure Blood package | reading and writing MIDI files |
 | `guitarpro/` | pure Blood package | reading Guitar Pro files into the song of `midi/` |
+| `sysex/` | pure Blood package | reading voices of the DX7 from System Exclusive files |
 | `abc/` | pure Blood package | reading tunes in ABC notation into the song of `midi/`, with their chords and words |
 | `catalog/` | pure Blood package | the kinds of devices with their settings, ranges and sample slots |
 | `meter/` | pure Blood package | loudness, true peak, correlation and spectrum, in the engine |
@@ -39,7 +43,9 @@ Two WebAssembly modules, both Blood, both with zero host imports. JavaScript is 
 | `repair/` | Blood → `repair.wasm`, runs in a worker | "Clean up…" of a clip: noise, hum, clicks, pauses |
 | `phrases/` | pure Blood package, used by the app | chords, bass lines, arpeggios, melodies and drums as steps of a scale |
 | `sounds/` | pure Blood package | built-in drum sounds and loops: the list in the app, the audio in the engine |
+| `alike/` | Blood package, builds `alike.wasm` | what a sound is like in twenty numbers, and which others are nearest |
 | `loops/` | Blood package, used by `listen/` | parts of a recording that can repeat unheard, where its sound begins and its pitch |
+| `resynth/` | Blood package, used by `listen/` and `app/` | one note taken apart into its multiples over time, and the settings with which the Wavetable and Harmonics play them |
 | `wave/`, `harmony/`, `transcribe/`, `separate/`, `patterns/` | pure Blood packages, not connected yet | sample files, key and chords, audio to notes, splitting recordings, pattern ideas |
 | `beatbox/` | Blood package, used by `listen/` | the hits of beatboxing or taps, sorted into sounds, and their tempo |
 | `convolve/` | pure Blood package, used by `fx/` | preparation and playback of impulse responses |
@@ -68,7 +74,7 @@ Two WebAssembly modules, both Blood, both with zero host imports. JavaScript is 
 | `app/` | Blood package, builds `app.wasm` | everything on screen, input, waveform peaks |
 | `web/` | JavaScript | page, worklet, file decoding, storage |
 | `tools/` | Node scripts | build and dev server |
-| `companion/` | C++, a separate Windows program | running VST3 plugins for the page, see [the design](design/companion.md) |
+| `companion/` | C++, a separate Windows program | running VST3 plugins for the page, and CLAP plugins on Linux, see [the design](design/companion.md) |
 
 ## Rules
 
@@ -164,6 +170,8 @@ For `what = 0`, `index` names a track (`param` 0 volume or 1 pan) or the main tr
 `param` 2 is no automation but the delay of a track: one point at 0 with how many seconds later than the others it is heard,
 or earlier below 0, up to 1 either way. The header's count of lanes has them too, up to one for each track more.
 `param` 3 of a track, from 0 to 100, multiplies its volume, whatever lane or motion that has. The header counts these too, one at most for each track.
+`param` 4 of the main track has the chords of the song, for effects of role 3 below, and is there only if one has it. From each
+point on holds a whole number: a bit for each pitch class, C = 1, plus 4096 times the bass plus 65536, or 0 for no chord.
 For `what = 1`, `index` names a device row and `param` its catalog parameter. For `what = 2`, `index` names a send
 row in the original send order and `param` is 0 for level.
 For `what = 5`, `index` names a clip row and `param` is 0: a line that is multiplied with the clip, frame by frame, with
@@ -230,7 +238,12 @@ slope over the 10 ms before it. The formulas are in `catalog/motion.blood`, for 
 other motions than the one before. [The design](design/modulators.md) has the reasons.
 
 A device is an effect (`role` 0) or an instrument (1). An effect that follows the sound of track row `k` has role `2 + 2k`
-to take it before the effects of that track and `3 + 2k` after them. Only kinds with `catalog.takes_key` may. `owner` is a track index, or `track_count` for the main track.
+to take it before the effects of that track and `3 + 2k` after them. Only kinds with `catalog.takes_key` may.
+Kinds with `catalog.takes_notes` get notes instead: with role `2 + 2k` those of track row `k`, with role 3 the chords of the song. 1024 more says that the last notes go on
+until others come; otherwise the effect does what its settings say while no note is held. One in branch `b`
+of a Split has `65536 b` added to its role, with `b` from 1 to 4. The whole number below 0 says that no one may hear track `k`
+itself, as in an export without tracks marked **Listen first**: **Listen to sidechain** then does nothing. Devices in a branch stand directly behind their Split (kind 55), branch by
+branch, and can be neither a Split nor an instrument. `owner` is a track index, or `track_count` for the main track.
 Devices are sorted by owner, the instrument first, then in chain order; one that is switched off is left out. Settings
 and sample ids follow in device order. Their number and ranges come from `catalog/`. Up to 512 devices, 16 effects in a
 chain, and one instrument on an ordinary track. In a whole plan the settings of an SF2 or SFZ instrument (110) are followed
@@ -289,8 +302,9 @@ Songs from before have 4 settings, or 13 with eight sliders; the count is what t
 - `Takes.first` says where the first round begins, and is missing in songs from before version 83. `Clip.only` is the part of its recording that a
   clip can show after `keep_takes`; kept notes get a list of their own instead.
 - Deleting takes: `take_cut` says which parts of the recording stay, `web/takes-worker.js` writes them one after the other through the clip tools, and
-  `drop_takes` moves the clips there. The old recording stays while the history uses it.
-- Saved files have version 110, and versions 1 to 105 still open. The number must rise with every new stored field, because
+  `drop_takes` moves the clips there. The old recording stays while the history uses it. On tracks edited together `takes_together` names a clip of
+  each recording. The worker makes one after the other, and `drop_takes_together` moves all clips after the last, as one undo step.
+- Saved files have version 127, and versions 1 to 126 still open. The number must rise with every new stored field, because
   unknown fields are skipped without an error. A file may have 112 MiB, and an import whose waveform would not fit is refused.
 - Version 50 has more settings for Synth, FM and Wavetable, at the end and at rest. `fill_instrument` adds them to older songs and saved sounds.
 - Since version 83 a cell can have `launch` settings for mode, timing and legato. Follow action 8 plays again and 9 through 72 jump to rows 1 through 64.
@@ -353,6 +367,8 @@ Songs from before have 4 settings, or 13 with eight sliders; the count is what t
   all before that, they repeat there too, from each change to the next (`macro_cycles`).
   Plugins and hardware synths repeat in the same way (`round_lanes`); a freeze, and what a lane does to notes and layers, gets lanes
   with an end (`macro_end`, `live_end`).
+- The choices for printed notes (`session/sheet.blood`, since version 125) are the staff and strings of each track, the track with the
+  lyrics, chord names and the paper. `finish` forgets those of a deleted track, and the usual ones are not in the file.
 - The crossfader (`session/crossfader.blood`, since version 68) is a control of the main track, `crossfader()`, from 0 for A to 1 for B, so
   lanes, writing, macros and undo treat it like a volume. It has no motions. `Track.side` says where a track belongs, `Project.crossfader`
   where the fader is and its curve. The outermost group with a side has the say over all in it (`side_of_group`), so nothing
@@ -369,6 +385,21 @@ Songs from before have 4 settings, or 13 with eight sliders; the count is what t
   with what they move when it is copied, moved or deleted. A project holds up to 512.
 - `follow_choices` lists the tracks a motion can follow, without those that would send sound round in a circle. A motion ends
   with the track it follows. `can_start_with_notes` says whether a setting can move from the start of each note.
+
+**Branches of a Split** (version 120). `Project` and `Track` keep one flat list of effects. A Split is an effect like others, and what
+is in its branches follows directly behind it, sorted by `Device.branch` (1 to 4, 0 outside). So automation, macros, motions, keys
+and copies find these devices as they find all others, and each counts towards the 16 effects of a chain.
+
+- `session/split.blood` has the rules. `add_to_branch` and `move_to_branch` say which branch, `step_effect` goes a step up or down
+  through the branches, and every edit ends with `settle_branches`, which brings a chain back into order. An effect put between two
+  devices of a Split joins their branch. A Split, a plugin or an effect on notes goes behind them, and a file that has one inside is refused.
+- A Split that moves, is copied or is deleted takes its branches along. One that is **switched off takes them along too**: nothing
+  of it is heard and the plan leaves them out, because the effects of two branches in a row would sound like neither. `used_devices` is
+  the list of a chain without them. Devices in a branch that the Split does not use now stay in the song and are silent.
+- `engine/split.blood` runs the branches one after the other within `run_chain`, each on its own copy of the sound. `Fork` holds
+  back every branch until the latest, so the delay of a Split is that of its latest branch. The ranges of frequencies are the 24 dB
+  borders of `multiband/crossover.blood`. Their sum is flat, with the phase turned at the borders. A Split with nothing in it and
+  its levels at rest passes the sound on bit by bit. Overload (`engine/shed.blood`) never leaves out a Split.
 
 The saved kind numbers and parameter order are permanent. These devices use the existing device records
 without new project fields or a new plan version.
@@ -400,7 +431,9 @@ without new project fields or a new plan version.
 | 49 | Steady level | Goal, raise at most, lower at most, speed, pauses below, keep above, mix |
 | 51 | Around the head | Direction, height, distance, room, turn, in time, every, speed, for speakers, mix |
 | 50 | Channel strip | Low cut, gate, compressor, gains of the four bands, warmth, level, mix, a switch for each of the six parts, tone first, speed, frequencies of the four bands |
+| 52 | Drawn echoes | Pattern, grid, round again, mix, then the times, the levels, the places and the brightness of the 16 echoes |
 | 35 | Live tuning | Key, scale, speed, amount, leave alone, keep vibrato, formants, mix, then a switch for each note from C to B |
+| 55 | Split | Split by, branches, three borders, then volume, pan, mute and solo of each of the four branches |
 | 42 | Doubler | Copies, delay, spread, detune, width, wander, high cut, mix, low cut, uneven, speed |
 | 40 | Make room | Amount, threshold, attack, release, from, to, only the middle, listen, mix |
 | 106 | Organ | Nine drawbars, percussion, click, drive, rotor depth, speed, spin time, level |
@@ -411,6 +444,7 @@ without new project fields or a new plan version.
 | 115 | Winds and brass | Model, breath, tension, bore, brightness, breath noise, vibrato, vibrato delay, voices, level, attack, release, slur, velocity, wheel, vibrato speed, width |
 | 123 | Accordion | Register, beating, bellows, brightness, shake, per beat, hands open, bend down, wheel, key click, air, attack, release, velocity, level |
 | 124 | Bloodsynth | Sound (one of 90, saved by its number), tight, bright, warm, grit, punch, articulation, dynamics, round robin, level |
+| 126 | Six operators | The 145 numbers of a voice in the order and ranges of the published file format (21 for each operator, the sixth first, then pitch, algorithm, feedback, starts, vibrato and transpose), then level; see `catalog/six.blood` |
 | 112 | Bass line | Square wave, tune, cutoff, resonance, filter envelope, decay, accent, accent over, slide, drive, level, pressure |
 | 114 | Drum synth | Sixteen pads of twelve settings each: model, pitch, fall, decay, tone, noise, snap, drive, character, level, pan, choke group |
 | 118 | Acoustic drums | Played with, close, above, room, level, size, tuning, damping, distance, room length, variation, velocity, width, snare wires, snare buzz, hat opening, then tuning, length and level of kick, snare, toms, hat, ride and crashes |
@@ -646,9 +680,15 @@ its own with one strummed clip on Strings, and `web/grip-sound.js` plays it.
   a pause, and one without a beat is only a gap between verses.
 - `session/lyrics.blood` changes them, each time as one undo step. Timing a line takes the times of later lines that would lie before it.
   `ripple` moves them with the bars, and beats keep their place when the tempo changes. No plan holds them, and freezing ignores them.
+- `LyricLine.chords` (since version 123, absent when empty) holds at most 64 chords, each with the letter it stands before, counted in
+  characters, and a name of at most 24 bytes. They exist only where somebody dragged one on the sheet or opened ChordPro; any other line
+  takes its chords from `Project.chords` when the sheet is made. Changing the words of a line keeps them, at most at its end.
 - `session/lyrics_files.blood` reads LRC, SubRip and text, of at most 1 MiB in UTF-8, and writes them. Tags in a file stay text.
 - `app/lyrics.blood` has the panel, the lane, the lines over a chosen recording and the large view. `check_lyrics` keeps the panel
   in step with undo and with playback. The words are drawn as text everywhere and never become markup.
+- `app/song_sheet.blood` makes the rows of the sheet with words and chords, moves chords to another key or a capo, and writes and reads
+  ChordPro. Effect `340` opens it: `web/song-sheet.js` places the rows on pages and prints them. Key and capo are only arguments of
+  `app_song_sheet` and never change the song.
 
 ## Notes from another track in `session`
 
@@ -659,6 +699,12 @@ transposition. The follower gets what leaves the source's effects on notes, then
   Code that reads which notes a track plays must take them from there or from the plan, not from the clips of the track.
 - Chance must fall the same way in both, so the copied word of a pitch keeps the odds. Where one track of a set of layers needs its chances
   decided in the plan, because of a plugin, a hardware synth or effects on notes, all of them do.
+- `plugin_cells` lists the cells that a plugin on a layer gets this way, too, so its sound for a cell is made like that of a cell of its own.
+- MIDI and DAWproject files write what a layer plays on its own track (`app/midi.blood`, `app/dawproject.blood`). Sheet music writes the
+  source only and says so (`layers_not_written`).
+- A frozen layer plays live while there is something to play it with: `layers_at_hand` in `app` decides and `wake_for` has the plan do it.
+  One with a plugin keeps its frozen sound in the plan. If the plugin is the instrument, the companion plays the hand. If it is an effect,
+  the plan has the built-in instrument beside the frozen sound, without any effects.
 - `prune_layers` in `finish` clears links to tracks that are gone. Circles are refused by `set_layer`, and a file with one does not load.
 - A follower without a cell in a row of the launcher gets one in the plan, with an id from `LAYER_CELL` on. `layer_cells` names them for a cell that is
   launched by itself. They are not in the project.
@@ -698,6 +744,9 @@ transposition. The follower gets what leaves the source's effects on notes, then
   automation with the bars.
 - `session/part_order.blood`: `song_parts` lists the named parts and `order_parts` puts them in another order, as `ripple` moves time.
   Parts that stay side by side move as one piece. Everywhere else clips are cut at the border and get a fade of 10 ms. A video stays.
+- `session/fit_length.blood`: `fit_ways` proposes which bars play for a song of so many seconds, and `fit_length` moves them with the code of
+  `order_parts`, changes the tempo by at most 3% and lets the volume of the main track end at 0 where the song does. A song whose main track
+  ends so (`silent_from`) has exactly that length when the mix of the whole song is exported (`ends` in the settings).
 - `session/carry.blood` takes automation along when clips are moved, copied, pasted, repeated or deleted. A trim takes away what lies
   under the piece that it cuts off, and a split changes nothing. It takes the curve
   under them from the project before the edit, lays it over the lanes at the new place, and adds points at the edges only
@@ -822,6 +871,8 @@ bl_repeat(h, step: f64) -> bool                  has held keys strike every `ste
 bl_repeat_key(h, key: u32, velocity: f64, on: bool) -> bool   holds such a key or lets go of it; true if a hit of it has to end now
 bl_repeat_press(h, key: u32, pressure: f64) -> bool   how hard it is pressed, for its next hits
 bl_repeat_hits(h, frames: u32, mut out: [f64]) -> u32   what they do in the next frames, as rows of frame, key and velocity, 0 for an end; once before each `bl_render`
+bl_hand(h, index: u32) -> bool                   which of 16 sets of effects on notes `bl_note_effects`, `bl_note_key` and `bl_note_keys` work on; 0 is that of the played track
+bl_hand_waits(h) -> bool                         whether the effects of the chosen set may still make notes without another key, as an echo does
 bl_live_at(h, frame: u32, track: u32, key: u32, velocity: f64, on: bool) -> bool   `bl_live` from a frame of the next `bl_render` on, in order of time
 bl_outlet(h, number: u32, source: u32, place: u32, later: u32) -> bool   hands out the sound of a track, or of Main for 0, beside the mix: place 0 off, 1 before its level, 2 after it; `later` frames after it is heard
 bl_outlet_read(h, number: u32, mut left: [f32], mut right: [f32]) -> bool   what it gave in the last `bl_render`, of the same length; silence and false if it is off
@@ -832,6 +883,8 @@ bl_outside_give(h, device: u32, left: [f32], right: [f32]) -> bool   what came b
 bl_outside_take(h, device: u32, mut left: [f32], mut right: [f32]) -> f64   what left in the last render, and its place in the song, or -1
 bl_mixes_live(h) -> bool                        whether cells or live notes have taken the place of the stand-ins
 bl_click(h, level: f64, sound: u32, parts: u32, song: bool) -> bool   how the metronome sounds, from the next click on
+bl_second(h, what: u32, marks: [u32]) -> bool   opens a second output: 0 off, 1 the metronome and the tracks and cells with these ids, 2 Main with them; Main has none of them
+bl_second_read(h, mut left: [f32], mut right: [f32]) -> bool   what it had in the last `bl_render`, of the same length; silence and false if it is off
 bl_skip_late(h, on: bool) -> bool                whole plans from now on leave out effects whose delay is felt
 bl_latency(h) -> u32                             frames from timeline to output, for the newest plan
 bl_meters(h, mut out: [f32]) -> u32              peaks since the last call: master L, R, then L, R per plan track
@@ -905,6 +958,16 @@ Lanes and motions wait in the same way: volume, pan and sends move with the soun
 strip, a setting with the sound that has been through the effects before it, and the main volume with the sound that has been
 through everything (`lateness`, `Moment` in `engine/delays.blood`). Instruments take their lanes at once, because their
 notes begin on time. A level that a motion follows is not delayed. After a stop lanes stay where the song was heard last.
+Motions, and effects that go with the song's beat, go on from where they were, which is ahead of that by the delay.
+
+What an effect moves by itself (an LFO without tempo, the taps of Width, chance, the windows of a spectrum) counts its own frames
+from when its chain wakes. So that freezing a track with a late effect does not move that moment on other tracks, groups or Main:
+
+- Nothing wakes a chain before the place where playback began has reached it (`lead_in` in `engine/pool.blood`). What comes
+  sooner is only the lead-in of an effect that hears ahead, which a render does not have.
+- When playback begins in the middle of a song, chains that hear other tracks (groups, returns, Main, those with a key) wake exactly then.
+- Once nothing sounds any more after a stop, all effects that ran are reset, so each start from rest is like an export. A held cloud
+  or spectrum stays. A start while effects still ring goes on with them, and freezing during playback moves nothing back.
 
 The delay of a track is part of the same waiting: a later track gets a longer way to its outputs and returns, and for an
 earlier one all others do (`way` and `due` in `engine/delays.blood`). So it holds in exports, stems and frozen tracks too.
@@ -944,6 +1007,22 @@ the last key that was let go.
   instrument ends them.
 - Exports use an engine of their own, so they never hold a live note.
 
+A note also plays the effects that take the notes of its track, and for these it counts on tracks that are muted or have no
+instrument in the engine. The page sends the notes of synths outside the computer with `lead`, and those of the companion go to both.
+
+### Notes that play an effect
+
+`engine/leads.blood` writes down what a track plays when its notes leave the timeline: those of the song, of cells and by hand.
+They reach the effect when the sound of the same moment gets there, with the latency of the effects before it and the delays of
+both tracks, and split the block there. So they are on their exact frame with any block size, also round a loop. The notes come
+with the pitch that they have at their start, tuned as the song is, and with their strength; later bends do not count. `Device.play_keys` hands the effect up to 16
+keys, the newest last. Resonators tune the six newest and set their levels by the strength. Filter moves its cutoff by the
+newest, as far as that is from middle C. Pitch and harmony moves its voices to the two newest, at most two octaves from the sung note.
+
+In `session` the track is `Device.key`, as for a sidechain, so deleted tracks, copies and circles are treated the same, and
+`Device.played` (since version 108) says whether it is the chords instead and whether the last notes go on. Only ordinary tracks can
+be the source. A track that plays its frozen sound, or the sound of a plugin, keeps its notes in the plan if an effect needs them.
+
 When the speakers play a sound is asked only from `web/output-time.js`, never from `outputLatency` or
 `getOutputTimestamp` of the AudioContext: Firefox on Linux can freeze the page for good on that question while sound plays.
 
@@ -977,9 +1056,20 @@ The page sends the effects on notes of that track (`app_note_effects`) as `{ typ
 Its keys then go through `bl_note_key` and `bl_note_keys`, block by block, before they reach `bl_live` or the companion. `bl_note_effects`
 takes for each effect its kind, the number of settings and the settings, then the number of its lanes, and for each lane the
 setting, the number of points and a beat and a value for each. It keeps held keys while only settings change, and otherwise names those that have to end. `out` needs room for 2,048 numbers.
-Other tracks that play the notes of that track come as `{ type: 'layers', track, words }`, from `app_layers`: for each its id, lowest and highest
+Other tracks that play the notes of that track come as `{ type: 'layers', track, words, chains }`. `words` is from `app_layers`: for each its id, lowest and highest
 key, softest and loudest strength from 1 to 127, and the semitones to add. The worklet starts them in the same block, and `web/layers.js` remembers
-what each held key started. The page itself plays layers on hardware synths, and all layers of a hardware synth.
+what each held key started. `chains` has the layers with effects on notes of their own, from `app_layer_chain`: the track, the words of its
+effects and the layers behind them. `web/layer-chains.js` runs each through a hand of its own: `bl_hand` chooses which of 16 hands
+`bl_note_effects`, `bl_note_key` and `bl_note_keys` work on, and 0, the hand of the played track, is chosen again after each use.
+The page itself plays layers on hardware synths, and all layers of a hardware synth. It hears of keys that such effects
+made for one as `{ type: 'layerKey', track, pitch, velocity, on }`.
+
+`web/midi-in.js` keeps three settings for each device in the settings of the person, under `midiDevices`, for at most 32 devices: how
+strength answers, a pedal that is turned round, and a channel that is left out. `note-input.js` asks it for the bytes that count before
+it plays them. Pads and learned controls get them as they came. A device lets go of all it holds before one of its settings changes. Request
+`332` opens (1) and closes (0) the view of `app/midi_in_view.blood`, and only then the messages also go to the app, gathered for 40 ms. Larger
+numbers change a setting: 1000 times the place of the device, from 1, and 0 to 2 for the curve, 10 or 11 for the pedal as it comes or
+turned, 20 for no channel left out or 21 to 36 for that channel.
 
 Held keys can repeat (`engine/repeat.blood`, `app/repeat.blood`). Request `253` gives the beats between two hits, 0 for off. Then
 `live-play.js` sends keys as `{ type: 'repeatKey' }` in place of `live`, and pressure as the strength of the pads it belongs to
@@ -1013,11 +1103,12 @@ A VST3 instrument plays through the companion instead, together with the plugins
   gives the worklet a port to that worker (`audio.playStream`), and later keys go straight to the worklet.
 - `web/played-stream.js` asks for one block in each block and plays it a few blocks later. A late answer leaves a short
   gap and makes the delay one block longer; the next silence takes that back.
+- Each layer with a plugin has a stream of its own (`join` in `web/plugin-tracks.js` opens them), for up to 16 tracks at once.
 - `bl_played` adds that sound to the track where the instrument would be, before the effects of the engine, level, pan and
   sends. A stand-in on a group, a return or Main would hide what is played, so all is mixed live until playback starts again, with
   the plugins there as below.
 - After a second of silence, ten seconds after the last key at most, the stream ends and the plugin goes back to
-  processing ahead of playback.
+  processing ahead of playback. No stream ends while effects on notes may still make notes (`bl_hand_waits`).
 - While the song plays, the lanes of these plugins go along at the place in the song where each block is heard. The page sends
   changed ones, and what a hand writes, with `audio.streamLanes`, also for plugins on groups.
 - The wheels go along as moves of the settings `BEND`, `MODULATION` and `PRESSURE` (`web/played-stream.js`), in a straight line through each block.
@@ -1039,7 +1130,7 @@ While one does (`bl_mixes_live`), these are mixed live, and what reaches such a 
   after that.
 - `BusStream` in `web/played-stream.js` gives the engine an answer only in the block it is meant for. Without one, the engine fades to the
   sound without the plugin, equally late, in 3 ms. It tries again after half a second in time, then after 1, 2, 4 and 8. Every
-  third gap adds two blocks to the way, up to 24.
+  third gap adds two blocks to the way, up to 24, and each time all is at rest takes two back, down to the usual number.
 - Lanes of the plugins go along, read where the sound left the timeline.
 
 ### Chord pads
@@ -1053,6 +1144,17 @@ white keys are the chords of the key and black ones the borrowed chords. Request
 0 lets go, and 100 more plays it for a moment. All of these ask `app_chord_pad` for the keys and send ordinary played notes, so the
 recorder, "Keep what I just played", step entry and the effects on notes know nothing of pads. What holds a pad remembers the keys it began, and ends
 those. A rhythm starts chords on the beats that are heard, so a recording has them on the grid.
+
+### Game controllers
+
+`app/gamepad.blood` has the panel with the picture and decides which keys a button plays. `web/gamepad.js` reads the controller once for each
+picture, but only while `app_gamepad_wanted` says so and one is connected. It makes MIDI messages of it:
+
+- Notes, bend and pressure go to `hear` in `web/note-input.js`, so from there on they are those of a MIDI keyboard. Letting go plays the
+  keys that the button began, whatever the panel is set to by then.
+- Each button is also a note on channel 16 of an input that `web/controllers.js` sees beside the MIDI devices. So buttons are learned, kept and
+  forgotten like pads. This needs no permission for MIDI. Buttons that go down before the saved assignments are ready wait for them.
+- The right stick sends steps of two endless knobs to a `createFollowKnobs` of its own. `Model.followed` gives it at least two settings.
 
 ### Playing on a surface
 
@@ -1125,6 +1227,12 @@ the wheels goes to `app_take_wheels` in the same way, first the position they ha
 the keys and decides where they land: which round of the loop, the grid, and the length of the clip. Request `171` says
 before `9` that the take has notes. A take of notes alone ends at once in the app; the answer to `2` is only for audio.
 
+With **Add to the clip** (`app/add_notes.blood`) the notes join the clips that are there. `take_adds` has the session go on playing the
+clips of that track. What was played and erased stays apart from them, in beats of the song: `try_added` lets the plan play it from the next round on, and
+`end_takes` puts it into the clips as they are at that moment (`session/add_notes.blood`), so what was edited, moved or deleted during the take stays
+so. Notes with no clip under them get one in the gap. As the pedal delays the end of a note, `app_take_lift` tells when its key went up: only keys that are
+down erase. A take that was cut off comes back with `app_rescue_added`, which adds as well.
+
 ### Recording into cells of the launcher
 
 Request `219` begins (0), ends on the bar (1) or takes back (2) a recording into cells. `app/cell_take.blood` says which cells
@@ -1167,7 +1275,7 @@ lead-in comes to the app as none. `end_takes` cuts it to the marks and blends it
 While it records, `web/recorder.js` hands over a copy of the sound every half second, and `rescue` in `web/store.js` keeps it
 among the samples, one entry for each channel, where the clean-up leaves it alone. It is deleted once the project is saved with the recording. If the
 page finds one when it starts, it imports it, reading one channel at a time, and calls `app_rescue`, which makes a track
-for each recording. `web/live-take.js` hands over the
+for each recording. `app_idea_track` names the track of an idea when it begins; if that is still empty, it goes in the same undo step. `web/live-take.js` hands over the
 played notes in the same way, a quarter of a second after they were played, and `app_rescue_notes` puts them on their track.
 
 ### When the page ends without warning
@@ -1256,6 +1364,9 @@ right, the oldest first, over about a thirtieth of a second. The sound comes fro
 so the metronome is not in it. The app (`app/meter_view.blood`) sends 232 when the sources change, with 1 to measure from
 nothing, and the page reads `app_view_sources`. Request 233 says how the person listens, by the place in `EARS`: `web/ears.js`
 and `web/speakers.js`, which has the filters, room and gain of each place from phone to one ear, change only what the worklet gives to the speakers, after the outlets were read, so no export, recording or plan knows of it.
+`web/room.js` comes right after it and evens out the room below 500 Hz, with at most six bands for each speaker that only turn
+down. `web/room-check.js` measures the room with a tone that goes straight to the speakers, past the engine. Request 378 opens
+that panel with 0 and switches with 1 for off and 2 for on. The result is the setting `room`; `app_room` tells the app.
 
 `bl_cuts` lists every compressor, limiter, gate and other effect that turns down, for the bars in the mixer. It only reads what
 the effects have already worked out, allocates nothing and goes with the same reports.
@@ -1348,6 +1459,9 @@ app_versions_show(h, place: u32) -> bool         mutes what the version at a pla
 app_versions_done(h) -> bool                     gives the song its own mutes back; false if it has them
 app_tidy_job(h, mut out: [u8]) -> u32            which stereo files to compare or make mono as JSON, after request 296; 0 for nothing
 app_tidy_done(h, ids: [u32]) -> bool             ends it: with the files that have two equal sides, or pairs of a file and its mono copy
+app_song_files(h, json: [u8]) -> bool            the audio files of one import: id, name, silent, placed; true if they are now offered as the tracks of one song
+app_song_files_job(h, mut out: [u8]) -> u32      which files to listen to together or which sides to join as JSON, after request 304; 0 for nothing
+app_song_files_done(h, ids: [u32], words: [f64]) -> bool    ends it: with a stereo file for each pair, or with the key and how clear it is (4 numbers), then what `beats_finish` wrote
 app_preview_sample(h) -> u32                     selected audio file, 0 for none
 app_preview_state(h, id: u32, position_s: f64, playing: bool)     file player status
 app_import_begin(h, name: [u8], sample_rate: f32, channels: u32, frames: u32) -> u32     sample id, 0 on failure
@@ -1379,7 +1493,10 @@ app_beats_heard(h, seconds: f64)                where the clip is heard with cli
 app_hear_mode(h) -> u32                           1 melody, 2 drums, 0 if inactive or stale
 app_hear_progress(h, value: f64)                 fraction complete, −1 on failure
 app_hear_place(h, data: [f64]) -> bool           rows of start seconds, duration seconds, MIDI pitch and velocity
+app_pitch_source(h, clip: u32, mut out: [f64]) -> u32    3 numbers: the recording whose pitch is to be found, and the start and length of the part in seconds; 0 if this clip does not wait
 app_clip_pitch(h, clip: u32, rows: [f64]) -> bool rows of seconds, MIDI pitch and cents; false if nothing waits for this clip
+app_note_source(h, clip: u32, mut out: [f64]) -> u32    3 numbers: the recording of the clip whose note is to be taken apart, and the start and length of the part in seconds; 0 if it does not wait
+app_note_tones(h, clip: u32, rows: [f64]) -> bool   the note as job 5 of `listen/` gives it, one number for a refusal, none for a failure; false if nothing waits for this clip
 app_loop_source(h, device: u32, mut out: [f64]) -> u32    3 numbers: the sample of the Sampler that waits for a loop, and the first and last place to search, from 0 to 1; 0 if it does not wait
 app_loop_found(h, device: u32, rows: [f64]) -> bool    rows of beginning and end from 0 to 1, blend in seconds and score; no rows for no loop, one number for a failure
 app_groove(h, hats: u32, mut out: [u8]) -> u32  JSON for a groove file (0) or hi-hat hits in seconds (1), bytes needed
@@ -1424,6 +1541,8 @@ app_samples_unkeyed(h, file: u32, seconds: f64) -> bool    whether to look for t
 app_samples_key(h, file: u32, tonic: i32, minor: bool, clear: f64, next: f64) -> bool    a key found, or −1 for none, how clear it is and how clear the next best one, from 0 to 1; 1 and 0 for a tag
 app_samples_shift(h, file: u32) -> i32    semitones to move a file that is about to be heard
 app_samples_beat(h, at_s: f64) -> f64            the beat of the song at a time
+app_similar_ask(h, mut out: [u8]) -> u32         JSON of the search that is wanted; bytes needed, writes only if `out` is large enough, 0 for none
+app_similar_found(h, turn: u32, words: [f64]) -> bool    news of a search; false if it is no longer wanted or the words are damaged
 app_idea_place(h, samples: [u32]) -> bool        one sample for each part of the request, on new tracks, as one undo step
 app_save(h, mut out: [u8]) -> u32                bytes needed; writes only if `out` is large enough
 app_save_apart(h, mut out: [u8]) -> u32          the same with keys for very long settings of plugins, see “Several songs”; `app_load` refuses it if it has any
@@ -1436,8 +1555,12 @@ app_score_open(h, name: [u8], file: [u8], x: f32, y: f32) -> bool      shows wha
 app_vital_read(name: [u8], file: [u8], mut out: [u8]) -> u32           the length of a JSON text in 4 bytes, that text about a sound made for Vital, and the waves of its tables as f32; `web/vital-worker.js` calls it, away from the page
 app_vital_open(h, sounds: [u8], waves: [f32], x: f32, y: f32) -> bool   shows a JSON list of those, at most 32, and the waves of all, before Import puts them on tracks
 app_sheet_file(h, mut out: [u8]) -> u32          the latest MusicXML (168) or staff JSON (252); bytes needed, writes only if `out` is large enough
-app_lyrics_open(h, name: [u8], file: [u8]) -> bool        replaces the lyrics with those of an .lrc or .srt file; false and no change if it cannot be read
+app_sheet_paper(h, letter: bool) -> bool         keeps US Letter or A4 for the pages with the song, as an undo step; false during a take
+app_lyrics_open(h, name: [u8], file: [u8]) -> bool        replaces the lyrics with those of an .lrc, .srt or ChordPro file; false and no change if it cannot be read
 app_lyrics_file(h, mut out: [u8]) -> u32         the lyrics file made last; bytes needed, writes only if `out` is large enough
+app_song_sheet(h, shift: i32, capo: u32, kind: u32, mut out: [u8]) -> u32    words with chords as JSON (kind 0) or ChordPro (1), `shift` semitones higher (−11 to 11) and shaped for a capo (0 to 11); bytes needed, writes only if `out` is large enough
+app_song_sheet_move(h, line: u32, chord: u32, at: u32) -> bool    puts a chord of a line of the lyrics before another letter, one undo step; the line keeps its chords from then on
+app_song_sheet_follow(h) -> bool                 lines with a time take the chords of the song again; false if none had its own
 app_host_state(h, save: u32, sound: u32, sample_rate: f32)       save 0 saved, 1 saving, 2 not saved; sound 0 off, 1 on
 app_versions(h, json: [u8]) -> bool              fills the open Earlier versions panel
 app_songs(h, json: [u8]) -> bool                 fills the open Songs panel
@@ -1447,12 +1570,16 @@ app_steps_load(h, json: [u8], there: [u32]) -> u32   gives the song just loaded 
 app_space_unused(h) -> bool                      removes the unused files of the open song that undo does not need; false while something is recorded or dragged
 app_backup(h, text: [u8])                        when all songs were last backed up, for the empty page
 app_song_name(h, out: [u8]) -> u32               the new name of a song, for effect 161
+app_fault(h, out: [u8]) -> u32                   the song in numbers, the last steps and messages and the names of all kinds as JSON, for effect 398
 app_caught(h, name: [u8]) -> bool                answers effect 309: the song for an idea is open and gets this name; empty if there is none. True if a recording follows
 app_version_name(h, mut out: [u8]) -> u32        UTF-8 name to keep; bytes needed, writes only if `out` is large enough
 app_version_compare(h, id: f64, json: [u8]) -> bool   shows what differs between the song and this saved version
+app_compare_file(h, name: [u8], json: [u8]) -> bool   shows what differs between the song and a song file; false after a notice that says why not
 app_notice(h, text: [u8])                        a message from the host for the status bar
 app_news(h, text: [u8])                          what an update added, shown in the status bar while nothing plays; empty for nothing
 app_run(h, name: [u8]) -> bool                   runs the command with this name in the search, for buttons in the guide; false if there is none
+app_seconds(h, chosen: u32, whole: bool, names: [u8]) -> bool   what can be the second output, one name a line; chosen from 1, 0 none
+app_second(h, mut out: [u32]) -> u32   1 if it has the whole mix, else 0, then the ids marked Listen first; numbers needed
 app_outputs(h, state: u32, chosen: u32, names: [u8]) -> bool    output devices, one name a line; state 0 fixed by the browser, 1 names hidden, 2 listed; chosen from 1, 0 the default
 app_appearance(h, wanted: u32, theme: u32, percent: u32, motion: u32, calm: bool) -> bool   the theme to draw in: 0 light, 1 dark, 2 high contrast; the user's choice (3 is the computer's) and size, for the preferences
 app_language(h, code: u32) -> u32                                     gets or sets the interface language: 0 English, 1 German, 2 Spanish, 6 Dutch; other values query without changing
@@ -1465,7 +1592,7 @@ app_plugin_input(h, device: u32, mut out: [f64]) -> u32     the engine plan of w
 app_plugin_key_input(h, device: u32, mut out: [f64]) -> u32   the engine plan of the track that a plugin listens to, 0 if there is none
 app_plugin_listens(h, device: u32, has: bool) -> bool       whether a plugin has a second input, for its panel
 app_plugin_state(h, device: u32, mut out: [u8]) -> u32      its settings in base64, empty while untouched
-app_plugin_keep(h, device: u32, state: [u8]) -> bool        new settings, one undo step, closes practice; false during a drag
+app_plugin_keep(h, device: u32, state: [u8]) -> bool        new settings, one undo step, closes practice and ear games; false during a drag
 app_plugin_sound(h, device: u32, sample: u32, seconds: f64) -> bool     the engine sample with its result; 0 seconds takes it back
 app_loading(h, left: u32, total: u32, slow: u32, name: [u8]) -> f64   how much the song still loads, whether to show it, and a plugin among it; 0 left starts a song that waits; returns the second where Play starts
 app_plugin_status(h, device: u32, status: u32) -> bool      0 no companion, 1 processing, 2 ready, 3 not on this computer, 4 stopped by itself, 5 cannot be used, 6 no companion but a stored result
@@ -1482,6 +1609,8 @@ app_plugin_turned(h, device: u32, setting: u32, phase: u32, value: f64) -> bool 
 app_clicks(h, mut out: [f64]) -> u32             the metronome: level in dB, sound, clicks in a beat, when, whether the song has them now; 5
 app_use_clicks(h, level: f64, sound: u32, parts: u32, time: u32) -> bool   restores the first four; false for bad values
 app_carry(h, set: u32) -> bool                   whether automation goes along with clips; 1 and 0 set it, others only ask
+app_room(h, state: u32) -> bool                  the room: 0 never measured, 1 measured, 2 evened out while listening
+app_restore_track(h, track: u32) -> bool         after a reload, chooses the track that was played last; false if it has no instrument now
 app_explain(h, set: u32) -> bool                 whether controls are explained in the status bar; 1 and 0 set it, others only ask
 app_notes_height(h, set: f64) -> f64             the height given to the note editor, 0 for the window's; a negative `set` only asks
 app_instrument_height(h, set: f64) -> f64        the same for the panel of an instrument
@@ -1507,11 +1636,14 @@ app_open_key_file(h, text: [u8]) -> bool         shows what such a file would ch
 app_live_track(h) -> u32                         the track that notes played by hand go to, 0 for none
 app_note_effects(h, mut out: [f64]) -> u32       the effects on notes of that track, for `bl_note_effects`; words needed
 app_layers(h, mut out: [f64]) -> u32             the tracks that play its keys too, six numbers each; words needed
+app_layer_chain(h, track: u32, mut out: [f64]) -> u32    for a layer with effects on notes: how many words they take, those words, and its own layers as `app_layers` has them; words needed
 app_live_keys(h, octave: i32, velocity: f64) -> bool     the octave (-1 to 9) and loudness (0 to 1) of the computer keys
 app_live_note(h, pitch: u32, on: bool) -> bool   a key went down or up on any keyboard, for the picture
 app_grip_plan(h, mut out: [f64]) -> u32          plan that strums the grip clicked last on Strings; numbers needed, 0 before the first
 app_chord_pad(h, pad: u32, on: bool) -> f64      a chord pad (from 0) went down or up; going down returns its way to play from 1, plus 128 times each key, each next one 128 times more
 app_live_midi(h, names: [u8]) -> bool            MIDI keyboards are allowed; those that are connected, one a line
+app_midi_in(h, text: [u8]) -> bool               for the open view “What comes in”: the devices, a line each with curve (0 softer, 1 as is, 2 harder), pedal turned (0 or 1), channel left out (0 to 15, −1 none) and name, with tabs between
+app_midi_came(h, words: [f64]) -> bool           for the same view: for each message the place of the device in those lines, the time in milliseconds and three bytes, as they came
 app_live_fingers(h) -> bool                      whether the instrument played by hand bends each note on its own
 app_surface_keys(h) -> f64                       changes when the keys of the surface to play on move or change; 0 while it is closed
 app_surface_at(h, x: f64, y: f64, row: f64, mut out: [f64]) -> u32   for a finger there that began at the height `row`: the pitch of the key, its place as a pitch, the loudness, 1 for Snap, 1 for modulation; returns 5, or 0 beside the surface
@@ -1523,9 +1655,13 @@ app_input_levels(h, levels: [f32])               the peak of each channel since 
 app_input_routes(h, mut out: [u32]) -> u32       four words for each armed audio track: id, first channel from 1, channels (1 or 2), 0; or for sound of the song id, 0, the id of its source (0 for Main), 1 if after its level; words needed
 app_input_delay(h, trip_s: f64, late_s: f64, measured: bool) -> bool     how late you hear yourself: from playing a sound to having it recorded, and what effects add
 app_take(h, ids: [u32], offset_s: f64, pass_s: f64, takes: u32, take: u32) -> bool    ends a take, with a sample for each of `app_input_routes`; none when nothing was recorded; `takes` rounds of `pass_s`, of which `take` (from 0) plays
-app_rescue(h, ids: [u32], at_s: f64, offset_s: f64, pass_s: f64, takes: u32, take: u32) -> bool    the same for recordings that were cut off, each on a new track from second `at_s` of the song
+app_rescue(h, ids: [u32], at_s: f64, offset_s: f64, pass_s: f64, takes: u32, take: u32, idea: u32) -> bool    the same for recordings that were cut off, each on a new track from second `at_s` of the song; the track `idea` goes if it is still as it was made
+app_idea_track(h) -> u32    the track that an idea is being recorded on, or 0
 app_rescue_notes(h, track: u32, at_s: f64, whole_s: f64, until_s: f64, events: [f64]) -> bool    the notes of a take that was cut off, which went round from until_s back to at_s, 0 without a loop; four numbers an event: 0 key up, 1 key down, 2 wheels, 3 pressure, then the second of the take and pitch (128 more for a hit that a held key repeated) and velocity, bend and modulation, or pressure and 0
+app_rescue_added(h, track: u32, at_s: f64, whole_s: f64, until_s: f64, events: [f64]) -> bool    the same for a take that added its notes to the clips on the track, which keep theirs
+app_erase_keys(h, on: bool) -> bool              Delete went down or up; while a take adds notes, the keys that are down erase theirs. False if it is not for that
 app_take_note(h, at_s: f64, pitch: u32, velocity: f64, on: bool) -> bool     a key played during a take, from its first beat; negative in the count-in
+app_take_lift(h, at_s: f64, pitch: u32, up: bool) -> bool     a key went up while the pedal holds its note, or down again; false unless the take adds notes
 app_take_repeat(h, at_s: f64, pitch: u32, velocity: f64, on: bool) -> bool     the same for a hit of a held key that repeats
 app_take_wheels(h, at_s: f64, bend: f64, modulation: f64, pressure: f64) -> bool     where both wheels and the pressure are from a second of the take on
 app_take_finger(h, at_s: f64, pitch: u32, what: u32, value: f64) -> bool     the finger on one key: `what` 0 is its bend (−48 to 48 semitones), 1 its brightness (−1 to 1), 2 its pressure (0 to 1)
@@ -1541,7 +1677,7 @@ app_cell_loop(h, samples: [u32], seconds: f64) -> bool    makes the cells, a sam
 app_cell_ids(h, mut out: [u32]) -> u32           the cells just made, to launch
 app_cell_done(h) -> bool                         it is over or was taken back
 app_touch(h, on: bool)                           larger targets in the launcher, for fingers
-app_pointer(h, kind: u32, x: f32, y: f32) -> u32 the pointer used now (0 mouse, 1 finger, 2 pen, 3 a finger that was just lifted, after which the buttons for fingers show) and where; returns what a finger or pen that sets off there does: 0 takes hold, as a pen does nearly everywhere, 1 scrolls, 2 takes hold sideways and scrolls up and down, 4 presses at once
+app_pointer(h, kind: u32, x: f32, y: f32) -> u32 the pointer used now (0 mouse, 1 finger, 2 pen, 3 a finger that was just lifted, after which the buttons for fingers show, 4 one held still, whose hint stays until the next touch) and where; returns what a finger or pen that sets off there does: 0 takes hold, as a pen does nearly everywhere, 1 scrolls, 2 takes hold sideways and scrolls up and down, 4 presses at once, 5 the same with a menu when held still
 app_held(h) -> u32                               the keys that the buttons for fingers hold down: 1 Ctrl or Cmd, 2 Shift, 4 Alt
 app_cursor(h) -> u32                             the mouse cursor for where the pointer is or what it drags
 app_sampled_open(h, kind, name: [u8], file: [u8], frames) -> bool  sounds of an SF2 file without its recordings (0) or of SFZ, Decent Sampler and MPC texts as JSON (1); with an MPC program among them, audio files are listed with an empty text
@@ -1557,15 +1693,21 @@ app_recordings_place(h) -> bool                  asks to load them all, with req
 app_zones_job(h, mut out: [u8]) -> u32           work on recordings for the zone panel as JSON; 0 once it is not wanted
 app_zones_done(h, id, rows: [f64]) -> bool       its results, see `Model.zones_done`; false and the host takes back what it made
 app_zones_sfz(h, device, flac, mut out: [u8]) -> u32  a sampled instrument or drum kit as JSON: name, SFZ text, and a path for each recording
+app_six_open(h, name: [u8], data: [u8]) -> bool     lists the voices of a `.syx` file to choose from; false after a notice if there are none
 app_reaper_open(h, name: [u8], data: [u8]) -> bool  preview a UTF-8 RPP without changing the song
 app_reaper_needs(h, mut out: [u8]) -> u32        requested path strings as JSON, same size convention as app_live_needs
 app_reaper_backwards(h, mut out: [u8]) -> u32    1 for each path that is played backwards, of which the host stages a turned copy
 app_reaper_found(h, found: [u8]) -> bool         one flag per requested recording
 app_reaper_build(h, ids: [u32]) -> bool          after Import only, one sample id per path, 0 to skip a recording
+app_fm_bank_open(h, name: [u8], data: [u8], x: f32, y: f32) -> bool  shows the voices of a DX7 in a file dropped there; false after a notice if there are none
 app_lmms_open(h, name: [u8], data: [u8]) -> bool  preview an unpacked UTF-8 LMMS project without changing the song
 app_lmms_needs(h, mut out: [u8]) -> u32          the paths of its recordings as JSON, same size convention as app_live_needs
 app_lmms_found(h, found: [u8]) -> bool           one flag per recording
 app_lmms_build(h, ids: [u32]) -> bool            after Import only, one sample id per path, 0 to skip
+app_hydrogen_open(h, name: [u8], data: [u8], kit: bool) -> bool  preview a `.h2song`, or with `kit` the `drumkit.xml` of a kit, without changing the song; false if the file holds the other
+app_hydrogen_needs(h, mut out: [u8]) -> u32      the paths of its recordings as JSON, same size convention as app_live_needs
+app_hydrogen_found(h, found: [u8]) -> bool       one flag per recording
+app_hydrogen_build(h, ids: [u32]) -> bool        after Import only, one sample id per path, 0 to skip; a kit goes into the open song
 app_tracker_open(h, name: [u8], data: [u8]) -> bool  preview a tracker module without changing the song
 app_tracker_needs(h, mut out: [u8]) -> u32       its samples as JSON: name, rate, channels and frames
 app_tracker_sound(h, index: u32, mut out: [f32]) -> u32  the audio of one of them, all of the left channel first; numbers needed
@@ -1575,9 +1717,15 @@ app_reaper_save_input(h, place: u32, mut out: [f64]) -> u32    the plan of one o
 app_reaper_save_rendered(h, place: u32, seconds: f64) -> bool  how long its audio has become
 app_reaper_save_text(h, mut out: [u8]) -> u32    the `.rpp` file; bytes needed
 app_reaper_save_state(h, state: u32, progress: f64, note: [u8])    0 stopped, 1 at work, 2 done, 3 failed, for the panel
+app_aaf_save_plan(h, rate: f64, mut out: [u8]) -> u32    takes down the song for "Save as AAF session", in frames at `rate`, and gives its recordings and what to render as JSON; 0 unless saving
+app_aaf_save_input(h, place: u32, mut out: [f64]) -> u32    the plan of one of those renders; 0 after a notice if it cannot be made
+app_aaf_save_made(h, facts: [f64]) -> bool       year, month, day, hour, minute, second, two numbers by chance, and of each file its frames (0 if missing), channels and how much louder it has to be played; then writes what lies around the files, false after a notice
+app_aaf_save_file(h, tail: bool, mut out: [u8]) -> u32    what lies before the files, or behind them; bytes needed
+app_aaf_save_state(h, state: u32, progress: f64, note: [u8])    0 stopped, 1 at work, 2 done, 3 failed, for the panel
 app_dawproject_open(h, name: [u8], data: [u8]) -> bool  preview a UTF-8 DAWproject `project.xml` without changing the song
 app_dawproject_needs(h, mut out: [u8]) -> u32    requested archive audio paths as JSON
 app_dawproject_found(h, found: [u8]) -> bool     one flag per requested archive audio path
+app_renoise_turns(h, mut out: [f64]) -> u32       for each path of a Renoise song the frames of a loop back and forth, whose way back the host writes behind it; 0, 0 for none
 app_dawproject_build(h, ids: [u32]) -> bool      after Import only, one sample id per path, 0 to skip
 app_dawproject_export(h, mut out: [u8]) -> u32   current song as DAWproject `project.xml`
 app_dawproject_export_plan(h, mut out: [u8]) -> u32  JSON manifest of audio clips and renderable tracks for saving
@@ -1621,14 +1769,25 @@ app_export_formats(h, mask: u32)                 compressed formats the browser 
 app_export_load(h, json: [u8]) -> bool           restores remembered export dialog choices; false leaves them untouched
 app_listening_info(h, mut out: [u8]) -> u32      request 258, the title, top-level groups, named parts and seconds as JSON
 app_song_video(h, mut out: [u8]) -> u32          request 350, name, artist, length, start marker and timed lyrics for a video to post, as JSON
+app_fit_name(h, mut out: [u8]) -> u32            request 308, the name of the variant for a song of another length; 0 bytes if nobody asked
+app_fit_length(h, go: bool) -> bool              the long song is kept, so the open one takes its new length; with false it stays
 app_listening_jump(h, seconds: f64) -> bool       moves the start marker to a note from a listener, refused while recording
 app_export_settings(h, mut out: [u8]) -> u32     JSON of current export choices and resolved range; writes only if `out` holds it
 app_export_state(h, state: u32, progress: f32, peak_db: f32, lufs: f32, bytes: f64, note: [u8])
                                                  state 0 idle/stopped, 1 running, 2 finished, 3 failed
+app_convert_files_takes(h) -> bool               whether dropped files go into the list of "Convert files…", because it is open
+app_convert_files_plan(h, mut out: [u8]) -> u32  what to make as JSON for effect 310; 0 unless files are being converted
+app_convert_files_news(h, json: [u8]) -> bool    files for the list, what became of them and how far the work is
 app_loop_pack_plan(h, mut out: [u8]) -> u32      the loops to make as JSON for effect 283; 0 unless a pack is being made
 app_loop_pack_input(h, place: u32, mut out: [f64]) -> u32    the plan of one of them; 0 if it cannot be made any more
 app_loop_pack_midi(h, place: u32, mut out: [u8]) -> u32      its notes as a MIDI file; 0 without any
 app_loop_pack_state(h, state: u32, progress: f64, note: [u8])    0 stopped, 1 at work, 2 done, 3 failed, for the panel
+app_click_track_plan(h, rate: f64, mut out: [u8]) -> u32     prepares the click for the band at a rate, and what to make as JSON for effect 314
+app_click_track_sound(h, from: f64, mut out: [f32]) -> bool  its sound from a frame on; false before the plan
+app_click_track_place(h, sample: u32) -> bool    puts its recording on a muted track, in place of an older one
+app_click_track_state(h, state: u32, progress: f64, note: [u8])    0 stopped, 1 at work, 2 done, 3 failed, for the panel
+app_click_tracks(h, what: u32, mut out: [u32]) -> u32    what no mix may have: 0 tracks with nothing but such clicks, 1 the sounds of
+                                                 clicks in clips, 2 tracks where one is baked in with other clips; numbers needed
 app_export_film(h, seconds: f64, note: [u8])     duration with note “WebM” for WebM or empty for MP4 and MOV, 0 with reason on failure
 app_export_picture(h, name: [u8])                name of the picture chosen for exports; empty if there is none
 app_sync(h, state: u32, json: [u8]) -> bool      state 0 off, 1 unavailable, 2 on; JSON with ports, following name and problem
@@ -1646,13 +1805,13 @@ Effects: `1` play from arg seconds, `2` stop, `3` seek to arg seconds, `4` choos
 choose the folder with its audio (arg 0) or take the files that have only the right name (1), `13` convert that audio and build the project,
 `14` measure the main track (arg 1 start or start again, 0 stop), `15` measure the file an export would write, `16` stop the running export, `225` hide and check the song’s video on opening Export (0, answered with `app_export_film`) or restore its window on closing (−1), `226` choose the picture for exports (0) or remove it (1), `24` save a copy to a project file, `25`
 choose a project file, `26` open the chosen project file, `40` the preferences were opened, `41` ask to see the output
-devices, `42` play through device arg (0 is the default), `43` ask the browser to keep
+devices, `42` play through device arg (0 is the default), `301` use the output at place arg of `app_seconds` as the second one (0 none), `302` read `app_second` again, `43` ask the browser to keep
 storage, `44` find the companion app (0), start it (1) or open the page to download it from (2), `45` ask it to show a code, `46` pair with the code arg, `47` look for new plugins, `48` show the window of the plugin with device id arg, `88` use theme arg (the numbers of `app_appearance`), `89` make the interface arg percent large, `231` use language arg (the codes of `app_language`), `91` use motion arg (0 system, 1 less, 2 full), `280` lend the piece of the recording with id arg that `app_sample_wanted` names, `234` play the key below an instrument (see [Keys below an instrument](#keys-below-an-instrument)), `195` list the settings of the plugin with device id arg, `196` get the texts of one, with arg the device id plus 2^31 times its place in that list, `260` tell the fingers of a MIDI keyboard apart in the way arg says (see `app_finger_mode`), `90` open the tuner,
 `95` turn MIDI sync off, `96` turn MIDI sync on (asks the browser for MIDI devices), `97` apply the MIDI sync choices from `app_sync_config`,
-`138` choose MIDI files (0) or sheet music (1) (arg 0) or Guitar Pro files (1), `139` save the MIDI file of `app_midi_file` (arg 0 the song, 1 a track, 2 clips), `144` put tracks into a file (0) or choose one (1), `145` the plan now holds a friend's tracks (1) or only the song (0), `146` add tracks, `252` display the pages from `app_sheet_file`, `168` save the MusicXML file of `app_sheet_file` (arg 0 the song, 1 a track, 2 clips), `288` choose a lyrics file, `289` save the lyrics file of `app_lyrics_file` (arg 0 LRC, 1 SubRip, 2 text), `169` turn the computer keys into notes (1) or shortcuts (0), `253` have held keys repeat every arg beats (0 for not at all), `170` ask for MIDI keyboards, `171` the next take has notes beside audio (1) or only notes (2), `172` the next take goes round the loop, which ends at arg seconds, `246` and `247` the next take is only what lies between arg of the first and arg of the second, in seconds, `175` store the own sounds (0) or bring the recordings of the sound with id arg, or with -1 those of the copied devices, into the song, `176` save the marked own sounds to a file (0), choose a file of them (1), store those just added from it (2), play the one to listen to (3), stop it (4) or let go of the file (5). `200` look for Live sets in a folder (arg 0) or on the computer (1), or connect to a known companion (2), `201` stop that (1) or go on (0), `202` open the set at place arg of the list, `203` read the backups too. `181` make the audio that `app_render_request` names. `268` record the instrument that `app_copy_request` describes (1) or stop that (0). `10` is kept for the
+`138` choose MIDI files (0) or sheet music (1) (arg 0) or Guitar Pro files (1), `139` save the MIDI file of `app_midi_file` (arg 0 the song, 1 a track, 2 clips), `144` put tracks into a file (0) or choose one (1), `145` the plan now holds a friend's tracks (1) or only the song (0), `146` add tracks, `252` display the pages from `app_sheet_file`, `168` save the MusicXML file of `app_sheet_file` (arg 0 the song, 1 a track, 2 clips), `288` choose a lyrics file, `289` save the lyrics file of `app_lyrics_file` (arg 0 LRC, 1 SubRip, 2 text), `169` turn the computer keys into notes (1) or shortcuts (0), `253` have held keys repeat every arg beats (0 for not at all), `170` ask for MIDI keyboards, `171` the next take has notes beside audio (1) or only notes (2), and 2 more if they join the clips that are there, `172` the next take goes round the loop, which ends at arg seconds, `246` and `247` the next take is only what lies between arg of the first and arg of the second, in seconds, `175` store the own sounds (0) or bring the recordings of the sound with id arg, or with -1 those of the copied devices, into the song, `176` save the marked own sounds to a file (0), choose a file of them (1), store those just added from it (2), play the one to listen to (3), stop it (4) or let go of the file (5). `200` look for Live sets in a folder (arg 0) or on the computer (1), or connect to a known companion (2), `201` stop that (1) or go on (0), `202` open the set at place arg of the list, `203` read the backups too. `181` make the audio that `app_render_request` names. `268` record the instrument that `app_copy_request` describes (1) or stop that (0). `10` is kept for the
 [design of stretched clips](design/devices-and-notes.md#6-new-exports-and-effects).
 
-`300` opens the page of Bloodsynth (0) or its licence in the site (1).
+`300` opens the page of Bloodsynth (0) or its licence in the site (1). `375` chooses a `.syx` file for Six operators; `app_six_open` gets it.
 
 `290` chooses an Audacity project (0) or the folder with its audio (1), fetches that audio and calls `app_audacity_build` (2), or forgets the project (−1).
 `web/audacity.js` finds the document and each piece of audio in the SQLite file itself and reads only those pages. The recordings
@@ -1692,6 +1851,9 @@ instrument. So the worklet plays a few on a second engine before there is sound 
 LMMS import uses `284` to pick a project (-1 forgets the open one), `285` to add recordings (1 for a folder) and `286` to build the
 song. `web/lmms.js` unpacks `.mmpz`; matching and staging are those of REAPER.
 
+Hydrogen import uses `338`: 0 picks a song or a kit, 1 imports it, 2 adds recordings or kits, 3 adds a folder and -1 forgets it.
+`web/hydrogen.js` unpacks the TAR of a kit in memory, and refuses one that names a file outside its own folder.
+
 REAPER import uses `151` to pick a project, `152` to add recordings (0 for files, 1 for a folder,
 −1 to release the selection on cancel), and `153` to decode and import. The host matches only supplied
 files, by the longest unique path suffix. ZIP contents stay in memory. Project paths never request
@@ -1707,6 +1869,10 @@ joins them after decoding.
 
 "Save as REAPER project" uses `287` to save (arg 0) or stop (-1). `web/reaper-export.js` calls the `app_reaper_save_*` functions,
 renders the tracks that need it and makes the ZIP; `reaper/write.blood` writes the `.rpp` text.
+
+"Save as AAF session" uses `335` to save (arg 0) or stop (-1). `web/aaf-export.js` calls the `app_aaf_save_*` functions and makes a WAV
+file of 24 bits of every recording and render, all at the rate of the engine. `aaf/write.blood` writes only what lies before and behind
+them, and the page puts them between, each from a multiple of 4096 bytes on. So the audio never passes through the memory of the app.
 
 Recording effects: `8` close the device (0) or open it (1), `9` record from arg
 seconds, `85` use the input at this place in the list, `86` beats of the next count-in (sent before `9`), `87` measure the
@@ -1726,6 +1892,9 @@ Line up: `109` starts aligning the selected audio clips to the first one in `web
 or fits in several places); `110` cancels the running worker;
 `111` notes completion.
 
+Match the timing: `109` with −1 makes the doubles that `app_words_request` describes as JSON, and `110` with −1 ends that; see
+[Matching the timing of doubles](#matching-the-timing-of-doubles).
+
 Even out: `276` measures the clips of the panel "Even out…" (0), or its track and the rest of the song (1), in `web/ride-worker.js`;
 `277` stops that. `app_ride_clips` gives `[track, clip...]`. For each clip the worker answers with a level in dB for every 20 ms of
 what it plays, in the same order (`app_ride_levels`). For the song it renders the plan twice, without the devices of the main track:
@@ -1744,6 +1913,8 @@ while its panel is open, as "First balance…" does, on a copy of the good clip'
 
 Support with a sound: `291` listens to the clips of the panel (1) or stops (0); `292` compares the sample in its argument with their hits.
 See “Supporting a recorded drum”.
+
+Similar sounds: `400` starts the search with the number in its argument, as `app_similar_ask` describes it, or stops (0). See “Similar sounds”.
 
 Turn into drums: `390` listens to the clip in its argument (0 stops and forgets it); `391` plays the group in its argument, counted from 1.
 See “Drums from the mouth”.
@@ -1824,7 +1995,8 @@ On load, samples keep the ids in the saved project, so the host can feed the eng
 ## Commands and the search
 
 `commands` in `app/commands.blood` is the table of commands: name, shortcut and message, one line each. Ctrl+K searches it together
-with the tracks, clips and audio files. The search hands the message to `on`, so a command does the same as from its menu or key.
+with the tracks, clips and audio files. Below these stand up to eight sounds from the list of [Find a sound](#finding-a-sound), which
+is made once when the search opens; Enter on one tries and keeps it as that panel does. The search hands the message to `on`, so a command does the same as from its menu or key.
 
 - **A new command needs one line there.** `needs` names what it works on, so that the search can say what is missing. `lanes`
   closes the mixer and the launcher first, and `track` brings the chosen track into view.
@@ -1893,6 +2065,10 @@ arrangement, by its button or the G key, and closes the mixer.
 Request `272` opens the set list. The browser stores the order, transitions and notes in settings. A hidden app loads each saved
 arrangement, then the render worker makes a stereo mix. The stage keeps the current mix and prepares one more.
 It schedules switches on the audio clock and leaves the song in the editor alone.
+
+`app_stage_sheet(h, out) -> u32` writes for the song of the hidden app what the large view says, from which second on, as JSON:
+`{ parts, chords, words, moments, counts }`. `Model.stage_at` gives the words, as in the large view of the editor's song, but without
+its loop, because a set plays each song once. `web/set-view.js` shows them by the audio clock. Its boxes have the same size in every song.
 
 `app/stage_view.blood` draws the large view of the editor's song in place of the whole page, so nothing else gets the pointer or
 a key. Request `330` tells `web/stage.js` that it opened (1) or closed (0). While it is open the screen stays awake, and the pad
@@ -1987,6 +2163,10 @@ What is deleted, and what never is:
 - `personal` names the settings that may go in and out. Never add `companionKey` or a device: they belong to one computer.
 - A backup is untrusted. A song passes the same checks as a `.bloodline` file and is stored in one step under a new number.
   To replace one, the new song is stored first and only then the old one deleted.
+- `web/backup-check.js` reads a whole backup, or `.bloodline` copies, without changing anything. `inspect` in `web/bundle.js` reads
+  every byte in pieces and compares the checksums, but keeps no audio, and names damaged recordings where `unpack` refuses the file. Each song and
+  each earlier version is loaded in an instance of `app.wasm` of its own (`createOpener`), and its recordings are compared with
+  what the saved song lists. The tar format has no checksum for `songs/N.json`, so a wrong name or date there goes unnoticed.
 - Effect `197` opens the panel. `app_backup` gives the app the line about the last backup. The setting `backup` holds
   `{ last, since, remind }`.
 
@@ -2015,8 +2195,11 @@ counts the time of work in `sessionStorage` instead.
 Effect `50` requests the list, `51` keeps the current project with the name from `app_version_name`, `52` restores
 a version, `53` deletes one after confirmation, `54` compares with one and `58` gives one the name from `app_version_name`, which
 pins it; an empty name lets go of it. All but the first two take the version id. For `54` the host hands the saved bytes to
-`app_version_compare(h, id: f64, json: [u8]) -> bool`, false if they cannot be read, and `app/compare_versions.blood` makes the sentences. Otherwise it answers
+`app_version_compare(h, id: f64, json: [u8]) -> bool`, false if they cannot be read, and `app/compare_versions.blood` makes the sentences, each with its track and place, for the panel in `app/what_changed.blood`. Otherwise it answers
 `app_versions` with `{ writable, rows: [{ id, time, name, tracks, clips, seconds }] }` in newest-first order.
+Effect `423` chooses a song file for `app_compare_file`. Effect `424` offers one track of the compared version (its id) or file (0): the
+host takes its JSON from `app_tracks_json`, adds the recordings that its ids meant there, and opens the chooser of a friend's tracks.
+Until **Add to song** neither the song nor the storage has any of it. See `web/what-changed.js`.
 The host formats the local date and time. A read-only tab shows the list without controls for changing it.
 
 In a writable tab, save pending edits before naming a version. If saving fails, stop.
@@ -2174,6 +2357,17 @@ panel. It converts times to beats at the song tempo, optionally snaps starts on 
 each note to the clip. A single session gesture inserts the track, instrument and note clip below the
 recording. Cancelling, a stale result or an empty detection leaves the arrangement unchanged.
 
+## Between two sounds
+
+`app/between_sounds.blood` holds a trial gesture (`Session.begin_trial`) while its panel is open, so the tour is one undo step or none.
+`blend_value` goes along the slider of a setting (`Param.slider`), which makes frequencies and times move in even musical steps;
+choices, loaded tables and motions switch in the middle. For relatives of the sound that is heard, `blend_relative` moves the
+settings that do not change pitch, level or the way of playing. Effect `410` with a number of seconds has `web/between-sounds.js`
+play the plan of `app_blend_input(h, out: [f64])` with an engine of its own and give the sound to
+`app_blend_heard(h, rate, left, right)`, again and again until the plan is empty; 0 stops. The first note is the sound itself. Each
+relative that is silent, not finite, shrill or too loud at its peak is dropped, and the others get the loudness of the first through
+their setting **Level**. `app_blend_done(h, problem: [u8])` ends it, with a text if it failed.
+
 ## Tuning drums
 
 "Tune to the song…" (`app/tune_drums.blood`) keeps `Session.source_of` the track and asks with effect `370` and 1; 0 stops.
@@ -2189,10 +2383,24 @@ bass in an open gesture, as with a first balance.
 ## Playing a clip as an instrument
 
 Effect `192` asks for the pitch of the clip in its argument. `web/clip-pitch.js` passes the first six seconds of the
-clip to `web/listen.js` and answers with `app_clip_pitch`; on a failure with no rows, which counts as no clear pitch.
+clip, or of the note that `app_pitch_source` names, to `web/listen.js` and answers with `app_clip_pitch`; on a failure with no rows, which counts as no clear pitch.
 `app/clip_instrument.blood` then sets a sampler to the part of the recording that the clip uses, on a new track or on the one
 the clip was dropped on, as one undo step. An answer waits for the end of a drag, and is dropped if the clip has changed.
 A clear pitch sets the root and tune settings. Without one, key 60 plays the clip as recorded. Drum pads need no pitch and are filled at once.
+
+## An instrument of the tones of a note
+
+**Instrument of its tones…** sends effect `337` with the clip id. `web/note-tones.js` asks `app_note_source` for the recording and the part, at
+most 8 seconds, and runs `tones` of `web/listen.js` on it, job 5 of `listen/` with the package `resynth/`. After the 5, `listen_finish` gives
+the pitch in Hz, the seconds followed, attack and release in seconds, 1 if it was held, the noise beside the multiples, the share of tones that are
+no multiples, the swing of the pitch in cents, the number of multiples, and rows of their strengths. One number instead says why
+not: 1 too short, 2 no pitch, 3 tones that are no multiples, 4 a pitch that moves. The words go to `app_note_tones`.
+
+`resynth/tones.blood` corrects the pitch of `transcribe` with the turning of the low multiples, reads the recording so that every wave has
+equally many frames, which takes vibrato out, and measures up to 128 multiples at up to 128 moments. `resynth/play.blood` has two ways to
+play them. The Wavetable gets an own table with a wave for each moment, and envelope 2 goes through it once in the time of the recording on every
+key. Harmonics gets the nearest of its two colours, damping, noise, attack and release. `app/note_to_synth.blood` shows both beside the
+recording and sets the chosen one on a new track, as one undo step. An answer is dropped if the clip has changed.
 
 ## Finding a loop
 
@@ -2301,6 +2509,19 @@ error and any change to the song bring its own mutes back. `web/song-versions.js
 `app_versions_show` and renders its plan as an ordinary export, through the same Main. All get the length of the longest
 (`least_frames` of `exportFiles`) and the gain of the loudest (`least_peak`), so one is made again if a later one needs more.
 `web/sing-along.js` draws the words of the lyrics into a video, and `filmFile` puts the sound under it.
+
+### A song from its single tracks
+
+After each import the page tells the app which audio files came in together (`app_song_files`), and has changed nothing else about it by
+then. If at least three different ones last 40 seconds or more, and three quarters of all are as long as the longest to within a tenth, the
+status bar offers "Open as the tracks of one song". The command of that name works with all unused files of Project audio.
+
+`app/song_from_tracks.blood` holds the names, the grid and the window. `web/song-files.js` mixes the drums and hands that to
+`beats-worker.js`, and then everything, which tells where the bars begin, or all if the drums have no beat; the key comes from all but drums and effects. An even tempo is fitted through all beats and
+rounded as far as they allow. Only if they do not fit one does the song get the few tempos of `tempo_curve`. The files begin
+before a bar line of the song by as much as their first bar line is into them. Tempo, bars and key are only for a song with no other
+clips. Clips that the import itself made are replaced, if nobody has changed them. Left and right are joined before the gesture begins, so everything is
+one undo step.
 
 ## Tidying up
 
@@ -2415,6 +2636,7 @@ sounds and writes these trims. A song keeps the level that it saved, and its sou
   plugins and effects on notes: the first six seconds of the chosen clip, or a phrase for the group.
 - **Previous** and **Next** of the instrument go through what the panel found last. If the sound that is open is not in it,
   they go through all sounds of the instrument.
+- Opened from the search without an instrument track, the panel has `adds` set: each try adds a track within the gesture.
 - Favourites and the last thirty sounds that were kept are numbers: the kind times a million plus the place in the list, or
   10^15 plus the id of an own sound. The page keeps them as text in the setting `sounds`.
 
@@ -2681,6 +2903,8 @@ and a `variation` for each part. `web/lab.js` makes every part in a worker of it
   the drum machine, whose sounds differ from those in the loop.
 - Where the song has chords at the start marker, `app/ideas_over_chords.blood` moves the notes of `patterns` to them. The app
   then sends each part but the drums as `notes` with the values of its `sound`, and the host has `lab_notes` play them.
+- The list of styles starts with those in the time signature at the start marker. Beats from `patterns/meter_beats.blood` are written
+  out bar by bar, unlike the others, which grow from the accents of a style.
 
 ## Drummer
 
@@ -2765,6 +2989,32 @@ until a sound is placed.
   app keeps the folder (`folder`, `samples`, `sample` and `piece` in [its design](design/companion.md)), or the names stay and
   the person chooses the folder again. A folder is read again at each start and compared with what was kept.
 - Stars and the sounds used last are kept by path, such as `Packs/Kicks/Boom.wav`, or `built-in:` and the id.
+
+### Similar sounds
+
+`app/similar_sounds.blood` holds the panel "Find similar", `web/similar.js` the search, `web/similar-worker.js` its workers and
+`alike/` the comparison:
+
+```
+alike_describe(rate: f32, left: [f32], right: [f32], mut out: [f32]) -> u32    writes 20 numbers; 0 for silence or a refusal
+alike_nearest(want: [f32], all: [f32], mut out: [f64]) -> u32                  places of the nearest rows of `all`, the nearest first
+```
+
+- The numbers say how long a sound is, how fast it begins and fades, how bright it is over time, how much is noise, its pitch and its low end.
+  They do not depend on loudness. `alike_nearest` divides each by its spread among all sounds. A row with no numbers in it is passed over.
+- Request 400 reads `app_similar_ask`: `{ of, sounds: [{ index, id, stereo }], first }`. `of` is a sound of the list (`sound`), a part of
+  a recording (`sample`, `offset`, `dur`), or the plan of a song that plays a calculated drum once (`plan`, `bpm`, `beats`).
+  `sounds` are the built-in ones, the likely ones first. `first` plus the number of a file is its number as a sound.
+- News go to `app_similar_found`: how many are known, how many there are, 1 at the end, then the nearest thirty by their numbers. None at all
+  ends a search that failed.
+- Three workers: one makes and describes built-in sounds at 48,000 Hz, one describes files, two of which are read at a time, and one ranks. The
+  page itself only decodes. Closing the panel stops after the files under way.
+- Descriptions stay in the database `bloodline-alike-1`, a file by its path with size and date. It is described anew if those have changed,
+  which is looked at once after its folder was read. Files of the companion app come whole, so what is kept for them stays.
+  **Raise the number in the name of the database when `alike/` describes sounds differently.**
+- On a pad each choice is a wish with the goal `Similar`. Its recording goes on the pad in a trial (`Session.begin_trial`) that restarts for each,
+  so "Keep it" makes one undo step, and closing the panel or moving something on a controller cancels. `Model.saved` leaves out what is
+  being tried. After a sound that could not be had, the one on the pad is the chosen one again.
 
 ### Kits from a folder
 
@@ -2915,8 +3165,8 @@ scale, −1 to leave it as sung, else the MIDI pitch, at most an octave away. `t
 The job is registered as one that works in pieces: `web/clip-job.js` fills the worker's memory with the part of the recording
 that it asks for in `need`, takes a part of the result from `made`, and sends the same memory back. So neither side copies a long
 recording at once. The worker sends `found` while it listens and `notes` with the end of its result. The host hands both
-over with `app_tune_notes(handle, clip, rows)`, the last before it reports the result. The panel keeps them, with the
-choices made by hand, while a change starts the job again. The exports are not in `stretch/`, because those would also end up in the engine.
+over with `app_tune_notes(handle, clip, rows)`, the last before it reports the result. An empty `found` takes the first notes back,
+because no single voice was there in the end. The panel keeps them, with the choices made by hand, while a change starts the job again. The exports are not in `stretch/`, because those would also end up in the engine.
 
 ### Backing voices
 
@@ -2937,6 +3187,26 @@ The page imports a mono recording for each voice and hands over the ids with `ap
 means a failure, −2 that there is no single voice. The app drops recordings that are not kept. While they are tried, the song holds
 the tracks in a gesture that is always taken back, as for a new beat.
 
+### Matching the timing of doubles
+
+`app/line_up_words.blood` holds "Match the timing…" and `web/line-up-words.js` its worker, with `align.wasm` and `stretch.wasm`:
+
+```
+align_words(left, right, rate: f64, times: [f64], second_left, second_right, second_rate: f64, second_times: [f64], room: [f64], mut out: [f64]) -> u32
+align_words_way(found: [f64], amount: f64, first: f64, last: f64, mut out: [f64]) -> u32
+```
+
+`times` has pairs of a second of the song and one of the clip, so clips may follow the tempo. `room` is how far a word may move, and the free
+seconds before and after the double. `align/words.blood` describes both clips a hundred times a second as `follow` does, but evens out
+neighbouring bands, so that a third above still counts as the same words. Its path stays within the limit and may wait in pauses. It
+gives each moment a shift in seconds and a kind: sung, a pause, or something else, which never moves. `align_words_way` scales the
+shifts by "How close" and returns rows of a second of the song, where it goes and the kind of what begins there.
+
+`moveWords` stretches each sung part with `openStretch` in the way of a voice, copies what only moves, and copies pauses at their own speed.
+The page imports a recording for each double that changes. It hands over with `app_words_found(index, [before, after, furthest, from, to, ...])` how
+far the recording goes beyond the clip and where something else is sung, then the sample ids with `app_words(1, ids)`, 0 for one that stays.
+While they are tried, the song holds them in a gesture that is always taken back, as for backing voices.
+
 ### A swell before a clip
 
 `app/swell_before.blood` holds "Swell before…" and `web/swell-before.js` its worker. Effect `346` asks for what `app_swell_request`
@@ -2945,6 +3215,15 @@ describes as JSON, and `347` ends the work. The worker turns the beginning of ea
 the ids with `app_swell(1, samples)`; a negative progress means a failure. The app places each so that it ends where its clip begins.
 Trying them works as for backing voices. Until the panel closes the recordings are strays (`web/strays.js`), which are left out of every
 saved song; the page then drops those that the song does not use.
+
+### A voice over other music
+
+`app/two_songs.blood` holds "Voice over other music…" and `web/two-songs.js` the work on the page. Effect `395` stops at 0, asks for a
+file for the voice at 1 and for the music at 2, which the page keeps and names with `app_two_songs_file(side, number, name)`, and begins
+at 3 with what `app_two_songs_request` describes as JSON. The page finds the beats (`beats.wasm`), the key and the four parts
+(`listen.wasm`) of both, and hands over the voice, drums, bass and rest with `app_two_songs(1, samples, heard)`. `heard` has tempo, key,
+the second of the first bar and how loud each beat of each part is. The app chooses pitch, tempo and starts in `plan_voice`. A negative
+progress means a failure. The recordings are strays, and trying a start works as for a swell.
 
 ### Web effects on a clip
 
@@ -2973,6 +3252,27 @@ The pack leaves out loops with VST3 plugins and names them; the others stop it b
 written. A file's size follows from its bars, so the heads of the ZIP need no sound. `makeLoop` plays at the rate of the project, folds or cuts the
 tail with `renderMix`, closes a step at the seam (`closeSeam`) and changes the rate round the seam. The tempo, key and
 ends of the loop come from `web/wav-place.js`.
+
+## A click for the band
+
+"Click for the band…" uses request `314` to make it (0) or stop (-1). `app/click_track.blood` lays the clicks, counts and names on the frames
+where the metronome of the engine has them and calculates the sound; the clicks are its own copy of those in `engine/clicks.blood`.
+`app/click_voice.blood` speaks the words by formant synthesis. A word begins before its beat, so that its first vowel falls on it.
+`web/click-track.js` writes the file. For "Click left, song right" a worker plays the plan of the mix, and the song begins on frame `lead`.
+
+`app_click_track_place` marks the recording as a click (`Sample.click`, saved since version 126); names say nothing. `finishedPlan` in
+`web/main.js` and `web/album.js` use `withoutClicks` on every plan of a mix, whether tracks are muted or not: a track with only clicks is
+silent, and on any other track only the clips of clicks are. Making the click again removes the old ones and uses their track only if it holds
+nothing else. A mixed track that is frozen or goes through a plugin is one sound with the click in it, and the export says so. Tracks, stems
+and project files keep the clicks.
+
+## Converting files
+
+"Convert files…" uses request `310` to choose files (0), convert the list (1), stop (-1), or forget one file (its id and 1) or all (-2).
+`app/convert_files.blood` keeps the list and the choices, offers the formats of the export dialog and names the new files. `web/convert-files.js` keeps the
+files themselves and works on one at a time in a worker that ends with it: `convertFile` reads, cuts, changes the rate, fades, measures, turns up
+or down and writes, with the readers and writers of the import and the export. The page itself decodes what only the browser can read.
+A new file is named in the folder so that it replaces nothing. The song has no part in any of this.
 
 ## Finishing a mix
 
@@ -3179,7 +3479,8 @@ and writes them beside the Opus packets from `web/encode.js`, keeping the encode
 
 For the arrangement, `app_video_strip` gives the rectangle, frame rate, current time, file start x and file seconds
 at each 72-pixel boundary. A second video element reads thumbnails on idle callbacks. The page returns up to 8192 sorted
-cut times in file seconds through `app_video_cuts`. The app maps them through the current tempo and video start when drawing
+cut times in file seconds through `app_video_cuts`. While the strip is hidden the export gives only 8 numbers, with a width of 0, so that the video
+still follows the marker. The app maps them through the current tempo and video start when drawing
 or snapping. Neither pictures nor cut times are saved in the song.
 
 With `film` ("aac" or "wav") in the export settings, the page puts the finished sound under the picture. `web/mp4.js` reads where the
@@ -3208,7 +3509,8 @@ part of the song do not wait.
 
 ## Plugins on tracks
 
-A VST3 effect is a device of kind `session.PLUGIN` in the chain of a track, group, return or the main track, all called
+What is said here of VST3 plugins holds for CLAP plugins too: their ids begin with `434C4150`, which `plugin_format` tells from
+those of VST3 classes. A VST3 effect is a device of kind `session.PLUGIN` in the chain of a track, group, return or the main track, all called
 tracks here. A VST3 instrument is one in `Track.instrument` and comes first. The engine never sees it: the page processes the track ahead of playback with the [companion
 app](design/companion.md) and gives the engine the result as a sample.
 
@@ -3446,6 +3748,13 @@ in a sampled instrument on a new track. The song does not change until the last 
 the same `Score`, the song as it is written. `write_out` writes its repeats, jumps, trills and swing out and gives a `midi.Song`, so `app/guitarpro_import.blood`
 shares tracks, instruments, mixer, tempos and named parts with MIDI files (`place_song`). A track has one wheel for all strings.
 
+## Sounds of a DX7
+
+`sysex/` reads the messages of a `.syx` file into voices with all numbers in range. `app/fm_voices.blood` makes a device for our
+FM synth from each: it weighs every operator by what it adds to the sound, takes the best of our four ways to join four of them, and
+lists what is left out. `app/fm_banks.blood` shows them in the state of an open file of own sounds (`SoundOffer`), so listening and
+keeping go the same way. The page has no recordings to hold for it (`offered` in `web/my-sounds.js`).
+
 ## MIDI files
 
 `app/midi.blood` joins `midi/`, which reads and writes the files, to the note clips of `session`.
@@ -3476,6 +3785,21 @@ Settings belong to the person and this browser, not to the project: they are not
 it is missing, the default output is used and the choice is kept. `web/plugins.js` keeps the connection to the
 [companion app](design/companion.md) and its key. It first connects when the Plugins page is opened, because a browser may
 ask the user for permission then. While the companion is not running it looks again every three seconds.
+
+### The second output
+
+`engine/second.blood` takes what is marked out of a track after its effects, before its fader and sends, and brings it to the second
+output in the frame in which Main would have it. A marked cell takes its track there while it plays. The track changes sides on one
+frame, and only its last value from before dies away where it was. When another source follows a marked cell, that cell ends and
+the instrument and effects of the track are emptied, so none of it is ever in Main. The engine is told only while
+a second output is chosen; without one there is a check for each track. With a marked track nothing stands in for
+groups and Main, as when a cell plays. The marks are in the app, not in the project or the plan, so frozen tracks and undo do
+not know them. An export mutes the marked tracks in its own plan (`withoutTracks`), and refuses if a plugin on a bus already has them.
+
+The worklet gives it as a third output. `web/second-output.js` connects that to other channels of the same context, in the same block as
+Main, or sends it to an AudioContext on another device. There `ClockFollower` plays it 40 ms later, bends its speed by at most 0.2%
+to keep that distance, and fades where sound is missing. While the chosen output is not there, Main still goes without what is marked, so
+nothing comes out of the wrong speakers.
 
 ### What is new
 
@@ -3580,7 +3904,8 @@ It omits instruments, plugins, note effects, automation, sidechain routing, cust
 One finger moves what is made to be moved and scrolls everywhere else. `web/blood-ui/touch.js` turns touch events into presses, scrolls,
 zooms and menus. It knows nothing of the page, so its rules are tested as a table. `host.js` asks `app_pointer` what lies under a finger that
 sets off, sends presses as those of the mouse and scrolls as wheel events, and adds the keys of `app_held` to each press. A pen always
-presses, holds down piano keys as a finger does, and touches just after it count as the palm. `app/fingers.blood` has the zones, the buttons in place of keys and the widths of a narrow window:
+presses, holds down piano keys as a finger does, and touches just after it count as the palm. A finger scrolls a dialog, except
+on sliders and on what `describe_drawn` marks as a picture to draw on. `Model.reach` widens handles to `FINGER_PX` for fingers only. `app/fingers.blood` has the zones, the buttons in place of keys and the widths of a narrow window:
 under `WIDE_W` the files fold and the headers narrow, and under `REDUCED_W` only the view for listening is left, with the
 buttons for ideas of `app/idea.blood`. Use `Model.timeline_x`,
 `heads_w` and `status_h` for places in the window, not the constants of the wide one.
@@ -3677,3 +4002,12 @@ Recovery reads `app_save` directly, even between autosaves. After an editor trap
 the editor and offers the last committed JSON from `store.project()` for download. It never saves that
 older copy over the project. Storage reports can include the original error as a second argument so the
 panel can distinguish a full disk from a permission failure. Audio files stay separate from the JSON.
+
+### When something goes wrong
+
+**Something went wrong…** asks for effect `398`. `web/fault-report.js` then writes a text to read, change and copy; nothing sends it.
+`app/fault_report.blood` keeps the kinds of the last 30 steps and the last ten messages, and `createFaults` those of the page and its errors.
+Steps and messages can have names in them, so `withoutNames` cleans them when the text is written: quoted text, every text
+in the project, files, and all words that neither the guide nor a short list has. The other lines are only numbers and kinds.
+After each save the same is kept in `localStorage` as `bloodline-fault:<song>`, uncleaned like the song itself, until the
+page closes in the normal way. If `createSession` finds that it did not, the next start offers the text once, with those steps in it.

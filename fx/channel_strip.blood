@@ -191,7 +191,7 @@ priv fn channel_strip_process(mut u: ChannelStrip, mut left: [f32], mut right: [
         strip_filter(mut u.bands[0..1], mut left[at..at + n], mut right[at..at + n])
         if !strip_gate_rests(u.gate) { gate_process(mut u.gate, mut left[at..at + n], mut right[at..at + n]) }
         if u.tone_first { strip_filter(mut u.bands[1..5], mut left[at..at + n], mut right[at..at + n]) }
-        if !strip_compressor_rests(u.comp) { compressor_process(mut u.comp, mut left[at..at + n], mut right[at..at + n], .None) }
+        if !strip_compressor_rests(u.comp) { compressor_process(mut u.comp, mut left[at..at + n], mut right[at..at + n], .None, true) }
         if !u.tone_first { strip_filter(mut u.bands[1..5], mut left[at..at + n], mut right[at..at + n]) }
         if u.warmth.left > 0 || u.warmth.now != 0.0 { strip_warm(mut u, mut left[at..at + n], mut right[at..at + n]) }
         if u.level.left > 0 || u.level.now != 1.0 { for i in at..at + n {

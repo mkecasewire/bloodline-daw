@@ -169,7 +169,8 @@ For one audio clip, the menu has more:
 | --- | --- |
 | **Sound** | **Effect…** on just this clip, **Clean up…** for noise, hum, clicks and pauses, **Correct pitch…** for a voice, **Add backing voices…**, **Cut at hits…**, **New beat from this loop…**, **Play as instrument**, **Find key and chords** and **Split into parts…** |
 | **Edit audio** | Reverse, normalise, remove silence at the ends, make mono, swap left and right, and **Find its parts…** to name the verse and chorus of a finished song |
-| **Time** | **Tempo and pitch…**, **Fit to the song** (under **Stretch**), and **Beats…** to make a live recording keep time |
+| **Time** | **Beats…** to make a live recording keep time, and **Cut out pauses…** |
+| **Stretch** | **Tempo and pitch…** and **Fit to the song** |
 | **Notes** | **Turn into notes…** writes notes from a melody or a beat |
 
 To add a track, use **Audio track**, **Instrument track** or **Return** below the tracks on the right. The small arrow beside a track name opens its menu, with its
@@ -238,6 +239,7 @@ Click the small keys beside **FX** on a track to open its instrument. Click the 
 | **Drone** | One held note that keeps changing |
 | **Transitions** | Risers, falls, impacts and snare rolls that end on the beat |
 | **Bloodsynth** | 90 calculated pianos, mallets, drums, strings, winds, basses, leads and pads in one instrument |
+| **Six operators** | Electric pianos, bells and basses from six sine waves, with voices from `.syx` files |
 | **Voices** | A choir or a singing robot, from one to eight singers for each note |
 | **SF2 / SFZ** | Recorded pianos, strings and kits from a file. Drop the `.sf2` or `.sf3` file, or the whole folder of an `.sfz`. |
 | **Hardware synth** | A device on your desk, played over MIDI |
@@ -326,7 +328,7 @@ Click **FX** on a track, a group, a return or **Main**, then **+ Add**. Sound ru
 | **Colour** | Saturator, Bitcrusher, Glitch, Amp, Filter, Shifter, Resonators, Worn tape and vinyl, Bass and air, Distortion, Vowels, Wooden body |
 | **Movement** | Chorus, Flanger, Phaser, Tremolo and pan, Step effect, Rotating speaker, Doubler, Volume shape, Duck to the beat |
 | **Space and voice** | De-esser, Stereo tool, Room, Vocoder, Echo, Space, Pitch and harmony, Grain cloud, Live tuning, Freeze and blur, Noise remover, Width |
-| **More** | Channel strip, Around the head |
+| **More** | Channel strip, Around the head, Drawn echoes |
 | **Notes** | Arpeggiator, Chord, Scale, Note echo, Step pattern, Human touch, Which notes, Rhythm, Follow the chords, Canon, Hold. **Single notes** has Velocity, Note length, Pitch, Random. These change notes before the instrument plays them. |
 
 - **On** switches an effect off for a moment, so you can compare. **A** and **B** hold two versions of its settings.
@@ -395,7 +397,7 @@ With many sets, choose **Choose folder…** in the same window. The list shows f
 ## VST3 plugins
 
 A web page cannot run plugins, so a small program, the **Bloodline Companion**, does it. You need it only for VST3 plugins. There is a download for
-Windows. On a Mac or Linux you have to [build it yourself](companion/README.md).
+Windows, Mac and Linux.
 
 On Windows 10 or 11:
 
@@ -406,6 +408,12 @@ On Windows 10 or 11:
    the page may access other apps and services on this device, choose **Allow**.
 3. Type the six digits from the companion's window and click **Pair**. The browser remembers this.
 4. Wait for the scan. After you install another plugin, click **Look for new plugins**.
+
+On a Mac, get the file that ends in `mac.zip` from the same page, open it, and drag **Bloodline Companion** into your **Applications** folder. The first time,
+macOS blocks it, because Apple has not checked it: [how to allow it](docs/guide/plugins.md#on-a-mac). Then go on with step 2.
+
+On Linux, get the file that ends in `linux.tar.gz` from the same page, unpack it, put the folder where it can stay and open **BloodlineCompanion** in it.
+Then go on with step 2. It needs GTK 3 and plugins made for Linux: [where they must lie](docs/guide/plugins.md#on-linux).
 
 Then use your plugins:
 
@@ -478,7 +486,7 @@ browser you use, what you did and what happened.
 ## What does not work yet
 
 - Your songs live in one browser on one computer. Nothing copies them elsewhere, so [keep backups](#save-your-work).
-- VST3 plugins need the companion. It can be downloaded for Windows only, and on a Mac or Linux you have to build it yourself. VST2 plugins do not run.
+- VST3 plugins need the companion on your computer. VST2 plugins do not run.
 - Bloodline opens MP3 files only where the browser can. It exports them in every browser.
 - An import from Ableton Live or another program leaves some things out. The list after it says what.
 - Safari has no MIDI, and Bloodline has not been tested in it. It is made for a computer with a mouse, not for phones.
@@ -508,3 +516,7 @@ checks to run for a change.
 [MIT](LICENSE)
 
 Sounds from [Bloodsynth](https://github.com/LordEmonad/bloodsynth) by The Emonad Foundation, under the [MIT licence](bloodsynth/LICENSE).
+
+The sound engine of Six operators comes from Music Synthesizer for Android and [Dexed](https://github.com/asb2m10/dexed), under the
+[Apache License 2.0](drip/LICENSE-Apache-2.0.txt), by way of [Drip Synth](https://github.com/jondot/dripsynth), under the [MIT licence](drip/LICENSE). See
+[the notice](drip/NOTICE).

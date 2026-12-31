@@ -15,6 +15,8 @@ priv struct Unit {
     values: Vec<f64>
     /// Must be reset before it runs again.
     stale: bool = false
+    /// It has run since it was made or reset, so whatever moves in it has left its beginning.
+    begun: bool = false
     /// How far it has given way to the plain sound because the computer is too slow: 0 when on, 1 when off.
     away: Ramp = Ramp {}
     /// What goes into it rises when it comes back, so that nothing in it begins with a click.
@@ -31,6 +33,10 @@ priv struct Unit {
     line: Line = Line {}
     device: fx.Device
     room: Vec<fx.RoomJob> = []
+    /// The notes that play it, at most one.
+    lead: Vec<Lead> = []
+    /// How often it was reset.
+    renewed: u64 = 0
 }
 
 /// Part of the devices of a plan, run in order, and whether anything in them still sounds.
@@ -40,7 +46,10 @@ priv struct Chain {
     limit: u64 = 0
     /// The same units in the same order as in the plan before.
     same: bool = true
+    /// Whether its echoes can come after a long silence.
     room: bool = false
+    /// Whether it hears other tracks: that of a group, a return or the main track, or one with a key.
+    shared: bool = false
     asleep: bool = true
     /// Frames since the last sound went in or came out.
     quiet: u64 = 0
@@ -137,17 +146,20 @@ priv fn prepare_chains(mut m: Mix, old: Mix, mut units: Vec<Unit>, rate: f32, sk
         units.push(Unit { id: d.id, kind: d.kind, values: move values, line: move line, device: move device })
     }
     prepare_outsides(mut m, units, reaches)
+    prepare_forks(mut m, units)
     let row = 0u64
     for i in 0..=m.strips.len() {
         let c = Chain { first: row, limit: row }
         let front = c
         while row < m.slots.len() && m.plan.devices[row].owner == i {
-            if m.plan.devices[row].kind == catalog.ROOM { c.room = true }
+            if m.plan.devices[row].kind == catalog.ROOM || m.plan.devices[row].kind == catalog.TAPS { c.room = true }
+            if m.plan.devices[row].key != NO_UNIT { c.shared = true }
             if m.plan.devices[row].instrument { c.first = row + 1 } else if m.slots[row] < known { c.asleep = false }
             row += 1
             if m.plan.devices[row - 1].kind == OUTSIDE { front.limit = row }
         }
         c.limit = row
+        if i == m.strips.len() || m.strips[i].bus != 0 { c.shared = true }
         if !no_effects(front) { c.first = front.limit }
         if i == m.strips.len() {
             c.same = same_devices(m, front, c, old, old.main_front, old.main)
@@ -180,6 +192,7 @@ priv fn prepare_chains(mut m: Mix, old: Mix, mut units: Vec<Unit>, rate: f32, sk
 priv fn same_devices(m: Mix, front: Chain, c: Chain, old: Mix, old_front: Chain, was: Chain) -> bool {
     m.slots[front.first..front.limit] == old.slots[old_front.first..old_front.limit] && m.slots[c.first..c.limit] == old.slots[was.first..was.limit]
         && m.lags[front.first..front.limit] == old.lags[old_front.first..old_front.limit]
+        && same_branches(m, front, old, old_front) && same_branches(m, c, old, was)
 }
 
 /// Gives the units the settings of the plan. The effects glide there by themselves.
@@ -207,9 +220,16 @@ priv fn tidy(mut units: Vec<Unit>) {
     }
 }
 
-// Frame position before the chain skips any leading silence.
+// Frame position before the chain skips any leading silence. `origin` is where playback began, `since`
+// counts the frames from there and is `NEVER` in a tail, and `lead` is how much earlier than its place a track may be heard.
 @derive(Copy)
-struct EffectClock { frame: u64, rate: f64, last_wrap: u64, wrapped_at: u64 }
+struct EffectClock { frame: u64, rate: f64, last_wrap: u64, wrapped_at: u64, origin: u64, since: u64, lead: u64 }
+
+/// How many frames from `at` on nothing may wake a chain that is `late`: what comes before the place where playback began is only
+/// the lead-in of an effect that hears ahead. Waking to it would begin all that moves in the chain sooner than without that effect.
+priv fn EffectClock.lead_in(c: EffectClock, late: u64, at: u64) -> u64 {
+    if c.since == NEVER { 0 } else { std.u64.saturating_sub(std.u64.saturating_sub(late, c.lead), c.since + at) }
+}
 
 /// The place in the song of what left the timeline `late` frames before frame `at` of this run, perhaps before a loop
 /// went round, and how many frames go on from there.
@@ -225,10 +245,10 @@ fn EffectClock.heard(c: EffectClock, late: u64, at: u64) -> (f64, u64) {
 /// Falling asleep and waking up happen on the exact frame, so the block size makes no difference.
 priv fn run_chain(
     mut c: Chain, slots: [u64], mut units: Vec<Unit>, mut watch: Vec<Watch>, rest: u64, clock: EffectClock, paces: Vec<Pace>,
-    keys: [Key], key_of: [u64], late: [u64], mut left: [f32], mut right: [f32],
+    keys: [Key], key_of: [u64], late: [u64], mut forks: Vec<Fork>, mut left: [f32], mut right: [f32],
 ) -> bool {
     if no_effects(c) { return true }
-    // A sparse response may have ten seconds of silence before its last tap.
+    // A sparse response, or a pattern of drawn echoes, may have ten seconds of silence before its last tap.
     let resting = if c.room { to_frame(10.25, clock.rate) } else { rest }
     let n = left.len()
     let at = 0u64
@@ -236,7 +256,16 @@ priv fn run_chain(
     let dry = Bus {}
     while at < n {
         if c.asleep {
-            while at < n && left[at] == 0.0 && right[at] == 0.0 && keys_end(keys, key_of, c, at, at + 1) == 0 { at += 1 }
+            let early = std.num.min(n, at + clock.lead_in(late[c.first], at))
+            for i in at..early {
+                left[i] = 0.0
+                right[i] = 0.0
+            }
+            at = early
+            // From the middle of a song it begins with the place, for a track in the midst of its sound may start with one more
+            // or one less silent frame than its render.
+            let begins = c.shared && clock.origin > 0 && at < n && clock.since != NEVER && clock.since + at == late[c.first]
+            while !begins && at < n && left[at] == 0.0 && right[at] == 0.0 && keys_end(keys, key_of, c, at, at + 1) == 0 { at += 1 }
             if at == n { break }
             c.asleep = false
             c.quiet = 0
@@ -246,6 +275,7 @@ priv fn run_chain(
         let last = std.num.max(sound_end(left[at..to], right[at..to], 0.0), keys_end(keys, key_of, c, at, to))
         let (beat, bpm) = beat_at(paces, (clock.frame + at).to_f64(), clock.rate)
         for i in c.first..c.limit {
+            if !forks.is_empty() && reach_row(mut forks, i, slots, mut units, mut watch, mut left[at..to], mut right[at..to]) { continue }
             let slot = slots[i]
             if slot == NO_UNIT { continue }
             let watched = !watch.is_empty() && watch[0].id == units[slot].id
@@ -259,8 +289,10 @@ priv fn run_chain(
             }
             if key_of[i] != NO_UNIT {
                 let k = key_of[i]
-                units[slot].device.process_keyed(mut left[at..to], mut right[at..to], keys[k].now.left[at..to], keys[k].now.right[at..to])
-            } else if units[slot].kind is catalog.GLITCH | catalog.DUCKER | catalog.FILTER | catalog.TREMOLO | catalog.SHIFTER | catalog.GRAINS | catalog.STEP_FX | catalog.VOWEL | catalog.VOLUME_SHAPE | catalog.DOUBLER | catalog.AROUND {
+                units[slot].device.process_keyed(mut left[at..to], mut right[at..to], keys[k].now.left[at..to], keys[k].now.right[at..to], keys[k].open)
+            } else if !units[slot].lead.is_empty() {
+                run_led(mut units[slot], clock, late[i], paces, at, to, mut left, mut right)
+            } else if units[slot].kind is catalog.GLITCH | catalog.DUCKER | catalog.FILTER | catalog.TREMOLO | catalog.SHIFTER | catalog.GRAINS | catalog.STEP_FX | catalog.TAPS | catalog.VOWEL | catalog.VOLUME_SHAPE | catalog.DOUBLER | catalog.AROUND {
                 let from = at
                 while from < to {
                     let (frame, run) = clock.heard(late[i], from)
@@ -272,10 +304,12 @@ priv fn run_chain(
             } else {
                 units[slot].device.process_at(mut left[at..to], mut right[at..to], beat, bpm)
             }
+            units[slot].begun = true
             leave_unit(mut units[slot], dry, mut left[at..to], mut right[at..to])
             units[slot].cut = std.num.max(units[slot].cut, units[slot].device.reduction())
             if watched { leave_watch(mut watch[0], left[at..to], right[at..to], units[slot].device.reduction()) }
         }
+        if !forks.is_empty() { end_fork(mut forks, c.limit, slots, mut units, mut watch, mut left[at..to], mut right[at..to]) }
         last = std.num.max(last, sound_end(left[at..to], right[at..to], QUIET))
         c.quiet = if last > 0 { to - at - last } else { c.quiet + (to - at) }
         c.asleep = c.quiet >= resting

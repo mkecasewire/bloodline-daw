@@ -14,6 +14,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .None => ()
         .Project | .Lane { .. } | .Track { .. } | .Cell | .AddEffect => draw_grouped(mut v, m)
         .Versions => draw_versions(mut v, m)
+        .WhatChanged => draw_what_changed(mut v, m)
         .FirstSteps => draw_tours(mut v, m)
         .Songs => draw_songs(mut v, m)
         .Space => draw_space(mut v, m)
@@ -90,6 +91,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .Invert => invert_panel(mut v, m)
         .CellDetails => draw_cell_details(mut v, m)
         .Assign => draw_assign(mut v, m)
+        .MidiIn => midi_in_panel(mut v, m)
         .Following => draw_following(mut v, m)
         .ReplaceCell => ask_replace_cell(mut v, m)
         .FlattenCells { id } => ask_flatten(mut v, m, id)
@@ -99,16 +101,21 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .Heavy => draw_heavy(mut v, m)
         .UndoSteps => draw_undo_steps(mut v, m)
         .Tidy => draw_tidy(mut v, m)
+        .SongFiles => draw_song_files(mut v, m)
         .NoteCheck => draw_note_check(mut v, m)
         .Sampled => draw_sampled_menu(mut v, m)
         .ReaperSave => draw_reaper_save(mut v, m)
+        .AafSave => draw_aaf_save(mut v, m)
         .LoopPack => draw_loop_pack(mut v, m)
+        .Band => draw_band(mut v, m)
+        .ConvertFiles => draw_convert_files(mut v, m)
         .Reaper => if m.reaper is .Some(x) { draw_reaper(mut v, m, x) }
         .Audacity => if m.audacity is .Some(x) { draw_audacity(mut v, m, x) }
         .Aaf => if m.aaf is .Some(x) { draw_aaf(mut v, m, x) }
         .Tracker => if m.tracker is .Some(x) { draw_tracker(mut v, m, x) }
         .Dawproject => if m.dawproject is .Some(x) { draw_dawproject(mut v, m, x) }
         .Lmms => if m.lmms is .Some(x) { draw_lmms(mut v, m, x) }
+        .Hydrogen => if m.hydrogen is .Some(x) { draw_hydrogen(mut v, m, x) }
         .Score => if m.score is .Some(x) { draw_score(mut v, m, x) }
         .Vital => if m.vital is .Some(x) { draw_vital(mut v, m, x) }
         .Abc => if m.abc is .Some(x) { draw_abc(mut v, m, x) }
@@ -117,8 +124,11 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .Cleanup => cleanup_panel(mut v, m)
         .Ride => ride_panel(mut v, m)
         .Support => support_panel(mut v, m)
+        .Similar => similar_panel(mut v, m)
+        .Sound { index, x, y } => sound_menu(mut v, m, index, x, y)
         .Beatbox => beatbox_panel(mut v, m)
         .OwnTable => own_table_panel(mut v, m)
+        .NoteTones => draw_note_tones(mut v, m)
         .PaintOut => paint_panel(mut v, m)
         .Voice => voice_panel(mut v, m)
         .HearNotes => hear_panel(mut v, m)
@@ -137,6 +147,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .StartLevels => draw_start_levels(mut v, m)
         .Room => draw_room(mut v, m)
         .Alike => alike_panel(mut v, m)
+        .Blend => draw_blend(mut v, m)
         .TuneDrums => draw_tune_drums(mut v, m)
         .References => draw_references(mut v, m)
         .Tuning => draw_tuning(mut v, m)
@@ -174,8 +185,11 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .NewBeat => beat_panel(mut v, m)
         .LoopSong => loop_song_panel(mut v, m)
         .Harmonies => harmony_panel(mut v, m)
+        .Words => words_panel(mut v, m)
         .SwellBefore => swell_panel(mut v, m)
+        .TwoSongs => two_songs_panel(mut v, m)
         .PartOrder => order_panel(mut v, m)
+        .FitLength => fit_panel(mut v, m)
         .Groove => groove_panel(mut v, m)
         .Chord => draw_chord_panel(mut v, m)
         .ChordNotes => draw_chord_notes(mut v, m)
@@ -429,8 +443,9 @@ priv fn keys_help(mut v: ui.View<Msg>, m: Model) {
                 write(mut v, rows[i].0, x, y, keys - 2.0, 14.0, TEXT, ui.Font.sized(size, ui.FACE_SEMIBOLD))
                 write(mut v, rows[i].1, x + keys, y, wide - keys - 8.0, 14.0, DIM_TEXT, ui.Font.sized(size, 0))
             }
-            let pad = ui.Insets { left: (3.0 * wide - 220.0).to_f32(), top: (height - 34.0).to_f32(), right: 0.0, bottom: 0.0 }
+            let pad = ui.Insets { left: (3.0 * wide - 394.0).to_f32(), top: (height - 34.0).to_f32(), right: 0.0, bottom: 0.0 }
             v.col("place", ui.Box { h: .Fill, pad }) { mut v => v.row("row", ui.Box { h: px(24.0), gap: 8.0 }) { mut v =>
+                button(mut v, "fault", "Something went wrong…", .Plain, 166.0, 24.0, false, Msg.TellFault)
                 button(mut v, "change", "Change the keys…", .Plain, 134.0, 24.0, false, Msg.Preferences { page: .Keyboard })
                 button(mut v, "close", "Close", .Plain, 74.0, 24.0, false, Msg.Escape)
             } }

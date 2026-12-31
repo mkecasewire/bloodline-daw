@@ -1,4 +1,6 @@
-set(system_sources main.cpp platform.cpp window.cpp plugin_window.cpp hash.cpp files.cpp)
+set(system_sources main.cpp platform.cpp window.cpp plugin_window.cpp hash.cpp files.cpp clap_system.cpp)
+# Loads CLAP plugins too. Another system needs its own clap_system.cpp first, and its folders in plugin_paths.
+set(WITH_CLAP ON)
 set(system_kit public.sdk/source/vst/hosting/module_linux.cpp base/source/timer.cpp)
 set(system_definitions)
 find_package(Threads REQUIRED)

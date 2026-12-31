@@ -103,7 +103,7 @@ Open **Guide** from the project menu. Expand **Pages** or type in the search
 field and press **Enter** for the first match. Press **Esc** to get back to the song.
 
 Can't find a button? Press **Ctrl+K** and type what you want to do. It finds commands,
-tracks, clips and audio files, and says in which menu a command stands.
+tracks, clips, audio files and [sounds](sound.md), and says in which menu a command stands.
 
 A line with **›** in a menu opens more entries beside it, by pointing at it, clicking it or pressing **Right**. This guide writes
 that as **Time › Groove…**. Up and Down go through a menu and **Left** goes back. A grey entry cannot be used now. Point at it,
@@ -166,10 +166,22 @@ A striped edge marks a missing recording.
 | Rehearse a part at a slower speed | [Practise along with a song](practice.md) |
 | Work faster | [Keyboard and mouse shortcuts](shortcuts.md) |
 
+## When something went wrong
+
+Click **?** at the top right, then **Something went wrong…**, or open [Something went wrong…](app) here. You get a text with
+the version, your browser and system, the size of the song in numbers, the kinds of effects and instruments, and the last
+errors, messages and steps. After a crash, Bloodline offers it once when it starts again.
+
+Bloodline sends nothing by itself. The names of songs, tracks, clips, files, folders, devices and plugins, your words,
+your notes and what you typed are left out: **…** stands in their place. Read the text before you hand it on, and change what you like.
+
+Write above the line what happened and what you expected. Then choose **Copy** or **Save as a file**, and paste the text into a
+new issue of the public repository **mkecasewire/bloodline-daw** on GitHub, under **Issues › New issue**. Everybody can read it there.
+
 ## What does not work yet
 
 - Your songs live in this browser only. [Back them up](storage.md) to a file.
-- VST3 plugins need the [companion app](plugins.md). There is a download for Windows only. On a Mac or Linux you have to build it yourself. VST2 plugins do not run. An [Ableton import](ableton.md) can use the VST3 version of a VST2 plugin.
+- VST3 plugins need the [companion app](plugins.md), which you can download for Windows, Mac and Linux. VST2 plugins do not run. An [Ableton import](ableton.md) can use the VST3 version of a VST2 plugin.
 - How far a pitch bend goes on a VST3 plugin is set in the plugin itself.
 - A VST3 plugin can [listen to one track](plugins.md) only. In a prepared launcher cell the sidechain repeats with the cell.
 - For hardware MIDI synths, [record the return](instruments.md) before exporting.

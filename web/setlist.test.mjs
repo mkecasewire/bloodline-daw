@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { prepareSong, stagePlayer } from './setlist.js'
+import { nextLabel, prepareSong, stagePlayer } from './setlist.js'
 
 const song = id => ({
   name: 'Song ' + id,
@@ -77,4 +77,18 @@ test('ten songs retain the same audio as two', async () => {
   }
   player.stop()
   assert.equal(audio.live.size, 0)
+})
+
+test('the button says when the last song has started', async () => {
+  const player = stagePlayer(clock(), [{ id: 1 }, { id: 2 }], song, () => {})
+  const label = () => nextLabel(player.state(), player.state().pending || player.state().next)
+  await player.preload()
+  assert.equal(label(), 'Start')
+  await player.advance()
+  assert.equal(label(), 'Next')
+  player.advance()
+  assert.equal(label(), 'Queued')
+  player.state().current.source.onended()
+  assert.equal(label(), 'Last song')
+  player.stop()
 })

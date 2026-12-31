@@ -107,10 +107,14 @@ pub const STRIP: u32 = catalog.STRIP
 pub const LARGE_EQ: u32 = catalog.LARGE_EQ
 /// Resonances of an acoustic instrument and a cut for a whistle.
 pub const BODY: u32 = catalog.BODY
+/// Branches side by side.
+pub const SPLIT: u32 = catalog.SPLIT
 /// Places the sound anywhere around a listener with headphones.
 pub const AROUND: u32 = catalog.AROUND
+/// Up to sixteen echoes, each drawn by itself.
+pub const TAPS: u32 = catalog.TAPS
 /// Every kind, in menu order.
-pub const KINDS: [u32; 51] = catalog.EFFECTS
+pub const KINDS: [u32; 53] = catalog.EFFECTS
 
 /// The name of an effect, or `.None` for any other kind.
 pub fn kind_name(kind: u32) -> Option<str> {
@@ -167,6 +171,7 @@ priv enum Unit {
     LiveClean(LiveClean)
     Vowel(Vowel)
     VolumeShape(VolumeShape)
+    Split(Split)
     Doubler(Doubler)
     MakeRoom(MakeRoom)
     Clipper(Clipper)
@@ -179,6 +184,7 @@ priv enum Unit {
     SteadyLevel(SteadyLevel)
     Around(Around)
     ChannelStrip(ChannelStrip)
+    DrawnEchoes(DrawnEchoes)
 }
 
 /// One effect with its settings and its sound still ringing.
@@ -269,6 +275,7 @@ pub fn Device.new(kind: u32, rate: f32) -> Option<Device> {
         catalog.LIVE_CLEAN => .LiveClean(new_live_clean(hz))
         catalog.VOWEL => .Vowel(new_vowel(hz))
         catalog.VOLUME_SHAPE => .VolumeShape(new_volume_shape(hz))
+        catalog.SPLIT => .Split(new_split(hz))
         catalog.DOUBLER => .Doubler(new_doubler(hz))
         catalog.MAKE_ROOM => .MakeRoom(new_make_room(hz))
         catalog.CLIPPER => .Clipper(new_clipper(hz))
@@ -281,6 +288,7 @@ pub fn Device.new(kind: u32, rate: f32) -> Option<Device> {
         catalog.LEVELLER => .SteadyLevel(new_steady_level(hz))
         catalog.AROUND => .Around(new_around(hz))
         catalog.STRIP => .ChannelStrip(new_channel_strip(hz))
+        catalog.TAPS => .DrawnEchoes(new_drawn_echoes(hz))
         _ => { return .None }
     }
     let d = Device { kind, unit: move unit, fresh: true }
@@ -512,6 +520,10 @@ pub fn Device.set(mut d: Device, index: u32, value: f64) -> bool {
             surround_width_set(mut u, i, value, snap)
             d.unit = .SurroundWidth(move u)
         }
+        .Split(u) => {
+            split_set(mut u, i, value, snap)
+            d.unit = .Split(move u)
+        }
         .Soften(u) => {
             soften_set(mut u, i, value, snap)
             d.unit = .Soften(move u)
@@ -523,6 +535,10 @@ pub fn Device.set(mut d: Device, index: u32, value: f64) -> bool {
         .ChannelStrip(u) => {
             channel_strip_set(mut u, i, value, snap)
             d.unit = .ChannelStrip(move u)
+        }
+        .DrawnEchoes(u) => {
+            drawn_echoes_set(mut u, i, value, snap)
+            d.unit = .DrawnEchoes(move u)
         }
     }
     true
@@ -608,6 +624,10 @@ pub fn Device.set_tempo(mut d: Device, bpm: f64) -> bool {
             u.bpm = bpm
             d.unit = .Doubler(move u)
         }
+        .DrawnEchoes(u) => {
+            u.bpm = bpm
+            d.unit = .DrawnEchoes(move u)
+        }
         other => {
             d.unit = move other
         }
@@ -634,6 +654,7 @@ priv fn Device.place(d: Device) -> (f64, f64) {
         .Ducker(u) => ducker_place(u)
         .Filter(u) => filter_place(u)
         .Space(u) => (0.0f64, u.bpm)
+        .DrawnEchoes(u) => (0.0f64, u.bpm)
         .Shifter(u) => shifter_place(u)
         .Tremolo(u) => tremolo_place(u)
         .Vowel(u) => vowel_beat(u)
@@ -670,7 +691,7 @@ pub fn Device.process_at(mut d: Device, mut left: [f32], mut right: [f32], beat:
             d.unit = .LargeEq(move u)
         }
         .Compressor(u) => {
-            compressor_process(mut u, mut left, mut right, .None)
+            compressor_process(mut u, mut left, mut right, .None, true)
             d.unit = .Compressor(move u)
         }
         .Delay(u) => {
@@ -851,6 +872,10 @@ pub fn Device.process_at(mut d: Device, mut left: [f32], mut right: [f32], beat:
             surround_width_process(mut u, mut left, mut right)
             d.unit = .SurroundWidth(move u)
         }
+        .Split(u) => {
+            split_process(mut u, mut left, mut right)
+            d.unit = .Split(move u)
+        }
         .Soften(u) => {
             soften_process(mut u, mut left, mut right)
             d.unit = .Soften(move u)
@@ -863,13 +888,43 @@ pub fn Device.process_at(mut d: Device, mut left: [f32], mut right: [f32], beat:
             channel_strip_process(mut u, mut left, mut right)
             d.unit = .ChannelStrip(move u)
         }
+        .DrawnEchoes(u) => {
+            drawn_echoes_process(mut u, mut left, mut right, bpm, fresh)
+            d.unit = .DrawnEchoes(move u)
+        }
+    }
+}
+
+/// A key that plays an effect: its number, where it sounds as a key of the usual tuning, and how hard it was struck, up to 1.
+@derive(Copy, Eq)
+pub struct PlayedKey { pub key: u32, pub pitch: f64, pub strength: f64 }
+
+/// The notes that play an effect from the next frame on, the newest last. Without any it does what its settings say.
+/// Kinds without `catalog.takes_notes` ignore them.
+pub fn Device.play_keys(mut d: Device, keys: [PlayedKey]) {
+    let snap = d.fresh
+    match move d.unit {
+        .Resonators(u) => {
+            resonators_play(mut u, keys, snap)
+            d.unit = .Resonators(move u)
+        }
+        .Filter(u) => {
+            filter_play(mut u, keys, snap)
+            d.unit = .Filter(move u)
+        }
+        .Pitcher(u) => {
+            pitcher_play(mut u, keys, snap)
+            d.unit = .Pitcher(move u)
+        }
+        other => { d.unit = move other }
     }
 }
 
 /// Like `process`, but both compressors follow the key instead of the sound they turn down, a vocoder gives the sound
 /// the shape of the key, Make room turns down what the key has, and Steady level stays above it. Other kinds ignore the key.
 /// Does nothing unless all four lengths are the same.
-pub fn Device.process_keyed(mut d: Device, mut left: [f32], mut right: [f32], key_left: [f32], key_right: [f32]) {
+/// Unless `open`, the other sound may only control the effect: "Listen to sidechain" then does nothing.
+pub fn Device.process_keyed(mut d: Device, mut left: [f32], mut right: [f32], key_left: [f32], key_right: [f32], open: bool) {
     let n = left.len()
     if key_left.len() != n || key_right.len() != n { return }
     if !catalog.takes_key(d.kind) { d.process(mut left, mut right); return }
@@ -881,7 +936,7 @@ pub fn Device.process_keyed(mut d: Device, mut left: [f32], mut right: [f32], ke
     }
     match move d.unit {
         .Compressor(u) => {
-            compressor_process(mut u, mut left, mut right, .Some((key_left, key_right)))
+            compressor_process(mut u, mut left, mut right, .Some((key_left, key_right)), open)
             d.unit = .Compressor(move u)
         }
         .BusGlue(u) => {
@@ -1103,6 +1158,10 @@ pub fn Device.reset(mut d: Device) {
             surround_width_reset(mut u)
             d.unit = .SurroundWidth(move u)
         }
+        .Split(u) => {
+            split_arrive(mut u)
+            d.unit = .Split(move u)
+        }
         .Soften(u) => {
             soften_reset(mut u)
             d.unit = .Soften(move u)
@@ -1114,6 +1173,10 @@ pub fn Device.reset(mut d: Device) {
         .ChannelStrip(u) => {
             channel_strip_reset(mut u)
             d.unit = .ChannelStrip(move u)
+        }
+        .DrawnEchoes(u) => {
+            drawn_echoes_reset(mut u)
+            d.unit = .DrawnEchoes(move u)
         }
     }
 }

@@ -58,7 +58,7 @@ priv fn Engine.ordinary_effects(e: Engine) -> u64 {
         let c = e.current.strips[i].chain
         if e.current.plan.tracks[i].kind != 0 { continue }
         // Effects that are left out while an input is heard cost nothing.
-        for k in c.first..c.limit { if e.current.slots[k] != NO_UNIT { count += 1 } }
+        for k in c.first..c.limit { if e.current.slots[k] != NO_UNIT && e.units[e.current.slots[k]].kind != catalog.SPLIT { count += 1 } }
     }
     count
 }
@@ -80,7 +80,7 @@ fn Engine.choose_effects(mut e: Engine) {
             let c = e.current.strips[i].chain
             for k in c.first..c.limit {
                 let slot = e.current.slots[k]
-                if left == 0 || slot == NO_UNIT || catalog.effect_cost(e.units[slot].kind) != cost { continue }
+                if left == 0 || slot == NO_UNIT || e.units[slot].kind == catalog.SPLIT || catalog.effect_cost(e.units[slot].kind) != cost { continue }
                 e.units[slot].chosen = true
                 left -= 1
             }
@@ -114,8 +114,11 @@ priv fn switch_effect(mut u: Unit, off: bool, live: bool, fade: u32) {
     ramp_to(mut u.away, target, fade)
 }
 
-/// Nothing is audible, so effects on their way out or back arrive.
+/// Nothing is audible, so effects on their way out or back arrive, and the next start finds them as an export does: what moves
+/// freely begins anew. A moment that is held stays.
 priv fn settle_unit(mut u: Unit) {
+    let holds = (u.kind == catalog.GRAINS && u.values[catalog.GRAINS_FREEZE] == 1.0) || (u.kind == catalog.SPECTRAL && u.values[catalog.SPEC_FREEZE] == 1.0)
+    if u.begun && !holds { u.stale = true }
     if u.away.left == 0 { return }
     u.away = ramp_at(u.away.target)
     u.feed = ramp_at(1.0)
@@ -126,7 +129,9 @@ priv fn settle_unit(mut u: Unit) {
 /// Resets an effect. Its line goes on if only the effect stood still.
 priv fn renew(mut u: Unit) {
     if u.stale { u.line.clear() }
+    u.renewed += 1
     u.stale = false
+    u.begun = false
     u.worn = false
     u.device.reset()
 }

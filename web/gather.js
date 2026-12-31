@@ -14,7 +14,7 @@ const NAMES = [
   ['audio', AUDIO_NAME],
   ['video', /\.(mp4|m4v|mov|webm|mkv|avi|mpe?g|ogv|wmv|flv|mts|m2ts)$/i],
   ['midi', /\.(midi?|rmi)$/i],
-  ['lyrics', /\.(lrc|srt)$/i],
+  ['lyrics', /\.(lrc|srt|cho|crd|chopro|chordpro|chord|pro)$/i],
   ['score', /\.(musicxml|mxl|mscz|mscx|abc)$/i],
   ['preset', /\.ad[gv]$/i],
   ['vital', /\.vital$/i],
@@ -31,6 +31,8 @@ const NAMES = [
   ['aaf', /\.aaf$/i],
   ['ardour', /\.ardour$/i],
   ['lmms', /\.mmpz?$/i],
+  ['sysex', /\.syx$/i],
+  ['hydrogen', /\.h2(song|drumkit)$/i],
   ['project', /\.bloodline$/i],
 ]
 
@@ -165,7 +167,7 @@ async function holdsLiveSet(file) {
   }
 }
 
-/** 'audio', 'video', 'midi', 'score', 'tracker', 'guitarpro', 'live', 'clip', 'preset', 'vital', 'dawproject', 'audacity', 'aaf', 'ardour', 'project' or 'other'. The name counts only where the first bytes do not tell. */
+/** 'audio', 'video', 'midi', 'score', 'tracker', 'guitarpro', 'live', 'clip', 'preset', 'vital', 'dawproject', 'audacity', 'aaf', 'ardour', 'sysex', 'project' or 'other'. The name counts only where the first bytes do not tell. */
 export async function kindOf(file) {
   const b = new Uint8Array(await file.slice(0, HEAD_BYTES).arrayBuffer())
   const text = new TextDecoder('latin1').decode(b)
@@ -203,6 +205,9 @@ export async function kindOf(file) {
   return NAMES.find(([, name]) => name.test(file.name))?.[0] ?? 'other'
 }
 
+/** Whether nothing in it is louder than -80 dB, such as the track of an instrument that never plays. */
+const isSilent = ({ channels }) => channels.every((data) => data.every((v) => Math.abs(v) < 1e-4))
+
 /** Decodes one file and reads its tags. Every Error it throws has a message for the user. */
 export async function readSound({ file, kind }, decode) {
   if (!file.size) throw Error('the file is empty')
@@ -217,7 +222,7 @@ export async function readSound({ file, kind }, decode) {
     throw Error('it is damaged, or the browser cannot read this kind of file')
   }
   if (!sample.channels[0]?.length) throw Error('there is no sound in it')
-  return { sample, tags: await readTags(file), print: await fingerprint(sample) }
+  return { sample, silent: isSilent(sample), tags: await readTags(file), print: await fingerprint(sample) }
 }
 
 /** Equal for equal sound, whatever the file's name, tags or lossless format. */
@@ -233,7 +238,7 @@ async function fingerprint({ rate, channels }) {
  * Decodes the audio and video files of `gather`, at most two at a time, so that any number of them fits in memory.
  *
  * `decode(file)` returns `{ rate, channels }`, like `decode` in `audio.js`. `each({ index, file, path, kind, tags, sample,
- * sameAs })` gets the results in the order of `files`, and the next files wait for it. `sameAs` is the index of an earlier
+ * silent, sameAs })` gets the results in the order of `files`, and the next files wait for it. `sameAs` is the index of an earlier
  * file with the same sound. An Error from `each` counts as that file's, so its message must suit the user.
  * `progress({ index, path, state, finished, total })` has the state 'reading', 'done' or 'failed'.
  * Stopping lets the decoding under way finish, because browsers cannot interrupt it, but passes on nothing more.

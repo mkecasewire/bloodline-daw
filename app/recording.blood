@@ -42,6 +42,7 @@ pub struct Recorder {
     pub keys: Option<u32> = .None
     /// New notes start on the grid.
     pub on_grid: bool = false
+    pub add: AddNotes = AddNotes {}
     /// The keys of the take under way, then the clip they make until the take is placed.
     pub played: Vec<Played> = []
     pub notes: Option<session.PlayedNotes> = .None
@@ -82,24 +83,72 @@ pub struct Recorder {
     pub heard: f64 = 0.0
 }
 
+priv const CHANGE_INPUT: str = "change the input or the count-in"
+
 /// Whether a take is under way or being saved.
 pub fn Model.taking(m: Model) -> bool { !(m.rec.stage is .Idle) }
 
 // The panel takes the place of the effects.
-fn Model.show_recorder(mut m: Model) {
+pub fn Model.show_recorder(mut m: Model) {
     m.dock = .None
     m.rec.open = true
 }
 
-/// Arms a track, or disarms it. On an armed track whose panel is closed, it brings the panel back.
+// Whether something is being recorded, so that nothing may be armed or let go. It says so.
+priv fn Model.holds_armed(mut m: Model) -> bool {
+    if !m.taking() && !m.cell_taking() { return false }
+    m.notice = stop_first(CHANGE_INPUT)
+    true
+}
+
+/// What R does: arms a track, or all chosen ones with it, and lets go of the others. An armed one is let go. With `more`
+/// the others stay armed.
+pub fn Model.press_arm(mut m: Model, id: u32, more: bool = false) {
+    if m.holds_armed() { return }
+    let chosen = m.along(id)
+    let before = [t.id for t in m.song.project().tracks if m.is_armed(t.id)]
+    let keys = m.rec.keys
+    m.notice = ""
+    if !more && m.arms_more(id, chosen) {
+        // Before the new ones choose, so that they can have the inputs. An input stays open for them.
+        for x in before {
+            if chosen.contains(x) { continue }
+            if m.rec.keys == .Some(x) { m.drop_keys() } else { m.drop_armed(x) }
+        }
+    }
+    m.arm_along(id)
+    if m.rec.armed.is_empty() && m.rec.input != INPUT_CLOSED && !m.copy_listens() { m.drop_input() }
+    m.settle_sources()
+    let gone = [x for x in before if !chosen.contains(x) && !m.is_armed(x)]
+    if gone.is_empty() { return }
+    let names = if gone.len() > 3 { "${gone.len()} tracks" } else { std.text.join([track_name(m, x) for x in gone], " and ") }
+    // Ctrl does not help where one instrument takes the place of another.
+    let why = if gone.len() == 1 && keys == .Some(gone[0]) && m.rec.keys.is_some() { "Notes are recorded on one track at a time." } else { "Ctrl+click arms several." }
+    if !m.notice.is_empty() { m.notice.push(" ") }
+    m.notice.push("$names ${if gone.len() == 1 { "is" } else { "are" }} no longer armed. $why")
+}
+
+priv fn Model.can_arm(m: Model, id: u32) -> bool {
+    m.song.track(id) is .Some(t) && t.kind == session.TRACK && m.song.frozen_tracks(id).is_empty()
+}
+
+// Whether R on this track arms another of the chosen ones. Only one takes the notes: where one of them has them, another
+// instrument counts only if it is the one pressed.
+priv fn Model.arms_more(m: Model, id: u32, chosen: Vec<u32>) -> bool {
+    let has_keys = m.rec.keys is .Some(x) && chosen.contains(x)
+    for x in chosen {
+        if m.is_armed(x) || !m.can_arm(x) { continue }
+        if !has_keys || x == id || m.song.track(x) is .Some(t) && t.instrument.is_none() { return true }
+    }
+    false
+}
+
+/// Arms a track beside the others, or disarms it. Not while something is being recorded.
 pub fn Model.arm(mut m: Model, id: u32) {
+    if m.holds_armed() { return }
     if !m.song.frozen_tracks(id).is_empty() { m.notice = "This track is frozen. Unfreeze it in its menu to record on it."; return }
     if m.song.track(id) is .Some(t) && t.instrument.is_some() && m.armed_at(id).is_none() { m.arm_keys(id); return }
-    if m.armed_at(id).is_some() {
-        if !m.rec.open { m.show_recorder(); return }
-        m.drop_track(id)
-        return
-    }
+    if m.armed_at(id).is_some() { m.drop_track(id); return }
     if !(m.song.track(id) is .Some(t) && t.kind == session.TRACK) { return }
     m.add_armed(id)
     m.hear_armed()
@@ -113,27 +162,17 @@ pub fn Model.arm(mut m: Model, id: u32) {
 /// Arms or disarms all chosen tracks together. If only one track is chosen, delegates to `arm`.
 /// Frozen tracks, non-recordable tracks, and audio tracks with no free input are left unchanged and named.
 pub fn Model.arm_along(mut m: Model, id: u32) {
+    if m.holds_armed() { return }
     let chosen = m.along(id)
     if chosen.len() <= 1 { m.arm(id); return }
 
-    let keys_in_chosen = false
-    let should_arm = false
-    for tid in chosen {
-        if !m.song.frozen_tracks(tid).is_empty() { continue }
-        let .Some(t) = m.song.track(tid) else { continue }
-        if t.kind != session.TRACK { continue }
-        if t.instrument.is_some() && m.armed_at(tid).is_none() {
-            if m.rec.keys == .Some(tid) { keys_in_chosen = true } else { should_arm = true }
-        } else if m.armed_at(tid).is_none() {
-            should_arm = true
-        }
-    }
-
+    let was_armed = m.is_armed(id)
+    let should_arm = m.arms_more(id, chosen)
     let changed: u32 = 0
     let refused: Vec<str> = []
     if should_arm {
         let added_audio = false
-        let keys_taken = keys_in_chosen
+        let keys_taken = m.rec.keys is .Some(x) && chosen.contains(x)
         for tid in chosen {
             let .Some(t) = m.song.track(tid) else { continue }
             let name = t.name.clone()
@@ -166,7 +205,11 @@ pub fn Model.arm_along(mut m: Model, id: u32) {
             if m.records_input() && m.rec.input != INPUT_OPEN && m.rec.input != INPUT_OPENING { m.open_input() }
             m.settle_sources()
         }
-    } else {
+    }
+    // An armed one lets go if there was nothing to arm, or no input left for it.
+    if !should_arm || was_armed && changed == 0 {
+        should_arm = false
+        refused = []
         for tid in chosen {
             let .Some(t) = m.song.track(tid) else { continue }
             if !m.song.frozen_tracks(tid).is_empty() || t.kind != session.TRACK { continue }
@@ -278,6 +321,7 @@ pub fn Model.record(mut m: Model) {
     }
     let from = if loops || lead.is_some() { a } else { m.marker }
     if !m.song.begin_takes([a.track for a in m.rec.armed], m.rec.keys ?? 0, from) { return }
+    m.begin_adding()
     if lead is .Some(x) { let _ = m.song.take_between(x.marks.0, x.marks.1, if loops { .Some((a, b)) } else { .None }) }
     if m.preview.playing { m.preview_play(false) }
     quiet_idea(mut m)
@@ -350,7 +394,8 @@ pub fn Model.take(mut m: Model, samples: [u32], offset: f64, pass: f64, takes: u
     let armed = [a.track for a in m.rec.armed]
     let held = std.mem.replace(mut m.rec.notes, .None)
     let played = (move held) ?? session.PlayedNotes { start: 0.0, dur: 0.0, notes: [] }
-    let some = !played.notes.is_empty()
+    let adds = played.added.is_some()
+    let some = !played.notes.is_empty() || (played.added is .Some(x) && !x.notes.is_empty())
     let made = m.song.end_takes(samples, offset, played, rounds)
     if made.is_empty() {
         if some { m.notice = "The notes did not fit in the project." }
@@ -362,24 +407,26 @@ pub fn Model.take(mut m: Model, samples: [u32], offset: f64, pass: f64, takes: u
     // Whether each recording found its place.
     let kept = !samples.is_empty() && samples.len() == armed.len() && !samples.any({ x => x == 0 })
         && [id for id in made if m.song.clip(id) is .Some(c) && armed.contains(c.track)].len() == armed.len()
-    m.keep_marks(made)
+    // Marks are for takes, which added notes do not make.
+    m.keep_marks([id for id in made if !adds || (m.song.clip(id) is .Some(c) && armed.contains(c.track))])
     m.picked = made
     if kept { m.offer_mic_check(samples, offset) }
     kept
 }
 
 /// Places the recordings that a crash or a reload cut off on new tracks, from second `at` of the song; see `app_rescue`.
-pub fn Model.rescue(mut m: Model, samples: [u32], at: f64, offset: f64, pass: f64, takes: u32, take: u32) -> bool {
+pub fn Model.rescue(mut m: Model, samples: [u32], at: f64, offset: f64, pass: f64, takes: u32, take: u32, idea: u32 = 0) -> bool {
     if !at.is_finite() || !offset.is_finite() || !pass.is_finite() || takes == 0 || take >= takes || m.taking() { return false }
     let rounds: Option<session.Takes> = if takes > 1 { .Some(session.Takes { count: takes, take, pass }) } else { .None }
     m.cancel_drag()
-    let made = m.song.rescue_takes(samples, session.seconds_to_beats(at, m.bpm()), offset, rounds)
+    let made = m.song.rescue_takes(samples, session.seconds_to_beats(at, m.bpm()), offset, rounds, if m.is_idea_track(idea) { idea } else { 0 })
     if made.is_empty() { return false }
     let id = made[0]
     m.picked = made
     m.range = .None
     m.on_track = false
     if m.song.clip(id) is .Some(c) { m.track = .Some(c.track) }
+    m.prune()
     m.reveal_picked()
     m.stale = true
     true
@@ -414,8 +461,8 @@ pub fn refusal(msg: Msg) -> Option<str> {
         .Export | .ExportAct { act: .Start } | .MeasureFile => "export"
         .LeaveLate => "change which effects are left out"
         .Tracks { msg: .Choose } => "add tracks"
-        .UseOutput { .. } => "change the output"
-        .Arm { .. } | .OpenInput | .ChooseInput { .. } | .PickInput { .. } | .Open { menu: .PickInput { .. } } | .CountIn { .. } | .Between { .. } | .StartOnSound | .MeasureDelay | .Open { menu: .Inputs } => "change the input or the count-in"
+        .UseOutput { .. } | .Second { msg: .Use { .. } } => "change the output"
+        .Arm { .. } | .ArmMore { .. } | .OpenInput | .ChooseInput { .. } | .PickInput { .. } | .Open { menu: .PickInput { .. } } | .CountIn { .. } | .Between { .. } | .StartOnSound | .MeasureDelay | .Open { menu: .Inputs } => CHANGE_INPUT
         _ => return .None
     }
     .Some(stop_first(what))
@@ -439,6 +486,7 @@ pub fn Model.take_text(m: Model) -> str {
         .Running => {
             if m.rec.still { return "Recording to $name from the first sound on. Press Space or Stop to end the take." }
             if m.between_text(name) is .Some(text) { return text }
+            if m.song.adds_notes() { return m.adding_text(name) }
             let round = m.take_round()
             "Recording ${if round > 0 { "take ${round + 1} " } else { "" }}to $name. Press Space or Stop to end the ${if m.rec.loops { "recording" } else { "take" }}."
         }
@@ -548,7 +596,14 @@ priv fn draw_commands(mut v: ui.View<Msg>, m: Model) {
         if target(m) is .Some(t) {
             let id = t.id
             let armed = m.is_armed(id)
-            button(mut v, "arm", if armed { "${t.name} is armed" } else { "Arm ${t.name}" }, if armed { .Record } else { .Plain }, w, 24.0, false, Msg.Arm { id })
+            let choice = m.shows_keys() && !m.launch.open
+            v.row("arming", ui.Box { h: px(24.0), gap: 5.0 }) { mut v =>
+                button(mut v, "arm", if armed { "${t.name} is armed" } else { "Arm ${t.name}" }, if armed { .Record } else { .Plain }, if choice { w - 171.0 } else { w }, 24.0, false, Msg.Arm { id })
+                // Both belong to the button above.
+                v.on_key(.Enter, ui.Mods { cmd: true }, Msg.ArmMore { id })
+                v.on_input(|move e| { arm_pointer(m, e, id) })
+                if choice { draw_add_choice(mut v, m) }
+            }
         }
         v.row("count", ui.Box { h: px(24.0), align: .Center, justify: .SpaceBetween }) { mut v =>
             if m.rec.between.on && !m.launch.open { draw_lead(mut v, m); return }
@@ -566,7 +621,7 @@ priv fn draw_commands(mut v: ui.View<Msg>, m: Model) {
             button(mut v, "record", if m.taking() { "Stop recording" } else { "Start recording" }, if m.taking() { .Record } else { .Plain }, w - 135.0, 28.0, false, Msg.Record)
             draw_between(mut v, m, 130.0)
         }
-        draw_keep(mut v, m, w)
+        if m.song.adds_notes() { draw_erase(mut v, m, w) } else { draw_keep(mut v, m, w) }
         button(mut v, "close", "Close panel", .Plain, w, 24.0, false, Msg.CloseRecorder)
     }
 }
@@ -584,7 +639,7 @@ priv fn draw_level(mut v: ui.View<Msg>, m: Model) {
         }
         write(mut v, if m.rec.input == INPUT_OPEN || m.shows_keys() || (m.records_song() && !m.records_input()) { title } else { "Arm tracks and allow the input to record" }, 12.0, 8.0, w - 120.0, 16.0, ink, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
         if m.rec.armed.is_empty() && m.rec.keys.is_some() {
-            write(mut v, if m.launch.open { "Press the round button in a cell, then play on a MIDI keyboard or the computer keys." } else { "Play on a MIDI keyboard or the computer keys. The notes appear in the lane of the track." }, 12.0, 30.0, w, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
+            write(mut v, if m.launch.open { "Press the round button in a cell, then play on a MIDI keyboard or the computer keys." } else { "Play a MIDI keyboard or the computer keys." }, 12.0, 30.0, w, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
             return
         }
         let h = DETAIL_H - 1.0 - 30.0 - 8.0 - hear_h(m) - song_h(m)

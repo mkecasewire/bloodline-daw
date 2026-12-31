@@ -1,0 +1,34 @@
+/// The mark on a click for the band.
+namespace session
+
+test "the mark of a click for the band is saved, comes along into another song and does not depend on the name" {
+    let s = Session.new()
+    let track = s.add_track("Band") ?? 0
+    let quiet = Vec.filled<f32>(48000, 0.0)
+    let click = s.begin_sample("Anything", 48000.0, 1, 48000) ?? 0
+    assert !s.mark_click(click) && s.feed_sample(click, quiet, quiet) && s.mark_click(click)
+    let voice = s.begin_sample("Anything", 48000.0, 1, 48000) ?? 0
+    assert s.feed_sample(voice, quiet, quiet) && !s.mark_click(99)
+    assert !s.save().contains("\"click\":false")
+    assert s.add_clip(track, click, 0.0).is_some() && s.only_clicks(track) && s.sample_in_use(click) && !s.sample_in_use(voice)
+    let copy = Session.new()
+    copy.load(std.bytes.of_str(s.save()))?
+    assert copy.is_click(click) && !copy.is_click(voice) && copy.only_clicks(track) && copy.click_sounds() == [click]
+    assert copy.add_clip(track, voice, 8.0).is_some() && !copy.only_clicks(track) && copy.click_sounds() == [click] && copy.baked_clicks().is_empty()
+}
+
+test "a frozen track with a click for the band and other clips is known" {
+    let s = Session.new()
+    let track = s.add_track("Band") ?? 0
+    let quiet = Vec.filled<f32>(96000, 0.0)
+    let ids: Vec<u32> = []
+    for _ in 0..3 {
+        let id = s.begin_sample("Audio", 48000.0, 1, 96000) ?? 0
+        assert s.feed_sample(id, quiet, quiet)
+        ids.push(id)
+    }
+    assert s.mark_click(ids[0]) && s.add_clip(track, ids[0], 0.0).is_some() && s.add_clip(track, ids[1], 8.0).is_some()
+    assert s.add_effect(track, catalog.REVERB, 0).is_some() && s.freeze([(track, ids[2])])
+    assert s.baked_clicks() == [track]
+    assert s.unfreeze([track]) && s.baked_clicks().is_empty()
+}

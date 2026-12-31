@@ -828,7 +828,7 @@ export function saveExportPrefs(json, storage = globalThis.localStorage) {
 export const canBeFiner = (rate) => 2 * rate <= 192000
 
 /** The rate a format is written at if `wanted` is asked for. */
-function rateOf(format, wanted) {
+export function rateOf(format, wanted) {
   if (format === 'opus') return 48000
   if (format === 'aac' || format === 'mp3') return wanted === 44100 ? 44100 : 48000
   return wanted
@@ -898,7 +898,9 @@ export async function exportFiles({
   const normalize = !goal && !!settings.normalize
   const targetDb = Number.isFinite(settings.target_db) ? settings.target_db : -1
   const foldTail = range === 'loop' && !!settings.fold_tail
-  const songEnd = planSeconds(plan)
+  // A song whose main track fades out for good ends there, and nothing rings on.
+  const ends = range === 'song' && !!settings.ends && settings.end_s > 0
+  const songEnd = ends ? settings.end_s : planSeconds(plan)
   const pieces = range === 'parts' ? (settings.parts ?? []).filter((piece) => piece.start_s < Math.min(piece.end_s, songEnd)) : [null]
   if (!pieces.length) throw Error('The song has no named part to export')
   const whole = range === 'song' || range === 'parts'
@@ -956,7 +958,7 @@ export async function exportFiles({
       rendered.push(await renderMix(engine, plan, workRate, {
         startSec: from,
         endSec: to,
-        ringOut: whole,
+        ringOut: whole && !ends,
         foldTail,
         maxFrames: Math.ceil(maxSeconds * workRate) + 1,
         onProgress: (p) => onProgress(0.05 + ((played + p * (to - from)) / seconds) * 0.45, 'Rendering…'),
@@ -985,7 +987,7 @@ export async function exportFiles({
         const [from, to] = spans[i]
         // Without a tail a finer song is as long as any other, to the frame.
         const exact = !whole || (finer && mix.frames === Math.round((to - from) * workRate))
-        const targetFrames = Math.max(1, Math.round(exact ? (to - from) * rate : (mix.frames * rate) / workRate))
+        const targetFrames = Math.max(1, Math.round(exact && !ends ? (to - from) * rate : (mix.frames * rate) / workRate))
         if (workRate === rate && !(foldTail && mix.frames !== targetFrames)) {
           made.push(mix)
           continue

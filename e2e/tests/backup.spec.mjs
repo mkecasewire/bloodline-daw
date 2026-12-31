@@ -2,7 +2,7 @@
 // measures the memory of the browser, which takes a few minutes and several times as much disk space.
 import { expect, test } from '@playwright/test'
 import { execFileSync } from 'node:child_process'
-import { existsSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { once } from 'node:events'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -82,7 +82,7 @@ async function visitor(browser, profile) {
       await press('Project')
       await page.waitForTimeout(150)
       await press('Earlier versions…')
-      await page.locator('button[aria-label="Compare"]').first().waitFor({ state: 'attached' })
+      await page.locator('button[aria-label="What changed"]').first().waitFor({ state: 'attached' })
     },
     /** Every version of every song that has a name or is older than an hour: its name, time, tempo and audio as checksums. */
     async versions() {
@@ -224,6 +224,61 @@ test('20 songs come back in an empty browser, equal by checksum', async ({ brows
   await Promise.all([from.context.close(), to.context.close()])
 })
 
+test('a backup is checked without changing anything, and one song of it comes in alone', async ({ browser }) => {
+  const user = await visitor(browser)
+  await fill(user, 3, 2)
+  const before = await user.songs()
+  await user.app()
+  await user.panel()
+  const { page } = user
+  const button = (name) => page.locator('#backup').getByRole('button', { name, exact: true })
+  const status = page.locator('#backup [data-status]')
+  const choose = async (name, path) => {
+    const chooser = page.waitForEvent('filechooser')
+    await button(name).click()
+    await (await chooser).setFiles(path)
+  }
+  const waiting = page.waitForEvent('download')
+  await button('Back up').click()
+  const path = test.info().outputPath('all.bloodbackup')
+  await (await waiting).saveAs(path)
+  await expect(page.locator('#backup')).toContainText('choose the file that was just saved')
+  await page.screenshot({ path: test.info().outputPath('saved.png') })
+  await choose('Check this backup…', path)
+  await expect(status).toContainText('Everything was read and can be opened: 3 songs.')
+  await expect(page.locator('#backup li', { hasText: 'Complete' })).toHaveCount(3)
+  await page.screenshot({ path: test.info().outputPath('good.png') })
+  expect(await user.songs()).toEqual(before)
+
+  // One byte of the audio of Song 2 changes, and the end is cut off.
+  const bytes = readFileSync(path)
+  const song = [1, 2, 3].find((n) => bytes.subarray(bytes.indexOf(`songs/${n}.json`)).subarray(512, 700).toString().includes('Song 2'))
+  bytes[bytes.indexOf(`songs/${song}.bloodline`) + 100_000] ^= 1
+  const bad = test.info().outputPath('bad.bloodbackup')
+  writeFileSync(bad, bytes.subarray(0, bytes.length - 3000))
+  await user.app()
+  await user.panel()
+  await choose('Check a backup…', bad)
+  await expect(status).toContainText(/of 3 songs (has|have) a fault/)
+  const row = page.locator('#backup li', { hasText: 'Song 2' })
+  await expect(row).toContainText('Damaged recordings: “tone')
+  await expect(row.getByRole('button')).toHaveCount(0)
+  await page.screenshot({ path: test.info().outputPath('bad.png') })
+
+  await button('Back').click()
+  await choose('Check a backup…', path)
+  await button('Bring in Song 2').click()
+  await expect(status).toContainText('Brought back 1 of 1 songs')
+  await expect(page.locator('#backup li')).toHaveCount(3)
+  await page.screenshot({ path: test.info().outputPath('brought.png') })
+  const second = before.find(({ name }) => name === 'Song 2')
+  const after = await user.songs()
+  expect(after.filter(({ name }) => name === 'Song 2')).toEqual([second, second])
+  expect(after.filter(({ name }) => name !== 'Song 2')).toEqual(before.filter(({ name }) => name !== 'Song 2'))
+  expect(user.errors).toEqual([])
+  await user.context.close()
+})
+
 /** Gives the open song two versions of 40 days ago with other tempos, one of them with other audio under the same id. */
 async function addVersions(user) {
   await user.page.goto(`${address}/blank`)
@@ -258,7 +313,7 @@ test('versions are named, compared, copied, backed up and brought back, with the
   await from.press('Save name')
   await expect(from.page.locator('button[aria-label="Rename…"]')).toHaveCount(1)
   await from.page.screenshot({ path: test.info().outputPath('versions.png') })
-  await from.page.locator('button[aria-label="Compare"]').last().click({ force: true })
+  await from.page.locator('button[aria-label="What changed"]').last().click({ force: true })
   await from.page.locator('button[aria-label="Back to the list"]').waitFor({ state: 'attached' })
   await from.page.screenshot({ path: test.info().outputPath('compared.png') })
   await from.press('Close')

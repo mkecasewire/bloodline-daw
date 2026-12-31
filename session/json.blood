@@ -2,7 +2,7 @@
 namespace session
 
 // Rises with every new stored field, because decoding skips unknown ones without a word.
-priv const VERSION: u64 = 115
+priv const VERSION: u64 = 127
 /// Largest project file, in bytes.
 pub const MAX_FILE: u64 = 117440512
 // Added to the version of a song without its long settings, so that nothing opens it as if it were whole.
@@ -29,6 +29,8 @@ priv struct SavedSample {
     bpm: f64 = 0.0
     @std.Json(omit_empty)
     beats: Vec<BeatPart> = []
+    @std.Json(omit_empty)
+    click: Option<bool> = .None
     // Base64 of the finest peak level.
     peaks: str
 }
@@ -80,7 +82,7 @@ priv fn encoded(s: Session, p: Project) -> str { written(s, p, move with_texts(s
 
 priv fn written(s: Session, p: Project, move project: Project, version: u64) -> str {
     let samples = [SavedSample {
-        id: x.id, name: x.name.clone(), channels: x.channels, frames: x.frames, rate: x.rate, bpm: x.bpm, beats: x.beats.clone()
+        id: x.id, name: x.name.clone(), channels: x.channels, frames: x.frames, rate: x.rate, bpm: x.bpm, beats: x.beats.clone(), click: if x.click { .Some(true) } else { .None }
         peaks: std.enc.base64_str(x.levels[0], .Standard)
     } for x in s.samples if x.complete()]
     let renders = [x.clone() for x in s.stretches if x.frames > 0 && (!s.practising() || x.id < s.practice_from)]
@@ -131,6 +133,7 @@ pub fn Session.load(mut s: Session, json: [u8]) fails { LoadError } {
     let project = Project { others: [], ..f.project.clone() }
     fit_crossfades(samples, mut project)
     loosen(mut project)
+    prune_sheet(mut project)
     prune_joined(mut project)
     if project.next_id > ID_CAP {
         let next_id: u32 = 1
@@ -276,7 +279,7 @@ priv fn load_samples(saved: Vec<SavedSample>) -> Vec<Sample> fails { LoadError }
         let levels: Vec<Vec<u8>> = [move peaks]
         build_levels(mut levels)
         samples.push(Sample {
-            id: x.id, name: x.name.clone(), channels: x.channels, frames: x.frames, rate: x.rate, bpm: x.bpm, beats: x.beats.clone(), fed: x.frames
+            id: x.id, name: x.name.clone(), channels: x.channels, frames: x.frames, rate: x.rate, bpm: x.bpm, beats: x.beats.clone(), click: x.click == .Some(true), fed: x.frames
             lo: std.f32.INFINITY, hi: std.f32.NEG_INFINITY, levels
         })
     }
@@ -331,6 +334,7 @@ priv fn check_project(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>) fa
             check(d.key == 0, "an effect has an invalid key")?
         }
         check_effects(t.effects, samples, t.kind == TRACK)?
+        check_branches(t.effects)?
         if t.frozen is .Some(f) {
             check(t.kind == TRACK && f.bpm.is_valid(), "invalid frozen track")?
             let .Some(k) = sample_index(samples, f.sample) else { fail LoadError { reason: "a frozen track lacks its audio" } }
@@ -338,7 +342,9 @@ priv fn check_project(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>) fa
         }
     }
     check_effects(p.main_effects, samples, false)?
+    check_branches(p.main_effects)?
     for d in all_devices(p) { check(d.key == 0 || track_index(p, d.key).is_some(), "an effect follows a missing track")? }
+    for d in all_devices(p) { check(d.key == 0 || !catalog.takes_notes(d.kind) || kind_of(p, d.key) == .Some(TRACK), "an effect takes notes from a track that has none")? }
     check(returns_fit(p), "a return feeds itself")?
     check(keys_fit(p), "a track follows itself")?
     check(layers_fit(p), "a track takes notes from a track that cannot give them")?
@@ -374,6 +380,7 @@ priv fn check_project(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>) fa
     check_macros(p)?
     check_links(p)?
     check_crossfader(p)?
+    check(p.sheet is .None || p.sheet is .Some(x) && valid_sheet(x), "invalid choices for printed notes")?
     check(p.tuning is .None || p.tuning is .Some(t) && t.is_valid(), "invalid tuning")?
     check_mixes(p, samples)?
     if p.video is .Some(v) { check(valid_video(v), "invalid video")? }

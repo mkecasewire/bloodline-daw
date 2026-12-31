@@ -1174,6 +1174,24 @@ test('a plugin that crashes on a cell is reported by its status alone, and the c
   assert.equal(log.cells.get(20).ready, true)
 })
 
+test('a cell that is new after its plugin crashed plays without it', async () => {
+  const cells = [{ cell: 20 }]
+  const { tracks, log, cell } = rig({ rows: [{ device: 5, end: 0 }], cells })
+  const companion = fakeCompanion()
+  companion.process = async () => {
+    tracks.onEvent({ event: 'gone', plugin: 1 })
+    throw Error('The plugin crashed.')
+  }
+  tracks.use(companion, list)
+  tracks.sync()
+  await tracks.settled()
+  cells.push({ cell: 21 })
+  tracks.sync()
+  await tracks.settled()
+  assert.deepEqual(log.reports, [])
+  close(cell(21)[5000], noise[5000])
+})
+
 test('an instrument that is played by hand has its plugins to itself, and its track goes on after that', async () => {
   const { tracks, log, heard } = rig({ rows: [{ device: 5, instrument: true, words: song([[0, 1, 60, 0.5]]) }, { device: 6, plugin: 'B' }] })
   const companion = fakeKeys()
@@ -1272,6 +1290,12 @@ test('while a cell plays, a plugin on the main track is lent to the audio thread
   await new Promise((resolve) => setTimeout(resolve, 5))
   assert.deepEqual(log.buses.splice(0), [['close', 9], [{ device: 9, frames: 9 * 128 + 30 }], ['open', 9, 9, '2', 1]])
   assert.deepEqual(log.reports, ['Gain answers too late, so it is left out for a moment.'])
+  // The next rest takes that back, once, and never goes below the usual size.
+  for (const ids of [[], [], [70], []]) tracks.playCells(ids)
+  assert.deepEqual(log.buses.splice(0).filter(([what]) => what.device), [[{ device: 9, frames: 7 * 128 + 30 }]])
+  tracks.playCells([70])
+  await new Promise((resolve) => setTimeout(resolve, 5))
+  log.buses.length = 0
   // The companion goes away.
   tracks.use(null)
   assert.deepEqual(log.buses.splice(0), [['close', 9], []])

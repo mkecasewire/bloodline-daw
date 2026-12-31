@@ -1,0 +1,205 @@
+/// Six operators: the settings of one voice as the classic six-operator keyboards stored it, and sounds of our own.
+///
+/// The first 145 settings are the numbers of a voice in the order and the ranges of the published file format, so the last
+/// operator comes first. Keep them: they are saved in songs.
+namespace catalog
+
+/// How many numbers an operator has.
+pub const SIX_OP: u32 = 21
+/// Within an operator: four speeds, then four levels, of its envelope.
+pub const SIX_RATE: u32 = 0
+pub const SIX_STAGE: u32 = 4
+/// Within an operator: from this key on the level changes, how much below and above, and in which curves.
+pub const SIX_BREAK: u32 = 8
+pub const SIX_CURVE: u32 = 11
+/// Within an operator: output level, whether its pitch is fixed, coarse and fine ratio, and tuning around 7.
+pub const SIX_OUT: u32 = 16
+pub const SIX_FIXED: u32 = 17
+pub const SIX_COARSE: u32 = 18
+pub const SIX_FINE: u32 = 19
+pub const SIX_DETUNE: u32 = 20
+/// Four speeds and four levels of the envelope of the pitch.
+pub const SIX_PITCH: u32 = 126
+/// How the operators are wired, 0 to 31.
+pub const SIX_ALGORITHM: u32 = 134
+pub const SIX_FEEDBACK: u32 = 135
+pub const SIX_SYNC: u32 = 136
+/// Speed, delay, depth in the pitch and in the level, restart, wave and strength in the pitch.
+pub const SIX_LFO: u32 = 137
+/// 24 leaves the pitch as it is.
+pub const SIX_TRANSPOSE: u32 = 144
+/// Output level.
+pub const SIX_LEVEL: u32 = 145
+/// How many settings there are.
+pub const SIX_COUNT: u32 = 146
+
+/// Where the numbers of an operator begin, 0 to 5 for operators 1 to 6.
+pub fn six_op(op: u32) -> u32 { (5 - std.num.min(op, 5)) * SIX_OP }
+
+/// The names of the waves of the LFO.
+pub const SIX_WAVES: [str; 6] = ["Triangle", "Saw down", "Saw up", "Square", "Sine", "Random"]
+/// The curves by which the level changes with the key.
+pub const SIX_CURVES: [str; 4] = ["Even, down", "Curved, down", "Curved, up", "Even, up"]
+
+// Name, highest value and default of the settings of an operator.
+priv const SIX_OP_SETTINGS: [(str, u32, u32); 21] = [
+    ("rate 1", 99, 99), ("rate 2", 99, 50), ("rate 3", 99, 50), ("rate 4", 99, 70)
+    ("level 1", 99, 99), ("level 2", 99, 99), ("level 3", 99, 99), ("level 4", 99, 0)
+    ("break key", 99, 39), ("depth below", 99, 0), ("depth above", 99, 0), ("curve below", 3, 0), ("curve above", 3, 0)
+    ("key speed", 7, 0), ("tremolo", 3, 0), ("velocity", 7, 0), ("output", 99, 0)
+    ("fixed", 1, 0), ("coarse", 31, 1), ("fine", 99, 0), ("detune", 14, 7)
+]
+priv const SIX_COMMON: [(str, u32, u32); 19] = [
+    ("Pitch rate 1", 99, 99), ("Pitch rate 2", 99, 99), ("Pitch rate 3", 99, 99), ("Pitch rate 4", 99, 99)
+    ("Pitch level 1", 99, 50), ("Pitch level 2", 99, 50), ("Pitch level 3", 99, 50), ("Pitch level 4", 99, 50)
+    ("Algorithm", 31, 0), ("Feedback", 7, 0), ("Key sync", 1, 1)
+    ("LFO speed", 99, 35), ("LFO delay", 99, 0), ("LFO pitch", 99, 0), ("LFO level", 99, 0), ("LFO sync", 1, 1), ("LFO wave", 5, 0), ("Vibrato", 7, 3)
+    ("Transpose", 48, 24)
+]
+priv const SIX_LEVEL_DEFAULT: f64 = 0.3
+
+/// The highest value and the default of a setting, without allocating. A new device plays a sine on operator 1.
+pub fn six_range(index: u32) -> Option<(f64, f64)> {
+    if index == SIX_LEVEL { return .Some((1.0, SIX_LEVEL_DEFAULT)) }
+    if index > SIX_LEVEL { return .None }
+    if index == six_op(0) + SIX_OUT { return .Some((99.0, 99.0)) }
+    if index < SIX_PITCH {
+        let i = (index % SIX_OP).to_u64()
+        return .Some((SIX_OP_SETTINGS[i].1.to_f64(), SIX_OP_SETTINGS[i].2.to_f64()))
+    }
+    let i = (index - SIX_PITCH).to_u64()
+    .Some((SIX_COMMON[i].1.to_f64(), SIX_COMMON[i].2.to_f64()))
+}
+
+priv fn six_param(index: u32) -> Option<Param> {
+    let .Some((max, default)) = six_range(index) else { return .None }
+    let name = if index == SIX_LEVEL { "Level" }
+        else if index < SIX_PITCH { "Op ${6 - index / SIX_OP} ${SIX_OP_SETTINGS[(index % SIX_OP).to_u64()].0}" }
+        else { SIX_COMMON[(index - SIX_PITCH).to_u64()].0.clone() }
+    .Some(Param { name, unit: "", min: 0.0, max, default, whole: index != SIX_LEVEL })
+}
+
+// A sound of our own. Each operator, 1 to 6: four rates, four levels, output, coarse, fine, detune, velocity, key speed, depth above, tremolo.
+priv struct SixSound {
+    name: str
+    algorithm: u32
+    feedback: u32
+    // Speed, delay, pitch, level, restart, wave, strength in the pitch.
+    lfo: [u32; 7]
+    level: f64
+    ops: [[u32; 16]; 6]
+}
+
+/// Which `sound_group` each belongs to.
+priv const IN_SIX: [str; 8] = ["Keys", "Bass", "Bells", "Brass", "Strings", "Keys", "Bells", "Pad"]
+
+// Made for Bloodline from scratch.
+priv const SIX_SOUNDS: [SixSound; 8] = [
+    SixSound { name: "Lantern piano", algorithm: 5, feedback: 2, lfo: [32, 40, 0, 0, 1, 4, 2], level: 0.27, ops: [
+        [98, 34, 27, 58, 99, 86, 0, 0, 97, 1, 0, 8, 2, 2, 8, 0], [97, 46, 36, 55, 99, 66, 0, 0, 70, 11, 0, 7, 6, 3, 34, 0]
+        [98, 30, 25, 58, 99, 88, 0, 0, 96, 1, 0, 6, 2, 2, 8, 0], [97, 38, 28, 58, 99, 84, 0, 0, 82, 1, 0, 7, 5, 2, 22, 0]
+        [96, 44, 32, 60, 99, 70, 0, 0, 82, 2, 0, 9, 3, 2, 14, 0], [96, 44, 34, 60, 99, 66, 0, 0, 74, 3, 0, 7, 5, 2, 26, 0]
+    ] }
+    SixSound { name: "Cellar bass", algorithm: 15, feedback: 4, lfo: [30, 0, 0, 0, 1, 0, 0], level: 0.34, ops: [
+        [97, 40, 24, 72, 99, 94, 70, 0, 99, 1, 0, 7, 2, 1, 0, 0], [97, 40, 28, 70, 99, 84, 60, 0, 89, 1, 0, 7, 5, 1, 12, 0]
+        [98, 46, 34, 70, 99, 70, 30, 0, 80, 2, 0, 8, 5, 2, 20, 0], [95, 50, 30, 70, 99, 70, 0, 0, 52, 1, 0, 7, 3, 1, 0, 0]
+        [99, 56, 40, 70, 99, 60, 0, 0, 80, 3, 0, 6, 6, 3, 24, 0], [99, 60, 40, 70, 99, 50, 0, 0, 56, 5, 0, 7, 4, 2, 20, 0]
+    ] }
+    SixSound { name: "Harbour bell", algorithm: 4, feedback: 1, lfo: [20, 0, 0, 0, 1, 0, 0], level: 0.3, ops: [
+        [97, 32, 20, 40, 99, 82, 0, 0, 96, 1, 0, 7, 2, 1, 0, 0], [96, 34, 24, 40, 99, 74, 0, 0, 82, 3, 43, 7, 4, 1, 16, 0]
+        [98, 38, 24, 42, 99, 76, 0, 0, 88, 2, 0, 10, 2, 1, 6, 0], [98, 44, 28, 42, 99, 66, 0, 0, 78, 5, 19, 7, 5, 2, 24, 0]
+        [98, 48, 30, 44, 99, 62, 0, 0, 80, 4, 21, 4, 3, 2, 14, 0], [98, 56, 34, 44, 99, 50, 0, 0, 72, 7, 33, 7, 5, 2, 28, 0]
+    ] }
+    SixSound { name: "Foundry brass", algorithm: 21, feedback: 6, lfo: [34, 50, 5, 0, 0, 4, 2], level: 0.19, ops: [
+        [70, 44, 30, 62, 99, 95, 92, 0, 98, 1, 0, 7, 1, 1, 0, 0], [63, 42, 28, 60, 99, 92, 88, 0, 85, 1, 0, 8, 4, 1, 14, 0]
+        [68, 42, 30, 62, 99, 95, 92, 0, 92, 1, 0, 5, 1, 1, 0, 0], [66, 42, 30, 62, 99, 95, 92, 0, 92, 1, 0, 9, 1, 1, 0, 0]
+        [62, 42, 30, 62, 99, 92, 88, 0, 80, 2, 0, 7, 2, 1, 6, 0], [58, 40, 28, 60, 99, 92, 88, 0, 82, 1, 0, 7, 4, 1, 16, 0]
+    ] }
+    SixSound { name: "Paper strings", algorithm: 1, feedback: 7, lfo: [36, 45, 8, 0, 0, 4, 3], level: 0.24, ops: [
+        [48, 30, 25, 46, 99, 96, 92, 0, 97, 1, 0, 4, 1, 1, 0, 0], [50, 30, 25, 48, 99, 94, 88, 0, 74, 1, 0, 9, 2, 1, 18, 0]
+        [46, 30, 25, 45, 99, 96, 93, 0, 95, 1, 0, 11, 1, 1, 0, 0], [50, 30, 25, 48, 99, 94, 90, 0, 72, 2, 0, 6, 2, 1, 22, 0]
+        [55, 30, 25, 48, 99, 92, 85, 0, 60, 1, 0, 8, 2, 1, 24, 0], [55, 30, 25, 48, 99, 92, 85, 0, 56, 3, 0, 7, 2, 1, 30, 0]
+    ] }
+    SixSound { name: "Chapel organ", algorithm: 31, feedback: 4, lfo: [44, 30, 0, 6, 0, 4, 1], level: 0.18, ops: [
+        [88, 70, 70, 70, 99, 99, 99, 0, 92, 0, 0, 7, 0, 0, 0, 1], [88, 70, 70, 70, 99, 99, 99, 0, 95, 1, 0, 8, 0, 0, 0, 1]
+        [88, 70, 70, 70, 99, 99, 99, 0, 84, 3, 0, 6, 0, 0, 4, 1], [88, 70, 70, 70, 99, 99, 99, 0, 88, 2, 0, 7, 0, 0, 2, 1]
+        [88, 70, 70, 70, 99, 99, 99, 0, 76, 4, 0, 8, 0, 0, 8, 1], [92, 60, 70, 72, 99, 90, 88, 0, 66, 6, 0, 7, 0, 0, 14, 1]
+    ] }
+    SixSound { name: "Rosewood bars", algorithm: 6, feedback: 0, lfo: [30, 0, 0, 0, 1, 0, 0], level: 0.6, ops: [
+        [99, 36, 38, 50, 99, 80, 0, 0, 99, 1, 0, 7, 2, 3, 6, 0], [99, 66, 50, 60, 99, 40, 0, 0, 64, 4, 0, 7, 5, 3, 24, 0]
+        [99, 58, 46, 54, 99, 66, 0, 0, 84, 4, 0, 8, 3, 3, 14, 0], [99, 72, 55, 60, 99, 30, 0, 0, 60, 7, 0, 7, 5, 3, 30, 0]
+        [99, 76, 60, 60, 99, 20, 0, 0, 62, 9, 21, 7, 5, 3, 32, 0], [99, 74, 60, 60, 99, 30, 0, 0, 50, 13, 0, 7, 5, 3, 34, 0]
+    ] }
+    SixSound { name: "Slow tide", algorithm: 3, feedback: 5, lfo: [18, 20, 6, 30, 0, 4, 2], level: 0.3, ops: [
+        [38, 24, 20, 36, 99, 95, 92, 0, 96, 1, 0, 5, 0, 0, 0, 0], [34, 22, 20, 36, 90, 99, 82, 0, 70, 1, 0, 8, 2, 0, 16, 2]
+        [32, 22, 20, 36, 80, 99, 78, 0, 58, 2, 0, 7, 2, 0, 20, 1], [36, 24, 20, 34, 99, 95, 93, 0, 94, 1, 0, 10, 0, 0, 0, 0]
+        [30, 22, 20, 34, 85, 99, 80, 0, 72, 1, 0, 6, 2, 0, 16, 2], [28, 20, 20, 34, 80, 99, 75, 0, 56, 3, 0, 9, 2, 0, 24, 1]
+    ] }
+]
+
+priv fn six_preset(index: u32) -> Preset {
+    let s = SIX_SOUNDS[index.to_u64()]
+    let values = [p.default for p in params(SIX)]
+    for op in 0..6u64 {
+        let at = six_op(op.to_u32()).to_u64()
+        let o = s.ops[op]
+        for k in 0..8u64 { values[at + k] = o[k].to_f64() }
+        for (k, from) in [(16u64, 8u64), (18, 9), (19, 10), (20, 11), (15, 12), (13, 13), (10, 14), (14, 15)] { values[at + k] = o[from].to_f64() }
+    }
+    values[SIX_ALGORITHM.to_u64()] = s.algorithm.to_f64()
+    values[SIX_FEEDBACK.to_u64()] = s.feedback.to_f64()
+    for k in 0..7u64 { values[SIX_LFO.to_u64() + k] = s.lfo[k].to_f64() }
+    values[SIX_LEVEL.to_u64()] = s.level
+    Preset { name: s.name.clone(), values }
+}
+
+priv fn explain_six(index: u32) -> Option<str> {
+    if index < SIX_PITCH { return pick(SIX_OP_TEXTS, (index % SIX_OP).to_u64()) }
+    pick(SIX_COMMON_TEXTS, (index - SIX_PITCH).to_u64())
+}
+
+priv const SIX_OP_TEXTS: [str; 21] = [
+    "How fast this operator starts. 99 starts at once, 40 swells in about half a second.",
+    "How fast this operator goes from its first level to the second. Lower is slower; start at 40.",
+    "How fast this operator goes on to its third level, where it stays while you hold the key. Start at 30.",
+    "How fast this operator ends after you let go of the key. Lower rings longer; start at 60.",
+    "The first point that this operator reaches in every note. Leave it at 99 for a full start.",
+    "The second point of this operator. Lower than the first makes a plucked start.",
+    "Where this operator stays while you hold the key. At 0 it dies away by itself, as on a piano.",
+    "Where this operator starts and ends. Leave it at 0, or the note does not end.",
+    "The key from which this operator changes along the keyboard. 39 is the C in the middle.",
+    "How much this operator changes for keys below its break key. At 0 all keys are the same.",
+    "How much this operator changes for keys above its break key. Some keeps high notes from sounding sharp.",
+    "Whether this operator gets weaker or stronger towards the low keys, and evenly or ever faster.",
+    "Whether this operator gets weaker or stronger towards the high keys, and evenly or ever faster.",
+    "How much shorter this operator is for high keys, as on a piano. Start at 2.",
+    "How strongly the LFO moves this operator up and down. It needs some LFO level.",
+    "How much harder playing brings out this operator. At 0 it is always the same; start at 3.",
+    "How strong this operator is. If you hear it, up is louder; if it bends another one, up is brighter.",
+    "On, this operator keeps one pitch for all keys, for knocks and noises. Off, it follows the key.",
+    "How many times higher than the key this operator sounds. Whole steps are pure; 0 is an octave below.",
+    "Raises this operator a little between two coarse steps. Away from 0 it sounds more like a bell.",
+    "Shifts this operator slightly out of tune, 7 is in tune. Two that differ make a slow shimmer.",
+]
+priv const SIX_COMMON_TEXTS: [str; 20] = [
+    "How fast the pitch goes to its first level when a note starts. At 99 it is there at once.",
+    "How fast the pitch goes from its first level to the second. It is only heard if the two differ.",
+    "How fast the pitch goes on to its third level, where it stays while you hold the key.",
+    "How fast the pitch moves to its last level after you let go of the key.",
+    "The pitch that a note goes to first. 50 is in tune; try 60 for a short chirp.",
+    "The second pitch that a note goes to. 50 is in tune.",
+    "The pitch at which a held note stays. Leave it at 50 to be in tune with the song.",
+    "The pitch at which a note starts and to which it goes at the end. 50 is in tune.",
+    "How the six operators are wired: those in the bottom row are heard, and those above change the sound of the one below.",
+    "How much one operator bends itself. Up is brighter and rougher, 7 is close to noise; start at 3.",
+    "On, all notes start in the same way. Off, repeated notes differ slightly while others sound.",
+    "How fast the slow wave behind vibrato and tremolo goes round. About 35 is six times a second.",
+    "How long after the start of a note the slow wave fades in. Up lets a note begin plainly.",
+    "How far the slow wave moves the pitch up and down. A little is lively; it needs some Vibrato.",
+    "How far the slow wave moves the operators that have some tremolo.",
+    "On, the slow wave starts again with each note. Off, it runs on through all notes.",
+    "The shape of the slow wave: smooth like a voice, a ramp, a switch between two values or random steps.",
+    "How strongly the pitch follows the slow wave. At 0 it does not; start at 2, with some LFO pitch.",
+    "Moves all keys up or down in semitones. 24 leaves them in place, and 12 is an octave lower.",
+    LEVEL_TEXT,
+]

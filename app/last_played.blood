@@ -305,3 +305,15 @@ pub fn app_keep_played(handle: u64, track: u32, playing: bool, beat: f64, end: f
     defer { std.hot.box_put<State>(handle, move s) }
     s.model.keep_played(track, playing, beat, end, bpm, events)
 }
+
+/// Chooses the track that was played last, after a reload, so that a keyboard is heard at once. False if the track is gone, has
+/// no instrument, or another is chosen.
+@export("app_restore_track")
+pub fn app_restore_track(handle: u64, track: u32) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    if s.model.track.is_some() || !(s.model.song.track(track) is .Some(t) && t.instrument.is_some()) { return false }
+    s.model.track = .Some(track)
+    s.model.stale = true
+    true
+}

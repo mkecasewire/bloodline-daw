@@ -12,15 +12,18 @@ each from its own input.
    Click **R** on the track or on its mixer strip to arm it. Allow microphone access when the browser asks.
 2. Click the device name at the bottom left to choose a microphone or an interface. Above it you
    see how many inputs the browser offers.
-3. Arm a track for each thing you record. Each new one takes the next free input. To change
-   it, click **Input 1** beside the track's name. Choose a single input for a microphone or a guitar, and a pair such
+3. To record several things at once, hold **Ctrl** (**Cmd** on a Mac) and click **R** on each further track.
+   Each new one takes the next free input. To change it, click **Input 1** beside the track's name. Choose a single input for a microphone or a guitar, and a pair such
    as **Inputs 1 + 2** for something in stereo.
 4. Play the loudest part and watch the meter of each track. If one says **Too loud**, turn down that
    input on your device. The track volume changes playback, not the recording.
 
 ![Click Audio track beside the plus sign below the last track.](recording.png)
 
-Click **R** again to leave a track out. Groups and returns have no **R** button. If the device won't open, check the
+**R** without Ctrl arms only that track and lets go of the others, so a second voice does not record over the first.
+The line at the bottom names the tracks that were let go. Each remembers its input for the next time. With several
+tracks selected, **R** on one of them arms them all and lets go of the rest. Click **R** again to leave a track out. While you
+record, nothing can be armed or let go. Groups and returns have no **R** button. If the device won't open, check the
 browser's microphone permission, close other apps using it and click **Try again**.
 
 ## Check the microphone
@@ -61,8 +64,8 @@ recording does not start and a message says which one.
    the count, even if the metronome is off. Press **Esc** during the count to cancel.
 3. Play when the count ends. Keep this tab in view. Press **Space** or click
    **Stop recording** to finish. Wait for the new clips to appear, one on each armed track and with its name.
-4. Click each **R** again with the panel open to release the input. **Close panel** only
-   hides the controls. Click the **R** of an armed track to show them again.
+4. Click each **R** again to release the input. **Close panel** only hides the controls. To see them again, press
+   **Ctrl+K** and choose **Show the recording panel**.
 
 With the loop off, or the start marker behind it, the song plays straight on. Existing clips
 on the armed tracks stay quiet. The new clips replace the part they cover, and all begin at the same
@@ -170,7 +173,8 @@ Choose **Takes › Names, order and cuts** in the right-click menu.
 - **Hide** takes the lane of a take away. **Show** brings it back.
 - **Delete** removes a take for good, and **Delete hidden** all hidden ones at once. A take that plays in the song stays until you choose
   another one there. What stays becomes a new, shorter recording. **Undo** still needs the old one, so save the song, open it again and choose
-  **Remove unused audio files…** in the command search to free its space.
+  **Remove unused audio files…** in the command search to free its space. On tracks that are [edited together](arrangement.md) the take
+  goes from all of them, as one step to undo. If it plays on one of them, or their takes do not match, nothing is deleted.
 - **Blend at its start** and **Blend at its end** set how long the cut between the selected part and the next one blends: from no blend to
   300 milliseconds. A new cut has 10.
 
@@ -209,6 +213,27 @@ It replaces what the track had there. One undo takes the whole recording back.
 The sustain pedal and the pitch and modulation wheels are recorded too. While the computer keys play notes, use the buttons
 instead of shortcuts; **Esc** gives the shortcuts back.
 
+## Add notes round by round
+
+Build a beat kick first, then snare, then hats, all in one clip.
+
+1. Press **R** on the instrument track and choose **Add to the clip** beside the armed button.
+2. Set the **loop** around the part, turn it on and press **Record**.
+3. Play the kick in the first round and the snare in the next. You hear each round again in the ones that follow.
+
+- What you play over a clip joins its notes, the pedal and the wheels too. Where there is no clip, you get a new one in the gap.
+  Without the loop, notes join the clips that the song passes.
+- A wheel that you move replaces its old movement from there until it is back at rest, or until the round ends.
+- **Ctrl+Z** while you record takes back the last round. Press it again for the one before. After you stop, one undo takes back the
+  whole recording.
+- To take out a wrong note, hold its key and press **Delete** while you record. All notes of that key go as the song passes them. The button
+  **Erase the keys I hold** does the same without the second hand.
+- If you edit the clip while you record, your edit stays and the new notes join it.
+- If the browser crashes, the notes come back into the clip, with those you had taken back or erased.
+- Notes for plugins and hardware synths are kept in the same way, but you only hear them again after you stop.
+
+Choose **New clip** to record as before.
+
 ## Keep what you just played
 
 You played something good, but nothing was recording? Press **Shift+R**, or click **Keep what I just played** in the
@@ -224,7 +249,7 @@ until you close or reload the page. It remembers notes only, not sound from a mi
 
 ## Both at once
 
-Arm one instrument track and any number of audio tracks. **Record** then writes a clip on each of them, and one undo
+Arm one instrument track and any number of audio tracks, with **Ctrl+click** on **R** from the second one on. **Record** then writes a clip on each of them, and one undo
 takes back all of them.
 
 ## If the recording lands late

@@ -25,6 +25,24 @@ Watch **Importing** at the bottom left. Bloodline may set the tempo from the fir
 if the project is still at 120 BPM. If the estimate is wrong, **Undo** the tempo change
 to keep the clip. See [Time and tempo](time.md).
 
+## Open a folder of single tracks as a song
+
+Bands and remix contests often send one recording for each track. Drop the folder: its files go to **Project audio**, and the line at the
+bottom offers **Open as the tracks of one song**. Nothing in the song changes before you choose **Open as a song** in the window.
+
+- The offer comes for three or more recordings of 40 seconds or longer that are about the same length. For others, use
+  [Open files as the tracks of one song…](app), which takes every file in Project audio that the song does not use.
+- Names lose their numbers and what all of them share, such as the title. The names tell which tracks are drums, bass, chords, melody,
+  voice or effects. That gives them a colour, an order and a group. Click the kind at the right to change it.
+- Tempo, bars and key are found by listening. The grid moves to the music and nothing is stretched. Take the tick away if they are
+  wrong. A key without a tick is only a guess. A song that has other clips already keeps its own.
+- Silent files, files with the same sound as another and what may be a mix of the whole song have no tick at first. Whatever has no
+  tick stays in Project audio.
+- Two mono files called L and R become one stereo track. Files that say when they were recorded keep their distance from each other;
+  all others start together.
+
+One **Undo** takes the song apart again and keeps the files.
+
 ## Put recordings where they were recorded
 
 Many recorders and studio programs write a time into their WAV files. If new files have one, the line at the bottom offers
@@ -154,6 +172,21 @@ sounds. Firefox cannot keep a folder. The names and stars stay, but click **Choo
 before you listen. With the Bloodline Companion app running, Firefox uses that instead: you choose the folder
 once, in the companion's window. **Forget sound folders…** there takes it back.
 
+## Find sounds that are like this one
+
+Right-click a sound in the list and choose **Find similar…**. The nearest thirty appear, from the built-in sounds and your own folders.
+
+- The arrow keys play one after the other. **More like this** goes on from the one you chose, and **Add to song** places it
+  at the start marker.
+- For a clip, right-click it and choose **Sound › Find similar…**. Only the part that the clip plays is compared.
+- For a drum, right-click its pad in the **Drum machine**. **Find similar…** shows the list, and **Try the next one** also puts the
+  nearest sound on the pad at once. Play the beat and press it again for the next sound. **Keep it** makes all of this one undo step;
+  **Cancel** or **Esc** gives the pad its old sound back.
+
+The first search listens to every sound once and shows the nearest so far. This can take minutes for a large
+collection, and you can go on when the list has what you need. The browser remembers what it heard, so later searches are quick and only
+listen to new or changed files. Loudness makes no difference. Files over 60 MB are left out, and of long ones the first 30 seconds count.
+
 ## Hear loops in the key of the song
 
 Once the song has a [key](notes.md), your loops sound in it, both when you listen and when you place one. They move by
@@ -166,7 +199,8 @@ the fewest semitones and keep their length. A major loop in a minor song goes to
 - A moved clip says so below the tracks, such as **+2, was D minor**. **Go back** gives it its own key again.
 - The button beside **Loops at … in** below the player has two switches. **Fit my files to the song** turns all this off, and **Best
   fitting files first** sorts each folder: the same key, its relative, the neighbours, then the others.
-- Files that you drop on the tracks or take from **Project audio** follow as well, if their name has a key.
+- Files that you drop on the tracks or take from **Project audio** follow as well, if their name has a key. If that key
+  has a question mark, the clip stays as it is and shows the key. Click **Fit key** beside it to move the clip.
 - When you change the key of the song, **Move the loops too…** in the same window takes them along.
 
 ## Import MIDI
@@ -214,7 +248,8 @@ click **Import**, or **Cancel** to leave the song as it is.
 Scores of MuseScore 1 and 2 must first be saved again in a newer MuseScore. A change of instrument within a part, and a sign that
 repeats several bars at once, stay out, and so do notes that are set not to play.
 
-Tremolos, slides, cue notes, a fermata over a bar line and written words such as "rit." are not played. The preview and the
+Words such as "rit." and "rall." slow the tempo down to three quarters until "a tempo" or the next tempo, in a song without clips.
+Tremolos, slides, cue notes, a fermata over a bar line and other written words are not played. The preview and the
 status line count them. A file can be up to 32 MB, and 20,000 bars with its repeats.
 
 ## Paste a tune in ABC notation
@@ -362,6 +397,25 @@ What comes along:
 Effects, arpeggios, stacked chords, controllers, slides inside notes, plugins, other automation and recordings kept inside the
 project file stay behind. A project can be up to 64 MiB when unpacked and hold 200,000 notes.
 
+## Open songs and kits of Hydrogen
+
+Hydrogen is a free drum machine with many free kits. Drop a song (`.h2song`) or a kit (`.h2drumkit`) on the window, or press
+**Ctrl+K** and choose [Import from Hydrogen…](app). The preview names the licence, if the file has one, and what changes or stays
+behind. Nothing happens until you choose **Import**.
+
+- A **kit** becomes a new track in the open song, and one undo takes it away again. Its instruments go on the pads of the
+  **Drum machine**, with their level, pan, pitch and mute groups. A kit of more than 16 instruments takes more tracks.
+- A **song** becomes a new song, and the one you have open stays in **Songs…**. Each pattern is a clip, in the order of the song.
+  Copies of a pattern are linked, so a change to one changes them all. Swing, chances and changes of tempo come along, and human
+  touch becomes the effect of that name.
+- A song only names its recordings. Drop its kit or the folder with the recordings together with the song, or add them in the
+  preview with **Add kit or recordings**. Missing recordings stay silent.
+- If there is only one instrument, the **Sampler** plays all its layers by strength, and notes keep their pitch. A pad plays
+  the loudest layer, and the preview says which one.
+
+Filters, effects, further microphones, volume curves and the pitch of single notes on pads do not come along. A kit can
+be up to 512 MiB when unpacked. A damaged kit, or one with a file outside its own folder, is refused.
+
 ## Open a tracker module
 
 Choose **Other programs › Import tracker module…** in the project menu, or drop a `.mod`, `.xm`, `.it` or `.s3m` file on the window. Bloodline shows
@@ -400,7 +454,8 @@ make a new song. The current song stays in **Songs**.
 Patterns become editable notes in playing order. Tempo and lines per beat set their positions.
 When one track uses several instruments or sample offsets, Bloodline gives each its own track.
 A single sample plays in Sampler. Several samples use their key and velocity zones.
-WAV and FLAC playback depends on the browser. Loops in samples play forward; the preview says when one went back and forth.
+WAV and FLAC playback depends on the browser. Loops in samples play forward or back and forth.
+The preview says when one only went backwards, which plays forward instead.
 
 Check the mix after importing. Volume and pan curves are approximate. Cuts and retriggers
 on note lines come across, but slides, plugin sounds and effects do not.
