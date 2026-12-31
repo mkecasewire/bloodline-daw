@@ -124,3 +124,26 @@ test "the page lists commands by words and keys, and scrolls to the last" {
     r.redraw()
     assert key_lines(r.m).len() == 2 && r.controls("Change the keys of Longer fade out, now Alt+Up").len() == 1
 }
+
+test "a Mac shows Cmd wherever its Command key works" {
+    let r = keyboard_page()
+    assert r.m.with_key("Undo", "Ctrl+Z") == "Undo (Ctrl+Z)" && status_text(r.m).contains("Ctrl+K finds")
+    assert r.m.set_system(2)
+    assert r.m.with_key("Undo", "Ctrl+Z") == "Undo (Cmd+Z)" && status_text(r.m).contains("Cmd+K finds")
+    // The host still sends and keeps the names of the table.
+    change(mut r, "Mixer or arrangement", "Ctrl+Shift+B")
+    assert r.m.spoken() == "Cmd+Shift+B now does: Mixer or arrangement." && r.m.key_or("M", "") == "Cmd+Shift+B"
+    assert r.m.shortcuts.changed == [("Mixer or arrangement", "Ctrl+Shift+B")]
+    r.m.shortcuts.filter.value = "cmd+shift+b"
+    assert key_lines(r.m).len() == 1
+    r.redraw()
+    r.click_on(0, "Change the keys of Mixer or arrangement, now Cmd+Shift+B")
+    // Neither the list of all keys nor a menu names the key that does nothing there.
+    r.m.menu = .Keys
+    r.redraw()
+    assert painted_text(r).contains("Cmd+Z") && !painted_text(r).contains("Ctrl")
+    r.m.menu = .Project
+    r.m.grouped.open = "Save and send"
+    r.redraw()
+    assert painted_text(r).contains("Cmd+S") && !painted_text(r).contains("Ctrl")
+}

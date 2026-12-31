@@ -1,13 +1,14 @@
 // Recovery must work even when a wasm module or the canvas no longer does.
+import { wording } from './desktop.js'
 const messages = {
-  page: ['Something went wrong on the page', 'Continue if the controls still work. Otherwise reload the page.'],
-  promise: ['A task on the page failed', 'Continue and try the last action again.'],
+  page: ['Something went wrong in Bloodline', 'Continue if the controls still work. Otherwise restart Bloodline.'],
+  promise: ['A task in Bloodline failed', 'Continue and try the last action again.'],
   worker: ['A background task stopped', 'Continue and try the task again.'],
-  app: ['The editor stopped responding', 'Reload the page to restart the editor.'],
+  app: ['The editor stopped responding', 'Restart Bloodline.'],
   engine: ['The audio engine stopped', 'Press play to start it again.'],
-  graphics: ['The graphics connection was lost', 'Reload the page to reconnect the display.'],
-  full: ['Browser storage is full', 'Free up space on your device. Keep this site’s data.'],
-  denied: ['The browser blocked storage', 'Allow this site to store data before you continue editing.'],
+  graphics: ['The graphics connection was lost', 'Restart Bloodline to reconnect the display.'],
+  full: [wording('Browser storage is full', 'Storage is full'), wording('Free up space on your device. Keep this site’s data.', 'Free up disk space and try saving again.')],
+  denied: [wording('The browser blocked storage', 'Storage is blocked'), wording('Allow this site to store data before you continue editing.', 'Check that Bloodline can write to its data folder before you continue editing.')],
   sound: ['Sound stopped during playback', 'Check your output device, then stop and restart playback.'],
 }
 
@@ -226,12 +227,12 @@ function showProblem({ title, advice, status, bytes, report }, dismiss) {
   `)
   add(dialog, 'h2', title).id = 'problem-title'
   const outcome = {
-    saved: 'Bloodline saved your project in this browser.',
-    copy: 'The browser could not save your changes. Save a JSON copy of the project and keep the original audio files separately.',
-    failed: 'Bloodline could not make a copy of your project. Keep this page open. Reloading may lose your latest changes.',
+    saved: 'Bloodline saved your project here.',
+    copy: 'Bloodline could not save your changes. Save a JSON copy of the project and keep the original audio files separately.',
+    failed: 'Bloodline could not make a copy of your project. Keep this window open. Reloading may lose your latest changes.',
   }
   add(dialog, 'p', outcome[status]).id = 'problem-storage'
-  add(dialog, 'p', status === 'saved' ? advice : 'Choose Continue to return to the page without reloading.').id = 'problem-advice'
+  add(dialog, 'p', status === 'saved' ? advice : 'Choose Continue to return to Bloodline without reloading.').id = 'problem-advice'
   if (status === 'copy') {
     button(dialog, 'Save a copy', () => download(bytes, 'application/json', 'Bloodline project.json')).autofocus = true
   }
@@ -252,7 +253,7 @@ function showProblem({ title, advice, status, bytes, report }, dismiss) {
     } catch {
       text.focus()
       text.select()
-      message.textContent = 'Copying failed. Use your browser’s Copy command on the selected report.'
+      message.textContent = 'Copying failed. Use the Copy command on the selected report.'
     }
   })
   button(tools, 'Save report', () => download(report, 'text/plain', 'Bloodline report.txt'))
@@ -269,7 +270,7 @@ function showProblem({ title, advice, status, bytes, report }, dismiss) {
       link.click()
       message.textContent = 'Check your downloads for ' + name + '.'
     } catch {
-      message.textContent = 'Could not start the download. Keep this page open and check your download settings.'
+      message.textContent = 'Could not start the download. Keep this window open and check your download settings.'
     } finally {
       link.remove()
     }

@@ -2,7 +2,7 @@
 namespace session
 
 // Rises with every new stored field, because decoding skips unknown ones without a word.
-priv const VERSION: u64 = 141
+priv const VERSION: u64 = 144
 /// Largest project file, in bytes.
 pub const MAX_FILE: u64 = 117440512
 // Added to the version of a song without its long settings, so that nothing opens it as if it were whole.
@@ -115,6 +115,8 @@ pub fn Session.load(mut s: Session, json: [u8]) fails { LoadError } {
     if version < 101 { for t in mut f.project.tracks { if t.instrument is .Some(d) && d.kind == catalog.WAVETABLE { t.instrument = .Some(fill_instrument(d.clone())) } } }
     if version < 101 { for d in mut f.project.mix_devices { if d.kind == catalog.WAVETABLE { d = fill_instrument(d.clone()) } } }
     if version < 133 { keep_loudness(mut f.project) }
+    part_cell_points(mut f.project)
+    let emptied = empty_damaged(mut f.project)
     let samples = load_samples(f.samples)?
     let curves: Vec<KeptCurves> = []
     let lists = load_lists(read_notes(json) catch {
@@ -167,6 +169,7 @@ pub fn Session.load(mut s: Session, json: [u8]) fails { LoadError } {
     s.curves = curves
     s.next_sample = next
     replace_project(mut s, move project)
+    s.emptied = emptied
     s.notepad = f.notepad
     s.stretches = stretches
     sweep_stretches(mut s)

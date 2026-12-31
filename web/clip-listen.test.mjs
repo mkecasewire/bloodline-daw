@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { connectListening } from './clip-listen.js'
 import { CHUNK } from './wasm.js'
 
-function setup(t, { mono = false, frames = 8000, refuse = false } = {}) {
+function setup(t, { mono = false, frames = 8000, refuse = false, unmix } = {}) {
   const old = globalThis.Worker
   let worker
   globalThis.Worker = class {
@@ -37,6 +37,7 @@ function setup(t, { mono = false, frames = 8000, refuse = false } = {}) {
   }
   const played = []
   const dispatch = connectListening({
+    unmix,
     preview: () => ({ select(id) { if (id) played.push(dispatch.sample(id)) }, play() {} }),
     ui: () => ({ exports: x, handle: 1n, wake() {} }),
     store: { sample: async () => audio, putSample: (id) => saved.push(id) },
@@ -135,5 +136,34 @@ test('four estimates preview only the trimmed region and wait for acceptance bef
     await s.done()
     assert.deepEqual(s.saved, accept ? [10, 11, 12, 13] : [])
   }
+  assert.deepEqual(s.errors, [])
+})
+
+test('desktop split waits for a yes and keeps audio temporary until Use four tracks', async t => {
+  const calls = []
+  const unmix = {
+    async fetch() { calls.push('fetch') },
+    stop() { calls.push('stop') },
+    async run(sample, { progress }) {
+      calls.push('run')
+      progress(0.5)
+      return Array(4).fill(sample)
+    },
+  }
+  const s = setup(t, { unmix })
+  await s.dispatch(472, 7)
+  assert.deepEqual(calls, ['fetch', 'run'])
+  assert.deepEqual(s.replies.at(-1), [7, 0.9, 4])
+  s.dispatch(64, -3)
+  assert.equal(s.played[0].channels[0].length, 4000)
+  assert.deepEqual(s.saved, [])
+  s.dispatch(64, -6)
+  await s.done()
+  assert.deepEqual(s.saved, [10, 11, 12, 13])
+  await s.dispatch(471, 8)
+  s.stop()
+  s.dispatch(64, -6)
+  assert.deepEqual(calls, ['fetch', 'run', 'run'])
+  assert.equal(s.saved.length, 4)
   assert.deepEqual(s.errors, [])
 })

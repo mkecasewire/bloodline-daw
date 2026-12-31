@@ -5,7 +5,7 @@
 #include <shobjidl.h>
 
 static const wchar_t* const NAME = L"Bloodline Companion";
-static HWND window, message, code, sets, forget, folders;
+static HWND window, message, code, sets, inputs, forget, folders;
 static HFONT plain, large;
 
 static void place () {
@@ -19,13 +19,15 @@ static void place () {
 	SendMessageW (forget, WM_SETFONT, reinterpret_cast<WPARAM> (plain), TRUE);
 	SendMessageW (folders, WM_SETFONT, reinterpret_cast<WPARAM> (plain), TRUE);
 	SendMessageW (sets, WM_SETFONT, reinterpret_cast<WPARAM> (plain), TRUE);
+	SendMessageW (inputs, WM_SETFONT, reinterpret_cast<WPARAM> (plain), TRUE);
 	SendMessageW (code, WM_SETFONT, reinterpret_cast<WPARAM> (large), TRUE);
 	MoveWindow (message, s (20), s (16), s (340), s (64), TRUE);
 	MoveWindow (code, s (20), s (84), s (340), s (52), TRUE);
 	MoveWindow (sets, s (20), s (142), s (340), s (24), TRUE);
-	MoveWindow (forget, s (20), s (178), s (165), s (32), TRUE);
-	MoveWindow (folders, s (195), s (178), s (165), s (32), TRUE);
-	RECT size {0, 0, s (380), s (226)};
+	MoveWindow (inputs, s (20), s (166), s (340), s (24), TRUE);
+	MoveWindow (forget, s (20), s (202), s (165), s (32), TRUE);
+	MoveWindow (folders, s (195), s (202), s (165), s (32), TRUE);
+	RECT size {0, 0, s (380), s (250)};
 	AdjustWindowRectExForDpi (&size, static_cast<DWORD> (GetWindowLongPtrW (window, GWL_STYLE)), FALSE, 0, dpi);
 	SetWindowPos (window, nullptr, 0, 0, size.right - size.left, size.bottom - size.top, SWP_NOMOVE | SWP_NOZORDER);
 }
@@ -39,15 +41,16 @@ std::string choose_folder (const std::string& title) {
 	dialog->SetOptions (options | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST | FOS_NOCHANGEDIR);
 	dialog->SetTitle (widen (title).c_str ());
 	// The browser is in front, and a window behind it would not be seen.
-	SetWindowPos (window, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
-	SetForegroundWindow (window);
+	if (window) SetWindowPos (window, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+	auto owner = window ? window : GetForegroundWindow ();
+	if (window) SetForegroundWindow (window);
 	IShellItem* item = nullptr;
 	wchar_t* path = nullptr;
-	if (SUCCEEDED (dialog->Show (window)) && SUCCEEDED (dialog->GetResult (&item)) && SUCCEEDED (item->GetDisplayName (SIGDN_FILESYSPATH, &path))) result = narrow (path);
+	if (SUCCEEDED (dialog->Show (owner)) && SUCCEEDED (dialog->GetResult (&item)) && SUCCEEDED (item->GetDisplayName (SIGDN_FILESYSPATH, &path))) result = narrow (path);
 	CoTaskMemFree (path);
 	if (item) item->Release ();
 	dialog->Release ();
-	SetWindowPos (window, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+	if (window) SetWindowPos (window, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
 	// A whole drive is `D:`.
 	if (result.size () == 3 && result[2] == '\\') result.pop_back ();
 	return result;
@@ -64,6 +67,7 @@ void show_status (const Shown& now) {
 		code_before = now.code;
 	}
 	SendMessageW (sets, BM_SETCHECK, now.sets ? BST_CHECKED : BST_UNCHECKED, 0);
+	SendMessageW (inputs, BM_SETCHECK, now.inputs ? BST_CHECKED : BST_UNCHECKED, 0);
 	EnableWindow (folders, now.folders);
 }
 bool ask_user (const std::string& question) {
@@ -75,6 +79,7 @@ static LRESULT CALLBACK on_message (HWND hwnd, UINT kind, WPARAM first, LPARAM s
 	switch (kind) {
 		case WM_COMMAND:
 			if (reinterpret_cast<HWND> (second) == sets) { answer_sets (SendMessageW (sets, BM_GETCHECK, 0, 0) == BST_CHECKED); refresh (); }
+			if (reinterpret_cast<HWND> (second) == inputs) { answer_inputs (SendMessageW (inputs, BM_GETCHECK, 0, 0) == BST_CHECKED); refresh (); }
 			if (reinterpret_cast<HWND> (second) == forget &&
 				MessageBoxW (hwnd, L"Disconnect every browser page? Each one then needs a new code to use your plugins.", NAME, MB_OKCANCEL | MB_ICONQUESTION) == IDOK) forget_pages ();
 			if (reinterpret_cast<HWND> (second) == folders &&
@@ -126,6 +131,7 @@ static int run_companion (bool log) {
 	message = CreateWindowW (L"STATIC", L"", WS_CHILD | WS_VISIBLE, 0, 0, 0, 0, window, nullptr, kind.hInstance, nullptr);
 	code = CreateWindowW (L"STATIC", L"", WS_CHILD | WS_VISIBLE, 0, 0, 0, 0, window, nullptr, kind.hInstance, nullptr);
 	sets = CreateWindowW (L"BUTTON", L"Let Bloodline find Ableton Live sets on all drives", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_AUTOCHECKBOX, 0, 0, 0, 0, window, nullptr, kind.hInstance, nullptr);
+	inputs = CreateWindowW (L"BUTTON", L"Let Bloodline hear the inputs of sound drivers", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_AUTOCHECKBOX, 0, 0, 0, 0, window, nullptr, kind.hInstance, nullptr);
 	forget = CreateWindowW (L"BUTTON", L"Disconnect all pages\u2026", WS_CHILD | WS_VISIBLE | WS_TABSTOP, 0, 0, 0, 0, window, nullptr, kind.hInstance, nullptr);
 	folders = CreateWindowW (L"BUTTON", L"Forget sound folders\u2026", WS_CHILD | WS_VISIBLE | WS_TABSTOP, 0, 0, 0, 0, window, nullptr, kind.hInstance, nullptr);
 	place ();
@@ -160,6 +166,12 @@ int WINAPI wWinMain (HINSTANCE, HINSTANCE, wchar_t*, int) {
 		std::vector<std::string> arguments;
 		for (int i = 4; i < count; i++) arguments.push_back (narrow (words[i]));
 		result = run_helper (pipe, arguments);
+	} else if (is (1, L"--app")) {
+		if (count < 3 || !*words[2]) return 1;
+		start_main ();
+		if (!start_companion (false, narrow (words[2]), count > 3 ? _wtoi (words[3]) : 0)) return 1;
+		run_main ();
+		result = 0;
 	} else {
 		result = run_companion (is (1, L"--log"));
 	}

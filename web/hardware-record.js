@@ -1,9 +1,11 @@
+import { wording } from './desktop.js'
 import { recordSynth, returnSeconds } from './recorder.js'
 
 // Use the recording panel’s input and delay, with the same return channels for the entire batch.
 export async function chooseReturn(rows, { recorder, context, midiOut, delay, settings, inputName, remember }) {
   if (!recorder?.opened()) throw Error('Open the synth input in the recording panel first')
   if (recorder.recording()) throw Error('Stop recording first')
+  if (recorder.driver) delay = recorder.latency().total
   const dialog = document.createElement('dialog')
   dialog.setAttribute('aria-labelledby', 'return-title')
   dialog.id = 'synth-return'
@@ -24,7 +26,7 @@ export async function chooseReturn(rows, { recorder, context, midiOut, delay, se
     <strong id="return-title">Record the synth</strong>
     <p></p>
     <label>Audio return <select></select></label>
-    <p>Keep this page in view while recording. If you leave, you can continue from the last bar line.</p>
+    <p>${wording('Keep this page in view', 'Keep this window in view')} while recording. If you leave, you can continue from the last bar line.</p>
     <p role="status"></p>
     <button>Measure delay</button>
     <div style="display:flex;gap:8px;justify-content:flex-end"><button>Cancel</button><button class="primary">Record</button></div>`
@@ -36,15 +38,16 @@ export async function chooseReturn(rows, { recorder, context, midiOut, delay, se
   const total = () => rows.reduce((n, row) => n + returnSeconds(row, delay), 0)
   list.textContent = rows.map(row => row.name).join(', ')
   function describe() {
-    const kind = measured ? 'Measured input delay' : 'Estimated input delay (browser)'
+    const kind = recorder.driver ? 'Delay reported by the sound driver' : measured ? 'Measured input delay' : 'Estimated input delay'
     status.textContent = 'About ' + Math.ceil(total()) + ' seconds, one track at a time. ' + kind + ' ' + (delay * 1000).toFixed(1) + ' ms.'
-    measure.hidden = measured
+    measure.hidden = !!recorder.driver || measured
   }
   describe()
   const count = recorder.inputChannels()
+  const names = recorder.channelNames
   for (let i = 0; i < count; i++) {
-    select.add(new Option('Input ' + (i + 1), String(i)))
-    if (i + 1 < count) select.add(new Option('Inputs ' + (i + 1) + ' + ' + (i + 2), [i, i + 1].join(',')))
+    select.add(new Option(names?.[i] ?? 'Input ' + (i + 1), String(i)))
+    if (i + 1 < count) select.add(new Option(names?.length ? names[i] + ' + ' + names[i + 1] : 'Inputs ' + (i + 1) + ' + ' + (i + 2), [i, i + 1].join(',')))
   }
   select.value = settings.synthChannels ?? '0'
   if (select.selectedIndex < 0) select.selectedIndex = 0
@@ -80,7 +83,8 @@ export async function chooseReturn(rows, { recorder, context, midiOut, delay, se
       select.disabled = start.disabled = measure.disabled = true
       measure.hidden = true
       cancel.textContent = 'Stop'
-      context.resume().then(resolve, reject)
+      if (recorder.driver) resolve()
+      else context.resume().then(resolve, reject)
     }
   })
   try {
@@ -103,7 +107,10 @@ export async function chooseReturn(rows, { recorder, context, midiOut, delay, se
           const text = row.name + ' · ' + Math.ceil(left + seconds) + ' seconds left'
           if (status.textContent !== text) status.textContent = text
         }
-        const made = await recordReturn(row, { recorder, midiOut, context, channels, delay, progress, signal }, resume)
+        const made = await recordReturn(row, {
+          recorder, midiOut, channels, progress, signal,
+          context: recorder.driver?.clock ?? context, delay: recorder.driver ? recorder.latency().total : delay,
+        }, resume)
         status.textContent = 'Keeping ' + row.name + '…'
         return made
       },

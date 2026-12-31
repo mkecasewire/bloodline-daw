@@ -52,8 +52,8 @@ async function place(x, handle, parts, names, reply, store, signal) {
   }
 }
 
-/** Dispatch clip requests 60–64. A stopped or superseded job cannot deliver a result. */
-export function connectListening({ ui, store, enqueue, report, preview }) {
+/** Dispatch clip requests 60–64 and desktop splits 471–472. A stopped or superseded job cannot deliver a result. */
+export function connectListening({ ui, store, enqueue, report, preview, unmix }) {
   let current
   const audition = partsPreview(preview)
   function dispatch(effect, clip) {
@@ -64,14 +64,17 @@ export function connectListening({ ui, store, enqueue, report, preview }) {
     if (effect === 64 && !clip) return
     const job = current = new AbortController()
     const { signal } = job
-    enqueue(async () => {
+    // The installed program may need minutes. Only the final import belongs on the song queue.
+    const ai = effect === 471 || effect === 472
+    const schedule = ai ? (task) => task() : enqueue
+    return schedule(async () => {
       if (signal.aborted) return
       const { exports: x, handle, wake } = ui()
       let staged = false
       function reply(progress, words = []) {
         signal.throwIfAborted()
         const accepted = lend(x, [Float64Array.from(words)], (ptr, n) => x.app_listen(handle, clip, progress, ptr, n))
-        if (!accepted) throw Error('Cannot apply the result. Check the clip and project limits.')
+        if (!accepted) throw Error(ai ? 'Cannot apply the split. Check for a changed or deleted clip, a recording in progress or a full project.' : 'Cannot apply the result. Check the clip and project limits.')
         wake()
       }
       try {
@@ -88,8 +91,20 @@ export function connectListening({ ui, store, enqueue, report, preview }) {
           reply(1, analysisWords(result))
         } else {
           // Separate the whole recording so the clip can keep its original offset and trim handles.
-          const [method, names] = methods[effect]
-          const parts = await separate(source, method, (p) => reply(p * 0.9), signal)
+          const [method, names] = methods[ai ? 64 : effect]
+          // Only 472 carries consent to fetch the model. Later clips use 471.
+          if (effect === 472) {
+            signal.addEventListener('abort', unmix.stop, { once: true })
+            try { await unmix.fetch() } finally { signal.removeEventListener('abort', unmix.stop) }
+            signal.throwIfAborted()
+          }
+          const started = performance.now()
+          function progress(p) {
+            const elapsed = (performance.now() - started) / 1000
+            const left = p > 0 && p < 1 ? elapsed * (1 - p) / p : 0
+            reply(p * 0.9, ai && left > 0 ? [Math.ceil(left), 0] : [])
+          }
+          const parts = ai ? await unmix.run(source, { progress, signal }) : await separate(source, method, progress, signal)
           signal.throwIfAborted()
           if (method === 'four') {
             reply(0.9, [4])

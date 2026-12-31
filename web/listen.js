@@ -58,9 +58,9 @@ export function harmony(audio, progress, signal) {
   return run(0, audio, progress, signal)
 }
 
-/** Rows of [start seconds, duration seconds, MIDI pitch, velocity, cents]. */
-export function melody(audio, progress, signal) {
-  return run(1, audio, progress, signal)
+/** Rows of [start seconds, duration seconds, MIDI pitch, velocity, cents]. For tablature the last word is a bend or slide code. */
+export function melody(audio, progress, signal, tablature = false) {
+  return run(tablature ? 6 : 1, audio, progress, signal)
 }
 
 /** Rows of [seconds, kind, strength]. Kinds 0–4 are kick, snare, closed hat, open hat and other. */

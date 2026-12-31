@@ -3,8 +3,8 @@
 namespace app
 
 // Requests to the host.
-priv const SPEAKERS_LISTEN: u32 = 460
-priv const SPEAKERS_STOP: u32 = 461
+priv const SPEAKERS_LISTEN: u32 = 480
+priv const SPEAKERS_STOP: u32 = 481
 
 priv const SPEAKERS_W: f64 = 470.0
 /// Seconds between two measured levels; matches `web/speakers-level-worker.js`.
@@ -199,7 +199,7 @@ priv fn settle_dips(mut dips: Vec<bool>, own: [bool]) {
         while from < n {
             let to = from + 1
             while to < n && dips[to] == dips[from] { to += 1 }
-            let fits = if wanted { to - from < SPK_LEAST_DIP } else { from > 0 && to < n && to - from < SPK_GAP && [1 for x in own[from..to] if x].len() < SPK_LEAST_WORD }
+            let fits = if wanted { to - from < SPK_LEAST_DIP } else { from > 0 && to < n && to - from < SPK_GAP && [x for x in own[from..to] if x].len() < SPK_LEAST_WORD }
             if dips[from] == wanted && fits { for i in from..to { dips[i] = !wanted } }
             from = to
         }

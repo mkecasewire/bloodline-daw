@@ -36,7 +36,7 @@ test "speakers 12 dB apart end within 1 LU of each other and pauses are ignored"
 
     let before = r.m.song.project().to_owned()
     speakers_ask(mut r, .Open)
-    assert asked(mut r) == "460:0" && r.m.menu is .Speakers
+    assert asked(mut r) == "480:0" && r.m.menu is .Speakers
     assert take_speakers_levels(mut r.m, c1, l1, s1)
     assert take_speakers_levels(mut r.m, c2, l2, s2)
     assert take_speakers_levels(mut r.m, c3, l3, s3)

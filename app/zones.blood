@@ -805,11 +805,20 @@ priv fn zones_panel(mut v: ui.View<Msg>, m: Model) {
             }
             v.row("foot", ui.Box { h: px(24.0), gap: 6.0 }) { mut v =>
                 v.stack("note", ui.Box { w: .Fill, h: .Fill }) { mut v => write(mut v, zones_text(m), 0.0, 5.0, 660.0, 16.0, TEXT, ui.Font.sized(11.0, 0)) }
+                button(mut v, "replace", "Replace…", if chosen { .Plain } else { .Off }, 62.0, 24.0, false, Msg.SwapSound { msg: .Open { sample: zone_recording(m) } })
+                if !chosen { v.describe(ui.DISABLED, "") }
                 zone_button(mut v, "Save as SFZ…", 92.0, true, .Save)
                 button(mut v, "close", "Close", .Plain, 62.0, 24.0, false, Msg.Escape)
             }
         }
     }
+}
+
+// The recording of the first zone that is chosen, or 0.
+priv fn zone_recording(m: Model) -> u32 {
+    if m.zones.picked.is_empty() { return 0 }
+    let at = m.zones.zones[m.zones.picked[0]].zone.recording
+    if at < m.zones.samples.len() { m.zones.samples[at] } else { 0 }
 }
 
 priv fn zone_button(mut v: ui.View<Msg>, label: str, w: f64, on: bool, msg: ZonesMsg) {

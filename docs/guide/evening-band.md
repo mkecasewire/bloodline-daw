@@ -18,7 +18,7 @@ You should hear the whole band in time, but some of it too loud.
 
 ## Find a balance
 
-1. Open [First balance…](app). It proposes a volume for each track.
+1. Open [First balance…](app). It proposes a volume for each [track](words.md#track).
 2. Check the word beside each track, and change a wrong one with **−** and **+**.
 3. Click **Play** and compare **Before** and **After**. Click **Apply**, and **Space** to stop.
 
@@ -26,10 +26,10 @@ You should hear every player, with the voice in front.
 
 ## Help the voice
 
-1. Right-click the name strip of the voice clip and choose **Sound › Even out…**. Click **Apply**. If it is grey, the voice is even
+1. Right-click the name strip of the voice [clip](words.md#clip) and choose **Sound › Even out…**. Click **Apply**. If it is grey, the voice is even
    already.
-2. Click **Return** below the tracks, then **FX** on the new row. Click **+ Add** and choose **Reverb**.
-3. Click the small arrow beside the name **Voice** and choose **Send and delay › Send to…**. Drag the slider to about −12 dB.
+2. Click **Return** below the tracks, then **FX** on the new row. Click **+ Add** and choose [**Reverb**](words.md#reverb).
+3. Click the small arrow beside the name **Voice** and choose **Send and delay › Send to…**. Drag the slider to about −12 [dB](words.md#db).
 
 You should hear quiet words as clearly as loud ones, and the voice in a room.
 
@@ -37,8 +37,8 @@ You should hear quiet words as clearly as loud ones, and the voice in a room.
 
 1. Open [Finish for release…](app). Leave **Streaming** and click **Start**.
 2. Compare **Hear before** and **Hear after**, then click **Save WAV**.
-3. For an MP3, open [Convert files…](app), click **Choose files…** and take the WAV that you just saved. Click **MP3**,
+3. For an MP3, open [Convert files…](app), click **Choose files…** and take the [WAV](words.md#wav) that you just saved. Click **MP3**,
    **Single files** and **Convert**. The MP3 of **Export…** has no finish.
 4. Keep the song itself with [Save a copy](app).
 
-You should hear the same mix from the new file, only louder: about −14 LUFS.
+You should hear the same mix from the new file, only louder: about −14 [LUFS](words.md#lufs).
