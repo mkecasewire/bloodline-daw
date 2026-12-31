@@ -145,6 +145,7 @@ priv fn lively(kind: u32) -> Vec<(u64, f64)> {
         catalog.SURROUND_WIDTH => [(catalog.WIDE_PITCH, 60.0), (catalog.WIDE_TIME, 40.0), (catalog.WIDE_TONE, 50.0), (catalog.WIDE_PHASE, 80.0), (catalog.WIDE_NARROW, 50.0), (catalog.WIDE_MIX, 80.0)]
         catalog.AROUND => [(catalog.AROUND_DIRECTION.to_u64(), 100.0), (catalog.AROUND_HEIGHT.to_u64(), 20.0), (catalog.AROUND_DISTANCE.to_u64(), 3.0), (catalog.AROUND_ROOM.to_u64(), 80.0), (catalog.AROUND_TURN.to_u64(), 1.0), (catalog.AROUND_EVERY.to_u64(), 1.0), (catalog.AROUND_MIX.to_u64(), 80.0)]
         catalog.SOFTEN => [(catalog.SOFT_STRENGTH, 20.0), (catalog.SOFT_FROM_HZ, 50.0), (catalog.SOFT_WIDTH, 0.1), (catalog.SOFT_OVER, 2.0), (catalog.SOFT_MIX, 80.0)]
+        catalog.LOOPER => [(catalog.LOOP_LEVEL.to_u64(), 60.0), (catalog.LOOP_WAIT.to_u64(), 1.0), (catalog.LOOP_BACK.to_u64(), 1.0)]
         catalog.LEVELLER => [(catalog.LVL_GOAL, -30.0), (catalog.LVL_SPEED, 2.0), (catalog.LVL_MIX, 80.0)]
         _ => [(TS_ATTACK, 50.0), (TS_SUSTAIN, -40.0)]
     }
@@ -218,8 +219,8 @@ test "the kinds and their parameters keep their numbers" {
         "47 Volume shape: Every, Curve, Amount %, Smooth ms, Part, Split at Hz, Hits, Hit level dB, Points, Place 1 %, Level 1 %, Place 2 %, Level 2 %, Place 3 %, Level 3 %, Place 4 %, Level 4 %, Place 5 %, Level 5 %, Place 6 %, Level 6 %, Place 7 %, Level 7 %, Place 8 %, Level 8 %",
         "48 Wooden body: Body, Size %, How much body %, Air %, Tame the pickup %, Notch, Cut at Hz, Mix %",
         "49 Steady level: Goal LUFS, Raise at most dB, Lower at most dB, Speed, Pauses below LUFS, Keep above dB, Mix %",
-        "51 Around the head: Direction °, Height °, Distance m, Room %, Turn, In time, Every, Speed Hz, For speakers, Mix %",
         "50 Channel strip: Low cut Hz, Gate below dB, Compress %, Low dB, Low mid dB, High mid dB, High dB, Warmth %, Level dB, Mix %, Cut on, Gate on, Comp on, Tone on, Warm on, Level on, Tone first, Speed, Low at Hz, Low mid at Hz, High mid at Hz, High at Hz",
+        "51 Around the head: Direction °, Height °, Distance m, Room %, Turn, In time, Every, Speed Hz, For speakers, Mix %",
         "54 Looper: Record, play, add, Stop the loop, Undo the last layer, Clear, Loop level %, Wait for the bar, Then play on, Half speed, Backwards",
     ]
     assert KINDS.len() == want.len()
