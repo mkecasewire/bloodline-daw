@@ -1,0 +1,2 @@
+/// Place the written pitches of a score on five-line staves.
+Package { name: "engrave", deps: [Dep { name: "score" }] }

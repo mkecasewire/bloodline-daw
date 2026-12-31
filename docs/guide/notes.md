@@ -336,6 +336,15 @@ its own track at about −6 dB. Double-click a clip to edit the notes.
 Choose **Finish and share › Export MIDI** in the project menu for the whole song.
 To [export just one part](export.md), right-click a track name or selected note clips.
 
+## Read and print sheet music
+
+Choose **Finish and share › Show as sheet music** in the project menu. If the song is playing, a blue strip marks the
+current bar. Choose **Full score** or a single part, pick A4 or Letter and zoom in to read. The zoom only changes the screen.
+**Print…** and **Save as PDF…** open the browser's print dialog. Choose your printer or the PDF destination there.
+
+Bloodline shows the written notes, lyrics, simple chord names and dynamics. Chord names are guesses from notes struck
+together on a staff. Dense passages can crowd the page. Use the MusicXML file below to refine the layout in a notation editor.
+
 ## Save notes as sheet music
 
 Bloodline can save notes as a `.musicxml` file (MusicXML 4.0) that notation programs such as MuseScore,
