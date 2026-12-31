@@ -64,6 +64,13 @@ const songs = [
     lanes: [{ target: 900, param: 3, points: [{ beat: 0, value: 0 }, { beat: 1, value: 100 }] }],
   }] },
   { name: 'Seek', live: true, seek: 0.5 },
+  { name: 'Noise remover with automation', live: true, stereo: true, project: { next_id: 100 }, tracks: [{
+    effects: [{ id: 50, kind: 41, on: true, params: [1, 18, 60, -80, 1, 7, 0, 100, ...Array(15).fill(-120)] }],
+    lanes: [{ target: 50, param: 1, points: [{ beat: 0, value: 0 }, { beat: 1.5, value: 40 }] }],
+  }] },
+  { name: 'Noise remover, quick and taught', live: true, stereo: true, project: { next_id: 100 }, tracks: [{
+    effects: [{ id: 50, kind: 41, on: true, params: [0, 30, 20, -90, 0, 7, 1, 80, ...Array(15).fill(-50)] }],
+  }] },
   { name: 'Recorded instrument', seconds: 0.5, instrument: true },
   { name: 'New plan', live: true, edit: { gain: 0.2 } },
   // Kind 25: a fifth below that slides up an octave, a second voice and doubles, beside a dry track.

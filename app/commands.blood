@@ -517,6 +517,7 @@ priv fn track_commands(id: u32) -> Vec<Command> {
         Command { name: "Ready chains of effects…", msg: .MySound { msg: .Ready { msg: .Open { track: id } } }, track: true },
         Command { name: "Sidechain: listen to another track…", msg: .Open { menu: .Key }, needs: .Sidechain },
         Command { name: "Match the level of the open effect", msg: .MatchLevel },
+        Command { name: "Learn the noise with the open Noise remover", msg: .LearnNoise },
         Command { name: "Tune Boom to the key of the song", msg: .Device { msg: .TuneBoom } },
         Command { name: "Add effect: VST3 plugin…", msg: .Find { msg: .AddPlugin }, needs: .Track, track: true },
     ]
