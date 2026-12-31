@@ -99,8 +99,8 @@ pub fn draw_many_files(mut v: ui.View<Msg>, m: Model) {
     v.text("many", counted(m.files_picked.len(), "file"), style)
     v.row("do", ui.Box { w: .Hug, h: px(22.0), gap: 4.0, align: .Center }) { mut v =>
         for (key, label, w, about, msg) in [
-            ("put", "To tracks", 56.0f64, "Puts each selected file on a new track", ManyFiles.Put)
-            ("save", "Save", 36.0, "Saves the selected files on your computer", .Save)
+            ("put", "To tracks", 54.0f64, "Puts each selected file on a new track", ManyFiles.Put)
+            ("save", "Save", 34.0, "Saves the selected files on your computer", .Save)
             ("remove", "Remove", 48.0, "Removes the selected files from the song", .AskRemove)
         ] {
             button(mut v, key, label, .Plain, w, 20.0, false, Msg.ManyFiles { msg })
