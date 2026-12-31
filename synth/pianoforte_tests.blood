@@ -1,0 +1,179 @@
+/// The piano: its pitch, its hammers, its pedals and what it costs.
+namespace synth
+
+// As pure as it gets: soft hammers, no wood and no room.
+priv fn piano_still(rate: f64) -> Instrument {
+    let i = make(PIANOFORTE, rate)
+    set_all(mut i, [
+        (catalog.PF_HAMMER, 0.0), (catalog.PF_FELT, 0.5), (catalog.PF_DISTANCE, 0.0), (catalog.PF_NOISE, 0.0), (catalog.PF_BOARD, 0.0)
+        (catalog.PF_RING, 2.0), (catalog.PF_DAMPER, 0.1), (catalog.PF_VELOCITY, 0.0), (catalog.PF_ALONG, 0.0), (catalog.PF_WIDTH, 0.0),
+    ])
+    i
+}
+
+// The usual piano without left and right, which `play` asks for.
+priv fn piano_middle(rate: f64) -> Instrument {
+    let i = make(PIANOFORTE, rate)
+    assert i.set(catalog.PF_WIDTH, 0.0)
+    i
+}
+
+// Power of the sum of both sides over so many frames.
+priv fn piano_power(xs: [f32]) -> f64 {
+    let sum = 0.0f64
+    for x in xs { sum += x.to_f64() * x.to_f64() }
+    sum / xs.len().to_f64()
+}
+
+// Where the middle of the power lies, in Hz, by the mean slope.
+priv fn piano_brightness(xs: [f32]) -> f64 {
+    let sum = 0.0f64
+    for k in 1..xs.len() { sum += std.f64.pow((xs[k] - xs[k - 1]).to_f64(), 2.0) }
+    std.f64.sqrt(sum / xs.len().to_f64() / piano_power(xs)) * 48_000.0 / std.f64.TAU
+}
+
+test "every tenth key of the piano lies within 3 cents of the stretched tuning, at three rates" {
+    let worst = 0.0f64
+    for rate in [44_100.0f64, 48_000.0, 96_000.0] {
+        for key in [21u32, 31, 41, 51, 61, 71, 81, 91, 101] {
+            let i = piano_middle(rate)
+            assert i.note_on(key, 0.7)
+            let xs = play(mut i, [], (1.2 * rate).to_u64())
+            let place = key.to_f64()
+            let goal = hertz(place + pf_stretch(place, 0.75, 1.0) / 100.0)
+            let off = cents_off(xs[(0.2 * rate).to_u64()..], goal, rate)
+            let _ = dbg("key $key at $rate: $off cents")
+            worst = std.f64.max(worst, off.abs())
+        }
+    }
+    assert worst < 3.0
+    // Low keys lie lower than equal octaves, and high ones higher.
+    assert pf_stretch(21.0, 0.75, 1.0) < -15.0 && pf_stretch(108.0, 0.75, 1.0) > 15.0 && pf_stretch(64.0, 0.75, 1.0) == 0.0
+}
+
+test "a harder struck key of the piano is louder and brighter, and felt makes it duller" {
+    let heard = [(0.0f64, 0.0f64); 3]
+    for (k, velocity, felt) in [(0u64, 0.25f64, 0.0f64), (1, 1.0, 0.0), (2, 1.0, 1.0)] {
+        let i = piano_middle(48_000.0)
+        set_all(mut i, [(catalog.PF_FELT, felt), (catalog.PF_NOISE, 0.0)])
+        assert i.note_on(48, velocity)
+        let xs = play(mut i, [], 24_000)
+        heard[k] = (piano_power(xs), piano_brightness(xs))
+    }
+    let _ = dbg("power ${heard[0].0} ${heard[1].0} ${heard[2].0}, Hz ${heard[0].1} ${heard[1].1} ${heard[2].1}")
+    assert heard[1].0 > 4.0 * heard[0].0 && heard[1].1 > 1.3 * heard[0].1 && heard[2].1 < 0.7 * heard[1].1
+}
+
+test "the pedal keeps a chord of the piano ringing, half of it only a little, and lets other strings join in" {
+    // Without a pedal, half down, and down with and without the strings that ring along.
+    let left = [0.0f64; 4]
+    for (k, pedal, along) in [(0u64, 0.0f64, 0.5f64), (1, 0.55, 0.5), (2, 1.0, 0.0), (3, 1.0, 1.0)] {
+        let i = piano_middle(48_000.0)
+        set_all(mut i, [(catalog.PF_PEDAL, pedal), (catalog.PF_ALONG, along)])
+        for key in [48u32, 55, 64] { assert i.note_on(key, 0.8) }
+        let _ = play(mut i, [], 24_000)
+        for key in [48u32, 55, 64] { i.note_off(key) }
+        let _ = play(mut i, [], 38_400)
+        left[k] = 10.0 * std.f64.log10(piano_power(play(mut i, [], 9600)) + 1.0e-20)
+    }
+    let _ = dbg("dB after 0.8 s: ${left[0]} ${left[1]} ${left[2]} ${left[3]}")
+    assert left[1] > left[0] + 10.0 && left[2] > left[1] + 6.0 && left[3] > left[2] + 1.0
+}
+
+test "the pedal of a keyboard does the same as the setting, and going up it ends what rings" {
+    let i = piano_middle(48_000.0)
+    // Pressed alone it can be heard, and then the piano rests.
+    assert i.pedal(1.0) && i.active()
+    assert peak(play(mut i, [], 9600)) > 0.0002
+    let _ = play(mut i, [], 72_000)
+    assert !i.active()
+    assert i.live_note(60, 0.8)
+    let _ = play(mut i, [], 9600)
+    i.note_off(60)
+    assert peak(play(mut i, [], 48_000)[24_000..]) > 0.01
+    assert i.pedal(0.0)
+    let _ = play(mut i, [], 96_000)
+    assert !i.active()
+}
+
+test "a note that nobody hears any more ends by itself, and so do those without dampers" {
+    let i = piano_middle(48_000.0)
+    assert i.set(catalog.PF_RING, 0.2) && i.note_on(84, 0.8) && i.note_on(100, 0.8)
+    i.note_off(100)
+    let _ = play(mut i, [], 12_000)
+    assert i.voices() == 2
+    let _ = play(mut i, [], 480_000)
+    assert !i.active()
+}
+
+test "no note of the piano hangs after 300 random keys" (seed: u64) {
+    let i = piano_middle(48_000.0)
+    let state = seed + 1
+    for _ in 0..300 {
+        let key = 30 + random(mut state, 40).to_u32()
+        if random(mut state, 3) == 0 { i.note_off(key) } else { assert i.note_on(key, 0.5) }
+        let _ = play(mut i, [], random(mut state, 60))
+    }
+    assert i.active()
+    if seed % 2 == 0 { for key in 0..128u32 { i.note_off(key) } } else { i.release_all() }
+    let _ = play(mut i, [], 72_000)
+    assert !i.active()
+}
+
+test "a voice of the piano that is taken away leaves no click, and a key that is struck again takes over" {
+    let i = piano_still(48_000.0)
+    assert i.set(catalog.PF_PEDAL, 1.0)
+    for k in 0..24u32 { assert i.note_on(36 + k, 0.8) }
+    let _ = play(mut i, [], 9600)
+    assert i.voices() == 24
+    let usual = largest_step(play(mut i, [], 4800))
+    let .Some((slot, _)) = i.quietest() else { assert false; return }
+    i.fade_voice(slot)
+    assert largest_step(play(mut i, [], 960)) < 1.2 * usual && i.voices() == 23
+    let j = piano_still(48_000.0)
+    assert j.set(catalog.PF_PEDAL, 1.0)
+    for _ in 0..3 {
+        assert j.note_on(60, 0.8)
+        let _ = play(mut j, [], 24_000)
+        j.note_off(60)
+    }
+    assert j.voices() == 1
+}
+
+@timeout(ms: 120000)
+test "every sound of the piano plays a chord finite and at a useful level" {
+    let outliers: Vec<str> = []
+    for index in 0..catalog.preset_count(PIANOFORTE) {
+        let i = with_sound(PIANOFORTE, index)
+        for key in [57u32, 60, 64, 69] { assert i.note_on(key, 0.8) }
+        let xs = listen_to(mut i, [], 96_000)
+        let lufs = audio.measure_lufs(xs, 48_000).integrated_lufs
+        let name = (catalog.preset(PIANOFORTE, index) ?? catalog.Preset { name: "", values: [] }).name.clone()
+        let _ = dbg("$name: $lufs LUFS, peak ${peak(xs)}")
+        if !(lufs > -24.0 && lufs < -12.0 && peak(xs) < 1.0 && xs.all({ x => x.is_finite() })) { outliers.push(name) }
+    }
+    assert outliers == []
+}
+
+@timeout(ms: 60000)
+test "sixteen notes of the piano with the pedal down cost at most four times those of the Synth" {
+    let took = [0u64; 2]
+    for (k, kind) in [(0u64, SYNTH), (1, PIANOFORTE)] {
+        let i = make(kind, 48_000.0)
+        if kind == PIANOFORTE { assert i.set(catalog.PF_PEDAL, 1.0) }
+        let (a, b) = ([0.0f32; 128], [0.0f32; 128])
+        let begin = std.perf.now_ns()
+        for key in 0..16u32 { assert i.note_on(36 + 3 * key, 0.8) }
+        assert i.render(mut a, mut b, [], [])
+        let first = std.perf.now_ns() - begin
+        took[k] = std.u64.MAX
+        for _ in 0..5 {
+            let start = std.perf.now_ns()
+            for _ in 0..64 { assert i.render(mut a, mut b, [], []) }
+            took[k] = std.num.min(took[k], (std.perf.now_ns() - start) / 64)
+        }
+        let _ = dbg("kind $kind: ${took[k]} ns for 128 frames, $first ns with the chord struck")
+    }
+    // Test builds are many times slower than the app, where this piano takes 3 to 5% of a block.
+    assert took[1] < 4 * took[0]
+}

@@ -182,6 +182,12 @@ priv fn tune_simply(mut words: Vec<f64>, kind: u32) {
             words[at + index.to_u64()] = 0.0
         }
         words[at + catalog.ADDITIVE_ATTACK.to_u64()] = 0.001
+    } else if kind == catalog.PIANOFORTE {
+        // As little above the note as there can be, and nothing around it.
+        for (index, value) in [
+            (catalog.PF_HAMMER, 0.0f64), (catalog.PF_FELT, 1.0), (catalog.PF_LID, 0.0), (catalog.PF_DISTANCE, 0.0), (catalog.PF_NOISE, 0.0)
+            (catalog.PF_BOARD, 0.0), (catalog.PF_RING, 2.0), (catalog.PF_STRETCH, 0.0)
+        ] { words[at + index.to_u64()] = value }
     } else if kind == catalog.VECTOR {
         // A sine in one corner.
         for (index, value) in [

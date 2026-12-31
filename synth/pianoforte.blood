@@ -1,0 +1,645 @@
+/// The piano. Each note is a set of decaying tones: the stretched overtones of its stiff strings, two or three of them for each
+/// overtone, of which one is loud and dies fast and the others stay. The hammer decides how strong each begins. All notes run through a
+/// soundboard, the strings that the pedal sets free, and a room. The formulas are those of stiff strings and coupled unisons in the
+/// textbooks on musical acoustics (Fletcher and Rossing; Weinreich 1977); every number is our own.
+namespace synth
+
+priv const PF_VOICES: u64 = 24
+/// Four tones each.
+priv const PF_LANES: u64 = 32
+priv const PF_TONES: u64 = 128
+priv const PF_OVERTONES: u64 = 96
+priv const PF_MODES: u64 = 8
+/// The three lowest overtones of the free strings of 64 keys, from A0 on.
+priv const PF_FREE: u64 = 48
+priv const PF_FREE_KEYS: u64 = 64
+/// Keys from here on have no dampers.
+priv const PF_UNDAMPED: f64 = 89.5
+/// What nobody hears any more, 90 dB down.
+priv const PF_FLOOR: f64 = 0.00003
+priv const PF_FALL: f64 = 6.907755278982137
+priv const PF_ECHO_S: [f64; 4] = [0.0297, 0.0371, 0.0411, 0.0533]
+priv const PF_ECHO_SIZE: u64 = 16_384
+/// How long the sum has to be quiet before the piano rests: longer than its longest echo.
+priv const PF_TAIL_S: f64 = 0.07
+
+priv fn pf_lane(x: [f64; 4]) -> simd<f32, 4> { std.simd.f32x4.from_array([x[0].to_f32(), x[1].to_f32(), x[2].to_f32(), x[3].to_f32()]) }
+
+/// One struck key.
+@derive(Copy)
+struct PfVoice {
+    re: [simd<f32, 4>; 32]
+    im: [simd<f32, 4>; 32]
+    /// What a frame multiplies each tone by.
+    dr: [simd<f32, 4>; 32]
+    di: [simd<f32, 4>; 32]
+    /// Radians in a frame without a bend, and the share that is left after a frame.
+    turn: [simd<f32, 4>; 32]
+    keep: [simd<f32, 4>; 32]
+    count: u64 = 0
+    bend: f64 = 0.0
+    hz: f64 = 440.0
+    /// The hammer meets the string, from 0 to 1.
+    rise: f32 = 1.0
+    rise_step: f32 = 0.0
+    /// What the damper and a hammer that hits the string again have left, and take in a frame.
+    damp: f64 = 1.0
+    hold: f64 = 1.0
+    again: bool = false
+    push: f64 = 0.0
+    shine: strings.Shine = strings.Shine.new()
+    side: [f32; 2] = [1.0; 2]
+    /// The key and the damper: wood on wood, and cloth on wire.
+    noise: f32 = 0.0
+    noise_fall: f32 = 0.0
+    noise_low: f32 = 0.0
+    knock: f32 = 0.0
+    random: u64 = 0
+    let_go: bool = false
+}
+
+priv fn pf_silent() -> PfVoice {
+    let none = std.simd.f32x4.splat(0.0)
+    PfVoice { re: [none; 32], im: [none; 32], dr: [none; 32], di: [none; 32], turn: [none; 32], keep: [none; 32] }
+}
+
+struct Pianoforte {
+    voices: Vec<PfVoice>
+    rate: f64
+    // The soundboard.
+    board_re: [simd<f32, 4>; 8]
+    board_im: [simd<f32, 4>; 8]
+    board_dr: [simd<f32, 4>; 8]
+    board_di: [simd<f32, 4>; 8]
+    board_left: [simd<f32, 4>; 8]
+    board_right: [simd<f32, 4>; 8]
+    board_take: f32
+    // The strings that ring along.
+    free_re: [simd<f32, 4>; 48]
+    free_im: [simd<f32, 4>; 48]
+    free_dr: [simd<f32, 4>; 48]
+    free_di: [simd<f32, 4>; 48]
+    free_left: [simd<f32, 4>; 48]
+    free_right: [simd<f32, 4>; 48]
+    ringing: bool = false
+    free_hold: f32 = 1.0
+    drive: Line = Line {}
+    // Size and stretch that board and free strings were made for, and the tuning of the song.
+    made: [f64; 2] = [-1.0; 2]
+    tuning: Option<[f64; 128]> = .None
+    // The room.
+    ring: Vec<simd<f32, 4>>
+    head: u64 = 0
+    ways: [u64; 4]
+    echo_low: simd<f32, 4>
+    echo_pull: f32
+    echo_keep: [f32; 4]
+    /// The pedal of the keyboard, where it is on its way there, and where the pedal was in the last tick.
+    foot: f64 = 0.0
+    foot_now: f64 = 0.0
+    pedal: f64 = 0.0
+    step_noise: f32 = 0.0
+    step_low: f32 = 0.0
+    step_random: u64 = 0
+    // What all notes share.
+    dry: Line = Line {}
+    board: Line = Line {}
+    room: Line = Line {}
+    wide: Line = Line {}
+    lid: Line = Line {}
+    foot_level: Line = Line {}
+    open: Line = Line {}
+    opened: f64 = 1.0
+    hushed: bool = false
+    low: [f32; 2] = [0.0; 2]
+    lid_pull: f32
+    noise_pull: f32
+    step_fall: f32
+    knock_fall: f32
+    crowd: Crowd
+    loudest: f32 = 0.0
+    /// Ticks until it rests once all notes are over.
+    tail: u32 = 0
+}
+
+fn Pianoforte.new(rate: f64, v: Values) -> Pianoforte {
+    let none = std.simd.f32x4.splat(0.0)
+    let p = Pianoforte {
+        voices: Vec.filled(2 * PF_VOICES, pf_silent()), rate
+        board_re: [none; 8], board_im: [none; 8], board_dr: [none; 8], board_di: [none; 8], board_left: [none; 8], board_right: [none; 8]
+        board_take: (1.0 / rate).to_f32()
+        free_re: [none; 48], free_im: [none; 48], free_dr: [none; 48], free_di: [none; 48], free_left: [none; 48], free_right: [none; 48]
+        ring: Vec.filled(PF_ECHO_SIZE, none)
+        ways: [1u64; 4], echo_low: none, echo_keep: [0.0f32; 4]
+        echo_pull: (1.0 - std.f64.exp(-std.f64.TAU * std.f64.min(0.45, 3200.0 / rate))).to_f32()
+        lid_pull: (1.0 - std.f64.exp(-std.f64.TAU * std.f64.min(0.45, 1300.0 / rate))).to_f32()
+        noise_pull: (1.0 - std.f64.exp(-std.f64.TAU * std.f64.min(0.45, 700.0 / rate))).to_f32()
+        step_fall: fall(0.22 * rate).to_f32(), knock_fall: fall(0.012 * rate).to_f32(), crowd: Crowd.new(rate)
+    }
+    for k in 0..4u64 {
+        p.ways[k] = std.num.clamp(std.f64.round(PF_ECHO_S[k] * rate).to_u64(), 1, PF_ECHO_SIZE - 1)
+        // Down by 60 dB after 0.9 seconds.
+        p.echo_keep[k] = std.f64.pow(0.001, PF_ECHO_S[k] / 0.9).to_f32()
+    }
+    p.settle(v)
+    p
+}
+
+/// How many cents a tuner moves a place on the keyboard away from equal octaves.
+fn pf_stretch(place: f64, size: f64, amount: f64) -> f64 {
+    let x = (place - 64.0) / 44.0
+    // The stiffer the strings, the further.
+    amount * (34.0 - 12.0 * size) * x * x * x
+}
+
+/// How much stiffness spreads the overtones: overtone n lies at n times the root of 1 + this times n squared.
+priv fn pf_stiffness(place: f64, size: f64) -> f64 {
+    std.f64.exp(0.0926 * place - 13.64) + (1.8 - 1.3 * size) * std.f64.exp(-0.0847 * place - 5.82)
+}
+
+/// Seconds that a string rings, down by 60 dB, for an ordinary note.
+priv fn pf_seconds(place: f64) -> f64 { std.f64.clamp(13.0 * std.f64.exp2((33.0 - place) / 25.0), 0.4, 20.0) }
+
+/// How well the board and the case give off a tone.
+priv fn pf_colour(hz: f64, size: f64) -> f64 {
+    let from = 95.0 - 50.0 * size
+    let high = hz / 5500.0
+    hz * hz / (hz * hz + from * from) / std.f64.sqrt(1.0 + high * high)
+}
+
+/// The song has other pitches from now on.
+fn Pianoforte.tune(mut p: Pianoforte, tuning: Option<[f64; 128]>) {
+    p.tuning = tuning
+    let made = p.made
+    p.string_up(made)
+}
+
+// Makes the board and the free strings. What rings in them rings on.
+priv fn Pianoforte.string_up(mut p: Pianoforte, made: [f64; 2]) {
+    p.made = made
+    let (size, stretch) = (made[0], made[1])
+    let nyquist = 0.45 * p.rate
+    for lane in 0..PF_MODES {
+        let (dr, di, left, right) = ([0.0f64; 4], [0.0f64; 4], [0.0f64; 4], [0.0f64; 4])
+        for k in 0..4u64 {
+            let i = 4 * lane + k
+            // From the lowest one, 100 Hz in an upright and 55 Hz in a grand, the modes crowd together upwards.
+            let hz = (100.0 - 45.0 * size) * std.f64.exp2(i.to_f64() * 0.165 + 0.07 * catalog.chance(129, i))
+            if hz >= nyquist { continue }
+            let left_over = std.f64.exp(-PF_FALL / (p.rate * 0.42 / (1.0 + hz / 700.0)))
+            let turn = std.f64.TAU * hz / p.rate
+            dr[k] = left_over * std.f64.cos(turn)
+            di[k] = left_over * std.f64.sin(turn)
+            let pan = 0.6 * catalog.chance(130, i)
+            let way = if i % 2 == 0 { 1.0 } else { -1.0 }
+            // Each as loud at its pitch, however long it rings.
+            let level = way * 32.0 * (1.0 + hz / 700.0) * 0.5
+            left[k] = level * (1.0 - pan)
+            right[k] = level * (1.0 + pan)
+        }
+        p.board_dr[lane] = pf_lane(dr)
+        p.board_di[lane] = pf_lane(di)
+        p.board_left[lane] = pf_lane(left)
+        p.board_right[lane] = pf_lane(right)
+    }
+    for lane in 0..PF_FREE {
+        let (dr, di, left, right) = ([0.0f64; 4], [0.0f64; 4], [0.0f64; 4], [0.0f64; 4])
+        for k in 0..4u64 {
+            let i = 4 * lane + k
+            let key = 21 + i % PF_FREE_KEYS
+            let n = (1 + i / PF_FREE_KEYS).to_f64()
+            let place = if p.tuning is .Some(t) { t[key] } else { key.to_f64() }
+            if place < 0.0 { continue }
+            let hz = pf_overtone(place, size, stretch, n)
+            if hz >= nyquist { continue }
+            let left_over = std.f64.exp(-(PF_FALL * 0.8 / pf_seconds(place) + 0.28 * (hz / 1000.0) * (hz / 1000.0)) / p.rate)
+            let turn = std.f64.TAU * hz / p.rate
+            dr[k] = left_over * std.f64.cos(turn)
+            di[k] = left_over * std.f64.sin(turn)
+            let pan = 0.7 * (key.to_f64() - 52.0) / 32.0
+            let level = pf_colour(hz, size) / n
+            left[k] = level * (1.0 - pan)
+            right[k] = level * (1.0 + pan)
+        }
+        p.free_dr[lane] = pf_lane(dr)
+        p.free_di[lane] = pf_lane(di)
+        p.free_left[lane] = pf_lane(left)
+        p.free_right[lane] = pf_lane(right)
+    }
+}
+
+/// The pitch of overtone `n` of a place on the keyboard in Hz. The first is where the tuner puts it.
+fn pf_overtone(place: f64, size: f64, stretch: f64, n: f64) -> f64 {
+    let stiff = pf_stiffness(place, size)
+    440.0 * std.f64.exp2((place - 69.0 + pf_stretch(place, size, stretch) / 100.0) / 12.0) * n * std.f64.sqrt((1.0 + stiff * n * n) / (1.0 + stiff))
+}
+
+/// While nothing sounds, all is as after making it.
+fn Pianoforte.settle(mut p: Pianoforte, v: Values) {
+    let none = std.simd.f32x4.splat(0.0)
+    p.board_re = [none; 8]
+    p.board_im = [none; 8]
+    p.still()
+    for x in mut p.ring { x = none }
+    p.head = 0
+    p.echo_low = none
+    p.low = [0.0; 2]
+    p.step_noise = 0.0
+    p.step_low = 0.0
+    p.step_random = audio.hash_event_seed(NOISE_SEED, 129, 200)
+    p.hushed = false
+    p.opened = 1.0
+    p.loudest = 0.0
+    p.tail = 0
+    p.crowd.reset()
+    p.foot_now = p.foot
+    p.pedal = std.f64.max(v.now(catalog.PF_PEDAL), p.foot_now)
+    p.share(v, true)
+}
+
+priv fn Pianoforte.still(mut p: Pianoforte) {
+    let none = std.simd.f32x4.splat(0.0)
+    p.free_re = [none; 48]
+    p.free_im = [none; 48]
+    p.ringing = false
+}
+
+/// The pedal of the keyboard. It is heard by itself too.
+fn Pianoforte.step_on(mut p: Pianoforte, value: f64, playing: bool, v: Values) {
+    if value == p.foot { return }
+    if !playing && p.tail == 0 && v.now(catalog.PF_NOISE) > 0.0 { p.tail = std.f64.ceil(0.5 * p.rate / TICK.to_f64()).to_u32() }
+    p.foot = value
+}
+
+/// How far the dampers are off the strings.
+priv fn pf_free(pedal: f64) -> f64 { std.f64.clamp((pedal - 0.15) / 0.7, 0.0, 1.0) }
+
+/// How strongly the dampers hold a string.
+priv fn pf_hold(pedal: f64) -> f64 {
+    let on = 1.0 - pf_free(pedal)
+    on * on * on
+}
+
+// What all notes share, for the tick that begins.
+priv fn Pianoforte.share(mut p: Pianoforte, v: Values, jump: bool) {
+    let made = [v.target(catalog.PF_SIZE), v.target(catalog.PF_STRETCH)]
+    if made != p.made { p.string_up(made) }
+    let ticks = p.rate / TICK.to_f64()
+    let step = 1.0 / (SMOOTH_S * ticks)
+    p.foot_now += std.f64.clamp(p.foot - p.foot_now, -step, step)
+    let pedal = std.f64.max(v.now(catalog.PF_PEDAL), p.foot_now)
+    p.step_noise = std.f32.min(1.0, p.step_noise + (pedal - p.pedal).abs().to_f32())
+    p.pedal = pedal
+    let free = pf_free(pedal)
+    p.free_hold = std.f64.exp(-PF_FALL * pf_hold(pedal) / (v.now(catalog.PF_DAMPER) * p.rate)).to_f32()
+    let full = TICK.to_f32()
+    p.drive.aim((1.4 * v.now(catalog.PF_ALONG) * free * free / p.rate).to_f32(), full, jump)
+    if p.drive.from != 0.0 || p.drive.step != 0.0 { p.ringing = true }
+    let ramp = 1.0 / std.f64.max(1.0, FADE_S * ticks - 1.0)
+    p.opened = std.f64.clamp(p.opened + if p.hushed { -ramp } else { ramp }, 0.0, 1.0)
+    p.open.aim(p.opened.to_f32(), full, jump)
+    let away = v.now(catalog.PF_DISTANCE)
+    p.dry.aim((1.0 - 0.6 * away).to_f32(), full, jump)
+    p.board.aim((0.9 * v.now(catalog.PF_BOARD)).to_f32(), full, jump)
+    p.room.aim((0.5 * away).to_f32(), full, jump)
+    p.wide.aim((1.6 * v.now(catalog.PF_WIDTH)).to_f32(), full, jump)
+    p.foot_level.aim((0.7 * v.now(catalog.PF_NOISE) * v.now(catalog.PF_LEVEL)).to_f32(), full, jump)
+    p.lid.aim((0.25 + 0.75 * v.now(catalog.PF_LID)).to_f32(), full, jump)
+}
+
+/// Strikes the string of a key. The notes are asked too, since a hammer that comes back stops what the key still played.
+fn Pianoforte.start(mut p: Pianoforte, slot: u64, notes: Notes, v: Values) {
+    p.hushed = false
+    let n = notes.slots[slot]
+    for k in 0..p.voices.len() { if k != slot && notes.slots[k].used && notes.slots[k].pitch == n.pitch { p.voices[k].again = true } }
+    p.tail = std.f64.ceil(PF_TAIL_S * p.rate / TICK.to_f64()).to_u32()
+    p.voices[slot] = pf_silent()
+    p.voices[slot].strike(n, v, p.rate)
+}
+
+priv fn PfVoice.strike(mut t: PfVoice, n: Note, v: Values, rate: f64) {
+    let size = v.now(catalog.PF_SIZE)
+    let felt = v.now(catalog.PF_FELT)
+    let soft = v.now(catalog.PF_SOFT)
+    let wear = v.now(catalog.PF_WEAR)
+    let stretch = v.now(catalog.PF_STRETCH)
+    let at = v.now(catalog.PF_STRIKE)
+    let ring = v.now(catalog.PF_RING)
+    // Each key has gone out of tune by itself, and so has each of its strings.
+    let key = n.pitch.to_u64()
+    let gone = 22.0 * wear * wear * catalog.chance(131, key)
+    let place = n.place + gone / 100.0
+    let apart: [f64; 3] = [0.0, 0.35 + 11.0 * wear * wear * (0.5 + 0.5 * catalog.chance(132, key).abs()), -0.25 - 9.0 * wear * wear * (0.5 + 0.5 * catalog.chance(133, key).abs())]
+    let away = [std.f64.exp2(apart[0] / 1200.0), std.f64.exp2(apart[1] / 1200.0), std.f64.exp2(apart[2] / 1200.0)]
+    // Strings that are not quite in tune hold on to their energy each by itself.
+    let shares = [1.0 - 0.45 * wear, 0.26 + 0.3 * wear + 0.12 * soft, 0.17 + 0.3 * wear + 0.08 * soft]
+    let speeds = [1.9 - 0.7 * wear, 0.55, 0.62]
+    let each_has: u64 = if n.place < 33.0 { 2 } else { 3 }
+
+    // A harder and faster hammer stays on the string for a shorter time, and so wakes higher overtones.
+    let force = n.velocity
+    let hard = std.f64.exp2(3.2 * (v.now(catalog.PF_HAMMER) - 0.5) - 1.7 * felt - 0.6 * soft)
+    let bright = 1000.0 * std.f64.exp2((n.place - 60.0) / 36.0) * (0.3 + 1.1 * force * std.f64.sqrt(force)) * hard
+    let contact = std.f64.clamp(0.35 / bright, 0.0003, 0.012)
+    t.rise = 0.0
+    t.rise_step = (1.0 / std.f64.max(1.0, contact * rate)).to_f32()
+
+    let limit = std.f64.min(15_000.0, 0.45 * rate)
+    let stiff = pf_stiffness(place, size)
+    let first = pf_overtone(place, size, stretch, 1.0)
+    let string = first / std.f64.sqrt(1.0 + stiff)
+    t.hz = first
+    // The sine of a multiple of an angle follows from the two before it.
+    let angle = std.f64.TAU / 2.0 * at
+    let twice = 2.0 * std.f64.cos(angle)
+    let (node, before) = (std.f64.sin(angle), 0.0f64)
+    let count = 0u64
+    let tones: [f64; 96] = [0.0; 96]
+    let levels: [f64; 96] = [0.0; 96]
+    let sum = 0.0f64
+    while count < PF_OVERTONES {
+        let k = (count + 1).to_f64()
+        let hz = string * k * std.f64.sqrt(1.0 + stiff * k * k)
+        if hz >= limit { break }
+        let x = hz / bright
+        let struck = 1.0 / (1.0 + x * x)
+        if count > 8 && struck < 0.0004 { break }
+        // Overtones with a node under the hammer are weak, but never quite gone.
+        let reach = if node < 0.0 { -std.f64.sqrt(node * node + 0.01) } else { std.f64.sqrt(node * node + 0.01) }
+        tones[count] = hz
+        levels[count] = reach * struck * pf_colour(hz, size) / std.f64.sqrt(k)
+        sum += levels[count] * levels[count]
+        let next = twice * node - before
+        before = node
+        node = next
+        count += 1
+    }
+    // The low strings are felt more than heard, and the high ones have little of their own to ring with.
+    let even = std.f64.exp2((60.0 - n.place) / 90.0) * (1.0 - 0.25 * soft)
+    let scale = if sum > 0.0 { 0.42 * even / std.f64.sqrt(sum) } else { 0.0 }
+    let more = std.num.min(count, (PF_TONES - count) / (each_has - 1))
+    let slow = PF_FALL / (pf_seconds(n.place) * ring * (1.0 - 0.55 * felt) * (0.75 + 0.35 * size))
+    let made = 0u64
+    let (re, im, turn, keep) = ([0.0f64; 4], [0.0f64; 4], [0.0f64; 4], [0.0f64; 4])
+    for i in 0..count {
+        let khz = tones[i] / 1000.0
+        let loss = slow * (1.0 + 0.05 * i.to_f64()) + 0.28 * khz * khz * (1.0 + 2.0 * felt) / ring
+        // Overtones that all begin together make a needle of the first moment. Further and further apart they are as loud and far lower.
+        let begin = std.f64.fract(0.0557 * (i * i).to_f64()).to_f32()
+        let (across, up) = (levels[i] * scale * audio.fast_sin01(begin + 0.25).to_f64(), levels[i] * scale * audio.fast_sin01(begin).to_f64())
+        for s in 0..if i < more { each_has } else { 1 } {
+            let lane = made % 4
+            re[lane] = across * shares[s]
+            im[lane] = up * shares[s]
+            turn[lane] = std.f64.TAU * tones[i] * away[s] / rate
+            keep[lane] = std.f64.exp(-loss * speeds[s] / rate)
+            made += 1
+            if lane == 3 {
+                t.hold_lane(made / 4 - 1, re, im, turn, keep)
+                re = [0.0; 4]
+                im = [0.0; 4]
+                turn = [0.0; 4]
+                keep = [0.0; 4]
+            }
+        }
+    }
+    if made % 4 != 0 {
+        t.hold_lane(made / 4, re, im, turn, keep)
+        made += 3
+    }
+    t.count = made / 4
+    t.bend = n.bend(v)
+    t.bend_to(rate)
+    t.push = n.finger.now.push()
+    t.shine.set(t.push, t.hz * std.f64.exp2(t.bend / 12.0), rate)
+    t.random = audio.hash_event_seed(NOISE_SEED, 129, n.pitch)
+    let loud = v.now(catalog.PF_NOISE)
+    t.noise = (0.5 * loud * (0.4 + 0.6 * force)).to_f32()
+    t.noise_fall = fall(0.05 * rate).to_f32()
+    t.knock = (0.1 + 0.5 * loud).to_f32()
+    // Low keys lie to the left. `wide` narrows it later.
+    let x = std.f64.clamp((n.pitch.to_f64() - 62.0) / 46.0, -1.0, 1.0) * 0.5
+    t.side = [(1.0 - x).to_f32(), (1.0 + x).to_f32()]
+}
+
+priv fn PfVoice.hold_lane(mut t: PfVoice, lane: u64, re: [f64; 4], im: [f64; 4], turn: [f64; 4], keep: [f64; 4]) {
+    // Only `im` is heard. `rise` lets it begin at 0.
+    t.re[lane] = pf_lane(re)
+    t.im[lane] = pf_lane(im)
+    t.turn[lane] = pf_lane(turn)
+    t.keep[lane] = pf_lane(keep)
+}
+
+// Takes the bend into all tones. One that would fold back is silent from then on.
+priv fn PfVoice.bend_to(mut t: PfVoice, rate: f64) {
+    let ratio = std.f64.exp2(t.bend / 12.0)
+    let most = std.f64.TAU * std.f64.min(0.45, 20_000.0 / rate)
+    for lane in 0..t.count {
+        let turn = std.simd.f32x4.to_array(t.turn[lane])
+        let keep = std.simd.f32x4.to_array(t.keep[lane])
+        let (dr, di) = ([0.0f64; 4], [0.0f64; 4])
+        for k in 0..4u64 {
+            let w = turn[k].to_f64() * ratio
+            if w >= most { continue }
+            dr[k] = keep[k].to_f64() * std.f64.cos(w)
+            di[k] = keep[k].to_f64() * std.f64.sin(w)
+        }
+        t.dr[lane] = pf_lane(dr)
+        t.di[lane] = pf_lane(di)
+    }
+}
+
+/// How loud the tones are together, without those that have died: the highest go first.
+priv fn PfVoice.weigh(mut t: PfVoice) -> f64 {
+    let sum = std.simd.f32x4.splat(0.0)
+    let top = 0u64
+    for lane in 0..t.count {
+        let power = t.re[lane] * t.re[lane] + t.im[lane] * t.im[lane]
+        if std.simd.f32x4.reduce_max(power) > 1.0e-14 { top = lane + 1 }
+        sum = sum + power
+    }
+    t.count = top
+    std.f64.sqrt(std.simd.f32x4.reduce_add(sum).to_f64())
+}
+
+fn Pianoforte.tick(mut p: Pianoforte, mut notes: Notes, mut v: Values) {
+    p.share(v, false)
+    if p.hushed && p.opened == 0.0 && !notes.active() { p.tail = 0 }
+    else if notes.active() || p.loudest > PF_FLOOR.to_f32() { p.tail = std.f64.ceil(PF_TAIL_S * p.rate / TICK.to_f64()).to_u32() }
+    else if p.tail > 0 { p.tail -= 1 }
+    p.loudest = 0.0
+    if p.ringing && p.drive.from == 0.0 && p.drive.step == 0.0 {
+        let most = 0.0f32
+        for lane in 0..PF_FREE { most = std.f32.max(most, std.simd.f32x4.reduce_max(p.free_re[lane] * p.free_re[lane] + p.free_im[lane] * p.free_im[lane])) }
+        if most < 1.0e-14 { p.still() }
+    }
+    aim_gains(mut notes, mut v, PIANOFORTE, TICK.to_f64())
+    let held = pf_hold(p.pedal)
+    let damper = v.now(catalog.PF_DAMPER)
+    let loud = v.now(catalog.PF_NOISE)
+    for slot in 0..p.voices.len() {
+        let n = notes.slots[slot]
+        if !n.used { continue }
+        let age = notes.ages[slot]
+        // Four ticks are less than a millisecond, and working out all tones takes a while.
+        if age % 4 == 0 {
+            let bend = n.bend(v)
+            if bend != p.voices[slot].bend {
+                p.voices[slot].bend = bend
+                p.voices[slot].bend_to(p.rate)
+            }
+        }
+        let push = n.finger.now.push()
+        if push != p.voices[slot].push {
+            p.voices[slot].push = push
+            p.voices[slot].shine.set(push, p.voices[slot].hz * std.f64.exp2(p.voices[slot].bend / 12.0), p.rate)
+        }
+        p.voices[slot].hold = 1.0
+        if !n.held {
+            let on = if n.place > PF_UNDAMPED { 0.0 } else { held }
+            if !p.voices[slot].let_go {
+                p.voices[slot].let_go = true
+                // The damper falls back on the string, more softly than the key went down.
+                if on > 0.0 {
+                    p.voices[slot].noise = std.f32.max(p.voices[slot].noise, (0.16 * loud * on).to_f32())
+                    p.voices[slot].noise_fall = fall(0.09 * p.rate).to_f32()
+                }
+            }
+            let speed = on / (damper * std.f64.exp2((60.0 - n.place) / 48.0)) + if p.voices[slot].again { 10.0 } else { 0.0 }
+            if speed > 0.0 { p.voices[slot].hold = std.f64.exp(-PF_FALL * speed / p.rate) }
+        }
+        if age % 8 == 1 || p.voices[slot].hold < 1.0 {
+            let level = p.voices[slot].weigh() * p.voices[slot].damp
+            notes.slots[slot].envelope.level = level
+            if n.held { notes.slots[slot].envelope.stage = .Decay }
+            if p.voices[slot].rise >= 1.0 && level * n.gain < PF_FLOOR && p.voices[slot].noise.to_f64() * n.gain < PF_FLOOR { notes.slots[slot].used = false }
+        }
+    }
+}
+
+fn Pianoforte.render(mut p: Pianoforte, mut notes: Notes, at: u64, mut left: [f32], mut right: [f32]) {
+    let frames = left.len()
+    let (bus_l, bus_r, knocks) = ([0.0f32; 8], [0.0f32; 8], [0.0f32; 8])
+    let lift = noise_lift(p.rate)
+    for slot in 0..p.voices.len() {
+        if !notes.slots[slot].used { continue }
+        let n = notes.slots[slot]
+        p.voices[slot].ring(mut n, at, frames, lift, p.noise_pull, p.knock_fall, notes.fade_step, mut bus_l, mut bus_r, mut knocks)
+        notes.slots[slot] = n
+    }
+    let drive = p.board.from != 0.0 || p.board.step != 0.0
+    let mask = PF_ECHO_SIZE - 1
+    let half = std.simd.f32x4.splat(0.5)
+    for k in 0..frames {
+        let (l, r) = (bus_l[k], bus_r[k])
+        // The foot on the pedal, and the dampers that leave all strings at once.
+        p.step_low += p.noise_pull * (lift * audio.rng_bipolar(mut p.step_random) * p.step_noise - p.step_low)
+        p.step_noise = if p.step_noise < 1.0e-9 { 0.0 } else { p.step_noise * p.step_fall }
+        let foot = p.foot_level.at(at + k)
+        let middle = 0.5 * (l + r)
+        let (wet_l, wet_r) = (0.0f32, 0.0f32)
+        if p.ringing {
+            let push = std.simd.f32x4.splat((middle + 0.5 * knocks[k]) * p.drive.at(at + k))
+            let keep = std.simd.f32x4.splat(p.free_hold)
+            let (sum_l, sum_r) = (std.simd.f32x4.splat(0.0), std.simd.f32x4.splat(0.0))
+            for i in 0..PF_FREE {
+                let re = (p.free_re[i] * p.free_dr[i] - p.free_im[i] * p.free_di[i]) * keep + push
+                let im = (p.free_re[i] * p.free_di[i] + p.free_im[i] * p.free_dr[i]) * keep
+                p.free_re[i] = re
+                p.free_im[i] = im
+                sum_l = sum_l + im * p.free_left[i]
+                sum_r = sum_r + im * p.free_right[i]
+            }
+            wet_l = std.simd.f32x4.reduce_add(sum_l)
+            wet_r = std.simd.f32x4.reduce_add(sum_r)
+        }
+        if drive {
+            let push = std.simd.f32x4.splat((middle + knocks[k] + p.step_low * foot) * p.board_take)
+            let (sum_l, sum_r) = (std.simd.f32x4.splat(0.0), std.simd.f32x4.splat(0.0))
+            for i in 0..PF_MODES {
+                let re = p.board_re[i] * p.board_dr[i] - p.board_im[i] * p.board_di[i] + push
+                let im = p.board_re[i] * p.board_di[i] + p.board_im[i] * p.board_dr[i]
+                p.board_re[i] = re
+                p.board_im[i] = im
+                sum_l = sum_l + im * p.board_left[i]
+                sum_r = sum_r + im * p.board_right[i]
+            }
+            let much = p.board.at(at + k)
+            wet_l += much * std.simd.f32x4.reduce_add(sum_l)
+            wet_r += much * std.simd.f32x4.reduce_add(sum_r)
+        }
+        let (a, b) = (l + wet_l + p.step_low * foot, r + wet_r + p.step_low * foot)
+        // The lid keeps the highs in.
+        p.low[0] += p.lid_pull * (a - p.low[0])
+        p.low[1] += p.lid_pull * (b - p.low[1])
+        let lid = p.lid.at(at + k)
+        a = p.low[0] + lid * (a - p.low[0])
+        b = p.low[1] + lid * (b - p.low[1])
+        // Four echoes that feed each other.
+        let back = [0.0f32; 4]
+        for w in 0..4u64 { back[w] = std.simd.f32x4.lane(p.ring[(p.head + PF_ECHO_SIZE - p.ways[w]) & mask], w) }
+        let e = std.simd.f32x4.from_array(back)
+        p.echo_low = p.echo_low + std.simd.f32x4.splat(p.echo_pull) * (e - p.echo_low)
+        let x = std.simd.f32x4.to_array(p.echo_low)
+        let sum = 0.5 * (x[0] + x[1] + x[2] + x[3])
+        p.ring[p.head] = std.simd.f32x4.from_array([
+            pf_small(a + p.echo_keep[0] * (x[0] - sum)), pf_small(b + p.echo_keep[1] * (x[1] - sum))
+            pf_small(a + p.echo_keep[2] * (x[2] - sum)), pf_small(b + p.echo_keep[3] * (x[3] - sum))
+        ])
+        p.head = (p.head + 1) & mask
+        let (dry, room) = (p.dry.at(at + k), p.room.at(at + k))
+        a = a * dry + room * (x[0] + x[2])
+        b = b * dry + room * (x[1] + x[3])
+        let both = 0.5 * (a + b)
+        let side = 0.5 * (a - b) * p.wide.at(at + k)
+        let open = p.open.at(at + k)
+        let (out_l, out_r) = ((both + side) * open, (both - side) * open)
+        p.loudest = std.f32.max(p.loudest, std.f32.max(out_l.abs(), out_r.abs()))
+        p.crowd.add(out_l, out_r, mut left[k], mut right[k])
+    }
+}
+
+// Numbers just above nothing are slow to work with.
+@inline
+priv fn pf_small(x: f32) -> f32 { if x.abs() < 1.0e-15 { 0.0 } else { x } }
+
+priv fn PfVoice.ring(mut t: PfVoice, mut n: Note, at: u64, frames: u64, lift: f32, pull: f32, knock_fall: f32, fade_step: f64, mut left: [f32; 8], mut right: [f32; 8], mut knocks: [f32; 8]) {
+    let sums = [std.simd.f32x4.splat(0.0); 8]
+    for lane in 0..t.count {
+        let (re, im, dr, di) = (t.re[lane], t.im[lane], t.dr[lane], t.di[lane])
+        for k in 0..frames {
+            let next = re * dr - im * di
+            im = re * di + im * dr
+            re = next
+            sums[k] = sums[k] + im
+        }
+        t.re[lane] = re
+        t.im[lane] = im
+    }
+    let gain = n.gain
+    for k in 0..frames {
+        t.damp *= t.hold
+        let x = t.shine.next(std.simd.f32x4.reduce_add(sums[k]).to_f64())
+        if t.rise < 1.0 {
+            t.rise = std.f32.min(1.0, t.rise + t.rise_step)
+            let r = t.rise.to_f64()
+            x *= r * r * (3.0 - 2.0 * r)
+        }
+        t.noise_low += pull * (lift * audio.rng_bipolar(mut t.random) * t.noise - t.noise_low)
+        t.noise = if t.noise < 1.0e-9 { 0.0 } else { t.noise * t.noise_fall }
+        if t.noise == 0.0 { t.noise_low = pf_small(t.noise_low) }
+        if n.fading {
+            n.fade -= fade_step
+            if n.fade <= 0.0 {
+                n.used = false
+                return
+            }
+        }
+        let level = (gain + n.gain_step * (at + k).to_f64()) * n.fade
+        let out = ((x * t.damp + t.noise_low.to_f64()) * level).to_f32()
+        left[k] += out * t.side[0]
+        right[k] += out * t.side[1]
+        knocks[k] += t.knock * t.rise * level.to_f32()
+        t.knock = if t.knock < 1.0e-9 { 0.0 } else { t.knock * knock_fall }
+    }
+}
