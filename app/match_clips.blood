@@ -101,7 +101,9 @@ fn Model.check_alike(mut m: Model) {
 
 // The clips that would change to sound like `good`: the others that are selected, or those that were before a right click on it.
 priv fn alike_others(m: Model, good: u32) -> Vec<u32> {
-    let picked = [id for id in picked_audio_clips(m) if id != good]
+    // A right click on a clip of tracks that are edited together selects those at the same place too.
+    let along = m.song.twins(good)
+    let picked = [id for id in picked_audio_clips(m) if id != good && !along.contains(id)]
     if !picked.is_empty() { return picked }
     [id for id in m.alike.before if id != good && m.is_picked(good) && m.song.clip(id) is .Some(c) && m.song.sample(c.sample).is_some()]
 }
@@ -179,7 +181,10 @@ priv fn Model.open_alike(mut m: Model, good: u32, others: Vec<u32>) {
     for id in others { if m.song.clip(id) is .Some(c) { of.push(c.to_owned()) } }
     if of.is_empty() || m.song.sample(right.sample).is_none() { m.notice = ALIKE_HOW; return }
     let home = of[0].track
-    if of.view_of().any({ c => c.track != home }) { m.notice = "The clips to change must lie on one track. Do each track by itself."; return }
+    if of.view_of().any({ c => c.track != home }) { 
+        m.notice = if m.song.joined_tracks(home).is_empty() { "The clips to change must lie on one track. Do each track by itself." } else { "The clips to change must lie on one track. Alt+click selects a clip without those on tracks edited together with it." }
+        return
+    }
     for id in [home, right.track] { if m.song.track(id) is .Some(t) && t.frozen.is_some() { m.notice = "Unfreeze the track first."; return } }
     m.alike = Alike { good: .Some(right.to_owned()), of, percent: m.alike.percent }
     m.menu = .Alike
@@ -242,7 +247,8 @@ priv fn Model.keep_alike(mut m: Model) {
     m.alike = Alike { percent: m.alike.percent }
     m.menu = .None
     m.picked = ids
-    m.notice = if done { "The clips are on a new track with an equaliser. Undo puts them back." } else { "There is no room for another track with these clips. Nothing was changed." }
+    let tied = !m.picked.is_empty() && m.song.clip(m.picked[0]) is .Some(c) && !m.song.joined_tracks(c.track).is_empty()
+    m.notice = if done { "The clips are on a new track with an equaliser${if tied { ", still edited together with the others" } else { "" }}. Undo puts them back." } else { "There is no room for another track with these clips. Nothing was changed." }
 }
 
 // Whether a clip or cell with this link is not among those that change.
@@ -280,6 +286,13 @@ priv fn Model.put_alike(mut m: Model) -> bool {
     let ids = [c.id for c in of]
     let down = track_row(m, track) - track_row(m, of[0].track)
     if !m.song.move_clips(ids, 0.0, down) { return false }
+    // The new track is edited together with those that the old one is, so that later cuts reach the clips there.
+    let ties = m.song.joined_tracks(of[0].track)
+    if !ties.is_empty() {
+        let hits = m.song.track(of[0].track) is .Some(old) && old.joined is .Some(j) && j.hits
+        ties.push(track)
+        if !m.song.join_tracks(ties) || (hits && !m.song.find_hits_on(track, true)) { return false }
+    }
     // The level would change linked copies that stay where they are, without the equaliser.
     let apart = [c.id for c in of if alike_copy_stays(m, ids, c.link)]
     if !apart.is_empty() && !m.song.unlink_clips(apart) { return false }

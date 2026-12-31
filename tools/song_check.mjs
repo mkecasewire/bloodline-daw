@@ -287,6 +287,7 @@ async function startOver() {
   await click('Project menu')
   await click('New project')
   await box('Load the demo song')
+  await until('the new song', () => page.run("!document.querySelector('#hold[open]')"))
 }
 
 async function saveAndOpen() {
@@ -371,22 +372,22 @@ async function backUp() {
   assert.deepEqual(await songs(), [...before, ...before].sort(), 'Expected every song twice')
 }
 
-/** What is done while the demo song is being made stays in the song before, and the demo's files play at once. */
+/** Nothing can be changed while the demo song is being made, so nothing is lost with it. After Cancel the song before is free again. */
 async function keepLateWork() {
   await startOver()
   await click('Load the demo song')
   await key('t', ALT | SHIFT)
+  await key('Escape')
+  await until('the song before', () => page.run("!document.querySelector('#hold[open]')"))
+  await key('t', ALT | SHIFT)
+  await stored('the track added after Cancel', p => p.name !== 'Demo song' && p.tracks.length === 1)
+  await key('z', CTRL)
+  await click('Load the demo song')
+  await key('t', ALT | SHIFT)
+  await stored('the demo song', p => p.name === 'Demo song' && p.tracks.length === 4)
   await click('Drums')
   await click('Play preview')
   await box('Stop preview')
-  await stored('the demo song', p => p.name === 'Demo song')
-  const songs = await page.run(`(async () => {
-    const { openStore } = await import('./store.js')
-    const store = await openStore(() => {})
-    const all = await Promise.all((await store.songs()).map(({ id }) => store.readSong(id)))
-    return all.map((json) => JSON.parse(new TextDecoder().decode(json)).project).map(({ name, tracks }) => [name, tracks.length])
-  })()`)
-  assert(songs.some(([name, tracks]) => name !== 'Demo song' && tracks === 1), 'Expected the track added meanwhile in the song before')
 }
 
 /** A song of an older version, opened before there was any sound. Its file lacks the stretched audio, which is made again. */

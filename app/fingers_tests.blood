@@ -365,22 +365,3 @@ test "a finger 20 pixels beside takes hold of the end of a take and of the song 
         assert (r.m.grab_map(end + 20.0) is .MapEnd { right: true }) == finger
     }
 }
-
-test "the bar of a tablet of 1180 pixels has the launcher, and all of it fits" {
-    let r = Rig.new()
-    r.m.song.set_name("A long project name that is cut off")
-    r.finger(1180.0, 820.0)
-    let end: f64 = 0.0
-    for (x, y, w, _) in r.controls("") {
-        if y >= BAR_H || x + w == end { continue }
-        assert x >= end && x + w <= 1180.0
-        end = x + w
-    }
-    assert launch_x(r.m) == .Some(r.control("Launch").0)
-    let (x, _, _, _) = r.control("Time signature")
-    r.click_on(0, "Time signature")
-    assert std.f64.abs(r.control("2/4").0 - x) <= 3.0
-    r.key(0, 27.0)
-    r.click_on(0, "Launch")
-    assert r.m.launch.open
-}

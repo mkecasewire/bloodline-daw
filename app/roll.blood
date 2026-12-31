@@ -232,8 +232,8 @@ pub struct Roll {
     // New lists of the other clips, and all clips as they were before a drag or a quantising that shows; see `roll_clips.blood`.
     priv made_rest: Vec<(u32, Vec<notes.Note>)> = []
     priv rest: Vec<RollClip> = []
-    // What the notes that show were stretched by, the wheels that go with `made`, and what the drag of a handle says.
-    priv stretched: Option<Stretched> = .None
+    // What the notes that show were stretched by, part by part, the wheels that go with `made`, and what the drag of a handle says.
+    priv stretched: Vec<Stretched> = []
     priv made_wheels: Option<session.Wheels> = .None
     priv made_factor: Option<f64> = .None
     // The same for `made_rest`.
@@ -328,6 +328,15 @@ pub fn Roll.show(mut r: Roll, xs: [notes.Note], start: f64, offset: f64, dur: f6
     r.clamp()
     r.revision += 1
     true
+}
+
+/// After another list has come: scrolls to its notes that were not in `old` at their pitch, if none of them can be seen.
+pub fn Roll.show_new(mut r: Roll, old: [notes.Note]) {
+    let new = [n for n in r.list if !old.any({ x => x.start == n.start && x.pitch == n.pitch })]
+    if r.zoom <= 0.0 || new.is_empty() || new.any({ n => r.y_of(n.pitch) >= 0.0 && r.y_of(n.pitch) + PITCH_H <= r.grid_h() }) { return }
+    let (low, high) = reach(new)
+    r.top += (r.y_of(low) + r.y_of(high)) / 2.0 - (r.grid_h() - PITCH_H) / 2.0
+    r.clamp()
 }
 
 /// The next list to show is another one, so it is shown whole.
@@ -795,13 +804,14 @@ fn Roll.preview(mut r: Roll, move xs: Vec<(notes.Note, bool)>) -> bool {
 
 // Hands the shown list over if it differs from the one before.
 fn Roll.finish(mut r: Roll, before: Vec<notes.Note>) {
-    let stretched = std.mem.replace(mut r.stretched, .None)
+    let stretched = std.mem.replace(mut r.stretched, [])
     if r.list == before { return }
     if r.made_clip != r.clip && r.made.is_some() { r.made_rest = r.take_rest() }
     r.made = .Some(r.list.clone())
     r.made_clip = r.clip
-    if stretched is .Some(s) {
-        r.made_wheels = .Some(r.wheels_along(s))
+    if !stretched.is_empty() {
+        r.made_wheels = .Some(r.wheels_along(stretched))
+        let s = stretched[0]
         if !s.keep && s.factor > 0.0 { r.made_factor = .Some(s.factor) }
     }
 }
@@ -1028,7 +1038,7 @@ priv fn release_roll(mut r: Roll) {
     if d.moved {
         if d.clash {
             r.restore_rest()
-            r.stretched = .None
+            r.stretched = []
             r.list = d.list
             r.picked = d.picked
             r.notice = TAKEN
@@ -1054,7 +1064,7 @@ priv fn cancel_roll(mut r: Roll) {
     r.line = .None
     let .Some(d) = move held else { return }
     r.restore_rest()
-    r.stretched = .None
+    r.stretched = []
     r.list = d.list
     r.picked = d.picked
 }
@@ -1091,40 +1101,46 @@ priv fn show_quantise(mut r: Roll, percent: f64) {
         dropped += x.1
         if c.with_curves && x.0 > 0 && !c.wheels.is_empty() { c.wheels = moved_wheels(c.wheels, x.2) }
     } } }
+    let made: Vec<(u32, Vec<notes.Note>)> = if over.here { [(r.clip, r.list.clone())] } else { [] }
+    for k in over.beside { made.push((r.clips[k].id, r.clips[k].list.clone())) }
+    show_copies(mut r, made)
     r.notice = left_alone(over.frozen)
     r.quantising = .Some(Quantising { percent, changed, dropped, list, picked, wheels, frozen: over.frozen })
 }
 
-// Quantises the selected notes of the clip being edited, or all. How many it changes, and how many are left out.
+// Quantises the selected notes of the clip being edited, or all that show there and in its open linked copies. How many it changes, and how many are left out.
 priv fn quantise_list(mut r: Roll, percent: f64, all: bool) -> Option<(u64, u64, Vec<(f64, f64, f64)>)> {
     let step = r.unit(false)
     let (list, picked) = (r.list.clone(), r.picked.clone())
-    // The grid is the song's, and the list may begin between its lines.
-    let off = std.f64.rem_euclid(r.origin, step)
-    // A key switch would come too late if it went to the grid with the notes it is for.
-    let takes = [(all || picked[i]) && !r.is_switch(list[i].pitch) for i in 0..list.len()]
-    let mine = shifted([list[i] for i in 0..list.len() if takes[i]], off)
-    let moved = notes.quantise(mine, notes.Grid { step, strength: percent }) catch { notes.Invalid.BadNote | notes.Invalid.BadSetting | notes.Invalid.TooLarge => return .None }
-    let xs = Vec.with_capacity<(notes.Note, bool)>(list.len())
+    let parts = r.windows()
+    let starts = [n.start for n in list]
     let changed: u64 = 0
-    let ways: Vec<(f64, f64, f64)> = []
-    let k: u64 = 0
-    for i in 0..list.len() {
-        let n = list[i]
-        if takes[i] {
-            let at = moved[k].start - off + r.origin
-            k += 1
-            let old = n.start + r.origin
+    for k in 0..parts.len() {
+        let (from, to, origin) = parts[k]
+        // The grid is the song's, and the list may begin between its lines.
+        let off = std.f64.rem_euclid(origin, step)
+        // A key switch would come too late if it went to the grid with the notes it is for.
+        let takes = [i for i in 0..list.len() if (all || picked[i]) && !r.is_switch(list[i].pitch) && (window_with(parts, list[i].start) ?? if all { parts.len() } else { 0 }) == k]
+        let mine = shifted([list[i] for i in takes], off)
+        let moved = notes.quantise(mine, notes.Grid { step, strength: percent }) catch { notes.Invalid.BadNote | notes.Invalid.BadSetting | notes.Invalid.TooLarge => return .None }
+        for j in 0..takes.len() {
+            let at = moved[j].start - off + origin
+            let old = list[takes[j]].start + origin
             // A note must not leave the clip, where it would not be heard.
-            if old >= r.from && old < r.to {
-                if at >= r.to { at = r.before(r.to - notes.MIN_LENGTH, step) }
-                at = std.f64.max(r.from, at)
+            if old >= from && old < to {
+                if at >= to { at = r.before(to - notes.MIN_LENGTH, step) }
+                at = std.f64.max(from, at)
             }
             if std.f64.abs(at - old) > 0.000001 {
                 changed += 1
-                n.start = std.f64.max(0.0, at - r.origin)
+                starts[takes[j]] = std.f64.max(0.0, at - origin)
             }
         }
+    }
+    let xs = Vec.with_capacity<(notes.Note, bool)>(list.len())
+    let ways: Vec<(f64, f64, f64)> = []
+    for i in 0..list.len() {
+        let n = notes.Note { start: starts[i], ..list[i] }
         ways.push((list[i].start, n.start, n.length))
         xs.push((n, picked[i]))
     }
@@ -1138,7 +1154,7 @@ priv fn quantise_list(mut r: Roll, percent: f64, all: bool) -> Option<(u64, u64,
 priv fn drop_quantise(mut r: Roll) {
     let changing = std.mem.replace(mut r.changing, .None)
     if move changing is .Some(c) {
-        r.stretched = .None
+        r.stretched = []
         r.restore_rest()
         r.list = c.list
         r.picked = c.picked

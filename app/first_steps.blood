@@ -388,7 +388,7 @@ priv fn Model.key_after(m: Model, keys: str) -> str {
 priv fn Model.way_back(m: Model) -> (str, Vec<str>) {
     let lang = m.prefs.lang
     let (key, shown, label, menu, keys): (str, bool, str, str, str) = if m.launch.open {
-        ("back.launcher", m.shows_launch(), tr(lang, "bar.launcher"), "Clip launcher", "G")
+        ("back.launcher", m.bar_w() >= BAR_LAUNCH, tr(lang, "bar.launcher"), "Clip launcher", "G")
     } else { ("back.mixer", m.bar_w() >= BAR_MIXER, tr(lang, "bar.mixer"), "Mixer", "M") }
     let way: Vec<str> = if m.launch.open { [menu, group_label(lang, "Play and write"), tr(lang, "bar.project_menu")] } else { [menu, tr(lang, "bar.project_menu")] }
     if shown { (tour_words2(key, label, m.key_after(keys)), [label]) } else { (tour_words("back.menu"), way) }

@@ -2,15 +2,17 @@
 namespace app;
 
 /// Below these widths the bar leaves out, in turn: the program's name, the button for import, the one for export (both are
-/// in the project menu too), and "Saved" with the Follow button.
+/// in the project menu too), and "Saved" with the Follow button. Between `BAR_LAUNCH` and `BAR_ROOMY` "Saved" makes room for the
+/// launcher, and so does Follow while the bar has to say "Not saved".
 pub const BAR_FULL: f64 = 1405.0
 priv const BAR_IMPORT: f64 = 1335.0
 priv const BAR_EXPORT: f64 = 1180.0
 priv const BAR_EXTRAS: f64 = 1035.0
 /// Below this width the mixer is only in the project menu and on the M key.
 priv const BAR_MIXER: f64 = 1090.0
-/// Below this width the launcher is only in the project menu and on the G key, except on a tablet (see `Model.shows_launch`).
-priv const BAR_LAUNCH: f64 = 1240.0
+/// Below this width the launcher is only in the project menu and on the G key.
+priv const BAR_LAUNCH: f64 = 1180.0
+priv const BAR_ROOMY: f64 = 1240.0
 /// Below this width the preferences and playing by hand are only in the project menu.
 priv const BAR_PREFERENCES: f64 = 905.0
 /// Below this width Tap and the list of shortcuts are left out, and the position shows only bars.
@@ -28,16 +30,10 @@ priv const BAR_COMPANION_NAME: f64 = 1400.0
 /// The width that the bar has for all but the button for the companion, which matters more than what else fits.
 pub fn Model.bar_w(m: Model) -> f64 { m.w - companion_w(m) }
 
-/// Whether the bar has the button for the launcher. On a tablet, which has no G key, it takes the place of Follow and of the list of
-/// shortcuts: both are in Search.
-pub fn Model.shows_launch(m: Model) -> bool { m.bar_w() >= BAR_LAUNCH || m.folds_for_launch() }
-
-priv fn Model.folds_for_launch(m: Model) -> bool { m.fingers.on && m.bar_w() >= BAR_EXPORT && m.bar_w() < BAR_LAUNCH }
-
-priv fn Model.shows_follow(m: Model) -> bool { m.shows_extras() && !m.folds_for_launch() }
-
 // Export stays, so on a middling window the button for the companion takes this place instead.
-priv fn Model.shows_extras(m: Model) -> bool { m.bar_w() >= BAR_EXTRAS && (m.bar_w() >= BAR_EXPORT || m.w < BAR_EXPORT) }
+priv fn Model.shows_extras(m: Model) -> bool { m.bar_w() >= BAR_EXTRAS && (m.bar_w() >= BAR_ROOMY || m.w < BAR_EXPORT) }
+
+priv fn Model.shows_follow(m: Model) -> bool { m.shows_extras() || (m.bar_w() >= BAR_LAUNCH && m.host.save <= 1) }
 
 // The button for the companion and the gap beside it.
 priv fn companion_w(m: Model) -> f64 {
@@ -47,7 +43,7 @@ priv fn companion_w(m: Model) -> f64 {
 }
 
 /// Where that button begins. `.None` while the bar leaves it out.
-pub fn launch_x(m: Model) -> Option<f64> { if m.shows_launch() { .Some(m.w - if m.folds_for_launch() { 187.0 } else { 221.0 }) } else { .None } }
+pub fn launch_x(m: Model) -> Option<f64> { if m.bar_w() >= BAR_LAUNCH { .Some(m.w - 221.0) } else { .None } }
 
 priv fn mono(size: f32, face: u8) -> ui.Font { ui.Font.aligned(size, face, .Center) }
 
@@ -212,7 +208,7 @@ priv fn bar_tools(mut v: ui.View<Msg>, m: Model) {
         } }
         if m.bar_w() >= BAR_IMPORT { button(mut v, "import", tr(lang, "bar.import_audio"), .Plain, 85.0, 24.0, false, Msg.Import) }
         if m.w >= BAR_EXPORT { button(mut v, "export", tr(lang, "bar.export"), .Plain, 80.0, 24.0, false, Msg.Export) }
-        if m.shows_launch() {
+        if m.bar_w() >= BAR_LAUNCH {
             button(mut v, "launcher", tr(lang, "bar.launcher"), if m.launch.open { .On } else { .Plain }, LAUNCH_W, 24.0, false, Msg.Launcher { act: .Toggle })
             v.describe(if m.launch.open { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
         }
@@ -223,7 +219,7 @@ priv fn bar_tools(mut v: ui.View<Msg>, m: Model) {
             button(mut v, "mixer", tr(lang, "bar.mixer"), if m.mixer { .On } else { .Plain }, 45.0, 24.0, false, Msg.ToggleMixer)
             v.describe(if m.mixer { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
         }
-        if !m.tight() && !m.folds_for_launch() { button(mut v, "keys", "?", .Plain, 24.0, 24.0, false, Msg.Open { menu: .Keys }) }
+        if !m.tight() { button(mut v, "keys", "?", .Plain, 24.0, 24.0, false, Msg.Open { menu: .Keys }) }
         if m.bar_w() >= BAR_PREFERENCES {
             icon_button(mut v, "preferences", tr(lang, "bar.preferences"), .Gear, .Plain, 24.0, 24.0, false, Msg.Preferences { page: .Audio })
         }
@@ -242,7 +238,7 @@ priv fn name_w(mut v: ui.View<Msg>, m: Model) -> f64 {
 
 /// The width of the group on the right.
 pub fn tools_w(m: Model) -> f64 {
-    (if m.tight() || m.folds_for_launch() { 147.0 } else { 181.0 }) + if m.bar_w() >= BAR_IMPORT { 95.0 } else { 0.0 } + if m.w >= BAR_EXPORT { 90.0 } else { 0.0 } + if m.bar_w() >= BAR_MIXER { 55.0 } else { 0.0 } + if m.shows_launch() { 60.0 } else { 0.0 } + if m.bar_w() >= BAR_PREFERENCES { 74.0 } else { 0.0 }
+    (if m.tight() { 147.0 } else { 181.0 }) + if m.bar_w() >= BAR_IMPORT { 95.0 } else { 0.0 } + if m.w >= BAR_EXPORT { 90.0 } else { 0.0 } + if m.bar_w() >= BAR_MIXER { 55.0 } else { 0.0 } + if m.bar_w() >= BAR_LAUNCH { 60.0 } else { 0.0 } + if m.bar_w() >= BAR_PREFERENCES { 74.0 } else { 0.0 }
 }
 
 /// Where the button for the time signature begins.

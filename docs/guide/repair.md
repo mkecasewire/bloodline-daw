@@ -197,7 +197,8 @@ its own level, because the effect does not look ahead. Peaks come up too, so put
 
 A verse from today and a chorus from last week rarely match: the singer stood closer, the room was another, the level too.
 
-1. Select the clips to change. They must lie on one track.
+1. Select the clips to change. They must lie on one track. On tracks that are [edited together](arrangement.md), **Alt+click** a clip to
+   select it without the others. The new track is then edited together with them too.
 2. Right-click the clip that sounds right and choose **Sound like this one…** under **Takes**.
 3. Click **Play**. **B** changes between before and after, and **How much** goes from 0 to 100%.
 4. With several clips, the list shows how much the level of each changes. **Leave out** keeps one as it is and compares the others again.
@@ -225,7 +226,7 @@ clips that sing along on other tracks, up to eight. If the lead is cut into seve
 4. **Move at most** is how far a word may move. Make it smaller if a word goes to the wrong place, larger if a word is left behind.
 5. **Before** and **After** play the lead and the doubles together. Switch **Only these tracks** off to hear the rest of the song too.
 6. Press **Apply**. Each double gets a new recording in its clip, and one **Undo** brings the old ones back. Your recordings stay in the
-   project.
+   project. A piece of a split linked clip then changes on its own, and its other copies stay linked.
 
 The points of a level line move with their words. The pitch stays, and pauses are not stretched: a longer one gets silence in the middle, a shorter one loses some of it. A clip may begin
 or end a little earlier or later if there is room on its track.

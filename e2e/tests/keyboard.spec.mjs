@@ -109,6 +109,8 @@ test('a shortcut is changed with the keyboard and kept after a reload', async ({
 
   await page.reload()
   await expect(mixer).toBeAttached()
+  // The controls are there a moment before the page takes keys. Then it has the focus.
+  await expect(page.locator('#surface')).toBeFocused()
   await run(page, 'Preferences: Keyboard')
   await tabTo(page, 'Find a command or its keys')
   await page.keyboard.type('mixer or')
@@ -181,6 +183,8 @@ test('Tab goes round the page and back, and every control has a name', async ({ 
 test('a fade is drawn with the keyboard only', async ({ page }) => {
   await run(page, 'Load the demo song')
   await expect(page.getByRole('slider', { name: 'Bass volume' })).toBeAttached({ timeout: 30_000 })
+  // The page takes no edits until the demo is whole.
+  await expect(page.locator('#hold[open]')).toHaveCount(0)
   await keys(page, 'ArrowDown', 'ArrowDown', 'Home', 'a')
   await expect(focused(page)).toHaveAttribute('aria-label', /automation$/)
   await keys(page, 'n')
