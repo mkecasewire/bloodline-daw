@@ -78,6 +78,7 @@ import { SONG, createRecorder, findTakes, startTake } from './recorder.js'
 import { openRenders } from './render-store.js'
 import { createAppearance, editColours, SIZES, THEMES } from './appearance.js'
 import { holdsInstrument, loadSampled, openZip, readInstrument } from './sampled.js'
+import { pluginNames as pickerNames, pluginTags } from './plugin-tags.js'
 import { createPhrase } from './phrase.js'
 import { readScore } from './score.js'
 import { openSettings } from './settings.js'
@@ -1397,6 +1398,7 @@ try {
   }
   sendTrackViews()
   if (settings.get('carryLanes') === false) opened.exports.app_carry(opened.handle, 0)
+  usePluginTags(opened, settings.get('pluginTags'))
   // Controls are explained until somebody turns that off.
   opened.exports.app_explain(opened.handle, settings.get('explain') === false ? 0 : 1)
   const standIns = settings.get('standIns')
@@ -1851,6 +1853,7 @@ function perform(effect, argument) {
       settings.set('news', listNews(guide))
       return argument ? openGuide('new') : undefined
     case EFFECT.keepStandIns:
+      if (argument === 1) return settings.set('pluginTags', JSON.parse(new TextDecoder().decode(pull(ui.exports, Uint8Array, (ptr, length) => ui.exports.app_plugin_tags(ui.handle, ptr, length)))))
       return settings.set('standIns', JSON.parse(new TextDecoder().decode(pull(ui.exports, Uint8Array, (ptr, length) => ui.exports.app_stand_ins(ui.handle, ptr, length)))))
     case EFFECT.keepViews:
       return trackViews.keep(store.song(), JSON.parse(new TextDecoder().decode(pull(ui.exports, Uint8Array, (ptr, length) => ui.exports.app_track_views(ui.handle, ptr, length)))))
@@ -2190,6 +2193,11 @@ function onPluginEvent(message) {
   capture.onEvent(message)
 }
 
+function usePluginTags(opened, data) {
+  const tags = pluginTags(data)
+  return tags && lend(opened.exports, [new TextEncoder().encode(JSON.stringify(tags))], (ptr, length) => opened.exports.app_use_plugin_tags(opened.handle, ptr, length))
+}
+
 function useCompanion(companion, list = []) {
   const had = liveCompanion
   liveCompanion = companion
@@ -2200,7 +2208,7 @@ function useCompanion(companion, list = []) {
   if (companion) trouble('companion', '')
   if (companion?.folders) settle(sampleFolders.connected())
   else if (had && pluginTracks.sync()) trouble('companion', 'The Bloodline Companion app has stopped. Plugins go on when you start it again.')
-  const names = list.map(({ id, name, vendor, instrument }) => ({ id, name, vendor, instrument }))
+  const names = pickerNames(list)
   const json = new TextEncoder().encode(JSON.stringify(names))
   pluginNames = list.length ? json : new Uint8Array(0)
   lend(ui.exports, [json], (ptr, length) => ui.exports.app_plugin_names(ui.handle, ptr, length))
@@ -4892,7 +4900,7 @@ async function saveBackup(versions, progress, signal) {
       sounds: await mySounds.file(),
       templates,
       template: ownTemplates.file,
-      settings: { theme: settings.get('theme'), size: settings.get('size'), carryLanes: settings.get('carryLanes'), explain: settings.get('explain'), notesHeight: settings.get('notesHeight') },
+      settings: { pluginTags: settings.get('pluginTags'), theme: settings.get('theme'), size: settings.get('size'), carryLanes: settings.get('carryLanes'), explain: settings.get('explain'), notesHeight: settings.get('notesHeight') },
       progress: (done) => progress(done, songs.length, songs[done].name),
     })
   } catch (error) {
@@ -5001,6 +5009,7 @@ async function bringBack({ songs, templates, sounds, settings: values }, progres
   if (templates.length && !signal.aborted) problems.push(...await ownTemplates.bringAll(templates))
   if (sounds) mySounds.open(new File([sounds], 'Your own sounds'))
   if (values) {
+    if (usePluginTags(ui, values.pluginTags)) settings.set('pluginTags', values.pluginTags)
     if (THEMES.includes(values.theme)) appearance.useTheme(THEMES.indexOf(values.theme))
     if (SIZES.includes(values.size)) appearance.useSize(values.size)
     if ('carryLanes' in values) ui.exports.app_carry(ui.handle, values.carryLanes ? 1 : 0)

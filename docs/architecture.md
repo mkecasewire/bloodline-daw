@@ -1309,7 +1309,7 @@ app_language(h, code: u32) -> u32                                     gets or se
 app_companion(h, state: u32, plugins: u32, text: [u8]) -> bool  the companion app: 0 looking, 1 not found, 2 not paired, 3 shows a code, 4 ready, 5 scanning; text has failed files, one a line, or in state 3 why a code was refused
 app_live_sets(h, json: [u8]) -> bool             news of the list of Live sets; false and no change if it is damaged
 app_live_summary(xml: [u8], plugins: [u8], mut out: [u8]) -> u32    JSON of what a Live set holds, without opening it; writes only if `out` holds it
-app_plugin_names(h, json: [u8]) -> bool          the companion's plugins, a list of { id, name, vendor, instrument }
+app_plugin_names(h, json: [u8]) -> bool          the companion's plugins, a list of { id, name, vendor, instrument, version, kind, order }
 app_plugin_list(h, mut out: [u8]) -> u32         JSON of the plugins in use: { device, track (0 main), level, bus (a group, a return or main), key (the track it listens to), plugin, instrument, name, stamp, moves, end, sound, frozen (only cells need it, because its track plays a render) }, moves with { setting, points } in seconds and values by turns, track by track in chain order; the sound of a track goes only into those of a higher level
 app_plugin_input(h, device: u32, mut out: [f64]) -> u32     the engine plan of what goes into a plugin
 app_plugin_key_input(h, device: u32, mut out: [f64]) -> u32   the engine plan of the track that a plugin listens to, 0 if there is none
@@ -1322,6 +1322,8 @@ app_plugin_status(h, device: u32, status: u32) -> bool      0 no companion, 1 pr
 app_plugin_settings(h, device: u32, json: [u8]) -> bool     what automation can move: a list of { id, name, value }
 app_plugin_texts(h, device: u32, setting: u32, json: [u8]) -> bool    how the plugin writes 1,001 values of a setting, evenly from 0 to 1
 app_plugin_moved(h, device: u32, setting: u32) -> bool     the user turned this knob in the plugin's window
+app_plugin_tags(h, mut out: [u8]) -> u32         plugin favourites, tags, hidden and recent IDs as JSON
+app_use_plugin_tags(h, json: [u8]) -> bool       restore the plugin choices from the browser or a backup
 app_stand_ins(h, mut out: [u8]) -> u32           the remembered choices for missing plugins as JSON; writes only if `out` holds it
 app_use_stand_ins(h, json: [u8]) -> bool         take them again from the host's settings; false changes nothing
 app_plugin_writes(h) -> bool                      whether a knob turned in a plugin's window writes its lane now
@@ -1527,7 +1529,7 @@ renders the tracks that need it and makes the ZIP; `reaper/write.blood` writes t
 Recording effects: `8` close the device (0) or open it (1), `9` record from arg
 seconds, `85` use the input at this place in the list, `86` beats of the next count-in (sent before `9`), `87` measure the
 delay from playing a sound to recording it, `190` hear the inputs of `app_input_routes` through their tracks (1) or not (0, as at first and after
-`8`), `191` leave out the effects that look ahead (1) or not (0), `193` play the note held in the editor (key × 128 + velocity from 1 to 127) or end it (−1), `245` play a chord (the first key, plus 128 times the second, plus 128² times the third and so on), `236` play the notes of `app_sound_phrase` from their beginning (1) or stop them (0), `237` keep what `app_sound_marks` writes, `206` remember that the news were seen and open the guide at them (1) or not (0), `220` store what `app_stand_ins` writes, `211` get ready what armed tracks record of the song, as `app_input_routes` tells, `212` the take of
+`8`), `191` leave out the effects that look ahead (1) or not (0), `193` play the note held in the editor (key × 128 + velocity from 1 to 127) or end it (−1), `245` play a chord (the first key, plus 128 times the second, plus 128² times the third and so on), `236` play the notes of `app_sound_phrase` from their beginning (1) or stop them (0), `237` keep what `app_sound_marks` writes, `206` remember that the news were seen and open the guide at them (1) or not (0), `220` store what `app_stand_ins` (0) or `app_plugin_tags` (1) writes, `211` get ready what armed tracks record of the song, as `app_input_routes` tells, `212` the take of
 the next `9` leaves the song alone and begins with its first sound. `2` also ends a recording.
 
 Effect `154` launches cells: the host takes one request with `app_launch`, passes it to the engine and answers with
