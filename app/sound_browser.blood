@@ -122,7 +122,7 @@ priv fn listed_sound(of: SoundOf, name: str, kind: u32, group: u64) -> ListedSou
 }
 
 /// The project to store does not have a sound that is only being tried.
-pub fn Model.trying_sound(m: Model) -> bool { m.browse.open && m.browse.trying && m.song.in_gesture() }
+pub fn Model.trying_sound(m: Model) -> bool { m.browse.open && m.browse.trying && m.song.in_trial() }
 
 /// Comes before every message, as `end_groove`. Playing and the panel's own controls keep the sound that is tried, anything
 /// else finds the song as it was. True if that was all the message had to do.
@@ -137,20 +137,20 @@ pub fn Model.end_sounds(mut m: Model, msg: Msg) -> bool {
 
 // Another song or something of the host may have closed the panel or the gesture.
 fn Model.check_sounds(mut m: Model) {
-    if m.browse.open && (!(m.menu is .SoundBrowser) || (m.browse.trying && !m.song.in_gesture())) { m.close_sounds() }
+    if m.browse.open && (!(m.menu is .SoundBrowser) || (m.browse.trying && !m.song.in_trial())) { m.close_sounds() }
 }
 
-priv fn Model.close_sounds(mut m: Model) {
+fn Model.close_sounds(mut m: Model) {
     m.hush_phrase()
     if m.menu is .SoundBrowser { m.menu = .None }
     if m.browse.trying {
         // What is still on its way comes too late.
         m.own.goal = .None
-        if m.song.in_gesture() {
+        if m.song.in_trial() {
             m.song.cancel()
             m.dock = m.browse.before
-            m.check_dock()
         }
+        m.check_dock()
     }
     m.forget_tries()
 }
@@ -472,7 +472,7 @@ fn Model.try_sound(mut m: Model, at: u64) {
     m.browse.asking = false
     m.browse.macro_conflict = false
     m.show_sound()
-    if m.trying_sound() { m.song.restart() } else { m.song.begin() }
+    if m.trying_sound() { m.song.restart() } else { m.song.begin_trial() }
     m.browse.trying = true
     m.browse.picked = .Some(of)
     m.browse.delay = READY_S
@@ -547,7 +547,7 @@ priv fn Model.enter_sound(mut m: Model) {
     } else {
         // A track that nobody has named goes by its sound.
         if !m.browse.named && m.browse.rows.find_index({ r => r.of == of }) is .Some(i) { name_after(mut m, m.browse.dock.track, m.browse.rows[i].name.clone()) }
-        m.song.commit()
+        m.song.keep_trial()
         if m.browse.adds { m.show_new_track(m.browse.dock.track) }
     }
     m.check_dock()
