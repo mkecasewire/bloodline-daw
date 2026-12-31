@@ -8,7 +8,7 @@ as a new song.
 
 ## Send a mix for comments
 
-1. Click the song name and choose **Finish and share › A page to listen…**. The size is an estimate for the whole song.
+1. Click the song name and choose **Save and send › A page to listen…**. The size is an estimate for the whole song.
 2. For separate volume sliders, tick the group option. Each top-level group gets a slider. Tracks outside groups share one. The file grows with each group, and effects on Main or shared returns can sound different when the groups play separately.
 3. Choose **Save HTML**. Send the downloaded file yourself. It contains the audio as Opus or AAC. Anyone with the file can keep the audio, including the separate groups if you chose them.
 4. Ask listeners to open the file in their browser, press **Play**, then tap the wave or a named part to pause there. Enter a name and a comment, press **Add note**, then **Copy my notes**. Send the copied text back before closing the page. Listening needs no server.
@@ -19,10 +19,10 @@ Keep the replies. The checklist lasts until you close or reload Bloodline. Times
 ## Send tracks
 
 1. Click a track name on the right, or select clips on several tracks. Dragging a time range across several tracks works too. The file contains the **whole tracks**, even if you selected only a few bars.
-2. Click the project name and choose **Finish and share › Send tracks…**. For one track you can also open the arrow beside its name and choose **Export › Send as a file…**.
+2. Click the project name and choose **Save and send › Send tracks…**. For one track you can also open the arrow beside its name and choose **Export › Send as a file…**.
 3. Find the `.bloodtracks` download. Check for a missing audio warning before you share it. Send the file yourself.
 
-![In the project menu, choose Finish and share, then Send tracks at the bottom.](sharing.png)
+![In the project menu, choose Save and send, then Send tracks at the bottom.](sharing.png)
 
 The file carries clips, notes, effects, volume and recordings. A group brings its
 members. Select a return too if you want to include it. Effects on **Main** stay behind.

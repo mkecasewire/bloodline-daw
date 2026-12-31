@@ -18,6 +18,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .Songs => draw_songs(mut v, m)
         .Part { id, x } => part_menu(mut v, m, id, x)
         .Ruler { x } => ruler_menu(mut v, m, x)
+        .Lyrics { x } => draw_lyrics_menu(mut v, m, x)
         .Signature => panel(mut v, m, signature_x(mut v, m), BAR_H, 200.0, SIGNATURES_H + ITEM_H) { mut v =>
             signature_rows(mut v, m, 200.0, false)
             item(mut v, "changes", "Change within the song…", 200.0, false, Msg.Time { msg: .Open })
@@ -177,6 +178,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         }
         .OpenFile => question(mut v, m, "Replace this project with the file?", "This project is not saved, neither in this browser nor to a file.", "Open file", Msg.OpenFileNow)
         .Templates => draw_templates(mut v, m)
+        .OwnTemplate { view } => draw_own_view(mut v, m, view)
         .UseTemplate { which } => question(mut v, m, "Replace this project with the ${template_name(which)} template?", "This project is not saved in this browser and will be lost.", "Use template", Msg.Template { msg: .Make { which } })
     }
 }

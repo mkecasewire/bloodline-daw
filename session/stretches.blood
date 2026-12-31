@@ -3,7 +3,7 @@
 /// recording only the parts that clips play are stretched.
 namespace session
 
-/// Stretch a whole mix, as in songs saved before version 86.
+/// Stretch a whole mix, as in songs saved before version 89.
 pub const STRETCH_FULL: u32 = 0
 /// Keep the attacks of drums by splicing.
 pub const STRETCH_DRUMS: u32 = 1

@@ -14,6 +14,7 @@ const NAMES = [
   ['audio', AUDIO_NAME],
   ['video', /\.(mp4|m4v|mov|webm|mkv|avi|mpe?g|ogv|wmv|flv|mts|m2ts)$/i],
   ['midi', /\.(midi?|rmi)$/i],
+  ['lyrics', /\.(lrc|srt)$/i],
   ['score', /\.(musicxml|mxl)$/i],
   ['guitarpro', /\.gp[345x]?$/i],
   // Files of the older `.mod` are known by a mark inside, since cameras use the same name.

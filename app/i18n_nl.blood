@@ -114,6 +114,7 @@ priv fn nl_text(key: str) -> Option<str> {
         "menu.group.project" => .Some("Project")
         "menu.group.play_write" => .Some("Spelen en schrijven")
         "menu.group.import" => .Some("Importeren")
+        "menu.group.save_send" => .Some("Opslaan en versturen")
         "menu.group.finish_share" => .Some("Afronden en delen")
         "menu.group.edit" => .Some("Bewerken")
         "menu.group.sound" => .Some("Geluid")
