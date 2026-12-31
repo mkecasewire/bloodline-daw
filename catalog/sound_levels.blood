@@ -24,6 +24,7 @@ pub fn level_setting(kind: u32) -> Option<u32> {
         BLOODSYNTH => BLOODSYNTH_LEVEL
         SIX => SIX_LEVEL
         VECTOR => VECTOR_LEVEL
+        KICK => KICK_LEVEL
         STRINGS | GRANULAR => named_level(kind)?
         _ => return .None
     })
@@ -135,6 +136,10 @@ pub fn sound_trim(kind: u32, index: u32) -> f64 {
         // Six operators
         126 => in_list([
             3.2, 5.2, 5.2, 3.8, 2.8, 4.4, 3.5, 2.1,
+        ], index)
+        // Kick maker
+        127 => in_list([
+            -9.3, -9.8, -9.6, -0.4, -8.8, -10.0, -9.0, -8.4, -9.8, -9.8, -8.9, -9.7, 3.4, -9.0, -0.7, -9.8, -10.5, 0.8,
         ], index)
         // Four sounds
         128 => in_list([
