@@ -39,6 +39,17 @@ test('a set read in steps makes the same song as one read at once', { skip }, as
   assert(shares.length > 10 && shares.every((share, i) => share >= (shares[i - 1] ?? 0) && share < 1), 'the share that is done goes up')
 })
 
+test('a file that claims to be huge gets little memory, and the set is still read', { skip }, () => {
+  const app = open()
+  const before = app.x.memory.buffer.byteLength
+  for (let i = 0; i < 3; i++) assert(lend(app.x, [encode('Big')], (ptr, length) => app.x.app_live_begin(app.h, ptr, length, 2 ** 31)))
+  assert(app.x.memory.buffer.byteLength - before < 100e6)
+  assert(app.give('app_live_add', xml))
+  let share = 0
+  while (share >= 0 && share < 1) share = app.x.app_live_read(app.h)
+  assert.equal(share, 1)
+})
+
 test('Cancel in the middle leaves the song as it was changed meanwhile', { skip }, async () => {
   for (const at of [0.2, 0.7]) {
     const app = open()

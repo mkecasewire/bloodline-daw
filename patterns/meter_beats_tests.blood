@@ -1,0 +1,70 @@
+/// The written beats in 5/4, 6/8, 7/8 and 12/8.
+namespace patterns
+
+test "written beats fill whole bars, can be played by two hands and are all different" {
+    let known: Vec<str> = []
+    let names: Vec<str> = []
+    let counts = [0u32; 4]
+    for i in 0..IDEA_STYLES {
+        let .Some(g) = idea_style(i) else { assert false; return }
+        assert !names.contains(g.name)
+        names.push(g.name.clone())
+    }
+    for b in METER_BEATS {
+        let .Some(meter) = [(5u32, 4u32), (6, 8), (7, 8), (12, 8)].find_index({ x => x == (b.top, b.bottom) }) else { assert false; return }
+        counts[meter] += 1
+        let steps = (b.top * 16 / b.bottom).to_u64()
+        for version in [b.quiet.clone(), b.full.clone(), b.fill.clone()] {
+            let lanes = meter_lanes(version)
+            let long = lanes[0].1.len()
+            let own = version == b.fill
+            assert if own { long >= 6 && long <= steps } else { long == steps }
+            let hands = Vec.filled(long, 0u32)
+            let (used, text) = (Vec.filled(256, false), "${b.top}/${b.bottom}")
+            for (letter, lane) in lanes {
+                assert !used[letter.to_u64()] && lane.len() == long
+                used[letter.to_u64()] = true
+                for k in 0..long {
+                    assert "Xxo+~-".contains(lane[k..k + 1])
+                    if lane.byte(k) != '-' && meter_drum(letter).1 { hands[k] += 1 }
+                }
+                text = "$text ${letter}$lane"
+            }
+            assert hands.all({ n => n <= 2 })
+            // The bass goes with the kick, so there is one on the first beat.
+            assert own || meter_lane(version, 'K', steps).byte(0) != '-'
+            assert !known.contains(text)
+            known.push(text)
+        }
+    }
+    assert counts == [12, 13, 12, 13]
+}
+
+priv fn first_beat(density: u32) -> Vec<Note> {
+    idea_line(Settings { style: BEATS_FROM, bars: 5, density, complexity: 25, humanise: 0 }, 3, 0, 0, 0) ?? []
+}
+
+priv fn has(xs: [Note], pitch: i32, from: f64, to: f64) -> bool { xs.any({ n => n.pitch == pitch && n.start >= from && n.start < to }) }
+
+test "calm plays the quiet version of a written beat, and the fill comes at the end" {
+    let (calm, busy) = (first_beat(35), first_beat(65))
+    // The stick turns into the snare.
+    assert has(calm, 37, 0.0, 5.0) && !has(calm, 38, 0.0, 5.0) && has(busy, 38, 0.0, 5.0) && !has(busy, 37, 0.0, 5.0)
+    // Toms only in the last two beats of the fourth and the last bar, and a crash after the first of them.
+    for xs in [calm.clone(), busy.clone()] {
+        assert !has(xs, 41, 0.0, 18.0) && has(xs, 41, 18.0, 20.0) && !has(xs, 41, 20.0, 23.0) && has(xs, 41, 23.0, 25.0)
+    }
+    assert has(busy, 49, 20.0, 20.1) && !has(calm, 49, 0.0, 25.0)
+    // The backbeat lies three ticks behind.
+    assert has(busy, 38, 1.0 + 2.9 / 256.0, 1.0 + 3.1 / 256.0)
+}
+
+test "the styles in the meter of the song come first" {
+    let seven = idea_styles_for(7, 8)
+    // Twelve of these, and the one that was there before.
+    for i in 0..seven.len() { assert (idea_style(seven[i]) is .Some(g) && g.numerator == 7 && g.denominator == 8) == (i < 13) }
+    let all = seven.clone()
+    all.sort()
+    assert all == [i for i in 0..IDEA_STYLES]
+    assert idea_styles_for(4, 4)[0..4] == [0u32, 1, 2, 3][0..]
+}
