@@ -91,6 +91,7 @@ priv fn tell_track(mut out: Telling, a: session.Project, b: session.Project, x: 
     if x.group != y.group {
         out.push(if y.group == 0 { "$name is no longer in group “${name_of_track(a, x.group)}”." } else { "$name is now in group “${name_of_track(b, y.group)}”." })
     }
+    if x.locked != y.locked { out.push(if y.locked.is_some() { "$name is now locked." } else { "$name is no longer locked." }) }
     if x.colour != y.colour { out.push("$name has another colour.") }
     if x.gain != y.gain { out.push(was("The volume of $name", gain_text(x.gain), gain_text(y.gain))) }
     if x.pan != y.pan { out.push(was("The pan of $name", pan_text(x.pan), pan_text(y.pan))) }
@@ -245,6 +246,7 @@ priv fn clip_words(then: session.Session, now: session.Session, a: session.Clip,
     if a.name != b.name { out.push("name") }
     if a.colour != b.colour { out.push("colour") }
     if a.mute != b.mute { out.push(if b.mute ?? false { "now muted" } else { "no longer muted" }) }
+    if a.locked != b.locked { out.push(if b.locked.is_some() { "now locked" } else { "no longer locked" }) }
     if a.boxed != b.boxed { out.push("box") }
     out
 }

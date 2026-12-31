@@ -22,7 +22,7 @@ you move clips. **Insert silence here**, **Remove this time** and **Repeat this 
 ## Make a whole song from a few bars
 
 You have eight good bars and no song? Drag across them on all the tracks they use, or select their clips. Right-click and choose
-**Edit › Make a song from this…**. It takes 4 to 32 bars. In the [clip launcher](launcher.md), right-click a cell and choose
+**Stretch › Make a song from this…**. It takes 4 to 32 bars. In the [clip launcher](launcher.md), right-click a cell and choose
 **Use elsewhere › Make a song from this…** to use its whole row.
 
 1. Choose one of the six plans at the top, such as **Pop, 3 minutes** or **Short video, 30 s**. The length fits your tempo in whole

@@ -74,7 +74,7 @@ pub fn Session.order_parts(mut s: Session, order: [u64]) -> bool {
         s.p = move before
         return false
     }
-    finish(mut s, move before)
+    finish_moved(mut s, move before)
 }
 
 // Makes the song of these pieces of the old one. False, with the project half changed, if something does not fit.
