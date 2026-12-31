@@ -75,14 +75,14 @@ fn Model.detail_composer(m: Model) -> str { typed_or(m.export_ui.composer.value,
 fn Model.detail_isrc(m: Model) -> str { session.isrc_of(m.export_ui.isrc.value) ?? m.song.credits().isrc_code() }
 
 // What the files take from the credits, because the fields do not have it.
-priv fn Model.from_credits(m: Model) -> str {
+priv fn Model.from_credits(m: Model) -> Vec<str> {
     let e = m.export_ui
     let c = m.song.credits()
     let out: Vec<str> = []
-    if e.artist.value.trim().is_empty() && !c.artist.is_empty() { out.push("Artist: ${c.artist}") }
-    if e.composer.value.trim().is_empty() && !c.composer().is_empty() { out.push("Composer: ${c.composer()}") }
-    if session.isrc_of(e.isrc.value).is_none() && !m.export_isrc().is_empty() { out.push("ISRC: ${m.export_isrc()}") }
-    std.text.join(out, "  \u{00b7}  ")
+    if e.artist.value.trim().is_empty() && !c.artist.is_empty() { out.push("From Credits: Artist ${c.artist}") }
+    if e.composer.value.trim().is_empty() && !c.composer().is_empty() { out.push("From Credits: Composer ${c.composer()}") }
+    if session.isrc_of(e.isrc.value).is_none() && !m.export_isrc().is_empty() { out.push("From Credits: ISRC ${m.export_isrc()}") }
+    out
 }
 
 /// Fills the fields from the song. One without details begins with its name and the artist and album that are remembered.
@@ -222,7 +222,7 @@ pub fn draw_details(mut v: ui.View<Msg>, m: Model) {
     let lost = m.details_left_out()
     let has_words = !m.song.lyrics().is_empty()
     let credited = m.from_credits()
-    let h = 430.0 + if credited.is_empty() { 0.0 } else { 24.0 } + if speech { 68.0 } else { 0.0 } + if has_words { 34.0 } else { 0.0 } + 22.0 * lost.len().to_f64()
+    let h = 430.0 + 22.0 * credited.len().to_f64() + if speech { 68.0 } else { 0.0 } + if has_words { 34.0 } else { 0.0 } + 22.0 * lost.len().to_f64()
     panel(mut v, m, (m.w - EXPORT_W) / 2.0, std.f64.max(40.0, (m.h - h) / 2.0), EXPORT_W, h) { mut v =>
         let pad = ui.Insets { left: 16.0, top: 14.0, right: 16.0, bottom: 14.0 }
         v.stack("dialog", ui.Box { w: .Fill, h: .Fill }) { mut v =>
@@ -279,8 +279,8 @@ pub fn draw_details(mut v: ui.View<Msg>, m: Model) {
                     export_toggle(mut v, "on", "Words in the file", e.words, false, 126.0, Msg.ExportAct { act: .Words { on: !e.words } })
                 }
             }
-            if !credited.is_empty() { v.text_box("credits", "From Credits  \u{00b7}  $credited", .Fill, px(16.0), label_style) }
-            for i in 0..lost.len() { v.col_ix(i, ui.Box { h: px(14.0) }) { mut v => line(mut v, "lost", lost[i], 11.0, 0, TEXT) } }
+            for i in 0..credited.len() { v.col_ix(i, ui.Box { h: px(14.0) }) { mut v => line(mut v, "credited", credited[i], 11.0, 0, DIM_TEXT) } }
+            for i in 0..lost.len() { v.col_ix(credited.len() + i, ui.Box { h: px(14.0) }) { mut v => line(mut v, "lost", lost[i], 11.0, 0, TEXT) } }
             v.space()
             let wrong = [detail_hint(x) for x in [ExportDetail.Number, .Year, .Language, .Key, .Isrc, .Episode] if detail_wrong(e, x)]
             v.row("buttons", ui.Box { h: px(26.0), gap: 8.0, align: .Center }) { mut v =>
