@@ -89,3 +89,16 @@ test "racks that do not fit come in as before, and the list says why" {
     let nested = split_set(several([one.clone(), plain_xml(several([one.clone(), one.clone()]))]), "")
     assert told(nested.changed, "another rack with several chains in it") && told(nested.changed, "became a Split") && nested.tracks[1].strip.devices[0].kept
 }
+
+test "a rack inside one chain leaves room for effects after the wrapper" {
+    let reverb = device_xml("Reverb", [], "")
+    let eight = std.text.join([reverb.clone() for _ in 0..8], "")
+    let seven = std.text.join([reverb.clone() for _ in 0..7], "")
+    let wrapper = several([plain_xml(several([plain_xml(eight), plain_xml(seven)]))])
+    let exact = split_set(wrapper, "")
+    assert told(exact.changed, "became a Split") && live_devices_of(exact, []).effects.len() == session.MAX_EFFECTS
+
+    let full = split_set("$wrapper${device_xml("Limiter", [], "")}", "")
+    assert told(full.changed, "more than 16 effects in a row") && full.groups.len() == 1
+    assert chain_rows(live_devices(full, full.groups[0], [], [])) == [(catalog.LIMITER, 0u32)]
+}
