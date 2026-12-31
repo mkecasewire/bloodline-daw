@@ -2743,6 +2743,8 @@ Host requests: 213 finds the outputs, which may ask the user, and 214 ends all n
 - `knob_row` puts knobs side by side, `knob` draws one. The thick arc is the value as set, the thin one what automation or a motion makes of it.
 - `envelope_box` takes the places of up to four settings. Its corners come from `envelope_line` and its shape from `envelope_height`: a straight
   attack, then falls that are fast at first. Only Granular falls evenly, as its engine does.
+- `app/side_envelopes.blood` puts it beside the columns of an instrument without a panel of its own, on every page. Such an instrument needs a line
+  in `side_envelope`; its times then leave the columns.
 - `filter_box` shows a filter and needs a knob or slider for each of its settings beside it.
 - `wave_box` is a picture of numbers. `choice_row` has two to six choices, with words or a small wave for each.
 - `app/synth_view.blood` is the panel of the Synth. It puts the sections on two lines in a tall panel, and its waves repeat the formulas of

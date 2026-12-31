@@ -262,6 +262,7 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Preferences: Keyboard", msg: .Preferences { page: .Keyboard } },
         Command { name: "Preferences: Files", msg: .Preferences { page: .Files } },
         Command { name: "Preferences: Plugins", msg: .Preferences { page: .Plugins } },
+        Command { name: "My sounds…", msg: .MySound { msg: .ShowAll } },
         Command { name: "Missing plugins…", msg: .Plugin { msg: .Stand { msg: .List } } },
         Command { name: "Preferences: Controllers", msg: .Preferences { page: .Controllers } },
         Command { name: "Knobs of a controller follow the open panel…", msg: .Controllers { msg: .Knobs { msg: .Learn } } },

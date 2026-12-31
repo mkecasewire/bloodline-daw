@@ -323,6 +323,7 @@ pub fn all_text_keys() -> Vec<str> { [
     "menu.group.project"
     "menu.group.play_write"
     "menu.group.import"
+    "menu.group.other_programs"
     "menu.group.finish_share"
     "menu.group.edit"
     "menu.group.sound"
@@ -456,6 +457,7 @@ priv fn en_text(key: str) -> Option<str> {
         "menu.group.project" => .Some("Project")
         "menu.group.play_write" => .Some("Play and write")
         "menu.group.import" => .Some("Import")
+        "menu.group.other_programs" => .Some("Other programs")
         "menu.group.finish_share" => .Some("Finish and share")
         "menu.group.edit" => .Some("Edit")
         "menu.group.sound" => .Some("Sound")
@@ -592,6 +594,7 @@ priv fn de_text(key: str) -> Option<str> {
         "menu.group.project" => .Some("Projekt")
         "menu.group.play_write" => .Some("Spielen und schreiben")
         "menu.group.import" => .Some("Importieren")
+        "menu.group.other_programs" => .Some("Andere Programme")
         "menu.group.finish_share" => .Some("Fertigstellen und teilen")
         "menu.group.edit" => .Some("Bearbeiten")
         "menu.group.sound" => .Some("Klang")
@@ -728,6 +731,7 @@ priv fn es_text(key: str) -> Option<str> {
         "menu.group.project" => .Some("Proyecto")
         "menu.group.play_write" => .Some("Tocar y escribir")
         "menu.group.import" => .Some("Importar")
+        "menu.group.other_programs" => .Some("Otros programas")
         "menu.group.finish_share" => .Some("Terminar y compartir")
         "menu.group.edit" => .Some("Editar")
         "menu.group.sound" => .Some("Sonido")

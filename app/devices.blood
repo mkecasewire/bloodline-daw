@@ -843,6 +843,7 @@ priv fn draw_fields(mut v: ui.View<Msg>, m: Model, d: Dock, stored: session.Devi
         if x.kind == catalog.NOTE_PATTERN { draw_note_pattern(mut v, m, d, x) }
         if x.kind == catalog.DUCKER { draw_ducking(mut v, m, x) } else if has_drawing(x.kind) { draw_transfer(mut v, m, x) }
         if has_drawing(x.kind) { v.space() }
+        draw_side_envelope(mut v, m, x)
         draw_moving_meter(mut v, m, x)
     }
 }
@@ -881,8 +882,7 @@ pub fn key_menu(mut v: ui.View<Msg>, m: Model) {
     for id in m.song.key_choices(d.device) { if m.song.track(id) is .Some(t) { names.push((id, t.name.clone())) } }
     let rows = std.num.min(names.len(), std.f64.floor((m.h - 20.0) / ITEM_H).to_u64())
     let columns = rows_of(names.len(), rows)
-    // The button for its own sounds stands to the right of a plugin's track.
-    let left = m.w - 12.0 - FOLLOW_W - if key == 0 { 0.0 } else { 8.0 + 2.0 * FOLLOW_PLACE_W } - if x.kind == session.PLUGIN { 136.0 } else { 0.0 }
+    let left = m.w - 12.0 - FOLLOW_W - if key == 0 { 0.0 } else { 8.0 + 2.0 * FOLLOW_PLACE_W }
     panel(mut v, m, left, m.dock_top() + 1.0 + TABS_H + 30.0, FOLLOW_W * columns.to_f64(), rows.to_f64() * ITEM_H) { mut v =>
         v.row("columns", ui.Box { h: .Fill }) { mut v =>
             for c in 0..columns { v.col_ix(c, ui.Box { w: px(FOLLOW_W) }) { mut v =>
@@ -976,7 +976,7 @@ fn Model.columns(m: Model, x: session.Device) -> (u64, f64) {
     let columns = m.column_count(x)
     // A drawing beside the settings and the meter keep their places before the settings get wide.
     let meter = m.moving_meter_w()
-    let taken = meter + if meter > 0.0 && m.drawing_beside_meter(x) { METER_DRAWING_W } else { 0.0 }
+    let taken = meter + side_envelope_w(x.kind) + if meter > 0.0 && m.drawing_beside_meter(x) { METER_DRAWING_W } else { 0.0 }
     let w = (m.w - FILES_W - 24.0 - taken + CELL_GAP) / columns.to_f64() - CELL_GAP
     (columns, std.f64.clamp(std.f64.floor(w), 60.0, CELL_W))
 }
@@ -988,7 +988,7 @@ fn Model.column_count(m: Model, x: session.Device) -> u64 {
         else if x.kind == catalog.RESONATORS { RESON_COLUMNS }
         else if x.kind == catalog.STEP_FX { step_columns(m) }
         else if x.kind == catalog.HARDWARE || x.kind == catalog.DISTORTION || x.kind == catalog.NOTE_RHYTHM { 5 }
-        else if catalog.is_instrument(x.kind) { instrument_columns(m) }
+        else if catalog.is_instrument(x.kind) { instrument_columns(m, x.kind) }
         else if x.kind == catalog.NOTE_SCALE { if x.params[catalog.SCALE_SCALE.to_u64()] == catalog.SCALE_OWN.to_f64() { rows_of(17, rows) } else { rows_of(6, rows) } }
         else if x.kind == catalog.LIVE_TUNE { rows_of(tune_settings(x).len(), rows) }
         else { std.num.max(1, rows_of(x.params.len(), rows)) }
@@ -1150,12 +1150,12 @@ pub fn Model.choices(m: Model, index: u32) -> f64 {
     if m.setting(d.device, index) is .Some((p, _)) { p.max - p.min + 1.0 } else { 0.0 }
 }
 
-/// How many of them stand below each other in the menu, which gets another column where the window ends. The rooms
-/// always have two.
+/// How many of them stand below each other in the menu, which gets another column where the window ends.
 pub fn Model.choice_rows(m: Model, index: u32) -> u64 {
     let count = std.num.max(1, m.choices(index).to_u64())
+    // The named responses of Room run down two columns.
     let room = m.dock is .Some(d) && m.song.device(d.device) is .Some(x) && x.kind == catalog.ROOM && index == catalog.ROOM_SOURCE
-    std.num.clamp(std.f64.floor((m.h - 20.0) / ITEM_H).to_u64(), 1, if room { (count + 1) / 2 } else { count })
+    std.num.clamp(std.f64.floor((m.h - 20.0) / ITEM_H).to_u64(), 1, if room { rows_of(count, 2) } else { count })
 }
 
 /// The width and height of that menu.

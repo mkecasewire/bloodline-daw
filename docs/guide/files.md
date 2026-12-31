@@ -176,7 +176,7 @@ status line count them. A file can be up to 32 MB, and 20,000 bars with its repe
 
 ## Import from Guitar Pro
 
-Choose **Import › Import Guitar Pro…** or drop a `.gp3`, `.gp4`, `.gp5` or `.gp` file on the arrangement. Each track with
+Choose **Other programs › Import Guitar Pro…** or drop a `.gp3`, `.gp4`, `.gp5` or `.gp` file on the arrangement. Each track with
 notes gets its own track, with the nearest of our instruments. Drums play the drum machine. Repeats with their endings are
 written out, tempo and time signature come along as from a MIDI file, and section names become named parts of the song.
 
@@ -196,7 +196,7 @@ Session View, note clips, automation, your VST3 plugins and the closest effects 
 
 Import makes a new song. The one you have open stays in **Project › Songs…** in the project menu.
 
-1. Open the project menu and choose **Import › Import REAPER project…**. Select one `.rpp`
+1. Open the project menu and choose **Other programs › Import REAPER project…**. Select one `.rpp`
    file, optionally with its recordings, or a ZIP containing the project. You can also
    drop the project and audio together or drop the folder that holds them.
 2. Check the list of recordings and import notes. Use **Add recordings** or
@@ -228,7 +228,7 @@ choose the project and then its audio folder.
 
 ## Import an Audacity project
 
-Choose **Import › Import Audacity project…** in the project menu, or drop the project on the window. Import makes a new song. The one
+Choose **Other programs › Import Audacity project…** in the project menu, or drop the project on the window. Import makes a new song. The one
 you have open stays in **Songs…**.
 
 - **Audacity 3 and 4:** choose the `.aup3` or `.aup4` file. It holds everything. Close it in Audacity first.
@@ -247,7 +247,7 @@ memory of the browser.
 
 ## Import an LMMS project
 
-Choose **Import › Import LMMS project…** in the project menu and select one `.mmp` or `.mmpz` file, or drop it on the window.
+Choose **Other programs › Import LMMS project…** in the project menu and select one `.mmp` or `.mmpz` file, or drop it on the window.
 You can bring its recordings along: select or drop them with the project, drop the folder that holds them, or a ZIP of it.
 
 1. The preview lists the recordings that the project names, and what changes or stays behind. LMMS often names a file only by its
@@ -280,7 +280,7 @@ its length, channels, samples and what cannot come along. Choose **Import** to o
 
 ## Import a DAWproject
 
-Choose **Import › Import DAWproject…** in the project menu, or drop a `.dawproject` file (or a folder containing one) on the window. Bloodline opens a preview showing the tracks, clips, length, markers, audio status, and anything left out. Choose **Import** to open it as a new song.
+Choose **Other programs › Import DAWproject…** in the project menu, or drop a `.dawproject` file (or a folder containing one) on the window. Bloodline opens a preview showing the tracks, clips, length, markers, audio status, and anything left out. Choose **Import** to open it as a new song.
 
 The mix comes along too:
 

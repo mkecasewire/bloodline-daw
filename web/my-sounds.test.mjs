@@ -62,6 +62,7 @@ function page(recordings = new Map()) {
   let fresh = []
   let jobs = Promise.resolve()
   at.list = () => list
+  at.jobs = () => jobs
   at.change = (next, pairs = []) => {
     list = next
     fresh = pairs
@@ -283,4 +284,21 @@ test('a sound of an open file is played at the rate of the output, and one that 
   const id = at.sounds.playing()
   assert.equal(at.sounds.sample(id).channels.length, 2)
   assert.deepEqual([at.sounds.onPreview(5, false), at.sounds.onPreview(id, false), at.messages, at.sounds.playing()], [false, true, ['ended'], 0])
+})
+
+test('a large plugin preset comes back from the backup file with its class and settings', async () => {
+  fakeDisk()
+  const at = page()
+  await at.sounds.start()
+  const plugin = { id: 'AB13', name: 'Keys', state: 'QUJD'.repeat(256 * 1024) }
+  at.change({ version: 1, sounds: [{ id: 23, name: 'Soft keys', chain: false, devices: [{ plugin, samples: [] }] }], samples: [] })
+  await at.sounds.keep()
+  const file = await at.sounds.file()
+  fakeDisk()
+  const other = page()
+  await other.sounds.start()
+  other.sounds.open(Object.assign(file, { name: 'Keys.bloodsounds' }))
+  await other.jobs()
+  await other.add(1)
+  assert.deepEqual(other.sounds.preset(0), plugin)
 })
