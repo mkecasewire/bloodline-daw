@@ -20,13 +20,13 @@ computer's default output. It goes back when the device returns.” Until then y
 
 At the bottom left, about the song, when you press **Play**:
 
-- The song is empty. Add a clip to hear something.
+- The song is empty. Add a [clip](words.md#clip) to hear something.
 - Nothing plays after this place. Click the ruler above a clip, then press Play.
-- The loop has no clips in it. Move it over a clip, or press Ctrl+L to turn it off.
-- The tracks that play from here are on the silent side of the crossfader. Move it in the mixer to hear them.
-- The tracks that play from here are muted. Click a highlighted M to hear one.
+- The [loop](words.md#loop) has no clips in it. Move it over a clip, or press Ctrl+L to turn it off.
+- The [tracks](words.md#track) that play from here are on the silent side of the crossfader. Move it in the [mixer](words.md#mixer) to hear them.
+- The tracks that play from here are [muted](words.md#mute). Click a highlighted M to hear one.
 - The clips that play from here are muted. Select them and press Alt+M to hear them.
-- Only soloed tracks are heard, and none of them plays from here. Click Clear solo above the tracks.
+- Only [soloed](words.md#solo) tracks are heard, and none of them plays from here. Click Clear solo above the tracks.
 - The Main slider is at Off. Raise it to hear the song.
 
 If you export and it says "All clips are muted, so there is nothing to export. Select them and press Alt+M to hear them.", do that
@@ -47,7 +47,7 @@ While the line crosses a clip, check the pairs of vertical meters on the right.
 | Track meters move but **Main** stays dark | Raise the **Main** slider from **Off**. Check the level of any group the track plays through. |
 | A track says **Muted** | Click its highlighted **M**. Soloing a muted track leaves it muted. |
 | A track says **Silent** | Click **Clear solo** above the tracks. Check the **M** button on the group too. |
-| Just one clip is quiet | Click its name strip. If **Gain** reads **Off**, enter `0` and press **Enter**. |
+| Just one clip is quiet | Click its name strip. If [**Gain**](words.md#gain) reads **Off**, enter `0` and press **Enter**. |
 | A note clip is quiet | Check the track's [instrument](instruments.md). For drums, use notes from C2 to D♯3. |
 
 ## When the sound breaks up
@@ -59,7 +59,7 @@ and keep the page in view while recording.
 
 If it breaks up in many places, the computer may have too much to do.
 Press **Play**, then choose **Finish and share** › [What is heavy?](app) in the project menu.
-You can also click the message about fewer voices or effects being turned off.
+You can also click the message about fewer voices or [effects](words.md#effect) being turned off.
 
 - **Engine** shows how much of the last second went into making sound. At 100% the engine used all the time it had.
 - **Gaps** counts the times the browser ran out of sound since Play, if the browser reports them. The last three
@@ -69,8 +69,8 @@ You can also click the message about fewer voices or effects being turned off.
   effect with your settings. The panel shows the total time for a block of 128 frames and each effect’s share of that
   time. **Tracks** adds the shares for each track. A group shows only its own effects.
 - You see **estimated shares** until the comparison finishes, or if the browser cannot run it. The live **Engine** reading
-  includes other work too. The comparison leaves out frozen tracks, instruments, plugins and effects on notes. What
-  each effect costs during the song can change with the sound, sidechains, automation and automatic overload protection.
+  includes other work too. The comparison leaves out [frozen](words.md#freeze) tracks, instruments, [plugins](words.md#plugin) and effects on notes. What
+  each effect costs during the song can change with the sound, [sidechains](words.md#sidechain), [automation](words.md#automation) and automatic overload protection.
 
 **Freeze** plays a recording of the track. **Turn off** keeps the effect settings. For a Clipper at 8x, **Use 4x**
 asks for less oversampling. These changes also affect the export. **Undo** reverses the last change to the song.
@@ -91,7 +91,7 @@ chosen in your computer's sound settings.
 
 ## A recording is missing
 
-A waveform can still be visible when the recording is missing. If you have a
+A [waveform](words.md#waveform) can still be visible when the recording is missing. If you have a
 [project copy](storage.md) with the audio, save your current work before opening it.
 Otherwise, [import](files.md) the original recording again and rebuild the affected
 clips. Check the result before exporting.

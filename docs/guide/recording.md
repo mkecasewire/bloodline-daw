@@ -3,18 +3,18 @@
 [First song and guide index](README.md) · [Play an instrument](playing.md) · [Time and tempo](time.md) · [Sound problems](sound.md)
 
 Play over your song and keep what you played: sound from microphones or line inputs on audio
-tracks, notes on an instrument track, or both at once. Several audio tracks can record together,
+[tracks](words.md#track), notes on an instrument track, or both at once. Several audio tracks can record together,
 each from its own input.
 
 ## Choose the inputs
 
 1. Click **Audio track** under the tracks on the right, or use an existing track.
-   Click **R** on the track or on its mixer strip to arm it. Allow microphone access when the browser asks.
+   Click **R** on the track or on its [mixer](words.md#mixer) strip to arm it. Allow microphone access when the browser asks.
 2. Click the device name at the bottom left to choose a microphone or an interface. Above it you
    see how many inputs the browser offers.
 3. To record several things at once, hold **Ctrl** (**Cmd** on a Mac) and click **R** on each further track.
    Each new one takes the next free input. To change it, click **Input 1** beside the track's name. Choose a single input for a microphone or a guitar, and a pair such
-   as **Inputs 1 + 2** for something in stereo.
+   as **Inputs 1 + 2** for something in [stereo](words.md#stereo).
 4. Play the loudest part and watch the meter of each track. If one says **Too loud**, turn down that
    input on your device. The track volume changes playback, not the recording.
 
@@ -33,8 +33,8 @@ With several tracks armed, select the one to check. Put on headphones and click 
 Stay quiet for four seconds while three soft sounds check for leaks. When the message changes,
 sing or play as loudly as you will during the take.
 
-Read the advice and try again after changing the input or its gain. If only one side of a pair has sound,
-record that side in mono. For a voice with a low hum, try **Cut below 80 Hz on the armed track**.
+Read the advice and try again after changing the input or its [gain](words.md#gain). If only one side of a pair has sound,
+record that side in [mono](words.md#mono). For a voice with a low hum, try **Cut below 80 Hz on the armed track**.
 It adds an equaliser that you can undo. It leaves the recording itself alone.
 
 **Listen once** plays the check back. The check stays on this computer and is discarded after playback,
@@ -58,18 +58,18 @@ recording does not start and a message says which one.
 ## Record sound
 
 1. Click the numbered ruler where the take should start. Check the position after
-   **Ready to record at**. Choose a **Count-in**: **Off**, **1 bar** or **2 bars**. With **Off**, recording and
+   **Ready to record at**. Choose a [**Count-in**](words.md#count-in): **Off**, **1 bar** or **2 bars**. With **Off**, recording and
    song start as soon as you click.
 2. Click **Start recording** or the round **Record** button at the top. Listen for
-   the count, even if the metronome is off. Press **Esc** during the count to cancel.
+   the count, even if the [metronome](words.md#metronome) is off. Press **Esc** during the count to cancel.
 3. Play when the count ends. Keep this tab in view. Press **Space** or click
-   **Stop recording** to finish. Wait for the new clips to appear, one on each armed track and with its name.
+   **Stop recording** to finish. Wait for the new [clips](words.md#clip) to appear, one on each armed track and with its name.
 4. Click each **R** again to release the input. **Close panel** only hides the controls. To see them again, press
    **Ctrl+K** and choose **Show the recording panel**.
 
-With the loop off, or the start marker behind it, the song plays straight on. Existing clips
+With the [loop](words.md#loop) off, or the start marker behind it, the song plays straight on. Existing clips
 on the armed tracks stay quiet. The new clips replace the part they cover, and all begin at the same
-moment. **Undo** restores the previous arrangement in one step.
+moment. **Undo** restores the previous [arrangement](words.md#arrangement) in one step.
 
 Long takes with many inputs need memory: eight inputs for ten minutes take about 2 GB while you record and
 finish. In the browser's storage they take 1 GB, and twice that for a moment while the song is saved.
@@ -77,7 +77,7 @@ finish. In the browser's storage they take 1 GB, and twice that for a moment whi
 If the computer was too busy and sound is missing, the clip is marked red at each gap. Right-click it and choose
 **Takes › Next gap in the recording** to go from one to the next, and listen there. [Go to the previous gap in the recordings](app)
 goes back. Close other busy tabs or apps and record another take if it can be heard. The marks stay in this browser. They are
-not in a saved song file, and recordings into the launcher and those that come back after a crash have none.
+not in a saved song file, and recordings into the [launcher](words.md#launcher) and those that come back after a crash have none.
 
 If the browser crashes or the page is reloaded while you record sound, the recording comes
 back when you open Bloodline again, each input on a new track. The last few seconds can be missing.
@@ -96,7 +96,7 @@ stays silent meanwhile.
 Each piece begins half a second before its sound, so nothing is cut off. A click or a knock alone starts nothing. Play as many pieces
 as you like, then press **Space** or **Stop**.
 
-- **Clips one after the other** puts each piece on the armed tracks at the next bar line, from the start marker on. As with every
+- **Clips one after the other** puts each piece on the armed tracks at the next [bar](words.md#bar) line, from the start marker on. As with every
   recording, they take the place of what is there.
 - **Takes of one place** makes takes of all pieces when you stop. The last one plays.
 - You can move the mark while it waits. If it never ends, the room is louder than the mark: drag it to the right.
@@ -105,7 +105,7 @@ as you like, then press **Space** or **Stop**.
 
 ## Record the song itself
 
-A track can record what the song plays, for example to keep a wild turn at the knobs or to make a new sample from it.
+A track can record what the song plays, for example to keep a wild turn at the knobs or to make a new [sample](words.md#sample) from it.
 
 1. Press **R** on an audio track. In the Recording panel click its input, for example **Input 1**.
 2. Under **From the song** choose **Main**, a group, a return or another track. No microphone is needed for it. If your browser asked for
@@ -113,7 +113,7 @@ A track can record what the song plays, for example to keep a wild turn at the k
 3. Record as usual. Everything you hear of that source is in it: instruments you play, clips you launch and knobs you turn.
 
 - The recording lies exactly where you heard it, and sounds the same as the original.
-- Click the input again to choose **Before volume** or **After volume**. After volume, a muted track is silent.
+- Click the input again to choose **Before volume** or **After volume**. After volume, a [muted](words.md#mute) track is silent.
 - The track that records is silent meanwhile, so nothing goes round. The metronome is not recorded.
 - To hear the recording alone afterwards, mute what it was made from. Otherwise you hear both.
 
@@ -162,9 +162,9 @@ Pick the best part of each take and let them play as one.
 1. After the recording, click **Show 5 takes** in the Recording panel. With the panel closed, select the clip and click **Take 5 of 5**
    at the bottom left, or right-click it and choose **Takes › Show takes**.
    Each take gets a lane below the track. What plays is bright, the rest is pale.
-2. Drag over a part of a lane. This take now plays there. Bloodline cuts the clip and adds a short crossfade, so
+2. Drag over a part of a lane. This take now plays there. Bloodline cuts the clip and adds a short [crossfade](words.md#crossfade), so
    that you hear no click.
-3. Drag the edge between two parts to move it, best in a lane that plays beside it. Hold **Alt** to ignore the grid.
+3. Drag the edge between two parts to move it, best in a lane that plays beside it. Hold **Alt** to ignore the [grid](words.md#grid).
 4. Click a part to select it and press **Ctrl+Up** or **Ctrl+Down** to go through its takes. Double-click a lane to play its
    take in the whole part.
 
@@ -185,7 +185,7 @@ After eight rounds nobody remembers which take had the good second verse. Mark i
 - Marks belong to the sound. They stay in their place when you split or move the clip, and are saved with the song.
 
 Then choose **Takes › Use the best** in the clip's right-click menu. The good places play, the bad ones give way to another take, and
-the rest stays as it is. Each new cut goes to the quietest place within a beat. One **Undo** takes it all back, and you can still change
+the rest stays as it is. Each new cut goes to the quietest place within a [beat](words.md#beat). One **Undo** takes it all back, and you can still change
 every part by hand.
 
 ## Name, sort, hide and delete takes
@@ -217,18 +217,18 @@ clips. The recording stays in the project, so you can still pull out their edges
 
 ## Hear yourself while you play
 
-Click **Hear yourself** in the Recording panel to hear every armed track's input through the effects, level and pan of that track.
+Click **Hear yourself** in the Recording panel to hear every armed track's input through the [effects](words.md#effect), level and [pan](words.md#pan) of that track.
 
 - **Use headphones.** Through speakers, a microphone hears itself and howls. That is why this is off until you
-  switch it on, and off again whenever an input is opened. If your audio interface already plays the input to you,
+  switch it on, and off again whenever an input is opened. If your [audio interface](words.md#audio-interface) already plays the input to you,
   turn that off or leave this off, or you hear yourself twice.
 - The recording stays without effects, so you can change them later.
 - The panel shows how late you hear yourself. It is the browser's estimate until you use **Measure delay**.
-- Some effects, such as **Pitch and harmony** or **Noise remover**, add a delay that you can feel, wherever in the song they are. The
+- Some effects, such as **Pitch and harmony** or **Noise remover**, add a [delay](words.md#latency) that you can feel, wherever in the song they are. The
   panel names them, and **Leave out** plays the song without them while you hear yourself. Exports always have them.
-- **Distortion**, **Saturator**, **Clipper** and **Limiter** are so quick that they stay: you hear your guitar through them. Only
+- [**Distortion**](words.md#distortion), **Saturator**, **Clipper** and [**Limiter**](words.md#limiter) are so quick that they stay: you hear your guitar through them. Only
   if several of them add up to more than 5 milliseconds on one way through the song, the longest go, and the panel names those too.
-- You don't hear a track that is muted, or while another one is soloed.
+- You don't hear a track that is muted, or while another one is [soloed](words.md#solo).
 
 ## Record what you play
 
@@ -244,7 +244,7 @@ It replaces what the track had there. One undo takes the whole recording back.
 - A note played just before the start belongs to the first beat. Keys you still hold end with the recording.
 - Turn on **On the grid** before you record to move the start of each note to the nearest grid line.
 
-The sustain pedal and the pitch and modulation wheels are recorded too. While the computer keys play notes, use the buttons
+The sustain pedal and the [pitch](words.md#pitch) and modulation wheels are recorded too. While the computer keys play notes, use the buttons
 instead of shortcuts; **Esc** gives the shortcuts back.
 
 ## Add notes round by round
@@ -264,7 +264,7 @@ Build a beat kick first, then snare, then hats, all in one clip.
   **Erase the keys I hold** does the same without the second hand.
 - If you edit the clip while you record, your edit stays and the new notes join it.
 - If the browser crashes, the notes come back into the clip, without those you had taken back or erased.
-- VST3 instruments and hardware synths play each round again too. While you record, a VST3 instrument leaves out the wheel movements
+- VST3 instruments and hardware [synths](words.md#synthesiser) play each round again too. While you record, a VST3 instrument leaves out the wheel movements
   that are already in the clip, as you hold the wheels. You hear them after you stop.
 
 Choose **New clip** to record as before.
@@ -278,7 +278,7 @@ until you close or reload the page. It remembers notes only, not sound from a mi
 - If the song was playing, the notes land where you heard them. If it went round a loop, the clip plays the last round,
   and the rounds before it are takes to choose from.
 - If the song was stopped, the clip begins at the start marker. A pause of more than ten seconds begins a new clip.
-- In a song without any clips Bloodline can offer the tempo you played at, if it hears a clear beat. Nothing changes until you choose it.
+- In a song without any clips Bloodline can offer the [tempo](words.md#tempo) you played at, if it hears a clear beat. Nothing changes until you choose it.
 - If a clip is in the way, Bloodline asks before it replaces that part. One undo takes the notes back out.
 - Press it again for what you played before that. Notes that are in a recording are not kept twice.
 

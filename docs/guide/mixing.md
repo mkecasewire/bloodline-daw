@@ -9,24 +9,24 @@ part makes the others hard to hear.
 
 ![Drag the volume slider to the right of the piano button on the Drums track.](mixing.png)
 
-In the arrangement, drag the long slider under a track name to change its volume.
+In the [arrangement](words.md#arrangement), drag the long slider under a [track](words.md#track) name to change its volume.
 At **0.0 dB** the level stays the same. All the way left is **Off**.
-The short slider pans the sound between speakers. **C** is centre.
+The short slider [pans](words.md#pan) the sound between speakers. **C** is centre.
 **50L** and **50R** are the two extremes. Double-click to reset a slider.
 
-- **M** mutes a track. Click it again to bring the track back.
-- **S** solos a track. Solo the bass and drums together to check their balance.
+- **M** [mutes](words.md#mute) a track. Click it again to bring the track back.
+- **S** [solos](words.md#solo) a track. Solo the bass and drums together to check their balance.
   **Clear solo** brings back the other tracks, leaving muted tracks muted.
-- To lower just one audio clip, select its name strip. Click **Gain** in the
-  clip panel, type `-6` and press **Enter** to cut 6 dB.
+- To lower just one audio [clip](words.md#clip), select its name strip. Click [**Gain**](words.md#gain) in the
+  clip panel, type `-6` and press **Enter** to cut 6 [dB](words.md#db).
 
-Press **M** on the keyboard or choose **Mixer** from the project menu to see
-the tracks side by side. Use the wheel to reach more tracks. Drag a fader up
+Press **M** on the keyboard or choose [**Mixer**](words.md#mixer) from the project menu to see
+the tracks side by side. Use the wheel to reach more tracks. Drag a [fader](words.md#fader) up
 or down, or click the number below it to type a level. You need not hit the handle: the level moves
 from where it is, and a click alone changes nothing. Double-click for 0 dB. **Main** controls the
 combined mix. Click **Arrangement** to go back.
 
-The line in a meter stays at the highest peak, and the number above the fader
+The line in a meter stays at the highest [peak](words.md#peak), and the number above the fader
 says how high that was. If a meter hits red, lower the level. Click the number of any
 strip to reset the peaks of all, and play the passage again.
 
@@ -34,7 +34,7 @@ You can change levels while listening. To keep those moves, click **Write** at t
 the mixer, or draw them in a lane. See [Automation](automation.md).
 
 Select several tracks with **Shift-click**, **Ctrl-click**, or **Shift+Left** and **Shift+Right** in the mixer.
-Dragging a volume, pan, send or header moves all of them together, keeping their distances even if one hits an end.
+Dragging a volume, pan, [send](words.md#send) or header moves all of them together, keeping their distances even if one hits an end.
 A slider that starts at silence moves only those that are silent too. Dragged headers end up side by side.
 Hold **Alt** to move one alone. Press **R** to arm all chosen tracks that have a free input, and no others. Choose
 **Send and delay › Even spread** (or search **Even spread**) to fan their pans from left to right.
@@ -45,7 +45,7 @@ Hold **Alt** to move one alone. Press **R** to arm all chosen tracks that have a
   the number in its title, or **↔** when it is narrow. Point at anything in a narrow strip to read its full name.
   A narrow strip has no **R** button. Above a send it shows the beginning of the name of the return, or the level if you never named it.
 - Click the triangle of a group to hide its tracks, here and in the arrangement.
-- **Show** chooses what the strips show: **Effects**, **Effects on notes**, **Sends** and **Track delay**. What you leave out gives its
+- **Show** chooses what the strips show: [**Effects**](words.md#effect), **Effects on notes**, **Sends** and **Track delay**. What you leave out gives its
   room to the faders, and still sounds. These choices last until you close the page.
 
 Drop audio files on the strip of a track to add them at the start marker, or where the song is playing. On a group, they become a new track
@@ -68,7 +68,7 @@ mute and effects to change them together.
 
 1. In the mixer, choose **+ Return**. In the arrangement, use **Return**
    below the tracks. Open the return’s effects and choose **+ Add**, then
-   **Reverb**. Set **Mix** to 100% so only the room sound comes back.
+   [**Reverb**](words.md#reverb). Set **Mix** to 100% so only the room sound comes back.
 2. On a track or group, drag the send slider for that return. You can also use
    **Send and delay › Send to…** in the track menu. Start low. The send follows the track fader,
    so turning down the track also reduces what reaches the reverb. Click the
@@ -88,14 +88,14 @@ its sends. In a short window, open the sends with the button showing their count
 
 There are two ways to turn a part down whenever the kick hits, so that both stay clear.
 
-- **Follow the kick.** Open the **Effects** panel of the bass, add a **Compressor** and choose the kick’s track
-  under **Sidechain**, at the top right of the panel. Lower **Threshold** until the bass dips with every kick, and set how fast it comes back with
-  **Release**. This works for a voice over music too: put the compressor on the music and follow the voice.
+- **Follow the kick.** Open the **Effects** panel of the bass, add a [**Compressor**](words.md#compressor) and choose the kick’s track
+  under [**Sidechain**](words.md#sidechain), at the top right of the panel. Lower [**Threshold**](words.md#threshold) until the bass dips with every kick, and set how fast it comes back with
+  [**Release**](words.md#release). This works for a voice over music too: put the compressor on the music and follow the voice.
   The kick still ducks the bass while it is muted. If the drums are one recording, lower **Sidechain high cut** to about
-  120 Hz so that only the kick counts. **Listen to sidechain** plays what the compressor follows. Turn it off afterwards.
-  With **No track** the compressor goes by the sound of its own track. A plugin with a second input has the
+  120 [Hz](words.md#hz) so that only the kick counts. **Listen to sidechain** plays what the compressor follows. Turn it off afterwards.
+  With **No track** the compressor goes by the sound of its own track. A [plugin](words.md#plugin) with a second input has the
   [same field](plugins.md).
-- **Duck to the beat.** Add this effect to turn a track down on every beat of the song, without a kick track. **Depth**
+- **Duck to the beat.** Add this effect to turn a track down on every [beat](words.md#beat) of the song, without a kick track. **Depth**
   is how far down it goes. **Hold** and **Recover** shape the way back, and **Every** changes how often it ducks.
 
 A track that gets sound from the bass, such as a group the bass is in, is not in the list, because the sound would go
@@ -119,7 +119,7 @@ Besides the volumes, two similar tracks in the middle, such as two guitars, can 
 guitar, a snare or a pad gets an equaliser with a low cut if there is something below that it does not need. Main goes down if its peaks would
 come above −6 dB. **(most)** beside a volume says that the fader cannot go far enough.
 
-A volume that moves by itself, by automation, a motion or a macro, stays as it is, and the other tracks fit to it. Groups
+A volume that moves by itself, by [automation](words.md#automation), a motion or a macro, stays as it is, and the other tracks fit to it. Groups
 and returns also stay as they are, but tracks inside a group take part. **Leave** counts until you open another song or the page again.
 
 ## Place the tracks in a room
@@ -155,10 +155,10 @@ No sound runs through this fader, so it has no effects and no meter. Use a group
 
 ## Mix with knobs and faders
 
-A MIDI controller with knobs, faders or buttons can move the mix.
+A [MIDI](words.md#midi) controller with knobs, faders or buttons can move the mix.
 
 1. Open [Preferences: Controllers](app) and click **Connect**. Allow MIDI if the browser asks.
-2. Right-click a volume, a pan, a cell of the launcher, **Capture** or **Play**, and choose **Assign to a controller**.
+2. Right-click a volume, a pan, a cell of the [launcher](words.md#launcher), **Capture** or **Play**, and choose **Assign to a controller**.
 3. Move the knob or press the button you want to use. **Esc** cancels.
 
 **Assigned controls** in the preferences lists them all, and **Remove** forgets one. For knobs that follow whatever
@@ -172,8 +172,8 @@ go to the eight tracks before or after. **Clear** undoes the pairing.
 
 Choose **Send and delay › Track delay…** in the menu of a track, group or return. Type
 milliseconds or use the buttons, from −200 to 200. Below 0 it is heard earlier:
-all other tracks wait for it. Exports, single tracks and frozen tracks have
-the same timing. The mixer shows a delay beside where the track goes.
+all other tracks wait for it. Exports, single tracks and [frozen](words.md#freeze) tracks have
+the same timing. The mixer shows a [delay](words.md#delay) beside where the track goes.
 
 Your microphone does not wait for these delays. An instrument that you play
 by hand does wait when another track is earlier, so set delays after recording.
@@ -192,7 +192,7 @@ and track delay are not part of a mix and stay as they are. A setting that autom
 - A frozen track has its effects in its audio, so only its volume, pan, mute and sends change.
 
 **Compare** goes back and forth between the song now and a mix. Bloodline first measures up to 30 seconds from the playhead, or the
-loop, and turns the louder one down, because louder often seems better. What you compare is not kept: press **Stop** and click the
+[loop](words.md#loop), and turns the louder one down, because louder often seems better. What you compare is not kept: press **Stop** and click the
 name if you want it. Any other change ends comparing too, and your song is as before.
 
 **Export each as WAV** writes the whole song once for every mix, in one ZIP.
@@ -204,7 +204,7 @@ A long chain of effects makes the computer work hard. Open the track menu and ch
 The clips, the instrument and the effects are locked until you choose **Unfreeze**, which
 brings all of them back. A group menu has **Freeze its tracks**.
 
-After a tempo change a frozen track plays its clips and effects again and stays locked.
+After a [tempo](words.md#tempo) change a frozen track plays its clips and effects again and stays locked.
 Choose **Freeze again**, or go back to the old tempo. The same goes for a bass that ducks
 under the kick: once you change the kick, the frozen bass plays live until you freeze it again.
 

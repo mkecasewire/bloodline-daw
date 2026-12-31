@@ -10,7 +10,7 @@ pub struct Question {
     pub words: str = ""
 }
 
-/// Asks the host for the guide (0), or for the answer at a place on the page of questions, counted from 1.
+/// Asks the host for the guide (0), a question (1, 2, …) or a definition (−1, −2, …).
 const SHOW_GUIDE: u32 = 136
 
 /// The headings of docs/guide/questions.md, in their order there. tools/guide.test.mjs compares the two.
