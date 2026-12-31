@@ -3,7 +3,7 @@ namespace app;
 
 pub const ITEM_H: f64 = 24.0
 /// The width of the menu of a setting.
-pub const SETTING_MENU_W: f64 = 124.0
+pub const SETTING_MENU_W: f64 = 128.0
 priv const GROUP_GAP: f64 = 7.0
 
 /// Draws the open menu, if any.

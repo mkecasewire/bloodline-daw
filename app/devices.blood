@@ -261,6 +261,11 @@ priv fn in_song_key(mut m: Model, id: u32) {
 /// Whether a setting is chosen from a list or switched, rather than slid.
 pub fn is_chosen(p: catalog.Param) -> bool { p.whole && (p.split > 0.0 || (p.max <= 20.0 && p.max - p.min <= 20.0) || p.name == "Rhythm" || p.name == "Bass rhythm") }
 
+// The named responses include more than twenty choices on a track and on a clip.
+fn setting_choices(kind: u32, index: u32, p: catalog.Param) -> bool {
+    (kind == catalog.ROOM && index == catalog.ROOM_SOURCE) || is_chosen(p)
+}
+
 // A scale of one's own begins with the notes of the scale before it, so that nothing changes yet.
 priv fn start_own_scale(mut m: Model, id: u32, index: u32, value: f64) -> bool {
     if index != catalog.SCALE_SCALE || value != catalog.SCALE_OWN.to_f64() { return false }
@@ -1018,7 +1023,7 @@ priv fn draw_setting(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u3
     let height = if x.kind == catalog.MULTIBAND || x.kind == catalog.DYNAMIC_EQ { band_height(m) } else { CELL_H }
     v.stack_at("cell", place, ui.Box { w: px(w), h: px(height) }) { mut v =>
         draw_knob(mut v, m, m.setting_control(id, index), -10.0, if is_chosen(p) { 8.0 } else { 1.0 })
-        if is_chosen(p) {
+        if setting_choices(x.kind, index, p) {
             let choice_w = if p.max == 1.0 || x.kind == catalog.MULTIBAND { std.f64.min(w, 44.0) } else {
                 // In a narrow column of an effect the name comes before the width of the list.
                 let least = if catalog.is_effect(x.kind) { std.f64.min(62.0, w - 58.0) } else { w - 58.0 }
@@ -1097,7 +1102,7 @@ pub fn draw_add_effect(mut v: ui.View<Msg>, kinds: [u32], item: |mut ui.View<Msg
     } }
 }
 
-/// A part of the menu of a setting with a few choices: `count` of them from `first` on.
+/// The menu of a setting with a few choices, in as many columns as the window needs.
 pub fn draw_choices(mut v: ui.View<Msg>, m: Model, index: u32, item: |mut ui.View<Msg>, str, bool, move Msg| -> ()) {
     let .Some(d) = m.dock else { return }
     let .Some((p, value)) = m.setting(d.device, index) else { return }
@@ -1121,9 +1126,9 @@ pub fn Model.choices(m: Model, index: u32) -> f64 {
     if m.setting(d.device, index) is .Some((p, _)) { p.max - p.min + 1.0 } else { 0.0 }
 }
 
-/// How many of them stand below each other in the menu, which gets another column where the window ends.
+/// How many of them stand below each other in the menu, which gets another column where the window ends or after 21.
 pub fn Model.choice_rows(m: Model, index: u32) -> u64 {
-    std.num.clamp(std.f64.floor((m.h - 20.0) / ITEM_H).to_u64(), 1, std.num.max(1, m.choices(index).to_u64()))
+    std.num.clamp(std.f64.floor((m.h - 20.0) / ITEM_H).to_u64(), 1, std.num.clamp(m.choices(index).to_u64(), 1, 21))
 }
 
 /// The width and height of that menu.
