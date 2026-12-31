@@ -192,21 +192,24 @@ priv fn draw_shapes_head(mut v: ui.View<Msg>, m: Model) {
     v.col("head", ui.Box { w: .Fill, h: px(SHAPES_HEAD_H), gap: 6.0, pad: ui.Insets.all(9.0) }) { mut v =>
         v.row("ways", row) { mut v =>
             group(mut v, "for") { mut v => for (name, way) in [("Guitar", ShapesFor.Guitar), ("Ukulele", ShapesFor.Ukulele), ("Piano", ShapesFor.Piano)] {
-                value_button(mut v, name, "Show chords for $name", name, if x.way == way { .On } else { .Plain }, 64.0, 22.0, ui.Font.aligned(11.0, 0, .Center), ask_shapes(.For { way }))
-                v.describe(if x.way == way { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+                value_button_with(mut v, name, "Show chords for $name", name, if x.way == way { .On } else { .Plain }, 64.0, 22.0, ui.Font.aligned(11.0, 0, .Center), ask_shapes(.For { way })) { mut v =>
+                    v.describe(if x.way == way { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+                }
             } }
             v.space()
             button(mut v, "close", "Close", .Plain, 60.0, 24.0, false, ask_shapes(.Toggle))
         }
         v.row("more", row) { mut v =>
             if x.way != .Piano {
-                value_button(mut v, "less", "Capo one fret lower", "\u{2212}", if x.capo == 0 { .Off } else { .Plain }, 24.0, 24.0, ui.Font.aligned(13.0, 0, .Center), ask_shapes(.Capo { fret: std.num.max(x.capo, 1) - 1 }))
-                if x.capo == 0 { v.describe(ui.DISABLED, "") }
+                value_button_with(mut v, "less", "Capo one fret lower", "\u{2212}", if x.capo == 0 { .Off } else { .Plain }, 24.0, 24.0, ui.Font.aligned(13.0, 0, .Center), ask_shapes(.Capo { fret: std.num.max(x.capo, 1) - 1 })) { mut v =>
+                    if x.capo == 0 { v.describe(ui.DISABLED, "") }
+                }
                 let words = v.style(ui.Style { color: .Some(rgb(TEXT)), font: ui.Font.aligned(12.0, 0, .Center) })
                 v.text_box("capo", if x.capo == 0 { "No capo" } else { "Capo on fret ${x.capo}" }, px(94.0), px(16.0), words)
                 let last = x.capo == harmony.MAX_CAPO
-                value_button(mut v, "more", "Capo one fret higher", "+", if last { .Off } else { .Plain }, 24.0, 24.0, ui.Font.aligned(13.0, 0, .Center), ask_shapes(.Capo { fret: std.num.min(harmony.MAX_CAPO, x.capo + 1) }))
-                if last { v.describe(ui.DISABLED, "") }
+                value_button_with(mut v, "more", "Capo one fret higher", "+", if last { .Off } else { .Plain }, 24.0, 24.0, ui.Font.aligned(13.0, 0, .Center), ask_shapes(.Capo { fret: std.num.min(harmony.MAX_CAPO, x.capo + 1) })) { mut v =>
+                    if last { v.describe(ui.DISABLED, "") }
+                }
             }
             v.space()
             button(mut v, "save", "Save with lyrics", .Plain, 104.0, 24.0, false, ask_shapes(.Save))
@@ -258,8 +261,9 @@ priv fn draw_shape_side(mut v: ui.View<Msg>, m: Model, key: str, title: str, cho
         v.row("others", ui.Box { w: .Fill, h: .Fill, gap: 4.0, pad: ui.Insets { left: ((w - all) / 2.0).to_f32(), top: (h - 32.0).to_f32(), right: 0.0, bottom: 0.0 } }) { mut v =>
             for i in 0..grips.len() { v.col_ix(i, ui.Box { w: .Hug }) { mut v =>
                 let text = grips[i].text()
-                value_button(mut v, "other", "$name as $text", if one < 80.0 { "${i + 1}" } else { text }, if i == at { .On } else { .Plain }, one, 24.0, ui.Font.aligned(11.0, 0, .Center), ask_shapes(.Pick { chord: c, at: i }))
-                v.describe(if i == at { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+                value_button_with(mut v, "other", "$name as $text", if one < 80.0 { "${i + 1}" } else { text }, if i == at { .On } else { .Plain }, one, 24.0, ui.Font.aligned(11.0, 0, .Center), ask_shapes(.Pick { chord: c, at: i })) { mut v =>
+                    v.describe(if i == at { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+                }
             } }
         }
     } }
