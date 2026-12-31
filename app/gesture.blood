@@ -184,6 +184,7 @@ priv fn press(mut m: Model, area: Area, t: Touch) {
         .Handle { id, across, up } => .Handle { id, across, up }
         .Source { from } => .Source { from }
         .Chords => m.grab_chords(t.x)
+        .Lyrics => m.grab_lyrics(t.x)
     }
     if !(area is .Chords) { m.chords.picked.clear() }
     if grab is .Head { id } | .Strip { id } && (t.shift || t.cmd) {
@@ -208,6 +209,7 @@ priv fn press(mut m: Model, area: Area, t: Touch) {
         if grab is .Band { id, band } { m.start_edit(.Setting { id, index: (band * catalog.BAND_PARAMS + catalog.BAND_FREQ).to_u32() }); return }
         if grab is .Part { id } { m.start_edit(.Part { id }); return }
         if area is .Chords { m.open_chord(m.beat_at(t.x), true); return }
+        if area is .Lyrics { m.open_lyrics(if grab is .Lyric { at } { .Some(at) } else { .None }); return }
         if grab is .Ruler && m.loop_part(m.beat_at(t.x)) { return }
         if area is .Map { m.fit(); return }
         if area is .Steps && m.draws_points() { m.drop_point(t); return }
@@ -423,6 +425,7 @@ priv fn apply(mut m: Model, d: Drag, t: Touch) {
         .Steps => m.drag_steps(if m.draws_points() { bend(d.steps, d.x, d.y, t) } else { d.steps.clone() })
         .NotePattern => m.put_pattern(d.steps, t)
         .Chord { .. } | .ChordEdge { .. } => m.drag_chord(d.grab, by, t.alt)
+        .Lyric { at } => m.drag_lyric(at, by, t.alt)
         .Lane => select_range(mut m, d, t)
         .Body { clip: _ } => select_range(mut m, d, t)
         .Tempo => if m.change_bpm(d.bpm.change(m.marker).bpm + std.f64.round((d.y - t.y) / 2.0)) { m.notice = "" }
@@ -464,7 +467,7 @@ priv fn Model.drag_scrolled(m: Model, s: f64) -> (f64, f64) {
     if !d.moved || !d.entered || m.launch.open || clip_to_sampler(m, d, d.at) { return (m.left, m.top) }
     let (sideways, updown) = match d.grab {
         .Header { .. } | .Body { .. } | .Lane | .File { .. } | .Builtin { .. } | .ChordPad { .. } | .Cell { .. } => (true, true)
-        .Edge { .. } | .Fade { .. } | .LoopBar | .LoopEnd { .. } | .Part { .. } | .Chord { .. } | .ChordEdge { .. } | .TakeLane { .. } | .Seam { .. } => (true, false)
+        .Edge { .. } | .Fade { .. } | .LoopBar | .LoopEnd { .. } | .Part { .. } | .Chord { .. } | .ChordEdge { .. } | .Lyric { .. } | .TakeLane { .. } | .Seam { .. } => (true, false)
         .Head { .. } => (false, true)
         _ => (false, false)
     }
@@ -679,7 +682,8 @@ priv fn click(mut m: Model, d: Drag, t: Touch) {
         // On a bent line one click is the first half of the two that make it straight.
         .BendLevel { clip, point } => if clip_of(d, clip) is .Some(c) && c.line[point].bend == 0.0 { let _ = add_dot(mut m, c, d.beat) }
         .Lane => place_marker(mut m, d, t)
-        .Ruler | .ChordLane => seek(mut m, d, t)
+        .Ruler | .ChordLane | .LyricLane => seek(mut m, d, t)
+        .Lyric { at } => m.go_to_lyric(at)
         .Chord { beat } => m.hear_chord_at(beat)
         .Part { id } => m.go_to_part(id)
         .Detail { clip: _ } => seek(mut m, d, t)

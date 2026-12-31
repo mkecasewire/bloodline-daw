@@ -581,6 +581,8 @@ const CALLS = {
     app_midi_file: ['h', 'out8'],
     app_score_open: ['h', 'text', 'score', 'px', 'px'],
     app_sheet_file: ['h', 'out8'],
+    app_lyrics_open: ['h', 'lyricsname', 'lyrics'],
+    app_lyrics_file: ['h', 'out8'],
     app_tracks_json: ['h', 'out8'],
     app_tracks_open: ['h', 'text', 'json', 'ids'],
     app_tracks_audio: ['h', 'ids'],
@@ -819,6 +821,8 @@ function argument(r, kind) {
   if (kind === 'json') return r.pick(['project', 'project', '"{}"', '"\\u0000"', '[255]'])
   if (kind === 'lmms') return r.pick(['lmms', 'lmms', '"<a/>"', '[255]'])
   if (kind === 'xml') return r.pick(['live', 'live', '"<a/>"', '[255]'])
+  if (kind === 'lyricsname') return r.pick(['"a.lrc"', '"a.srt"', '"a.srt"', '"a.txt"', '[255]'])
+  if (kind === 'lyrics') return JSON.stringify(randomLyrics(r)).replaceAll(' ', '\\u0020')
   if (kind === 'score') return r.pick(['sheet', 'sheet', '"<score-partwise/>"', '[255]'])
   if (kind === 'audacity') return r.pick(['packed', 'packed', '"<project/>"', '[0,2]'])
   if (kind === 'midi') return r.pick(['notes', 'notes', '"MThd"', '[255]'])
@@ -838,6 +842,13 @@ function argument(r, kind) {
   return Object.is(value, -0) ? '-0' : String(value)
 }
 
+/** Lines of LRC and SubRip files, some of them impossible. */
+function randomLyrics(r) {
+  const pieces = ['[00:01.50]', '[00:03]la la', '[99999999999:99.99]x', '[offset:-1e308]', '[offset:+500]', '[-1:00]x', '[00:NaN]', '[', ']', '1', '2',
+    '00:00:01,000 --> 00:00:02,500', '00:00:09,000 --> 00:00:01,000', '99999999999:00:00,000 --> 1:2:3,4', ' --> ', '<i>la</i>', '\u0634\u0645\u0633', '\u65e5', '\ufeff', '\0', '', '', 'la '.repeat(600)]
+  return Array.from({ length: r.below(30) }, () => r.pick(pieces) + (r.chance(0.2) ? r.pick(pieces) : '') + r.pick(['\n', '\n', '\r\n', '\r'])).join('')
+}
+
 let sines = new Float64Array(0)
 /** The first `length` values of a noise that is always the same. */
 function noise(length) {
@@ -846,7 +857,7 @@ function noise(length) {
 }
 
 // Whether a kind is an array; the others are numbers and handles.
-const isSlice = (kind) => /^(f32|i32|out|text|file|audio|header|bytes|levels|lines|scala|xml|score|lmms|module|midi|audacity|guitar|map|json|plan|ids|words|fit)/.test(kind)
+const isSlice = (kind) => /^(f32|i32|out|text|file|audio|header|bytes|levels|lines|scala|xml|score|lmms|module|midi|audacity|guitar|lyrics|map|json|plan|ids|words|fit)/.test(kind)
 
 /** The array for a token. `made` is what the encoder gave last: `header`, `taken` and the lengths of its frames in `sizes`. */
 function slice(kind, token, seeds, made) {
@@ -858,7 +869,7 @@ function slice(kind, token, seeds, made) {
     const size = made.sizes[made.frame++] ?? 0
     return made.taken.slice(made.at, (made.at += size))
   }
-  const Type = { file: Uint8Array, audio: Uint8Array, header: Uint8Array, bytes: Uint8Array, lines: Uint8Array, i32: Int32Array, outi32: Int32Array, fit: Int32Array, outu32: Uint32Array, text: Uint8Array, scala: Uint8Array, xml: Uint8Array, lmms: Uint8Array, score: Uint8Array, midi: Uint8Array, module: Uint8Array, audacity: Uint8Array, guitar: Uint8Array, map: Float64Array, words: Float64Array, json: Uint8Array, out8: Uint8Array, plan: Float64Array, out64: Float64Array, ids: Uint32Array }[kind] ?? Float32Array
+  const Type = { file: Uint8Array, audio: Uint8Array, header: Uint8Array, bytes: Uint8Array, lines: Uint8Array, i32: Int32Array, outi32: Int32Array, fit: Int32Array, outu32: Uint32Array, text: Uint8Array, lyricsname: Uint8Array, lyrics: Uint8Array, scala: Uint8Array, xml: Uint8Array, lmms: Uint8Array, score: Uint8Array, midi: Uint8Array, module: Uint8Array, audacity: Uint8Array, guitar: Uint8Array, map: Float64Array, words: Float64Array, json: Uint8Array, out8: Uint8Array, plan: Float64Array, out64: Float64Array, ids: Uint32Array }[kind] ?? Float32Array
   if (token === 'notes') return new Uint8Array(readFileSync(join(root, 'tools/fuzz/sample.mid')))
   if (token === 'guitar') return new Uint8Array(readFileSync(join(root, 'tools/fuzz/sample.gp5')))
   if (token === 'module') return new Uint8Array(readFileSync(join(root, 'tools/fuzz/sample.it')))

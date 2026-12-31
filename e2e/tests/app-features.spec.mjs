@@ -261,7 +261,7 @@ test('Ctrl plus and minus zoom the clip without resizing the browser page', asyn
   const viewport = () => page.evaluate(() => [innerWidth, devicePixelRatio])
   const before = await width()
   const size = await viewport()
-  await page.keyboard.press('Control+Shift+=')
+  await page.keyboard.press('Control+Shift++')
   await expect.poll(width).toBeGreaterThan(before)
   expect(await viewport()).toEqual(size)
   const wide = await width()
