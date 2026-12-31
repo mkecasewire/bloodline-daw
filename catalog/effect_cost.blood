@@ -35,6 +35,7 @@ pub fn effect_cost(kind: u32) -> u32 {
         CHORUS => 14
         TREMOLO => 13
         BODY => 13
+        PHASEFIT => 5
         GRAINS => 11
         GLITCH => 10
         GATE => 10

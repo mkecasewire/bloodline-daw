@@ -349,6 +349,7 @@ In a narrow window some of the numbers are left out.
 | **Vowels** | Make a synth, a bass or a drum say "ah" or "yoy", by hand, in time with the song or by its loudness. |
 | **Doubler** | Add two to eight more takes of a voice or guitar, each a little late, out of tune and wandering by itself. Nothing vanishes in mono. |
 | **Make room** | Let a voice through: turn down only the frequencies that another track has at that moment. |
+| **Phase fit** | Bring two recordings of one sound together, such as a bass from its cable and from its amp, so that they do not cancel. |
 | **Clipper** | Cut off drum peaks cleanly at the **Ceiling** with a hard or soft **Knee**, 4x or 8x **Oversampling**, a **True peak** option and **Hear cut** to audition what is removed. |
 | **Volume shape** | Pump, chop or swell in time with the song along a curve, without a second track. |
 | **Harshness** | Turn down whistling and ringing in voices, cymbals and guitars, only while it is there. |
@@ -590,6 +591,29 @@ and only while it has them.
 **Attack** and **Release** set how fast the sound gives way and comes back. **From** and **To** keep the frequencies outside of them as
 they are. **Mid only** turns down only what is the same on both sides, so wide guitars stay wide. It works for more than voices: the sound
 **Bass under a kick** makes room for a kick drum.
+
+## Bring a cable and a microphone together
+
+A bass that you record from its cable and from a microphone at the amp often sounds thin when both play. The sound reaches the
+microphone later, and the amp turns low notes differently from high ones, so some waves cancel. **Phase fit** puts that right.
+
+1. Open the **Effects** panel of the earlier track, usually the one from the cable, and add **Phase fit** under **More**.
+2. Press **Fit to…** and choose the other track. The song plays, and Bloodline listens to eight seconds in which both can be heard.
+3. It sets the effect so that both together have the most bass. **Undo** takes that back.
+
+**Both agree** shows how well it fits while the song plays: 0 means that the two cancel, 50 that they have nothing to do with each
+other and 100 that every wave adds up. You can also set it by hand:
+
+- **Upside down** flips the wave. Try it first.
+- **Delay** makes this track later, by up to 10 milliseconds. Sound takes about 2.9 milliseconds for a metre.
+- **Turn** changes low and high notes by different amounts. **Turn at** is the frequency where half of the turn is reached, and
+  **Sharpness** says how narrow a **Full turn** is.
+
+If this track is the later one, Bloodline says so and changes nothing. Put the effect on the other track then. Leave **Mix** at 100 %, as in
+between the sound cancels part of itself.
+
+**Line up** or **Phase fit**? Use **Line up** for whole recordings of the same moment that start at different places: it moves the clips. If
+they lie right but sound thin together, use **Phase fit**, which moves no clip and can treat low and high notes differently.
 
 ## Make a synth speak
 

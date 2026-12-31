@@ -17,6 +17,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 - **Give a pickup the sound of wood.** Add **Wooden body** under **Colour** to hear a guitar, a violin or another
   hollow instrument. See [Mixing](mixing.md).
 
+- **Bring a bass from its cable and from its amp together.** Add **Phase fit** under **More** to one of them, press **Fit to…** and choose the
+  other. It listens to eight seconds and finds the setting with the most bass. See [Mixing](mixing.md).
 - **Name the keys of a drum plugin or an orchestra library.** Double-click a key in the note editor, use a ready list, or mark
   key switches, which then stay where they are when you transpose or quantise. [Name the keys…](app) Read more in [Notes](notes.md).
 - **Let a melody answer itself.** The new effect **Canon** has up to three voices follow what you play: higher, lower, upside down or

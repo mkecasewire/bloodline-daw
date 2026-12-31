@@ -1,0 +1,95 @@
+/// Fitting the phase to another track, driven with real events. The test plays the host's part and lets a real ear listen.
+namespace app;
+
+/// Reports for the open effect: what an ear hears of noise and of the same noise after these settings, a little at a time.
+priv fn fit_reports(rate: f64, own_later: bool, settings: [(u64, f64)], seconds: f64) -> Vec<Vec<f32>> {
+    let .Some(d) = move fx.Device.new(catalog.PHASEFIT, rate.to_f32()) else { assert false; return [] }
+    for (i, value) in settings { assert d.set(i.to_u32(), value) }
+    let .Some(ear) = move fx.PhaseEar.new(rate.to_f32()) else { assert false; return [] }
+    let seed = 5u64
+    let out: Vec<Vec<f32>> = []
+    for _ in 0..(seconds * 30.0).to_u64() {
+        let own = [{ seed = (seed * 48271) % 2147483647; seed.to_f32() / 2147483647.0 - 0.5 } for _ in 0..1600u64]
+        let (l, r) = (own.clone(), own.clone())
+        d.process(mut l, mut r)
+        if own_later { ear.feed(l, r, own, own) } else { ear.feed(own, own, l, r) }
+        let report: Vec<f32> = Vec.filled(WATCHED + fx.PHASE_HEARD, -30.0)
+        report[0] = 0.0
+        ear.read(mut report[WATCHED..])
+        out.push(move report)
+    }
+    out
+}
+
+priv fn fit_to_b(mut r: Rig) {
+    press_on(mut r, "Fit to…", 0)
+    assert r.m.menu is .FitKey && r.controls("No track").len() <= 1
+    press_on(mut r, "B", r.controls("B").len() - 1)
+}
+
+test "fitting asks for the track, plays, listens to eight seconds and sets what it found in one undo step" {
+    let (r, id) = metered("Phase fit")
+    let b = r.m.song.project().tracks[1].id
+    let rate = r.m.rate()
+    let want: Vec<(u64, f64)> = [(catalog.FIT_DELAY, 1.8), (catalog.FIT_TURN, 1.0), (catalog.FIT_AT, 140.0), (catalog.FIT_FLIP, 1.0)]
+    let reports = fit_reports(rate, false, want, 9.0)
+    fit_to_b(mut r)
+    assert r.m.song.device(id) is .Some(d) && d.key == b
+    assert r.m.fitting.on && r.m.clock.playing && r.m.menu is .None
+    let steps = r.m.song.steps().len()
+    for i in 0..200u64 { assert r.m.measured_effect(id, reports[i]) }
+    r.redraw()
+    let .Some(x) = r.m.song.device(id) else { assert false; return }
+    let .Some(before) = r.m.phase_agrees(x.to_owned()) else { assert false; return }
+    assert before < 70.0 && r.m.song.steps().len() == steps && !r.controls("Stop listening").is_empty()
+    for i in 200..reports.len() { assert r.m.measured_effect(id, reports[i]) }
+    r.redraw()
+    assert !r.m.fitting.on && r.m.song.steps().len() == steps + 1 && r.m.notice.starts_with("Fitted to \"B\"")
+    let .Some(y) = r.m.song.device(id) else { assert false; return }
+    for (i, value) in want { assert std.f64.abs(y.params[i] - value) <= 0.05 * value }
+    let .Some(after) = r.m.phase_agrees(y.to_owned()) else { assert false; return }
+    assert after > 97.0
+    let _ = r.m.song.undo()
+    assert r.m.song.device(id) is .Some(z) && z.params == [p.default for p in catalog.params(catalog.PHASEFIT)] && z.key == b
+}
+
+test "fitting changes nothing when it is stopped, the effect sits on the later track, or the tracks have nothing in common" {
+    let (r, id) = metered("Phase fit")
+    let rate = r.m.rate()
+    let plain = [p.default for p in catalog.params(catalog.PHASEFIT)]
+    let late = fit_reports(rate, true, [(catalog.FIT_DELAY, 3.0)], 9.0)
+    fit_to_b(mut r)
+    for i in 0..20u64 { assert r.m.measured_effect(id, late[i]) }
+    r.redraw()
+    press_on(mut r, "Stop listening", 0)
+    assert !r.m.fitting.on
+    fit_to_b(mut r)
+    for x in late { assert r.m.measured_effect(id, x) }
+    assert !r.m.fitting.on && r.m.notice.contains("later one") && r.m.song.device(id) is .Some(x) && x.params == plain
+    // The other track says something else in every report.
+    fit_to_b(mut r)
+    let first = fit_reports(rate, false, [], 9.0)
+    for i in 0..first.len() {
+        let mixed_up = first[i].clone()
+        for b in 0..fx.PHASE_BINS { for k in 2..4u64 { mixed_up[WATCHED + 2 + 4 * b + k] *= if (i / 3 + b) % 2 == 0 { 1.0 } else { -1.0 } } }
+        assert r.m.measured_effect(id, mixed_up)
+    }
+    assert !r.m.fitting.on && r.m.notice.starts_with("Too little") && r.m.song.device(id) is .Some(y) && y.params == plain
+}
+
+test "without an open phase fit or another track the command says what is missing, and hostile reports are refused" {
+    let (r, id) = metered("Phase fit")
+    let bad: Vec<f32> = Vec.filled(WATCHED + fx.PHASE_HEARD, 1.0)
+    bad[WATCHED + 9] = std.f32.NAN
+    assert !r.m.measured_effect(id, bad) && !r.m.measured_effect(id, bad[..WATCHED + 3])
+    bad[WATCHED + 9] = -1.0e30
+    let b = r.m.song.project().tracks[1].id
+    r.m.fit_phase(b)
+    for _ in 0..20u64 { let _ = r.m.measured_effect(id, bad) }
+    r.redraw()
+    assert r.m.song.device(id) is .Some(x) && x.params == [p.default for p in catalog.params(catalog.PHASEFIT)]
+    add_named(mut r, "Limiter")
+    assert !r.m.fitting.on
+    r.run("Fit the phase to another track…")
+    assert r.m.notice.contains("Phase fit") && r.m.menu is .None
+}

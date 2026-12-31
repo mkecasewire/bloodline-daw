@@ -1,0 +1,155 @@
+/// Phase fit against its formula, and the search against pairs that were made with known settings.
+namespace fx
+
+priv fn fitted(rate: f64, settings: [(u64, f64)], input: [f32]) -> Vec<f32> {
+    let d = device(PHASEFIT, rate.to_f32(), settings)
+    both(mut d, input).0
+}
+
+/// Two ears full of eight seconds of `other` beside `own`.
+priv fn listened(own: [f32], other: [f32], rate: f64) -> Vec<f64> {
+    let .Some(e) = move PhaseEar.new(rate.to_f32()) else { assert false; return [] }
+    e.feed(own, own, other, other)
+    let out: Vec<f32> = Vec.filled(PHASE_HEARD, 0.0)
+    e.read(mut out)
+    [x.to_f64() for x in out]
+}
+
+/// Notes of a bass with their overtones and a little noise, as something to fit.
+priv fn plucked(rate: f64, seconds: f64) -> Vec<f32> {
+    let n = (seconds * rate).to_u64()
+    let each = (0.35 * rate).to_u64()
+    let notes = [41.2f64, 55.0, 61.7, 73.4, 82.4, 98.0, 46.2, 65.4]
+    let hiss = noise(n, 0.02, 5)
+    [{
+        let t = (i % each).to_f64() / rate
+        let hz = notes[i / each % 8]
+        let x = 0.0f64
+        for h in 1..9u64 { x += std.f64.sin(TAU * hz * h.to_f64() * t + h.to_f64()) / h.to_f64() }
+        (0.25 * x * std.f64.exp(-4.0 * t) * std.f64.min(1.0, t * 200.0)).to_f32() + hiss[i]
+    } for i in 0..n]
+}
+
+test "phase fit turns and delays each tone as its formula says, and keeps its level" {
+    for rate in [44_100.0f64, 48_000.0, 96_000.0] {
+        for (turn, at, sharp, delay) in [(0.0f64, 120.0f64, 0.7f64, 0.313f64), (0.0, 120.0, 0.7, 9.99), (1.0, 90.0, 0.7, 0.0), (1.0, 300.0, 0.7, 2.5), (2.0, 120.0, 0.3, 0.007), (2.0, 200.0, 3.0, 1.234)] {
+            for hz in [40.0f64, 110.0, 333.0] {
+                let n = (2.0 * rate).to_u64()
+                let out = fitted(rate, [(catalog.FIT_TURN, turn), (catalog.FIT_AT, at), (catalog.FIT_SHARP, sharp), (catalog.FIT_DELAY, delay)], sine(n, hz, 0.5, rate))
+                let (re, im) = phase_fit_turn(turn, delay / 1000.0, at, sharp, hz, rate)
+                let worst = 0.0f64
+                for i in n / 2..n {
+                    let (s, c) = std.f64.sin_cos(TAU * hz * i.to_f64() / rate)
+                    worst = std.f64.max(worst, std.f64.abs(out[i].to_f64() - 0.5 * (s * re + c * im)))
+                }
+                // Delays are rounded to 1/256 of a frame.
+                assert worst < 0.001
+            }
+        }
+        let hiss = noise((4.0 * rate).to_u64(), 0.5, 9)
+        let out = fitted(rate, [(catalog.FIT_TURN, 2.0), (catalog.FIT_DELAY, 3.3)], hiss)
+        assert std.f64.abs(db(std.f64.sqrt(power(out) / power(hiss)))) < 0.01
+    }
+}
+
+test "without a turn, a delay or a flip the sound passes unchanged, with or without a track to follow" {
+    let input = noise(20_000, 0.9, 3)
+    assert fitted(48_000.0, [], input) == input
+    let d = device(PHASEFIT, RATE, [])
+    let (l, r) = (input.clone(), input.clone())
+    let key = noise(4096, 0.9, 4)
+    d.process_keyed(mut l[..4096], mut r[..4096], key, key)
+    assert l[..4096] == input[..4096] && r[..4096] == input[..4096]
+    assert fitted(48_000.0, [(catalog.FIT_FLIP, 1.0)], input) == [-x for x in input]
+}
+
+test "a pair that was turned and delayed is found again within 5 percent" {
+    for rate in [44_100.0f64, 48_000.0, 96_000.0] {
+        let own = noise((8.5 * rate).to_u64(), 0.3, 17)
+        for want in [[0.0f64, 1.2, 1.0, 150.0, 0.7, 100.0], [1.0, 3.4, 0.0, 120.0, 0.7, 100.0], [0.0, 2.0, 2.0, 110.0, 1.5, 100.0]] {
+            let other = fitted(rate, [(i, want[i]) for i in 0..6u64], own)
+            let heard = listened(own, other, rate)
+            assert std.f64.abs(heard[0] - 8.0) < 0.6
+            let .Some(got) = best_phase_fit(heard, rate) else { assert false; return }
+            assert got.values[catalog.FIT_FLIP] == want[catalog.FIT_FLIP] && got.values[catalog.FIT_TURN] == want[catalog.FIT_TURN]
+            assert std.f64.abs(got.values[catalog.FIT_DELAY] / want[catalog.FIT_DELAY] - 1.0) < 0.05
+            assert std.f64.abs(got.values[catalog.FIT_AT] / want[catalog.FIT_AT] - 1.0) < 0.05
+            assert std.f64.abs(got.values[catalog.FIT_SHARP] / want[catalog.FIT_SHARP] - 1.0) < 0.05
+            assert got.agreement > 97.0 && !got.other_first
+            // What it is set to now is worse, and the sum says the same.
+            let .Some(before) = phase_agreement(heard, rate, [0.0, 0.0, 0.0, 120.0, 0.7, 100.0]) else { assert false; return }
+            assert before < 80.0
+        }
+    }
+}
+
+/// The energy below 200 Hz when both sounds play.
+priv fn lows_of(x: [f32], y: [f32]) -> f64 {
+    let f = svf64_new()
+    svf64_tune(mut f, 48_000.0, 200.0, 0.7)
+    let sum = 0.0f64
+    for i in 0..x.len() { let v = svf64_step(mut f, (x[i] + y[i]).to_f64()).0; sum += v * v }
+    sum
+}
+
+test "a bass with notes and overtones gets fuller by what the search promises" {
+    let rate = 48_000.0f64
+    let own = plucked(rate, 9.0)
+    // Later, turned, upside down, with a sound and hiss of its own.
+    let other = fitted(rate, [(catalog.FIT_FLIP, 1.0), (catalog.FIT_DELAY, 0.9), (catalog.FIT_TURN, 1.0), (catalog.FIT_AT, 180.0)], own)
+    let hiss = noise(other.len(), 0.02, 99)
+    for i in 0..other.len() { other[i] = 0.6 * other[i] + hiss[i] }
+    let .Some(got) = best_phase_fit(listened(own, other, rate), rate) else { assert false; return }
+    let after = fitted(rate, [(i, got.values[i]) for i in 0..6u64], own)
+    let known = fitted(rate, [(catalog.FIT_FLIP, 1.0), (catalog.FIT_DELAY, 0.9), (catalog.FIT_TURN, 1.0), (catalog.FIT_AT, 180.0)], own)
+    let (was, now, most) = (lows_of(own, other), lows_of(after, other), lows_of(known, other))
+    assert got.agreement > 95.0 && now > 2.0 * was && now > 0.99 * most
+}
+
+test "unrelated sounds, silence and numbers that make no sense are refused, and it says when the other track should be delayed" {
+    let rate = 48_000.0f64
+    let own = noise(420_000, 0.3, 1)
+    assert best_phase_fit(listened(own, noise(420_000, 0.3, 2), rate), rate).is_none()
+    let quiet = listened(own, silence(420_000), rate)
+    assert quiet[0] == 0.0 && best_phase_fit(quiet, rate).is_none() && phase_agreement(quiet, rate, [0.0, 0.0, 0.0, 120.0, 0.7, 100.0]).is_none()
+    let late = fitted(rate, [(catalog.FIT_DELAY, 4.0)], own)
+    let heard = listened(late, own, rate)
+    assert best_phase_fit(heard, rate) is .Some(x) && x.other_first
+    let same = listened(own, own, rate)
+    assert phase_agreement(same, rate, [0.0, 0.0, 0.0, 120.0, 0.7, 100.0]) is .Some(x) && x > 99.9
+    assert phase_agreement(same, rate, [1.0, 0.0, 0.0, 120.0, 0.7, 100.0]) is .Some(x) && x < 0.1
+    heard[20] = std.f64.NAN
+    assert best_phase_fit(heard, rate).is_none() && best_phase_fit([], rate).is_none() && best_phase_fit(same, 0.0).is_none()
+}
+
+test "the ear hears the same in every block size and allocates nothing" {
+    let own = noise(48_000, 0.3, 1)
+    let other = noise(48_000, 0.3, 2)
+    let whole = listened(own, other, 48_000.0)
+    for block in [1u64, 128, 4096] {
+        let .Some(e) = move PhaseEar.new(RATE) else { assert false; return }
+        let at = 0u64
+        let before = std.perf.heap_allocs()
+        while at < own.len() {
+            let to = std.num.min(own.len(), at + block)
+            e.feed(own[at..to], own[at..to], other[at..to], other[at..to])
+            at = to
+        }
+        assert std.perf.heap_allocs() == before
+        let out: Vec<f32> = Vec.filled(PHASE_HEARD, 0.0)
+        e.read(mut out)
+        assert [x.to_f64() for x in out] == whole
+    }
+}
+
+test "ten seconds of noise at full level with each setting at its ends stay finite and within reach" {
+    let list = params(PHASEFIT)
+    for rate in [44_100.0f64, 96_000.0] {
+        let hiss = noise((10.0 * rate).to_u64(), 1.0, 31)
+        for i in 0..list.len() { for value in [list[i].min, list[i].max] {
+            let settings = lively(PHASEFIT)
+            settings.push((i, value))
+            assert peak(fitted(rate, settings, hiss)) < 8.0
+        } }
+    }
+}

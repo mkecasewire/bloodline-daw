@@ -52,6 +52,7 @@ pub fn explain(kind: u32, index: u32) -> Option<str> {
         LIVE_TUNE => pick(LIVE_TUNE_TEXTS, if index < TUNE_NOTES { i } else { TUNE_NOTES.to_u64() })
         BUS_GLUE => pick(BUS_GLUE_TEXTS, i)
         MAKE_ROOM => pick(MAKE_ROOM_TEXTS, i)
+        PHASEFIT => pick(PHASE_FIT_TEXTS, i)
         LIVE_CLEAN => pick(LIVE_CLEAN_TEXTS, if index < CLEAN_NOISE { i } else { CLEAN_NOISE.to_u64() })
         DOUBLER => pick(DOUBLER_TEXTS, i)
         SOFTEN => pick(SOFTEN_TEXTS, i)
@@ -1225,6 +1226,15 @@ priv const MAKE_ROOM_TEXTS: [str; 9] = [
     "On, only the middle of the stereo sound steps back, leaving wide guitars and keys at full level on the sides.",
     "Plays only the sound that is being taken away. Turn it on to hear what is carved out, then off again.",
     "How much of the carving is applied. At 0 % the sound passes untouched; start at 100 %.",
+]
+
+priv const PHASE_FIT_TEXTS: [str; 6] = [
+    "Turns the wave upside down. Try it first when two recordings of one sound get thin together; keep what has more bass.",
+    "Makes this track a little later. Use it when the other microphone stood further away: about 2.9 ms for each metre.",
+    "Turns low and high notes by different amounts, without making any louder. Half turn suits most pairs; Full turn reaches further.",
+    "Half of the turn is reached at this frequency. Move it slowly while both tracks play and stop where the bass is fullest.",
+    "How narrow the range is in which a Full turn happens. Up changes only notes near Turn at; start at 0.7. Half turn ignores it.",
+    "How much of the fitted sound you hear. Leave it at 100 %: in between, the original and the fitted sound cancel each other.",
 ]
 
 priv const LIVE_CLEAN_TEXTS: [str; 9] = [
