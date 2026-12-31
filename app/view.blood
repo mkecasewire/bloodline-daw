@@ -175,19 +175,20 @@ priv fn draw_status(mut v: ui.View<Msg>, m: Model) {
     v.stack("status", ui.Box { h: px(m.status_h()) }) { mut v =>
         block(mut v, 0.0, 0.0, m.w, 1.0, rgb(RULE))
         let font = ui.Font.sized(11.0, 0)
-        let offers = m.offers_places()
-        let left = if offers { OFFER_X } else if m.shows_news() { NEWS_X } else { 12.0 }
+        let song = m.offers_song_files()
+        let offers = !song && m.offers_places()
+        let left = if song || offers { OFFER_X } else if m.shows_news() { NEWS_X } else { 12.0 }
         let work = if m.stretching > 0 { "Stretching ${counted(m.stretching, "clip")}" } else { m.copy_text() }
         let taken: f64 = if work.is_empty() { 188.0 } else { 338.0 }
         let before_ears = m.finger_keys_w() + if m.reduced() { 12.0 } else { taken }
         let right = before_ears + m.ears_w() + m.explain_w()
         if m.explaining() is .Some(text) { write_explanation(mut v, text, left, m.w - right - left) }
-        else { write(mut v, if offers { m.recorded_text() } else if m.shows_news() { "New: ${m.news}" } else { status_text(m) }, left, mid, m.w - right - left, 15.0, DARK, font) }
+        else { write(mut v, if song { m.song_files_text() } else if offers { m.recorded_text() } else if m.shows_news() { "New: ${m.news}" } else { status_text(m) }, left, mid, m.w - right - left, 15.0, DARK, font) }
         if !m.reduced() && !work.is_empty() { write(mut v, work, m.w - 322.0, mid, 140.0, 15.0, DARK, ui.Font.aligned(11.0, 0, .Right)) }
         if !m.reduced() { write(mut v, sound_text(m.host), m.w - 172.0, mid, 160.0, 15.0, DARK, ui.Font.aligned(11.0, 0, .Right)) }
         draw_keys_for_fingers(mut v, m, taken)
         // Text painted after a control does not show.
-        if offers { recorded_buttons(mut v, m) } else if m.shows_news() { news_buttons(mut v, m.status_h()) }
+        if song { song_files_buttons(mut v, m) } else if offers { recorded_buttons(mut v, m) } else if m.shows_news() { news_buttons(mut v, m.status_h()) }
         draw_ears(mut v, m, before_ears)
         draw_explain_switch(mut v, m, before_ears + m.ears_w())
     }
@@ -260,6 +261,7 @@ pub fn status_text(m: Model) -> str {
         .PictureHandle { index, .. } => m.picture_hint(index)
         .NotePattern => "Click a cell to put a note there or take it away, or drag across the steps. The rows below set how each step plays."
         .Columns { .. } => "Drag across the columns to draw them. Right-click one to automate it."
+        .Taps { lane, .. } => if lane == 0 { "Press beside the bars to add an echo. Drag a bar for its level and time, double-click it to remove it, right-click to automate it." } else { "Drag up or down to change the nearest echo. Double-click to reset it, right-click to automate it." }
         .Pattern { .. } => "Drag across the steps to draw them. Double-click a step to type, right-click to automate it."
         .Steps => if m.draws_points() { "Drag a point, or press beside the line to add one. Double-click a point to remove it." } else { "Drag across the steps to draw them." }
         .None => if m.launch.open { m.launcher_hint() } else if m.launched() { "The launcher plays instead of the song on some tracks. Press ${m.key_or("G", "Launch")}, then All back, to return." } else if m.mixer { "Click a strip to select its track. ${m.key_or("M", "The Mixer button")} goes back to the arrangement." } else if m.reduced() { "Tap to set the start marker. Two fingers zoom." } else if m.fingers.now { "Two fingers zoom. Hold still for a menu." } else { "${m.key_or("Space", "Play")} plays from the start marker. ${m.key_or("Ctrl+K", "The search")} finds any command. Press ? for all shortcuts." }
@@ -318,6 +320,8 @@ priv fn edit_id(m: Model, what: Editing) -> ui.Id {
         }
         .Setting { id, index } => if m.song.device(id) is .Some(x) && x.kind == catalog.STEP_FX && index >= catalog.STEP_LEVELS {
             steps_id().child("typing")
+        } else if m.song.device(id) is .Some(x) && x.kind == catalog.TAPS && index >= catalog.TAPS_LEVELS {
+            taps_id().child("typing")
         } else {
             let (row, i) = m.setting_place(id, index)
             page.child("effects").child("parts").child("editor").child("body").child("fields").child("row").index(row).child("cell").index(i).child("typing")
