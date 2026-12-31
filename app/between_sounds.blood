@@ -84,9 +84,9 @@ priv const BLEND_H: f64 = 292.0
 priv const BLEND_ROWS: u64 = 8
 priv const BLEND_COLS: u64 = 3
 
-/// Whether an instrument has sounds that others can lie between: those with recordings, plugins and Bloodsynth do not.
+/// Whether an instrument has sounds that others can lie between: those with recordings, plugins, Bloodsynth and Drip Synth do not.
 pub fn has_blends(kind: u32) -> bool {
-    catalog.is_instrument(kind) && kind != catalog.SAMPLED && kind != catalog.DRUMS && kind != catalog.BLOODSYNTH && kind != catalog.HARDWARE
+    catalog.is_instrument(kind) && kind != catalog.SAMPLED && kind != catalog.DRUMS && kind != catalog.BLOODSYNTH && kind != catalog.DRIP && kind != catalog.HARDWARE
 }
 
 /// The setting between two others. What slides moves as on its slider, so frequencies and times move in even musical steps. A choice

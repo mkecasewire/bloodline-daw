@@ -73,8 +73,11 @@ priv fn length_of(text: str) -> Option<u64> {
     if ticks == 0 { .None } else { .Some(ticks) }
 }
 
-// Quarter notes per minute. `unit` counts for the old form with only a number. `.None` for words alone.
-priv fn tempo_of(text: str, unit: u64) -> Option<f64> {
+// What a tempo with only a number counts: three units in 6/8 and its like, and quarter notes in other metres.
+fn Meter.pulse(m: Meter) -> u64 { if m.top > 3 && m.top % 3 == 0 && m.bottom >= 4 { WHOLE * 3 / m.bottom } else { QUARTER } }
+
+// Quarter notes per minute. `pulse` counts for the old form with only a number. `.None` for words alone.
+priv fn tempo_of(text: str, pulse: u64) -> Option<f64> {
     let (out, quoted) = ("", false)
     for c in text.chars() { if c == '"' { quoted = !quoted; out.push(" ") } else if !quoted { out.push_char(c) } }
     let parts = out.split("=")
@@ -87,7 +90,7 @@ priv fn tempo_of(text: str, unit: u64) -> Option<f64> {
             let (top, bottom) = fraction_of(x) ?? return .None
             beat += top.to_f64() * 4.0 / bottom.to_f64()
         }
-    } else { beat = unit.to_f64() / QUARTER.to_f64() }
+    } else { beat = pulse.to_f64() / QUARTER.to_f64() }
     let bpm = beat * rate
     if bpm >= 1.0 && bpm <= 5000.0 { .Some(bpm) } else { .None }
 }

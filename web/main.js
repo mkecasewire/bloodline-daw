@@ -25,7 +25,7 @@ import { createSampleFolders } from './sample-folders.js'
 import { connectClipJobs } from './clip-job.js'
 import { resolveImportTempo } from './decode.js'
 import { createControls } from './controls.js'
-import { createGamepad, GAMEPAD } from './gamepad.js'
+import { createGamepad, createGamepadChoices, GAMEPAD } from './gamepad.js'
 import { createCopied } from './copied.js'
 import { collection as webEffects } from './effects/collection.js'
 import { registerEdits } from './edits-worker.js'
@@ -156,7 +156,7 @@ const EFFECT = {
   audacity: 290,
   aaf: 402,
   ardour: 403,
-  bloodsynthPage: 300,
+  creditPage: 300,
   sixFile: 375,
   chooseDawproject: 222,
   buildDawproject: 223,
@@ -630,6 +630,13 @@ function status(text) {
   lend(exports, [new TextEncoder().encode(text)], (ptr, length) => exports.app_notice(handle, ptr, length))
   ui.wake()
 }
+/** Says what follows and waits until that can be read, because the page then stands still. Hidden pages draw nothing, so not for long. */
+async function sayFirst(text) {
+  // The line about looking through what was dropped would hide it.
+  status('\x1f')
+  status(text)
+  await new Promise((done) => { requestAnimationFrame(() => setTimeout(done)); setTimeout(done, 200) })
+}
 /** Tells what an update added. On the first visit everything is new, so nothing is told. */
 function tellNews(returning) {
   const entries = listNews(guide)
@@ -969,7 +976,9 @@ const problems = createProblems({
 
 function disableApp() {
   appFailed = true
+  secondGamepad.want(false)
   gamepad.want(false)
+  secondPlay.close()
   livePlay.close()
   phrases.stop()
   ui?.close()
@@ -1246,28 +1255,40 @@ const capture = tool(show, async () => (await import('./capture-instrument.js'))
   report: show,
 }), 'stop', 'onEvent', 'problem')
 const plugins = createPlugins({ settings, onChange: sendCompanion, onEvent: onPluginEvent, onReady: useCompanion })
-const gamepad = createGamepad({
-  hear: (bytes, at) => livePlay.hear(GAMEPAD, bytes, at),
-  gone: () => livePlay.unplug(GAMEPAD),
+const gamepadChoices = createGamepadChoices({
+  settings,
+  read: () => ui.exports.app_gamepad_choices(ui.handle),
+  use: (player, choices) => ui.exports.app_gamepad_choose(ui.handle, player, choices),
+})
+/** What the first (0) and the second (1) game controller have in common. */
+const gamepadPlayer = (player, keys) => ({
+  hear: (bytes, at) => keys().hear(GAMEPAD, bytes, at),
+  gone: () => keys().unplug(GAMEPAD),
   button(index, down) {
     if (!ui || appFailed) return 0
-    const keys = ui.exports.app_gamepad_button(ui.handle, index, down)
+    const played = ui.exports.app_gamepad_button(ui.handle, player, index, down)
     ui.wake()
-    return keys
+    return played
   },
   takes: (bytes) => controls.takes(GAMEPAD, bytes),
+  found: (kind) => gamepadChoices.found(player, kind),
+  moved(connected, ...places) {
+    if (!ui || appFailed) return
+    ui.exports.app_gamepad_moved(ui.handle, player, connected, ...places)
+    ui.wake()
+  },
+})
+const gamepad = createGamepad({
+  ...gamepadPlayer(0, () => livePlay),
   stick: (bytes) => controls.stick(bytes),
   // Its learned buttons need it as an input.
   ready() {
     const work = controls.useGamepad()
     return work && settle(work)
   },
-  moved(connected, ...places) {
-    if (!ui || appFailed) return
-    ui.exports.app_gamepad_moved(ui.handle, connected, ...places)
-    ui.wake()
-  },
 })
+// The settings of the open instrument belong to the stick of the first.
+const secondGamepad = createGamepad({ ...gamepadPlayer(1, () => secondPlay), stick() {}, first: gamepad })
 const controls = createControls({
   navigator: gamepad.midi,
   settings,
@@ -1480,6 +1501,15 @@ const livePlay = createLivePlay({
   },
   report: show,
 })
+// The track of a second game controller. It is heard, but not recorded.
+const secondPlay = createLivePlay({
+  context: audio.context,
+  play: (track, ...key) => midiOut.play(track, ...key) || pluginTracks.play(track, ...key) || audio.live(track, ...key),
+  wheels: (track, ...turn) => midiOut.wheels(track, ...turn) || audio.wheels(track, ...turn),
+  onNote() {}, onWheels() {}, onKeys() {}, onDevices() {},
+  taken: (device, data) => controls.takes(device, data),
+  report: show,
+})
 // Made before `watchSound`, whose timer asks it while a slow computer still starts the editor.
 function feedCell(id, channels) {
   for (const { parts } of chunks(channels)) {
@@ -1604,6 +1634,7 @@ watchSound({
   renew: audio.renew,
   onSlept() {
     livePlay.releaseAll()
+    secondPlay.releaseAll()
     if (!songPlaying && !take) return
     // Sound that never ran did not stop because of sleep, and `advice` says what is missing.
     if (audio.opened().currentTime > 0) trouble('sound', SLEPT, true)
@@ -1792,7 +1823,12 @@ function aimKeys() {
   // The notes on the track before end first, through its own effects.
   livePlay.useSurface(ui.exports.app_surface_keys(ui.handle))
   livePlay.setTrack(onStage() ? 0 : track, ui.exports.app_live_fingers(ui.handle))
-  gamepad.want(!onStage() && !!ui.exports.app_gamepad_wanted(ui.handle))
+  const second = onStage() ? 0 : ui.exports.app_gamepad_track(ui.handle)
+  secondPlay.setTrack(second)
+  const wanted = !onStage() && !!ui.exports.app_gamepad_wanted(ui.handle)
+  gamepad.want(wanted)
+  secondGamepad.want(wanted && second !== 0)
+  gamepadChoices.keep()
   const now = ui.exports.app_revision(ui.handle)
   // Their lanes can be long, so they are read only when they may have changed.
   if (notesSeen !== `${track}:${now}`) changeNotes(track)
@@ -2083,7 +2119,7 @@ function perform(effect, argument) {
     case EFFECT.chooseLiveSet:
       return setPicker.click()
     case EFFECT.chooseAudioFolder:
-      return argument ? enqueue(takeUnsure) : chooseAudioFolder()
+      return argument === 1 ? enqueue(takeUnsure) : chooseAudioFolder(argument === 2 ? findLost : findInFolder)
     case EFFECT.lookForSets:
       if (argument === 2) return plugins.known() && !liveCompanion ? settle(plugins.find()) : undefined
       if (!argument) return chooseSetsFolder()
@@ -2119,8 +2155,9 @@ function perform(effect, argument) {
       return enqueue(async () => measureFile(await exportPlan()))
     case EFFECT.mixJob:
       return enqueue(async () => (await import('./mixes.js')).runMixJob(mixHost))
-    case EFFECT.bloodsynthPage:
-      return window.open(argument ? 'bloodsynth/LICENSE.txt' : 'https://github.com/LordEmonad/bloodsynth', '_blank', 'noopener')
+    case EFFECT.creditPage:
+      return window.open(['https://github.com/LordEmonad/bloodsynth', 'bloodsynth/LICENSE.txt', 'https://github.com/jondot/dripsynth',
+        'drip/LICENSE.txt', 'drip/NOTICE.txt', 'drip/LICENSE-Apache-2.0.txt'][argument], '_blank', 'noopener')
     case EFFECT.sixFile:
       return chooseSixVoices()
     case EFFECT.tidyJob:
@@ -3077,7 +3114,7 @@ async function keepLoop(device) {
 function addSteps({ steps, bars, meter, swing, grid }) {
   const placed = lend(ui.exports, [grid], (ptr, n) =>
     ui.exports.app_steps_add(ui.handle, steps, bars, meter, swing, ptr, n))
-  if (!placed) throw Error('Check the meter, recording and available tracks and try again.')
+  if (!placed) throw Error('Check the recording and the available tracks. If the start marker is in another time signature now, open Drum steps again.')
   ui.wake()
 }
 
@@ -3548,6 +3585,7 @@ function importNotes(call, file, bytes, x, y) {
 async function importScore(file, x, y) {
   const { exports, handle } = ui
   const bytes = await readScore(file)
+  await sayFirst(`Reading ${file.name}…`)
   const name = new TextEncoder().encode(file.name.replace(/\.[^.]+$/, '') || file.name)
   status('')
   lend(exports, [name, bytes], (...slices) => exports[/\.abc$/i.test(file.name) ? 'app_abc_open' : 'app_score_open'](handle, ...slices, x, y))
@@ -3832,6 +3870,7 @@ async function openReaper(selection) {
   const { exports, handle } = ui
   try {
     const { name, bytes, files } = await reaperProject(selection)
+    await sayFirst('Reading REAPER project…')
     status('')
     if (!lend(exports, [new TextEncoder().encode(name), bytes], (...slices) => exports.app_reaper_open(handle, ...slices))) {
       ui.wake()
@@ -4245,6 +4284,8 @@ async function openDawproject(blob) {
   const { exports, handle } = ui
   try {
     const { name, projectBytes, entries } = await (isRenoise(blob) ? (await import('./renoise.js')).openRenoisePreview : openDawprojectPreview)(blob, abort.signal)
+    await sayFirst(`Reading ${blob.name}…`)
+    abort.signal.throwIfAborted()
     status('')
     if (!lend(exports, [new TextEncoder().encode(name), projectBytes], (...slices) => exports.app_dawproject_open(handle, ...slices))) {
       ui.wake()
@@ -4405,7 +4446,7 @@ async function exportDawproject(soundMode) {
     const exportPlan = planBytes.length ? JSON.parse(new TextDecoder().decode(planBytes)) : { name: 'Untitled', audio: [], renders: [] }
     const { project } = parseProjectXml(xmlBytes)
     project.title = exportPlan.name || 'Untitled'
-    const needsRender = mode !== 'none' || (exportPlan.audio ?? []).some((a) => a.stretched)
+    const needsRender = mode !== 'none' || (exportPlan.audio ?? []).some((a) => a.stretched) || (exportPlan.renders ?? []).some((r) => r.split)
     const plan = needsRender ? await finishedPlan({ silent: true }) : null
     controller.signal.throwIfAborted()
     const module = needsRender ? await WebAssembly.compile(await loadEngine()) : null
@@ -4571,12 +4612,16 @@ async function openLiveSet(file, beside, point) {
   ui.wake()
 }
 
+// What a folder chosen with `folderPicker` is for.
+let findWith
+
 /** Asks for the folder with the set's audio. A page cannot open the paths in the set by itself. */
-async function chooseAudioFolder() {
+async function chooseAudioFolder(find) {
+  findWith = find
   if (!window.showDirectoryPicker) return folderPicker.click()
   try {
     const folder = await window.showDirectoryPicker({ id: 'live-audio' })
-    enqueue(() => findInFolder(walk(folder)))
+    enqueue(() => find(walk(folder)))
   } catch (error) {
     // Closing the browser's dialog is not a problem.
     if (error.name !== 'AbortError') show(`The folder could not be opened: ${error.message}.`)
@@ -4599,6 +4644,35 @@ async function findInFolder(files) {
   if (handle !== ui.handle) return
   audioFolders = [index, ...audioFolders.slice(0, 3)]
   await findAudio(index.search.bind(index), true, stopped)
+}
+
+/** Looks through a folder for the audio that the imports of this song still miss, and puts what is there into the song. */
+async function findLost(files) {
+  const { exports, handle } = ui
+  const song = store.song()
+  const cancelled = () => handle !== ui.handle || song !== store.song()
+  status('Looking for the audio files…')
+  try {
+    const index = await indexOf(files, () => !cancelled())
+    if (cancelled()) return
+    const needs = JSON.parse(new TextDecoder().decode(pull(exports, Uint8Array, (ptr, length) => exports.app_lost_needs(handle, ptr, length))))
+    audioFolders = [index, ...audioFolders.slice(0, 3)]
+    let unsure = 0
+    const hits = await index.search(needs.files, { onUnsure: () => unsure++, onPlaced: () => {} })
+    const found = new Map([...hits.entries()].filter(([, file]) => file))
+    const same = unsure ? ` ${unsure === 1 ? 'One has' : `${unsure} have`} the right name there, but may belong to another song.` : ''
+    trouble(NOT_THERE, found.size ? '' : `None of the missing audio files are in that folder.${same}`)
+    if (!found.size) return
+    await buildSet({ name: 'missing audio', needs, found }, exports.app_lost_build, 'The audio was not put in. If a track that plays it is frozen, unfreeze it first.', { cancelled, preset: true })
+  } finally {
+    status('')
+  }
+}
+
+/** The lists of imports have the day. */
+function tellDay() {
+  const now = new Date()
+  ui.exports.app_day(ui.handle, now.getFullYear(), now.getMonth() + 1, now.getDate())
 }
 
 // What the notice below is about.
@@ -4681,6 +4755,7 @@ async function buildLiveSet(adds) {
 
 async function buildSet({ name, needs, found, seconds }, build, problem, { cancelled = () => false, requireFound = false, preset = false } = {}) {
   problems.step('import')
+  tellDay()
   const { exports, handle } = ui
   const ids = new Uint32Array(needs.sources.length)
   const samples = new Map()
@@ -5567,7 +5642,7 @@ addEventListener('keydown', () => {
 folderPicker.addEventListener('change', () => {
   const files = [...folderPicker.files]
   folderPicker.value = ''
-  if (files.length) enqueue(() => findInFolder(listed(files)))
+  if (files.length) enqueue(() => findWith(listed(files)))
 })
 
 /** Repaints the app in the theme the page has. It leaves the song and the sound alone. */
@@ -5904,6 +5979,7 @@ async function openSong(id) {
 
 /** Starts a new song and lets `build` make it in the app from these samples. False, with the old song open, if it cannot. */
 function buildSong(samples, build) {
+  tellDay()
   return switchSong(async () => {
     const before = store.song()
     await store.newSong()
