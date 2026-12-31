@@ -26,6 +26,16 @@ test "bar 1 is saved and undone, and changes neither the signatures nor what is 
     assert s.set_signature(4, 3) && s.project().beats_per_bar.one() == 2 && s.delete_signature(4) && s.project().beats_per_bar.one() == 2
     assert s.undo() && s.undo() && s.undo() && s.project() == before
     assert !s.call_bar_one(std.u32.MAX) && s.project() == before
+    // Short 1/8 bars cannot put bar 1 at or past MAX_BEATS where reopening or typing "1" would fail.
+    let short = Session.new()
+    assert short.put_signature(Signature { bar: 0, beats: 1, value: 8 })
+    let kept = short.project().to_owned()
+    assert !short.call_bar_one(100002) && short.project() == kept
+    assert !short.call_bar_one(100000) && short.project() == kept
+    assert short.call_bar_one(99999)
+    let reopened = Session.new()
+    reopened.load(std.bytes.of_str(short.save()))?
+    assert reopened.project() == short.project() && parse_position("1", reopened.project().beats_per_bar) == .Some(49999.5)
 }
 
 test "bar 1 goes along with the music when time is put in or taken out before it" {

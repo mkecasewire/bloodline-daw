@@ -170,7 +170,7 @@ fn Meter.of(move list: Vec<Signature>) -> Meter {
 
 /// Whether a song can have these signatures.
 pub fn Meter.is_valid(m: Meter) -> bool {
-    if m.list.is_empty() || m.list.len() > MAX_CHANGES || m.list[0].bar != 0 || m.one.to_f64() > MAX_BEATS { return false }
+    if m.list.is_empty() || m.list.len() > MAX_CHANGES || m.list[0].bar != 0 || m.one.to_f64() >= MAX_BEATS { return false }
     for i in 0..m.list.len() {
         let x = m.list[i]
         if !x.is_valid() || x.bar.to_f64() > MAX_BEATS { return false }
@@ -395,7 +395,7 @@ pub fn Session.delete_signature(mut s: Session, bar: u32) -> bool {
 /// song cannot have.
 pub fn Session.call_bar_one(mut s: Session, bar: u32) -> bool {
     let meter = s.p.beats_per_bar.with_one(bar)
-    if meter.beat_of(bar.to_f64()) > MAX_BEATS { return false }
+    if !meter.is_valid() || meter.beat_of(bar.to_f64()) > MAX_BEATS { return false }
     let before = s.p.clone()
     s.p.beats_per_bar = move meter
     finish(mut s, move before)
