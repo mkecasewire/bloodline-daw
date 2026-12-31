@@ -383,7 +383,8 @@ test('notes and sound recorded into launcher cells loop, and are there again in 
   await page.keyboard.press('Escape')
   const [voice, synth] = await stored(page, (p) => p.tracks.length === 2 && p.tracks)
   await press(page, `Arm ${voice.name} for recording`)
-  await press(page, `Arm ${synth.name} for recording`)
+  // A plain click would disarm the other track.
+  await control(page, `Arm ${synth.name} for recording`).click({ force: true, modifiers: ['Control'] })
   await press(page, 'Keyboard: play an instrument')
   await command(page, 'Clip launcher or arrangement')
   await command(page, 'Launcher: Add row')
