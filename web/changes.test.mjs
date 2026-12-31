@@ -129,3 +129,13 @@ test('the page and what floats above it are compared apart', () => {
   assert.deepEqual(changes.inside(whole, 1, [0, 0, 500, 9], 1).runs.map((r) => r.text), ['menu'])
   assert.equal(changes.inside(whole, 0, [0, 0, 500, 9], 1).count, 1)
 })
+
+test('a shape that moves after a picture has loaded is painted where it was and where it is', () => {
+  const changes = createChanges()
+  const at = (y) => changes.next(frame([[10, y, 5, 5]]), ['a', 'a'], 1000, 500, 1)
+  at(0)
+  at(0)
+  changes.forget()
+  assert.deepEqual(at(0), [null, null])
+  assert.deepEqual(at(100), [[[10, 0, 15, 5], [10, 100, 15, 105]], []])
+})

@@ -132,8 +132,13 @@ pub fn Model.sound_panel_key(mut m: Model) {
 
 /// The keys that sound on the track of the open instrument: those held on any keyboard, and the notes of the song.
 pub fn Model.sounding_keys(m: Model) -> [bool; 128] {
+    if m.panel_track() is .Some(t) { m.sounding_on(t.id) } else { [false; 128] }
+}
+
+/// The keys that sound on a track.
+pub fn Model.sounding_on(m: Model, track: u32) -> [bool; 128] {
     let out = [false; 128]
-    let .Some(t) = m.panel_track() else { return out }
+    let .Some(t) = m.song.track(track) else { return out }
     if m.live_track() == t.id { out = m.live_play.held }
     let p = m.song.project()
     if !m.clock.playing || m.playing(t.id).now != 0.0 || !p.audible(t) { return out }

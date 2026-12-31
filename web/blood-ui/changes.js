@@ -137,8 +137,8 @@ export function createChanges() {
   let last = null
   let spare = new Uint32Array(0)
   return {
-    /** The next frame is painted whole. */
-    forget() { last = null },
+    /** The next frame is painted whole. The spare array goes too, or the next two frames would share it and seem equal. */
+    forget() { last = null; spare = new Uint32Array(0) },
     /**
      * For each layer the rectangles in which `frame` differs from the frame before, in device pixels, or null to paint all of it.
      * `keys` name for each layer everything else that changes its picture.
