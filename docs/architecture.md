@@ -2456,6 +2456,9 @@ Host requests: 213 finds the outputs, which may ask the user, and 214 ends all n
 - Every control goes through `Area.Handle`, which names what it changes sideways and upwards, and from there through `write_setting`.
 - A picture's handle is for the pointer only, so the same setting needs a `knob` or a `readout`, which have the keyboard and the name for a screen reader.
 - The panel is 250 to 480 pixels high (`Model.instrument_room`). The host keeps the height; the song does not have it.
+- `app/wavetable_view.blood` keeps the place of every control in `wave_spots`, so that a source dragged from the strip (`Area.Source`) finds the one
+  under the pointer. Names, groups and harmonics of the tables come from `catalog/wave_tables.blood`. A new table in `synth/` needs a line and its
+  harmonics there; without them it is listed by its number and has no picture. A test in `engine/` compares picture and sound.
 - Colours come from `app/theme.blood`. A new page of an instrument needs a line in `tools/page_check/panels.mjs`; see `morePages` there.
 
 ## Freezing and bouncing

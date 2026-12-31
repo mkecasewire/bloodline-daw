@@ -185,6 +185,7 @@ pub fn status_text(m: Model) -> str {
     if m.cell_taking() { return m.cell_take_text() }
     if !m.sync.following.is_empty() { return "Following ${m.sync.following}" }
     if m.notes_h() > 0.0 && m.drag.is_none() && m.hover is .None && m.notes is .Some(n) { return if m.shows_steps() { STEPS_HINT.clone() } else { n.roll.hint() } }
+    if m.wave_hint() is .Some(text) { return text }
     if m.auto_touched() is .Some(i) { return m.autos.open[i].auto.hint() }
     match if m.drag is .Some(d) { d.grab } else { m.hover } {
         .MapBox => "Drag to move around the song. Double-click to see all of it."
@@ -214,6 +215,7 @@ pub fn status_text(m: Model) -> str {
         .InstrumentEdge => "Drag up or down to change the height of the instrument. Double-click to switch between tall and normal."
         .Handle { up, .. } if up.is_some() => "Drag up or down to change, or turn the wheel; hold Shift first for fine changes. Double-click to reset. Click a number to type it."
         .Handle { .. } => "Drag sideways to change, or turn the wheel; hold Shift first for fine changes. Double-click to reset."
+        .Source { .. } => "Drag it onto a control to move that. Click to choose from a list."
         .NotesEdge => "Drag up or down to change the height of the note editor. Double-click to switch between tall and normal."
         .Fold { .. } => "Click to fold or open the track. Alt+click folds or opens all of them."
         .Knob { .. } => "Drag to change. Double-click to reset."
@@ -242,7 +244,7 @@ pub fn Model.cursor(m: Model) -> u32 {
     if m.notes_h() > 0.0 && m.drag.is_none() && m.hover is .None && m.notes is .Some(n) { return n.roll.cursor() }
     if m.auto_touched() is .Some(i) { return m.autos.open[i].auto.cursor() }
     match if m.drag is .Some(d) { d.grab } else { m.hover } {
-        .Header { .. } | .Chord { .. } | .LoopBar | .Part { .. } | .File { .. } | .Builtin { .. } | .Cell { .. } | .Head { .. } | .Device { .. } | .StripEffect { .. } | .Band { .. } => 1
+        .Header { .. } | .Chord { .. } | .LoopBar | .Part { .. } | .File { .. } | .Builtin { .. } | .Cell { .. } | .Head { .. } | .Device { .. } | .StripEffect { .. } | .Band { .. } | .Source { .. } => 1
         .Slip { .. } | .ChordEdge { .. } | .Edge { .. } | .Seam { .. } | .LoopEnd { .. } | .MapEnd { .. } => 2
         .Fade { .. } | .DetailFade { .. } => 3
         .Level { .. } | .AddLevel { .. } => 1

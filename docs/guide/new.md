@@ -156,6 +156,9 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
   one before stays in the list. [Songs…](app) Read more in [Saving and backups](storage.md).
 - **Back up all your songs in one file.** Bring them back here or on another computer, with your own sounds.
   [Back up all songs…](app) Read more in [Saving and backups](storage.md).
+- **See the wavetables move.** The Wavetable shows each table as a stack of waves: drag through it, and choose tables by their picture.
+  Drag an envelope or LFO onto a control to let it move. Envelopes and the filter are pictures too.
+  [Instrument of the track](app) Read more in [Instruments](instruments.md).
 - **Rotating speaker.** Add **Rotating speaker** under **Movement** for a spinning horn and drum with **Slow**, **Fast** and **Stop** speeds, drive and stereo microphones. Read more in [Mixing](mixing.md).
 - **Make drums hit with one effect.** **Drum bus** drives, sharpens and squeezes a drum track or group, and adds a low note to
   every kick that can follow the key of the song. Read more in [Mixing](mixing.md).

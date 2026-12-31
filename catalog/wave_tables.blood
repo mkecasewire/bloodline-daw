@@ -1,0 +1,104 @@
+/// The names and groups of the wavetable's tables, and their harmonics for pictures. The sound comes from `synth/wavetable.blood`;
+/// a test in `engine/` compares the two. A new table there gets a line here.
+namespace catalog
+
+/// A table of the wavetable instrument.
+pub struct WaveTable {
+    pub name: str
+    pub group: str
+}
+
+/// How many tables there are to choose from. The setting itself says so.
+pub fn wave_table_count() -> u32 { WT_PARAMS[WT_TABLE_A.to_u64()].max.to_u32() + 1 }
+
+/// The name of a table by its number, or none if nobody has named it yet.
+pub fn wave_table(index: u32) -> Option<WaveTable> {
+    let (name, group) = match index {
+        0 => ("Saw", "Basic")
+        1 => ("Square", "Basic")
+        2 => ("Triangle", "Basic")
+        3 => ("Octaves", "Stacked")
+        4 => ("Fifths", "Stacked")
+        5 => ("Reed", "Wind")
+        6 => ("Vowel", "Voice")
+        7 => ("Glass", "Bells")
+        8 => ("Chime", "Bells")
+        9 => ("Hollow", "Wind")
+        10 => ("Brass", "Wind")
+        11 => ("Pipe", "Wind")
+        12 => ("Comb", "Stacked")
+        13 => ("Bell", "Bells")
+        14 => ("Wire", "Keys")
+        15 => ("Organ", "Keys")
+        16 => ("Nasal", "Voice")
+        17 => ("Flute", "Wind")
+        18 => ("Clavinet", "Keys")
+        19 => ("Air", "Voice")
+        // The place for a recording. No recording can be loaded yet, so it holds a sine.
+        20 => ("Sine", "Basic")
+        _ => return .None
+    }
+    .Some(WaveTable { name, group })
+}
+
+/// The sixteen sine harmonics of a table at a position and warp, or none for a table without a picture. They are scaled as
+/// in the instrument, where the sizes of a whole cycle add up to one.
+pub fn wave_harmonics(table: u32, position: f64, warp: f64) -> Option<[f64; 16]> {
+    if wave_table(table).is_none() || !position.is_finite() || !warp.is_finite() { return .None }
+    let place = 3.0 * std.f64.clamp(position, 0.0, 1.0)
+    let first = std.num.min(place.to_u64(), 2)
+    let (a, b) = (wave_cycle(table, first), wave_cycle(table, first + 1))
+    let part = place - first.to_f64()
+    let mix: [f64; 16] = [0.0; 16]
+    for h in 0..16u64 { mix[h] = a[h] * (1.0 - part) + b[h] * part }
+    let w = std.f64.clamp(warp, 0.0, 2.0)
+    let odd = 1.0 - (w - 1.0).abs()
+    let octave = std.f64.max(w - 1.0, 0.0)
+    let out: [f64; 16] = [0.0; 16]
+    for h in 0..16u64 {
+        let even = h % 2 == 1
+        out[h] = mix[h] * (1.0 - 0.7 * octave - if even { odd } else { 0.0 }) + if even { 0.7 * octave * mix[h / 2] } else { 0.0 }
+    }
+    .Some(out)
+}
+
+priv fn wave_cycle(table: u32, frame: u64) -> [f64; 16] {
+    let roll = [2.0f64, 0.5, 0.12, 0.0][frame]
+    let out: [f64; 16] = [0.0; 16]
+    let sum = 0.0f64
+    for h in 0..16u64 {
+        out[h] = wave_partial(table, h + 1) / (1.0 + h.to_f64() * roll)
+        sum += out[h].abs()
+    }
+    for x in mut out { x /= sum }
+    out
+}
+
+// The bright end of each table: the size of harmonic `n`, counted from one.
+priv fn wave_partial(table: u32, n: u64) -> f64 {
+    if n == 1 { return 1.0 }
+    let h = n.to_f64()
+    match table {
+        0 => 1.0 / h
+        1 => if n % 2 == 1 { 1.0 / h } else { 0.0 }
+        2 => if n % 4 == 1 { 1.0 / (h * h) } else if n % 4 == 3 { -1.0 / (h * h) } else { 0.0 }
+        3 => if n == 2 || n == 4 || n == 8 || n == 16 { 1.4 / h } else { 0.0 }
+        4 => if n % 3 == 0 { 2.0 / h } else { 0.0 }
+        5 => if n % 2 == 1 { 2.0 / h } else { -0.4 / h }
+        6 => 0.85 / (1.0 + (h - 4.0) * (h - 4.0)) + 0.5 / (1.0 + (h - 9.0) * (h - 9.0))
+        7 => if n == 6 || n == 13 { 0.45 } else { 0.0 }
+        8 => if n % 5 == 0 { 2.0 / h } else if n == 2 { 0.3 } else { 0.0 }
+        9 => if n % 4 == 3 { -1.6 / h } else { 0.0 }
+        10 => 3.0 / (2.0 + h * h * 0.35)
+        11 => if n <= 4 { 2.0 / (h * h) } else { 0.0 }
+        12 => if n % 3 == 1 { 2.5 / h } else { 0.0 }
+        13 => if n == 3 || n == 7 || n == 11 || n == 16 { -0.35 } else { 0.0 }
+        14 => std.f64.sin(h * 1.7) / h
+        15 => if n == 2 || n == 3 || n == 4 || n == 6 { 0.45 } else { 0.0 }
+        16 => 0.8 / (1.0 + (h - 5.0) * (h - 5.0))
+        17 => 1.0 / (h * h)
+        18 => if n % 2 == 0 { -1.5 / h } else { 0.8 / h }
+        19 => if n > 9 { std.f64.sin(h * 2.3) * 0.22 } else { 0.0 }
+        _ => 0.0
+    }
+}
