@@ -210,7 +210,7 @@ priv fn browser_id() -> ui.Id { box_id().child("sounds") }
 // What a device sounds like, if it is one of the sounds.
 priv fn Model.sound_of(m: Model, x: session.Device) -> Option<SoundOf> {
     for k in m.own_for(x) { if m.holds(x, m.own.book.sounds[k].devices[0]) { return .Some(.Own { id: m.own.book.sounds[k].id }) } }
-    if current_sound(x) is .Some(index) { .Some(.Factory { kind: x.kind, index }) } else { .None }
+    if current_sound(x) is .Some(index) && m.kit_holds(x, index) { .Some(.Factory { kind: x.kind, index }) } else { .None }
 }
 
 // Whether a sound of the same instrument, or of another one, destroys work: settings changed by hand, or files that a
@@ -218,6 +218,8 @@ priv fn Model.sound_of(m: Model, x: session.Device) -> Option<SoundOf> {
 priv fn Model.work_in(m: Model, x: session.Device) -> (bool, bool) {
     let now = m.sound_of(x)
     if now is .None { return (true, true) }
+    // A recognised kit can be made again, recordings and all.
+    if now is .Some(.Factory { kind, index }) && kind == catalog.DRUMS && index >= PLAIN_KITS { return (false, false) }
     (false, now is .Some(.Factory { .. }) && x.samples.view_of().any({ id => id != 0 }))
 }
 
@@ -370,10 +372,16 @@ priv fn Model.no_sound(mut m: Model) {
     m.check_dock()
 }
 
+// Remember recordings brought in for a preview. On closing, drop_sample keeps any
+// that still belong to the song or to one of its undo or redo steps.
+priv fn Model.tried_recording(mut m: Model, id: u32) {
+    if !m.browse.had.contains(id) && !m.browse.brought.contains(id) { m.browse.brought.push(id) }
+}
+
 /// Comes after an own sound was put into the song with these recordings, or was not.
 pub fn Model.own_sound_tried(mut m: Model, fits: bool, pairs: [(u32, u32)]) {
     if !fits { m.no_sound(); return }
-    for (_, id) in pairs { if !m.browse.had.contains(id) && !m.browse.brought.contains(id) { m.browse.brought.push(id) } }
+    for (_, id) in pairs { m.tried_recording(id) }
     if !pairs.is_empty() { m.browse.delay = RECORDINGS_S }
     m.hear_phrase()
 }
@@ -548,7 +556,7 @@ priv fn sounds_panel(mut v: ui.View<Msg>, m: Model) {
                     if b.found.is_empty() {
                         let text = if b.group == FAVOURITES && b.field.value.is_empty() { "Click the star beside a sound to find it here." }
                             else if b.group == USED_LAST && b.field.value.is_empty() { "The sounds you keep will be listed here." }
-                            else if all_of(b) { "No sound here has this in its name. Try another group." }
+                            else if browsing_group(b) { "No sound here has this in its name. Try another group." }
                             else { "No sound here. Try All sounds or All instruments." }
                         write(mut v, text, 8.0, 6.0, inner - 16.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
                     }
@@ -568,7 +576,7 @@ priv fn sounds_panel(mut v: ui.View<Msg>, m: Model) {
     }
 }
 
-priv fn all_of(b: SoundBrowser) -> bool { b.shows_all() && b.group != ALL_SOUNDS }
+priv fn browsing_group(b: SoundBrowser) -> bool { b.shows_all() && b.group != ALL_SOUNDS }
 
 priv fn group_row(mut v: ui.View<Msg>, b: SoundBrowser, i: u64, h: f64) {
     let on = b.group == i

@@ -34,7 +34,10 @@ test "the search finds names and groups, in one instrument or in all" {
     // From more than one instrument.
     assert shown_names(r.m).len() == 12 && shown_names(r.m)[0] == "Choir" && shown_names(r.m).contains("One singer")
     r.press_button("Group Drums")
-    assert shown_names(r.m) == ["Studio kit", "Tight kit"]
+    let drums = shown_names(r.m)
+    assert drums.len() == (sound_count(catalog.DRUMS) + sound_count(catalog.DRUM_SYNTH)).to_u64()
+    assert drums.contains("Studio kit") && drums.contains("Tight kit")
+    for kit in 0..catalog.KIT_COUNT { assert drums.contains(catalog.kit_name(kit)) }
     search_for(mut r, "organ")
     r.press_button("Group All sounds")
     assert shown_names(r.m).contains("Soft reed") && shown_names(r.m).contains("Cabinet organ") && r.m.browse.counts[ALL_SOUNDS] == shown_names(r.m).len()
@@ -43,6 +46,34 @@ test "the search finds names and groups, in one instrument or in all" {
     let sum: u64 = 0
     for i in FIRST_GROUPS.len()..GROUP_COUNT { sum += r.m.browse.counts[i] }
     assert sum == r.m.browse.rows.len()
+}
+
+test "a tried drum kit leaves with its recordings on Escape" {
+    let r = browser_rig()
+    let before = r.m.song.save()
+    let had = [s.id for s in r.m.song.samples()]
+    r.press_button("All instruments")
+    search_for(mut r, "house")
+    r.press_button("House")
+    assert make_sounds(mut r, 99) > 0 && silent_pads(machine(r)) == 0
+    assert r.m.song.samples().len() > had.len()
+    r.key(0, 27.0)
+    assert synth(r).kind == catalog.SYNTH && [s.id for s in r.m.song.samples()] == had
+    assert r.m.song.save() == before
+}
+
+test "a tried drum kit asks about a pad of one's own and leaves factory recordings alone" {
+    let r = kit_rig()
+    use_sound(mut r, PLAIN_KITS)
+    assert make_sounds(mut r, 99) > 0 && r.m.work_in(machine(r)) == (false, false)
+    send(mut r, .Instrument { msg: .Assign { sample: 1 } })
+    let before = r.m.song.save()
+    r.press_button("Modified")
+    r.press_button("Deep house")
+    r.press_button("Use sound")
+    assert r.m.browse.asking
+    r.key(0, 27.0)
+    assert r.m.song.save() == before
 }
 
 test "ten sounds are tried and Escape leaves the song and its undo steps as they were" {
