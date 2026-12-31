@@ -17,17 +17,21 @@ test "a step and its setting hold the same" {
     assert param_count(NOTE_PATTERN) == PATTERN_STEP + PATTERN_MOST && is_note_effect(NOTE_PATTERN)
 }
 
-test "there are twelve patterns, the first is what a new one plays, and all are different" {
-    assert preset_count(NOTE_PATTERN) == 12 && preset(NOTE_PATTERN, 12) is .None
+test "there are 52 patterns in four kinds, the first is what a new one plays, and all are different" {
+    assert preset_count(NOTE_PATTERN) == 52 && preset(NOTE_PATTERN, 52) is .None
     let settings = params(NOTE_PATTERN)
     let seen: Vec<Vec<f64>> = []
-    for i in 0..12u32 {
+    let names: Vec<str> = []
+    for i in 0..52u32 {
         let .Some(p) = preset(NOTE_PATTERN, i) else { assert false; return }
         assert p.values.len() == settings.len() && !p.name.is_empty()
         for k in 0..settings.len() { assert settings[k].accepts(p.values[k]) }
         assert !(seen.any { x => x == p.values })
         seen.push(p.values.clone())
+        assert !names.contains(p.name) && PATTERN_GROUPS[..].any({ g => g == pattern_group(i) })
+        names.push(p.name.clone())
     }
+    assert [[i for i in 0..52u32 if pattern_group(i) == g].len() for g in PATTERN_GROUPS] == [13, 13, 15, 11] && pattern_group(52) == ""
     assert seen[0] == [p.default for p in settings]
     // The fourth step of the acid line goes on, and the last hit of "Rolls" is four soft ones of all keys.
     assert pattern_step(seen[8][PATTERN_STEP.to_u64() + 3]).tie && !pattern_step(seen[8][PATTERN_STEP.to_u64() + 2]).tie

@@ -1,0 +1,229 @@
+/// Tracks that are edited as one, such as the microphones of a drum kit: which clips an action takes along, the entries in the
+/// menu of a track, and hits that go to the grid on all of them. `session/edit_together.blood` keeps them in time.
+///
+/// The selection says what goes along. A press on a clip selects those at the same place on the other tracks, and with Alt only that
+/// clip; an action on a clip then takes those along that are selected with it.
+namespace app
+
+/// What the menu of a track asks for.
+@derive(Copy, Eq)
+pub enum TogetherMsg {
+    /// Joins the selected tracks or those in a group, or lets them be edited on their own again.
+    Turn { track: u32 }
+    /// Looks for hits on this track, or no longer.
+    Hits { track: u32 }
+}
+
+priv const TOGETHER_ONLY: str = "Select several tracks with Ctrl or Shift first, or use the menu of a group."
+priv const MARK_ALONE: str = "This clip is edited together with others. Search for “Put hits on the grid” to move them all. To mark one alone, hold Alt and click it."
+/// How much faster or slower playing can be than the song to be made even by cutting.
+priv const EVEN_LEAST: f64 = 0.87
+priv const EVEN_MOST: f64 = 1.15
+
+/// Clips with those at the same place on tracks edited together, each once. The first stays the first.
+pub fn Model.with_twins(m: Model, ids: [u32]) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for id in ids {
+        if !out.contains(id) { out.push(id) }
+        for x in m.song.twins(id) { if !out.contains(x) { out.push(x) } }
+    }
+    out
+}
+
+/// The clips that an action on this one takes along: those at the same place that are selected with it, or all if it is not selected.
+pub fn Model.twins_of(m: Model, id: u32) -> Vec<u32> {
+    let all = m.song.twins(id)
+    if m.is_picked(id) { all.retain { x => m.is_picked(x) } }
+    all
+}
+
+/// A clip and those that an action on it takes along.
+pub fn Model.whole(m: Model, id: u32) -> Vec<u32> {
+    let all = [id]
+    all.append_move(m.twins_of(id))
+    all
+}
+
+/// Selects the clips at the same place as a clip that was just selected, or with `alone` takes them out.
+pub fn Model.pick_twins(mut m: Model, clip: u32, alone: bool) {
+    let all = m.song.twins(clip)
+    if alone { m.picked.retain { x => !all.contains(x) }; return }
+    for x in all { if !m.is_picked(x) { m.picked.push(x) } }
+}
+
+/// The clip that was pressed last, not one of those that came with it.
+pub fn Model.lead_clip(m: Model) -> Option<u32> {
+    if m.picked.is_empty() { return .None }
+    let last = m.picked[m.picked.len() - 1]
+    if m.picked.len() == 1 { return .Some(last) }
+    let all = m.song.twins(last)
+    for x in m.picked { if x == last || all.contains(x) { return .Some(x) } }
+    .None
+}
+
+/// The selected clip, if it is the only one apart from those that came with it.
+pub fn Model.sole_clip(m: Model) -> Option<u32> {
+    let id = m.lead_clip() ?? return .None
+    if m.picked.len() == 1 + m.twins_of(id).len() { .Some(id) } else { .None }
+}
+
+/// Whether one recording is selected, apart from those that came with it.
+pub fn Model.picks_recording(m: Model) -> bool { m.sole_clip() is .Some(id) && m.song.clip(id) is .Some(c) && m.song.sample(c.sample).is_some() }
+
+/// Tracks with those they are edited together with, in the order of the project.
+pub fn Model.with_joined(m: Model, tracks: [u32]) -> Vec<u32> {
+    let all = tracks.to_vec()
+    for id in tracks { for x in m.song.joined_tracks(id) { if !all.contains(x) { all.push(x) } } }
+    if all.len() == tracks.len() { return all }
+    [t.id for t in m.song.project().tracks if all.contains(t.id)]
+}
+
+/// Whether a track is out of sight and is not edited together with one that shows.
+pub fn Model.hides_wholly(m: Model, track: u32) -> bool {
+    m.hides(track) && !m.song.joined_tracks(track).view_of().any({ x => !m.hides(x) })
+}
+
+/// What a drag that began on a clip moves.
+pub fn Model.held_clips(m: Model, d: Drag, clip: u32) -> Vec<u32> {
+    let ids = ids_at_press(d, clip)
+    let twins = m.song.twins(clip)
+    if twins.is_empty() { return ids }
+    if d.alone { ids.retain { x => !twins.contains(x) }; return ids }
+    m.with_twins(ids)
+}
+
+/// Does something to a clip and to those that go along, as one undo step. If it fails for one of them, none changes.
+pub fn Model.each_twin(mut m: Model, id: u32, f: (mut session.Session, u32) -> bool) -> bool {
+    let all = m.whole(id)
+    let own = !m.song.in_gesture()
+    if own { m.song.begin() }
+    let done = true
+    for x in all { done = f(mut m.song, x) && done }
+    if own { if done { m.song.commit() } else { m.song.cancel() } }
+    done
+}
+
+/// Handles the entries in the menu of a track.
+pub fn Model.on_together(mut m: Model, msg: TogetherMsg) {
+    m.menu = .None
+    match msg {
+        .Turn { track } => {
+            let all = m.along(track)
+            if m.is_together(track) {
+                let _ = m.song.part_tracks(all)
+                m.say("Each of these tracks is edited on its own again.")
+            } else if m.song.join_tracks(all) {
+                let count = [t.id for t in m.song.project().tracks if all.contains(t.id) && t.kind == session.TRACK].len()
+                m.notice = if count == 0 { "The tracks in this group are edited together now. Hold Alt to change one clip alone." } else { "$count tracks are edited together now. Hold Alt to change one clip alone." }
+            } else { m.notice = TOGETHER_ONLY }
+        }
+        .Hits { track } => {
+            let on = m.finds_hits(track)
+            if !m.song.find_hits_on(track, !on) { m.notice = "Choose “Edit together” for this track and others first."; return }
+            m.say(if on { "Hits are not looked for on this track." } else { "Hits are looked for on this track." })
+        }
+    }
+}
+
+/// Whether all tracks that the menu of this one is for are edited together.
+pub fn Model.is_together(m: Model, track: u32) -> bool {
+    let all: Vec<u32> = []
+    for id in m.along(track) {
+        for t in m.song.project().tracks { if t.kind == session.TRACK && (t.id == id || m.inside_group(t.id, id)) { all.push(t.id) } }
+    }
+    if all.is_empty() { return false }
+    let set = m.song.joined_tracks(all[0])
+    !all.view_of().any({ id => !set.contains(id) })
+}
+
+priv fn Model.inside_group(m: Model, id: u32, group: u32) -> bool {
+    let at = if m.song.track(id) is .Some(t) { t.group } else { 0 }
+    while at != 0 {
+        if at == group { return true }
+        at = if m.song.track(at) is .Some(t) { t.group } else { 0 }
+    }
+    false
+}
+
+/// Whether hits are looked for on a track.
+pub fn Model.finds_hits(m: Model, track: u32) -> bool { m.song.track(track) is .Some(t) && t.joined is .Some(j) && j.hits }
+
+/// Moves the hits of a clip, and of all that is edited with it, towards the grid.
+pub fn Model.move_hits_together(mut m: Model, id: u32, amount: u32) {
+    let .Some(c) = m.song.clip(id) else { return }
+    let (start, end) = (c.start, c.end(m.bpm()))
+    let hits = m.song.hits_together(id)
+    if hits.is_empty() { m.say("No clear hits in this piece."); return }
+    let grid = m.lines()
+    let marks = hit_moves((start, end), [(hit, grid.near(hit)) for hit in hits], amount.to_f64() / 100.0)
+    if marks.is_empty() { m.say("The hits are too close together for this grid. Choose a finer one."); return }
+    if !m.cut_together(id, 0.0, marks, true) { return }
+    m.notice = "Moved the hits on ${m.song.joined_tracks(m.clip_track(id)).len()} tracks ${amount}% towards the grid."
+}
+
+priv fn Model.clip_track(m: Model, clip: u32) -> u32 { if m.song.clip(clip) is .Some(c) { c.track } else { 0 } }
+
+priv fn Model.cut_together(mut m: Model, id: u32, by: f64, marks: [(f64, f64)], fixed: bool) -> bool {
+    let made = m.song.shift_together(id, by, marks, fixed)
+    if made.is_empty() {
+        m.notice = "The hits stay where they are. All of these tracks need recordings here that are not frozen, and a song holds ${session.MAX_CLIPS} clips. Split long clips first."
+        return false
+    }
+    m.beat_marks = false
+    m.range = .None
+    m.picked = if m.song.clip(id).is_some() { m.with_twins([id]) } else { move made }
+    true
+}
+
+/// "Straighten" for several recordings: puts each beat on that of the song by cutting all of them at the same places.
+pub fn Model.straighten_together(mut m: Model, b: beats.Beats) {
+    let id = m.tool.clip
+    let bpm = m.bpm().to_owned()
+    let .Some(c) = m.song.clip(id) else { return }
+    let start = c.start
+    if c.tempo != 0.0 { m.beating.note = "Switch off Follow tempo for these clips first."; return }
+    let .Some(s) = b.straighten(c.dur, bpm.change(start).bpm) else { m.beating.note = "This is too far from the song's tempo. Use its tempo first."; return }
+    for i in 1..b.times.len() {
+        let pace = (s.times[i] - s.times[i - 1]) / (b.times[i] - b.times[i - 1])
+        if !within_even(pace) {
+            m.beating.note = "Several recordings are made even by cutting, and this is too far from the song's tempo for that. Use its tempo first."
+            return
+        }
+    }
+    let bar = first_bar(b)
+    let to = bar_start(bpm, m.bars(), start, s.times[bar])
+    let marks = [(bpm.after(start, b.times[i]), bpm.after(to, s.times[i])) for i in 0..b.times.len()]
+    // What the panel shows, for the bars.
+    let draft = if m.beating.bars && m.beating.found is .Some(d) { Option<beats.Draft>.Some(d.clone()) } else { Option<beats.Draft>.None }
+    m.song.begin()
+    if !m.cut_together(id, to - start, marks, false) || (draft is .Some(d) && !m.write_player_bars(bpm.after(to, s.times[bar]), d)) {
+        m.song.cancel()
+        m.beating.note = "The recordings cannot be cut here. None of these tracks may be frozen, and a song holds ${session.MAX_CLIPS} clips."
+        m.notice = ""
+        return
+    }
+    m.song.commit()
+    cancel_tool(mut m)
+    m.menu = .None
+    m.notice = "The beats of ${m.song.joined_tracks(m.clip_track(id)).len()} tracks lie on those of the song now."
+}
+
+priv fn within_even(pace: f64) -> bool { pace >= EVEN_LEAST && pace <= EVEN_MOST }
+
+/// Refuses a mark by hand on a clip that others go along with: it would stretch that one alone.
+pub fn Model.refuses_mark(mut m: Model, clip: u32) -> bool {
+    if m.twins_of(clip).is_empty() { return false }
+    m.notice = MARK_ALONE
+    true
+}
+
+/// Draws a thin line beside the colour of a track that is edited together with others.
+pub fn draw_together(mut v: ui.View<Msg>, t: session.Track, left: f64, tall: f64) {
+    if t.joined.is_some() { block(mut v, left + 8.0, 0.0, 2.0, tall, rgb(ON)) }
+}
+
+/// What a header adds for screen readers.
+pub fn Model.together_text(m: Model, t: session.Track) -> str {
+    let .Some(j) = t.joined else { return "" }
+    " Edited together with ${counted(m.song.joined_tracks(t.id).len() - 1, "other track")}.${if j.hits { " Hits are looked for here." } else { "" }}"
+}

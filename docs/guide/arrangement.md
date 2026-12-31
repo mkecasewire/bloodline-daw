@@ -160,7 +160,7 @@ you move clips. **Insert silence here**, **Remove this time** and **Repeat this 
 ## Try another order of the parts
 
 Once your parts have names, right-click the numbered ruler and choose **Order of the parts…**. It is also under
-**Project › Play and write**. Each part is a block with its name, colour and length. What comes before the first name is
+**Play and write** in the project menu. Each part is a block with its name, colour and length. What comes before the first name is
 called **Start**.
 
 1. Drag a block to another place. Drag with **Ctrl** (**Cmd** on a Mac) or press **Copy** to have it twice, and press **Leave out** for a
@@ -287,6 +287,7 @@ backwards, open **Edit audio** and choose **Reverse**.
 | Edit audio command | What changes |
 | --- | --- |
 | **Reverse** | Plays the selected clip from end to beginning. |
+| **Swell before…** | Lets a reversed reverb grow into the clip. See below. |
 | **Normalise…** | Changes the whole clip's level. Use **Highest peak** for the loudest instant in dBFS or **Loudness** for the overall level in LUFS. Adjust the target with **−** and **+**. Loudness can fall short to keep peaks under −1 dB. |
 | **Remove silence at the ends** | Trims quiet ends. The part you keep stays in time. Pauses in the middle stay too. |
 | **Make mono** | Combines left and right into one channel. |
@@ -298,7 +299,7 @@ Listen with **Before** and **After**. **Stop** ends the preview or stops a job
 in progress. **Retry** starts a stopped job again. **Apply** keeps the result.
 **Cancel** leaves the clip alone.
 
-The other edits take effect straight away. **Remove silence at the ends** trims
+**Swell before…** has a panel of its own. The other edits take effect straight away. **Remove silence at the ends** trims
 the existing clip. The other commands under **Edit audio** make a new recording
 of just the part the clip plays. Other clips using the original recording stay
 as they were. Use **Undo** to go back.
@@ -353,6 +354,20 @@ delete the group and add the voices again.
 This works for one voice at a time. Speech, two voices at once and a lot of echo go wrong: the voices then
 wobble, sing odd notes or are not found at all. Put reverb on the track instead of recording it.
 
+## Let a swell lead into a word
+
+Before the first word of a chorus, a reverb that runs backwards pulls the listener in. Select the clip that begins with the word,
+right-click it and choose **Edit audio › Swell before…**. It works for several clips at once.
+
+1. Set **Length**, from 1 to 16 beats. The swell always ends where the clip begins. Near the beginning of the song it is shorter.
+2. **Made from** is how much of the beginning of the clip goes into the reverb. One beat is mostly the first word.
+3. Choose the **Room** and its **Brightness**. A small room rings briefly, so its swell can be shorter than you set.
+4. Press **Listen in the song**. You hear the bar before the clip and the clip, over and over, and can change **Level** meanwhile.
+5. Press **Add**. The swell is a clip with a fade on the next empty track, or on a new track called **Swells**.
+
+The swell stays where it is when you move the other clip, so select both to move them together. **Undo** takes it away.
+If the clip begins with silence, trim that first: otherwise there is a gap between the swell and the word.
+
 ## Remove a sound from a take
 
 **Edit audio › Remove a sound…** shows the spectrum of an audio clip: time from left to right, low sounds at the bottom, louder ones
@@ -396,6 +411,10 @@ Drag a track name on the right to reorder the rows. Drag the bottom edge of
 a track header to change its height. The triangle before the name folds the
 row. Alt-click it to fold or open all the rows. Double-click the name for effects.
 
+A clip on a folded row has two parts too. Drag its name to move it. Drag from the notes or the wave
+below the name to select time, also across several rows. A click selects the clip from either part.
+With a finger, a drag moves the clip from anywhere.
+
 Right-click a track name or open its small menu.
 
 - To work on several tracks at once, Shift-click another track name to select all from one to
@@ -404,13 +423,30 @@ Right-click a track name or open its small menu.
 - Choose a colour, **Rename**, **Duplicate** or **Delete**. Here the command
   affects the track and its clips. **Instrument** opens the sound controls
   for an ordinary track. **New note clip** opens an empty clip for writing notes.
-- **Group** puts the track in a new group. **Ungroup** keeps the members.
+- **Group** puts the track in a new group. **Tracks together › Ungroup** keeps the members.
   With a return track present, **Send and delay › Send to…** routes a copy of the sound to it.
   See [Mixing](mixing.md).
 - **Show automation** opens [lanes](automation.md) for volume and other controls. **Freeze and flatten › Freeze**
   replaces a heavy chain of effects with [finished audio](mixing.md).
 - **Export › Send as a file…** prepares [tracks to share](sharing.md). **Export › Export MIDI**
   saves the track's notes when it has note clips.
+
+## Edit the microphones of a drum kit as one
+
+Select the tracks with Shift or Ctrl, right-click one of them and choose **Tracks together › Edit together**. On a group it
+joins the tracks inside. A thin line beside the colour of the headers shows which tracks belong together.
+
+Click a clip and those at the same place on the other tracks are selected too. Moving, trimming, splitting, fading, copying,
+deleting, sliding the sound inside and choosing takes then change all of them alike, so the microphones stay in time with
+each other. A track without a clip there stays as it is. Volume, pan and effects remain separate.
+
+To change one clip alone, hold **Alt** while you press it. The same entry takes the tracks apart again.
+
+To tighten the playing, choose **Tracks together › Find hits here** on the tracks that show the hits best, such as the kick and
+the snare. Then select a clip, press **Ctrl+K** and choose **Put hits on the grid 50%** or **100%**. All tracks are cut at the
+same moments and moved by the same amount. Nothing is stretched, because that would change each recording in its own way. A
+short gap is filled with the sound from just before the next hit. **Beats… › Straighten** works the same way for a whole take.
+The recordings need to be near the tempo of the song: otherwise choose **Use this tempo** first.
 
 ## Keep notes with the song
 
