@@ -518,8 +518,6 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Mix
 
-- **Edit a podcast without cutting its music.** Take time out and the music under the voices can run on, hear **Cut out pauses…** before you
-  apply it, and put parts where sentences begin. Read more in [The arrangement](arrangement.md).
 - **Touch a fader without a jump.** A click beside the handle no longer changes the level, and a drag moves it from where it is.
   Click **+ Add** in any strip of the mixer and type “comp” to find every compressor. Read more in [Mixing](mixing.md).
 - **Keep a room for each sound output.** What was measured of your room is off when you plug in headphones, and on again at the speakers.
