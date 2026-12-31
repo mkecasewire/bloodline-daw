@@ -10,7 +10,7 @@ priv const FINISH_FILE: u32 = 150
 @derive(Copy)
 pub enum FinishAction {
     Ignore, Open, IncludeMarked, Target { index: u32 }, Amount { percent: u32 }, Start, Stop, Before, After, Quiet
-    Format { format: ExportFormat }, Bitrate { bitrate: u32 }
+    Format { format: ExportFormat }, Bitrate { bitrate: u32 }, Bits { bits: u32 }
     /// Shows what the file says about the song, in the panel of the export.
     Details
     Save, Again
@@ -37,6 +37,8 @@ pub struct Finish {
     pub percent: u32 = 100
     pub format: ExportFormat = .Wav
     pub bitrate: u32 = 256000
+    /// Of a file without loss: 16 with dither, or 24.
+    pub bits: u32 = 24
     /// Whether this song was finished before, also when its result is gone.
     pub ever: bool = false
     pub stage: FinishStage = .Settings
@@ -55,7 +57,7 @@ pub struct Finish {
 }
 
 // The settings without a result.
-priv fn Finish.fresh(f: Finish) -> Finish { Finish { target: f.target, percent: f.percent, format: f.format, bitrate: f.bitrate, ever: f.ever } }
+priv fn Finish.fresh(f: Finish) -> Finish { Finish { target: f.target, percent: f.percent, format: f.format, bitrate: f.bitrate, bits: f.bits, ever: f.ever } }
 
 // A format that this browser cannot write falls back to WAV.
 fn Model.finish_format(m: Model) -> ExportFormat { if format_supported(m.finish.format, m.export_ui.formats_mask) { m.finish.format } else { .Wav } }
@@ -109,6 +111,10 @@ pub fn Model.on_finish(mut m: Model, action: FinishAction) {
         }
         .Bitrate { bitrate } if bitrate == 128000 || bitrate == 192000 || bitrate == 256000 || bitrate == 320000 => {
             m.finish.bitrate = bitrate
+            m.finish.saved = ""
+        }
+        .Bits { bits } if bits == 16 || bits == 24 => {
+            m.finish.bits = bits
             m.finish.saved = ""
         }
         .Details if !m.export_ui.is_running() => {
@@ -178,6 +184,7 @@ pub fn app_finish(handle: u64, state: u32, values: [f64], text: [u8]) -> bool {
 priv struct FinishedFile {
     format: str
     bitrate: u32
+    bits: u32
     name: str
     parts: Vec<ExportPart>
     title: str
@@ -203,7 +210,7 @@ pub fn Model.finished_file_json(m: Model) -> str {
     let e = m.export_ui
     let same = m.finish.revision == m.song.revision()
     std.json.encode(FinishedFile {
-        format: format_name(m.finish_format()), bitrate: m.finish_bitrate(), name: m.song.project().name.clone()
+        format: format_name(m.finish_format()), bitrate: m.finish_bitrate(), bits: m.finish.bits, name: m.song.project().name.clone()
         parts: if same { m.timed_parts() } else { [] }
         title: e.title.value.clone(), artist: m.detail_artist(), album: e.album.value.clone(), year: export_year(e), key: export_key(e)
         episode: episode_number(e), number: song_number(e), composer: m.detail_composer(), lyricist: session.detail_words(e.lyricist.value)
@@ -346,8 +353,8 @@ priv fn finish_result(mut v: ui.View<Msg>, m: Model) {
     // Everything that is written comes before the controls, or it is not painted.
     let format = m.finish_format()
     write(mut v, "Format", 16.0, 239.0, 70.0, 15.0, TEXT, small)
-    if is_lossy(format) { write(mut v, "Bit rate", 16.0, 271.0, 70.0, 15.0, TEXT, small) }
-    else { write(mut v, "24-bit, without loss", 86.0, 271.0, INNER_W - 70.0, 15.0, DIM_TEXT, small) }
+    write(mut v, if is_lossy(format) { "Bit rate" } else { "Bit depth" }, 16.0, 271.0, 70.0, 15.0, TEXT, small)
+    if !is_lossy(format) { write(mut v, if f.bits == 16 { "With triangular dither" } else { "Without loss" }, 222.0, 271.0, FINISH_W - 238.0, 15.0, DIM_TEXT, small) }
     write(mut v, "Details", 16.0, 303.0, 70.0, 15.0, TEXT, small)
     write(mut v, m.export_ui.said(), 238.0, 303.0, FINISH_W - 254.0, 15.0, DIM_TEXT, small)
     let lines = f.saved.split("\n")
@@ -368,6 +375,10 @@ priv fn finish_result(mut v: ui.View<Msg>, m: Model) {
             for k in [128u32, 192, 256, 320] { if k < 320 || format is .Mp3 {
                 export_choice(mut v, "$k", "$k kbps", m.finish_bitrate() == k * 1000, false, 72.0, Msg.Finish { action: .Bitrate { bitrate: k * 1000 } })
             } }
+        } }
+    } else {
+        placed(mut v, "bits", 86.0, 265.0) { mut v => group(mut v, "choices") { mut v =>
+            for bits in [16u32, 24] { export_choice(mut v, "$bits", "$bits-bit", f.bits == bits, false, 60.0, Msg.Finish { action: .Bits { bits } }) }
         } }
     }
     placed(mut v, "details", 86.0, 298.0) { mut v =>

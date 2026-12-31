@@ -28,6 +28,8 @@ priv struct PluginBrowser {
     names: Vec<u64> = []
     makers: Vec<u64> = []
     kinds: Vec<u64> = []
+    /// The ids of plugins that are here as VST3 and as CLAP.
+    twice: Map<str, bool> = Map.new()
     show: PluginView = .All
     order: PluginOrder = .Name
     replacing: u32 = 0
@@ -57,8 +59,21 @@ pub fn Vst.index_plugins(mut x: Vst) {
     kinds.sort_by { a, b => if x.known[a].kind == x.known[b].kind { a.cmp(b) } else { x.known[a].kind.cmp(x.known[b].kind) } }
     x.browser.makers = move makers
     x.browser.kinds = move kinds
+    let first: Map<str, u64> = Map.new()
+    let twice: Map<str, bool> = Map.new()
+    for i in 0..x.known.len() {
+        let k: view Known = x.known[i]
+        let key = std.text.lower("${k.name}\t${k.vendor}\t${k.instrument}")
+        let .Some(at) = first.lookup_str(key) else { first.put(key, i); continue }
+        let other = x.known[at].id.clone()
+        if plugin_format(other) != plugin_format(k.id) { twice.put(other, true); twice.put(k.id.clone(), true) }
+    }
+    x.browser.twice = move twice
     x.index_marks()
 }
+
+/// Whether this plugin is here as VST3 and as CLAP, so that its name alone does not tell which one is meant.
+pub fn Vst.is_twice(x: Vst, id: str) -> bool { x.browser.twice.lookup_str(id) is .Some(_) }
 
 priv fn Vst.index_marks(mut x: Vst) {
     let places: Map<str, u64> = Map.new()
@@ -151,7 +166,9 @@ pub fn Model.browse_plugins(mut m: Model, move action: PluginAction, mut cmds: u
             let next = std.num.min(if down { at + 1 } else { std.u64.saturating_sub(at, 1) }, found.len() - 1)
             m.vst.page = next / PICK_ROWS
             m.vst.browser.at = next % PICK_ROWS
-            m.say(m.vst.known[found[next]].plugin_label(m.vst.browser.order))
+            let x: view Known = m.vst.known[found[next]]
+            let label = x.plugin_label(m.vst.browser.order)
+            m.say(if m.vst.is_twice(x.id) { "$label, ${plugin_format(x.id)}" } else { label })
             return
         }
         .Enter => {

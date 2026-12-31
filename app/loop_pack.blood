@@ -74,7 +74,7 @@ pub struct LoopPack {
     pub note: str = ""
     // What the page is making.
     priv making: Vec<PackLoop> = []
-    // The names of the chosen loops that a VST3 plugin keeps out.
+    // The names of the chosen loops that a plugin keeps out.
     priv left: Vec<str> = []
 }
 
@@ -230,7 +230,7 @@ priv fn Model.pack_trouble(m: Model, x: PackLoop, why: session.LoopTrouble) -> s
         .Gone => "Nothing is heard in ${x.name}."
         .Silent { .. } => "$on has no instrument that is on."
         .Outside { .. } => "$on plays a synth outside the computer. Record it first."
-        .Plugin { .. } => "$on has a VST3 plugin. Bounce the clip first${if m.loop_pack.effects { ", or choose Dry" } else { "" }}."
+        .Plugin { .. } => "$on has a plugin. Bounce the clip first${if m.loop_pack.effects { ", or choose Dry" } else { "" }}."
         .Stretching { .. } => "Audio on $on is still being stretched. Try again in a moment."
     }
 }
@@ -342,7 +342,7 @@ pub fn Model.pack_left(m: Model) -> str {
     if !(m.loop_pack.run is .Done) || left.is_empty() { return "" }
     let named = [left[i].clone() for i in 0..std.num.min(left.len(), PACK_LEFT)]
     if left.len() > PACK_LEFT { named.push("${left.len() - PACK_LEFT} more") }
-    "Left out for a VST3 plugin: ${and_list(named)}."
+    "Left out for a plugin: ${and_list(named)}."
 }
 
 /// What the page is to make, as JSON. Empty if nobody asked for a pack.
