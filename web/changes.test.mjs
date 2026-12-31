@@ -87,8 +87,8 @@ test('a changed line, curve or arc is painted in the box around it', () => {
 })
 
 test('everything is painted when the rest of the page may differ', () => {
-  const page = (by) => frame(Array.from({ length: 2000 }, (_, i) => [i / 2 + by, 50 + by, 1, 400]))
-  assert.equal(after(page(0), page(3)), null, 'scrolling')
+  const page = (by) => frame(Array.from({ length: 2000 }, (_, i) => [i / 2 + by, 10 + by, 1, 480, i]))
+  assert.equal(after(page(0), page(3)), null, 'everything scrolls')
   assert.equal(after(frame(wave), frame(wave), 'b'), null, 'another size')
   assert.equal(after(frame(wave, [], [[STROKE_KIND.line, 0, 0, 0, 0, NaN, 9, 1]]), frame(wave)), null, 'a line that is nowhere')
   assert.equal(after(frame([[0, 0, 9, 9, 1, 0x4000]]), frame([[1, 0, 9, 9, 1, 0x4000]])), null, 'a shadow')
@@ -97,6 +97,19 @@ test('everything is painted when the rest of the page may differ', () => {
   changes.next(frame(wave), ['a', 'a'], 1000, 500, 1)
   changes.forget()
   assert.deepEqual(changes.next(frame(wave), ['a', 'a'], 1000, 500, 1), [null, null], 'a canvas that was lost')
+})
+
+test('what stands beside a view that scrolls is not painted', () => {
+  const still = Array.from({ length: 400 }, (_, i) => [i % 200, 5 * Math.floor(i / 200), 1, 4])
+  const heads = Array.from({ length: 90 }, (_, i) => [900, 100 + 4 * i, 90, 3])
+  const page = (by) => frame([[0, 0, 1000, 500], ...still, ...Array.from({ length: 1600 }, (_, i) => [200 + (i * 7 + by) % 650, 101 + i % 350, 6, 3]), ...heads],
+    [[20, 200, 60, 12, 'File'], [300 + by, 200, 60, 12, 'Clip']])
+  const changes = createChanges(() => 0)
+  const next = (by) => changes.next(page(by), ['a', 'a'], 1000, 500, 1)[0]
+  next(0)
+  assert.equal(next(5), null, 'one big change is painted whole')
+  const rects = next(10)
+  assert(rects.length > 0 && rects.every(([left, top, right, bottom]) => left >= 192 && top >= 96 && right <= 896 && bottom <= 480), JSON.stringify(rects))
 })
 
 test('a part holds only what reaches into it', () => {
