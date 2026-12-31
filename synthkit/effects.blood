@@ -21,8 +21,11 @@ pub fn white(n: u64, seed: u32) -> Vec<f32> {
 }
 
 /// Halves the sample rate. The filter is a half-band: every second weight is zero.
-pub struct Halver { priv left: [f32; 62], priv right: [f32; 62], priv weight: [f32; 8] }
-pub fn Halver.new() -> Halver {
+///
+/// The filters of the voices take a little too much of the treble, and more so at a lower rate, where it lies nearer to the end of what
+/// they can do. `treble` gives that back, 1.2 dB at 10 kHz and 48,000 Hz, so that a song sounds the same at every rate.
+pub struct Halver { priv left: [f32; 62], priv right: [f32; 62], priv weight: [f32; 8], priv treble: f32, priv last_l: f32 = 0.0, priv last_r: f32 = 0.0 }
+pub fn Halver.new(rate: f32) -> Halver {
     let weight: [f32; 8] = [0.0; 8]
     let sum: f32 = 0.0
     for i in 0..8u64 {
@@ -33,22 +36,23 @@ pub fn Halver.new() -> Halver {
         sum += weight[i] * 2.0
     }
     for i in 0..8u64 { weight[i] *= 0.5 / sum }
-    Halver { left: [0.0; 62], right: [0.0; 62], weight }
+    Halver { left: [0.0; 62], right: [0.0; 62], weight, treble: 0.17 * (48000.0 / rate) * (48000.0 / rate) }
 }
-fn Halver.clear(mut h: Halver) { h.left = [0.0; 62]; h.right = [0.0; 62] }
-fn halve(mut line: [f32; 62], weight: [f32; 8], new: [f32; 32], mut out: [f32; 16]) {
+fn Halver.clear(mut h: Halver) { h.left = [0.0; 62]; h.right = [0.0; 62]; h.last_l = 0.0; h.last_r = 0.0 }
+fn halve(mut line: [f32; 62], weight: [f32; 8], treble: f32, mut last: f32, new: [f32; 32], mut out: [f32; 16]) {
     for i in 0..30u64 { line[i] = line[i + 32] }
     for i in 0..32u64 { line[i + 30] = new[i] }
     for i in 0..16u64 {
         let mid = i * 2 + 15
         let y = line[mid] * 0.5
         for k in 0..8u64 { y += weight[k] * (line[mid - k * 2 - 1] + line[mid + k * 2 + 1]) }
-        out[i] = y
+        out[i] = y + (y - last) * treble
+        last = y
     }
 }
 pub fn Halver.run(mut h: Halver, l: [f32; 32], r: [f32; 32], mut out_l: [f32; 16], mut out_r: [f32; 16]) {
-    halve(mut h.left, h.weight, l, mut out_l)
-    halve(mut h.right, h.weight, r, mut out_r)
+    halve(mut h.left, h.weight, h.treble, mut h.last_l, l, mut out_l)
+    halve(mut h.right, h.weight, h.treble, mut h.last_r, r, mut out_r)
 }
 
 /// A delay line whose length is a power of two.
@@ -69,10 +73,13 @@ pub fn zeros(n: u64) -> Vec<f32> {
 @inline fn Line.tap(l: Line, back: f32) -> f32 {
     let i = back.to_u64()
     let f = back - i.to_f32()
-    let a = l.data[(l.at + l.mask + 1 - (i & l.mask)) & l.mask]
-    let b = l.data[(l.at + l.mask - (i & l.mask)) & l.mask]
-    a + (b - a) * f
+    let from = l.at + l.mask + 1 - (i & l.mask)
+    // A curve through four samples. A straight line between two dulls the treble, and more so at a lower rate.
+    let (w, a, b, c) = (l.data[(from + 1) & l.mask], l.data[from & l.mask], l.data[(from + l.mask) & l.mask], l.data[(from + l.mask - 1) & l.mask])
+    curve(w, a, b, c, f)
 }
+/// Between `a` and `b`, with the sample before and the one after them.
+@inline fn curve(w: f32, a: f32, b: f32, c: f32, f: f32) -> f32 { a + 0.5 * f * (b - w + f * (2.0 * w - 5.0 * a + 4.0 * b - c + f * (3.0 * (a - b) + c - w))) }
 /// Smears a click without changing the colour of the sound.
 @inline fn Line.smear(mut l: Line, x: f32, back: u64, by: f32) -> f32 {
     let old = l.data[(l.at + l.mask + 1 - back + 1) & l.mask]
@@ -94,6 +101,9 @@ pub fn zeros(n: u64) -> Vec<f32> {
     s.c = low * 2.0 - s.c
     low
 }
+
+/// The warp of the filter around the buckets, which is as dull at 10 kHz at any rate as at 48,000 Hz.
+fn bucket(hz: f32, rate: f32) -> f32 { warp(hz, 48000.0) * warp(10500.0, rate) / warp(10500.0, 48000.0) }
 
 /// Where the controls of the effects stand, in their units.
 @derive(Copy) pub struct Settings {
@@ -203,7 +213,7 @@ fn Effects.swirl(mut e: Effects, s: Settings, mut l: [f32; 16], mut r: [f32; 16]
     let depth = s.chorus_depth
     let slow = s.chorus_speed / e.rate
     let fast = std.f32.min(s.chorus_speed * 9.7, 11.0) / e.rate
-    let (one, two) = if kind >= 4 { (warp(8842.0, e.rate), warp(9773.0, e.rate)) } else { (0.0f32, 0.0f32) }
+    let (one, two) = if kind >= 4 { (bucket(8842.0, e.rate), bucket(9773.0, e.rate)) } else { (0.0f32, 0.0f32) }
     for i in 0..TICK {
         e.slow += slow
         if e.slow >= 1.0 { e.slow -= 1.0 }
@@ -253,17 +263,22 @@ fn Effects.swirl(mut e: Effects, s: Settings, mut l: [f32; 16], mut r: [f32; 16]
     for i in 0..4u64 { d = e.smear[i].smear(d, e.smear_len[i], if i < 2 { 0.72 } else { 0.6 }) }
     e.drift += 0.31 / e.rate
     if e.drift >= 1.0 { e.drift -= 1.0 }
-    let sway = wave(e.drift) * 9.0
+    let fine = e.rate / 48000.0
+    let sway = wave(e.drift) * 9.0 * fine
     let heard: [f32; 8] = [0.0; 8]
     let size = e.room_mask + 1
     for i in 0..8u64 {
         // Lines 0 to 3 move, against each other in pairs, so that no pitch rings out of the tail.
-        let back = e.room_len[i] - 12.0 + (if i == 0 { sway } else if i == 1 { 0.0 - sway } else if i == 2 { sway * 0.7 } else if i == 3 { sway * -0.7 } else { 0.0 })
+        let back = e.room_len[i] - 12.0 * fine + (if i == 0 { sway } else if i == 1 { 0.0 - sway } else if i == 2 { sway * 0.7 } else if i == 3 { sway * -0.7 } else { 0.0 })
         let n = back.to_u64()
         let f = back - n.to_f32()
         let a = e.room[((e.room_at + size - n) & e.room_mask) * 8 + i]
+        // Those that stand still need no curve between their samples; see `Line.tap`.
+        if f == 0.0 { heard[i] = a; continue }
         let b = e.room[((e.room_at + size - n - 1) & e.room_mask) * 8 + i]
-        heard[i] = a + (b - a) * f
+        let c = e.room[((e.room_at + size - n - 2) & e.room_mask) * 8 + i]
+        let w = e.room[((e.room_at + size - n + 1) & e.room_mask) * 8 + i]
+        heard[i] = curve(w, a, b, c, f)
     }
     let v = std.simd.f32x8.from_array(heard) * keep
     e.room_dull = e.room_dull + (v - e.room_dull) * shade
