@@ -307,6 +307,8 @@ pub fn envelope_box(mut v: ui.View<Msg>, m: Model, x: session.Device, e: Envelop
             paper(mut v, w, tall)
             let straight = x.kind == catalog.GRANULAR
             let floor = envelope_y(0.0, tall)
+            // Where the key is let go.
+            if e.release.is_some() { block(mut v, std.f64.round(line[3].0), 1.0, 1.0, tall - 2.0, rgb(MAP_VIEW)) }
             if x.on { v.canvas_static("ground", ui.Size { w: w.to_f32(), h: tall.to_f32() }, |mut c| {
                 let at = line[0].0 + SHADE_W / 2.0
                 while at < line[4].0 {
@@ -315,8 +317,6 @@ pub fn envelope_box(mut v: ui.View<Msg>, m: Model, x: session.Device, e: Envelop
                     at += SHADE_W
                 }
             }) }
-            // Where the key is let go.
-            if e.release.is_some() { block(mut v, std.f64.round(line[3].0), 1.0, 1.0, tall - 2.0, rgb(MAP_VIEW)) }
             v.canvas_static("line", ui.Size { w: w.to_f32(), h: tall.to_f32() }, |mut c| { join(mut c, envelope_curve(line, straight), if x.on { LINK } else { RULE }) })
             let high = tall - 20.0
             if e.release is .Some(_) { picture_handle(mut v, m, id, 0, line[4].0, line[4].1, e.release, .None, each, high) }

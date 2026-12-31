@@ -1,0 +1,120 @@
+/// Adapted from Bloodsynth, https://github.com/LordEmonad/bloodsynth at commit 6c83175 (pkg/cinema/rack_acoustic_player.blood, acoustic_wave).
+/// MIT License, Copyright (c) 2026 The Emonad Foundation. See LICENSE in this folder.
+namespace bloodsynth
+
+/// Numbers in one period of a wave.
+const HELD_SIZE: u64 = 1024
+/// The most harmonics of a wave.
+priv const HELD_HARMONICS: u64 = 96
+
+/// Makes the two waves of a note, a soft and a firm one, without memory of its own. Both come out of one Fourier transform:
+/// they are the real and the imaginary part.
+struct HeldWaves {
+    re: Vec<f32>
+    im: Vec<f32>
+    cos: Vec<f32>
+    sin: Vec<f32>
+    logs: Vec<f64>
+}
+
+fn HeldWaves.new() -> HeldWaves {
+    HeldWaves {
+        re: Vec.filled(HELD_SIZE, 0.0f32), im: Vec.filled(HELD_SIZE, 0.0f32)
+        cos: Vec.from_fn(HELD_SIZE / 2) { i => std.f64.cos(std.f64.TAU * i.to_f64() / HELD_SIZE.to_f64()).to_f32() }
+        sin: Vec.from_fn(HELD_SIZE / 2) { i => std.f64.sin(std.f64.TAU * i.to_f64() / HELD_SIZE.to_f64()).to_f32() }
+        logs: Vec.from_fn(HELD_HARMONICS + 1) { i => std.f64.ln(std.num.max(1.0, i.to_f64())) }
+    }
+}
+
+// The strength and the phase of a harmonic.
+priv fn held_harmonic(p: HeldPlayer, h: f64, log: f64, hz: f64, color: f64, opened: bool) -> (f64, f64) {
+    let edge = match p.source { .Lip => 1.13, .Bow => 0.66, .Throat => 0.24, .Reed => 0.57, .Jet => 0.91 }
+    let f = hz * h
+    let gain = p.floor
+    let phase = 0.0f64
+    for k in 0..3u64 {
+        let center = if opened { p.target[k] } else { p.centers[k] }
+        gain += p.gains[k] * bump(f, center, p.widths[k])
+        phase += 1.3 * (0.5 - ease(0.5 + 0.23 * (f - p.centers[k]) / p.widths[k]))
+    }
+    if h % 2.0 == 0.0 { gain *= p.even }
+    match p.source {
+        // The plate of a bowed string spreads the phases of the higher harmonics.
+        .Bow => {
+            gain *= 0.46 + 0.54 * std.f64.sin(h * (0.41 - color * 0.14)).abs()
+            gain *= 1.0 + color * 1.28 * bump(f, 3230.0, 1450.0)
+            phase += 2.8 * std.f64.sin(2.47 * h + 0.88 * h * h) + color * std.num.min(3.2, 0.32 * h) * std.f64.cos(2.22 * h)
+        }
+        .Lip => phase += 0.043 * h * h
+        .Jet => phase += 0.41 * h * h
+        .Reed => phase += 0.19 * h * h
+        .Throat => phase += 1.35 * std.f64.sin(h * 1.09)
+    }
+    let ratio = f / (p.cutoff * (0.38 + color))
+    (gain * std.f64.exp(-(p.roll + edge * (0.56 - color)) * log) / (1.0 + ratio * ratio), phase)
+}
+
+/// Fills `out` with the two waves in turn, and the first pair again at the end. Harmonics above `top` are left out, but
+/// they count for the level, so that a wave is as loud with and without them.
+fn HeldWaves.make(mut w: HeldWaves, p: HeldPlayer, hz: f64, color: f64, top: f64, mut out: [f32]) {
+    for i in 0..HELD_SIZE {
+        w.re[i] = 0.0
+        w.im[i] = 0.0
+    }
+    let soft = 0.0f64
+    let firm = 0.0f64
+    for j in 1..HELD_HARMONICS + 1 {
+        let h = j.to_f64()
+        if j > 1 && hz * h > 18600.0 { break }
+        let (a, u) = held_harmonic(p, h, w.logs[j], hz, 0.43 * color, false)
+        let (b, v) = held_harmonic(p, h, w.logs[j], hz, color, p.source == .Throat)
+        soft += a * a
+        firm += b * b
+        if hz * h > top { continue }
+        let (su, cu) = std.f64.sin_cos(u)
+        let (sv, cv) = std.f64.sin_cos(v)
+        // Half of each harmonic lies at the other end of the spectrum.
+        let near = held_mirror(j)
+        let far = held_mirror(HELD_SIZE - j)
+        w.re[near] = (0.5 * (a * su + b * cv)).to_f32()
+        w.im[near] = (0.5 * (b * sv - a * cu)).to_f32()
+        w.re[far] = (0.5 * (a * su - b * cv)).to_f32()
+        w.im[far] = (0.5 * (b * sv + a * cu)).to_f32()
+    }
+    w.transform()
+    let a = std.f64.sqrt(2.0 / std.num.max(1.0e-12, soft)).to_f32()
+    let b = std.f64.sqrt(2.0 / std.num.max(1.0e-12, firm)).to_f32()
+    for i in 0..HELD_SIZE {
+        out[2 * i] = w.re[i] * a
+        out[2 * i + 1] = w.im[i] * b
+    }
+    out[2 * HELD_SIZE] = out[0]
+    out[2 * HELD_SIZE + 1] = out[1]
+}
+
+// The place of a harmonic before the transform: its ten bits from right to left.
+@inline
+priv fn held_mirror(j: u64) -> u64 { std.u64.reverse_bits(j) >> 54 }
+
+priv fn HeldWaves.transform(mut w: HeldWaves) {
+    let half = 1u64
+    while half < HELD_SIZE {
+        let stride = HELD_SIZE / (2 * half)
+        let from = 0u64
+        while from < HELD_SIZE {
+            for k in 0..half {
+                let c = w.cos[k * stride]
+                let s = w.sin[k * stride]
+                let i = from + k
+                let x = w.re[i + half] * c - w.im[i + half] * s
+                let y = w.re[i + half] * s + w.im[i + half] * c
+                w.re[i + half] = w.re[i] - x
+                w.im[i + half] = w.im[i] - y
+                w.re[i] += x
+                w.im[i] += y
+            }
+            from += 2 * half
+        }
+        half *= 2
+    }
+}

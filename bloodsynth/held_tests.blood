@@ -1,0 +1,109 @@
+namespace bloodsynth
+
+// The left side of `seconds` of one key.
+priv fn held_note(rate: f32, sound: u64, key: u32, seconds: f64) -> Vec<f32> {
+    let out: Vec<f32> = Vec.new()
+    let .Some(i) = move Instrument.new(rate) else { return out }
+    let _ = i.set(catalog.BLOODSYNTH_SOUND, sound.to_f64()) && i.press(key, key.to_f64(), 0.8, false)
+    while out.len().to_f64() < seconds * rate.to_f64() {
+        let l = [0.0f32; 512]
+        let r = [0.0f32; 512]
+        assert i.render(mut l, mut r)
+        for x in l { out.push(x) }
+    }
+    out
+}
+
+// How far the lowest harmonic between one and two seconds is from `hz`, in cents.
+priv fn held_cents(x: [f32], rate: f64, hz: f64) -> f64 {
+    let turns = [0.0f64; 2]
+    let hop = 0.1f64
+    for k in 0..2u64 {
+        let (re, im) = (0.0f64, 0.0f64)
+        let from = ((1.0 + k.to_f64() * hop) * rate).to_u64()
+        for i in 0..rate.to_u64() {
+            let window = 1.0 - std.f64.cos(std.f64.TAU * i.to_f64() / rate)
+            let (s, c) = std.f64.sin_cos(std.f64.TAU * hz * (from + i).to_f64() / rate)
+            re += x[from + i].to_f64() * window * c
+            im -= x[from + i].to_f64() * window * s
+        }
+        turns[k] = std.f64.atan2(im, re) / std.f64.TAU
+    }
+    let turned = turns[1] - turns[0]
+    turned -= std.f64.floor(turned + 0.5)
+    1200.0 * std.f64.log2(1.0 + turned / hop / hz)
+}
+
+test "a flute, a trumpet, a cello and a tenor are in tune at two rates" {
+    for rate in [44100.0f32, 96000.0] {
+        for sound in [40u64, 50, 32, 58] {
+            let key = catalog.BLOODSYNTH_SOUNDS[sound].key
+            let cents = held_cents(held_note(rate, sound, key, 2.2), rate.to_f64(), 440.0 * std.f64.exp2((key.to_f64() - 69.0) / 12.0))
+            assert cents.abs() < 8.0
+        }
+    }
+}
+
+test "a held note of ten seconds keeps its level" {
+    for sound in [30u64, 33, 43, 47, 53, 59] {
+        let x = held_note(24000.0, sound, catalog.BLOODSYNTH_SOUNDS[sound].key, 10.0)
+        let (least, most) = (1.0f64, 0.0f64)
+        for second in 1..10u64 {
+            let power = 0.0f64
+            for i in second * 24000..(second + 1) * 24000 { power += x[i].to_f64() * x[i].to_f64() / 24000.0 }
+            least = std.num.min(least, power)
+            most = std.num.max(most, power)
+        }
+        assert least > 0.0 && 10.0 * std.f64.log10(most / least) < 3.0
+    }
+}
+
+test "eight held notes start together, the same in any blocks and without memory" {
+    for sound in [30u64, 46, 56] {
+        let mixes: Vec<Vec<f32>> = Vec.new()
+        for size in [32u64, 2048] {
+            let .Some(i) = move Instrument.new(48000.0) else { assert false; return }
+            let _ = i.set(catalog.BLOODSYNTH_SOUND, sound.to_f64())
+            let l = [0.0f32; 2048]
+            let r = [0.0f32; 2048]
+            let before = std.perf.heap_allocs()
+            for k in 0..8u32 { assert i.press(48 + 3 * k, (48 + 3 * k).to_f64(), 0.8, false) }
+            for at in 0..2048 / size { let _ = i.render(mut l[at * size..(at + 1) * size], mut r[at * size..(at + 1) * size]) }
+            assert std.perf.heap_allocs() == before && i.voices() == 8
+            mixes.push(l[..].to_vec())
+        }
+        assert mixes[0] == mixes[1] && mixes[0].view_of().any({ x => x.abs() > 0.05 })
+    }
+}
+
+test "the wheel bends a held note without a click, and to the right pitch" {
+    let .Some(i) = move Instrument.new(48000.0) else { assert false; return }
+    let _ = i.set(catalog.BLOODSYNTH_SOUND, 45.0) && i.press(72, 72.0, 0.8, true)
+    let x: Vec<f32> = Vec.new()
+    for block in 0..900u64 {
+        if block == 200 { i.tune_live(12.0) }
+        let l = [0.0f32; 128]
+        let r = [0.0f32; 128]
+        let _ = i.render(mut l, mut r)
+        for v in l { x.push(v) }
+    }
+    let steps = [0.0f32; 2]
+    for k in 12000..48000u64 {
+        let late = if k < 25600 { 0u64 } else { 1 }
+        steps[late] = std.num.max(steps[late], (x[k] - x[k - 1]).abs())
+    }
+    // An octave up, everything moves twice as fast.
+    assert steps[1] < 2.6 * steps[0] && held_cents(x, 48000.0, 1046.5023).abs() < 8.0
+}
+
+test "held sounds stay finite at the lowest and highest rates and keys" {
+    for rate in [8000.0f32, 192000.0] {
+        for sound in [30u64, 33, 40, 49, 51, 56] {
+            for key in [0u32, 60, 127] {
+                let x = held_note(rate, sound, key, 0.2)
+                assert x.view_of().all({ v => v.is_finite() && v.abs() < 1.5 })
+                assert key != 60 || x.view_of().any({ v => v.abs() > 0.02 })
+            }
+        }
+    }
+}

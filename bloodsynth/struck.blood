@@ -1,0 +1,93 @@
+/// What keys, mallets and percussion share.
+/// Adapted from Bloodsynth, https://github.com/LordEmonad/bloodsynth at commit 6c83175 (pkg/cinema/rack_struck.blood and _expression).
+/// MIT License, Copyright (c) 2026 The Emonad Foundation. See LICENSE in this folder.
+namespace bloodsynth
+
+/// How a strike lands, `Strike` in the original. Decays there are multiplied by `decay`, attacks by `attack`.
+struct Strike {
+    hz: f64
+    hard: f64
+    touch: f64
+    decay: f64
+    drive: f64
+    /// Place of the contact, from -1 to 1.
+    position: f64
+    pressure: f64
+    attack: f64 = 1.0
+    noise: f64 = 1.0
+    /// Seconds until a short note is damped by itself.
+    short: Option<f64> = .None
+}
+
+/// Works out the strike of a note, `struck_prepare` in the original.
+fn Strike.new(s: Stroke) -> Strike {
+    let v = s.velocity
+    let position = s.pick()
+    let impact = if s.soft() { -0.70 } else if s.accent() { 0.52 } else if s.short() { 0.08 } else { 0.0 }
+    let pressure = std.num.clamp((v - 0.62) * (1.04 + 0.62 * v) * s.dynamics + impact, -1.0, 0.88)
+    let contact = pressure + 0.11 * position
+    let decay = (1.48 - 0.8 * s.tight) * (1.0 + 0.09 * pressure - 0.026 * position)
+    let short: Option<f64> = .None
+    if s.short() {
+        let frames = if s.sound >= 28 { 5300.0 } else if s.sound >= 20 { 2700.0 } else if s.sound >= 7 && s.sound <= 9 { 6700.0 } else { 4610.0 }
+        short = .Some(frames / 48000.0)
+        decay *= if s.sound == 27 { 0.37 } else if s.sound >= 20 { 0.48 } else { 0.64 }
+    }
+    Strike {
+        hz: s.hz(), position, pressure, decay, short
+        hard: std.num.min(1.46, (0.20 + 0.55 * v + 0.56 * s.bright - 0.19 * s.warm) * std.f64.exp2(0.69 * contact))
+        touch: v * (0.6 + 0.8 * s.punch) * (1.0 + 0.46 * contact)
+        drive: (0.90 + 0.52 * s.grit) * (1.0 + 0.13 * pressure)
+        attack: std.f64.exp2(-0.91 * contact), noise: 1.0 + 0.35 * contact
+    }
+}
+
+/// The short filtered noise of a contact, `struck_contact` in the original.
+struct Contact {
+    band: Band = Band {}
+    level: f64 = 0.0
+    fall: f64 = 0.0
+    attack: f64 = 1.0
+    rise: f64 = 0.0
+    left: f64 = 0.0
+    right: f64 = 0.0
+    seed: u64 = 0
+}
+
+/// `rise` and `tau` are seconds.
+fn Contact.new(s: Strike, hz: f64, gain: f64, rise: f64, tau: f64, pan: f64, seed: u64, rate: f64) -> Contact {
+    // White noise spreads over the whole range of a rate, so more of it lies outside the band at a high one.
+    let level = gain * (0.45 + 0.70 * s.touch) * s.noise * std.f64.sqrt(rate / 48000.0)
+    Contact {
+        band: Band.new(hz * (0.5 + 0.62 * s.hard), 0.84, rate), level, fall: fall(tau, rate), rise: fall(rise * s.attack, rate)
+        left: 1.0 - pan, right: 1.0 + pan, seed
+    }
+}
+
+/// The next value; multiply it by `left` and `right`.
+@inline
+fn Contact.next(mut c: Contact) -> f64 {
+    let v = c.band.next(audio.rng_bipolar(mut c.seed).to_f64()) * c.level * (1.0 - c.attack)
+    c.level *= c.fall
+    if c.attack > 0.0000001 { c.attack *= c.rise }
+    v
+}
+
+/// Whether the noise is too soft to hear.
+@inline
+fn Contact.over(c: Contact) -> bool { c.level < 1.0e-6 }
+
+/// The gentle saturation after all tones of a note, `struck_pickup` in the original, one frame late.
+@derive(Copy)
+struct Pickup { previous: f32 = 0.0, now: f32 = 0.0 }
+
+@inline
+fn Pickup.next(mut p: Pickup, x: f32, drive: f32) -> f32 {
+    let mid = drive * 0.5
+    let a = audio.tanh7((p.previous + p.now) * mid)
+    let b = audio.tanh7((p.now + x) * mid)
+    let y = 0.5 * audio.tanh7(p.now * drive) + 0.25 * (a + b)
+    p.previous = p.now
+    p.now = x
+    y
+}
