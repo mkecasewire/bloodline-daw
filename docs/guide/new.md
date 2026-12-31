@@ -37,6 +37,9 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   decide. Clips, automation and tempo go along on all tracks. [Order of the parts…](app) Read more in [The arrangement](arrangement.md).
 - **Compare your mix with a finished song.** Add a reference, play your mix and press **Q** to switch
   at the same loudness. [Reference songs…](app) Read more in [Mixing](mixing.md).
+- **Find a sound across your songs.** Search for a recording, a lyric, an instrument or a key, then take
+  a track or a clip into the open song. [Songs…](app) Read more in [Saving and backups](storage.md).
+
 - **See that your Ableton track is loading.** A turning wheel appears as soon as you open a Live set and stays until the song is there. It also
   names the recording it is working on. [Import from Ableton…](app) Read more in [From Ableton Live](ableton.md).
 - **Turn several tracks together.** Drag volume, pan, send or headers of chosen tracks together (hold **Alt** for one), arm them with **R**, select with **Shift+Left/Right** in the mixer, and spread pans with **Even spread**. Read more in [Mixing](mixing.md).
