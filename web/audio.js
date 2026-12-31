@@ -263,6 +263,9 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
   // What gave way since the song was last at rest, so that each is said once.
   const gave = new Set()
 
+  // The driver can supply a song clock while the context still plays previews.
+  const clock = () => ensureContext()
+
   function ensureContext() {
     if (context) return context
     const made = (context = new AudioContext({ latencyHint: 'interactive', sampleRate: rate }))
@@ -414,7 +417,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
       position = message.position
       made = message.made
       playing = message.playing
-      heardAt = performance.now()
+      heardAt = message.time ?? clock().currentTime
       onState(message)
     }
   }
@@ -751,6 +754,8 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
       port?.postMessage({ type: 'skipLate', on })
     },
 
+    clock,
+
     /** The AudioContext, for the recorder. */
     context: ensureContext,
 
@@ -878,7 +883,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     },
 
     /** Where the engine is in the song now, in seconds. What is heard may be a little behind. Without reports it stands still. */
-    playhead: () => ({ position: made + (playing ? Math.min(LONGEST_GUESS, (performance.now() - heardAt) / 1000) : 0), playing }),
+    playhead: () => ({ position: made + (playing ? Math.min(LONGEST_GUESS, Math.max(0, clock().currentTime - heardAt)) : 0), playing }),
 
     /** Sends a sample to the engine before a plan needs it. While the sound is off, nothing waits for that. */
     async provide(id) {
