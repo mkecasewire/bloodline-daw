@@ -29,7 +29,7 @@ priv fn side_all_there(kind: u32, w: f64, h: f64) {
 }
 
 test "every setting beside an envelope can be reached, in a wide and a small window" {
-    for kind in [catalog.CHIP, catalog.ADDITIVE, catalog.REEDBOX, catalog.PHASEBEND] {
+    for kind in [catalog.CHIP, catalog.ADDITIVE, catalog.REEDBOX, catalog.PHASEBEND, catalog.VECTOR] {
         side_all_there(kind, 1600.0, 900.0)
         side_all_there(kind, 1024.0, 640.0)
     }

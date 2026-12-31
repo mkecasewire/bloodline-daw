@@ -32,8 +32,3 @@ test "with a path the square has its points in place of the one moved by hand" {
     assert turned_to(r, catalog.VECTOR_PLACES) > x.params[catalog.VECTOR_PLACES.to_u64()] && turned_to(r, catalog.VECTOR_PLACES + 1) < x.params[catalog.VECTOR_PLACES.to_u64() + 1]
     one_step(mut r, before)
 }
-
-test "every setting of Four sounds can be reached in a wide and a small window" {
-    side_all_there(catalog.VECTOR, 1600.0, 900.0)
-    side_all_there(catalog.VECTOR, 1024.0, 640.0)
-}
