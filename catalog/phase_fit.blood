@@ -1,0 +1,55 @@
+/// Settings of Phase fit and sounds to start from. What it fits to is the track that the effect follows.
+namespace catalog
+
+/// Turns the wave upside down.
+pub const FIT_FLIP: u64 = 0
+/// How much later the sound comes.
+pub const FIT_DELAY: u64 = 1
+/// How far the highest frequencies are turned: not, by half a turn or by a full one.
+pub const FIT_TURN: u64 = 2
+/// The frequency that is turned by half of that.
+pub const FIT_AT: u64 = 3
+/// How narrow the range is in which a full turn happens.
+pub const FIT_SHARP: u64 = 4
+/// How much of the changed sound there is against the original.
+pub const FIT_MIX: u64 = 5
+/// Number of parameters.
+pub const FIT_PARAMS: u64 = 6
+
+/// Values of `FIT_TURN`: no filter.
+pub const FIT_OFF: f64 = 0.0
+/// One first-order all-pass filter: a quarter of a turn at the frequency, half a turn far above it.
+pub const FIT_HALF: f64 = 1.0
+/// A second-order all-pass filter: half a turn at the frequency, a full one far above it.
+pub const FIT_FULL: f64 = 2.0
+/// The names of the turns.
+pub const FIT_TURNS: [str; 3] = ["Off", "Half turn", "Full turn"]
+
+priv fn phase_fit_param(index: u32) -> Option<Param> {
+    match index.to_u64() {
+        FIT_FLIP => .Some(choice("Upside down", 1.0, 0.0))
+        FIT_DELAY => .Some(knob("Delay", "ms", 0.0, 10.0, 0.0))
+        FIT_TURN => .Some(choice("Turn", 2.0, 0.0))
+        FIT_AT => .Some(knob("Turn at", "Hz", 20.0, 1000.0, 120.0))
+        FIT_SHARP => .Some(knob("Sharpness", "", 0.3, 3.0, 0.7))
+        FIT_MIX => .Some(knob("Mix", "%", 0.0, 100.0, 100.0))
+        _ => .None
+    }
+}
+
+/// A name and a value for every parameter, in index order.
+pub struct PhaseFitSound {
+    pub name: str
+    pub values: [f64; 6]
+}
+
+/// Six starting points. Sound takes about 2.9 ms for a metre.
+pub const PHASE_FIT_SOUNDS: [PhaseFitSound; 6] = [
+    //                                                                      flip, delay, turn, at, sharpness, mix
+    PhaseFitSound { name: "Bass cable, microphone at the amp", values: [0.0, 0.4, 1.0, 400.0, 0.7, 100.0] }
+    PhaseFitSound { name: "Bass cable, microphone at one metre", values: [0.0, 2.9, 0.0, 120.0, 0.7, 100.0] }
+    PhaseFitSound { name: "Microphone below the snare", values: [1.0, 0.0, 0.0, 120.0, 0.7, 100.0] }
+    PhaseFitSound { name: "Kick inside, second one outside", values: [0.0, 1.2, 1.0, 90.0, 0.7, 100.0] }
+    PhaseFitSound { name: "Turn only the lowest notes", values: [1.0, 0.0, 1.0, 50.0, 0.7, 100.0] }
+    PhaseFitSound { name: "Turn the notes around 100 Hz", values: [0.0, 0.0, 2.0, 100.0, 1.0, 100.0] }
+]

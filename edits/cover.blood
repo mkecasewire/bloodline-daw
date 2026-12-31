@@ -1,0 +1,109 @@
+/// Covering a word: finding quiet borders for it, and laying something else over what lies between them.
+namespace edits
+
+/// What a place sounds like instead.
+@derive(Copy, Eq)
+pub enum Cover { Silence, Tone, Backwards, Dull, Given }
+
+// How far a border may move to a quieter place, and how long the sound around it is judged, in seconds.
+priv const SNAP_S: f64 = 0.03
+priv const HEARD_S: f64 = 0.001
+// The fades lie inside the place, so that nothing outside it changes.
+priv const COVER_FADE_S: f64 = 0.005
+priv const TONE_HZ: f64 = 1000.0
+priv const TONE_LEAST: f64 = 0.02
+priv const TONE_MOST: f64 = 0.5
+// Below this, speech keeps its melody and rhythm but no words.
+priv const DULL_HZ: f64 = 220.0
+// The two filters of a fourth-order Butterworth low-pass.
+priv const DULL_Q: [f64; 2] = [0.5411961, 1.3065630]
+
+/// The quietest place for each border within 30 ms of it. At least half of the place stays. None for a range that is
+/// empty or outside the recording.
+pub fn quiet_borders(rate: f32, left: [f32], right: [f32], span: Span) -> Option<Span> {
+    let n = left.len()
+    if !(rate >= 1000.0 && rate <= 384000.0) || (!right.is_empty() && right.len() != n) || span.end > n || span.start + 2 > span.end { return .None }
+    let quarter = (span.end - span.start) / 4
+    let reach = (SNAP_S * rate.to_f64()).to_u64()
+    let heard = std.num.max(1, (HEARD_S / 2.0 * rate.to_f64()).to_u64())
+    let start = quietest(left, right, span.start, std.u64.saturating_sub(span.start, reach), span.start + std.num.min(quarter, reach), heard)
+    let end = quietest(left, right, span.end, span.end - std.num.min(quarter, reach), std.num.min(n, span.end + reach), heard)
+    .Some(Span { start, end })
+}
+
+// The frame from `low` to `high` with the least sound around it. Of equal ones, that nearest to `at`.
+priv fn quietest(left: [f32], right: [f32], at: u64, low: u64, high: u64, heard: u64) -> u64 {
+    let best = at
+    let least = std.f64.INFINITY
+    let least_far: u64 = 0
+    for i in low..high + 1 {
+        let sum = 0.0f64
+        for k in std.u64.saturating_sub(i, heard)..std.num.min(left.len(), i + heard) {
+            sum += left[k].to_f64() * left[k].to_f64()
+            if !right.is_empty() { sum += right[k].to_f64() * right[k].to_f64() }
+        }
+        let far = if i > at { i - at } else { at - i }
+        if sum < least || sum == least && far < least_far { best = i; least = sum; least_far = far }
+    }
+    best
+}
+
+/// Lays a cover over `span` of one channel in `out`, which holds what sounds now. `source` is the recording it is made from or,
+/// for `Given`, the cover itself. `level` is the peak of the tone. Every frame outside the span stays as it is to the bit.
+priv fn cover_channel(source: [f32], span: Span, cover: Cover, rate: f64, level: f64, mut out: [f32]) {
+    let count = span.end - span.start
+    let made: Vec<f32> = match cover {
+        .Silence => Vec.filled(count, 0.0f32)
+        .Tone => Vec.from_fn(count) { i => (level * std.f64.sin(2.0 * std.f64.PI * TONE_HZ * i.to_f64() / rate)).to_f32() }
+        .Backwards => Vec.from_fn(count) { i => source[span.end - 1 - i] }
+        .Dull => dulled(source, span, rate)
+        .Given => source[span.start..span.end].to_vec()
+    }
+    let fade = std.num.max(1, std.num.min((COVER_FADE_S * rate).to_u64(), count / 4))
+    for i in 0..count {
+        let near = std.num.min(i, count - 1 - i)
+        let gain = if near >= fade { 1.0 } else { 0.5 - 0.5 * std.f64.cos(std.f64.PI * near.to_f64() / fade.to_f64()) }
+        let now = out[span.start + i].to_f64()
+        out[span.start + i] = (now + (made[i].to_f64() - now) * gain).to_f32()
+    }
+}
+
+// From the first frame on, so that the filter has settled when the place begins.
+priv fn dulled(source: [f32], span: Span, rate: f64) -> Vec<f32> {
+    let data: Vec<f64> = [x.to_f64() for x in source[0..span.end]]
+    let w = 2.0 * std.f64.PI * DULL_HZ / rate
+    let c = std.f64.cos(w)
+    for q in DULL_Q {
+        let alpha = std.f64.sin(w) / (2.0 * q)
+        let a0 = 1.0 + alpha
+        let (b0, b1) = ((1.0 - c) / 2.0 / a0, (1.0 - c) / a0)
+        let (a1, a2) = (-2.0 * c / a0, (1.0 - alpha) / a0)
+        let (x1, x2, y1, y2) = (0.0f64, 0.0f64, 0.0f64, 0.0f64)
+        for i in 0..data.len() {
+            let x = data[i]
+            let y = b0 * x + b1 * x1 + b0 * x2 - a1 * y1 - a2 * y2
+            x2 = x1; x1 = x; y2 = y1; y1 = y
+            data[i] = y
+        }
+    }
+    [x.to_f32() for x in data[span.start..]]
+}
+
+/// Lays a cover over `span` of a recording, mono with an empty right channel. The tone is about as loud as what it covers.
+/// False, changing nothing, for a span outside the recording or one shorter than 8 frames, and for channels that do not fit together.
+pub fn cover(rate: f32, left: [f32], right: [f32], span: Span, how: Cover, mut out_left: [f32], mut out_right: [f32]) -> bool {
+    let n = left.len()
+    if !(rate >= 1000.0 && rate <= 384000.0) || span.end > n || span.start + 8 > span.end { return false }
+    if (!right.is_empty() && right.len() != n) || out_left.len() != n || out_right.len() != right.len() { return false }
+    let sum = 0.0f64
+    for i in span.start..span.end {
+        let (a, b) = (left[i].to_f64(), if right.is_empty() { left[i].to_f64() } else { right[i].to_f64() })
+        sum += (a * a + b * b) / 2.0
+    }
+    // NaN fails this comparison.
+    if !(sum < std.f64.INFINITY) { return false }
+    let level = std.f64.clamp(std.f64.sqrt(2.0 * sum / (span.end - span.start).to_f64()), TONE_LEAST, TONE_MOST)
+    cover_channel(left, span, how, rate.to_f64(), level, mut out_left)
+    if !right.is_empty() { cover_channel(right, span, how, rate.to_f64(), level, mut out_right) }
+    true
+}

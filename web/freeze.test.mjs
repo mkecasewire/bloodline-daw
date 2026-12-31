@@ -383,6 +383,24 @@ test('audio made from a track that changed meanwhile is not used, and leaves not
   assert.equal(app.json().samples.length, count)
 })
 
+test('a track is frozen and sounds the same when the one it follows goes on longer', async () => {
+  const app = song(false)
+  const json = app.json()
+  const [, audio, notes] = json.project.tracks
+  // A compressor, which leaves no sound behind that would make the first track the longer one.
+  audio.effects = [{ ...audio.effects[0], kind: 2, key: notes.id, params: [-40, 8, 5, 80, 6, 0, 100, 20, 20000, 0] }]
+  assert(app.load(json), 'the app refused the compressor')
+  const live = await listen(app)
+  await turnIntoAudio(app, () => {
+    app.press('Audio menu')
+    app.press('Freeze and flatten')
+    app.press('Freeze')
+  })
+  assert(app.json().project.tracks[1].frozen)
+  const apart = difference(live, await listen(app))
+  assert(apart < -85, `frozen and live differ by ${apart} dB`)
+})
+
 /** Bass ducks under Kick, which has a limiter that delays it and ducks under Click. */
 function duckingSong(before) {
   const app = openApp()

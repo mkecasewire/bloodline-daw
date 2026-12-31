@@ -407,6 +407,21 @@ export async function bringDown(x, mix, sourceRate, targetRate, targetFrames, { 
   return { blocks, frames: targetFrames, peak }
 }
 
+/** A sample of one or two channels at another rate, made with `convert/`. */
+export async function sampleAtRate(x, { rate, channels }, targetRate) {
+  const { length } = channels[0]
+  const frames = Math.max(1, Math.round((length * targetRate) / rate))
+  const { blocks } = await bringDown(x, { frames: length, blocks: [[channels[0], channels[1] ?? channels[0]]] }, rate, targetRate, frames)
+  return {
+    rate: targetRate,
+    channels: channels.map((_, side) => {
+      const whole = new Float32Array(frames)
+      blocks.forEach((block, i) => whole.set(block[side], i * BLOCK))
+      return whole
+    }),
+  }
+}
+
 /** Resamples raw sample channels (`Float32Array[]`) to `targetRate` with at most two channels. A table of waves stays as it is. */
 export function resampleChannels(channels, sourceRate, targetRate) {
   const limited = channels.length > 2 ? channels.slice(0, 2) : channels
