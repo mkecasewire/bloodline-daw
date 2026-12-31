@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { readBackup, writeBackup } from './backup.js'
 import { packProject, unpackProject } from './bundle.js'
+import { mainParts } from '../tools/main_parts.mjs'
 import { createPreview } from './preview.js'
 import { openStore, whyRefused } from './store.js'
 import { createStrays } from './strays.js'
@@ -140,7 +141,9 @@ test('reusing an id cannot overwrite old audio, even for identical JSON', async 
   assert.deepEqual(await s.sample(1), audio(1))
   const [backup] = await s.versions()
   assert.notEqual(backup.id, first.id)
+  assert.deepEqual(await s.leftVersion(), { time: backup.time, name: '' })
   assert.equal(await s.restoreVersion(backup.id), true)
+  assert.equal((await s.leftVersion()).name, 'first')
   assert.deepEqual(await s.sample(1), audio(2))
   assert.equal(await s.deleteVersion(first.id), true)
   assert.equal(await s.readVersion(first.id), undefined)
@@ -1544,6 +1547,68 @@ test('audio of a song can be read after another one was opened, until no song ha
   assert.equal(await s.deleteSong(first), true)
   assert.equal(await later.get(1)(), undefined)
 })
+
+test('audio for an export stays until it is done, whatever happens to the song', async () => {
+  const env = browser()
+  const s = await env.open()
+  await s.putSample(1, audio(1))
+  await s.saveProject(song('first', [{ id: 1 }]))
+  // The second one is still on its way to the disk.
+  s.putSample(2, audio(2))
+  const lent = s.borrow([1, 2, 9])
+  const again = s.borrow([1])
+  await s.putSample(1, audio(3))
+  await s.saveProject(song('changed', [{ id: 1 }]))
+  await s.saveProject(song('empty'))
+  await s.newSong()
+  await s.saveProject(song('another'))
+  again.done()
+  await s.saveProject(song('another one'))
+  assert.deepEqual([await lent.sample(1), await lent.sample(2), await lent.sample(9)], [audio(1), audio(2), undefined])
+  lent.done()
+  // What nobody needs goes with the next audio that a song lets go of.
+  await s.putSample(5, audio(5))
+  await s.saveProject(song('another one', [{ id: 5 }]))
+  await s.saveProject(song('another one'))
+  assert.equal(env.audioCount(), 0)
+})
+
+for (const same of [true, false]) {
+  test(`a save while an imported file is compared leaves no sound missing, and the file is ${same ? 'the same' : 'another'}`, async () => {
+    const env = browser()
+    let s = await env.open()
+    await s.putSample(1, audio(1))
+    await s.saveProject(song('mine', [{ id: 1 }]))
+    const list = [{ id: 1 }]
+    let compared = 0
+    const store = Object.assign(Object.create(s), {
+      async isSame(...args) {
+        const answer = await s.isSame(...args)
+        // The automatic save. Then nothing else happens before the page is closed.
+        assert.equal(await s.saveProject(song('mine', list)), true)
+        compared++
+        return answer
+      },
+    })
+    const exports = { app_sampled_twin: (_, id, other) => other ? 0 : 1, app_import_recorded() {} }
+    const { importFile } = mainParts(['importFile', 'storedTwin'], {
+      store, ui: { exports, handle: 1, wake() {} }, resolveImportTempo: async () => 0, findTempo: null,
+      async importSample(name, sample, begun = () => {}) {
+        begun(2)
+        list.push({ id: 2 })
+        return 2
+      },
+    })
+    const sample = { ...audio(same ? 1 : 2), recorded: same ? undefined : 7 }
+    let shared = 0
+    assert.equal(await importFile({ file: { name: 'Loop.wav' }, tags: {}, sample }, null, 0, { aborted: false }, () => shared++), 2)
+    assert.deepEqual([compared, shared], [1, same ? 1 : 0])
+    assert.equal(env.audioCount(), 2)
+    s = await env.open()
+    assert.deepEqual((await s.sample(2))?.channels, sample.channels)
+    assert.deepEqual([...s.recorded()], same ? [] : [[2, 7]])
+  })
+}
 
 test('a copy has all versions with their sound, and either song can be deleted', async () => {
   for (const [gone, stays] of [[1, 2], [2, 1]]) {

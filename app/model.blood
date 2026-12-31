@@ -183,6 +183,8 @@ pub struct Drag {
     pub moved: bool = false
     /// The clip was already selected.
     pub was_picked: bool = false
+    /// It began with the second click on a note clip, whose notes open if nothing is moved.
+    pub opens: bool = false
     /// The latest pointer event, and whether the pointer has been over the lanes.
     pub at: Touch
     pub entered: bool
@@ -499,6 +501,7 @@ pub enum Msg {
     TellFault
     OpenAlbum
     OpenCredits
+    GiveAway
     OpenSongMix
     Mic { action: MicAction }
     EarRoom { msg: EarRoomMsg }
@@ -598,6 +601,8 @@ pub enum Msg {
     Roll { msg: RollMsg }
     /// The same for the notes of the cell under the launcher's cursor, which it opens first.
     CellRoll { msg: RollMsg }
+    /// For the sound of that cell; see `cell_sound`.
+    CellSound { tool: CellSound }
     /// For step-by-step note entry; see `on_step_notes`.
     StepNotes { msg: StepNoteMsg }
     /// For a drum clip shown as steps; see `on_step_grid`.
@@ -837,6 +842,8 @@ pub struct Model {
     pub clashes: Clashes = Clashes {}
     pub web: WebPanel = WebPanel {}
     pub tool: ToolPanel = ToolPanel {}
+    /// The clip of the cell whose tool panel is open, or 0; see `tool_clip`.
+    pub tool_cell: u32 = 0
     pub tool_parts: ToolParts = ToolParts {}
     pub tempo_pitch: TempoPitch = TempoPitch {}
     pub beating: Beating = Beating {}
@@ -1085,6 +1092,7 @@ pub fn Model.reset_view(mut m: Model) {
     m.loop_hunt = LoopHunt {}
     m.forget_parts()
     m.drop_finish()
+    m.finish.ever = false
     m.drop_match()
     m.match_song.added = [0; 3]
     m.own.goal = .None
