@@ -5,6 +5,13 @@
 After an update, a line at the bottom left names what was added. The buttons on this page open the
 place in the app. Some need a clip or a track first, and the line at the bottom then says which.
 
+Open the project menu and choose **Guide**, then **Pages › What is new** to return here.
+
+## 31 December 2026
+
+- **Bring in parallel effects on groups, returns and Main.** Ableton racks can open with a return for each chain.
+  [Import from Ableton…](app) Read more in [From Ableton Live](ableton.md).
+
 ## 30 December 2026
 
 - **See and shape how clips blend.** The waves of a crossfade are as loud as they sound. Below the tracks you see how long it is, can
@@ -13,6 +20,45 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 - **Play waits until your plugins are ready.** A song no longer starts while its plugins and recordings are still loading. The Play button
   and the time display show how far it is. Press Play meanwhile, and the song starts by itself, or press **Play now**.
   Read more in [VST3 plugins](plugins.md).
+- **Hear the keys sooner.** The piano panel names effects that add delay and lets you leave them out while you play.
+  [Play an instrument](app) Read more in [Playing](playing.md).
+- **Take your mix along in a DAWproject.** Automation of volume, pan, sends and mute, tempo slides, equalisers, compressors, gates and
+  limiters now come in and go out with the tracks. [Import DAWproject…](app) Read more in [Files](files.md).
+- **Export a WebM recording with your music.** Keep the picture from a screen recording and replace the sound with your mix.
+  [Export the video with the music…](app) Read more in [Export](export.md).
+- **Check your microphone before recording.** Take ten seconds to hear your input and spot hum, noise,
+  leaks and level problems. [Check microphone](app) Read more in [Recording](recording.md).
+- **Export a podcast or audiobook.** Record two voices with music that turns down as they speak. Name parts to
+  make chapters and choose a speech goal under **Details**. [New from template…](app)
+  Read more in [Export](export.md).
+- **Open Renoise songs.** Drop an **.xrns** file or choose [Import Renoise song…](app).
+  Read more in [Files and formats](files.md).
+- **Repair clipped peaks.** Clean up can now rebuild recordings that were too loud, under **Peaks**, and lowers the level if the
+  rebuilt peaks need headroom. [Clean up the clip…](app) Read more in [The arrangement](arrangement.md).
+- **Keep a voice at one level.** **Even out…** listens to a voice and draws a level line that brings its phrases together, without
+  raising pauses and breaths. It can also hold the voice above the other tracks. Select the clips of the voice first.
+  [Even out…](app) Read more in [Mixing](mixing.md).
+- **Try thirteen more styles.** Add a second voice, a broken chord or a held layer. Change a few accents with **More like this** or try **Surprise me** for a new part.
+  [Ideas](app) Read more in [Ideas and drum steps](ideas.md).
+- **Try another order of the parts.** Drag verse, chorus and bridge to a new place, have one twice or leave it out, and listen before you
+  decide. Clips, automation and tempo go along on all tracks. [Order of the parts…](app) Read more in [The arrangement](arrangement.md).
+- **Use a sidechain while playing live.** A VST3 effect on a group can follow the kick while you play
+  keys or launch cells. Read more in [VST3 plugins](plugins.md).
+- **Keep movement in Simpler and Sampler.** Import pitch and filter envelopes, drive, a filter that follows the strength of a
+  note and a sine LFO in Hz. Several recordings can also play backwards, glide and blend their loops.
+  [Import from Ableton…](app) Read more in [From Ableton Live](ableton.md).
+- **Recordings keep their groove from Ableton Live.** Warped recordings now swing as in your Live set, and **Random** comes along too.
+  In the app, **Time › Groove…** also takes a recording that follows the tempo, without cutting it. Read more in
+  [Writing notes](notes.md).
+- **Play Decent Sampler instruments.** Drop the folder of a preset or a library file and choose a sound.
+  [Open a Decent Sampler instrument…](app) Read more in [Sampled instruments](soundfonts.md).
+- **Edit the notes of several clips at once.** Select a chord part and its bass line, on one track or on several, and open them together. Select,
+  move, copy, delete, quantise and play harder across all of them, with one step to undo. [Edit notes](app) Read more in
+  [Writing notes](notes.md).
+- **Record a hardware synth for export.** Freeze its return, or record several in turn from the export window.
+  [Record the synth](app) Read more in [Instruments](instruments.md).
+- **Open songs from trackers.** Drop a `.mod`, `.xm`, `.it` or `.s3m` file: every instrument gets a track with its own samples, ready to
+  change and mix. [Import tracker module…](app) Read more in [Files and formats](files.md).
 - **See what your pads play.** A frame shows the cells under your pads. Click a cell to move it.
   [Launcher: Teach a box](app) learns an eight by eight grid from its corners.
   Read more in [The clip launcher](launcher.md).
@@ -22,12 +68,52 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
   [A page to listen…](app) Read more in [Swap tracks with a friend](sharing.md).
 - **Let clips follow a gradual change of tempo.** Audio that follows the tempo now plays through slides and jumps in one piece, on
   the beat and at its own pitch. Right-click the ruler and choose **Glide to…**. Read more in [Tempo and time](time.md).
+- **Tidy up a messy song.** One window lists empty tracks, clips that are never heard, effects that do nothing and more, and suggests names,
+  colours and an order for the tracks. What you tick happens at once, and one undo brings it back. [Tidy up…](app)
+  Read more in [Coming from Ableton Live](from-ableton.md).
+- **Mark the good takes.** Press **Y** or **N** while you listen or record, and the bar gets a mark for good or bad in its take. **Use the best**
+  builds one take from the marks, with cuts at pauses. Takes can be named, sorted, hidden and deleted.
+  [Names, order and cuts of takes](app) Read more in [Recording](recording.md).
 - **Watch what every effect does.** A moving meter at the right of each built-in effect shows the sound before and after it, the last
   three seconds, and how much a limiter, compressor or gate turns down. Open an effect and press Play. Read more in [Mixing](mixing.md).
 - **Start from a ready chain of effects.** Twenty-two chains for voices, drums, bass, guitar, keys and Main put the right effects in the
   right order. [Ready chains of effects…](app) Read more in [Mixing](mixing.md).
 - **Try 150 new sounds.** Open **Sounds** for kicks, snares, claps, cymbals, hand drums,
   impacts, swells and small noises. See [Files and formats](files.md).
+- **Keep the pitch of VST3 loops.** The launcher prepares cells at the tempo of the row or song. Read more in [Launching loops](launcher.md).
+- **Try thirty more grooves.** Hear one on a hi-hat, keep the feel of a clip for another song or share it as a file.
+  [Groove…](app) Read more in [Notes](notes.md).
+- **Compare your mix with a finished song.** Add a reference, play your mix and press **Q** to switch
+  at the same loudness. [Reference songs…](app) Read more in [Mixing](mixing.md).
+- **Find a sound across your songs.** Search for a recording, a lyric, an instrument or a key, then take
+  a track or a clip into the open song. [Songs…](app) Read more in [Saving and backups](storage.md).
+
+- **Find clashes.** Choose **Finish and share › Find clashes…** to hear pairs of tracks competing in the same frequency band, solo just the two, and try one-undo-step fixes with before/after feedback. Read more in [Mixing](mixing.md).
+- **Try twenty new spaces.** In **Room**, open **Response** to put a track in a cabin, a hall or even a telephone.
+  Read more in [Mixing](mixing.md).
+- **Bend a wave with Phase synth.** Try sixteen sounds from glassy keys to a whistling lead. Shape the pitch,
+  brightness and volume of each note in six steps. [Instrument of the track](app) Read more in [Instruments](instruments.md).
+- **Play accordion, harmonica and melodica.** Choose **Accordion** on an instrument track. Try the sixteen sounds and
+  move the bellows with keyboard pressure or the wheel. Read more in [Choose an instrument](instruments.md).
+- **Play any chord in a rhythm.** The new effect on notes **Rhythm** turns held chords into offbeats, a reggae skank, a bossa pattern or one of
+  27 more. Make your own from up to 32 steps, and give the bass its own rhythm. Read more in [Writing notes](notes.md).
+- **Play anything, and it fits the chords of the song.** The new effect **Follow the chords** moves every note to the chord of the bar, or
+  to its scale, while you play and when you change the chords later. Play one hand shape in C, and it becomes every chord. Find it under
+  **Notes** in **Effects**. Read more in [Chords of the song](chords.md).
+- **Blend two colours in Harmonics.** Choose a sound, then blend its two colours with **A to B** or set a pace for the change.
+  [Instrument of the track](app) Read more in [Instruments](instruments.md).
+- **End a sweep on the beat.** Choose Transitions for a rise, a fall, an impact or a snare roll.
+  Draw a note for the length you want. [Instrument of the track](app) Read more in [Instruments](instruments.md).
+- **Make your own colours.** Open **Preferences › Appearance** for four ready themes (**Warm dark**, **Cool light**, **Soft evening**, **Stage black**) and custom palettes kept in your browser, with automatic readability adjustment and system high contrast winning. Read more in [First song](README.md).
+- **Start from a Guitar Pro song.** Open `.gp3`, `.gp4`, `.gp5` and `.gp` files for a cover or for practice: every track gets an instrument,
+  drums play the drum machine, and repeats are written out. [Import Guitar Pro…](app) Read more in [Files and formats](files.md).
+- **Open Audacity projects.** Tracks, clips with their hidden ends, volume envelopes and labels come in, from `.aup3` files and from
+  older `.aup` projects with their folder. [Import Audacity project…](app) Read more in [Files and formats](files.md).
+- **Bend level lines, pitch bends and pressure too.** Drag the round handle in the middle of a line, as in an automation lane.
+  Copy a pitch bend into another clip, and let **Quantise** take the curves along with the notes.
+  [Show pitch bend under the notes](app) Read more in [Automation](automation.md).
+- **Hold a landscape under one key.** Choose **Drone** on an instrument track. Mix four slow layers and play
+  the brightness or the tension with the wheel. Read more in [Choose an instrument](instruments.md).
 - **See that your Ableton track is loading.** A turning wheel appears as soon as you open a Live set and stays until the song is there. It also
   names the recording it is working on. [Import from Ableton…](app) Read more in [From Ableton Live](ableton.md).
 - **Turn several tracks together.** Drag volume, pan, send or headers of chosen tracks together (hold **Alt** for one), arm them with **R**, select with **Shift+Left/Right** in the mixer, and spread pans with **Even spread**. Read more in [Mixing](mixing.md).
@@ -42,6 +128,9 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
   squares to change them. [Instrument of the track](app) Read more in [Instruments](instruments.md).
 - **Turn knobs on Strings, Voices, and Winds and brass.** Drag a knob up or down, or turn the wheel over it. In the
   Synth, drag the square in the picture of the filter. Drag the strip above any instrument up for more room.
+  [Instrument of the track](app) Read more in [Instruments](instruments.md).
+- **See what the Synth does.** Its panel shows the wave of the two oscillators, the filter as a curve and the envelopes as shapes, and
+  says in words what the LFOs move and how fast. Double-click the strip above it to see all of it in a wide window.
   [Instrument of the track](app) Read more in [Instruments](instruments.md).
 - **Find the sidechain.** **Compressor**, **Vocoder** and plugins with a second input now all call it **Sidechain**, at the top right of
   the effect. Choose the kick there to duck the bass. [Sidechain: listen to another track…](app) Read more in [Mixing](mixing.md).
@@ -93,10 +182,21 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
   record or drop a sound, write a melody, mix and export. [First steps…](app) Read more in [Your first song](README.md).
 - **Find wrong notes.** Doubles, tiny notes, notes that make no sound, and notes off the beat or outside the key are listed by kind.
   Click one to see and hear it, or repair the clear ones at once. [Check the notes…](app) Read more in [Writing notes](notes.md).
+- **Drag chords, bass lines and melodies into a song.** The Sounds list has 127 phrases as notes, by kind and mood. Hear one with
+  the sound of your track, then drag it to a track or the launcher. It fits the key of the song.
+  [Phrases: chords, bass lines, melodies and drums](app) Read more in [Ideas and drum steps](ideas.md).
 - **Sing with yourself.** The new effect **Pitch and harmony** adds an octave, a harmony in the key of the song, or doubles that make
   one voice sound like several. Find it under **Space and voice** in **Effects**. Read more in [Mixing](mixing.md).
+- **Pump without a second track.** The new effect **Volume shape** draws the volume over every beat: choose one of twelve curves or set
+  your own points, for all of the sound or only its lows or highs. Find it under **Movement** in **Effects**. Read more in [Mixing](mixing.md).
+- **Take the whistle out of a voice.** The new effect **Harshness** finds ringing tones in voices, cymbals and guitars by itself and turns
+  them down only while they are there. Find it under **Loudness** in **Effects**. Read more in [Mixing](mixing.md).
 - **Make a synth or a drum speak.** The new effect **Vowels** says "ah" or "yoy", moved by hand, in time with the song or by the
   loudness of the track. Find it under **Colour** in **Effects**. Read more in [Mixing](mixing.md).
+- **Hold a group or the whole mix together.** The new effect **Glue** is a slow and gentle compressor with few choices and a release that
+  adapts to the music. Find it under **Loudness** in **Effects**. Read more in [Mixing](mixing.md).
+- **Correct a voice while singing.** The new effect **Live tuning** brings each note to the key of the song, from hidden help to hard
+  and instant. It adds no delay, so you can hear it with **Hear yourself** while you record. Read more in [Mixing](mixing.md).
 - **Give your song chords.** A thin line under the ruler names the chord of each bar. Double-click it for suggestions that suit the
   key, or let Bloodline find the chords of your notes or of a recording. The note editor marks what suits them, and Ideas
   can follow them. [Show or hide the chord track](app) Read more in [Chords of the song](chords.md).
@@ -139,6 +239,9 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
   let a held note swell, and play lines with slurs. [Instrument of the track](app) Read more in [Instruments](instruments.md).
 - **Make sliding, squelching bass lines.** The new instrument **Bass line** has accents, slides and a filter that nearly whistles.
   Press **Steps** in its panel to write 16 steps, or **Another pattern** for a new one in the key of the song.
+- **Put a drummer in a room.** The new instrument **Acoustic drums** has skins, wires and cymbals that ring like real ones, played with
+  sticks, brushes or mallets. Move the microphones, change the room, and no two hits are the same.
+  [Instrument of the track](app) Read more in [Instruments](instruments.md).
 - **Build your own electronic drums.** The instrument **Drum synth** makes kicks, snares, claps, hats and more from scratch, without
   recordings. Start from one of sixteen kits, then tune, bend and drive each pad.
   Read more in [Choose an instrument](instruments.md).
@@ -173,6 +276,8 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
   [The arrangement](arrangement.md).
 - **Paint away a cough, a chair or a phone.** Draw over the noise in the spectrum of a clip, or click on a tone. The place is filled
   from what sounds around it. [Remove a sound…](app) Read more in [The arrangement](arrangement.md).
+- **Tidy a voice.** Find the pops, breaths and mouth clicks of a vocal take, set how far each kind goes down, and click the ones to leave
+  alone. [Tidy a voice…](app) Read more in [The arrangement](arrangement.md).
 - **See the mix.** The new **Meters** show the stereo picture, a large spectrum, the strongest tone and the loudness of the last
   minutes, of Main or of one track. Put a second track beside it to see where the two fight, or listen in mono. [Meters](app)
   Read more in [Mixing](mixing.md).
@@ -189,6 +294,13 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
   one before stays in the list. [Songs…](app) Read more in [Saving and backups](storage.md).
 - **Back up all your songs in one file.** Bring them back here or on another computer, with your own sounds.
   [Back up all songs…](app) Read more in [Saving and backups](storage.md).
+- **See the wavetables move.** The Wavetable shows each table as a stack of waves: drag through it, and choose tables by their picture.
+  Drag an envelope or LFO onto a control to let it move. Envelopes and the filter are pictures too.
+- **Shape a recording on a large picture.** The Sampler and Granular show it across the whole panel, with handles for the start, the end,
+  the loop and the grains. Turn the wheel to look closer, and see where each note plays.
+  [Instrument of the track](app) Read more in [Instruments](instruments.md).
+- **See how the FM synth works.** Its four operators are boxes now, with a line to each one that they change. Turn a ratio and watch the
+  wave and its overtones follow. [Instrument of the track](app) Read more in [Instruments](instruments.md).
 - **Rotating speaker.** Add **Rotating speaker** under **Movement** for a spinning horn and drum with **Slow**, **Fast** and **Stop** speeds, drive and stereo microphones. Read more in [Mixing](mixing.md).
 - **Make drums hit with one effect.** **Drum bus** drives, sharpens and squeezes a drum track or group, and adds a low note to
   every kick that can follow the key of the song. Read more in [Mixing](mixing.md).
@@ -211,6 +323,8 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
   slowly. Bent lines of Ableton sets come along. [Go to the automation of the track](app) Read more in [Automation](automation.md).
 - **See minutes and seconds.** Right-click the ruler and choose **Ruler: Time** or **Both**. Click the position at the top and type
   a time such as 2:14 or a bar to go there. Read more in [Tempo and time](time.md).
+- **Bring your songs over from LMMS.** Notes, beats, samples, mixer channels and automation of a `.mmp` or `.mmpz` project become a song
+  with the closest of our instruments. [Import LMMS project…](app) Read more in [Files](files.md).
 - **Bring much more over from REAPER.** Notes, playback speed, pitch, tempo changes, regions, automation, sends and VST3 plugins
   with their settings now come along, and a list says what does not. [Import REAPER project…](app) Read more in [Files](files.md).
 - **Open and save DAWproject files.** Bring songs over from Bitwig Studio, Studio One or Cubase, or take yours there: choose

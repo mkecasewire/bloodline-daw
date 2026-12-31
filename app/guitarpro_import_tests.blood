@@ -1,0 +1,38 @@
+/// Guitar Pro files in the app. What the reader makes of each version is tested in `guitarpro/`.
+namespace app;
+
+priv const RIFF_SONG: str = """
+<GPIF><MasterTrack><Tracks>0 1</Tracks><Automations><Automation><Type>Tempo</Type><Bar>0</Bar><Position>0</Position><Value>96 2</Value></Automation></Automations></MasterTrack>
+<Tracks><Track id="0"><Name>Bass</Name><Sounds><Sound><MIDI><Program>33</Program></MIDI></Sound></Sounds>
+<Staves><Staff><Properties><Property name="Tuning"><Pitches>28 33 38 43</Pitches></Property></Properties></Staff></Staves></Track>
+<Track id="1"><Name>Kit</Name><InstrumentSet><Type>drumKit</Type><Elements><Element><Articulations><Articulation><OutputMidiNumber>36</OutputMidiNumber></Articulation></Articulations></Element></Elements></InstrumentSet></Track></Tracks>
+<MasterBars><MasterBar><Time>3/4</Time><TripletFeel>Triplet8th</TripletFeel><Bars>0 1</Bars><Repeat start="true" end="true" count="2"/><Section><Text>Riff</Text></Section></MasterBar></MasterBars>
+<Bars><Bar id="0"><Voices>0</Voices></Bar><Bar id="1"><Voices>1</Voices></Bar></Bars>
+<Voices><Voice id="0"><Beats>0</Beats></Voice><Voice id="1"><Beats>1</Beats></Voice></Voices>
+<Beats><Beat id="0"><Rhythm ref="0"/><Notes>0</Notes></Beat><Beat id="1"><Rhythm ref="0"/><Notes>1</Notes></Beat></Beats>
+<Notes><Note id="0"><Properties><Property name="Fret"><Fret>5</Fret></Property><Property name="String"><String>0</String></Property>
+<Property name="Bended"><Enable/></Property><Property name="BendOriginValue"><Float>0</Float></Property><Property name="BendDestinationValue"><Float>100</Float></Property><Property name="BendDestinationOffset"><Float>100</Float></Property></Properties></Note>
+<Note id="1"><InstrumentArticulation>0</InstrumentArticulation></Note></Notes>
+<Rhythms><Rhythm id="0"><NoteValue>Quarter</NoteValue></Rhythm></Rhythms></GPIF>
+"""
+
+test "a Guitar Pro file becomes tracks with instruments, drums, named parts and bends in one undo step" {
+    let r = Rig.empty()
+    assert r.m.import_guitarpro("riff", std.bytes.of_str(RIFF_SONG), -1.0, -1.0)
+    assert r.m.notice == "Imported 2 parts from riff at 96 BPM. Left out: the swing of the file."
+    let p = r.m.song.project()
+    assert track_names(r) == "Bass Kit" && [if t.instrument is .Some(d) { d.kind } else { 0u32 } for t in p.tracks] == [catalog.STRINGS, catalog.DRUMS]
+    let clip = p.clips[0].clone()
+    let notes = r.m.song.clip_notes(clip.id) ?? []
+    assert [n.start for n in notes] == [0.0, 3.0] && notes[0].pitch == 33 && p.markers.len() == 2
+    assert r.m.bars().change(0.0).beats == 3
+    // The whole tone at the end of the note is all of the wheel's way.
+    assert r.m.song.placed_wheels(clip).bend.any({ x => x.value > 0.99 })
+    assert r.m.song.undo() && r.m.song.project().tracks.is_empty()
+}
+
+test "a Guitar Pro file that cannot be read changes nothing and says why" {
+    let r = Rig.empty()
+    assert !r.m.import_guitarpro("old", std.bytes.of_str("BCFZ and then whatever else is in a .gpx file"), -1.0, -1.0)
+    assert r.m.notice.starts_with("old was not imported. Files of Guitar Pro 6") && r.m.song.project().tracks.is_empty()
+}

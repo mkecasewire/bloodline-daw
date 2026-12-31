@@ -11,6 +11,8 @@ and it is in the WAV you export.
 2. Click in the lane where the fade should start.
 3. Click further right and lower down, where the fade should end.
 
+![Automation sits above the track names at the right of the arrangement.](automation.png)
+
 The level is steady before the first point and after the last one. In between it moves
 evenly from point to point.
 
@@ -25,6 +27,9 @@ Hold **Shift** while you drag for fine steps. With the keyboard, select the poin
 
 Copying, cutting and moving time keep the bend. If you add a point to a bent line, both parts keep their shape. Lanes for a
 switch or a choice have no handles, because they jump from value to value.
+
+The [level line of a clip](arrangement.md) and the strips for **Pitch bend**, **Modulation** and **Pressure**
+[under the notes](notes.md) bend in the same way.
 
 ## Change the points
 

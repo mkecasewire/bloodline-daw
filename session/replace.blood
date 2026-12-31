@@ -13,6 +13,7 @@ pub fn Session.replace_audio(mut s: Session, clip: u32, sample: u32, offset: f64
     if sample != s.p.clips[i].sample { c.line = moved_line(s.p.clips[i], offset, dur) }
     // The takes were in the audio it had.
     if sample != s.p.clips[i].sample || !takes_fit(c, length) { c.takes = .None }
+    if sample != s.p.clips[i].sample || !only_fits(c, length) { c.only = .None }
     if dur > s.p.clips[i].dur { return replace_clip(mut s, i, move c) }
 
     // A tempo change can leave overlapping neighbours. A swap that fits must leave them alone.

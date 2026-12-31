@@ -1,0 +1,118 @@
+/// Marks and the panel "Takes", driven by keys and buttons.
+namespace app;
+
+priv const GOOD_KEY: f64 = 121.0
+priv const BAD_KEY: f64 = 110.0
+
+priv fn marks_of(r: Rig) -> str {
+    let c = r.m.song.clip(r.m.picked[0]) ?? return ""
+    std.text.join(["${if x.good { "+" } else { "-" }}${short_number(x.from, 2)}-${short_number(x.to, 2)}" for x in r.m.song.take_marks(c.sample)], " ")
+}
+
+test "keys mark the selected part, and the bar that plays" {
+    let (r, a) = take_rig()
+    // 120 beats a minute: the clip plays seconds 12 to 16.
+    r.key(0, GOOD_KEY)
+    assert marks_of(r) == "+12-16" && r.m.shows_takes(a)
+    r.key(0, GOOD_KEY)
+    assert marks_of(r) == ""
+    r.click_on(0, "Listen to take 2 of Voice")
+    r.m.place(3.0, true)
+    r.key(0, BAD_KEY)
+    // Second 3 lies in the second bar, seconds 2 to 4 of the round, and take 2 begins at 4.
+    assert marks_of(r) == "-6-8"
+    r.key(CTRL, 122.0)
+    assert marks_of(r) == ""
+    // Without takes there is nothing to mark.
+    r.m.picked = []
+    r.m.track = .None
+    r.key(0, 32.0)
+    r.key(0, GOOD_KEY)
+    assert r.m.notice.contains("select a part")
+}
+
+test "the panel names, sorts, hides and deletes takes" {
+    let (r, a) = take_rig()
+    let id = r.m.picked[0]
+    let _ = on(mut r.m, .Takes { msg: .Panel }, ui.Cmds.new())
+    let _ = on(mut r.m, .Takes { msg: .Show { track: a } }, ui.Cmds.new())
+    r.redraw()
+    r.press_button("Rename Take 2")
+    let typed = ui.TextField {}
+    typed.set("Whisper")
+    if r.m.edit is .Some(e) { r.m.edit = .Some(Edit { what: e.what, field: move typed, focused: true }) } else { assert false }
+    r.redraw()
+    r.key(0, 13.0)
+    r.redraw()
+    r.press_button("Move Whisper up")
+    r.redraw()
+    r.press_button("Hide Take 3")
+    r.redraw()
+    let c = (r.m.song.clip(id) ?? return).to_owned()
+    assert r.m.song.shown_takes(c)[..] == [1, 0, 3] && r.m.takes_h(a) == 3.0 * TAKE_H
+    assert r.controls("Listen to Whisper of Voice").len() == 1 && r.controls("Listen to take 3 of Voice").is_empty()
+    // The first lane is Whisper now, and the arrow keys go through the lanes.
+    r.drag(0, (at(2.0) + 3.0, lane_y(1.0)), (at(4.0) - 3.0, lane_y(1.0)))
+    assert pieces_of(r, a) == "0-2:4 2-4:2 4-8:4"
+    r.key(CTRL, DOWN_KEY)
+    assert pieces_of(r, a) == "0-2:4 2-4:1 4-8:4"
+    // What plays cannot go.
+    r.press_button("Hide Take 4")
+    assert r.m.notice.contains("plays in the song") && r.m.song.shown_takes(c).len() == 3
+    r.press_button("Delete Take 4")
+    assert r.m.notice.contains("cannot be deleted") && job_request(r.m).is_empty()
+    // The hidden one goes with a worker, which gives back a shorter recording.
+    r.press_button("Delete hidden")
+    let clip = r.m.picked[0]
+    let request = job_request(r.m)
+    assert request.contains("\"starts\":[0.0,4.0,12.0],\"long\":4.0") && request.contains("\"name\":\"Voice\"")
+    let made = sample(mut r.m, "Voice", 12.0)
+    assert take_result(mut r.m, clip, made, 0.0, 4.0)
+    close_tool(mut r.m)
+    r.redraw()
+    assert pieces_of(r, a) == "0-2:3 2-4:1 4-8:3" && r.controls("Listen to Whisper of Voice").len() == 1
+    r.key(CTRL, 122.0)
+    assert pieces_of(r, a) == "0-2:4 2-4:1 4-8:4"
+}
+
+test "the best is used from the panel, and a cut blends as long as chosen" {
+    let (r, a) = take_rig()
+    let _ = on(mut r.m, .Takes { msg: .Panel }, ui.Cmds.new())
+    r.redraw()
+    r.press_button("Use the best")
+    assert r.m.notice.contains("Mark good or bad places")
+    assert r.m.song.mark_take(a, .Some(1), 4.0, 8.0, true)
+    r.redraw()
+    r.press_button("Use the best")
+    let row = r.m.song.take_pieces(r.m.picked[0])
+    assert row.len() == 2 && pieces_of(r, a).contains(":4 ") && pieces_of(r, a).ends_with(":2")
+    r.m.picked = [row[0]]
+    r.redraw()
+    r.press_button("Blend at the end: 100 milliseconds")
+    assert r.m.song.clip(row[0]) is .Some(c) && std.f64.abs(c.cross_out - 0.1) < 0.0001
+    assert r.m.song.clip(row[1]) is .Some(c) && std.f64.abs(c.cross_in - 0.1) < 0.0001
+    r.redraw()
+    r.press_button("Blend at the end: none")
+    assert r.m.song.clip(row[0]) is .Some(c) && c.cross_out == 0.0
+    r.press_button("Best first")
+    let c = (r.m.song.clip(row[0]) ?? return).to_owned()
+    assert r.m.song.shown_takes(c)[..] == [1, 0, 2, 3]
+}
+
+test "marks made while recording are on the takes when it ends" {
+    let r = Rig.empty()
+    let a = r.m.song.add_track("Voice") ?? 0
+    assert r.m.song.set_loop(0.0, 8.0) && r.m.song.set_loop_on(true) && r.m.song.begin_take(a, 0.0)
+    r.m.rec.armed = [Armed { track: a, pick: Pick {} }]
+    r.m.rec.stage = .Running
+    r.m.rec.loops = true
+    // Second 5 of the recording: the first bar of the second round.
+    r.m.clock.now = 6000000000
+    r.m.rec.began = 1000000000
+    r.m.place(1.0, true)
+    let _ = on(mut r.m, .Takes { msg: .Mark { good: true } }, ui.Cmds.new())
+    assert r.m.notice == "Marked a bar of take 2 as good."
+    let recorded = sample(mut r.m, "Voice", 12.0)
+    assert r.m.take([recorded], 0.0, 4.0, 3, 2)
+    assert marks_of(r) == "+4-6"
+}

@@ -151,10 +151,11 @@ pub fn Model.sample_file(m: Model, index: u64) -> Option<view SampleFile> {
 }
 
 /// Whether the list has a sound of this number.
-pub fn Model.is_sound(m: Model, index: u64) -> bool { index < sounds.SOUNDS.len() + m.builtin.own.files.len() }
+pub fn Model.is_sound(m: Model, index: u64) -> bool { index < sounds.SOUNDS.len() + m.builtin.own.files.len() || phrase_of(index).is_some() }
 
 /// What a sound is called in the list. The end of a file's name says nothing there.
 pub fn Model.sound_title(m: Model, index: u64) -> str {
+    if phrase_of(index) is .Some(p) { return p.name.clone() }
     let .Some(f) = m.sample_file(index) else { return if index < sounds.SOUNDS.len() { sounds.SOUNDS[index].name.clone() } else { "" } }
     let end = std.text.rfind(f.name, ".") catch { std.NotFound => f.name.len() }
     if end == 0 { f.name.clone() } else { f.name[0..end].clone() }
@@ -162,6 +163,7 @@ pub fn Model.sound_title(m: Model, index: u64) -> str {
 
 /// How many beats a loop takes, 0 where that is not known.
 pub fn Model.sound_beats(m: Model, index: u64) -> f64 {
+    if phrase_of(index) is .Some(p) { return p.beats() }
     if m.sample_file(index) is .Some(f) { return f.seconds * f.bpm / 60.0 }
     if index < sounds.SOUNDS.len() && sounds.SOUNDS[index].timing is .Some(t) { t.beats.to_f64() } else { 0.0 }
 }
@@ -206,6 +208,7 @@ pub fn Model.file_heard(mut m: Model, file: u64, bpm: f64, seconds: f64) -> f64 
 
 // The name under which a sound is kept. No file can have a name with a colon in Windows.
 priv fn Model.sound_key(m: Model, index: u64) -> str {
+    if phrase_of(index) is .Some(p) { return "phrase:${p.name}" }
     let .Some(f) = m.sample_file(index) else { return if index < sounds.SOUNDS.len() { "built-in:${sounds.SOUNDS[index].id}" } else { "" } }
     "${m.builtin.own.folders[f.folder].path}/${f.name}"
 }
@@ -216,6 +219,7 @@ priv fn SampleFolders.is_marked(x: SampleFolders, key: str) -> bool {
 
 priv fn SampleFolders.place_of(x: SampleFolders, key: str) -> Option<u64> {
     for i in 0..sounds.SOUNDS.len() { if key == "built-in:${sounds.SOUNDS[i].id}" { return .Some(i) } }
+    for i in 0..phrases.PHRASES.len() { if key == "phrase:${phrases.PHRASES[i].name}" { return .Some(FIRST_PHRASE + i) } }
     x.places.lookup_str(key)
 }
 

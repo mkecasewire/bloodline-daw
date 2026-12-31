@@ -1,0 +1,220 @@
+/// More factory sounds for the wavetable instrument, for the tables behind the recording. All are made for Bloodline.
+namespace catalog
+
+/// How many there are. They follow those of `wavetable_presets.blood`, and a place in the list never changes.
+priv const WT_MORE: u32 = 40
+
+// The group of every sound of the instrument, in the order of the list.
+priv const WT_GROUPS: [str; 75] = [
+    "Bass", "Bass", "Bass", "Bass", "Bass", "Bass", "Keys", "Keys", "Keys", "Bells",
+    "Pluck", "Keys", "Lead", "Brass", "Lead", "Lead", "Lead", "Lead", "Strings", "Voice",
+    "Pad", "Pad", "Pad", "Pad", "Bells", "Moving", "Moving", "Moving", "Moving", "Moving",
+    "Lead", "Bass", "Pad", "Pluck", "Keys",
+    "Bass", "Bass", "Bass", "Bass", "Bass", "Bass", "Lead", "Lead", "Lead", "Lead",
+    "Lead", "Keys", "Keys", "Keys", "Pluck", "Pluck", "Pluck", "Pluck", "Pad", "Pad",
+    "Pad", "Pad", "Strings", "Strings", "Brass", "Bells", "Bells", "Bells", "Bells", "Voice",
+    "Voice", "Voice", "Moving", "Moving", "Moving", "Moving", "Moving", "Moving", "Effect", "Effect",
+]
+
+/// The kind of sound at a place in the list, such as "Bass" or "Moving". Empty past the last.
+pub fn wavetable_group(index: u32) -> str { if index.to_u64() < WT_GROUPS.len() { WT_GROUPS[index.to_u64()].clone() } else { "" } }
+
+/// One of these sounds, counted from 0. The numbers read as in `wavetable_preset`, and at the end the sounds go by group.
+priv fn wavetable_more(index: u32) -> Preset {
+    match index {
+        0 => wt_sound("Vowel bass", [
+            21.0, 0.1, 0.0, 0.0, 2.0, 0.4, 0.0, -1200.0, 0.3, 1.0, 0.0, 0.35,
+            1500.0, 0.12, 24.0, 0.0, 0.4, 0.331, 0.004, 0.6, 0.9, 0.14,
+        ], [(WT_ONE_VOICE, 1.0), (WT_GLIDE, 0.05), (WT_SYNC, 4.0), (WT_FOLLOW, 1.0)], [
+            (3, WT_POSITION_A, 0.6), (3, WT_CUTOFF, 0.08),
+        ])
+        1 => wt_sound("Growling bass", [
+            23.0, 0.45, 0.0, 0.0, 1.0, 0.5, 0.0, -1200.0, 0.28, 1.0, 0.0, 0.3,
+            900.0, 0.25, 26.0, 0.0, 0.35, 0.337, 0.003, 0.5, 0.92, 0.12,
+        ], [(WT_ONE_VOICE, 1.0), (WT_GLIDE, 0.04), (WT_SYNC, 3.0), (WT_FOLLOW, 1.0), (WT_STEEP, 1.0)], [
+            (3, WT_POSITION_A, 0.42), (3, WT_CUTOFF, 0.16),
+        ])
+        2 => wt_sound("Snarling bass", [
+            24.0, 0.15, 0.0, 0.0, 24.0, 0.6, 0.0, -7.0, 0.4, 2.0, 9.0, 0.4,
+            700.0, 0.2, 30.0, 0.0, 0.5, 0.654, 0.002, 0.7, 0.75, 0.16,
+        ], [(WT_ONE_VOICE, 1.0), (WT_DECAY_2, 0.35)], [(1, WT_POSITION_A, 0.8), (1, WT_CUTOFF, 0.3)])
+        3 => wt_sound("Folded bass", [
+            27.0, 0.35, 0.0, 0.0, 2.0, 0.3, 0.0, -1200.0, 0.2, 1.0, 0.0, 0.3,
+            5200.0, 0.05, 22.0, 0.0, 0.55, 0.346, 0.003, 0.9, 0.7, 0.18,
+        ], [(WT_ONE_VOICE, 1.0), (WT_GLIDE, 0.03), (WT_DECAY_2, 0.9), (WT_SUSTAIN_2, 0.0)], [(1, WT_POSITION_A, 0.65)])
+        4 => wt_sound("Plucked string bass", [
+            32.0, 0.55, 0.0, 0.0, 2.0, 0.5, 0.0, 0.0, 0.25, 1.0, 0.0, 0.3,
+            1300.0, 0.05, 30.0, 0.0, 0.75, 0.757, 0.002, 2.2, 0.3, 0.2,
+        ], [(WT_ONE_VOICE, 1.0), (WT_DECAY_2, 0.3)], [(1, WT_CUTOFF, 0.12), (1, WT_POSITION_A, 0.3)])
+        5 => wt_sound("Broken bass", [
+            30.0, 0.3, 0.0, 0.0, 29.0, 0.5, 0.0, -1200.0, 0.45, 1.0, 0.0, 0.3,
+            620.0, 0.28, 30.0, 0.0, 0.4, 0.4, 0.002, 0.4, 0.85, 0.1,
+        ], [(WT_ONE_VOICE, 1.0), (WT_DECAY_2, 0.18), (WT_SYNC, 2.0), (WT_FOLLOW, 1.0)], [
+            (1, WT_CUTOFF, 0.35), (3, WT_POSITION_A, 0.3),
+        ])
+        6 => wt_sound("Tearing lead", [
+            28.0, 0.2, 0.0, 0.0, 0.0, 0.7, 0.0, -1200.0, 0.25, 3.0, 9.0, 0.0,
+            6500.0, 0.1, 110.0, 0.0, 0.4, 0.676, 0.004, 0.6, 0.85, 0.25,
+        ], [(WT_ONE_VOICE, 1.0), (WT_GLIDE, 0.05), (WT_ATTACK_3, 0.5), (WT_DECAY_3, 1.2), (WT_SUSTAIN_3, 0.35), (WT_STEREO, 0.6), (WT_RATE, 5.4)], [
+            (2, WT_POSITION_A, 0.75), (3, WT_TO_PITCH, 0.0014),
+        ])
+        7 => wt_sound("Singing lead", [
+            22.0, 0.45, 0.0, 0.0, 17.0, 0.6, 0.0, 1200.0, 0.15, 1.0, 0.0, 0.0,
+            5200.0, 0.08, 150.0, 0.0, 0.5, 0.36, 0.03, 0.5, 0.9, 0.22,
+        ], [(WT_ONE_VOICE, 1.0), (WT_GLIDE, 0.09), (WT_RATE, 5.6), (WT_ATTACK_3, 0.35), (WT_SUSTAIN_3, 0.8)], [
+            (2, WT_POSITION_A, 0.4), (3, WT_TO_PITCH, 0.0024),
+        ])
+        8 => wt_sound("Stepped lead", [
+            29.0, 0.95, 0.0, 0.0, 29.0, 0.2, 0.0, -1200.0, 0.35, 1.0, 0.0, 0.0,
+            9000.0, 0.05, 120.0, 0.0, 0.4, 0.289, 0.002, 0.4, 0.85, 0.12,
+        ], [(WT_ONE_VOICE, 1.0), (WT_GLIDE, 0.03), (WT_RATE, 6.2), (WT_DECAY_2, 0.12)], [
+            (1, WT_TO_PITCH, 0.01), (3, WT_TO_PITCH, 0.0015),
+        ])
+        9 => wt_sound("Folding lead", [
+            27.0, 0.35, 0.0, 0.0, 27.0, 0.7, 0.0, 6.0, 0.4, 1.0, 0.0, 0.12,
+            6000.0, 0.1, 100.0, 0.0, 0.5, 0.277, 0.006, 0.5, 0.85, 0.25,
+        ], [(WT_ONE_VOICE, 1.0), (WT_GLIDE, 0.06), (WT_RATE, 0.7), (WT_RATE_2, 5.2)], [
+            (3, WT_POSITION_A, 0.4), (4, WT_TO_PITCH, 0.0012),
+        ])
+        10 => wt_sound("Crying lead", [
+            21.0, 0.05, 0.0, 0.0, 0.0, 0.8, 0.0, 0.0, 0.12, 2.0, 7.0, 0.0,
+            5600.0, 0.12, 170.0, 0.0, 0.45, 0.417, 0.012, 0.6, 0.88, 0.3,
+        ], [(WT_ONE_VOICE, 1.0), (WT_GLIDE, 0.12), (WT_ATTACK_3, 0.22), (WT_DECAY_3, 0.5), (WT_SUSTAIN_3, 0.45), (WT_RATE, 5.1)], [
+            (2, WT_POSITION_A, 1.0), (2, WT_CUTOFF, 0.06), (3, WT_TO_PITCH, 0.002),
+        ])
+        11 => wt_sound("Full church organ", [
+            26.0, 1.0, 0.0, 0.0, 26.0, 0.7, 0.0, -1200.0, 0.35, 3.0, 6.0, 0.15,
+            9500.0, 0.0, 40.0, 0.0, 0.1, 0.219, 0.02, 0.3, 1.0, 0.45,
+        ], [(WT_STEREO, 0.8)], [])
+        12 => wt_sound("Quiet chapel organ", [
+            26.0, 0.12, 0.0, 0.0, 26.0, 0.45, 0.0, 1203.0, 0.18, 1.0, 0.0, 0.0,
+            3600.0, 0.0, 60.0, 0.0, 0.1, 0.0949, 0.05, 0.3, 0.95, 0.3,
+        ], [(WT_RATE, 4.6), (WT_DECAY_2, 0.12)], [(1, WT_MIX, 0.3), (3, WT_LEVEL, 0.00949)])
+        13 => wt_sound("Clipped keys", [
+            29.0, 0.45, 0.0, 0.0, 2.0, 0.5, 0.0, 0.0, 0.35, 1.0, 0.0, 0.0,
+            3800.0, 0.08, 70.0, 0.0, 0.85, 0.299, 0.002, 1.2, 0.22, 0.22,
+        ], [(WT_DECAY_2, 0.3)], [(1, WT_POSITION_A, 0.5), (1, WT_CUTOFF, 0.12)])
+        14 => wt_sound("Small harp", [
+            32.0, 0.2, 0.0, 0.0, 11.0, 0.6, 0.0, 0.0, 0.2, 1.0, 0.0, 0.0,
+            4200.0, 0.02, 90.0, 0.0, 0.85, 0.373, 0.001, 1.9, 0.0, 0.9,
+        ], [(WT_DECAY_2, 0.4)], [(1, WT_CUTOFF, 0.12)])
+        15 => wt_sound("Tight string pluck", [
+            32.0, 0.85, 0.0, 0.0, 32.0, 0.6, 0.0, 1200.0, 0.3, 1.0, 0.0, 0.0,
+            5200.0, 0.1, 180.0, 0.0, 0.8, 0.62, 0.004, 1.7, 0.04, 0.25,
+        ], [(WT_DECAY_2, 0.16)], [(1, WT_CUTOFF, 0.18)])
+        16 => wt_sound("Breath pluck", [
+            31.0, 0.9, 0.0, 0.0, 17.0, 0.6, 0.0, 0.0, 0.4, 1.0, 0.0, 0.0,
+            7000.0, 0.05, 160.0, 0.0, 0.8, 0.451, 0.003, 1.4, 0.0, 0.6,
+        ], [(WT_DECAY_2, 0.1), (WT_RATE, 9.0)], [(1, WT_CUTOFF, 0.1), (3, WT_POSITION_A, 0.4), (1, WT_MIX, -0.4)])
+        17 => wt_sound("Bouncing tear pluck", [
+            28.0, 0.45, 0.0, 0.0, 28.0, 0.7, 0.0, 12.0, 0.35, 2.0, 14.0, 0.0,
+            9000.0, 0.05, 240.0, 0.0, 0.7, 0.975, 0.006, 1.6, 0.2, 0.35,
+        ], [(WT_DECAY_2, 0.35), (WT_STEREO, 0.9)], [(1, WT_POSITION_A, 0.5)])
+        18 => wt_sound("Breathing pad", [
+            31.0, 0.3, 0.0, 0.0, 17.0, 0.6, 0.0, -1200.0, 0.35, 5.0, 12.0, 0.0,
+            3000.0, 0.08, 130.0, 0.0, 0.35, 0.407, 0.9, 1.5, 0.9, 1.8,
+        ], [(WT_STEREO, 1.0), (WT_RATE_2, 0.17), (WT_RATE_3, 0.29)], [(4, WT_CUTOFF, 0.09), (5, WT_POSITION_A, 0.3)])
+        19 => wt_sound("Opening sky pad", [
+            22.0, 0.1, 0.0, 0.0, 32.0, 0.3, 0.0, 1200.0, 0.25, 5.0, 10.0, 0.0,
+            4200.0, 0.06, 120.0, 0.0, 0.35, 0.353, 0.7, 2.0, 0.9, 2.2,
+        ], [(WT_ATTACK_3, 3.0), (WT_SUSTAIN_3, 0.8), (WT_DECAY_3, 3.0), (WT_STEREO, 0.9), (WT_RATE, 0.11)], [
+            (2, WT_POSITION_A, 0.8), (3, WT_MIX, 0.15),
+        ])
+        20 => wt_sound("Stone hall pad", [
+            25.0, 0.15, 0.0, 0.0, 26.0, 0.2, 0.0, 0.0, 0.45, 4.0, 7.0, 0.0,
+            2600.0, 0.05, 90.0, 0.0, 0.35, 0.276, 1.1, 2.0, 0.88, 2.4,
+        ], [(WT_STEREO, 0.9), (WT_RATE, 0.09), (WT_RATE_2, 0.14)], [(3, WT_POSITION_A, 0.2), (4, WT_MIX, 0.25)])
+        21 => wt_sound("Rusty pad", [
+            24.0, 0.4, 0.0, 0.0, 28.0, 0.3, 0.0, 6.0, 0.4, 5.0, 11.0, 0.1,
+            1200.0, 0.2, 90.0, 0.0, 0.4, 0.43, 0.6, 1.5, 0.85, 1.6,
+        ], [(WT_STEREO, 1.0), (WT_RATE_2, 0.13), (WT_RATE_3, 0.21), (WT_STEEP, 1.0)], [
+            (4, WT_POSITION_A, 0.4), (5, WT_CUTOFF, 0.12),
+        ])
+        22 => wt_sound("Bowed string", [
+            32.0, 0.3, 0.0, 0.0, 0.0, 0.6, 0.0, -1200.0, 0.3, 1.0, 0.0, 0.0,
+            1500.0, 0.2, 60.0, 0.0, 0.6, 0.168, 0.09, 0.8, 0.9, 0.3,
+        ], [(WT_RATE, 5.5), (WT_ATTACK_3, 0.6), (WT_SUSTAIN_3, 0.9)], [(3, WT_TO_PITCH, 0.0022), (2, WT_POSITION_A, 0.2)])
+        23 => wt_sound("Rough string group", [
+            32.0, 0.5, 0.0, 0.0, 28.0, 0.5, 0.0, -7.0, 0.35, 6.0, 9.0, 0.0,
+            3600.0, 0.08, 160.0, 0.0, 0.5, 0.582, 0.2, 1.0, 0.9, 0.7,
+        ], [(WT_STEREO, 1.0), (WT_RATE, 5.2)], [(3, WT_TO_PITCH, 0.0008), (0, WT_CUTOFF, 0.05)])
+        24 => wt_sound("Growling brass", [
+            23.0, 0.05, 0.0, 0.0, 10.0, 0.6, 0.0, -6.0, 0.45, 3.0, 7.0, 0.1,
+            1500.0, 0.12, 90.0, 0.0, 0.65, 0.335, 0.03, 0.6, 0.82, 0.22,
+        ], [(WT_ATTACK_2, 0.06), (WT_DECAY_2, 0.7), (WT_SUSTAIN_2, 0.45), (WT_STEREO, 0.5)], [
+            (1, WT_CUTOFF, 0.24), (1, WT_POSITION_A, 0.6),
+        ])
+        25 => wt_sound("Church bell", [
+            25.0, 0.85, 0.0, -1200.0, 25.0, 0.3, 0.0, -1193.0, 0.35, 1.0, 0.0, 0.0,
+            8000.0, 0.0, 60.0, 0.0, 0.6, 0.501, 0.001, 4.5, 0.0, 2.4,
+        ], [(WT_DECAY_2, 1.6)], [(1, WT_CUTOFF, 0.05), (1, WT_POSITION_B, 0.4)])
+        26 => wt_sound("Little bells", [
+            25.0, 0.6, 0.0, 0.0, 7.0, 0.7, 0.0, 1200.0, 0.3, 1.0, 0.0, 0.0,
+            12000.0, 0.0, 300.0, 0.0, 0.75, 0.403, 0.002, 2.4, 0.0, 0.9,
+        ], [(WT_DECAY_2, 0.3)], [(1, WT_MIX, 0.35)])
+        27 => wt_sound("Cracked bell", [
+            25.0, 0.9, 0.0, -1200.0, 30.0, 0.7, 0.0, 14.0, 0.35, 1.0, 0.0, 0.0,
+            6500.0, 0.05, 200.0, 0.0, 0.7, 0.501, 0.002, 3.4, 0.0, 1.3,
+        ], [(WT_DECAY_2, 0.35)], [(1, WT_MIX, 0.4), (1, WT_WARP_A, 0.25)])
+        28 => wt_sound("Frozen bell", [
+            25.0, 0.5, 1.0, 0.0, 31.0, 0.6, 0.0, 1200.0, 0.25, 2.0, 10.0, 0.0,
+            9000.0, 0.05, 260.0, 0.0, 0.6, 0.739, 0.02, 4.0, 0.25, 1.8,
+        ], [(WT_STEREO, 1.0), (WT_RATE, 0.4), (WT_RATE_2, 6.5)], [(3, WT_POSITION_A, 0.4), (4, WT_LEVEL, 0.2217)])
+        29 => wt_sound("Slow vowels", [
+            21.0, 0.5, 0.0, 0.0, 21.0, 0.3, 0.0, 7.0, 0.4, 4.0, 9.0, 0.0,
+            4800.0, 0.05, 130.0, 0.0, 0.4, 0.429, 0.25, 1.2, 0.9, 1.1,
+        ], [(WT_STEREO, 0.8), (WT_RATE, 0.13), (WT_RATE_2, 5.0)], [(3, WT_POSITION_A, 0.5), (4, WT_TO_PITCH, 0.0009)])
+        30 => wt_sound("Humming choir", [
+            22.0, 0.08, 0.0, 0.0, 22.0, 0.2, 0.0, -6.0, 0.45, 5.0, 8.0, 0.0,
+            2200.0, 0.05, 90.0, 0.0, 0.4, 0.377, 0.35, 1.5, 0.9, 1.3,
+        ], [(WT_STEREO, 1.0), (WT_RATE, 4.7), (WT_RATE_2, 0.2)], [(3, WT_TO_PITCH, 0.0008), (4, WT_POSITION_A, 0.12)])
+        31 => wt_sound("Whispering voices", [
+            31.0, 1.0, 0.0, 0.0, 21.0, 0.5, 0.0, 0.0, 0.5, 3.0, 14.0, 0.0,
+            6500.0, 0.1, 420.0, 0.0, 0.4, 0.315, 0.3, 1.2, 0.85, 1.2,
+        ], [(WT_STEREO, 1.0), (WT_RATE, 3.1), (WT_RATE_2, 0.23)], [(3, WT_POSITION_A, 0.35), (4, WT_POSITION_B, 0.5)])
+        32 => wt_sound("Vowels on the beat", [
+            21.0, 0.5, 0.0, 0.0, 0.0, 0.6, 0.0, -5.0, 0.2, 3.0, 9.0, 0.0,
+            4200.0, 0.12, 100.0, 0.0, 0.45, 0.32, 0.006, 0.6, 0.9, 0.3,
+        ], [(WT_SYNC, 4.0), (WT_SYNC_2, 5.0), (WT_FOLLOW, 1.0), (WT_STEREO, 0.7)], [
+            (3, WT_POSITION_A, 0.5), (4, WT_CUTOFF, 0.12),
+        ])
+        33 => wt_sound("Growl on the beat", [
+            23.0, 0.5, 0.0, 0.0, 24.0, 0.5, 0.0, -1200.0, 0.4, 2.0, 8.0, 0.0,
+            2600.0, 0.25, 70.0, 0.0, 0.4, 0.303, 0.005, 0.6, 0.9, 0.25,
+        ], [(WT_SYNC, 2.0), (WT_SYNC_2, 5.0), (WT_FOLLOW, 1.0)], [(3, WT_POSITION_A, 0.5), (4, WT_CUTOFF, 0.2)])
+        34 => wt_sound("Stuttering code", [
+            30.0, 0.5, 0.0, 0.0, 29.0, 0.8, 0.0, 1200.0, 0.3, 1.0, 0.0, 0.0,
+            5200.0, 0.1, 150.0, 0.0, 0.4, 0.0981, 0.003, 0.5, 0.9, 0.2,
+        ], [(WT_SYNC, 2.0), (WT_SYNC_2, 4.0), (WT_SYNC_3, 6.0), (WT_FOLLOW, 1.0)], [
+            (3, WT_LEVEL, 0.171675), (4, WT_POSITION_A, 0.5), (5, WT_CUTOFF, 0.15),
+        ])
+        35 => wt_sound("Turning steps", [
+            29.0, 0.5, 0.0, 0.0, 29.0, 0.5, 1.0, 12.0, 0.5, 2.0, 6.0, 0.0,
+            3000.0, 0.3, 130.0, 0.0, 0.45, 0.193, 0.004, 0.6, 0.85, 0.3,
+        ], [(WT_SYNC, 3.0), (WT_SYNC_2, 6.0), (WT_FOLLOW, 1.0), (WT_STEREO, 0.6)], [
+            (3, WT_CUTOFF, 0.22), (4, WT_POSITION_A, 0.5), (3, WT_TO_PAN, 0.3),
+        ])
+        36 => wt_sound("Climbing organ", [
+            26.0, 0.5, 0.0, 0.0, 26.0, 0.5, 1.0, 1200.0, 0.4, 1.0, 0.0, 0.0,
+            7000.0, 0.05, 80.0, 0.0, 0.3, 0.132, 0.006, 0.6, 0.9, 0.25,
+        ], [(WT_SYNC, 2.0), (WT_SYNC_2, 4.0), (WT_FOLLOW, 1.0)], [(3, WT_MIX, 0.4), (4, WT_POSITION_A, 0.5)])
+        37 => wt_sound("Rolling noise", [
+            31.0, 0.5, 0.0, 0.0, 31.0, 0.2, 0.0, 702.0, 0.4, 3.0, 10.0, 0.0,
+            5000.0, 0.2, 220.0, 0.0, 0.4, 0.354, 0.02, 0.6, 0.9, 0.5,
+        ], [(WT_SYNC, 1.0), (WT_SYNC_2, 5.0), (WT_FOLLOW, 1.0), (WT_STEREO, 1.0)], [
+            (3, WT_POSITION_A, 0.5), (4, WT_CUTOFF, 0.2), (4, WT_TO_PAN, 0.25),
+        ])
+        38 => wt_sound("Falling machine", [
+            30.0, 0.6, 0.0, 0.0, 28.0, 0.7, 0.0, 9.0, 0.5, 3.0, 20.0, 0.0,
+            6000.0, 0.2, 80.0, 0.0, 0.4, 0.55, 0.005, 1.8, 0.5, 1.2,
+        ], [(WT_ATTACK_3, 0.005), (WT_DECAY_3, 2.2), (WT_SUSTAIN_3, 0.0), (WT_RATE, 11.0), (WT_STEREO, 1.0)], [
+            (2, WT_TO_PITCH, 0.25), (3, WT_POSITION_A, 0.5), (2, WT_CUTOFF, -0.1),
+        ])
+        _ => wt_sound("Rising wind", [
+            31.0, 0.8, 0.0, 0.0, 31.0, 0.4, 2.0, 1200.0, 0.5, 5.0, 40.0, 0.0,
+            1300.0, 0.35, 200.0, 0.0, 0.3, 0.632, 1.6, 1.5, 0.9, 2.4,
+        ], [(WT_ATTACK_3, 2.6), (WT_DECAY_3, 2.0), (WT_SUSTAIN_3, 1.0), (WT_STEREO, 1.0), (WT_RATE, 0.31)], [
+            (2, WT_CUTOFF, 0.32), (2, WT_TO_PITCH, 0.12), (3, WT_POSITION_A, 0.4),
+        ])
+    }
+}

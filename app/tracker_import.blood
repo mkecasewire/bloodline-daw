@@ -1,0 +1,288 @@
+/// Opens tracker modules (MOD, S3M, XM and IT) as a new song: first a preview, then a track for each instrument that plays,
+/// with its samples in a sampler.
+namespace app
+
+/// Asks the host for a module, at 0; for its samples and then `app_tracker_build`, at 1; and to forget it, below 0.
+pub const TRACKER_FILE: u32 = 278
+
+// Recordings outside these rates are played faster or slower instead.
+priv const LOWEST_RATE: f64 = 8000.0
+priv const HIGHEST_RATE: f64 = 192000.0
+
+/// A module that was read, until the user chooses Import.
+pub struct TrackerImport {
+    pub name: str
+    pub module: tracker.Module
+    // The file, which holds the samples.
+    data: Vec<u8>
+    // The sounds that play, by their places in the module.
+    sounds: Vec<u64>
+    page: u64 = 0
+    importing: bool = false
+}
+
+/// The command, and what its preview does.
+@derive(Copy, Eq)
+pub enum TrackerMsg { Choose, Page { page: u64 }, Build }
+
+/// A sample for the host to import.
+@derive(std.Json)
+priv struct TrackerSound { name: str, rate: f64, channels: u32, frames: u64 }
+
+priv fn tracker_command(mut m: Model, msg: TrackerMsg) {
+    if msg is .Choose { m.ask(TRACKER_FILE, 0.0); return }
+    let .Some(x) = std.mem.replace(mut m.tracker, .None) else { return }
+    if !x.importing {
+        if msg is .Page { page } { x.page = page }
+        if msg is .Build {
+            if m.taking() { m.notice = stop_first("import a module") } else {
+                stop(mut m, 0.0)
+                x.importing = true
+                m.ask(TRACKER_FILE, 1.0)
+            }
+        }
+    }
+    m.tracker = .Some(x)
+    m.menu = .Tracker
+}
+
+/// Reads a module and opens its preview. False after a notice that says why not; the song stays as it is.
+pub fn Model.open_tracker(mut m: Model, name: str, data: [u8]) -> bool {
+    m.stale = true
+    if m.taking() { m.notice = stop_first("import a module"); return false }
+    let module = tracker.read(data) catch { tracker.Refused { reason } => { m.notice = "Cannot import $name. $reason"; return false } }
+    let sounds: Vec<u64> = []
+    for l in module.lines {
+        for z in module.players[l.player].zones { if !sounds.contains(z.recording) { sounds.push(z.recording) } }
+    }
+    sounds.sort()
+    if module.lines.len() > session.MAX_TRACKS || sounds.len() > session.MAX_SAMPLES {
+        m.notice = "Cannot import $name. It has more instruments or samples than a song can hold."
+        return false
+    }
+    m.finish_edit()
+    m.cancel_drag()
+    m.notice = ""
+    m.tracker = .Some(TrackerImport { name: if module.title.is_empty() { name.clone() } else { module.title.clone() }, module, data: data.to_vec(), sounds })
+    m.menu = .Tracker
+    true
+}
+
+// The rate that a recording gets, a whole number.
+priv fn tracker_rate(rate: f64) -> f64 { std.f64.round(std.f64.clamp(rate, LOWEST_RATE, HIGHEST_RATE)) }
+
+priv fn tracker_name(name: str, kind: str, i: u64) -> str { if name.is_empty() { "$kind ${i + 1}" } else { name.clone() } }
+
+/// The samples to import as JSON, in the order of `tracker_sound` and of the ids for `build_tracker`.
+pub fn Model.tracker_needs(m: Model) -> str {
+    let .Some(x) = m.tracker else { return "" }
+    std.json.encode([{ let s = x.module.sounds[i]; TrackerSound { name: tracker_name(s.name, "Sample", i), rate: tracker_rate(s.rate), channels: s.channels, frames: s.frames } } for i in x.sounds])
+}
+
+priv fn Model.tracker_size(m: Model, i: u64) -> u64 {
+    if m.tracker is .Some(x) && i < x.sounds.len() { let s = x.module.sounds[x.sounds[i]]; s.frames * s.channels.to_u64() } else { 0 }
+}
+
+/// The audio of one of these samples, all of the left channel and then the right.
+pub fn Model.tracker_sound(m: Model, i: u64) -> Vec<f32> {
+    if m.tracker is .Some(x) && i < x.sounds.len() { x.module.sound(x.data, x.sounds[i]) } else { [] }
+}
+
+/// Makes a new song of the module, with one sample id for each that `tracker_needs` names. False leaves the preview open.
+pub fn Model.build_tracker(mut m: Model, ids: [u32]) -> bool {
+    if !(m.menu is .Tracker) { return false }
+    let .Some(x) = std.mem.replace(mut m.tracker, .None) else { return false }
+    m.stale = true
+    if !x.importing || !place_tracker(mut m, x, ids) {
+        x.importing = false
+        m.tracker = .Some(x)
+        return false
+    }
+    m.menu = .None
+    true
+}
+
+priv fn place_tracker(mut m: Model, x: TrackerImport, ids: [u32]) -> bool {
+    if m.taking() || ids.len() != x.sounds.len() { return false }
+    for id in ids { if !(m.song.sample(id) is .Some(s) && s.complete()) { return false } }
+    if !m.song.reset(ids) { return false }
+    m.reset_view()
+    m.song.begin()
+    let four = session.Signature { bar: 0, beats: 4 }
+    let first = std.f64.clamp(x.module.tempos[0].bpm, session.MIN_BPM, session.MAX_BPM)
+    // Channels are mixed at half their level, since many of them play at once.
+    let song = session.Arrangement { name: x.name.clone(), bpm: first, signature: four, loop_on: false, loop_start: 0.0, loop_end: 16.0, master_gain: 0.5, tracks: [], clips: [] }
+    if !m.song.arrange(move song) { m.song.cancel(); return false }
+    let lines: Vec<session.ImportLine> = []
+    for l in x.module.left_out { lines.push(session.ImportLine { part: .LeftOut, text: "${left_out_of(l)}." }) }
+    place_tracker_tempos(mut m, x.module, mut lines)
+    for l in x.module.lines {
+        let player: view tracker.Player = x.module.players[l.player]
+        let name = tracker_name(player.name, "Instrument", l.player)
+        let .Some(track) = m.song.add_track(name) else { m.song.cancel(); return false }
+        if l.pan != 0.0 { m.song.set_track_pan(track, l.pan) }
+        // The wheel reaches as far as the widest slide.
+        let reach: f64 = 2.0
+        for b in l.bends { reach = std.f64.max(reach, b.value.abs()) }
+        let words: Vec<f64> = []
+        let samples: Vec<u32> = []
+        for z in player.zones {
+            let k = x.sounds.find_index({ s => s == z.recording }) ?? continue
+            if !samples.contains(ids[k]) { samples.push(ids[k]) }
+            let own = x.module.sounds[z.recording].rate
+            let rate = tracker_rate(own)
+            let zone = multisample.Zone {
+                recording: samples.find_index({ s => s == ids[k] }) ?? 0, tune: z.tune + 1200.0 * std.f64.log2(own / rate)
+                bend_up: reach * 100.0, bend_down: -reach * 100.0, ..z.clone()
+            }
+            multisample.push_zone(mut words, zone, rate, .None)
+        }
+        if m.song.set_sampled(track, words, samples).is_none() { lines.push(session.ImportLine { part: .LeftOut, text: "The sound of $name, which has no room." }) }
+        if !place_tracker_line(mut m, l, track, name, reach) { lines.push(session.ImportLine { part: .LeftOut, text: "Notes or moves of $name, which have no room." }) }
+    }
+    m.song.commit()
+    m.notice = "Imported ${counted(x.module.lines.len(), "track")} from ${x.name}.${if lines.is_empty() { "" } else { " Project menu › What the import changed… lists what is different." }}"
+    if !lines.is_empty() { m.song.keep_import(x.name, lines) }
+    m.fit()
+    true
+}
+
+priv fn left_out_of(x: tracker.LeftOut) -> str { "${x.name[0..1].upper()}${x.name[1..]}, ${if x.uses == 1 { "once" } else { "${x.uses} times" }}" }
+
+priv fn place_tracker_tempos(mut m: Model, x: tracker.Module, mut lines: Vec<session.ImportLine>) {
+    let out: Vec<session.TempoPoint> = []
+    let limited = false
+    for t in x.tempos {
+        if t.beat > session.MAX_BEATS { break }
+        let bpm = std.f64.clamp(t.bpm, session.MIN_BPM, session.MAX_BPM)
+        if bpm != t.bpm { limited = true }
+        out.push(session.TempoPoint { beat: t.beat, bpm })
+    }
+    // Some songs change their speed in every row to swing.
+    if out.len() > session.MAX_CHANGES {
+        out = fewer_tempos(out).points
+        lines.push(session.ImportLine { part: .LeftOut, text: "Some of its ${x.tempos.len()} tempo changes." })
+    }
+    if limited { lines.push(session.ImportLine { part: .LeftOut, text: "Tempos outside ${session.MIN_BPM.to_u32()} to ${session.MAX_BPM.to_u32()} BPM." }) }
+    if out.len() > 1 { let _ = m.song.set_time(move out, [session.Signature { bar: 0, beats: 4 }]) }
+}
+
+// One clip from the bar of the first note to the end of the last, with its bends, and the levels as automation.
+priv fn place_tracker_line(mut m: Model, l: tracker.Line, track: u32, name: str, reach: f64) -> bool {
+    let start = std.f64.floor(l.notes[0].start / 4.0) * 4.0
+    let end = start
+    let xs: Vec<notes.Note> = []
+    let fits = true
+    for n in l.notes {
+        if n.start + n.length > session.MAX_BEATS { fits = false; break }
+        end = std.f64.max(end, n.start + n.length)
+        xs.push(notes.Note { start: n.start - start, length: n.length, pitch: n.key.to_i32(), velocity: n.velocity })
+    }
+    let dur = std.f64.ceil((end - start) / 4.0) * 4.0
+    let .Some(clip) = m.song.add_note_clip(track, name, start, dur, xs) else { return false }
+    if !l.bends.is_empty() {
+        let bend = session.wheel_curve([session.Point { beat: b.beat - start, value: b.value / reach } for b in l.bends if b.beat <= session.MAX_BEATS])
+        if !m.song.set_clip_wheels(clip, session.Wheels { bend }) { fits = false }
+    }
+    let levels: Vec<session.Point> = []
+    for x in l.levels {
+        if x.beat > session.MAX_BEATS { break }
+        let n = levels.len()
+        // A jump has two points; what was between them never sounds.
+        if n > 1 && levels[n - 2].beat == x.beat { levels[n - 1].value = x.value } else { levels.push(session.Point { beat: x.beat, value: x.value }) }
+    }
+    if !levels.is_empty() && !m.song.draw_points(session.Control { track, target: 0, param: session.VOLUME }, levels, 0.002) { fits = false }
+    fits
+}
+
+priv fn draw_tracker(mut v: ui.View<Msg>, m: Model, x: TrackerImport) {
+    let count = x.sounds.len()
+    let total = count + x.module.left_out.len()
+    let size = std.f64.clamp(std.f64.floor((m.h - 210.0) / 20.0), 1.0, 18.0).to_u64()
+    let pages = std.num.max(1, (total + size - 1) / size)
+    let page = std.num.min(x.page, pages - 1)
+    let start = page * size
+    let end = std.num.min(total, start + size)
+    let w = std.f64.clamp(m.w - 40.0, 510.0, 620.0)
+    let h = 172.0 + std.num.min(size, total).to_f64() * 20.0
+    let seconds: f64 = 0.0
+    let tempos: view Vec<tracker.Tempo> = x.module.tempos
+    for i in 0..tempos.len() {
+        let to = if i + 1 < tempos.len() { tempos[i + 1].beat } else { x.module.beats }
+        seconds += (to - tempos[i].beat) * 60.0 / tempos[i].bpm
+    }
+    let whole = std.f64.round(seconds).to_u64()
+    let rest = whole % 60
+    panel(mut v, m, (m.w - w) / 2.0, (m.h - h) / 2.0, w, h) { mut v =>
+        v.stack("tracker", ui.Box { h: .Fill }) { mut v =>
+            let small = ui.Font.sized(11.0, 0)
+            write(mut v, "Import “${x.name}”", 16.0, 12.0, w - 32.0, 18.0, TEXT, ui.Font.sized(13.0, ui.FACE_SEMIBOLD))
+            write(mut v, "${x.module.kind} module, ${whole / 60}:${if rest < 10 { "0" } else { "" }}$rest long, ${short_number(tempos[0].bpm, 2)} BPM", 16.0, 33.0, w - 32.0, 16.0, DIM_TEXT, small)
+            write(mut v, "${counted(x.module.channels, "channel")}, ${counted(count, "sample")}, ${counted(x.module.lines.len(), "track")}", 16.0, 54.0, w - 32.0, 16.0, TEXT, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
+            for i in start..end {
+                let y = 79.0 + (i - start).to_f64() * 20.0
+                let text = if i < count { tracker_name(x.module.sounds[x.sounds[i]].name, "Sample", x.sounds[i]) } else {
+                    left_out_of(x.module.left_out[i - count])
+                }
+                write(mut v, if i < count { "Sample" } else { "Left out" }, 16.0, y, 62.0, 16.0, DIM_TEXT, small)
+                write(mut v, text, 83.0, y, w - 99.0, 16.0, TEXT, small)
+            }
+            if pages > 1 { write(mut v, "Page ${page + 1} of $pages", 16.0, h - 89.0, 160.0, 16.0, DIM_TEXT, small) }
+            let text = if x.importing { "Reading the samples. Press Escape to cancel." } else { "Import makes a new song. The open one stays in Songs." }
+            write(mut v, text, 16.0, h - 62.0, w - 32.0, 18.0, TEXT, small)
+            if pages > 1 {
+                let pad = ui.Insets { left: 170.0, top: (h - 94.0).to_f32(), right: 0.0, bottom: 0.0 }
+                v.row("pages", ui.Box { pad, gap: 6.0 }) { mut v =>
+                    if page > 0 { button(mut v, "prev", "Previous", .Plain, 80.0, 23.0, false, Msg.Tracker { msg: .Page { page: page - 1 } }) }
+                    if page + 1 < pages { button(mut v, "next", "Next", .Plain, 80.0, 23.0, false, Msg.Tracker { msg: .Page { page: page + 1 } }) }
+                }
+            }
+            let pad = ui.Insets { left: 16.0, top: (h - 39.0).to_f32(), right: 16.0, bottom: 0.0 }
+            v.row("actions", ui.Box { pad, gap: 8.0, w: .Fill, h: .Fill }) { mut v =>
+                v.space()
+                button(mut v, "cancel", "Cancel", .Plain, 80.0, 26.0, false, Msg.Escape)
+                if !x.importing { button(mut v, "import", "Import", .On, 90.0, 26.0, false, Msg.Tracker { msg: .Build }) }
+            }
+        }
+    }
+}
+
+/// Opens the preview of a module. False after a notice that says why not; the song stays as it is.
+@export("app_tracker_open")
+pub fn app_tracker_open(handle: u64, name: [u8], data: [u8]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let text = try { std.text.from_utf8_slice(name)? } catch { std.Malformed => return false }
+    s.model.open_tracker(text, data)
+}
+
+/// Writes the samples to import as JSON if `out` is long enough: name, rate, channels and frames. Returns the bytes needed.
+@export("app_tracker_needs")
+pub fn app_tracker_needs(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let json = s.model.tracker_needs()
+    if out.len() >= json.len() { for i in 0..json.len() { out[i] = json.byte(i) } }
+    json.len().to_u32()
+}
+
+/// Writes the audio of one of these samples if `out` is long enough, all of the left channel and then the right. Returns the numbers needed.
+@export("app_tracker_sound")
+pub fn app_tracker_sound(handle: u64, index: u32, mut out: [f32]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let need = s.model.tracker_size(index.to_u64())
+    if need > 0 && out.len() >= need {
+        let xs = s.model.tracker_sound(index.to_u64())
+        for i in 0..xs.len() { out[i] = xs[i] }
+    }
+    need.to_u32()
+}
+
+/// Makes a new song of the module after Import. `ids` holds the sample made of each that `app_tracker_needs` names.
+@export("app_tracker_build")
+pub fn app_tracker_build(handle: u64, ids: [u32]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.build_tracker(ids)
+}

@@ -17,6 +17,7 @@ pub const MEASURE_FILE: u32 = 15
 priv const SAVE_FILE: u32 = 24
 priv const CHOOSE_FILE: u32 = 25
 priv const OPEN_FILE: u32 = 26
+// With 0 for MIDI files or 1 for Guitar Pro files.
 priv const CHOOSE_MIDI: u32 = 138
 priv const SAVE_MIDI: u32 = 139
 priv const PREFERENCES: u32 = 40
@@ -38,7 +39,8 @@ priv const EXPORT_PICTURE: u32 = 226
 pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
     if msg is .Shortcut { at } { return if m.shortcut(at) is .Some(found) { on(mut m, move found, move cmds) } else { cmds } }
     if m.menu is .Versions && m.versions.busy || m.menu is .Songs && m.songs.busy { return cmds }
-    if m.end_trial(msg) || m.end_voices(msg) || m.end_groove(msg) || m.end_chord_trial(msg) || m.end_mix(msg) { return cmds }
+    if m.end_clash(msg) || m.end_trial(msg) || m.end_voices(msg) || m.end_order(msg) || m.end_groove(msg) || m.end_chord_trial(msg) || m.end_mix(msg) { return cmds }
+    let exporting = m.menu is .Export
     let detail = m.detail_h()
     let outdated = m.song.outdated()
     let _ = m.song.take_refusal()
@@ -102,7 +104,9 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .Layers { msg: asked } => if m.drag.is_none() { m.notice = ""; on_layers(mut m, asked) }
         .ClipEffect { msg: act } => on_clip_effect(mut m, move act)
         .Cleanup { msg: act } => on_cleanup(mut m, act)
+        .Ride { msg: act } => on_ride(mut m, act)
         .PaintOut { msg: act } => on_paint(mut m, act)
+        .Voice { msg: act } => on_voice(mut m, act)
         .Click { msg: x } => m.on_click(x)
         .EditSound { edit } => if m.drag.is_none() { edit_sound(mut m, edit) }
         .Tune { edit } => if m.drag.is_none() { edit_tune(mut m, edit) }
@@ -114,7 +118,10 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             if m.menu is .Sampled { m.sampled.loading = .None; m.gathering = .None }
             if m.menu is .MySounds { view: .Offer } { m.close_offer() }
             if m.menu is .Reaper { m.reaper = .None; m.ask(152, -1.0) }
+            if m.menu is .Audacity { m.audacity = .None; m.ask(AUDACITY_FILE, -1.0) }
+            if m.menu is .Tracker { m.tracker = .None; m.ask(TRACKER_FILE, -1.0) }
             if m.menu is .Dawproject { m.dawproject = .None; m.ask(EFF_DAWPROJECT_OPEN, -1.0) }
+            if m.menu is .Lmms { m.lmms = .None; m.ask(EFF_LMMS_OPEN, -1.0) }
             if m.menu is .Score { m.score = .None }
             if m.menu is .LoopSong { m.leave_loop_song() }
             if m.menu is .Align { cancel_align(mut m); return cmds }
@@ -132,6 +139,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             else if m.dock.is_some() { m.dock = .None }
             else if m.rec.open { m.rec.open = false }
             else if m.mixing.open { m.mixing.open = false }
+            else if m.take_panel.open { m.take_panel.open = false }
             else if m.ideas.open { close_ideas(mut m) }
             else if m.notepad.open { close_notepad(mut m) }
             else if m.mix_view.open { m.mix_view.open = false }
@@ -199,6 +207,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .Grouped { msg: asked } => m.on_grouped(asked)
         .Shortcuts { msg: asked } => if m.drag.is_none() { m.on_shortcuts(asked) }
         .Mixes { msg: asked } => if m.drag.is_none() { m.on_mixes(asked) }
+        .Tidy { msg: asked } => if m.drag.is_none() { m.on_tidy(asked) }
         .UndoSteps { msg: asked } => if m.drag.is_none() { m.on_steps(asked) }
         .FirstSteps { msg: asked } => if m.drag.is_none() { m.on_tour(asked) }
         .NoteCheck { msg: asked } => if m.drag.is_none() { m.on_note_check(asked) }
@@ -217,6 +226,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
                 || m.menu is .Following && other is .Launcher { .. } | .Edit { what: .RowTempo { .. } }
                 || m.menu is .Signature | .Time { .. } && other is .Edit { what: .Signature { .. } }
                 || m.menu is .Motion { .. } && other is .SetMotion { .. }
+                || m.menu is .References && other is .References { .. } | .PlayStop
                  || other is .ScrollReport { .. }
                 || m.menu is .Macro { .. } && other is .Nudge { .. } | .ResetKnob { .. }
                 || m.trying_groove() || m.moving_notes()
@@ -230,14 +240,19 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
     }
     if m.listening.source.is_some() && !listen_valid(m) { close_listen(mut m) }
     m.reduce()
+    if exporting != (m.menu is .Export) && m.song.project().video.is_some() {
+        m.ask(CHECK_FILM, if exporting { -1.0 } else { 0.0 })
+    }
     m.check_grouped()
     m.explain_frozen(outdated)
     check_tool(mut m)
     check_hearing(mut m)
+    check_ride(mut m)
     place_clip_sound(mut m)
     check_beat(mut m)
     m.check_zones()
     m.check_harmony()
+    m.check_order()
     m.check_groove()
     m.check_tour()
     m.check_copy()
@@ -445,6 +460,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .Beat { msg: asked } => m.on_beat(asked)
         .LoopSong { msg: asked } => m.on_loop_song(asked)
         .Harmony { msg: asked } => m.on_harmony(asked)
+        .PartOrder { msg: asked } => m.on_order(asked)
         .Instrument { msg: choice } => instrument_command(mut m, choice)
         .Bass { msg: act } => on_bass(mut m, act)
         .ShowEffects { track } => m.show_effects(track)
@@ -486,17 +502,22 @@ priv fn command(mut m: Model, move msg: Msg) {
         .MatchLevel => m.match_level()
         .Finish { action } => m.on_finish(action)
         .Match { action } => m.on_match(action)
+        .References { action } => m.on_reference(action)
         .NewProject => replace(mut m, false)
         .Demo => replace(mut m, true)
         .Template { msg: asked } => m.on_template(asked)
         .ReplaceNow { demo } => replace_now(mut m, demo)
         .Reaper { msg: action } => reaper_command(mut m, action)
+        .Audacity { msg: action } => audacity_command(mut m, action)
+        .Tracker { msg: action } => tracker_command(mut m, action)
         .Dawproject { msg: action } => dawproject_command(mut m, action)
+        .Lmms { msg: action } => lmms_command(mut m, action)
         .Score { msg: action } => score_command(mut m, action)
         .Time { msg: action } => on_time(mut m, action)
         .Sampled { msg: action } => sampled_command(mut m, action)
         .Tuning { msg: action } => on_tuning(mut m, action)
         .ImportMidi => m.ask(CHOOSE_MIDI, 0.0)
+        .ImportGuitarPro => m.ask(CHOOSE_MIDI, 1.0)
         .ExportMidi { scope } => m.export_midi(scope)
         .ExportSheet { scope } => m.export_sheet(scope)
         .OpenLiveSet => m.ask(CHOOSE_LIVE_SET, 0.0)
@@ -513,6 +534,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .Tracks { msg: asked } => m.on_tracks(asked)
         .Render { msg: asked } => m.on_render(asked)
         .CheckMix { action } => check_mix(mut m, action)
+        .Clashes { action } => on_clashes(mut m, action)
         .TakeUnsure => {
             m.menu = .LiveSet
             m.ask(CHOOSE_AUDIO_FOLDER, 1.0)
@@ -529,6 +551,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         }
         .ScrollReport { by } => m.scroll_report(by)
         .Imported { msg: asked } => m.on_imported(asked)
+        .Mic { action } => m.mic_action(action)
         .Tuner => m.ask(OPEN_TUNER, 0.0)
         .Video => m.ask(SHOW_VIDEO, 0.0)
         .DrumSteps => m.ask(OPEN_STEPS, m.marker)
@@ -802,6 +825,8 @@ pub fn Model.start_edit(mut m: Model, what: Editing) {
         .Macro { of } => if m.song.macro_at(of) is .Some(x) { x.name.clone() } else { return }
         .Delay { id } => shift_text(m.delay_of(id))
         .Mix { id } => m.mix_name(id)
+        .Tidy { id } => m.tidy_name(id) ?? return
+        .TakeName { clip, take } => if m.song.clip(clip) is .Some(c) { m.song.take_name(c.sample, take) } else { return }
         .Setting { id, index } | .Turned { id, index, .. } => if m.setting(id, index) is .Some((p, value)) { setting_text(p, value) } else { return }
     }
     let field = ui.TextField {}
@@ -846,6 +871,8 @@ pub fn Model.finish_edit(mut m: Model) {
         .Level { knob } => if text.trim() != gain_text(m.knob(knob)) {
             if parse_gain(text) is .Some(gain) { m.set_knob(knob, gain) } else { m.notice = "Type a level in decibels, such as -6, or off." }
         }
+        .Tidy { id } => m.set_tidy_name(id, text)
+        .TakeName { clip, take } => { let _ = m.song.name_take(clip, take, text) }
         .Mix { id } => if !m.song.rename_mix(id, text) { m.notice = "Enter a name for this mix." }
         .Delay { id } => if text.trim() != shift_text(m.delay_of(id)) { m.type_delay(id, text) }
         .Tempo => {

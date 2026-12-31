@@ -1,0 +1,15 @@
+/// Tests for the settings of Follow the chords as the app shows them.
+namespace app
+
+test "the choices of follow the chords have names in the panel and in its menu" {
+    let r = Rig.new()
+    let track = r.m.song.project().tracks[0].id
+    r.m.song.set_instrument(track, catalog.SYNTH)
+    let id = r.m.song.add_effect(track, catalog.NOTE_FOLLOW_CHORDS, 0) ?? 0
+    r.m.dock = .Some(Dock { track, device: id })
+    r.redraw()
+    r.m.menu = .Choice { index: catalog.FOLLOW_TO, x: 300.0, y: 300.0 }
+    r.redraw()
+    press_on(mut r, "Its scale", 0)
+    assert r.m.song.device(id) is .Some(d) && d.params[catalog.FOLLOW_TO.to_u64()] == 1.0
+}

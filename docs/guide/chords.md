@@ -8,6 +8,8 @@ Bloodline suggests some, plays them, and can find those your song already has.
 
 ## Show the line and write chords
 
+![In the project menu, open Play and write and choose Chord track, below Drum steps.](chords.png)
+
 1. Click the project name and choose **Play and write › Chord track**, or press **Ctrl+K** and type chord.
 2. Double-click in the line. A small panel opens for a chord that lasts to the end of the bar.
 3. Under **Suits**, click a few suggestions. Each one plays. They fit the [key of the song](notes.md), and those that often
@@ -42,6 +44,21 @@ writes the chord at the start marker into the clip and moves the marker on. Pres
    key** to leave passing notes where they are.
 4. Choose **Move notes** to keep it. Anything else puts the notes back.
 
+## Play anything, and it fits
+
+Open **FX** on an instrument track, press **+ Add** and choose **Notes: Follow the chords**. From then on every note of the track, from
+a clip or from your hands, fits the chord that the song has there. The clips keep their own notes, and when you change a chord, the
+track follows.
+
+- **Notes go to** says where notes that don't fit go: to the nearest note of **The chord**, or of **Its scale**, which leaves more room
+  for melodies. **Softer** leaves them where they are and plays them at the strength of **Other notes**. At 0% they are silent.
+- **Played in C** lets one hand shape play the whole song. Play C, E and G all the time, and you hear the chord of each bar.
+- **Bass below** sends all keys below this one to the bass note of the chord.
+- **Held notes follow** moves notes that are held when the chord changes. Switch it off to let them ring on.
+
+Between the chords, and in the launcher, notes go to the [key of the song](notes.md). In a song without a key they stay as they
+are there.
+
 ## Ideas over your chords
 
 Click the ruler where the chords begin and open **Play and write › Ideas**. With **Of the song** beside **Chords**, the chords,
@@ -51,4 +68,5 @@ bass and melody follow your line. Choose **New ones** for ideas with chords of t
 ## Good to know
 
 - Clips in the launcher have no chords, because they have no fixed place in the song.
-- Changing a chord doesn't change notes that are already there. Use **Move notes to the chords…** for that.
+- Changing a chord doesn't change notes that are already there. Use **Move notes to the chords…** for that, or put **Follow the
+  chords** on the track.

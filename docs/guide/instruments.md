@@ -19,6 +19,8 @@ and Main mix other tracks and can’t play instruments.
 4. [Write notes](notes.md) or [play the instrument](playing.md) to hear it.
    Click **On** to silence it and **Off** to bring it back.
 
+![Click the little keys next to FX on the Bass track to open its instrument.](instruments.png)
+
 Drag a slider, or double-click its value, type and press **Enter**. You can also
 use **Tab** to reach a control and the arrows to adjust a slider. Hold **Shift**
 for smaller steps. **Earlier** and **More** show other settings.
@@ -32,20 +34,37 @@ silent until you choose an instrument again.
 
 ## Synths and keyboards
 
-- **Synth** mixes two oscillators and noise. Choose **Saw**, **Pulse**, **Triangle**
-  or **Sine** for each oscillator. Pulse width only affects a pulse wave.
-  Lower **Cutoff** for a darker sound. The filter envelope changes the tone
-  over time. The amplitude envelope changes the loudness.
+- **Synth** mixes two oscillators and noise. The first picture shows the wave that they make together with the sub, and it
+  changes while you turn **Mix**, **Detune 2**, **Pulse width** or **Sub**. Choose saw, pulse, triangle or sine for each below it.
+  Pulse width is off until one of them is a pulse. Lower **Cutoff** for a darker sound, or drag the square in the curve of the filter.
+  The filter envelope changes the tone over time, and the amplitude envelope changes the loudness: drag the squares in their pictures.
+  **Movement** says what the two LFOs and the pitch envelope do, such as "Filter, once per bar". Click one to change it. **More**
+  has what does not fit beside it. Double-click the strip above the panel to see more at once.
   Its 78 sounds begin with a mixed set of 18. After those come basses, leads, pads, plucks, keys, strings and brass,
   then four that move in time with the song and four effects, such as **Noise riser** and **Long fall**.
+- **Phase synth** makes glassy keys, whistling leads and hollow basses by bending a sine. See below.
 - **FM synth** uses four oscillators called operators. **Two pairs**, **Three mods**
   and **Stack** change which operators alter the pitch of others. **Additive**
-  mixes the four directly. Try changing one operator’s ratio for a different tone.
+  mixes the four directly. The panel shows them as boxes: those at the bottom are heard, and each line goes to the operator that is
+  changed. A thicker line changes it more. Click a box for its ratio, level and envelope. On the left are the wave and the first 32
+  overtones, for a note near the middle of the keyboard as it begins, struck as hard as possible. The filter and **Sub** are not in
+  these pictures. Try changing one operator’s ratio for a different tone. **More** has the filter, voices, pitch envelope and LFOs.
   It has 51 sounds. The last forty go by kind: keys, basses, bells and mallets, plucks, pads, leads, a drum and
   two effects. A harder key makes them brighter as well as louder. Try **Barking reed keys**, **Snarling bass**,
   **Island steel pan** and **Frosty pad**. The basses and leads play one note at a time: turn **One voice** off for chords.
-- **Wavetable** moves through a set of wave shapes. Try a preset, then change
-  the position in a table or the mix between the two oscillators.
+- **Wavetable** moves through a set of wave shapes. Each oscillator shows its table as a stack of lines, from the first
+  wave in front to the last at the back, and the present one is bold. Drag up or down on the picture to move
+  through it, or click the name above to choose another table by its picture. See **Let the Wavetable move** below. Pick a table by its name: **Four vowels** and **Opening
+  voice** talk, **Growl** and **Snarl** growl, **Church bell** rings, and **Broken code** and **Pitched noise** are rough.
+  Listen to the presets **Slow vowels**, **Growling bass** and **Church bell**, or **Vowels on the beat**, which follows the
+  tempo of the song.
+- **Harmonics** builds each note from up to 128 tones. Hold a low note and move **A to B**
+  to blend the two colours. Raise **Movement** to travel towards B and back, and set the pace
+  with **Speed**. Try **Glass tide** for a slow change.
+  For either colour, raise **Brightness** to hear the upper tones. Move **Odd to even**
+  left for a hollow reed or right for a stronger octave. **Comb** cuts repeating gaps,
+  **Spread** pulls octaves apart for a bell sound and **Noise** adds air.
+  Raise **Damping** to make the highest tones fade first.
 - **Organ** mixes nine drawbars. Raise the shorter stops for brightness.
   **Rotor depth** adds a rotating speaker. Under **Rotor speed**, **Off**
   means slow and **On** means fast. **Spin time** sets how long the change
@@ -58,12 +77,30 @@ silent until you choose an instrument again.
   Drag a knob up or down, or turn the wheel over it. Hold Shift for fine changes, double-click to
   reset, and click the number to type one. Under **Ring**, drag the squares in the picture.
   **Voices** and **Winds and brass** have the same knobs.
+- **Accordion** plays free reeds, including harmonica and melodica. See below.
 - **Winds and brass** blows a tube with a **Flute**, a **Reed** or **Brass** lips. **Play winds and brass** below has more.
 - **Chip** has the plain beeps, hisses and quick chords of early computers. **Play chip sounds** below has more.
 - **Granular** turns a recording into a cloud of short grains. It is silent until you choose
   an audio file on the left of the panel. Then step through its presets: each makes something else of the same file, such as
-  **Deep frozen hum**, **Stuttering gate** or **Broken radio**.
+  **Deep frozen hum**, **Stuttering gate** or **Broken radio**. Drag **Grains** on the picture to where they should come from,
+  and the small square beside it to spread them. Short lines show the grains as they play. **Start** and
+  **End** bound the part they stay in while **Loop** is on.
+- **Drone** layers tones, breath, rumble and sparks under one held note. See below.
 - **Voices** sings, from a quiet choir to a talking robot. See below.
+- **Transitions** fills a note with a sweep or drum roll.
+
+## Lead into the next part with Transitions
+
+Draw one note that ends where the next part starts. The sound fits that note, even across a tempo slide.
+Make the note longer for a slower build. To try a sound from the keyboard, set **Live length** in seconds.
+Lift the key to stop it early or use the pedal to keep it going.
+
+- Choose **Climb**, **Noise rise** or **Fall** under **Kind**. The key sets the pitch and **Sweep** sets the
+  distance in semitones. Try 12 for an octave.
+- **Impact** starts with a hit and leaves a low rumble. **Reverse impact** builds towards the hit.
+  **Swish** rushes past in the middle of the note. **Snare roll** starts slowly and gets faster.
+- Set **Start bright** low and **End bright** high to open up the sound. Add **Roughness** for a noisier
+  sound or **Width** to spread it across the speakers. **Tail** changes the decay inside the note.
 
 ## Shape how a note begins and ends
 
@@ -75,6 +112,40 @@ Under **Envelope**, Strings, Voices, and Winds and brass draw the level of a not
 
 Each time has the same scale as its slider, so 2 ms and 10 s can be seen together: twice as wide is much more than twice as long. The
 numbers are below the picture; click one to type it. The curve moves along when automation changes a time.
+
+## Bend a wave with Phase synth
+
+Start with **Pearl keys**. Turn **Mix** left to hear A alone, or right to hear B. Choose **Wave A** and
+**Wave B** before playing. With **Bend A** or **Bend B** at zero you hear a sine. Turn it up to hear a saw,
+square, pulse, double sine or one of three whistles. The whistles squeeze several waves into a single cycle.
+They can sound like a moving filter. High notes get smoother to keep high overtones from folding back.
+
+Try **Detune B** at 7 cents to hear a slow beat or 1200 cents for an octave. **Ring** multiplies the two
+lines for metallic tones. **Noise** replaces some of B with hiss. Set **Vibrato** in cents and its rate in Hz.
+The wheel adds vibrato, and **Pressure** chooses what happens when you press a held key harder.
+
+Use **More** to shape volume, bend and pitch separately. Each has six steps. Set the time to reach each
+value in seconds. The fifth value holds until you let go, then the sixth step starts immediately. Volume
+always ends at silence. The bend values multiply the two bend controls. Pitch values are in semitones.
+For a soft start and a bright finish, try a bend of 0.1 on step one and 1 on step five.
+
+## Play accordion, harmonica and melodica
+
+Choose **Accordion**. Try **Village dance** for two reeds that beat against each other.
+Turn **Beating** up for a faster shimmer. It sets the distance between the middle reeds in cents.
+
+- **Register** chooses the reeds for each new note. **Clarinet** plays one middle reed and **Violin** plays both.
+  **Bassoon** plays an octave below, **Piccolo** an octave above. **Bandoneon** pairs low and middle,
+  **Organ** low and high, **Musette** both middle reeds and high. **Master** plays all four.
+- **Bellows** sets how hard the air pushes. Lower it for a slower, softer start, then press a key harder
+  or use a breath controller to swell and brighten the note. Raise **Velocity** to hear more of how hard
+  you strike the key. **Key click** and **Air** add the mechanism and the hiss of breath.
+- **Shake** pulses the bellows in time with the song. **Per beat** sets the number of pulses in a beat.
+- Try **Open harmonica** and use the modulation wheel to bend down by up to two semitones.
+  Try **Cupped hands** to open your hands with the wheel instead. **Hands open** and **Bend down**
+  also work without a wheel. For a lighter, hollow tone, try **School melodica**.
+- **Wheel** chooses between vibrato, pushing the bellows, opening the hands and bending down.
+  The pitch wheel bends either way as usual.
 
 ## Play winds and brass
 
@@ -114,8 +185,8 @@ Press **More** for the other settings:
 
 ## Make a synth wide or let it move
 
-The Synth, FM synth and Wavetable share some settings. In the Synth the first are on the page **Sound** and the rest on **Pitch and LFOs**.
-The others show the ten most useful first, and **More** has the rest.
+The Synth, FM synth and Wavetable share some settings. In the Synth they are under **Movement** and
+**Voices and output**, where **Unison detune** and **Unison width** are called **Detune** and **Width**. The FM synth has a section for each, on the pages of **More**. In Wavetable they stand in sections.
 
 - **Unison** plays up to seven copies of each note, a little out of tune with **Unison detune** (**Detune** in Wavetable) and
   from side to side with **Unison width**. With seven copies a note takes several times the work, so a slow computer plays
@@ -128,6 +199,33 @@ The others show the ten most useful first, and **More** has the rest.
   the song. In Wavetable, use its connections.
 
 Try the presets **Sliding bass**, **Wide saw lead**, **Glass pad** and **Drifting pad**.
+
+## Hold a sound with Drone
+
+Choose **Drone** and hold a low key. Try **Morning fog** for a soft opening or **Gathering storm** for a darker one.
+The sound can take several seconds to rise. Use **Fade in** and **Fade out** to set how slowly it arrives and dies away.
+
+- **Tones** brings in two notes that beat against one another. **Breath** adds moving air.
+  **Rumble** adds an octave below, and **Sparks** brings high, distant sounds in and out.
+  In a chord the lowest note takes most of the rumble and the highest takes most of the sparks.
+- **Wander** sets how much the four layers change while you hold a key. They move at different speeds.
+  **Width** spreads the second voice and the sparks across the speakers.
+- Draw a line of [automation](automation.md) for **Brightness** to bring the upper tones forward, or for
+  **Threat** to pull the voices further out of tune. Choose either one under **Wheel** to play that change
+  with the modulation wheel. Pressure adds vibrato, and the pitch wheel bends the whole sound.
+
+## Let the Wavetable move
+
+Three envelopes and three LFOs can move almost every control of the Wavetable. They stand on the left of its panel.
+
+- Drag **Env 2** or **LFO 1** onto a knob, a picture or a button to connect them. Or press it and choose from the list, which
+  also has **Pitch** and **Pan**. There are six connections.
+- Below is a line for each connection: what moves, what it moves, and how much. Click the first two to change them. Drag the
+  bar up or down for the amount, or click the number to type it. At 0 the connection is free again.
+- A blue square marks a control that is moved. Point at it, and the line at the bottom names what moves it.
+- In the picture of a table, the dark lines are those that the connections can reach. The bold line shows the position that
+  is set, with its automation. It does not follow single notes.
+- Envelope 1 is also the level of each note. An LFO says below its knob how often it goes round.
 
 ## Let voices sing
 
@@ -183,22 +281,27 @@ Try the sounds **Wet rubber**, **Nearly whistling** and **Angry wasp**.
 ## Play a recording
 
 **Sampler** plays one recording at different pitches. Drag a file from
-**Project audio** to the waveform or click **Choose file**. **Import audio**
+**Project audio** to the picture or click **Choose file**. **Import audio**
 adds a file to the project. **Previous files** and **More files** page through
 a long list. Choose a recording to assign it.
 
 - Set **Root** to the key that should play at the original pitch.
   Type a note such as `C4` or its MIDI number, `60`.
-- Drag **Start** and **End** on the waveform. With **Loop** on, the sound
-  repeats from the loop point. Move the loop handle to change what repeats.
-  Loop edits take effect on the next note. With a handle selected, use the
-  left and right arrows to move one frame, or **Shift** and an arrow for ten.
-- **Filter and more** has a filter with its own envelope, an envelope for the pitch, and four settings for how notes play.
+- Drag **Start** and **End** on the picture. With **Loop** on, the sound
+  repeats from the **Loop** handle, and the slope before the end is the crossfade: drag its square to make it longer.
+  Loop edits take effect on the next note.
+- The handles snap to the nearest place where the wave rises through zero, which avoids clicks. Hold **Alt** to place them freely.
+  With a handle selected, use the left and right arrows to move one frame, or **Shift** and an arrow for ten. **Enter** lets you
+  type, and a double-click resets.
+- Turn the wheel over the picture to look closer, and hold **Shift** to move along. **All** shows the whole recording.
+  A line shows where each note plays.
+- The filter with its own envelope and the envelope for the pitch are below the picture. In a low window, click **More**, or drag
+  the strip above the instrument up.
 - **One voice** ends a note when the next one starts, as for a bass.
 - **Glide** slides from one note to the next. With **One voice** on, only notes that overlap slide, and the
   recording runs on, as in an 808 bass.
 - **One-shot** plays to the end however short the note is, without the loop. **Release** then fades the end.
-- **Reverse** plays from the end to the start.
+- **Reverse** plays from the end to the start and turns the picture round.
 - Try **Natural** for a quick attack or **Slow swell** for a gradual start.
 
 **Replace** lets you pick another recording. **Clear assignment** disconnects
@@ -259,6 +362,25 @@ the sound. All models have the same settings:
 Harder hits are louder and brighter, and no two hits are exactly the same. A new hit on a pad ends the one before. **Choke group**
 works as in the drum machine. Pitch, level and pan move while a drum sounds; you hear the other settings from the next hit on.
 The pitch and modulation wheels bend the drums. Pressure and the tuning of the song leave them alone.
+
+## Play a drum kit in a room
+
+**Acoustic drums** calculates a kick, a snare, three toms, a hi-hat, a ride and two crashes, and the room they stand in. It needs no
+recordings, and it plays the same keys as the drum machine. Start from one of its 18 sounds, such as **Small jazz kit**,
+**Brushes** or **Big rock**.
+
+- **Played with** chooses sticks, brushes or mallets.
+- **Close** is the microphones at each drum, **Above** the pair over the kit, and **Room** what the walls send back. Turn **Close** down
+  and the others up to move away from the drums. **Distance** moves the pair further from the kit, and **Room length** makes the room larger.
+- **Size** makes all drums larger and lower. **Tuning** moves the whole kit, and **Damping** is a cloth on the skins.
+- **Variation** sets how much one hit differs from the next. At 0 every hit lands on the same spot.
+- **Snare wires** is the rattle of the snare, and **Snare buzz** how much of it answers the kick and the toms.
+- **Hat opening** is how far the open hat opens. A closed hat or the foot ends it.
+
+The next page has **tuning**, **length** and **level** of each drum. A harder hit is brighter as well as louder. Each tom has two keys: the
+upper one is struck nearer to the edge. Keys outside those of the drum machine add a second kick (35), a second crash (57), a
+short and a dark one (55 and 52), the bell of the ride (53) and its edge (59). The pitch and modulation wheels bend the drums. Pressure
+and the tuning of the song leave them alone.
 
 ## Give a drum its own track
 
@@ -324,8 +446,21 @@ tracks; its notes are then sent that much earlier. If a note hangs, press **End 
 To hear the device through Bloodline, connect it to an input of your audio interface, add an audio track, arm it for that
 input and turn on [Hear yourself](recording.md).
 
-An export, a freeze and a bounce cannot reach the device. Record it first: with the audio track armed, press record and let the song
-play once, then mute the hardware track. The export window names the tracks that would be silent.
+To include the synth in an export, connect its return to your interface and open the input in the
+[recording panel](recording.md). Measure the delay there for best timing. Leave that input open.
+Keep any audio clips on a separate track.
+
+1. Stop playback and choose **Record the synth** in its panel or **Freeze** in the track menu.
+   For several synths sharing a return, choose **Record synths…** in **Export audio**.
+2. Choose one input or a stereo pair. Bloodline remembers this choice. Check the tracks and estimated time,
+   then choose **Record**. Only one synth plays at a time, from its first clip with an extra second for releases.
+   **Stop** or **Escape** discards the whole batch.
+3. The tracks now play their recordings, with level, pan and sends still live. Choose **Export** to write the mix.
+   A track named as silent in the export window still needs recording.
+
+A tempo change makes the old recording inactive. Freeze again to replace it. Use **Unfreeze** before editing
+notes or device settings, then record again. The recording is the raw input, so put effects for it on a group.
+To keep a longer release or combine other audio on the same track, record the return by hand on an audio track.
 
 The song keeps the name of the output. On a computer without it, the panel says so and the rest of the song plays.
 Bends reach as far as the device is set to, often two semitones. Settings of a hardware synth cannot move by themselves,

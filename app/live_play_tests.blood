@@ -74,3 +74,22 @@ test "how fingers are told apart is chosen in the panel, which says when an inst
     r.click_on(0, "Never")
     assert r.m.fingers_h() == 28.0
 }
+
+test "the piano panel can skip lookahead without a microphone and keep a take in time" {
+    let (r, track) = keyed(120.0)
+    assert r.m.song.add_effect(track, catalog.LIMITER, 0).is_some()
+    assert r.m.song.add_effect(0, catalog.LIMITER, 0).is_some()
+    let before = r.m.song.save()
+    r.redraw()
+    r.press_button("Leave out effects")
+    assert asked(mut r) == "191:1" && r.m.song.save() == before
+    run_from(mut r, 4.0)
+    begin_song(mut r)
+    assert r.m.take_note(0.125, 60, 0.8, true)
+    r.m.use_keys(false)
+    assert asked(mut r) == "169:0" && r.m.rec.hear.told
+    assert r.m.take_note(0.375, 60, 0.0, false)
+    pass(mut r, 1.0)
+    r.m.record()
+    assert !r.m.rec.hear.told && sheet(r, track) == "4+4 0.25:0.5:60"
+}
