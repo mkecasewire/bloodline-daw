@@ -85,7 +85,7 @@ import { createCellTake } from './cell-take.js'
 import { createLastPlayed, createPlayedTrack } from './last-played.js'
 import { createStrays } from './strays.js'
 import { createWhatChanged } from './what-changed.js'
-import { createLiveTake } from './live-take.js'
+import { createLiveTake, REPEATED } from './live-take.js'
 import { showSheet, markSheet } from './sheet-view.js'
 import { openSongSheet } from './song-sheet.js'
 import { createFilm } from './film.js'
@@ -1401,6 +1401,7 @@ function heard(note) {
   liveTake.note(note)
   lastPlayed.note(note, liveTake.active())
   playedTrack.note(tab.song, note)
+  if (songPlaying) ui.exports.app_capture_key(ui.handle, note.track, songPosition, note.time - songSeen, note.pitch + (note.repeats ? REPEATED : 0), note.velocity ?? 0, note.type === 'on')
 }
 
 /** Keys that repeat played these. Synths outside the computer play them from here. */
@@ -2493,18 +2494,24 @@ function perform(effect, argument) {
   }
 }
 
-/** Passes the app's oldest launch to the engine and the engine's answer to the app. */
+/** Passes the launches that the app asks for to the engine, all together, and the engine's answers to the app. */
 async function launch() {
   const { exports, handle } = ui
   // A frozen track plays live for its cells, and the engine has to know before they start.
   audio.planChanged()
-  const request = pull(exports, Float64Array, (ptr, length) => exports.app_launch(handle, ptr, length))
-  if (!request.length) return
-  const [action, id, grid, expected, at] = request
+  const requests = []
+  for (;;) {
+    const request = pull(exports, Float64Array, (ptr, length) => exports.app_launch(handle, ptr, length))
+    if (!request.length) break
+    requests.push(request)
+  }
+  if (!requests.length) return
   const name = (names, number) => Object.keys(names).find((key) => names[key] === number)
-  const { code, frame, asked, beat } = await audio.launch({ action: name(LAUNCHES, action), id, grid: name(LAUNCH_GRIDS, grid), expected, at })
-  exports.app_launched(handle, code)
-  if (!code) exports.app_capture(handle, action, id, frame, asked, beat)
+  const answers = await audio.launchAll(requests.map(([action, id, grid, expected, at]) => ({ action: name(LAUNCHES, action), id, grid: name(LAUNCH_GRIDS, grid), expected, at })))
+  answers.forEach(({ code, frame, asked, beat }, i) => {
+    exports.app_launched(handle, code)
+    if (!code) exports.app_capture(handle, requests[i][0], requests[i][1], frame, asked, beat)
+  })
   ui.wake()
 }
 

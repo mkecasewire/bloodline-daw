@@ -18,6 +18,11 @@ priv fn keep_head(mut c: Clip, beat: f64, bpm: Tempo) {
 priv fn keep_tail(mut c: Clip, beat: f64, bpm: Tempo) {
     let skip = c.inside(beat, bpm)
     c.start = beat
+    drop_head(mut c, skip)
+}
+
+// Takes `skip` of its source from the beginning of a clip, which starts where it did.
+priv fn drop_head(mut c: Clip, skip: f64) {
     c.offset += skip
     c.dur -= skip
     c.fade_in = 0.0

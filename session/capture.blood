@@ -1,7 +1,7 @@
 /// A performance on the clip launcher, written into the song as ordinary clips.
 namespace session
 
-/// What a track played instead of the song between two beats: a cell from its beginning, or nothing.
+/// What a track played instead of the song between two beats: a cell, or nothing.
 @derive(Eq)
 pub struct Played {
     pub track: u32
@@ -9,7 +9,59 @@ pub struct Played {
     pub to: f64
     /// Repeats until `to`, or plays once. `.None` is silence.
     pub clip: Option<CellClip>
+    /// How much of its first round was over at `from`, as `CellClip.dur` counts.
+    pub into: f64 = 0.0
 }
+
+/// A stretch of beats that a row of the launcher played at its own tempo.
+@derive(Copy, Eq)
+pub struct PlayedTempo { pub from: f64, pub to: f64, pub bpm: f64 }
+
+/// Gives stretches of the song the tempos at which they were heard. After each one its own tempo goes on. Call it before
+/// `capture`, which counts at the tempo of the song. False changes nothing, as in `set_time`.
+pub fn Session.capture_tempo(mut s: Session, spans: [PlayedTempo]) -> bool {
+    let points = s.p.bpm.points().to_vec()
+    for x in spans {
+        if !is_range(x.from, x.to) || !(x.bpm >= MIN_BPM && x.bpm <= MAX_BPM) { return false }
+        let was = Tempo.of(points.clone())
+        let after = if was.change(x.to).beat >= x.to - TOUCH { was.change(x.to).bpm } else { was.at(x.to) }
+        points.retain { q => q.beat < x.from - TOUCH || q.beat > x.to + TOUCH }
+        points.push(TempoPoint { beat: x.from, bpm: x.bpm })
+        points.push(TempoPoint { beat: x.to, bpm: after })
+        points.sort_by { a, b => a.beat.cmp(b.beat) }
+    }
+    let signatures = s.p.beats_per_bar.signatures().to_vec()
+    s.set_time(points, signatures)
+}
+
+/// Adds notes that a hand played, in beats of the song, to the clips of a track, or puts them into new ones where there is none.
+/// Returns the clips that changed or are new. `.None` changes nothing.
+pub fn Session.add_played(mut s: Session, track: u32, played: [notes.Note]) -> Option<Vec<u32>> {
+    let t = s.track(track)?
+    if t.kind != TRACK || t.instrument.is_none() || played.is_empty() { return .None }
+    let name = t.name.clone()
+    let bpm = s.p.bpm.clone()
+    let (from, to) = (MAX_BEATS, 0.0f64)
+    let xs: Vec<notes.Note> = []
+    for n in played {
+        if !within(n.start, 0.0, MAX_BEATS) || !within(n.length, 0.0, MAX_BEATS) { return .None }
+        let x = n
+        // A little early is meant for the round that begins there.
+        for c in s.p.clips { if c.track == track && c.start > n.start && c.start - n.start < EARLY_HAND { x.length -= c.start - n.start; x.start = c.start; break } }
+        x.length = std.f64.max(notes.MIN_LENGTH, x.length)
+        from = std.f64.min(from, x.start)
+        to = std.f64.max(to, x.start + x.length)
+        xs.push(x)
+    }
+    // Whole bars, so that the clip can be repeated.
+    let bars = s.p.beats_per_bar
+    from = bars.beat_of(std.f64.floor(bars.bars(from) + 0.000001))
+    to = std.f64.min(MAX_BEATS, bars.beat_of(std.f64.ceil(bars.bars(to) - 0.000001)))
+    put_added(mut s, track, name, AddedNotes { notes: move xs, from, to })
+}
+
+// A hand is this many beats early at most.
+priv const EARLY_HAND: f64 = 0.1
 
 /// Puts a performance into the song as one undo step. It replaces what was on its tracks between its beats, and nothing
 /// else. A loop becomes one clip for each time it was heard, the last one cut. Returns the new clips. `.None` changes
@@ -23,19 +75,23 @@ pub fn Session.capture(mut s: Session, spans: [Played]) -> Option<Vec<u32>> {
         clear(mut project, span.track, span.from, span.to)
         let .Some(x) = span.clip else { continue }
         let known = s.has_notes(x) || sample_index(s.samples, x.sample).is_some()
-        if !known || !(x.seconds(bpm) >= MIN_CELL_S) { return .None }
+        if !known || !(x.seconds(bpm) >= MIN_CELL_S) || !(span.into >= 0.0 && span.into < x.dur) { return .None }
+        let rate = x.rate(bpm)
         let n: u64 = 0
         while true {
             // Measured from the launch, as the engine does, so that long loops do not drift.
-            let start = if x.tempo == 0.0 { bpm.after(span.from, x.dur * n.to_f64()) } else { span.from + x.beats(bpm) * n.to_f64() }
+            let gone = std.f64.max(0.0, x.dur * n.to_f64() - span.into)
+            let start = if x.tempo == 0.0 { bpm.after(span.from, gone) } else { span.from + gone * (x.tempo / 60.0) }
             if start >= span.to - TOUCH || (x.once && n > 0) { break }
             let c = clip_of(x, span.track, start)
+            let skipped = if n == 0 { span.into } else { 0.0 }
+            if skipped > 0.0 { drop_head(mut c, skipped) }
             if c.end(bpm) > span.to + TOUCH { keep_head(mut c, span.to, bpm) }
             n += 1
             if c.dur < MIN_CLIP_S { continue }
             if made.len() == MAX_CLIPS { return .None }
             let end = c.end(bpm)
-            if !place_cell_lanes(mut project, x, span.track, start, end, start - span.from) { return .None }
+            if !place_cell_lanes(mut project, x, span.track, start, end, start - span.from + span.into * rate, skipped * rate) { return .None }
             c.id = new_id(mut project)
             made.push(move c)
         }

@@ -1,15 +1,23 @@
-/// Captures a performance on the clip launcher: writes down what the engine says it did, then puts that into the song.
+/// Captures a performance on the clip launcher: writes down what the engine says it did and what a hand plays on the armed
+/// track, then puts that into the song.
 namespace app;
 
 /// What the engine agreed to change on a track, and when. Frames are those of the audio clock.
-priv struct Turn {
+/// `into` is how far a cell was in its round, as `session.Played` has it.
+pub struct Turn {
     track: u32
     frame: f64
     beat: f64
     to: Source
+    into: f64 = 0.0
 }
 
-priv enum Source { Song, Nothing, Cell { clip: session.CellClip } }
+/// `Pace` is the tempo of a row and belongs to track 0. The song has its own again with the next track that plays it.
+priv enum Source { Song, Nothing, Cell { clip: session.CellClip }, Pace { bpm: f64 } }
+
+/// A key that was played, in beats. Without an end, it is still down.
+@derive(Copy)
+priv struct Caught { track: u32, from: f64, to: Option<f64> = .None, pitch: i32, velocity: f64 }
 
 /// Requests around capturing.
 @derive(Copy)
@@ -21,8 +29,12 @@ pub struct Capture {
     /// The tempo when it began.
     priv bpm: f64 = 0.0
     priv turns: Vec<Turn> = []
+    /// Where the song was, in beats, if it began while that played.
+    priv from: f64 = 0.0
+    priv keys: Vec<Caught> = []
     /// What was heard, until it is in the song or discarded.
     pub played: Vec<session.Played> = []
+    paces: Vec<session.PlayedTempo> = []
     /// What a hand did to the crossfader, and where that was before.
     fades: Vec<Vec<session.Point>> = []
     fade_from: f64 = 0.5
@@ -34,7 +46,7 @@ priv const MAX_TURNS: u64 = 65536
 priv const LAST_ACTION: u32 = 6
 
 /// Whether something was heard that is not in the song yet.
-priv fn Capture.waits(c: Capture) -> bool { !c.played.is_empty() || !c.fades.is_empty() }
+priv fn Capture.waits(c: Capture) -> bool { !c.played.is_empty() || !c.paces.is_empty() || !c.keys.is_empty() || !c.fades.is_empty() }
 
 /// Handles the Capture button and the answers to its question.
 pub fn Model.on_capture(mut m: Model, act: CaptureAct) {
@@ -51,19 +63,72 @@ pub fn Model.on_capture(mut m: Model, act: CaptureAct) {
 }
 
 priv fn Model.begin_capture(mut m: Model) {
-    let p = m.song.project()
     if m.taking() { m.notice = stop_first("capture a performance"); return }
-    if p.loop_on { m.notice = "Turn off the loop to capture a performance."; return }
-    if m.launched() { m.notice = "Press All back first, so that the performance starts from the song."; return }
-    let paced = p.rows.view_of().any({ r => r.tempo != 0.0 })
-    m.capture = Capture { on: true, bpm: p.bpm.start() }
-    if paced { m.notice = "Ready to capture. The tempos of rows are not written down: the song keeps its ${if m.bpm().is_steady() { tempo_text(m.bpm().start()) } else { "own tempo" }}." }
+    // The performance goes straight on through the song.
+    let looped = m.song.project().loop_on
+    if looped { let _ = m.song.set_loop_on(false) }
+    m.capture = Capture { on: true, bpm: m.bpm().start() }
+    m.capture_from_here()
+    if looped { m.notice = "The loop is off, so that the performance goes straight on through the song." }
+}
+
+// Begins with what every track plays now, as the engine reported it last.
+priv fn Model.capture_from_here(mut m: Model) {
+    if !m.clock.playing { return }
+    let here = m.launch.at
+    m.capture.from = here
+    m.capture.turns.clear()
+    if m.launch.tempo != 0.0 { m.capture.turns.push(Turn { track: 0, frame: 0.0, beat: here, to: .Pace { bpm: m.launch.tempo } }) }
+    let known = m.launch.turns.clone()
+    for p in m.launch.playing.clone() {
+        let track = p.track.to_u32()
+        if p.now != 0.0 && m.source_of(p.now) is .Some(to) {
+            let into = 0.0
+            if to is .Cell { clip } {
+                into = p.progress * clip.dur
+                // The report counts what is made, a little before it is heard. The launch says exactly where the rounds begin.
+                let rate = clip.rate(session.Tempo.steady(m.bpm().at(here)))
+                for t in known {
+                    if t.track != track || !(t.to is .Cell { clip: x } && x.id == clip.id) { continue }
+                    let exact = std.f64.rem_euclid((here - t.beat) * (1.0 / rate), clip.dur)
+                    let off = (exact - into).abs()
+                    if std.f64.min(off, clip.dur - off) * rate < 0.25 { into = exact }
+                }
+                if into >= clip.dur { into = 0.0 }
+            }
+            m.capture.turns.push(Turn { track, frame: 0.0, beat: here, to, into })
+        }
+        // What waits for its beat was accepted before.
+        if p.seq > 0.0 && known.find_index({ t => t.track == track && (t.beat - p.beat).abs() < 0.01 }) is .Some(i) && !(p.now != 0.0 && known[i].beat <= here) {
+            let t = known[i].clone()
+            // The loop would have gone round first.
+            if t.beat < here { t.beat = std.f64.max(here, m.song.goes_round().1) }
+            m.capture.turns.push(move t)
+        }
+    }
+    if known.find_index({ t => t.track == 0 }) is .Some(i) && known[i].beat > here { m.capture.turns.push(known[i].clone()) }
+    m.capture.turns.sort_by { a, b => a.beat.cmp(b.beat) }
+}
+
+// What a number of the engine's report means; see `Playing`. `.None` for a cell that is gone, or that a layer borrows.
+priv fn Model.source_of(m: Model, source: f64) -> Option<Source> {
+    if source == 0.0 { return .Some(.Song) }
+    if source < 0.0 { return .Some(.Nothing) }
+    if source > 4294967295.0 { return .None }
+    let c = m.song.cell_of(source.to_u32())?
+    let x = c.clip.clone()?
+    .Some(.Cell { clip: move x })
+}
+
+/// The engine's report says where the song is. If it went round the loop before that was off, the performance begins there.
+pub fn Model.capture_heard(mut m: Model) {
+    if m.capture.on && m.clock.playing && m.launch.at < m.capture.from - 0.01 { m.capture_from_here() }
 }
 
 /// A launch that the engine accepted: the action and id of `bl_launch`, the frame of the switch, the first frame that
-/// was not yet played when it was accepted, and the beat of the switch. False changes nothing.
+/// was not yet played when it was accepted, and the beat of the switch. False if it is not captured.
 pub fn Model.launch_accepted(mut m: Model, action: u32, id: u32, frame: f64, asked: f64, beat: f64) -> bool {
-    if !m.capture.on || action > LAST_ACTION || !frame.is_finite() || !asked.is_finite() { return false }
+    if action > LAST_ACTION || !frame.is_finite() || !asked.is_finite() { return false }
     if !(beat >= 0.0 && beat <= session.MAX_BEATS) { return false }
     let code = action.to_f64()
     let to: Vec<(u32, Source)> = []
@@ -82,30 +147,78 @@ pub fn Model.launch_accepted(mut m: Model, action: u32, id: u32, frame: f64, ask
             }
         }
     }
-    for (track, source) in move to {
-        // It takes the place of what the track still waited for.
-        m.capture.turns.retain { t => t.track != track || t.frame < asked }
-        if code != CANCEL { m.capture.turns.push(Turn { track, frame, beat, to: source }) }
+    if code == GO_ROW || code == STOP_ALL || code == BACK_ALL { m.launch.lead = if code == GO_ROW { id } else { 0 } }
+    let pace = 0.0
+    if code == GO_ROW { for r in m.song.project().rows { if r.id == id { pace = r.tempo } } }
+    let turns = [Turn { track, frame, beat, to: source } for (track, source) in move to]
+    if pace != 0.0 { turns.push(Turn { track: 0, frame, beat, to: .Pace { bpm: pace } }) }
+    let whole = code == GO_ROW || code == STOP_ALL || code == BACK_ALL
+    if m.capture.on {
+        take_turns(mut m.capture.turns, turns, asked, whole, code == CANCEL)
+        if m.capture.turns.len() > MAX_TURNS { m.end_capture() }
     }
-    if m.capture.turns.len() > MAX_TURNS { m.end_capture() }
-    true
+    // Also while nothing is captured, for a capture that begins later: of each track what plays and what comes.
+    take_turns(mut m.launch.turns, turns, asked, whole, code == CANCEL)
+    let last: Map<u32, u64> = Map.new()
+    for i in 0..m.launch.turns.len() { if m.launch.turns[i].frame < asked { last.insert(m.launch.turns[i].track, i) } }
+    m.launch.turns = [m.launch.turns[i].clone() for i in 0..m.launch.turns.len() if m.launch.turns[i].frame >= asked || last.get_cloned(m.launch.turns[i].track) == .Some(i)]
+    m.capture.on
+}
+
+// Each new turn takes the place of what its track still waited for. With a whole row or grid goes the tempo that waited.
+priv fn take_turns(mut list: Vec<Turn>, new: [Turn], asked: f64, whole: bool, cancel: bool) {
+    if whole { list.retain { t => t.track != 0 || t.frame < asked } }
+    for n in new {
+        list.retain { t => t.track != n.track || t.frame < asked }
+        if !cancel { list.push(n.clone()) }
+    }
+    // The last cell of a row that is taken back takes the tempo along.
+    if cancel && !list.view_of().any({ t => t.track != 0 && t.frame >= asked }) { list.retain { t => t.track != 0 || t.frame < asked } }
 }
 
 /// A switch that the launcher made by itself, at a frame of the audio clock and a beat. The source is as in `Playing`.
 pub fn Model.launch_followed(mut m: Model, track: f64, source: f64, frame: f64, beat: f64) {
-    if !m.capture.on || !(beat >= 0.0 && beat <= session.MAX_BEATS) || !(track >= 1.0 && track <= 4294967295.0) { return }
-    let to: Source = .Nothing
-    if source > 0.0 && source <= 4294967295.0 {
-        let .Some(c) = m.song.cell_of(source.to_u32()) else { return }
-        let .Some(x) = c.clip else { return }
-        to = .Cell { clip: x.clone() }
+    if !(beat >= 0.0 && beat <= session.MAX_BEATS) || !(track >= 1.0 && track <= 4294967295.0) { return }
+    let to = m.source_of(if source > 0.0 { source } else { -1.0 }) ?? return
+    let id = track.to_u32()
+    m.launch.turns.retain { t => t.track != id || t.frame > frame }
+    m.launch.turns.push(Turn { track: id, frame, beat, to: to.clone() })
+    if !m.capture.on { return }
+    // A row that came by itself brings its tempo.
+    if to is .Cell { clip } && m.launch.tempo != 0.0 && m.song.cell_of(clip.id) is .Some(c)
+        && m.song.project().rows.view_of().any({ r => r.id == c.row && r.tempo == m.launch.tempo }) {
+        let now = 0.0
+        for t in m.capture.turns { if t.frame <= frame { if t.to is .Pace { bpm } { now = bpm } else if t.to is .Song { now = 0.0 } } }
+        if now != m.launch.tempo { m.insert_turn(Turn { track: 0, frame, beat, to: .Pace { bpm: m.launch.tempo } }) }
     }
-    let turn = Turn { track: track.to_u32(), frame, beat, to }
+    m.insert_turn(Turn { track: id, frame, beat, to })
+}
+
+priv fn Model.insert_turn(mut m: Model, move turn: Turn) {
+    let frame = turn.frame
     // A launch by hand may be waiting for a later beat already.
     if m.capture.turns.view_of().find_index({ t => t.track == turn.track && t.frame > frame }) is .Some(i) {
         m.capture.turns.insert(i, move turn) catch { std.NotFound { .. } => return }
     } else { m.capture.turns.push(move turn) }
     if m.capture.turns.len() > MAX_TURNS { m.end_capture() }
+}
+
+/// A key that was heard on a track, `ahead` seconds after the song was at second `at`. False if it is not captured.
+pub fn Model.capture_key(mut m: Model, track: u32, at: f64, ahead: f64, pitch: u32, velocity: f64, on: bool) -> bool {
+    if !m.capture.on || !m.clock.playing || m.cell_taking() || !(at >= 0.0 && at <= LONGEST_TAKE) || !(ahead.abs() <= 10.0) { return false }
+    // A held key that repeats lies on the grid.
+    let repeats = pitch >= 128
+    if pitch > 255 || !(velocity >= 0.0 && velocity <= 1.0) { return false }
+    let key = (if repeats { pitch - 128 } else { pitch }).to_i32()
+    let here = session.seconds_to_beats(at, m.bpm())
+    let beat = std.f64.max(0.0, here + ahead * (if m.launch.tempo != 0.0 { m.launch.tempo } else { m.bpm().at(here) }) / 60.0)
+    let ended = false
+    for k in mut m.capture.keys { if k.track == track && k.pitch == key && k.to.is_none() { k.to = .Some(std.f64.max(beat, k.from)); ended = true } }
+    if !on { return ended }
+    if m.rec.keys != .Some(track) || m.capture.keys.len() >= session.MAX_NOTES || beat > session.MAX_BEATS { return ended }
+    let from = if repeats { repeat_line(beat) } else if m.rec.on_grid { m.fine_lines().near(beat) } else { beat }
+    m.capture.keys.push(Caught { track, from, pitch: key, velocity })
+    true
 }
 
 /// Ends the performance when the tempo or the loop changed, or a cell that plays is gone.
@@ -132,10 +245,12 @@ pub fn Model.end_capture(mut m: Model) {
     m.settle_fade()
     let end = std.f64.min(m.playhead(), session.MAX_BEATS)
     let played = spans(m.capture.turns, end)
+    let paces = paces_of(m.capture.turns, end)
     let old = std.mem.replace(mut m.capture, Capture {})
-    m.capture = Capture { played: move played, fades: move old.fades, fade_from: old.fade_from }
+    let keys = [Caught { to: .Some(std.f64.min(k.to ?? end, end)), ..k } for k in old.keys if k.from < end]
+    m.capture = Capture { played: move played, paces: move paces, keys: move keys, fades: move old.fades, fade_from: old.fade_from }
     m.stale = true
-    if !m.capture.waits() { m.notice = "Nothing was launched, so there is nothing to add to the song."; return }
+    if !m.capture.waits() { m.notice = "Nothing was launched or played, so there is nothing to add to the song."; return }
     if m.covered().is_empty() { m.add_performance() } else { m.menu = .Capture }
 }
 
@@ -150,14 +265,32 @@ priv fn spans(turns: [Turn], end: f64) -> Vec<session.Played> {
             let _ = open.remove(t.track)
         }
         let clip: Option<session.CellClip> = match t.to {
-            .Song => continue
+            .Song | .Pace { .. } => continue
             .Nothing => .None
             .Cell { clip } => .Some(clip.clone())
         }
         let _ = open.insert(t.track, out.len())
-        out.push(session.Played { track: t.track, from: t.beat, to: end, clip })
+        out.push(session.Played { track: t.track, from: t.beat, to: end, clip, into: t.into })
     }
     out.retain { x => x.to > x.from }
+    out
+}
+
+// Where rows brought their tempos.
+priv fn paces_of(turns: [Turn], end: f64) -> Vec<session.PlayedTempo> {
+    let out: Vec<session.PlayedTempo> = []
+    let now = 0.0
+    let from = 0.0
+    let sorted = [t.clone() for t in turns if t.to is .Song | .Pace { .. } && t.beat < end]
+    sorted.sort_by { a, b => a.beat.cmp(b.beat) }
+    for t in sorted {
+        let next = if t.to is .Pace { bpm } { bpm } else { 0.0 }
+        if next == now { continue }
+        if now != 0.0 && t.beat > from { out.push(session.PlayedTempo { from, to: t.beat, bpm: now }) }
+        now = next
+        from = t.beat
+    }
+    if now != 0.0 && end > from { out.push(session.PlayedTempo { from, to: end, bpm: now }) }
     out
 }
 
@@ -169,8 +302,10 @@ priv fn Model.covered(m: Model) -> Vec<str> {
 }
 
 priv fn Model.add_performance(mut m: Model) {
-    for x in m.capture.played {
-        if m.song.track(x.track) is .Some(t) && t.frozen.is_some() {
+    let tracks = [x.track for x in m.capture.played]
+    for k in m.capture.keys { if !tracks.contains(k.track) { tracks.push(k.track) } }
+    for id in tracks {
+        if m.song.track(id) is .Some(t) && t.frozen.is_some() {
             m.menu = .None
             m.notice = "${t.name} is frozen. Unfreeze it, then press Capture to add the performance."
             return
@@ -179,23 +314,46 @@ priv fn Model.add_performance(mut m: Model) {
     let old = std.mem.replace(mut m.capture, Capture {})
     if !old.waits() { return }
     m.song.begin()
+    // First the tempos, because the clips last as long as they were heard.
+    let paced = !old.paces.is_empty() && m.song.capture_tempo(old.paces)
     let made: Vec<u32> = []
     if !old.played.is_empty() { made = m.song.capture(old.played) ?? {
         m.song.cancel()
         m.notice = "The performance does not fit into the song. A project holds up to ${session.MAX_CLIPS} clips."
         return
     } }
+    let lost = m.add_keys(old.keys, mut made)
     let fades = !old.fades.is_empty()
     m.notice = ""
     m.add_fades(old.fade_from, move old.fades)
     m.song.commit()
     if !m.notice.is_empty() { return }
-    if made.is_empty() { m.notice = "What you did with the crossfader is in its automation lane."; return }
-    m.range = .None
-    m.on_track = false
-    let how = if made.len() == 1 { "1 clip" } else { "${made.len()} clips" }
-    m.picked = move made
-    m.notice = "The performance is in the song, as $how${if fades { " and the automation of the crossfader" } else { "" }}.${if m.launch.open { " Press ${m.key_or("G", "Launch")} to see it." } else { "" }}"
+    let parts: Vec<str> = []
+    if !made.is_empty() { parts.push(if made.len() == 1 { "1 clip" } else { "${made.len()} clips" }) }
+    if paced { parts.push("the tempo of its rows") }
+    if fades { parts.push("the automation of the crossfader") }
+    if made.is_empty() && !paced && fades { m.notice = "What you did with the crossfader is in its automation lane."; return }
+    if !made.is_empty() {
+        m.range = .None
+        m.on_track = false
+        m.picked = move made
+    }
+    let how = if parts.len() < 2 { std.text.join(parts, "") } else { "${std.text.join(parts[0..parts.len() - 1].to_vec(), ", ")} and ${parts[parts.len() - 1]}" }
+    m.notice = if parts.is_empty() { "" } else { "The performance is in the song, as $how.${if m.launch.open { " Press ${m.key_or("G", "Launch")} to see it." } else { "" }}" }
+    if lost { m.notice.push(" The notes you played did not fit.") }
+    if !old.paces.is_empty() && !paced { m.notice.push(" The song kept its tempo, because something in it cannot follow that of the rows.") }
+}
+
+// Adds the keys to the clips on their tracks, and their clips to `made`. True if some did not fit.
+priv fn Model.add_keys(mut m: Model, keys: [Caught], mut made: Vec<u32>) -> bool {
+    let tracks: Vec<u32> = []
+    for k in keys { if !tracks.contains(k.track) { tracks.push(k.track) } }
+    let lost = false
+    for track in tracks {
+        let xs = [notes.Note { start: k.from, length: std.f64.max(notes.MIN_LENGTH, (k.to ?? k.from) - k.from), pitch: k.pitch, velocity: k.velocity } for k in keys if k.track == track]
+        if m.song.add_played(track, xs) is .Some(ids) { for id in ids { if !made.contains(id) { made.push(id) } } } else { lost = true }
+    }
+    lost
 }
 
 /// The Capture button, in the corner of the grid.
@@ -205,7 +363,7 @@ pub fn draw_capture(mut v: ui.View<Msg>, m: Model) {
         let look: Look = if m.capture.on { .Record } else if !m.capture.waits() { .Plain } else { .On }
         button(mut v, "button", "Capture", look, 68.0, 22.0, false, Msg.Capture { act: .Toggle })
         v.on_input(|move e| { assign_menu(e) })
-        v.describe(if m.capture.on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Writes what you launch into the song.")
+        v.describe(if m.capture.on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Writes what you launch, and what you play on the armed track, into the song.")
     }
 }
 
@@ -237,6 +395,14 @@ pub fn ask_capture(mut v: ui.View<Msg>, m: Model) {
             }
         }
     }
+}
+
+/// Reports a key that a hand played and was heard; see `Model.capture_key`. The pitch is 128 more for a hit of a held key.
+@export("app_capture_key")
+pub fn app_capture_key(handle: u64, track: u32, at: f64, ahead: f64, pitch: u32, velocity: f64, on: bool) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.capture_key(track, at, ahead, pitch, velocity, on)
 }
 
 /// Reports a launch that the engine accepted; see `Model.launch_accepted`.

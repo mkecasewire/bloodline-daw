@@ -1006,6 +1006,7 @@ pub fn Model.reset_view(mut m: Model) {
     m.disarm()
     m.rec.between = Between {}
     m.capture = Capture {}
+    m.forget_cells()
     m.fade = FadeBar { beats: m.fade.beats }
     m.forget_played()
     // Another song has other curves of notes.

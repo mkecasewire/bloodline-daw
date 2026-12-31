@@ -359,6 +359,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
     m.check_find_parts()
     check_idea(mut m)
     m.check_capture()
+    m.check_waiting()
     check_builtin(mut m)
     m.check_watch()
     m.check_mix_view()
