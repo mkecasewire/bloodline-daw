@@ -76,6 +76,8 @@ pub struct Chains {
     /// The state of the song that `taken` leads to, and whether the message under way is a command that stands there.
     rev: u64 = 0
     credited: bool = false
+    /// Whether a chain was waiting already when the message under way came. Only then is a change a person's and not the chain's.
+    waited: bool = false
     /// The chains of a file of keys, until its keys are taken.
     pub offered: Option<Vec<Chain>> = .None
 }
@@ -136,6 +138,8 @@ priv fn lay_out(list: [Chain], name: str, steps: [str], within: Vec<str>, mut ou
     }
     true
 }
+
+priv fn no_room() -> str { "There is room for $CHAINS_KEPT chains. Delete one first." }
 
 priv fn only_last(name: str) -> bool { name.ends_with("…") || LAST_ONLY[0..].any({ x => x == name }) }
 
@@ -222,6 +226,7 @@ pub fn Model.tick_chain(mut m: Model) {
 fn Model.chain_hears(mut m: Model, msg: Msg) -> bool {
     if m.chains.running { return false }
     if msg is .Escape && m.menu is .None && std.mem.replace(mut m.chains.run, .None) is .Some(r) { m.stop_chain(r, r.at, "You stopped it."); return true }
+    m.chains.waited = m.chains.run.is_some()
     if !m.song.in_gesture() { m.chains.rev = m.song.revision() }
     false
 }
@@ -233,7 +238,7 @@ fn Model.chain_heard(mut m: Model) {
     m.chains.rev = m.song.revision()
     let credited = std.mem.replace(mut m.chains.credited, false)
     if !changed { return }
-    if !credited && std.mem.replace(mut m.chains.run, .None) is .Some(r) { m.stop_chain(r, r.at, "Something else was changed.") }
+    if m.chains.waited && std.mem.replace(mut m.chains.run, .None) is .Some(r) { m.stop_chain(r, r.at, "Something else was changed.") }
     if !m.chains.taking { return }
     if credited {
         let n = m.chains.taken.len()
@@ -326,6 +331,8 @@ pub fn Model.on_chains(mut m: Model, move msg: ChainsMsg, move cmds: ui.Cmds<Msg
             m.menu = .None
             m.notice = ""
             if m.chains.taking { m.end_taking(); return cmds }
+            // Better now than after the work is done.
+            if m.chains.list.len() >= CHAINS_KEPT { m.notice = no_room(); m.stale = true; return cmds }
             m.chains.taken = []
             m.chains.taking = true
             m.say("Taking your next steps.")
@@ -357,7 +364,7 @@ priv fn Model.change_chains(mut m: Model, move msg: ChainsMsg) {
         .Close => m.chains.open = false
         .New => {
             m.chains.note = ""
-            if m.chains.list.len() >= CHAINS_KEPT { m.tell_chain("There is room for $CHAINS_KEPT chains. Delete one first."); return }
+            if m.chains.list.len() >= CHAINS_KEPT { m.tell_chain(no_room()); return }
             m.chains.draft = .Some(ChainDraft {})
         }
         .Change { at } => if at < m.chains.list.len() {
@@ -462,6 +469,7 @@ priv fn Model.chain_fault(m: Model, d: ChainDraft, name: str) -> str {
     if name.contains("\t") || name.contains("\n") { return "Choose a name of one line." }
     for i in 0..m.chains.list.len() { if m.chains.list[i].name == name && d.at != .Some(i) { return "There is a chain with this name already." } }
     if d.steps.is_empty() { return "Add a command first." }
+    if d.at.is_none() && m.chains.list.len() >= CHAINS_KEPT { return no_room() }
     let list = m.chains.list.clone()
     if d.at is .Some(i) { list[i] = Chain { name: name.clone(), steps: d.steps.clone() } } else { list.push(Chain { name: name.clone(), steps: d.steps.clone() }) }
     let old = d.own_name(m)

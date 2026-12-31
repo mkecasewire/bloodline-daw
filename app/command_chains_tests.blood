@@ -63,6 +63,46 @@ test "a chain waits for work that goes on by itself" {
     assert r.m.song.project().tracks.len() == 3 && r.m.song.step_counts().0 == before + 1
 }
 
+test "a chain that changed the song before it waits goes on, and stops only for a change of a person" {
+    let r = Rig.new()
+    r.m.picked = [r.m.song.project().clips[0].id]
+    let before = r.m.song.step_counts().0
+    give_chain(mut r, "Later", ["Loop on or off", "Edit audio: Reverse", "Add audio track"])
+    page_msg(mut r, .Run { name: "Later" })
+    assert r.m.song.loops() && r.m.song.project().tracks.len() == 2 && !r.m.notice.contains("stopped")
+    r.m.effects = []
+    // Moving the view is no change.
+    run_named(mut r, "Zoom to the selection")
+    assert r.m.song.set_name("Reversed")
+    close_tool(mut r.m)
+    r.redraw()
+    assert r.m.song.project().tracks.len() == 3 && r.m.song.step_counts().0 == before + 1
+    r.m.picked = [r.m.song.project().clips[0].id]
+    page_msg(mut r, .Run { name: "Later" })
+    r.m.effects = []
+    run_named(mut r, "Add return")
+    assert r.m.notice.contains("“Later” stopped at step 2 of 3") && r.m.notice.contains("Something else was changed")
+}
+
+test "a chain that was taken is not kept when there is no room, and taking does not begin" {
+    let r = Rig.new()
+    r.m.chains.list = []
+    for i in 0..CHAINS_KEPT - 1 { give_chain(mut r, "Short $i", ["Add return"]) }
+    page_msg(mut r, .Take)
+    run_named(mut r, "Add audio track")
+    give_chain(mut r, "Last one", ["Add return"])
+    page_msg(mut r, .Take)
+    if std.mem.replace(mut r.m.chains.draft, .None) is .Some(d) { d.name.set("Lost"); r.m.chains.draft = .Some(move d) }
+    page_msg(mut r, .Keep)
+    assert r.m.chains.list.len() == CHAINS_KEPT && r.m.chains.draft.is_some() && r.m.chains.note.contains("room for 50")
+    // One that is there can still be changed.
+    page_msg(mut r, .Change { at: 0 })
+    page_msg(mut r, .Keep)
+    assert r.m.chains.note.contains("is kept")
+    page_msg(mut r, .Take)
+    assert !r.m.chains.taking && r.m.notice.contains("room for 50")
+}
+
 test "a chain never holds itself, also not through another one" {
     let r = Rig.new()
     give_chain(mut r, "One", ["Add audio track"])
