@@ -13,7 +13,13 @@ namespace ableton
 priv const GAP_S: f64 = 0.0001
 
 /// What a track does in one scene. `stops` says whether starting the scene silences the track when nothing is held.
-pub struct Slot { pub stops: bool, pub held: Held, pub follow: Option<Follow> = .None }
+pub struct Slot {
+    pub stops: bool
+    pub held: Held
+    pub follow: Option<Follow> = .None
+    /// Share of this clip sent to the selected chain. Zero makes a stop on its track.
+    pub share: f64 = 1.0
+}
 
 /// A scene, with a tempo of its own or 0.
 pub struct Scene { pub name: str, pub tempo: f64, pub follow: Option<Follow> }

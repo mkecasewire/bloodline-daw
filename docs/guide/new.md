@@ -5,6 +5,12 @@
 After an update, a line at the bottom left names what was added. The buttons on this page open the
 place in the app. Some need a clip or a track first, and the line at the bottom then says which.
 
+## 31 December 2026
+
+- **Keep rack changes from Live.** Import a set with an automated chain selector to hear the same switches and blends.
+- **Bring in parallel effects on groups, returns and Main.** Ableton racks can open with a return for each chain.
+  [Import from Ableton…](app) Read more in [From Ableton Live](ableton.md).
+
 ## 30 December 2026
 
 - **See and shape how clips blend.** The waves of a crossfade are as loud as they sound. Below the tracks you see how long it is, can
