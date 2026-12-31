@@ -19,13 +19,16 @@ priv const CHANGE_BEATS: f64 = 0.25
 // A song that stops at once, without a click.
 priv const STOP_S: f64 = 0.005
 priv const MOST_SONGS: u64 = 100
+// The blend from the stretched sound of a song into the song as it is, where its own tempo is reached.
+priv const SEAM_S: f64 = 0.02
 
-/// A song of the set. Its sound is a sample of `bpm` whose first bar begins at `first` seconds.
+/// A song of the set, with its tempos and time signatures. Its sound is a sample whose first bar begins at `first` seconds.
 @derive(std.Json)
 pub struct MixPiece {
     pub sample: u32
     pub title: str
-    pub bpm: f64
+    pub bpm: session.Tempo
+    pub meter: session.Meter
     pub first: f64
     pub bars: u32
     pub gain: f64
@@ -34,9 +37,31 @@ pub struct MixPiece {
     pub join: u32
 }
 
-/// The songs in order, which all have bars of `beats` notes of `value`.
+/// The songs in order. Where two meet, their bars are of one length.
 @derive(std.Json)
-pub struct SongMix { pub name: str, pub beats: u32, pub value: u32, pub pieces: Vec<MixPiece> }
+pub struct SongMix { pub name: str, pub pieces: Vec<MixPiece> }
+
+// The beat on which a song leaves its first tempo.
+priv fn leaves_first(t: session.Tempo) -> f64 {
+    let points = t.points()
+    for i in 1..points.len() { if points[i].bpm != points[0].bpm { return if points[i].ramp { points[i - 1].beat } else { points[i].beat } } }
+    std.f64.INFINITY
+}
+
+// The tempos of a song that ends on beat `end`. `.None` if it ends while the tempo slides.
+priv fn tempos_until(t: session.Tempo, end: f64) -> Option<Vec<session.TempoPoint>> {
+    let out: Vec<session.TempoPoint> = []
+    for p in t.points() {
+        if p.beat < end - SAME_BEAT || (p.ramp && p.beat <= end + SAME_BEAT) { out.push(p); continue }
+        let before = out[out.len() - 1]
+        return if p.ramp && p.bpm != before.bpm && before.beat < end - SAME_BEAT { .None } else { .Some(out) }
+    }
+    .Some(out)
+}
+
+// Where the song before leaves the next one: how many bars and beats they share, its last tempo, and how long its bars are.
+@derive(Copy)
+priv struct Handover { kind: u32, bars: u32, together: f64, bpm: f64, bar: f64 }
 
 // What a track holds while its songs are laid.
 priv struct Deck { lanes: Vec<session.Point>, bass: f64 }
@@ -56,44 +81,64 @@ priv fn Deck.slide(mut d: Deck, beat: f64, to: f64) {
 }
 
 /// Replaces the song with the set. False, changing nothing, without complete samples or if a song is too short for its joins and
-/// for a bar or more in which the tempo goes to its own.
+/// for a bar or more in which the tempo goes to its own. A song may change its tempo and its time signature, but not in a join.
 pub fn Model.mix_songs(mut m: Model, x: SongMix) -> bool {
     let count = x.pieces.len()
-    let .Some(signature) = session.Signature.new(x.beats, x.value) else { return false }
     if m.taking() || count < 2 || count > MOST_SONGS { return false }
-    let bar = signature.long()
     let tempos: Vec<session.TempoPoint> = []
+    let signatures: Vec<session.Signature> = []
     let clips: Vec<session.Clip> = []
     let parts: Vec<(f64, str)> = []
     let decks = [Deck { lanes: [], bass: 0.0 }, Deck { lanes: [], bass: 0.0 }]
+    // Where the song begins, as a beat and as a bar.
     let start: f64 = 0.0
+    let start_bar: u32 = 0
+    let before = Handover { kind: JOIN_CUT, bars: 0, together: 0.0, bpm: 0.0, bar: 0.0 }
     for i in 0..count {
         let p = x.pieces[i].clone()
         let .Some(s) = m.song.sample(p.sample) else { return false }
         let long = s.seconds()
-        if !s.complete() || !(p.bpm >= session.MIN_BPM && p.bpm <= session.MAX_BPM) || !(p.first >= 0.0 && p.first < long) || !p.gain.is_finite() { return false }
+        if !s.complete() || session.Tempo.new(p.bpm.points().to_vec()).is_none() || !p.meter.is_valid() || !(p.first >= 0.0 && p.first < long) || !p.gain.is_finite() { return false }
         if p.bars == 0 || p.bars > 100_000 || p.join > 1000 || p.kind > JOIN_CUT { return false }
         let last = i + 1 == count
-        if !last && p.join == 0 { return false }
-        let end = start + p.bars.to_f64() * bar
-        // Where the next song begins.
-        let out = if last || p.kind == JOIN_CUT { end } else { end - p.join.to_f64() * bar }
-        let second = 60.0 / p.bpm
+        let shares = !last && p.kind != JOIN_CUT
+        if !last && p.join == 0 || shares && p.join >= p.bars { return false }
+        // From here on beats and bars count from the beginning of the song. The next one begins at `out`.
+        let out_bar = if shares { p.bars - p.join } else { p.bars }
+        let out = p.meter.beat_of(out_bar.to_f64())
+        let end = p.meter.beat_of(p.bars.to_f64())
+        if shares && (!p.bpm.holds(out, end) || p.meter.signatures().any({ g => g.bar > out_bar && g.bar < p.bars })) { return false }
+        let .Some(own) = tempos_until(p.bpm, if last { std.f64.INFINITY } else { end }) else { return false }
+        let first = p.bpm.start()
+        let leaves = leaves_first(p.bpm)
+        let second = 60.0 / first
+        let sounds = p.bpm.between(0.0, end)
         let clip = session.Clip {
             id: 0, track: i.to_u32() % 2, sample: p.sample, name: p.title.clone(), start, offset: p.first
-            dur: if last { long - p.first } else { std.f64.min(long - p.first, (end - start) * second) }
-            gain: p.gain, fade_in: 0.0, fade_out: if last { 0.0 } else { STOP_S }, tempo: p.bpm
+            dur: if last { long - p.first } else { std.f64.min(long - p.first, sounds) }
+            // A song with tempos of its own gives them to the set and plays as it is.
+            gain: p.gain, fade_in: 0.0, fade_out: if last { 0.0 } else { STOP_S }, tempo: if leaves < std.f64.INFINITY { 0.0 } else { first }
         }
         let deck: u64 = i % 2
-        if i == 0 { tempos.push(session.TempoPoint { beat: 0.0, bpm: p.bpm }) } else {
-            let before = x.pieces[i - 1].clone()
-            let together = before.join.to_f64() * bar
-            let free = out - start - together
-            if free < bar { return false }
-            if before.bpm != p.bpm {
+        let together = before.together
+        // From this beat on the set has the tempo of the song.
+        let settled = together
+        if i > 0 {
+            let bar = p.meter.at(0.0)
+            let free = out - together
+            if bar != before.bar || free < bar { return false }
+            if before.kind != JOIN_CUT && p.meter.signatures().any({ g => g.bar > 0 && g.bar < before.bars }) { return false }
+            if before.bpm != first {
+                let slide = std.f64.min(std.f64.min(together, free), leaves - together - bar)
+                if slide < bar { return false }
+                settled = together + slide
                 tempos.push(session.TempoPoint { beat: start + together, bpm: before.bpm })
-                tempos.push(session.TempoPoint { beat: start + together + std.f64.min(together, free), bpm: p.bpm, ramp: true })
-            }
+                tempos.push(session.TempoPoint { beat: start + settled, bpm: first, ramp: true })
+            } else if before.kind == JOIN_CUT {
+                settled = 0.0
+                // A slide from the first beat begins here, not at the last tempo of the song before, unless that comes here itself.
+                if leaves < SAME_BEAT && tempos[tempos.len() - 1].beat < start - SAME_BEAT { tempos.push(session.TempoPoint { beat: start, bpm: first }) }
+            } else if leaves < together - SAME_BEAT { return false }
             if before.kind == JOIN_CUT { decks[deck].jump(start, 0.0) } else {
                 decks[deck].jump(start, NO_BASS_DB)
                 decks[deck].slide(start + together / 2.0, 0.0)
@@ -101,18 +146,45 @@ pub fn Model.mix_songs(mut m: Model, x: SongMix) -> bool {
                 clip.curve_in = .Some(.Round)
             }
         }
-        if !last && p.kind != JOIN_CUT {
-            if out <= start { return false }
-            decks[deck].slide((out + end) / 2.0, NO_BASS_DB)
+        for t in own {
+            // The end of a slide has its point already, and so has the beginning of a song that needs one.
+            if i == 0 || t.beat > settled + SAME_BEAT || (settled <= together && t.beat > 0.0 && t.beat >= settled - SAME_BEAT) { tempos.push(session.TempoPoint { beat: start + t.beat, ..t }) }
+        }
+        for g in p.meter.signatures() {
+            let bar = start_bar + g.bar
+            if g.bar >= p.bars || !signatures.is_empty() && signatures[signatures.len() - 1].same(g) { continue }
+            if !signatures.is_empty() && signatures[signatures.len() - 1].bar == bar { signatures.truncate(signatures.len() - 1) }
+            signatures.push(session.Signature { bar, ..g })
+        }
+        let pace = own[own.len() - 1].bpm
+        if shares {
+            decks[deck].slide(start + (out + end) / 2.0, NO_BASS_DB)
             // The sound may end before its last bar does.
-            let fades = (if p.kind == JOIN_BLEND { end - out } else { (end - out) / 4.0 }) * second
-            clip.fade_out = std.f64.max(STOP_S, clip.dur - ((end - start) * second - fades))
+            let fades = (if p.kind == JOIN_BLEND { end - out } else { (end - out) / 4.0 }) * 60.0 / pace
+            clip.fade_out = std.f64.max(STOP_S, clip.dur - (sounds - fades))
             clip.curve_out = .Some(.Round)
         }
         parts.push((start, p.title.clone()))
+        if settled > together {
+            // Only the way to its own tempo is stretched. From there on the song is heard as it is.
+            let seam = p.bpm.between(0.0, settled)
+            let rest = session.Clip { start: start + settled, offset: p.first + seam, dur: clip.dur - seam, fade_in: 0.0, cross_in: SEAM_S, curve_in: .Some(.Straight), ..clip.clone() }
+            clip.tempo = first
+            if rest.dur > SEAM_S {
+                clip.dur = seam
+                clip.fade_out = 0.0
+                clip.cross_out = SEAM_S
+                clip.curve_out = .Some(.Straight)
+                clips.push(move clip)
+                clip = move rest
+            }
+        }
         clips.push(move clip)
-        start = out
+        before = Handover { kind: p.kind, bars: p.join, together: p.join.to_f64() * p.meter.at(end - SAME_BEAT), bpm: pace, bar: p.meter.at(end - SAME_BEAT) }
+        start += out
+        start_bar += out_bar
     }
+    if session.Tempo.new(tempos.clone()).is_none() { return false }
     let tracks: Vec<session.Track> = []
     for i in 0..2u64 {
         let bass = session.new_device(1, catalog.EQUALISER)
@@ -130,7 +202,7 @@ pub fn Model.mix_songs(mut m: Model, x: SongMix) -> bool {
     let ids = [p.sample for p in x.pieces]
     if !m.song.reset(ids) { return false }
     m.reset_view()
-    m.song.arrange(session.Arrangement { name: x.name.clone(), signature, tempos, parts, tracks, clips, main_effects: [move limiter] })
+    m.song.arrange(session.Arrangement { name: x.name.clone(), tempos, signatures, parts, tracks, clips, main_effects: [move limiter] })
 }
 
 /// Makes the song of a hidden surface a set of the samples it holds. `json` is a `SongMix`. False if they do not fit.

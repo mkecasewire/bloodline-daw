@@ -147,6 +147,8 @@ struct Reader {
     // audio clips that did not get it.
     pool: Vec<SetGroove> = []
     swung: u64 = 0
+    // Those whose single notes have slide or pressure.
+    touched: u64 = 0
     paced: u64 = 0
     partly: bool = false
     stiff: u64 = 0
