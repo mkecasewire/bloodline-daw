@@ -662,6 +662,13 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
 
     seek: (at) => command('seek', at),
 
+    /** Transfers only the selected reference to the speaker path. */
+    reference(settings) {
+      if (!settings && !port) return
+      const buffers = settings?.channels?.map((side) => side.buffer) ?? []
+      sendLive({ type: 'reference', settings }, [...new Set(buffers)])
+    },
+
     /** Starts (1) or ends (0) the measurement of what plays. See `bl_measure`. */
     measure(action) {
       open()

@@ -46,6 +46,7 @@ Two WebAssembly modules, both Blood, both with zero host imports. JavaScript is 
 | `granular/` | pure Blood package | granular cloud instrument |
 | `notefx/` | Blood package, used by the note editor and in front of instruments | arpeggios, chords, echoes and other effects on notes |
 | `align/` | Blood package, builds `align.wasm` | fitting recordings together in a worker |
+| `voice/` | Blood package, builds `voice.wasm` | finding pops, breaths and mouth clicks in a voice and turning them down |
 | `reference/` | Blood package, builds `reference.wasm` | comparing a mix with a goal or another song |
 | `advice/` | Blood package, builds `advice.wasm` | offline checks of individual tracks and the mix |
 | `play/` | Blood package, builds `play.wasm`, not connected yet | playing an instrument live from keys |
@@ -561,6 +562,8 @@ transposition. The follower gets what leaves the source's effects on notes, then
   share of the range. `clear_lane_range` and `move_lane_range` work on a range of time and leave the curve outside it alone.
 - A copied track or effect brings its lanes, which name the new ids. Lanes go with their device or send. `ripple` moves
   automation with the bars.
+- `session/part_order.blood`: `song_parts` lists the named parts and `order_parts` puts them in another order, as `ripple` moves time.
+  Parts that stay side by side move as one piece. Everywhere else clips are cut at the border and get a fade of 10 ms. A video stays.
 - `session/carry.blood` takes automation along when clips are moved, copied, pasted, repeated or deleted. A trim takes away what lies
   under the piece that it cuts off, and a split changes nothing. It takes the curve
   under them from the project before the edit, lays it over the lanes at the new place, and adds points at the edges only
@@ -1346,7 +1349,7 @@ app_listening_jump(h, seconds: f64) -> bool       moves the start marker to a no
 app_export_settings(h, mut out: [u8]) -> u32     JSON of current export choices and resolved range; writes only if `out` holds it
 app_export_state(h, state: u32, progress: f32, peak_db: f32, lufs: f32, bytes: f64, note: [u8])
                                                  state 0 idle/stopped, 1 running, 2 finished, 3 failed
-app_export_film(h, seconds: f64, note: [u8])     how long the song's video is; 0 with the reason if it cannot be exported
+app_export_film(h, seconds: f64, note: [u8])     duration with note “WebM” for WebM or empty for MP4 and MOV, 0 with reason on failure
 app_export_picture(h, name: [u8])                name of the picture chosen for exports; empty if there is none
 app_sync(h, state: u32, json: [u8]) -> bool      state 0 off, 1 unavailable, 2 on; JSON with ports, following name and problem
 app_sync_config(h, mut out: [u8]) -> u32         JSON of chosen input and outputs with offsets in ms; writes only if `out` holds it
@@ -1361,7 +1364,7 @@ of a project that still has the default tempo sets the tempo, if one was recogni
 Effects: `1` play from arg seconds, `2` stop, `3` seek to arg seconds, `4` choose audio files, `5` start export with `app_export_settings`,
 `6` load the demo project, `7` start a new project (the host clears stored samples), `11` choose an Ableton Live set, `12`
 choose the folder with its audio (arg 0) or take the files that have only the right name (1), `13` convert that audio and build the project,
-`14` measure the main track (arg 1 start or start again, 0 stop), `15` measure the file an export would write, `16` stop the running export, `225` look whether the song's video can be exported (answered with `app_export_film`), `226` choose the picture for exports (0) or remove it (1), `24` save a copy to a project file, `25`
+`14` measure the main track (arg 1 start or start again, 0 stop), `15` measure the file an export would write, `16` stop the running export, `225` hide and check the song’s video on opening Export (0, answered with `app_export_film`) or restore its window on closing (−1), `226` choose the picture for exports (0) or remove it (1), `24` save a copy to a project file, `25`
 choose a project file, `26` open the chosen project file, `40` the preferences were opened, `41` ask to see the output
 devices, `42` play through device arg (0 is the default), `43` ask the browser to keep
 storage, `44` find the companion app (0), start it (1) or open the page to download it from (2), `45` ask it to show a code, `46` pair with the code arg, `47` look for new plugins, `48` show the window of the plugin with device id arg, `88` use theme arg (the numbers of `app_appearance`), `89` make the interface arg percent large, `231` use language arg (the codes of `app_language`), `280` lend the piece of the recording with id arg that `app_sample_wanted` names, `195` list the settings of the plugin with device id arg, `196` get the texts of one, with arg the device id plus 2^31 times its place in that list, `260` tell the fingers of a MIDI keyboard apart in the way arg says (see `app_finger_mode`), `90` open the tuner,
@@ -2223,6 +2226,26 @@ that is steady on both sides, as in a held note, goes on with its own phase, ben
 `web/paint-view.js` draws the spectrum (`spectro_zoom`) and the outlines on two canvases above the panel, from
 `app_paint_view`. After a job it shows the result.
 
+### Tidy a voice
+
+`app/voice_clean.blood` holds the panel "Tidy a voice…", `web/voice-worker.js` its worker, and `voice/` the work:
+
+```
+voice_new(rate: u32, stereo: bool, frames: u32) -> u64          0 if refused; close every other handle
+voice_feed(handle: u64, left: [f32], right: [f32]) -> bool      the next piece; right is empty for mono
+voice_step(handle: u64, frames: u32) -> f64                     listens on; the part done, 1 at the end, -1 for a bad handle
+voice_marks(handle: u64, mut out: [f64]) -> u32                 1 if unsure, then kind, first frame and end of each mark
+voice_turn(handle: u64, gains: [f64]) -> bool                   one gain for each mark, 0 for gone to 1 for as it was
+voice_read(handle: u64, at: u32, mut left: [f32], mut right: [f32]) -> bool
+voice_close(handle: u64) -> bool
+```
+
+The kinds are 0 pop, 1 breath and 2 click. A pop is a burst of up to 150 ms below 150 Hz. A breath is noise of at least 140 ms, quieter than the voice,
+with less above 3 kHz than an s, sh or f. A click is over within 8 ms. The settings of the `voice` job hold a gain for each kind, the
+numbers of the marks to leave alone (`leave`), and in `hear` the part in view. The worker finds the marks anew each time; the same clip gives
+the same ones. Its `notes` go to `app_voice_found`, in seconds of the clip. Of a pop only the lowest sounds are turned down, of a
+click only what lies above 800 Hz.
+
 ### Tempo and pitch
 
 “Tempo and pitch” uses the `stretch` job. In `app/tempo_pitch.blood`, the output/input duration ratio is
@@ -2475,6 +2498,9 @@ A single loose video, dropped or chosen, becomes the video of the song if the br
 is imported. `web/video.js` follows each report of the engine, plus the output latency. `web/video-store.js` keeps the last
 three files in a database of their own, by name and size, and only if at least as much room is left. Without the file the
 window asks for it by name. A closed window and its place are settings of the browser.
+
+For WebM, `film` is "opus". `web/webm.js` indexes picture blocks by their places in the file, even in open-ended clusters,
+and writes them beside the Opus packets from `web/encode.js`, keeping the encoder delay and trimming the last packet.
 
 With `film` ("aac" or "wav") in the export settings, the page puts the finished sound under the picture. `web/mp4.js` reads where the
 samples of an MP4 or MOV file are, fragmented files included, and writes a new file from pieces of the old ones. A piece is a slice

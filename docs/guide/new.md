@@ -21,6 +21,10 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 - **Ask what a knob does.** Point at a control of an effect, an instrument, the mixer or a clip, and the line at the bottom says what
   you hear when it goes up, and where to start. Screen readers read it too. One click on **Explain** at the bottom right turns it off.
   [Explain controls on or off](app) Read more in [Your first song](README.md).
+Open the project menu and choose **Guide**, then **Pages › What is new** to return here.
+
+## 30 December 2026
+
 - **See and shape how clips blend.** The waves of a crossfade are as loud as they sound. Below the tracks you see how long it is, can
   type another length and choose its curve: equal loudness, straight or quick. Drag the line of any fade up or down to bend it.
   Blended clips now stay blended when the tempo changes. Read more in [The arrangement](arrangement.md).
@@ -47,6 +51,27 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
   right order. [Ready chains of effects…](app) Read more in [Mixing](mixing.md).
 - **Try 150 new sounds.** Open **Sounds** for kicks, snares, claps, cymbals, hand drums,
   impacts, swells and small noises. See [Files and formats](files.md).
+- **Take your mix along in a DAWproject.** Automation of volume, pan, sends and mute, tempo slides, equalisers, compressors, gates and
+  limiters now come in and go out with the tracks. [Import DAWproject…](app) Read more in [Files](files.md).
+- **Repair clipped peaks.** Clean up can now rebuild recordings that were too loud, under **Peaks**, and lowers the level if the
+  rebuilt peaks need headroom. [Clean up the clip…](app) Read more in [The arrangement](arrangement.md).
+- **Export a WebM recording with your music.** Keep the picture from a screen recording and replace the sound with your mix.
+  [Export the video with the music…](app) Read more in [Export](export.md).
+- **Keep the pitch of VST3 loops.** The launcher prepares cells at the tempo of the row or song. Read more in [Launching loops](launcher.md).
+- **Try thirty more grooves.** Hear one on a hi-hat, keep the feel of a clip for another song or share it as a file.
+  [Groove…](app) Read more in [Notes](notes.md).
+- **Hear the keys sooner.** The piano panel names effects that add delay and lets you leave them out while you play.
+  [Play an instrument](app) Read more in [Playing](playing.md).
+- **Try another order of the parts.** Drag verse, chorus and bridge to a new place, have one twice or leave it out, and listen before you
+  decide. Clips, automation and tempo go along on all tracks. [Order of the parts…](app) Read more in [The arrangement](arrangement.md).
+- **Compare your mix with a finished song.** Add a reference, play your mix and press **Q** to switch
+  at the same loudness. [Reference songs…](app) Read more in [Mixing](mixing.md).
+- **Find a sound across your songs.** Search for a recording, a lyric, an instrument or a key, then take
+  a track or a clip into the open song. [Songs…](app) Read more in [Saving and backups](storage.md).
+
+- **Find clashes.** Choose **Finish and share › Find clashes…** to hear pairs of tracks competing in the same frequency band, solo just the two, and try one-undo-step fixes with before/after feedback. Read more in [Mixing](mixing.md).
+- **Try twenty new spaces.** In **Room**, open **Response** to put a track in a cabin, a hall or even a telephone.
+  Read more in [Mixing](mixing.md).
 - **Bend a wave with Phase synth.** Try sixteen sounds from glassy keys to a whistling lead. Shape the pitch,
   brightness and volume of each note in six steps. [Instrument of the track](app) Read more in [Instruments](instruments.md).
 - **Play accordion, harmonica and melodica.** Choose **Accordion** on an instrument track. Try the sixteen sounds and
@@ -66,12 +91,8 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
   a loop, and AIFF is a new format. Read more in [Export](export.md).
 - **Put recordings where they were recorded.** If WAV files say when they were made, one click places them all at their time.
   [Put all files where they were recorded](app) Read more in [Files](files.md).
-- **Try thirty more grooves.** Hear one on a hi-hat, keep the feel of a clip for another song or share it as a file.
-  [Groove…](app) Read more in [Notes](notes.md).
 - **Change the notes of a loop.** Choose [Playable loops](app) in **Sounds**. Drag one below the tracks to keep its
   instrument and effects, or onto an instrument track to use just its notes. Read more in [Sound](sound.md).
-- **Try twenty new spaces.** In **Room**, open **Response** to put a track in a cabin, a hall or even a telephone.
-  Read more in [Mixing](mixing.md).
 - **See that your Ableton track is loading.** A turning wheel appears as soon as you open a Live set and stays until the song is there. It also
   names the recording it is working on. [Import from Ableton…](app) Read more in [From Ableton Live](ableton.md).
 - **Turn several tracks together.** Drag volume, pan, send or headers of chosen tracks together (hold **Alt** for one), arm them with **R**, select with **Shift+Left/Right** in the mixer, and spread pans with **Even spread**. Read more in [Mixing](mixing.md).
@@ -225,6 +246,8 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
   [The arrangement](arrangement.md).
 - **Paint away a cough, a chair or a phone.** Draw over the noise in the spectrum of a clip, or click on a tone. The place is filled
   from what sounds around it. [Remove a sound…](app) Read more in [The arrangement](arrangement.md).
+- **Tidy a voice.** Find the pops, breaths and mouth clicks of a vocal take, set how far each kind goes down, and click the ones to leave
+  alone. [Tidy a voice…](app) Read more in [The arrangement](arrangement.md).
 - **See the mix.** The new **Meters** show the stereo picture, a large spectrum, the strongest tone and the loudness of the last
   minutes, of Main or of one track. Put a second track beside it to see where the two fight, or listen in mono. [Meters](app)
   Read more in [Mixing](mixing.md).

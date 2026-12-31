@@ -16,6 +16,8 @@ grid, [record what you play](recording.md), or import a MIDI file.
    Without a mouse, press **N** to add a note and the arrow keys to move it.
 4. Press **Space** to listen. You can keep drawing during playback.
 
+![Add an Instrument track below the track names, between Audio track and Return.](notes.png)
+
 To start on a particular beat, right-click an empty spot and choose **New note clip**.
 An audio track gets a synth if it needs one. Below the last track this adds a track
 too. Groups and returns can't hold clips.

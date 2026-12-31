@@ -86,7 +86,9 @@ export const PANELS = [
   panel('missing plugins', 'Missing plugins…'),
   panel('finish for release', 'Finish for release…'),
   panel('practice', 'Practise…'),
+  panel('find clashes', 'Find clashes…'),
   panel('tuning', 'Tuning of the song…'),
+  panel('reference songs', 'Reference songs…'),
   panel('match a song', 'Match a song…'),
   panel('templates', 'New from template…'),
   panel('first steps', 'First steps…'),
@@ -106,6 +108,7 @@ export const PANELS = [
   panel('cut at hits', audio, 'Cut at hits…'),
   panel('cut out pauses', audio, 'Cut out pauses…'),
   panel('new beat', audio, 'New beat from this loop…'),
+  { name: 'order of the parts', open: ['Name this part', { press: 'Enter' }, 'Order of the parts…'], after: [undo] },
   panel('song from a loop', { press: 'a', modifiers: 2 }, 'Make a song from this…'),
   panel('groove', notes, 'Groove…'),
   { name: 'chord', open: chord, after: [undo, 'Show or hide the chord track'] },
@@ -117,6 +120,7 @@ export const PANELS = [
   panel('clip effect', audio, 'Effect on the clip…'),
   panel('clean up', audio, 'Clean up the clip…'),
   panel('remove a sound', audio, 'Remove a sound…'),
+  panel('tidy a voice', audio, 'Tidy a voice…'),
   panel('upside down', audio, 'Turn upside down…'),
   panel('split into parts', audio, 'Split into parts…'),
   panel('web effect', audio, 'Web effect…'),
@@ -170,6 +174,7 @@ export const PANELS = [
 
 /** Commands with a panel that are left out, and why. */
 export const LEFT_OUT = {
+  'Search songs and take tracks or clips…': 'the panel of "Songs…"',
   'Send tracks as a file…': 'saves a file at once',
   'Import a folder…': 'the file dialog of the browser',
   'Import from Ableton…': 'the file dialog of the browser',
