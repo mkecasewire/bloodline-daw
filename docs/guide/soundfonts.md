@@ -16,7 +16,7 @@ compressed recordings, so it is much smaller. Bloodline plays them all on a trac
 You can also start from the panel: open the **Instrument** tab, click the name of the instrument
 and choose **SF2 / SFZ**. **SF2 or SFZ file…** picks another sound from the same file.
 
-After you [import a MIDI file](files.md), the first line of the list of an `.sf2` or `.sf3` file plays all its
+After you [import a MIDI file](import.md), the first line of the list of an `.sf2` or `.sf3` file plays all its
 parts with that file, each with the sound the MIDI file asks for.
 
 Only the recordings of the sound you choose are kept. They are part of the song, so a saved
@@ -46,7 +46,7 @@ A preview first says what comes in, what is left out and which recordings are mi
   groups. Turn on **Other banks** to get the other pads as well, with a track for each 16.
 - **Key groups** become an instrument in the Sampler, with their keys, layers, envelopes, filter and loops.
 
-A pad holds one tuning and level for all its layers and plays one layer at a time. Envelope times and filter frequencies are estimates, because
+A pad plays its layers at the strengths that the file gives them, up to eight. It holds one tuning and level for all of them. Envelope times and filter frequencies are estimates, because
 the file gives no units for them, so listen and adjust. Only programs saved as XML can be read.
 
 ## Make one from your own recordings
@@ -100,7 +100,7 @@ If you bought a sound, or it came with an app or a plugin, check that you may ha
 
 Click the name of the sound in the panel and choose **Save sound…**. The instrument is then in that
 list in every song, with its settings and recordings, and you do not need the file any more.
-[Shape the sound](sound.md) says more about your own sounds.
+[Find and keep sounds](sounds.md) says more about your own sounds.
 
 ## Settings
 

@@ -327,3 +327,11 @@ test "a new type or slope of the filter comes in without a click" {
         }
     }
 }
+
+test "a new time, clock or shape of the filter's LFO comes in without a click" {
+    let sync = catalog.FLT_LFO_SYNC.to_u32()
+    for (index, value) in [(catalog.FLT_LFO_DIV.to_u32(), 0.0f64), (catalog.FLT_LFO_DIV.to_u32(), 15.0), (sync, 0.0), (catalog.FLT_LFO_SHAPE.to_u32(), 1.0), (catalog.FLT_LFO_SHAPE.to_u32(), 4.0)] {
+        let d = device(FILTER, RATE, [(catalog.FLT_CUTOFF, 400.0), (catalog.FLT_LFO_AMOUNT, 4.0), (catalog.FLT_LFO_SYNC, 1.0), (catalog.FLT_LFO_SHAPE, 2.0), (catalog.FLT_LFO_DIV, 9.0), (catalog.FLT_LFO_RATE, 0.3)])
+        assert corner_after(mut d, index, value) < 0.001
+    }
+}

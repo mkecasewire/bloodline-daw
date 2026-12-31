@@ -370,6 +370,8 @@ pub struct Engine {
     priv by_hand: bool = false
     /// Plans leave out the effects whose delay a player feels.
     priv skips_late: bool = false
+    /// New loopers get memory; see `Engine.let_loops`.
+    priv lets_loop: bool = false
 }
 
 /// An engine at `rate` frames per second, or `.None` outside 8000..=192000.
@@ -451,7 +453,7 @@ pub fn Engine.set_plan(mut e: Engine, all: [f64]) -> u32 {
     e.crossfade = replace || changed || plan.clips != e.current.plan.clips
     e.next = Mix { plan: move plan, strips: move strips, voices: [] }
     prepare_routes(mut e.next, e.current)
-    prepare_chains(mut e.next, e.current, mut e.units, e.rate.to_f32(), e.skips_late, e.reaches)
+    prepare_chains(mut e.next, e.current, mut e.units, e.rate.to_f32(), e.skips_late, e.reaches, e.lets_loop)
     prepare_players(mut e.next, e.current, mut e.players, e.kit, e.rate.to_f32(), e.samples)
     e.prepare_grid(move grid)
     prepare_keys(mut e.next)
@@ -833,6 +835,7 @@ fn Engine.land(mut e: Engine, to: Jump) {
     if to.play {
         e.end_tail()
     } else if was_playing {
+        e.stop_loops()
         e.tailing = e.sounds()
         e.tail = 0
         e.tail_from = 0
@@ -909,13 +912,14 @@ priv fn Engine.rest_chains(mut e: Engine) {
 /// Counts the tail and ends it: when every chain rests, after a second stop, or when it is too long.
 priv fn Engine.count_tail(mut e: Engine, frames: u64) {
     e.tail += frames
-    if e.live_held() || e.given() { e.tail_from = e.tail }
+    if e.live_held() || e.given() || e.has_loops() { e.tail_from = e.tail }
     if e.tail == e.tail_fade_at() && e.fade.target != 0.0 {
         ramp_to(mut e.fade, 0.0, to_frame(TAIL_FADE_S, e.rate).to_u32())
     }
     let cut = e.fade.target == 0.0 && e.fade.left == 0
     if cut {
         for u in mut e.units { u.stale = true }
+        e.end_loops()
         e.rest_chains()
     }
     if cut || !e.sounds() {
@@ -967,6 +971,7 @@ pub fn Engine.render(mut e: Engine, mut left: [f32], mut right: [f32]) -> u64 {
     let n = left.len()
     if right.len() != n || n > MAX_BLOCK { return 0 }
     tidy(mut e.units)
+    e.wake_loops()
     for o in mut e.current.outsides { o.left_at = .None }
     drain_one(mut e.players)
     e.begin_outlets(n)
@@ -1117,6 +1122,7 @@ priv fn Engine.render_run(mut e: Engine, mut left: [f32], mut right: [f32]) {
     let clock = EffectClock { frame: e.place(), rate: e.rate,
         last_wrap: e.last_wrap, wrapped_at: if e.playing { e.wrapped_at } else { 0 },
         origin: e.origin, since: if e.playing { e.since } else { NEVER }, lead: e.current.lead }
+    e.tell_bars(clock)
     for bus in mut e.current.buses {
         std.slice.fill(mut bus.left[0..n], 0.0)
         std.slice.fill(mut bus.right[0..n], 0.0)

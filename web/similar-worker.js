@@ -4,7 +4,7 @@ import { renderBuiltin } from './builtin.js'
 import { alloc, instantiate, lend } from './wasm.js'
 
 /** The numbers that `alike_describe` gives. */
-export const FEATURES = 20
+export const FEATURES = 23
 
 /** What a sound is like, or null if it is silent. */
 export function describe(x, { rate, channels: [left, right = new Float32Array(0)] }) {
