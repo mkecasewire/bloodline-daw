@@ -51,6 +51,15 @@ const unplugged = { run: 'delete navigator.requestMIDIAccess' }
 const turned = [{ run: midiBox }, 'Knobs of a controller follow the open panel…', { run: 'for (let n = 20; n < 28; n++) turnBox(n)' }]
 const forgotten = ['Preferences: Controllers', { click: 'Forget them' }, { click: 'Disconnect' }, unplugged]
 
+// The styles of the drum steps come from a worker, and so do the hits.
+const stepsFilled = { run: `(async () => {
+  const wait = async (done) => { for (let i = 0; i < 200 && !done(); i++) await new Promise((go) => setTimeout(go, 50)) }
+  const fill = document.querySelector('#drum-steps [data-fill]')
+  await wait(() => !fill.disabled)
+  fill.click()
+  await wait(() => !document.querySelector('#drum-steps [data-add]').disabled)
+})()` }
+
 // Answers the next file window with voices that were made up for the tests.
 const voices = `(() => {
   const click = HTMLInputElement.prototype.click
@@ -109,6 +118,7 @@ export const PANELS = [
     after: [{ run: 'delete navigator.getGamepads' }, 'Play with a game controller'] },
   { name: 'record only the selection', open: [audio, 'Record only the selection, or everything'], after: ['Record only the selection, or everything', { press: 'Escape' }] },
   panel('drum steps', 'Drum steps', { click: 'Stop loop' }),
+  { name: 'drum steps in 7/8', open: ['Time signature: 7/8', 'Drum steps', stepsFilled, { click: 'Stop loop' }], after: [undo] },
   panel('check the mix', 'Check the mix'),
   panel('first balance', 'First balance…'),
   panel('tracks in a room', 'Place the tracks in a room…'),

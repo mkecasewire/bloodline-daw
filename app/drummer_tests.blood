@@ -135,12 +135,13 @@ test "every bar lies right where the time signature changes, and tempo changes d
     let clips = drum_clips(r.m)
     // Markers beside a bar line count from the nearest one, and the last part gets eight bars.
     assert [(c.0.clone(), c.1, c.2) for c in clips] == [("Verse", 0.0f64, 20.0f64), ("Drop", 20.0, 10.5), ("End", 30.5, 28.0)]
-    let beats = [(n.start, n.pitch) for n in clips[0].3 if n.velocity > 0.6]
+    // The snare of a written beat lies a hair behind.
+    let beats = [(std.f64.round(n.start * 16.0) / 16.0, n.pitch) for n in clips[0].3 if n.velocity > 0.6]
     // The written beat for rock in 2+2+3 has the snare on the second group and near the end, 3/4 on the third beat.
     let strong: [(f64, i32); 6] = [(0.0, 36), (1.0, 38), (3.5, 36), (4.5, 38), (14.0, 36), (16.0, 38)]
     for (at, drum) in strong { assert beats.contains((at, drum)) }
     // That of 3+2+2, in the second bar of the drop.
-    assert clips[1].3.view_of().any({ n => n.start == 23.5 && n.pitch == 36 }) && clips[1].3.view_of().any({ n => n.start == 26.0 && n.pitch == 38 })
+    assert clips[1].3.view_of().any({ n => n.start == 23.5 && n.pitch == 36 }) && clips[1].3.view_of().any({ n => std.f64.abs(n.start - 26.0) < 0.02 && n.pitch == 38 })
 }
 
 test "an empty song gets sixteen bars, and nothing is written during a recording or beyond the end" {
