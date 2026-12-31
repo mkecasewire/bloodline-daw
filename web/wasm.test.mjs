@@ -130,6 +130,9 @@ test('an export leaves out what moves cells, and curves of notes do not make it 
   }
   const [volume, note] = [[0, 0, 1, 0.5, 5, 0.7], [6, 0, 90, 2]]
   assert.deepEqual(mixPlan(withLanes([volume, [4, 0, 1, 0.5], note, [7, 0, 0, 1, 80, 2]])), mixPlan(withLanes([volume, note])))
+  // Volume, a setting of an effect and a send, moved in the first and the second cell. Their first pair is the period and the track.
+  const inCells = [[8, 0, 0, 0, 0, 0.5, 2, 1], [9, 0, 2, 0, 0, 1], [13, 0, 0, 0, 1, 0.2]]
+  assert.deepEqual(mixPlan(withLanes([volume, note, ...inCells])), mixPlan(withLanes([volume, note])))
   assert.equal(planLanesEnd(withLanes([volume, note])), 5)
   // Of a lane that repeats, from second 3 on for 4 seconds, only what comes before.
   const words = withLanes([[0, 0, 3, 4, 0, 0.5, 7, 0.7]])
@@ -159,6 +162,12 @@ test('lend and pull copy through wasm memory', () => {
   }
   assert.deepEqual([...pull(x, Float64Array, read)], [4, 5, 6])
   assert.equal(pull(x, Uint8Array, () => 0).length, 0)
+  // A guess that is large enough saves a call, and one that is too small does no harm.
+  for (const [guess, count] of [[3, 1], [50, 1], [2, 3]]) {
+    let calls = 0
+    assert.deepEqual([...pull(x, Float64Array, (ptr, length) => (calls++, read(ptr, length)), guess)], [4, 5, 6])
+    assert.equal(calls, count)
+  }
 })
 
 test('samples are converted only for another rate or more than two channels', () => {

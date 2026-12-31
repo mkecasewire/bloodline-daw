@@ -671,3 +671,18 @@ test "impossible speeds and units of a cell are refused" {
         assert e.set_plan(bad) == PLAN_CELL
     }
 }
+
+test "cell automation takes over one control in turn and restores it on stop and back" {
+    let words = plan([1.0], [clip(0.0, 1.0, 0.0, 0.0, 64000.0)])
+    words[17] = 3.0
+    words[18] = 5.0
+    words.append_copy([0.0, 0.0, 0.0, 1.0, 8.0, 0.0, 0.0, 2.0, 11.0, 0.0, 0.0, 2.0,
+        0.0, 0.75, 0.0, 0.0, 0.0, 0.25, 2.0, 0.0, 0.0, 0.5])
+    let e = stage_engine(with_cells(words, [cell(0.0, 10.0, 20.0, 3.0, 6000.0), cell(0.0, 11.0, 21.0, 4.0, 4000.0)]))
+    assert e.play(0.0)
+    for (seq, act, id, level) in [(1u32, GO, 20u32, 0.25f32), (2, GO, 21, 0.5), (3, STOP, 1, 0.75), (4, GO, 20, 0.25), (5, BACK, 1, 0.75)] {
+        let _ = send(mut e, seq, act, id, 0)
+        let _ = render(mut e, 1024, 128)
+        assert near(e.current.plan.tracks[0].gain_now, level)
+    }
+}

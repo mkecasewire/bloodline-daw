@@ -51,8 +51,8 @@ pub struct ChordLine {
     keep_key: bool = false
 }
 
-/// The top of the lanes, which begin lower while the chords, the line of `track_views.blood` or the lyrics show.
-pub fn Model.lanes_y(m: Model) -> f64 { LANES_Y + m.views_h() + if m.chords.shown && !m.reduced() { CHORDS_H } else { 0.0 } + m.lyrics_h() }
+/// The top of the lanes, which begin lower while the video, the chords, the line of `track_views.blood` or the lyrics show.
+pub fn Model.lanes_y(m: Model) -> f64 { LANES_Y + m.strip_h() + m.views_h() + if m.chords.shown && !m.reduced() { CHORDS_H } else { 0.0 } + m.lyrics_h() }
 
 /// What is under a point of the line.
 pub fn Model.grab_chords(m: Model, x: f64) -> Grab {

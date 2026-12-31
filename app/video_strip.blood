@@ -1,0 +1,205 @@
+/// Pictures on the arrangement. The browser owns the pictures, the app keeps only cut times in the file.
+namespace app
+
+priv const VIDEO_STRIP_H: f64 = 42.0
+priv const VIDEO_PICTURE_W: f64 = 72.0
+priv const VIDEO_RATES: [f64; 8] = [24.0, 25.0, 30000.0 / 1001.0, 30.0, 48.0, 50.0, 60000.0 / 1001.0, 60.0]
+
+/// The last rate in the cycle is followed by 23.976.
+pub struct VideoStrip {
+    pub fps: f64 = 24.0
+    /// Keep the paused playhead until the user moves the start marker.
+    pub paused_from: Option<f64> = .None
+    pub cuts: Vec<f64> = []
+    pub file: str = ""
+    pub size: f64 = 0.0
+}
+
+/// Actions on the strip and in command search.
+@derive(Copy)
+pub enum Picture { Earlier, Later, Mark, Fit, Rate }
+
+/// Space for the strip only in the full arrangement.
+pub fn Model.strip_h(m: Model) -> f64 {
+    if !m.reduced() && !m.mixer && !m.launch.open && m.song.project().video.is_some() { VIDEO_STRIP_H } else { 0.0 }
+}
+
+fn Model.picture_time(m: Model) -> f64 {
+    if m.clock.playing || m.strip.paused_from == .Some(m.marker) { m.position() } else { session.beats_to_seconds(m.marker, m.bpm()) }
+}
+
+/// Surface rectangle, rate, marker in song seconds, x of the file start, then file seconds at each tile boundary.
+@export("app_video_strip")
+pub fn app_video_strip(handle: u64, mut out: [f64]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let m: view Model = s.model
+    let .Some(film) = m.song.project().video else { return 0 }
+    let w = m.timeline_w()
+    if m.strip_h() == 0.0 || !(w > 0.0 && w <= 65536.0 && m.zoom > 0.0) { return 0 }
+    let n = std.f64.ceil(w / VIDEO_PICTURE_W).to_u64()
+    if out.len() >= 8 + n {
+        out[0] = m.timeline_x()
+        out[1] = LANES_Y
+        out[2] = w
+        out[3] = VIDEO_STRIP_H
+        out[4] = m.strip.fps
+        out[5] = m.picture_time()
+        out[6] = m.x_of(film.start)
+        for i in 0..(n + 1) {
+            out[7 + i] = m.bpm().between(film.start, m.left + i.to_f64() * VIDEO_PICTURE_W / m.zoom)
+        }
+    }
+    (8 + n).to_u32()
+}
+
+/// Accepts a bounded, sorted list of seconds in the current video.
+@export("app_video_cuts")
+pub fn app_video_cuts(handle: u64, cuts: [f64]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let .Some(film) = s.model.song.project().video.clone() else { return false }
+    if cuts.len() > 8192 { return false }
+    let prev = 0.0
+    for sec in cuts {
+        if !(sec > prev && sec <= 86400.0) { return false }
+        prev = sec
+    }
+    s.model.strip.cuts = [sec for sec in cuts]
+    s.model.strip.file = film.name
+    s.model.strip.size = film.size
+    s.model.stale = true
+    true
+}
+
+priv fn Model.cuts_between(m: Model, from: f64, to: f64) -> Vec<f64> {
+    let .Some(film) = m.song.project().video else { return [] }
+    if m.strip.size != film.size || m.strip.file != film.name { return [] }
+    let a = m.bpm().between(film.start, from)
+    let b = m.bpm().between(film.start, to)
+    let cuts = m.strip.cuts.view_of()
+    let low = 0u64
+    let high = cuts.len()
+    while low < high {
+        let mid = (low + high) / 2
+        if cuts[mid] < a { low = mid + 1 } else { high = mid }
+    }
+    let result: Vec<f64> = []
+    for i in low..cuts.len() {
+        if cuts[i] > b { break }
+        result.push(m.bpm().after(film.start, cuts[i]))
+    }
+    result
+}
+
+/// A cut within the same reach as a clip edge. Alt and the snap switch are handled by the caller.
+pub fn Model.near_cut(m: Model, beat: f64) -> Option<f64> {
+    if m.strip.cuts.is_empty() || m.strip_h() == 0.0 { return .None }
+    let reach = MAGNET_PX / m.zoom
+    let found: Option<f64> = .None
+    let gap = std.f64.INFINITY
+    for cut in m.cuts_between(std.f64.max(0.0, beat - reach), beat + reach) {
+        if cut <= session.MAX_BEATS && (cut - beat).abs() < gap {
+            gap = (cut - beat).abs()
+            found = .Some(cut)
+        }
+    }
+    found
+}
+
+/// The canvas with the pictures sits above this row, below the playhead and cut lines.
+pub fn draw_video_strip(mut v: ui.View<Msg>, m: Model) {
+    if m.strip_h() == 0.0 { return }
+    let bg = fill(mut v, BASE)
+    v.stack("film", ui.Box { h: px(VIDEO_STRIP_H), style: bg }) { mut v =>
+        let clear = invisible(mut v)
+        v.button_box("seek", "Video pictures", .Fill, .Fill, clear, Msg.Picture { action: .Mark })
+        v.describe(0, "Click to move to a picture. Enter names the moment at the marker.")
+        v.on_input(|move e| { pointer(m, e, .Ruler) })
+    }
+}
+
+/// Marks the cuts and the current picture over the thumbnails.
+pub fn draw_video_lines(mut v: ui.View<Msg>, m: Model) {
+    if m.strip_h() == 0.0 { return }
+    let w = m.timeline_w()
+    for beat in m.cuts_between(m.left, m.left + w / m.zoom) {
+        let x = m.timeline_x() + std.f64.floor(m.x_of(beat))
+        block(mut v, x, LANES_Y, 2.0, VIDEO_STRIP_H, rgb(OUTLINE))
+        block(mut v, x, LANES_Y, 1.0, VIDEO_STRIP_H, rgb(WHITE))
+    }
+    let at = m.x_of(session.seconds_to_beats(m.picture_time(), m.bpm()))
+    if at >= 0.0 && at < w { block(mut v, m.timeline_x() + std.f64.floor(at), LANES_Y, 2.0, VIDEO_STRIP_H, rgb(SIGNAL)) }
+}
+
+/// Frame clock and tools beside the pictures.
+pub fn draw_video_head(mut v: ui.View<Msg>, m: Model) {
+    if m.strip_h() == 0.0 { return }
+    let bg = fill(mut v, PANEL)
+    v.col("film", ui.Box { h: px(VIDEO_STRIP_H), align: .Center, style: bg }) { mut v =>
+        v.row("time", ui.Box { w: .Hug, h: px(20.0), gap: 8.0, align: .Center }) { mut v =>
+            // The guessed width of a text would cut the last digit.
+            let style = v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_MONO), color: .Some(rgb(TEXT)) })
+            v.text_box("clock", frame_clock(m.picture_time(), m.strip.fps), .Fixed { pt: 80.0 }, .Fixed { pt: 15.0 }, style)
+            button(mut v, "fps", "${short_number(m.strip.fps, 3)} fps", .Plain, 82.0, 18.0, false, Msg.Picture { action: .Rate })
+            v.describe(0, "Change the number of video frames per second")
+        }
+        v.row("actions", ui.Box { w: .Hug, h: px(21.0), gap: 4.0, align: .Center }) { mut v =>
+            button(mut v, "mark", "Mark this moment", .Plain, 110.0, 19.0, false, Msg.Picture { action: .Mark })
+            button(mut v, "fit", "Fit tempo", .Plain, 68.0, 19.0, false, Msg.Picture { action: .Fit })
+            v.describe(0, "Fit the tempo to the two ends of the time selection")
+        }
+    }
+}
+
+/// Steps by whole frame indices to avoid accumulating rounding errors at fractional rates.
+pub fn Model.on_picture(mut m: Model, action: Picture) {
+    let .Some(film) = m.song.project().video.clone() else { m.notice = "Open a video first."; return }
+    if m.taking() || m.drag.is_some() { m.notice = stop_first("change the video"); return }
+    let fps = m.strip.fps
+    let start = session.beats_to_seconds(film.start, m.bpm())
+    let frame = std.f64.round((m.picture_time() - start) * fps)
+    match action {
+        .Rate => {
+            m.strip.fps = for x in VIDEO_RATES { if x > fps { break x } } else { 24000.0 / 1001.0 }
+        }
+        .Earlier | .Later => {
+            let step = if action is .Later { 1.0 } else { -1.0 }
+            let sec = start + std.f64.max(0.0, frame + step) / fps
+            m.jump_to(session.seconds_to_beats(sec, m.bpm()))
+        }
+        .Mark => {
+            m.marker = std.f64.clamp(session.seconds_to_beats(m.picture_time(), m.bpm()), 0.0, session.MAX_BEATS)
+            m.on_part(.Add)
+        }
+        .Fit => m.fit_pictures(film.start)
+    }
+}
+
+// Keep the video's start fixed. Fit the lead-in and the selection separately, keeping existing tempo maps safe.
+priv fn Model.fit_pictures(mut m: Model, start: f64) {
+    let .Some(r) = m.range.clone() else { m.notice = "Select the time between two pictures first."; return }
+    if m.bpm().points().len() != 1 || r.from < start || r.to <= r.from {
+        m.notice = "Choose two moments in the video in a song with one steady tempo."
+        return
+    }
+    let before = m.bpm().start()
+    let first = if r.from == start { start } else { std.f64.max(std.f64.floor(start) + 1.0, std.f64.round(r.from)) }
+    if first != std.f64.floor(first) { m.notice = "Start the video on a whole beat first."; return }
+    let beats = std.f64.max(1.0, std.f64.round(r.to - r.from))
+    let bpm = 60.0 * beats / m.bpm().between(r.from, r.to)
+    let points: Vec<session.TempoPoint> = []
+    if start > 0.0 { points.push(session.TempoPoint { beat: 0.0, bpm: before }) }
+    if first > start {
+        let lead = 60.0 * (first - start) / m.bpm().between(start, r.from)
+        points.push(session.TempoPoint { beat: start, bpm: lead })
+    }
+    points.push(session.TempoPoint { beat: first, bpm })
+    let signs = [x for x in m.bars().signatures()]
+    if first + beats > session.MAX_BEATS || !m.song.set_time(move points, move signs) {
+        m.notice = "The moments already fit or the song cannot follow that tempo."
+        return
+    }
+    m.range = .Some(Range { from: first, to: first + beats, tracks: r.tracks })
+    m.notice = "Fitted ${short_number(beats, 0)} beats at ${short_number(bpm, 3)} BPM."
+}

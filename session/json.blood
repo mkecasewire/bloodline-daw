@@ -5,6 +5,8 @@ namespace session
 priv const VERSION: u64 = 94
 /// Largest project file, in bytes.
 pub const MAX_FILE: u64 = 117440512
+// Added to the version of a song without its long settings, so that nothing opens it as if it were whole.
+priv const APART: u64 = 1000000
 // Slack for rounding when checking clip lengths, sample bounds and fades.
 priv const SLACK_S: f64 = 0.000001
 // Saved track, clip, send, device and sample ids stay below this; a saved `next_id` above it is reset on load.
@@ -64,13 +66,25 @@ pub fn Session.save(s: Session) -> str { encoded(s, s.p) }
 /// Like `save`, but with the project as it was at `begin` if a gesture is open.
 pub fn Session.save_base(s: Session) -> str { if s.base is .Some(b) { encoded(s, b) } else { s.save() } }
 
-priv fn encoded(s: Session, p: Project) -> str {
+/// Like `save` or `save_base`, but settings of plugins that are very long stay keys, which `settings` reads. Only such a song
+/// is different, and `load` refuses it.
+pub fn Session.save_apart(s: Session, base: bool) -> str {
+    let p = if base && s.base is .Some(b) { b.clone() } else { s.p.clone() }
+    let project = filled(short_texts(s), p)
+    let used = Vec.filled(s.texts.len(), false)
+    mark_texts(s.texts, project, mut used)
+    written(s, p, move project, if used.contains(true) { VERSION + APART } else { VERSION })
+}
+
+priv fn encoded(s: Session, p: Project) -> str { written(s, p, move with_texts(s, p), VERSION) }
+
+priv fn written(s: Session, p: Project, move project: Project, version: u64) -> str {
     let samples = [SavedSample {
         id: x.id, name: x.name.clone(), channels: x.channels, frames: x.frames, rate: x.rate, bpm: x.bpm, beats: x.beats.clone()
         peaks: std.enc.base64_str(x.levels[0], .Standard)
     } for x in s.samples if x.complete()]
     let renders = [x.clone() for x in s.stretches if x.frames > 0 && (!s.practising() || x.id < s.practice_from)]
-    std.json.encode(Saved { version: VERSION, notes: save_lists(s, p), renders, project: with_texts(s, p), samples, notepad: s.notepad.clone(), imported: s.imported.clone() })
+    std.json.encode(Saved { version, notes: save_lists(s, p), renders, project, samples, notepad: s.notepad.clone(), imported: s.imported.clone() })
 }
 
 /// Replaces everything with a saved project and forgets the undo history. On failure nothing changes.

@@ -62,6 +62,9 @@ pub struct Prefs {
     /// The chosen theme, 3 for the computer's, and the size of the interface in percent.
     pub theme: u32 = 0
     pub size: u32 = 100
+    /// 0 follows the computer, 1 means less motion and 2 allows full motion.
+    pub motion: u32 = 0
+    pub calm: bool = false
     /// The chosen interface language; English is the source and fallback.
     pub lang: Language = .En
     /// Active custom theme key or share text (empty for standard themes), and any readability note.
@@ -203,6 +206,14 @@ priv fn appearance_page(mut v: ui.View<Msg>, p: Prefs) {
             let on = p.size == SIZES[i]
             button(mut v, "size", "${SIZES[i]}%", if on { .On } else { .Plain }, 45.0, 24.0, true, Msg.UseSize { percent: SIZES[i] })
             v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, size_label)
+        } }
+    } }
+    placed(mut v, "motion", TEXT_X, H + 64.0 + extra - 38.0) { mut v => group(mut v, "box") { mut v =>
+        let names = ["prefs.motion.auto", "prefs.motion.less", "prefs.motion.full"]
+        for i in 0..names.len() { v.col_ix(i, ui.Box { w: .Hug, h: .Hug }) { mut v =>
+            let on = p.motion == i.to_u32()
+            button(mut v, "motion", tr(lang, names[i]), if on { .On } else { .Plain }, 94.0, 24.0, true, Msg.UseMotion { motion: i.to_u32() })
+            v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, tr(lang, "prefs.motion.description"))
         } }
     } }
     placed(mut v, "languages", TEXT_X, 290.0) { mut v =>
