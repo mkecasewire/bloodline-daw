@@ -33,6 +33,6 @@ test "a Guitar Pro file becomes tracks with instruments, drums, named parts and 
 
 test "a Guitar Pro file that cannot be read changes nothing and says why" {
     let r = Rig.empty()
-    assert !r.m.import_guitarpro("old", std.bytes.of_str("BCFZ and then whatever else is in a .gpx file"), -1.0, -1.0)
-    assert r.m.notice.starts_with("old was not imported. The file is damaged") && r.m.song.project().tracks.is_empty()
+    assert !r.m.import_guitarpro("old", std.bytes.of_str("BCFS and then whatever else is in a .gpx file"), -1.0, -1.0)
+    assert r.m.notice.starts_with("old was not imported. There is no song in this file.") && r.m.song.project().tracks.is_empty()
 }
