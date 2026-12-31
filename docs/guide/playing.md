@@ -388,6 +388,8 @@ the time with film recorders, light desks and multitrack machines. Only one of t
 - If frames are missing for a second, the song goes on. After that it stops, and a line says why.
 - A loop is off while the song follows, with timecode and with MIDI clock, and comes back afterwards. Click the loop button to go round it
   all the same; that counts until the song follows anew.
+- If you unplug the device that the song follows, the song stops and the page says so. Chosen devices stay in the list as **not connected**
+  and work again when they are back.
 - With **Ruler: Time** in the command search (**Ctrl+K**), the ruler shows timecode instead of minutes and seconds.
 
 The time counts seconds, so changes of tempo do not matter to it. Try it with your machine before you rely on it.

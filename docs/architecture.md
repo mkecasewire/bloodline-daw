@@ -3766,6 +3766,8 @@ values of a track again, and 321 asks for a text file with names of programs, wh
 `web/midi-sync.js` sends the clock and follows one, `web/timecode.js` does so for timecode, and `web/sync-panel.js` connects them. Some browsers,
 Chromium among them, cannot take back what was sent ahead (`MIDIOutput.clear`). There the clock goes out only 40 ms further ahead than the page
 lately took between two updates, at most 100 ms, and whatever changes comes behind the last message that is on its way.
+The reports of the engine and the clock of the sound move in steps, so the sender takes in differences of up to 60 ms slowly and calls only a larger
+one a jump. Links to devices are made anew only when a chosen one comes or goes; one that is away stays in the lists that `app_sync` gets.
 
 While `app_sync` says `leads`, `Session.set_led` leaves the loop out of the plan and of all that asks `Session.loops`. The project keeps it, so neither
 undo nor the saved song hears of it. A person who sets or switches the loop has it until the song is led anew.

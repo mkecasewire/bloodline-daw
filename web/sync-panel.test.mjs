@@ -426,6 +426,81 @@ test('sending the clock to an output without clear works in the panel', async ()
   assert.ok(out.messages.some(({ data }) => data[0] === 0xf8))
 })
 
+test('plugging in another device disturbs neither what the song follows nor what it leads', async () => {
+  const { panel, audio, access, inp, out, reports } = await followed({ on: true, input: 'in-1', outputs: [{ id: 'out-1', offset: 0 }] })
+  const send = (at, ...data) => {
+    audio.time(at)
+    inp.onmidimessage({ data, timeStamp: at })
+    panel.tick()
+  }
+  send(0, 0xfa)
+  for (let i = 0; i < 40; i++) send(10 + i * 20, 0xf8)
+  const stops = () => out.messages.filter(({ data }) => data[0] === 0xfc).length
+  const before = stops()
+  const other = createFakePort('in-2', 'Keyboard', audio.now)
+  access.inputs.set(other.id, other)
+  access.onstatechange()
+  assert.equal(reports.at(-1).inputs.length, 2)
+  assert.deepEqual([reports.at(-1).leads, stops()], [true, before])
+  send(820, 0xf8)
+  send(830, 0xfc)
+  assert.equal(audio.isPlaying(), false)
+})
+
+test('a new offset for an output does not make the song forget that it follows', async () => {
+  const { panel, audio, inp, state } = await followed({ on: true, input: 'in-1', outputs: [{ id: 'out-1', offset: 0 }] })
+  inp.onmidimessage({ data: [0xfa], timeStamp: 0 })
+  inp.onmidimessage({ data: [0xf8], timeStamp: 1 })
+  state.config = { ...state.config, outputs: [{ id: 'out-1', offset: 5 }] }
+  panel.applyConfig()
+  inp.onmidimessage({ data: [0xfc], timeStamp: 10 })
+  assert.equal(audio.isPlaying(), false)
+})
+
+test('unplugging the device that leads stops the song and says so', async () => {
+  const { panel, audio, access, inp, reports } = await followed({ on: true, input: 'in-1', outputs: [] })
+  inp.onmidimessage({ data: [0xfa], timeStamp: 0 })
+  inp.onmidimessage({ data: [0xf8], timeStamp: 1 })
+  assert.equal(audio.isPlaying(), true)
+  inp.state = 'disconnected'
+  access.onstatechange()
+  assert.equal(audio.isPlaying(), false)
+  assert.deepEqual([reports.at(-1).leads, reports.at(-1).problem], [false, 'Recorder was unplugged, so the song stopped.'])
+  // Back again, it leads as before.
+  inp.state = 'connected'
+  access.onstatechange()
+  inp.onmidimessage({ data: [0xfa], timeStamp: 100 })
+  inp.onmidimessage({ data: [0xf8], timeStamp: 101 })
+  panel.tick()
+  assert.deepEqual([audio.isPlaying(), reports.at(-1).leads], [true, true])
+})
+
+test('devices that are unplugged while something else is changed are not forgotten', async () => {
+  const { panel, audio, access, inp, out, reports, state } = await followed({ on: true, input: 'in-1', outputs: [{ id: 'out-1', offset: 7 }] })
+  const other = createFakePort('out-2', 'Synth', audio.now)
+  access.outputs.set(other.id, other)
+  out.send = () => { throw Error('InvalidStateError') }
+  inp.state = out.state = 'disconnected'
+  access.onstatechange()
+  const { inputs, outputs } = reports.at(-1)
+  assert.deepEqual(inputs, [{ id: 'in-1', name: 'Recorder (not connected)', on: true, offset: 0 }])
+  // What the app answers with is what is on in its lists.
+  outputs.find(({ id }) => id === 'out-2').on = true
+  const chosen = outputs.filter((port) => port.on).map(({ id, offset }) => ({ id, offset }))
+  state.config = { ...state.config, input: inputs.find((port) => port.on).id, outputs: chosen }
+  panel.applyConfig()
+  inp.state = out.state = 'connected'
+  access.onstatechange()
+  assert.deepEqual(reports.at(-1).inputs.map(({ name, on }) => [name, on]), [['Recorder', true]])
+  assert.deepEqual(reports.at(-1).outputs.map(({ id, on, offset }) => [id, on, offset]), [['out-1', true, 7], ['out-2', true, 0]])
+  // Switched off while it is away, it stays off.
+  inp.state = 'disconnected'
+  access.onstatechange()
+  state.config = { ...state.config, input: '' }
+  panel.applyConfig()
+  assert.deepEqual(reports.at(-1).inputs, [])
+})
+
 test('web/main.js imports createSyncPanel and wires resume, dispose, and effects 95-97', async () => {
   const { readFileSync } = await import('node:fs')
   const source = readFileSync(new URL('./main.js', import.meta.url), 'utf8')
