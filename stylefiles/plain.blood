@@ -1,0 +1,99 @@
+/// Bloodline's plain-text playing style format.
+///
+/// Format: one style per line, comments start with `#`. In a name, `%7C` stands for `|`, `%23` for a `#` at its beginning, `%0A` and `%0D`
+/// for the end of a line, and `%25` for the `%` of one of these.
+/// `Name | key 24 100 | hold 25 100 | cc 32 1 | program 5 | channel 2`
+namespace stylefiles
+
+/// The first line of the lists that are written here, by which `read_any` knows them whatever their names contain.
+priv const PLAIN_HEAD: str = "# Bloodline playing styles"
+
+priv fn plain_name(name: str) -> str {
+    let out = name.replace("%", "%25").replace("|", "%7C").replace("\n", "%0A").replace("\r", "%0D")
+    if out.starts_with("#") { "%23${out[1..]}" } else { out }
+}
+
+priv fn name_of_plain(text: str) -> str {
+    clean_name(text.trim().replace("%7C", "|").replace("%0A", "\n").replace("%0D", "\r").replace("%23", "#").replace("%25", "%"))
+}
+
+/// Reads a plain-text style list.
+pub fn read_plain(text: str) -> Result<Loaded, Error> {
+    if text.len() > MAX_BYTES { return .Err(.Limit) }
+    let loaded = Loaded {}
+    for raw_line in text.split("\n") {
+        let line = raw_line.trim()
+        if line.is_empty() || line.starts_with("#") { continue }
+        let parts = line.split("|")
+        let name = name_of_plain(parts[0])
+        if name.is_empty() { continue }
+        if loaded.styles.len() >= MAX_STYLES {
+            add_left_out(mut loaded.left_out, "extra style beyond 64")
+            break
+        }
+        let style = Style { name }
+        for i in 1..parts.len() {
+            let token_line = parts[i].trim()
+            if token_line.is_empty() { continue }
+            let fields: Vec<str> = [f.clone() for f in token_line.split(" ") if !f.trim().is_empty()]
+            if fields.is_empty() { continue }
+            let verb = std.text.lower(fields[0])
+            match verb {
+                "key" | "hold" => {
+                    if fields.len() >= 2 && parse_u7(fields[1]) is .Some(pitch) {
+                        let velocity: u8 = if fields.len() >= 3 { parse_u7(fields[2]) ?? 100 } else { 100 }
+                        push_send(mut style, .Key { pitch, velocity, hold: verb == "hold" }, mut loaded.left_out)
+                    } else {
+                        add_left_out(mut loaded.left_out, verb)
+                    }
+                }
+                "cc" | "control" => {
+                    if fields.len() >= 3 && parse_u7(fields[1]) is .Some(number) && parse_u7(fields[2]) is .Some(value) {
+                        push_send(mut style, .Control { number, value }, mut loaded.left_out)
+                    } else {
+                        add_left_out(mut loaded.left_out, verb)
+                    }
+                }
+                "program" | "pc" => {
+                    if fields.len() >= 2 && parse_u7(fields[1]) is .Some(number) {
+                        push_send(mut style, .Program { number }, mut loaded.left_out)
+                    } else {
+                        add_left_out(mut loaded.left_out, verb)
+                    }
+                }
+                "channel" | "ch" => {
+                    if fields.len() >= 2 && parse_ch(fields[1]) is .Some(channel) {
+                        push_send(mut style, .Channel { channel }, mut loaded.left_out)
+                    } else {
+                        add_left_out(mut loaded.left_out, verb)
+                    }
+                }
+                _ => add_left_out(mut loaded.left_out, verb)
+            }
+        }
+        loaded.styles.push(move style)
+    }
+    if loaded.styles.is_empty() { return .Err(.Empty) }
+    .Ok(loaded)
+}
+
+/// Writes styles in Bloodline's plain-text format.
+pub fn write_plain(styles: [Style]) -> str {
+    let lines: Vec<str> = []
+    for s in styles {
+        let parts: Vec<str> = [plain_name(clean_name(s.name))]
+        for send in s.sends {
+            match send {
+                .Key { pitch, velocity, hold } => {
+                    let verb = if hold { "hold" } else { "key" }
+                    parts.push("$verb $pitch $velocity")
+                }
+                .Control { number, value } => parts.push("cc $number $value")
+                .Program { number } => parts.push("program $number")
+                .Channel { channel } => parts.push("channel $channel")
+            }
+        }
+        lines.push(std.text.join(parts, " | "))
+    }
+    if lines.is_empty() { "" } else { "$PLAIN_HEAD\n${std.text.join(lines, "\n")}\n" }
+}
