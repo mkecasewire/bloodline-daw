@@ -1,0 +1,107 @@
+/// Cuts clips in many places and puts many clips in place, each with one choice: the two small menus "Split at every…" and
+/// "Place clips…", and the same as commands.
+namespace app;
+
+/// Where clips are cut.
+@derive(Copy, Eq)
+pub enum Cuts { Beats, Bars { count: u32 }, Parts, Others }
+
+/// How chosen clips are put in place.
+@derive(Copy, Eq)
+pub enum Placing { Close { gap: session.Gap }, Spread, Swap, Fill, NextBar }
+
+/// What the two menus and their commands do.
+@derive(Copy)
+pub enum LayoutMsg {
+    Cut { at: Cuts }
+    Place { how: Placing }
+}
+
+/// The first of two stretches of time that are to change places. It counts only until the song changes.
+pub struct SwapFrom { range: Range, steps: (u64, u64) }
+
+priv const LAYOUT_W: f64 = 250.0
+
+/// Does what a line of the menus says, as one undo step, or says why it cannot.
+pub fn Model.on_layout(mut m: Model, msg: LayoutMsg) {
+    m.menu = .None
+    match msg {
+        .Cut { at } => m.cut_clips(at)
+        .Place { how } => m.place_clips(how)
+    }
+}
+
+priv fn Model.cut_clips(mut m: Model, at: Cuts) {
+    let p = m.song.project()
+    let ids: Vec<u32> = if m.range is .Some(r) { [c.id for c in p.clips if r.tracks.contains(c.track) && c.start < r.to && c.end(p.bpm) > r.from] } else { m.picked.clone() }
+    let from = session.MAX_BEATS
+    let to = 0.0f64
+    let starts: Vec<f64> = []
+    for id in ids { if m.song.clip(id) is .Some(c) {
+        from = std.f64.min(from, c.start)
+        to = std.f64.max(to, c.end(p.bpm))
+        starts.push(c.start)
+    } }
+    if m.range is .Some(r) { from = r.from; to = r.to }
+    let beats: Vec<f64> = if ids.is_empty() { [] } else { match at {
+        .Beats => p.beats_per_bar.counts(from, to)
+        .Bars { count } => p.beats_per_bar.every(count, from, to)
+        .Parts => [x.beat for x in p.markers]
+        .Others => starts
+    } }
+    beats.retain { b => b >= from && b <= to }
+    let made = m.song.split_at(ids, beats)
+    if made.is_empty() {
+        m.notice = match at {
+            .Parts => "No named part begins inside these clips. Double-click the ruler to name one."
+            .Others => "None of the chosen clips begins inside another. Select clips on several tracks."
+            _ => "There is nothing to cut there. Choose shorter pieces, or select longer clips."
+        }
+        return
+    }
+    if m.range.is_none() { m.picked = made }
+}
+
+priv fn Model.place_clips(mut m: Model, how: Placing) {
+    let done = match how {
+        .Close { gap } => (m.song.close_up(m.picked, gap), "These clips already lie one after another.")
+        .Spread => (m.song.spread_clips(m.picked), "Select three or more clips with room between the first and the last.")
+        .NextBar => (m.song.to_next_bar(m.picked), "There is no room for these clips one bar later.")
+        .Swap => return m.swap_places()
+        .Fill => {
+            let .Some(r) = m.range else { return }
+            (!m.song.fill_range(r.tracks, r.from, r.to).is_empty(), "There is no clip before the selected time that could be repeated.")
+        }
+    }
+    if !done.0 { m.notice = done.1 }
+}
+
+// Two clips at once, or two stretches of time, one after the other.
+priv fn Model.swap_places(mut m: Model) {
+    let .Some(r) = m.range.clone() else {
+        if m.picked.len() != 2 || !m.song.swap_clips(m.picked[0], m.picked[1]) { m.notice = "Select two clips, or select time on the tracks." }
+        return
+    }
+    let steps = m.song.step_counts()
+    if m.swap_from is .Some(first) && first.steps == steps {
+        let (a, long) = (first.range.from, first.range.to - first.range.from)
+        if a != r.from && m.song.swap_ranges(first.range.tracks.clone(), a, r.from, long) {
+            m.range = .Some(Range { from: r.from, to: r.from + long, tracks: first.range.tracks.clone() })
+            m.swap_from = .None
+            return
+        }
+        m.notice = "These two places overlap or are empty. Now select a place further away and choose Swap again."
+    } else { m.notice = "Now select where the other stretch begins and choose Swap again. It gets the same length." }
+    m.swap_from = .Some(SwapFrom { range: r, steps })
+}
+
+/// Draws "Split at every…" or "Place clips…". Every line does the same as the command with its name.
+pub fn draw_clip_layout(mut v: ui.View<Msg>, m: Model, cut: bool, x: f64, y: f64) {
+    let lines = [c.clone() for c in layout_commands() if if cut { c.msg is .Layout { msg: .Cut { .. } } } else { c.msg is .Layout { msg: .Place { .. } } }]
+    panel(mut v, m, x, y, LAYOUT_W, lines.len().to_f64() * ITEM_H) { mut v =>
+        for i in 0..lines.len() { v.col_ix(i, ui.Box {}) { mut v =>
+            let c: view Command = lines[i]
+            draw_entry(mut v, m, Entry { group: "", label: c.name.clone(), keys: m.keys_of(c), why: missing_on(m, c.needs, 0), on: false, msg: c.msg.clone() }, LAYOUT_W)
+        } }
+    }
+}

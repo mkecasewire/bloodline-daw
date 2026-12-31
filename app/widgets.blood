@@ -219,14 +219,14 @@ pub fn group(mut v: ui.View<Msg>, key: str, body: |mut ui.View<Msg>| -> ()) {
 }
 
 // Whether a slider goes from 0 to 100 %.
-priv fn is_share(knob: Knob) -> bool { knob is .Macro { .. } | .Way { .. } }
+priv fn is_share(knob: Knob) -> bool { knob is .Macro { .. } | .Way { .. } | .Crossfader }
 
 /// Where a value lies on a slider, from 0 to 1.
 pub fn slider_at(knob: Knob, value: f64) -> f64 { if is_share(knob) { value } else if knob is .Pan { .. } { (value + 1.0) / 2.0 } else { std.f64.min(1.0, level_at(value)) } }
 
 /// What a slider says for a value.
 pub fn knob_text(knob: Knob, value: f64) -> str {
-    if knob is .Pan { .. } { pan_text(value) } else if is_share(knob) { "${short_number(value * 100.0, 0)} %" } else { gain_text(value) }
+    if knob is .Crossfader { fade_text(value) } else if knob is .Pan { .. } { pan_text(value) } else if is_share(knob) { "${short_number(value * 100.0, 0)} %" } else { gain_text(value) }
 }
 
 /// A slider with its value written above it. Dragging, double-clicking and the arrow keys change it.
@@ -323,6 +323,7 @@ pub fn pointer(m: Model, e: ui.InputEvent, area: Area) -> ui.Reply<Msg> {
                 .Detail => m.grab_detail(t.x, t.y)
                 .File { sample } => .File { sample }
                 .Builtin { index } => .Builtin { index }
+                .ChordPad { index } => .ChordPad { index }
                 .Head { id } => m.grab_head(id, t.y)
                 .Fold { id } => .Fold { id }
                 .Knob { knob } => .Knob { knob }

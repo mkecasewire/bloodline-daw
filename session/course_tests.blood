@@ -1,0 +1,157 @@
+/// Clips that follow the tempo through slides and jumps.
+namespace session
+
+// A sample of 20 s and clip 4 over beats 2 to 18 of track 1, whose audio runs at 120 bpm and which slides from 80 to 160 bpm and back.
+priv fn sliding_song() -> Session {
+    let s = fixture()
+    let sample = add_sample(mut s, 20 * 8000)
+    s.set_bpm(120.0)
+    assert s.add_clip(1, sample, 2.0) == .Some(4) && s.set_clip_tempo(4, 120.0) && s.trim_end(4, 18.0)
+    assert s.set_tempo(0.0, 80.0, false) && s.set_tempo(4.0, 80.0, false) && s.set_tempo(10.0, 160.0, true) && s.set_tempo(16.0, 80.0, true)
+    s
+}
+
+// The clip rows of the plan: sample, start, offset, length, fades and speed.
+priv fn table(s: Session) -> Vec<[f64; 7]> {
+    let w = read_words(s, 0.0)
+    let at = 20 + 6 * w[8].to_u64()
+    [[w[at + 9 * i + 1], w[at + 9 * i + 2], w[at + 9 * i + 3], w[at + 9 * i + 4], w[at + 9 * i + 6], w[at + 9 * i + 7], w[at + 9 * i + 8]] for i in 0..w[15].to_u64()]
+}
+
+priv fn same(a: f64, b: f64) -> bool { (a - b).abs() < 0.0001 }
+
+// Where in the recording a second of the song is, by the map of its stretched audio.
+priv fn through(map: [f64], at: f64) -> f64 {
+    let i: u64 = 1
+    while 2 * i + 2 < map.len && map[2 * i + 1] < at { i += 1 }
+    map[2 * i - 2] + (at - map[2 * i - 1]) * (map[2 * i] - map[2 * i - 2]) / (map[2 * i + 1] - map[2 * i - 1])
+}
+
+// Makes everything that is missing, as long as its map says.
+priv fn make(mut s: Session) -> u64 {
+    let n: u64 = 0
+    loop {
+        let list = s.next_stretches(0.0, 1).list
+        if list.is_empty() { break n }
+        let x = list[0].what.clone()
+        let seconds = if s.sample(x.sample) is .Some(y) { y.seconds() } else { 0.0 }
+        let map = x.map(seconds)
+        let long = if map.is_empty() { (if x.dur > 0.0 { x.dur } else { seconds }) / x.speed } else { map[map.len() - 1] }
+        assert s.end_stretch(x.id, (long * 8000.0 + 0.5).to_u64())
+        n += 1
+    }
+}
+
+test "a clip plays through a slide in one piece, with every beat in its place" {
+    let s = sliding_song()
+    let bpm = s.project().bpm.clone()
+    let x = s.missing_stretches(0.0)[0].clone()
+    assert s.missing_stretches(0.0).len() == 1 && x.course.is_some() && x.dur == 0.0
+    let map = x.map(20.0)
+    assert map[0] == 0.0 && map[1] == 0.0 && map[map.len() - 2] == 20.0
+    // Until it is made, pieces of the recording keep the time. They meet in a blend.
+    let pieces = table(s)
+    assert pieces.len() > 5 && pieces.view_of().all({ r => r[0] == 2.0 })
+    for i in 1..pieces.len() { assert same(pieces[i - 1][1] + pieces[i - 1][3] - pieces[i][1], PIECE_BLEND_S) && same(pieces[i][4], PIECE_BLEND_S) }
+    for beat in 2..18u64 {
+        let at = beats_to_seconds(beat.to_f64(), bpm) + 0.0001
+        for r in pieces { if at >= r[1] && at < r[1] + r[3] { assert ((r[2] + (at - r[1]) * r[6]) - (beat - 2).to_f64() * 0.5).abs() < 0.003 } }
+    }
+    assert make(mut s) == 1
+    let rows = table(s)
+    assert rows.len() == 1 && rows[0][6] == 1.0 && same(rows[0][1], 1.5) && same(rows[0][3], bpm.between(2.0, 18.0))
+    // The offset is where the clip begins in the stretched audio.
+    for beat in 2..18u64 { assert same(through(map, rows[0][2] + beats_to_seconds(beat.to_f64(), bpm) - 1.5), (beat - 2).to_f64() * 0.5) }
+}
+
+test "trims, splits and moves away from the slide use the audio that is there" {
+    let s = sliding_song()
+    s.set_fade_in(4, 1.0)
+    assert make(mut s) == 1
+    let bpm = s.project().bpm.clone()
+    // One part slides, one lies where the tempo is steady again.
+    let right = s.split(4, 9.0) ?? 0
+    let last = s.split(right, 16.5) ?? 0
+    assert right != 0 && last != 0 && s.missing_stretches(0.0).is_empty()
+    let rows = table(s)
+    assert rows.len() == 3 && rows.view_of().all({ r => r[6] == 1.0 && r[0] == rows[0][0] })
+    for i in 1..3u64 { assert same(rows[i][1], rows[i - 1][1] + rows[i - 1][3]) && same(rows[i][2], rows[i - 1][2] + rows[i - 1][3]) }
+    assert same(rows[0][4], bpm.between(2.0, 4.0)) && s.join_clips(4, right) == .Some(4) && table(s).len() == 2
+    assert s.trim_start(4, 5.0) && s.trim_end(4, 12.0) && s.missing_stretches(0.0).is_empty()
+    // Elsewhere the tempo goes another way.
+    assert s.move_clips([4], 1.0, 0) && s.missing_stretches(0.0).len() == 1 && s.undo() && s.missing_stretches(0.0).is_empty()
+    // A change that does not touch the clip leaves its audio.
+    assert s.set_tempo(1.0, 100.0, false) && s.missing_stretches(0.0).is_empty()
+}
+
+test "a level line and crossfades keep to the beats of a slide" {
+    let s = sliding_song()
+    let bpm = s.project().bpm.clone()
+    assert s.add_level_point(4, 2.0, 1.0).is_some() && s.add_level_point(4, 4.0, 0.25).is_some()
+    for ready in [false, true] {
+        if ready { assert make(mut s) == 1 }
+        let w = read_words(s, 0.0)
+        // The points of the lines stand last here.
+        let points = w[18].to_u64()
+        let at = w.len() - 2 * points - changes_of(s.project()).len()
+        let (time, level) = (beats_to_seconds(10.0, bpm), 0.25f64)
+        assert [i for i in 0..points].any({ i => same(w[at + 2 * i], time) && same(w[at + 2 * i + 1], level) })
+    }
+    let right = s.split(4, 9.0) ?? 0
+    assert s.crossfade(4, right, 0.2) == .Done
+    let rows = table(s)
+    assert same(rows[0][1] + rows[0][3] - rows[1][1], 0.2) && same(rows[0][2] + rows[1][1] - rows[0][1], rows[1][2]) && s.missing_stretches(0.0).is_empty()
+}
+
+test "a part of a long recording keeps its way through a file" {
+    let s = fixture()
+    let sample = add_sample(mut s, 200 * 8000)
+    s.set_bpm(100.0)
+    let c = s.add_clip(1, sample, 0.0) ?? 0
+    assert s.set_clip_tempo(c, 100.0) && s.trim_start(c, 100.0) && s.trim_end(c, 120.0) && s.set_clip_pitch(c, 2.0)
+    // Out of its reach only beyond its end.
+    assert s.set_tempo(110.0, 100.0, false) && s.set_tempo(118.0, 200.0, true) && s.set_tempo(121.0, 30.0, false) && s.set_tempo(200.0, 20.0, false)
+    let x = s.missing_stretches(0.0)[0].clone()
+    assert x.part && x.from == 56.0 && x.dur == 24.0
+    let map = x.map(200.0)
+    assert map[map.len() - 2] == 24.0 && make(mut s) == 1
+    let bpm = s.project().bpm.clone()
+    let row = table(s)[0]
+    for beat in 100..121u64 { assert same(x.from + through(map, row[2] + beats_to_seconds(beat.to_f64(), bpm) - row[1]), beat.to_f64() * 0.6) }
+    let copy = Session.new()
+    copy.load(std.bytes.of_str(s.save()))?
+    assert copy.project() == s.project() && copy.stretches() == s.stretches() && copy.missing_stretches(0.0).is_empty() && read_words(copy, 0.0)[14..] == read_words(s, 0.0)[14..]
+    for (old, new) in [("\"course\":[{\"beat\":0.0", "\"course\":[{\"beat\":1.0"), ("\"course\":[{", "\"course\":[{\"beat\":0.0,\"bpm\":9999.0},{")] {
+        let bad = s.save().replace(old, new)
+        assert bad != s.save()
+        let other = Session.new()
+        let refused = false
+        other.load(std.bytes.of_str(bad)) catch { LoadError { .. } => { refused = true } }
+        assert refused
+    }
+}
+
+test "a slide beyond the speeds of a clip is refused, and one that ends far away is not" {
+    let s = fixture()
+    let sample = add_sample(mut s, 8 * 8000)
+    s.set_bpm(100.0)
+    let c = s.add_clip(1, sample, 0.0) ?? 0
+    assert s.set_clip_tempo(c, 60.0) && s.trim_end(c, 4.0) && !s.set_tempo(2.0, 250.0, true) && s.set_tempo(8.0, 300.0, true)
+    let x = s.missing_stretches(0.0)[0].clone()
+    let map = x.map(8.0)
+    for i in 1..map.len() / 2 {
+        let speed = (map[2 * i] - map[2 * i - 2]) / (map[2 * i + 1] - map[2 * i - 1])
+        assert speed > 0.2499 && speed < 4.0001
+    }
+    let bpm = s.project().bpm.clone()
+    for beat in 1..5u64 { assert (through(map, beats_to_seconds(beat.to_f64(), bpm)) - beat.to_f64()).abs() < 0.0005 }
+}
+
+test "a fade in the plan gives back its seconds and its curve, also between the pieces of a clip" {
+    for curve in [Curve.Round, .Straight, .Quick] {
+        let (seconds, same) = fade_of(fade_word(0.5, curve))
+        assert (seconds - 0.5).abs() < 0.000001 && same == curve
+        assert (faded_to(0.25, fade_word(0.5, curve)) - curve.level(0.5)).abs() < 0.000001 && faded_to(0.5, fade_word(0.5, curve)) == 1.0
+    }
+    assert faded_to(0.0, fade_word(0.0, .Quick)) == 1.0
+}
