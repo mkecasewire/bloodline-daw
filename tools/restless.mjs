@@ -7,7 +7,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join, relative, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { Random } from './fuzz/damage.mjs'
-import { describe, Fault, hands } from './restless/hands.mjs'
+import { describe, Fault, hands, withCompanion } from './restless/hands.mjs'
 import { shorten } from './restless/shorten.mjs'
 import { Whims } from './restless/whims.mjs'
 import { serve } from './serve.mjs'
@@ -30,7 +30,7 @@ const { values, positionals } = parseArgs({
   },
 })
 
-const server = serve(values.folder)
+const server = withCompanion(serve(values.folder))
 server.listen(0, '127.0.0.1')
 await once(server, 'listening')
 const address = `http://127.0.0.1:${server.address().port}/`

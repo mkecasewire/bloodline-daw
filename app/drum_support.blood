@@ -369,7 +369,7 @@ priv fn apply_support(mut m: Model) {
         return
     }
     if used is .Some(.Listed { index }) { m.sound_used(index) }
-    m.heights.remove(track)
+    m.row_added(track)
     m.range = .None
     m.track = .Some(track)
     m.on_track = false

@@ -9,7 +9,7 @@ is open without putting anything in your song.
 
 ![In the project menu, choose Play and write, then Ideas at the top of the list.](ideas-menu.png)
 
-1. Choose a **Style**. The second column includes a short samba pulse, swung and broken beats, Highlife and seven beats to a bar. Watch for the time signature beside the name. Choose a key and a scale, such as C and Minor.
+1. Choose a **Style**. The list has rock, folk, jazz, afrobeat, ballads and dance beats in 5/4, 6/8, 7/8 and 12/8 too. Those in the time signature of your song at the start marker come first. In these fifty, **Calm** plays a quiet version, and each has its own fill at the end of every fourth bar. Choose a key and a scale, such as C and Minor.
 2. Pick **1**, **2**, **4**, **8** or **16** bars. Drag the slider from **Calm** towards **Busy** for more notes. Click **Normal** to return to the middle.
 3. Switch parts on or off. **Second voice** sings along with the melody. **Broken chord** plays the chord one note at a time. **Held layer** sustains it for the bar. Keep at least one part on.
 4. Click **Listen**. Song playback stops and the idea repeats at the project tempo. Click **Stop** to end the preview.

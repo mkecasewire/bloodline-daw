@@ -130,7 +130,9 @@ priv fn has_active_voice(voices: [Voice], pos: u64, n: u64) -> bool {
 }
 
 priv fn Engine.has_input_for(e: Engine, id: u64) -> bool {
-    if e.played.frames > 0 && e.played.track == id { return true }
+    for x in e.played {
+        if x.frames > 0 && x.track == id { return true }
+    }
     for x in e.inputs {
         if x.frames > 0 && x.track == id { return true }
     }
@@ -238,6 +240,9 @@ priv struct Mix {
     lags: Vec<u64> = []
     outside_of: Vec<u64> = []
     outsides: Vec<Outside> = []
+    /// The Splits with something in their branches, and how much sooner than the end of its Split a device in one has the sound.
+    forks: Vec<Fork> = []
+    ahead: Vec<u64> = []
     /// The key of each device, or `NO_UNIT`, and how long after the timeline its sound gets there.
     key_of: Vec<u64> = []
     late: Vec<u64> = []
@@ -341,10 +346,12 @@ pub struct Engine {
     priv outlets: Vec<Outlet> = []
     /// What the Meters panel shows, from the outlets after those.
     priv views: Vec<Viewed> = []
-    /// The sound of an instrument outside the engine that is played by hand.
-    priv played: Input
-    /// Effects between keys played by hand and the instrument.
+    /// The sounds of instruments outside the engine that are played by hand, on a track and its layers.
+    priv played: Vec<Input>
+    /// Effects between keys played by hand and the instrument, and those of layers, with an empty place for the ones in `hand`.
     priv hand: Hand
+    priv hands: Vec<Hand> = []
+    priv hand_at: u64 = 0
     /// Keys that strike again while they are held, and notes played by hand that begin inside a block.
     priv repeat: Repeat
     priv due: Vec<Due>
@@ -374,7 +381,7 @@ pub fn Engine.new(rate: f32) -> Option<Engine> {
         mix_l: Vec.filled(STEP, 0.0)
         mix_r: Vec.filled(STEP, 0.0)
         inputs: []
-        played: new_input()
+        played: [new_input() for _ in 0..MAX_PLAYED]
         hand: new_hand()
         repeat: new_repeat()
         due: Vec.with_capacity<Due>(MAX_DUE)
@@ -762,6 +769,7 @@ pub fn Engine.count_in(mut e: Engine, at: f64, beats: f64) -> u32 {
 pub fn Engine.stop(mut e: Engine) {
     // Also while nothing plays, when the effects see no difference.
     for x in mut e.hand.chain { x.let_go() }
+    for h in mut e.hands { for x in mut h.chain { x.let_go() } }
     let stopping = if e.jump is .Some(j) { !j.play } else { e.tailing && e.count_left == 0 }
     if stopping {
         e.fade = ramp_at(e.fade.now)
@@ -976,7 +984,7 @@ pub fn Engine.render(mut e: Engine, mut left: [f32], mut right: [f32]) -> u64 {
         take = std.num.min(take, until - done)
         if e.live() {
             for x in mut e.inputs { x.at = done }
-            e.played.at = done
+            for x in mut e.played { x.at = done }
             e.render_run(mut left[done..done + take], mut right[done..done + take])
             if !e.watch.is_empty() { settle_watch(mut e.watch[0], take) }
             e.pass_outlets(done, take)
@@ -1032,7 +1040,7 @@ pub fn Engine.render(mut e: Engine, mut left: [f32], mut right: [f32]) -> u64 {
     }
     if !e.watch.is_empty() && !e.live() { rest_watch(mut e.watch[0]) }
     for x in mut e.inputs { x.frames = 0 }
-    e.played.frames = 0
+    for x in mut e.played { x.frames = 0 }
     if sounding || e.live() { e.feed_views(n) }
     if !e.live() { e.rest_outlets() }
     for o in mut e.current.outsides { o.frames = 0 }
@@ -1164,7 +1172,7 @@ priv fn Engine.render_run(mut e: Engine, mut left: [f32], mut right: [f32]) {
         hear_track(mut e.current.plan.followers, i, false, e.mix_l[0..n], e.mix_r[0..n])
         read_keys(mut e.current.keys, e.current.key_of, e.current.strips[i].chain, n)
         let heard = run_chain(mut e.current.strips[i].chain, e.current.slots, mut e.units, mut e.watch, rest, clock, e.current.plan.paces,
-                              e.current.keys, e.current.key_of, e.current.late, mut e.mix_l[0..n], mut e.mix_r[0..n])
+                              e.current.keys, e.current.key_of, e.current.late, mut e.current.forks, mut e.mix_l[0..n], mut e.mix_r[0..n])
         feed_keys(mut e.current.keys, i, true, e.mix_l[0..n], e.mix_r[0..n])
         hear_track(mut e.current.plan.followers, i, true, e.mix_l[0..n], e.mix_r[0..n])
         if !heard && !e.current.strips[i].line.is_used() {
@@ -1201,7 +1209,7 @@ priv fn Engine.render_run(mut e: Engine, mut left: [f32], mut right: [f32]) {
     }
     read_keys(mut e.current.keys, e.current.key_of, e.current.main, n)
     let _ = run_chain(mut e.current.main, e.current.slots, mut e.units, mut e.watch, rest, clock, e.current.plan.paces,
-                      e.current.keys, e.current.key_of, e.current.late,
+                      e.current.keys, e.current.key_of, e.current.late, mut e.current.forks,
                       mut e.current.buses[0].left[0..n], mut e.current.buses[0].right[0..n])
     if !e.outlets.is_empty() {
         let bus = e.current.buses[0]

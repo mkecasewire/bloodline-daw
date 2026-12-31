@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { describe } from './hands.mjs'
 import { Whims } from './whims.mjs'
 
 test('the robot asks for each device by its real command', () => {
@@ -29,4 +30,20 @@ test('half of the runs begin with a song that is there already', () => {
   const opening = (which) => new Whims({ chance: () => true, pick: (list) => list[which < 0 ? list.length - 1 : 0] }).opening()
   assert.match(opening(0)[0].file, /^tools\/old_songs\/\d+\.bloodline$/)
   assert.equal(opening(-1)[0].file, 'Harbour Project')
+})
+
+test('after a command that opens a panel, the next steps stay with its controls', () => {
+  const kinds = []
+  const robot = new Whims({ below: (n) => (kinds.push(n), 0), chance: () => false, pick: (list) => list[0] })
+  robot.panel({ do: 'find', name: 'Try a variant…' })
+  for (let i = 0; i < 5; i++) robot.next({ controls: [{ name: 'Close' }] })
+  assert.deepEqual(kinds.filter((n) => n <= 100), [52, 52, 52, 52, 100])
+})
+
+test('every routine is made of steps that the robot can describe', () => {
+  for (let i = 0; i < 7; i++) {
+    const steps = new Whims({ below: () => 0, chance: () => true, pick: (list) => list[i % list.length] }).routine()
+    assert.ok(steps.length > 0)
+    for (const step of steps) assert.equal(typeof describe(step), 'string', JSON.stringify(step))
+  }
 })
