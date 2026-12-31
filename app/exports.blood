@@ -121,9 +121,9 @@ pub fn app_import_tempo(handle: u64, id: u32, bpm: f64) -> bool {
 priv const STRETCHES: u64 = 12
 
 /// Writes the stretched audio to make, up to twelve and the most urgent first, and then what the host has begun and is still
-/// needed. Twelve numbers each: its id, the sample, the speed, the semitones, the beginning and the length of a window in seconds
+/// needed. Thirteen numbers each: its id, the sample, the speed, the semitones, the beginning and the length of a window in seconds
 /// (length 0 means the whole sample), 1 if that window is a part and not a loop, where in the sample it is needed first, the seconds until then, 1 if other
-/// audio of this pitch plays meanwhile, and how many clips that are heard and clips on silent tracks wait. Returns how many
+/// audio of this pitch plays meanwhile, and how many clips that are heard and clips on silent tracks wait, then the stretch mode. Returns how many
 /// numbers that are.
 @export("app_stretch_next")
 pub fn app_stretch_next(handle: u64, mut out: [f64]) -> u32 {
@@ -136,7 +136,7 @@ pub fn app_stretch_next(handle: u64, mut out: [f64]) -> u32 {
     let words: Vec<f64> = []
     for w in work.list {
         let x = w.what
-        for v in [x.id.to_f64(), x.sample.to_f64(), x.speed, x.pitch, x.from, x.dur, if x.part { 1.0 } else { 0.0 }, w.at, w.wait, if w.covered { 1.0 } else { 0.0 }, work.heard.to_f64(), work.silent.to_f64()] { words.push(v) }
+        for v in [x.id.to_f64(), x.sample.to_f64(), x.speed, x.pitch, x.from, x.dur, if x.part { 1.0 } else { 0.0 }, w.at, w.wait, if w.covered { 1.0 } else { 0.0 }, work.heard.to_f64(), work.silent.to_f64(), x.stretch_mode.to_f64()] { words.push(v) }
     }
     if out.len() >= words.len() { for i in 0..words.len() { out[i] = words[i] } }
     words.len().to_u32()

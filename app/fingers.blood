@@ -97,7 +97,7 @@ pub fn Model.refuses(m: Model, msg: Msg) -> bool {
     if !m.reduced() { return false }
     match msg {
         .Delete | .Duplicate | .Copy { cut: true } | .Paste | .Split | .Join | .Crossfade | .SlipSelection { .. } | .TrimStep { .. } | .FadeStep { .. } | .Fade { .. } => true
-        .Ripple { .. } | .OpenRepeat | .Repeat { .. } | .Layout { .. } | .Open { menu: .ClipLayout { .. } } | .OpenTempoPitch { .. } | .TempoPitch { .. } | .ScaleTempo { .. } | .Follow { .. } => true
+        .Ripple { .. } | .OpenRepeat | .Repeat { .. } | .StretchMode { .. } | .Layout { .. } | .Open { menu: .ClipLayout { .. } } | .OpenTempoPitch { .. } | .TempoPitch { .. } | .ScaleTempo { .. } | .Follow { .. } => true
         // Without clips these name or move the chosen track.
         .Rename | .MoveSelection { .. } => !m.picked.is_empty()
         .Edit { what: .ClipName { .. } } | .Edit { what: .Clip { .. } } | .Edit { what: .Point { .. } } | .LevelLine { .. } | .LinePoint { .. } => true

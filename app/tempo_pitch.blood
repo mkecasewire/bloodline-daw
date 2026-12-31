@@ -8,11 +8,71 @@ pub struct TempoPitch {
     bpm: f64 = 0.0
     ratio: f64 = 1.0
     semitones: f64 = 0.0
+    mode: u32 = 0
     error: str = ""
 }
 
 @derive(Copy, std.Json)
-priv struct StretchSettings { ratio: f64, semitones: f64 }
+priv struct StretchSettings { ratio: f64, semitones: f64, mode: u32 = 0 }
+
+priv fn live_stretch(warp: u32) -> u32 {
+    match warp {
+        0 => session.STRETCH_DRUMS
+        1 => session.STRETCH_VOICE
+        3 => session.STRETCH_TAPE
+        _ => session.STRETCH_FULL // Texture, Complex and Complex Pro.
+    }
+}
+
+// Give new recordings a starting point. Check for repeated, short attacks in the first eight
+// seconds of the stored waveform. No samples are read and saved clips are never reclassified.
+priv fn suggested_stretch(m: Model, sample: u32) -> u32 {
+    let .Some(s) = m.song.sample(sample) else { return session.STRETCH_FULL }
+    let name = std.text.lower(s.name)
+    if name.contains("vocal") || name.contains("voice") || name.contains("vox") { return session.STRETCH_VOICE }
+    if name.contains("drum") || name.contains("snare") || name.contains("kick") { return session.STRETCH_DRUMS }
+    let seconds = std.f64.min(8.0, s.seconds())
+    let peaks = Vec.filled((seconds * 50.0).to_u64(), session.Peak { min: 0.0, max: 0.0 })
+    if peaks.len() < 20 || !m.song.peaks(sample, 0.0, seconds, mut peaks) { return session.STRETCH_FULL }
+    let hits: u64 = 0
+    let quiet: u64 = 0
+    let last: f32 = 0.0
+    for peak in peaks {
+        let level = std.f32.max(peak.max, -peak.min)
+        if level > 0.15 && level > last * 4.0 { hits += 1 }
+        if level < 0.08 { quiet += 1 }
+        last = level
+    }
+    if hits >= 3 && quiet * 2 > peaks.len() { session.STRETCH_DRUMS } else { session.STRETCH_FULL }
+}
+
+priv fn choose_stretch(mut m: Model, mode: u32) {
+    if m.launch.open {
+        if m.cursor_place() is .Some(p) && m.song.set_cell_mode(p.row, p.track, mode) { return }
+        m.notice = "Choose a cell with audio first."
+        return
+    }
+    let ids = picked_audio_clips(m)
+    if ids.is_empty() { m.notice = "Select an audio clip first."; return }
+    m.song.begin()
+    for id in ids {
+        if !m.song.set_clip_mode(id, mode) {
+            m.song.cancel()
+            m.notice = "Unfreeze the selected tracks before changing their sound."
+            return
+        }
+    }
+    m.song.commit()
+}
+
+priv fn stretch_buttons(mut v: ui.View<Msg>, current: u32) {
+    v.row("stretch", ui.Box { h: px(22.0), gap: 5.0, align: .Center }) { mut v =>
+        line(mut v, "label", "Stretch", 11.0, 0, DIM_TEXT)
+        for (name, mode) in [("Full", session.STRETCH_FULL), ("Drums", session.STRETCH_DRUMS), ("Voice", session.STRETCH_VOICE), ("Tape", session.STRETCH_TAPE)] {
+            button(mut v, name, name, if current == mode { .On } else { .Plain }, 68.0, 22.0, false, Msg.StretchMode { mode })
+        }
+    }
+}
 
 // One audio clip offers the panel. Only a known source tempo also offers Fit.
 priv fn tempo_commands(m: Model) -> u32 {
@@ -40,14 +100,14 @@ priv fn open_tempo_pitch(mut m: Model, fit: bool) {
             ratio = bars * beats * 60.0 / bpm / c.dur
         }
         m.menu = .None
-        let error = stretch_limit(c.dur, s.rate, ratio, 0.0)
+        let error = stretch_limit(c.dur, s.rate, ratio, 0.0, c.stretch_mode)
         if !error.is_empty() { m.notice = move error; return }
-        start_tool(mut m, .None, "stretch", std.json.encode(StretchSettings { ratio, semitones: 0.0 }))
+        start_tool(mut m, .None, "stretch", std.json.encode(StretchSettings { ratio, semitones: 0.0, mode: c.stretch_mode }))
         m.tool.at_once = true
         m.notice = "Fitting to the song…"
         return
     }
-    m.tempo_pitch = TempoPitch { fields: Vec.filled(5, ui.TextField {}), original, bpm, ratio }
+    m.tempo_pitch = TempoPitch { fields: Vec.filled(5, ui.TextField {}), original, bpm, ratio, mode: c.stretch_mode }
     m.menu = .TempoPitch
     m.tool = ToolPanel { menu: .TempoPitch, clip: c.id, sample: c.sample, offset: c.offset, dur: c.dur }
     refresh_stretch(mut m, 5)
@@ -126,20 +186,23 @@ priv fn refresh_stretch(mut m: Model, edited: u64) {
         if m.tempo_pitch.fields[i].value != label { m.tempo_pitch.fields[i].set(label) }
     }
     let .Some(s) = m.song.sample(m.tool.sample) else { return }
-    let error = stretch_limit(m.tool.dur, s.rate, ratio, semitones)
+    let error = stretch_limit(m.tool.dur, s.rate, ratio, semitones, m.tempo_pitch.mode)
     if !error.is_empty() { stretch_error(mut m, error); return }
     m.tempo_pitch.error = ""
     // The first valid edit has no previous job to cancel.
     if m.tool.request.is_empty() { close_tool(mut m) }
-    start_tool(mut m, .TempoPitch, "stretch", std.json.encode(StretchSettings { ratio, semitones }))
+    start_tool(mut m, .TempoPitch, "stretch", std.json.encode(StretchSettings { ratio, semitones, mode: m.tempo_pitch.mode }))
 }
 
 // Match stretch.warped_frames. Pitch shifting consumes part of the
 // vocoder's range, even when the duration stays the same.
-priv fn stretch_limit(dur: f64, rate: f64, ratio: f64, semitones: f64) -> str {
+priv fn stretch_limit(dur: f64, rate: f64, ratio: f64, semitones: f64, mode: u32) -> str {
     let target = dur * ratio
     let combined = target / dur * std.f64.exp2(semitones / 12.0)
-    if !(combined >= 0.25 && combined <= 4.0) {
+    if mode != session.STRETCH_FULL {
+        if !(ratio >= 0.25 && ratio <= 4.0) { return "Length must be between 25 and 400 percent." }
+        if mode != session.STRETCH_TAPE && semitones.abs() > 24.0 { return "Pitch must be within two octaves." }
+    } else if !(combined >= 0.25 && combined <= 4.0) {
         return "Length and pitch together exceed the stretch limit."
     }
     if std.f64.max(target, dur) * rate > 200000000.0 {
@@ -170,10 +233,10 @@ priv fn tempo_pitch_panel(mut v: ui.View<Msg>, m: Model) {
                         v.on_key(.Escape, ui.Mods {}, Msg.Escape)
                     }
                 }
-                if row == 2 { line(mut v, "pitch", "−48 to +48 in steps of 0.01", 11.0, 0, DIM_TEXT) }
+                if row == 2 { line(mut v, "pitch", if t.mode == session.STRETCH_TAPE { "Tape follows the speed" } else if t.mode == session.STRETCH_FULL { "−48 to +48 in steps of 0.01" } else { "−24 to +24 in steps of 0.01" }, 11.0, 0, DIM_TEXT) }
             }
         }
-        line(mut v, "ratio", "Length ratio × 2^(semitones / 12) must be between 0.25 and 4.", 11.0, 0, DIM_TEXT)
+        line(mut v, "ratio", if t.mode == session.STRETCH_FULL { "Length ratio × 2^(semitones / 12) must be between 0.25 and 4." } else { "Length must be between 25 and 400 percent." }, 11.0, 0, DIM_TEXT)
         line(mut v, "frames", "Input and output can each be up to 200 million frames.", 11.0, 0, DIM_TEXT)
         if !t.error.is_empty() { line(mut v, "error", t.error, 11.0, ui.FACE_SEMIBOLD, RED) }
     }

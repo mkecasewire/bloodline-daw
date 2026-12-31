@@ -140,6 +140,10 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Clip, "Edit audio", "Remove offset", "Edit audio: Remove offset")
     (.Clip, "Edit audio", "Turn upside down…", "Turn upside down…")
     (.Clip, "Time", "Loop selection", "Loop selection")
+    (.Clip, "Stretch", "Full", "Stretch: Full")
+    (.Clip, "Stretch", "Drums", "Stretch: Drums")
+    (.Clip, "Stretch", "Voice", "Stretch: Voice")
+    (.Clip, "Stretch", "Tape", "Stretch: Tape")
     (.Clip, "Time", "Tempo and pitch…", "Tempo and pitch…")
     (.Clip, "Time", "Fit to the song", "Fit to the song")
     (.Clip, "Time", "Beats…", "Beats…")
@@ -285,6 +289,11 @@ pub fn entries(m: Model) -> Vec<Entry> {
 // What a clip needs beyond its command.
 priv fn clip_entry(m: Model, mut e: Entry) {
     let count = m.picked.len()
+    if e.msg is .StretchMode { mode } {
+        let ids = picked_audio_clips(m)
+        if ids.is_empty() { e.why = "Select an audio clip first." }
+        else { e.on = !ids.view_of().any({ id => m.song.clip(id) is .Some(c) && c.stretch_mode != mode }) }
+    }
     match e.label {
         "Rename" => if count != 1 { e.why = "Select one clip first." }
         "Make independent" => if e.why.is_empty() && !m.has_link(if m.range is .Some(r) { m.linked_in(r) } else { m.picked.clone() }) { e.why = "Select a clip with linked copies first." }

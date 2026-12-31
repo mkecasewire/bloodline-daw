@@ -10,6 +10,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 
 - **See when the audio engine is struggling.** Compare effects on your computer and freeze a track or turn off an effect.
   [What is heavy?](app) Read more in [Sound problems](sound.md).
+- **Choose how audio follows the tempo.** Right-click one or more clips and open **Stretch** to choose Full, Drums, Voice or Tape.
+  Launcher cells have the same choices in **Details…**. Read more in [Time and tempo](time.md).
 - **Bring in parallel effects on groups, returns and Main.** Ableton racks can open with a return for each chain.
   [Import from Ableton…](app) Read more in [From Ableton Live](ableton.md).
 

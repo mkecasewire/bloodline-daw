@@ -617,6 +617,10 @@ transposition. The follower gets what leaves the source's effects on notes, then
 
 ## Stretched clips in `session`
 
+- Version 79 adds `stretch_mode` to clips, audio cells and cached renders. Full (0) is the existing sound and the default for
+  older songs. Drums (1) uses the splicer, Voice (2) shifts a monophonic line with the tuner before stretching it, and
+  Tape (3) plays the source at its new speed without a render; where the tempo changes it is always played in pieces. Cached audio must match the mode too.
+
 - An audio clip with a `tempo`, that of its audio, follows the song: it lasts `dur * tempo / 60` beats and plays at
   `Clip.speed`, the song's tempo divided by its own. `pitch` is in semitones. A tempo change that would take the speed of a
   clip outside 0.25 to 4 is refused, and such a file too. `set_clip_tempo` and `set_clip_pitch` set them. Nothing cuts a clip
@@ -1173,7 +1177,7 @@ app_import_begin(h, name: [u8], sample_rate: f32, channels: u32, frames: u32) ->
 app_import_feed(h, id: u32, left: [f32], right: [f32]) -> bool       in order; updates waveform peaks
 app_import_again(h, id: u32) -> bool             feeds a stored sample anew, all of it, after a part of it changed
 app_import_tempo(h, id: u32, bpm: f64) -> bool   the tempo recognised in it, before app_import_end
-app_stretch_next(h, mut out: [f64]) -> u32       the stretched audio to make, the most urgent first, 12 numbers each: id, sample, speed, semitones, the beginning and length of a window in seconds (length 0 for the whole sample), 1 if that is a part and 0 if it is a loop, the second of the sample where it is needed first, the seconds until then, 1 if other audio stands in, and how many heard clips and how many silent ones wait
+app_stretch_next(h, mut out: [f64]) -> u32       the stretched audio to make, the most urgent first, 13 numbers each: id, sample, speed, semitones, the beginning and length of a window in seconds (length 0 for the whole sample), 1 if that is a part and 0 if it is a loop, the second of the sample where it is needed first, the seconds until then, 1 if other audio stands in, and how many heard clips and how many silent ones wait, then the stretch mode
 app_stretch_map(h, id: u32, mut out: [f64]) -> u32     how its speed changes on the way: pairs of seconds in its part of the recording and in the result, from 0 to the end; none for an even speed
 app_stretch_started(h, id: u32, frames: u32) -> bool  a part of it can be played now; false if nobody wants it
 app_stretch_done(h, id: u32, frames: u32) -> bool     it is in the engine; frames 0 means it cannot be made; false if nobody wants it now
@@ -1839,6 +1843,8 @@ says that they are no longer wanted. `web/slice-worker.js` sends the part that t
 ```
 stretch_hits(rate: f32, left: [f32], right: [f32], mut out: [f64]) -> u32
 stretch_open(rate: f32, speed: f64, semitones: f64, frames: u32) -> u64   begins what `bl_stretch` does at once; 0 if refused
+stretch_drums(rate: f32, speed: f64, map: [f64], semitones: f64, frames: u32) -> u64   as stretch_open with the rhythm splicer; `map` as below, or empty for one speed
+stretch_voice(rate: f32, semitones: f64, mut left: [f32], mut right: [f32]) -> bool   shifts the pitch of a voice in place
 stretch_open_map(rate: f32, map: [f64], semitones: f64, frames: u32) -> u64   the same with a speed that changes: pairs of seconds in the recording and in the result, from 0 to the end
 stretch_frames(h: u64) -> u32                                             length of the result
 stretch_feed(h: u64, left: [f32], right: [f32]) -> u32                    the next frames of the recording; how many it took
@@ -2380,7 +2386,7 @@ the original BPM divided by the new BPM. Bars use the song tempo and time signat
 uses `ToolPanel.at_once` with the recording’s recognised tempo and zero pitch change. If a loop is a whole
 number of bars to within half a source frame, Fit uses that exact bar count at the new tempo.
 
-`web/stretch-job.js` takes `{ ratio, semitones }` and sends just the selected range to `bl_warp` with the
+`web/stretch-job.js` takes `{ ratio, semitones, mode }`. Drums and Voice use `stretch.wasm` at 0.25 to 4 times the length and ±24 semitones. Tape takes its pitch from the ratio. Full and Tape send the selected range to `bl_warp` with the
 map `[0, 0, dur, dur * ratio]`. The panel and worker enforce the same limits. Pitch is within ±48 semitones,
 `ratio * 2^(semitones / 12)` must be between 0.25 and 4, and neither end of the map can exceed 200 million
 frames. The new recording starts at offset zero and the clip keeps its position in the song.

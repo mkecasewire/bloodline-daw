@@ -268,6 +268,8 @@ pub fn Model.fit_pitch(m: Model, sample: u32) -> f64 {
 
 /// Moves a file that was just put into a cell.
 pub fn Model.fit_cell(mut m: Model, row: u32, track: u32, sample: u32) {
+    let mode = suggested_stretch(m, sample)
+    if mode != session.STRETCH_FULL { let _ = m.song.set_cell_mode(row, track, mode) }
     let pitch = m.fit_pitch(sample)
     if pitch != 0.0 { let _ = m.song.set_cell_pitch(row, track, pitch) }
 }
