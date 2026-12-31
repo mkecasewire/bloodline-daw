@@ -27,7 +27,11 @@ pub fn draw_choir_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     let (w, h) = CHOIR_FACE
     let page = if m.dock is .Some(d) { std.num.min(d.page, 1) } else { 0 }
     let stepping = x.params[catalog.VOICES_STEP.to_u64()] != 0.0
-    let vowel = if stepping { m.air_step(x) } else { std.f64.clamp(m.value_now(x, catalog.VOICES_VOWEL), 0.0, 4.0) }
+    let gone: Option<f64> = if stepping { m.air_step(x) } else { .None }
+    // Without a sounding note it is the vowel that the next one begins with.
+    let step = ((gone ?? 0.0) % std.f64.max(1.0, std.f64.round(m.value_now(x, catalog.VOICES_STEPS)))).to_u32()
+    let vowel = std.f64.clamp(m.value_now(x, if stepping { catalog.VOICES_STEP_1 + step } else { catalog.VOICES_VOWEL }), 0.0, 4.0)
+    let said = if !stepping { "" } else if gone.is_some() { "Step ${step + 1}" } else { "Starts with step 1" }
     block(mut v, 0.0, 0.0, w, h, rgb(look.ground))
     write(mut v, "Voices", 22.0, 13.0, 200.0, 18.0, look.ink, ui.Font.sized(14.0, ui.FACE_SEMIBOLD))
     air_tabs(mut v, look, page, ["Voice", "Movement"], CHOIR_SIDE + CHOIR_SIDE_W - 200.0)
@@ -36,11 +40,11 @@ pub fn draw_choir_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     } }
     if page == 0 { choir_voice(mut v, m, x, look) } else { choir_movement(mut v, m, x, look) }
     // Above the picture of the mouth.
-    at_place(mut v, 2, MOUTH_AT.0, MOUTH_AT.1) { mut v => choir_field(mut v, m, x, look, vowel, !stepping) }
+    at_place(mut v, 2, MOUTH_AT.0, MOUTH_AT.1) { mut v => choir_field(mut v, m, x, look, vowel, !stepping, said) }
 }
 
 // The vowels from left to right, the size of the throat from low to high, and the point between them. A drag anywhere moves it.
-priv fn choir_field(mut v: ui.View<Msg>, m: Model, x: session.Device, look: AirLook, vowel: f64, free: bool) {
+priv fn choir_field(mut v: ui.View<Msg>, m: Model, x: session.Device, look: AirLook, vowel: f64, free: bool, said: str) {
     let over = v.style(ui.Style { overlay: true, blocks_input: false })
     let id = x.id
     let (top, high) = (34.0f64, MOUTH_H - 76.0)
@@ -52,6 +56,7 @@ priv fn choir_field(mut v: ui.View<Msg>, m: Model, x: session.Device, look: AirL
             let near = std.f64.abs(vowel - i.to_f64()) < 0.5
             write(mut v, names[i], VOWEL_LEFT + VOWEL_WAY * i.to_f64() / 4.0 - 20.0, MOUTH_H - 28.0, 40.0, 20.0, if near { look.ink } else { look.dim }, ui.Font.aligned(if near { 16.0 } else { 13.0 }, ui.FACE_SEMIBOLD, .Center))
         }
+        if !said.is_empty() { write(mut v, said, MOUTH_W - 130.0, 10.0, 120.0, 15.0, look.ink, ui.Font.aligned(11.0, 0, .Right)) }
         write(mut v, "Child", 10.0, 10.0, 60.0, 15.0, look.dim, ui.Font.sized(11.0, 0))
         write(mut v, "Deep man", 10.0, MOUTH_H - 48.0, 70.0, 15.0, look.dim, ui.Font.sized(11.0, 0))
         let at = (VOWEL_LEFT + VOWEL_WAY * vowel / 4.0, top + high * (1.0 - m.travel_now(x, catalog.VOICES_SIZE)))
@@ -157,12 +162,44 @@ fn Model.air_level(m: Model) -> f64 {
 /// The time that pictures move by, in seconds. It stands still for people who asked for less motion.
 fn Model.air_time(m: Model) -> f64 { if m.rotor.still { 0.0 } else { (m.clock.now % 1000000000000).to_f64() / 1.0e9 } }
 
-// The vowel that the steps are at, counted from the start of the song. Each note counts from its own start.
-fn Model.air_step(m: Model, x: session.Device) -> f64 {
-    let beats = synth_synced_beats(x.params[catalog.VOICES_STEP.to_u64()])
-    let steps = std.f64.max(1.0, std.f64.round(m.value_now(x, catalog.VOICES_STEPS)))
-    let at = if m.clock.playing { std.f64.floor(m.playhead() / beats) % steps } else { 0.0 }
-    std.f64.clamp(m.value_now(x, catalog.VOICES_STEP_1 + at.to_u32()), 0.0, 4.0)
+// The steps of the vowel that have gone by since the newest sounding note began, as each voice counts them. None if no written note
+// sounds: a key that is held says nothing about when it was pressed.
+fn Model.air_step(m: Model, x: session.Device) -> Option<f64> {
+    let .Some(d) = m.dock else { return .None }
+    let ring = session.seconds_to_beats(m.value_now(x, catalog.VOICES_RELEASE), m.bpm())
+    let since = m.air_since(session.Layer { of: d.track }, ring)
+    if m.song.track(d.track) is .Some(t) && t.layer is .Some(l) {
+        if m.air_since(l, ring) is .Some(b) && b < (since ?? b + 1.0) { since = .Some(b) }
+    }
+    since.map({ move b => std.f64.floor(b / synth_synced_beats(x.params[catalog.VOICES_STEP.to_u64()])) })
+}
+
+// The beats since the newest note began that this track plays or takes from another one, if one sounds or rings out.
+fn Model.air_since(m: Model, by: session.Layer, ring: f64) -> Option<f64> {
+    if !m.clock.playing { return .None }
+    let state = m.playing(by.of)
+    if state.now < 0.0 { return .None }
+    let newest: Option<f64> = .None
+    if state.now > 0.0 {
+        let id = state.now.to_u32()
+        if m.song.cell_of(id) is .Some(c) && c.clip is .Some(x) {
+            let at = state.progress * x.beats(m.bpm()) + x.offset * x.beats(m.bpm()) / std.f64.max(1.0e-9, x.dur)
+            for n in m.song.clip_notes(id) ?? [] { air_newer(mut newest, n, by, at - n.start, ring) }
+        }
+        return newest
+    }
+    let beat = m.playhead()
+    for c in m.song.project().clips {
+        if c.track != by.of || c.mute.is_some() || beat < c.start || beat >= c.start + c.dur { continue }
+        for n in m.song.clip_notes(c.id) ?? [] { if n.start >= c.offset { air_newer(mut newest, n, by, beat - (c.start - c.offset) - n.start, ring) } }
+    }
+    newest
+}
+
+priv fn air_newer(mut newest: Option<f64>, n: notes.Note, by: session.Layer, since: f64, ring: f64) {
+    let lit: [bool; 128] = [false; 128]
+    light_note(mut lit, n, by, since, n.length + ring)
+    if lit.any({ x => x }) && since < (newest ?? since + 1.0) { newest = .Some(since) }
 }
 
 priv fn air_box(mut v: ui.View<Msg>, x: f64, y: f64, w: f64, h: f64, radius: f64, colour: ui.Color) {

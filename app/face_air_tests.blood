@@ -72,3 +72,19 @@ test "a drag in the field of the mouth moves the vowel and the size in one undo 
     r.key(CTRL, 122.0)
     assert r.m.song.save() == before
 }
+
+test "the mouth in the window steps with a note from where that note begins, and waits at the first step in a rest" {
+    let r = air_rig(catalog.CHOIR)
+    let .Some(d) = r.m.dock else { assert false; return }
+    for (index, value) in [(catalog.VOICES_STEP, 4.0f64), (catalog.VOICES_STEPS, 2.0), (catalog.VOICES_STEP_1, 0.0), (catalog.VOICES_STEP_1 + 1, 1.0), (catalog.VOICES_RELEASE, 0.02)] {
+        on(mut r.m, .Device { msg: .Set { index, value } }, ui.Cmds.new())
+    }
+    // One beat for a step, and a note that begins one beat into the song.
+    assert r.m.song.add_note_clip(d.track, "Late", 0.0, 8.0, [notes.Note { start: 1.0, length: 4.0, pitch: 60 }]).is_some()
+    for (beat, words) in [(0.5f64, "Starts with step 1"), (1.5, "Step 1"), (2.5, "Step 2"), (3.5, "Step 1"), (6.5, "Starts with step 1")] {
+        r.m.place(session.beats_to_seconds(beat, r.m.bpm()), true)
+        r.redraw()
+        let text = painted_text(r)
+        assert text.contains(words) && (words == "Starts with step 1") == text.contains("Starts with")
+    }
+}
