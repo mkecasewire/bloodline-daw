@@ -59,15 +59,15 @@ function midi(list, id) {
   return `<Notes><KeyTracks>${tracks}</KeyTracks><PerNoteEventStore><EventLists /></PerNoteEventStore><NoteIdGenerator>${v('NextId', id())}</NoteIdGenerator></Notes>`
 }
 
-function audio(c, file, id, beat) {
+function audio(c, file, id, beat, warpTempo) {
   const ref = v('RelativePathType', 3) + v('RelativePath', file.path) + v('Path', file.path) + v('Type', 1)
     + v('OriginalFileSize', file.size) + v('OriginalCrc', 0)
   const sample = `<SampleRef><FileRef>${ref}</FileRef>${v('DefaultDuration', file.frames)}${v('DefaultSampleRate', file.rate)}</SampleRef>`
   const pitch = c.pitch ?? 0
   const fades = v('FadeInLength', beat(c.fade_in || 0)) + v('FadeOutLength', beat(c.fade_out || 0))
   const seconds = file.frames / file.rate
-  const marker = (s) => `<WarpMarker Id="${id()}" SecTime="${s}" BeatTime="${s * (c.tempo || 120) / 60}" />`
-  return sample + v('IsWarped', !!c.tempo) + v('WarpMode', 4) + v('SampleVolume', c.gain)
+  const marker = (s) => `<WarpMarker Id="${id()}" SecTime="${s}" BeatTime="${s * (warpTempo || 120) / 60}" />`
+  return sample + v('IsWarped', !!warpTempo) + v('WarpMode', 4) + v('SampleVolume', c.gain)
     + v('PitchCoarse', Math.trunc(pitch)) + v('PitchFine', Math.round((pitch - Math.trunc(pitch)) * 100))
     + `<Fades>${fades}</Fades><WarpMarkers>${marker(0)}${marker(seconds)}</WarpMarkers>`
 }
@@ -87,12 +87,16 @@ export function liveXml(saved, files, sounds = new Map()) {
     const list = file ? null : notes.get(c.sample)
     const kind = list ? 'MidiClip' : 'AudioClip'
     const beat = (x) => c.tempo ? x * c.tempo / 60 : after(c.start, x, p.bpm) - c.start
-    const end = c.start + beat(c.dur)
-    const from = c.tempo ? beat(c.offset) : c.offset
-    const to = from + (c.tempo ? beat(c.dur) : c.dur)
+    const length = beat(c.dur)
+    const end = c.start + length
+    // Live changes speed with pitch unless Warp is on. Fit the recording to its
+    // beat span so the offset and end stay put even if the tempo varies inside.
+    const warpTempo = c.tempo || (!list && c.pitch && c.dur > 0 ? 60 * length / c.dur : 0)
+    const from = warpTempo ? c.offset * warpTempo / 60 : c.offset
+    const to = from + (warpTempo ? length : c.dur)
     const loop = v('LoopStart', from) + v('LoopEnd', to) + v('StartRelative', 0) + v('LoopOn', false)
       + v('OutMarker', to) + v('HiddenLoopStart', from) + v('HiddenLoopEnd', to)
-    const data = list ? midi(list, id) : audio(c, file ?? files.get(c.sample), id, beat)
+    const data = list ? midi(list, id) : audio(c, file ?? files.get(c.sample), id, beat, warpTempo)
     return `<${kind} Id="${id()}" Time="${c.start}">${v('CurrentStart', c.start)}${v('CurrentEnd', end)}<Loop>${loop}</Loop>`
       + v('Name', c.name) + v('Color', colour(c.colour)) + v('Disabled', false) + data + `</${kind}>`
   }
