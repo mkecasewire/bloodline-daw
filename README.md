@@ -315,7 +315,7 @@ Click **FX** on a track, a group, a return or **Main**, then **+ Add**. Sound ru
 | **Colour** | Saturator, Distortion, Bitcrusher, Glitch, Amp, Resonators, Shifter, Worn tape and vinyl, Bass and air |
 | **Movement** | Chorus, Flanger, Phaser, Step effect |
 | **Space and voice** | Grain cloud, De-esser, Stereo tool, Room, Vocoder, Space, Freeze and blur, Pitch and harmony, Width |
-| **Notes** | Arpeggiator, Chord, Scale, Note echo, Velocity, Note length, Pitch, Random, Step pattern, Human touch, Which notes, Rhythm, Follow the chords. These change notes before the instrument plays them. |
+| **Notes** | Arpeggiator, Chord, Scale, Note echo, Step pattern, Human touch, Which notes, Rhythm, Follow the chords. **Single notes** has Velocity, Note length, Pitch, Random. These change notes before the instrument plays them. |
 
 - **On** switches an effect off for a moment, so you can compare. **A** and **B** hold two versions of its settings.
 - **Match level** makes the effect as loud as the sound without it, for a fair comparison.

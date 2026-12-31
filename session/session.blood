@@ -86,6 +86,9 @@ pub struct Track {
     pub delay: f64 = 0.0
     /// Its sound as audio, while it is frozen. Its clips and devices are then kept but locked.
     pub frozen: Option<Frozen> = .None
+    /// Its end of the crossfader; see `crossfader.blood`.
+    @std.Json(omit_empty)
+    pub side: Option<Side> = .None
     /// The track whose notes it plays besides its own.
     @std.Json(omit_empty)
     pub layer: Option<Layer> = .None
@@ -127,6 +130,12 @@ pub struct Clip {
     /// Clips with the same number share their contents; see `linked.blood`.
     @std.Json(omit_empty)
     pub link: Option<u32> = .None
+    /// The curve of the fade or crossfade at its start, if it is not the usual one; see `Curve`.
+    @std.Json(omit_empty)
+    pub curve_in: Option<Curve> = .None
+    /// The same at its end.
+    @std.Json(omit_empty)
+    pub curve_out: Option<Curve> = .None
 }
 
 /// Everything undo covers. Tracks are in display order; clips are in no particular order.
@@ -169,6 +178,9 @@ pub struct Project {
     /// See `song_key.blood`.
     @std.Json(omit_empty)
     pub key: Option<SongKey> = .None
+    /// See `crossfader.blood`; none as long as it stands where a new one does.
+    @std.Json(omit_empty)
+    pub crossfader: Option<Crossfader> = .None
     /// See `chords.blood`.
     @std.Json(omit_empty)
     pub chords: Vec<SongChord> = []
@@ -489,7 +501,7 @@ priv fn changed(mut s: Session, other: Project) {
         && same_macro_lanes(p.main_lanes, p.main_macros, other.main_macros, p.main_effects)
     // One signature is in the head of every plan, several only in a whole one.
     let same_bars = p.beats_per_bar == other.beats_per_bar || (p.beats_per_bar.is_steady() && other.beats_per_bar.is_steady())
-    if !same_tracks || !same_bars || p.bpm != other.bpm || p.tuning != other.tuning || p.throws != other.throws || p.clips != other.clips || p.cells != other.cells || !same_rows(p.rows, other.rows)
+    if !same_tracks || !same_bars || p.bpm != other.bpm || p.tuning != other.tuning || p.throws != other.throws || p.clips != other.clips || p.cells != other.cells || !same_rows(p.rows, other.rows) || !same_fades(p, other)
         || ((p.key != other.key || p.chords != other.chords) && p.tracks.view_of().any({ t => follows_chords(t) })) { new_material(mut s) }
 }
 
@@ -515,9 +527,10 @@ priv fn finish(mut s: Session, move before: Project) -> bool {
     prune_macros(mut s.p)
     prune_lanes(mut s.p)
     prune_others(mut s.p)
-    cut_at_changes(s.lists, mut s.p)
     obey_macros(mut s.p)
+    keep_blends(mut s, before)
     fit_crossfades(s.samples, mut s.p)
+    tidy_curves(mut s.p)
     // Before the keys: one that is lost may be on a frozen track.
     let locked = !keeps_frozen(s.p, before)
     if locked { s.refused = true }
@@ -717,9 +730,9 @@ pub fn Session.set_master_gain(mut s: Session, gain: f64) -> bool {
 /// During a take it leaves out the clips and cells of the tracks being recorded.
 pub fn Session.plan(s: Session, posted: f64, mut out: [f64]) -> u64 {
     let whole = posted != s.material.to_f64()
-    if s.held.is_empty() && s.tried.is_none() && s.heard_take.is_none() && s.awake.is_empty() && s.quieter == 1.0 && (s.p.cells.is_empty() || !s.p.tracks.view_of().any({ t => t.layer.is_some() })) { return write_plan(s.p, s.samples, s.lists, s.curves, s.playable_stretches(), s.renders, s.material.to_f64(), whole, s.take.clone() ?? Take {}, s.pace, true, mut out) }
+    if s.held.is_empty() && s.tried.is_none() && s.heard_take.is_none() && s.awake.is_empty() && s.quieter == 1.0 && !s.marked() && (s.p.cells.is_empty() || !s.p.tracks.view_of().any({ t => t.layer.is_some() })) { return write_plan(s.p, s.samples, s.lists, s.curves, s.playable_stretches(), s.renders, s.material.to_f64(), whole, s.take.clone() ?? Take {}, s.pace, true, mut out) }
     let (p, lists) = with_tried(turned_down(s, with_heard(s, with_awake(s, with_held(s.p, s.held)))), s.lists, s.tried)
-    write_plan(with_layer_cells(p, lists), s.samples, lists, s.curves, s.playable_stretches(), s.renders, s.material.to_f64(), whole, s.take.clone() ?? Take {}, s.pace, true, mut out)
+    write_plan(with_layer_cells(open_between(s, p), lists), s.samples, lists, s.curves, s.playable_stretches(), s.renders, s.material.to_f64(), whole, s.take.clone() ?? Take {}, s.pace, true, mut out)
 }
 
 // With `outer` the plan also says what groups, returns and the main track do before the sound that stands in for them, for while
@@ -735,17 +748,28 @@ priv fn write_plan(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>, curve
         Vec.filled(tracks, Option<(Render, u64)>.None)
     }
     let main = if !ready.is_empty() { render_of(p.main_effects, ready) } else { Option<(Render, u64)>.None }
+    let ends = if whole && !p.clips.is_empty() { p.heard_ends() } else { [] }
+    // Each clip with the row of its track.
+    let heard_as: Vec<(u64, f64, PlanClip)> = []
     let clips: u64 = 0
     if whole {
-        for c in p.clips {
-            if !take.covers(c.track) && !(has_lists && list_index(lists, c.sample).is_some()) && renders[track_row(rows_of, p, c.track) ?? 0].is_none() { clips += 1 }
+        let blended = if p.clips.is_empty() { [] } else { heard_clips(samples, p) }
+        let room = MAX_CLIPS - std.num.min(MAX_CLIPS, p.clips.len() + tracks + 1)
+        for i in 0..p.clips.len() {
+            let c: view Clip = p.clips[i]
+            if take.silences(c.track) || (has_lists && list_index(lists, c.sample).is_some()) { continue }
+            let track = track_row(rows_of, p, c.track) ?? 0
+            if renders[track].is_some() { continue }
+            let rows = sounding_rows(samples, stretches, c, p.bpm, if blended.is_empty() { Heard {} } else { blended[i] }, ends[i], room)
+            room -= std.num.min(room, rows.len() - 1)
+            for x in move rows { heard_as.push((track, c.gain, move x)) }
         }
+        clips = heard_as.len()
         if has_renders {
             for r in renders { if r.is_some() { clips += 1 } }
             if main.is_some() { clips += 1 }
         }
     }
-    let ends = if whole && !p.clips.is_empty() { p.heard_ends() } else { [] }
     let rows = if whole {
         if has_lists { note_rows(lists, p, take, ends) } else { [[] for _ in p.tracks] }
     } else { [] }
@@ -816,31 +840,16 @@ priv fn write_plan(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>, curve
             }
         }
     }
+    let fades = fades_of(p)
+    if whole { for (i, xs) in fades.lanes { lanes.push(([0.0, i.to_f64(), FADE], xs.view_of())) } }
     let points: u64 = 0
     for (_, xs) in lanes { points += xs.len() }
     // What the launcher does by itself, and where the tempo and the time signature change; nothing at all if neither is so.
     let changes: Vec<f64> = if whole && cells > 0 { rule_words(p, samples, lists, stretches, heard_cells, take, live) } else { [] }
     if whole { changes.append_move(changes_of(p)) }
-    let lined = whole && p.clips.view_of().any({ c => !c.line.is_empty() })
-    let blended = if lined { heard_clips(samples, p) } else { [] }
-    // The lines over clips, each with the clip's place in the table.
-    let lines: Vec<(f64, Vec<(f64, f64)>)> = []
-    if lined {
-        let at = 0.0f64
-        for i in 0..p.clips.len() {
-            let c: view Clip = p.clips[i]
-            if take.covers(c.track) || (has_lists && list_index(lists, c.sample).is_some()) || renders[track_row(rows_of, p, c.track) ?? 0].is_some() { continue }
-            if !c.line.is_empty() {
-                let pace = c.speed(p.bpm)
-                let begin = beats_to_seconds(c.start, p.bpm)
-                let x = if blended.is_empty() { Heard {} } else { blended[i] }
-                let xs = heard_line(c, begin, pace, std.f64.max(0.0, begin - x.before), begin + c.dur / pace + x.after)
-                points += xs.len()
-                lines.push((at, move xs))
-            }
-            at += 1.0
-        }
-    }
+    // The clips with a line over them, by their place in the table.
+    let lined = [i for i in 0..heard_as.len() if !heard_as[i].2.line.is_empty()]
+    for i in lined { points += heard_as[i].2.line.len() }
     // The curves of single notes come last, by the note's place among all of the song or of the cells.
     let bent: Vec<(u64, u64, Vec<(f64, f64)>)> = []
     let first: u64 = 0
@@ -850,7 +859,7 @@ priv fn write_plan(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>, curve
     for r in grid { curve_lanes(curves, r, first, .None, mut bent_cells); first += r.len() }
     for (_, _, xs) in bent { points += xs.len() }
     for (_, _, xs) in bent_cells { points += xs.len() }
-    let lane_total = lanes.len() + lines.len() + bent.len() + bent_cells.len()
+    let lane_total = lanes.len() + lined.len() + bent.len() + bent_cells.len()
     let motions = motion_words(p, chains, rows_of)
     let tuned: u64 = if whole && p.tuning.is_some() { 128 } else { 0 }
     let need = tuned + changes.len() + 20 + 6 * tracks + 6 * device_count + params + slots + 4 * sends + 9 * clips + rows.len() + 4 * placed + 4 * lane_total + 2 * points + motions.len() + 4 * looped + 13 * cells
@@ -867,7 +876,7 @@ priv fn write_plan(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>, curve
     let audible = heard(p, to)
     for i in 0..tracks {
         let t: view Track = p.tracks[i]
-        put(mut out, mut at, [t.id.to_f64(), t.gain, t.pan, flag(audible[i]), t.kind.to_f64(), to[i].to_f64()])
+        put(mut out, mut at, [t.id.to_f64(), t.gain * fades.gains[i], t.pan, flag(audible[i]), t.kind.to_f64(), to[i].to_f64()])
     }
     for i in 0..tracks + 1 {
         for d in chains[i] { put_device(mut out, mut at, d, sent_params(d, whole), i, role_of(p, rows_of, d)) }
@@ -885,25 +894,8 @@ priv fn write_plan(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>, curve
         put(mut out, mut at, motions)
         return need
     }
-    if !lined && !p.clips.is_empty() { blended = heard_clips(samples, p) }
-    for i in 0..p.clips.len() {
-        let c: view Clip = p.clips[i]
-        if take.covers(c.track) || (has_lists && list_index(lists, c.sample).is_some()) { continue }
-        let track = track_row(rows_of, p, c.track) ?? 0
-        if renders[track].is_some() { continue }
-        let (sample, offset, speed) = source_of(samples, stretches, c, p.bpm)
-        // The length and the fades count in seconds of the song.
-        let pace = c.speed(p.bpm)
-        let x = if blended.is_empty() { Heard {} } else { blended[i] }
-        // A later clip cuts this one off, with its fade out.
-        let cut = ends[i] < c.end(p.bpm) - TOUCH
-        let dur = if cut { p.bpm.between(c.start, ends[i]) } else { c.dur / pace }
-        put(mut out, mut at, [
-            track.to_f64(), sample.to_f64(), std.f64.max(0.0, beats_to_seconds(c.start, p.bpm) - x.before)
-            std.f64.max(0.0, offset - x.before * speed), dur + x.before + x.after, c.gain
-            if x.fade_in != 0.0 { x.fade_in } else { c.fade_in / pace }
-            if x.fade_out != 0.0 { x.fade_out } else if cut { 0.0 } else { c.fade_out / pace }, speed,
-        ])
+    for (track, gain, x) in heard_as {
+        put(mut out, mut at, [track.to_f64(), x.sample.to_f64(), x.start, x.offset, x.dur, gain, x.fade_in, x.fade_out, x.speed])
     }
     renders.push(main)
     for i in 0..renders.len() {
@@ -912,11 +904,11 @@ priv fn write_plan(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>, curve
     for r in rows { put(mut out, mut at, [r.len().to_f64()]) }
     for r in rows { for n in r { put(mut out, mut at, n[0..4]) } }
     for (row, xs) in lanes { put(mut out, mut at, [row[0], row[1], row[2], xs.len().to_f64()]) }
-    for (clip, xs) in lines { put(mut out, mut at, [5.0, clip, 0.0, xs.len().to_f64()]) }
+    for i in lined { put(mut out, mut at, [5.0, i.to_f64(), 0.0, heard_as[i].2.line.len().to_f64()]) }
     for (place, param, xs) in bent { put(mut out, mut at, [6.0, place.to_f64(), param.to_f64(), xs.len().to_f64()]) }
     for (place, param, xs) in bent_cells { put(mut out, mut at, [7.0, place.to_f64(), param.to_f64(), xs.len().to_f64()]) }
     for (_, xs) in lanes { for x in xs { put(mut out, mut at, [beats_to_seconds(x.beat, p.bpm), x.value]) } }
-    for (_, xs) in lines { for x in xs { put(mut out, mut at, [x.0, x.1]) } }
+    for i in lined { for x in heard_as[i].2.line { put(mut out, mut at, [x.0, x.1]) } }
     for (_, _, xs) in bent { for x in xs { put(mut out, mut at, [x.0, x.1]) } }
     for (_, _, xs) in bent_cells { for x in xs { put(mut out, mut at, [x.0, x.1]) } }
     put(mut out, mut at, motions)
@@ -937,7 +929,7 @@ priv fn write_plan(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>, curve
         } else if c.clip is .Some(x) && has_lists && list_index(lists, x.sample).is_some() {
             put(mut out, mut at, [track, c.row.to_f64(), x.id.to_f64(), 0.0, count, x.dur, 1.0, 0.0, 0.0, flag(x.once), 1.0, 1.0, x.offset])
         } else if c.clip is .Some(x) {
-            let (sample, offset, speed) = source_of(samples, stretches, clip_of(x, c.track, 0.0), p.bpm)
+            let (sample, offset, speed) = source_of(samples, stretches, clip_of(x, c.track, 0.0), Tempo.steady(p.bpm.start()))
             let in_beats = x.tempo != 0.0
             let seamless = is_seamless(stretches, x, sample)
             let pace = if in_beats { p.bpm.start() / x.tempo } else { 1.0 }

@@ -7,6 +7,21 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 
 ## 30 December 2026
 
+- **See and shape how clips blend.** The waves of a crossfade are as loud as they sound. Below the tracks you see how long it is, can
+  type another length and choose its curve: equal loudness, straight or quick. Drag the line of any fade up or down to bend it.
+  Blended clips now stay blended when the tempo changes. Read more in [The arrangement](arrangement.md).
+- **Play waits until your plugins are ready.** A song no longer starts while its plugins and recordings are still loading. The Play button
+  and the time display show how far it is. Press Play meanwhile, and the song starts by itself, or press **Play now**.
+  Read more in [VST3 plugins](plugins.md).
+- **See what your pads play.** A frame shows the cells under your pads. Click a cell to move it.
+  [Launcher: Teach a box](app) learns an eight by eight grid from its corners.
+  Read more in [The clip launcher](launcher.md).
+- **Try a different chorus.** Keep up to four arrangements of a song and take tracks from one into another.
+  [Try a variant…](app) Read more in [Saving and backups](storage.md).
+- **Get comments on a mix.** Send one HTML file that plays offline. Listeners can leave notes at exact places and send them back as text.
+  [A page to listen…](app) Read more in [Swap tracks with a friend](sharing.md).
+- **Let clips follow a gradual change of tempo.** Audio that follows the tempo now plays through slides and jumps in one piece, on
+  the beat and at its own pitch. Right-click the ruler and choose **Glide to…**. Read more in [Tempo and time](time.md).
 - **Watch what every effect does.** A moving meter at the right of each built-in effect shows the sound before and after it, the last
   three seconds, and how much a limiter, compressor or gate turns down. Open an effect and press Play. Read more in [Mixing](mixing.md).
 - **Start from a ready chain of effects.** Twenty-two chains for voices, drums, bass, guitar, keys and Main put the right effects in the
@@ -60,6 +75,24 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 - **Play rhythms and melodies in steps.** Hold a chord and **Step pattern** plays it in up to 32 steps with rests, ties, accents and
   rolls, before any instrument. Start from one of twelve patterns or draw your own: choose **+ Add**, then **Step pattern** under
   **Notes**. [Effects of the track](app) Read more in [Play and record](playing.md).
+- **Fade from one side to the other.** Click **AB** on the strips of the mixer or the launcher to put tracks on side **A** or **B**. A wide
+  fader below then goes between them, by hand or within some beats, with three curves. Automate it, record it with **Capture** or give it to a
+  knob. [Mixer or arrangement](app) Read more in [Launching loops](launcher.md).
+- **Turn what is open with the knobs of your controller.** Turn eight knobs once, and from then on they move the main settings of the
+  instrument or effect in front of you. Numbers in the panel show which knob does what.
+  [Knobs of a controller follow the open panel…](app) Read more in [Play an instrument](playing.md).
+- **Play chords with one key.** Twelve pads have the chords of your song's key and a few borrowed ones. Play them with the pointer, the
+  number keys or a MIDI keyboard, at once, strummed or in a rhythm, and drag a pad onto a track to write it. [Chord pads](app)
+  Read more in [Play an instrument](playing.md).
+- **See only the tracks you need.** Type part of a name, or choose what plays now, what is armed or what has notes. The other tracks
+  play on out of sight. Keep up to eight views of a song and go to them with **Alt+1** to **Alt+8**.
+  [Show only some tracks, or all again](app) Read more in [The arrangement](arrangement.md).
+- **Cut and place many clips at once.** Cut clips at every bar or named part, put them one after another, spread them evenly, let two
+  clips or whole stretches change places, or fill a stretch with a loop. Right-click clips and open **Time**.
+  [Split at every…](app) [Place clips…](app) Read more in [The arrangement](arrangement.md).
+- **Repair one line of a recording.** Turn on **Only the selection** in the Recording panel and select the bad line. The song starts
+  up to four bars earlier, and only that part is recorded again. With the loop on, each round is a take. It works for notes too.
+  [Record only the selection, or everything](app) Read more in [Record notes and sound](recording.md).
 - **Start every effect from ready settings.** Open a compressor, an equaliser, a reverb or any other effect, click **Default** above its
   controls and choose what you need, such as **Even out a voice** or **Drums: hit harder**. Effects on notes have them too. Read
   more in [Mixing](mixing.md).
@@ -85,6 +118,9 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 - **Give your song chords.** A thin line under the ruler names the chord of each bar. Double-click it for suggestions that suit the
   key, or let Bloodline find the chords of your notes or of a recording. The note editor marks what suits them, and Ideas
   can follow them. [Show or hide the chord track](app) Read more in [Chords of the song](chords.md).
+- **Stretch and shape notes by hand.** Select some notes, and drag the right edge of their frame to play them in half or twice the
+  time. The buttons above draw a crescendo, a swell or a wave, split and join notes, and let them last until the next.
+  [Stretch notes…](app) Read more in [Writing notes](notes.md).
 - **Write in 6/8, 7/8 or 12/8.** Click **4/4** at the top to choose a time signature, or type your own, such as 11/8. Type
   3+2+2/8 to choose where the metronome is louder. Imports keep these bars too.
   [Time signature: another, or its accents…](app) Read more in [Time and tempo](time.md).
@@ -233,7 +269,7 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
   with the notes. Open a note clip first. [Show pressure under the notes](app) Read more in [Play and record](playing.md).
 - **Drop a whole Ableton project.** The set opens with its recordings, and its locators become the parts of the song.
   [Import from Ableton…](app) Read more in [From Ableton Live](ableton.md).
-- **Move loops across a change of tempo.** One that follows the tempo is cut there, so each piece plays at its own speed.
+- **Move loops across a change of tempo.** One that follows the tempo keeps time on both sides of it.
   Read more in [Time and tempo](time.md).
 - **Hear the automation of old plugins.** When an Ableton set automates a VST2 plugin, its VST3 version now follows, if both call the
   setting the same. Read more in [From Ableton Live](ableton.md).
