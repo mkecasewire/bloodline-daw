@@ -1,0 +1,18 @@
+namespace engrave
+
+test "a twelve note riff stays in one position and adapts to a new string" {
+    let tuning = score.tuning(0)
+    let notes = [RiffNote { start: i.to_f64(), length: 1.0, pitch: (54 + (i * 7) % 13).to_u8() } for i in 0..12u64]
+    let at = finger_riff(notes, tuning, 0)
+    assert at.all({ f => f.position == at[0].position })
+    let was = at[1].string
+    assert move_fret(mut notes[..], mut at[..], 1, tuning, 0) && at[1].string != was
+    for i in 0..notes.len() {
+        assert at[i].string > 0 && tuning[tuning.len() - at[i].string.to_u64()] + at[i].fret == notes[i].pitch
+        assert reachable(at[i].fret, at[i].position)
+    }
+    // Two overlapping notes which can only sound on the bottom string, and one below the capo.
+    let low = [RiffNote { start: 0.0, length: 2.0, pitch: 42 }, RiffNote { start: 1.0, length: 1.0, pitch: 43 }, RiffNote { start: 2.0, length: 1.0, pitch: 41 }]
+    let f = finger_riff(low, tuning, 2)
+    assert f[0].string == 6 && f[0].fret == 0 && f[1].string == 0 && f[2].string == 0
+}

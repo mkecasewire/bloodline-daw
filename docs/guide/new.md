@@ -103,6 +103,8 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Write and change notes
 
+- **Get tablature from a recording.** Choose a tuning and capo, then click a fret to move a note to another string.
+  [Write as tablature…](app) See [Sheet music](sheet-music.md).
 - **Call the notes as you learned them.** Choose C D E, the same with H and B, or do re mi, and whether middle C is C3, C4 or
   C5. Chords, keys, sheets and the tuner follow, and you can type names that way. See [Writing notes](notes.md).
 - **Read the names of the drums in every kit.** Drum kits of SoundFonts, kits of your own recordings and named drum plugins show their drums

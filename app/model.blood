@@ -867,6 +867,7 @@ pub struct Model {
     pub beating: Beating = Beating {}
     pub aligning: AlignState = AlignState {}
     pub hearing: HearPanel = HearPanel {}
+    pub riff_sheet: RiffSheet = RiffSheet {}
     pub clip_effect: ClipEffect = ClipEffect {}
     pub clip_sound: ClipSound = ClipSound {}
     pub tones: NoteTones = NoteTones {}

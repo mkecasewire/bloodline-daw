@@ -12,6 +12,19 @@ keeps the paper. The zoom only changes the screen.
 Bloodline shows the written notes, lyrics, simple chord names and dynamics. Chord names are guesses from notes struck
 together on a staff. Dense passages can crowd the page. Use the MusicXML file below to refine the layout in a notation editor.
 
+## Write a recorded riff as tablature
+
+Right-click one audio clip and choose **Notes › Write as tablature…**. Use a clear single line of guitar or bass.
+Bloodline listens as it does for **Turn into notes**, then looks for a comfortable position across the whole phrase.
+Choose a tuning, adjust individual strings or set the capo. Fret numbers count from the capo.
+
+Click a number to move it to another string. The other notes adapt, even on the next page. **Free strings** lets
+Bloodline choose again. Changing tuning or capo also clears fixed strings. A cross (×) marks a note that cannot fit.
+A bend (b), slide (`/` or `\`) or pull-off (p) is a guess from pitch movement and the strength of neighbouring notes.
+
+Choose **View and print** or **Save MusicXML** before closing. This leaves your recording and song unchanged.
+When some notes cannot fit, the sheet keeps the ordinary notes above the tablature.
+
 ## Save notes as sheet music
 
 Bloodline can save notes as a `.musicxml` file (MusicXML 4.0) that notation programs such as MuseScore,
