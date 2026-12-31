@@ -139,7 +139,7 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 - **Paste a folk tune and hear it.** Copy a tune in ABC notation from the web and press Ctrl+V in an empty song, or
   drop an `.abc` file. Its chords can play along. [Paste a tune in ABC notation…](app) See [Open songs from other
   programs](import.md).
-- **Open scores of MuseScore as they are.** Drop a `.mscz` file of MuseScore 3 or 4 on the arrangement. Chord names,
+- **Open scores of MuseScore as they are.** Drop a `.mscz` file of MuseScore 1 to 4 on the arrangement. Chord names,
   repeats, words and loudness come along, and a preview shows what stays out. [Import sheet music…](app) See [Open
   songs from other programs](import.md).
 - **Print a score.** View the song or one part on A4 or Letter paper. [Show as sheet music](app) See [Sheet
@@ -756,6 +756,8 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 - **Open a DAWproject as it was.** Clips lie right where the tempo changes, crossfades stay crossfades, and linked clips still change together.
   A file with too many clips brings the tracks that fit. Read more in
   [Open songs from other programs](import.md).
+- **Open the old scores of the web.** Scores that were saved by MuseScore 1 and 2 now open as they are, and strummed
+  chords of Guitar Pro sound string by string. [Import sheet music…](app) See [Open songs from other programs](import.md).
 - **Bring in more of an Ardour session.** Automation of volume and pan, level lines and muted regions come along, and layers that sound
   together get tracks side by side. [Import Ardour session…](app) Read more in [Open songs from other programs](import.md).
 - **Bring in more of an AAF session.** Mute, solo and moving pan come along, and you can give every channel of a surround recording a
