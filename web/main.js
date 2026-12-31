@@ -1144,7 +1144,7 @@ const controls = createControls({
   report: sendControllers,
 })
 addEventListener('keyup', (event) => {
-  if (event.code === 'KeyL' && ui && !appFailed && ui.exports.app_control_gesture(ui.handle, 4, 11, 0, 0)) {
+  if (event.code === 'KeyL' && ui && !appFailed && ui.exports.app_control_gesture(ui.handle, 4, 14, 0, 0)) {
     for (const [effect, argument] of drainEffects(ui.exports, ui.handle)) perform(effect, argument)
     ui.wake()
   }
