@@ -284,3 +284,16 @@ test "every browser can write an MP3, and only an MP3 has 320 kbit/s" {
     assert again.m.load_export_prefs(std.bytes.of_str(json))
     assert again.m.export_ui.format is .Mp3 && again.m.export_ui.bitrate == 320000
 }
+
+test "every track on its own can be an MP3, and the size counts all of them" {
+    let r = dialog()
+    r.click_on(0, "Export\u{2026}")
+    r.click_on(0, "Every track on its own")
+    r.click_on(0, "MP3")
+    r.click_on(0, "320 kbps")
+    let json = r.m.export_settings_json()
+    assert json.contains("\"stems\":true") && json.contains("\"format\":\"mp3\"") && json.contains("\"bitrate\":320000")
+    let files = r.m.export_files()
+    // Six seconds each.
+    assert files > 1 && r.m.export_expected_bytes() == (files * (4096 + 240_000), false)
+}

@@ -926,6 +926,7 @@ bl_wave_info(h, mut out: [f64]) -> u32                              [container, 
 bl_wave_decode(h, block: [u8], channel: u32, mut out: [f32]) -> u32 complete frames decoded from frame-aligned audio bytes
 bl_wave_close(h) -> bool
 bl_resample_open(in_rate: u32, out_rate: u32, frames: u64, ch: u32, quality: u32) -> u64  streaming resampler (0 export, 1 preview)
+bl_resample_loop_open(in_rate: u32, out_rate: u32, frames: u64, out_frames: u64) -> u64  the same for a stereo loop, whose ends stay neighbours
 bl_resample_out_frames(h) -> u64                                    total output frames, 0 on bad handle
 bl_resample_next_frame(h) -> i64                                    next source frame for feed, -1 when only reading remains
 bl_resample_feed(h, left: [f32], right: [f32]) -> u64               frames consumed starting at next frame
@@ -1414,7 +1415,8 @@ files, which a test of the writer compares, so both sides change together. A WAV
 the app again when the song is opened. Neither the saved song nor a `.bloodline` file has it.
 
 With `stems` in its settings, the worker exports every track on its own (`web/stems.js`). It asks the page for a recording when a
-track needs it (`need`, answered with `sample`) and writes WAV files of equal length straight into a ZIP. For each file it takes
+track needs it (`need`, answered with `sample`) and writes WAV files of equal length straight into a ZIP. Files of the other formats
+are encoded whole (`encodeFile`), because only then their size is known, and put into the ZIP at the end. For each file it takes
 the plan apart and writes one in which only that track has clips and notes. Silent strips stay in it if something depends on
 them: what the track runs through or follows, and all that others wait for, because their effects are late or they are moved in
 time (`lateTracks`, `only`). So delays and automation are the same in every file. The engine works on every strip of a plan,
