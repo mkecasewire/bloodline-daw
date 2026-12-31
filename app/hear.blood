@@ -65,9 +65,26 @@ pub fn Model.input_delay(mut m: Model, trip: f64, late: f64, measured: bool) -> 
     true
 }
 
+/// The answer of `late_effects`, which writes a whole plan, for one revision of the song and one sample rate.
+pub struct LateNames {
+    pub revision: u64 = 0
+    pub rate: f64 = 0.0
+    pub names: Vec<str> = []
+}
+
+fn LateNames.fits(x: LateNames, m: Model) -> bool { x.revision == m.song.revision() && x.rate == m.rate() }
+
+/// Finds the late effects once for each change of the song, while a panel that names them is open.
+pub fn Model.keep_late(mut m: Model) {
+    let shown = m.live_play.on && !m.play_surface.on || m.rec.open && m.records_input()
+    if !shown || m.late_names.fits(m) { return }
+    m.late_names = LateNames { revision: m.song.revision(), rate: m.rate(), names: late_effects(m) }
+}
+
 /// The effects whose delay a player feels, as "Harshness on Main": those that the engine leaves out if it is told to. All tracks
 /// wait for the latest one, so each of them counts.
 priv fn late_effects(m: Model) -> Vec<str> {
+    if m.late_names.fits(m) { return m.late_names.names.clone() }
     let p = m.song.project()
     if !p.main_effects.any({ d => catalog.looks_ahead(d.kind) }) && !p.tracks.any({ t => t.effects.any({ d => catalog.looks_ahead(d.kind) }) }) { return [] }
     let ids = m.song.left_out(m.rate())

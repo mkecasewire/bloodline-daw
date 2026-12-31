@@ -124,10 +124,11 @@ function mixChunk(channels, left, right, count) {
 
 /**
  * Decodes a WAV, RF64, BW64, AIFF or AIFF-C Blob using `exports` (`engine.wasm`) in bounded slices.
- * Returns `{ rate, channels, tempo, container, sourceRate, recovered, recorded }`, the last the time in seconds where it was
- * recorded or -1, or `null` if unsupported/damaged.
+ * A `targetRate` of 0 keeps the rate of the file.
+ * Returns `{ rate, channels, tempo, container, sourceRate, bits, sides, recovered, recorded }`: how many channels the file has as
+ * `sides`, and as the last the time in seconds where it was recorded or -1. `null` if unsupported/damaged.
  */
-export async function decodeWaveBlob(x, blob, targetRate, { chunkFrames = CHUNK, quality = 0 } = {}) {
+export async function decodeWaveBlob(x, blob, wantedRate, { chunkFrames = CHUNK, quality = 0 } = {}) {
   if (!blob || !blob.size) return null
   const { handle, info } = await openWaveHandle(x, blob)
   if (!handle || !info) return null
@@ -146,6 +147,7 @@ export async function decodeWaveBlob(x, blob, targetRate, { chunkFrames = CHUNK,
   try {
     const { rate: rawRate, channels, bits, offset, frames, tempo, container, recovered, recorded } = info
     const srcRate = Math.round(rawRate)
+    const targetRate = wantedRate || srcRate
     if (
       !Number.isFinite(rawRate) ||
       rawRate <= 0 ||
@@ -207,6 +209,8 @@ export async function decodeWaveBlob(x, blob, targetRate, { chunkFrames = CHUNK,
         tempo: tempo > 0 && Number.isFinite(tempo) ? tempo : 0,
         container,
         sourceRate: rawRate,
+        bits,
+        sides: channels,
         recovered,
         recorded,
       }
@@ -293,6 +297,8 @@ export async function decodeWaveBlob(x, blob, targetRate, { chunkFrames = CHUNK,
       tempo: tempo > 0 && Number.isFinite(tempo) ? tempo : 0,
       container,
       sourceRate: rawRate,
+      bits,
+      sides: channels,
       recovered,
       recorded,
     }
