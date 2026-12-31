@@ -121,6 +121,7 @@ pub fn Reader.strip(mut r: Reader, node: u32, group: Option<u64>) -> Strip {
     let list = r.doc.find(node, "DeviceChain/DeviceChain/Devices")
     r.knobs.clear()
     r.find_slot_controls(node)
+    r.splits = r.doc.is(node, "MidiTrack") || r.doc.is(node, "AudioTrack")
     r.follow_macros(list, 0)
     let zones: Vec<Zone> = []
     r.zones(list, EVERY_KEY, mut zones)

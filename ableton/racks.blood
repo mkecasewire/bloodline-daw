@@ -50,6 +50,7 @@ pub fn Set.unpack_racks(mut s: Set, most: u64) {
             while splits.len() < s.tracks.len() { splits.push(splits[i]) }
         } else { i += 1 }
     }
+    for t in mut s.tracks { t.strip.hold_selectors() }
     // Do this after the track splits so their new returns also pass through the rack on Main.
     for t in s.tracks { b.bus_sends += connections(t.strip) }
     for x in s.groups { b.bus_sends += connections(x) }
@@ -94,6 +95,37 @@ priv fn rack_name(d: Device) -> str {
 }
 
 priv fn is_splittable(d: Device) -> bool { is_parted(d) || d.on && (d.chains.len() > 1 || d.selector != 0 && !d.chains.is_empty()) && (d.kind == "InstrumentGroupDevice" || d.kind == "AudioEffectGroupDevice") }
+
+// A rack that is still whole, because the song is full, keeps the chains that were chosen when the set was saved.
+fn Strip.hold_selectors(mut s: Strip) {
+    let heard: Option<Vec<Zone>> = .None
+    for d in mut s.devices {
+        if hold_selector(mut d) && d.kind == "InstrumentGroupDevice" { heard = .Some(chain_zones(d)) }
+    }
+    if heard is .Some(zones) && !s.zones.is_empty() { s.zones = zones }
+}
+
+// The zones of the chains of a rack with the level of each.
+priv fn chain_zones(d: Device) -> Vec<Zone> {
+    let all: Vec<Zone> = []
+    for c in d.chains {
+        for z in c.zones { all.push(Zone { gain: z.gain * c.gain, pan: std.f64.clamp(z.pan + c.pan, -1.0, 1.0), mute: z.mute || c.mute, ..z.clone() }) }
+    }
+    all
+}
+
+// The same for the racks inside. True if the rack itself had a selector that moves.
+priv fn hold_selector(mut d: Device) -> bool {
+    let choice = d.params.find_index({ p => d.selector != 0 && p.name == "ChainSelector" })
+    if choice is .Some(i) {
+        d.selector = 0
+        let x = std.f64.floor(d.params[i].value)
+        for c in mut d.chains { c.mute = c.mute || x < c.select_range.low || x > c.select_range.high }
+        if d.chains.view_of().any({ c => !c.mute }) { d.chains.retain { c => !c.mute } }
+    }
+    for c in mut d.chains { for inner in mut c.devices { let _ = hold_selector(mut inner) } }
+    choice.is_some()
+}
 
 fn Rebuild.tidy_strip(mut b: Rebuild, mut s: Strip) {
     b.tidy(mut s.devices, s.name, 0)
