@@ -30,6 +30,8 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
   impacts, swells and small noises. See [Files and formats](files.md).
 - **Soften room reflections after words.** Select the recording and choose [Less room…](app).
   Compare the result with the original in **Clean up**. Read more in [The arrangement](arrangement.md).
+- **Hear your mix on a phone or in a car.** **As on** in **Meters** plays it as on a phone, a laptop or a kitchen radio, in a car or a
+  large room, or with one ear. It is only for listening and never in an export. [Meters](app) Read more in [Mixing](mixing.md).
 - **See that your Ableton track is loading.** A turning wheel appears as soon as you open a Live set and stays until the song is there. It also
   names the recording it is working on. [Import from Ableton…](app) Read more in [From Ableton Live](ableton.md).
 - **Turn several tracks together.** Drag volume, pan, send or headers of chosen tracks together (hold **Alt** for one), arm them with **R**, select with **Shift+Left/Right** in the mixer, and spread pans with **Even spread**. Read more in [Mixing](mixing.md).

@@ -639,8 +639,15 @@ To find out where two sounds fight, pick a track with the arrows beside **Compar
 red bar marks where both are loud, and the text names the frequencies. Turn one of them down there with an **Equaliser**.
 
 **Listen to** changes what you hear: **Mono**, only **Left**, only **Right**, or the **Difference**, which is what
-gets lost in mono. A red sign at the bottom stays until you click it. Exports and recordings always have the whole mix,
-and another song starts in stereo.
+gets lost in mono.
+
+**As on** plays the mix as other people may hear it: on a **Phone**, a **Laptop** or a **Kitchen radio**, in a **Car** or a
+**Large room**, or with **One ear**. A bass that is gone on the phone needs some sound above 350 Hz, for example from a **Saturator**.
+Each is as loud as the mix, so you compare only the sound. They are typical examples, not copies of real devices. Listen on
+headphones or good speakers. Click the button again to hear the mix itself.
+
+While you listen to anything but the mix, a red sign stays at the bottom until you click it. Exports and recordings always
+have the whole mix, and another song starts in stereo.
 
 ## Check the mix
 

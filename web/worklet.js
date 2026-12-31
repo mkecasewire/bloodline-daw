@@ -36,7 +36,7 @@ class Player extends AudioWorkletProcessor {
     this.watching = 0
     // How many sources the Meters panel looks at, and how the person listens.
     this.views = 0
-    this.ears = createEars()
+    this.ears = createEars(sampleRate)
     this.load = createLoad(sampleRate)
     // How much gives way because the computer is too slow. It goes back to 0 only at rest, so it cannot flutter.
     this.level = 0
