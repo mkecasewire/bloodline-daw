@@ -553,7 +553,7 @@ pub fn AutoLane.held_text(l: AutoLane) -> Option<str> {
 priv fn lane_hit(l: AutoLane, x: f64, y: f64) -> LaneGrab {
     let p = l.knob.param()
     let best: Option<u64> = .None
-    let reach: f64 = if l.finger { 20.0 } else { REACH_PX }
+    let reach: f64 = if l.finger { FINGER_PX } else { REACH_PX }
     let gap = reach
     let first = std.slice.partition_point(l.list.view_of()) { q => l.x_of(q.beat) < x - reach }
     for i in first..l.list.len() {

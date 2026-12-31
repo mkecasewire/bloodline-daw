@@ -163,7 +163,7 @@ fn Engine.run_front(mut e: Engine, slot: u64, c: Chain, covered: bool, clock: Ef
         let k = e.current.outside_of[i]
         if k == NO_UNIT { continue }
         let (frame, _) = clock.heard(e.current.late[i], 0)
-        e.current.outsides[k].pass(e.played.at, std.f64.max(0.0, frame / e.rate), fade,
+        e.current.outsides[k].pass(e.played[0].at, std.f64.max(0.0, frame / e.rate), fade,
                                    mut e.current.buses[slot].left[0..n], mut e.current.buses[slot].right[0..n])
     }
     last = std.num.max(last, sound_end(e.current.buses[slot].left[0..n], e.current.buses[slot].right[0..n], QUIET))

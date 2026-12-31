@@ -280,8 +280,7 @@ priv fn put_idea(mut m: Model, samples: [u32]) -> bool {
             m.song.add_clip(track, samples[k], beat)
         }
         if clip is .Some(id) && m.song.clip(id) is .Some(c) {
-            // An undone track may have had the same id.
-            m.heights.remove(c.track)
+            m.row_added(c.track)
             made.push(id)
         }
     }

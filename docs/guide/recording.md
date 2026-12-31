@@ -12,15 +12,18 @@ each from its own input.
    Click **R** on the track or on its mixer strip to arm it. Allow microphone access when the browser asks.
 2. Click the device name at the bottom left to choose a microphone or an interface. Above it you
    see how many inputs the browser offers.
-3. Arm a track for each thing you record. Each new one takes the next free input. To change
-   it, click **Input 1** beside the track's name. Choose a single input for a microphone or a guitar, and a pair such
+3. To record several things at once, hold **Ctrl** (**Cmd** on a Mac) and click **R** on each further track.
+   Each new one takes the next free input. To change it, click **Input 1** beside the track's name. Choose a single input for a microphone or a guitar, and a pair such
    as **Inputs 1 + 2** for something in stereo.
 4. Play the loudest part and watch the meter of each track. If one says **Too loud**, turn down that
    input on your device. The track volume changes playback, not the recording.
 
 ![Click Audio track beside the plus sign below the last track.](recording.png)
 
-Click **R** again to leave a track out. Groups and returns have no **R** button. If the device won't open, check the
+**R** without Ctrl arms only that track and lets go of the others, so a second voice does not record over the first.
+The line at the bottom names the tracks that were let go. Each remembers its input for the next time. With several
+tracks selected, **R** on one of them arms them all and lets go of the rest. Click **R** again to leave a track out. While you
+record, nothing can be armed or let go. Groups and returns have no **R** button. If the device won't open, check the
 browser's microphone permission, close other apps using it and click **Try again**.
 
 ## Check the microphone
@@ -61,8 +64,8 @@ recording does not start and a message says which one.
    the count, even if the metronome is off. Press **Esc** during the count to cancel.
 3. Play when the count ends. Keep this tab in view. Press **Space** or click
    **Stop recording** to finish. Wait for the new clips to appear, one on each armed track and with its name.
-4. Click each **R** again with the panel open to release the input. **Close panel** only
-   hides the controls. Click the **R** of an armed track to show them again.
+4. Click each **R** again to release the input. **Close panel** only hides the controls. To see them again, press
+   **Ctrl+K** and choose **Show the recording panel**.
 
 With the loop off, or the start marker behind it, the song plays straight on. Existing clips
 on the armed tracks stay quiet. The new clips replace the part they cover, and all begin at the same
@@ -245,7 +248,7 @@ until you close or reload the page. It remembers notes only, not sound from a mi
 
 ## Both at once
 
-Arm one instrument track and any number of audio tracks. **Record** then writes a clip on each of them, and one undo
+Arm one instrument track and any number of audio tracks, with **Ctrl+click** on **R** from the second one on. **Record** then writes a clip on each of them, and one undo
 takes back all of them.
 
 ## If the recording lands late

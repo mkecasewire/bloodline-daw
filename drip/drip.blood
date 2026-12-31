@@ -125,6 +125,7 @@ priv fn Instrument.shape(mut i: Instrument) {
     to[P_WOBBLE] = i.moved(catalog.DRIP_WOBBLE, P_WOBBLE)
     to[P_ECHO] = i.moved(catalog.DRIP_ECHO, P_ECHO)
     to[P_SPACE] = i.moved(catalog.DRIP_SPACE, P_SPACE)
+    i.shape_drums(mut to)
     if i.value(catalog.DRIP_EFFECTS) == 0.0 {
         for at in [P_CHORUS, P_DRIVE, P_CRUSH, P_WOBBLE, P_ECHO, P_SPACE] { to[at] = 0.0 }
     }

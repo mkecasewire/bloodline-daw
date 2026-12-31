@@ -138,7 +138,7 @@ fn Reedbox.render(mut box: Reedbox, mut notes: Notes, at: u64, mut left: [f32], 
             let noise = lift * audio.rng_bipolar(mut key.random)
             let sum = (noise - key.last[gap - 1]) * (key.air + key.click)
             key.last = [noise, key.last[0], key.last[1], key.last[2]]
-            key.click *= box.click_fall
+            key.click = dying(key.click, box.click_fall)
             for reed in mut key.reeds { if reed.step > 0.0 { sum += reedbox_sample(mut reed) } }
             let x = sum * key.gain.at(at + k) * n.step(key.amp, 1.0, notes.fade_step).to_f32()
             left[k] += x
