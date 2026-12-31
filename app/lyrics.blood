@@ -514,7 +514,7 @@ priv fn draw_lyrics_body(mut v: ui.View<Msg>, m: Model) {
             let words = [x.beat for x in all if !x.text.is_empty()].len()
             let timed = [x.beat for x in all if !x.text.is_empty() && x.beat.is_some()].len()
             if words > 0 { line(mut v, "count", "${counted(words, "line")}, $timed with a time", 11.0, 0, DIM_TEXT) }
-            button(mut v, "close", "×", .Plain, 22.0, 20.0, false, ask_lyrics(.Toggle))
+            close_button(mut v, "the lyrics", "×", 22.0, 20.0, ask_lyrics(.Toggle))
         }
         let what = if m.lyrics.chosen is .Some(i) { "Words of line ${i + 1}" } else { "Paste all the words here, or type a line and press Enter" }
         line(mut v, "what", what, 11.0, 0, DIM_TEXT)

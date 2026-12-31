@@ -341,7 +341,7 @@ priv fn draw_notepad_body(mut v: ui.View<Msg>, m: Model) {
             let count_ink = if notepad_near_limit(full) { RED } else { DIM_TEXT }
             let count_style = v.style(ui.Style { font: small, color: .Some(rgb(count_ink)) })
             v.text("count", "${full.len()} / ${session.MAX_NOTEPAD}", count_style)
-            button(mut v, "close", "×", .Plain, 22.0, 20.0, false, Msg.Notepad { msg: .Close })
+            close_button(mut v, "the notepad", "×", 22.0, 20.0, Msg.Notepad { msg: .Close })
         }
         // Editable plain-text lines.
         let total = np.lines.len()

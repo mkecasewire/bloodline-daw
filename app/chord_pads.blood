@@ -312,7 +312,7 @@ priv fn draw_pads_panel(mut v: ui.View<Msg>, m: Model) {
             v.space()
             if m.last.some && !m.taking() { button(mut v, "keep", "Keep what I just played", .Plain, 140.0, 24.0, false, Msg.KeepPlayed { act: .Ask }) }
             else if !m.live_play.midi { button(mut v, "midi", "Use a MIDI keyboard", .Plain, 130.0, 24.0, false, Msg.Live { msg: .UseMidi }) }
-            button(mut v, "close", "Close", .Plain, 54.0, 24.0, false, Msg.ChordPads { msg: .Toggle })
+            close_button(mut v, "the chord pads", "Close", 54.0, 24.0, Msg.ChordPads { msg: .Toggle })
         }
     }
 }

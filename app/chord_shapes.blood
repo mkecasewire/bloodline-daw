@@ -197,7 +197,7 @@ priv fn draw_shapes_head(mut v: ui.View<Msg>, m: Model) {
                 }
             } }
             v.space()
-            button(mut v, "close", "Close", .Plain, 60.0, 24.0, false, ask_shapes(.Toggle))
+            close_button(mut v, "the chord shapes", "Close", 60.0, 24.0, ask_shapes(.Toggle))
         }
         v.row("more", row) { mut v =>
             if x.way != .Piano {

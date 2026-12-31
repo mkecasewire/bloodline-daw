@@ -189,7 +189,7 @@ priv fn draw_play(mut v: ui.View<Msg>, m: Model, x: LivePlay, h: f64, late: Vec<
         if m.last.some && !m.taking() { button(mut v, "keep", "Keep what I just played", .Plain, 140.0, 24.0, false, Msg.KeepPlayed { act: .Ask }) }
         button(mut v, "surface", "Surface", .Plain, 60.0, 24.0, false, Msg.Live { msg: .Surface { msg: .Show { on: true } } })
         v.describe(0, "Play with fingers or the mouse on rows of keys")
-        button(mut v, "close", "Close", .Plain, 60.0, 24.0, false, Msg.Live { msg: .Toggle })
+        close_button(mut v, "the keyboard", "Close", 60.0, 24.0, Msg.Live { msg: .Toggle })
     }
 }
 

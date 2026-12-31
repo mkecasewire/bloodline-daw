@@ -271,7 +271,7 @@ priv fn draw_to_do_body(mut v: ui.View<Msg>, m: Model) {
             v.space()
             let open = [x.id for x in m.song.to_dos() if !x.done].len()
             if !order.is_empty() { line(mut v, "count", "$open open, ${order.len() - open} done", 11.0, 0, DIM_TEXT) }
-            button(mut v, "close", "×", .Plain, 22.0, 20.0, false, ask_to_do(.Toggle))
+            close_button(mut v, "the list of things to do", "×", 22.0, 20.0, ask_to_do(.Toggle))
         }
         let place = ruler_label(m.to_do.beat, m.bars())
         let what = if m.to_do.chosen.is_some() { "Words of the note at bar $place" } else { "New note at bar $place. Type and press Enter" }

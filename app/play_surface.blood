@@ -176,7 +176,7 @@ priv fn draw_surface_settings(mut v: ui.View<Msg>, m: Model, left: f64, w: f64, 
             surface_choice(mut v, "modulation", "Up and down: modulation", "Modulation", s.modulation, 74.0, "The finger that moved furthest counts for all", .Modulation { on: true })
             v.space()
             surface_button(mut v, "piano", "Show the piano", "Piano", false, 50.0, .Show { on: false })
-            button(mut v, "close", "Close", .Plain, 50.0, 24.0, false, Msg.Live { msg: .Toggle })
+            close_button(mut v, "the keyboard", "Close", 50.0, 24.0, Msg.Live { msg: .Toggle })
         }
     }
 }

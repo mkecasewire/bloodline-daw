@@ -133,7 +133,8 @@ choose **Takes › Draw the wave…**. [Draw the wave…](app)
 1. Click on the fault in the picture. The view goes close enough to show every sample as a dot. Move with the wheel or the arrow keys,
    zoom with **Ctrl** and the wheel, and make a quiet wave taller with **Height**.
 2. Choose **Select**, drag over the click and press **Smooth**. It calculates up to 20 ms from the wave on both sides, so the
-   place joins without an edge. Select all of the click, but not much more.
+   place joins without an edge. Select all of the click, but not much more. Without a pointer, the arrow keys on the picture move the
+   place and **Shift** with them changes its length. Zoom in for finer steps.
 3. Or choose **Pencil** and drag to draw the samples yourself. Only the samples you go over change. If the view is too far away, the
    line below the picture says how close to go, and one click goes there.
 4. **Both sides** changes left and right together: the pencil gives them the same wave, and Smooth works out each from its own sound.
