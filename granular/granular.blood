@@ -214,6 +214,7 @@ pub fn Instrument.note_on(mut i: Instrument, pitch: u32, velocity: f64) -> bool 
 /// Start a key that sounds at `place`, in semitones with 440 Hz at 69. Its origin keeps written notes apart from the hand's wheels.
 pub fn Instrument.press(mut i: Instrument, pitch: u32, place: f64, velocity: f64, live: bool) -> bool {
     if pitch > 127 || !(velocity >= 0.0 && velocity <= 1.0) { return false }
+    if i.voices.all({ v => v.order == 0 }) { i.level = i.values.get(LEVEL) }
     let slot = i.slot(pitch)
     i.order = i.order.wrapping_add(1)
     if i.order == 0 { i.order = 1 }
@@ -386,7 +387,6 @@ pub fn Instrument.render(mut i: Instrument, mut left: [f32], mut right: [f32], s
     if left.len() != right.len() || left.len() > MAX_BLOCK { return false }
     if !sample_r.is_empty() && sample_r.len() != sample_l.len() { return false }
     if left.is_empty() { return true }
-    if i.voices.all({ v => v.order == 0 }) { i.level = i.values.get(LEVEL) }
     // From silence to full level in 10 ms, so that a jump of the setting does not click.
     let step = 100.0 / i.rate
     let repeat = i.values.get(LOOP) == 1.0

@@ -403,6 +403,9 @@ pub fn Struck.press(mut s: Struck, pitch: u32, place: f64, velocity: f64, live: 
     if pitch > 127 || !(velocity >= 0.0 && velocity <= 1.0) || !std.f64.is_finite(place) { return false }
     let vel = velocity
     if vel <= 0.0 { return true }
+    // A glide that a silence cut short is over.
+    s.level = s.toward(s.level, s.level.target)
+    s.resonator = s.toward(s.resonator, s.resonator.target)
     let p = struck_params(s)
 
     // 1. Re-strike if this exact key is already sounding and not fading out.

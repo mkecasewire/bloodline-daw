@@ -235,3 +235,16 @@ test "the level of Struck jumps without a click" {
     for i in 9600u64..10_560 { assert (before[i] - before[i - 1]).abs() < 1.5 * usual }
     assert struck_test_peak(before[10_200..]) == 0.0
 }
+
+test "a note of Struck after a silence starts at the new level" {
+    let cut = Instrument.new(STRUCK, 48_000.0) ?? panic_struck()
+    assert cut.note_on(48, 0.8)
+    let _ = struck_test_render(mut cut, 960)
+    assert cut.set(15, 20.0)
+    let _ = struck_test_render(mut cut, 128)
+    cut.silence()
+    let fresh = Instrument.new(STRUCK, 48_000.0) ?? panic_struck()
+    assert fresh.set(15, 20.0)
+    assert cut.note_on(48, 0.8) && fresh.note_on(48, 0.8)
+    assert struck_test_render(mut cut, 960) == struck_test_render(mut fresh, 960)
+}
