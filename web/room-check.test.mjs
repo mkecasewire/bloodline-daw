@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { LEVELS, POINTS, averageCurve, chooseBands, evened, heardWell, measureTone, playTone, risingTone, roomWords } from './room-check.js'
+import { LEVELS, POINTS, averageCurve, chooseBands, evened, heardWell, measureTone, openRoomCheck, playTone, risingTone, roomWords } from './room-check.js'
 import { createEvener, roomBands, roomState, safeBands } from './room.js'
 import { filterOf, levelAt } from './speakers.js'
 
@@ -118,4 +118,42 @@ test('the tone begins softly, is never louder than -20 dBFS, and stops at once o
   const two = desk(async () => { throw Error('gone') })
   await assert.rejects(playTone(two.context, two.recorder, 0, 0.01, new AbortController().signal), /gone/)
   assert.deepEqual(two.log.slice(-3), [['gain', 0], ['off'], ['stop']])
+})
+
+test('the microphone is not asked for if the panel is closed while the sound wakes up', async (t) => {
+  // Just enough of a page for the panel.
+  const element = () => {
+    const parts = new Map()
+    return {
+      children: [], setAttribute() {}, showModal() {}, close() {}, remove() {}, focus() {},
+      append(child) { this.children.push(child) },
+      replaceChildren(...children) { this.children = children },
+      querySelector(what) { return parts.get(what) ?? parts.set(what, element()).get(what) },
+    }
+  }
+  const panel = element()
+  let asked = 0
+  const page = {
+    document: { addEventListener() {}, removeEventListener() {}, getElementById: () => null, createElement: (kind) => (kind === 'dialog' ? panel : element()), body: element() },
+    navigator: { mediaDevices: { async getUserMedia() { asked++; throw Error('No microphone here.') } } },
+    addEventListener() {}, removeEventListener() {},
+  }
+  for (const [name, value] of Object.entries(page)) {
+    const old = Object.getOwnPropertyDescriptor(globalThis, name)
+    Object.defineProperty(globalThis, name, { value, configurable: true, writable: true })
+    t.after(() => (old ? Object.defineProperty(globalThis, name, old) : delete globalThis[name]))
+  }
+  let wake
+  const context = Object.assign(new EventTarget(), { state: 'suspended', sampleRate: rate, audioWorklet: { async addModule() {} }, resume: () => new Promise((resolve) => (wake = resolve)) })
+  const measure = async (closes) => {
+    openRoomCheck({ context, onChange() {} })
+    const done = panel.querySelector('footer').children[0].onclick()
+    if (closes) panel.querySelector('header button').onclick()
+    wake()
+    await done
+  }
+  await measure(true)
+  assert.equal(asked, 0)
+  await measure(false)
+  assert.equal(asked, 1)
 })

@@ -355,6 +355,7 @@ export function openRoomCheck({ context, room, inputId = '', onChange }) {
     const halt = () => { if (context.state !== 'running') mine.abort(Error('The sound was paused, so the measurement stopped.')) }
     try {
       await context.resume()
+      signal.throwIfAborted()
       recorder = createRecorder({
         context,
         // The microphone is only measured, never heard.

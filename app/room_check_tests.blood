@@ -26,6 +26,16 @@ test "the room is not checked while the song plays" {
     assert !r.m.effects.contains((ROOM, 0.0)) && r.m.notice.contains("Stop playback")
 }
 
+test "the room is not checked while the input is heard" {
+    let r = ready()
+    r.press_button("Hear yourself")
+    r.run("Check your room…")
+    assert !r.m.effects.contains((ROOM, 0.0)) && r.m.notice.contains("Turn off Hear yourself")
+    r.press_button("Hear yourself")
+    r.run("Check your room…")
+    assert r.m.effects.contains((ROOM, 0.0))
+}
+
 test "the host sets the switch, and nonsense changes nothing" {
     assert !app_room(0, 1)
 }

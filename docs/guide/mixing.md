@@ -941,7 +941,7 @@ have the whole mix, and another song starts in stereo.
 In most rooms some bass notes boom and others vanish. If the bass booms at your desk, you turn it down, and the song is thin everywhere
 else. A microphone can find the notes that boom.
 
-1. Stop the song and choose **Check your room…** in **Meters**, or search for it with **Ctrl+K**.
+1. Stop the song, turn off **Hear yourself** and choose **Check your room…** in **Meters**, or search for it with **Ctrl+K**.
 2. Hold a microphone where your head is when you mix. Set the speakers as loud as you usually do. Click **Start** and allow the microphone.
 3. A rising tone comes from the left speaker, then from the right, at first very softly. Keep still. Then move the microphone a little to
    the left, and to the right, as the panel says. **Stop** or **Close** ends the tone at once.

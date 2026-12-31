@@ -447,7 +447,7 @@ pub enum Msg {
     OpenAlbum
     OpenSongMix
     Mic { action: MicAction }
-    Room { msg: RoomMsg }
+    EarRoom { msg: EarRoomMsg }
     Video
     Picture { action: Picture }
     DrumSteps
