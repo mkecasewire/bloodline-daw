@@ -21,6 +21,11 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   one bar before it begins, or with the song on the other side. [Click for the band…](app) Read more in [Export](export.md).
 - **See chords and parts of every song in a set.** The stage view of the set list shows the part, the bars left, the chords, the words
   and the beat, and which songs come next. [Set list…](app) Read more in [Launching loops](launcher.md).
+- **Find sounds that are like this one.** Right-click a sound under **Sounds** and choose **Find similar…** for the nearest thirty
+  among the built-in ones and your own folders. On a drum pad, **Try the next one** swaps the sound while the beat plays.
+  [Find sounds like the clip…](app) Read more in [Files](files.md).
+- **Play an effect with notes.** A chord on another track, or the chords of your song, now tunes **Resonators**, moves **Filter** and
+  chooses the voices of **Pitch and harmony**. [Notes from: play this effect with a track or the chords…](app) Read more in [Mixing](mixing.md).
 - **Hand a song to a film or studio program.** Save it as an AAF file with tracks, clips, fades, levels and markers, and all audio
   inside. Instruments and stretched clips become finished sound, and a list says what stays behind. [Save as AAF session…](app)
   Read more in [Export](export.md).
