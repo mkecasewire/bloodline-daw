@@ -18,18 +18,20 @@ export function openSettings(storage = () => localStorage, full = () => {}) {
   return {
     get: (name) => values[name],
 
-    /** Changes one setting; undefined removes it. */
+    /** Changes one setting; undefined removes it. False if it only lasts until the page closes. */
     set(name, value) {
       values[name] = value
       try {
         storage().setItem(KEY, JSON.stringify(values))
         told = false
+        return true
       } catch (error) {
         if (error?.name === 'QuotaExceededError' && !told) {
           told = true
           full()
         }
         console.warn('The settings could not be saved.', error)
+        return false
       }
     },
   }
