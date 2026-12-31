@@ -63,6 +63,9 @@ Select one or more audio clips, right-click and choose **Time › Cut out pauses
   clips on different tracks that sound at the same time, so that two voices stay in step when you close the gaps.
 - To keep a short pause between phrases instead of none, set **Before** and **After** to half of it each.
 - To take out breaths too, raise **Threshold** until they are dimmed.
+- **+** and **−** under the picture zoom it, and the arrows move along the clip.
+- **Listen** plays the song with the pauses cut out, from the left edge of the picture. **Stop listening**, or any change in the panel,
+  brings the song back as it was.
 
 Press **Cut out pauses** to remove the silence with short fades, or **Split only** to keep every piece in place. One **Undo** restores the original clips.
 If a recording cannot be read, the panel says so and goes by the picture of the waveform instead.

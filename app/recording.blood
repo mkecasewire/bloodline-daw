@@ -454,7 +454,7 @@ pub fn Model.input_names(mut m: Model, names: str, device: u32) {
 pub fn refusal(msg: Msg) -> Option<str> {
     let what = match msg {
         .Undo | .Redo => "undo or redo"
-        .Edit { what: .Tempo } | .Tap | .UseTempo { .. } | .ScaleTempo { .. } => "change the tempo"
+        .Edit { what: .Tempo } | .Tap | .UseTempo { .. } | .UseTempoNow { .. } | .ScaleTempo { .. } => "change the tempo"
         .ToggleLoop | .LoopSelection | .Part { msg: .Loop { .. } } => "change the loop"
         .MarkerHome | .MarkerEnd | .MarkerToSelection | .StepMarker { select: false, .. } | .Part { msg: .Step { .. } } => "move the playhead"
         .NewProject | .Template { .. } | .Demo | .ReplaceNow { .. } | .OpenLiveSet | .FindAudio | .TakeUnsure | .StopLooking | .BuildLiveSet | .AddLiveSet | .OpenFile | .OpenFileNow => "open another project"
