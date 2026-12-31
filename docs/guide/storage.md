@@ -169,10 +169,16 @@ while you make changes. Each song has its own.
 1. Open the project menu and choose **Project › Earlier versions…**.
 2. Pick one by its time and size. **Restore** opens it. The song you have open is kept in the
    list too, so you can go back.
-3. Click **Compare** to read what is different in the song now: which tracks, clips and settings.
-   It says how each one was and how it is. Nothing changes until you click **Restore this version**.
-4. To keep the song as it is now, type a **Version name** and click **Keep this version**. To keep one
+3. Click **What changed** to read what is different in the song now, track by track: clips, volume, effects and more.
+   Click a line to see its place in the arrangement. Nothing in the song changes until you click **Restore this version**.
+4. Was only one track better? Click **Bring this track back…** beside its name. The [track chooser](sharing.md) opens, where you
+   can listen to it alone or with the song. **Add to song** puts it below the others with its recordings, in one undo step, and the
+   track you have now stays. Sends to a return and the effects of the main track do not come along.
+5. To keep the song as it is now, type a **Version name** and click **Keep this version**. To keep one
    from the list, click **Name…** beside it.
+
+**Compare with a file…** in the same window does this for a song file, for instance one that a friend sent back. It then says what
+your friend changed, and **Take this track…** adds one of the tracks to your song.
 
 A version with a name is pinned: it stays until you delete it yourself. The others are thinned out as they
 get older, and the oldest go first when the browser runs out of space. To let go of a pinned
