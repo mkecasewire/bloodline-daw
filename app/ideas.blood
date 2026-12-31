@@ -319,17 +319,21 @@ priv fn ideas_y(m: Model) -> f64 { std.f64.max(BAR_H, m.lanes_y() + m.lanes_h() 
 /// Draws the open list of styles, keys or scales.
 pub fn draw_idea_list(mut v: ui.View<Msg>, m: Model, list: IdeaList) {
     let (count, w, x, y): (u64, f64, f64, f64) = match list {
-        .Style => (patterns.IDEA_STYLES.to_u64(), 180.0, FIELD_X, 60.0)
+        .Style => (patterns.IDEA_STYLES.to_u64(), 176.0, FIELD_X, 60.0)
         .Key => (12u64, 60.0, FIELD_X, 90.0)
         .Mode => (4u64, 110.0, FIELD_X + 66.0, 90.0)
     }
-    let columns = if list == .Style { 2u64 } else { 1u64 }
-    let rows = count / columns
+    let columns = if list == .Style { 4u64 } else { 1u64 }
+    let rows = (count + columns - 1) / columns
+    // Those in the time signature at the start marker come first.
+    let here = m.bars().change(m.marker)
+    let styles = if list == .Style { patterns.idea_styles_for(here.beats, here.value) } else { [] }
     panel(mut v, m, ideas_x() + x, ideas_y(m) + y, w * columns.to_f64(), rows.to_f64() * ITEM_H) { mut v =>
         for row in 0..rows { v.row_ix(row, ui.Box { h: px(ITEM_H) }) { mut v =>
             for col in 0..columns { v.col_ix(col, ui.Box { w: px(w) }) { mut v =>
                 let i = row + col * rows
-                let index = i.to_u32()
+                if i >= count { return }
+                let index = if list == .Style { styles[i] } else { i.to_u32() }
                 match list {
                     .Style => item(mut v, "style", style_text(index), w, m.ideas.style == index, Msg.Idea { action: .Style { index } })
                     .Key => item(mut v, "key", KEYS[i], w, m.ideas.tonic == index, Msg.Idea { action: .Key { tonic: index } })

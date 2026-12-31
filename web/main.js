@@ -19,6 +19,7 @@ import { createSampleFolders } from './sample-folders.js'
 import { connectClipJobs } from './clip-job.js'
 import { resolveImportTempo } from './decode.js'
 import { createControls } from './controls.js'
+import { createGamepad, GAMEPAD } from './gamepad.js'
 import { createCopied } from './copied.js'
 import { copyChapters } from './chapters.js'
 import { collection as webEffects } from './effects/collection.js'
@@ -124,6 +125,7 @@ import { listenForTunes } from './abc.js'
 import { openSongMix } from './song-mix.js'
 import { createTwoSongs } from './two-songs.js'
 import { GUITAR_PRO, readGuitarPro } from './guitar-pro.js'
+import { createMidiIn } from './midi-in.js'
 import { createMidiOut } from './midi-out.js'
 import { abletonArchive } from './ableton-export.js'
 import { liveStems } from './stems.js'
@@ -282,6 +284,7 @@ const EFFECT = {
   keepSoundMarks: 237,
   hearChord: 245,
   hearGrip: 331,
+  midiIn: 332,
   groove: 279,
   keyNames: 306,
   usePads: 294,
@@ -918,6 +921,7 @@ const problems = createProblems({
 
 function disableApp() {
   appFailed = true
+  gamepad.want(false)
   livePlay.close()
   phrases.stop()
   ui?.close()
@@ -1246,7 +1250,30 @@ const capture = createCapture({
   report: show,
 })
 const plugins = createPlugins({ settings, onChange: sendCompanion, onEvent: onPluginEvent, onReady: useCompanion })
+const gamepad = createGamepad({
+  hear: (bytes, at) => livePlay.hear(GAMEPAD, bytes, at),
+  gone: () => livePlay.unplug(GAMEPAD),
+  button(index, down) {
+    if (!ui || appFailed) return 0
+    const keys = ui.exports.app_gamepad_button(ui.handle, index, down)
+    ui.wake()
+    return keys
+  },
+  takes: (bytes) => controls.takes(GAMEPAD, bytes),
+  stick: (bytes) => controls.stick(bytes),
+  // Its learned buttons need it as an input.
+  ready() {
+    const work = controls.useGamepad()
+    return work && settle(work)
+  },
+  moved(connected, ...places) {
+    if (!ui || appFailed) return
+    ui.exports.app_gamepad_moved(ui.handle, connected, ...places)
+    ui.wake()
+  },
+})
 const controls = createControls({
+  navigator: gamepad.midi,
   settings,
   readSnapshot: () => {
     if (!ui || appFailed) return ''
@@ -1366,6 +1393,18 @@ const playGrip = createGripSound({
 })
 const grooves = createGrooves(audio, download, status)
 const stageView = createStageView({ settings, go: () => runCommand('Large view for the stage: Start, or go on to the next part') })
+const midiIn = createMidiIn({
+  settings,
+  release: (id) => livePlay.releaseDevice(id),
+  devices(lines) {
+    lend(ui.exports, [new TextEncoder().encode(lines.join('\n'))], (...slice) => ui.exports.app_midi_in(ui.handle, ...slice))
+    ui.wake()
+  },
+  came(words) {
+    lend(ui.exports, [Float64Array.from(words)], (...slice) => ui.exports.app_midi_came(ui.handle, ...slice))
+    ui.wake()
+  },
+})
 const livePlay = createLivePlay({
   context: audio.context,
   play: playNote,
@@ -1434,7 +1473,9 @@ const livePlay = createLivePlay({
     ui.wake()
   },
   onGone: (names) => trouble('keyboard', names.length ? `${names.join(' and ')} was disconnected. Plug it in again to go on playing.` : '', true),
-  onDevices(names) {
+  tame: midiIn.hear,
+  onDevices(names, devices) {
+    midiIn.connected(devices)
     lend(ui.exports, [new TextEncoder().encode(names.map((name) => name.replaceAll('\n', ' ')).join('\n'))], (...slice) => ui.exports.app_live_midi(ui.handle, ...slice))
     ui.wake()
   },
@@ -1732,6 +1773,7 @@ function aimKeys() {
   // The notes on the track before end first, through its own effects.
   livePlay.useSurface(ui.exports.app_surface_keys(ui.handle))
   livePlay.setTrack(onStage() ? 0 : track, ui.exports.app_live_fingers(ui.handle))
+  gamepad.want(!onStage() && !!ui.exports.app_gamepad_wanted(ui.handle))
   const now = ui.exports.app_revision(ui.handle)
   // Their lanes can be long, so they are read only when they may have changed.
   if (notesSeen !== `${track}:${now}`) changeNotes(track)
@@ -2147,6 +2189,9 @@ function perform(effect, argument) {
       return livePlay.playPad(argument)
     case EFFECT.useKeys: return livePlay.useKeys(!!argument)
     case EFFECT.useMidi: return settle(useMidi())
+    case EFFECT.midiIn:
+      midiIn.perform(argument)
+      return argument === 1 ? settle(useMidi()) : undefined
     case EFFECT.fingers:
       settings.set(FINGERS_KEY, argument)
       return livePlay.setFingers(FINGER_MODES[argument])
@@ -2255,7 +2300,10 @@ function perform(effect, argument) {
       controls.refresh()
       return settle(sendStorage())
     case EFFECT.controllers:
-      if (argument === 0) return settle(controls.connect())
+      if (argument === 0) {
+        gamepad.askMidi()
+        return settle(controls.connect())
+      }
       if (argument === 1) return controls.disconnect()
       if (argument === 2) return controls.refresh()
       if (argument === 3) return controls.cancelLearn()

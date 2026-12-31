@@ -130,6 +130,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .Ride { msg: act } => on_ride(mut m, act)
         .Support { msg: act } => on_support(mut m, act)
         .Beatbox { msg: act } => on_beatbox(mut m, act)
+        .MidiIn { msg: act } => if m.drag.is_none() { on_midi_in(mut m, act) }
         .OwnTable { msg: act } => on_own_table(mut m, act)
         .PaintOut { msg: act } => on_paint(mut m, act)
         .Voice { msg: act } => on_voice(mut m, act)
@@ -166,6 +167,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             else if m.rec.stage is .CountIn { m.finish_take() }
             else if m.live_play.on { m.use_keys(false) }
             else if m.chord_pads.on { m.use_pads(false) }
+            else if m.gamepad.on { m.use_gamepad(false) }
             else if m.notes_h() > 0.0 { m.notes = .None }
             else if m.dock.is_some() { m.dock = .None }
             else if m.rec.open { m.rec.open = false }
@@ -310,6 +312,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
     check_ride(mut m)
     check_support(mut m)
     check_beatbox(mut m)
+    check_midi_in(mut m)
     check_own_table(mut m)
     place_clip_sound(mut m)
     check_note_tones(mut m)
@@ -634,6 +637,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .Live { msg: asked } => m.on_live(asked)
         .PanelKeys { msg: asked } => m.on_panel_keys(asked)
         .ChordPads { msg: asked } => m.on_pads(asked)
+        .Gamepad { msg: asked } => m.on_gamepad(asked)
         .Shapes { msg: asked } => m.on_chord_shapes(asked)
         .Finger { key } => m.press_key(key)
         .Part { msg: asked } => m.on_part(asked)

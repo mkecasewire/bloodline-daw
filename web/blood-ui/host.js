@@ -1571,9 +1571,11 @@ export async function start(opts = {}) {
       if ((dx === 0 && dy === 0) || (sx === 0 && sy === 0)) return
       if (dispatchScroll(readPoint(e), sx, sy)) e.preventDefault()
     }, { passive: false })
-    const isRootTarget = node => !node || node === window || node === document
+    // Bloodline: while a panel of the page blocks the app, keys without a target belong to the panel.
+    const isRootTarget = node => (!node || node === window || node === document
       || (document.body != null && node === document.body)
-      || (document.documentElement != null && node === document.documentElement)
+      || (document.documentElement != null && node === document.documentElement))
+      && !document.querySelector('dialog:modal')
     const inSurface = node => !!node && (surface.contains(node) || access.contains(node) || accessOverlay.contains(node))
     // Bloodline: runs before the stock handlers and takes only the app's own shortcuts.
     let shortcuts = new Map()
