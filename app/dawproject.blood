@@ -496,10 +496,10 @@ priv fn place_dawproject(mut m: Model, x: DawprojectImport, ids: [u32]) -> bool 
     }
     let first = base
     let changes: Vec<(f64, session.Signature)> = []
-    for x in p.signatures {
-        let .Some(sign) = session.Signature.new(x.numerator, x.denominator) else { continue }
-        if !x.beat.is_finite() || x.beat < 0.0 { continue }
-        if x.beat == 0.0 { first = sign } else { changes.push((x.beat, sign)) }
+    for sg in p.signatures {
+        let .Some(sign) = session.Signature.new(sg.numerator, sg.denominator) else { continue }
+        if !sg.beat.is_finite() || sg.beat < 0.0 { continue }
+        if sg.beat == 0.0 { first = sign } else { changes.push((sg.beat, sign)) }
     }
     let (sigs, _) = import_meter(first, changes)
     // Lists that a song cannot have leave the first tempo or signature.
