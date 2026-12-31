@@ -8,6 +8,9 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 
 ## 31 December 2026
 
+- **Start from 63 more sounds.** Drone, Harmonics, Phase synth, Bass line, Accordion, Winds and brass, Voices and Chip have seven or
+  eight new ones each at the end of their lists, such as **Fireflies**, **Thumb piano**, **Neon cry** and **Falling laser**.
+  [Instrument of the track](app) Read more in [Choose an instrument](instruments.md).
 - **Play the 90 instruments of Bloodsynth.** Choose **Bloodsynth** on an instrument track and pick one under **Sound**. The sounds
   are calculated, and come from Bloodsynth by The Emonad Foundation. Read more in [Choose an instrument](instruments.md).
 - **Add sung voices without words.** Open **Sounds** for forty single notes and twenty phrases that follow the tempo and the key.

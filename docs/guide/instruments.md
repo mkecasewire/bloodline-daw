@@ -214,7 +214,7 @@ Turn **Beating** up for a faster shimmer. It sets the distance between the middl
 
 ## Play winds and brass
 
-Click the name of the sound for flutes, a clarinet, saxophones, a trumpet, a trombone and more. The last two are whole sections.
+Click the name of the sound for flutes, a clarinet, saxophones, a trumpet, a trombone and more. **Woodwind section**, **Brass section** and **Flute choir** are whole groups.
 The sounds are calculated, not recorded.
 
 - **Breath** is how hard the player blows. Harder is louder and brighter. How hard you strike a key adds to it, by as much as
