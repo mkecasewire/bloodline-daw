@@ -7,6 +7,9 @@ namespace multisample
 
 priv const DS_BINDS: u64 = 2048
 priv const DS_ITEMS: u64 = 1024
+priv const DS_FILTERS: u64 = 256
+// Tags that one group, sample or binding can have.
+priv const DS_TAGS: u64 = 16
 // Cents are counted from this cutoff, in Hz.
 priv const DS_LOWEST: f64 = 20.0
 priv const DS_HIGHEST: f64 = 22000.0
@@ -91,7 +94,9 @@ fn DsTag.index(t: DsTag, keys: [str]) -> Option<u64> {
 }
 
 fn DsTag.tag_list(t: DsTag) -> Vec<str> {
-    [x.trim() for x in (t.attrs.lookup("tags") ?? "").split(",") if !x.trim().is_empty()]
+    let out: Vec<str> = []
+    for x in (t.attrs.lookup("tags") ?? "").split(",") { if !x.trim().is_empty() && out.len() < DS_TAGS { out.push(x.trim()) } }
+    out
 }
 
 fn DsTag.is_on(t: DsTag) -> bool { !(t.word("enabled") == "false" || t.word("enabled") == "0") }
@@ -262,7 +267,7 @@ fn DsMoves.see(mut m: DsMoves, above: [str], tag: DsTag, mut lost: Tally) -> boo
             let .Some(hz) = tag.number(["frequency"]) else { lost.add(name); return true }
             if hz < DS_LOWEST || hz > DS_HIGHEST { lost.add(name); return true }
             if !tag.is_on() { return true }
-            if m.filters.len() == DS_ITEMS { fail .Limit }
+            if m.filters.len() == DS_FILTERS { fail .Limit }
             // The peak of a filter with this Q, against one that is flat.
             let q = limit(tag.number(["resonance", "Q", "q"]) ?? 0.7071, 0.05, 100.0)
             let resonance = std.f64.max(0.0, 20.0 * std.f64.log10(q * 1.4142135623730951))
@@ -628,21 +633,30 @@ priv fn ds_switch(mut homes: Vec<DsHome>, b: DsBind) {
     for h in mut homes { if b.finds(h) { if b.level == "tag" { h.tag_on = on } else { h.on = on } } }
 }
 
-// Which zones play with each option.
-priv fn ds_states(homes: Vec<DsHome>, c: DsControl) -> Vec<Vec<bool>> {
-    let out: Vec<Vec<bool>> = []
-    for o in c.options {
-        let state = homes.clone()
-        for b in o.binds { if b.switches() { ds_switch(mut state, b) } }
-        out.push([h.on && h.tag_on for h in state])
+// Which zones play with this option.
+fn ds_state(homes: [DsHome], o: DsOption) -> Vec<bool> {
+    let on = [h.on for h in homes]
+    let tag_on = [h.tag_on for h in homes]
+    for b in o.binds {
+        if !b.switches() || b.odd { continue }
+        let turned = b.at(1.0, 0.0, 1.0) >= 0.5
+        for i in 0..homes.len { if b.finds(homes[i]) { if b.level == "tag" { tag_on[i] = turned } else { on[i] = turned } } }
     }
-    out
+    [on[i] && tag_on[i] for i in 0..homes.len]
 }
 
-priv fn ds_differs(homes: Vec<DsHome>, c: DsControl) -> bool {
-    if !c.options.any({ o => o.binds.any({ b => b.switches() }) }) { return false }
-    let all = ds_states(homes, c)
-    all.any({ x => x != all[0] })
+fn ds_differs(homes: [DsHome], c: DsControl) -> bool {
+    let usual = [h.on && h.tag_on for h in homes]
+    let first: Option<Vec<bool>> = .None
+    for o in c.options {
+        let state = if o.binds.any({ b => b.switches() }) { ds_state(homes, o) } else {
+            // All options without a switch are alike.
+            if first is .Some(x) && x == usual { continue }
+            usual.clone()
+        }
+        if first is .Some(x) { if x != state { return true } } else { first = .Some(state) }
+    }
+    false
 }
 
 // Keys next to each other that play nothing: just below the instrument, or above it.
@@ -658,7 +672,7 @@ priv fn ds_apply_styles(mut r: DsReader, mut homes: Vec<DsHome>, c: Option<view 
     let states: Vec<Vec<bool>> = []
     let first: Option<u64> = .None
     if c is .Some(x) {
-        states = ds_states(homes, x)
+        for o in x.options { states.push(ds_state(homes, o)) }
         first = ds_free_keys(r.instrument.zones, x.options.len())
         // Without free keys it stays as the file opens.
         if first.is_none() { r.lost.add(x.tag.title()); states = [states[x.opening()].clone()] }
