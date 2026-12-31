@@ -1,0 +1,8 @@
+/// The sound engine of Drip Synth by Dotan J. Nahum, played as an instrument.
+Package {
+    name: "drip"
+    caps: [.Fs]
+    deps: [
+        Dep { name: "catalog", caps: [] },
+    ]
+}

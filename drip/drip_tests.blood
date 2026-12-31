@@ -1,0 +1,77 @@
+namespace drip
+
+test "bad settings, notes and buffers leave Drip Synth alone" {
+    for rate in [7999.0f32, 192001.0, std.f32.NAN] { assert Instrument.new(rate) is .None }
+    let .Some(i) = move Instrument.new(48000.0) else { assert false; return }
+    for k in 0..22u32 {
+        let p = catalog.DRIP_PARAMS[k.to_u64()]
+        assert !i.set(k, p.min - 0.01) && !i.set(k, p.max + 0.01) && !i.set(k, std.f64.NAN)
+        assert i.set(k, p.min) && i.set(k, p.max) && i.set(k, p.default)
+    }
+    assert !i.set(catalog.DRIP_SOUND, 0.5) && !i.set(catalog.DRIP_SOUND, 16.0) && !i.set(22, 0.0)
+    assert !i.press(128, 60.0, 1.0, false) && !i.press(60, 60.0, 1.1, false) && !i.press(60, std.f64.NAN, 1.0, false) && !i.active()
+    let l = [0.25f32; 4097]
+    let r = [0.25f32; 4097]
+    assert !i.render(mut l, mut r) && !i.render(mut l[0..2], mut r[0..1])
+    assert i.render(mut l[0..64], mut r[0..64]) && l == [0.25f32; 4097]
+}
+
+test "the list of Drip Synth sounds and the library agree" {
+    let row = [0.0f32; 74]
+    let last = -1i64
+    for s in catalog.DRIP_SOUNDS {
+        assert s.number.to_i64() > last && known(s.number)
+        last = s.number.to_i64()
+        assert preset(s.number.to_i32(), mut row) && sound_family(s.number.to_i32()) == s.family.to_i32()
+    }
+    let count = 0u64
+    for n in 0..800u32 { if known(n) { count += 1 } }
+    assert count == catalog.DRIP_SOUNDS.len()
+}
+
+// Plays one key for a quarter of a second and gives the peak, or -1 for a number that is not one.
+fn drip_peak(mut i: Instrument, key: u32) -> f32 {
+    let _ = i.press(key, key.to_f64(), 0.8, false)
+    let l = [0.0f32; 4096]
+    let r = [0.0f32; 4096]
+    let peak = 0.0f32
+    for _ in 0..3 {
+        l = [0.0f32; 4096]
+        r = [0.0f32; 4096]
+        let _ = i.render(mut l, mut r)
+        for k in 0..4096u64 {
+            if !l[k].is_finite() || !r[k].is_finite() { return -1.0 }
+            peak = std.num.max(peak, std.num.max(l[k].abs(), r[k].abs()))
+        }
+    }
+    peak
+}
+
+test "every Drip Synth sound is heard and stays finite" {
+    let odd = ""
+    for s in catalog.DRIP_SOUNDS {
+        let .Some(i) = move Instrument.new(48000.0) else { assert false; return }
+        let _ = i.set(catalog.DRIP_SOUND, s.number.to_f64())
+        let peak = drip_peak(mut i, if s.bank == 4 || s.family == 0 { 36 } else { 60 })
+        if !(peak > 0.01 && peak < 1.0) { odd = "${odd};${s.number} ${s.name} ${peak}" }
+    }
+    assert odd == ""
+}
+
+test "a Drip Synth note ends, and the level turns it down" {
+    let .Some(i) = move Instrument.new(48000.0) else { assert false; return }
+    let _ = i.set(catalog.DRIP_EFFECTS, 0.0)
+    let loud = drip_peak(mut i, 60)
+    i.release_all()
+    let l = [0.0f32; 4096]
+    let r = [0.0f32; 4096]
+    let blocks = 0u64
+    while i.active() && blocks < 200 {
+        let _ = i.render(mut l, mut r)
+        blocks += 1
+    }
+    assert !i.active()
+    let _ = i.set(catalog.DRIP_LEVEL, 0.05)
+    let quiet = drip_peak(mut i, 60)
+    assert loud > 0.05 && quiet < loud
+}

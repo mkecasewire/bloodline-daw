@@ -1,0 +1,55 @@
+/// Adapted from Drip Synth, https://github.com/jondot/dripsynth at commit 04e031d.
+/// MIT License, Copyright (c) 2026 Dotan J. Nahum. See LICENSE in this folder.
+///
+/// The 32 ways to wire six sine operators into each other.
+///
+/// Each number packs one wiring: 6 bits per operator for who modulates it (operator 1 lowest),
+/// then 6 bits for which operators you hear, then 3 bits each for the feedback's target and source.
+namespace drip
+
+pub const ALGORITHMS: [u64; 32] = [
+    0x0b45020408002u64, // 1
+    0x0245020408002u64, // 2
+    0x0b49020400102u64, // 3
+    0x0749020400102u64, // 4
+    0x0b55020008002u64, // 5
+    0x0955020008002u64, // 6
+    0x0b45020018002u64, // 7
+    0x06c5020018002u64, // 8
+    0x0245020018002u64, // 9
+    0x0489000c00102u64, // 10
+    0x0b49000c00102u64, // 11
+    0x0245000038002u64, // 12
+    0x0b45000038002u64, // 13
+    0x0b45000c08002u64, // 14
+    0x0245000c08002u64, // 15
+    0x0b41020008016u64, // 16
+    0x0241020008016u64, // 17
+    0x048102040000eu64, // 18
+    0x0b59020800102u64, // 19
+    0x048b000c00104u64, // 20
+    0x049b020800104u64, // 21
+    0x0b5d020820002u64, // 22
+    0x0b5b020800100u64, // 23
+    0x0b5f020820000u64, // 24
+    0x0b5f020800000u64, // 25
+    0x0b4b000c00100u64, // 26
+    0x048b000c00100u64, // 27
+    0x0925000408002u64, // 28
+    0x0b57020008000u64, // 29
+    0x0927000408000u64, // 30
+    0x0b5f020000000u64, // 31
+    0x0b7f000000000u64, // 32
+]
+
+/// A bit for each operator (0 to 5) that modulates operator `op`.
+pub fn algo_mods(algo: u64, op: u64) -> u64 { (algo >> (op * 6)) & 63 }
+
+/// Whether you hear operator `op`.
+pub fn algo_heard(algo: u64, op: u64) -> bool { ((algo >> (36 + op)) & 1) == 1 }
+
+/// The operator that feedback goes into.
+pub fn algo_feedback_to(algo: u64) -> u64 { (algo >> 42) & 7 }
+
+/// The operator that feedback comes from.
+pub fn algo_feedback_from(algo: u64) -> u64 { (algo >> 45) & 7 }

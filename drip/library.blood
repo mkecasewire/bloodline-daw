@@ -1,0 +1,312 @@
+/// Adapted from Drip Synth, https://github.com/jondot/dripsynth at commit 04e031d.
+/// MIT License, Copyright (c) 2026 Dotan J. Nahum. See LICENSE in this folder.
+///
+/// The library: every sound drip knows, and how to read one.
+///
+/// A sound is a line of text: `name|family|settings|operators`. A setting is a short code from
+/// `CODES` and a number. Smooth ones count from 0 to 100, and stepped ones give the choice.
+/// Everything a line leaves out is as in `plain`.
+///
+/// Up to six operators follow, from the first to the sixth, such as `14:66k.3/.2!`. That is a
+/// ratio of 14 at level 66, knocked for 0.3 seconds, gone 0.2 seconds after the key is up, and
+/// much softer when you play softly. Cents go behind the ratio, as in `1+7:88p4`. The letter is
+/// the envelope: `h` holds, `p` plucks, `k` knocks, `b` rings on, `s` swells, `w` blares, `d`
+/// falls to a hum and `r` rises and fades.
+namespace drip
+
+/// How many sounds a host can ever count to. It never changes, so that saved songs keep their sounds.
+pub const SOUND_SLOTS: i32 = 1024
+
+pub const FAMILIES: [str; 12] = ["bass", "lead", "pad", "keys", "pluck", "strings", "brass", "bell", "organ", "arp", "fx", "drum"]
+
+pub const BANK_COUNT: i32 = 10
+
+pub const BANK_NAMES: [str; 10] = ["drip", "fm 83", "poly 84", "pocket", "chip", "neon", "beats", "more fm", "mono 70", "wave 88"]
+
+/// The first slot of each bank, and the end. New sounds only ever go at the end of the last bank.
+pub const BANK_START: [i32; 11] = [0, 16, 144, 272, 320, 384, 432, 480, 557, 654, 754]
+
+pub const MONO_FIRST: i32 = 557
+
+pub const WAVE_FIRST: i32 = 654
+
+pub const PRESET_COUNT: i32 = 754
+
+/// The line of a sound, or nothing.
+pub fn sound_line(slot: i32) -> str {
+    if slot < 0 || slot >= PRESET_COUNT { return "-|fx||" }
+    if slot < 16 { return DRIP_BANK[slot.to_u64()] }
+    // The factory sounds of three old keyboards are left out, and their numbers stay free.
+    if slot < 272 { return "-|fx||" }
+    if slot < 320 { return POCKET_BANK[(slot - 272).to_u64()] }
+    if slot < 384 { return CHIP_BANK[(slot - 320).to_u64()] }
+    if slot < 432 { return NEON_BANK[(slot - 384).to_u64()] }
+    if slot < 480 { return BEATS_BANK[(slot - 432).to_u64()] }
+    if slot < MONO_FIRST + 44 { return "-|fx||" }
+    if slot < WAVE_FIRST { return MONO_BANK[(slot - MONO_FIRST - 44).to_u64()] }
+    WAVE_BANK[(slot - WAVE_FIRST).to_u64()]
+}
+
+pub fn sound_bank(slot: i32) -> i32 {
+    for b in 1..BANK_COUNT { if slot < BANK_START[b.to_u64()] { return b - 1 } }
+    BANK_COUNT - 1
+}
+
+/// Where part `index` of a line starts and ends.
+fn part(line: str, index: i32) -> (u64, u64) {
+    let from = 0u64
+    let k = 0i32
+    for i in 0..line.len() {
+        if line.byte(i) == '|' {
+            if k == index { return (from, i) }
+            k += 1
+            from = i + 1
+        }
+    }
+    if k == index { (from, line.len()) } else { (line.len(), line.len()) }
+}
+
+/// Adds a sound's name to `out`.
+pub fn sound_name(slot: i32, mut out: Label) {
+    let line = sound_line(slot)
+    let (from, to) = part(line, 0)
+    out.add(line[from..to])
+}
+
+/// The number of the family a sound belongs to, or -1.
+pub fn sound_family(slot: i32) -> i32 {
+    let line = sound_line(slot)
+    let (from, to) = part(line, 1)
+    for f in 0..12 {
+        let name: view str = FAMILIES[f]
+        if name.len() != to - from { continue }
+        let same = true
+        for i in 0..name.len() { if name.byte(i) != line.byte(from + i) { same = false } }
+        if same { return f.to_i32() }
+    }
+    -1
+}
+
+/// Reads digits with at most one point, and moves `at` past them.
+fn read_number(s: view str, mut at: u64) -> f32 {
+    let value = 0.0f32
+    let place = 0.0f32
+    while at < s.len() {
+        let c = s.byte(at)
+        if c == '.' && place == 0.0 {
+            place = 1.0
+        } else if c >= '0' && c <= '9' {
+            let digit = (c - '0').to_f32()
+            if place > 0.0 {
+                place *= 0.1
+                value += digit * place
+            } else {
+                value = value * 10.0 + digit
+            }
+        } else {
+            break
+        }
+        at += 1
+    }
+    value
+}
+
+/// Two letters for each parameter, in order. The step pattern has none.
+const CODES: str = "mamovoalbrfbwpgagdgrswpusunopwcureenhpatdeslrlravbwachdrtiecspszglwoplbmsgarocpsgtcd--------------------------------tokishpmstbefatrttcrmnrglatmtvva"
+
+/// The parameter a code stands for, or `P_COUNT`.
+fn code_param(a: u8, b: u8) -> u64 {
+    let list = CODES
+    for i in 0..P_COUNT { if list.byte(i * 2) == a && list.byte(i * 2 + 1) == b { return i } }
+    P_COUNT
+}
+
+/// How a sound starts out before its line changes it.
+pub fn plain(mut out: [f32]) {
+    if out.len() < P_COUNT { return }
+    for i in 0..P_COUNT { out[i] = 0.0 }
+    out[P_MASTER] = 0.7
+    out[P_MORPH] = 1.0
+    out[P_BRIGHT] = 0.5
+    out[P_GDEC] = 0.5
+    out[P_GREL] = 0.5
+    out[P_CUTOFF] = 0.8
+    out[P_DEC] = 0.4
+    out[P_SUS] = 1.0
+    out[P_REL] = 0.25
+    out[P_RATE] = 0.8
+    out[P_TIME] = 0.4
+    out[P_SIZE] = 0.5
+    out[P_BPM] = 0.5
+    out[P_OCT] = 0.5
+    out[P_GATE] = 0.6
+    extras(mut out)
+}
+
+/// The parameters that came with the library, at rest.
+pub fn extras(mut out: [f32]) {
+    for i in P_TONE..P_COUNT { out[i] = 0.0 }
+    out[P_BEND] = 0.5
+    out[P_FALL] = 0.3
+    out[P_TRATE] = 0.5
+    out[P_RANGE] = 0.5
+    out[P_TRIM] = 0.5
+}
+
+/// Writes sound `slot` to `out`, one value per parameter. Returns whether its line made sense.
+pub fn preset(slot: i32, mut out: [f32]) -> bool {
+    if out.len() < P_COUNT { return false }
+    plain(mut out)
+    if slot < 0 || slot >= PRESET_COUNT { return false }
+    if slot < 16 { old_preset(slot, mut out) }
+    // basses and drums live an octave down, but for those that say in which range they play
+    let family = sound_family(slot)
+    if slot >= 16 && slot < MONO_FIRST && (family == 0 || family == 11) { out[P_OCT] = 0.25 }
+    let fine = true
+    let line = sound_line(slot)
+    let (ops, ops_end) = part(line, 3)
+    if ops < ops_end {
+        if line.byte(ops) != '~' && line.byte(ops) != '+' && line.byte(ops) != '*' { out[P_MORPH] = 0.0 }
+        out[P_TONE] = choice_value(slot, SOUND_SLOTS)
+    }
+    let (at, end) = part(line, 2)
+    while at < end {
+        if line.byte(at) == ' ' {
+            at += 1
+            continue
+        }
+        if at + 2 >= end { return false }
+        let id = code_param(line.byte(at), line.byte(at + 1))
+        at += 2
+        let was = at
+        let value = read_number(line, mut at)
+        if id == P_COUNT || at == was || (at < end && line.byte(at) != ' ') { return false }
+        let n = param_choices(id)
+        if n > 0 {
+            // algorithms count from 1, as on the panel
+            let k = value.to_i32() - (if id == P_ALGO { 1 } else { 0 })
+            if k < 0 || k >= n { fine = false }
+            out[id] = choice_value(std.num.clamp(k, 0, n - 1), n)
+        } else {
+            if value > 100.0 { fine = false }
+            out[id] = std.f32.min(value * 0.01, 1.0)
+        }
+    }
+    out[P_PRESET] = choice_value(slot, SOUND_SLOTS)
+    fine
+}
+
+/// Reads the classic voice of sound `slot` into `out`, if it has one.
+pub fn sound_classic(slot: i32, mut out: Classic) -> bool {
+    let line = sound_line(slot)
+    let (at, end) = part(line, 3)
+    if at >= end || line.byte(at) != '=' { return false }
+    at += 1
+    read_classic(line, mut at, end, mut out)
+}
+
+/// Reads the operators of sound `slot` into `out`. A sound without any leaves it as it is.
+pub fn sound_patch(slot: i32, mut out: Patch) -> bool {
+    let line = sound_line(slot)
+    let (at, end) = part(line, 3)
+    if at >= end || line.byte(at) == '=' || line.byte(at) == '~' || line.byte(at) == '+' || line.byte(at) == '*' { return true }
+    let algo = ALGORITHMS[0]
+    let row: [f32; 74] = [0.0; 74]
+    preset(slot, mut row)
+    let algo_index = choice(row[P_ALGO], 32)
+    algo = ALGORITHMS[algo_index.to_u64()]
+    out.algo = algo_index + 1
+    out.feedback = row[P_FEEDBACK]
+    out.gain = 0.9
+    for i in 0..6 { out.ops[i] = Op { ratio: 1.0, cents: 0.0, level: 0.0, a: 0.004, d1: 1.0, l1: 0.0, d2: 1.0, l2: 0.0, r: 0.1, vel: 0.0, key: 0.0 } }
+    let n = 0u64
+    while at < end {
+        if line.byte(at) == ' ' {
+            at += 1
+            continue
+        }
+        if n >= 6 { return false }
+        let ratio = read_number(line, mut at)
+        let cents = 0.0f32
+        if at < end && (line.byte(at) == '+' || line.byte(at) == '-') {
+            let way = if line.byte(at) == '-' { -1.0 } else { 1.0 }
+            at += 1
+            cents = read_number(line, mut at) * way
+        }
+        if at + 1 >= end || line.byte(at) != ':' { return false }
+        at += 1
+        let level = read_number(line, mut at)
+        if at >= end || ratio <= 0.0 || level > 99.0 { return false }
+        let kind = line.byte(at)
+        at += 1
+        let t = read_number(line, mut at)
+        let off = -1.0f32
+        if at < end && line.byte(at) == '/' {
+            at += 1
+            off = read_number(line, mut at)
+        }
+        let hard = at < end && line.byte(at) == '!'
+        if hard { at += 1 }
+        if at < end && line.byte(at) != ' ' { return false }
+        let heard = algo_heard(algo, n)
+        let op = Op { ratio: ratio, cents: cents, level: level, a: 0.001, d1: 9.0, l1: 1.0, d2: 9.0, l2: 1.0, r: 0.1, vel: if hard { 0.85 } else if heard { 0.35 } else { 0.5 }, key: if heard { 0.0 } else { 0.4 } }
+        match kind {
+            'h' => op.a = std.f32.max(t, 0.004)
+            'p' => {
+                op.d1 = t
+                op.l1 = 0.4
+                op.d2 = t * 1.6
+                op.l2 = 0.0
+                op.r = std.f32.min(0.08 + t * 0.12, 0.4)
+            }
+            'k' => {
+                op.d1 = t
+                op.l1 = 0.1
+                op.d2 = t * 2.0
+                op.l2 = 0.0
+                op.r = std.f32.min(t, 0.25)
+            }
+            'b' => {
+                op.d1 = t
+                op.l1 = 0.35
+                op.d2 = t * 1.4
+                op.l2 = 0.0
+                op.r = t * 0.6
+            }
+            's' => {
+                op.a = std.f32.max(t, 0.002)
+                op.l1 = 0.9
+                op.l2 = 0.85
+                op.r = 0.25 + t * 0.7
+            }
+            'w' => {
+                op.a = std.f32.max(t, 0.002)
+                op.d1 = 0.8
+                op.l1 = 0.65
+                op.d2 = 5.0
+                op.l2 = 0.55
+                op.r = 0.2
+            }
+            'd' => {
+                op.d1 = t
+                op.l1 = 0.35
+                op.d2 = t * 3.0
+                op.l2 = 0.2
+                op.r = 0.15
+            }
+            'r' => {
+                op.a = std.f32.max(t, 0.002)
+                op.d1 = 3.0
+                op.l1 = 0.5
+                op.d2 = 9.0
+                op.l2 = 0.4
+                op.r = 0.4 + t * 0.4
+            }
+            _ => return false
+        }
+        if off >= 0.0 { op.r = std.f32.max(off, 0.01) }
+        out.ops[n] = op
+        n += 1
+    }
+    true
+}

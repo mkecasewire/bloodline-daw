@@ -1,0 +1,662 @@
+/// Adapted from Drip Synth, https://github.com/jondot/dripsynth at commit 04e031d.
+/// MIT License, Copyright (c) 2026 Dotan J. Nahum. See LICENSE in this folder.
+///
+/// The mono voice: three oscillators that never stand still, a mixer you can push too far, and a
+/// ladder of four transistor pairs that sings when you feed it its own output. Written from how
+/// such a synthesizer of 1970 is described and measured, not from anyone's code; see NOTICE.
+namespace drip
+
+/// Its settings are deep values that belong to the sound. Levels, cutoff, emphasis, the loudness
+/// contour, glide and the speed of the slow wave are the same knobs the other voices have.
+pub const D_MONO: u64 = 144
+
+const X_ON: u64 = 0
+
+const X_RANGE: u64 = 1
+
+const X_WAVE: u64 = 4
+
+const X_TUNE2: u64 = 7
+
+const X_TUNE3: u64 = 8
+
+const X_KEYS3: u64 = 9
+
+const X_OSC_MOD: u64 = 10
+
+const X_FILTER_MOD: u64 = 11
+
+const X_MIX: u64 = 12
+
+const X_MIX_A: u64 = 13
+
+const X_MIX_B: u64 = 14
+
+const X_LFO: u64 = 15
+
+const X_FOLLOW: u64 = 16
+
+const X_RISE: u64 = 17
+
+const X_FALL: u64 = 18
+
+const X_HOLD: u64 = 19
+
+const X_DECAY: u64 = 20
+
+const X_COLOR: u64 = 21
+
+const X_FEED: u64 = 22
+
+const X_FIRST: u64 = 23
+
+const X_AGE: u64 = 24
+
+const X_TOUCH_FILTER: u64 = 25
+
+const X_TOUCH_LOUD: u64 = 26
+
+const X_SYNC: u64 = 27
+
+const X_USE: u64 = 28
+
+const X_TUNE: u64 = 33
+
+const X_END: u64 = 34
+
+/// How many choices each has, or 0 for a knob that moves smoothly, and where it rests.
+const MONO_TOPS: [i32; 34] = [2, 6, 6, 6, 6, 6, 6, 0, 0, 2, 2, 2, 0, 2, 2, 2, 4, 0, 0, 0, 2, 2, 0, 3, 0, 0, 0, 2, 2, 2, 2, 2, 2, 0]
+
+const MONO_REST: [f32; 34] = [
+    0.0, 0.6, 0.6, 0.6, 0.4, 0.4, 0.4, 0.5, 0.5, 1.0, 0.0, 0.0, 1.0, 0.0, 1.0, 0.0, 0.0,
+    0.0, 0.5, 0.0, 1.0, 0.0, 0.0, 0.0, 0.25, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.5,
+]
+
+/// Octaves from where the key is.
+const RANGE_BY: [f32; 6] = [-7.0, -2.0, -1.0, 0.0, 1.0, 2.0]
+
+/// The part of a turn a pulse is up.
+const PULSE_UP: [f32; 6] = [0.5, 0.5, 0.5, 0.485, 0.29, 0.15]
+
+/// Everything a mono sound has on top of its knobs.
+@derive(Copy)
+pub struct Mono {
+    on: i32 = 0,
+    v: [f32; 34] = [0.0; 34],
+}
+
+/// What every mono voice needs to know for one block.
+@derive(Copy)
+pub struct MonoBlock {
+    range: [f32; 3] = [0.0; 3],
+    wave: [i32; 3] = [0; 3],
+    gain: [f32; 3] = [0.0; 3],
+    noise: f32 = 0.0,
+    feed: f32 = 0.0,
+    tune: f32 = 0.0,
+    keys3: bool = false,
+    /// Octaves the wheel bends the oscillators and the filter, all the way up.
+    bend: f32 = 0.0,
+    wah: f32 = 0.0,
+    /// What bends them: the third oscillator, the filter's contour, noise and the slow wave.
+    from3: f32 = 0.0,
+    from_env: f32 = 0.0,
+    from_noise: f32 = 0.0,
+    from_lfo: f32 = 0.0,
+    square: bool = false,
+    lfo: f32 = 0.0,
+    hz: f32 = 0.0,
+    /// Octaves above 10 hertz.
+    cut: f32 = 0.0,
+    reso: f32 = 0.0,
+    env: f32 = 0.0,
+    follow: f32 = 0.0,
+    fa: f32 = 0.0,
+    fd: f32 = 0.0,
+    fs: f32 = 0.0,
+    aa: f32 = 0.0,
+    ad: f32 = 0.0,
+    hold: f32 = 0.0,
+    long: bool = false,
+    pink: bool = false,
+    age: f32 = 0.0,
+    touch_filter: f32 = 0.0,
+    touch_loud: f32 = 0.0,
+    sync: bool = false,
+    chords: bool = false,
+}
+
+/// What a mono voice remembers besides what all voices do.
+@derive(Copy)
+pub struct MonoVoice {
+    phase: [f32; 3] = [0.0; 3],
+    /// Octaves each oscillator has wandered off, and the filter's own lean.
+    off: [f32; 3] = [0.0; 3],
+    fenv: f32 = 0.0,
+    fstage: i32 = 0,
+    /// How high the contours rise. A key that comes back early gets a little more.
+    peak: f32 = 0.0,
+    fpeak: f32 = 0.0,
+    lfo: f32 = 0.0,
+    /// The third oscillator as it was, and the second one a sample late.
+    three: f32 = 0.0,
+    late: f32 = 0.0,
+    pink: [f32; 3] = [0.0; 3],
+    red: f32 = 0.0,
+    block: f32 = 0.0,
+    feed_low: f32 = 0.0,
+    loop_low: f32 = 0.0,
+    last: f32 = 0.0,
+    cut: f32 = 0.0,
+    semis: f32 = 0.0,
+    push: f32 = 0.0,
+}
+
+pub fn mono_rest(k: u64) -> f32 { if k < X_END { MONO_REST[k] } else { 0.0 } }
+
+/// Semitones a tuning knob adds. It is gentle around the middle, where beating starts.
+fn tune_of(v: f32) -> f32 {
+    let t = v * 2.0 - 1.0
+    7.0 * (0.12 * t + 0.88 * t * t * t)
+}
+
+/// Where the knob stands for so many semitones.
+fn tune_at(semis: f32) -> f32 {
+    let low = 0.0f32
+    let high = 1.0f32
+    for i in 0..24 {
+        let mid = (low + high) * 0.5
+        if tune_of(mid) < semis { low = mid } else { high = mid }
+    }
+    (low + high) * 0.5
+}
+
+/// Seconds for a contour's knobs. They crawl at first and leap at the end.
+const RISES: [f32; 7] = [0.001, 0.008, 0.045, 0.2, 0.7, 2.6, 10.0]
+
+const FALLS: [f32; 7] = [0.004, 0.03, 0.12, 0.35, 1.1, 5.0, 35.0]
+
+fn seconds(curve: [f32; 7], x: f32) -> f32 {
+    let at = std.f32.clamp(x, 0.0, 1.0) * 6.0
+    let i = std.num.min(at.to_u64(), 5u64)
+    curve[i] * std.f32.exp2(std.f32.log2(curve[i + 1] / curve[i]) * (at - i.to_f32()))
+}
+
+fn is_mono_line(slot: i32) -> bool {
+    if slot <= 0 || slot >= PRESET_COUNT { return false }
+    let line = sound_line(slot)
+    let (at, end) = part(line, 3)
+    at < end && line.byte(at) == '+'
+}
+
+/// Reads what follows a `+`: a letter and a number for each setting that isn't at rest. Ranges and
+/// waves have a digit for each oscillator.
+pub fn sound_mono(slot: i32, mut out: Mono) -> bool {
+    if !is_mono_line(slot) { return false }
+    let line = sound_line(slot)
+    let (at, end) = part(line, 3)
+    out.v = MONO_REST
+    out.v[X_ON] = 1.0
+    out.on = 1
+    at += 1
+    let third = 0.0f32
+    while at < end {
+        let c = line.byte(at)
+        at += 1
+        if c == ' ' { continue }
+        if c == 'r' || c == 'w' {
+            let first = if c == 'r' { X_RANGE } else { X_WAVE }
+            for i in 0..3 {
+                if at >= end || line.byte(at) < '0' || line.byte(at) > '5' { return false }
+                out.v[first + i] = choice_value((line.byte(at) - '0').to_i32(), 6)
+                at += 1
+            }
+            continue
+        }
+        let k = match c {
+            'b' => X_TUNE2
+            'c' => X_TUNE3
+            'h' => X_KEYS3
+            'o' => X_OSC_MOD
+            'f' => X_FILTER_MOD
+            'm' => X_MIX
+            'x' => X_MIX_A
+            'y' => X_MIX_B
+            'l' => X_LFO
+            'k' => X_FOLLOW
+            'p' => X_RISE
+            'd' => X_FALL
+            's' => X_HOLD
+            'q' => X_DECAY
+            'n' => X_COLOR
+            'u' => X_FEED
+            'j' => X_FIRST
+            'g' => X_AGE
+            'i' => X_TOUCH_FILTER
+            'v' => X_TOUCH_LOUD
+            'z' => X_SYNC
+            _ => X_END
+        }
+        if k == X_END { return false }
+        let way = 1.0f32
+        if at < end && (line.byte(at) == '-' || line.byte(at) == '+') {
+            if line.byte(at) == '-' { way = -1.0 }
+            at += 1
+        }
+        let was = at
+        let n = read_number(line, mut at)
+        if at == was { return false }
+        if k == X_TUNE2 || k == X_TUNE3 {
+            // in hundredths of a semitone
+            if n > (if k == X_TUNE3 { 2400.0 } else { 700.0 }) { return false }
+            if k == X_TUNE3 { third = n * way * 0.01 } else { out.v[k] = tune_at(n * way * 0.01) }
+        } else if MONO_TOPS[k] > 0 {
+            if n.to_i32() >= MONO_TOPS[k] { return false }
+            out.v[k] = choice_value(n.to_i32(), MONO_TOPS[k])
+        } else {
+            if n > 100.0 { return false }
+            out.v[k] = n * 0.01
+        }
+    }
+    // without the keys the third oscillator's knob turns further
+    if out.v[X_KEYS3] < 0.5 {
+        out.v[X_TUNE3] = 0.5 + third / 48.0
+    } else {
+        if std.f32.max(third, -third) > 7.0 { return false }
+        out.v[X_TUNE3] = tune_at(third)
+    }
+    true
+}
+
+/// All deep values as a sound of the library wants them.
+pub fn sound_deeps(slot: i32, mut out: [f32; 384]) {
+    for i in 0..D_PATTERN { out[i] = deep_rest(i) }
+    let m = Mono { on: 0, v: MONO_REST }
+    if sound_mono(slot, mut m) { for i in 0..X_END { out[D_MONO + i] = m.v[i] } }
+}
+
+/// Settles which settings play: your own, or those the sound came with.
+fn Engine.own_mono(mut e: Engine, from: i32) {
+    e.mono.on = 0
+    if e.deep[D_MONO + X_ON] >= 0.5 {
+        for i in 0..X_END { e.mono.v[i] = e.deep[D_MONO + i] }
+        e.mono.on = 1
+    } else if e.deep[D_FM] < 0.5 {
+        let _ = sound_mono(from, mut e.mono)
+    }
+    if e.mono.on == 1 {
+        e.classic.on = 0
+        e.poly.on = 0
+    }
+}
+
+/// The part of the way that is left after `dt`, when all of it takes `t`.
+fn sink_by(t: f32, sr: f32) -> f32 { 1.0 - std.f32.exp2(-1.442695 / (std.f32.max(t, 0.0002) * sr)) }
+
+fn level_of(x: f32) -> f32 { x * std.f32.sqrt(x) * 1.25 }
+
+/// Turns the knobs into what the voices need, and moves the slow wave on.
+fn mono_block(m: Mono, p: [f32; 74], wheel: f32, squeeze: f32, mut lfo: f32, sr: f32, dt: f32) -> MonoBlock {
+    let s = m.v
+    let hz = 0.05 * std.f32.exp2(p[P_RATE] * 12.0)
+    let was = lfo
+    lfo += hz * dt
+    lfo -= std.f32.floor(lfo)
+    let amount = std.f32.min(p[P_VIB] + wheel, 1.0)
+    let amount2 = amount * amount
+    let left3 = s[X_MIX_A] < 0.5
+    let noisy = s[X_MIX_B] < 0.5
+    let keys3 = s[X_KEYS3] >= 0.5
+    let range = [0.0f32, 0.0, 0.0]
+    let wave = [0i32, 0, 0]
+    let gain = [level_of(p[P_SAW]), level_of(p[P_PULSE]), level_of(p[P_SUB])]
+    for i in 0..3 {
+        range[i] = RANGE_BY[choice(s[X_RANGE + i], 6).to_u64()] * 12.0
+        wave[i] = choice(s[X_WAVE + i], 6)
+        if s[X_USE + i] < 0.5 { gain[i] = 0.0 }
+    }
+    range[1] += tune_of(s[X_TUNE2])
+    // free of the keys, the third one reaches further
+    range[2] += if keys3 { tune_of(s[X_TUNE3]) } else { (s[X_TUNE3] - 0.5) * 48.0 }
+    MonoBlock {
+        range: range,
+        wave: wave,
+        gain: gain,
+        noise: if s[X_USE + 3] >= 0.5 { level_of(p[P_NOISE]) } else { 0.0 },
+        feed: if s[X_USE + 4] >= 0.5 { s[X_FEED] * s[X_FEED] * 3.2 } else { 0.0 },
+        tune: s[X_TUNE] * 4.0 - 2.0,
+        keys3,
+        bend: if s[X_OSC_MOD] >= 0.5 { amount2 } else { 0.0 },
+        wah: if s[X_FILTER_MOD] >= 0.5 { amount2 * 4.0 } else { 0.0 },
+        from3: if left3 { 1.0 - s[X_MIX] } else { 0.0 },
+        from_env: if left3 { 0.0 } else { 1.0 - s[X_MIX] },
+        from_noise: if noisy { s[X_MIX] } else { 0.0 },
+        from_lfo: if noisy { 0.0 } else { s[X_MIX] },
+        square: s[X_LFO] >= 0.5,
+        lfo: was,
+        hz: hz,
+        cut: p[P_CUTOFF] * 11.0 + squeeze * 1.2,
+        reso: 4.75 * p[P_RESO] * (0.8 + 0.2 * p[P_RESO]),
+        env: p[P_ENV] * 4.0,
+        follow: choice(s[X_FOLLOW], 4).to_f32() / 36.0,
+        // the attack heads past the top and turns round on its way
+        fa: seconds(RISES, s[X_RISE]) / 1.466,
+        fd: seconds(FALLS, s[X_FALL]) / 3.0,
+        fs: s[X_HOLD],
+        aa: seconds(RISES, p[P_ATK]) / 1.466,
+        ad: seconds(FALLS, p[P_DEC]) / 3.0,
+        hold: p[P_SUS],
+        long: s[X_DECAY] >= 0.5,
+        pink: s[X_COLOR] >= 0.5,
+        age: s[X_AGE],
+        touch_filter: s[X_TOUCH_FILTER],
+        touch_loud: s[X_TOUCH_LOUD],
+        sync: s[X_SYNC] >= 0.5,
+        chords: choice(p[P_MONO], 3) == 0,
+    }
+}
+
+/// How many samples a mono voice makes for each one the engine asks for. Sounds that play chords
+/// have many voices to pay for and make do with half of them.
+fn mono_over(chords: bool, sr: f32) -> u64 { if sr < 60000.0 { if chords { 2 } else { 4 } } else if sr < 120000.0 { 2 } else { 1 } }
+
+/// tanh(x) / x: how much of a small signal a transistor pair passes when it is pushed to `x`.
+@inline(always)
+fn give(x: f32) -> f32 {
+    let a = std.f32.min(x * x, 90.0)
+    ((a + 105.0) * a + 945.0) / ((15.0 * a + 420.0) * a + 945.0)
+}
+
+/// Two to the power of `x`, close enough for a pitch: off by less than a thousandth of a cent.
+@inline(always)
+fn power(x: f32) -> f32 { std.f32.exp2(x) }
+
+/// One oscillator, from -1 to 1.
+@inline(always)
+fn mono_wave(shape: i32, p: f32, inc: f32) -> f32 {
+    if shape == 0 { return 1.0 - (p + p - 1.0).abs() * 2.0 }
+    let saw = p + p - 1.0 - corner(p, inc)
+    if shape == 2 { return saw }
+    if shape == 1 { return (1.0 - (p + p - 1.0).abs() * 2.0) * 0.55 + saw * 0.5 }
+    let up = PULSE_UP[shape.to_u64()]
+    let p2 = p + 1.0 - up
+    if p2 >= 1.0 { p2 -= 1.0 }
+    (if p < up { 1.0 } else { -1.0 }) + corner(p, inc) - corner(p2, inc) - (up + up - 1.0)
+}
+
+/// The same without rounded corners, for the step a hard reset makes.
+@inline(always)
+fn bare_wave(shape: i32, p: f32) -> f32 {
+    let tri = 1.0 - (p + p - 1.0).abs() * 2.0
+    if shape == 0 { return tri }
+    if shape == 2 { return p + p - 1.0 }
+    if shape == 1 { return tri * 0.55 + (p + p - 1.0) * 0.5 }
+    let up = PULSE_UP[shape.to_u64()]
+    (if p < up { 1.0 } else { -1.0 }) - (up + up - 1.0)
+}
+
+/// A key went down. `fresh` when the voice was silent.
+fn wake_mono(mut m: MonoVoice, mut seed: u32, env: f32, fresh: bool) {
+    m.fstage = 0
+    m.peak = 1.0 + 0.08 * env
+    m.fpeak = 1.0 + 0.08 * m.fenv
+    if !fresh { return }
+    m.fenv = 0.0
+    m.peak = 1.0
+    m.fpeak = 1.0
+    // the oscillators have been running all along, so nobody knows where they are
+    for i in 0..3 {
+        m.phase[i] = noise(mut seed) * 0.5 + 0.5
+        m.off[i] = noise(mut seed)
+        m.pink[i] = 0.0
+    }
+    m.three = 0.0
+    m.late = 0.0
+    m.red = 0.0
+    m.block = 0.0
+    m.feed_low = 0.0
+    m.loop_low = 0.0
+    m.last = 0.0
+    m.cut = -100.0
+    m.push = 0.0
+}
+
+/// Adds one block of a mono voice to `out`, `mono_over` samples for each of the engine's, and
+/// returns how loud the voice is. `semis` is the key with all that bends it.
+fn render_mono(mut v: Voice, q: MonoBlock, b: Block, semis: f32, hiss: f32, mut out: [f32; 64]) -> f32 {
+    let m = v.mono
+    if m.cut < -50.0 {
+        // a filter that sings has been singing before the key went down
+        if q.reso > 4.0 {
+            v.s4 = 0.3 * noise(mut v.seed)
+            v.s2 = -0.6 * v.s4
+        }
+        m.lfo = q.lfo
+        m.semis = semis
+    }
+    let over = mono_over(q.chords, b.sr)
+    let sr = b.sr * over.to_f32()
+    let still = 1.0 / b.n.to_f32()
+
+    // warm parts wander
+    let stir = std.f32.sqrt(b.dt * 0.5) * 1.73
+    for i in 0..3 { m.off[i] += stir * noise(mut v.seed) - m.off[i] * b.dt * 0.25 }
+    let lean = [m.off[0] * q.age * 0.006, m.off[1] * q.age * 0.006, m.off[2] * q.age * 0.006]
+
+    let key = v.pitch + b.range
+    let cut_to = std.f32.clamp(q.cut + (key - 36.0) * q.follow + m.off[1] * q.age * 0.03, -2.0, 11.6)
+    if m.cut < -50.0 { m.cut = cut_to }
+    let cut_step = (cut_to - m.cut) * still
+    let semi_step = (semis - m.semis) * still
+    let env = q.env * (1.0 - q.touch_filter + q.touch_filter * v.vel)
+    let touch = 1.0 - q.touch_loud + q.touch_loud * v.vel
+
+    let up_f = sink_by(q.fa, b.sr)
+    let down_f = sink_by(q.fd, b.sr)
+    let up_a = sink_by(q.aa, b.sr)
+    let down_a = sink_by(q.ad, b.sr)
+    // without the decay switch a key that goes up ends the note, just soft enough not to click
+    let short = sink_by(0.0035, b.sr)
+    let off_f = if q.long { down_f } else { short }
+    let off_a = if q.long { down_a } else { short }
+
+    let bends = q.bend > 0.00001 || q.wah > 0.00001
+    let quick = bends && q.from3 > 0.0005
+    let lfo_step = q.hz / b.sr
+    let block_by = 6.2831853 * 5.0 / sr
+    let loop_by = 6.2831853 * 28.0 / sr
+    let feed_by = 6.2831853 * 18.0 / sr
+    // hertz of the C in the middle, per sample
+    let one = 261.62557 / sr
+    let ten = 3.1415927 * 10.0 / sr
+    let k = q.reso
+    let free = 5.0 - 7.0 / 12.0
+    let loud = 0.0f32
+
+    for i in 0..b.n {
+        // contours
+        if m.fstage == 0 {
+            m.fenv += (1.3 - m.fenv) * up_f
+            if m.fenv >= m.fpeak {
+                m.fenv = m.fpeak
+                m.fstage = 1
+            }
+        } else if m.fstage == 1 { m.fenv += (q.fs - m.fenv) * down_f } else { m.fenv -= m.fenv * off_f }
+        if v.env_stage == 0 {
+            v.env += (1.3 - v.env) * up_a
+            if v.env >= m.peak {
+                v.env = m.peak
+                v.env_stage = 1
+            }
+        } else if v.env_stage == 1 { v.env += (q.hold - v.env) * down_a } else { v.env -= v.env * off_a }
+        let amp_to = v.env * touch
+        let amp_step = (amp_to - v.amp) / over.to_f32()
+
+        // what bends
+        let grit = noise(mut v.seed) * hiss
+        m.pink[0] = 0.99765 * m.pink[0] + grit * 0.099046
+        m.pink[1] = 0.963 * m.pink[1] + grit * 0.2965164
+        m.pink[2] = 0.57 * m.pink[2] + grit * 1.0526913
+        let pink = (m.pink[0] + m.pink[1] + m.pink[2] + grit * 0.1848) * 0.32
+        let bend = 0.0f32
+        if bends {
+            m.red += (pink - m.red) * 0.02
+            m.lfo += lfo_step
+            if m.lfo >= 1.0 { m.lfo -= std.f32.floor(m.lfo) }
+            let turn = if m.lfo < 0.75 { m.lfo + 0.25 } else { m.lfo - 0.75 }
+            let slow = if q.square { if m.lfo < 0.5 { 1.0 } else { -1.0 } } else { 1.0 - (turn * 2.0 - 1.0).abs() * 2.0 }
+            bend = q.from_env * m.fenv + q.from_lfo * slow + q.from_noise * (if q.pink { m.red * 5.0 } else { pink * 1.4 })
+        }
+        m.semis += semi_step
+        m.cut += cut_step
+        let here = (m.semis + q.tune - 60.0) / 12.0
+        let base = [here + q.range[0] / 12.0 + lean[0], here + q.range[1] / 12.0 + lean[1], (if q.keys3 { here } else { free - 5.0 }) + q.range[2] / 12.0 + lean[2]]
+        let way3 = if q.keys3 { q.bend } else { 0.0 }
+        let open = m.cut + env * m.fenv
+        let inc1 = 0.0f32
+        let inc2 = 0.0f32
+        let inc3 = 0.0f32
+        let g = 0.0f32
+        let rough = (if q.pink { pink } else { grit * 0.6 }) * q.noise + grit * 0.0002
+
+        for j in 0..over {
+            if j == 0 || quick {
+                let by = bend + q.from3 * m.three
+                inc1 = std.f32.min(one * power(base[0] + by * q.bend), 0.45)
+                inc2 = std.f32.min(one * power(base[1] + by * q.bend), 0.45)
+                inc3 = std.f32.min(one * power(base[2] + by * way3), 0.45)
+                let w = std.f32.min(ten * power(std.f32.min(open + by * q.wah, 11.6)), 1.1)
+                let w2 = w * w
+                g = w * (1.0 + w2 * (0.3333333 + w2 * (0.1333333 + w2 * 0.053968)))
+            }
+            let p1 = m.phase[0] + inc1
+            let wrapped = p1 >= 1.0
+            if wrapped { p1 -= 1.0 }
+            m.phase[0] = p1
+            let p2 = m.phase[1] + inc2
+            if p2 >= 1.0 { p2 -= 1.0 }
+            let p3 = m.phase[2] + inc3
+            if p3 >= 1.0 { p3 -= 1.0 }
+            m.phase[2] = p3
+            let two = mono_wave(q.wave[1], p2, inc2)
+            if q.sync {
+                // it comes a sample late, so that a reset can be rounded on both sides
+                if wrapped {
+                    let t = p1 / inc1
+                    let from = bare_wave(q.wave[1], p2)
+                    p2 = t * inc2
+                    let step = bare_wave(q.wave[1], p2) - from
+                    two = bare_wave(q.wave[1], p2) - step * 0.5 * (1.0 - t) * (1.0 - t)
+                    m.late += step * 0.5 * t * t
+                }
+                let now = two
+                two = m.late
+                m.late = now
+            }
+            m.phase[1] = p2
+            let three = if q.wave[2] == 1 { 1.0 - p3 - p3 + corner(p3, inc3) } else { mono_wave(q.wave[2], p3, inc3) }
+            m.three = three
+
+            // the mixer, and the way from the output back in
+            let back = m.last - m.feed_low
+            m.feed_low += back * feed_by
+            let sum = mono_wave(q.wave[0], p1, inc1) * q.gain[0] + two * q.gain[1] + three * q.gain[2] + rough + soft(back * q.feed) * 1.2
+            m.block += (sum - m.block) * block_by
+            let x = sum - m.block
+            m.push = std.f32.max(m.push * 0.9999, x.abs())
+
+            // the ladder. Each pair gives way as it is pushed; for one sample at a time they are
+            // taken as straight, and then all four and the way back are solved at once.
+            let t0 = give(x - k * (v.s4 - m.loop_low))
+            let t1 = give(v.s1)
+            let t2 = give(v.s2)
+            let t3 = give(v.s3)
+            let t4 = give(v.s4)
+            let d1 = 1.0 / (1.0 + g * t1)
+            let d2 = 1.0 / (1.0 + g * t2)
+            let d3 = 1.0 / (1.0 + g * t3)
+            let d4 = 1.0 / (1.0 + g * t4)
+            let a4 = d4 * g * t3
+            let a3 = d3 * g * t2
+            let a2 = d2 * g * t1
+            let rest = d4 * v.s4 + a4 * (d3 * v.s3 + a3 * d2 * v.s2)
+            let a1 = d1 * g * t0
+            let y1 = (d1 * v.s1 + a1 * (x + k * (m.loop_low - rest))) / (1.0 + a1 * k * a2 * a3 * a4)
+            let y2 = d2 * v.s2 + a2 * y1
+            let y3 = d3 * v.s3 + a3 * y2
+            let y4 = d4 * v.s4 + a4 * y3
+            v.s1 = y1 + y1 - v.s1
+            v.s2 = y2 + y2 - v.s2
+            v.s3 = y3 + y3 - v.s3
+            v.s4 = y4 + y4 - v.s4
+            // a capacitor in the way back: low notes don't sing as well
+            m.loop_low += (y4 - m.loop_low) * loop_by
+
+            v.amp += amp_step
+            m.last = y4 * v.amp
+            out[i * over + j] += m.last
+        }
+        loud = std.f32.max(loud, v.amp)
+    }
+    m.cut = cut_to
+    m.semis = semis
+    v.mono = m
+    if v.env_stage == 0 { std.f32.max(loud, 0.001) } else { loud }
+}
+
+/// Takes the extra samples out again, for all mono voices at once.
+@derive(Copy)
+pub struct Funnel {
+    first: [f32; 24] = [0.0; 24],
+    second: [f32; 64] = [0.0; 64],
+}
+
+/// A longer one for the last step, which has to be steep.
+const STEEP: [f32; 16] = [0.3172368, -0.102922, 0.0584831, -0.0384726, 0.026776, -0.0190228, 0.0135391, -0.0095388, 0.0065922, -0.0044325, 0.002875, -0.0017806, 0.0010385, -0.0005584, 0.0002666, -0.0001146]
+
+fn Funnel.run(mut f: Funnel, over: u64, n: u64, four: [f32; 64], mut left: [f32; 16], mut right: [f32; 16]) {
+    let two: [f32; 32] = [0.0; 32]
+    if over == 4 {
+        for i in 0..n * 2 {
+            for j in 0..22 { f.first[23 - j] = f.first[21 - j] }
+            f.first[1] = four[i * 2]
+            f.first[0] = four[i * 2 + 1]
+            let x = f.first[11] * 0.5
+            for j in 0..6 { x += HALF[j] * (f.first[10 - j * 2] + f.first[12 + j * 2]) }
+            two[i] = x
+        }
+    } else if over == 2 {
+        for i in 0..n * 2 { two[i] = four[i] }
+    }
+    for i in 0..n {
+        let x = four[i]
+        if over > 1 {
+            for j in 0..62 { f.second[63 - j] = f.second[61 - j] }
+            f.second[1] = two[i * 2]
+            f.second[0] = two[i * 2 + 1]
+            x = f.second[31] * 0.5
+            for j in 0..16 { x += STEEP[j] * (f.second[30 - j * 2] + f.second[32 + j * 2]) }
+        }
+        x *= MONO_GAIN
+        left[i] += x
+        right[i] += x
+    }
+}
+
+const MONO_GAIN: f32 = 0.62
+
+/// Which held key a mono sound plays, or -1: the last one, the lowest or the highest.
+fn Engine.first_key(e: Engine) -> i32 {
+    let way = if e.mono.on == 1 { choice(e.mono.v[X_FIRST], 3) } else { 0 }
+    let best = -1i32
+    let latest = 0u32
+    for i in 0..128 {
+        if e.keys[i] <= 0.0 { continue }
+        let wins = best < 0 || way == 2 || (way == 0 && e.order[i] >= latest)
+        if wins {
+            best = i.to_i32()
+            latest = e.order[i]
+        }
+    }
+    best
+}

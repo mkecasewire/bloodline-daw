@@ -1,0 +1,223 @@
+/// Adapted from Drip Synth, https://github.com/jondot/dripsynth at commit 04e031d.
+/// MIT License, Copyright (c) 2026 Dotan J. Nahum. See LICENSE in this folder.
+///
+/// Easy ways to play: keys that stay in a scale, and chords from one finger.
+namespace drip
+
+pub const D_SCALE: u64 = 608
+
+/// The note the scale starts from, counting from c.
+pub const D_ROOT: u64 = 609
+
+/// Whether the white keys walk through the scale.
+pub const D_WHITE: u64 = 610
+
+pub const D_FINGER: u64 = 611
+
+/// Whether a chord spreads out, by lifting its third.
+pub const D_OPEN: u64 = 612
+
+/// How long a chord takes to roll from its lowest note up.
+pub const D_STRUM: u64 = 613
+
+/// Whether a low note joins in, an octave below.
+pub const D_BASS: u64 = 614
+
+const SCALE_COUNT: i32 = 12
+
+/// One bit for each note above the first. Without a scale, chords come from major.
+const SCALES: [u32; 12] = [2741u32, 2741u32, 1453u32, 661u32, 1193u32, 1257u32, 1709u32, 1717u32, 2773u32, 2477u32, 1459u32, 1365u32]
+
+pub fn ease_rest(id: u64) -> f32 { 0.0 }
+
+fn scale_chosen(deep: [f32; 2208]) -> bool { choice(deep[D_SCALE], SCALE_COUNT) > 0 }
+
+/// Whether a note comes from the scale, rather than straight from the key.
+fn tuned(deep: [f32; 2208]) -> bool { scale_chosen(deep) || deep[D_WHITE] >= 0.5 || choice(deep[D_FINGER], 5) > 0 }
+
+/// Whether the keys play something else than what is written on them.
+fn easy(deep: [f32; 2208]) -> bool { tuned(deep) || deep[D_BASS] >= 0.5 }
+
+/// Which of the twelve notes are in the scale, one bit for each from c up.
+fn scale_notes(deep: [f32; 2208]) -> u32 {
+    let m = SCALES[choice(deep[D_SCALE], SCALE_COUNT).to_u64()]
+    let r = choice(deep[D_ROOT], 12).to_u32()
+    ((m << r) | (m >> (12u32 - r))) & 4095u32
+}
+
+fn in_scale(scale: u32, note: i32) -> bool { (scale >> ((note % 12 + 12) % 12).to_u32()) & 1u32 == 1u32 }
+
+/// The note of the scale that is closest, and the lower one of two.
+fn snap(scale: u32, note: i32) -> i32 {
+    for k in 0i32..7i32 {
+        if in_scale(scale, note - k) { return note - k }
+        if in_scale(scale, note + k) { return note + k }
+    }
+    note
+}
+
+/// The note so many steps up the scale, or down.
+fn climb(scale: u32, note: i32, steps: i32) -> i32 {
+    let at = note
+    let left = steps
+    while left != 0 {
+        let by: i32 = if left > 0 { 1 } else { -1 }
+        at += by
+        if in_scale(scale, at) { left -= by }
+    }
+    at
+}
+
+const WHITE_OF: [i32; 12] = [0, 0, 1, 1, 2, 3, 3, 4, 4, 5, 5, 6]
+
+/// The note a key plays. A black key plays that of the white one before it where only white ones
+/// walk, so that nothing sounds wrong.
+fn ease_note(deep: [f32; 2208], note: i32) -> i32 {
+    if !tuned(deep) { return note }
+    let scale = scale_notes(deep)
+    if deep[D_WHITE] < 0.5 { return snap(scale, note) }
+    let root = choice(deep[D_ROOT], 12)
+    let steps = (note / 12 - 5) * 7 + WHITE_OF[(note % 12).to_u64()]
+    climb(scale, 60 + (if root > 6 { root - 12 } else { root }), steps)
+}
+
+/// What one key starts, from the lowest note up. `own` is the one that is the key's.
+@derive(Copy)
+pub struct Bunch { n: i32 = 0, own: i32 = 0, note: [i32; 7] = [0; 7] }
+
+fn Bunch.push(mut b: Bunch, note: i32) {
+    if note < 0 || note > 127 { return }
+    b.note[b.n.to_u64()] = note
+    b.n += 1
+}
+
+fn Bunch.has(b: Bunch, note: i32) -> bool {
+    for i in 0..b.n.to_u64() { if b.note[i] == note { return true } }
+    false
+}
+
+/// The notes that a key starts. `chord` is the chord button, and `alone` allows a single note.
+fn bunch(deep: [f32; 2208], chord: i32, note: i32, alone: bool) -> Bunch {
+    let b = Bunch { n: 0, own: 0, note: [0; 7] }
+    let main = ease_note(deep, note)
+    b.push(main)
+    if !tuned(deep) {
+        for i in 0..3 {
+            let add = chord_note(chord, note, i)
+            if add > 0 { b.push(note + add) }
+        }
+        if deep[D_BASS] < 0.5 { return b }
+    } else if !alone {
+        let finger = choice(deep[D_FINGER], 5)
+        // the chord button joins in with the scale
+        if finger == 0 { finger = chord }
+        let scale = scale_notes(deep)
+        let size = 0i32
+        for i in 0i32..12i32 { if in_scale(scale, i) { size += 1 } }
+        let last = main
+        for i in 1i32..5i32 {
+            let wanted = if finger == 1 { i == 2 } else { i <= finger && finger > 0 }
+            if !wanted { continue }
+            // every other note, or where a scale has fewer, those closest to a real chord
+            let up = if size == 7 { climb(scale, main, i * 2) } else { snap(scale, main + (i * 7 + 1) / 2) }
+            if up <= last { up = climb(scale, last, 1) }
+            last = up
+            b.push(if i == 1 && deep[D_OPEN] >= 0.5 { up + 12 } else { up })
+        }
+    }
+    if deep[D_BASS] >= 0.5 && !alone { b.push(main - 12) }
+    // from the lowest up
+    for i in 1..b.n.to_u64() {
+        let j = i
+        while j > 0 && b.note[j] < b.note[j - 1] {
+            let low = b.note[j]
+            b.note[j] = b.note[j - 1]
+            b.note[j - 1] = low
+            j -= 1
+        }
+    }
+    for i in 0..b.n.to_u64() { if b.note[i] == main { b.own = i.to_i32() } }
+    b
+}
+
+/// A note of a strum that is still to come.
+@derive(Copy)
+pub struct Late { note: i32 = 0, vel: f32 = 0.0, wait: f32 = 0.0 }
+
+/// What the keys that are down have started, so that letting go ends just that.
+pub struct Fingers { down: [Bunch; 128] = [Bunch {}; 128], waits: i32 = 0, late: [Late; 16] = [Late {}; 16] }
+
+/// Plays a note, and the rest of its chord.
+pub fn Engine.note_on(mut e: Engine, note: i32, vel: f32) {
+    if note < 0 || note > 127 { return }
+    let v = std.f32.clamp(vel, 0.05, 1.0)
+    let chord = choice(e.target[P_CHORD], 4)
+    let drums = choice(e.target[P_KIT], KIT_COUNT + 1) > 0
+    let b = Bunch { n: 1, own: 0, note: [note, 0, 0, 0, 0, 0, 0] }
+    if drums {
+        for i in 0..3 {
+            let add = chord_note(chord, note, i)
+            if add > 0 { b.push(note + add) }
+        }
+    } else {
+        b = bunch(e.deep, chord, note, choice(e.target[P_MONO], 3) > 0)
+    }
+    // a key that comes twice lets go of what it no longer plays
+    let old = e.fingers.down[note.to_u64()]
+    e.fingers.down[note.to_u64()] = b
+    for i in 0..old.n.to_u64() { if !b.has(old.note[i]) { e.let_go_of(old.note[i]) } }
+    let strum = if drums || choice(e.target[P_ARP], 4) > 0 { 0.0 } else { e.deep[D_STRUM] * 0.12 * e.sr }
+    for i in 0..b.n.to_u64() {
+        let loud = if i.to_i32() == b.own { v } else { v * 0.85 }
+        if strum > 0.0 && i > 0 && e.fingers.waits < 16 {
+            e.fingers.late[e.fingers.waits.to_u64()] = Late { note: b.note[i], vel: loud, wait: strum * i.to_f32() }
+            e.fingers.waits += 1
+        } else {
+            e.key(b.note[i], loud)
+        }
+    }
+}
+
+pub fn Engine.note_off(mut e: Engine, note: i32) {
+    if note < 0 || note > 127 { return }
+    let b = e.fingers.down[note.to_u64()]
+    e.fingers.down[note.to_u64()].n = 0
+    if b.n == 0 { return e.lift(note) }
+    for i in 0..b.n.to_u64() { e.let_go_of(b.note[i]) }
+}
+
+/// Ends a note, unless another key plays it too.
+fn Engine.let_go_of(mut e: Engine, note: i32) {
+    if easy(e.deep) { for i in 0..128 { if e.fingers.down[i].has(note) { return } } }
+    let kept = 0i32
+    for i in 0..e.fingers.waits.to_u64() {
+        let l = e.fingers.late[i]
+        if l.note == note { continue }
+        e.fingers.late[kept.to_u64()] = l
+        kept += 1
+    }
+    e.fingers.waits = kept
+    e.lift(note)
+}
+
+fn Engine.open_hands(mut e: Engine) {
+    for i in 0..128 { e.fingers.down[i].n = 0 }
+    e.fingers.waits = 0
+}
+
+/// Starts the notes of a strum whose time has come.
+fn Engine.strum(mut e: Engine, n: u64) {
+    if e.fingers.waits == 0 { return }
+    let kept = 0i32
+    for i in 0..e.fingers.waits.to_u64() {
+        let l = e.fingers.late[i]
+        l.wait -= n.to_f32()
+        if l.wait <= 0.0 {
+            e.key(l.note, l.vel)
+        } else {
+            e.fingers.late[kept.to_u64()] = l
+            kept += 1
+        }
+    }
+    e.fingers.waits = kept
+}

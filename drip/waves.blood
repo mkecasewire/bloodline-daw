@@ -1,0 +1,696 @@
+/// Adapted from Drip Synth, https://github.com/jondot/dripsynth at commit 04e031d.
+/// MIT License, Copyright (c) 2026 Dotan J. Nahum. See LICENSE in this folder.
+///
+/// The wave voice: up to four layers of waves that drip works out by itself.
+///
+/// Each wave is a formula, not a recording: how loud each harmonic is at a pitch when the note
+/// begins, how loud later on, which partials ring beside them, and what noise comes along. From
+/// that, drip fills a table for every eight keys, which keeps the throat of a choir or the body of
+/// a guitar where it is while the notes move. The filter, envelope and effects are the front's.
+namespace drip
+
+pub const LAYERS: u64 = 4
+
+const ZONES: i32 = 12
+
+/// Zones start at this note and each is eight notes wide.
+const ZONE_LOW: f32 = 16.0
+
+const TURN: u64 = 2048
+
+const MOST: i32 = 220
+
+pub const WAVE_COUNT: u64 = 42
+
+const STUFF_NAMES: [str; 42] = [
+    "piano", "tine", "reed", "drawbar", "hollow", "pipe", "clav", "quill", "strings", "ah", "ooh", "brass", "muted", "sax",
+    "flute", "oboe", "bottle", "steel", "nylon", "fuzz", "slap", "pick", "mwah", "knock", "saw", "square", "digital", "vibes",
+    "tube", "glass", "thumb", "koto", "sitar", "metal", "chimes", "loop", "breath", "snap", "wood", "skin", "church", "sine",
+]
+
+@derive(Copy)
+struct Stuff {
+    /// How loud the table is.
+    table: f32 = 0.0,
+    /// Seconds from the first wave to the second. Below 0 the second one comes first.
+    morph: f32 = 0.0,
+    /// Which partials ring, how loud and how many seconds at middle c.
+    modes: u64 = 0,
+    ring: f32 = 0.0,
+    lasts: f32 = 0.0,
+    /// A burst of noise at the start: how loud, how many seconds, and how high.
+    knock: f32 = 0.0,
+    short: f32 = 0.0,
+    knock_hz: f32 = 0.0,
+    /// Noise that stays.
+    air: f32 = 0.0,
+    air_hz: f32 = 0.0,
+}
+
+fn kind_of(wave: u64) -> Stuff {
+    let k = KINDS[wave]
+    Stuff { table: k[0], morph: k[1], modes: k[2].to_u64(), ring: k[3], lasts: k[4], knock: k[5], short: k[6], knock_hz: k[7], air: k[8], air_hz: k[9] }
+}
+
+/// The numbers of a `Stuff`, in order.
+const KINDS: [[f32; 10]; 42] = [
+    [1.0, 0.95, 1.0, 0.16, 0.5, 0.5, 0.025, 900.0, 0.0, 0.0],
+    [1.0, 0.5, 2.0, 0.34, 0.7, 0.12, 0.008, 2400.0, 0.0, 0.0],
+    [1.0, 0.3, 2.0, 0.1, 0.12, 0.2, 0.01, 1500.0, 0.0, 0.0],
+    [1.0, 0.0, 0.0, 0.0, 0.1, 0.35, 0.006, 3200.0, 0.0, 0.0],
+    [1.0, 0.09, 0.0, 0.0, 0.1, 0.5, 0.007, 2600.0, 0.0, 0.0],
+    [1.0, 0.0, 0.0, 0.0, 0.1, 0.25, 0.05, 1800.0, 0.02, 2600.0],
+    [1.0, 0.22, 0.0, 0.0, 0.1, 0.5, 0.006, 3000.0, 0.0, 0.0],
+    [1.0, 0.7, 0.0, 0.0, 0.1, 0.5, 0.005, 4200.0, 0.0, 0.0],
+    [1.0, 0.0, 0.0, 0.0, 0.1, 0.0, 0.05, 3000.0, 0.03, 5200.0],
+    [1.0, 0.0, 0.0, 0.0, 0.1, 0.0, 0.05, 3000.0, 0.09, 3400.0],
+    [1.0, 0.0, 0.0, 0.0, 0.1, 0.0, 0.05, 3000.0, 0.06, 2300.0],
+    [1.0, -0.055, 0.0, 0.0, 0.1, 0.1, 0.03, 1200.0, 0.0, 0.0],
+    [1.0, -0.03, 0.0, 0.0, 0.1, 0.12, 0.02, 2600.0, 0.02, 3000.0],
+    [1.0, -0.04, 0.0, 0.0, 0.1, 0.25, 0.03, 1600.0, 0.05, 3200.0],
+    [1.0, 0.0, 0.0, 0.0, 0.1, 0.45, 0.05, 2200.0, 0.16, 2600.0],
+    [1.0, 0.0, 0.0, 0.0, 0.1, 0.12, 0.03, 2000.0, 0.02, 3000.0],
+    [1.0, 0.0, 0.0, 0.0, 0.1, 0.9, 0.06, 1500.0, 0.28, 1700.0],
+    [1.0, 0.8, 0.0, 0.0, 0.1, 0.45, 0.008, 3600.0, 0.0, 0.0],
+    [1.0, 0.25, 0.0, 0.0, 0.1, 0.4, 0.012, 1100.0, 0.0, 0.0],
+    [1.0, 0.0, 0.0, 0.0, 0.1, 0.35, 0.02, 1500.0, 0.03, 2500.0],
+    [1.0, 0.14, 1.0, 0.1, 0.12, 1.1, 0.008, 3000.0, 0.0, 0.0],
+    [1.0, 0.25, 0.0, 0.0, 0.1, 0.7, 0.007, 2400.0, 0.0, 0.0],
+    [1.0, -0.16, 0.0, 0.0, 0.1, 0.2, 0.012, 600.0, 0.0, 0.0],
+    [1.0, 0.03, 0.0, 0.0, 0.1, 0.5, 0.006, 1800.0, 0.0, 0.0],
+    [1.0, 0.0, 0.0, 0.0, 0.1, 0.0, 0.05, 3000.0, 0.0, 0.0],
+    [1.0, 0.0, 0.0, 0.0, 0.1, 0.0, 0.05, 3000.0, 0.0, 0.0],
+    [1.0, 1.2, 0.0, 0.0, 0.1, 0.0, 0.05, 3000.0, 0.0, 0.0],
+    [0.0, 0.0, 3.0, 1.0, 2.2, 0.2, 0.006, 1800.0, 0.0, 0.0],
+    [0.0, 0.0, 4.0, 1.0, 3.6, 0.3, 0.01, 2600.0, 0.0, 0.0],
+    [0.0, 0.0, 5.0, 1.0, 2.6, 0.12, 0.006, 5200.0, 0.0, 0.0],
+    [0.0, 0.0, 6.0, 1.0, 0.8, 0.7, 0.009, 1300.0, 0.0, 0.0],
+    [1.0, 0.3, 0.0, 0.0, 0.1, 0.7, 0.007, 3800.0, 0.0, 0.0],
+    [1.0, 1.2, 0.0, 0.0, 0.1, 0.4, 0.008, 4200.0, 0.0, 0.0],
+    [0.0, 0.0, 7.0, 1.0, 0.7, 0.8, 0.02, 4200.0, 0.0, 0.0],
+    [0.0, 0.0, 5.0, 0.9, 1.4, 0.05, 0.004, 6000.0, 0.0, 0.0],
+    [0.0, 0.0, 9.0, 0.7, 0.13, 1.0, 0.045, 3400.0, 0.0, 0.0],
+    [0.0, 0.0, 0.0, 0.0, 0.1, 0.0, 0.05, 3000.0, 1.0, 1800.0],
+    [0.0, 0.0, 9.0, 0.35, 0.03, 1.8, 0.035, 2300.0, 0.0, 0.0],
+    [0.0, 0.0, 8.0, 1.0, 0.16, 0.6, 0.006, 1500.0, 0.0, 0.0],
+    [0.0, 0.0, 9.0, 1.0, 0.7, 0.6, 0.03, 500.0, 0.0, 0.0],
+    [0.0, 0.0, 10.0, 1.0, 4.4, 0.35, 0.01, 2200.0, 0.0, 0.0],
+    [1.0, 0.0, 0.0, 0.0, 0.1, 0.0, 0.05, 3000.0, 0.0, 0.0],
+]
+
+/// Where the partials of a ringing thing are, as times of the note, and how loud.
+const MODES: [[f32; 8]; 11] = [
+    [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+    [5.08, 7.21, 9.43, 11.7, 14.2, 16.9, 19.8, 23.0],
+    [6.27, 17.55, 11.1, 0.0, 0.0, 0.0, 0.0, 0.0],
+    [1.0, 3.98, 10.7, 0.0, 0.0, 0.0, 0.0, 0.0],
+    [0.617, 1.21, 2.0, 2.99, 4.17, 5.56, 7.1, 8.9],
+    [1.0, 2.32, 4.25, 6.63, 9.38, 1.003, 0.0, 0.0],
+    [1.0, 5.6, 13.9, 2.01, 0.0, 0.0, 0.0, 0.0],
+    [1.0, 1.48, 2.05, 2.63, 3.42, 4.11, 5.43, 6.79],
+    [1.0, 3.93, 9.2, 2.57, 0.0, 0.0, 0.0, 0.0],
+    [1.0, 1.594, 2.136, 2.296, 2.653, 2.918, 3.156, 3.501],
+    [0.5, 1.0, 1.198, 1.504, 2.0, 2.61, 3.01, 4.16],
+]
+
+const LOUD: [[f32; 8]; 11] = [
+    [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+    [0.7, 0.6, 0.6, 0.5, 0.4, 0.3, 0.25, 0.2],
+    [0.6, 0.4, 0.2, 0.0, 0.0, 0.0, 0.0, 0.0],
+    [1.0, 0.45, 0.28, 0.0, 0.0, 0.0, 0.0, 0.0],
+    [0.12, 0.25, 0.7, 0.6, 0.6, 0.5, 0.42, 0.34],
+    [0.7, 0.6, 0.6, 0.5, 0.4, 0.5, 0.0, 0.0],
+    [1.0, 0.45, 0.25, 0.2, 0.0, 0.0, 0.0, 0.0],
+    [0.45, 0.5, 0.55, 0.55, 0.55, 0.5, 0.5, 0.45],
+    [1.0, 0.5, 0.25, 0.2, 0.0, 0.0, 0.0, 0.0],
+    [1.0, 0.6, 0.45, 0.35, 0.3, 0.25, 0.2, 0.15],
+    [0.4, 0.6, 0.45, 0.4, 0.7, 0.45, 0.5, 0.45],
+]
+
+/// What a line says about a layer.
+@derive(Copy)
+struct Layer {
+    /// The wave, or -1.
+    wave: i32 = 0,
+    /// Semitones.
+    tune: f32 = 0.0,
+    attack: f32 = 0.0,
+    /// Seconds to fall, and what is left then.
+    decay: f32 = 0.0,
+    stays: f32 = 0.0,
+    /// How far three copies lean apart, or 0 for one.
+    wide: f32 = 0.0,
+    /// From -1 to 1.
+    pan: f32 = 0.0,
+    late: f32 = 0.0,
+    /// Strikes again after this many sixteenths.
+    again: f32 = 0.0,
+}
+
+@derive(Copy)
+pub struct Waves {
+    on: i32 = 0,
+    layers: [Layer; 4] = [Layer {}; 4],
+}
+
+/// The tables, and which waves are in them.
+pub struct Tables {
+    holds: [i32; 4] = [0; 4],
+    sr: f32 = 0.0,
+    both: Vec<f32> = [],
+}
+
+/// One layer of a sounding voice.
+@derive(Copy)
+struct Strand {
+    at: [f32; 3] = [0.0; 3],
+    zone: i32 = 0,
+    env: f32 = 0.0,
+    stage: i32 = 0,
+    /// Seconds until it starts or strikes again.
+    wait: f32 = 0.0,
+    strikes: u32 = 0,
+    since: f32 = 0.0,
+    gain: f32 = 0.0,
+    knock: f32 = 0.0,
+    n1: f32 = 0.0,
+    n2: f32 = 0.0,
+    air1: f32 = 0.0,
+    air2: f32 = 0.0,
+    /// Semitones of the last strike.
+    step: f32 = 0.0,
+    re: [f32; 8] = [0.0; 8],
+    im: [f32; 8] = [0.0; 8],
+}
+
+@derive(Copy)
+pub struct WaveVoice {
+    seed: u32 = 0,
+    g: f32 = 0.0,
+    amp: f32 = 0.0,
+    l1: f32 = 0.0,
+    l2: f32 = 0.0,
+    r1: f32 = 0.0,
+    r2: f32 = 0.0,
+    low_l: f32 = 0.0,
+    low_r: f32 = 0.0,
+    strands: [Strand; 4] = [Strand {}; 4],
+}
+
+pub fn rest_waves() -> Waves {
+    let none = Layer { wave: -1, tune: 0.0, attack: 0.0, decay: 0.0, stays: 1.0, wide: 0.0, pan: 0.0, late: 0.0, again: 0.0 }
+    Waves { on: 0, layers: [none; 4] }
+}
+
+fn is_wave_line(slot: i32) -> bool {
+    if slot <= 0 || slot >= PRESET_COUNT { return false }
+    let line = sound_line(slot)
+    let (at, end) = part(line, 3)
+    at < end && line.byte(at) == '*'
+}
+
+/// Reads what follows a `*`: up to four layers such as `choir-12:a.4u40`. That is the wave, how
+/// many semitones off, and then `a`ttack and `d`ecay in seconds, what `s`tays of it, `c`ents, how
+/// `u`nequal its three copies are, `p`lace from left to right, seconds it `k`eeps you waiting, and
+/// after how many s`t`eps it strikes again. The front's first oscillator is the first layer's
+/// volume, and so on.
+pub fn sound_waves(slot: i32, mut out: Waves) -> bool {
+    out = rest_waves()
+    if !is_wave_line(slot) { return false }
+    let line = sound_line(slot)
+    let (at, end) = part(line, 3)
+    at += 1
+    let n = 0u64
+    while at < end {
+        if line.byte(at) == ' ' {
+            at += 1
+            continue
+        }
+        if n >= LAYERS { return false }
+        let from = at
+        while at < end && line.byte(at) >= 'a' && line.byte(at) <= 'z' { at += 1 }
+        let l = out.layers[n]
+        for w in 0..WAVE_COUNT {
+            let name: view str = STUFF_NAMES[w]
+            if name.len() != at - from { continue }
+            let same = true
+            for i in 0..name.len() { if name.byte(i) != line.byte(from + i) { same = false } }
+            if same { l.wave = w.to_i32() }
+        }
+        if l.wave < 0 { return false }
+        if at < end && (line.byte(at) == '+' || line.byte(at) == '-') { l.tune = read_signed(line, mut at) }
+        if at < end && line.byte(at) == ':' {
+            at += 1
+            while at < end && line.byte(at) != ' ' {
+                let c = line.byte(at)
+                at += 1
+                let was = at
+                let v = read_signed(line, mut at)
+                if at == was { return false }
+                match c {
+                    'a' => l.attack = v
+                    'd' => {
+                        l.decay = v
+                        l.stays = 0.0
+                    }
+                    's' => l.stays = v * 0.01
+                    'c' => l.tune += v * 0.01
+                    'u' => l.wide = v * 0.01
+                    'p' => l.pan = v * 0.01
+                    'k' => l.late = v
+                    't' => l.again = v
+                    _ => return false
+                }
+            }
+        }
+        if at < end && line.byte(at) != ' ' { return false }
+        let fine = l.tune.abs() <= 36.0 && l.attack >= 0.0 && l.attack < 8.0 && l.decay >= 0.0 && l.stays >= 0.0 && l.stays <= 1.0 && l.wide >= 0.0 && l.wide <= 1.0 && l.pan.abs() <= 1.0 && l.late >= 0.0 && l.late < 4.0 && l.again >= 0.0
+        if !fine { return false }
+        out.layers[n] = l
+        n += 1
+    }
+    out.on = 1
+    n > 0
+}
+
+fn read_signed(line: view str, mut at: u64) -> f32 {
+    let way = 1.0f32
+    if at < line.len() && (line.byte(at) == '-' || line.byte(at) == '+') {
+        if line.byte(at) == '-' { way = -1.0 }
+        at += 1
+    }
+    way * read_number(line, mut at)
+}
+
+fn hump(hz: f32, middle: f32, width: f32) -> f32 {
+    let x = (hz - middle) / width
+    1.0 / (1.0 + x * x)
+}
+
+/// 1 below a corner, and falling by 12 dB for each octave above.
+fn under(hz: f32, corner_hz: f32) -> f32 {
+    let x = hz / corner_hz
+    1.0 / (1.0 + x * x)
+}
+
+/// What a string sounds like when it is struck at this part of its length.
+fn struck(n: f32, place: f32) -> f32 { 0.06 + sin_turn(n * place * 0.5).abs() }
+
+/// The harmonics an organ pulls, for a 16 foot note.
+fn bars(n: i32, a: [f32; 9]) -> f32 {
+    match n {
+        1 => a[0]
+        2 => a[1]
+        3 => a[2]
+        4 => a[3]
+        6 => a[4]
+        8 => a[5]
+        10 => a[6]
+        12 => a[7]
+        16 => a[8]
+        _ => 0.0
+    }
+}
+
+/// How loud harmonic `k` of a wave is, at `hz`, at the start of a note or `late` in it.
+fn tone(wave: u64, k: i32, hz: f32, late: bool) -> f32 {
+    let n = k.to_f32()
+    let lg = std.f32.log2(n)
+    let soft1 = 1.0 / n
+    let odd = k % 2 == 1
+    match wave {
+        // piano: struck at an eighth, with a hard lift that dies first
+        0 => if late { std.f32.exp2(-1.35 * lg) * struck(n, 0.123) * under(hz, 2300.0) * (1.0 + 0.8 * hump(hz, 2100.0, 900.0)) } else { std.f32.exp2(-0.5 * lg) * struck(n, 0.123) * under(hz, 7000.0) * (1.0 + 1.5 * hump(hz, 2700.0, 1100.0)) }
+        // a tine: almost a sine
+        1 => if late { (if k == 1 { 1.0 } else if k == 2 { 0.09 } else if k == 3 { 0.03 } else { 0.0 }) } else { (if k == 1 { 1.0 } else if k == 2 { 0.4 } else if k == 3 { 0.2 } else if k < 7 { 0.07 } else { 0.0 }) }
+        // a reed under a hammer
+        2 => if late { (if odd { soft1 * soft1 * 1.4 } else { soft1 * 0.3 }) * under(hz, 1500.0) } else { soft1 * (if odd { 1.0 } else { 0.7 }) * under(hz, 3600.0) }
+        3 => bars(k, [0.8, 1.0, 0.75, 0.7, 0.3, 0.45, 0.2, 0.22, 0.35])
+        // the organ of every club: a fundamental, a hollow middle and a click on the third
+        4 => if late { bars(k, [1.0, 0.55, 0.06, 0.28, 0.03, 0.1, 0.0, 0.0, 0.03]) } else { bars(k, [1.0, 0.6, 0.5, 0.65, 0.55, 0.42, 0.2, 0.25, 0.3]) }
+        5 => (if k == 1 || k == 2 || k == 4 || k == 8 || k == 16 { 1.0 } else if k == 3 || k == 6 || k == 12 { 0.45 } else { 0.12 }) * std.f32.exp2(-0.55 * lg) * under(hz, 5200.0)
+        6 => std.f32.exp2((if late { -1.0 } else { -0.45 }) * lg) * struck(n, 0.17) * struck(n, 0.31) * under(hz, if late { 2600.0 } else { 6000.0 }) * (0.5 + hump(hz, 1500.0, 900.0))
+        7 => std.f32.exp2((if late { -1.05 } else { -0.3 }) * lg) * struck(n, 0.11) * under(hz, if late { 5200.0 } else { 9000.0 })
+        // bowed: a saw through a wooden box
+        8 => soft1 * (0.45 + 0.6 * hump(hz, 290.0, 90.0) + 0.7 * hump(hz, 480.0, 130.0) + 0.8 * hump(hz, 1150.0, 450.0) + 1.3 * hump(hz, 2800.0, 1100.0)) * under(hz, 7000.0)
+        9 => std.f32.exp2(-0.8 * lg) * (0.02 + hump(hz, 800.0, 130.0) + 0.6 * hump(hz, 1180.0, 130.0) + 0.3 * hump(hz, 2850.0, 230.0) + 0.22 * hump(hz, 3700.0, 300.0))
+        10 => soft1 * (0.015 + hump(hz, 370.0, 120.0) + 0.3 * hump(hz, 790.0, 130.0) + 0.05 * hump(hz, 2700.0, 300.0))
+        11 => if late { std.f32.exp2(-0.55 * lg) * under(hz, 2600.0) * (0.6 + 0.8 * hump(hz, 1200.0, 600.0)) } else { std.f32.exp2(-1.8 * lg) * under(hz, 900.0) }
+        12 => if late { std.f32.exp2(-0.4 * lg) * (0.06 + hump(hz, 1700.0, 450.0) + 0.6 * hump(hz, 3300.0, 800.0)) } else { std.f32.exp2(-1.5 * lg) * under(hz, 1600.0) }
+        13 => if late { std.f32.exp2(-0.65 * lg) * (0.12 + hump(hz, 600.0, 220.0) + 0.7 * hump(hz, 1350.0, 350.0) + 0.45 * hump(hz, 2900.0, 700.0)) } else { std.f32.exp2(-1.4 * lg) * under(hz, 1100.0) }
+        14 => if k == 1 { 1.0 } else if k == 2 { 0.4 } else if k == 3 { 0.2 } else if k == 4 { 0.06 } else if k == 5 { 0.03 } else { 0.0 }
+        15 => std.f32.exp2(-0.4 * lg) * (0.05 + hump(hz, 1150.0, 280.0) + 0.5 * hump(hz, 2900.0, 500.0))
+        16 => if k == 1 { 1.0 } else if k == 2 { 0.05 } else if k == 3 { 0.12 } else if k == 5 { 0.03 } else { 0.0 }
+        17 => std.f32.exp2((if late { -1.45 } else { -0.5 }) * lg) * struck(n, 0.19) * under(hz, if late { 2600.0 } else { 7000.0 }) * (0.7 + 0.8 * hump(hz, 210.0, 60.0) + 0.6 * hump(hz, 3100.0, 1500.0))
+        18 => std.f32.exp2((if late { -1.9 } else { -0.95 }) * lg) * struck(n, 0.27) * under(hz, if late { 1300.0 } else { 3000.0 }) * (0.7 + 0.8 * hump(hz, 230.0, 80.0))
+        // a loud amplifier in a box
+        19 => std.f32.exp2(-0.35 * lg) * (0.3 + hump(hz, 900.0, 500.0) + 1.1 * hump(hz, 2600.0, 900.0)) * under(hz, 3400.0) * under(hz, 4200.0) * (if odd { 1.0 } else { 0.75 })
+        20 => if late { std.f32.exp2(-1.3 * lg) * struck(n, 0.12) * under(hz, 900.0) } else { std.f32.exp2(-0.4 * lg) * struck(n, 0.07) * under(hz, 6500.0) * (0.45 + 1.2 * hump(hz, 2600.0, 1400.0)) }
+        21 => std.f32.exp2((if late { -1.5 } else { -0.75 }) * lg) * struck(n, 0.21) * under(hz, if late { 900.0 } else { 3400.0 })
+        22 => if late { std.f32.exp2(-0.95 * lg) * (0.35 + 1.5 * hump(hz, 520.0, 190.0) + 0.4 * hump(hz, 1100.0, 260.0)) * under(hz, 1500.0) } else { std.f32.exp2(-1.9 * lg) * under(hz, 420.0) }
+        // a short thump, for synth basses
+        23 => if late { (if odd { soft1 } else { soft1 * 0.35 }) * under(hz, 1100.0) } else { std.f32.exp2(-0.5 * lg) * under(hz, 5000.0) }
+        24 => soft1
+        25 => if odd { soft1 } else { 0.0 }
+        26 => {
+            let far = if k == 1 { 1.0 } else if k == 5 { 0.5 } else if k == 9 { 0.42 } else if k == 13 { 0.3 } else if k == 22 { 0.2 } else if k == 27 { 0.14 } else { 0.0 }
+            if late { (if k == 1 { 1.0 } else if k == 3 { 0.25 } else { far * 0.3 }) } else { far }
+        }
+        31 => std.f32.exp2((if late { -1.2 } else { -0.35 }) * lg) * struck(n, 0.09) * under(hz, if late { 2300.0 } else { 6500.0 }) * (0.6 + hump(hz, 1300.0, 500.0))
+        // the curved bridge keeps the high ones alive
+        32 => std.f32.exp2((if late { -0.75 } else { -0.3 }) * lg) * (0.12 + (if late { 0.7 * hump(hz, 1500.0, 500.0) } else { 1.2 * hump(hz, 3300.0, 1100.0) + 0.3 }) + 0.3 * hump(hz, 4600.0, 700.0)) * under(hz, 7000.0)
+        41 => if k == 1 { 1.0 } else { 0.0 }
+        _ => 0.0
+    }
+}
+
+/// Turns 2048 harmonics into 2048 samples, two waves at once: one in `re`, one in `im`.
+fn unfold(mut re: [f32; 2048], mut im: [f32; 2048]) {
+    let j = 0u64
+    for i in 1..TURN {
+        let bit = TURN / 2
+        while j >= bit && bit > 0 {
+            j -= bit
+            bit = bit / 2
+        }
+        j += bit
+        if i < j {
+            let a = re[i]
+            re[i] = re[j]
+            re[j] = a
+            let b = im[i]
+            im[i] = im[j]
+            im[j] = b
+        }
+    }
+    let size = 2u64
+    while size <= TURN {
+        let half = size / 2
+        let turn = 1.0 / size.to_f32()
+        for k in 0..half {
+            let c = sin_turn(k.to_f32() * turn + 0.25)
+            let s = sin_turn(k.to_f32() * turn)
+            let i = k
+            while i < TURN {
+                let h = i + half
+                let x = re[h] * c - im[h] * s
+                let y = re[h] * s + im[h] * c
+                re[h] = re[i] - x
+                im[h] = im[i] - y
+                re[i] += x
+                im[i] += y
+                i += size
+            }
+        }
+        size *= 2
+    }
+}
+
+/// Fills the tables a sound needs. Those that are there already stay.
+fn Tables.fill(mut t: Tables, w: Waves, sr: f32) {
+    if t.sr != sr {
+        t.sr = sr
+        for i in 0..LAYERS { t.holds[i] = -1 }
+    }
+    for i in 0..LAYERS {
+        let wave = w.layers[i].wave
+        if wave < 0 || t.holds[i] == wave { continue }
+        t.holds[i] = wave
+        if KINDS[wave.to_u64()][0] == 0.0 { continue }
+        for zone in 0..ZONES { t.fill_zone(i, wave.to_u64(), zone, sr) }
+    }
+}
+
+fn Tables.fill_zone(mut t: Tables, layer: u64, wave: u64, zone: i32, sr: f32) {
+    let from = ZONE_LOW + zone.to_f32() * 8.0
+    let middle = 440.0 * std.f32.exp2((from + 4.0 - 69.0) / 12.0)
+    let top = 440.0 * std.f32.exp2((from + 9.0 - 69.0) / 12.0)
+    let most = std.num.clamp((std.f32.min(sr * 0.45, 16000.0) / top).to_i32(), 1, MOST)
+    let re: [f32; 2048] = [0.0; 2048]
+    let im: [f32; 2048] = [0.0; 2048]
+    let first = 0.0f32
+    let second = 0.0f32
+    for k in 1..most + 1 {
+        let hz = middle * k.to_f32()
+        let a = tone(wave, k, hz, false)
+        let b = tone(wave, k, hz, true)
+        first += a * a
+        second += b * b
+    }
+    let ga = 0.5 / std.f32.sqrt(std.f32.max(first, 0.000001))
+    let gb = 0.5 / std.f32.sqrt(std.f32.max(second, 0.000001))
+    for k in 1..most + 1 {
+        let hz = middle * k.to_f32()
+        let a = tone(wave, k, hz, false) * ga
+        let b = tone(wave, k, hz, true) * gb
+        // scattered, so that no wave has one tall peak
+        let turn = k.to_f32() * k.to_f32() * 0.38196601
+        let c = sin_turn(turn + 0.25) * 0.5
+        let s = sin_turn(turn) * 0.5
+        let i = k.to_u64()
+        // a wave of real numbers has a mirror image, and the second wave is a quarter turn off
+        re[i] = a * c - b * s
+        im[i] = a * s + b * c
+        re[TURN - i] = a * c + b * s
+        im[TURN - i] = b * c - a * s
+    }
+    unfold(mut re, mut im)
+    let at = (layer * ZONES.to_u64() + zone.to_u64()) * TURN * 2
+    for i in 0..TURN {
+        t.both[at + i * 2] = re[i] * 2.0
+        t.both[at + i * 2 + 1] = im[i] * 2.0
+    }
+}
+
+fn wake_waves(mut v: WaveVoice, seed: u32, fresh: bool) {
+    v.seed = seed
+    for i in 0..LAYERS {
+        let old = v.strands[i]
+        let s = Strand { at: old.at, zone: -1, env: if fresh { 0.0 } else { old.env }, stage: 0, wait: -1.0, strikes: 0u32, since: 0.0, gain: if fresh { 0.0 } else { old.gain }, knock: 0.0, n1: 0.0, n2: 0.0, air1: 0.0, air2: 0.0, step: 0.0, re: [0.0; 8], im: [0.0; 8] }
+        if fresh { for j in 0..3 { s.at[j] = noise(mut v.seed) * 0.5 + 0.5 } }
+        v.strands[i] = s
+    }
+    if fresh {
+        v.g = 0.0
+        v.amp = 0.0
+        v.l1 = 0.0
+        v.l2 = 0.0
+        v.r1 = 0.0
+        v.r2 = 0.0
+        v.low_l = 0.0
+        v.low_r = 0.0
+    }
+}
+
+/// What a wind in the chimes and the hands on the drums do, in semitones and volume.
+const BLOWN: [f32; 16] = [0.0, 7.0, 12.0, 4.0, 16.0, 9.0, 2.0, 19.0, 12.0, 5.0, 14.0, 7.0, 21.0, 0.0, 16.0, 11.0]
+
+const HANDS: [f32; 16] = [0.0, 9.0, 5.0, 9.0, -5.0, 12.0, 5.0, 9.0, 0.0, 9.0, -5.0, 14.0, 5.0, 0.0, 12.0, 9.0]
+
+const HIT: [f32; 16] = [1.0, 0.3, 0.55, 0.35, 0.9, 0.3, 0.7, 0.25, 0.8, 0.35, 0.95, 0.4, 0.6, 0.75, 0.3, 0.5]
+
+fn Strand.strike(mut s: Strand, k: Stuff, vel: f32, wave: i32, again: bool) {
+    let at = (s.strikes & 15u32).to_u64()
+    let loud = if again { HIT[at] } else { 1.0 }
+    s.step = if !again { 0.0 } else if wave == 35 { HANDS[at] } else { BLOWN[at] }
+    s.strikes = s.strikes.wrapping_add(1u32)
+    s.knock = k.knock * loud * (0.3 + 0.7 * vel)
+    for j in 0..8 {
+        let hard = if j == 0 { 1.0 } else { 0.35 + 0.65 * vel }
+        s.im[j] += LOUD[k.modes][j] * k.ring * loud * hard * 0.5
+    }
+}
+
+/// Renders the layers of a voice through its filter, into both sides. Returns how loud it was.
+fn render_waves(mut v: Voice, w: Waves, t: Tables, b: Block, semis: f32, step: f32, glass: [f32; 16], mut left: [f32; 16], mut right: [f32; 16]) -> f32 {
+    let l: [f32; 16] = [0.0; 16]
+    let r: [f32; 16] = [0.0; 16]
+    let n = b.n.to_f32()
+    let mix = [b.saw, b.pulse, b.sub, b.fourth]
+    let coming = false
+    let loudest = 0.0f32
+    for i in 0..LAYERS {
+        let layer = w.layers[i]
+        if layer.wave < 0 { continue }
+        let kind = kind_of(layer.wave.to_u64())
+        let s = v.waves.strands[i]
+        if s.strikes == 0u32 {
+            if s.wait < 0.0 { s.wait = layer.late }
+            if s.wait > 0.0 {
+                s.wait = std.f32.max(s.wait - b.dt, 0.0)
+                v.waves.strands[i] = s
+                if v.held == 1 { coming = true }
+                continue
+            }
+            s.wait = layer.again * step
+            s.strike(kind, v.vel, layer.wave, layer.again > 0.0)
+        } else if layer.again > 0.0 {
+            s.wait -= b.dt
+            if s.wait <= 0.0 {
+                s.wait += std.f32.max(layer.again * step, 0.02)
+                s.strike(kind, v.vel, layer.wave, true)
+            }
+        }
+        // its own envelope, on top of the one everybody shares
+        if s.stage == 0 {
+            s.env += b.dt / (0.001 + layer.attack)
+            if s.env >= 1.0 {
+                s.env = 1.0
+                s.stage = 1
+            }
+        } else if layer.decay > 0.0 {
+            s.env = layer.stays + (s.env - layer.stays) * std.f32.exp2(FALL * b.dt / layer.decay)
+        }
+        s.since = std.f32.min(s.since + b.dt, 600.0)
+        let to = s.env * mix[i] * mix[i]
+        let g = s.gain
+        let slope = (to - g) / n
+        s.gain = to
+        loudest = std.f32.max(loudest, to)
+        let own = semis + layer.tune
+        let inc = std.f32.min(440.0 * std.f32.exp2((own - 69.0) / 12.0) / b.sr, 0.45)
+        let gl = std.f32.sqrt(0.5 - layer.pan * 0.5) * 1.4142
+        let gr = std.f32.sqrt(0.5 + layer.pan * 0.5) * 1.4142
+
+        if kind.table > 0.0 {
+            let place = (own - ZONE_LOW) / 8.0
+            let zone = std.num.clamp(std.f32.floor(place).to_i32(), 0, ZONES - 1)
+            // a slide only moves on to other tables when it has gone some way
+            if s.zone < 0 || place < s.zone.to_f32() - 0.3 || place > s.zone.to_f32() + 1.3 { s.zone = zone }
+            let base = (i * ZONES.to_u64() + s.zone.to_u64()) * TURN * 2
+            let first = 0.0f32
+            if kind.morph > 0.0 {
+                first = std.f32.exp2(-s.since / kind.morph) * (0.3 + 0.7 * v.vel)
+            } else if kind.morph < 0.0 {
+                first = 1.0 - (1.0 - std.f32.exp2(s.since / kind.morph)) * (0.45 + 0.55 * v.vel)
+            }
+            let copies = if layer.wide > 0.0 { 3u64 } else { 1u64 }
+            let lean = layer.wide * layer.wide * 0.018 + 0.0006
+            for c in 0..copies {
+                let way = if c == 0 { 0.0 } else if c == 1 { lean } else { -lean * 0.91 }
+                let cl = gl * (if copies == 1 { 1.0 } else if c == 0 { 0.62 } else if c == 1 { 0.72 } else { 0.2 })
+                let cr = gr * (if copies == 1 { 1.0 } else if c == 0 { 0.62 } else if c == 1 { 0.2 } else { 0.72 })
+                let own_inc = inc * (1.0 + way)
+                let p = s.at[c]
+                let gain = g
+                for q in 0..b.n {
+                    p += own_inc
+                    if p >= 1.0 { p -= 1.0 }
+                    let x = p * 2048.0
+                    let whole = x.to_u32()
+                    let f = x - whole.to_f32()
+                    let a = base + (whole & 2047u32).to_u64() * 2
+                    let z = base + ((whole + 1u32) & 2047u32).to_u64() * 2
+                    let y0 = t.both[a] + (t.both[z] - t.both[a]) * f
+                    let y1 = t.both[a + 1] + (t.both[z + 1] - t.both[a + 1]) * f
+                    let y = (y1 + (y0 - y1) * first) * gain
+                    gain += slope
+                    l[q] += y * cl
+                    r[q] += y * cr
+                }
+                s.at[c] = p
+            }
+        }
+
+        // what rings beside the harmonics, or alone
+        if kind.modes > 0 {
+            let ring = std.f32.max(kind.lasts * std.f32.exp2(-(own - 60.0) / 26.0), 0.004)
+            for j in 0..8 {
+                let ratio = MODES[kind.modes][j]
+                let hz = inc * ratio * std.f32.exp2(s.step / 12.0)
+                if ratio == 0.0 || (s.re[j] * s.re[j] + s.im[j] * s.im[j]) < 0.0000000001 { continue }
+                if hz > 0.4 {
+                    s.re[j] = 0.0
+                    s.im[j] = 0.0
+                    continue
+                }
+                let lasts = ring / std.f32.exp2(0.4 * std.f32.log2(std.f32.max(ratio, 0.5)))
+                let sink = std.f32.exp2(FALL / (lasts * b.sr))
+                let c = sin_turn(hz + 0.25) * sink
+                let d = sin_turn(hz) * sink
+                let x = s.re[j]
+                let y = s.im[j]
+                let gain = g
+                // the odd ones a little to one side
+                let side = if j % 2 == 0 { 0.12 } else { -0.12 }
+                for q in 0..b.n {
+                    let next = x * c + y * d
+                    y = y * c - x * d
+                    x = next
+                    l[q] += x * gain * gl * (1.0 + side)
+                    r[q] += x * gain * gr * (1.0 - side)
+                    gain += slope
+                }
+                s.re[j] = x
+                s.im[j] = y
+            }
+        }
+
+        if s.knock > 0.0001 {
+            let f = std.f32.min(2.0 * sin_turn(std.f32.min(kind.knock_hz * std.f32.exp2((own - 60.0) / 36.0 + s.step / 24.0) / b.sr, 0.2) * 0.5), 0.9)
+            let sink = std.f32.exp2(FALL / (kind.short * 2.0 * b.sr))
+            for q in 0..b.n {
+                let x = noise(mut v.waves.seed) * s.knock
+                s.n1 += f * s.n2
+                s.n2 += f * (x - s.n1 - s.n2 * 0.9)
+                s.knock *= sink
+                let y = s.n2 * mix[i] * mix[i] * 0.9
+                l[q] += y * gl
+                r[q] += y * gr
+            }
+        }
+        if kind.air > 0.0 {
+            let f = std.f32.min(2.0 * sin_turn(std.f32.min(kind.air_hz * std.f32.exp2((own - 60.0) / 30.0) / b.sr, 0.2) * 0.5), 0.9)
+            let gain = g * kind.air * 1.5
+            for q in 0..b.n {
+                s.air1 += f * s.air2
+                s.air2 += f * (noise(mut v.waves.seed) - s.air1 - s.air2 * 0.5)
+                l[q] += s.air2 * gain * gl
+                r[q] += s.air2 * gain * gr
+            }
+        }
+        v.waves.strands[i] = s
+    }
+
+    if v.held == 1 { v.gate += (1.0 - v.gate) * std.f32.min(b.dt * 500.0, 1.0) } else { v.gate = v.gate * std.f32.exp2(FALL * b.dt / b.er) }
+    let amp_to = (if b.gated { v.gate } else { v.env }) * (0.4 + 0.6 * v.vel)
+    let octaves = b.cutoff * 10.2 + b.env * b.flip * v.env * (0.35 + 0.65 * v.vel) + b.wah + (semis - 48.0) / 24.0
+    let hz = std.f32.clamp(18.0 * std.f32.exp2(octaves), 18.0, b.sr * 0.42)
+    let g_to = std.f32.tan(3.1415927 * hz / b.sr)
+    if v.waves.g == 0.0 { v.waves.g = g_to }
+    let g_slope = (g_to - v.waves.g) / n
+    let amp_slope = (amp_to - v.waves.amp) / n
+    let k = 1.55 - b.reso * 1.45
+    let hp = std.f32.min(6.2831853 * 12.0 * std.f32.exp2(b.hpf * 7.0) / b.sr, 0.9)
+    let own = b.velvet * 0.62
+    let x = v.waves
+    for q in 0..b.n {
+        x.g += g_slope
+        x.amp += amp_slope
+        let a1 = 1.0 / (1.0 + x.g * (x.g + k))
+        let a2 = x.g * a1
+        let a3 = x.g * a2
+        let il = l[q] * own + glass[q] * b.blend * 1.6
+        let ir = r[q] * own + glass[q] * b.blend * 1.6
+        x.low_l += hp * (il - x.low_l)
+        x.low_r += hp * (ir - x.low_r)
+        il -= x.low_l
+        ir -= x.low_r
+        let d = il - x.l2
+        let bl = a1 * x.l1 + a2 * d
+        let ll = x.l2 + a2 * x.l1 + a3 * d
+        x.l1 = bl + bl - x.l1
+        x.l2 = ll + ll - x.l2
+        let e = ir - x.r2
+        let br = a1 * x.r1 + a2 * e
+        let lr = x.r2 + a2 * x.r1 + a3 * e
+        x.r1 = br + br - x.r1
+        x.r2 = lr + lr - x.r2
+        left[q] += ll * x.amp * b.trem
+        right[q] += lr * x.amp * b.trem
+    }
+    x.g = g_to
+    x.amp = amp_to
+    v.waves = x
+    if coming { 1.0 } else { amp_to * std.f32.min(loudest * 4.0, 1.0) }
+}
