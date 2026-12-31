@@ -87,7 +87,8 @@ pub fn Layer.aim(mut y: Layer, p: [f32], a: Aim, rate: f32) {
     y.width.aim(synthkit.all8(std.f32.clamp(p[WIDTH] + sway * p[PWM] * 0.42, 0.04, 0.96)))
     y.saw.aim(synthkit.all8(p[SAW]))
     y.square.aim(synthkit.all8(p[SQUARE] * 0.8))
-    y.noise.aim(synthkit.all8(p[NOISE] * 0.9))
+    // White noise spreads over all that the rate has room for, so at a higher one it needs more to be as loud.
+    y.noise.aim(synthkit.all8(p[NOISE] * 0.9 * (rate / 48000.0).sqrt()))
     y.filtered.aim(synthkit.all8(p[FILTERED]))
     y.sine.aim(synthkit.all8(p[SINE]))
 }

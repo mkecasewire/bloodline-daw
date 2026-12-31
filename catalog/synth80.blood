@@ -19,7 +19,7 @@ pub const SYNTH80_CONTROLS: [SynthinControl; 91] = [
     SynthinControl { key: "1.hpf", name: "High-pass I", unit: "Hz", min: 16.0, max: 8000.0, default: 16.0, choices: "", text: "Takes away what is lower, for a thinner sound." }
     SynthinControl { key: "1.hpf_res", name: "High-pass ring I", unit: "", min: 0.0, max: 1.0, default: 0.0, choices: "", text: "Ringing where the low part ends." }
     SynthinControl { key: "1.lpf", name: "Cutoff I", unit: "Hz", min: 40.0, max: 18000.0, default: 7000.0, choices: "", text: "Where the filter begins to take away the high part." }
-    SynthinControl { key: "1.lpf_res", name: "Resonance I", unit: "", min: 0.0, max: 1.0, default: 0.1, choices: "", text: "Ringing at the cutoff." }
+    SynthinControl { key: "1.lpf_res", name: "Resonance I", unit: "", min: 0.0, max: 1.0, default: 0.1, choices: "", text: "How much the filter rings at the cutoff." }
     SynthinControl { key: "1.f_initial", name: "Filter start I", unit: "", min: 0.0, max: 1.0, default: 0.0, choices: "", text: "How far the filter is closed when a note begins." }
     SynthinControl { key: "1.f_level", name: "Filter peak I", unit: "", min: 0.0, max: 1.0, default: 0.0, choices: "", text: "How far each note opens the filter." }
     SynthinControl { key: "1.f_attack", name: "Filter attack I", unit: "s", min: 0.002, max: 6.0, default: 0.01, choices: "", text: "How long the filter takes to open with each note." }
@@ -31,7 +31,7 @@ pub const SYNTH80_CONTROLS: [SynthinControl; 91] = [
     SynthinControl { key: "1.decay", name: "Decay I", unit: "s", min: 0.005, max: 20.0, default: 0.8, choices: "", text: "How long it falls to the held level." }
     SynthinControl { key: "1.sustain", name: "Sustain I", unit: "", min: 0.0, max: 1.0, default: 0.8, choices: "", text: "The level while the key is held." }
     SynthinControl { key: "1.release", name: "Release I", unit: "s", min: 0.005, max: 20.0, default: 0.4, choices: "", text: "How long it rings after the key." }
-    SynthinControl { key: "1.level", name: "Layer level I", unit: "", min: 0.0, max: 1.0, default: 0.8, choices: "", text: "How loud this layer is." }
+    SynthinControl { key: "1.level", name: "Layer level I", unit: "", min: 0.0, max: 1.0, default: 0.8, choices: "", text: "How loud this layer is in the mix." }
     SynthinControl { key: "1.vel_bright", name: "Velocity filter I", unit: "", min: 0.0, max: 1.0, default: 0.3, choices: "", text: "How much a stronger note opens the filter." }
     SynthinControl { key: "1.vel_level", name: "Velocity level I", unit: "", min: 0.0, max: 1.0, default: 0.5, choices: "", text: "How much louder a stronger note is." }
     SynthinControl { key: "1.touch_bright", name: "Pressure filter I", unit: "", min: 0.0, max: 1.0, default: 0.3, choices: "", text: "How far a pressed key opens the filter." }
@@ -46,7 +46,7 @@ pub const SYNTH80_CONTROLS: [SynthinControl; 91] = [
     SynthinControl { key: "2.hpf", name: "High-pass II", unit: "Hz", min: 16.0, max: 8000.0, default: 16.0, choices: "", text: "Takes away what is lower, for a thinner sound." }
     SynthinControl { key: "2.hpf_res", name: "High-pass ring II", unit: "", min: 0.0, max: 1.0, default: 0.0, choices: "", text: "Ringing where the low part ends." }
     SynthinControl { key: "2.lpf", name: "Cutoff II", unit: "Hz", min: 40.0, max: 18000.0, default: 7000.0, choices: "", text: "Where the filter begins to take away the high part." }
-    SynthinControl { key: "2.lpf_res", name: "Resonance II", unit: "", min: 0.0, max: 1.0, default: 0.1, choices: "", text: "Ringing at the cutoff." }
+    SynthinControl { key: "2.lpf_res", name: "Resonance II", unit: "", min: 0.0, max: 1.0, default: 0.1, choices: "", text: "How much the filter rings at the cutoff." }
     SynthinControl { key: "2.f_initial", name: "Filter start II", unit: "", min: 0.0, max: 1.0, default: 0.0, choices: "", text: "How far the filter is closed when a note begins." }
     SynthinControl { key: "2.f_level", name: "Filter peak II", unit: "", min: 0.0, max: 1.0, default: 0.0, choices: "", text: "How far each note opens the filter." }
     SynthinControl { key: "2.f_attack", name: "Filter attack II", unit: "s", min: 0.002, max: 6.0, default: 0.01, choices: "", text: "How long the filter takes to open with each note." }
@@ -58,7 +58,7 @@ pub const SYNTH80_CONTROLS: [SynthinControl; 91] = [
     SynthinControl { key: "2.decay", name: "Decay II", unit: "s", min: 0.005, max: 20.0, default: 0.8, choices: "", text: "How long it falls to the held level." }
     SynthinControl { key: "2.sustain", name: "Sustain II", unit: "", min: 0.0, max: 1.0, default: 0.8, choices: "", text: "The level while the key is held." }
     SynthinControl { key: "2.release", name: "Release II", unit: "s", min: 0.005, max: 20.0, default: 0.4, choices: "", text: "How long it rings after the key." }
-    SynthinControl { key: "2.level", name: "Layer level II", unit: "", min: 0.0, max: 1.0, default: 0.8, choices: "", text: "How loud this layer is." }
+    SynthinControl { key: "2.level", name: "Layer level II", unit: "", min: 0.0, max: 1.0, default: 0.8, choices: "", text: "How loud this layer is in the mix." }
     SynthinControl { key: "2.vel_bright", name: "Velocity filter II", unit: "", min: 0.0, max: 1.0, default: 0.3, choices: "", text: "How much a stronger note opens the filter." }
     SynthinControl { key: "2.vel_level", name: "Velocity level II", unit: "", min: 0.0, max: 1.0, default: 0.5, choices: "", text: "How much louder a stronger note is." }
     SynthinControl { key: "2.touch_bright", name: "Pressure filter II", unit: "", min: 0.0, max: 1.0, default: 0.3, choices: "", text: "How far a pressed key opens the filter." }
@@ -90,8 +90,8 @@ pub const SYNTH80_CONTROLS: [SynthinControl; 91] = [
     SynthinControl { key: "voicing", name: "Voices", unit: "", min: 0.0, max: 2.0, default: 0.0, choices: "Chords|Unison|One", text: "Chords, or all eight voices on one note, or one note at a time." }
     SynthinControl { key: "spread", name: "Width", unit: "", min: 0.0, max: 1.0, default: 0.4, choices: "", text: "How far the voices stand to the left and right." }
     SynthinControl { key: "chorus", name: "Chorus", unit: "", min: 0.0, max: 3.0, default: 1.0, choices: "Off|Chorus|Ensemble|Tremolo", text: "Makes the sound wide and moving. Ensemble is thicker, and tremolo sways it from side to side." }
-    SynthinControl { key: "chorus_speed", name: "Chorus speed", unit: "Hz", min: 0.05, max: 10.0, default: 0.6, choices: "", text: "How fast the chorus sways." }
-    SynthinControl { key: "chorus_depth", name: "Chorus depth", unit: "", min: 0.0, max: 1.0, default: 0.4, choices: "", text: "How far the chorus sways." }
+    SynthinControl { key: "chorus_speed", name: "Chorus speed", unit: "Hz", min: 0.05, max: 10.0, default: 0.6, choices: "", text: "How fast the chorus sways to and fro." }
+    SynthinControl { key: "chorus_depth", name: "Chorus depth", unit: "", min: 0.0, max: 1.0, default: 0.4, choices: "", text: "How far the chorus moves the pitch." }
     SynthinControl { key: "drive", name: "Drive", unit: "", min: 0.0, max: 1.0, default: 0.1, choices: "", text: "Bends the whole sound: warm, then rough." }
     SynthinControl { key: "delay_time", name: "Echo time", unit: "s", min: 0.02, max: 1.6, default: 0.42, choices: "", text: "The time from one echo to the next." }
     SynthinControl { key: "delay_feed", name: "Echo repeats", unit: "", min: 0.0, max: 1.0, default: 0.35, choices: "", text: "How much of each echo comes back once more." }
