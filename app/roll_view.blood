@@ -410,13 +410,13 @@ priv fn paint_roll(mut v: ui.View<Msg>, r: Roll) {
             if n.group != 0 { block(mut v, x0 + 1.0, r.y_of(n.pitch) + 1.0, std.f64.min(4.0, x1 - x0 - 2.0), 5.0, if front { rgb(ON_EDGE) } else { edge }) }
         }
     }
-    paint_pitch_lines(mut v, r)
     let mine = r.chosen()
     if mine.len() == 1 {
         let x = std.f64.max(0.0, r.x_of(mine[0].start + r.origin)) + 4.0
         let room = r.x_of(mine[0].start + mine[0].length + r.origin) - x
         if room >= 20.0 { write(mut v, pitch_text(mine[0].pitch), x, r.y_of(mine[0].pitch) + 1.0, room, 13.0, if mine[0].chance < 0.8 { TEXT } else { WHITE }, ui.Font.sized(10.5, ui.FACE_BOLD)) }
     }
+    paint_pitch_lines(mut v, r)
 }
 
 // The notes of a clip that is not being edited, as far as they are heard.
