@@ -808,7 +808,7 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 - **Copy tracks to another song with their words.** The parts, lyrics and chords come along, and in a song that has its own you tick
   which to use. A track you bring back from an earlier version joins its group again. Read more in [Swap tracks](sharing.md).
 - **Hear the ornaments of folk tunes and scores.** Grace notes, rolls, trills, mordents, turns, slides and tremolos are played when you
-  import sheet music or a tune in ABC notation, and one click leaves them out. [Paste a tune in ABC notation…](app) Read more in
+  import sheet music or a tune in ABC notation, also tremolos between two chords, and one click leaves them out. [Paste a tune in ABC notation…](app) Read more in
   [Open songs from other programs](import.md).
 - **Save crossfades and linked clips in a DAWproject.** They now go along to other programs, and are there again when you open the file.
   Read more in [Export](export.md).

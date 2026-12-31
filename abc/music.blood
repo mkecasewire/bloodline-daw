@@ -327,6 +327,12 @@ fn Voice.rest(mut v: Voice, ticks: u64) {
     v.ties.clear()
 }
 
+// Grace notes before a rest have no note to belong to.
+fn Reader.rest(mut r: Reader, v: u64, ticks: u64) {
+    if !r.voices[v].graces.is_empty() { r.voices[v].graces.clear(); r.lost.grace += 1 }
+    r.voices[v].rest(ticks)
+}
+
 // The pitch of a note at a place, without its length. `.None` if there is none.
 @derive(Copy)
 priv struct Named { step: u64, octave: i32, sign: Option<i32>, end: u64 }
@@ -420,7 +426,7 @@ fn Reader.music(mut r: Reader, line: str) fails { Refused } {
             'z' | 'x' => {
                 let (size, end) = length_at(line, i + 1)
                 let ticks = r.voices[v].take_length(size)
-                r.voices[v].rest(ticks)
+                r.rest(v, ticks)
                 i = end
             }
             'Z' | 'X' => {
@@ -428,7 +434,7 @@ fn Reader.music(mut r: Reader, line: str) fails { Refused } {
                 let ticks = if r.voices[v].meter.top == 0 { WHOLE } else { r.voices[v].meter.ticks() }
                 for k in 0..n ?? 1 {
                     if k > 0 { r.voices[v].end_bar()? }
-                    r.voices[v].rest(ticks)
+                    r.rest(v, ticks)
                 }
                 i = end
             }
