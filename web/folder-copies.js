@@ -112,6 +112,19 @@ async function freeName(folder, title, time) {
   }
 }
 
+/** Where the copy of a song is: in the chosen folder, or in the one in there that has the name of its folder in the list. */
+const homeOf = async (folder, { inside }, options) => (inside ? folder.handle.getDirectoryHandle(inside, options) : folder.handle)
+
+/** What `fileAt` gives for a copy; nothing if its folder is gone. */
+async function copyAt(folder, one) {
+  try {
+    return await fileAt(await homeOf(folder, one), one.name)
+  } catch (error) {
+    if (error.name === 'NotFoundError' && one.inside || error.name === 'TypeMismatchError') return undefined
+    throw error
+  }
+}
+
 /**
  * `host` has `song()`, the number of the open song; `ready()`, whether it can be copied now; `recording()`; `take()`, which
  * gives `{ json, readers }` of the open song at once, `readers` being `store.later` of its audio; and `rows()`, the songs of the
@@ -156,12 +169,12 @@ export function createFolderCopies({ host, native = desktopCopies, pick, tell, w
     const left = await storage.get('writing')
     if (!left || left.folder !== folder.id) return
     // Chrome writes beside the file until it is closed, and leaves that part too.
-    await folder.handle.removeEntry(`${left.part}.crswap`).catch(() => {})
-    if (await fileAt(folder.handle, left.part)) await folder.handle.removeEntry(left.part)
+    await homeOf(folder, left).then((home) => home.removeEntry(`${left.part}.crswap`)).catch(() => {})
+    if (await copyAt(folder, { inside: left.inside, name: left.part })) await (await homeOf(folder, left)).removeEntry(left.part)
     else if (left.copy) {
-      const file = await (await fileAt(folder.handle, left.copy.name))?.getFile()
+      const file = await (await copyAt(folder, left.copy))?.getFile()
       const list = await copies()
-      const known = list.some(({ folder, name }) => folder === left.folder && name === left.copy.name)
+      const known = list.some(({ folder, inside, name }) => folder === left.folder && inside === left.inside && name === left.copy.name)
       if (file?.size === left.copy.size && !known) await keep([...list, { ...left.copy, modified: file.lastModified }])
     }
     await note(undefined)
@@ -179,7 +192,7 @@ export function createFolderCopies({ host, native = desktopCopies, pick, tell, w
     let kept = 0
     for (const one of list.filter((x) => same(x, made)).sort((a, b) => b.time - a.time)) {
       try {
-        const file = await (await fileAt(folder.handle, one.name))?.getFile()
+        const file = await (await copyAt(folder, one))?.getFile()
         const near = file && file.size === one.size && Math.abs(file.lastModified - one.modified) <= TIME_STEP_MS
         const sure = kept < KEEP && file?.lastModified === one.modified
         const ours = near && (sure || (await sumOf(file, stop)) === one.sum)
@@ -187,9 +200,9 @@ export function createFolderCopies({ host, native = desktopCopies, pick, tell, w
         else {
           if (ours) {
             // It may have been replaced while it was read.
-            const still = await (await fileAt(folder.handle, one.name))?.getFile()
+            const still = await (await copyAt(folder, one))?.getFile()
             if (stop()) break
-            if (still?.lastModified === file.lastModified && still.size === file.size) await folder.handle.removeEntry(one.name)
+            if (still?.lastModified === file.lastModified && still.size === file.size) await (await homeOf(folder, one)).removeEntry(one.name)
           }
           gone.add(one)
         }
@@ -203,7 +216,7 @@ export function createFolderCopies({ host, native = desktopCopies, pick, tell, w
   }
 
   /** Writes one file under a name of its own and renames it when all of it is there. */
-  async function write(folder, { song, title, json, readers, time }, lost, stop) {
+  async function write(folder, { song, title, json, readers, time, inside }, lost, stop) {
     const { samples } = JSON.parse(new TextDecoder().decode(json))
     const read = (id, sides, frames) => async () => {
       const sample = await readers.get(id)?.().catch(() => {})
@@ -232,11 +245,17 @@ export function createFolderCopies({ host, native = desktopCopies, pick, tell, w
       }
     }
     const part = `bloodline-${crypto.randomUUID()}.part`
-    const left = { folder: folder.id, part }
+    // A file may have the name of the folder. The copy then lies beside it.
+    const place = await homeOf(folder, { inside }, { create: true }).catch((error) => {
+      if (error.name !== 'TypeMismatchError' && !(error instanceof TypeError)) throw error
+      inside = undefined
+      return folder.handle
+    })
+    const left = { folder: folder.id, ...(inside && { inside }), part }
     await note(left)
     let writable
     try {
-      const handle = await folder.handle.getFileHandle(part, { create: true })
+      const handle = await place.getFileHandle(part, { create: true })
       writable = await handle.createWritable()
       await writeArchive(entries, totalSize, (data, position) => {
         if (stop()) throw new Later()
@@ -247,9 +266,9 @@ export function createFolderCopies({ host, native = desktopCopies, pick, tell, w
       const written = await handle.getFile()
       if (written.size !== totalSize) throw Error('the file came out too short')
       const sum = await sumOf(written, stop)
-      const copy = { folder: folder.id, song, title, whole: !lost.size, name: await freeName(folder.handle, title, time), size: totalSize, sum, time }
+      const copy = { folder: folder.id, ...(inside && { inside }), song, title, whole: !lost.size, name: await freeName(place, title, time), size: totalSize, sum, time }
       await note({ ...left, copy })
-      if ((await fileAt(folder.handle, copy.name)) !== undefined) throw Error('another program took its name')
+      if ((await fileAt(place, copy.name)) !== undefined) throw Error('another program took its name')
       if (stop()) throw new Later()
       await handle.move(copy.name)
       const made = { ...copy, modified: (await handle.getFile()).lastModified }
@@ -259,7 +278,7 @@ export function createFolderCopies({ host, native = desktopCopies, pick, tell, w
     } catch (error) {
       await writable?.abort().catch(() => {})
       // If this fails, or the file has its new name already, `tidy` does the rest later.
-      await folder.handle.removeEntry(part).then(() => note(undefined), () => {})
+      await place.removeEntry(part).then(() => note(undefined), () => {})
       throw error
     }
   }
@@ -332,6 +351,8 @@ export function createFolderCopies({ host, native = desktopCopies, pick, tell, w
         if (!left) due = undefined
         // An empty one would only push out what is worth more.
         if (isEmpty(song.json)) return
+        const row = (await host.rows()).find(({ id }) => id === song.song)
+        song.inside = row?.folder && copyTitle(row.folder)
         let made
         let lost = new Set()
         try {

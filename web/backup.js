@@ -1,6 +1,7 @@
 // All songs in one file, and back. The file is a tar archive, so that it can be written from front to back and read without
 // this app: each song is in it as an ordinary .bloodline file. See "Backups" in docs/architecture.md.
 import { pluginTags } from './plugin-tags.js'
+import { placeOf } from './song-folders.js'
 import { archive, deleteOldPacks, packFolder, PROJECT_ENTRY, unpackProject, writeArchive } from './bundle.js'
 
 export const BACKUP_FILE = /\.bloodbackup$/i
@@ -171,7 +172,7 @@ export async function writeBackup({ songs, read, history, sounds, settings, pers
       const versions = history ? await history.versions(row.id) : []
       await room(packed.totalSize + versions.reduce((sum, version) => sum + version.bytes, 0))
       const { name, changed, seconds, bytes } = row
-      await tar.json(`songs/${i + 1}.json`, { name, changed, seconds, bytes })
+      await tar.json(`songs/${i + 1}.json`, { name, changed, seconds, bytes, ...placeOf(row) })
       await tar.archive(`songs/${i + 1}.bloodline`, packed)
       result.missing += song.missing
       result.saved++
@@ -236,7 +237,7 @@ function readRow(row) {
 
 /**
  * Reads what a backup holds, without the songs themselves: `{ made, complete, songs, cut, templates, sounds, settings }`. A song
- * is `{ name, changed, seconds, bytes, file, versions }`, and `file` a part of the backup for `readSong`. A template is `{ name, file }`.
+ * is `{ name, changed, seconds, bytes, file, versions }`, with its `folder` and `state` if it has them, and `file` a part of the backup for `readSong`. A template is `{ name, file }`.
  * A version is `{ time, name, shared, file }`, the newest first. `shared` lists the recordings that are not in its file, as
  * `[id, place, other]`: what `other` is in the version at that place, counted from 1, or in the song for 0. What comes after
  * damage or the point where a file was cut off is missing, and then `complete` is false. `cut` has the names of songs that
@@ -274,7 +275,7 @@ export async function readBackup(blob) {
       else if (kind) {
         const row = rows.get(id) ?? {}
         const amount = (value) => (Number.isFinite(value) && value >= 0 ? value : 0)
-        const song = { name: nameOf(row), changed: amount(row.changed), seconds: amount(row.seconds), bytes: size, file, versions: [] }
+        const song = { name: nameOf(row), changed: amount(row.changed), seconds: amount(row.seconds), bytes: size, file, versions: [], ...placeOf(row) }
         found.songs.push(song)
         songs.set(id, song)
       } else if (part === 'json') rows.set(`${of}/${place}`, await json(size))
