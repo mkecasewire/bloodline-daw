@@ -136,6 +136,7 @@ const EFFECT = {
   saveReaper: 287,
   audacity: 290,
   bloodsynthPage: 300,
+  sixFile: 375,
   chooseDawproject: 222,
   buildDawproject: 223,
   exportDawproject: 224,
@@ -1902,6 +1903,8 @@ function perform(effect, argument) {
       return enqueue(async () => (await import('./mixes.js')).runMixJob(mixHost))
     case EFFECT.bloodsynthPage:
       return window.open(argument ? 'bloodsynth/LICENSE.txt' : 'https://github.com/LordEmonad/bloodsynth', '_blank', 'noopener')
+    case EFFECT.sixFile:
+      return chooseSixVoices()
     case EFFECT.tidyJob:
       return enqueue(() => runTidyJob(tidyHost))
     case EFFECT.keepKeys:
@@ -3163,6 +3166,23 @@ async function importScore(file, x, y) {
   status('')
   lend(exports, [name, bytes], (...slices) => exports.app_score_open(handle, ...slices, x, y))
   ui.wake()
+}
+
+/** Voices for Six operators. The app lists them, or says in the status bar why it cannot. */
+function chooseSixVoices() {
+  const input = Object.assign(document.createElement('input'), { type: 'file', accept: '.syx' })
+  input.onchange = () => enqueue(async () => {
+    const [file] = input.files
+    if (!file) return
+    // The largest bank has 4,104 bytes, but some files hold other messages too.
+    if (file.size > 4 * 2 ** 20) return status('Could not open ' + file.name + ': it is too large for a file of voices.')
+    const name = new TextEncoder().encode(file.name.replace(/\.syx$/i, ''))
+    const bytes = new Uint8Array(await file.arrayBuffer())
+    status('')
+    lend(ui.exports, [name, bytes], (...slices) => ui.exports.app_six_open(ui.handle, ...slices))
+    ui.wake()
+  })
+  input.click()
 }
 
 function saveMidi(name) {

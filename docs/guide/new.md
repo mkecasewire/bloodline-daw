@@ -50,6 +50,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   key switches, which then stay where they are when you transpose or quantise. [Name the keys…](app) Read more in [Notes](notes.md).
 - **Play the 90 instruments of Bloodsynth.** Choose **Bloodsynth** on an instrument track, a family and a sound. The sounds
   are calculated, and come from Bloodsynth by The Emonad Foundation. Read more in [Choose an instrument](instruments.md).
+- **Play six operators.** Choose **Six operators** on an instrument track for electric pianos, bells and basses made from sine waves,
+  or open a `.syx` file of voices and pick one by ear. Read more in [Choose an instrument](instruments.md).
 - **Let a melody answer itself.** The new effect **Canon** has up to three voices follow what you play: higher, lower, upside down or
   half as fast. Read more in [Notes](notes.md).
 - **Ask what is wrong.** Press **Ctrl+K** and type what you see or hear, such as "silent", "crackle", "late" or "gone". Thirty short

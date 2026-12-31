@@ -263,6 +263,21 @@ pub fn read_audacity(data: [u8]) -> u32 {
     0
 }
 
+/// Reads voices of a DX7. 0 read, 2 refused, or `BAD_OUTPUT`: a number that its synth does not have.
+@export("read_sysex")
+pub fn read_sysex(data: [u8]) -> u32 {
+    let f = sysex.read(data) catch { sysex.Refused { .. } => return 2 }
+    if f.voices.is_empty() || f.voices.len() > sysex.MAX_VOICES { return BAD_OUTPUT }
+    for v in f.voices {
+        if v.name.len() > 10 || v.algorithm > 31 || v.feedback > 7 || v.lfo_speed > 99 || v.lfo_pitch > 99 || v.lfo_wave > 5 || v.lfo_sense > 7 || v.transpose > 48 { return BAD_OUTPUT + 1 }
+        for o in v.ops {
+            if o.rates.any({ x => x > 99 }) || o.levels.any({ x => x > 99 }) || o.level > 99 || o.velocity > 7 || o.rate_scale > 7 { return BAD_OUTPUT + 2 }
+            if o.coarse > 31 || o.fine > 99 || o.detune > 14 || o.break_key > 99 || o.curves.any({ x => x > 3 }) || o.depths.any({ x => x > 99 }) { return BAD_OUTPUT + 3 }
+        }
+    }
+    0
+}
+
 /// Checks that everything the LMMS reader returns is finite, in range and names what exists.
 @export("read_lmms")
 pub fn read_lmms(data: [u8]) -> u32 {

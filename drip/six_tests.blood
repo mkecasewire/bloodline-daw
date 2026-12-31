@@ -1,0 +1,100 @@
+namespace drip
+
+priv fn six(settings: [(u32, f64)]) -> Six {
+    let s = Six.new(48000.0) ?? Six { rate: 48000.0 }
+    for (index, value) in settings { assert s.set(index, value) }
+    s
+}
+
+priv fn hear(mut s: Six, frames: u64, block: u64) -> Vec<f32> {
+    let l = Vec.filled(frames, 0.0f32)
+    let r = Vec.filled(frames, 0.0f32)
+    let at = 0u64
+    while at < frames {
+        let end = std.num.min(frames, at + block)
+        assert s.render(mut l[at..end], mut r[at..end])
+        at = end
+    }
+    assert l == r
+    l
+}
+
+// The pitch by the rising zero crossings, between frames.
+priv fn hertz_of(xs: [f32], rate: f64) -> f64 {
+    let first: Option<f64> = .None
+    let last = 0.0f64
+    let turns = 0.0f64
+    for i in 1..xs.len() {
+        if !(xs[i - 1] < 0.0 && xs[i] >= 0.0) { continue }
+        last = i.to_f64() - (xs[i] / (xs[i] - xs[i - 1])).to_f64()
+        if first is .None { first = .Some(last) } else { turns += 1.0 }
+    }
+    turns * rate / (last - (first ?? 0.0))
+}
+
+test "one operator at ratio 1 has the pitch of its key within 2 cents" {
+    for key in [21u32, 45, 60, 69, 100] {
+        let s = six([])
+        assert s.press(key, key.to_f64(), 0.8, false)
+        let want = 440.0 * std.f64.exp2((key.to_f64() - 69.0) / 12.0)
+        let cents = 1200.0 * std.f64.log2(hertz_of(hear(mut s, 48000, 512)[4800..], 48000.0) / want)
+        assert cents.abs() < 2.0
+    }
+    // Ratio 3, an octave down.
+    let s = six([(catalog.six_op(0) + catalog.SIX_COARSE, 3.0), (catalog.SIX_TRANSPOSE, 12.0)])
+    assert s.press(69, 69.0, 0.8, false)
+    assert (hertz_of(hear(mut s, 48000, 512)[4800..], 48000.0) - 660.0).abs() < 0.7
+}
+
+test "the block size does not change a note, and it ends after its key" {
+    let once: Vec<f32> = []
+    for block in [4096u64, 128, 7, 1] {
+        let s = six([])
+        let .Some(p) = catalog.preset(catalog.SIX, 3) else { assert false; return }
+        for k in 0..p.values.len() { assert s.set(k.to_u32(), p.values[k]) }
+        assert s.press(57, 57.0, 0.9, false)
+        let xs = hear(mut s, 1003, block)
+        assert s.press(64, 64.0, 0.5, false)
+        for x in hear(mut s, 5000, block) { xs.push(x) }
+        s.release_all()
+        for x in hear(mut s, 60000, block) { xs.push(x) }
+        assert !s.active()
+        if once.is_empty() { once = move xs } else { assert xs == once }
+    }
+}
+
+test "whatever the numbers, a voice stays finite, and bad ones change nothing" (seed: u64) {
+    let state = seed
+    let s = six([])
+    for round in 0..30u64 {
+        for k in 0..catalog.SIX_COUNT {
+            let .Some((max, _)) = catalog.six_range(k) else { assert false; return }
+            state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407)
+            let x = (state >> 33).to_f64() / 2147483648.0 * (max + 1.0)
+            assert s.set(k, std.f64.min(max, if k == catalog.SIX_LEVEL { x } else { std.f64.floor(x) }))
+            assert !s.set(k, max + 1.0) && !s.set(k, -1.0) && !s.set(k, std.f64.NAN)
+        }
+        assert s.press((round * 37 % 128).to_u32(), (round * 37 % 128).to_f64(), 1.0, false)
+        for x in hear(mut s, 3000, 128) { assert x.is_finite() && x.abs() < 64.0 }
+    }
+    assert !s.set(catalog.SIX_COUNT, 0.0) && !s.set(0, 0.5) && !s.press(128, 60.0, 1.0, false) && s.voices() <= SIX_VOICES
+}
+
+test "our eight sounds are heard and end" {
+    for index in 0..8u32 {
+        let .Some(p) = catalog.preset(catalog.SIX, index) else { assert false; return }
+        let s = six([(k.to_u32(), p.values[k]) for k in 0..p.values.len()])
+        let key: u32 = if index == 1 { 36 } else { 57 }
+        assert s.press(key, key.to_f64(), 0.8, false)
+        let xs = hear(mut s, 48000, 512)
+        let peaks = [{
+            let top = 0.0f32
+            for x in xs[4800 * i..4800 * (i + 1)] { top = std.f32.max(top, x.abs()) }
+            (top * 1000.0).to_i32()
+        } for i in 0..10u64]
+        assert peaks.view_of().any({ x => x > 40 }) && peaks.view_of().all({ x => x < 900 })
+        s.release_all()
+        let _ = hear(mut s, 48000 * 10, 4096)
+        assert !s.active()
+    }
+}
