@@ -644,7 +644,7 @@ transposition. The follower gets what leaves the source's effects on notes, then
 
 ## Stretched clips in `session`
 
-- Version 79 adds `stretch_mode` to clips, audio cells and cached renders. Full (0) is the existing sound and the default for
+- Version 91 adds `stretch_mode` to clips, audio cells and cached renders. Full (0) is the existing sound and the default for
   older songs. Drums (1) uses the splicer, Voice (2) shifts a monophonic line with the tuner before stretching it, and
   Tape (3) plays the source at its new speed without a render; where the tempo changes it is always played in pieces. Cached audio must match the mode too.
 
