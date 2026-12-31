@@ -1,4 +1,4 @@
-/// Prepare impulse responses between render calls, using only complete recordings.
+/// Prepares impulse responses and tables of waves between render calls, using only complete recordings.
 namespace engine
 
 priv fn prepare_room(mut u: Unit, rate: f32, id: u32, samples: [Sample]) -> bool {
@@ -15,13 +15,30 @@ fn Engine.room_changed(mut e: Engine, id: u32) {
             if job.changed(id) { e.room_work = true }
         }
     }
+    for p in mut e.players {
+        if p.kind != synth.WAVETABLE || !p.samples.contains(id) { continue }
+        for side in 0..p.samples.len() { if p.samples[side] == id { p.instrument.own_table_wait(side, id, true) } }
+        e.room_work = true
+    }
 }
 
-/// Advance at most one response. Offline callers finish all work before starting playback.
+// Gives the wavetable of a player the next wave of its own tables. True if there is more to do.
+priv fn prepare_tables(mut p: Player, pool: [Sample]) -> bool {
+    for side in 0..p.samples.len() {
+        let sound: [f32] = if recording(pool, p.places[side]) is .Some(r) { r.left } else { [] }
+        if p.instrument.own_table_step(side, p.samples[side], sound) { return true }
+    }
+    false
+}
+
+/// Advances one response or one wave of a table at most. Offline callers finish all work before starting playback.
 pub fn Engine.room_step(mut e: Engine) -> bool {
     if !e.room_work { return false }
     for i in 0..e.current.slots.len() {
         let d = e.current.plan.devices[i]
+        if d.kind == catalog.WAVETABLE && e.current.players[d.owner] != NO_UNIT {
+            if prepare_tables(mut e.players[e.current.players[d.owner]], e.samples) { return true }
+        }
         if d.kind != catalog.ROOM { continue }
         let id = e.current.plan.device_samples[d.first_slot]
         if prepare_room(mut e.units[e.current.slots[i]], e.rate.to_f32(), id, e.samples) { return true }
@@ -30,7 +47,7 @@ pub fn Engine.room_step(mut e: Engine) -> bool {
     false
 }
 
-/// Prepare a room between blocks. True if another step is needed.
+/// Prepares a room or a table of waves between blocks. True if another step is needed.
 @export("bl_room_step")
 pub fn bl_room_step(handle: u64) -> bool {
     let .Some(e) = std.hot.try_box_take<Engine>(handle) else { return false }
