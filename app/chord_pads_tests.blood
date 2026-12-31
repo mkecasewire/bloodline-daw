@@ -63,26 +63,26 @@ test "a pad sounds while the pointer holds it, and is chosen" {
     let (x, y, w, h) = r.control("Pad 2: Dm")
     let song = r.m.song.save()
     r.press(0, x + w / 2.0, y + h / 2.0)
-    assert r.m.effects == [(281, 2.0)] && r.m.chord_pads.at == 1
+    assert r.m.effects == [(295, 2.0)] && r.m.chord_pads.at == 1
     // A hand that moves a little goes on playing.
     r.move_to(0, x + w / 2.0 + 20.0, y + h / 2.0)
-    assert r.m.effects == [(281, 2.0)]
+    assert r.m.effects == [(295, 2.0)]
     r.lift(0, x + w / 2.0 + 20.0, y + h / 2.0)
-    assert r.m.effects == [(281, 2.0), (281, 0.0)] && r.m.song.save() == song
+    assert r.m.effects == [(295, 2.0), (295, 0.0)] && r.m.song.save() == song
     // Escape lets go first and closes then.
     r.press(0, x + 5.0, y + 5.0)
     r.key(0, 27.0)
-    assert r.m.effects[3] == (281, 0.0) && r.m.chord_pads.on
+    assert r.m.effects[3] == (295, 0.0) && r.m.chord_pads.on
     r.lift(0, x + 5.0, y + 5.0)
     r.key(0, 27.0)
-    assert !r.m.chord_pads.on && r.m.effects[r.m.effects.len() - 1] == (280, 0.0)
+    assert !r.m.chord_pads.on && r.m.effects[r.m.effects.len() - 1] == (294, 0.0)
 }
 
 test "Enter on a pad plays it for a moment, and its settings are buttons with names" {
     let r = open_pads()
     r.tab_to("Pad 1: C")
     r.key(0, 13.0)
-    assert r.m.effects == [(281, 101.0)]
+    assert r.m.effects == [(295, 101.0)]
     r.press_button("Change the chosen pad")
     r.press_button("Kind maj7")
     r.press_button("Bass: Fifth")
@@ -102,7 +102,7 @@ test "a pad dragged onto a track with an instrument becomes one bar there, and e
     r.drag(0, from, (at(4.0) + 1.0, strip(2.0)))
     let clip = r.m.picked[0]
     let .Some(c) = r.m.song.clip(clip) else { assert false; return }
-    assert r.m.effects == [(281, 5.0), (281, 0.0)]
+    assert r.m.effects == [(295, 5.0), (295, 0.0)]
     assert c.name == "G" && c.start == 4.0 && c.dur == 4.0
     assert [n.pitch for n in (r.m.song.clip_notes(clip) ?? [])] == [55, 59, 62]
     let tracks = r.m.song.project().tracks.len()
@@ -143,7 +143,7 @@ test "playing without a key in the song leaves the pads where they are" {
 test "only one panel has the keys" {
     let r = open_pads()
     r.click_on(0, "Keyboard: play an instrument")
-    assert r.m.live_play.on && !r.m.chord_pads.on && r.m.effects.view_of().any({ e => e.0 == 280 && e.1 == 0.0 })
+    assert r.m.live_play.on && !r.m.chord_pads.on && r.m.effects.view_of().any({ e => e.0 == 294 && e.1 == 0.0 })
     r.m.on_pads(.Toggle)
     assert !r.m.live_play.on && r.m.chord_pads.on
 }

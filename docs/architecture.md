@@ -851,8 +851,8 @@ While one does (`bl_mixes_live`), these are mixed live, and what reaches such a 
 A pad's kind, order, width and bass, and the way to play, belong to the panel and not to the project. Without a key in the song, the pads keep
 the likeliest one of when the panel opened.
 
-`web/chord-pads.js` plays them, inside `web/live-play.js`. Request 280 opens or closes the pads for the number keys and for MIDI keyboards, whose
-white keys are the chords of the key and black ones the borrowed chords. Request 281 is the pointer: the number of a pad from 1 holds it,
+`web/chord-pads.js` plays them, inside `web/live-play.js`. Request 294 opens or closes the pads for the number keys and for MIDI keyboards, whose
+white keys are the chords of the key and black ones the borrowed chords. Request 295 is the pointer: the number of a pad from 1 holds it,
 0 lets go, and 100 more plays it for a moment. All of these ask `app_chord_pad` for the keys and send ordinary played notes, so the
 recorder, "Keep what I just played", step entry and the effects on notes know nothing of pads. What holds a pad remembers the keys it began, and ends
 those. A rhythm starts chords on the beats that are heard, so a recording has them on the grid.
