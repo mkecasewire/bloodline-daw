@@ -1,0 +1,130 @@
+namespace fx
+
+priv const TIME: u64 = catalog.TAPS_TIMES.to_u64()
+priv const LEVEL: u64 = catalog.TAPS_LEVELS.to_u64()
+priv const PLACE: u64 = catalog.TAPS_PLACES.to_u64()
+priv const BRIGHT: u64 = catalog.TAPS_BRIGHTS.to_u64()
+
+/// Only these echoes as (time, level, place, brightness), and nothing of the sound itself.
+priv fn echoes_only(echoes: [(f64, f64, f64, f64)], more: [(u64, f64)]) -> Vec<(u64, f64)> {
+    let all: Vec<(u64, f64)> = [(catalog.TAPS_MIX.to_u64(), 100.0), (catalog.TAPS_ROUND.to_u64(), 0.0)]
+    for i in 0..16u64 {
+        let (time, level, place, bright): (f64, f64, f64, f64) = if i < echoes.len() { echoes[i] } else { (100.0, 0.0, 0.0, 100.0) }
+        for x in [(TIME + i, time), (LEVEL + i, level), (PLACE + i, place), (BRIGHT + i, bright)] { all.push(x) }
+    }
+    for x in more { all.push(x) }
+    all
+}
+
+priv fn echoes_play(mut d: Device, mut left: [f32], mut right: [f32], bpm: f64, block: u64) {
+    let at = 0u64
+    while at < left.len() {
+        let n = std.num.min(block, left.len() - at)
+        d.process_at(mut left[at..at + n], mut right[at..at + n], 0.0, bpm)
+        at += n
+    }
+}
+
+test "drawn echoes: three echoes come at the right frames at 90 and 140 beats per minute, in blocks of any size" {
+    let echoes = [(18.75f64, 80.0f64, 0.0f64, 100.0f64), (50.0, 50.0, -100.0, 100.0), (100.0, 25.0, 50.0, 100.0)]
+    for rate in [44_100.0f32, 48_000.0, 96_000.0] { for bpm in [90.0f64, 140.0] {
+        let beat = 60.0 * rate.to_f64() / bpm
+        let at = [std.f64.round(beats * beat).to_u64() for beats in [0.75f64, 2.0, 4.0]]
+        let before: Vec<f32> = []
+        for block in [1u64, 100, 4096] {
+            let d = device(TAPS, rate, echoes_only(echoes, []))
+            let left = impulse(at[2] + 100)
+            let right = left.clone()
+            echoes_play(mut d, mut left, mut right, bpm, block)
+            assert [i for i in 0..left.len() if left[i].abs() > 1.0e-6] == at
+            assert (left[at[0]] - 0.8).abs() < 1.0e-6 && left[at[0]] == right[at[0]]
+            assert (left[at[1]] - 0.5).abs() < 1.0e-6 && right[at[1]] == 0.0
+            assert (left[at[2]] - 0.125).abs() < 1.0e-6 && (right[at[2]] - 0.25).abs() < 1.0e-6
+            if block > 1 { assert left == before }
+            before = left
+        }
+    } }
+}
+
+test "drawn echoes: a slow pattern that does not fit goes twice as fast" {
+    let d = device(TAPS, RATE, echoes_only([(100.0, 100.0, 0.0, 100.0)], [(0, 4.0)]))
+    let left = impulse(400_000)
+    let right = left.clone()
+    // Eight beats at 40 last 12 seconds.
+    echoes_play(mut d, mut left, mut right, 40.0, 4096)
+    assert [i for i in 0..left.len() if left[i].abs() > 1.0e-6] == [288_000]
+}
+
+test "drawn echoes: the whole pattern comes round, each time quieter" {
+    let d = device(TAPS, RATE, echoes_only([(25.0, 100.0, 0.0, 100.0), (50.0, 50.0, 0.0, 100.0)], [(2, 50.0)]))
+    let left = impulse(240_000)
+    let right = left.clone()
+    echoes_play(mut d, mut left, mut right, 120.0, 512)
+    for (at, level) in [(24_000u64, 1.0f32), (48_000, 0.5), (120_000, 0.5), (144_000, 0.25), (216_000, 0.25)] { assert (left[at] - level).abs() < 1.0e-6 }
+}
+
+test "drawn echoes: less brightness takes the highs and leaves the lows" {
+    for (hz, least, most) in [(60.0f64, 0.4f32, 0.51f32), (6000.0, 0.0, 0.05)] {
+        let d = device(TAPS, RATE, echoes_only([(25.0, 100.0, 0.0, 20.0)], []))
+        let (l, _) = both(mut d, sine(96_000, hz, 0.5, 48_000.0))
+        assert peak(l[60_000..]) > least && peak(l[60_000..]) < most
+    }
+}
+
+test "drawn echoes: round again at its end stays finite and below a safe level" {
+    let d = device(TAPS, RATE, echoes_only([(100.0, 100.0, 0.0, 100.0)], [(0, 0.0), (2, 95.0)]))
+    let left = noise(480_000, 1.0, 5)
+    let right = Vec.filled(480_000, 1.0f32)
+    echoes_play(mut d, mut left, mut right, 200.0, 512)
+    assert peak(left) < 3.0 && peak(right) < 3.0 && peak(right) > 2.0
+}
+
+test "drawn echoes: a change of tempo gives no click" {
+    let d = device(TAPS, RATE, [(catalog.TAPS_MIX.to_u64(), 100.0)])
+    let left = sine(240_000, 110.0, 0.5, 48_000.0)
+    let right = left.clone()
+    echoes_play(mut d, mut left[0..120_000], mut right[0..120_000], 120.0, 128)
+    echoes_play(mut d, mut left[120_000..], mut right[120_000..], 97.0, 128)
+    // The same measure as for a setting that jumps: 44 dB below the tone.
+    let level = peak(left[115_000..125_000])
+    assert level > 0.3 && std.num.max(sharpest(left[115_000..130_000]), sharpest(right[115_000..130_000])) / level < 0.006
+}
+
+test "drawn echoes: ten seconds of loud noise with every setting at its ends" {
+    // The echoes are alike, so the first one stands for the others.
+    for index in [0u64, 1, 2, 3, TIME, LEVEL, PLACE, BRIGHT] {
+        let .Some(p) = param(TAPS, index.to_u32()) else { assert false; return }
+        for value in [p.min, p.max] {
+            let d = device(TAPS, RATE, [(index, value)])
+            let (l, r) = both(mut d, noise(480_000, 1.0, index))
+            assert peak(l) < 8.0 && peak(r) < 8.0
+        }
+    }
+}
+
+test "drawn echoes: the time per 128 frames beside the reverb" {
+    let all: Vec<(u64, f64)> = [(LEVEL + i, 50.0) for i in 0..16u64]
+    for i in 0..16u64 { all.push((TIME + i, 6.25 * (i + 1).to_f64())) }
+    let times: Vec<u64> = []
+    for which in 0..3u64 {
+        let d = if which == 0 { device(TAPS, RATE, []) } else if which == 1 { device(TAPS, RATE, all) } else { device(REVERB, RATE, lively(REVERB)) }
+        let input = noise(128, 0.5, 1)
+        let l = input.clone()
+        let r = input.clone()
+        let best = std.u64.MAX
+        for _ in 0..20u64 {
+            let from = std.perf.now_ns()
+            for _ in 0..200u64 {
+                for i in 0..128u64 {
+                    l[i] = input[i]
+                    r[i] = input[i]
+                }
+                d.process(mut l, mut r)
+            }
+            best = std.num.min(best, (std.perf.now_ns() - from) / 200)
+        }
+        assert std.f32.is_finite(peak(l))
+        times.push(best)
+    }
+    let _ = dbg("TIMING 128 frames at 48 kHz: five drawn echoes ${times[0]} ns, sixteen ${times[1]} ns, reverb ${times[2]} ns")
+}
