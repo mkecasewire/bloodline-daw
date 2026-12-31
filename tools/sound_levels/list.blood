@@ -9,7 +9,7 @@ namespace listing;
 priv struct ListedPlayer { kind: u32, index: u32, instrument: str, name: str, group: str, level: i64, top: f64, trim: f64, values: Vec<f64>, pads: Vec<str>, slots: u32 }
 
 @derive(std.Json)
-priv struct ListedStep { kind: u32, values: Vec<f64>, slots: u32 }
+priv struct ListedStep { kind: u32, values: Vec<f64>, slots: u32, branch: u32 }
 
 @derive(std.Json)
 priv struct ListedChain { index: u32, name: str, group: str, effects: Vec<ListedStep> }
@@ -42,7 +42,7 @@ priv fn all_sounds() -> str {
     }
     let chains: Vec<ListedChain> = []
     for index in 0..catalog.CHAIN_COUNT {
-        if catalog.chain(index) is .Some(c) { chains.push(ListedChain { index, name: c.name.clone(), group: c.group.clone(), effects: [ListedStep { kind: e.kind, values: e.values.clone(), slots: catalog.sample_count(e.kind) } for e in c.effects] }) }
+        if catalog.chain(index) is .Some(c) { chains.push(ListedChain { index, name: c.name.clone(), group: c.group.clone(), effects: [ListedStep { kind: e.kind, values: e.values.clone(), slots: catalog.sample_count(e.kind), branch: e.branch } for e in c.effects] }) }
     }
     std.json.encode(ListedAll { sounds: list, chains })
 }

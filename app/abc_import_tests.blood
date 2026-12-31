@@ -10,6 +10,10 @@ test "a tune from a list becomes a melody, chords, lyrics and an accompaniment i
     assert control_names(r).contains("The Lantern Jig") && r.m.song.project().tracks.is_empty()
     r.click_on(0, "The Lantern Jig")
     r.click_on(0, "Play the chords too")
+    // The tune with its grace note, and then without.
+    let with_grace = tune_notes(r)
+    r.click_on(0, "Play the ornaments")
+    assert tune_notes(r) + 1 == with_grace
     assert r.m.song.project().tracks.is_empty()
     r.click_on(0, "Import")
     let p = r.m.song.project()
@@ -20,6 +24,11 @@ test "a tune from a list becomes a melody, chords, lyrics and an accompaniment i
     let bass = r.m.song.clip_notes(p.clips[2].id) ?? []
     assert !bass.is_empty() && bass[0].pitch % 12 == 4
     assert r.m.song.undo() && r.m.song.project().tracks.is_empty() && r.m.song.chords().is_empty() && r.m.song.lyrics().is_empty()
+}
+
+priv fn tune_notes(r: Rig) -> u64 {
+    let .Some(a) = r.m.abc else { return 0 }
+    if a.tune is .Some(t) { t.song.tracks[0].notes.len() } else { 0 }
 }
 
 test "text that is not ABC changes nothing and says why" {
