@@ -56,6 +56,20 @@ test "a full chain takes a stand-in, and a frozen track or a wrong kind takes no
     assert !s.replace_plugins([s.project().tracks[0].effects[equaliser].id], stand())
 }
 
+test "an instrument that stands in has the level of a factory sound, and it goes away when the plugin returns" {
+    let s = Session.new()
+    let t = s.add_track("T") ?? 0
+    let play = s.set_plugin_instrument(t, GONE, "Synth", "") ?? 0
+    let _ = s.set_track_gain(t, 0.5)
+    let before = s.save()
+    let at = catalog.ORGAN_LEVEL
+    assert s.replace_plugins([play], .Own { kind: catalog.ORGAN }) && s.project().tracks[0].gain == 0.5
+    // The usual organ is 10.7 dB louder than its sounds.
+    let usual = [p.default for p in catalog.params(catalog.ORGAN)][at.to_u64()]
+    assert s.device(play) is .Some(d) && (20.0 * std.f64.log10(d.params[at.to_u64()] / usual) + 10.7).abs() < 0.1
+    assert s.use_original([play]) && s.save() == before
+}
+
 test "the automation of a replaced plugin moves along when time is put in, and copies keep the original" {
     let s = Session.new()
     let t = s.add_track("T") ?? 0

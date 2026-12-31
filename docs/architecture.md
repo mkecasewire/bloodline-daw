@@ -202,7 +202,8 @@ It ramps stereo gains and sends to the new values over the step. Devices smooth 
 whole settings rounded after interpolation. A lane overrides the stored control until a whole plan removes it.
 
 The clip table holds audio clips only. Notes are sent placed, cut at the end of their clip and without muted ones, sorted
-by start within a track.
+by start within a track. A muted clip or cell (`mute`, since version 134) of audio has gain 0, and one of notes sends neither notes nor
+wheels. Linked copies share it, as they share the gain.
 
 Cells are those of the clip launcher, on ordinary tracks, at most one for each row and track. An id of 0 is a Stop, whose
 other values are 0, with `speed` 1. Track, row and cell ids share one id space. A window lasts at least 20 ms and a sixteenth of a beat.
@@ -310,7 +311,7 @@ Songs from before have 4 settings, or 13 with eight sliders; the count is what t
 - Deleting takes: `take_cut` says which parts of the recording stay, `web/takes-worker.js` writes them one after the other through the clip tools, and
   `drop_takes` moves the clips there. The old recording stays while the history uses it. On tracks edited together `takes_together` names a clip of
   each recording. The worker makes one after the other, and `drop_takes_together` moves all clips after the last, as one undo step.
-- Saved files have version 134, and versions 1 to 133 still open. The number must rise with every new stored field, because
+- Saved files have version 136, and versions 1 to 135 still open. The number must rise with every new stored field, because
   unknown fields are skipped without an error. A file may have 112 MiB, and an import whose waveform would not fit is refused.
 - Since version 131 a sample may have `covers`: the recording it was made from, where it begins in that one, and the places that are covered; see
   `session/covers.blood`. They belong to the audio, so undo leaves them alone and brings back the recording that has none. An original stays while a
@@ -332,9 +333,9 @@ Songs from before have 4 settings, or 13 with eight sliders; the count is what t
   songs, those of kept mixes too, are fitted to the longer list. A motion or a connection of a table never leaves its part of the list (`Param.split`).
 - Since version 35 `Project.tuning` holds the name, the root and the 128 places of the plan, not the Scala text. `set_tuning` is
   one undo step and checks the table. A song without it is saved as before.
-- `Project.imports` (since version 134) has a list for each import, with its name, its day and at most 65,536 bytes of text. Each
+- `Project.imports` (since version 136) has a list for each import, with its name, its day and at most 65,536 bytes of text. Each
   sentence has the ids of the tracks it names; `app/imported.blood` shows them. An import that makes a new song starts the lists
-  anew; one into the open song adds its list to its own undo step (`add_import`). From version 56 to 133 there was one list, `imported`, beside
+  anew; one into the open song adds its list to its own undo step (`add_import`). From version 56 to 135 there was one list, `imported`, beside
   the project, which `load` moves. `lost` has the recordings of an Ableton import that were not there: the silent sample in
   their place, and what `ableton.File` and `ableton.Source` say. `fill_lost` puts found ones in, also for pads and samplers.
 - `Session` keeps the plain-text song `notepad` (up to 16,384 bytes) outside `Project` so text undo and song undo stay separate.

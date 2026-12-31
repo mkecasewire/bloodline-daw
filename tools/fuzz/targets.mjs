@@ -584,6 +584,7 @@ const CALLS = {
     app_table_sound: ['h', 'text', 'rate', 'frames', 'f32'],
     app_table_over: ['h', 'px', 'px'],
     app_table_made: ['h', 'id', 'out'],
+    app_table_rate: ['h', 'id'],
     app_table_picture: ['h', 'id', 'f32'],
     app_table_name: ['h', 'id', 'out8'],
     app_capture_open: ['h', 'text', 'text'],
@@ -1122,7 +1123,7 @@ function argument(r, kind) {
   if (kind === 'score') return r.pick(['sheet', 'sheet', '"<score-partwise/>"', '[255]'])
   if (kind === 'vital') return r.pick(['vital', 'vital', '"{}"', '[255]'])
   // What `app_vital_read` may say of a sound, with too few settings and with enough.
-  if (kind === 'said') return r.chance(0.2) ? '"[]"' : JSON.stringify(JSON.stringify([{ name: 'a', params: Array(r.pick([0, 1, 62, 62])).fill(r.pick([0, 1, -1e308, 1e308])), came: '', left_out: ['b'], tables: r.pick([[], [0, 0], [1, 0], [2 ** 32 - 1, 1]]) }]))
+  if (kind === 'said') return r.chance(0.2) ? '"[]"' : JSON.stringify(JSON.stringify([{ name: 'a', params: Array(r.pick([0, 1, 62, 62])).fill(r.pick([0, 1, -1e308, 1e308])), came: '', left_out: ['b'], tables: r.pick([[], [0, 0], [1, 0], [2 ** 32 - 1, 1]]), ...(r.chance(0.3) && { params: [], tables: [], noise: Array(r.pick([1, 16, 16])).fill(r.pick([0, 1, -1e308, 9000, 48000])) }) }]))
   if (kind === 'audacity') return r.pick(['packed', 'packed', '"<project/>"', '[0,2]'])
   if (kind === 'aaf') return r.pick(['aafhead', 'aafhead', '512*0', '[0,2]'])
   if (kind === 'ardour') return r.pick(['session', 'session', '"<Session/>"', '[255]'])

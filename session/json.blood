@@ -2,7 +2,7 @@
 namespace session
 
 // Rises with every new stored field, because decoding skips unknown ones without a word.
-priv const VERSION: u64 = 134
+priv const VERSION: u64 = 136
 /// Largest project file, in bytes.
 pub const MAX_FILE: u64 = 117440512
 // Added to the version of a song without its long settings, so that nothing opens it as if it were whole.
@@ -58,7 +58,7 @@ priv struct Opened {
     samples: Vec<SavedSample>
     @std.Json(omit_empty)
     notepad: str = ""
-    // Where the one list of an import was up to version 133.
+    // Where the one list of an import was up to version 135.
     @std.Json(omit_empty)
     imported: Option<ImportList> = .None
 }
@@ -299,7 +299,7 @@ priv fn check_project(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>) fa
     check(p.loop_end - p.loop_start >= MIN_LOOP, "invalid loop")?
     check(within(p.master_gain, 0.0, MAX_GAIN), "invalid master gain")?
     check(p.tracks.len() <= MAX_TRACKS, "too many tracks")?
-    for c in p.cells { if c.clip is .Some(x) { check(valid_colour(x.colour), "invalid clip colour")? } }
+    for c in p.cells { if c.clip is .Some(x) { check(valid_colour(x.colour), "invalid clip colour")?; check(x.mute != .Some(false), "invalid clip")? } }
     check(p.clips.len() <= MAX_CLIPS, "too many clips")?
     check(send_count(p) <= MAX_SENDS, "too many sends")?
     check(device_count(p) <= MAX_DEVICES, "too many effects and instruments")?
@@ -365,6 +365,7 @@ priv fn check_project(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>) fa
         } else { check(c.tempo == NOTE_TEMPO && c.pitch == 0.0 && c.stretch_mode == STRETCH_FULL, "invalid clip tempo")? }
         check(valid_name(c.name) && within(c.start, 0.0, MAX_BEATS) && within(c.gain, 0.0, MAX_GAIN), "invalid clip")?
         check(valid_colour(c.colour), "invalid clip colour")?
+        check(c.mute != .Some(false), "invalid clip")?
         check(within(c.offset, 0.0, length) && within(c.dur, MIN_CLIP_S - SLACK_S, length - c.offset), "invalid clip length")?
         check(takes_fit(c, most) && only_fits(c, most), "invalid takes")?
         check(c.line.is_empty() || sample_index(samples, c.sample).is_some() && valid_line(c.line, most), "invalid level line")?

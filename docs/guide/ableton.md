@@ -192,6 +192,8 @@ your VST3 plugins back on their tracks, groups, returns and Main, with the setti
 - A **VST2** plugin becomes its VST3 version, if you have that. Its settings come along if the VST3 version accepts them;
   the list after the import says whether it did.
 - An instrument that you do not have is played by our Synth. It stays in the song behind that.
+  The list after the import says **It stands in, level guessed**: the sound is as loud as our other sounds are, and the fader is as
+  in the set. If it does not fit, change **Level** in the Synth.
 - A VST3 effect that you do not have keeps its place and settings. It plays as soon as it is installed: open **Preferences**,
   **Plugins** and click **Look for new plugins**.
 - To replace all plugins that you do not have, click **… missing plugins** below the list after the import. See
@@ -216,4 +218,4 @@ your VST3 plugins back on their tracks, groups, returns and Main, with the setti
 - A send of a return that would feed itself, directly or through others.
 - Automation of the chain selector on a group, a return or Main and in the pads of a drum rack. A plugin macro needs a matching VST3 setting. For a VST2 replacement the setting
   must match by name and value without ambiguity.
-- Notes and clips that are switched off.
+- Notes that are switched off. Clips that are switched off come in muted.
