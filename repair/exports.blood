@@ -85,6 +85,25 @@ pub fn repair_read(handle: u64, at: u32, mut left: [f32], mut right: [f32]) -> b
     true
 }
 
+/// Writes [start, end, ...] frame pairs found by `Sample.sound` into `out`.
+/// Returns the total number of `u32` elements needed (2 * spans.len()).
+@export("repair_sound")
+pub fn repair_sound(handle: u64, threshold: f32, gap: u32, padding: u32, mut out: [u32]) -> u32 {
+    let .Some(b) = std.hot.try_box_take<Bench>(handle) else { return 0 }
+    defer { std.hot.box_put<Bench>(handle, move b) }
+    if b.job.is_some() || b.take.left.len() != b.frames || !threshold.is_finite() || threshold < 0.0 { return 0 }
+    let spans = b.take.sound(Gate { threshold, gap: gap.to_u64(), padding: padding.to_u64() })
+    let limit = std.u32.MAX.to_u64()
+    let written: u64 = 0
+    for s in spans {
+        if s.start > limit || s.end > limit { continue }
+        if written < out.len() { out[written] = s.start.to_u32() }
+        if written + 1 < out.len() { out[written + 1] = s.end.to_u32() }
+        written += 2
+    }
+    if written > limit { std.u32.MAX } else { written.to_u32() }
+}
+
 /// Forgets a recording and its repair.
 @export("repair_close")
 pub fn repair_close(handle: u64) -> bool { std.hot.try_box_drop<Bench>(handle) }
