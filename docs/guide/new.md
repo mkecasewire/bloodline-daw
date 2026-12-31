@@ -8,6 +8,9 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 
 ## 31 December 2026
 
+- **Clean up and tune a best take in one go.** **Correct pitch…**, **Clean up…** and **Cut out pauses…** work on all parts of a take, or on all
+  clips that you select, and your takes stay. **Clean up…** stays open for the next fault. [Clean up the clip…](app)
+  Read more in [Recording](recording.md).
 - **Send single tracks as MP3 or FLAC.** Every track on its own now comes in all formats of the whole mix.
   [Export song or tracks as WAV…](app) Read more in [Export](export.md).
 - **Run with film recorders, light desks and multitrack machines.** Send MIDI timecode or follow it, at 24, 25, 29.97 or 30 frames, with your own

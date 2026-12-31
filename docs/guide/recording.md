@@ -179,8 +179,16 @@ Choose **Takes › Names, order and cuts** in the right-click menu.
 - **Blend at its start** and **Blend at its end** set how long the cut between the selected part and the next one blends: from no blend to
   300 milliseconds. A new cut has 10.
 
-**Correct pitch…**, **Clean up…** and other tools work on one recording at a time. To use them on a take that is made of several parts,
-select the parts and choose **Edit › Bounce in place** in the right-click menu first.
+**Correct pitch…**, **Clean up…** and **Cut out pauses…** work on all parts of a take at once, also when only one of them is selected. The
+panel shows and plays the part under the start marker, or the first one. After **Apply** you can still choose other takes: the first two
+tools change all takes of the recording, so each one sounds corrected or clean. They need longer than for one short clip.
+
+You can also select several clips, on one track or on many. All get the same settings, and one **Undo** takes it back. If one of the
+recordings fails, for example because it has no hum, nothing changes and the message names the clip. Notes that you move by hand and a
+place that you mark for the noise count only for the recording that the panel shows. Linked copies that you did not select stay as they are.
+
+Other tools work on one recording at a time. To use them on a take of several parts, select the parts and choose **Edit › Bounce in
+place** in the right-click menu first.
 
 When you are happy, right-click the clip and choose **Takes › Keep only what plays**. The lanes go and the parts stay as ordinary
 clips. The recording stays in the project, so you can still pull out their edges, as far as their own take goes.

@@ -28,6 +28,8 @@ pub struct TunePanel {
     pub vibrato: bool = true
     pub notes: Vec<TuneNote> = []
     pub picked: u64 = 0
+    // Seconds that the worker hears before the clip begins.
+    before: f64 = 0.0
 }
 
 // How long most of the way to a new note takes, in seconds.
@@ -45,11 +47,13 @@ priv const TUNE_PAGE: f64 = 16.0
 priv fn edit_tune(mut m: Model, edit: TuneEdit) {
     m.stale = true
     if edit is .Open {
-        if !one_recording(m) {
+        let why = refused_choice(m)
+        if !why.is_empty() {
             m.menu = .None
-            m.notice = "Select one audio clip to correct its pitch."
+            m.notice = why
             return
         }
+        cancel_tool(mut m)
         m.tune.notes = []
         m.tune.picked = 0
         run_tune(mut m)
@@ -75,12 +79,14 @@ priv fn edit_tune(mut m: Model, edit: TuneEdit) {
         }
         .Vibrato => m.tune.vibrato = !m.tune.vibrato
         .Pick { ix } => {
-            if ix < m.tune.notes.len() { m.tune.picked = ix }
+            let (first, end) = notes_shown(m)
+            if ix >= first && ix < end { m.tune.picked = ix }
             return
         }
         .Step { on } => {
-            if on && m.tune.picked + 1 < m.tune.notes.len() { m.tune.picked += 1 }
-            if !on && m.tune.picked > 0 { m.tune.picked -= 1 }
+            let (first, end) = notes_shown(m)
+            if on && m.tune.picked + 1 < end { m.tune.picked += 1 }
+            if !on && m.tune.picked > first { m.tune.picked -= 1 }
             return
         }
         .Move { up } => {
@@ -105,6 +111,7 @@ priv fn edit_tune(mut m: Model, edit: TuneEdit) {
 }
 
 priv fn run_tune(mut m: Model) {
+    let .Some((_, into)) = choose_parts(mut m, true) else { return }
     let t = m.tune
     let steps = 0u32
     if t.scale == 0 { steps = 4095 } else {
@@ -113,8 +120,19 @@ priv fn run_tune(mut m: Model) {
     // Without a choice by hand, none of them need to be sent.
     let own = if t.notes.any({ n => n.own != 0.0 }) { std.text.join(["${n.own}" for n in t.notes], ",") } else { "" }
     let vibrato: u32 = if t.vibrato { 1 } else { 0 }
-    let settings = "{\"root\":${t.root},\"steps\":$steps,\"strength\":${t.strength.to_f64() / 100.0},\"glide\":${TUNE_SPEEDS[t.speed].1},\"vibrato\":$vibrato,\"own\":[$own]}"
-    start_tool(mut m, .Tune, "Correct pitch", settings)
+    let settings = "{\"root\":${t.root},\"steps\":$steps,\"strength\":${t.strength.to_f64() / 100.0},\"glide\":${TUNE_SPEEDS[t.speed].1},\"vibrato\":$vibrato,\"own\":["
+    m.tune.before = into
+    // Notes chosen by hand are those of the shown clip's recording.
+    start_parts(mut m, .Tune, "Correct pitch", "$settings$own]}", "$settings]}")
+}
+
+// The notes that the shown clip plays, from the first to before the second place. The others belong to other takes and clips.
+priv fn notes_shown(m: Model) -> (u64, u64) {
+    let dur = if shown_clip(m) is .Some(c) { c.dur } else { return (0, 0) }
+    let all: view Vec<TuneNote> = m.tune.notes
+    let first = all.find_index({ n => n.end > 0.0 }) ?? all.len()
+    let end = all.find_index({ n => n.end > 0.0 && n.start >= dur }) ?? all.len()
+    (first, end)
 }
 
 /// Takes the notes found in a clip: start, end, pitch sung and target of each. Called with the first of them while the worker
@@ -128,7 +146,7 @@ pub fn app_tune_notes(handle: u64, clip: u32, rows: [f64]) -> bool {
 
 priv fn take_tune_notes(mut m: Model, clip: u32, rows: [f64]) -> bool {
     let count = rows.len() / 4
-    if !(m.menu is .Tune) || !tool_valid(m) || m.tool.clip != clip || rows.len() % 4 != 0 || count > MAX_NOTES { return false }
+    if !(m.menu is .Tune) || !tool_valid(m) || m.tool_parts.running || m.tool.clip != clip || rows.len() % 4 != 0 || count > MAX_NOTES { return false }
     if count == 0 {
         if m.tune.notes.is_empty() { return false }
         m.tune.notes = []
@@ -146,9 +164,11 @@ priv fn take_tune_notes(mut m: Model, clip: u32, rows: [f64]) -> bool {
     let notes: Vec<TuneNote> = []
     for i in 0..count {
         let own = if i < known { m.tune.notes[i].own } else { 0.0 }
-        notes.push(TuneNote { start: rows[4 * i], end: rows[4 * i + 1], sung: rows[4 * i + 2], target: rows[4 * i + 3], own })
+        notes.push(TuneNote { start: rows[4 * i] - m.tune.before, end: rows[4 * i + 1] - m.tune.before, sung: rows[4 * i + 2], target: rows[4 * i + 3], own })
     }
     m.tune.notes = move notes
+    let (first, end) = notes_shown(m)
+    if m.tune.picked < first || m.tune.picked >= end { m.tune.picked = std.num.min(first, count - 1) }
     m.stale = true
     true
 }
@@ -176,7 +196,8 @@ priv fn tune_step(mut v: ui.View<Msg>, name: str, value: str, w: f64, down: Tune
 
 priv fn tune_panel(mut v: ui.View<Msg>, m: Model) {
     let t = m.tune
-    let some = !t.notes.is_empty()
+    let (first, end) = notes_shown(m)
+    let some = first < end
     tool_panel(mut v, m, "Correct pitch", 272.0) { mut v =>
         v.row("where", ui.Box { h: px(26.0), gap: 14.0 }) { mut v =>
             tune_step(mut v, "Key", PITCH_NAMES[t.root], 40.0, .Root { up: false }, .Root { up: true })
@@ -192,8 +213,9 @@ priv fn tune_panel(mut v: ui.View<Msg>, m: Model) {
         let words = if some {
             let n = t.notes[t.picked]
             let to = if n.own == AS_SUNG { "left as sung" } else { "goes to ${sung_text(n.target)}" }
-            "Note ${t.picked + 1} of ${t.notes.len()}: ${sung_text(n.sung)}, $to. Grey is sung, blue is corrected."
+            "Note ${t.picked + 1 - first} of ${end - first}: ${sung_text(n.sung)}, $to. Grey is sung, blue is corrected."
         } else if m.tool.progress < 0.0 { "This works for one voice, or an instrument that plays one note at a time." }
+        else if m.tool.progress == 1.0 { "This clip has no notes. The other clips have some." }
         else { "Listening for notes…" }
         line(mut v, "words", words, 11.0, 0, DIM_TEXT)
         v.row("note", ui.Box { h: px(24.0), gap: 5.0 }) { mut v =>
@@ -216,12 +238,13 @@ priv fn draw_tune_notes(mut v: ui.View<Msg>, m: Model) {
     let t = m.tune
     v.stack("bars", ui.Box { w: px(TUNE_W), h: px(TUNE_H) }) { mut v =>
         block(mut v, 0.0, 0.0, TUNE_W, TUNE_H, rgb(FIELD))
-        if t.notes.is_empty() { return }
-        let dur = std.f64.max(m.tool.dur, t.notes[t.notes.len() - 1].end)
+        let (first, end) = notes_shown(m)
+        if first >= end { return }
+        let dur = if shown_clip(m) is .Some(c) { c.dur } else { return }
         let long = dur > TUNE_PAGE * 1.25
         let wide = if long { TUNE_PAGE } else { std.f64.max(0.001, dur) }
         let from = if long { std.f64.floor(t.notes[t.picked].start / wide) * wide } else { 0.0 }
-        let shown: Vec<u64> = [i for i in 0..t.notes.len() if t.notes[i].end > from && t.notes[i].start < from + wide]
+        let shown: Vec<u64> = [i for i in first..end if t.notes[i].end > from && t.notes[i].start < from + wide]
         let (low, high) = (127.0f64, 0.0f64)
         for i in shown {
             low = std.f64.min(low, std.f64.min(t.notes[i].sung, t.notes[i].target))
@@ -251,7 +274,7 @@ priv fn draw_tune_notes(mut v: ui.View<Msg>, m: Model) {
             let pad = ui.Insets { left: x.to_f32(), top: 0.0, right: 0.0, bottom: 0.0 }
             v.col_ix(k, ui.Box { w: .Fill, h: .Fill, pad }) { mut v =>
                 let style = invisible(mut v)
-                v.button_box("note", "Note ${i + 1}", px(std.f64.max(3.0, across(n.end, from, wide) - x)), .Fill, style, tune_ask(.Pick { ix: i }))
+                v.button_box("note", "Note ${i + 1 - first}", px(std.f64.max(3.0, across(n.end, from, wide) - x)), .Fill, style, tune_ask(.Pick { ix: i }))
                 v.describe(if i == t.picked { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "${sung_text(n.sung)} to ${sung_text(n.target)}")
                 v.on_key(.Up, ui.Mods {}, tune_ask(.Move { up: true }))
                 v.on_key(.Down, ui.Mods {}, tune_ask(.Move { up: false }))

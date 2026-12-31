@@ -127,6 +127,7 @@ pub fn paint_level(mut v: ui.View<Msg>, m: Model, c: session.Clip, y: f64, mut l
 /// A wave drawn by hand is for one clip only, so that clip no longer changes together with its linked copies.
 pub fn take_result(mut m: Model, clip: u32, sample: u32, offset: f64, dur: f64) -> bool {
     if m.finish_delete(clip, sample) is .Some(done) { return done }
+    if take_part(mut m, clip, sample) is .Some(done) { return done }
     m.song.begin()
     if m.menu is .Pencil { let _ = m.song.unlink_clips([clip]) }
     if !m.song.replace_audio(clip, sample, offset, dur) { m.song.cancel(); return false }
