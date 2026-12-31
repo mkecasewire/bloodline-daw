@@ -276,6 +276,7 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Lyrics: Save as text with chords", msg: .Lyrics { msg: .Save { kind: .Text } } },
         Command { name: "Lyrics: Delete all", msg: .Lyrics { msg: .DeleteAll } },
         Command { name: "Play an instrument", msg: .Live { msg: .Toggle } },
+        Command { name: "Play on a surface", msg: .Live { msg: .Surface { msg: .Toggle } } },
         Command { name: "Repeat held keys", msg: .Live { msg: .Repeat { msg: .Toggle } } },
         Command { name: "Leave out effects that add delay while playing by hand", msg: .LeaveLate },
         Command { name: "MIDI keyboard: find fingers that bend their own note (MPE)", msg: .Live { msg: .Fingers { mode: 0 } } },

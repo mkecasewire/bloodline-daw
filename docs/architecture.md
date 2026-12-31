@@ -990,6 +990,18 @@ white keys are the chords of the key and black ones the borrowed chords. Request
 recorder, "Keep what I just played", step entry and the effects on notes know nothing of pads. What holds a pad remembers the keys it began, and ends
 those. A rhythm starts chords on the beats that are heard, so a recording has them on the grid.
 
+### Playing on a surface
+
+`app/play_surface.blood` draws rows of keys, each a fourth above the one below, in place of the piano in the panel for playing by hand. Its
+settings belong to the panel and not to the project. `web/play-surface.js`, inside `web/live-play.js`, follows each finger, pen or the mouse
+by itself, because the app knows only one pointer. It catches those that begin on the surface before the UI host sees them, and asks
+`app_surface_at` what lies under them. The notes and moves go the way of a keyboard that tells its fingers apart (see "Fingers that bend their
+own note"), so sound, takes and "Keep what I just played" know nothing of the surface. Modulation is the wheel of the track, moved by the finger
+that went furthest.
+
+A note ends when its finger is lifted, cancelled or leaves the surface, and does not come back. All end when the page loses the focus or is
+hidden, when another track is chosen, and when `app_surface_keys`, which the page asks after each step, changes: the panel closed, or its keys moved.
+
 ### Hearing the input
 
 `bl_input` gives the sound of an input to the next `bl_render`, which adds it to the track that `bl_hear` chose for that
@@ -1397,6 +1409,8 @@ app_live_note(h, pitch: u32, on: bool) -> bool   a key went down or up on any ke
 app_chord_pad(h, pad: u32, on: bool) -> f64      a chord pad (from 0) went down or up; going down returns its way to play from 1, plus 128 times each key, each next one 128 times more
 app_live_midi(h, names: [u8]) -> bool            MIDI keyboards are allowed; those that are connected, one a line
 app_live_fingers(h) -> bool                      whether the instrument played by hand bends each note on its own
+app_surface_keys(h) -> f64                       changes when the keys of the surface to play on move or change; 0 while it is closed
+app_surface_at(h, x: f64, y: f64, row: f64, mut out: [f64]) -> u32   for a finger there that began at the height `row`: the pitch of the key, its place as a pitch, the loudness, 1 for Snap, 1 for modulation; returns 5, or 0 beside the surface
 app_finger_mode(h, mode: u32) -> bool            how fingers of a MIDI keyboard are told apart: 0 found by themselves, 1 always, 2 never; request `260` hands over a new choice
 app_storage(h, used: f64, room: f64, kept: u32) -> bool          bytes, negative if unknown; kept 0 may be cleared, 1 kept, 2 refused, 3 unknown
 app_input(h, state: u32, channels: u32)          the recording device: 0 closed, 1 open, 2 refused, and how many channels the browser offers
