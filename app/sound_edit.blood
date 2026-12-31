@@ -52,6 +52,7 @@ priv fn normalise(mut m: Model) {
 // The host reports 1 when the result is ready, and again if it could not be applied.
 priv fn edit_progress(mut m: Model, progress: f64, applied: bool) {
     if progress < 0.0 { m.notice = "" }
+    if progress == 0.0 && m.deletes_takes() { m.notice = "Deleting…" }
     if progress != 1.0 { return }
     if applied { cancel_tool(mut m); return }
     if m.tool.request.contains(REMOVE_SILENCE) {

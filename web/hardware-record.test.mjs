@@ -99,6 +99,9 @@ test('the return labels an estimate and can measure and remember this input', as
   })
   assert.match(status.textContent, /Estimated.*50.0 ms/)
   assert.match(dialog.innerHTML, /Keep this page in view/)
+  // Its buttons look like those of the other panels.
+  assert.match(dialog.innerHTML, /#synth-return button \{ background: var\(--button\)/)
+  assert.equal(dialog.id, 'synth-return')
   await measure.onclick()
   assert.match(status.textContent, /Measured.*25.0 ms/)
   assert.deepEqual(settings.delays, { other: 0.01, Box: 0.025 })

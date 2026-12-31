@@ -1,0 +1,30 @@
+namespace app;
+
+test "the text about a fault has the last thirty kinds of steps, the song in numbers and what the line at the bottom said" {
+    let r = Rig.new()
+    assert song_in_numbers(r.m)[0].starts_with("Song: 2 tracks, 0 groups, 0 returns, 0 frozen")
+    let clip = r.m.song.project().clips[0].id
+    r.m.song.move_clips([clip], 1.0, 0)
+    on(mut r.m, .ToggleMixer, ui.Cmds.new())
+    on(mut r.m, .ToggleMixer, ui.Cmds.new())
+    assert r.m.faults.steps == ["Mixer", "Move clip “loop”", "Mixer"]
+    // What is left after Undo was not done now, and Hover is no step.
+    on(mut r.m, .Undo, ui.Cmds.new())
+    on(mut r.m, .Hover { grab: .None }, ui.Cmds.new())
+    assert r.m.faults.steps[3..] == ["Undo"]
+    for i in 0..40u32 { on(mut r.m, if i % 2 == 0 { .ToggleMixer } else { .Preferences { page: .Audio } }, ui.Cmds.new()) }
+    assert r.m.faults.steps.len() == 30 && r.m.faults.steps[29] == "Preferences"
+    r.m.notice = "The project is full."
+    r.m.note_change()
+    r.m.note_change()
+    assert r.m.faults.messages[r.m.faults.messages.len() - 1] == "The project is full."
+}
+
+test "Something went wrong is in the panel of the question mark and asks the page for the text" {
+    let r = Rig.new()
+    r.m.menu = .Keys
+    r.redraw()
+    r.m.effects.clear()
+    r.click_on(0, "Something went wrong…")
+    assert r.m.effects.view_of().any({ e => e.0 == TELL_FAULT })
+}

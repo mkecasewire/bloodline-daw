@@ -78,6 +78,46 @@ pub fn Session.drop_takes(mut s: Session, id: u32, gone: [u32], sample: Option<u
     finish(mut s, move before)
 }
 
+/// A clip of each recording whose takes go with those of a clip on the tracks that are edited together, itself first: the recordings at
+/// the same places, as far as they have takes. `.None` if they do not match, so that the same number would be another take somewhere.
+pub fn Session.takes_together(s: Session, id: u32, tracks: [u32]) -> Option<Vec<u32>> {
+    let c = s.clip(id) ?? return .None
+    let count = (c.takes ?? return .None).count
+    let out: Vec<u32> = [id]
+    let found: Vec<u32> = [c.sample]
+    let beside: Vec<(u32, u32)> = []
+    let k = 0u64
+    while k < found.len() {
+        for y in s.p.clips {
+            if y.sample != found[k] || y.takes.is_none() || !has(tracks, y.track) { continue }
+            let twins = s.twins(y.id)
+            for z in s.p.clips {
+                if z.track == y.track || !has(tracks, z.track) { continue }
+                let .Some(x) = z.takes else { continue }
+                if has(twins, z.id) {
+                    if x.count != count { return .None }
+                    if !has(found, z.sample) { found.push(z.sample); out.push(z.id) }
+                    continue
+                }
+                // Cut in another way, but in the same place.
+                let both = std.f64.min(y.end(s.p.bpm), z.end(s.p.bpm)) - std.f64.max(y.start, z.start)
+                if both > 0.5 * std.f64.min(y.end(s.p.bpm) - y.start, z.end(s.p.bpm) - z.start) { beside.push((z.sample, z.id)) }
+            }
+        }
+        k += 1
+    }
+    if beside.any({ x => !has(found, x.0) }) { .None } else { .Some(out) }
+}
+
+/// `drop_takes` for several recordings, each with one of its clips and its new recording, as one undo step. All or none.
+pub fn Session.drop_takes_together(mut s: Session, parts: [(u32, Option<u32>)], gone: [u32]) -> bool {
+    if parts.is_empty() { return false }
+    as_one(mut s) { mut s =>
+        for (id, sample) in parts { if !s.drop_takes(id, gone, sample) { return false } }
+        true
+    }
+}
+
 // The curves of the wheels in the parts that stay.
 priv fn cut_wheels(w: Wheels, cut: TakeCut) -> Wheels {
     Wheels { bend: cut_turns(w.bend, cut), modulation: cut_turns(w.modulation, cut), pressure: cut_turns(w.pressure, cut) }

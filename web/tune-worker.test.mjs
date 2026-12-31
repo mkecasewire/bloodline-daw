@@ -83,6 +83,17 @@ test('a chord, drums and silence are refused in words', async () => {
   }
 })
 
+test('the first notes are taken back if there is no single voice in the end', async () => {
+  const chord = [48, 52, 55].map((p) => sing(Array(30).fill([p, 1]))).reduce((a, b) => a.map((v, i) => v + b[i]))
+  const voice = sing(Array(10).fill([60, 1]))
+  const audio = new Float32Array(voice.length + chord.length)
+  audio.set(voice)
+  audio.set(chord, voice.length)
+  const found = []
+  await assert.rejects(run({ channels: [audio], dur: audio.length / RATE }, {}, { found: (notes) => found.push(notes.length) }), /No clear single voice/)
+  assert.ok(found.length > 1 && found[0] > 0 && found.at(-1) === 0, `${found}`)
+})
+
 test('four minutes stay under 150 MB with their result, and the first notes come long before the end', async () => {
   // Some rests are needed for notes to be certain early; `sing` has one before each note.
   const verse = sing(Array.from({ length: 20 }, (_, i) => [59.6 + [0, 4, 7, 4][i % 4], 1]))

@@ -10,6 +10,9 @@ priv const TRILL_TIME: f64 = 0.08
 priv const ROLL_TIME: f64 = 0.05
 // The most notes of one trill. Longer ones get slower notes.
 priv const TRILL_NOTES: u64 = 400
+// How far "rit." slows down, and how many steps it takes: one for each eighth, but not more than these.
+priv const SLOWER: f64 = 0.75
+priv const SLOW_STEPS: f64 = 64.0
 // The tempo of a score that names none.
 priv const PLAIN_TEMPO: f64 = 120.0
 
@@ -225,6 +228,65 @@ priv fn ornament_sign(d: Doc, n: u32, below: bool) -> Option<i32> {
     .None
 }
 
+// ---- Slower and slower ----
+
+// Whether words slow the music down (true) or bring its tempo back. `.None` for others.
+priv fn pace_word(said: str) -> Option<bool> {
+    let low = " ${said.lower().replace(".", " ").replace(",", " ").replace("(", " ").replace(")", " ").replace("\n", " ").replace("\u{a0}", " ")} "
+    let words = [w.clone() for w in low.split(" ") if !w.is_empty()]
+    if words.any({ w => w == "senza" || w == "non" }) { return .None }
+    if words.any({ w => w == "rit" || w == "ritard" || w == "ritardando" || w == "rall" || w == "rallentando" }) { return .Some(true) }
+    for i in 1..words.len() { if words[i - 1] == "a" && words[i] == "tempo" { return .Some(false) } }
+    .None
+}
+
+// Slides the tempo down from each "rit." to the next mark of the tempo, or to the end. `starts` are the places of the bars as
+// written. Returns how many slides there are.
+priv fn slow_down(mut bars: Vec<Bar>, starts: [f64]) -> u64 {
+    if !bars.view_of().any({ b => !b.paces.is_empty() }) { return 0 }
+    // Without a tempo there would be none to come back to.
+    let base = if bars[0].tempo > 0.0 { bars[0].tempo } else { tempo_at(bars[0], 0.0) }
+    let first = base
+    // On the same beat "a tempo" comes before a new tempo, and that before "rit.", which begins from it.
+    let marks: Vec<(f64, f64, f64)> = []
+    for i in 0..bars.len() {
+        for (x, bpm) in bars[i].tempos { marks.push((starts[i] + x, 1.0, bpm)) }
+        for (x, slower) in bars[i].paces { marks.push((starts[i] + x, if slower { 2.0 } else { 0.0 }, 0.0)) }
+    }
+    marks.sort_by { a, b => by_beat(a.0, b.0).then(by_beat(a.1, b.1)) }
+    let end = starts[bars.len() - 1] + bars[bars.len() - 1].length
+    let steps: Vec<(f64, f64)> = []
+    let slides: u64 = 0
+    // Where the slide began that has no end yet. A second "rit." only goes on with it.
+    let from: Option<f64> = .None
+    marks.push((end, 3.0, 0.0))
+    for (at, kind, bpm) in marks {
+        if kind == 2.0 { if from.is_none() { from = .Some(at) }; continue }
+        if from is .Some(x) && at > x + NEAR {
+            slides += 1
+            // A new tempo that is only a little slower is where the slide goes.
+            let goal = if kind == 1.0 && bpm < base { std.f64.max(bpm, SLOWER * base) } else { SLOWER * base }
+            let n = std.f64.clamp(std.f64.ceil((at - x) * 2.0), 1.0, SLOW_STEPS).to_u64()
+            for k in 0..n { steps.push((x + (at - x) * k.to_f64() / n.to_f64(), base + (goal - base) * (k + 1).to_f64() / n.to_f64())) }
+            if kind == 0.0 { steps.push((at, base)) }
+        }
+        from = .None
+        if kind == 1.0 { base = bpm }
+    }
+    let i: u64 = 0
+    for (at, bpm) in steps {
+        while i + 1 < bars.len() && starts[i + 1] <= at + NEAR { i += 1 }
+        bars[i].tempos.push((std.f64.max(0.0, at - starts[i]), bpm))
+    }
+    let tempo = first
+    for b in mut bars {
+        b.tempo = tempo
+        b.tempos.sort_by { x, y => by_beat(x.0, y.0) }
+        if !b.tempos.is_empty() { tempo = b.tempos[b.tempos.len() - 1].1 }
+    }
+    slides
+}
+
 // ---- Fermatas ----
 
 // Half the tempo while a note is held. If players hold different notes, the time that all of them hold counts.
@@ -277,7 +339,7 @@ priv fn jump_words(text: str, mut bar: Bar) -> bool {
     if start || sign {
         if start { bar.from_start = true } else { bar.from_sign = true }
         if said.contains(" coda ") && !said.contains(" fine ") { bar.al_coda = true }
-        if said.contains(" fine ") { bar.al_fine = true }
+        if said.contains(" fine ") { bar.al_fine = true; bar.then_coda = said.contains(" coda ") }
         return true
     }
     if said.contains(" to coda ") || said.contains(" al coda ") || said.contains(" alla coda ") { bar.to_coda = true; return true }

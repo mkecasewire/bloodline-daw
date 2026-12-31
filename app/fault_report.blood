@@ -1,0 +1,137 @@
+/// "Something went wrong…": what the page puts into the text about a fault. `web/fault-report.js` takes the names out of the
+/// steps and messages; everything else here never has one.
+namespace app
+
+/// Asks the host to show the text.
+const TELL_FAULT: u32 = 398
+
+/// Steps and messages kept for the text.
+priv const STEPS_KEPT: u64 = 30
+priv const MESSAGES_KEPT: u64 = 10
+
+/// The last steps and messages, the oldest first. None of it is saved in the song.
+pub struct FaultLog {
+    priv steps: Vec<str> = []
+    priv messages: Vec<str> = []
+    // The revision and the message that were looked at last.
+    priv rev: u64 = 0
+    priv notice: str = ""
+}
+
+@derive(std.Json)
+priv struct FaultText { song: Vec<str>, steps: Vec<str>, messages: Vec<str>, kinds: Vec<str> }
+
+// The same step several times in a row says no more than once.
+priv fn keep_last(mut list: Vec<str>, text: str, most: u64) {
+    if list.len() > 0 && list[list.len() - 1] == text { return }
+    if list.len() == most { let _ = list.remove(0) catch { NotFound { .. } => return } }
+    list.push(text.clone())
+}
+
+// What a person asked for. What changes the song has its own name in `note_change`.
+priv fn step_kind(msg: Msg) -> Option<str> {
+    .Some(match msg {
+        .PlayStop | .Continue | .Stop => "Play or stop"
+        .Record => "Record"
+        .Arm { .. } => "Choose a track to record"
+        .Undo => "Undo"
+        .Redo => "Redo"
+        .Copy | .Paste => "Copy or paste"
+        .Open { .. } => "Open a menu or panel"
+        .Export | .ExportAct { .. } | .ExportText { .. } => "Export"
+        .LoopPack { .. } => "Loop pack"
+        .SaveFile => "Save a copy"
+        .OpenFile | .OpenFileNow => "Open a file"
+        .Import | .ImportFolder | .ImportMidi | .ImportGuitarPro => "Import"
+        .NewProject => "New project"
+        .Demo => "Demo song"
+        .Template { .. } | .OwnTemplate { .. } => "Template"
+        .Song { .. } => "Songs"
+        .Version { .. } => "Earlier versions"
+        .ToggleMixer => "Mixer"
+        .Launcher { .. } => "Clip launcher"
+        .ShowEffects { .. } => "Effects"
+        .Instrument { .. } => "Instrument"
+        .Drum { .. } => "Drum machine"
+        .Live { .. } => "Play by hand"
+        .Render { .. } => "Freeze"
+        .Plugin { .. } => "Plugin"
+        .Preferences { .. } => "Preferences"
+        .Controllers { .. } => "Controllers"
+        .Video => "Video"
+        .Stage { .. } => "Stage"
+        .Idea { .. } => "Ideas"
+        .CheckMix { .. } => "Check the mix"
+        _ => return .None
+    })
+}
+
+/// Remembers the kind of a message, before it is handled.
+pub fn Model.note_step(mut m: Model, msg: Msg) {
+    if step_kind(msg) is .Some(kind) { keep_last(mut m.faults.steps, kind, STEPS_KEPT) }
+}
+
+/// Remembers how the last message changed the song, and what the line at the bottom says.
+pub fn Model.note_change(mut m: Model) {
+    if m.notice != m.faults.notice {
+        m.faults.notice = m.notice.clone()
+        if !m.notice.is_empty() { keep_last(mut m.faults.messages, m.notice, MESSAGES_KEPT) }
+    }
+    // A drag is one step, once it ends.
+    if m.song.in_gesture() || m.song.revision() == m.faults.rev { return }
+    m.faults.rev = m.song.revision()
+    // The step that is left after Undo was not done now.
+    if m.faults.steps.len() > 0 && m.faults.steps[m.faults.steps.len() - 1] == "Undo" { return }
+    if m.song.next_step(true) is .Some(step) { keep_last(mut m.faults.steps, step.name, STEPS_KEPT) }
+}
+
+priv fn kinds_line(title: str, kinds: Vec<u32>, plugins: u64) -> str {
+    let parts: Vec<str> = []
+    let sorted = kinds.clone()
+    sorted.sort()
+    for i in 0..sorted.len() {
+        if i > 0 && sorted[i] == sorted[i - 1] { continue }
+        let n = [k for k in sorted if k == sorted[i]].len()
+        let name = catalog.kind_name(sorted[i]) ?? "Unknown"
+        parts.push(if n > 1 { "$name ×$n" } else { name })
+    }
+    if plugins > 0 { parts.push(counted(plugins, "plugin")) }
+    "$title: ${if parts.is_empty() { "none" } else { std.text.join(parts, ", ") }}"
+}
+
+// The song in numbers, and the kinds of what is in it.
+priv fn song_in_numbers(m: Model) -> Vec<str> {
+    let p = m.song.project()
+    let (players, effects): (Vec<u32>, Vec<u32>) = ([], [])
+    let (played, worked, notes): (u64, u64, u64) = (0, 0, 0)
+    for t in p.tracks {
+        if t.instrument is .Some(d) { if d.plugin.is_some() { played += 1 } else { players.push(d.kind) } }
+        for d in t.effects { if d.plugin.is_some() { worked += 1 } else { effects.push(d.kind) } }
+    }
+    for d in p.main_effects { if d.plugin.is_some() { worked += 1 } else { effects.push(d.kind) } }
+    for c in p.clips { if m.song.clip_notes(c.id) is .Some(xs) { notes += xs.len() } }
+    let groups = [t.id for t in p.tracks if t.kind == session.GROUP].len()
+    let returns = [t.id for t in p.tracks if t.kind == session.RETURN].len()
+    let frozen = [t.id for t in p.tracks if t.frozen.is_some()].len()
+    [
+        "Song: ${counted(p.tracks.len() - groups - returns, "track")}, ${counted(groups, "group")}, ${counted(returns, "return")}, $frozen frozen",
+        "${counted(p.clips.len(), "clip")} with ${counted(notes, "note")}, ${counted(p.cells.len(), "launcher cell")}, ${counted(m.song.samples().len(), "recording")}",
+        "Length: ${short_number(m.end(), 0)} beats at ${short_number(p.bpm.start(), 2)} BPM",
+        kinds_line("Instruments", players, played),
+        kinds_line("Effects", effects, worked),
+    ]
+}
+
+/// Writes what the app knows for the text about a fault as JSON if `out` is long enough; returns the bytes it needs. The steps and
+/// the messages may have names of the song.
+@export("app_fault")
+pub fn app_fault(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let kinds: Vec<str> = []
+    for k in 0..256u32 { if catalog.kind_name(k) is .Some(name) { kinds.push(name) } }
+    let json = std.json.encode(FaultText { song: song_in_numbers(s.model), steps: s.model.faults.steps.clone(), messages: s.model.faults.messages.clone(), kinds })
+    let need = json.len()
+    if out.len() >= need { for i in 0..need { out[i] = json.byte(i) } }
+    need.to_u32()
+}
