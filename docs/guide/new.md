@@ -8,6 +8,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 
 ## 31 December 2026
 
+- **Do what most tracks need in one effect.** **Channel strip** has a low cut, a gate, a compressor with one setting, four bands of tone,
+  warmth and level, with sounds to start from for eight kinds of tracks. Read more in [Mixing](mixing.md).
 - **Play the 90 instruments of Bloodsynth.** Choose **Bloodsynth** on an instrument track and pick one under **Sound**. The sounds
   are calculated, and come from Bloodsynth by The Emonad Foundation. Read more in [Choose an instrument](instruments.md).
 - **Add sung voices without words.** Open **Sounds** for forty single notes and twenty phrases that follow the tempo and the key.

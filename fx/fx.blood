@@ -99,10 +99,12 @@ pub const STEP_FX: u32 = catalog.STEP_FX
 pub const SPECTRAL: u32 = catalog.SPECTRAL
 /// Draws the volume over every beat, or after every hit.
 pub const VOLUME_SHAPE: u32 = catalog.VOLUME_SHAPE
+/// Low cut, gate, compressor, tone, warmth and level in one.
+pub const STRIP: u32 = catalog.STRIP
 /// Eight equaliser bands with independent channel choices.
 pub const LARGE_EQ: u32 = catalog.LARGE_EQ
 /// Every kind, in menu order.
-pub const KINDS: [u32; 47] = catalog.EFFECTS
+pub const KINDS: [u32; 48] = catalog.EFFECTS
 
 /// The name of an effect, or `.None` for any other kind.
 pub fn kind_name(kind: u32) -> Option<str> {
@@ -167,6 +169,7 @@ priv enum Unit {
     Spectral(Spectral)
     SurroundWidth(SurroundWidth)
     Soften(Soften)
+    ChannelStrip(ChannelStrip)
 }
 
 /// One effect with its settings and its sound still ringing.
@@ -247,6 +250,7 @@ pub fn Device.new(kind: u32, rate: f32) -> Option<Device> {
         catalog.SPECTRAL => .Spectral(new_spectral(hz))
         catalog.SURROUND_WIDTH => .SurroundWidth(new_surround_width(hz))
         catalog.SOFTEN => .Soften(new_soften(hz))
+        catalog.STRIP => .ChannelStrip(new_channel_strip(hz))
         _ => { return .None }
     }
     let d = Device { kind, unit: move unit, fresh: true }
@@ -469,6 +473,10 @@ pub fn Device.set(mut d: Device, index: u32, value: f64) -> bool {
         .Soften(u) => {
             soften_set(mut u, i, value, snap)
             d.unit = .Soften(move u)
+        }
+        .ChannelStrip(u) => {
+            channel_strip_set(mut u, i, value, snap)
+            d.unit = .ChannelStrip(move u)
         }
     }
     true
@@ -773,6 +781,10 @@ pub fn Device.process_at(mut d: Device, mut left: [f32], mut right: [f32], beat:
             soften_process(mut u, mut left, mut right)
             d.unit = .Soften(move u)
         }
+        .ChannelStrip(u) => {
+            channel_strip_process(mut u, mut left, mut right)
+            d.unit = .ChannelStrip(move u)
+        }
     }
 }
 
@@ -1003,6 +1015,10 @@ pub fn Device.reset(mut d: Device) {
             soften_reset(mut u)
             d.unit = .Soften(move u)
         }
+        .ChannelStrip(u) => {
+            channel_strip_reset(mut u)
+            d.unit = .ChannelStrip(move u)
+        }
     }
 }
 
@@ -1032,6 +1048,7 @@ pub fn Device.reduction(d: Device) -> f32 {
         .Gate(u) => gate_reduction(u)
         .DeEsser(u) => de_esser_reduction(u)
         .Soften(u) => soften_reduction(u)
+        .ChannelStrip(u) => channel_strip_reduction(u)
         .DynamicEq(u) => u.reduction()
         .Multiband(u) => {
             // Upwards compression reports a negative reduction. Show only the largest cut.
