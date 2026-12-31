@@ -144,7 +144,8 @@ test "Drip Synth calculates only the wave tables that are played" {
     let _ = steady_run(mut i, 128, 128)
     let count = 0u64
     for wave in i.e.tables.holds { if wave >= 0 { count += 1 } }
-    assert count > 0 && count <= LAYERS
+    // Near the border of two tables a note reads both.
+    assert count > 0 && count <= LAYERS * 2
 }
 
 test "a driven Drip Synth sound makes no thump, and a note struck again does not jump aside" {
