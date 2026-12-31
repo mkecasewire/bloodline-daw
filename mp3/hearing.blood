@@ -2,7 +2,7 @@
 /// begins so suddenly that short blocks are needed.
 namespace mp3
 
-/// One band of the ear's scale.
+/// Listens to one block of `size` samples at a time, in the bands of a long or a short block.
 pub struct Listener {
     size: u64
     hann: Vec<f32>
