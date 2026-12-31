@@ -25,3 +25,11 @@ test('main.js calls no function that is gone', () => {
     !new RegExp(`function\\*? ${name}\\(|^\\s*(async )?${name}\\(.*\\{$|(?<![.\\w$])${name}\\b(?!\\()`, 'm').test(text))
   assert.deepEqual(gone, [])
 })
+
+// Two branches that each take the next free number merge without a conflict, and one of the two requests is then never heard.
+test('every request of the app has a number of its own', () => {
+  const text = readFileSync(new URL('./main.js', import.meta.url), 'utf8')
+  const list = Array.from(text.match(/^const EFFECT = \{\n([\s\S]*?)^\}/m)[1].matchAll(/^\s+(\w+): (\d+),/gm))
+  assert.ok(list.length > 300)
+  assert.deepEqual(list.filter(([, , number], i) => list.findIndex((one) => one[2] === number) !== i).map(([, name, number]) => `${name}: ${number}`), [])
+})
