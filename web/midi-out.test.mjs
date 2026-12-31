@@ -476,3 +476,13 @@ test('each round of a loop plays the notes that a take has added since, and one 
   s.run(400)
   assert.deepEqual(s.hanging(), [])
 })
+
+test('the notes that a recording of the synth plays end in time, and at once when it is stopped', async () => {
+  const s = await studio([row({ notes: [0, 0.2, 60, 1, 0.5, 9, 64, 1] })]).open()
+  const run = s.out.record(1, 0, s.time / 1000)
+  run.step()
+  s.run(700, () => run.step())
+  assert.deepEqual(s.notes(), [['on', 60, 1000], ['off', 60, 1200], ['on', 64, 1500]])
+  run.stop()
+  assert.deepEqual(s.hanging(), [])
+})

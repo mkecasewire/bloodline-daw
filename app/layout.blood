@@ -210,10 +210,10 @@ pub fn Model.on_lanes(m: Model, x: f64, y: f64) -> bool {
     !m.mixer && !m.launch.open && x >= m.timeline_x() && x < m.w - m.heads_w() && y >= m.lanes_y() && y < m.lanes_y() + m.lanes_h()
 }
 
-/// Keeps the view inside the song: scrolling stops where the last clip or the loop ends.
+/// Keeps the view inside the song: scrolling stops where the last clip or the loop ends, or a change that is shown there.
 pub fn Model.clamp_view(mut m: Model) {
     m.zoom = std.f64.clamp(m.zoom, MIN_ZOOM, MAX_ZOOM)
-    m.left = std.f64.clamp(m.left, 0.0, m.end())
+    m.left = std.f64.clamp(m.left, 0.0, if m.change_place() is .Some((_, to)) { std.f64.max(m.end(), to) } else { m.end() })
     m.top = std.f64.clamp(m.top, 0.0, m.lowest())
     m.clamp_desk()
 }
@@ -244,7 +244,8 @@ pub fn Model.wheel(mut m: Model, x: f64, y: f64, dx: f64, dy: f64, mods: u32) ->
     if m.menu is .Tracks { return m.wheel_tracks(dy) }
     if m.menu is .Find { return m.wheel_find(dy) }
     if m.menu is .SoundBrowser { return m.wheel_sounds(dy) }
-    if m.menu is .Versions && m.scroll_compared(m.wheel_rows(dy, 15.0)) { return true }
+    if m.menu is .Similar { return m.wheel_similar(dy) }
+    if m.menu is .WhatChanged { m.scroll_changes(m.wheel_rows(dy, DIFF_H)); return true }
     if m.menu is .Export && m.release.open { m.scroll_versions(m.wheel_rows(dy, VERSION_ROW_H)); return true }
     if m.menu is .SongFiles { m.scroll_song_files(m.wheel_rows(dy, SONG_FILES_ROW_H)); return true }
     if m.menu is .Tidy { m.scroll_tidy(m.wheel_rows(dy, TIDY_ROW_H)); return true }
