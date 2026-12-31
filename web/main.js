@@ -51,6 +51,7 @@ import { canCopy, COPIES, createCopyReminder, createFolderCopies } from './folde
 import { createLiveSets, indexOf, listed, walk } from './live-sets.js'
 import { createHold } from './hold.js'
 import { createLoading } from './loading.js'
+import { apart as layersApart } from './loop-layers.js'
 import { createSongLoading } from './song-loading.js'
 import { createMySounds, openSoundStore } from './my-sounds.js'
 import { createOwnTemplates, openTemplateStore, TEMPLATE_FILE } from './own-templates.js'
@@ -71,6 +72,7 @@ import { createAdvice } from './no-sound.js'
 import { openVideos } from './video-store.js'
 import { createOutput } from './output.js'
 import { createSecondOutput } from './second-output.js'
+import { createListenFirst } from './listen-first.js'
 import { outputDelay } from './output-time.js'
 import { COMPANION_PAGE, createPlugins, detectSystem, startCompanion } from './plugins.js'
 import { createPluginTracks } from './plugin-tracks.js'
@@ -83,7 +85,8 @@ import { createAppearance, editColours, MOTION, SIZES, THEMES } from './appearan
 import { pluginNames as pickerNames, pluginTags } from './plugin-tags.js'
 import { createRooms } from './rooms.js'
 import { openSettings } from './settings.js'
-import { bringSettings, collectSettings, compare, lostKeys, readSettings, SETTINGS_FILE, writeSettings } from './settings-file.js'
+import { createWayBack, timeOf } from './settings-before.js'
+import { collectSettings, compare, lostKeys, readSettings, SETTINGS_FILE, writeSettings } from './settings-file.js'
 import { openSettingsFile } from './settings-panel.js'
 import { askToKeep, nearlyFull, total, weighLibrary } from './song-space.js'
 import { openTrackViews } from './track-views.js'
@@ -1213,6 +1216,8 @@ const mySounds = createMySounds({
     open: (json) => giveSounds('app_sounds_open', json),
     add() {
       const added = ui.exports.app_settings_sounds(ui.handle)
+      // At once, so that they are being stored when this returns.
+      for (const [effect, argument] of drainEffects(ui.exports, ui.handle)) perform(effect, argument)
       ui.wake()
       return added
     },
@@ -1235,6 +1240,13 @@ const mySounds = createMySounds({
   preview: () => audio.preview,
   select: selectPreview,
   storage: squeezed(openSoundStore(), 'write'),
+})
+const wayBack = createWayBack({
+  host: settingsHost, templates: ownTemplates, sounds: mySounds,
+  changed(kept) {
+    ui.exports.app_settings_kept(ui.handle, kept ? 1 : 0)
+    ui.wake()
+  },
 })
 const copied = createCopied({
   app: {
@@ -1624,12 +1636,25 @@ const output = createOutput({
 const secondOutput = createSecondOutput({
   audio, settings, media: navigator.mediaDevices, onChange: sendSecond, missing: (text) => trouble('second output', text),
 })
+const listenFirst = createListenFirst({
+  song: store.song, settings, trouble: (text) => trouble('listen first', text),
+  app: {
+    marks: () => [...pull(ui.exports, Uint32Array, (ptr, length) => ui.exports.app_marks(ui.handle, ptr, length))],
+    use: (ids) => !!lend(ui.exports, [Uint32Array.from(ids)], (ptr, length) => ui.exports.app_use_marks(ui.handle, ptr, length)),
+  },
+})
+/** What only the second output has, and whether it has the whole mix too. */
+function readSecond() {
+  const [whole, ...marks] = pull(ui.exports, Uint32Array, (ptr, length) => ui.exports.app_second(ui.handle, ptr, length))
+  return { whole: !!whole, marks }
+}
 // Set when the app closes with the page. Browsers report the page as hidden once more after that.
 let pageClosed = false
 const session = createSession({ song: store.song })
 const syncPanel = createSyncPanel({
   settings,
-  audio,
+  // Another device starts the song without anybody here, so it has to be known what the room may not hear.
+  audio: { ...audio, play: (at) => listenFirst.mayStart() && audio.play(at) },
   getUi: () => ui,
   report: show,
 })
@@ -1696,7 +1721,7 @@ watchSound({
 // The browser asks only when the page says so.
 addEventListener('beforeunload', (event) => {
   if (appFailed || !ui) return
-  const lost = take || cellTake.active() || liveTake.active() || storing || working || ui.exports.app_revision(ui.handle) !== storedRevision
+  const lost = take || cellTake.active() || liveTake.active() || storing || working || ui.exports.app_loop_at_risk(ui.handle) || ui.exports.app_revision(ui.handle) !== storedRevision
   if (!lost) return
   saveNow()
   event.preventDefault()
@@ -1761,8 +1786,10 @@ try {
   // Taken up. A page that closes notes what is left then.
   if (saved && store.writable()) noteUnfinished(store.song(), { sounds: {}, kits: [], coming: [] })
   sendTrackViews()
+  listenFirst.open()
   sendRecorded()
   if (settings.get('carryLanes') === false) opened.exports.app_carry(opened.handle, 0)
+  if (settings.get('loopStays')) opened.exports.app_loop_stays(opened.handle, 1)
   usePluginTags(opened, settings.get('pluginTags'))
   // Controls are explained until somebody turns that off.
   opened.exports.app_explain(opened.handle, settings.get('explain') === false ? 0 : 1)
@@ -1805,6 +1832,7 @@ try {
   settle(syncPanel.resume())
   settle(mySounds.start())
   settle(ownTemplates.start())
+  settle(wayBack.tell())
   settle(tellBackup(true))
   settle(startCopies())
   settle(watchSpace())
@@ -1970,6 +1998,7 @@ function perform(effect, argument) {
     case EFFECT.dropFile:
       return audio.dropSample(argument)
     case EFFECT.play:
+      listenFirst.started()
       problems.step('play')
       advice.retry(audio.opened())
       if (stretches.busy()) stretches.sync()
@@ -2346,7 +2375,7 @@ function perform(effect, argument) {
       return livePlay.setFingers(FINGER_MODES[argument])
     case EFFECT.guide: return argument ? openGuide('questions', argument) : openGuide()
     case EFFECT.backup: return settle(backUp())
-    case EFFECT.settingsFile: return argument ? settingsPicker.click() : enqueue(saveSettings, 0)
+    case EFFECT.settingsFile: return argument === 1 ? settingsPicker.click() : enqueue(argument ? openWayBack : saveSettings, 0)
     case EFFECT.ownTemplate: return ownTemplates.perform()
     case EFFECT.news:
       settings.set('news', listNews(guide))
@@ -2380,6 +2409,7 @@ function perform(effect, argument) {
         })
       }))
     case EFFECT.launch:
+      listenFirst.started()
       return settle(launch())
     case EFFECT.alignStart: return argument < 0 ? lineUpWords.start() : lineUp.start()
     case EFFECT.ride: return startRide(argument === 1)
@@ -2513,10 +2543,11 @@ function perform(effect, argument) {
     case EFFECT.useOutput:
       return settle(output.use(argument))
     case EFFECT.useSecond:
-      return settle(secondOutput.use(argument))
+      return settle(secondOutput.use(argument).then(listenFirst.keep))
     case EFFECT.secondHas: {
-      const [whole, ...marks] = pull(ui.exports, Uint32Array, (ptr, length) => ui.exports.app_second(ui.handle, ptr, length))
-      return secondOutput.hold(marks, !!whole)
+      const { marks, whole } = readSecond()
+      secondOutput.hold(marks, whole)
+      return listenFirst.keep()
     }
     case EFFECT.space:
       return argument ? enqueue(() => makeRoom(argument), 0) : settle(saveNow().then(() => tellSpace()))
@@ -3166,6 +3197,7 @@ function keepChoices() {
   // Under the name `carry`, earlier versions could store false without being asked.
   settings.set('carryLanes', !!exports.app_carry(handle, 2))
   settings.set('explain', !!exports.app_explain(handle, 2))
+  settings.set('loopStays', !!exports.app_loop_stays(handle, 2))
   settings.set('notesHeight', exports.app_notes_height(handle, -1))
   settings.set('instrumentHeight', exports.app_instrument_height(handle, -1))
   settings.set('panelKeys', !!exports.app_panel_keys(handle, 2))
@@ -3285,17 +3317,35 @@ async function importSample(name, { rate, channels }, begun = () => {}) {
   return id
 }
 
-/** Puts what a looper plays into the song. For 0 it only gets the sound ready. */
-async function keepLoop(device) {
-  const sample = await audio.readLoop(device)
+/** Does what request 354 asks: puts what a looper plays into the song, as one clip or each layer by itself, or presses it. For 0 it only gets the sound ready. */
+async function keepLoop(argument) {
+  const what = Math.floor(argument / 2 ** 32)
+  const device = argument % 2 ** 32
+  if (what > 1) return audio.pressLoop(device, what - 2)
+  const read = await (what ? audio.readLayers(device) : audio.readLoop(device))
   if (!device) return
-  if (!sample) throw Error('it is gone or changed meanwhile. Try again')
-  const id = await importSample('Loop', sample)
-  if (!ui.exports.app_loop_kept(ui.handle, device, id)) {
-    ui.exports.app_import_cancel(ui.handle, id)
-    throw Error('there is no room for it, or a recording is running')
+  if (!read) throw Error('it is gone or changed meanwhile. Try again')
+  const sounds = (what ? layersApart(read) : [read.channels]).map((channels) => ({ rate: read.rate, channels }))
+  const ids = []
+  storing++
+  try {
+    for (const [i, sample] of sounds.entries()) {
+      // The app shows each one while the others are on their way.
+      await importSample(what ? `Layer ${i + 1}` : 'Loop', sample, (id) => (ids.push(id), store.hold(id, sample)))
+    }
+    const kept = lend(ui.exports, [Uint32Array.from(ids)], (ptr, length) => ui.exports.app_loop_kept(ui.handle, device, ptr, length))
+    if (!kept) throw Error('there is no room for it, or a recording is running')
+  } catch (error) {
+    for (const id of ids.splice(0)) {
+      if (!(error instanceof WebAssembly.RuntimeError)) ui.exports.app_import_cancel(ui.handle, id)
+      store.letGo(id)
+    }
+    throw error
+  } finally {
+    await Promise.all(ids.map((id, i) => store.putSample(id, sounds[i])))
+    for (const id of ids) store.letGo(id)
+    storing--
   }
-  await store.putSample(id, sample)
   ui.wake()
 }
 
@@ -6145,6 +6195,8 @@ function enginePlan(material) {
   if (restoring) return new Float64Array()
   const plan = readPlan(forceWhole ? 0 : material)
   forceWhole = false
+  // Before the plan, so that no block of it plays without them.
+  if (plan.length) secondOutput.holdForPlan(readSecond().marks)
   return plan
 }
 
@@ -6201,6 +6253,7 @@ async function switchSong(enter, title = 'Opening the song…') {
   } finally {
     tab.song = store.song()
     sendTrackViews()
+    listenFirst.open()
     sendRecorded()
     if (store.writable()) session.open()
     restoring = false
@@ -6229,6 +6282,12 @@ function replaceSong(json = withHiddenApp(projectJson)) {
 function sendTrackViews() {
   const views = trackViews.of(store.song())
   if (views.length) lend(ui.exports, [new TextEncoder().encode(JSON.stringify(views))], (ptr, length) => ui.exports.app_use_track_views(ui.handle, ptr, length))
+}
+
+/** What this browser kept beside a song that was deleted. */
+function forgetPlaces(song) {
+  trackViews.keep(song, [])
+  listenFirst.remove(song)
 }
 
 /** Tells the app when the stored files of the open song were recorded. */
@@ -6280,7 +6339,7 @@ async function variantTracks(id, name) {
 }
 
 /** Undo ends when a version is restored, so this names the one with the song from before. */
-const wayBack = ({ time, name }) => `Restored. Undo does not reach back before this. To go back, restore ${name ? `“${name}”, ` : 'the version of '}${new Date(time).toLocaleString()} in Earlier versions.`
+const howBack = ({ time, name }) => `Restored. Undo does not reach back before this. To go back, restore ${name ? `“${name}”, ` : 'the version of '}${new Date(time).toLocaleString()} in Earlier versions.`
 
 async function restore(id, wanted) {
   const preview = await store.readVersion(id)
@@ -6293,7 +6352,7 @@ async function restore(id, wanted) {
     if (!loadInto(ui.handle, await store.project())) throw Error('Could not open the restored project.')
   })
   const left = await store.leftVersion()
-  if (left) inform(wayBack(left))
+  if (left) inform(howBack(left))
 }
 
 // Several songs. The store keeps them; the app shows the list.
@@ -6332,7 +6391,7 @@ async function catchIdea(what) {
     if (what !== 1) await emptySong()
     if (what !== 2) name = ideaName(new Date())
     else if (await store.deleteSong(old)) {
-      trackViews.keep(old, [])
+      forgetPlaces(old)
       forgetExports(old)
     }
     else show('That song is open in another tab, so it was not deleted.')
@@ -6393,7 +6452,7 @@ async function songs(effect, id, wanted) {
       if (id === store.song() && store.writable()) await saveCurrent()
       const before = new Set((await store.songs()).map((x) => x.id))
       await store.copySong(id)
-      for (const x of await store.songs()) if (!before.has(x.id)) trackViews.copy(id, x.id)
+      for (const x of await store.songs()) if (!before.has(x.id)) { trackViews.copy(id, x.id); listenFirst.copy(id, x.id) }
     }
     const inUse = 'That song is open in another tab. Close it there first.'
     if (effect === SONGS.rename) {
@@ -6402,7 +6461,7 @@ async function songs(effect, id, wanted) {
     }
     if (effect === SONGS.remove && !(await store.deleteSong(id))) throw Error(inUse)
     if (effect === SONGS.remove) {
-      trackViews.keep(id, [])
+      forgetPlaces(id)
       forgetExports(id)
     }
     // The list shows the last saved name and length.
@@ -6481,7 +6540,7 @@ async function saveSettings() {
   let done = ''
   try {
     keepChoices()
-    const values = collectSettings({ settings, storage: localStorage, controls })
+    const values = collectSettings(settingsHost())
     const left = []
     const templates = []
     const rows = await ownTemplates.rows().catch((error) => void left.push(`Your templates could not be read: ${error.message}.`))
@@ -6515,11 +6574,15 @@ async function openSettingsOf(file) {
   try {
     const { made, parts, sounds, templates, left } = await readSettings(file)
     keepChoices()
-    const rows = compare(parts, collectSettings({ settings, storage: localStorage, controls }))
+    const rows = compare(parts, collectSettings(settingsHost()))
     const keys = parts.find(({ id }) => id === 'keys')?.values.shortcuts
     if (keys) left.push(...lostKeys(ui.exports, ui.handle, keys).slice(0, 50).map((name) => `the keys of ${name.slice(0, 120)}`))
     const own = sounds && await mySounds.read(sounds).catch((error) => void left.push(`your own sounds (${error.message.replace(/\.$/, '')})`))
-    if (own?.count) rows.push({ id: 'own', name: 'Your own sounds and chains', text: `${own.count}, added to those here`, ticked: true })
+    const number = (n) => `${n} ${n === 1 ? 'sound' : 'sounds'}`
+    if (own?.count) {
+      const here = (await mySounds.list()).length
+      rows.push({ id: 'own', name: 'Your own sounds and chains', now: here ? number(here) : '', comes: `${number(own.count)}, added to those here`, ticked: true })
+    }
     const good = []
     for (const template of templates) {
       try {
@@ -6529,19 +6592,26 @@ async function openSettingsOf(file) {
         left.push(`the template “${template.name}”`)
       }
     }
-    if (good.length) rows.push({ id: 'templates', name: 'Your own templates', text: `${good.map(({ name }) => name).join(', ')}, added to those here`, ticked: true })
+    if (good.length) {
+      const names = (list) => list.map(({ name }) => name).join(', ')
+      rows.push({ id: 'templates', name: 'Your own templates', now: names(await ownTemplates.rows().catch(() => [])), comes: `${names(good)}, added to those here`, ticked: true })
+    }
     openSettingsFile({
-      name: file.name, made, rows, left,
+      title: 'Bring in settings', action: 'Bring in', working: 'Bringing it in…', coming: 'Will come', choose: true, rows, left,
+      about: `${file.name}${made ? `, saved on ${new Date(made).toLocaleDateString([], { dateStyle: 'long' })}` : ''}. Choose what to take. Nothing else changes, and you can go back.`,
       closed: () => surface.focus({ preventScroll: true }),
-      bring: (ids) => new Promise((resolve, reject) => enqueue(() => takeSettings(ids, parts, own, good).then(resolve, reject))),
+      run: (ids) => inTurn(() => takeSettings(parts.filter(({ id }) => ids.includes(id)), ids.includes('templates') ? good : [], ids.includes('own') ? own : null)),
     })
   } finally {
     status('')
   }
 }
 
-async function takeSettings(ids, parts, own, templates) {
-  const problems = bringSettings(parts.filter(({ id }) => ids.includes(id)), {
+/** Runs a job after those that wait, and resolves to what it gives. */
+const inTurn = (job) => new Promise((resolve, reject) => enqueue(() => job().then(resolve, reject)))
+
+function settingsHost() {
+  return {
     settings, storage: localStorage, controls, appearance, useLanguage, useNotes, listenForKeys,
     x: ui.exports, handle: ui.handle,
     usePluginTags: (tags) => usePluginTags(ui, tags),
@@ -6550,14 +6620,34 @@ async function takeSettings(ids, parts, own, templates) {
       settings.set(FINGERS_KEY, mode)
       livePlay.setFingers(FINGER_MODES[mode])
     },
-  })
-  if (ids.includes('templates')) problems.push(...await ownTemplates.bringAll(templates))
-  if (ids.includes('own')) {
-    const added = await own.add()
-    if (added < 0) problems.push('Your own sounds could not be added. You may have too many already.')
   }
+}
+
+async function takeSettings(parts, templates, own) {
+  keepChoices()
+  const problems = await wayBack.bring(parts, templates, own)
   ui.wake()
-  return ['Done.', ...problems].join(' ')
+  return ['Done.', ...problems, 'To undo this, choose Go back to how it was… in Preferences, Files.'].join(' ')
+}
+
+/** Shows what going back to the settings from before a file would change. */
+async function openWayBack() {
+  keepChoices()
+  const last = await wayBack.look()
+  if (!last) {
+    await wayBack.tell()
+    return inform('There are no settings to go back to any more.')
+  }
+  openSettingsFile({
+    title: 'Go back to how it was', action: 'Go back', working: 'Going back…', coming: 'Comes back', choose: false, rows: last.rows, left: last.left,
+    about: `Your settings from ${timeOf(last.made)}, right before you brought in a file. What you have changed in these parts since is replaced. Your own new sounds, templates, grooves and names of keys stay.`,
+    closed: () => surface.focus({ preventScroll: true }),
+    run: () => inTurn(async () => {
+      const said = await wayBack.back(last.id)
+      ui.wake()
+      return said
+    }),
+  })
 }
 
 // Backups of all songs.
@@ -6770,6 +6860,7 @@ async function bringBack({ songs, templates, sounds, settings: values }, progres
           if (!(await store.deleteSong(replace))) problems.push(`The old “${song.name}” is open in another tab, so it is still there.`)
           else {
             forgetExports(replace)
+            forgetPlaces(replace)
             if (replace === back) back = store.song()
           }
         }

@@ -5,7 +5,7 @@ namespace catalog
 pub const LOOP_PEDAL: u32 = 0
 /// Stops the loop and keeps it.
 pub const LOOP_STOP: u32 = 1
-/// Takes the last layer away, or brings it back.
+/// Takes the last layer away, and with the next press the one before.
 pub const LOOP_UNDO: u32 = 2
 /// Forgets the loop.
 pub const LOOP_CLEAR: u32 = 3
