@@ -172,7 +172,7 @@ pub fn Model.explanation(m: Model, topic: Topic) -> Option<str> {
 
 priv fn clip_field_text(field: ClipField) -> str {
     match field {
-        .Start => "Where the clip begins in the song, as bar, beat and sixteenth. A later number moves the whole clip to the right."
+        .Start => "Where the clip begins in the song, as bar, beat and sixteenth. A later number moves the whole clip to the right. You can also type a time such as 2:14.5, or 00:02:14:12 with frames."
         .End => "Where the clip stops. Earlier hides the rest of the sound without losing it; later shows it again."
         .Length => "How long the clip plays, in bars, beats and sixteenths. Whole bars such as 4.0.0 are easy to repeat."
         .Gain => "How loud this clip is, before the effects of its track. Use it to make takes equally loud; start at 0 dB."

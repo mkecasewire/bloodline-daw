@@ -132,6 +132,8 @@ pub fn Session.load(mut s: Session, json: [u8]) fails { LoadError } {
     for x in samples { next = std.num.max(next, x.id + 1) }
     for x in lists { next = std.num.max(next, x.id + 1) }
     for x in stretches { next = std.num.max(next, x.id + 1) }
+    // A list still names a silent recording that is gone. No new one may be taken for it.
+    for x in f.project.imports { for y in x.lost { next = std.num.max(next, y.sample + 1) } }
     let project = Project { others: [], ..f.project.clone() }
     fit_crossfades(samples, mut project)
     loosen(mut project)
