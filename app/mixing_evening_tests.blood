@@ -7,7 +7,22 @@ test "mix evening enabling a loop after its end seeks back while playing" {
     r.m.place(90.0, true)
     let _ = on(mut r.m, .ToggleLoop, ui.Cmds.new())
     assert r.m.song.loops() && r.m.clock.playing
-    assert r.m.effects.contains((3, session.beats_to_seconds(2.0, r.m.bpm())))
+    assert r.m.effects.contains((SEEK, session.beats_to_seconds(2.0, r.m.bpm())))
+
+    // A seek would stop the cell even after G has hidden the launcher.
+    let live = performer()
+    let _ = live.m.song.set_loop(2.0, 6.0)
+    let _ = live.m.song.set_loop_on(false)
+    let track = track_id(live, 0)
+    let clip = cell_id(live, 0, 0)
+    assert live.m.set_playing([track.to_f64(), clip.to_f64(), 0.5, 0.0, 0.0, 0.0])
+    live.key(0, G_KEY)
+    live.m.place(90.0, true)
+    assert !live.m.launch.open && live.m.launched() && live.m.playhead() > live.m.song.project().loop_end
+    live.m.effects.clear()
+    let _ = on(mut live.m, .ToggleLoop, ui.Cmds.new())
+    assert live.m.song.loops() && live.m.clock.playing
+    assert !live.m.effects.view_of().any({ e => e.0 == SEEK })
 }
 
 test "mix evening right click on Main opens the volume menu" {

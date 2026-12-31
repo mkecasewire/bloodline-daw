@@ -984,7 +984,7 @@ priv fn toggle_song_loop(mut m: Model) {
 }
 
 priv fn return_to_loop(mut m: Model, beat: f64) {
-    if !m.clock.playing || !m.song.loops() || (m.launch.open && m.launched()) { return }
+    if !m.clock.playing || !m.song.loops() || m.launched() { return }
     if beat < m.song.project().loop_end { return }
     let at = session.beats_to_seconds(m.song.project().loop_start, m.bpm())
     m.end_capture()
