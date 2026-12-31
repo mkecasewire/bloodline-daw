@@ -208,8 +208,8 @@ Check the status line for anything left out.
 
 ## Import sheet music
 
-MuseScore, Sibelius, Finale and Dorico save MusicXML. Choose **Import › Import sheet music…**, or drop a `.musicxml`,
-`.mxl` or `.xml` file on the arrangement. A preview shows the parts, the bars and the tempo, and what is left out. Then
+Scores of MuseScore 3 and 4 open as they are. Sibelius, Finale and Dorico save MusicXML. Choose **Import › Import sheet
+music…**, or drop a `.mscz`, `.mscx`, `.musicxml`, `.mxl` or `.xml` file on the arrangement. A preview shows the parts, the bars and the tempo, and what is left out. Then
 click **Import**, or **Cancel** to leave the song as it is.
 
 - Each part gets its own track, with its name and the instrument of ours that suits it. Drum parts play the drum machine.
@@ -224,6 +224,9 @@ click **Import**, or **Cancel** to leave the song as it is.
 - A pickup bar takes the end of the first bar, so that the bars after it are where the song has its bar lines.
 - A song without clips takes over the tempo, the time signature and the key. Rehearsal marks become named parts of the song, and
   lyrics go to the notes beside the song.
+
+Scores of MuseScore 1 and 2 must first be saved again in a newer MuseScore. A change of instrument within a part, and a sign that
+repeats several bars at once, stay out, and so do notes that are set not to play.
 
 Tremolos, slides, cue notes, a fermata over a bar line and written words such as "rit." are not played. The preview and the
 status line count them. A file can be up to 32 MB, and 20,000 bars with its repeats.

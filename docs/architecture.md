@@ -477,6 +477,10 @@ Its count begins with the song and, for a hand, again after each jump. What it h
 chord or `Effect.let_go`, which `Engine.stop` calls also while nothing plays. In a plan, held notes end with the last clip of the track
 or with the cell, so that what a track plays, and its frozen sound, depend on that track alone.
 
+Hold (215, `notefx/hold.blood`) keeps notes by the same rules, but takes keys one by one. A held note also ends when its key or the choice
+of `HOLD_WAY` no longer fits the settings, at the exact beat when a lane changes them (`Effect.hold_ends`). The bass note sounds as long as
+a key does with which it started, so no key that goes up can leave it behind.
+
 Human touch (210, `notefx/human.blood`) spreads chords and makes small differences. Notes that start on one frame are a chord, and so are
 keys within 30 ms of its first. When the next chord begins, notes that still wait start at once. What chance decides comes from
 the seed, the beat and the key, so it is the same each time; while the song stands still the notes are counted instead.
@@ -497,6 +501,11 @@ Follow the chords (213, `notefx/follow_chords.blood`) gets the key and the chord
 number `notefx.SONG_HARMONY`. Its points hold a `Harmony` each, which lasts until the next. They reach a hand with the other words of
 `app_note_effects`, and a plan through `through_effects`. A cell has no place in the song, so it gets the key only. A change of the chords or
 the key makes a new plan where a track has this effect, and has such a track that is frozen play live again (`key_mark`).
+
+Canon (214, `notefx/canon.blood`) starts up to three voices for each key, which lag behind it as the repeats of an echo do. Where each goes is
+settled when the key goes down, from the key of the song and, for `CANON_FIT`, the chord at the time the voice will play. It gets both as
+Follow the chords does (`catalog.hears_song`). A line begins with the first key and after two beats without any; the mirror and the half
+tempo count from there. `Engine.stop` ends the voices also while nothing plays, through `Effect.let_go`.
 
 ## Crossfades in `session`
 
