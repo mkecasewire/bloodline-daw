@@ -1,0 +1,66 @@
+namespace multisample
+
+test "Decent Sampler and SFZ choose the same layers, turns, loops and release" {
+    let xml = "<?xml version='1.0'?>
+<DecentSampler>
+  <groups attack='0.1' release='0.4'>
+    <group loNote='53' hiNote='71' rootNote='60' loVel='12' seqMode='round_robin' loopEnabled='true' loopStart='100' loopEnd='600' loopCrossfade='20'>
+      <sample path='Waves/a.wav' seqPosition='1'/>
+      <sample path='Waves/b.wav' seqPosition='2'/>
+    </group>
+    <group trigger='release'><sample path='end &amp; stop.wav' loNote='60' hiNote='60' rootNote='60'/></group>
+  </groups>
+  <ui><labeled-knob label='Tone' value='2000'/><labeled-knob label='Flutter'/><labeled-knob label='Flutter'/></ui>
+  <effects><effect type='reverb' mix='0.2'/></effects>
+</DecentSampler>"
+    let .Ok(d) = read_decent("Keys", xml) else { assert false; return }
+    let other = sfz("<global> ampeg_attack=0.1 ampeg_release=0.4
+<group> lokey=53 hikey=71 pitch_keycenter=60 lovel=12 seq_length=2 loop_mode=loop_continuous loop_start=100 loop_end=599
+<region> sample=Waves/a.wav seq_position=1
+<region> sample=Waves/b.wav seq_position=2
+<group> trigger=release
+<region> key=60 sample=end & stop.wav")
+    assert d.instrument.zones.len() == 3 && other.instrument.zones.len() == 3
+    assert path(d, 2) == "Keys/end & stop.wav"
+    assert d.decent.blends.lookup(0) == .Some([100u64, 600, 20].to_vec())
+    assert d.decent.reverb == .Some(0.2) && d.instrument.choices.sliders[0].name == "Tone"
+    assert d.left_out.len() == 1 && uses(d, "Flutter") == 2
+    for i in 0..3u64 {
+        let x = d.instrument.zones[i]
+        let y = other.instrument.zones[i]
+        assert x.amp == y.amp && x.loop_kind == y.loop_kind && x.loop_start == y.loop_start && x.loop_end == y.loop_end
+    }
+    for key in [52u8, 53, 60, 71, 72] { for vel in [11u8, 12, 127] { for turn in 0..4u64 { for release in [true, false] {
+        let m = Moment { release }
+        let a = choose_now(d.instrument, key, vel, turn, 0.5, m)
+        let b = choose_now(other.instrument, key, vel, turn, 0.5, m)
+        assert a.count == b.count && a.hits == b.hits
+    } } } }
+}
+
+test "Decent Sampler refuses damaged presets" {
+    for bad in ["", "<DecentSampler></x>", "<DecentSampler>", "<DecentSampler><groups a='"] {
+        assert read_decent("", bad) is .Err(_)
+    }
+    for bad in ["path='a.wav' hiNote='128'", "path='a.wav' tuning='bad'", "path='a.wav' loopEnabled='true' loopEnd='7' loopStart='9'", "path='../a.wav'", "path='a.wav' path='b.wav'"] {
+        assert read_decent("", "<DecentSampler><groups><group><sample $bad/></group></groups></DecentSampler>") is .Err(_)
+    }
+}
+
+test "Decent Sampler pan is a percentage and loop markers can come from the WAV" {
+    let text = "<DecentSampler><groups ampEnvAttack='0.2'><group pan='50'>
+        <sample path='keys.wav' loopEnabled='true'/>
+        <sample path='light.wav' pan='1' loopEnabled='true' loopStart='100' loopCrossfade='8'/>
+        <sample path='bad.wav' hiVel='300'/>
+        <sample path='left.wav' pan='-100' trigger='legato'/>
+    </group></groups></DecentSampler>"
+    let .Ok(d) = read_decent("", text) else { assert false; return }
+    let z = d.instrument.zones
+    assert z.len() == 3 && d.instrument.recordings.len() == 3
+    assert z[0].pan == 0.5 && z[1].pan == 0.01 && z[2].pan == -1.0 && z[0].amp.attack == 0.2
+    assert z[0].loop_kind == .Always && z[0].loop_start.is_none() && z[0].loop_end.is_none()
+    assert zone_words(z[0], 1000.0, .Some((0.2, 0.7)))[10..13] == [2.0, 0.2, 0.7]
+    assert zone_words(z[0], 1000.0, .None)[10..13] == [2.0, 0.0, 0.0]
+    assert zone_words(z[1], 1000.0, .Some((0.2, 0.7)))[10..13] == [2.0, 0.1, 0.7]
+    assert uses(d, "bad.wav") == 1 && uses(d, "trigger=legato") == 1 && uses(d, "loopCrossfade") == 1
+}

@@ -10,7 +10,7 @@ pub fn Model.idea_follows(m: Model) -> bool { m.ideas.follow && !chords_under(m,
 
 /// How long the idea is, in quarter notes.
 pub fn idea_beats(x: Ideas) -> f64 {
-    let .Some(style) = patterns.style(x.style) else { return 0.0 }
+    let .Some(style) = patterns.idea_style(x.style) else { return 0.0 }
     x.bars.to_f64() * style.numerator.to_f64() * 4.0 / style.denominator.to_f64()
 }
 
@@ -19,21 +19,18 @@ priv fn chords_under(m: Model, from: f64, beats: f64) -> Vec<session.SongChord> 
     [session.SongChord { beat: c.beat - from, ..c } for c in m.song.chords() if c.end() > from + BARELY && c.beat < from + beats - BARELY]
 }
 
-/// The notes of one part of the idea as the song gets them: 0 drums, 1 chords, 2 bass and 3 melody.
+/// The notes of one part of the idea as the song gets them, in panel order.
 pub fn Model.idea_notes(m: Model, part: u64) -> Option<Vec<notes.Note>> {
     let x = m.ideas
     let modes: [patterns.Mode; 4] = [.Major, .Minor, .Dorian, .Mixolydian]
-    let (density, complexity) = BUSY[x.feel.to_u64()]
+    let (density, complexity) = idea_feel(x)
     let settings = patterns.Settings { style: x.style, mode: modes[x.mode.to_u64()], tonic: x.tonic.to_i32(), bars: x.bars, density, complexity }
-    let .Some(p) = patterns.generate(settings, x.seed.to_u64()) else { return .None }
-    let kinds: [patterns.Part; 4] = [.Drums, .Chords, .Bass, .Melody]
-    // 0 is the first version, as in `lab_part`.
-    if x.seeds[part] != 0 { p = p.another(kinds[part], x.seeds[part].to_u64()) }
-    let list = match kinds[part] { .Drums => p.drums.view_of(), .Chords => p.chords.view_of(), .Bass => p.bass.view_of(), .Melody => p.melody.view_of() }
+    if part >= PARTS.len() { return .None }
+    let .Some(list) = patterns.idea_line(settings, x.seed.to_u64(), x.seeds[part].to_u64(), part, x.touches[part].to_u64()) else { return .None }
     let made = [notes.Note { start: n.start, length: n.length, pitch: n.pitch, velocity: n.velocity } for n in list]
     if part == 0 || !m.idea_follows() { return .Some(made) }
     let chords = chords_under(m, m.marker, idea_beats(x))
-    .Some(match part { 1 => chords_over(made, chords), 2 => bass_over(made, chords), _ => melody_over(made, chords, m.song.chord_key()) })
+    .Some(match part { 1 | 6 => chords_over(made, chords), 2 => bass_over(made, chords), _ => melody_over(made, chords, m.song.chord_key()) })
 }
 
 // The stretches of a note with one chord or none. A new one begins with each chord.

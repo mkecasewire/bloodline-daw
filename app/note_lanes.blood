@@ -155,10 +155,9 @@ pub fn Roll.lane_field(r: Roll) -> NoteField { match r.lane { .Chance => .Chance
 priv fn column_level(y: f64) -> f64 { (VELOCITY_H - y) / COLUMN_H }
 
 // Sets the columns between two places to the line from one to the other: of the selected notes if there
-// are several, or of all. A single one is often only the note drawn last.
-priv fn draw_columns(mut r: Roll, picked: [bool], a: (f64, f64), b: (f64, f64)) {
+// are several, or with `all` of all. A single one is often only the note drawn last.
+priv fn draw_columns(mut r: Roll, picked: [bool], all: bool, a: (f64, f64), b: (f64, f64)) {
     let (low, high) = if a.0 <= b.0 { (a, b) } else { (b, a) }
-    let all = [x for x in picked if x].len() < 2
     for i in 0..r.list.len() {
         // The middle of its column.
         let x = r.x_of(r.list[i].start + r.origin) + 3.0
@@ -248,7 +247,7 @@ pub fn Model.on_note_lane(mut m: Model, move msg: LaneMsg, move cmds: ui.Cmds<Ms
     let (out, wheels) = on_curve(mut n.roll, move msg, move cmds)
     m.autos.kept = std.mem.replace(mut n.roll.curve.kept, .None)
     // A value typed for the notes ends with the press.
-    if n.roll.take() is .Some(xs) { let _ = m.song.set_clip_notes(n.clip, xs) }
+    m.keep_notes(mut n)
     if wheels.is_some() { m.join_step() }
     if wheels is .Some(w) && !m.song.set_clip_wheels(n.clip, w) {
         n.roll.notice = "A project holds up to ${session.MAX_TURNS} points of bends, modulation and pressure."

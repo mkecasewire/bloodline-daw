@@ -178,3 +178,30 @@ test('the sound of plugins on the main track is checked as the mix and belongs t
   const clipping = JSON.parse(new TextDecoder().decode(bytes)).filter((r) => r.title === 'Clipping')
   assert.deepEqual(clipping.map(({ id, at }) => [id, at]), [[0, 1]])
 })
+
+test('clash remedies lower the measured overlap on two equal sustained tones', async () => {
+  async function measure(hz, kind = 0, params = [], pan = 0, octave = false) {
+    const device = kind ? [3, 1, kind === 2 ? 3 : 0, kind, params.length, 0] : []
+    const plan = Float64Array.from([
+      2, 120, 4, 0, 0, 0, 8, 1, 2, kind ? 1 : 0, params.length, 0, 0, 1, 1, 2, 0, 0, 0, 0,
+      1, 1, -pan, 1, 0, 2, 2, 1, pan, 1, 0, 2, ...device, ...params,
+      0, 5, 0, 0, 2, 1, 0, 0, 1, 1, 6, 0, 0, 2, 1, 0, 0, 1, 0, 0,
+    ])
+    const sample = (id) => ({
+      rate, channels: [Float32Array.from({ length: rate * 2 }, (_, i) =>
+        0.25 * Math.sin(2 * Math.PI * hz * (octave && id === 6 ? 2 : 1) * i / rate))],
+    })
+    let rows
+    await checkMix({ plan, wasm, analyser, rate, sample, progress() {}, onClashes: (s) => { rows = JSON.parse(s) } })
+    return rows[0]?.score ?? 0
+  }
+  const low = await measure(80), mid = await measure(800)
+  const duck = await measure(80, 2, [-30, 4, 5, 150, 6, 0, 100, 20, 20000, 0])
+  const dyn = await measure(800, 16, [80, 160, 320, 640, 1280, 2560].flatMap((f, i) =>
+    [i ? 0 : 1, 1, i ? f : 800, -6, 1.4, -36, 4, 10, 150]))
+  const cut = await measure(800, 1, [80, 800, 2000, 8000].flatMap((f, i) => [i === 1 ? 1 : 0, 1, f, i === 1 ? -3.5 : 0, 1.4]))
+  const pan = await measure(80, 0, [], 0.35)
+  const octave = await measure(800, 0, [], 0, true)
+  console.log({ low, duck, pan, mid, dyn, cut, octave })
+  assert.ok(duck < low && pan < low && dyn < mid && cut < mid && octave < mid)
+})
