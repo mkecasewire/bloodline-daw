@@ -26,6 +26,8 @@ priv struct Motion {
     count: u64
     /// Its place in `Plan.followers`, or `NO_UNIT`.
     follower: u64 = NO_UNIT
+    /// Where the hands are, for a shape that `catalog.is_played`.
+    played: f64 = 0.0
 }
 
 /// The level of a track for the motions that follow it. Like a key it never counts the fader, mute and solo.
@@ -144,7 +146,7 @@ priv fn read_controls(mut p: Plan, late: [u64], done: [u64], now: Moment) {
         }
         let (beat, bpm) = place
         let glide = SLOPE_S * bpm / 60.0
-        let by = m.depth * if m.follower != NO_UNIT { catalog.loudness(p.followers[m.follower].level) }
+        let by = m.depth * if m.follower != NO_UNIT { catalog.loudness(p.followers[m.follower].level) } else if catalog.is_played(m.shape) { m.played }
             else { catalog.swing(m.shape, m.beats, m.seed, steps, beat, if m.what == 1 { 0.0 } else { glide }) }
         if m.what == 1 {
             let place = p.devices[i].first + m.param
@@ -159,6 +161,16 @@ priv fn read_controls(mut p: Plan, late: [u64], done: [u64], now: Moment) {
             else { t.pan_now = m.slider.moved(t.pan_now.to_f64(), by).to_f32() }
             p.tracks[i] = with_levels(t)
         }
+    }
+}
+
+/// Takes the places of the hands from the instrument on the track of each control. Without one they rest.
+priv fn read_hands(mut m: Mix, players: [Player]) {
+    for x in mut m.plan.motions {
+        if !catalog.is_played(x.shape) { continue }
+        let track = if x.what == 1 { m.plan.devices[x.index].owner } else if x.what == 2 { m.plan.sends[x.index].from } else { x.index }
+        let slot = if track < m.players.len() { m.players[track] } else { NO_UNIT }
+        x.played = if slot == NO_UNIT { 0.0 } else { players[slot].instrument.played(x.shape, x.seed) }
     }
 }
 
@@ -183,6 +195,7 @@ priv fn move_levels(mut all: [Follower], seconds: f64) {
 fn Engine.forget_levels(mut e: Engine) {
     e.listened = 0
     for f in mut e.current.plan.followers { f.level = 0.0; f.peak = 0.0 }
+    for p in mut e.players { if p.live_keys == 0 { p.instrument.forget_note() } }
 }
 
 /// Lets the levels go on in a plan that has just begun, and keeps the followed tracks running.

@@ -1,12 +1,27 @@
-/// The Ideas panel keeps the original style numbers and adds a second bank.
+/// The Ideas panel keeps the original style numbers and adds a second bank, and the beats of `meter_beats.blood` after it.
 namespace patterns
 
 /// Number of styles in the Ideas panel.
-pub const IDEA_STYLES: u32 = STYLE_COUNT + 13
+pub const IDEA_STYLES: u32 = BEATS_FROM + METER_BEAT_COUNT
+/// The first of the written beats in 5/4, 6/8, 7/8 and 12/8.
+const BEATS_FROM: u32 = STYLE_COUNT + 13
+
+/// All styles in the order of a list: first those in this time signature, then others whose bars are as long, then the rest.
+pub fn idea_styles_for(top: u32, bottom: u32) -> Vec<u32> {
+    let (first, long, rest): (Vec<u32>, Vec<u32>, Vec<u32>) = ([], [], [])
+    for i in 0..IDEA_STYLES {
+        let .Some(g) = idea_style(i) else { continue }
+        if g.numerator == top && g.denominator == bottom { first.push(i) } else if g.numerator * bottom == top * g.denominator { long.push(i) } else { rest.push(i) }
+    }
+    for i in long { first.push(i) }
+    for i in rest { first.push(i) }
+    first
+}
 
 /// The two banks share the drum alphabet and swing in ticks.
 pub fn idea_style(index: u32) -> Option<Style> {
     if index < STYLE_COUNT { return style(index) }
+    if index >= BEATS_FROM { return meter_style(index - BEATS_FROM) }
     match index - STYLE_COUNT {
         // A short Brazilian samba pulse leans on the second beat.
         0 => .Some(groove("Samba pulse", 2, 4, 3, "X--xX--o", "-oX--x-o", "XoxoXoox"))

@@ -4,9 +4,7 @@ namespace app
 /// Import progress has its own line until the host clears it, even if the user edits the song.
 pub fn Model.host_notice(mut m: Model, text: str) {
     if text.starts_with("\u{1f}") {
-        let was = !m.import_progress.is_empty()
         m.import_progress = text[1..].clone()
-        m.watch_import(was, !m.import_progress.is_empty())
     } else {
         m.notice = text.clone()
     }

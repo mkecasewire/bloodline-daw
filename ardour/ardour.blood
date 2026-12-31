@@ -1,0 +1,182 @@
+/// Reads Ardour sessions of the versions 3 to 9 as the set of tracks that a REAPER project gives, so that both become a song in the
+/// same way. The host finds the recordings.
+///
+/// Written from what session files look like, not from Ardour's code, which is under the GPL.
+namespace ardour
+
+priv const MAX_ROUTES: u64 = 256
+priv const MAX_REGIONS: u64 = 10000
+priv const MAX_SOURCES: u64 = 50000
+priv const MAX_MARKERS: u64 = 10000
+priv const MAX_CHAIN: u64 = 100
+priv const MAX_NOTES: u64 = 500000
+// Notes that all MIDI regions together look at, counted again for each region of one file.
+priv const MAX_LOOKS: u64 = 5000000
+priv const MAX_SECONDS: f64 = 1000000.0
+priv const MAX_LEFT_OUT: u64 = 200
+// Shorter fades between layers are only there against clicks.
+priv const MIN_LAYER_FADE_S: f64 = 0.01
+priv const MIN_PIECE_S: f64 = 0.005
+
+/// Why the session could not be read, without a full stop.
+@derive(Eq, Show)
+pub struct Refused { pub reason: str }
+
+/// A session. `rights` has for each file of the set the one with its right channel, or nothing if the file holds all of it.
+pub struct Session { pub set: reaper.Set, pub rights: Vec<str> }
+
+/// The MIDI files of the session, one after another in `bytes`, with the path and the length of each.
+@derive(Copy)
+pub struct MidiFiles { pub paths: [str], pub sizes: [u64], pub bytes: [u8] }
+
+priv fn refuse(reason: str) -> Refused { Refused { reason: reason.clone() } }
+
+// A recording or a MIDI file that regions play from.
+struct Source { id: str, name: str, channel: f64, gain: f64, midi: bool, nested: bool }
+
+// A track, bus or master, with its place in the session.
+struct Route {
+    node: u32
+    name: str
+    order: f64
+    playlist: str
+    midi: bool
+    main: bool = true
+    // The buses that it goes to, and the one that it is part of.
+    outs: Vec<u64> = []
+    parent: Option<u64> = .None
+}
+
+// An audio region in seconds.
+struct Region { name: str, layer: f64, start: f64, end: f64, offset: f64, node: u32, fade_in: f64 = 0.0, fade_out: f64 = 0.0 }
+
+struct Reader {
+    out: Session
+    time: Timing
+    sources: Vec<Source> = []
+    known: Map<str, u64>
+    // The score of each MIDI source that was read, by its place.
+    scores: Map<u64, Option<u64>>
+    playlists: Map<str, u32>
+    clips: u64 = 0
+    notes: u64 = 0
+    looks: u64 = 0
+    muted: u64 = 0
+    clear: u64 = 0
+    lines: u64 = 0
+    wide: u64 = 0
+    nested: u64 = 0
+    flipped: bool = false
+    unread: Vec<str> = []
+}
+
+priv fn omit(mut set: reaper.Set, text: str) { if set.left_out.len() < MAX_LEFT_OUT && !set.left_out.contains(text) { set.left_out.push(text.clone()) } }
+
+// A text that is too long counts as none.
+priv fn text_at(d: dawproject.Doc, n: u32, name: str) -> str {
+    let long = ""
+    d.attr(n, name) catch { dawproject.Refused { .. } => long }
+}
+
+priv fn parsed(text: str) -> Option<f64> {
+    if text.is_empty() || text.len() > 40 { return .None }
+    let x = std.num.parse_f64(text.trim()) catch { std.Malformed => return .None }
+    if x.is_finite() && x.abs() <= 1.0e18 { .Some(x) } else { .None }
+}
+
+priv fn number(d: dawproject.Doc, n: u32, name: str, other: f64) -> f64 { parsed(text_at(d, n, name)) ?? other }
+
+// Older versions write yes, newer ones 1.
+priv fn is_on(text: str) -> bool { text == "yes" || text == "true" || text == "1" || text.starts_with("1.") }
+
+// The value of a control right under an element.
+priv fn control(d: dawproject.Doc, n: u32, name: str) -> Option<f64> {
+    let c = d.first(n)
+    while c != 0 {
+        if d.is(c, "Controllable") && text_at(d, c, "name") == name { return parsed(text_at(d, c, "value")) }
+        c = d.next(c)
+    }
+    .None
+}
+
+/// Reads the text of an `.ardour` file.
+pub fn read(data: [u8], midi_files: MidiFiles) -> Session fails { Refused } {
+    let doc = dawproject.parse_xml(data) catch { dawproject.Refused { .. } => fail refuse("Its session file is damaged, or is not from Ardour") }
+    let root = doc.first(0)
+    if !doc.is(root, "Session") || doc.child(root, "Routes") == 0 { fail refuse("It is not an Ardour session") }
+    // 3.0 is written "3.0.0" or 3001, and 2 is "2.0.0".
+    let version = text_at(doc, root, "version")
+    if version.starts_with("0.") || version.starts_with("1.") || version.starts_with("2.") { fail refuse("It is of Ardour 2 or older. Save it with a newer Ardour first") }
+    let rate = number(doc, root, "sample-rate", 48000.0)
+    if !(rate >= 1000.0 && rate <= 1000000.0) { fail refuse("The sample rate of the session is damaged") }
+    let set = reaper.Set {}
+    let time = read_tempo(doc, doc.child(root, "TempoMap"), rate, mut set)?
+    let r = Reader {
+        out: Session { set, rights: [] }, time, known: Map.new<str, u64>(), scores: Map.new<u64, Option<u64>>(), playlists: Map.new<str, u32>()
+    }
+    r.read_sources(doc, root)?
+    let lists = doc.first(doc.child(root, "Playlists"))
+    while lists != 0 { if doc.is(lists, "Playlist") { r.playlists.insert(text_at(doc, lists, "id"), lists); r.playlists.insert(text_at(doc, lists, "name"), lists) }; lists = doc.next(lists) }
+    r.read_places(doc, doc.child(root, "Locations"))?
+    r.read_routes(doc, doc.child(root, "Routes"), midi_files)?
+    let faders = doc.child(root, "VCAManager")
+    if faders != 0 && doc.first(faders) != 0 { omit(mut r.out.set, "VCA faders. The tracks keep the levels of their own faders.") }
+    r.tell()
+    move r.out
+}
+
+fn Reader.read_sources(mut r: Reader, d: dawproject.Doc, root: u32) fails { Refused } {
+    let n = d.first(d.child(root, "Sources"))
+    while n != 0 {
+        if d.is(n, "Source") {
+            if r.sources.len() >= MAX_SOURCES { fail refuse("It has more recordings than Bloodline can take") }
+            let id = text_at(d, n, "id")
+            let k = r.sources.len()
+            r.known.insert(id.clone(), k)
+            r.sources.push(Source {
+                id, name: text_at(d, n, "name"), channel: number(d, n, "channel", 0.0), gain: number(d, n, "gain", 1.0)
+                midi: text_at(d, n, "type") == "midi", nested: !text_at(d, n, "playlist").is_empty()
+            })
+        }
+        n = d.next(n)
+    }
+}
+
+fn Reader.read_places(mut r: Reader, d: dawproject.Doc, list: u32) fails { Refused } {
+    let n = d.first(list)
+    let count: u32 = 0
+    while n != 0 {
+        let flags = text_at(d, n, "flags")
+        let kinds = [x.clone() for x in flags.split(",")]
+        let has = [kinds.view_of().any({ k => k.trim() == word }) for word in ["IsMark", "IsAutoLoop", "IsHidden", "IsSessionRange", "IsAutoPunch"]]
+        if d.is(n, "Location") && !has[3] && !has[4] {
+            let (from, to) = (r.time.beat_of(text_at(d, n, "start")), r.time.beat_of(text_at(d, n, "end")))
+            if has[1] {
+                if to > from { r.out.set.loop_start = from; r.out.set.loop_end = to }
+            } else if !has[2] {
+                if r.out.set.markers.len() + 2 > MAX_MARKERS { fail refuse("It has more than $MAX_MARKERS markers") }
+                count += 1
+                let name = text_at(d, n, "name")
+                let range = !has[0] && to > from
+                r.out.set.markers.push(reaper.Marker { id: count, start: from, name: name.clone(), flags: if range { 1 } else { 0 } })
+                if range { r.out.set.markers.push(reaper.Marker { id: count, start: to, name: "", flags: 1 }) }
+            }
+        }
+        n = d.next(n)
+    }
+    r.out.set.markers.sort_by { a, b => if a.start < b.start { .Less } else if a.start > b.start { .Greater } else { .Equal } }
+}
+
+fn Reader.tell(mut r: Reader) {
+    let told: Vec<str> = []
+    if r.muted > 0 { told.push("${counted(r.muted, "muted region")}.") }
+    if r.clear > 0 { told.push("What lies under ${counted(r.clear, "region")} that let lower layers through. Only the top one is heard.") }
+    if r.lines > 0 { told.push("The level lines of ${counted(r.lines, "region")}.") }
+    if r.wide > 0 { told.push("The channels after the first two of ${counted(r.wide, "region")}.") }
+    if r.nested > 0 { told.push("${counted(r.nested, "combined region")}. Uncombine them in Ardour first.") }
+    if r.flipped { told.push("Inverted polarity.") }
+    for name in r.unread { told.push("The notes in $name: missing or damaged. Drop the whole folder.") }
+    for text in told { omit(mut r.out.set, text) }
+}
+
+priv fn counted(n: u64, what: str) -> str { "$n $what${if n == 1 { "" } else { "s" }}" }

@@ -183,7 +183,7 @@ priv fn fm_tick(mut f: Fm, notes: Notes, mut values: Values) {
     f.sub.aim(values.now(catalog.FM_SUB).to_f32(), TICK.to_f32(), false)
     for k in 0..f.tones.len() {
         if !notes.slots[k].used { continue }
-        values.enter(FM, notes.slots[k].pitch, notes.ages[k])
+        values.enter(FM, notes.slots[k].pitch, notes.slots[k].hit, notes.ages[k])
         let t = f.tones[k]
         let own = if alone { FM_MOVERS.read(values, TICK.to_f64() / f.rate) } else { course }
         t.motion.step(own, f.bend, notes.slots[k].held)

@@ -1,0 +1,7 @@
+/// Finds where the parts of a finished recording begin and which of them sound alike. Builds `sections.wasm`.
+Package {
+    name: "sections"
+    caps: [.Fs]
+    deps: [Dep { name: "audio", source: .Blood, caps: [.Fs] }, Dep { name: "beats", caps: [.Fs] }, Dep { name: "harmony", caps: [.Fs] }]
+    ffi: Ffi { symbols: ["sections_*"] }
+}

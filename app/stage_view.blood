@@ -58,9 +58,11 @@ pub fn Model.on_stage(mut m: Model, msg: StageMsg) {
 priv fn Model.stage_beat(m: Model) -> f64 { std.f64.clamp(if m.clock.playing { m.playhead() } else { m.marker }, 0.0, session.MAX_BEATS) }
 
 /// What the view says at the present place of the song.
-pub fn Model.stage_now(m: Model) -> StageNow {
+pub fn Model.stage_now(m: Model) -> StageNow { m.stage_at(m.stage_beat(), m.song.project().loop_on) }
+
+/// What it says at a beat. A set list plays past the end of a loop, so `looped` is false there.
+fn Model.stage_at(m: Model, at: f64, looped: bool) -> StageNow {
     let p = m.song.project()
-    let at = m.stage_beat()
     let part = if p.markers.is_empty() { "" } else { "Start" }
     let (next, to) = ("", p.length())
     for x in p.markers {
@@ -69,7 +71,7 @@ pub fn Model.stage_now(m: Model) -> StageNow {
     }
     // A loop goes back to its beginning before the next part comes.
     let (from, end) = m.song.goes_round()
-    let round = p.loop_on && at < end && end > from
+    let round = looped && at < end && end > from
     if round && end <= to {
         to = end
         next = "Start"
@@ -90,14 +92,20 @@ pub fn Model.stage_now(m: Model) -> StageNow {
 pub fn Model.stage_count(m: Model) -> (u64, u64, bool) {
     let at = m.stage_beat()
     let sign = m.bars().change(at)
-    let into = std.f64.max(0.0, at - m.bars().beat_of(std.f64.floor(m.bars().bars(at) + 0.000001)))
-    let counts = into / sign.note() + 0.000001
-    let many = sign.beats.to_u64()
-    let count = std.num.min(counts.to_u64(), many - 1)
+    let (counts, count, many) = m.stage_place(at)
     // A fast song flashes only where a bar begins, or not at all.
     let rate = m.bpm().at(at) / 60.0 / sign.note()
     let safe = rate <= STAGE_FLASHES || count == 0 && rate / many.to_f64() <= STAGE_FLASHES
     (count, many, m.clock.playing && m.stage.flash && !m.prefs.calm && safe && counts - std.f64.floor(counts) < 0.35)
+}
+
+// How many counts of its bar a beat has behind it, the one that sounds there, and how many the bar has.
+fn Model.stage_place(m: Model, at: f64) -> (f64, u64, u64) {
+    let sign = m.bars().change(at)
+    let into = std.f64.max(0.0, at - m.bars().beat_of(std.f64.floor(m.bars().bars(at) + 0.000001)))
+    let counts = into / sign.note() + 0.000001
+    let many = sign.beats.to_u64()
+    (counts, std.num.min(counts.to_u64(), many - 1), many)
 }
 
 // The largest letters with which a text fits on one line.

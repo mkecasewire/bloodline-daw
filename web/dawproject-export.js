@@ -104,7 +104,7 @@ export function buildSingleTrackPlan(plan, trackId, { unity = false } = {}) {
 
   const body = [
     [t.row[0], unity ? 1 : t.row[1], unity ? 0 : t.row[2], 1, 0, 1],
-    ...devices.map((d) => [d.row[0], 0, d.row[2] > 1 ? 0 : d.row[2], d.row[3], d.row[4], d.row[5]]),
+    ...devices.map((d) => [d.row[0], 0, d.row[2] % 65536 > 1 ? d.row[2] - (d.row[2] % 65536) : d.row[2], d.row[3], d.row[4], d.row[5]]),
     ...devices.map((d) => d.params),
     ...devices.map((d) => d.samples),
     ...t.clips.map((c) => [0, ...c.subarray(1)]),

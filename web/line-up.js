@@ -13,10 +13,10 @@ export function createLineUp({ ui, store, report }) {
 
   async function clip(id) {
     const { exports: x, handle } = ui()
-    const [sample, offset, dur] = pull(x, Float64Array, (ptr, n) => x.app_clip_source(handle, id, ptr, n))
+    const [sample, offset, dur, , , gain, ...line] = pull(x, Float64Array, (ptr, n) => x.app_clip_source(handle, id, ptr, n))
     const found = sample && await store.sample(sample)
     if (!found) throw Error('The recording for one of the clips is missing.')
-    return { id, rate: found.rate, channels: found.channels.map((data) => data.slice()), offset, dur }
+    return { id, rate: found.rate, channels: found.channels.map((data) => data.slice()), offset, dur, gain, line }
   }
 
   async function start() {
