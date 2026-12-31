@@ -191,6 +191,8 @@ pub struct Drag {
     pub picked: Vec<u32>
     pub heights: Map<u32, Height>
     pub notes_h: f64 = 0.0
+    /// Where a slider or fader stood when it began: `restart` brings back only the song, not the file preview or a crossfader on its way.
+    pub stood: f64 = 0.0
     pub end: f64
     /// The steps of a motion or a pattern as drawn so far.
     pub steps: Vec<f64> = []
@@ -393,6 +395,8 @@ pub enum Msg {
     Colour { id: u32, colour: u32 }
     /// Colours the selected clips or the chosen cell; `.None` is the colour of the track.
     ClipColour { colour: Option<u32> }
+    /// Mutes the selected clips or the chosen cell, or lets them sound again.
+    MuteClips
     Fade { msg: FadeMsg }
     ToggleMute { id: u32 }
     /// Opens or closes the effects of a track, or of the main track for 0.

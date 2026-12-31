@@ -1,0 +1,119 @@
+/// Tests for clips and cells that are muted.
+namespace session
+
+// The clips of a track from left to right: `m` for a muted one.
+priv fn mutes(s: Session, track: u32) -> str {
+    let clips = [c.clone() for c in s.project().clips if c.track == track]
+    clips.sort_by { a, b => a.start.cmp(b.start) }
+    std.text.join([if c.mute.is_some() { "m" } else { "-" } for c in clips], " ")
+}
+
+// The level of each audio clip in a plan.
+priv fn plan_levels(w: [f64]) -> Vec<f64> {
+    let at = 20 + 6 * w[8].to_u64() + 6 * w[9].to_u64() + w[10].to_u64() + w[11].to_u64() + 4 * w[12].to_u64()
+    [w[at + 9 * i + 5] for i in 0..w[15].to_u64()]
+}
+
+// The level and the number of notes of each cell in a plan without a table behind the cells.
+priv fn plan_cells(w: [f64]) -> Vec<(f64, f64)> {
+    let n = w[19].to_u64()
+    [(w[w.len - 13 * (n - i) + 6], if w[w.len - 13 * (n - i) + 3] == 0.0 { w[w.len - 13 * (n - i) + 4] } else { 0.0 }) for i in 0..n]
+}
+
+test "several clips are muted in one undo step, silent in the plan and in a freeze" {
+    let s = fixture()
+    let ids = [put_clip(mut s, 1, 0.0, 1.0), put_clip(mut s, 1, 2.0, 3.0), put_clip(mut s, 2, 0.0, 1.0)]
+    let before = s.project().to_owned()
+    let sound = s.material
+    assert s.set_clip_mute([ids[0], ids[2], 999], true) && mutes(s, 1) == "m -" && mutes(s, 2) == "m"
+    assert s.material != sound
+    assert plan_levels(planned(s)) == [0.0, 1.0, 0.0] && plan_levels(part_plan(s, Part.Track { id: 1 })) == [0.0, 1.0]
+    assert !s.set_clip_mute([999], true) && s.next_step(true) is .Some(x) && x.name == "Mute a clip, 2 clips"
+    assert s.undo() && s.project() == before && plan_levels(planned(s)) == [1.0, 1.0, 1.0]
+    assert s.redo() && s.set_clip_mute(ids, false) && s.project() == before
+}
+
+test "a muted note clip sends no notes, and its neighbour all of its own" {
+    let s = fixture()
+    let id = s.add_note_clip(1, "Riff", 0.0, 4.0, riff()) ?? 0
+    let next = s.copy_clips([id], 8.0, 0)[0]
+    assert heard_notes(s, 1) == "60:0.0-0.5 60:1.0-1.5 60:3.0-3.5 60:8.0-8.5 60:9.0-9.5 60:11.0-11.5"
+    assert s.set_clip_mute([id], true) && heard_notes(s, 1) == "60:8.0-8.5 60:9.0-9.5 60:11.0-11.5"
+    assert s.set_clip_mute([next], true) && heard_notes(s, 1) == ""
+}
+
+test "a muted note clip does not move the wheels" {
+    let (s, id) = bent()
+    let next = s.copy_clips([id], 12.0, 0)[0]
+    assert heard_wheel(s, 0.0).starts_with("4.0=") && s.set_clip_mute([id], true) && heard_wheel(s, 0.0).starts_with("16.0=")
+    assert s.set_clip_mute([next], true) && heard_wheel(s, 0.0) == ""
+}
+
+test "a track with nothing but muted clips is not frozen, and a bounce leaves muted clips where they are" {
+    let s = fixture()
+    let ids: Vec<u32> = [put_clip(mut s, 1, 0.0, 1.0), put_clip(mut s, 1, 2.0, 3.0)]
+    let _ = effect_on(mut s, 1)
+    assert s.can_freeze(1) == [1] && s.set_clip_mute([ids[0]], true) && s.can_freeze(1) == [1]
+    let part = Part.Clips { track: 1, ids: ids.clone() }
+    assert s.part_start(part) == .Some(beats_to_seconds(2.0, s.project().bpm))
+    let id = tone(mut s, 1.0)
+    let made = s.bounce([(part.clone(), id)])
+    assert made.len() == 1 && s.clip(made[0]) is .Some(c) && c.start == 2.0 && s.clip(ids[0]) is .Some(x) && x.start == 0.0 && s.clip(ids[1]).is_none()
+    assert s.undo() && s.set_clip_mute(ids, true) && s.can_freeze(1).is_empty() && s.part_start(part).is_none()
+}
+
+test "a clip stays muted when it is cut, copied, moved and put on another track" {
+    let s = fixture()
+    let id = put_clip(mut s, 1, 2.0, 6.0)
+    assert s.set_clip_mute([id], true) && s.split(id, 4.0).is_some() && mutes(s, 1) == "m m"
+    assert s.undo() && mutes(s, 1) == "m" && s.trim_start(id, 3.0) && s.trim_end(id, 5.0)
+    assert s.copy_clips([id], 10.0, 0).len() == 1 && s.duplicate_clips([id]).len() == 1 && s.duplicate_range([1], 3.0, 4.0).len() == 1
+    assert !mutes(s, 1).contains("-")
+    if s.copy_range([1], 3.5, 4.5) is .Some(copy) { assert s.paste(copy, .Some(2), 40.0).0.len() >= 1 } else { assert false }
+    assert s.move_clips([id], 0.0, 2) && mutes(s, 3) == "m" && !mutes(s, 2).contains("-")
+}
+
+test "only pieces that are both muted or both heard are joined" {
+    let s = fixture()
+    let id = put_clip(mut s, 1, 2.0, 6.0)
+    let right = s.split(id, 4.0) ?? 0
+    assert s.set_clip_mute([right], true) && s.join_clips(id, right).is_none()
+    assert s.set_clip_mute([id], true) && s.join_clips(id, right).is_some() && mutes(s, 1) == "m"
+}
+
+test "linked copies are muted together, in the song and in a cell" {
+    let (s, ids) = three_sounds()
+    let row = s.add_row("Intro") ?? 0
+    let cell = s.set_cell_clip(row, 1, ids[0]) ?? 0
+    assert s.link_copies([(ids[0], cell)]) && s.set_clip_mute([ids[1]], true) && mutes(s, 1) == "m m m"
+    assert s.cell_of(cell) is .Some(c) && c.clip is .Some(x) && x.mute.is_some()
+    assert s.set_clip_mute([cell], false) && mutes(s, 1) == "- - -" && is_linked(s, ids[2])
+}
+
+test "a muted clip stays muted in a cell and back, where it is silent" {
+    let s = fixture()
+    let id = put_clip(mut s, 1, 2.0, 6.0)
+    let keys = s.add_note_clip(2, "Riff", 0.0, 4.0, riff()) ?? 0
+    let row = s.add_row("Intro") ?? 0
+    assert s.set_clip_mute([id, keys], true)
+    let cells = [s.set_cell_clip(row, 1, id) ?? 0, s.set_cell_clip(row, 2, keys) ?? 0]
+    assert plan_cells(planned(s)) == [(0.0, 0.0), (1.0, 0.0)]
+    assert s.add_cell_clip(row, 1, 3, 0.0).is_some() && mutes(s, 3) == "m"
+    assert s.set_clip_mute(cells, false) && plan_cells(planned(s)) == [(1.0, 0.0), (1.0, 3.0)]
+    assert s.undo() && plan_cells(planned(s)) == [(0.0, 0.0), (1.0, 0.0)]
+}
+
+test "a file with muted clips opens again, and an older one has none" {
+    let s = fixture()
+    let id = put_clip(mut s, 1, 2.0, 6.0)
+    let row = s.add_row("Intro") ?? 0
+    assert s.set_clip_mute([id], true) && s.set_cell_clip(row, 1, id).is_some()
+    let text = s.save()
+    let other = Session.new()
+    other.load(std.bytes.of_str(text))?
+    assert other.project() == s.project() && mutes(other, 1) == "m"
+    other.load(std.bytes.of_str(text.replace(",\"mute\":true", "")))?
+    assert mutes(other, 1) == "-"
+    let why = try { other.load(std.bytes.of_str(text.replace("\"mute\":true", "\"mute\":false")))?; "" } catch { LoadError { reason } => reason.clone() }
+    assert why == "invalid clip"
+}
