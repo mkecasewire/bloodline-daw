@@ -16,6 +16,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 - **Check that a backup can really be opened.** Bloodline reads all of the file, opens every song in it and says what is missing,
   without changing your songs. One song alone can be brought in from the list. [Back up all songs…](app)
   Read more in [Saving and backups](storage.md).
+- **Open drum songs and kits of Hydrogen.** Drop a `.h2song` or `.h2drumkit` file on the window. A kit goes on the pads of a new
+  track, and a song keeps its patterns as linked clips. [Import from Hydrogen…](app) Read more in [Files](files.md).
 - **Change the notes of several clips in one go.** Open a chord part and its bass line together: **Change all…** and **Quantise all**
   take every open clip, and the strip under the notes shows them all. Read more in [Notes](notes.md).
 - **Add a fill that fits your beat.** On a drum clip, choose from six fills made from its drums and its swing, once or every few

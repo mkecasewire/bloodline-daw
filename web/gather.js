@@ -31,6 +31,7 @@ const NAMES = [
   ['aaf', /\.aaf$/i],
   ['ardour', /\.ardour$/i],
   ['lmms', /\.mmpz?$/i],
+  ['hydrogen', /\.h2(song|drumkit)$/i],
   ['project', /\.bloodline$/i],
 ]
 

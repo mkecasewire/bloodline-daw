@@ -148,6 +148,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             if m.menu is .Tracker { m.tracker = .None; m.ask(TRACKER_FILE, -1.0) }
             if m.menu is .Dawproject { m.dawproject = .None; m.ask(EFF_DAWPROJECT_OPEN, -1.0) }
             if m.menu is .Lmms { m.lmms = .None; m.ask(EFF_LMMS_OPEN, -1.0) }
+            if m.menu is .Hydrogen { m.hydrogen = .None; m.ask(HYDROGEN_FILE, -1.0) }
             if m.menu is .Score { m.score = .None }
             if m.menu is .Vital { m.vital = .None }
             if m.menu is .Abc { m.abc = .None }
@@ -596,6 +597,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .ReaperSave { msg: action } => m.on_reaper_save(action)
         .Dawproject { msg: action } => dawproject_command(mut m, action)
         .Lmms { msg: action } => lmms_command(mut m, action)
+        .Hydrogen { msg: action } => hydrogen_command(mut m, action)
         .Score { msg: action } => score_command(mut m, action)
         .Vital { msg: action } => vital_command(mut m, action)
         .Time { msg: action } => on_time(mut m, action)
