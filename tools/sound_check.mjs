@@ -95,7 +95,7 @@ const songs = [
     effects: [{ id: 50, kind: 49, on: true, params: [-20, 24, 24, 2, -45, 6, 100] }],
     lanes: [{ target: 50, param: 0, points: [{ beat: 0, value: -36 }, { beat: 2, value: -12 }] }],
   }] },
-  { name: 'Steady level above another track', live: true, seconds: 2, project: { next_id: 100 }, tracks: [{ gain: 0.3, clips: [{ dur: 2 }],
+  { name: 'Steady level above another track, exported', seconds: 2, project: { next_id: 100 }, tracks: [{ gain: 0.3, clips: [{ dur: 2 }],
     effects: [{ id: 50, kind: 49, on: true, key: 102, key_before: true, params: [-30, 24, 24, 2, -60, 9, 90] }],
   }, { clips: [{ start: 0.5, dur: 1 }] }] },
   // Effect 24 with its shimmer. Lanes move the decay and the size, freeze the space and make its tail swell.
