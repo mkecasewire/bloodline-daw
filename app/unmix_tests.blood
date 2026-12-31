@@ -1,0 +1,57 @@
+namespace app
+
+test "desktop split waits for consent, stops cleanly, then lets the user hear and undo a group" {
+    let r = Rig.new()
+    let id = open_listen(mut r, "Split into parts…")
+    r.redraw()
+    assert r.controls(AI_PARTS).is_empty()
+    r.press_button("Cancel")
+    r.m.unmix = Unmix { available: true, bytes: 850000000.0, room: 2000000000.0 }
+    let before = r.m.song.project().to_owned()
+    assert open_listen(mut r, "Split into parts…") == id
+    r.press_button(AI_PARTS)
+    assert r.m.listening.action == .ConfirmAI && !r.m.effects.contains((472, id.to_f64()))
+    r.press_button("Yes, download")
+    assert r.m.effects.contains((472, id.to_f64())) && r.m.menu == .None
+    r.press_button("Stop split")
+    assert r.m.effects.contains((64, 0.0)) && !listen_reply(mut r.m, id, 0.9, [4.0])
+    assert r.m.song.project() == before
+    r.m.unmix.ready = true
+    r.m.unmix.have = r.m.unmix.bytes
+    assert open_listen(mut r, "Split into parts…") == id
+    r.press_button(AI_PARTS)
+    assert r.m.effects.contains((471, id.to_f64())) && r.m.menu == .None
+    assert listen_reply(mut r.m, id, 0.45, [23.0, 0.0]) && r.m.listening.seconds == 23.0
+    assert listen_reply(mut r.m, id, 0.9, [4.0])
+    r.redraw()
+    r.press_button("Hear parts")
+    r.press_button("Voice")
+    assert r.m.effects.contains((64, -3.0))
+    r.press_button("Use four tracks")
+    let ids = [sample(mut r.m, name, 2.0).to_f64() for name in ["Drums", "Bass", "Voice", "Rest"]]
+    assert listen_reply(mut r.m, id, 1.0, ids)
+    assert r.m.song.project().tracks.len() == before.tracks.len() + 5
+    assert r.m.song.undo() && r.m.song.project() == before
+    r.m.menu = .Preferences { page: .Files }
+    r.redraw()
+    r.press_button("Delete model")
+    assert r.m.effects.contains((472, 0.0))
+}
+
+test "desktop split processes selected clips in order and rejects an edited source" {
+    let r = Rig.new()
+    let first = r.m.song.project().clips[0].id
+    let second = r.m.song.project().clips[1].id
+    r.m.picked = [first, second]
+    r.m.unmix = Unmix { available: true, ready: true }
+    listen_action(mut r.m, .Choose)
+    listen_action(mut r.m, .AI)
+    assert r.m.effects.contains((471, first.to_f64()))
+    let ids = [sample(mut r.m, name, 2.0).to_f64() for name in ["Drums", "Bass", "Voice", "Rest"]]
+    assert listen_reply(mut r.m, first, 1.0, ids)
+    assert r.m.effects.contains((471, second.to_f64()))
+    assert r.m.song.set_clip_gain(second, 0.3)
+    assert !listen_reply(mut r.m, second, 0.9, [4.0])
+    let _ = on(mut r.m, .Listen { action: .Ignore }, ui.Cmds.new())
+    assert r.m.notice.contains("changed") && r.m.effects.contains((64, 0.0))
+}

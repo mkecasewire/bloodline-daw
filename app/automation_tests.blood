@@ -172,7 +172,7 @@ test "a gesture on a lane gives one list, and one undo takes it back" {
         // This selects time.
         (SHIFT, (5.0, 0.9), (9.0, 0.9), THREE),
         // The bottom edge changes the height.
-        (0, (10.0, -1.24), (10.0, -5.0), THREE),
+        (0, (10.0, -1.25), (10.0, -5.0), THREE),
     ] {
         let r = LaneRig.new()
         r.drag(mods, spot(from.0, from.1), spot(to.0, to.1))
@@ -322,9 +322,9 @@ test "the controls ask for lanes, and deleting asks first" {
     r.key(CTRL, 122.0)
     assert points(r.d.now) == THREE
     // The bottom edge, and back with a double click.
-    r.drag(0, (300.0, AUTO_H - 3.0), (300.0, 190.0))
+    r.drag(0, (300.0, AUTO_H - 1.0), (300.0, 190.0))
     assert r.d.lane.h > 185.0
-    r.twice((300.0, r.d.lane.h - 3.0))
+    r.twice((300.0, r.d.lane.h - 1.0))
     assert r.d.lane.h == AUTO_H
 }
 

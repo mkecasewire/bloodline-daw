@@ -129,7 +129,7 @@ test('whether the browser waits for a click', () => {
 
 test('the guide has the same sentences', () => {
   const read = (file) => readFileSync(new URL('../' + file, import.meta.url), 'utf8')
-  const guide = read('docs/guide/sound.md').replace(/\s+/g, ' ')
+  const guide = read('docs/guide/sound.md').replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/\s+/g, ' ')
   const song = [...read('app/silent_song.blood').matchAll(/^const \w+: str = "(.*)"$/gm)].map(([, text]) => text)
   assert.equal(song.length, 9)
   for (const text of [CLICK, NONE, HELD, STILL, ...song]) assert.ok(guide.includes(text), text)

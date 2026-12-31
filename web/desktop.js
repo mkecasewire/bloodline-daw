@@ -183,12 +183,16 @@ export function followWindow(read, save) {
 /** Prefer shared words. Only choose between sentences when the advice is different. */
 export const wording = (website, program) => desktop ? program : website
 
+// News of ASIO, which only Windows has.
+const FOR_DRIVERS = /^(Play through the ASIO driver of your interface|Record several inputs through a sound driver)\./
+
 // News headlines also appear at startup, before the other pages load.
 export function desktopNews(guide) {
   const system = { linux: 'Linux', darwin: 'Mac' }[desktop?.system]
   if (!system) return
   for (const title of guide.querySelectorAll('#guide-new li > strong:first-child')) {
-    if (title.textContent.includes('Windows')) {
+    if (FOR_DRIVERS.test(title.textContent)) title.closest('li').remove()
+    else if (title.textContent.includes('Windows')) {
       title.textContent = title.textContent.replace('on Windows and Linux', system === 'Mac' ? 'on a Mac' : 'on Linux')
         .replace('in the Windows program', `in the ${system} program`)
     }
@@ -244,6 +248,10 @@ export function desktopGuide(guide) {
   section(page('questions'), 'My song is gone', instructions('Find your songs and copies'))
   plugins.querySelector('p + p').replaceWith(instructions('Use plugins').cloneNode(true))
   for (const name of ['Connect the companion', 'On a Mac', 'On Linux', 'Coming from Windows']) section(plugins, name)
+  if (other) {
+    section(page('recording'), 'Record through a sound driver on Windows')
+    section(page('sound'), 'Play through an ASIO driver on Windows')
+  }
   if (mac) for (const item of guide.querySelectorAll('article:not(#guide-mac) :is(p, li, td)')) macKeys(item)
   for (const item of guide.querySelectorAll(`article:not(#${platform.id}) :is(p, li)`)) {
     const text = item.textContent

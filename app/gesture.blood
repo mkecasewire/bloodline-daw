@@ -219,6 +219,7 @@ priv fn press(mut m: Model, area: Area, t: Touch) {
         .PadBorder { id, pad, layer } => .PadBorder { id, pad, layer }
         .Key => .Key
         .Source { from } => .Source { from }
+        .Cable { id, socket, from } => .Cable { id, socket, from }
         .Chords => m.grab_chords(t.x)
         .Lyrics => m.grab_lyrics(t.x)
     }
@@ -502,6 +503,7 @@ priv fn apply(mut m: Model, d: Drag, t: Touch) {
         }
         .Setting { id, index, strip } => m.drag_setting(id, index, strip, d, t)
         .Handle { id, across, up } => m.drag_handle(id, across, up, d, t)
+        .Cable { id, socket, .. } => m.drag_cable(id, socket, t)
         .Room { id, width } => m.drag_room(id, width, d, t)
         .Drawbar { id, index } => m.pull_drawbar(id, index, d, t)
         .PadBorder { id, pad, layer } => m.move_border(id, pad, layer, std.f64.round((t.x - d.x) / std.f64.max(1.0, t.width) * 127.0).to_i32())
@@ -806,6 +808,7 @@ priv fn click(mut m: Model, d: Drag, t: Touch) {
         .StripEffect { track, id } => { m.target_effects(track); m.pick_device(id) }
         .Tempo => m.start_edit(.Tempo)
         .Room { id, .. } => m.click_room(id, t)
+        .Cable { socket, .. } => m.click_socket(socket)
         .Source { from } => m.menu = .Instrument { menu: .Wave { menu: .Connect { from } } }
         _ => ()
     }

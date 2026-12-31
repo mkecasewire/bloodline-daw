@@ -1,0 +1,189 @@
+/// The pictures of the window of the Piano, one unit for 100 pixels of the face. `part` says which: 0 the open grand from above with
+/// its lid in five steps, 1 the keyboard, 2 a white key that is down, 3 a black one, 4 a black key that is up.
+/// `app/face_piano.blood` repeats the places of the strings and of the lid.
+namespace bloodshot.piano
+
+priv fn v(x: f32, y: f32, z: f32) -> bloodshot.V3 { bloodshot.v3(x, y, z) }
+
+priv const LIDS: f32 = 5.0
+// The width of a white key, the left edge of the lowest one, and where the lid is hinged.
+priv const WHITE: f32 = 8.16 / 52.0
+priv const LEFT: f32 = 0.22
+priv const HINGE: f32 = 0.05
+priv const RIM: f32 = 0.42
+
+priv fn plain(albedo: bloodshot.V3, rough: f32) -> bloodshot.Material3D { bloodshot.Material3D { albedo, roughness: rough } }
+priv fn metal(albedo: bloodshot.V3, rough: f32) -> bloodshot.Material3D { bloodshot.Material3D { albedo, metallic: 1.0, roughness: rough } }
+priv fn lacquer(albedo: bloodshot.V3) -> bloodshot.Material3D { bloodshot.Material3D { albedo, roughness: 0.35, clearcoat: 1.0, coat_roughness: 0.06, coat_ior: 1.5 } }
+
+priv struct Piece { mesh: bloodshot.MeshId, look: bloodshot.Material3D }
+pub struct Bench { priv part: u64, priv pieces: Vec<Piece>, priv moving: Vec<Piece>, priv card: bloodshot.MeshId }
+
+// Where the curved side of the case is: far at the long strings, near at the short ones.
+priv fn side(x: f32) -> f32 {
+    let t = std.f32.clamp((x - 2.4) / 5.4, 0.0, 1.0)
+    0.08 + 1.22 * t * t * (3.0 - 2.0 * t)
+}
+
+// The case seen from above, `inset` smaller all round, up to `front`.
+priv fn outline(inset: f32, front: f32) -> Vec<bloodshot.Point2> {
+    let all: Vec<bloodshot.Point2> = [bloodshot.pt2(HINGE + inset, -front), bloodshot.pt2(8.55 - inset, -front)]
+    let steps: u64 = 60
+    for i in 0..steps + 1 {
+        let x = 8.55 - inset - (8.5 - 2.0 * inset) * i.to_f32() / steps.to_f32()
+        all.push(bloodshot.pt2(x, -(side(x) + inset)))
+    }
+    all
+}
+
+// Lays a flat shape down, its thickness upwards from `y`.
+priv fn flat(y: f32) -> bloodshot.Transform3D { bloodshot.Transform3D.at(v(0.0, y, 0.0)).pitch(-std.f32.PI / 2.0) }
+
+priv fn is_black(k: u64) -> bool { (k + 9) % 12 is 1 | 3 | 6 | 8 | 10 }
+priv fn string_x(k: u64) -> f32 { LEFT + 8.16 * (k.to_f32() + 0.5) / 88.0 }
+
+priv fn grand(mut g: bloodshot.Geometry3D, mut pieces: Vec<Piece>, mut moving: Vec<Piece>) {
+    let rim = bloodshot.Mesh3D {}
+    rim.push_mesh(bloodshot.Mesh3D.extrude_polygon(outline(0.0, 2.9), [outline(0.13, 2.8)], bloodshot.ExtrudeOptions { depth: 0.8, bevel: 0.02, bevel_segments: 3u32 }), flat(RIM - 0.8))
+    pieces.push(Piece { mesh: g.add(move rim), look: lacquer(v(0.012, 0.011, 0.012)) })
+    let board = bloodshot.Mesh3D {}
+    // Boards of slightly different height, so that light draws the grain.
+    for i in 0..44u64 {
+        let x = 0.1 + 0.193 * i.to_f32()
+        board.push_box(v(x, -0.4, side(x) + 0.06), v(std.f32.min(x + 0.188, 8.5), -0.3 + 0.006 * ((i * 7) % 5).to_f32(), 2.9), 1.0)
+    }
+    pieces.push(Piece { mesh: g.add(move board), look: bloodshot.Material3D { albedo: v(0.42, 0.17, 0.045), roughness: 0.45, clearcoat: 0.5, coat_roughness: 0.2, coat_ior: 1.5 } })
+    let plate = bloodshot.Mesh3D {}
+    plate.push_mesh(bloodshot.Mesh3D.extrude_polygon(outline(0.14, 2.05), [outline(0.36, 1.72)], bloodshot.ExtrudeOptions { depth: 0.12, bevel: 0.03, bevel_segments: 4u32 }), flat(-0.2))
+    for i in 0..5u64 {
+        // Between two strings.
+        let x = LEFT + 8.16 * (15.0 * i.to_f32() + 15.0) / 88.0
+        plate.push_beveled_aabb(v(x - 0.03, -0.2, side(x) + 0.2), v(x + 0.03, 0.02, 1.8), 0.015, 3)
+    }
+    pieces.push(Piece { mesh: g.add(move plate), look: metal(v(0.80, 0.44, 0.11), 0.34) })
+    let (copper, steel, pins, dampers, hammers) = (bloodshot.Mesh3D {}, bloodshot.Mesh3D {}, bloodshot.Mesh3D {}, bloodshot.Mesh3D {}, bloodshot.Mesh3D {})
+    for k in 0..88u64 {
+        let x = string_x(k)
+        let (from, to) = (v(x, 0.06, side(x) + 0.26), v(x, 0.06, 2.2))
+        if k < 30 { copper.push_tube(from, to, bloodshot.TubeOptions { r0: 0.016, r1: 0.016, segments: 10 }) }
+        else { steel.push_tube(from, to, bloodshot.TubeOptions { r0: 0.009, r1: 0.009, segments: 8 }) }
+        let z = 2.02 + 0.09 * (k % 3).to_f32()
+        pins.push_tube(v(x + 0.022, -0.1, z), v(x + 0.022, 0.2, z), bloodshot.TubeOptions { r0: 0.022, r1: 0.022, segments: 14 })
+        if k < 68 { dampers.push_beveled_aabb(v(x - 0.034, 0.07, 1.46), v(x + 0.034, 0.24, 1.66), 0.012, 2) }
+        hammers.push_beveled_aabb(v(x - 0.034, -0.2, 1.75), v(x + 0.034, 0.0, 1.92), 0.02, 3)
+    }
+    pieces.push(Piece { mesh: g.add(move copper), look: metal(v(0.82, 0.36, 0.16), 0.3) })
+    pieces.push(Piece { mesh: g.add(move steel), look: metal(v(0.86, 0.86, 0.84), 0.25) })
+    pieces.push(Piece { mesh: g.add(move pins), look: metal(v(0.55, 0.57, 0.6), 0.2) })
+    pieces.push(Piece { mesh: g.add(move dampers), look: lacquer(v(0.02, 0.018, 0.018)) })
+    pieces.push(Piece { mesh: g.add(move hammers), look: plain(v(0.80, 0.74, 0.62), 0.9) })
+    let felt = bloodshot.Mesh3D {}
+    felt.push_beveled_aabb(v(0.2, -0.1, 1.95), v(8.4, 0.045, 2.0), 0.02, 3)
+    pieces.push(Piece { mesh: g.add(move felt), look: plain(v(0.33, 0.012, 0.018), 0.95) })
+    // What lies in front of the strings, above the keys.
+    let fall = bloodshot.Mesh3D {}
+    fall.push_beveled_aabb(v(0.0, -0.3, 2.3), v(8.6, 0.36, 2.9), 0.04, 4)
+    pieces.push(Piece { mesh: g.add(move fall), look: lacquer(v(0.012, 0.011, 0.012)) })
+    let floor = bloodshot.Mesh3D {}
+    floor.push_box(v(-6.0, -3.2, -6.0), v(15.0, -3.0, 9.0), 1.0)
+    pieces.push(Piece { mesh: g.add(move floor), look: plain(v(0.030, 0.021, 0.016), 0.5) })
+    // The lid, with the hinge at 0.
+    let lid = bloodshot.Mesh3D {}
+    let shape = [bloodshot.pt2(q.x - HINGE, q.y) for q in outline(0.0, 2.32)]
+    lid.push_mesh(bloodshot.Mesh3D.extrude_polygon(shape, [], bloodshot.ExtrudeOptions { depth: 0.06, bevel: 0.02, bevel_segments: 3u32 }), flat(0.0))
+    moving.push(Piece { mesh: g.add(move lid), look: lacquer(v(0.014, 0.013, 0.014)) })
+}
+
+priv fn white(x: f32, down: f32) -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    m.push_beveled_aabb(v(x + 0.004, -0.2, -0.05), v(x + WHITE - 0.004, 0.0 - down, 0.685), 0.014, 3)
+    m
+}
+priv fn black(x: f32, down: f32) -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    m.push_beveled_aabb(v(x - 0.046, -0.2, -0.05), v(x + 0.046, 0.115 - down, 0.44), 0.022, 4)
+    m
+}
+
+// The keys. With `lit`, one of each kind is down and warm.
+priv fn keyboard(mut g: bloodshot.Geometry3D, mut pieces: Vec<Piece>, lit: bool) {
+    let (whites, blacks, warm) = (bloodshot.Mesh3D {}, bloodshot.Mesh3D {}, bloodshot.Mesh3D {})
+    let n: u64 = 0
+    for k in 0..88u64 {
+        let x = LEFT + WHITE * n.to_f32()
+        if is_black(k) {
+            if lit && k == 28 { warm.push_mesh(black(x, 0.06), bloodshot.Transform3D {}) } else if !lit || k > 28 || k < 20 { blacks.push_mesh(black(x, 0.0), bloodshot.Transform3D {}) }
+        } else {
+            if lit && k == 24 { warm.push_mesh(white(x, 0.05), bloodshot.Transform3D {}) } else { whites.push_mesh(white(x, 0.0), bloodshot.Transform3D {}) }
+            n += 1
+        }
+    }
+    pieces.push(Piece { mesh: g.add(move whites), look: bloodshot.Material3D { albedo: v(0.80, 0.78, 0.71), roughness: 0.3, clearcoat: 0.4, coat_roughness: 0.15, coat_ior: 1.5 } })
+    pieces.push(Piece { mesh: g.add(move blacks), look: lacquer(v(0.016, 0.015, 0.016)) })
+    if lit { pieces.push(Piece { mesh: g.add(move warm), look: bloodshot.Material3D { albedo: v(0.90, 0.20, 0.012), roughness: 0.3, clearcoat: 0.4, coat_roughness: 0.15, coat_ior: 1.5 } }) }
+    let case = bloodshot.Mesh3D {}
+    case.push_beveled_aabb(v(-0.3, -0.4, -0.3), v(LEFT - 0.01, 0.2, 1.0), 0.03, 4)
+    case.push_beveled_aabb(v(LEFT + 8.17, -0.4, -0.3), v(8.9, 0.2, 1.0), 0.03, 4)
+    case.push_box(v(-0.3, -0.5, -0.3), v(8.9, -0.35, 1.0), 1.0)
+    pieces.push(Piece { mesh: g.add(move case), look: lacquer(v(0.012, 0.011, 0.012)) })
+}
+
+impl bloodshot.Painter for Bench {
+    fn draw(r: Bench, sample: bloodshot.Sample, mut stage: bloodshot.Stage, mut v2: ui.View<bloodshot.PreviewMsg>) {
+        v2.stack("piano", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut _v =>
+            let step = std.f32.floor(bloodshot.secs(sample.t_ns) * 60.0 + 0.5)
+            // What the picture shows: its middle, how far away the eye is, and its height.
+            let (x, z, far, high): (f32, f32, f32, f32) = match r.part {
+                0 => (4.3, 1.25, 60.0, 2.5)
+                1 => (4.3, 0.35, 40.0, 0.7)
+                2 => (LEFT + WHITE * 14.5, 0.35, 40.0, 0.7)
+                _ => (LEFT + WHITE * 17.0, 0.225, 40.0, 0.45)
+            }
+            let cam = bloodshot.Camera3D.photograph(v(x, far, z), v(x, 0.0, z), far, high, far, 0.0).with_up(v(0.0, 0.0, -1.0))
+            stage.scene3d.begin_shutter(cam, cam, bloodshot.Trace3D {
+                spp: 96u32, bounces: 6u32, sample_key: .Some(7u64), denoise_passes: 2u32, coverage_filter: 0.62
+                environment: if r.part == 0 { v(0.10, 0.095, 0.09) } else { v(0.2, 0.19, 0.18) }, exposure: 1.0
+            })
+            for piece in r.pieces { stage.scene3d.instance(piece.mesh, bloodshot.Transform3D {}, piece.look) }
+            // Each step shows as much more of the strings.
+            let c = 1.0 - std.f32.min(step, LIDS - 1.0) / (LIDS - 1.0)
+            let s = std.f32.sqrt(1.0 - c * c)
+            let pose = bloodshot.Transform3D { x: v(c, s, 0.0), y: v(-s, c, 0.0), z: v(0.0, 0.0, 1.0), origin: v(HINGE, RIM, 0.0) }
+            for piece in r.moving { stage.scene3d.instance(piece.mesh, pose, piece.look) }
+            let up = v(0.0, 0.0, -1.0)
+            if r.part == 0 {
+                stage.scene3d.area_light(r.card, v(9.5, 11.0, -5.0), v(4.8, 0.0, 1.2), up, 7.0, 4.0, v(1500.0, 1330.0, 1120.0))
+                stage.scene3d.area_light(r.card, v(4.3, 9.0, 9.0), v(4.3, 0.0, 1.2), up, 9.0, 1.5, v(300.0, 340.0, 420.0))
+                // A window far above, which only the lacquer shows.
+                stage.scene3d.area_light(r.card, v(1.5, 130.0, 1.0), v(1.5, 0.0, 1.0), v(0.5, 0.0, -1.0), 7.0, 30.0, v(1300.0, 1400.0, 1600.0))
+            } else {
+                stage.scene3d.area_light(r.card, v(x - 2.6, 5.2, z - 3.4), v(x, 0.0, z), up, 9.0, 2.0, v(520.0, 490.0, 440.0))
+                stage.scene3d.area_light(r.card, v(x + 4.0, 3.0, z + 2.4), v(x, 0.4, z), up, 0.8, 3.0, v(60.0, 72.0, 92.0))
+            }
+        }
+    }
+}
+
+priv fn film(part: u64) -> bloodshot.Scene<Bench> fails { bloodshot.Error } {
+    let g = bloodshot.Geometry3D {}
+    let (pieces, moving): (Vec<Piece>, Vec<Piece>) = ([], [])
+    match part {
+        0 => grand(mut g, mut pieces, mut moving)
+        1 | 4 => keyboard(mut g, mut pieces, false)
+        _ => keyboard(mut g, mut pieces, true)
+    }
+    let card = g.add(bloodshot.Mesh3D.panel())
+    let seq = bloodshot.Seq.new()
+    seq.seek(bloodshot.ms(1100))
+    bloodshot.Scene<Bench> { title: "Piano", duration_ns: bloodshot.ms(1100), rig: Bench { part, pieces: move pieces, moving: move moving, card }, geometry: move g, spec: bloodshot.CanvasSpec.hd1080p60(), tl: seq.compile_timeline()?, audio: [] }
+}
+
+priv fn settings(mut params: bloodshot.FilmParams) -> u64 fails { bloodshot.Error } {
+    params.float(bloodshot.FloatParam { name: "part", domain: .Look, initial: 0.0, min: 0.0, max: 4.0, help: "0 grand, 1 keyboard, 2 white key down, 3 black key down, 4 black key up" })?.to_u64()
+}
+priv fn bind(mut p: bloodshot.FilmParams) -> Result<u64, bloodshot.Error> { try { .Ok(settings(mut p)?) } catch { e => .Err(e) } }
+priv fn build(part: u64) -> Result<bloodshot.Scene<Bench>, bloodshot.Error> { try { .Ok(film(part)?) } catch { e => .Err(e) } }
+
+pub fn main() -> u8 {
+    provide { bloodshot.FilmHost } { bloodshot.run_parametric_cli(std.os.args(), bind, build) }
+}
