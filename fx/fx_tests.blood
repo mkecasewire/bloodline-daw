@@ -854,9 +854,9 @@ test "saturator and bitcrusher glide without clicks" {
             assert corner <= steady + 0.006 * level
         }
     }
-    // Bitcrusher Mix and Sample rate glide smoothly on steady DC; Mix glides cleanly on a tone; Bits/Rate add no pop beyond steady steps.
+    // Every Bitcrusher parameter glides smoothly on steady DC; Mix glides cleanly on a tone; Bits/Rate add no pop beyond steady steps.
     let crush_params = params(BITCRUSHER)
-    for i in [CRUSH_RATE, CRUSH_MIX] {
+    for i in [CRUSH_BITS, CRUSH_RATE, CRUSH_MIX] {
         let p = crush_params[i]
         for up in [true, false] {
             let d = device(BITCRUSHER, RATE, lively(BITCRUSHER))

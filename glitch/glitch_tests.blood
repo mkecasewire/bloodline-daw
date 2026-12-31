@@ -193,3 +193,18 @@ test "every mode contains nonfinite samples and reset forgets old audio" {
         for k in 0..l.len() { assert l[k] == 0.0 && r[k] == 0.0 }
     }
 }
+
+test "a new effect comes in without a click" {
+    for mode in [1.0f64, 2.0, 3.0, 4.0, 5.0] {
+        let d = test_device(48000.0)
+        let l = Vec.from_fn(4800) { k => (0.5 * std.f64.sin(std.f64.TAU * 110.0 * k.to_f64() / 48000.0)).to_f32() }
+        let r = l.clone()
+        assert d.process(mut l[0..2400], mut r[0..2400], 0.0, 120.0)
+        assert d.set(MODE, mode)
+        assert d.process(mut l[2400..4800], mut r[2400..4800], 0.1, 120.0)
+        let corner = 0.0f32
+        for k in 2400u64..2700 { corner = std.num.max(corner, (l[k] - 2.0 * l[k - 1] + l[k - 2]).abs()) }
+        // Where the old sound just stopped, the corner was as sharp as the tone is steep, 0.007.
+        assert corner < 0.002
+    }
+}
