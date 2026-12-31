@@ -34,8 +34,8 @@ priv fn mix_sheet_name(name: str, fallback: str) -> str {
 priv fn Model.mix_route(m: Model, id: u32) -> str {
     let name = track_name(m, id)
     for sample in m.song.samples() {
-        let dot = sample.name.rfind(".") ?? sample.name.len()
-        if name == sample.name || name == sample.name[0..dot] { return "Track $id" }
+        let file = last_part(sample.name.replace("\\", "/"))
+        if name == file || name == without_ending(file) { return "Track $id" }
     }
     mix_sheet_name(name, "Track $id")
 }
