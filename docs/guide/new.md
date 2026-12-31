@@ -5,11 +5,12 @@
 After an update, a line at the bottom left names what was added. The buttons on this page open the
 place in the app. Some need a clip or a track first, and the line at the bottom then says which.
 
+Open the project menu and choose **Guide**, then **Pages › What is new** to return here.
+
 ## 31 December 2026
 
 - **Adjust the middle or sides with eight bands.** Add Equaliser 8 or keep your four existing bands with
   [Turn into Equaliser 8](app). Try a steep cut, a notch or a tilt. Read more in [Mixing](mixing.md).
-Open the project menu and choose **Guide**, then **Pages › What is new** to return here.
 
 ## 30 December 2026
 
