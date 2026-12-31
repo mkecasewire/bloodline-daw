@@ -97,6 +97,7 @@ test('settings are saved, emptied and brought in the same', async (t) => {
   const rows = compare(found.parts, fresh.all())
   assert.deepEqual(rows.map(({ id }) => id), ['keys', 'look', 'work', 'favourites', 'record', 'controllers', 'grooves', 'keyNames'])
   assert.ok(rows.every(({ ticked, equal }) => ticked && !equal))
+  assert.deepEqual(rows.filter(({ replaces }) => replaces).map(({ id }) => id), ['look'])
   assert.deepEqual(bringSettings(found.parts, fresh.host), [])
   assert.deepEqual(fresh.all(), old.all())
   assert.ok(compare(found.parts, fresh.all()).every(({ equal, ticked }) => equal && !ticked))

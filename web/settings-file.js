@@ -270,7 +270,7 @@ export function compare(parts, here) {
     const equal = Object.keys(values).every((key) => same(mine[key], values[key]))
     const own = !equal && made(id, mine)
     const there = own ? tells(id, mine) : ''
-    return { ...about, equal, ticked: !equal && !own, replaces: equal ? '' : own ? `Replaces yours here${there ? `: ${there}` : ''}.` : 'Replaces the choice here.' }
+    return { ...about, equal, ticked: !equal && !own, replaces: equal || !Object.keys(mine).length ? '' : own ? `Replaces yours here${there ? `: ${there}` : ''}.` : 'Replaces the choice here.' }
   })
 }
 
