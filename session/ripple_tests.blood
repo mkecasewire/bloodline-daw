@@ -103,3 +103,28 @@ test "ripple matches a slow beat by beat splice of random songs" (seed: u64) {
         if p != before { assert s.undo() && s.project() == before }
     }
 }
+
+test "a gap closes on some tracks while the others run on, with what belongs to the whole song" {
+    let s = fixture()
+    put_clip(mut s, 1, 0.0, 8.0)
+    put_clip(mut s, 1, 10.0, 12.0)
+    put_clip(mut s, 2, 0.0, 12.0)
+    assert s.add_marker(10.0, "Answer").is_some() && s.set_video("Film", 1.0, 10.0)
+    s.set_loop(8.0, 12.0)
+    let music = Control { track: 2, target: 0, param: VOLUME }
+    let voice = Control { track: 1, target: 0, param: VOLUME }
+    for of in [music, voice] { assert s.set_lane_points(of, [Point { beat: 0.0, value: 1.0 }, Point { beat: 11.0, value: 0.5 }]) }
+    let before = s.project().to_owned()
+    assert !s.remove_beside(2.0, 4.0, []) && s.remove_beside(2.0, 4.0, [2])
+    let p = s.project()
+    assert [c.clone() for c in p.clips if c.track == 2] == [c.clone() for c in before.clips if c.track == 2] && p.tracks[1] == before.tracks[1]
+    for i in 0..12 {
+        let beat = i.to_f64() + 0.5
+        assert source_at(p, 1, beat) == source_at(before, 1, if beat < 2.0 { beat } else { beat + 2.0 })
+    }
+    assert p.markers[0].beat == 8.0 && p.tracks[0].lanes[0].points.view_of().any({ x => x.beat == 9.0 })
+    assert p.video == before.video && p.loop_start == 8.0 && s.undo() && s.project() == before
+    // The clips behind another tempo would come apart.
+    assert s.set_time([TempoPoint { beat: 0.0, bpm: 120.0 }, TempoPoint { beat: 6.0, bpm: 60.0 }], [Signature { bar: 0, beats: 4 }])
+    assert !s.remove_beside(2.0, 4.0, [2]) && s.remove_beside(7.0, 8.0, [2])
+}

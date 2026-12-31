@@ -102,3 +102,15 @@ test "no file is removed while something is recorded" {
     let _ = r.m.take([], 0.0, 0.0, 1, 0)
     assert !r.m.taking() && r.m.clear_unused() && r.m.song.sample(loose).is_none()
 }
+
+test "the temporary files of large exports can be removed after a question, and without any there is no button" {
+    let r = Rig.new()
+    r.space()
+    assert r.controls("Remove…").is_empty()
+    assert r.m.show_space(std.bytes.of_str(std.text.replace(SUMS, "\"shared\":7000000,\"other\"", "\"temporary\":600000000,\"shared\":7000000,\"other\"")))
+    r.redraw()
+    r.press_button("Remove…")
+    assert asked(mut r) == ""
+    r.press_button("Remove files")
+    assert asked(mut r) == "254:7"
+}

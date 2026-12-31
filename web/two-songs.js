@@ -2,16 +2,20 @@
 // to the app. `app/two_songs.blood` has the panel and chooses pitch, tempo and start.
 import { harmony, separate } from './listen.js'
 import { findBeats, gridOf } from './song-mix.js'
+import { readTags } from './tags.js'
 import { breathe, lend, pull } from './wasm.js'
 
 const NAMES = ['Voice', 'Drums', 'Bass', 'Rest']
 
-/** How loud each beat is, from the first bar on. */
-export function beatLevels({ rate, channels }, { bpm, first }) {
+/** How loud each beat is, from the first bar on, or of the beats `before` that. */
+export function beatLevels({ rate, channels }, { bpm, first }, before = false) {
   const beat = 60 / bpm
-  const count = Math.max(1, Math.floor((channels[0].length / rate - first) / beat + 0.01))
-  return Array.from({ length: count }, (_, i) => {
-    const from = Math.round((first + i * beat) * rate)
+  // A hundredth of a beat is no beat of its own.
+  const early = before ? Math.max(0, Math.ceil(first / beat - 0.01)) : 0
+  const count = before ? early : Math.max(1, Math.floor((channels[0].length / rate - first) / beat + 0.01))
+  return Array.from({ length: count }, (_, k) => {
+    const i = k - early
+    const from = Math.max(0, Math.round((first + i * beat) * rate))
     const to = Math.min(channels[0].length, Math.round((first + (i + 1) * beat) * rate))
     let sum = 0
     for (const side of channels) for (let j = from; j < to; j++) sum += side[j] * side[j]
@@ -19,15 +23,21 @@ export function beatLevels({ rate, channels }, { bpm, first }) {
   })
 }
 
-/** Beats and key of a recording with the parts at `wanted` of drums, bass, voice and rest, as `{ parts, heard }`; see `HeardSong`. */
-export async function takeApart(sound, wanted, { signal, progress = () => {}, split = separate, key = harmony, beats = findBeats }) {
-  const grid = gridOf(await beats(sound, signal), sound)
+/**
+ * Beats and key of a recording with the parts at `wanted` of drums, bass, voice and rest, as `{ parts, heard }`; see `HeardSong`.
+ * `tempo` is what its clip or file says, 0 to find out.
+ */
+export async function takeApart(sound, wanted, { tempo = 0, signal, progress = () => {}, split = separate, key = harmony, beats = findBeats }) {
+  let found = await beats(sound, signal, tempo)
+  // Long chords can have too few clear beats at their tempo, and enough at half of it.
+  if (tempo && found[1] < 8) found = await beats(sound, signal)
+  const grid = gridOf(found, sound, tempo)
   progress(0.1)
-  const found = (await key(sound, (p) => progress(0.1 + 0.1 * p), signal)).key
+  const heard = (await key(sound, (p) => progress(0.1 + 0.1 * p), signal)).key
   const all = await split(sound, 'four', (p) => progress(0.2 + 0.8 * p), signal)
   const parts = wanted.map((i) => all[i])
   const { bpm, beats: count, first, loose } = grid
-  return { parts, heard: { bpm, beats: count, first, loose, tonic: found ? found[0] : -1, minor: found?.[1] === 1, levels: parts.map((part) => beatLevels(part, grid)) } }
+  return { parts, heard: { bpm, beats: count, first, loose, tonic: heard ? heard[0] : -1, minor: heard?.[1] === 1, before: beatLevels(parts[0], grid, true), levels: parts.map((part) => beatLevels(part, grid)) } }
 }
 
 /**
@@ -64,14 +74,20 @@ export function createTwoSongs({ ui, store, strays, pick, decode, report, apart 
     wake()
   }
 
-  async function read(clip, file) {
-    if (file) return decode(files.get(file))
+  // The sound of a side and the tempo that its file or clip says, 0 for none.
+  async function read(clip, file, tempo) {
+    if (file) {
+      const sound = await decode(files.get(file))
+      const said = (await readTags(files.get(file))).bpm || sound.tempo
+      // What no song can have is no tempo.
+      return { sound, tempo: said >= 20 && said <= 400 ? said : 0 }
+    }
     const { exports: x, handle } = ui()
     const [id, offset, seconds] = pull(x, Float64Array, (ptr, n) => x.app_clip_source(handle, clip, ptr, n))
     const audio = id && await store.sample(id)
     if (!audio) throw Error('The recording of a clip is missing.')
     const from = Math.round(offset * audio.rate)
-    return { rate: audio.rate, channels: audio.channels.map((side) => side.slice(from, from + Math.round(seconds * audio.rate))) }
+    return { sound: { rate: audio.rate, channels: audio.channels.map((side) => side.slice(from, from + Math.round(seconds * audio.rate))) }, tempo }
   }
 
   async function begin() {
@@ -86,9 +102,9 @@ export function createTwoSongs({ ui, store, strays, pick, decode, report, apart 
     try {
       const songs = []
       for (const [i, wanted] of [[2], [0, 1, 3]].entries()) {
-        const sound = await read(request.clips[i], request.files[i])
+        const { sound, tempo } = await read(request.clips[i], request.files[i], request.tempos[i])
         signal.throwIfAborted()
-        songs.push(await apart(sound, wanted, { signal, progress: (p) => { if (job === current) tell(0.95 * (i + p) / 2) } }))
+        songs.push(await apart(sound, wanted, { tempo, signal, progress: (p) => { if (job === current) tell(0.95 * (i + p) / 2) } }))
         signal.throwIfAborted()
         await breathe()
       }

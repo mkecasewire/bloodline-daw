@@ -244,7 +244,7 @@ export function createTimecodeFollower({ player, start, onProblem, now }) {
       }
     }
     if (good) follow(time)
-    return { locked: !!good, rate: good?.rate }
+    return { locked: !!good, rate: good?.rate, leads: !!good || started }
   }
 
   function follow(time) {

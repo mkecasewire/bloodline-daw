@@ -233,6 +233,9 @@ pub struct Project {
     // See `take_marks.blood`.
     @std.Json(omit_empty)
     priv take_books: Vec<TakeBook> = []
+    // See `imported.blood`.
+    @std.Json(omit_empty)
+    priv imports: Vec<ImportList> = []
     // Tracks, clips, sends, devices, rows, markers and the clips of cells share one id sequence.
     priv next_id: u32
 }
@@ -264,6 +267,9 @@ pub struct Session {
     priv rev: u64
     priv material: u64 = 1
     priv take: Option<Take> = .None
+    // Whether another machine leads, and whether somebody chose the loop since; see `set_led`. Neither saved nor undone.
+    priv led: bool = false
+    priv loop_woken: bool = false
     // What the host has made from plugins. Neither saved nor undone.
     priv renders: Vec<Render> = []
     // An edit was refused for the sake of a frozen track; see `take_refusal`.
@@ -297,8 +303,6 @@ pub struct Session {
     priv left_behind: bool = false
     // Plain-text song notepad; saved with the project, not part of song undo.
     priv notepad: str = ""
-    // See `keep_import`. Saved, but not undone.
-    priv imported: Option<ImportList> = .None
 }
 
 priv fn empty_project() -> Project {
@@ -350,9 +354,9 @@ priv fn replace_project(mut s: Session, move p: Project) {
     s.at_hand = []
     s.held.clear()
     s.quieter = 1.0
+    s.loop_woken = false
     s.wrote = 0
     s.notepad = ""
-    s.imported = .None
     sweep(mut s)
 }
 
@@ -1016,6 +1020,8 @@ priv struct ProjectDelta {
     @std.Json(omit_empty)
     take_books: Option<Vec<TakeBook>> = .None
     @std.Json(omit_empty)
+    imports: Option<Vec<ImportList>> = .None
+    @std.Json(omit_empty)
     lyrics: Option<Vec<LyricLine>> = .None
     @std.Json(omit_empty)
     credits: std.FieldPatch<Credits> = .Unchanged
@@ -1062,6 +1068,7 @@ priv fn diff_projects(a: Project, b: Project) -> ProjectDelta {
         key: diff_patch(a.key, b.key)
         chords: diff_opt(a.chords, b.chords)
         take_books: diff_opt(a.take_books, b.take_books)
+        imports: diff_opt(a.imports, b.imports)
         lyrics: diff_opt(a.lyrics, b.lyrics)
         credits: diff_patch(a.credits, b.credits)
         to_dos: diff_opt(a.to_dos, b.to_dos)
@@ -1100,6 +1107,7 @@ priv fn apply_delta(mut p: Project, mut d: ProjectDelta) {
     swap_patch(mut p.key, mut d.key)
     swap_opt(mut p.chords, mut d.chords)
     swap_opt(mut p.take_books, mut d.take_books)
+    swap_opt(mut p.imports, mut d.imports)
     swap_opt(mut p.lyrics, mut d.lyrics)
     swap_patch(mut p.credits, mut d.credits)
     swap_opt(mut p.to_dos, mut d.to_dos)
@@ -1170,6 +1178,7 @@ priv fn delta_weight(d: ProjectDelta) -> u64 {
     if d.others is .Some(xs) { for x in xs { settings += x.kept.params.len() + x.kept.samples.len() } }
     if d.mix_devices is .Some(ds) { for dev in ds { settings += dev.params.len() } }
     if d.take_books is .Some(xs) { for b in xs { settings += b.marks.len() } }
+    if d.imports is .Some(xs) { for x in xs { settings += x.lines.len() + x.lost.len() } }
     let markers: u64 = if d.markers is .Some(xs) { xs.len() } else { 0 }
     let chords: u64 = if d.chords is .Some(xs) { xs.len() / 4 } else { 0 }
     let lyrics: u64 = if d.lyrics is .Some(xs) { xs.len() / 4 } else { 0 }
@@ -1353,9 +1362,11 @@ pub fn Session.undo(mut s: Session) -> bool {
     s.wrote = 0
     s.rev += 1
     if u.material { new_material(mut s) }
+    let looped = s.p.loop_on
     let held = s.pressed()
     apply_step_undo(mut s.p, mut u)
     s.keep_pressed(held)
+    if s.p.loop_on != looped { wake_loop(mut s) }
     s.redos.push(move u)
     sweep_stretches(mut s)
     true
@@ -1369,9 +1380,11 @@ pub fn Session.redo(mut s: Session) -> bool {
     s.wrote = 0
     s.rev += 1
     if u.material { new_material(mut s) }
+    let looped = s.p.loop_on
     let held = s.pressed()
     apply_step_redo(mut s.p, mut u)
     s.keep_pressed(held)
+    if s.p.loop_on != looped { wake_loop(mut s) }
     s.history_weight += u.weight
     s.undos.push(move u)
     sweep_stretches(mut s)
@@ -1424,6 +1437,7 @@ pub fn Session.set_loop(mut s: Session, a: f64, b: f64) -> bool {
     let before = s.p.clone()
     s.p.loop_start = start
     s.p.loop_end = end
+    wake_loop(mut s)
     finish(mut s, move before)
 }
 
@@ -1432,6 +1446,7 @@ pub fn Session.set_loop_on(mut s: Session, on: bool) -> bool {
     if s.take.is_some() { return false }
     let before = s.p.clone()
     s.p.loop_on = on
+    wake_loop(mut s)
     finish(mut s, move before)
 }
 
@@ -1453,6 +1468,12 @@ pub fn Session.set_master_gain(mut s: Session, gain: f64) -> bool {
 /// Writes a v2 plan if the buffer fits, omitting material already posted. Returns the length it needs.
 /// During a take it leaves out the clips and cells of the tracks being recorded.
 pub fn Session.plan(s: Session, posted: f64, mut out: [f64]) -> u64 {
+    let need = s.plan_as_saved(posted, mut out)
+    if s.loop_rests() && out.len() >= need { out[4] = 0.0 }
+    need
+}
+
+priv fn Session.plan_as_saved(s: Session, posted: f64, mut out: [f64]) -> u64 {
     let whole = posted != s.material.to_f64()
     if s.held.is_empty() && s.tried.is_empty() && s.adding.is_none() && s.heard_take.is_none() && s.awake.is_empty() && s.at_hand.is_empty() && s.quieter == 1.0 && !s.marked() && (s.p.cells.is_empty() || !s.p.tracks.view_of().any({ t => t.layer.is_some() })) { return write_plan(s.p, s.samples, s.lists, s.curves, s.playable_stretches(), s.renders, s.material.to_f64(), whole, s.take.clone() ?? Take {}, s.pace, true, s.at_hand, mut out) }
     let (added, known) = with_added(s, turned_down(s, with_heard(s, with_awake(s, with_held(s.p, s.held)))))

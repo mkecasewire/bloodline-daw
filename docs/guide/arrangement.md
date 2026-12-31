@@ -25,7 +25,8 @@ on separate tracks to hear both at once.
 Select a clip to see its details at the bottom. Close other panels or make the
 window taller if needed. Click a value, type and press **Enter**. **Start** moves
 the clip. **End** and **Length** trim the right edge. In 4/4, `3.1.1` means the
-start of bar 3. A length of `2.0.0` means two whole bars. For audio, enter
+start of bar 3. A length of `2.0.0` means two whole bars. **Start** and **End** also take a time, such as `2:14.5` or `134 s`, and one with
+frames: `00:02:14:12`. That counts like the clock of the video, or as timecode if **Preferences › Sync** uses it. For audio, enter
 **Gain** in decibels and **Fade in** or **Fade out** in seconds.
 
 ## Find your place

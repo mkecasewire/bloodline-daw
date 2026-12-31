@@ -44,7 +44,8 @@ const synthReturn = `import('./hardware-record.js').then(({ chooseReturn }) => v
 // Something to follow and something to send the beat to.
 const midiPorts = `(() => {
   const port = (id, name) => [id, { id, name, state: 'connected', connection: 'open', onmidimessage: null, send() {}, clear() {}, open: async () => {}, close: async () => {} }]
-  navigator.requestMIDIAccess = async () => ({ inputs: new Map([port('in', 'Drum box')]), outputs: new Map([port('out', 'Synth')]), onstatechange: null })
+  window.madeUpMidi ??= { inputs: new Map([port('in', 'Drum box')]), outputs: new Map([port('out', 'Synth')]), onstatechange: null }
+  navigator.requestMIDIAccess = async () => madeUpMidi
 })()`
 // A file of settings, dropped on the page.
 const settingsFile = `(async () => {
@@ -66,12 +67,12 @@ const unplugged = { run: 'delete navigator.requestMIDIAccess' }
 const turned = [{ run: midiBox }, 'Knobs of a controller follow the open panel…', { run: 'for (let n = 20; n < 28; n++) turnBox(n)' }]
 const forgotten = ['Preferences: Controllers', { click: 'Forget them' }, { click: 'Disconnect' }, unplugged]
 
-// The styles of the drum steps come from a worker, and so do the hits.
+// The page loads the drum steps when they are opened. Their styles come from a worker, and so do the hits.
 const stepsFilled = { run: `(async () => {
   const wait = async (done) => { for (let i = 0; i < 200 && !done(); i++) await new Promise((go) => setTimeout(go, 50)) }
-  const fill = document.querySelector('#drum-steps [data-fill]')
-  await wait(() => !fill.disabled)
-  fill.click()
+  const fill = () => document.querySelector('#drum-steps [data-fill]')
+  await wait(() => fill() && !fill().disabled)
+  fill().click()
   await wait(() => !document.querySelector('#drum-steps [data-add]').disabled)
 })()` }
 
@@ -106,6 +107,7 @@ export const PANELS = [
   { name: 'find an effect', open: ['Mixer or arrangement', { click: 'Add an effect to Drums' }, { type: 'comp' }], after: [{ press: 'Escape' }, 'Mixer or arrangement'] },
   toggled('launcher', 'Clip launcher or arrangement'),
   { name: 'launcher cell', open: ['Clip launcher or arrangement', 'Launcher: Add row', 'Launcher: New notes in the cell', 'Launcher: Start and length of the cell…'], after: ['Clip launcher or arrangement'] },
+  { name: 'launcher several cells', open: ['Clip launcher or arrangement', 'Launcher: Add row', 'Launcher: New notes in the cell', 'Launcher: Duplicate row', { press: 'ArrowUp', modifiers: 10 }, 'Launcher: Transpose the cells…'], after: ['Clip launcher or arrangement'] },
   { name: 'launcher cell fill', open: ['Clip launcher or arrangement', 'Launcher: Add row', 'Launcher: New notes in the cell', 'Use instrument: Drum machine', { click: 'Replace instrument' }, 'Launcher: Add a fill to the cell…'], after: ['Clip launcher or arrangement', undo] },
   { name: 'launcher cell groove', open: ['Clip launcher or arrangement', 'Launcher: Add row', 'Launcher: New notes in the cell', 'Launcher: Groove of the cell…'], after: ['Clip launcher or arrangement'] },
   { name: 'launcher cell colour', open: ['Clip launcher or arrangement', 'Launcher: Add row', 'Launcher: New notes in the cell', 'Launcher: Colour of the cell…'], after: ['Clip launcher or arrangement'] },
@@ -180,6 +182,7 @@ export const PANELS = [
   panel('sounds of a DX7', { drop: fileURLToPath(new URL('../fuzz/sample.syx', import.meta.url)) }),
   panel('missing plugins', 'Missing plugins…'),
   panel('finish for release', 'Finish for release…'),
+  { name: 'finish for release, done', open: ['Finish for release…', { click: 'Start' }, ...Array(6).fill(shows('Hear after')), { click: 'MP3' }, { click: 'Save MP3' }, { run: 'new Promise((done) => setTimeout(done, 5000))' }], after: ['Finish for release…', { click: 'Change settings' }, { press: 'Escape' }] },
   { name: 'record the synth', open: [{ run: synthReturn }], after: [] },
   panel('practice', 'Practise…'),
   { name: 'practice with many tracks', open: [...Array(3).fill('Add audio track'), 'Practise…', { click: 'Later tracks' }, { click: 'Quiet' }], after: Array(3).fill(undo) },
@@ -208,6 +211,7 @@ export const PANELS = [
   panel('keys of another program', 'Preferences: Keyboard', { click: 'Start from the keys of…' }),
   { name: 'preferences Sync with devices', open: [{ run: midiPorts }, 'Preferences: Sync', { click: 'Turn on' }], after: ['Preferences: Sync', { click: 'Turn off' }, unplugged] },
   { name: 'preferences Sync with timecode', open: [{ run: midiPorts }, 'Ruler: Time', 'Preferences: Sync', { click: 'Turn on' }, { click: 'MIDI timecode' }, { click: '29.97 drop' }], after: ['Preferences: Sync', { click: 'MIDI clock' }, { click: 'Turn off' }, unplugged, 'Ruler: Bars'] },
+  { name: 'preferences Sync without all messages', open: [{ run: midiPorts }, 'Preferences: Sync', { click: 'Turn on' }, { click: 'MIDI timecode' }, { run: 'madeUpMidi.sysexEnabled = false' }, { click: '24' }], after: ['Preferences: Sync', { click: 'MIDI clock' }, { click: 'Turn off' }, { run: 'delete madeUpMidi.sysexEnabled' }, unplugged] },
   { name: 'knobs being turned', open: [...turned.slice(0, 2), { run: 'turnBox(20)' }], after: ['Preferences: Controllers', { click: 'Disconnect' }, unplugged] },
   { name: 'knobs that follow', open: turned, after: forgotten },
   { name: 'instrument with knobs', open: [...turned, { press: 'Escape' }, notes, 'Instrument of the track'], after: forgotten },

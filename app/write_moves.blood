@@ -300,7 +300,7 @@ priv fn Held.track_playhead(mut h: Held, m: Model) {
     h.seen = m.clock.now
     h.at = at
     if std.f64.abs(at - last - went) > SEEK_S {
-        let round = p.loop_on && last <= to && at >= from && at < last && std.f64.abs(to - last + at - from - went) <= SEEK_S
+        let round = m.song.loops() && last <= to && at >= from && at < last && std.f64.abs(to - last + at - from - went) <= SEEK_S
         if round { h.add(m, turn) }
         h.end_run(m)
         h.raw.push(session.Point { beat: if round { first } else { m.playhead() }, value: h.value })

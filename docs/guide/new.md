@@ -139,7 +139,7 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 - **Paste a folk tune and hear it.** Copy a tune in ABC notation from the web and press Ctrl+V in an empty song, or
   drop an `.abc` file. Its chords can play along. [Paste a tune in ABC notation…](app) See [Open songs from other
   programs](import.md).
-- **Open scores of MuseScore as they are.** Drop a `.mscz` file of MuseScore 3 or 4 on the arrangement. Chord names,
+- **Open scores of MuseScore as they are.** Drop a `.mscz` file of MuseScore 1 to 4 on the arrangement. Chord names,
   repeats, words and loudness come along, and a preview shows what stays out. [Import sheet music…](app) See [Open
   songs from other programs](import.md).
 - **Print a score.** View the song or one part on A4 or Letter paper. [Show as sheet music](app) See [Sheet
@@ -158,6 +158,8 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Play by hand
 
+- **Keep drum machines in time from every browser.** MIDI clock now also runs in Chrome and Edge. While the song follows another machine, its
+  loop is off and comes back by itself. [Preferences: Sync](app) Read more in [Synths and drum machines on your desk](hardware.md).
 - **Hit small buttons with a finger.** On a tablet, a finger beside a small button, a close mark, a point of automation or the end of a clip
   or of the loop now gets the nearest one. Read more in [Tablets, pens and phones](touch.md).
 - **Bend further with the pitch wheel.** Click **Bend 2 st** above an instrument and choose up to 24 semitones for its
@@ -238,6 +240,9 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 - **Play the 377 sounds of Drip Synth.** Choose **Drip Synth** on an instrument track and pick one under **Sound**, from basses to
   FM and drums. Hold a chord with **Arpeggio** on to hear it in the tempo of the song. Drip Synth is by Dotan J. Nahum. Read more in
   [Choose an instrument](instruments.md).
+- **Hear every song of a set as it was made.** In **Mix songs into a set** a song is stretched only until its own tempo is reached. Songs that
+  change their tempo or time signature between the joins can take part too. [Mix songs into a set…](app) Read more in
+  [Put together an album](album.md).
 - **Draw your own kick.** Choose **Kick maker** on an instrument track. Drag two points for how the pitch falls and two for how
   the level falls, add a click, tune the end to the key of the song, and send the result to a drum pad. Read more in
   [Drums](drums.md).
@@ -382,6 +387,8 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Arrange clips and parts
 
+- **Edit a podcast without cutting its music.** Take time out and the music under the voices can run on, hear **Cut out pauses…** before you
+  apply it, and put parts where sentences begin. Read more in [Build the whole song](song-parts.md).
 - **Try a verse without its second guitar.** Select clips and press **Alt+M**: they turn pale and silent, also in exports, and stay where
   they are. Press it again to hear them. [Mute clips, or let them sound again](app) Read more in [The arrangement](arrangement.md).
 - **Write down what to do where it is to be done.** Press **Shift+Enter** while you listen, type “breath too loud” and
@@ -434,6 +441,8 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Set the tempo and work with video
 
+- **Put a voice over music at the right tempo.** The tempo that a clip or a file names is used as it is, and what is
+  sung before the first bar stays. [Voice over other music…](app) See [Change and repair recordings](repair.md).
 - **Run with film recorders, light desks and multitrack machines.** Send MIDI timecode or follow it, at 24, 25, 29.97
   or 30 frames, with your own start time. [Preferences: Sync](app) See [Synths and drum machines on your
   desk](hardware.md).
@@ -562,7 +571,9 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Add effects
 
-- **Bring a bass from its cable and from its amp together.** Add **Phase fit** under **More** to one of them, press **Fit to…** and choose the
+- **Find Split where you look for it.** The groups in the menu of effects have new names, and some effects moved. **Split**,
+  **Channel strip**, **Glue** and **Drum bus** are now under **Split, buses and more**. See [Effects](effects.md).
+- **Bring a bass from its cable and from its amp together.** Add **Phase fit** under **Split, buses and more** to one of them, press **Fit to…** and choose the
   other. It listens to eight seconds and finds the setting with the most bass. See [Each effect in detail](each-effect.md).
 - **Play guitar through captures of real amps.** Drop a `.nam` file on the new effect **Amp capture** and play through
   it, live or on a recording. The song keeps the capture and takes it along. See [Each effect in
@@ -600,25 +611,25 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
   group of voices, holds still in pauses and can keep a voice above the music. See [Change and repair
   recordings](repair.md).
 - **Let the voice through.** The new effect **Make room** turns down only the frequencies that the voice has at that
-  moment. Find it under **Loudness** in **Effects**. See [Each effect in detail](each-effect.md).
+  moment. Find it under **Loudness and tone** in **Effects**. See [Each effect in detail](each-effect.md).
 - **Pump without a second track.** The new effect **Volume shape** moves the volume along a curve on every beat. Find
   it under **Movement** in **Effects**. See [Each effect in detail](each-effect.md).
 - **Make drums hit with one effect.** **Drum bus** drives, sharpens and squeezes a drum track or group, and adds a low
   note to every kick that can follow the key of the song. See [Each effect in detail](each-effect.md).
 - **Hold a group or the whole mix together.** The new effect **Glue** is a slow and gentle compressor with few choices
-  and a release that adapts to the music. Find it under **Loudness** in **Effects**. See [Each effect in
+  and a release that adapts to the music. Find it under **Split, buses and more** in **Effects**. See [Each effect in
   detail](each-effect.md).
 - **Cut off the peaks of drums cleanly with Clipper.** Shave peaks at the ceiling with a hard or soft knee, and listen
-  to what is removed with **Hear cut**. Find it under **Loudness** in **Effects**. See [Each effect in
+  to what is removed with **Hear cut**. Find it under **Loudness and tone** in **Effects**. See [Each effect in
   detail](each-effect.md).
 - **Take the whistle out of a voice.** The new effect **Harshness** finds ringing tones by itself and turns them down
-  only while they are there. Find it under **Loudness** in **Effects**. See [Each effect in detail](each-effect.md).
+  only while they are there. Find it under **Loudness and tone** in **Effects**. See [Each effect in detail](each-effect.md).
 - **Adjust the middle or sides with eight bands.** Add Equaliser 8 or keep your four existing bands with [Turn into
   Equaliser 8](app). Try a steep cut, a notch or a tilt. See [Each effect in detail](each-effect.md).
 - **Hear the bass on a phone, and open up a dull recording.** The new effect **Bass and air** adds overtones that an
   equaliser cannot turn up, and the track stays as loud as it was. See [Each effect in detail](each-effect.md).
 - **Take away noise and hum while it plays.** The new effect **Noise remover** cleans a microphone or a guitar at
-  once, also while you record. Find it under **Space and voice** in **Effects**. See [Each effect in
+  once, also while you record. Find it under **Loudness and tone** in **Effects**. See [Each effect in
   detail](each-effect.md).
 - **Correct a voice while singing.** The new effect **Live tuning** brings each note to the key of the song, from
   hidden help to hard and instant. It adds no delay. See [Each effect in detail](each-effect.md).
@@ -634,7 +645,7 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 - **Add warm, moving echoes to any track.** The effect **Echo** gives you stereo and ping-pong echoes synced to the
   tempo, with tape age, ducking, blur, reverse and freeze. [Effects of the track](app) See [Effects](effects.md).
 - **Draw every single echo.** The new effect **Drawn echoes** plays up to sixteen echoes in time with the song, each
-  with its own level, place and brightness. Find it under **More** in **Effects**. See [Each effect in
+  with its own level, place and brightness. Find it under **Space and voice** in **Effects**. See [Each effect in
   detail](each-effect.md).
 - **Try twenty new spaces.** In the effect **Room**, open **Response** to put a track in a cabin, a hall or even a
   telephone, or choose a recording of any other room. [Effects of the track](app) See [Each effect in
@@ -647,7 +658,7 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
   detail](each-effect.md).
 - **Put a sound behind, above or close to the listener.** The new effect **Around the head** places it by direction,
   height and distance for headphones, or lets it go round in time with the song. **For speakers** checks the mix
-  without them. Find it under **More** in **Effects**. See [Each effect in detail](each-effect.md).
+  without them. Find it under **Space and voice** in **Effects**. See [Each effect in detail](each-effect.md).
 - **Distort a sound, or only a part of it.** **Distortion** has twelve kinds from warm to destroyed, up to three
   bands, a gate, feedback and six sounds to start from. Add it in the effects of a track. See [Each effect in
   detail](each-effect.md).
@@ -702,7 +713,12 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Launch loops and play on stage
 
-- **Loop yourself with one pedal.** Add **Looper** under **More**: press, play, press, and it goes round. Add more on top, take the
+- **Stop a set and go on with it.** In the launcher, **Space** now keeps the cells that ran: press it again and they start together. **Capture**
+  can begin while cells play, and also writes the notes you play and the tempos of rows. Read more in [Launching loops](launcher.md).
+- **Change several cells of the launcher at once.** Choose them with **Shift** or **Ctrl** and a click, then transpose, copy, colour, shorten or
+  delete all of them in one step. The number keys reach all rows, a track is armed with **R** below its column, and a jump to a row
+  still finds it after you move rows. Read more in [Launching loops](launcher.md).
+- **Loop yourself with one pedal.** Add **Looper** under **Split, buses and more**: press, play, press, and it goes round. Add more on top, take the
   last layer away, and keep the loop as a clip. See [Mixing](mixing.md).
 - **Change a loop in the launcher while it plays.** Right-click a cell of notes and open **Notes**: add a fill,
   quantise, vary, strum, make chords, change the octave, reverse, or play it twice as fast or slow. It does not stop
@@ -760,6 +776,8 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 - **Open a DAWproject as it was.** Clips lie right where the tempo changes, crossfades stay crossfades, and linked clips still change together.
   A file with too many clips brings the tracks that fit. Read more in
   [Open songs from other programs](import.md).
+- **Open the old scores of the web.** Scores that were saved by MuseScore 1 and 2 now open as they are, and strummed
+  chords of Guitar Pro sound string by string. [Import sheet music…](app) See [Open songs from other programs](import.md).
 - **Bring in more of an Ardour session.** Automation of volume and pan, level lines, muted and combined regions come along, and layers that sound
   together get tracks side by side. [Import Ardour session…](app) Read more in [Open songs from other programs](import.md).
 - **Bring in more of an AAF session.** Mute, solo and moving pan come along, and you can give every channel of a surround recording a
@@ -818,6 +836,11 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Open songs from Ableton Live
 
+- **Keep wide bends from Live and REAPER.** A bend of an octave now stays an octave when you import a set or a project, and so do bends of single
+  notes. They also go to REAPER and Ableton Live when you save for those. Read more in [Ableton Live sets](ableton.md).
+- **Find the missing audio of all imports at once.** Every Ableton set or clip that you add to a song now has a list of its own. Click
+  **Find missing audio…** below the lists, and one folder is searched for the files of all of them.
+  Read more in [Bring in a song from Ableton Live](ableton.md).
 - **Drop a whole Ableton project.** The set opens with its recordings, and its locators become the parts of the song.
   [Import from Ableton…](app) See [From Ableton Live](ableton.md).
 - **See all your Ableton sets at once.** Choose a folder and read which sets have all their sounds and plugins before
@@ -852,6 +875,9 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Export and share
 
+- **Save the finished song as MP3 or FLAC too.** Finish for release now has every format of the export, with artist, album and
+  picture, and says if compressing lifted the peaks above the limit. [Finish for release…](app) Read more in
+  [Finish a mix for release](finish.md).
 - **Take layered instruments to REAPER, Ableton Live and AAF.** Each layer arrives as a track of its own beside the first, with the notes that
   it plays. [Save as REAPER project…](app) Read more in [Export](export.md).
 - **Send single tracks as MP3 or FLAC.** Every track on its own now comes in all formats of the whole mix. [Export

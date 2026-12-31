@@ -77,18 +77,21 @@ pub enum OutSound {
     Midi { part: OutPart }
 }
 
-/// Notes and the wheels under them, all in quarter notes. A `bend` goes from -1 to 1, `modulation` and `pressure` from 0 to 1.
+/// Notes and the wheels under them, all in quarter notes. A `bend` goes from -1 to 1, which is `range` semitones, `modulation` and `pressure` from 0 to 1.
 pub struct OutPart {
     pub length: f64
     pub notes: Vec<OutNote> = []
     pub bend: Vec<OutPoint> = []
     pub modulation: Vec<OutPoint> = []
     pub pressure: Vec<OutPoint> = []
+    pub range: u32 = 2
+    /// Messages for single channels.
+    pub others: Vec<Control> = []
 }
 
 /// A note. `velocity` goes from 0 to 1.
 @derive(Copy)
-pub struct OutNote { pub start: f64, pub length: f64, pub key: u32, pub velocity: f64 }
+pub struct OutNote { pub start: f64, pub length: f64, pub key: u32, pub velocity: f64, pub channel: u8 = 0 }
 
 priv const TICKS: f64 = 960.0
 // Beyond this many quarter notes no song goes on.
@@ -260,9 +263,14 @@ priv fn write_part(mut out: str, part: OutPart) {
         let to = std.num.max(from + 1, tick_of(n.start + n.length))
         // A velocity of 0 would end the note.
         let velocity = seven(std.f64.max(n.velocity, 0.008))
-        all.push(Message { tick: from, rank: 2, status: 0x90, a: n.key, b: velocity })
-        all.push(Message { tick: to, rank: 0, status: 0x80, a: n.key, b: 0 })
+        all.push(Message { tick: from, rank: 2, status: 0x90 | n.channel.to_u32() & 15, a: n.key, b: velocity })
+        all.push(Message { tick: to, rank: 0, status: 0x80 | n.channel.to_u32() & 15, a: n.key, b: 0 })
     }
+    if part.range != 2 && !part.bend.is_empty() {
+        // Parameter 0 is how far the wheel bends.
+        for (a, b) in [(101u32, 0u32), (100, 0), (6, std.num.min(part.range, 127))] { all.push(Message { tick: 0, rank: 1, status: 0xb0, a, b }) }
+    }
+    for x in part.others { all.push(message_of(x)) }
     wheel(mut all, part.bend, 0xe0)
     wheel(mut all, part.modulation, 0xb0)
     wheel(mut all, part.pressure, 0xd0)
@@ -275,6 +283,14 @@ priv fn write_part(mut out: str, part: OutPart) {
     }
     // The end of the part.
     write_line(mut out, 4, "E ${std.num.max(at, tick_of(part.length)) - at} b0 7b 00")
+}
+
+priv fn message_of(x: Control) -> Message {
+    let (tick, channel) = (tick_of(x.at), x.channel.to_u32() & 15)
+    let value = if x.value.is_finite() { std.f64.clamp(x.value, -8192.0, 8191.0) } else { 0.0 }
+    if x.number == BEND { return Message { status: 0xe0 | channel, ..turn(tick, 0xe0, (value + 8192.0).to_u32()) } }
+    let small = std.f64.clamp(value, 0.0, 127.0).to_u32()
+    if x.number == PRESSURE { Message { status: 0xd0 | channel, ..turn(tick, 0xd0, small) } } else { Message { tick, rank: 1, status: 0xb0 | channel, a: x.number & 127, b: small } }
 }
 
 priv fn seven(x: f64) -> u32 { if x.is_finite() { std.f64.round(std.f64.clamp(x, 0.0, 1.0) * 127.0).to_u32() } else { 0 } }
