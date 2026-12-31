@@ -435,11 +435,13 @@ sound, a range of frequencies, the middle or the sides, or the left or the right
 chain on the left, a line and the number of the branch mark what is inside. Every branch has its own **Volume**, **Pan**, **Mute** and **Solo**.
 
 - For a bass that stays clean at the bottom, split by **Frequency**, set **Border 1** to 150 Hz and add **Distortion** to the upper branch.
-- For heavy compression beside the clean sound, choose **All to each** and put a **Compressor** in one branch. Two whole copies
-  are 6 dB louder than one, so turn them down.
+- For heavy compression beside the clean sound, choose **All to each** and put a **Compressor** in one branch. **Keep the level** is on
+  then: whole copies add up, so it turns the branches down until together they are as loud as the sound itself, also when you
+  add a branch. Switch it off to have them add up. Songs you made before keep their volumes.
 - For a wide echo behind a clear voice, split by **Middle and sides** and add **Delay** to the sides.
 
 Move an effect with **Up** and **Down**, which lead through the branches, or right-click it for **Move to…** and **Take out of the Split**.
+If a branch is last in the chain, an effect that you drag to the end goes into it. Drag it one row further down to put it behind the Split.
 Switching a Split off or removing it does the same to all that is in it. A plugin or a second Split cannot be in a branch.
 
 **Glue** belongs on a group or on **Main**. Lower **Threshold** until it turns down by 2 to 4 dB at the loudest moments. With

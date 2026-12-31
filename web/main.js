@@ -4409,7 +4409,7 @@ async function exportDawproject(soundMode) {
     const exportPlan = planBytes.length ? JSON.parse(new TextDecoder().decode(planBytes)) : { name: 'Untitled', audio: [], renders: [] }
     const { project } = parseProjectXml(xmlBytes)
     project.title = exportPlan.name || 'Untitled'
-    const needsRender = mode !== 'none' || (exportPlan.audio ?? []).some((a) => a.stretched)
+    const needsRender = mode !== 'none' || (exportPlan.audio ?? []).some((a) => a.stretched) || (exportPlan.renders ?? []).some((r) => r.split)
     const plan = needsRender ? await finishedPlan({ silent: true }) : null
     controller.signal.throwIfAborted()
     const module = needsRender ? await WebAssembly.compile(await loadEngine()) : null

@@ -427,6 +427,7 @@ priv fn write_setting(mut m: Model, id: u32, index: u32, value: f64) -> bool {
     if !value.is_finite() { return false }
     if m.write_value(m.setting_control(id, index), value) || m.refuse_led(m.setting_control(id, index)) { return true }
     let .Some(dev) = m.song.device(id) else { return false }
+    if dev.kind == catalog.SPLIT && index.to_u64() <= catalog.SPLIT_COUNT { return m.song.divide_split(id, index, value) }
     if dev.kind != catalog.SAMPLER || index < catalog.SAMPLER_START || index > catalog.SAMPLER_CROSSFADE {
         return m.song.set_device_param(id, index, value)
     }

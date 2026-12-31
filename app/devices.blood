@@ -157,6 +157,8 @@ pub fn Model.scroll_chain(mut m: Model, rows: i64) {
 @derive(Copy, Eq)
 pub enum DeviceMsg {
     Add { kind: u32 }
+    /// Turns the branches of the open Split down so that copies are no louder than the sound itself, or up again.
+    KeepLevel { keep: bool }
     /// Asks which effect to add to a branch of the open Split.
     AddInto { branch: u32 }
     Pick { id: u32 }
@@ -226,6 +228,7 @@ pub fn Model.on_device(mut m: Model, msg: DeviceMsg, mut cmds: ui.Cmds<Msg>) {
         }
         .TuneBoom => ()
         .AddInto { branch } => m.add_into(branch)
+        .KeepLevel { keep } => { let _ = m.song.keep_split_level(d.device, keep) }
         .Pick { id } => m.pick_device(id)
         .Step { down } => {
             let chain = m.chain(d.track)
@@ -600,9 +603,12 @@ pub fn Model.drag_device(mut m: Model, y: f64) {
     // Past an end the list scrolls by a row for each move of the pointer.
     if row < 0.0 { d.top = std.u64.saturating_sub(d.top, 1) }
     if row > m.chain_rows().to_f64() { d.top += 1 }
-    let len = m.chain(d.track).len()
+    let chain = m.chain(d.track)
+    let len = chain.len()
     d.top = std.num.min(d.top, std.u64.saturating_sub(len, m.chain_rows()))
-    d.gap = .Some(std.num.min(len, d.top + std.f64.clamp(row, 0.0, m.chain_rows().to_f64()).to_u64()))
+    // Below a branch at the end is the end of the branch, and another row down the place behind the Split.
+    let behind = !chain.is_empty() && chain[len - 1].branch != 0 && row > (len - d.top).to_f64()
+    d.gap = .Some(if behind { len + 1 } else { std.num.min(len, d.top + std.f64.clamp(row, 0.0, m.chain_rows().to_f64()).to_u64()) })
     m.dock = .Some(d)
 }
 
@@ -802,7 +808,12 @@ priv fn draw_device(mut v: ui.View<Msg>, m: Model, d: Dock, i: u64, x: session.D
     v.stack_at("device", id.to_u64(), ui.Box { h: px(DEVICE_H), style: bg }) { mut v =>
         // Where a dragged effect would go.
         if d.gap == .Some(i) { block(mut v, 0.0, 0.0, FILES_W, 2.0, rgb(SIGNAL)) }
-        if d.gap == .Some(i + 1) { block(mut v, 0.0, DEVICE_H - 2.0, FILES_W, 2.0, rgb(SIGNAL)) }
+        if d.gap == .Some(i + 1) {
+            // Beside the mark of the branch if the effect would join it.
+            let left = if x.branch != 0 && i + 1 == m.chain(d.track).len() { 31.0 } else { 0.0 }
+            block(mut v, left, DEVICE_H - 2.0, FILES_W - left, 2.0, rgb(SIGNAL))
+        }
+        if d.gap == .Some(i + 2) && i + 1 == m.chain(d.track).len() { block(mut v, 0.0, DEVICE_H - 2.0, FILES_W, 2.0, rgb(SIGNAL)) }
         write(mut v, if i < 9 { "0${i + 1}" } else { "${i + 1}" }, 9.0, 6.0, 20.0, 14.0, ink, ui.Font.sized(11.0, 0))
         let label = if x.kind == catalog.MULTIBAND { name.replace(" compressor", "") } else { name.clone() }
         if x.branch != 0 { draw_branch_mark(mut v, x.branch, ink) }
@@ -887,6 +898,7 @@ priv fn draw_editor(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device) {
         }
         let about = split_note(m, d, x)
         if !about.is_empty() { line(mut v, "about", about, 11.0, 0, DIM_TEXT) }
+        if x.kind == catalog.SPLIT { keep_level_button(mut v, x) }
         if x.kind == catalog.LIVE_TUNE { tune_title(mut v, m, x) }
         if x.kind == catalog.NOTE_CANON { line(mut v, "rests", m.canon_hint(d.track, m.heard(x)), 11.0, 0, TEXT) }
         if x.kind == catalog.ROOM { room_title(mut v, m, x) }
