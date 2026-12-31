@@ -120,6 +120,7 @@ export const PANELS = [
 
 /** Commands with a panel that are left out, and why. */
 export const LEFT_OUT = {
+  'Search songs and take tracks or clips…': 'the panel of "Songs…"',
   'Send tracks as a file…': 'saves a file at once',
   'Import a folder…': 'the file dialog of the browser',
   'Import from Ableton…': 'the file dialog of the browser',

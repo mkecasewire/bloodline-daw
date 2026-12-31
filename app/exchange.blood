@@ -316,7 +316,7 @@ pub fn Model.plan(m: Model, posted: f64, mut out: [f64]) -> u64 {
 /// Does what a control of the panel or a menu command asks for.
 pub fn Model.on_tracks(mut m: Model, move msg: TracksMsg) {
     match msg {
-        .SongClips { action } => { m.on_choose_song_clips(action); return }
+        .SongClips { action } => { m.menu = .Tracks; m.on_choose_song_clips(action); return }
         .Send => { m.send_tracks(); return }
         .Choose => { m.ask(TRACK_FILE, 1.0); return }
         _ => ()
