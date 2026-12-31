@@ -9,9 +9,12 @@
   "main": "main.cjs",
   "scripts": {
     "start": "electron .",
-    "check": "electron check.cjs"
+    "check": "electron check.cjs",
+    "pack:win": "electron-builder --config builder.json --win --x64 --dir --publish never",
+    "setup:win": "powershell.exe -NoProfile -File wizard.ps1 && electron-builder --config builder.json --win nsis --x64 --publish never"
   },
   "devDependencies": {
-    "electron": "45.8.3"
+    "electron": "45.8.3",
+    "electron-builder": "26.18.0"
   }
 }
