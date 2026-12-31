@@ -47,7 +47,7 @@ pub fn Model.grab_head(m: Model, id: u32, y: f64) -> Grab {
     if y >= m.lanes_y() + m.row_y(row) + m.height(id) - m.reach(EDGE_PX, 12.0) { .HeadEdge { id } } else { .Head { id } }
 }
 
-// `x` counts from the timeline's left edge, `y` from the clip's top. All of a folded clip is its name strip.
+// `x` counts from the timeline's left edge, `y` from the clip's top. A finger moves a folded clip from anywhere.
 priv fn grab_clip(m: Model, c: session.Clip, x: f64, y: f64, folded: bool) -> Grab {
     let from = m.x_of(c.start)
     let to = m.x_of(c.end(m.bpm()))
@@ -61,14 +61,17 @@ priv fn grab_clip(m: Model, c: session.Clip, x: f64, y: f64, folded: bool) -> Gr
         if std.f64.abs(x - (b - HANDLE / 2.0)) <= corner { return .Fade { clip: c.id, right: true } }
     }
     if grab_level(m, c, x, y, false) is .Some(g) { return g }
-    let head = folded || y < m.reach(CLIP_HEAD_H, 26.0)
-    let edge = std.f64.min(if head { m.reach(EDGE_PX, 18.0) } else { m.reach(BODY_EDGE_PX, 12.0) }, wide / 4.0)
+    let head = y < m.reach(CLIP_HEAD_H, if folded { FOLD_H } else { 26.0 })
+    let edge = std.f64.min(if head || folded { m.reach(EDGE_PX, 18.0) } else { m.reach(BODY_EDGE_PX, 12.0) }, wide / 4.0)
     if x - from < edge { return .Edge { clip: c.id, right: false } }
     if to - x <= edge { return .Edge { clip: c.id, right: true } }
     if !head && grab_fade_line(m, c, x, y) is .Some(g) { return g }
     if grab_level(m, c, x, y, true) is .Some(g) { return g }
     if head { .Header { clip: c.id } } else { .Body { clip: c.id } }
 }
+
+/// Whether a clip lies in a folded row, where a click selects it from anywhere.
+pub fn Model.in_folded_row(m: Model, clip: u32) -> bool { m.song.clip(clip) is .Some(c) && m.is_folded(c.track) }
 
 /// The x where a clip's fade in ends and where its fade out begins, with the song's crossfades.
 pub fn fade_ends(m: Model, c: session.Clip, blends: [session.Crossfade]) -> (f64, f64) {
@@ -191,6 +194,7 @@ priv fn press(mut m: Model, area: Area, t: Touch) {
         .NotesEdge => .NotesEdge
         .InstrumentEdge => .InstrumentEdge
         .Handle { id, across, up } => .Handle { id, across, up }
+        .Room => m.grab_room(t.x, t.y)
         .Drawbar { id, index } => .Drawbar { id, index }
         .Key => .Key
         .Source { from } => .Source { from }
@@ -202,6 +206,9 @@ priv fn press(mut m: Model, area: Area, t: Touch) {
         m.choose_more(id, t.shift)
         return
     }
+    // Ctrl copies a folded clip from anywhere.
+    if grab is .Body { clip } && t.cmd && m.in_folded_row(clip) { grab = .Header { clip } }
+    if grab is .Room { id, .. } && m.hold_room(id, t) { return }
     if grab is .Body { clip } | .Level { clip, .. } | .AddLevel { clip } | .FadeCurve { clip, .. } | .BendLevel { clip, .. } && t.cmd && t.alt { grab = .Slip { clip } }
     if t.clicks == 2 && !(grab is .Slip { .. }) {
         if grab is .NotesEdge { m.toggle_tall_notes(); return }
@@ -257,13 +264,7 @@ priv fn press(mut m: Model, area: Area, t: Touch) {
     m.song.begin()
     m.grasp(grab)
     match grab {
-        .Header { clip } => {
-            let from = if t.shift && !was_picked { m.lead_clip() ?? 0 } else { 0 }
-            pick_clip(mut m, clip, t.shift || t.cmd, was_picked)
-            m.pick_between(from, clip)
-            if from != 0 && !t.alt { m.picked = m.with_twins(m.picked) }
-            m.pick_twins(clip, t.alt)
-        }
+        .Header { clip } => pick_more(mut m, clip, t.shift, t.cmd, t.alt, was_picked)
         .Edge { clip, right } => { pick_clip(mut m, clip, false, was_picked); m.pick_twins(clip, t.alt && !(right && t.shift)) }
         // A clip that is selected alone slides alone.
         .Slip { clip } => { pick_clip(mut m, clip, false, was_picked); if !was_picked { m.pick_twins(clip, false) } }
@@ -277,7 +278,18 @@ priv fn press(mut m: Model, area: Area, t: Touch) {
     }
 }
 
+// Selects the clip that was pressed. Shift takes all up to it and Ctrl only adds it. With Alt it goes without its twins.
+priv fn pick_more(mut m: Model, clip: u32, shift: bool, cmd: bool, alone: bool, was_picked: bool) {
+    let from = if shift && !was_picked { m.lead_clip() ?? 0 } else { 0 }
+    pick_clip(mut m, clip, shift || cmd, was_picked)
+    m.pick_between(from, clip)
+    if from != 0 && !alone { m.picked = m.with_twins(m.picked) }
+    m.pick_twins(clip, alone)
+}
+
 priv fn pick_clip(mut m: Model, clip: u32, add: bool, was_picked: bool) {
+    // A click on a copy opens it.
+    m.stay_on(0)
     if !was_picked {
         if !add { m.picked.clear() }
         m.picked.push(clip)
@@ -460,6 +472,7 @@ priv fn apply(mut m: Model, d: Drag, t: Touch) {
         }
         .Setting { id, index, strip } => m.drag_setting(id, index, strip, d, t)
         .Handle { id, across, up } => m.drag_handle(id, across, up, d, t)
+        .Room { id, width } => m.drag_room(id, width, d, t)
         .Drawbar { id, index } => m.pull_drawbar(id, index, d, t)
         .Band { id, band } => m.drag_band(id, band, d, t)
         .PictureHandle { id, index } => m.drag_picture(id, index, d, t)
@@ -684,6 +697,7 @@ priv fn release(mut m: Model, t: Touch) {
         if d.grab is .Source { from } { m.drop_source(from, t.x, t.y) }
         if d.grab is .StripEffect { track, id } { m.drop_strip_effect(track, id, t.cmd) }
         m.song.commit()
+        if d.repeat && d.grab is .Edge { clip, .. } { m.stay_on(clip) }
         if !t.alt {
             match d.grab {
                 .Head { id } => if m.top_along(id).len() > 1 { m.say("Moved ${m.top_along(id).len()} tracks.") }
@@ -715,14 +729,11 @@ priv fn click(mut m: Model, d: Drag, t: Touch) {
         .File { sample } => m.select_file(sample, true)
         .Builtin { index } => m.select_builtin(index)
         .OwnSound { id } => m.use_sound(id, false)
-        .Header { clip } => {
-            if d.was_picked && (d.shift || d.copy) {
-                let out: Vec<u32> = if d.alone { [clip] } else { m.with_twins([clip]) }
-                m.picked.retain { x => !out.contains(x) }
-            } else if d.was_picked {
-                m.picked = if d.alone { [clip] } else { m.with_twins([clip]) }
-            }
-            if !d.shift && !d.copy { start_at_clip(mut m, clip) }
+        .Header { clip } => click_clip(mut m, d, clip)
+        // The press selected nothing yet, because a drag from there selects time.
+        .Body { clip } if m.in_folded_row(clip) => {
+            pick_more(mut m, clip, d.shift, false, d.alone, d.was_picked)
+            click_clip(mut m, d, clip)
         }
         .Edge { clip, right: _ } | .Fade { clip, right: _ } => start_at_clip(mut m, clip)
         .Body { clip: _ } => place_marker(mut m, d, t)
@@ -747,9 +758,20 @@ priv fn click(mut m: Model, d: Drag, t: Touch) {
         .Device { id } => if d.shift || d.copy { m.choose_effect(id, d.shift) } else { m.pick_device(id) }
         .StripEffect { track, id } => { m.target_effects(track); m.pick_device(id) }
         .Tempo => m.start_edit(.Tempo)
+        .Room { id, .. } => m.click_room(id, t)
         .Source { from } => m.menu = .Instrument { menu: .Wave { menu: .Connect { from } } }
         _ => ()
     }
+}
+
+priv fn click_clip(mut m: Model, d: Drag, clip: u32) {
+    if d.was_picked && (d.shift || d.copy) {
+        let out: Vec<u32> = if d.alone { [clip] } else { m.with_twins([clip]) }
+        m.picked.retain { x => !out.contains(x) }
+    } else if d.was_picked {
+        m.picked = if d.alone { [clip] } else { m.with_twins([clip]) }
+    }
+    if !d.shift && !d.copy { start_at_clip(mut m, clip) }
 }
 
 // Playback starts at a clip that was clicked. What plays now goes on, and a recording keeps its place.
