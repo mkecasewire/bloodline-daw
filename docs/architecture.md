@@ -2582,15 +2582,23 @@ frames. The new recording starts at offset zero and the clip keeps its position 
 tune_open(rate: f64) -> u64
 tune_feed(job: u64, left: [f32], right: [f32]) -> bool
 tune_find(job: u64, root: u32, steps: u32, own: [f64], mut out: [f64]) -> u32    start, end, pitch sung and target of each note
-tune_correct(job: u64, strength: f64, glide: f64, vibrato: f64, left, right, mut out_left, mut out_right) -> bool
+tune_hear(job: u64, seconds: f64) -> f64           ends the feeding and listens to the next seconds; how much is done, up to 1, or -1
+tune_first(job: u64, root: u32, steps: u32, own: [f64], mut out: [f64]) -> u32   the notes found so far, as tune_find writes them
+tune_start(job: u64, strength: f64, glide: f64, vibrato: f64) -> bool            begins to correct, after tune_find
+tune_change(job: u64, left: [f32], right: [f32], mut out_left: [f32], mut out_right: [f32]) -> u32   the same audio again, and the next frames of the result; how many
 tune_close(job: u64) -> bool
 ```
 
-`steps` has a bit for each semitone above `root`. `own` has a number for each note, or none: 0 for the nearest note of the
+`steps` has a bit for each semitone above `root`. `own` has a number for each of the first notes, or none: 0 for the nearest note of the
 scale, −1 to leave it as sung, else the MIDI pitch, at most an octave away. `tune_find` returns 0 unless it hears one voice.
-The worker returns `notes` with its audio. The host hands them over with `app_tune_notes(handle, clip, rows)` before it
-reports the result. The panel keeps them, with the choices made by hand, while a change starts the job again. The exports
-are not in `stretch/`, because those would also end up in the engine.
+`tune_hear` settles what lies before a moment without any pitch, so the notes of `tune_first` are the first of those that
+`tune_find` gives in the end. `stretch.Tuner` holds back only a few periods of a voiced part, however long it is.
+
+The job is registered as one that works in pieces: `web/clip-job.js` fills the worker's memory with the part of the recording
+that it asks for in `need`, takes a part of the result from `made`, and sends the same memory back. So neither side copies a long
+recording at once. The worker sends `found` while it listens and `notes` with the end of its result. The host hands both
+over with `app_tune_notes(handle, clip, rows)`, the last before it reports the result. The panel keeps them, with the
+choices made by hand, while a change starts the job again. The exports are not in `stretch/`, because those would also end up in the engine.
 
 ### Backing voices
 

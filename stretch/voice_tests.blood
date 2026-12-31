@@ -158,3 +158,25 @@ test "a rough voice in noise keeps its octave" {
         for i in 8..42 { assert (midi_of(v.readings()[i].hz) - pitch).abs() < 1.0 }
     }
 }
+
+test "hearing in steps gives the first notes early and the same voice in the end" {
+    let x = sing(48_000.0, 2.4, { t => phrase(t) })
+    // Twice, with the silence at its ends between.
+    let twice: Vec<f32> = Vec.from_fn(2 * x.len()) { i => x[i % x.len()] }
+    let v = listen(twice, [], 48_000.0)
+    let .Some(l) = move Listener.new(48_000.0) else { return assert false }
+    assert l.feed(twice, [])
+    let h = Listener.hear(move l)
+    assert h.notes().is_empty()
+    let (done, early) = (0.0f64, 0u64)
+    while done < 1.0 {
+        let next = h.go_on(0.3)
+        assert next > done
+        done = next
+        if done < 0.6 { early = h.notes().len() }
+        for i in 0..h.notes().len() { assert h.notes()[i] == v.notes()[i] }
+    }
+    assert early >= 3 && v.notes().len() == 6
+    let w = Hearing.finish(move h)
+    assert w.readings() == v.readings() && w.notes() == v.notes()
+}

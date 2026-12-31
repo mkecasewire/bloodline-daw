@@ -168,6 +168,25 @@ test "pieces of any size give the same result" {
     for i in 0..l.len() { assert (r[i] - 0.5 * l[i]).abs() < 1.0e-5 }
 }
 
+test "a long note comes out while it still goes on, and little of it is held" {
+    let x = sing(48_000.0, 3.0, { _ => 56.6 })
+    let v = listen(x, [], 48_000.0)
+    let y: Vec<f32> = Vec.filled(x.len(), 0.0)
+    let none: Vec<f32> = []
+    assert retune(v, [57.0], Tuning {}, x, [], mut y, mut none)
+    let .Some(t) = Tuner.new(v, [57.0], Tuning {}) else { return assert false }
+    let z: Vec<f32> = Vec.filled(x.len(), 0.0)
+    let got: u64 = 0
+    for tenth in 0u64..30 {
+        let fed = 4800 * (tenth + 1)
+        assert t.feed(x[fed - 4800..fed], []) == 4800
+        got += t.read(mut z[got..], mut none)
+        // Two margins of 50 ms, and a period.
+        assert got + 9600 > fed
+    }
+    assert t.is_finished() && z == y
+}
+
 test "bad settings and odd sounds are refused or survived" {
     let x = sing(48_000.0, 0.5, { _ => 57.0 })
     let v = listen(x, [], 48_000.0)
