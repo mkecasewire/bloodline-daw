@@ -24,6 +24,7 @@ pub fn Session.duplicate_track(mut s: Session, id: u32) -> Option<u32> {
     let ids = [(t.id, t.id) for t in s.p.tracks if !has(old, t.id)]
     for k in 0..old.len() { ids.push((old[k], new[k])) }
     let copies: Vec<Track> = []
+    let parts: Vec<(u32, u32)> = []
     for i in top..s.p.tracks.len() {
         let .Some(k) = old.find_index({ x => x == s.p.tracks[i].id }) else { continue }
         last = i
@@ -33,7 +34,7 @@ pub fn Session.duplicate_track(mut s: Session, id: u32) -> Option<u32> {
         for d in mut t.effects { if old.find_index({ x => x == d.key }) is .Some(g) { d.key = new[g] } }
         rename_followed(mut t, ids)
         rename_layer(mut t, ids)
-        renew_parts(mut s.p, mut t)
+        parts.append_move(renew_part_ids(mut s.p, mut t))
         copies.push(move t)
     }
     for t in move copies {
@@ -46,7 +47,7 @@ pub fn Session.duplicate_track(mut s: Session, id: u32) -> Option<u32> {
     }
     for c in mut clips { c.id = new_id(mut s.p) }
     s.p.clips.append_move(move clips)
-    copy_columns(mut s.p, old, new)
+    copy_columns(mut s.p, old, new, parts)
     copy_links(mut s.p, old, new)
     if finish(mut s, move before) { .Some(new[0]) } else { .None }
 }
