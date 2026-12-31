@@ -104,8 +104,10 @@ pub const LEVELLER: u32 = 49
 pub const AROUND: u32 = 51
 /// Low cut, gate, compressor, tone, warmth and level in one.
 pub const STRIP: u32 = 50
+/// Up to sixteen echoes in time with the song, each drawn by itself.
+pub const TAPS: u32 = 52
 /// Every effect, in menu order.
-pub const EFFECTS: [u32; 51] = [
+pub const EFFECTS: [u32; 52] = [
     EQUALISER, COMPRESSOR, DELAY, REVERB, LIMITER,
     SATURATOR, CHORUS, FLANGER, PHASER, BITCRUSHER,
     GATE, DE_ESSER, STEREO_TOOL, TRANSIENT_SHAPER, GLITCH, DYNAMIC_EQ,
@@ -115,6 +117,7 @@ pub const EFFECTS: [u32; 51] = [
     LARGE_EQ, BUS_GLUE, MAKE_ROOM, LIVE_CLEAN, DOUBLER, VOWEL, CLIPPER, SOFTEN, SURROUND_WIDTH, VOLUME_SHAPE, BODY,
     LEVELLER,
     STRIP, AROUND,
+    TAPS,
 ]
 
 /// Two oscillators and noise through a resonant low-pass filter, 16 voices.
@@ -238,6 +241,7 @@ pub fn kind_name(kind: u32) -> Option<str> {
         BODY => .Some("Wooden body")
         LEVELLER => .Some("Steady level")
         STRIP => .Some("Channel strip")
+        TAPS => .Some("Drawn echoes")
         DOUBLER => .Some("Doubler")
         MAKE_ROOM => .Some("Make room")
         CLIPPER => .Some("Clipper")
@@ -335,6 +339,7 @@ pub fn param(kind: u32, index: u32) -> Option<Param> {
         BODY => body_param(index)
         LEVELLER => steady_level_param(index)
         STRIP => channel_strip_param(index)
+        TAPS => taps_param(index)
         DOUBLER => doubler_param(index)
         MAKE_ROOM => make_room_param(index)
         CLIPPER => clipper_param(index)

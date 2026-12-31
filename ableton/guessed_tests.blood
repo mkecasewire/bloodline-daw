@@ -35,7 +35,7 @@ test "the slots of an Impulse play the white keys from C3" {
     let slots = ""
     for i in 0..8 {
         let own = if i == 2 { "$sample${guessed_knob("Transpose", "-5")}${guessed_knob("Volume", "-6.0206")}${guessed_knob("Pan", "0.25")}${guessed_knob("Decay", "300")}${guessed_knob("FilterOn", "true")}${guessed_knob("FilterType", "0")}${guessed_knob("FilterFreq", "900")}${guessed_knob("Start", "50")}" }
-            else if i == 7 { sample.clone() } else { "" }
+            else if i == 7 { "$sample" } else { "" }
         slots.push("<Slot.$i>$own</Slot.$i>")
     }
     let z = guessed_impulse("<Slots>$slots</Slots>", "${guessed_knob("GlobalTranspose", "2")}${guessed_knob("GlobalVolume", "0.5")}")

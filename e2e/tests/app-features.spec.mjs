@@ -497,6 +497,7 @@ test('WAV, FLAC and MP3 carry title, artist and cover, and can be read again, al
 
   await command(page, 'Put together an album…')
   const album = page.locator('#album-panel')
+  await expect(album.getByLabel('Artist')).toBeEnabled()
   await album.getByLabel('Artist').pressSequentially('Somebody')
   await album.getByLabel('Cover').setInputFiles(cover)
   await expect(album.getByRole('button', { name: 'Remove cover' })).toBeVisible()
