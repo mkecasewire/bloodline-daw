@@ -38,12 +38,14 @@ import { createFindLoop } from './find-loop.js'
 import { createSampleLend } from './sample-lend.js'
 import { createSlicing } from './slice-worker.js'
 import { createSupport } from './support.js'
+import { createOwnTables } from './own-table.js'
 import { createCutPauses } from './cut-pauses.js'
 import { isAudacity, openAudacity } from './audacity.js'
 import { matchReaper, reaperDrop, reaperProject, turned } from './reaper.js'
 import { isLmms, lmmsProject } from './lmms.js'
 import { createIdeas } from './ideas.js'
 import { createGrooves } from './grooves.js'
+import { openKeyNames } from './key-names.js'
 import { savePack } from './loop-pack.js'
 import { createChordSound } from './chord-sound.js'
 import { createLayerKeys } from './layers.js'
@@ -79,7 +81,7 @@ import { COMPANION_PAGE, createPlugins, detectSystem, startCompanion } from './p
 import { createPluginTracks } from './plugin-tracks.js'
 import { SONG, createRecorder, findTakes, startTake } from './recorder.js'
 import { openRenders } from './render-store.js'
-import { createAppearance, editColours, SIZES, THEMES } from './appearance.js'
+import { createAppearance, editColours, MOTION, SIZES, THEMES } from './appearance.js'
 import { holdsInstrument, loadSampled, openZip, readInstrument } from './sampled.js'
 import { pluginNames as pickerNames, pluginTags } from './plugin-tags.js'
 import { createPhrase } from './phrase.js'
@@ -207,6 +209,8 @@ const EFFECT = {
   stopHits: 134,
   supportListen: 291,
   supportSound: 292,
+  ownTable: 297,
+  ownTableFile: 298,
   findPauses: 262,
   stopPauses: 263,
   makeVoices: 241,
@@ -229,10 +233,12 @@ const EFFECT = {
   leaveLate: 191,
   clicks: 194,
   soundNote: 193,
+  playKey: 234,
   hearPhrase: 236,
   keepSoundMarks: 237,
   hearChord: 245,
   groove: 279,
+  keyNames: 306,
   usePads: 294,
   playPad: 295,
   chooseRecordings: 240,
@@ -362,7 +368,7 @@ const projectPicker = Object.assign(document.createElement('input'), { type: 'fi
 const picturePicker = Object.assign(document.createElement('input'), { type: 'file', accept: 'image/*' })
 const midiPicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.mid,.midi', multiple: true })
 const lyricsPicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.lrc,.srt' })
-const scorePicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.musicxml,.mxl,.xml' })
+const scorePicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.musicxml,.mxl,.xml,.mscz,.mscx' })
 
 let ui = null
 let revision = 0n
@@ -614,6 +620,21 @@ const findPitch = createClipPitch({ ui: () => ui, store })
 const findLoop = createFindLoop({ ui: () => ui, store })
 const lendSound = createSampleLend({ ui: () => ui, store })
 const slicing = createSlicing({ ui: () => ui, store })
+const ownTables = createOwnTables({
+  ui: () => ui,
+  pick: () => new Promise((resolve) => {
+    const input = Object.assign(document.createElement('input'), { type: 'file', accept: 'audio/*' })
+    input.onchange = () => resolve(input.files[0] ?? null)
+    input.oncancel = () => resolve(null)
+    input.click()
+  }),
+  decode: (file) => audio.decode(file),
+  decodeAt: (file, rate) => audio.decodeAt(file, rate),
+  read: (id) => store.sample(id),
+  keep: (id, sample) => store.putSample(id, sample),
+  download,
+  report: show,
+})
 const support = createSupport({ ui: () => ui, read: (id) => store.sample(id), report: show })
 const cutPauses = createCutPauses({ ui: () => ui, store })
 const clipJobs = connectClipJobs({ ui: () => ui, store, importSample, enqueue, report: show })
@@ -987,7 +1008,7 @@ clipJobs.register('cleanup', new URL('./repair-worker.js', import.meta.url))
 clipJobs.register('voice', new URL('./voice-worker.js', import.meta.url))
 clipJobs.register('paint', new URL('./paint-worker.js', import.meta.url))
 clipJobs.register('stretch', new URL('./stretch-job.js', import.meta.url))
-clipJobs.register('Correct pitch', new URL('./tune-worker.js', import.meta.url))
+clipJobs.register('Correct pitch', new URL('./tune-worker.js', import.meta.url), true)
 let songPosition = 0
 // When it was there, on the audio clock.
 let songSeen = 0
@@ -1092,7 +1113,7 @@ const freezer = createFreezer({
   make: renderPart,
   prepareHardware: rows => chooseReturn(rows, {
     recorder, context: audio.context(), midiOut, delay: recorder?.opened() ? recordingDelay() : 0,
-    settings: inputSettings(), remember: rememberInput,
+    settings: inputSettings(), inputName, remember: rememberInput,
   }),
   ready: async () => {
     syncPlugins()
@@ -1480,6 +1501,7 @@ try {
   if (Number.isFinite(notesHeight)) opened.exports.app_notes_height(opened.handle, notesHeight)
   const instrumentHeight = settings.get('instrumentHeight')
   if (Number.isFinite(instrumentHeight)) opened.exports.app_instrument_height(opened.handle, instrumentHeight)
+  opened.exports.app_panel_keys(opened.handle, settings.get('panelKeys') === false ? 0 : 1)
   const ruler = settings.get('ruler')
   if (ruler === 0 || ruler === 1 || ruler === 2) opened.exports.app_ruler_mode(opened.handle, ruler)
   const tours = settings.get('tours')
@@ -1561,13 +1583,8 @@ function selectPreview() {
   clipJobs.select(audio.preview, listening.playing() || ideas.playing() || builtin.playing() || beats.playing() || mySounds.playing() || ui.exports.app_preview_sample(ui.handle))
 }
 
-function update() {
-  if (restoring) return
-  if (!songPlaying) controls.sync()
-  selectPreview()
-  spectrum(ui)
-  painting(ui)
-  for (const [effect, argument] of drainEffects(ui.exports, ui.handle)) perform(effect, argument)
+/** Tells the keys which track they play, and returns the revision of the song. */
+function aimKeys() {
   const track = ui.exports.app_live_track(ui.handle)
   // The notes on the track before end first, through its own effects.
   livePlay.setTrack(onStage() ? 0 : track, ui.exports.app_live_fingers(ui.handle))
@@ -1575,6 +1592,17 @@ function update() {
   // Their lanes can be long, so they are read only when they may have changed.
   if (notesSeen !== `${track}:${now}`) changeNotes(track)
   notesSeen = `${track}:${now}`
+  return now
+}
+
+function update() {
+  if (restoring) return
+  if (!songPlaying) controls.sync()
+  selectPreview()
+  spectrum(ui)
+  painting(ui)
+  for (const [effect, argument] of drainEffects(ui.exports, ui.handle)) perform(effect, argument)
+  const now = aimKeys()
   if (now === revision) return
   problems.step('edit')
   revision = now
@@ -1906,8 +1934,12 @@ function perform(effect, argument) {
     case EFFECT.listenLevels: return levelCheck.start()
     case EFFECT.stopLevels: return levelCheck.stop()
     case EFFECT.soundNote: return livePlay.sound(argument < 0 ? null : argument >> 7, (argument & 127) / 127)
+    case EFFECT.playKey:
+      aimKeys()
+      return livePlay.press(argument < 0 ? null : argument >> 7, (argument & 127) / 127)
     case EFFECT.repeat: return livePlay.repeat(argument)
     case EFFECT.groove: return grooves(ui, argument)
+    case EFFECT.keyNames: return openKeyNames(ui, download)
     case EFFECT.hearPhrase: return argument ? phrase.start() : phrase.stop()
     case EFFECT.keepSoundMarks: return settings.set('sounds', new TextDecoder().decode(pull(ui.exports, Uint8Array, (ptr, length) => ui.exports.app_sound_marks(ui.handle, ptr, length))))
     case EFFECT.hearChord:
@@ -1967,6 +1999,8 @@ function perform(effect, argument) {
     case EFFECT.hearTemplate: return templateSound.hear(argument)
     case EFFECT.supportListen: return argument ? support.listen() : support.stop()
     case EFFECT.supportSound: return support.compare(argument)
+    case EFFECT.ownTable: return ownTables.perform(argument)
+    case EFFECT.ownTableFile: return ownTables.save(argument)
     case EFFECT.findPauses: return cutPauses.start(argument)
     case EFFECT.stopPauses: return cutPauses.stop()
     case EFFECT.makeVoices: return harmonies.start()
@@ -2539,6 +2573,7 @@ function saveBeforeLeaving() {
   settings.set('explain', !!exports.app_explain(handle, 2))
   settings.set('notesHeight', exports.app_notes_height(handle, -1))
   settings.set('instrumentHeight', exports.app_instrument_height(handle, -1))
+  settings.set('panelKeys', !!exports.app_panel_keys(handle, 2))
   settings.set('ruler', exports.app_ruler_mode(handle, 3))
   settings.set('tours', exports.app_tours(handle, 32))
   const view = { zoom: exports.app_view(handle, 0), left: exports.app_view(handle, 1), top: exports.app_view(handle, 2) }
@@ -4717,6 +4752,7 @@ addEventListener('drop', (event) => {
   // Taken now, because dropped data is gone after the event.
   const entries = [...(event.dataTransfer.items ?? [])].map((item) => item.webkitGetAsEntry?.()).filter(Boolean)
   const files = [...event.dataTransfer.files]
+  if (ownTables.takes(files, surfacePoint(event))) return enqueue(() => ownTables.open(files[0]))
   media.start(event.dataTransfer, surfacePoint(event), () => openWhole(entries, files))
 })
 
@@ -4980,7 +5016,8 @@ async function songs(effect, id) {
   } catch (error) {
     show(error.message)
   }
-  const rows = (await store.songs(true)).map((x) => ({ ...x, changed: new Date(x.changed).toLocaleString() }))
+  const build = document.querySelector('meta[name="build"]')?.content ?? binary.build ?? true
+  const rows = (await store.songs(build)).map((x) => ({ ...x, changed: new Date(x.changed).toLocaleString() }))
   function list(rows) {
     const json = new TextEncoder().encode(JSON.stringify({ open: store.song(), rows }))
     return lend(exports, [json], (ptr, n) => exports.app_songs(handle, ptr, n))
@@ -5075,7 +5112,7 @@ async function saveBackup(versions, progress, signal) {
       sounds: await mySounds.file(),
       templates,
       template: ownTemplates.file,
-      settings: { pluginTags: settings.get('pluginTags'), theme: settings.get('theme'), size: settings.get('size'), carryLanes: settings.get('carryLanes'), explain: settings.get('explain'), notesHeight: settings.get('notesHeight') },
+      settings: { pluginTags: settings.get('pluginTags'), theme: settings.get('theme'), size: settings.get('size'), motion: settings.get('motion'), carryLanes: settings.get('carryLanes'), explain: settings.get('explain'), notesHeight: settings.get('notesHeight') },
       progress: (done) => progress(done, songs.length, songs[done].name),
     })
   } catch (error) {
@@ -5189,6 +5226,7 @@ async function bringBack({ songs, templates, sounds, settings: values }, progres
     if (usePluginTags(ui, values.pluginTags)) settings.set('pluginTags', values.pluginTags)
     if (THEMES.includes(values.theme)) appearance.useTheme(THEMES.indexOf(values.theme))
     if (SIZES.includes(values.size)) appearance.useSize(values.size)
+    if (MOTION.includes(values.motion)) appearance.useMotion(MOTION.indexOf(values.motion))
     if ('carryLanes' in values) ui.exports.app_carry(ui.handle, values.carryLanes ? 1 : 0)
     if ('explain' in values) ui.exports.app_explain(ui.handle, values.explain ? 1 : 0)
     if ('notesHeight' in values) ui.exports.app_notes_height(ui.handle, values.notesHeight)

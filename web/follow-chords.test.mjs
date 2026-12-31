@@ -1,4 +1,4 @@
-// Follow the chords: the plan of a clip, which plays and is exported, against the same keys played by hand.
+// Follow the chords, and Canon: the plan of a clip, which plays and is exported, against the same keys played by hand.
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import test from 'node:test'
@@ -14,7 +14,7 @@ const [appModule, engineModule] = await Promise.all([compile('app'), compile('en
 // 120 beats per minute up to beat 4, then 90.
 const seconds = (beat) => (beat < 4 ? beat / 2 : 2 + ((beat - 4) * 60) / 90)
 
-function songWith(params, notes) {
+function songWith(kind, params, notes) {
   const x = instantiate(appModule)
   const handle = x.open_surface(1440, 900, 0)
   const read = (name, Type, ...args) => pull(x, Type, (ptr, length) => x[name](handle, ...args, ptr, length))
@@ -24,7 +24,7 @@ function songWith(params, notes) {
   song.project.tracks = [{
     id: 1, name: 'Keys', colour: 0, gain: 1, pan: 0, mute: false, solo: false, kind: 0, group: 0, sends: [], lanes: [],
     instrument: { id: 2, kind: 107, on: true, params: [0.5, 0.5, 0, 4, 0.3], samples: [] },
-    effects: [{ id: 3, kind: 213, on: true, params, samples: [] }],
+    effects: [{ id: 3, kind, on: true, params, samples: [] }],
   }]
   song.project.key = { tonic: 0, scale: 0 }
   song.project.chords = CHORDS
@@ -49,26 +49,37 @@ for (let bar = 0; bar < 4; bar++) {
 }
 NOTES.sort((a, b) => a[0] - b[0] || a[2] - b[2])
 
+// A line for the canon, with a pause in it.
+const LINE = [60, 62, 64, 67, 65, 61, null, null, null, 69, 71, 72].flatMap((key, i) => (key ? [[i * 0.75, 0.5, key, 0.8, 0]] : []))
+
 // C, A minor, F over A and G seventh, two beats each, over the change of tempo, then only the key.
 const CHORDS = [[0, 0, 0], [9, 1, 9], [5, 0, 9], [7, 8, 7]].map(([root, kind, bass], i) => ({ beat: 2 * i, length: 2, root, kind, bass }))
 
+const CANON = 214
 const RULES = {
   'the chord': [0, 40, 0, 0, 1],
   'its scale, and held notes stay': [1, 40, 0, 0, 0],
   'softer': [2, 40, 0, 0, 1],
   'played in C, with a bass': [0, 40, 50, 1, 1],
+  'a canon of three voices, one of them upside down': [2, 2, 80, 0, 3, -9, 70, 1, 5, 14, 60, 0, 1, CANON],
+  'a canon half as fast': [1, -7, 80, 2, 2, 0, 0, 0, 2, 0, 0, 0, 1, CANON],
 }
 
-for (const [name, params] of Object.entries(RULES)) {
+for (const [name, rule] of Object.entries(RULES)) {
+  // The canon is the last number of its settings.
+  const canon = rule.at(-1) === CANON
+  const params = canon ? rule.slice(0, -1) : rule
+  const played = canon ? LINE : NOTES
   test(`${name}: a hand and a clip play the same`, () => {
-    const { plan, words } = songWith(params, NOTES)
-    const want = planNotes(plan)
+    const { plan, words } = songWith(canon ? CANON : 213, params, played)
+    // The voices of a canon go on behind the clip, where the hand has pressed Stop.
+    const want = planNotes(plan).filter(([start]) => start < seconds(LENGTH)).map(([start, stop, ...rest]) => [start, Math.min(stop, seconds(LENGTH)), ...rest])
     assert.ok(want.length > 3)
 
     const engine = new Engine(engineModule, RATE)
     assert.equal(engine.plan(plan), 0)
     assert.deepEqual(engine.noteEffects(words), [])
-    const keys = NOTES.flatMap(([start, length, key, velocity]) => [[seconds(start), 1, key, velocity], [seconds(start + length), 0, key, 0]])
+    const keys = played.flatMap(([start, length, key, velocity]) => [[seconds(start), 1, key, velocity], [seconds(start + length), 0, key, 0]])
     keys.sort((a, b) => a[0] - b[0] || a[1] - b[1])
     const got = []
     const open = new Map()

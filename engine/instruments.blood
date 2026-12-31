@@ -181,6 +181,7 @@ fn Player.find_samples(mut p: Player, pool: [Sample]) {
     for i in 0..p.samples.len() {
         let id = p.samples[i]
         p.places[i] = if id == 0 { .None } else { pool.find_index({ s => s.id == id }) }
+        if p.kind == synth.WAVETABLE { p.instrument.own_table_wait(i, id, false) }
     }
 }
 
