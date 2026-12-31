@@ -94,16 +94,64 @@ export function cleanClip(x, { settings, rate, channels, offset, dur }, progress
   }
 }
 
+/**
+ * Finds `[start, end, ...]` sound frame pairs in `{ rate, left, right, threshold, gap, padding }`.
+ * Empty means silence. Audio that cannot be read is an error.
+ */
+export function findSound(x, { rate, left, right, threshold, gap = 0, padding = 0 }) {
+  if (!left?.length || !(rate >= 8000 && rate <= 192000) || !(threshold >= 0 && Number.isFinite(threshold))) throw Error('This clip cannot be read')
+  const frames = left.length
+  const stereo = Boolean(right && right.length === frames)
+  const none = new Float32Array(0)
+  const handle = x.repair_new(rate, stereo, frames)
+  if (!handle) throw Error('This clip cannot be read')
+  let ptr = 0
+  let bytes = 0
+  try {
+    for (let at = 0; at < frames; at += CHUNK) {
+      const l = left.subarray(at, at + CHUNK)
+      const r = stereo ? right.subarray(at, at + CHUNK) : none
+      if (!lend(x, [l, r], (lp, ln, rp, rn) => x.repair_feed(handle, lp, ln, rp, rn))) throw Error('This clip cannot be read')
+    }
+    const safeGap = Math.max(0, Math.round(Number(gap) || 0)) >>> 0
+    const safePad = Math.max(0, Math.round(Number(padding) || 0)) >>> 0
+    const needed = x.repair_sound(handle, threshold, safeGap, safePad, 0, 0) >>> 0
+    if (!needed) return new Uint32Array(0)
+    bytes = needed * 4
+    ptr = alloc(x, bytes)
+    const count = Math.min(needed, x.repair_sound(handle, threshold, safeGap, safePad, ptr, needed) >>> 0)
+    return new Uint32Array(x.memory.buffer, ptr, count).slice()
+  } finally {
+    if (ptr) x.blood_free(ptr, bytes)
+    x.repair_close(handle)
+  }
+}
+
+let cachedModule = null
+
 if (typeof WorkerGlobalScope !== 'undefined' && location.href === import.meta.url) {
   onmessage = async ({ data }) => {
     try {
-      const response = await fetch(new URL('./repair.wasm', import.meta.url))
-      if (!response.ok) throw Error(`repair.wasm could not be loaded (${response.status})`)
-      const x = instantiate(new WebAssembly.Module(await response.arrayBuffer()))
+      if (!cachedModule) {
+        const response = await fetch(new URL('./repair.wasm', import.meta.url))
+        if (!response.ok) throw Error(`repair.wasm could not be loaded (${response.status})`)
+        cachedModule = new WebAssembly.Module(await response.arrayBuffer())
+      }
+      const x = instantiate(cachedModule)
+      if (data?.type === 'sound') {
+        const spans = findSound(x, data)
+        postMessage({ type: 'sound', id: data.id, spans }, [spans.buffer])
+        return
+      }
       const result = cleanClip(x, data, (progress) => postMessage({ progress }))
       postMessage(result, result.channels.map((c) => c.buffer))
     } catch (error) {
-      postMessage({ error: error.message })
+      if (data?.type === 'sound') {
+        const spans = new Uint32Array(0)
+        postMessage({ type: 'sound', id: data.id, spans, error: error.message }, [spans.buffer])
+      } else {
+        postMessage({ error: error.message })
+      }
     }
   }
 }
