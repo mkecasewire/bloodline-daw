@@ -1,0 +1,16 @@
+/// The sounds of Drip, Pocket, Chip and Neon that are one gesture, such as a coin: they play whole from a short note.
+namespace drip
+
+// Zipper, game over, level up, extra life, coin, jump, power up, power down, zap, pew, boom, metal hit, chip kick, chip snare,
+// chip hat, tape stop, system crash, riser, downlifter, impact and data rain.
+const SMALL_GESTURES: [u32; 21] = [293, 368, 369, 370, 371, 372, 373, 374, 375, 376, 377, 378, 379, 380, 381, 424, 425, 426, 427, 428, 431]
+
+fn small_gesture(number: u32) -> bool { SMALL_GESTURES.any({ n => n == number }) }
+
+// Seconds until such a sound has said it all: it has risen, and then fallen by 40 dB or slid to its note.
+fn gesture_time(p: [f32; 74]) -> f32 {
+    let rise = 0.0015 + p[P_ATK] * p[P_ATK] * p[P_ATK] * 4.0
+    let fall = 0.03 + p[P_DEC] * p[P_DEC] * p[P_DEC] * 14.0
+    let slide = 0.01 + p[P_FALL] * p[P_FALL] * 2.5
+    if p[P_SUS] < 0.01 { rise * 1.61 + fall } else { std.f32.max(rise * 1.61, slide) }
+}
