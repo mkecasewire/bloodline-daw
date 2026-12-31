@@ -29,6 +29,32 @@ function rig({ saved, devices = ALL, allowed = true, sinks = true } = {}) {
   return r
 }
 
+test('it says where the sound goes, also behind the choice of the computer', async () => {
+  const heard = async (devices, chosen, sinks) => {
+    const list = []
+    const context = { sinkId: '', ...(sinks === false ? {} : { async setSinkId(id) { this.sinkId = id } }) }
+    await createOutput({
+      media: { enumerateDevices: async () => devices, addEventListener() {} }, context: () => context,
+      settings: { get: () => chosen }, onChange() {}, report() {}, onOutput: (output) => list.push(output),
+    }).refresh()
+    assert.equal(list.length, 1)
+    return list[0]
+  }
+  assert.deepEqual(await heard(ALL), { id: 's', name: 'Speakers', twins: false })
+  assert.deepEqual(await heard(ALL, { id: 'h', name: 'Headphones' }), { id: 'h', name: 'Headphones', twins: false })
+  // The longest name at the end is the one.
+  const usb = [device('default', 'Default - USB Speakers'), device('s', 'Speakers'), device('u', 'USB Speakers')]
+  assert.equal((await heard(usb)).id, 'u')
+  const two = [device('default', 'Default - DAC'), device('a', 'DAC'), device('b', 'DAC')]
+  assert.deepEqual(await heard(two), { id: '', name: 'DAC', twins: true })
+  // Without that entry several could be it.
+  assert.equal(await heard(ALL.slice(1)), null)
+  assert.equal((await heard(ALL.slice(1, 2))).id, 's')
+  assert.equal(await heard([device('', '')]), null)
+  assert.equal(await heard(ALL, undefined, false), null)
+  assert.equal(await heard([]), undefined)
+})
+
 test('a chosen device gets the sound and is remembered', async () => {
   const r = rig()
   await r.output.refresh()
