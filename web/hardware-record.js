@@ -1,8 +1,7 @@
 import { recordSynth, returnSeconds } from './recorder.js'
 
-// The recording panel owns the input device and its measured delay. This dialog only chooses the
-// return channels and keeps the same routing for the entire batch.
-export async function chooseReturn(rows, { recorder, context, midiOut, delay, settings, remember }) {
+// Use the recording panel’s input and delay, with the same return channels for the entire batch.
+export async function chooseReturn(rows, { recorder, context, midiOut, delay, settings, inputName, remember }) {
   if (!recorder?.opened()) throw Error('Open the synth input in the recording panel first')
   if (recorder.recording()) throw Error('Stop recording first')
   const dialog = document.createElement('dialog')
@@ -12,14 +11,23 @@ export async function chooseReturn(rows, { recorder, context, midiOut, delay, se
     <strong id="return-title">Record the synth</strong>
     <p></p>
     <label>Audio return <select></select></label>
+    <p>Keep this page in view while recording. If you leave, you can continue from the last bar line.</p>
     <p role="status"></p>
+    <button>Measure delay</button>
     <div style="display:flex;gap:8px;justify-content:flex-end"><button>Cancel</button><button>Record</button></div>`
   const select = dialog.querySelector('select')
-  const [cancel, start] = dialog.querySelectorAll('button')
-  const [list, status] = dialog.querySelectorAll('p')
-  const total = rows.reduce((n, row) => n + returnSeconds(row, delay), 0)
+  const [measure, cancel, start] = dialog.querySelectorAll('button')
+  const list = dialog.querySelector('p')
+  const status = dialog.querySelector('[role=status]')
+  let measured = Object.hasOwn(settings.delays, inputName)
+  const total = () => rows.reduce((n, row) => n + returnSeconds(row, delay), 0)
   list.textContent = rows.map(row => row.name).join(', ')
-  status.textContent = 'About ' + Math.ceil(total) + ' seconds, one track at a time. Input delay ' + (delay * 1000).toFixed(1) + ' ms.'
+  function describe() {
+    const kind = measured ? 'Measured input delay' : 'Estimated input delay (browser)'
+    status.textContent = 'About ' + Math.ceil(total()) + ' seconds, one track at a time. ' + kind + ' ' + (delay * 1000).toFixed(1) + ' ms.'
+    measure.hidden = measured
+  }
+  describe()
   const count = recorder.inputChannels()
   for (let i = 0; i < count; i++) {
     select.add(new Option('Input ' + (i + 1), String(i)))
@@ -32,20 +40,48 @@ export async function chooseReturn(rows, { recorder, context, midiOut, delay, se
   document.body.append(dialog)
   dialog.showModal()
   const close = () => { dialog.close(); dialog.remove() }
+  measure.onclick = async () => {
+    start.disabled = measure.disabled = true
+    status.textContent = 'Measuring delay with a quiet test sound…'
+    try {
+      await context.resume()
+      const seconds = await recorder.measureLatency()
+      if (signal.aborted) return
+      delay = seconds
+      measured = true
+      remember({ delays: { ...settings.delays, [inputName]: delay } })
+      describe()
+    } catch (error) {
+      describe()
+      status.textContent += ' ' + error.message
+    } finally {
+      start.disabled = measure.disabled = false
+    }
+  }
+  const ask = () => new Promise((resolve, reject) => {
+    signal.throwIfAborted()
+    cancel.onclick = () => controller.abort()
+    dialog.oncancel = e => { e.preventDefault(); controller.abort() }
+    signal.onabort = () => reject(signal.reason)
+    start.onclick = () => {
+      select.disabled = start.disabled = measure.disabled = true
+      measure.hidden = true
+      cancel.textContent = 'Stop'
+      context.resume().then(resolve, reject)
+    }
+  })
   try {
-    await new Promise((resolve, reject) => {
-      cancel.onclick = () => controller.abort()
-      dialog.oncancel = e => { e.preventDefault(); controller.abort() }
-      signal.onabort = () => reject(signal.reason)
-      start.onclick = () => {
-        select.disabled = start.disabled = true
-        cancel.textContent = 'Stop'
-        context.resume().then(resolve, reject)
-      }
-    })
+    await ask()
     const channels = select.value.split(',').map(Number)
     remember({ synthChannels: select.value })
-    let left = total
+    const resume = async (second) => {
+      status.textContent = 'Recording paused. Continue from the last bar line (' + second.toFixed(2) + ' s) or stop to discard this batch.'
+      start.textContent = 'Continue'
+      start.disabled = false
+      start.focus()
+      await ask()
+    }
+    let left = total()
     return {
       close, signal,
       async record(row) {
@@ -54,7 +90,7 @@ export async function chooseReturn(rows, { recorder, context, midiOut, delay, se
           const text = row.name + ' · ' + Math.ceil(left + seconds) + ' seconds left'
           if (status.textContent !== text) status.textContent = text
         }
-        const made = await recordSynth(row, { recorder, midiOut, context, channels, delay, progress, signal })
+        const made = await recordReturn(row, { recorder, midiOut, context, channels, delay, progress, signal }, resume)
         status.textContent = 'Keeping ' + row.name + '…'
         return made
       },
@@ -62,5 +98,43 @@ export async function chooseReturn(rows, { recorder, context, midiOut, delay, se
   } catch (error) {
     close()
     throw error
+  }
+}
+
+/** Pause on leaving the page, even if the browser stops timers until it comes back. */
+export async function recordReturn(row, options, resume, page = document) {
+  const { signal } = options
+  const kept = []
+  let start = row.start
+  let heard = false
+  let hidden = page.hidden
+  const changed = () => { if (page.hidden) hidden = true }
+  page.addEventListener('visibilitychange', changed)
+  try {
+    for (;;) {
+      signal.throwIfAborted()
+      if (hidden) {
+        await resume(start)
+        hidden = page.hidden
+        continue
+      }
+      const made = await recordSynth({ ...row, start }, { ...options, heard, paused: () => hidden })
+      if (!made.paused) {
+        for (const { at, channels } of kept) channels.forEach((data, i) => made.channels[i].set(data, at))
+        return made
+      }
+      const at = Math.round(start * made.rate)
+      const end = at + (made.channels[0]?.length ?? 0)
+      const next = (row.bars ?? []).findLast(second => second > start && Math.round(second * made.rate) <= end)
+      if (next !== undefined) {
+        const count = Math.round(next * made.rate) - at
+        const channels = made.channels.map(data => data.slice(0, count))
+        heard ||= channels.some(data => data.some(value => Math.abs(value) > 1e-5))
+        kept.push({ at, channels })
+        start = next
+      }
+    }
+  } finally {
+    page.removeEventListener('visibilitychange', changed)
   }
 }

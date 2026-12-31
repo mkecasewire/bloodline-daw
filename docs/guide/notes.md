@@ -92,6 +92,20 @@ or for a single note. [Stretch notes…](app) [Split notes…](app)
 - A row whose last note is gone stays until you click on another row.
 - Bloodline remembers the choice for each track until you close the page or open another song.
 
+## Name the keys
+
+A drum plugin or an orchestra library has a different sound on every key. **Double-click a key** of the piano on the left
+to give it a name, or use [Name the keys…](app). A list opens with that key ready to type. Press Enter when you are done.
+
+- **Use list** starts from the General MIDI drums, an empty list, or one that you kept. **Keep list** saves it in this browser for your next song.
+- **Open file…** reads a plain text file with one key to a line, such as `36 Kick`. Lines that make no sense are left out, and Bloodline says how many. **Save file** writes such a file.
+- **Fold** also shows the named keys. A long enough note shows the name of its key.
+- The names belong to the instrument of the track and are saved with the song. Another instrument starts without names.
+
+Tick **Key switch** for a key that chooses how the instrument plays, such as legato or short notes. Notes on it lie in a row
+of their own at the bottom. They stay on their key when you transpose, change or move notes to another key, and stay
+in time when you quantise, so they still come before the notes they are for. Drag one to put it on another key switch.
+
 ## Step by step
 
 With playback stopped, turn on **Step by step** in the note editor header to write notes one
@@ -227,6 +241,25 @@ Notes that would lie outside the clip or the keyboard are left out, and the pane
 
 To have all notes of a track fit the chords of the song while it plays, use the effect
 **Follow the chords**. See [Chords of the song](chords.md).
+
+## Let a melody answer itself
+
+Open **FX** on an instrument track, press **+ Add** and choose **Notes: Canon**. Play one line, and other voices come after it with
+the same line, as in a round. It works for clips, the launcher and what you play. The clips keep only the notes you wrote.
+
+Each of the three voices has four settings, and is silent while its **Level** is 0%:
+
+- **Delay** is how many beats it comes later.
+- **Steps** is how much higher or lower it plays, in steps of the key of the song: 2 is a third up, 4 a fifth, 7 an octave, and 0 the
+  same notes. Without a key of the song it counts in C major.
+- **Line** plays the line **As it is**, **Upside down** around its first note, or **Half as fast** with notes twice as long.
+
+A new line begins after a pause of two beats. A voice that is half as fast takes the first 32 beats of each line, so that it does not
+fall further and further behind. **Fit the chords** moves notes of the voices that rub against a chord of the song to the nearest
+note of that chord. Clips in the launcher have no place in the song, so there only the key counts.
+
+The voices end with **Stop**, and in the launcher with the end of their clip. In the arrangement they go on after the last clip until
+they are done.
 
 ## Choose which notes play, or hold them
 
