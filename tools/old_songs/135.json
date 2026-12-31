@@ -1,6 +1,6 @@
 {
-  "version": 134,
-  "commit": "215e6eaac1d0cdb93c5b6d8b5e94928479e2f5b9",
+  "version": 135,
+  "commit": "a040428efc5fec814392963172e8809896ff072a",
   "date": "2026-12-31",
   "uses": "muted clips, one of audio and one of notes, beside clips that are heard",
   "sha256": "119375ec9f400b9d7f81302c7da57c77c34c163041ce4adbfa52f8ed724aaea3",
