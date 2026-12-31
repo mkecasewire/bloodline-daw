@@ -7,4 +7,6 @@ fn Instrument.shape_waves(mut i: Instrument) {
     i.e.find_patch()
     let quick = std.f32.exp2(std.f32.min(i.values[catalog.DRIP_ATTACK.to_u64()].to_f32(), 0.0) * 5.0)
     for k in 0..LAYERS { i.e.waves.layers[k].attack *= quick }
+    // Nothing moves the knobs while it rests, so the next note would begin with those of the sound before.
+    if !i.active() { i.e.now = i.e.target }
 }
