@@ -63,6 +63,7 @@ pub fn draw(m: Model, mut v: ui.View<Msg>) {
         if !m.mixer && !m.launch.open { draw_take_panel(mut v, m) }
         draw_mix_view(mut v, m)
         draw_lyrics(mut v, m)
+        draw_chord_shapes(mut v, m)
         draw_live(mut v, m)
         draw_chord_pads(mut v, m)
         if !m.mixer && !m.launch.open { draw_autos_menu(mut v, m) }
@@ -122,7 +123,7 @@ priv fn arrow(mut v: ui.View<Msg>, x: f64, y: f64) {
     }
 }
 
-// The view of a phone: the song with its clips, and the name, mute, solo and volume of each track.
+// The view of a phone: the song with its clips, the name, mute, solo and volume of each track, and the buttons for ideas.
 priv fn draw_reduced(mut v: ui.View<Msg>, m: Model) {
     v.row("middle", ui.Box { h: .Fill }) { mut v =>
         v.col("timeline", ui.Box { w: .Fill, h: .Fill }) { mut v =>
@@ -142,6 +143,7 @@ priv fn draw_reduced(mut v: ui.View<Msg>, m: Model) {
         }
         draw_heads(mut v, m)
     }
+    draw_catch(mut v, m)
 }
 
 priv fn draw_empty(mut v: ui.View<Msg>, m: Model) {
@@ -237,6 +239,8 @@ pub fn status_text(m: Model) -> str {
         .InstrumentEdge => "Drag up or down to change the height of the instrument. Double-click to switch between tall and normal."
         .Handle { up, .. } if up.is_some() => "Drag up or down to change, or turn the wheel; hold Shift first for fine changes. Double-click to reset. Click a number to type it."
         .Handle { .. } => "Drag sideways to change, or turn the wheel; hold Shift first for fine changes. Double-click to reset."
+        .Drawbar { .. } => "Pull down for more, push up for less; hold Shift first for fine changes. Double-click to reset. Click the number to type it."
+        .Key => "Press a key to hear the instrument, or drag along the keys."
         .Source { .. } => "Drag it onto a control to move that. Click to choose from a list."
         .NotesEdge => "Drag up or down to change the height of the note editor. Double-click to switch between tall and normal."
         .Fold { .. } => "Click to fold or open the track. Alt+click folds or opens all of them."
@@ -251,6 +255,7 @@ pub fn status_text(m: Model) -> str {
         .Band { .. } => "Drag sideways for the frequency, up or down for the gain. Hold Shift first for fine changes."
         .PictureHandle { index, .. } => m.picture_hint(index)
         .NotePattern => "Click a cell to put a note there or take it away, or drag across the steps. The rows below set how each step plays."
+        .Columns { .. } => "Drag across the columns to draw them. Right-click one to automate it."
         .Pattern { .. } => "Drag across the steps to draw them. Double-click a step to type, right-click to automate it."
         .Steps => if m.draws_points() { "Drag a point, or press beside the line to add one. Double-click a point to remove it." } else { "Drag across the steps to draw them." }
         .None => if m.launch.open { m.launcher_hint() } else if m.launched() { "The launcher plays instead of the song on some tracks. Press ${m.key_or("G", "Launch")}, then All back, to return." } else if m.mixer { "Click a strip to select its track. ${m.key_or("M", "The Mixer button")} goes back to the arrangement." } else if m.reduced() { "Tap to set the start marker. Two fingers zoom." } else if m.fingers.now { "Two fingers zoom. Hold still for a menu." } else { "${m.key_or("Space", "Play")} plays from the start marker. ${m.key_or("Ctrl+K", "The search")} finds any command. Press ? for all shortcuts." }
@@ -276,7 +281,7 @@ pub fn Model.cursor(m: Model) -> u32 {
         .HeadEdge { .. } | .NotesEdge | .InstrumentEdge => 4
         .Body { .. } | .Lane | .TakeLane { .. } | .Detail { .. } => 5
         .Ruler | .MapBox => 6
-        .Tempo | .Fader { .. } | .BendLevel { .. } | .Handle { across: .None, .. } => 7
+        .Tempo | .Fader { .. } | .BendLevel { .. } | .Drawbar { .. } | .Handle { across: .None, .. } => 7
         .Handle { .. } => 1
         _ => 0
     }
@@ -287,7 +292,7 @@ priv fn edit_id(m: Model, what: Editing) -> ui.Id {
     let page = ui.Id.root().child("root").child("page")
     let row = page.child("bar").child("row")
     let inside = match what {
-        .Name => row.child("project")
+        .Name => if m.reduced() { page.child("catch").child("naming") } else { row.child("project") }
         .Point { clip, .. } => if m.song.cell_of(clip).is_some() { cell_settings_id().child("strip").child("point") } else { page.child("middle").child("timeline").child("lanes-box").child("point") }
         .Tempo => row.child("transport").child("tempo")
         .Position => row.child("transport")
@@ -299,9 +304,11 @@ priv fn edit_id(m: Model, what: Editing) -> ui.Id {
             page.child("middle").child("heads").child("tracks").child("rows").child("row").index(id.to_u64()).child("head").index(id.to_u64())
                 .child("controls").child("lines").child("top")
         }
+        .Link { id } => link_path(id).child("title")
         .Macro { of } => page.child("effects").child("macros").child("cell").index((of.param - session.MACRO).to_u64()).child("typing")
         .Level { knob } => match knob {
             .Volume { id } => strip_path(id).child("controls").child("readout")
+            .Link { id } => link_path(id).child("readout")
             .Send { track, to } => strip_path(track).child("controls").child("sends").child("send").index(to.to_u64()).child("top")
             _ => page.child("mixer").child("desk").child("main").child("controls").child("readout")
         }
@@ -311,7 +318,7 @@ priv fn edit_id(m: Model, what: Editing) -> ui.Id {
             let (row, i) = m.setting_place(id, index)
             page.child("effects").child("parts").child("editor").child("body").child("fields").child("row").index(row).child("cell").index(i).child("typing")
         }
-        .Turned { home, .. } | .Pad { home, .. } => home
+        .Turned { home, .. } | .Pad { home, .. } | .Drawbars { home, .. } => home
         .Delay { .. } => ui.Id.root().child("root").child("menu").child("place").child("box").child("delay").child("value")
         .Part { id } => page.child("middle").child("timeline").child("ruler").child("part").index(id.to_u64())
         .ClipName { id } if m.song.cell_of(id).is_some() => if m.menu is .CellDetails { cell_settings_id().child("title") } else { page.child("middle").child("launcher").child("title") }

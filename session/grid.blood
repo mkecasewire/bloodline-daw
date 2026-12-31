@@ -290,11 +290,16 @@ priv fn renew_cell(mut p: Project, mut c: Cell) {
     if c.clip is .Some(x) { c.clip = .Some(CellClip { id: new_id(mut p), link: .None, ..x.clone() }) }
 }
 
-// Copies the columns of tracks to the tracks at the same places in `new`.
-priv fn copy_columns(mut p: Project, old: [u32], new: [u32]) {
+// Copies the columns of tracks to the tracks at the same places in `new`. `parts` has the old and new ids of their sends and devices.
+priv fn copy_columns(mut p: Project, old: [u32], new: [u32], parts: [(u32, u32)]) {
     let made: Vec<Cell> = []
     for c in p.cells {
-        if old.find_index({ x => x == c.track }) is .Some(k) { made.push(Cell { track: new[k], ..c.clone() }) }
+        if old.find_index({ x => x == c.track }) is .Some(k) {
+            let clip: Option<CellClip> = if c.clip is .Some(x) {
+                .Some(CellClip { lanes: [Lane { target: renamed(parts, l.target), ..l.clone() } for l in x.lanes], ..x.clone() })
+            } else { .None }
+            made.push(Cell { track: new[k], clip, ..c.clone() })
+        }
     }
     for c in mut made { renew_cell(mut p, mut c) }
     p.cells.append_move(move made)
