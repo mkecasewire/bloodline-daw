@@ -64,9 +64,8 @@ pub fn Model.on_capture(mut m: Model, act: CaptureAct) {
 
 priv fn Model.begin_capture(mut m: Model) {
     if m.taking() { m.notice = stop_first("capture a performance"); return }
-    // m.song.loops() { m.notice = "Turn off the loop to capture a performance."; return }
-    if m.launched() { m.notice = "Press All back first, so that the performance goes straight on through the song.
-    let looped = m.song.project().loop_on
+    // The performance goes straight on through the song.
+    let looped = m.song.loops()
     if looped { let _ = m.song.set_loop_on(false) }
     m.capture = Capture { on: true, bpm: m.bpm().start() }
     m.capture_from_here()
