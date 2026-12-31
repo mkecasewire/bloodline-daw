@@ -15,7 +15,7 @@ cmake --build out/companion --config Release
 On a Mac this makes `Bloodline Companion.app`. It is for the kind of processor it is built on. Plugins for Intel only are listed as failed.
 
 To build the Windows program on Linux, install `mingw-w64` and add `-DCMAKE_TOOLCHAIN_FILE=mingw.cmake` to the first command. Without
-that, Linux builds its own companion. For its window it needs the headers of GTK 3 and `pkg-config`; on Ubuntu, install `libgtk-3-dev` and `pkg-config`.
+that, Linux builds its own companion. For its windows it needs the headers of GTK 3 and X11, and `pkg-config`; on Ubuntu, install `libgtk-3-dev`, `libx11-dev` and `pkg-config`.
 
 ## Package it for other Macs
 
@@ -62,10 +62,11 @@ cmake --build out/companion --parallel
 mkdir -p ~/.vst3/Rude.vst3/Contents/x86_64-linux
 cp out/companion/Rude.vst3 ~/.vst3/Rude.vst3/Contents/x86_64-linux/Rude.so
 xvfb-run -a sh -c 'openbox & node companion/check.mjs out/companion/BloodlineCompanion'
+xvfb-run -a -s '-screen 0 1280x900x24' sh -c 'openbox & node companion/test/linux_window.mjs out/companion/BloodlineCompanion'
 ```
 
-It needs `xvfb`, `openbox`, `xdotool` and `xdg-utils`. The companion gets a made-up home folder with the plugins of `~/.vst3`, and the check
-does not start while a companion is running. The keyboard is pressed for real, so on a desktop of your own leave it alone meanwhile.
+They need `xvfb`, `openbox`, `xdotool`, `xdg-utils`, `imagemagick`, `x11-utils` and `weston`. The companion gets a made-up home folder with the plugins of `~/.vst3`, and the check
+does not start while a companion is running. The keyboard is pressed for real, so on a desktop of your own leave it alone meanwhile. The last one drags, resizes and closes the window of the test plugin.
 
 ## The search for Live sets
 

@@ -35,7 +35,7 @@ need it, such as another delay, not each time that one of its values or names ha
 What the sound part of a plugin tells its window directly is passed on at once, on the thread it comes from.
 
 It runs on Windows. Everything that belongs to one system is behind `companion/src/platform.h`, with a folder for each system beside it.
-That for macOS does all that the one for Windows does. That for Linux has no windows for plugins yet.
+Those for macOS and Linux do all that the one for Windows does. On Linux, the windows of plugins need X11, which Wayland desktops bring along.
 
 ## Starting it
 
