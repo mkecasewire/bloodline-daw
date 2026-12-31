@@ -6,6 +6,9 @@ namespace catalog
 /// How many kits there are besides those that the drum machine makes itself.
 pub const KIT_COUNT: u32 = 24
 
+/// How many sounds of the drum machine come before the kits: they play the drums it makes itself.
+pub const PLAIN_KITS: u32 = 2
+
 /// A sound by its id in `sounds`, then the pitch, pan and level of the pad. The levels bring drums with the same job to the same
 /// loudness in every kit, and a beat to the same as a whole; engine/kits_tests.blood measures both.
 priv struct Kit {
@@ -412,4 +415,12 @@ pub fn kit_of(values: [f64]) -> Option<u32> {
 pub fn pad_name(id: str) -> Option<str> {
     for (start, name) in PAD_NAMES { if id.starts_with(start) { return .Some(name.clone()) } }
     .None
+}
+
+/// Studio kit at 0, and Tight kit with shorter hits at 1.
+pub fn plain_kit(index: u32) -> Option<Preset> {
+    if index >= PLAIN_KITS { return .None }
+    let values = [p.default for p in params(DRUMS)]
+    if index == 1 { for pad in 0..DRUM_PADS { values[(pad * PAD_PARAMS + 4).to_u64()] *= 0.4 } }
+    .Some(Preset { name: if index == 0 { "Studio kit" } else { "Tight kit" }, values })
 }
