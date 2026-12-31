@@ -219,7 +219,9 @@ test "the second track colours are chosen under Appearance, and the song keeps i
     let (before, revision) = (r.m.song.save(), r.m.song.revision())
     r.click_on(0, "Open preferences")
     r.click_on(0, "Appearance")
-    r.click_on(0, "Easy to tell apart")
+    r.click_on(0, "Colours of tracks…")
+    r.click_on(0, "Easy to tell apart: neighbouring colours also differ in brightness")
+    assert r.m.menu is .Hues
     assert [e for e in r.m.effects if e.0 == 88] == [(88, 10.0)]
     r.m.prefs.apart = true
     r.redraw()

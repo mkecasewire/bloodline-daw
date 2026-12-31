@@ -56,7 +56,10 @@ pub fn Model.switch_tracks(mut m: Model, id: u32, solo: bool) {
 /// Colours the track and those selected with it.
 pub fn Model.colour_tracks(mut m: Model, id: u32, colour: u32) {
     m.song.begin()
-    for x in m.along(id) { let _ = m.song.set_track_colour(x, colour) }
+    for x in m.along(id) {
+        if m.song.track(x).is_some() { m.keep_hue(x) }
+        let _ = m.song.set_track_colour(x, colour)
+    }
     m.song.commit()
 }
 

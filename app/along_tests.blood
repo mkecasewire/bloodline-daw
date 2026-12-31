@@ -32,6 +32,20 @@ test "tracks of another song bring everything into an empty one, and the panel s
     assert r.m.song.undo() && r.m.song.project() == empty
 }
 
+test "the lanes of the lyrics and chords that came along are open at once" {
+    let r = Rig.new()
+    assert r.m.open_saved_tracks(std.bytes.of_str(along_friend().save()), [])
+    r.redraw()
+    r.press_button("Lyrics")
+    r.press_button("Add to song")
+    assert r.m.add_tracks(std.bytes.of_str(r.m.swap.json), [])
+    assert r.m.chords.shown && !r.m.lyrics.lane
+    assert r.m.open_saved_tracks(std.bytes.of_str(along_friend().save()), [])
+    r.redraw()
+    r.press_button("Add to song")
+    assert r.m.add_tracks(std.bytes.of_str(r.m.swap.json), []) && r.m.lyrics.lane
+}
+
 test "what a song has already stays unless the tick says otherwise" {
     let friend = along_friend()
     let r = Rig.new()
