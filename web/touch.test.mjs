@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { gestures, HOLD_MS, PALM, ZONE } from './blood-ui/touch.js'
 
-const { hold, scroll, sideways, upright, press } = ZONE
+const { hold, scroll, sideways, upright, press, pad } = ZONE
 // [type, id, x, y, time, more]
 const run = (events) => {
   const step = gestures()
@@ -55,6 +55,10 @@ const cases = {
   'a piano key sounds at once and as long as it is held': [
     [['down', 1, 10, 10, 0, { zone: press }], ['time', 0, 0, 0, HOLD_MS], ['up', 1, 10, 10, 900]],
     [['down', 10, 10], ['up', 10, 10]],
+  ],
+  'a pad sounds at once, and opens its menu when it is held': [
+    [['down', 1, 10, 10, 0, { zone: pad }], ['time', 0, 0, 0, HOLD_MS], ['up', 1, 10, 10, 900]],
+    [['down', 10, 10], ['cancel'], ['menu', 10, 10]],
   ],
   'when the system takes a finger away, what it held goes back': [
     [['down', 1, 10, 10, 0, { zone: hold }], ['move', 1, 30, 10, 20], ['cancel', 1, 0, 0, 30], ['up', 1, 30, 10, 40]],

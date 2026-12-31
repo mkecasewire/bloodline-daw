@@ -45,6 +45,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   **Takes › Sound like this one…**. Read more in [Mixing](mixing.md).
 - **Find sounds with Ctrl+K.** Type a word such as **lead** and press **Enter** on a sound to put it on the chosen instrument track, or on a
   new track if none is chosen. Read more in [Sound](sound.md).
+- **Make a song on a tablet with your fingers.** Hold a control to read what it does, hold a drum pad for its menu, draw on the
+  pictures in dialogs, and catch the end of a clip without aiming. Read more in [Tablets, pens and phones](touch.md).
 - **Use the keys you know from another program.** Start from those of Ableton Live, FL Studio, Logic, Cubase or REAPER,
   and see first what changes. [Preferences: Keyboard](app) Read more in [Keyboard and mouse shortcuts](shortcuts.md).
 - **Read the song from across the room.** The part, the bars left, the chords and the beat fill the window, for the stage or a
