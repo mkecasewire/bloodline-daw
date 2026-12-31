@@ -55,6 +55,7 @@ function openApp(level = 0.25) {
     x, handle, samples, press, add, json,
     load: (song) => assert(lend(x, [encode(JSON.stringify(song))], (ptr, n) => x.app_load(handle, ptr, n))),
     plan: () => read('app_plan', Float64Array, 0),
+    done: () => x.app_click_track_state(handle, 2, 1, 0, 0),
     clicks: () => [...read('app_click_tracks', Uint32Array)],
     make: () => makeClick({
       ui: () => ({ exports: x, handle }),
@@ -133,6 +134,7 @@ test('click left and song right stay apart, and the song begins where the count-
   // Nothing of the click or the voice is in the steady sound of the song.
   const song = right.subarray(2 * RATE + 200, 16 * RATE - 200)
   assert.ok(song.every((x) => Math.abs(x - song[0]) < 1e-6) && song[0] > 0.1)
+  app.done()
   // Nothing of the song is left: between two clicks without a word it is silent.
   app.press('Nothing', 'Make the click')
   const [alone] = await sidesOf((await app.make()).file)

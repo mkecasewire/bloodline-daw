@@ -143,11 +143,16 @@ Give the drummer or a singer the click of the song. It follows every change of t
 
 1. [Name the parts of the song](arrangement.md), such as **Verse** and **Chorus**.
 2. Click **Export…** and then **Click for the band…**.
-3. Choose what to make, then click **Make the click**:
-   - **A file** has only the click, in mono.
-   - **Click left, song right** has the click on the left and the whole song, in mono, on the right.
-   - **A track in the song** adds a muted track. Turn off its **M** (mute) to hear it. No exported mix has it, even then. If you change
-     the tempo or the parts, make it again: the new click takes the place of the old one.
+3. Choose what to make, then click **Make the click**.
+
+| Choice | What you get |
+| --- | --- |
+| **A file** | Only the click, in mono |
+| **Click left, song right** | One stereo file with the click on the left and the whole song, in mono, on the right |
+| **A track in the song** | A new, muted track. No exported mix has it, even with the sound turned on |
+
+To hear the track, turn off its **M** (mute). If you change the tempo or the parts, make it again: the new click takes the place
+of the old one.
 
 The voice says the name of a part one bar before it begins, then goes on counting: “verse, two, three, four”. It knows intro, verse,
 chorus, bridge, break, solo and end, also in names such as **Verse 2**. Before any other part you hear two tones. If you prefer
