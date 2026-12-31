@@ -210,7 +210,8 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
       console.log(`${out}: ${Math.round(found.length / 1024)} KB, saved by an earlier build of the same code`)
       continue
     }
-    const args = ['build', name, '--cdylib', '--target', 'wasm32-unknown-unknown', '-o', out]
+    const opt = name === 'app' ? ['--release', '--opt', 's'] : name === 'engine' ? ['--release', '--opt', '2'] : []
+    const args = ['build', name, '--cdylib', '--target', 'wasm32-unknown-unknown', ...opt, '-o', out]
     const { error, status } = spawnSync('blood', args, { cwd: root, env, stdio: 'inherit' })
     if (error?.code === 'ENOENT') stop('blood was not found on PATH. Install Blood 0.0.24.')
     if (error) stop(`blood could not be started: ${error.message}`)

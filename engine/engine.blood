@@ -281,7 +281,7 @@ pub struct Engine {
     /// How much gives way because the computer is too slow; see `Engine.shed`.
     priv level: u32 = 0
     priv players: Vec<Player> = []
-    priv kit: Vec<synth.Instrument>
+    priv kit: Vec<Option<synth.Instrument>>
     /// What the clip launcher plays.
     priv grid: Grid
     /// Its last switches that came by themselves, in a ring, and how many there have been since they were read.
@@ -367,7 +367,7 @@ pub fn Engine.new(rate: f32) -> Option<Engine> {
         old: empty_mix()
         next: empty_mix()
         gain: ramp_at(1.0)
-        kit: new_kit(rate)
+        kit: new_kit()
         grid: move grid
         mix_l: Vec.filled(STEP, 0.0)
         mix_r: Vec.filled(STEP, 0.0)
@@ -434,7 +434,7 @@ pub fn Engine.set_plan(mut e: Engine, all: [f64]) -> u32 {
     e.next = Mix { plan: move plan, strips: move strips, voices: [] }
     prepare_routes(mut e.next, e.current)
     prepare_chains(mut e.next, e.current, mut e.units, e.rate.to_f32(), e.skips_late, e.reaches)
-    prepare_players(mut e.next, e.current, mut e.players, e.kit, e.samples)
+    prepare_players(mut e.next, e.current, mut e.players, mut e.kit, e.rate.to_f32(), e.samples)
     e.prepare_grid(move grid)
     prepare_keys(mut e.next)
     prepare_delays(mut e.next, e.current)

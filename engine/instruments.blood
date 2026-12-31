@@ -52,10 +52,10 @@ struct Player {
     instrument: synth.Instrument
 }
 
-/// One instrument of each kind. Making a sampler takes longer than a block, copying one does not.
-priv fn new_kit(rate: f32) -> Vec<synth.Instrument> {
-    let kit: Vec<synth.Instrument> = []
-    for kind in synth.KINDS { if synth.Instrument.new(kind, rate) is .Some(i) { kit.push(move i) } }
+/// One lazy template per instrument kind, filled the first time a plan uses it so opening an engine stays light.
+priv fn new_kit() -> Vec<Option<synth.Instrument>> {
+    let kit: Vec<Option<synth.Instrument>> = Vec.with_capacity(synth.KINDS.len())
+    for _ in synth.KINDS { kit.push(.None) }
     kit
 }
 
@@ -89,7 +89,7 @@ priv fn read_notes(counts: [f64], words: [f64], tracks: [TrackSpec], rate: f64) 
 }
 
 /// Finds or makes the players of a new mix, and lets the tracks of `old` dip whose instrument or recording changes.
-priv fn prepare_players(mut m: Mix, old: Mix, mut players: Vec<Player>, kit: [synth.Instrument], pool: [Sample]) {
+priv fn prepare_players(mut m: Mix, old: Mix, mut players: Vec<Player>, mut kit: Vec<Option<synth.Instrument>>, rate: f32, pool: [Sample]) {
     m.players = Vec.filled(m.strips.len(), NO_UNIT)
     for row in 0..m.plan.devices.len() {
         let d = m.plan.devices[row]
@@ -104,7 +104,15 @@ priv fn prepare_players(mut m: Mix, old: Mix, mut players: Vec<Player>, kit: [sy
             }
         }
         let .Some(k) = synth.KINDS.find_index({ x => x == d.kind }) else { continue }
-        let instrument = kit[k].duplicate()
+        let instrument = match kit[k] {
+            .Some(template) => template.duplicate()
+            .None => {
+                let .Some(made) = synth.Instrument.new(d.kind, rate) else { continue }
+                let copy = made.duplicate()
+                kit[k] = .Some(move made)
+                move copy
+            }
+        }
         let values = m.plan.params[d.first..d.first + d.count].to_vec()
         for i in 0..d.count { let _ = instrument.set(i.to_u32(), values[i]) }
         let zones = m.plan.zones[row].clone()

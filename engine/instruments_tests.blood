@@ -462,3 +462,41 @@ test "transitions export the same chord in different blocks and stop at a loop c
     let (l, _) = render(mut c, 4200, 128)
     assert l[3200] != 0.0 && silent(l[3201..3502]) && loudest(l[3502..]) > 0.01
 }
+
+test "lazy kit builds each instrument kind only on first plan use" {
+    let .Some(e) = Engine.new(48_000.0) else { assert false; return }
+    assert e.kit.len() == synth.KINDS.len()
+    for i in 0..e.kit.len() { assert e.kit[i] is .None }
+
+    let chord = [note(3, 3600, 60)]
+    let words = with_devices(with_notes(plan([1.0], []), chord), [(9.0, 0.0, catalog.PHASEBEND)])
+    assert e.set_plan(words) == PLAN_OK
+    let filled = 0u64
+    let .Some(slot) = synth.KINDS.find_index({ k => k == catalog.PHASEBEND }) else { assert false; return }
+    for i in 0..e.kit.len() {
+        if e.kit[i] is .Some(_) {
+            assert i == slot
+            filled += 1
+        }
+    }
+    assert filled == 1
+
+    // Same plan on a fresh engine sounds identical, and adding a second track of the same kind reuses the template.
+    assert e.play(0.0)
+    let first_song = render(mut e, 2000, 128)
+    let .Some(e2) = Engine.new(48_000.0) else { assert false; return }
+    let two = with_devices(
+        with_notes(plan([1.0, 2.0], []), chord),
+        [(9.0, 0.0, catalog.PHASEBEND), (10.0, 1.0, catalog.PHASEBEND)],
+    )
+    assert e2.set_plan(two) == PLAN_OK
+    assert e2.play(0.0)
+    let second_song = render(mut e2, 2000, 128)
+    assert first_song == second_song
+    let filled2 = 0u64
+    for i in 0..e2.kit.len() {
+        if e2.kit[i] is .Some(_) { filled2 += 1 }
+    }
+    assert filled2 == 1
+}
+
