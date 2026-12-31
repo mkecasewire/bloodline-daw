@@ -206,7 +206,7 @@ test "an effect that follows another track or the beat gives way and comes back 
 test "effects left out while an input is heard are not counted" {
     let (e, dry) = tone_plan(1)
     e.skip_late(true)
-    assert e.set_plan(with_devices(dry, [(9.0, 0.0, catalog.LIMITER), (10.0, 0.0, catalog.DELAY)])) == PLAN_OK
+    assert e.set_plan(with_devices(dry, [(9.0, 0.0, catalog.PITCHER), (10.0, 0.0, catalog.DELAY)])) == PLAN_OK
     let _ = e.hear_on(0, 1)
     assert e.play(0.0)
     let _ = render(mut e, 256, 128)
