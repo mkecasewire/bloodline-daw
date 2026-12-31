@@ -83,6 +83,12 @@ test "MuseScore: notes that are set not to play stay silent and keep their time"
     assert shown(m, 0) == "0+1:60 2+2:67" && m.left_out == ["2 notes set not to play"]
 }
 
+test "MuseScore: two chords that take turns fill their bar once" {
+    let turns = [ "<Chord><durationType>whole</durationType><duration>1/2</duration>$sign<Note><pitch>$key</pitch></Note></Chord>" for (key, sign) in [(60u8, "<Tremolo><subtype>c32</subtype></Tremolo>"), (67, "")]]
+    let m = muse_music("${muse_measure("", [std.text.join(turns, "")])}${muse_measure("", [muse_notes("72 whole")])}")?
+    assert shown(m, 0) == "0+2:60 2+2:67 4+4:72" && m.left_out == ["1 tremolo or other ornament"]
+}
+
 test "old and damaged files of MuseScore are refused" {
     assert why("<museScore version=\"2.06\"><Score/></museScore>").starts_with("it was saved by MuseScore 1 or 2")
     assert why("<museScore version=\"3.01\"/>") == "it lists no parts" && why("<museScore version=\"3.01\"><Score>") == DAMAGED

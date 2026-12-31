@@ -653,6 +653,9 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Launch loops and play on stage
 
+- **Change a loop in the launcher while it plays.** Right-click a cell of notes and open **Notes**: add a fill,
+  quantise, vary, strum, make chords, change the octave, reverse, or play it twice as fast or slow. It does not stop
+  for that. See [Launching loops](launcher.md).
 - **Listen on headphones while the room hears the mix.** Choose a [Second output…](app) for the click, and mark tracks
   and cells with **Listen first** to hear them before the audience does. See [Launching loops](launcher.md).
 - **Make a click for the band.** Get the metronome as a file for the stage, with a count-in and a calculated voice
@@ -673,7 +676,7 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
   stage or a rehearsal. A pedal can go on to the next part or song. [Large view for the stage](app) See [Launching
   loops](launcher.md).
 - **Launch loops from pads or number keys.** In the launcher, press **1** to **9** for a row, or right-click a cell
-  and choose **Assign to a controller…**. See [Launching loops](launcher.md).
+  and choose **Edit › Assign to a controller…**. See [Launching loops](launcher.md).
 - **See what your pads play.** A frame shows the cells under your pads. [Launcher: Teach a box](app) learns an eight
   by eight grid from its corners. See [Launching loops](launcher.md).
 - **Hold a pad for a fill.** Give a cell its own start time, toggle it or repeat it while held, and jump to a chosen

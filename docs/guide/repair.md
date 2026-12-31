@@ -4,7 +4,7 @@
 
 ## Commands for one audio clip
 
-Right-click the clip and look under **Sound**, **Edit audio**, **Takes**, **Time** or **Notes** for these. Each leaves the original recording in the project.
+Right-click the clip and look under **Sound**, **Edit audio**, **Takes**, **Time**, **Stretch** or **Notes** for these. Each leaves the original recording in the project.
 
 | Command | What it does |
 | --- | --- |
@@ -121,7 +121,7 @@ without the level, fades, tempo and pitch of the clip.
 
 ## Bring a sung line in tune
 
-Right-click a clip with one voice and choose **Sound › Correct pitch…**. Grey bars show the notes as sung,
+Right-click a clip with one voice and choose **Stretch › Correct pitch…**. Grey bars show the notes as sung,
 blue bars where they go. Press **Before** and **After** to compare, then **Apply**. **Undo** brings the
 old sound back.
 
