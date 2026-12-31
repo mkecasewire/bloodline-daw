@@ -315,6 +315,40 @@ test "no sounds are chosen during a take or on a frozen track, and another song 
     assert !t.m.browse.open
 }
 
+test "a double click keeps a sound, and a track that nobody has named takes its name" {
+    let r = synth_rig()
+    let track = r.m.song.project().tracks[0].id
+    let _ = r.m.name_track(track, "Instrument 3")
+    r.redraw()
+    r.press_button("Bass")
+    let (x, y, w, h) = r.control("Wide saw lead")
+    r.twice((x + w / 2.0, y + h / 2.0))
+    assert r.m.menu is .None && !r.m.song.in_gesture() && r.m.sound_label(synth(r)) == "Wide saw lead"
+    assert r.m.song.track(track) is .Some(t) && t.name == "Wide saw lead"
+    // Another sound renames it, but not a name of one's own.
+    let _ = on(mut r.m, .Browse { msg: .Open }, ui.Cmds.new())
+    search_for(mut r, "whistling")
+    let _ = on(mut r.m, .Browse { msg: .Enter }, ui.Cmds.new())
+    let _ = on(mut r.m, .Browse { msg: .Enter }, ui.Cmds.new())
+    assert r.m.song.track(track) is .Some(t) && t.name == "Whistling lead"
+    let _ = r.m.name_track(track, "Solo")
+    let _ = on(mut r.m, .Browse { msg: .Open }, ui.Cmds.new())
+    search_for(mut r, "wide saw")
+    let _ = on(mut r.m, .Browse { msg: .Enter }, ui.Cmds.new())
+    let _ = on(mut r.m, .Browse { msg: .Enter }, ui.Cmds.new())
+    assert r.m.sound_label(synth(r)) == "Wide saw lead" && r.m.song.track(track) is .Some(t) && t.name == "Solo"
+}
+
+test "Next goes on in the whole list after a search that found one sound" {
+    let r = browser_rig()
+    search_for(mut r, "wide saw")
+    assert r.m.browse.found.len() == 1
+    for _ in 0..2 { let _ = on(mut r.m, .Browse { msg: .Enter }, ui.Cmds.new()) }
+    r.redraw()
+    r.press_button("Next")
+    assert r.m.sound_label(synth(r)) == "Sliding bass"
+}
+
 test "shared stars keep both old lists and honour an unstar after a reload" {
     let r = synth_rig()
     save_as(mut r, "First", false)
