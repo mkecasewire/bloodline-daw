@@ -126,8 +126,10 @@ pub const DEEP: u32 = catalog.DEEP
 pub const ENDLESS: u32 = catalog.ENDLESS
 /// Turns and delays the waves so that two recordings of one sound add up.
 pub const PHASEFIT: u32 = catalog.PHASEFIT
+/// Lets a note hold and grow into feedback.
+pub const SINGBACK: u32 = catalog.SINGBACK
 /// Every kind, in menu order.
-pub const KINDS: [u32; 60] = catalog.EFFECTS
+pub const KINDS: [u32; 61] = catalog.EFFECTS
 
 /// The name of an effect, or `.None` for any other kind.
 pub fn kind_name(kind: u32) -> Option<str> {
@@ -204,6 +206,7 @@ priv enum Unit {
     ChannelStrip(ChannelStrip)
     DrawnEchoes(DrawnEchoes)
     AmpCapture(AmpCapture)
+    SingBack(SingBack)
     DeepEnd(DeepEnd)
 }
 
@@ -315,6 +318,7 @@ pub fn Device.new(kind: u32, rate: f32) -> Option<Device> {
         catalog.STOPPER => .Stopper(new_stopper(hz))
         catalog.ENDLESS => .Endless(new_endless(hz))
         catalog.AMPCAP => .AmpCapture(new_amp_capture(hz))
+        catalog.SINGBACK => .SingBack(new_sing_back(hz))
         catalog.DEEP => .DeepEnd(new_deep_end(hz))
         _ => { return .None }
     }
@@ -594,6 +598,10 @@ pub fn Device.set(mut d: Device, index: u32, value: f64) -> bool {
         .AmpCapture(u) => {
             amp_capture_set(mut u, i, value, snap)
             d.unit = .AmpCapture(move u)
+        }
+        .SingBack(u) => {
+            sing_back_set(mut u, index, value, snap)
+            d.unit = .SingBack(move u)
         }
     }
     true
@@ -989,6 +997,10 @@ pub fn Device.process_at(mut d: Device, mut left: [f32], mut right: [f32], beat:
             amp_capture_process(mut u, mut left, mut right)
             d.unit = .AmpCapture(move u)
         }
+        .SingBack(u) => {
+            sing_back_process(mut u, mut left, mut right)
+            d.unit = .SingBack(move u)
+        }
     }
 }
 
@@ -1311,6 +1323,10 @@ pub fn Device.reset(mut d: Device) {
         .AmpCapture(u) => {
             amp_capture_reset(mut u)
             d.unit = .AmpCapture(move u)
+        }
+        .SingBack(u) => {
+            sing_back_reset(mut u)
+            d.unit = .SingBack(move u)
         }
     }
 }
