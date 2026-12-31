@@ -18,13 +18,14 @@ const SHORTEST_MS = 150
  * on several keyboards is one note, which ends with the last of them. `onWheels({ bend, modulation, pressure, time })` hears every
  * move of the wheels in the same way. `express(track, pitch, bend, brightness, pressure)` moves the finger on one key, and `onFinger` hears
  * it as `{ pitch, bend, brightness, pressure, time }`, after the note. `onKeys({ octave, velocity })` hears
- * about the computer keys, `onDevices(names)` about MIDI keyboards, `onGone(names)` about those that were just unplugged, none once all are back,
+ * about the computer keys, `onDevices(names, devices)` about MIDI keyboards, `onGone(names)` about those that were just unplugged, none once all are back,
  * and `report(text)` about problems. `taken(deviceId, data)` says that a press is not a note but for a control.
  * `onErase(on)` is that of `createNoteInput`. `onLift({ pitch, up, time })` hears when nobody holds a key any more whose note goes on by the pedal, and when it is down again.
+ * `tame(deviceId, event)` gives the bytes that count, as in `createNoteInput`.
  * `chord` and `song` are for the chord pads, see `createChordPads`, and `surface` has `element` and `at` of `createPlaySurface`.
  * Create it before the UI host, so that a key that is a note never becomes a shortcut.
  */
-export function createLivePlay({ context, play, repeat, wheels, pedal = () => {}, express = () => {}, hardwarePedal = () => {}, onNote, onHeard = () => {}, onWheels, onFinger = () => {}, onKeys, onDevices, onGone = () => {}, onErase, onLift = () => {}, report, taken, chord = () => 0, song = () => ({ playing: false, beat: 0, bpm: 120 }), surface }) {
+export function createLivePlay({ context, play, repeat, wheels, pedal = () => {}, express = () => {}, hardwarePedal = () => {}, onNote, onHeard = () => {}, onWheels, onFinger = () => {}, onKeys, onDevices, onGone = () => {}, onErase, onLift = () => {}, report, taken, tame, chord = () => 0, song = () => ({ playing: false, beat: 0, bpm: 120 }), surface }) {
   let track = 0
   // Whether its instrument bends each note on its own. For the others the wheels do what all fingers have in common.
   let separate = false
@@ -247,11 +248,12 @@ export function createLivePlay({ context, play, repeat, wheels, pedal = () => {}
       if (missing.join('\n') !== gone.join('\n')) onGone(missing)
       gone = missing
       names = now
-      onDevices(now)
+      onDevices(now, devices)
     },
     onProblem: report,
     onErase,
     taken,
+    tame,
   })
 
   return {
@@ -269,6 +271,7 @@ export function createLivePlay({ context, play, repeat, wheels, pedal = () => {}
     },
 
     setFingers: input.setFingers,
+    releaseDevice: input.releaseDevice,
 
     /**
      * Plays the note being written in the editor in place of the one before, or ends it for the pitch `null`. It is not
@@ -328,6 +331,10 @@ export function createLivePlay({ context, play, repeat, wheels, pedal = () => {}
 
     /** Asks the browser for MIDI keyboards. Resolves to whether it allowed them. */
     useMidi: () => input.connectMidi(),
+
+    /** Takes MIDI messages of something that is not a MIDI device, as `hear` in note-input.js, and lets go of them. */
+    hear: input.hear,
+    unplug: input.unplug,
 
     /** Opens or closes the chord pads, and plays them for the app. */
     usePads: pads.use,
