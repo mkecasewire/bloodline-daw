@@ -47,6 +47,11 @@ const songs = [
   { name: 'Endless', live: true, seconds: 3, project: { next_id: 1000, bpm: [{ beat: 0, bpm: 120 }, { beat: 1, bpm: 90 }] }, tracks: [0, 1, 2].map((what) => ({
     gain: 0.4, effects: [{ id: 900 + what, kind: 61, on: true, params: [what, what, 2, 2, 4, 0, 7, 900, 40, 80] }],
     lanes: what === 2 ? [{ target: 902, param: 5, points: [{ beat: 0, value: -1 }, { beat: 2, value: 1 }] }] : [],
+  } }) },
+  // A close choir and a loose crowd far away, whose number changes in a lane.
+  { name: 'Crowd', live: true, seconds: 3, project: { next_id: 1000, bpm: [{ beat: 0, bpm: 120 }, { beat: 1, bpm: 90 }] }, tracks: [0, 1].map((loose) => ({
+    gain: 0.4, effects: [{ id: 900 + loose, kind: 62, on: true, params: [16, 90 - 80 * loose, 2 - loose, 5 + 30 * loose, 60, 90, 100, 80] }],
+    lanes: loose ? [{ target: 901, param: 0, points: [{ beat: 0, value: 4 }, { beat: 3, value: 32 }] }] : [],
   })) },
   { name: 'Around the head', live: true, project: { next_id: 1000 }, tracks: [{
     effects: [{ id: 900, kind: 51, on: true, params: [30, 10, 2, 60, 1, 1, 0, 0.1, 0, 90] }],
