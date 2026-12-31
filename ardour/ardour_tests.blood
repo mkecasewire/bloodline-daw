@@ -121,9 +121,9 @@ test "a stereo recording of two files, and MIDI with its notes or without" {
 
 test "a combined region is left out by name" {
     let s = ardour_read(ardour_text("3002", ARDOUR_SOURCES, ARDOUR_TRACK, """
-        <Playlist id="5"><Region name="Both" start="0" position="0" length="48000" channels="1" source-0="9"/></Playlist>
+        <Playlist id="5"><Region name="Both" start="0" position="0" length="48000" channels="1" source-0="9"/><Region name="Low" layer="1" start="0" position="12000" length="12000" channels="1" source-0="1"/></Playlist>
 """, "<Regions><Region name=\"Both\" source-0=\"9\"><NestedSource><Source name=\"Both\" type=\"audio\" id=\"9\" playlist=\"8\"/></NestedSource></Region></Regions>"))?
-    assert s.set.tracks[0].clips.is_empty() && s.set.left_out.view_of().any({ x => x.starts_with("1 combined region.") })
+    assert s.set.tracks[0].clips.len() == 1 && s.set.left_out.view_of().any({ x => x.starts_with("1 combined region.") })
 }
 
 test "what is not a session is refused" {
