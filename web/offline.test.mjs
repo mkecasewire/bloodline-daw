@@ -5,9 +5,10 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { collectSite, PACKAGES } from '../tools/build.mjs'
+import { allowInlineScripts, collectSite, PACKAGES } from '../tools/build.mjs'
 import { serve } from '../tools/serve.mjs'
 import { startOffline } from './offline.js'
+import { indexRows } from './song-search.js'
 import { asset, cachePrefix, oldCaches, onlyTab } from './sw.js'
 
 const scope = 'https://example.org/music/'
@@ -115,6 +116,51 @@ test('the worker covers only shipped files and changes when any of their content
     writeFileSync(path(file), file)
   }
   assert.deepEqual(build(), first)
+})
+
+test('the policy of the page allows the scripts written in it, also from a checkout with Windows line ends', () => {
+  const page = readFileSync(new URL('./index.html', import.meta.url), 'utf8').replaceAll('\r\n', '\n')
+  const code = page.match(/<script>(.*?)<\/script>/s)[1]
+  const hash = `'sha256-${createHash('sha256').update(code).digest('base64')}'`
+  for (const html of [page, page.replaceAll('\n', '\r\n')]) {
+    const [, policy] = allowInlineScripts(html).match(/Content-Security-Policy" content="([^"]+)"/)
+    assert.match(policy, /^default-src 'none'; /)
+    const scripts = policy.split('; ').find((rule) => rule.startsWith('script-src '))
+    assert.equal(scripts, `script-src 'self' 'wasm-unsafe-eval' ${hash}`)
+  }
+})
+
+test('the page names a build that changes with the scripts alone, and a song that could not be read is tried again once', async (t) => {
+  const root = site(t)
+  const json = new TextEncoder().encode('{"tracks":[],"clips":[],"samples":[],"bpm":120}')
+  const saved = new Map([['project1', json], ['song-search:1', { unreadable: true }]])
+  let reads = 0
+  const projects = {
+    get(key) {
+      if (key === 'project1') reads++
+      const request = { result: saved.get(key) }
+      queueMicrotask(() => request.onsuccess({ target: request }))
+      return request
+    },
+    put: () => {},
+  }
+  async function list() {
+    collectSite(root)
+    const [, build] = readFileSync(join(root, 'dist', 'index.html'), 'utf8').match(/<meta name="build" content="([a-f0-9]{64})">/)
+    // As the last build left it.
+    saved.set('song-search:1', { unreadable: true, build: seen ?? build })
+    seen = build
+    indexRows(projects, [{ id: 1 }], (id) => 'project' + id, build)
+    await new Promise(setImmediate)
+    return reads
+  }
+  let seen
+  for (const name of PACKAGES) writeFileSync(join(root, 'dist', name + '.wasm'), name)
+  writeFileSync(join(root, 'web', 'index.html'), '<!-- build -->')
+  for (const name of ['sw.js', 'song-search.js']) writeFileSync(join(root, 'web', name), 'old')
+  assert.deepEqual([await list(), await list()], [0, 0])
+  writeFileSync(join(root, 'web', 'song-search.js'), 'repaired')
+  assert.deepEqual([await list(), await list()], [1, 1])
 })
 
 test('a partial build on a clean checkout does not publish an incomplete worker', (t) => {
