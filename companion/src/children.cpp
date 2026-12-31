@@ -4,6 +4,7 @@
 #include <chrono>
 #include <cstdio>
 #include <filesystem>
+#include <set>
 #include <unordered_map>
 #include <sstream>
 
@@ -150,7 +151,13 @@ static void find_claps (const std::filesystem::path& folder, std::vector<std::st
 
 static std::vector<std::string> all_plugins () {
 	std::vector<std::string> claps;
-	for (auto& folder : clap_folders ()) if (!folder.empty ()) find_claps (std::filesystem::u8path (folder), claps);
+	// Two names may lead to one folder.
+	std::set<std::filesystem::path> seen;
+	for (auto& folder : clap_folders ()) {
+		std::error_code missing;
+		auto real = std::filesystem::canonical (std::filesystem::u8path (folder), missing);
+		if (!missing && seen.insert (real).second) find_claps (std::filesystem::u8path (folder), claps);
+	}
 	std::sort (claps.begin (), claps.end ());
 	claps.erase (std::unique (claps.begin (), claps.end ()), claps.end ());
 	auto paths = plugin_paths ();

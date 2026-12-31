@@ -7,13 +7,8 @@ priv const HARD_WORDS: [str; 38] = [
     "dry", "detune", "timbre", "harmonic", "damping", "decay", "attack", "release", "crossfade", "sidechain", "q", "glide", "sag", "velocity",
 ]
 
-priv fn all_kinds() -> Vec<u32> {
-    let all: Vec<u32> = [HARDWARE]
-    for k in EFFECTS { all.push(k) }
-    for k in NOTE_EFFECTS { all.push(k) }
-    for k in INSTRUMENTS { all.push(k) }
-    all
-}
+// Whatever has settings, also a kind that somebody forgot to put on a list.
+priv fn all_kinds() -> Vec<u32> { [k for k in 0..1000u32 if param_count(k) > 0] }
 
 priv fn is_hard(word: str) -> bool {
     for x in HARD_WORDS { if x == word { return true } }
@@ -35,8 +30,34 @@ test "every setting says what it does" {
         }
     }
     let list = std.text.join(missing, ", ")
-    assert list == ""
+    assert list == "" && all_kinds().len() > EFFECTS.len() + NOTE_EFFECTS.len() + INSTRUMENTS.len()
     assert explain(COMPRESSOR, param_count(COMPRESSOR)) is .None && explain(9999, 0) is .None && explain(DRUMS, std.u32.MAX) is .None
+}
+
+// A setting added in the middle or at the end of a kind may otherwise get the text of its neighbour.
+test "settings with the same text are of the same sort" {
+    let faults: Vec<str> = []
+    for kind in all_kinds() {
+        let all = params(kind)
+        for i in 0..all.len() {
+            let text = explain(kind, i.to_u32()) ?? ""
+            for k in 0..i {
+                if explain(kind, k.to_u32()) == .Some(text.clone()) && (all[k].unit != all[i].unit || all[k].whole != all[i].whole) { faults.push("$kind: ${all[k].name}, ${all[i].name}") }
+            }
+        }
+    }
+    let list = std.text.join(faults, ", ")
+    assert list == ""
+}
+
+test "every kind has words that find it" {
+    let faults: Vec<str> = []
+    for kind in all_kinds() {
+        let text = search_words(kind)
+        if text.split(" ").len() < 3 || text != std.text.lower(text) || text.contains("  ") { faults.push(kind_name(kind) ?? "$kind") }
+    }
+    let list = std.text.join(faults, ", ")
+    assert list == ""
 }
 
 test "no text explains a setting by its own name or by a word that nothing explains" {

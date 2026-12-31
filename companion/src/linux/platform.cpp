@@ -33,6 +33,7 @@
 #include <deque>
 #include <mutex>
 #include <queue>
+#include <set>
 #include <sstream>
 #include <thread>
 
@@ -412,17 +413,21 @@ std::string last_name (const std::string& path) {
 
 std::vector<std::string> plugin_paths () {
 	std::vector<std::string> paths;
+	std::set<std::pair<dev_t, ino_t>> seen;
 	const char* home = ::getenv ("HOME");
 	if (home && home[0]) collect_plugins_in (std::string (home) + "/.vst3", ".vst3", paths);
-	collect_plugins_in ("/usr/lib/vst3", ".vst3", paths);
-	collect_plugins_in ("/usr/local/lib/vst3", ".vst3", paths);
+	// Fedora's packages use lib64. On Arch that is another name for lib, so a folder is looked through only once.
+	for (std::string folder : {"/usr/lib/vst3", "/usr/lib64/vst3", "/usr/local/lib/vst3", "/usr/local/lib64/vst3"}) {
+		struct stat st {};
+		if (::stat (folder.c_str (), &st) == 0 && seen.insert ({st.st_dev, st.st_ino}).second) collect_plugins_in (folder, ".vst3", paths);
+	}
 	std::sort (paths.begin (), paths.end ());
 	paths.erase (std::unique (paths.begin (), paths.end ()), paths.end ());
 	return paths;
 }
 
 std::vector<std::string> clap_folders () {
-	std::vector<std::string> folders {"/usr/lib/clap", "/usr/local/lib/clap"};
+	std::vector<std::string> folders {"/usr/lib/clap", "/usr/lib64/clap", "/usr/local/lib/clap", "/usr/local/lib64/clap"};
 	const char* home = ::getenv ("HOME");
 	if (home && home[0]) folders.push_back (std::string (home) + "/.clap");
 	const char* more = ::getenv ("CLAP_PATH");
