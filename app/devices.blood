@@ -313,7 +313,7 @@ pub fn is_chosen(p: catalog.Param) -> bool { p.whole && (p.split > 0.0 || (p.max
 
 // The named responses include more than twenty choices on a track and on a clip.
 fn setting_choices(kind: u32, index: u32, p: catalog.Param) -> bool {
-    (kind == catalog.ROOM && index == catalog.ROOM_SOURCE) || (kind == catalog.BLOODSYNTH && index == catalog.BLOODSYNTH_SOUND) || lists_drip(kind, index) || lists_six(kind, index) || is_chosen(p)
+    (kind == catalog.ROOM && index == catalog.ROOM_SOURCE) || (kind == catalog.BLOODSYNTH && index == catalog.BLOODSYNTH_SOUND) || lists_six(kind, index) || is_chosen(p)
 }
 
 // A scale of one's own begins with the notes of the scale before it, so that nothing changes yet.
@@ -982,7 +982,6 @@ priv fn draw_fields(mut v: ui.View<Msg>, m: Model, d: Dock, stored: session.Devi
             if x.kind == catalog.TAPS { draw_taps(mut v, m, x) }
             if x.kind == catalog.NOTE_RHYTHM { draw_rhythm_steps(mut v, m, x) }
             if x.kind == catalog.LOOPER { draw_looper_note(mut v, m) }
-            if x.kind == catalog.DRIP { drip_credit(mut v) }
         }
         if x.kind == catalog.NOTE_PATTERN { draw_note_pattern(mut v, m, d, x) }
         if x.kind == catalog.DUCKER { draw_ducking(mut v, m, x) } else { draw_effect_picture(mut v, m, x) }
@@ -1246,7 +1245,7 @@ priv fn draw_setting(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u3
                     let top = m.dock_top() + 1.0 + TABS_H + TITLE_H + row.to_f64() * height + 27.0 + if x.kind == catalog.SPLIT { SPLIT_HEADS_H } else { 0.0 }
                     group(mut v, "box") { mut v =>
                         let chosen = note_choice(x, index, value) ?? choice_text(x.kind, index, value)
-                        value_button_with(mut v, "value", if x.kind == catalog.NOTE_RHYTHM { p.name } else { name }, chosen, .Field, choice_w, 21.0, ui.Font.aligned(11.0, 0, .Center), Msg.Open { menu: if lists_drip(x.kind, index) { .DripSounds { bank: drip_bank(value), x: left, y: top } } else { .Choice { index, x: left, y: top } } }) { mut v =>
+                        value_button_with(mut v, "value", if x.kind == catalog.NOTE_RHYTHM { p.name } else { name }, chosen, .Field, choice_w, 21.0, ui.Font.aligned(11.0, 0, .Center), Msg.Open { menu: .Choice { index, x: left, y: top } }) { mut v =>
                             teach(mut v, m, .Setting { id, index }, 0, chosen)
                         }
                     }
