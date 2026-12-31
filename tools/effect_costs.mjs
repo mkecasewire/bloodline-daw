@@ -144,7 +144,7 @@ function runParams(source, body) {
 
   // The last step gives the result, as in Blood.
   const steps = (text) => splitTopLevel(text, '\n').filter(Boolean).map((step, i, all) => {
-    const set = /^let (\w+) = ([\s\S]+)$/.exec(step)
+    const set = /^let (\w+)(?:: [^=]+)? = ([\s\S]+)$/.exec(step)
     if (set) return `const ${set[1]} = ${/^[^.[]*\//.test(set[2]) ? `Math.floor(${value(set[2])})` : value(set[2])}`
     if (step.startsWith('if ') && block(step, 0).end === step.length) {
       const { head, inside } = block(step, 0)
