@@ -1,38 +1,129 @@
-/// The face of the Kick maker in its window: the kick as a glowing wave, and its main settings as knobs. See `face.blood`.
+/// The Kick maker. The two curves share a time axis, zoomed to the selected curve.
 namespace app;
 
 /// The width and height that it is drawn for.
 pub const KICK_FACE: (f64, f64) = (760.0, 400.0)
 
 priv const KICK_CASE: u32 = 0x191b1f
-priv const KICK_EDGE: u32 = 0x2b2f36
+priv const KICK_EDGE: u32 = 0x32363e
 priv const KICK_GLASS: u32 = 0x0c0e10
-priv const KICK_GLOW: u32 = 0xff7a45
-priv const KICK_INK: u32 = 0xd9dde3
+priv const KICK_GLOW: u32 = 0xff9763
+priv const KICK_MINT: u32 = 0x83eddb
+priv const KICK_INK: u32 = 0xe1e6ed
 
-pub fn draw_kick_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
-    let (w, h) = KICK_FACE
-    block(mut v, 0.0, 0.0, w, h, rgb(KICK_CASE))
-    block(mut v, 20.0, 20.0, w - 40.0, 210.0, rgb(KICK_EDGE))
-    block(mut v, 21.0, 21.0, w - 42.0, 208.0, rgb(KICK_GLASS))
-    let seconds = std.f64.max(0.05, m.value_now(x, catalog.KICK_LENGTH))
-    // A picture has room for 256 lines.
-    let columns: u64 = 230
-    let wave = kick_wave(m, x, seconds, columns)
-    let ink = if x.on { KICK_GLOW } else { KICK_EDGE }
-    at_place(mut v, 1, 30.0, 24.0) { mut v => v.canvas_static("wave", ui.Size { w: 700.0, h: 202.0 }, |mut c| {
-        for i in 0..wave.len() {
-            let (low, high) = wave[i]
-            let at = (3.0 * i.to_f64() + 5.0).to_f32()
-            c.line(ui.canvas.Pt.new(at, (100.0 - 92.0 * high).to_f32()), ui.canvas.Pt.new(at, (101.0 - 92.0 * low).to_f32()), ui.canvas.StrokeStyle { width: 2.0, ink: rgb(ink) })
+priv fn kick_scope(mut v: ui.View<Msg>, m: Model, x: session.Device) {
+    let level = m.dock is .Some(d) && d.layer == 1
+    let first = if level { catalog.KICK_SHAPE } else { catalog.KICK_PITCH }
+    let length = m.value_now(x, catalog.KICK_LENGTH)
+    let fall = m.value_now(x, catalog.KICK_FALL)
+    let seconds = if level { length } else { fall }
+    let pitch = catalog.kick_pitch_curve(kick_four(m, x, catalog.KICK_PITCH), m.value_now(x, catalog.KICK_PITCH_CURVE), fall)
+    let shape = catalog.kick_level_curve(kick_four(m, x, catalog.KICK_SHAPE), m.value_now(x, catalog.KICK_SHAPE_CURVE), length)
+    let wave = kick_wave(m, x, seconds, 188)
+    v.stack_at("scope", first.to_u64(), ui.Box { w: px(396.0), h: px(144.0) }) { mut v =>
+        block(mut v, 0.0, 0.0, 396.0, 144.0, rgb(KICK_GLASS))
+        for i in 0..9u64 { block(mut v, 10.0 + 47.0 * i.to_f64(), 5.0, 1.0, 134.0, rgb(0x23282e)) }
+        block(mut v, 6.0, 72.0, 384.0, 1.0, rgb(KICK_EDGE))
+        let size = ui.Size { w: 396.0, h: 144.0 }
+        v.canvas_static("wave", size, |mut c| {
+            for i in 0..wave.len() {
+                let (low, high) = wave[i]
+                let at = (11.0 + i.to_f64() * 2.0).to_f32()
+                let top = (71.5 - 55.0 * std.f64.min(1.2, high)).to_f32()
+                let bottom = (72.5 - 55.0 * std.f64.max(-1.2, low)).to_f32()
+                c.line(ui.canvas.Pt.new(at, top), ui.canvas.Pt.new(at, bottom), ui.canvas.StrokeStyle { width: 2.0, ink: rgb(if x.on { 0x975138 } else { KICK_EDGE }) })
+            }
+        })
+        let tune = [(10.0 + 376.0 * i.to_f64() / 120.0, envelope_y(pitch.at(i.to_f64() / 120.0 * seconds / fall), 144.0)) for i in 0..121u64]
+        let gain = [(10.0 + 376.0 * i.to_f64() / 120.0, envelope_y(shape.at(i.to_f64() / 120.0 * seconds / length), 144.0)) for i in 0..121u64]
+        v.canvas_static("curves", size, |mut c| {
+            join(mut c, tune, if level { 0xa06e55 } else { KICK_GLOW })
+            join(mut c, gain, if level { KICK_MINT } else { 0x508d86 })
+        })
+        for i in 0..2u32 {
+            let point = first + 2 * (1 - i)
+            picture_handle(mut v, m, x.id, i.to_u64(), 10.0 + 376.0 * m.value_now(x, point), envelope_y(m.value_now(x, point + 1), 144.0), .Some(point), .Some(point + 1), 376.0, 124.0)
         }
-    }) }
+    }
+}
+
+// A separate, enlarged view of the short attack. The trace represents its colour and decay.
+priv fn kick_click_scope(mut v: ui.View<Msg>, m: Model, x: session.Device) {
+    let amount = m.value_now(x, catalog.KICK_CLICK)
+    let hz = m.value_now(x, catalog.KICK_CLICK_HZ)
+    let seconds = m.value_now(x, catalog.KICK_CLICK_TIME)
+    let kind = m.value_now(x, catalog.KICK_CLICK_KIND)
+    v.stack("click", ui.Box { w: px(202.0), h: px(70.0) }) { mut v =>
+        block(mut v, 0.0, 0.0, 202.0, 70.0, rgb(KICK_GLASS))
+        block(mut v, 6.0, 35.0, 190.0, 1.0, rgb(KICK_EDGE))
+        let line: Vec<(f64, f64)> = []
+        for i in 0..191u64 {
+            let t = i.to_f64() * seconds / 380.0
+            let phase = std.f64.TAU * hz * t
+            let tone = std.f64.sin(phase)
+            let noise = std.f64.sin(phase + 3.0 * std.f64.sin(i.to_f64() * 11.31))
+            let y = if kind == 0.0 { noise } else if kind == 1.0 { tone } else { (tone + noise) / 2.0 }
+            line.push((6.0 + i.to_f64(), 35.0 - 32.0 * std.f64.sqrt(amount) * y * std.f64.exp(-6.9 * t / seconds)))
+        }
+        v.canvas_static("trace", ui.Size { w: 202.0, h: 70.0 }, |mut c| { join(mut c, line, KICK_MINT) })
+    }
+}
+
+/// Draws the two scopes, the curve editor and the controls for a finished hit.
+pub fn draw_kick_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
+    let level = m.dock is .Some(d) && d.layer == 1
+    let first = if level { catalog.KICK_SHAPE } else { catalog.KICK_PITCH }
+    let bend = if level { catalog.KICK_SHAPE_CURVE } else { catalog.KICK_PITCH_CURVE }
+    block(mut v, 0.0, 0.0, 760.0, 400.0, rgb(KICK_CASE))
+    block(mut v, 0.0, 0.0, 760.0, 3.0, rgb(KICK_GLOW))
+    block(mut v, 532.0, 14.0, 1.0, 211.0, rgb(KICK_EDGE))
+    write(mut v, "KICK MAKER", 18.0, 13.0, 134.0, 18.0, KICK_INK, ui.Font.sized(14.0, ui.FACE_BOLD))
+    write(mut v, "PITCH", 172.0, 15.0, 60.0, 14.0, KICK_GLOW, ui.Font.sized(11.0, ui.FACE_BOLD))
+    write(mut v, "LEVEL", 238.0, 15.0, 60.0, 14.0, KICK_MINT, ui.Font.sized(11.0, ui.FACE_BOLD))
+    let span = m.value_now(x, if level { catalog.KICK_LENGTH } else { catalog.KICK_FALL })
+    write(mut v, "0 – ${short_number(span * 1000.0, 1)} ms", 300.0, 15.0, 114.0, 14.0, KICK_INK, ui.Font.aligned(11.0, 0, .Right))
+    write(mut v, "CLICK", 542.0, 14.0, 180.0, 16.0, KICK_MINT, ui.Font.sized(12.0, ui.FACE_BOLD))
+    block(mut v, 18.0, 190.0, 505.0, 36.0, rgb(KICK_GLASS))
+    picture(mut v, "case-felt-1", 0, 540.0, 113.0, 206.0, 15.0)
+    block(mut v, 0.0, 239.0, 760.0, 1.0, rgb(KICK_EDGE))
+    // Two separate pads of felt leave the divider and switch row clear.
+    for i in 0..2 {
+        picture(mut v, "case-felt-1", 0, 12.0 + 164.0 * i.to_f64(), 251.0, 164.0, 15.0)
+    }
+    for i in 0..3 {
+        picture(mut v, "case-felt-1", 0, 348.0 + 134.0 * i.to_f64(), 251.0, 134.0, 15.0)
+    }
+    block(mut v, 344.0, 249.0, 1.0, 105.0, rgb(KICK_EDGE))
+    for (index, left) in [(catalog.KICK_FOLLOW, 25.0f64), (catalog.KICK_STOP, 189.0)] {
+        picture(mut v, "switch-rocker-2", if m.value_now(x, index) != 0.0 { 1 } else { 0 }, left, 364.0, 13.0, 21.0)
+    }
+    write(mut v, "Drag the squares to shape the selected curve.", 362.0, 367.0, 378.0, 16.0, KICK_INK, ui.Font.aligned(11.0, 0, .Right))
+    at_place(mut v, 1, 18.0, 39.0) { mut v => kick_scope(mut v, m, x) }
+    at_place(mut v, 2, 425.0, 56.0) { mut v => kick_buttons(mut v, m, x) }
+    at_place(mut v, 3, 18.0, 193.0) { mut v =>
+        v.row("points", ui.Box { h: px(NUMBERED_H) }) { mut v =>
+            for i in 0..4u32 { readout_ink(mut v, m, x, first + i, ["Place 1", "Height 1", "Place 2", "Height 2"][i.to_u64()], 101.0, KICK_INK) }
+            readout_ink(mut v, m, x, bend, "Roundness", 101.0, KICK_INK)
+        }
+    }
+    at_place(mut v, 4, 542.0, 39.0) { mut v => kick_click_scope(mut v, m, x) }
+    at_place(mut v, 5, 542.0, 195.0) { mut v => choice_row(mut v, m, x, catalog.KICK_CLICK_KIND, [], 202.0) }
+    let click = [(catalog.KICK_CLICK, "Amount"), (catalog.KICK_CLICK_HZ, "Pitch"), (catalog.KICK_CLICK_TIME, "Length")]
+    for i in 0..click.len() {
+        let (index, name) = click[i]
+        at_place(mut v, 6 + i, 542.0 + 67.0 * i.to_f64(), 115.0) { mut v => picture_knob(mut v, m, x, index, name, "knob-black-64", 36.0, 67.0, KICK_INK) }
+    }
     let knobs: [(u32, str)] = [
-        (catalog.KICK_TAIL, "Note"), (catalog.KICK_LENGTH, "Length"), (catalog.KICK_FROM, "Fall from"), (catalog.KICK_FALL, "Fall time")
-        (catalog.KICK_CLICK, "Click"), (catalog.KICK_CLICK_HZ, "Click pitch"), (catalog.KICK_TONE, "Brightness"), (catalog.KICK_DRIVE, "Drive"), (catalog.KICK_LEVEL, "Level")
+        (catalog.KICK_TAIL, "Tail note"), (catalog.KICK_LENGTH, "Length"), (catalog.KICK_FROM, "Fall from"), (catalog.KICK_FALL, "Fall time")
+        (catalog.KICK_FINE, "Fine tuning"), (catalog.KICK_TONE, "Brightness"), (catalog.KICK_DRIVE, "Drive"), (catalog.KICK_VELOCITY, "Velocity"), (catalog.KICK_LEVEL, "Level")
     ]
     for i in 0..knobs.len() {
         let (index, name) = knobs[i]
-        at_place(mut v, 10 + i, 20.0 + 80.0 * i.to_f64(), 256.0) { mut v => picture_knob(mut v, m, x, index, name, "knob-black-64", 60.0, 80.0, KICK_INK) }
+        let big = i < 4 || index == catalog.KICK_LEVEL
+        at_place(mut v, 10 + i, 20.0 + 80.0 * i.to_f64(), 252.0) { mut v =>
+            picture_knob(mut v, m, x, index, name, "knob-black-64", if big { 64.0 } else { 42.0 }, 80.0, KICK_INK)
+        }
     }
+    at_place(mut v, 20, 44.0, 363.0) { mut v => synth_switch(mut v, m, x, catalog.KICK_FOLLOW, .Some("Follow the keys"), 132.0) }
+    at_place(mut v, 21, 208.0, 363.0) { mut v => synth_switch(mut v, m, x, catalog.KICK_STOP, .Some("Stop with the key"), 132.0) }
 }

@@ -256,7 +256,7 @@ test('blocked playback keeps the file, says so once, and tries again on the next
       await new Promise(setImmediate)
     }
     assert.equal(problems.length, 1)
-    assert.match(problems[0], /blocked.*good\.webm/)
+    assert.match(problems[0], /Could not start “good\.webm”/)
     assert.ok(element.src)
     delete element.play
     player.follow(report(1, false))

@@ -1,0 +1,70 @@
+namespace app;
+
+test "acoustic kit face plays every piece, reaches every setting and edits the song" {
+    let (w, h) = KIT_FACE
+    let r = Rig.empty()
+    let track = r.m.song.add_track("Kit") ?? 0
+    let device = r.m.song.set_instrument(track, catalog.ACOUSTIC_KIT) ?? 0
+    r.m.dock = .Some(Dock { track, device, instrument: true })
+    r.m.face = FaceNow { front: true, device }
+    r.m.w = w
+    r.m.h = h
+    r.s = ui.web.Surface.open<Msg>(w.to_f32(), h.to_f32(), false)
+    r.redraw()
+    let before = r.m.song.save()
+    let found: Vec<u32> = []
+    let _ = struck(mut r)
+    for piece in KIT_PIECES {
+        let (left, top, wide, high) = r.control(piece.name)
+        r.press(0, left + wide / 2.0, top + high / 2.0)
+        let key = piece.strikes[0].0
+        assert r.m.lit_keys(track)[key.to_u64()]
+        r.lift(0, left + wide / 2.0, top + high / 2.0)
+        assert struck(mut r) == [key.to_f64() * 128.0 + 102.0, -1.0]
+        for i in 0..catalog.ACOUSTIC_KIT_PARAMS.len() {
+            let name = if i == 0 { "Sticks" } else { catalog.ACOUSTIC_KIT_PARAMS[i].name }
+            for (x, y, width, height) in r.controls(name) {
+                assert x >= 0.0 && y >= 0.0 && x + width <= w && y + height <= h
+                if !found.contains(i.to_u32()) { found.push(i.to_u32()) }
+            }
+        }
+    }
+    assert found.len() == catalog.ACOUSTIC_KIT_PARAMS.len() && r.m.song.save() == before
+    for name in ["Crash level", "Overhead microphones"] {
+        let (x, y, width, height) = r.control(name)
+        let mid = (x + width / 2.0, y + height / 2.0)
+        r.drag(0, mid, (mid.0, mid.1 - 16.0))
+        assert r.m.song.save() != before
+        assert r.m.song.undo() && r.m.song.save() == before
+        r.redraw()
+    }
+}
+
+test "acoustic kit face paints the chosen drum, panel headings and overhead hint" {
+    let (w, h) = KIT_FACE
+    let r = Rig.empty()
+    let track = r.m.song.add_track("Kit") ?? 0
+    let device = r.m.song.set_instrument(track, catalog.ACOUSTIC_KIT) ?? 0
+    let dock = Dock { track, device, instrument: true }
+    r.m.dock = .Some(dock)
+    r.m.face = FaceNow { front: true, device }
+    r.m.w = w
+    r.m.h = h
+    r.s = ui.web.Surface.open<Msg>(w.to_f32(), h.to_f32(), false)
+    r.redraw()
+    let p = KIT_PIECES[kit_chosen(dock)]
+    let text = painted_text(r)
+    for wanted in [
+        p.name,
+        "MIDI key ${catalog.DRUM_FIRST + dock.pad}",
+        "WHOLE KIT",
+        "SNARE & HAT",
+        "MICROPHONES",
+        "Drag the overheads up or down",
+        "RESPONSE",
+        "kit-mics-1 0",
+    ] {
+        assert text.contains(wanted)
+    }
+}
+

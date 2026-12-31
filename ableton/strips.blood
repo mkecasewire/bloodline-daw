@@ -50,6 +50,8 @@ pub struct Device {
     /// Nonzero Wavetable matrix entries as destination, source column and amount.
     pub matrix: Vec<(str, u32, f64)> = []
     pub chains: Vec<Chain>
+    /// Whether `unpack_racks` leaves its chains side by side, because the song has a device that does the same.
+    pub kept: bool = false
     /// The XML node of a moving rack selector, zero if fixed.
     pub selector: u32 = 0
     pub plugin: Option<Plugin> = .None
@@ -97,6 +99,10 @@ pub struct Chain {
     pub soft: u32 = 0
     pub loud: u32 = 127
     pub zones: Vec<Zone> = []
+    /// For the chains of an effect rack that has several: how much of it the selector lets through where that stands, and the settings
+    /// `Volume`, `Panorama`, `Speaker` and `IsSoloed`, each as if no other chain had its solo on.
+    pub share: f64 = 1.0
+    pub mixer: Vec<Param> = []
 }
 
 pub fn Reader.strip(mut r: Reader, node: u32, group: Option<u64>) -> Strip {
@@ -214,6 +220,12 @@ pub fn Reader.device_list(mut r: Reader, list: u32, depth: u64) -> Vec<Device> {
                 chain.loud = r.whole(ranges, "VelocityRange/Max", 127.0).to_u32()
                 if !mute && r.narrow(ranges, EVERY_KEY) is .Some(reach) { r.zones(r.branch_devices(b), reach, mut chain.zones) }
             }
+            if kind == "AudioEffectGroupDevice" && branches.len() > 1 {
+                if !r.changing_racks.contains(d) && r.doc.num(d, "ChainSelector/Manual") is .Some(at) {
+                    chain.share = selector_level(chain.select_range, std.f64.clamp(at, 0.0, 127.0), false)
+                }
+                chain.mixer = r.chain_mixer(b, chain)
+            }
             chains.push(move chain)
         }
         let name = r.doc.text(d, "UserName")
@@ -325,6 +337,18 @@ pub fn Reader.branch_devices(r: Reader, branch: u32) -> u32 {
         c = r.doc.next(c)
     }
     0
+}
+
+priv fn Reader.chain_mixer(mut r: Reader, branch: u32, c: Chain) -> Vec<Param> {
+    let mixer = r.doc.child(branch, "MixerDevice")
+    let (volume, position, speaker) = (r.doc.child(mixer, "Volume"), r.doc.child(mixer, "Panorama"), r.doc.child(mixer, "Speaker"))
+    let on = !c.mute || r.hushed.contains(r.doc.child(speaker, "Manual"))
+    [
+        Param { name: "Volume", value: c.gain, moves: c.volume.clone(), by: r.turned.get_cloned(volume) }
+        Param { name: "Panorama", value: c.pan, moves: c.position.clone(), by: r.turned.get_cloned(position) }
+        Param { name: "Speaker", value: if on { 1.0 } else { 0.0 }, moves: r.switches(speaker), by: r.turned.get_cloned(speaker) }
+        Param { name: "IsSoloed", value: if r.doc.on(branch, "IsSoloed") { 1.0 } else { 0.0 } }
+    ]
 }
 
 // Level, position and mute of a chain.

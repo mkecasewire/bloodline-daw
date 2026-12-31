@@ -9,7 +9,7 @@ import { flacTags, wavTags } from './file-tags.js'
 import { fileName } from './stems.js'
 import { toEars } from './to-ears.js'
 import { breathe, chunks, lend, planSamples, pull } from './wasm.js'
-import { convertChannels, encodeFlac, encodeWav, renderMix, songSpan, turnedDown } from './wav.js'
+import { convertChannels, encodeFlac, encodeWav, renderMix, songSpan, tagsOf, turnedDown } from './wav.js'
 
 export const RATE = 48000
 const LIMIT = -1.1 // leave room for rounding to 24 bits
@@ -49,7 +49,7 @@ export async function readTrack(track, host, engine, signal, include = false) {
   if (!song) throw Error('This song is no longer saved here.')
   if (song.missing) throw Error('A recording is missing from this song.')
   const { x } = host
-  const { plan, span } = host.withHiddenApp(app => {
+  const { plan, span, tags } = host.withHiddenApp(app => {
     if (!host.loadInto(app, song.json)) throw Error('Could not open this song.')
     const read = (name, Type, ...args) => pull(x, Type, (ptr, len) => x[name](app, ...args, ptr, len))
     // Finished stretches may have been deleted to make room. This copy of the app then says that they are to be made.
@@ -58,10 +58,12 @@ export async function readTrack(track, host, engine, signal, include = false) {
     if (plugins.some(p => !p.frozen) || read('app_stretch_next', Float64Array).length) {
       throw Error('Export this song with its plugins and stretched clips as a WAV first.')
     }
+    const settings = JSON.parse(new TextDecoder().decode(read('app_export_settings', Uint8Array)))
     return {
+      tags: tagsOf(settings),
       plan: exportMix(withoutClicks(read('app_plan', Float64Array, 0), findClicks((what) => read('app_click_tracks', Uint32Array, what))),
         albumMarks(host, app, track.id), include),
-      span: songSpan(JSON.parse(new TextDecoder().decode(read('app_export_settings', Uint8Array)))),
+      span: songSpan(settings),
     }
   })
   for (const id of planSamples(plan)) {
@@ -75,7 +77,7 @@ export async function readTrack(track, host, engine, signal, include = false) {
       await breathe()
     }
   }
-  return renderMix(engine, plan, RATE, { ...span, signal })
+  return { ...await renderMix(engine, plan, RATE, { ...span, signal }), tags }
 }
 
 // The same integrated loudness and oversampled peak as Finish for release.
@@ -135,7 +137,7 @@ export async function assemble(album, module, signal, read, consume) {
     signal.throwIfAborted()
     const engine = new Engine(module, RATE)
     try {
-      const { blocks, frames, peak } = await read(track, engine)
+      const { blocks, frames, peak, tags } = await read(track, engine)
       signal.throwIfAborted()
       const join = index + 1 === album.tracks.length ? 0 : Math.round(track.seconds * RATE)
       const overlap = Math.max(0, -join)
@@ -161,7 +163,7 @@ export async function assemble(album, module, signal, read, consume) {
       // The export of a song that is too loud for a file is turned down, and its loudness is said as that.
       const stats = { before: before.loudness + turnedDown(peak), after: after.loudness + correction, peak: after.peak + correction }
       signal.throwIfAborted()
-      await consume({ track, index, mix, start, stats, engine, pause, blend: previous?.[0].length ?? 0 })
+      await consume({ track, tags, index, mix, start, stats, engine, pause, blend: previous?.[0].length ?? 0 })
       start += mix.frames
       previous = tail
     } catch (error) {
@@ -194,12 +196,16 @@ export function albumFiles(album, signal) {
   const files = []
   const long = []
   const common = { artist: album.artist, album: album.name, year: album.year, picture: album.picture }
+  // What Credits and Details of the song say, but not its chapters: a player would show those instead of the album.
+  const own = ({ composer, lyricist, genre, language, copyright, explicit, isrc, bpm, artist, year, lyrics } = {}) => ({
+    composer, lyricist, genre, language, copyright, explicit, isrc, bpm, lyrics, artist: album.artist || artist, year: album.year || year,
+  })
   const name = fileName(album.name || 'Album') + '.wav'
   const cue = ['PERFORMER ' + quoted(album.artist), 'TITLE ' + quoted(album.name), 'FILE ' + quoted(name) + ' WAVE']
   let header
   return {
-    async add({ engine, mix, start, track, index }) {
-      const tags = { ...common, title: track.title, track: index + 1, tracks: album.tracks.length }
+    async add({ engine, mix, start, track, index, tags: song }) {
+      const tags = { ...common, ...own(song), title: track.title, track: index + 1, tracks: album.tracks.length }
       const prefix = pad(tags.track) + ' ' + fileName(tags.title)
       if (album.format === 'flac') {
         const parts = await encodeFlac(engine.x, mix, RATE, { signal })
@@ -215,7 +221,7 @@ export function albumFiles(album, signal) {
         if (album.format === 'wav') files.push({ name: prefix + '.wav', blob: wave(header, pcm, wavTags(tags)) })
         if (album.long) {
           long.push(pcm)
-          cue.push('  TRACK ' + pad(tags.track) + ' AUDIO', '    TITLE ' + quoted(tags.title), '    INDEX 01 ' + stamp(start))
+          cue.push('  TRACK ' + pad(tags.track) + ' AUDIO', '    TITLE ' + quoted(tags.title), ...(tags.isrc ? ['    ISRC ' + tags.isrc] : []), '    INDEX 01 ' + stamp(start))
         }
       }
     },
@@ -437,12 +443,13 @@ export async function openAlbum(host) {
     if (!track.file) pending.add(track)
     if (!track.file) host.store.readSong(track.id).then(json => {
       if (!json || !panel.open || !tracks.includes(track)) return
-      const omissions = host.withHiddenApp(app => {
+      const { omissions, isrc } = host.withHiddenApp(app => {
         if (!host.loadInto(app, json)) throw Error('Could not open this song.')
         albumMarks(host, app, track.id)
         const data = pull(host.x, Uint8Array, (p, n) => host.x.app_export_settings(app, p, n))
-        return JSON.parse(new TextDecoder().decode(data)).omissions
+        return JSON.parse(new TextDecoder().decode(data))
       })
+      if (isrc) choice.append('ISRC ' + isrc)
       include = showOmissions(choice, omissions)
       include.onchange = change
     }).catch(error => { choice.textContent = error.message }).finally(() => pending.delete(track))

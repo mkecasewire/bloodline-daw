@@ -126,7 +126,7 @@ test('a refused permission, a folder that is gone and one without audio are told
   const { mine, log } = host({ pickFolder: async () => packs })
   await mine.open(0)
   await until(() => log.roots[0]?.state === 2)
-  assert.match(log.reports.pop(), /does not let Bloodline read “Packs”/)
+  assert.match(log.reports.pop(), /Bloodline has no permission to read “Packs”/)
   packs.permission = ['granted']
   packs.values = async function* () { throw new DOMException('gone', 'NotFoundError') }
   await mine.open(log.roots[0].id)

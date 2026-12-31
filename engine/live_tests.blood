@@ -206,12 +206,22 @@ priv fn tune_simply(mut words: Vec<f64>, kind: u32) {
             (catalog.PF_BOARD, 0.0), (catalog.PF_RING, 2.0), (catalog.PF_STRETCH, 0.0), (catalog.PF_SIZE, 1.0), (catalog.PF_SOFT, 1.0)
             (catalog.PF_STRIKE, 0.25), (catalog.PF_WIDTH, 0.0), (catalog.PF_ALONG, 0.0)
         ] { words[at + index.to_u64()] = value }
+    } else if kind == catalog.PATCHWORK {
+        // Its oscillator plays a sine.
+        words[at + catalog.box_setting(0, 1).to_u64()] = 0.0
+        words[at + catalog.PATCH_ATTACK.to_u64()] = 0.001
     } else if kind == catalog.VECTOR {
         // A sine in one corner.
         for (index, value) in [
             (catalog.VECTOR_ACROSS, 0.0f64), (catalog.VECTOR_UP, 1.0), (catalog.VECTOR_WAVE, 20.0), (catalog.VECTOR_CHORUS, 0.0), (catalog.VECTOR_ATTACK, 0.001)
             (catalog.VECTOR_SUSTAIN, 1.0), (catalog.VECTOR_AMOUNT, 0.0), (catalog.VECTOR_CUTOFF, 20_000.0)
         ] { words[at + index.to_u64()] = value }
+    } else if kind == catalog.STRUMMED {
+        // A string that rings, without its body and the fingers.
+        for index in [catalog.STRUM_BODY, catalog.STRUM_FINGERS, catalog.STRUM_WIDTH, catalog.STRUM_DETUNE, catalog.STRUM_PICK, catalog.STRUM_BRIGHT] {
+            words[at + index.to_u64()] = 0.0
+        }
+        words[at + catalog.STRUM_RING.to_u64()] = 12.0
     } else if kind == catalog.DRONE {
         for index in [catalog.DRONE_BRIGHT, catalog.DRONE_THREAT, catalog.DRONE_WANDER, catalog.DRONE_BREATH, catalog.DRONE_RUMBLE, catalog.DRONE_SPARKS, catalog.DRONE_WHEEL] {
             words[at + index.to_u64()] = 0.0
