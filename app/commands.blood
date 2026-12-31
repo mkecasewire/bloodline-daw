@@ -474,6 +474,7 @@ priv fn clip_commands() -> Vec<Command> {
         Command { name: "Give the clips their own key back", msg: .Builtin { msg: .Fit { msg: .Clips { fit: false } } }, needs: .Clips, lanes: true },
         Command { name: "Correct pitch…", msg: .Tune { edit: .Open }, needs: .Audio, lanes: true },
         Command { name: "Add backing voices…", msg: .Harmony { msg: .Open }, needs: .Audio, lanes: true },
+        Command { name: "Swell before…", msg: .Swell { msg: .Open }, needs: .Clips, lanes: true },
         Command { name: "Effect on the clip…", msg: .ClipEffect { msg: .Open }, needs: .Audio, lanes: true },
         Command { name: "Less room…", msg: .Cleanup { msg: .LessRoom }, needs: .Audio, lanes: true },
         Command { name: "Clean up the clip…", msg: .Cleanup { msg: .Open }, needs: .Audio, lanes: true },

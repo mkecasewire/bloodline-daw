@@ -8,6 +8,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 
 ## 31 December 2026
 
+- **Let a reversed swell lead into a word.** Right-click one or more clips and choose **Sound › Swell before…** for a reverb that
+  grows and ends where the clip begins. [Swell before…](app) Read more in [Arrangement](arrangement.md).
 - **Find your own sounds by star, group or search words.** Open [My sounds…](app), pick a sound and
   choose **Rename** to add details. Drag a sound from the Sounds list to a track or launcher column.
   [Save your own sounds](sound.md)

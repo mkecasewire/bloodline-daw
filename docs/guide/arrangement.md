@@ -314,6 +314,7 @@ Right-click the clip and look under **Sound**, **Time** or **Notes** for these. 
 | **Tidy a voice…** | Turns down pops, breaths and mouth clicks. See **Tidy a voice** below. |
 | **Correct pitch…** | Brings a sung line in tune. See [Mixing](mixing.md). |
 | **Add backing voices…** | Sings along with a voice. See below. |
+| **Swell before…** | Lets a reversed reverb grow into the clip. See below. |
 | **Beats…** | Makes a live recording keep time. See [Time and tempo](time.md). |
 | **Effect…** | Puts one effect, such as a reverb or an amp, on just this clip. Choose **Effect** and set it, listen, then **Apply**. What rings on is kept for up to 10 seconds, as far as there is room before the next clip. |
 | **Web effect…** | Works the same way with five extra effects from the DaisySP collection. |
@@ -352,6 +353,20 @@ delete the group and add the voices again.
 
 This works for one voice at a time. Speech, two voices at once and a lot of echo go wrong: the voices then
 wobble, sing odd notes or are not found at all. Put reverb on the track instead of recording it.
+
+## Let a swell lead into a word
+
+Before the first word of a chorus, a reverb that runs backwards pulls the listener in. Select the clip that begins with the word,
+right-click it and choose **Sound › Swell before…**. It works for several clips at once.
+
+1. Set **Length**, from 1 to 16 beats. The swell always ends where the clip begins. Near the beginning of the song it is shorter.
+2. **Made from** is how much of the beginning of the clip goes into the reverb. One beat is mostly the first word.
+3. Choose the **Room** and its **Brightness**. A small room rings briefly, so its swell can be shorter than you set.
+4. Press **Listen in the song**. You hear the bar before the clip and the clip, over and over, and can change **Level** meanwhile.
+5. Press **Add**. The swell is a clip with a fade on the next empty track, or on a new track called **Swells**.
+
+The swell stays where it is when you move the other clip, so select both to move them together. **Undo** takes it away.
+If the clip begins with silence, trim that first: otherwise there is a gap between the swell and the word.
 
 ## Remove a sound from a take
 

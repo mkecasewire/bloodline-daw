@@ -1,0 +1,77 @@
+/// Tests for "Swell before…", with the test in the place of the host.
+namespace app
+
+// The panel for clips of the first track that start at these beats. The song has clips at 0 and 8 on A and at 4 on B.
+priv fn swell_rig(starts: [f64]) -> Rig {
+    let r = Rig.new()
+    r.m.picked = [c.id for c in r.m.song.project().clips if starts.any({ x => x == c.start })]
+    r.m.menu = .Lane { x: 400.0, y: 200.0 }
+    r.redraw()
+    r.press_button("Swell before…")
+    r
+}
+
+// Answers with a recording of `seconds` for each clip.
+priv fn swells_made(mut r: Rig, seconds: f64) -> Vec<u32> {
+    let made = [sample(mut r.m, "Swell $i", seconds) for i in 0..r.m.swell.of.len()]
+    assert take_swells(mut r.m, 1.0, made)
+    r.redraw()
+    made
+}
+
+test "a swell is a clip on a new track below that ends where the clip begins, in one undo step" {
+    let r = swell_rig([8.0])
+    assert r.m.menu is .SwellBefore && asked(mut r) == "306:0"
+    assert swell_request(r.m).contains("\"take\":0.5,\"seconds\":2.0")
+    let made = swells_made(mut r, 1.9)
+    let before = r.m.song.save()
+    r.press_button("Add")
+    assert r.m.menu is .None && names(r) == "A Swells B" && r.m.picked.len() == 1
+    let .Some(c) = r.m.song.clip(r.m.picked[0]) else { return assert false }
+    assert c.sample == made[0] && (c.end(r.m.bpm()) - 8.0).abs() < 0.000001 && c.fade_in > 0.0 && c.gain > 0.5 && c.gain < 0.502
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == before
+}
+
+test "near the beginning of the song a swell is shorter, and before its first beat there is none" {
+    let r = swell_rig([0.0, 4.0])
+    assert r.m.swell.of.len() == 1 && r.m.swell.without == 1
+    r.press_button("Length up")
+    assert swell_request(r.m).contains("\"seconds\":2.0")
+    let _ = swells_made(mut r, 2.0)
+    r.press_button("Add")
+    let .Some(c) = r.m.song.clip(r.m.picked[0]) else { return assert false }
+    assert c.start == 0.0 && (c.end(r.m.bpm()) - 4.0).abs() < 0.000001
+    let none = swell_rig([0.0])
+    assert !(none.m.menu is .SwellBefore) && none.m.notice.contains("no room for a swell")
+}
+
+test "swells of several clips share a track where they fit, also one that is there" {
+    let r = swell_rig([4.0, 8.0])
+    let _ = swells_made(mut r, 1.0)
+    r.press_button("Add")
+    // One below each track of a clip.
+    assert names(r) == "A Swells B Swells" && r.m.picked.len() == 2
+    r.m.picked = [c.id for c in r.m.song.project().clips if c.start == 8.0]
+    r.m.on_swell(.Open)
+    // This one lies over the one before, so it takes another track.
+    let _ = swells_made(mut r, 1.0)
+    r.m.on_swell(.Keep)
+    assert names(r) == "A Swells Swells B Swells"
+}
+
+test "listening plays the bar before the clip and leaves nothing behind" {
+    let r = swell_rig([8.0])
+    let _ = asked(mut r)
+    let count = r.m.song.samples().len()
+    let _ = swells_made(mut r, 2.0)
+    let before = r.m.song.save()
+    r.press_button("Listen in the song")
+    assert asked(mut r) == "1:2" && names(r) == "A Swells B" && r.m.saved() == before
+    assert r.m.song.project().loop_on && r.m.song.project().loop_start == 4.0 && r.m.song.project().loop_end == 12.0
+    r.press_button("Stop listening")
+    assert names(r) == "A B" && !r.m.clock.playing && r.m.menu is .SwellBefore
+    let _ = on(mut r.m, .Escape, ui.Cmds.new())
+    assert r.m.menu is .None && r.m.song.save() == before && r.m.song.samples().len() == count
+    assert !take_swells(mut r.m, 0.5, [])
+}

@@ -44,7 +44,7 @@ pub fn Model.saved(m: Model) -> str { if m.is_trying() { m.song.save_base() } el
 /// The same without the very long settings of plugins.
 pub fn Model.saved_apart(m: Model) -> str { m.song.save_apart(m.is_trying()) }
 
-priv fn Model.is_trying(m: Model) -> bool { m.clashes.listening.is_some() || m.trying_beat() || m.trying_voices() || m.trying_order() || m.trying_groove() || m.moving_notes() || m.trying_mix() || m.trying_sound() || m.practice.open || m.trying_levels() }
+priv fn Model.is_trying(m: Model) -> bool { m.clashes.listening.is_some() || m.trying_beat() || m.trying_voices() || m.trying_swells() || m.trying_order() || m.trying_groove() || m.moving_notes() || m.trying_mix() || m.trying_sound() || m.practice.open || m.trying_levels() }
 
 /// Takes a beat that is being tried out of the song before anything else happens. True if the message only had to stop it.
 pub fn Model.end_trial(mut m: Model, msg: Msg) -> bool {

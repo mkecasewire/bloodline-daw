@@ -106,7 +106,7 @@ pub fn Model.refuses(m: Model, msg: Msg) -> bool {
         .Groove { .. } | .Align { .. } | .Listen { action: .Choose } | .ClipSound { .. } | .ClipColour { .. } | .Open { menu: .ClipColour { .. } } => true
         .ChooseTake { .. } | .Takes { msg: .Keep } | .NewNotes { .. } | .DropWheels | .Launcher { act: .CopyClips } => true
         .Render { msg: .Bounce } | .Render { msg: .Flatten { .. } } | .Render { msg: .FlattenNow { .. } } => true
-        .Linked { msg: .Duplicate } | .Linked { msg: .Free } | .PaintOut { .. } | .Harmony { .. } | .PartOrder { .. } | .LoopSong { .. } => true
+        .Linked { msg: .Duplicate } | .Linked { msg: .Free } | .PaintOut { .. } | .Harmony { .. } | .Swell { .. } | .PartOrder { .. } | .LoopSong { .. } => true
         // These take the clips of the track along.
         .DuplicateTrack { .. } | .DeleteTrack { .. } | .DeleteGroup { .. } | .SplitDrums { .. } => true
         _ => false

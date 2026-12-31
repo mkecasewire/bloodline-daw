@@ -514,6 +514,8 @@ const CALLS = {
     app_pauses: ['h', 'id', 'map'],
     app_harmony_request: ['h', 'out8'],
     app_harmony: ['h', 'id', 'time', 'ids'],
+    app_swell_request: ['h', 'out8'],
+    app_swell: ['h', 'time', 'ids'],
     app_builtin_request: ['h', 'id', 'out8'],
     app_builtin_state: ['h', 'time', 'channel'],
     app_builtin_place: ['h', 'id', 'id'],
