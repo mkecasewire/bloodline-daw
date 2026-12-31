@@ -1,0 +1,127 @@
+/// Banks of the DX7: the list of the voices in a file, to listen to, to put on a track or to keep. It stands in the place of the
+/// panel of `sound_files.blood` and shares its state. `fm_voices.blood` makes the sounds.
+namespace app;
+
+/// What the list says besides the sounds.
+priv struct FmBank {
+    /// For each sound whether it is close, and what is left out of it.
+    notes: Vec<(bool, Vec<str>)>
+    /// What there is to say about the file.
+    about: str
+    /// Where the file was dropped. None beside the tracks.
+    goal: Option<SoundGoal>
+}
+
+priv const FM_NAME_W: f64 = 128.0
+
+/// Shows the voices of a file dropped at a place of the window. Nothing else changes. False after a notice if there are none.
+pub fn Model.open_fm_bank(mut m: Model, name: str, bytes: [u8], x: f64, y: f64) -> bool {
+    m.stale = true
+    if m.drag.is_some() || m.taking() { m.notice = "Finish what you are doing before opening sounds of a DX7."; return false }
+    let file = sysex.read(bytes) catch { sysex.Refused { reason } => { m.notice = "$name was not opened. $reason"; return false } }
+    let bank = FmBank { notes: [], about: about_file(file), goal: m.sound_goal(0, x, y) }
+    let offer = SoundOffer { name: name.clone() }
+    for i in 0..file.voices.len() {
+        let v: view sysex.Voice = file.voices[i]
+        let made = fm_from_dx7(v)
+        let title = if v.name.is_empty() { "Voice ${i + 1}" } else { v.name.clone() }
+        offer.rows.push(Offered { sound: OwnSound { id: 0, name: title, chain: false, devices: [made.device.clone()] }, have: false, chosen: true })
+        bank.notes.push((made.close, made.lost.clone()))
+    }
+    offer.fm = .Some(bank)
+    m.show_offer(offer)
+    true
+}
+
+priv fn about_file(f: sysex.File) -> str {
+    let parts: Vec<str> = []
+    if f.damaged > 0 { parts.push("${counted(f.damaged, "part")} of the file ${if f.damaged == 1 { "is" } else { "are" }} damaged and left out.") }
+    if f.too_many > 0 { parts.push("Only the first ${sysex.MAX_VOICES} sounds are here.") }
+    if f.wrong_sums > 0 { parts.push("The file has a wrong check sum, so some sounds may be damaged.") }
+    if f.others > 0 { parts.push("Other data in the file is left out.") }
+    std.text.join(parts, " ")
+}
+
+/// Puts a voice where the file was dropped, else on the track that is open, else on a new one. One undo step.
+pub fn Model.use_fm_voice(mut m: Model, s: OwnSound, dropped: Option<SoundGoal>) {
+    let goal = SoundGoal { id: 0, track: 0, device: 0, insert: .Some(m.song.project().tracks.len()) }
+    if dropped is .Some(g) { goal = g } else if m.dock is .Some(d) && m.takes_instrument(d.track) { goal = SoundGoal { id: 0, track: d.track, device: 0 } }
+    // The track can have gone since.
+    if goal.insert.is_none() {
+        if !m.takes_instrument(goal.track) { m.notice = "This track cannot play an instrument. Drop the file on an ordinary track, or below the tracks for a new one."; return }
+        if m.song.track(goal.track) is .Some(t) && t.instrument is .Some(d) { goal.device = d.id }
+    } else if goal.insert is .Some(at) { goal.insert = .Some(std.num.min(at, m.song.project().tracks.len())) }
+    m.finish_edit()
+    if !m.place_sound(s, goal, []) { return }
+    m.menu = .None
+    m.close_offer()
+    m.notice = "“${s.name}” is on ${if goal.insert.is_some() { "a new track" } else { "the track" }}, for the FM synth."
+}
+
+fn Model.takes_instrument(m: Model, track: u32) -> bool { m.song.track(track) is .Some(t) && t.kind == session.TRACK }
+
+priv fn fm_note(close: bool, lost: [str]) -> str {
+    if close { return "Close" }
+    if lost.is_empty() { "Similar" } else { "Similar, without ${std.text.join(lost.to_vec(), ", ")}" }
+}
+
+priv fn draw_fm_bank(mut v: ui.View<Msg>, m: Model, o: SoundOffer, bank: FmBank) {
+    let w = BOOK_W - 24.0
+    let pages = std.num.max(1, rows_of(o.rows.len(), LIST_ROWS))
+    let page = std.num.min(o.page, pages - 1)
+    let chosen = [x.chosen for x in o.rows if x.chosen].len()
+    let new = [x.have for x in o.rows if !x.have].len()
+    let close = [n.0 for n in bank.notes if n.0].len()
+    panel(mut v, m, (m.w - BOOK_W) / 2.0, std.f64.max(40.0, (m.h - BOOK_H) / 2.0), BOOK_W, BOOK_H) { mut v =>
+        v.col("bank", ui.Box { h: .Fill, gap: 6.0, pad: ui.Insets.all(12.0) }) { mut v =>
+            sound_heading(mut v, "DX7 sounds in ${o.name}", w)
+            line(mut v, "count", "${counted(o.rows.len(), "sound")} for the FM synth: $close close, ${o.rows.len() - close} similar. Six operators become four.", 11.0, 0, DIM_TEXT)
+            v.col("rows", ui.Box { h: px(ITEM_H * LIST_ROWS.to_f64()) }) { mut v =>
+                for i in page * LIST_ROWS..std.num.min(o.rows.len(), (page + 1) * LIST_ROWS) { v.row_ix(i, ui.Box { h: px(ITEM_H), gap: 4.0 }) { mut v =>
+                    let s: view OwnSound = o.rows[i].sound
+                    let (near, lost) = bank.notes[i].clone()
+                    tick_box(mut v, s.name, o.rows[i].chosen, offer_msg(.Tick { row: i }))
+                    let room = w - 26.0 - 60.0 - 44.0 - 12.0
+                    let note = shortened(fm_note(near, lost), lost, room - FM_NAME_W)
+                    v.stack("about", ui.Box { w: px(room), h: px(ITEM_H) }) { mut v =>
+                        write(mut v, if o.rows[i].have { "${s.name} (yours)" } else { s.name.clone() }, 4.0, (ITEM_H - 14.0) / 2.0, FM_NAME_W - 6.0, 14.0, TEXT, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
+                        write(mut v, note, FM_NAME_W, (ITEM_H - 14.0) / 2.0, room - FM_NAME_W, 14.0, if near { TEXT } else { DIM_TEXT }, ui.Font.sized(11.0, 0))
+                    }
+                    let heard = o.heard == .Some(i)
+                    button(mut v, "hear", if heard { "Stop" } else { "Listen" }, if heard { .On } else { .Plain }, 60.0, ITEM_H - 2.0, false, offer_msg(.Hear { row: i }))
+                    v.describe(0, "${s.name}. ${fm_note(near, lost)}")
+                    button(mut v, "use", "Use", .Plain, 44.0, ITEM_H - 2.0, false, offer_msg(.Use { row: i }))
+                    v.describe(0, "Put ${s.name} on the track")
+                } }
+            }
+            line(mut v, "note", if bank.about.is_empty() { "Use puts one sound on the track. Undo takes it back." } else { bank.about }, 11.0, 0, if bank.about.is_empty() { DIM_TEXT } else { TEXT })
+            v.row("act", ui.Box { h: px(24.0), gap: 8.0 }) { mut v =>
+                button(mut v, "all", if chosen > 0 { "Choose none" } else { "Choose all new" }, if chosen > 0 || new > 0 { .Plain } else { .Off }, 104.0, 24.0, false, offer_msg(.All { on: chosen == 0 }))
+                if pages > 1 {
+                    button(mut v, "back", "Back", if page > 0 { .Plain } else { .Off }, 44.0, 24.0, false, offer_msg(.Turn { page: std.u64.saturating_sub(page, 1) }))
+                    button(mut v, "more", "More", if page + 1 < pages { .Plain } else { .Off }, 44.0, 24.0, false, offer_msg(.Turn { page: std.num.min(page + 1, pages - 1) }))
+                }
+                v.space()
+                button(mut v, "close", "Cancel", .Plain, 70.0, 24.0, false, Msg.Escape)
+                button(mut v, "add", "Keep $chosen in My sounds", if chosen > 0 { .On } else { .Off }, 160.0, 24.0, false, offer_msg(.Add))
+            }
+        }
+    }
+}
+
+/// What is left out, with a number for what does not fit into the row.
+priv fn shortened(whole: str, lost: [str], w: f64) -> str {
+    if text_width(whole) <= w || lost.len() < 2 { return whole.clone() }
+    let n = lost.len() - 1
+    while n > 1 && text_width("Similar, without ${std.text.join(lost[0..n].to_vec(), ", ")} and ${lost.len() - n} more") > w { n -= 1 }
+    "Similar, without ${std.text.join(lost[0..n].to_vec(), ", ")} and ${lost.len() - n} more"
+}
+
+/// Shows the voices of a System Exclusive file dropped at a place of the window. False after a notice if there are none.
+@export("app_fm_bank_open")
+pub fn app_fm_bank_open(handle: u64, name: [u8], data: [u8], x: f32, y: f32) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let text = try { std.text.from_utf8_slice(name)? } catch { std.Malformed => return false }
+    s.model.open_fm_bank(text, data, x.to_f64(), y.to_f64())
+}

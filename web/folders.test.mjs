@@ -17,6 +17,7 @@ async function dropped(list, point = [10, 20], cards = []) {
   const folders = connectFolders({
     picker: new EventTarget(), enqueue: (run) => (work = run()), status() {}, loading: createLoading(card, {}), show: (text) => did.shown.push(text),
     openPresets: (presets, at) => did.opened.push([presets.map((p) => p.path), at]),
+    openFmBanks: (files, at) => did.opened.push([files.map((file) => file.name), at]),
     openLiveSet: async (file, search) => did.opened.push([file.name, (await search([{ path: 'D:/Old/Song Project/Samples/kick.wav', size: WAV.length }], { set: file })).map((x) => x?.name)]),
     decode: async () => ({ rate: 48000, channels: [new Float32Array(4)] }),
     importMidi: async (file) => did.imported.push(`MIDI ${file.name}`),
@@ -84,4 +85,12 @@ test('sounds that lie beside a Live preset are imported, and the preset is named
   // Something that cannot be imported does not keep the preset out.
   const alone = await dropped([['Pack/Kit.adg', preset], ['Pack/Read me.txt', 'Hello']])
   assert.deepEqual(alone.opened, [[['Pack/Kit.adg'], [10, 20]]])
+})
+
+test('dropped sounds of a DX7 open as one list, and in a folder of sounds they are named', async () => {
+  const two = await dropped([['one.syx', 'x'], ['two.syx', 'y']])
+  assert.deepEqual(two, { opened: [[['one.syx', 'two.syx'], [10, 20]]], imported: [], shown: [] })
+  const pack = await dropped([['Pack/kick.wav', WAV], ['Pack/one.syx', 'x']])
+  assert.deepEqual([pack.opened, pack.imported], [[], ['Pack/kick.wav']])
+  assert.match(pack.shown[0], /Pack\/one\.syx was skipped: sounds of a DX7\./)
 })

@@ -103,6 +103,7 @@ export const PANELS = [
   panel('key of the song', 'Key of the song…'),
   { name: 'notes from', open: [notes, 'Add a layer', { press: 'Escape' }, 'Notes from…'], after: [undo] },
   panel('my sounds', 'My sounds…'),
+  panel('sounds of a DX7', { drop: fileURLToPath(new URL('../fuzz/sample.syx', import.meta.url)) }),
   panel('missing plugins', 'Missing plugins…'),
   panel('finish for release', 'Finish for release…'),
   panel('practice', 'Practise…'),

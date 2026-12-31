@@ -1,0 +1,181 @@
+/// Voices of the DX7 from System Exclusive files, in the form that its manual publishes: a bank of 32 packed voices (4,104
+/// bytes) or one voice (163 bytes), and any number of both in one file.
+namespace sysex
+
+/// The longest file that is read. It has room for a thousand banks.
+pub const MAX_BYTES: u64 = 4_194_304
+/// The most voices that are read from one file.
+pub const MAX_VOICES: u64 = 1000
+
+priv const BANK: u64 = 4096
+priv const SINGLE: u64 = 155
+priv const PACKED: u64 = 128
+priv const NAME: u64 = 10
+
+/// Why a file has no voices for us, as a sentence for the user.
+pub struct Refused { pub reason: str }
+
+/// One of the six operators, with the numbers of the front panel.
+@derive(Copy, Eq)
+pub struct Operator {
+    /// Four rates and four levels, 0 to 99. A note starts from the last level and goes back to it.
+    pub rates: [u32; 4]
+    pub levels: [u32; 4]
+    /// The key from which the level changes; 0 is the A of MIDI key 21.
+    pub break_key: u32
+    /// How much the level changes below and above that key, 0 to 99.
+    pub depths: [u32; 2]
+    /// 0 falls evenly, 1 falls ever faster, 2 rises ever faster, 3 rises evenly.
+    pub curves: [u32; 2]
+    /// How much faster the envelope is for high keys, 0 to 7.
+    pub rate_scale: u32
+    /// How much the LFO changes the level, 0 to 3.
+    pub tremolo: u32
+    /// 0 to 7.
+    pub velocity: u32
+    /// 0 to 99.
+    pub level: u32
+    /// The pitch does not follow the key.
+    pub fixed: bool
+    /// 0 to 31.
+    pub coarse: u32
+    /// 0 to 99.
+    pub fine: u32
+    /// 0 to 14; 7 is in tune.
+    pub detune: u32
+}
+
+/// A voice with all its numbers in range.
+pub struct Voice {
+    pub name: str
+    /// Operators 1 to 6.
+    pub ops: [Operator; 6]
+    pub pitch_rates: [u32; 4]
+    /// 50 leaves the pitch as it is.
+    pub pitch_levels: [u32; 4]
+    /// 0 to 31, for algorithms 1 to 32.
+    pub algorithm: u32
+    /// 0 to 7.
+    pub feedback: u32
+    pub lfo_speed: u32
+    pub lfo_delay: u32
+    pub lfo_pitch: u32
+    pub lfo_level: u32
+    /// Triangle, saw down, saw up, square, sine, random.
+    pub lfo_wave: u32
+    /// How much the LFO moves the pitch, 0 to 7.
+    pub lfo_sense: u32
+    /// Semitones up to 48; 24 leaves the pitch as it is.
+    pub transpose: u32
+}
+
+/// What a file holds.
+pub struct File {
+    pub voices: Vec<Voice> = []
+    /// Banks and single voices whose sum at the end is wrong. Their voices are read all the same.
+    pub wrong_sums: u64 = 0
+    /// Banks and single voices that end too early or have other data inside. They are left out.
+    pub damaged: u64 = 0
+    /// Other messages, such as settings of an instrument. They are left out.
+    pub others: u64 = 0
+    /// How many voices came after the first `MAX_VOICES`.
+    pub too_many: u64 = 0
+}
+
+/// Reads all voices of a file.
+pub fn read(data: [u8]) -> File fails { Refused } {
+    if data.len() > MAX_BYTES { fail Refused { reason: "It is larger than 4 MB." } }
+    let f = File {}
+    let at: u64 = 0
+    while at < data.len() {
+        if data[at] != 0xF0 { at += 1; continue }
+        let start = at + 1
+        let end = start
+        // Only the last byte of a message, or the first of another one, is 128 or more.
+        while end < data.len() && data[end] < 0x80 { end += 1 }
+        at = end
+        let body = data[start..end]
+        if body.len() < 5 || body[0] != 0x43 || body[1] >= 0x10 || !(body[2] == 0 || body[2] == 9) { f.others += 1; continue }
+        let size = if body[2] == 9 { BANK } else { SINGLE }
+        if body.len() != size + 6 { f.damaged += 1; continue }
+        let voices = body[5..5 + size]
+        if (sum(voices) + body[5 + size].to_u32()) % 128 != 0 { f.wrong_sums += 1 }
+        let count = if size == BANK { BANK / PACKED } else { 1 }
+        for i in 0..count {
+            if f.voices.len() == MAX_VOICES { f.too_many += 1; continue }
+            f.voices.push(if size == BANK { voice(unpacked(voices[i * PACKED..(i + 1) * PACKED])) } else { voice(voices) })
+        }
+    }
+    if f.voices.is_empty() {
+        if f.damaged > 0 { fail Refused { reason: "It is damaged or was not copied completely." } }
+        fail Refused { reason: "It has no sounds of a DX7." }
+    }
+    f
+}
+
+/// Adds up the bytes. A right sum at the end of a message makes this a multiple of 128.
+priv fn sum(data: [u8]) -> u32 {
+    let total = 0u32
+    for x in data { total += x.to_u32() }
+    total
+}
+
+/// The 155 numbers of a voice from the 128 bytes that it has in a bank.
+priv fn unpacked(p: [u8]) -> [u8; 155] {
+    let out: [u8; 155] = [0; 155]
+    for op in 0..6u64 {
+        let (from, to) = (op * 17, op * 21)
+        for i in 0..11u64 { out[to + i] = p[from + i] }
+        out[to + 11] = p[from + 11] & 3
+        out[to + 12] = (p[from + 11] >> 2) & 3
+        out[to + 13] = p[from + 12] & 7
+        out[to + 14] = p[from + 13] & 3
+        out[to + 15] = (p[from + 13] >> 2) & 7
+        out[to + 16] = p[from + 14]
+        out[to + 17] = p[from + 15] & 1
+        out[to + 18] = (p[from + 15] >> 1) & 31
+        out[to + 19] = p[from + 16]
+        out[to + 20] = (p[from + 12] >> 3) & 15
+    }
+    for i in 0..9u64 { out[126 + i] = p[102 + i] }
+    out[135] = p[111] & 7
+    out[136] = (p[111] >> 3) & 1
+    for i in 0..4u64 { out[137 + i] = p[112 + i] }
+    out[141] = p[116] & 1
+    out[142] = (p[116] >> 1) & 7
+    out[143] = (p[116] >> 4) & 7
+    out[144] = p[117]
+    for i in 0..NAME { out[145 + i] = p[118 + i] }
+    out
+}
+
+priv fn upto(x: u8, most: u32) -> u32 { std.num.min(x.to_u32(), most) }
+
+priv fn four(d: [u8]) -> [u32; 4] { [upto(d[0], 99), upto(d[1], 99), upto(d[2], 99), upto(d[3], 99)] }
+
+/// A voice from its 155 numbers. What is out of range becomes the nearest number that is in it.
+priv fn voice(d: [u8]) -> Voice {
+    // The last operator comes first.
+    let ops = [operator(d[105..126]), operator(d[84..105]), operator(d[63..84]), operator(d[42..63]), operator(d[21..42]), operator(d[0..21])]
+    let name = ""
+    for i in 145..145 + NAME {
+        let c = d[i]
+        name.push(if c > 32 && c < 127 { std.text.from_utf8_slice(d[i..i + 1]) catch { std.Malformed => " " } } else { " " })
+    }
+    Voice {
+        name: name.trim().clone(), ops
+        pitch_rates: four(d[126..130]), pitch_levels: four(d[130..134])
+        algorithm: upto(d[134], 31), feedback: upto(d[135], 7)
+        lfo_speed: upto(d[137], 99), lfo_delay: upto(d[138], 99), lfo_pitch: upto(d[139], 99), lfo_level: upto(d[140], 99)
+        lfo_wave: upto(d[142], 5), lfo_sense: upto(d[143], 7), transpose: upto(d[144], 48)
+    }
+}
+
+priv fn operator(d: [u8]) -> Operator {
+    Operator {
+        rates: four(d[0..4]), levels: four(d[4..8])
+        break_key: upto(d[8], 99), depths: [upto(d[9], 99), upto(d[10], 99)], curves: [upto(d[11], 3), upto(d[12], 3)]
+        rate_scale: upto(d[13], 7), tremolo: upto(d[14], 3), velocity: upto(d[15], 7), level: upto(d[16], 99)
+        fixed: d[17] != 0, coarse: upto(d[18], 31), fine: upto(d[19], 99), detune: upto(d[20], 14)
+    }
+}

@@ -1,0 +1,148 @@
+/// Invented voices on our FM synth, against what the numbers of a DX7 say.
+namespace app;
+
+priv fn dx_op(level: u32, coarse: u32) -> sysex.Operator {
+    sysex.Operator {
+        rates: [99, 99, 99, 60], levels: [99, 99, 99, 0], break_key: 39, depths: [0, 0], curves: [0, 0]
+        rate_scale: 0, tremolo: 0, velocity: 0, level, fixed: false, coarse, fine: 0, detune: 7
+    }
+}
+
+// All operators silent but these, counted from 1.
+priv fn dx_voice(algorithm: u32, on: [(u64, sysex.Operator)]) -> sysex.Voice {
+    let v = sysex.Voice {
+        name: "MADE UP", ops: [dx_op(0, 1); 6], pitch_rates: [99; 4], pitch_levels: [50; 4], algorithm: algorithm - 1, feedback: 0
+        lfo_speed: 35, lfo_delay: 0, lfo_pitch: 0, lfo_level: 0, lfo_wave: 0, lfo_sense: 3, transpose: 24
+    }
+    for (k, o) in on { v.ops[k - 1] = o }
+    v
+}
+
+priv fn is_near(a: f64, b: f64, by: f64) -> bool { (a - b).abs() <= by }
+
+priv fn op_of(m: FmVoiceMade, op: u32, i: u32) -> f64 { m.device.params[op_setting(op, i).to_u64()] }
+
+priv fn valid_fm(m: FmVoiceMade) -> bool {
+    let all = catalog.params(catalog.FM)
+    if m.device.params.len() != all.len() { return false }
+    for i in 0..all.len() {
+        let x = m.device.params[i]
+        if !x.is_finite() || x < all[i].min || x > all[i].max || (all[i].whole && x != std.f64.round(x)) { return false }
+    }
+    true
+}
+
+test "four operators that are heard give tones where their ratios say, as loud as their levels say" {
+    // 8 steps of level are 6 dB.
+    let made = fm_from_dx7(dx_voice(32, [(1, dx_op(99, 1)), (3, dx_op(91, 3)), (4, dx_op(83, 5)), (6, dx_op(91, 8))]))
+    assert made.close && made.lost.is_empty() && made.device.params[0] == 3.0
+    let tones = fm_tone(made.device.params).overtones
+    for (k, db) in [(1u64, 0.0f64), (3, 6.02), (5, 12.04), (8, 6.02)] { assert is_near((1.0 - tones[k - 1]) * 48.0, db, 0.2) }
+    for k in [2u64, 4, 6, 7, 9, 10] { assert tones[k - 1] < 0.05 }
+}
+
+test "a modulator gives the side tones of its ratio and strength" {
+    // Ratio 1 changed by 3: tones at 1, 2, 4, 5, 7. With 83 it moves the phase by 0.52 cycles, an index of 3.28.
+    let made = fm_from_dx7(dx_voice(1, [(1, dx_op(99, 1)), (2, dx_op(75, 3))]))
+    assert made.close && op_of(made, 0, 1) == 1.0
+    let mod: u32 = if op_of(made, 1, 1) > 0.0 { 1 } else { 3 }
+    assert op_of(made, mod, 0) == 3.0
+    // 24 steps below the full 2.09 cycles is an eighth. Our synth takes 89% of it at a velocity of 100.
+    assert is_near(op_of(made, mod, 1) * 0.8937, 0.261, 0.003)
+    let tones = fm_tone(made.device.params).overtones
+    for k in [1u64, 2, 4, 5, 7] { assert tones[k - 1] > 0.5 }
+    for k in [3u64, 6, 9] { assert tones[k - 1] < 0.05 }
+}
+
+test "each way of joining takes the operators that matter, and says which it leaves" {
+    // A chain of four in algorithm 1 with a quiet pair beside it.
+    let chain = fm_from_dx7(dx_voice(1, [(1, dx_op(40, 1)), (2, dx_op(60, 9)), (3, dx_op(99, 1)), (4, dx_op(85, 2)), (5, dx_op(85, 3)), (6, dx_op(85, 4))]))
+    assert chain.device.params[0] == 2.0 && chain.close
+    for i in 0..4u32 { assert op_of(chain, i, 0) == (i + 1).to_f64() }
+    // Two loud pairs.
+    let pairs = fm_from_dx7(dx_voice(5, [(1, dx_op(99, 1)), (2, dx_op(80, 2)), (3, dx_op(98, 3)), (4, dx_op(80, 4)), (5, dx_op(90, 5)), (6, dx_op(80, 6))]))
+    assert pairs.device.params[0] == 0.0 && !pairs.close && pairs.lost[0] == "operators 5 and 6"
+    assert op_of(pairs, 0, 0) == 1.0 && op_of(pairs, 1, 0) == 2.0 && op_of(pairs, 2, 0) == 3.0 && op_of(pairs, 3, 0) == 4.0
+    // Three that change one, with the weakest in the weak place.
+    let three = fm_from_dx7(dx_voice(18, [(1, dx_op(99, 1)), (2, dx_op(80, 2)), (3, dx_op(60, 3)), (4, dx_op(82, 4))]))
+    assert three.device.params[0] == 1.0 && op_of(three, 2, 0) == 3.0
+    // All six in the chart are joined to one with a lower number, and one is always heard.
+    for a in 0..32u64 {
+        assert JOINED[a][0] == 0 && FED[a] < 6
+        for k in 0..6u64 { assert JOINED[a][k].to_u32() < (1u32 << k.to_u8()) }
+    }
+    let heard = [[JOINED[a][k] for k in 0..6u64 if JOINED[a][k] == 0].len() for a in 0..32u64]
+    assert heard == [2, 2, 2, 2, 3, 3, 2, 2, 2, 2, 2, 2, 2, 2, 2, 1, 1, 1, 3, 3, 4, 4, 4, 5, 5, 3, 3, 3, 4, 4, 5, 6]
+}
+
+test "ratios, fixed pitches, detune and transposition" {
+    let half = sysex.Operator { fine: 50, detune: 14, ..dx_op(99, 0) }
+    assert is_near(op_of(fm_from_dx7(dx_voice(32, [(1, half)])), 0, 0), 0.75 * std.f64.exp2(7.0 / 1200.0), 0.0001)
+    // 10^2.5 is 316 Hz, against the 262 Hz of the middle C.
+    let fixed = fm_from_dx7(dx_voice(32, [(1, sysex.Operator { fixed: true, fine: 50, ..dx_op(99, 2) })]))
+    assert is_near(op_of(fixed, 0, 0), 316.23 / 261.63, 0.001) && !fixed.close && fixed.lost.contains("fixed pitch")
+    assert op_of(fm_from_dx7(sysex.Voice { transpose: 12, ..dx_voice(32, [(1, dx_op(99, 2))]) }), 0, 0) == 1.0
+    // 20 is out of reach, and an octave lower is not.
+    let high = fm_from_dx7(dx_voice(32, [(1, dx_op(99, 20))]))
+    assert op_of(high, 0, 0) == 10.0 && high.lost.contains("very high tones")
+}
+
+test "envelopes last as long as the published rates say" {
+    // Rate 50 falls by 72 dB in a second, so 40 dB take 0.554 s. The key stands on level 0 then.
+    let o = sysex.Operator { rates: [99, 50, 99, 40], levels: [99, 0, 0, 0], ..dx_op(99, 1) }
+    let (attack, decay, sustain, release) = envelope_of(o)
+    assert attack < 0.002 && sustain == 0.0
+    assert is_near(decay, 40.0 / 72.17, 0.001)
+    // Rate 40 is step 25 of 63: 0.2819 · 2^6 · 1.25, or 22.6 dB in a second.
+    assert is_near(release, 40.0 / 22.55, 0.01)
+    let made = fm_from_dx7(dx_voice(32, [(1, o)]))
+    assert is_near(made.device.params[catalog.FM_RELEASE.to_u64()], 1.5 * release, 0.001)
+    // Level 91 is half as loud as 99.
+    let held = envelope_of(sysex.Operator { levels: [99, 95, 91, 0], ..dx_op(99, 1) })
+    assert is_near(held.2, 0.5, 0.001)
+    // One that rises slowly to its peak has no decay.
+    let slow = envelope_of(sysex.Operator { rates: [30, 30, 30, 30], levels: [60, 80, 99, 0], ..dx_op(99, 1) })
+    assert slow.0 > 0.5 && slow.2 == 1.0
+}
+
+test "strength, feedback, vibrato and high keys" {
+    let hard = sysex.Operator { velocity: 7, ..dx_op(99, 1) }
+    assert fm_from_dx7(dx_voice(32, [(1, hard)])).device.params[catalog.FM_VELOCITY.to_u64()] == 1.0
+    assert fm_from_dx7(dx_voice(32, [(1, dx_op(99, 1))])).device.params[catalog.FM_VELOCITY.to_u64()] == 0.0
+    // The most feedback of the DX7 is the most of ours, half of what the operator gives.
+    let fed = fm_from_dx7(sysex.Voice { feedback: 7, ..dx_voice(1, [(3, dx_op(99, 1)), (4, dx_op(70, 1)), (5, dx_op(70, 1)), (6, dx_op(80, 1))]) })
+    assert fed.device.params[0] == 2.0 && is_near(fed.device.params[catalog.FM_FEEDBACK.to_u64()], 0.5 * 0.8937, 0.001)
+    let sways = fm_from_dx7(sysex.Voice { lfo_pitch: 99, lfo_sense: 7, ..dx_voice(32, [(1, dx_op(99, 1))]) })
+    assert is_near(sways.device.params[catalog.FM_LFO_PITCH.to_u64()], 1200.0, 0.001) && is_near(sways.device.params[catalog.FM_LFO_RATE.to_u64()], 5.82, 0.01)
+    let square = fm_from_dx7(sysex.Voice { lfo_pitch: 50, lfo_wave: 3, lfo_delay: 60, ..dx_voice(32, [(1, dx_op(99, 1))]) })
+    assert square.lost == ["the shape of the vibrato", "the late start of the vibrato"]
+    // A modulator that loses 8 steps in the octave above the middle gets half as strong there.
+    let duller = sysex.Operator { depths: [0, 25], curves: [0, 0], ..dx_op(80, 1) }
+    let key = fm_from_dx7(dx_voice(1, [(1, dx_op(99, 1)), (2, duller)])).device.params[catalog.FM_KEY_SCALE.to_u64()]
+    assert is_near(key, 1.0, 0.01)
+}
+
+priv fn ends(mut t: std.Tape, most: u64) -> u32 { match t.pick(3) { 0 => 0, 1 => most.to_u32(), _ => t.pick(most + 1).to_u32() } }
+
+test "every voice gives settings in range, also at the ends of all numbers" (seed: u64, mut t: std.Tape) {
+    let v = dx_voice(1, [])
+    v.algorithm = t.pick(32).to_u32()
+    v.feedback = ends(mut t, 7)
+    v.transpose = ends(mut t, 48)
+    v.lfo_speed = ends(mut t, 99)
+    v.lfo_pitch = ends(mut t, 99)
+    v.lfo_sense = ends(mut t, 7)
+    for k in 0..6u64 {
+        let o = dx_op(ends(mut t, 99), ends(mut t, 31))
+        for i in 0..4u64 { o.rates[i] = ends(mut t, 99); o.levels[i] = ends(mut t, 99) }
+        for i in 0..2u64 { o.depths[i] = ends(mut t, 99); o.curves[i] = ends(mut t, 3) }
+        o.break_key = ends(mut t, 99)
+        o.fine = ends(mut t, 99)
+        o.detune = ends(mut t, 14)
+        o.rate_scale = ends(mut t, 7)
+        o.velocity = ends(mut t, 7)
+        o.fixed = t.pick(2) == 1
+        v.ops[k] = o
+    }
+    assert valid_fm(fm_from_dx7(v))
+}

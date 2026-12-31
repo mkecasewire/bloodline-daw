@@ -546,10 +546,16 @@ fn Model.use_sound(mut m: Model, id: u32, here: bool) {
 pub fn Model.drop_own_sound(mut m: Model, id: u32, x: f64, y: f64) {
     let .Some(s) = m.own_sound(id) else { return }
     if m.sound_missing(s) is .Some(text) { m.notice = text; return }
+    let .Some(goal) = m.sound_goal(id, x, y) else { return }
+    m.request_sound(s, goal)
+}
+
+/// Where a sound goes that is dropped at a place of the window. None beside the tracks.
+fn Model.sound_goal(m: Model, id: u32, x: f64, y: f64) -> Option<SoundGoal> {
     let end = m.song.project().tracks.len()
     let goal = SoundGoal { id, track: 0, device: 0 }
     if m.on_grid_area(x, y) && x >= FILES_W + GRID_LEFT {
-        let .Some((_, track)) = m.beside_cell(x, y) else { return }
+        let .Some((_, track)) = m.beside_cell(x, y) else { return .None }
         if track is .Some(t) { goal.track = t } else { goal.insert = .Some(end) }
     } else if m.on_lanes(x, y) {
         let row = std.num.max(0, m.row_at(y)).to_u64()
@@ -557,8 +563,8 @@ pub fn Model.drop_own_sound(mut m: Model, id: u32, x: f64, y: f64) {
         if row >= end || y < top + 5.0 { goal.insert = .Some(std.num.min(row, end)) }
         else if y > m.lanes_y() + m.row_y(row + 1) - 5.0 { goal.insert = .Some(row + 1) }
         else { goal.track = m.song.project().tracks[row].id }
-    } else { return }
-    m.request_sound(s, goal)
+    } else { return .None }
+    .Some(goal)
 }
 
 priv fn Model.request_sound(mut m: Model, s: OwnSound, goal: SoundGoal) {

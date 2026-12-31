@@ -1,0 +1,383 @@
+/// Voices of the DX7 on our FM synth. The DX7 has six operators and 32 ways to join them, ours has four and four ways. For each
+/// voice this takes the way and the operators that change the sound most, and says what it leaves out.
+///
+/// The curves are those that have been published: a step of level is an eighth of a doubling, a full modulator moves the phase by
+/// 2^(33/16) / 2 cycles, and the speed of an envelope doubles every four steps of a rate. Where our synth has one value for the
+/// whole keyboard, it is right for `FM_KEY`.
+namespace app;
+
+/// The middle C of the DX7.
+priv const FM_KEY: f64 = 60.0
+priv const FM_KEY_HZ: f64 = 261.6256
+/// Decibels in one step of level.
+priv const STEP_DB: f64 = 0.7526
+/// What is this quiet or quieter is silent.
+priv const NO_SOUND_DB: f64 = 90.0
+/// How far a modulator at its full level moves the phase, in cycles.
+priv const FULL_CYCLES: f64 = 2.0885
+/// Our modulators are this strong at the velocity of 100 at which a DX7 plays a voice as it is written.
+priv const AT_100: f64 = 0.5 + 0.5 * 100.0 / 127.0
+/// From this many cycles on a modulator counts as much as the operator that it changes.
+priv const STRONG: f64 = 0.25
+/// A part of the sound that is smaller than this is not worth a word.
+priv const SMALL: f64 = 0.02
+/// The share of a sound that has to come across to call it close.
+priv const CLOSE: f64 = 0.9
+
+/// Where an operator goes to, a bit for each: 1 for operator 1, 2 for operator 2, 4, 8, 16 and 32. An operator without a bit
+/// is heard.
+priv const JOINED: [[u8; 6]; 32] = [
+    [0, 1, 0, 4, 8, 16], [0, 1, 0, 4, 8, 16], [0, 1, 2, 0, 8, 16], [0, 1, 2, 0, 8, 16]
+    [0, 1, 0, 4, 0, 16], [0, 1, 0, 4, 0, 16], [0, 1, 0, 4, 4, 16], [0, 1, 0, 4, 4, 16]
+    [0, 1, 0, 4, 4, 16], [0, 1, 2, 0, 8, 8], [0, 1, 2, 0, 8, 8], [0, 1, 0, 4, 4, 4]
+    [0, 1, 0, 4, 4, 4], [0, 1, 0, 4, 8, 8], [0, 1, 0, 4, 8, 8], [0, 1, 1, 4, 1, 16]
+    [0, 1, 1, 4, 1, 16], [0, 1, 1, 1, 8, 16], [0, 1, 2, 0, 0, 24], [0, 0, 3, 0, 8, 8]
+    [0, 0, 3, 0, 0, 24], [0, 1, 0, 0, 0, 28], [0, 0, 2, 0, 0, 24], [0, 0, 0, 0, 0, 28]
+    [0, 0, 0, 0, 0, 24], [0, 0, 2, 0, 8, 8], [0, 0, 2, 0, 8, 8], [0, 1, 0, 4, 8, 0]
+    [0, 0, 0, 4, 0, 16], [0, 0, 0, 4, 8, 0], [0, 0, 0, 0, 0, 16], [0, 0, 0, 0, 0, 0]
+]
+/// The operator with feedback, from 0.
+priv const FED: [u8; 32] = [5, 1, 5, 5, 5, 5, 5, 3, 1, 2, 5, 1, 5, 5, 1, 5, 1, 2, 5, 2, 2, 5, 5, 5, 5, 5, 2, 4, 5, 4, 5, 5]
+
+/// Steps of level for the lowest settings. Above them each setting is one step.
+priv const LOW_LEVELS: [u32; 20] = [0, 5, 9, 13, 17, 20, 23, 25, 27, 29, 31, 33, 35, 37, 39, 41, 42, 43, 45, 46]
+
+/// How much of the pitch range the LFO reaches for each sensitivity, in 255ths of an octave.
+priv const LFO_SENSE: [f64; 8] = [0.0, 10.0, 20.0, 33.0, 55.0, 92.0, 153.0, 255.0]
+
+/// A voice as a sound for our FM synth.
+pub struct FmVoiceMade {
+    pub device: session.Device
+    /// Whether nearly all of it came across.
+    pub close: bool
+    /// What did not, in a few words each.
+    pub lost: Vec<str>
+}
+
+/// What an operator does at the loudest point of its envelope.
+@derive(Copy)
+priv struct DxPart {
+    /// From 0 to 1.
+    gain: f64 = 0.0
+    /// How far it moves the phase of another one, in cycles.
+    cycles: f64 = 0.0
+    /// How much it counts for the sound; for a modulator with all operators that it changes.
+    weight: f64 = 0.0
+}
+
+// Which operator goes where in ours. 6 leaves a place empty.
+@derive(Copy)
+priv struct FmFit { route: u32 = 0, ops: [u64; 4] = [6; 4], worth: f64 = -1.0 }
+
+// Levels
+
+priv fn level_steps(level: u32) -> f64 { if level < 20 { LOW_LEVELS[level.to_u64()].to_f64() } else { 28.0 + level.to_f64() } }
+
+/// How far a level lies below the highest one, in decibels.
+priv fn below_full(level: u32) -> f64 { (127.0 - level_steps(level)) * STEP_DB }
+
+/// Steps that the place on the keyboard adds to the level of an operator.
+priv fn key_steps(o: sysex.Operator, key: f64) -> f64 {
+    let far = key - 21.0 - o.break_key.to_f64()
+    let side: u64 = if far < 0.0 { 0 } else { 1 }
+    // It changes every three keys. The rounded curve grows by one step at first and then doubles every four.
+    let n = far.abs() / 3.0
+    let depth = o.depths[side].to_f64() / 99.0
+    let steps = if o.curves[side] == 0 || o.curves[side] == 3 { n * 7.95 } else if n < 9.0 { n } else { std.f64.min(250.0, 9.0 * std.f64.exp2((n - 9.0) / 4.0)) }
+    if o.curves[side] >= 2 { steps * depth } else { -steps * depth }
+}
+
+// The levels of an envelope that can be its peak are the first three. The first that comes near the highest counts, as a slow
+// last bit would otherwise make a long attack.
+priv fn peak_of(o: sysex.Operator) -> u64 {
+    let top = std.num.max(o.levels[0], std.num.max(o.levels[1], o.levels[2]))
+    for k in 0..3u64 { if o.levels[k] + 3 >= top { return k } }
+    0
+}
+
+/// How far the loudest point of an operator lies below the loudest possible, in decibels.
+priv fn quiet_by(o: sysex.Operator, key: f64) -> f64 {
+    if o.level == 0 { return 127.0 * STEP_DB }
+    let level = std.f64.clamp(level_steps(o.level) + key_steps(o, key), 0.0, 127.0)
+    (127.0 - level) * STEP_DB + below_full(o.levels[peak_of(o)])
+}
+
+priv fn ten_to(x: f64) -> f64 { std.f64.exp2(x * 3.321928094887362) }
+
+priv fn gain_below(db: f64) -> f64 { if db >= NO_SOUND_DB { 0.0 } else { ten_to(-db / 20.0) } }
+
+// Times
+
+/// How fast an envelope falls, in decibels per second.
+priv fn fall_speed(rate: u32, scale: u32) -> f64 {
+    // High keys are faster, by up to 31 steps of three keys above the C two octaves below the middle.
+    let q = std.num.min(63, rate * 41 / 64 + scale * (FM_KEY.to_u32() / 3 - 7) / 8)
+    0.2819 * std.f64.exp2((q / 4).to_f64()) * (1.0 + 0.25 * (q % 4).to_f64())
+}
+
+/// Seconds from one level below the highest to a louder one. It rises fast at first and slower near the top.
+priv fn rise_time(from: f64, to: f64, speed: f64) -> f64 {
+    let low = std.f64.min(from, 56.0)
+    if low <= to { 0.0 } else { 6.02 * std.f64.ln((6.02 + low) / (6.02 + to)) / speed }
+}
+
+/// Seconds from the peak until it first is `target` decibels below the highest level, or until the last level before the release.
+priv fn time_down(o: sysex.Operator, peak: u64, target: f64) -> f64 {
+    let t = 0.0f64
+    for k in peak + 1..3 {
+        let (from, to) = (below_full(o.levels[k - 1]), below_full(o.levels[k]))
+        let speed = fall_speed(o.rates[k], o.rate_scale)
+        if to < from { t += rise_time(from, to, speed); continue }
+        if target <= to { return t + std.f64.max(0.0, target - from) / speed }
+        t += (to - from) / speed
+    }
+    t
+}
+
+/// Attack, decay, sustain and release for our envelope, whose decay and release last until 40 dB below.
+priv fn envelope_of(o: sysex.Operator) -> (f64, f64, f64, f64) {
+    let peak = peak_of(o)
+    let top = below_full(o.levels[peak])
+    let attack = 0.0f64
+    for k in 0..peak + 1 {
+        let (from, to) = (below_full(o.levels[if k == 0 { 3 } else { k - 1 }]), below_full(o.levels[k]))
+        let speed = fall_speed(o.rates[k], o.rate_scale)
+        attack += if to < from { rise_time(from, to, speed) } else { (to - from) / speed }
+    }
+    let sustain = std.f64.min(1.0, gain_below(below_full(o.levels[2]) - top))
+    if below_full(o.levels[2]) >= NO_SOUND_DB { sustain = 0.0 }
+    let decay = 0.6f64
+    if sustain < 0.99 {
+        // It falls in up to two stages and ours in one. The middle of the times that four depths ask for serves both.
+        let sum = 0.0f64
+        for depth in [6.0f64, 12.0, 20.0, 30.0] {
+            let target = top - 20.0 * std.f64.log10(sustain + (1.0 - sustain) * ten_to(-depth / 20.0))
+            sum += std.f64.ln(std.f64.max(0.0001, time_down(o, peak, target) * 40.0 / depth))
+        }
+        decay = std.f64.exp(sum / 4.0)
+    }
+    (attack, decay, sustain, 40.0 / fall_speed(o.rates[3], o.rate_scale))
+}
+
+// Which operators
+
+priv fn pull(cycles: f64) -> f64 { std.f64.min(1.0, cycles / STRONG) }
+
+/// What a modulator adds to the sound of the operator `c`, if it can move it by at most `most` cycles.
+priv fn pull_on(parts: [DxPart], op: u64, c: u64, most: f64) -> f64 { pull(std.f64.min(parts[op].cycles, most)) * parts[c].weight }
+
+priv fn parts_of(v: sysex.Voice) -> [DxPart; 6] {
+    let parts = [DxPart {}; 6]
+    // An operator is only changed by those with a higher number.
+    for k in 0..6u64 {
+        let gain = gain_below(quiet_by(v.ops[k], FM_KEY))
+        let to = JOINED[v.algorithm.to_u64()][k]
+        let weight = gain
+        if to != 0 {
+            weight = 0.0
+            for t in 0..k { if (to >> t.to_u8()) & 1 == 1 { weight += parts[t].weight } }
+            weight *= pull(gain * FULL_CYCLES)
+        }
+        parts[k] = DxPart { gain, cycles: gain * FULL_CYCLES, weight }
+    }
+    parts
+}
+
+priv fn is_heard(v: sysex.Voice, k: u64) -> bool { JOINED[v.algorithm.to_u64()][k] == 0 }
+
+priv fn moves(v: sysex.Voice, k: u64, to: u64) -> bool { (JOINED[v.algorithm.to_u64()][k] >> to.to_u8()) & 1 == 1 }
+
+/// How far the operator with feedback moves its own phase, in cycles.
+priv fn own_cycles(v: sysex.Voice, parts: [DxPart]) -> f64 {
+    if v.feedback == 0 { 0.0 } else { std.f64.exp2(v.feedback.to_f64() - 8.0) * parts[FED[v.algorithm.to_u64()].to_u64()].cycles }
+}
+
+/// How much its feedback counts for the sound.
+priv fn feedback_weight(v: sysex.Voice, parts: [DxPart]) -> f64 {
+    0.3 * pull(own_cycles(v, parts)) * parts[FED[v.algorithm.to_u64()].to_u64()].weight
+}
+
+/// The best of our four ways with the operators for it.
+priv fn best_fit(v: sysex.Voice, parts: [DxPart]) -> FmFit {
+    let fed = FED[v.algorithm.to_u64()].to_u64()
+    let extra = feedback_weight(v, parts)
+    // Only the last operator of ours has feedback.
+    let best = FmFit {}
+    let heard = [k for k in 0..6u64 if is_heard(v, k)]
+    heard.sort_by { a, b => parts[b].gain.cmp(parts[a].gain) }
+
+    // The four loudest beside each other, the one with feedback last.
+    let side = FmFit { route: 3, worth: 0.0 }
+    for i in 0..std.num.min(heard.len(), 4) { side.ops[i] = heard[i]; side.worth += parts[heard[i]].weight }
+    for i in 0..3u64 { if side.ops[i] == fed { side.ops[i] = side.ops[3]; side.ops[3] = fed } }
+    side.worth += (if side.ops[3] == fed { extra } else { 0.0 })
+    if side.ops[0] == 6 { side.ops[0] = side.ops[3]; side.ops[3] = 6 }
+    best = side
+
+    for c in heard {
+        // Whatever changes one operator, the strongest first.
+        let mods = [k for k in c + 1..6 if moves(v, k, c)]
+        mods.sort_by { a, b => parts[b].cycles.cmp(parts[a].cycles) }
+
+        // Up to three that change one. The third counts for a quarter of its level in our synth.
+        let three = FmFit { route: 1, worth: parts[c].weight, ops: [c, 6, 6, 6] }
+        if mods.len() > 0 { three.ops[3] = mods[0]; three.worth += pull_on(parts, mods[0], c, 1.0) }
+        if mods.len() > 1 { three.ops[1] = mods[1]; three.worth += pull_on(parts, mods[1], c, 1.0) }
+        if mods.len() > 2 { three.ops[2] = mods[2]; three.worth += pull_on(parts, mods[2], c, 0.25) }
+        if three.ops[1] == fed { three.ops[1] = three.ops[3]; three.ops[3] = fed }
+        three.worth += (if three.ops[3] == fed { extra } else { 0.0 })
+        if three.worth > best.worth { best = three }
+
+        // A chain that ends in one.
+        for a in mods { for b in a + 1..6 {
+            if !moves(v, b, a) { continue }
+            let chain = FmFit { route: 2, ops: [c, a, b, 6], worth: parts[c].weight + pull_on(parts, a, c, 1.0) * (1.0 + pull(parts[b].cycles)) }
+            if chain.worth > best.worth { best = chain }
+            for d in b + 1..6 {
+                if !moves(v, d, b) { continue }
+                let longer = FmFit { route: 2, ops: [c, a, b, d], worth: chain.worth + pull_on(parts, a, c, 1.0) * pull(parts[b].cycles) * pull(parts[d].cycles) + (if d == fed { extra } else { 0.0 }) }
+                if longer.worth > best.worth { best = longer }
+            }
+        } }
+
+        // Two pairs.
+        for e in heard {
+            if e == c { continue }
+            let others = [k for k in e + 1..6 if moves(v, k, e)]
+            others.sort_by { a, b => parts[b].cycles.cmp(parts[a].cycles) }
+            let pair = FmFit { route: 0, ops: [c, 6, e, 6], worth: parts[c].weight + parts[e].weight }
+            if mods.len() > 0 { pair.ops[1] = mods[0]; pair.worth += pull_on(parts, mods[0], c, 1.0) }
+            if others.len() > 0 { pair.ops[3] = others[0]; pair.worth += pull(parts[others[0]].cycles) * parts[e].weight + (if others[0] == fed { extra } else { 0.0 }) }
+            if pair.worth > best.worth { best = pair }
+        }
+    }
+    best
+}
+
+// Settings
+
+/// The ratio of an operator for our synth, and whether it had to move by octaves or loses its fixed pitch.
+priv fn dx_ratio(o: sysex.Operator, transpose: u32) -> (f64, bool) {
+    let ratio = if o.fixed { ten_to((o.coarse % 4).to_f64() + o.fine.to_f64() / 100.0) / FM_KEY_HZ }
+        else { (if o.coarse == 0 { 0.5 } else { o.coarse.to_f64() }) * (1.0 + o.fine.to_f64() / 100.0) * std.f64.exp2((transpose.to_f64() - 24.0) / 12.0) }
+    ratio *= std.f64.exp2((o.detune.to_f64() - 7.0) / 1200.0)
+    let moved = o.fixed
+    // One that is nearly in range is only clamped.
+    while ratio > 16.1 { ratio /= 2.0; moved = true }
+    while ratio < 0.124 { ratio *= 2.0; moved = true }
+    (ratio, moved)
+}
+
+/// Turns of the LFO in a second.
+priv fn lfo_hz(speed: u32) -> f64 {
+    let n = std.f64.max(1.0, speed.to_f64() * 165.0 / 64.0)
+    n * 0.0645 * std.f64.max(1.0, 1.0 + (n - 160.0) / 176.0)
+}
+
+priv fn put_fm(mut d: session.Device, index: u32, value: f64) { let _ = set_value(mut d, index.to_u64(), value) }
+
+priv fn op_names(ops: [u64]) -> str {
+    let names = ["${k + 1}" for k in ops]
+    if names.len() == 1 { return "operator ${names[0]}" }
+    "operators ${std.text.join(names[0..names.len() - 1].to_vec(), ", ")} and ${names[names.len() - 1]}"
+}
+
+/// Makes a sound for our FM synth from a voice of the DX7.
+pub fn fm_from_dx7(v: sysex.Voice) -> FmVoiceMade {
+    let d = new_device(catalog.FM)
+    let parts = parts_of(v)
+    let fit = best_fit(v, parts)
+    let lost: Vec<str> = []
+
+    // What is heard, the loudest at the full level. The level of the whole sound makes up for how many there are.
+    let loud = 0.0f64
+    let power = 0.0f64
+    let long = 0.0f64
+    for i in 0..4u64 {
+        if fit.ops[i] == 6 || fm_target(fit.route.to_u64(), i.to_u32()).is_some() { continue }
+        loud = std.f64.max(loud, parts[fit.ops[i]].gain)
+        power += parts[fit.ops[i]].gain * parts[fit.ops[i]].gain
+        if parts[fit.ops[i]].gain > 0.0 { long = std.f64.max(long, envelope_of(v.ops[fit.ops[i]]).3) }
+    }
+    if loud == 0.0 { lost.push("this voice is silent"); loud = 1.0; power = 1.0; long = 0.1 }
+    long = std.f64.min(long, 13.0)
+    put_fm(mut d, catalog.FM_ROUTE, fit.route.to_f64())
+    put_fm(mut d, catalog.FM_LEVEL, 0.3 * loud / std.f64.sqrt(power))
+    // The whole sound ends 60 dB down and an operator 40.
+    put_fm(mut d, catalog.FM_RELEASE, long * 1.5)
+
+    let (fixed, moved, strong, drones) = (false, false, false, false)
+    let (touch, darker, weights) = (0.0f64, 0.0f64, 0.0f64)
+    for i in 0..4u32 {
+        let base = catalog.FM_OP + i * 6
+        let k = fit.ops[i.to_u64()]
+        if k == 6 || parts[k].gain == 0.0 {
+            put_fm(mut d, base, 1.0)
+            put_fm(mut d, base + 1, 0.0)
+            continue
+        }
+        let o = v.ops[k]
+        let carrier = fm_target(fit.route.to_u64(), i).is_none()
+        let (ratio, other) = dx_ratio(o, v.transpose)
+        let (attack, decay, sustain, release) = envelope_of(o)
+        put_fm(mut d, base, ratio)
+        put_fm(mut d, base + 2, attack)
+        put_fm(mut d, base + 3, decay)
+        put_fm(mut d, base + 4, sustain)
+        fixed = fixed || o.fixed
+        moved = moved || (other && !o.fixed)
+        if carrier {
+            put_fm(mut d, base + 1, parts[k].gain / loud)
+            // The whole sound falls as slowly as the slowest of them, and the others fall faster by themselves.
+            put_fm(mut d, base + 5, if release > long * 0.95 { 20.0 } else { 1.0 / (1.0 / release - 1.0 / long) })
+            drones = drones || below_full(o.levels[3]) < 40.0
+            touch += o.velocity.to_f64() * parts[k].gain
+        } else {
+            let level = parts[k].cycles / AT_100 * if fit.route == 1 && i == 2 { 4.0 } else { 1.0 }
+            strong = strong || level > 1.1
+            put_fm(mut d, base + 1, level)
+            put_fm(mut d, base + 5, release)
+            weights += parts[k].weight
+            darker += parts[k].weight * (quiet_by(o, FM_KEY + 12.0) - quiet_by(o, FM_KEY)) / 6.02
+        }
+    }
+    let carriers = 0.0f64
+    for i in 0..4u64 { if fit.ops[i] != 6 && fm_target(fit.route.to_u64(), i.to_u32()).is_none() { carriers += parts[fit.ops[i]].gain } }
+    // Each step of strength takes about 1.8 dB from a note that is struck half as hard. Ours takes a share of the level.
+    put_fm(mut d, catalog.FM_VELOCITY, if carriers > 0.0 { std.f64.min(1.0, 2.0 * (1.0 - ten_to(-0.09 * touch / carriers))) } else { 0.0 })
+    put_fm(mut d, catalog.FM_KEY_SCALE, if weights > 0.0 { std.f64.clamp(darker / weights, 0.0, 1.0) } else { 0.0 })
+
+    let fed = FED[v.algorithm.to_u64()].to_u64()
+    let turns = own_cycles(v, parts)
+    let whole = 0.0f64
+    for p in parts { whole += p.weight }
+    if fit.ops[3] == fed {
+        let level = d.params[(catalog.FM_OP + 19).to_u64()]
+        put_fm(mut d, catalog.FM_FEEDBACK, if level > 0.0 { turns / level } else { 0.0 })
+    } else {
+        put_fm(mut d, catalog.FM_FEEDBACK, 0.0)
+        if feedback_weight(v, parts) > SMALL * whole && fit.ops.any({ x => x == fed }) { lost.push("feedback") }
+    }
+
+    let swing = 1200.0 * v.lfo_pitch.to_f64() / 99.0 * LFO_SENSE[v.lfo_sense.to_u64()] / 255.0
+    put_fm(mut d, catalog.FM_LFO_RATE, lfo_hz(v.lfo_speed))
+    put_fm(mut d, catalog.FM_LFO_PITCH, swing)
+
+    // What stays behind, the greatest first.
+    let away = [k for k in 0..6u64 if !fit.ops.any({ x => x == k }) && parts[k].weight > SMALL * whole]
+    let words: Vec<str> = []
+    if !away.is_empty() { words.push(op_names(away)) }
+    if fixed { words.push("fixed pitch") }
+    if moved { words.push("very high tones") }
+    if strong { words.push("the strongest modulation") }
+    for x in lost { words.push(x.clone()) }
+    let trembles = false
+    for k in 0..6u64 { trembles = trembles || (v.ops[k].tremolo > 0 && parts[k].weight > SMALL * whole) }
+    if v.lfo_level > 0 && trembles { words.push("tremolo") }
+    if v.pitch_levels.any({ x => x != 50 }) { words.push("the pitch envelope") }
+    if swing > 1.0 && v.lfo_wave != 0 && v.lfo_wave != 4 { words.push("the shape of the vibrato") }
+    if swing > 1.0 && v.lfo_delay > 20 { words.push("the late start of the vibrato") }
+    if drones { words.push("a sound that never ends") }
+    let share = if whole > 0.0 { fit.worth / (whole + feedback_weight(v, parts)) } else { 0.0 }
+    FmVoiceMade { device: d, close: words.is_empty() && share >= CLOSE, lost: words }
+}

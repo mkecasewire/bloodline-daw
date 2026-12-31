@@ -1,0 +1,96 @@
+/// Opens invented files of a DX7 with real events.
+namespace app;
+
+// A bank of 32 in which voice n is called SOUND n. Voices 0 and 1 have one sine, the others a modulated one.
+priv fn dx_bank() -> Vec<u8> {
+    let out: Vec<u8> = [0xF0, 0x43, 0, 9, 0x20, 0]
+    for n in 0..32u64 {
+        for op in 0..6u64 {
+            let level: u8 = if op == 5 { 99 } else if op == 4 && n > 1 { 70 } else { 0 }
+            for x in [99u8, 99, 99, 60, 99, 99, 99, 0, 39, 0, 0, 0, 56, 0, level, ((n % 4 + 1) * 2).to_u8(), 0] { out.push(x) }
+        }
+        for x in [99u8, 99, 99, 99, 50, 50, 50, 50, 0, 0, 35, 0, 0, 0, 0, 24] { out.push(x) }
+        let name = std.bytes.of_str(if n < 10 { "SOUND  $n  " } else { "SOUND $n  " })
+        for x in name { out.push(x) }
+    }
+    let sum = 0u32
+    for x in out[6..out.len()] { sum += x.to_u32() }
+    out.push(((128 - sum % 128) % 128).to_u8())
+    out.push(0xF7)
+    out
+}
+
+priv fn opens(mut r: Rig, bytes: [u8]) -> bool {
+    let shown = r.m.open_fm_bank("Mine.syx", bytes, -1.0, -1.0)
+    r.redraw()
+    shown
+}
+
+test "a bank shows its names, and nothing changes before a choice" {
+    let r = synth_rig()
+    let before = r.m.song.save()
+    assert opens(mut r, dx_bank()) && r.m.menu is .MySounds { view: .Offer }
+    assert r.controls("Choose SOUND  0").len() == 1 && r.controls("Choose SOUND  9").len() == 1 && r.controls("Choose SOUND 10").is_empty()
+    press_on(mut r, "More", 0)
+    assert r.controls("Choose SOUND 10").len() == 1
+    let _ = effect_now(mut r.m)
+    press_on(mut r, "Listen", 0)
+    assert effect_now(mut r.m) == [(SOUND_FILE, 3.0)]
+    assert r.m.own.offer is .Some(o) && o.heard == .Some(10) && !o.plan.is_empty()
+    assert r.m.song.save() == before && r.m.own.book.sounds.is_empty()
+    r.key(0, 27.0)
+    assert r.m.own.offer.is_none() && r.m.menu is .None && r.m.song.save() == before
+}
+
+test "one goes to the open track in one undo step" {
+    let r = synth_rig()
+    let before = r.m.song.save()
+    assert opens(mut r, dx_bank())
+    press_on(mut r, "Use", 2)
+    assert r.m.menu is .None && r.m.own.offer.is_none()
+    let d = synth(r)
+    // Operator 1 has ratio 3.
+    assert d.kind == catalog.FM && d.params[catalog.FM_OP.to_u64()] == 3.0 && r.m.song.project().tracks.len() == 1
+    let _ = r.m.song.undo()
+    assert r.m.song.save() == before
+}
+
+test "without an open track, or dropped below the tracks, one makes a track" {
+    let r = Rig.empty()
+    assert opens(mut r, dx_bank())
+    press_on(mut r, "Use", 0)
+    assert r.m.song.project().tracks.len() == 1 && r.m.song.project().tracks[0].name == "SOUND  0"
+    assert r.m.open_fm_bank("Mine.syx", dx_bank(), 600.0, 500.0)
+    r.redraw()
+    press_on(mut r, "Use", 1)
+    assert r.m.song.project().tracks.len() == 2 && r.m.song.project().tracks[1].name == "SOUND  1"
+    // Dropped on the first track.
+    let y = r.m.lanes_y() + r.m.row_y(0) + 20.0
+    assert r.m.open_fm_bank("Mine.syx", dx_bank(), 600.0, y)
+    r.redraw()
+    press_on(mut r, "Use", 3)
+    assert r.m.song.project().tracks.len() == 2 && r.m.song.project().tracks[0].instrument is .Some(d) && d.params[catalog.FM_OP.to_u64()] == 4.0
+}
+
+test "all go into My sounds, and are known when the file comes again" {
+    let r = synth_rig()
+    let before = r.m.song.save()
+    assert opens(mut r, dx_bank())
+    press_on(mut r, "Keep 32 in My sounds", 0)
+    assert r.m.own.book.sounds.len() == 32 && r.m.own.book.sounds.view_of().all({ s => s.devices[0].kind == catalog.FM }) && r.m.song.save() == before
+    // What it keeps can be read again.
+    assert r.m.load_sounds(std.bytes.of_str(std.json.encode(r.m.own.book)))
+    assert opens(mut r, dx_bank())
+    assert r.controls("Keep 0 in My sounds").len() == 1
+}
+
+test "a wrong sum is told, and a damaged file changes nothing" {
+    let r = synth_rig()
+    let before = r.m.song.save()
+    let file = dx_bank()
+    assert !opens(mut r, file[0..4000]) && r.m.notice == "Mine.syx was not opened. It is damaged or was not copied completely."
+    assert !opens(mut r, []) && r.m.menu is .None && r.m.own.offer.is_none() && r.m.song.save() == before
+    file[4102] = (file[4102] + 1) % 128
+    assert opens(mut r, file)
+    assert r.m.own.offer is .Some(o) && o.fm is .Some(b) && b.about.starts_with("The file has a wrong check sum") && o.rows.len() == 32
+}

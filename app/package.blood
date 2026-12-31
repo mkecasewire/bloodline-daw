@@ -21,7 +21,7 @@ Package {
         Dep { name: "fx", caps: [.Fs] },
         Dep { name: "catalog", caps: [] }, Dep { name: "multisample", caps: [] }, Dep { name: "tuning", caps: [] },
         Dep { name: "midi", caps: [] },
-        Dep { name: "guitarpro", caps: [] },
+        Dep { name: "guitarpro", caps: [] }, Dep { name: "sysex", caps: [] },
         Dep { name: "beats", caps: [.Fs] }, Dep { name: "advice", caps: [.Fs] },
         Dep { name: "score", caps: [] }, Dep { name: "engrave", caps: [] }, Dep { name: "scoreread", caps: [] },
         Dep { name: "sounds", caps: [.Fs] },

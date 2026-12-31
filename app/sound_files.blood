@@ -31,6 +31,8 @@ pub struct SoundOffer {
     /// The sound that plays, and the plan that plays it.
     priv heard: Option<u64> = .None
     priv plan: Vec<f64> = []
+    /// What there is to know about sounds that were made from voices of a DX7.
+    priv fm: Option<FmBank> = .None
 }
 
 /// What the panel of an open file asks for.
@@ -43,6 +45,8 @@ pub enum OfferMsg {
     All { on: bool }
     Turn { page: u64 }
     Add
+    /// Puts one voice of a DX7 on a track.
+    Use { row: u64 }
 }
 
 // Opening
@@ -68,6 +72,12 @@ pub fn Model.offer_sounds(mut m: Model, json: [u8]) -> bool {
         m.notice = if offer.bad == 0 { "There are no sounds in ${offer.name}." } else { "The sounds in ${offer.name} cannot be read. The file is damaged, or made by a different version of Bloodline." }
         return false
     }
+    m.show_offer(offer)
+    true
+}
+
+/// Shows what is in a file, with those chosen that are not here yet.
+fn Model.show_offer(mut m: Model, move offer: SoundOffer) {
     let theirs = SoundBook { version: BOOK_VERSION, sounds: [x.sound.clone() for x in offer.rows], samples: offer.samples.clone() }
     for i in 0..offer.rows.len() {
         let s = theirs.sounds[i].clone()
@@ -80,7 +90,6 @@ pub fn Model.offer_sounds(mut m: Model, json: [u8]) -> bool {
     m.cancel_drag()
     m.own.offer = .Some(offer)
     m.menu = .MySounds { view: .Offer }
-    true
 }
 
 /// Forgets the open file. The host lets go of its audio.
@@ -106,6 +115,12 @@ pub fn Model.on_offer(mut m: Model, msg: OfferMsg) {
                 o.heard = if o.plan.is_empty() { .None } else { .Some(row) }
                 m.ask(SOUND_FILE, if o.plan.is_empty() { HUSH_SOUND } else { HEAR_SOUND })
             }
+        }
+        .Use { row } => if row < o.rows.len() && o.fm is .Some(bank) {
+            let (sound, goal) = (o.rows[row].sound.clone(), bank.goal)
+            m.own.offer = .Some(o)
+            m.use_fm_voice(sound, goal)
+            return
         }
         .Add => {
             let new = [x.sound.clone() for x in o.rows if x.chosen]
@@ -227,6 +242,7 @@ priv fn tick_box(mut v: ui.View<Msg>, name: str, on: bool, move msg: Msg) {
 
 priv fn draw_sound_offer(mut v: ui.View<Msg>, m: Model) {
     let .Some(o) = m.own.offer else { return }
+    if o.fm is .Some(bank) { draw_fm_bank(mut v, m, o, bank); return }
     let w = BOOK_W - 24.0
     let pages = std.num.max(1, rows_of(o.rows.len(), LIST_ROWS))
     let page = std.num.min(o.page, pages - 1)

@@ -2658,7 +2658,7 @@ function addSteps({ steps, bars, meter, swing, grid }) {
 const media = connectFolders({
   picker: document.getElementById('import-folder'),
   enqueue: (job) => enqueue(() => { problems.step('import'); return job() }),
-  show, status, decode: audio.decode, loading: trackCard, openOurFile, openLiveSet, openPresets, openTracker, openVideo: (file) => film.open(file), importMidi, importScore, importGuitarPro, importLyrics, importFile,
+  show, status, decode: audio.decode, loading: trackCard, openOurFile, openLiveSet, openPresets, openFmBanks, openTracker, openVideo: (file) => film.open(file), importMidi, importScore, importGuitarPro, importLyrics, importFile,
 })
 
 /** Feeding the last frame already fills Project audio. A point also places the sample on the lanes. */
@@ -3816,6 +3816,21 @@ async function openPresets(presets, point, signal) {
   if (signal.aborted || handle !== ui.handle) return
   if (sounds.length) mySounds.offer('Live presets', sounds)
   if (skipped.length) show(`Skipped ${skipped.length} presets. Drop them separately to check their recordings and devices. ${skipped.slice(0, 3).join(', ')}`)
+}
+
+// The limit of `sysex.read`.
+const MAX_SYSEX_BYTES = 4 * 2 ** 20
+
+/** Shows the voices in files of a DX7. Such files are messages one after another, so several make one. */
+async function openFmBanks(files, point) {
+  const size = files.reduce((sum, file) => sum + file.size, 0)
+  if (size > MAX_SYSEX_BYTES) throw Error('These sounds of a DX7 are larger than 4 MB. Drop fewer files at a time.')
+  const { exports, handle } = ui
+  const bytes = new Uint8Array(await new Blob(files).arrayBuffer())
+  if (handle !== ui.handle) return
+  const name = new TextEncoder().encode(files.length === 1 ? files[0].name : `${files.length} files`)
+  if (lend(exports, [name, bytes], (...slices) => exports.app_fm_bank_open(handle, ...slices, ...point))) mySounds.offered()
+  ui.wake()
 }
 
 /** `beside` looks where the list of sets found the set. A drop point means a preset. */
