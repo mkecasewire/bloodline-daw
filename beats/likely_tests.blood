@@ -1,0 +1,136 @@
+/// Made-up drum kits in single files, as a band records them.
+namespace beats
+
+// Where the kick and the hat of a bar play, in sixteenths. The snare plays two and four.
+priv struct Groove { kicks: Vec<u64>, hat: u64 }
+
+priv struct Kit { kick: Vec<f32>, snare: Vec<f32>, hat: Vec<f32>, bass: Vec<f32> }
+
+/// The kit over these beats, each hit up to `loose` seconds early or late.
+priv fn play_kit(beats: [f64], end: f64, groove: Groove, loose: f64) -> Kit {
+    let empty: Vec<f32> = Vec.filled((end * RATE).to_u64(), 0.0f32)
+    let kit = Kit { kick: empty.clone(), snare: empty.clone(), hat: empty.clone(), bass: empty.clone() }
+    let seed: u64 = 88172645463325252
+    let roots: [f64; 4] = [110.0, 146.83, 164.81, 123.47]
+    for i in 0..beats.len() {
+        let step = if i + 1 < beats.len() { beats[i + 1] - beats[i] } else { beats[i] - beats[i - 1] }
+        for part in 0..4u64 {
+            let place = i % 4 * 4 + part
+            let at = beats[i] + step * part.to_f64() / 4.0 + loose * random(mut seed)
+            if place == 4 || place == 12 { drum(mut kit.snare, at, 190.0, 0.3, 0.3, 0.06, mut seed) }
+            if place % groove.hat == 0 { drum(mut kit.hat, at, 0.0, 0.0, 0.1, 0.02, mut seed) }
+            if groove.kicks.contains(place) {
+                drum(mut kit.kick, at, 60.0, 0.7, 0.05, 0.08, mut seed)
+                chord(mut kit.bass, at, 0.2, roots[i / 4 % 4], 0.1)
+            }
+        }
+    }
+    kit
+}
+
+// Everything together, with a chord on the first beat of every bar.
+priv fn band(kit: Kit, bpm: f64) -> Vec<f32> {
+    let all = mixed(kit)
+    for i in 0..all.len() { all[i] += kit.bass[i] }
+    let roots: [f64; 4] = [220.0, 293.66, 329.63, 246.94]
+    let bar = 240.0 / bpm
+    let i: u64 = 0
+    while 0.4 + bar * i.to_f64() < all.len().to_f64() / RATE { chord(mut all, 0.4 + bar * i.to_f64(), 0.95 * bar, roots[i % 4], 0.08); i += 1 }
+    all
+}
+
+priv fn mixed(kit: Kit) -> Vec<f32> { [kit.kick[i] + kit.snare[i] + kit.hat[i] for i in 0..kit.kick.len()] }
+
+priv fn heard_kit(kit: Kit, bpm: f64, named: bool) -> Vec<Beats> {
+    let .Some(p) = move Parts.new(RATE.to_f32()) else { return [] }
+    let all = mixed(kit)
+    assert p.feed(.Hits, all, [])
+    if bpm > 0.0 { assert p.feed(.All, band(kit, bpm), []) }
+    if named {
+        assert p.feed(.Kick, kit.kick, [])
+        assert p.feed(.Snare, kit.snare, [])
+        assert p.feed(.Bass, kit.bass, [])
+    }
+    p.likely()
+}
+
+priv fn grooves() -> Vec<Groove> {
+    [
+        Groove { kicks: [0, 8], hat: 2 }
+        // Three, three and two eighths, which sounds like two thirds of the tempo to a follower.
+        Groove { kicks: [0, 6, 12], hat: 2 }
+        Groove { kicks: [0, 6, 10], hat: 2 }
+        Groove { kicks: [0, 3, 6, 10], hat: 1 }
+        Groove { kicks: [0, 4, 8, 12], hat: 4 }
+    ]
+}
+
+// The likeliest tempo of every groove at this tempo.
+priv fn all_grooves(bpm: f64) {
+    for n in 0..grooves().len() {
+        let kit = play_kit(grid(30.0) { _ => bpm }, 30.0, grooves()[n], 0.008)
+        let found = heard_kit(kit, bpm, true)
+        assert found.len() >= 2
+        let b = found[0].clone()
+        assert (b.average() - bpm).abs() < 0.1
+        // One tempo: all beats are equally long.
+        assert b.stretches.len() == 1
+        for i in 1..b.times.len() { assert (b.times[i] - b.times[i - 1] - 60.0 / bpm).abs() < 0.001 }
+        // It begins with a bar, which only the chords tell.
+        assert (b.times[0] - 0.4).abs() < 0.01
+        assert b.beats_per_bar == 4 && b.place[0] == 0
+    }
+}
+
+test "a kit to a click of 73 has one tempo" { all_grooves(73.0) }
+test "a kit to a click of 110 has one tempo" { all_grooves(110.0) }
+test "a kit to a click of 146 has one tempo" { all_grooves(146.0) }
+
+test "without names the right tempo of a kit is among the likely ones" {
+    for bpm in [73.0f64, 110.0, 146.0] {
+        let found = heard_kit(play_kit(grid(30.0) { _ => bpm }, 30.0, grooves()[2], 0.008), 0.0, false)
+        assert found.any { b => (b.average() - bpm).abs() < 0.1 }
+        assert bpm != 110.0 || (found[0].average() - bpm).abs() < 0.1
+    }
+}
+
+test "a kit without a click keeps its changes of tempo" {
+    for n in [0u64, 2] {
+        let times = grid(40.0) { t => 110.0 * (1.0 + 0.05 * std.f64.sin(t / 5.0)) }
+        let found = heard_kit(play_kit(times, 40.0, grooves()[n], 0.006), 0.0, true)
+        assert hit_share(times, found[0].times) >= 0.9
+        assert found.len() >= 2
+    }
+}
+
+test "a tempo that changes once is no single tempo" {
+    let times = grid(40.0) { t => if t < 20.0 { 110.0 } else { 122.0 } }
+    let found = heard_kit(play_kit(times, 40.0, grooves()[0], 0.006), 0.0, true)
+    assert hit_share(times, found[0].times) >= 0.9
+}
+
+test "silence and too little sound have no likely tempo" {
+    let .Some(p) = move Parts.new(RATE.to_f32()) else { assert false; return }
+    assert p.likely().is_empty()
+    assert p.feed(.Hits, Vec.filled(100_000, 0.0f32), [])
+    assert p.likely().is_empty()
+    assert Parts.new(10.0) is .None
+}
+
+test "several beats read back from their numbers, and nothing from damaged ones" {
+    let found = heard_kit(play_kit(grid(20.0) { _ => 110.0 }, 20.0, grooves()[0], 0.0), 0.0, true)
+    let words: Vec<f64> = []
+    for b in found { words.append_copy(b.to_words()) }
+    let again = beats_from_words(words)
+    assert again.len() == found.len() && again[1].times == found[1].times
+    assert beats_from_words([]).is_empty() && beats_from_words([4.0]).is_empty() && beats_from_words([4.0, std.f64.NAN, 1.0]).is_empty()
+    assert beats_from_words(words[0..words.len() - 1]).is_empty() && beats_from_words([4.0, 1.0, 0.5, 0.0, 1e300, 1.0]).is_empty()
+}
+
+test "drums without a beat leave the search to everything else" {
+    let .Some(p) = move Parts.new(RATE.to_f32()) else { assert false; return }
+    let kit = play_kit(grid(30.0) { _ => 110.0 }, 30.0, grooves()[0], 0.0)
+    assert p.feed(.Hits, Vec.filled(kit.kick.len(), 0.0f32), []) && p.feed(.All, band(kit, 110.0), [])
+    let found = p.likely()
+    assert !found.is_empty() && (found[0].average() - 110.0).abs() < 0.1
+}
