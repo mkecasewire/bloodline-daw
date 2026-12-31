@@ -50,7 +50,7 @@ pub struct Engine<V> {
 pub fn engine<V: Voices>(rate: f32, move voices: V, params: Vec<catalog.Param>, keys: u64) -> Engine<V> {
     let goal = [octaves(p, p.default) for p in params]
     let value = [p.default.to_f32() for p in params]
-    let e = Engine { rate, voices: voices.at_rate(rate), keys: Keys.new(keys), habits: Habits {}, effects: Effects.new(rate), halver: Halver.new(), params: params.clone(), at: goal.clone(), goal, value, out_l: [0.0; 16], out_r: [0.0; 16] }
+    let e = Engine { rate, voices: voices.at_rate(rate), keys: Keys.new(keys), habits: Habits {}, effects: Effects.new(rate), halver: Halver.new(rate), params: params.clone(), at: goal.clone(), goal, value, out_l: [0.0; 16], out_r: [0.0; 16] }
     e.sync()
     e
 }
