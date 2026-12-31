@@ -25,7 +25,7 @@ pub enum StepGridMsg {
     Show { on: bool }
     Flip
     Press { x: f64, y: f64 }
-    Drag { y: f64 }
+    Drag { x: f64, y: f64 }
     Lift
     Cancel
     /// Clears the step under the pointer.
@@ -64,8 +64,9 @@ pub enum StepEdit { Level { to: f64 }, Clear, Hits { n: u64 }, Chance { to: f64 
 // A row with a length of its own: the notes it is made from, and those that were written. It holds only while the clip has these.
 priv struct RowLoop { key: i32, len: u64, whole: Vec<notes.Note>, wrote: Vec<notes.Note> }
 
+// A drag from step `at` that has come to step `reached` in the same row.
 @derive(Copy)
-priv struct StepDrag { key: i32, at: u64, y: f64, from: f64, to: f64, changed: bool }
+priv struct StepDrag { key: i32, at: u64, reached: u64, y: f64, from: f64, to: f64, changed: bool }
 
 /// The state of the view. Nothing of it is saved or undone.
 pub struct StepGrid {
@@ -337,17 +338,19 @@ priv fn StepGrid.loop_of(s: StepGrid, xs: [notes.Note], g: StepRule, key: i32) -
     if found is .Some(i) && s.loops[i].len < g.count() { found } else { .None }
 }
 
-// The clip's notes after a change of one step, and the row they are made from if it has a length of its own.
-priv fn Model.step_after(m: Model, g: StepRule, key: i32, at: u64, edit: StepEdit) -> Option<(Vec<notes.Note>, Option<(Vec<notes.Note>, u64)>)> {
+// The clip's notes after a change, and the row they are made from if it has a length of its own.
+priv struct StepChange { notes: Vec<notes.Note>, row: Option<(Vec<notes.Note>, u64)> }
+
+priv fn Model.step_after(m: Model, g: StepRule, key: i32, at: u64, edit: StepEdit) -> Option<StepChange> {
     let xs = m.step_notes_now()
     let feel = step_feel(xs, g)
     let .Some(i) = m.step_grid.loop_of(xs, g, key) else {
         let .Some(out) = change_step(xs, g, key, at, edit, feel) else { return .None }
-        return .Some((out, .None))
+        return .Some(StepChange { notes: out, row: .None })
     }
     let len = m.step_grid.loops[i].len
     let .Some(row) = change_step(m.step_grid.loops[i].whole, g, key, at % len, edit, feel) else { return .None }
-    .Some((with_row(xs, g, key, row, len), .Some((row, len))))
+    .Some(StepChange { notes: with_row(xs, g, key, row, len), row: .Some((row, len)) })
 }
 
 priv fn with_row(xs: [notes.Note], g: StepRule, key: i32, row: [notes.Note], len: u64) -> Vec<notes.Note> {
@@ -373,14 +376,34 @@ priv fn Model.put_row(mut m: Model, g: StepRule, key: i32, row: Vec<notes.Note>,
 }
 
 priv fn Model.edit_step(mut m: Model, g: StepRule, key: i32, at: u64, edit: StepEdit) -> bool {
-    let .Some((xs, looped)) = m.step_after(g, key, at, edit) else { return false }
-    if looped is .Some((row, len)) { m.put_row(g, key, row, len) } else { let _ = m.put_steps(xs) }
+    let .Some(made) = m.step_after(g, key, at, edit) else { return false }
+    m.put_step_change(g, key, move made)
     true
+}
+
+priv fn Model.put_step_change(mut m: Model, g: StepRule, key: i32, move made: StepChange) {
+    if made.row is .Some((row, len)) { m.put_row(g, key, row, len) } else { let _ = m.put_steps(made.notes) }
+}
+
+// What a drag makes: its own step gets the strength, and the empty steps on the way to where it has come get a hit each.
+priv fn Model.steps_dragged(m: Model, g: StepRule, d: StepDrag) -> Option<StepChange> {
+    let xs = m.step_notes_now()
+    let feel = step_feel(xs, g)
+    let looped = m.step_grid.loop_of(xs, g, d.key)
+    let len = if looped is .Some(i) { m.step_grid.loops[i].len } else { g.count() }
+    let row = if looped is .Some(i) { m.step_grid.loops[i].whole.clone() } else { xs.clone() }
+    let any = false
+    for at in std.num.min(d.at, d.reached)..std.num.max(d.at, d.reached) + 1 {
+        if at != d.at && step_cells(row, g, d.key).any({ c => c.at == at % len }) { continue }
+        if change_step(row, g, d.key, at % len, .Level { to: d.to }, feel) is .Some(next) { row = next; any = true }
+    }
+    if !any { return .None }
+    .Some(if looped.is_some() { StepChange { notes: with_row(xs, g, d.key, row, len), row: .Some((row, len)) } } else { StepChange { notes: row, row: .None } })
 }
 
 // The notes to draw, with what a drag makes of them.
 priv fn Model.steps_shown(m: Model, g: StepRule) -> Vec<notes.Note> {
-    if m.step_grid.drag is .Some(d) && d.changed && m.step_after(g, d.key, d.at, .Level { to: d.to }) is .Some((xs, _)) { xs } else { m.step_notes_now() }
+    if m.step_grid.drag is .Some(d) && d.changed && m.steps_dragged(g, d) is .Some(made) { made.notes.clone() } else { m.step_notes_now() }
 }
 
 // The chosen step in a list.
@@ -449,13 +472,18 @@ pub fn Model.on_step_grid(mut m: Model, msg: StepGridMsg, mut cmds: ui.Cmds<Msg>
                 m.step_grid.at = col
                 let was = chosen_cell(now, g, m.step_grid)
                 let from = if was is .Some(c) { now[c.hits[0]].velocity } else { STEP_SET }
-                m.step_grid.drag = .Some(StepDrag { key: pad, at: col, y, from, to: from, changed: was.is_none() })
+                m.step_grid.drag = .Some(StepDrag { key: pad, at: col, reached: col, y, from, to: from, changed: was.is_none() })
             }
         }
-        .Drag { y } => {
+        .Drag { x, y } => {
             let held = std.mem.replace(mut m.step_grid.drag, .None)
             if move held is .Some(d) {
-                if d.changed || std.f64.abs(y - d.y) >= CLICK_PX {
+                d.reached = l.first + std.f64.clamp((x - STEP_NAMES_W) / l.cell, 0.0, (l.cols - 1).to_f64()).to_u64()
+                if d.reached != d.at {
+                    // A hand that goes sideways also moves a little up and down.
+                    d.to = d.from
+                    d.changed = true
+                } else if d.changed || std.f64.abs(y - d.y) >= CLICK_PX {
                     d.to = std.f64.clamp(d.from + (d.y - y) / 100.0, STEP_SOFTEST, 1.0)
                     d.changed = true
                 }
@@ -465,7 +493,7 @@ pub fn Model.on_step_grid(mut m: Model, msg: StepGridMsg, mut cmds: ui.Cmds<Msg>
         .Lift | .Cancel => {
             m.with_notes { mut n => n.roll.key = .None }
             let held = std.mem.replace(mut m.step_grid.drag, .None)
-            if move held is .Some(d) && d.changed && msg is .Lift { let _ = m.edit_step(g, d.key, d.at, .Level { to: d.to }) }
+            if move held is .Some(d) && d.changed && msg is .Lift && m.steps_dragged(g, d) is .Some(made) { m.put_step_change(g, d.key, move made) }
         }
         .Wipe { x, y } => if l.under(x, y) is .Some((pad, .Some(col))) {
             m.step_grid.key = pad
@@ -592,7 +620,7 @@ priv fn timing_text(off: f64) -> str {
 priv fn step_pad_name(r: Roll, key: i32) -> str { if r.key_name(key).is_empty() || r.key_name(key) == "Empty" { pitch_text(key) } else { r.key_name(key) } }
 
 /// What the status bar says about the steps.
-pub const STEPS_HINT: str = "Click to set a step, drag up or down for its strength, right-click to clear it. Or use the arrow keys and Enter."
+pub const STEPS_HINT: str = "Click to set a step, drag along the row for more, up or down for the strength, right-click to clear it. Or use the arrow keys and Enter."
 
 /// The wheel over the steps: other pads, or sideways and with Shift other bars.
 pub fn Model.wheel_steps(mut m: Model, dx: f64, dy: f64, mods: u32) {
@@ -638,7 +666,6 @@ pub fn draw_step_grid(mut v: ui.View<Msg>, m: Model, r: Roll) {
                 }
                 press_steps(mut v, m)
             }
-            v.space()
         }
     }
 }
@@ -735,7 +762,7 @@ priv fn press_steps(mut v: ui.View<Msg>, m: Model) {
         match e.kind {
             .Down { button: .Left, .. } => .Send(step_msg(.Press { x, y }))
             .Down { button: .Right, .. } => .Send(step_msg(.Wipe { x, y }))
-            .Move => if held { .Send(step_msg(.Drag { y })) } else { .Pass }
+            .Move => if held { .Send(step_msg(.Drag { x, y })) } else { .Pass }
             .Up { .. } => .Send(step_msg(.Lift))
             .Cancel => .Send(step_msg(.Cancel))
             _ => .Pass
