@@ -48,12 +48,20 @@ pub fn sound_group(kind: u32, index: u32) -> str {
         STRUCK => placed(IN_STRUCK, index)
         TRANSITIONS => if index < preset_count(TRANSITIONS) { "Effect" } else { "" }
         DRONE => if index < preset_count(DRONE) { "Moving" } else { "" }
+        BLOODSYNTH => bloodsynth_group(index)
         REEDBOX => if index < preset_count(REEDBOX) { "Winds" } else { "" }
         DRUMS | DRUM_SYNTH | ACOUSTIC_KIT => "Drums"
         _ => ""
     }
     for g in SOUND_GROUPS { if g == group { return group } }
     "More"
+}
+
+// By the nine families, ten sounds each. The last six strings are plucked, and the last four of the brass sing.
+priv fn bloodsynth_group(index: u32) -> str {
+    if index >= 34 && index < 40 { return "Pluck" }
+    if index >= 56 && index < 60 { return "Voice" }
+    placed(["Keys", "Bells", "Drums", "Strings", "Winds", "Brass", "Bass", "Lead", "Pad"], index / 10)
 }
 
 priv fn placed(groups: [str], index: u32) -> str { if index.to_u64() < groups.len() { groups[index.to_u64()].clone() } else { "" } }

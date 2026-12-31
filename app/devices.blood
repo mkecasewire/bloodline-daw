@@ -277,7 +277,7 @@ pub fn is_chosen(p: catalog.Param) -> bool { p.whole && (p.split > 0.0 || (p.max
 
 // The named responses include more than twenty choices on a track and on a clip.
 fn setting_choices(kind: u32, index: u32, p: catalog.Param) -> bool {
-    (kind == catalog.ROOM && index == catalog.ROOM_SOURCE) || is_chosen(p)
+    (kind == catalog.ROOM && index == catalog.ROOM_SOURCE) || (kind == catalog.BLOODSYNTH && index == catalog.BLOODSYNTH_SOUND) || is_chosen(p)
 }
 
 // A scale of one's own begins with the notes of the scale before it, so that nothing changes yet.
@@ -435,6 +435,7 @@ priv fn choice_text(kind: u32, index: u32, value: f64) -> str {
         if index.to_u64() == catalog.GRAINS_IN_TIME { return catalog.GRAINS_STEP_NAMES[value.to_u64()].clone() }
         if index.to_u64() == catalog.GRAINS_SCALE { return catalog.GRAINS_SCALES[value.to_u64()].clone() }
     }
+    if kind == catalog.BLOODSYNTH { return if index == catalog.BLOODSYNTH_SOUND { catalog.BLOODSYNTH_SOUNDS[value.to_u64()].name.clone() } else { catalog.BLOODSYNTH_ARTICULATIONS[value.to_u64()].clone() } }
     if kind == catalog.DISTORTION { return if index == catalog.DIST_BANDS { catalog.DIST_COUNTS[value.to_u64()].clone() } else { catalog.DIST_KINDS[value.to_u64()].clone() } }
     if catalog.pressure_setting(kind) == .Some(index) {
         let names = ["Vibrato", if kind == catalog.FM || kind == catalog.PHASEBEND { "Brightness" } else { "Filter" }, "Level", "Nothing"]
@@ -895,6 +896,7 @@ priv fn draw_fields(mut v: ui.View<Msg>, m: Model, d: Dock, stored: session.Devi
             } }
             if x.kind == catalog.STEP_FX { draw_pattern(mut v, m, x) }
             if x.kind == catalog.NOTE_RHYTHM { draw_rhythm_steps(mut v, m, x) }
+            if x.kind == catalog.BLOODSYNTH { bloodsynth_credit(mut v) }
         }
         if x.kind == catalog.NOTE_PATTERN { draw_note_pattern(mut v, m, d, x) }
         if x.kind == catalog.DUCKER { draw_ducking(mut v, m, x) } else { draw_effect_picture(mut v, m, x) }
@@ -1211,6 +1213,7 @@ pub fn draw_choices(mut v: ui.View<Msg>, m: Model, index: u32, item: |mut ui.Vie
     let .Some((p, value)) = m.setting(d.device, index) else { return }
     let .Some(found) = m.song.device(d.device) else { return }
     let device = found.to_owned()
+    if lists_bloodsynth(device.kind, index) { bloodsynth_choices(mut v, m, value, item); return }
     let rows = m.choice_rows(index)
     let count = (p.max - p.min).to_u64() + 1
     v.row("columns", ui.Box { h: .Fill }) { mut v =>
@@ -1239,6 +1242,7 @@ pub fn Model.choice_rows(m: Model, index: u32) -> u64 {
 
 /// The width and height of that menu.
 pub fn Model.choice_size(m: Model, index: u32) -> (f64, f64) {
+    if m.dock is .Some(d) && m.song.device(d.device) is .Some(x) && lists_bloodsynth(x.kind, index) { return bloodsynth_size(m) }
     let rows = m.choice_rows(index)
     (rows_of(m.choices(index).to_u64(), rows).to_f64() * SETTING_MENU_W, rows.to_f64() * ITEM_H)
 }
