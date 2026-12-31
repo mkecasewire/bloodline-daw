@@ -212,11 +212,17 @@ priv fn endless_step(mut u: Endless, bpm: f64, fresh: bool) {
         x -= std.f64.floor(x)
         let wave = std.f64.sin(PI_F64 * x)
         let octaves_up = (x - 0.5) * n * apart / 12.0
-        let want = level * wave * wave
+        // A narrower band has to come down as it swings up, evenly within the step, or a new sharpness clicks.
+        let want = level * wave * wave * if u.now_kind == 0 { 1.0 } else { 1.0 / q }
         if fresh { u.all[k].gain = want }
         u.all[k].more = (want - u.all[k].gain) / ENDLESS_STEP.to_f64()
         if u.now_kind == 0 { u.all[k].ratio = std.f64.exp2(octaves_up) } else {
-            for f in mut u.all[k].bands { svf64_flush(mut f); svf64_tune(mut f, u.rate, middle * std.f64.exp2(octaves_up), q) }
+            for f in mut u.all[k].bands {
+                svf64_flush(mut f)
+                svf64_tune(mut f, u.rate, middle * std.f64.exp2(octaves_up), q)
+                // Its gain is in `want`.
+                f.k = 1.0
+            }
         }
     }
 }
@@ -348,7 +354,7 @@ priv fn endless_keep(mut u: Endless, l: f32, r: f32) {
     let at = 2 * (u.time & (u.size - 1))
     u.rings[0][at] = if l.abs() < 1.0e-30 { 0.0 } else { l }
     u.rings[0][at + 1] = if r.abs() < 1.0e-30 { 0.0 } else { r }
-    if u.now_kind != 0 { return }
+    // Also for the filter and the phaser, so that pitches find a whole memory when they take over.
     for k in 0..2u64 {
         let (x, y) = (l.to_f64(), r.to_f64())
         for i in 8 * k..8 * k + 4 {
