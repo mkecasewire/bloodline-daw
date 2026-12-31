@@ -26,6 +26,16 @@ tracks selected, **R** on one of them arms them all and lets go of the rest. Cli
 record, nothing can be armed or let go. Groups and returns have no **R** button. If the device won't open, check the
 browser's microphone permission, close other apps using it and click **Try again**.
 
+## Talk to the band
+
+Choose the singer's headphones under [Second output…](app). Open [Talk to the band…](app), choose a separate microphone
+and hold **Hold to talk** or **Shift+F8**. The key also works after you close the window. A red light shows when the
+band can hear you, even in the large stage view. Your voice goes only to the second output. The music there drops by
+12 dB and returns to its old level when you let go, leave the window or reach five minutes.
+
+Recording turns Talk off unless you tick **Allow Talk during recording**. Even then you need a different microphone
+from the one armed for recording. Choose **Off** to stop using the key. These choices last until you reload the page.
+
 ## Check the microphone
 
 Arm the audio track you want to use and click **Check microphone** under the device name.
