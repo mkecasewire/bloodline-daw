@@ -73,7 +73,7 @@ export function desktopGuide(guide) {
       if (mac) item.innerHTML = 'Where this guide says <strong>Alt</strong>, press <strong>Option</strong>.'
       else item.remove()
     } else if (mac && text.startsWith('Logic is made for a Mac.')) item.remove()
-    else if (other && text.startsWith('Plugins. VST3 plugins run through')) {
+    else if (other && /^Plugins\. Plugins run through/.test(text)) {
       item.replaceChildren('Plugins. Bloodline includes the companion. ', text.slice(text.indexOf('VST2')))
     } else if (other && text.includes('On Windows, Space also plays')) {
       item.innerHTML = item.innerHTML.replace(/ On Windows, .*?the plugin\./, '')
@@ -87,7 +87,7 @@ export function desktopGuide(guide) {
     else if (text.startsWith('A web page only gets')) item.remove()
     else if (text.startsWith('Chrome and Edge remember the folder')) item.textContent = 'Choose a folder to make its sounds available in Bloodline.'
     else if (text.startsWith('Plugins need the Bloodline Companion')) item.textContent = 'Bloodline includes the companion. Check Preferences under Plugins.'
-    else if (/^VST3 plugins need the companion/.test(text)) item.textContent = 'Bloodline supports VST3 and CLAP plugins. VST2 plugins do not run.'
+    else if (/^Plugins need the companion/.test(text)) item.textContent = 'Bloodline supports VST3 and CLAP plugins. VST2 plugins do not run.'
     else if (text.startsWith('If the letters play and the MIDI')) item.textContent = 'Check that the keyboard is connected and MIDI access is allowed.'
   }
   // Preserve links, command buttons and formatting when a few words differ.
