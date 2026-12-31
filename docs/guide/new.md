@@ -12,6 +12,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   [Export song or tracks as WAV…](app) Read more in [Export](export.md).
 - **Run with film recorders, light desks and multitrack machines.** Send MIDI timecode or follow it, at 24, 25, 29.97 or 30 frames, with your own
   start time. [Preferences: Sync](app) Read more in [Play an instrument](playing.md).
+- **Start from the newest sounds.** Six more templates: **Film**, **Synth pop**, **Band session**, **Rainy lo-fi**, **Live techno** and
+  **Interview**. Listen to each before you choose. [New from template…](app) Read more in [Templates](templates.md).
 - **Listen on headphones while the room hears the mix.** Choose a [Second output…](app) for the click, and mark tracks and cells
   with **Listen first** to hear them before the audience does. Read more in [Launching loops](launcher.md).
 - **Repair a click by drawing the wave.** See single samples as dots, draw them anew with the **Pencil**, or select up to 20 ms and let
