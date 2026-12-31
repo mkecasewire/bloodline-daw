@@ -75,7 +75,7 @@ test "a second target key counts from the key of the song, not from the preview"
     other_key(mut r, .SetKey { tonic: 4 })
     assert r.m.song.song_key() is .Some(k) && k.tonic == 4 && r.m.other_key.semitones == 4
     r.redraw()
-    assert r.listed("Change key")
+    assert !r.controls("Change key").is_empty()
     other_key(mut r, .Apply)
     assert r.m.song.song_key() is .Some(k) && k.tonic == 4 && r.m.song.project().clips[0].pitch == 4.0
 }
@@ -101,10 +101,10 @@ test "every track can be reached, and recordings without a pitch stay until they
     other_key(mut r, .Open)
     other_key(mut r, .Step { by: 2 })
     r.redraw()
-    assert !r.m.other_key.tracks.contains(last) && !r.listed("Track 11")
+    assert !r.m.other_key.tracks.contains(last) && r.controls("Unpitched stay").is_empty()
     other_key(mut r, .Turn { later: true })
     r.redraw()
-    assert r.listed("Unpitched stay") && r.m.song.clip(id) is .Some(c) && c.pitch == 0.0
+    assert !r.controls("Unpitched stay").is_empty() && r.m.song.clip(id) is .Some(c) && c.pitch == 0.0
     other_key(mut r, .ToggleTrack { id: last })
     assert r.m.song.clip(id) is .Some(c) && c.pitch == 2.0
 }

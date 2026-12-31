@@ -67,12 +67,14 @@ bass and melody follow your line. Choose **New ones** for ideas with chords of t
 
 ## Change the key of the song
 
-Press **Ctrl+K** and choose **Change the key of the song…** to move the song key, chord track, notes, loops that follow the key, and pitched recordings together by semitones or to a target key.
+Press **Ctrl+K** and choose **Change the key of the song…** to move the key, chords, notes, layers and recordings of the song together, by semitones or to a target key.
 
-- Drums and key-switch tracks stay unchecked by default; tick or untick any track in the list.
-- Voices use tone-preserving stretching in the background so they avoid sounding like a chipmunk.
-- Notes that would fall outside the instrument range are named before you accept.
-- Press **Listen** to hear the new key from the present marker before choosing **Change key**. Everything commits as one **Undo** step.
+- Turn each track on or off in the list. Drums, frozen tracks and recordings without a pitch are off at first. Tracks that are off stay as they are.
+- **Unpitched stay** shows on a track with recordings that have no pitch, such as a drum loop. Press it to move them, too.
+- **Voice** keeps the tone of a voice, so that it doesn't sound like a chipmunk. The new audio is made in the background.
+- Key switches stay, and so do recordings on **Tape**. Notes that would leave the keyboard move by another octave. The panel names the tracks where this happens and those with notes that the instrument can't play.
+- Linked clips on tracks that are off no longer change together with those that move.
+- Press **Listen** to hear the new key from the start marker. The song itself, also as it is saved, only changes with **Change key**, in one step for **Undo**.
 
 ## Good to know
 
