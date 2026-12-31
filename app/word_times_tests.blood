@@ -1,0 +1,116 @@
+/// Tests for the times of single words, driven through the panel, the keys and the pointer. All words are made up.
+namespace app;
+
+// Two lines of four words with the panel open and the first line chosen.
+priv fn word_rig(beats: [f64]) -> Rig {
+    let r = Rig.new()
+    let texts = ["Paper boats sail home", "Copper sea by night"]
+    assert r.m.song.set_lyrics([session.LyricLine { text: texts[i].clone(), beat: if i < beats.len { .Some(beats[i]) } else { .None } } for i in 0..2u64])
+    r.word_ask(.Toggle)
+    assert r.m.words_open() && r.m.lyrics.chosen == .Some(0)
+    r
+}
+
+fn Rig.word_ask(mut r: Rig, msg: WordMsg) {
+    let _ = on(mut r.m, .Lyrics { msg: .Words { msg } }, ui.Cmds.new())
+    r.redraw()
+}
+
+// The beats of the words of a line.
+priv fn sung_at(m: Model, i: u64) -> Vec<f64> { [std.f64.round(((m.song.lyrics()[i].beat ?? 0.0) + w.after) * 100.0) / 100.0 for w in m.song.lyrics()[i].words] }
+
+test "eight taps of T give eight words their times, in one undo step" {
+    let r = word_rig([])
+    let before = r.m.song.save()
+    r.key(0, 116.0)
+    assert r.m.notice.starts_with("Play the song first") && r.m.song.save() == before
+    let heard: Vec<f64> = []
+    for k in 0..8u64 {
+        r.m.transport(1.0 + k.to_f64() * 0.5, true)
+        r.key(0, 116.0)
+        heard.push(r.m.playhead())
+    }
+    let got = sung_at(r.m, 0)
+    got.append_move(sung_at(r.m, 1))
+    assert got.len() == 8
+    for k in 0..8u64 { assert std.f64.abs(got[k] - heard[k]) < 0.1 && (k == 0 || got[k] > got[k - 1] + 0.8) }
+    assert [w.at for w in r.m.song.lyrics()[0].words] == [0, 6, 12, 17] && r.m.notice == "That was the last word."
+    assert r.m.song.undo() && r.m.song.save() == before
+}
+
+test "Back does a line again, and stopping begins a new undo step" {
+    let r = word_rig([])
+    for k in 0..5u64 { r.m.transport(3.0 + k.to_f64() * 0.5, true); r.key(0, 116.0) }
+    assert r.m.lyrics.chosen == .Some(1)
+    r.press_button("Back a line")
+    assert r.m.lyrics.chosen == .Some(1)
+    r.press_button("Back a line")
+    assert r.m.lyrics.chosen == .Some(0) && r.m.marker > 1.5 && r.m.marker < 2.5
+    r.m.transport(2.0, true)
+    r.key(0, 116.0)
+    assert r.m.song.lyrics()[0].words.len() == 1 && std.f64.abs((r.m.song.lyrics()[0].beat ?? 0.0) - 4.0) < 0.1
+    r.m.transport(2.0, false)
+    r.redraw()
+    r.m.transport(2.5, true)
+    r.key(0, 116.0)
+    assert r.m.song.undo() && r.m.song.lyrics()[0].words.len() == 1 && r.m.song.undo() && r.m.song.lyrics()[0].beat.is_none()
+}
+
+test "a dragged word stops at its neighbours" {
+    let r = word_rig([4.0, 12.0])
+    let words: Vec<session.WordTime> = [session.WordTime { at: 0, after: 0.0 }, session.WordTime { at: 6, after: 2.0 }, session.WordTime { at: 12, after: 4.0 }]
+    assert r.m.song.time_words(0, 4.0, words, 0) && r.m.song.time_words(1, 12.0, words, 0)
+    r.redraw()
+    let (x, y, w, h) = r.control("Words over the voice")
+    let (from, to) = r.m.words_span()
+    let spots = [(x + (beat - from) / (to - from) * w + 1.0, y + h / 2.0) for beat in [6.0f64, 7.0, 11.0, from, 8.0]]
+    r.drag(0, spots[0], spots[1])
+    assert std.f64.abs(sung_at(r.m, 0)[1] - 7.0) < 0.06
+    assert r.m.song.undo() && sung_at(r.m, 0) == [4.0, 6.0, 8.0]
+    r.redraw()
+    r.drag(0, spots[0], spots[2])
+    assert sung_at(r.m, 0) == [4.0, 8.0, 8.0] && r.m.song.undo()
+    r.redraw()
+    r.drag(0, spots[0], spots[3])
+    assert sung_at(r.m, 0) == [4.0, 4.0, 8.0] && r.m.song.undo()
+    r.redraw()
+    // The last word stays before the next line, whose first word takes its line along but stays behind this one.
+    r.drag(0, spots[4], (x + w - 1.0, y + 5.0))
+    assert sung_at(r.m, 0)[2] == 12.0 && r.m.song.undo()
+    r.press_button("Next line")
+    r.word_ask(.Pick { later: true })
+    r.word_ask(.Step { later: true })
+    assert sung_at(r.m, 1) == [12.02, 14.0, 16.0] && r.m.song.lyrics()[1].beat is .Some(b) && b > 12.0
+}
+
+test "times are guessed from the notes that begin on the voice, and named a guess" {
+    let r = word_rig([4.0, 12.0])
+    let track = r.m.song.add_track("Lead vocal") ?? 0
+    let bursts = [0.5f64, 1.3, 1.7, 2.9]
+    let data: Vec<f32> = [if bursts.any({ b => i.to_f64() / 8000.0 >= b && i.to_f64() / 8000.0 < b + 0.25 }) { 0.5f32 } else { 0.0f32 } for i in 0..32000u64]
+    let id = r.m.song.begin_sample("sung", 8000.0, 1, 32000) ?? 0
+    assert r.m.song.feed_sample(id, data, data) && r.m.song.add_clip(track, id, 4.0).is_some()
+    r.redraw()
+    r.press_button("Guess this line")
+    let got = sung_at(r.m, 0)
+    // The line stays where it was set. The others lie on the notes, 2 beats for a second.
+    for (k, beat) in [(0u64, 4.0f64), (1, 6.6), (2, 7.4), (3, 9.8)] { assert std.f64.abs(got[k] - beat) < 0.05 }
+    assert r.m.notice == "Only a guess, from the notes that begin on Lead vocal. Listen, and drag the words that are wrong." && r.m.song.lyrics()[1].words.is_empty()
+    r.press_button("Guess all lines")
+    assert r.m.notice.starts_with("Only a guess: no notes begin on Lead vocal") && sung_at(r.m, 0) == got && sung_at(r.m, 1).len() == 4
+}
+
+test "the large view shows both of two singers who overlap" {
+    let r = word_rig([4.0, 6.0])
+    r.key(0, 27.0)
+    assert !r.m.words_open() && r.m.lyrics.open
+    // Without the list, which has the words too.
+    r.key(0, 27.0)
+    let _ = on(mut r.m, .Lyrics { msg: .Large }, ui.Cmds.new())
+    r.m.marker = 7.0
+    r.redraw()
+    assert !painted_text(r).contains("Paper boats sail home")
+    assert r.m.song.time_words(0, 4.0, [session.WordTime { at: 0, after: 0.0 }, session.WordTime { at: 17, after: 5.0 }], 0)
+    r.redraw()
+    assert painted_text(r).contains("Paper boats") && painted_text(r).contains("Copper sea by night")
+}

@@ -1,3 +1,4 @@
+import { wording } from './desktop.js'
 import { createTuner, nearestString, tunings } from './tuner.js'
 
 const validReference = hz => Number.isFinite(hz) && hz >= 400 && hz <= 480
@@ -161,7 +162,7 @@ export function openTuner(context, settings) {
 }
 
 /** Start capture for one panel. Only the tuner owns this stream. Playback keeps its context. */
-export function listen(context, onReading, onError) {
+export function listen(context, onReading, onError, { singing = false, deviceId, onInput } = {}) {
   let closed = false
   let tracks = []
   let tuner
@@ -190,9 +191,10 @@ export function listen(context, onReading, onError) {
   async function open() {
     try {
       const devices = globalThis.navigator?.mediaDevices
-      if (!devices?.getUserMedia) return fail('Use HTTPS or localhost in a browser with microphone support.')
+      if (!devices?.getUserMedia) return fail(wording('Use HTTPS or localhost in a browser with microphone support.', 'Check microphone access in your privacy settings.'))
       const stream = await devices.getUserMedia({
-        audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+        audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false,
+          ...(deviceId && { deviceId: { exact: deviceId } }), ...(singing && { latency: { ideal: 0 } }) },
       })
       tracks = stream.getTracks()
       // A permission prompt can outlive the panel.
@@ -200,7 +202,8 @@ export function listen(context, onReading, onError) {
       if (!tracks.length || tracks.some(track => track.readyState === 'ended')) return disconnected()
       for (const track of tracks) track.addEventListener('ended', disconnected)
       const source = context.createMediaStreamSource(stream)
-      tuner = createTuner({ context, source, onReading })
+      onInput?.(tracks[0])
+      tuner = createTuner({ context, source, onReading, singing })
     } catch (error) {
       fail(error?.name === 'NotAllowedError' || error?.name === 'SecurityError'
         ? 'Allow microphone access in site and system settings, then reopen the tuner.'

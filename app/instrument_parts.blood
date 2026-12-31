@@ -43,7 +43,7 @@ fn Model.travel_now(m: Model, x: session.Device, index: u32) -> f64 {
 pub fn Model.step_setting(mut m: Model, id: u32, index: u32, steps: f64, fine: bool) {
     let .Some((p, stored)) = m.setting(id, index) else { return }
     let value = m.led(m.setting_control(id, index)) ?? stored
-    let to = if p.whole { p.slider().stepped(value, steps) } else { value_at(p, travel_of(p, value) + steps * if fine { 0.002 } else { 0.02 }) }
+    let to = if m.song.device(id) is .Some(x) && patch_step(x, index, value, steps) is .Some(next) { next } else if p.whole { p.slider().stepped(value, steps) } else { value_at(p, travel_of(p, value) + steps * if fine { 0.002 } else { 0.02 }) }
     let _ = write_setting(mut m, id, index, to)
 }
 
@@ -165,10 +165,14 @@ pub fn knob(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u32, name: 
 
 /// A setting as its name and its number, `NUMBERED_H` high, that turns as a knob does. It goes with a picture.
 pub fn readout(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u32, name: str, w: f64) {
+    readout_ink(mut v, m, x, index, name, w, m.name_ink(x, index))
+}
+
+/// A named numeric readout drawn in an explicit ink colour (for fixed-colour instrument faces).
+pub fn readout_ink(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u32, name: str, w: f64, ink: u32) {
     let .Some((p, _)) = m.setting(x.id, index) else { return }
     let idle = setting_idle(x, index)
     v.stack_at("readout", index.to_u64(), ui.Box { w: px(w), h: px(NUMBERED_H) }) { mut v =>
-        let ink = m.name_ink(x, index)
         write(mut v, name, 0.0, 0.0, w, 14.0, ink, ui.Font.aligned(11.0, 0, .Center))
         if !(m.edit is .Some(e) && typing_here(e, x.id, index)) {
             write(mut v, if idle { "Off" } else { said_value(m.prefs.notes, x, index, p, m.value_now(x, index)) }, 0.0, 15.0, w, 14.0, ink, ui.Font.aligned(11.0, ui.FACE_SEMIBOLD, .Center))
@@ -181,7 +185,8 @@ pub fn readout(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u32, nam
 
 // What a knob says of a value: the word for a choice that has one, else the number.
 priv fn said_value(names: NoteNames, x: session.Device, index: u32, p: catalog.Param, value: f64) -> str {
-    if x.kind == catalog.DRIP && p.min == -1.0 && value == 0.0 { "As the sound" }
+    if patch_text(names, x, index, value) is .Some(text) { text }
+    else if x.kind == catalog.DRIP && p.min == -1.0 && value == 0.0 { "As the sound" }
     else if is_chosen(p) { note_choice(names, x, index, value) ?? choice_text(names, x.kind, index, value) } else { setting_text(names, p, value) }
 }
 

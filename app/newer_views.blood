@@ -19,6 +19,10 @@ priv fn newer_sections(x: session.Device) -> Vec<(str, f64)> {
         catalog.CHIP => chip_sections(x.params)
         catalog.KICK => kick_sections()
         catalog.VECTOR => vector_sections()
+        catalog.EKEYS => electric_sections()
+        catalog.STRUMMED => strummed_sections()
+        catalog.PIANOFORTE => piano_sections()
+        catalog.PATCHWORK => patchwork_sections()
         _ => []
     }
 }
@@ -36,6 +40,10 @@ priv fn draw_newer(mut v: ui.View<Msg>, m: Model, d: Dock, stored: session.Devic
             catalog.CHIP => chip_section(mut v, m, x, newer_sections(x)[i].0, i)
             catalog.KICK => kick_section(mut v, m, x, i)
             catalog.VECTOR => vector_section(mut v, m, x, i)
+            catalog.EKEYS => electric_section(mut v, m, x, i)
+            catalog.STRUMMED => strummed_section(mut v, m, x, i)
+            catalog.PIANOFORTE => piano_section(mut v, m, x, i)
+            catalog.PATCHWORK => patchwork_section(mut v, m, d, x, i)
             _ => ()
         }
     }
@@ -336,6 +344,12 @@ priv fn bent_split(p: f64, split: f64) -> f64 { if p < split { 0.5 * p / split }
 /// The height of a bent sine at a place in its cycle, as `phase_wave` in `synth/phase_bend.blood` makes it. High notes lose their
 /// upper tones there, which the picture leaves in.
 priv fn bent_wave(shape: u32, bend: f64, p: f64) -> f64 {
+    let (phase, window) = bent_phase(shape, bend, p)
+    -std.f64.cos(std.f64.TAU * phase) * window
+}
+
+// The window also draws the phase before the cosine is applied.
+priv fn bent_phase(shape: u32, bend: f64, p: f64) -> (f64, f64) {
     let phase = p
     let window = 1.0f64
     match shape {
@@ -352,7 +366,7 @@ priv fn bent_wave(shape: u32, bend: f64, p: f64) -> f64 {
             window += bend * (1.5 * slope * std.f64.min(1.0, 24.0 * std.f64.min(p, 1.0 - p)) - 1.0)
         }
     }
-    -std.f64.cos(std.f64.TAU * phase) * window
+    (phase, window)
 }
 
 // Two cycles of one line (0 is A, 1 is B) at the full height of its bend shape, `ratio` times as fast as A.
@@ -686,11 +700,13 @@ priv fn chip_own_list(mut v: ui.View<Msg>, m: Model, x: session.Device, i: u64) 
 
 /// Where the settings of such a row are, from -1 at the foot to 1 at the top.
 pub fn Model.columns_drawn(m: Model, id: u32, first: u32, count: u32) -> Vec<f64> {
+    if m.song.device(id) is .Some(x) && x.kind == catalog.ADDITIVE { return m.harmonics_columns(x.params, count) }
     [if m.setting(id, first + i) is .Some((p, value)) { 2.0 * (value - p.min) / (p.max - p.min) - 1.0 } else { 0.0 } for i in 0..count]
 }
 
 /// Gives them the places that were drawn.
 pub fn Model.draw_columns(mut m: Model, id: u32, first: u32, places: [f64]) {
+    if m.song.device(id) is .Some(x) && x.kind == catalog.ADDITIVE { m.draw_harmonics(id, places); return }
     let old = m.columns_drawn(id, first, places.len().to_u32())
     for i in 0..places.len() {
         if places[i] == old[i] { continue }

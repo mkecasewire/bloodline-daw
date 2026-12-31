@@ -38,7 +38,7 @@ async function computer(t, kept = {}, lists = {}) {
 
 const mine = {
   shortcuts: 'Split clips\tCtrl+Shift+Y\n!set live\n!playing',
-  theme: 'dark', ownTheme: 'bloodline-theme-1:dark:101418:-5:ff8800:334455:60', trackColours: 'apart', size: 120, motion: 'less', language: 6, notes: 3,
+  theme: 'dark', ownTheme: 'bloodline-theme-1:dark:101418:-5:ff8800:334455:60', trackColours: 'apart', size: 120, motion: 'less', language: 6, notes: 3, trackHues: 12345678901,
   notesHeight: 333, instrumentHeight: 222, carryLanes: false, explain: false, panelKeys: false, ruler: 1,
   sounds: JSON.stringify({ stars: [5, 1e15 + 7], used: [3, 1e15 + 7] }),
   pluginTags: { entries: [{ id: 'ABC', tags: 'warm', star: true, hidden: false }], recent: ['ABC'] },
@@ -112,12 +112,29 @@ test('settings are saved, emptied and brought in the same', async (t) => {
   assert.deepEqual(openSettings(() => fresh.storage).get('clicks'), mine.clicks)
 })
 
+test('the track colours chosen before the kinds had colours are kept, here and from an older file', async (t) => {
+  const old = await computer(t, { trackColours: 'apart' })
+  const { parts, left } = await readSettings(await save(old))
+  old.settings.set('trackHues', old.x.app_track_hues(old.handle, 12345678901))
+  assert.deepEqual([old.appearance.trackColours(), old.all().trackColours, old.all().trackHues], [1, 'apart', 12345678901])
+  const fresh = await computer(t, { trackHues: 12345678901 })
+  assert.deepEqual([left, bringSettings(parts, fresh.host)], [[], []])
+  assert.deepEqual([fresh.appearance.trackColours(), fresh.settings.get('trackHues')], [1, 12345678901])
+})
+
 test('no key of the companion, song, device or port is in the file', async (t) => {
   const text = await (await save(await computer(t, { ...mine, ...secrets }, lists))).text()
   for (const word of ['key-of-the-companion', 'speakers', '77001', 'view-of-a-song', 'note-of-a-show', 'port-', 'stand-in-x', 'microphone', 'companionKey', 'folder']) {
     assert.ok(!text.includes(word), word)
   }
   assert.ok(text.includes(LAUNCHPAD))
+})
+
+test('chains of commands go along with the keys and are counted apart', async (t) => {
+  const shortcuts = 'Split clips\tCtrl+Shift+Y\n!chains\n!chain\tTidy\tQuantise\tSplit clips'
+  const found = await readSettings(await save(await computer(t, { ...mine, shortcuts }, lists)))
+  const rows = Object.fromEntries(compare(found.parts, (await computer(t, {}, {})).all()).map((row) => [row.id, row]))
+  assert.equal(rows.keys.comes, '1 command with other keys, 1 chain')
 })
 
 test('a part that is not ticked stays, and what would be replaced is named', async (t) => {

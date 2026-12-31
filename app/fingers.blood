@@ -56,7 +56,7 @@ pub struct Fingers {
 pub enum FingerKey { Edit, Shift, Ctrl, Alt, Files }
 
 /// Whether there is only room for the view for listening.
-pub fn Model.reduced(m: Model) -> bool { m.w > 0.0 && m.w < REDUCED_W }
+pub fn Model.reduced(m: Model) -> bool { !m.face.front && m.w > 0.0 && m.w < REDUCED_W }
 
 fn Model.folds_files(m: Model) -> bool { m.w < WIDE_W && !m.launch.open && !m.fingers.files }
 

@@ -1,0 +1,82 @@
+namespace multisample
+
+test "decent effects preserve order, enabled state, silent mix, and musical_time delay" {
+    let xml = """
+<DecentSampler>
+  <groups><group><sample path="tone.wav" rootNote="60"/></group></groups>
+  <effects>
+    <effect type="lowpass" frequency="1800" resonance="1.5"/>
+    <effect type="chorus" modRate="0.8" modDepth="0.4" mix="0.35" enabled="false"/>
+    <effect type="delay" delayTimeFormat="musical_time" delayTime="12" feedback="0.45" wetLevel="0.25"/>
+    <effect type="reverb" roomSize="0.8" damping="0.4" wetLevel="0"/>
+  </effects>
+</DecentSampler>
+"""
+    let .Ok(d) = read_decent("Keys", xml) else { assert false; return }
+    assert d.decent.effects.len() == 4
+    assert d.decent.effects[0].enabled && d.decent.effects[0].kind is .LowPass { hz, .. } && (hz - 1800.0).abs() < 0.01
+    assert !d.decent.effects[1].enabled && d.decent.effects[1].kind is .Chorus { mix, .. } && (mix - 0.35).abs() < 0.001
+    assert d.decent.effects[2].kind is .Delay { beats: .Some(b), feedback, .. } && (b - 0.75).abs() < 0.001 && (feedback - 0.45).abs() < 0.001
+    assert d.decent.effects[3].kind is .Reverb { wet, .. } && wet == 0.0
+    assert d.left_out.is_empty()
+}
+
+test "decent group filters apply to zones while non-filter group, convolution, and unknown effects are named" {
+    let xml = """
+<DecentSampler>
+  <groups>
+    <group>
+      <sample path="a.wav" rootNote="60"/>
+      <effects>
+        <effect type="lowpass" frequency="950" resonance="1.2"/>
+        <effect type="chorus" mix="0.5"/>
+      </effects>
+    </group>
+    <group>
+      <sample path="b.wav" rootNote="64"/>
+    </group>
+  </groups>
+  <effects>
+    <effect type="convolution" mix="0.2" irFile="hall.wav"/>
+    <effect type="convolution"/>
+    <effect type="mystery_box"/>
+  </effects>
+</DecentSampler>
+"""
+    let .Ok(d) = read_decent("Keys", xml) else { assert false; return }
+    assert d.instrument.zones.len() == 2
+    assert d.instrument.zones[0].filter is .Some(f) && (f.cutoff - 950.0).abs() < 0.01
+    assert d.instrument.zones[1].filter.is_none()
+    assert d.decent.effects == [DecentEffect { kind: .Room { path: "Keys/hall.wav", recording: 2, wet: 0.2, dry: 0.8 } }] && d.instrument.recordings[2].name == "hall.wav"
+    let names = [item.name.clone() for item in d.left_out]
+    assert names.any({ n => n == "group chorus" })
+    assert names.any({ n => n == "convolution" })
+    assert names.any({ n => n == "mystery_box" })
+}
+
+test "decent Tone knob preserves explicit group filter and reports the combination" {
+    let xml = """
+<DecentSampler>
+  <ui>
+    <tab name="main">
+      <labeled-knob label="Tone" value="1200"/>
+    </tab>
+  </ui>
+  <groups>
+    <group>
+      <sample path="a.wav" rootNote="60"/>
+      <effects><effect type="highpass" frequency="420" resonance="0.9"/></effects>
+    </group>
+    <group>
+      <sample path="b.wav" rootNote="64"/>
+    </group>
+  </groups>
+</DecentSampler>
+"""
+    let .Ok(d) = read_decent("Keys", xml) else { assert false; return }
+    assert d.instrument.zones.len() == 2
+    assert d.instrument.zones[0].filter is .Some(f) && (f.cutoff - 420.0).abs() < 0.01 && d.instrument.zones[0].routes.is_empty()
+    assert d.instrument.zones[1].filter is .Some(f2) && f2.cutoff == 20.0 && d.instrument.zones[1].routes.len() == 1
+    assert d.instrument.choices.sliders.len() == 1
+    assert [item.name.clone() for item in d.left_out].any({ n => n == "tone with group filter" })
+}

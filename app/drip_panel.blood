@@ -9,6 +9,8 @@ priv const DRIP_CHORUS_W: f64 = 355.0
 // A line with a drum, and the name of its key.
 priv const DRIP_DRUM_H: f64 = 14.0
 priv const DRIP_KEY_W: f64 = 26.0
+// The room of the drums in the window.
+priv const DRIP_KIT_H: f64 = 336.0
 
 /// What the list of the sounds shows. It is part of the view: neither saved nor undone.
 pub struct DripView {
@@ -18,6 +20,8 @@ pub struct DripView {
     field: ui.TextField = ui.TextField {}
     // The first column on the screen, for as long as this sound plays. Otherwise the list turns to the sound by itself.
     scroll: Option<(u64, u64)> = .None
+    // The look of its window, 0 to 2. The page keeps it.
+    look: u32 = 1
 }
 
 /// What the panel asks for. A `place` is one in `catalog.DRIP_SOUNDS`, and `home` the list on the screen.
@@ -34,6 +38,8 @@ pub enum DripMsg {
     Step { from: u64, by: i64, home: ui.Id }
     /// Makes the sound that plays a favourite, or no longer.
     Star
+    /// Puts another look on its window.
+    Look { look: u32 }
 }
 
 // The place of the sound that is heard: on its lane, or as it was chosen.
@@ -63,7 +69,7 @@ fn Model.drip_found(m: Model) -> Vec<u64> {
 }
 
 // How many sounds stand below each other.
-priv fn drip_rows(m: Model) -> u64 { std.num.max(1, std.f64.floor((m.section_h() - 2.0 * CHOICE_H - 10.0) / ITEM_H).to_u64()) }
+priv fn drip_rows(m: Model) -> u64 { if m.face.front { DRIP_FACE_ROWS } else { std.num.max(1, std.f64.floor((m.section_h() - 2.0 * CHOICE_H - 10.0) / ITEM_H).to_u64()) } }
 
 // The first column on the screen.
 priv fn Model.drip_first(m: Model, found: [u64], now: u64) -> u64 {
@@ -94,6 +100,7 @@ pub fn Model.on_drip(mut m: Model, move msg: DripMsg, mut cmds: ui.Cmds<Msg>) {
             if m.pick_drip(x, now, to) { cmds.focus(drip_sound_id(home, to)) }
         }
         .Star => m.toggle_sound_star(drip_of(now))
+        .Look { look } => m.drip.look = look
         other => {
             match move other {
                 .Group { group } => m.drip.group = group
@@ -128,9 +135,10 @@ priv fn Model.pick_drip(mut m: Model, x: session.Device, now: u64, to: u64) -> b
 /// The wheel over the sounds scrolls them by columns.
 fn Model.wheel_drip(mut m: Model, x: f64, y: f64, by: f64, mods: u32) -> bool {
     let .Some(dev) = m.open_drip() else { return false }
-    let top = m.dock_top() + 1.0 + TABS_H + TITLE_H + 2.0 * CHOICE_H
-    let shown = m.dock is .Some(d) && d.page == 0
-    if !shown || mods & 9 != 0 || m.drag.is_some() || x < FILES_W + 12.0 || x >= FILES_W + 12.0 + DRIP_LIST_W || y < top || y >= m.dock_top() + m.editor_h() { return false }
+    let front = m.face.front
+    let (left, top) = if front { (DRIP_LIST_AT.0, DRIP_LIST_AT.1 + 2.0 * CHOICE_H) } else { (FILES_W + 12.0, m.dock_top() + 1.0 + TABS_H + TITLE_H + 2.0 * CHOICE_H) }
+    let shown = m.dock is .Some(d) && (d.page == 0) != front
+    if !shown || mods & 9 != 0 || m.drag.is_some() || x < left || x >= left + DRIP_LIST_W || y < top || y >= if front { m.h } else { m.dock_top() + m.editor_h() } { return false }
     let now = m.drip_heard(dev)
     let found = m.drip_found()
     let to = scrolled(m.drip_first(found, now), m.wheel_rows(by, WHEEL_STEP))
@@ -206,7 +214,9 @@ priv fn drip_sounds(mut v: ui.View<Msg>, m: Model, x: session.Device) {
             v.stack("search", ui.Box { w: .Fill, h: px(CHOICE_H) }) { mut v =>
                 let style = v.style(ui.Style { bg: .Some(rgb(FIELD)), border_w: 1.0, border: .Some(rgb(BUTTON_EDGE)), corners: .Sharp, color: .Some(rgb(TEXT)), pad: ui.Insets.xy(6.0, 0.0) })
                 v.text_field("text", "Search the sounds of Drip Synth", m.drip.field, ui.FieldSpec { h: px(CHOICE_H), style, font: .Some(ui.Font.sized(11.0, 0)) }, |move change| Msg.Drip { msg: .Typed { change } })
-                v.on_key(.Enter, ui.Mods {}, Msg.Drip { msg: .Enter { home } })
+                // Tells the page that Down belongs to the app here. In other fields outside a menu it keeps the arrows.
+                v.describe(ui.SELECTABLE, m.drip.field.value)
+                for press in [ui.KeyIn.Enter, .Down] { v.on_key(press, ui.Mods {}, Msg.Drip { msg: .Enter { home } }) }
                 // Without a word, Escape is that of the app.
                 if !m.drip.field.value.is_empty() { v.on_key(.Escape, ui.Mods {}, Msg.Drip { msg: .Clear }) }
                 v.on_input(|move e| { heed(m, e, .SoundSearch) })
@@ -279,7 +289,7 @@ priv fn drip_filter(mut v: ui.View<Msg>, m: Model, key: str, what: str, names: [
 
 // How many drums stand below each other, how wide each column is for the longest name in it, and all of them.
 priv fn drip_drums(m: Model) -> (u64, Vec<f64>, f64) {
-    let rows = std.f64.floor(m.section_room() / DRIP_DRUM_H).to_u64()
+    let rows = std.f64.floor(if m.face.front { DRIP_KIT_H } else { m.section_room() } / DRIP_DRUM_H).to_u64()
     let widths: Vec<f64> = []
     for i in 0..catalog.DRIP_DRUMS.len() {
         if i % rows == 0 { widths.push(0.0) }

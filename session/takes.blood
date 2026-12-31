@@ -37,9 +37,14 @@ priv fn reach(c: Clip, length: f64) -> f64 {
 // Whether the clip's window fits into its source in every take.
 priv fn takes_fit(c: Clip, length: f64) -> bool {
     let .Some(x) = c.takes else { return true }
+    takes_hold(x, c.offset, c.dur, length, reach(c, length))
+}
+
+// Whether a window fits into every one of these takes. The last of them ends at `end`.
+priv fn takes_hold(x: Takes, offset: f64, dur: f64, length: f64, end: f64) -> bool {
     x.count >= 2 && x.count <= MAX_TAKES && x.take < x.count && within(x.pass, MIN_CLIP_S, length)
         && (x.first is .None || x.first is .Some(first) && within(first, 0.0, length))
-        && c.offset - before_take(c) >= -SLACK_S && c.offset + c.dur + after_take(c) <= reach(c, length) + SLACK_S
+        && offset - x.take.to_f64() * x.pass >= -SLACK_S && offset + dur + (x.count - 1 - x.take).to_f64() * x.pass <= end + SLACK_S
 }
 
 // Whether the clip's window lies in the part it can show. One with takes has no such part.

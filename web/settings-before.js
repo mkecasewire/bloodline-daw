@@ -34,7 +34,7 @@ export function openBeforeStore() {
         const tx = db.transaction('copies', mode, { durability: mode === 'readwrite' ? 'strict' : 'default' })
         const request = work(tx.objectStore('copies'))
         tx.oncomplete = () => resolve(request.result)
-        tx.onabort = () => reject(tx.error ?? Error('the browser stopped it'))
+        tx.onabort = () => reject(tx.error ?? Error('the operation stopped'))
       })
     } finally {
       db.close()
@@ -123,6 +123,9 @@ const listNow = (storage, id) => {
   return Array.isArray(list) ? list.filter((row) => row && typeof row.name === 'string') : []
 }
 
+/** The kept keys as the app takes them. Without a word about chains they were those of the app, and those must come back too. */
+const keysBefore = (text) => (text.split('\n').includes('!chains') ? text : `${text}\n!chains first`)
+
 /** Puts back what a copy has. Returns `{ problems, stored }`; without `stored` it can be tried again. */
 function putBack(copy, host) {
   const { settings, storage, controls } = host
@@ -130,7 +133,7 @@ function putBack(copy, host) {
   const choices = copy.parts.filter(({ id }) => !LISTS[id]).map(({ id, values }) => {
     const all = Object.keys(PARTS.find((part) => part.id === id).values).filter((key) => !copy.odd.has(key))
       .map((key) => [key, values[key] ?? UNSET[key]]).filter(([key, value]) => key === 'controllers' || value !== undefined)
-    return { id, values: Object.fromEntries(all.map(([key, value]) => [key, key === 'sounds' ? JSON.parse(value) : value])) }
+    return { id, values: Object.fromEntries(all.map(([key, value]) => [key, key === 'sounds' ? JSON.parse(value) : key === 'shortcuts' ? keysBefore(value) : value])) }
   })
   const problems = bringSettings(choices, { ...host, controls: { bring: controls.restore } })
   for (const { id, values } of copy.parts) {
@@ -257,7 +260,7 @@ export function createWayBack({ host, templates, sounds, changed, store = openBe
       const last = await newest()
       if (last?.id !== id) {
         await tell()
-        throw Error('Nothing was changed: the kept settings are not the same any more. You may have gone back in another tab.')
+        throw Error('Nothing was changed: the kept settings are not the same any more. You may have gone back in another window.')
       }
       const { go } = await added(last.copy)
       const { problems, stored } = putBack(last.copy, host())

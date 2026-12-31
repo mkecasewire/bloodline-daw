@@ -4,8 +4,14 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { mainParts } from '../tools/main_parts.mjs'
+import { openStore } from './store.js'
+import { indexSong } from './song-search.js'
 import { addsLittle, isDue, readBackup, readSong, writeBackup } from './backup.js'
 import { pluginCopies } from './plugin-sounds.js'
+import downloads from '../desktop/downloads.cjs'
+import { alreadyHere, broughtSummary, downloaded, groups, readBackups } from './move-songs.js'
+import { writeSettings } from './settings-file.js'
 
 const encode = (value) => new TextEncoder().encode(JSON.stringify(value))
 
@@ -61,6 +67,17 @@ test('all songs come back equal, with own sounds and only the settings that belo
     const { json, samples } = await readSong(song)
     assert.deepEqual({ json, samples }, { json: whole.get(i + 1).json, samples: whole.get(i + 1).samples })
   }
+})
+
+test('a backup with folders goes out and in, and one without them opens', async () => {
+  const { rows, read } = makeSongs(80)
+  const { files, open } = shelf()
+  for (const [i, row] of rows.entries()) Object.assign(row, i % 4 && { folder: `Film ${i % 4}` }, i % 3 && { state: i % 3 })
+  await writeBackup({ songs: rows, read, sounds: null, settings, open })
+  await writeBackup({ songs: rows.map(({ folder, state, ...row }) => row), read, sounds: null, settings, open })
+  const [now, before] = await Promise.all(files.map(readBackup))
+  assert.deepEqual(now.songs.map((x) => [x.name, x.folder, x.state]), rows.map((x) => [x.name, x.folder, x.state]))
+  assert.deepEqual([before.complete, before.songs.length, before.songs.some((x) => 'folder' in x || 'state' in x)], [true, 80, false])
 })
 
 test('tar can take a backup apart without this app', async (t) => {
@@ -315,4 +332,135 @@ test('a copy asks with an estimate before it packs any plugin sound', async () =
   // A knob in a plugin window was turned while the question was open.
   assert.deepEqual((await copy(true, [{ ...sounds[0], key: 'f'.repeat(64) }, sounds[1]])).map(({ key }) => key[0]), ['1'])
   assert.match(steps.at(-1), /2 of 3 plugin tracks changed meanwhile/)
+})
+
+test('move a multipart browser backup from Downloads twice and name missing files', async (t) => {
+  const { rows, read, whole } = makeSongs(3)
+  const { files, open } = shelf(1)
+  const personalFile = await writeSettings({ templates: [], values: {
+    shortcuts: 'play',
+    keyNames: [{ name: 'Keys', text: 'Kick' }],
+    grooves: [{ name: 'Swing', beats: 4, steps: 4, hits: [{ beat: 0, strength: 1 }] }],
+  } })
+  await writeBackup({ songs: rows, read, settings, personalFile, open })
+  const folder = mkdtempSync(join(tmpdir(), 'downloads-'))
+  t.after(() => rmSync(folder, { recursive: true }))
+  writeFileSync(join(folder, 'private.txt'), 'unrelated')
+  mkdtempSync(join(folder, 'subfolder'))
+  for (const [i, file] of files.entries()) {
+    const name = 'Test' + (i ? ' part ' + (i + 1) : '') + '.bloodbackup'
+    writeFileSync(join(folder, name), new Uint8Array(await file.arrayBuffer()))
+  }
+  const handlers = {}
+  downloads((key, work) => { handlers[key] = work }, folder)
+  const sets = groups(await handlers.backups())
+  assert.equal(sets.length, 1)
+  assert.equal(sets[0].length, 3)
+  await assert.rejects(handlers.backupPiece('private.txt', 0), /Unknown backup/)
+  const chosen = await downloaded({ ask: (key, ...args) => handlers[key](...args) }, sets[0])
+  const found = await readBackups([...chosen, ...chosen])
+  assert.equal(found.note, '')
+  assert.equal(found.songs.length, 3)
+  assert.deepEqual(found.settings.parts.map(p => p.id), ['keys', 'grooves', 'keyNames'])
+  const here = []
+  for (let pass = 0; pass < 2; pass++) {
+    const selected = found.songs.filter(song => !alreadyHere(here, song))
+    for (const song of selected) {
+      const expected = whole.get(rows.find(row => row.name === song.name).id)
+      const { json, samples } = await readSong(song)
+      assert.deepEqual(json, expected.json)
+      assert.deepEqual(samples, expected.samples)
+      here.push(song)
+    }
+  }
+  assert.equal(here.length, 3)
+  for (const n of [2, 3]) {
+    const missing = 'Test part ' + n + '.bloodbackup'
+    assert.ok((await readBackups(chosen.filter(file => file.name !== missing))).note.includes(missing))
+  }
+})
+
+test('an empty Untitled does not hide a real Untitled, same backup twice doubles nothing, including identical rows', () => {
+  const emptyHere = [{ id: 1, name: 'Untitled', seconds: 0, changed: 5000 }]
+  const realUntitled = { name: 'Untitled', seconds: 42, changed: 1000 }
+  const secondUntitled = { name: 'Untitled', seconds: 80, changed: 2000 }
+  const { seconds } = indexSong({
+    project: { bpm: 120, tracks: [{ id: 1, name: 'Keys' }], clips: [], cells: [{ track: 1, clip: { name: 'Verse', dur: 4 } }] },
+    samples: [],
+  })
+  assert.equal(seconds, 0)
+  const launcherOnly = { name: 'Untitled', seconds, changed: 8000 }
+
+  // A new app with one empty "Untitled" still ticks both real "Untitled" songs.
+  assert.equal(alreadyHere(emptyHere, realUntitled), undefined)
+  assert.equal(alreadyHere(emptyHere, secondUntitled), undefined)
+  // A launcher-only song also starts checked. A matching copy still counts.
+  assert.equal(alreadyHere(emptyHere, launcherOnly), undefined)
+  assert.equal(alreadyHere(emptyHere, { name: 'Untitled', seconds: 0, changed: 5000 })?.id, 1)
+
+  // After bringing them once, bringing the same backup again matches each one and doubles nothing.
+  const afterFirst = [...emptyHere, { id: 2, ...realUntitled }, { id: 3, ...secondUntitled }, { id: 4, ...launcherOnly }]
+  assert.equal(alreadyHere(afterFirst, launcherOnly)?.id, 4)
+  assert.equal(alreadyHere(afterFirst, realUntitled)?.id, 2)
+  assert.equal(alreadyHere(afterFirst, secondUntitled)?.id, 3)
+
+  // A song with the same name but a different length or date is not treated as already here.
+  assert.equal(alreadyHere(afterFirst, { name: 'Untitled', seconds: 45, changed: 1000 }), undefined)
+  assert.equal(alreadyHere(afterFirst, { name: 'Untitled', seconds: 42, changed: 9999 }), undefined)
+
+  const local = [{ id: 2, ...realUntitled }]
+  const backup = [realUntitled, { ...realUntitled }, { ...realUntitled, changed: 1500 }, { ...realUntitled, seconds: 42.005 }]
+  const selected = () => {
+    const matched = new Set()
+    return backup.filter(song => !alreadyHere(local, song, matched))
+  }
+  assert.deepEqual(selected(), backup.slice(1))
+  local.push(...selected().map((song, i) => ({ id: i + 3, ...song })))
+  assert.deepEqual(selected(), [])
+})
+
+test('the restore summary names unchecked songs and those never reached after an error', () => {
+  const all = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'].map(name => ({ name }))
+  const five = all.slice(0, 5)
+  const untitled = { name: 'Untitled' }
+  assert.equal(
+    broughtSummary([...five, untitled], new Set(five)),
+    'Brought back 5 of 6 songs. Not brought: “Untitled”. Find them under Songs… in the project menu.',
+  )
+  assert.equal(
+    broughtSummary(all, new Set([all[7]])),
+    'Brought back 1 of 8 songs. Not brought: “A”, “B”, “C”, “D”, “E” and 2 more. Find them under Songs… in the project menu.',
+  )
+  assert.equal(broughtSummary(all.slice(0, 3), new Set()), 'Brought back 0 of 3 songs. Not brought: “A”, “B”, “C”.')
+  assert.equal(broughtSummary([], new Set()), 'Done.')
+})
+
+test('restore stops before counting or replacing a song that only opened in memory', async () => {
+  const store = await openStore(() => {}) // No IndexedDB in this process.
+  const { rows, read } = makeSongs(2)
+  const first = await read(1)
+  assert.equal(await store.openProject(first.json, first.samples), true)
+  assert.equal(store.writable(), false)
+  const choice = { songs: rows.map(song => ({ song, replace: 7 })), all: rows, templates: [] }
+  let attempts = 0, deleted = 0
+  const { bringBack } = mainParts(['bringBack'], {
+    store, broughtSummary, switchSong: enter => enter(),
+    readSong: song => read(song.id), checkProject: (_, data) => data,
+    bringVersions: async () => '',
+  })
+  store.deleteSong = async () => { deleted++; return true }
+  const restore = () => bringBack(choice, () => attempts++, new AbortController().signal)
+  const check = ({ text }) => {
+    assert.match(text, /Brought back 0 of 2 songs. Not brought: “Song 1”, “Grüße — 日本 “2””\./)
+    assert.match(text, /Keep the backup/)
+    assert.doesNotMatch(text, /Find them/)
+    assert.equal(deleted, 0)
+  }
+  check(await restore())
+  assert.equal(attempts, 0)
+
+  // Even if the window reports it can write, an absent song row must stop the batch.
+  store.writable = () => true
+  check(await restore())
+  assert.equal(attempts, 1)
 })

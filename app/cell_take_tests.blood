@@ -69,7 +69,7 @@ test "notes are added to a cell in each round, heard before they are stored, and
     // Beat 3 of the third round: 2 beats to its first end, two rounds, and 3 more.
     play_key(mut r, beat * 13.0, beat * 13.5, 50)
     assert r.m.song.project() == stored
-    let .Some((clip, xs)) = r.m.added_notes() else { assert false; return }
+    let (clip, xs) = r.m.added_notes()[0].clone()
     assert clip == id && xs.len() == 2 && (xs[1].start - 3.0).abs() < 0.0001 && (xs[1].length - 0.5).abs() < 0.0001
     r.m.record_cell(0)
     assert cell_asks(mut r) == [0.0, 1.0] && r.m.cell_done()
@@ -93,7 +93,7 @@ test "the round button ends adding notes also when one was played before a note 
     r.m.record_cell(0)
     assert r.m.cell_began(false)
     play_key(mut r, 0.2, 0.4, 50)
-    assert r.m.added_notes() is .Some((clip, xs)) && clip == id && xs.len() == 2
+    assert r.m.added_notes().len() == 1 && r.m.added_notes()[0].0 == id && r.m.added_notes()[0].1.len() == 2
     let now = r.m.song.revision()
     r.redraw()
     assert r.m.song.revision() == now
@@ -231,3 +231,23 @@ test "Escape in the grid closes the keys, but first takes back a recording that 
     r.key(0, 27.0)
     assert cell_asks(mut r) == [0.0, 2.0] && r.m.live_play.on
 }
+
+test "undo during a mixed take discards both hands and leaves the empty cell empty" {
+    let r = armed_grid()
+    let one = track_id(r, 0)
+    let two = r.m.song.add_track("Two") ?? 0
+    assert r.m.song.set_instrument(two, catalog.SYNTH).is_some()
+    let row = row_id(r, 0)
+    let existing = r.m.song.set_cell_notes(row, one, "One", 4.0, [notes.Note { start: 0.0, length: 1.0, pitch: 60 }]) ?? 0
+    r.m.rec.more.push(two)
+    r.m.record_cell(0)
+    assert r.m.cell_began(false)
+    assert r.m.cell_note(0.0, 64, 0.8, true, false, one)
+    assert r.m.cell_note(0.0, 67, 0.8, true, false, two)
+    assert r.m.undo_cell_take()
+    assert r.m.cell_loop([], 2.0).is_empty()
+    assert r.m.cell_done()
+    assert r.m.song.clip_notes(existing) is .Some(xs) && xs.len() == 1 && xs[0].pitch == 60
+    assert r.m.song.cell(row, two).is_none()
+}
+

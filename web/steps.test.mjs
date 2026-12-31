@@ -74,4 +74,10 @@ test('a style that comes back after the time signature changed does not get in w
   worker.onmessage({ data: { samples: new Float32Array(1), grid: wanted.grid, steps: wanted.steps } })
   const last = asked.at(-1)
   assert.deepEqual([last.steps, last.grid.length, last.style], [14, 8 * 14, 0])
+  // It says so, also after the answers that were on their way, until something changes.
+  for (const data of [{ styles: [['1', '7/8', 'Seven']] }, {}, {}]) worker.onmessage({ data })
+  assert.match(part('[data-status]').textContent, /time signature changed, so the style was not filled in/)
+  part('[data-clear]').onclick()
+  worker.onmessage({ data: {} })
+  assert.equal(part('[data-status]').textContent, '')
 })
