@@ -81,5 +81,6 @@ else {
     require('./downloads.cjs')(answer, app.getPath('downloads'))
     answer('copies', require('./copies.cjs').createCopies({ app, dialog, shell }))
     open()
+    require('./updates.cjs').updates(answer, app, window, ipcMain)
   })
 }

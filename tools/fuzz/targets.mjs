@@ -1036,6 +1036,7 @@ const CALLS = {
     app_settings_keys: ['h', 'text', 'out8'],
     app_settings_sounds: ['h'],
     app_settings_kept: ['h', 'channel'],
+    app_desktop_updates: ['h', 'text', 'channel'],
     app_live_keys: ['h', 'channel', 'time'],
     app_live_note: ['h', 'id', 'channel'],
     app_panel_keys: ['h', 'channel'],
