@@ -1,5 +1,5 @@
 set(system_sources main.cpp platform.cpp plugin_window.cpp files.cpp)
-set(system_kit public.sdk/source/vst/hosting/module_win32.cpp public.sdk/source/common/threadchecker_win32.cpp)
+set(system_kit public.sdk/source/vst/hosting/module_win32.cpp)
 set(system_definitions UNICODE _UNICODE NOMINMAX _WIN32_WINNT=0x0A00)
 set(system_libraries ole32 oleaut32 uuid shell32)
 set(program_kind WIN32)

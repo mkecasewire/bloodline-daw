@@ -304,3 +304,14 @@ test "notes that were cut off come back where they were played" {
     assert !r.m.rescue_notes(id, 2.0, 1.0, false, []) && !r.m.taking()
     assert !app_rescue_notes(0, id, 0.0, 1.0, false, [])
 }
+
+test "the count-in says how many beats are left, also in bars that end within a beat" {
+    for (beats, value, left) in [(3u32, 16u32, "1 beat"), (1, 8, "1 beat"), (7, 8, "4 beats"), (4, 4, "4 beats")] {
+        let (r, _) = keyed(120.0)
+        r.m.rec.bars = 1
+        assert r.m.song.put_signature(session.Signature { bar: 0, beats, value })
+        run_from(mut r, 0.0)
+        r.redraw()
+        assert r.m.take_text().contains(" in $left. Escape")
+    }
+}

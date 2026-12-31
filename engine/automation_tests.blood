@@ -287,7 +287,7 @@ test "the count does not move automation ahead of a start inside a ramp" {
     let _ = render(mut direct, 40, 7)
     let at = 523.0 / RATE
     assert direct.play(at)
-    assert counted.count_in(at, 1) == 4000
+    assert counted.count_in(at, 1.0) == 4000
     let _ = render(mut counted, 4000, 37)
     let (l, r) = render(mut direct, 1300, 4096)
     let (a, b) = render(mut counted, 1300, 7)
@@ -306,3 +306,51 @@ test "refusing an automation edit leaves the active ramp unchanged" {
     let (a, b) = render(mut reference, 2000, 128)
     assert l == a && r == b
 }
+
+test "lane_value handles constant, edge, 2-point, flat and jump lanes" {
+    let one = [Point { at: 2.0, value: 0.42 }]
+    assert lane_value(one, 0.0) == 0.42
+    assert lane_value(one, 2.0) == 0.42
+    assert lane_value(one, 5.0) == 0.42
+
+    let two = [Point { at: 1.0, value: 0.2 }, Point { at: 3.0, value: 0.8 }]
+    assert lane_value(two, 0.5) == 0.2
+    assert lane_value(two, 1.0) == 0.2
+    assert (lane_value(two, 2.0) - 0.5).abs() < 1.0e-12
+    assert lane_value(two, 3.0) == 0.8
+    assert lane_value(two, 4.0) == 0.8
+
+    let jump = [
+        Point { at: 0.0, value: 0.0 },
+        Point { at: 1.0, value: 0.25 },
+        Point { at: 1.0, value: 0.75 },
+        Point { at: 2.0, value: 0.75 },
+    ]
+    assert (lane_value(jump, 0.5) - 0.125).abs() < 1.0e-12
+    assert lane_value(jump, 1.0) == 0.75
+    assert lane_value(jump, 1.5) == 0.75
+    assert lane_value(jump, 3.0) == 0.75
+}
+
+test "shape handles far-ahead first point, flat segments, slopes and tail" {
+    let pts = [
+        Point { at: 500.0, value: 0.25 },
+        Point { at: 508.0, value: 0.25 },
+        Point { at: 516.0, value: 0.75 },
+    ]
+    // Far ahead of first point (gap >= n)
+    let far = [1.0f32; 16]
+    shape(pts, 0, mut far)
+    for x in far { assert near(x, 0.25) }
+
+    // Crossing before -> flat -> slope -> tail
+    let cross = [1.0f32; 32]
+    shape(pts, 496, mut cross)
+    for i in 0..12u64 { assert near(cross[i], 0.25) }
+    for i in 12..20u64 {
+        let want = (0.25 + 0.5 * (i - 12).to_f64() / 8.0).to_f32()
+        assert near(cross[i], want)
+    }
+    for i in 20..32u64 { assert near(cross[i], 0.75) }
+}
+

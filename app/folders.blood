@@ -13,7 +13,7 @@ pub fn Model.host_notice(mut m: Model, text: str) {
 /// Replaces the ordinary status line with a count and a way to stop the import.
 pub fn draw_import(mut v: ui.View<Msg>, m: Model) {
     let pad = ui.Insets { left: 12.0, top: 1.0, right: 12.0, bottom: 1.0 }
-    v.row("import-progress", ui.Box { h: px(STATUS_H), align: .Center, gap: 8.0, pad }) { mut v =>
+    v.row("import-progress", ui.Box { h: px(m.status_h()), align: .Center, gap: 8.0, pad }) { mut v =>
         let style = v.style(ui.Style { color: .Some(rgb(DARK)), font: ui.Font.sized(11.0, 0) })
         v.text_box("progress", m.import_progress, .Fill, px(16.0), style)
         button(mut v, "stop", "Stop import", .Plain, 86.0, 20.0, false, Msg.StopImport)

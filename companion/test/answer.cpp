@@ -1,5 +1,6 @@
 // Answers the questions of the companion for check.mjs, as a person would with the mouse. It waits for up to 20 seconds.
-// Usage: Answer yes | no | tick | cancel | take | <path>     `tick` presses the box in the window, the last three answer the
+// Usage: Answer space | letter | enter     presses that key in the window of a plugin.
+//        Answer yes | no | tick | cancel | take | <path>     `tick` presses the box in the window, the last three answer the
 // question for a folder with nothing, take all folders back, and choose the one at this path.
 #include <windows.h>
 
@@ -17,7 +18,11 @@ static BOOL CALLBACK find_field (HWND child, LPARAM result) {
 int WINAPI wWinMain (HINSTANCE, HINSTANCE, wchar_t* what, int) {
 	const wchar_t* const name = L"Bloodline Companion";
 	for (int i = 0; i < 200; i++, Sleep (100)) {
-		if (!wcscmp (what, L"tick")) {
+		WPARAM key = !wcscmp (what, L"space") ? VK_SPACE : !wcscmp (what, L"letter") ? 'A' : !wcscmp (what, L"enter") ? VK_RETURN : 0;
+		if (key) {
+			HWND inside = FindWindowExW (FindWindowW (L"BloodlinePlugin", nullptr), nullptr, L"STATIC", nullptr);
+			if (inside) { PostMessageW (inside, WM_KEYDOWN, key, 1); PostMessageW (inside, WM_KEYUP, key, 0xc0000001); return 0; }
+		} else if (!wcscmp (what, L"tick")) {
 			HWND box = FindWindowExW (FindWindowW (name, nullptr), nullptr, L"BUTTON", L"Let Bloodline find Ableton Live sets on all drives");
 			if (box) { SendMessageW (box, BM_CLICK, 0, 0); return 0; }
 		} else if (!wcscmp (what, L"take")) {

@@ -1,0 +1,78 @@
+/// Tests for ideas over the chords of the song.
+namespace app;
+
+// Chords from bar 2 on: C, half a bar of F#m, half a bar of Bb/D and then Ebmaj7.
+priv fn followed_rig() -> Rig {
+    let r = Rig.new()
+    for (name, beat, length) in [("C", 4.0f64, 4.0f64), ("F#m", 8.0, 2.0), ("Bb/D", 10.0, 2.0), ("Ebmaj7", 12.0, 8.0)] {
+        if session.parse_chord(name) is .Some(c) { assert r.m.song.put_chord(session.SongChord { beat, length, ..c }) }
+    }
+    r.m.marker = 4.0
+    r.click_on(0, "Project menu")
+    r.click_on(0, "Ideas")
+    r.redraw()
+    r
+}
+
+test "an idea follows the chords at the start marker, and what is heard is what is added" {
+    let r = followed_rig()
+    let asked = r.m.idea_request()
+    assert asked.contains("\"notes\":[") && asked.contains("\"beats\":16")
+    let heard = [r.m.idea_notes(i) ?? [] for i in 0..4u64]
+    r.press_button("Add to song")
+    assert [(r.m.song.clip_notes(id) ?? []).to_vec() for id in r.m.picked] == heard
+    for id in r.m.picked { assert r.m.song.clip(id) is .Some(c) && c.start == 4.0 && c.dur == 16.0 }
+    // The part with the chords and the bass hold only notes of the chord that sounds.
+    for part in [1u64, 2] { for n in heard[part] {
+        assert n.length > 0.0
+        assert r.m.song.chord_at(4.0 + n.start + 0.07) is .Some(c) && c.has(n.pitch) && 4.0 + n.start + n.length <= c.end() + 0.07
+    } }
+    for n in heard[3] { if std.f64.abs(n.start - std.f64.round(n.start)) < 0.05 { assert r.m.song.chord_at(4.0 + n.start + 0.07) is .Some(c) && c.has(n.pitch) } }
+    // Under every chord the bass begins with its bass note.
+    for c in r.m.song.chords() {
+        let first = heard[2].view_of().find_index({ n => 4.0 + n.start > c.beat - 0.07 && 4.0 + n.start < c.end() - 0.07 })
+        if first is .Some(at) { assert heard[2][at].pitch % 12 == c.bass.to_i32() }
+    }
+}
+
+test "an idea with chords of its own, or away from those of the song, is as before" {
+    let r = followed_rig()
+    r.press_button("Make new chords")
+    let own = r.m.idea_request()
+    assert !own.contains("notes")
+    r.press_button("Follow the chords of the song")
+    assert r.m.idea_request() != own
+    // The loop is made again when the marker or a chord changes what it holds.
+    r.press_button("Listen")
+    let asks = r.m.effects.len()
+    assert r.m.song.rename_chord(4.0, 9, 1, 9)
+    let _ = on(mut r.m, .Hover { grab: .Ruler }, ui.Cmds.new())
+    assert r.m.effects.len() == asks + 1
+    r.m.marker = 40.0
+    assert r.m.idea_request() == own
+    r.redraw()
+    assert !r.controls("Follow the chords of the song").is_empty()
+    let plain = Rig.new()
+    plain.m.ideas.open = true
+    plain.redraw()
+    assert plain.controls("Follow the chords of the song").is_empty()
+}
+
+test "between the beats a melody keeps to the key of the song, whatever key the panel has" {
+    let r = Rig.new()
+    if session.parse_chord("Am") is .Some(c) { assert r.m.song.put_chord(session.SongChord { beat: 0.0, length: 64.0, ..c }) }
+    r.m.ideas.open = true
+    // C sharp major shares two notes with A minor.
+    r.m.ideas.tonic = 1
+    r.m.ideas.mode = 0
+    r.m.ideas.bars = 16
+    let between: u64 = 0
+    for style in 0..patterns.STYLE_COUNT {
+        r.m.ideas.style = style
+        for n in r.m.idea_notes(3) ?? [] {
+            assert n.pitch % 12 is 0 | 2 | 4 | 5 | 7 | 9 | 11
+            if !(n.pitch % 12 is 0 | 4 | 9) { between += 1 }
+        }
+    }
+    assert between > 0
+}
