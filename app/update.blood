@@ -492,6 +492,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .CutPauses { msg: asked } => m.on_cut_pauses(asked)
         .Beat { msg: asked } => m.on_beat(asked)
         .Drum { msg: asked } => m.on_drum(asked)
+        .FolderKit { msg: asked } => m.on_folder_kit(asked)
         .LoopSong { msg: asked } => m.on_loop_song(asked)
         .Harmony { msg: asked } => m.on_harmony(asked)
         .PartOrder { msg: asked } => m.on_order(asked)

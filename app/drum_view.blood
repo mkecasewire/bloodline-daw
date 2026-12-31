@@ -298,9 +298,9 @@ priv fn drum_strip(mut v: ui.View<Msg>, m: Model, d: Dock, stored: session.Devic
                         v.describe(if page == to { ui.SELECTED | ui.SELECTABLE } else { ui.SELECTABLE }, match to { 0 => "The chosen pad", PAGE_LAYERS => "Layers and choke group of the chosen pad", _ => "Level and pan of all pads" })
                     }
                 }
-                if draw_kit_line(mut v, m, x, column_room(m) - DRUM_VIEWS_W) { return }
+                if draw_kit_line(mut v, m, x, column_room(m) - DRUM_VIEWS_W) || draw_folder_kit(mut v, m, x.id, column_room(m) - DRUM_VIEWS_W - 50.0) { return }
                 // It is in the menu too.
-                if !narrow_pads(m) {
+                if !narrow_pads(m) && !m.has_folder(x.id) {
                     button(mut v, "own", "Own track", .Plain, 62.0, 21.0, false, Msg.SplitDrums { track: d.track, only: .Some(d.pad) })
                     v.describe(0, "Give this drum its own track")
                 }
@@ -339,6 +339,7 @@ priv fn draw_pad(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device, pad:
                 _ => .Pass
             }
         })
+        kit_keys(mut v, m, x.id, pad)
         v.stack("face", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             v.decorative()
             block(mut v, 5.0, h - 9.0, w - 10.0, 4.0, rgb(if lit { MUTE } else if chosen { ON_EDGE } else { TROUGH }))
@@ -347,6 +348,7 @@ priv fn draw_pad(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device, pad:
             write(mut v, "$key", 6.0, 4.0, 24.0, 14.0, ink, ui.Font.sized(11.0, 0))
             write(mut v, name, 3.0, std.f64.max(17.0, std.f64.round(h / 2.0) - 6.0), w - 6.0, 14.0, ink, name_font(name, w - 6.0, ui.FACE_SEMIBOLD))
         }
+        draw_pad_lock(mut v, m, x.id, pad, if narrow_pads(m) { (w - 18.0) / 2.0 } else { w - 42.0 }, narrow_pads(m), ink)
         if m.edit is .Some(e) && e.what is .Pad { pad: k, .. } && k == pad {
             v.row("name", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v => edit_field(mut v, e, "Name of pad ${pad + 1}", w - 4.0, 20.0) }
         }
@@ -358,12 +360,13 @@ priv fn drum_menu(mut v: ui.View<Msg>, m: Model, menu: DrumMenu) {
     let .Some((d, x)) = m.open_drums() else { return }
     let names = m.pad_names(x)
     match menu {
-        .Pad { pad, x: left, y: top } => panel(mut v, m, left, top, DRUM_PAD_MENU_W, 5.0 * ITEM_H) { mut v =>
+        .Pad { pad, x: left, y: top } => panel(mut v, m, left, top, DRUM_PAD_MENU_W, (5 + folder_kit_count(m, x.id)).to_f64() * ITEM_H) { mut v =>
             item(mut v, "rename", "Rename pad", DRUM_PAD_MENU_W, false, Msg.Edit { what: .Pad { id: x.id, pad, home: pad_home(pad) } })
             item(mut v, "copy", "Copy to another pad…", DRUM_PAD_MENU_W, false, Msg.Open { menu: .Drum { menu: .Copy { pad, x: left, y: top } } })
             item(mut v, "swap", "Swap with another pad…", DRUM_PAD_MENU_W, false, Msg.Open { menu: .Drum { menu: .Swap { pad, x: left, y: top } } })
             item(mut v, "clear", "Clear pad", DRUM_PAD_MENU_W, false, Msg.Drum { msg: .Clear { pad } })
             item(mut v, "own", "Own track", DRUM_PAD_MENU_W, false, Msg.SplitDrums { track: d.track, only: .Some(pad) })
+            folder_kit_items(mut v, m, x.id, pad, DRUM_PAD_MENU_W)
         }
         .Copy { pad, x: left, y: top } => pad_chooser(mut v, m, "Copy ${names[pad.to_u64()]} to", names, pad, left, top, |to| DrumMsg.Copy { from: pad, to })
         .Swap { pad, x: left, y: top } => pad_chooser(mut v, m, "Swap ${names[pad.to_u64()]} with", names, pad, left, top, |to| DrumMsg.Swap { a: pad, b: to })

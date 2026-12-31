@@ -348,6 +348,7 @@ pub enum Msg {
     Instrument { msg: InstrumentMsg }
     /// For the pads of a drum machine; see `on_drum`.
     Drum { msg: DrumMsg }
+    FolderKit { msg: FolderKitMsg }
     /// For the steps of the Bass line; see `on_bass`.
     Bass { msg: BassMsg }
     /// For the sounds a person keeps; see `on_my_sound`.
@@ -787,6 +788,7 @@ pub struct Model {
     pub loop_pack: LoopPack = LoopPack {}
     pub dropped: Option<Dropped>
     pub drums: DrumView = DrumView {}
+    pub kits: FolderKits = FolderKits {}
     pub recorded: Recorded = Recorded {}
     pub loudness: Option<Loudness> = .None
     pub effect_meters: EffectMeters = EffectMeters {}
@@ -919,6 +921,7 @@ pub fn Model.reset_view(mut m: Model) {
     m.edit = .None
     m.dropped = .None
     m.drums = DrumView {}
+    m.kits = FolderKits { turn: m.kits.turn }
     m.recorded = Recorded {}
     m.marker = 0.0
     m.clock = Clock {}
