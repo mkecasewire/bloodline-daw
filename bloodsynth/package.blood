@@ -1,0 +1,9 @@
+/// Bloodsynth: 90 calculated instruments, rebuilt to play live.
+Package {
+    name: "bloodsynth"
+    caps: [.Fs]
+    deps: [
+        Dep { name: "catalog", caps: [] },
+        Dep { name: "audio", source: .Blood, caps: [.Fs] },
+    ]
+}
