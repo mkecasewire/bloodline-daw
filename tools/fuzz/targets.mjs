@@ -693,6 +693,8 @@ const CALLS = {
     app_transport: ['h', 'time', 'channel'],
     app_meters: ['h', 'f32'],
     app_ringing: ['h', 'channel'],
+    app_loudest: ['h', 'out8'],
+    app_loud_guard: ['h', 'channel'],
     app_effect_meters: ['h', 'id', 'f32'],
     app_view_sources: ['h', 'ids'],
     app_viewed: ['h', 'channel', 'f32'],

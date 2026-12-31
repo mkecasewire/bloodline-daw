@@ -75,6 +75,16 @@ You can also click the message about fewer voices or effects being turned off.
 **Freeze** plays a recording of the track. **Turn off** keeps the effect settings. For a Clipper at 8x, **Use 4x**
 asks for less oversampling. These changes also affect the export. **Undo** reverses the last change to the song.
 
+## When a sudden loud noise is faded out
+
+A delay that feeds itself, a filter turned to its end or a broken plugin can suddenly get far louder than the song. If the
+sound for your speakers stays over +12 dB for more than a hundredth of a second, Bloodline fades it out. A line at the top
+names the loudest track, or Main if only the sum is too loud. Turn that track down or look at its effects, then click
+**Go on** in the line. If it is still too loud, the sound goes away again.
+
+The song keeps running meanwhile, so the meters still move. Recordings and exports are never faded out this way.
+To let everything through, open **Preferences**, choose **Audio** and click **Loud noise fades out**.
+
 ## Choose where sound goes
 
 ![The gear to the right of the question mark opens Preferences.](sound.png)
