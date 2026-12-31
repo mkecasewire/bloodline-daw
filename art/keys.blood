@@ -1,5 +1,5 @@
 /// The parts of the windows of the Organ, the Electric piano and the Accordion, straight from above: walnut, chrome, felt, the caps
-/// of drawbars, a turning speaker, a rocker switch and bellows. Each picture fills its frame, so use --whole.
+/// of drawbars, a turning speaker and bellows. Each picture fills its frame, so use --whole.
 namespace bloodshot.keys
 
 priv fn v(x: f32, y: f32, z: f32) -> bloodshot.V3 { bloodshot.v3(x, y, z) }
@@ -14,7 +14,6 @@ priv fn half(piece: u64) -> (f32, f32, f32) {
         SPEAKER => (1.0, 1.0, 1.0)
         // Its opening is as wide as the round picture that art/strip.mjs cuts out.
         HORN => (0.955, 0.955, 24.0)
-        ROCKER => (0.8, 0.5, 2.0)
         CHROME => (9.0, 0.34, 1.0)
         BELLOWS => (3.2, 1.2, 12.0)
         _ => (9.0, 0.14, 1.0)
@@ -26,7 +25,6 @@ priv const CHEEK: u64 = 1
 priv const CAP: u64 = 2
 priv const ROD: u64 = 3
 priv const SPEAKER: u64 = 4
-priv const ROCKER: u64 = 5
 priv const CHROME: u64 = 6
 priv const BELLOWS: u64 = 7
 priv const FELT: u64 = 8
@@ -69,12 +67,6 @@ impl bloodshot.Painter for Bench {
                     stage.scene3d.instance(r.main, at, walnut(r))
                     stage.scene3d.instance(r.part, bloodshot.Transform3D {}.yaw(-2.0 * std.f32.PI * step / frames), metal(v(0.80, 0.52, 0.20), 0.3))
                     stage.scene3d.instance(r.more, at, metal(v(0.55, 0.55, 0.56), 0.3))
-                }
-                ROCKER => {
-                    let lean = if step == 0.0 { 0.34f32 } else { -0.34 }
-                    stage.scene3d.instance(r.main, at, metal(v(0.7, 0.7, 0.72), 0.25))
-                    stage.scene3d.instance(r.more, bloodshot.Transform3D {}.rotated_about(v(0.0, 0.0, 1.0), lean), plastic(v(0.035, 0.034, 0.036)))
-                    stage.scene3d.instance(r.part, bloodshot.Transform3D {}.rotated_about(v(0.0, 0.0, 1.0), lean), plastic(v(0.85, 0.82, 0.74)))
                 }
                 BELLOWS => {
                     // The folds stand closer the less air there is.
@@ -152,11 +144,6 @@ priv fn film(piece: u64) -> bloodshot.Scene<Bench> fails { bloodshot.Error } {
             part.push_tube(v(-0.42, 0.2, 0.0), v(-0.66, 0.2, 0.0), bloodshot.TubeOptions { r0: 0.15, r1: 0.15, segments: 48 })
             more.push_tube(v(0.0, 0.0, 0.0), v(0.0, 0.46, 0.0), bloodshot.TubeOptions { r0: 0.17, r1: 0.14, segments: 64 })
         }
-        ROCKER => {
-            main.push_mesh(bloodshot.Mesh3D.slab_segs(v(2.0 * wide, 0.2, 2.0 * high), 0.05, 4), bloodshot.Transform3D.at(v(0.0, -0.1, 0.0)))
-            more.push_beveled_aabb(v(-0.6, -0.3, -0.36), v(0.6, 0.24, 0.36), 0.05, 4)
-            part.push_beveled_aabb(v(0.34, 0.2, -0.16), v(0.42, 0.255, 0.16), 0.02, 3)
-        }
         BELLOWS => {
             // A fold of cloth from valley to valley, one wide, with a metal corner at each end of its edge.
             for (a, b) in [(-0.5f32, 0.0f32), (0.0, 0.5)] {
@@ -183,7 +170,7 @@ priv fn film(piece: u64) -> bloodshot.Scene<Bench> fails { bloodshot.Error } {
 }
 
 priv fn settings(mut params: bloodshot.FilmParams) -> u64 fails { bloodshot.Error } {
-    params.float(bloodshot.FloatParam { name: "piece", domain: .Look, initial: 0.0, min: 0.0, max: 9.0, help: "0 rail, 1 cheek, 2 cap, 3 rod, 4 speaker, 5 rocker, 6 chrome, 7 bellows, 8 felt, 9 horn" })?.to_u64()
+    params.float(bloodshot.FloatParam { name: "piece", domain: .Look, initial: 0.0, min: 0.0, max: 9.0, help: "0 rail, 1 cheek, 2 cap, 3 rod, 4 speaker, 6 chrome, 7 bellows, 8 felt, 9 horn" })?.to_u64()
 }
 priv fn bind(mut p: bloodshot.FilmParams) -> Result<u64, bloodshot.Error> { try { .Ok(settings(mut p)?) } catch { e => .Err(e) } }
 priv fn build(n: u64) -> Result<bloodshot.Scene<Bench>, bloodshot.Error> { try { .Ok(film(n)?) } catch { e => .Err(e) } }

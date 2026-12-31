@@ -56,8 +56,9 @@ Pictures lie above rectangles and lines, so draw a curve on glass in a part of t
 
 ## The parts of the keyboards
 
-`art/keys.blood` has the wood, chrome, felt, drawbars, turning speaker, rocker switch and bellows of the Organ, the Electric piano and the
-Accordion. `piece` chooses one. A turning or moving part is a strip, the rest is one picture. The ivory knob comes from `art/knobs.blood`.
+`art/keys.blood` has the wood, chrome, felt, drawbars, turning speaker and bellows of the Organ, the Electric piano and the
+Accordion. `piece` chooses one. A turning or moving part is a strip, the rest is one picture. Their knobs and switches are
+`knob-cream-64` and `switch-rocker-2` from the list above.
 
 ```sh
 node art/strip.mjs ~/bloodshot keys keys-rail 1 1800x68 --whole --set piece=0
@@ -65,10 +66,8 @@ node art/strip.mjs ~/bloodshot keys keys-cheek 1 56x1040 --whole --set piece=1
 node art/strip.mjs ~/bloodshot keys keys-cap 3 72x48 --whole --set piece=2
 node art/strip.mjs ~/bloodshot keys keys-rod 1 36x400 --whole --set piece=3
 node art/strip.mjs ~/bloodshot keys keys-speaker 1 240 --whole --set piece=4
-node art/strip.mjs ~/bloodshot keys keys-rocker 2 128x80 --whole --set piece=5
 node art/strip.mjs ~/bloodshot keys keys-chrome 1 1640x62 --whole --set piece=6
 node art/strip.mjs ~/bloodshot keys keys-bellows 12 560x210 --whole --set piece=7
 node art/strip.mjs ~/bloodshot keys keys-felt 1 1640x26 --whole --set piece=8
 node art/strip.mjs ~/bloodshot keys keys-horn 24 200 --set piece=9
-node art/strip.mjs ~/bloodshot knobs knob-ivory 64 128 --set look=2
 ```

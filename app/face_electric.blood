@@ -24,7 +24,7 @@ pub fn draw_electric_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     let knobs: [(u32, str)] = [(0, "Hammer hardness"), (1, "Pickup colour"), (2, "Tremolo depth"), (3, "Tremolo rate"), (catalog.PIANO_LEVEL, "Level")]
     for i in 0..knobs.len() {
         let (index, name) = knobs[i]
-        at_place(mut v, 10 + i, 44.0 + 154.4 * i.to_f64(), 292.0) { mut v => picture_knob(mut v, m, x, index, name, "knob-ivory-64", 88.0, 154.0, WALNUT_INK) }
+        at_place(mut v, 10 + i, 44.0 + 154.4 * i.to_f64(), 292.0) { mut v => picture_knob(mut v, m, x, index, name, "knob-cream-64", 88.0, 154.0, WALNUT_INK) }
     }
 }
 

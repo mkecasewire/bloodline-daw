@@ -27,14 +27,14 @@ pub fn walnut_case(mut v: ui.View<Msg>, w: f64, h: f64, ground: u32) {
     picture(mut v, "keys-rail-1", 0, 0.0, h - WALNUT_TOP, w, WALNUT_TOP)
 }
 
-/// A rocker switch that sets a setting to `off` or `high`, 48 high, with the words for both below it. `label` is for the screen reader.
+/// A rocker switch that sets a setting to `off` or `high`, with the word for its state below it. `label` is for the screen reader.
 pub fn rocker(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u32, label: str, words: (str, str), high: f64) {
     let id = x.id
     let on = m.value_now(x, index) > 0.0
     let w = 72.0f64
-    v.stack_at("rocker", index.to_u64(), ui.Box { w: px(w), h: px(66.0) }) { mut v =>
-        picture(mut v, "keys-rocker-2", if on { 1 } else { 0 }, 0.0, 0.0, w, 45.0)
-        write(mut v, if on { words.1 } else { words.0 }, 0.0, 49.0, w, 15.0, WALNUT_INK, ui.Font.aligned(11.0, ui.FACE_SEMIBOLD, .Center))
+    v.stack_at("rocker", index.to_u64(), ui.Box { w: px(w), h: px(81.0) }) { mut v =>
+        picture(mut v, "switch-rocker-2", if on { 1 } else { 0 }, (w - 40.0) / 2.0, 0.0, 40.0, 64.0)
+        write(mut v, if on { words.1 } else { words.0 }, 0.0, 66.0, w, 15.0, WALNUT_INK, ui.Font.aligned(11.0, ui.FACE_SEMIBOLD, .Center))
         let clear = invisible(mut v)
         v.button_box("press", label, .Fill, .Fill, clear, Msg.Device { msg: .Set { index, value: if on { 0.0 } else { high } } })
         v.describe(pressed(on), if on { words.1 } else { words.0 })
@@ -62,14 +62,14 @@ pub fn draw_organ_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
         picture(mut v, "keys-horn-24", (std.f64.round(at * 24.0).to_u32()) % 24, (size - inner) / 2.0, (size - inner) / 2.0, inner, inner)
     } }
     at_place(mut v, 22, 744.0, 80.0) { mut v => rocker(mut v, m, x, catalog.ORGAN_SPEED, "Rotor speed", ("Slow", "Fast"), 1.0) }
-    at_place(mut v, 23, 700.0, 172.0) { mut v => picture_knob(mut v, m, x, ROTOR_DEPTH, "Rotor depth", "knob-ivory-64", 60.0, 80.0, WALNUT_INK) }
-    at_place(mut v, 24, 780.0, 172.0) { mut v => picture_knob(mut v, m, x, ROTOR_TIME, "Spin time", "knob-ivory-64", 60.0, 80.0, WALNUT_INK) }
+    at_place(mut v, 23, 700.0, 172.0) { mut v => picture_knob(mut v, m, x, ROTOR_DEPTH, "Rotor depth", "knob-cream-64", 60.0, 80.0, WALNUT_INK) }
+    at_place(mut v, 24, 780.0, 172.0) { mut v => picture_knob(mut v, m, x, ROTOR_TIME, "Spin time", "knob-cream-64", 60.0, 80.0, WALNUT_INK) }
     // Percussion on at once, and beside it how much.
     at_place(mut v, 25, 464.0, 336.0) { mut v => rocker(mut v, m, x, 9, "Percussion on or off", ("Off", "On"), 1.0) }
     let knobs: [(u32, str)] = [(9, "Strength"), (10, "Key click"), (11, "Overdrive"), (catalog.ORGAN_LEVEL, "Level")]
     for i in 0..knobs.len() {
         let (index, name) = knobs[i]
-        at_place(mut v, 30 + i, 540.0 + 80.0 * i.to_f64(), 316.0) { mut v => picture_knob(mut v, m, x, index, name, "knob-ivory-64", 72.0, 80.0, WALNUT_INK) }
+        at_place(mut v, 30 + i, 540.0 + 80.0 * i.to_f64(), 316.0) { mut v => picture_knob(mut v, m, x, index, name, "knob-cream-64", 72.0, 80.0, WALNUT_INK) }
     }
 }
 

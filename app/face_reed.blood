@@ -28,7 +28,7 @@ pub fn draw_reed_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     let large: [(u32, str)] = [(catalog.REEDBOX_BELLOWS, "Bellows"), (catalog.REEDBOX_BEATING, "Beating"), (catalog.REEDBOX_BRIGHT, "Brightness"), (catalog.REEDBOX_LEVEL, "Level")]
     for i in 0..large.len() {
         let (index, name) = large[i]
-        at_place(mut v, 30 + i, 44.0 + 109.0 * i.to_f64(), 324.0) { mut v => picture_knob(mut v, m, x, index, name, "knob-ivory-64", 80.0, 109.0, WALNUT_INK) }
+        at_place(mut v, 30 + i, 44.0 + 109.0 * i.to_f64(), 324.0) { mut v => picture_knob(mut v, m, x, index, name, "knob-cream-64", 80.0, 109.0, WALNUT_INK) }
     }
     let small: [(u32, str)] = [
         (catalog.REEDBOX_SHAKE, "Shake"), (catalog.REEDBOX_SPEED, "Per beat"), (catalog.REEDBOX_HANDS, "Hands open")
@@ -37,7 +37,7 @@ pub fn draw_reed_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     ]
     for i in 0..small.len() {
         let (index, name) = small[i]
-        at_place(mut v, 40 + i, 504.0 + 104.0 * (i % 3).to_f64(), 58.0 + 100.0 * (i / 3).to_f64()) { mut v => picture_knob(mut v, m, x, index, name, "knob-ivory-64", 54.0, 104.0, WALNUT_INK) }
+        at_place(mut v, 40 + i, 504.0 + 104.0 * (i % 3).to_f64(), 58.0 + 100.0 * (i / 3).to_f64()) { mut v => picture_knob(mut v, m, x, index, name, "knob-cream-64", 54.0, 104.0, WALNUT_INK) }
     }
     at_place(mut v, 50, 504.0, 392.0) { mut v => choice_row(mut v, m, x, catalog.REEDBOX_WHEEL, [], 312.0) }
 }
