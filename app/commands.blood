@@ -735,7 +735,7 @@ priv fn run_found(mut m: Model, at: u64, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg
             choose_track(mut m, id)
             m.show_track(id)
         }
-        .Question { at } => m.ask(SHOW_GUIDE, at.to_f64() + 1.0)
+        .Question { at: place } => m.ask(SHOW_GUIDE, place.to_f64() + 1.0)
         .Clip { id } => if m.song.clip(id) is .Some(c) {
             let (track, start) = (c.track, c.start)
             m.show_lanes()
