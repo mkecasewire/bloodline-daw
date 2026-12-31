@@ -915,7 +915,11 @@ let friend = null
 const trying = new Map()
 // Keeps the engine from waiting for audio that was not in the file.
 const SILENCE = { rate: 48000, channels: [new Float32Array(1)] }
-const audioStore = { sample: (id) => listening.sample(id) ?? beatbox.sample(id) ?? trying.get(id) ?? ideas.sample(id) ?? builtin.sample(id) ?? beats.sample(id) ?? mySounds.sample(id) ?? clipJobs.audioStore.sample(id) }
+const audioStore = {
+  sampleInfo: store.sampleInfo,
+  sampleRange: store.sampleRange,
+  sample: (id) => listening.sample(id) ?? beatbox.sample(id) ?? trying.get(id) ?? ideas.sample(id) ?? builtin.sample(id) ?? beats.sample(id) ?? mySounds.sample(id) ?? clipJobs.audioStore.sample(id),
+}
 const audio = createAudio({
   onMidiKey(track, pitch, velocity, on) {
     midiOut.play(track, pitch, velocity, on)

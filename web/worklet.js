@@ -126,6 +126,10 @@ class Player extends AudioWorkletProcessor {
       case 'begin':
       case 'write':
       case 'drop':
+      case 'beginPaged':
+      case 'writePiece':
+      case 'readyPiece':
+      case 'dropPiece':
         this.incoming.push(message)
         // During playback `process` takes them one by one: Firefox delivers every waiting message before it renders
         // again, and a long file would keep it from doing so.
@@ -385,7 +389,7 @@ class Player extends AudioWorkletProcessor {
   }
 
   takeIn() {
-    const { type, id, channels, frames, at, parts, force, now } = this.incoming.shift()
+    const { type, id, channels, frames, pieceFrames, piece, at, parts, force, now } = this.incoming.shift()
     const { x, handle } = this.engine
     if (type === 'drop') {
       if (now) x.bl_sample_drop(handle, id)
@@ -394,6 +398,16 @@ class Player extends AudioWorkletProcessor {
       this.leaving.delete(id)
       if (force) this.leave(x.bl_sample_drop)
       this.answer(this.engine.begin(id, channels, frames))
+    } else if (type === 'beginPaged') {
+      this.leaving.delete(id)
+      if (force) this.leave(x.bl_sample_drop)
+      this.answer(this.engine.beginPaged(id, channels, frames, pieceFrames))
+    } else if (type === 'writePiece') {
+      this.answer(this.engine.writePiece(id, piece, at, parts), { position: this.made() })
+    } else if (type === 'readyPiece') {
+      this.answer(this.engine.readyPiece(id, piece))
+    } else if (type === 'dropPiece') {
+      this.answer(this.engine.dropPiece(id, piece))
     } else this.answer(this.engine.write(id, at, parts), { position: this.made() })
   }
 
