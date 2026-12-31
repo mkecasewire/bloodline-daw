@@ -172,7 +172,6 @@ priv fn audio_page(mut v: ui.View<Msg>, p: Prefs, h: f64) {
     let lang = p.lang
     heading(mut v, tr(lang, "prefs.audio.heading"))
     note(mut v, LOUD_GUARD_NOTE, h - 58.0)
-    placed(mut v, "second", W - 136.0, 8.0) { mut v => button(mut v, "press", "Second output…", .Plain, 120.0, 24.0, false, Msg.Preferences { page: .Second }) }
     match p.outputs {
         .Fixed => {
             note(mut v, tr(lang, "prefs.audio.fixed_1"), 38.0)
@@ -193,6 +192,8 @@ priv fn audio_page(mut v: ui.View<Msg>, p: Prefs, h: f64) {
             } }
         }
     }
+    // After all texts of the page, or they are not painted.
+    placed(mut v, "second", W - 136.0, 8.0) { mut v => button(mut v, "press", "Second output…", .Plain, 120.0, 24.0, false, Msg.Preferences { page: .Second }) }
 }
 
 priv const THEME_KEYS: [str; 4] = ["prefs.theme.light", "prefs.theme.dark", "prefs.theme.contrast", "prefs.theme.system"]
