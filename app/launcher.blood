@@ -119,6 +119,9 @@ pub fn Model.list_grid(mut m: Model) {
     if m.launch.shown != .Some(stamp) || m.launch.grid.w != w || m.launch.grid.h != h {
         m.launch.shown = .Some(stamp)
         fill_grid(mut m.launch.grid, m.song)
+        // What only the second output has says so.
+        for i in 0..m.launch.grid.tracks.len() { m.launch.grid.tracks[i].second = m.listens_first(m.launch.grid.tracks[i].id) }
+        for i in 0..m.launch.grid.cells.len() { if m.listens_first(m.launch.grid.cells[i].id) { m.launch.grid.cells[i].sign = "2nd out" } }
         m.launch.grid.w = w
         m.launch.grid.h = h
         m.launch.grid.layout()
@@ -274,7 +277,8 @@ pub fn Model.on_launcher(mut m: Model, move msg: GridMsg) {
         m.launch.grid.action = .None
         return
     }
-    if m.launch.grid.action is .None { return }
+    // What the grid does not need Escape for is for the app; see `on`.
+    if m.launch.grid.action is .None | .Escape { return }
     m.finish_edit()
     m.notice = ""
     m.menu = .None
@@ -416,7 +420,7 @@ pub fn Model.grid_action(mut m: Model) {
         .DropFile => if from is .Some(p) { m.ask_fill(.File { sample: m.launch.grid.source_id, bpm: 0.0 }, p) }
         .DropClip => if from is .Some(p) { m.ask_fill(.Song { clip: m.launch.grid.source_id }, p) }
         .Select => if m.controllers.pad_box { m.move_pads(at.row, at.col) }
-        .None | .SelectRow | .CloseDetails => ()
+        .None | .SelectRow | .CloseDetails | .Escape => ()
     }
 }
 

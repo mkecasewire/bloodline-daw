@@ -95,7 +95,7 @@ test "with less bass it hears the rest, and it can follow another track" {
     for i in 1000..4000u64 { key[i] = 1.0 }
     let left: Vec<f32> = Vec.filled(4000, 0.5)
     let right = left.clone()
-    d.process_keyed(mut left, mut right, key, key)
+    d.process_keyed(mut left, mut right, key, key, true)
     for x in left[..1000] { assert x == 0.5 }
     assert left[1000] < 0.5 && (db(left[3999].to_f64() / 0.5) + 15.0).abs() < 0.001 && left == right
 }

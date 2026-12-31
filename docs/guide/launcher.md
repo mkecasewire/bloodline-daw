@@ -12,7 +12,7 @@ Each column is a track. Each row is a set of loops that belong together, such as
 
 ## Play a set
 
-Open **Finish and share › Set list…** from the project menu, **Row and track › Set list…** from a cell, or search for **Set list** with **Ctrl+K**.
+Open **Finish and share › Set list…** from the project menu, or search for **Set list** with **Ctrl+K**.
 
 1. Choose a saved song and press **Add song**. Use **Up** and **Down** to put the songs in order. Add a note for each one. The list stays in this browser. **Remove** only takes a song off the list.
 2. Choose how each song comes in. **After the last sound** waits for the previous song and its effects to finish. **On the next beat** cuts across to the next song when you give the cue.
@@ -44,7 +44,7 @@ there are some, the tempo and the beat. [Large view for the stage](app)
 - Drag a clip from the arrangement onto the **Launch** button, or press **G** while you drag. The
   launcher opens, and you can drop the clip on a cell. This copies it, and works for audio and notes.
 - To bring a cell into the song, drag it onto the **Launch** button and on to a track. You can also
-  right-click it and choose **Copy to the song**, which puts it at the start marker.
+  right-click it and choose **Use elsewhere › Copy to the song**, which puts it at the start marker.
 - Drag a cell by its name to move it. Hold **Ctrl** to copy it.
 
 Bloodline asks before it replaces a cell. **Undo** works here too.
@@ -143,6 +143,23 @@ by a wrong key: stop it first. **Move the start marker to the beginning** leaves
 
 Moving the playhead or stopping returns every track to the song. An export contains the song
 without the launcher.
+
+## Listen before the audience does
+
+Choose a **Second output** for your headphones in **Preferences: Audio**. It can be other channels of the same audio device,
+such as 3 and 4, or in Chrome and Edge another device. The metronome then plays only there.
+
+Right-click a cell and choose **Edit › Listen first**, or right-click a track and choose **Send and delay › Listen first**.
+You hear it in your headphones and Main does not have it. Choose it again to let everybody hear it. Marked tracks show
+**2nd out** and play there without their sends. When a cell that is not marked takes over on the same track, the notes and echoes
+of the marked one end at once, so that nobody else hears them.
+
+With **The whole mix with them** you also hear Main in your headphones. Other channels of the same device are exactly in time.
+Another device is a little late, so use it for listening and not for exact timing. If it goes away, Main plays on without
+the click and the marked sounds.
+
+The marks last until you open another song or reload the page: mark a guide track again before a show. They are not in the
+song. While a second output is chosen, an export leaves the marked tracks out. It never has the metronome.
 
 ## Give a cell its own start
 
