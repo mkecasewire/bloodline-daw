@@ -242,3 +242,14 @@ test "no sudden change of settings, keys or breath throws a voice into an overto
         }
     }
 }
+
+priv fn wind_cubic(x: f64) -> f64 { 0.3 + x * (0.02 - x * (0.004 - 0.0002 * x)) }
+
+test "a wind instrument reads its tube exactly between two places, also where the line begins again" {
+    // The curve goes through four values, so it meets every cubic.
+    for at in 0..16u32 {
+        let line = [0.0f32; 19]
+        for back in 1..16u32 { lay(mut line, 15, at.wrapping_sub(back) & 15, wind_cubic(back.to_f64())) }
+        for back in [1.0f64, 1.25, 4.5, 9.875, 12.0] { assert (past(line, 15, at, back) - wind_cubic(back + 1.0)).abs() < 1.0e-6 }
+    }
+}

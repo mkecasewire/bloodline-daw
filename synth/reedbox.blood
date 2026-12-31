@@ -109,22 +109,42 @@ priv fn reedbox_aim(mut key: ReedKey, n: Note, v: Values, rate: f64, jump: bool)
     air
 }
 
-@inline
-priv fn reedbox_sample(mut r: Reed) -> f32 {
-    let angle = r.phase.to_f32()
-    r.phase = std.f64.fract(r.phase + r.step)
-    // sin((h+1)x) = 2 cos(x) sin(hx) - sin((h-1)x).
-    let twice = 2.0 * audio.fast_sin01(angle + 0.25)
-    let previous = 0.0f32
-    let current = audio.fast_sin01(angle)
-    let sum = 0.0f32
-    for weight in r.partials {
-        sum += current * weight
-        let next = twice * current - previous
-        previous = current
-        current = next
+/// `audio.fast_sin01` for four angles from 0 to below 1.25.
+@inline(always)
+fn sin_of_four(angle: simd<f32, 4>) -> simd<f32, 4> {
+    let v = angle + std.simd.f32x4.select(angle < each(0.25), each(0.75), each(-0.25))
+    let off = v - each(0.5)
+    let y = each(4.0) * std.simd.f32x4.max(off, each(0.0) - off) - each(1.0)
+    let y2 = y * y
+    y * ((((each(0.0001515) * y2 - each(0.0046738)) * y2 + each(0.0796897)) * y2 - each(0.6459637)) * y2 + each(1.5707963))
+}
+
+/// Adds the next frames of one tongue, up to eight.
+@inline(always)
+priv fn Reed.sing(mut r: Reed, frames: u64, mut sums: [f32; 8]) {
+    // Frame after frame, so that it does not matter how a block is cut.
+    let angles = [0.0f32; 8]
+    for k in 0..std.num.min(frames, 8) {
+        angles[k] = r.phase.to_f32()
+        r.phase = std.f64.fract(r.phase + r.step)
     }
-    sum
+    for g in 0..(frames + 3) / 4 {
+        let angle = std.simd.f32x4.from_array([angles[4 * g], angles[4 * g + 1], angles[4 * g + 2], angles[4 * g + 3]])
+        // sin((h+1)x) = 2 cos(x) sin(hx) - sin((h-1)x).
+        let cosine = sin_of_four(angle + each(0.25))
+        let twice = cosine + cosine
+        let previous = each(0.0)
+        let current = sin_of_four(angle)
+        let sum = previous
+        for weight in r.partials {
+            sum = sum + current * each(weight)
+            let next = twice * current - previous
+            previous = current
+            current = next
+        }
+        let four = std.simd.f32x4.to_array(sum)
+        for l in 0..4u64 { sums[4 * g + l] += four[l] }
+    }
 }
 
 fn Reedbox.render(mut box: Reedbox, mut notes: Notes, at: u64, mut left: [f32], mut right: [f32]) {
@@ -134,12 +154,15 @@ fn Reedbox.render(mut box: Reedbox, mut notes: Notes, at: u64, mut left: [f32], 
         if !notes.slots[slot].used { continue }
         let key = box.voices[slot]
         let n = notes.slots[slot]
+        let sums = [0.0f32; 8]
+        for reed in mut key.reeds { if reed.step > 0.0 { reed.sing(left.len(), mut sums) } }
         for k in 0..left.len() {
             let noise = lift * audio.rng_bipolar(mut key.random)
             let sum = (noise - key.last[gap - 1]) * (key.air + key.click)
             key.last = [noise, key.last[0], key.last[1], key.last[2]]
-            key.click *= box.click_fall
-            for reed in mut key.reeds { if reed.step > 0.0 { sum += reedbox_sample(mut reed) } }
+            // Down to nothing, for numbers just above it are slow to work with.
+            key.click = if key.click < 1.0e-15 { 0.0 } else { key.click * box.click_fall }
+            sum += sums[k]
             let x = sum * key.gain.at(at + k) * n.step(key.amp, 1.0, notes.fade_step).to_f32()
             left[k] += x
             right[k] += x
