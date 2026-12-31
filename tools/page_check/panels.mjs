@@ -106,6 +106,7 @@ export const PANELS = [
   panel('missing plugins', 'Missing plugins…'),
   panel('finish for release', 'Finish for release…'),
   panel('practice', 'Practise…'),
+  panel('ears', 'Train your ears…'),
   panel('find clashes', 'Find clashes…'),
   panel('tuning', 'Tuning of the song…'),
   panel('reference songs', 'Reference songs…'),

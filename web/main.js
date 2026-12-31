@@ -148,6 +148,7 @@ const EFFECT = {
   measureFile: 15,
   mixJob: 250,
   tidyJob: 296,
+  keepEars: 297,
   watch: 227,
   lendSound: 280,
   viewMix: 232,
@@ -1482,6 +1483,8 @@ try {
   if (ruler === 0 || ruler === 1 || ruler === 2) opened.exports.app_ruler_mode(opened.handle, ruler)
   const tours = settings.get('tours')
   if (Number.isInteger(tours) && tours >= 0) opened.exports.app_tours(opened.handle, tours)
+  const ears = settings.get('ears')
+  if (Number.isSafeInteger(ears)) opened.exports.app_ear_best(opened.handle, ears)
   const keys = settings.get('shortcuts')
   if (typeof keys === 'string') lend(opened.exports, [new TextEncoder().encode(keys)], (ptr, length) => opened.exports.app_set_key_changes(opened.handle, ptr, length))
   const marks = settings.get('sounds')
@@ -1906,6 +1909,7 @@ function perform(effect, argument) {
     case EFFECT.groove: return grooves(ui, argument)
     case EFFECT.hearPhrase: return argument ? phrase.start() : phrase.stop()
     case EFFECT.keepSoundMarks: return settings.set('sounds', new TextDecoder().decode(pull(ui.exports, Uint8Array, (ptr, length) => ui.exports.app_sound_marks(ui.handle, ptr, length))))
+    case EFFECT.keepEars: return settings.set('ears', argument)
     case EFFECT.hearChord:
       audio.resume()
       return playChord(argument)
