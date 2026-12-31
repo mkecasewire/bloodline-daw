@@ -277,6 +277,7 @@ In a narrow window some of the numbers are left out.
 | **Pitch and harmony** | Add an octave, a harmony in the key of the song or wide doubles. |
 | **Shifter** | Move all frequencies by the same number of Hertz for swirls, tunnels and metal, or switch on **Ring** for robots and bells. |
 | **Tremolo and pan** | Move level or stereo position in time with the song or at a free rate, with harmonic split and dynamic speed. |
+| **Live tuning** | Correct the pitch of one voice, also while you sing. |
 | **Rotating speaker** | Spin the sound through a horn and drum. Switch **Speed** between **Slow**, **Fast** and **Stop**, or adjust **Drive**, **Balance** and microphone placement. |
 | **Drum bus** | Make drums hit harder with one effect. |
 | **Grain cloud** | Dissolve a voice, a guitar or anything else into short pieces of its last four seconds. |
@@ -325,6 +326,22 @@ clearer and more electric. If it is too much, turn down **Mix**.
 
 Switch **Middle and sides** on to treat them on their own, for a ringing that only one of them has. Off treats left and right together. The effect needs about 50 ms to hear ahead.
 The song stays in time, but switch it off while you play or sing through the track.
+
+## Correct a voice while singing
+
+1. Add **Live tuning** to the track with the voice, before the reverb. It begins with the
+   [key of the song](notes.md) if you have set one. Otherwise choose **Key** and **Scale**.
+   **Use …** goes back to the key of the song.
+2. For single notes, set **Scale** to **Own notes** and turn each note from C to B on or off.
+3. Set **Speed**. `0` is hard and instant, an effect of its own. From about `100` nobody hears it work.
+4. Turn up **Keep vibrato** to keep the singer's own movement around each note. Turn up **Leave alone**
+   to touch only what is further off than that. **Amount** sets how much of the way it goes.
+5. **Formants** makes the voice smaller or larger without changing the notes.
+
+Breath and S sounds pass unchanged. It is made for one voice at a time, from about 70 to 1,000 Hz.
+It adds no delay, so it also works with [Hear yourself](recording.md); a sung note comes at most about one wave later,
+9 ms for a low A and 2 ms for a high one. With **Formants** above 0 low notes come a little later still.
+To correct single notes of a finished recording, use **Correct pitch…** in the menu of a clip.
 
 ## Distort a part of the sound
 

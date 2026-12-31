@@ -65,6 +65,8 @@ pub const PITCHER: u32 = catalog.PITCHER
 pub const SHIFTER: u32 = catalog.SHIFTER
 /// Level tremolo, equal-power stereo pan, harmonic crossover and beat-synced shapes.
 pub const TREMOLO: u32 = catalog.TREMOLO
+/// Corrects a voice while it is sung.
+pub const LIVE_TUNE: u32 = catalog.LIVE_TUNE
 /// Rotating speaker cabinet with independent horn and drum rotors.
 pub const ROTARY: u32 = catalog.ROTARY
 /// A slow and gentle compressor for groups and the whole mix.
@@ -90,7 +92,7 @@ pub const STEP_FX: u32 = catalog.STEP_FX
 /// Freezes, blurs, thins out and moves the spectrum.
 pub const SPECTRAL: u32 = catalog.SPECTRAL
 /// Every kind, in menu order.
-pub const KINDS: [u32; 41] = catalog.EFFECTS
+pub const KINDS: [u32; 42] = catalog.EFFECTS
 
 /// The name of an effect, or `.None` for any other kind.
 pub fn kind_name(kind: u32) -> Option<str> {
@@ -136,6 +138,7 @@ priv enum Unit {
     Pitcher(Pitcher)
     Shifter(Shifter)
     Tremolo(Tremolo)
+    LiveTune(LiveTune)
     Rotary(Rotary)
     BusGlue(BusGlue)
     DrumBus(DrumBus)
@@ -211,6 +214,7 @@ pub fn Device.new(kind: u32, rate: f32) -> Option<Device> {
         catalog.SPACE => .Space(new_space(hz))
         catalog.SHIFTER => .Shifter(new_shifter(hz))
         catalog.TREMOLO => .Tremolo(new_tremolo(hz))
+        catalog.LIVE_TUNE => .LiveTune(new_live_tune(hz))
         catalog.ROTARY => .Rotary(new_rotary(hz))
         catalog.BUS_GLUE => .BusGlue(new_bus_glue(hz))
         catalog.DRUM_BUS => .DrumBus(new_drum_bus(hz))
@@ -353,6 +357,10 @@ pub fn Device.set(mut d: Device, index: u32, value: f64) -> bool {
         .Pitcher(u) => {
             pitcher_set(mut u, i, value, snap)
             d.unit = .Pitcher(move u)
+        }
+        .LiveTune(u) => {
+            live_tune_set(mut u, index, value, snap)
+            d.unit = .LiveTune(move u)
         }
         .Rotary(u) => {
             rotary_set(mut u, i, value, snap)
@@ -643,6 +651,10 @@ pub fn Device.process_at(mut d: Device, mut left: [f32], mut right: [f32], beat:
             tremolo_process_at(mut u, mut left, mut right, beat, bpm)
             d.unit = .Tremolo(move u)
         }
+        .LiveTune(u) => {
+            live_tune_process(mut u, mut left, mut right)
+            d.unit = .LiveTune(move u)
+        }
         .Rotary(u) => {
             rotary_process(mut u, mut left, mut right)
             d.unit = .Rotary(move u)
@@ -844,6 +856,10 @@ pub fn Device.reset(mut d: Device) {
         .Tremolo(u) => {
             tremolo_reset(mut u)
             d.unit = .Tremolo(move u)
+        }
+        .LiveTune(u) => {
+            live_tune_reset(mut u)
+            d.unit = .LiveTune(move u)
         }
         .Rotary(u) => {
             rotary_reset(mut u)

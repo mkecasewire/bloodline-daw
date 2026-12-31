@@ -1,0 +1,47 @@
+/// What the panel of the live tuning has beside its settings: the key of the song, and the delay in words.
+namespace app;
+
+priv fn is_tune_note(index: u32) -> bool { index is catalog.TUNE_KEY | catalog.TUNE_SCALE || index >= catalog.TUNE_NOTES }
+
+/// The values of a sound for a device or an effect with these settings. Live tuning keeps its key, scale and notes, because
+/// they belong to the song.
+fn sound_values(kind: u32, values: Vec<f64>, own: Vec<f64>) -> Vec<f64> {
+    if kind != catalog.LIVE_TUNE || own.len() != values.len() { return values.clone() }
+    [if is_tune_note(i.to_u32()) { own[i] } else { values[i] } for i in 0..values.len()]
+}
+
+/// Whether live tuning keeps to another key than the song, which has one.
+priv fn Model.off_key(m: Model, x: session.Device) -> bool {
+    let .Some(k) = m.song.song_key() else { return false }
+    x.params[catalog.TUNE_KEY.to_u64()] != k.tonic.to_f64() || x.params[catalog.TUNE_SCALE.to_u64()] != k.scale.to_f64()
+}
+
+/// Gives live tuning the key of the song, if it has one, inside an undo step. The scales have the same numbers in both.
+fn Model.tune_to_song(mut m: Model, id: u32) {
+    let .Some(k) = m.song.song_key() else { return }
+    m.song.set_device_param(id, catalog.TUNE_KEY, k.tonic.to_f64())
+    let _ = m.song.set_device_param(id, catalog.TUNE_SCALE, k.scale.to_f64())
+}
+
+/// Notes of one's own begin with those of the scale before, so that nothing changes yet.
+fn start_own_notes(mut m: Model, x: session.Device) {
+    let notes = catalog.tune_notes(x.params[catalog.TUNE_KEY.to_u64()].to_u32(), x.params[catalog.TUNE_SCALE.to_u64()].to_u32())
+    m.song.begin()
+    for i in 0..12u32 { m.song.set_device_param(x.id, catalog.TUNE_NOTES + i, ((notes >> i) & 1).to_f64()) }
+    m.song.set_device_param(x.id, catalog.TUNE_SCALE, catalog.TUNE_OWN.to_f64())
+    m.song.commit()
+}
+
+/// The settings that count now: single notes only for notes of one's own.
+fn tune_settings(x: session.Device) -> Vec<u32> {
+    let own = x.params[catalog.TUNE_SCALE.to_u64()] == catalog.TUNE_OWN.to_f64()
+    [i for i in 0..if own { catalog.TUNE_PARAMS } else { catalog.TUNE_NOTES }]
+}
+
+/// Draws what stands in the title of the panel.
+fn tune_title(mut v: ui.View<Msg>, m: Model, x: session.Device) {
+    line(mut v, "delay", "Delay 0 ms. Sung notes come about one wave later at most.", 11.0, 0, DIM_TEXT)
+    if m.off_key(x) && m.song.song_key() is .Some(k) {
+        value_button(mut v, "song", "Use the key of the song", "Use ${key_words(k)}", .Plain, 150.0, 23.0, ui.Font.aligned(11.0, 0, .Center), Msg.Device { msg: .SongKey })
+    }
+}

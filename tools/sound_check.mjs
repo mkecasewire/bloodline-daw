@@ -130,6 +130,15 @@ const songs = [
       0, 0.5, 0.7, 0, 0.35, 0.7, 0, 0.9, 0.7, 0, 0.6, 0.7, 0, 0.6, 0.7, 0, 0.6, 0.7] }, clips: [{ sample: 920, dur: 8, tempo: 60 }] },
     { gain: 0 },
   ] },
+  { name: 'Live tuning with automation', live: true, stereo: true, project: { next_id: 100 }, tracks: [{
+    effects: [{ id: 50, kind: 35, on: true, params: [0, 0, 0, 100, 0, 0, 0, 100, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1] }],
+    lanes: [{ target: 50, param: 6, points: [{ beat: 0, value: -5 }, { beat: 1, value: 5 }] }],
+  }] },
+  // The last wave comes after the end of the first clip, so a silent one keeps it within the song.
+  { name: 'Live tuning in an export', tracks: [{
+    clips: [{ dur: 0.75 }, { start: 1.5, dur: 0.25, gain: 0 }],
+    effects: [{ id: 50, kind: 35, on: true, params: [2, 0, 30, 100, 0, 50, 3, 80, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1] }],
+  }], project: { next_id: 100 } },
 ]
 
 export const db = (value) => 20 * Math.log10(value)

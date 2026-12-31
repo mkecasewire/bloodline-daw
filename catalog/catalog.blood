@@ -60,6 +60,8 @@ pub const PITCHER: u32 = 25
 pub const SHIFTER: u32 = 26
 /// Modulates level, stereo pan or both, free or in time with the song.
 pub const TREMOLO: u32 = 28
+/// Corrects a voice while it is sung.
+pub const LIVE_TUNE: u32 = 35
 /// Rotating speaker cabinet with horn, drum and tube drive.
 pub const ROTARY: u32 = 36
 /// A slow and gentle compressor for groups and the whole mix.
@@ -85,13 +87,13 @@ pub const SPECTRAL: u32 = 37
 /// Makes a sound wide and keeps what is heard in mono.
 pub const SURROUND_WIDTH: u32 = 46
 /// Every effect, in menu order.
-pub const EFFECTS: [u32; 41] = [
+pub const EFFECTS: [u32; 42] = [
     EQUALISER, COMPRESSOR, DELAY, REVERB, LIMITER,
     SATURATOR, CHORUS, FLANGER, PHASER, BITCRUSHER,
     GATE, DE_ESSER, STEREO_TOOL, TRANSIENT_SHAPER, GLITCH, DYNAMIC_EQ,
     AMP, MULTIBAND, ROOM, DUCKER, VOCODER, FILTER, ECHO,
     SPACE, PITCHER, SHIFTER, RESONATORS, TREMOLO, WORN, STEP_FX,
-    WARMTH, DRUM_BUS, GRAINS, DISTORTION, ROTARY, SPECTRAL, BUS_GLUE,
+    WARMTH, DRUM_BUS, GRAINS, DISTORTION, LIVE_TUNE, ROTARY, SPECTRAL, BUS_GLUE,
     VOWEL, CLIPPER, SOFTEN, SURROUND_WIDTH,
 ]
 
@@ -195,6 +197,7 @@ pub fn kind_name(kind: u32) -> Option<str> {
         PITCHER => .Some("Pitch and harmony")
         SHIFTER => .Some("Shifter")
         TREMOLO => .Some("Tremolo and pan")
+        LIVE_TUNE => .Some("Live tuning")
         ROTARY => .Some("Rotating speaker")
         BUS_GLUE => .Some("Glue")
         DRUM_BUS => .Some("Drum bus")
@@ -277,6 +280,7 @@ pub fn param(kind: u32, index: u32) -> Option<Param> {
         PITCHER => pitcher_param(index)
         SHIFTER => shifter_param(index)
         TREMOLO => tremolo_param(index)
+        LIVE_TUNE => live_tune_param(index)
         ROTARY => rotary_param(index)
         BUS_GLUE => bus_glue_param(index)
         DRUM_BUS => drum_bus_param(index)

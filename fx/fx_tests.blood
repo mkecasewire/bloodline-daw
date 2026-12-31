@@ -126,6 +126,7 @@ priv fn lively(kind: u32) -> Vec<(u64, f64)> {
         catalog.RESONATORS => [(catalog.RESON_CHORD, 2.0), (catalog.RESON_DECAY, 0.4), (catalog.RESON_BRIGHT, 70.0), (catalog.RESON_MIX, 80.0)]
         catalog.TREMOLO => [(catalog.TRM_DEPTH.to_u64(), 80.0), (catalog.TRM_RATE.to_u64(), 5.0), (catalog.TRM_OFFSET.to_u64(), 90.0), (catalog.TRM_HARMONIC.to_u64(), 40.0)]
         catalog.VOWEL => [(catalog.VOW_MOVEMENT.to_u64(), 1.0), (catalog.VOW_TIME.to_u64(), 4.0), (catalog.VOW_DRIVE.to_u64(), 30.0), (catalog.VOW_MIX.to_u64(), 80.0)]
+        catalog.LIVE_TUNE => [(0, 9.0), (1, 0.0), (2, 0.0), (5, 20.0), (6, 3.0), (7, 80.0)]
         catalog.ROTARY => [(ROTARY_SPEED, 1.0), (ROTARY_MIX, 80.0), (ROTARY_DRIVE, 40.0), (ROTARY_MIC_ANGLE, 140.0), (ROTARY_MIC_DIST, 50.0)]
         catalog.BUS_GLUE => [(catalog.GLUE_THRESHOLD, -30.0), (catalog.GLUE_RATIO, 1.0), (catalog.GLUE_ATTACK, 2.0), (catalog.GLUE_MAKEUP, 6.0), (catalog.GLUE_MIX, 80.0), (catalog.GLUE_COLOUR, 60.0)]
         catalog.GRAINS => [(catalog.GRAINS_LENGTH, 60.0), (catalog.GRAINS_DENSITY, 90.0), (catalog.GRAINS_POSITION, 0.01), (catalog.GRAINS_SPREAD, 0.05), (catalog.GRAINS_PITCH_SPREAD, 7.0), (catalog.GRAINS_REVERSE, 40.0), (catalog.GRAINS_FEEDBACK, 60.0), (catalog.GRAINS_MIX, 60.0)]
@@ -189,6 +190,7 @@ test "the kinds and their parameters keep their numbers" {
         "32 Drum bus: Character, Drive %, Crunch %, Hit %, Boom %, Boom note key, Boom decay s, Damp Hz, Squeeze %, Mix %, Output dB",
         "33 Grain cloud: Length ms, Density per s, In time, Position s, Position spread s, Pitch semitones, Pitch spread semitones, Scale, Reverse %, Pan spread %, Feedback %, Freeze, Timing spread %, Mix %",
         "34 Distortion: Bands, 1 Kind, 1 Drive dB, Tone before dB, Tone after dB, High cut Hz, Gate dB, Match level, Output dB, Mix %, 1 Level dB, 1 On, Low cut Hz, Feedback %, Feedback pitch Hz, Low border Hz, 2 Kind, 2 Drive dB, 2 Level dB, 2 On, High border Hz, 3 Kind, 3 Drive dB, 3 Level dB, 3 On",
+        "35 Live tuning: Key, Scale, Speed ms, Amount %, Leave alone cents, Keep vibrato %, Formants st, Mix %, C, C#, D, D#, E, F, F#, G, G#, A, A#, B",
         "36 Rotating speaker: Speed, Mix %, Drive %, Balance %, Mic angle °, Mic distance %, Horn slow Hz, Horn fast Hz, Drum slow Hz, Drum fast Hz, Horn time s, Drum time s",
         "37 Freeze and blur: Freeze, Fade s, Blur s, Smear %, Tones to keep, Strongest tones, Gate dB, Shift Hz, Stretch %, Window, Mix %",
         "39 Glue: Threshold dB, Ratio, Attack, Release, Makeup dB, Mix %, At most dB, Less bass Hz, Mid/side, Colour %",
@@ -306,8 +308,8 @@ test "blocks that differ in length or are too long are left alone" {
         assert a == long
         assert b == long
         d.process(mut a[0..MAX_BLOCK], mut b[0..MAX_BLOCK])
-        // Without a voice the vocoder lets the sound through.
-        assert (a == long) == (kind == VOCODER)
+        // Without a voice the vocoder and the live tuning let the sound through.
+        assert (a == long) == (kind == VOCODER || kind == LIVE_TUNE)
     }
 }
 
@@ -383,7 +385,7 @@ test "neutral settings return the input unchanged" {
     let cases: Vec<(u32, u32)> = [
         (COMPRESSOR, COMP_MIX.to_u32()), (DELAY, DELAY_MIX.to_u32()), (REVERB, REVERB_MIX.to_u32()),
         (CHORUS, CHORUS_MIX.to_u32()), (FLANGER, FLANGER_MIX.to_u32()), (PHASER, PHASER_MIX.to_u32()),
-        (BITCRUSHER, CRUSH_MIX.to_u32()), (SPACE, SPACE_MIX.to_u32()), (SHIFTER, catalog.SHIFT_MIX.to_u32()), (TREMOLO, catalog.TRM_MIX), (BUS_GLUE, catalog.GLUE_MIX.to_u32()), (DRUM_BUS, catalog.DB_MIX), (GRAINS, catalog.GRAINS_MIX.to_u32()), (RESONATORS, catalog.RESON_MIX.to_u32()), (WORN, WORN_MIX.to_u32()), (STEP_FX, catalog.STEP_MIX), (WARMTH, WARM_MIX.to_u32()), (SURROUND_WIDTH, catalog.WIDE_MIX.to_u32()), (VOWEL, catalog.VOW_MIX),
+        (BITCRUSHER, CRUSH_MIX.to_u32()), (SPACE, SPACE_MIX.to_u32()), (SHIFTER, catalog.SHIFT_MIX.to_u32()), (TREMOLO, catalog.TRM_MIX), (BUS_GLUE, catalog.GLUE_MIX.to_u32()), (DRUM_BUS, catalog.DB_MIX), (GRAINS, catalog.GRAINS_MIX.to_u32()), (RESONATORS, catalog.RESON_MIX.to_u32()), (WORN, WORN_MIX.to_u32()), (STEP_FX, catalog.STEP_MIX), (WARMTH, WARM_MIX.to_u32()), (SURROUND_WIDTH, catalog.WIDE_MIX.to_u32()), (VOWEL, catalog.VOW_MIX), (LIVE_TUNE, catalog.TUNE_MIX),
     ]
     for c in cases {
         let d = device(c.0, RATE, lively(c.0))
@@ -541,6 +543,8 @@ priv fn bound(kind: u32) -> f32 {
         catalog.PHASER => 50.0
         catalog.BITCRUSHER => 2.0
         catalog.GATE => 1.0
+        // Reading between two frames can pass their peaks a little.
+        catalog.LIVE_TUNE => 1.5
         catalog.DE_ESSER => 4.0
         catalog.STEREO_TOOL => 6.0
         // Two voices with two copies each, whose periods may add up.
@@ -607,6 +611,8 @@ priv fn rest_seconds(kind: u32, values: [f64]) -> f64 {
         catalog.WARMTH => 0.4
         // The delay and the fade of a held moment at 8 kHz, then 120 dB of blur.
         catalog.SPECTRAL => if values[catalog.SPEC_FREEZE] != 0.0 { 1.0e6 } else { 2.6 + values[catalog.SPEC_FADE] + 14.0 * values[catalog.SPEC_BLUR] }
+        // Until the voice counts as ended.
+        catalog.LIVE_TUNE => 0.1
         _ => 0.01
     }
 }
@@ -689,6 +695,7 @@ test "long random movement stays bounded: drum bus" (seed: u64) { wander(DRUM_BU
 test "long random movement stays bounded: grain cloud" (seed: u64) { wander(GRAINS, seed) }
 test "long random movement stays bounded: distortion" (seed: u64) { wander(DISTORTION, seed) }
 test "long random movement stays bounded: vowels" (seed: u64) { wander(VOWEL, seed) }
+test "long random movement stays bounded: live tuning" (seed: u64) { wander(LIVE_TUNE, seed) }
 test "long random movement stays bounded: clipper" (seed: u64) { wander(CLIPPER, seed) }
 test "long random movement stays bounded: harshness" (seed: u64) { wander(SOFTEN, seed) }
 test "long random movement stays bounded: worn" (seed: u64) { wander(WORN, seed) }

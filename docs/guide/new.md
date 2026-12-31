@@ -117,6 +117,8 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
   loudness of the track. Find it under **Colour** in **Effects**. Read more in [Mixing](mixing.md).
 - **Hold a group or the whole mix together.** The new effect **Glue** is a slow and gentle compressor with few choices and a release that
   adapts to the music. Find it under **Loudness** in **Effects**. Read more in [Mixing](mixing.md).
+- **Correct a voice while singing.** The new effect **Live tuning** brings each note to the key of the song, from hidden help to hard
+  and instant. It adds no delay, so you can hear it with **Hear yourself** while you record. Read more in [Mixing](mixing.md).
 - **Give your song chords.** A thin line under the ruler names the chord of each bar. Double-click it for suggestions that suit the
   key, or let Bloodline find the chords of your notes or of a recording. The note editor marks what suits them, and Ideas
   can follow them. [Show or hide the chord track](app) Read more in [Chords of the song](chords.md).

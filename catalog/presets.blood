@@ -208,6 +208,7 @@ pub fn preset_count(kind: u32) -> u32 {
         PITCHER => PITCHER_SOUNDS.len().to_u32()
         SHIFTER => SHIFTER_SOUNDS.len().to_u32()
         TREMOLO => TREMOLO_SOUNDS.len().to_u32()
+        LIVE_TUNE => LIVE_TUNE_SOUNDS.len().to_u32()
         ROTARY => ROTARY_SOUNDS.len().to_u32()
         BUS_GLUE => BUS_GLUE_SOUNDS.len().to_u32()
         DRUM_BUS => DRUM_BUS_SOUNDS.len().to_u32()
@@ -295,6 +296,10 @@ pub fn preset(kind: u32, index: u32) -> Option<Preset> {
     }
     if kind == TREMOLO {
         let p = TREMOLO_SOUNDS[i]
+        return .Some(Preset { name: p.name.clone(), values: p.values[0..p.values.len()].to_vec() })
+    }
+    if kind == LIVE_TUNE {
+        let p = LIVE_TUNE_SOUNDS[i]
         return .Some(Preset { name: p.name.clone(), values: p.values[0..p.values.len()].to_vec() })
     }
     if kind == ROTARY {
