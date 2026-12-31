@@ -79,6 +79,10 @@ Click the ruler where the chords begin and open **Play and write › Ideas**. Wi
 bass and melody follow your line. Choose **New ones** for ideas with chords of their own. Read more in
 [Ideas, drummer and drum steps](ideas.md).
 
+## Print them above the words
+
+With [lyrics](lyrics.md) in the song, **Lyrics: Sheet with words and chords…** in the search shows both on paper, for any key or capo.
+
 ## Change the key of the song
 
 Press **Ctrl+K** and choose **Change the key of the song…** to move the key, chords, notes, layers and recordings of the song together, by semitones or to a target key.

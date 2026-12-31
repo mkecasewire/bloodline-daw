@@ -25,7 +25,7 @@ priv fn add_hand_beat(mut m: Model, index: u64) {
     }
     m.fill_kit(device, kit)
     m.song.commit()
-    m.heights.remove(track)
+    m.row_added(track)
     m.track = .Some(track)
     m.picked = [clip ?? 0]
     m.range = .None

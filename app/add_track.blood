@@ -14,8 +14,7 @@ pub fn Model.new_track(mut m: Model, instrument: bool) {
         return
     }
     m.song.commit()
-    // An undone track may have had the same id.
-    m.heights.remove(id)
+    m.row_added(id)
     choose_track(mut m, id)
     if instrument { open_instrument(mut m, id) }
     if m.song.project().tracks.find_index({ t => t.id == id }) is .Some(row) { m.reveal_row(row) }
