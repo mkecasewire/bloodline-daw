@@ -1312,6 +1312,9 @@ app_measured(h, kind: u32, values: [f32]) -> bool    0 what plays, 1 the exporte
 app_mix_job(h, mut out: [u8]) -> u32             what to do with the kept mixes as JSON, after request 250; 0 for nothing
 app_mix_show(h, place: u32) -> bool              has the song play a mix for that, from 1, or its own for 0; false once it was stopped
 app_mix_done(h, loud: [f32]) -> bool             ends it, with the loudness of both mixes in LUFS, or nothing
+app_versions_job(h, mut out: [u8]) -> u32        which versions of the song to export as JSON, after request 5 with 2; 0 once it was stopped
+app_versions_show(h, place: u32) -> bool         mutes what the version at a place leaves out, from 1; false once it was stopped
+app_versions_done(h) -> bool                     gives the song its own mutes back; false if it has them
 app_tidy_job(h, mut out: [u8]) -> u32            which stereo files to compare or make mono as JSON, after request 296; 0 for nothing
 app_tidy_done(h, ids: [u32]) -> bool             ends it: with the files that have two equal sides, or pairs of a file and its mono copy
 app_preview_sample(h) -> u32                     selected audio file, 0 for none
@@ -1577,7 +1580,7 @@ app_transport_state(h, mut out: [f64]) -> u32    [playing, bpm, loop_on, loop_st
 `app_import_end` completes nothing by itself: a sample is ready once every declared frame has been fed. The first audio
 of a project that still has the default tempo sets the tempo, if one was recognised.
 
-Effects: `1` play from arg seconds, `2` stop, `3` seek to arg seconds, `4` choose audio files, `5` start export with `app_export_settings`,
+Effects: `1` play from arg seconds, `2` stop, `3` seek to arg seconds, `4` choose audio files, `5` start export with `app_export_settings` (2 the versions of `app_versions_job`),
 `6` load the demo project, `7` start a new project (the host clears stored samples), `11` choose an Ableton Live set, `12`
 choose the folder with its audio (arg 0) or take the files that have only the right name (1), `13` convert that audio and build the project,
 `14` measure the main track (arg 1 start or start again, 0 stop), `15` measure the file an export would write, `16` stop the running export, `225` hide and check the song’s video on opening Export (0, answered with `app_export_film`) or restore its window on closing (−1), `226` choose the picture for exports (0) or remove it (1), `24` save a copy to a project file, `25`
@@ -2160,6 +2163,15 @@ it: then it is switched off. A frozen track keeps its effects. `MixGaps` names w
 `app/mixes.blood` holds the panel. Comparing is an open gesture that is always taken back: `end_mix` runs before every message, and `saved`
 gives the song from before. Effect `250` has `web/mixes.js` do the job of `app_mix_job`: it puts each mix into the song with
 `app_mix_show`, renders it as an export does, and answers with `app_mix_done`. `Session.turn_down` lowers the louder one in the plan only.
+
+## Versions of a song
+
+`app/song_versions.blood` holds **Export › Versions…**: which versions, and which tracks are voices, guessed from `listen/` and the
+names. Making them is an open gesture that is always taken back, as with mixes: `end_versions` runs before every message, so Stop, an
+error and any change to the song bring its own mutes back. `web/song-versions.js` has the song play each version in turn with
+`app_versions_show` and renders its plan as an ordinary export, through the same Main. All get the length of the longest
+(`least_frames` of `exportFiles`) and the gain of the loudest (`least_peak`), so one is made again if a later one needs more.
+`web/sing-along.js` draws the words of the lyrics into a video, and `filmFile` puts the sound under it.
 
 ## Tidying up
 

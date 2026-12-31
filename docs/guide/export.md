@@ -60,6 +60,32 @@ part, such as **01 Intro** and **02 Verse**. What plays before the first named p
 
 If a part would be too loud, all are turned down by the same amount.
 
+## Versions for singers and videos
+
+Choose **Versions…** in Export to get several versions of the finished song in one ZIP.
+
+| Version | What it leaves out |
+| --- | --- |
+| **Complete** | Nothing |
+| **Instrumental** | All voices |
+| **Voices only** | Everything else |
+| **Without the lead voice** | The lead voice. The backing voices stay |
+| **One part of the song** | All before and after one [named part](arrangement.md) |
+| **Sing-along video** | The voices. The words are on the screen |
+
+1. Tick what you want.
+2. Check which tracks are voices. Bloodline guesses from their sound and their names. Choose **Music**, **Lead voice** or
+   **Backing** where it is wrong.
+3. Click **Export versions**. **Format and details…** leads back to the format, the quality and the title.
+
+All versions go through the same effects of **Main** and are turned down by the same amount, so they are as loud as in the song. All
+but the single part start together and are equally long. The files are called **Title (Instrumental)** and so on. The mutes of
+your song stay as they were, also if you click **Stop**. A track that you muted yourself stays out of every version.
+
+The **Sing-along video** needs [words with times](lyrics.md). It shows the line that is sung and the next one on a dark
+background, as an MP4 with **AAC**, or a MOV if you chose another format. Some browsers cannot make a video. You then get the
+other versions and a message.
+
 ## An MP3 to send
 
 Choose **MP3** as the format. Every browser can make one, and nearly everything plays it.

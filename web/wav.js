@@ -869,6 +869,8 @@ export function tagsOf(settings, picture, piece, track, tracks) {
  *
  * With `settings.finer` the song is calculated at twice the rate and then brought down, so that the overtones of distortion and
  * synths do not fold back.
+ * `settings.least_frames` (at the rate of the project) and `settings.least_peak` make a mix longer and quieter, so that it fits
+ * others. `longest` and `loudest` of the result are what it has.
  *
  * With `settings.place` WAV and AIFF files say where they belong, with `settings.markers` { name, s } among it.
  *
@@ -912,7 +914,8 @@ export async function exportFiles({
   const tags = pieces.map((piece, i) => tagsOf(settings, picture, piece, i + 1, pieces.length))
 
   const finer = canBeFiner(projectRate) && !!settings.finer
-  const workRate = finer ? 2 * projectRate : projectRate
+  const finerBy = finer ? 2 : 1
+  const workRate = finerBy * projectRate
   const engine = new Engine(module, workRate)
   try {
     let missing = 0
@@ -961,6 +964,17 @@ export async function exportFiles({
       }))
       played += to - from
     }
+    // Versions of a song get the length of the longest and the gain of the loudest.
+    const longest = rendered.reduce((most, { frames }) => Math.max(most, frames), 0)
+    for (const mix of rendered) {
+      // Whole frames of the project, so that a finer mix is as long as the others.
+      const least = settings.least_frames === undefined ? 0 : Math.max(settings.least_frames, Math.ceil(mix.frames / finerBy)) * finerBy
+      for (let left = least - mix.frames; left > 0; left -= BLOCK) {
+        const size = Math.min(BLOCK, left)
+        mix.blocks.push([new Float32Array(size), new Float32Array(size)])
+        mix.frames += size
+      }
+    }
 
     // The files at one rate. Formats that share it share the audio.
     const rates = [...new Set(formats.map((format) => rateOf(format, requestedRate)))]
@@ -983,7 +997,7 @@ export async function exportFiles({
           : await resampleMix(mix, workRate, rate, { periodic: foldTail, targetFrames, onProgress: report, signal }))
       }
       // One gain for all, or the parts of a song would not be as loud as in it.
-      const peak = made.reduce((high, mix) => Math.max(high, mix.peak), 0)
+      const peak = made.reduce((high, mix) => Math.max(high, mix.peak), settings.least_peak ?? 0)
       mixes.set(rate, { peak, made: made.map((mix) => ({ ...mix, peak })) })
     }
 
@@ -1060,7 +1074,7 @@ export async function exportFiles({
     }
     for (const file of files) if (file.parts) file.bytes = file.parts.reduce((sum, part) => sum + part.byteLength, 0)
     onProgress(1, 'Done')
-    return { files, ...measured, clippedDb, missing }
+    return { files, ...measured, clippedDb, missing, loudest, longest: Math.max(Math.ceil(longest / finerBy), settings.least_frames ?? 0) }
   } finally {
     engine.x.bl_close(engine.handle)
   }
