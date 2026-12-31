@@ -151,7 +151,7 @@ project, [save a copy](storage.md).
 Give the drummer or a singer the click of the song. It follows every change of tempo and time signature.
 
 1. [Name the parts of the song](arrangement.md), such as **Verse** and **Chorus**.
-2. Click **Export…** and then **Click for the band…**.
+2. Click **Export…** and then **Click for the band…**, or open the project menu and choose **Save and send › Click for the band…**.
 3. Choose what to make, then click **Make the click**.
 
 | Choice | What you get |
