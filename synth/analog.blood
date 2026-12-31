@@ -147,7 +147,7 @@ fn Analog.tick(mut a: Analog, notes: Notes, mut v: Values) {
     let course = SYNTH_MOVERS.read(v, seconds)
     for i in 0..a.tones.len() {
         if !notes.slots[i].used { continue }
-        v.enter(SYNTH, notes.slots[i].pitch, notes.ages[i])
+        v.enter(SYNTH, notes.slots[i].pitch, notes.slots[i].hit, notes.ages[i])
         let t = a.tones[i]
         let own = if alone { SYNTH_MOVERS.read(v, seconds) } else { course }
         t.motion.step(own, a.bend, notes.slots[i].held)
@@ -169,7 +169,8 @@ priv fn aim_tone(mut t: Tone, n: Note, v: Values, course: Course, rate: f64, ste
     let octaves = v.now(SYNTH_CUTOFF) + t.sweep.level * v.now(SYNTH_FILTER_AMOUNT) + sway.octaves + n.brighter(v)
     // Q from 0.71, which has no peak, to 16.
     let q = audio.fast_exp2((4.5 * v.now(SYNTH_RESONANCE) - 0.5).to_f32())
-    t.filter.aim(audio.fast_exp2(octaves.to_f32()), q, rate.to_f32(), t.wide)
+    // The voices run at this rate for a song at 48,000 Hz too, so there is nothing to match.
+    t.filter.aim(audio.fast_exp2(octaves.to_f32()), q, rate.to_f32(), t.wide, false)
     let width = v.now(SYNTH_WIDTH)
     t.width.aim((std.f64.clamp(width + sway.shape / 2.0, 0.05, 0.95) - width).to_f32(), steps, jump)
     t.level.aim(sway.level.to_f32(), steps, jump)

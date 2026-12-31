@@ -95,7 +95,20 @@ priv fn moves_well(m: reaper.Moves) -> bool { in_order(m.volume) && in_order(m.p
 /// Checks the references between the parts of a REAPER project and that its numbers can be used.
 @export("read_reaper")
 pub fn read_reaper(data: [u8]) -> u32 {
-    let set = reaper.read(data) catch { reaper.Refused { .. } => return 2 }
+    set_well(reaper.read(data) catch { reaper.Refused { .. } => return 2 })
+}
+
+/// The same for the set that an Ardour session becomes, beside a MIDI file of one note. 0 read, 2 refused, or `BAD_OUTPUT`.
+@export("read_ardour")
+pub fn read_ardour(data: [u8]) -> u32 {
+    let bytes: Vec<u8> = []
+    for x in [77u8, 84, 104, 100, 0, 0, 0, 6, 0, 0, 0, 1, 0, 96, 77, 84, 114, 107, 0, 0, 0, 12, 0, 144, 60, 100, 96, 128, 60, 0, 0, 255, 47, 0] { bytes.push(x) }
+    let s = ardour.read(data, ardour.MidiFiles { paths: ["Keys-1.mid"], sizes: [bytes.len()], bytes }) catch { ardour.Refused { .. } => return 2 }
+    if s.rights.len() != s.set.files.len() { return BAD_OUTPUT + 7 }
+    set_well(s.set)
+}
+
+priv fn set_well(set: reaper.Set) -> u32 {
     if !time(set.bpm) || set.bpm == 0.0 || set.numerator == 0 || set.denominator == 0 { return BAD_OUTPUT }
     if !in_order(set.tempos) || set.tempos.any({ p => p.value <= 0.0 }) || !moves_well(set.master.moves) { return BAD_OUTPUT + 1 }
     for (at, (above, below)) in set.meters { if !time(at) || above == 0 || below == 0 { return BAD_OUTPUT + 1 } }
@@ -263,6 +276,36 @@ pub fn read_audacity(data: [u8]) -> u32 {
     0
 }
 
+/// Checks that everything the AAF reader returns is finite, in range and names what exists.
+@export("read_aaf")
+pub fn read_aaf(data: [u8]) -> u32 {
+    let p = aaf.read(data) catch { aaf.Refused { .. } => return 2 }
+    if p.tracks.is_empty() || p.sounds.len() > aaf.MAX_SOUNDS { return BAD_OUTPUT }
+    for s in p.sounds {
+        if s.parts.is_empty() || s.parts.len() > 2 { return BAD_OUTPUT + 1 }
+        for x in s.parts {
+            if !time(x.rate) || x.channels == 0 { return BAD_OUTPUT + 2 }
+            for q in x.spans { if q.at > data.len() || q.len > data.len() - q.at { return BAD_OUTPUT + 3 } }
+        }
+    }
+    for t in p.tracks {
+        if !(t.pan >= -1.0 && t.pan <= 1.0) { return BAD_OUTPUT + 4 }
+        let end: f64 = 0.0
+        for c in t.clips {
+            if c.sound >= p.sounds.len() || !time(c.start) || !time(c.offset) || !(c.dur > 0.0) || !time(c.gain) { return BAD_OUTPUT + 5 }
+            if !time(c.fade_in) || !time(c.fade_out) || !time(c.cross_in) || !time(c.cross_out) || c.line.len() > aaf.MAX_LINE { return BAD_OUTPUT + 6 }
+            if c.start < end - 0.00001 { return BAD_OUTPUT + 7 }
+            end = c.start + c.dur
+            for k in 0..c.line.len() {
+                if !time(c.line[k].at) || !(c.line[k].level >= 0.0 && c.line[k].level <= aaf.MAX_LEVEL + 0.000001) { return BAD_OUTPUT + 8 }
+                if k > 0 && c.line[k].at < c.line[k - 1].at + 0.0009 { return BAD_OUTPUT + 9 }
+            }
+        }
+    }
+    for k in 1..p.labels.len() { if !(p.labels[k].at > p.labels[k - 1].at) { return BAD_OUTPUT + 10 } }
+    0
+}
+
 /// Checks that everything the LMMS reader returns is finite, in range and names what exists.
 @export("read_lmms")
 pub fn read_lmms(data: [u8]) -> u32 {
@@ -304,6 +347,7 @@ pub fn read_score(data: [u8]) -> u32 {
         if t.controls.any({ c => !time(c.beat) || c.value > 127 }) || t.changes.any({ p => !time(p.beat) || p.number > 127 }) { return BAD_OUTPUT }
     }
     if total == 0 || total > scoreread.MAX_NOTES { return BAD_OUTPUT }
+    if m.chords.view_of().any({ c => !time(c.beat) || !time(c.length) || c.length == 0.0 || c.root > 11 || c.bass > 11 }) { return BAD_OUTPUT }
     if m.song.tempos.any({ t => !time(t.beat) || !time(t.bpm) || t.bpm == 0.0 }) || m.song.markers.any({ t => !time(t.beat) }) { return BAD_OUTPUT }
     if m.song.signatures.any({ s => !time(s.beat) || s.numerator == 0 || s.denominator == 0 }) || m.song.keys.any({ k => k.sharps < -7 || k.sharps > 7 }) { return BAD_OUTPUT }
     0
@@ -358,5 +402,86 @@ pub fn read_tracker(data: [u8]) -> u32 {
         let sound = m.sound(data, i)
         if sound.len() != size || sound.any({ x => !(x >= -1.0 && x <= 1.0) }) { return BAD_OUTPUT }
     }
+    0
+}
+
+/// Reads a sound made for Vital. 0 read, 2 refused, or `BAD_OUTPUT`.
+@export("read_vital")
+pub fn read_vital(data: [u8]) -> u32 {
+    let s = vital.read(data) catch { vital.Refused { .. } => return 2 }
+    if s.settings.any({ x => !x.value.is_finite() }) || s.connections.len() > vital.MAX_CONNECTIONS || s.tables.len() > 3 { return BAD_OUTPUT }
+    for t in s.tables {
+        if t.waves.len() % vital.WAVE != 0 || t.waves.len() > vital.MOST_WAVES * vital.WAVE || t.waves.any({ x => !(x >= -1.0 && x <= 1.0) }) { return BAD_OUTPUT }
+    }
+    0
+}
+
+/// Reads the tunes of a text in ABC notation, at most ten of them, and checks what is played. 0 read, 2 refused, or `BAD_OUTPUT`.
+@export("read_abc")
+pub fn read_abc(data: [u8]) -> u32 {
+    let book = abc.open(data) catch { abc.Refused { .. } => return 2 }
+    if book.tunes.len() > abc.MAX_TUNES { return BAD_OUTPUT }
+    let found: u32 = 2
+    for i in 0..std.num.min(book.tunes.len(), 10) {
+        let t = book.read(i) catch { abc.Refused { .. } => continue }
+        found = 0
+        if t.played > abc.MAX_BARS || !time(t.bpm) || t.bpm == 0.0 || !time(t.end) || t.numerator == 0 || t.denominator == 0 { return BAD_OUTPUT + 1 }
+        let notes: u64 = 0
+        for x in t.song.tracks {
+            notes += x.notes.len()
+            if x.notes.any({ n => !time(n.start) || !time(n.length) || n.length == 0.0 || n.pitch > 127 || n.velocity == 0 || n.velocity > 127 }) { return BAD_OUTPUT + 2 }
+        }
+        if notes == 0 || notes > abc.MAX_NOTES || t.words.len() > abc.MAX_WORDS || t.chords.len() > abc.MAX_CHORDS { return BAD_OUTPUT + 3 }
+        if t.words.any({ w => w.beat is .Some(b) && !time(b) }) || t.song.tempos.any({ x => !time(x.beat) || !time(x.bpm) || x.bpm == 0.0 }) { return BAD_OUTPUT + 4 }
+        if t.key is .Some(k) && k.tonic > 11 { return BAD_OUTPUT + 5 }
+        for k in 1..t.chords.len() { if t.chords[k].beat <= t.chords[k - 1].beat { return BAD_OUTPUT + 6 } }
+    }
+    found
+}
+
+/// Checks what the Renoise reader returns: numbers that can be used, and parts that name what exists. 0 read, 2 refused, or `BAD_OUTPUT`.
+@export("read_renoise")
+pub fn read_renoise(data: [u8]) -> u32 {
+    let s = renoise.read(data) catch { dawproject.Refused { .. } => return 2 }
+    let p: view dawproject.Project = s.project
+    if !time(p.bpm) || p.bpm == 0.0 || p.tempos.any({ t => !time(t.beat) || !time(t.bpm) || t.bpm == 0.0 }) { return BAD_OUTPUT }
+    if p.tracks.len() != s.parts.len() { return BAD_OUTPUT + 1 }
+    for t in p.tracks {
+        if !time(t.gain) || !(t.pan.abs() <= 1.0) || t.parent is .Some(k) && k >= p.tracks.len() { return BAD_OUTPUT + 1 }
+        for c in t.note_clips {
+            if !time(c.start) || !time(c.dur) { return BAD_OUTPUT + 2 }
+            for n in c.notes { if !time(n.time) || !time(n.duration) || n.duration == 0.0 || n.key > 127 || !(n.vel > 0.0 && n.vel <= 1.0) { return BAD_OUTPUT + 2 } }
+        }
+    }
+    // A song may name an instrument that it does not have; the import leaves its notes without a sound.
+    for x in s.parts {
+        if x.source >= s.parts.len() || x.volume.any({ y => !time(y.0) || !time(y.1) }) || x.pan.any({ y => !time(y.0) || !(y.1.abs() <= 1.0) }) { return BAD_OUTPUT + 3 }
+    }
+    for zones in s.instruments {
+        for z in zones {
+            if z.file >= s.files.len() || z.low > z.high || z.soft > z.loud || z.high > 127 || z.loud > 127 || !time(z.root) { return BAD_OUTPUT + 4 }
+            if z.loop_part is .Some((from, to)) && from >= to { return BAD_OUTPUT + 4 }
+        }
+    }
+    0
+}
+
+/// Reads an MPC program and what its pads play. 0 read, 2 refused, or `BAD_OUTPUT`.
+@export("read_mpc")
+pub fn read_mpc(data: [u8]) -> u32 {
+    let text = std.text.from_utf8_slice(data) catch { std.Malformed { .. } => std.text.from_windows_1252(data) }
+    let .Ok(p) = multisample.read_mpc("Kit/Kit.xpm", text, ["Kit/kick.WAV", "Kit/Kit_[ProgramData]/Hat.wav"]) else { return 2 }
+    let zones = p.instrument.zones.len()
+    if zones == 0 || p.found.len() != p.instrument.recordings.len() || p.drums == p.pads.is_empty() { return BAD_OUTPUT }
+    let words = multisample.choice_words(p.instrument.choices)
+    for z in p.instrument.zones { multisample.push_zone(mut words, z, 48_000.0, .None) }
+    if !multisample.valid_zones(words, p.instrument.recordings.len()) { return BAD_OUTPUT + 1 }
+    for pad in p.pads {
+        if pad.number >= multisample.MPC_PADS || pad.count == 0 || pad.first + pad.count > zones { return BAD_OUTPUT + 2 }
+        let steps = p.steps(pad, [true for _ in p.found])
+        if steps.is_empty() || steps.len() > 8 || steps.any({ i => i != multisample.NO_ZONE && (i < pad.first || i >= pad.first + pad.count) }) { return BAD_OUTPUT + 3 }
+    }
+    let first = p.first_bank()
+    if first.instrument.zones.any({ z => z.recording >= first.found.len() }) { return BAD_OUTPUT + 4 }
     0
 }

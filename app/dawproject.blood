@@ -15,6 +15,8 @@ pub struct DawprojectImport {
     pub found: Vec<bool>
     pub parts: Vec<renoise.Part> = []
     pub instruments: Vec<Vec<renoise.Zone>> = []
+    /// Frames per second of each recording as it was in a Renoise file; 0 or none if not known.
+    pub rates: Vec<f64> = []
     pub page: u64 = 0
     pub importing: bool = false
 }
@@ -102,7 +104,7 @@ priv fn dawproject_command(mut m: Model, msg: DawprojectMsg) {
 pub fn Model.open_dawproject(mut m: Model, name: str, data: [u8]) -> bool {
     m.stale = true
     if m.taking() { m.notice = stop_first("import a project"); return false }
-    if name.ends_with(".xrns") { return m.open_renoise(name, data) }
+    if name.lower().ends_with(".xrns") { return m.open_renoise(name, data) }
     let project = dawproject.read_project(data) catch { dawproject.Refused { reason } => {
         m.notice = "Cannot import $name. $reason."
         return false
@@ -116,6 +118,7 @@ pub fn Model.open_dawproject(mut m: Model, name: str, data: [u8]) -> bool {
     m.notice = ""
     let files = collect_dawproject_files(project)
     for warning in dawproject_limits(project) { project.left_out.push(warning.clone()) }
+    if project.tracks.view_of().any({ t => !t.note_clips.is_empty() }) { project.left_out.push("Tracks with notes play our Synth. Choose other instruments after the import.") }
     let found = [false for _ in files]
     let display = if name.trim().is_empty() { project.title.clone() } else { name.clone() }
     m.dawproject = .Some(DawprojectImport { name: display, project, files, found })
@@ -523,8 +526,7 @@ priv fn place_dawproject(mut m: Model, x: DawprojectImport, ids: [u32]) -> bool 
             let g = clamp_gain(c.gain)
             if g != 1.0 { let _ = m.song.set_clip_gain(cid, g) }
             if c.offset.is_finite() && c.offset > 0.0 {
-                let off_beat = m.song.project().bpm.after(c.start, c.offset)
-                if off_beat > c.start { let _ = m.song.trim_start(cid, off_beat) }
+                hide_dawproject_start(mut m, cid, c.start, m.song.project().bpm.after(c.start, c.offset))
             }
             if c.dur.is_finite() && c.dur > 0.0 {
                 let end_beat = m.song.project().bpm.after(c.start, c.dur)
@@ -547,7 +549,13 @@ priv fn place_dawproject(mut m: Model, x: DawprojectImport, ids: [u32]) -> bool 
                 let vel = if n.vel.is_finite() { std.f64.clamp(n.vel, 0.01, 1.0) } else { 0.8 }
                 xs.push(notes.Note { start: n.time, length: n.duration, pitch: n.key.to_i32(), velocity: vel })
             }
-            let _ = m.song.add_note_clip(tid, if nc.name.trim().is_empty() { "Notes" } else { nc.name.clone() }, nc.start, nc.dur, xs)
+            let hidden = if nc.offset.is_finite() { std.f64.clamp(nc.offset, 0.0, session.MAX_BEATS) } else { 0.0 }
+            let .Some(cid) = m.song.add_note_clip(tid, if nc.name.trim().is_empty() { "Notes" } else { nc.name.clone() }, nc.start, hidden + nc.dur, xs) else { continue }
+            if hidden > 0.0 { hide_dawproject_start(mut m, cid, nc.start, nc.start + hidden) }
+        }
+        // Without an instrument the notes would be silent.
+        if !t.note_clips.is_empty() && m.song.track(tid) is .Some(made) && made.instrument.is_none() {
+            let _ = m.song.set_instrument(tid, catalog.SYNTH)
         }
     }
 
@@ -561,6 +569,12 @@ priv fn place_dawproject(mut m: Model, x: DawprojectImport, ids: [u32]) -> bool 
     m.song.commit()
     m.fit()
     true
+}
+
+// The clip plays from what lies at `beat`, and stays at `start`.
+priv fn hide_dawproject_start(mut m: Model, id: u32, start: f64, beat: f64) {
+    if beat <= start || !m.song.trim_start(id, beat) { return }
+    if m.song.clip(id) is .Some(c) { let _ = m.song.move_clips([id], start - c.start, 0) }
 }
 
 priv fn dawproject_end_beat(p: session.Project) -> f64 {
@@ -579,7 +593,7 @@ priv fn dawproject_end_beat(p: session.Project) -> f64 {
 }
 
 priv fn session_to_dawproject(song: session.Session, mut lost: DawprojectLost) -> dawproject.Project {
-    let p = song.project()
+    let p = song.project().unlinked()
     let base_bpm = p.bpm.start()
     let sigs = p.beats_per_bar.signatures()
     let tempos: Vec<dawproject.TempoChange> = []
@@ -644,7 +658,11 @@ priv fn session_to_dawproject(song: session.Session, mut lost: DawprojectLost) -
                 }
             }
         }
-        export_mix(mut tracks[i], t.effects, t.lanes, sends, frozen_ids.view_of().any({ id => id == t.id }), mut lost)
+        lost.motions += t.motions.len()
+        for s in t.sends { lost.motions += s.motions.len() }
+        let frozen = frozen_ids.view_of().any({ id => id == t.id })
+        if !frozen && t.instrument is .Some(d) { lost.motions += d.motions.len() }
+        export_mix(mut tracks[i], t.effects, t.lanes, sends, frozen, mut lost)
     }
 
     for c in p.clips {
@@ -686,6 +704,7 @@ priv fn session_to_dawproject(song: session.Session, mut lost: DawprojectLost) -
     }
 
     let main = dawproject.Track { id: "master", name: "Master", kind: dawproject.MASTER, gain: clamp_gain(p.master_gain) }
+    lost.motions += p.main_motions.len()
     export_mix(mut main, p.main_effects, p.main_lanes, [], false, mut lost)
     tracks.push(main)
 

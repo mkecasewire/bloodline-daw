@@ -1,7 +1,7 @@
 /// Wavetable settings in saved parameter order.
 namespace catalog
 
-/// 0–19 and 21–32 are calculated tables. Slot 20 holds a recording. `WT_TABLES` has their names.
+/// 0–19 and 21–32 are calculated tables. 20 is a person's own. `WT_TABLES` has their names.
 pub const WT_TABLE_A: u32 = 0
 /// Move from the first cycle to the last.
 pub const WT_POSITION_A: u32 = 1
@@ -99,13 +99,18 @@ pub const WT_TO_PITCH: u32 = 37
 pub const WT_TO_PAN: u32 = 38
 /// What pressing a held key harder does: 0 vibrato, 1 filter, 2 level, 3 nothing.
 pub const WT_PRESSURE: u32 = 61
-/// The table that a recording fills. It parts the first tables from those that came later.
+/// The table that a person brings along. It parts the first tables from those that came later. Slot 0 of the device holds that of
+/// oscillator A and slot 1 that of B. Without one it is a sine.
 pub const WT_RECORDING: u32 = 20
+/// Frames of one wave of such a table, and the rate of the recording that holds it. No other recording has this rate, and what
+/// has it is never converted to another.
+pub const OWN_WAVE: u32 = 2048
+pub const OWN_TABLE_RATE: u32 = 65_535
 /// The names of the tables by their numbers, which songs keep.
 pub const WT_TABLES: [str; 33] = [
     "Saw", "Square", "Triangle", "Octaves", "Fifths", "Reed", "Vowel", "Glass", "Chime", "Hollow",
     "Brass", "Pipe", "Comb", "Bell", "Wire", "Organ", "Nasal", "Flute", "Strung keys", "Air",
-    "Recording", "Four vowels", "Opening voice", "Growl", "Snarl", "Church bell", "Organ stops", "Folded", "Synced",
+    "Own table", "Four vowels", "Opening voice", "Growl", "Snarl", "Church bell", "Organ stops", "Folded", "Synced",
     "Steps", "Broken code", "Pitched noise", "Plucked string",
 ]
 /// Number of settings.

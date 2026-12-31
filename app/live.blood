@@ -7,6 +7,8 @@ pub struct LiveImport {
     pub set: ableton.Set
     // A preset goes to an existing track, or a new one for 0.
     pub preset: Option<u32> = .None
+    // A clip or tracks for the open song.
+    pub spot: Option<LiveSpot> = .None
     pub found: Vec<bool>
     /// For each file the folder of another with the same name, which may not be the right one. Empty for none.
     pub unsure: Vec<str> = []
@@ -28,20 +30,65 @@ priv struct Needs { files: Vec<ableton.File>, sources: Vec<ableton.Source>, conv
 @derive(std.Json)
 priv struct Told { notice: str, came: Vec<str>, changed: Vec<str>, left_out: Vec<str> }
 
-priv const LIVE_W: f64 = 520.0
+priv const LIVE_W: f64 = 560.0
 priv const ROW: f64 = 18.0
 priv const SHOWN_FILES: u64 = 10
 priv const SHOWN_FOLDERS: u64 = 3
 
-/// Reads a set and opens the window that asks for its audio.
+/// A Live set that is being read, step by step.
+pub struct LiveReading { name: str, set: ableton.Reading }
+
+/// Begins to read a set of about `size` bytes. The song stays as it is, and can be changed meanwhile.
+pub fn Model.begin_live(mut m: Model, name: str, size: u64) {
+    m.live_reading = .Some(LiveReading { name: name.clone(), set: ableton.Reading.new(size) })
+}
+
+/// Takes the next bytes of the set. False if there are too many, after a notice.
+pub fn Model.add_live(mut m: Model, bytes: [u8]) -> bool {
+    let .Some(x) = std.mem.replace(mut m.live_reading, .None) else { return false }
+    x.set.add(bytes) catch { ableton.Refused { reason } => return m.refuse_live(x.name, reason) }
+    m.live_reading = .Some(x)
+    true
+}
+
+/// Does a little of the reading. Returns the share that is done, and 1 once the window that asks for the audio is open.
+/// None after a notice that says what is wrong.
+pub fn Model.read_live(mut m: Model) -> Option<f64> {
+    let .Some(x) = std.mem.replace(mut m.live_reading, .None) else { return .None }
+    let done = x.set.step() catch { ableton.Refused { reason } => {
+        let _ = m.refuse_live(x.name, reason)
+        return .None
+    } }
+    // Opening the window would throw away what is being dragged.
+    if done && m.drag.is_none() {
+        m.show_live(x.name, x.set.set())
+        return .Some(1.0)
+    }
+    let share = std.f64.min(x.set.share(), 0.999)
+    m.live_reading = .Some(x)
+    .Some(share)
+}
+
+/// Forgets the set that is being read.
+pub fn Model.drop_live(mut m: Model) { m.live_reading = .None }
+
+/// Reads a set at once and opens the window that asks for its audio.
 pub fn Model.open_live(mut m: Model, name: str, xml: [u8]) -> bool {
+    let set = ableton.read(xml) catch { ableton.Refused { reason } => return m.refuse_live(name, reason) }
+    m.show_live(name, set)
+    true
+}
+
+priv fn Model.refuse_live(mut m: Model, name: str, reason: str) -> bool {
+    m.stale = true
+    m.notice = "$name was not imported: $reason."
+    false
+}
+
+priv fn Model.show_live(mut m: Model, name: str, move set: ableton.Set) {
     m.finish_edit()
     m.cancel_drag()
     m.stale = true
-    let set = ableton.read(xml) catch { ableton.Refused { reason } => {
-        m.notice = "$name was not imported: $reason."
-        return false
-    } }
     set.unpack_racks(session.MAX_TRACKS)
     add_live_recordings(mut set)
     let found = [false for _ in set.files]
@@ -49,7 +96,6 @@ pub fn Model.open_live(mut m: Model, name: str, xml: [u8]) -> bool {
     pending.prepare_plugins(m.vst)
     m.live = .Some(move pending)
     m.menu = .LiveSet
-    true
 }
 
 /// The files and sources of the set as JSON.
@@ -168,6 +214,7 @@ priv fn place_live(mut m: Model, mut x: LiveImport, ids: [u32]) -> bool {
     if x.done || ids.len() != x.set.sources.len() || m.taking() { return false }
     for id in ids { if id != 0 && !(m.song.sample(id) is .Some(s) && s.complete()) { return false } }
     if x.preset is .Some(track) { return place_live_preset(mut m, mut x, track, ids) }
+    if x.spot is .Some(spot) { return place_live_part(mut m, mut x, spot, ids) }
     let (song, report) = live_song(x.name, x.set, ids, m.vst, x.conversions)
     for t in mut song.tracks { if t.instrument is .Some(d) { t.instrument = .Some(even_zones(d, [id for id in ids if m.song.sample(id) is .Some(s) && s.channels == 1])) } }
     if !m.song.arrange(move song) { return false }
@@ -275,6 +322,8 @@ pub fn draw_live_set(mut v: ui.View<Msg>, m: Model, x: LiveImport) {
             if x.preset is .Some(track) {
                 let action = if track == 0 { "Add this preset on a new track." } else { "Add effects or replace the instrument on the target track." }
                 write(mut v, action, 16.0, h - 56.0, LIVE_W - 32.0, 14.0, DIM_TEXT, small)
+            } else if x.spot is .Some(spot) {
+                write(mut v, spot.words(), 16.0, h - 56.0, LIVE_W - 32.0, 14.0, DIM_TEXT, small)
             } else if !m.song.project().tracks.is_empty() {
                 write(mut v, "This makes a new song. The open one stays in Songs.", 16.0, h - 56.0, LIVE_W - 32.0, 14.0, DIM_TEXT, small)
             }
@@ -293,6 +342,9 @@ pub fn draw_live_set(mut v: ui.View<Msg>, m: Model, x: LiveImport) {
                 if x.looking is .Some(_) {
                     button(mut v, "stop", "Stop looking", .On, 130.0, 26.0, false, Msg.StopLooking)
                     return
+                }
+                if x.preset.is_none() && x.spot.is_none() && !m.song.project().tracks.is_empty() {
+                    button(mut v, "add", "Add to this song", .Plain, 120.0, 26.0, false, Msg.AddLiveSet)
                 }
                 let label = if missing == 0 { "Import" } else { "Import without $missing ${if missing == 1 { "file" } else { "files" }}" }
                 button(mut v, "yes", label, if missing == 0 { .On } else { .Plain }, 150.0, 26.0, false, Msg.BuildLiveSet)

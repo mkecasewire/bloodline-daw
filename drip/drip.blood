@@ -1,0 +1,305 @@
+/// Drip Synth as one instrument: choosing a sound, changing it, playing and stopping it.
+/// The rest of this folder is adapted from Drip Synth, https://github.com/jondot/dripsynth at commit 04e031d.
+/// MIT License, Copyright (c) 2026 Dotan J. Nahum. See LICENSE and NOTICE in this folder.
+namespace drip
+
+/// The largest block accepted by render.
+pub const MAX_BLOCK: u64 = 4096
+/// Simultaneous notes, apart from drums.
+pub const DRIP_VOICES: u64 = 12
+/// Below this the effects count as silent.
+const QUIET: f32 = 0.00002
+
+/// One instrument with its voices, wave tables and effects.
+pub struct Instrument {
+    priv e: Engine
+    priv values: [f64; 22]
+    // The settings of the chosen sound, before those of the instrument change them.
+    priv sound: [f32; 74]
+    // What a mono sound has besides, or nothing.
+    priv mono: Mono = Mono {}
+    priv shift: i32 = 0
+    // Which note every key has started, or -1.
+    priv keys: [i32; 128] = [-1; 128]
+    // The engine always renders 16 frames, whatever the blocks are like, so that a song sounds the same with blocks
+    // of any size. These are the last ones, of which `ahead` are still to be given out.
+    priv piece_l: [f32; 16] = [0.0; 16]
+    priv piece_r: [f32; 16] = [0.0; 16]
+    priv ahead: u64 = 0
+    // Frames without a sound, and whether that has been long enough. The effects ring on after the last note.
+    priv quiet: u64 = 0
+    priv asleep: bool = true
+    // What is left while everything fades, or 1. Then what bridges the gap to a note that does not wait for the end.
+    priv fade: f32 = 1.0
+    priv fade_step: f32
+    priv out: Bridge = Bridge {}
+    priv level: f32
+    // What makes the chosen sound as loud as the others.
+    priv trim: f32 = 1.0
+}
+
+/// Create an instrument at 8000 to 192000 Hz.
+pub fn Instrument.new(rate: f32) -> Option<Instrument> {
+    if !(rate >= 8000.0 && rate <= 192000.0) { return .None }
+    let values = [0.0f64; 22]
+    for k in 0..22u64 { values[k] = catalog.DRIP_PARAMS[k].default }
+    let e = Engine {}
+    e.init(rate)
+    let i = Instrument { e, values, sound: [0.0; 74], fade_step: 1.0 / (FADE_S * rate), level: values[catalog.DRIP_LEVEL.to_u64()].to_f32() }
+    i.choose(0)
+    .Some(i)
+}
+
+/// Whether a number belongs to a sound that is here.
+pub fn known(number: u32) -> bool {
+    let n = number.to_i32()
+    n < 16 || (n >= 272 && n < 480) || (n >= MONO_FIRST + 44 && n < PRESET_COUNT)
+}
+
+/// Set a parameter. A new sound plays from the next note.
+pub fn Instrument.set(mut i: Instrument, index: u32, value: f64) -> bool {
+    if index.to_u64() >= catalog.DRIP_PARAMS.len() { return false }
+    let p = catalog.DRIP_PARAMS[index.to_u64()]
+    if !(value >= p.min && value <= p.max) || (p.whole && value != std.f64.floor(value)) { return false }
+    if index == catalog.DRIP_SOUND && !known(value.to_u32()) { return false }
+    let old = i.values[index.to_u64()]
+    if old == value { return true }
+    i.values[index.to_u64()] = value
+    if index == catalog.DRIP_SOUND { i.choose(value.to_i32()) } else { i.shape() }
+    true
+}
+
+priv fn Instrument.value(i: Instrument, index: u32) -> f64 { i.values[index.to_u64()] }
+
+// Loads a sound of the library.
+priv fn Instrument.choose(mut i: Instrument, number: i32) {
+    // Notes of the last sound cannot go on in this one.
+    i.e.cut()
+    let _ = preset(number, mut i.sound)
+    i.mono = Mono {}
+    let _ = sound_mono(number, mut i.mono)
+    let deeps = [0.0f32; 384]
+    sound_deeps(number, mut deeps)
+    for k in 0..384u64 { if deep_of_sound(k) { i.e.go_deep(k.to_i32(), deeps[k]) } }
+    i.trim = std.f32.exp2(correction(number.to_u32()).0 / 6.0206)
+    if !i.active() { i.level = i.goal() }
+    i.shape()
+}
+
+// How loud it plays: the setting with the correction of the sound.
+priv fn Instrument.goal(i: Instrument) -> f32 { i.value(catalog.DRIP_LEVEL).to_f32() * i.trim }
+
+// The engine's own value for a setting that says "as the sound" at 0.
+priv fn Instrument.chosen(i: Instrument, index: u32, at: u64, choices: i32) -> f32 {
+    let v = i.value(index)
+    if v == 0.0 { i.sound[at] } else { choice_value(v.to_i32() - 1, choices) }
+}
+
+// The sound's own value, moved by a setting.
+priv fn Instrument.moved(i: Instrument, index: u32, at: u64) -> f32 {
+    std.f32.clamp(i.sound[at] + i.value(index).to_f32(), 0.0, 1.0)
+}
+
+// Gives the engine the sound together with what the settings change in it.
+priv fn Instrument.shape(mut i: Instrument) {
+    let to = i.sound
+    to[P_BRIGHT] = i.moved(catalog.DRIP_TONE, P_BRIGHT)
+    to[P_CUTOFF] = i.moved(catalog.DRIP_TONE, P_CUTOFF)
+    to[P_RESO] = i.moved(catalog.DRIP_RESONANCE, P_RESO)
+    to[P_MORPH] = i.moved(catalog.DRIP_MORPH, P_MORPH)
+    to[P_GATK] = i.moved(catalog.DRIP_ATTACK, P_GATK)
+    to[P_ATK] = i.moved(catalog.DRIP_ATTACK, P_ATK)
+    to[P_GDEC] = i.moved(catalog.DRIP_DECAY, P_GDEC)
+    to[P_DEC] = i.moved(catalog.DRIP_DECAY, P_DEC)
+    to[P_SUS] = i.moved(catalog.DRIP_SUSTAIN, P_SUS)
+    to[P_GREL] = i.moved(catalog.DRIP_RELEASE, P_GREL)
+    to[P_REL] = i.moved(catalog.DRIP_RELEASE, P_REL)
+    to[P_VIB] = i.moved(catalog.DRIP_VIBRATO, P_VIB)
+    to[P_GLIDE] = i.moved(catalog.DRIP_GLIDE, P_GLIDE)
+    to[P_MONO] = i.chosen(catalog.DRIP_PLAYING, P_MONO, 3)
+    to[P_CHORD] = i.chosen(catalog.DRIP_CHORD, P_CHORD, 4)
+    to[P_ARP] = i.chosen(catalog.DRIP_ARPEGGIO, P_ARP, 4)
+    to[P_CHORUS] = i.chosen(catalog.DRIP_CHORUS, P_CHORUS, 4)
+    to[P_DRIVE] = i.moved(catalog.DRIP_DRIVE, P_DRIVE)
+    to[P_CRUSH] = i.moved(catalog.DRIP_CRUSH, P_CRUSH)
+    to[P_WOBBLE] = i.moved(catalog.DRIP_WOBBLE, P_WOBBLE)
+    to[P_ECHO] = i.moved(catalog.DRIP_ECHO, P_ECHO)
+    to[P_SPACE] = i.moved(catalog.DRIP_SPACE, P_SPACE)
+    if i.value(catalog.DRIP_EFFECTS) == 0.0 {
+        for at in [P_CHORUS, P_DRIVE, P_CRUSH, P_WOBBLE, P_ECHO, P_SPACE] { to[at] = 0.0 }
+    }
+    if i.mono.on == 1 { i.shape_mono(mut to) }
+    i.e.gesture = if small_gesture(i.value(catalog.DRIP_SOUND).to_u32()) { 1.0 + std.f32.min(i.value(catalog.DRIP_RELEASE).to_f32(), 0.0) } else { 0.0 }
+    i.e.tone = i.value(catalog.DRIP_TONE).to_f32()
+    i.e.attack = i.value(catalog.DRIP_ATTACK).to_f32()
+    // The voice comes first, because it decides which operators the others set.
+    i.e.set(P_VOICE.to_i32(), to[P_VOICE])
+    for at in 0..P_COUNT { i.e.set(at.to_i32(), to[at]) }
+    // Nothing moves the knobs while it rests, so the next note would begin with those of the sound before.
+    if !i.active() { i.e.now = i.e.target }
+}
+
+/// Start a key that sounds at `place`, in semitones with 440 Hz at 69. Velocity 0 releases it. `live` says whose wheels it follows.
+pub fn Instrument.press(mut i: Instrument, pitch: u32, place: f64, velocity: f64, live: bool) -> bool {
+    if pitch > 127 || !(velocity >= 0.0 && velocity <= 1.0) || !(place >= -100.0 && place <= 200.0) { return false }
+    i.note_off(pitch)
+    if velocity == 0.0 { return true }
+    let kit = i.sound[P_KIT] > 0.0
+    let note = if kit { pitch.to_i32() } else { std.f64.round(place).to_i32() + i.value(catalog.DRIP_OCTAVE).to_i32() * 12 }
+    if note < 0 || note > 127 { return true }
+    i.keys[pitch.to_u64()] = note
+    // What was still fading goes now, because the note must not fade with it.
+    if i.fade < 1.0 { i.clear(); i.out.cut() }
+    i.quiet = 0
+    i.asleep = false
+    let fine = if kit { 0.0 } else { place - std.f64.round(place) }
+    i.e.press(Key { id: pitch.to_u64(), fine: fine.to_f32(), live }, note, velocity.to_f32())
+    true
+}
+
+/// Release the held note on a key.
+pub fn Instrument.note_off(mut i: Instrument, pitch: u32) {
+    if pitch > 127 || i.keys[pitch.to_u64()] < 0 { return }
+    i.e.note_off(pitch.to_i32())
+    i.keys[pitch.to_u64()] = -1
+}
+
+/// Release every held key.
+pub fn Instrument.release_all(mut i: Instrument) {
+    for k in 0..128u32 { i.note_off(k) }
+    i.e.all_off()
+}
+
+/// Fade everything to silence in five milliseconds, with the effects.
+pub fn Instrument.silence(mut i: Instrument) {
+    i.keys = [-1; 128]
+    if !i.active() { i.clear() } else if i.fade == 1.0 { i.fade = 1.0 - i.fade_step }
+}
+
+// Leaves nothing of what was played.
+priv fn Instrument.clear(mut i: Instrument) {
+    i.e.wipe()
+    i.ahead = 0
+    i.asleep = true
+    i.fade = 1.0
+    i.level = i.goal()
+}
+
+/// Fade one voice out in five milliseconds. The drums come after the notes.
+pub fn Instrument.fade_voice(mut i: Instrument, voice: u64) {
+    if voice < DRIP_VOICES { i.e.leave_voice(voice) } else if voice < DRIP_VOICES + HITS { i.e.leave_hit(voice - DRIP_VOICES) }
+}
+
+priv fn Instrument.plays(i: Instrument, voice: u64) -> bool {
+    i.fade == 1.0 && if voice < DRIP_VOICES { i.e.voices[voice].active == 1 } else { i.e.drums[voice - DRIP_VOICES].active == 1 }
+}
+
+/// How many voices and drums sound and are not on their way out.
+pub fn Instrument.voices(i: Instrument) -> u64 {
+    let count = 0u64
+    for n in 0..DRIP_VOICES + HITS { if i.plays(n) { count += 1 } }
+    count
+}
+
+/// The quietest of those voices and its peak in the last moments, with the level but without the effects.
+pub fn Instrument.quietest(i: Instrument) -> Option<(u64, f64)> {
+    let best: Option<(u64, f64)> = .None
+    for n in 0..DRIP_VOICES + HITS {
+        if !i.plays(n) { continue }
+        let loud = i.e.loud[n].to_f64()
+        if best is .Some((_, least)) { if least <= loud { continue } }
+        best = .Some((n, loud))
+    }
+    let (n, loud) = best?
+    .Some((n, loud * (i.e.motion.gain * i.level).to_f64()))
+}
+
+/// Bend hand-played notes by this many semitones, including the tails.
+pub fn Instrument.tune_live(mut i: Instrument, semitones: f64) {
+    if semitones >= -48.0 && semitones <= 48.0 { i.e.hand_bend = semitones.to_f32() }
+}
+
+/// Bend written notes independently of the hands.
+pub fn Instrument.tune_written(mut i: Instrument, semitones: f64) {
+    if semitones >= -48.0 && semitones <= 48.0 { i.e.song_bend = semitones.to_f32() }
+}
+
+/// Transfer a shared key to its remaining holder without starting another attack.
+pub fn Instrument.hold_as(mut i: Instrument, pitch: u32, live: bool) {
+    if pitch > 127 || i.keys[pitch.to_u64()] < 0 { return }
+    let key = i.e.fingers.down[pitch.to_u64()].key
+    if key.live == live { return }
+    key.live = live
+    key.touch = Touch {}
+    i.e.update_key(key)
+}
+
+/// Move one held key. Bend is in semitones, brightness is bipolar and pressure goes from 0 to 1.
+pub fn Instrument.touch(mut i: Instrument, pitch: u32, live: bool, bend: f64, brightness: f64, pressure: f64) -> bool {
+    if pitch > 127 || !(bend.abs() <= 48.0 && brightness.abs() <= 1.0 && pressure >= 0.0 && pressure <= 1.0) { return false }
+    let key = i.e.fingers.down[pitch.to_u64()].key
+    if i.keys[pitch.to_u64()] >= 0 && key.live == live {
+        key.touch = Touch { bend: bend.to_f32(), brightness: brightness.to_f32(), pressure: pressure.to_f32() }
+        i.e.update_key(key)
+    }
+    true
+}
+
+/// Set the original instrument's shared modulation, pressure and expression controls, each from 0 to 1.
+pub fn Instrument.perform(mut i: Instrument, modulation: f64, pressure: f64, expression: f64) -> bool {
+    if !(modulation >= 0.0 && modulation <= 1.0 && pressure >= 0.0 && pressure <= 1.0 && expression >= 0.0 && expression <= 1.0) { return false }
+    i.e.play_to = [modulation.to_f32(), pressure.to_f32(), expression.to_f32()]
+    true
+}
+
+/// The tempo for echoes and the arpeggio, and where the song is, in quarter notes.
+pub fn Instrument.follow(mut i: Instrument, bpm: f64, playing: bool, beat: f64) {
+    if bpm >= 1.0 && bpm <= 1000.0 && beat.is_finite() && beat.abs() < 1000000.0 {
+        // the engine goes on where its last piece ends
+        let ahead = i.ahead.to_f64() * bpm / 60.0 / i.e.sr.to_f64()
+        i.e.transport(bpm.to_f32(), if playing { 1 } else { 0 }, beat + ahead)
+    }
+}
+
+/// Whether another block needs rendering.
+pub fn Instrument.active(i: Instrument) -> bool { !i.asleep || i.ahead > 0 }
+
+/// Add stereo frames, leaving the destination unchanged for unequal lengths or oversized blocks.
+pub fn Instrument.render(mut i: Instrument, mut left: [f32], mut right: [f32]) -> bool {
+    if left.len() != right.len() || left.len() > MAX_BLOCK { return false }
+    let goal = i.goal()
+    let at = 0u64
+    while at < left.len() && i.active() {
+        if i.ahead == 0 { i.piece() }
+        let l = i.piece_l[BLOCK - i.ahead]
+        let r = i.piece_r[BLOCK - i.ahead]
+        i.ahead -= 1
+        i.level += (goal - i.level) * 0.002
+        l *= i.level * i.fade
+        r *= i.level * i.fade
+        i.out.pass(mut l, mut r, i.fade_step)
+        left[at] += l
+        right[at] += r
+        at += 1
+        if i.fade < 1.0 {
+            i.fade -= i.fade_step
+            if i.fade <= 0.0 { i.clear() }
+        }
+    }
+    true
+}
+
+// Renders the next 16 frames, and falls asleep when the last echo is over.
+priv fn Instrument.piece(mut i: Instrument) {
+    i.e.render(mut i.piece_l, mut i.piece_r)
+    i.ahead = BLOCK
+    let loud = 0.0f32
+    for k in 0..BLOCK { loud = std.num.max(loud, std.num.max(i.piece_l[k].abs(), i.piece_r[k].abs())) }
+    if loud > QUIET || i.e.playing() { i.quiet = 0; return }
+    i.quiet += BLOCK
+    // An echo or the space may be silent between two sounds.
+    let gap = i.e.sr * 0.2 + (if i.e.live[P_ECHO] > 0.0 { i.e.fx.echo_time } else { 0.0 })
+    if i.quiet.to_f32() < gap { return }
+    i.asleep = true
+    i.e.fx.clear()
+}

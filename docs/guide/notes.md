@@ -23,7 +23,7 @@ An audio track gets a synth if it needs one. Below the last track this adds a tr
 too. Groups and returns can't hold clips.
 
 For a different length, drag across the time you want, then right-click inside it
-and choose **Notes › New note clip**. This replaces anything in that stretch of the first
+and choose **New note clip**, at the top or under **Notes**. This replaces anything in that stretch of the first
 selected track. **Ctrl+Z** undoes the change.
 
 ## Turn a recording into notes
@@ -55,6 +55,10 @@ less background sound.
 | Make several louder bit by bit | Drag across the **Velocity** strip, starting beside a column. The columns follow the line. |
 | Remove notes | Select them and press Delete or Backspace. |
 | See more | Use **Zoom +** and **Zoom −**. Scroll with the wheel, use Shift+wheel to move sideways or Ctrl+wheel to zoom. |
+
+Press **Shift+W** to see the whole clip again, or find [Show the whole clip](app) with **Ctrl+K**. A clip that was
+whole in view stays so when you make it longer in the arrangement. If you repeat it there with
+**Alt+Shift+drag**, the editor stays on it. Click a copy to open that one.
 
 Drag beyond the edge to scroll as you work. Playback cuts a note short if it
 reaches the clip boundary or another note of the same pitch.
@@ -92,6 +96,20 @@ or for a single note. [Stretch notes…](app) [Split notes…](app)
 - A row whose last note is gone stays until you click on another row.
 - Bloodline remembers the choice for each track until you close the page or open another song.
 
+## Name the keys
+
+A drum plugin or an orchestra library has a different sound on every key. **Double-click a key** of the piano on the left
+to give it a name, or use [Name the keys…](app). A list opens with that key ready to type. Press Enter when you are done.
+
+- **Use list** starts from the General MIDI drums, an empty list, or one that you kept. **Keep list** saves it in this browser for your next song.
+- **Open file…** reads a plain text file with one key to a line, such as `36 Kick`. Lines that make no sense are left out, and Bloodline says how many. **Save file** writes such a file.
+- **Fold** also shows the named keys. A long enough note shows the name of its key.
+- The names belong to the instrument of the track and are saved with the song. Another instrument starts without names.
+
+Tick **Key switch** for a key that chooses how the instrument plays, such as legato or short notes. Notes on it lie in a row
+of their own at the bottom. They stay on their key when you transpose, change or move notes to another key, and stay
+in time when you quantise, so they still come before the notes they are for. Drag one to put it on another key switch.
+
 ## Step by step
 
 With playback stopped, turn on **Step by step** in the note editor header to write notes one
@@ -110,13 +128,19 @@ is in the way, or you are editing a launcher clip, Step by step stops and tells 
 Each step counts as one undo step (**Ctrl+Z**). Step by step ends when you turn it off, start
 playback, or close the editor.
 
+## Fill a row with hits
+
+On a track with a drum machine or a sampled drum kit, turn on **Draw** and drag along a row. Every step of the grid gets a hit,
+and those that are there stay as they are. The whole drag is one step to undo. For one long hit, hold **Alt** while you
+drag, or drag the right end of a hit. Other instruments always draw one long note.
+
 ## Change a drum clip as steps
 
 Open the notes of a clip on a track with a drum machine or a sampled drum kit, and click **Steps** at the top of the
 editor. Each row is a pad and each square a step. **Notes** goes back. Both show the same notes, so you can change
 between them at any time. In the launcher, you can do this while the clip plays.
 
-- Click a square to set a hit and drag up or down for its strength. Right-click clears it. A click on a step that is set
+- Click a square to set a hit and drag up or down for its strength. Drag along the row to fill its empty steps. Right-click clears it. A click on a step that is set
   only chooses it.
 - The panel on the left changes the chosen step: **Strength**, **Chance**, **Timing** (earlier or later) and **Hits**, which makes
   a roll of 2, 3, 4 or 6. Each hit of a roll plays by chance on its own.
@@ -137,6 +161,25 @@ With the keyboard, the arrows choose a step and **Enter** sets or clears it. **C
 | **Shift+Left**, **Shift+Right** | timing |
 | **1**, **2**, **3**, **4**, **6** | hits |
 | **Delete** | clears the step |
+
+## Add fills and breaks to a beat
+
+A beat that never changes tires after eight bars. Right-click a drum clip and choose **Notes › Add a fill…** ([Add a fill…](app) for the
+selected clip).
+
+1. Choose how long the fill is and how busy.
+2. Press **Listen** beside one of the six suggestions. The song plays from a bar before it, with the fill in place.
+   **Other fills** makes six new ones.
+3. Press **Add fill**. It replaces what the beat has in that place.
+
+The fills use the drums of your kit, and take over the swing and the strength of the beat. After a fill comes a crash on the
+first beat, if the kit has one, also in the clip that follows unless that is a linked copy.
+
+- **Every 4, 8 or 16 bars** puts a different fill at the end of each group of bars, counted from the start of the clip.
+- **Leave something out** does the opposite: only the kick or only the hats go on for a moment.
+- If the clip has linked copies, choose whether all of them change or only this one.
+
+A plugin needs names for its keys first, or a kick and a snare on the usual keys. See **Name the keys** above.
 
 ## Enter exact values
 
@@ -228,6 +271,40 @@ Notes that would lie outside the clip or the keyboard are left out, and the pane
 To have all notes of a track fit the chords of the song while it plays, use the effect
 **Follow the chords**. See [Chords of the song](chords.md).
 
+## Write a second voice
+
+1. Select the notes of a melody, or none for the whole clip, and choose **Change notes…**, then **Second voice**.
+   [Write a second voice…](app)
+2. Drag **Place** to put it **Above** or **Below** the melody. **Slow line** holds notes of the chords, and **Bass line** moves
+   from chord to chord. It keeps to thirds and sixths near the melody; **Wide** puts it further away.
+3. Press **Space** to hear it with the song. Click **Another** for a different one; drag **Try** back to find an earlier one.
+4. Choose **Apply**. The new notes come selected, so you can go on with them.
+
+The voice keeps to the [chords of the song](chords.md). Where there are none, it keeps to the key of the song, or to the key that the
+melody seems to have. **New voices** writes up to three at once, for a choir or strings. Of notes that start together, the
+highest one counts as the melody. Switch on **On a new track** to have the voices below on a track of their own, with the
+same instrument and effects. Notes that you did not select stay as they are, and the voices keep off their keys while they sound.
+For a cell of the launcher they always stay in the cell.
+
+## Let a melody answer itself
+
+Open **FX** on an instrument track, press **+ Add** and choose **Notes: Canon**. Play one line, and other voices come after it with
+the same line, as in a round. It works for clips, the launcher and what you play. The clips keep only the notes you wrote.
+
+Each of the three voices has four settings, and is silent while its **Level** is 0%:
+
+- **Delay** is how many beats it comes later.
+- **Steps** is how much higher or lower it plays, in steps of the key of the song: 2 is a third up, 4 a fifth, 7 an octave, and 0 the
+  same notes. Without a key of the song it counts in C major.
+- **Line** plays the line **As it is**, **Upside down** around its first note, or **Half as fast** with notes twice as long.
+
+A new line begins after a pause of two beats. A voice that is half as fast takes the first 32 beats of each line, so that it does not
+fall further and further behind. **Fit the chords** moves notes of the voices that rub against a chord of the song to the nearest
+note of that chord. Clips in the launcher have no place in the song, so there only the key counts.
+
+The voices end with **Stop**, and in the launcher with the end of their clip. In the arrangement they go on after the last clip until
+they are done.
+
 ## Choose which notes play, or hold them
 
 Open **FX** on an instrument track, press **+ Add** and choose **Notes: Which notes**. It works for clips, the launcher and
@@ -245,6 +322,22 @@ what you play, before any instrument. The clips keep all their notes.
 
 In the arrangement, held notes go on at most to the end of the track's last clip, and in the launcher to the end of their clip.
 Each round of a loop, or of a clip in the launcher, plays the same notes.
+
+## Keep a chord while you play on
+
+Open **FX** on an instrument track, press **+ Add** and choose **Notes: Hold**. Play a chord and let go: it goes on, and your hands
+are free to turn knobs or play a melody. It works for clips, the launcher and what you play. **Kind of hold** has three choices:
+
+- **Until next chord** keeps notes until you play new ones after you let go of all keys. While a key is still down, new
+  notes join the chord.
+- **Until pressed again** makes each key a switch: press it once to start its note and once more to end it.
+- **Fixed bass note** keeps nothing, but the **Bass note** sounds along as long as you hold any key.
+
+With **Only below**, one hand holds and the other plays freely. At **C3**, keys below C3 hold, and those from C3 up play as usual and
+leave the chord alone. At the top, every key holds.
+
+**Stop**, turning the effect off and choosing another track end all that is held. Changing **Kind of hold** does too. In the
+arrangement, held notes go on at most to the end of the track's last clip, and in the launcher to the end of their clip.
 
 ## Strum chords and play like a person
 
@@ -289,8 +382,8 @@ exactly in time.
 
 ## Swing, or the feel of another clip
 
-1. Select one or several note clips, or the clips of a loop that you [cut at its hits](arrangement.md), and press
-   **Ctrl+K**, then choose **Time › Groove…**. It is also in the menu of a right-click on a clip.
+1. Select one or several note clips, or the clips of a loop that you [cut at its hits](arrangement.md), right-click one
+   and choose **Time › Groove…**. **Ctrl+K** finds it too.
 2. Pick a ready groove. Or click any other clip, with notes or a recording, to take its feel: which steps come early or late,
    and which are louder. A recording must have hits, as drums do.
 3. Press **Space** to hear it with the song, and drag the sliders. **Timing** sets how far notes move, **Strength** how much
@@ -412,8 +505,8 @@ A slide of one note in a chord, or a bass note that glides into the next:
 To let a note glide into the next one, select it and choose **Change notes…**, then **Slide to next note**. With several notes selected, each slides
 to the next of them. **Straighten pitch** takes the lines away. The lines stay with their notes when you move or copy them.
 
-The Synth, FM synth, Wavetable and Sampler play these lines. Other instruments bend all their notes together and leave the
-lines silent, and so do tracks with effects on notes. The line at the bottom says so.
+Almost every instrument plays these lines. The organ, the Bass line, Bloodsynth, drums, transitions, SF2 and SFZ instruments and plugins bend all
+their notes together and leave the lines silent, and so do tracks with effects on notes. The line at the bottom says so.
 
 ## See the other parts
 
@@ -426,7 +519,7 @@ it to write a bass line against the chords. You cannot select or change them by 
 
 ## Edit several clips together
 
-A chord part and its bass line often belong together. Shift+click the name strips of several note clips, on one track or on
+A chord part and its bass line often belong together. Ctrl+click the name strips of several note clips, on one track or on
 several, and press **Enter** or right-click and choose **Notes › Edit notes**. All of them open, each in its own colour, at
 their place in the song.
 
@@ -440,7 +533,16 @@ their place in the song.
 - **Ctrl+Left** and **Ctrl+Right** go from note to note through all clips. A screen reader says which clip a note is in.
 - [Linked copies](arrangement.md) change together. Only one of them shows what is selected.
 
-**Change notes…**, the wheels and **Play only one** work on the active clip.
+- **Change notes…** takes the selected notes of all clips, and you hear all of them before you choose **Apply**. Each clip is
+  changed for itself: an arpeggio starts anew in each, and **Reverse** turns each around on its own.
+  A **Second voice** set to **On a new track** gets one new track for each track with a melody.
+- With nothing selected, the buttons say **Quantise all** and **Change all…** and take every note of all open clips.
+- **Play only one** makes one group in each clip that has two or more selected notes.
+- The strip under the notes shows the velocities, chances, bends and pressure of the other clips fainter. Draw where another clip
+  lies, and that one becomes active. A stroke with nothing selected goes on through the clips of the track.
+- Clips on a [frozen track](arrangement.md) stay as they are, and the line at the bottom names the track.
+
+**Draw pitch**, **Slide to next note** and **Straighten pitch** work on the active clip.
 
 ## Switch panels
 

@@ -28,6 +28,8 @@ priv struct PluckedString {
     pick: f64
     pair: f64
     cents: f64
+    // How far both strings lie above the key, in cents, where the second is loud enough to pull the pitch down.
+    sharp: f64 = 0.0
     delay: f64
     release: f64
     // Brings the home key to the level of the other sounds.
@@ -54,7 +56,7 @@ const PLUCKED_STRINGS: [PluckedString; 6] = [
     PluckedString {
         position: 0.103, stiffness: 0.000122, roll: 0.73, decay: 0.435, loss: 0.19
         air: 262.0, top: 524.0, bridge: 2760.0, contact: 5330.0, pick: 0.33
-        pair: 0.86, cents: -9.6, delay: 196.0, release: 0.179, level: 0.89
+        pair: 0.86, cents: -9.6, sharp: 5.5, delay: 196.0, release: 0.179, level: 0.89
     }
     PluckedString {
         position: 0.375, stiffness: 0.000012, roll: 1.03, decay: 1.67, loss: 0.178
@@ -184,7 +186,7 @@ fn Plucked.start(mut g: Plucked, slot: u64, s: Stroke) {
             let left = (life * rate * std.f64.ln(level.abs() / PLUCKED_FLOOR)).to_u64() + 1
             let t = PluckedTone {
                 x: level * std.f64.cos(angle), y: level * std.f64.sin(angle), fall: fall(life, rate), left
-                step: std.f64.TAU * f / rate * (if string == 0 { 1.0 } else { 1.0 + p.cents * 0.00057762 })
+                step: std.f64.TAU * f / rate * (1.0 + (p.sharp + (if string == 0 { 0.0 } else { p.cents })) * 0.00057762)
             }
             t.tune(1.0)
             g.tones[bank + string * PLUCKED_TONES + count[string]] = t
@@ -206,7 +208,7 @@ fn Plucked.start(mut g: Plucked, slot: u64, s: Stroke) {
     g.voices[slot] = PluckedVoice {
         end, count, second, damped, release, noise, seed
         rise: 43.0 * rate / PLUCKED_RATE
-        gain: v * 0.314 * p.level * (1.0 + 0.093 * accent + 0.043 * force - mandolin)
+        gain: loudness(s.sound) * v * 0.314 * p.level * (1.0 + 0.093 * accent + 0.043 * force - mandolin)
         attack: (139.0 - 84.0 * s.punch) * (1.0 - 0.57 * edge) * rate / PLUCKED_RATE
         tail: std.num.min(release, 1560.0 * rate / PLUCKED_RATE)
         bridge: Band.new(p.contact * (1.0 + 0.17 * edge + 0.08 * taken), 1.56, rate), board: Band.new(p.top, 5.8, rate)

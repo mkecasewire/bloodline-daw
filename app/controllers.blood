@@ -87,7 +87,8 @@ pub fn Model.on_controllers(mut m: Model, msg: ControllerMsg) {
             m.ask(CONTROLLERS, CTRL_CANCEL_LEARN)
         }
         .Learn { of } => {
-            if controller_key(of) is .Some(key) {
+            let own = if m.is_link(of) { Option<str>.Some("link.id.${of.target}") } else { controller_key(of) }
+            if own is .Some(key) {
                 m.controllers.learn_key = key
                 m.controllers.learning = controller_label_for(m, of)
                 m.controllers.state = .Learning
@@ -148,6 +149,7 @@ priv fn controller_label_for(m: Model, of: session.Control) -> str {
     let name = if of.track == 0 { "Main" } else if m.song.track(of.track) is .Some(t) { t.name } else { "Deleted track" }
     if m.song.macro_at(of) is .Some(x) { return "${name} ${x.name}" }
     if of.is_crossfader() { return "Crossfader" }
+    if m.song.project().link_of(of) is .Some(l) { return l.name.clone() }
     if of.track == 0 { return "Main volume" }
     if of.param == session.PAN { "${name} pan" } else { "${name} volume" }
 }
@@ -367,6 +369,7 @@ pub fn Model.control_snapshot(m: Model) -> str {
     }
     if !p.rows.is_empty() { out.push(m.pad_lamps()) }
     if p.has_sides() { out.push("\nX\t${m.knob(.Crossfader)}") }
+    out.push(m.link_lines())
     out.push(m.knob_lines())
     let owners: Vec<u32> = [t.id for t in p.tracks]
     owners.push(0)
@@ -389,7 +392,13 @@ priv fn macro_of_kind(m: Model, kind: u32, track: u32) -> Option<session.Control
 /// Applies a gesture or button press from a MIDI controller. False when refused; never traps.
 pub fn Model.control_gesture(mut m: Model, op: u32, kind: u32, track_id: u32, value: f64) -> bool {
     if !value.is_finite() { return false }
+    // A fader, a knob, mute or solo change the song itself, not a match that is only tried.
+    if m.trying_alike() && (op == 0 || op == 5 || (op == 3 && kind < 2)) { m.close_alike() }
+    if m.end_fill_by_hand(op == 3 && kind == 4) { return true }
+    // A change from a controller ends a tuning that is only being tried, or it would be kept with it. Pads and the transport may play it.
+    if op != 4 && !(op == 3 && (kind == 4 || kind == 5 || kind >= 8)) { m.close_drums() }
     if kind == FADE_KIND && op < 3 { return m.fade_gesture(op, value) }
+    if kind == LINK_KIND && op < 3 { return m.link_gesture(op, track_id, value) }
     if op == 0 {
         // Begin gesture: open one undo step.
         if kind == 0 { m.song.begin(); return true }

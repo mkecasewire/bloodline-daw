@@ -141,7 +141,7 @@ pub fn Model.pick_clip_element(mut m: Model, id: u32) {
         return
     }
     if m.song.clip(id).is_none() { return }
-    if m.picked.len() == 1 && m.picked[0] == id && m.song.clip_notes(id).is_some() { m.open_notes(id); return }
+    if m.sole_clip() == .Some(id) && m.song.clip_notes(id).is_some() { m.open_notes(id); return }
     m.arrive(id, false)
 }
 
@@ -152,7 +152,7 @@ pub fn Model.walk(mut m: Model, to: ui.KeyIn, add: bool) {
     let sideways = to is .Left | .Right
     if add && !sideways && m.range.is_some() { m.widen_range(rows, to is .Down); return }
     let tracks = [t.id for t in m.song.project().tracks]
-    let here = if m.picked.is_empty() { Option<session.Clip>.None } else { m.song.clip(m.picked[m.picked.len() - 1]).map({ move c => c.to_owned() }) }
+    let here = if m.lead_clip() is .Some(id) && m.song.clip(id) is .Some(c) { Option<session.Clip>.Some(c.to_owned()) } else { Option<session.Clip>.None }
     let on = if here is .Some(c) { Option<u32>.Some(c.track) } else { m.track }
     // The folded group stands in for its tracks.
     let row = if on is .Some(id) && tracks.find_index({ x => x == id }) is .Some(ix) { rows.find_index({ r => r == (track_rows(m)[ix].folded_by ?? ix) }) } else { Option<u64>.None }
@@ -210,8 +210,14 @@ priv fn Model.arrive(mut m: Model, id: u32, add: bool) {
     let .Some(c) = m.song.clip(id) else { return }
     let (track, start) = (c.track, c.start)
     // Going back over the way takes the last clip out again.
-    let back = add && m.picked.len() >= 2 && m.picked[m.picked.len() - 2] == id
-    if back { m.picked.truncate(m.picked.len() - 1) } else if add { m.picked.retain { x => x != id }; m.picked.push(id) } else { m.picked = [id] }
+    let all = m.with_twins([id])
+    let last = if m.lead_clip() is .Some(x) { m.whole(x) } else { [] }
+    let rest = [x for x in m.picked if !last.contains(x)]
+    let back = add && !rest.is_empty() && all.contains(rest[rest.len() - 1])
+    if back { m.picked = rest } else {
+        if add { m.picked.retain { x => !all.contains(x) } } else { m.picked.clear() }
+        m.picked.append_move(all)
+    }
     m.range = .None
     m.on_track = false
     m.track = .Some(track)
@@ -236,10 +242,14 @@ priv fn trim_step(mut m: Model, right: bool, later: bool) {
     let by = if later { m.key_step() } else { -m.key_step() }
     let rev = m.song.revision()
     m.song.begin()
+    let done: Vec<u32> = []
     for id in m.picked.clone() {
+        if done.contains(id) { continue }
         let .Some(c) = m.song.clip(id) else { continue }
         let edge = std.f64.max(0.0, (if right { c.end(m.bpm()) } else { c.start }) + by)
-        let _ = if right { m.song.trim_end(id, edge) } else { m.song.trim_start(id, edge) }
+        let all = m.twins_of(id)
+        let _ = m.song.trim_together(id, all, right, edge)
+        done.append_move(all)
     }
     m.song.commit()
     if rev == m.song.revision() { m.notice = "The clip cannot be trimmed further that way."; return }
@@ -281,7 +291,7 @@ priv fn step_marker(mut m: Model, later: bool, select: bool) {
     let range = if m.range is .Some(r) { Range { from: r.from, to: r.to, tracks: r.tracks.clone() } } else {
         let track = m.track ?? if m.song.project().tracks.is_empty() { 0 } else { m.song.project().tracks[0].id }
         if track == 0 { m.notice = "There are no tracks yet."; return }
-        Range { from: m.marker, to: m.marker, tracks: [track] }
+        Range { from: m.marker, to: m.marker, tracks: m.with_joined([track]) }
     }
     range.to = std.f64.min(session.MAX_BEATS, range.to + by)
     m.picked.clear()
@@ -309,9 +319,13 @@ priv fn Model.widen_range(mut m: Model, rows: [u64], down: bool) {
         let last = ids.find_index({ x => x == tracks[tracks.len() - 1] }) ?? ids.len()
         if last + 1 >= ids.len() { m.notice = "This is the last track."; return }
         tracks.push(ids[last + 1])
+        tracks = m.with_joined(tracks)
     } else {
         if tracks.len() < 2 { m.notice = "Only one track is selected."; return }
-        tracks.truncate(tracks.len() - 1)
+        let last = tracks[tracks.len() - 1]
+        let out = m.song.joined_tracks(last)
+        tracks.retain { x => x != last && !out.contains(x) }
+        if tracks.is_empty() { m.notice = "These tracks are edited together."; return }
     }
     m.range = .Some(Range { from: r.from, to: r.to, tracks })
     m.tell_range()

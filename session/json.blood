@@ -2,7 +2,7 @@
 namespace session
 
 // Rises with every new stored field, because decoding skips unknown ones without a word.
-priv const VERSION: u64 = 96
+priv const VERSION: u64 = 115
 /// Largest project file, in bytes.
 pub const MAX_FILE: u64 = 117440512
 // Added to the version of a song without its long settings, so that nothing opens it as if it were whole.
@@ -106,6 +106,9 @@ pub fn Session.load(mut s: Session, json: [u8]) fails { LoadError } {
     for t in mut f.project.tracks { if version < 53 || t.instrument is .Some(d) && d.kind == catalog.SAMPLED { if t.instrument is .Some(d) { t.instrument = .Some(fill_instrument(d.clone())) } } }
     if version < 40 { for t in mut f.project.tracks { for d in mut t.effects { extend_arpeggiator(mut d) } } }
     if version < 82 { stretch_table_macros(mut f.project) }
+    // The wavetable got places for two tables of one's own.
+    if version < 101 { for t in mut f.project.tracks { if t.instrument is .Some(d) && d.kind == catalog.WAVETABLE { t.instrument = .Some(fill_instrument(d.clone())) } } }
+    if version < 101 { for d in mut f.project.mix_devices { if d.kind == catalog.WAVETABLE { d = fill_instrument(d.clone()) } } }
     let samples = load_samples(f.samples)?
     let curves: Vec<KeptCurves> = []
     let lists = load_lists(read_notes(json) catch {
@@ -128,6 +131,7 @@ pub fn Session.load(mut s: Session, json: [u8]) fails { LoadError } {
     let project = Project { others: [], ..f.project.clone() }
     fit_crossfades(samples, mut project)
     loosen(mut project)
+    prune_joined(mut project)
     if project.next_id > ID_CAP {
         let next_id: u32 = 1
         for t in project.tracks {
@@ -166,6 +170,7 @@ priv fn settings_before(kind: u32) -> u64 {
 /// Gives an instrument from an older file the settings that came later. Those of sampled instruments, which had 4 and then
 /// 13, stand before the zones, whose rows tell how many there are. They start where they change nothing.
 pub fn fill_instrument(move d: Device) -> Device {
+    if d.kind == catalog.WAVETABLE && d.samples.is_empty() { d.samples = Vec.filled<u32>(catalog.sample_count(d.kind).to_u64(), 0) }
     let had = settings_before(d.kind)
     // The synths got Pressure as their last setting after that.
     let last = catalog.pressure_setting(d.kind) == .Some(d.params.len().to_u32())
@@ -297,6 +302,7 @@ priv fn check_project(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>) fa
     for t in p.tracks { for x in t.sends { ids.push(x.id) } }
     for d in all_devices(p) { ids.push(d.id) }
     for r in p.rows { ids.push(r.id) }
+    for l in p.links { ids.push(l.id) }
     for x in p.markers { ids.push(x.id) }
     for c in p.cells { if c.clip is .Some(x) { ids.push(x.id) } }
     for id in ids { check(valid_item_id(id) && id < p.next_id, "invalid id")? }
@@ -366,6 +372,7 @@ priv fn check_project(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>) fa
     check_chords(p)?
     check_lyrics(p)?
     check_macros(p)?
+    check_links(p)?
     check_crossfader(p)?
     check(p.tuning is .None || p.tuning is .Some(t) && t.is_valid(), "invalid tuning")?
     check_mixes(p, samples)?

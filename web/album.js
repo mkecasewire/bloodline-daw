@@ -1,5 +1,6 @@
 // The album refers to saved songs. It never loads one into the open editor.
 import { readCover } from './cover.js'
+import { encode } from './encode.js'
 import { Engine } from './engine.js'
 import { zipFiles } from './export-zip.js'
 import { flacTags, wavTags } from './file-tags.js'
@@ -7,7 +8,7 @@ import { fileName } from './stems.js'
 import { breathe, chunks, lend, planSamples, pull } from './wasm.js'
 import { encodeFlac, encodeWav, renderMix, resampleChannels } from './wav.js'
 
-const RATE = 48000
+export const RATE = 48000
 const LIMIT = -1.1 // leave room for rounding to 24 bits
 const BLOCK = 4096
 const pad = n => String(n).padStart(2, '0')
@@ -27,7 +28,7 @@ export async function readTrack(track, host, engine, signal) {
     const channels = [sound.getChannelData(0), sound.numberOfChannels === 1 ? sound.getChannelData(0).slice() : sound.getChannelData(1)]
     return { blocks: blocksOf(channels), frames: sound.length }
   }
-  const song = await host.store.wholeSong(track.id)
+  const song = await host.store.wholeSong(track.id, undefined, undefined, { includeRenders: true })
   signal.throwIfAborted()
   if (!song) throw Error('This song is no longer in the browser.')
   if (song.missing) throw Error('A recording is missing from this song.')
@@ -35,6 +36,8 @@ export async function readTrack(track, host, engine, signal) {
   const plan = host.withHiddenApp(app => {
     if (!host.loadInto(app, song.json)) throw Error('Could not open this song.')
     const read = (name, Type, ...args) => pull(x, Type, (ptr, len) => x[name](app, ...args, ptr, len))
+    // Finished stretches may have been deleted to make room. This copy of the app then says that they are to be made.
+    for (const id of read('app_stretches', Uint32Array)) if (!song.samples.has(id)) x.app_stretch_drop(app, id)
     const plugins = JSON.parse(new TextDecoder().decode(read('app_plugin_list', Uint8Array)) || '[]')
     if (plugins.some(p => !p.frozen) || read('app_stretch_next', Float64Array).length) {
       throw Error('Export this song with its plugins and stretched clips as a WAV first.')
@@ -56,7 +59,7 @@ export async function readTrack(track, host, engine, signal) {
 }
 
 // The same integrated loudness and oversampled peak as Finish for release.
-async function measure({ x, handle }, blocks, signal) {
+export async function measure({ x, handle }, blocks, signal) {
   x.bl_measure(handle, 1)
   const feed = sides => {
     if (!lend(x, sides, (...slices) => x.bl_measure_audio(handle, ...slices))) throw Error('Could not measure the song.')
@@ -156,8 +159,8 @@ function stamp(frames) {
 
 const quoted = text => '"' + text.replace(/["\r\n]/g, ' ') + '"'
 
-function wave(header, pcm, tags) {
-  if (pcm.size + 36 + tags.length >= 2 ** 32) throw Error('The album is too large for one WAV.')
+export function wave(header, pcm, tags) {
+  if (pcm.size + 36 + tags.length >= 2 ** 32) throw Error('This is too long for one WAV.')
   const head = header.slice()
   const view = new DataView(head.buffer)
   view.setUint32(4, pcm.size + 36 + tags.length, true)
@@ -183,6 +186,7 @@ export function albumFiles(album, signal) {
         parts.splice(1, 0, flacTags(tags))
         files.push({ name: prefix + '.flac', blob: new Blob(parts, { type: 'audio/flac' }) })
       }
+      if (album.format === 'mp3') files.push({ name: prefix + '.mp3', blob: await encode(mix, RATE, { format: 'mp3', bitrate: 256000, tags }, undefined, signal) })
       if (album.format === 'wav' || album.long) {
         const parts = await encodeWav(mix, RATE, { signal })
         header = parts.shift()
@@ -204,21 +208,22 @@ export function albumFiles(album, signal) {
   }
 }
 
-function savedAlbum() {
+/** The list kept under `name` in this browser, and how to keep the next one. */
+export function savedList(name) {
   return new Promise((resolve, reject) => {
     const open = indexedDB.open('bloodline-album', 1)
     open.onupgradeneeded = () => open.result.createObjectStore('lists')
     open.onerror = () => reject(open.error)
     open.onsuccess = () => {
       const db = open.result
-      const read = db.transaction('lists').objectStore('lists').get('album')
+      const read = db.transaction('lists').objectStore('lists').get(name)
       read.onerror = () => { db.close(); reject(read.error) }
       read.onsuccess = () => resolve({
-        album: read.result,
-        save(album, fail) {
+        list: read.result,
+        save(list, fail) {
           const tx = db.transaction('lists', 'readwrite')
           tx.onabort = fail
-          tx.objectStore('lists').put(album, 'album')
+          tx.objectStore('lists').put(list, name)
         },
         close: () => db.close(),
       })
@@ -226,7 +231,7 @@ function savedAlbum() {
   })
 }
 
-function play(context, pieces, signal) {
+export function play(context, pieces, signal) {
   signal.throwIfAborted()
   const n = pieces.reduce((count, pair) => count + pair[0].length, 0)
   const buffer = context.createBuffer(2, n, RATE)
@@ -250,33 +255,38 @@ function play(context, pieces, signal) {
   })
 }
 
+/** The look of a panel with a list of songs. `name` is `album` or `mix`. */
+export function panelStyle(name) {
+  const panel = `#${name}-panel`
+  return `
+  ${panel} { zoom:var(--size,1); width:min(930px,94vw); color:var(--text); background:var(--field);
+    border:1px solid var(--detail-rule); font:13px/1.5 system-ui,sans-serif; padding:16px }
+  ${panel}::backdrop { background:#16161650 }
+  ${panel} h2 { margin:0 auto 0 0; font-size:17px }
+  ${panel} :is(input,select,button) { color:inherit; background:var(--white); font:inherit;
+    padding:4px 7px; border:1px solid var(--button-edge); max-width:100%; box-sizing:border-box }
+  ${panel} button { background:var(--button); cursor:pointer }
+  ${panel} button:hover { background:var(--button-hover) }
+  ${panel} button:disabled { opacity:.5; cursor:default }
+  ${panel} :focus-visible { outline:2px solid var(--on-ink); outline-offset:1px }
+  ${panel} .row { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin:8px 0 }
+  ${panel} fieldset { border:0; padding:0; margin:0; min-width:0 }
+  ${panel} table { width:100%; font-variant-numeric:tabular-nums; white-space:nowrap; text-align:left }
+  ${panel} td { padding:5px 2px; border-top:1px solid var(--detail-rule) }
+  ${panel} input[type=number] { width:76px }
+  ${panel} input[type=file] { width:215px }
+  ${panel} #${name}-save:not(:disabled) { background:var(--on); color:var(--white-ink) }
+  ${panel} input[type=checkbox] { width:24px; height:24px; margin:0; vertical-align:middle }
+  ${panel} output { flex:1 }`
+}
+
 export async function openAlbum(host) {
   if (document.getElementById('album-panel')) return
   const panel = document.createElement('dialog')
   panel.id = 'album-panel'
   panel.setAttribute('aria-labelledby', 'album-title')
   panel.innerHTML = `
-    <style>
-      #album-panel { zoom:var(--size,1); width:min(930px,94vw); color:var(--text); background:var(--field);
-        border:1px solid var(--detail-rule); font:13px/1.5 system-ui,sans-serif; padding:16px }
-      #album-panel::backdrop { background:#16161650 }
-      #album-panel h2 { margin:0 auto 0 0; font-size:17px }
-      #album-panel :is(input,select,button) { color:inherit; background:var(--white); font:inherit;
-        padding:4px 7px; border:1px solid var(--button-edge); max-width:100%; box-sizing:border-box }
-      #album-panel button { background:var(--button); cursor:pointer }
-      #album-panel button:hover { background:var(--button-hover) }
-      #album-panel button:disabled { opacity:.5; cursor:default }
-      #album-panel :focus-visible { outline:2px solid var(--on-ink); outline-offset:1px }
-      #album-panel .row { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin:8px 0 }
-      #album-panel fieldset { border:0; padding:0; margin:0; min-width:0 }
-      #album-panel table { width:100%; font-variant-numeric:tabular-nums; white-space:nowrap; text-align:left }
-      #album-panel td { padding:5px 2px; border-top:1px solid var(--detail-rule) }
-      #album-panel input[type=number] { width:76px }
-      #album-panel input[type=file] { width:215px }
-      #album-panel #album-save:not(:disabled) { background:var(--on); color:var(--white-ink) }
-      #album-panel input[type=checkbox] { width:24px; height:24px; margin:0; vertical-align:middle }
-      #album-panel output { flex:1 }
-    </style>
+    <style>${panelStyle('album')}</style>
     <header class="row"><h2 id="album-title">Put together an album</h2><button id="close">Close</button></header>
     <fieldset disabled>
       <div class="row">
@@ -295,7 +305,7 @@ export async function openAlbum(host) {
       </div>
       <div class="row">
         <label><input type="checkbox" id="even"> Even out</label><button id="measure">Measure</button>
-        <select id="format" aria-label="File format"><option value="wav">WAV</option><option value="flac">FLAC</option></select>
+        <select id="format" aria-label="File format"><option value="wav">WAV</option><option value="flac">FLAC</option><option value="mp3">MP3</option></select>
         <label><input type="checkbox" id="long"> Include one long WAV and cue sheet</label>
         <button id="album-save">Download ZIP</button>
       </div>
@@ -316,9 +326,9 @@ export async function openAlbum(host) {
   document.body.append(panel)
   panel.showModal()
   const warn = () => { find('warning').textContent = 'The list could not be kept. Check storage space before closing.' }
-  try { saved = await savedAlbum() } catch { warn() }
+  try { saved = await savedList('album') } catch { warn() }
   if (!panel.open) return saved?.close()
-  const album = saved?.album ?? { tracks: [], name: '', artist: '', year: '', format: 'wav', long: false, even: true }
+  const album = saved?.list ?? { tracks: [], name: '', artist: '', year: '', format: 'wav', long: false, even: true }
   const tracks = album.tracks
   const body = panel.querySelector('tbody')
   const songs = find('songs')
@@ -327,6 +337,7 @@ export async function openAlbum(host) {
   } catch { status('Could not read saved songs.') }
   find('add').disabled = !songs.length
   const results = new Map()
+  const rows = new Map()
   const persist = () => { try { saved?.save(album, warn) } catch { warn() } }
   function change() {
     persist()
@@ -372,47 +383,73 @@ export async function openAlbum(host) {
     find('cover').textContent = album.cover || ''
     find('remove-cover').hidden = !album.picture
     find('measure').disabled = find('album-save').disabled = !tracks.length
-    body.replaceChildren()
+    for (const [track, { row }] of rows) {
+      if (tracks.includes(track)) continue
+      row.remove()
+      rows.delete(track)
+    }
     tracks.forEach((track, i) => {
+      if (!rows.has(track)) rows.set(track, makeRow(track))
+      const { row, show } = rows.get(track)
+      // Moving an element takes the keyboard focus from it, so one that is in its place stays there.
+      if (body.rows[i] !== row) body.insertBefore(row, body.rows[i] ?? null)
+      show(i)
+      if (results.has(track)) showResult(track, results.get(track))
+    })
+    status(tracks.length ? '24-bit stereo, or MP3 at 256 kbps · 48 kHz · Even out aims for −16 LUFS and raises a song by at most 6 dB.' : 'Add a saved song or a finished WAV.')
+  }
+
+  // A row stays as long as its track, so that the keyboard focus does too.
+  function makeRow(track) {
+    const row = document.createElement('tr')
+    row.innerHTML = `<td><span></span> <button>↑</button><button>↓</button></td>
+      <td><input size="15"></td><td><input type="number" min="-24" max="12" step="0.5"></td>
+      <td><select><option>Pause</option><option>Blend</option></select></td>
+      <td><input type="number" min="0" max="30" step="any"></td>
+      <td></td><td></td><td><button>Listen</button></td><td><button>Remove</button></td>`
+    const [up, down, listen, remove] = row.querySelectorAll('button')
+    const [title, trim, seconds] = row.querySelectorAll('input')
+    const kind = row.querySelector('select')
+    function move(by) {
+      const i = tracks.indexOf(track)
+      tracks.splice(i + by, 0, ...tracks.splice(i, 1))
+      change()
+      const [button, other] = by < 0 ? [up, down] : [down, up]
+      ;(button.disabled ? other : button).focus()
+    }
+    up.onclick = () => move(-1)
+    down.onclick = () => move(1)
+    remove.onclick = () => {
+      const i = tracks.indexOf(track)
+      tracks.splice(i, 1)
+      change()
+      const next = body.rows[Math.min(i, tracks.length - 1)]
+      ;(next ? next.querySelector('td:last-child button') : songs).focus()
+    }
+    listen.onclick = () => run('listen', tracks.indexOf(track))
+    title.onchange = () => { track.title = title.value; persist() }
+    trim.onchange = () => { track.trim = Math.max(-24, Math.min(12, Number(trim.value))); change() }
+    kind.onchange = seconds.onchange = () => {
+      const value = Math.max(0, Math.min(30, Number(seconds.value)))
+      track.seconds = kind.selectedIndex ? -(value || 1) : value
+      change()
+    }
+    function show(i) {
       const last = i + 1 === tracks.length
-      const row = body.insertRow()
-      row.innerHTML = `<td><span></span> <button>↑</button><button>↓</button></td>
-        <td><input size="15"></td><td><input type="number" min="-24" max="12" step="0.5"></td>
-        <td><select><option>Pause</option><option>Blend</option></select></td>
-        <td><input type="number" min="0" max="30" step="any"></td>
-        <td>—</td><td>—</td><td><button>Listen</button></td><td><button>Remove</button></td>`
       row.querySelector('span').textContent = pad(i + 1)
-      const [up, down, listen, remove] = row.querySelectorAll('button')
-      const [title, trim, seconds] = row.querySelectorAll('input')
-      const kind = row.querySelector('select')
       for (const [element, name] of [[up, 'Move up'], [down, 'Move down'], [title, 'Title'], [trim, 'Trim in dB'],
         [kind, 'Transition'], [seconds, 'Seconds'], [listen, 'Listen after'], [remove, 'Remove']]) {
         element.setAttribute('aria-label', name + ' · ' + (i + 1))
       }
       up.disabled = i === 0
       down.disabled = listen.disabled = kind.disabled = seconds.disabled = last
-      function move(to) {
-        tracks.splice(to, 0, ...tracks.splice(i, 1))
-        change()
-      }
-      up.onclick = () => move(i - 1)
-      down.onclick = () => move(i + 1)
-      remove.onclick = () => { tracks.splice(i, 1); change() }
-      listen.onclick = () => run('listen', i)
       title.value = track.title
-      title.onchange = () => { track.title = title.value; persist() }
       trim.value = track.trim
-      trim.onchange = () => { track.trim = Math.max(-24, Math.min(12, Number(trim.value))); change() }
       kind.selectedIndex = track.seconds < 0 ? 1 : 0
       seconds.value = Math.abs(track.seconds)
-      kind.onchange = seconds.onchange = () => {
-        const value = Math.max(0, Math.min(30, Number(seconds.value)))
-        track.seconds = kind.selectedIndex ? -(value || 1) : value
-        change()
-      }
-      if (results.has(track)) showResult(track, results.get(track))
-    })
-    status(tracks.length ? '24-bit stereo · 48 kHz · Even out aims for −16 LUFS and raises a song by at most 6 dB.' : 'Add a saved song or a finished WAV.')
+      row.cells[5].textContent = row.cells[6].textContent = '—'
+    }
+    return { row, show }
   }
 
   async function run(action, index) {

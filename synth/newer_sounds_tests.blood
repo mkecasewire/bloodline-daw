@@ -1,0 +1,99 @@
+/// The later sounds of the newest instruments, each played in a phrase that suits it.
+namespace synth
+
+/// Three decibels below full scale.
+priv const CHORD_PEAK: f32 = 0.7079
+
+/// What a sound is made for: chords held for two seconds or eight, chords struck every half second, a line of single
+/// notes, two long notes, a bass line, or one note again and again.
+@derive(Copy)
+priv enum Phrase { Chords, Slow, Strikes, Melody, Single, Bass, Hits }
+
+/// Notes as start and length in frames, key and velocity, in order of time.
+priv fn phrase_notes(p: Phrase) -> (Vec<(u64, u64, u32, f64)>, u64) {
+    let notes: Vec<(u64, u64, u32, f64)> = []
+    let chords: [[u32; 4]; 2] = [[57, 60, 64, 69], [53, 57, 60, 65]]
+    match p {
+        .Chords => for k in 0..2u64 { for key in chords[k] { notes.push((96_000 * k, 91_200, key, 0.8)) } }
+        .Slow => for key in chords[0] { notes.push((0, 384_000, key, 0.8)) }
+        .Strikes => for k in 0..8u64 { for key in chords[k % 4 / 2] { notes.push((24_000 * k, 21_600, key, 0.8)) } }
+        .Melody => for (k, key) in [(0u64, 57u32), (1, 60), (2, 64), (3, 69), (4, 67), (5, 64), (6, 62), (7, 60)] { notes.push((24_000 * k, 21_600, key, 0.8)) }
+        .Single => for (k, key) in [(0u64, 57u32), (1, 64)] { notes.push((96_000 * k, 91_200, key, 0.8)) }
+        // The line of `bass_line_tests.blood`.
+        .Bass => for round in 0..2u64 { for (k, key, velocity, length) in [
+            (0u64, 36u32, 0.7f64, 6000u64), (1, 36, 1.0, 6000), (2, 48, 0.7, 11_520), (3, 43, 0.7, 6000), (4, 36, 0.7, 6000), (5, 39, 1.0, 11_520), (6, 36, 0.7, 6000), (7, 46, 0.7, 6000),
+        ] { notes.push((11_520 * (8 * round + k), length, key, velocity)) } }
+        .Hits => for k in 0..4u64 { notes.push((24_000 * k, 14_400, 60, 0.8)) }
+    }
+    let end = match p { .Slow => 384_000u64, .Bass => 184_320, .Hits => 96_000, _ => 192_000 }
+    (notes, end)
+}
+
+/// Left and right by turns.
+priv fn hear_phrase(mut i: Instrument, p: Phrase) -> Vec<f32> {
+    let (notes, end) = phrase_notes(p)
+    let both: Vec<f32> = Vec.with_capacity(2 * end)
+    let at = 0u64
+    while at < end {
+        // A key that is let go as another goes down slides on: the new one comes first.
+        for n in notes { if n.0 == at { assert i.note_on(n.2, n.3) } }
+        for n in notes { if n.0 + n.1 == at { i.note_off(n.2) } }
+        let next = end
+        for n in notes { for x in [n.0, n.0 + n.1] { if x > at { next = std.num.min(next, x) } } }
+        for x in listen_to(mut i, [], next - at) { both.push(x) }
+        at = next
+    }
+    both
+}
+
+priv fn check_newer(kind: u32, first: u32, phrases: [Phrase]) {
+    assert catalog.preset_count(kind).to_u64() == first.to_u64() + phrases.len()
+    let ok = true
+    for k in 0..phrases.len() {
+        let index = first + k.to_u32()
+        let name = (catalog.preset(kind, index) ?? catalog.Preset { name: "", values: [] }).name.clone()
+        let i = with_sound(kind, index)
+        let heard = hear_phrase(mut i, phrases[k])
+        let lufs = audio.measure_lufs(heard, 48_000).integrated_lufs
+        // All keys at full strength.
+        let hard = with_sound(kind, index)
+        for key in [57u32, 60, 64, 69] { assert hard.note_on(key, 1.0) }
+        let chord = listen_to(mut hard, [], 96_000)
+        let _ = dbg("$name: $lufs LUFS, peak ${peak(heard)}, chord ${peak(chord)}")
+        ok = ok && heard.all({ x => x.is_finite() }) && chord.all({ x => x.is_finite() })
+        ok = ok && lufs > -20.0 && lufs < -16.0 && peak(heard) < CHORD_PEAK && peak(chord) < CHORD_PEAK
+        // Two octaves, from the lowest key of the bass line or an octave above it.
+        let low = if phrases[k] is .Bass { 36u32 } else { 48 }
+        for key in [low, low + 12, low + 24] {
+            let one = with_sound(kind, index)
+            assert one.note_on(key, 0.8)
+            let xs = listen_to(mut one, [], 48_000)
+            ok = ok && peak(xs) > 0.01 && xs.all({ x => x.is_finite() })
+        }
+    }
+    assert ok
+}
+
+@timeout(ms: 120000)
+test "the later sounds of Drone are heard, finite and within the levels" { check_newer(DRONE, 16, [.Chords, .Slow, .Chords, .Single, .Chords, .Melody, .Single, .Slow]) }
+
+@timeout(ms: 120000)
+test "the later sounds of Harmonics are heard, finite and within the levels" { check_newer(ADDITIVE, 16, [.Chords, .Slow, .Chords, .Chords, .Chords, .Strikes, .Chords, .Slow]) }
+
+@timeout(ms: 120000)
+test "the later sounds of Phase synth are heard, finite and within the levels" { check_newer(PHASEBEND, 16, [.Slow, .Slow, .Strikes, .Chords, .Chords, .Strikes, .Chords, .Strikes]) }
+
+@timeout(ms: 120000)
+test "the later sounds of the Bass line are heard, finite and within the levels" { check_newer(ACID, 18, [.Bass, .Bass, .Bass, .Bass, .Bass, .Bass, .Bass]) }
+
+@timeout(ms: 120000)
+test "the later sounds of Accordion are heard, finite and within the levels" { check_newer(REEDBOX, 16, [.Chords, .Slow, .Chords, .Chords, .Slow, .Chords, .Chords, .Chords]) }
+
+@timeout(ms: 120000)
+test "the later sounds of Winds and brass are heard, finite and within the levels" { check_newer(WINDS, 18, [.Melody, .Chords, .Slow, .Chords, .Melody, .Melody, .Chords, .Slow]) }
+
+@timeout(ms: 120000)
+test "the later sounds of Voices are heard, finite and within the levels" { check_newer(CHOIR, 20, [.Slow, .Melody, .Strikes, .Chords, .Slow, .Bass, .Slow, .Chords]) }
+
+@timeout(ms: 120000)
+test "the later sounds of Chip are heard, finite and within the levels" { check_newer(CHIP, 20, [.Melody, .Melody, .Bass, .Strikes, .Melody, .Hits, .Slow, .Hits]) }

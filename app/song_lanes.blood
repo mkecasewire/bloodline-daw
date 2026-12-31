@@ -60,6 +60,7 @@ pub fn Model.control_of(m: Model, knob: Knob) -> Option<session.Control> {
         .Preview | .Cell | .Way => .None
         .Macro { track, slot } => .Some(macro_control(track, slot))
         .Crossfader => .Some(session.crossfader())
+        .Link { id } => .Some(session.link_fader(id))
         .Master => .Some(session.Control { track: 0, target: 0, param: session.VOLUME })
         .Volume { id } => .Some(session.Control { track: id, target: 0, param: session.VOLUME })
         .Pan { id } => .Some(session.Control { track: id, target: 0, param: session.PAN })
@@ -126,6 +127,7 @@ priv fn device_label(all: Vec<session.Device>, i: u64) -> str {
 priv fn control_name(m: Model, of: session.Control) -> (str, str) {
     if m.song.macro_at(of) is .Some(x) { return ("Macro", x.name.clone()) }
     if of.is_crossfader() { return ("Main", "Crossfader") }
+    if m.song.project().link_of(of) is .Some(l) { return ("Linked fader", l.name.clone()) }
     if of.target == 0 { return (if of.track == 0 { "Main" } else { "Track" }, if of.param == session.PAN { "Pan" } else { "Volume" }) }
     let all = lane_devices(m, of.track)
     if all.find_index({ x => x.id == of.target }) is .Some(i) {
@@ -148,6 +150,7 @@ priv fn knob_name(m: Model, of: session.Control) -> str {
 priv fn controls_of(m: Model, track: u32) -> Vec<session.Control> {
     let out: Vec<session.Control> = [session.Control { track, target: 0, param: session.VOLUME }]
     if track != 0 { out.push(session.Control { track, target: 0, param: session.PAN }) } else if m.song.project().has_sides() || m.song.lane(session.crossfader()).is_some() { out.push(session.crossfader()) }
+    if track == 0 { for l in m.song.project().links { out.push(session.link_fader(l.id)) } }
     for x in m.song.macros(track) { out.push(macro_control(track, x.slot)) }
     for x in lane_devices(m, track) { for y in m.led_settings(track, x.id) { if x.plugin.is_some() { out.push(y) } }; for i in 0..settings_in_use(x) { out.push(session.Control { track, target: x.id, param: i }) } }
     if m.song.track(track) is .Some(t) { for x in t.sends { out.push(session.Control { track, target: x.id, param: session.VOLUME }) } }
@@ -416,7 +419,7 @@ pub fn draw_autos_menu(mut v: ui.View<Msg>, m: Model) {
 /// The menu of a control that can be automated.
 pub fn control_menu(mut v: ui.View<Msg>, m: Model, of: session.Control, x: f64, y: f64) {
     let has = m.song.lane(of).is_some()
-    let learnable = can_assign_controller(of)
+    let learnable = can_assign_controller(of) || m.is_link(of)
     let lines = (if has { 4.0 } else { 1.0 }) + (if m.autos.kept.is_some() { 1.0 } else { 0.0 }) + (if learnable { 1.0 } else { 0.0 }) + motion_lines(m, of) + macro_lines(m, of)
     panel(mut v, m, x, y, 170.0, lines * ITEM_H) { mut v =>
         item(mut v, "lane", "Show automation lane", 170.0, false, Msg.ShowLane { of })

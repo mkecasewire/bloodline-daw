@@ -346,12 +346,12 @@ pub struct Engine {
     /// Effects between keys played by hand and the instrument.
     priv hand: Hand
     /// Keys that strike again while they are held, and notes played by hand that begin inside a block.
-    priv repeat: Repeat = Repeat {}
+    priv repeat: Repeat
     priv due: Vec<Due>
     priv due_next: u64 = 0
     /// Something played by hand or an input would be lost in a stand-in, so everything is mixed live until playback starts again.
     priv by_hand: bool = false
-    /// Plans leave out effects that look ahead.
+    /// Plans leave out the effects whose delay a player feels.
     priv skips_late: bool = false
 }
 
@@ -374,6 +374,7 @@ pub fn Engine.new(rate: f32) -> Option<Engine> {
         inputs: []
         played: new_input()
         hand: new_hand()
+        repeat: new_repeat()
         due: Vec.with_capacity<Due>(MAX_DUE)
     })
 }
@@ -434,7 +435,7 @@ pub fn Engine.set_plan(mut e: Engine, all: [f64]) -> u32 {
     e.next = Mix { plan: move plan, strips: move strips, voices: [] }
     prepare_routes(mut e.next, e.current)
     prepare_chains(mut e.next, e.current, mut e.units, e.rate.to_f32(), e.skips_late, e.reaches)
-    prepare_players(mut e.next, e.current, mut e.players, e.kit, e.samples)
+    prepare_players(mut e.next, e.current, mut e.players, e.kit, e.rate.to_f32(), e.samples)
     e.prepare_grid(move grid)
     prepare_keys(mut e.next)
     prepare_delays(mut e.next, e.current)
@@ -514,6 +515,7 @@ priv fn Engine.activate(mut e: Engine) {
         swap_material(mut e.current.plan, mut e.next.plan)
         e.current.plan.whole = true
         keep_levels(mut e.current, e.next.plan)
+        read_hands(mut e.current, e.players)
         read_controls(mut e.current.plan, e.current.late, e.current.done, e.moment(0))
         apply_settings(e.current, mut e.units)
         apply_players(mut e.current, mut e.players, e.samples)
@@ -545,6 +547,7 @@ priv fn Engine.activate(mut e: Engine) {
     std.mem.swap(mut e.current, mut e.next)
     swap_lines(mut e.current, mut e.old)
     if e.current.latency != e.old.latency { e.click_left = 0 }
+    read_hands(mut e.current, e.players)
     read_controls(mut e.current.plan, e.current.late, e.current.done, e.moment(0))
     update_sends(mut e.current, e.old, live, smooth)
     apply_settings(e.current, mut e.units)

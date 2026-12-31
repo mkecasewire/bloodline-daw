@@ -38,20 +38,26 @@ fn can_import_notes(mut m: Model, x: f64, y: f64, what: str) -> bool {
 fn place_read_song(mut m: Model, name: str, move read: midi.Song, lost_before: [str], x: f64, y: f64) -> bool {
     let (song, fingers) = join_fingers(move read)
     let words = lyrics_of(song)
-    m.place_song(name, song, fingers, words, .None, [x.clone() for x in lost_before], x, y)
+    m.place_song(name, song, fingers, words, .None, [], [x.clone() for x in lost_before], x, y)
 }
 
 /// Adds the parts of a song as `import_midi` does. `fingers` are the curves its notes name, `words` are its lyrics, `key` is for a project without clips and without
-/// a key, and `left_out` is what the reader of the file did not keep.
-fn Model.place_song(mut m: Model, name: str, song: midi.Song, fingers: Vec<session.NoteCurves>, words: str, key: Option<session.SongKey>, move left_out: Vec<str>, x: f64, y: f64) -> bool {
+/// a key, `chords` are its chord symbols, and `left_out` is what the reader of the file did not keep.
+fn Model.place_song(mut m: Model, name: str, song: midi.Song, fingers: Vec<session.NoteCurves>, words: str, key: Option<session.SongKey>, chords: [session.SongChord], move left_out: Vec<str>, x: f64, y: f64) -> bool {
+    m.place_sung(name, song, fingers, words, [], key, chords, move left_out, x, y)
+}
+
+/// The same with lines for the lyrics, in beats from the start of the song, in the same undo step.
+fn Model.place_sung(mut m: Model, name: str, song: midi.Song, fingers: Vec<session.NoteCurves>, words: str, lines: [session.LyricLine], key: Option<session.SongKey>, chords: [session.SongChord], move left_out: Vec<str>, x: f64, y: f64) -> bool {
     let parts = sound_parts(song)
     if parts.is_empty() { m.notice = "$name was not imported: it has no notes."; return false }
 
-    let at = if m.on_lanes(x, y) { m.snapped(m.beat_at(x), false) } else { m.marker }
+    let at = m.landing(x, y)
     let empty = m.song.project().clips.is_empty()
     m.song.begin()
     if empty && key.is_some() && m.song.song_key().is_none() { m.song.set_song_key(key) }
     take_time(mut m, song, at, empty, mut left_out)
+    place_chords(mut m, chords, at, mut left_out)
     let homeless = place_markers(mut m, song, at, empty)
     let made: Vec<u32> = []
     let lost: u64 = 0
@@ -83,6 +89,7 @@ fn Model.place_song(mut m: Model, name: str, song: midi.Song, fingers: Vec<sessi
         m.notice = "$name was not imported: there is no room for it in the project."
         return false
     }
+    place_lines(mut m, lines, at, mut left_out)
     m.song.commit()
 
     if made.len() < parts.len() { left_out.push("${counted(parts.len() - made.len(), "part")} without room") }
@@ -108,6 +115,9 @@ fn Model.place_song(mut m: Model, name: str, song: midi.Song, fingers: Vec<sessi
 }
 
 priv fn counted(n: u64, what: str) -> str { "$n $what${if n == 1 { "" } else { "s" }}" }
+
+// The beat where a file goes that was dropped at a place, or the start marker.
+fn Model.landing(m: Model, x: f64, y: f64) -> f64 { if m.on_lanes(x, y) { m.snapped(m.beat_at(x), false) } else { m.marker } }
 
 // Gives an empty project the tempos and meters of the file, whose beat 0 comes on beat `at`, and lists what of the file's
 // timing is not kept.
@@ -138,6 +148,13 @@ priv fn take_time(mut m: Model, song: midi.Song, at: f64, empty: bool, mut left_
             m.song.put_signature(session.Signature { bar: 0, ..first })
         }
     }
+    for x in unkept_time(m, song, at, empty, joined, off) { left_out.push(x.clone()) }
+}
+
+// What of a file's timing the project does not have. `joined` says that some tempos were put together, and `off` counts the
+// meters that moved to a bar line.
+priv fn unkept_time(m: Model, song: midi.Song, at: f64, empty: bool, joined: bool, off: u64) -> Vec<str> {
+    let left_out: Vec<str> = []
     // The reader rounds tempos to microseconds.
     let lost = false
     for i in 0..song.tempos.len() {
@@ -160,6 +177,7 @@ priv fn take_time(mut m: Model, song: midi.Song, at: f64, empty: bool, mut left_
         if other { left_out.push("its meter of ${song.signatures[0].numerator}/${song.signatures[0].denominator}") }
         if !odd.is_empty() { left_out.push("its meter of ${some_names(odd)}") }
     }
+    left_out
 }
 
 // The beat of the project for one of the file. In an empty one, what the file begins with holds from
