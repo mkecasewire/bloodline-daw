@@ -91,7 +91,7 @@ priv fn mpc_command(mut m: Model, msg: MpcMsg) {
 // Puts each bank of a drum program on a drum machine: the first on the track whose instrument is open or on a new one, the
 // others on tracks of their own. One undo step.
 priv fn add_mpc_drums(mut m: Model, name: str, p: multisample.MpcProgram, ids: [u32], about: [f64]) -> bool {
-    if ids.view_of().all({ id => id == 0 }) { m.notice = "None of the recordings of $name were found."; return false }
+    if ids.all({ id => id == 0 }) { m.notice = "None of the recordings of $name were found."; return false }
     let missing = [ids[i] for i in 0..ids.len() if ids[i] == 0].len()
     let old = sampled_track(m)
     let plain = if m.song.track(old ?? 0) is .Some(t) { unnamed(t.name) } else { false }
@@ -101,7 +101,7 @@ priv fn add_mpc_drums(mut m: Model, name: str, p: multisample.MpcProgram, ids: [
         let pads = [pad for pad in p.pads if pad.number / multisample.MPC_BANK == bank]
         if pads.is_empty() { continue }
         let title = if bank == 0 { name.clone() } else { "$name ${mpc_letter(bank)}" }
-        let into = if done.is_empty() { old } else { .None }
+        let into = if done.is_empty() { old } else { Option<u32>.None }
         let track = into ?? m.song.add_track(title) ?? 0
         if !mpc_drums(mut m, track, p, pads, ids, about) {
             m.song.cancel()
@@ -133,15 +133,15 @@ priv fn mpc_drums(mut m: Model, track: u32, p: multisample.MpcProgram, pads: [mu
     for pad in pads {
         let k = (pad.number % multisample.MPC_BANK).to_u32()
         let steps = p.steps(pad)
-        let .Some(main) = steps.view_of().find({ i => i != multisample.NO_ZONE }) else { continue }
-        let z: view multisample.Zone = p.instrument.zones[main]
+        let .Some(first) = steps.find_index({ i => i != multisample.NO_ZONE }) else { continue }
+        let z: view multisample.Zone = p.instrument.zones[steps[first]]
         for i in 0..steps.len() {
             if steps[i] == multisample.NO_ZONE { continue }
             let id = ids[p.instrument.zones[steps[i]].recording]
             if !m.song.set_device_sample(device, k * catalog.PAD_LAYERS + i.to_u32(), id) { return false }
         }
         let at = z.recording
-        let (start, length) = if m.song.sample(ids[at]) is .Some(s) {
+        let (start, length): (f64, f64) = if m.song.sample(ids[at]) is .Some(s) {
             // The places in the file count frames of its own rate.
             let frames = std.f64.max(1.0, s.seconds() * (if about[3 * at] > 0.0 { about[3 * at] } else { s.rate }))
             let from = z.start.to_f64() / frames
@@ -217,7 +217,7 @@ priv fn mpc_losses(p: multisample.MpcProgram, mut out: Vec<(str, str)>) {
     let loud: u64 = 0
     for pad in p.pads {
         let steps = p.steps(pad)
-        let all = pad.first..pad.first + pad.count
+        let all = [i for i in pad.first..pad.first + pad.count]
         if all.any({ i => !steps.contains(i) }) { together += 1 }
         let z: view multisample.Zone = p.instrument.zones[pad.first]
         for i in all {

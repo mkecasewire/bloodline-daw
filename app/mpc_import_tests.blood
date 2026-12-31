@@ -15,7 +15,7 @@ priv const MPC_KEYS: str = "<MPCVObject><Program type='Keygroup'><ProgramName>Ke
 priv fn mpc_folder(program: str, sounds: [str]) -> Vec<u8> {
     let all: Vec<SfzText> = [SfzText { path: "Pack/Kit.xpm", text: program.clone() }]
     for x in sounds { all.push(SfzText { path: "Pack/$x", text: "" }) }
-    std.bytes.of_str(std.json.encode(all)).to_vec()
+    std.bytes.of_str(std.json.encode(all))
 }
 
 priv fn mpc_import(mut m: Model) { sampled_command(mut m, .Mpc { msg: .Import }) }
