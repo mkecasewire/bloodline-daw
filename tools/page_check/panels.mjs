@@ -177,7 +177,7 @@ const earlierExport = `new Promise((done) => {
 })`
 
 /** The instruments by their names in the search. `tools/face_check.mjs` opens the window of each. */
-export const INSTRUMENTS = ['Synth', 'Sampler', 'Drum machine', 'FM synth', 'Wavetable', 'Organ', 'Electric piano', 'Strings', 'Granular', 'Voices', 'Winds and brass', 'Bass line', 'Drum synth', 'Phase synth', 'Chip', 'Accordion', 'Harmonics', 'Transitions', 'Struck', 'Drone', 'Kick maker', 'Acoustic drums', 'Bloodsynth', 'Drip Synth', 'Six operators', 'Four sounds', 'Piano', 'Electric keys', 'String section', 'Bass guitar', 'Pipe organ', 'Hardware synth']
+export const INSTRUMENTS = ['Synth', 'Sampler', 'Drum machine', 'FM synth', 'Wavetable', 'Organ', 'Electric piano', 'Strings', 'Granular', 'Voices', 'Winds and brass', 'Bass line', 'Drum synth', 'Phase synth', 'Chip', 'Accordion', 'Harmonics', 'Transitions', 'Struck', 'Drone', 'Kick maker', 'Acoustic drums', 'Bloodsynth', 'Drip Synth', 'Six operators', 'Four sounds', 'Piano', 'Electric keys', 'Strummed guitar', 'String section', 'Bass guitar', 'Pipe organ', 'Hardware synth']
 
 export const PANELS = [
   panel('arrangement'),
@@ -315,6 +315,11 @@ export const PANELS = [
   { name: 'preferences Audio beside a driver', open: ['Preferences: Audio', { click: 'The browser’s output' }], after: [{ run: 'endDriver()' }] },
   ...['Audio', 'Appearance', 'Keyboard', 'Files', 'Plugins', 'Controllers', 'Sync'].map((page) => panel('preferences ' + page, 'Preferences: ' + page)),
   panel('second output', 'Second output…'),
+  panel('talk to the band', 'Talk to the band…'),
+  panel('mix as a sheet', 'Mix as a sheet…'),
+  panel('even out the speakers', 'Even out the speakers…'),
+  panel('write as tablature', audio, 'Write as tablature…'),
+  panel('time at the start of the video', 'Time at the start of the video…'),
   panel('file of settings', { run: settingsFile }),
   { name: 'going back to the settings from before', open: [{ run: settingsFile }, { run: inSettingsPanel('Bring in') }, 'Go back to the settings from before a file…'], after: [{ run: `document.getElementById('settings-file')?.close()` }, 'Go back to the settings from before a file…', { run: inSettingsPanel('Go back') }] },
   panel('keys of another program', 'Preferences: Keyboard', { click: 'Start from the keys of…' }),
@@ -392,7 +397,7 @@ export const PANELS = [
     ({ name: 'notes ' + lane, open: [notes, 'Edit notes', `Show ${lane} under the notes`], after: ['Show velocity under the notes'] })),
   { name: 'instrument Acoustic drums, hat', open: [...instrument('Acoustic drums').open, { click: 'Hat' }] },
   panel('programs of a hardware synth', notes, 'Use instrument: Hardware synth', 'Programs of the hardware synth…'),
-  ...<<<OURS:['Synth', 'Sampler', 'Drum machine', 'FM synth', 'Wavetable', 'Organ', 'Electric piano', 'Strings', 'Granular', 'Voices', 'Winds and brass', 'Bass line', 'Drum synth', 'Phase synth', 'Chip', 'Accordion', 'Harmonics', 'Transitions', 'Struck', 'Drone', 'Kick maker', 'Acoustic drums', 'Bloodsynth', 'Drip Synth', 'Six operators', 'Four sounds', 'Piano', 'Electric keys', 'Strummed guitar', 'String section', 'Bass guitar', 'Pipe organ', 'Hardware synth']|||THEIRS:INSTRUMENTS>>>.map(instrument),
+  ...INSTRUMENTS.map(instrument),
   { name: 'instrument Bloodsynth, brass and voices', open: [...instrument('Bloodsynth').open, { click: 'Brass and voices' }] },
   { name: 'instrument Drip Synth, a kit', open: [...instrument('Drip Synth').open, { click: 'Drums', about: 'Group' }, { click: 'Kit dusty crate' }], after: [undo] },
   ...['2', '3'].map((page) => ({ name: `instrument Drip Synth, page ${page}`, open: [...instrument('Drip Synth').open, ...Array(page - 1).fill({ maybe: 'More' })] })),

@@ -56,6 +56,7 @@ export function openMixSheet({ exports: x, handle }, has, download) {
       #mix-sheet button:hover {background:var(--button-hover)}
       #mix-sheet button:disabled {opacity:.5}
       #mix-sheet :focus-visible {outline:2px solid var(--on-ink)}
+      #mix-sheet input[type=checkbox] {width:18px;height:18px;margin:0 5px 0 0;vertical-align:middle}
       #mix-sheet section {max-height:48vh;overflow:auto;margin:10px 0}
       #mix-sheet label {display:flex;align-items:baseline;gap:6px;padding:4px 0;border-top:1px solid var(--detail-rule);cursor:pointer}
       #mix-sheet input {flex:none}
