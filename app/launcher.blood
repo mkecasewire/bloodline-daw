@@ -350,7 +350,8 @@ pub fn Model.grid_action(mut m: Model) {
         .Record => m.record_cell(at.row)
         .DropFile => if from is .Some(p) { m.ask_fill(.File { sample: m.launch.grid.source_id, bpm: 0.0 }, p) }
         .DropClip => if from is .Some(p) { m.ask_fill(.Song { clip: m.launch.grid.source_id }, p) }
-        .None | .Select | .SelectRow | .CloseDetails => ()
+        .Select => if m.controllers.pad_box { m.move_pads(at.row, at.col) }
+        .None | .SelectRow | .CloseDetails => ()
     }
 }
 
@@ -710,6 +711,7 @@ pub fn draw_launcher(mut v: ui.View<Msg>, m: Model) {
         hold_pointer(mut v, m)
         v.stack("launcher", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             v.scope("grid", |move msg: GridMsg| -> Msg { Msg.Grid { msg } }) { mut v => draw_grid(m.launch.grid, mut v) }
+            draw_pad_frame(mut v, m)
             draw_capture(mut v, m)
             if m.edit is .Some(e) && m.title_at(e.what) is .Some((x, y, w)) {
                 let pad = ui.Insets { left: x.to_f32(), top: y.to_f32(), right: 0.0, bottom: 0.0 }

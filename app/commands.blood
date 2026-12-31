@@ -169,6 +169,7 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Launcher: Launch the cell", msg: .Launcher { act: .Do { action: .Launch } }, needs: .Launcher },
         Command { name: "Launcher: Launch the row", msg: .Launcher { act: .Do { action: .LaunchRow } }, needs: .Launcher },
         Command { name: "Launcher: Assign to a controller…", msg: .Controllers { msg: .Pads }, needs: .Launcher },
+        Command { name: "Launcher: Teach a box", msg: .Controllers { msg: .LearnPad { pad: .Teach } } },
         Command { name: "Launcher: Stop the track", msg: .Launcher { act: .Do { action: .Stop } }, needs: .Launcher },
         Command { name: "Launcher: Stop grid", msg: .Launcher { act: .Do { action: .StopAll } }, needs: .Launcher },
         Command { name: "Launcher: Back to the song on the track", msg: .Launcher { act: .Do { action: .Back } }, needs: .Launcher },

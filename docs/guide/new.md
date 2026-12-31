@@ -24,6 +24,9 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 - **Export a WebM recording with your music.** Keep the picture from a screen recording and replace the sound with your mix.
   [Export the video with the music…](app) Read more in [Export](export.md).
 - **Keep the pitch of VST3 loops.** The launcher prepares cells at the tempo of the row or song. Read more in [Launching loops](launcher.md).
+- **See what your pads play.** A frame shows the cells under your pads. Click a cell to move it.
+  [Launcher: Teach a box](app) learns an eight by eight grid from its corners.
+  Read more in [The clip launcher](launcher.md).
 - **See that your Ableton track is loading.** A turning wheel appears as soon as you open a Live set and stays until the song is there. It also
   names the recording it is working on. [Import from Ableton…](app) Read more in [From Ableton Live](ableton.md).
 - **Turn several tracks together.** Drag volume, pan, send or headers of chosen tracks together (hold **Alt** for one), arm them with **R**, select with **Shift+Left/Right** in the mixer, and spread pans with **Even spread**. Read more in [Mixing](mixing.md).
