@@ -390,6 +390,7 @@ In a narrow window the pictures go first, then some of the numbers. All settings
 | **De-esser** | Tame sharp S sounds. Turn **Listen** on to find the frequency, then turn it off and lower **Threshold**. |
 | **Stereo tool** | Adjust **Width** or **Balance**. Use **Mono below** to centre the bass. |
 | **Wooden body** | Choose the hollow instrument that rings with your pickup. Turn up **Size** to make it ring lower. **Tame the pickup** softens the hard edge and **Air** adds nearby walls. For a whistle, set **Notch** to **Manual** and sweep **Cut at**, or choose **Auto** to follow the strongest steady tone. Auto can also catch a held note. |
+| **Looper** | Choose **Hear input**, press **Record**, play, and press again: it goes round. The next press adds more on top, and one more stops it, or plays on if **Then play on** is on. **Undo** takes away what you added last, and brings it back. With **Wait for the bar** it starts and ends in time with the song. A loop lasts up to 60 seconds and is gone when you close the song: **Keep as a clip** puts it on a new track. Exports do not have the loop. For a key, search **Looper** in [Shortcuts](shortcuts.md); for a MIDI pedal, put the first switch on a macro. A mute, or stopping the song, stops the loop and keeps it. |
 | **Transient shaper** | Raise **Attack** to bring out the hit. Lower **Sustain** to shorten the sound behind it. |
 | **Glitch** | Repeat, reverse, stop, chop or filter sound in time with the song. |
 | **Dynamic EQ** | Change the tone only when a band crosses its threshold. |
@@ -1037,14 +1038,23 @@ else. A microphone can find the notes that boom.
 4. The curve shows the sound below 500 Hz, and a line says what is wrong, such as "At 63 Hz it is 9 dB too loud here".
 
 Tick **Even it out while listening** to turn those peaks down. From then on a button at the bottom says **Room evened out**. Click it to
-hear the room as it is. Turn it off when you put on headphones, and measure again when you move the speakers or your chair.
+hear the room as it is. Measure again when you move the speakers or your chair.
+
+A room belongs to the sound output it was measured with. Choose another output or plug in headphones, and it is off: a line says so
+once, and the button says **Other output**. Back at the speakers it is on again. If the browser does not recognise your speakers, click
+that button and then **These are its speakers: use it here**. In the same panel you can name a room, measure another one and choose
+between them.
+
+- Some browsers do not name your outputs. Then switch it off yourself for headphones. **Show my devices** in
+  [Preferences: Audio](app) can change that.
+- Some computers report one output for the speakers and the headphone socket. Then also switch it off yourself.
 
 - Only what you hear changes. Exports, recordings, frozen tracks and meters stay as they are, and nothing leaves your computer.
 - Up to six bands for each speaker turn peaks down. Notes that vanish stay as they are, because turning them up helps little: move your
   chair or the speakers instead. Above 500 Hz nothing changes.
 - A cheap microphone is good enough below 500 Hz. Bluetooth headsets and microphones that remove noise are not.
 - This does not replace a treated room. It helps most at the place where you measured.
-- It works on the song. Previews of files and sounds, the album and the set list play without it.
+- It works on all that you hear: the song, previews of files and sounds, the album and the set list.
 
 ## Find clashes
 

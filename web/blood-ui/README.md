@@ -10,6 +10,7 @@ Every change is marked with a `Bloodline:` comment. To update, copy the new file
 | File | Change | Why |
 |---|---|---|
 | `window.js` | `openWindow` also returns `exports` and `handle` | the page calls the `app_*` functions |
+| `window.js`, `host.js` | `openWindow` also takes a compiled module, and `start` a promise of one as `wasmModule` | `web/app-module.js` compiles it while the scripts load |
 | `host.js` | `start({ wasmUrl, onFrame })` returns `{ exports, handle, wake }` and does not run by itself | same |
 | `host.js` | an empty text field shows no label as a placeholder | the app draws its own hint in the same place |
 | `host.js` | pointer events carry Shift, Ctrl, Alt, Cmd and the right button (1 in bits 16–17). Suppress the native context menu outside text fields | let the app show its own menus |

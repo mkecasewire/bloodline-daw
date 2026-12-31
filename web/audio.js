@@ -3,6 +3,7 @@ import { sniffFormat } from './decode.js'
 import { Engine } from './engine.js'
 import { TABLE_RATE } from './own-table.js'
 import { createPreview } from './preview.js'
+import { evenPreviews } from './to-ears.js'
 import { createUploads } from './uploads.js'
 import { breathe, chunks, mixPlan, planMaterial, planPlaces, planSamples, samplesSoon, wholePlan } from './wasm.js'
 import { encodeWav, monoFiles, renderMix } from './wav.js'
@@ -16,6 +17,8 @@ const MIXED_BY_BROWSER = [4, 6]
 
 // The numbers of `bl_launch`.
 export const LAUNCHES = { go: 0, row: 1, stop: 2, back: 3, stopAll: 4, backAll: 5, cancel: 6 }
+// Frames of a loop that the audio thread hands over at once.
+const LOOP_PART = 8192
 export const LAUNCH_GRIDS = { now: 0, beat: 1, bar: 2 }
 // What the person reads when the computer is too slow, by what gave way.
 export const SHED = {
@@ -251,6 +254,9 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
   // Launches that wait for an answer, by their own number.
   const launches = new Map()
   let launched = 0
+  // Parts of a loop that the engine is reading, by a number.
+  const loops = new Map()
+  let loopParts = 0
   // What gave way since the song was last at rest, so that each is said once.
   const gave = new Set()
 
@@ -387,6 +393,10 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
       launches.get(message.seq)?.(message)
       launches.delete(message.seq)
     }
+    else if (message.type === 'loop') {
+      loops.get(message.id)?.(message)
+      loops.delete(message.id)
+    }
     else if (message.type === 'shed') {
       if (!message.what) gave.clear()
       else if (!gave.has(message.what)) {
@@ -427,6 +437,8 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     playing = false
     uploads.clear()
     gave.clear()
+    for (const answer of loops.values()) answer({ total: 0, parts: [] })
+    loops.clear()
     endPlayed()
     for (const resolve of waiting.splice(0)) resolve({ ok: false })
     for (const resolve of counts.values()) resolve({ frame: -1, latency: 0 })
@@ -761,6 +773,26 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
       port?.postMessage({ type: 'watch', device })
     },
 
+    /** One round of what a looper plays, as `{ rate, channels }`, or null if it has nothing. It is read in parts, so that the sound goes on. */
+    async readLoop(device) {
+      await open()
+      resume()
+      if (failed || !device) return null
+      const from = port
+      const channels = []
+      for (let at = 0, total = 1; at < total; at += LOOP_PART) {
+        const id = ++loopParts
+        const answer = await new Promise((resolve) => {
+          loops.set(id, resolve)
+          port.postMessage({ type: 'readLoop', id, device, at, frames: LOOP_PART })
+        })
+        if (!answer.total || port !== from || (at && answer.total !== total)) return null
+        total = answer.total
+        answer.parts.forEach((part, i) => (channels[i] ??= new Float32Array(total)).set(part, at))
+      }
+      return { rate: context.sampleRate, channels }
+    },
+
     /** Include the engine's current load in the usual meter reports. */
     showLoad(on) {
       showLoad = on
@@ -779,9 +811,10 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
       port?.postMessage({ type: 'ears', way })
     },
 
-    /** Evens out the room for the ears, with the bands of `roomBands`, or not at all for null. As `listenAs`, it changes no export or recording. */
+    /** Evens out the room for the ears, in the song and in previews, with the bands of `roomBands`, or not at all for null. As `listenAs`, it changes no export or recording. */
     evenOut(sides) {
       room = sides
+      evenPreviews(sides)
       port?.postMessage({ type: 'evenOut', sides })
     },
 

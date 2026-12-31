@@ -110,3 +110,23 @@ test "applying a longer result is one undo step and leaves the next clip alone" 
     assert after.len() == before.len() && after.all({ c => c.id == clip || before.view_of().any({ b => b == c }) })
     assert r.m.song.undo() && r.m.song.project().clips == before
 }
+
+test "a setting that does nothing is pale and says why under the pointer" {
+    let r = effect_rig()
+    let line = "What rings on is kept for up to 10 seconds, as far as there is room."
+    assert effect_hint(r.m) == line
+    pick_effect(mut r, "Chorus")
+    typed_effect(mut r.m, 1, "0")
+    r.redraw()
+    let i = [k for k in 0..r.m.clip_effect.values.len() if effect_waits(r.m, k).is_some()][0]
+    let .Some(p) = catalog.param(catalog.CHORUS, i.to_u32()) else { fail NotFound {} }
+    assert effect_hint(r.m).starts_with("Pale settings do nothing")
+    let (x, y, w, h) = r.controls(p.name)[0]
+    r.move_to(0, x + w / 2.0, y + h / 2.0)
+    assert effect_hint(r.m).starts_with("Does nothing while ")
+    // It still moves.
+    let before = r.m.clip_effect.values[i]
+    r.press(0, x + w * 0.9, y + h / 2.0)
+    r.lift(0, x + w * 0.9, y + h / 2.0)
+    assert r.m.clip_effect.values[i] != before
+}

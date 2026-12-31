@@ -53,7 +53,7 @@ pub struct Mixing {
 }
 
 /// Whether the song holds a mix that is only listened to.
-pub fn Model.trying_mix(m: Model) -> bool { m.mixing.stage != .Idle && m.song.in_gesture() }
+pub fn Model.trying_mix(m: Model) -> bool { m.mixing.stage != .Idle && m.song.in_trial() }
 
 /// Comes before every message. Playing and the panel's own controls go on with the mix that is heard, and anything else finds the
 /// song as it was. True if that was all the message had to do.
@@ -68,18 +68,19 @@ priv fn Model.stop_mix(mut m: Model) {
     m.mixing.stage = .Idle
     m.mixing.hears = false
     m.song.turn_down(1.0)
-    if m.song.in_gesture() { m.song.cancel() }
+    if m.song.in_trial() { m.song.cancel() }
     m.prune()
     m.stale = true
 }
 
 // Something else, such as an import, may have closed the gesture.
-fn Model.check_mix(mut m: Model) { if !(m.mixing.stage is .Idle) && !m.song.in_gesture() { m.stop_mix() } }
+fn Model.check_mix(mut m: Model) { if !(m.mixing.stage is .Idle) && !m.song.in_trial() { m.stop_mix() } }
 
 /// Handles a message of the panel.
 pub fn Model.on_mixes(mut m: Model, msg: MixMsg) {
     if msg is .Ignore { return }
     m.finish_edit()
+    m.check_mix()
     if msg is .Hear { other } {
         if m.mixing.stage is .Comparing { m.hear_mix(other) }
         return
@@ -159,7 +160,7 @@ priv fn track_list(names: Vec<str>) -> str {
 // Listening
 
 priv fn Model.start_job(mut m: Model, stage: MixStage) {
-    m.song.begin()
+    m.song.begin_trial()
     m.mixing.stage = stage
     if stage is .Comparing { return }
     m.mixing.turn = std.u32.wrapping_add(m.mixing.turn, 1)

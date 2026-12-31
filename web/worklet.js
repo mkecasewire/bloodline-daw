@@ -32,6 +32,8 @@ class Player extends AudioWorkletProcessor {
     this.next = 0
     // The tempo of a row in the launcher, as last reported.
     this.pace = 0
+    // Whether the last report had a looper.
+    this.looped = false
     this.quiet = true
     // Messages about samples that still have to be carried out, in order.
     this.incoming = []
@@ -79,6 +81,7 @@ class Player extends AudioWorkletProcessor {
       const module = new WebAssembly.Module(processorOptions.wasm)
       this.engine = new Engine(module, sampleRate)
       this.heard = new HeardInputs(this.engine)
+      this.engine.x.bl_let_loops(this.engine.handle)
       this.chains = createLayerChains(this.engine, (track, pitch, velocity, on, frame, made) => {
         // The page plays the synths outside the computer, but it does not know what effects make here.
         if (!this.sound(track, pitch, velocity, on, frame) && made) this.port.postMessage({ type: 'layerKey', track, pitch, velocity, on })
@@ -107,6 +110,8 @@ class Player extends AudioWorkletProcessor {
         if (code === 11) this.port.postMessage({ type: 'refused', code, serial: message.serial })
         else if (code) this.port.postMessage({ type: 'refused', code })
         else if (message.waitForRooms) this.roomWait = message.serial
+        // At rest too the page hears that a looper has come or gone, and one that is pressed runs by itself.
+        if (this.looped || x.bl_loops(handle, 0, 0)) this.quiet = false
         return
       }
       case 'roomsReady':
@@ -138,6 +143,16 @@ class Player extends AudioWorkletProcessor {
       case 'showLoad':
         this.showLoad = message.on
         return
+      case 'readLoop': {
+        const { device, at, frames, id } = message
+        const bytes = frames * 4
+        const ptr = alloc(x, 2 * bytes)
+        const total = x.bl_loop_read(handle, device, at, ptr, frames, ptr + bytes, frames) >>> 0
+        const parts = [0, bytes].map((offset) => new Float32Array(x.memory.buffer, ptr + offset, frames).slice(0, Math.max(0, total - at)))
+        x.blood_free(ptr, 2 * bytes)
+        this.port.postMessage({ type: 'loop', id, total, parts }, parts.map((part) => part.buffer))
+        return
+      }
       case 'watch':
         this.watching = x.bl_watch(handle, message.device) ? message.device >>> 0 : 0
         this.report()
@@ -478,6 +493,9 @@ class Player extends AudioWorkletProcessor {
     if (this.views) state.views = Array.from({ length: this.views }, (_, i) => pull(x, Float32Array, (ptr, length) => x.bl_viewed(handle, i, ptr, length)))
     const cuts = pull(x, Float64Array, (ptr, length) => x.bl_cuts(handle, ptr, length))
     if (cuts.length) state.cuts = cuts
+    const loops = pull(x, Float64Array, (ptr, length) => x.bl_loops(handle, ptr, length))
+    if (loops.length) state.loops = loops
+    this.looped = loops.length > 0
     this.port.postMessage(state, [peaks.buffer])
   }
 
