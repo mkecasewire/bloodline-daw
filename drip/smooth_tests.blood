@@ -1,0 +1,77 @@
+/// That nothing jumps when somebody turns a knob, chooses another sound or strikes a key again while notes ring.
+namespace drip
+
+// What happens a quarter of a second after a key went down.
+@derive(Copy)
+enum Turn { Knob { index: u32, to: f64 }, Again { velocity: f64 } }
+
+// How sharp the sharpest corner is: the largest third difference of either side in a part of the sound.
+fn smooth_corner(l: [f32], r: [f32], from: u64, to: u64) -> f32 {
+    let most = 0.0f32
+    for k in from + 3..to {
+        most = std.f32.max(most, (l[k] - 3.0 * l[k - 1] + 3.0 * l[k - 2] - l[k - 3]).abs())
+        most = std.f32.max(most, (r[k] - 3.0 * r[k - 1] + 3.0 * r[k - 2] - r[k - 3]).abs())
+    }
+    most
+}
+
+// How many times sharper the 30 ms after the turn are than the tenth of a second before it and the one that follows.
+fn smooth_jump(sound: u32, first: Option<(u32, f64)>, turn: Turn) -> f32 {
+    let i = steady_open(sound, true)
+    if first is .Some((index, value)) { let _ = i.set(index, value) }
+    let key = home_key(sound)
+    let _ = i.press(key, key.to_f64(), 0.8, false)
+    let l = Vec.filled(22400, 0.0f32)
+    let r = Vec.filled(22400, 0.0f32)
+    for part in 0..175u64 {
+        if part == 94 {
+            let _ = match turn {
+                .Knob { index, to } => i.set(index, to)
+                .Again { velocity } => i.press(key, key.to_f64(), velocity, false)
+            }
+        }
+        let _ = i.render(mut l[part * 128..part * 128 + 128], mut r[part * 128..part * 128 + 128])
+    }
+    let peak = 0.0f32
+    for x in l { peak = std.f32.max(peak, x.abs()) }
+    let own = std.f32.max(smooth_corner(l, r, 7200, 12028), smooth_corner(l, r, 15000, 22400))
+    // A thousandth of the peak is a corner that nobody hears.
+    smooth_corner(l, r, 12028, 13472) / std.f32.max(own, peak * 0.001)
+}
+
+fn smooth_knob(sound: u32, index: u32, from: f64, to: f64) -> f32 { smooth_jump(sound, .Some((index, from)), .Knob { index, to }) }
+
+test "another Drip Synth sound lets the last one fade, with the effects and the volume on their way" {
+    // Pipe dream and Acid rain boots, then Sub drop, which is smoother than any fade, and Engine room before a sound with crush,
+    // whose own steps are heard in the fade.
+    for (from, to, most) in [(641u32, 642.0f64, 5.0f32), (605, 606.0, 5.0), (478, 479.0, 20.0), (393, 394.0, 50.0)] {
+        assert smooth_knob(from, catalog.DRIP_SOUND, from.to_f64(), to) < most
+    }
+}
+
+test "a chorus of Drip Synth goes before another one comes" {
+    for (sound, from, to) in [(637u32, 0.0f64, 4.0f64), (393, 4.0, 0.0), (646, 0.0, 1.0)] { assert smooth_knob(sound, catalog.DRIP_CHORUS, from, to) < 5.0 }
+}
+
+test "drive, space and wobble of Drip Synth move without steps" {
+    for (sound, index, to) in [(603u32, catalog.DRIP_DRIVE, 1.0f64), (315, catalog.DRIP_SPACE, 1.0), (645, catalog.DRIP_SPACE, -1.0), (276, catalog.DRIP_WOBBLE, -1.0)] {
+        assert smooth_knob(sound, index, 0.0, to) < 5.0
+    }
+}
+
+test "Morph and Tone of Drip Synth move without steps" {
+    assert smooth_knob(303, catalog.DRIP_MORPH, 0.0, 1.0) < 5.0 && smooth_knob(300, catalog.DRIP_MORPH, 0.0, 1.0) < 5.0
+    assert smooth_knob(13, catalog.DRIP_TONE, 0.0, -1.0) < 2.5
+}
+
+test "a drum of Drip Synth keeps the envelope it was struck with" {
+    for index in [catalog.DRIP_ATTACK, catalog.DRIP_DECAY, catalog.DRIP_RELEASE] { assert smooth_knob(442, index, 0.0, 1.0) < 5.0 }
+}
+
+test "a mono sound of Drip Synth changes to several voices and back without a jump" {
+    assert smooth_knob(613, catalog.DRIP_PLAYING, 1.0, 0.0) < 5.0 && smooth_knob(637, catalog.DRIP_PLAYING, 0.0, 3.0) < 5.0
+}
+
+test "a Drip Synth key struck again softly does not cut off what rings" {
+    for sound in [280u32, 414] { assert smooth_jump(sound, .None, .Again { velocity: 0.05 }) < 5.0 }
+}

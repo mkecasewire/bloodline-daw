@@ -23,7 +23,7 @@ done
 iconutil -c icns $icons -o $resources/companion.icns
 plutil -insert CFBundleIconFile -string companion $app/Contents/Info.plist
 cp $root/LICENSE $resources/LICENSE.txt
-cp $root/companion/LICENSE-vst3sdk.txt $resources/
+cp $root/companion/LICENSE-vst3sdk.txt $root/companion/LICENSE-clap.txt $resources/
 
 # "-" is a signature without a name. Files that Finder has marked cannot be signed.
 xattr -cr $app
