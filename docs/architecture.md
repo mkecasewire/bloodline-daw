@@ -1570,6 +1570,7 @@ app_steps_load(h, json: [u8], there: [u32]) -> u32   gives the song just loaded 
 app_space_unused(h) -> bool                      removes the unused files of the open song that undo does not need; false while something is recorded or dragged
 app_backup(h, text: [u8])                        when all songs were last backed up, for the empty page
 app_song_name(h, out: [u8]) -> u32               the new name of a song, for effect 161
+app_fault(h, out: [u8]) -> u32                   the song in numbers, the last steps and messages and the names of all kinds as JSON, for effect 398
 app_caught(h, name: [u8]) -> bool                answers effect 309: the song for an idea is open and gets this name; empty if there is none. True if a recording follows
 app_version_name(h, mut out: [u8]) -> u32        UTF-8 name to keep; bytes needed, writes only if `out` is large enough
 app_version_compare(h, id: f64, json: [u8]) -> bool   shows what differs between the song and this saved version
@@ -1724,6 +1725,7 @@ app_aaf_save_state(h, state: u32, progress: f64, note: [u8])    0 stopped, 1 at 
 app_dawproject_open(h, name: [u8], data: [u8]) -> bool  preview a UTF-8 DAWproject `project.xml` without changing the song
 app_dawproject_needs(h, mut out: [u8]) -> u32    requested archive audio paths as JSON
 app_dawproject_found(h, found: [u8]) -> bool     one flag per requested archive audio path
+app_renoise_turns(h, mut out: [f64]) -> u32       for each path of a Renoise song the frames of a loop back and forth, whose way back the host writes behind it; 0, 0 for none
 app_dawproject_build(h, ids: [u32]) -> bool      after Import only, one sample id per path, 0 to skip
 app_dawproject_export(h, mut out: [u8]) -> u32   current song as DAWproject `project.xml`
 app_dawproject_export_plan(h, mut out: [u8]) -> u32  JSON manifest of audio clips and renderable tracks for saving
@@ -1773,10 +1775,19 @@ app_listening_jump(h, seconds: f64) -> bool       moves the start marker to a no
 app_export_settings(h, mut out: [u8]) -> u32     JSON of current export choices and resolved range; writes only if `out` holds it
 app_export_state(h, state: u32, progress: f32, peak_db: f32, lufs: f32, bytes: f64, note: [u8])
                                                  state 0 idle/stopped, 1 running, 2 finished, 3 failed
+app_convert_files_takes(h) -> bool               whether dropped files go into the list of "Convert files…", because it is open
+app_convert_files_plan(h, mut out: [u8]) -> u32  what to make as JSON for effect 310; 0 unless files are being converted
+app_convert_files_news(h, json: [u8]) -> bool    files for the list, what became of them and how far the work is
 app_loop_pack_plan(h, mut out: [u8]) -> u32      the loops to make as JSON for effect 283; 0 unless a pack is being made
 app_loop_pack_input(h, place: u32, mut out: [f64]) -> u32    the plan of one of them; 0 if it cannot be made any more
 app_loop_pack_midi(h, place: u32, mut out: [u8]) -> u32      its notes as a MIDI file; 0 without any
 app_loop_pack_state(h, state: u32, progress: f64, note: [u8])    0 stopped, 1 at work, 2 done, 3 failed, for the panel
+app_click_track_plan(h, rate: f64, mut out: [u8]) -> u32     prepares the click for the band at a rate, and what to make as JSON for effect 314
+app_click_track_sound(h, from: f64, mut out: [f32]) -> bool  its sound from a frame on; false before the plan
+app_click_track_place(h, sample: u32) -> bool    puts its recording on a muted track, in place of an older one
+app_click_track_state(h, state: u32, progress: f64, note: [u8])    0 stopped, 1 at work, 2 done, 3 failed, for the panel
+app_click_tracks(h, what: u32, mut out: [u32]) -> u32    what no mix may have: 0 tracks with nothing but such clicks, 1 the sounds of
+                                                 clicks in clips, 2 tracks where one is baked in with other clips; numbers needed
 app_export_film(h, seconds: f64, note: [u8])     duration with note “WebM” for WebM or empty for MP4 and MOV, 0 with reason on failure
 app_export_picture(h, name: [u8])                name of the picture chosen for exports; empty if there is none
 app_sync(h, state: u32, json: [u8]) -> bool      state 0 off, 1 unavailable, 2 on; JSON with ports, following name and problem
@@ -2345,6 +2356,17 @@ of the window. The host maps drum classes to kit keys 36, 38, 42, 46 and 45.
 panel. It converts times to beats at the song tempo, optionally snaps starts on the song grid, and bounds
 each note to the clip. A single session gesture inserts the track, instrument and note clip below the
 recording. Cancelling, a stale result or an empty detection leaves the arrangement unchanged.
+
+## Between two sounds
+
+`app/between_sounds.blood` holds a trial gesture (`Session.begin_trial`) while its panel is open, so the tour is one undo step or none.
+`blend_value` goes along the slider of a setting (`Param.slider`), which makes frequencies and times move in even musical steps;
+choices, loaded tables and motions switch in the middle. For relatives of the sound that is heard, `blend_relative` moves the
+settings that do not change pitch, level or the way of playing. Effect `410` with a number of seconds has `web/between-sounds.js`
+play the plan of `app_blend_input(h, out: [f64])` with an engine of its own and give the sound to
+`app_blend_heard(h, rate, left, right)`, again and again until the plan is empty; 0 stops. The first note is the sound itself. Each
+relative that is silent, not finite, shrill or too loud at its peak is dropped, and the others get the loudness of the first through
+their setting **Level**. `app_blend_done(h, problem: [u8])` ends it, with a text if it failed.
 
 ## Tuning drums
 
@@ -3239,6 +3261,27 @@ written. A file's size follows from its bars, so the heads of the ZIP need no so
 tail with `renderMix`, closes a step at the seam (`closeSeam`) and changes the rate round the seam. The tempo, key and
 ends of the loop come from `web/wav-place.js`.
 
+## A click for the band
+
+"Click for the band…" uses request `314` to make it (0) or stop (-1). `app/click_track.blood` lays the clicks, counts and names on the frames
+where the metronome of the engine has them and calculates the sound; the clicks are its own copy of those in `engine/clicks.blood`.
+`app/click_voice.blood` speaks the words by formant synthesis. A word begins before its beat, so that its first vowel falls on it.
+`web/click-track.js` writes the file. For "Click left, song right" a worker plays the plan of the mix, and the song begins on frame `lead`.
+
+`app_click_track_place` marks the recording as a click (`Sample.click`, saved since version 126); names say nothing. `finishedPlan` in
+`web/main.js` and `web/album.js` use `withoutClicks` on every plan of a mix, whether tracks are muted or not: a track with only clicks is
+silent, and on any other track only the clips of clicks are. Making the click again removes the old ones and uses their track only if it holds
+nothing else. A mixed track that is frozen or goes through a plugin is one sound with the click in it, and the export says so. Tracks, stems
+and project files keep the clicks.
+
+## Converting files
+
+"Convert files…" uses request `310` to choose files (0), convert the list (1), stop (-1), or forget one file (its id and 1) or all (-2).
+`app/convert_files.blood` keeps the list and the choices, offers the formats of the export dialog and names the new files. `web/convert-files.js` keeps the
+files themselves and works on one at a time in a worker that ends with it: `convertFile` reads, cuts, changes the rate, fades, measures, turns up
+or down and writes, with the readers and writers of the import and the export. The page itself decodes what only the browser can read.
+A new file is named in the folder so that it replaces nothing. The song has no part in any of this.
+
 ## Finishing a mix
 
 "Finish for release" (`app/finish.blood`) works on what an export would hold, and leaves the project alone.
@@ -3967,3 +4010,12 @@ Recovery reads `app_save` directly, even between autosaves. After an editor trap
 the editor and offers the last committed JSON from `store.project()` for download. It never saves that
 older copy over the project. Storage reports can include the original error as a second argument so the
 panel can distinguish a full disk from a permission failure. Audio files stay separate from the JSON.
+
+### When something goes wrong
+
+**Something went wrong…** asks for effect `398`. `web/fault-report.js` then writes a text to read, change and copy; nothing sends it.
+`app/fault_report.blood` keeps the kinds of the last 30 steps and the last ten messages, and `createFaults` those of the page and its errors.
+Steps and messages can have names in them, so `withoutNames` cleans them when the text is written: quoted text, every text
+in the project, files, and all words that neither the guide nor a short list has. The other lines are only numbers and kinds.
+After each save the same is kept in `localStorage` as `bloodline-fault:<song>`, uncleaned like the song itself, until the
+page closes in the normal way. If `createSession` finds that it did not, the next start offers the text once, with those steps in it.
