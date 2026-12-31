@@ -1,0 +1,132 @@
+/// Tests for effects that notes play.
+namespace session
+
+// Two bars of notes on track 1, Resonators on track 2, and the id of those.
+priv fn played_song() -> (Session, u32) {
+    let s = fixture()
+    s.set_instrument(1, catalog.SYNTH)
+    s.add_note_clip(1, "", 0.0, 8.0, tune([(0.0, 4.0, 62), (6.0, 1.0, 66)]))
+    s.add_clip(2, 1, 0.0)
+    let id = s.add_effect(2, catalog.RESONATORS, 9) ?? 0
+    assert id != 0
+    (s, id)
+}
+
+priv fn played_role(words: Vec<f64>, id: u32) -> f64 {
+    let at = 20 + 6 * words[8].to_u64()
+    for i in 0..words[9].to_u64() { if words[at + 6 * i] == id.to_f64() { return words[at + 6 * i + 2] } }
+    -1.0
+}
+
+priv fn played_chord(mut s: Session, name: str, beat: f64) {
+    let c = parse_chord(name) ?? SongChord { beat: 0.0, length: 1.0, root: 0, kind: 0, bass: 0 }
+    assert s.put_chord(SongChord { beat, length: 2.0, ..c })
+}
+
+test "notes play an effect from a track that it does not feed, never from a group, and circles are refused" {
+    let (s, id) = played_song()
+    let group = s.add_group("G") ?? 0
+    assert s.key_choices(id) == [1, 3]
+    for track in [2u32, 99, group] { assert !s.set_device_notes(id, .Track { id: track }, false) }
+    assert !s.set_device_key(id, 1, false)
+    assert s.set_device_notes(id, .Track { id: 1 }, true)
+    assert s.device(id) is .Some(d) && d.notes_from() == .Track { id: 1 } && d.played == .Some(PlayedBy { keeps: true })
+    // Track 1 may not follow track 2 now, by its sound or its notes.
+    let other = s.add_effect(1, catalog.RESONATORS, 9) ?? 0
+    let duck = s.add_effect(1, catalog.COMPRESSOR, 9) ?? 0
+    assert s.key_choices(other) == [3] && !s.set_device_notes(other, .Track { id: 2 }, false) && !s.set_device_key(duck, 2, false)
+    // The chords come from nowhere and close no circle.
+    assert s.set_device_notes(other, .Chords, false) && s.device(other) is .Some(d) && d.notes_from() == .Chords && d.key == 0
+    assert !s.set_device_notes(duck, .Chords, false)
+}
+
+test "an effect without its track does what its settings say, and undo brings the track back" {
+    let (s, id) = played_song()
+    assert s.set_device_notes(id, .Track { id: 1 }, true)
+    let before = s.project().to_owned()
+    assert s.delete_track(1) && s.device(id) is .Some(d) && d.notes_from() == .Nowhere && d.played.is_none()
+    assert played_role(read_words(s, 0.0), id) == 0.0
+    let copy = Session.new()
+    copy.load(std.bytes.of_str(s.save()))?
+    assert copy.project() == s.project() && s.undo() && s.project() == before
+    // The same without the track in another song, but chords come along.
+    copy.load(std.bytes.of_str(s.export_tracks([2]) ?? ""))?
+    assert copy.device(id) is .Some(d) && d.notes_from() == .Nowhere && d.played.is_none()
+    assert s.set_device_notes(id, .Chords, true)
+    copy.load(std.bytes.of_str(s.export_tracks([2]) ?? ""))?
+    assert copy.device(id) is .Some(d) && d.notes_from() == .Chords
+}
+
+test "what plays an effect is saved, and a damaged file is refused" {
+    let (s, id) = played_song()
+    assert !s.save().contains("\"played\"")
+    assert s.set_device_notes(id, .Track { id: 1 }, true)
+    let copy = Session.new()
+    let text = s.save()
+    copy.load(std.bytes.of_str(text))?
+    assert copy.project() == s.project()
+    let group = s.add_group("G") ?? 0
+    let grouped = s.save()
+    for (whole, from, to, reason) in [
+        (text.clone(), "\"played\":{\"chords\":false", "\"played\":{\"chords\":true", "an effect has an invalid key")
+        (text.clone(), "\"keeps\":true", "\"keeps\":false", "an effect has an invalid key")
+        (text.clone(), "\"key\":1,\"key_before\":false", "\"key\":0,\"key_before\":false", "an effect has an invalid key")
+        (text.clone(), "\"key\":1,\"key_before\":false", "\"key\":1,\"key_before\":true", "an effect has an invalid key")
+        (text.clone(), "\"key\":1,\"key_before\":false", "\"key\":2,\"key_before\":false", "a track follows itself")
+        (grouped, "\"key\":1,\"key_before\":false", "\"key\":$group,\"key_before\":false", "an effect takes notes from a track that has none")
+    ] { assert whole.contains(from) && load_reason(mut copy, whole.replace(from, to)) == reason }
+}
+
+test "the plan names the track or the chords, and holds those only where they play" {
+    let (s, id) = played_song()
+    played_chord(mut s, "C/E", 0.0)
+    played_chord(mut s, "F", 4.0)
+    let plain = read_words(s, 0.0)
+    assert played_role(plain, id) == 0.0 && plain[17] == 0.0
+    assert s.set_device_notes(id, .Track { id: 1 }, false)
+    let row = (track_index(s.project(), 1) ?? 9).to_f64()
+    let noted = read_words(s, plain[13])
+    assert noted[14] == 1.0 && played_role(noted, id) == 2.0 + 2.0 * row && noted.len() == plain.len()
+    assert s.set_device_notes(id, .Track { id: 1 }, true) && played_role(read_words(s, noted[13]), id) == 1026.0 + 2.0 * row
+    // From C over E to nothing after two beats, and F from two beats later, at 120 beats a minute.
+    assert s.set_device_notes(id, .Chords, false)
+    let sung = read_words(s, noted[13])
+    let (c, f) = ((0b10010001u32 | 4 << 12 | 1 << 16).to_f64(), (0b1000100001u32 | 5 << 12 | 1 << 16).to_f64())
+    let per = beats_to_seconds(1.0, s.project().bpm)
+    assert played_role(sung, id) == 3.0 && sung[17] == 1.0
+    let at = plain.len()
+    assert sung.len() == at + 4 + 8 && sung[at..] == [0.0, sung[8], 4.0, 4.0, 0.0, c, 2.0 * per, 0.0, 4.0 * per, f, 6.0 * per, 0.0]
+    // Other chords need another plan, but not for an effect that is off.
+    let posted = s.material
+    assert s.rename_chord(4.0, 7, 0, 7) && s.material != posted
+    s.set_device_on(id, false)
+    posted = s.material
+    assert s.rename_chord(4.0, 5, 0, 5) && s.material == posted
+    // On the main track they count too.
+    let main = s.add_effect(0, catalog.RESONATORS, 0) ?? 0
+    assert s.set_device_notes(main, .Chords, false)
+    posted = s.material
+    assert s.rename_chord(4.0, 7, 0, 7) && s.material != posted
+}
+
+test "frozen tracks play and are played as before" {
+    let (s, id) = played_song()
+    let free = key_mark(s.project(), 2)
+    assert s.set_device_notes(id, .Chords, false)
+    played_chord(mut s, "C", 0.0)
+    let mark = key_mark(s.project(), 2)
+    assert free == 0 && mark != 0 && s.rename_chord(0.0, 7, 0, 7) && key_mark(s.project(), 2) != mark
+    let part = part_plan(s, Part.Track { id: 2 })
+    assert played_role(part, id) == 3.0 && part[17] == 1.0
+    assert s.set_device_notes(id, .Track { id: 1 }, false)
+    mark = key_mark(s.project(), 2)
+    // A frozen source still has its notes in the plan, for others only.
+    let whole = read_words(s, 0.0)
+    assert whole[16] == 2.0
+    let render = tone(mut s, 12.0)
+    assert s.freeze([(1, render)]) && key_mark(s.project(), 2) == mark
+    let frozen = read_words(s, 0.0)
+    assert frozen[16] == 2.0 && frozen[9] == whole[9] - 1.0
+    assert part_plan(s, Part.Track { id: 2 })[16] == 2.0
+    assert s.set_device_notes(id, .Nowhere, false) && read_words(s, 0.0)[16] == 0.0
+}

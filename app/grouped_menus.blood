@@ -40,7 +40,7 @@ pub struct Entry {
 priv enum Line { Entry { at: u64 }, Group { name: str } }
 
 /// The most lines a menu or a group may have.
-pub const MOST_LINES: u64 = 12
+pub const MOST_LINES: u64 = 13
 
 // The order is the order in the menus: what is used most, then Edit, Sound, Time, Notes, Export.
 priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
@@ -56,6 +56,9 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Project, "Save and send", "A page to listen…", "A page to listen…")
     (.Project, "Save and send", "Mix songs into a set…", "Mix songs into a set…")
     (.Project, "Save and send", "Send tracks…", "Send tracks as a file…")
+    (.Project, "Save and send", "Pack of loops…", "Pack of loops to give away…")
+    (.Project, "Save and send", "Click for the band…", "Click for the band…")
+    (.Project, "Save and send", "Convert files…", "Convert files…")
     (.Project, "", "Export…", "Export song or tracks as WAV…")
     (.Project, "Project", "Rename", "Rename the project")
     (.Project, "Project", "Songs…", "Songs…")
@@ -106,8 +109,8 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Project, "Finish and share", "Find clashes…", "Find clashes…")
     (.Project, "Finish and share", "Match a song…", "Match a song…")
     (.Project, "Finish and share", "Finish for release…", "Finish for release…")
-    (.Project, "Finish and share", "Pack of loops…", "Pack of loops to give away…")
     (.Project, "Finish and share", "Put together an album…", "Put together an album…")
+    (.Project, "Finish and share", "Credits…", "Credits: who wrote, played and sang…")
     (.Project, "Finish and share", "Set list…", "Set list…")
     (.Project, "Finish and share", "Video", "Video")
     (.Project, "", "Mixer", "Mixer or arrangement")
@@ -141,6 +144,7 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Clip, "Sound", "New beat from this loop…", "New beat from this loop…")
     (.Clip, "Sound", "Play as instrument", "Play as instrument")
     (.Clip, "Sound", "Put on a drum pad…", "Put on a drum pad…")
+    (.Clip, "Sound", "Find similar…", "Find sounds like the clip…")
     (.Clip, "Sound", "Find key and chords", "Find key and chords")
     (.Clip, "Sound", "Split into parts…", "Split into parts…")
     (.Clip, "Edit audio", "Remove a sound…", "Remove a sound…")
@@ -194,6 +198,7 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Clip, "Takes", "Names, order and cuts", "Names, order and cuts of takes")
     (.Clip, "Takes", "Keep only what plays", "Keep only what plays of the takes")
     (.Clip, "Takes", "Tidy a voice…", "Tidy a voice…")
+    (.Clip, "Takes", "Draw the wave…", "Draw the wave…")
     (.Clip, "Takes", "Sound like this one…", "Sound like this one…")
     (.Clip, "Takes", "Match the timing…", "Match the timing…")
 
@@ -250,10 +255,11 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Cell, "", "Details…", "Launcher: Details of the cell…")
     (.Cell, "", "What follows…", "Launcher: What follows the cell…")
     (.Cell, "", "Record", "Launcher: Record into the cell")
-    (.Cell, "", "Copy to the song", "Launcher: Copy to the song")
+    (.Cell, "Use elsewhere", "Copy to the song", "Launcher: Copy to the song")
+    (.Cell, "Use elsewhere", "Make a song from this…", "Launcher: Make a song from the row…")
+    (.Cell, "Use elsewhere", "Pack of loops…", "Pack of loops to give away…")
     (.Cell, "Row and track", "Large view for the stage", "Large view for the stage")
     (.Cell, "Row and track", "Launch row", "Launcher: Launch the row")
-    (.Cell, "Row and track", "Make a song from this…", "Launcher: Make a song from the row…")
     (.Cell, "Row and track", "Next and tempo…", "Launcher: Row: next and tempo…")
     (.Cell, "Row and track", "Add row", "Launcher: Add row")
     (.Cell, "Row and track", "Delete row", "Launcher: Delete row")
@@ -267,6 +273,7 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Cell, "Edit", "New notes", "Launcher: New notes in the cell")
     (.Cell, "Edit", "Rename", "Launcher: Rename the cell")
     (.Cell, "Edit", "Rename row", "Launcher: Rename row")
+    (.Cell, "Edit", "Duplicate row", "Launcher: Duplicate row")
     (.Cell, "Edit", "Move row up", "Launcher: Move row up")
     (.Cell, "Edit", "Move row down", "Launcher: Move row down")
     (.Cell, "Edit", "Groove…", "Launcher: Groove of the cell…")
@@ -274,7 +281,6 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Cell, "Edit", "Insert stop", "Launcher: Insert stop")
     (.Cell, "Edit", "Colour…", "Launcher: Colour of the cell…")
     (.Cell, "Edit", "Make independent", "Launcher: Make the cell independent")
-    (.Cell, "Edit", "Pack of loops…", "Pack of loops to give away…")
     (.Cell, "", "Assign to a controller…", "Launcher: Assign to a controller…")
     (.Cell, "", "Stop grid", "Launcher: Stop grid")
 ] }

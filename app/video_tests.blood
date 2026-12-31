@@ -94,3 +94,41 @@ test "the page hears where a stopped song is while the strip is hidden" {
     let out = Vec.filled(100, 9.0f64)
     assert app_video_strip(h, mut out) == 8 && out[2] == 0.0 && out[4] == 24.0 && out[5] == 1.0
 }
+
+test "the tempo is fitted to one cut after another, and the earlier ones stay in place" {
+    let r = Rig.new()
+    let a = r.m.song.project().tracks[0].id
+    assert r.m.song.set_video("Film", 123.0, 0.0)
+    r.m.range = .Some(Range { from: 14.5, to: 27.0, tracks: [a] })
+    r.run("Fit the tempo to two moments")
+    let third = session.seconds_to_beats(21.375, r.m.bpm())
+    let .Some(first) = r.m.range.clone() else { assert false; return }
+    r.m.range = .Some(Range { from: first.to, to: third, tracks: [a] })
+    r.run("Fit the tempo to two moments")
+    let .Some(second) = r.m.range.clone() else { assert false; return }
+    for (beat, seconds) in [(first.from, 7.25f64), (first.to, 13.5), (second.to, 21.375)] {
+        assert beat == std.f64.round(beat)
+        assert_near(session.beats_to_seconds(beat, r.m.bpm()), seconds, 0.000001)
+    }
+    // A moment before the last one that was fitted would move it.
+    r.m.range = .Some(Range { from: 4.0, to: 6.5, tracks: [a] })
+    let before = r.m.song.save()
+    r.run("Fit the tempo to two moments")
+    assert r.m.song.save() == before && r.m.notice.contains("more than one tempo")
+}
+
+test "keys go from cut to cut, and the whole film comes into view" {
+    let r = Rig.new()
+    assert r.m.song.set_video("Film", 123.0, 0.0)
+    r.m.strip = VideoStrip { file: "Film", size: 123.0, cuts: [2.0, 5.0, 120.0] }
+    r.run("Next cut in the video")
+    r.run("Next cut in the video")
+    assert_near(r.m.marker, 10.0, 0.000001)
+    r.run("Previous cut in the video")
+    assert_near(r.m.marker, 4.0, 0.000001)
+    r.run("Previous cut in the video")
+    assert_near(r.m.marker, 4.0, 0.000001)
+    assert r.m.notice.contains("No other cut")
+    r.run("Show the whole song")
+    assert r.m.left == 0.0 && r.m.x_of(240.0) < r.m.timeline_w() && r.m.x_of(240.0) > 0.9 * r.m.timeline_w()
+}

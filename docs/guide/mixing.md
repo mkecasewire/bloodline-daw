@@ -764,11 +764,27 @@ in the chord of the song, and noise becomes a melody.
 3. **Decay** sets how long the notes ring, and **Mix** how much of the drums is left. **Brightness** and **Struck at** change
    the tone. A thing struck near its end sounds thin and bright, and in the middle hollow and dark.
 
+To have the notes follow the song, choose a track or **Chords of the song** beside **Notes from**.
+See **Play an effect with notes** below.
+
 Each of the six has its own **Level** and **Pan**, and **Fine** tunes it by up to half a semitone. Choose **Own notes** under
 **Chord** to give each its own **Note**. They begin with the notes of the chord.
 
 For a melody, put the effect on noise with **Melody from noise** and draw the notes as automation of **Root**. A limiter inside
 keeps the ringing below the maximum level when a sound hits the notes exactly.
+
+## Play an effect with notes
+
+**Resonators**, **Filter** and **Pitch and harmony** can take notes from another track, or the chords of the song.
+
+1. Select the effect and click the field beside **Notes from**, at the top right of the panel. Choose a track, or **Chords of the song**.
+2. Draw notes on that track, or arm it and play. It needs no instrument, and it can be muted. A chord there tunes
+   the resonators, and how hard each note is played sets how loud it rings. On the filter, the newest note moves **Cutoff**: at middle C (C4)
+   it stays where it is set, and an octave higher it doubles. In **Pitch and harmony**, two notes choose the two voices, for one singer or lead at a time.
+3. Without notes the effect does what its settings say. Turn on **Hold last notes** to keep the last ones until others come.
+
+This also works in the launcher, for frozen tracks and in exports. A track cannot take notes from one that already gets its
+sound or notes, because that would go round in a circle. Bends and tails of the notes do not count.
 
 ## Make drums hit
 

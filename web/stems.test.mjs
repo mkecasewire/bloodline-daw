@@ -220,6 +220,8 @@ test('names keep their script, lose forbidden characters and stay apart', async 
 // The settings of `catalog/` in saved order.
 // Unison, one voice, the sub, the pitch envelope the LFOs and the pressure of the Synth, at rest.
 const REST = [1, 15, 0.5, 0, 0, 0, 0, 0, 0, 0.2, 0, 0.3, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0]
+// All the settings of `catalog.RESONATORS`, as they come.
+const RESONATORS = [0, 1, 48, 0, 0.3, 50, 20, 100, ...[48, 55, 60, 64, 67, 72].flatMap((note) => [note, 0, 100, 0])]
 const SYNTH = [101, [0, 0, 8, 0.5, 0.5, 0, 4000, 0.1, 0, 0.005, 0.5, 0.5, 0.3, 0.005, 0.5, 0.8, 0.3, 5, 0, 0, 0, 0.7, 0.2, ...REST]]
 const EFFECT = {
   equaliser: [1, [0, 1, 2, 3].flatMap((shape) => [1, shape, [100, 400, 2500, 8000][shape], 6, 0.71])],
@@ -428,6 +430,25 @@ test('sends before the fader, returns into returns and track delays add up to th
   }
 })
 
+test('effects played by the notes of a track or the chords of the song sound as in the mix', async () => {
+  const resonators = (role) => [27, RESONATORS, role]
+  for (const role of [2 + 2 * 2, 1024 + 2 + 2 * 2, 3]) {
+    // Three tracks: noise from one goes through the resonators, and the third has the notes. C, E, G, then A, C, E.
+    const plan = planOf([track(1), track(2), track(3)], [clip(0, 1, 0, 2), clip(1, 2, 0, 2)], {
+      devices: [[0, ...resonators(role)], [1, ...resonators(role)], [2, ...SYNTH]],
+      notes: [[2, 0.1, 0.6, 60], [2, 0.1, 0.6, 64], [2, 0.7, 1.2, 69]],
+      lanes: role === 3 ? [[0, 3, 4, 0, 65536 + 145, 0.7, 65536 + 9 * 4096 + 529]] : [],
+    })
+    const found = await apart(plan, ['Pad', 'Bass', 'Keys'])
+    assert.equal(found.names.length, 3)
+    assert.ok(found.error < 1e-5, `role ${role}: ${found.error}`)
+    // They are played: without notes it sounds different.
+    const still = plan.slice()
+    for (const i of [0, 1]) still[20 + 3 * 6 + i * 6 + 2] = 0
+    assert.ok(difference([found.mixed], mix(still, 0.2, found.mixed[0].length)) > 0.01, `role ${role}`)
+  }
+})
+
 test('a group that follows one track adds up, and one that follows a group inside it is named', async () => {
   const names = ['All', 'Band', 'Pad', 'Bass', 'Kick']
   const song = (key, listen = 0) => planOf(
@@ -460,6 +481,22 @@ test('a stem has the effects in the branches of a Split, also one that follows a
   assert.equal(stems.length, 2)
   assert.ok(error < 1e-5, `${error}`)
   assert.ok(difference([inARow], mixed) > 0.01)
+})
+
+test('an effect in a branch of a Split is played by the same notes in a stem as in the mix', async () => {
+  const branch = 65536
+  for (const role of [1024 + 2 + 2 * 2, 3]) {
+    const plan = planOf([track(1), track(2), track(3)], [clip(0, 1, 0, 2), clip(1, 2, 0, 2)], {
+      devices: [[1, ...EFFECT.split], [1, 27, RESONATORS, branch + role], [2, ...SYNTH]],
+      notes: [[2, 0.1, 0.6, 60], [2, 0.7, 1.2, 69]],
+      lanes: role === 3 ? [[0, 3, 4, 0, 65536 + 145, 0.7, 65536 + 9 * 4096 + 529]] : [],
+    })
+    const { mixed, error } = await apart(plan, ['Pad', 'Bass', 'Keys'])
+    assert.ok(error < 1e-5, `role ${role}: ${error}`)
+    const still = plan.slice()
+    still[20 + 3 * 6 + 6 + 2] = branch
+    assert.ok(difference([mixed], mix(still, 0.2, mixed[0].length)) > 0.01, `role ${role}`)
+  }
 })
 
 test('plugins on groups, returns and the main track are in the files that can hold them', async () => {

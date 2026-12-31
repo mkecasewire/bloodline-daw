@@ -207,6 +207,9 @@ class Player extends AudioWorkletProcessor {
           x.bl_note_key(handle, message.pitch, message.velocity, message.on)
         } else if (!message.midi) this.key(message.track, message.pitch, message.velocity, message.on)
         return
+      case 'lead':
+        this.lead(message.track, message.pitch, message.velocity, message.on)
+        return
       case 'repeat':
         x.bl_repeat(handle, message.step)
         this.repeats = message.step > 0
@@ -311,8 +314,10 @@ class Player extends AudioWorkletProcessor {
   /** Starts or ends a note of a track, and of those that play its notes, at a frame of the next block. */
   key(track, pitch, velocity, on, frame = 0) {
     // A hardware instrument has no voice in the engine. Return the keys after the effects.
-    if (this.midi && this.turned === track) this.port.postMessage({ type: 'midiKey', midi: this.midi, track, pitch, velocity, on })
-    else this.chains.play(track, pitch, velocity, on, frame)
+    if (this.midi && this.turned === track) {
+      this.port.postMessage({ type: 'midiKey', midi: this.midi, track, pitch, velocity, on })
+      this.lead(track, pitch, velocity, on)
+    } else this.chains.play(track, pitch, velocity, on, frame)
     // A held key also ends after its track has lost its layers.
     if (this.layered === track || !on) for (const note of this.layers.key(pitch, velocity, on)) this.chains.play(...note, frame)
   }
@@ -321,10 +326,17 @@ class Player extends AudioWorkletProcessor {
   sound(track, pitch, velocity, on, frame) {
     const { x, handle } = this.engine
     const played = this.played.get(track)
-    if (played) played.stream.note(pitch, velocity, on, frame)
-    else if (!(frame ? x.bl_live_at(handle, frame, track, pitch, velocity, on) : x.bl_live(handle, track, pitch, velocity, on))) return false
+    if (played) {
+      played.stream.note(pitch, velocity, on, frame)
+      this.lead(track, pitch, velocity, on)
+    } else if (!(frame ? x.bl_live_at(handle, frame, track, pitch, velocity, on) : x.bl_live(handle, track, pitch, velocity, on))) return false
     this.quiet = false
     return true
+  }
+
+  /** Has a note that sounds elsewhere play the effects that take their notes from its track. */
+  lead(track, pitch, velocity, on) {
+    this.engine.x.bl_live(this.engine.handle, track, pitch, velocity, on)
   }
 
   /** Has the instrument play what the effects make of the keys. */
