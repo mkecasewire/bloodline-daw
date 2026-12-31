@@ -1886,7 +1886,8 @@ app_day(h, year: u32, month: u32, day: u32) -> bool  the day by the person's clo
 app_lost_needs(h, mut out: [u8]) -> u32          the files and sources that the imports of the song still miss, as JSON like `app_live_needs`
 app_lost_build(h, ids: [u32]) -> bool            puts found audio in: one sample per source of the last `app_lost_needs`, 0 where there is none; false if a track is frozen
 app_live_report(h, mut out: [u8]) -> u32         what became of the last set as JSON: `notice`, `came`, `changed`, `left_out`; for tools/live_sets.mjs
-app_finish(h, state: u32, values: [f64], text: [u8]) -> bool    finishing the mix: 0 no result, text says why; 1 mixing and 2 working, with the part done; 3 done, with the numbers of `master_report`; false if the app did not ask
+app_finish(h, state: u32, values: [f64], text: [u8]) -> bool    finishing the mix: 0 no result, text says why; 1 mixing and 2 working, with the part done; 3 done, with the numbers of `master_report`; 4 a file was written, with 1 if its peaks are over the limit; false if the app did not ask
+app_finish_file(h, mut out: [u8]) -> u32         JSON of the format, bit rate and details for the file of effect `150`; writes only if `out` holds it
 app_tracks_json(h, mut out: [u8]) -> u32         tracks to put into a file (effect 144) or to add (146); bytes needed
 app_tracks_open(h, name: [u8], json: [u8], audio: [u32]) -> bool     previews a file's tracks; `audio` lists the recordings that came with it
 app_tracks_audio(h, mut out: [u32]) -> u32       pairs of a sample id in the plan and one in the previewed file; numbers needed
@@ -2069,7 +2070,7 @@ Own sample folders: `216` show what is kept (−1), choose a new folder (0) or o
 Kits from a folder: `305` choose a folder (0), take the one with id arg from the list of sounds, or read what a kit needs (−1).
 
 Finishing effects: `148` starts, with 1000 × target (0 streaming, 1 loud, 2 quiet, 3 keep the level) + percent, `149` plays
-the result (0 stop, 1 before, 2 after), `150` gives up the work or the result (0) or saves it to a WAV file (1).
+the result (0 stop, 1 before, 2 after), `150` gives up the work or the result (0) or saves it as `app_finish_file` says (1).
 
 Cursors: `0` plain, `1` move, `2` trim, `3` fade, `4` track height, `5` seek or select time, `6` scroll, `7` change a value
 up and down. `web/blood-ui/host.js` asks after every step and turns them into CSS cursors.
@@ -3503,7 +3504,8 @@ and project files keep the clicks.
 "Convert files…" uses request `310` to choose files (0), convert the list (1), stop (-1), or forget one file (its id and 1) or all (-2).
 `app/convert_files.blood` keeps the list and the choices, offers the formats of the export dialog and names the new files. `web/convert-files.js` keeps the
 files themselves and works on one at a time in a worker that ends with it: `convertFile` reads, cuts, changes the rate, fades, measures, turns up
-or down and writes, with the readers and writers of the import and the export. The page itself decodes what only the browser can read.
+or down and writes, with the readers and writers of the import and the export. With "Hold the peaks" a file whose peaks keep it from its goal goes
+through `master_hold` of `master.wasm`, which is only loaded then. What the new file has no place for comes back as `lost`, for the list. The page itself decodes what only the browser can read.
 A new file is named in the folder so that it replaces nothing. The song has no part in any of this.
 
 ## Finishing a mix
@@ -3516,6 +3518,7 @@ the work at any point. `master_run` is one long call, so the second step cannot 
 master_open(rate: f32, frames: u32) -> u64       stereo, up to 130,000,000 frames; 0 if refused
 master_feed(h, left: [f32], right: [f32]) -> bool    in order, until every declared frame is there
 master_run(h, target: u32, amount: f64) -> bool  once, targets as in effect 148; allocates, takes seconds
+master_hold(h, lufs: f64, ceiling_dbtp: f64) -> f64    in place of master_run: only gain and limiter; by how many dB the highest peak was held, or -1
 master_report(h, mut out: [f64]) -> u32          10 numbers: LUFS, dBTP and reference LUFS before, the same after, goal LUFS, ceiling dBTP, LU missing or -1, 1 if reached
 master_read(h, at: u32, mut left: [f32], mut right: [f32]) -> u32    frames written
 master_close(h) -> bool
@@ -3524,6 +3527,8 @@ master_close(h) -> bool
 `web/master.js` first compares the song's length with the computer's memory (48 bytes a frame, at most half of it) and refuses
 before starting. It keeps both versions in memory, not in storage, until the settings are changed, another project is
 opened or the page closes. For comparing, it turns down the louder one and plays both in step from the song's position.
+`encodeFile` in `web/wav.js` writes the file in any format of the export, with the details of `app_finish_file`. MP3, Opus and AAC files
+are decoded once and measured, because their peaks can lie above the limit; the panel then says so.
 
 ## Matching a song
 
@@ -3548,6 +3553,18 @@ Host requests are `165` (start: `goal * 1000 + percent`), `166` (listen: `1` bef
 (`0` stop/discard, `1` choose reference file). The host reports back through `app_match(h, state, values, text)`:
 `0` failed (`text` gives the reason), `1` mixing progress, `2` fitting progress, `3` ready with 30 numbers (the 21 from
 `reference_suggest_report` plus the 9 goal profile numbers), `4` reference file chosen (`text` is its name).
+
+## Comparing with references and earlier exports
+
+`app/reference.blood` asks with request `259`, and `web/references.js` answers with the whole state through `app_references(h, json)`.
+The list has up to eight own files, then the `exports` last names, which are earlier exports of the open song. `web/kept-exports.js`
+keeps those: three for each song and 200 MB in all, as Opus. `web/reference-monitor.js` plays the chosen one behind the engine, for the
+speakers only. It compares an own file by the loudness of the whole of it, and an export by the passage that both have just played.
+
+The arguments of the request are `0` open, `1` add, `2` switch (or 1000 and the milliseconds to wait), `3` on the bar, `4` and `5` marks,
+`6` loop, `7` match, `8` remove, `9` end, `10` to `13` bands, `20` and more a song. For the blind test: `40` start, `41` and `42` hear A or B, `43` and
+`44` choose A or B, `45` end. Until it is over, its reports are the same whichever side the export is, and never say that the reference
+is heard; `app_references` refuses one that does. Only the last one has `rounds`, with what each side was.
 
 ## Importing an Ableton Live set
 

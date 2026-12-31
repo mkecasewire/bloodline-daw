@@ -942,6 +942,7 @@ const CALLS = {
     app_input: ['h', 'channel', 'channels'],
     app_input_routes: ['h', 'ids'],
     app_finish: ['h', 'channel', 'out64', 'text'],
+    app_finish_file: ['h', 'out8'],
     app_match: ['h', 'channel', 'out64', 'text'],
     app_export_formats: ['h', 'channel'],
     app_export_load: ['h', 'json'],

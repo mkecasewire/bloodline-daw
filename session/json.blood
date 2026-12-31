@@ -112,6 +112,7 @@ pub fn Session.load(mut s: Session, json: [u8]) fails { LoadError } {
     // The wavetable got places for two tables of one's own.
     if version < 101 { for t in mut f.project.tracks { if t.instrument is .Some(d) && d.kind == catalog.WAVETABLE { t.instrument = .Some(fill_instrument(d.clone())) } } }
     if version < 101 { for d in mut f.project.mix_devices { if d.kind == catalog.WAVETABLE { d = fill_instrument(d.clone()) } } }
+    if version < 133 { keep_loudness(mut f.project) }
     let samples = load_samples(f.samples)?
     let curves: Vec<KeptCurves> = []
     let lists = load_lists(read_notes(json) catch {
@@ -131,6 +132,8 @@ pub fn Session.load(mut s: Session, json: [u8]) fails { LoadError } {
     for x in samples { next = std.num.max(next, x.id + 1) }
     for x in lists { next = std.num.max(next, x.id + 1) }
     for x in stretches { next = std.num.max(next, x.id + 1) }
+    // A list still names a silent recording that is gone. No new one may be taken for it.
+    for x in f.project.imports { for y in x.lost { next = std.num.max(next, y.sample + 1) } }
     let project = Project { others: [], ..f.project.clone() }
     fit_crossfades(samples, mut project)
     loosen(mut project)

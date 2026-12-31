@@ -58,6 +58,8 @@ pub struct SoundBook {
     pub version: u32
     /// Once written, the library is the only source of stars for own sounds.
     pub shared_stars: bool = false
+    /// Written since the level of a Distortion with one band counts; see `session.keep_sound_loudness`.
+    pub plain_levels: bool = false
     pub sounds: Vec<OwnSound>
     pub samples: Vec<SoundAudio>
 }
@@ -72,7 +74,7 @@ pub enum SoundAsk { Nothing, Replace, Delete }
 
 /// The sounds and what their panels show.
 pub struct OwnSounds {
-    pub book: SoundBook = SoundBook { version: BOOK_VERSION, sounds: [], samples: [] }
+    pub book: SoundBook = SoundBook { version: BOOK_VERSION, plain_levels: true, sounds: [], samples: [] }
     /// Recordings the host has yet to store: the id here, then that in the song or in the file that was read.
     pub fresh: Vec<(u32, u32)> = []
     priv next: u32 = 1
@@ -1096,6 +1098,13 @@ priv fn valid_saved(mut scratch: session.Session, track: u32, d: session.Device,
     ok
 }
 
+// Settings of an own sound that a track moves count as moved too.
+priv fn keep_own_loudness(mut s: OwnSound) {
+    let follows = [(f.position.to_u32() + 1, f.motion.param) for f in s.follows]
+    let rest = session.keep_sound_loudness(mut s.devices, mut s.macros, follows)
+    s.follows = [f.clone() for f in s.follows if f.motion.param != session.ONE_LEVEL || !rest.contains(f.position.to_u32() + 1)]
+}
+
 priv fn read_book(json: [u8]) -> Option<SoundBook> {
     if json.len() > session.MAX_FILE { return .None }
     let b = std.json.decode_bytes<SoundBook>(json) catch { std.json.Bad { .. } => return .None }
@@ -1127,6 +1136,10 @@ priv fn read_book(json: [u8]) -> Option<SoundBook> {
             session.extend_arpeggiator(mut d)
             if d.motions.view_of().any({ x => x.track != 0 }) || !valid_saved(mut scratch, track, d, s.chain, known) { return .None }
         }
+    }
+    if !b.plain_levels {
+        for s in mut b.sounds { keep_own_loudness(mut s) }
+        b.plain_levels = true
     }
     // Check the settings together on a temporary source, including duplicate or conflicting targets.
     for s in b.sounds {
