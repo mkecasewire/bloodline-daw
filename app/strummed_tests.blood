@@ -1,0 +1,23 @@
+/// The panel of the strummed guitar.
+namespace app
+
+test "every setting of the strummed guitar is on its panel, and the choices have words" {
+    newer_everywhere(catalog.STRUMMED)
+    assert choice_text(NoteNames {}, catalog.STRUMMED, catalog.STRUM_PATTERN, 1.0) == "Campfire" && choice_text(NoteNames {}, catalog.STRUMMED, catalog.STRUM_NECK, 2.0) == "Ukulele"
+}
+
+test "a setting of the strummed guitar that changes nothing is dim" {
+    let p = [x.default for x in catalog.params(catalog.STRUMMED)]
+    assert synth_idle(catalog.STRUMMED, catalog.STRUM_SWING, p) && !synth_idle(catalog.STRUMMED, catalog.STRUM_AT_ONCE, p)
+    p[catalog.STRUM_PATTERN.to_u64()] = 3.0
+    assert !synth_idle(catalog.STRUMMED, catalog.STRUM_SWING, p) && synth_idle(catalog.STRUMMED, catalog.STRUM_AT_ONCE, p)
+}
+
+test "the note editor names the keys that strum" {
+    let r = instrument_rig(catalog.STRUMMED)
+    let .Some(x) = r.m.song.device(edited(r)) else { assert false; return }
+    let named = with_strokes(x.to_owned())
+    assert named.len() == 12 && named[0].key == 36 && named[0].name == "Down" && !named[0].is_switch
+    let own = session.Device { key_names: [session.KeyName { key: 36, name: "Mine" }], ..x.to_owned() }
+    assert with_strokes(own).len() == 12 && with_strokes(own)[0].name == "Mine"
+}

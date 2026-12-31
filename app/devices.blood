@@ -548,6 +548,7 @@ priv fn choice_text(notes: NoteNames, kind: u32, index: u32, value: f64) -> str 
         else if kind == catalog.WINDS && index == catalog.WINDS_WHEEL { ["Vibrato", "Breath"] }
         else if kind == catalog.CHIP { chip_choices(index) }
         else if kind == catalog.VECTOR { vector_choices(index) }
+        else if kind == catalog.STRUMMED { catalog.strum_choices(index) }
         else if kind == catalog.LIVE_TUNE { if index == catalog.TUNE_KEY { [notes.tone(i) for i in 0..12i32] } else { catalog.live_tune_choices(index) } }
         else if kind == catalog.ROTARY && index == catalog.ROTARY_SPEED { ["Slow", "Fast", "Stop"] }
         else if kind == catalog.DRUM_BUS && index == catalog.DB_CHARACTER { [x.clone() for x in catalog.DB_CHARACTERS] }
