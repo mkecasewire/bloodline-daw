@@ -8,24 +8,6 @@
 #include <unordered_map>
 #include <sstream>
 
-bool Pipe::send (Type type, const void* data, size_t size) {
-	std::lock_guard<std::mutex> guard (lock);
-	uint32_t head[2] {type, static_cast<uint32_t> (size)};
-	return write_all (out, head, sizeof head) && write_all (out, data, size);
-}
-bool Pipe::receive (Type& type, Bytes& data) {
-	uint32_t head[2];
-	if (!read_all (in, head, sizeof head) || head[1] > MAX_MESSAGE) return false;
-	type = static_cast<Type> (head[0]);
-	data.resize (head[1]);
-	return data.empty () || read_all (in, data.data (), data.size ());
-}
-void Pipe::close () {
-	if (in != NO_STREAM) close_stream (in);
-	if (out != NO_STREAM) close_stream (out);
-	in = out = NO_STREAM;
-}
-
 std::shared_ptr<Child> Child::start (const std::vector<std::string>& arguments, Receive receive, std::function<void ()> gone) {
 	auto child = std::make_shared<Child> ();
 	child->process = Process::start (arguments, child->pipe.in, child->pipe.out);
