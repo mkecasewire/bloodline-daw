@@ -7,7 +7,7 @@ priv const BEATBOX_LISTEN: u32 = 300
 priv const BEATBOX_HEAR: u32 = 301
 
 priv const BEATBOX_W: f64 = 640.0
-priv const BEATBOX_H: f64 = 306.0
+priv const BEATBOX_H: f64 = 330.0
 priv const BEATBOX_SLIDE_W: f64 = 260.0
 /// Most groups that the host may send.
 priv const BEATBOX_GROUPS: u64 = 5
