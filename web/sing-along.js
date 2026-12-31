@@ -1,4 +1,5 @@
 // A video with the words of a song, for `film-export.js` to put the sound under.
+import { wording } from './desktop.js'
 import { box, full, uint, word, zeros } from './encode.js'
 import { join } from './file-tags.js'
 import { paintSung, sungLetters, sungPart } from './sung.js'
@@ -68,7 +69,7 @@ export function describe({ codec, description }) {
   const kind = codec.slice(0, 4)
   let config
   if (kind === 'avc1') {
-    if (!description) throw Error('This browser cannot make a video.')
+    if (!description) throw Error('Bloodline cannot make a video.')
     config = box('avcC', ArrayBuffer.isView(description) ? new Uint8Array(description.buffer, description.byteOffset, description.byteLength) : new Uint8Array(description))
   } else {
     const [, profile, level, bits] = codec.split('.').map(Number)
@@ -97,13 +98,13 @@ export function movieOf(pictures, config, count) {
 
 /** Draws and encodes the words of a song that lasts `seconds`. Throws a sentence for the person where the browser cannot. */
 export async function singAlong({ words, title, seconds, signal }, onProgress = () => {}) {
-  if (typeof VideoEncoder === 'undefined') throw Error('This browser cannot make the video with the words. Try Chrome or Edge.')
+  if (typeof VideoEncoder === 'undefined') throw Error(wording('This browser cannot make the video with the words. Try Chrome or Edge.', 'Video with words is unavailable.'))
   let config
   for (const codec of CODECS) {
     const wanted = { codec, width: WIDTH, height: HEIGHT, bitrate: 1_000_000, framerate: RATE }
     if ((await VideoEncoder.isConfigSupported(wanted).catch(() => null))?.supported) { config = wanted; break }
   }
-  if (!config) throw Error('This browser cannot make the video with the words. Try Chrome or Edge.')
+  if (!config) throw Error(wording('This browser cannot make the video with the words. Try Chrome or Edge.', 'Video with words is unavailable.'))
   const screen = new OffscreenCanvas(WIDTH, HEIGHT)
   const canvas = screen.getContext('2d', { alpha: false })
   const pictures = []

@@ -259,7 +259,7 @@ async function extractEntry(blob, entry, maxBytes, budget) {
     check(entry.compSize <= limit, 'This DAWproject file expands past the allowed size limit.')
     bytes = new Uint8Array(await slice.arrayBuffer())
   } else {
-    check(typeof DecompressionStream === 'function', 'This browser cannot decompress DAWproject archives.')
+    check(typeof DecompressionStream === 'function', 'Bloodline cannot decompress DAWproject archives.')
     const stream = slice.stream().pipeThrough(new DecompressionStream('deflate-raw'))
     const reader = stream.getReader()
     const chunks = []

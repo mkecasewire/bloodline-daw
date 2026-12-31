@@ -107,7 +107,7 @@ pub fn sync_page(mut v: ui.View<Msg>, s: Sync) {
     let toggle_label = if s.on { "Turn off" } else { "Turn on" }
     let toggle_look: Look = if s.on { .On } else { .Plain }
     if s.state is .Unavailable {
-        note(mut v, "MIDI is not available or permission was not given in this browser.", 38.0)
+        note(mut v, "MIDI is not available or permission was not given here.", 38.0)
         if !s.problem.is_empty() { note(mut v, s.problem, 56.0) }
         placed(mut v, "sync-on", TEXT_X, 82.0) { mut v =>
             button(mut v, "press", "Try again", .On, 100.0, 26.0, false, Msg.Sync { msg: .ToggleOn })

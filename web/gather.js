@@ -1,4 +1,5 @@
 // Dropped or chosen files and folders: a flat list, what each file is, and the sound in it.
+import { wording } from './desktop.js'
 import { isScore } from './score.js'
 import { readTags } from './tags.js'
 
@@ -218,8 +219,8 @@ export async function readSound({ file, kind }, decode) {
   } catch (error) {
     if (['NotReadableError', 'NotFoundError'].includes(error?.name)) throw Error('it can no longer be opened')
     if (error instanceof RangeError) throw Error('there is not enough memory for it')
-    if (kind === 'video') throw Error('it has no sound, or the browser cannot read the sound of this kind of video')
-    throw Error('it is damaged, or the browser cannot read this kind of file')
+    if (kind === 'video') throw Error('it has no sound, or Bloodline cannot read the sound of this kind of video')
+    throw Error(wording('it is damaged, or the browser cannot read this kind of file', 'it is damaged, or Bloodline cannot read this kind of file'))
   }
   if (!sample.channels[0]?.length) throw Error('there is no sound in it')
   return { sample, silent: isSilent(sample), tags: await readTags(file), print: await fingerprint(sample) }
