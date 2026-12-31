@@ -1,0 +1,63 @@
+/// The vibrating tip, the hammer below it and the pickup facing it.
+namespace app
+
+priv const EK_PICTURE_W: f64 = 244.0
+
+priv fn electric_sections() -> Vec<(str, f64)> {
+    [("Mechanism", section_w(EK_PICTURE_W)), ("Pickup", section_w(156.0)), ("Decay", section_w(156.0)),
+     ("Tremolo", section_w(156.0)), ("Amplifier", section_w(156.0)), ("Output", section_w(80.0))]
+}
+
+priv fn electric_section(mut v: ui.View<Msg>, m: Model, x: session.Device, i: u64) {
+    match i {
+        0 => {
+            newer_list(mut v, m, x, catalog.EK_MODEL, i, 0.0, EK_PICTURE_W)
+            electric_picture(mut v, m, x, std.f64.min(200.0, m.section_room() - CHOICE_H - 6.0))
+        }
+        1 => {
+            knob_row(mut v, m, x, [(catalog.EK_GAP, "Distance"), (catalog.EK_HEIGHT, "Height")], 78.0)
+            knob_row(mut v, m, x, [(catalog.EK_HAMMER, "Hammer"), (catalog.EK_NOISE, "Key lift")], 78.0)
+        }
+        2 => {
+            knob_row(mut v, m, x, [(catalog.EK_RING, "Ring"), (catalog.EK_DAMP, "Damping")], 78.0)
+            knob_row(mut v, m, x, [(catalog.EK_WEAR, "Detune")], 78.0)
+        }
+        3 => {
+            synth_switch(mut v, m, x, catalog.EK_TREMOLO, .Some("Tremolo"), 156.0)
+            knob_row(mut v, m, x, [(catalog.EK_RATE, "Speed"), (catalog.EK_DEPTH, "Width")], 78.0)
+        }
+        4 => {
+            v.row("amp", ui.Box { h: px(KNOB_H) }) { mut v =>
+                newer_named_switch(mut v, m, x, catalog.EK_DRIVE, "Drive", 78.0)
+                knob(mut v, m, x, catalog.EK_GRIT, "Warmth", 78.0)
+            }
+            synth_switch(mut v, m, x, catalog.EK_SPEAKER, .Some("Speaker"), 156.0)
+        }
+        _ => {
+            knob_row(mut v, m, x, [(catalog.EK_LEVEL, "Level")], 80.0)
+            knob_row(mut v, m, x, [(catalog.EK_VELOCITY, "Velocity")], 80.0)
+        }
+    }
+}
+
+priv fn electric_picture(mut v: ui.View<Msg>, m: Model, x: session.Device, h: f64) {
+    let mid = h * 0.43
+    let gap = 150.0 + 64.0 * m.travel_now(x, catalog.EK_GAP)
+    let height = mid + 0.6 * h * (0.5 - m.travel_now(x, catalog.EK_HEIGHT))
+    let hammer = mid + 14.0 + 0.26 * h * (1.0 - m.travel_now(x, catalog.EK_HAMMER))
+    let ink = rgb(if x.on { LINK } else { RULE })
+    let model = x.params[catalog.EK_MODEL.to_u64()]
+    v.stack("mechanism", ui.Box { w: px(EK_PICTURE_W), h: px(h) }) { mut v =>
+        paper(mut v, EK_PICTURE_W, h)
+        block(mut v, 12.0, mid - 14.0, 18.0, 28.0, rgb(RULE))
+        if model == 0.0 { block(mut v, 26.0, mid - 13.0, 96.0, 7.0, rgb(RULE)) }
+        block(mut v, 26.0, mid, 110.0, if model == 2.0 { 1.0 } else { 3.0 }, ink)
+        if model == 2.0 { block(mut v, 132.0, mid - 5.0, 5.0, 11.0, rgb(RULE)) }
+        block(mut v, 86.0, hammer, 4.0, h - hammer - 8.0, rgb(RULE))
+        block(mut v, 76.0, hammer - 6.0, 24.0, 12.0, ink)
+        block(mut v, gap, height - 5.0, EK_PICTURE_W - gap - 5.0, 10.0, rgb(RULE))
+        block(mut v, gap + 9.0, height - 12.0, 12.0, 24.0, ink)
+        picture_handle(mut v, m, x.id, 0, gap, height, .Some(catalog.EK_GAP), .Some(catalog.EK_HEIGHT), 64.0, 0.6 * h)
+        picture_handle(mut v, m, x.id, 1, 88.0, hammer, .None, .Some(catalog.EK_HAMMER), 1.0, 0.26 * h)
+    }
+}

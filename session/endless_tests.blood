@@ -1,0 +1,14 @@
+namespace session
+
+test "Endless keeps its settings and a lane in a saved file" {
+    let s = fixture()
+    let id = s.add_effect(1, catalog.ENDLESS, 0) ?? 0
+    assert s.set_device_param(id, catalog.ENDLESS_KIND, 2.0) && s.set_device_param(id, catalog.ENDLESS_HAND, -1.5)
+    assert !s.set_device_param(id, catalog.ENDLESS_PARAMS, 0.0)
+    let hand = Control { track: 1, target: id, param: catalog.ENDLESS_HAND }
+    assert s.add_point(hand, 0.0, -1.0) && s.add_point(hand, 4.0, 1.0)
+    let copy = Session.new()
+    copy.load(std.bytes.of_str(s.save()))?
+    assert copy.project() == s.project() && copy.lane(hand).is_some()
+    assert copy.device(id) is .Some(d) && d.kind == 61 && d.params.len() == 10 && d.params[0] == 2.0 && d.params[5] == -1.5
+}
