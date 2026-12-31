@@ -3304,14 +3304,19 @@ function showMeasured(kind, values) {
 
 /** Hands audio to the app and returns its sample id, which `begun` gets before the app shows it. The app keeps only the waveform. */
 async function importSample(name, { rate, channels }, begun = () => {}) {
+  return importParts(name, { rate, sides: channels.length, frames: channels[0].length, parts: chunks(channels) }, begun)
+}
+
+/** The same from `parts`, which gives `{ parts }` one after the other, each with the next frames of all sides. */
+async function importParts(name, { rate, sides, frames, parts: all }, begun = () => {}) {
   const { exports, handle } = ui
   const id = lend(exports, [new TextEncoder().encode(name)], (ptr, length) =>
-    exports.app_import_begin(handle, ptr, length, rate, channels.length, channels[0].length),
+    exports.app_import_begin(handle, ptr, length, rate, sides, frames),
   )
   if (!id) throw Error('it is empty or too short, or the project is full')
   begun(id)
   try {
-    for (const { parts } of chunks(channels)) {
+    for await (const { parts } of all) {
       // Mono goes in twice, so both slices always have the same length.
       const fed = lend(exports, [parts[0], parts[1] ?? parts[0]], (left, n, right, m) =>
         exports.app_import_feed(handle, id, left, n, right, m),
@@ -3791,13 +3796,20 @@ async function stackPieces() {
   const made = []
   try {
     const all = []
-    for (const id of ids) all.push(await store.sample(id))
-    const { rate } = all[0]
+    for (const id of ids) {
+      const info = await store.sampleInfo(id)
+      if (!info) throw Error('a piece is missing from storage')
+      all.push({ ...info, id })
+    }
     let pass = 0
     for (let i = 0; i < tracks; i++) {
-      const { channels, frames } = stackTakes(all.filter((_, k) => k % tracks === i).map((one) => one.channels))
-      pass = frames / rate
-      made.push([await importSample(`Takes ${new Date().toLocaleTimeString()}`, { rate, channels }), { rate, channels }])
+      const takes = stackTakes(all.filter((_, k) => k % tracks === i))
+      const { rate, sides, frames, chunkFrames } = takes
+      pass = takes.pass / rate
+      const parts = async function* () {
+        for (let at = 0; at * chunkFrames < frames; at++) yield { parts: (await takes.readChunk(at, store.sample)).map((data) => data.subarray(0, frames - at * chunkFrames)) }
+      }
+      made.push([await importParts(`Takes ${new Date().toLocaleTimeString()}`, { rate, sides, frames, parts: parts() }), takes])
     }
     if (!lend(ui.exports, [Uint32Array.from(made, ([id]) => id)], (ptr, length) => ui.exports.app_wait_stack(ui.handle, ptr, length, pass))) throw Error('there is no room for them')
     ui.wake()
@@ -3809,12 +3821,12 @@ async function stackPieces() {
   await keepRecordings(made, false)
 }
 
-/** Stores recordings, `[id, sample]` each, with their project. Only then is the copy for a crash no longer needed, which `ends` forgets. Resolves to whether the song was saved. */
+/** Stores recordings, `[id, sample]` each, with their project. A sample is whole or has a `readChunk`, as `stackTakes` makes it. Only then is the copy for a crash no longer needed, which `ends` forgets. Resolves to whether the song was saved. */
 async function keepRecordings(made, ends = true) {
   storing++
   try {
     // Asked for all at once, so that the engine and the preview, which read them now, find every one. They are written in turn.
-    await Promise.all(made.map(([id, sample]) => store.putSample(id, sample)))
+    await Promise.all(made.map(([id, sample]) => sample.readChunk ? store.putSampleChunks(id, sample) : store.putSample(id, sample)))
   } finally {
     storing--
   }
