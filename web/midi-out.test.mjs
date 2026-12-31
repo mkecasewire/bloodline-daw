@@ -319,6 +319,14 @@ test('without a hardware synth the timing of the sound is never asked for, as Fi
   assert.equal(asked, 0)
 })
 
+test('a hit of a repeating key goes out when it is heard', async () => {
+  const s = await studio([row()]).open()
+  assert.ok(s.out.play(1, 42, 1, true, (s.time + 30) / 1000))
+  assert.ok(s.out.play(1, 42, 0, false, (s.time + 60) / 1000))
+  assert.deepEqual(s.notes(), [['on', 42, s.time + 30], ['off', 42, s.time + 60]])
+  assert.ok(!s.out.play(2, 42, 1, true, 2))
+})
+
 test('two tracks on one channel share a key and pedal until the last release', async () => {
   const s = await studio([row(), row({ track: 2, device: 11 })]).open()
   const sent = s.ports[0].got

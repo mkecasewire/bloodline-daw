@@ -1,15 +1,17 @@
 // Notes played by hand during a take. See "Recording notes" in docs/architecture.md.
 
+/** This much is added to the pitch of a hit that a held key repeated, which lies on the grid. */
+export const REPEATED = 128
 // How long a note waits at most until `keep` gets it.
 const KEEP_MS = 250
 const REST = { bend: 0, modulation: 0, pressure: 0 }
 
 /**
- * Times the notes of a take from its first beat. `send(seconds, pitch, velocity, on)` gets each one, in seconds from
- * when the player heard that beat; notes of the count-in come before 0. `turn(seconds, bend, modulation, pressure)` gets the wheels and the pressure. `rate()` is the sample rate of the audio clock.
+ * Times the notes of a take from its first beat. `send(seconds, pitch, velocity, on, repeats)` gets each one, in seconds
+ * from when the player heard that beat; notes of the count-in come before 0, and `repeats` are hits of a held key. `turn(seconds, bend, modulation, pressure)` gets the wheels and the pressure. `rate()` is the sample rate of the audio clock.
  * `touch(seconds, pitch, what, value)` gets what one finger does: 0 its pitch, 1 its brightness, 2 its pressure.
  * `keep(events, seconds)` gets the same again, soon after, to store it: a list of `[what, seconds, a, b]` with 0 for a key
- * that goes up, 1 for one that goes down (pitch, velocity) 2 for the wheels (bend, modulation) 3 for the pressure (pressure, 0) and 4 to 6 for a finger (pitch, value); `seconds` is how far
+ * that goes up, 1 for one that goes down (pitch, velocity), both with `REPEATED` more for the pitch if a held key repeats, 2 for the wheels (bend, modulation), 3 for the pressure (pressure, 0) and 4 to 6 for a finger (pitch, value); `seconds` is how far
  * the take was.
  */
 export function createLiveTake({ rate, send, turn, touch, now, keep }) {
@@ -34,7 +36,7 @@ export function createLiveTake({ rate, send, turn, touch, now, keep }) {
   // The fingers of the keys that are down.
   let fingers = new Map()
 
-  function pass(from, { type, pitch, velocity, time, bend, brightness, modulation, pressure }) {
+  function pass(from, { type, pitch, velocity, time, repeats, bend, brightness, modulation, pressure }) {
     const at = time - from
     if (type === 'finger') {
       const values = [bend, brightness, pressure]
@@ -51,8 +53,8 @@ export function createLiveTake({ rate, send, turn, touch, now, keep }) {
     if (type !== 'wheels') fingers.delete(pitch)
     const wheels = type === 'wheels'
     if (wheels) turn(at, bend, modulation, pressure)
-    else send(at, pitch, velocity, type === 'on')
-    if (!wheels) fresh.push([type === 'on' ? 1 : 0, at, pitch, velocity ?? 0])
+    else send(at, pitch, velocity, type === 'on', ...(repeats ? [true] : []))
+    if (!wheels) fresh.push([type === 'on' ? 1 : 0, at, repeats ? pitch + REPEATED : pitch, velocity ?? 0])
     else {
       if (bend !== kept.bend || modulation !== kept.modulation) fresh.push([2, at, bend, modulation])
       if (pressure !== kept.pressure) fresh.push([3, at, pressure, 0])
@@ -83,7 +85,7 @@ export function createLiveTake({ rate, send, turn, touch, now, keep }) {
       for (const note of mine.early.splice(0)) pass(mine.from, note)
     },
 
-    /** Hears every note, as `onNote` of live-play.js gives it. Without a take it does nothing. */
+    /** Hears every note, as `onHeard` of live-play.js gives it. Without a take it does nothing. */
     note: hear,
 
     /** Hears every move of the wheels, as `onWheels` of live-play.js gives it. */

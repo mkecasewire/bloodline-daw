@@ -68,6 +68,9 @@ export const PANELS = [
   toggled('ideas', 'Ideas'),
   toggled('drummer', 'Drummer…'),
   toggled('notepad', 'Notes'),
+  toggled('lyrics', 'Lyrics'),
+  toggled('lyrics lane', 'Lyrics: Show or hide the lane'),
+  toggled('lyrics large', 'Lyrics: Large view for singing'),
   toggled('play an instrument', 'Play an instrument'),
   { name: 'chord pads', open: ['Chord pads', { click: 'Change the chosen pad' }], after: ['Chord pads'] },
   { name: 'record only the selection', open: [audio, 'Record only the selection, or everything'], after: ['Record only the selection, or everything', { press: 'Escape' }] },
@@ -99,6 +102,7 @@ export const PANELS = [
   panel('my sounds', 'My sounds…'),
   panel('missing plugins', 'Missing plugins…'),
   panel('finish for release', 'Finish for release…'),
+  panel('practice', 'Practise…'),
   panel('find clashes', 'Find clashes…'),
   panel('tuning', 'Tuning of the song…'),
   panel('reference songs', 'Reference songs…'),
@@ -135,6 +139,7 @@ export const PANELS = [
   panel('correct pitch', audio, 'Correct pitch…'),
   panel('backing voices', audio, 'Add backing voices…'),
   panel('clip effect', audio, 'Effect on the clip…'),
+  panel('export for Ableton Live', 'Export for Ableton Live…'),
   panel('clean up', audio, 'Clean up the clip…'),
   panel('even out', audio, 'Even out…'),
   panel('remove a sound', audio, 'Remove a sound…'),
@@ -189,7 +194,8 @@ export const PANELS = [
   { name: 'instrument FM synth, last', open: [...instrument('FM synth').open, { maybe: 'More' }, { maybe: 'More' }] },
   { name: 'audacity project', open: [{ drop: fileURLToPath(new URL('../fuzz/sample.aup3', import.meta.url)) }], after: [] },
   ...['Equaliser', 'Compressor', 'Delay', 'Reverb', 'Room', 'Limiter', 'Saturator', 'Chorus', 'Flanger', 'Phaser', 'Bitcrusher', 'Gate', 'De-esser',
-    'Stereo tool', 'Transient shaper', 'Glitch', 'Dynamic EQ', 'Amp', 'Multiband compressor', 'Duck to the beat', 'Vocoder', 'Filter', 'Resonators', 'Echo', 'Space', 'Pitch and harmony', 'Shifter', 'Tremolo and pan', 'Rotating speaker', 'Drum bus', 'Grain cloud', 'Distortion', 'Vowels', 'Glue', 'Live tuning', 'Make room', 'Clipper', 'Volume shape', 'Worn tape and vinyl', 'Step effect', 'Bass and air', 'Freeze and blur', 'Width', 'Harshness'].map((name) => effect(name)),
+    'Stereo tool', 'Transient shaper', 'Glitch', 'Dynamic EQ', 'Amp', 'Multiband compressor', 'Duck to the beat', 'Vocoder', 'Filter', 'Resonators', 'Echo', 'Space', 'Pitch and harmony', 'Shifter', 'Tremolo and pan', 'Rotating speaker', 'Drum bus', 'Grain cloud', 'Distortion', 'Vowels', 'Glue', 'Live tuning', 'Noise remover', 'Doubler', 'Make room', 'Clipper', 'Volume shape', 'Worn tape and vinyl', 'Step effect', 'Bass and air', 'Freeze and blur', 'Width', 'Harshness'].map((name) => effect(name)),
+  { name: 'effect Noise remover, taught', open: [audio, 'Add effect: Noise remover', { click: 'On', about: 'Follow' }], after: [undo, undo] },
   // Last, as it leaves the list of sounds open in a narrow window.
   { name: 'phrases', open: ['Phrases: chords, bass lines, melodies and drums', { click: 'Slow tide' }], after: ['Project audio'] },
 ]
@@ -208,6 +214,7 @@ export const LEFT_OUT = {
   'Open a Decent Sampler instrument…': 'the file dialog of the browser',
   'Import LMMS project…': 'the file dialog of the browser',
   'Import sheet music…': 'the file dialog of the browser',
+  'Lyrics: Import a file…': 'the file dialog of the browser',
   'Import Guitar Pro…': 'the file dialog of the browser',
   'Import tracker module…': 'the file dialog of the browser',
   'What the import changed…': 'needs an imported song',
@@ -237,6 +244,7 @@ export const THEMES = ['light', 'dark', 'contrast']
 
 /** Faults that are meant to be, as a pattern of the fault with the reason. */
 export const ACCEPTED = [
+  [/^practice: Cut off: "1:10"$/, 'the times above the tracks end at the edge of a small window'],
   [/Cut off: "(Drums|Bass|Chords|Lead|Melody|Loop 8 bars)"$/, 'names in the song end where their clip or part does'],
   [/^notes from: Cut off: "(Instrument \d|Melody layers)"$/, 'the names of tracks in a group end where their header does'],
   [/^phrases: Controls overlap: "Slow tide" .* and "Give this sound a star"/, 'the star of a chosen sound lies on its row'],
@@ -247,6 +255,7 @@ export const ACCEPTED = [
   [/^(effect|instrument) .+: Control too small: "Lead" \(312x12 px/, 'the open panel covers the lower edge of the track list at large scale'],
   [/^effect Dynamic EQ: Control too small: "(Auto|Preview volume)"/, 'the tall panel covers the lower edge of the files bar at large scale'],
   [/^(drum kit|built-in sounds|(effect|instrument) .+): Control too small: "[^"]+" \(208x/, 'a long list of files or sounds scrolls and shows a part of its last row'],
+  [/^lyrics lane: Control too small: "Chords" \(285x13\.5 px/, 'the track list is scrolled, and this header ends under the lane at large scale'],
   [/^launcher cell groove: Control too small: "Drums"/, 'the bottom panel covers the lower edge of the clip launcher'],
   [/^(guide|what is new): Controls overlap: .*"(Beats per bar|Play \(Space\)|Stop and return to the start marker|Loop \(Ctrl\+L\)|Metronome|Record|Go to position|Tap)"/, 'the guide takes a part of the width while it is open at large scale'],
 ]

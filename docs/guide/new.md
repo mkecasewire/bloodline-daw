@@ -8,6 +8,7 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 
 ## 31 December 2026
 
+- **Keep rack changes from Live.** Import a set with an automated chain selector to hear the same switches and blends.
 - **Print a score.** View the song or one part on A4 or Letter paper. [Show as sheet music](app) Read more in [Notes](notes.md).
 - **See when the audio engine is struggling.** Compare effects on your computer and freeze a track or turn off an effect.
   [What is heavy?](app) Read more in [Sound problems](sound.md).
@@ -18,6 +19,14 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 
 ## 30 December 2026
 
+- **Drop a Live preset on a track.** Drop several together to choose sounds for **My sounds**.
+  Read more in [From Ableton Live](ableton.md).
+- **Hold a pad and let it repeat.** For fast hi-hats and rolls, held keys and pads strike again from 1/4 to 1/64, also as triplets or
+  dotted, in time with the song. Press harder for louder hits, and record them exactly on the grid. [Repeat held keys](app) Read more
+  in [Play an instrument](playing.md).
+- **Ask what a knob does.** Point at a control of an effect, an instrument, the mixer or a clip, and the line at the bottom says what
+  you hear when it goes up, and where to start. Screen readers read it too. One click on **Explain** at the bottom right turns it off.
+  [Explain controls on or off](app) Read more in [Your first song](README.md).
 - **Get a first balance with one button.** Bloodline listens to each track, guesses what it is and proposes volumes, a few pans and low
   cuts. Correct the guesses, compare before and after at the same loudness, and take as much of it as you like. It is a start, not a
   mix. [First balance…](app) Read more in [Mixing](mixing.md).
@@ -25,6 +34,9 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   and **Trim**, which raises or lowers what is there. Copy automation to another control or track, and move all of a track at once.
   Moves are written while you record, too. Read more in [Automation](automation.md).
 - **Keep and share plugin sounds.** Click **Keep…** above a VST3 plugin, search by name and step through sounds while the song plays. [My sounds…](app) includes them in files and backups. Read more in [VST3 plugins](plugins.md).
+- **Sing from the screen.** Paste the words of your song, play it and press **T** when each line begins. A large view then shows the
+  present line and the next one, also while you record. Lyrics open from and save to LRC and SRT files. [Lyrics](app) Read more in
+  [Lyrics](lyrics.md).
 - **Corrected beats stay.** What you put right in **Beats…** is now kept with the recording, for all of its clips and in the saved song.
   **Tempo from this recording** lets the song follow a player who speeds up and slows down, for all of it or a stretch, with changing
   bars. [Beats…](app) Read more in [Time and tempo](time.md).
@@ -33,12 +45,15 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   ordinary notes. [Drummer…](app) Read more in [Ideas, drummer and drum steps](ideas.md).
 - **See what each effect does.** A picture beside the settings shows the echoes of a delay, the tail of a reverb, the wave after a
   saturator and more, and changes while you drag. Compressor, gate, limiter and de-esser have handles to drag. Read more in
+- **Take away noise and hum while it plays.** The new effect **Noise remover** cleans a microphone or a guitar at once, also while you
+  record. It follows the noise by itself or learns it from one second. Find it under **Space and voice** in **Effects**. Read more in
   [Mixing](mixing.md).
 - **See what takes space, and make some.** A new panel shows how much each song uses: recordings, unused files, earlier versions, frozen and
   stretched sound. Its buttons say what you lose before anything is deleted. Bloodline also warns you before the space runs out.
   [Space: what the songs take…](app) Read more in [Saving and backups](storage.md).
 - **Listen to four parts of a recording.** Try drums, bass, voice and the rest, then add them as a group.
   [Split into parts…](app) Read more in [The arrangement](arrangement.md).
+- **Play hand percussion.** Choose from eight drum kits and 40 strokes, each in three strengths. [Percussion beats](app) adds a rhythm as notes you can edit. See [Sound](sound.md).
 - **See and shape how clips blend.** The waves of a crossfade are as loud as they sound. Below the tracks you see how long it is, can
   type another length and choose its curve: equal loudness, straight or quick. Drag the line of any fade up or down to bend it.
   Blended clips now stay blended when the tempo changes. Read more in [The arrangement](arrangement.md).
@@ -96,6 +111,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 - **Tidy up a messy song.** One window lists empty tracks, clips that are never heard, effects that do nothing and more, and suggests names,
   colours and an order for the tracks. What you tick happens at once, and one undo brings it back. [Tidy up…](app)
   Read more in [Coming from Ableton Live](from-ableton.md).
+- **Take an arrangement to Ableton Live 12.** Save a set with its recordings and optional sound beside the notes.
+  [Export for Ableton Live…](app) Read about the limits in [Export](export.md).
 - **Mark the good takes.** Press **Y** or **N** while you listen or record, and the bar gets a mark for good or bad in its take. **Use the best**
   builds one take from the marks, with cuts at pauses. Takes can be named, sorted, hidden and deleted.
   [Names, order and cuts of takes](app) Read more in [Recording](recording.md).
@@ -148,6 +165,13 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 - **Write tablature for guitar and bass.** Choose a tuning, drum notation or words for a track in
   [Sheet music settings…](app). Read more in [Writing notes](notes.md).
 - **Make your own colours.** Open **Preferences › Appearance** for four ready themes (**Warm dark**, **Cool light**, **Soft evening**, **Stage black**) and custom palettes kept in your browser, with automatic readability adjustment and system high contrast winning. Read more in [First song](README.md).
+- **Practise along with a song.** Open **Practise…** from **Ctrl+K** to loop a stretch at 50–100% speed, step faster each round, quiet/mute/solo tracks, or lower a centred vocal—closing restores the song unchanged. Read more in [Practise](practice.md).
+- **Hand over files that know their place in the song.** Exported WAV files carry their time, the tempo, the named parts and the ends of
+  a loop, and AIFF is a new format. Read more in [Export](export.md).
+- **Put recordings where they were recorded.** If WAV files say when they were made, one click places them all at their time.
+  [Put all files where they were recorded](app) Read more in [Files](files.md).
+- **Change the notes of a loop.** Choose [Playable loops](app) in **Sounds**. Drag one below the tracks to keep its
+  instrument and effects, or onto an instrument track to use just its notes. Read more in [Sound](sound.md).
 - **Take a song to REAPER.** Tracks, groups, clips, notes, tempo, sends and automation of volume and pan go into one ZIP with all
   recordings. [Save as REAPER project…](app) Read more in [Export](export.md).
 - **Play a hardware synth through note effects.** Hold a chord to hear an arpeggio on the connected
@@ -251,6 +275,9 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   adapts to the music. Find it under **Loudness** in **Effects**. Read more in [Mixing](mixing.md).
 - **Correct a voice while singing.** The new effect **Live tuning** brings each note to the key of the song, from hidden help to hard
   and instant. It adds no delay, so you can hear it with **Hear yourself** while you record. Read more in [Mixing](mixing.md).
+- **Make one voice or guitar sound like several.** The new effect **Doubler** adds two to eight copies that come a little late, a little
+  out of tune, each in its own way, from a second take to a small choir. Find it under **Movement** in **Effects**.
+  Read more in [Mixing](mixing.md).
 - **Let the voice through.** The new effect **Make room** on the guitars, or on all instruments, turns down only the frequencies that
   the voice has at that moment, and only while somebody sings. Find it under **Loudness** in **Effects**. Read more in
   [Mixing](mixing.md).

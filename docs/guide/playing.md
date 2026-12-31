@@ -42,6 +42,37 @@ MIDI notes 36 to 51, starting at C2.
 While the panel is open, these keys play the instrument or change how you play.
 Use **Close**, **Esc** or the piano button to get the usual shortcuts back.
 
+## Repeat held keys
+
+For fast hi-hats and rolls, let a key or a pad strike by itself for as long as you hold it. It works with the drum
+machine and every other instrument.
+
+1. Open the piano panel and click **Repeat**.
+2. Choose how fast, from **1/4** to **1/64**. **Triplet** puts three hits in the time of two, **Dotted** makes each
+   half as long again.
+3. Hold one or more keys. You can change the rate while you hold them.
+
+While the song plays, the hits fall on its beats, also when the tempo changes, so a key that you press between two of
+them waits for the next. When the song stands still, the first key is heard at once, and the rest follow at the song's tempo.
+**Stop** ends the hits until you press again.
+
+| Keys | What they do |
+| --- | --- |
+| 1 2 3 4 5 | Choose 1/4, 1/8, 1/16, 1/32 or 1/64, and switch Repeat on. |
+| 6 | Triplets, or straight notes again. |
+| 7 | Dotted notes, or straight notes again. |
+| 8 | Switch Repeat on or off. |
+
+- If your pads tell how hard you press them, press harder or softer while you hold one to make the hits louder or softer. Otherwise all are as
+  loud as your first strike.
+- On a keyboard that tells your fingers apart, only their pressure counts while keys repeat. The hits don't bend.
+- The sustain pedal of a MIDI keyboard keeps the hits going after you let go.
+- To switch Repeat on or off or change the rate from a controller, right-click **Play** at the top and choose
+  **Repeat held keys**, **Repeat slower** or **Repeat faster**. Then press the button or pad for it.
+- Repeat stays on when you close the panel. **Repeat held keys** in the command search switches it too.
+- When you [record](recording.md), the hits become notes exactly on the grid. To let them swing, right-click the new clip and
+  choose **Time › Groove…**.
+
 ## See which chord you are playing
 
 Hold two or more keys. Below the piano, the panel shows the name of the chord and a small keyboard with every key that is

@@ -146,6 +146,7 @@ pub fn draw_files(mut v: ui.View<Msg>, m: Model) {
         v.col("list", ui.Box { h: .Fill, style: clip }) { mut v =>
             let chosen = m.preview.sample
             // Whole rows only: a part of one could not be read or pressed.
+            // A row at the lower edge needs 18 pixels to be hit.
             let shown = m.files_fit()
             if m.builtin.shown { draw_builtin(mut v, m, shown); return }
             for i in m.files_top..std.num.min(m.files.len(), m.files_top + shown) {

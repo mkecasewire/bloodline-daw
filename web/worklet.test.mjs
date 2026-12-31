@@ -734,6 +734,39 @@ test('an export has the room from its first frame', async () => {
   assert.deepEqual(half.slice(0, 4096), full.slice(0, 4096).map((x) => x / 2))
 })
 
+test('a held key repeats in time with the song, tells when its hits are heard, and stops with the song', () => {
+  const p = withSynth()
+  const heard = () => posted.filter(({ type }) => type === 'hits').flatMap(({ track, hits }) => hits.map((hit) => [track, hit.pitch, hit.velocity, Math.round(hit.time * RATE)]))
+  globalThis.currentFrame = 0
+  const run = (blocks) => {
+    let last
+    for (let i = 0; i < blocks; i++) (last = p.render(1)), (globalThis.currentFrame += BLOCK)
+    return last
+  }
+  try {
+    p.send({ type: 'repeat', step: 0.25 })
+    p.send({ type: 'play', at: 0, seq: 1 })
+    run(1)
+    p.send({ type: 'repeatKey', track: 1, pitch: 60, velocity: 0.8, on: true })
+    // A sixteenth is 6000 frames: the first line after the press is in block 46, at frame 112.
+    assert.ok(run(46)[0].every((x) => x === 0) === false)
+    p.send({ type: 'repeatPress', pitch: 60, pressure: 0.5 })
+    run(70)
+    assert.deepEqual(heard(), [[1, 60, 0.8, 6000], [1, 60, 0, 9000], [1, 60, 0.5, 12000]])
+    posted = []
+    p.send({ type: 'repeatKey', track: 1, pitch: 60, velocity: 0, on: false })
+    assert.deepEqual(heard(), [[1, 60, 0, 117 * BLOCK]])
+    p.send({ type: 'repeatKey', track: 1, pitch: 60, velocity: 0.8, on: true })
+    run(60)
+    p.send({ type: 'stop', seq: 2 })
+    posted = []
+    run(200)
+    assert.deepEqual(heard().filter(([, , velocity]) => velocity), [])
+  } finally {
+    globalThis.currentFrame = 0
+  }
+})
+
 test('engine load travels with ordinary reports only while the load panel is open', () => {
   withClock(() => 2, timed => {
     const p = loaded()

@@ -151,6 +151,11 @@ struct Reader {
     stiff: u64 = 0
     // The envelopes of the track being read, by the id of the setting that they control.
     curves: Map<str, u32> = Map.new<str, u32>()
+    // Controls named by clips in this track's slots, and the racks whose selector can move.
+    slot_controls: Map<str, Target> = Map.new<str, Target>()
+    changing_racks: Map<u32, u32> = Map.new<u32, u32>()
+    // Whether the racks being read can become tracks: those on a track, but not in the pads of a drum rack.
+    splits: bool = false
     // The automation that settings get from the macro of a rack, by setting.
     driven: Map<u32, Vec<Point>> = Map.new<u32, Vec<Point>>()
     // The macros of the racks on the track being read, and what they move, by setting.

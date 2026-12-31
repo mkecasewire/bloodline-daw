@@ -1,0 +1,61 @@
+/// Settings of the doubler and sounds to start from.
+namespace catalog
+
+/// How many copies play beside the original.
+pub const DBL_COPIES: u64 = 0
+/// How late the first of them comes at least.
+pub const DBL_DELAY: u64 = 1
+/// How much later than that the last one may come.
+pub const DBL_SPREAD: u64 = 2
+/// How far the copies are out of tune, some up and some down.
+pub const DBL_DETUNE: u64 = 3
+/// How far left and right they stand.
+pub const DBL_WIDTH: u64 = 4
+/// How much their time, pitch and loudness move by themselves.
+pub const DBL_WANDER: u64 = 5
+/// Takes the brightness off the copies.
+pub const DBL_HIGH_CUT: u64 = 6
+/// How much of the copies there is against the original.
+pub const DBL_MIX: u64 = 7
+/// Takes the bass off the copies.
+pub const DBL_LOW_CUT: u64 = 8
+/// How far the quieter copies stay below the loudest.
+pub const DBL_UNEVEN: u64 = 9
+/// How fast the copies wander.
+pub const DBL_SPEED: u64 = 10
+/// Number of parameters.
+pub const DBL_PARAMS: u64 = 11
+
+priv fn doubler_param(index: u32) -> Option<Param> {
+    match index.to_u64() {
+        DBL_COPIES => .Some(Param { name: "Copies", unit: "", min: 2.0, max: 8.0, default: 4.0, whole: true })
+        DBL_DELAY => .Some(knob("Delay", "ms", 5.0, 80.0, 15.0))
+        DBL_SPREAD => .Some(knob("Spread", "ms", 0.0, 60.0, 18.0))
+        DBL_DETUNE => .Some(knob("Detune", "cents", 0.0, 50.0, 9.0))
+        DBL_WIDTH => .Some(knob("Width", "%", 0.0, 100.0, 80.0))
+        DBL_WANDER => .Some(knob("Wander", "%", 0.0, 100.0, 40.0))
+        DBL_HIGH_CUT => .Some(knob("High cut", "Hz", 1000.0, 20_000.0, 9000.0))
+        DBL_MIX => .Some(knob("Mix", "%", 0.0, 100.0, 50.0))
+        DBL_LOW_CUT => .Some(knob("Low cut", "Hz", 20.0, 1000.0, 120.0))
+        DBL_UNEVEN => .Some(knob("Uneven", "dB", 0.0, 12.0, 3.0))
+        DBL_SPEED => .Some(knob("Speed", "Hz", 0.05, 3.0, 0.3))
+        _ => .None
+    }
+}
+
+/// A name and a value for every parameter, in index order.
+pub struct DoublerSound {
+    pub name: str
+    pub values: [f64; 11]
+}
+
+/// Six starting points: two for a lead, one for guitars and three for many voices.
+pub const DOUBLER_SOUNDS: [DoublerSound; 6] = [
+    //                                     copies, delay, spread, detune, width, wander, high cut, mix, low cut, uneven, speed
+    DoublerSound { name: "Second take of a voice", values: [2.0, 18.0, 12.0, 7.0, 35.0, 45.0, 8000.0, 40.0, 150.0, 2.0, 0.3] }
+    DoublerSound { name: "Fuller voice in the middle", values: [2.0, 12.0, 9.0, 10.0, 0.0, 30.0, 6000.0, 35.0, 180.0, 1.0, 0.25] }
+    DoublerSound { name: "Guitars left and right", values: [2.0, 14.0, 13.0, 8.0, 100.0, 35.0, 12_000.0, 70.0, 90.0, 0.0, 0.2] }
+    DoublerSound { name: "Wide chorus voices", values: [4.0, 16.0, 22.0, 12.0, 100.0, 50.0, 10_000.0, 60.0, 200.0, 3.0, 0.35] }
+    DoublerSound { name: "Small choir from one voice", values: [8.0, 20.0, 45.0, 18.0, 90.0, 80.0, 7000.0, 75.0, 150.0, 5.0, 0.5] }
+    DoublerSound { name: "Shouting crowd", values: [8.0, 25.0, 60.0, 35.0, 100.0, 100.0, 5500.0, 80.0, 250.0, 8.0, 0.8] }
+]

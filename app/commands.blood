@@ -61,6 +61,8 @@ pub enum FindMsg {
     AddPlugin
     UseInstrument { kind: u32 }
     UseKit { index: u32 }
+    Percussion
+    HandBeat { index: u64 }
 }
 
 priv const FIND_W: f64 = 540.0
@@ -126,8 +128,10 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Add return", msg: .AddReturn },
         Command { name: "Clear solo on all tracks", msg: .ClearSolo },
         Command { name: "Import audio", msg: .Import },
+        Command { name: "Put all files where they were recorded", msg: .Recorded { act: .All }, lanes: true },
         Command { name: "Import a folder…", msg: .ImportFolder },
         Command { name: "Import MIDI", msg: .ImportMidi },
+        Command { name: "Export for Ableton Live…", msg: .ExportAct { act: .Ableton } },
         Command { name: "Import sheet music…", msg: .Score { msg: .Choose } },
         Command { name: "Import Guitar Pro…", msg: .ImportGuitarPro },
         Command { name: "Import from Ableton…", msg: .OpenLiveSet },
@@ -246,12 +250,25 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Crossfader: Quick cut", msg: .Crossfader { msg: .Curve { curve: .Cut } } },
         Command { name: "Crossfader: Slow curve", msg: .Crossfader { msg: .Curve { curve: .Slow } } },
         Command { name: "Drum steps", msg: .DrumSteps },
+        Command { name: "Percussion beats", msg: .Find { msg: .Percussion } },
         Command { name: "Check the mix", msg: .CheckMix { action: .Open } },
+        Command { name: "Practise…", msg: .Practice { action: .Open } },
         Command { name: "Find clashes…", msg: .Clashes { action: .Open } },
         Command { name: "Ideas", msg: .Idea { action: .Toggle }, lanes: true },
         Command { name: "Drummer…", msg: .Drummer { msg: .Toggle }, lanes: true },
         Command { name: "Notes", msg: .Notepad { msg: .Toggle }, lanes: true },
+        Command { name: "Lyrics", msg: .Lyrics { msg: .Toggle }, lanes: true },
+        Command { name: "Lyrics: The next line begins now", keys: "T", msg: .Lyrics { msg: .Tap } },
+        Command { name: "Lyrics: Pause until the next line", msg: .Lyrics { msg: .Pause } },
+        Command { name: "Lyrics: Large view for singing", msg: .Lyrics { msg: .Large } },
+        Command { name: "Lyrics: Show or hide the lane", msg: .Lyrics { msg: .Lane }, lanes: true },
+        Command { name: "Lyrics: Import a file…", msg: .Lyrics { msg: .Import } },
+        Command { name: "Lyrics: Save as LRC", msg: .Lyrics { msg: .Save { kind: .Lrc } } },
+        Command { name: "Lyrics: Save as SRT subtitles", msg: .Lyrics { msg: .Save { kind: .Srt } } },
+        Command { name: "Lyrics: Save as text with chords", msg: .Lyrics { msg: .Save { kind: .Text } } },
+        Command { name: "Lyrics: Delete all", msg: .Lyrics { msg: .DeleteAll } },
         Command { name: "Play an instrument", msg: .Live { msg: .Toggle } },
+        Command { name: "Repeat held keys", msg: .Live { msg: .Repeat { msg: .Toggle } } },
         Command { name: "Leave out effects that add delay while playing by hand", msg: .LeaveLate },
         Command { name: "MIDI keyboard: find fingers that bend their own note (MPE)", msg: .Live { msg: .Fingers { mode: 0 } } },
         Command { name: "MIDI keyboard: always bend each note on its own (MPE)", msg: .Live { msg: .Fingers { mode: 1 } } },
@@ -279,6 +296,7 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Knobs: previous settings", msg: .Controllers { msg: .Knobs { msg: .Turn { on: false } } } },
         Command { name: "Preferences: Sync", msg: .Preferences { page: .Sync } },
         Command { name: "Guide", msg: .Guide },
+        Command { name: "Explain controls on or off", msg: .Explain { msg: .Toggle } },
         Command { name: "What is new", msg: .News { read: true } },
         Command { name: "Keyboard and mouse shortcuts", msg: .Open { menu: .Keys } },
         Command { name: "Show the whole song", keys: "W", msg: .FitSong, lanes: true },
@@ -298,6 +316,7 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Follow the playhead: turn off", msg: .View { action: .Off } },
         Command { name: "Snap to the grid on or off", msg: .ToggleSnap },
         Command { name: "Level line over selected clips on or off", msg: .ToggleLevelLines, lanes: true },
+        Command { name: "Playable loops", msg: .Builtin { msg: .Played } },
         Command { name: "Built-in sounds", msg: .Builtin { msg: .Show { on: true } } },
         Command { name: "Phrases: chords, bass lines, melodies and drums", msg: .Builtin { msg: .Phrases } },
         Command { name: "Add a folder of sounds…", msg: .Builtin { msg: .Folders { msg: .Add } } },
@@ -388,6 +407,7 @@ priv fn clip_commands() -> Vec<Command> {
         Command { name: "Names, order and cuts of takes", msg: .Takes { msg: .Panel }, lanes: true },
         Command { name: "Keep only what plays of the takes", msg: .Takes { msg: .Keep }, needs: .Clips, lanes: true },
         Command { name: "Line up", msg: .Align { action: .Start }, needs: .Clips, lanes: true },
+        Command { name: "Put clips where they were recorded", msg: .Recorded { act: .Picked }, needs: .Clips, lanes: true },
         Command { name: "Rename clip", keys: "F2", msg: .Rename, lanes: true },
         Command { name: "Select all clips", keys: "Ctrl+A", msg: .SelectAll, lanes: true },
         Command { name: "Loop selection", keys: "Ctrl+L", msg: .LoopSelection, lanes: true },
@@ -552,6 +572,7 @@ priv fn track_commands(id: u32) -> Vec<Command> {
         Command { name: "Ready chains of effects…", msg: .MySound { msg: .Ready { msg: .Open { track: id } } }, track: true },
         Command { name: "Sidechain: listen to another track…", msg: .Open { menu: .Key }, needs: .Sidechain },
         Command { name: "Match the level of the open effect", msg: .MatchLevel },
+        Command { name: "Learn the noise with the open Noise remover", msg: .LearnNoise },
         Command { name: "Tune Boom to the key of the song", msg: .Device { msg: .TuneBoom } },
         Command { name: "Add effect: VST3 plugin…", msg: .Find { msg: .AddPlugin }, needs: .Track, track: true },
     ]
@@ -563,6 +584,10 @@ priv fn track_commands(id: u32) -> Vec<Command> {
     }
     for kind in catalog.INSTRUMENTS {
         all.push(Command { name: "Use instrument: ${catalog.kind_name(kind) ?? ""}", msg: .Find { msg: .UseInstrument { kind } }, needs: .Plain, track: true })
+    }
+    for index in 0..patterns.HAND_BEATS.len() {
+        let b: view patterns.HandBeat = patterns.HAND_BEATS[index]
+        all.push(Command { name: "Add percussion: ${b.name} (${b.top}/${b.bottom})", msg: .Find { msg: .HandBeat { index } }, lanes: true })
     }
     for index in 0..sound_count(catalog.DRUMS) {
         if sound(catalog.DRUMS, index) is .Some(p) {
@@ -655,6 +680,15 @@ pub fn on_find(mut m: Model, move msg: FindMsg, move cmds: ui.Cmds<Msg>) -> ui.C
             m.menu = .None
             instrument_command(mut m, .Choose { kind })
         }
+        .Percussion => {
+            m.finish_edit()
+            m.menu = .Find
+            m.find.field = ui.TextField {}
+            m.find.field.set("Add percussion: ")
+            m.look_up()
+            cmds.focus(ui.Id.root().child("root").child("menu").child("place").child("box").child("find").child("text"))
+        }
+        .HandBeat { index } => add_hand_beat(mut m, index)
         .UseKit { index } => if chosen_track(m) is .Some(id) { use_kit(mut m, id, index) }
     }
     cmds
@@ -725,7 +759,7 @@ pub fn run_command(mut m: Model, name: str, move cmds: ui.Cmds<Msg>) -> (bool, u
     (false, cmds)
 }
 
-// Closes the views that cover the arrangement.
+/// Closes the views that cover the arrangement.
 pub fn Model.show_lanes(mut m: Model) {
     m.mixer = false
     if m.launch.open { m.show_launcher(false) }

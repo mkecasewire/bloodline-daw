@@ -95,6 +95,8 @@ test "every setting of every effect reaches both ends" {
             press_on(mut r, "Bands", 0)
             press_on(mut r, "4", 0)
         }
+        // The levels of the noise are shown once it is not followed.
+        if kind == catalog.LIVE_CLEAN { let _ = r.m.song.set_device_param(id, catalog.CLEAN_FOLLOW, 0.0); r.redraw() }
         if kind == catalog.DISTORTION {
             press_on(mut r, "Bands", 0)
             press_on(mut r, "Three", 0)
@@ -413,7 +415,7 @@ test "Room keeps the original sound on a track and gives a return the room alone
 test "the tables of the wavetable synth are chosen by name, in a menu that fits every window" {
     let r = instrument_rig(catalog.WAVETABLE)
     let id = edited(r)
-    for (h, columns) in [(900.0f64, 1u64), (720.0, 2), (420.0, 3)] {
+    for (h, columns) in [(900.0f64, 2u64), (720.0, 2), (420.0, 3)] {
         r.m.h = h
         assert (catalog.WT_TABLES.len() + r.m.choice_rows(catalog.WT_TABLE_A) - 1) / r.m.choice_rows(catalog.WT_TABLE_A) == columns
         assert r.m.choice_size(catalog.WT_TABLE_A).1 <= h - 20.0

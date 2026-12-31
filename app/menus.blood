@@ -3,7 +3,7 @@ namespace app;
 
 pub const ITEM_H: f64 = 24.0
 /// The width of the menu of a setting.
-pub const SETTING_MENU_W: f64 = 124.0
+pub const SETTING_MENU_W: f64 = 128.0
 priv const GROUP_GAP: f64 = 7.0
 
 /// Draws the open menu, if any.
@@ -19,6 +19,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .Space => draw_space(mut v, m)
         .Part { id, x } => part_menu(mut v, m, id, x)
         .Ruler { x } => ruler_menu(mut v, m, x)
+        .Lyrics { x } => draw_lyrics_menu(mut v, m, x)
         .Signature => panel(mut v, m, signature_x(mut v, m), BAR_H, 200.0, SIGNATURES_H + ITEM_H) { mut v =>
             signature_rows(mut v, m, 200.0, false)
             item(mut v, "changes", "Change within the song…", 200.0, false, Msg.Time { msg: .Open })
@@ -78,6 +79,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .DeleteGroup { id } => ask_delete_group(mut v, m, id)
         .Listen => listen_panel(mut v, m)
         .MixCheck => check_panel(mut v, m)
+        .Practice => practice_panel(mut v, m)
         .Clashes => clashes_panel(mut v, m)
         .WebEffect => web_panel(mut v, m)
         .Invert => invert_panel(mut v, m)

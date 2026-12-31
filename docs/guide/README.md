@@ -110,6 +110,10 @@ A line with **›** in a menu opens more entries beside it, by pointing at it, c
 that as **Time › Groove…**. Up and Down go through a menu and **Left** goes back. A grey entry cannot be used now. Point at it,
 and the line at the bottom left says what it needs.
 
+Don't know what a control does? Open the effects or the instrument of a track, the mixer or a clip, and point at a
+control or go to it with **Tab**. The line at the bottom says what you hear when you turn it up, and where to start.
+Click **Explain** at the bottom right to turn that off, and click it again to bring it back.
+
 If the window is too bright or too small, click the gear at the top right and open **Appearance**.
 It has **Light**, **Dark**, **High contrast** and **The same as this computer**, four ready palettes
 (**Warm dark**, **Cool light**, **Soft evening** and **Stage black**), and sizes from 80% to 150%.
@@ -132,6 +136,7 @@ setting takes precedence while it is on.
 | Try loops against the song | [Launching loops](launcher.md) |
 | Write a melody or a beat | [Writing notes](notes.md) |
 | Find the chords of a song, or write some without knowing theory | [Chords of the song](chords.md) |
+| Write the words of a song and sing them from the screen | [Lyrics](lyrics.md) |
 | Play with a computer keyboard or MIDI controller | [Play an instrument](playing.md) |
 | Pick a sound or load a sample | [Instruments](instruments.md) |
 | Play an SF2 or SFZ instrument | [SF2 and SFZ instruments](soundfonts.md) |

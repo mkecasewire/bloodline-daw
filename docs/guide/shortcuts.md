@@ -40,6 +40,7 @@ clip launcher stay as they are.
 | Ctrl+L | Loop the selected clips or time range. With neither selected, switch looping on or off. |
 | R | Open the [recording panel](recording.md). With it open, start or stop a take on an armed track. |
 | Shift+R | [Keep what you just played](recording.md), though nothing was recording. |
+| T | Begin the next line of the [lyrics](lyrics.md) at the playhead, or at the start marker while nothing plays. |
 | M | Switch between the arrangement and the mixer. |
 | G | Open the clip launcher or go back to the arrangement. |
 | 1 to 9, and 0 | With the launcher open, launch the first ten rows. If [pads](launcher.md) were moved down, count from their first row. |
@@ -159,6 +160,9 @@ With the piano panel open, these keys use their physical positions. See
 | W E T Y U O P | Play black keys. |
 | Z or X | Move down or up an octave. |
 | C or V | Play softer or louder. |
+| 1 to 5 | Repeat held keys, from 1/4 to 1/64. |
+| 6 or 7 | Repeat in triplets or dotted. Press again for straight notes. |
+| 8 | Switch Repeat on or off. |
 | Esc | Close the panel and return to shortcuts. |
 
 ## Draw automation

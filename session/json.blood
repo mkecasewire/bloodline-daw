@@ -69,7 +69,7 @@ priv fn encoded(s: Session, p: Project) -> str {
         id: x.id, name: x.name.clone(), channels: x.channels, frames: x.frames, rate: x.rate, bpm: x.bpm, beats: x.beats.clone()
         peaks: std.enc.base64_str(x.levels[0], .Standard)
     } for x in s.samples if x.complete()]
-    let renders = [x.clone() for x in s.stretches if x.frames > 0]
+    let renders = [x.clone() for x in s.stretches if x.frames > 0 && (!s.practising() || x.id < s.practice_from)]
     std.json.encode(Saved { version: VERSION, notes: save_lists(s, p), renders, project: with_texts(s, p), samples, notepad: s.notepad.clone(), imported: s.imported.clone() })
 }
 
@@ -346,6 +346,7 @@ priv fn check_project(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>) fa
     check_grid(p, samples, lists)?
     check_markers(p)?
     check_chords(p)?
+    check_lyrics(p)?
     check_macros(p)?
     check_crossfader(p)?
     check(p.tuning is .None || p.tuning is .Some(t) && t.is_valid(), "invalid tuning")?
