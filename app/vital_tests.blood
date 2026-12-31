@@ -38,12 +38,10 @@ test "a sound made for Vital brings its two loudest oscillators, filter, envelop
     assert s.at(catalog.WT_SOURCE + 3) == 3.0 && vital_near(s.at(catalog.WT_AMOUNT + 3), 0.2) && vital_near(s.at(catalog.WT_POSITION_A), 0.7)
     assert s.came.ends_with(", filter, 2 connections")
     for line in ["oscillator 2, the quietest of three", "effect: reverb", "macro control 1 to osc 1 level", "unison of oscillator 1 on its own", "way of an oscillator around the filter"] { assert s.left_out.contains(line) }
-    assert !s.left_out.any({ x => x.contains("chorus") })
+    assert !s.left_out.any({ x => x.contains("chorus") }) && s.left_out.any({ x => x.starts_with("table “Pair” of oscillator 1: our “") && x.ends_with("” comes closest") })
 }
 
 test "tables of sounds for Vital find the closest of ours" {
-    let sine: [f64; 16] = [0.0; 16]
-    sine[0] = 1.0
     for table in 0..catalog.wave_table_count() {
         if table == catalog.WT_RECORDING { continue }
         let t = vital.Table { measured: true }

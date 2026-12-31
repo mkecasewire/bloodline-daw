@@ -110,7 +110,8 @@ fn VitalVoice.oscillator(mut v: VitalVoice, theirs: u64, ours: u32) -> str {
     v.put(catalog.WT_POSITION_A + 4 * ours, place ?? position)
     v.put(catalog.WT_WARP_A + 4 * ours, 0.0)
     let label = catalog.WT_TABLES[table.to_u64()]
-    v.lost.push("table$name of oscillator $theirs: our “$label” comes closest")
+    let measured = theirs <= v.s.tables.len() && v.s.tables[theirs - 1].measured
+    v.lost.push("table$name of oscillator $theirs: our “$label” ${if measured { "comes closest" } else { "takes its place" }}")
     let cents = (std.f64.clamp(v.get("${osc}_transpose", 0.0), -96.0, 96.0) + std.f64.clamp(v.get("${osc}_tune", 0.0), -1.0, 1.0)) * 100.0
     let near = cents
     while near > 2400.0 { near -= 1200.0 }
@@ -325,7 +326,7 @@ priv fn sound_from_vital(name: str, move s: vital.Sound) -> VitalSound {
 }
 
 priv fn vital_sound(name: [u8], file: [u8]) -> VitalSound {
-    let title = if name.len() > 4096 { "Sound" } else { sound_name(std.text.from_utf8_slice(name) catch { std.Malformed => "" }) ?? "Sound" }
+    let title = if name.len() > 4096 { "Sound" } else { sound_name(std.text.from_utf8_slice(name) catch { std.Malformed => "Sound" }) ?? "Sound" }
     try { sound_from_vital(title, vital.read(file)?) } catch { vital.Refused { reason } => VitalSound { name: title, params: [], came: "", left_out: ["this sound: $reason"] } }
 }
 
