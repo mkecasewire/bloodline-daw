@@ -22,6 +22,8 @@ const instrument = (name) => ({ name: `instrument ${name}`, open: [notes, `Use i
 // The second page of an instrument whose sections do not all fit beside each other. A window with room for all shows them again.
 const morePages = (name) => ({ name: `instrument ${name}, more`, open: [...instrument(name).open, { maybe: 'More' }] })
 const panel = (name, ...open) => ({ name, open })
+// Waits for a control that comes with an answer of a worker.
+const shows = (name) => ({ run: `(async () => { for (let i = 0; i < 100 && ![...document.querySelectorAll('button')].some((e) => e.ariaLabel === '${name}'); i++) await new Promise((done) => setTimeout(done, 50)) })()` })
 const toggled = (name, ...open) => ({ name, open, after: [open.at(-1)] })
 
 // A box with eight knobs, which this computer lacks. `turnBox(n)` turns one of them.
@@ -63,6 +65,7 @@ const voices = `(() => {
 export const PANELS = [
   panel('arrangement'),
   panel('audio clip', audio, 'Show the selected clip below the tracks'),
+  { name: 'beat marks', open: [audio, 'Edit beat marks'], after: ['Edit beat marks'] },
   panel('note clip', notes, 'Show the selected clip below the tracks'),
   panel('ready chains', audio, 'Ready chains of effects…'),
   { name: 'ready chains question', open: [audio, 'Add effect: Delay', 'Ready chains of effects…', { click: 'Clear voice' }], after: [undo] },
@@ -93,6 +96,7 @@ export const PANELS = [
   toggled('drummer', 'Drummer…'),
   toggled('notepad', 'Notes'),
   toggled('lyrics', 'Lyrics'),
+  { name: 'sheet with words and chords', open: [...chord, { press: 'Escape' }, 'Lyrics: Sheet with words and chords…'], after: [undo, 'Show or hide the chord track'] },
   toggled('lyrics lane', 'Lyrics: Show or hide the lane'),
   toggled('lyrics large', 'Lyrics: Large view for singing'),
   { name: 'chords to play', open: [...chord, { press: 'Escape' }, 'Chords to play: guitar, ukulele and piano'], after: ['Chords to play: guitar, ukulele and piano', undo, 'Show or hide the chord track'] },
@@ -113,6 +117,7 @@ export const PANELS = [
   panel('tuner', 'Tuner'),
   panel('what is heavy', 'What is heavy?'),
   panel('microphone check', 'Check microphone'),
+  panel('room check', 'Check your room…'),
   panel('metronome', 'Metronome sound and level…'),
   panel('time changes', 'Tempo and time signature changes…'),
   panel('time signature', 'Time signature: another, or its accents…'),
@@ -123,11 +128,12 @@ export const PANELS = [
   panel('earlier versions', 'Earlier versions…'),
   panel('variants', 'Try a variant…'),
   panel('listening page', 'A page to listen…'),
-  panel('comparison with a version', 'Compare with an earlier version…', { click: 'Version name' }, { type: 'First mix' }, { click: 'Keep this version' }, { click: 'Compare' }),
+  panel('comparison with a version', 'Compare with an earlier version…', { click: 'Version name' }, { type: 'First mix' }, { click: 'Keep this version' }, { click: 'What changed' }),
   panel('export', 'Export song or tracks as WAV…'),
   panel('export as MP3', 'Export song or tracks as WAV…', { click: 'MP3' }),
   { name: 'export parts', open: ['Name this part', 'Export each part of the song…'], after: [undo] },
   panel('REAPER project', 'Save as REAPER project…'),
+  panel('AAF export', 'Save as AAF session…'),
   panel('pack of loops', 'Pack of loops to give away…'),
   panel('undo steps', 'Undo steps…'),
   panel('tidy up', 'Tidy up…'),
@@ -137,6 +143,7 @@ export const PANELS = [
   panel('change the key', 'Change the key of the song…'),
   { name: 'notes from', open: [notes, 'Add a layer', { press: 'Escape' }, 'Notes from…'], after: [undo] },
   panel('my sounds', 'My sounds…'),
+  panel('sounds of a DX7', { drop: fileURLToPath(new URL('../fuzz/sample.syx', import.meta.url)) }),
   panel('missing plugins', 'Missing plugins…'),
   panel('finish for release', 'Finish for release…'),
   panel('practice', 'Practise…'),
@@ -155,9 +162,11 @@ export const PANELS = [
   { name: 'own templates', open: ['Keep as a template…', { click: 'Keep' }, 'New from template…', { click: 'Change Demo song' }], after: [] },
   panel('new instrument', 'New instrument from recordings…'),
   { name: 'sampler with a recording', open: [{ name: 'Bass', about: 'Clip at' }, 'Play as instrument', { click: 'Find loop' }], after: [undo, undo] },
+  { name: 'instrument of its tones', open: [{ recordings: ['Hum.wav'] }, shows('Hum'), 'Make an instrument of its tones…', shows('Wavetable')], after: [undo] },
   panel('save as SFZ', notes, 'Use drum kit: Drum and bass', 'Save the instrument as SFZ…'),
   { name: 'zones', open: ['New instrument from recordings…', { recordings: ['Keys C2 soft.wav', 'Keys F#2 soft.wav', 'Keys C3 soft.wav', 'Keys C2 loud.wav', 'Keys F#2 loud.wav', 'Keys C3 loud.wav'] }, { click: 'Loop' }], after: [undo, undo] },
   ...['Audio', 'Appearance', 'Keyboard', 'Files', 'Plugins', 'Controllers', 'Sync'].map((page) => panel('preferences ' + page, 'Preferences: ' + page)),
+  panel('second output', 'Second output…'),
   panel('keys of another program', 'Preferences: Keyboard', { click: 'Start from the keys of…' }),
   { name: 'preferences Sync with devices', open: [{ run: midiPorts }, 'Preferences: Sync', { click: 'Turn on' }], after: ['Preferences: Sync', { click: 'Turn off' }, unplugged] },
   { name: 'preferences Sync with timecode', open: [{ run: midiPorts }, 'Ruler: Time', 'Preferences: Sync', { click: 'Turn on' }, { click: 'MIDI timecode' }, { click: '29.97 drop' }], after: ['Preferences: Sync', { click: 'MIDI clock' }, { click: 'Turn off' }, unplugged, 'Ruler: Bars'] },
@@ -207,6 +216,7 @@ export const PANELS = [
   panel('turn into drums', audio, 'Turn into drums…'),
   { name: 'support with a sound', open: [audio, 'Support with a sound…', { click: 'Punch Kick' }] },
   panel('drum pad', audio, 'Put on a drum pad…'),
+  panel('similar sounds', audio, 'Find sounds like the clip…'),
   panel('tempo and pitch', audio, 'Tempo and pitch…'),
   { name: 'curve of a fade', open: [audio, 'Longer fade in', 'Curve of the fade or crossfade at the start…'], after: [undo] },
   { name: 'sfz instrument', open: [notes, { drop: fileURLToPath(new URL('../fuzz/sample.sfz', import.meta.url)) }], after: [] },
@@ -233,6 +243,7 @@ export const PANELS = [
   { name: 'instrument Drum machine, all pads', open: [...instrument('Drum machine').open, { click: 'All pads' }] },
   { name: 'instrument Drum machine, menu of a pad', open: [...instrument('Drum machine').open, { click: 'Edit…' }] },
   { name: 'instrument Drum machine, copy a pad', open: [...instrument('Drum machine').open, { click: 'Edit…' }, { click: 'Copy to another pad…' }] },
+  { name: 'similar sounds, on a pad', open: [...instrument('Drum machine').open, { click: 'Edit…' }, { click: 'Find similar…' }] },
   ...['Strings', 'Organ', 'Voices', 'Winds and brass', 'Acoustic drums'].map((name) => morePages(name)),
   panel('drum kit', notes, 'Use drum kit: Drum and bass'),
   { name: 'instrument Bass line steps', open: [...instrument('Bass line').open, { click: 'Steps' }, { click: 'Another pattern' }], after: [undo, undo] },
@@ -279,6 +290,8 @@ export const PANELS = [
   ...['Equaliser', 'Equaliser 8', 'Compressor', 'Delay', 'Reverb', 'Room', 'Limiter', 'Saturator', 'Chorus', 'Flanger', 'Phaser', 'Bitcrusher', 'Gate', 'De-esser',
     'Stereo tool', 'Transient shaper', 'Glitch', 'Dynamic EQ', 'Amp', 'Multiband compressor', 'Duck to the beat', 'Vocoder', 'Filter', 'Resonators', 'Echo', 'Space', 'Pitch and harmony', 'Shifter', 'Tremolo and pan', 'Rotating speaker', 'Drum bus', 'Grain cloud', 'Distortion', 'Vowels', 'Glue', 'Live tuning', 'Noise remover', 'Doubler', 'Make room', 'Clipper', 'Volume shape', 'Steady level', 'Worn tape and vinyl', 'Step effect', 'Bass and air', 'Freeze and blur', 'Width', 'Harshness', 'Wooden body', 'Around the head', 'Channel strip', 'Split', 'Drawn echoes'].map((name) => effect(name)),
   { name: 'effect Split, four branches', open: [audio, 'Add effect: Split', { click: '+ Add', about: 'Add an effect to Above' }, { click: 'Delay' }, 'Add effect: Limiter', { click: 'Split', about: 'Effect' }, { click: 'Branches' }, { click: '4' }], after: [undo, undo, undo, undo] },
+  { name: 'effect Resonators, what plays it', open: [audio, 'Add effect: Resonators', 'Notes from: play this effect with a track or the chords…'], after: [undo] },
+  { name: 'effect Resonators, played by the chords', open: [audio, 'Add effect: Resonators', { click: 'Notes from' }, { click: 'Chords of the song' }], after: [undo, undo] },
   { name: 'effect Noise remover, taught', open: [audio, 'Add effect: Noise remover', { click: 'On', about: 'Follow' }], after: [undo, undo] },
   // Last, as it leaves the list of sounds open in a narrow window.
   { name: 'phrases', open: ['Phrases: chords, bass lines, melodies and drums', { click: 'Slow tide' }], after: ['Project audio'] },
@@ -290,8 +303,11 @@ export const LEFT_OUT = {
   'Even out the track…': 'the panel of "Even out…"',
   'Search songs and take tracks or clips…': 'the panel of "Songs…"',
   'Kit from a folder…': 'the file dialog of the browser',
+  'What changed in a song file…': 'the file dialog of the browser, and then the panel of the comparison with a version',
   'Pitch of the kick…': 'the panel of "Tune the drums to the song…"',
   'Support the track with a sound…': 'the panel of "Support with a sound…"',
+  'Find sounds like the pad…': 'the panel "similar sounds, on a pad"',
+  'Find sounds like the chosen one…': 'the panel of "Find sounds like the clip…"',
   'Send tracks as a file…': 'saves a file at once',
   'Import a folder…': 'the file dialog of the browser',
   'Import from Ableton…': 'the file dialog of the browser',
@@ -342,6 +358,7 @@ export const ACCEPTED = [
   [/^practice: Cut off: "1:10"$/, 'the times above the tracks end at the edge of a small window'],
   [/^preferences Sync with timecode: Cut off: "01:00:\d\d;\d\d"$/, 'the last time above the tracks ends at the edge of a small window'],
   [/Cut off: "(Drums|Bass|Chords|Lead|Melody|Loop 8 bars)"$/, 'names in the song end where their clip or part does'],
+  [/^instrument of its tones: Cut off: "Hum"$/, 'the name of a short clip ends where the clip does'],
   [/^sound like this one: Cut off: "Drums, matched"$/, 'the name of the new track ends where its header does'],
   [/^notes from: Cut off: "(Instrument \d|Melody layers)"$/, 'the names of tracks in a group end where their header does'],
   [/^phrases: Controls overlap: "Slow tide" .* and "Give this sound a star"/, 'the star of a chosen sound lies on its row'],

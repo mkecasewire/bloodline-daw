@@ -3,7 +3,7 @@ import { AUDIO_NAME, gather, decodeAll } from './gather.js'
 import { indexOf } from './live-sets.js'
 
 /** Connects the folder picker and drop target to the page's import queue. */
-export function connectFolders({ picker, enqueue, show, status, decode, loading, openOurFile, openLiveSet, openPresets, openVital, openTracker, openVideo, importMidi, importScore, importGuitarPro, importLyrics, importFile, offerSong = () => {} }) {
+export function connectFolders({ picker, enqueue, show, status, decode, loading, openOurFile, openLiveSet, openPresets, openFmBanks, openVital, openTracker, openVideo, importMidi, importScore, importGuitarPro, importLyrics, importFile, offerSong = () => {} }) {
   const progress = (text) => status('\x1f' + text)
   const pending = new Set()
   picker.addEventListener('change', () => {
@@ -71,6 +71,12 @@ export function connectFolders({ picker, enqueue, show, status, decode, loading,
           progress('')
           return await openPresets(presets, point, signal)
         }
+        // Banks of a DX7 have a list of their own. A folder can hold hundreds.
+        const banks = point ? files.filter((f) => f.kind === 'sysex') : []
+        if (banks.length && !files.some((f) => others.includes(f.kind))) {
+          progress('')
+          return await openFmBanks(banks.map((f) => f.file), point)
+        }
         const vital = point ? files.filter((f) => f.kind === 'vital') : []
         if (vital.length && !files.some((f) => others.includes(f.kind))) return await openVital(vital, point, signal)
         // One the browser cannot show still has its sound.
@@ -89,7 +95,7 @@ export function connectFolders({ picker, enqueue, show, status, decode, loading,
           else if (!folder && kind === 'score') scores.push(item)
           else if (!folder && kind === 'lyrics') lyrics.push(item)
           else {
-            const reason = /\.rpp$/i.test(path) ? 'a REAPER project' : { live: 'a Live set', clip: 'a Live clip. Drop it alone', audacity: 'an Audacity project', ardour: 'an Ardour session', aaf: 'an AAF session', lmms: 'an LMMS project', hydrogen: 'a Hydrogen song or kit', project: 'a project', midi: 'a MIDI file', score: 'sheet music', preset: 'a Live preset', vital: 'a sound made for Vital', guitarpro: 'a Guitar Pro file', tracker: 'a tracker module', lyrics: 'a lyrics file' }[kind] || 'not audio or video'
+            const reason = /\.rpp$/i.test(path) ? 'a REAPER project' : { live: 'a Live set', clip: 'a Live clip. Drop it alone', audacity: 'an Audacity project', ardour: 'an Ardour session', aaf: 'an AAF session', lmms: 'an LMMS project', hydrogen: 'a Hydrogen song or kit', project: 'a project', midi: 'a MIDI file', score: 'sheet music', preset: 'a Live preset', vital: 'a sound made for Vital', guitarpro: 'a Guitar Pro file', sysex: 'sounds of a DX7', tracker: 'a tracker module', lyrics: 'a lyrics file' }[kind] || 'not audio or video'
             messages.push(`${path} was skipped: ${reason}.`)
           }
         }
