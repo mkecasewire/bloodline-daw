@@ -3182,7 +3182,10 @@ test "the mixer lists the effects of a track and opens them in the panel under t
     hit(mut r, "Add an effect to Main", 0.5, 0.5)
     assert r.m.menu is .AddEffect
     hit(mut r, "Limiter", 0.5, 0.5)
-    assert r.m.song.project().main_effects.len() == 1 && r.controls("Limiter of Main").len() == 1
+    // The strips have room for the lists again once the panel of the limiter is closed.
+    assert r.m.song.project().main_effects.len() == 1 && r.m.dock.is_some()
+    r.key(0, 27.0)
+    assert r.m.dock.is_none() && r.controls("Limiter of Main").len() == 1
 }
 test "ripple commands appear for a range and edit even the unselected track in one step" {
     for (label, want) in [
