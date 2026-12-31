@@ -1490,6 +1490,9 @@ priv fn Engine.stand_in(mut e: Engine, slot: u64, now: Stand, was: Stand, coming
     let stands = now.first < now.limit
     let stood = if e.swap_left > 0 { was.first < was.limit } else { stands }
     if !stands && !stood { return }
+    // A saved bus mix can contain the marked group. Keep the live buffers from its first marked frame,
+    // even if the normal fade to live sound is still waiting for a delayed bus.
+    if !e.current.grouped.is_empty() { return }
     std.slice.fill(mut e.mix_l[0..n], 0.0)
     std.slice.fill(mut e.mix_r[0..n], 0.0)
     if e.playing {
