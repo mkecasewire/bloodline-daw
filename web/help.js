@@ -75,13 +75,14 @@ export function markNews(article, scroll, news) {
   }
   const see = () => news.see([...new Set(items.map(titleOf))])
   // The marks stay until the page is opened again, so that nothing moves under the reader.
+  // Of the short list one may only have wanted a look: it counts once it was scrolled to its end.
   function atEnd() {
+    if (article.classList.contains('only-unseen') && scroll.scrollTop <= 0) return
     if (!article.hidden && !bar.hidden && scroll.clientHeight && scroll.scrollTop + scroll.clientHeight >= scroll.scrollHeight - 4) see()
   }
   only.addEventListener('click', () => {
     showOnly(!article.classList.contains('only-unseen'))
     scroll.scrollTop = 0
-    atEnd()
   })
   all.addEventListener('click', () => {
     see()

@@ -74,11 +74,20 @@ priv fn tidy_details(d: SongDetails) -> SongDetails {
 // For a saved file, which must hold them just as they are kept.
 priv fn valid_details(d: SongDetails) -> bool { d.number <= MAX_SONG_NUMBER && (d.year.is_empty() || is_year(d.year)) && tidy_details(d) == d }
 
-/// Replaces the details, in one undo step. Empty ones take them away. False for an ISRC, a year or a number of a wrong form.
-pub fn Session.set_song_details(mut s: Session, d: SongDetails) -> bool {
+// Marks the undo step of the details. No pass of automation has this number.
+priv const DETAILS_STEP: u64 = 0xffff_ffff_ffff_ffff
+
+/// Replaces the details, in one undo step, which `joins` the one before if that was also made here. Empty ones take them away. False for an ISRC, a year or a number of a wrong form.
+pub fn Session.set_song_details(mut s: Session, d: SongDetails, joins: bool = false) -> bool {
     let next = tidy_details(d)
     if !valid_details(next) || (next.isrc.is_empty() && !d.isrc.trim().is_empty()) { return false }
     let before = s.p.clone()
     s.p.details = if next == (SongDetails {}) { .None } else { .Some(next) }
-    finish(mut s, move before)
+    let together = joins && s.wrote == DETAILS_STEP && !s.undos.is_empty()
+    s.wrote = DETAILS_STEP
+    let done = finish(mut s, move before)
+    let recorded = s.wrote == 0
+    s.wrote = if together || recorded { DETAILS_STEP } else { 0 }
+    if together && recorded { merge_last_undo(mut s) }
+    done
 }

@@ -866,6 +866,7 @@ priv fn command(mut m: Model, move msg: Msg) {
             m.menu = .Preferences { page: .Plugins }
             if code_number(m.prefs.code.value) is .Some(code) { m.ask(ENTER_CODE, code) } else { m.prefs.refused = "The code has six digits." }
         }
+        .PluginList => { m.menu = .Preferences { page: .Plugins }; m.ask(SCAN_PLUGINS, 1.0) }
         .ScanPlugins => {
             m.menu = .Preferences { page: .Plugins }
             m.ask(SCAN_PLUGINS, 0.0)
