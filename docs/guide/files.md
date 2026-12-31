@@ -118,7 +118,7 @@ Search for "thunder" to find a swell and its matching impact. Place the end of t
 and the start of the impact on the same beat.
 
 **Sung notes** has forty single voices without words: held "ah", "oh", "ey" and "ooh" in low and high voices, breathy ones, short
-stabs, falls and slides. Put one on a sampler to play it on the keys; most are sung on a C. **Sung phrases** has twenty of one or two
+stabs, falls and slides. Put one on a sampler to play it on the keys; the held ones are sung on C. **Sung phrases** has twenty of one or two
 bars that follow the tempo and the key like the other loops. They come in five sets, each with a hook, chops, a short answer and
 voices behind: **Lantern** (house), **Paperback** (lo-fi), **Neon** (garage), **Coral** (pop) and **Halo** (slow). Try "chopped",
 "pitched", "breathy" or "room" in the search.
