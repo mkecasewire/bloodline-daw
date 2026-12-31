@@ -232,14 +232,29 @@ test('long recordings stream in pieces within budget and never evict the current
   assert.deepEqual([...resident].sort((a, b) => a - b), [5, 6])
   assert.equal(events[0][0], 'beginPaged')
 
-  // Jump playhead to piece 12 (24 s); piece 5/6 are no longer playing and must give way to 12 and 13.
+  // Move through three more pieces without sending another plan.
+  for (now of [12, 14, 16]) {
+    uploads.advance()
+    await settled()
+    assert.deepEqual([...resident].sort((a, b) => a - b), [now / 2, now / 2 + 1])
+  }
+  // A report inside this same piece must not evict lookahead to re-read the loop or clip start.
+  const reads = events.length
+  now = 17
+  uploads.advance()
+  await settled()
+  assert.equal(events.length, reads)
   now = 24
-  uploads.want(new Map([[1, [{ start: 0, offset: 0, dur: totalFrames / rate, speed: 1 }]]]), assert.fail)
+  uploads.advance(true)
   await settled()
   await settled()
   assert.ok(resident.has(12), 'playing piece must be resident')
   assert.ok(resident.size <= 2)
   assert.ok(events.some((e) => e[0] === 'dropPiece'), 'eviction should drop stale pieces')
+
+  // The same recording is now used by a launcher or device.
+  await uploads.want(new Map([[1, null]]), assert.fail)
+  assert.equal(fullLoads, 1)
 
   // Short recording still uses the contiguous load() path.
   const shortLoads = []

@@ -118,6 +118,7 @@ export function createUploads({
   let ordered = NaN
   let running = false
 
+  const timeline = clips => clips?.length && clips.every(clip => clip.speed > 0)
   const current = (entry) => entries.get(entry.id) === entry
   const left = (entry) => !!entry.sample && entry.next < entry.sample.channels[0].length
   const bytes = ({ channels }) => channels.length * channels[0].length * 4
@@ -126,10 +127,11 @@ export function createUploads({
   const pieceLength = (entry, piece) => Math.max(0, Math.min(entry.pieceFrames, entry.frames - piece * entry.pieceFrames))
   const pieceBytes = (entry, piece) => entry.channels * pieceLength(entry, piece) * 4
 
-  function residentBytes() {
+  function residentBytes(except) {
     let total = 0
     for (const entry of entries.values()) {
       if (!entry.paged) continue
+      if (entry !== except && entry.uploadingPiece != null) total += pieceBytes(entry, entry.uploadingPiece)
       for (const piece of entry.resident) total += pieceBytes(entry, piece)
     }
     return total
@@ -147,45 +149,50 @@ export function createUploads({
     return active
   }
 
-  async function evictFor(neededBytes) {
-    if (residentBytes() + neededBytes <= maxResidentBytes) return
+  async function evictFor(candidate, piece, priority) {
+    const neededBytes = pieceBytes(candidate, piece)
+    if (residentBytes(candidate) + neededBytes <= maxResidentBytes) return true
     const now = playhead()
     const currentLoop = loop()
-    while (residentBytes() + neededBytes > maxResidentBytes) {
+    while (residentBytes(candidate) + neededBytes > maxResidentBytes) {
       let victim = null
       let worstRank = -1
       for (const entry of entries.values()) {
         if (!entry.paged || !entry.resident.size) continue
         const order = neededPieces(entry.clips, entry.pieceFrames, entry.rate, entry.frames, now, currentLoop)
         const rank = new Map(order.map((p, i) => [p, i]))
-        const active = playingPieces(entry, now)
+        const active = entry.idle === undefined ? playingPieces(entry, now) : new Set()
         for (const piece of entry.resident) {
           if (active.has(piece) || entry.uploadingPiece === piece) continue
-          const score = rank.has(piece) ? rank.get(piece) : Infinity
+          const score = entry.idle === undefined && rank.has(piece) ? rank.get(piece) : Infinity
           if (score > worstRank || (score === worstRank && victim && entry.lastUsed < victim.entry.lastUsed)) {
             worstRank = score
             victim = { entry, piece }
           }
         }
       }
-      if (!victim) break
+      // A periodic update must not evict lookahead just to re-fetch a lower ranked clip start.
+      if (!victim || worstRank <= priority) return false
       victim.entry.resident.delete(victim.piece)
       await request({ type: 'dropPiece', id: victim.entry.id, piece: victim.piece })
     }
+    return true
   }
 
-  async function uploadPiece(entry, piece) {
+  async function uploadPiece(entry, piece, priority) {
     entry.uploadingPiece = piece
     try {
       await entry.begun
       if (!current(entry)) return false
-      await evictFor(pieceBytes(entry, piece))
+      if (!await evictFor(entry, piece, priority)) return false
       if (!current(entry)) return false
       const from = piece * entry.pieceFrames
       const count = pieceLength(entry, piece)
       const data = await readRange(entry.id, from, count)
       if (!current(entry)) return false
-      if (!data) throw Error('it is missing from storage, so its clips are silent')
+      if (!data || data.channels.length !== entry.channels || data.channels.some(ch => ch.length !== count)) {
+        throw Error('a piece is missing from storage, so its clips are silent')
+      }
       for (let at = 0; at < count; at += CHUNK) {
         const parts = data.channels.map((ch) => ch.slice(at, at + CHUNK))
         const { ok } = await request({ type: 'writePiece', id: entry.id, piece, at, parts }, parts.map((d) => d.buffer))
@@ -205,32 +212,27 @@ export function createUploads({
   }
 
   async function pumpPaged(entry) {
-    if (!entry.paged || entry.pumping || !current(entry)) return
+    if (!entry.paged || entry.pumping || entry.failed || !current(entry)) return
     entry.pumping = true
     try {
       for (;;) {
-        if (!current(entry)) return
+        if (!current(entry) || entry.idle !== undefined) return
         const order = neededPieces(entry.clips, entry.pieceFrames, entry.rate, entry.frames, playhead(), loop())
         const nextPiece = order.find((p) => !entry.resident.has(p))
         if (nextPiece === undefined) {
           if (waiting.has(entry)) settle(entry)
           return
         }
-        const ok = await uploadPiece(entry, nextPiece)
+        const ok = await uploadPiece(entry, nextPiece, order.indexOf(nextPiece))
         if (!ok) return
         if (waiting.has(entry)) settle(entry)
-        // Only pre-fill further pieces that fit or replace a lower-priority resident piece.
-        const upcoming = order.find((p) => !entry.resident.has(p))
-        if (upcoming === undefined) return
-        if (residentBytes() + pieceBytes(entry, upcoming) > maxResidentBytes) {
-          const rank = new Map(order.map((p, i) => [p, i]))
-          const upcomingRank = rank.get(upcoming)
-          const hasLower = [...entry.resident].some((p) => (rank.has(p) ? rank.get(p) : Infinity) > upcomingRank)
-          if (!hasLower) return
-        }
+        // Read the latest position again: the transport may have moved while the piece was in flight.
       }
     } catch (error) {
-      if (current(entry) && waiting.has(entry)) settle(entry, error)
+      if (!current(entry)) return
+      entry.failed = true
+      if (waiting.has(entry)) settle(entry, error)
+      else entry.report(error, entry.id)
     } finally {
       entry.pumping = false
     }
@@ -285,10 +287,10 @@ export function createUploads({
       if (!entry || (held >= MOST_WAITING && !release(entry.due))) return
       entry.reading = true
       reading++
-      const loadEntry = info && readRange
+      const loadEntry = info && readRange && timeline(entry.clips)
         ? info(entry.id).then((meta) => {
           if (!current(entry)) return
-          if (meta && meta.frames > LONG_SECONDS * meta.rate) {
+          if (meta && timeline(entry.clips) && meta.frames > LONG_SECONDS * meta.rate) {
             entry.paged = true
             entry.rate = meta.rate
             entry.channels = meta.channels
@@ -380,6 +382,11 @@ export function createUploads({
   }
 
   return {
+    /** Refill the playhead window even after all initial uploads settled. A seek can cross a boundary within STEP. */
+    advance(force = false) {
+      if (force) ordered = NaN
+      order()
+    },
     has: (id) => entries.has(id),
     ids: () => [...entries.keys()],
     /** Those that the audio thread does not have in full yet. */
@@ -393,7 +400,13 @@ export function createUploads({
       const soon = []
       for (const [id, entry] of entries) if (entry.wanted && !samples.has(id)) entry.idle ??= clock()
       for (const [id, clips] of samples) {
-        const entry = entries.get(id)
+        let entry = entries.get(id)
+        if (entry?.paged && (!timeline(clips) || entry.failed)) {
+          // A later plan may use this recording in the launcher. A contiguous begin replaces its sparse channels.
+          entries.delete(id)
+          settle(entry)
+          entry = undefined
+        }
         if (entry) {
           entry.clips = clips
           entry.wanted = true
@@ -401,6 +414,7 @@ export function createUploads({
         } else {
           add(id, clips).catch((error) => failed(error, id))
           entries.get(id).wanted = true
+          entries.get(id).report = failed
         }
         if (!clips) soon.push(entries.get(id).done.catch(() => {}))
       }
