@@ -326,7 +326,7 @@ priv fn step_button(mut v: ui.View<Msg>, m: Model, steps: [BassStep], i: u64, ro
     let s = steps[i]
     let label = "${BASS_ROWS[row]} of step ${i + 1}"
     if row < 2 {
-        let text = if !s.on { "–" } else if row == 0 { PITCH_NAMES[(s.pitch % 12).to_u64()].clone() } else { "${s.pitch / 12 - 1}" }
+        let text = if !s.on { "–" } else if row == 0 { m.tone(s.pitch) } else { "${s.pitch / 12 + m.prefs.notes.middle - 5}" }
         let (x, y) = (FILES_W + 12.0 + STEP_LABEL_W + i.to_f64() * w, m.dock_top() + 1.0 + TABS_H + TITLE_H + STEP_HEAD_H + row.to_f64() * h + 24.0)
         value_button(mut v, "value", label, text, .Field, w - 4.0, 23.0, ui.Font.aligned(11.0, 0, .Center), Msg.Open { menu: .BassStep { step: i, octave: row == 1, x, y } })
         return
@@ -355,7 +355,7 @@ pub fn bass_step_menu(mut v: ui.View<Msg>, m: Model, step: u64, octave: bool, x:
         for i in 0..count { v.col_ix(i, ui.Box {}) { mut v =>
             let n = i.to_i32()
             if octave { item(mut v, "octave", "$n", 60.0, steps[step].on && now / 12 - 1 == n, Msg.Bass { msg: .Octave { step, octave: n } }) }
-            else { item(mut v, "tone", PITCH_NAMES[i], 60.0, steps[step].on && now % 12 == n, Msg.Bass { msg: .Tone { step, tone: n } }) }
+            else { item(mut v, "tone", m.tone(i.to_i32()), 60.0, steps[step].on && now % 12 == n, Msg.Bass { msg: .Tone { step, tone: n } }) }
         } }
     }
 }

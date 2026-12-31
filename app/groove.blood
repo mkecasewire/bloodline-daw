@@ -284,7 +284,7 @@ priv fn Model.groove_pads(m: Model) -> Vec<(i32, str)> {
         for x in xs {
             if !x.on || x.fixed || out.any({ p => p.0 == x.was.pitch }) { continue }
             let pad = x.was.pitch - catalog.DRUM_FIRST.to_i32()
-            out.push((x.was.pitch, if pad >= 0 && pad.to_u64() < names.len() { names[pad.to_u64()].clone() } else { pitch_text(x.was.pitch) }))
+            out.push((x.was.pitch, if pad >= 0 && pad.to_u64() < names.len() { names[pad.to_u64()].clone() } else { m.pitch_text(x.was.pitch) }))
         }
     }
     out.sort_by { a, b => a.0.cmp(b.0) }
