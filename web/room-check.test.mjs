@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { LEVELS, POINTS, averageCurve, chooseBands, evened, heardWell, measureTone, openRoomCheck, playTone, risingTone, roomWords } from './room-check.js'
+import { createRooms } from './rooms.js'
 import { createEvener, roomBands, roomState, safeBands } from './room.js'
 import { filterOf, levelAt } from './speakers.js'
 
@@ -146,7 +147,7 @@ test('the microphone is not asked for if the panel is closed while the sound wak
   let wake
   const context = Object.assign(new EventTarget(), { state: 'suspended', sampleRate: rate, audioWorklet: { async addModule() {} }, resume: () => new Promise((resolve) => (wake = resolve)) })
   const measure = async (closes) => {
-    openRoomCheck({ context, onChange() {} })
+    openRoomCheck({ context, rooms: createRooms({ settings: { get() {} }, onChange() {}, say() {} }) })
     const done = panel.querySelector('footer').children[0].onclick()
     if (closes) panel.querySelector('header button').onclick()
     wake()

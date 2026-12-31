@@ -37,6 +37,11 @@ priv struct Filter {
     lfo_shape: u32 = 0
     lfo_sync: bool = false
     div_beats: f64 = 1.0
+    /// The LFO as it was last, for both sides. A new shape or time starts from there: what lies between the two goes away gradually.
+    lfo_was: [f64; 2]
+    lfo_jumped: bool = false
+    lfo_apart: [f64; 2]
+    lfo_turn: Glide
     /// Smoothed continuous parameters.
     cutoff: Glide
     /// The setting, and by how much the note that plays the filter moves it.
@@ -78,6 +83,9 @@ priv fn new_filter(rate: f64) -> Filter {
         turn: Glide { now: 1.0, target: 1.0 }
         was: [0.0; 3]
         steep: Glide {}
+        lfo_was: [0.0; 2]
+        lfo_apart: [0.0; 2]
+        lfo_turn: Glide {}
         cutoff: Glide { now: 1000.0, target: 1000.0, step: 1.0, left: 0 }
         resonance: Glide {}
         morph: Glide {}
@@ -123,13 +131,22 @@ priv fn filter_set(mut u: Filter, index: u64, value: f64, snap: bool) {
         catalog.FLT_MORPH => glide_to(mut u.morph, value / 100.0, n)
         catalog.FLT_DRIVE => glide_to(mut u.drive, value / 100.0, n)
         catalog.FLT_LFO_AMOUNT => glide_to(mut u.lfo_amount, value, n)
-        catalog.FLT_LFO_SHAPE => { u.lfo_shape = value.to_u32() }
-        catalog.FLT_LFO_SYNC => { u.lfo_sync = value >= 0.5 }
+        catalog.FLT_LFO_SHAPE => {
+            u.lfo_jumped = !snap && (u.lfo_jumped || u.lfo_shape != value.to_u32())
+            u.lfo_shape = value.to_u32()
+        }
+        catalog.FLT_LFO_SYNC => {
+            u.lfo_jumped = !snap && (u.lfo_jumped || u.lfo_sync != (value >= 0.5))
+            u.lfo_sync = value >= 0.5
+        }
         catalog.FLT_MIX => glide_to(mut u.mix, value / 100.0, n)
         catalog.FLT_LFO_RATE => exp_glide_to(mut u.lfo_rate, value, n)
         catalog.FLT_LFO_DIV => {
             let idx = value.to_u64()
-            if idx < catalog.FLT_DIV_BEATS.len() { u.div_beats = catalog.FLT_DIV_BEATS[idx] }
+            if idx < catalog.FLT_DIV_BEATS.len() {
+                u.lfo_jumped = !snap && (u.lfo_jumped || (u.lfo_sync && u.div_beats != catalog.FLT_DIV_BEATS[idx]))
+                u.div_beats = catalog.FLT_DIV_BEATS[idx]
+            }
         }
         catalog.FLT_STEREO => glide_to(mut u.stereo, value / 360.0, n)
         catalog.FLT_ENV_AMOUNT => glide_to(mut u.env_amount, value, n)
@@ -165,6 +182,8 @@ priv fn filter_place(u: Filter) -> (f64, f64) {
 
 @budget(max_heap_allocs: 0)
 priv fn filter_reset(mut u: Filter) {
+    u.lfo_jumped = false
+    glide_to(mut u.lfo_turn, 0.0, 0)
     glide_to(mut u.turn, 1.0, 0)
     glide_to(mut u.steep, u.steep.target, 0)
     exp_glide_to(mut u.cutoff, u.cutoff.target, 0)
@@ -394,6 +413,8 @@ priv fn filter_process(mut u: Filter, mut left: [f32], mut right: [f32], beat: f
         && u.mix.left == 0
         && u.turn.left == 0
         && u.steep.left == 0
+        && u.lfo_turn.left == 0
+        && !u.lfo_jumped
 
     if all_steady {
         let base_fc = u.cutoff.now
@@ -456,6 +477,7 @@ priv fn filter_process(mut u: Filter, mut left: [f32], mut right: [f32], beat: f
             } else {
                 lfo_l
             }
+            u.lfo_was = [lfo_l, lfo_r]
 
             let mod_l = lfo_amt * lfo_l + env_mod
             let mod_r = lfo_amt * lfo_r + env_mod
@@ -546,6 +568,18 @@ priv fn filter_process(mut u: Filter, mut left: [f32], mut right: [f32], beat: f
         } else {
             lfo_l
         }
+        if u.lfo_jumped {
+            u.lfo_jumped = false
+            u.lfo_apart = [u.lfo_was[0] - lfo_l, u.lfo_was[1] - lfo_r]
+            u.lfo_turn = Glide { now: 1.0, target: 1.0 }
+            glide_to(mut u.lfo_turn, 0.0, frames_in(GLIDE_S, sr))
+        }
+        let apart = glide_next(mut u.lfo_turn)
+        if apart > 0.0 {
+            lfo_l += u.lfo_apart[0] * apart
+            lfo_r += u.lfo_apart[1] * apart
+        }
+        u.lfo_was = [lfo_l, lfo_r]
 
         let mod_l = lfo_amt * lfo_l + env_mod
         let mod_r = lfo_amt * lfo_r + env_mod

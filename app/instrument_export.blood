@@ -72,6 +72,7 @@ priv fn drum_parts(m: Model, x: session.Device) -> SfzParts {
     let names = m.pad_names(x)
     let without: Vec<str> = []
     let rings = false
+    let blends = false
     for pad in 0..catalog.DRUM_PADS {
         let used = layers_used(x, pad)
         let level = pad_setting(x, pad, DRUM_PAD_LEVEL)
@@ -86,7 +87,7 @@ priv fn drum_parts(m: Model, x: session.Device) -> SfzParts {
             let recording = out.samples.find_index({ k => k == id }) ?? out.samples.len()
             if recording == out.samples.len() { out.samples.push(id) }
             let end = pad_setting(x, pad, DRUM_PAD_START) + pad_setting(x, pad, DRUM_PAD_LENGTH)
-            let (soft, loud) = if turns || used == 1 { (0u32, 127u32) } else { velocity_range(used, layer) }
+            let (soft, loud) = if turns || used == 1 { (0u32, 127u32) } else { velocity_range(x, pad, layer) }
             // A pad turns one side down for its pan. An instrument moves a recording with one channel between the sides instead.
             let pan = pad_setting(x, pad, DRUM_PAD_PAN)
             let (left, right) = (std.f64.min(1.0, 1.0 - pan), std.f64.min(1.0, 1.0 + pan))
@@ -106,10 +107,11 @@ priv fn drum_parts(m: Model, x: session.Device) -> SfzParts {
                 start: pad_setting(x, pad, DRUM_PAD_START) * s.seconds(), end: if end < 1.0 { end * s.seconds() } else { 0.0 }
             })
         } }
-        if out.zones.len() > before { if group > 0 && !cuts { rings = true } }
+        if out.zones.len() > before { if group > 0 && !cuts { rings = true }; if used > 1 && !turns && session.pad_blends(x, pad) { blends = true } }
         else if names[pad.to_u64()] != "Empty" { without.push(names[pad.to_u64()].clone()) }
     }
     if !without.is_empty() { out.lost.push("the pads without a recording (${std.text.join(without, ", ")})") }
+    if blends { out.lost.push("the soft blend between the layers of pads") }
     if rings { out.lost.push("pads of a choke group that ring on when they are hit again") }
     out
 }

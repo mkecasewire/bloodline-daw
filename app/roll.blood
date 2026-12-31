@@ -41,7 +41,7 @@ pub enum RollPart { Grid, Velocity }
 
 /// What the pointer is over or took hold of. Notes go by their place in the list.
 @derive(Copy, Eq)
-pub enum RollGrab { None, Empty, Note { ix: u64 }, End { ix: u64 }, Velocity { ix: u64 }, Ramp, Line { ix: u64 }, Shape { tool: ShapeTool } }
+pub enum RollGrab { None, Empty, Note { ix: u64 }, End { ix: u64 }, Velocity { ix: u64 }, Ramp, Line { ix: u64 }, Shape { tool: ShapeTool }, ZoomButton }
 
 @derive(Copy, Eq)
 pub enum RollMenu { None, Grid, Scale, Parts, Change, Lane, More }
@@ -965,7 +965,7 @@ priv fn follow(mut r: Roll, d: RollDrag, t: Touch) -> bool {
             r.follow_rest(r.taken_along(d), false) { c, _, them => [c.levelled(x, c.level(x) + up) for x in them] }
         }
         .Shape { tool } => r.shape(tool, d, t)
-        .Ramp | .Line { .. } | .None => true
+        .Ramp | .Line { .. } | .None | .ZoomButton => true
     }
 }
 
