@@ -465,6 +465,7 @@ export const LEFT_OUT = {
   'Launcher: Turn the cell upside down…': 'the panel of "Turn upside down…"',
   'Launcher: Row: next and tempo…': 'a menu',
   'Launcher: Make a song from the row…': 'the panel of "Make a song from this…"',
+  'Plugin list…': 'needs the companion app',
   'Key of the built-in loops…': 'a menu',
   'Add effect: Plugin…': 'needs the companion app',
   'Plugin outputs…': 'needs the companion app and a plugin that runs',
