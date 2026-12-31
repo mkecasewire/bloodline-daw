@@ -224,6 +224,14 @@ function ableton(modules, seeds) {
       app.call('app_live_summary', bytes.slice(), new Uint8Array(0), summary)
       const news = { rows: [{ at: 0, row: { name: 'Set', folder: 'D:/Sets', read: true, ...JSON.parse(new TextDecoder().decode(summary)) } }], waiting: 0, looking: false, stopped: false }
       check(app.call('app_live_sets', app.handle, text.encode(JSON.stringify(news))), 'app_live_sets: refuses what app_live_summary said')
+      // Like the page. app_live_open does the same at once.
+      const inSteps = () => {
+        app.call('app_live_begin', app.handle, text.encode('Set'), bytes.length)
+        app.call('app_live_add', app.handle, bytes.slice())
+        let share = 0
+        while (share >= 0 && share < 1) share = app.call('app_live_read', app.handle)
+        return share === 1
+      }
       // Half of them go into the open song, onto its lanes or below them.
       const at = [[], [600, 200], [], [-1, -1]][bytes.length % 4]
       if (at.length) {
@@ -231,8 +239,8 @@ function ableton(modules, seeds) {
           check(same(), 'app_live_clip: a refused clip changed the project')
           return false
         }
-      } else if (!app.call('app_live_open', app.handle, text.encode('Set'), bytes.slice())) {
-        check(same(), 'app_live_open: a refused set changed the project')
+      } else if (!inSteps()) {
+        check(same(), 'app_live_read: a refused set changed the project')
         app.call('app_live_sound', text.encode('Sound'), bytes.slice(), new Uint8Array(4096))
         if (!app.call('app_live_preset', app.handle, text.encode('Sound'), bytes.slice(), -1, -1)) {
           check(same(), 'app_live_preset: a refused preset changed the project')
@@ -609,6 +617,10 @@ const CALLS = {
     app_live_preset: ['h', 'text', 'xml', 'time', 'time'],
     app_live_sound: ['text', 'xml', 'out8'],
     app_live_open: ['h', 'text', 'xml'],
+    app_live_begin: ['h', 'text', 'id'],
+    app_live_add: ['h', 'xml'],
+    app_live_read: ['h'],
+    app_live_drop: ['h'],
     app_live_needs: ['h', 'out8'],
     app_live_report: ['h', 'out8'],
     app_import_text: ['h', 'out8'],

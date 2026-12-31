@@ -276,6 +276,41 @@ pub fn app_live_open(handle: u64, name: [u8], xml: [u8]) -> bool {
     s.model.open_live(text, xml)
 }
 
+/// Begins to read a Live set whose unpacked XML has about `size` bytes, a little at a time.
+@export("app_live_begin")
+pub fn app_live_begin(handle: u64, name: [u8], size: u32) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let text = try { std.text.from_utf8_slice(name)? } catch { std.Malformed => return false }
+    s.model.begin_live(text, size.to_u64())
+    true
+}
+
+/// Takes the next bytes of the XML; false if there are too many, after a notice that says so.
+@export("app_live_add")
+pub fn app_live_add(handle: u64, bytes: [u8]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.add_live(bytes)
+}
+
+/// Reads for a millisecond or so. Returns the share that is done: at 1 the set is open like after `app_live_open`, and
+/// below 0 it is refused, after a notice that says what is wrong.
+@export("app_live_read")
+pub fn app_live_read(handle: u64) -> f64 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return -1.0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.read_live() ?? -1.0
+}
+
+/// Forgets the Live set that is being read.
+@export("app_live_drop")
+pub fn app_live_drop(handle: u64) {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.drop_live()
+}
+
 /// Writes the files and sources of the open Live set as JSON if `out` is long enough; returns the bytes it needs.
 @export("app_live_needs")
 pub fn app_live_needs(handle: u64, mut out: [u8]) -> u32 {

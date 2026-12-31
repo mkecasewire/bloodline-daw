@@ -91,6 +91,7 @@ import { holdsInstrument, loadSampled, openZip, readInstrument } from './sampled
 import { pluginNames as pickerNames, pluginTags } from './plugin-tags.js'
 import { createPhrase } from './phrase.js'
 import { readScore } from './score.js'
+import { readSet } from './set-reader.js'
 import { openSettings } from './settings.js'
 import { askToKeep, nearlyFull, total } from './song-space.js'
 import { openTrackViews } from './track-views.js'
@@ -376,7 +377,7 @@ async function loadGuide() {
 }
 const overlay = document.getElementById('drop')
 const notice = document.getElementById('error')
-const trackCard = createLoading(document.getElementById('loading'), document.getElementById('loading-detail'))
+const trackCard = createLoading(document.getElementById('loading'), document.getElementById('loading-detail'), document.getElementById('loading-cancel'))
 const picker = document.getElementById('files')
 const setPicker = document.getElementById('live-set')
 const folderPicker = document.getElementById('audio-folder')
@@ -3985,20 +3986,38 @@ async function openPresets(presets, point, signal) {
 async function openLiveSet(file, beside, point) {
   status(`Reading ${file.name}…`)
   const { exports, handle } = ui
+  const cancel = new AbortController()
+  const told = point ? null : trackCard.cancellable(() => cancel.abort())
+  // Only reconnect to a companion the user has paired. An offline import keeps disabled slots.
+  const ready = async () => {
+    if (plugins.known()) await plugins.find().catch(() => useCompanion(null))
+    if (handle !== ui.handle) return false
+    // From here on, the app has the word.
+    status('')
+    return true
+  }
   let opened = false
   try {
-    const xml = await unpackSet(file)
-    // Only reconnect to a companion the user has paired. An offline import keeps disabled slots.
-    if (plugins.known()) await plugins.find().catch(() => useCompanion(null))
-    if (handle !== ui.handle) return
-    const name = new TextEncoder().encode(file.name.replace(/\.(?:al[cs]|ad[gv])$/i, ''))
-    status('')
-    const place = /\.alc$/i.test(file.name) ? exports.app_live_clip : exports.app_live_preset
-    opened = !!lend(exports, [name, xml], (...slices) => point ? place(handle, ...slices, ...point) : exports.app_live_open(handle, ...slices))
+    if (point) {
+      const xml = await unpackSet(file)
+      if (!await ready()) return
+      const name = new TextEncoder().encode(file.name.replace(/\.(?:al[cs]|ad[gv])$/i, ''))
+      const place = /\.alc$/i.test(file.name) ? exports.app_live_clip : exports.app_live_preset
+      opened = !!lend(exports, [name, xml], (...slices) => place(handle, ...slices, ...point))
+    } else {
+      opened = await readSet(file, {
+        exports, handle, ready, signal: cancel.signal,
+        progress: (share) => trackCard.tell(`Reading ${file.name} · ${Math.floor(share * 100)}%`),
+      })
+      if (handle !== ui.handle) return
+      if (cancel.signal.aborted) return status(`Stopped reading ${file.name}. Nothing was imported.`)
+    }
   } catch (error) {
     if (error instanceof WebAssembly.RuntimeError) return onAppError(error)
     status('')
     throw Error(`${file.name} was not imported: ${error.message}.`)
+  } finally {
+    told?.()
   }
   // The app says what is wrong with a set it refuses.
   if (opened) {
