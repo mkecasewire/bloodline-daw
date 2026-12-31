@@ -236,6 +236,25 @@ Harder hits are louder and brighter, and no two hits are exactly the same. A new
 works as in the drum machine. Pitch, level and pan move while a drum sounds; you hear the other settings from the next hit on.
 The pitch and modulation wheels bend the drums. Pressure and the tuning of the song leave them alone.
 
+## Play a drum kit in a room
+
+**Acoustic drums** calculates a kick, a snare, three toms, a hi-hat, a ride and two crashes, and the room they stand in. It needs no
+recordings, and it plays the same keys as the drum machine. Start from one of its 18 sounds, such as **Small jazz kit**,
+**Brushes** or **Big rock**.
+
+- **Played with** chooses sticks, brushes or mallets.
+- **Close** is the microphones at each drum, **Above** the pair over the kit, and **Room** what the walls send back. Turn **Close** down
+  and the others up to move away from the drums. **Distance** moves the pair further from the kit, and **Room length** makes the room larger.
+- **Size** makes all drums larger and lower. **Tuning** moves the whole kit, and **Damping** is a cloth on the skins.
+- **Variation** sets how much one hit differs from the next. At 0 every hit lands on the same spot.
+- **Snare wires** is the rattle of the snare, and **Snare buzz** how much of it answers the kick and the toms.
+- **Hat opening** is how far the open hat opens. A closed hat or the foot ends it.
+
+The next page has **tuning**, **length** and **level** of each drum. A harder hit is brighter as well as louder. Each tom has two keys: the
+upper one is struck nearer to the edge. Keys outside those of the drum machine add a second kick (35), a second crash (57), a
+short and a dark one (55 and 52), the bell of the ride (53) and its edge (59). The pitch and modulation wheels bend the drums. Pressure
+and the tuning of the song leave them alone.
+
 ## Give a drum its own track
 
 To put an effect on one drum, choose its pad and press **Own track**. To do this for every

@@ -263,7 +263,7 @@ priv fn instrument_indices(m: Model, d: Dock, x: session.Device) -> Vec<u32> {
         let from = std.num.min(d.page.to_u64(), (all.len() - 1) / size) * size
         return all[from..std.num.min(all.len(), from + size)].to_vec()
     }
-    let drums = catalog.is_drums(x.kind)
+    let drums = catalog.has_pads(x.kind)
     let count = if drums { catalog.pad_params(x.kind).to_u64() } else { catalog.param_count(x.kind).to_u64() }
     let first = std.num.min(d.page.to_u64(), (count - 1) / size) * size
     let last = std.num.min(count, first + size)
@@ -272,7 +272,7 @@ priv fn instrument_indices(m: Model, d: Dock, x: session.Device) -> Vec<u32> {
 }
 
 priv fn instrument_strip(mut v: ui.View<Msg>, m: Model, d: Dock) {
-    if m.song.device(d.device) is .Some(x) && ((x.kind == catalog.SAMPLER && !voice_grid(m, x.kind)) || catalog.is_drums(x.kind)) {
+    if m.song.device(d.device) is .Some(x) && ((x.kind == catalog.SAMPLER && !voice_grid(m, x.kind)) || catalog.has_pads(x.kind)) {
         draw_samples(mut v, m, d, x.to_owned())
         return
     }
@@ -325,7 +325,7 @@ priv fn draw_instrument(mut v: ui.View<Msg>, m: Model, d: Dock) {
     let count = m.sound_total(x)
     let here = m.sound_place(x) ?? 0
     let name = m.sound_label(x)
-    let total = if catalog.is_drums(x.kind) { catalog.pad_params(x.kind).to_u64() } else { x.params.len() }
+    let total = if catalog.has_pads(x.kind) { catalog.pad_params(x.kind).to_u64() } else { x.params.len() }
     // Sections break into pages of their own.
     let pages = if x.kind == catalog.STRINGS { m.section_count(strings_sections()) } else if x.kind == catalog.CHOIR { m.section_count(choir_sections()) } else if x.kind == catalog.WINDS { m.section_count(winds_sections()) } else { rows_of(total, page_size(m, x.kind)) }
     let page = std.num.min(d.page.to_u64(), pages - 1)
@@ -646,6 +646,7 @@ priv fn sample_file(mut v: ui.View<Msg>, m: Model, d: Dock, dev: session.Device)
 /// level is silent, as are the pads that a rack of Ableton did not have.
 pub fn Model.pad_names(m: Model, x: session.Device) -> Vec<str> {
     if x.kind == catalog.DRUM_SYNTH { return synth_pad_names(x) }
+    if x.kind == catalog.ACOUSTIC_KIT { return [n.clone() for n in catalog.AK_KEY_NAMES] }
     let drums = ["Kick", "Snare", "Hat", "Clap", "Tom", "Cym"]
     let out: Vec<str> = []
     let seen: Vec<str> = []

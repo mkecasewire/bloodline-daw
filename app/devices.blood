@@ -432,6 +432,7 @@ priv fn choice_text(kind: u32, index: u32, value: f64) -> str {
         else if kind == catalog.CLIPPER && index == catalog.CLIP_LINK { [x.clone() for x in catalog.CLIP_LINKS] }
         else if kind == catalog.WORN && index.to_u64() == catalog.WORN_KIND { [x.clone() for x in catalog.WORN_KINDS] }
         else if kind == catalog.PHASER && index.to_u64() == catalog.PHASER_STAGES { ["4", "6", "8", "12"] }
+        else if kind == catalog.ACOUSTIC_KIT && index == catalog.AK_TOOL { [x.clone() for x in catalog.AK_TOOLS] }
         else if kind == catalog.WINDS && index == catalog.WINDS_MODEL { ["Flute", "Reed", "Brass"] }
         else if kind == catalog.WINDS && index == catalog.WINDS_WHEEL { ["Vibrato", "Breath"] }
         else if kind == catalog.ROTARY && index == catalog.ROTARY_SPEED { ["Slow", "Fast", "Stop"] }

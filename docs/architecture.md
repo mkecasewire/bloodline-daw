@@ -325,6 +325,7 @@ without new project fields or a new plan version.
 | 115 | Winds and brass | Model, breath, tension, bore, brightness, breath noise, vibrato, vibrato delay, voices, level, attack, release, slur, velocity, wheel, vibrato speed, width |
 | 112 | Bass line | Square wave, tune, cutoff, resonance, filter envelope, decay, accent, accent over, slide, drive, level, pressure |
 | 114 | Drum synth | Sixteen pads of twelve settings each: model, pitch, fall, decay, tone, noise, snap, drive, character, level, pan, choke group |
+| 118 | Acoustic drums | Played with, close, above, room, level, size, tuning, damping, distance, room length, variation, velocity, width, snare wires, snare buzz, hat opening, then tuning, length and level of kick, snare, toms, hat, ride and crashes |
 
 Room uses the shared controls in `catalog/room.blood`. Responses 0 to 2 are generated.
 Response 3 uses the single sample slot. With no usable recording the signal passes through.
@@ -368,6 +369,11 @@ its notes each time and written back as notes, so nothing more is saved; a clip 
 The drum synth (114) shares the keys, choke groups and rules for hits with the drum machine: `catalog.is_drums` is true for both.
 Each pad has one voice, worked out by one recipe per model (`synth/drum_synth.blood`), and its presets are kits. What differs between
 two equal hits comes from how often that pad was hit, so exports, frozen tracks and split drums repeat it.
+The acoustic drums (118) are `catalog.is_drums` too, but their settings belong to the whole kit, so `catalog.has_pads` is false for them
+and they cannot be split. `synth/acoustic_kit.blood` gives each hit up to 32 ringing modes, four at a time in SIMD: those of a round
+membrane for skins, evenly spread ones and noise for metal. The microphones above hear the hits through one shared delay, whose cells
+are whole numbers so that the order of adding never matters, and the room is one shared network of eight delays. `silence` fades both.
+They play the General MIDI keys 35 to 59 but 54, 56 and 58.
  The engine prepares device memory
 when loading a plan. Each effect chain receives the actual frame of its first sample, including any
 leading silence it skipped, and the song tempo. Glitch uses the session tempo range of 20–400 BPM.

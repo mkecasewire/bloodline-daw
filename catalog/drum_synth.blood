@@ -44,7 +44,10 @@ priv const SYNTH_PAD: [Param; 12] = [
 ]
 
 /// Whether an instrument has sixteen drums on the keys from `DRUM_FIRST` on, whose hits ring out and have no pitch of the scale.
-pub fn is_drums(kind: u32) -> bool { kind == DRUMS || kind == DRUM_SYNTH }
+pub fn is_drums(kind: u32) -> bool { has_pads(kind) || kind == ACOUSTIC_KIT }
+
+/// Whether each of these drums is a pad with settings of its own.
+pub fn has_pads(kind: u32) -> bool { kind == DRUMS || kind == DRUM_SYNTH }
 
 /// How many settings each pad of such an instrument has.
 pub fn pad_params(kind: u32) -> u32 { if kind == DRUM_SYNTH { SYNTH_PAD_PARAMS } else { PAD_PARAMS } }
