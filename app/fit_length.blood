@@ -128,7 +128,7 @@ priv fn find_fits(mut m: Model) {
     }
     m.fit_length.seconds = seconds
     m.fit_length.ways = m.song.fit_ways(seconds)
-    if m.fit_length.ways.is_empty() { m.fit_length.note = "No bars of this song add up to that length. Try another one." }
+    if m.fit_length.ways.is_empty() { m.fit_length.note = "The bars of this song do not add up to that length, or there are too many of them." }
 }
 
 priv fn FitLength.way(x: FitLength) -> Option<session.SongFit> { if x.picked < x.ways.len() { .Some(x.ways[x.picked].clone()) } else { .None } }
@@ -250,7 +250,7 @@ priv fn fit_panel(mut v: ui.View<Msg>, m: Model) {
                     v.text_field("seconds", "Length in seconds, or minutes:seconds", x.field, spec, |move change| fit_msg(.Type { change }))
                     v.on_key(.Enter, ui.Mods {}, fit_msg(.Find))
                     v.on_key(.Escape, ui.Mods {}, Msg.Escape)
-                    line(mut v, "unit", "seconds", 11.0, 0, DIM_TEXT)
+                    v.stack("unit", ui.Box { w: px(80.0) }) { mut v => whole_line(mut v, "text", "seconds", 11.0, 0, DIM_TEXT) }
                     v.space()
                     for seconds in [15u32, 30, 60] {
                         v.col_ix(seconds.to_u64(), ui.Box { w: .Hug }) { mut v =>
