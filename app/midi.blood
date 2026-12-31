@@ -13,7 +13,7 @@ priv const ONE_BEAT: f64 = 0.0001
 priv const BAND_GAIN: f64 = 0.5
 
 /// Adds a track with a note clip for every part of a MIDI file, as one undo step: where it was dropped, or at the start
-/// marker for a negative x. A project without clips takes over the file's tempos and meters. The status bar says what came
+/// marker for a negative x. A project without clips takes over the file's tempos and meters, and it begins at bar 1. The status bar says what came
 /// in and what did not. False, changing nothing, for a file that cannot be read, has no notes or does not fit.
 pub fn Model.import_midi(mut m: Model, name: str, bytes: [u8], x: f64, y: f64) -> bool {
     if !can_import_notes(mut m, x, y, "import MIDI") { return false }
@@ -116,8 +116,11 @@ fn Model.place_sung(mut m: Model, name: str, song: midi.Song, fingers: Vec<sessi
 
 priv fn counted(n: u64, what: str) -> str { "$n $what${if n == 1 { "" } else { "s" }}" }
 
-// The beat where a file goes that was dropped at a place, or the start marker.
-fn Model.landing(m: Model, x: f64, y: f64) -> f64 { if m.on_lanes(x, y) { m.snapped(m.beat_at(x), false) } else { m.marker } }
+// The beat where a file goes that was dropped at a place, or the start marker. In a song without clips it is bar 1, where the
+// tempos of the file begin.
+fn Model.landing(m: Model, x: f64, y: f64) -> f64 {
+    if m.song.project().clips.is_empty() { 0.0 } else if m.on_lanes(x, y) { m.snapped(m.beat_at(x), false) } else { m.marker }
+}
 
 // Gives an empty project the tempos and meters of the file, whose beat 0 comes on beat `at`, and lists what of the file's
 // timing is not kept.
@@ -230,7 +233,9 @@ priv fn place_part(mut m: Model, t: midi.Track, fingers: [session.NoteCurves], p
     m.row_added(track)
     m.song.set_track_gain(track, BAND_GAIN)
     if give_general(mut m, track, program, drums) && m.song.add_note_clip(track, name, at + shift, dur, m.song.own_curves(xs, fingers)) is .Some(clip) {
-        return .Some((clip, lost, silent, !m.song.set_clip_wheels(clip, read_wheels(t, shift))))
+        let range = bend_reach(t)
+        m.song.set_bend_range(track, range)
+        return .Some((clip, lost, silent, !m.song.set_clip_wheels(clip, read_wheels(t, shift, range))))
     }
     m.song.delete_track(track)
     .None
@@ -259,7 +264,7 @@ priv fn list_expression(song: midi.Song, mut left_out: Vec<str>) {
         if has_wide_bends(t) { bends = true }
     }
     if controls { left_out.push("other controllers than volume, pan, the pedal and modulation") }
-    if bends { left_out.push("what bends go beyond two semitones") }
+    if bends { left_out.push("what bends go beyond ${session.MAX_BEND_RANGE} semitones") }
 }
 
 // The tempos and time signatures from a beat on, which becomes beat 0. A MIDI file has no ramps, so on those every beat has

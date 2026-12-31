@@ -117,7 +117,9 @@ pub fn Model.aaf_lists(m: Model) -> (Vec<str>, Vec<str>) {
     for t in p.tracks {
         moving = moving || !t.motions.is_empty() || !lane_of(t.lanes, 0, session.PAN).is_empty()
         macros = macros || !t.macros.is_empty()
-        if t.mute { silent.push(t.name.clone()) }
+        // A layer is silent for good: nobody would look for one instrument of a part that plays too much.
+        if t.mute && t.layer.is_some() { out.push("The level of ${t.name}, a muted instrument of a part. It is silent") }
+        else if t.mute { silent.push(t.name.clone()) }
         if t.solo { alone.push(t.name.clone()) }
         if !t.sends.is_empty() { sends.push(t.name.clone()) }
         if t.kind != session.TRACK {
@@ -131,6 +133,7 @@ pub fn Model.aaf_lists(m: Model) -> (Vec<str>, Vec<str>) {
         let names = [device_name(d) for d in t.effects if d.on]
         if !names.is_empty() { out.push("${and_list(names)} on ${t.name}") }
     }
+    for x in m.parts_apart() { sound.push(x.clone()) }
     if shifted > 0 { sound.push("${counted(shifted, "clip")} at another tempo or pitch") }
     if !groups.is_empty() { out.push("Level, pan and effects of ${and_list(groups)}") }
     if !sends.is_empty() { out.push("Sends of ${and_list(sends)}") }
@@ -197,6 +200,7 @@ pub fn Model.aaf_save_plan(mut m: Model, rate: f64) -> str {
         if t.kind != session.TRACK { continue }
         let volume = [aaf.Point { at: x.at * rate, level: x.value } for x in reaper_curve(bpm, lane_of(t.lanes, 0, session.VOLUME))]
         let strip = aaf.OutTrack { name: t.name.clone(), gain: t.gain, line: volume, pan: t.pan }
+        if t.mute && t.layer.is_some() { strip.gain = 0.0; strip.line.clear() }
         let delay = delay_in_aaf(p, t.id)
         if m.sounds_in_aaf(t) {
             let file = song.files.len()

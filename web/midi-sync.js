@@ -19,6 +19,7 @@ function wrap(beat, loop) {
  * Call update about every 20 ms, and immediately on transport changes. The player returns position in
  * quarter notes at context.currentTime, tempo in BPM, playing as a boolean, and optionally loop {start, end}.
  * Each {port, offset} owns its MIDIOutput queue. Offset in ms is positive for a later signal.
+ * Chrome's outputs have no clear(): what is sent ahead there arrives, so a change follows after it.
  */
 export function createMidiSender({ context, player, outputs, ahead = 100 }) {
   if (!Number.isFinite(ahead) || ahead <= 0) throw RangeError('Use a positive scheduling interval')
@@ -27,6 +28,9 @@ export function createMidiSender({ context, player, outputs, ahead = 100 }) {
     return { port, offset, pending: [] }
   })
   let previous
+
+  // When a stop is the last word, though a start or a continue is already on its way.
+  const lastWord = (device, at) => device.port.clear ? at : device.pending.reduce((late, { data, at }) => data[0] === CLOCK ? late : Math.max(late, at + 1), at)
 
   function update() {
     const time = context.currentTime
@@ -56,20 +60,31 @@ export function createMidiSender({ context, player, outputs, ahead = 100 }) {
       // Discard the old forecast. Preserve clocks still on their way to the speakers before the change.
       const late = playing && device.next < now - 1
       if (changed || late) {
-        const restart = jump || late || playing !== previous.playing
-        const keep = device.pending.filter((message) => message.at < at - (restart ? 3 : EPS))
-        port.clear()
-        device.pending = []
-        for (const message of keep) send(message.data, message.at)
-        if (previous?.playing && restart) send([STOP], playing ? at - 3 : at)
+        const restart = jump || late || playing !== previous.playing || (!port.clear && device.restart)
+        if (port.clear) {
+          const keep = device.pending.filter((message) => message.at < at - (restart ? 3 : EPS))
+          port.clear()
+          device.pending = []
+          for (const message of keep) send(message.data, message.at)
+        }
+        // Without clear(), a new start waits until all that is out has arrived.
+        const from = port.clear || !restart ? at : device.pending.reduce((late, message) => Math.max(late, message.at + 4), at)
+        if (previous?.playing && restart) send([STOP], lastWord(device, playing ? at - 3 : at))
         if (!playing) {
-          if (jump) send(pointer(beat), at + 1)
+          if (jump) send(pointer(beat), from + 1)
           continue
         }
-        // Song Position is only valid while stopped. Enter on the next representable sixteenth.
-        const grid = restart ? 4 : PPQ
-        device.beat = Math.ceil(beat * grid - EPS) / grid
-        device.next = at + (device.beat - beat) * period
+        if (port.clear || restart) {
+          // Song Position is only valid while stopped. Enter on the next representable sixteenth.
+          const grid = restart ? 4 : PPQ
+          const first = wrap(beat + (from - at) / period, loop)
+          device.beat = Math.ceil(first * grid - EPS) / grid
+          device.next = from + (device.beat - first) * period
+        } else {
+          // The clocks that are out still count, and the next one takes the new tempo.
+          const gap = device.beat - beat
+          device.next = at + (gap < 0 && loop ? gap + loop.end - loop.start : gap) * period
+        }
         device.restart = restart
       }
       if (!playing) continue
@@ -97,8 +112,12 @@ export function createMidiSender({ context, player, outputs, ahead = 100 }) {
 
   function close() {
     for (const device of devices) {
-      device.port.clear()
-      if (previous?.playing) device.port.send([STOP])
+      device.port.clear?.()
+      if (previous?.playing) {
+        device.port.send([STOP])
+        const last = lastWord(device, 0)
+        if (last) device.port.send([STOP], last)
+      }
       device.pending = []
     }
     previous = undefined

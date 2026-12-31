@@ -324,7 +324,7 @@ priv fn Model.draw_chord(mut m: Model) {
 // Moving notes
 
 /// Whether the song holds moved notes that are only being tried.
-pub fn Model.moving_notes(m: Model) -> bool { m.menu is .ChordNotes && !m.chords.moving.is_empty() && m.song.in_gesture() }
+pub fn Model.moving_notes(m: Model) -> bool { m.menu is .ChordNotes && !m.chords.moving.is_empty() && m.song.in_trial() }
 
 /// Comes before every message. Playing and the panel's own controls keep what is tried, and anything else finds the song as it
 /// was. True if that was all the message had to do.
@@ -345,7 +345,7 @@ priv fn Model.open_moving(mut m: Model) {
     if ids.is_empty() { m.notice = "Select clips with notes first. Drums have no chords."; return }
     m.chords.moving = ids
     m.menu = .ChordNotes
-    m.song.begin()
+    m.song.begin_trial()
     m.move_notes()
 }
 
@@ -364,7 +364,7 @@ priv fn Model.move_notes(mut m: Model) {
 
 priv fn Model.end_moving(mut m: Model, keep: bool) {
     if !m.moving_notes() { return }
-    if keep { m.song.commit() } else { m.song.cancel() }
+    if keep { m.song.keep_trial() } else { m.song.cancel() }
     if keep { m.notice = "Moved ${counted(m.chords.moved, "note")} to the chords." }
     m.chords.moving = []
     m.menu = .None
@@ -375,7 +375,7 @@ priv fn Model.end_moving(mut m: Model, keep: bool) {
 pub fn Model.check_chords(mut m: Model) {
     if m.chords.moving.is_empty() || m.moving_notes() { return }
     m.chords.moving = []
-    if m.menu is .ChordNotes { m.menu = .None } else if m.song.in_gesture() && m.drag.is_none() { m.song.cancel() }
+    if m.menu is .ChordNotes { m.menu = .None } else if m.song.in_trial() { m.song.cancel() }
 }
 
 // Drawing

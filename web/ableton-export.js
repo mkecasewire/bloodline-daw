@@ -80,6 +80,7 @@ export function liveXml(saved, files, sounds = new Map()) {
   const tracks = new Map(p.tracks.map((t) => [t.id, id()]))
   const notes = new Map(saved.notes.map((list) => [list.id, list]))
   const returns = p.tracks.filter((t) => t.kind === 2)
+  const colours = new Map(p.tracks.map((t) => [t.id, t.colour]))
   const clips = new Map(p.tracks.map((t) => [t.id, []]))
   for (const c of p.clips) clips.get(c.track).push(c)
 
@@ -98,7 +99,7 @@ export function liveXml(saved, files, sounds = new Map()) {
       + v('OutMarker', to) + v('HiddenLoopStart', from) + v('HiddenLoopEnd', to)
     const data = list ? midi(list, id) : audio(c, file ?? files.get(c.sample), id, beat, warpTempo)
     return `<${kind} Id="${id()}" Time="${c.start}">${v('CurrentStart', c.start)}${v('CurrentEnd', end)}<Loop>${loop}</Loop>`
-      + v('Name', c.name) + v('Color', colour(c.colour)) + v('Disabled', !!c.mute) + data + `</${kind}>`
+      + v('Name', c.name) + v('Color', colour(c.colour ?? colours.get(c.track))) + v('Disabled', !!c.mute) + data + `</${kind}>`
   }
 
   function strip(t, kind, number, content = '') {

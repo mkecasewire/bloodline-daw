@@ -5,7 +5,7 @@ priv const CHORD_Y: f64 = LANES_Y + 11.0
 
 priv fn chord_text(m: Model) -> str { std.text.join(["${c.text()}@${c.beat}+${c.length}" for c in m.song.chords()], " ") }
 
-priv fn Rig.chords(mut r: Rig, move msg: ChordMsg) {
+fn Rig.chords(mut r: Rig, move msg: ChordMsg) {
     let _ = on(mut r.m, .Chords { msg: move msg }, ui.Cmds.new())
     r.redraw()
 }

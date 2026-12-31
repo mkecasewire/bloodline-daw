@@ -18,6 +18,9 @@ function fields(text) {
   return { base, background, brightness, accent, grid, tracks }
 }
 
+/** Whether a text stands for own colours: a ready set, or one to share. */
+export const isOwnTheme = (text) => typeof text === 'string' && (READY_OWN_KEYS.includes(text) || !!fields(text))
+
 /** Puts the saved choice on the page at once. `onChange` runs after every later change of it, or of the computer's theme. */
 export function createAppearance({ settings, root, media, onChange }) {
   const dark = media('(prefers-color-scheme: dark)')
@@ -29,7 +32,7 @@ export function createAppearance({ settings, root, media, onChange }) {
   const ownTheme = () => {
     if (contrast.matches) return ''
     const saved = settings.get('ownTheme')
-    return typeof saved === 'string' && (READY_OWN_KEYS.includes(saved) || fields(saved)) ? saved : ''
+    return isOwnTheme(saved) ? saved : ''
   }
   function theme() {
     if (contrast.matches) return 2

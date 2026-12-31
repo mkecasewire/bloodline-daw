@@ -5,7 +5,7 @@ import { readFile } from 'node:fs/promises'
 import { test } from 'node:test'
 import { Engine } from './engine.js'
 import { exportStems } from './stems.js'
-import { chunks, mixPlan, planSamples, planSeconds } from './wasm.js'
+import { chunks, mixPlan, planSamples, planSeconds, withoutTracks } from './wasm.js'
 import { renderMix } from './wav.js'
 
 const RATE = 48000
@@ -479,6 +479,16 @@ test('effects played by the notes of a track or the chords of the song sound as 
     for (const i of [0, 1]) still[20 + 3 * 6 + i * 6 + 2] = 0
     assert.ok(difference([found.mixed], mix(still, 0.2, found.mixed[0].length)) > 0.01, `role ${role}`)
   }
+})
+
+test('an effect played by the chords of the song is exported while the first track is marked Listen first', async () => {
+  const plan = planOf([track(1), track(2)], [clip(0, 1, 0, 2), clip(1, 2, 0, 2)], {
+    devices: [[1, 27, RESONATORS, 3]],
+    lanes: [[0, 2, 4, 0, 65536 + 145, 0.7, 65536 + 9 * 4096 + 529]],
+  })
+  const found = await apart(withoutTracks(plan, [1]), ['Pad', 'Bass'])
+  assert.deepEqual(found.names, ['02 Bass.wav'])
+  assert.ok(found.error < 1e-5, `${found.error}`)
 })
 
 test('a group that follows one track adds up, and one that follows a group inside it is named', async () => {

@@ -192,7 +192,7 @@ priv fn add_note_sources(p: Project, mut made: Project) {
         let effects = [d.clone() for d in t.effects if catalog.is_note_effect(d.kind)]
         let kept = [d.id for d in effects]
         let lanes = [l.clone() for l in track_lanes_until(t, live_end(p)) if has(kept, l.target)]
-        made.tracks.push(Track { gain: 0.0, lanes, layer: t.layer, ..plain_track(id, TRACK, effects) })
+        made.tracks.push(Track { gain: 0.0, lanes, layer: t.layer, bend_range: t.bend_range, ..plain_track(id, TRACK, effects) })
         for c in p.clips { if c.track == id && c.tempo == NOTE_TEMPO { made.clips.push(c.clone()) } }
         if t.layer is .Some(l) { ids.push(l.of) }
     }
@@ -323,3 +323,64 @@ pub fn Session.layer_notes(s: Session, track: u32) -> Vec<notes.Note> {
 
 // The beat at a second, without the trace that the way through seconds leaves behind the last digit.
 priv fn whole_beats(second: f64, bpm: Tempo) -> f64 { std.f64.round(seconds_to_beats(second, bpm) * 1000000.0) / 1000000.0 }
+
+/// The song for a program without layers: a track with others that play its notes stands in a group with them, in its place, as far as
+/// they are in the same group so far. Such a group has the name of the track. One that holds just them already stays as it is.
+pub fn Session.layers_in_groups(s: Session, move p: Project) -> Project {
+    let roots = [t.id for t in p.tracks if t.kind == TRACK && t.layer.is_none()]
+    for root in roots {
+        let at = track_index(p, root) ?? continue
+        let (group, name, colour) = (p.tracks[at].group, p.tracks[at].name.clone(), p.tracks[at].colour)
+        let under = [t.id for t in p.tracks if t.group == group && t.layer.is_some() && has(note_sources(p, t.id), root)]
+        if under.is_empty() { continue }
+        if group != 0 && p.tracks.view_of().all({ t => t.group != group || t.id == root || has(under, t.id) }) { continue }
+        let id = new_id(mut p)
+        let (tracks, before): (Vec<Track>, Vec<Track>) = ([], std.mem.replace(mut p.tracks, []))
+        for t in before {
+            if has(under, t.id) { continue }
+            if t.id != root { tracks.push(t.clone()); continue }
+            tracks.push(Track { name: name.clone(), colour, group, ..plain_track(id, GROUP, []) })
+            tracks.push(Track { group: id, ..t.clone() })
+            for x in before { if has(under, x.id) { tracks.push(Track { group: id, ..x.clone() }) } }
+        }
+        p.tracks = tracks
+    }
+    move p
+}
+
+/// Like `save`, but for a program without layers: they stand as `layers_in_groups` says, and each has one clip with all that it plays.
+pub fn Session.save_layers(s: Session) -> str {
+    let p = s.layers_in_groups(s.p.clone())
+    let own = [t.id for t in p.tracks if t.layer.is_some()]
+    p.clips.retain { c => !(has(own, c.track) && list_index(s.lists, c.sample).is_some()) }
+    let made: Vec<SavedList> = []
+    let sample = s.next_sample
+    for id in own {
+        let i = track_index(p, id) ?? continue
+        p.tracks[i].layer = .None
+        let xs = s.layer_notes(id)
+        if xs.is_empty() { continue }
+        let (start, dur) = notes_span(xs)
+        let words: Vec<f64> = []
+        for n in xs { for x in [n.start - start, n.length, n.pitch.to_f64(), n.velocity, 0.0] { words.push(x) } }
+        let (clip, name) = (new_id(mut p), p.tracks[i].name.clone())
+        p.clips.push(Clip { id: clip, track: id, sample, name, start, offset: 0.0, dur, gain: 1.0, fade_in: 0.0, fade_out: 0.0, tempo: NOTE_TEMPO })
+        made.push(SavedList { id: sample, notes: words })
+        sample += 1
+    }
+    let lists = save_lists(s, p)
+    lists.append_move(made)
+    let samples = [SavedSample {
+        id: x.id, name: x.name.clone(), channels: x.channels, frames: x.frames, rate: x.rate, bpm: x.bpm, beats: x.beats.clone(), peaks: ""
+    } for x in s.samples if x.complete()]
+    std.json.encode(Saved { version: VERSION, notes: lists, renders: [], project: p, samples, notepad: "" })
+}
+
+/// Where a clip with these notes starts, on a whole beat, and how long it is.
+pub fn notes_span(xs: [notes.Note]) -> (f64, f64) {
+    if xs.is_empty() { return (0.0, 0.0) }
+    let start = std.f64.floor(xs[0].start)
+    let end = start
+    for n in xs { end = std.f64.max(end, n.start + n.length) }
+    (start, end - start)
+}

@@ -54,7 +54,7 @@ import { createBeatbox } from './beatbox.js'
 import { createOwnTables } from './own-table.js'
 import { createAmpCaptures } from './amp-capture.js'
 import { createCutPauses } from './cut-pauses.js'
-import { isArdour, joined, readArdour } from './ardour.js'
+import { isArdour, joined, readArdour, withMidi } from './ardour.js'
 import { isAudacity, openAudacity } from './audacity.js'
 import { isAaf, openAaf } from './aaf.js'
 import { matchReaper, reaperDrop, reaperProject, turned } from './reaper.js'
@@ -118,6 +118,8 @@ import { readScore } from './score.js'
 import { roomBands, roomState } from './room.js'
 import { readSet } from './set-reader.js'
 import { openSettings } from './settings.js'
+import { bringSettings, collectSettings, compare, lostKeys, readSettings, SETTINGS_FILE, writeSettings } from './settings-file.js'
+import { openSettingsFile } from './settings-panel.js'
 import { askToKeep, nearlyFull, total, weighLibrary } from './song-space.js'
 import { openTrackViews } from './track-views.js'
 import { openLanguage } from './i18n.js'
@@ -222,6 +224,7 @@ const EFFECT = {
   secondHas: 302,
   keepStorage: 43,
   folderCopies: 299,
+  settingsFile: 372,
   controllers: 92,
   controllerLearn: 93,
   controllerPair: 94,
@@ -373,6 +376,7 @@ const EFFECT = {
   soundFile: 176,
   space: 254,
   folderKit: 305,
+  takeBack: 446,
 }
 const SONGS = { list: 158, open: 159, copy: 160, rename: 161, remove: 162, take: 269 }
 const VERSIONS = { list: 50, keep: 51, restore: 52, remove: 53, compare: 54, name: 58 }
@@ -459,7 +463,8 @@ const trackCard = createLoading(document.getElementById('loading'), document.get
 const picker = document.getElementById('files')
 const setPicker = document.getElementById('live-set')
 const folderPicker = document.getElementById('audio-folder')
-const projectPicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.bloodline,.bloodtracks,.bloodbackup,.bloodtemplate' })
+const projectPicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.bloodline,.bloodtracks,.bloodbackup,.bloodtemplate,.bloodsettings' })
+const settingsPicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.bloodsettings' })
 const comparePicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.bloodline' })
 const picturePicker = Object.assign(document.createElement('input'), { type: 'file', accept: 'image/*' })
 const midiPicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.mid,.midi,.kar', multiple: true })
@@ -1026,12 +1031,14 @@ const film = createFilm({
   enqueue,
   async importSound(name, sample, place) {
     const id = await importSample(name, sample)
+    const like = await storedTwin(id, sample)
     if (!place(id)) {
       ui.exports.app_import_cancel(ui.handle, id)
       throw Error('There is no room for the sound of the video in the project')
     }
-    await store.putSample(id, sample)
+    const shared = await store.putSample(id, sample, like)
     ui.wake()
+    return shared
   },
   report: show,
   status,
@@ -1115,6 +1122,7 @@ clipJobs.register('cleanup', new URL('./repair-worker.js', import.meta.url))
 clipJobs.register('voice', new URL('./voice-worker.js', import.meta.url))
 clipJobs.register('paint', new URL('./paint-worker.js', import.meta.url))
 clipJobs.register('pencil', new URL('./pencil-worker.js', import.meta.url), true)
+clipJobs.register('cover', new URL('./cover-worker.js', import.meta.url))
 clipJobs.register('stretch', new URL('./stretch-job.js', import.meta.url))
 clipJobs.register('Correct pitch', new URL('./tune-worker.js', import.meta.url), true)
 let songPosition = 0
@@ -1183,6 +1191,11 @@ const mySounds = createMySounds({
     fresh: () => pull(ui.exports, Uint32Array, (ptr, length) => ui.exports.app_sounds_audio(ui.handle, ptr, length)),
     load: (json) => giveSounds('app_sounds_load', json),
     open: (json) => giveSounds('app_sounds_open', json),
+    add() {
+      const added = ui.exports.app_settings_sounds(ui.handle)
+      ui.wake()
+      return added
+    },
     chosen: () => pull(ui.exports, Uint8Array, (ptr, length) => ui.exports.app_sounds_chosen(ui.handle, ptr, length)),
     plan: () => pull(ui.exports, Float64Array, (ptr, length) => ui.exports.app_sounds_hear(ui.handle, ptr, length)),
     heard() {
@@ -1714,6 +1727,7 @@ try {
   if (Number.isInteger(tours) && tours >= 0) opened.exports.app_tours(opened.handle, tours)
   // The keys of another program are not the same on a Mac.
   opened.exports.app_system(opened.handle, detectSystem())
+  if (/\bFirefox\//.test(navigator.userAgent)) opened.exports.app_firefox(opened.handle)
   const ears = settings.get('ears')
   if (Number.isSafeInteger(ears)) opened.exports.app_ear_best(opened.handle, ears)
   const keys = settings.get('shortcuts')
@@ -1818,6 +1832,7 @@ function update() {
   spectrum(ui)
   painting(ui)
   for (const [effect, argument] of drainEffects(ui.exports, ui.handle)) perform(effect, argument)
+  film.covers(!!ui.exports.app_video_covers(ui.handle))
   const now = aimKeys()
   if (now === revision) return
   problems.step('edit')
@@ -1962,6 +1977,10 @@ function perform(effect, argument) {
       const info = { ...JSON.parse(new TextDecoder().decode(bytes)), credits: pageCredits(readCredits(ui).credits) }
       return openListening(info, store.song(), startExport, cancelExport, (seconds) => {
         const ok = exports.app_listening_jump(handle, seconds)
+        ui.wake()
+        return ok
+      }, (notes) => {
+        const ok = lend(exports, [new TextEncoder().encode(JSON.stringify(notes))], (...slices) => exports.app_listening_notes(handle, ...slices))
         ui.wake()
         return ok
       })
@@ -2138,6 +2157,8 @@ function perform(effect, argument) {
       if (argument) return download(new Blob([pull(ui.exports, Uint8Array, (ptr, length) => ui.exports.app_key_file(ui.handle, ptr, length))], { type: 'text/plain' }), 'Bloodline keys.txt')
       settings.set('shortcuts', new TextDecoder().decode(pull(ui.exports, Uint8Array, (ptr, length) => ui.exports.app_key_changes(ui.handle, ptr, length))))
       return listenForKeys()
+    case EFFECT.takeBack:
+      return liveTake.back(argument)
     case EFFECT.copyImport: {
       const list = new TextDecoder().decode(pull(ui.exports, Uint8Array, (ptr, length) => ui.exports.app_import_text(ui.handle, ptr, length)))
       return navigator.clipboard.writeText(list).then(
@@ -2241,6 +2262,7 @@ function perform(effect, argument) {
       return livePlay.setFingers(FINGER_MODES[argument])
     case EFFECT.guide: return argument ? openGuide('questions', argument) : openGuide()
     case EFFECT.backup: return settle(backUp())
+    case EFFECT.settingsFile: return argument ? settingsPicker.click() : enqueue(saveSettings, 0)
     case EFFECT.ownTemplate: return ownTemplates.perform()
     case EFFECT.news:
       settings.set('news', listNews(guide))
@@ -2390,11 +2412,7 @@ function perform(effect, argument) {
     case EFFECT.useSize:
       return appearance.useSize(argument)
     case EFFECT.useLanguage:
-      if (language.set(argument)) {
-        document.documentElement.lang = language.tag()
-        ui.exports.app_language(ui.handle, language.code())
-        ui.wake()
-      }
+      useLanguage(argument)
       return
     case EFFECT.allowOutputs:
       return settle(output.allow())
@@ -2818,7 +2836,7 @@ async function tellSpace(note = '') {
   ui.wake()
 }
 
-/** Deletes what the panel "Space" asks for: 1 is the sound from plugins, 5 the videos, and else a song times 8 with 2, 3 or 4. */
+/** Deletes what the panel "Space" asks for: 1 is the sound from plugins, 5 the videos, and else a song times 8 with 2, 3, 4 or 6. */
 async function makeRoom(argument) {
   const [id, what] = [Math.floor(argument / 8), argument % 8]
   try {
@@ -2832,8 +2850,8 @@ async function makeRoom(argument) {
         // The recordings go together with the song that does not name them any more.
         if (!(await saveNow(true))) throw Error('The song could not be saved, so its unused files still take space.')
       })
-    } else await store.makeRoom(id, what === 3 ? 'versions' : 'stretched')
-    await tellSpace((after) => `Freed ${Math.max(0, (before - after) / 1e6).toFixed(1)} MB. The browser may need a moment to count it.`)
+    } else await store.makeRoom(id, { 3: 'versions', 4: 'stretched', 6: 'doubles' }[what])
+    await tellSpace((after) => what === 6 && after >= before ? 'No two of these recordings are the same.' : `Freed ${Math.max(0, (before - after) / 1e6).toFixed(1)} MB. The browser may need a moment to count it.`)
   } catch (error) {
     await tellSpace(error?.name === 'QuotaExceededError' ? 'There is no space left even for this. Nothing was deleted. Delete a song, or free space on your disk.' : error.message)
   }
@@ -2931,6 +2949,14 @@ function saveBeforeLeaving() {
   const [json, read] = strays.ids.size ? [withoutStrays()] : songParts()
   if (json.length) store.leave(json, read, undoSteps())
   noteUnfinished(store.song(), builtin.unfinished())
+  keepChoices()
+  const view = { zoom: exports.app_view(handle, 0), left: exports.app_view(handle, 1), top: exports.app_view(handle, 2) }
+  if (validView(view)) settings.set('arrangement', view)
+}
+
+/** Stores the choices that only the app knows. */
+function keepChoices() {
+  const { exports, handle } = ui
   // Under the name `carry`, earlier versions could store false without being asked.
   settings.set('carryLanes', !!exports.app_carry(handle, 2))
   settings.set('explain', !!exports.app_explain(handle, 2))
@@ -2939,8 +2965,6 @@ function saveBeforeLeaving() {
   settings.set('panelKeys', !!exports.app_panel_keys(handle, 2))
   settings.set('ruler', exports.app_ruler_mode(handle, 3))
   settings.set('tours', exports.app_tours(handle, 32))
-  const view = { zoom: exports.app_view(handle, 0), left: exports.app_view(handle, 1), top: exports.app_view(handle, 2) }
-  if (validView(view)) settings.set('arrangement', view)
 }
 
 async function saveNow(force = false) {
@@ -3064,17 +3088,25 @@ function addSteps({ steps, bars, meter, swing, grid }) {
 const media = connectFolders({
   picker: document.getElementById('import-folder'),
   enqueue: (job) => enqueue(() => { problems.step('import'); return job() }),
-  show, status, decode: audio.decode, loading: trackCard, openOurFile, openLiveSet, openPresets, openFmBanks, openVital, openTracker, openVideo: (file) => film.open(file), importMidi, importScore, importGuitarPro, importLyrics, importFile,
+  show, status, decode: audio.decode, loading: trackCard, openOurFile, openLiveSet, openPresets, openFmBanks, openVital, openTracker, openVideo: (file) => film.open(file), openTuning, importMidi, importScore, importGuitarPro, importLyrics, importFile,
   offerSong(files) {
     lend(ui.exports, [new TextEncoder().encode(JSON.stringify(files))], (ptr, length) => ui.exports.app_song_files(ui.handle, ptr, length))
     ui.wake()
   },
 })
 
+/** The id of a recording of the song that is stored with the same sound as the new one, or undefined. The app knows which look the same. */
+async function storedTwin(id, sample) {
+  for (let other = 0; (other = ui.exports.app_sampled_twin(ui.handle, id, other)); ) {
+    if (await store.isSame(other, sample)) return other
+  }
+}
+
 /** Feeding the last frame already fills Project audio. A point also places the sample on the lanes. */
-async function importFile({ file, tags, sample }, point, previous, signal) {
+async function importFile({ file, tags, sample }, point, previous, signal, onShared = () => {}) {
   const { exports, handle } = ui
   let id = previous
+  let like
   if (!id) {
     const name = tags.title || file.name.replace(/\.[^.]+$/, '') || file.name
     const bpm = tags.bpm || await resolveImportTempo(file, sample, { findTempo })
@@ -3082,12 +3114,13 @@ async function importFile({ file, tags, sample }, point, previous, signal) {
     id = await importSample(name, sample)
     if (bpm) exports.app_import_tempo(handle, id, bpm)
     if (sample.recorded >= 0) exports.app_import_recorded(handle, id, sample.recorded, 1)
+    like = await storedTwin(id, sample)
   }
   if (point && !exports.app_import_end(handle, id, ...point)) {
     if (!previous) exports.app_import_cancel(handle, id)
     throw Error('there is no room for it in the project')
   }
-  if (!previous) await store.putSample(id, sample)
+  if (!previous && await store.putSample(id, sample, like)) onShared()
   ui.wake()
   return id
 }
@@ -3720,20 +3753,19 @@ function chooseKeys() {
 // A tuning is a Scala scale, and may have a keyboard map in a file of its own.
 function chooseScala() {
   const input = Object.assign(document.createElement('input'), { type: 'file', multiple: true, accept: '.scl,.kbm' })
-  input.onchange = () => {
-    const file = (ending) => [...input.files].find(({ name }) => name.toLowerCase().endsWith(ending))
-    const [scale, map] = [file('.scl'), file('.kbm')]
-    if (!input.files.length) return
-    if (!scale) return status('Choose the .scl file of the tuning. Its .kbm file can be chosen together with it.')
-    enqueue(async () => {
-      // The app refuses more than a megabyte, so there is no need to read more.
-      const [scl, kbm] = await Promise.all([scale, map].map(async (blob) => new Uint8Array(blob ? await blob.slice(0, 2 ** 20 + 1).arrayBuffer() : 0)))
-      const name = new TextEncoder().encode(scale.name.slice(0, -4))
-      lend(ui.exports, [name, scl, kbm], (...slices) => ui.exports.app_tuning_file(ui.handle, ...slices))
-      ui.wake()
-    })
-  }
+  input.onchange = () => input.files.length && enqueue(() => openTuning([...input.files]))
   input.click()
+}
+
+async function openTuning(files) {
+  const file = (ending) => files.find(({ name }) => name.toLowerCase().endsWith(ending))
+  const [scale, map] = [file('.scl'), file('.kbm')]
+  if (!scale) return status('Choose the .scl file of the tuning. Its .kbm file can be chosen together with it.')
+  // The app refuses more than a megabyte, so there is no need to read more.
+  const [scl, kbm] = await Promise.all([scale, map].map(async (blob) => new Uint8Array(blob ? await blob.slice(0, 2 ** 20 + 1).arrayBuffer() : 0)))
+  const name = new TextEncoder().encode(scale.name.slice(0, -4))
+  lend(ui.exports, [name, scl, kbm], (...slices) => ui.exports.app_tuning_file(ui.handle, ...slices))
+  ui.wake()
 }
 
 async function openInstrument(files) {
@@ -3794,7 +3826,7 @@ function chooseReaperFiles(add, folder, open = openReaper) {
   const input = Object.assign(document.createElement('input'), { type: 'file', multiple: true, webkitdirectory: folder })
   input.onchange = () => {
     const files = [...input.files]
-    if (files.length) enqueue(() => add ? addReaperAudio(files) : open(files))
+    if (files.length) enqueue(() => add ? addReaperFiles(files) : open(files))
   }
   input.click()
 }
@@ -3832,16 +3864,33 @@ async function openArdour(selection) {
   status('Reading Ardour session…')
   const { exports, handle } = ui
   try {
-    const { name, bytes, midi, files } = await readArdour(selection)
+    const { files, ...session } = await readArdour(selection)
     status('')
-    const encode = (text) => new TextEncoder().encode(text)
-    if (lend(exports, [encode(name), bytes, encode(midi.names.join('\n')), midi.sizes, midi.bytes], (...slices) => exports.app_ardour_open(handle, ...slices))) {
+    if (previewArdour(session)) {
       const rights = pull(exports, Uint8Array, (ptr, size) => exports.app_ardour_rights(handle, ptr, size))
-      showReaper(name, files, JSON.parse(new TextDecoder().decode(rights)))
+      showReaper(session.name, files, JSON.parse(new TextDecoder().decode(rights)))
+      reaperSet.session = session
     } else ui.wake()
   } finally {
     status('')
   }
+}
+
+function previewArdour({ name, bytes, midi }) {
+  const { exports, handle } = ui
+  const encode = (text) => new TextEncoder().encode(text)
+  return lend(exports, [encode(name), bytes, encode(midi.names.join('\n')), midi.sizes, midi.bytes], (...slices) => exports.app_ardour_open(handle, ...slices))
+}
+
+/** Files that the user adds to the preview. New MIDI files belong to the session itself, so the app reads that once more. */
+async function addReaperFiles(files) {
+  const set = reaperSet
+  if (set?.session) {
+    const midi = await withMidi(set.session.midi, files)
+    if (set !== reaperSet) return
+    if (midi !== set.session.midi && previewArdour({ ...set.session, midi })) set.session.midi = midi
+  }
+  addReaperAudio(files)
 }
 
 function addReaperAudio(files) {
@@ -3979,7 +4028,6 @@ async function openAafSession(files) {
       state = lend(exports, [data], (...slice) => exports.app_aaf_feed(handle, ...slice))
       if (!state) return
     }
-    session.sounds = JSON.parse(new TextDecoder().decode(pull(exports, Uint8Array, (ptr, size) => exports.app_aaf_needs(handle, ptr, size))))
     aafSession = session
     findAafAudio([])
   } finally {
@@ -3988,10 +4036,12 @@ async function openAafSession(files) {
   }
 }
 
+const aafSounds = () => JSON.parse(new TextDecoder().decode(pull(ui.exports, Uint8Array, (ptr, size) => ui.exports.app_aaf_needs(ui.handle, ptr, size))))
+
 function findAafAudio(files) {
   if (!aafSession) return
   aafSession.add(files)
-  const { count, missing } = aafSession.count(aafSession.sounds)
+  const { count, missing } = aafSession.count(aafSounds())
   ui.exports.app_aaf_found(ui.handle, count, missing)
   ui.wake()
 }
@@ -4000,7 +4050,8 @@ async function importAaf(session) {
   if (!session || session !== aafSession) return
   problems.step('import')
   const { exports, handle } = ui
-  const { sounds } = session
+  // Tracks for single channels have recordings of their own.
+  const sounds = aafSounds()
   const ids = new Uint32Array(sounds.length)
   const lost = new Uint32Array(sounds.length)
   const samples = new Map()
@@ -4325,7 +4376,9 @@ async function exportAbleton(withSound) {
       module: await WebAssembly.compile(await loadEngine()), rate: audio.sampleRate(), plan, saved, sample, signal,
     })
     const progress = (p) => sendExportState(1, p, -200, -200, 0, 'Packing Live set…')
-    const { name, blob } = await abletonArchive({ saved, sample, render, signal, progress })
+    const { exports, handle } = ui
+    const apart = JSON.parse(new TextDecoder().decode(pull(exports, Uint8Array, (ptr, length) => exports.app_save_layers(handle, ptr, length))))
+    const { name, blob } = await abletonArchive({ saved: apart, sample, render, signal, progress })
     signal.throwIfAborted()
     download(blob, name)
     sendExportState(2, 1, -200, -200, blob.size, 'Saved the Live set and its recordings.')
@@ -4951,6 +5004,7 @@ function openOurFile(file) {
   if (SOUNDS_FILE.test(file.name)) return mySounds.open(file)
   if (BACKUP_FILE.test(file.name)) return settle(backUp([file]))
   if (TEMPLATE_FILE.test(file.name)) return ownTemplates.openFile(file)
+  if (SETTINGS_FILE.test(file.name)) return enqueue(() => openSettingsOf(file), 0)
   if (/\.bloodtracks$/i.test(file.name)) enqueue(() => openTracks(file))
   else offerProjectFile(file)
 }
@@ -5941,6 +5995,99 @@ async function startCopies() {
     },
   })
   await folderCopies.start()
+}
+
+// The settings in a file, for another computer.
+
+function useLanguage(code) {
+  if (!language.set(code)) return false
+  document.documentElement.lang = language.tag()
+  ui.exports.app_language(ui.handle, language.code())
+  ui.wake()
+}
+
+async function saveSettings() {
+  status('Collecting your settings…')
+  let done = ''
+  try {
+    keepChoices()
+    const values = collectSettings({ settings, storage: localStorage, controls })
+    const left = []
+    const templates = []
+    const rows = await ownTemplates.rows().catch((error) => void left.push(`Your templates could not be read: ${error.message}.`))
+    for (const { id, name } of rows ?? []) {
+      try {
+        templates.push({ name, file: await ownTemplates.file(id) })
+      } catch (error) {
+        left.push(error.message)
+      }
+    }
+    const file = await writeSettings({ values, sounds: await mySounds.file(), templates })
+    const name = `Bloodline settings ${new Date().toLocaleDateString('sv')}.bloodsettings`
+    download(file, name)
+    if (values.controllers.unknown) left.push('Some assignments of controllers are not in the file. Connect that controller in Preferences, Controllers, and save again.')
+    if (left.length) show(left.join(' '))
+    done = `Check your downloads for ${name}. Your songs are not in it.`
+  } finally {
+    status(done)
+  }
+}
+
+settingsPicker.addEventListener('change', () => {
+  const [file] = settingsPicker.files
+  settingsPicker.value = ''
+  if (file) enqueue(() => openSettingsOf(file), 0)
+})
+
+/** Shows what is in a file of settings, all of it checked. Nothing changes before a person says what to take. */
+async function openSettingsOf(file) {
+  status(`Reading ${file.name}…`)
+  try {
+    const { made, parts, sounds, templates, left } = await readSettings(file)
+    keepChoices()
+    const rows = compare(parts, collectSettings({ settings, storage: localStorage, controls }))
+    const keys = parts.find(({ id }) => id === 'keys')?.values.shortcuts
+    if (keys) left.push(...lostKeys(ui.exports, ui.handle, keys).slice(0, 50).map((name) => `the keys of ${name.slice(0, 120)}`))
+    const own = sounds && await mySounds.read(sounds).catch((error) => void left.push(`your own sounds (${error.message.replace(/\.$/, '')})`))
+    if (own?.count) rows.push({ id: 'own', name: 'Your own sounds and chains', text: `${own.count}, added to those here`, ticked: true })
+    const good = []
+    for (const template of templates) {
+      try {
+        checkProject(template.name, await readSong(template))
+        good.push(template)
+      } catch (error) {
+        left.push(`the template “${template.name}”`)
+      }
+    }
+    if (good.length) rows.push({ id: 'templates', name: 'Your own templates', text: `${good.map(({ name }) => name).join(', ')}, added to those here`, ticked: true })
+    openSettingsFile({
+      name: file.name, made, rows, left,
+      closed: () => surface.focus({ preventScroll: true }),
+      bring: (ids) => new Promise((resolve, reject) => enqueue(() => takeSettings(ids, parts, own, good).then(resolve, reject))),
+    })
+  } finally {
+    status('')
+  }
+}
+
+async function takeSettings(ids, parts, own, templates) {
+  const problems = bringSettings(parts.filter(({ id }) => ids.includes(id)), {
+    settings, storage: localStorage, controls, appearance, useLanguage, listenForKeys,
+    x: ui.exports, handle: ui.handle,
+    usePluginTags: (tags) => usePluginTags(ui, tags),
+    useFingers(mode) {
+      if (!ui.exports.app_finger_mode(ui.handle, mode)) return false
+      settings.set(FINGERS_KEY, mode)
+      livePlay.setFingers(FINGER_MODES[mode])
+    },
+  })
+  if (ids.includes('templates')) problems.push(...await ownTemplates.bringAll(templates))
+  if (ids.includes('own')) {
+    const added = await own.add()
+    if (added < 0) problems.push('Your own sounds could not be added. You may have too many already.')
+  }
+  ui.wake()
+  return ['Done.', ...problems].join(' ')
 }
 
 // Backups of all songs.

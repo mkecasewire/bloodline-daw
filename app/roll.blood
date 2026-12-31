@@ -267,6 +267,8 @@ pub struct Roll {
     /// Whether presses draw the pitch of notes, and whether the instrument plays that.
     pub bending: bool = false
     pub bends_each: bool = true
+    /// Semitones that the pitch wheel bends the track of the notes; see `bend_by`.
+    priv bend_range: u32 = session.BEND_RANGE
     // The bends of the notes by their `curve`, the line being drawn, and new lines by the place of their note.
     priv lines: Map<u32, Vec<session.Point>> = Map.new()
     priv line: Option<PitchLine> = .None
@@ -1420,7 +1422,8 @@ priv fn place_note(mut r: Roll) {
     for n in r.chosen() { if !(last is .Some(x) && x.start + x.length >= n.start + n.length) { last = .Some(n) } }
     let made = if last is .Some(x) { notes.Note { start: x.start + x.length, ..x } } else {
         let at = if r.marker >= r.from && r.marker < r.to { r.marker } else { r.from }
-        let first = if r.drums.is_empty() { 60 } else { catalog.DRUM_FIRST.to_i32() }
+        let kick = catalog.DRUM_FIRST.to_i32()
+        let first = if r.drums.is_empty() { 60 } else if is_drum(r.key_name(kick)) { kick } else { r.first_key }
         notes.Note { start: at - r.origin, length: r.some_unit(), pitch: if r.lock { r.locked(first) } else { first }, velocity: NEW_VELOCITY }
     }
     let room = r.to - r.origin - made.start
