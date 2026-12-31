@@ -1,0 +1,102 @@
+/// The tables behind the recording, and the sounds made for them.
+namespace synth
+
+test "at C7 no new table folds back more than the worst of the first ones" {
+    let bank = new_wave_bank()
+    let worst = [-200.0f64, -200.0]
+    for table in 0..TABLES {
+        if table == RECORDED { continue }
+        for warp in [0.0f64, 1.0, 2.0] {
+            for position in [0.0f64, 0.5, 1.0] {
+                let xs = table_tone(bank, table.to_f64(), position, warp, hertz(96.0))
+                assert peak(xs) > 0.01
+                let part = if table < RECORDED { 0u64 } else { 1 }
+                worst[part] = std.num.max(worst[part], worst_stray(xs, hertz(96.0), 48_000.0, 24_000.0))
+            }
+        }
+    }
+    // The measure itself ends near -92 dB.
+    assert worst[1] < -88.0 && worst[1] < worst[0] + 1.0
+}
+
+test "automation that changes the table clicks no more than the tables themselves" {
+    for (setting, warp) in [(catalog.WT_TABLE_A, catalog.WT_WARP_A), (catalog.WT_TABLE_B, catalog.WT_WARP_B)] {
+        let i = pure(WAVETABLE)
+        set_all(mut i, [(catalog.WT_TABLE_A, 0.0), (catalog.WT_TABLE_B, 0.0), (catalog.WT_MIX, if setting == catalog.WT_TABLE_A { 0.0 } else { 1.0 }), (warp, 0.0)])
+        assert i.note_on(45, 1.0)
+        let steady: Vec<f32> = []
+        for table in 0..TABLES {
+            let alone = pure(WAVETABLE)
+            set_all(mut alone, [(catalog.WT_TABLE_A, table.to_f64())])
+            assert alone.note_on(45, 1.0)
+            steady.push(largest_step(play(mut alone, [], 2000)[500..]))
+        }
+        let from = 0u64
+        for to in [21u64, 5, 32, 20, 26, 31, 28, 19, 23, 0, 30, 24, 1] {
+            let _ = play(mut i, [], 1000)
+            assert i.set(setting, to.to_f64())
+            assert largest_step(play(mut i, [], 1500)) < 1.1 * std.num.max(steady[from], steady[to])
+            from = to
+        }
+    }
+}
+
+// Half a second of a note with an LFO that would take table A far up or down.
+priv fn swayed(table: f64, amount: f64) -> Vec<f32> {
+    let i = pure(WAVETABLE)
+    set_all(mut i, [
+        (catalog.WT_TABLE_A, table), (catalog.WT_RATE, 0.5), (catalog.WT_SOURCE, 3.0), (catalog.WT_DESTINATION, catalog.WT_TABLE_A.to_f64()), (catalog.WT_AMOUNT, amount),
+    ])
+    assert i.note_on(45, 1.0)
+    play(mut i, [], 24_000)
+}
+
+test "a connection moves a table only among the old ones, or only among the new ones" {
+    // A full turn up from any of them ends at the last of its part, and a turn down at its first.
+    for (table, amount, end) in [(15.0f64, 1.0f64, 20.0f64), (15.0, -1.0, 0.0), (20.0, 1.0, 20.0), (22.0, 1.0, 32.0), (30.0, -1.0, 21.0)] {
+        let (xs, want) = (swayed(table, amount), swayed(end, 0.0))
+        for k in 20_000..24_000u64 { assert (xs[k] - want[k]).abs() < 0.001 }
+    }
+}
+
+priv fn sounding(index: u32, keys: [u32], velocity: f64, frames: u64) -> (Instrument, Vec<f32>) {
+    let i = make(WAVETABLE, 48_000.0)
+    let .Some(sound) = catalog.preset(WAVETABLE, index) else { assert false; return (i, []) }
+    for k in 0..sound.values.len() { assert i.set(k.to_u32(), sound.values[k]) }
+    for key in keys { assert i.note_on(key, velocity) }
+    let (left, right) = play_stereo(mut i, [], frames)
+    let both: Vec<f32> = Vec.with_capacity(2 * frames)
+    for k in 0..frames { both.push(left[k]); both.push(right[k]) }
+    (i, both)
+}
+
+priv fn table_loudness_in(both: [f32]) -> f32 { audio.measure_lufs(both, 48_000).integrated_lufs }
+
+/// The sounds for the later tables, which begin at place 35.
+priv fn check_later_sounds(start: u32, end: u32) {
+    for index in start..end {
+        let bass = catalog.wavetable_group(index) == "Bass"
+        // Of the older sounds, half lie between -22 and -18 LUFS with four notes, and between -18 and -15 with three of a bass.
+        let (i, both) = sounding(index, if bass { [36u32, 43, 48][..] } else { [48u32, 52, 55, 60][..] }, 1.0, 72_000)
+        let loud = table_loudness_in(both)
+        assert peak(both) < 1.0
+        assert if bass { loud > -18.5 && loud < -15.0 } else { loud > -22.0 && loud < -17.5 }
+        i.release_all()
+        // -100 dB comes at 5/3 of the release.
+        let release = if catalog.preset(WAVETABLE, index) is .Some(p) { p.values[catalog.WT_RELEASE.to_u64()] } else { 0.0 }
+        let (tail, _) = play_stereo(mut i, [], (release * 80_000.0).to_u64() + 480)
+        assert peak(tail) < 1.0 && !i.active()
+        for key in [36u32, 60, 84] {
+            let (_, one) = sounding(index, [key], 1.0, 48_000)
+            assert peak(one) > 0.02 && peak(one) < 1.0
+        }
+    }
+}
+
+test "the new bass sounds are as loud as the others and end" { check_later_sounds(35, 41) }
+test "the new leads are as loud as the others and end" { check_later_sounds(41, 46) }
+test "the new keys and plucks are as loud as the others and end" { check_later_sounds(46, 53) }
+test "the new pads are as loud as the others and end" { check_later_sounds(53, 57) }
+test "the new strings and brass are as loud as the others and end" { check_later_sounds(57, 60) }
+test "the new bells and voices are as loud as the others and end" { check_later_sounds(60, 67) }
+test "the new moving sounds and effects are as loud as the others and end" { check_later_sounds(67, catalog.preset_count(WAVETABLE)) }

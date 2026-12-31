@@ -1,5 +1,4 @@
 // Sheet music in a file: MusicXML as it is, or packed with other files (.mxl).
-import { indexDawproject, readDawprojectEntry } from './dawproject-import.js'
 
 // As much as the app reads.
 const MAX_BYTES = 32 * 1024 * 1024
@@ -18,6 +17,7 @@ export async function readScore(file) {
 
 /** The container names the score. The rest of the archive, such as pictures, is not unpacked. */
 async function unpack(file) {
+  const { indexDawproject, readDawprojectEntry } = await import('./dawproject-import.js')
   let entry
   try {
     const { entries } = await indexDawproject(file)

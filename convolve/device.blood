@@ -93,7 +93,7 @@ pub fn prepare(rate: f32, ir: [Vec<f32>], settings: Settings) -> Option<Prepared
     if ir.is_empty() || ir.len() > 4 { return .None }
     let n = ir[0].len()
     for path in ir { if path.len() != n { return .None } }
-    let .Some(p) = move Preparation.new(rate, PRESET_COUNT, settings, n, ir.len().to_u32()) else { return .None }
+    let .Some(p) = move Preparation.new(rate, catalog.ROOM_RECORDING, settings, n, ir.len().to_u32()) else { return .None }
     while p.step(ir) == 1 {}
     p.take()
 }

@@ -29,6 +29,7 @@ pub struct Cell {
 }
 
 /// A window on a sample, in seconds, or on a list of notes, in beats.
+// A new field that changes sound needs a line in `same_cell_sound`, or the engine does not hear the change.
 @derive(Eq, std.Json)
 pub struct CellClip {
     pub id: u32

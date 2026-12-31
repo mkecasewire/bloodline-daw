@@ -70,7 +70,7 @@ priv fn beside(p: Project, a: Clip, b: Clip) -> bool {
 
 // Whether the sound goes on over the edge between two pieces as if there were none.
 priv fn runs_on(a: Clip, b: Clip) -> bool {
-    a.takes == b.takes && a.gain == b.gain && a.pitch == b.pitch && a.line == b.line && a.fade_out == 0.0 && b.fade_in == 0.0
+    a.takes == b.takes && a.gain == b.gain && a.pitch == b.pitch && a.stretch_mode == b.stretch_mode && a.line == b.line && a.fade_out == 0.0 && b.fade_in == 0.0
         && (a.offset + a.dur - b.offset).abs() <= TOUCH
 }
 

@@ -19,7 +19,8 @@ export function stretchClip(engine, { settings: { ratio, semitones, mode = 0 }, 
 
   const start = Math.round(offset * rate)
   const end = start + Math.round(dur * rate)
-  const input = channels.map((channel) => channel.subarray(start, end))
+  if (!(start >= 0 && end >= start && end <= channels[0].length)) throw Error('The selected range is outside the recording')
+  const input = channels.map((channel) => channel.slice(start, end))
   if (special) {
     const change = { mode, speed: 1 / ratio, semitones }
     const frames = input[0].length

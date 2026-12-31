@@ -75,12 +75,14 @@ pub fn commands(m: Model) -> Vec<Command> { commands_on(m, chosen_track(m) ?? 0)
 pub fn commands_on(m: Model, id: u32) -> Vec<Command> {
     let all = song_commands()
     all.append_move(tour_commands())
+    if m.ideas.open { idea_commands(mut all, m.ideas) }
     if m.song.is_imported() { all.push(Command { name: "What the import changed…", msg: .Imported { msg: .Open } }) }
     all.append_move(clip_commands())
     all.append_move(view_commands())
     all.append_move(layout_commands())
     for (clip, take, name) in other_takes(m) { all.push(Command { name: name.clone(), msg: .ChooseTake { clip, take }, lanes: true }) }
     all.append_move(track_commands(id))
+    if m.song.track(id) is .Some(t) && t.plays_outside() { all.push(Command { name: "Record the synth", msg: .Render { msg: .Freeze { id } }, track: true }) }
     all.append_move(line_commands())
     all.append_move(range_commands())
     for mode in [RulerMode.Bars, .Time, .Both] {
@@ -130,7 +132,11 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Import from Ableton…", msg: .OpenLiveSet },
         Command { name: "Look through Ableton sets…", msg: .LiveSets { msg: .Open } },
         Command { name: "Import REAPER project…", msg: .Reaper { msg: .Choose } },
+        Command { name: "Import Renoise song…", msg: .Dawproject { msg: .Renoise } },
         Command { name: "Import DAWproject…", msg: .Dawproject { msg: .Choose } },
+        Command { name: "Open a Decent Sampler instrument…", msg: .Sampled { msg: .Open } },
+        Command { name: "Import LMMS project…", msg: .Lmms { msg: .Choose } },
+        Command { name: "Import tracker module…", msg: .Tracker { msg: .Choose } },
         Command { name: "New instrument from recordings…", msg: .Sampled { msg: .Open } },
         Command { name: "Zones of the instrument…", msg: .Zones { msg: .Open } },
         Command { name: "Add tracks from a file…", msg: .Tracks { msg: .Choose } },
@@ -139,6 +145,7 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Try a variant…", msg: .Version { action: .Variants } },
         Command { name: "Earlier versions…", msg: .Version { action: .Open } },
         Command { name: "Songs…", msg: .Song { action: .Show } },
+        Command { name: "Search songs and take tracks or clips…", msg: .Song { action: .Show } },
         Command { name: "Back up all songs…", msg: .Song { action: .BackUp } },
         Command { name: "Save a copy", keys: "Ctrl+S", msg: .SaveFile, reach: .Page },
         Command { name: "Export song or tracks as WAV…", msg: .Export },
@@ -150,6 +157,8 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Finish for release…", msg: .Finish { action: .Open } },
         Command { name: "Key of the song…", msg: .SongKey { msg: .Open } },
         Command { name: "Tuning of the song…", msg: .Tuning { msg: .Open } },
+        Command { name: "Reference songs…", msg: .References { action: .Open } },
+        Command { name: REFERENCE_SWITCH, keys: "Q", msg: .References { action: .Switch } },
         Command { name: "Match a song…", msg: .Match { action: .Open } },
         Command { name: "Loudness", msg: .ToggleLoudness, lanes: true },
         Command { name: "Meters", msg: .MixView { msg: .Toggle } },
@@ -218,12 +227,20 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Crossfader: Slow curve", msg: .Crossfader { msg: .Curve { curve: .Slow } } },
         Command { name: "Drum steps", msg: .DrumSteps },
         Command { name: "Check the mix", msg: .CheckMix { action: .Open } },
+        Command { name: "Find clashes…", msg: .Clashes { action: .Open } },
         Command { name: "Ideas", msg: .Idea { action: .Toggle }, lanes: true },
         Command { name: "Notes", msg: .Notepad { msg: .Toggle }, lanes: true },
         Command { name: "Play an instrument", msg: .Live { msg: .Toggle } },
+        Command { name: "Leave out effects that add delay while playing by hand", msg: .LeaveLate },
         Command { name: "MIDI keyboard: find fingers that bend their own note (MPE)", msg: .Live { msg: .Fingers { mode: 0 } } },
         Command { name: "MIDI keyboard: always bend each note on its own (MPE)", msg: .Live { msg: .Fingers { mode: 1 } } },
         Command { name: "MIDI keyboard: bend all notes together", msg: .Live { msg: .Fingers { mode: 2 } } },
+        Command { name: "Check microphone", msg: .Mic { action: .Check } },
+        Command { name: "Choose microphone", msg: .Mic { action: .Choose } },
+        Command { name: "Try opening the microphone again", msg: .Mic { action: .Retry } },
+        Command { name: "Record the left input in mono", msg: .Mic { action: .Left } },
+        Command { name: "Record the right input in mono", msg: .Mic { action: .Right } },
+        Command { name: "Cut below 80 Hz on the armed track", msg: .Mic { action: .Cut } },
         Command { name: "Chord pads", msg: .ChordPads { msg: .Toggle } },
         Command { name: "Tuner", msg: .Tuner },
         Command { name: "Video", msg: .Video },
@@ -250,6 +267,7 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Scroll to later in the song", keys: "Page Down", msg: .View { action: .Next }, lanes: true },
         Command { name: "Name this part", keys: "Shift+M", msg: .Part { msg: .Add }, lanes: true },
         Command { name: "Loop this part", msg: .Part { msg: .Loop { beat: .None } }, lanes: true },
+        Command { name: "Order of the parts…", msg: .PartOrder { msg: .Open }, lanes: true },
         Command { name: "Go to the previous part", keys: "Shift+Page Up", msg: .Part { msg: .Step { next: false } }, lanes: true },
         Command { name: "Go to the next part", keys: "Shift+Page Down", msg: .Part { msg: .Step { next: true } }, lanes: true },
         Command { name: "Follow the playhead by pages", msg: .View { action: .Pages } },
@@ -393,7 +411,9 @@ priv fn clip_commands() -> Vec<Command> {
         Command { name: "Add backing voices…", msg: .Harmony { msg: .Open }, needs: .Audio, lanes: true },
         Command { name: "Effect on the clip…", msg: .ClipEffect { msg: .Open }, needs: .Audio, lanes: true },
         Command { name: "Clean up the clip…", msg: .Cleanup { msg: .Open }, needs: .Audio, lanes: true },
+        Command { name: "Even out…", msg: .Ride { msg: .Open { track: 0 } }, needs: .Clips, lanes: true },
         Command { name: "Remove a sound…", msg: .PaintOut { msg: .Open }, needs: .Audio, lanes: true },
+        Command { name: "Tidy a voice…", msg: .Voice { msg: .Open }, needs: .Audio, lanes: true },
         Command { name: "Turn upside down…", msg: .Tool { action: .Invert }, needs: .Audio, lanes: true },
         Command { name: "Find key and chords", msg: .Listen { action: .Harmony }, needs: .Audio, lanes: true },
         Command { name: "Split into parts…", msg: .Listen { action: .Choose }, needs: .Audio, lanes: true },
@@ -473,6 +493,7 @@ priv fn track_commands(id: u32) -> Vec<Command> {
         Command { name: "Stop making the sampled copy", msg: .CopySound { msg: .Stop } },
         Command { name: "Group track", msg: .Group { id }, needs: .Plain, track: true },
         Command { name: "Split all drums", msg: .SplitDrums { track: id, only: .None }, needs: .Plain, track: true },
+        Command { name: "Even out the track…", msg: .Ride { msg: .Open { track: id } }, needs: .Plain, lanes: true, track: true },
         Command { name: "Ungroup", msg: .Ungroup { id }, needs: .Group, track: true },
         Command { name: "Send track to…", msg: .Open { menu: .Sends { id } }, needs: .Sender, track: true },
         Command { name: "Track delay…", msg: .Open { menu: .Delay { id } }, needs: .Track, track: true },

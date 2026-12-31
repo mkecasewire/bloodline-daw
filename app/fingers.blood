@@ -101,11 +101,11 @@ pub fn Model.refuses(m: Model, msg: Msg) -> bool {
         // Without clips these name or move the chosen track.
         .Rename | .MoveSelection { .. } => !m.picked.is_empty()
         .Edit { what: .ClipName { .. } } | .Edit { what: .Clip { .. } } | .Edit { what: .Point { .. } } | .LevelLine { .. } | .LinePoint { .. } => true
-        .Tool { .. } | .EditSound { .. } | .Tune { .. } | .ClipEffect { .. } | .Cleanup { .. } | .Web { .. } | .Beats { .. } | .Hear { .. } | .Slices { .. } | .Beat { .. } => true
+        .Tool { .. } | .EditSound { .. } | .Tune { .. } | .ClipEffect { .. } | .Cleanup { .. } | .Voice { .. } | .Web { .. } | .Beats { .. } | .Hear { .. } | .Slices { .. } | .Beat { .. } => true
         .Groove { .. } | .Align { .. } | .Listen { action: .Choose } | .ClipSound { .. } | .ClipColour { .. } | .Open { menu: .ClipColour { .. } } => true
         .ChooseTake { .. } | .Takes { msg: .Keep } | .NewNotes { .. } | .DropWheels | .Launcher { act: .CopyClips } => true
         .Render { msg: .Bounce } | .Render { msg: .Flatten { .. } } | .Render { msg: .FlattenNow { .. } } => true
-        .Linked { msg: .Duplicate } | .Linked { msg: .Free } | .PaintOut { .. } | .Harmony { .. } | .LoopSong { .. } => true
+        .Linked { msg: .Duplicate } | .Linked { msg: .Free } | .PaintOut { .. } | .Harmony { .. } | .PartOrder { .. } | .LoopSong { .. } => true
         // These take the clips of the track along.
         .DuplicateTrack { .. } | .DeleteTrack { .. } | .DeleteGroup { .. } | .SplitDrums { .. } => true
         _ => false

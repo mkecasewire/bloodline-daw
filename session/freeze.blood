@@ -49,7 +49,8 @@ pub fn Session.can_freeze(s: Session, id: u32) -> Vec<u32> {
 }
 
 priv fn freezes(s: Session, t: Track) -> bool {
-    t.kind == TRACK && !t.plays_outside() && !s.recording().contains(t.id) && !t.plays_frozen(s.p.bpm) && uses_devices(t)
+    // For a hardware instrument the host supplies the recorded return instead of an offline render.
+    t.kind == TRACK && !s.recording().contains(t.id) && !t.plays_frozen(s.p.bpm) && uses_devices(t)
         && !heard_part(s, Part.Track { id: t.id }).is_empty()
 }
 
