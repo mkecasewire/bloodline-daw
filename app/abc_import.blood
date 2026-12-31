@@ -1,0 +1,357 @@
+/// Tunes in ABC notation, from a file or pasted: a list if there are several, a preview, and then a track for each voice with the
+/// chords on the chord track and the words in the lyrics.
+namespace app;
+
+priv const ABC_ROW: f64 = 20.0
+priv const ABC_W: f64 = 560.0
+// General MIDI: flute for the tune, and guitar and bass for what goes with it.
+priv const TUNE_SOUND: u8 = 73
+priv const CHORD_SOUND: u8 = 24
+priv const BASS_SOUND: u8 = 32
+priv const PASTED: str = "the pasted text"
+
+/// A text with tunes, until the user chooses Import. Without a book it waits for a text to be pasted.
+pub struct AbcImport {
+    pub name: str = ""
+    pub book: Option<abc.Book> = .None
+    pub tune: Option<abc.Tune> = .None
+    /// Chords that the chord track can hold, and how many it cannot or only simpler.
+    pub chords: Vec<session.SongChord> = []
+    unknown: u64 = 0
+    simpler: u64 = 0
+    pub play: bool = false
+    pub field: ui.TextField = ui.TextField {}
+    x: f64 = -1.0
+    y: f64 = -1.0
+    page: u64 = 0
+}
+
+/// The command, and what its panel does.
+pub enum AbcMsg {
+    Paste
+    Type { change: ui.FieldChange }
+    Pick { index: u64 }
+    /// Back to the list of tunes.
+    List
+    Page { page: u64 }
+    /// Whether the chords are played too.
+    Play
+    Build
+}
+
+/// Whether a pasted text may be a tune for this song: it is empty, nothing was copied here and nothing is open.
+pub fn Model.waits_for_tune(m: Model) -> bool {
+    m.song.project().clips.is_empty() && m.clipboard.is_none() && m.desk.held.is_empty() && m.chords.copied.is_empty() && m.menu is .None && m.edit.is_none() && m.drag.is_none() && !m.launch.open && !m.taking()
+}
+
+/// Reads a text and shows its tunes without touching the song. It goes where it was dropped, or to the start marker for a negative x.
+/// A text without a name was pasted. False if it cannot be read; the status bar says why.
+pub fn Model.open_abc(mut m: Model, name: str, data: [u8], x: f64, y: f64) -> bool {
+    if !can_import_notes(mut m, x, y, "import a tune") { return false }
+    let what = if name.is_empty() { PASTED } else { name.clone() }
+    let book = abc.open(data) catch { abc.Refused { reason } => { m.notice = "Nothing was imported from $what. $reason"; return false } }
+    let one = book.tunes.len() == 1
+    let next = AbcImport { name: name.clone(), book: .Some(move book), x, y }
+    if one && !next.pick(0) { m.notice = "Nothing was imported from $what. ${next.why()}"; return false }
+    m.notice = ""
+    m.abc = .Some(next)
+    m.menu = .Abc
+    true
+}
+
+// Reads one of the tunes for the preview. False if it has nothing to play.
+fn AbcImport.pick(mut a: AbcImport, index: u64) -> bool {
+    let tune = try { a.read(index)? } catch { abc.Refused { .. } => return false }
+    let found = tune_chords(tune)
+    a.chords = found.chords.clone()
+    a.unknown = found.unknown
+    a.simpler = found.simpler
+    a.play = false
+    a.page = 0
+    a.tune = .Some(tune)
+    true
+}
+
+fn AbcImport.read(a: AbcImport, index: u64) -> abc.Tune fails { abc.Refused } {
+    let .Some(b) = a.book else { fail abc.Refused { reason: "" } }
+    b.read(index)?
+}
+
+fn AbcImport.why(a: AbcImport) -> str {
+    let _ = try { a.read(0)? } catch { abc.Refused { reason } => return reason }
+    ""
+}
+
+priv struct TuneChords { chords: Vec<session.SongChord> = [], unknown: u64 = 0, simpler: u64 = 0 }
+
+// The chords as the chord track has them. Each one holds until the next name, also until one that is not a chord.
+priv fn tune_chords(t: abc.Tune) -> TuneChords {
+    let out = TuneChords {}
+    for i in 0..t.chords.len() {
+        let text = t.chords[i].text.trim()
+        let end = if i + 1 < t.chords.len() { t.chords[i + 1].beat } else { t.end }
+        let found = session.parse_chord(text)
+        if found.is_none() {
+            found = plain_chord(text)
+            if found.is_some() { out.simpler += 1 } else { out.unknown += 1 }
+        }
+        let .Some(c) = found else { continue }
+        let beat = t.chords[i].beat
+        if end - beat < session.MIN_CHORD || end > session.MAX_BEATS { out.unknown += 1; continue }
+        out.chords.push(session.SongChord { beat, length: end - beat, ..c })
+    }
+    out
+}
+
+// The major or minor chord that a longer name begins with, such as "D7#9" or "Am(add4)".
+priv fn plain_chord(text: str) -> Option<session.SongChord> {
+    if text.is_empty() || !(text.byte(0) >= 'A' && text.byte(0) <= 'G') { return .None }
+    let used = if text.len() > 1 && text.byte(1) is '#' | 'b' { 2u64 } else { 1u64 }
+    let rest = text[used..]
+    // Not a word such as "Allegro".
+    if !rest.is_empty() && !(rest.byte(0) >= '0' && rest.byte(0) <= '9') && !["m", "(", "+", "-", "/", "add", "aug", "sus", "dim"].any({ x => rest.starts_with(x) }) { return .None }
+    let minor = rest.starts_with("m") && !rest.starts_with("maj")
+    session.parse_chord("${text[0..used]}${if minor { "m" } else { "" }}")
+}
+
+priv fn abc_command(mut m: Model, move msg: AbcMsg, mut cmds: ui.Cmds<Msg>) {
+    if msg is .Paste {
+        m.finish_edit()
+        m.stale = true
+        if m.taking() { m.notice = stop_first("import a tune"); return }
+        m.abc = .Some(AbcImport {})
+        m.menu = .Abc
+        cmds.focus(abc_field_id())
+        return
+    }
+    if msg is .Type { change } {
+        if m.abc is .Some(a) && a.book.is_some() { return }
+        if m.open_abc("", std.bytes.of_str(change.text), -1.0, -1.0) { return }
+        m.abc = .Some(AbcImport {})
+        m.menu = .Abc
+        cmds.focus(abc_field_id())
+        return
+    }
+    let .Some(a) = std.mem.replace(mut m.abc, .None) else { return }
+    m.stale = true
+    if msg is .Build { build_abc(mut m, a); return }
+    match move msg {
+        .Pick { index } => if !a.pick(index) { m.notice = "This tune cannot be read: it has no notes." } else { m.notice = "" }
+        .List => { a.tune = .None; a.page = 0 }
+        .Page { page } => a.page = page
+        .Play => a.play = !a.play
+        _ => ()
+    }
+    m.abc = .Some(a)
+    m.menu = .Abc
+}
+
+priv fn build_abc(mut m: Model, a: AbcImport) {
+    m.finish_edit()
+    let .Some(t) = a.tune else { return }
+    if m.taking() { m.notice = stop_first("import a tune"); return }
+    let song = t.song.clone()
+    for i in 0..song.tracks.len() { song.tracks[i].program = .Some(midi.Program { beat: 0.0, number: TUNE_SOUND }) }
+    if a.play { for x in accompany(t, a.chords) { song.tracks.push(x.clone()) } }
+    let key: Option<session.SongKey> = .None
+    if t.key is .Some(k) { key = .Some(abc_key(k)) }
+    let lines = [session.LyricLine { text: w.text.clone(), beat: w.beat } for w in t.words]
+    if m.place_sung(t.title, song, [], "", lines, key, a.chords, abc_losses(m, a, t), a.x, a.y) && !a.chords.is_empty() { m.chords.shown = true }
+}
+
+priv fn abc_key(k: abc.Key) -> session.SongKey {
+    session.SongKey { tonic: k.tonic.to_u32(), scale: match k.mode { .Major => 0, .Minor => 1, .Dorian => 4, .Phrygian => 5, .Lydian => 6, .Mixolydian => 7, .Locrian => 8 } }
+}
+
+priv fn abc_losses(m: Model, a: AbcImport, t: abc.Tune) -> Vec<str> {
+    let out = [x.clone() for x in t.left_out]
+    if t.key is .Some(k) {
+        let (key, has) = (abc_key(k), m.song.song_key())
+        // Only a song without clips and without a key takes it.
+        if has != .Some(key) && (has.is_some() || !m.song.project().clips.is_empty()) { out.push("its key of ${key_words(key)}") }
+    }
+    if a.unknown > 0 { out.push("${counted(a.unknown, "chord name")} that the chord track does not know") }
+    if a.simpler > 0 { out.push("the added notes of ${counted(a.simpler, "chord")}") }
+    out
+}
+
+// Puts the words into the lyrics while the parts come in. Words of two songs in one list would have no order.
+priv fn place_lines(mut m: Model, lines: [session.LyricLine], at: f64, mut left_out: Vec<str>) {
+    if lines.is_empty() { return }
+    if !m.song.lyrics().is_empty() { left_out.push("the words, because the song has lyrics"); return }
+    if m.song.set_lyrics([session.LyricLine { text: l.text.clone(), beat: if l.beat is .Some(b) { .Some(b + at) } else { .None } } for l in lines]) { m.lyrics.lane = true } else { left_out.push("words without room") }
+}
+
+// The accompaniment
+
+// Chords and a bass in the manner that `patterns` has for the metre, bar by bar over the chords of the tune.
+priv fn accompany(t: abc.Tune, all: [session.SongChord]) -> Vec<midi.Track> {
+    let (chords, bass): (Vec<notes.Note>, Vec<notes.Note>) = ([], [])
+    let (at, next, first, bar) = (0.0f64, 0u64, 0u64, 0u64)
+    let made: Option<patterns.Pattern> = .None
+    let beats: f64 = 4.0
+    while at < std.f64.min(t.end, session.MAX_BEATS) && chords.len() < session.MAX_NOTES / 4 {
+        while next < t.song.signatures.len() && t.song.signatures[next].beat <= at + BARELY {
+            let s = t.song.signatures[next]
+            beats = s.numerator.to_f64() * 4.0 / s.denominator.to_f64()
+            made = band_for(s.numerator.to_u32(), s.denominator)
+            next += 1
+        }
+        // A bar that ends early gives way to the next metre.
+        let to = if next < t.song.signatures.len() { std.f64.min(at + beats, t.song.signatures[next].beat) } else { at + beats }
+        while first < all.len && all[first].end() <= at + BARELY { first += 1 }
+        let here: Vec<session.SongChord> = []
+        for i in first..all.len {
+            if all[i].beat >= to - BARELY { break }
+            let (a, b) = (std.f64.max(all[i].beat, at), std.f64.min(all[i].end(), to))
+            here.push(session.SongChord { beat: a - at, length: b - a, ..all[i] })
+        }
+        if !here.is_empty() {
+            let (own, low) = if made is .Some(p) { (bar_of(p.chords, bar % 4, beats), bar_of(p.bass, bar % 4, beats)) } else { (held_bar([48, 60, 65], beats), held_bar([41], beats)) }
+            for n in chords_over(own, here) { if suits_chord(n, here) { chords.push(notes.Note { start: n.start + at, ..n }) } }
+            for n in bass_over(low, here) { if suits_chord(n, here) { bass.push(notes.Note { start: n.start + at, ..n }) } }
+        }
+        at = to
+        bar += 1
+    }
+    let out: Vec<midi.Track> = []
+    for (name, program, xs, level) in [("Chords", CHORD_SOUND, chords, 70.0f64), ("Bass", BASS_SOUND, bass, 80.0f64)] {
+        if xs.is_empty() { continue }
+        let track = midi.Track { name: name.clone(), channel: 0, program: .Some(midi.Program { beat: 0.0, number: program }) }
+        for n in xs { track.notes.push(midi.Note { start: n.start, length: n.length, pitch: std.num.clamp(n.pitch, 0, 127).to_u8(), velocity: std.f64.clamp(n.velocity * level, 1.0, 127.0).to_u8() }) }
+        out.push(move track)
+    }
+    out
+}
+
+// Four simple bars in this metre, or none if `patterns` has no such style.
+priv fn band_for(top: u32, bottom: u32) -> Option<patterns.Pattern> {
+    for i in 0..patterns.STYLE_COUNT {
+        let .Some(s) = patterns.style(i) else { continue }
+        let alike = s.numerator == top && s.denominator == bottom || top == 2 && bottom == 2 && s.numerator == 4 && s.denominator == 4
+        if alike { return patterns.generate(patterns.Settings { style: i, bars: 4, density: 40, complexity: 0, humanise: 0 }, 7) }
+    }
+    .None
+}
+
+priv fn bar_of(xs: [patterns.Note], bar: u64, beats: f64) -> Vec<notes.Note> {
+    let from = bar.to_f64() * beats
+    [notes.Note { start: n.start - from, length: std.f64.min(n.length, from + beats - n.start), pitch: n.pitch, velocity: n.velocity } for n in xs if n.start >= from && n.start < from + beats - BARELY]
+}
+
+priv fn held_bar(pitches: [i32], beats: f64) -> Vec<notes.Note> { [notes.Note { start: 0.0, length: beats, pitch: p, velocity: 0.7 } for p in pitches] }
+
+// Where the tune names no chord, nothing accompanies it.
+priv fn suits_chord(n: notes.Note, chords: [session.SongChord]) -> bool { n.length > BARELY && chords.any({ c => n.start >= c.beat - BARELY && n.start < c.end() - BARELY }) }
+
+// The panel
+
+priv fn abc_field_id() -> ui.Id { ui.Id.root().child("root").child("menu").child("place").child("box").child("abc").child("text") }
+
+priv fn ask_abc(move msg: AbcMsg) -> Msg { Msg.Abc { msg: move msg } }
+
+// Two columns: what it is, and what comes in. The last ones are what is left out.
+priv fn abc_rows(m: Model, a: AbcImport, t: abc.Tune) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    for x in t.song.tracks { out.push((x.name.clone(), "${general_name(TUNE_SOUND)}, ${counted(x.notes.len(), "note")}")) }
+    if !a.chords.is_empty() {
+        let over = if m.song.chords().is_empty() { "" } else { ", if the song has none there" }
+        out.push(("Chord track", "${counted(a.chords.len(), "chord")}$over"))
+    }
+    if !t.words.is_empty() && m.song.lyrics().is_empty() { out.push(("Lyrics", counted(t.words.len(), "line"))) }
+    for x in abc_losses(m, a, t) { out.push(("Left out", x.clone())) }
+    if !m.song.project().clips.is_empty() { for x in unkept_time(m, t.song, m.landing(a.x, a.y), false, false, 0) { out.push(("Left out", x.clone())) } }
+    if !t.words.is_empty() && !m.song.lyrics().is_empty() { out.push(("Left out", "the words, because the song has lyrics")) }
+    if out[out.len() - 1].0 != "Left out" { out.push(("Left out", "nothing")) }
+    out
+}
+
+priv fn abc_summary(t: abc.Tune) -> str {
+    let repeats = if t.played == t.written { "" } else { " (${t.played} with repeats)" }
+    let key = if t.key is .Some(k) { ", ${key_words(abc_key(k))}" } else { "" }
+    "${counted(t.written, "bar")}$repeats, ${t.numerator}/${t.denominator}$key, ${tempo_text(t.bpm)}"
+}
+
+priv fn draw_abc(mut v: ui.View<Msg>, m: Model, a: AbcImport) {
+    let .Some(book) = a.book else { draw_abc_paste(mut v, m, a); return }
+    let small = ui.Font.sized(11.0, 0)
+    let rows: Vec<(str, str)> = if a.tune is .Some(t) { abc_rows(m, a, t) } else { [] }
+    let listing = a.tune.is_none()
+    let total = if listing { book.tunes.len() } else { rows.len() }
+    let row_h = if listing { 24.0 } else { ABC_ROW }
+    let size = std.f64.clamp(std.f64.floor((m.h - 200.0) / row_h), 1.0, 16.0).to_u64()
+    let pages = std.num.max(1, (total + size - 1) / size)
+    let page = std.num.min(a.page, pages - 1)
+    let end = std.num.min(total, page * size + size)
+    let (w, h) = (std.f64.min(m.w - 20.0, ABC_W), 146.0 + std.num.min(size, total).to_f64() * row_h)
+    panel(mut v, m, (m.w - w) / 2.0, (m.h - h) / 2.0, w, h) { mut v =>
+        v.stack("abc", ui.Box { h: .Fill }) { mut v =>
+            let bold = ui.Font.sized(13.0, ui.FACE_SEMIBOLD)
+            if a.tune is .Some(t) {
+                write(mut v, "Import “${t.title}”", 16.0, 12.0, w - 32.0, 18.0, TEXT, bold)
+                write(mut v, abc_summary(t), 16.0, 33.0, w - 32.0, 16.0, TEXT, small)
+                for i in page * size..end {
+                    let y = 60.0 + (i - page * size).to_f64() * row_h
+                    let lost = rows[i].0 == "Left out"
+                    write(mut v, rows[i].0, 16.0, y, 170.0, 16.0, if lost { DIM_TEXT } else { TEXT }, small)
+                    write(mut v, rows[i].1, 194.0, y, w - 210.0, 16.0, if lost { TEXT } else { DIM_TEXT }, small)
+                }
+            } else {
+                write(mut v, "Choose a tune", 16.0, 12.0, w - 32.0, 18.0, TEXT, bold)
+                write(mut v, "${counted(total, "tune")}${if pages > 1 { ", page ${page + 1} of $pages" } else { "" }}", 16.0, 33.0, w - 32.0, 16.0, DIM_TEXT, small)
+                v.col("tunes", ui.Box { pad: ui.Insets { left: 8.0, top: 56.0, right: 8.0, bottom: 0.0 } }) { mut v =>
+                    for i in page * size..end { v.row_ix(i, ui.Box { h: px(24.0) }) { mut v => item(mut v, "tune", book.tunes[i].title, w - 16.0, false, ask_abc(.Pick { index: i })) } }
+                }
+            }
+            if !a.chords.is_empty() && !listing {
+                v.row("band", ui.Box { pad: ui.Insets { left: 16.0, top: (h - 76.0).to_f32(), right: 0.0, bottom: 0.0 } }) { mut v =>
+                    button(mut v, "play", "Play the chords too", if a.play { .On } else { .Plain }, 150.0, 26.0, false, ask_abc(.Play))
+                    v.describe(if a.play { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Adds a guitar and a bass")
+                }
+            }
+            v.row("actions", ui.Box { pad: ui.Insets { left: 16.0, top: (h - 39.0).to_f32(), right: 16.0, bottom: 0.0 }, gap: 8.0, w: .Fill, h: .Fill }) { mut v =>
+                if !listing && book.tunes.len() > 1 { button(mut v, "list", "All tunes", .Plain, 76.0, 26.0, false, ask_abc(.List)) }
+                if page > 0 { button(mut v, "prev", "Previous", .Plain, 76.0, 26.0, false, ask_abc(.Page { page: page - 1 })) }
+                if page + 1 < pages { button(mut v, "next", "Next", .Plain, 76.0, 26.0, false, ask_abc(.Page { page: page + 1 })) }
+                v.space()
+                button(mut v, "cancel", "Cancel", .Plain, 76.0, 26.0, false, Msg.Escape)
+                if !listing { button(mut v, "import", "Import", .On, 76.0, 26.0, false, ask_abc(.Build)) }
+            }
+        }
+    }
+}
+
+priv fn draw_abc_paste(mut v: ui.View<Msg>, m: Model, a: AbcImport) {
+    let (w, h) = (std.f64.min(m.w - 20.0, 440.0), 122.0f64)
+    panel(mut v, m, (m.w - w) / 2.0, (m.h - h) / 2.0, w, h) { mut v =>
+        v.col("abc", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(14.0), gap: 9.0 }) { mut v =>
+            line(mut v, "title", "Paste a tune in ABC notation", 13.0, ui.FACE_SEMIBOLD, TEXT)
+            let style = v.style(ui.Style { bg: .Some(rgb(FIELD)), border_w: 1.0, border: .Some(rgb(ON)), corners: .Sharp, color: .Some(rgb(TEXT)), pad: ui.Insets.xy(6.0, 0.0) })
+            v.text_field("text", "Paste the whole text here", a.field, ui.FieldSpec { w: .Fill, h: px(24.0), style, font: .Some(ui.Font.sized(12.0, 0)) }, |move change| ask_abc(.Type { change }))
+            v.on_key(.Escape, ui.Mods {}, Msg.Escape)
+            line(mut v, "help", "Nothing changes in the song before you see what is in it.", 11.0, 0, DIM_TEXT)
+            v.row("actions", ui.Box { w: .Fill, h: px(26.0) }) { mut v =>
+                v.space()
+                button(mut v, "cancel", "Cancel", .Plain, 76.0, 26.0, false, Msg.Escape)
+            }
+        }
+    }
+}
+
+/// Whether the host should hand a pasted text to `app_abc_open`.
+@export("app_abc_waits")
+pub fn app_abc_waits(handle: u64) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.waits_for_tune()
+}
+
+/// Shows the tunes of a text in ABC notation before one is imported where it was dropped, or at the start marker for a negative x.
+/// A pasted text has no name. False for one that cannot be read.
+@export("app_abc_open")
+pub fn app_abc_open(handle: u64, name: [u8], file: [u8], x: f32, y: f32) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let text = try { std.text.from_utf8_slice(name)? } catch { std.Malformed => return false }
+    s.model.open_abc(text, file, x.to_f64(), y.to_f64())
+}

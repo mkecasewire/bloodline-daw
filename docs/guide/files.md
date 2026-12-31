@@ -217,6 +217,20 @@ repeats several bars at once, stay out, and so do notes that are set not to play
 Tremolos, slides, cue notes, a fermata over a bar line and written words such as "rit." are not played. The preview and the
 status line count them. A file can be up to 32 MB, and 20,000 bars with its repeats.
 
+## Paste a tune in ABC notation
+
+Many websites have folk tunes as a few lines of text that begin with `X:` and `T:`. Copy the whole text and press **Ctrl+V** in an
+empty song. In a song with clips, press **Ctrl+K**, choose [Paste a tune in ABC notation…](app) and paste into the field. You
+can also drop an `.abc` file, or choose one with **Import sheet music…**.
+
+- If the text holds several tunes, click the one you want. **All tunes** goes back to the list.
+- The preview shows what comes in and what is left out. **Import** adds it in one step, and one **Undo** takes it back.
+- Each voice becomes a track, with repeats and endings played out. The chord names go on the [chord track](notes.md), and the words
+  into the lyrics. An empty song also takes the tempo, time signature and key.
+- **Play the chords too** adds a guitar and a bass that follow the chord names.
+
+Grace notes, ornaments, jumps such as D.C. and instructions for printing do not come in. A tune without a tempo plays at 120 BPM.
+
 ## Import from Guitar Pro
 
 Choose **Other programs › Import Guitar Pro…** or drop a `.gp3`, `.gp4`, `.gp5`, `.gpx` or `.gp` file on the arrangement. Each track with
@@ -289,6 +303,27 @@ first if you need them. Audio that is missing stays silent, and **What the impor
 The project file itself can be very large, because only the audio in use is read, piece by piece. That audio must fit in the
 memory of the browser.
 
+## Import an AAF session
+
+Pro Tools, Logic, Cubase, Premiere, Media Composer and others can export a session as an AAF file. Choose **Other programs › Import AAF
+session…** in the project menu, or drop the file on the window. Import makes a new song. The one you have open stays in **Songs…**.
+
+1. Export the AAF with its audio inside if the other program offers that ("embedded" or "encapsulated"), as WAV or AIFF.
+   If the audio lies beside the session, drop the session and the audio files together, or use **Choose files…** in the preview.
+2. The preview shows the tracks, clips, markers and length, the time of day at which the timeline begins, and what stays behind.
+3. Click **Import**.
+
+Clips keep their names, places, hidden ends, fades, crossfades and gain. Volume that moves becomes a [level line](arrangement.md) on
+each clip, with up to 32 points. Constant pan of a whole track comes along. Two mono recordings that are the sides of a stereo track
+become one stereo recording, and markers become named parts of the song.
+
+An AAF file has no tempo, so the song gets 120 beats a minute, and clips lie where they were in time. The song begins at 0:
+the time of day stays in **What the import changed…** in the project menu.
+
+Not read: pictures, plugin effects, sends, mute and solo, pan that moves, clips that play at another speed, and audio in MXF files.
+The curves of fades are not kept, and recordings with more than two channels are mixed to stereo. A clip that uses only the third or a
+later channel of a recording stays out, and the list says so. Old OMF files cannot be opened.
+
 ## Import an Ardour session
 
 Choose **Other programs › Import Ardour session…** in the project menu and select the folder of the session, or drop that folder on the window. It
@@ -351,7 +386,7 @@ The mix comes along too:
 - Equalisers, compressors, noise gates and limiters that the program saved in the standard form of the format. An equaliser with more than
   four bands becomes several. Bloodline's limiter has no gain of its own, and band pass and notch bands are left out.
 
-Other effects and plugins are left out, and the preview says how many. **Save as DAWproject** writes the same things;
+Tracks with notes play our Synth; choose other instruments afterwards. Other effects and plugins are left out, and the preview says how many. **Save as DAWproject** writes the same things;
 curves become short straight lines, and the message at the end counts what was left out.
 
 Audio is read one file at a time so large projects stay within memory. Damaged files are refused without changing the open song. To save a song as `.dawproject` with instrument, frozen, and stretched audio, see [Export](export.md).

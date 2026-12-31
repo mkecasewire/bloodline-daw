@@ -203,7 +203,7 @@ test "every sound is about as loud as those of the Synth, stays below full scale
     for index in 0..catalog.preset_count(CHOIR) {
         // Eight parts, because it takes long.
         if index.to_u64() % 8 != seed { continue }
-        let .Some(sound) = catalog.preset(CHOIR, index) else { assert false; return }
+        let .Some(sound) = catalog.first_preset(CHOIR, index) else { assert false; return }
         let i = make(CHOIR, 48_000.0)
         for k in 0..sound.values.len() { assert i.set(k.to_u32(), sound.values[k]) }
         let keys: Vec<u32> = if sound.values[catalog.VOICES_ONE_VOICE.to_u64()] == 1.0 { [57] } else { [57, 60, 64, 69] }

@@ -23,9 +23,11 @@ Two WebAssembly modules, both Blood, both with zero host imports. JavaScript is 
 | `synth/`, `organ/`, `strings/` | pure Blood packages | instruments, including drawbar organ, electric piano, plucked or struck strings, winds and brass, and a chip |
 | `bloodsynth/` | pure Blood package | the 90 calculated instruments of [Bloodsynth](https://github.com/LordEmonad/bloodsynth), one file for each group; `built` says which are there, and the app offers only those. Its `LICENSE` is copied into the site |
 | `tracker/` | pure Blood package | reading MOD, S3M, XM and IT modules: plays them through once and gives notes, curves and samples |
+| `vital/` | pure Blood package | reading sounds made for Vital: settings, connections, and the waves of their tables |
 | `remix/` | pure Blood package | a new order for the slices of a loop |
 | `midi/` | pure Blood package | reading and writing MIDI files |
 | `guitarpro/` | pure Blood package | reading Guitar Pro files into the song of `midi/` |
+| `abc/` | pure Blood package | reading tunes in ABC notation into the song of `midi/`, with their chords and words |
 | `catalog/` | pure Blood package | the kinds of devices with their settings, ranges and sample slots |
 | `meter/` | pure Blood package | loudness, true peak, correlation and spectrum, in the engine |
 | `flac/` | pure Blood package (`flac_stream`) | streaming FLAC encoding (used by `engine` for export) and decoding |
@@ -220,7 +222,9 @@ A motion moves one control along its slider by `depth` times its shape, around t
 in every step that reads lanes. `what`, `index` and `param` are those of a lane, and no two rows move one control. `values` are
 the steps of shape 5, attack and release in seconds of shape 7, and pairs of place and value for the points of shape 8. Shape 7
 follows the sound of a track, before its fader: `seed` is twice its row, and one more to take it after its effects. `what` 3 is
-a setting of an instrument, as 1, whose rounds start with each note. The motions have no count in the header: they fill the space between the points and the notes of cells. Their
+a setting of an instrument, as 1, whose rounds start with each note. Shapes 9 to 15
+go with what is played on the instrument of the control's own track, from there or from the wheels and notes of the song: wheel,
+pressure, pedal, pitch wheel, and the strength, key or a random value of the last note, or of each with `what` 3. The motions have no count in the header: they fill the space between the points and the notes of cells. Their
 place in a round is that of the song, and in a stopped song it runs on from the playhead. A level or pan turns a jump into a
 slope over the 10 ms before it. The formulas are in `catalog/motion.blood`, for the app too. A plan without material may have
 other motions than the one before. [The design](design/modulators.md) has the reasons.
@@ -1436,6 +1440,8 @@ app_demo(h, ids: [u32]) -> bool                  replaces the project with the d
 app_midi_import(h, name: [u8], file: [u8], x: f32, y: f32) -> bool     adds its parts as tracks where it was dropped; negative x at the start marker
 app_midi_file(h, mut out: [u8]) -> u32           the MIDI file made last; bytes needed, writes only if `out` is large enough
 app_score_open(h, name: [u8], file: [u8], x: f32, y: f32) -> bool      shows what is in a MusicXML file, in UTF-8 and not packed; Import adds it like a MIDI file
+app_vital_read(name: [u8], file: [u8], mut out: [u8]) -> u32           the length of a JSON text in 4 bytes, that text about a sound made for Vital, and the waves of its tables as f32; `web/vital-worker.js` calls it, away from the page
+app_vital_open(h, sounds: [u8], waves: [f32], x: f32, y: f32) -> bool   shows a JSON list of those, at most 32, and the waves of all, before Import puts them on tracks
 app_sheet_file(h, mut out: [u8]) -> u32          the latest MusicXML (168) or staff JSON (252); bytes needed, writes only if `out` is large enough
 app_lyrics_open(h, name: [u8], file: [u8]) -> bool        replaces the lyrics with those of an .lrc or .srt file; false and no change if it cannot be read
 app_lyrics_file(h, mut out: [u8]) -> u32         the lyrics file made last; bytes needed, writes only if `out` is large enough
@@ -1591,6 +1597,12 @@ app_audacity_needs(h, mut out: [u8]) -> u32      its folder and its recordings a
 app_audacity_found(h, pieces: u32, missing: u32) -> bool  how many pieces of audio there are, and how many cannot be found
 app_audacity_build(h, ids: [u32], lost: [u32]) -> bool  after Import only, one sample id per recording, 0 to skip, and its missing pieces
 app_song_mix(h, json: [u8]) -> bool             on a hidden app with the samples: makes its song a set of them, as `SongMix` in `app/song_mix.blood`; false if they do not fit
+app_aaf_begin(h, size: f64, name: [u8]) -> bool  begins to read an AAF session of so many bytes
+app_aaf_wants(h, mut out: [f64]) -> u32          the parts of the file that are needed next, each its place and length in bytes
+app_aaf_feed(h, data: [u8]) -> u32               takes them in a row: 0 after a notice, 1 if more are needed, 2 once the preview is open
+app_aaf_needs(h, mut out: [u8]) -> u32           its recordings as JSON: where each lies in the file, or the name of the file beside it
+app_aaf_found(h, files: u32, missing: u32) -> bool  how many files lie beside it, and how many cannot be found
+app_aaf_build(h, ids: [u32], lost: [u32]) -> bool  after Import only, one sample id per recording, 0 to skip, and 1 where a side is missing
 app_live_begin(h, name: [u8], size: u32) -> bool  begins to read a Live set in steps; `size` is about how long its XML is
 app_live_add(h, bytes: [u8]) -> bool  takes the next piece of the XML; false after a notice if there is too much
 app_live_read(h) -> f64      reads for a millisecond or so and returns the share that is done: at 1 the app asks for the audio; below 0 the set is
@@ -1654,6 +1666,10 @@ storage, `44` find the companion app (0), start it (1) or open the page to downl
 `290` chooses an Audacity project (0) or the folder with its audio (1), fetches that audio and calls `app_audacity_build` (2), or forgets the project (−1).
 `web/audacity.js` finds the document and each piece of audio in the SQLite file itself and reads only those pages. The recordings
 are put together one after another, so the file is never whole in memory.
+
+`402` chooses an AAF session (0) or audio beside it (1), fetches its audio and calls `app_aaf_build` (2), or forgets the session (−1).
+The package `aaf/` reads the lists of the file step by step: `app_aaf_wants` names parts of the file and `web/aaf.js` hands them
+over. Recordings inside the file are only named, and the page decodes them straight from it.
 
 `92` manages MIDI controllers (`0` connect, `1` disconnect, `2` refresh, `3` cancel learn, `100 + index` remove assignment), `93` starts learn mode for the key returned by `app_controller_learn`, `94` pairs a Mackie Control desk (`0` clears, otherwise `input + 1024 * output` counted from 1).
 `app_controllers(handle, state, text) -> bool` receives state (`0` disconnected, `1` connected, `2` refused, `3` learning) and tagged lines (`E` error, `L` learning label, `I` input, `O` output, `P` paired indices, `A` assignment label). `app_control_snapshot(handle, out) -> u32` writes tab-separated mix and transport state. `app_control_gesture(handle, op, kind, track_id, value) -> bool` applies `0` begin, `1` set, `2` commit, `3` press, or `4` press a pad, without trapping. With `4`, `kind` is 0 cell, 1 row, 2 stop a track, 3 stop all, 4 all back, 5 Capture, 6 to 9 move the pads up, down, left and right, 10 lets go of a cell and 14 of the L key, 11 to 13 are for repeating held keys; `track_id` is the row (for 2 the track) and `value` the column of a cell, both counted from where the pads begin (`Model.launch.pad_row` and `pad_col`, `app/pads.blood`). In settings these are `pad.cell.ROW.COL`, `pad.row.ROW`, `pad.stop.COL` and `pad.NAME`; `pad.fill` learns a whole box from two corners. The snapshot's line `G`, then 1 while capturing, then a digit for each cell (0 empty, 1 filled, 2 waiting, 3 playing; rows separated by commas) lights the lamps. `web/pads.js` knows how boxes number and light their pads. A pad that has a place gives no note to `web/note-input.js`, and its launch goes to the engine before anything is drawn. For `1` the kind is 0 Main volume, 1 volume, 2 pan, 3 to 10 the macros of a track, or of Main for track 0, and 32 the crossfader. The line `X` has its place, only while a track is on a side. A line `K` of the snapshot has the track, place, value and name of a macro. Assignments and desk pairing live in `web/settings.js`, never in the project; MIDI is requested only when connecting.
@@ -1741,7 +1757,7 @@ See “Supporting a recorded drum”.
 Turn into drums: `390` listens to the clip in its argument (0 stops and forgets it); `391` plays the group in its argument, counted from 1.
 See “Drums from the mouth”.
 
-Own tables: `297` with 0 chooses a file, with a sample id stores the table that `app_table_made` gives, and with a negative id wants the audio of
+Own tables: `297` with 0 chooses a file, with a sample id stores the table that `app_table_made` gives (an import of sounds made for Vital asks once for each table), and with a negative id wants the audio of
 that sample for `app_table_picture`. `298` saves the sample in its argument as a WAV file with a `clm ` note. `web/own-table.js` does both.
 
 Clip tool effects use **67** with argument **0** to start a job or **1** to apply its prepared result.
@@ -2393,6 +2409,10 @@ first, then built-in ones, else "Modified".
 `catalog.sound_group`. An instrument whose sounds have a function for their groups calls it there. A sound without a
 group stands under "More". A sampler and Granular are silent without a recording, so their sounds are listed only when they
 are open.
+
+All sounds have one level. The lists in `catalog/` hold a sound as it was written (`catalog.first_preset`), and `catalog.preset`
+moves only its output level, by the trim in `catalog/sound_levels.blood`. `node tools/sound_levels.mjs --write` measures the
+sounds and writes these trims. A song keeps the level that it saved, and its sound keeps its name.
 
 - A chosen sound is in the song at once, in an open gesture as with [Groove](#groove). Each try starts again from the song as
   it was, `Model.saved` leaves it out, and whatever is not a control of the panel or of playing takes it back. **Enter** makes
