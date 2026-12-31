@@ -37,3 +37,29 @@ test "the sound of a video goes on a new track where the video starts, in one st
     assert s.clip(id) is .Some(c) && c.start == 8.0 && s.project().tracks.len() == tracks + 1
     assert s.undo() && s.project().tracks.len() == tracks && s.project().video.is_some()
 }
+
+priv fn film_near(a: f64, b: f64) { assert (a - b).abs() < 0.00001 }
+
+test "another tempo leaves names and pieces of sound at their pictures, and the music on its beats" {
+    let s = fixture()
+    // Ten seconds of sound with the video from beat 4 on, at 60 BPM, cut into two pieces.
+    assert s.set_video("Film.mp4", 1000.0, 4.0)
+    s.set_film_cuts([3.0, 5.4])
+    let sound = s.add_video_sound(1) ?? 0
+    let rest = s.split(sound, 7.3) ?? 0
+    let own = s.add_clip(1, 1, 12.0) ?? 0
+    let names = [s.add_marker(7.0, "On a cut") ?? 0, s.add_marker(8.1, "Between beats") ?? 0, s.add_marker(12.0, "Verse") ?? 0]
+    assert s.set_bpm(90.0)
+    let .Some(cut) = s.marker(names[0]).cloned() else { assert false; return }
+    let .Some(loose) = s.marker(names[1]).cloned() else { assert false; return }
+    film_near(s.project().bpm.between(4.0, cut.beat), 3.0)
+    film_near(s.project().bpm.between(4.0, loose.beat), 4.1)
+    assert s.marker(names[2]) is .Some(verse) && verse.beat == 12.0
+    assert s.clip(sound) is .Some(a) && a.start == 4.0
+    assert s.clip(own) is .Some(c) && c.start == 12.0
+    let piece = if s.clip(rest) is .Some(b) { b.start } else { 0.0 }
+    film_near(s.project().bpm.between(4.0, piece), 3.3)
+    // A change later in the song moves only what comes after it, and one step takes it back.
+    assert s.set_tempo(9.0, 45.0, false) && s.clip(rest) is .Some(d) && d.start == piece
+    assert s.undo() && s.undo() && s.marker(names[0]) is .Some(back) && back.beat == 7.0 && s.clip(rest) is .Some(e) && e.start == 7.3
+}

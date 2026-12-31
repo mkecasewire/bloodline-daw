@@ -19,6 +19,7 @@ pub fn Session.set_video(mut s: Session, name: str, size: f64, start: f64) -> bo
     let v = Video { name: clean, size, start }
     if !valid_video(v) { return false }
     let before = s.p.clone()
+    if !(before.video is .Some(old) && old.name == v.name && old.size == v.size) { s.cuts = [] }
     s.p.video = .Some(move v)
     finish(mut s, move before)
 }
@@ -46,6 +47,48 @@ pub fn Session.add_video_sound(mut s: Session, sample: u32) -> Option<u32> {
     let made: Option<u32> = if s.add_track(v.name) is .Some(track) { s.add_clip(track, sample, v.start) } else { .None }
     if made.is_some() { s.commit() } else { s.cancel() }
     made
+}
+
+/// Says where the cuts of the video are, in seconds from its start. The page finds them; they are neither saved nor undone.
+pub fn Session.set_film_cuts(mut s: Session, cuts: [f64]) { s.cuts = [x for x in cuts] }
+
+// How far, in seconds, a name may stand from a cut and a piece of a recording from its place beside the video.
+priv const FILM_SLACK: f64 = 0.0005
+
+// After another tempo, what belongs to a picture stays with it, while the music keeps its beats. That is a name on a cut or
+// between two sixteenths, and a recording at its own speed that began with the video, such as its sound cut into pieces.
+priv fn keep_with_film(mut s: Session, before: Project) {
+    let .Some(film) = before.video.clone() else { return }
+    if s.p.bpm == before.bpm { return }
+    let (old, now) = (before.bpm.clone(), s.p.bpm.clone())
+    for i in 0..s.p.markers.len() {
+        let x = s.p.markers[i].clone()
+        let second = old.between(film.start, x.beat)
+        let between = (x.beat * 4.0 - std.f64.round(x.beat * 4.0)).abs() > 40.0 * TOUCH
+        if !between && !s.cuts.view_of().any({ cut => (cut - second).abs() <= FILM_SLACK }) { continue }
+        let next = film_beat(film.start, x.beat, old, now)
+        if within(next, 0.0, MAX_BEATS) { s.p.markers[i].beat = next }
+    }
+    sort_markers(mut s.p)
+    // A name that the music keeps gives way by a hair, since no two may share a beat.
+    for i in 1..s.p.markers.len() {
+        let least = s.p.markers[i - 1].beat + 2.0 * TOUCH
+        if s.p.markers[i].beat < least { s.p.markers[i].beat = least }
+    }
+    for i in 0..s.p.clips.len() {
+        let c = s.p.clips[i].clone()
+        if c.tempo != 0.0 || (old.between(film.start, c.start) - c.offset).abs() > FILM_SLACK { continue }
+        if track_index(s.p, c.track) is .Some(t) && s.p.tracks[t].frozen.is_some() { continue }
+        let next = film_beat(film.start, c.start, old, now)
+        if within(next, 0.0, MAX_BEATS) { s.p.clips[i].start = next }
+    }
+}
+
+// The beat that a picture on `beat` has with another tempo. Rounding must not keep it off a beat that the tempo was fitted to.
+priv fn film_beat(start: f64, beat: f64, old: Tempo, now: Tempo) -> f64 {
+    let next = now.after(start, old.between(start, beat))
+    let line = std.f64.round(next * 4.0) / 4.0
+    if (next - line).abs() <= 10.0 * TOUCH { line } else { next }
 }
 
 priv fn valid_video(v: Video) -> bool { valid_name(v.name) && within(v.size, 0.0, MAX_VIDEO_BYTES) && within(v.start, 0.0, MAX_BEATS) }

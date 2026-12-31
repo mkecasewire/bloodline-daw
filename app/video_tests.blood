@@ -166,3 +166,23 @@ test "the window of the video waits while the preferences are open" {
     std.hot.box_put<State>(h, move s)
     assert app_video_covers(h) && close_surface(h)
 }
+
+test "a moment that was marked in the video stays at its picture while the tempo is fitted to others" {
+    let r = Rig.new()
+    let a = r.m.song.project().tracks[0].id
+    assert r.m.song.set_video("Film", 123.0, 0.0)
+    for (sec, name) in [(11.4f64, "Door"), (24.04, "Street"), (38.2, "Chase")] { assert r.m.song.add_marker(session.seconds_to_beats(sec, r.m.bpm()), name).is_some() }
+    // One is on a cut that stands on a beat, as every second does at 120 BPM.
+    r.m.song.set_film_cuts([53.0])
+    assert r.m.song.add_marker(106.0, "Morning").is_some()
+    for i in 0..3 {
+        let marks = r.m.song.project().markers.clone()
+        r.m.range = .Some(Range { from: marks[i].beat, to: marks[i + 1].beat, tracks: [a] })
+        r.run("Fit the tempo to two moments")
+        assert r.m.notice.contains("Fitted")
+        for (k, sec) in [(0u64, 11.4f64), (1, 24.04), (2, 38.2), (3, 53.0)] {
+            assert_near(session.beats_to_seconds(r.m.song.project().markers[k].beat, r.m.bpm()), sec, 0.00001)
+        }
+        assert r.m.song.project().markers[i + 1].beat == std.f64.round(r.m.song.project().markers[i + 1].beat)
+    }
+}

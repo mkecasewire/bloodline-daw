@@ -74,6 +74,7 @@ pub fn app_video_cuts(handle: u64, cuts: [f64]) -> bool {
         prev = sec
     }
     s.model.strip.cuts = [sec for sec in cuts]
+    s.model.song.set_film_cuts(cuts)
     s.model.strip.file = film.name
     s.model.strip.size = film.size
     s.model.stale = true
