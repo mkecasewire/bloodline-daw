@@ -42,7 +42,7 @@ Up to three curves of its own, in beats from the start of the note:
 
 ## Instruments that cannot do it
 
-`catalog.bends_each` names the instruments that bend each note. The others have one pitch wheel for all keys: drums, organ, Bass line, transitions,
+`catalog.bends_each` names the instruments that bend each note. The others have one pitch wheel for all keys: drums, organ, Bass line, Bloodsynth, transitions,
 SF2 and SFZ instruments, VST3 plugins, hardware synths, and any track with effects on notes, which make new notes. There, fingers move the
 wheel by what they have in common: the bend that all of them share, up to its two semitones, and the hardest pressure. That is what
 is recorded, too. Curves that notes have already stay with them, silent, and the note editor says so.
