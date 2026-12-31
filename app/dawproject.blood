@@ -644,7 +644,11 @@ priv fn session_to_dawproject(song: session.Session, mut lost: DawprojectLost) -
                 }
             }
         }
-        export_mix(mut tracks[i], t.effects, t.lanes, sends, frozen_ids.view_of().any({ id => id == t.id }), mut lost)
+        lost.motions += t.motions.len()
+        for s in t.sends { lost.motions += s.motions.len() }
+        let frozen = frozen_ids.view_of().any({ id => id == t.id })
+        if !frozen && t.instrument is .Some(d) { lost.motions += d.motions.len() }
+        export_mix(mut tracks[i], t.effects, t.lanes, sends, frozen, mut lost)
     }
 
     for c in p.clips {
@@ -686,6 +690,7 @@ priv fn session_to_dawproject(song: session.Session, mut lost: DawprojectLost) -
     }
 
     let main = dawproject.Track { id: "master", name: "Master", kind: dawproject.MASTER, gain: clamp_gain(p.master_gain) }
+    lost.motions += p.main_motions.len()
     export_mix(mut main, p.main_effects, p.main_lanes, [], false, mut lost)
     tracks.push(main)
 
