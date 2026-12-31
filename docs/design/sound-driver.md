@@ -152,6 +152,22 @@ output.close()
   nobody has to measure.
 - The `AudioContext` stays, at the driver's rate, for what the page plays beside the engine. It makes no sound itself.
 
+### The second output on the driver
+
+`outputs` has the pair of Main, and after it another pair if one is chosen as the second output. The worker gives that one the third output of
+the engine's node, from the same call and on the same frames, so nothing has to follow a clock and it is not late. The setting `second` keeps
+`{ kind: 'driver', id, at, name }`, with `at` the pair counted from 0. `web/sound-driver.js` reads it at each start, and opens the driver again when it
+changes. If Main has that pair itself, or another driver plays, the second output is missing and the page says so. What only it may have stays
+out of Main then too.
+
+Not there yet:
+
+- **Talk to the band.** A microphone of the browser would need a second `BesideMixer` in the worker for that pair, and a way to turn the music down there.
+- **A device in the rack as an effect on a track.** It needs a kind of effect in the engine that hands its input to a pair of outputs and takes its sound from a
+  pair of inputs, as `bl_outside` does for plugins of the companion. The way there and back takes `margin + in + out` frames, which the engine
+  has to make up for on all other tracks, and the margin may grow while a song plays. The device's own delay has to be measured with a click
+  through it. The setting belongs to the song, but the pairs belong to this computer. An export can only be made in real time.
+
 ### Previews on the driver
 
 On a fresh preview context call `openBeside(context, output)` from `web/beside.js` before giving it to players. It replaces

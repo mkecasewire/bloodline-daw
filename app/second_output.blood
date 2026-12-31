@@ -102,13 +102,17 @@ pub fn Model.forget_marks(mut m: Model) {
 /// How high the page is.
 pub fn second_page_h(m: Model) -> f64 { 250.0 + ITEM_H * (m.second.names.len() + 1).to_f64() }
 
-/// The page of the preferences. `x` is where its text begins and `w` how wide that may be.
-pub fn draw_second_page(mut v: ui.View<Msg>, s: SecondOutput, x: f64, w: f64) {
+/// The page of the preferences. `driver` is whether an ASIO driver plays, `x` is where the text begins and `w` how wide that may be.
+pub fn draw_second_page(mut v: ui.View<Msg>, s: SecondOutput, driver: bool, x: f64, w: f64) {
     let small = ui.Font.sized(11.0, 0)
     let end = 40.0 + ITEM_H * (s.names.len() + 1).to_f64()
     write(mut v, "Second output, for example for headphones", x, 12.0, w - 110.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
-    let lines: Vec<str> = if s.names.is_empty() {
+    let lines: Vec<str> = if driver && s.names.is_empty() {
+        ["The driver has no other pair of outputs."]
+    } else if s.names.is_empty() {
         ["No other output was found. It needs a device with more than two", "channels, or another device whose name appears here. For", "that, press Show my devices under Main output."]
+    } else if driver {
+        ["Main leaves out the click and what you mark Listen first.", "Groups keep their effects. Returns shared with Main are dry", "in the headphones. Single tracks play without sends.", "Both stay in time. A change here stops the song."]
     } else {
         ["Main leaves out the click and what you mark Listen first.", "Groups keep their effects. Returns shared with Main are dry", "in the headphones. Single tracks play without sends.", "Channels on one device stay in time. Another device is late."]
     }

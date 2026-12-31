@@ -72,3 +72,13 @@ test "the host's list of second outputs is taken whole or not at all" {
     let out = [9u32; 2]
     assert app_second(h, mut out) == 1 && out == [1, 9] && app_second(0, mut out) == 0 && !app_seconds(0, 0, false, [])
 }
+
+test "with a driver the page of the second output speaks of its pairs, and says that a change stops the song" {
+    let r = driver_rig(0, 384)
+    r.m.menu = .Preferences { page: .Second }
+    r.redraw()
+    assert painted_text(r).contains("The driver has no other pair of outputs.")
+    r.m.second.names = ["Outputs 3 and 4: Out 3, Out 4"]
+    r.redraw()
+    assert painted_text(r).contains("A change here stops the song.")
+}
