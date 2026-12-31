@@ -1,0 +1,5 @@
+/// Finds pops, breaths and mouth clicks in a voice and turns them down. Builds `voice.wasm`.
+Package {
+    name: "voice"
+    ffi: Ffi { symbols: ["voice_*"] }
+}

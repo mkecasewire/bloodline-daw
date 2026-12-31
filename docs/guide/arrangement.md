@@ -229,6 +229,7 @@ Right-click the clip and look under **Sound**, **Time** or **Notes** for these. 
 | --- | --- |
 | **Clean up…** | Takes out **Noise**, **Hum** or **Clicks**, makes pauses silent with **Silence**, or rebuilds clipped **Peaks**. Set **Strength** and listen. **Hear what was removed** tells you whether you take too much. For noise you can drag over a place that holds nothing else. |
 | **Remove a sound…** | Takes one cough, chair or phone out of a good take. See **Remove a sound from a take** below. |
+| **Tidy a voice…** | Turns down pops, breaths and mouth clicks. See **Tidy a voice** below. |
 | **Correct pitch…** | Brings a sung line in tune. See [Mixing](mixing.md). |
 | **Add backing voices…** | Sings along with a voice. See below. |
 | **Beats…** | Makes a live recording keep time. See [Time and tempo](time.md). |
@@ -277,6 +278,22 @@ darker. [Remove a sound…](app)
 
 Everything more than a few milliseconds before or after a shape stays exactly as it was. The original recording stays in the project. A note
 that begins or ends under the noise cannot be brought back, so keep shapes as short and as low as the noise.
+
+## Tidy a voice
+
+**Edit audio › Tidy a voice…** looks through an audio clip for three things and marks them below its picture: **Pops**, the thumps of
+air on a p or b, **Breaths**, and **Clicks** of the lips and tongue. [Tidy a voice…](app)
+
+1. Set how far each kind is turned down. Breaths only become quieter, because a voice without any sounds odd. Move a slider all the way
+   to the right to take them out, or to the left to keep them as they are.
+2. Click a mark to leave that place alone. It becomes a thin line. Click it again to turn it down.
+   Marks that lie close together go as one until you zoom in.
+3. Zoom in with **+** and move with the arrows. **Before** and **After** play the part in view, and **Hear what was removed** plays only
+   what is taken away.
+4. **Apply** puts a new recording in the clip, as one step to undo. The original recording stays in the project.
+
+It can be wrong, so listen first. With music or much noise under the voice the panel warns you, because then the marks are often wrong.
+Recordings at 8 kHz hold too little to tell an f from a breath.
 
 ## Work with tracks
 

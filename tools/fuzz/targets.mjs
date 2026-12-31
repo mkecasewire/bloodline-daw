@@ -450,6 +450,7 @@ const CALLS = {
     app_job: ['h', 'time'],
     app_tune_notes: ['h', 'id', 'plan'],
     app_paint_found: ['h', 'id', 'map'],
+    app_voice_found: ['h', 'id', 'map'],
     app_paint_view: ['h', 'out64'],
     app_mix_check: ['h', 'time', 'text'],
     app_job_request: ['h', 'out8'],
