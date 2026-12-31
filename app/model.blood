@@ -483,6 +483,8 @@ pub enum Msg {
     DropWheels
     /// Writes the chords of a note clip into the notes of the song.
     KeepChords
+    /// Shows the names of the keys of the open notes, at one of them.
+    NameKeys { key: Option<i32> }
     Linked { msg: LinkedMsg }
     CloseNotes
     /// Sends tracks as a file or adds a friend's; see `on_tracks`.
@@ -727,6 +729,7 @@ pub struct Model {
     pub harmony: Harmonies = Harmonies {}
     pub part_order: PartOrder = PartOrder {}
     pub groove: Grooving = Grooving {}
+    pub naming_keys: NamingKeys = NamingKeys {}
     pub levels_start: StartLevels = StartLevels {}
     pub chords: ChordLine = ChordLine {}
     /// The targets last used to normalise a clip.
