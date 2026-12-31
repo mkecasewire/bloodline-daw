@@ -18,7 +18,7 @@ priv const WT_FIRST: [u32; 10] = [
 /// The settings of an instrument in the order of its pages.
 priv fn paged_settings(kind: u32) -> Vec<u32> {
     let first: Vec<u32> = if kind == catalog.SYNTH { SYNTH_FIRST.to_vec() } else if kind == catalog.FM { FM_FIRST.to_vec() }
-        else if kind == catalog.WAVETABLE { WT_FIRST.to_vec() } else { [] }
+        else if kind == catalog.WAVETABLE { WT_FIRST.to_vec() } else if kind == catalog.ACID { BASS_FIRST.to_vec() } else { [] }
     let all = first.clone()
     for i in 0..catalog.param_count(kind) { if !first.contains(i) { all.push(i) } }
     all
@@ -71,16 +71,4 @@ priv fn synth_idle(kind: u32, index: u32, p: [f64]) -> bool {
             || p[catalog.VOICES_STEP.to_u64()] > 0.0 && (index == catalog.VOICES_VOWEL || index.to_f64() >= catalog.VOICES_STEP_1.to_f64() + p[catalog.VOICES_STEPS.to_u64()])
     }
     false
-}
-
-/// How far the filter in the drawing is down, `delta` of the drawing's width above the cutoff.
-priv fn filter_fall(x: session.Device, delta: f64) -> f64 {
-    let slope = 1.5 * (1.0 + x.params[catalog.SYNTH_STEEP.to_u64()])
-    let way = match x.params[catalog.SYNTH_FILTER.to_u64()].to_u32() {
-        0 => delta
-        1 => delta.abs() / 2.0
-        2 => -delta
-        _ => 0.12 - delta.abs() * 1.5
-    }
-    std.f64.clamp(way * slope, 0.0, 0.64)
 }

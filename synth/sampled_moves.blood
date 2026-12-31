@@ -37,13 +37,13 @@ priv fn wave_of(shape: multisample.Shape, phase: f64) -> f64 {
 }
 
 /// Moves the LFOs of a voice on by one tick and adds everything up. `age` is in seconds.
-fn ZoneMotion.follow(mut m: ZoneMotion, z: multisample.Zone, controls: [f64; 9], age: f64, tick: f64) -> Moved {
+fn ZoneMotion.follow(mut m: ZoneMotion, z: multisample.Zone, controls: [f64; 33], curves: [Vec<f64>], age: f64, tick: f64) -> Moved {
     let out = Moved { cents: z.pitch_depth * m.lift.level, cutoff: m.tilt }
     let depths = [[0.0f64; 4]; 3]
     let count = std.num.min(z.lfos.len(), 3)
     for i in 0..count { depths[i] = [z.lfos[i].pitch, z.lfos[i].cutoff, z.lfos[i].volume, z.lfos[i].rate] }
     for r in z.routes {
-        let x = controls[std.num.min(r.source, 8).to_u64()] * r.amount
+        let x = r.moved(controls[std.num.min(r.source.to_u64(), multisample.MAX_SLIDERS)], curves)
         let k = std.num.min(r.lfo, 2).to_u64()
         match r.target {
             .Pitch => { out.cents += x }
@@ -58,7 +58,7 @@ fn ZoneMotion.follow(mut m: ZoneMotion, z: multisample.Zone, controls: [f64; 9],
             .Attack | .Decay | .Release => {}
         }
     }
-    for g in z.gates { out.factor *= g.level(controls[std.num.min(g.source, 8).to_u64()]) }
+    for g in z.gates { out.factor *= g.level(controls[std.num.min(g.source.to_u64(), multisample.MAX_SLIDERS)]) }
     for i in 0..count {
         let since = age - z.lfos[i].delay
         if since < 0.0 { continue }
@@ -87,9 +87,9 @@ fn ZoneMotion.steer(mut m: ZoneMotion, to: Moved, at_once: bool) {
 }
 
 /// The seconds that controllers add to one of the times of the level's envelope.
-priv fn time_of(z: multisample.Zone, target: multisample.Target, controls: [f64; 9], seconds: f64) -> f64 {
+priv fn time_of(z: multisample.Zone, target: multisample.Target, controls: [f64; 33], curves: [Vec<f64>], seconds: f64) -> f64 {
     let out = seconds
-    for r in z.routes { if r.target == target { out += controls[std.num.min(r.source, 8).to_u64()] * r.amount } }
+    for r in z.routes { if r.target == target { out += r.moved(controls[std.num.min(r.source.to_u64(), multisample.MAX_SLIDERS)], curves) } }
     std.f64.clamp(out, 0.0, 1000.0)
 }
 
@@ -99,33 +99,81 @@ struct Stages {
     k: [f32; 3] = [0.0; 3]
     left: [[f32; 2]; 3] = [[0.0; 2]; 3]
     right: [[f32; 2]; 3] = [[0.0; 2]; 3]
+    /// For a shelf: how much of the input, the band and the low tones it adds up. For a comb: how much comes round again, and its delay
+    /// in frames with its change in each frame.
+    mix: [f32; 3] = [0.0; 3]
+    /// Frames that a comb has kept.
+    kept: u64 = 0
 }
 
 priv fn stage_count(kind: multisample.FilterKind) -> u64 {
     match kind { .Low4 | .High4 => 2, .Low6 | .High6 => 3, _ => 1 }
 }
 
-/// `g` is the tangent of the cutoff, and `peak` makes the damping of the last stage smaller.
-fn Stages.tune(mut s: Stages, kind: multisample.FilterKind, g: f64, peak: f64) {
-    if kind is .Low1 | .High1 { s.a[0] = [(g / (1.0 + g)).to_f32(), 0.0, 0.0]; return }
+/// `g` is the tangent of the cutoff, and `peak` makes the damping of the last stage smaller. `gain` is that of a shelf, in dB.
+fn Stages.tune(mut s: Stages, kind: multisample.FilterKind, g: f64, peak: f64, gain: f64) {
+    if kind is .LowShelf | .HighShelf { s.tune_shelf(kind, g, 1.4142135623730951 * peak, std.f64.pow(10.0, gain / 40.0)); return }
+    // Two equal stages of one pole, a band between them or what it leaves.
+    if kind is .Band1 | .Notch1 { s.set_stage(0, g, 2.0); return }
+    if kind is .Low1 | .High1 | .All1 { s.a[0] = [(g / (1.0 + g)).to_f32(), 0.0, 0.0]; return }
     // Together the stages are a Butterworth filter.
     let damping: [f64; 3] = match stage_count(kind) { 1 => [1.4142135623730951, 0.0, 0.0], 2 => [1.8477590650225735, 0.7653668647301796, 0.0], _ => [1.9318516525781366, 1.4142135623730951, 0.5176380902050415] }
     let count = stage_count(kind)
     for i in 0..count {
         let k = if i + 1 == count { damping[i] * peak } else { damping[i] }
-        let a = 1.0 / (1.0 + g * (g + k))
-        s.a[i] = [a.to_f32(), (g * a).to_f32(), (g * g * a).to_f32()]
-        s.k[i] = k.to_f32()
+        s.set_stage(i, g, k)
     }
 }
 
+priv fn Stages.set_stage(mut s: Stages, i: u64, g: f64, k: f64) {
+    let a = 1.0 / (1.0 + g * (g + k))
+    s.a[i] = [a.to_f32(), (g * a).to_f32(), (g * g * a).to_f32()]
+    s.k[i] = k.to_f32()
+}
+
+/// `level` is the square root of the shelf's gain, which its middle has at the cutoff.
+priv fn Stages.tune_shelf(mut s: Stages, kind: multisample.FilterKind, g: f64, k: f64, level: f64) {
+    let low = kind == .LowShelf
+    s.set_stage(0, if low { g / std.f64.sqrt(level) } else { g * std.f64.sqrt(level) }, k)
+    let mix = if low { [1.0f64, k * (level - 1.0), level * level - 1.0] } else { [level * level, k * (1.0 - level) * level, 1.0 - level * level] }
+    s.mix = [mix[0].to_f32(), mix[1].to_f32(), mix[2].to_f32()]
+}
+
+/// The lowest tone of a comb, in Hz.
+priv const COMB_LOW: f64 = 20.0
+
+/// The frames that a comb keeps for one side.
+priv fn comb_room(rate: f64) -> u64 { std.f64.ceil(rate / COMB_LOW).to_u64() + 2 }
+
+/// Peaks at `hz` and its multiples, `peak` as in `tune`. The delay gets there within a tick.
+fn Stages.tune_comb(mut s: Stages, hz: f64, peak: f64, rate: f64) {
+    let want = (rate / std.f64.max(hz, COMB_LOW)).to_f32()
+    if s.kept == 0 { s.mix[1] = want }
+    s.mix = [(1.0 - peak).to_f32(), s.mix[1], (want - s.mix[1]) / TICK.to_f32()]
+}
+
+/// One frame of a comb: half of what goes round now and half of what did one turn ago. `line` keeps it.
 @inline
-priv fn colour(kind: multisample.FilterKind, a: [[f32; 3]; 3], k: [f32; 3], mut z: [[f32; 2]; 3], x: f32) -> f32 {
-    if kind is .Low1 | .High1 {
+priv fn comb(mut line: [f32], kept: u64, back: f32, delay: f32, x: f32) -> f32 {
+    let room = line.len()
+    let whole = delay.to_u64()
+    let part = delay - whole.to_f32()
+    // Before the first turn is over there is nothing yet.
+    let near = if kept >= whole { line[(kept - whole) % room] } else { 0.0 }
+    let far = if kept >= whole + 1 { line[(kept - whole - 1) % room] } else { 0.0 }
+    let old = near + (far - near) * part
+    let now = x + old * back
+    line[kept % room] = now
+    0.5 * (now + old)
+}
+
+@inline
+priv fn colour(kind: multisample.FilterKind, a: [[f32; 3]; 3], k: [f32; 3], mix: [f32; 3], mut z: [[f32; 2]; 3], x: f32) -> f32 {
+    if kind is .Low1 | .High1 | .All1 {
         let v = (x - z[0][0]) * a[0][0]
         let low = v + z[0][0]
         z[0][0] = low + v
-        return if kind == .Low1 { low } else { x - low }
+        return match kind { .Low1 => low, .High1 => x - low, _ => 2.0 * low - x }
     }
     let y = x
     for i in 0..stage_count(kind) {
@@ -137,8 +185,9 @@ priv fn colour(kind: multisample.FilterKind, a: [[f32; 3]; 3], k: [f32; 3], mut 
         y = match kind {
             .High2 | .High4 | .High6 => y - k[i] * v1 - v2
             // As loud at its middle as what goes in.
-            .Band2 => k[i] * v1
-            .Notch2 => y - k[i] * v1
+            .Band2 | .Band1 => k[i] * v1
+            .LowShelf | .HighShelf => mix[0] * y + mix[1] * v1 + mix[2] * v2
+            .Notch2 | .Notch1 => y - k[i] * v1
             _ => v2
         }
     }
