@@ -504,6 +504,9 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Mix
 
+- **Keep a room for each sound output.** What was measured of your room is off when you plug in headphones, and on again at the speakers.
+  Name several rooms, and hear previews, the album and the set list evened out too. [Check your room…](app) Read more in
+  [Measure, check and compare a mix](check-mix.md).
 - **See what every strip of the mixer does.** Strips show the curve of their equalisers and how much compressors turn
   down. Make them narrow to see about 40 at once. [Narrow or wide strips in the mixer](app) See [Mixing](mixing.md).
 - **See and place your tracks in a room.** Drag marks to the side for the pan and to the back or front for the volume,
