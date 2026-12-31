@@ -19,6 +19,21 @@ space, and deleting one never takes a recording that the other still needs. **De
 start a new song. The one you had open stays in the list. While the new song is being made, a small window says so and nothing
 can be changed, so that no work ends up in the wrong song. Press **Cancel** to go on with the open one.
 
+## Put your songs in order
+
+The buttons above the list in **Songs…** sort it by **Last change**, **Name**, **Length** (longest first) or **Tempo** (slowest first).
+
+- **Folders** stand on the left. Drag a song onto one by its picture or name, or click **Move…** and then the folder. A song lies in
+  one folder at most. **New folder…** makes one. Choose a folder to see only its songs, to give it a new name or to take it
+  away. Its songs then stay, in no folder.
+- **A mark** says how far a song is. Click **No mark** beside it for **Sketch**, again for **In work** and **Finished**. The buttons
+  at the top right show only the songs with one mark.
+- **▶** plays a song without opening it: its last export if this browser kept one, otherwise the first 20 seconds. Plugins are
+  silent in those. Click again to stop.
+
+A backup of all songs takes folders and marks along, but not an empty folder. Copies in a folder of your computer go into a
+folder of the same name there.
+
 ## Try a variant
 
 Try a new [chorus](words.md#chorus) without losing the first one. Choose **Project › Earlier versions…** and click **Try a variant…**,

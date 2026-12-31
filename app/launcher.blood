@@ -17,7 +17,7 @@ pub enum Filling { Stop, File { sample: u32, bpm: f64 }, Notes, Phrase { index: 
 
 /// What was copied. A clip is found by its id, so moving it does no harm. The cells of a block are in `Launcher.block`.
 @derive(Copy, Eq)
-pub enum Copied { Nothing, Stop, Clip { id: u32 }, Block }
+pub enum Copied { Nothing, Stop, Clip { id: u32 }, Block, Song { id: u32 } }
 
 /// One track in the engine's report. A source is 0 for the song, -1 for silence, or the id of a cell's clip.
 @derive(Copy)
@@ -416,20 +416,28 @@ pub fn Model.grid_action(mut m: Model) {
             if from is .Some(a) && to is .Some(b) {
                 if a != b && m.launch.grid.several() && m.chosen_places().contains(a) { m.drop_chosen(a, b, action is .Copy) }
                 else if a != b { m.ask_fill(if action is .Move { .Move { from: a } } else { .Copy { from: a } }, b) }
-                else if m.clip_at(from) is .Some(id) { m.launch.copied = .Clip { id }; m.desk.held.clear() }
-                else if m.song.cell(a.row, a.track).is_some() { m.launch.copied = .Stop; m.desk.held.clear() }
+                else if m.clip_at(from) is .Some(id) { m.hold_cell(.Clip { id }) }
+                else if m.song.cell(a.row, a.track).is_some() { m.hold_cell(.Stop) }
                 else { m.notice = "This cell is empty." }
             }
         }
-        .Paste => if !m.paste_on_track(track) && from is .Some(to) {
+        .Paste => if !m.paste_on_track(track) {
             match m.launch.copied {
-                .Nothing => m.notice = "Copy a cell first."
-                .Stop => m.ask_fill(.Stop, to)
+                .Nothing => m.notice = if m.clipboard.is_some() { "Copy one whole clip to paste into a cell." } else { "Copy a cell or a clip first." }
+                .Song { id } => {
+                    let .Some(c) = m.song.clip(id) else { m.notice = "The copied clip is gone. Copy another one."; return }
+                    let source = c.track
+                    if from is .Some(to) { m.ask_fill(.Song { clip: id }, to) }
+                    else if m.launch.grid.rows.is_empty() { m.clip_in_new_row(id, source) }
+                    else { m.notice = "Choose a cell for the clip." }
+                }
+                _ if from.is_none() => m.notice = "Add a row and choose a cell to paste into."
+                .Stop => if from is .Some(to) { m.ask_fill(.Stop, to) }
                 .Block => m.paste_block()
-                .Clip { id } => {
-                    let source: Option<Place> = .None
-                    for c in m.song.project().cells { if c.clip is .Some(x) && x.id == id { source = .Some(Place { row: c.row, track: c.track }) } }
-                    if source is .Some(a) { if a != to { m.ask_fill(.Copy { from: a }, to) } } else { m.notice = "The copied cell is gone. Copy another one." }
+                .Clip { id } => if from is .Some(to) {
+                    let .Some(c) = m.song.cell_of(id) else { m.notice = "The copied cell is gone. Copy another one."; return }
+                    let source = Place { row: c.row, track: c.track }
+                    if source != to { m.ask_fill(.Copy { from: source }, to) }
                 }
             }
         }
@@ -442,8 +450,7 @@ pub fn Model.grid_action(mut m: Model) {
         .AddRow => if m.new_row().is_some() { m.go_to_row(m.song.project().rows.len() - 1) }
         .CopyRow => if row != 0 {
             let name = m.launch.grid.rows[at.row].name.clone()
-            // A name that only counts goes on counting.
-            let next = if name == "Row ${at.row + 1}" { "Row ${m.launch.grid.rows.len() + 1}" } else { name }
+            let next = m.copy_row_name(name)
             if m.song.copy_row(row, next).is_some() { m.go_to_row(at.row + 1) } else { m.notice = "The project is full. It holds up to ${session.MAX_ROWS} rows." }
         }
         .Mute => if m.song.track(track) is .Some(t) { let _ = m.song.set_track_mute(track, !t.mute) }
@@ -563,6 +570,14 @@ fn Model.launch_row(mut m: Model, row: u32) {
     for (track, stop) in cells { m.mark_stop(track, row, stop) }
 }
 
+// A cell replaces whatever was last copied in the song.
+fn Model.hold_cell(mut m: Model, what: Copied) {
+    m.launch.copied = what
+    m.clipboard = .None
+    m.forget_chords()
+    m.desk.held.clear()
+}
+
 // Filling cells
 
 // Asks first when there is something in the cell.
@@ -615,7 +630,7 @@ pub fn Model.select_cell(mut m: Model, to: Place) {
 
 priv const NO_LOOP: str = "This recording is too short for a loop at this tempo, or the project is full."
 
-priv const NO_CELL: str = "A cell takes notes, and audio that keeps its own speed and pitch, of at least a sixteenth of a beat."
+priv const NO_CELL: str = "The project is full or the clip is too short. A cell needs at least 20 ms and a sixteenth of a beat."
 
 // Puts an empty bar of notes into a cell and opens it. A track without an instrument gets a synth.
 priv fn Model.new_cell_notes(mut m: Model, to: Place) {
@@ -707,7 +722,10 @@ pub fn Model.drop_clip_in_grid(mut m: Model, clip: u32, x: f64, y: f64) {
         m.notice = "Drop the clip on a cell."
         return
     }
-    let track = m.launch.grid.tracks[col].id
+    m.clip_in_new_row(clip, m.launch.grid.tracks[col].id)
+}
+
+priv fn Model.clip_in_new_row(mut m: Model, clip: u32, track: u32) {
     m.song.begin()
     if m.new_row() is .Some(row) {
         if m.song.set_cell_clip(row, track, clip).is_some() {
@@ -741,6 +759,22 @@ pub fn hold_pointer(mut v: ui.View<Msg>, m: Model) {
                 }
             }
         }
+    }
+}
+
+// Keep counting after "Row 3" or a previous copy such as "Chorus 2".
+priv fn Model.copy_row_name(m: Model, name: str) -> str {
+    let rows = m.song.project().rows.view_of()
+    let at = name.rfind(" ") catch { NotFound => name.len() }
+    let numbered = at < name.len() && (std.text.parse_u64(name[at + 1..]) ?? 0) > 0
+    let base = if numbered { name[0..at].clone() } else { name.clone() }
+    let n = if numbered && base == "Row" { rows.len() + 1 } else { 2 }
+    loop {
+        let suffix = " $n"
+        let end = base.floor_char_boundary(std.num.min(base.len(), session.MAX_NAME - suffix.len()))
+        let next = "${base[0..end]}$suffix"
+        if !rows.any({ r => r.name == next }) { return next }
+        n += 1
     }
 }
 

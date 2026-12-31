@@ -280,7 +280,7 @@ export async function hands(address) {
       await healthy()
       const left = await ask('left')
       if (soon && left) before = { project: left.project, notes: left.notes }
-      const changed = await difference(before, await song())
+      const changed = await difference(before, await ask('reloaded'))
       if (changed) throw new Fault((soon ? 'Reloading at once loses work' : 'Reloading loses work') + changed)
     },
     /** Saves a copy, opens it, and compares. */

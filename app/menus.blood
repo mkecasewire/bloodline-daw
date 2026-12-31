@@ -93,6 +93,8 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .CellDetails => draw_cell_details(mut v, m)
         .Assign => draw_assign(mut v, m)
         .MidiIn => midi_in_panel(mut v, m)
+        .Players => players_panel(mut v, m)
+        .PlayerTrack { player } => player_track_menu(mut v, m, player)
         .Following => draw_following(mut v, m)
         .ReplaceCell => ask_replace_cell(mut v, m)
         .FlattenCells { id } => ask_flatten(mut v, m, id)
@@ -330,14 +332,12 @@ fn ripple_time(mut m: Model, edit: session.Ripple) {
     }
 }
 
-// The takes next to the one that plays, if a clip with takes is selected alone: clip, take and what to call it.
+// The other visible takes in lane order, with their original numbers.
 priv fn other_takes(m: Model) -> Vec<(u32, u32, str)> {
     let .Some(clip) = m.sole_clip() else { return [] }
     let .Some(c) = m.song.clip(clip) else { return [] }
     let .Some(x) = c.takes else { return [] }
-    let out: Vec<(u32, u32, str)> = []
-    for later in [true, false] { if m.near_take(c, later) is .Some(take) { out.push((clip, take, "Play take ${take + 1} of ${x.count}")) } }
-    out
+    [(clip, take, "Play take ${take + 1} of ${x.count}") for take in m.song.shown_takes(c) if take != x.take]
 }
 
 priv fn frozen_count(m: Model) -> u64 { [t.id for t in m.song.project().tracks if t.frozen.is_some()].len() }

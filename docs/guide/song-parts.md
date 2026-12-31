@@ -101,7 +101,7 @@ exactly that length. Lyrics and a video keep their place, and frozen tracks may 
 ## Find the parts of a finished song
 
 A song that you imported as one long recording has no names yet. Select its clip, right-click it and choose
-**Edit audio › Find its parts…**. Bloodline compares the recording with itself, bar by bar: how loud it is, how bright, and which chords it
+**Stretch › Find its parts…**. Bloodline compares the recording with itself, bar by bar: how loud it is, how bright, and which chords it
 has. Where that changes for good, a new part begins, and parts that sound alike get the same letter.
 
 - Borders that are clear become named parts at once. One **Undo** takes them all away.

@@ -89,6 +89,25 @@ test "cells move and copy by dragging, and copy, paste and clear by keys" {
     assert r.m.launch.open && cells(r) == "Row A/A:beat Row B/B:beat"
 }
 
+test "review993 Ctrl+V takes a clip from the song to the launcher and back" {
+    let r = Rig.new()
+    r.m.picked = [r.m.song.project().clips[0].id]
+    r.key(CTRL, 99.0)
+    r.key(0, G_KEY)
+    r.key(CTRL, 118.0)
+    assert cells(r) == "Row 1/A:loop"
+    let .Some(p) = r.m.cursor_place() else { assert false; return }
+    assert r.m.song.rename_cell(p.row, p.track, "Verse")
+    r.key(CTRL, 99.0)
+    r.key(0, G_KEY)
+    let to = track_id(r, 1)
+    r.m.track = .Some(to)
+    r.m.marker = 12.0
+    r.key(CTRL, 118.0)
+    assert r.m.picked.len() == 1 && r.m.song.clip(r.m.picked[0]) is .Some(c) && c.name == "Verse" && c.track == to && c.start == 12.0
+    assert r.m.marker == 16.0
+}
+
 test "cells, rows and tracks ask the engine, and the grid shows only what it answers" {
     let r = stage()
     r.drag(0, list_row(0.0), body(0.0, 0.0))
@@ -506,16 +525,17 @@ test "moving the start marker to the beginning leaves cells that play alone" {
     assert !r.m.effects.is_empty()
 }
 
-test "Ctrl+D duplicates the row and goes to the copy" {
+test "review993 Ctrl+D gives each duplicate its own name and goes to it" {
     let r = stage()
     r.drag(0, list_row(0.0), body(0.0, 0.0))
     r.click(0, body(0.0, 0.0).0, body(0.0, 0.0).1)
     r.key(CTRL, 100.0)
-    assert cells(r) == "Row A/A:beat Row A/A:beat" && r.m.launch.grid.cursor.row == 1
+    assert cells(r) == "Row A/A:beat Row A 2/A:beat" && r.m.launch.grid.cursor.row == 1
     assert r.m.song.rename_row(row_id(r, 1), "Row 2")
     r.redraw()
     r.key(CTRL, 100.0)
-    assert [x.name.clone() for x in r.m.song.project().rows] == ["Row A", "Row 2", "Row 4", "Row B"]
+    r.key(CTRL, 100.0)
+    assert [x.name.clone() for x in r.m.song.project().rows] == ["Row A", "Row 2", "Row 4", "Row 5", "Row B"]
 }
 
 test "a new row comes into view" {

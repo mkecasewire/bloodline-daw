@@ -520,7 +520,9 @@ export function createRecorder({ context, onLevel, onProblem, onSolved = () => {
       from.node.port.postMessage({ type: 'spare', spare: message.parts.map((part) => new Float32Array(part.buffer)) }, message.parts.map((part) => part.buffer))
       const { next } = take.audio
       if (take.onPiece && next - take.kept >= PIECE_SECONDS * rate) {
-        take.onPiece(take.kept, take.audio.copy(take.kept, next))
+        const marks = take.gaps.slice(take.keptGaps ?? 0).map(({ at, frames }) => ({ at: at + take.audio.from, frames }))
+        take.keptGaps = take.gaps.length
+        take.onPiece(take.kept, take.audio.copy(take.kept, next), ...marks)
         take.kept = next
       }
     } else {

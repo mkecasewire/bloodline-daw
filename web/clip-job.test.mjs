@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { test } from 'node:test'
 import { Worker as Thread } from 'node:worker_threads'
-import { createClipJobs, lineAfter, removed, shapeLevel } from './clip-job.js'
+import { connectClipJobs, createClipJobs, lineAfter, removed, shapeLevel } from './clip-job.js'
 import { instantiate, lend, pull } from './wasm.js'
 
 // Run the same module the browser loads. Only the message ports need a shim.
@@ -59,6 +59,49 @@ function setup(t, overrides = {}) {
   t.after(() => { jobs.stop(); globalThis.Worker = original })
   return { jobs, source, workers, clips, stored, imported, cancelled, progress, errors }
 }
+
+test('connected clip jobs start Reverse and Repair gaps and keep only unrepaired marks', async (t) => {
+  const { workers, errors } = setup(t)
+  const memory = new WebAssembly.Memory({ initial: 1 })
+  function write(ptr, data) {
+    if (ptr) new data.constructor(memory.buffer, ptr, data.length).set(data)
+    return data.length
+  }
+  const audio = { rate: 8000, channels: [new Float32Array(8000)] }
+  const marked = [0.25, 1 / 64]
+  for (const [edit, gaps] of [['Reverse', []], ['Reverse', marked], ['Repair gaps', marked]]) {
+    const bytes = new TextEncoder().encode(JSON.stringify({ clip: 3, tool: edit, settings: { edit } }))
+    const marks = []
+    const x = {
+      memory, blood_alloc: () => 16, blood_free() {}, app_job() {},
+      app_job_request: (h, p) => write(p, bytes),
+      app_clip_source: (h, clip, p) => write(p, Float64Array.of(7, 0, 1, 0, 0, 1)),
+      app_sample_gaps(h, sample, p) {
+        assert.deepEqual([h, sample], [42, 7])
+        return write(p, Float64Array.from(gaps))
+      },
+      app_clip_replace: () => true,
+      app_use_gaps: (h, p, n) => marks.push(...new Float64Array(memory.buffer, p, n)),
+    }
+    let applied
+    const jobs = connectClipJobs({
+      ui: () => ({ exports: x, handle: 42, wake() {} }),
+      store: { sample: async () => audio, putSample() {} }, importSample: async () => 8,
+      enqueue: (run) => { applied = run() }, report: (error) => errors.push(error),
+    })
+    jobs.register(edit, 'worker.js')
+    const preview = { stop() {} }
+    jobs.perform(67, 0, preview)
+    await new Promise(setImmediate)
+    assert.deepEqual(errors, [])
+    const worker = workers.shift()
+    assert.deepEqual(worker.input.settings, edit === 'Repair gaps' ? { edit, gaps: Float64Array.from(marked) } : { edit })
+    worker.send({ channels: audio.channels, offset: 0, dur: 1 })
+    jobs.perform(67, 1, preview)
+    assert.equal(await applied, true)
+    assert.deepEqual(marks, edit === 'Reverse' && gaps.length ? [8, 0.75 - 1 / 64, 1 / 64] : [])
+  }
+})
 
 test('notes a tool heard arrive before its result', async (t) => {
   const order = []
