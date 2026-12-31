@@ -1234,6 +1234,10 @@ app_export_load(h, json: [u8]) -> bool           restores remembered export dial
 app_export_settings(h, mut out: [u8]) -> u32     JSON of current export choices and resolved range; writes only if `out` holds it
 app_export_state(h, state: u32, progress: f32, peak_db: f32, lufs: f32, bytes: f64, note: [u8])
                                                  state 0 idle/stopped, 1 running, 2 finished, 3 failed
+app_loop_pack_plan(h, mut out: [u8]) -> u32      the loops to make as JSON for effect 278; 0 unless a pack is being made
+app_loop_pack_input(h, place: u32, mut out: [f64]) -> u32    the plan of one of them; 0 if it cannot be made any more
+app_loop_pack_midi(h, place: u32, mut out: [u8]) -> u32      its notes as a MIDI file; 0 without any
+app_loop_pack_state(h, state: u32, progress: f64, note: [u8])    0 stopped, 1 at work, 2 done, 3 failed, for the panel
 app_export_film(h, seconds: f64, note: [u8])     how long the song's video is; 0 with the reason if it cannot be exported
 app_export_picture(h, name: [u8])                name of the picture chosen for exports; empty if there is none
 app_sync(h, state: u32, json: [u8]) -> bool      state 0 off, 1 unavailable, 2 on; JSON with ports, following name and problem
@@ -2094,6 +2098,18 @@ Faust, so the runner uses `web/effects/daisy.js` for compilation and rendering. 
 with a fresh instance at the clip boundary and ends at the end of the clip, including the resonator.
 A timeout, a different file or unsafe output fails the job before Apply can import a recording.
 The [collection notes](design/web-plugins-collection.md) give the exact build recipe and credits.
+
+## A pack of loops
+
+"Give loops away as a pack…" uses request `278` to make the pack (0) or stop (-1). `app/loop_pack.blood` keeps the choices and names the
+files. `session/loops.blood` writes the plan of one loop: a clip, a cell or a named part, moved to the start of the song with the
+tempo, bars, chords and automation of its place. `loop_span` rounds it up to whole bars, or to whole beats below one bar; a cell that repeats
+keeps its cycle. `loop_trouble` refuses what has no sound of its own yet: VST3 plugins, hardware synths and audio that is still being stretched.
+
+`savePack` in `web/loop-pack.js` takes all plans and notes at once and then makes one loop after the other in a worker, while the ZIP is
+written. A file's size follows from its bars, so the heads of the ZIP need no sound. `makeLoop` plays at the rate of the project, folds or cuts the
+tail with `renderMix`, closes a step at the seam (`closeSeam`) and changes the rate round the seam. The tempo, key and
+ends of the loop come from `web/wav-place.js`.
 
 ## Finishing a mix
 

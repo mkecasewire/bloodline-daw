@@ -7,6 +7,8 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 
 ## 30 December 2026
 
+- **Give your loops away as a pack.** Choose clips, launcher cells or named parts. Each becomes a WAV file that repeats without a gap, with
+  the tempo and key in its name, all in one ZIP with your terms. [Give loops away as a pack…](app) Read more in [Export](export.md).
 - **Hand over files that know their place in the song.** Exported WAV files carry their time, the tempo, the named parts and the ends of
   a loop, and AIFF is a new format. Read more in [Export](export.md).
 - **Put recordings where they were recorded.** If WAV files say when they were made, one click places them all at their time.

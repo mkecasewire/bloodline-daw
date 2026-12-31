@@ -1,0 +1,172 @@
+/// Single loops to give away: a clip, a cell of the launcher or a named part, alone and from beat 0.
+namespace session
+
+// How far a loop may be from a whole beat and still count as one, in beats.
+priv const LOOP_SLACK: f64 = 0.02
+
+/// What becomes one loop. A cell goes by the id of its clip, a part by the beats between which it lies.
+@derive(Copy, Eq)
+pub enum LoopOf {
+    Clip { id: u32 }
+    Cell { clip: u32 }
+    Part { from: f64, to: f64 }
+}
+
+/// Why something cannot become a loop now, with the track it is about.
+@derive(Copy, Eq)
+pub enum LoopTrouble { Gone, Silent { track: u32 }, Outside { track: u32 }, Plugin { track: u32 }, Stretching { track: u32 } }
+
+/// The beats that a loop covers: whole bars, or whole beats if it is shorter than a bar. A cell that repeats keeps its own cycle and
+/// begins at 0. `.None` if there is no such thing any more.
+pub fn Session.loop_span(s: Session, of: LoopOf) -> Option<(f64, f64)> {
+    match of {
+        .Clip { id } => {
+            let .Some(c) = s.clip(id) else { return .None }
+            .Some((c.start, whole_end(s.p.beats_per_bar, c.start, c.end(s.p.bpm))))
+        }
+        .Cell { clip } => {
+            let .Some(c) = s.cell_of(clip) else { return .None }
+            let .Some(x) = c.clip else { return .None }
+            let beats = x.beats(s.p.bpm)
+            let near = std.f64.round(beats)
+            .Some((0.0, if near >= 1.0 && (beats - near).abs() <= LOOP_SLACK { near } else if x.once { std.f64.ceil(beats) } else { beats }))
+        }
+        .Part { from, to } => if is_range(from, to) { .Some((from, whole_end(s.p.beats_per_bar, from, to))) } else { .None }
+    }
+}
+
+// Where the bars that something fills end, counted from its beginning.
+priv fn whole_end(meter: Meter, from: f64, to: f64) -> f64 {
+    let bar = meter.at(from)
+    if to - from < bar - LOOP_SLACK { return from + std.f64.min(bar, std.f64.max(1.0, std.f64.ceil(to - from - LOOP_SLACK))) }
+    let first = meter.bars(from)
+    let count = std.f64.ceil(meter.bars(to) - first - LOOP_SLACK / meter.at(to))
+    std.f64.min(MAX_BEATS, meter.beat_of(first + count))
+}
+
+/// How many seconds a loop lasts.
+pub fn Session.loop_seconds(s: Session, of: LoopOf) -> f64 {
+    let .Some((from, to)) = s.loop_span(of) else { return 0.0 }
+    if of is .Cell { .. } { to * 60.0 / s.p.bpm.start() } else { s.p.bpm.between(from, to) }
+}
+
+/// The clips of a loop, cut to it and counted from its beginning.
+pub fn Session.loop_clips(s: Session, of: LoopOf) -> Vec<Clip> {
+    let .Some((from, to)) = s.loop_span(of) else { return [] }
+    if of is .Cell { clip } {
+        let .Some(c) = s.cell_of(clip) else { return [] }
+        let .Some(x) = c.clip else { return [] }
+        let made = Clip { id: x.id, ..clip_of(x, c.track, 0.0) }
+        let bpm = Tempo.steady(s.p.bpm.start())
+        if made.end(bpm) > to { keep_head(mut made, to, bpm) }
+        return [made]
+    }
+    let cut = pieces(s.p, [t.id for t in s.p.tracks], from, to)
+    if of is .Clip { id } { cut.retain { c => c.id == id } }
+    for c in mut cut {
+        c.start -= from
+        if of is .Clip { .. } { c.cross_in = 0.0; c.cross_out = 0.0 }
+    }
+    cut
+}
+
+/// What keeps a loop from being made now, or nothing. `dry` leaves the effects out.
+pub fn Session.loop_trouble(s: Session, of: LoopOf, dry: bool) -> Option<LoopTrouble> {
+    let clips = s.loop_clips(of)
+    if clips.is_empty() { return .Some(LoopTrouble.Gone) }
+    let part = of is .Part { .. }
+    let audible = heard(s.p, targets(s.p))
+    if part && !(for i in 0..s.p.tracks.len() { if audible[i] && clips.view_of().any({ c => c.track == s.p.tracks[i].id }) { break true } } else { false }) { return .Some(LoopTrouble.Gone) }
+    for i in 0..s.p.tracks.len() {
+        let t: view Track = s.p.tracks[i]
+        let own = [c.clone() for c in clips if c.track == t.id]
+        // In a part all that is heard counts, such as groups and returns.
+        if own.is_empty() && !(part && t.kind != TRACK) || part && !audible[i] { continue }
+        if t.plays_outside() { return .Some(LoopTrouble.Outside { track: t.id }) }
+        let plugged = t.instrument is .Some(d) && runs(d) || !dry && t.effects.view_of().any({ d => runs(d) })
+        if plugged { return .Some(LoopTrouble.Plugin { track: t.id }) }
+        let mute = !(t.instrument is .Some(d) && d.on) && own.view_of().all({ c => is_notes(s, c) })
+        if !part && mute { return .Some(LoopTrouble.Silent { track: t.id }) }
+        let waits = if of is .Cell { clip } { s.cell_stretches(clip) } else { own.view_of().any({ c => lacks_at(s, of, c) }) }
+        if waits { return .Some(LoopTrouble.Stretching { track: t.id }) }
+    }
+    if part && !dry && s.p.main_effects.view_of().any({ d => runs(d) }) { return .Some(LoopTrouble.Plugin { track: 0 }) }
+    .None
+}
+
+// Whether a clip of a loop waits for its stretched audio, at the tempo of its place in the song.
+priv fn lacks_at(s: Session, of: LoopOf, c: Clip) -> bool {
+    let from = if s.loop_span(of) is .Some(x) { x.0 } else { 0.0 }
+    s.lacks_stretch(Clip { start: c.start + from, ..c.clone() })
+}
+
+// Takes the time before a beat away, with the tempo, bars, chords and automation. The clips are there already.
+priv fn begin_at(mut p: Project, from: f64) {
+    if from <= 0.0 { return }
+    let old = p.clone()
+    p.bpm = old.bpm.rippled(.Remove, 0.0, from)
+    let bars = old.beats_per_bar.rippled(.Remove, 0.0, from)
+    p.beats_per_bar = if bars.is_valid() { bars } else { Meter.steady(4) }
+    let _ = ripple_lanes(mut p, old, .Remove, 0.0, from)
+    let _ = ripple_chords(mut p, old, .Remove, 0.0, from)
+}
+
+/// Writes the plan that plays a loop alone, from the start of the song. A clip or a cell goes through the instrument and effects of its
+/// track at full level, and a part sounds as in the mix. `dry` leaves the effects out, but not those on notes. Returns the length it
+/// needs, 0 if `loop_trouble` says why it cannot be made.
+pub fn Session.loop_input(s: Session, of: LoopOf, dry: bool, mut out: [f64]) -> u64 {
+    if s.loop_trouble(of, dry).is_some() { return 0 }
+    let clips = s.loop_clips(of)
+    let from = if s.loop_span(of) is .Some(x) { x.0 } else { 0.0 }
+    let made = if of is .Part { .. } {
+        let all = s.p.clone()
+        all.cells = []
+        all.rows = []
+        all.loop_on = false
+        all.metronome = false
+        for t in mut all.tracks { t.frozen = .None }
+        begin_at(mut all, from)
+        all.clips = clips
+        if dry {
+            all.main_effects = []
+            for t in mut all.tracks {
+                t.sends = []
+                t.effects.retain { d => catalog.is_note_effect(d.kind) }
+            }
+            prune_lanes(mut all)
+        }
+        all
+    } else {
+        let track = clips[0].track
+        let i = track_index(s.p, track) ?? return 0
+        let t: view Track = s.p.tracks[i]
+        let effects = [d.clone() for d in t.effects if !dry || catalog.is_note_effect(d.kind)]
+        let one = alone(s.p, t, move clips, move effects)
+        one.chords = s.p.chords.clone()
+        if of is .Cell { .. } {
+            // Automation belongs to the song.
+            one.tracks[0].lanes = []
+            one.bpm = Tempo.steady(s.p.bpm.start())
+            one
+        } else {
+            begin_at(mut one, from)
+            if !dry { add_loop_keys(s, mut one, track, from) }
+            one
+        }
+    }
+    write_plan(made, s.samples, s.lists, s.curves, s.stretches, [], 1.0, true, Take {}, 0.0, false, mut out)
+}
+
+// Has the tracks that the effects of a track follow play along unheard, for as long as the loop lasts.
+priv fn add_loop_keys(s: Session, mut made: Project, track: u32, from: f64) {
+    let keys = key_song(s.p, track)
+    if keys.tracks.is_empty() { return }
+    let end: f64 = 0.0
+    for c in made.clips { end = std.f64.max(end, c.end(made.bpm)) }
+    let ids = [x.id for x in keys.tracks]
+    let along = pieces(keys, ids, from, std.f64.min(MAX_BEATS, from + end))
+    for c in mut along { c.start -= from }
+    begin_at(mut keys, from)
+    made.clips.append_move(along)
+    add_unheard(mut made, FIRST_RENDER, keys.tracks)
+}

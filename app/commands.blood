@@ -138,6 +138,7 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Export song or tracks as WAV…", msg: .Export },
         Command { name: "Export each part of the song…", msg: .ExportAct { act: .EachPart } },
         Command { name: "Export the video with the music…", msg: .ExportAct { act: .WithFilm } },
+        Command { name: "Give loops away as a pack…", msg: .LoopPack { msg: .Open } },
         Command { name: "Export MIDI of the song", msg: .ExportMidi { scope: .Song } },
         Command { name: "Export sheet music of the song", msg: .ExportSheet { scope: .Song } },
         Command { name: "Finish for release…", msg: .Finish { action: .Open } },
