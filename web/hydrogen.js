@@ -156,7 +156,7 @@ export function findRecordings(paths, found, files, folder) {
 }
 
 /** The import in the app: `open(files)` shows the preview, and `ask(argument)` answers the app's `HYDROGEN_FILE`. */
-export function connectHydrogen({ app, lend, pull, status, enqueue, buildSet }) {
+export function connectHydrogen({ app, lend, pull, status, enqueue, importSong, buildSet }) {
   let set = null
 
   function add(files) {

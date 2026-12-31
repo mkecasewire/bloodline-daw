@@ -67,7 +67,8 @@ priv fn put_part_head(mut out: std.bytes.Bytes, part: Part, id: u64) {
         let used = kit(part)
         for d in used {
             out.push_str("<score-instrument id=\"P$id-I$d\">")
-            put_element(mut out, "instrument-name", drum(d).name)
+            let own = part.drum_names.get_cloned(d.to_u64()) ?? ""
+            if own.is_empty() { put_element(mut out, "instrument-name", drum(d).name) } else { put_element(mut out, "instrument-name", own) }
             out.push_str("</score-instrument>\n")
         }
         for d in used {

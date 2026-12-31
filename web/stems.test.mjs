@@ -5,7 +5,7 @@ import { readFile } from 'node:fs/promises'
 import { test } from 'node:test'
 import { Engine } from './engine.js'
 import { exportStems } from './stems.js'
-import { chunks, mixPlan, planSamples, planSeconds } from './wasm.js'
+import { chunks, mixPlan, planSamples, planSeconds, withoutTracks } from './wasm.js'
 import { renderMix } from './wav.js'
 
 const RATE = 48000
@@ -481,6 +481,16 @@ test('effects played by the notes of a track or the chords of the song sound as 
   }
 })
 
+test('an effect played by the chords of the song is exported while the first track is marked Listen first', async () => {
+  const plan = planOf([track(1), track(2)], [clip(0, 1, 0, 2), clip(1, 2, 0, 2)], {
+    devices: [[1, 27, RESONATORS, 3]],
+    lanes: [[0, 2, 4, 0, 65536 + 145, 0.7, 65536 + 9 * 4096 + 529]],
+  })
+  const found = await apart(withoutTracks(plan, [1]), ['Pad', 'Bass'])
+  assert.deepEqual(found.names, ['02 Bass.wav'])
+  assert.ok(found.error < 1e-5, `${found.error}`)
+})
+
 test('a group that follows one track adds up, and one that follows a group inside it is named', async () => {
   const names = ['All', 'Band', 'Pad', 'Bass', 'Kick']
   const song = (key, listen = 0) => planOf(
@@ -726,6 +736,18 @@ test('with Main bypassed the files are the mix, and the chains of a rack are in 
     const plain = await run({ ...song, effects: false })
     for (const [i, stem] of plain.stems.entries()) assert.ok(peakOf(stem) > 0.01, plain.names[i])
   }
+})
+
+test('the text file names the tracks that are heard only in the plugins of a rack', async () => {
+  // Drums and Bass reach Main only through Sum, whose finished sound stands for them. Pad also sends there.
+  const plan = planOf(
+    [track(1, { gain: 0 }), track(2, { gain: 0 }), track(3), track(4, { kind: 2 })],
+    [clip(0, 1, 0, 1), clip(1, 2, 0, 1), clip(2, 3, 0, 1), clip(3, FIRST_RENDER, 0, 1)],
+    { sends: [[0, 3 + 4, 1], [1, 3 + 4, 1], [2, 3, 0.5]] },
+  )
+  const { stems, note } = await run({ plan, saved: savedOf('Rack', ['Drums', 'Bass', 'Pad', 'Sum']), bits: 32, range: [0, 1] })
+  assert.deepEqual(stems.map((stem) => peakOf(stem) > 0.01), [false, false, true, true])
+  assert.match(note, /^"Drums", "Bass": silent in their own files\. .*the return "Sum"/m)
 })
 
 test('a chain that squeezes several tracks together is named', async () => {

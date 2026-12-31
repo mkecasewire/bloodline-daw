@@ -209,7 +209,11 @@ pub fn status_text(m: Model) -> str {
     if m.taking() { return m.take_text() }
     if m.cell_taking() { return m.cell_take_text() }
     if !m.sync.following.is_empty() { return "Following ${m.sync.following}" }
-    if m.notes_h() > 0.0 && m.drag.is_none() && m.hover is .None && m.notes is .Some(n) { return if m.shows_steps() { STEPS_HINT.clone() } else { n.roll.hint() } }
+    if m.notes_h() > 0.0 && m.drag.is_none() && m.hover is .None && m.notes is .Some(n) {
+        if m.shows_steps() { return STEPS_HINT.clone() }
+        if n.roll.hover is .ZoomButton && n.roll.notice.is_empty() { return "${m.key_or("Shift+W", "Show the whole clip")} shows the whole clip." }
+        return n.roll.hint()
+    }
     if m.wave_hint() is .Some(text) { return text }
     if m.auto_touched() is .Some(i) { return m.autos.open[i].auto.hint() }
     match if m.drag is .Some(d) { d.grab } else { m.hover } {
@@ -247,6 +251,7 @@ pub fn status_text(m: Model) -> str {
         .Handle { up, .. } if up.is_some() => "Drag up or down to change, or turn the wheel; hold Shift first for fine changes. Double-click to reset. Click a number to type it."
         .Handle { .. } => "Drag sideways to change, or turn the wheel; hold Shift first for fine changes. Double-click to reset."
         .Drawbar { .. } => "Pull down for more, push up for less; hold Shift first for fine changes. Double-click to reset. Click the number to type it."
+        .PadBorder { .. } => "Drag sideways to say from which strength the harder layer plays. Double-click to share the strengths evenly."
         .Key => "Press a key to hear the instrument, or drag along the keys."
         .Source { .. } => "Drag it onto a control to move that. Click to choose from a list."
         .Room { .. } => ROOM_HOW.clone()
@@ -292,6 +297,7 @@ pub fn Model.cursor(m: Model) -> u32 {
         .Body { .. } | .Lane | .TakeLane { .. } | .Detail { .. } => 5
         .Ruler | .MapBox => 6
         .Tempo | .Fader { .. } | .BendLevel { .. } | .Drawbar { .. } | .Handle { across: .None, .. } => 7
+        .PadBorder { .. } => 2
         .Handle { .. } => 1
         _ => 0
     }

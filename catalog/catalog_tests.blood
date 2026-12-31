@@ -1,7 +1,9 @@
 namespace catalog
 
 test "instrument names and recording slots follow the saved codes" {
-    assert INSTRUMENTS == [101u32, 102, 103, 104, 105, 106, 107, 108, 109, 110, 112, 113, 114, 115, 116, 117, 118, 119, 120, 121, 122, 123, 124, 126, 128]
+    assert INSTRUMENTS == [101u32, 102, 103, 104, 105, 106, 107, 108, 109, 110, 112, 113, 114, 115, 116, 117, 118, 119, 120, 121, 122, 123, 124, 125, 126, 127, 128]
+    assert DRIP == 125 && kind_name(DRIP) == .Some("Drip Synth") && sample_count(DRIP) == 0
+    assert param_count(DRIP) == 22 && preset_count(DRIP) == 377
     assert VECTOR == 128 && kind_name(VECTOR) == .Some("Four sounds") && sample_count(VECTOR) == 0
     assert param_count(VECTOR) == 54 && preset_count(VECTOR) == 18
     assert BLOODSYNTH == 124 && kind_name(BLOODSYNTH) == .Some("Bloodsynth") && sample_count(BLOODSYNTH) == 0
@@ -14,6 +16,7 @@ test "instrument names and recording slots follow the saved codes" {
     assert kind_name(STRINGS) == .Some("Strings") && kind_name(GRANULAR) == .Some("Granular")
     assert ADDITIVE == 116 && kind_name(ADDITIVE) == .Some("Harmonics") && sample_count(ADDITIVE) == 0
     assert param_count(ADDITIVE) == 18 && preset_count(ADDITIVE) == 24
+    assert KICK == 127 && kind_name(KICK) == .Some("Kick maker") && param_count(KICK) == 25 && preset_count(KICK) == 18 && sample_count(KICK) == 0
     assert DRONE == 121 && kind_name(DRONE) == .Some("Drone") && sample_count(DRONE) == 0
     assert param_count(DRONE) == 13 && preset_count(DRONE) == 24
     assert ACID == 112 && kind_name(ACID) == .Some("Bass line") && sample_count(ACID) == 0
@@ -69,7 +72,7 @@ test "the new effects and keyboards extend the saved numbers without changing ea
     assert ECHO == 23 && is_effect(ECHO) && kind_name(ECHO) == .Some("Echo")
     assert param_count(ECHO) == ECHO_PARAM_COUNT && preset_count(ECHO) == 6
     assert echo_div_beats(5) == 0.5 && echo_div_beats(6) == 0.75 && echo_div_beats(11) == 4.0
-    assert EFFECTS == [1u32, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 55, 56]
+    assert EFFECTS == [1u32, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56]
     assert GLITCH == 15 && DYNAMIC_EQ == 16 && ORGAN == 106 && PIANO == 107
     assert STRINGS == 108 && GRANULAR == 109
     assert AMP == 17 && MULTIBAND == 18 && TREMOLO == 28 && ROTARY == 36 && LIVE_CLEAN == 41 && CLIPPER == 44
@@ -98,6 +101,8 @@ test "the new effects and keyboards extend the saved numbers without changing ea
     check_patches(VOLUME_SHAPE)
     assert BODY == 48 && kind_name(BODY) == .Some("Wooden body") && param_count(BODY) == 8 && preset_count(BODY) == 6
     check_patches(BODY)
+    assert LOOPER == 54 && kind_name(LOOPER) == .Some("Looper") && param_count(LOOPER) == 9 && preset_count(LOOPER) == 6
+    check_patches(LOOPER)
     assert MAKE_ROOM == 40 && takes_key(MAKE_ROOM) && preset_count(MAKE_ROOM) == 6 && kind_name(MAKE_ROOM) == .Some("Make room")
     assert preset_count(ORGAN) == 16 && preset_count(PIANO) == 14
     assert preset_count(STRINGS) == 26 && preset_count(GRANULAR) == 20

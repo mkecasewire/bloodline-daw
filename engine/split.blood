@@ -27,6 +27,7 @@ priv struct Fork {
 /// latest branch, and what is in the branches adds nothing to the chain.
 priv fn prepare_forks(mut m: Mix, units: [Unit]) {
     m.ahead = Vec.filled(m.slots.len(), 0u64)
+    m.joins = m.ahead.clone()
     for row in 0..m.slots.len() {
         if m.plan.devices[row].kind != catalog.SPLIT { continue }
         let of: Vec<u64> = []
@@ -49,6 +50,7 @@ priv fn prepare_forks(mut m: Mix, units: [Unit]) {
         }
         let most = std.num.max(std.num.max(sums[0], sums[1]), std.num.max(sums[2], sums[3]))
         m.lags[row] += most
+        m.joins[row] = most
         for i in row + 1..end { m.ahead[i] = most - m.ahead[i] }
         let f = Fork { row, id: m.plan.devices[row].id, end, of: move of, renewed: units[slot].renewed }
         for b in 0..4u64 {

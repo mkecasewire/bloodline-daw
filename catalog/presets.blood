@@ -224,6 +224,8 @@ pub fn preset_count(kind: u32) -> u32 {
         BODY => BODY_SOUNDS.len().to_u32()
         LEVELLER => STEADY_LEVEL_SOUNDS.len().to_u32()
         TAPS => TAPS_SOUNDS
+        LOOPER => LOOPER_SOUNDS.len().to_u32()
+        PHASEFIT => PHASE_FIT_SOUNDS.len().to_u32()
         DOUBLER => DOUBLER_SOUNDS.len().to_u32()
         MAKE_ROOM => MAKE_ROOM_SOUNDS.len().to_u32()
         CLIPPER => CLIPPER_SOUNDS.len().to_u32()
@@ -245,10 +247,12 @@ pub fn preset_count(kind: u32) -> u32 {
         ADDITIVE => ADDITIVE_SOUNDS.len().to_u32()
         TRANSITIONS => TRANSITION_SOUNDS
         DRONE => DRONE_SOUNDS.len().to_u32()
+        KICK => KICK_SOUNDS.len().to_u32()
         CHOIR => VOICES_SOUNDS
         WINDS => WINDS_PRESETS.len().to_u32()
         REEDBOX => REEDBOX_SOUNDS.len().to_u32()
         BLOODSYNTH => BLOODSYNTH_SOUNDS.len().to_u32()
+        DRIP => DRIP_SOUNDS.len().to_u32()
         SIX => SIX_SOUNDS.len().to_u32()
         VECTOR => VECTOR_SOUNDS
         ACID => ACID_PRESETS.len().to_u32()
@@ -371,6 +375,10 @@ pub fn first_preset(kind: u32, index: u32) -> Option<Preset> {
         let p = SOFTEN_SOUNDS[i]
         return .Some(Preset { name: p.name.clone(), values: p.values[0..p.values.len()].to_vec() })
     }
+    if kind == PHASEFIT {
+        let p = PHASE_FIT_SOUNDS[i]
+        return .Some(Preset { name: p.name.clone(), values: p.values[0..p.values.len()].to_vec() })
+    }
     if kind == BODY {
         let p = BODY_SOUNDS[i]
         return .Some(filled(BODY, p.name, p.values, []))
@@ -378,6 +386,10 @@ pub fn first_preset(kind: u32, index: u32) -> Option<Preset> {
     if kind == STRIP {
         let p = CHANNEL_STRIP_SOUNDS[i]
         return .Some(Preset { name: p.name.clone(), values: p.values[0..p.values.len()].to_vec() })
+    }
+    if kind == LOOPER {
+        let p = LOOPER_SOUNDS[i]
+        return .Some(filled(LOOPER, p.name, p.values, []))
     }
     if kind == VOLUME_SHAPE {
         let p = VSHAPE_SOUNDS[i]
@@ -416,6 +428,10 @@ pub fn first_preset(kind: u32, index: u32) -> Option<Preset> {
         let p = DRONE_SOUNDS[i]
         return .Some(Preset { name: p.name.clone(), values: p.values[0..p.values.len()].to_vec() })
     }
+    if kind == KICK {
+        let p = KICK_SOUNDS[i]
+        return .Some(Preset { name: p.name.clone(), values: p.values[0..p.values.len()].to_vec() })
+    }
     if kind == STRINGS {
         let p = if i < STRINGS_PRESETS.len() { STRINGS_PRESETS[i] } else { MORE_STRINGS[i - STRINGS_PRESETS.len()] }
         return .Some(Preset { name: p.name.clone(), values: p.values[0..p.values.len()].to_vec() })
@@ -432,6 +448,11 @@ pub fn first_preset(kind: u32, index: u32) -> Option<Preset> {
         let values = [p.default for p in BLOODSYNTH_PARAMS]
         values[BLOODSYNTH_SOUND.to_u64()] = i.to_f64()
         return .Some(Preset { name: BLOODSYNTH_SOUNDS[i].name.clone(), values })
+    }
+    if kind == DRIP {
+        let values = [p.default for p in DRIP_PARAMS]
+        values[DRIP_SOUND.to_u64()] = DRIP_SOUNDS[i].number.to_f64()
+        return .Some(Preset { name: DRIP_SOUNDS[i].name.clone(), values })
     }
     if kind == STRUCK {
         let p = STRUCK_PRESETS[i]
