@@ -83,7 +83,7 @@ Click **Look for new plugins** after you have installed one. It finds them in th
 - Mac: `/Library/Audio/Plug-Ins/CLAP`, or the same folder inside your own **Library**.
 - Linux: `.clap` in your home folder, and the folders `clap` beside the folders `vst3` above.
 
-If you have an older companion, get the newest one. CLAP plugins on a Mac have not been tried yet.
+If you have an older companion, get the newest one. On a Mac, CLAP has only been tried with a test plugin so far.
 
 If a plugin is there as both, choose either. The song keeps the one you chose, and its settings do not fit the other. While a song plays, the
 knobs in the window of a CLAP plugin move a little ahead of what you hear.
