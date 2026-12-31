@@ -192,7 +192,7 @@ try {
       const { tracks } = await song()
       await click(`Effects of ${tracks[0].name}`)
       await click('+ Add')
-      await click('VST3 plugin…')
+      await click('Plugin…')
       await page.click(610, 371)
       const has = (p) => p.tracks[0].effects.some((e) => e.plugin)
       await stored('the plugin in the song', has)

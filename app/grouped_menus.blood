@@ -376,7 +376,11 @@ pub fn entries(m: Model) -> Vec<Entry> {
     }
     // With the lanes in sight there are quicker ways to another take, and a long list is easier there.
     if kind is .Clip && !(m.takes_track() is .Some(id) && m.shows_takes(id)) { for (clip, take, name) in other_takes(m) {
-        if members(out, "Takes").len() == MOST_LINES { break }
+        // In a full group, a line that cannot be used now makes way.
+        if members(out, "Takes").len() == MOST_LINES {
+            let idle = out.find_index({ e => e.group == "Takes" && !e.why.is_empty() }) ?? break
+            let _ = out.remove(idle) ?? break
+        }
         out.push(Entry { group: "Takes", label: name.clone(), keys: "", why: "", on: false, msg: .ChooseTake { clip, take } })
     } }
     out
