@@ -83,6 +83,9 @@ pub fn commands_on(m: Model, id: u32) -> Vec<Command> {
     all.append_move(view_commands())
     all.append_move(layout_commands())
     for (clip, take, name) in other_takes(m) { all.push(Command { name: name.clone(), msg: .ChooseTake { clip, take }, lanes: true }) }
+    if m.dock is .Some(d) && d.instrument && m.plugin_runs(d.device) {
+        all.push(Command { name: "Plugin outputs…", msg: .Plugin { msg: .Outputs { device: d.device } } })
+    }
     all.append_move(track_commands(id))
     all.append_move(macro_commands(m, id))
     if m.song.track(id) is .Some(t) && t.plays_outside() { all.push(Command { name: "Record the synth", msg: .Render { msg: .Freeze { id } }, track: true }) }

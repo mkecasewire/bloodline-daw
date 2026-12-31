@@ -1,0 +1,13 @@
+{
+  "version": 94,
+  "commit": "aa58e41b72252f40a5dfdcbd1d62810c5a52636f",
+  "date": "2026-12-31",
+  "uses": "separate stereo pairs of a plugin instrument",
+  "sha256": "bb918147fe10391b43adeba4bd21b9ef32e5bd6c5076c3517733a05ed6dd0569",
+  "levels": [
+    [-60,-60,-60],
+    [-60,-60,-60],
+    [-60,-60,-60],
+    [-60,-60,-60]
+  ]
+}

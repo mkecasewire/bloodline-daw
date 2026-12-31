@@ -23,8 +23,14 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 - **Adjust the middle or sides with eight bands.** Add Equaliser 8 or keep your four existing bands with
   [Turn into Equaliser 8](app). Try a steep cut, a notch or a tilt. Read more in [Mixing](mixing.md).
 
+## 31 December 2026
+
+- **Mix a drum plugin on separate tracks.** Choose **Outputs…** on the instrument to give the snare or overheads their own fader and effects. Read more in [Plugins](plugins.md).
+
 ## 30 December 2026
 
+- **Keep playing after a plugin stops.** The song goes on without it. Click **Try again** to reopen it with its last saved
+  settings or **Leave it off**. Read more in [VST3 plugins](plugins.md).
 - **Find a plugin by kind or tag.** Group your plugins by maker or kind, star favourites, hide others or return to the last ten.
   [Add effect: VST3 plugin…](app) Read more in [Plugins](plugins.md).
 - **Drop a Live preset on a track.** Drop several together to choose sounds for **My sounds**.
