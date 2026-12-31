@@ -4,7 +4,10 @@ const { basename, join } = require('node:path')
 const { randomUUID } = require('node:crypto')
 const { crc32 } = require('node:zlib')
 
-function reason(error) {
+function reason(error, system = process.platform) {
+  // A no to the question of macOS, or the same later in its settings.
+  if (system === 'darwin' && ['EPERM', 'EACCES'].includes(error.code)) return 'macOS does not let Bloodline write to that folder'
+  if (system === 'darwin' && error.code === 'EBUSY') return 'the folder is busy'
   if (['ENOSPC', 'EDQUOT'].includes(error.code)) return 'the disk is full'
   if (['ENOENT', 'ENODEV', 'ENOTDIR', 'EIO'].includes(error.code)) return 'the folder or drive is missing'
   if (['EBUSY', 'EPERM', 'EACCES'].includes(error.code)) return 'the folder is locked or busy, possibly with OneDrive'
@@ -166,4 +169,4 @@ function createCopies({ app, dialog, shell }) {
   }
 }
 
-module.exports = { createCopies }
+module.exports = { createCopies, reason }
