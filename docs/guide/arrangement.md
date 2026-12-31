@@ -160,13 +160,13 @@ you move clips. **Insert silence here**, **Remove this time** and **Repeat this 
 ## Find the parts of a finished song
 
 A song that you imported as one long recording has no names yet. Select its clip, right-click it and choose
-**Sound › Find its parts…**. Bloodline compares the recording with itself, bar by bar: how loud it is, how bright, and which chords it
+**Edit audio › Find its parts…**. Bloodline compares the recording with itself, bar by bar: how loud it is, how bright, and which chords it
 has. Where that changes for good, a new part begins, and parts that sound alike get the same letter.
 
 - Borders that are clear become named parts at once. One **Undo** takes them all away.
 - Paler names with a question mark are guesses. Click one, in the panel or over the ruler, to agree with it. With the keyboard,
   **Delete** takes it away. The percentage under a border says how sure it is.
-- **Verse, chorus** turns the letters into words. It guesses them: of the parts that come back, the loudest becomes the chorus.
+- **Verse, chorus** turns the letters into words. It guesses them: the loudest part that comes back becomes the chorus.
 - **Cut there** cuts the clip at the names. A guess that you did not agree with is left out.
 
 A part needs at least four bars. Two parts with the same sound and other words count as alike. If the recording has no clear
