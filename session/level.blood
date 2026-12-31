@@ -6,19 +6,27 @@ namespace session
 
 /// Most points on the line of a clip.
 pub const MAX_LEVEL_POINTS: u64 = 32
+/// Most straight pieces of a line over a cell, as in the engine, which refuses a plan with more.
+priv const MAX_CELL_LINE: u64 = 128
 /// Highest level of a point, about +6 dB.
 pub const MAX_LEVEL: f64 = 2.0
 /// Least distance between two points, in seconds of the recording.
 pub const LEVEL_GAP_S: f64 = 0.001
 
-/// A point of the line. The level goes straight from one to the next, and holds before the first and after the last.
-@derive(Copy, Eq, Show, std.Json)
+/// A point of the line. The level goes from one to the next, straight or with a bend, and holds before the first and after the last.
+@derive(Copy, Eq, Show)
 pub struct LevelPoint {
     /// In seconds from the start of the recording.
     pub at: f64
     /// Linear; 1 leaves the sound as it is.
     pub level: f64
+    /// How the line to the next point bends, from −1 to 1; see `bend_course`. 0 is straight.
+    pub bend: f64 = 0.0
 }
+
+priv fn LevelPoint.point(x: LevelPoint) -> Point { Point { beat: x.at, value: x.level, bend: x.bend } }
+
+priv fn level_points(line: [LevelPoint]) -> Vec<Point> { [x.point() for x in line] }
 
 /// The level at a place of the recording; 1 without a line.
 pub fn Clip.level_at(c: Clip, at: f64) -> f64 {
@@ -29,16 +37,23 @@ pub fn Clip.level_at(c: Clip, at: f64) -> f64 {
         let b = c.line[i]
         if at >= b.at { continue }
         let a = c.line[i - 1]
+        if a.bend != 0.0 { return a.point().towards(b.point(), at) }
         return a.level + (b.level - a.level) * ((at - a.at) / (b.at - a.at))
     }
     c.line[n - 1].level
+}
+
+/// The line in straight pieces, as it is heard and drawn.
+pub fn Clip.straight_line(c: Clip) -> Vec<LevelPoint> {
+    if !(c.line.view_of().any({ x => x.bend != 0.0 })) { return c.line.clone() }
+    [LevelPoint { at: x.beat, level: x.value } for x in straightened(level_points(c.line))]
 }
 
 // NaN fails `within`. A little less than the gap is a rounding error.
 priv fn valid_line(line: [LevelPoint], length: f64) -> bool {
     if line.len() > MAX_LEVEL_POINTS { return false }
     for i in 0..line.len() {
-        if !within(line[i].at, 0.0, length + SLACK_S) || !within(line[i].level, 0.0, MAX_LEVEL) { return false }
+        if !within(line[i].at, 0.0, length + SLACK_S) || !within(line[i].level, 0.0, MAX_LEVEL) || !within(line[i].bend, -1.0, 1.0) { return false }
         if i > 0 && line[i].at < line[i - 1].at + LEVEL_GAP_S - SLACK_S { return false }
     }
     true
@@ -59,11 +74,13 @@ pub fn Session.lined(s: Session, id: u32) -> Option<Clip> {
     if s.cell_of(id) is .Some(c) && c.clip is .Some(x) { .Some(Clip { id, ..clip_of(x, 0, 0.0) }) } else { .None }
 }
 
-/// The line of a clip with one more point, and the place of that.
+/// The line of a clip with one more point, and the place of that. On a bent line both parts keep their course.
 pub fn Clip.line_with(c: Clip, at: f64, level: f64) -> (Vec<LevelPoint>, u64) {
     let k = c.line.find_index({ x => x.at > at }) ?? c.line.len()
     let line = c.line[0..k].to_vec()
-    line.push(LevelPoint { at, level: std.f64.clamp(level, 0.0, MAX_LEVEL) })
+    let (left, right) = cut_bends(level_points(c.line), at)
+    if k > 0 { line[k - 1].bend = left }
+    line.push(LevelPoint { at, level: std.f64.clamp(level, 0.0, MAX_LEVEL), bend: right })
     line.append_move(c.line[k..].to_vec())
     (line, k)
 }
@@ -76,7 +93,7 @@ pub fn Clip.line_moved(c: Clip, point: u64, at: f64, level: f64) -> Vec<LevelPoi
     let to = std.f64.max(old, c.offset + c.dur)
     if point > 0 { from = std.f64.max(from, line[point - 1].at + LEVEL_GAP_S) }
     if point + 1 < line.len() { to = std.f64.min(to, line[point + 1].at - LEVEL_GAP_S) }
-    line[point] = LevelPoint { at: if from <= to { std.f64.clamp(at, from, to) } else { old }, level: std.f64.clamp(level, 0.0, MAX_LEVEL) }
+    line[point] = LevelPoint { at: if from <= to { std.f64.clamp(at, from, to) } else { old }, level: std.f64.clamp(level, 0.0, MAX_LEVEL), bend: line[point].bend }
     line
 }
 
@@ -85,6 +102,15 @@ pub fn Clip.line_moved(c: Clip, point: u64, at: f64, level: f64) -> Vec<LevelPoi
 pub fn Session.set_level_line(mut s: Session, id: u32, line: [LevelPoint]) -> bool {
     let .Some(c) = s.lined(id) else { return false }
     if c.line.view_of() == line { return true }
+    put_line(mut s, id, line)
+}
+
+/// Bends the line from a point to the next, or makes it straight with 0. False where it goes neither up nor down.
+pub fn Session.bend_level_line(mut s: Session, id: u32, point: u64, bend: f64) -> bool {
+    let .Some(c) = s.lined(id) else { return false }
+    if point + 1 >= c.line.len() || !bend.is_finite() || c.line[point].level == c.line[point + 1].level { return false }
+    let line = c.line.clone()
+    line[point].bend = std.f64.clamp(bend, -1.0, 1.0)
     put_line(mut s, id, line)
 }
 
@@ -109,13 +135,20 @@ pub fn Session.remove_level_point(mut s: Session, id: u32, point: u64) -> bool {
     let .Some(c) = s.lined(id) else { return false }
     if point >= c.line.len() { return false }
     let line = [c.line[i] for i in 0..c.line.len() if i != point]
+    if point > 0 {
+        // A point that only lay on a bend leaves it whole.
+        let whole = if point < line.len() { bend_without(c.line[point - 1].point(), c.line[point].point(), c.line[point + 1].point(), 0.000001) } else { Option<f64>.Some(0.0) }
+        line[point - 1].bend = whole ?? line[point - 1].bend
+    }
     put_line(mut s, id, line)
 }
 
 /// Turns the line of a clip around with its sound, after its audio was replaced by the same backwards.
 pub fn Session.turn_line(mut s: Session, id: u32) -> bool {
     edit_audio(mut s, id) { mut c =>
-        c.line = [LevelPoint { at: 2.0 * c.offset + c.dur - x.at, ..x } for x in window_line(c)]
+        let xs = window_line(c)
+        // Backwards, a line that started slowly ends slowly.
+        c.line = [LevelPoint { at: 2.0 * c.offset + c.dur - xs[i].at, level: xs[i].level, bend: if i == 0 { 0.0 } else { -xs[i - 1].bend } } for i in 0..xs.len()]
         c.line.reverse()
     }
 }
@@ -127,8 +160,14 @@ priv fn window_line(c: Clip) -> Vec<LevelPoint> {
     if n == 0 { return [] }
     let inside = [x for x in c.line if x.at >= c.offset && x.at <= end]
     let out: Vec<LevelPoint> = []
-    if c.line[0].at < c.offset && (inside.is_empty() || inside[0].at >= c.offset + LEVEL_GAP_S) { out.push(LevelPoint { at: c.offset, level: c.level_at(c.offset) }) }
+    if c.line[0].at < c.offset && (inside.is_empty() || inside[0].at >= c.offset + LEVEL_GAP_S) { out.push(LevelPoint { at: c.offset, level: c.level_at(c.offset), bend: cut_bends(level_points(c.line), c.offset).1 }) }
     out.append_move(move inside)
+    // The last line may go on after the end.
+    let k = out.len()
+    if k > 0 {
+        let from = out[k - 1].at
+        out[k - 1].bend = if c.line.find_index({ x => x.at > end }) is .Some(i) { out[k - 1].bend * (end - from) / (c.line[i].at - from) } else { 0.0 }
+    }
     if c.line[n - 1].at > end && (out.is_empty() || out[out.len() - 1].at <= end - LEVEL_GAP_S) { out.push(LevelPoint { at: end, level: c.level_at(end) }) }
     out
 }
@@ -140,31 +179,65 @@ priv fn moved_line(c: Clip, offset: f64, dur: f64) -> Vec<LevelPoint> {
     let out: Vec<LevelPoint> = []
     for x in window_line(c) {
         let at = std.f64.clamp(offset + (x.at - c.offset) * scale, offset, offset + dur)
-        if out.is_empty() || at >= out[out.len() - 1].at + LEVEL_GAP_S { out.push(LevelPoint { at, ..x }) }
+        if out.is_empty() || at >= out[out.len() - 1].at + LEVEL_GAP_S { out.push(LevelPoint { at, ..x }) } else { out[out.len() - 1].bend = x.bend }
     }
     out
 }
 
+priv fn line_count(line: [LevelPoint]) -> u64 { if line.is_empty() { 0 } else { straight_count(level_points(line)) } }
+
 priv fn line_points(p: Project) -> u64 {
     let n: u64 = 0
-    for c in p.clips { n += c.line.len() }
-    for c in p.cells { if c.clip is .Some(x) { n += x.line.len() } }
+    for c in p.clips { n += line_count(c.line) }
+    for c in p.cells { if c.clip is .Some(x) { n += line_count(x.line) } }
     n
 }
 
 // The line over a round of a cell: beats or seconds from its beginning, as its length counts in the plan, and levels.
 priv fn cell_line(x: CellClip) -> Vec<(f64, f64)> {
     let per_second = if x.tempo != 0.0 { x.tempo / 60.0 } else { 1.0 }
-    [((p.at - x.offset) * per_second, p.level) for p in window_line(clip_of(x, 0, 0.0))]
+    let whole = clip_of(x, 0, 0.0)
+    whole.line = window_line(whole)
+    let line = level_points(whole.straight_line())
+    // The engine takes no more. What matters least goes first.
+    let points = line.clone()
+    let most = BEND_ERROR
+    while points.len() > MAX_CELL_LINE {
+        points = thin_points(line, most)
+        most *= 1.2
+    }
+    [((p.beat - x.offset) * per_second, p.value) for p in points]
 }
 
 // The line of a clip between two times of the song, in seconds, with a point at both. `begin` is when the clip starts.
 priv fn heard_line(c: Clip, begin: f64, pace: f64, from: f64, to: f64) -> Vec<(f64, f64)> {
     let out = [(from, c.level_at(c.offset + (from - begin) * pace))]
-    for x in c.line {
+    for x in c.straight_line() {
         let at = begin + (x.at - c.offset) / pace
         if at > from && at < to { out.push((at, x.level)) }
     }
     out.push((to, c.level_at(c.offset + (to - begin) * pace)))
     out
+}
+
+// Points as they are in a file, where a straight line has nothing to say about it.
+@derive(Copy, std.Json)
+priv struct SavedLevel { at: f64, level: f64, bend: f64 = 0.0 }
+@derive(Copy, std.Json)
+priv struct SavedStraightLevel { at: f64, level: f64 }
+
+impl std.Json for LevelPoint {
+    fn to_json(x: LevelPoint, mut out: [u8], mut at: u64) {
+        if x.bend == 0.0 { std.Json.to_json(SavedStraightLevel { at: x.at, level: x.level }, mut out, mut at) }
+        else { std.Json.to_json(SavedLevel { at: x.at, level: x.level, bend: x.bend }, mut out, mut at) }
+    }
+    fn absent() -> LevelPoint fails { std.json.Bad } {
+        let x = std.Json.absent<SavedLevel>()?
+        LevelPoint { at: x.at, level: x.level, bend: x.bend }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> LevelPoint fails { std.json.Bad } { LevelPoint.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> LevelPoint fails { std.json.Bad } {
+        let x = std.Json.from_json_at<SavedLevel>(bytes, mut at, depth)?
+        LevelPoint { at: x.at, level: x.level, bend: x.bend }
+    }
 }

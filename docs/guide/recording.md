@@ -23,6 +23,20 @@ each from its own input.
 Click **R** again to leave a track out. Groups and returns have no **R** button. If the device won't open, check the
 browser's microphone permission, close other apps using it and click **Try again**.
 
+## Check the microphone
+
+Arm the audio track you want to use and click **Check microphone** under the device name.
+With several tracks armed, select the one to check. Put on headphones and click **Start 10 seconds**.
+Stay quiet for four seconds while three soft sounds check for leaks. When the message changes,
+sing or play as loudly as you will during the take.
+
+Read the advice and try again after changing the input or its gain. If only one side of a pair has sound,
+record that side in mono. For a voice with a low hum, try **Cut below 80 Hz on the armed track**.
+It adds an equaliser that you can undo. It leaves the recording itself alone.
+
+**Listen once** plays the check back. The check stays on this computer and is discarded after playback,
+when you start another check or when you close the window. The input stays open while the track is armed.
+
 ## If inputs are missing
 
 Your interface has eight inputs and Bloodline shows two? A web page only gets the inputs that the browser passes on.
@@ -134,8 +148,34 @@ go back to your choice. It changes nothing in your song and is never part of an 
 Neighbouring parts with the same take become one again when you next drag over the lanes. **Undo** takes back one drag at a time.
 A note that crosses an edge ends there, and a note that began before the part is not played.
 
+## Mark the good places
+
+After eight rounds nobody remembers which take had the good second verse. Mark it while you hear it.
+
+- Press **Y** for good or **N** for bad while a take plays. The bar at the playhead gets a strip in the lane: green at the top edge for good, red at
+  the bottom edge for bad. The same key again takes it away.
+- This works while you **Listen** to a take, while the song plays, and while you record round a loop. With the song stopped, the keys mark
+  the selected part.
+- Marks belong to the sound. They stay in their place when you split or move the clip, and are saved with the song.
+
+Then choose **Takes › Use the best** in the clip's right-click menu. The good places play, the bad ones give way to another take, and
+the rest stays as it is. Each new cut goes to the quietest place within a beat. One **Undo** takes it all back, and you can still change
+every part by hand.
+
+## Name, sort, hide and delete takes
+
+Choose **Takes › Names, order and cuts** in the right-click menu.
+
+- Click a name to change it. The arrows move a take up or down, and **Best first** sorts by what you marked.
+- **Hide** takes the lane of a take away. **Show** brings it back.
+- **Delete** removes a take for good, and **Delete hidden** all hidden ones at once. A take that plays in the song stays until you choose
+  another one there. What stays becomes a new, shorter recording. **Undo** still needs the old one, so save the song, open it again and choose
+  **Remove unused audio files…** in the command search to free its space.
+- **Blend at its start** and **Blend at its end** set how long the cut between the selected part and the next one blends: from no blend to
+  300 milliseconds. A new cut has 10.
+
 When you are happy, right-click the clip and choose **Takes › Keep only what plays**. The lanes go and the parts stay as ordinary
-clips. The recording stays in the project, so you can still pull out their edges.
+clips. The recording stays in the project, so you can still pull out their edges, as far as their own take goes.
 
 ## Hear yourself while you play
 

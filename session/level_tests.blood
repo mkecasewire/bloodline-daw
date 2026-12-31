@@ -156,6 +156,69 @@ test "the line of a cell is saved, and one for notes or out of its recording is 
     assert s.add_level_point(notes, 1.0, 1.0).is_none()
 }
 
+// The line of `shaped` with its rise from second 3 to 5 bent: a point there lies on the curve that `bend_course` gives.
+priv fn bowed() -> (Session, u32) {
+    let (s, id) = shaped()
+    assert s.bend_level_line(id, 1, 0.5)
+    (s, id)
+}
+
+// The level that the plan has at a time of the song, whatever the clip.
+priv fn planned_level(s: Session, at: f64) -> f64 {
+    for row in plan_lines(s) {
+        let xs = [(std.num.parse_f64(std.text.split(p, ":")[0]) ?? 0.0, std.num.parse_f64(std.text.split(p, ":")[1]) ?? 0.0) for p in std.text.split(row, " ")[1..]]
+        for i in 1..xs.len() { if at >= xs[i - 1].0 && at <= xs[i].0 { return xs[i - 1].1 + (xs[i].1 - xs[i - 1].1) * (at - xs[i - 1].0) / (xs[i].0 - xs[i - 1].0) } }
+    }
+    -1.0
+}
+
+// Whether the plan has the rise of `bowed` from second 4 to 6 of the song.
+priv fn rises(s: Session) -> bool {
+    for i in 0..101u64 { if (planned_level(s, 4.0 + i.to_f64() / 50.0) - 2.0 * bend_course(0.5, i.to_f64() / 100.0)).abs() > 0.007 { return false } }
+    true
+}
+
+test "a bent level line is heard as its curve, whole and split in the middle of the bend" {
+    let (s, id) = bowed()
+    assert rises(s) && s.undo() && plan_lines(s) == ["0.0 2.000:1.000 4.000:0.000 6.000:2.000"] && s.bend_level_line(id, 1, 0.5)
+    let right = s.split(id, 5.0) ?? 0
+    assert right != 0 && s.project().clips.len() > 1 && rises(s)
+    assert s.join_clips(id, right) == .Some(id) && rises(s)
+    // A point on the bend leaves the curve, and so does taking it off again.
+    let at = 4.25
+    let c = s.clip(id) ?? return
+    let k = s.add_level_point(id, at, c.level_at(at)) ?? 0
+    assert k == 2 && rises(s) && s.remove_level_point(id, k) && rises(s)
+    let c = s.clip(id) ?? return
+    assert c.line.len() == 3 && (c.line[1].bend - 0.5).abs() < 0.000000001
+    // Level lines and hostile numbers do not bend.
+    assert !s.bend_level_line(id, 2, 0.5) && !s.bend_level_line(id, 9, 0.5) && !s.bend_level_line(99, 0, 0.5) && !s.bend_level_line(id, 1, std.f64.NAN)
+}
+
+test "a bent level line turns with its sound, moves to new audio, and is saved" {
+    let (s, id) = bowed()
+    assert s.trim_end(id, 5.0)
+    let c = (s.clip(id) ?? return).to_owned()
+    assert s.turn_line(id)
+    let now = (s.clip(id) ?? return).to_owned()
+    for i in 0..61u64 {
+        let x = i.to_f64() / 20.0
+        assert (now.level_at(c.offset + c.dur - x) - c.level_at(c.offset + x)).abs() < 0.000001
+    }
+    let made = add_sample(mut s, 24000)
+    assert s.replace_audio(id, made, 0.0, 3.0)
+    let moved = (s.clip(id) ?? return).to_owned()
+    for i in 0..61u64 { let x = i.to_f64() / 20.0; assert (moved.level_at(x) - now.level_at(c.offset + x)).abs() < 0.000001 }
+    let saved = s.save()
+    let copy = Session.new()
+    copy.load(std.bytes.of_str(saved))?
+    assert copy.save() == saved && copy.project() == s.project() && saved.contains("\"bend\":-")
+    let bad = saved.replace("\"bend\":-", "\"bend\":-9")
+    let refused = false
+    copy.load(std.bytes.of_str(bad)) catch { LoadError { .. } => refused = true }
+    assert refused
+}
+
 test "a whole line is set at once, or refused as it is" {
     let (s, id) = shaped()
     let line = [LevelPoint { at: 2.0, level: 0.5 }, LevelPoint { at: 4.0, level: 1.5 }]
@@ -164,4 +227,32 @@ test "a whole line is set at once, or refused as it is" {
     assert !s.set_level_line(id, [line[1], line[0]]) && !s.set_level_line(id, [LevelPoint { at: 99.0, level: 1.0 }]) && !s.set_level_line(99, line)
     assert !s.set_level_line(id, [LevelPoint { at: 1.0, level: std.f64.NAN }]) && !s.set_level_line(id, [LevelPoint { at: 1.0 + i.to_f64() / 10.0, level: 1.0 } for i in 0..33u64])
     assert s.project() == old && s.set_level_line(id, []) && line_of(s, id) == ""
+}
+
+// The level that the plan has over the only cell with a line, at a second of the round.
+priv fn cell_level(s: Session, at: f64) -> f64 {
+    let row = plan_lines(s)[1]
+    let xs = [(std.num.parse_f64(std.text.split(p, ":")[0]) ?? 0.0, std.num.parse_f64(std.text.split(p, ":")[1]) ?? 0.0) for p in std.text.split(row, " ")[2..]]
+    for i in 1..xs.len() { if at <= xs[i].0 { return xs[i - 1].1 + (xs[i].1 - xs[i - 1].1) * (at - xs[i - 1].0) / (xs[i].0 - xs[i - 1].0) } }
+    -1.0
+}
+
+test "a bent line in a cell is heard as its curve, whole and trimmed, and never has more points than the engine takes" {
+    let (s, id) = bowed()
+    let row = s.add_row("One") ?? 0
+    let cell = s.set_cell_clip(row, 1, id) ?? 0
+    let c = s.lined(cell) ?? return
+    for i in 0..81u64 { assert (cell_level(s, i.to_f64() / 20.0) - c.level_at(1.0 + i.to_f64() / 20.0)).abs() < 0.007 }
+    // From the middle of the bend on, and with a point on it.
+    assert s.set_cell_window(row, 1, 3.5, 1.5) && s.add_level_point(cell, 4.0, c.level_at(4.0)) == .Some(2)
+    for i in 0..31u64 { assert (cell_level(s, i.to_f64() / 20.0) - c.level_at(3.5 + i.to_f64() / 20.0)).abs() < 0.007 }
+    // An edit of the bend alone makes a new plan.
+    let old = s.material
+    assert s.bend_level_line(cell, 2, -0.5) && s.material != old
+    // As many points as fit, each with the strongest bend.
+    assert s.set_cell_window(row, 1, 1.0, 4.0)
+    assert s.set_level_line(cell, [LevelPoint { at: 1.0 + i.to_f64() / 8.0, level: if i % 2 == 0 { 0.0 } else { 2.0 }, bend: if i % 3 == 0 { -1.0 } else { 1.0 } } for i in 0..32u64])
+    let c = s.lined(cell) ?? return
+    assert std.text.split(plan_lines(s)[1], " ").len() - 2 <= 128
+    for i in 0..388u64 { assert (cell_level(s, i.to_f64() / 100.0) - c.level_at(1.0 + i.to_f64() / 100.0)).abs() < 0.1 }
 }

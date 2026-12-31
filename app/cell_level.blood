@@ -92,13 +92,19 @@ priv fn draw_cell_line(mut v: ui.View<Msg>, m: Model, x: session.CellClip, left:
     c.dur = dur / rate
     let places = [((c.line[k].at * rate - left) * zoom, level_y(c.line[k].level, WINDOW_H)) for k in shown_points(c)]
     let way: Vec<(f64, f64)> = [(from, level_y(c.level_at((left + from / zoom) / rate), WINDOW_H))]
-    way.append_copy(places)
+    for p in c.straight_line() { if p.at >= c.offset && p.at <= c.offset + c.dur { way.push(((p.at * rate - left) * zoom, level_y(p.level, WINDOW_H))) } }
     way.push((to, level_y(c.level_at((left + to / zoom) / rate), WINDOW_H)))
-    v.canvas_static("level", ui.Size { w: WINDOW_W.to_f32(), h: WINDOW_H.to_f32() }, |mut c| {
-        for i in 1..way.len() {
-            c.line(ui.canvas.Pt.new(way[i - 1].0.to_f32(), way[i - 1].1.to_f32()), ui.canvas.Pt.new(way[i].0.to_f32(), way[i].1.to_f32()), ui.canvas.StrokeStyle { width: 2.0, ink: rgb(ON) })
-        }
-    })
+    let done: u64 = 1
+    while done < way.len() {
+        // A canvas draws only so many.
+        let next = std.num.min(way.len(), done + ui.canvas.CTX_STROKES)
+        v.canvas_static("level$done", ui.Size { w: WINDOW_W.to_f32(), h: WINDOW_H.to_f32() }, |mut c| {
+            for i in done..next {
+                c.line(ui.canvas.Pt.new(way[i - 1].0.to_f32(), way[i - 1].1.to_f32()), ui.canvas.Pt.new(way[i].0.to_f32(), way[i].1.to_f32()), ui.canvas.StrokeStyle { width: 2.0, ink: rgb(ON) })
+            }
+        })
+        done = next
+    }
     if m.launch.dot is .None && m.level_point(c) is .Some(k) {
         let (px, py) = ((c.line[k].at * rate - left) * zoom, level_y(c.line[k].level, WINDOW_H))
         block(mut v, std.f64.round(px) - 6.0, std.f64.round(py) - 6.0, 12.0, 12.0, rgb(OUTLINE))

@@ -30,9 +30,9 @@ export function findBeats(x, job, hints) {
   return words
 }
 
-/** Puts the beats of the range a clip plays on a grid of `settings.bpm`. Times are in seconds. */
-export function straightenClip(x, engine, { settings: { bpm, beats }, rate, channels, offset, dur }) {
-  const map = lend(x, [Float64Array.from(beats)], (words, n) =>
+/** Puts the beats of the range a clip plays on a grid of `settings.bpm`, or moves them as `settings.map` says. Times are in seconds. */
+export function straightenClip(x, engine, { settings: { bpm, beats, map: ready }, rate, channels, offset, dur }) {
+  const map = ready ?? lend(x, [Float64Array.from(beats)], (words, n) =>
     pull(x, Float64Array, (ptr, room) => x.beats_map(words, n, dur, bpm, ptr, room)))
   if (!map.length) throw Error('These beats cannot be made even at this tempo')
   const start = Math.round(offset * rate)

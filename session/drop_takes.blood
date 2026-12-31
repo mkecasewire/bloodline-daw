@@ -1,0 +1,113 @@
+/// Deleting takes. All takes are one recording, so what stays is written into a new, shorter one, and the clips move there. The host
+/// makes the audio from `take_cut`; notes need no help.
+namespace session
+
+/// What stays of a recording: parts of `long` in the unit of the source, one after the other.
+pub struct TakeCut {
+    /// Where each part begins in the recording. A part may end after it, with silence.
+    pub starts: Vec<f64>
+    pub long: f64
+    // The takes in these parts.
+    priv kept: Vec<u32>
+    // How far the first part begins after the first take of the recording would.
+    priv low: f64
+}
+
+/// What stays of the recording of a clip without some of its takes. `.None` if no take would stay, if one of them is not there, and if
+/// one plays in the song.
+pub fn Session.take_cut(s: Session, id: u32, gone: [u32]) -> Option<TakeCut> {
+    let c = s.clip(id) ?? return .None
+    let x = c.takes ?? return .None
+    if gone.is_empty() || gone.any({ t => t >= x.count }) { return .None }
+    let kept = [t for t in 0..x.count if !has(gone, t)]
+    if kept.is_empty() { return .None }
+    // The window that all clips need of every take.
+    let low = x.first ?? std.f64.INFINITY
+    let high = if x.first is .Some(first) { first + x.pass } else { 0.0 }
+    for y in s.p.clips {
+        if y.sample != c.sample { continue }
+        let .Some(z) = y.takes else { continue }
+        if z.count != x.count || z.pass != x.pass || has(gone, z.take) { return .None }
+        low = std.f64.min(low, y.offset - before_take(y))
+        high = std.f64.max(high, y.offset - before_take(y) + y.dur)
+    }
+    low = std.f64.max(0.0, low)
+    let long = std.f64.max(x.pass, high - low)
+    // Whole frames, so that every part begins on one.
+    if s.sample(c.sample) is .Some(a) {
+        low = std.f64.floor(low * a.rate + 0.001) / a.rate
+        long = std.f64.ceil(std.f64.max(x.pass, high - low) * a.rate - 0.001) / a.rate
+    }
+    .Some(TakeCut { starts: [low + t.to_f64() * x.pass for t in kept], long, kept, low })
+}
+
+/// Deletes takes for good: moves all clips with the takes of this one to a recording that has only the parts of `take_cut`. Notes need
+/// none. One undo step, and undo has the old recording again. False as for `take_cut`, and if the new recording is too short.
+pub fn Session.drop_takes(mut s: Session, id: u32, gone: [u32], sample: Option<u32>) -> bool {
+    let .Some(cut) = s.take_cut(id, gone) else { return false }
+    let old = (s.clip(id) ?? return false).sample
+    let count = cut.kept.len()
+    let whole = cut.long * count.to_f64()
+    let made: Vec<notes.Note> = []
+    if list_index(s.lists, old) is .Some(k) {
+        if sample.is_some() || whole > MAX_BEATS { return false }
+        for n in s.lists[k].notes {
+            for i in 0..count { if n.start >= cut.starts[i] - TOUCH && n.start < cut.starts[i] + cut.long - TOUCH { made.push(notes.Note { start: std.f64.max(0.0, n.start - cut.starts[i]) + i.to_f64() * cut.long, ..n }) } }
+        }
+    } else {
+        let .Some(new) = s.sample(sample ?? return false) else { return false }
+        if !new.complete() || new.seconds() < whole - SLACK_S { return false }
+    }
+    let before = s.p.clone()
+    let to = if sample is .Some(x) { x } else {
+        let k = list_index(s.lists, old) ?? return false
+        let wheels = cut_wheels(s.lists[k].wheels, cut)
+        add_list(mut s, tidy(made) ?? return false, move wheels)
+    }
+    let length = source_length(s.samples, s.lists, to) ?? 0.0
+    for c in mut s.p.clips {
+        if c.sample != old { continue }
+        let .Some(x) = c.takes else { continue }
+        let i = cut.kept.find_index({ t => t == x.take }) ?? continue
+        let into = c.offset - before_take(c) - cut.low
+        c.sample = to
+        c.offset = std.f64.clamp(i.to_f64() * cut.long + into, 0.0, std.f64.max(0.0, length - c.dur))
+        c.takes = if count > 1 { .Some(Takes { count: count.to_u32(), take: i.to_u32(), pass: cut.long, first: if x.first is .Some(f) { .Some(std.f64.max(0.0, f - cut.low)) } else { .None } }) } else { .None }
+    }
+    if book_index(s.p, old) is .Some(b) { s.p.take_books[b] = cut_book(s.p.take_books[b], cut, to) }
+    finish(mut s, move before)
+}
+
+// The curves of the wheels in the parts that stay.
+priv fn cut_wheels(w: Wheels, cut: TakeCut) -> Wheels {
+    Wheels { bend: cut_turns(w.bend, cut), modulation: cut_turns(w.modulation, cut), pressure: cut_turns(w.pressure, cut) }
+}
+
+priv fn cut_turns(xs: [Point], cut: TakeCut) -> Vec<Point> {
+    let out: Vec<Point> = []
+    if xs.is_empty() { return out }
+    for i in 0..cut.starts.len() {
+        let (from, to) = (cut.starts[i], cut.starts[i] + cut.long)
+        let by = i.to_f64() * cut.long - from
+        push_turn(mut out, Point { beat: from + by, value: leaving(xs, from) })
+        for x in xs { if x.beat > from && x.beat < to { push_turn(mut out, Point { beat: x.beat + by, value: x.value }) } }
+        push_turn(mut out, Point { beat: to + by, value: arriving(xs, to) })
+    }
+    out
+}
+
+priv fn cut_book(b: TakeBook, cut: TakeCut, sample: u32) -> TakeBook {
+    let marks: Vec<TakeMark> = []
+    for i in 0..cut.starts.len() {
+        for x in b.marks {
+            let from = std.f64.max(x.from, cut.starts[i])
+            let to = std.f64.min(x.to, cut.starts[i] + cut.long)
+            let by = i.to_f64() * cut.long - cut.starts[i]
+            if to - from >= MIN_CLIP_S { marks = marked(marks, from + by, to + by, .Some(x.good)) }
+        }
+    }
+    marks.truncate(MAX_TAKE_MARKS)
+    // A take that has no name of its own keeps its number as one, so that nobody has to look for it.
+    let names = [TakeName { take: i.to_u32(), name: if b.names.find_index({ x => x.take == cut.kept[i] }) is .Some(k) { b.names[k].name.clone() } else { "Take ${cut.kept[i] + 1}" } } for i in 0..cut.kept.len() if cut.kept[i].to_u64() != i || b.names.view_of().any({ x => x.take == cut.kept[i] })]
+    TakeBook { sample, marks, names, shown: [k.to_u32() for t in b.shown if cut.kept.find_index({ x => x == t }) is .Some(k)] }
+}

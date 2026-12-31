@@ -125,6 +125,7 @@ priv fn lively(kind: u32) -> Vec<(u64, f64)> {
         catalog.SHIFTER => [(catalog.SHIFT_BY, 150.0), (catalog.SHIFT_WIDTH, 40.0), (catalog.SHIFT_FEEDBACK, 60.0), (catalog.SHIFT_DELAY, 10.0), (catalog.SHIFT_MOVE, 1.0), (catalog.SHIFT_MIX, 80.0)]
         catalog.RESONATORS => [(catalog.RESON_CHORD, 2.0), (catalog.RESON_DECAY, 0.4), (catalog.RESON_BRIGHT, 70.0), (catalog.RESON_MIX, 80.0)]
         catalog.TREMOLO => [(catalog.TRM_DEPTH.to_u64(), 80.0), (catalog.TRM_RATE.to_u64(), 5.0), (catalog.TRM_OFFSET.to_u64(), 90.0), (catalog.TRM_HARMONIC.to_u64(), 40.0)]
+        catalog.VOLUME_SHAPE => [(catalog.VSHAPE_EVERY.to_u64(), 0.0), (catalog.VSHAPE_CURVE.to_u64(), 7.0), (catalog.VSHAPE_PART.to_u64(), 2.0)]
         catalog.VOWEL => [(catalog.VOW_MOVEMENT.to_u64(), 1.0), (catalog.VOW_TIME.to_u64(), 4.0), (catalog.VOW_DRIVE.to_u64(), 30.0), (catalog.VOW_MIX.to_u64(), 80.0)]
         catalog.LIVE_TUNE => [(0, 9.0), (1, 0.0), (2, 0.0), (5, 20.0), (6, 3.0), (7, 80.0)]
         catalog.ROTARY => [(ROTARY_SPEED, 1.0), (ROTARY_MIX, 80.0), (ROTARY_DRIVE, 40.0), (ROTARY_MIC_ANGLE, 140.0), (ROTARY_MIC_DIST, 50.0)]
@@ -198,6 +199,7 @@ test "the kinds and their parameters keep their numbers" {
         "44 Clipper: Ceiling dB, Knee %, Drive dB, Oversampling, True peak, Stereo link, Hear cut, Mix %",
         "45 Harshness: Strength dB, Sticks out by dB, Widest peak oct, Works from Hz, Works up to Hz, Hear what goes, Mix %, Lows %, Mids %, Highs %, Attack ms, Release ms, Middle and sides",
         "46 Width: Wide by pitch %, Wide by time %, Wide by tone %, Wide by phase %, Middle below Hz, Widen above Hz, Turn %, Narrow if too wide %, Mix %, Pitch difference cents, Time difference ms, Widen up to Hz",
+        "47 Volume shape: Every, Curve, Amount %, Smooth ms, Part, Split at Hz, Hits, Hit level dB, Points, Place 1 %, Level 1 %, Place 2 %, Level 2 %, Place 3 %, Level 3 %, Place 4 %, Level 4 %, Place 5 %, Level 5 %, Place 6 %, Level 6 %, Place 7 %, Level 7 %, Place 8 %, Level 8 %",
     ]
     assert KINDS.len() == want.len()
     for i in 0..KINDS.len() {
@@ -598,6 +600,8 @@ priv fn rest_seconds(kind: u32, values: [f64]) -> f64 {
         catalog.SOFTEN => 0.12
         // The first resonance of the biggest head at its sharpest is 19 Hz wide.
         catalog.VOWEL => 0.4
+        // The crossover at 40 Hz.
+        catalog.VOLUME_SHAPE => 0.3
         // The ring falls by 60 dB in its decay.
         catalog.DRUM_BUS => 0.5 + 2.0 * values[catalog.DB_DECAY.to_u64()]
         catalog.GRAINS => 0.6 + 4.0 * (2.0 - 6.0 / std.f64.log10(std.num.max(1.0e-6, values[catalog.GRAINS_FEEDBACK] / 100.0)))
@@ -695,6 +699,7 @@ test "long random movement stays bounded: drum bus" (seed: u64) { wander(DRUM_BU
 test "long random movement stays bounded: grain cloud" (seed: u64) { wander(GRAINS, seed) }
 test "long random movement stays bounded: distortion" (seed: u64) { wander(DISTORTION, seed) }
 test "long random movement stays bounded: vowels" (seed: u64) { wander(VOWEL, seed) }
+test "long random movement stays bounded: volume shape" (seed: u64) { wander(VOLUME_SHAPE, seed) }
 test "long random movement stays bounded: live tuning" (seed: u64) { wander(LIVE_TUNE, seed) }
 test "long random movement stays bounded: clipper" (seed: u64) { wander(CLIPPER, seed) }
 test "long random movement stays bounded: harshness" (seed: u64) { wander(SOFTEN, seed) }

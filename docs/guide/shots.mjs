@@ -89,8 +89,8 @@ try {
   await click('Import')
   await shot('files', 'Import audio', { ...menu, height: 418 })
   await shot('ableton', 'Import from Ableton…', { ...menu, height: 418 })
-  await shot('soundfonts', 'New instrument from recordings…', { ...menu, height: 418 })
   await click('Play and write')
+  await shot('soundfonts', 'New instrument from recordings…', { ...menu, height: 342 })
   await shot('chords', 'Chord track', { ...menu, height: 342 })
   await shot('ideas-menu', 'Ideas', { ...menu, height: 342 })
   // Ideas uses the clock when its panel opens to choose the first pattern.

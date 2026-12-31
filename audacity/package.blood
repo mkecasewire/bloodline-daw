@@ -1,0 +1,5 @@
+/// Reads the document of an Audacity project, in both of its forms, into plain data.
+Package {
+    name: "audacity"
+    caps: []
+}
