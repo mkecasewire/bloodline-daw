@@ -754,14 +754,13 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Open songs and files from other programs
 
-- **Bring in more of an Ardour session.** Automation of volume and pan, level lines, muted and combined regions come along, and layers that sound
 - **Hear the ornaments of folk tunes and scores.** Grace notes, rolls, trills, mordents, turns, slides and tremolos are played when you
   import sheet music or a tune in ABC notation, and one click leaves them out. [Paste a tune in ABC notation…](app) Read more in
   [Open songs from other programs](import.md).
 - **Open a DAWproject as it was.** Clips lie right where the tempo changes, crossfades stay crossfades, and linked clips still change together.
   A file with too many clips brings the tracks that fit. Read more in
   [Open songs from other programs](import.md).
-- **Bring in more of an Ardour session.** Automation of volume and pan, level lines and muted regions come along, and layers that sound
+- **Bring in more of an Ardour session.** Automation of volume and pan, level lines, muted and combined regions come along, and layers that sound
   together get tracks side by side. [Import Ardour session…](app) Read more in [Open songs from other programs](import.md).
 - **Bring in more of an AAF session.** Mute, solo and moving pan come along, and you can give every channel of a surround recording a
   track of its own. [Import AAF session…](app) Read more in [Open songs from other programs](import.md).
