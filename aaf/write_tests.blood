@@ -53,6 +53,16 @@ test "clips that blend into each other come back as a crossfade" {
     assert frames_of(a.dur) == 45600 && frames_of(b.start) == 45600 && frames_of(b.offset) == 2500
 }
 
+test "a muted clip comes back muted, with its gain, level line and fades" {
+    let quiet = OutClip { name: "Quiet", start: 48000, offset: 100, len: 24000, gain: 0.5, fade_in: 480, mute: true }
+    let line = OutClip { name: "Line", start: 72000, len: 24000, line: [Point { at: 0.0, level: 0.25 }, Point { at: 24000.0, level: 1.0 }], mute: true }
+    let p = read(written(out_song([OutTrack { name: "Voice", clips: [OutClip { len: 48000 }, quiet, line, OutClip { start: 96000, len: 100, mute: true }] }]))?)?
+    let all: view Vec<Clip> = p.tracks[0].clips
+    assert p.left_out.is_empty() && [c.mute for c in all] == [false, true, true, true]
+    assert [frames_of(x) for x in [all[1].start, all[1].offset, all[1].dur, all[1].fade_in]] == [48000, 100, 24000, 480] && all[1].gain == 0.5
+    assert all[2].line.len() == 2 && all[2].name == "Line" && all[3].gain == 1.0
+}
+
 test "clips that cannot be written as they are stay within their recordings" {
     let p = read(written(out_song([OutTrack { clips: [OutClip { offset: 90000, len: 50000, fade_in: 5000, fade_out: 5000 }, OutClip { start: 1, len: 100 }, OutClip { file: 7, len: 9 }, OutClip { offset: 200000, len: 9 }] }]))?)?
     assert p.tracks[0].clips.len() == 1
