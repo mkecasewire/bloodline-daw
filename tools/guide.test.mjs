@@ -57,6 +57,7 @@ test('only news is inline, every page and picture is cached, and all local links
 
 // Names with a › that are not in a menu, and why.
 const elsewhere = new Map([
+  ['Preferences › Files › Space…', 'a button on that page'],
   ['Issues › New issue', 'a page of GitHub'],
   ['Pages › What is new', 'the list of pages in the window of the guide'],
   ['Sounds › My sounds', 'a heading in the list on the left'],
