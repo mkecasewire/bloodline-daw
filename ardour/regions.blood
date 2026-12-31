@@ -40,6 +40,7 @@ fn Reader.audio_regions(mut r: Reader, d: dawproject.Doc, list: u32) -> Vec<reap
     for i in order {
         let x: view Region = all[i]
         let at = x.start
+        let nested = r.nested
         for (from, to) in covered {
             if to <= at { continue }
             if from >= x.end { break }
@@ -47,6 +48,8 @@ fn Reader.audio_regions(mut r: Reader, d: dawproject.Doc, list: u32) -> Vec<reap
             at = std.f64.max(at, to)
         }
         r.piece(d, x, at, x.end, mut out, mut made)?
+        // One that is cut into pieces is still one.
+        r.nested = std.num.min(r.nested, nested + 1)
         if is_off(text_at(d, x.node, "opaque")) && all.view_of().any({ y => y.layer < x.layer && y.start < x.end && y.end > x.start }) { r.clear += 1 }
         let (into, away) = (if x.fade_in >= MIN_LAYER_FADE_S { x.fade_in } else { 0.0 }, if x.fade_out >= MIN_LAYER_FADE_S { x.fade_out } else { 0.0 })
         cover(mut covered, x.start + into, x.end - away)

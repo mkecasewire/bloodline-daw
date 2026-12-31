@@ -89,7 +89,8 @@ test('closed, the view hears nothing and nothing waits; open, it gets messages a
 
 test('a changed setting leaves no note and no pedal hanging', async (t) => {
   const before = Object.getOwnPropertyDescriptor(globalThis, 'navigator')
-  t.after(() => Object.defineProperty(globalThis, 'navigator', before))
+  // Node 20 has none.
+  t.after(() => before ? Object.defineProperty(globalThis, 'navigator', before) : delete globalThis.navigator)
   const port = { id: 'a', name: 'Keys', type: 'input', state: 'connected' }
   Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { requestMIDIAccess: async () => ({ inputs: new Map([['a', port]]) }) } })
   const heard = []
