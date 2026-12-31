@@ -211,7 +211,7 @@ async function record(track, ms) {
   await key('t', ALT)
   await click('Record')
   await click(`Arm ${track}`)
-  await until('the test microphone', () => page.run(`!document.querySelector('[aria-label="Choose the input"]')?.getAttribute('aria-description')?.includes("browser's input")`))
+  await until('the test microphone', () => page.run(`!document.querySelector('[aria-label="Choose the input"]')?.getAttribute('aria-description')?.includes('Default input')`))
   await click('Start recording')
   await delay(ms)
   await click('Stop recording')
