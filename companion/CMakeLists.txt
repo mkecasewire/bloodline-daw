@@ -39,6 +39,7 @@ set(sdk_sources
   ${hosting}/module.cpp ${hosting}/connectionproxy.cpp ${hosting}/eventlist.cpp
   ${hosting}/hostclasses.cpp ${hosting}/parameterchanges.cpp ${hosting}/plugprovider.cpp
   ${hosting}/pluginterfacesupport.cpp ${hosting}/processdata.cpp
+  public.sdk/source/vst/moduleinfo/moduleinfoparser.cpp
   public.sdk/source/vst/vstinitiids.cpp public.sdk/source/vst/utility/stringconvert.cpp
   public.sdk/source/vst/utility/vst2persistence.cpp public.sdk/source/common/commoniids.cpp
   public.sdk/source/common/commonstringconvert.cpp public.sdk/source/common/memorystream.cpp
