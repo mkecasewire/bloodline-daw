@@ -82,7 +82,7 @@ if (typeof WorkerGlobalScope !== 'undefined' && self instanceof WorkerGlobalScop
     }
     try {
       const samples = render(x, data)
-      self.postMessage({ samples, audition: data.audition, grid: data.style ? data.grid : null }, [samples.buffer])
+      self.postMessage({ samples, audition: data.audition, grid: data.style ? data.grid : null, steps: data.steps }, [samples.buffer])
     } catch (error) {
       self.postMessage({ error: error.message, audition: data.audition })
     }
@@ -292,7 +292,8 @@ export function createSteps({ audio, readPlan, add }) {
         get('fill').disabled = false
         return request()
       }
-      if (data.grid) {
+      // The time signature may have changed since, and with it the length of a bar.
+      if (data.grid && data.steps === steps) {
         grid = data.grid
         draw()
       }
