@@ -1,0 +1,367 @@
+/// The song on paper: its words with the chords above the syllable that is sung when each begins, and the names of its parts.
+/// `web/song-sheet.js` draws the pages. The same sheet is written and read as ChordPro, plain text that other programs know.
+namespace app;
+
+/// Asks the host to show the sheet, whose content is in `app_song_sheet`.
+pub const SHOW_SONG_SHEET: u32 = 340
+
+/// Files of this kind, by the end of their names.
+priv const CHORDPRO_ENDS: [str; 6] = [".cho", ".crd", ".chopro", ".chordpro", ".chord", ".pro"]
+// A chord that begins so many beats before the next line belongs to that, and one that ends so soon after a line begins belongs to
+// the line before: people set the times by hand.
+priv const SHEET_NEAR: f64 = 0.5
+priv const SHEET_LAST_S: f64 = 5.0
+priv const MAX_CHORDPRO_ROWS: u64 = 40000
+
+/// One row of the sheet: the name of a part, or words with chords. Without words the chords stand side by side, and a row with
+/// nothing is a gap. `line` is its place in the lyrics, or -1 if it has none.
+@derive(std.Json)
+pub struct SheetRow { pub line: i64 = -1, pub head: bool = false, pub text: str = "", pub chords: Vec<session.LineChord> = [] }
+
+// `keys` are the names of the key of the song and of the eleven above it, if it has one. `own` says that some chords were placed by hand on lines that have a time, `untimed` that no line has one.
+@derive(std.Json)
+priv struct SheetPage { title: str, keys: Vec<str>, own: bool, untimed: bool, rows: Vec<SheetRow> }
+
+// The name of a part without its brackets, if a line of the lyrics is one, such as `[Chorus]`.
+priv fn sheet_part_name(text: str) -> Option<str> {
+    let plain = text.trim()
+    if plain.len() > 2 && plain.starts_with("[") && plain.ends_with("]") && !plain[1..plain.len() - 1].contains("[") && !plain[1..plain.len() - 1].contains("]") { .Some(plain[1..plain.len() - 1].trim()) } else { .None }
+}
+
+// Of the lines that begin on one beat, one has the chords: the first with words, or else the first name of a part, or else the first empty one.
+priv fn has_beat_chords(lines: [session.LyricLine], i: u64) -> bool {
+    let .Some(b) = lines[i].beat else { return false }
+    let own = beat_rank(lines[i].text)
+    for k in 0..lines.len {
+        if k == i { continue }
+        if lines[k].beat is .Some(y) && (y - b).abs() <= 0.000001 {
+            let other = beat_rank(lines[k].text)
+            if other > own || (other == own && k < i) { return false }
+        }
+    }
+    true
+}
+
+priv fn beat_rank(text: str) -> u32 { if text.is_empty() { 0 } else if sheet_part_name(text).is_some() { 1 } else { 2 } }
+
+/// The rows of the sheet, with chords as the song has them.
+pub fn Model.sheet_rows(m: Model) -> Vec<SheetRow> {
+    let out: Vec<SheetRow> = []
+    let marks = [(x.beat, x.name.clone()) for x in m.song.project().markers]
+    marks.sort_by { a, b => a.0.cmp(b.0) }
+    let used: u64 = 0
+    let lines = m.song.lyrics()
+    let started = false
+    let end: f64 = 0.0
+    if lines.is_empty() { m.wordless(mut out, marks, mut used, 0.0, session.MAX_BEATS, false); return out }
+    if lines.find_index({ x => x.beat.is_some() }) is .Some(i) { m.wordless(mut out, marks, mut used, 0.0, lines[i].beat ?? 0.0, false) }
+    for i in 0..lines.len {
+        let x = lines[i].clone()
+        let name = sheet_part_name(x.text)
+        let words: Vec<session.LineChord> = x.chords.clone()
+        if x.beat is .Some(b) {
+            started = true
+            let next = for k in i + 1..lines.len { if lines[k].beat is .Some(y) && y > b + 0.000001 { break Option.Some(y) } } else { Option<f64>.None }
+            let to = next ?? if x.text.is_empty() { b } else { m.bpm().after(b, SHEET_LAST_S) }
+            end = std.f64.max(end, to)
+            while used < marks.len() && marks[used].0 <= (b + to) / 2.0 {
+                out.push(SheetRow { head: true, text: marks[used].1.clone() })
+                used += 1
+            }
+            if x.text.is_empty() || name.is_some() {
+                if name is .Some(n) { out.push(SheetRow { head: true, text: n }) }
+                // Without words on this beat, only instruments play here.
+                if has_beat_chords(lines, i) && to > b { m.wordless(mut out, marks, mut used, b, to, false) }
+                continue
+            }
+            if words.is_empty() && has_beat_chords(lines, i) { words = m.chords_over(x.text, b, to, next.is_some()) }
+        } else if name is .Some(n) {
+            out.push(SheetRow { head: true, text: n })
+            continue
+        }
+        out.push(SheetRow { line: i.to_i64(), text: x.text, chords: words })
+    }
+    if started { m.wordless(mut out, marks, mut used, end, session.MAX_BEATS, true) }
+    out
+}
+
+priv fn Model.sheet_chord(m: Model, c: session.SongChord) -> str {
+    let key = m.song.song_key()
+    let kind = session.CHORD_KINDS[c.kind.to_u64()]
+    let bass = if c.bass == c.root { "" } else { "/${bass_spelled(c.root, c.bass, kind, key)}" }
+    "${spelled_in(c.root, key)}$kind$bass"
+}
+
+// A bass as a tone of its chord, whose name goes on with `rest` after the root: C# under A, also without a key.
+priv fn bass_spelled(root: u32, bass: u32, rest: str, key: Option<session.SongKey>) -> str {
+    let tones: u32 = if rest.starts_with("dim") || rest.starts_with("m7b5") { 0b1001001 } else if rest.starts_with("m") && !rest.starts_with("maj") { 0b10001001 } else { 0b10010001 }
+    chord_spelled(bass_place(chord_place((root % 12).to_i32(), key), ((bass + 12 - root % 12) % 12).to_i32(), tones))
+}
+
+// The chords of the song between two beats, each before the letter that is sung then if the time of the line is spread evenly
+// over its letters. Between words it takes the next one.
+priv fn Model.chords_over(m: Model, text: str, from: f64, to: f64, more: bool) -> Vec<session.LineChord> {
+    let long = [c for c in text.chars()]
+    let out: Vec<session.LineChord> = []
+    for c in m.song.chords() {
+        if out.len() == session.MAX_LINE_CHORDS || c.beat >= to - 0.000001 { break }
+        let near = std.f64.min(SHEET_NEAR, (to - from) / 4.0)
+        if c.end() <= from + 0.000001 || (c.beat < from && c.end() < from + near) { continue }
+        if more && c.beat > from && c.beat > to - near && c.end() > to + near { continue }
+        let at = std.num.min(long.len(), std.f64.floor(std.f64.max(0.0, c.beat - from) / (to - from) * long.len().to_f64() + 0.000001).to_u64())
+        while at < long.len() && long[at] == ' ' { at += 1 }
+        out.push(session.LineChord { at: at.to_u32(), name: m.sheet_chord(c) })
+    }
+    out
+}
+
+// Rows with only chords, one for each part that begins in between. With `fresh` a chord that sounds already is left out.
+priv fn Model.wordless(m: Model, mut out: Vec<SheetRow>, marks: Vec<(f64, str)>, mut used: u64, from: f64, to: f64, fresh: bool) {
+    let at = from
+    while at < to {
+        let heads = used
+        while used < marks.len() && marks[used].0 <= at + 0.000001 { used += 1 }
+        let end = if used < marks.len() { std.f64.min(to, marks[used].0) } else { to }
+        let chords = [session.LineChord { at: 0, name: m.sheet_chord(c) } for c in m.song.chords() if c.beat < end - 0.000001 && c.end() > at + SHEET_NEAR && !(fresh && c.beat < at - 0.000001)]
+        if !fresh || !chords.is_empty() { for k in heads..used { out.push(SheetRow { head: true, text: marks[k].1.clone() }) } }
+        if !chords.is_empty() { out.push(SheetRow { chords }) }
+        at = end
+    }
+}
+
+// Names
+
+// A chord by its root, what follows it, and its bass.
+priv fn chord_parts(name: str) -> Option<(u32, str, Option<u32>)> {
+    let sides = name.split("/")
+    if sides.len() > 2 { return .None }
+    let .Some((root, rest)) = note_ahead(sides[0]) else { return .None }
+    // Long words first.
+    let left = rest.clone()
+    while !left.is_empty() {
+        let word = for x in ["maj", "Maj", "min", "dim", "aug", "sus", "add", "omit", "alt", "no", "m", "M", "o", "+", "-", "(", ")", "#", "b", ",", "^", "°", "ø", "Δ", "♭", "♯", "0", "1", "2", "3", "4", "5", "6", "7", "8", "9"] { if left.starts_with(x) { break x.len() } } else { return .None }
+        left = left[word..].clone()
+    }
+    if sides.len() == 1 { return .Some((root, rest, .None)) }
+    // C6/9 has no bass.
+    if sides[1] == "9" { return .Some((root, "$rest/9", .None)) }
+    let .Some((bass, after)) = note_ahead(sides[1]) else { return .None }
+    if after.is_empty() { .Some((root, rest, .Some(bass))) } else { .None }
+}
+
+// The note that a name begins with, and the rest of it.
+priv fn note_ahead(text: str) -> Option<(u32, str)> {
+    if text.is_empty() { return .None }
+    let class: u32 = match text.byte(0) { 67 => 0, 68 => 2, 69 => 4, 70 => 5, 71 => 7, 65 => 9, 66 => 11, _ => return .None }
+    for (sign, by) in [("#", 1u32), ("♯", 1), ("b", 11), ("♭", 11)] { if text[1..].starts_with(sign) { return .Some(((class + by) % 12, text[1 + sign.len()..].clone())) } }
+    .Some((class, text[1..].clone()))
+}
+
+/// Whether something in brackets is a chord. Anything else is a part of the words.
+pub fn is_chord_name(text: str) -> bool { text.len() <= session.MAX_CHORD_NAME && (text == "N.C." || text == "NC" || chord_parts(text).is_some()) }
+
+/// A chord by its name, `by` semitones higher, as `key` spells it.
+pub fn chord_moved(name: str, by: i32, key: Option<session.SongKey>) -> str {
+    let steps = ((by % 12 + 12) % 12).to_u32()
+    let .Some((root, rest, bass)) = chord_parts(name) else { return name.clone() }
+    if steps == 0 { return name.clone() }
+    let low = if bass is .Some(b) { "/${bass_spelled((root + steps) % 12, (b + steps) % 12, rest, key)}" } else { "" }
+    let made = "${spelled_in((root + steps) % 12, key)}$rest$low"
+    if made.len() <= session.MAX_CHORD_NAME { made } else { name.clone() }
+}
+
+priv fn key_moved(key: Option<session.SongKey>, by: i32) -> Option<session.SongKey> {
+    let .Some(k) = key else { return .None }
+    .Some(session.SongKey { tonic: (k.tonic + ((by % 12 + 12) % 12).to_u32()) % 12, ..k })
+}
+
+priv fn key_text(key: Option<session.SongKey>) -> str { if key is .Some(k) { "${spelled_in(k.tonic, key)} ${ROLL_SCALES[k.scale.to_u64()].0}" } else { "" } }
+
+// The rows with every chord `by` semitones higher.
+priv fn Model.rows_moved(m: Model, by: i32) -> Vec<SheetRow> {
+    let rows = m.sheet_rows()
+    let key = key_moved(m.song.song_key(), by)
+    for r in mut rows { for c in mut r.chords { c.name = chord_moved(c.name, by, key) } }
+    rows
+}
+
+priv fn Model.sheet_page(m: Model, by: i32) -> SheetPage {
+    let lines = m.song.lyrics()
+    SheetPage {
+        title: m.song.project().name.clone(), keys: if m.song.song_key().is_some() { [key_text(key_moved(m.song.song_key(), k)) for k in 0..12i32] } else { [] }
+        own: lines.any({ x => x.beat.is_some() && !x.chords.is_empty() }), untimed: !lines.is_empty() && lines.all({ x => x.beat.is_none() }), rows: m.rows_moved(by)
+    }
+}
+
+// ChordPro
+
+/// The sheet as ChordPro, in a key `shift` semitones higher and with the shapes that a capo on fret `capo` needs.
+pub fn Model.write_chordpro(m: Model, shift: i32, capo: u32) -> str {
+    let out = std.text.Builder.new()
+    out.push_str("{title: ${m.song.project().name.replace("}", ")")}}\n")
+    if capo > 0 { out.push_str("{capo: $capo}\n") }
+    out.push_str("\n")
+    for r in m.rows_moved(shift - capo.to_i32()) {
+        if r.head { out.push_str("{comment: ${r.text.replace("}", ")")}}\n"); continue }
+        if r.text.is_empty() { out.push_str("${std.text.join(["[${c.name}]" for c in r.chords], " ")}\n"); continue }
+        // Such a line would be a command or a remark.
+        if r.text.starts_with("{") || r.text.starts_with("#") { out.push_str(" ") }
+        let at: u32 = 0
+        let k: u64 = 0
+        for c in r.text.chars() {
+            while k < r.chords.len() && r.chords[k].at <= at { out.push_str("[${r.chords[k].name}]"); k += 1 }
+            out.push_char(c)
+            at += 1
+        }
+        while k < r.chords.len() { out.push_str("[${r.chords[k].name}]"); k += 1 }
+        out.push_str("\n")
+    }
+    out.to_str()
+}
+
+// The lines of a ChordPro file as lyrics without times, and how many semitones its capo adds.
+priv fn read_chordpro(text: str) -> (Vec<session.LyricLine>, u32) {
+    let out: Vec<session.LyricLine> = []
+    let capo: u32 = 0
+    // The end of a tablature or another picture made of letters, which is no song text.
+    let skip = false
+    for raw in text.replace("\u{feff}", "").replace("\r\n", "\n").replace("\r", "\n").split("\n") {
+        if out.len() > session.MAX_LYRICS { break }
+        let row = raw.trim()
+        if row.starts_with("#") && raw.starts_with("#") { continue }
+        if raw.starts_with("{") && row.ends_with("}") {
+            let (name, value) = directive(row[1..row.len() - 1])
+            if name.starts_with("start_of_") || name.starts_with("so") && name.len() == 3 {
+                if name == "start_of_tab" || name == "sot" || name == "start_of_grid" || name == "sog" || name == "start_of_abc" || name == "start_of_ly" || name == "start_of_svg" || name == "start_of_textblock" { skip = true; continue }
+                let part = match name { "sov" => "Verse", "soc" => "Chorus", "sob" => "Bridge", _ => name[std.num.min(name.len(), 9)..].clone() }
+                out.push(session.LyricLine { text: head_line(if value.is_empty() { capital(part) } else { value }) })
+            } else if name.starts_with("end_of_") || name.starts_with("eo") && name.len() == 3 { skip = false } else if skip { continue }
+            else if name == "comment" || name == "c" || name == "comment_italic" || name == "ci" || name == "comment_box" || name == "cb" || name == "highlight" {
+                if !value.is_empty() { out.push(session.LyricLine { text: head_line(value) }) }
+            } else if name == "chorus" { out.push(session.LyricLine { text: head_line(if value.is_empty() { "Chorus" } else { value }) }) }
+            else if name == "capo" { let n = std.num.parse_i64(value) catch { std.Malformed | std.Overflow => 0 }; if n >= 0 && n <= 11 { capo = n.to_u32() } }
+            continue
+        }
+        if skip { continue }
+        let line = line_with_chords(if raw.starts_with(" {") || raw.starts_with(" #") { raw[1..].clone() } else { raw.clone() })
+        // A gap between verses is one empty line.
+        if line.text.is_empty() && line.chords.is_empty() && (out.is_empty() || (out[out.len() - 1].text.is_empty() && out[out.len() - 1].chords.is_empty())) { continue }
+        out.push(move line)
+    }
+    while !out.is_empty() && out[out.len() - 1].text.is_empty() && out[out.len() - 1].chords.is_empty() { out.truncate(out.len() - 1) }
+    (out, capo)
+}
+
+priv fn head_line(name: str) -> str { "[${name.replace("[", "(").replace("]", ")")}]" }
+
+priv fn capital(word: str) -> str { if word.is_empty() || word.byte(0) < 97 || word.byte(0) > 122 { word.clone() } else { "${std.text.upper(word[0..1])}${word[1..]}" } }
+
+// `name: value`, `name value`, or `name: label="value"`.
+priv fn directive(text: str) -> (str, str) {
+    let end = text.len()
+    for (i, c) in std.text.char_indices(text) { if c == ':' || c == ' ' { end = i; break } }
+    let value = if end < text.len() { text[end + 1..].trim() } else { "" }
+    if value.starts_with(":") { value = value[1..].trim() }
+    if value.starts_with("label=\"") && value.ends_with("\"") && value.len() > 7 { value = value[7..value.len() - 1].clone() }
+    (std.text.lower(text[0..end].trim()), value)
+}
+
+// Takes the chords out of a line. Brackets around anything else stay, but `[*remark]` goes.
+priv fn line_with_chords(raw: str) -> session.LyricLine {
+    let words = std.text.Builder.new()
+    let chords: Vec<session.LineChord> = []
+    let at: u32 = 0
+    let seen = false
+    let skip: u64 = 0
+    for (i, c) in std.text.char_indices(raw) {
+        if i < skip { continue }
+        if c == '[' {
+            // No name is longer, so a line full of brackets takes no time.
+            let close: Option<u64> = .None
+            for k in i + 1..std.num.min(raw.len(), i + session.MAX_CHORD_NAME + 2) { if raw.byte(k) == 93 { close = .Some(k); break } }
+            if close is .Some(k) {
+                let name = raw[i + 1..k].trim()
+                if is_chord_name(name) || name.starts_with("*") {
+                    if !name.starts_with("*") && chords.len() < session.MAX_LINE_CHORDS { chords.push(session.LineChord { at, name: name.clone() }) }
+                    skip = k + 1
+                    continue
+                }
+            }
+        }
+        if c != ' ' && c != '\t' { seen = true }
+        words.push_char(c)
+        at += 1
+    }
+    // Chords with only spaces between them stand side by side.
+    if !seen { return session.LyricLine { text: "", chords: [session.LineChord { at: 0, name: c.name.clone() } for c in chords] } }
+    session.LyricLine { text: words.to_str(), chords }
+}
+
+/// Whether a file is ChordPro, by its name.
+pub fn is_chordpro(name: str) -> bool {
+    let low = std.text.lower(name)
+    CHORDPRO_ENDS.any({ x => low.ends_with(x) })
+}
+
+/// Replaces the lyrics with those of a ChordPro file, in one undo step: words and chords, without times.
+pub fn Model.import_chordpro(mut m: Model, name: str, bytes: [u8]) -> bool {
+    if bytes.len > session.MAX_LYRICS_FILE { m.notice = "$name was not imported: it is too large."; return false }
+    let text = std.text.from_utf8_slice(bytes) catch { std.Malformed { .. } => { m.notice = "$name was not imported: it is not text in UTF-8."; return false } }
+    let rows: u64 = 0
+    for b in bytes { if b == 10 || b == 13 { rows += 1 } }
+    if rows > MAX_CHORDPRO_ROWS { m.notice = "$name was not imported: it has too many lines."; return false }
+    let (lines, capo) = read_chordpro(text)
+    if lines.is_empty() { m.notice = "$name was not imported: it has no words or chords."; return false }
+    let (key, count) = (m.song.song_key(), 0u64)
+    for x in mut lines { for c in mut x.chords { c.name = chord_moved(c.name, capo.to_i32(), key); count += 1 } }
+    let had = !m.song.lyrics().is_empty()
+    if !m.song.set_lyrics(lines) { m.notice = "$name was not imported: it has more than ${session.MAX_LYRICS} lines of lyrics."; return false }
+    m.lyrics.lane = true
+    m.notice = "Imported ${counted(lines.len(), "line")} with ${counted(count, "chord")}, without times.${if had { " Undo brings the old lyrics back." } else { "" }}"
+    true
+}
+
+// The host
+
+/// Writes the sheet if `out` is long enough; returns the bytes it needs, 0 for an unknown handle. The chords are `shift`
+/// semitones higher and shaped for a capo on fret `capo`. `kind` is 0 for JSON and 1 for ChordPro.
+@export("app_song_sheet")
+pub fn app_song_sheet(handle: u64, shift: i32, capo: u32, kind: u32, mut out: [u8]) -> u32 {
+    if shift < -11 || shift > 11 || capo > 11 || kind > 1 { return 0 }
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let text = if kind == 1 { s.model.write_chordpro(shift, capo) } else { std.json.encode(s.model.sheet_page(shift - capo.to_i32())) }
+    give(text, mut out)
+}
+
+/// Puts chord `chord` of a line of the lyrics before another letter, as one undo step. From then on the line keeps the chords it
+/// shows. False if there is no such chord, and during a take.
+@export("app_song_sheet_move")
+pub fn app_song_sheet_move(handle: u64, line: u32, chord: u32, at: u32) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.move_line_chord(line, chord, at)
+}
+
+fn Model.move_line_chord(mut m: Model, line: u32, chord: u32, at: u32) -> bool {
+    if m.taking() { return false }
+    for r in m.sheet_rows() {
+        if r.line != line.to_i64() || r.text.is_empty() || chord.to_u64() >= r.chords.len() { continue }
+        let chords = r.chords.clone()
+        chords[chord.to_u64()].at = at
+        chords.sort_by { a, b => a.at.cmp(b.at) }
+        m.stale = true
+        return m.song.place_line_chords(line.to_u64(), chords)
+    }
+    false
+}
+
+/// Lets the lines with a time follow the chords of the song again.
+@export("app_song_sheet_follow")
+pub fn app_song_sheet_follow(handle: u64) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    if s.model.taking() { return false }
+    s.model.stale = true
+    s.model.song.clear_line_chords()
+}

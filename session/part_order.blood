@@ -70,18 +70,24 @@ pub fn Session.order_parts(mut s: Session, order: [u64]) -> bool {
     if moves.len() == 1 && moves[0].from == 0.0 { return true }
 
     let before = s.p.clone()
-    let pieces = [(x.from, x.to, x.at - x.from) for x in moves]
-    s.p.bpm = before.bpm.pieced(pieces)
-    s.p.beats_per_bar = before.beats_per_bar.pieced(pieces)
-    if !s.p.bpm.is_valid() || !s.p.beats_per_bar.is_valid() || !order_lanes(mut s.p, moves) || !order_chords(mut s.p, before, moves) {
+    if !order_song(mut s.p, before, moves) {
         s.p = move before
         return false
     }
-    order_loop(mut s.p, moves)
-    order_markers(mut s.p, before, moves)
-    order_clips(mut s.p, before, moves)
-    thaw_changed(mut s.p, before)
     finish(mut s, move before)
+}
+
+// Makes the song of these pieces of the old one. False, with the project half changed, if something does not fit.
+priv fn order_song(mut p: Project, before: Project, moves: [Move]) -> bool {
+    let pieces = [(x.from, x.to, x.at - x.from) for x in moves]
+    p.bpm = before.bpm.pieced(pieces)
+    p.beats_per_bar = before.beats_per_bar.pieced(pieces)
+    if !p.bpm.is_valid() || !p.beats_per_bar.is_valid() || !order_lanes(mut p, moves) || !order_chords(mut p, before, moves) { return false }
+    order_loop(mut p, moves)
+    order_markers(mut p, before, moves)
+    order_clips(mut p, before, moves)
+    thaw_changed(mut p, before)
+    true
 }
 
 priv fn order_clips(mut p: Project, old: Project, moves: [Move]) {
@@ -116,7 +122,7 @@ priv fn order_markers(mut p: Project, old: Project, moves: [Move]) {
     p.markers.clear()
     for m in moves {
         // What came before the first name would otherwise belong to the part that is now before it.
-        if m.from == 0.0 && m.at > 0.0 && old.markers[0].beat > TOUCH {
+        if m.from == 0.0 && m.at > 0.0 && !old.markers.is_empty() && old.markers[0].beat > TOUCH {
             let id = new_id(mut p)
             p.markers.push(Marker { id, beat: m.at, name: "Start", colour: 0 })
         }

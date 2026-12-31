@@ -1,0 +1,72 @@
+/// Tests for the panel of Six operators and its files. Every sound in the files is invented here.
+namespace app;
+
+// A bank of 32. Voice `n` uses algorithm n + 1, and its operator 1 has the ratio n % 32.
+priv fn six_bank() -> Vec<u8> {
+    let out: Vec<u8> = [0xF0, 0x43, 0, 9, 0x20, 0]
+    let sum: u64 = 0
+    for n in 0..32u64 {
+        let voice: Vec<u8> = []
+        for op in 0..6u64 {
+            for x in [95u8, 60, 40, 50, 99, 90, 70, 0, 39, 0, 0, 0, 56, 8] { voice.push(x) }
+            voice.push(80)
+            voice.push((if op == 5 { n * 2 } else { 2 }).to_u8())
+            voice.push(0)
+        }
+        for x in [99u8, 99, 99, 99, 50, 50, 50, 50] { voice.push(x) }
+        for x in [n.to_u8(), 8, 35, 0, 0, 0, 0, 24] { voice.push(x) }
+        for x in std.bytes.of_str("INVENTED${n + 10}") { voice.push(x) }
+        for x in voice { sum += x.to_u64(); out.push(x) }
+    }
+    out.push(((128 - sum % 128) % 128).to_u8())
+    out.push(0xF7)
+    out
+}
+
+test "a bank opens as a list, a voice is tried, taken back and kept" {
+    let r = synth_rig()
+    let before = r.m.song.save()
+    let file = six_bank()
+    assert file.len() == 4104 && r.m.open_six_file("Mine", file)
+    assert r.m.menu is .SoundBrowser && r.m.browse.found.len() == 32 && r.m.browse.rows[4].name == "INVENTED14"
+    let _ = r.s.win.eph.focus_to(sound_search_id())
+    r.redraw()
+    for _ in 0..5 { r.key(0, DOWN) }
+    let x = synth(r)
+    assert x.kind == catalog.SIX && x.params[catalog.SIX_ALGORITHM.to_u64()] == 4.0
+    assert x.params[catalog.six_op(0).to_u64() + catalog.SIX_COARSE.to_u64()] == 4.0
+    r.key(0, 27.0)
+    assert r.m.song.save() == before
+    assert r.m.open_six_file("Mine", file)
+    let _ = r.s.win.eph.focus_to(sound_search_id())
+    r.redraw()
+    r.m.try_sound(31)
+    r.key(0, 13.0)
+    assert !(r.m.menu is .SoundBrowser) && synth(r).params[catalog.SIX_ALGORITHM.to_u64()] == 31.0
+    r.redraw()
+    r.m.song.undo()
+    assert r.m.song.save() == before
+}
+
+test "a cut file is refused, and a wrong sum is told" {
+    let r = synth_rig()
+    let before = r.m.song.save()
+    let file = six_bank()
+    assert !r.m.open_six_file("Cut", file[0..2000]) && r.m.notice.contains("Cut was not opened")
+    assert !(r.m.menu is .SoundBrowser) && r.m.browse.bank.is_empty() && r.m.song.save() == before
+    file[4102] = file[4102] ^ 1
+    assert r.m.open_six_file("Odd", file) && r.m.notice.contains("check sum")
+}
+
+test "all 32 algorithms have a picture with each operator in a place of its own" {
+    for wiring in drip.ALGORITHMS {
+        let (at, columns, rows) = six_places(wiring)
+        assert columns <= 6.0 && rows <= 4.0
+        for a in 0..6u64 {
+            assert at[a].0 >= 0.0 && at[a].0 < columns && at[a].1 < rows
+            for b in 0..a { assert at[a].1 != at[b].1 || (at[a].0 - at[b].0).abs() >= 1.0 }
+            // A modulator stands above what it changes.
+            for to in six_targets(wiring, a) { assert at[a].1 > at[to].1 }
+        }
+    }
+}
