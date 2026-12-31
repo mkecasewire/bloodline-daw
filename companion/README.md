@@ -56,7 +56,7 @@ VST3 kit and how its programs are linked, so that `CMakeLists.txt` stays as it i
 and `test/mac.mjs`.
 
 `driver.h` is what the companion needs from a [driver for sound](../docs/design/sound-driver.md), and `driver.cpp` the process that holds one. Only Windows
-has drivers, in `src/windows/driver.cpp`. The other systems get `no_driver.cpp`.
+has drivers, in `src/windows/driver.cpp`. The other systems get `no_driver.cpp`. `driver_page.cpp` has the words of the page.
 
 ## Try it
 
@@ -79,6 +79,9 @@ On Windows, `-DTEST_PLUGIN=ON` also builds `DriverTest.exe` and a made-up driver
 administrator: it registers that driver with Windows, tries all sample forms and faults in 15 seconds and takes it out again. Under Wine, `wine DriverTest.exe` is enough.
 The made-up driver is for tests only and does not belong in a release.
 
+`-DTIMER_DRIVER=ON` puts a made-up interface that is only a timer in the place of the system's drivers, on every system. `check.mjs` then also tries the words and the
+sound of [a driver](../docs/design/sound-driver.md) for 20 seconds. It wants a quiet computer. Never publish such a build.
+
 On a Mac, `-DTEST_PLUGIN=ON` puts `Rude.vst3` where the companion finds it, inside its bundle, so nothing has to be copied:
 `node companion/check.mjs "out/companion/Bloodline Companion.app/Contents/MacOS/Bloodline Companion"`. It gets a made-up
 home folder and made-up drives there, so nobody's files are looked at, and it does not start while a companion is running. The last part opens `bloodline-companion:`, so no other copy of the companion may be registered.
@@ -88,7 +91,7 @@ home folder and made-up drives there, so nobody's files are looked at, and it do
 For the native Linux build:
 
 ```sh
-cmake -S companion -B out/companion -DTEST_PLUGIN=ON
+cmake -S companion -B out/companion -DTEST_PLUGIN=ON -DTIMER_DRIVER=ON
 cmake --build out/companion --parallel
 mkdir -p ~/.vst3/Rude.vst3/Contents/x86_64-linux
 cp out/companion/Rude.vst3 ~/.vst3/Rude.vst3/Contents/x86_64-linux/Rude.so
@@ -109,7 +112,7 @@ drives, the one with Windows last, each level of folders before the next, so tha
 
 ## Files
 
-The list of plugins, the paired pages and whether they may find Live sets are in `%LOCALAPPDATA%\Bloodline Companion`, on a Mac in
+The list of plugins, the paired pages and whether they may find Live sets and hear the inputs of sound drivers are in `%LOCALAPPDATA%\Bloodline Companion`, on a Mac in
 `~/Library/Application Support/Bloodline Companion`. On Windows, each start also tells Windows,
 for this user alone, that the address `bloodline-companion:` opens this program (`HKEY_CURRENT_USER\Software\Classes\bloodline-companion`),
 so that Bloodline can start it. On a Mac the address stands in the program's `Info.plist`, and each start tells macOS where the program is. To take that back,
