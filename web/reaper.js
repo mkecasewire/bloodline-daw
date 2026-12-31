@@ -52,6 +52,18 @@ const parts = (path) => path.normalize('NFC').toLowerCase().split(/[\\/]/).filte
 
 /** Require a unique longest matching suffix in both directions, so two takes cannot share one recording. */
 export function matchReaper(files, paths) {
+  // A recording that is also played backwards is asked for twice.
+  const once = [...new Set(paths)]
+  const matches = matchPaths(files, once)
+  return paths.map((path) => matches[once.indexOf(path)])
+}
+
+/** A recording that plays from its end. */
+export function turned({ channels, ...rest }) {
+  return { ...rest, channels: channels.map((data) => data.slice().reverse()) }
+}
+
+function matchPaths(files, paths) {
   const byName = new Map()
   for (const file of new Set(files)) {
     const names = parts(file.webkitRelativePath || file.name)

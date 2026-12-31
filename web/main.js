@@ -28,8 +28,11 @@ import { createHarmonies } from './harmonies.js'
 import { createHearNotes } from './hear-notes.js'
 import { createClipPitch } from './clip-pitch.js'
 import { createSlicing } from './slice-worker.js'
-import { matchReaper, reaperDrop, reaperProject } from './reaper.js'
+import { createCutPauses } from './cut-pauses.js'
+import { matchReaper, reaperDrop, reaperProject, turned } from './reaper.js'
 import { encodeSampleWavFloat32, findDawproject, isDawprojectFile, matchDawprojectPaths, openDawprojectPreview, packDawprojectStream, streamDawprojectAudio } from './dawproject-import.js'
+import { parseProjectXml } from './dawproject.js'
+import { exportDawprojectArchive } from './dawproject-export.js'
 import { createIdeas } from './ideas.js'
 import { createChordSound } from './chord-sound.js'
 import { createLayerKeys } from './layers.js'
@@ -72,7 +75,7 @@ import { createStretches, stretchRows, workersFor } from './stretches.js'
 import { createSyncPanel } from './sync-panel.js'
 import { openTuner } from './tuner-panel.js'
 import { createMidiOut } from './midi-out.js'
-import { breathe, chunks, drainEffects, lend, planBpm, planSamples, pull } from './wasm.js'
+import { breathe, chunks, drainEffects, lend, mixPlan, planBpm, planSamples, pull } from './wasm.js'
 import { pieceName, zipFiles } from './export-zip.js'
 import { runMixJob } from './mixes.js'
 import { melody } from './listen.js'
@@ -158,6 +161,8 @@ const EFFECT = {
   findHits: 133,
   copySound: 268,
   stopHits: 134,
+  findPauses: 262,
+  stopPauses: 263,
   makeVoices: 241,
   stopVoices: 242,
   hearIdea: 55,
@@ -451,6 +456,7 @@ const spectrum = clipSpectrum(surface, store, show)
 const hearNotes = createHearNotes({ ui: () => ui, store, report: show })
 const findPitch = createClipPitch({ ui: () => ui, store })
 const slicing = createSlicing({ ui: () => ui, store })
+const cutPauses = createCutPauses({ ui: () => ui, store })
 const clipJobs = connectClipJobs({ ui: () => ui, store, importSample, enqueue, report: show })
 const painting = paintView(surface, store, () => clipJobs.after, show)
 for (const effect of webEffects) clipJobs.register(effect.name, new URL('./effects/worker.js', import.meta.url))
@@ -1087,6 +1093,8 @@ try {
   if (Number.isFinite(instrumentHeight)) opened.exports.app_instrument_height(opened.handle, instrumentHeight)
   const ruler = settings.get('ruler')
   if (ruler === 0 || ruler === 1 || ruler === 2) opened.exports.app_ruler_mode(opened.handle, ruler)
+  const tours = settings.get('tours')
+  if (Number.isInteger(tours) && tours >= 0) opened.exports.app_tours(opened.handle, tours)
   const keys = settings.get('shortcuts')
   if (typeof keys === 'string') lend(opened.exports, [new TextEncoder().encode(keys)], (ptr, length) => opened.exports.app_set_key_changes(opened.handle, ptr, length))
   listenForKeys()
@@ -1335,7 +1343,7 @@ function perform(effect, argument) {
       return enqueue(() => buildDawproject(pending))
     }
     case EFFECT.exportDawproject:
-      return exportDawproject(!!argument)
+      return exportDawproject(argument)
     case EFFECT.chooseSampled:
       return chooseInstrument(!!argument)
     case EFFECT.chooseRecordings:
@@ -1451,6 +1459,8 @@ function perform(effect, argument) {
     case EFFECT.clipPitch: return findPitch(argument)
     case EFFECT.findHits: return slicing.start(argument)
     case EFFECT.stopHits: return slicing.stop()
+    case EFFECT.findPauses: return cutPauses.start(argument)
+    case EFFECT.stopPauses: return cutPauses.stop()
     case EFFECT.makeVoices: return harmonies.start()
     case EFFECT.stopVoices: return harmonies.stop()
     case EFFECT.hearIdea: return ideas.hear()
@@ -1899,6 +1909,7 @@ function saveBeforeLeaving() {
   settings.set('notesHeight', exports.app_notes_height(handle, -1))
   settings.set('instrumentHeight', exports.app_instrument_height(handle, -1))
   settings.set('ruler', exports.app_ruler_mode(handle, 3))
+  settings.set('tours', exports.app_tours(handle, 32))
   const view = { zoom: exports.app_view(handle, 0), left: exports.app_view(handle, 1), top: exports.app_view(handle, 2) }
   if (validView(view)) settings.set('arrangement', view)
 }
@@ -2646,7 +2657,9 @@ async function openReaper(selection) {
     }
     const json = pull(exports, Uint8Array, (ptr, size) => exports.app_reaper_needs(handle, ptr, size))
     const paths = JSON.parse(new TextDecoder().decode(json))
-    const sources = paths.map((_, file) => ({ file, map: [] }))
+    // An item that plays backwards has the same path once more.
+    const backwards = pull(exports, Uint8Array, (ptr, size) => exports.app_reaper_backwards(handle, ptr, size))
+    const sources = paths.map((_, file) => ({ file, map: [], backwards: backwards[file] === 1 }))
     reaperSet = { name, needs: { files: paths, sources }, found: new Map() }
     addReaperAudio(files)
   } catch (error) {
@@ -2757,49 +2770,53 @@ async function buildDawproject(pending) {
   }
 }
 
-async function exportDawproject(includeInstruments) {
+async function exportDawproject(soundMode) {
   const { exports, handle } = ui
+  activeExport?.controller.abort()
+  const controller = new AbortController()
+  const job = { controller, worker: null }
+  activeExport = job
+  const mode = soundMode === 2 ? 'replace' : soundMode ? 'beside' : 'none'
   try {
+    sendExportState(1, 0.02, -200, -200, 0, 'Preparing DAWproject…')
     const xmlBytes = pull(exports, Uint8Array, (ptr, size) => exports.app_dawproject_export(handle, ptr, size))
     const planBytes = pull(exports, Uint8Array, (ptr, size) => exports.app_dawproject_export_plan(handle, ptr, size))
-    const plan = planBytes.length ? JSON.parse(new TextDecoder().decode(planBytes)) : { name: 'Untitled', audio: [], renders: [] }
-    let missing = 0
-    const audioEntries = []
-    for (const item of plan.audio ?? []) {
-      audioEntries.push({
-        path: item.path,
-        load: async () => {
-          const sample = await store.sample(item.sample)
-          if (!sample) {
-            missing++
-            return null
-          }
-          return encodeSampleWavFloat32(sample)
-        },
-      })
-    }
-    const blob = await packDawprojectStream({
-      title: plan.name || 'Untitled',
-      projectXml: xmlBytes,
-      audioEntries,
-      progress: ({ index, total }) => {
-        const p = total ? index / total : 1
-        sendExportState(1, p, -200, -200, 0, 'Packing DAWproject…')
+    const exportPlan = planBytes.length ? JSON.parse(new TextDecoder().decode(planBytes)) : { name: 'Untitled', audio: [], renders: [] }
+    const { project } = parseProjectXml(xmlBytes)
+    project.title = exportPlan.name || 'Untitled'
+    const needsRender = mode !== 'none' || (exportPlan.audio ?? []).some((a) => a.stretched)
+    const plan = needsRender ? await finishedPlan({ silent: true }) : null
+    controller.signal.throwIfAborted()
+    const module = needsRender ? await WebAssembly.compile(await loadEngine()) : null
+    controller.signal.throwIfAborted()
+    const rate = exportPlan.rate || audio.sampleRate() || 48000
+    const result = await exportDawprojectArchive({
+      module,
+      rate,
+      plan,
+      exportPlan,
+      project,
+      mode,
+      sample: (id) => pluginTracks.sample(id) ?? store.sample(id),
+      onProgress: ({ progress, stage }) => {
+        sendExportState(1, progress, -200, -200, 0, stage || 'Packing DAWproject…')
       },
+      signal: controller.signal,
     })
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    a.href = url
-    a.download = `${(plan.name || 'song').replace(/[\\/:*?"<>|]/g, '_')}.dawproject`
-    a.click()
-    setTimeout(() => URL.revokeObjectURL(url), 10000)
-    const skipped = []
-    if (missing) skipped.push(`${missing} missing audio file(s) skipped`)
-    if (includeInstruments && (plan.renders ?? []).length) skipped.push('instrument/frozen track audio rendering not yet wired')
-    const note = skipped.length ? `Saved DAWproject (${skipped.join('; ')}).` : 'Saved DAWproject archive.'
-    sendExportState(2, 1, -200, -200, blob.size, note)
+    controller.signal.throwIfAborted()
+    download(result.file, `${(exportPlan.name || 'song').replace(/[\\/:*?"<>|]/g, '_')}.dawproject`)
+    const note = result.leftOut.length
+      ? `Saved DAWproject (${result.leftOut.join(' ')}).`
+      : 'Saved DAWproject archive.'
+    sendExportState(2, 1, -200, -200, result.file.size, note)
   } catch (error) {
-    sendExportState(3, 0, -200, -200, 0, error?.message || 'DAWproject export failed.')
+    if (controller.signal.aborted || error?.name === 'AbortError') {
+      sendExportState(0, 0, -200, -200, 0, 'Export stopped.')
+    } else {
+      sendExportState(3, 0, -200, -200, 0, error?.message || 'DAWproject export failed.')
+    }
+  } finally {
+    if (activeExport === job) activeExport = null
   }
   ui.wake()
 }
@@ -2996,8 +3013,9 @@ async function buildSet({ name, needs, found }, build, problem, { cancelled = ()
         })
         for (const [i, source] of needs.sources.entries()) {
           if (source.file !== index) continue
-          const played = source.map.length ? { rate: sample.rate, channels: await ask(worker, { wasm, source, sample }) } : sample
-          ids[i] = await strays.add(samples, file.name.replace(/\.[^.]+$/, '') || file.name, played)
+          const played = source.map.length ? { rate: sample.rate, channels: await ask(worker, { wasm, source, sample }) } : source.backwards ? turned(sample) : sample
+          const name = file.name.replace(/\.[^.]+$/, '') || file.name
+          ids[i] = await strays.add(samples, source.backwards ? `${name} backwards` : name, played)
         }
       } catch (error) {
         if (error instanceof WebAssembly.RuntimeError) throw error
@@ -3381,7 +3399,7 @@ async function startExport(settings) {
     const buffers = (sample) => sample?.channels.map((data) => data.buffer) ?? []
     const samples = []
     // Every track on its own asks for its audio when its turn comes.
-    for (const id of stems ? [] : planSamples(plan)) {
+    for (const id of stems ? [] : planSamples(mixPlan(plan))) {
       controller.signal.throwIfAborted()
       const sample = await copy(id)
       if (sample) samples.push(sample)
