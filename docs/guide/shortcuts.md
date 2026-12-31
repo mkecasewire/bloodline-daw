@@ -64,6 +64,7 @@ column, and **Then** shows what to press instead. Click **Use these keys** to ta
 | Alt+T or Alt+Shift+T | Add an audio track or an instrument track. |
 | Alt+1 to Alt+8 | Show a [kept view](arrangement.md) of the tracks. |
 | Alt+`,` or Alt+`.` | Go one picture back or forward in the [video](files.md). |
+| Alt+Shift+`,` or Alt+Shift+`.` | Go to the previous or next cut in the video. |
 | Esc | Cancel a drag, typed edit or count-in. Close a menu or panel. |
 
 ## Edit the arrangement
@@ -93,6 +94,7 @@ For a whole track, click its name on the right.
 | Enter | Open the selected note clips in the editor. |
 | Menu key or Shift+F10 | Open the right-click menu for the selection. |
 | Delete or Backspace | Delete the selected clips, contents of the time range or selected track. |
+| Shift+Delete | Delete the selected clips or time and close the gap on every track. |
 
 In the mixer, **F2**, **Ctrl+D**, **Delete**, **Backspace** and the menu keys
 act on the selected track. With a mixer strip in focus, use **Left** or

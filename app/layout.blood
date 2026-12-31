@@ -220,7 +220,7 @@ pub fn Model.clamp_view(mut m: Model) {
 
 /// Shows the whole song.
 pub fn Model.fit(mut m: Model) {
-    let length = m.song.project().length()
+    let length = std.f64.max(m.song.project().length(), m.video_end())
     if length <= 0.0 || m.timeline_w() <= 0.0 { return }
     m.left = 0.0
     m.zoom = m.timeline_w() / (length * 1.04)

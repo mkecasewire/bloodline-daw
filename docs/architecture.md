@@ -3424,9 +3424,9 @@ and writes them beside the Opus packets from `web/encode.js`, keeping the encode
 
 For the arrangement, `app_video_strip` gives the rectangle, frame rate, current time, file start x and file seconds
 at each 72-pixel boundary. A second video element reads thumbnails on idle callbacks. The page returns up to 8192 sorted
-cut times in file seconds through `app_video_cuts`. While the strip is hidden the export gives only 8 numbers, with a width of 0, so that the video
-still follows the marker. The app maps them through the current tempo and video start when drawing
-or snapping. Neither pictures nor cut times are saved in the song.
+cut times in file seconds, and the end of the film as the last, through `app_video_cuts`. While the strip is hidden the export gives only 8 numbers, with a width of 0, so that the video
+still follows the marker. The app maps them through the current
+tempo and video start when drawing or snapping. Neither pictures nor cut times are saved in the song.
 
 With `film` ("aac" or "wav") in the export settings, the page puts the finished sound under the picture. `web/mp4.js` reads where the
 samples of an MP4 or MOV file are, fragmented files included, and writes a new file from pieces of the old ones. A piece is a slice
