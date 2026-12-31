@@ -23,9 +23,10 @@ priv const ENDLESS_LOOK_S: f64 = 0.012
 priv const ENDLESS_WIDEST: f64 = 48.0
 /// Frames that a piece stays behind the present one, for the frames around the place that it reads.
 priv const ENDLESS_NEAR: f64 = 20.0
-/// About the rate at which waves are compared, and the values compared at most.
+/// About the rate at which waves are compared, the values compared at most, and the places.
 priv const ENDLESS_SLOW_HZ: f64 = 8000.0
 priv const ENDLESS_ALIKE: u64 = 96
+priv const ENDLESS_LAGS: u64 = 128
 /// How quickly a new speed and a move by hand arrive, and the fade while the kind or the number of copies changes.
 priv const ENDLESS_SPEED_S: f64 = 0.12
 priv const ENDLESS_HAND_S: f64 = 0.06
@@ -243,16 +244,25 @@ priv fn endless_fit(u: Endless, old: f64, place: f64, count: u64) -> f64 {
     let a = (old / each).to_u64()
     let b = (place / each).to_u64()
     let most = (ENDLESS_LOOK_S * u.rate / each).to_u64()
+    let count = count - count % 4
+    let most = std.num.min(most, ENDLESS_LAGS)
+    // Both in a row, so that four values are compared at once.
+    let mine = [0.0f32; 96]
+    let theirs = [0.0f32; 224]
+    for i in 0..count { mine[i] = u.low[(a + i) & mask] }
+    for i in 0..count + most { theirs[i] = u.low[(b + i - most) & mask] }
     let (best, best_score) = (0u64, 0.0f32)
     for d in 0..most + 1 {
-        let xy: f32 = 0.0
-        let yy: f32 = 0.0
-        for i in 0..count {
-            let x = u.low[(a + i) & mask]
-            let y = u.low[(b + i - d) & mask]
-            xy += x * y
-            yy += y * y
+        let sum_xy = std.simd.f32x4.splat(0.0)
+        let sum_yy = std.simd.f32x4.splat(0.0)
+        let i: u64 = 0
+        while i < count {
+            let y = std.simd.f32x4.load_slice(theirs, most - d + i)
+            sum_xy = sum_xy + std.simd.f32x4.load_slice(mine, i) * y
+            sum_yy = sum_yy + y * y
+            i += 4
         }
+        let (xy, yy) = (std.simd.f32x4.reduce_add(sum_xy), std.simd.f32x4.reduce_add(sum_yy))
         // The square keeps its sign: a wave that is upside down does not fit.
         let score = if yy > 1.0e-12 { xy * xy.abs() / yy } else { 0.0 }
         if score > best_score { best = d; best_score = score }
