@@ -145,7 +145,7 @@ test "all six sources can drive level and all three LFOs follow the tempo" {
 /// Measure the held chord and its release separately for all five banks.
 priv fn check_sounds(start: u32, end: u32) {
     for index in start..end {
-        let .Some(preset) = catalog.preset(WAVETABLE, index) else { assert false; return }
+        let .Some(preset) = catalog.first_preset(WAVETABLE, index) else { assert false; return }
         let i = make(WAVETABLE, 48_000.0)
         for k in 0..preset.values.len() { assert i.set(k.to_u32(), preset.values[k]) }
         for key in [48u32, 52, 55, 60] { assert i.note_on(key, 1.0) }

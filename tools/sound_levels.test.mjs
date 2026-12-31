@@ -1,0 +1,39 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { clicksOf, faults, offsetOf, peakOf, ringOf, trimOf } from './sound_levels.mjs'
+
+const RATE = 48000
+// A tone of 220 Hz from 0.1 to 2.1 seconds that fades in and out over 5 ms, with something added.
+const tone = (extra = () => 0) => {
+  const side = Float32Array.from({ length: 3 * RATE }, (_, i) => {
+    const at = i / RATE
+    const fade = Math.max(0, Math.min(1, (at - 0.1) / 0.005, (2.1 - at) / 0.005 + 1))
+    return 0.3 * fade * Math.sin(2 * Math.PI * 220 * (at - 0.1)) + extra(at)
+  })
+  return [side, side]
+}
+
+test('a clean tone has no clicks, no offset and its own peak', () => {
+  const { start, release, end } = clicksOf(tone(), 0.1, 2.1)
+  assert.ok(start < 3 && release < 3 && end < 3)
+  assert.ok(offsetOf(tone()) < -80)
+  assert.ok(Math.abs(peakOf(tone()) + 10.46) < 0.05)
+  assert.ok(ringOf(tone(), 2.1) < 0.01)
+})
+
+test('a jump at the start, at the release and an offset are found', () => {
+  assert.ok(clicksOf(tone((at) => (at >= 0.1 && at < 0.11 ? 0.2 * (1 - (at - 0.1) / 0.01) : 0)), 0.1, 2.1).start > 12)
+  assert.ok(clicksOf(tone((at) => (at >= 2.1 && at < 2.11 ? 0.2 * (1 - (at - 2.1) / 0.01) : 0)), 0.1, 2.1).release > 12)
+  assert.ok(Math.abs(offsetOf(tone((at) => (at > 0.1 && at < 2.1 ? 0.02 : 0))) + 34) < 1)
+})
+
+test('a sound is told what is wrong with it, and its trim stops at full level and at the end of its control', () => {
+  const found = { lufs: -24, peak: -8, offset: -90, start: 0, release: 0, end: 0 }
+  assert.deepEqual(faults({ group: 'Keys', found }), ['-24.0 LUFS instead of -18'])
+  assert.deepEqual(faults({ group: 'Drums', found }), [])
+  assert.equal(faults({ group: 'Keys', found: { lufs: -18, peak: 1, offset: -30, start: 20, release: 0, end: 0 } }).length, 3)
+  const sound = { level: 0, top: 1, values: [0.4], trim: 1 }
+  assert.equal(trimOf({ group: 'Keys', sound, found }), 7)
+  assert.equal(trimOf({ group: 'Keys', sound, found: { ...found, peak: -3 } }), 3.9)
+  assert.equal(trimOf({ group: 'Keys', sound: { ...sound, values: [0.8] }, found }), 2.9)
+})

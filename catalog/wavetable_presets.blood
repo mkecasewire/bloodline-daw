@@ -101,7 +101,7 @@ priv fn wavetable_preset(index: u32) -> Option<Preset> {
         12 => wt_sound("Ribbon lead", [
             0.0, 0.76, 0.1, 0.0, 1.0, 0.74, 0.3, 9.0, 0.4, 2.0, 7.0, 0.0,
             4100.0, 0.15, 104.0, 0.04, 0.46, 0.21, 0.009, 0.73, 0.8, 0.34,
-        ], [(WT_RATE, 5.3)], [
+        ], [(WT_RATE, 5.3), (WT_ONE_VOICE, 1.0)], [
             (3, WT_TUNE_A, 0.0013), (3, WT_TUNE_B, 0.0013), (2, WT_WARP_A, 0.35),
         ])
         13 => wt_sound("Brass section", [
@@ -129,7 +129,7 @@ priv fn wavetable_preset(index: u32) -> Option<Preset> {
             (2, WT_MIX, 0.36), (3, WT_TUNE_A, 0.0016), (1, WT_CUTOFF, 0.15),
         ])
         17 => wt_sound("Octave lead", [
-            3.0, 0.85, 0.4, 0.0, 0.0, 0.62, 1.8, -1200.0, 0.4, 2.0, 6.0, 0.12,
+            3.0, 0.85, 0.4, 0.0, 0.0, 0.62, 1.8, -1200.0, 0.4, 2.0, 3.0, 0.12,
             4700.0, 0.1, 86.0, 0.07, 0.51, 0.17, 0.011, 0.58, 0.75, 0.32,
         ], [(WT_SYNC_2, 4.0)], [
             (4, WT_WARP_B, 0.1), (2, WT_POSITION_A, -0.56), (3, WT_TUNE_B, 0.001),
@@ -212,7 +212,7 @@ priv fn wavetable_preset(index: u32) -> Option<Preset> {
         30 => wt_sound("Wide anthem lead", [
             0.0, 0.85, 0.0, 0.0, 10.0, 0.7, 0.0, 1200.0, 0.25, 5.0, 8.0, 0.0,
             5200.0, 0.1, 90.0, 0.0, 0.5, 0.86, 0.004, 0.5, 0.85, 0.3,
-        ], [(WT_STEREO, 0.9), (WT_RATE, 5.4)], [(3, WT_TO_PITCH, 0.0006), (1, WT_CUTOFF, 0.1)])
+        ], [(WT_STEREO, 0.9), (WT_RATE, 5.4), (WT_ONE_VOICE, 1.0)], [(3, WT_TO_PITCH, 0.0006), (1, WT_CUTOFF, 0.1)])
         31 => wt_sound("Gliding sub bass", [
             2.0, 0.3, 0.0, 0.0, 1.0, 0.25, 0.0, 0.0, 0.3, 1.0, 0.0, 0.5,
             380.0, 0.1, 20.0, 0.0, 0.4, 0.217, 0.003, 0.6, 0.85, 0.15,

@@ -31,7 +31,7 @@ test "instrument names and recording slots follow the saved codes" {
 }
 
 test "the pads of the drum synth start as its first kit, with hats that cut each other off" {
-    let .Some(kit) = preset(DRUM_SYNTH, 0) else { assert false; return }
+    let .Some(kit) = first_preset(DRUM_SYNTH, 0) else { assert false; return }
     assert [p.default for p in params(DRUM_SYNTH)] == kit.values
     for index in 0..preset_count(DRUM_SYNTH) {
         let .Some(x) = preset(DRUM_SYNTH, index) else { assert false; return }
