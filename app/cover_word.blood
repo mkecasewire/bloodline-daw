@@ -73,7 +73,7 @@ priv const COVER_HEAR: f64 = 2.0
 priv fn on_cover(mut m: Model, msg: CoverMsg) {
     if msg is .Open { open_cover(mut m); return }
     if !(m.menu is .Cover) || !tool_valid(m) || m.tool.applying { return }
-    let p = m.cover
+    let p = m.cover.clone()
     let count = p.places.len()
     match msg {
         .Open | .Ignore => return
@@ -208,7 +208,7 @@ priv fn add_cover(mut m: Model, from: f64, to: f64) {
 
 priv fn run_cover(mut m: Model) {
     m.notice = ""
-    let p = m.cover
+    let p = m.cover.clone()
     let covered = p.sample != m.tool.sample
     if p.places.is_empty() && !covered {
         // There is nothing to hear or to apply.
@@ -248,7 +248,7 @@ priv fn take_cover_found(mut m: Model, clip: u32, words: [f64]) -> bool {
 
 /// Notes in the new recording what lies where, so that the places can be changed later.
 priv fn keep_covers(mut m: Model, made: u32) {
-    let p = m.cover
+    let p = m.cover.clone()
     let .Some(x) = m.song.sample(p.sample) else { return }
     let length = x.seconds()
     // The recording begins on a whole frame.
@@ -286,7 +286,7 @@ priv fn cover_lines(m: Model) -> Vec<(u64, f64, f64)> {
 /// The wheel moves through the clip, and zooms with Ctrl or Cmd.
 pub fn Model.wheel_cover(mut m: Model, dx: f64, dy: f64, mods: u32) -> bool {
     if !tool_valid(m) || m.cover.drag.is_some() { return true }
-    let p = m.cover
+    let p = m.cover.clone()
     let turn = std.f64.clamp(if dx == 0.0 { dy } else { dx }, -400.0, 400.0)
     if mods & 9 != 0 { show_cover(mut m, p.left + p.span / 2.0, p.span * std.f64.pow(1.002, turn)) }
     else { show_cover(mut m, p.left + p.span * (0.5 + turn / 800.0), p.span) }
