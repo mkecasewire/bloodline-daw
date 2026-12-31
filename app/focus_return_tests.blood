@@ -134,3 +134,24 @@ test "Escape after a click beside the panel goes to a neighbour when the button 
     let now = focused_name(r)
     assert !now.is_empty() && now != clip && now != "Effects of A"
 }
+
+test "after a click on the tempo or the position and Escape, Space plays the song" {
+    for name in ["Tempo, beats per minute", "Go to position"] { for (mods, search) in [(0u32, false), (RIGHT_BUTTON, false), (RIGHT_BUTTON, true)] {
+        let r = Rig.new()
+        let (x, y, w, h) = r.control(name)
+        r.click(mods, x + w / 2.0, y + h / 2.0)
+        if search { r.key(CTRL, 75.0) }
+        r.key(0, 27.0)
+        r.key(0, 32.0)
+        assert r.m.clock.playing && r.m.edit is .None
+        r.key(0, 32.0)
+        assert !r.m.clock.playing && r.m.edit is .None
+    } }
+    // Who came with the keys still opens the field.
+    let r = Rig.new()
+    r.tab_to("Tempo, beats per minute")
+    r.key(0, 13.0)
+    r.key(0, 27.0)
+    r.key(0, 32.0)
+    assert !r.m.clock.playing && r.m.edit is .Some(e) && e.what is .Tempo
+}
