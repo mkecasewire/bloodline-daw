@@ -16,7 +16,7 @@ function analyse(x, { kind, rate, channels, frames }) {
       if (!lend(x, input, (...args) => x.listen_feed(handle, ...args))) throw Error('Invalid audio samples')
       at += input[0].length
     }
-    // Transcription does most of its work at finish. Leave the last step for it.
+    // Finishing takes a moment too.
     const length = Math.min(CHUNK, frames - at)
     postMessage({ start: at, length, progress: 0.9 * at / frames })
     if (length) return
@@ -43,7 +43,7 @@ function analyse(x, { kind, rate, channels, frames }) {
 function separate(x, { method, rate, channels, frames }) {
   const handle = x.parts_open(method, rate, channels, frames)
   if (!handle) throw Error('Unsupported separation settings')
-  const result = Array.from({ length: method === 0 ? 3 : 2 }, () => ({
+  const result = Array.from({ length: method === 3 ? 4 : method === 0 ? 3 : 2 }, () => ({
     rate, channels: Array.from({ length: channels }, () => new Float32Array(frames)),
   }))
   let at = 0

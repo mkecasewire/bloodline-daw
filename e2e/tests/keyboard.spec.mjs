@@ -104,7 +104,14 @@ test('the arrow keys go through the groups of a menu', async ({ page }) => {
   await run(page, 'New note clip')
   await keys(page, 'Escape', 'Shift+F10', 'ArrowUp')
   await expect(focused(page)).toHaveAttribute('aria-label', 'Takes')
-  for (let i = 0; i < 5; i++) await keys(page, 'ArrowUp')
+  // Up to the first group, each key to a group it was not on before. How many there are changes with the app.
+  const groups = ['Takes']
+  while (groups.at(-1) !== 'Edit' && groups.length < 12) {
+    await keys(page, 'ArrowUp')
+    await expect(focused(page)).not.toHaveAttribute('aria-label', groups.at(-1))
+    groups.push(await focused(page).getAttribute('aria-label'))
+  }
+  expect(new Set(groups).size).toBe(groups.length)
   await expect(focused(page)).toHaveAttribute('aria-label', 'Edit')
   await keys(page, 'ArrowRight')
   await expect(focused(page)).toHaveAttribute('aria-label', 'Rename')

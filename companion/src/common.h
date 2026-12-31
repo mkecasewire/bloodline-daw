@@ -35,7 +35,7 @@ static_assert (sizeof (Move) == 16, "the page sends 16 bytes");
 constexpr uint32_t CONTROLLER = 0x80000000;
 /** From here on there are four rows that say where the song is: tempo, beat, the beat its bar began on, and beats in a bar. */
 constexpr uint32_t CLOCK = CONTROLLER + 0x10000;
-enum Kind : uint32_t { AUDIO = 1, STATE = 2, VST2_STATE = 3, /* 4 is part of a file */ SIDE_AUDIO = 5 };
+enum Kind : uint32_t { AUDIO = 1, STATE = 2, VST2_STATE = 3, /* 4 is part of a file */ SIDE_AUDIO = 5, PAIR_AUDIO = 6 };
 
 /** Text as a JSON string, with its quotes. */
 std::string quoted (const std::string& text);
@@ -43,7 +43,7 @@ std::string failure (const std::string& re, const std::string& why);
 
 /** Messages through a pair of pipes between the companion and one of its processes. */
 struct Pipe {
-	enum Type : uint32_t { TEXT = 1, BINARY = 2, REFUSED = 3 /* text, and the process is about to end */ };
+	enum Type : uint32_t { TEXT = 1, BINARY = 2, REFUSED = 3 /* text, and the process is about to end */, BROKEN = 4 /* the same, as the file cannot be opened: only why */ };
 	Stream in {NO_STREAM}, out {NO_STREAM};
 	std::mutex lock;
 

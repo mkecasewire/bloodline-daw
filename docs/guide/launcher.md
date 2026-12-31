@@ -10,6 +10,18 @@ press **G** to open it, and again to go back. In a narrow window choose **Clip l
 
 Each column is a track. Each row is a set of loops that belong together, such as a verse.
 
+## Play a set
+
+Open **Finish and share › Set list…** from the project menu, **Row and track › Set list…** from a cell, or search for **Set list** with **Ctrl+K**.
+
+1. Choose a saved song and press **Add song**. Use **Up** and **Down** to put the songs in order. Add a note for each one. The list stays in this browser. **Remove** only takes a song off the list.
+2. Choose how each song comes in. **After the last sound** waits for the previous song and its effects to finish. **On the next beat** cuts across to the next song when you give the cue.
+3. To use a MIDI pad, choose **Assign Next to a pad** and press it. Choose **Stage view**. The first song loads. The tempo and key come from the saved song.
+4. Press **Space** or your pad to start. While a song plays, the next one loads. Press again to queue it. A cue given during loading waits until the song is ready.
+5. Use **Lock** to disable editing, closing and skipping during a show. You can still cue the next song. If a song fails to load, press **Retry** or **Skip**. The current song plays on. Use **Tab** and **Enter** for the buttons. Unlock before choosing **Stop and edit**.
+
+The stage plays each saved arrangement once. If you have only cells, capture your performance in the arrangement first. Freeze tracks with plugins, record hardware instruments or use a saved stereo mix. Very large songs may need a stereo mix to fit in memory. The stage uses the songs and recordings in this browser. Open Bloodline once online to let it save the app for offline use.
+
 ## Fill the grid
 
 - Drag a file from **Project audio** onto a cell, or drop one from your computer. Beside the
@@ -24,6 +36,18 @@ Each column is a track. Each row is a set of loops that belong together, such as
 
 Bloodline asks before it replaces a cell. **Undo** works here too.
 
+## Automate a cell
+
+Open **Details…** on a cell. Click the control name to step through volume, pan, built-in device settings and sends.
+The arrow goes back. Draw points and curves as you would in the [song's automation lanes](automation.md).
+Click **With cell** to give the lane its own length of one, two, four, eight or sixteen beats. Click again after
+sixteen to follow the cell.
+
+For a live take, turn on **Write**, launch the cell and move a control. Release it before changing cells.
+The cell takes over only the controls it moves. Stop the cell or return to the song to hear the song's automation again.
+Copy a cell to the song or capture a performance to put its automation on the track. Copy a clip on that track back
+to the launcher to take the automation over its length with it.
+
 ## Write notes in a cell
 
 1. Double-click an empty cell on a track with an instrument. On any other track, right-click the
@@ -35,6 +59,13 @@ Bloodline asks before it replaces a cell. **Undo** works here too.
 
 Double-click the cell to open its notes again. It plays through the instrument and effects of its
 track. When it stops or changes, held notes are let go.
+
+## Shape the level of a loop
+
+Right-click a recorded cell and choose **Details…**, then turn on **Level line**. The blue line works as
+[in the song](arrangement.md): click to add a point, drag it up or down, and double-click it to remove it. **Ctrl+Up** and
+**Ctrl+Down** bend the line after the selected point. Every round of the loop plays the line from its beginning, and a change is heard at once. A clip that you copy to the launcher or back
+into the song takes its line along.
 
 ## Swing a cell
 
@@ -122,7 +153,9 @@ including one across a gap.
 - If you stop the song, the recording stays, filled up to the next bar with silence.
 - If the page closes in the middle, the recording comes back on a track of the song when you open it again.
 
-The pedal and the wheels are not recorded into cells. Clips launched while you record can be kept with **Capture** afterwards.
+The cell shows the last keys you played. Watch the notes grow in the editor below the launcher. The sustain pedal
+extends each note until you lift your foot. Bend, modulation and pressure stay with the notes. When adding notes,
+a new movement replaces the curve for that control. You can keep clips launched while you record with **Capture** afterwards.
 
 ## Launch with pads and number keys
 
@@ -134,6 +167,9 @@ A box with pads works too, and it goes on working while the launcher is closed.
 1. Right-click a cell, choose **Assign to a controller…**, then **A whole box of pads: press its two corners**. The browser
    may ask whether it may use MIDI devices.
 2. Press the lowest pad on the left, then the highest pad on the right. The pads now stand for a block of the grid.
+
+Press the pad of an empty cell on an armed track to record on the next bar or beat. Its lamp shows that it
+waits, and then that it records. Press again to cancel before the start or finish on the next bar or beat.
 
 To assign one pad or button, choose something else from that list: this cell, this row, stopping this track, **Stop grid**,
 **All back**, **Capture**, the buttons of the transport, or moving the pads. Then press the pad. A right click on **Capture**

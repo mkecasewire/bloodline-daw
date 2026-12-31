@@ -7,12 +7,14 @@ const SEEK_ERROR = 0.12
 const REPORT_SECONDS = 1 / 30
 
 /** Decide what to do on this report. A seek in flight finishes before we act on the newest target. */
-export function videoStep({ position, playing, at }, now, offset, video, lastSeek = {}) {
+export function videoStep({ position, playing, at, fps }, now, offset, video, lastSeek = {}) {
   const { held, seekLead = 0, ended = -Infinity } = lastSeek
   const { currentTime, duration, paused, seeking } = video
   const time = position - offset + (playing ? (now - at) / 1000 : 0)
   const play = playing && time >= 0 && time < duration
-  const target = Math.max(0, Math.min(duration, time))
+  // A stopped picture is the one the frame clock names. Aim at its middle: files round the beginnings of frames.
+  const aim = !playing && fps && time >= 0 ? (Math.round(time * fps) + 0.5) / fps : time
+  const target = Math.max(0, Math.min(duration, aim))
   const error = target - currentTime
   if (!play) {
     // Remember the requested position, since currentTime can be rounded even after an accurate seek.
@@ -137,9 +139,9 @@ export function createVideo({ element, onProblem }) {
       sync()
     },
 
-    /** Stamp the engine report with at = performance.now() when it reaches the page. */
-    follow({ position, playing, at }) {
-      report = { position, playing, at }
+    /** Stamp the engine report with at = performance.now() when it reaches the page. The last fps given stays. */
+    follow({ position, playing, at, fps = report.fps }) {
+      report = { position, playing, at, fps }
       sync()
     },
   }
@@ -169,5 +171,246 @@ export async function extractAudio(file) {
     }
   } catch (error) {
     throw Error(`“${file.name}” has no audio this browser can decode.`, { cause: error })
+  }
+}
+
+// The player never seeks for the strip. A second decoder reads one thumbnail at a time while the page is idle.
+const WIDTH = 72
+const HEIGHT = 40
+const MAX_PICTURES = 256
+const MAX_CUTS = 8192
+
+/** File seconds at successive tile edges come from the song's tempo map, including ramps. */
+export function pictureTiles(edges, startX, duration, fps) {
+  const tiles = []
+  for (let i = 0; i + 1 < edges.length; i++) {
+    const from = edges[i], to = edges[i + 1]
+    if (to <= 0 || from >= duration || to <= from) continue
+    const x = i * WIDTH
+    const left = Math.max(x, Math.round(startX))
+    const right = x + Math.round(WIDTH * Math.min(1, (duration - from) / (to - from)))
+    if (right > left) tiles.push({ x: left, width: right - left, frame: Math.max(0, Math.floor(from * fps)) })
+  }
+  return tiles
+}
+
+// Mean change per colour channel. Sampling every seventh pixel covers different columns on each line.
+function difference(a, b) {
+  let sum = 0, count = 0
+  for (let i = 0; i < a.length; i += 28) {
+    sum += Math.abs(a[i] - b[i]) + Math.abs(a[i + 1] - b[i + 1]) + Math.abs(a[i + 2] - b[i + 2])
+    count += 3
+  }
+  return sum / count
+}
+
+/** Locate a hard cut between two samples. Check adjacent pictures to rule out slow fades and camera moves. */
+export async function pictureCut(first, last, read) {
+  let a = await read(first), b = await read(last)
+  if (difference(a, b) < 48) return null
+  while (last - first > 1) {
+    const mid = Math.floor((first + last) / 2)
+    const sample = await read(mid)
+    if (difference(a, sample) < difference(b, sample)) {
+      first = mid
+      a = sample
+    } else {
+      last = mid
+      b = sample
+    }
+  }
+  return difference(a, b) >= 48 ? last : null
+}
+
+/** A cache for one file, independent of its length. */
+export function pictureCache() {
+  const frames = new Map()
+  return {
+    get(frame) {
+      const hit = frames.get(frame)
+      if (hit) {
+        frames.delete(frame)
+        frames.set(frame, hit)
+      }
+      return hit
+    },
+    keep(frame, image) {
+      frames.set(frame, image)
+      if (frames.size > MAX_PICTURES) frames.delete(frames.keys().next().value)
+    },
+    get size() { return frames.size },
+  }
+}
+
+function idle() {
+  return new Promise((done) => {
+    if (globalThis.requestIdleCallback) requestIdleCallback(done)
+    else setTimeout(done, 24)
+  })
+}
+
+function decoder(file, fps) {
+  const source = URL.createObjectURL(file)
+  const video = document.createElement('video')
+  const mini = document.createElement('canvas')
+  mini.width = WIDTH
+  mini.height = HEIGHT
+  const ctx = mini.getContext('2d', { willReadFrequently: true })
+  const cache = pictureCache()
+  let cancel, closed = false
+  function wait(event) {
+    return new Promise((resolve, reject) => {
+      function end(error) {
+        video.removeEventListener(event, loaded)
+        video.removeEventListener('error', failed)
+        cancel = undefined
+        if (error) reject(error)
+        else resolve()
+      }
+      const loaded = () => end()
+      const failed = () => end(Error('Could not read the video pictures.'))
+      cancel = failed
+      video.addEventListener(event, loaded)
+      video.addEventListener('error', failed)
+    })
+  }
+  video.muted = true
+  video.preload = 'auto'
+  const ready = wait('loadeddata').then(() => true, () => false)
+  video.src = source
+  return {
+    ready, video, fps, cache,
+    async read(frame) {
+      if (closed) throw Error('Video closed')
+      const hit = cache.get(frame)
+      if (hit) return hit.data
+      const target = Math.min((frame + 0.5) / fps, Math.max(0, video.duration - 0.001))
+      // A seek can finish while drawImage still sees the preceding frame. Listen before
+      // seeking because the compositor can also deliver the new frame before seeked.
+      let callback, timer
+      const shown = new Promise(resolve => {
+        if (!video.requestVideoFrameCallback) return
+        function presented(_, { mediaTime }) {
+          if (Math.abs(mediaTime - target) <= 1 / fps) resolve()
+          else callback = video.requestVideoFrameCallback(presented)
+        }
+        callback = video.requestVideoFrameCallback(presented)
+      })
+      try {
+        const seek = wait('seeked')
+        video.currentTime = target
+        await seek
+        // A seek within one source frame may present nothing new. Allow another
+        // paint cycle on older browsers and bound the wait on a hidden page.
+        const fallback = new Promise(resolve => {
+          timer = setTimeout(resolve, 250)
+          if (!video.requestVideoFrameCallback) requestAnimationFrame(() => requestAnimationFrame(resolve))
+        })
+        await Promise.race([shown, fallback])
+      } finally {
+        clearTimeout(timer)
+        if (callback !== undefined) video.cancelVideoFrameCallback(callback)
+      }
+      if (closed) throw Error('Video closed')
+      ctx.drawImage(video, 0, 0, WIDTH, HEIGHT)
+      const image = ctx.getImageData(0, 0, WIDTH, HEIGHT)
+      cache.keep(frame, image)
+      return image.data
+    },
+    close() {
+      closed = true
+      cancel?.()
+      video.removeAttribute('src')
+      video.load()
+      URL.revokeObjectURL(source)
+    },
+  }
+}
+
+/** Fill the visible tiles first, then look for cuts in half-second intervals of the visible video. */
+export function videoStrip(surface, sendCuts, report) {
+  let canvas, source, reader, view, busy = false
+  const cuts = new Set(), checked = new Set()
+  const current = (job) => job === view && !!reader
+
+  async function paint(job) {
+    const { ready, video, fps, cache, read } = reader
+    if (!(await ready)) throw Error('Could not read the video pictures.')
+    if (!current(job) || !Number.isFinite(video.duration)) return
+    const duration = Math.min(video.duration, 86400)
+    const { edges, startX } = job
+    const tiles = pictureTiles(edges, startX, duration, fps)
+    const ctx = canvas.getContext('2d')
+    for (const tile of tiles) {
+      if (!cache.get(tile.frame)) {
+        await idle()
+        if (!current(job)) return
+        await read(tile.frame)
+        if (!current(job)) return
+      }
+      ctx.putImageData(cache.get(tile.frame), tile.x, 1, 0, 0, tile.width, HEIGHT)
+    }
+    const step = Math.round(fps / 2)
+    const end = Math.min(duration, edges.at(-1)) * fps
+    for (let i = Math.max(0, Math.floor(edges[0] * fps / step) * step); i < end; i += step) {
+      if (checked.has(i)) continue
+      await idle()
+      if (!current(job) || cuts.size >= MAX_CUTS) return
+      const last = Math.min(i + step, Math.ceil(duration * fps) - 1)
+      const cut = last > i ? await pictureCut(i, last, read) : null
+      if (!current(job)) return
+      checked.add(i)
+      if (cut !== null) {
+        cuts.add(cut / fps)
+        sendCuts(Float64Array.from(cuts).sort())
+      }
+    }
+  }
+
+  async function run() {
+    if (busy) return
+    busy = true
+    const job = view
+    try {
+      await paint(job)
+    } catch (error) {
+      if (current(job)) report(error.message)
+    } finally {
+      busy = false
+      if (view && job !== view) run()
+    }
+  }
+
+  return (file, words) => {
+    const [x, y, width, height, fps, , startX] = words
+    if (source !== file || (fps && reader && reader.fps !== fps)) {
+      reader?.close()
+      reader = view = null
+      source = file
+      cuts.clear()
+      checked.clear()
+      if (file) sendCuts(new Float64Array())
+    }
+    if (!file || !width) {
+      if (canvas) canvas.hidden = true
+      view = null
+      return
+    }
+    if (!canvas) {
+      canvas = document.createElement('canvas')
+      canvas.dataset.ownSize = ''
+      canvas.setAttribute('aria-hidden', 'true')
+      surface.querySelector('#access').before(canvas)
+    }
+    const edges = words.subarray(7)
+    if (view && x === view.x && width === view.width && startX === view.startX &&
+        edges.length === view.edges.length && edges.every((t, i) => t === view.edges[i])) return
+    canvas.hidden = false
+    canvas.width = Math.ceil(width)
+    canvas.height = height
+    Object.assign(canvas.style, { left: x + 'px', top: y + 'px', width: width + 'px', height: height + 'px' })
+    reader ??= decoder(file, fps)
+    view = { x, width, startX, edges }
+    run()
   }
 }

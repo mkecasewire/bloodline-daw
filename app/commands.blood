@@ -83,7 +83,11 @@ pub fn commands_on(m: Model, id: u32) -> Vec<Command> {
     all.append_move(view_commands())
     all.append_move(layout_commands())
     for (clip, take, name) in other_takes(m) { all.push(Command { name: name.clone(), msg: .ChooseTake { clip, take }, lanes: true }) }
+    if m.dock is .Some(d) && d.instrument && m.plugin_runs(d.device) {
+        all.push(Command { name: "Plugin outputs…", msg: .Plugin { msg: .Outputs { device: d.device } } })
+    }
     all.append_move(track_commands(id))
+    all.append_move(macro_commands(m, id))
     if m.song.track(id) is .Some(t) && t.plays_outside() { all.push(Command { name: "Record the synth", msg: .Render { msg: .Freeze { id } }, track: true }) }
     all.append_move(line_commands())
     all.append_move(range_commands())
@@ -153,6 +157,7 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Compare with an earlier version…", msg: .Version { action: .Open } },
         Command { name: "Songs…", msg: .Song { action: .Show } },
         Command { name: "Search songs and take tracks or clips…", msg: .Song { action: .Show } },
+        Command { name: "Space: what the songs take…", msg: .Space { msg: .Open } },
         Command { name: "Back up all songs…", msg: .Song { action: .BackUp } },
         Command { name: "Save a copy", keys: "Ctrl+S", msg: .SaveFile, reach: .Page },
         Command { name: "Export song or tracks as WAV…", msg: .Export },
@@ -160,6 +165,7 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Export each part of the song…", msg: .ExportAct { act: .EachPart } },
         Command { name: "Export the video with the music…", msg: .ExportAct { act: .WithFilm } },
         Command { name: "Save as REAPER project…", msg: .ReaperSave { msg: .Open } },
+        Command { name: "Pack of loops to give away…", msg: .LoopPack { msg: .Open } },
         Command { name: "Export MIDI of the song", msg: .ExportMidi { scope: .Song } },
         Command { name: "Show as sheet music", msg: .ShowSheet },
         Command { name: "Export sheet music of the song", msg: .ExportSheet { scope: .Song } },
@@ -201,6 +207,7 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Write moves: Trim, raise or lower what is there", msg: .LaneTool { msg: .Way { way: .Trim } } },
         Command { name: "Automation of settings that are gone…", msg: .LaneTool { msg: .Lost } },
         Command { name: "Move automation with clips on or off", msg: .ToggleCarry },
+        Command { name: "Set list…", msg: .Launcher { act: .SetList } },
         Command { name: "Clip launcher or arrangement", keys: "G", msg: .Launcher { act: .Toggle } },
         Command { name: "Launcher: Launch the cell", msg: .Launcher { act: .Do { action: .Launch } }, needs: .Launcher },
         Command { name: "Launcher: Launch the row", msg: .Launcher { act: .Do { action: .LaunchRow } }, needs: .Launcher },
@@ -210,6 +217,7 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Launcher: Stop grid", msg: .Launcher { act: .Do { action: .StopAll } }, needs: .Launcher },
         Command { name: "Launcher: Back to the song on the track", msg: .Launcher { act: .Do { action: .Back } }, needs: .Launcher },
         Command { name: "Launcher: All back to the song", msg: .Launcher { act: .Do { action: .BackAll } }, needs: .Launcher },
+        Command { name: "Launcher: Cell automation…", msg: .Launcher { act: .Details }, needs: .Launcher },
         Command { name: "Launcher: Details of the cell…", msg: .Launcher { act: .Details }, needs: .Launcher },
         Command { name: "Launcher: Start and length of the cell…", msg: .Launcher { act: .Details }, needs: .Launcher },
         Command { name: "Launcher: Record into the cell", msg: .Launcher { act: .Record }, needs: .Launcher },
@@ -282,6 +290,11 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "What is heavy?", msg: .Heavy { msg: .Open } },
         Command { name: "Tuner", msg: .Tuner },
         Command { name: "Video", msg: .Video },
+        Command { name: "Previous video frame", keys: "Alt+,", msg: .Picture { action: .Earlier }, lanes: true },
+        Command { name: "Next video frame", keys: "Alt+.", msg: .Picture { action: .Later }, lanes: true },
+        Command { name: "Mark this moment", msg: .Picture { action: .Mark }, lanes: true },
+        Command { name: "Fit the tempo to two moments", msg: .Picture { action: .Fit }, lanes: true },
+        Command { name: "Change video frame rate", msg: .Picture { action: .Rate }, lanes: true },
         Command { name: "Preferences: Audio", msg: .Preferences { page: .Audio } },
         Command { name: "Preferences: Appearance", msg: .Preferences { page: .Appearance } },
         Command { name: "Preferences: Keyboard", msg: .Preferences { page: .Keyboard } },
@@ -314,6 +327,9 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Follow: centre the playhead", msg: .View { action: .Centre } },
         Command { name: "Follow the playhead: turn off", msg: .View { action: .Off } },
         Command { name: "Snap to the grid on or off", msg: .ToggleSnap },
+        Command { name: "Edit beat marks", msg: .BeatMarks { amount: 0 }, lanes: true },
+        Command { name: "Put hits on the grid 50%", msg: .BeatMarks { amount: 50 }, lanes: true },
+        Command { name: "Put hits on the grid 100%", msg: .BeatMarks { amount: 100 }, lanes: true },
         Command { name: "Level line over selected clips on or off", msg: .ToggleLevelLines, lanes: true },
         Command { name: "Playable loops", msg: .Builtin { msg: .Played } },
         Command { name: "Built-in sounds", msg: .Builtin { msg: .Show { on: true } } },
@@ -469,8 +485,13 @@ priv fn clip_commands() -> Vec<Command> {
         Command { name: "Web effect…", msg: .Web { action: .Choose { index: 0 } }, needs: .Audio, lanes: true },
         Command { name: "Beats…", msg: .Beats { action: .Open }, needs: .Audio, lanes: true },
         Command { name: "Turn into notes…", msg: .Hear { action: .Open }, needs: .Audio, lanes: true },
+        Command { name: "Support with a sound…", msg: .Support { msg: .Open { track: 0 } }, needs: .Clips, lanes: true },
         Command { name: "Play as instrument", msg: .ClipSound { msg: .Play }, needs: .Audio, lanes: true },
         Command { name: "Put on a drum pad…", msg: .ClipSound { msg: .Pads { x: 400.0, y: 200.0 } }, needs: .Audio, lanes: true },
+        Command { name: "Stretch: Full", msg: .StretchMode { mode: session.STRETCH_FULL } },
+        Command { name: "Stretch: Drums", msg: .StretchMode { mode: session.STRETCH_DRUMS } },
+        Command { name: "Stretch: Voice", msg: .StretchMode { mode: session.STRETCH_VOICE } },
+        Command { name: "Stretch: Tape", msg: .StretchMode { mode: session.STRETCH_TAPE } },
         Command { name: "Tempo and pitch…", msg: .OpenTempoPitch { fit: false }, needs: .Audio, lanes: true },
         Command { name: "Fit to the song", msg: .OpenTempoPitch { fit: true }, needs: .Fits, lanes: true },
         Command { name: "Colour of the clips…", msg: .Open { menu: .ClipColour { x: 400.0, y: 200.0 } }, needs: .Clips, lanes: true },
@@ -541,6 +562,7 @@ priv fn track_commands(id: u32) -> Vec<Command> {
         Command { name: "Group track", msg: .Group { id }, needs: .Plain, track: true },
         Command { name: "Split all drums", msg: .SplitDrums { track: id, only: .None }, needs: .Plain, track: true },
         Command { name: "Even out the track…", msg: .Ride { msg: .Open { track: id } }, needs: .Plain, lanes: true, track: true },
+        Command { name: "Support the track with a sound…", msg: .Support { msg: .Open { track: id } }, needs: .Plain, lanes: true, track: true },
         Command { name: "Ungroup", msg: .Ungroup { id }, needs: .Group, track: true },
         Command { name: "Send track to…", msg: .Open { menu: .Sends { id } }, needs: .Sender, track: true },
         Command { name: "Track delay…", msg: .Open { menu: .Delay { id } }, needs: .Track, track: true },
@@ -548,6 +570,7 @@ priv fn track_commands(id: u32) -> Vec<Command> {
         Command { name: "Add a layer", msg: .Layers { msg: .Add { track: id } }, needs: .Plain, track: true },
         Command { name: "Instrument of the track", msg: .Instrument { msg: .Open { track: id } }, needs: .Plain, track: true },
         Command { name: "Another pattern for the bass line", msg: .Bass { msg: .Another }, needs: .Plain, track: true },
+        Command { name: "Find a sound…", msg: .Browse { msg: .On { track: id } }, needs: .Plain, track: true },
         Command { name: "Cut effects", msg: .Chain { msg: .Copy { cut: true } }, needs: .Effect },
         Command { name: "Copy effects", msg: .Chain { msg: .Copy { cut: false } }, needs: .Effect },
         Command { name: "Paste effects", msg: .Chain { msg: .Paste { bare: false } } },
@@ -567,6 +590,7 @@ priv fn track_commands(id: u32) -> Vec<Command> {
         Command { name: "Ready chains of effects…", msg: .MySound { msg: .Ready { msg: .Open { track: id } } }, track: true },
         Command { name: "Sidechain: listen to another track…", msg: .Open { menu: .Key }, needs: .Sidechain },
         Command { name: "Match the level of the open effect", msg: .MatchLevel },
+        Command { name: "Turn into Equaliser 8", msg: .Device { msg: .ExpandEqualiser }, needs: .Effect },
         Command { name: "Learn the noise with the open Noise remover", msg: .LearnNoise },
         Command { name: "Tune Boom to the key of the song", msg: .Device { msg: .TuneBoom } },
         Command { name: "Add effect: VST3 plugin…", msg: .Find { msg: .AddPlugin }, needs: .Track, track: true },

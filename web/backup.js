@@ -1,5 +1,6 @@
 // All songs in one file, and back. The file is a tar archive, so that it can be written from front to back and read without
 // this app: each song is in it as an ordinary .bloodline file. See "Backups" in docs/architecture.md.
+import { pluginTags } from './plugin-tags.js'
 import { archive, deleteOldPacks, packFolder, PROJECT_ENTRY, unpackProject, writeArchive } from './bundle.js'
 
 export const BACKUP_FILE = /\.bloodbackup$/i
@@ -25,10 +26,13 @@ const PERSONAL = { theme: 'string', size: 'number', carryLanes: 'boolean', expla
 
 /** The settings that go into a backup, or that are taken from one. */
 export function personal(settings) {
-  return Object.fromEntries(Object.entries(PERSONAL).flatMap(([name, type]) => {
+  const kept = Object.fromEntries(Object.entries(PERSONAL).flatMap(([name, type]) => {
     const value = settings?.[name]
     return typeof value === type && (type !== 'number' || Number.isFinite(value)) && String(value).length < 100 ? [[name, value]] : []
   }))
+  const tags = pluginTags(settings?.pluginTags)
+  if (tags) kept.pluginTags = tags
+  return kept
 }
 
 function header(name, size, time) {
@@ -83,7 +87,8 @@ function createTar(put, time) {
  * those of a song and `audio(keys)` their recordings, as the store does. `sounds` is a Blob or null. `progress(done)` counts songs. Stops when
  * `signal` is aborted. `templates` are rows with a name, and `template(id)` gives the file of one. Returns `{ files, saved,
  * missing, failed, versions, lost }`: `missing` counts recordings, `failed` names
- * songs and templates, `versions` counts those that went in and `lost` those that could not be read.
+ * songs and templates, `without` those (if any) that had room only without `plugins`, the sound of plugins that `read` gave;
+ * `versions` counts those that went in and `lost` those that could not be read.
  */
 export async function writeBackup({ songs, read, history, sounds, settings, templates = [], template, open, now = Date.now(), progress = () => {}, signal }) {
   const result = { files: 0, saved: 0, missing: 0, failed: [], versions: 0, lost: 0 }
@@ -150,7 +155,13 @@ export async function writeBackup({ songs, read, history, sounds, settings, temp
       let packed
       try {
         if (!song) throw Error('it is gone')
-        packed = archive(PROJECT_ENTRY, song.json, song.samples)
+        try {
+          packed = archive(PROJECT_ENTRY, song.json, song.samples, song.plugins)
+        } catch (error) {
+          if (!song.plugins) throw error
+          packed = archive(PROJECT_ENTRY, song.json, song.samples)
+          ;(result.without ??= []).push(row.name)
+        }
       } catch (error) {
         result.failed.push(`${row.name} (${error.message.replace(/\.$/, '')})`)
         continue

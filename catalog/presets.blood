@@ -198,6 +198,7 @@ priv fn new_fm_preset(index: u32) -> Preset {
 /// Number of factory presets for this kind.
 pub fn preset_count(kind: u32) -> u32 {
     match kind {
+        LARGE_EQ => 6
         AMP => AMP_SOUNDS.len().to_u32()
         MULTIBAND => MULTIBAND_PRESET_COUNT
         VOCODER => VOCODER_SOUNDS.len().to_u32()
@@ -232,6 +233,7 @@ pub fn preset_count(kind: u32) -> u32 {
         ORGAN | PIANO => keys_count(kind)
         STRINGS => (STRINGS_PRESETS.len() + MORE_STRINGS.len()).to_u32()
         GRANULAR => (GRANULAR_PRESETS.len() + MORE_GRAINS.len()).to_u32()
+        STRUCK => STRUCK_PRESETS.len().to_u32()
         NOTE_PATTERN => PATTERN_STARTS.len.to_u32()
         PHASEBEND => PHASE_SOUNDS
         ADDITIVE => ADDITIVE_SOUNDS.len().to_u32()
@@ -263,6 +265,7 @@ pub fn preset(kind: u32, index: u32) -> Option<Preset> {
     if kind == CHIP { return .Some(chip_preset(index)) }
     if effect_preset_count(kind) > 0 { return preset_at(kind, index, 120.0) }
     let i = index.to_u64()
+    if kind == LARGE_EQ { return .Some(large_eq_preset(index)) }
     if kind == AMP {
         let p = AMP_SOUNDS[i]
         return .Some(Preset { name: p.name.clone(), values: p.values[0..p.values.len()].to_vec() })
@@ -391,6 +394,10 @@ pub fn preset(kind: u32, index: u32) -> Option<Preset> {
     }
     if kind == REEDBOX {
         let p = REEDBOX_SOUNDS[i]
+        return .Some(Preset { name: p.name.clone(), values: p.values[0..p.values.len()].to_vec() })
+    }
+    if kind == STRUCK {
+        let p = STRUCK_PRESETS[i]
         return .Some(Preset { name: p.name.clone(), values: p.values[0..p.values.len()].to_vec() })
     }
     if kind == WINDS {

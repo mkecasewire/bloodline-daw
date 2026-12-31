@@ -15,6 +15,7 @@ pub enum Area {
     Detail
     File { sample: u32 }
     Builtin { index: u64 }
+    OwnSound { id: u32 }
     /// A pad that plays a chord.
     ChordPad { index: u64 }
     Head { id: u32 }
@@ -82,6 +83,7 @@ pub enum Grab {
     DetailFade { clip: u32, right: bool }
     File { sample: u32 }
     Builtin { index: u64 }
+    OwnSound { id: u32 }
     ChordPad { index: u64 }
     /// A cell of the launcher on its way into the song.
     Cell { row: u32, track: u32 }
@@ -174,7 +176,7 @@ pub struct Drag {
 }
 
 @derive(Copy, Eq)
-pub enum Menu { None, Heavy, Songs, Chord, ChordNotes, Dawproject, UndoSteps, Sheet { id: u32 }, SongKey, Layers, Macro { of: session.Control, x: f64 }, MoveWith { of: session.Control, x: f64, y: f64 }, StandIns, StandIn { device: u32 }, StandMemory, Assign, Clicks, Effect { x: f64, y: f64 }, ClipColour { x: f64, y: f64 }, HardwareOutputs, HardwareNames, Following, Delay { id: u32 }, Tuning, KeepPlayed, SampleFolder { root: u32 }, Align, Groove, LiveSets, Invert, Project, Repeat, Signature, Grid, Keys, RemoveUnused, Inputs, PickInput { track: u32 }, FewInputs, OpenFile, Lane { x: f64, y: f64 }, Track { id: u32 }, Replace { demo: bool }, LiveSet, LeftOut, Preferences { page: Page }, AddEffect, Plugins, Choice { index: u32, x: f64, y: f64 }, Route { id: u32 }, Sends { id: u32 }, Send { track: u32, to: u32 }, DeleteGroup { id: u32 }, Idea { list: IdeaList }, Normalise, Follow, Finish, Tracks, Instrument { menu: InstrumentMenu }, BassStep { step: u64, octave: bool, x: f64, y: f64 }, Cell, CellDetails, ReplaceCell, FlattenCells { id: u32 }, Reaper, TempoPitch, Versions, Control { of: session.Control, x: f64, y: f64 }, Key, Find, HearNotes, Time { x: f64, y: f64 }, MySounds { view: SoundsView }, Capture, Strips, Templates, OwnTemplate { view: OwnView }, UseTemplate { which: Template }, Listen, Export, Sampled, Zones { device: u32 }, MixCheck, Practice, WebEffect, BuiltinKey, Part { id: u32, x: f64 }, Ruler { x: f64 }, Lyrics { x: f64 }, ClipEffect, Pads { x: f64, y: f64 }, Slices, Motion { of: session.Control, x: f64, y: f64 }, Tune, Beats, PluginSettings { device: u32 }, Cleanup, PaintOut, NewBeat, LoopSong, Harmonies, Match, Followed { of: session.Control, x: f64, y: f64 }, CutPauses, FirstSteps, NoteCheck, Score, CopySound, StartLevels, WriteWays { x: f64, y: f64 }, MoveLanes { track: u32 }, LostLanes, Ride, PartOrder, Lmms, Tracker, TrackViews, HiddenToo, ClipLayout { cut: bool, x: f64, y: f64 }, FadeCurve { clip: u32, right: bool }, Tidy, Clashes, Voice, References, ReaperSave, Drummer { list: DrummerList }, Audacity }
+pub enum Menu { None, Heavy, Songs, Space, Chord, ChordNotes, Dawproject, UndoSteps, Sheet { id: u32 }, SongKey, Layers, Macro { of: session.Control, x: f64 }, MoveWith { of: session.Control, x: f64, y: f64 }, StandIns, StandIn { device: u32 }, StandMemory, Assign, Clicks, Effect { x: f64, y: f64 }, ClipColour { x: f64, y: f64 }, HardwareOutputs, HardwareNames, Following, Delay { id: u32 }, Tuning, KeepPlayed, SampleFolder { root: u32 }, Align, Support, Groove, LiveSets, Invert, Project, Repeat, Signature, Grid, Keys, RemoveUnused, Inputs, PickInput { track: u32 }, FewInputs, OpenFile, Lane { x: f64, y: f64 }, Track { id: u32 }, Replace { demo: bool }, LiveSet, LeftOut, Preferences { page: Page }, AddEffect, Plugins, Choice { index: u32, x: f64, y: f64 }, Route { id: u32 }, Sends { id: u32 }, Send { track: u32, to: u32 }, DeleteGroup { id: u32 }, Idea { list: IdeaList }, Normalise, Follow, Finish, Tracks, Instrument { menu: InstrumentMenu }, BassStep { step: u64, octave: bool, x: f64, y: f64 }, Cell, CellDetails, ReplaceCell, FlattenCells { id: u32 }, Reaper, LoopPack, TempoPitch, Versions, Control { of: session.Control, x: f64, y: f64 }, Key, Find, HearNotes, Time { x: f64, y: f64 }, MySounds { view: SoundsView }, Capture, Strips, Templates, OwnTemplate { view: OwnView }, UseTemplate { which: Template }, Listen, Export, Sampled, Zones { device: u32 }, MixCheck, Practice, WebEffect, BuiltinKey, Part { id: u32, x: f64 }, Ruler { x: f64 }, Lyrics { x: f64 }, ClipEffect, Pads { x: f64, y: f64 }, Slices, Motion { of: session.Control, x: f64, y: f64 }, Tune, Beats, PluginSettings { device: u32 }, Cleanup, PaintOut, NewBeat, LoopSong, Harmonies, Match, Followed { of: session.Control, x: f64, y: f64 }, CutPauses, FirstSteps, NoteCheck, Score, CopySound, StartLevels, WriteWays { x: f64, y: f64 }, MoveLanes { track: u32 }, LostLanes, Ride, PartOrder, Lmms, Tracker, TrackViews, HiddenToo, ClipLayout { cut: bool, x: f64, y: f64 }, FadeCurve { clip: u32, right: bool }, Tidy, Clashes, Voice, References, ReaperSave, Drummer { list: DrummerList }, Audacity, SoundBrowser }
 
 @derive(Copy, Eq)
 pub enum Editing { Name, Signature { new_bar: bool }, Point { clip: u32, point: u64, field: PointField }, Tempo, Position, Part { id: u32 }, Row { id: u32 }, RowTempo { id: u32 }, ClipName { id: u32 }, Track { id: u32 }, Clip { id: u32, field: ClipField }, Setting { id: u32, index: u32 }, Turned { id: u32, index: u32, home: ui.Id }, Level { knob: Knob }, Delay { id: u32 }, Macro { of: session.Control }, Mix { id: u32 }, Tidy { id: u32 }, TakeName { clip: u32, take: u32 } }
@@ -195,6 +197,7 @@ pub enum Msg {
     Filter { change: ui.FieldChange }
     Version { action: VersionAction }
     Song { action: SongAction }
+    Space { msg: SpaceMsg }
     EditDone
     /// The same by the Enter key, after which the launcher has its keys again.
     EditEntered
@@ -217,6 +220,7 @@ pub enum Msg {
     ToggleSnap
     /// Shows the level line over selected audio clips.
     ToggleLevelLines
+    BeatMarks { amount: u32 }
     SetGrid { grid: session.Grid }
     SetRuler { mode: RulerMode }
     SetSnapSeconds
@@ -260,6 +264,7 @@ pub enum Msg {
     UseTempo { bpm: f64 }
     /// Makes an audio clip follow the song's tempo, or keep its own speed again.
     Follow { clip: u32 }
+    StretchMode { mode: u32 }
     /// Corrects the tempo recognised in an audio file.
     ScaleTempo { sample: u32, by: f64 }
     /// Plays another take of a clip.
@@ -317,6 +322,7 @@ pub enum Msg {
     FindLoop
     Cleanup { msg: CleanupMsg }
     Ride { msg: RideMsg }
+    Support { msg: SupportMsg }
     PaintOut { msg: PaintMsg }
     Voice { msg: VoiceMsg }
     ToggleAuto
@@ -344,6 +350,8 @@ pub enum Msg {
     Bass { msg: BassMsg }
     /// For the sounds a person keeps; see `on_my_sound`.
     MySound { msg: MySoundMsg }
+    /// For the browser of sounds; see `on_browse`.
+    Browse { msg: BrowseMsg }
     ToggleSolo { id: u32 }
     ClearSolo
     Nudge { knob: Knob, up: bool }
@@ -354,6 +362,9 @@ pub enum Msg {
     Export
     ExportAct { act: ExportAct }
     ExportText { detail: ExportDetail, change: ui.FieldChange }
+    /// For the panel that makes a pack of loops; see `on_loop_pack`.
+    LoopPack { msg: LoopPackMsg }
+    LoopPackText { field: PackField, change: ui.FieldChange }
     NewProject
     /// Starts a song from a template; see `on_template`.
     Template { msg: TemplateMsg }
@@ -400,6 +411,7 @@ pub enum Msg {
     OpenAlbum
     Mic { action: MicAction }
     Video
+    Picture { action: Picture }
     DrumSteps
     Arm { id: u32 }
     /// Starts or ends a take.
@@ -442,6 +454,7 @@ pub enum Msg {
     /// The theme by its number in `app_appearance`, and the size of the interface in percent.
     UseTheme { theme: u32 }
     UseSize { percent: u32 }
+    UseMotion { motion: u32 }
     /// The interface language code for `app_language` (0 English, 1 German, 2 Spanish, 6 Dutch).
     UseLanguage { lang: u32 }
     /// Sends the sound to a device of the list, counted from 1; 0 is the computer's own choice.
@@ -585,6 +598,7 @@ pub struct Range { pub from: f64, pub to: f64, pub tracks: Vec<u32> }
 pub struct Model {
     pub spectrum: bool = false
     pub level_lines: bool = false
+    pub beat_marks: bool = false
     pub song: session.Session
     pub w: f64
     pub h: f64
@@ -610,12 +624,14 @@ pub struct Model {
     pub builtin: Builtin = Builtin {}
     pub versions: Versions = Versions {}
     pub songs: Songs = Songs {}
+    pub space: SpaceView = SpaceView {}
     /// When all songs were last backed up, as the host says it.
     pub backup: str = "No backup yet"
     pub files_of: Option<u64>
     pub files_top: u64
     pub filter: ui.TextField
     pub grid: session.Grid
+    pub strip: VideoStrip = VideoStrip {}
     pub ruler: RulerMode = .Bars
     pub snap_seconds: bool = false
     pub snapping: bool
@@ -701,6 +717,7 @@ pub struct Model {
     pub cut_pauses: CutPauses = CutPauses {}
     pub cleanup: Cleanup = Cleanup {}
     pub riding: Riding = Riding {}
+    pub supporting: Supporting = Supporting {}
     pub paint: PaintOut = PaintOut {}
     pub voice: VoicePanel = VoicePanel {}
     pub beat: NewBeat = NewBeat {}
@@ -727,6 +744,7 @@ pub struct Model {
     pub vst: Vst = Vst {}
     pub midi_out: MidiOut = MidiOut {}
     pub own: OwnSounds = OwnSounds {}
+    pub browse: SoundBrowser = SoundBrowser {}
     pub templates: OwnTemplates = OwnTemplates {}
     /// A motion to give to other controls.
     pub copied_motion: Option<session.Motion> = .None
@@ -764,6 +782,7 @@ pub struct Model {
     pub swap: Swap = Swap {}
     /// The export dialog choices and progress.
     pub export_ui: ExportState
+    pub loop_pack: LoopPack = LoopPack {}
     pub dropped: Option<Dropped>
     pub recorded: Recorded = Recorded {}
     pub loudness: Option<Loudness> = .None
@@ -851,6 +870,7 @@ pub fn Model.reset_view(mut m: Model) {
     cancel_tool(mut m)
     cancel_align(mut m)
     end_ride(mut m)
+    end_support(mut m)
     m.forget_harmony()
     close_ideas(mut m)
     reset_drummer(mut m)

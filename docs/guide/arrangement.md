@@ -188,7 +188,9 @@ the bottom. A blue line appears over the waveform.
 - Without a mouse, press **L** and use the [keys for points](shortcuts.md).
 
 The waveform shows the result. The line adds to the clip's gain and fades, and moves with the sound when you move, copy, cut
-or reverse the clip. It stays when you switch **Level line** off, which only hides it. Loops in the clip launcher don't have one.
+or reverse the clip. It stays when you switch **Level line** off, which only hides it. Tools such as **Clean up…** work on the
+recording without the line, which then works on the result; you hear it in **Before** and **After**. Loops in the
+[clip launcher](launcher.md) have a line too.
 
 ## Make copies
 
@@ -317,9 +319,19 @@ Right-click the clip and look under **Sound**, **Time** or **Notes** for these. 
 | **Web effect…** | Works the same way with five extra effects from the DaisySP collection. |
 | **Tempo and pitch…** | Makes a new recording that is longer, shorter, higher or lower. See [Time and tempo](time.md). |
 | **Find key and chords** | Lists the most likely keys and the chords with their times. |
-| **Split into parts…** | Makes two tracks out of one recording: hits and tones, a repeating backing and what changes over it, or the centre and sides of a stereo mix. The parts are not clean stems. |
+| **Split into parts…** | Choose **Drums, bass, voice, rest**, hits and tones, a repeating backing and what changes, or the centre and sides of a stereo mix. |
 | **Turn into notes…** | Writes a [note clip](notes.md) from a melody or a beat. |
 | **Play as instrument** | Plays the clip from the keys. **Put on a drum pad…** puts it on a pad. See [Play a clip as an instrument](sound.md). |
+
+## Listen to the four parts
+
+Right-click an audio clip, open **Split into parts…** and choose **Drums, bass, voice, rest**.
+Bloodline looks for short attacks, one low line and a changing sound in the middle. A lead instrument
+can come through as a voice, especially in mono. Some of a kick can come through in the bass.
+
+Click a part to hear it, **Stop** to stop listening or **Cancel** to leave the song alone.
+**Use four tracks** puts the parts in a group below the clip and turns the original clip down to zero.
+The tracks keep the clip's timing and fades. **Undo** takes the whole group away and restores the clip.
 
 ## Add backing voices
 

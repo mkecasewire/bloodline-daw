@@ -33,10 +33,11 @@ pub struct Playing {
 
 /// Commands around the grid. `Do` acts on the grid's cursor.
 @derive(Copy)
-pub enum LauncherAct { Toggle, Start { start: Start }, Do { action: GridAction }, Once { on: bool }, Replace, MoveRow { down: bool }, DeleteRow, CopyClips, Details, Bars { bars: u32 }, NewNotes, ToSong, Follow { act: FollowAct }, RowKey { n: u32 }, Record, Length { bars: u32 }, Window { act: WindowAct } }
+pub enum LauncherAct { Toggle, SetList, Start { start: Start }, Do { action: GridAction }, Once { on: bool }, Replace, MoveRow { down: bool }, DeleteRow, CopyClips, Details, Bars { bars: u32 }, NewNotes, ToSong, Follow { act: FollowAct }, RowKey { n: u32 }, Record, Length { bars: u32 }, Window { act: WindowAct } }
 
 /// The launcher's view and what the engine said. None of it is saved or undone.
 pub struct Launcher {
+    pub cell_lane: Option<CellLaneEditor> = .None
     pub open: bool = false
     pub grid: Grid = Grid {}
     /// Input (0 keyboard, 1 pointer, then pads), track and held clip.
@@ -68,6 +69,8 @@ pub struct Launcher {
     pub length: u32 = 0
     /// The part of a cell that is being dragged in its details.
     pub window: Option<HeldWindow> = .None
+    /// The point of its level line that is being dragged there.
+    pub dot: Option<HeldDot> = .None
 }
 
 priv const LAUNCH: u32 = 154
@@ -157,7 +160,9 @@ priv fn Model.show_playing(mut m: Model) {
         m.launch.grid.tracks[col].state = if next { .Next } else if p.now == 0.0 { .Song } else if p.now < 0.0 { .Stopped } else { .Live }
         m.launch.grid.tracks[col].target = target.clone()
         m.launch.grid.tracks[col].coming = if p.next < 0.0 { coming.clone() } else { "" }
-        m.launch.grid.tracks[col].progress = p.progress
+        // Leave one steady stroke under a playing cell, two under the one waiting.
+        let progress = if m.prefs.calm { 1.0 } else { p.progress }
+        m.launch.grid.tracks[col].progress = progress
         // Peaks come for every track of the project, groups and returns included.
         let at = 2 + 2 * (all.find_index({ t => t.id == id }) ?? 0)
         m.launch.grid.tracks[col].meter = if at + 1 < m.levels.len() {
@@ -167,6 +172,7 @@ priv fn Model.show_playing(mut m: Model) {
         for row in 0..m.launch.grid.rows.len() {
             let ix = row * cols + col
             m.launch.grid.cells[ix].record = m.cell_mark(m.launch.grid.rows[row].id, id, m.launch.grid.cells[ix].kind is .Empty)
+            if m.launch.grid.cells[ix].record is .On { m.launch.grid.cells[ix].heard = m.heard_cell_keys(id) }
             let source = match m.launch.grid.cells[ix].kind {
                 .Audio => m.launch.grid.cells[ix].id.to_f64()
                 .Stop if m.launch.grid.rows[row].id == stop => -1.0
@@ -176,7 +182,7 @@ priv fn Model.show_playing(mut m: Model) {
             let on = p.now == source
             m.launch.grid.cells[ix].state = if waits { .Next } else if !on { .Song } else if source < 0.0 { .Stopped } else { .Live }
             m.launch.grid.cells[ix].target = if waits { target.clone() } else { "" }
-            m.launch.grid.cells[ix].progress = p.progress
+            m.launch.grid.cells[ix].progress = progress
             m.launch.grid.cells[ix].coming = if p.next == source && source > 0.0 { coming.clone() } else { "" }
         }
     }
@@ -261,6 +267,7 @@ pub fn Model.on_launcher(mut m: Model, move msg: GridMsg) {
 pub fn Model.launcher_act(mut m: Model, act: LauncherAct) {
     let g = m.launch.grid.cursor
     match act {
+        .SetList => m.open_set_list()
         .Toggle => if !m.carry_cell(.None) { m.show_launcher(!m.launch.open) }
         .Start { start } => {
             m.launch.start = start

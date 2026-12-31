@@ -58,6 +58,7 @@ export const PANELS = [
   { name: 'launcher cell groove', open: ['Clip launcher or arrangement', 'Launcher: Add row', 'Launcher: New notes in the cell', 'Launcher: Groove of the cell…'], after: ['Clip launcher or arrangement'] },
   { name: 'launcher cell colour', open: ['Clip launcher or arrangement', 'Launcher: Add row', 'Launcher: New notes in the cell', 'Launcher: Colour of the cell…'], after: ['Clip launcher or arrangement'] },
   { name: 'launcher cell start', open: ['Clip launcher or arrangement', 'Launcher: Add row', 'Launcher: New notes in the cell', 'Launcher: How the cell starts…'], after: ['Clip launcher or arrangement'] },
+  { name: 'launcher cell automation', open: ['Clip launcher or arrangement', 'Launcher: Add row', 'Launcher: New notes in the cell', 'Launcher: Cell automation…'], after: ['Clip launcher or arrangement'] },
   { name: 'launcher controller', open: ['Clip launcher or arrangement', 'Launcher: Assign to a controller…'], after: ['Clip launcher or arrangement'] },
   ...[['mixer', 'Mixer or arrangement'], ['launcher', 'Clip launcher or arrangement']].map(([place, command]) =>
     ({ name: 'crossfader in the ' + place, open: ['Put track on side A of the crossfader', command], after: [command, 'Take track off the crossfader'] })),
@@ -77,6 +78,7 @@ export const PANELS = [
   panel('drum steps', 'Drum steps', { click: 'Stop loop' }),
   panel('check the mix', 'Check the mix'),
   panel('first balance', 'First balance…'),
+  panel('set list', 'Set list…'),
   panel('tuner', 'Tuner'),
   panel('what is heavy', 'What is heavy?'),
   panel('microphone check', 'Check microphone'),
@@ -84,6 +86,7 @@ export const PANELS = [
   panel('time changes', 'Tempo and time signature changes…'),
   panel('time signature', 'Time signature: another, or its accents…'),
   panel('songs', 'Songs…'),
+  panel('space', 'Space: what the songs take…'),
   panel('backup', 'Back up all songs…'),
   panel('live sets', 'Look through Ableton sets…'),
   panel('earlier versions', 'Earlier versions…'),
@@ -93,6 +96,7 @@ export const PANELS = [
   panel('export', 'Export song or tracks as WAV…'),
   { name: 'export parts', open: ['Name this part', 'Export each part of the song…'], after: [undo] },
   panel('REAPER project', 'Save as REAPER project…'),
+  panel('pack of loops', 'Pack of loops to give away…'),
   panel('undo steps', 'Undo steps…'),
   panel('tidy up', 'Tidy up…'),
   { name: 'check the notes', open: [notes, 'Edit notes', { press: 'n' }, ...Array(15).fill({ press: 'ArrowDown', modifiers: 2 }), 'Check the notes…'], after: Array(16).fill(undo) },
@@ -148,6 +152,7 @@ export const PANELS = [
   panel('web effect', audio, 'Web effect…'),
   panel('beats', audio, 'Beats…'),
   panel('turn into notes', audio, 'Turn into notes…'),
+  { name: 'support with a sound', open: [audio, 'Support with a sound…', { click: 'Punch Kick' }] },
   panel('drum pad', audio, 'Put on a drum pad…'),
   panel('tempo and pitch', audio, 'Tempo and pitch…'),
   { name: 'curve of a fade', open: [audio, 'Longer fade in', 'Curve of the fade or crossfade at the start…'], after: [undo] },
@@ -164,7 +169,7 @@ export const PANELS = [
   panel('draw pitch', notes, 'Edit notes', 'Draw the pitch of single notes, on or off'),
   ...['velocity', 'how often notes play', 'the range of the velocities', 'pitch bend', 'modulation'].map((lane) =>
     ({ name: 'notes ' + lane, open: [notes, 'Edit notes', `Show ${lane} under the notes`], after: ['Show velocity under the notes'] })),
-  ...['Synth', 'Sampler', 'Drum machine', 'FM synth', 'Wavetable', 'Organ', 'Electric piano', 'Strings', 'Granular', 'Voices', 'Winds and brass', 'Bass line', 'Drum synth', 'Phase synth', 'Chip', 'Accordion', 'Harmonics', 'Transitions', 'Drone', 'Acoustic drums', 'Hardware synth'].map(instrument),
+  ...['Synth', 'Sampler', 'Drum machine', 'FM synth', 'Wavetable', 'Organ', 'Electric piano', 'Strings', 'Granular', 'Voices', 'Winds and brass', 'Bass line', 'Drum synth', 'Phase synth', 'Chip', 'Accordion', 'Harmonics', 'Transitions', 'Struck', 'Drone', 'Acoustic drums', 'Hardware synth'].map(instrument),
   ...['Strings', 'Voices', 'Winds and brass', 'Acoustic drums'].map((name) => morePages(name)),
   panel('drum kit', notes, 'Use drum kit: Drum and bass'),
   { name: 'instrument Bass line steps', open: [...instrument('Bass line').open, { click: 'Steps' }, { click: 'Another pattern' }], after: [undo, undo] },
@@ -183,6 +188,7 @@ export const PANELS = [
   morePages('Granular'),
   { name: 'instrument Sampler with a recording', open: [...instrument('Sampler').open, { click: 'Choose file' }, { click: 'Lead' }], after: [undo] },
   { name: 'instrument Granular with a recording', open: [...instrument('Granular').open, { click: 'Choose file' }, { click: 'Lead' }], after: [undo] },
+  { name: 'find a sound', open: [notes, 'Find a sound…'] },
   { name: 'effect Rhythm', open: [notes, 'Add effect on notes: Rhythm'], after: [undo] },
   { name: 'effect Rhythm, its list', open: [notes, 'Add effect on notes: Rhythm', { click: 'Bass rhythm' }], after: [{ press: 'Escape' }, undo] },
   { name: 'effect Rhythm, own steps', open: [notes, 'Add effect on notes: Rhythm', { click: 'Rhythm', about: 'Offbeats' }, { click: 'Own steps' }], after: [undo, undo] },
@@ -192,7 +198,7 @@ export const PANELS = [
   { name: 'instrument Phase synth, pitch', open: [...instrument('Phase synth').open, { click: 'Pitch shape' }] },
   { name: 'instrument FM synth, last', open: [...instrument('FM synth').open, { maybe: 'More' }, { maybe: 'More' }] },
   { name: 'audacity project', open: [{ drop: fileURLToPath(new URL('../fuzz/sample.aup3', import.meta.url)) }], after: [] },
-  ...['Equaliser', 'Compressor', 'Delay', 'Reverb', 'Room', 'Limiter', 'Saturator', 'Chorus', 'Flanger', 'Phaser', 'Bitcrusher', 'Gate', 'De-esser',
+  ...['Equaliser', 'Equaliser 8', 'Compressor', 'Delay', 'Reverb', 'Room', 'Limiter', 'Saturator', 'Chorus', 'Flanger', 'Phaser', 'Bitcrusher', 'Gate', 'De-esser',
     'Stereo tool', 'Transient shaper', 'Glitch', 'Dynamic EQ', 'Amp', 'Multiband compressor', 'Duck to the beat', 'Vocoder', 'Filter', 'Resonators', 'Echo', 'Space', 'Pitch and harmony', 'Shifter', 'Tremolo and pan', 'Rotating speaker', 'Drum bus', 'Grain cloud', 'Distortion', 'Vowels', 'Glue', 'Live tuning', 'Noise remover', 'Doubler', 'Make room', 'Clipper', 'Volume shape', 'Worn tape and vinyl', 'Step effect', 'Bass and air', 'Freeze and blur', 'Width', 'Harshness'].map((name) => effect(name)),
   { name: 'effect Noise remover, taught', open: [audio, 'Add effect: Noise remover', { click: 'On', about: 'Follow' }], after: [undo, undo] },
   // Last, as it leaves the list of sounds open in a narrow window.
@@ -203,6 +209,7 @@ export const PANELS = [
 export const LEFT_OUT = {
   'Even out the track…': 'the panel of "Even out…"',
   'Search songs and take tracks or clips…': 'the panel of "Songs…"',
+  'Support the track with a sound…': 'the panel of "Support with a sound…"',
   'Send tracks as a file…': 'saves a file at once',
   'Import a folder…': 'the file dialog of the browser',
   'Import from Ableton…': 'the file dialog of the browser',
@@ -227,6 +234,7 @@ export const LEFT_OUT = {
   'Launcher: Make a song from the row…': 'the panel of "Make a song from this…"',
   'Key of the built-in loops…': 'a menu',
   'Add effect: VST3 plugin…': 'needs the companion app',
+  'Plugin outputs…': 'needs the companion app and a plugin that runs',
   'Put velocities on a line…': 'the panel of "Stretch notes…" with other settings',
   'Put velocities on a curve…': 'the panel of "Stretch notes…" with other settings',
   'Put velocities on a wave…': 'the panel of "Stretch notes…" with other settings',
@@ -248,9 +256,8 @@ export const ACCEPTED = [
   [/^notes from: Cut off: "(Instrument \d|Melody layers)"$/, 'the names of tracks in a group end where their header does'],
   [/^phrases: Controls overlap: "Slow tide" .* and "Give this sound a star"/, 'the star of a chosen sound lies on its row'],
   [/^phrases: (Cut off|Hard to read): "0:40"/, 'the times under the tracks end at the edge of the window at large scale'],
-  [/^phrases: Control too small: "[^"]+" \((208|312)x/, 'the last row of the list ends where the list does'],
   [/^(guide|what is new): (Cut off: "Drop audio or MIDI|Hard to read: "Loop 8 bars")/, 'the guide takes a part of the width while it is open'],
-  [/^effect Multiband compressor: .*"(Blue bar = used|Remove unused)"/, 'the tall panel covers the end of the list of files in a low window'],
+  [/^effect Multiband compressor: .*"(Bar = used|Remove unused)"/, 'the tall panel covers the end of the list of files in a low window'],
   [/^effect (Dynamic EQ|Multiband compressor): Control too small: "(Chords|Lead)"/, 'the tall panel covers the lower edge of the track list'],
   [/^(effect|instrument) .+: Control too small: "Lead" \(312x12 px/, 'the open panel covers the lower edge of the track list at large scale'],
   [/^effect Dynamic EQ: Control too small: "(Auto|Preview volume)"/, 'the tall panel covers the lower edge of the files bar at large scale'],
@@ -554,6 +561,16 @@ const STRETCHED = `[...document.querySelectorAll('#surface canvas')].filter((c) 
   return width && height && Math.abs(c.width / c.height / (width / height) - 1) > 0.05
 }).map((c) => 'Stretched picture: ' + c.id)`
 
+// The app catches a crash itself and tells it in a dialog, which the next Escape closes. So each one is noted as it opens.
+export function watchProblems() {
+  globalThis.problemsSeen = []
+  const show = HTMLDialogElement.prototype.showModal
+  HTMLDialogElement.prototype.showModal = function () {
+    if (this.id === 'bloodline-problem') problemsSeen.push(this.querySelector('h2').textContent)
+    show.call(this)
+  }
+}
+
 /** Opens every panel in one theme and size. Gives a list of `[panel, fault]`, and saves the pictures in `folder`. */
 export async function panelFaults(open, { theme, size, folder, readPng, only = PANELS }) {
   const [width, height, percent] = SIZES[size]
@@ -563,6 +580,7 @@ export async function panelFaults(open, { theme, size, folder, readPng, only = P
   const known = new Set()
   try {
     await page.send('Page.addScriptToEvaluateOnNewDocument', { source: `(${watchText})()
+      ;(${watchProblems})()
       localStorage.setItem('bloodline-settings', JSON.stringify({ ...JSON.parse(localStorage.getItem('bloodline-settings')), theme: '${theme}', size: ${percent} }))
       addEventListener('DOMContentLoaded', () => document.head.insertAdjacentHTML('beforeend', '<style>[data-no-text] * { color: transparent !important }</style>'))` })
     await page.resize(width, height)
@@ -615,6 +633,13 @@ export async function panelFaults(open, { theme, size, folder, readPng, only = P
       } catch (error) { out.push([name, 'Could not be opened: ' + error.message]) }
       // Port 47813 is the companion app, which is not there.
       for (const error of page.errors.splice(from)) if (!error.includes(':47813')) out.push([name, 'The page reported: ' + error])
+      const problems = await page.run('problemsSeen.splice(0)')
+      for (const problem of problems) out.push([name, 'The page said: ' + problem])
+      // Nothing opens any more.
+      if (problems.includes('The editor stopped responding')) {
+        out.push([name, 'The panels after it were not looked at'])
+        break
+      }
     }
   } finally { await page.close() }
   return out
@@ -660,4 +685,15 @@ export async function plantedFaults(page, readPng) {
   const faults = textFaults(runs, readPng(await page.picture()), 4.5).join(' | ')
   const expected = 'Cut off above or below: "halved" | Cut off: "shortened" | Hard to read: "pale", 1.7 to 1 | Outside the window: "beyond" | Over each other: "one" and "two"'
   if (faults !== expected) throw Error(`Expected ${expected}. Found: ${faults}`)
+  const problems = await page.run(`(() => {
+    (${watchProblems})()
+    const dialog = document.createElement('dialog')
+    dialog.id = 'bloodline-problem'
+    dialog.innerHTML = '<h2>planted</h2>'
+    document.body.append(dialog)
+    dialog.showModal()
+    dialog.remove()
+    return problemsSeen.join()
+  })()`)
+  if (problems !== 'planted') throw Error(`Expected the dialog of a problem to be noted. Found: ${problems}`)
 }

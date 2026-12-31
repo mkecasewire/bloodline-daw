@@ -101,6 +101,12 @@ pub fn letter_button_with(mut v: ui.View<Msg>, key: str, label: str, text: str, 
         let style = button_style(mut v, look, false, ui.Font.sized(0.0, 0))
         v.button_box("press", label, .Fill, .Fill, style, move msg)
         v.describe(if look is .Plain { ui.SELECTABLE } else { ui.SELECTABLE | ui.SELECTED }, "")
+        if look is .Muted | .Record | .On {
+            v.stack("underline", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                v.decorative()
+                block(mut v, (w - 12.0) / 2.0, h - 5.0, 12.0, 2.0, rgb(if look is .Muted { TEXT } else { CHALK }))
+            }
+        }
         more(mut v)
         let face = if look is .Plain { ui.FACE_REGULAR } else { ui.FACE_BOLD }
         let ink = v.style(ui.Style { color: .Some(rgb(colours(look).2)), font: ui.Font.aligned(11.0, face, .Center), pad: ui.Insets.zero() })
@@ -274,6 +280,13 @@ pub fn knob_input(mut v: ui.View<Msg>, m: Model, knob: Knob, label: str, text: s
     v.on_input(|move e| { pointer(m, e, area) })
 }
 
+/// A latched overload mark with an exclamation point, also visible in grey.
+pub fn overload_mark(mut v: ui.View<Msg>) {
+    block(mut v, 0.0, 0.0, 14.0, 8.0, rgb(RED))
+    block(mut v, 6.0, 0.0, 2.0, 4.0, rgb(CHALK))
+    block(mut v, 6.0, 5.0, 2.0, 2.0, rgb(CHALK))
+}
+
 /// Two level bars. `first` is the left channel's place in the engine's peaks.
 pub fn meter(mut v: ui.View<Msg>, m: Model, first: u64, h: f64) {
     v.stack("meter", ui.Box { w: px(20.0), h: px(h) }) { mut v =>
@@ -288,6 +301,8 @@ pub fn meter(mut v: ui.View<Msg>, m: Model, first: u64, h: f64) {
             let peak = std.f64.round(full * std.f64.min(1.0, level_at(level.peak)))
             if peak >= 2.0 { block(mut v, x, 4.0 + full - peak, 7.0, 1.5, rgb(if level.peak > 1.0 { SIGNAL } else { METER_PEAK })) }
         }
+        let id = if first == 0 { 0 } else if first >= 2 && first / 2 <= m.song.project().tracks.len() { m.song.project().tracks[first / 2 - 1].id } else { return }
+        if m.overs.contains(id) { overload_mark(mut v) }
     }
 }
 
@@ -335,6 +350,7 @@ pub fn pointer(m: Model, e: ui.InputEvent, area: Area) -> ui.Reply<Msg> {
                 .Detail => m.grab_detail(t.x, t.y)
                 .File { sample } => .File { sample }
                 .Builtin { index } => .Builtin { index }
+                .OwnSound { id } => .OwnSound { id }
                 .ChordPad { index } => .ChordPad { index }
                 .Head { id } => m.grab_head(id, t.y)
                 .Fold { id } => .Fold { id }

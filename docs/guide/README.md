@@ -122,6 +122,14 @@ track colours. Copy the theme text to share it or paste a complete theme there. 
 in this browser. Bloodline adjusts colours when needed to keep text readable. The computer’s high contrast
 setting takes precedence while it is on.
 
+**Auto motion** follows your computer’s setting. Choose **Less motion** to follow playback by pages,
+stop scrolling as soon as you lift your finger and keep the loading wheel and launcher lines still.
+Choose **Full motion** to allow scrolling and animation again.
+
+An underline marks **R** (armed), **M** (muted) and **S** (solo) when on. An exclamation mark above
+the meters means the level went too high. In the launcher, **Live** has one line and **Next** has two.
+A striped edge marks a missing recording.
+
 | I want to… | Read |
 | --- | --- |
 | See what the last updates added | [What is new](new.md) |
@@ -161,7 +169,8 @@ setting takes precedence while it is on.
 - A VST3 plugin can [listen to one track](plugins.md). In a prepared launcher cell the sidechain repeats with the cell.
 - For hardware MIDI synths, [record the return](instruments.md) before exporting.
 - Encrypted instruments, equalisers, and effects set in the file in SF2/SFZ files are not supported.
-- Safari does not support Web MIDI. Firefox cannot keep added sample folders across restarts without the companion app.
+- Safari does not support Web MIDI. You can [draw notes in a clip](notes.md), [play with the computer keyboard](playing.md) or import a MIDI file.
+- Firefox cannot keep added sample folders across restarts without the companion app.
 - Screen reader announcements have not been tested with a real screen reader yet.
 - Ableton Live imports leave out some devices, groove randomisation, and some clip envelopes. See [From Ableton Live](ableton.md).
 - REAPER imports leave out effects and envelopes of single items, stretch markers, automation items and most of REAPER’s own effects. See [Files and formats](files.md).

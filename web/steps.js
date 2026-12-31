@@ -147,7 +147,7 @@ export function createSteps({ audio, readPlan, add }) {
       for (const cell of panel.querySelectorAll('.now')) cell.classList.remove('now')
       const at = Math.floor(index / steps)
       get('current').textContent = index < 0 ? '' : 'Playing bar ' + (at + 1)
-      if (at === bar) for (const cell of panel.querySelectorAll('[data-col="' + (index % steps) + '"]')) cell.classList.add('now')
+      if (at === bar && document.documentElement.dataset.motion !== 'less') for (const cell of panel.querySelectorAll('[data-col="' + (index % steps) + '"]')) cell.classList.add('now')
     }
 
     function tick() {

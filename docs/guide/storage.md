@@ -59,8 +59,12 @@ download it, and more than 1 GB comes as several files. Keep all of them.
 Tick **Earlier versions of the songs** to take those along too. The line below says how many there
 are and how much they add. The tick is already set if they make the backup less than a tenth larger.
 
-Sound that VST3 plugins have processed is not in the backup, because the Bloodline Companion makes
-it again. On a computer without it, those tracks play without their plugins.
+When finished plugin audio is available, Bloodline asks about it next. Tick **With the sound of
+plugins** to take it along. The number beside the tick shows the extra bytes for FLAC audio and its
+index. For songs you have closed, the backup uses audio that came with the file and matching results
+still stored in this browser. Open older songs with the companion first to let their plugins finish.
+If there is too much plugin audio, or some of it cannot be packed, the backup still has all songs
+and recordings. Bloodline then names the songs that go without some of it.
 
 To get songs back, choose **Bring songs back…** in the same window, or drop the file into
 Bloodline. Choose the songs you want. They are added to the ones you have. If a song of the
@@ -70,6 +74,25 @@ brought back, for example because the disk is full, the old song stays. Older ba
 
 An empty song and the **Songs…** list say when you last made a backup. After two weeks with
 changes, Bloodline reminds you when it starts. You can switch that off in the backup window.
+
+## See what takes space, and make some
+
+1. Open **Preferences** and click **Files**, then **Space…**. Or press **Ctrl+K** and type **space**.
+   The largest song is at the top. Recordings that several songs share are counted once, in a line of their own.
+2. Click **Details…** beside a song to see what it uses. The buttons make room:
+
+- **Unused files**: recordings that no clip, instrument or frozen track uses. What undo needs stays. Open the song first.
+- **Earlier versions**: the versions without a name, and recordings that only they use. Those you named stay, and so do
+  the variants of the song.
+- **Stretched sound**: you lose nothing. Bloodline makes it again from your recordings. The open song keeps what it plays.
+- **Sound from plugins**: tracks play without their plugins until the companion app has made it again. It needs all of
+  those plugins. This one is in the list of all songs.
+
+Unused files, versions and plugin sound ask first, and you cannot undo it. A recording stays as long as one song needs
+it. If a song is open in another tab, close that tab first. To free all that a song takes, delete it in **Songs…**.
+
+When little space is left, Bloodline warns you with a button that leads here. Some browsers do not tell how full the disk
+is, so keep an eye on it yourself too, and make backups.
 
 ## Keep an editable copy of one song
 
@@ -140,7 +163,8 @@ To update your backup after more edits, make it again.
   in this one. Changes in the second tab are not saved.
 - Open **Preferences** from the project menu or the gear. Click **Files** to check
   the storage space the browser reports. If available, click **Ask the browser to keep them**
-  to request protection when space runs low. The browser can refuse.
+  to request protection when space runs low. The browser can refuse. Bloodline also asks once by itself,
+  when it saves your first change.
 
 Clearing site data can erase your songs and their recordings, even after the
 browser agrees to keep them.

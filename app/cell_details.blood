@@ -19,11 +19,14 @@ pub struct HeldWindow {
 @derive(Copy, Eq)
 priv enum Hold { Start, End, Whole, Fresh }
 
-/// Changes to the part that a cell plays. `at` is a place on the strip from 0 to 1; `free` leaves the beats.
+/// Changes to the part that a cell plays, or to its level line. `at` and `y` are a place on the strip from 0 to 1; `free` leaves
+/// the beats and 0 dB.
 @derive(Copy)
 pub enum WindowAct {
-    Down { at: f64 }
-    Move { at: f64, free: bool }
+    Lane { next: bool }
+    Period
+    Down { at: f64, y: f64, twice: bool }
+    Move { at: f64, y: f64, free: bool }
     Up
     /// One beat with the arrow keys: the whole part, or only its end.
     Step { later: bool, end: bool }
@@ -38,7 +41,7 @@ priv const DRAG_FAR: f64 = 3.0 / WINDOW_W
 /// Beats by which a rounding error may miss a whole one.
 priv const SLACK: f64 = 0.0001
 
-priv fn Model.cursor_clip(m: Model) -> Option<session.CellClip> {
+fn Model.cursor_clip(m: Model) -> Option<session.CellClip> {
     let p = m.cursor_place() ?? return .None
     if m.song.cell(p.row, p.track) is .Some(c) && c.clip is .Some(x) { .Some(x.clone()) } else { .None }
 }
@@ -46,7 +49,9 @@ priv fn Model.cursor_clip(m: Model) -> Option<session.CellClip> {
 /// Opens the details of the cell under the grid's cursor.
 pub fn Model.show_cell_details(mut m: Model) {
     m.launch.window = .None
+    m.launch.dot = .None
     m.menu = .CellDetails
+    m.choose_cell_lane(0)
 }
 
 // The beats there are to choose from. Notes go on for as long as one likes, but the strip ends a bar after them.
@@ -59,7 +64,7 @@ priv fn Model.source_beats(m: Model, x: session.CellClip) -> f64 {
 }
 
 // The beats the strip shows: all, or around the part if that would be too small to take hold of.
-priv fn Model.strip_view(m: Model, x: session.CellClip) -> (f64, f64) {
+fn Model.strip_view(m: Model, x: session.CellClip) -> (f64, f64) {
     if m.launch.window is .Some(h) { return (h.left, h.span) }
     let total = m.source_beats(x)
     let (offset, dur) = m.cell_part(x)
@@ -68,7 +73,7 @@ priv fn Model.strip_view(m: Model, x: session.CellClip) -> (f64, f64) {
 }
 
 // The part in beats, as it is or as it is being dragged.
-priv fn Model.cell_part(m: Model, x: session.CellClip) -> (f64, f64) {
+fn Model.cell_part(m: Model, x: session.CellClip) -> (f64, f64) {
     if m.launch.window is .Some(h) { return (h.offset, h.dur) }
     let rate = x.rate(m.bpm())
     (x.offset * rate, x.dur * rate)
@@ -93,8 +98,13 @@ pub fn Model.window_act(mut m: Model, act: WindowAct) {
     let x = m.cursor_clip() ?? return
     if !(m.menu is .CellDetails) { return }
     match act {
-        .Down { at } => {
+        .Lane { next } => m.choose_cell_lane(if next { 1 } else { -1 })
+        .Period => m.cycle_cell_period()
+        .Down { at, y, twice } => {
             m.launch.window = .None
+            m.notice = ""
+            m.finish_edit()
+            if m.press_cell_line(x, at, y, twice) { return }
             let (left, span) = m.strip_view(x)
             let (offset, dur) = m.cell_part(x)
             let (from, to) = ((offset - left) / span, (offset + dur - left) / span)
@@ -104,11 +114,11 @@ pub fn Model.window_act(mut m: Model, act: WindowAct) {
                 else if dur >= m.source_beats(x) - SLACK { .Fresh } else { .Whole }
             m.launch.window = .Some(HeldWindow { hold, down: at, offset, dur, old: (offset, dur), left, span })
         }
-        .Move { at, free } => if m.launch.window is .Some(h) {
+        .Move { at, y, free } => if m.launch.dot is .Some(_) { m.drag_cell_line(x, at, y, free) } else if m.launch.window is .Some(h) {
             if std.f64.abs(at - h.down) < DRAG_FAR && (h.offset, h.dur) == h.old { return }
             m.launch.window = .Some(moved_window(h, at, free, m.source_beats(x)))
         }
-        .Up => if std.mem.replace(mut m.launch.window, .None) is .Some(h) {
+        .Up => if m.launch.dot is .Some(_) { m.drop_cell_line() } else if std.mem.replace(mut m.launch.window, .None) is .Some(h) {
             if (h.offset, h.dur) != h.old && !m.set_part(x, h.offset, h.dur) { m.notice = TOO_SHORT }
         }
         .Step { later, end } => {
@@ -191,7 +201,7 @@ pub fn draw_cell_details(mut v: ui.View<Msg>, m: Model) {
     let p = m.cursor_place() ?? return
     let x = m.cursor_clip() ?? return
     let notes = m.song.has_notes(x)
-    let h: f64 = if notes { 246.0 } else { 298.0 }
+    let h: f64 = if notes { 374.0 } else { 456.0 }
     panel(mut v, m, (m.w - DETAILS_W) / 2.0, (m.h - h) / 2.0, DETAILS_W, h) { mut v =>
         v.stack("cell", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             // A click inside must not close the panel.
@@ -212,8 +222,10 @@ pub fn draw_cell_details(mut v: ui.View<Msg>, m: Model) {
                         button(mut v, "once", "Play once", if x.once { .On } else { .Plain }, 66.0, 22.0, true, Msg.Launcher { act: .Once { on: true } })
                     }
                     if !notes { slider(mut v, m, "gain", "Cell volume", .Cell { row: p.row, track: p.track }, 120.0) }
+                    if !notes { button(mut v, "level", "Level line", if m.level_lines { .On } else { .Plain }, 80.0, 22.0, false, Msg.ToggleLevelLines) }
                 }
                 if !notes {
+                    stretch_buttons(mut v, x.stretch_mode)
                     v.row("tempo", ui.Box { h: px(40.0), gap: 8.0 }) { mut v =>
                         draw_field(mut v, m, x.id, clip_sound_text(.Tempo, x.tempo, x.pitch), 0, "Clip tempo", .Tempo)
                         draw_field(mut v, m, x.id, clip_sound_text(.Pitch, x.tempo, x.pitch), 1, "Pitch", .Pitch)
@@ -222,6 +234,7 @@ pub fn draw_cell_details(mut v: ui.View<Msg>, m: Model) {
                         }
                     }
                 }
+                draw_cell_lane(mut v, m)
                 v.space()
                 v.row("bottom", ui.Box { h: px(26.0) }) { mut v =>
                     value_button(mut v, "follows", "How this cell starts and what follows", "Start / follow…", if x.then.is_some() { .On } else { .Plain }, 100.0, 26.0, ui.Font.aligned(11.0, 0, .Center), Msg.Launcher { act: .Follow { act: .Open { row: false } } })
@@ -261,14 +274,15 @@ priv fn draw_window(mut v: ui.View<Msg>, m: Model, x: session.CellClip, p: Place
     let zoom = WINDOW_W / span
     let colour = if m.song.track(p.track) is .Some(t) { t.colour } else { return }
     let hue = track_colour(x.colour ?? colour)
-    let held = m.launch.window.is_some()
+    let held = m.launch.window.is_some() || m.launch.dot.is_some()
+    let lined = m.level_lines && !m.song.has_notes(x)
     let (from, to) = (std.f64.clamp((offset - left) * zoom, 0.0, WINDOW_W), std.f64.clamp((offset + dur - left) * zoom, 0.0, WINDOW_W))
     v.stack("strip", ui.Box { w: px(WINDOW_W), h: px(WINDOW_H) }) { mut v =>
         block(mut v, 0.0, 0.0, WINDOW_W, WINDOW_H, hue)
         for (beat, named) in ruler_lines(m.bars(), zoom, left, left + span) {
             if beat >= left { block(mut v, std.f64.floor((beat - left) * zoom), 0.0, 1.0, WINDOW_H, if named { TrackInks.of(hue).bar } else { TrackInks.of(hue).beat }) }
         }
-        let whole = m.song.whole_cell(x, left + span)
+        let whole = session.Clip { line: m.lined_cell(x).line, ..m.song.whole_cell(x, left + span) }
         let columns = std.f64.min(WINDOW_W, std.f64.ceil((m.source_beats(x) - left) * zoom)).to_u64()
         let peaks: Vec<session.Peak> = []
         if m.song.has_notes(x) { paint_notes(mut v, m, whole, (0.0, WINDOW_W), left, zoom, 4.0, WINDOW_H - 8.0, detail_ink(hue)) }
@@ -279,6 +293,7 @@ priv fn draw_window(mut v: ui.View<Msg>, m: Model, x: session.CellClip, p: Place
         for edge in [std.f64.min(from, WINDOW_W - 3.0), std.f64.max(0.0, to - 3.0)] { block(mut v, std.f64.floor(edge), 0.0, 3.0, WINDOW_H, rgb(ON)) }
         let now = m.playing(p.track)
         if now.now == x.id.to_f64() && !held { block(mut v, std.f64.floor(std.f64.clamp(from + (to - from) * now.progress, 0.0, WINDOW_W - 1.0)), 0.0, 1.0, WINDOW_H, rgb(OUTLINE)) }
+        if lined { draw_cell_line(mut v, m, x, left, zoom, from, to) }
         let clear = invisible(mut v)
         v.button_box("press", "Part that plays", .Fill, .Fill, clear, Msg.Tool { action: .Ignore })
         v.describe(0, "From ${session.position_text(offset, m.bars())}, ${short_number(dur, 2)} beats")
@@ -286,13 +301,14 @@ priv fn draw_window(mut v: ui.View<Msg>, m: Model, x: session.CellClip, p: Place
             v.on_key(key, ui.Mods { shift: end }, part_msg(.Step { later, end }))
         } }
         v.on_input(|move e| {
-            let at = (e.x / std.f32.max(1.0, e.rect.w)).to_f64()
+            let (at, y) = ((e.x / std.f32.max(1.0, e.rect.w)).to_f64(), (e.y / std.f32.max(1.0, e.rect.h)).to_f64())
             match e.kind {
-                .Down { button: .Left, .. } => .Send(part_msg(.Down { at }))
-                .Move if held => .Send(part_msg(.Move { at, free: e.mods.opt }))
+                .Down { button: .Left, clicks } => .Send(part_msg(.Down { at, y, twice: clicks == 2 }))
+                .Move if held => .Send(part_msg(.Move { at, y, free: e.mods.opt }))
                 .Up { .. } | .Cancel if held => .Send(part_msg(.Up))
                 _ => .Pass
             }
         })
+        if lined { draw_cell_typing(mut v, m, x, left, zoom) }
     }
 }

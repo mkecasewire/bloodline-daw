@@ -62,6 +62,9 @@ pub struct Prefs {
     /// The chosen theme, 3 for the computer's, and the size of the interface in percent.
     pub theme: u32 = 0
     pub size: u32 = 100
+    /// 0 follows the computer, 1 means less motion and 2 allows full motion.
+    pub motion: u32 = 0
+    pub calm: bool = false
     /// The chosen interface language; English is the source and fallback.
     pub lang: Language = .En
     /// Active custom theme key or share text (empty for standard themes), and any readability note.
@@ -205,6 +208,14 @@ priv fn appearance_page(mut v: ui.View<Msg>, p: Prefs) {
             v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, size_label)
         } }
     } }
+    placed(mut v, "motion", TEXT_X, H + 64.0 + extra - 38.0) { mut v => group(mut v, "box") { mut v =>
+        let names = ["prefs.motion.auto", "prefs.motion.less", "prefs.motion.full"]
+        for i in 0..names.len() { v.col_ix(i, ui.Box { w: .Hug, h: .Hug }) { mut v =>
+            let on = p.motion == i.to_u32()
+            button(mut v, "motion", tr(lang, names[i]), if on { .On } else { .Plain }, 94.0, 24.0, true, Msg.UseMotion { motion: i.to_u32() })
+            v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, tr(lang, "prefs.motion.description"))
+        } }
+    } }
     placed(mut v, "languages", TEXT_X, 290.0) { mut v =>
         v.col("rows", ui.Box { gap: 6.0 }) { mut v =>
             for r in 0..rows { v.col_ix(r, ui.Box { h: px(24.0) }) { mut v =>
@@ -246,7 +257,12 @@ priv fn files_page(mut v: ui.View<Msg>, p: Prefs) {
             placed(mut v, "keep", TEXT_X, 108.0) { mut v => button(mut v, "press", tr(lang, "prefs.files.keep_button"), .On, 230.0, 26.0, false, Msg.KeepStorage) }
         }
     }
-    placed(mut v, "backup", TEXT_X, 150.0) { mut v => button(mut v, "press", "Back up all songs…", .Plain, 150.0, 26.0, false, Msg.Song { action: .BackUp }) }
+    placed(mut v, "backup", TEXT_X, 150.0) { mut v =>
+        v.row("row", ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>
+            button(mut v, "press", "Back up all songs…", .Plain, 150.0, 26.0, false, Msg.Song { action: .BackUp })
+            button(mut v, "space", "Space…", .Plain, 80.0, 26.0, false, Msg.Space { msg: .Open })
+        }
+    }
 }
 
 // The text of a page comes before its controls: what is written after a control is not painted.

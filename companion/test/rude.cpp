@@ -1,9 +1,12 @@
 // A plugin for testing the companion. Its knob, at half, multiplies the sound, and it has 2,000 settings. It misbehaves when its settings hold one of these words:
 // "crash" and "hang" at the next audio, "edit" at once, and "touch" a little later, until its settings are something else.
+// "hang10", "silent" and "nan" affect the next audio. "load", "window" and "save" crash on reading settings,
+// on the window thread a moment later, or on writing settings. "load10" takes ten seconds to read them.
 // With "meters", it says something new with every piece of audio, takes long to show that, turns its third setting every 30 ms,
 // and its fourth goes up when the host switches it off.
 // With "shared", its knob is heard as soon as the host moves it in the window. A second one is an instrument that plays a steady level for its keys,
-// a third has a second input, a fourth says where the song is, and a fifth tells its controls how loud it is.
+// a third has a second input, a fourth says where the song is, a fifth tells its controls how loud it is, and a sixth is
+// an instrument with eight outputs.
 #ifdef _WIN32
 #include <windows.h>
 #else
@@ -16,6 +19,8 @@
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
+#include <cstdlib>
+#include <limits>
 #include <string>
 #include <thread>
 #include "pluginterfaces/base/ibstream.h"
@@ -25,6 +30,12 @@
 #include "public.sdk/source/main/pluginfactory.h"
 #include "public.sdk/source/common/pluginview.h"
 #include "public.sdk/source/vst/vstsinglecomponenteffect.h"
+#if !defined(_WIN32) && !defined(__APPLE__)
+#include "pluginterfaces/base/funknownimpl.h"
+#include <X11/Xlib.h>
+#include <X11/Xutil.h>
+#include <X11/keysym.h>
+#endif
 
 using namespace Steinberg;
 using namespace Steinberg::Vst;
@@ -42,6 +53,9 @@ static void soon (void (*work) ()) {
 	std::thread ([work] { std::this_thread::sleep_for (std::chrono::milliseconds (300)); work (); }).detach ();
 #endif
 }
+#if !defined(_WIN32) && !defined(__APPLE__)
+static bool (*repeated) ();
+#endif
 /** Does something on the main thread every 30 ms, until it says false. */
 static void often (bool (*work) ()) {
 #ifdef _WIN32
@@ -56,7 +70,8 @@ static void often (bool (*work) ()) {
 	CFRunLoopAddTimer (CFRunLoopGetMain (), timer, kCFRunLoopCommonModes);
 	CFRelease (timer);
 #else
-	std::thread ([work] { do std::this_thread::sleep_for (std::chrono::milliseconds (30)); while (work ()); }).detach ();
+	// Only the window has timers here, from the loop of the host.
+	repeated = work;
 #endif
 }
 static void sleep_for_ever () {
@@ -156,6 +171,115 @@ struct Window : CPluginView {
 		return CPluginView::onSize (size);
 	}
 };
+#else
+/** The same on Linux, with its own connection to the screen as real plugins have, and in steps of 20 points as on a Mac. A right click
+ * asks for 600 x 300, the keys 0 to 9 turn the knob, and once its last setting is at 1, the window hangs. It treats the loop
+ * of the host badly: it asks for a size while it is made, takes a timer away while that is called, closes a descriptor without a word, and makes a mistake in Xlib. */
+struct RudeWindow : CPluginView {
+	template <typename Handler> struct Heard : U::ImplementsNonDestroyable<U::Directly<Handler>> {
+		RudeWindow& by;
+		explicit Heard (RudeWindow& by) : by (by) {}
+	};
+	struct Events : Heard<Linux::IEventHandler> {
+		using Heard::Heard;
+		void PLUGIN_API onFDIsSet (Linux::FileDescriptor) override { by.read (); }
+	} events {*this}, lost {*this};
+	struct Ticks : Heard<Linux::ITimerHandler> {
+		using Heard::Heard;
+		void PLUGIN_API onTimer () override { by.tick (); }
+	} ticks {*this};
+	struct Start : Heard<Linux::ITimerHandler> {
+		using Heard::Heard;
+		void PLUGIN_API onTimer () override { auto loop = by.loop; loop->unregisterTimer (this); loop->registerTimer (&by.ticks, 30); }
+	} start {*this};
+
+	SingleComponentEffect& of;
+	FUnknownPtr<Linux::IRunLoop> loop;
+	Display* display {nullptr};
+	::Window inside {0};
+	double drawn {-1};
+	explicit RudeWindow (SingleComponentEffect& of) : of (of) { rect = ViewRect (0, 0, 420, 240); }
+	void turn (double value) {
+		value = std::clamp (value, 0.0, 1.0);
+		of.setParamNormalized (1, value);
+		of.performEdit (1, value);
+	}
+	void read () {
+		while (XPending (display)) {
+			XEvent event;
+			XNextEvent (display, &event);
+			auto across = [&] { return event.xbutton.x / static_cast<double> (rect.getWidth ()); };
+			if (event.type == ButtonPress && event.xbutton.button == 1) { of.beginEdit (1); turn (across ()); }
+			if (event.type == MotionNotify) turn (across ());
+			if (event.type == ButtonRelease && event.xbutton.button == 1) of.endEdit (1);
+			if (event.type == ButtonPress && event.xbutton.button == 3) { ViewRect size (0, 0, 600, 300); plugFrame->resizeView (this, &size); }
+			if (event.type == KeyPress) {
+				auto key = XLookupKeysym (&event.xkey, 0);
+				if (key >= XK_0 && key <= XK_9) { of.beginEdit (1); turn ((key - XK_0) / 10.0); of.endEdit (1); }
+			}
+			if (event.type == Expose) drawn = -1;
+		}
+	}
+	void tick () {
+		if (of.getParamNormalized (2000) == 1) sleep_for_ever ();
+		if (repeated && !repeated ()) repeated = nullptr;
+		// Some events are already here after other calls, so the descriptor says nothing about them.
+		read ();
+		auto value = of.getParamNormalized (1);
+		if (value == drawn) return;
+		drawn = value;
+		auto text = "Knob " + std::to_string (value);
+		auto pen = DefaultGC (display, DefaultScreen (display));
+		XClearWindow (display, inside);
+		XSetForeground (display, pen, 0x30b0c7);
+		XFillRectangle (display, inside, pen, 0, rect.getHeight () / 2, static_cast<unsigned> (rect.getWidth () * value), rect.getHeight () / 2);
+		XSetForeground (display, pen, 0);
+		XDrawString (display, inside, pen, 16, 40, text.c_str (), static_cast<int> (text.size ()));
+		XFlush (display);
+	}
+	tresult PLUGIN_API isPlatformTypeSupported (FIDString type) override { return strcmp (type, kPlatformTypeX11EmbedWindowID) ? kResultFalse : kResultTrue; }
+	tresult PLUGIN_API attached (void* parent, FIDString) override {
+		loop = plugFrame.get ();
+		display = XOpenDisplay (nullptr);
+		// Some toolkits ask the host itself for the loop.
+		if (!loop || !FUnknownPtr<Linux::IRunLoop> (of.getHostContext ()) || !display) return kResultFalse;
+		inside = XCreateSimpleWindow (display, reinterpret_cast<::Window> (parent), 0, 0, rect.getWidth (), rect.getHeight (), 0, 0, 0xffffff);
+		XSelectInput (display, inside, ExposureMask | ButtonPressMask | ButtonReleaseMask | Button1MotionMask | KeyPressMask);
+		XMapWindow (display, inside);
+		// There is no such window.
+		XClearWindow (display, 1);
+		XFlush (display);
+		loop->registerEventHandler (&events, ConnectionNumber (display));
+		loop->registerTimer (&start, 30);
+		int gone[2];
+		if (!pipe (gone)) {
+			loop->registerEventHandler (&lost, gone[0]);
+			close (gone[0]);
+			close (gone[1]);
+		}
+		ViewRect size (0, 0, 440, 240);
+		plugFrame->resizeView (this, &size);
+		return kResultOk;
+	}
+	tresult PLUGIN_API removed () override {
+		loop->unregisterTimer (&start);
+		loop->unregisterTimer (&ticks);
+		loop->unregisterEventHandler (&events);
+		XCloseDisplay (display);
+		return kResultOk;
+	}
+	tresult PLUGIN_API canResize () override { return kResultTrue; }
+	tresult PLUGIN_API checkSizeConstraint (ViewRect* size) override {
+		size->right = size->left + std::max<int32> (300, size->getWidth () / 20 * 20);
+		size->bottom = size->top + std::max<int32> (200, size->getHeight () / 20 * 20);
+		return kResultTrue;
+	}
+	tresult PLUGIN_API onSize (ViewRect* size) override {
+		if (inside) XResizeWindow (display, inside, size->getWidth (), size->getHeight ());
+		drawn = -1;
+		return CPluginView::onSize (size);
+	}
+};
 #endif
 
 /** A setting that runs straight between the points the host sends, as VST3 asks. */
@@ -209,6 +333,7 @@ public:
 	tresult PLUGIN_API process (ProcessData& data) override {
 		if (!strcmp (word, "crash")) *static_cast<volatile int*> (nullptr) = 1;
 		if (!strcmp (word, "hang")) sleep_for_ever ();
+		if (!strcmp (word, "hang10")) std::this_thread::sleep_for (std::chrono::seconds (10));
 		if (!strcmp (word, "meters") && data.outputParameterChanges) {
 			int32 index;
 			if (auto* queue = data.outputParameterChanges->addParameterData (2, index)) queue->addPoint (0, ++count % 100 / 100.0, index);
@@ -217,6 +342,8 @@ public:
 		knob.begin (data);
 		for (int32 i = 0; i < data.numSamples; i++) {
 			auto by = knob.step (i);
+			if (!strcmp (word, "silent")) by = 0;
+			if (!strcmp (word, "nan")) by = std::numeric_limits<double>::quiet_NaN ();
 			for (int32 c = 0; c < 2; c++) data.outputs[0].channelBuffers32[c][i] = static_cast<float> (data.inputs[0].channelBuffers32[c][i] * by);
 		}
 		return kResultOk;
@@ -236,6 +363,9 @@ public:
 	tresult PLUGIN_API setState (IBStream* from) override {
 		memset (word, 0, sizeof word);
 		from->read (word, sizeof word - 1, nullptr);
+		if (!strcmp (word, "load")) std::abort ();
+		if (!strcmp (word, "load10")) std::this_thread::sleep_for (std::chrono::seconds (10));
+		if (!strcmp (word, "window")) soon ([] { std::abort (); });
 		knob.value = 0.5;
 		if (!strcmp (word, "edit")) { beginEdit (1); performEdit (1, 0.7); endEdit (1); }
 		if (!strcmp (word, "meters")) {
@@ -257,12 +387,15 @@ public:
 		}
 		return kResultOk;
 	}
-	tresult PLUGIN_API getState (IBStream* to) override { return to->write (word, sizeof word, nullptr); }
+	tresult PLUGIN_API getState (IBStream* to) override {
+		if (!strcmp (word, "save")) std::abort ();
+		return to->write (word, sizeof word, nullptr);
+	}
 	IPlugView* PLUGIN_API createView (FIDString) override {
 #if defined(_WIN32) || defined(__APPLE__)
 		return new Window (*this);
 #else
-		return nullptr;
+		return new RudeWindow (*this);
 #endif
 	}
 
@@ -321,6 +454,23 @@ public:
 private:
 	float held[128] {};
 	Course bend {7, 0.5}, modulation {8, 0}, pressure {9, 0};
+};
+
+/** The same with eight outputs, each as many times as loud as its number. */
+class Drums : public Keys {
+public:
+	static FUnknown* create (void*) { return static_cast<IAudioProcessor*> (new Drums); }
+	tresult PLUGIN_API initialize (FUnknown* context) override {
+		tresult result = Keys::initialize (context);
+		for (char16_t i = 2; i <= 8; i++) addAudioOutput (reinterpret_cast<const TChar*> ((u"Drum " + std::u16string (1, u'0' + i)).c_str ()), SpeakerArr::kStereo, kAux, 0);
+		return result;
+	}
+	tresult PLUGIN_API process (ProcessData& data) override {
+		tresult result = Keys::process (data);
+		for (int32 bus = 1; bus < data.numOutputs; bus++) if (audioOutputs[bus]->isActive ()) for (int32 c = 0; c < 2; c++) for (int32 i = 0; i < data.numSamples; i++)
+			data.outputs[bus].channelBuffers32[c][i] = data.outputs[0].channelBuffers32[c][i] * (bus + 1);
+		return result;
+	}
 };
 
 /** Takes away what comes in at its second input, and says -1 when that is off. The second input has one channel in "Mono". */
@@ -438,4 +588,5 @@ DEF_CLASS2 (INLINE_UID (0x5A1D0C11, 0x3B7E4F02, 0x9C6A2D84, 0x71E05B96), PClassI
 DEF_CLASS2 (INLINE_UID (0x5A1D0C11, 0x3B7E4F02, 0x9C6A2D84, 0x71E05B97), PClassInfo::kManyInstances, kVstAudioEffectClass, "Clock", 0, "Fx", "1.0.0", kVstVersionString, Clock::create)
 DEF_CLASS2 (INLINE_UID (0x5A1D0C11, 0x3B7E4F02, 0x9C6A2D84, 0x71E05B98), PClassInfo::kManyInstances, kVstAudioEffectClass, "Teller", 0, "Fx", "1.0.0", kVstVersionString, Teller::create)
 DEF_CLASS2 (INLINE_UID (0x5A1D0C11, 0x3B7E4F02, 0x9C6A2D84, 0x71E05B99), PClassInfo::kManyInstances, kVstComponentControllerClass, "Levels", 0, "", "1.0.0", kVstVersionString, Levels::create)
+DEF_CLASS2 (INLINE_UID (0x5A1D0C11, 0x3B7E4F02, 0x9C6A2D84, 0x71E05B9A), PClassInfo::kManyInstances, kVstAudioEffectClass, "Drums", 0, "Instrument", "1.0.0", kVstVersionString, Drums::create)
 END_FACTORY

@@ -1,8 +1,8 @@
 /// VST3 plugins in the panels of effects and instruments: choosing one, what its processing is doing, and the functions the host uses.
 namespace app;
 
-priv const PICK_W: f64 = 380.0
-priv const PICK_H: f64 = 344.0
+priv const PICK_W: f64 = 580.0
+priv const PICK_H: f64 = 384.0
 priv const PICK_ROWS: u64 = 10
 
 /// A plugin the companion app found on this computer.
@@ -12,12 +12,16 @@ pub struct Known {
     pub name: str
     pub vendor: str
     pub instrument: bool
+    pub version: str = ""
+    pub kind: str = ""
+    pub order: u64 = 0
 }
 
 /// What the host said about plugins. None of it is in the project.
 pub struct Vst {
     /// Effects and instruments, by name.
     pub known: Vec<Known> = []
+    browser: PluginBrowser = PluginBrowser {}
     pub filter: ui.TextField = ui.TextField {}
     /// The first page of the list shown, counted from 0.
     pub page: u64 = 0
@@ -25,6 +29,8 @@ pub struct Vst {
     pub status: Map<u32, u32> = Map.new()
     /// Whether a plugin has a second input, for those that the companion opened.
     pub listens: Map<u32, bool> = Map.new()
+    pub outputs: Map<u32, Vec<str>> = Map.new()
+    pub choosing_output: u32 = 0
     pub search_sound: ui.TextField = ui.TextField {}
     pub search_device: u32 = 0
     pub lanes: PluginLanes = PluginLanes {}
@@ -34,11 +40,15 @@ pub struct Vst {
 /// What the plugin list asks for.
 pub enum PluginMsg {
     Choose
+    Replace { device: u32 }
+    Browse { action: PluginAction }
     Filter { change: ui.FieldChange }
     FindSound { device: u32, change: ui.FieldChange }
     Turn { forward: bool }
     Add { id: str }
     Window { device: u32 }
+    Outputs { device: u32 }
+    Separate { device: u32, pair: u32 }
     Resolve { device: u32 }
     /// Asks which setting to automate.
     Automate { device: u32 }
@@ -71,17 +81,21 @@ pub fn device_name(d: session.Device) -> str {
     if d.plugin is .Some(x) { x.name.clone() } else { catalog.kind_name(d.kind) ?? "Effect" }
 }
 
-priv fn Model.wants_instrument(m: Model) -> bool { m.dock is .Some(d) && d.instrument }
+/// Whether the picker is choosing an instrument instead of an effect.
+pub fn Model.wants_instrument(m: Model) -> bool {
+    if m.vst.browser.replacing != 0 { m.plays(m.vst.browser.replacing) } else { m.dock is .Some(d) && d.instrument }
+}
 
-// The effects, or the instruments, that have every typed word in their name or maker.
-priv fn Model.matching(m: Model) -> Vec<u64> {
-    let instrument = m.wants_instrument()
-    let words = [w.clone() for w in std.text.lower(m.vst.filter.value).split(" ") if !w.is_empty()]
-    [i for i in 0..m.vst.known.len() if {
-        let x: view Known = m.vst.known[i]
-        let text = std.text.lower("${x.name} ${x.vendor}")
-        x.instrument == instrument && words.all({ w => text.contains(w) })
-    }]
+priv fn Model.open_plugins(mut m: Model, device: u32, mut cmds: ui.Cmds<Msg>) {
+    m.menu = .Plugins
+    m.vst.filter = ui.TextField {}
+    m.vst.page = 0
+    m.vst.browser.at = 0
+    m.vst.browser.show = .All
+    m.vst.browser.editing = ""
+    m.vst.browser.replacing = device
+    m.ask(FIND_COMPANION, 0.0)
+    cmds.focus(filter_id())
 }
 
 /// The field above a list in the middle of the window.
@@ -90,14 +104,9 @@ pub fn filter_id() -> ui.Id { ui.Id.root().child("root").child("menu").child("pl
 /// Handles a message of the list or of a plugin's settings.
 pub fn Model.on_plugin(mut m: Model, move msg: PluginMsg, mut cmds: ui.Cmds<Msg>) {
     match move msg {
-        .Choose => {
-            if m.dock.is_none() { return }
-            m.menu = .Plugins
-            m.vst.filter = ui.TextField {}
-            m.vst.page = 0
-            m.ask(FIND_COMPANION, 0.0)
-            cmds.focus(filter_id())
-        }
+        .Choose => if m.dock.is_some() { m.open_plugins(0, mut cmds) }
+        .Replace { device } => m.open_plugins(device, mut cmds)
+        .Browse { action } => m.browse_plugins(move action, mut cmds)
         .FindSound { device, change } => {
             if m.vst.search_device != device { m.vst.search_sound = ui.TextField {}; m.vst.search_device = device }
             let _ = m.vst.search_sound.apply_change(change)
@@ -105,15 +114,28 @@ pub fn Model.on_plugin(mut m: Model, move msg: PluginMsg, mut cmds: ui.Cmds<Msg>
         .Filter { change } => {
             let _ = m.vst.filter.apply_change(change)
             m.vst.page = 0
+            m.vst.browser.at = 0
+            if m.menu is .Plugins { m.say("${m.matching().len()} plugins") }
         }
-        .Turn { forward } => m.vst.page = if forward { m.vst.page + 1 } else { std.u64.saturating_sub(m.vst.page, 1) }
+        .Turn { forward } => {
+            m.vst.page = if forward { m.vst.page + 1 } else { std.u64.saturating_sub(m.vst.page, 1) }
+            m.vst.browser.at = 0
+        }
         .Add { id } => {
-            m.menu = .None
-            let .Some(d) = m.dock else { return }
             let .Some(i) = m.vst.known.find_index({ x => x.id == id }) else { return }
             let x: view Known = m.vst.known[i]
+            let replace = m.vst.browser.replacing
+            if replace != 0 {
+                let by = StandChoice { id: id.clone(), name: x.name.clone(), vendor: x.vendor.clone() }
+                m.menu = .StandIn { device: replace }
+                m.on_stand(.Pick { device: replace, by }, mut cmds)
+                return
+            }
+            m.menu = .None
+            let .Some(d) = m.dock else { return }
             if d.instrument {
                 if m.song.set_plugin_instrument(d.track, x.id, x.name, x.vendor) is .Some(device) {
+                    m.used_plugin(id)
                     m.check_dock()
                     m.ask(PLUGIN_WINDOW, device.to_f64())
                 } else { m.notice = "No room for another instrument. Remove a device first." }
@@ -121,6 +143,7 @@ pub fn Model.on_plugin(mut m: Model, move msg: PluginMsg, mut cmds: ui.Cmds<Msg>
             }
             let at = if d.device == 0 { 0 } else { d.row + 1 }
             if m.song.add_plugin(d.track, x.id, x.name, x.vendor, at) is .Some(device) {
+                m.used_plugin(id)
                 m.pick_device(device)
                 m.ask(PLUGIN_WINDOW, device.to_f64())
                 focus_row(m, mut cmds)
@@ -133,6 +156,20 @@ pub fn Model.on_plugin(mut m: Model, move msg: PluginMsg, mut cmds: ui.Cmds<Msg>
             }
         }
         .Window { device } => m.ask(PLUGIN_WINDOW, device.to_f64())
+        .Outputs { device } => {
+            let names = m.vst.outputs.get(device) ?? []
+            if names.len() < 2 {
+                m.notice = if names.is_empty() { "This companion delivers the first stereo pair only. Update it to use more outputs." } else { "This plugin has one stereo output." }
+            } else { m.vst.choosing_output = if m.vst.choosing_output == device { 0 } else { device } }
+        }
+        .Separate { device, pair } => {
+            let names = m.vst.outputs.get(device) ?? []
+            if pair == 0 || pair.to_u64() >= names.len() { return }
+            let name = names[pair.to_u64()].clone()
+            if m.song.add_plugin_output(device, pair, name).is_some() {
+                m.notice = "Added a track for $name. Delete the track to remove the route."
+            } else { m.notice = "That output already has a track, or there is no room for it." }
+        }
         .Automate { device } => m.choose_setting(device, mut cmds)
         .Lead { device, setting } => m.lead_setting(device, setting, mut cmds)
         .Stand { msg: asked } => m.on_stand(move asked, mut cmds)
@@ -144,35 +181,44 @@ pub fn Model.set_plugins(mut m: Model, json: [u8]) -> bool {
     if json.len() > 4000000 { return false }
     let all = std.json.decode_bytes<Vec<Known>>(json) catch { std.json.Bad { .. } => return false }
     let known = move all
-    known.sort_by { a, b => std.text.lower(a.name).cmp(std.text.lower(b.name)) }
+    known.sort_by { a, b => if a.order != b.order { a.order.cmp(b.order) } else { std.text.lower(a.name).cmp(std.text.lower(b.name)) } }
     m.vst.known = known
+    m.vst.index_plugins()
+    if m.menu is .Plugins {
+        m.vst.page = 0
+        m.vst.browser.at = 0
+    }
     m.stale = true
     true
 }
 
 /// Draws the list to choose a plugin from.
 pub fn draw_plugins(mut v: ui.View<Msg>, m: Model) {
-    panel(mut v, m, (m.w - PICK_W) / 2.0, std.f64.max(40.0, (m.h - PICK_H) / 2.0), PICK_W, PICK_H) { mut v =>
+    let height = if m.vst.browser.editing.is_empty() { PICK_H } else { PICK_H + 32.0 }
+    panel(mut v, m, (m.w - PICK_W) / 2.0, std.f64.max(40.0, (m.h - height) / 2.0), PICK_W, height) { mut v =>
         let name = if m.dock is .Some(d) { dock_name(m, d) } else { "" }
         let found = m.matching()
         let pages = std.num.max(1, (found.len() + PICK_ROWS - 1) / PICK_ROWS)
         let page = std.num.min(m.vst.page, pages - 1)
         v.col("list", ui.Box { w: .Fill, h: .Fill, gap: 8.0, pad: ui.Insets.all(12.0) }) { mut v =>
             v.stack("title", ui.Box { h: px(16.0) }) { mut v =>
-                write(mut v, if m.wants_instrument() { "Choose a VST3 instrument for $name" } else { "Add a VST3 plugin to $name" }, 0.0, 0.0, PICK_W - 24.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
+                write(mut v, if m.vst.browser.replacing != 0 { "Choose a VST3 stand-in" } else if m.wants_instrument() { "Choose a VST3 instrument for $name" } else { "Add a VST3 plugin to $name" }, 0.0, 0.0, PICK_W - 24.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
             }
             let style = v.style(ui.Style { bg: .Some(rgb(WHITE)), border_w: 1.0, border: .Some(rgb(ON)), corners: .Sharp, color: .Some(rgb(TEXT)), pad: ui.Insets.xy(6.0, 0.0) })
             let spec = ui.FieldSpec { h: px(24.0), style, font: .Some(ui.Font.sized(11.0, 0)) }
-            v.text_field("filter", "Find a plugin by name or maker", m.vst.filter, spec, |move change| Msg.Plugin { msg: .Filter { change } })
+            v.text_field("filter", "Find by name, maker, kind or tag", m.vst.filter, spec, |move change| Msg.Plugin { msg: .Filter { change } })
             v.on_key(.Escape, ui.Mods {}, Msg.Escape)
+            v.on_key(.Down, ui.Mods {}, browse_action(.Step { down: true }))
+            v.on_key(.Up, ui.Mods {}, browse_action(.Step { down: false }))
+            v.on_key(.Enter, ui.Mods {}, browse_action(.Enter))
+            plugin_filters(mut v, m.vst.browser)
             v.col("rows", ui.Box { h: px(ITEM_H * PICK_ROWS.to_f64()) }) { mut v =>
                 if found.is_empty() { write(mut v, picker_note(m), 2.0, 5.0, PICK_W - 28.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0)) }
-                for i in page * PICK_ROWS..std.num.min(found.len(), (page + 1) * PICK_ROWS) { v.col_ix(i, ui.Box {}) { mut v =>
-                    let x: view Known = m.vst.known[found[i]]
-                    let label = if x.vendor.is_empty() { x.name.clone() } else { "${x.name}, ${x.vendor}" }
-                    item(mut v, "plugin", label, PICK_W - 24.0, false, Msg.Plugin { msg: .Add { id: x.id.clone() } })
+                for i in page * PICK_ROWS..std.num.min(found.len(), (page + 1) * PICK_ROWS) { v.row_ix(found[i], ui.Box { h: px(ITEM_H), gap: 4.0 }) { mut v =>
+                    plugin_row(mut v, m.vst.browser, m.vst.known[found[i]], i % PICK_ROWS == m.vst.browser.at)
                 } }
             }
+            if !m.vst.browser.editing.is_empty() { plugin_tag_field(mut v, m, spec) }
             v.row("foot", ui.Box { h: px(24.0), gap: 8.0, align: .Center }) { mut v =>
                 button(mut v, "back", "Back", if page > 0 { .Plain } else { .Off }, 54.0, 24.0, false, Msg.Plugin { msg: .Turn { forward: false } })
                 button(mut v, "more", "More", if page + 1 < pages { .Plain } else { .Off }, 54.0, 24.0, false, Msg.Plugin { msg: .Turn { forward: true } })
@@ -185,6 +231,7 @@ pub fn draw_plugins(mut v: ui.View<Msg>, m: Model) {
 }
 
 priv fn picker_note(m: Model) -> str {
+    if !m.vst.known.is_empty() { return "No matching plugins. Try All, or check Hidden." }
     match m.prefs.companion {
         .Looking => "Looking for the Bloodline Companion..."
         .Missing => "Start the Bloodline Companion on this computer. This list then fills by itself."
@@ -224,6 +271,17 @@ pub fn draw_plugin(mut v: ui.View<Msg>, m: Model, x: session.Device) {
         let pad = ui.Insets { left: 12.0, top: 48.0, right: 0.0, bottom: 0.0 }
         v.row("buttons", ui.Box { w: .Fill, h: .Fill, gap: 8.0, pad }) { mut v =>
             if frozen { return }
+            if m.vst.choosing_output == device && m.plays(device) {
+                button(mut v, "done", "Done", .On, 58.0, 26.0, false, Msg.Plugin { msg: .Outputs { device } })
+                let names = m.vst.outputs.get(device) ?? []
+                let width = std.f64.clamp((m.w - FILES_W - 140.0) / std.f64.max(1.0, names.len().to_f64() - 1.0) - 8.0, 48.0, 124.0)
+                for i in 1..names.len() {
+                    let pair = i.to_u32()
+                    let here = m.song.project().tracks.view_of().any({ t => t.output == .Some(session.OutputPair { id: device, pair }) })
+                    button(mut v, "pair-$i", names[i], if here { .On } else { .Plain }, width, 26.0, here, Msg.Plugin { msg: .Separate { device, pair } })
+                }
+                return
+            }
             original_button(mut v, x)
             if m.is_lost(x) { button(mut v, "replace", "Replace…", if m.vst.known.is_empty() { .Plain } else { .On }, 90.0, 26.0, false, Msg.Plugin { msg: .Stand { msg: .Choose { device, all: true } } }) }
             if match_found {
@@ -233,6 +291,7 @@ pub fn draw_plugin(mut v: ui.View<Msg>, m: Model, x: session.Device) {
             } else if !unsupported && x.on && status != 3 {
                 button(mut v, "window", "Open its window", .On, 130.0, 26.0, false, Msg.Plugin { msg: .Window { device } })
                 if m.plugin_runs(device) {
+                    if m.plays(device) { button(mut v, "outputs", "Outputs…", .Plain, 92.0, 26.0, false, Msg.Plugin { msg: .Outputs { device } }) }
                     button(mut v, "automate", "Automate a setting…", .Plain, 150.0, 26.0, false, Msg.Plugin { msg: .Automate { device } })
                 }
             }
@@ -260,7 +319,7 @@ priv fn copy_text(text: str, mut out: [u8]) -> u32 {
     need.to_u32()
 }
 
-/// Takes the companion's plugins as a JSON list of `{ id, name, vendor, instrument }`. False changes nothing.
+/// Takes the companion's plugins as a JSON list of `{ id, name, vendor, instrument, kind, version, order }`. False changes nothing.
 @export("app_plugin_names")
 pub fn app_plugin_names(handle: u64, json: [u8]) -> bool {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
@@ -363,6 +422,19 @@ pub fn app_plugin_status(handle: u64, device: u32, status: u32) -> bool {
     defer { std.hot.box_put<State>(handle, move s) }
     if status > 6 || s.model.song.device(device).is_none() { return false }
     s.model.vst.status.insert(device, status)
+    s.model.stale = true
+    true
+}
+
+/// The companion's stereo pair names, starting with the main output. Empty from an older companion.
+@export("app_plugin_outputs")
+pub fn app_plugin_outputs(handle: u64, device: u32, json: [u8]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    if json.len() > 8192 || !s.model.plays(device) { return false }
+    let names = std.json.decode_bytes<Vec<str>>(json) catch { std.json.Bad { .. } => return false }
+    if names.len() > 8 { return false }
+    s.model.vst.outputs.insert(device, names)
     s.model.stale = true
     true
 }

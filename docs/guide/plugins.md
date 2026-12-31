@@ -63,12 +63,26 @@ Without the companion nothing is waited for.
 
 1. Click **FX** on a track, group, return or **Main**, then **+ Add** and **VST3 plugin…**.
    **Connect** opens the Plugins preferences if you still need to pair.
-2. Type part of the name or maker to narrow the list. Use **More** and **Back**
+2. Type part of the name, maker, kind or a tag to narrow the list. Use **More** and **Back**
    to change pages. Click an effect to add it or **Cancel** to leave the list.
 3. Adjust the sound in the plugin’s own window. To get back to it, select the
    effect in the chain and click **Open its window**. The project remembers
    the settings. On Windows, **Space** also plays and pauses the song from there, unless you are typing in
    the plugin. Use **On** to bypass it or **Remove** to take it out of the chain.
+
+## Find and organise plugins
+
+Open **FX** from a track or its mixer strip, or use **Ctrl+K** and search for **Add effect: VST3 plugin…**.
+For a missing plugin, select **Choose…**, then **Browse VST3…**. For an instrument, open the list from its instrument panel.
+
+- Type one or more words, such as a maker and **delay**. Use the up and down arrows in the search field and press **Enter** to choose.
+- Click **By maker** or **By kind** to bring related plugins together. **By name** puts newer versions first.
+  To see the kinds that plugins report, update the companion.
+- Use **Star** to add a plugin to **Favourites**. Click **Starred** to take it off the list. **Last ten** shows recent choices.
+- Click **Tags…**, type your own words and press **Enter**. Clear the field and save to remove them.
+- Use **Hide** to shorten the list. To bring a plugin back, click **Hidden**, then **Show**.
+
+These choices belong to your browser. A new scan keeps them. They travel with your settings in a backup.
 
 ## Let a plugin listen to another track (sidechain)
 
@@ -110,6 +124,18 @@ pedal noise you hear while playing is missing from the recording, freeze and exp
 To make a knob change during the song, click **Automate a setting…** beside the plugin. See
 [Automation](automation.md).
 
+## Mix separate outputs
+
+1. In the instrument's own window, assign sounds to stereo outputs. For example, send the snare to the second pair.
+2. Click **Outputs…** on the instrument and choose the pairs you want to mix separately. Click **Done**.
+   The first pair stays on the instrument track. Up to seven other pairs get tracks with the names the plugin gives them.
+3. Mix those tracks in the instrument's group. Its own effects apply to the first pair only.
+   Put effects on the group to hear them on all pairs. To remove one route, delete its track. **Undo** brings it back.
+
+The separate tracks play with the arrangement and feed freezes and exports. Freeze the group to keep all the
+pairs together when moving the song to a computer without the plugin. An older companion sends just the first
+pair. Update it to hear separate outputs. Notes played by hand and launcher cells still use the first pair only.
+
 ## Keep and share plugin sounds
 
 1. Open a VST3 instrument or effect. Adjust it in its own window, then click **Keep…** above the plugin in Bloodline. Give it a name and click **Save**. It belongs to [My sounds…](app) in this browser.
@@ -138,13 +164,29 @@ Bloodline remembers your choices on this computer and offers them in the next so
 
 The companion processes the track ahead of playback. While it works you may hear
 the track without the plugin. Wait for the panel to say the track plays through it.
-If the plugin stopped unexpectedly, try **Open its window** to restart it.
+If a plugin stops unexpectedly, the song goes on without it. The notice names it. Click **Try again** to
+restart it with the last settings it gave Bloodline, or **Leave it off** to keep playing without it.
+You can still click **Open its window** in the plugin panel later. After two crashes this browser
+skips the plugin in other songs too until you ask for it again. Your song still keeps its settings.
+A knob movement that the plugin never finished saving may be lost.
 An effect that rings on for more than ten seconds after the last clip gets cut off.
 
 Without the companion, Bloodline can play a matching result stored in this browser.
 Changing the sound going into the plugin can make that result unusable. The browser
-can also clear it. A saved project file doesn’t include this stored sound.
-To share exactly what you hear, [export a WAV](export.md) while the effect is working.
+can also clear it.
+
+## Take the sound along
+
+Wait for the plugins to finish. Choose **Save a copy**, **Send tracks** or **Back up all songs…**.
+When there is finished audio, **With the sound of plugins** shows how much space it adds.
+Tick it and choose **Continue**. Older versions can open the file and ignore this extra audio.
+A file has room for about 23 minutes of stereo plugin audio at 48 kHz, all tracks added together.
+Tracks that do not fit stay out, and Bloodline says how many.
+
+A computer without the plugins can play the stored sound. The plugin panel tells you when
+this happens. Changing the input, timing or settings can break the match. Connect the companion
+with the plugins to make the new sound. When sending tracks, include the other tracks they
+listen to and keep the same tempo. A whole song is the safest way to keep a group mix.
 
 ## What does not work yet
 

@@ -1,7 +1,8 @@
 // Processes, hashes, files, sockets and the main thread on Linux.
 #include "../platform.h"
 #include "hash.h"
-#include "pluginterfaces/gui/iplugview.h"
+#include "plugin_window.h"
+#include "system.h"
 #include <arpa/inet.h>
 #include <dirent.h>
 #include <errno.h>
@@ -615,48 +616,51 @@ void do_on_main (const std::function<void ()>& work) {
 	done_cv.wait (guard, [&] { return done || stopping.load (); });
 }
 
-void run_main () {
-	// PR #375 adds X11 window events and plugin timers to this poll loop.
-	while (!stopping) {
-		for (;;) {
-			std::function<void ()> job;
-			{
-				std::lock_guard<std::mutex> guard (main_lock);
-				if (immediate_work.empty ()) break;
-				job = std::move (immediate_work.front ());
-				immediate_work.pop_front ();
-			}
-			if (job) job ();
-			if (stopping) return;
-		}
-
-		// Run due delayed tasks only once immediate work is clear.
-		for (;;) {
-			std::function<void ()> job;
-			{
-				std::lock_guard<std::mutex> guard (main_lock);
-				if (!immediate_work.empty () || delayed_work.empty ()) break;
-				if (delayed_work.top ().when > SteadyClock::now ()) break;
-				job = std::move (const_cast<DelayedWork&> (delayed_work.top ()).work);
-				delayed_work.pop ();
-			}
-			if (job) job ();
-			if (stopping) return;
-		}
-
-		int timeout_ms = -1;
+int do_work () {
+	drain_wake ();
+	for (;;) {
+		std::function<void ()> job;
 		{
 			std::lock_guard<std::mutex> guard (main_lock);
-			if (!immediate_work.empty ()) continue;
-			if (!delayed_work.empty ()) {
-				auto left = std::chrono::duration_cast<std::chrono::milliseconds> (delayed_work.top ().when - SteadyClock::now ()).count ();
-				timeout_ms = left > 0 ? static_cast<int> (std::min<long long> (left, 60000)) : 0;
-			}
+			if (immediate_work.empty ()) break;
+			job = std::move (immediate_work.front ());
+			immediate_work.pop_front ();
 		}
+		if (job) job ();
+		if (stopping) return 0;
+	}
 
-		pollfd pfd {wake_fd, POLLIN, 0};
-		int ready = ::poll (&pfd, wake_fd >= 0 ? 1 : 0, timeout_ms);
-		if (ready > 0 && (pfd.revents & POLLIN)) drain_wake ();
+	// One delayed task at a time, or slow ones would leave the window of a plugin no turn.
+	std::function<void ()> later;
+	{
+		std::lock_guard<std::mutex> guard (main_lock);
+		if (!delayed_work.empty () && delayed_work.top ().when <= SteadyClock::now ()) {
+			later = std::move (const_cast<DelayedWork&> (delayed_work.top ()).work);
+			delayed_work.pop ();
+		}
+	}
+	if (later) later ();
+	if (stopping) return 0;
+
+	std::lock_guard<std::mutex> guard (main_lock);
+	if (!immediate_work.empty ()) return 0;
+	if (delayed_work.empty ()) return -1;
+	auto left = std::chrono::duration_cast<std::chrono::milliseconds> (delayed_work.top ().when - SteadyClock::now ()).count ();
+	return left > 0 ? static_cast<int> (std::min<long long> (left, 60000)) : 0;
+}
+
+int work_waits () { return wake_fd; }
+
+void run_main () {
+	while (!stopping) {
+		int timeout_ms = do_work ();
+		if (stopping) return;
+		std::vector<pollfd> waiting {{wake_fd, POLLIN, 0}};
+		int windows_ms = windows_wait (waiting);
+		if (windows_ms >= 0 && (timeout_ms < 0 || windows_ms < timeout_ms)) timeout_ms = windows_ms;
+		// After a failed poll nothing is ready. `poll` says nothing about that in `revents`.
+		if (::poll (waiting.data (), waiting.size (), timeout_ms) < 0) for (auto& one : waiting) one.revents = 0;
+		windows_turn (waiting);
 	}
 }
 
@@ -672,16 +676,3 @@ void prepare_sound_thread () {
 	// Best effort: unprivileged processes typically cannot lower nice value.
 	::setpriority (PRIO_PROCESS, 0, -5);
 }
-
-// ---- The window of a plugin (PR #375 adds X11 windows)
-
-const char* const VIEW_TYPE = Steinberg::kPlatformTypeX11EmbedWindowID;
-std::unique_ptr<PluginWindow> PluginWindow::make (const std::string&, bool, PluginWindowEvents) { return nullptr; }
-void* frame_interface (const char*) { return nullptr; }
-
-// ---- The window of the companion (PR #374 adds the Linux window)
-
-void show_status (const Shown&) {}
-bool ask_user (const std::string&) { return false; }
-void tell_user (const std::string&) {}
-std::string choose_folder (const std::string&) { return ""; }

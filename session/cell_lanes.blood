@@ -1,0 +1,130 @@
+/// Automation that belongs to a cell and runs from its first beat.
+namespace session
+
+/// Replaces the lane of a cell. A period of zero follows its loop, otherwise the lane has a loop of its own.
+pub fn Session.set_cell_lane(mut s: Session, clip: u32, id: Control, points: [Point], period: f64) -> bool {
+    let .Some(k) = cell_of(s.p, clip) else { return false }
+    let row = s.p.cells[k].row
+    if id.track != s.p.cells[k].track || id.is_macro() || !in_order(points) || (period != 0.0 && !within(period, MIN_CELL_BEATS, MAX_BEATS)) { return false }
+    let .Some(r) = limits_of(s.p, id) else { return false }
+    if stored_value(s.p, id).is_none() { return false }
+    let xs = tidy_points(r, points.to_vec())
+    edit_cell(mut s, row, id.track) { mut x =>
+        put_lane(mut x.lanes, id, xs.clone())
+        if lane_index(x.lanes, id) is .Some(i) { x.lanes[i].period = if period == 0.0 { .None } else { .Some(period) } }
+    }
+}
+
+// Forget targets lost with a send, device or change of track.
+priv fn prune_cell_lanes(mut p: Project) {
+    for i in 0..p.cells.len() {
+        let .Some(x) = p.cells[i].clip else { continue }
+        if x.lanes.is_empty() { continue }
+        let track = p.cells[i].track
+        let keep = [j for j in 0..x.lanes.len() if limits_of(p, Control { track, target: x.lanes[j].target, param: x.lanes[j].param }).is_some()]
+        if keep.len() != x.lanes.len() {
+            let next = CellClip { lanes: [x.lanes[j].clone() for j in keep], ..x.clone() }
+            p.cells[i].clip = .Some(move next)
+        }
+    }
+}
+
+// The first pair in a cell lane carries its period in beats and the track to which the cell belongs.
+// Include a constant song lane when none exists so that Stop and Back immediately restore the control.
+priv fn cell_lane_rows(p: Project, take: Take, devices: [(u32, u32)]) -> Vec<([f64; 3], Vec<Point>)> {
+    let rows: Vec<([f64; 3], Vec<Point>)> = []
+    let base: Vec<Control> = []
+    let place: u64 = 0
+    for cell in p.cells {
+        if take.covers(cell.track) { continue }
+        place += 1
+        let .Some(x) = cell.clip else { continue }
+        if x.lanes.is_empty() { continue }
+        let .Some(i) = track_index(p, cell.track) else { continue }
+        let track = p.tracks[i]
+        for l in x.lanes {
+            let id = Control { track: cell.track, target: l.target, param: l.param }
+            let .Some(value) = stored_value(p, id) else { continue }
+            let (what, index): (u64, u64) = if l.target == 0 { (0, i) }
+                else if devices.find_index({ d => d.0 == l.target && d.1 != PLUGIN }) is .Some(k) { (1, k) }
+                else if track.sends.find_index({ s => s.id == l.target }) is .Some(k) {
+                    let n = k
+                    for j in 0..i { n += p.tracks[j].sends.len() }
+                    (2, n)
+                } else { continue }
+            if lane_index(track.lanes, id).is_none() && !base.contains(id) {
+                rows.push(([what.to_f64(), index.to_f64(), l.param.to_f64()], [Point { beat: 0.0, value }]))
+                base.push(id)
+            }
+            let xs: Vec<Point> = [Point { beat: l.period ?? 0.0, value: i.to_f64() }]
+            xs.append_move(straightened(l.points))
+            rows.push(([(9 + 3 * (place - 1) + what).to_f64(), index.to_f64(), l.param.to_f64()], move xs))
+        }
+    }
+    rows
+}
+
+// The part of each song lane heard over this clip, in beats of the clip.
+priv fn lanes_for_cell(p: Project, clip: Clip, track: u32) -> Vec<Lane> {
+    let .Some(i) = track_index(p, clip.track) else { return [] }
+    let out: Vec<Lane> = []
+    for l in p.tracks[i].lanes {
+        if l.target != 0 && track != clip.track { continue }
+        let of = Control { track, target: l.target, param: l.param }
+        if of.is_macro() || stored_value(p, of).is_none() { continue }
+        let xs = later(piece(l.points, clip.start, clip.end(p.bpm)), -clip.start)
+        if !xs.is_empty() { out.push(Lane { points: xs, ..l.clone() }) }
+    }
+    out
+}
+
+// Replace only the span of the clip. At both boundaries a jump preserves the song on the other side.
+priv fn place_cell_lanes(mut p: Project, x: CellClip, track: u32, start: f64, end: f64, since: f64) -> bool {
+    if x.lanes.is_empty() || end <= start { return true }
+    let .Some(i) = track_index(p, track) else { return false }
+    for l in x.lanes {
+        let id = Control { track, target: l.target, param: l.param }
+        let .Some(r) = limits_of(p, id) else { continue }
+        let .Some(home) = stored_value(p, id) else { continue }
+        let old: Vec<Point> = if lane_index(p.tracks[i].lanes, id) is .Some(j) { p.tracks[i].lanes[j].points.clone() } else { [Point { beat: 0.0, value: home }] }
+        let period = l.period ?? (end - start)
+        let at = start
+        let offset = if l.period.is_some() { std.f64.rem_euclid(since, period) } else { 0.0 }
+        let xs: Vec<Point> = []
+        while at < end - TOUCH {
+            let dur = std.f64.min(end - at, period - offset)
+            if dur <= 0.0 { return false }
+            xs.append_move(later(piece(l.points, offset, offset + dur), at - offset))
+            if xs.len() > MAX_POINTS { return false }
+            at += dur
+            offset = 0.0
+        }
+        put_lane(mut p.tracks[i].lanes, id, tidy_points(r, splice(old, start, end, move xs)))
+    }
+    true
+}
+
+priv fn cell_uses(p: Project, id: Control) -> bool {
+    p.cells.view_of().any({ c => c.track == id.track && c.clip is .Some(x) && lane_index(x.lanes, id).is_some() })
+}
+
+priv fn silence_cell_lanes(mut p: Project, id: Control) {
+    for c in mut p.cells {
+        if c.track != id.track { continue }
+        let .Some(next) = std.mem.replace(mut c.clip, .None) else { continue }
+        put_lane(mut next.lanes, id, [])
+        c.clip = .Some(move next)
+    }
+}
+
+// A stored control can change without moving any points. Refresh the constant lane that Stop brings back.
+priv fn cell_bases_changed(p: Project, old: Project) -> bool {
+    for c in p.cells {
+        let .Some(x) = c.clip else { continue }
+        for l in x.lanes {
+            let id = Control { track: c.track, target: l.target, param: l.param }
+            if stored_value(p, id) != stored_value(old, id) { return true }
+        }
+    }
+    false
+}

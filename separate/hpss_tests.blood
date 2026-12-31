@@ -58,3 +58,22 @@ test "separate hits, tones and hiss, including a ringing drum under a sweep" {
     let (drum, sweep, rest) = hits_scores(HPSS_DEFAULT, true)
     assert drum > 1.0 && sweep > 0.5 && rest > 8.5
 }
+
+test "medians of four lines at once are those of one line after another" {
+    let seed = 5u64
+    for (rows, cols) in [(17u64, 17u64), (18, 33), (3, 40), (40, 5), (23, 18), (16, 21)] {
+        // Few different values, so that many are equal.
+        let mag = Vec.from_fn(rows * cols) { i =>
+            let x = audio.rng_bipolar(mut seed)
+            if i % 3 == 0 { std.f32.floor(x * 4.0) } else { x }
+        }
+        let one = Vec.filled(rows * cols, 9.0f32)
+        let four = Vec.filled(rows * cols, 8.0f32)
+        for i in 0..rows { medians(mag, i * cols, 1, cols, mut one) }
+        all_medians(mag, rows, cols, 1, cols, mut four)
+        assert one == four
+        for i in 0..cols { medians(mag, i, cols, rows, mut one) }
+        all_medians(mag, cols, 1, cols, rows, mut four)
+        assert one == four
+    }
+}

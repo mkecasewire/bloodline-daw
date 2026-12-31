@@ -38,6 +38,8 @@ pub enum BuiltinGoal {
     Slot { dock: Dock }
     /// The pads of a kit that play it; see drum_kits.blood.
     Kit { device: u32, kit: u32 }
+    /// Under the hits of a recorded drum; see drum_support.blood.
+    Support
     /// The song that is made from a loop; see `song_sound`.
     Song
 }
@@ -155,7 +157,7 @@ pub fn Model.list_builtin(mut m: Model) {
 
 /// Scrolls the list by whole rows.
 pub fn Model.scroll_builtin(mut m: Model, rows: i64) {
-    let fit = std.f64.floor(m.files_h() / FILE_H).to_i64()
+    let fit = m.files_fit().to_i64()
     let most = std.num.max(0, m.builtin.rows.len().to_i64() - fit)
     m.builtin.top = std.num.clamp(m.builtin.top.to_i64() + rows, 0, most).to_u64()
 }
@@ -167,7 +169,7 @@ pub fn Model.step_builtin(mut m: Model, down: bool, mut cmds: ui.Cmds<Msg>) {
     let next = if place is .Some(i) {
         if down { std.num.min(m.builtin.rows.len() - 1, i + 1) } else { std.u64.saturating_sub(i, 1) }
     } else { 0 }
-    let fit = std.num.max(1, std.f64.floor(m.files_h() / FILE_H).to_u64())
+    let fit = m.files_fit()
     if next < m.builtin.top { m.builtin.top = next }
     if next >= m.builtin.top + fit { m.builtin.top = next + 1 - fit }
     let row = m.builtin.rows[next]
@@ -342,6 +344,11 @@ pub fn Model.builtin_made(mut m: Model, wish: u32, sample: u32) -> bool {
         m.song_sound(wish, sample)
         return true
     }
+    if m.builtin.wishes[i].goal is .Support && (sample == 0 || m.song.sample(sample) is .Some(s) && s.complete()) {
+        m.builtin.wishes.retain { w => w.id != wish }
+        m.support_made(sample)
+        return true
+    }
     if sample == 0 { m.builtin.wishes.retain { w => w.id != wish }; return true }
     if !(m.song.sample(sample) is .Some(s) && s.complete()) { return false }
     // A kit is chosen already, so nothing has to wait for its sounds.
@@ -387,7 +394,7 @@ pub fn Model.place_builtins(mut m: Model) {
             }
             .Song => false
             .Slot { dock } => m.song.device(dock.device).is_some() && assign_sample(mut m, dock, sample)
-            .Kit { .. } => false
+            .Kit { .. } | .Support => false
         }
         if ok { m.sound_used(index) } else {
             if m.notice.is_empty() { m.notice = "The sound could not be placed. The project may be full." }

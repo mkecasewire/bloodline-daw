@@ -42,6 +42,11 @@ struct Host : HostApplication {
 	tresult PLUGIN_API getName (String128 name) override {
 		return StringConvert::convert (std::string ("Bloodline"), name) ? kResultOk : kInternalError;
 	}
+	tresult PLUGIN_API queryInterface (const TUID iid, void** object) override {
+		// Some plugins ask here instead of asking the frame of their view.
+		if ((*object = frame_interface (iid))) return kResultOk;
+		return HostApplication::queryInterface (iid, object);
+	}
 };
 
 std::string one_setting (const std::pair<const ParamID, ParamValue>& of) {
@@ -71,6 +76,8 @@ public:
 	Plugin (Pipe& pipe, uint32_t number) : pipe (pipe), number (number) {}
 
 	std::string open (const std::string& path, const std::string& id, double rate);
+	/** False if its file could not even be opened. */
+	bool loaded () const { return module != nullptr; }
 	std::string about ();
 	void close ();
 	/** Another thread: answers messages until the companion closes the pipe. */
@@ -90,6 +97,7 @@ private:
 	uint32_t latency {0};
 	// Channels of the second input, 0 for none that can be used. The audio thread reads `listens` while it holds `audio`.
 	int32 side {0};
+	std::vector<std::string> outputs;
 	bool listens {false};
 
 	// The audio thread uses these while it holds `audio`.
@@ -176,10 +184,17 @@ private:
 	uint32 PLUGIN_API release () override { return 1000; }
 };
 
+/** Only the first line, and never where the file is, which pages do not learn. */
+static std::string without_path (std::string why) {
+	why = why.substr (0, why.find (" for path "));
+	for (auto& c : why) if (static_cast<unsigned char> (c) < 32) c = ' ';
+	return why.empty () ? "It could not be opened" : why;
+}
+
 std::string Plugin::open (const std::string& path, const std::string& id, double rate) {
 	std::string why;
 	module = VST3::Hosting::Module::create (path, why);
-	if (!module) return "The plugin's file could not be opened: " + why;
+	if (!module) return without_path (why);
 	static Host host;
 	PluginContextFactory::instance ().setPluginContext (&host);
 	auto factory = module->getFactory ();
@@ -204,13 +219,26 @@ std::string Plugin::open (const std::string& path, const std::string& id, double
 	int32 all = component->getBusCount (kAudio, kInput);
 	std::vector<SpeakerArrangement> ways (std::max<int32> (all, 1), stereo);
 	for (int32 bus = 2; bus < all; bus++) processor->getBusArrangement (kInput, bus, ways[bus]);
-	if (all < 2 || processor->setBusArrangements (ways.data (), all, &stereo, 1) != kResultTrue) processor->setBusArrangements (&stereo, inputs, &stereo, 1);
+	// Try the instrument's stereo pairs together before falling back to the original stereo setup.
+	int32 pairs = keys ? std::min<int32> (8, component->getBusCount (kAudio, kOutput)) : 1;
+	std::vector<SpeakerArrangement> outs (pairs, stereo);
+	if (pairs < 2 || processor->setBusArrangements (ways.data (), all, outs.data (), pairs) != kResultTrue) {
+		pairs = 1;
+		if (all < 2 || processor->setBusArrangements (ways.data (), all, &stereo, 1) != kResultTrue) processor->setBusArrangements (&stereo, inputs, &stereo, 1);
+	}
 	if (keys) component->activateBus (kEvent, kInput, 0, true);
 	for (BusDirection way : {kInput, kOutput}) {
 		if (way == kInput && !inputs) continue;
 		BusInfo bus {};
 		if (component->getBusInfo (kAudio, way, 0, bus) != kResultOk || bus.channelCount != 2) return "This plugin does not work in stereo";
 		component->activateBus (kAudio, way, 0, true);
+	}
+	for (int32 i = 0; i < pairs; i++) {
+		BusInfo bus {};
+		if (component->getBusInfo (kAudio, kOutput, i, bus) != kResultOk || bus.channelCount != 2) break;
+		if (i && component->activateBus (kAudio, kOutput, i, true) != kResultOk) break;
+		bus.name[127] = 0;
+		outputs.push_back (StringConvert::convert (bus.name));
 	}
 	BusInfo second {};
 	if (all > 1 && component->getBusInfo (kAudio, kInput, 1, second) == kResultOk && (second.channelCount == 1 || second.channelCount == 2)) side = second.channelCount;
@@ -261,8 +289,10 @@ std::string Plugin::about () {
 	auto shown = owned (controller->createView (ViewType::kEditor));
 	bool has_window = shown && shown->isPlatformTypeSupported (VIEW_TYPE) == kResultTrue;
 	view = has_window ? shown : nullptr;
+	std::string names;
+	for (const auto& name : outputs) names += (names.empty () ? "" : ",") + quoted (name);
 	return "\"plugin\":" + std::to_string (number) + ",\"name\":" + quoted (info.name ()) + ",\"vendor\":" + quoted (info.vendor ()) + ",\"version\":" + quoted (info.version ()) +
-		",\"latency\":" + std::to_string (latency) + ",\"side\":" + (side ? "true" : "false") + ",\"parameters\":" + std::to_string (controller->getParameterCount ()) + ",\"window\":" + (has_window ? "true}" : "false}");
+		",\"outputs\":[" + names + "],\"latency\":" + std::to_string (latency) + ",\"side\":" + (side ? "true" : "false") + ",\"parameters\":" + std::to_string (controller->getParameterCount ()) + ",\"window\":" + (has_window ? "true}" : "false}");
 }
 
 void Plugin::close () {
@@ -409,7 +439,6 @@ void Plugin::process (Bytes& message) {
 		message.size () != sizeof head + head.frames * inputs * sizeof (float) + head.extra * sizeof (Note) + head.count * sizeof (Move)) return refuse ("The audio message is not right");
 
 	auto* samples = reinterpret_cast<float*> (message.data () + sizeof head);
-	float* channels[2] {samples, samples + head.frames};
 	std::vector<float> second (samples + head.frames * 2, samples + head.frames * inputs);
 	std::vector<Note> notes (head.extra);
 	if (head.extra) memcpy (notes.data (), samples + head.frames * inputs, head.extra * sizeof (Note));
@@ -429,8 +458,14 @@ void Plugin::process (Bytes& message) {
 	std::vector<Place> places;
 	if (!read_places (lines, places)) return refuse ("The tempo is not right");
 	// The answer holds only the audio.
-	message.resize (sizeof head + head.frames * 2 * sizeof (float));
-	head.extra = head.count = 0;
+	const uint32_t pairs = head.kind == PAIR_AUDIO ? static_cast<uint32_t> (outputs.size ()) : 1;
+	if (!pairs || pairs > static_cast<uint32_t> (data.numOutputs)) return refuse ("No such audio output");
+	message.resize (sizeof head + head.frames * 2 * pairs * sizeof (float));
+	// Growing the answer can move the input. Its first two channels are still in place.
+	samples = reinterpret_cast<float*> (message.data () + sizeof head);
+	float* channels[2] {samples, samples + head.frames};
+	head.count = 0;
+	head.extra = head.kind == PAIR_AUDIO ? pairs : 0;
 	auto next = notes.begin ();
 	auto place = places.begin ();
 	std::map<ParamID, ParamValue> moved;
@@ -509,12 +544,19 @@ void Plugin::process (Bytes& message) {
 				else e.noteOff = {0, key, 0, -1, 0};
 				events_in.addEvent (e);
 			}
-			data.outputs[0].silenceFlags = 0;
+			for (uint32_t bus = 0; bus < outputs.size (); bus++) data.outputs[bus].silenceFlags = 0;
 			data.numSamples = static_cast<int32> (count);
 			bool done = processor->process (data) == kResultOk;
 			events_in.clear ();
 			if (!done) return refuse ("The plugin did not process the audio");
-			for (int c = 0; c < 2; c++) memcpy (channels[c] + from, data.outputs[0].channelBuffers32[c], count * sizeof (float));
+			for (uint32_t bus = 0; bus < pairs; bus++) {
+				auto& output = data.outputs[bus];
+				for (int c = 0; c < 2; c++) {
+					auto* to = samples + (2 * bus + c) * head.frames + from;
+					if (output.silenceFlags & (1u << c)) std::fill_n (to, count, 0.0f);
+					else memcpy (to, output.channelBuffers32[c], count * sizeof (float));
+				}
+			}
 			for (int32 i = 0; i < out.getParameterCount (); i++) {
 				auto* queue = out.getParameterData (i);
 				int32 offset;
@@ -524,7 +566,7 @@ void Plugin::process (Bytes& message) {
 		}
 	}
 	// One broken sample would stay in the song for good.
-	for (uint32_t i = 0; i < head.frames * 2; i++) if (!std::isfinite (samples[i])) samples[i] = 0;
+	for (uint32_t i = 0; i < head.frames * 2 * pairs; i++) if (!std::isfinite (samples[i])) samples[i] = 0;
 	memcpy (message.data (), &head, sizeof head);
 	pipe.send (Pipe::BINARY, message.data (), message.size ());
 	if (!moved.empty ()) tell_window (moved);
@@ -552,7 +594,7 @@ void Plugin::serve () {
 		Head head;
 		if (message.size () < sizeof head) break;
 		memcpy (&head, message.data (), sizeof head);
-		if (head.kind == AUDIO || head.kind == SIDE_AUDIO) { process (message); continue; }
+		if (head.kind == AUDIO || head.kind == SIDE_AUDIO || head.kind == PAIR_AUDIO) { process (message); continue; }
 		std::string why;
 		do_on_main ([&] { why = load (head, message); });
 		auto re = std::to_string (head.re);
@@ -747,6 +789,10 @@ static int run_plugin (Pipe& pipe, uint32_t number, const std::string& re, const
 	static Plugin plugin (pipe, number);
 	auto why = plugin.open (path, id, rate);
 	if (!why.empty ()) {
+		if (!plugin.loaded ()) {
+			pipe.send (Pipe::BROKEN, why.data (), why.size ());
+			return 1;
+		}
 		auto text = failure (re, why);
 		pipe.send (Pipe::REFUSED, text.data (), text.size ());
 		return 1;
@@ -797,17 +843,23 @@ static std::optional<ModuleInfo> description (const std::string& path) {
 	return info;
 }
 
-static int run_scan (Pipe& pipe, const std::string& path) {
+/** `described` takes the word of the maker's description, if there is one. */
+static int run_scan (Pipe& pipe, const std::string& path, bool described) {
 	std::string why, text;
 	auto clean = [] (std::string part) {
 		for (auto& c : part) if (static_cast<unsigned char> (c) < 32) c = ' ';
 		return part.empty () ? std::string (" ") : part;
 	};
 	auto add = [&] (const std::string& id, const std::string& name, const std::string& vendor, const std::string& version, const auto& kinds) {
-		bool instrument = std::find (kinds.begin (), kinds.end (), "Instrument") != kinds.end ();
-		text += id + "\t" + clean (name) + "\t" + clean (vendor) + "\t" + clean (version) + "\t" + (instrument ? "1" : "0") + "\n";
+		bool instrument = false;
+		std::string others;
+		for (auto& kind : kinds) {
+			if (kind == "Instrument") instrument = true;
+			else if (kind != "Fx") others += (others.empty () ? "" : ", ") + clean (kind);
+		}
+		text += id + "\t" + clean (name) + "\t" + clean (vendor) + "\t" + clean (version) + "\t" + (instrument ? "1" : "0") + "\t" + others + "\n";
 	};
-	if (auto info = description (path)) {
+	if (auto info = described ? description (path) : std::nullopt) {
 		for (auto& c : info->classes)
 			if (c.category == kVstAudioEffectClass)
 				add (c.cid, c.name, c.vendor.empty () ? info->factoryInfo.vendor : c.vendor, c.version, c.subCategories);
@@ -816,8 +868,7 @@ static int run_scan (Pipe& pipe, const std::string& path) {
 	}
 	auto module = VST3::Hosting::Module::create (path, why);
 	if (!module) {
-		// Pages never learn where files are.
-		text = clean (why.substr (0, why.find (" for path ")));
+		text = without_path (why);
 		pipe.send (Pipe::REFUSED, text.data (), text.size ());
 		return 1;
 	}
@@ -835,9 +886,9 @@ static int run_scan (Pipe& pipe, const std::string& path) {
 
 int run_helper (Pipe& pipe, const std::vector<std::string>& arguments) {
 	auto is = [&] (const char* word, size_t count) { return arguments.size () == count && arguments[0] == word; };
-	if (!is ("scan", 2) && !is ("plugin", 6)) return 2;
+	if (!is ("scan", 2) && !is ("try", 2) && !is ("plugin", 6)) return 2;
 	start_main ();
-	if (is ("scan", 2)) return run_scan (pipe, arguments[1]);
+	if (!is ("plugin", 6)) return run_scan (pipe, arguments[1], is ("scan", 2));
 	auto number = static_cast<uint32_t> (strtoul (arguments[1].c_str (), nullptr, 10));
 	return run_plugin (pipe, number, arguments[2], arguments[3], strtod (arguments[4].c_str (), nullptr), arguments[5]);
 }

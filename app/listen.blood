@@ -3,12 +3,13 @@ namespace app
 
 /// Commands for the two listening panels.
 @derive(Copy, Eq)
-pub enum ListenAction { Choose, Harmony, Hits, Centre, Repeat, Earlier, Later, Ignore }
+pub enum ListenAction { Choose, Harmony, Hits, Centre, Repeat, Four, Audition { part: u32 }, Accept, Earlier, Later, Ignore }
 
 /// Only the visible panel owns a job. Its source must still match when the worker replies.
 pub struct Listening {
     source: Option<session.Clip> = .None
     action: ListenAction = .Choose
+    preview: bool = false
     progress: f64 = 0.0
     answer: str = ""
     spans: Vec<str> = []
@@ -43,6 +44,17 @@ priv fn close_listen(mut m: Model) {
 priv fn listen_action(mut m: Model, action: ListenAction) {
     match action {
         .Ignore => return
+        .Audition { part } => {
+            if m.listening.preview { m.ask(64, -part.to_f64()) }
+            return
+        }
+        .Accept => {
+            if m.listening.preview {
+                m.listening.preview = false
+                m.ask(64, -6.0)
+            }
+            return
+        }
         .Earlier => {
             if m.listening.first >= PAGE_SPANS { m.listening.first -= PAGE_SPANS }
             return
@@ -65,6 +77,7 @@ priv fn listen_action(mut m: Model, action: ListenAction) {
         .Hits => 61
         .Centre => 62
         .Repeat => 63
+        .Four => 64
         _ => return
     }
     m.ask(effect, id.to_f64())
@@ -74,6 +87,13 @@ priv fn listen_action(mut m: Model, action: ListenAction) {
 priv fn place_parts(mut song: session.Session, c: session.Clip, ids: [f64]) -> bool {
     let .Some(row) = song.project().tracks.find_index({ t => t.id == c.track }) else { return false }
     let group = song.project().tracks[row].group
+    let shift = if ids.len() == 4 { 2u64 } else { 1u64 }
+    if ids.len() == 4 {
+        let .Some(folder) = song.add_group("Parts") else { return false }
+        if group != 0 && !song.set_track_group(folder, group) { return false }
+        if !song.reorder_track(folder, row + 1) { return false }
+        group = folder
+    }
     for i in 0..ids.len() {
         if !whole(ids[i], 1.0, std.u32.MAX.to_f64()) || ids[0..i].any({ x => x == ids[i] }) { return false }
         let id = ids[i].to_u32()
@@ -81,8 +101,8 @@ priv fn place_parts(mut song: session.Session, c: session.Clip, ids: [f64]) -> b
         let name = part.name.clone()
         let .Some(track) = song.add_track(name) else { return false }
         if group != 0 && !song.set_track_group(track, group) { return false }
-        if !song.reorder_track(track, row + i + 1) { return false }
-        let copies = song.copy_clips([c.id], 0.0, i.to_i64() + 1)
+        if !song.reorder_track(track, row + i + shift) { return false }
+        let copies = song.copy_clips([c.id], 0.0, (i + shift).to_i64())
         if copies.len() != 1 || !song.replace_audio(copies[0], id, c.offset, c.dur) || !song.rename_clip(copies[0], name) { return false }
     }
     song.set_clip_gain(c.id, 0.0)
@@ -136,9 +156,13 @@ priv fn listen_reply(mut m: Model, clip: u32, progress: f64, data: [f64]) -> boo
     if c.id != clip { return false }
     m.stale = true
     if progress < 0.0 { close_listen(mut m); return true }
-    if progress < 1.0 { m.listening.progress = progress; return true }
+    if progress < 1.0 {
+        m.listening.progress = progress
+        m.listening.preview = m.listening.action == .Four && data.len() == 1 && data[0] == 4.0
+        return true
+    }
     if m.listening.action == .Harmony { return read_harmony(mut m.listening, data) }
-    let count: u64 = if m.listening.action == .Hits { 3 } else { 2 }
+    let count: u64 = match m.listening.action { .Four => 4, .Hits => 3, _ => 2 }
     if data.len() != count || m.drag.is_some() || m.song.in_gesture() || !m.song.recording().is_empty() { return false }
     m.song.begin()
     if !place_parts(mut m.song, c, data) { m.song.cancel(); return false }
@@ -165,7 +189,9 @@ priv fn listen_panel(mut v: ui.View<Msg>, m: Model) {
     let choosing = job.action == .Choose
     let done = !job.answer.is_empty()
     let w = 422.0
-    let h = if choosing { 268.0 } else if done { 278.0 } else { 158.0 }
+    // Only a split makes new recordings.
+    let lined = choosing && !c.line.is_empty()
+    let h = if choosing { if lined { 342.0 } else { 320.0 } } else if job.preview { 191.0 } else if done { 278.0 } else { 158.0 }
     let title = if job.action == .Harmony { "Find key and chords" } else { "Split into parts" }
     panel(mut v, m, (m.w - w) / 2.0, (m.h - h) / 2.0, w, h) { mut v =>
         v.stack("listen", ui.Box { w: .Fill, h: .Fill }) { mut v =>
@@ -177,15 +203,19 @@ priv fn listen_panel(mut v: ui.View<Msg>, m: Model) {
                 whole_line(mut v, "clip", c.name, 11.0, 0, DIM_TEXT)
                 if choosing {
                     for (action, label, hint) in [
-                        (ListenAction.Hits, "Hits and tones", "Separate attacks, sustained sounds and the rest."),
+                        (ListenAction.Four, "Drums, bass, voice, rest", "Estimates only. Other sounds can leak into the voice, especially in mono."),
+                        (.Hits, "Hits and tones", "Separate attacks, sustained sounds and the rest."),
                         (.Centre, "Centre and sides", "Isolate the centre of a stereo mix from the wider sound."),
                         (.Repeat, "Repeating and changing", "Separate a repeating backing from sounds that change."),
                     ] {
                         let off = action == .Centre && sample.channels == 1
-                        button(mut v, label, label, if off { .Off } else { .Plain }, 170.0, 24.0, false, Msg.Listen { action })
+                        button(mut v, label, label, if off { .Off } else { .Plain }, 190.0, 24.0, false, Msg.Listen { action })
                         if off { v.describe(ui.DISABLED, "") }
                         line(mut v, hint, if off { "Centre and sides needs a stereo clip." } else { hint }, 11.0, 0, DIM_TEXT)
                     }
+                    if lined { line(mut v, "lined", "Each part gets the level line of this clip.", 11.0, 0, DIM_TEXT) }
+                } else if job.preview {
+                    audition_parts(mut v)
                 } else if done {
                     line(mut v, "answer", job.answer, 13.0, ui.FACE_SEMIBOLD, TEXT)
                     line(mut v, "times", "Chords from the start of the clip", 11.0, 0, DIM_TEXT)
@@ -204,8 +234,9 @@ priv fn listen_panel(mut v: ui.View<Msg>, m: Model) {
                     if job.first > 0 { button(mut v, "prev", "Previous", .Plain, 74.0, 24.0, false, Msg.Listen { action: .Earlier }) }
                     if job.first + PAGE_SPANS < job.spans.len() { button(mut v, "next", "Next", .Plain, 64.0, 24.0, false, Msg.Listen { action: .Later }) }
                     v.space()
+                    if job.preview { button(mut v, "accept", "Use four tracks", .On, 118.0, 24.0, false, Msg.Listen { action: .Accept }) }
                     if job.heard.any({ x => x.2 >= 0 }) { button(mut v, "use", "Use as chords of the song", .On, 160.0, 24.0, false, Msg.Chords { msg: .UseHeard }) }
-                    button(mut v, "close", if choosing { "Cancel" } else if done { "Close" } else { "Stop" }, .Plain, 74.0, 24.0, false, Msg.Escape)
+                    button(mut v, "close", if choosing || job.preview { "Cancel" } else if done { "Close" } else { "Stop" }, .Plain, 74.0, 24.0, false, Msg.Escape)
                 }
             }
         }

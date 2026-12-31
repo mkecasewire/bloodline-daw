@@ -61,19 +61,21 @@ test "every effect has a page for every setting, and each fits its slider and fi
     let r = effect_rig()
     for kind in catalog.EFFECTS {
         on_clip_effect(mut r.m, .Choose { kind })
-        let seen = 0u64
+        let seen: Vec<u64> = []
         for page in 0..effect_pages(r.m.clip_effect).2 {
             on_clip_effect(mut r.m, .Page { page })
             r.redraw()
             let (from, to) = shown_range(r.m.clip_effect)
-            for i in from..to {
+            for place in from..to {
+                let i = page_setting(r.m.clip_effect, place)
                 let .Some(p) = catalog.param(kind, i.to_u32()) else { fail NotFound {} }
                 assert !r.controls(p.name).is_empty()
-                seen += 1
+                // The general settings of the large equaliser are on every page.
+                if !seen.contains(i) { seen.push(i) }
             }
         }
         // The multiband compressor starts with three of its four bands.
-        assert seen + (if kind == catalog.MULTIBAND { catalog.MULTIBAND_BAND_PARAMS } else { 0 }) == r.m.clip_effect.values.len()
+        assert seen.len() + (if kind == catalog.MULTIBAND { catalog.MULTIBAND_BAND_PARAMS } else { 0 }) == r.m.clip_effect.values.len()
     }
 }
 

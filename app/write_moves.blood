@@ -45,6 +45,7 @@ pub struct Moves {
 
 // A control in the hand, with its course since the touch.
 priv struct Held {
+    cell: Option<(u32, f64)> = .None
     of: session.Control
     // Where it was when it was touched.
     from: f64
@@ -178,9 +179,12 @@ priv fn take_again(mut m: Model, i: u64, until: Option<u64>) {
 priv fn begin_hold(mut m: Model, of: session.Control, until: Option<u64>, now: f64, whole: bool) {
     begin_pass(mut m)
     if m.song.lane(of).is_none() && !m.moves.fresh.contains(of) { m.moves.fresh.push(of) }
-    let trim: Option<Trim> = if m.moves.way is .Trim && m.song.control_range(of) is .Some(r) { .Some(Trim.of(lane_knob(m, of), r)) } else { .None }
+    let cell = m.written_cell(of)
+    // Trim follows the lane of the song, not that of a cell.
+    let trim: Option<Trim> = if cell.is_none() && m.moves.way is .Trim && m.song.control_range(of) is .Some(r) { .Some(Trim.of(lane_knob(m, of), r)) } else { .None }
     m.moves.held.push(Held {
-        trim, of, from: now, value: now, whole, seen: m.clock.now, at: m.position(), since: m.clock.now, until
+        trim, cell
+        of, from: now, value: now, whole, seen: m.clock.now, at: m.position(), since: m.clock.now, until
         raw: [session.Point { beat: m.playhead(), value: now }]
     })
 }
@@ -393,6 +397,7 @@ priv fn write_held(mut m: Model, move h: Held) {
         h.runs = m.trimmed(h, h.runs)
         if h.runs.is_empty() { return }
     }
+    if h.cell is .Some(t) { m.keep_cell_move(t, of, h.runs); return }
     let keep = m.moves.fresh.contains(of)
     let runs: Vec<Vec<session.Point>> = []
     // Only the hand knows where a plugin's knob was before.

@@ -26,6 +26,7 @@ priv const USE_OUTPUT: u32 = 42
 priv const KEEP_STORAGE: u32 = 43
 priv const USE_THEME: u32 = 88
 priv const USE_SIZE: u32 = 89
+priv const USE_MOTION: u32 = 91
 priv const USE_LANGUAGE: u32 = 231
 priv const FIND_COMPANION: u32 = 44
 priv const SHOW_CODE: u32 = 45
@@ -43,7 +44,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
     if msg is .Explain { msg: asked } {
         if !(asked is .Toggle) { m.on_explain(asked); return cmds }
     }
-    if m.end_clash(msg) || m.end_trial(msg) || m.end_voices(msg) || m.end_order(msg) || m.end_groove(msg) || m.end_chord_trial(msg) || m.end_mix(msg) || m.end_practice(msg) || m.end_levels(msg) { return cmds }
+    if m.end_clash(msg) || m.end_trial(msg) || m.end_voices(msg) || m.end_order(msg) || m.end_groove(msg) || m.end_chord_trial(msg) || m.end_mix(msg) || m.end_sounds(msg) || m.end_practice(msg) || m.end_levels(msg) { return cmds }
     let exporting = m.menu is .Export
     let detail = m.detail_h()
     let outdated = m.song.outdated()
@@ -61,6 +62,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .Typed { change } => if m.edit is .Some(e) { m.edit = .Some(typed(e, change)) }
         .Version { action } => m.version(move action, mut cmds)
         .Song { action } => m.on_songs(move action, mut cmds)
+        .Space { msg: asked } => m.on_space(asked)
         .OwnTemplate { msg: asked } => m.on_own_template(move asked, mut cmds)
         .Filter { change } => {
             let _ = m.filter.apply_change(change)
@@ -88,6 +90,8 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .OpenRepeat => if m.drag.is_none() { open_repeat(mut m, mut cmds) }
         .RepeatCount { change } => if m.menu is .Repeat { let _ = m.repeat_count.apply_change(change) }
         .ExportText { detail, change } => if m.menu is .Export { m.type_export(detail, change) }
+        .LoopPack { msg: asked } => if m.drag.is_none() { m.on_loop_pack(asked) }
+        .LoopPackText { field, change } => if m.menu is .LoopPack { m.type_loop_pack(field, change) }
         .EditDone => m.finish_edit()
         .EditEntered => {
             m.finish_edit()
@@ -113,6 +117,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .ClipEffect { msg: act } => on_clip_effect(mut m, move act)
         .Cleanup { msg: act } => on_cleanup(mut m, act)
         .Ride { msg: act } => on_ride(mut m, act)
+        .Support { msg: act } => on_support(mut m, act)
         .PaintOut { msg: act } => on_paint(mut m, act)
         .Voice { msg: act } => on_voice(mut m, act)
         .Click { msg: x } => m.on_click(x)
@@ -207,6 +212,12 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             m.on_my_sound(move asked, mut cmds)
             m.prune()
         }
+        .Browse { msg: asked } => if m.drag.is_none() {
+            m.finish_edit()
+            m.notice = ""
+            m.on_browse(move asked, mut cmds)
+            m.prune()
+        }
         .Roll { msg: asked } => cmds = m.on_notes(asked, move cmds)
         .StepNotes { msg: asked } => {
             m.step_grid.on = false
@@ -236,14 +247,14 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             // The list of sends stays open while they change.
             let stays = m.menu is .Sends { .. } && other is .Nudge { .. } | .ResetKnob { .. } | .RemoveSend { .. } | .Routes { .. }
                 || m.menu is .Delay { .. } && other is .Routes { .. } | .Edit { what: .Delay { .. } }
-                || m.menu is .CellDetails && other is .Nudge { .. } | .Follow { .. } | .Edit { what: .Clip { .. } | .ClipName { .. } } | .ResetKnob { .. } | .Launcher { .. }
+                || m.menu is .CellDetails && other is .StretchMode { .. } | .Nudge { .. } | .ToggleLevelLines | .Follow { .. } | .Edit { what: .Clip { .. } | .ClipName { .. } } | .ResetKnob { .. } | .Launcher { .. }
                 || m.menu is .Following && other is .Launcher { .. } | .Edit { what: .RowTempo { .. } }
                 || m.menu is .Signature | .Time { .. } && other is .Edit { what: .Signature { .. } }
                 || m.menu is .Motion { .. } && other is .SetMotion { .. }
                 || m.menu is .References && other is .References { .. } | .PlayStop
                  || other is .ScrollReport { .. }
                 || m.menu is .Macro { .. } && other is .Nudge { .. } | .ResetKnob { .. }
-                || m.trying_groove() || m.moving_notes() || m.practice.open || m.trying_levels()
+                || m.trying_groove() || m.moving_notes() || m.practice.open || m.trying_levels() || m.browse.open
             if !stays { m.menu = .None }
             let track = m.track
             command(mut m, move other)
@@ -262,6 +273,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
     check_tool(mut m)
     check_hearing(mut m)
     check_ride(mut m)
+    check_support(mut m)
     place_clip_sound(mut m)
     check_beat(mut m)
     m.check_zones()
@@ -274,6 +286,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
     m.check_chords()
     m.check_lyrics()
     m.check_mix()
+    m.check_sounds()
     m.follow_song_key()
     check_slices(mut m)
     check_cut_pauses(mut m)
@@ -337,6 +350,7 @@ priv fn command(mut m: Model, move msg: Msg) {
             m.ask(SEEK, at)
         }
         .MarkerHome => {
+            m.strip.paused_from = .None
             m.marker = 0.0
             m.left = 0.0
             if m.clock.playing {
@@ -359,6 +373,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .View { action } => m.view_command(action)
         .FitSong => m.fit()
         .ToggleSnap => m.snapping = !m.snapping
+        .BeatMarks { amount } => m.mark_hits(amount)
         .ToggleLevelLines => m.level_lines = !m.level_lines
         .SetGrid { grid } => { m.grid = grid; m.snap_seconds = false }
         .SetRuler { mode } => m.ruler = mode
@@ -429,6 +444,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .ClearLane { of } => { let _ = m.song.set_lane_points(of, []) }
         .UseTempo { bpm } => m.use_tempo(bpm)
         .Follow { clip } => m.toggle_follow(clip)
+        .StretchMode { mode } => choose_stretch(mut m, mode)
         .ChooseTake { clip, take } => { let _ = m.song.choose_take(clip, take) }
         .Takes { msg: asked } => m.on_takes(asked)
         .ScaleTempo { sample, by } => m.scale_tempo(sample, by)
@@ -578,6 +594,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .Tuner => m.ask(OPEN_TUNER, 0.0)
         .OpenAlbum => m.ask(OPEN_ALBUM, 0.0)
         .Video => m.ask(SHOW_VIDEO, 0.0)
+        .Picture { action } => m.on_picture(action)
         .DrumSteps => m.ask(OPEN_STEPS, m.marker)
         .Arm { id } => m.arm_along(id)
         .Record => if m.practice.open { m.notice = "Recording is off while practising so takes stay at the song's speed." } else { m.record() }
@@ -649,6 +666,10 @@ priv fn command(mut m: Model, move msg: Msg) {
         .UseSize { percent } => {
             m.menu = .Preferences { page: .Appearance }
             m.ask(USE_SIZE, percent.to_f64())
+        }
+        .UseMotion { motion } => {
+            m.menu = .Preferences { page: .Appearance }
+            m.ask(USE_MOTION, motion.to_f64())
         }
         .UseLanguage { lang } => {
             m.menu = .Preferences { page: .Appearance }

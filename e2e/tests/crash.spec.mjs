@@ -196,6 +196,68 @@ test('a browser that stops during a save leaves the song before or after it, who
   }
 })
 
+test('large settings of plugins are written once, and a browser that stops during a save has them all', async ({ browserName }) => {
+  let app = await open(browserName)
+  await app.press('Audio track')
+  await expect.poll(() => app.saves.some(({ json }) => JSON.parse(json).project.tracks.length === 1)).toBe(true)
+  await app.page.waitForTimeout(500)
+  // A song from before settings lay beside it, with four plugins that this computer does not have.
+  await app.page.context().route('**/blank', (route) => route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>blank</title>' }))
+  await app.page.goto(`${address}/blank`)
+  await app.page.evaluate(async () => {
+    const db = await new Promise((resolve) => (indexedDB.open('bloodline').onsuccess = ({ target }) => resolve(target.result)))
+    const projects = db.transaction('project', 'readwrite').objectStore('project')
+    const bytes = await new Promise((resolve) => (projects.get('current').onsuccess = ({ target }) => resolve(target.result)))
+    const song = JSON.parse(new TextDecoder().decode(bytes))
+    song.project.tracks[0].effects = ['QUJD', 'REVG', 'R0hJ', 'SktM'].map((text, i) => ({
+      id: 100 + i, kind: 1000, on: true, params: [], plugin: { id: 'AB'.repeat(16), name: `Made up ${i}`, vendor: '', state: text.repeat(250_000) },
+    }))
+    song.project.next_id = 200
+    projects.put(new TextEncoder().encode(JSON.stringify(song)), 'current')
+    await new Promise((resolve) => (projects.transaction.oncomplete = resolve))
+    db.close()
+  })
+  await app.crash()
+
+  /** The start and length of the settings of each plugin, wherever they are stored, and the number of tracks. */
+  const settings = (page) =>
+    page.evaluate(async () => {
+      const db = await new Promise((resolve) => (indexedDB.open('bloodline').onsuccess = ({ target }) => resolve(target.result)))
+      const tx = db.transaction(['project', 'samples'])
+      const get = (store, key) => new Promise((resolve) => (tx.objectStore(store).get(key).onsuccess = ({ target }) => resolve(target.result)))
+      const { project } = JSON.parse(new TextDecoder().decode(await get('project', 'current')))
+      const { links } = await get('project', 'history')
+      const states = []
+      for (const { plugin: { state } } of project.tracks[0].effects) {
+        const text = state.startsWith('#') ? new TextDecoder().decode(await get('samples', links.get(state))) : state
+        states.push(text.slice(0, 4) + text.length)
+      }
+      db.close()
+      return { states, tracks: project.tracks.length }
+    })
+  const all = ['QUJD1000000', 'REVG1000000', 'R0hJ1000000', 'SktM1000000']
+
+  app = await open(browserName)
+  let tracks = 1
+  // The first save moves the settings, and is interrupted most.
+  for (const wait of [0, 10, 30, 0, 5, 1000]) {
+    const count = app.begun.length
+    await app.press('Audio track')
+    while (app.begun.length === count) await new Promise((resolve) => setTimeout(resolve, 1))
+    await new Promise((resolve) => setTimeout(resolve, wait))
+    if (wait === 1000) expect(app.saves.at(-1).json.length).toBeLessThan(100_000)
+    await app.crash()
+    app = await open(browserName)
+    const found = await settings(app.page)
+    log(`settings: stopped ${wait} ms into a save, ${found.tracks} tracks after ${tracks} and one more`)
+    expect(found.states).toEqual(all)
+    expect([tracks, tracks + 1]).toContain(found.tracks)
+    tracks = found.tracks
+    // The app has opened it, and goes on with it.
+    expect(await app.page.locator('button[aria-label^="Arm "]').count()).toBe(tracks)
+  }
+})
+
 test('a recording comes back without more than its last second', async ({ browserName }) => {
   const length = Number(process.env.CRASH_RECORD ?? 8)
   let app = await open(browserName)
@@ -266,14 +328,24 @@ test('closing the tab asks only while something is not stored', async ({ browser
     asked.push(dialog.type())
     await dialog.dismiss()
   })
+  /** Whether the browser asked. It says so, or closes the page, whenever it gets to it. */
   const leave = async () => {
     await page.close({ runBeforeUnload: true })
-    await new Promise((resolve) => setTimeout(resolve, 400))
+    await expect.poll(() => asked.length > 0 || page.isClosed()).toBe(true)
     return asked.splice(0)
   }
+  // Another use of the database holds the save up: by itself it can be over before the tab is closed.
+  await page.evaluate(async () => {
+    const db = await new Promise((resolve) => (indexedDB.open('bloodline').onsuccess = ({ target }) => resolve(target.result)))
+    const projects = db.transaction('project', 'readwrite').objectStore('project')
+    const again = () => (globalThis.letSave ? db.close() : (projects.get('none').onsuccess = again))
+    again()
+  })
   await press('Audio track')
   expect(await leave()).toEqual(['beforeunload'])
-  await expect.poll(() => saves.length).toBeGreaterThan(0)
+  const count = saves.length
+  await page.evaluate(() => (globalThis.letSave = true))
+  await expect.poll(() => saves.length).toBeGreaterThan(count)
   await page.waitForTimeout(500)
   await press('R')
   await page.waitForTimeout(1500)

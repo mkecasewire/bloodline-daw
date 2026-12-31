@@ -409,3 +409,17 @@ test "direct launches from the pointer and two pads keep their own release" {
     assert r.m.press_pad(10, 0, 1.0) && r.m.press_pad(10, 0, 0.0)
     assert launches(mut r) == "0 $clip 2 1, 0 $other 2 18, 2 $b 2 2, 2 $a 2 1"
 }
+
+test "less motion keeps the launcher line steady while the clip plays" {
+    let r = stage()
+    r.drag(0, list_row(0.0), body(0.0, 0.0))
+    let id = r.m.launch.grid.cells[0].id
+    let track = track_id(r, 0)
+    r.m.prefs.calm = true
+    for progress in [0.0f64, 0.8] {
+        assert r.m.set_playing([track.to_f64(), id.to_f64(), progress, 0.0, 0.0, 0.0])
+        r.redraw()
+        assert r.m.launch.grid.cells[0].progress == 1.0 && r.m.launch.grid.tracks[0].progress == 1.0
+        assert r.m.playing(track).progress == progress
+    }
+}

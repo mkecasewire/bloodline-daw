@@ -183,7 +183,7 @@ priv fn add_note_sources(p: Project, mut made: Project) {
         let t: view Track = p.tracks[i]
         let effects = [d.clone() for d in t.effects if catalog.is_note_effect(d.kind)]
         let kept = [d.id for d in effects]
-        let lanes = [l.clone() for l in track_heard_lanes(t) if has(kept, l.target)]
+        let lanes = [l.clone() for l in track_lanes_until(t, live_end(p)) if has(kept, l.target)]
         made.tracks.push(Track { gain: 0.0, lanes, layer: t.layer, ..plain_track(id, TRACK, effects) })
         for c in p.clips { if c.track == id && c.tempo == NOTE_TEMPO { made.clips.push(c.clone()) } }
         if t.layer is .Some(l) { ids.push(l.of) }
@@ -195,6 +195,9 @@ priv fn heard_part(s: Session, part: Part) -> Vec<Clip> {
     let clips = part_clips(s.p, part)
     if part is .Track { id } {
         let from = note_sources(s.p, id)
+        if s.track(id) is .Some(t) && t.output is .Some(wire) && output_source(s.p, wire.id) is .Some(track) {
+            from.push(track)
+        }
         if !from.is_empty() { for c in s.p.clips { if has(from, c.track) && is_notes(s, c) { clips.push(c.clone()) } } }
     }
     clips

@@ -45,7 +45,19 @@ between copies, and speeding it up can make them overlap.
 ## Make a recording follow the tempo
 
 Select an audio clip and click **Follow tempo** at the bottom. The clip now keeps its length in
-bars when you change the tempo of the song, and its pitch stays the same.
+bars when you change the tempo of the song. To choose how it sounds, right-click one or more selected
+audio clips and open **Stretch**. In the launcher, open **Details…** on the cell.
+
+- **Full** suits mixes and chords. Older songs keep this setting.
+- **Drums** cuts and joins the sound between hits to keep the attacks sharp.
+- **Voice** moves the pitch of a single sung line while keeping the resonances of the singer's voice.
+- **Tape** makes the pitch follow the speed. Double the speed to hear it an octave higher.
+  Your separate **Pitch** setting takes effect again when you switch away from **Tape**.
+
+Bloodline suggests a setting for new recordings from the file name and the shape of the waveform.
+You can change it at any time. **Tempo and pitch…** and **Fit to the song** use that choice too.
+
+The fields under an audio clip work as follows.
 
 - **Clip tempo** is the tempo of the recording. Correct it if the clip drifts.
 - **Pitch** moves the clip up or down in semitones.
@@ -60,6 +72,23 @@ bars when you change the tempo of the song, and its pitch stays the same.
 To change a clip just once, right-click it. **Time › Tempo and pitch…** makes a new recording with
 the tempo, length or pitch you type. **Fit to the song** does this in one step if Bloodline
 knows the tempo of the recording. Neither follows later changes.
+
+## Move one hit
+
+Select a recording and double-click in the large waveform below the tracks. A mark appears
+at the nearest clear hit. If Bloodline finds none, it uses the place you clicked.
+Drag the mark to move the hit. Hold **Alt** to move it without snapping.
+Double-click a mark to remove it. **Undo** takes back one edit.
+
+A mark divides the recording into two clips. Dragging it changes the speed on both sides
+while keeping the outside ends in place. Each piece needs a steady tempo from 20 to 400 BPM
+and a speed from a quarter to four times the recorded speed. To copy the whole passage,
+select all its pieces. Contiguous pieces from the same recording in a Live set can work too.
+
+Search for **Edit beat marks** to show existing joins. Choose **50%** to move the clear hits
+in the selected piece halfway to the grid or **100%** to move them all the way.
+If two hits would land together, use a finer grid. Click **Done** to return to the usual waveform.
+These controls are for unlinked audio clips without takes.
 
 ## Change the tempo within a song
 

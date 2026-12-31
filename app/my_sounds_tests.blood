@@ -47,6 +47,7 @@ test "a changed synth is saved and used in another song, as one undo step" {
     // It stands first, above the built-in sounds.
     assert other.control("Night bass").1 < other.controls("Bass")[other.controls("Bass").len() - 1].1
     press_on(mut other, "Night bass", 0)
+    other.key(0, 13.0)
     assert synth(other).params == synth(r).params && other.m.sound_label(synth(other)) == "Night bass"
     other.key(CTRL, 122.0)
     assert other.m.song.save() == before
@@ -249,4 +250,88 @@ test "a sound keeps its motions, but not what follows a track of the song" {
     for (a, b) in [("\"depth\":0.5", "\"depth\":1.5"), ("\"param\":${catalog.SYNTH_CUTOFF}", "\"param\":99"), ("\"track\":0", "\"track\":1")] {
         assert json.contains(a) && !other.m.load_sounds(std.bytes.of_str(json.replace(a, b)))
     }
+}
+
+test "sound library finds a favourite among a thousand and groups or deletes just the ticked rows" {
+    let r = synth_rig()
+    save_as(mut r, "First", false)
+    let seed = r.m.own.book.sounds[0].clone()
+    r.m.own.book.sounds = [OwnSound { id: i + 1, name: "Sound $i", ..seed.clone() } for i in 0..1000u32]
+    let cmds: ui.Cmds<Msg> = ui.Cmds.new()
+    r.m.on_my_sound(.Star { id: 999 }, mut cmds)
+    r.m.on_my_sound(.Mark { id: 999 }, mut cmds)
+    r.m.on_my_sound(.Mark { id: 12 }, mut cmds)
+    r.m.on_my_sound(.GroupMarked, mut cmds)
+    r.m.own.name.set("Bells")
+    r.m.on_my_sound(.Keep, mut cmds)
+    r.m.on_my_sound(.Favourites, mut cmds)
+    r.m.own.search.set("bells sound")
+    let rows = sound_rows(r.m.own)
+    assert rows.len() == 1 && r.m.own.book.sounds[rows[0]].id == 999
+    assert r.m.chosen_book().sounds.len() == 2
+    r.m.on_my_sound(.Ask { what: .Delete }, mut cmds)
+    r.m.on_my_sound(.Sure, mut cmds)
+    assert r.m.own.book.sounds.len() == 998 && sound_rows(r.m.own).is_empty()
+}
+
+test "sound library drops between tracks and undoes the new track and sound together" {
+    let r = synth_rig()
+    save_as(mut r, "One", false)
+    assert r.m.song.add_track("Last").is_some()
+    r.redraw()
+    let before = r.m.song.save()
+    r.m.drop_own_sound(r.m.own.picked, r.m.timeline_x() + 10.0, r.m.lanes_y() + r.m.row_y(1) + 2.0)
+    assert r.m.song.project().tracks.len() == 3 && r.m.song.project().tracks[1].instrument.is_some()
+    let _ = r.m.song.undo()
+    assert r.m.song.save() == before
+}
+
+test "sound library reads earlier sounds and waits for a new track before following it" {
+    let r = synth_rig()
+    save_as(mut r, "Old", false)
+    let old = std.json.encode(r.m.own.book).replace("\"favourite\":false,", "").replace("\"folder\":\"\",", "").replace("\"tags\":\"\",", "")
+    assert r.m.load_sounds(std.bytes.of_str(old))
+    assert r.m.own.book.sounds[0].name == "Old" && !r.m.own.book.sounds[0].favourite
+    let track = r.m.song.project().tracks[0].id
+    let from = r.m.song.add_track("Drums") ?? 0
+    let cutoff = session.Control { track, target: synth(r).id, param: catalog.SYNTH_CUTOFF }
+    assert r.m.song.move_by(cutoff, .None, .None).is_some()
+    assert r.m.song.set_motion(session.Control { param: catalog.SYNTH_LEVEL, ..cutoff }, session.Motion { param: 0, shape: catalog.FOLLOW, beats: 1.0, depth: -0.5, track: from })
+    save_as(mut r, "Moving", false)
+    let other = synth_rig()
+    assert other.m.load_sounds(std.bytes.of_str(std.json.encode(r.m.own.book)))
+    let source = other.m.song.add_track("Voice") ?? 0
+    let s = other.m.own.book.sounds[0].clone()
+    let target = other.m.song.project().tracks[0].id
+    assert s.name == "Moving" && s.follows.len() == 1 && s.follows[0].motion.track == 0
+    assert other.m.place_sound(s, SoundGoal { id: s.id, track: target, device: 0, source }, [])
+    assert synth(other).motions[0].track == source && other.m.song.macros(target).len() == 1
+}
+
+test "sound library drops on the track under the pointer in a scrolled song" {
+    let r = synth_rig()
+    save_as(mut r, "One", false)
+    for i in 0..20 { assert r.m.song.add_track("Track $i").is_some() }
+    let last = r.m.song.project().tracks[15].id
+    r.redraw()
+    r.m.top = r.m.row_y(12)
+    let before = r.m.song.save()
+    r.m.drop_own_sound(r.m.own.picked, r.m.timeline_x() + 10.0, r.m.lanes_y() + r.m.row_y(15) + 20.0)
+    assert r.m.song.project().tracks.len() == 21 && r.m.song.track(last) is .Some(t) && t.instrument.is_some()
+    let _ = r.m.song.undo()
+    assert r.m.song.save() == before
+}
+
+test "sound library stays readable after saving a plugin whose settings move and follow a track" {
+    let r = synth_rig()
+    let track = r.m.song.project().tracks[0].id
+    let from = r.m.song.add_track("Drums") ?? 0
+    let device = r.m.song.set_plugin_instrument(track, "AB13", "Diva", "u-he") ?? 0
+    r.m.check_dock()
+    let at = session.Control { track, target: device, param: 0 }
+    assert r.m.song.set_motion(at, session.Motion { param: 0, shape: 0, beats: 1.0, depth: 0.5 })
+    assert r.m.song.set_motion(session.Control { param: 1, ..at }, session.Motion { param: 1, shape: catalog.FOLLOW, beats: 1.0, depth: 0.5, track: from })
+    r.m.save_sound("Moving plugin", false, 0)
+    let other = synth_rig()
+    assert r.m.own.book.sounds.len() == 1 && other.m.load_sounds(std.bytes.of_str(std.json.encode(r.m.own.book)))
 }

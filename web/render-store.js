@@ -23,7 +23,7 @@ function openDatabase() {
   return done(request)
 }
 
-/** `{ get, put, drop, getProgress, putProgress, getChunk, putChunk, dropChunks }` for cached sounds and stretch chunks. None of them fails: without storage nothing is kept. */
+/** `{ get, put, drop, getProgress, putProgress, getChunk, putChunk, dropChunks, size, clear }` for cached sounds and stretch chunks. None of them fails: without storage nothing is kept. */
 export function openRenders({ most = MAX_BYTES, now = Date.now } = {}) {
   let opened
   const database = () => (opened ??= openDatabase())
@@ -54,14 +54,14 @@ export function openRenders({ most = MAX_BYTES, now = Date.now } = {}) {
     }
   }
 
-  async function clearAll() {
-    await change(['sounds', 'index', 'chunks', 'progress'], (sounds, index, chunks, progress) => {
+  const empty = () =>
+    change(['sounds', 'index', 'chunks', 'progress'], (sounds, index, chunks, progress) => {
       sounds.clear()
       index.clear()
       chunks.clear()
       progress.clear()
-    }).catch(() => {})
-  }
+    })
+  const clearAll = () => empty().catch(() => {})
 
   return {
     async get(key) {
@@ -158,5 +158,19 @@ export function openRenders({ most = MAX_BYTES, now = Date.now } = {}) {
         console.warn('Stretch chunks could not be dropped', error)
       }
     },
+
+    /** How many bytes all of them take. */
+    async size() {
+      try {
+        const entries = await done((await database()).transaction('index').objectStore('index').getAll())
+        return entries.reduce((sum, { bytes }) => sum + bytes, 0)
+      } catch (error) {
+        console.warn('Processed audio could not be counted', error)
+        return 0
+      }
+    },
+
+    /** Deletes all of them. Fails if the browser refuses. */
+    clear: empty,
   }
 }

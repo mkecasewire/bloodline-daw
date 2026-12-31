@@ -129,7 +129,7 @@ test('one worker serves all searches of a clip, only the last answer counts, and
     memory,
     blood_alloc: (n) => (top += Math.ceil(n / 8) * 8 + 8) - Math.ceil(n / 8) * 8 - 8,
     blood_free() {},
-    app_clip_source: (h, clip, ptr, n) => words(ptr, n, [7, 0.5, 1, 0, 0, 1]),
+    app_clip_source: (h, clip, ptr, n) => words(ptr, n, [7, 0.5, 1, 0, 0, 1, 0.5, 0, 1.5, 2]),
     app_beats_hints: (h, ptr, n) => words(ptr, n, [0, 0]),
     app_beats_clicks: (h, ptr, n) => words(ptr, n, [0.2, 1]),
     app_beats: (h, clip, progress, ptr, n) => { told.push([clip, progress, ...new Float64Array(memory.buffer, ptr, n)]); return 1 },
@@ -144,12 +144,13 @@ test('one worker serves all searches of a clip, only the last answer counts, and
   const played = []
   const preview = { select: (id) => played.push(id), play: () => played.push('play'), stop: () => played.push('stop') }
   const beats = connectBeats({
-    ui: () => ({ exports: app, handle: 1n, wake() {} }), store: { sample: async () => ({ rate: 1000, channels: [new Float32Array(2000)] }) },
+    ui: () => ({ exports: app, handle: 1n, wake() {} }), store: { sample: async () => ({ rate: 1000, channels: [new Float32Array(2000).fill(0.1)] }) },
     jobs: { register() {} }, report: assert.fail, preview: () => preview, select: () => played.push('select'), start,
   })
   await beats.find(5)
   const [worker] = workers
   assert.equal(worker.sent[0].channels[0].length, 1000)
+  assert.ok(worker.sent[0].channels[0].every((v) => v === Math.fround(0.1)), 'the search hears the recording without the level line')
   worker.onmessage({ data: { words: [4, 0], turn: worker.sent[1].turn } })
   await beats.adapt(5)
   await beats.adapt(5)
@@ -161,6 +162,8 @@ test('one worker serves all searches of a clip, only the last answer counts, and
   await beats.hear(0.1)
   const id = beats.playing()
   assert.equal(beats.sample(id).channels[0].length, 900)
+  const heardAt = (k) => Math.max(...beats.sample(id).channels[0].slice(k, k + 50))
+  assert.ok(heardAt(850) > 3 * heardAt(0), 'clicks are heard with the level line')
   assert.ok(beats.onPreview(id, 0.3, true) && !beats.onPreview(3, 0.3, true) && !beats.onPreview(-3, 0, true))
   assert.deepEqual(heard, [0.4])
   beats.adapt(-1)

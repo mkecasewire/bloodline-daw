@@ -18,6 +18,12 @@ function validAudio({ channels, offset, dur, rate }) {
     Number.isFinite(dur) && dur >= 0.001 && offset + dur <= channels[0].length / rate
 }
 
+/** The same audio with an end that rounding has put a hair behind that of its recording back inside. */
+function inside(audio) {
+  const over = audio?.offset + audio?.dur - audio?.channels?.[0]?.length / audio?.rate
+  return over > 0 && over < 1e-6 ? { ...audio, dur: audio.dur - over - 1e-9 } : audio
+}
+
 /** Run one clip tool at a time. Only Apply creates a sample in the project. */
 export function createClipJobs({ read, importSample, replace, progress, report, notes }) {
   const tools = new Map([['invert', new URL(import.meta.url)]])
@@ -35,7 +41,7 @@ export function createClipJobs({ read, importSample, replace, progress, report, 
   async function run(job, settings) {
     const url = tools.get(job.tool)
     if (!url) throw Error('Unknown clip tool')
-    const source = await read(job.clip)
+    const source = inside(await read(job.clip))
     if (job !== current) return
     if (!source || !validAudio(source)) throw Error('The clip audio is missing')
     job.before = { ...source, settings }
@@ -56,8 +62,9 @@ export function createClipJobs({ read, importSample, replace, progress, report, 
         if (data.progress >= 0 && data.progress < 1) progress(data.progress)
         return
       }
-      if (!data || !validAudio({ ...data, rate })) return fail('The clip tool returned invalid audio')
-      job.after = { ...job.before, channels: data.channels, offset: data.offset, dur: data.dur }
+      const made = data && inside({ channels: data.channels, offset: data.offset, dur: data.dur, rate })
+      if (!made || !validAudio(made)) return fail('The clip tool returned invalid audio')
+      job.after = { ...job.before, ...made }
       worker.terminate()
       job.worker = null
       if (data.notes) notes(job.clip, data.notes)
@@ -117,10 +124,40 @@ export function createClipJobs({ read, importSample, replace, progress, report, 
   }
 }
 
-// Preview only the part used by the clip, with its level and fades. Neither
+/**
+ * Multiplies `channels`, which begin at second `from` of a recording, with a level line: `[second, level, ...]`. It goes straight
+ * from point to point and holds before the first and after the last.
+ */
+export function shapeLevel(channels, rate, from, line) {
+  if (!line.length) return
+  const last = line.length - 2
+  for (const data of channels) {
+    let k = 0
+    for (let i = 0; i < data.length; i++) {
+      const at = from + i / rate
+      while (k <= last && line[k] <= at) k += 2
+      if (k === 0) data[i] *= line[1]
+      else if (k > last) data[i] *= line[last + 1]
+      else data[i] *= line[k - 1] + (line[k + 1] - line[k - 1]) * (at - line[k - 2]) / (line[k] - line[k - 2])
+    }
+  }
+}
+
+// The line of a clip on the result of a tool, as the app moves it there: with the sound, and turned around by Reverse.
+export function lineAfter({ line, offset, dur }, after) {
+  const points = []
+  const turned = after.settings?.edit === 'Reverse'
+  for (let i = 0; i < line.length; i += 2) {
+    const part = (line[i] - offset) / dur
+    points.push([after.offset + (turned ? 1 - part : part) * after.dur, line[i + 1]])
+  }
+  return (turned ? points.reverse() : points).flat()
+}
+
+// Preview only the part used by the clip, with its level, level line and fades. Neither
 // the source recording nor the audio retained for Apply may be modified.
 // `settings.hear` is the part of the clip to listen to, in seconds.
-function audible({ rate, channels, offset, dur, gain, fadeIn, fadeOut, settings }) {
+function audible({ rate, channels, offset, dur, gain, fadeIn, fadeOut, line, settings }) {
   const start = Math.round(offset * rate)
   const length = Math.min(channels[0].length - start, Math.round(dur * rate))
   const rise = Math.min(length, Math.round(fadeIn * rate))
@@ -131,6 +168,7 @@ function audible({ rate, channels, offset, dur, gain, fadeIn, fadeOut, settings 
       const envelope = i < rise ? i / rise : i > length - fall ? (length - i) / fall : 1
       part[i] *= gain * envelope
     }
+    shapeLevel([part], rate, start / rate, line)
     return settings?.hear ? part.slice(Math.round(settings.hear[0] * rate), Math.round(settings.hear[1] * rate)) : part
   }) }
 }
@@ -153,9 +191,9 @@ export function connectClipJobs({ ui, store, importSample, enqueue, report }) {
   const jobs = createClipJobs({
     report,
     async read(clip) {
-      const [sample, offset, dur, fadeIn, fadeOut, gain] = source(clip)
+      const [sample, offset, dur, fadeIn, fadeOut, gain, ...line] = source(clip)
       const audio = sample && await store.sample(sample)
-      return audio && { ...audio, sample, offset, dur, fadeIn, fadeOut, gain }
+      return audio && { ...audio, sample, offset, dur, fadeIn, fadeOut, gain, line }
     },
     async importSample(tool, sample) {
       const id = await importSample(tool === 'invert' ? 'Turn upside down' : tool, sample)
@@ -183,6 +221,8 @@ export function connectClipJobs({ ui, store, importSample, enqueue, report }) {
     },
   })
 
+  const after = () => ({ ...jobs.after, line: lineAfter(jobs.before, jobs.after) })
+
   return {
     register: jobs.register,
     get clip() { return jobs.clip },
@@ -190,8 +230,8 @@ export function connectClipJobs({ ui, store, importSample, enqueue, report }) {
     audioStore: {
       sample(id) {
         if (id === -1) return audible(jobs.before)
-        if (id === -2) return audible(jobs.after)
-        if (id === -3) return removed(audible(jobs.before), audible(jobs.after))
+        if (id === -2) return audible(after())
+        if (id === -3) return removed(audible(jobs.before), audible(after()))
         return store.sample(id)
       },
     },

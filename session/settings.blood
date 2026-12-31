@@ -4,6 +4,8 @@
 namespace session
 
 priv const LONG_TEXT: u64 = 1024
+// From this length on, `save_apart` leaves the key. Songs with only shorter ones are saved in one piece.
+priv const APART_TEXT: u64 = 16384
 // The oldest undo steps are dropped while they and the project have more bytes of settings.
 priv const MAX_HISTORY_TEXT: u64 = 67108864
 
@@ -42,13 +44,25 @@ priv struct Text {
 priv fn text_key(mut s: Session, move text: str) -> str {
     if text.len() < LONG_TEXT { return text }
     // The same in every session, because `key_mark` and the stamps of the host stand for the settings.
-    let key = "#${std.hash.xxh64(std.bytes.of_str(text), 0)}"
+    let key = "#${text.len()}-${std.hash.xxh64(std.bytes.of_str(text), 0)}"
     while s.texts.find_index({ x => x.key == key }) is .Some(i) {
         if s.texts[i].text == text { return key }
         key.push("+")
     }
     s.texts.push(Text { key: key.clone(), text: move text })
     key
+}
+
+// A key as it was before it had the length, which the marks of frozen tracks in saved songs were made with. Another text stays.
+priv fn key_without_length(state: str) -> str {
+    if !state.starts_with("#") { return state.clone() }
+    let at = state.find("-") ?? 0
+    "#${state[at + 1..]}"
+}
+
+priv fn mark_plugin(mut d: Device) {
+    let .Some(x) = d.plugin else { return }
+    d.plugin = .Some(Plugin { state: key_without_length(x.state), replacement_state: key_without_length(x.replacement_state), ..x.clone() })
 }
 
 // Takes the long settings out of the project.
@@ -121,23 +135,27 @@ priv fn store_text(mut s: Session, mut plugin: Option<Plugin>) {
 }
 
 // The project as it is saved: with the texts in their places, and without the settings that wait behind devices.
-priv fn with_texts(s: Session, p: Project) -> Project {
+priv fn with_texts(s: Session, p: Project) -> Project { filled(s.texts, p) }
+
+priv fn filled(texts: Vec<Text>, p: Project) -> Project {
     let whole = p.clone()
     whole.others.clear()
     used_books(mut whole)
-    if s.texts.is_empty() { return whole }
+    if texts.is_empty() { return whole }
     for t in mut whole.tracks {
-        for d in mut t.effects { fill_texts(s.texts, mut d) }
+        for d in mut t.effects { fill_texts(texts, mut d) }
         if t.instrument.clone() is .Some(d) {
             let own = d.clone()
-            fill_texts(s.texts, mut own)
+            fill_texts(texts, mut own)
             t.instrument = .Some(move own)
         }
     }
-    for d in mut whole.main_effects { fill_texts(s.texts, mut d) }
-    for d in mut whole.mix_devices { fill_texts(s.texts, mut d) }
+    for d in mut whole.main_effects { fill_texts(texts, mut d) }
+    for d in mut whole.mix_devices { fill_texts(texts, mut d) }
     whole
 }
+
+priv fn short_texts(s: Session) -> Vec<Text> { [Text { key: x.key.clone(), text: x.text.clone() } for x in s.texts if x.text.len() < APART_TEXT] }
 
 priv fn mark_texts(texts: Vec<Text>, p: Project, mut used: Vec<bool>) {
     let plugins = [d.plugin.clone() for d in all_devices(p)]

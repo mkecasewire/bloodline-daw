@@ -18,11 +18,13 @@ function browser(stores = {}) {
     room: 0,
     open: (wanted) => openStore((message) => env.messages.push(message), () => env.now, wanted),
     audioCount: () => stores.samples.size,
+    stored: () => stores,
     songCount: () => stores.project.get('songs')?.songs.length ?? 0,
     backup: () => stores.project.get('before-songs'),
+    stored: () => stores,
   }
   // A database without this has the version before there were several songs.
-  let updated = false
+  let updated = !!stores.project?.has('songs')
   const db = {
     createObjectStore() {},
     transaction(names, mode) {
@@ -709,6 +711,164 @@ test('a page that closes before its last change is stored loses nothing, and nev
   delete globalThis.localStorage
 })
 
+// A song with a plugin for each of `settings`, as `app_save` and `app_save_apart` write it, and what `app_setting` reads.
+function plugins(name, settings, samples = []) {
+  const write = (version, state) => new TextEncoder().encode(JSON.stringify({ version, samples, project: {
+    name, bpm: 120, clips: [{ start: 6, dur: 2 }], tracks: settings.map((text) => ({ effects: [{ plugin: { name: '"state":"#1-1"', state: state(text) } }] })),
+  } }))
+  const key = (text) => `#${text.length}-${text.slice(0, 1)}`
+  const asked = []
+  const read = (wanted) => {
+    asked.push(wanted)
+    return new TextEncoder().encode(settings.find((text) => key(text) === wanted))
+  }
+  return { whole: write(66, (text) => text), apart: write(1000066, key), read, asked }
+}
+// The difference between two long lists of bytes would take minutes to print.
+const same = (a, b, message) => assert.ok(Buffer.compare(Buffer.from(a), Buffer.from(b)) === 0, message)
+const long = (letter) => letter.repeat(20000)
+const settingsIn = (env) => [...env.stored().samples.keys()].filter((key) => String(key).startsWith('setting:')).length
+
+test('long settings are written once, and every song, version and copy has its own back', async () => {
+  const env = browser()
+  let s = await env.open()
+  assert.deepEqual([await s.project(), await s.project()], [undefined, undefined])
+  const one = plugins('one', [long('A'), long('B'), long('A')])
+  assert.equal(await s.saveProject(one.apart, one.read), true)
+  assert.deepEqual([one.asked.length, settingsIn(env)], [2, 2])
+  same(await s.project(), one.whole)
+  const [row] = await s.songs()
+  assert.ok(Math.abs(row.bytes - one.whole.length) < 10)
+  const first = await s.keepVersion('one')
+
+  // Only what is new, beside the small rest.
+  const two = plugins('two', [long('A'), long('C')])
+  assert.equal(await s.saveProject(two.apart, two.read), true)
+  assert.deepEqual(two.asked, ['#20000-C'])
+  assert.ok(env.stored().project.get('current').length < 1000)
+  assert.equal(settingsIn(env), 3)
+  same(await s.readVersion(first), one.whole)
+  // A backup reads the versions of any song.
+  same((await s.versionsOf(1)).find(({ name }) => name === 'one').json, one.whole)
+  await s.copySong(1)
+
+  s = await env.open()
+  same(await s.project(), two.whole)
+  assert.equal(await s.restoreVersion(first), true)
+  same(await s.project(), one.whole)
+  for (const { id } of await s.versions()) if (id !== first) same(await s.readVersion(id), two.whole)
+
+  // The copy keeps what the first song lets go of: its own two, and one more of the version that came along.
+  await s.openSong(2)
+  assert.equal(await s.deleteSong(1), true)
+  assert.equal(settingsIn(env), 3)
+  same((await s.versionsOf(2)).find(({ name }) => name === 'one').json, one.whole)
+  const copy = plugins('one copy', [long('A'), long('C')])
+  copy.whole = plugins('two copy', [long('A'), long('C')]).whole
+  same(await s.project(), copy.whole)
+  same(await s.readSong(2), copy.whole)
+  same((await s.wholeSong(2)).json, copy.whole)
+  // A whole song needs nothing beside it.
+  await s.saveProject(copy.whole)
+  for (const { id } of await s.versions()) await s.deleteVersion(id)
+  assert.equal(settingsIn(env), 0)
+  same(await s.project(), copy.whole)
+  assert.deepEqual(env.messages, [])
+})
+
+test('a variant has its long settings when it is opened and in a backup', async () => {
+  const s = await browser().open()
+  const [one, two] = [plugins('one', [long('A')]), plugins('two', [long('B')])]
+  await s.saveProject(one.apart, one.read)
+  await s.tryVariant('Second')
+  await s.saveProject(two.apart, two.read)
+  const [original] = (await s.variants()).others
+  same((await s.wholeSong(1, original.id)).json, one.whole)
+  same((await s.wholeSong(1, original.id, 'other')).json, plugins('other', [long('A')]).whole)
+  assert.equal(await s.switchVariant(original.id), true)
+  same(await s.project(), one.whole)
+  same((await s.wholeSong(1, (await s.variants()).others[0].id)).json, two.whole)
+})
+
+test('a page that ends while settings change leaves the song before or after, whole', async () => {
+  const [one, two] = [plugins('one', [long('A'), long('B')]), plugins('two', [long('B'), long('C')])]
+  for (let step = 1; step < 100; step++) {
+    const env = browser()
+    const s = await env.open()
+    await s.saveProject(one.apart, one.read)
+    env.crash = step
+    const saved = await s.saveProject(two.apart, two.read)
+    env.crash = Infinity
+    const found = await (await env.open()).project()
+    same(found, saved ? two.whole : one.whole, `step ${step}`)
+    if (saved) return assert.ok(step > 5)
+  }
+  assert.fail('The save never completed')
+})
+
+test('no room for new settings leaves the song and its settings as they were, and the next save has them', async () => {
+  const env = browser()
+  let s = await env.open()
+  const [one, two] = [plugins('one', [long('A')]), plugins('two', [long('B')])]
+  await s.saveProject(one.apart, one.read)
+  env.quota = 1
+  assert.equal(await s.saveProject(two.apart, two.read), false)
+  assert.match(env.messages[0], /could not be saved: the browser has no storage space left/)
+  same(await s.project(), one.whole)
+  assert.equal(await s.saveProject(two.apart, two.read), true)
+  same(await (await env.open()).project(), two.whole)
+  assert.equal(settingsIn(env), 1)
+  // Without its settings, a song is not taken.
+  s = await env.open()
+  assert.equal(await s.saveProject(one.apart, () => new Uint8Array(0)), false)
+  same(await s.project(), two.whole)
+})
+
+test('what a closing page leaves has its settings, however many of its saves still happen', async () => {
+  const [one, two, back] = [plugins('one', [long('A')]), plugins('two', [long('B')]), plugins('back', [long('A')])]
+  for (let step = 1; step < 100; step++) {
+    const kept = new Map()
+    globalThis.localStorage = { getItem: (key) => kept.get(key) ?? null, setItem: (key, text) => kept.set(key, text), removeItem: (key) => kept.delete(key) }
+    const env = browser()
+    let s = await env.open()
+    await s.saveProject(one.apart, one.read)
+    // Stored settings need no second place.
+    s.leave(back.apart, back.read)
+    assert.deepEqual([[...kept.keys()], back.asked.length], [['bloodline.left-apart'], 0])
+    // This save lets go of the settings that the song has again after the next one.
+    env.crash = step
+    const saves = [s.saveProject(two.apart, two.read), s.saveProject(back.apart, back.read)]
+    s.leave(back.apart, back.read)
+    assert.deepEqual([...kept.keys()], ['bloodline.left'])
+    // The page is gone, so nothing in it can take this back.
+    const left = new Map(kept)
+    const [, done] = await Promise.all(saves)
+    for (const [key, text] of left) kept.set(key, text)
+    env.crash = Infinity
+    s = await env.open()
+    same(await s.project(), back.whole, `step ${step}`)
+    assert.equal(kept.size, 0)
+    delete globalThis.localStorage
+    back.asked.length = 0
+    if (done) return
+  }
+  assert.fail('The saves never completed')
+})
+
+test('a second tab opens the song as it was, although the first lets go of its settings', async () => {
+  const env = browser()
+  const s = await env.open()
+  const [one, two] = [plugins('one', [long('A')]), plugins('two', [long('B')])]
+  await s.saveProject(one.apart, one.read)
+  env.owner = false
+  const other = await env.open()
+  await s.saveProject(two.apart, two.read)
+  same(await other.project(), one.whole)
+  same(await other.project(), one.whole)
+  assert.equal(await other.saveProject(one.apart, one.read), false)
+  same(await s.project(), two.whole)
+})
+
 function pageStorage() {
   const kept = new Map()
   globalThis.localStorage = { getItem: (key) => kept.get(key) ?? null, setItem: (key, text) => kept.set(key, text), removeItem: (key) => kept.delete(key) }
@@ -922,6 +1082,354 @@ test('a second tab that opens a project file leaves the song of the first alone'
   assert.equal(await other.openProject(song('file'), new Map(), undefined, () => song('of the second tab')), true)
   await other.openSong(1)
   assert.deepEqual(await other.project(), song('mine'))
+})
+
+test('portable plugin audio is scoped to its song, copied and removed with it', async () => {
+  const s = await browser().open()
+  await s.saveProject(song('first'))
+  const first = s.song()
+  const records = [{ key: 'abc', data: Uint8Array.of(1, 2) }]
+  assert.ok(await s.openProject(song('second'), new Map(), undefined, undefined, records))
+  const second = s.song()
+  assert.deepEqual(await s.pluginSounds(), records)
+  assert.equal(await s.pluginSounds(first), undefined)
+  await s.keepPluginSounds(second, (old) => [...old, { key: 'def' }])
+  await s.copySong(second)
+  const other = (await s.songs()).find(({ id }) => id !== first && id !== second)
+  assert.equal((await s.pluginSounds(other.id)).length, 2)
+  await s.deleteSong(other.id)
+  assert.equal(await s.pluginSounds(other.id), undefined)
+})
+
+// The panel "Space".
+
+/** Locks as browsers have them, between the pages of one test. `closeAll` is what the end of a page does. */
+function realLocks() {
+  const held = []
+  const waiting = []
+  const free = ({ name, mode }) => !held.some((x) => x.name === name && (x.mode !== 'shared' || mode !== 'shared'))
+  const next = () => { for (const x of [...waiting]) if (free(x)) { waiting.splice(waiting.indexOf(x), 1); x.start() } }
+  const manager = (page) => ({
+    request(name, options, work) {
+      const { mode = 'exclusive', ifAvailable, signal } = options
+      return new Promise((resolve, reject) => {
+        const x = { name, mode, page, start() {
+          held.push(x)
+          const end = () => { if (held.includes(x)) held.splice(held.indexOf(x), 1); next() }
+          Promise.resolve(work({ name, mode })).finally(end).then(resolve, reject)
+        } }
+        if (free(x)) return x.start()
+        if (ifAvailable) return Promise.resolve(work(null)).then(resolve, reject)
+        waiting.push(x)
+        signal?.addEventListener('abort', () => { if (waiting.includes(x)) { waiting.splice(waiting.indexOf(x), 1); reject(signal.reason) } })
+      })
+    },
+  })
+  return {
+    /** What the next `openStore` sees. */
+    page(name) { Object.defineProperty(globalThis, 'navigator', { value: { locks: manager(name) }, configurable: true }) },
+    close(name) {
+      for (const x of [...held]) if (x.page === name) held.splice(held.indexOf(x), 1)
+      next()
+    },
+  }
+}
+
+const RATE = 48000
+const tone = (n, frames = 1000, channels = 1) => ({ rate: RATE, channels: Array.from({ length: channels }, () => new Float32Array(frames).fill(n)) })
+/** A song that plays the recordings `used`, with `frozen` tracks, `loose` files and `[id, recording]` in `stretched`. */
+function full(name, { used = [], frozen = [], loose = [], stretched = [] } = {}) {
+  const project = {
+    name, bpm: 120,
+    tracks: [{ id: 1 }, ...frozen.map((sample, i) => ({ id: 2 + i, frozen: { sample } }))],
+    clips: used.map((sample) => ({ sample, start: 6, dur: 2 })),
+  }
+  const samples = [...used, ...frozen, ...loose].map((id) => ({ id, frames: 1000, channels: 1 }))
+  return new TextEncoder().encode(JSON.stringify({ version: 1, renders: stretched.map(([id, sample]) => ({ id, sample, frames: 1000 })), project, samples }))
+}
+async function put(s, name, parts) {
+  const ids = [...(parts.used ?? []), ...(parts.frozen ?? []), ...(parts.loose ?? []), ...(parts.stretched ?? []).map(([id]) => id)]
+  for (const id of ids) if (!s.has(id)) await s.putSample(id, tone(id / 100))
+  assert.equal(await s.saveProject(full(name, parts)), true)
+}
+/** The bytes in the database, counted without the code under test. */
+function really({ samples, project, versions }) {
+  let sum = 0
+  const walk = (x) => {
+    if (ArrayBuffer.isView(x)) sum += x.byteLength
+    else if (x && typeof x === 'object') for (const y of Object.values(x)) walk(y)
+  }
+  for (const x of samples.values()) walk(x)
+  for (const x of versions.values()) walk(x)
+  for (const [key, x] of project) if (/^current/.test(key)) walk(x)
+  return sum
+}
+const counted = ({ songs, shared, other }) =>
+  songs.reduce((sum, x) => sum + x.project + x.recordings + x.frozen + x.unused + x.stretched + x.versions, shared + other)
+
+test('the space of all songs adds up to what is stored, by kind and with shared recordings once', async () => {
+  const env = browser()
+  const s = await env.open()
+  // In pieces, and in stereo.
+  await s.putSample(1, tone(0.1, (1 << 19) + 77, 2))
+  await put(s, 'first', { used: [1, 2], frozen: [3], loose: [4, 5], stretched: [[6, 2]] })
+  await s.keepVersion('mine')
+  await put(s, 'first', { used: [1], frozen: [3], loose: [4] })
+  await s.keepVersion()
+  await s.copySong(1)
+  await s.newSong()
+  await put(s, 'second', { used: [1], stretched: [[7, 1]] })
+  await s.rescue.begin({ at: 0, track: 1 })
+  await s.rescue.piece(0, [Float32Array.of(1, 2, 3)])
+  const found = await s.space()
+  assert.equal(counted(found), really(env.stored()))
+  const [first, copy, second] = found.songs
+  const long = 2 * 4 * ((1 << 19) + 77)
+  assert.equal(found.shared, long + 5 * 4000, 'all six, since the copy has the version too')
+  assert.deepEqual([first.shared, copy.shared, second.shared], [found.shared, found.shared, 0])
+  assert.deepEqual([first.recordings, first.frozen, first.unused, first.stretched, first.unnamed], [0, 0, 0, 0, 1])
+  assert.deepEqual([second.recordings, second.stretched], [4000, 4000])
+  assert.equal(found.other, 12)
+  assert.equal(found.open, second.id)
+  // And from scratch, as the next page counts it.
+  assert.equal(counted(await (await env.open()).space()), really(env.stored()))
+})
+
+test('deleting earlier versions keeps named ones, shared recordings and all that undo can bring back', async () => {
+  const env = browser()
+  const s = await env.open()
+  // 1 is only in a version without a name, 2 also in a copy, 3 also in a named version and 4 is what undo needs.
+  await put(s, 'one', { used: [2] })
+  // A copy takes the versions along, so it is made before there are any.
+  await s.copySong(1)
+  await s.keepVersion()
+  await put(s, 'one', { used: [1] })
+  await s.keepVersion()
+  await put(s, 'one', { used: [3] })
+  const mine = await s.keepVersion('mine')
+  await put(s, 'one', { used: [5], loose: [4] })
+  await s.keepVersion()
+  // Not in a saved song yet.
+  await s.putSample(6, tone(0.06))
+  await s.makeRoom(1, 'versions')
+  assert.deepEqual((await s.versions()).map(({ name }) => name), ['mine'])
+  const [, copy] = (await s.songs()).map(({ id }) => id).sort()
+  assert.deepEqual((await s.wholeSong(copy)).samples.get(2), tone(0.02))
+  assert.deepEqual(await s.sample(3, mine), tone(0.03))
+  for (const id of [4, 5, 6]) assert.deepEqual(await s.sample(id), tone(id / 100))
+  assert.equal(env.audioCount(), 5)
+  assert.equal(await s.saveProject(full('one', { used: [4, 5, 6] })), true)
+  assert.equal(await s.restoreVersion(mine), true)
+  assert.deepEqual(await s.sample(3), tone(0.03))
+  // The copy loses nothing by the end of the first song.
+  await s.openSong(copy)
+  await s.deleteSong(1)
+  assert.deepEqual(await s.sample(2), tone(0.02))
+})
+
+test('making room leaves the variants of a song alone, with their recordings and stretched sound', async () => {
+  const env = browser()
+  const s = await env.open()
+  await put(s, 'one', { used: [1], stretched: [[2, 1]] })
+  await s.tryVariant('Fast')
+  await put(s, 'one', { used: [3] })
+  await s.keepVersion()
+  const look = async () => {
+    const { active, others } = await s.variants()
+    assert.deepEqual([active, others.map(({ name }) => name)], ['Fast', ['Original']])
+    for (const id of [1, 2]) assert.deepEqual(await s.sample(id, others[0].id), tone(id / 100))
+    return others[0].id
+  }
+  for (const what of ['versions', 'stretched']) await s.makeRoom(1, what)
+  const original = await look()
+  assert.equal((await s.space()).songs[0].unnamed, 0)
+  // The same from another song.
+  await s.newSong()
+  await put(s, 'two', { used: [1] })
+  for (const what of ['versions', 'stretched']) await s.makeRoom(1, what)
+  await s.openSong(1)
+  assert.equal(await look(), original)
+  assert.equal(await s.switchVariant(original), true)
+  assert.deepEqual([await s.sample(1), await s.sample(2)], [tone(0.01), tone(0.02)])
+})
+
+test('stretched sound goes only if its recording is there, and never from under the song that plays', async () => {
+  const env = browser()
+  const s = await env.open()
+  await put(s, 'one', { used: [1], stretched: [[2, 1]] })
+  await s.keepVersion()
+  await put(s, 'one', { used: [1], stretched: [[3, 1]] })
+  await s.keepVersion('mine')
+  await s.makeRoom(1, 'stretched')
+  assert.equal(await s.sample(2, (await s.versions())[1].id), undefined)
+  assert.deepEqual(await s.sample(3), tone(0.03), 'the open song keeps it')
+  assert.deepEqual(await s.sample(3, (await s.versions())[0].id), tone(0.03))
+  assert.equal((await s.versions()).length, 2)
+  assert.deepEqual(await s.sample(1, (await s.versions())[1].id), tone(0.01))
+  // Of a song that is not open, all of it goes. A copy still has its own.
+  await s.copySong(1)
+  await s.newSong()
+  await put(s, 'other', { used: [1] })
+  await s.makeRoom(1, 'stretched')
+  const copy = (await s.songs()).find(({ name }) => name === 'one copy').id
+  await s.openSong(copy)
+  assert.deepEqual(await s.sample(3), tone(0.03))
+  await s.openSong(1)
+  assert.equal(s.has(3), false)
+  assert.deepEqual(await s.sample(1), tone(0.01))
+  // Without its recording it could not be made again.
+  await s.openSong(copy)
+  for (const key of env.stored().samples.keys()) if (String(key).endsWith(':1')) env.stored().samples.delete(key)
+  await s.openSong(1)
+  const count = env.audioCount()
+  await (await env.open(1)).makeRoom(copy, 'stretched')
+  assert.equal(env.audioCount(), count)
+})
+
+test('a full disk, and a page that closes at any moment, leave everything or make the room', async () => {
+  const build = async (env) => {
+    const s = await env.open()
+    await put(s, 'one', { used: [1], stretched: [[2, 1]] })
+    await s.keepVersion()
+    await put(s, 'one', { used: [3] })
+    await s.newSong()
+    await put(s, 'two', { used: [4], stretched: [[5, 4]] })
+    await s.keepVersion()
+    await put(s, 'two', { used: [6] })
+    return s
+  }
+  for (const [song, what] of [[1, 'versions'], [2, 'versions'], [1, 'stretched'], [2, 'stretched']]) {
+    const env = browser()
+    const s = await build(env)
+    const before = structuredClone(env.stored())
+    env.quota = 100
+    await assert.rejects(s.makeRoom(song, what), { name: 'QuotaExceededError' })
+    assert.deepEqual(env.stored(), before)
+    env.quota = 0
+    await s.makeRoom(song, what)
+    assert.ok(env.audioCount() < before.samples.size)
+    const after = env.stored().samples.size
+    let done = false
+    for (let step = 1; !done; step++) {
+      const again = browser(structuredClone(before))
+      const page = await again.open(2)
+      const start = structuredClone(again.stored())
+      again.crash = step
+      done = await page.makeRoom(song, what).then(() => true, () => false)
+      again.crash = Infinity
+      if (done) assert.equal(again.audioCount(), after)
+      else assert.deepEqual(again.stored(), start)
+      const next = await again.open(2)
+      assert.deepEqual(await next.sample(6), tone(0.06))
+      await next.openSong(1)
+      assert.deepEqual(await next.sample(3), tone(0.03))
+    }
+  }
+})
+
+test('nothing is deleted from a song that another window has open, to write or only to read', async (t) => {
+  const env = browser()
+  const locks = realLocks()
+  locks.page('a')
+  const a = await env.open()
+  await put(a, 'one', { used: [1], stretched: [[2, 1]] })
+  await a.keepVersion()
+  await put(a, 'one', { used: [3] })
+  await a.newSong()
+  await put(a, 'two', { used: [4] })
+  const two = a.song()
+  // The second window has the first song to itself.
+  locks.page('b')
+  const b = await env.open(1)
+  assert.equal(b.writable(), true)
+  const inUse = /open in another tab/
+  // The time limit of a lock does not keep Node running.
+  const alive = setInterval(() => {}, 1000)
+  t.after(() => clearInterval(alive))
+  locks.page('a')
+  for (const what of ['versions', 'stretched']) await assert.rejects(a.makeRoom(1, what), inUse)
+  assert.deepEqual(await b.sample(1, (await b.versions()).at(-1).id), tone(0.01))
+  // A third one can only read it. It counts as well, also once the writer has closed.
+  locks.page('c')
+  const c = await env.open(1)
+  assert.equal(c.writable(), false)
+  locks.page('b')
+  await assert.rejects(b.makeRoom(1, 'versions'), inUse)
+  await assert.rejects(b.alone(() => assert.fail('not alone')), inUse)
+  await assert.rejects(c.makeRoom(1, 'versions'), inUse)
+  await assert.rejects(c.alone(() => assert.fail('cannot write')), inUse)
+  locks.close('b')
+  locks.page('a')
+  await assert.rejects(a.makeRoom(1, 'versions'), inUse)
+  assert.equal(await a.deleteSong(1), false)
+  assert.deepEqual(await c.sample(1, (await c.versions()).at(-1).id), tone(0.01))
+  assert.deepEqual(await c.sample(3), tone(0.03))
+  // Its own song is free all the time, and the other one in the end.
+  assert.equal(await a.alone(() => 'alone'), 'alone')
+  await a.makeRoom(two, 'versions')
+  locks.close('c')
+  await a.makeRoom(1, 'versions')
+  assert.equal(env.audioCount(), 2)
+})
+
+test('a song that was cut off, or a browser without locks, is left alone', async () => {
+  const env = browser()
+  globalThis.localStorage = { values: new Map(), getItem(key) { return this.values.get(key) ?? null }, setItem(key, x) { this.values.set(key, x) }, removeItem(key) { this.values.delete(key) } }
+  try {
+    const s = await env.open()
+    await put(s, 'one', { used: [1] })
+    await s.keepVersion()
+    await put(s, 'one', { used: [2] })
+    s.leave(full('one', { used: [2], loose: [1] }))
+    await s.newSong()
+    await put(s, 'two', { used: [3] })
+    await assert.rejects(s.makeRoom(1, 'versions'), /not closed properly/)
+    assert.equal(env.audioCount(), 3)
+    localStorage.values.clear()
+    Object.defineProperty(globalThis, 'navigator', { value: {}, configurable: true })
+    await assert.rejects(s.makeRoom(1, 'versions'), /nothing was deleted/)
+    assert.equal(env.audioCount(), 3)
+  } finally {
+    delete globalThis.localStorage
+  }
+})
+
+test('random work in several songs never loses a recording that a song or a kept version has', async () => {
+  let seed = 469
+  const roll = (n) => (seed = (seed * 48271) % 2147483647) % n
+  const env = browser()
+  const s = await env.open()
+  let next = 1
+  for (let step = 0; step < 150; step++) {
+    const songs = await s.songs()
+    const any = songs[roll(songs.length || 1)]?.id
+    const what = roll(9)
+    if (what < 3) {
+      const last = await s.project()
+      const old = last ? [...JSON.parse(new TextDecoder().decode(last)).samples.map(({ id }) => id)].filter(() => roll(3)) : []
+      next = Math.max(next, 1)
+      const [recording, stretched] = [next++, next++]
+      await put(s, 'x', { used: [...old, recording], stretched: [[stretched, recording]] })
+    } else if (what === 3) await s.keepVersion(roll(2) ? 'kept' : '')
+    else if (what === 4 && any && songs.length < 6) await s.copySong(any)
+    else if (what === 5 && any) await s.openSong(any)
+    else if (what === 6 && songs.length < 6) await s.newSong()
+    else if (any) await s.makeRoom(any, what === 7 ? 'versions' : 'stretched')
+    if (step % 10) continue
+    assert.equal(counted(await s.space()), really(env.stored()))
+    const { project, samples, versions } = env.stored()
+    for (const { id } of await s.songs()) {
+      const bytes = project.get(id === 1 ? 'current' : `current:${id}`)
+      if (!bytes) continue // an empty song that was never saved
+      const json = JSON.parse(new TextDecoder().decode(bytes))
+      const history = project.get(id === 1 ? 'history' : `history:${id}`)
+      for (const x of json.samples) assert.ok(samples.has(history.links.get(x.id)))
+      for (const v of history.versions) {
+        const saved = JSON.parse(new TextDecoder().decode(versions.get(id === 1 ? v.id : `${id}:${v.id}`)))
+        for (const x of saved.samples) assert.ok(samples.has(v.links.get(x.id)))
+      }
+    }
+  }
 })
 
 test('variants survive a reload and keep their own changes and recordings through a backup', async () => {

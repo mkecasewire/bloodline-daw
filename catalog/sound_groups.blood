@@ -1,0 +1,59 @@
+/// The group of every factory sound, for the browser of sounds.
+namespace catalog
+
+/// The groups in the order of the browser. The last is for sounds that nobody has put into a group.
+pub const SOUND_GROUPS: [str; 14] = ["Bass", "Lead", "Keys", "Pluck", "Pad", "Strings", "Winds", "Brass", "Bells", "Voice", "Moving", "Effect", "Drums", "More"]
+
+// One group for each place in the list of `preset`.
+priv const IN_CHOIR: [str; 20] = [
+    "Voice", "Voice", "Voice", "Voice", "Voice", "Voice", "Voice", "Effect", "Pad", "Voice",
+    "Voice", "Pluck", "Moving", "Voice", "Voice", "Bass", "Lead", "Pluck", "Pad", "Pad",
+]
+priv const IN_WINDS: [str; 18] = [
+    "Winds", "Winds", "Winds", "Winds", "Winds", "Winds", "Winds", "Winds", "Winds", "Winds", "Winds",
+    "Brass", "Brass", "Brass", "Brass", "Brass", "Winds", "Brass",
+]
+
+priv const IN_ADDITIVE: [str; 16] = [
+    "Pad", "Winds", "Winds", "Keys", "Keys", "Pluck", "Bells", "Bells", "Pad", "Bells", "Bells", "Voice", "Effect", "Effect", "Brass", "Bass",
+]
+priv const IN_CHIP: [str; 20] = [
+    "Lead", "Lead", "Pluck", "Pluck", "Pluck", "Lead", "Bass", "Bass", "Lead", "Lead", "Pad", "Lead", "Keys", "Pluck", "Drums", "Drums", "Drums",
+    "Effect", "Effect", "Effect",
+]
+priv const IN_PHASEBEND: [str; 16] = [
+    "Keys", "Bells", "Brass", "Pluck", "Bass", "Bass", "Pad", "Pad", "Keys", "Winds", "Lead", "Effect", "Bells", "Keys", "Pluck", "Lead",
+]
+priv const IN_STRUCK: [str; 16] = [
+    "Bells", "Bells", "Bells", "Pad", "Bells", "Bells", "Pluck", "Effect", "Pad", "Pad", "Bells", "Bells", "Bells", "Bells", "Pluck", "Keys",
+]
+
+/// The group of a factory sound by its place in `preset`: one of `SOUND_GROUPS`. An instrument whose sounds come with a
+/// function that groups them, such as `synth_group(index)`, calls it here instead of using a list.
+pub fn sound_group(kind: u32, index: u32) -> str {
+    let group = match kind {
+        SYNTH => synth_group(index)
+        FM => fm_group(index) ?? ""
+        ACID => if index < preset_count(ACID) { "Bass" } else { "" }
+        WAVETABLE => wavetable_group(index)
+        ORGAN => organ_group(index)
+        PIANO => piano_group(index)
+        STRINGS => strings_group(index)
+        GRANULAR => granular_group(index)
+        CHOIR => placed(IN_CHOIR, index)
+        WINDS => placed(IN_WINDS, index)
+        ADDITIVE => placed(IN_ADDITIVE, index)
+        CHIP => placed(IN_CHIP, index)
+        PHASEBEND => placed(IN_PHASEBEND, index)
+        STRUCK => placed(IN_STRUCK, index)
+        TRANSITIONS => if index < preset_count(TRANSITIONS) { "Effect" } else { "" }
+        DRONE => if index < preset_count(DRONE) { "Moving" } else { "" }
+        REEDBOX => if index < preset_count(REEDBOX) { "Winds" } else { "" }
+        DRUMS | DRUM_SYNTH | ACOUSTIC_KIT => "Drums"
+        _ => ""
+    }
+    for g in SOUND_GROUPS { if g == group { return group } }
+    "More"
+}
+
+priv fn placed(groups: [str], index: u32) -> str { if index.to_u64() < groups.len() { groups[index.to_u64()].clone() } else { "" } }

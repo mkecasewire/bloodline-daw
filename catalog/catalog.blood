@@ -90,19 +90,21 @@ pub const WORN: u32 = 29
 pub const STEP_FX: u32 = 30
 /// Freezes, blurs, thins out and moves the spectrum.
 pub const SPECTRAL: u32 = 37
+/// Eight bands for stereo, a single channel, the middle or the sides.
+pub const LARGE_EQ: u32 = 38
 /// Makes a sound wide and keeps what is heard in mono.
 pub const SURROUND_WIDTH: u32 = 46
 /// Draws the volume over every beat.
 pub const VOLUME_SHAPE: u32 = 47
 /// Every effect, in menu order.
-pub const EFFECTS: [u32; 46] = [
+pub const EFFECTS: [u32; 47] = [
     EQUALISER, COMPRESSOR, DELAY, REVERB, LIMITER,
     SATURATOR, CHORUS, FLANGER, PHASER, BITCRUSHER,
     GATE, DE_ESSER, STEREO_TOOL, TRANSIENT_SHAPER, GLITCH, DYNAMIC_EQ,
     AMP, MULTIBAND, ROOM, DUCKER, VOCODER, FILTER, ECHO,
     SPACE, PITCHER, SHIFTER, RESONATORS, TREMOLO, WORN, STEP_FX,
     WARMTH, DRUM_BUS, GRAINS, DISTORTION, LIVE_TUNE, ROTARY, SPECTRAL,
-    BUS_GLUE, MAKE_ROOM, LIVE_CLEAN, DOUBLER, VOWEL, CLIPPER, SOFTEN, SURROUND_WIDTH, VOLUME_SHAPE,
+    LARGE_EQ, BUS_GLUE, MAKE_ROOM, LIVE_CLEAN, DOUBLER, VOWEL, CLIPPER, SOFTEN, SURROUND_WIDTH, VOLUME_SHAPE,
 ]
 
 /// Two oscillators and noise through a resonant low-pass filter, 16 voices.
@@ -127,6 +129,8 @@ pub const GRANULAR: u32 = 109
 pub const SAMPLED: u32 = 110
 /// A synth or drum machine outside the computer, played over MIDI. It is not in `INSTRUMENTS`, because the engine never runs it.
 pub const HARDWARE: u32 = 111
+/// Struck and bowed resonant bodies: bars, tubes, plates, bowls, bells, glass and tines.
+pub const STRUCK: u32 = 120
 /// Sings vowels by formant synthesis, one to eight singers for each note.
 pub const CHOIR: u32 = 113
 /// Two colours built from up to 128 harmonics.
@@ -150,10 +154,10 @@ pub const REEDBOX: u32 = 123
 /// Sweeps that fit between two notes or parts.
 pub const TRANSITIONS: u32 = 119
 /// Every kind of instrument that the engine runs.
-pub const INSTRUMENTS: [u32; 21] = [
+pub const INSTRUMENTS: [u32; 22] = [
     SYNTH, SAMPLER, DRUMS, FM, WAVETABLE, ORGAN, PIANO,
     STRINGS, GRANULAR, SAMPLED, ACID, CHOIR, DRUM_SYNTH, WINDS,
-    ADDITIVE, CHIP, ACOUSTIC_KIT, TRANSITIONS, DRONE, PHASEBEND, REEDBOX,
+    ADDITIVE, CHIP, ACOUSTIC_KIT, TRANSITIONS, STRUCK, DRONE, PHASEBEND, REEDBOX,
 ]
 
 /// One parameter of a kind. Its index is its position in `params`, and never changes.
@@ -228,6 +232,7 @@ pub fn kind_name(kind: u32) -> Option<str> {
         STEP_FX => .Some("Step effect")
         WARMTH => .Some("Bass and air")
         SPECTRAL => .Some("Freeze and blur")
+        LARGE_EQ => .Some("Equaliser 8")
         NOTE_ARPEGGIATOR => .Some("Arpeggiator")
         NOTE_CHORD => .Some("Chord")
         NOTE_SCALE => .Some("Scale")
@@ -251,6 +256,7 @@ pub fn kind_name(kind: u32) -> Option<str> {
         STRINGS => .Some("Strings")
         GRANULAR => .Some("Granular")
         SAMPLED => .Some("SF2 / SFZ")
+        STRUCK => .Some("Struck")
         HARDWARE => .Some("Hardware synth")
         PHASEBEND => .Some("Phase synth")
         ADDITIVE => .Some("Harmonics")
@@ -316,6 +322,7 @@ pub fn param(kind: u32, index: u32) -> Option<Param> {
         STEP_FX => step_param(index)
         WARMTH => warmth_param(index)
         SPECTRAL => spectral_param(index)
+        LARGE_EQ => large_eq_param(index)
         NOTE_ARPEGGIATOR | NOTE_CHORD | NOTE_SCALE | NOTE_ECHO | NOTE_VELOCITY | NOTE_LENGTH | NOTE_PITCH | NOTE_RANDOM | NOTE_PASS | NOTE_HUMAN | NOTE_PATTERN | NOTE_RHYTHM | NOTE_FOLLOW_CHORDS => note_effect_param(kind, index)
         ORGAN | PIANO => keys_param(kind, index)
         SYNTH => if index.to_u64() < SYNTH_PARAMS.len() { .Some(SYNTH_PARAMS[index.to_u64()].clone()) } else { .None }
@@ -328,6 +335,7 @@ pub fn param(kind: u32, index: u32) -> Option<Param> {
         ACID => if index.to_u64() < ACID_PARAMS.len() { .Some(ACID_PARAMS[index.to_u64()].clone()) } else { .None }
         STRINGS => if index.to_u64() < STRINGS_PARAMS.len() { .Some(STRINGS_PARAMS[index.to_u64()].clone()) } else { .None }
         GRANULAR => if index.to_u64() < GRANULAR_PARAMS.len() { .Some(GRANULAR_PARAMS[index.to_u64()].clone()) } else { .None }
+        STRUCK => struck_param(index)
         PHASEBEND => if index.to_u64() < PHASE_PARAMS.len() { .Some(PHASE_PARAMS[index.to_u64()].clone()) } else { .None }
         ADDITIVE => if index.to_u64() < ADDITIVE_PARAMS.len() { .Some(ADDITIVE_PARAMS[index.to_u64()].clone()) } else { .None }
         TRANSITIONS => if index.to_u64() < TRANSITION_PARAMS.len() { .Some(TRANSITION_PARAMS[index.to_u64()].clone()) } else { .None }

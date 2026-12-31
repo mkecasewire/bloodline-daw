@@ -8,15 +8,39 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 
 ## 31 December 2026
 
+- **Find your own sounds by star, group or search words.** Open [My sounds…](app), pick a sound and
+  choose **Rename** to add details. Drag a sound from the Sounds list to a track or launcher column.
+  [Save your own sounds](sound.md)
+- **Give a macro a swing.** Right-click it and choose **Move by itself**. Click its name to make individual settings
+  start slowly or quickly. See [Mixing](mixing.md).
 - **Keep rack changes from Live.** Import a set with an automated chain selector to hear the same switches and blends.
 - **Print a score.** View the song or one part on A4 or Letter paper. [Show as sheet music](app) Read more in [Notes](notes.md).
 - **See when the audio engine is struggling.** Compare effects on your computer and freeze a track or turn off an effect.
   [What is heavy?](app) Read more in [Sound problems](sound.md).
+- **Give a loop its own sweep.** Draw a cell's automation or turn on **Write** and move controls while it plays.
+  [Launcher: Cell automation…](app) Read more in [Launching loops](launcher.md).
+- **Choose how audio follows the tempo.** Right-click one or more clips and open **Stretch** to choose Full, Drums, Voice or Tape.
+  Launcher cells have the same choices in **Details…**. Read more in [Time and tempo](time.md).
 - **Bring in parallel effects on groups, returns and Main.** Ableton racks can open with a return for each chain.
   [Import from Ableton…](app) Read more in [From Ableton Live](ableton.md).
+- **Adjust the middle or sides with eight bands.** Add Equaliser 8 or keep your four existing bands with
+  [Turn into Equaliser 8](app). Try a steep cut, a notch or a tilt. Read more in [Mixing](mixing.md).
+
+## 31 December 2026
+
+- **Mix a drum plugin on separate tracks.** Choose **Outputs…** on the instrument to give the snare or overheads their own fader and effects. Read more in [Plugins](plugins.md).
 
 ## 30 December 2026
 
+- **Keep playing after a plugin stops.** The song goes on without it. Click **Try again** to reopen it with its last saved
+  settings or **Leave it off**. Read more in [VST3 plugins](plugins.md).
+- **Take plugin audio along.** Include finished VST3 sounds in a song, sent tracks or a backup
+  for a computer without the plugins. Read more in [VST3 plugins](plugins.md).
+- **Play bells, bars, bowls, glass and plates with Struck.** A calculated resonant body with seven shapes, morphing between two
+  shapes, mallet hardness and position, bowing for sustained tones, a tube resonator with optional tremolo, and hand-damping or
+  ring-on release. Read more in [Instruments](instruments.md).
+- **Find a plugin by kind or tag.** Group your plugins by maker or kind, star favourites, hide others or return to the last ten.
+  [Add effect: VST3 plugin…](app) Read more in [Plugins](plugins.md).
 - **Drop a Live preset on a track.** Drop several together to choose sounds for **My sounds**.
   Read more in [From Ableton Live](ableton.md).
 - **Hold a pad and let it repeat.** For fast hi-hats and rolls, held keys and pads strike again from 1/4 to 1/64, also as triplets or
@@ -25,6 +49,9 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 - **Ask what a knob does.** Point at a control of an effect, an instrument, the mixer or a clip, and the line at the bottom says what
   you hear when it goes up, and where to start. Screen readers read it too. One click on **Explain** at the bottom right turns it off.
   [Explain controls on or off](app) Read more in [Your first song](README.md).
+- **Move one hit in a recording.** Double-click the large waveform and drag the mark, or move clear hits towards the grid. [Edit beat marks](app) Read more in [Time and tempo](time.md).
+- **Shape the level of loops in the launcher.** A recorded cell has a level line now, heard in every round. Turn it on in the cell's
+  details; clips copied to the launcher and back keep theirs. Read more in [Launching loops](launcher.md).
 - **Get a first balance with one button.** Bloodline listens to each track, guesses what it is and proposes volumes, a few pans and low
   cuts. Correct the guesses, compare before and after at the same loudness, and take as much of it as you like. It is a start, not a
   mix. [First balance…](app) Read more in [Mixing](mixing.md).
@@ -46,7 +73,30 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 - **Take away noise and hum while it plays.** The new effect **Noise remover** cleans a microphone or a guitar at once, also while you
   record. It follows the noise by itself or learns it from one second. Find it under **Space and voice** in **Effects**. Read more in
   [Mixing](mixing.md).
+- **Follow playback with less movement.** Choose **Less motion** or follow your computer with **Auto motion**.
+  Underlines show which track buttons are on, and an exclamation mark warns of overload. [Preferences: Appearance](app)
+  Read more in [First song](README.md).
+- **Play a set on stage.** Order saved songs and cue the next one with Space or a pad. [Set list…](app) Read more in [Launching loops](launcher.md).
+- **See the video along the timeline.** Step through pictures, snap clips to cuts and fit the tempo to two moments.
+  [Video](app) Read more in [Files](files.md).
+- **See what takes space, and make some.** A new panel shows how much each song uses: recordings, unused files, earlier versions, frozen and
+  stretched sound. Its buttons say what you lose before anything is deleted. Bloodline also warns you before the space runs out.
+  [Space: what the songs take…](app) Read more in [Saving and backups](storage.md).
+- **Listen to four parts of a recording.** Try drums, bass, voice and the rest, then add them as a group.
+  [Split into parts…](app) Read more in [The arrangement](arrangement.md).
+- **Record a loop from a pad.** Press an empty cell on an armed track, play, then press again. See the notes as you play and keep your pedal, wheels and pressure. Read more in [Clip launcher](launcher.md).
+- **Put a better kick under a recorded one.** **Support with a sound…** finds the hits of a recorded drum, to a fraction of a millisecond, and
+  puts a second sound under each, as loud as the hit. It comes as a drum track that you can edit. **Replace it** also silences the
+  original. Select the clips of the drum first. [Support with a sound…](app) Read more in [Mixing](mixing.md).
+- **Find a sound by group, search or favourites.** Click the name of an instrument's sound: every click plays the sound, **Enter** keeps
+  it and **Escape** brings back the one before. [Find a sound…](app) Read more in [Choose an instrument](instruments.md).
 - **Play hand percussion.** Choose from eight drum kits and 40 strokes, each in three strengths. [Percussion beats](app) adds a rhythm as notes you can edit. See [Sound](sound.md).
+- **Give your loops away as a pack.** Choose clips, launcher cells or named parts. Each becomes a WAV file that repeats without a gap, with
+  the tempo and key in its name, all in one ZIP with your terms. [Pack of loops to give away…](app) Read more in [Export](export.md).
+- **Hand over files that know their place in the song.** Exported WAV files carry their time, the tempo, the named parts and the ends of
+  a loop, and AIFF is a new format. Read more in [Export](export.md).
+- **Put recordings where they were recorded.** If WAV files say when they were made, one click places them all at their time.
+  [Put all files where they were recorded](app) Read more in [Files](files.md).
 - **See and shape how clips blend.** The waves of a crossfade are as loud as they sound. Below the tracks you see how long it is, can
   type another length and choose its curve: equal loudness, straight or quick. Drag the line of any fade up or down to bend it.
   Blended clips now stay blended when the tempo changes. Read more in [The arrangement](arrangement.md).
@@ -159,10 +209,6 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   [Sheet music settings…](app). Read more in [Writing notes](notes.md).
 - **Make your own colours.** Open **Preferences › Appearance** for four ready themes (**Warm dark**, **Cool light**, **Soft evening**, **Stage black**) and custom palettes kept in your browser, with automatic readability adjustment and system high contrast winning. Read more in [First song](README.md).
 - **Practise along with a song.** Open **Practise…** from **Ctrl+K** to loop a stretch at 50–100% speed, step faster each round, quiet/mute/solo tracks, or lower a centred vocal—closing restores the song unchanged. Read more in [Practise](practice.md).
-- **Hand over files that know their place in the song.** Exported WAV files carry their time, the tempo, the named parts and the ends of
-  a loop, and AIFF is a new format. Read more in [Export](export.md).
-- **Put recordings where they were recorded.** If WAV files say when they were made, one click places them all at their time.
-  [Put all files where they were recorded](app) Read more in [Files](files.md).
 - **Change the notes of a loop.** Choose [Playable loops](app) in **Sounds**. Drag one below the tracks to keep its
   instrument and effects, or onto an instrument track to use just its notes. Read more in [Sound](sound.md).
 - **Take a song to REAPER.** Tracks, groups, clips, notes, tempo, sends and automation of volume and pan go into one ZIP with all
