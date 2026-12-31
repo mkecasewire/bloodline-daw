@@ -1,0 +1,181 @@
+/// Four sounds. Each corner of a square has a wave, and a point between them mixes them.
+namespace catalog
+
+/// Where the point is, from the sounds on the left to those on the right.
+pub const VECTOR_ACROSS: u32 = 0
+/// Where the point is, from the sounds at the bottom to those at the top.
+pub const VECTOR_UP: u32 = 1
+/// The first of four waves, by their numbers in `WT_TABLES`: A top left, B top right, C bottom left and D bottom right. `WT_RECORDING` is a sine.
+pub const VECTOR_WAVE: u32 = 2
+/// Corner of the low-pass filter.
+pub const VECTOR_CUTOFF: u32 = 6
+/// How much the filter lifts at its corner.
+pub const VECTOR_RESONANCE: u32 = 7
+/// Octaves by which the filter envelope opens the filter at its peak.
+pub const VECTOR_AMOUNT: u32 = 8
+/// Share of the chorus.
+pub const VECTOR_CHORUS: u32 = 9
+/// Rounds of the chorus in a second.
+pub const VECTOR_CHORUS_SPEED: u32 = 10
+/// Index into `VECTOR_PATHS`.
+pub const VECTOR_PATH: u32 = 11
+/// Index into `VECTOR_LENGTHS`: how long a round of the path takes.
+pub const VECTOR_LENGTH: u32 = 12
+/// Seconds of a round without the tempo.
+pub const VECTOR_SECONDS: u32 = 13
+/// How many points the path has.
+pub const VECTOR_POINTS: u32 = 14
+/// Seconds until a note is at its loudest.
+pub const VECTOR_ATTACK: u32 = 15
+/// Seconds to fall from there by 60 dB.
+pub const VECTOR_DECAY: u32 = 16
+/// Level of a held note.
+pub const VECTOR_SUSTAIN: u32 = 17
+/// Seconds to fall by 60 dB after the key.
+pub const VECTOR_RELEASE: u32 = 18
+/// The first of the same four for the filter.
+pub const VECTOR_FILTER_ATTACK: u32 = 19
+/// The first of four places in the waves, from the dullest cycle to the brightest.
+pub const VECTOR_COLOUR: u32 = 23
+/// The first of four offsets in cents.
+pub const VECTOR_TUNE: u32 = 27
+/// The first of four levels.
+pub const VECTOR_CORNER: u32 = 31
+/// How much the strength of a note counts.
+pub const VECTOR_VELOCITY: u32 = 35
+/// What pressing a held key harder does.
+pub const VECTOR_PRESSURE: u32 = 36
+/// Overall level.
+pub const VECTOR_LEVEL: u32 = 37
+/// The first of eight points of the path, each with its place across and up.
+pub const VECTOR_PLACES: u32 = 38
+/// The most points of a path.
+pub const VECTOR_MAX_POINTS: u32 = 8
+
+/// Whether the point follows the path, and where a new note begins on it.
+pub const VECTOR_PATHS: [str; 3] = ["Off", "From each note", "Runs through"]
+/// How long a round of the path takes. The first is that of `VECTOR_SECONDS`, and each other one is twice the one before.
+pub const VECTOR_LENGTHS: [str; 8] = ["Free", "1 beat", "2 beats", "4 beats", "8 beats", "16 beats", "32 beats", "64 beats"]
+
+priv const VECTOR_PARAMS: [Param; 54] = [
+    Param { name: "Across", unit: "", min: 0.0, max: 1.0, default: 0.5 },
+    Param { name: "Up", unit: "", min: 0.0, max: 1.0, default: 0.5 },
+    Param { name: "Wave A", unit: "", min: 0.0, max: 32.0, default: 0.0, whole: true },
+    Param { name: "Wave B", unit: "", min: 0.0, max: 32.0, default: 10.0, whole: true },
+    Param { name: "Wave C", unit: "", min: 0.0, max: 32.0, default: 17.0, whole: true },
+    Param { name: "Wave D", unit: "", min: 0.0, max: 32.0, default: 6.0, whole: true },
+    Param { name: "Cutoff", unit: "Hz", min: 40.0, max: 20000.0, default: 3600.0 },
+    Param { name: "Resonance", unit: "", min: 0.0, max: 1.0, default: 0.1 },
+    Param { name: "Filter envelope", unit: "oct", min: -6.0, max: 6.0, default: 1.0 },
+    Param { name: "Chorus", unit: "", min: 0.0, max: 1.0, default: 0.35 },
+    Param { name: "Chorus speed", unit: "Hz", min: 0.05, max: 5.0, default: 0.5 },
+    Param { name: "Path", unit: "", min: 0.0, max: 2.0, default: 0.0, whole: true },
+    Param { name: "Path length", unit: "", min: 0.0, max: 7.0, default: 5.0, whole: true },
+    Param { name: "Path seconds", unit: "s", min: 0.1, max: 60.0, default: 6.0 },
+    Param { name: "Path points", unit: "", min: 2.0, max: 8.0, default: 4.0, whole: true },
+    Param { name: "Attack", unit: "s", min: 0.001, max: 10.0, default: 0.3 },
+    Param { name: "Decay", unit: "s", min: 0.001, max: 10.0, default: 1.5 },
+    Param { name: "Sustain", unit: "", min: 0.0, max: 1.0, default: 0.8 },
+    Param { name: "Release", unit: "s", min: 0.001, max: 10.0, default: 0.25 },
+    Param { name: "Filter attack", unit: "s", min: 0.001, max: 10.0, default: 0.8 },
+    Param { name: "Filter decay", unit: "s", min: 0.001, max: 10.0, default: 2.0 },
+    Param { name: "Filter sustain", unit: "", min: 0.0, max: 1.0, default: 0.4 },
+    Param { name: "Filter release", unit: "s", min: 0.001, max: 10.0, default: 0.25 },
+    Param { name: "Colour A", unit: "", min: 0.0, max: 1.0, default: 0.7 },
+    Param { name: "Colour B", unit: "", min: 0.0, max: 1.0, default: 0.7 },
+    Param { name: "Colour C", unit: "", min: 0.0, max: 1.0, default: 0.7 },
+    Param { name: "Colour D", unit: "", min: 0.0, max: 1.0, default: 0.7 },
+    Param { name: "Tune A", unit: "cents", min: -2400.0, max: 2400.0, default: 0.0 },
+    Param { name: "Tune B", unit: "cents", min: -2400.0, max: 2400.0, default: 5.0 },
+    Param { name: "Tune C", unit: "cents", min: -2400.0, max: 2400.0, default: -5.0 },
+    Param { name: "Tune D", unit: "cents", min: -2400.0, max: 2400.0, default: 0.0 },
+    Param { name: "Level A", unit: "", min: 0.0, max: 1.0, default: 0.8 },
+    Param { name: "Level B", unit: "", min: 0.0, max: 1.0, default: 0.8 },
+    Param { name: "Level C", unit: "", min: 0.0, max: 1.0, default: 0.8 },
+    Param { name: "Level D", unit: "", min: 0.0, max: 1.0, default: 0.8 },
+    Param { name: "Velocity", unit: "", min: 0.0, max: 1.0, default: 0.5 },
+    Param { name: "Pressure", unit: "", min: 0.0, max: 3.0, default: 0.0, whole: true },
+    Param { name: "Level", unit: "", min: 0.0, max: 1.0, default: 0.12 },
+    Param { name: "Point 1 across", unit: "", min: 0.0, max: 1.0, default: 0.15 },
+    Param { name: "Point 1 up", unit: "", min: 0.0, max: 1.0, default: 0.85 },
+    Param { name: "Point 2 across", unit: "", min: 0.0, max: 1.0, default: 0.85 },
+    Param { name: "Point 2 up", unit: "", min: 0.0, max: 1.0, default: 0.85 },
+    Param { name: "Point 3 across", unit: "", min: 0.0, max: 1.0, default: 0.85 },
+    Param { name: "Point 3 up", unit: "", min: 0.0, max: 1.0, default: 0.15 },
+    Param { name: "Point 4 across", unit: "", min: 0.0, max: 1.0, default: 0.15 },
+    Param { name: "Point 4 up", unit: "", min: 0.0, max: 1.0, default: 0.15 },
+    Param { name: "Point 5 across", unit: "", min: 0.0, max: 1.0, default: 0.5 },
+    Param { name: "Point 5 up", unit: "", min: 0.0, max: 1.0, default: 1.0 },
+    Param { name: "Point 6 across", unit: "", min: 0.0, max: 1.0, default: 1.0 },
+    Param { name: "Point 6 up", unit: "", min: 0.0, max: 1.0, default: 0.5 },
+    Param { name: "Point 7 across", unit: "", min: 0.0, max: 1.0, default: 0.5 },
+    Param { name: "Point 7 up", unit: "", min: 0.0, max: 1.0, default: 0.0 },
+    Param { name: "Point 8 across", unit: "", min: 0.0, max: 1.0, default: 0.0 },
+    Param { name: "Point 8 up", unit: "", min: 0.0, max: 1.0, default: 0.5 },
+]
+
+/// The name of a wave. The place of the recording holds a sine here.
+pub fn vector_wave_name(wave: u32) -> str { if wave == WT_RECORDING { "Sine" } else if wave.to_u64() < WT_TABLES.len() { WT_TABLES[wave.to_u64()].clone() } else { "" } }
+/// How many sounds there are to start from.
+pub const VECTOR_SOUNDS: u32 = 28
+
+// Across, up, waves A to D / cutoff, resonance, filter envelope, chorus and its speed / path, its length, seconds and points /
+// attack, decay, sustain, release / the same for the filter. Then colours, tunes and levels of A to D, the level, and the path.
+fn vector_sound(name: str, first: [f64], colours: [f64; 4], tunes: [f64; 4], level: f64, places: [(f64, f64)]) -> Preset {
+    let sound = filled(VECTOR, name, first, [(VECTOR_LEVEL, level)])
+    for k in 0..4u64 {
+        sound.values[VECTOR_COLOUR.to_u64() + k] = colours[k]
+        sound.values[VECTOR_TUNE.to_u64() + k] = tunes[k]
+    }
+    for k in 0..places.len() {
+        sound.values[VECTOR_PLACES.to_u64() + 2 * k] = places[k].0
+        sound.values[VECTOR_PLACES.to_u64() + 2 * k + 1] = places[k].1
+    }
+    sound
+}
+
+priv fn vector_preset(index: u32) -> Preset {
+    match index {
+        0 => vector_sound("Four winds", [0.5, 0.5, 0.0, 10.0, 17.0, 6.0,  3600.0, 0.1, 1.0, 0.35, 0.5,  0.0, 5.0, 6.0, 4.0,  0.3, 1.5, 0.8, 1.2,  0.8, 2.0, 0.4, 1.2],
+            [0.7, 0.6, 0.8, 0.8], [0.0, 5.0, -5.0, 3.0], 0.095, [])
+        1 => vector_sound("Turning glass", [0.5, 0.5, 7.0, 25.0, 11.0, 19.0,  9000.0, 0.05, 0.5, 0.5, 0.35,  1.0, 0.0, 9.0, 5.0,  0.6, 2.0, 0.7, 2.6,  1.0, 3.0, 0.5, 2.0],
+            [0.7, 0.6, 0.5, 0.8], [0.0, 1200.0, -4.0, 6.0], 0.096, [(0.1, 0.9), (0.8, 0.7), (0.3, 0.4), (0.9, 0.1), (0.1, 0.1)])
+        2 => vector_sound("Slow clouds", [0.5, 0.5, 0.0, 21.0, 0.0, 31.0,  1800.0, 0.12, 1.5, 0.6, 0.3,  1.0, 0.0, 18.0, 4.0,  1.4, 3.0, 0.85, 3.2,  2.5, 4.0, 0.5, 3.0],
+            [0.6, 0.7, 0.3, 0.6], [-7.0, 0.0, 7.0, 4.0], 0.075, [(0.0, 1.0), (1.0, 0.8), (0.9, 0.0), (0.1, 0.2)])
+        3 => vector_sound("Choir in the square", [0.5, 0.5, 21.0, 22.0, 6.0, 17.0,  5200.0, 0.05, 0.4, 0.55, 0.6,  1.0, 4.0, 6.0, 4.0,  0.15, 3.0, 0.7, 1.1,  0.5, 2.0, 0.6, 1.0],
+            [0.4, 0.7, 0.8, 0.8], [-6.0, 6.0, 3.0, -3.0], 0.077, [])
+        4 => vector_sound("Bright to dark brass", [0.2, 0.8, 0.0, 10.0, 11.0, 17.0,  1500.0, 0.15, 2.2, 0.25, 0.7,  0.0, 5.0, 6.0, 4.0,  0.03, 3.0, 0.5, 0.25,  0.06, 0.7, 0.45, 0.3],
+            [0.9, 0.9, 0.8, 0.7], [-5.0, 5.0, 0.0, 2.0], 0.084, [])
+        5 => vector_sound("Four-beat gears", [0.5, 0.5, 0.0, 28.0, 1.0, 12.0,  2600.0, 0.2, 1.0, 0.2, 0.5,  2.0, 3.0, 4.0, 4.0,  0.004, 0.8, 0.75, 0.2,  0.01, 0.5, 0.4, 0.2],
+            [0.8, 0.8, 0.6, 0.7], [0.0, 0.0, -1200.0, 7.0], 0.080, [(0.0, 1.0), (1.0, 1.0), (0.0, 0.0), (1.0, 0.0)])
+        6 => vector_sound("Restless eighths", [0.5, 0.5, 8.0, 14.0, 26.0, 3.0,  4200.0, 0.15, 0.8, 0.3, 0.8,  2.0, 3.0, 4.0, 8.0,  0.003, 0.6, 0.7, 0.25,  0.004, 0.4, 0.4, 0.3],
+            [0.8, 0.8, 0.7, 0.7], [0.0, 4.0, 0.0, -4.0], 0.106, [(0.0, 1.0), (1.0, 0.0), (0.0, 0.3), (1.0, 1.0), (0.2, 0.0), (0.8, 0.9), (0.0, 0.6), (1.0, 0.4)])
+        7 => vector_sound("Bell over a pad", [0.45, 0.4, 25.0, 13.0, 0.0, 31.0,  5000.0, 0.05, 0.8, 0.45, 0.45,  0.0, 5.0, 6.0, 4.0,  0.006, 4.0, 0.26, 2.0,  0.01, 2.0, 0.3, 2.0],
+            [0.7, 0.7, 0.4, 0.5], [1200.0, 0.0, -12.0, 8.0], 0.136, [])
+        8 => vector_sound("Strike and drift", [0.5, 0.5, 13.0, 0.0, 17.0, 6.0,  6500.0, 0.05, 0.5, 0.4, 0.5,  1.0, 0.0, 7.0, 3.0,  0.002, 2.5, 0.6, 1.4,  0.002, 1.5, 0.3, 1.4],
+            [0.9, 0.5, 0.6, 0.7], [0.0, 6.0, 0.0, -6.0], 0.116, [(0.0, 1.0), (0.4, 0.1), (1.0, 0.6)])
+        9 => vector_sound("Corner bass", [0.35, 0.4, 0.0, 1.0, 20.0, 2.0,  700.0, 0.05, 2.4, 0.0, 0.5,  0.0, 3.0, 4.0, 4.0,  0.008, 4.0, 0.36, 0.12,  0.003, 0.35, 0.1, 0.12],
+            [0.9, 0.7, 0.5, 0.8], [0.0, 4.0, -1200.0, -6.0], 0.139, [])
+        10 => vector_sound("Talking bass", [0.5, 0.5, 21.0, 23.0, 1.0, 6.0,  1600.0, 0.3, 1.0, 0.0, 0.5,  2.0, 2.0, 2.0, 4.0,  0.004, 3.0, 0.3, 0.12,  0.004, 0.4, 0.4, 0.12],
+            [0.2, 0.8, 0.6, 0.9], [0.0, 0.0, 0.0, 5.0], 0.088, [])
+        11 => vector_sound("Wandering lead", [0.5, 0.5, 0.0, 28.0, 10.0, 5.0,  4500.0, 0.15, 0.8, 0.3, 0.9,  1.0, 0.0, 2.4, 4.0,  0.006, 3.0, 0.32, 0.18,  0.01, 0.6, 0.6, 0.2],
+            [0.9, 0.7, 0.7, 0.8], [-4.0, 0.0, 4.0, 0.0], 0.079, [])
+        12 => vector_sound("Hollow reed lead", [0.3, 0.6, 5.0, 9.0, 1.0, 17.0,  3800.0, 0.1, 0.6, 0.2, 0.6,  0.0, 3.0, 4.0, 4.0,  0.03, 3.0, 0.38, 0.2,  0.04, 0.8, 0.6, 0.2],
+            [0.7, 0.8, 0.5, 0.8], [0.0, 3.0, -3.0, 1200.0], 0.091, [])
+        13 => vector_sound("Soft square keys", [0.4, 0.3, 26.0, 18.0, 15.0, 20.0,  3200.0, 0.05, 1.2, 0.35, 0.6,  0.0, 3.0, 4.0, 4.0,  0.003, 1.6, 0.35, 0.35,  0.003, 0.9, 0.1, 0.35],
+            [0.6, 0.6, 0.5, 0.5], [0.0, 0.0, 4.0, 1200.0], 0.19, [])
+        14 => vector_sound("Plucked crossing", [0.5, 0.5, 32.0, 7.0, 18.0, 14.0,  2400.0, 0.15, 2.0, 0.3, 0.7,  1.0, 0.0, 0.8, 4.0,  0.002, 0.7, 0.0, 0.6,  0.002, 0.4, 0.0, 0.5],
+            [0.8, 0.7, 0.8, 0.7], [0.0, 1200.0, 5.0, -5.0], 0.244, [(0.1, 0.9), (0.7, 0.4), (0.3, 0.1), (0.6, 0.6)])
+        15 => vector_sound("Strings from four sides", [0.5, 0.5, 0.0, 0.0, 14.0, 12.0,  3000.0, 0.05, 0.6, 0.7, 0.7,  0.0, 5.0, 6.0, 4.0,  0.25, 1.0, 0.9, 0.6,  0.4, 1.5, 0.7, 0.6],
+            [0.8, 0.6, 0.7, 0.6], [-9.0, 8.0, 1200.0, -3.0], 0.083, [])
+        16 => vector_sound("Broken radio dance", [0.5, 0.5, 30.0, 31.0, 23.0, 27.0,  3400.0, 0.25, 1.0, 0.25, 1.4,  2.0, 1.0, 1.0, 5.0,  0.004, 0.8, 0.8, 0.3,  0.01, 0.6, 0.5, 0.3],
+            [0.7, 0.6, 0.7, 0.8], [0.0, 1200.0, -1200.0, 9.0], 0.070, [(0.0, 1.0), (0.6, 0.0), (1.0, 1.0), (0.1, 0.4), (1.0, 0.1)])
+        17 => vector_sound("Evening signal", [0.5, 0.5, 11.0, 20.0, 9.0, 25.0,  2800.0, 0.1, 1.0, 0.55, 0.25,  2.0, 7.0, 24.0, 6.0,  2.2, 4.0, 0.8, 4.5,  3.5, 5.0, 0.6, 4.0],
+            [0.7, 0.5, 0.6, 0.4], [0.0, 700.0, -1200.0, 4.0], 0.090, [(0.0, 0.7), (0.5, 1.0), (1.0, 0.8), (0.7, 0.3), (0.9, 0.0), (0.2, 0.1)])
+        _ => more_vector(index)
+    }
+}
+
+priv const IN_VECTOR: [str; 18] = [
+    "Moving", "Moving", "Pad", "Voice", "Brass", "Moving", "Moving", "Bells", "Moving", "Bass", "Bass", "Lead", "Lead", "Keys", "Pluck", "Strings", "Effect", "Pad",
+]

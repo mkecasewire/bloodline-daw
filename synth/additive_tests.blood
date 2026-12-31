@@ -95,7 +95,7 @@ test "additive keys agree in playback and export while a chord bends and sheds a
 
 test "additive keys have sixteen starting sounds near the level of the Synth" {
     for index in 0..catalog.preset_count(ADDITIVE) {
-        let .Some(p) = catalog.preset(ADDITIVE, index) else { assert false; return }
+        let .Some(p) = catalog.first_preset(ADDITIVE, index) else { assert false; return }
         let i = make(ADDITIVE, 48000.0)
         for k in 0..p.values.len() { assert i.set(k.to_u32(), p.values[k]) }
         assert i.set(catalog.ADDITIVE_ATTACK, 0.005) && i.note_on(57, 0.8)
@@ -126,3 +126,12 @@ priv fn additive_timing(kind: u32) {
 test "additive timing for sixteen notes of 128 partials" { additive_timing(ADDITIVE) }
 test "additive timing for sixteen notes of FM" { additive_timing(FM) }
 test "additive timing for sixteen notes of Synth" { additive_timing(SYNTH) }
+
+test "additive partials that have died away end at nothing, not just above it" {
+    let i = additive_plain(48000.0)
+    set_all(mut i, [(catalog.ADDITIVE_BRIGHT_A, 0.3), (catalog.ADDITIVE_DAMP, 1.0)])
+    assert i.note_on(33, 1.0)
+    let found = i.quietest() ?? return assert false
+    let _ = play(mut i, [], 192_000)
+    assert i.active() && i.additives[0].voices[found.0].weight.all({ w => w == 0.0 || w > 1.0e-20 })
+}

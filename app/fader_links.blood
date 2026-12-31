@@ -1,0 +1,216 @@
+/// The strips of linked faders at the right of the mixer: one fader for several tracks, wherever they are.
+namespace app;
+
+/// `kind` of a link's fader in `app_control_gesture`, with the id of the link in place of a track's.
+pub const LINK_KIND: u32 = 33
+priv const LINK_STRIP_W: f64 = 44.0
+priv const LINK_MENU_W: f64 = 190.0
+
+/// What the strips, their menu and the commands ask for.
+@derive(Copy, Eq)
+pub enum LinkMsg {
+    /// Links a track and those selected with it to a new fader.
+    Make { track: u32 }
+    Mute { id: u32 }
+    Solo { id: u32 }
+    Colour { id: u32, colour: u32 }
+    /// Selects the tracks of a link.
+    Choose { id: u32 }
+    /// Adds the selected tracks, or takes them out.
+    Join { id: u32, on: bool }
+    /// With `keep` the tracks take over the level.
+    Delete { id: u32, keep: bool }
+}
+
+/// A link by its id.
+pub fn Model.link(m: Model, id: u32) -> Option<view session.FaderLink> { m.song.project().link_of(session.link_fader(id)) }
+
+/// Whether a control is the fader of a link.
+pub fn Model.is_link(m: Model, of: session.Control) -> bool { m.song.project().link_of(of).is_some() }
+
+/// Whether any track is soloed, by its own button or by a link.
+pub fn Model.any_solo(m: Model) -> bool {
+    let p = m.song.project()
+    p.tracks.view_of().any({ t => t.solo }) || p.links.view_of().any({ l => l.solo })
+}
+
+/// Handles a message of a link.
+pub fn Model.on_link(mut m: Model, msg: LinkMsg) {
+    match msg {
+        .Make { track } => {
+            let .Some(id) = m.song.link_tracks(m.top_along(track)) else { m.notice = "A song has at most ${session.MAX_LINKS} linked faders."; return }
+            m.mixer = true
+            m.launch.open = false
+            m.hover = .None
+            m.reveal_strip()
+            m.start_edit(.Link { id })
+        }
+        .Mute { id } => if m.link(id) is .Some(l) { let on = !l.mute; let _ = m.song.set_link_mute(id, on) }
+        .Solo { id } => if m.link(id) is .Some(l) { let on = !l.solo; let _ = m.song.set_link_solo(id, on) }
+        .Colour { id, colour } => { let _ = m.song.set_link_colour(id, colour) }
+        .Choose { id } => if m.link(id) is .Some(l) {
+            let all = l.tracks.clone()
+            choose_track(mut m, all[0])
+            m.on_track = true
+            m.tracks_picked = all
+        }
+        .Join { id, on } => {
+            let all = m.chosen_tracks()
+            m.song.begin()
+            for x in all { let _ = m.song.set_linked(id, x, on) }
+            m.song.commit()
+            if m.link(id).is_none() { m.notice = "The linked fader went with its last track. Undo brings it back." }
+        }
+        .Delete { id, keep } => { let _ = m.song.delete_link(id, keep) }
+    }
+}
+
+/// What the links of a track do to its volume now, as a gain, and the colour of the first one. `.None` without a link.
+pub fn Model.link_shift(m: Model, track: u32) -> Option<(f64, u32)> {
+    let p = m.song.project()
+    let out: Option<(f64, u32)> = .None
+    for l in p.links {
+        if !p.is_linked(l, track) { continue }
+        let gain = m.knob(.Link { id: l.id })
+        out = .Some(if out is .Some((so_far, colour)) { (so_far * gain, colour) } else { (gain, l.colour) })
+    }
+    out
+}
+
+/// A gain as the mark beside a fader has it: with its sign and at most three digits.
+pub fn shift_mark(gain: f64) -> str {
+    if gain < 0.001 { return "\u{2212}\u{221E}" }
+    let db = 20.0 * std.f64.log10(gain)
+    let n = short_number(std.f64.abs(db), if std.f64.abs(db) < 9.95 { 1 } else { 0 })
+    if n == "0" { "0" } else if db < 0.0 { "\u{2212}$n" } else { "+$n" }
+}
+
+// Controllers
+
+/// A line for each link in what controllers read.
+pub fn Model.link_lines(m: Model) -> str {
+    let out: str = ""
+    for l in m.song.project().links { out.push("\nL\t${l.id}\t${norm_gain(m.knob(.Link { id: l.id }))}\t${clean_name(l.name)}") }
+    out
+}
+
+/// A gesture of a controller on a link: 0 begins, 1 moves and 2 ends it. While it is written, the project waits.
+pub fn Model.link_gesture(mut m: Model, op: u32, id: u32, value: f64) -> bool {
+    if op == 2 { m.song.commit(); m.stale = true; return true }
+    if m.link(id).is_none() { return false }
+    if op == 0 { if !m.writes_to(session.link_fader(id)) { m.song.begin() } } else { m.set_knob(.Link { id }, gain_from_norm(value)) }
+    m.stale = true
+    true
+}
+
+// Drawing
+
+// How many strips there is room for beside two tracks. One always shows.
+priv fn Model.links_shown(m: Model) -> u64 {
+    let n = m.song.project().links.len()
+    std.num.min(n, std.f64.floor(std.f64.max(1.0, (m.w - MAIN_W - 2.0 * STRIP_MIN_W) / LINK_STRIP_W)).to_u64())
+}
+
+/// The width of the strips of all links together.
+pub fn Model.links_w(m: Model) -> f64 { LINK_STRIP_W * m.links_shown().to_f64() }
+
+/// Where the strip of a link is on the screen.
+pub fn link_path(id: u32) -> ui.Id { ui.Id.root().child("root").child("page").child("mixer").child("desk").child("link").index(id.to_u64()).child("controls") }
+
+/// The strips of the links, between the tracks and the main track.
+pub fn draw_link_strips(mut v: ui.View<Msg>, m: Model) {
+    let links = m.song.project().links.view_of()
+    for i in 0..m.links_shown() { draw_link(mut v, m, links[i]) }
+}
+
+priv fn draw_link(mut v: ui.View<Msg>, m: Model, l: session.FaderLink) {
+    let id = l.id
+    let w = LINK_STRIP_W
+    let knob = Knob.Link { id }
+    let hue = track_colour(l.colour)
+    let bg = fill(mut v, MAIN)
+    v.stack_at("link", id.to_u64(), ui.Box { w: px(w), h: .Fill, style: bg }) { mut v =>
+        block(mut v, 0.0, 0.0, w, STRIP_TITLE_H, if l.mute { ClipInks.of(hue, true).head } else { hue })
+        block(mut v, 0.0, 0.0, 1.0, m.desk_end() - RULER_Y - TOOLS_H, rgb(RULE))
+        v.col("controls", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.stack("title", ui.Box { h: px(STRIP_TITLE_H) }) { mut v =>
+                if m.edit is .Some(e) && e.what == (Editing.Link { id }) { edit_field(mut v, e, "Name of the linked fader", w - 1.0, STRIP_TITLE_H) }
+                else { value_button(mut v, "name", "${l.name}, linked fader, menu", l.name, .Bare, w - 1.0, STRIP_TITLE_H, ui.Font.sized(9.5, ui.FACE_SEMIBOLD), Msg.Open { menu: .Link { id } }) }
+            }
+            let n = l.tracks.len()
+            v.stack("tracks", ui.Box { h: px(ROUTE_H) }) { mut v =>
+                value_button(mut v, "choose", "Select the ${counted(n, "track")} of ${l.name}", "$n", .Bare, w - 1.0, ROUTE_H, ui.Font.aligned(11.0, 0, .Center), Msg.Link { msg: .Choose { id } })
+            }
+            let sends = if m.is_low() { m.low_row_h() } else { SEND_H * m.send_rows().to_f64() }
+            v.stack("room", ui.Box { h: px(m.effects_h() + sends + PAN_H) }) { _ => () }
+            draw_link_fader(mut v, m, l, w)
+            v.stack("readout", ui.Box { h: px(m.readout_h()) }) { mut v =>
+                let what = Editing.Level { knob }
+                if m.edit is .Some(e) && e.what == what { edit_field(mut v, e, "${l.name} level", w - 1.0, 22.0) }
+                else { value_button(mut v, "value", "Type the ${l.name} level", bare_level(gain_text(m.knob(knob))), .Bare, w - 1.0, 22.0, ui.Font.aligned(11.0, ui.FACE_SEMIBOLD, .Center), Msg.Edit { what }) }
+            }
+            v.row("switches", ui.Box { h: px(SWITCHES_H), gap: 2.0, pad: ui.Insets { left: 3.0, top: 3.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+                letter_button(mut v, "mute", "Mute ${l.name}", "M", if l.mute { .Muted } else { .Plain }, 18.0, 23.0, Msg.Link { msg: .Mute { id } })
+                v.describe(if l.mute { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Mutes the tracks of this fader")
+                letter_button(mut v, "solo", "Solo ${l.name}", "S", if l.solo { .On } else { .Plain }, 18.0, 23.0, Msg.Link { msg: .Solo { id } })
+                v.describe(if l.solo { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Lets you hear only the tracks of this fader")
+            }
+        }
+    }
+}
+
+// A fader without meters, because no sound runs through it.
+priv fn draw_link_fader(mut v: ui.View<Msg>, m: Model, l: session.FaderLink, w: f64) {
+    let knob = Knob.Link { id: l.id }
+    let h = m.fader_h()
+    let long = h - 2.0 * FADER_PAD
+    let rail = 22.0
+    v.stack("fader", ui.Box { w: px(w), h: px(h) }) { mut v =>
+        block(mut v, rail - 2.0, FADER_PAD, 4.0, long, rgb(FILL))
+        block(mut v, rail - 8.0, fader_y(long, 1.0), 17.0, 1.0, rgb(SOFT_RULE))
+        let y = fader_y(long, m.knob(knob))
+        block(mut v, rail - 12.0, y - 6.0, 25.0, HANDLE_H, rgb(TEXT))
+        block(mut v, rail - 11.0, y - 5.0, 23.0, HANDLE_H - 2.0, rgb(FIELD))
+        block(mut v, rail - 11.0, y, 23.0, 1.0, rgb(m.control_ink(m.control_of(knob), TEXT)))
+        knob_input(mut v, m, knob, "${l.name} level", gain_text(m.knob(knob)), .Fader { knob })
+    }
+}
+
+/// Draws on the fader of a track where it is with its links, and how much they add. Nothing without a link.
+pub fn draw_link_mark(mut v: ui.View<Msg>, m: Model, track: u32, rail: f64, long: f64, room: f64) {
+    let .Some((gain, colour)) = m.link_shift(track) else { return }
+    let y = fader_y(long, m.knob(.Volume { id: track }) * gain)
+    block(mut v, rail - 12.0, y - 1.0, 25.0, 3.0, rgb(RULE))
+    block(mut v, rail - 11.0, y, 23.0, 1.0, track_colour(colour))
+    // A narrow strip has no room for the number. Its fader says it.
+    if room >= 18.0 { write(mut v, shift_mark(gain), rail + 13.0, 0.0, room, 12.0, TEXT, ui.Font.sized(9.0, ui.FACE_SEMIBOLD)) }
+}
+
+/// What the fader of a track says of its links.
+pub fn Model.link_text(m: Model, track: u32) -> str {
+    if m.link_shift(track) is .Some((gain, _)) { ", linked faders add ${gain_text(gain)}" } else { "" }
+}
+
+/// The menu of a link, below its name.
+pub fn link_menu(mut v: ui.View<Msg>, m: Model, id: u32) {
+    let .Some(l) = m.link(id) else { return }
+    let of = session.link_fader(id)
+    let i = m.song.project().links.view_of().find_index({ x => x.id == id }) ?? 0
+    let w = LINK_MENU_W
+    let chosen = m.chosen_tracks()
+    let more = chosen.view_of().any({ x => !l.tracks.contains(x) })
+    let fewer = chosen.view_of().any({ x => l.tracks.contains(x) })
+    let lines = 7.0 + if more { 1.0 } else { 0.0 } + if fewer { 1.0 } else { 0.0 }
+    panel(mut v, m, m.w - MAIN_W - m.links_w() + LINK_STRIP_W * i.to_f64(), TITLE_END, w, lines * ITEM_H + 66.0) { mut v =>
+        item(mut v, "rename", "Rename", w, false, Msg.Edit { what: .Link { id } })
+        item(mut v, "choose", "Select its tracks", w, false, Msg.Link { msg: .Choose { id } })
+        if more { item(mut v, "join", "Add the selected tracks", w, false, Msg.Link { msg: .Join { id, on: true } }) }
+        if fewer { item(mut v, "part", "Take out the selected tracks", w, false, Msg.Link { msg: .Join { id, on: false } }) }
+        item(mut v, "lane", "Show automation lane", w, false, Msg.ShowLane { of })
+        item(mut v, "assign", "Assign to a controller", w, false, Msg.Controllers { msg: .Learn { of } })
+        item(mut v, "reset", "Reset to 0 dB", w, false, Msg.ResetKnob { knob: .Link { id } })
+        item(mut v, "keep", "Delete, keep the levels", w, false, Msg.Link { msg: .Delete { id, keep: true } })
+        item(mut v, "delete", "Delete", w, false, Msg.Link { msg: .Delete { id, keep: false } })
+        swatches(mut v, l.colour, |colour| Msg.Link { msg: .Colour { id, colour } })
+    }
+}

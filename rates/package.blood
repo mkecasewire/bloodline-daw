@@ -1,0 +1,5 @@
+/// What keeps filters the same at rates far above 48,000 Hz.
+Package {
+    name: "rates"
+    caps: []
+}

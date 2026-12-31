@@ -23,6 +23,10 @@ priv struct Voice {
     pos: f64 = 0.0
     prev: f64 = 0.0
     curr: f64 = 0.0
+    hz: f64 = 440.0
+    // The finger on the key: a ratio of pitch, and how bright.
+    finger: f64 = 1.0
+    shine: Shine = Shine {}
 }
 
 priv fn release(mut v: Voice) {
@@ -198,14 +202,27 @@ pub fn Instrument.press(mut i: Instrument, pitch: u32, place: f64, velocity: f64
 
 /// Retune sounding hand-played voices by `semitones`.
 pub fn Instrument.tune_live(mut i: Instrument, semitones: f64) {
-    if !(semitones >= -2.5 && semitones <= 2.5) { return }
+    if !(semitones >= -48.0 && semitones <= 48.0) { return }
     i.live_ratio = std.f64.exp2(semitones / 12.0)
 }
 
 /// The same for written voices.
 pub fn Instrument.tune_written(mut i: Instrument, semitones: f64) {
-    if !(semitones >= -2.5 && semitones <= 2.5) { return }
+    if !(semitones >= -48.0 && semitones <= 48.0) { return }
     i.written_ratio = std.f64.exp2(semitones / 12.0)
+}
+
+/// Whether a hand, or else the song, holds this key.
+pub fn Instrument.holds(i: Instrument, pitch: u32, live: bool) -> bool { i.voices.any({ v => v.gain > 0.0 && v.held && v.key == pitch && v.live == live }) }
+
+/// Bend the note that this key holds by `semitones` of its own, and make it brighter or duller, from −1 to 1.
+pub fn Instrument.touch(mut i: Instrument, pitch: u32, semitones: f64, by: f64) {
+    for v in mut i.voices {
+        if v.gain == 0.0 || !v.held || v.key != pitch { continue }
+        // No higher than a string can be plucked.
+        v.finger = std.f64.min(std.f64.exp2(semitones / 12.0), 0.42 * i.rate / v.hz)
+        v.shine.set(by, v.hz * v.finger, i.rate)
+    }
 }
 
 /// Transfer a shared key to its remaining holder without starting another attack.
@@ -230,6 +247,9 @@ priv fn Voice.start(mut v: Voice, rate: f64, hz: f64, pitch: u32, velocity: f64,
     v.pos = 0.0
     v.prev = 0.0
     v.curr = 0.0
+    v.hz = hz
+    v.finger = 1.0
+    v.shine = Shine {}
 }
 
 @inline
@@ -247,6 +267,7 @@ priv fn Voice.next(mut v: Voice, fade_step: f64, ratio: f64) -> f64 {
         }
         v.prev + v.pos * (v.curr - v.prev)
     }
+    sample = v.shine.next(sample)
     v.attack = std.num.min(1.0, v.attack + v.attack_step)
     let level = v.gain * v.attack
     if v.fade > 0.0 {
@@ -270,7 +291,7 @@ pub fn Instrument.render(mut i: Instrument, mut left: [f32], mut right: [f32]) -
         let x = 0.0f64
         for v in mut i.voices {
             if v.gain == 0.0 { continue }
-            let ratio = if v.live { i.live_ratio } else { i.written_ratio }
+            let ratio = (if v.live { i.live_ratio } else { i.written_ratio }) * v.finger
             x += v.next(i.fade_step, ratio)
             if v.gain == 0.0 { i.sounding -= 1 }
         }

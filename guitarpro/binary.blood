@@ -10,6 +10,8 @@ priv struct Reader {
     later: bool
     // Notes, turns and changes so far.
     stored: u64 = 0
+    // The time of the strum of the last beat with effects, below 0 from the highest string on, or 0.
+    strum: f64 = 0.0
 }
 
 // A channel as the mixer of the file has it.
@@ -101,7 +103,7 @@ priv fn read_binary(data: [u8]) -> Score fails { Refused } {
 
     for _ in 0..if r.major == 5 { 9u64 } else { 8 } { let _ = r.text()? }
     for _ in 0..r.count(10_000)? { let _ = r.text()? }
-    if r.major < 5 { score.swing = r.byte()? != 0 }
+    let feel: u32 = if r.major < 5 && r.byte()? != 0 { 1 } else { 0 }
     if r.major > 3 {
         let _ = r.int()?
         for _ in 0..5u64 {
@@ -127,14 +129,17 @@ priv fn read_binary(data: [u8]) -> Score fails { Refused } {
         r.skip(6)?
         channels.push(Channel { program, volume: level(volume.to_i32()), pan: level(pan.to_i32()) })
     }
+    // For each sign the number of its bar, from 1.
+    let places: Vec<u64> = []
     if r.major == 5 {
-        for _ in 0..19u64 { if r.byte()? + r.byte()? * 256 != 0xffff { score.jumps = true } }
+        for _ in 0..19u64 { let low = r.byte()?; places.push((low + r.byte()? * 256).to_u64()) }
         r.skip(4)?
     }
     let bars = r.count(MAX_BARS)?
     let parts = r.count(MAX_PARTS)?
     if bars == 0 || parts == 0 { fail refuse("There are no bars or tracks in this file.") }
-    for i in 0..bars { r.bar(mut score, i)? }
+    for i in 0..bars { r.bar(mut score, i)?; if feel != 0 { score.bars[i].feel = feel } }
+    for k in 0..places.len() { if places[k] >= 1 && places[k] <= bars { let b = places[k] - 1; score.bars[b].signs = score.bars[b].signs | (1u32 << k.to_u32()) } }
     let necks: Vec<Neck> = []
     for i in 0..parts { r.track(mut score, mut necks, channels, i)? }
     if r.major == 5 { r.skip(if r.later { 1 } else { 2 })? }
@@ -172,7 +177,7 @@ priv fn Reader.bar(mut r: Reader, mut score: Score, i: u64) fails { Refused } {
     if r.major == 5 {
         if flags & 3 != 0 { r.skip(4)? }
         b.endings = r.byte()?
-        if r.byte()? != 0 { score.swing = true }
+        b.feel = std.num.min(r.byte()?, 2)
     }
     score.bars.push(move b)
 }
@@ -242,13 +247,21 @@ priv fn Reader.beat(mut r: Reader, mut score: Score, mut neck: Neck, p: u64, bar
     if flags & 4 != 0 { let _ = r.text()? }
     let whammy: Vec<Turn> = []
     let vibrato = false
-    if flags & 8 != 0 { r.beat_effects(mut whammy, mut vibrato)? }
+    let rings: u32 = 0
+    if flags & 8 != 0 { r.beat_effects(mut whammy, mut vibrato, mut rings)? }
     if flags & 16 != 0 { r.mix_change(mut score, p, bar, at)? }
     let strings = r.byte()?
     let first = score.parts[p].bars[bar].len()
     for k in 0..7u64 {
         if (strings >> (6 - k).to_u32()) & 1 == 0 { continue }
         r.note(mut score, mut neck, p, bar, k, at, length)?
+    }
+    if rings != 0 && !neck.drums {
+        for k in first..score.parts[p].bars[bar].len() {
+            let x = score.parts[p].bars[bar][k]
+            let fret = neck.frets[x.string]
+            if x.at == at { score.parts[p].bars[bar][k].key += if rings & 4 != 0 { harmonic(fret.to_f64()) - fret } else { 12 } }
+        }
     }
     // The bar of the guitar moves all strings; a note's own bend goes first.
     if !whammy.is_empty() {
@@ -257,12 +270,14 @@ priv fn Reader.beat(mut r: Reader, mut score: Score, mut neck: Neck, p: u64, bar
         for k in first..score.parts[p].bars[bar].len() { if score.parts[p].bars[bar][k].bends == 0 { score.parts[p].bars[bar][k].bend = from; score.parts[p].bars[bar][k].bends = whammy.len() } }
     }
     if vibrato { for k in first..score.parts[p].bars[bar].len() { score.parts[p].bars[bar][k].vibrato = true } }
+    // Strings count from the highest one here.
+    if flags & 8 != 0 && r.strum != 0.0 && !neck.drums { strum(mut score.parts[p].bars[bar], first, at, r.strum.abs(), r.strum < 0.0) }
     if r.major == 5 {
         let _ = r.byte()?
         if r.byte()? & 8 != 0 { r.skip(1)? }
     }
-    // An empty place takes no time.
-    if status != 0 { at += length }
+    // An empty place takes no time, and what an older version left in it does not sound.
+    if status != 0 { at += length } else { score.parts[p].bars[bar].truncate(first) }
 }
 
 priv fn Reader.chord(mut r: Reader) fails { Refused } {
@@ -281,8 +296,13 @@ priv fn Reader.chord(mut r: Reader) fails { Refused } {
     }
 }
 
-priv fn Reader.beat_effects(mut r: Reader, mut whammy: Vec<Turn>, mut vibrato: bool) fails { Refused } {
+// 6 is half a beat, and each step down half as long.
+priv fn stroke_time(speed: u32) -> f64 { 1.0 / (1u32 << (7 - std.num.clamp(speed, 2, 6))).to_f64() }
+
+priv fn Reader.beat_effects(mut r: Reader, mut whammy: Vec<Turn>, mut vibrato: bool, mut rings: u32) fails { Refused } {
     let flags = r.byte()?
+    // Version 3 has harmonics here: 4 is a natural one, 8 one made by the player.
+    if r.major == 3 { rings = flags & 12 }
     let more = if r.major > 3 { r.byte()? } else { 0 }
     vibrato = flags & 3 != 0
     if flags & 32 != 0 {
@@ -294,7 +314,13 @@ priv fn Reader.beat_effects(mut r: Reader, mut whammy: Vec<Turn>, mut vibrato: b
         }
     }
     if more & 4 != 0 { whammy = r.bend()? }
-    if flags & 64 != 0 { r.skip(2)? }
+    r.strum = if more & 1 != 0 { STRUM } else { 0.0 }
+    if flags & 64 != 0 {
+        let (a, b) = (r.byte()?, r.byte()?)
+        // Version 5 has them the other way round.
+        let (down, up) = if r.major == 5 { (b, a) } else { (a, b) }
+        if up > 0 { r.strum = -stroke_time(up) } else if down > 0 { r.strum = stroke_time(down) }
+    }
     if more & 2 != 0 { r.skip(1)? }
 }
 
@@ -346,7 +372,7 @@ priv fn Reader.note(mut r: Reader, mut score: Score, mut neck: Neck, p: u64, bar
     let flags = r.byte()?
     let kind = if flags & 32 != 0 { r.byte()? } else { 1 }
     if r.major < 5 && flags & 1 != 0 { r.skip(2)? }
-    let x = Hit { at, length: long, string, key: 0 }
+    let x = Hit { at, length: long, whole: long, string, key: 0 }
     if flags & 16 != 0 { x.velocity = loudness(r.signed()?) }
     let fret = if flags & 32 != 0 { r.signed()? } else { 0 }
     if flags & 128 != 0 { r.skip(2)? }
@@ -388,11 +414,14 @@ priv fn Reader.note_effects(mut r: Reader, mut score: Score, mut x: Hit, p: u64,
         let long = if value == 3 { 0.25 } else if value == 2 { 1.0 / 6.0 } else { 0.125 }
         long = std.f64.min(long, x.length / 2.0)
         let start = if how & 2 != 0 { x.at } else { x.at - long }
-        let grace = Hit { at: start, length: if how & 1 != 0 { std.f64.min(long, 0.06) } else { long }, string: x.string, key: open + before, velocity: loudness(dynamic), hammer: transition == 3 }
+        let grace = Hit { at: start, length: if how & 1 != 0 { std.f64.min(long, 0.06) } else { long }, whole: long, string: x.string, key: open + before, velocity: loudness(dynamic), hammer: transition == 3 }
         score.parts[p].bars[bar].push(grace)
-        if how & 2 != 0 { x.at += long; x.length -= long }
+        if how & 2 != 0 { x.at += long; x.length = std.f64.min(x.length, x.whole - long); x.whole -= long }
     }
-    if more & 4 != 0 { r.skip(1)?; score.quick = true }
+    if more & 4 != 0 {
+        let key = x.key
+        if !set_strokes(mut x, match r.byte()? { 1 => 0.5, 2 => 0.25, 3 => 0.125, _ => 0.0 }, key) { score.quick = true }
+    }
     if more & 8 != 0 {
         let how = r.signed()?
         x.slide = if r.major == 5 { (how + 256).to_u32() & 63 } else {
@@ -401,10 +430,16 @@ priv fn Reader.note_effects(mut r: Reader, mut score: Score, mut x: Hit, p: u64,
     }
     if more & 16 != 0 {
         let kind = r.byte()?
-        if r.major == 5 { if kind == 2 { r.skip(3)? } else if kind == 3 { r.skip(1)? } }
-        x.key = if kind == 1 { open + harmonic(fret) } else { x.key + 12 }
+        let above: f64 = 12.0
+        if r.major == 5 { if kind == 2 { r.skip(3)? } else if kind == 3 { above = (r.byte()?.to_i32() - fret).to_f64() } }
+        // Version 4 names three places for the finger that touches the string.
+        if r.major == 4 { above = match kind { 15 => 5.0, 17 => 7.0, _ => 12.0 } }
+        x.key = if kind == 1 { open + harmonic(fret.to_f64()) } else { x.key + harmonic(above) }
     }
-    if more & 32 != 0 { r.skip(2)?; score.quick = true }
+    if more & 32 != 0 {
+        let other = open + r.signed()?
+        if !set_strokes(mut x, match r.byte()? { 1 => 0.25, 2 => 0.125, 3 => 0.0625, _ => 0.0 }, other) { score.quick = true }
+    }
     if more & 64 != 0 { x.vibrato = true }
     if more & 1 != 0 { x.length *= 0.5 }
     if more & 2 != 0 { x.length = std.f64.min(x.length * 0.5, 0.25); x.ring = false }

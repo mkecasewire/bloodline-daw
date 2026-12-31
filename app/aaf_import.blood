@@ -1,0 +1,292 @@
+/// Opens AAF sessions as a new song: first a preview, then a track for each of theirs with its clips.
+///
+/// The host reads the file. It asks which parts of it are needed, so recordings inside do not pass through here.
+namespace app
+
+/// Asks the host for a session, at 0; for the audio beside it, at 1; for all audio and then `app_aaf_build`, at 2; and to forget
+/// the session, below 0.
+pub const AAF_FILE: u32 = 402
+
+/// A session that was read, until the user chooses Import.
+pub struct AafImport {
+    pub name: str
+    pub project: aaf.Project
+    // The files beside it, none if it holds all audio, and how many of them the host cannot find.
+    files: u32 = 0
+    missing: u32 = 0
+    page: u64 = 0
+    importing: bool = false
+    // The session as it was read, while each channel of its recordings has a track of its own.
+    mixed: Option<aaf.Project> = .None
+}
+
+/// A session whose lists the host still hands over.
+pub struct AafOpening { name: str, file: aaf.Opening }
+
+/// The command, and what its preview does.
+@derive(Copy, Eq)
+pub enum AafMsg { Choose, Files, Channels, Page { page: u64 }, Build }
+
+priv fn aaf_command(mut m: Model, msg: AafMsg) {
+    if msg is .Choose { m.ask(AAF_FILE, 0.0); return }
+    let .Some(x) = std.mem.replace(mut m.aaf, .None) else { return }
+    if !x.importing {
+        if msg is .Page { page } { x.page = page }
+        if msg is .Files { m.ask(AAF_FILE, 1.0) }
+        if msg is .Channels {
+            if std.mem.replace(mut x.mixed, .None) is .Some(p) { x.project = p }
+            else if x.project.single_channels() is .Some(p) { x.mixed = .Some(std.mem.replace(mut x.project, p)) }
+            else { m.notice = "There is no room for so many tracks." }
+        }
+        if msg is .Build {
+            if m.taking() { m.notice = stop_first("import a session") } else {
+                stop(mut m, 0.0)
+                x.importing = true
+                m.ask(AAF_FILE, 2.0)
+            }
+        }
+    }
+    m.aaf = .Some(x)
+    m.menu = .Aaf
+}
+
+/// Begins to read a session of `size` bytes. False after a notice that says why not.
+pub fn Model.begin_aaf(mut m: Model, name: str, size: f64) -> bool {
+    m.aaf_opening = .None
+    if m.taking() { m.notice = stop_first("import a session"); m.stale = true; return false }
+    if !(size >= 0.0 && size < 9.0e15) { return false }
+    m.aaf_opening = .Some(AafOpening { name: name.clone(), file: aaf.Opening.new(size.to_u64()) })
+    true
+}
+
+/// Takes the parts of the file that were asked for. 0 after a notice that says why not, 1 if more parts are needed, 2 once the
+/// preview is open.
+pub fn Model.feed_aaf(mut m: Model, data: [u8]) -> u32 {
+    let .Some(x) = std.mem.replace(mut m.aaf_opening, .None) else { return 0 }
+    m.stale = true
+    let AafOpening { name, file } = move x
+    try { file.feed(data)? } catch { aaf.Refused { reason } => { m.notice = "Cannot import $name. $reason"; return 0 } }
+    if !file.is_ready() { m.aaf_opening = .Some(AafOpening { name, file }); return 1 }
+    let project = file.project() catch { aaf.Refused { reason } => { m.notice = "Cannot import $name. $reason"; return 0 } }
+    m.show_aaf(name, project)
+    2
+}
+
+/// Opens the preview of a session.
+pub fn Model.show_aaf(mut m: Model, name: str, move project: aaf.Project) {
+    m.finish_edit()
+    m.cancel_drag()
+    m.stale = true
+    m.notice = ""
+    m.aaf = .Some(AafImport { name: name.clone(), project })
+    m.menu = .Aaf
+}
+
+/// The recordings of the open preview as JSON, for the host.
+pub fn Model.aaf_needs(m: Model) -> str {
+    let .Some(x) = m.aaf else { return "" }
+    std.json.encode(x.project.sounds)
+}
+
+/// Tells the preview how many files the session needs beside it, and how many are missing.
+pub fn Model.aaf_found(mut m: Model, files: u32, missing: u32) -> bool {
+    let .Some(x) = std.mem.replace(mut m.aaf, .None) else { return false }
+    x.files = files
+    x.missing = std.num.min(missing, files)
+    m.aaf = .Some(x)
+    m.stale = true
+    true
+}
+
+/// Makes a new song of the session, with a sample id for each recording, 0 to leave it out, and whether a side of it was missing.
+/// False leaves the preview open.
+pub fn Model.build_aaf(mut m: Model, ids: [u32], lost: [u32]) -> bool {
+    let .Some(x) = std.mem.replace(mut m.aaf, .None) else { return false }
+    m.stale = true
+    if !(m.menu is .Aaf) || !x.importing || !place_aaf(mut m, x, ids, lost) {
+        x.importing = false
+        m.aaf = .Some(x)
+        return false
+    }
+    m.menu = .None
+    true
+}
+
+priv fn place_aaf(mut m: Model, x: AafImport, ids: [u32], lost: [u32]) -> bool {
+    let p: view aaf.Project = x.project
+    if m.taking() || ids.len() != p.sounds.len() || lost.len() != ids.len() { return false }
+    let lengths: Vec<f64> = []
+    for id in ids {
+        if id == 0 { lengths.push(0.0); continue }
+        let .Some(s) = m.song.sample(id) else { return false }
+        if !s.complete() { return false }
+        lengths.push(s.seconds())
+    }
+    // The session has no tempo, only times.
+    let bpm: f64 = 120.0
+    let beats = bpm / 60.0
+    let lines: Vec<session.ImportLine> = [session.ImportLine { part: .LeftOut, text: text.clone() } for text in p.left_out]
+    if !p.begins.is_empty() { lines.push(session.ImportLine { part: .Changed, text: "The timeline began at ${p.begins}. In the song it begins at 0." }) }
+    for i in 0..ids.len() {
+        let name = p.sounds[i].name
+        if ids[i] == 0 { lines.push(session.ImportLine { part: .LeftOut, text: "The audio of $name, which could not be read." }) }
+        else if lost[i] > 0 { lines.push(session.ImportLine { part: .LeftOut, text: "One side of the audio of $name, which could not be read." }) }
+    }
+    let tracks: Vec<session.Track> = []
+    let clips: Vec<session.Clip> = []
+    // The song has room for so many points in all.
+    let (points, flat, loud, late) = (0u64, false, false, false)
+    for t in p.tracks {
+        let track = tracks.len().to_u32()
+        tracks.push(session.Track { id: track, name: t.name.clone(), colour: track % session.PALETTE_SIZE, gain: 1.0, pan: t.pan, mute: t.mute, solo: t.solo, lanes: pan_lanes(t) })
+        for c in t.clips {
+            if ids[c.sound] == 0 { continue }
+            let start = c.start * beats
+            if start >= session.MAX_BEATS || c.dur < session.MIN_CLIP_S || c.offset >= lengths[c.sound] { late = true; continue }
+            points += c.line.len()
+            let line: Vec<session.LevelPoint> = []
+            if points > session.MAX_POINTS / 2 { flat = !c.line.is_empty() || flat }
+            else { for q in c.line { if q.at <= lengths[c.sound] { line.push(session.LevelPoint { at: q.at, level: q.level }) } } }
+            if c.gain > session.MAX_GAIN { loud = true }
+            clips.push(session.Clip {
+                id: 0, track, sample: ids[c.sound], name: if c.name.trim().is_empty() { t.name.clone() } else { c.name.clone() }
+                start, offset: c.offset, dur: c.dur, gain: std.f64.min(c.gain, session.MAX_GAIN), fade_in: c.fade_in, fade_out: c.fade_out
+                cross_in: c.cross_in, cross_out: c.cross_out, line
+            })
+        }
+    }
+    if flat { lines.push(session.ImportLine { part: .LeftOut, text: "The level lines of the last clips. There are more points than a song can hold." }) }
+    if loud { lines.push(session.ImportLine { part: .LeftOut, text: "A part of the gain of very loud clips." }) }
+    if late { lines.push(session.ImportLine { part: .LeftOut, text: "Clips after the end of their recording or of the longest song, or shorter than a millisecond." }) }
+    if !m.song.reset(ids) { return false }
+    m.reset_view()
+    m.song.begin()
+    let song = session.Arrangement {
+        name: x.name.clone(), bpm, signature: session.Signature { bar: 0, beats: 4 }
+        parts: [(l.at * beats, l.name.clone()) for l in p.labels if l.at * beats < session.MAX_BEATS], tracks, clips
+    }
+    if !m.song.arrange(move song) { m.song.cancel(); return false }
+    m.song.commit()
+    m.notice = "Imported ${counted(p.tracks.len(), "track")} from ${x.name}.${if lines.is_empty() { "" } else { " Project menu › What the import changed… lists what is different." }}"
+    if !lines.is_empty() { m.keep_import(x.name, lines) }
+    m.fit()
+    true
+}
+
+// The pan of a track that moves, at 120 beats a minute.
+priv fn pan_lanes(t: aaf.Track) -> Vec<session.Lane> {
+    let points = [session.Point { beat: q.at * 2.0, value: q.level } for q in t.pans if q.at * 2.0 < session.MAX_BEATS]
+    if points.is_empty() { [] } else { [session.Lane { target: 0, param: session.PAN, points }] }
+}
+
+priv fn draw_aaf(mut v: ui.View<Msg>, m: Model, x: AafImport) {
+    let p: view aaf.Project = x.project
+    let total = p.left_out.len()
+    let wide = if x.mixed is .Some(before) { before.wide() } else { p.wide() }
+    let more = if wide > 0 { 28.0 } else { 0.0 }
+    let size = std.f64.clamp(std.f64.floor((m.h - 253.0 - more) / 20.0), 1.0, 16.0).to_u64()
+    let pages = std.num.max(1, (total + size - 1) / size)
+    let page = std.num.min(x.page, pages - 1)
+    let start = page * size
+    let end = std.num.min(total, start + size)
+    let w = std.f64.clamp(m.w - 40.0, 510.0, 680.0)
+    let h = 199.0 + more + std.num.min(size, total).to_f64() * 20.0
+    let (clips, long) = (0u64, 0.0f64)
+    for t in p.tracks {
+        clips += t.clips.len()
+        for c in t.clips { long = std.f64.max(long, c.start + c.dur) }
+    }
+    panel(mut v, m, (m.w - w) / 2.0, (m.h - h) / 2.0, w, h) { mut v =>
+        v.stack("aaf", ui.Box { h: .Fill }) { mut v =>
+            let small = ui.Font.sized(11.0, 0)
+            write(mut v, "Import “${x.name}”", 16.0, 12.0, w - 32.0, 18.0, TEXT, ui.Font.sized(13.0, ui.FACE_SEMIBOLD))
+            write(mut v, "${counted(p.tracks.len(), "track")}, ${counted(clips, "clip")}, ${counted(p.labels.len(), "marker")}, ${clock_text(long, 0)} long", 16.0, 33.0, w - 32.0, 16.0, DIM_TEXT, small)
+            let audio = if x.files == 0 { "The audio is in the session." } else if x.missing == 0 { "All audio is there." }
+                else if x.files == 1 { "The audio file beside the session is missing." } else { "${x.missing} of ${x.files} audio files beside the session are missing." }
+            write(mut v, audio, 16.0, 54.0, w - 32.0, 16.0, TEXT, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
+            write(mut v, if p.begins.is_empty() { "The session does not say at which time of day it begins." } else { "The timeline begins at ${p.begins}. In the song it begins at 0." }, 16.0, 75.0, w - 32.0, 16.0, TEXT, small)
+            write(mut v, if total == 0 { "Nothing stays behind." } else { "What stays behind:" }, 16.0, 98.0 + more, w - 32.0, 16.0, DIM_TEXT, small)
+            for i in start..end { write(mut v, p.left_out[i], 16.0, 118.0 + more + (i - start).to_f64() * 20.0, w - 32.0, 16.0, TEXT, small) }
+            if wide > 0 {
+                let what = "${counted(wide, "recording")} with more than two channels"
+                write(mut v, if x.mixed.is_some() { "$what: a track for each channel." } else { "$what: mixed to stereo." }, 16.0, 98.0, w - 190.0, 16.0, TEXT, small)
+                let pad = ui.Insets { left: (w - 166.0).to_f32(), top: 94.0, right: 0.0, bottom: 0.0 }
+                v.row("channels", ui.Box { pad }) { mut v =>
+                    if !x.importing { button(mut v, "channels", if x.mixed.is_some() { "Mix to stereo" } else { "Use single tracks" }, .Plain, 150.0, 23.0, false, Msg.Aaf { msg: .Channels }) }
+                }
+            }
+            if pages > 1 { write(mut v, "Page ${page + 1} of $pages", 16.0, h - 80.0, 160.0, 16.0, DIM_TEXT, small) }
+            write(mut v, if x.importing { "Reading the audio. Press Escape to cancel." } else { "Import makes a new song. The open one stays in Songs." }, 16.0, h - 62.0, w - 32.0, 18.0, TEXT, small)
+            if pages > 1 {
+                let pad = ui.Insets { left: 170.0, top: (h - 85.0).to_f32(), right: 0.0, bottom: 0.0 }
+                v.row("pages", ui.Box { pad, gap: 6.0 }) { mut v =>
+                    if page > 0 { button(mut v, "prev", "Previous", .Plain, 80.0, 23.0, false, Msg.Aaf { msg: .Page { page: page - 1 } }) }
+                    if page + 1 < pages { button(mut v, "next", "Next", .Plain, 80.0, 23.0, false, Msg.Aaf { msg: .Page { page: page + 1 } }) }
+                }
+            }
+            let pad = ui.Insets { left: 16.0, top: (h - 39.0).to_f32(), right: 16.0, bottom: 0.0 }
+            v.row("actions", ui.Box { pad, gap: 8.0, w: .Fill, h: .Fill }) { mut v =>
+                if !x.importing && x.missing > 0 { button(mut v, "files", "Choose files…", .Plain, 120.0, 26.0, false, Msg.Aaf { msg: .Files }) }
+                v.space()
+                button(mut v, "cancel", "Cancel", .Plain, 80.0, 26.0, false, Msg.Escape)
+                if !x.importing { button(mut v, "import", "Import", .On, 90.0, 26.0, false, Msg.Aaf { msg: .Build }) }
+            }
+        }
+    }
+}
+
+/// Begins to read an AAF session of `size` bytes. False after a notice.
+@export("app_aaf_begin")
+pub fn app_aaf_begin(handle: u64, size: f64, name: [u8]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let text = try { std.text.from_utf8_slice(name)? } catch { std.Malformed => return false }
+    s.model.begin_aaf(text, size)
+}
+
+/// Writes which parts of the file are needed next if `out` is long enough: where each begins and how long it is, in bytes.
+/// Returns the numbers it needs.
+@export("app_aaf_wants")
+pub fn app_aaf_wants(handle: u64, mut out: [f64]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let .Some(x) = s.model.aaf_opening else { return 0 }
+    let spans = x.file.wants()
+    if out.len() >= 2 * spans.len() { for i in 0..spans.len() { out[2 * i] = spans[i].at.to_f64(); out[2 * i + 1] = spans[i].len.to_f64() } }
+    (2 * spans.len()).to_u32()
+}
+
+/// Takes those parts, one after another. 0 after a notice, 1 if more are needed, 2 once the preview is open.
+@export("app_aaf_feed")
+pub fn app_aaf_feed(handle: u64, data: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.feed_aaf(data)
+}
+
+/// Writes the recordings of the open preview as JSON if `out` is long enough; returns the bytes it needs.
+@export("app_aaf_needs")
+pub fn app_aaf_needs(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let json = s.model.aaf_needs()
+    let need = json.len()
+    if out.len() >= need { for i in 0..need { out[i] = json.byte(i) } }
+    need.to_u32()
+}
+
+/// Tells the preview how many files lie beside the session and how many are missing.
+@export("app_aaf_found")
+pub fn app_aaf_found(handle: u64, files: u32, missing: u32) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.aaf_found(files, missing)
+}
+
+/// Replaces the song with the session. `ids` holds a sample for each recording, 0 for none, and `lost` is 1 where a side is missing.
+@export("app_aaf_build")
+pub fn app_aaf_build(handle: u64, ids: [u32], lost: [u32]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.build_aaf(ids, lost)
+}

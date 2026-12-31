@@ -43,6 +43,21 @@ priv fn Model.offers(m: Model, p: Pick) -> bool {
     m.rec.channels == 0 || p.last() <= m.rec.channels
 }
 
+/// The R of a track, on its header and its strip. Ctrl+click arms it beside the others.
+pub fn arm_button(mut v: ui.View<Msg>, m: Model, id: u32, name: str, w: f64, h: f64) {
+    let armed = m.is_armed(id)
+    letter_button_with(mut v, "arm", "Arm $name for recording", "R", if armed { .Record } else { .Plain }, w, h, Msg.Arm { id }) { mut v =>
+        v.describe(if armed { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, m.about(.Some(.Arm)))
+        v.on_key(.Enter, ui.Mods { cmd: true }, Msg.ArmMore { id })
+        v.on_input(|move e| { arm_pointer(m, e, id) })
+    }
+}
+
+/// What a button that arms answers to the pointer.
+pub fn arm_pointer(m: Model, e: ui.InputEvent, id: u32) -> ui.Reply<Msg> {
+    if e.kind is .Down { button: .Left, .. } && (e.mods.cmd || e.mods.ctrl) { .Send(.ArmMore { id }) } else { heed(m, e, .Arm) }
+}
+
 /// Why a take cannot start: an armed track records something that is not there.
 fn Model.without_input(m: Model) -> Option<str> {
     for a in m.rec.armed {
@@ -204,8 +219,9 @@ priv fn draw_armed_row(mut v: ui.View<Msg>, m: Model, a: Armed, w: f64) {
         }
         write(mut v, if !there { "Not there" } else if a.peak >= 1.0 { "Too loud" } else { gain_text(a.peak) }, w - 54.0, 3.0, 52.0, 14.0, if !there || a.peak >= 1.0 { RED } else { DIM_TEXT }, ui.Font.sized(10.5, 0))
         v.row("pick", ui.Box { h: px(20.0), pad: ui.Insets { left: 66.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
-            value_button(mut v, "input", "Input of $name", if !there && a.pick.song.is_some() { "Gone" } else if there { m.pick_name(a.pick) } else { "${a.pick.name()}?" }, .Field, 82.0, 20.0, ui.Font.sized(11.0, 0), Msg.Open { menu: .PickInput { track: a.track } })
-            v.describe(0, if !there { "This input is not there" } else if a.peak >= 1.0 { "Too loud" } else { "Peak ${gain_text(a.peak)}" })
+            value_button_with(mut v, "input", "Input of $name", if !there && a.pick.song.is_some() { "Gone" } else if there { m.pick_name(a.pick) } else { "${a.pick.name()}?" }, .Field, 82.0, 20.0, ui.Font.sized(11.0, 0), Msg.Open { menu: .PickInput { track: a.track } }) { mut v =>
+                v.describe(0, if !there { "This input is not there" } else if a.peak >= 1.0 { "Too loud" } else { "Peak ${gain_text(a.peak)}" })
+            }
         }
     }
 }

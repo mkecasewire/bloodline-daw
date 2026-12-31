@@ -21,16 +21,37 @@ const WATCH_S = 0.5
 const STALL_S = 1
 // The companion refuses more than 32 messages in waiting for one plugin.
 const MOST_WAITING = 24
+// The place in the song moves by a few blocks as the delay changes. Further away it is a jump.
+const SLACK = MOST_WAITING * 128
 
 // Plugins on a group are tried again after answers were there in time for this long, and twice as long after each new gap.
 const AGAIN_S = 0.5
 const MOST_AGAIN_S = 8
 
 /**
+ * The part of a curve that repeats at a time, `{ from, length, until }`, if one does. `round` has the time from which it repeats
+ * without an end and how long that takes, and then for each part before: from when, how long, and until when.
+ */
+export function roundAt(round, time) {
+  if (time >= round[0]) return { from: round[0], length: round[1], until: Infinity }
+  // The last part that has begun.
+  let [low, high] = [0, (round.length - 2) / 3]
+  while (low < high) {
+    const middle = (low + high) >> 1
+    if (round[2 + middle * 3] <= time) low = middle + 1
+    else high = middle
+  }
+  const [from, length, until] = round.slice(low * 3 - 1, low * 3 + 2)
+  return low && time < until ? { from, length, until } : null
+}
+
+/**
  * The points of a plugin's lanes in `frames` from frame `at` on: `{ at, setting, value }`, with one on the first and the last
- * frame. `moves` has rows of `{ setting, points }`, seconds and value by turns, and lines are straight between them.
+ * frame. `moves` has rows of `{ setting, points }`, seconds and value by turns, and lines are straight between them. With
+ * `round`, as `roundAt` takes it, parts of a row repeat.
  */
 export function movesIn(moves, at, frames, rate) {
+  if (moves.some(({ round }) => round)) return moves.flatMap((row) => (row.round ? roundsIn(row, at, frames, rate) : movesIn([row], at, frames, rate)))
   const made = []
   for (const { setting, points } of moves) {
     const count = points.length / 2
@@ -71,6 +92,24 @@ export function movesIn(moves, at, frames, rate) {
   return made
 }
 
+/** The points of one row that goes round, piece by piece: each round reads the same points. */
+function roundsIn({ setting, points, round }, at, frames, rate) {
+  const made = []
+  for (let place = at; place < at + frames; ) {
+    // The part that repeats here, or the next one. Up to the end of its first round nothing does. Half a frame more, as frames are rounded.
+    const part = roundAt(round, (place + 0.5) / rate)
+    const next = round.findIndex((time, i) => i % 3 === 2 && time * rate > place)
+    const { from, length, until } = part ?? (next < 0 ? { from: round[0], length: round[1], until: Infinity } : { from: round[next], length: round[next + 1], until: round[next + 2] })
+    const count = Math.max(0, Math.floor((place - Math.round(from * rate)) / (length * rate)))
+    const shift = Math.round(count * length * rate)
+    let end = Math.min(Math.round((from + (count + 1) * length) * rate), Math.round(until * rate))
+    end = Math.max(place + 1, Math.min(at + frames, end))
+    for (const move of movesIn([{ setting, points }], place - shift, end - place, rate)) made.push({ ...move, at: move.at + place - at })
+    place = end
+  }
+  return made
+}
+
 const silent = (data, frames) => !data || new Float32Array(data, HEAD, frames * 2).every((x) => Math.abs(x) <= SILENCE)
 
 /**
@@ -87,6 +126,10 @@ export class PlayedStream {
     this.asked = this.next = this.at = 0
     this.notes = held.map((key) => ({ at: 0, key, velocity: 0 }))
     this.held = new Set()
+    // The notes of the song, the keys that they hold, and the frame up to which they were asked for.
+    this.song = null
+    this.sung = new Set()
+    this.upTo = undefined
     // Where the hand has each wheel, and where the plugin has it: unknown for those that something else has moved.
     this.known = new Map([[BEND, 0.5], [MODULATION, 0], [PRESSURE, 0], [PEDAL, 0]])
     this.wheels = wheels && new Map(this.known)
@@ -107,10 +150,81 @@ export class PlayedStream {
   /** `at` is the frame in the next block. */
   note(key, velocity, on, at = 0) {
     // Velocity 0 would let go.
-    this.notes.push({ at, key, velocity: on ? Math.max(velocity, 1 / 127) : 0 })
-    if (on) this.held.add(key)
-    else this.held.delete(key)
+    if (on) {
+      this.press(key, Math.max(velocity, 1 / 127), at)
+      this.held.add(key)
+    } else {
+      this.held.delete(key)
+      // The song still holds it.
+      if (!this.sung.has(key)) this.notes.push({ at, key, velocity: 0 })
+    }
     this.resting = this.tail = 0
+  }
+
+  /** Starts a key again if the hand or the song holds it already. */
+  press(key, velocity, at) {
+    if (this.held.has(key) || this.sung.has(key)) this.notes.push({ at, key, velocity: 0 })
+    this.notes.push({ at, key, velocity })
+  }
+
+  /**
+   * Plays the notes of the song too while it plays, or no longer with null: `{ presses, loop, early }`. `presses` are as from
+   * `pressesOf`, `loop` has `{ start, end }` in frames or is null, and the plugins answer `early` frames late.
+   */
+  sing(song) {
+    this.song = song
+    for (const key of this.sung) if (!song || !holds(song.presses, key, this.upTo)) this.unsing(key, 0)
+  }
+
+  unsing(key, at) {
+    this.sung.delete(key)
+    if (!this.held.has(key)) this.notes.push({ at, key, velocity: 0 })
+  }
+
+  unsingAll(at = 0) {
+    for (const key of this.sung) this.unsing(key, at)
+  }
+
+  /** Adds what the song presses in the next block, which is heard at frame `at`; `here` is where the song is. */
+  follow(at, here, frames) {
+    const { presses, loop, early } = this.song
+    const inside = loop && here < loop.end
+    const length = inside ? loop.end - loop.start : 0
+    let to = at + this.lead * frames + early
+    if (inside && to >= loop.end) to = loop.start + ((to - loop.start) % length)
+    let behind = to - this.upTo
+    if (inside && Math.abs(behind) > length / 2) behind -= Math.sign(behind) * length
+    if (!(Math.abs(behind) <= SLACK)) {
+      this.unsingAll()
+      // What was too soon to ask for in time comes late, rather than not at all.
+      this.upTo = Math.max(Math.min(at, to), to - SLACK)
+      behind = to - this.upTo
+      // Long notes start in the middle, as in the engine.
+      for (const { key, velocity } of sounding(presses, this.upTo, this.rate)) this.start(key, velocity, 0)
+    }
+    let left = behind + frames
+    while (left > 0) {
+      const wraps = inside && this.upTo < loop.end && this.upTo + left >= loop.end
+      const end = wraps ? loop.end : this.upTo + left
+      const place = (frame) => Math.min(frames - 1, Math.max(0, frames - left + frame - this.upTo))
+      for (let i = after(presses, this.upTo); i < presses.length && presses[i].at < end; i++) {
+        const { at: frame, key, velocity } = presses[i]
+        if (velocity) this.start(key, velocity, place(frame))
+        else if (this.sung.has(key)) this.unsing(key, place(frame))
+      }
+      left -= end - this.upTo
+      this.upTo = end
+      if (!wraps) break
+      this.unsingAll(Math.min(frames - 1, Math.max(0, frames - left)))
+      this.upTo = loop.start
+      for (const { key, velocity } of sounding(presses, this.upTo, this.rate)) this.start(key, velocity, Math.min(frames - 1, Math.max(0, frames - left)))
+    }
+  }
+
+  /** A key of the song goes down. */
+  start(key, velocity, at) {
+    this.press(key, velocity, at)
+    this.sung.add(key)
   }
 
   /** Bend from −1 to 1, modulation and pressure from 0 to 1. */
@@ -155,7 +269,8 @@ export class PlayedStream {
   }
 
   ask(frames) {
-    const { notes } = this
+    // Those of the hand and of the song, in order.
+    const notes = this.notes.sort((a, b) => a.at - b.at)
     const [first, ...others] = this.lanes.map((lanes) => (this.playing ? movesIn(lanes, this.at, frames, this.rate) : []))
     const clock = this.playing ? clockIn(this.clock, this.at, frames, this.rate) : []
     const moves = [...this.moves(frames), ...first, ...clock]
@@ -196,10 +311,17 @@ export class PlayedStream {
 
   /**
    * Fills the next block. `at` is the place in the song where it plays, in frames, or undefined while the song is stopped.
-   * False once the stream is over.
+   * With `waits` more notes may come without a key, so silence does not end the stream. `transport` is where the song is, which is
+   * before `at` if effects look ahead. False once it is over.
    */
-  pull(left, right, at) {
+  pull(left, right, at, waits = false, transport = at) {
     const frames = left.length
+    waits ||= !!this.song
+    if (this.song && at !== undefined) this.follow(at, transport, frames)
+    else if (this.upTo !== undefined) {
+      this.unsingAll()
+      this.upTo = undefined
+    }
     this.playing = at !== undefined
     this.at = at === undefined ? this.at + frames : this.sides ? at : at + this.lead * frames
     if (this.asked - this.next < MOST_WAITING) this.ask(frames)
@@ -223,7 +345,7 @@ export class PlayedStream {
     this.stalled = here || !this.asked ? 0 : this.stalled + frames
     this.smooth([left, right], !!data)
     const loud = left.some((x) => Math.abs(x) > SILENCE) || right.some((x) => Math.abs(x) > SILENCE)
-    const busy = this.held.size > 0 || this.notes.length > 0
+    const busy = waits || this.held.size > 0 || this.notes.length > 0
     this.tail = busy ? 0 : this.tail + frames
     this.resting = busy || loud || !here ? 0 : this.resting + frames
     return this.stalled < STALL_S * this.rate && this.resting < REST_S * this.rate && this.tail < TAIL_S * this.rate
@@ -242,7 +364,7 @@ export class PlayedStream {
   /** Lets go of what is still down, wheels too. */
   end() {
     // A key let go since the last block still needs its queued release.
-    for (const { key } of this.notes) this.held.add(key)
+    for (const key of [...this.sung, ...this.notes.map((note) => note.key)]) this.held.add(key)
     this.notes = [...this.held].map((key) => ({ at: 0, key, velocity: 0 }))
     this.turn(0, 0, 0)
     this.pedal(0)
@@ -250,6 +372,38 @@ export class PlayedStream {
     this.sides?.close()
     this.port.close()
   }
+}
+
+/** The place of the first press from a frame on. */
+function after(presses, frame) {
+  let [low, high] = [0, presses.length]
+  while (low < high) {
+    const middle = (low + high) >> 1
+    if (presses[middle].at < frame) low = middle + 1
+    else high = middle
+  }
+  return low
+}
+
+/** Whether a key is down just before a frame. */
+function holds(presses, key, frame) {
+  for (let i = after(presses, frame) - 1; i >= 0; i--) if (presses[i].key === key) return presses[i].velocity > 0
+  return false
+}
+
+/** The notes of at least a second that a frame lies in. */
+function sounding(presses, frame, least) {
+  const down = new Map()
+  const place = after(presses, frame)
+  for (const press of presses.slice(0, place)) press.velocity ? down.set(press.key, press) : down.delete(press.key)
+  const all = []
+  for (let i = place; i < presses.length && down.size; i++) {
+    const { at, key } = presses[i]
+    const press = down.get(key)
+    if (press && at > frame && at - press.at >= least) all.push(press)
+    down.delete(key)
+  }
+  return all
 }
 
 /** The moves of a block as a companion takes them. */

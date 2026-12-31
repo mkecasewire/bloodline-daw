@@ -53,7 +53,8 @@ export function fitWindow({ x, y, w }, h, page) {
 
 /**
  * `app` has the functions for the video of the project: `read()` gives `{ name, size, at, place }` or null, `put(name,
- * size)`, `start(place)` and `sound(sample)` change it. `importSound(name, sample)` hands audio to the project.
+ * size)`, `start(place)` and `sound(sample)` change it. `importSound(name, sample, place)` hands audio to the project
+ * and says whether the song had it already.
  */
 export function createFilm({ app, files, settings, enqueue, importSound, report, status, onDone, onFile = () => {}, shows = canShow, decode = extractAudio, makePlayer = createVideo }) {
   let film = null
@@ -61,9 +62,11 @@ export function createFilm({ app, files, settings, enqueue, importSound, report,
   let file = null
   // The file in the player, which has none while the window is closed.
   let exporting = false
+  let covers = false
   let shown = null
   let parts = null
-  let place = { x: innerWidth - 640, y: 110, w: 360, ...settings.get(KEY)?.place }
+  // Below the strip with its pictures.
+  let place = { x: innerWidth - 640, y: 150, w: 360, ...settings.get(KEY)?.place }
   let closed = settings.get(KEY)?.closed ?? ''
   let last = { position: 0, playing: false, at: 0 }
 
@@ -167,7 +170,7 @@ export function createFilm({ app, files, settings, enqueue, importSound, report,
     if (!visible && !parts) return
     if (!parts) build()
     const { box, element, title, missing, start, sound, player } = parts
-    box.hidden = !visible || exporting
+    box.hidden = !visible || exporting || covers
     const wanted = visible ? file : null
     if (wanted !== shown) {
       shown = wanted
@@ -226,10 +229,11 @@ export function createFilm({ app, files, settings, enqueue, importSound, report,
     if (!file) return
     const { name } = film
     status('Reading the sound of the video…')
+    let shared
     try {
-      await importSound(name.replace(/\.[^.]+$/, '') || name, await decode(file), app.sound)
+      shared = await importSound(name.replace(/\.[^.]+$/, '') || name, await decode(file), app.sound)
     } finally {
-      status('')
+      status(shared ? 'The song already had the sound of this video, so it takes no more space.' : '')
     }
   }
 
@@ -238,6 +242,12 @@ export function createFilm({ app, files, settings, enqueue, importSound, report,
     // Keep the player and the user’s window preference intact during export.
     exporting(on) {
       exporting = on
+      draw()
+    },
+    /** Whether the window would lie over the preferences. It waits until they are closed. */
+    covers(now) {
+      if (now === covers) return
+      covers = now
       draw()
     },
     /** The file of the video, once it is there, and where the song has it, in seconds. */

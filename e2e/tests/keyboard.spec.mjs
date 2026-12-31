@@ -8,13 +8,29 @@ const errors = []
 test.beforeEach(async ({ page }) => {
   errors.length = 0
   page.on('pageerror', (error) => errors.push(error))
+  // Everything that is said, as a screen reader gets it: the next text soon takes the place of the last one on the page.
+  await page.addInitScript(() => {
+    globalThis.said = []
+    new MutationObserver((changes) => {
+      const regions = new Set(changes.map(({ target }) => (target.closest ? target : target.parentElement)?.closest('[aria-live]')))
+      for (const region of regions) if (region?.textContent) said.push(region.textContent)
+    }).observe(document, { subtree: true, childList: true, characterData: true })
+  })
   await page.goto('/')
   await expect(page.getByRole('button', { name: 'Play (Space)' })).toBeAttached()
 })
 test.afterEach(() => expect(errors).toEqual([]))
 
 const focused = (page) => page.locator(':focus')
-const heard = (page, text) => expect(page.locator('[aria-live]', { hasText: text })).toBeAttached()
+
+/** Waits until a text is said that was not asked for before. A failure lists what was said instead. */
+const heard = (page, text) =>
+  expect.poll(() => page.evaluate((text) => {
+    const at = said.findIndex((x) => (typeof text === 'string' ? x.includes(text) : text.test(x)))
+    if (at < 0) return said
+    said.splice(0, at + 1)
+    return 'heard'
+  }, text), `Said: ${text}`).toBe('heard')
 
 /** Presses keys one after another, a frame apart as people do. */
 async function keys(page, ...list) {
@@ -121,7 +137,16 @@ test('the arrow keys go through the groups of a menu', async ({ page }) => {
   await heard(page, 'Select two clips first.')
   await keys(page, 'ArrowLeft')
   await expect(focused(page)).toHaveAttribute('aria-label', 'Edit')
-  await keys(page, 'ArrowRight', 'ArrowDown', 'ArrowDown', 'ArrowDown', 'Enter')
+  // By their names, as entries come and go.
+  const downTo = async (name) => {
+    for (let i = 0; i < 12 && (await focused(page).getAttribute('aria-label')) !== name; i++) await keys(page, 'ArrowDown')
+    await expect(focused(page)).toHaveAttribute('aria-label', name)
+  }
+  await downTo('Time')
+  await keys(page, 'ArrowRight')
+  await expect(focused(page)).not.toHaveAttribute('aria-label', 'Time')
+  await downTo('Repeat…')
+  await keys(page, 'Enter')
   await expect(page.getByRole('button', { name: 'Repeat', exact: true })).toBeAttached()
 })
 
@@ -169,4 +194,21 @@ test('a fade is drawn with the keyboard only', async ({ page }) => {
   await expect(focused(page)).toHaveAttribute('aria-label', /automation$/)
   await keys(page, 'Control+ArrowLeft')
   await heard(page, /bar 1 beat 1, .*, 1 of 2$/)
+})
+
+test('while a panel is open, no key changes the song behind it, and Escape closes the panel', async ({ page }) => {
+  await run(page, 'Add instrument track')
+  await expect(page.getByRole('button', { name: 'Mute Instrument 1' })).toBeAttached()
+  await run(page, 'Try a variant…')
+  const panel = page.locator('#variants')
+  await panel.getByRole('textbox', { name: 'New variant name' }).fill('Second')
+  await panel.getByRole('button', { name: 'Try a variant' }).press('Enter')
+  await expect(panel).toHaveCount(0)
+  await run(page, 'Try a variant…')
+  await panel.getByRole('button', { name: 'What is different' }).press('Enter')
+  await expect(panel.getByText('The tracks and clips match.')).toBeVisible()
+  await keys(page, 'Alt+Shift+T')
+  await keys(page, 'Escape')
+  await expect(panel).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Mute Instrument 2' })).toHaveCount(0)
 })

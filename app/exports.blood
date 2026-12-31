@@ -221,6 +221,15 @@ pub fn app_save(handle: u64, mut out: [u8]) -> u32 {
     need.to_u32()
 }
 
+/// Like `app_save`, but for a program without layers: each is a track with notes of its own, in a group with the track they come from.
+@export("app_save_layers")
+pub fn app_save_layers(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let len = out.len()
+    copy_text(s.model.song.save_layers(), mut out[0..len])
+}
+
 /// Like `app_save`, but very long settings of plugins are keys that `app_setting` reads. No app opens such a song.
 @export("app_save_apart")
 pub fn app_save_apart(handle: u64, mut out: [u8]) -> u32 {
@@ -276,6 +285,41 @@ pub fn app_live_open(handle: u64, name: [u8], xml: [u8]) -> bool {
     s.model.open_live(text, xml)
 }
 
+/// Begins to read a Live set whose unpacked XML has about `size` bytes, a little at a time.
+@export("app_live_begin")
+pub fn app_live_begin(handle: u64, name: [u8], size: u32) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let text = try { std.text.from_utf8_slice(name)? } catch { std.Malformed => return false }
+    s.model.begin_live(text, size.to_u64())
+    true
+}
+
+/// Takes the next bytes of the XML; false if there are too many, after a notice that says so.
+@export("app_live_add")
+pub fn app_live_add(handle: u64, bytes: [u8]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.add_live(bytes)
+}
+
+/// Reads for a millisecond or so. Returns the share that is done: at 1 the set is open like after `app_live_open`, and
+/// below 0 it is refused, after a notice that says what is wrong.
+@export("app_live_read")
+pub fn app_live_read(handle: u64) -> f64 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return -1.0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.read_live() ?? -1.0
+}
+
+/// Forgets the Live set that is being read.
+@export("app_live_drop")
+pub fn app_live_drop(handle: u64) {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.drop_live()
+}
+
 /// Writes the files and sources of the open Live set as JSON if `out` is long enough; returns the bytes it needs.
 @export("app_live_needs")
 pub fn app_live_needs(handle: u64, mut out: [u8]) -> u32 {
@@ -321,7 +365,7 @@ pub fn app_live_build(handle: u64, ids: [u32]) -> bool {
     s.model.build_live(ids)
 }
 
-/// Writes the list of the song's import as text if `out` is long enough; returns the bytes it needs, 0 without an import.
+/// Writes the lists of the song's imports as text if `out` is long enough; returns the bytes it needs, 0 without an import.
 @export("app_import_text")
 pub fn app_import_text(handle: u64, mut out: [u8]) -> u32 {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
@@ -380,16 +424,18 @@ pub fn app_input_levels(handle: u64, levels: [f32]) {
 pub fn app_take(handle: u64, ids: [u32], offset: f64, pass: f64, takes: u32, take: u32) -> bool {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
     defer { std.hot.box_put<State>(handle, move s) }
-    s.model.take(ids, offset, pass, takes, take)
+    let kept = s.model.take(ids, offset, pass, takes, take)
+    s.model.catch_end()
+    kept
 }
 
-/// Places complete samples of one take that was cut off, each on a new track. It began at second `at` of the song; the rest is
-/// as for `app_take`. False if nothing was placed.
+/// Places complete samples of one take that was cut off, each on a new track. It began at second `at` of the song; `idea` is
+/// what `app_idea_track` said then, and that track goes if it is still empty. The rest is as for `app_take`. False if nothing was placed.
 @export("app_rescue")
-pub fn app_rescue(handle: u64, ids: [u32], at: f64, offset: f64, pass: f64, takes: u32, take: u32) -> bool {
+pub fn app_rescue(handle: u64, ids: [u32], at: f64, offset: f64, pass: f64, takes: u32, take: u32, idea: u32 = 0) -> bool {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
     defer { std.hot.box_put<State>(handle, move s) }
-    s.model.rescue(ids, at, offset, pass, takes, take)
+    s.model.rescue(ids, at, offset, pass, takes, take, idea)
 }
 
 /// Adds the parts of a MIDI file as tracks, where it was dropped or at the start marker for a negative x. The status bar
@@ -527,6 +573,14 @@ pub fn app_system(handle: u64, system: u32) -> bool {
     s.model.set_system(system)
 }
 
+/// Tells the app that the browser is Firefox, before it gets the keys that a person chose.
+@export("app_firefox")
+pub fn app_firefox(handle: u64) {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.prefs.firefox = true
+}
+
 /// Shows a message in the status bar until the next action; an empty one clears it.
 @export("app_notice")
 pub fn app_notice(handle: u64, text: [u8]) {
@@ -611,7 +665,7 @@ pub fn app_clip_source(handle: u64, clip: u32, mut out: [f64]) -> u32 {
     need.to_u32()
 }
 
-/// Applies a complete recording to one clip in its own undo step.
+/// Applies a complete recording to one clip in its own undo step. Of several for the clips of one tool, the last applies all.
 @export("app_clip_replace")
 pub fn app_clip_replace(handle: u64, clip: u32, sample: u32, offset_s: f64, dur_s: f64) -> bool {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
@@ -620,7 +674,12 @@ pub fn app_clip_replace(handle: u64, clip: u32, sample: u32, offset_s: f64, dur_
     let done = if s.model.menu is .Beats { place_straight(mut s.model, clip, sample, offset_s, dur_s) }
         else { take_result(mut s.model, clip, sample, offset_s, dur_s) }
     if !done { return false }
+    if next_part(mut s.model) { s.model.stale = true; return true }
+    let cleaned = s.model.menu is .Cleanup
     close_tool(mut s.model)
+    if cleaned { rest_cleanup(mut s.model) }
+    // Tracks that are edited together have a recording each.
+    let _ = s.model.next_cut()
     s.model.prune()
     s.model.preview.clip = 0
     s.model.list_files()
@@ -713,7 +772,7 @@ pub fn app_export_film(handle: u64, seconds: f64, note: [u8]) {
     s.model.set_export_film(seconds, try { std.text.from_utf8_slice(note)? } catch { std.Malformed => return })
 }
 
-/// Reports export state (0 idle, 1 running, 2 finished, 3 failed), progress 0..1, peak dBFS, loudness LUFS, bytes and note.
+/// Reports export state (0 idle, 1 running, 2 finished, 3 failed, 4 how long a finer one takes), progress 0..1, peak dBFS, loudness LUFS, bytes and note.
 @export("app_export_state")
 pub fn app_export_state(
     handle: u64, state: u32, progress: f32, peak_db: f32, lufs: f32, bytes: f64, note: [u8],

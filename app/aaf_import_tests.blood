@@ -1,0 +1,74 @@
+namespace app
+
+priv fn aaf_sound(name: str) -> aaf.Sound { aaf.Sound { name: name.clone(), parts: [aaf.Part {}] } }
+
+priv fn aaf_song() -> aaf.Project {
+    aaf.Project {
+        name: "Reel", begins: "01:00:00:00 at 25 frames a second"
+        tracks: [
+            aaf.Track { name: "Dialog", clips: [
+                aaf.Clip { name: "Voice", start: 1.0, offset: 0.5, dur: 0.5, gain: 0.5, fade_in: 0.1, cross_out: 0.1, line: [aaf.Point { at: 0.5, level: 0.5 }, aaf.Point { at: 1.0, level: 1.0 }] }
+                aaf.Clip { name: "Room", sound: 1, start: 1.5, offset: 0.5, dur: 1.0, cross_in: 0.1 }
+            ] }
+            aaf.Track { name: "Lost", pan: -1.0, clips: [aaf.Clip { name: "Gone", sound: 2, dur: 1.0 }] }
+        ]
+        sounds: [aaf_sound("Voice"), aaf_sound("Room"), aaf_sound("Gone")], labels: [aaf.Label { at: 2.0, name: "Scene 2" }], left_out: ["The picture track."]
+    }
+}
+
+test "an AAF session is shown first and then becomes a song" {
+    let r = Rig.empty()
+    let before = r.m.song.project().tracks.len()
+    r.m.show_aaf("Reel 1", aaf_song())
+    assert r.m.menu is .Aaf && r.m.song.project().tracks.len() == before && r.m.aaf_needs().contains("\"name\":\"Room\"")
+    assert r.m.aaf_found(2, 1)
+    r.redraw()
+    r.press_button("Choose files…")
+    assert r.m.effects[r.m.effects.len() - 1] == (AAF_FILE, 1.0)
+    // Nothing happens before Import, and a wrong answer keeps the preview.
+    assert !r.m.build_aaf([0, 0, 0], [0, 0, 0])
+    r.redraw()
+    r.press_button("Import")
+    let ids = [sample(mut r.m, "Voice", 2.0), sample(mut r.m, "Room", 2.0), 0u32]
+    assert r.m.build_aaf(ids, [0, 1, 0]) && r.m.menu is .None
+    let p = r.m.song.project()
+    assert [t.name.clone() for t in p.tracks] == ["Dialog", "Lost"] && p.tracks[1].pan == -1.0
+    assert p.clips.len() == 2 && p.markers[0].beat == 4.0
+    let (a, b): (view session.Clip, view session.Clip) = (p.clips[0], p.clips[1])
+    assert (a.start, a.offset, a.dur) == (2.0, 0.5, 0.5) && (a.gain, a.fade_in) == (0.5, 0.1) && a.line.len() == 2
+    assert (b.start, a.cross_out, b.cross_in) == (3.0, 0.1, 0.1)
+    let said = r.m.import_text()
+    assert said.contains("The picture track.") && said.contains("The audio of Gone, which could not be read.") && said.contains("One side of the audio of Room") && said.contains("01:00:00:00")
+    r.m.song.undo()
+    assert r.m.song.project().clips.is_empty()
+}
+
+test "a file that is no AAF session leaves the song as it is" {
+    let r = Rig.empty()
+    assert r.m.begin_aaf("Talk", 600.0) && r.m.feed_aaf(Vec.filled<u8>(512, 1)) == 0
+    assert r.m.menu is .None && r.m.notice == "Cannot import Talk. It is not an AAF file."
+    assert r.m.feed_aaf([]) == 0 && !r.m.begin_aaf("Talk", -1.0)
+}
+
+test "an AAF session with surround, mute and pan that moves" {
+    let r = Rig.empty()
+    let p = aaf_song()
+    p.sounds[2].parts[0].channels = 6
+    p.tracks[0].mute = true
+    p.tracks[0].pans = [aaf.Point { at: 1.0, level: -1.0 }, aaf.Point { at: 2.0, level: 1.0 }]
+    r.m.show_aaf("Reel 1", p)
+    r.redraw()
+    r.press_button("Use single tracks")
+    r.redraw()
+    r.press_button("Mix to stereo")
+    r.redraw()
+    r.press_button("Use single tracks")
+    r.redraw()
+    r.press_button("Import")
+    assert r.m.aaf_needs().contains("\"pick\":5")
+    let ids = [sample(mut r.m, "Sound", 2.0) for _ in 0..8]
+    assert r.m.build_aaf(ids, Vec.filled<u32>(8, 0))
+    let made = r.m.song.project()
+    assert made.tracks.len() == 7 && made.tracks[6].name == "Lost 6" && made.tracks[0].mute
+    assert made.tracks[0].lanes[0].param == session.PAN && made.tracks[0].lanes[0].points[1].beat == 4.0
+}

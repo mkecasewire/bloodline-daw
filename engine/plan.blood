@@ -100,6 +100,8 @@ priv struct DeviceSpec {
     instrument: bool
     /// Whether it follows its key after the effects there.
     key_after: bool
+    /// No one may hear the key itself: an export leaves its track out.
+    key_secret: bool = false
     kind: u32
     first: u64
     count: u64
@@ -107,6 +109,11 @@ priv struct DeviceSpec {
     slots: u64
     /// The track whose sound a compressor follows, or `NO_UNIT` for its own.
     key: u64
+    /// The track whose notes play it, `CHORDS` or `NO_UNIT`, and whether the last ones stay.
+    notes: u64 = NO_UNIT
+    keeps: bool = false
+    /// The branch of the Split before it, from 1, or 0.
+    branch: u64
 }
 
 /// Fastest a clip can play its sample; the slowest is one over it. A clip at a quarter to four times its own tempo can
@@ -174,6 +181,8 @@ priv struct Plan {
     device_samples: Vec<u32> = []
     /// The zones of each device, empty for all but sampled instruments and in a short plan.
     zones: Vec<Vec<f64>> = []
+    /// At which strengths the layers of a drum machine play, by its device's place. Those without any are not in it.
+    pad_borders: Vec<(u64, Vec<f64>)> = []
     sends: Vec<Send> = []
     /// Every track after those it gets sound or a key from.
     order: Vec<u64> = []
@@ -186,6 +195,8 @@ priv struct Plan {
     lanes: Vec<Lane> = []
     cell_lanes: Vec<Lane> = []
     points: Vec<Point> = []
+    /// The chords of the song: from which frame on, and what sounds there; see `HARMONY`.
+    harmony: Vec<(u64, u64)> = []
     /// The curves of single notes, made of `points` in frames, and those of the cells' notes, in beats.
     curves: Vec<NoteCurve> = []
     cell_curves: Vec<NoteCurve> = []
@@ -201,6 +212,8 @@ priv struct Plan {
     /// While a row of the launcher has its own tempo, that is in `paces` and the song's are here.
     spare: Vec<Pace> = [Pace { beat: 0.0, second: 0.0, bpm: 120.0 }]
     paced: bool = false
+    /// How far the pitch wheel bends the instrument of each track, in semitones; none if all have the usual range.
+    bend_ranges: Vec<f64> = []
     /// Where each key sounds, for `tune_keys`; none in equal temperament.
     tuning: Option<[f64; 128]> = .None
 }
@@ -271,8 +284,8 @@ priv fn read_plan(words: [f64], rate: f64) -> Result<Plan, u32> {
     let .Some(clip_count) = whole(words[15], MAX_CLIPS) else { return .Err(PLAN_HEADER) }
     let .Some(note_count) = whole(words[16], MAX_NOTES) else { return .Err(PLAN_NOTE) }
     // Each clip may have a line, with a point more at both ends than the project counts.
-    let .Some(lane_count) = whole(words[17], MAX_LANES + MAX_CLIPS + MAX_TRACKS + MAX_CURVE_POINTS) else { return .Err(PLAN_AUTOMATION) }
-    let .Some(point_count) = whole(words[18], MAX_POINTS + 2 * MAX_CLIPS + MAX_TRACKS + MAX_CURVE_POINTS) else { return .Err(PLAN_AUTOMATION) }
+    let .Some(lane_count) = whole(words[17], MAX_LANES + MAX_CLIPS + 2 * MAX_TRACKS + MAX_CURVE_POINTS) else { return .Err(PLAN_AUTOMATION) }
+    let .Some(point_count) = whole(words[18], MAX_POINTS + 2 * MAX_CLIPS + 2 * MAX_TRACKS + MAX_CURVE_POINTS) else { return .Err(PLAN_AUTOMATION) }
     if point_count < lane_count || (lane_count == 0 && point_count != 0) { return .Err(PLAN_AUTOMATION) }
     let .Some(cell_count) = whole(words[19], MAX_CELLS) else { return .Err(PLAN_CELL) }
     let material_rows = clip_count + note_count + lane_count + point_count + cell_count
@@ -340,6 +353,7 @@ priv fn read_plan(words: [f64], rate: f64) -> Result<Plan, u32> {
     let sent = words[params_at..device_samples_at]
     let params: Vec<f64> = Vec.with_capacity(param_count)
     let zones: Vec<Vec<f64>> = Vec.with_capacity(device_count)
+    let pad_borders: Vec<(u64, Vec<f64>)> = []
     let taken = 0u64
     let devices: Vec<DeviceSpec> = Vec.with_capacity(device_count)
     let device_samples: Vec<u32> = Vec.with_capacity(device_sample_count)
@@ -350,11 +364,17 @@ priv fn read_plan(words: [f64], rate: f64) -> Result<Plan, u32> {
         let d = words[devices_at + i * DEVICE_WORDS..]
         let .Some(id) = whole(d[0], 9_007_199_254_740_991) else { return .Err(PLAN_DEVICE) }
         let .Some(owner) = whole(d[1], track_count) else { return .Err(PLAN_DEVICE) }
-        let .Some(role) = whole(d[2], 1 + 2 * track_count) else { return .Err(PLAN_DEVICE) }
-        let instrument = role == 1
-        let key = if role > 1 { (role - 2) / 2 } else { NO_UNIT }
+        // Below 0 for a key that no one may hear.
+        let key_secret = d[2] <= -2.0
+        let .Some(place) = whole(if key_secret { -d[2] } else { d[2] }, (catalog.SPLIT_MOST + 1) * BRANCH - 1) else { return .Err(PLAN_DEVICE) }
+        let (role, branch) = (place % BRANCH, place / BRANCH)
         let .Some(code) = whole(d[3], 4_294_967_295) else { return .Err(PLAN_DEVICE) }
         let kind = code.to_u32()
+        if role > 1 + 2 * track_count + if catalog.takes_notes(kind) { KEEPS + 2 } else { 0 } { return .Err(PLAN_DEVICE) }
+        let instrument = role == 1
+        // An effect that takes no sound to follow may take notes.
+        let (notes, keeps) = if catalog.takes_notes(kind) { read_led(role, tracks) ?? return .Err(PLAN_DEVICE) } else { (NO_UNIT, false) }
+        let key = if role > 1 && notes == NO_UNIT { (role - 2) / 2 } else { NO_UNIT }
         if kind == catalog.GLITCH && !in_range(words[1], 20.0, 400.0) { return .Err(PLAN_DEVICE) }
         if id == 0 || !ids.insert(id) { return .Err(PLAN_DEVICE) }
         let first = i == 0 || devices[i - 1].owner != owner
@@ -362,17 +382,19 @@ priv fn read_plan(words: [f64], rate: f64) -> Result<Plan, u32> {
         if first { in_chain = 0 }
         if instrument {
             let plays = owner < track_count && tracks[owner].kind == 0
-            if !first || !plays || !catalog.is_instrument(kind) { return .Err(PLAN_DEVICE) }
+            if branch != 0 || !first || !plays || !catalog.is_instrument(kind) { return .Err(PLAN_DEVICE) }
         } else {
             in_chain += 1
             let leaves = kind == OUTSIDE && role == 0 && (owner == track_count || tracks[owner].kind != 0)
             if in_chain > MAX_CHAIN || !(leaves || catalog.is_effect(kind)) { return .Err(PLAN_DEVICE) }
             if key != NO_UNIT && !catalog.takes_key(kind) { return .Err(PLAN_DEVICE) }
+            // Branch by branch behind a Split, without another one or a plugin.
+            if branch != 0 && (first || kind == catalog.SPLIT || kind == OUTSIDE || (devices[i - 1].kind != catalog.SPLIT && (devices[i - 1].branch == 0 || devices[i - 1].branch > branch))) { return .Err(PLAN_DEVICE) }
         }
         let count = catalog.param_count(kind).to_u64()
         let sampled = kind == catalog.SAMPLED
         let slots = if sampled { whole(d[5], multisample.MAX_RECORDINGS) ?? return .Err(PLAN_DEVICE) } else { catalog.sample_count(kind).to_u64() }
-        let total = if sampled && full { whole(d[4], MAX_DEVICE_PARAMS) ?? return .Err(PLAN_DEVICE) } else { count }
+        let total = if sampled && full || kind == catalog.DRUMS { whole(d[4], MAX_DEVICE_PARAMS) ?? return .Err(PLAN_DEVICE) } else { count }
         if d[4] != total.to_f64() || total < count || d[5] != slots.to_f64() { return .Err(PLAN_DEVICE) }
         if total > param_count - taken || slots > device_sample_count - sample_at { return .Err(PLAN_DEVICE) }
         for k in 0..count {
@@ -381,7 +403,11 @@ priv fn read_plan(words: [f64], rate: f64) -> Result<Plan, u32> {
             params.push(sent[taken + k])
         }
         let own = sent[taken + count..taken + total]
-        if own.is_empty() {
+        if kind == catalog.DRUMS {
+            if !catalog.valid_pad_borders(own) { return .Err(PLAN_DEVICE) }
+            if !own.is_empty() { pad_borders.push((i, own.to_vec())) }
+            zones.push([])
+        } else if own.is_empty() {
             if slots > multisample.MAX_RECORDINGS { return .Err(PLAN_DEVICE) }
             zones.push([])
         } else {
@@ -392,7 +418,7 @@ priv fn read_plan(words: [f64], rate: f64) -> Result<Plan, u32> {
             let .Some(s) = whole(words[device_samples_at + sample_at + k], 4_294_967_295) else { return .Err(PLAN_DEVICE) }
             device_samples.push(s.to_u32())
         }
-        devices.push(DeviceSpec { id, owner, instrument, kind, first: param_at, count, first_slot: sample_at, slots, key, key_after: role > 1 && role % 2 == 1 })
+        devices.push(DeviceSpec { id, owner, instrument, kind, first: param_at, count, first_slot: sample_at, slots, key, key_after: key != NO_UNIT && role % 2 == 1, notes, keeps, key_secret, branch })
         param_at += count
         taken += total
         sample_at += slots
@@ -463,6 +489,7 @@ priv fn read_plan(words: [f64], rate: f64) -> Result<Plan, u32> {
             else { return .Err(PLAN_AUTOMATION) }
         auto
     }
+    let bend_ranges: Vec<f64> = []
     // The automation of cells, the lines over them and the curves of notes come last.
     let first_cell = std.slice.partition_point(lanes.view_of()) { l => l.what < CELL_MOVES }
     let cell_lanes = lanes[first_cell..].to_vec()
@@ -470,6 +497,7 @@ priv fn read_plan(words: [f64], rate: f64) -> Result<Plan, u32> {
     let cell_lines = take_curves(mut lanes, mut points, CELL_LINES, 1.0)
     let cell_curves = take_curves(mut lanes, mut points, CELL_CURVES, 1.0)
     let curves = take_curves(mut lanes, mut points, NOTE_CURVES, rate)
+    let harmony: Vec<(u64, u64)> = []
     if !lanes.is_empty() {
         // The lines over clips come before them. From here on their points count in frames.
         while !lanes.is_empty() && lanes[lanes.len() - 1].what == LINES {
@@ -480,8 +508,18 @@ priv fn read_plan(words: [f64], rate: f64) -> Result<Plan, u32> {
             for k in row.first..row.first + row.count { points[k].at *= rate }
         }
         // Nor are the delays of tracks lanes.
+        for row in lanes {
+            if row.what != 0 || row.param != HARMONY { continue }
+            for x in points[row.first..row.first + row.count] { harmony.push((to_frame(x.at, rate), x.value.to_u64())) }
+        }
         for row in lanes { if row.what == 0 && row.param == DELAY { tracks[row.index].delay = std.f64.round(points[row.first].value * rate).to_i64() } }
-        lanes.retain { l => l.what != 0 || l.param != DELAY }
+        // The ranges of the pitch wheels neither.
+        for row in lanes {
+            if row.what != 0 || row.param != BEND_RANGE { continue }
+            if bend_ranges.is_empty() { bend_ranges = Vec.filled(track_count, synth.USUAL_BEND) }
+            bend_ranges[row.index] = points[row.first].value
+        }
+        lanes.retain { l => l.what != 0 || (l.param != DELAY && l.param != HARMONY && l.param != BEND_RANGE) }
         if lanes.len() > MAX_LANES { return .Err(PLAN_AUTOMATION) }
     }
     if clip_count > 1 && !clips_sorted {
@@ -512,7 +550,9 @@ priv fn read_plan(words: [f64], rate: f64) -> Result<Plan, u32> {
         tracks: move tracks
         devices: move devices
         params: move params
+        bend_ranges: move bend_ranges
         zones: move zones
+        pad_borders: move pad_borders
         device_samples: move device_samples
         sends: move sends
         order: move order
@@ -522,6 +562,7 @@ priv fn read_plan(words: [f64], rate: f64) -> Result<Plan, u32> {
         lanes: move lanes
         cell_lanes: move cell_lanes
         points: move points
+        harmony: move harmony
         bends: !curves.is_empty() || !cell_curves.is_empty()
         curves: move curves
         cell_curves: move cell_curves

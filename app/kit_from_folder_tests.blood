@@ -1,0 +1,261 @@
+/// Makes kits from made-up folders, in the place of the host that reads the files.
+namespace app;
+
+// The audio of a file is that of a built-in sound, mono at 48 kHz.
+priv fn folder_audio(id: str, gain: f32) -> Vec<f32> {
+    let .Some(a) = sounds.render(id, 120.0, 48000.0) else { return [] }
+    [gain * if j < a.right.len() { 0.5 * (a.left[j] + a.right[j]) } else { a.left[j] } for j in 0..a.left.len()]
+}
+
+// Reads what is asked for until the kit is made. Returns which files were opened and which came into the song.
+priv fn read_kit(mut r: Rig, audio: [str]) -> (Vec<u32>, Vec<u32>) {
+    let opened: Vec<u32> = []
+    let kept: Vec<u32> = []
+    r.m.effects.retain { x => x.0 != FOLDER_KIT }
+    loop {
+        let file = r.m.next_kit_file()
+        if file < 0.0 { break }
+        assert !opened.contains(file.to_u32()) && opened.len() < 100
+        opened.push(file.to_u32())
+        let data = folder_audio(audio[file.to_u64() % audio.len()], 1.0)
+        assert r.m.heard_kit_file(file.to_u32(), 48000.0, data.len().to_u32(), data, [])
+    }
+    let wants = r.m.kit_wants()
+    if wants.is_empty() { return (opened, kept) }
+    let pairs: Vec<u32> = []
+    for i in 1..wants.len() {
+        let data = folder_audio(audio[wants[i].to_u64() % audio.len()], 1.0)
+        let id = r.m.song.begin_sample("file ${wants[i]}", 48000.0, 1, data.len()) ?? 0
+        assert r.m.song.feed_sample(id, data, [])
+        kept.push(wants[i].to_u32())
+        pairs.push(wants[i].to_u32())
+        pairs.push(id)
+    }
+    assert r.m.kit_arrived(wants[0].to_u32(), pairs)
+    r.redraw()
+    (opened, kept)
+}
+
+// The files on the pads of a drum machine; 999 for none.
+priv fn pad_files(r: Rig, device: u32) -> Vec<u32> {
+    let out: Vec<u32> = []
+    let .Some(x) = r.m.song.device(device) else { return [] }
+    for pad in 0..16u64 {
+        let name = if r.m.song.sample(x.samples[pad * 8]) is .Some(s) { s.name.replace("file ", "").replace(".0", "") } else { "" }
+        out.push(std.num.parse_u32(name) catch { std.Malformed | std.Overflow => 999 })
+    }
+    out
+}
+
+priv const EAR_KINDS: [str; 9] = ["kick-round", "snare-fat", "clap-room", "hat-closed", "hat-live-open", "tom-low", "crash-dark", "ride", "conga-high"]
+priv const TOLD_KINDS: [str; 9] = ["Kick", "Snare", "Clap", "Closed Hat", "Open Hat", "Tom", "Crash", "Ride", "Conga"]
+// The place in these two that suits each pad from key 36 on. Toms are told by their folder or their sound.
+priv const PAD_KINDS: [u32; 16] = [0, 8, 1, 2, 1, 5, 3, 5, 3, 5, 4, 5, 5, 6, 5, 7]
+
+priv fn sixty_told() -> Vec<str> { ["Pack/${TOLD_KINDS[i % 9]} ${i / 9 + 1}.wav" for i in 0..60u64] }
+priv fn sixty_untold() -> Vec<str> { ["Pack/Take ${i + 1}.wav" for i in 0..60u64] }
+
+test "names of many habits say which drum a file is" {
+    for (path, want) in [
+        ("Kick 01.wav", KitPart.Kick), ("Pack/BD_Deep.wav", .Kick), ("TR 808 bass drum.wav", .Kick), ("HardKick02.aif", .Kick), ("Kick Kit - Snare 1.wav", .Snare)
+        ("sd-tight.wav", .Snare), ("Claps/Boom 3.wav", .Clap), ("OpenHat_3.wav", .Open), ("HiHat Closed.wav", .Closed), ("Open Hats/Hat 7.wav", .Open), ("OH 2.wav", .Open)
+        ("LowTom.wav", .Tom), ("Crash A.wav", .Crash), ("Rides/12.wav", .Ride), ("Rimshot.wav", .Rim), ("Shaker loud.wav", .Percussion), ("Kicks/Deep/Boom.wav", .Kick)
+    ] { assert new_kit_file(path).part == .Some(want) && new_kit_file(path).sure }
+    // Only the sound says whether this one is open.
+    assert new_kit_file("Hat 7.wav").part == .Some(.Closed) && !new_kit_file("Hat 7.wav").sure
+    for path in ["Boom 3.wav", "Kicks and Snares/03.wav", "Custom bottom.wav", "Bride.wav", "That one.wav"] { assert new_kit_file(path).part.is_none() }
+}
+
+test "the ear tells most of the built-in drums apart" {
+    let (all, right) = (0u64, 0u64)
+    for s in sounds.SOUNDS {
+        let want: KitPart = if s.id.starts_with("kick") || s.id.ends_with("-kick") { .Kick } else if s.id.starts_with("snare") { .Snare } else if s.id.starts_with("clap") { .Clap }
+            else if s.id.starts_with("hat-") { if s.id.ends_with("open") || s.id == "hat-sizzle" { .Open } else { .Closed } }
+            else if s.id.starts_with("tom-") { .Tom } else if s.id.starts_with("ride") || s.id.starts_with("crash") { .Crash } else { continue }
+        all += 1
+        if drum_part_heard(kit_ear(folder_audio(s.id, 1.0), 48000.0)) == want { right += 1 }
+    }
+    assert all > 60 && right * 100 >= all * 90
+}
+
+test "sixty files with telling names become a kit in one step, and only those in use are read" {
+    let r = pads_rig(1280.0, 720.0)
+    let x = pads_device(r)
+    let before = r.m.song.save()
+    let steps = r.m.song.step_counts().0
+    r.m.place(1.0, true)
+    r.m.effects.clear()
+    assert r.m.take_kit_files(x.id, 0, sixty_told())
+    let (opened, kept) = read_kit(mut r, EAR_KINDS)
+    let on = pad_files(r, x.id)
+    for pad in 0..16u64 { assert on[pad] < 60 && on[pad] % 9 == PAD_KINDS[pad] && kept.contains(on[pad]) }
+    assert opened.len() == 16 && kept.len() == 16
+    // The beat goes on: nothing but the kit was asked of the host.
+    assert r.m.clock.playing && r.m.effects.view_of().all({ e => e.0 == FOLDER_KIT })
+    // The hats cut each other off, and nothing else does.
+    for pad in 0..16u32 { assert drum_value(r, pad, DRUM_PAD_CHOKE) == if pad is 6 | 8 | 10 { 1.0 } else { 0.0 } }
+    assert r.m.song.step_counts().0 == steps + 1
+    let made = pads_device(r)
+    r.key(CTRL, 122.0)
+    assert pads_device(r) == x && r.m.song.step_counts().0 == steps
+    r.key(CTRL, 121.0)
+    assert pads_device(r) == made && before != r.m.song.save()
+}
+
+test "sixty files whose names say nothing are told by their sound" {
+    let r = pads_rig(1280.0, 720.0)
+    let id = pads_device(r).id
+    assert r.m.take_kit_files(id, 0, sixty_untold())
+    let (opened, kept) = read_kit(mut r, EAR_KINDS)
+    let on = pad_files(r, id)
+    for pad in 0..16u64 {
+        // By ear a ride is a cymbal, and percussion stands in for toms that were not found soon enough.
+        let kinds: Vec<u32> = if PAD_KINDS[pad] is 6 | 7 { [6, 7] } else if PAD_KINDS[pad] == 5 { [5, 8] } else { [PAD_KINDS[pad]] }
+        assert on[pad] < 60 && kinds.contains(on[pad] % 9)
+    }
+    assert kept.len() == 16 && opened.len() <= 60 && r.m.song.samples().len() <= 17 + 16
+}
+
+test "another kit changes all pads but the locked ones, and what no step needs leaves the song" {
+    let r = pads_rig(1280.0, 720.0)
+    let id = pads_device(r).id
+    assert r.controls("Another kit").is_empty() && r.controls("Lock pad 1").is_empty()
+    assert r.m.take_kit_files(id, 0, sixty_told())
+    let _ = read_kit(mut r, EAR_KINDS)
+    let old = pad_files(r, id)
+    r.press_button("Lock pad 1")
+    r.press_button("Lock pad 11")
+    let steps = r.m.song.step_counts().0
+    r.press_button("Another kit")
+    let _ = read_kit(mut r, EAR_KINDS)
+    let new = pad_files(r, id)
+    assert new[0] == old[0] && new[10] == old[10] && r.m.song.step_counts().0 == steps + 1
+    for pad in 0..16u64 { if pad != 0 && pad != 10 { assert new[pad] % 9 == old[pad] % 9 && new[pad] < 60 }; if pad is 2 | 3 | 13 { assert new[pad] != old[pad] } }
+    r.press_button("Unlock pad 1")
+    r.press_button("Another kit")
+    let _ = read_kit(mut r, EAR_KINDS)
+    assert pad_files(r, id)[0] != old[0] && pad_files(r, id)[10] == old[10]
+    // The last kit is undone and a new one takes its place in the history, so its own sounds are gone.
+    let gone = [s.id for s in r.m.song.samples()].len()
+    r.key(CTRL, 122.0)
+    r.press_button("Another kit")
+    let _ = read_kit(mut r, EAR_KINDS)
+    let have = r.m.song.samples().len()
+    r.key(CTRL, 122.0)
+    r.press_button("Another kit")
+    let (_, kept) = read_kit(mut r, EAR_KINDS)
+    assert r.m.song.samples().len() <= have + kept.len() && gone > 16
+}
+
+test "the arrow keys on a pad go through the sounds of its kind, also when pressed quickly" {
+    let r = pads_rig(1280.0, 720.0)
+    let id = pads_device(r).id
+    assert r.m.take_kit_files(id, 0, sixty_told())
+    let _ = read_kit(mut r, EAR_KINDS)
+    let old = pad_files(r, id)
+    assert old[3] == 2
+    r.tab_to("Pad 4")
+    r.key(0, 63235.0)
+    let (opened, _) = read_kit(mut r, EAR_KINDS)
+    assert opened == [11] && pad_files(r, id)[3] == 11 && r.m.dock is .Some(d) && d.pad == 3
+    r.key(0, 63235.0)
+    r.key(0, 63233.0)
+    let _ = read_kit(mut r, EAR_KINDS)
+    assert pad_files(r, id)[3] == 29
+    for _ in 0..3 { r.key(0, 63234.0) }
+    let _ = read_kit(mut r, EAR_KINDS)
+    // Back past the first one to the last.
+    assert pad_files(r, id)[3] == 2 || pad_files(r, id)[3] == 56
+    let new = pad_files(r, id)
+    for pad in 0..16u64 { if pad != 3 { assert new[pad] == old[pad] } }
+}
+
+test "a new sound on a pad comes at its own pitch, not tuned like the one before" {
+    let r = pads_rig(1280.0, 720.0)
+    let id = pads_device(r).id
+    assert r.m.take_kit_files(id, 0, sixty_told())
+    let _ = read_kit(mut r, EAR_KINDS)
+    // As "Tune to the song…" does with the kick.
+    assert r.m.song.set_device_param(id, DRUM_PAD_PITCH, -2.74) && r.m.song.set_device_param(id, DRUM_PAD_PAN, 0.5)
+    r.tab_to("Pad 1")
+    r.key(0, 63235.0)
+    let _ = read_kit(mut r, EAR_KINDS)
+    assert pad_files(r, id)[0] != 0 && r.m.song.device(id) is .Some(x) && x.params[DRUM_PAD_PITCH.to_u64()] == 0.0 && x.params[DRUM_PAD_PAN.to_u64()] == 0.5
+    r.key(CTRL, 122.0)
+    assert r.m.song.device(id) is .Some(x) && x.params[DRUM_PAD_PITCH.to_u64()] == -2.74
+}
+
+test "a sound that waits for a menu to close is asked for again if undo changed the pad meanwhile" {
+    let r = pads_rig(1280.0, 720.0)
+    let id = pads_device(r).id
+    assert r.m.take_kit_files(id, 0, sixty_told())
+    let _ = read_kit(mut r, EAR_KINDS)
+    let old = pad_files(r, id)
+    for _ in 0..2 {
+        send(mut r, .FolderKit { msg: .Step { pad: 3, later: true } })
+        // The second one finds a menu open.
+        if pad_files(r, id)[3] != 2 { r.m.menu = .Heavy }
+        let _ = read_kit(mut r, EAR_KINDS)
+    }
+    assert pad_files(r, id)[3] == 11 && r.m.song.undo()
+    r.m.menu = .None
+    r.redraw()
+    let _ = read_kit(mut r, EAR_KINDS)
+    assert pad_files(r, id)[3] == 11
+    for pad in 0..16u64 { if pad != 3 { assert pad_files(r, id)[pad] == old[pad] } }
+}
+
+test "a kit stops when undo takes its drum machine and a synth gets the same id" {
+    let r = Rig.new()
+    let track = r.m.song.add_track("Drums") ?? 0
+    let id = r.m.song.set_instrument(track, catalog.DRUMS) ?? 0
+    assert id != 0 && r.m.take_kit_files(id, 0, sixty_told()) && r.m.next_kit_file() == 0.0
+    let turn = r.m.kit_wants()[0].to_u32()
+    assert r.m.song.undo() && r.m.next_kit_file() == -1.0
+    assert r.m.song.set_instrument(track, catalog.SYNTH) == .Some(id)
+    let before = r.m.song.save()
+    assert r.m.next_kit_file() == -1.0 && r.m.kit_wants().len() == 1 && !r.m.kit_arrived(turn, []) && r.m.kit_wants().is_empty()
+    assert r.m.song.save() == before && !r.m.reads_kit(id)
+}
+
+test "a quiet and a loud recording come close to each other" {
+    let r = pads_rig(1280.0, 720.0)
+    let id = pads_device(r).id
+    assert r.m.take_kit_files(id, 0, ["Snare a.wav", "Snare b.wav"])
+    for gain in [1.0f32, 0.5] {
+        let file = r.m.next_kit_file().to_u32()
+        let data = folder_audio("snare-fat", gain)
+        assert r.m.heard_kit_file(file, 48000.0, data.len().to_u32(), data, [])
+    }
+    let _ = read_kit(mut r, ["snare-fat"])
+    assert drum_value(r, 4, DRUM_PAD_LEVEL) / drum_value(r, 2, DRUM_PAD_LEVEL) > 1.7
+    // The pads that got nothing keep their drums.
+    assert drum_value(r, 0, 0) == 0.0 && drum_value(r, 2, 0) == 6.0
+}
+
+test "damaged files, loops and strange answers are passed over, and a folder without a drum machine makes one" {
+    let r = Rig.new()
+    r.m.menu = .None
+    let tracks = r.m.song.project().tracks.len()
+    assert !r.m.take_kit_files(0, 0, []) && !r.m.take_kit_files(77, 4000000000, ["a.wav"])
+    assert r.m.take_kit_files(77, 0, ["Kick 1.wav", "Kick loop 90.wav", "Kick 2.wav", "Snare.wav"])
+    assert r.m.next_kit_file() == 0.0
+    assert r.m.heard_kit_file(0, 0.0, 0, [], []) && !r.m.heard_kit_file(9, 48000.0, 1, [0.5], []) && r.m.next_kit_file() == 2.0
+    assert r.m.heard_kit_file(2, 48000.0, 48000 * 60, [0.5], []) && r.m.heard_kit_file(3, 48000.0, 2, [std.f32.NAN, 0.5], [])
+    assert r.m.next_kit_file() == -1.0 && r.m.kit_wants().len() == 1 && !r.m.kit_arrived(99, []) && !r.m.kit_arrived(r.m.kit_wants()[0].to_u32(), [5])
+    assert r.m.kit_arrived(r.m.kit_wants()[0].to_u32(), []) && r.m.notice == "No drum sounds were found there." && r.m.song.project().tracks.len() == tracks
+    let steps = r.m.song.step_counts().0
+    assert r.m.take_kit_files(0, 0, sixty_told())
+    let _ = read_kit(mut r, EAR_KINDS)
+    assert r.m.song.project().tracks.len() == tracks + 1 && r.m.song.step_counts().0 == steps + 1
+    assert r.m.open_drums() is .Some((_, x)) && pad_files(r, x.id)[0] % 9 == 0 && r.controls("Another kit").len() == 1
+}
+
+test "a folder is a kit anywhere on the drum machine, several files only on its pads" {
+    let r = pads_rig(1280.0, 720.0)
+    let id = pads_device(r).id
+    let (x, y) = centre(r.control("Pad 7"))
+    assert r.m.kit_drop(x, y, true) == id && r.m.kit_drop(x, y, false) == id
+    assert r.m.kit_drop(r.m.column_w() + 60.0, y, true) == id && r.m.kit_drop(r.m.column_w() + 60.0, y, false) == 0
+    assert r.m.kit_drop(400.0, 200.0, true) == 0 && r.m.kit_drop(std.f64.NAN, y, true) == 0
+}

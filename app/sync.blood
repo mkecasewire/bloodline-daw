@@ -1,4 +1,4 @@
-/// MIDI clock sync: sends clock to chosen outputs with an offset in ms, or follows one input.
+/// MIDI sync: sends clock or timecode to chosen outputs with an offset in ms, or follows one input.
 namespace app;
 
 /// Turns MIDI sync off and stops sending or following.
@@ -36,16 +36,23 @@ pub struct Sync {
     pub problem: str = ""
     pub inputs: Vec<SyncPort> = []
     pub outputs: Vec<SyncPort> = []
+    pub code: Timecode = Timecode {}
+    /// Whether the song runs by another machine now, and whether its loop is left out meanwhile.
+    pub leads: bool = false
+    pub loop_rests: bool = false
+    /// The browser refused the messages that say where a song at rest stands.
+    pub partial: bool = false
 }
 
 /// Actions from the Sync page in Preferences.
-@derive(Copy, Eq)
 pub enum SyncMsg {
     ToggleOn
     Follow { index: u32 }
     StopFollow
     ToggleOutput { index: u32 }
     StepOffset { index: u32, by: f64 }
+    Timecode { msg: TimecodeMsg }
+    AskAgain
 }
 
 @derive(std.Json)
@@ -55,6 +62,11 @@ priv struct SyncReport {
     problem: str = ""
     inputs: Vec<SyncPort> = []
     outputs: Vec<SyncPort> = []
+    timecode: bool = false
+    rate: u32 = 1
+    start: str = "01:00:00:00"
+    leads: bool = false
+    partial: bool = false
 }
 
 @derive(std.Json)
@@ -68,6 +80,9 @@ priv struct SyncConfig {
     on: bool = false
     input: str = ""
     outputs: Vec<SyncOutputChoice> = []
+    timecode: bool = false
+    rate: u32 = 1
+    start: str = ""
 }
 
 priv fn ascii_lower_byte(b: u8) -> u8 {
@@ -88,7 +103,7 @@ pub fn same_device(a: SyncPort, b: SyncPort) -> bool {
 
 /// Draws the Sync page inside Preferences.
 pub fn sync_page(mut v: ui.View<Msg>, s: Sync) {
-    heading(mut v, "MIDI clock sync")
+    heading(mut v, "MIDI clock and timecode")
     let toggle_label = if s.on { "Turn off" } else { "Turn on" }
     let toggle_look: Look = if s.on { .On } else { .Plain }
     if s.state is .Unavailable {
@@ -100,7 +115,7 @@ pub fn sync_page(mut v: ui.View<Msg>, s: Sync) {
         return
     }
     if !s.on {
-        note(mut v, "Play in time with drum machines and other programs.", 38.0)
+        note(mut v, "Play in time with drum machines, film recorders and other programs.", 38.0)
         note(mut v, "MIDI is asked for only when sync is turned on.", 56.0)
         placed(mut v, "sync-on", TEXT_X, 82.0) { mut v =>
             button(mut v, "press", toggle_label, toggle_look, 90.0, 26.0, false, Msg.Sync { msg: .ToggleOn })
@@ -112,18 +127,23 @@ pub fn sync_page(mut v: ui.View<Msg>, s: Sync) {
         note(mut v, s.problem, y)
         y += 18.0
     } else if !s.following.is_empty() {
-        note(mut v, "Following ${s.following}.", y)
+        note(mut v, if s.loop_rests { "The loop is off while following ${s.following}." } else { "Following ${s.following}." }, y)
         y += 18.0
     } else {
-        note(mut v, "Send clock to outputs, or follow one input. Never both on the same device.", y)
+        note(mut v, if s.code.on { "Send timecode to outputs, or follow another device." } else { "Send clock to outputs, or follow another device." }, y)
         y += 18.0
     }
-    let rows_y = y + 34.0
+    let rows_y = y + 34.0 + (if s.code.on { TIMECODE_H - 24.0 } else { 0.0 })
+    let out_y = rows_y + 18.0 + ITEM_H * (s.inputs.len() + 1).to_f64() + 14.0
+    write(mut v, "Follow input", TEXT_X, rows_y, W - TEXT_X - 16.0, 14.0, TEXT, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
+    write(mut v, "Send ${if s.code.on { "timecode" } else { "clock" }} to outputs (offset in ms)", TEXT_X, out_y, W - TEXT_X - 16.0, 14.0, TEXT, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
+    if s.outputs.is_empty() { note(mut v, "No MIDI outputs found.", out_y + 20.0) }
     placed(mut v, "sync-toggle", TEXT_X, y) { mut v =>
         button(mut v, "press", toggle_label, toggle_look, 90.0, 24.0, false, Msg.Sync { msg: .ToggleOn })
     }
-    let out_y = rows_y + 18.0 + ITEM_H * (s.inputs.len() + 1).to_f64() + 14.0
-    write(mut v, "Follow input", TEXT_X, rows_y, W - TEXT_X - 16.0, 14.0, TEXT, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
+    if s.partial { placed(mut v, "sync-ask", TEXT_X + 302.0, y) { mut v => button(mut v, "press", "Ask again", .Plain, 74.0, 24.0, false, Msg.Sync { msg: .AskAgain }) } }
+    // A container of its own: text is painted before the controls of its container.
+    v.stack("timecode", ui.Box { w: .Fill, h: .Fill }) { mut v => draw_timecode(mut v, s.code, TEXT_X, y) }
     placed(mut v, "sync-inputs", PAGES_W + 4.0, rows_y + 16.0) { mut v =>
         let w = W - PAGES_W - 20.0
         let none_on = !s.inputs.view_of().any({ p => p.on })
@@ -133,10 +153,7 @@ pub fn sync_page(mut v: ui.View<Msg>, s: Sync) {
             choice(mut v, "in", p.name, w, p.on, FIELD, Msg.Sync { msg: .Follow { index: i.to_u32() } })
         } }
     }
-    write(mut v, "Send clock to outputs (offset in ms)", TEXT_X, out_y, W - TEXT_X - 16.0, 14.0, TEXT, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
-    if s.outputs.is_empty() {
-        note(mut v, "No MIDI outputs found.", out_y + 20.0)
-    } else {
+    if !s.outputs.is_empty() {
         placed(mut v, "sync-outputs", PAGES_W + 4.0, out_y + 16.0) { mut v =>
             let w = W - PAGES_W - 20.0
             for i in 0..s.outputs.len() { v.col_ix(i, ui.Box { h: px(ITEM_H) }) { mut v =>
@@ -145,13 +162,13 @@ pub fn sync_page(mut v: ui.View<Msg>, s: Sync) {
                 let ms = p.offset.round().to_i64()
                 let sign = if ms > 0 { "+" } else { "" }
                 v.row("row", ui.Box { w: px(w), h: px(ITEM_H), gap: 4.0 }) { mut v =>
-                    let btn_w = w - 134.0
+                    let btn_w = w - 144.0
                     choice(mut v, "out", p.name, btn_w, p.on, FIELD, Msg.Sync { msg: .ToggleOutput { index: idx } })
-                    button(mut v, "m5", "-5", .Plain, 26.0, ITEM_H - 2.0, false, Msg.Sync { msg: .StepOffset { index: idx, by: -5.0 } })
-                    button(mut v, "m1", "-", .Plain, 22.0, ITEM_H - 2.0, false, Msg.Sync { msg: .StepOffset { index: idx, by: -1.0 } })
-                    write(mut v, "${sign}${ms}", 0.0, 0.0, 28.0, ITEM_H - 2.0, TEXT, ui.Font.sized(10.0, ui.FACE_MONO))
-                    button(mut v, "p1", "+", .Plain, 22.0, ITEM_H - 2.0, false, Msg.Sync { msg: .StepOffset { index: idx, by: 1.0 } })
-                    button(mut v, "p5", "+5", .Plain, 26.0, ITEM_H - 2.0, false, Msg.Sync { msg: .StepOffset { index: idx, by: 5.0 } })
+                    change_button(mut v, "m5", "${p.name}: 5 ms earlier", "-5", "${sign}${ms} ms", .Plain, 26.0, ITEM_H - 2.0, Msg.Sync { msg: .StepOffset { index: idx, by: -5.0 } })
+                    change_button(mut v, "m1", "${p.name}: 1 ms earlier", "-", "${sign}${ms} ms", .Plain, 22.0, ITEM_H - 2.0, Msg.Sync { msg: .StepOffset { index: idx, by: -1.0 } })
+                    v.stack("offset", ui.Box { w: px(28.0), h: px(ITEM_H - 2.0) }) { mut v => write(mut v, "${sign}${ms}", 0.0, 4.0, 28.0, 14.0, TEXT, ui.Font.aligned(10.0, ui.FACE_MONO, .Center)) }
+                    change_button(mut v, "p1", "${p.name}: 1 ms later", "+", "${sign}${ms} ms", .Plain, 22.0, ITEM_H - 2.0, Msg.Sync { msg: .StepOffset { index: idx, by: 1.0 } })
+                    change_button(mut v, "p5", "${p.name}: 5 ms later", "+5", "${sign}${ms} ms", .Plain, 26.0, ITEM_H - 2.0, Msg.Sync { msg: .StepOffset { index: idx, by: 5.0 } })
                 }
             } }
         }
@@ -163,12 +180,13 @@ pub fn sync_h(s: Sync) -> f64 {
     if !s.on || s.state is .Unavailable { return 180.0 }
     let in_rows = (s.inputs.len() + 1).to_f64()
     let out_rows = std.f64.max(1.0, s.outputs.len().to_f64())
-    160.0 + ITEM_H * (in_rows + out_rows)
+    160.0 + ITEM_H * (in_rows + out_rows) + (if s.code.on { TIMECODE_H } else { 0.0 })
 }
 
 /// Handles actions on the Sync page. Enforces never both sending to and following the same device.
-pub fn on_sync(mut m: Model, msg: SyncMsg) {
-    match msg {
+pub fn on_sync(mut m: Model, move msg: SyncMsg) {
+    match move msg {
+        .Timecode { msg: change } => on_timecode(mut m, move change)
         .ToggleOn => {
             if m.sync.on {
                 m.sync.on = false
@@ -181,6 +199,7 @@ pub fn on_sync(mut m: Model, msg: SyncMsg) {
                 m.ask(SYNC_ON, 0.0)
             }
         }
+        .AskAgain => m.ask(SYNC_ON, 0.0)
         .StopFollow => {
             for i in 0..m.sync.inputs.len() { m.sync.inputs[i].on = false }
             m.sync.following = ""
@@ -251,14 +270,28 @@ pub fn Model.set_sync(mut m: Model, state: u32, json: [u8]) -> bool {
             if same_device(outputs[i], chosen) { outputs[i].on = false }
         }
     }
+    if !m.sync.code.take(report.timecode, report.rate, report.start) { return false }
     m.sync.state = parsed_state
     m.sync.on = report.on
     m.sync.following = report.following
     m.sync.problem = report.problem
     m.sync.inputs = inputs
     m.sync.outputs = outputs
+    m.sync.leads = report.on && report.leads
+    m.sync.partial = report.partial
+    m.check_led()
     m.stale = true
     true
+}
+
+/// Has the loop rest while another machine leads, and brings it back afterwards; also at each frame, as a take puts that off.
+pub fn Model.check_led(mut m: Model) {
+    let rested = m.sync.loop_rests
+    let _ = m.song.set_led(m.sync.leads)
+    m.sync.loop_rests = m.song.loop_rests()
+    if m.sync.loop_rests == rested { return }
+    if !rested { m.notice = "The loop is off while the song follows another device. It comes back afterwards." }
+    m.stale = true
 }
 
 /// JSON of the current sync choices for the host to apply and remember.
@@ -273,7 +306,7 @@ pub fn sync_config_json(s: Sync) -> str {
             outputs.push(SyncOutputChoice { id: p.id.clone(), offset: std.f64.clamp(p.offset, MIN_SYNC_OFFSET, MAX_SYNC_OFFSET) })
         }
     }
-    std.json.encode(SyncConfig { on: s.on, input, outputs })
+    std.json.encode(SyncConfig { on: s.on, input, outputs, timecode: s.code.on, rate: s.code.rate, start: timecode_text(s.code.start, s.code.rate) })
 }
 
 /// Reports MIDI sync state (0 off, 1 unavailable, 2 on) and JSON with ports, following name and problem.
@@ -307,23 +340,24 @@ pub fn app_follow_tempo(handle: u64, bpm: f64) -> bool {
     true
 }
 
-/// Writes `[playing, bpm, loop_on, loop_start_beats, loop_end_beats, beat_at_0]` for MIDI clock sync; returns 6. The tempo is that
+/// Writes `[playing, bpm, loop_on, loop_start_beats, loop_end_beats, beat_at_0, start_marker_seconds]` for MIDI sync; returns 7. The tempo is that
 /// at the playhead, and `beat_at_0` where the song would begin if it had been so from the start.
 @export("app_transport_state")
 pub fn app_transport_state(handle: u64, mut out: [f64]) -> u32 {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
     defer { std.hot.box_put<State>(handle, move s) }
     let p = s.model.song.project()
-    if out.len() >= 6 {
+    if out.len() >= 7 {
         out[0] = if s.model.clock.playing { 1.0 } else { 0.0 }
         let beat = s.model.playhead()
         let bpm = p.bpm.at(beat)
         out[1] = bpm
-        out[2] = if p.loop_on { 1.0 } else { 0.0 }
+        out[2] = if s.model.song.loops() { 1.0 } else { 0.0 }
         let (from, to) = s.model.song.goes_round()
         out[3] = from
         out[4] = to
         out[5] = beat - s.model.position() * bpm / 60.0
+        out[6] = session.beats_to_seconds(s.model.marker, p.bpm)
     }
-    6
+    7
 }

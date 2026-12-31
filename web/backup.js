@@ -22,7 +22,7 @@ const encode = (value) => new TextEncoder().encode(JSON.stringify(value))
 const decoder = new TextDecoder()
 
 // What of the settings belongs to the person and not to this computer, and what each may be.
-const PERSONAL = { theme: 'string', size: 'number', carryLanes: 'boolean', explain: 'boolean', notesHeight: 'number' }
+const PERSONAL = { theme: 'string', size: 'number', motion: 'string', carryLanes: 'boolean', explain: 'boolean', notesHeight: 'number' }
 
 /** The settings that go into a backup, or that are taken from one. */
 export function personal(settings) {
@@ -35,7 +35,7 @@ export function personal(settings) {
   return kept
 }
 
-function header(name, size, time) {
+export function header(name, size, time) {
   const bytes = new Uint8Array(BLOCK)
   const text = (at, value) => bytes.set(new TextEncoder().encode(value), at)
   const octal = (at, digits, value) => text(at, value.toString(8).padStart(digits, '0'))
@@ -54,7 +54,7 @@ function header(name, size, time) {
   return bytes
 }
 
-const padded = (size) => Math.ceil(size / BLOCK) * BLOCK
+export const padded = (size) => Math.ceil(size / BLOCK) * BLOCK
 
 /** Writes entries one after another with `put(bytes, position)`. */
 function createTar(put, time) {
@@ -126,6 +126,7 @@ export async function writeBackup({ songs, read, history, sounds, settings, temp
       const fresh = new Map([...links].filter(([, key]) => !places.has(key)).map(([id, key]) => [key, id]))
       let packed, audio
       try {
+        if (!json) throw Error('its saved song is damaged')
         audio = await history.audio(fresh.keys())
         packed = archive(PROJECT_ENTRY, json, new Map([...audio].map(([key, sample]) => [fresh.get(key), sample])))
       } catch (error) {
@@ -210,6 +211,19 @@ function number(bytes, at, length) {
   return /^[0-7]+$/.test(text) ? parseInt(text, 8) : NaN
 }
 
+/** The entry of a tar archive at a place, `{ name, size, file, next }`; null at the end. `file` is short if the archive was cut off. */
+export async function tarEntry(blob, at) {
+  const head = new Uint8Array(await blob.slice(at, at + BLOCK).arrayBuffer())
+  if (head.every((byte) => !byte)) return null
+  const size = number(head, 124, 12)
+  const sum = head.reduce((total, byte, place) => total + (place >= 148 && place < 156 ? 32 : byte), 0)
+  if (number(head, 148, 8) !== sum || !Number.isSafeInteger(size)) throw damaged('a header')
+  const name = decoder.decode(head.subarray(0, 100)).replace(/\0.*$/s, '')
+  return { name, size, file: blob.slice(at + BLOCK, at + BLOCK + size), next: at + BLOCK + padded(size) }
+}
+
+const nameOf = (row) => String(row?.name ?? '').slice(0, 200) || 'Untitled'
+
 /** What the backup says about a version. Anything may be in there. */
 function readRow(row) {
   const time = Number.isFinite(row?.time) && row.time > 0 ? Math.min(row.time, Date.now()) : 0
@@ -220,15 +234,16 @@ function readRow(row) {
 }
 
 /**
- * Reads what a backup holds, without the songs themselves: `{ made, complete, songs, templates, sounds, settings }`. A song
+ * Reads what a backup holds, without the songs themselves: `{ made, complete, songs, cut, templates, sounds, settings }`. A song
  * is `{ name, changed, seconds, bytes, file, versions }`, and `file` a part of the backup for `readSong`. A template is `{ name, file }`.
  * A version is `{ time, name, shared, file }`, the newest first. `shared` lists the recordings that are not in its file, as
  * `[id, place, other]`: what `other` is in the version at that place, counted from 1, or in the song for 0. What comes after
- * damage or the point where a file was cut off is missing, and then `complete` is false. Throws an Error to
+ * damage or the point where a file was cut off is missing, and then `complete` is false. `cut` has the names of songs that
+ * begin there. Throws an Error to
  * show if it is none.
  */
 export async function readBackup(blob) {
-  const found = { made: 0, complete: false, songs: [], templates: [], sounds: null, settings: {} }
+  const found = { made: 0, complete: false, songs: [], cut: [], templates: [], sounds: null, settings: {} }
   const rows = new Map()
   const songs = new Map()
   let earlier = 0
@@ -239,12 +254,9 @@ export async function readBackup(blob) {
   }
   try {
     for (let i = 0; i < MAX_ENTRIES && at + BLOCK <= blob.size; i++) {
-      const head = new Uint8Array(await blob.slice(at, at + BLOCK).arrayBuffer())
-      if (head.every((byte) => !byte)) break
-      const size = number(head, 124, 12)
-      const sum = head.reduce((total, byte, place) => total + (place >= 148 && place < 156 ? 32 : byte), 0)
-      if (number(head, 148, 8) !== sum || !Number.isSafeInteger(size)) throw damaged('a header')
-      const name = decoder.decode(head.subarray(0, 100)).replace(/\0.*$/s, '')
+      const entry = await tarEntry(blob, at)
+      if (!entry) break
+      const { name, size, file, next } = entry
       if (at === 0) {
         if (name !== HEAD) throw Error('This file is not a Bloodline backup.')
         const { format, made } = await json(size)
@@ -252,8 +264,7 @@ export async function readBackup(blob) {
         found.made = Number.isFinite(made) ? made : 0
       }
       // Cut off here.
-      if (at + BLOCK + size > blob.size) break
-      const file = blob.slice(at + BLOCK, at + BLOCK + size)
+      if (file.size < size) break
       const [, of, place, part] = name.match(/^songs\/(\d+)\.versions\/(\d+)\.(json|bloodline)$/) ?? []
       const [, id, kind] = name.match(/^songs\/(\d+)\.(json|bloodline)$/) ?? []
       const [, template, piece] = name.match(/^templates\/(\d+)\.(json|bloodline)$/) ?? []
@@ -261,7 +272,7 @@ export async function readBackup(blob) {
       else if (kind) {
         const row = rows.get(id) ?? {}
         const amount = (value) => (Number.isFinite(value) && value >= 0 ? value : 0)
-        const song = { name: String(row.name ?? '').slice(0, 200) || 'Untitled', changed: amount(row.changed), seconds: amount(row.seconds), bytes: size, file, versions: [] }
+        const song = { name: nameOf(row), changed: amount(row.changed), seconds: amount(row.seconds), bytes: size, file, versions: [] }
         found.songs.push(song)
         songs.set(id, song)
       } else if (part === 'json') rows.set(`${of}/${place}`, await json(size))
@@ -272,14 +283,14 @@ export async function readBackup(blob) {
         versions.push({ ...readRow(rows.get(`${of}/${place}`)), file })
         earlier++
       } else if (piece === 'json') rows.set(`template ${template}`, await json(size))
-      else if (piece) found.templates.push({ name: String(rows.get(`template ${template}`)?.name ?? '').slice(0, 200) || 'Untitled', file })
+      else if (piece) found.templates.push({ name: nameOf(rows.get(`template ${template}`)), file })
       else if (name === SOUNDS) found.sounds = file
       else if (name === SETTINGS) found.settings = personal(await json(size))
       else if (name === END) {
         const { songs: all, templates = 0, versions = 0 } = await json(size)
         found.complete = all === found.songs.length && templates === found.templates.length && versions === earlier
       }
-      at += BLOCK + padded(size)
+      at = next
     }
   } catch (error) {
     // Everything before the damage can still be used.
@@ -287,6 +298,7 @@ export async function readBackup(blob) {
       throw error instanceof SyntaxError || at === 0 && /damaged/.test(error.message) ? Error('This file is not a Bloodline backup, or it is damaged.') : error
     }
   }
+  for (const [id, row] of rows) if (/^\d+$/.test(id) && !songs.has(id)) found.cut.push(nameOf(row))
   if (!found.made && !found.songs.length) throw Error('This file is not a Bloodline backup, or it is damaged.')
   return found
 }

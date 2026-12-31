@@ -14,18 +14,26 @@ pub enum CutPausesMsg {
     ToggleClose
     ToggleTogether
     Apply { remove: bool }
+    Zoom { closer: bool }
+    Go { later: bool }
+    /// Plays the song from what is in view, with the pauses cut out, or stops it.
+    Hear
 }
 
 /// The panel and its choices, which stay for the next time it opens.
 pub struct CutPauses {
     /// The selected audio clips as they were when the panel opened. An edit of any closes the panel.
     pub sources: Vec<session.Clip> = []
+    /// The one in the picture, as a place in `sources`.
+    pub shown: u64 = 0
     /// Cached unpadded sound spans per clip ID (in recording-relative source seconds).
     pub raw_spans: Vec<(u32, Vec<session.SoundSpan>)> = []
     /// Clip IDs still waiting on `repair.wasm`.
     pub pending: Vec<u32> = []
     /// `repair.wasm` could not hear one of them, so the preview from the waveform stays.
     pub failed: bool = false
+    /// Which one that was.
+    pub silent: str = ""
     /// Threshold in decibels (-72 to -6).
     pub threshold_db: i32 = -40
     /// Shortest pause in milliseconds (20 to 2000).
@@ -41,13 +49,20 @@ pub struct CutPauses {
     /// Threshold and shortest pause last sent to the worker.
     pub asked_db: i32 = 0
     pub asked_ms: i32 = 0
+    /// The part in view: from which second of the first clip, and how many.
+    pub left: f64 = 0.0
+    pub span: f64 = 1.0
+    /// The song holds the cut clips in a gesture that is always taken back.
+    pub trial: bool = false
 }
 
 priv const FIND_PAUSES: u32 = 262
 priv const STOP_PAUSES: u32 = 263
 priv const PAUSE_W: f64 = 900.0
-priv const PAUSE_H: f64 = 340.0
+priv const PAUSE_H: f64 = 372.0
 priv const PAUSE_WAVE_H: f64 = 120.0
+// Seconds in view at the closest.
+priv const PAUSE_CLOSEST: f64 = 1.0
 priv const MIN_THRESHOLD_DB: i32 = -72
 priv const MAX_THRESHOLD_DB: i32 = -6
 priv const STEP_THRESHOLD_DB: i32 = 2
@@ -58,10 +73,39 @@ priv const MIN_PAD_MS: i32 = 0
 priv const MAX_PAD_MS: i32 = 500
 priv const STEP_PAD_MS: i32 = 10
 
+// Small steps up to `turn` and large ones beyond, so that half a second is not fifty clicks away.
+priv fn stepped(now: i32, up: bool, small: i32, turn: i32, large: i32) -> i32 {
+    if up { now + if now < turn { small } else { large } } else { now - if now <= turn { small } else { large } }
+}
+
+// Whether two clips on different tracks sound at the same time, as two microphones of one conversation do.
+priv fn heard_at_once(m: Model, all: [session.Clip]) -> bool {
+    let bpm = m.bpm()
+    all.any({ a => all.any({ b => a.track != b.track && a.start < b.end(bpm) && b.start < a.end(bpm) }) })
+}
+
+// What stays of the clip in the picture. Cut at the same places, that is also where another clip sounds.
+priv fn pauses_kept(m: Model, c: session.Clip) -> Vec<session.SoundSpan> {
+    let x = m.cut_pauses
+    let all: Vec<session.SoundSpan> = []
+    let bpm = m.bpm()
+    for cut in cuts_for_all(m) {
+        if cut.clip != c.id && !x.together { continue }
+        // While one listens, the song has other clips.
+        let .Some(i) = x.sources.find_index({ s => s.id == cut.clip }) else { continue }
+        let d: view session.Clip = x.sources[i]
+        for s in cut.spans {
+            all.push(session.SoundSpan { start: c.offset + c.inside(d.beat_at(s.start - d.offset, bpm), bpm), end: c.offset + c.inside(d.beat_at(s.end - d.offset, bpm), bpm) })
+        }
+    }
+    apply_pause_padding(c, all, 0.0, 0.0, 0.0)
+}
+
 priv fn db_to_lin(db: i32) -> f64 { std.f64.pow(10.0, db.to_f64() / 20.0) }
 
 priv fn cut_pauses_valid(m: Model) -> bool {
     if !(m.menu is .CutPauses) || m.cut_pauses.sources.is_empty() { return false }
+    if m.cut_pauses.trial { return m.trying_pauses() }
     for c in m.cut_pauses.sources {
         let .Some(now) = m.song.clip(c.id) else { return false }
         if now != c { return false }
@@ -76,7 +120,48 @@ priv fn check_cut_pauses(mut m: Model) {
     end_cut_pauses(mut m)
 }
 
+/// Whether the song holds cut clips that are only being heard.
+pub fn Model.trying_pauses(m: Model) -> bool { m.cut_pauses.trial && m.menu is .CutPauses && m.song.practising() }
+
+/// Takes them out of the song before anything else happens. True if the message only had to stop them.
+pub fn Model.end_pauses(mut m: Model, msg: Msg) -> bool {
+    if !m.cut_pauses.trial || msg is .CutPauses { .. } | .Hover { .. } { return false }
+    quiet_pauses(mut m)
+    msg is .PlayStop | .Continue | .Stop
+}
+
+priv fn quiet_pauses(mut m: Model) {
+    if !m.cut_pauses.trial { return }
+    m.cut_pauses.trial = false
+    // A fader of a MIDI controller may have ended the trial and begun a gesture of its own, which stays.
+    if m.song.practising() { m.song.cancel() }
+    if m.clock.playing { stop(mut m, session.beats_to_seconds(m.marker, m.bpm())) }
+    m.stale = true
+}
+
+// Cuts the clips in the song itself, so that one hears all voices, the music and every effect.
+priv fn hear_pauses(mut m: Model) {
+    if m.taking() { m.notice = stop_first("listen to the cuts"); return }
+    let cuts = cuts_for_all(m)
+    let from = m.cut_pauses.left
+    m.song.begin_practice()
+    m.cut_pauses.trial = true
+    let _ = m.song.set_loop_on(false)
+    let made = put_cuts(mut m, cuts, true)
+    if made.is_empty() { quiet_pauses(mut m); m.notice = "There is nothing left to hear, or these clips cannot be cut here."; return }
+    let first = m.cut_pauses.sources[0].clone()
+    let bpm = m.bpm()
+    // The piece that holds the second at the left edge, or the next one.
+    let beat = first.start
+    for id in made { if m.song.clip(id) is .Some(c) && c.track == first.track && c.offset + c.dur > first.offset + from {
+        beat = c.beat_at(std.f64.max(0.0, first.offset + from - c.offset), bpm)
+        break
+    } }
+    play(mut m, session.beats_to_seconds(beat, bpm))
+}
+
 priv fn end_cut_pauses(mut m: Model) {
+    quiet_pauses(mut m)
     if !m.cut_pauses.pending.is_empty() { m.ask(STOP_PAUSES, 0.0) }
     m.cut_pauses.sources = []
     m.cut_pauses.raw_spans = []
@@ -108,6 +193,8 @@ pub fn Model.on_cut_pauses(mut m: Model, msg: CutPausesMsg) {
     }
     if m.cut_pauses.sources.is_empty() { return }
     m.menu = .CutPauses
+    let heard = m.cut_pauses.trial
+    if !(msg is .Ignore | .Zoom { .. } | .Go { .. }) { quiet_pauses(mut m) }
     let reask = false
     match msg {
         .Open | .Ignore => ()
@@ -116,30 +203,42 @@ pub fn Model.on_cut_pauses(mut m: Model, msg: CutPausesMsg) {
             if next != m.cut_pauses.threshold_db { m.cut_pauses.threshold_db = next; reask = true }
         }
         .MinPause { up } => {
-            let next = std.num.clamp(m.cut_pauses.min_pause_ms + if up { STEP_PAUSE_MS } else { -STEP_PAUSE_MS }, MIN_PAUSE_MS, MAX_PAUSE_MS)
+            let next = std.num.clamp(stepped(m.cut_pauses.min_pause_ms, up, STEP_PAUSE_MS, 200, 100), MIN_PAUSE_MS, MAX_PAUSE_MS)
             if next != m.cut_pauses.min_pause_ms { m.cut_pauses.min_pause_ms = next; reask = true }
         }
         .PadBefore { up } => {
-            m.cut_pauses.pad_before_ms = std.num.clamp(m.cut_pauses.pad_before_ms + if up { STEP_PAD_MS } else { -STEP_PAD_MS }, MIN_PAD_MS, MAX_PAD_MS)
+            m.cut_pauses.pad_before_ms = std.num.clamp(stepped(m.cut_pauses.pad_before_ms, up, STEP_PAD_MS, 100, 50), MIN_PAD_MS, MAX_PAD_MS)
         }
         .PadAfter { up } => {
-            m.cut_pauses.pad_after_ms = std.num.clamp(m.cut_pauses.pad_after_ms + if up { STEP_PAD_MS } else { -STEP_PAD_MS }, MIN_PAD_MS, MAX_PAD_MS)
+            m.cut_pauses.pad_after_ms = std.num.clamp(stepped(m.cut_pauses.pad_after_ms, up, STEP_PAD_MS, 100, 50), MIN_PAD_MS, MAX_PAD_MS)
         }
         .ToggleClose => m.cut_pauses.close_gaps = !m.cut_pauses.close_gaps
         .ToggleTogether => m.cut_pauses.together = !m.cut_pauses.together
         .Apply { remove } => apply_cut_pauses(mut m, remove)
+        .Zoom { closer } => show_pauses(mut m, m.cut_pauses.left + m.cut_pauses.span / 2.0, m.cut_pauses.span * if closer { 0.5 } else { 2.0 })
+        .Go { later } => show_pauses(mut m, m.cut_pauses.left + m.cut_pauses.span * if later { 1.0 } else { 0.0 }, m.cut_pauses.span)
+        .Hear => if !heard { hear_pauses(mut m) }
     }
     if reask && !m.cut_pauses.sources.is_empty() { request_all_pauses(mut m) }
     m.stale = true
 }
 
+priv fn show_pauses(mut m: Model, middle: f64, span: f64) {
+    let dur = m.cut_pauses.sources[0].dur
+    m.cut_pauses.span = std.f64.clamp(span, std.f64.min(PAUSE_CLOSEST, dur), dur)
+    m.cut_pauses.left = std.f64.clamp(middle - m.cut_pauses.span / 2.0, 0.0, dur - m.cut_pauses.span)
+}
+
 priv fn open_cut_pauses(mut m: Model) {
     end_cut_pauses(mut m)
-    let picked: Vec<session.Clip> = []
-    for id in m.picked {
-        if m.song.clip(id) is .Some(c) && m.song.sample(c.sample).is_some() { picked.push(c.to_owned()) }
-    }
-    if picked.is_empty() { m.notice = "Select one or more audio clips first."; return }
+    let why = refused_choice(m)
+    if !why.is_empty() { m.notice = why; return }
+    let picked = whole_choice(m)
+    m.cut_pauses.shown = clip_to_show(m, picked)
+    // Closing the gaps of each voice alone would tear their conversation apart.
+    if heard_at_once(m, picked) { m.cut_pauses.together = true }
+    m.cut_pauses.left = 0.0
+    m.cut_pauses.span = picked[0].dur
     m.cut_pauses.sources = move picked
     m.menu = .CutPauses
     request_all_pauses(mut m)
@@ -238,13 +337,16 @@ priv fn cuts_for_all(m: Model) -> Vec<session.PauseCut> {
     out
 }
 
+priv fn put_cuts(mut m: Model, cuts: [session.PauseCut], remove: bool) -> Vec<u32> {
+    let close = remove && m.cut_pauses.close_gaps
+    if m.cut_pauses.together && cuts.len() > 1 { m.song.cut_pauses_together(cuts, remove, close) } else { m.song.cut_pauses(cuts, remove, close) }
+}
+
 priv fn apply_cut_pauses(mut m: Model, remove: bool) {
     if !cut_pauses_valid(m) { return }
     let cuts = cuts_for_all(m)
-    let together = m.cut_pauses.together && cuts.len() > 1
-    let close = remove && m.cut_pauses.close_gaps
     let before = m.song.revision()
-    let made = if together { m.song.cut_pauses_together(cuts, remove, close) } else { m.song.cut_pauses(cuts, remove, close) }
+    let made = put_cuts(mut m, cuts, remove)
     m.menu = .None
     end_cut_pauses(mut m)
     if made.is_empty() && m.song.revision() == before {
@@ -260,14 +362,11 @@ priv fn apply_cut_pauses(mut m: Model, remove: bool) {
 
 priv fn cut_pauses_panel(mut v: ui.View<Msg>, m: Model) {
     if m.cut_pauses.sources.is_empty() { return }
-    let c = m.cut_pauses.sources[0]
+    let c = m.cut_pauses.sources[m.cut_pauses.shown]
     let x = m.cut_pauses
     let w = std.f64.min(PAUSE_W, std.f64.floor(m.w) - 20.0)
     let wave = w - 32.0
-    let pb = x.pad_before_ms.to_f64() / 1000.0
-    let pa = x.pad_after_ms.to_f64() / 1000.0
-    let gap = x.min_pause_ms.to_f64() / 1000.0
-    let kept = apply_pause_padding(c, raw_spans_for(m, c), pb, pa, gap)
+    let kept = pauses_kept(m, c)
     let multi = x.sources.len() > 1
     panel(mut v, m, std.f64.floor((m.w - w) / 2.0), std.f64.floor((m.h - PAUSE_H) / 2.0), w, PAUSE_H) { mut v =>
         v.stack("dialog", ui.Box { w: .Fill, h: .Fill }) { mut v =>
@@ -279,29 +378,39 @@ priv fn cut_pauses_panel(mut v: ui.View<Msg>, m: Model) {
                 let label = if multi { "${c.name} (+${x.sources.len() - 1} more)" } else { c.name.clone() }
                 whole_line(mut v, "clip", label, 11.0, 0, DIM_TEXT)
                 v.stack("wave", ui.Box { w: px(wave), h: px(PAUSE_WAVE_H) }) { mut v => paint_pauses(mut v, m, c, kept, wave, PAUSE_WAVE_H) }
+                v.row("view", ui.Box { h: px(24.0), gap: 8.0, align: .Center }) { mut v =>
+                    button(mut v, "hear", if x.trial { "Stop listening" } else { "Listen" }, .Plain, 104.0, 24.0, false, Msg.CutPauses { msg: .Hear })
+                    v.describe(0, "Plays the song from the left edge of the picture with the pauses cut out. Nothing changes yet.")
+                    v.space()
+                    line(mut v, "part", "${clock_text(x.left, 1)} to ${clock_text(x.left + x.span, 1)}", 11.0, 0, DIM_TEXT)
+                    sign_button(mut v, "Earlier", "\u{2190}", x.left > 0.0, Msg.CutPauses { msg: .Go { later: false } })
+                    sign_button(mut v, "Later", "\u{2192}", x.left + x.span < c.dur, Msg.CutPauses { msg: .Go { later: true } })
+                    sign_button(mut v, "See more time", "−", x.span < c.dur, Msg.CutPauses { msg: .Zoom { closer: false } })
+                    sign_button(mut v, "See time closer", "+", x.span > PAUSE_CLOSEST, Msg.CutPauses { msg: .Zoom { closer: true } })
+                }
                 v.row("row1", ui.Box { h: px(24.0), gap: 8.0, align: .Center }) { mut v =>
                     line(mut v, "thr_lbl", "Threshold ${x.threshold_db} dB", 11.0, 0, TEXT)
-                    button(mut v, "thr_dn", "−", if x.threshold_db > MIN_THRESHOLD_DB { .Plain } else { .Off }, 28.0, 24.0, false, Msg.CutPauses { msg: .Threshold { up: false } })
-                    button(mut v, "thr_up", "+", if x.threshold_db < MAX_THRESHOLD_DB { .Plain } else { .Off }, 28.0, 24.0, false, Msg.CutPauses { msg: .Threshold { up: true } })
+                    change_button(mut v, "thr_dn", "Threshold down", "−", "${x.threshold_db} dB", if x.threshold_db > MIN_THRESHOLD_DB { .Plain } else { .Off }, 28.0, 24.0, Msg.CutPauses { msg: .Threshold { up: false } })
+                    change_button(mut v, "thr_up", "Threshold up", "+", "${x.threshold_db} dB", if x.threshold_db < MAX_THRESHOLD_DB { .Plain } else { .Off }, 28.0, 24.0, Msg.CutPauses { msg: .Threshold { up: true } })
                     v.space()
                     line(mut v, "gap_lbl", "Shortest pause ${x.min_pause_ms} ms", 11.0, 0, TEXT)
-                    button(mut v, "gap_dn", "−", if x.min_pause_ms > MIN_PAUSE_MS { .Plain } else { .Off }, 28.0, 24.0, false, Msg.CutPauses { msg: .MinPause { up: false } })
-                    button(mut v, "gap_up", "+", if x.min_pause_ms < MAX_PAUSE_MS { .Plain } else { .Off }, 28.0, 24.0, false, Msg.CutPauses { msg: .MinPause { up: true } })
+                    change_button(mut v, "gap_dn", "Shortest pause down", "−", "${x.min_pause_ms} ms", if x.min_pause_ms > MIN_PAUSE_MS { .Plain } else { .Off }, 28.0, 24.0, Msg.CutPauses { msg: .MinPause { up: false } })
+                    change_button(mut v, "gap_up", "Shortest pause up", "+", "${x.min_pause_ms} ms", if x.min_pause_ms < MAX_PAUSE_MS { .Plain } else { .Off }, 28.0, 24.0, Msg.CutPauses { msg: .MinPause { up: true } })
                 }
                 v.row("row2", ui.Box { h: px(24.0), gap: 8.0, align: .Center }) { mut v =>
                     line(mut v, "pb_lbl", "Before ${x.pad_before_ms} ms", 11.0, 0, TEXT)
-                    button(mut v, "pb_dn", "−", if x.pad_before_ms > MIN_PAD_MS { .Plain } else { .Off }, 28.0, 24.0, false, Msg.CutPauses { msg: .PadBefore { up: false } })
-                    button(mut v, "pb_up", "+", if x.pad_before_ms < MAX_PAD_MS { .Plain } else { .Off }, 28.0, 24.0, false, Msg.CutPauses { msg: .PadBefore { up: true } })
+                    change_button(mut v, "pb_dn", "Time before down", "−", "${x.pad_before_ms} ms", if x.pad_before_ms > MIN_PAD_MS { .Plain } else { .Off }, 28.0, 24.0, Msg.CutPauses { msg: .PadBefore { up: false } })
+                    change_button(mut v, "pb_up", "Time before up", "+", "${x.pad_before_ms} ms", if x.pad_before_ms < MAX_PAD_MS { .Plain } else { .Off }, 28.0, 24.0, Msg.CutPauses { msg: .PadBefore { up: true } })
                     v.space()
                     line(mut v, "pa_lbl", "After ${x.pad_after_ms} ms", 11.0, 0, TEXT)
-                    button(mut v, "pa_dn", "−", if x.pad_after_ms > MIN_PAD_MS { .Plain } else { .Off }, 28.0, 24.0, false, Msg.CutPauses { msg: .PadAfter { up: false } })
-                    button(mut v, "pa_up", "+", if x.pad_after_ms < MAX_PAD_MS { .Plain } else { .Off }, 28.0, 24.0, false, Msg.CutPauses { msg: .PadAfter { up: true } })
+                    change_button(mut v, "pa_dn", "Time after down", "−", "${x.pad_after_ms} ms", if x.pad_after_ms > MIN_PAD_MS { .Plain } else { .Off }, 28.0, 24.0, Msg.CutPauses { msg: .PadAfter { up: false } })
+                    change_button(mut v, "pa_up", "Time after up", "+", "${x.pad_after_ms} ms", if x.pad_after_ms < MAX_PAD_MS { .Plain } else { .Off }, 28.0, 24.0, Msg.CutPauses { msg: .PadAfter { up: true } })
                 }
                 v.row("opts", ui.Box { h: px(24.0), gap: 8.0, align: .Center }) { mut v =>
                     pause_choice(mut v, "close", "Close the gaps", 118.0, x.close_gaps, .ToggleClose)
                     if multi { pause_choice(mut v, "together", "Cut at the same places", 156.0, x.together, .ToggleTogether) }
                     v.space()
-                    let status = if !x.pending.is_empty() { "Listening…" } else if x.failed { "A recording could not be read. This is from its picture." } else { "${kept.len()} sound ${if kept.len() == 1 { "part" } else { "parts" }}" }
+                    let status = if !x.pending.is_empty() { "Listening…" } else if x.failed { "${x.silent} could not be read. This is from its picture." } else { "${kept.len()} sound ${if kept.len() == 1 { "part" } else { "parts" }}" }
                     line(mut v, "status", status, 11.0, 0, DIM_TEXT)
                 }
                 v.space()
@@ -321,31 +430,32 @@ priv fn pause_choice(mut v: ui.View<Msg>, key: str, label: str, w: f64, on: bool
     v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
 }
 
-// Draws kept sound bright and removed pauses dimmed over the clip waveform.
+// Draws kept sound bright and removed pauses dimmed over the part of the waveform in view.
 priv fn paint_pauses(mut v: ui.View<Msg>, m: Model, c: session.Clip, kept: [session.SoundSpan], w: f64, h: f64) {
     block(mut v, 0.0, 0.0, w, h, rgb(LANE))
-    paint_part(mut v, m, c, 0.0, c.dur, 0.0, w, h, 1.0)
-    if c.dur <= 0.0 { return }
-    let at: f64 = c.offset
-    let end = c.offset + c.dur
+    let x = m.cut_pauses
+    paint_part(mut v, m, c, x.left, x.span, 0.0, w, h, 1.0)
+    if x.span <= 0.0 { return }
+    let from = c.offset + x.left
+    let end = from + x.span
+    let at = from
+    let ends: Vec<f64> = []
     for s in kept {
-        let a = std.f64.max(c.offset, s.start)
-        let b = std.f64.min(end, s.end)
-        if a > at {
-            let x0 = std.f64.floor((at - c.offset) / c.dur * w)
-            let x1 = std.f64.floor((a - c.offset) / c.dur * w)
-            if x1 > x0 { block(mut v, x0, 0.0, x1 - x0, h, rgb(PANEL).with_alpha(0.65)) }
-        }
-        let ex = std.f64.floor((b - c.offset) / c.dur * w)
-        if a > c.offset { block(mut v, std.f64.floor((a - c.offset) / c.dur * w), 0.0, 1.0, h, rgb(ON)) }
-        if b < end { block(mut v, ex, 0.0, 1.0, h, rgb(ON)) }
-        at = std.f64.max(at, b)
+        if s.end <= from { continue }
+        if s.start >= end { break }
+        pause_shade(mut v, h, pause_x(x, c, w, at), pause_x(x, c, w, std.f64.max(from, s.start)))
+        if s.start > from { block(mut v, pause_x(x, c, w, s.start), 0.0, 1.0, h, rgb(LINK)) }
+        if s.end < end { ends.push(pause_x(x, c, w, s.end)) }
+        at = std.f64.min(end, s.end)
     }
-    if at < end {
-        let x0 = std.f64.floor((at - c.offset) / c.dur * w)
-        if w > x0 { block(mut v, x0, 0.0, w - x0, h, rgb(PANEL).with_alpha(0.65)) }
-    }
+    pause_shade(mut v, h, pause_x(x, c, w, at), w)
+    // Last, or the shade of the pause behind a sound covers its end.
+    for x in ends { block(mut v, x, 0.0, 1.0, h, rgb(LINK)) }
 }
+
+priv fn pause_x(x: CutPauses, c: session.Clip, w: f64, at: f64) -> f64 { std.f64.floor((at - c.offset - x.left) / x.span * w) }
+
+priv fn pause_shade(mut v: ui.View<Msg>, h: f64, from: f64, to: f64) { if to > from { block(mut v, from, 0.0, to - from, h, rgb(PANEL).with_alpha(0.65)) } }
 
 /// Gives the host `[sample, offset, dur, threshold_linear, gap_seconds]` for the next pause-detection job.
 @export("app_pauses_job")
@@ -381,9 +491,12 @@ priv fn take_pauses(mut m: Model, clip: u32, rows: [f64]) -> bool {
         if id == clip { found = true } else { rest.push(id) }
     }
     if !found { return false }
+    // What is heard would no longer be what the picture shows.
+    quiet_pauses(mut m)
     if rows.len() == 1 && rows[0] == -1.0 {
         m.cut_pauses.pending = move rest
         m.cut_pauses.failed = true
+        m.cut_pauses.silent = if m.song.clip(clip) is .Some(c) { called(m, c) } else { "A recording" }
         m.stale = true
         ask_next_pause(mut m)
         return true

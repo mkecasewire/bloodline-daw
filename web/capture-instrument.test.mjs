@@ -219,6 +219,7 @@ test('with the effects in the recordings the new track has none, else it keeps t
   const wet = song(NOTES, plain)
   wet.press('Effects of Loop')
   wet.press('+ Add')
+  wet.press('Loudness and tone')
   wet.press('Limiter')
   const again = openApp()
   assert(again.load(wet.json()))

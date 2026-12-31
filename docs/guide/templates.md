@@ -4,7 +4,8 @@
 
 A template gives you a song to change instead of an empty page. In an empty song, choose one in the middle of the screen or
 click **More styles…** for all of them. At any other time, click the song's name at the top left and choose
-**Project › New from template…**. Bloodline asks before it replaces a song that has tracks and is not saved.
+**Project › New from template…**. It opens as a new song, and the one you had stays in **Project › Songs…**. If this browser
+could not save that one, Bloodline asks first.
 
 Click **Listen** beside a template to hear its main part before you choose. Your own song stops for that and does not change.
 
@@ -24,6 +25,12 @@ Click **Listen** beside a template to hear its main part before you choose. Your
 | **Ambient** | Pads, a choir, a low drone and glass in a very large hall, without drums, at 72 BPM |
 | **Band** | Drums, bass and organ to play along to, and two armed tracks: a guitar with an amp and a voice, at 112 BPM |
 | **Podcast** | Two voices, opening music that goes down when somebody speaks, and a limiter, at 88 BPM |
+| **Film** | A soft piano, then a choir and at last a whole orchestra with strings, horns, harp and big drums, at 84 BPM |
+| **Synth pop** | A pulsing bass, a drum computer, keys and brass from Six operators, a glassy pattern and a lead, at 118 BPM |
+| **Band session** | A guide of drums, bass and piano, and six armed tracks with channel strips to record a band, at 100 BPM |
+| **Rainy lo-fi** | An upright piano, a vibraphone and a muted trumpet on a crackling record over dusty drums, at 82 BPM |
+| **Live techno** | Five rows of the clip launcher that go together, and 16 bars made from them, at 130 BPM |
+| **Interview** | Three voices held at one level, and a theme with marimba that goes down when somebody speaks, at 100 BPM |
 
 Press **Space** to hear the song. The names above the tracks, such as **Intro** and **Main part**, say where its parts begin.
 Each style has a key, groups for tracks that belong together and at least one return with reverb. Press **Ctrl+L** to
@@ -44,16 +51,35 @@ repeat the main part while you try things.
 your device has only one input, press **R** again on the track that you don't need. The amp shapes what you hear; the
 recording itself stays clean, so you can choose another amp later. Use headphones, or the band ends up in your recording.
 
+## Record a whole band
+
+**Band session** has the voice on input 1, the guitar on 2, the bass on 3, the kick on 4, the snare on 5, and the pair of
+microphones above the drums on 6 and 7. Your device needs that many inputs: press **R** again on each track that you
+don't use, or choose another input for it. Every track has a **Channel strip** that suits its instrument.
+
+The song comes with two mixes. **Headphones** has a loud guide and more reverb on the voice, and is on when you start. After
+recording, press **Mixes** at the top of the mixer and choose **Listen back**, where the guide is quiet. Mute the
+group **Guide** when you no longer need it. More about mixes is in [Mixing](mixing.md).
+
+## Play live techno
+
+**Live techno** opens the clip launcher. Start a row to hear it, and another one to go on: each row also stops the tracks that it
+leaves out. The song below has the same loops in order, so **Space** plays it from beginning to end. See
+[Launching loops](launcher.md).
+
 ## Record a podcast
 
 1. Arm **Host**, and **Guest** if somebody sits beside you with a second microphone.
 2. Speak at a normal distance and keep the peaks around −12 dB. The effects bring speech to about −16 LUFS, which is
    what many podcast services ask for. Check it with **Loudness**.
 3. The music goes down by itself while you speak and is gone when **Talk** begins. For music at the end, copy its clips there
-   and raise the volume line of **Music**.
+   or drop a file on **Music**: it goes down under the voices too.
+
+**Interview** works in the same way for three people, one of them on the phone. **Channel strip** and **Steady level** bring
+them to one loudness, also if one of them speaks more softly.
 
 A template is an ordinary song once it is open: rename, move or delete anything. **Undo** right
-after choosing one leaves an empty song. Your old song is in **Project › Earlier versions…** if it was saved.
+after choosing one leaves an empty song. Your old song is in **Project › Songs…**.
 
 ## Keep your own templates
 

@@ -27,6 +27,39 @@ export function renderBuiltin(x, request, rate) {
   }
 }
 
+const unfinishedKey = (song) => `bloodline.unfinished:${song}`
+
+/** Notes for the next page what a closing one had not finished in a song, or that nothing is left: see `unfinished` of `createBuiltin`. */
+export function noteUnfinished(song, { sounds, kits }) {
+  try {
+    if (kits.length || Object.keys(sounds).length) localStorage.setItem(unfinishedKey(song), JSON.stringify({ sounds, kits }))
+    else localStorage.removeItem(unfinishedKey(song))
+  } catch {}
+}
+
+/**
+ * Makes the built-in sounds again that a song lists and the page before had not stored. `samples` is the list in the song, `has(id)`
+ * says which are stored, and `keep(id, sample)` stores one. Resolves to the drum machines that waited for more.
+ */
+export async function makeUnfinished(song, { samples, has, make, keep }) {
+  let note
+  try {
+    note = JSON.parse(localStorage.getItem(unfinishedKey(song)))
+  } catch {}
+  for (const { id, rate, channels, frames } of samples) {
+    const asked = note?.sounds?.[id]
+    if (!asked || has(id)) continue
+    try {
+      const sample = await make(asked.request, asked.rate)
+      if (sample.rate === rate && sample.channels.length === channels && sample.channels[0].length === frames) keep(id, sample)
+    } catch (error) {
+      // The song then says that this one is gone.
+      console.warn('A built-in sound could not be made again', error)
+    }
+  }
+  return Array.isArray(note?.kits) ? note.kits.filter((x) => Number.isInteger(x) && x > 0 && x < 2 ** 32) : []
+}
+
 /** Returns `make(request, rate)`, which runs one sound after another in one worker. `loadEngine` resolves to the bytes of engine.wasm. */
 export function createMaker(loadEngine, start = () => new Worker(new URL('./builtin-worker.js', import.meta.url), { type: 'module' })) {
   let worker = null
@@ -57,8 +90,8 @@ export function createMaker(loadEngine, start = () => new Worker(new URL('./buil
 }
 
 /**
- * `importSample(name, sample)` gives the app audio and resolves to its id, `cancel(id)` takes it back and `keep(id, sample)`
- * stores it. `samples()` lists the project's recordings and `read(id)` resolves to one. `select()` lets the preview player go
+ * `importSample(name, sample, begun)` gives the app audio, calls `begun(id)` first and resolves to its id, `cancel(id)` takes it back
+ * and `keep(id, sample)` stores it. `samples()` lists the project's recordings and `read(id)` resolves to one. `select()` lets the preview player go
  * back to the chosen file. `make(request, rate)` resolves to the audio. A request with a `file` is for one of the person's own
  * folders, whose audio may bring `bpm`, `loop` and `phase`. `phrases` plays a request with a `track` on its instrument.
  */
@@ -68,6 +101,8 @@ export function createBuiltin({ ui, rate, preview, select, importSample, cancel,
   let heard = null
   // Changes with every press of Play or Stop, so that a sound that is ready too late stays silent.
   let turn = 0
+  // What the audio was made from that the app has and the store does not have yet, by id.
+  const storing = new Map()
   // The sounds made last, by what was asked for.
   const made = new Map()
 
@@ -117,7 +152,10 @@ export function createBuiltin({ ui, rate, preview, select, importSample, cancel,
         status(`${JSON.parse(text).file === undefined ? 'Making' : 'Reading'} ${name}…`)
         const sample = await audio(text)
         const known = await findSame(sample, { samples, read })
-        const id = known ?? await importSample(name, sample)
+        const { file, name: _, ...request } = JSON.parse(text)
+        // A file of the person's own cannot be read again without asking.
+        const begun = (id) => file === undefined && storing.set(id, { request, rate: sample.rate })
+        const id = known ?? await importSample(name, sample, begun)
         // The tempo of the song may have changed meanwhile, or another song may be open.
         const wanted = ask(wish) === text
         if (wanted && !known) {
@@ -127,11 +165,14 @@ export function createBuiltin({ ui, rate, preview, select, importSample, cancel,
         }
         status('')
         if (wanted && x.app_builtin_place(handle, wish, id)) {
-          if (!known) keep(id, sample)
+          if (!known) Promise.resolve(keep(id, sample)).finally(() => storing.delete(id))
           wake()
           return
         }
-        if (!known) cancel(id)
+        if (!known) {
+          storing.delete(id)
+          cancel(id)
+        }
         // Undo or "Remove unused" can take a known one away; then it is made again.
         if (wanted && !known) throw Error('the project refused it')
       }
@@ -168,7 +209,7 @@ export function createBuiltin({ ui, rate, preview, select, importSample, cancel,
         })
         if (mine !== turn) return
         const made = await sample
-        heard = { ...made, id: --lastId, loop: made.loop ?? JSON.parse(text).repeats }
+        heard = { ...made, id: --lastId, loop: made.loop ?? (JSON.parse(text).repeats || JSON.parse(text).place) }
         preview().select(heard.id)
         preview().play()
       } catch (error) {
@@ -185,6 +226,11 @@ export function createBuiltin({ ui, rate, preview, select, importSample, cancel,
       silence()
     },
     place,
+    /** What a page that closes now does not finish: `{ sounds, kits }`, what the audio was made from by id, and the drum machines that wait. */
+    unfinished() {
+      const { exports: x, handle } = ui()
+      return { sounds: Object.fromEntries(storing), kits: [...pull(x, Uint32Array, (ptr, n) => x.app_kits_coming(handle, ptr, n))] }
+    },
     /** Takes what the preview player reports. False if the sound is not one of these. */
     onPreview(id, seconds, playing) {
       if (id > FIRST_ID) return false

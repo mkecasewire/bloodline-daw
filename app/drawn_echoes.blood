@@ -1,0 +1,274 @@
+/// The pattern of Drawn echoes, below its settings: a bar for each echo at its time, in a lane for the levels, one for the
+/// places and one for the brightness. Every bar is a setting like any other, so it has automation, undo and a typed value.
+namespace app;
+
+/// The heights of the shapes, the three lanes and the beats, and those of the lanes in a low window.
+priv const TAPS_TOP_H: f64 = 28.0
+priv const TAPS_LANES: [f64; 3] = [64.0, 34.0, 34.0]
+priv const TAPS_LANES_LOW: [f64; 3] = [44.0, 24.0, 24.0]
+priv const TAPS_LANE_GAP: f64 = 5.0
+priv const TAPS_BEATS_H: f64 = 13.0
+/// The width of a bar, the room at both ends of a lane, and how near a press must be to take a bar.
+priv const TAPS_BAR: f64 = 9.0
+priv const TAPS_EDGE: f64 = 6.0
+priv const TAPS_NEAR: f64 = 9.0
+/// The lanes, by the first of their settings.
+priv const TAPS_FIELDS: [u32; 3] = [catalog.TAPS_LEVELS, catalog.TAPS_PLACES, catalog.TAPS_BRIGHTS]
+
+/// What a control of the pattern asks for.
+@derive(Copy, Eq)
+pub enum TapsMsg {
+    /// One of `catalog.TAPS_SHAPES` for all echoes.
+    Shape { shape: u32 }
+    /// Puts an echo into the longest gap.
+    Add
+    Remove { echo: u32 }
+    /// One step of the grid, or a hundredth of the pattern without one.
+    Move { echo: u32, later: bool }
+}
+
+/// The settings of Drawn echoes above its pattern.
+pub fn taps_settings() -> Vec<u32> { [i for i in 0..catalog.TAPS_TIMES] }
+
+priv fn taps_lane_h(m: Model, lane: u64) -> f64 { if m.h < LOW_H { TAPS_LANES_LOW[lane] } else { TAPS_LANES[lane] } }
+
+/// The height of the pattern.
+pub fn taps_height(m: Model) -> f64 {
+    TAPS_TOP_H + taps_lane_h(m, 0) + taps_lane_h(m, 1) + taps_lane_h(m, 2) + 3.0 * TAPS_LANE_GAP + TAPS_BEATS_H
+}
+
+priv fn taps_width(m: Model) -> f64 { std.f64.max(100.0, m.w - FILES_W - 24.0 - m.moving_meter_w() - TAPS_NAMES_W) }
+priv const TAPS_NAMES_W: f64 = 66.0
+
+priv fn taps_span(values: [f64]) -> f64 { catalog.TAPS_SPANS[values[catalog.TAPS_SPAN.to_u64()].to_u64()] }
+priv fn taps_grid(values: [f64]) -> u32 { values[catalog.TAPS_GRID.to_u64()].to_u32() }
+
+// Where an echo is heard in the pattern, from 0 to 1.
+priv fn taps_part(values: [f64], echo: u64) -> f64 {
+    let span = taps_span(values)
+    catalog.taps_beat(values[catalog.TAPS_TIMES.to_u64() + echo], span, taps_grid(values)) / span
+}
+
+// The time to store for a part of the pattern: on the grid, to a hundredth of a percent.
+priv fn taps_time(values: [f64], part: f64) -> f64 {
+    let span = taps_span(values)
+    std.f64.round(catalog.taps_beat(std.f64.clamp(part, 0.0, 1.0) * 100.0, span, taps_grid(values)) / span * 10_000.0) / 100.0
+}
+
+// The echoes that sound, by their time.
+priv fn taps_there(values: [f64]) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for k in 0..catalog.TAPS_MOST.to_u64() {
+        if values[catalog.TAPS_LEVELS.to_u64() + k] <= 0.0 { continue }
+        out.push(k)
+        let at = out.len() - 1
+        while at > 0 && taps_part(values, out[at - 1]) > taps_part(values, k) {
+            out[at] = out[at - 1]
+            out[at - 1] = k
+            at -= 1
+        }
+    }
+    out
+}
+
+priv fn taps_free(values: [f64]) -> Option<u64> {
+    for k in 0..catalog.TAPS_MOST.to_u64() { if values[catalog.TAPS_LEVELS.to_u64() + k] <= 0.0 { return .Some(k) } }
+    .None
+}
+
+priv fn taps_x(part: f64, w: f64) -> f64 { TAPS_EDGE + part * (w - 2.0 * TAPS_EDGE) }
+
+// The echo nearest to the pointer and how far away it is.
+priv fn taps_nearest(values: [f64], x: f64, t: Touch) -> Option<(u64, f64)> {
+    let best: Option<(u64, f64)> = .None
+    for k in taps_there(values) {
+        let far = std.f64.abs(t.left + taps_x(taps_part(values, k), t.width) - x)
+        if best is .Some((_, least)) && least <= far { continue }
+        best = .Some((k, far))
+    }
+    best
+}
+
+priv fn Model.taps_values_of(m: Model, id: u32) -> Option<Vec<f64>> {
+    if m.song.device(id) is .Some(d) && d.kind == catalog.TAPS { .Some(d.params.clone()) } else { .None }
+}
+
+priv fn write_echo(mut m: Model, id: u32, first: u32, echo: u64, value: f64) { let _ = write_setting(mut m, id, first + echo.to_u32(), value) }
+
+// Puts a new echo somewhere, in the middle and as clear as the sound.
+priv fn put_echo(mut m: Model, id: u32, echo: u64, time: f64, level: f64) {
+    write_echo(mut m, id, catalog.TAPS_TIMES, echo, time)
+    write_echo(mut m, id, catalog.TAPS_LEVELS, echo, level)
+    write_echo(mut m, id, catalog.TAPS_PLACES, echo, 0.0)
+    write_echo(mut m, id, catalog.TAPS_BRIGHTS, echo, 100.0)
+}
+
+/// Follows a drag in a lane. The song is as it was at the press. In the lane of the levels a press beside the bars makes a
+/// new echo, and a drag sideways moves it; the other lanes change the nearest one.
+pub fn Model.drag_echo(mut m: Model, id: u32, lane: u64, d: Drag, t: Touch) {
+    let .Some(values) = m.taps_values_of(id) else { return }
+    let up = std.f64.clamp(1.0 - (t.y - t.top) / std.f64.max(1.0, t.height), 0.0, 1.0)
+    let near = taps_nearest(values, d.x, t)
+    if lane > 0 {
+        let .Some((echo, _)) = near else { return }
+        let value = if lane == 1 { std.f64.round(200.0 * up - 100.0) } else { std.f64.round(100.0 * up) }
+        write_echo(mut m, id, TAPS_FIELDS[lane], echo, if lane == 1 && std.f64.abs(value) < 6.0 { 0.0 } else { value })
+        return
+    }
+    // At the bottom the bar stays, so that the drag can go on. A double click takes it away.
+    let level = std.f64.max(1.0, std.f64.round(100.0 * up))
+    let wide = std.f64.max(1.0, t.width - 2.0 * TAPS_EDGE)
+    if near is .Some((echo, far)) && far <= TAPS_NEAR {
+        write_echo(mut m, id, catalog.TAPS_LEVELS, echo, level)
+        if std.f64.abs(t.x - d.x) >= CLICK_PX { write_echo(mut m, id, catalog.TAPS_TIMES, echo, taps_time(values, taps_part(values, echo) + (t.x - d.x) / wide)) }
+        return
+    }
+    let .Some(echo) = taps_free(values) else { m.notice = TAPS_FULL; return }
+    put_echo(mut m, id, echo, taps_time(values, (t.x - t.left - TAPS_EDGE) / wide), level)
+}
+
+priv const TAPS_FULL: str = "There are 16 echoes already. Double-click one to remove it."
+
+/// A double click takes an echo away, or puts its place or brightness back.
+pub fn Model.reset_echo(mut m: Model, id: u32, lane: u64, t: Touch) {
+    let .Some(values) = m.taps_values_of(id) else { return }
+    let .Some((echo, far)) = taps_nearest(values, t.x, t) else { return }
+    if lane == 0 && far > TAPS_NEAR { return }
+    write_echo(mut m, id, TAPS_FIELDS[lane], echo, [0.0f64, 0.0, 100.0][lane])
+}
+
+/// Handles the buttons and keys of the pattern.
+pub fn Model.on_taps(mut m: Model, id: u32, msg: TapsMsg) {
+    let .Some(values) = m.taps_values_of(id) else { return }
+    m.song.begin()
+    match msg {
+        .Shape { shape } => {
+            let _ = write_setting(mut m, id, catalog.TAPS_GRID, catalog.taps_shape_grid(shape).to_f64())
+            let made = catalog.taps_shape(shape, taps_span(values))
+            for i in 0..made.len() { let _ = write_setting(mut m, id, catalog.TAPS_TIMES + i.to_u32(), made[i]) }
+        }
+        .Add => if taps_free(values) is .Some(echo) {
+            let from = 0.0f64
+            let (at, gap) = (0.0f64, 0.0f64)
+            for k in taps_there(values) {
+                let part = taps_part(values, k)
+                if part - from > gap + 1.0e-9 { gap = part - from; at = from }
+                from = part
+            }
+            // After the last one there is room up to the end itself.
+            let place = if 1.0 - from > gap / 2.0 { from + (1.0 - from) / 2.0 } else { at + gap / 2.0 }
+            put_echo(mut m, id, echo, taps_time(values, place), 60.0)
+        } else { m.notice = TAPS_FULL }
+        .Remove { echo } => write_echo(mut m, id, catalog.TAPS_LEVELS, echo.to_u64(), 0.0)
+        .Move { echo, later } => {
+            let step = catalog.TAPS_GRIDS[taps_grid(values).to_u64()] / taps_span(values)
+            let by = if step == 0.0 { 0.01 } else { step }
+            write_echo(mut m, id, catalog.TAPS_TIMES, echo.to_u64(), taps_time(values, taps_part(values, echo.to_u64()) + if later { by } else { -by }))
+        }
+    }
+    m.song.commit()
+}
+
+/// Where the pattern is, for a typed value.
+pub fn taps_id() -> ui.Id {
+    ui.Id.root().child("root").child("page").child("effects").child("parts").child("editor").child("body").child("fields").child("echoes")
+}
+
+priv fn ask_taps(msg: TapsMsg) -> Msg { Msg.Device { msg: .Taps { msg } } }
+
+/// Draws the pattern.
+pub fn draw_taps(mut v: ui.View<Msg>, m: Model, x: session.Device) {
+    let w = taps_width(m)
+    let there = taps_there(x.params)
+    let span = taps_span(x.params)
+    let tops = [TAPS_TOP_H, TAPS_TOP_H + taps_lane_h(m, 0) + TAPS_LANE_GAP, TAPS_TOP_H + taps_lane_h(m, 0) + taps_lane_h(m, 1) + 2.0 * TAPS_LANE_GAP]
+    let foot = tops[2] + taps_lane_h(m, 2)
+    v.stack("echoes", ui.Box { w: .Fill, h: px(taps_height(m)) }) { mut v =>
+        // The container takes all rectangles before the text, and both before what can be pressed.
+        for lane in 0..3u64 { paint_echoes(mut v, m, x, there, lane, w, tops[lane]) }
+        for lane in 0..3u64 { write(mut v, ["Level", "Place", "Brightness"][lane], 0.0, tops[lane] + taps_lane_h(m, lane) / 2.0 - 7.0, TAPS_NAMES_W - 4.0, 14.0, TEXT, ui.Font.sized(11.0, 0)) }
+        write(mut v, "Start from", 0.0, 4.0, TAPS_NAMES_W - 4.0, 14.0, TEXT, ui.Font.sized(11.0, 0))
+        for i in 0..span.to_u64() + 1 {
+            let at = TAPS_NAMES_W + taps_x(i.to_f64() / span, w)
+            let text = if i == 0 { "Sound" } else if i.to_f64() == span { "$i beats" } else { "$i" }
+            let (from, font) = if i == 0 { (at - TAPS_EDGE, ui.Font.sized(10.0, 0)) } else if i.to_f64() == span { (at + TAPS_EDGE - 50.0, ui.Font.aligned(10.0, 0, .Right)) } else { (at - 25.0, ui.Font.aligned(10.0, 0, .Center)) }
+            write(mut v, text, from, foot + 1.0, 50.0, TAPS_BEATS_H, DIM_TEXT, font)
+        }
+        v.row("shapes", ui.Box { w: .Fill, h: px(TAPS_TOP_H), gap: 6.0, pad: ui.Insets { left: TAPS_NAMES_W.to_f32(), top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+            for i in 0..catalog.TAPS_SHAPES.len() { v.col_ix(i, ui.Box { w: .Hug, h: .Hug }) { mut v =>
+                button(mut v, "shape", catalog.TAPS_SHAPES[i], .Plain, 72.0, 21.0, false, ask_taps(.Shape { shape: i.to_u32() }))
+            } }
+            button(mut v, "add", "Add an echo", if there.len() < catalog.TAPS_MOST.to_u64() { .Plain } else { .Off }, 88.0, 21.0, false, ask_taps(.Add))
+        }
+        for lane in 0..3u64 { press_echoes(mut v, m, x, there, lane, w, tops[lane]) }
+        if m.edit is .Some(e) && e.what is .Setting { id, index } && id == x.id && index >= catalog.TAPS_LEVELS {
+            let lane = ((index - catalog.TAPS_LEVELS) / catalog.TAPS_MOST).to_u64()
+            let echo = ((index - catalog.TAPS_LEVELS) % catalog.TAPS_MOST).to_u64()
+            let left = std.f64.min(TAPS_NAMES_W + taps_x(taps_part(x.params, echo), w), TAPS_NAMES_W + w - 72.0)
+            let name = if catalog.param(x.kind, index) is .Some(p) { p.name } else { "" }
+            placed(mut v, "typing", left, tops[lane]) { mut v => edit_field(mut v, e, name, 72.0, 20.0) }
+        }
+    }
+}
+
+priv fn paint_echoes(mut v: ui.View<Msg>, m: Model, x: session.Device, there: [u64], lane: u64, w: f64, top: f64) {
+    let h = taps_lane_h(m, lane)
+    let span = taps_span(x.params)
+    let step = catalog.TAPS_GRIDS[taps_grid(x.params).to_u64()]
+    block(mut v, TAPS_NAMES_W, top, w, h, rgb(TROUGH))
+    if step > 0.0 { for i in 1..std.f64.round(span / step).to_u64() { block(mut v, std.f64.round(TAPS_NAMES_W + taps_x(i.to_f64() * step / span, w)), top, 1.0, h, rgb(MAP_VIEW)) } }
+    for i in 0..span.to_u64() + 1 { block(mut v, std.f64.round(TAPS_NAMES_W + taps_x(i.to_f64() / span, w)), top, 1.0, h, rgb(RULE)) }
+    if lane == 1 { block(mut v, TAPS_NAMES_W, top + h / 2.0, w, 1.0, rgb(DIM_TEXT)) }
+    for k in there {
+        let index = TAPS_FIELDS[lane] + k.to_u32()
+        let value = x.params[index.to_u64()]
+        let ink = m.control_ink(.Some(m.setting_control(x.id, index)), if x.on { LINK } else { BUTTON_EDGE })
+        let left = std.f64.round(TAPS_NAMES_W + taps_x(taps_part(x.params, k), w) - TAPS_BAR / 2.0)
+        // Up is to the right.
+        let y = std.f64.round(if lane == 1 { h / 2.0 * (1.0 - value / 100.0) } else { h * (1.0 - value / 100.0) })
+        let foot = if lane == 1 { h / 2.0 } else { h }
+        block(mut v, left, top + std.f64.min(std.f64.min(y, foot), h - 3.0), TAPS_BAR, std.f64.max(3.0, std.f64.abs(y - foot)), rgb(ink))
+    }
+}
+
+// Each echo has the space around it, up to half way to the next one. Without any there is one button for the first.
+priv fn press_echoes(mut v: ui.View<Msg>, m: Model, x: session.Device, there: [u64], lane: u64, w: f64, top: f64) {
+    if lane > 0 && there.is_empty() { return }
+    let id = x.id
+    let pad = ui.Insets { left: TAPS_NAMES_W.to_f32(), top: top.to_f32(), right: 0.0, bottom: 0.0 }
+    v.row(["levels", "places", "brights"][lane], ui.Box { w: .Fill, h: px(top + taps_lane_h(m, lane)), pad }) { mut v =>
+        let from = 0.0f64
+        for i in 0..std.num.max(1, there.len()) {
+            let k = if there.is_empty() { 0 } else { there[i] }
+            let to = if i + 1 < there.len() { (taps_x(taps_part(x.params, k), w) + taps_x(taps_part(x.params, there[i + 1]), w)) / 2.0 } else { w }
+            let before = from.to_f32()
+            let index = TAPS_FIELDS[lane] + k.to_u32()
+            v.row_at("echo", k, ui.Box { w: px(to - from), h: .Fill }) { mut v =>
+                let .Some(p) = catalog.param(x.kind, index) else { return }
+                let value = x.params[index.to_u64()]
+                let clear = invisible(mut v)
+                if there.is_empty() {
+                    v.button_box("press", "Draw an echo", .Fill, .Fill, clear, ask_taps(.Add))
+                } else {
+                    v.button_box("press", p.name, .Fill, .Fill, clear, Msg.Edit { what: .Setting { id, index } })
+                    let beat = short_number(taps_part(x.params, k) * taps_span(x.params), 2)
+                    describe_slider_about(mut v, travel_of(p, value), "${setting_text(p, value)}, after $beat beats", m.about(.Some(.Setting { id, index })))
+                    for fine in [false, true] { for (key, up) in [(ui.KeyIn.Up, 1.0f64), (.Down, -1.0)] {
+                        // The arrow leaves the last of an echo; Delete takes it away.
+                        let least = if lane == 0 { 1.0 } else { p.min }
+                        v.on_key(key, ui.Mods { shift: fine }, Msg.Device { msg: .Set { index, value: std.f64.clamp(value + up * if fine { 1.0 } else { 10.0 }, least, p.max) } })
+                    } }
+                    for (key, later) in [(ui.KeyIn.Left, false), (.Right, true)] { v.on_key(key, ui.Mods {}, ask_taps(.Move { echo: k.to_u32(), later })) }
+                    v.on_key(.Delete, ui.Mods {}, ask_taps(.Remove { echo: k.to_u32() }))
+                }
+                // A press on any part takes hold of the whole lane.
+                v.on_input(|move e| {
+                    let said = heed(m, e, .Setting { id, index })
+                    if !(said is .Pass) { return said }
+                    pointer(m, ui.InputEvent { x: e.x + before, rect: ui.Rect { x: e.rect.x - before, w: w.to_f32(), ..e.rect }, ..e }, .Taps { id, lane })
+                })
+            }
+            from = to
+        }
+    }
+}

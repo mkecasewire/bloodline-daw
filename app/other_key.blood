@@ -1,0 +1,338 @@
+/// "Change the key of the song…": moves notes, chords, song key, loops that follow the key, and pitched recordings
+/// together as one undo step. Until then the song holds the new key in a gesture for listening, which is always taken back.
+namespace app
+
+/// Commands handled by the Change the key dialog.
+@derive(Copy, Eq)
+pub enum OtherKeyAction {
+    Open
+    Step { by: i32 }
+    SetKey { tonic: u32 }
+    ToggleTrack { id: u32 }
+    ToggleVoice { id: u32 }
+    /// Moves the recordings without a pitch on a track, too, or leaves them.
+    ToggleUnpitched { id: u32 }
+    /// Shows the next tracks, or the ones before.
+    Turn { later: bool }
+    Listen
+    Apply
+    Cancel
+}
+
+/// State of the Change the key dialog.
+pub struct OtherKey {
+    pub open: bool = false
+    /// The tonic of the song before the preview.
+    pub from: Option<u32> = .None
+    pub semitones: i32 = 0
+    pub tracks: Vec<u32> = []
+    pub voices: Vec<u32> = []
+    /// Recordings without a pitch, by track and sample, and the tracks where they move all the same.
+    pub unpitched: Vec<(u32, u32)> = []
+    pub whole: Vec<u32> = []
+    pub first: u64 = 0
+    /// What will not sound as it did, a line for each kind.
+    pub warnings: Vec<str> = []
+    /// The song cannot take the change.
+    pub refused: bool = false
+    pub audio_secs: f64 = 0.0
+    pub status: str = ""
+}
+
+priv const OTHER_KEY_W: f64 = 540.0
+priv const TRACKS_SHOWN: u64 = 8
+priv const TRACK_NAME_W: f64 = 220.0
+priv const VOICE_SPEED_FACTOR: f64 = 0.35
+
+// The recordings of clips and cells: their track, sample, way of stretching, and seconds.
+priv fn recordings(m: Model) -> Vec<(u32, u32, u32, f64)> {
+    let p = m.song.project()
+    let all = [(c.track, c.sample, c.stretch_mode, c.dur) for c in p.clips]
+    for c in p.cells { if c.clip is .Some(x) { all.push((c.track, x.sample, x.stretch_mode, x.dur)) } }
+    [x for x in all if m.song.sample(x.1).is_some()]
+}
+
+priv fn is_voice_name(name: str) -> bool {
+    let lower = std.text.lower(name)
+    for word in ["vocal", "voice", "vox", "sing"] { if lower.contains(word) { return true } }
+    false
+}
+
+priv fn is_unpitched(m: Model, sample: u32, mode: u32) -> bool {
+    let .Some(s) = m.song.sample(sample) else { return false }
+    mode == session.STRETCH_DRUMS || is_drum_name(s.name) || (m.sample_key(sample).is_none() && suggested_stretch(m, sample) == session.STRETCH_DRUMS)
+}
+
+// The recordings that stay on the ticked tracks.
+priv fn OtherKey.still(x: OtherKey) -> Vec<(u32, u32)> { [y for y in x.unpitched if !x.whole.contains(y.0)] }
+
+// The preview is in a gesture already.
+priv fn OtherKey.move_song(x: OtherKey, mut song: session.Session) -> bool {
+    let alone = !song.in_gesture()
+    if alone { song.begin() }
+    let ok = song.transpose_song(x.semitones, x.tracks, true, true, x.voices, x.still()) && move_line_chords(mut song, x.semitones)
+    if alone { if ok { song.commit() } else { song.cancel() } }
+    ok
+}
+
+// The chords that somebody placed above the words are names, spelled as the new key has them.
+priv fn move_line_chords(mut song: session.Session, by: i32) -> bool {
+    let key = song.song_key()
+    let lines = [x.clone() for x in song.lyrics()]
+    for x in mut lines { for c in mut x.chords { c.name = chord_moved(c.name, by, key) } }
+    song.set_lyrics(lines)
+}
+
+priv fn estimate_stretch_secs(m: Model) -> f64 {
+    if m.other_key.semitones == 0 { return 0.0 }
+    let still = m.other_key.still()
+    let total: f64 = 0.0
+    for (track, sample, mode, dur) in recordings(m) {
+        if m.other_key.tracks.contains(track) && !still.contains((track, sample)) && mode != session.STRETCH_TAPE { total += dur }
+    }
+    total * VOICE_SPEED_FACTOR
+}
+
+priv fn has_sound(playable: Vec<bool>, key: i32, velocity: f64) -> bool {
+    key >= 0 && (playable.is_empty() || playable[key.to_u64() * 128 + std.f64.round(std.f64.clamp(velocity, 0.0, 1.0) * 127.0).to_u64()])
+}
+
+// Names what will not sound as it did, for the song as it was.
+priv fn key_warnings(m: Model) -> Vec<str> {
+    let x = m.other_key
+    if x.semitones == 0 { return [] }
+    let (octaves, silent): (u64, u64) = (0, 0)
+    let (high, quiet, tape): (Vec<str>, Vec<str>, Vec<str>) = ([], [], [])
+    for t in m.song.project().tracks {
+        if t.kind != session.TRACK { continue }
+        let (playable, _) = m.playable_on(t.id)
+        let (up, lost): (u64, u64) = (0, 0)
+        for n in m.song.moved_keys(t.id, x.semitones, x.tracks) {
+            if has_sound(playable, n.before, n.velocity) && !has_sound(playable, n.after, n.velocity) { lost += 1 } else if n.octave { up += 1 }
+        }
+        if up > 0 { octaves += up; high.push(t.name.clone()) }
+        if lost > 0 { silent += lost; quiet.push(t.name.clone()) }
+        if x.tracks.contains(t.id) && recordings(m).view_of().any({ r => r.0 == t.id && r.2 == session.STRETCH_TAPE }) { tape.push(t.name.clone()) }
+    }
+    let out: Vec<str> = []
+    if octaves > 0 { out.push("${counted(octaves, "note")} would leave the keyboard and will move by another octave: ${std.text.join(high, ", ")}.") }
+    if silent > 0 { out.push("${counted(silent, "note")} will have no sound on the instrument: ${std.text.join(quiet, ", ")}.") }
+    if !tape.is_empty() { out.push("Recordings on Tape keep their pitch: ${std.text.join(tape, ", ")}.") }
+    out
+}
+
+// Puts the choices into the song, always from how it was.
+priv fn refresh_other_key(mut m: Model) {
+    if !m.song.practising() { cancel_other_key(mut m); return }
+    let _ = m.song.restart()
+    m.other_key.warnings = key_warnings(m)
+    m.other_key.audio_secs = estimate_stretch_secs(m)
+    let x = m.other_key
+    m.other_key.refused = !x.move_song(mut m.song)
+    m.other_key.status = if m.other_key.refused { "This does not fit into the song. Turn off or unfreeze frozen tracks, and those that share notes with them." } else { "" }
+}
+
+/// Opens the dialog with a preview that is never saved.
+pub fn open_other_key(mut m: Model) {
+    if m.taking() || m.cell_taking() { m.notice = stop_first("change the key"); return }
+    cancel_other_key(mut m)
+    let tracks = session.pitched_default_tracks(m.song.project())
+    tracks.retain { id => m.song.frozen_tracks(id).is_empty() }
+    let voices = [t.id for t in m.song.project().tracks if tracks.contains(t.id) && is_voice_name(t.name)]
+    let unpitched: Vec<(u32, u32)> = []
+    for (track, sample, mode, _) in recordings(m) {
+        if !unpitched.contains((track, sample)) && is_unpitched(m, sample, mode) { unpitched.push((track, sample)) }
+        if tracks.contains(track) && !voices.contains(track) && m.song.sample(sample) is .Some(s) && is_voice_name(s.name) { voices.push(track) }
+    }
+    m.other_key = OtherKey { open: true, from: if m.song.song_key() is .Some(k) { .Some(k.tonic) } else { .None }, tracks: [], voices: move voices, unpitched: move unpitched }
+    tracks.retain { id => !only_unpitched(m, id) }
+    m.other_key.tracks = move tracks
+    // Like practice: it may ask for stretched audio, and nothing of it stays.
+    m.song.begin_practice()
+    m.menu = .OtherKey
+    m.stale = true
+}
+
+// Whether a track has recordings, none with a pitch, and no notes.
+priv fn only_unpitched(m: Model, track: u32) -> bool {
+    let p = m.song.project()
+    let samples = [c.sample for c in p.clips if c.track == track]
+    for c in p.cells { if c.track == track && c.clip is .Some(x) { samples.push(x.sample) } }
+    !samples.is_empty() && samples.all({ x => m.other_key.unpitched.contains((track, x)) })
+}
+
+/// Takes the preview back and closes the dialog.
+pub fn cancel_other_key(mut m: Model) {
+    if !m.other_key.open { return }
+    if m.song.practising() { m.song.cancel() }
+    m.other_key = OtherKey {}
+    if m.menu is .OtherKey { m.menu = .None }
+    m.stale = true
+}
+
+/// Takes the preview back before anything else changes the song. True if the message only had to do that.
+pub fn Model.end_other_key(mut m: Model, msg: Msg) -> bool {
+    if !m.other_key.open || msg is .OtherKey { .. } | .Hover { .. } | .Roll { msg: .Hover { .. } } | .PlayStop | .Continue | .Stop { return false }
+    cancel_other_key(mut m)
+    msg is .Escape | .Undo
+}
+
+/// Closes the dialog if something else took its place or its gesture.
+pub fn Model.check_other_key(mut m: Model) { if m.other_key.open && (!(m.menu is .OtherKey) || !m.song.practising()) { cancel_other_key(mut m) } }
+
+priv fn toggle_u32(mut xs: Vec<u32>, id: u32) {
+    let at = xs.find_index({ x => x == id })
+    if at is .Some(i) {
+        let _ = xs.remove(i) catch { NotFound { .. } => return }
+    } else {
+        xs.push(id)
+    }
+}
+
+/// Handles a message from the Change the key dialog.
+pub fn on_other_key(mut m: Model, action: OtherKeyAction) {
+    if action is .Open {
+        open_other_key(mut m)
+        return
+    }
+    if !m.other_key.open { return }
+    m.menu = .OtherKey
+    match action {
+        .Open => ()
+        .Step { by } => {
+            m.other_key.semitones = std.num.clamp(m.other_key.semitones + by, -12, 12)
+            refresh_other_key(mut m)
+        }
+        .SetKey { tonic } => {
+            // The song has the key of the preview now.
+            let .Some(from) = m.other_key.from else { return }
+            m.other_key.semitones = (tonic.to_i32() % 12 - from.to_i32() + 18) % 12 - 6
+            refresh_other_key(mut m)
+        }
+        .ToggleTrack { id } => {
+            // Whoever ticks a track with nothing else wants these to move.
+            if !m.other_key.tracks.contains(id) && !m.other_key.whole.contains(id) && only_unpitched(m, id) { m.other_key.whole.push(id) }
+            toggle_u32(mut m.other_key.tracks, id)
+            refresh_other_key(mut m)
+        }
+        .ToggleVoice { id } => {
+            toggle_u32(mut m.other_key.voices, id)
+            refresh_other_key(mut m)
+        }
+        .ToggleUnpitched { id } => {
+            toggle_u32(mut m.other_key.whole, id)
+            refresh_other_key(mut m)
+        }
+        .Turn { later } => {
+            let first = m.other_key.first
+            if !later { m.other_key.first = std.u64.saturating_sub(first, TRACKS_SHOWN) }
+            else if first + TRACKS_SHOWN < listed_tracks(m).len() { m.other_key.first = first + TRACKS_SHOWN }
+        }
+        .Listen => {
+            if m.clock.playing {
+                stop(mut m, m.position())
+            } else {
+                let at = session.beats_to_seconds(m.marker, m.bpm())
+                play(mut m, at)
+                if !m.song.missing_stretches(m.marker).is_empty() { m.other_key.status = "Recordings come in the new key as soon as they are ready." }
+            }
+        }
+        .Apply => apply_other_key(mut m)
+        .Cancel => cancel_other_key(mut m)
+    }
+    m.stale = true
+}
+
+priv fn apply_other_key(mut m: Model) {
+    // The dialog says why.
+    if m.other_key.refused { return }
+    let x = std.mem.replace(mut m.other_key, OtherKey {})
+    // Also takes the preview back.
+    m.song.cancel()
+    m.menu = .None
+    if x.semitones == 0 { return }
+    m.notice = if x.move_song(mut m.song) { "Moved the song by ${if x.semitones > 0 { "+" } else { "" }}${x.semitones} semitones." } else { "The song could not take the new key." }
+}
+
+priv fn listed_tracks(m: Model) -> Vec<u32> { [t.id for t in m.song.project().tracks if t.kind == session.TRACK] }
+
+priv fn ok_label(mut v: ui.View<Msg>, key: str, text: str, w: f64, color: u32) {
+    v.text_box(key, text, px(w), px(18.0), v.style(ui.Style { font: ui.Font.sized(11.0, 0), color: .Some(rgb(color)) }))
+}
+
+/// Draws the Change the key dialog.
+pub fn other_key_panel(mut v: ui.View<Msg>, m: Model) {
+    if !m.other_key.open { return }
+    let ok = m.other_key
+    let shown_tracks = listed_tracks(m)
+    let first = std.num.min(ok.first, shown_tracks.len())
+    let rows = std.num.min(shown_tracks.len() - first, TRACKS_SHOWN)
+    let pages = shown_tracks.len() > TRACKS_SHOWN
+    let held = recordings(m)
+    let w = std.f64.min(OTHER_KEY_W, std.f64.floor(m.w) - 24.0)
+    let h = 232.0 + (if pages { TRACKS_SHOWN + 1 } else { rows }).to_f64() * 32.0 + ok.warnings.len().to_f64() * 23.0 + if ok.from.is_none() { 23.0 } else { 0.0 }
+    let cur_tonic = ok.from ?? 0
+    let tgt_tonic = session.shift_tonic(cur_tonic, ok.semitones)
+    let cur_name = PITCH_NAMES[cur_tonic.to_u64() % 12]
+    let tgt_name = PITCH_NAMES[tgt_tonic.to_u64() % 12]
+    panel(mut v, m, std.f64.floor((m.w - w) / 2.0), std.f64.floor((m.h - h) / 2.0), w, h) { mut v =>
+        v.col("other_key", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(14.0), gap: 8.0 }) { mut v =>
+            line(mut v, "title", "Change the key of the song", 14.0, ui.FACE_SEMIBOLD, TEXT)
+            let moved = if ok.semitones > 0 { "+${ok.semitones} semitones" } else { "${ok.semitones} semitones" }
+            v.row("shift", ui.Box { h: px(26.0), gap: 8.0, align: .Center }) { mut v =>
+                ok_label(mut v, "cur", if ok.from.is_some() { "From $cur_name to $tgt_name" } else { "No key chosen" }, 130.0, TEXT)
+                change_button(mut v, "down", "Semitone down", "−", moved, if ok.semitones > -12 { .Plain } else { .Off }, 30.0, 24.0, Msg.OtherKey { action: .Step { by: -1 } })
+                ok_label(mut v, "semi", if ok.semitones > 0 { "+${ok.semitones} st" } else { "${ok.semitones} st" }, 58.0, TEXT)
+                change_button(mut v, "up", "Semitone up", "+", moved, if ok.semitones < 12 { .Plain } else { .Off }, 30.0, 24.0, Msg.OtherKey { action: .Step { by: 1 } })
+                v.space()
+            }
+            v.row("keys", ui.Box { h: px(24.0), gap: 2.0 }) { mut v =>
+                for i in 0..12u32 { v.col_ix(i.to_u64(), ui.Box { w: .Hug }) { mut v =>
+                    let name = PITCH_NAMES[i.to_u64()]
+                    let on = i == tgt_tonic && ok.from.is_some()
+                    button(mut v, "k", name, if ok.from.is_none() { .Off } else if on { .On } else { .Plain }, 38.0, 22.0, false, Msg.OtherKey { action: .SetKey { tonic: i } })
+                    v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+                } }
+            }
+            if ok.from.is_none() { v.col("why", ui.Box { h: px(15.0) }) { mut v => whole_line(mut v, "line", "To choose a target, set Key of the song… first. − and + work without it.", 11.0, 0, TEXT) } }
+            if ok.audio_secs > 0.05 {
+                let est = std.num.max(1, std.f64.round(ok.audio_secs).to_u32())
+                whole_line(mut v, "est", "Audio stretching: ~$est s in the background. Voices keep their tone.", 11.0, 0, DIM_TEXT)
+            } else {
+                whole_line(mut v, "est", "Tick the tracks to move. Drums stay unchanged by default.", 11.0, 0, DIM_TEXT)
+            }
+            for i in 0..rows { v.col_ix(i, ui.Box { h: px(24.0) }) { mut v =>
+                let tid = shown_tracks[first + i]
+                let tname = if m.song.track(tid) is .Some(t) { t.name.clone() } else { "Track" }
+                let on = ok.tracks.contains(tid)
+                let is_voice = ok.voices.contains(tid)
+                v.row("tr", ui.Box { h: px(24.0), gap: 8.0, align: .Center }) { mut v =>
+                    named_switch(mut v, "pick", "Move $tname", if on { "On" } else { "Off" }, on, 44.0, 22.0, Msg.OtherKey { action: .ToggleTrack { id: tid } })
+                    ok_label(mut v, "name", tname, TRACK_NAME_W, TEXT)
+                    v.space()
+                    if ok.unpitched.view_of().any({ x => x.0 == tid }) {
+                        let moves = ok.whole.contains(tid)
+                        named_switch(mut v, "unpitched", "Move the unpitched sounds of $tname", if moves { "Unpitched move" } else { "Unpitched stay" }, moves, 104.0, 22.0, Msg.OtherKey { action: .ToggleUnpitched { id: tid } })
+                    }
+                    if held.view_of().any({ x => x.0 == tid }) { named_switch(mut v, "vox", "Treat $tname as a voice", if is_voice { "Voice" } else { "Normal" }, is_voice, 68.0, 22.0, Msg.OtherKey { action: .ToggleVoice { id: tid } }) }
+                }
+            } }
+            if pages { v.row("turn", ui.Box { h: px(24.0), gap: 8.0, align: .Center }) { mut v =>
+                button(mut v, "earlier", "Earlier", if first == 0 { .Off } else { .Plain }, 80.0, 22.0, false, Msg.OtherKey { action: .Turn { later: false } })
+                button(mut v, "more", "More", if first + rows == shown_tracks.len() { .Off } else { .Plain }, 80.0, 22.0, false, Msg.OtherKey { action: .Turn { later: true } })
+                ok_label(mut v, "which", "Tracks ${first + 1} to ${first + rows} of ${shown_tracks.len()}", 180.0, DIM_TEXT)
+            } }
+            for i in 0..ok.warnings.len() { v.col_ix(100 + i, ui.Box { h: px(15.0) }) { mut v => whole_line(mut v, "warn", ok.warnings[i], 11.0, ui.FACE_SEMIBOLD, RED) } }
+            if !ok.status.is_empty() {
+                whole_line(mut v, "status", ok.status, 11.0, 0, DIM_TEXT)
+            }
+            v.space()
+            v.row("bottom", ui.Box { h: px(26.0), gap: 8.0, align: .Center }) { mut v =>
+                button(mut v, "listen", if m.clock.playing { "Stop" } else { "Listen" }, .Plain, 80.0, 26.0, false, Msg.OtherKey { action: .Listen })
+                v.space()
+                button(mut v, "cancel", "Cancel", .Plain, 80.0, 26.0, false, Msg.OtherKey { action: .Cancel })
+                button(mut v, "apply", "Change key", if ok.refused { .Off } else { .On }, 100.0, 26.0, false, Msg.OtherKey { action: .Apply })
+            }
+        }
+    }
+}

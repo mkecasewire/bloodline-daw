@@ -52,6 +52,7 @@ priv fn normalise(mut m: Model) {
 // The host reports 1 when the result is ready, and again if it could not be applied.
 priv fn edit_progress(mut m: Model, progress: f64, applied: bool) {
     if progress < 0.0 { m.notice = "" }
+    if progress == 0.0 && m.deletes_takes() { m.notice = "Deleting…" }
     if progress != 1.0 { return }
     if applied { cancel_tool(mut m); return }
     if m.tool.request.contains(REMOVE_SILENCE) {
@@ -94,10 +95,11 @@ priv fn normalise_panel(mut v: ui.View<Msg>, m: Model) {
             button(mut v, "peak", "Highest peak", if n.loudness { .Plain } else { .On }, 110.0, 26.0, false, Msg.EditSound { edit: .ByLoudness { on: false } })
             button(mut v, "loudness", "Loudness", if n.loudness { .On } else { .Plain }, 110.0, 26.0, true, Msg.EditSound { edit: .ByLoudness { on: true } })
         }
+        let target = if n.loudness { "${n.lufs.to_i64()} LUFS" } else { "${n.peak.to_i64()} dBFS" }
         v.row("target", ui.Box { h: px(30.0), gap: 8.0, align: .Center }) { mut v =>
-            button(mut v, "down", "−", .Plain, 26.0, 26.0, false, Msg.EditSound { edit: .Target { up: false } })
-            line(mut v, "value", if n.loudness { "${n.lufs.to_i64()} LUFS" } else { "${n.peak.to_i64()} dBFS" }, 13.0, ui.FACE_SEMIBOLD, TEXT)
-            button(mut v, "up", "+", .Plain, 26.0, 26.0, false, Msg.EditSound { edit: .Target { up: true } })
+            change_button(mut v, "down", "Target down", "−", target, .Plain, 26.0, 26.0, Msg.EditSound { edit: .Target { up: false } })
+            line(mut v, "value", target, 13.0, ui.FACE_SEMIBOLD, TEXT)
+            change_button(mut v, "up", "Target up", "+", target, .Plain, 26.0, 26.0, Msg.EditSound { edit: .Target { up: true } })
         }
         let hint = if n.loudness { "Peaks stay under −1 dB, so the result can be quieter than this." } else { "One change of level for the whole clip and both sides." }
         line(mut v, "hint", hint, 11.0, 0, DIM_TEXT)

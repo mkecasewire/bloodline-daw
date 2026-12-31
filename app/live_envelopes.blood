@@ -239,8 +239,8 @@ priv const BEND_WHEEL: str = "controller 0"
 priv const KEY_PRESSURE: str = "controller 1"
 priv const MODULATION_WHEEL: str = "controller 3"
 priv const SUSTAIN_PEDAL: str = "controller 66"
-// Semitones that our wheel bends either way.
-priv const OUR_BEND: f64 = 2.0
+// Semitones that a wheel bends either way in a file that does not say.
+priv const USUAL_BEND: f64 = 2.0
 
 // Whether a clip plays its content only once.
 priv fn is_single(p: ableton.Place) -> bool { !p.loop_on || p.offset + p.length <= p.loop_end + NEAR }
@@ -271,12 +271,29 @@ priv fn wheel_way(c: ableton.NoteClip, target: str, first: f64) -> Vec<ableton.P
     made
 }
 
-// The wheels of a clip for its list of notes. `range` is how many semitones the instrument bends in Live.
-priv fn wheels_of(c: ableton.NoteClip, first: f64, range: f64) -> session.Wheels {
+// How many semitones the wheel goes at most under the notes of a clip.
+priv fn furthest_bend(c: ableton.NoteClip, first: f64, devices: LiveDevices) -> f64 {
+    let last = (if c.place.loop_on { c.place.loop_end } else { c.place.offset + c.place.length }) - first
+    let most = 0.0
+    let before: Option<ableton.Point> = .None
+    for p in wheel_way(c, BEND_WHEEL, first) {
+        // Where it is as the clip ends.
+        let ends = p.time > last
+        let value = if ends && before is .Some(a) { a.value + (p.value - a.value) * ((last - a.time) / (p.time - a.time)) } else { p.value }
+        most = std.f64.max(most, value.abs() / (if value > 0.0 { 8191.0 } else { 8192.0 }) * (devices.bend ?? USUAL_BEND))
+        if ends { break }
+        before = .Some(p)
+    }
+    most
+}
+
+// The wheels of a clip for its list of notes. `range` is how many semitones the instrument bends in Live, and
+// `ours` how many the track bends here.
+priv fn wheels_of(c: ableton.NoteClip, first: f64, range: f64, ours: f64) -> session.Wheels {
     let w = session.Wheels {}
     let last: Option<ableton.Point> = .None
     for p in wheel_way(c, BEND_WHEEL, first) {
-        let to = p.value / (if p.value > 0.0 { 8191.0 } else { 8192.0 }) * range / OUR_BEND
+        let to = p.value / (if p.value > 0.0 { 8191.0 } else { 8192.0 }) * range / ours
         if last is .Some(a) {
             // Where it goes beyond ours, or comes back.
             for end in if to > a.value { [-1.0f64, 1.0] } else { [1.0f64, -1.0] } {

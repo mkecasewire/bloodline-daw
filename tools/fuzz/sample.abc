@@ -1,0 +1,39 @@
+%abc-2.1
+X:1
+T:The Lantern Jig
+T:Second name
+C:Invented
+M:6/8
+L:1/8
+Q:"Lively" 3/8=110
+P:A(AB)2
+V:1 name="Fiddle" clef=treble
+V:2 name=Low clef=bass octave=-1
+K:Edor
+P:A
+V:1
+D|:"Em"GBd g>dB|{c}cAF !f!"D7/F#"DFA|1 [CEG]3- [CEG]2z:|2 (3ABc d-d<B ^c__B|]
+w:one two-three four * five~six | se-ven _ eight
+w:an-o-ther verse
+V:2
+%%MIDI channel 10
+[Q:60]z|:E,3 G,3&B,6|"D7"A,6|1 C6:|2 Z|]
+P:B
+[V:1] |:[K:Amix][M:3/4][L:1/16]"A"A4B4c4|(5:4:5abcde f'4 G,,4::[Q:1/4=90] .A2~B2 TC8 | \
+D/2E//F3/2 G4 x4|1,3 A12:|[2 =B12||
+W:Words below the tune.
+
+X:2
+T:Another
+M:C|
+K:Bb ^f
+B2d2 f>>e|:c8::d8:|
+
+X:3
+T:The Decorated Reel
+M:4/4
+L:1/8
+Q:1/2=100
+U:u = !turn!
+K:D
+{/ga}~d3 {c2}B TA2 !slide!F2|S!trill(![DF]4 M^G2 PA2!trill)!|!///![Ac]4 uB4-|B4 !coda!A4|J{B}d8!D.S.alcoda!|OD8!fine!|]

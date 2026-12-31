@@ -3,11 +3,12 @@
 namespace app;
 
 priv const SPACE: u32 = 254
-priv const SPACE_ROWS: u64 = 5
+priv const SPACE_ROWS: u64 = 4
+priv const SPACE_H: f64 = 467.0
 
 /// What can be deleted. Its number is part of the request.
 @derive(Copy, Eq)
-pub enum Spare { Plugins, Unused, Versions, Stretched }
+pub enum Spare { Plugins, Unused, Versions, Stretched, Videos, Doubles, Exports }
 
 /// What the panel and its commands ask for.
 @derive(Copy)
@@ -22,10 +23,10 @@ pub enum SpaceMsg {
 }
 
 @derive(std.Json)
-priv struct SpaceSong { id: u64, name: str, project: f64, recordings: f64, frozen: f64, unused: f64, stretched: f64, versions: f64, shared: f64, unnamed: u64 }
+priv struct SpaceSong { id: u64, name: str, project: f64, steps: f64, recordings: f64, frozen: f64, unused: f64, stretched: f64, versions: f64, shared: f64, unnamed: u64, alike: u64 = 0 }
 
 @derive(std.Json)
-priv struct SpaceList { open: u64, writable: bool, note: str, plugins: f64, shared: f64, other: f64, songs: Vec<SpaceSong> }
+priv struct SpaceList { open: u64, writable: bool, note: str, plugins: f64, videos: f64, library: f64, temporary: f64 = 0.0, shared: f64, other: f64, songs: Vec<SpaceSong> }
 
 /// What the panel shows.
 pub struct SpaceView {
@@ -36,7 +37,7 @@ pub struct SpaceView {
     busy: bool = false
 }
 
-priv fn SpaceSong.own(x: SpaceSong) -> f64 { x.project + x.recordings + x.frozen + x.unused + x.stretched + x.versions }
+priv fn SpaceSong.own(x: SpaceSong) -> f64 { x.project + x.steps + x.recordings + x.frozen + x.unused + x.stretched + x.versions }
 
 /// Handles a message of the panel. One request at a time.
 pub fn Model.on_space(mut m: Model, msg: SpaceMsg) {
@@ -55,8 +56,8 @@ pub fn Model.on_space(mut m: Model, msg: SpaceMsg) {
         .Back => { m.space.song = .None; m.space.asking = .None }
         .Older => if m.space.first + SPACE_ROWS < count { m.space.first += SPACE_ROWS; m.space.asking = .None }
         .Newer => if m.space.first >= SPACE_ROWS { m.space.first -= SPACE_ROWS; m.space.asking = .None }
-        // This comes back by itself. All else may be gone for good.
-        .Clear { what } => if what is .Stretched { m.make_room(what) } else { m.space.asking = .Some(what) }
+        // This comes back by itself, or nothing is lost. All else may be gone for good.
+        .Clear { what } => if what is .Stretched | .Doubles { m.make_room(what) } else { m.space.asking = .Some(what) }
         .Yes => if m.space.asking is .Some(what) { m.make_room(what) }
         .No => m.space.asking = .None
         .Open => ()
@@ -64,8 +65,8 @@ pub fn Model.on_space(mut m: Model, msg: SpaceMsg) {
 }
 
 priv fn Model.make_room(mut m: Model, what: Spare) {
-    let of = if what is .Plugins { 0u64 } else if m.space.song is .Some(id) { id } else { return }
-    let number: u64 = match what { .Plugins => 1, .Unused => 2, .Versions => 3, .Stretched => 4 }
+    let of = if what is .Plugins | .Videos | .Exports { 0u64 } else if m.space.song is .Some(id) { id } else { return }
+    let number: u64 = match what { .Plugins => 1, .Unused => 2, .Versions => 3, .Stretched => 4, .Videos => 5, .Doubles => 6, .Exports => 7 }
     m.space.asking = .None
     m.space.busy = true
     m.ask(SPACE, (of * 8 + number).to_f64())
@@ -81,10 +82,10 @@ pub fn Model.show_space(mut m: Model, json: [u8]) -> bool {
     m.space.asking = .None
     if json.len() > 8388608 { return false }
     let list = std.json.decode_bytes<SpaceList>(json) catch { std.json.Bad { .. } => return false }
-    if !is_size(list.plugins) || !is_size(list.shared) || !is_size(list.other) || list.note.len() > 512 { return false }
+    if !is_size(list.plugins) || !is_size(list.videos) || !is_size(list.library) || !is_size(list.temporary) || !is_size(list.shared) || !is_size(list.other) || list.note.len() > 512 { return false }
     for x in list.songs {
         if x.id == 0 || x.id > 1125899906842623 { return false }
-        for bytes in [x.project, x.recordings, x.frozen, x.unused, x.stretched, x.versions, x.shared] { if !is_size(bytes) { return false } }
+        for bytes in [x.project, x.steps, x.recordings, x.frozen, x.unused, x.stretched, x.versions, x.shared] { if !is_size(bytes) { return false } }
     }
     if m.space.first >= list.songs.len() { m.space.first = 0 }
     if m.space.song is .Some(id) && !list.songs.view_of().any({ x => x.id == id }) { m.space.song = .None }
@@ -118,14 +119,14 @@ pub fn app_space_unused(handle: u64) -> bool {
 
 // Drawing
 
-priv fn space_row(mut v: ui.View<Msg>, name: str, more: str, bytes: f64, extra: |mut ui.View<Msg>| -> ()) {
+priv fn space_row(mut v: ui.View<Msg>, name: str, more: str, bytes: Option<f64>, extra: |mut ui.View<Msg>| -> ()) {
     v.row("row", ui.Box { w: .Fill, h: px(36.0), gap: 10.0, align: .Center }) { mut v =>
         v.col("text", ui.Box { w: .Fill, h: px(34.0) }) { mut v =>
             label(mut v, "name", name, true)
             label(mut v, "more", more, false)
         }
         let style = v.style(ui.Style { font: ui.Font.aligned(12.0, 0, .Right), color: .Some(rgb(TEXT)) })
-        v.text_box("size", size_text(bytes), px(64.0), px(16.0), style)
+        v.text_box("size", if bytes is .Some(x) { size_text(x) } else { "" }, px(64.0), px(16.0), style)
         v.row("does", ui.Box { w: px(86.0), h: px(24.0) }, extra)
     }
 }
@@ -135,14 +136,16 @@ priv fn space_question(what: Spare, unnamed: u64) -> (str, str) {
         .Plugins => ("Tracks play without their plugins until the companion app has made this again. That needs every plugin.", "Clear")
         .Unused => ("Remove recordings that no clip uses? What undo needs stays. You cannot undo this.", "Remove files")
         .Versions => ("Delete ${unnamed} earlier versions, with recordings only they use? You cannot undo this.", "Delete versions")
-        .Stretched => ("", "")
+        .Videos => ("Delete the videos? After a reload, a song asks for its video file again.", "Delete")
+        .Exports => ("Remove these files? If you still download an export, let it finish first, here and in other tabs.", "Remove files")
+        .Stretched | .Doubles => ("", "")
     }
 }
 
 /// Draws the panel.
 pub fn draw_space(mut v: ui.View<Msg>, m: Model) {
     let state = m.space
-    panel(mut v, m, (m.w - 600.0) / 2.0, (m.h - 390.0) / 2.0, 600.0, 390.0) { mut v =>
+    panel(mut v, m, (m.w - 600.0) / 2.0, (m.h - SPACE_H) / 2.0, 600.0, SPACE_H) { mut v =>
         v.col("space", ui.Box { w: .Fill, h: .Fill, gap: 5.0, pad: ui.Insets.all(14.0) }) { mut v =>
             let .Some(list) = state.list else {
                 label(mut v, "title", "Space", true)
@@ -191,22 +194,35 @@ priv fn space_songs(mut v: ui.View<Msg>, state: SpaceView, list: SpaceList) {
         let x = list.songs[i]
         let id = x.id
         let more = if x.shared > 0.0 { "and ${size_text(x.shared)} that other songs use too" } else if id == list.open { "Open now" } else { "" }
-        space_row(mut v, x.name, more, x.own()) { mut v => button(mut v, "show", "Details…", .Plain, 86.0, 24.0, false, Msg.Space { msg: .Song { id } }) }
+        space_row(mut v, x.name, more, .Some(x.own())) { mut v => button(mut v, "show", "Details…", .Plain, 86.0, 24.0, false, Msg.Space { msg: .Song { id } }) }
     } }
     v.col("rest", ui.Box { w: .Fill, h: .Hug }) { mut v =>
         v.col("shared", ui.Box { w: .Fill, h: px(36.0) }) { mut v =>
-            space_row(mut v, "Shared recordings", "Counted once. They stay as long as one song needs them.", list.shared) { mut _v => () }
+            space_row(mut v, "Shared recordings", "Counted once. They stay as long as one song needs them.", .Some(list.shared)) { mut _v => () }
         }
         v.col("plugins", ui.Box { w: .Fill, h: px(36.0) }) { mut v =>
-            space_row(mut v, "Sound from plugins, of all songs", "Lets tracks play without the companion app.", list.plugins) { mut v =>
+            space_row(mut v, "Sound from plugins, of all songs", "Lets tracks play without the companion app.", .Some(list.plugins)) { mut v =>
                 if list.plugins > 0.0 && !state.busy { button(mut v, "clear", "Clear…", .Plain, 86.0, 24.0, false, Msg.Space { msg: .Clear { what: .Plugins } }) }
             }
+        }
+        v.col("videos", ui.Box { w: .Fill, h: px(36.0) }) { mut v =>
+            space_row(mut v, "Videos beside your songs", "They go by themselves when space runs out.", .Some(list.videos)) { mut v =>
+                if list.videos > 0.0 && !state.busy { button(mut v, "clear", "Delete…", .Plain, 86.0, 24.0, false, Msg.Space { msg: .Clear { what: .Videos } }) }
+            }
+        }
+        v.col("exports", ui.Box { w: .Fill, h: px(36.0) }) { mut v =>
+            space_row(mut v, "Temporary files of large exports", "They go with a later export, an hour or more after they were made.", .Some(list.temporary)) { mut v =>
+                if list.temporary > 0.0 && !state.busy { button(mut v, "clear", "Remove…", .Plain, 86.0, 24.0, false, Msg.Space { msg: .Clear { what: .Exports } }) }
+            }
+        }
+        v.col("library", ui.Box { w: .Fill, h: px(36.0) }) { mut v =>
+            space_row(mut v, "Kept for all songs", "Own sounds and templates, reference songs, lists of folders.", .Some(list.library)) { mut _v => () }
         }
     }
 }
 
 // One kind of a song, with its button if it has something to delete.
-priv fn kind_row(mut v: ui.View<Msg>, key: str, name: str, more: str, bytes: f64, does: Option<(str, Spare)>) {
+priv fn kind_row(mut v: ui.View<Msg>, key: str, name: str, more: str, bytes: Option<f64>, does: Option<(str, Spare)>) {
     v.col(key, ui.Box { w: .Fill, h: px(36.0) }) { mut v => space_row(mut v, name, more, bytes) { mut v =>
         if does is .Some((text, what)) { button(mut v, "clear", text, .Plain, 86.0, 24.0, false, Msg.Space { msg: .Clear { what } }) }
     } }
@@ -214,9 +230,11 @@ priv fn kind_row(mut v: ui.View<Msg>, key: str, name: str, more: str, bytes: f64
 
 priv fn space_details(mut v: ui.View<Msg>, x: SpaceSong, open: bool, writable: bool, busy: bool) {
     let may = !busy && (!open || writable)
-    kind_row(mut v, "recordings", "Recordings and the song itself", if x.shared > 0.0 { "The song needs them. ${size_text(x.shared)} more is shared with other songs." } else { "The song needs them." }, x.recordings + x.project, .None)
-    kind_row(mut v, "unused", "Unused files", if open { "In no clip, instrument or frozen track." } else { "Open this song to remove them." }, x.unused, if may && open && x.unused > 0.0 { .Some(("Remove…", .Unused)) } else { .None })
-    kind_row(mut v, "versions", "Earlier versions", "Those you named stay, and so do the variants of the song.", x.versions, if may && x.unnamed > 0 { .Some(("Delete…", .Versions)) } else { .None })
-    kind_row(mut v, "frozen", "Frozen tracks", "Unfreeze a track to do without its sound.", x.frozen, .None)
-    kind_row(mut v, "stretched", "Stretched sound", if open { "The song keeps what it plays. The rest is made again when needed." } else { "Made again when you open the song." }, x.stretched, if may && x.stretched > 0.0 { .Some(("Clear", .Stretched)) } else { .None })
+    kind_row(mut v, "recordings", "Recordings and the song itself", if x.shared > 0.0 { "The song needs them. ${size_text(x.shared)} more is shared with other songs." } else { "The song needs them." }, .Some(x.recordings + x.project), .None)
+    if x.alike > 1 { kind_row(mut v, "alike", "${x.alike} recordings could be the same", "They are equally long. Those with the same sound are then stored once. Clips and names stay.", .None, if may { .Some(("Join", .Doubles)) } else { .None }) }
+    kind_row(mut v, "unused", "Unused files", if open { "In no clip, instrument or frozen track." } else { "Open this song to remove them." }, .Some(x.unused), if may && open && x.unused > 0.0 { .Some(("Remove…", .Unused)) } else { .None })
+    kind_row(mut v, "steps", "Undo steps", "They go by themselves when space runs out.", .Some(x.steps), .None)
+    kind_row(mut v, "versions", "Earlier versions", "Those you named stay, and so do the variants of the song.", .Some(x.versions), if may && x.unnamed > 0 { .Some(("Delete…", .Versions)) } else { .None })
+    kind_row(mut v, "frozen", "Frozen tracks", "Unfreeze a track to do without its sound.", .Some(x.frozen), .None)
+    kind_row(mut v, "stretched", "Stretched sound", if open { "The song keeps what it plays. The rest is made again when needed." } else { "Made again when you open the song." }, .Some(x.stretched), if may && x.stretched > 0.0 { .Some(("Clear", .Stretched)) } else { .None })
 }

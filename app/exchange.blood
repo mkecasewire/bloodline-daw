@@ -43,6 +43,8 @@ pub struct Swap {
     pub open: Option<Offer> = .None
     /// The tracks the host puts into a file, or adds to the song, as JSON.
     pub json: str = ""
+    /// What the tracks in `json` had to do with the rest of the song, if they are of another version of it.
+    pub ties: Option<session.Ties> = .None
     /// The tracks being added bring their tempo along.
     priv in_time: bool = false
     priv trials: u32 = 0
@@ -60,6 +62,7 @@ pub struct Offer {
     /// The tracks to add. A group with members is not listed; it comes with them.
     pub chosen: Vec<u32>
     from_song: bool = false
+    priv ties: Option<session.Ties> = .None
     picking: bool = false
     picked: Vec<u32> = []
     clip_first: u64 = 0
@@ -185,6 +188,8 @@ pub fn Model.open_tracks(mut m: Model, name: str, json: [u8], audio: [u32]) -> b
     m.hush_tracks()
     let chosen = [t.id for t in file.project().tracks if !has_members(file.project(), t.id)]
     let offer = Offer { name: name.clone(), file, audio: audio.to_vec(), chosen, about }
+    // Another file can come before the one that was asked for.
+    if std.bytes.of_str(m.swap.json).view_of() == json { offer.ties = m.swap.ties.clone() }
     offer.their_time = offer.asks_time(m)
     m.swap.trying = offer.their_time
     m.swap.tempo = offer.file.project().bpm.clone()
@@ -257,7 +262,8 @@ priv fn lay(mut x: Offer, song: session.Session, json: str) -> bool {
         trial.add_tracks_in_time(std.bytes.of_str(json), []) catch { session.LoadError { .. } => return false }
     } else {
         file.free_clips(song.project().bpm)
-        trial.add_tracks(std.bytes.of_str(file.save()), []) catch { session.LoadError { .. } => return false }
+        let free = file.save()
+        try { if x.ties is .Some(ties) { trial.bring_back(std.bytes.of_str(free), [], ties)? } else { trial.add_tracks(std.bytes.of_str(free), [])? } } catch { session.LoadError { .. } => return false }
     }
     x.ids = [(made[i], file.project().tracks[i].id) for i in 0..made.len()]
     // Without audio of the song named for them, all recordings are added, in their order.
@@ -362,6 +368,7 @@ pub fn Model.on_tracks(mut m: Model, move msg: TracksMsg) {
             else if x.file.export_tracks(x.chosen) is .Some(json) {
                 m.swap.json = if x.odd().is_empty() { json } else { freed(json, m.bpm()) }
                 m.swap.in_time = x.their_time
+                m.swap.ties = x.ties.clone()
                 done = true
             }
         _ => ()
@@ -431,13 +438,13 @@ pub fn Model.add_tracks(mut m: Model, json: [u8], pairs: [u32]) -> bool {
     m.finish_edit()
     let samples = [(pairs[2 * i], pairs[2 * i + 1]) for i in 0..pairs.len() / 2]
     let in_time = std.mem.replace(mut m.swap.in_time, false) && m.song.has_no_clips()
-    let ids = try { if in_time { m.song.add_tracks_in_time(json, samples)? } else { m.song.add_tracks(json, samples)? } } catch { session.LoadError { reason } => {
+    let ties = std.mem.replace(mut m.swap.ties, .None)
+    let ids = try { if in_time { m.song.add_tracks_in_time(json, samples)? } else if ties is .Some(x) { m.song.bring_back(json, samples, x)? } else { m.song.add_tracks(json, samples)? } } catch { session.LoadError { reason } => {
         m.notice = "The tracks were not added: $reason."
         return false
     } }
     if in_time { stop(mut m, session.beats_to_seconds(m.marker, m.bpm())) }
-    // Undone tracks may have had the same ids.
-    for id in ids { m.heights.remove(id) }
+    m.rows_added(ids)
     choose_track(mut m, ids[0])
     m.list_files()
     m.reveal_row(m.song.project().tracks.len() - ids.len())

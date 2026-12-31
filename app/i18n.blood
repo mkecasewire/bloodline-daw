@@ -327,6 +327,7 @@ pub fn all_text_keys() -> Vec<str> { [
     "menu.group.project"
     "menu.group.play_write"
     "menu.group.import"
+    "menu.group.other_programs"
     "menu.group.save_send"
     "menu.group.finish_share"
     "menu.group.edit"
@@ -338,6 +339,7 @@ pub fn all_text_keys() -> Vec<str> { [
     "menu.group.takes"
     "menu.group.send_delay"
     "menu.group.freeze_flatten"
+    "menu.group.tracks_together"
     "menu.group.export"
     "menu.group.row_track"
     "menu.group.loudness"
@@ -465,6 +467,7 @@ priv fn en_text(key: str) -> Option<str> {
         "menu.group.project" => .Some("Project")
         "menu.group.play_write" => .Some("Play and write")
         "menu.group.import" => .Some("Import")
+        "menu.group.other_programs" => .Some("Other programs")
         "menu.group.save_send" => .Some("Save and send")
         "menu.group.finish_share" => .Some("Finish and share")
         "menu.group.edit" => .Some("Edit")
@@ -476,13 +479,14 @@ priv fn en_text(key: str) -> Option<str> {
         "menu.group.takes" => .Some("Takes")
         "menu.group.send_delay" => .Some("Send and delay")
         "menu.group.freeze_flatten" => .Some("Freeze and flatten")
+        "menu.group.tracks_together" => .Some("Tracks together")
         "menu.group.export" => .Some("Export")
         "menu.group.row_track" => .Some("Row and track")
-        "menu.group.loudness" => .Some("Loudness")
+        "menu.group.loudness" => .Some("Loudness and tone")
         "menu.group.colour" => .Some("Colour")
         "menu.group.movement" => .Some("Movement")
         "menu.group.space_voice" => .Some("Space and voice")
-        "menu.group.more" => .Some("More")
+        "menu.group.more" => .Some("Split, buses and more")
         "menu.track_count_one" => .Some("{0} track")
         "menu.track_count_other" => .Some("{0} tracks")
         "fmt.order_pair" => .Some("{0} of {1}")
@@ -606,6 +610,7 @@ priv fn de_text(key: str) -> Option<str> {
         "menu.group.project" => .Some("Projekt")
         "menu.group.play_write" => .Some("Spielen und schreiben")
         "menu.group.import" => .Some("Importieren")
+        "menu.group.other_programs" => .Some("Andere Programme")
         "menu.group.save_send" => .Some("Speichern und senden")
         "menu.group.finish_share" => .Some("Fertigstellen und teilen")
         "menu.group.edit" => .Some("Bearbeiten")
@@ -617,13 +622,14 @@ priv fn de_text(key: str) -> Option<str> {
         "menu.group.takes" => .Some("Takes")
         "menu.group.send_delay" => .Some("Send und Verzögerung")
         "menu.group.freeze_flatten" => .Some("Einfrieren und umwandeln")
+        "menu.group.tracks_together" => .Some("Spuren gemeinsam")
         "menu.group.export" => .Some("Export")
         "menu.group.row_track" => .Some("Zeile und Spur")
-        "menu.group.loudness" => .Some("Lautheit")
+        "menu.group.loudness" => .Some("Lautheit und Ton")
         "menu.group.colour" => .Some("Farbe")
         "menu.group.movement" => .Some("Bewegung")
         "menu.group.space_voice" => .Some("Raum und Stimme")
-        "menu.group.more" => .Some("Mehr")
+        "menu.group.more" => .Some("Split, Busse und mehr")
         "menu.track_count_one" => .Some("{0} Spur")
         "menu.track_count_other" => .Some("{0} Spuren")
         "fmt.order_pair" => .Some("{1}: {0}")
@@ -747,6 +753,7 @@ priv fn es_text(key: str) -> Option<str> {
         "menu.group.project" => .Some("Proyecto")
         "menu.group.play_write" => .Some("Tocar y escribir")
         "menu.group.import" => .Some("Importar")
+        "menu.group.other_programs" => .Some("Otros programas")
         "menu.group.save_send" => .Some("Guardar y enviar")
         "menu.group.finish_share" => .Some("Terminar y compartir")
         "menu.group.edit" => .Some("Editar")
@@ -758,13 +765,14 @@ priv fn es_text(key: str) -> Option<str> {
         "menu.group.takes" => .Some("Tomas")
         "menu.group.send_delay" => .Some("Envío y retardo")
         "menu.group.freeze_flatten" => .Some("Congelar y aplanar")
+        "menu.group.tracks_together" => .Some("Pistas juntas")
         "menu.group.export" => .Some("Exportar")
         "menu.group.row_track" => .Some("Fila y pista")
-        "menu.group.loudness" => .Some("Sonoridad")
+        "menu.group.loudness" => .Some("Sonoridad y tono")
         "menu.group.colour" => .Some("Color")
         "menu.group.movement" => .Some("Movimiento")
         "menu.group.space_voice" => .Some("Espacio y voz")
-        "menu.group.more" => .Some("Más")
+        "menu.group.more" => .Some("Split, buses y más")
         "menu.track_count_one" => .Some("{0} pista")
         "menu.track_count_other" => .Some("{0} pistas")
         "fmt.order_pair" => .Some("{1}: {0}")

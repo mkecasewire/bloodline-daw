@@ -164,13 +164,13 @@ pub fn Roll.chord(r: Roll) -> Option<NamedChord> {
     if !r.drums.is_empty() { return .None }
     let held = Vec.filled(128, false)
     let chosen = r.chosen()
-    if !chosen.is_empty() { for n in chosen { hold_chord(mut held, n) } } else {
+    if !chosen.is_empty() { for n in chosen { if !r.is_switch(n.pitch) { hold_chord(mut held, n) } } } else {
         let .Some(at) = r.playhead else { return .None }
         if at < r.from || at >= r.to { return .None }
         for n in r.list {
             let start = r.origin + n.start
             if start > at { break }
-            if start + n.length > at { hold_chord(mut held, n) }
+            if start + n.length > at && !r.is_switch(n.pitch) { hold_chord(mut held, n) }
         }
     }
     name_held(held, r.key_named)
@@ -232,7 +232,7 @@ pub fn Model.keep_chords(mut m: Model) {
         else { m.notice = "Select a note clip first."; return }
     m.stale = true
     if m.plays_drums(track) { m.notice = "Drums have no chords."; return }
-    let line = chord_line(list, from - offset, from, from + dur, m.bars(), m.song.song_key())
+    let line = chord_line(m.song.sounding(track, list), from - offset, from, from + dur, m.bars(), m.song.song_key())
     if line.is_empty() { m.notice = "No chords found. They need notes that sound together."; return }
     let old = m.song.notepad()
     let text = if old.trim().is_empty() { line } else if old.ends_with("\n") { "$old$line" } else { "$old\n$line" }

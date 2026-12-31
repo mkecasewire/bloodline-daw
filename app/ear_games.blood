@@ -1,0 +1,541 @@
+/// "Train your ears…": six games of ten questions with the song as the sound. Two temporary effects on Main make the changes;
+/// closing takes them out again.
+namespace app;
+
+/// The games, in the order of the list.
+@derive(Copy, Eq)
+pub enum EarGame { Band, Level, Squeeze, Side, Reverb, Notes }
+
+/// What the buttons of the panel ask for.
+@derive(Copy)
+pub enum EarAction { Open, Start { game: EarGame }, Plain, Changed, Quiet, Choose { index: u64 }, Next, Games, Close }
+
+/// One question: what can be chosen, which of it is right, and how strong the change is.
+pub struct EarQuestion {
+    pub choices: Vec<str> = []
+    pub right: u64 = 0
+    /// The settings of the effect for the plain and for the changed sound, as pairs of place and value.
+    pub plain: Vec<(u64, f64)> = []
+    pub changed: Vec<(u64, f64)> = []
+    /// How much each of the two is turned up afterwards, in dB.
+    pub gains: [f64; 2] = [0.0; 2]
+    /// The keys of a question about notes.
+    pub keys: Vec<i32> = []
+    /// What the answer says.
+    pub fact: str = ""
+}
+
+/// The open panel. Nothing of it is in the song.
+pub struct EarGames {
+    pub open: bool = false
+    pub game: Option<EarGame> = .None
+    pub question: EarQuestion = EarQuestion {}
+    /// Questions answered, right answers, the level now and the highest one with a right answer.
+    pub done: u32 = 0
+    pub right: u32 = 0
+    pub level: u32 = 1
+    pub reached: u32 = 0
+    pub chosen: Option<u64> = .None
+    pub changed: bool = false
+    pub finished: bool = false
+    pub record: bool = false
+    /// The effect that makes the difference and the one that evens out the loudness.
+    pub device: u32 = 0
+    pub leveller: u32 = 0
+    pub seed: u32 = 0
+    /// The spectrum of the song as it was measured, in dB, and its loudness.
+    pub spectrum: Vec<f64> = []
+    pub loudness: f64 = -18.0
+}
+
+pub const EAR_QUESTIONS: u32 = 10
+pub const EAR_LEVELS: u32 = 5
+priv const EAR_GAMES: [(EarGame, str, str); 6] = [
+    (.Band, "Which band is raised?", "An equaliser lifts one part of the sound."),
+    (.Level, "Louder or quieter?", "By how much did the level change?"),
+    (.Squeeze, "How much compression?", "Hear how strongly loud moments are held down."),
+    (.Side, "Left, middle or right?", "Where did the sound move to?"),
+    (.Reverb, "More or less reverb?", "Hear whether the room came closer or went away."),
+    (.Notes, "Which interval or chord?", "Notes played together, without the song."),
+]
+/// Keeps the best results, as `EarBest.packed` writes them.
+priv const KEEP_EARS: u32 = 385
+/// One result is less than this: right answers times six and the level.
+priv const EAR_BASE: f64 = 66.0
+priv const EAR_LOOP: f64 = 32.0
+priv const EAR_W: f64 = 500.0
+priv const EAR_INNER: f64 = 468.0
+
+/// The best result of each game as right answers and level, kept by the browser.
+@derive(Copy)
+pub struct EarBest {
+    pub right: [u32; 6] = [0; 6]
+    pub level: [u32; 6] = [0; 6]
+}
+
+/// All results in one number.
+pub fn EarBest.packed(b: EarBest) -> f64 {
+    let (sum, place) = (0.0f64, 1.0f64)
+    for i in 0..6u64 {
+        sum += (b.right[i] * 6 + b.level[i]).to_f64() * place
+        place *= EAR_BASE
+    }
+    sum
+}
+
+/// Reads what `packed` wrote. `.None` for anything else.
+pub fn EarBest.unpacked(value: f64) -> Option<EarBest> {
+    if !(value >= 0.0 && value < std.f64.pow(EAR_BASE, 6.0)) || std.f64.floor(value) != value { return .None }
+    let left = value.to_u64()
+    let out = EarBest {}
+    for i in 0..6u64 {
+        let one = (left % 66).to_u32()
+        out.right[i] = one / 6
+        out.level[i] = one % 6
+        left /= 66
+    }
+    .Some(out)
+}
+
+/// The level after an answer: one up when it was right, one down when it was wrong.
+pub fn next_ear_level(level: u32, right: bool) -> u32 {
+    if right { std.num.min(EAR_LEVELS, level + 1) } else { std.num.max(1, std.u32.saturating_sub(level, 1)) }
+}
+
+priv fn ear_band_name(hz: f64) -> str { if hz >= 1000.0 { "${short_number(hz / 1000.0, 1)} kHz" } else { "${short_number(hz, 0)} Hz" } }
+
+// A number below `count`, always the same for one place of one game.
+priv fn ear_pick(seed: u32, at: u64, count: u64) -> u64 {
+    std.num.min(count - 1, ((catalog.chance(seed, at) + 1.0) / 2.0 * count.to_f64()).to_u64())
+}
+
+/// Makes a question of a level from 1 to 5. `loudness` is that of the song, which decides where a compressor begins.
+pub fn ear_question(game: EarGame, level: u32, seed: u32, number: u32, loudness: f64) -> EarQuestion {
+    let step = std.num.clamp(level, 1, EAR_LEVELS).to_u64() - 1
+    let at = number.to_u64() * 2
+    let q = EarQuestion {}
+    match game {
+        .Band => {
+            let bands: Vec<f64> = match step {
+                0 => [100.0, 1000.0, 8000.0]
+                1 => [80.0, 400.0, 2000.0, 8000.0]
+                2 | 3 => [80.0, 250.0, 1000.0, 3000.0, 10000.0]
+                _ => [60.0, 120.0, 250.0, 500.0, 1000.0, 2500.0, 6000.0, 12000.0]
+            }
+            let more = [12.0f64, 10.0, 9.0, 6.0, 5.0][step]
+            q.right = ear_pick(seed, at, bands.len())
+            let hz = bands[q.right]
+            q.choices = [ear_band_name(b) for b in bands]
+            let band = catalog.BAND_PARAMS
+            q.plain = [(band + catalog.BAND_FREQ, hz), (band + catalog.BAND_Q, 1.0), (band + catalog.BAND_GAIN, 0.0)]
+            q.changed = [(band + catalog.BAND_FREQ, hz), (band + catalog.BAND_Q, 1.0), (band + catalog.BAND_GAIN, more)]
+            q.fact = "The equaliser raised ${ear_band_name(hz)} by ${short_number(more, 0)} dB."
+        }
+        .Level => {
+            let each = [6.0f64, 4.0, 3.0, 2.0, 1.0][step]
+            let steps = [-2.0 * each, -each, each, 2.0 * each]
+            q.right = ear_pick(seed, at, steps.len())
+            let db = steps[q.right]
+            q.choices = ["${signed(x)} dB" for x in steps]
+            // Room for the louder one, so that it does not distort.
+            q.gains = [-2.0 * each, db - 2.0 * each]
+            q.fact = "It was ${short_number(std.f64.abs(db), 0)} dB ${if db > 0.0 { "louder" } else { "quieter" }}."
+        }
+        .Squeeze => {
+            let ratios: Vec<f64> = match step {
+                0 => [1.0, 12.0]
+                1 => [1.0, 4.0, 16.0]
+                2 => [1.0, 3.0, 8.0]
+                3 => [1.0, 2.0, 4.0, 12.0]
+                _ => [1.0, 1.5, 2.5, 4.0, 10.0]
+            }
+            q.right = ear_pick(seed, at, ratios.len())
+            let ratio = ratios[q.right]
+            let threshold = std.f64.clamp(std.f64.round(loudness - 10.0), -60.0, 0.0)
+            q.choices = [if x == 1.0 { "None" } else { "${short_number(x, 1)}:1" } for x in ratios]
+            q.plain = [(catalog.COMP_THRESHOLD, threshold), (catalog.COMP_RATIO, 1.0), (catalog.COMP_ATTACK, 5.0), (catalog.COMP_RELEASE, 120.0)]
+            q.changed = [(catalog.COMP_THRESHOLD, threshold), (catalog.COMP_RATIO, ratio), (catalog.COMP_ATTACK, 5.0), (catalog.COMP_RELEASE, 120.0)]
+            q.fact = if ratio == 1.0 { "The compressor did nothing." } else { "The compressor worked at ${short_number(ratio, 1)}:1 above ${signed(threshold)} dB." }
+        }
+        .Side => {
+            let far = [100.0f64, 60.0, 35.0, 20.0, 10.0][step]
+            q.choices = ["Left", "Middle", "Right"]
+            q.right = ear_pick(seed, at, 3)
+            let balance = [-far, 0.0, far][q.right]
+            q.plain = [(catalog.ST_BALANCE, 0.0)]
+            q.changed = [(catalog.ST_BALANCE, balance)]
+            q.fact = if balance == 0.0 { "It stayed in the middle." } else { "It moved ${short_number(far, 0)}% to the ${if balance < 0.0 { "left" } else { "right" }}." }
+        }
+        .Reverb => {
+            let by = [25.0f64, 18.0, 13.0, 9.0, 6.0][step]
+            q.choices = ["Less", "More"]
+            q.right = ear_pick(seed, at, 2)
+            let mix = if q.right == 1 { 30.0 + by } else { 30.0 - by }
+            q.plain = [(catalog.REVERB_MIX, 30.0)]
+            q.changed = [(catalog.REVERB_MIX, mix)]
+            q.fact = "The reverb went from 30% to ${short_number(mix, 0)}%."
+        }
+        .Notes => {
+            let shapes: Vec<(str, Vec<i32>)> = match step {
+                0 => [("Major third", [0, 4]), ("Fifth", [0, 7]), ("Octave", [0, 12])]
+                1 => [("Minor third", [0, 3]), ("Major third", [0, 4]), ("Fifth", [0, 7]), ("Octave", [0, 12])]
+                2 => [("Minor third", [0, 3]), ("Major third", [0, 4]), ("Fourth", [0, 5]), ("Fifth", [0, 7]), ("Octave", [0, 12])]
+                3 => [("Major", [0, 4, 7]), ("Minor", [0, 3, 7]), ("Diminished", [0, 3, 6]), ("Augmented", [0, 4, 8])]
+                _ => [("Major", [0, 4, 7]), ("Minor", [0, 3, 7]), ("Major 7th", [0, 4, 7, 11]), ("Minor 7th", [0, 3, 7, 10]), ("Dominant 7th", [0, 4, 7, 10])]
+            }
+            q.right = ear_pick(seed, at, shapes.len())
+            let root = 52 + ear_pick(seed, at + 1, 12).to_i32()
+            q.keys = [root + x for x in shapes[q.right].1]
+            q.choices = [x.0.clone() for x in shapes]
+            let names = [pitch_text(p) for p in q.keys]
+            q.fact = "${shapes[q.right].0}: ${std.text.join(names, ", ")}."
+        }
+    }
+    q
+}
+
+// Where a game is in `EAR_GAMES` and among the best results.
+priv fn ear_place(game: EarGame) -> u64 { EAR_GAMES[..].find_index({ x => x.0 == game }) ?? 0 }
+
+priv fn ear_kind(game: EarGame) -> u32 {
+    match game {
+        .Band | .Level | .Notes => catalog.EQUALISER
+        .Squeeze => catalog.COMPRESSOR
+        .Side => catalog.STEREO_TOOL
+        .Reverb => catalog.REVERB
+    }
+}
+
+/// How much louder these settings make the song, in dB, before that was measured.
+pub fn ear_guess(game: EarGame, params: [f64], spectrum: [f64], loudness: f64, rate: f64) -> f64 {
+    match game {
+        .Band => {
+            let (before, after) = (0.0f64, 0.0f64)
+            for i in 0..BANDS {
+                let hz = 20.0 * std.f64.pow(1000.0, i.to_f64() / (BANDS - 1).to_f64())
+                // Bass counts for less in loudness, and the top for more. Music has less of the top.
+                let ear = if hz < 60.0 { -4.0 } else if hz > 1500.0 { 4.0 } else { 0.0 }
+                let level = if spectrum.len() == BANDS { spectrum[i] } else if hz < 120.0 { 0.0 } else { -4.5 * std.f64.log2(hz / 120.0) }
+                let power = std.f64.pow(10.0, (level + ear) / 10.0)
+                before += power
+                after += power * std.f64.pow(10.0, equaliser_db(params, hz, rate) / 10.0)
+            }
+            if before <= 0.0 { 0.0 } else { 10.0 * std.f64.log10(after / before) }
+        }
+        .Squeeze => -steady_cut(catalog.COMPRESSOR, params, loudness)
+        .Side => {
+            let other = 1.0 - std.f64.abs(params[catalog.ST_BALANCE]) / 100.0
+            10.0 * std.f64.log10((1.0 + other * other) / 2.0)
+        }
+        .Reverb => {
+            let mix = params[catalog.REVERB_MIX] / 100.0
+            10.0 * std.f64.log10((1.0 - mix) * (1.0 - mix) + mix * mix)
+        }
+        .Level | .Notes => 0.0
+    }
+}
+
+/// Handles what the panel asks for.
+pub fn Model.on_ears(mut m: Model, action: EarAction) {
+    if !(action is .Open) && !m.ears.open { return }
+    match action {
+        .Open => {
+            if m.ears.open { return }
+            if m.taking() || m.cell_taking() { m.notice = stop_first("train your ears"); return }
+            if m.song.in_gesture() { return }
+            m.finish_edit()
+            m.ears = EarGames { open: true }
+            m.menu = .EarGames
+        }
+        .Start { game } => start_ears(mut m, game)
+        .Plain => hear_ears(mut m, false)
+        .Changed => hear_ears(mut m, true)
+        .Quiet => if m.clock.playing { stop(mut m, m.position()) }
+        .Choose { index } => answer_ears(mut m, index)
+        .Next => if m.ears.chosen.is_some() && !m.ears.finished { ask_ears(mut m) }
+        .Games => {
+            end_ear_sound(mut m)
+            m.ears = EarGames { open: true }
+        }
+        .Close => m.close_ears()
+    }
+    m.stale = true
+}
+
+// Takes the effects out and gives the song back as it was.
+priv fn end_ear_sound(mut m: Model) {
+    if m.ears.device == 0 { return }
+    m.ears.device = 0
+    if m.song.practising() { m.song.cancel() }
+    if m.clock.playing { stop(mut m, session.beats_to_seconds(m.marker, m.bpm())) }
+}
+
+/// Closes the panel. The song is as before.
+pub fn Model.close_ears(mut m: Model) {
+    end_ear_sound(mut m)
+    m.ears = EarGames {}
+    if m.menu is .EarGames { m.menu = .None }
+    m.check_watch()
+    m.stale = true
+}
+
+/// Closes the panel before anything else happens to the song. True if the message only had to do that.
+pub fn Model.end_ears(mut m: Model, msg: Msg) -> bool {
+    if !m.ears.open || msg is .Ears { .. } | .Hover { .. } | .ScrollReport { .. } | .PlayStop | .Continue | .Stop { return false }
+    m.close_ears()
+    msg is .Escape | .Undo
+}
+
+/// Something else, such as an import, may have closed the panel or the gesture.
+pub fn Model.check_ears(mut m: Model) {
+    if m.ears.open && (!(m.menu is .EarGames) || m.ears.device != 0 && !m.song.practising()) { m.close_ears() }
+}
+
+// Where to listen: the loop or the selected time, or else eight bars from the marker or from the first clip.
+priv fn ear_stretch(m: Model) -> Option<(f64, f64)> {
+    let p = m.song.project()
+    if p.loop_on { return .None }
+    if m.range is .Some(r) && r.to - r.from >= session.MIN_LOOP { return .Some((r.from, r.to)) }
+    let first = std.f64.INFINITY
+    for c in p.clips {
+        if c.start < m.marker + EAR_LOOP && c.end(m.bpm()) > m.marker { return .Some((m.marker, m.marker + EAR_LOOP)) }
+        first = std.f64.min(first, c.start)
+    }
+    .Some((first, first + EAR_LOOP))
+}
+
+priv fn start_ears(mut m: Model, game: EarGame) {
+    end_ear_sound(mut m)
+    let seed = 1 + ((m.clock.now / 1000 + m.song.revision() * 7919) % 4_000_000_000).to_u32()
+    if !(game is .Notes) {
+        if m.song.project().clips.is_empty() { return }
+        let stretch = ear_stretch(m)
+        m.song.begin_practice()
+        if stretch is .Some((from, to)) {
+            let _ = m.song.set_loop(from, to)
+            let _ = m.song.set_loop_on(true)
+        }
+        let made = m.song.add_effect(0, ear_kind(game), m.song.project().main_effects.len())
+        let level = m.song.add_effect(0, catalog.EQUALISER, m.song.project().main_effects.len())
+        let (.Some(device), .Some(leveller)) = (made, level) else {
+            m.song.cancel()
+            m.close_ears()
+            m.notice = "Main has no room for two more effects. Remove one first."
+            return
+        }
+        // A shelf at the very top moves everything below it, so this is a plain level.
+        let _ = m.song.set_device_param(leveller, catalog.BAND_FREQ.to_u32(), 20000.0)
+        m.ears = EarGames { open: true, game: .Some(game), seed, device, leveller }
+    } else { m.ears = EarGames { open: true, game: .Some(game), seed } }
+    ask_ears(mut m)
+}
+
+priv fn ask_ears(mut m: Model) {
+    let .Some(game) = m.ears.game else { return }
+    let q = ear_question(game, m.ears.level, m.ears.seed, m.ears.done, m.ears.loudness)
+    if !(game is .Level | .Notes) && m.song.device(m.ears.device) is .Some(x) {
+        for i in 0..2u64 {
+            let params = x.params.clone()
+            for (at, value) in (if i == 0 { q.plain } else { q.changed }) { params[at] = value }
+            q.gains[i] = -ear_guess(game, params, m.ears.spectrum, m.ears.loudness, m.rate())
+        }
+    }
+    m.ears.question = move q
+    m.ears.chosen = .None
+    m.ears.changed = false
+    set_ear_sound(mut m)
+}
+
+// Gives the effects the settings of the sound that is chosen.
+priv fn set_ear_sound(mut m: Model) {
+    if m.ears.device == 0 { return }
+    let settings = if m.ears.changed { m.ears.question.changed.clone() } else { m.ears.question.plain.clone() }
+    for (at, value) in settings { let _ = m.song.set_device_param(m.ears.device, at.to_u32(), value) }
+    let gain = std.f64.clamp(m.ears.question.gains[if m.ears.changed { 1 } else { 0 }], -24.0, 24.0)
+    let _ = m.song.set_device_param(m.ears.leveller, catalog.BAND_GAIN.to_u32(), gain)
+}
+
+priv fn hear_ears(mut m: Model, changed: bool) {
+    let .Some(game) = m.ears.game else { return }
+    m.ears.changed = changed
+    if game is .Notes {
+        let (sum, place) = (0.0f64, 1.0f64)
+        for p in m.ears.question.keys {
+            sum += p.to_f64() * place
+            place *= 128.0
+            if !changed { break }
+        }
+        m.ask(HEAR_CHORD, sum)
+        return
+    }
+    set_ear_sound(mut m)
+    if !m.clock.playing { play(mut m, session.beats_to_seconds(m.song.project().loop_start, m.bpm())) }
+}
+
+priv fn answer_ears(mut m: Model, index: u64) {
+    let .Some(game) = m.ears.game else { return }
+    if m.ears.chosen.is_some() || index >= m.ears.question.choices.len() { return }
+    let right = index == m.ears.question.right
+    m.ears.chosen = .Some(index)
+    m.ears.done += 1
+    if right {
+        m.ears.right += 1
+        m.ears.reached = std.num.max(m.ears.reached, m.ears.level)
+    }
+    m.ears.level = next_ear_level(m.ears.level, right)
+    if m.ears.done < EAR_QUESTIONS { return }
+    m.ears.finished = true
+    let place = ear_place(game)
+    if m.ears.right * 6 + m.ears.reached > m.ear_best.right[place] * 6 + m.ear_best.level[place] {
+        m.ears.record = true
+        m.ear_best.right[place] = m.ears.right
+        m.ear_best.level[place] = m.ears.reached
+        m.ask(KEEP_EARS, m.ear_best.packed())
+    }
+}
+
+/// Learns from what the engine measured: the sound of the song, and how loud the effect makes it.
+pub fn Model.measured_ears(mut m: Model, device: u32) {
+    if m.ears.device == 0 || device != m.ears.device { return }
+    let e = m.effect_meters
+    if e.at(LEVEL_IN) <= SILENT { return }
+    let bands = [e.at(BANDS_IN + i) for i in 0..BANDS]
+    let heard = e.at(LOUD_IN)
+    let louder = e.louder()
+    if m.ears.spectrum.len() == BANDS {
+        for i in 0..BANDS { m.ears.spectrum[i] += (bands[i] - m.ears.spectrum[i]) * 0.02 }
+    } else { m.ears.spectrum = move bands }
+    if heard > -60.0 { m.ears.loudness = heard }
+    let .Some(more) = louder else { return }
+    if m.ears.game is .Some(.Level) { return }
+    let at: u64 = if m.ears.changed { 1 } else { 0 }
+    // Once it is close it stays, so that nothing moves while someone listens.
+    if std.f64.abs(m.ears.question.gains[at] + more) < 0.3 { return }
+    m.ears.question.gains[at] = -more
+    set_ear_sound(mut m)
+}
+
+// Drawing
+
+priv fn ear_result(right: u32, level: u32) -> str {
+    if right == 0 { "" } else { "Best: $right of $EAR_QUESTIONS, level $level" }
+}
+
+/// Draws the panel.
+pub fn ears_panel(mut v: ui.View<Msg>, m: Model) {
+    let h = if m.ears.game.is_none() { 316.0 } else { 376.0 }
+    panel(mut v, m, (m.w - EAR_W) / 2.0, (m.h - h) / 2.0, EAR_W, h) { mut v =>
+        v.col("ears", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(16.0), gap: 8.0 }) { mut v =>
+            if m.ears.game is .Some(game) { draw_ear_game(mut v, m, game) } else { draw_ear_list(mut v, m) }
+        }
+    }
+}
+
+priv fn draw_ear_list(mut v: ui.View<Msg>, m: Model) {
+    let empty = m.song.project().clips.is_empty()
+    whole_line(mut v, "title", "Train your ears", 14.0, ui.FACE_SEMIBOLD, TEXT)
+    whole_line(mut v, "about", if empty { "The first five games need a song. Yours is empty." } else { "Ten questions each, with your song as the sound. The song stays as it is." }, 11.0, 0, DIM_TEXT)
+    for i in 0..EAR_GAMES.len() {
+        let (game, name, about) = EAR_GAMES[i]
+        let off = empty && !(game is .Notes)
+        v.row_ix(i, ui.Box { w: .Fill, h: px(26.0), gap: 10.0, align: .Center }) { mut v =>
+            button(mut v, "start", name, if off { .Off } else { .Plain }, 168.0, 24.0, false, Msg.Ears { action: .Start { game } })
+            // Not disabled: a click would go through it and close the panel.
+            v.describe(0, if off { "Needs a song" } else { about })
+            let best = ear_result(m.ear_best.right[i], m.ear_best.level[i])
+            whole_line(mut v, "best", if best.is_empty() { about } else { best }, 11.0, 0, DIM_TEXT)
+        }
+    }
+    v.space()
+    v.row("end", ui.Box { w: .Fill, h: px(26.0), gap: 8.0 }) { mut v =>
+        if empty { button(mut v, "demo", "Load the demo song", .Plain, 140.0, 26.0, false, Msg.Demo) }
+        v.space()
+        button(mut v, "close", "Close", .Plain, 72.0, 26.0, false, Msg.Ears { action: .Close })
+    }
+}
+
+priv fn draw_ear_game(mut v: ui.View<Msg>, m: Model, game: EarGame) {
+    let x = m.ears
+    let q = x.question
+    let notes_game = game is .Notes
+    let number = if x.chosen.is_some() { x.done } else { x.done + 1 }
+    whole_line(mut v, "title", EAR_GAMES[ear_place(game)].1, 14.0, ui.FACE_SEMIBOLD, TEXT)
+    whole_line(mut v, "count", "Question $number of $EAR_QUESTIONS · Level ${x.level} · ${x.right} right", 11.0, 0, DIM_TEXT)
+    v.row("hear", ui.Box { w: .Fill, h: px(28.0), gap: 8.0 }) { mut v =>
+        let playing = m.clock.playing && !notes_game
+        button(mut v, "plain", if notes_game { "Lowest note" } else { "Plain" }, if playing && !x.changed { .On } else { .Plain }, 110.0, 26.0, false, Msg.Ears { action: .Plain })
+        button(mut v, "changed", if notes_game { "All notes" } else { "Changed" }, if playing && x.changed { .On } else { .Plain }, 110.0, 26.0, false, Msg.Ears { action: .Changed })
+        if playing { button(mut v, "quiet", "Stop", .Plain, 72.0, 26.0, false, Msg.Ears { action: .Quiet }) }
+    }
+    whole_line(mut v, "how", if notes_game || game is .Level { "Listen as often as you like, then choose." } else { "Both play at the same loudness. Listen as often as you like, then choose." }, 11.0, 0, DIM_TEXT)
+    let count = q.choices.len()
+    let wide = std.f64.min(110.0, std.f64.floor((EAR_INNER - 4.0 * (count - 1).to_f64()) / count.to_f64()))
+    v.row("choices", ui.Box { w: .Fill, h: px(28.0), gap: 4.0 }) { mut v =>
+        for i in 0..count {
+            let look: Look = if x.chosen.is_none() { .Plain } else if i == q.right { .On } else if x.chosen == .Some(i) { .Record } else { .Off }
+            v.stack_ix(i, ui.Box { w: px(wide), h: px(26.0) }) { mut v =>
+                button(mut v, "choice", q.choices[i], look, wide, 26.0, false, Msg.Ears { action: .Choose { index: i } })
+                v.describe(0, if x.chosen.is_none() { "" } else if i == q.right { "The right answer" } else if x.chosen == .Some(i) { "Your answer" } else { "" })
+            }
+        }
+    }
+    if x.chosen is .Some(chosen) {
+        whole_line(mut v, "fact", "${if chosen == q.right { "Right." } else { "Not this time." }} ${q.fact}", 12.0, ui.FACE_SEMIBOLD, TEXT)
+        if x.finished {
+            whole_line(mut v, "result", "${x.right} of $EAR_QUESTIONS right, up to level ${x.reached}.${if x.record { " Your best so far." } else { "" }}", 12.0, 0, TEXT)
+        }
+        draw_ear_answer(mut v, m, game)
+    }
+    v.space()
+    v.row("end", ui.Box { w: .Fill, h: px(26.0), gap: 8.0 }) { mut v =>
+        button(mut v, "games", "All games", .Plain, 84.0, 26.0, false, Msg.Ears { action: .Games })
+        v.space()
+        button(mut v, "close", "Close", .Plain, 72.0, 26.0, false, Msg.Ears { action: .Close })
+        if x.finished { button(mut v, "again", "Again", .On, 84.0, 26.0, false, Msg.Ears { action: .Start { game } }) }
+        else if x.chosen.is_some() { button(mut v, "next", "Next", .On, 84.0, 26.0, false, Msg.Ears { action: .Next }) }
+    }
+}
+
+// The effect that made the difference, with the settings of the changed sound.
+priv fn draw_ear_answer(mut v: ui.View<Msg>, m: Model, game: EarGame) {
+    if game is .Level | .Notes { return }
+    let .Some(found) = m.song.device(m.ears.device) else { return }
+    let x = found.to_owned()
+    for (at, value) in m.ears.question.changed { x.params[at] = value }
+    let g = Plot { w: EAR_INNER, h: 116.0, x: PLOT_X, y: PLOT_Y, wide: EAR_INNER - PLOT_X - 8.0, high: 90.0, on: true }
+    let bg = v.style(ui.Style { bg: .Some(rgb(FIELD)), border_w: 1.0, border: .Some(rgb(RULE)), corners: .Sharp, clip_children: true })
+    v.stack("picture", ui.Box { w: px(g.w), h: px(g.h), style: bg }) { mut v =>
+        v.decorative()
+        match game {
+            .Band => draw_ear_curve(mut v, m, g, x.params)
+            .Squeeze => draw_levels(mut v, m, g, x, x)
+            .Reverb => draw_tail(mut v, m, g, x.params)
+            _ => {
+                let at = g.x + g.wide * (0.5 + x.params[catalog.ST_BALANCE] / 200.0)
+                block(mut v, g.x, g.y + 45.0, g.wide, 2.0, rgb(RULE))
+                block(mut v, std.f64.round(at) - 4.0, g.y + 30.0, 9.0, 32.0, rgb(LINK))
+                for (part, name) in [(0.0f64, "Left"), (0.5, "Middle"), (1.0, "Right")] { post(mut v, g, part, name) }
+            }
+        }
+    }
+}
+
+priv fn draw_ear_curve(mut v: ui.View<Msg>, m: Model, g: Plot, params: [f64]) {
+    for i in 0..3 { rung(mut v, g, i.to_f64() / 2.0, ["+15", "0", "\u{2212}15"][i]) }
+    for (hz, name) in [(100.0f64, "100"), (1000.0, "1k"), (10000.0, "10k")] { post(mut v, g, std.f64.log10(hz / 20.0) / 3.0, name) }
+    let points = [
+        (g.x + g.wide * i.to_f64() / 120.0, g.y + g.high * std.f64.clamp(0.5 - equaliser_db(params, 20.0 * std.f64.pow(1000.0, i.to_f64() / 120.0), m.rate()) / 30.0, 0.0, 1.0)) for i in 0..121
+    ]
+    effect_line(mut v, "line", g, points, LINK, 2.0)
+}
+
+/// Gives the app the best results that the browser kept. False, and no change, for a number that `EarBest.packed` never writes.
+@export("app_ear_best")
+pub fn app_ear_best(handle: u64, packed: f64) -> bool {
+    let .Some(best) = EarBest.unpacked(packed) else { return false }
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.ear_best = best
+    s.model.stale = true
+    true
+}

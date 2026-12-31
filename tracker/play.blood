@@ -190,6 +190,8 @@ priv fn write_pitch(mut s: Stage, c: Channel, beat: f64, pitch: f64) {
     let .Some(n) = c.now else { return }
     let value = pitch - c.first
     let k = s.notes[n].pitch.len()
+    // As with the volume, the second of two moves in a row never goes back in time.
+    if k > 0 && s.notes[n].pitch[k - 1].beat >= beat { s.notes[n].pitch[k - 1].value = value; return }
     if (if k == 0 { 0.0 } else { s.notes[n].pitch[k - 1].value }) == value || s.turns >= MAX_TURNS { return }
     s.notes[n].pitch.push(Turn { beat, value })
     s.turns += 1
@@ -198,7 +200,8 @@ priv fn write_pitch(mut s: Stage, c: Channel, beat: f64, pitch: f64) {
 priv fn write_volume(mut s: Stage, c: Channel, beat: f64) {
     let .Some(n) = c.now else { return }
     let k = s.notes[n].volume.len()
-    if k > 0 && s.notes[n].volume[k - 1].beat == beat { s.notes[n].volume[k - 1].value = c.volume; return }
+    // The second of two slides in a row goes on where the first one ended, never back in time.
+    if k > 0 && s.notes[n].volume[k - 1].beat >= beat { s.notes[n].volume[k - 1].value = c.volume; return }
     // Every note has at least its first volume.
     if k > 0 && (s.notes[n].volume[k - 1].value == c.volume || s.turns >= MAX_TURNS) { return }
     s.notes[n].volume.push(Turn { beat, value: c.volume })
@@ -255,11 +258,22 @@ priv fn sing(m: Module, mut s: Stage, mut c: Channel, k: u64, cell: Cell, row: f
     if cell.note == NOTE_CUT { stop(mut s, mut c, at) }
     if cell.note == NOTE_OFF || cell.note == NOTE_FADE { let_go(m, mut s, mut c, at, tick) }
     write_volume(mut s, c, at)
-    act(m, mut s, mut c, cell.what, cell.value, at, tick, speed)
-    act(m, mut s, mut c, cell.also, cell.amount, at, tick, speed)
+    // A glide and a vibrato of one row move in the same ticks.
+    let glide_joins = cell.also == .Glide && match cell.what { .Vibrato | .FineVibrato | .VibratoFade => true, _ => false }
+    let shake_joins = cell.also == .Vibrato && match cell.what { .Glide | .GlideFade | .Up | .Down | .AnyUp | .AnyDown => true, _ => false }
+    if glide_joins { let _ = kept(mut c.glide, cell.amount) }
+    if shake_joins { c.shake = shaken(c.shake, cell.amount) }
+    act(m, mut s, mut c, cell.what, cell.value, at, tick, speed, glide_joins, if shake_joins { 1.0 } else { 0.0 })
+    if !glide_joins && !shake_joins { act(m, mut s, mut c, cell.also, cell.amount, at, tick, speed, false, 0.0) }
 }
 
-priv fn act(m: Module, mut s: Stage, mut c: Channel, what: Do, value: u8, at: f64, tick: f64, speed: u32) {
+// The speed and depth of a vibrato. Each half of the value counts alone, and a 0 repeats the last one.
+priv fn shaken(old: u8, value: u8) -> u8 {
+    (if value >> 4 != 0 { value & 0xF0 } else { old & 0xF0 }) | (if value & 15 != 0 { value & 15 } else { old & 15 })
+}
+
+// `glides` and `shakes` say what the volume column adds to the same ticks.
+priv fn act(m: Module, mut s: Stage, mut c: Channel, what: Do, value: u8, at: f64, tick: f64, speed: u32, glides: bool, shakes: f64) {
     let missed = match what {
         .Tremolo => "tremolo", .Tremor => "tremor", .Pan => "moves from left to right", .Offset => "notes that begin within a sample"
         .Global => "changes of the volume of the song", .Channel => "changes of the volume of a channel", .Filter => "moves of the filter", .Other => "other effects"
@@ -269,7 +283,7 @@ priv fn act(m: Module, mut s: Stage, mut c: Channel, what: Do, value: u8, at: f6
     if c.now.is_none() || s.ticks > MAX_TICKS { return }
     // How far the pitch and the volume go once, and in each tick after the first.
     let (once, each, fade_once, fade) = (0.0f64, 0.0f64, 0.0f64, 0.0f64)
-    let (gliding, shaking) = (false, 0.0f64)
+    let (gliding, shaking) = (glides, shakes)
     match what {
         .Up => each = kept(mut c.slide, value).to_f64()
         .Down => each = -kept(mut c.slide, value).to_f64()
@@ -284,9 +298,7 @@ priv fn act(m: Module, mut s: Stage, mut c: Channel, what: Do, value: u8, at: f6
         }
         .Glide => { let _ = kept(mut c.glide, value); gliding = true }
         .Vibrato | .FineVibrato => {
-            // Each half of the value counts alone.
-            let old = c.shake
-            c.shake = (if value >> 4 != 0 { value & 0xF0 } else { old & 0xF0 }) | (if value & 15 != 0 { value & 15 } else { old & 15 })
+            c.shake = shaken(c.shake, value)
             shaking = if what == .Vibrato { 1.0 } else { 0.25 }
         }
         .Arpeggio => {
@@ -309,7 +321,7 @@ priv fn act(m: Module, mut s: Stage, mut c: Channel, what: Do, value: u8, at: f6
             let (up, down) = ((x >> 4).to_f64(), (x & 15).to_f64())
             if what == .AnyFade && down == 15.0 && up > 0.0 { fade_once = up } else if what == .AnyFade && up == 15.0 && down > 0.0 { fade_once = -down }
                 else { fade = if up > 0.0 { up } else { -down } }
-            gliding = what == .GlideFade
+            if what == .GlideFade { gliding = true }
             if what == .VibratoFade { shaking = 1.0 }
         }
         _ => return
@@ -362,7 +374,7 @@ priv fn write_lines(mut m: Module, notes: [Sung]) {
             let fade = if alone { n.fades } else { Option<(f64, f64)>.None }
             if !alone && n.fades is .Some(f) && f.0 < end {
                 fades += 1
-                end = std.f64.max(f.0, n.start + 0.001)
+                end = std.f64.max(f.0, n.start + SHORTEST)
                 alone = n.start >= busy - NEAR && next >= end - NEAR
             }
             busy = std.f64.max(busy, end)
@@ -372,7 +384,7 @@ priv fn write_lines(mut m: Module, notes: [Sung]) {
             let loud = if moves && !alone { n.volume[0].value } else { peak }
             if loud <= 0.0 { loud = peak }
             let share = if n.channel < m.faders.len() { m.faders[n.channel] } else { 1.0 }
-            line.notes.push(Key { start: n.start, length: end - n.start, key: n.key, velocity: std.f64.clamp(loud / 64.0 * share * m.level, 0.01, 1.0) })
+            line.notes.push(Key { start: n.start, length: std.f64.max(end - n.start, SHORTEST), key: n.key, velocity: std.f64.clamp(loud / 64.0 * share * m.level, 0.01, 1.0) })
             if n.channel < m.sides.len() { side += m.sides[n.channel] }
             if moves && !alone { levels += 1 }
             let first = n.volume[0].value / peak
@@ -401,6 +413,9 @@ priv fn write_lines(mut m: Module, notes: [Sung]) {
     m.miss("moves of the volume of notes that others overlap", levels)
     m.miss("slow fades after the key of notes that others overlap", fades)
 }
+
+// The shortest note that a song takes, in beats.
+priv const SHORTEST: f64 = 1.0 / 960.0
 
 // Beats closer than this are the same.
 priv const NEAR: f64 = 0.0001

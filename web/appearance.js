@@ -2,7 +2,7 @@
 
 /** The choices, in the order of the preferences. The first three are also the numbers of the themes in `app_appearance`. */
 export const THEMES = ['light', 'dark', 'contrast', 'computer']
-const MOTION = ['computer', 'less', 'full']
+export const MOTION = ['computer', 'less', 'full']
 export const READY_OWN_KEYS = ['warm-dark', 'cool-light', 'soft-evening', 'stage-black']
 export const SIZES = [80, 90, 100, 110, 120, 130, 140, 150]
 
@@ -18,6 +18,9 @@ function fields(text) {
   return { base, background, brightness, accent, grid, tracks }
 }
 
+/** Whether a text stands for own colours: a ready set, or one to share. */
+export const isOwnTheme = (text) => typeof text === 'string' && (READY_OWN_KEYS.includes(text) || !!fields(text))
+
 /** Puts the saved choice on the page at once. `onChange` runs after every later change of it, or of the computer's theme. */
 export function createAppearance({ settings, root, media, onChange }) {
   const dark = media('(prefers-color-scheme: dark)')
@@ -29,7 +32,7 @@ export function createAppearance({ settings, root, media, onChange }) {
   const ownTheme = () => {
     if (contrast.matches) return ''
     const saved = settings.get('ownTheme')
-    return typeof saved === 'string' && (READY_OWN_KEYS.includes(saved) || fields(saved)) ? saved : ''
+    return isOwnTheme(saved) ? saved : ''
   }
   function theme() {
     if (contrast.matches) return 2

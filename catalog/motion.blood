@@ -1,8 +1,9 @@
 /// Sliders, and motions: how a setting moves by itself. The engine and the app share these formulas.
 namespace catalog
 
-/// The shapes of a motion: sine, triangle, rising, falling, square, steps, random, following a sound and drawn.
-pub const MOTION_SHAPES: u32 = 9
+/// The shapes of a motion: sine, triangle, rising, falling, square, steps, random, following a sound and drawn, then
+/// what the hands do on the instrument of the same track.
+pub const MOTION_SHAPES: u32 = 16
 /// Goes through the motion's own values, each for an equal part of the round.
 pub const STEPS: u32 = 5
 /// Holds one random value for each round.
@@ -11,6 +12,18 @@ pub const RANDOM: u32 = 6
 pub const FOLLOW: u32 = 7
 /// Runs in straight lines through points, whose places in the round, from 0 to 1, and values take turns.
 pub const DRAWN: u32 = 8
+/// Goes with the modulation wheel, the pressure of the keyboard or the sustain pedal, from 0 to 1, or the pitch wheel, from -1 to 1.
+pub const BY_WHEEL: u32 = 9
+pub const BY_PRESSURE: u32 = 10
+pub const BY_PEDAL: u32 = 11
+pub const BY_BEND: u32 = 12
+/// Goes with each note, or the last one: its strength, its key, or a random value that every note has for itself.
+pub const BY_STRENGTH: u32 = 13
+pub const BY_KEY: u32 = 14
+pub const BY_CHANCE: u32 = 15
+// The key in the middle, and how far from it a setting moves by all of the depth.
+priv const MIDDLE_KEY: f64 = 60.0
+priv const KEY_REACH: f64 = 48.0
 /// The most steps, or points, of a motion.
 pub const MAX_STEPS: u64 = 32
 /// The longest attack and release of a motion that follows a sound, in seconds.
@@ -33,8 +46,9 @@ pub struct Slider {
     pub log: bool
     /// It moves with the square root of the value, as for a level.
     pub root: bool = false
-    /// As in `Param.split`.
+    /// As in `Param`.
     pub split: f64 = 0.0
+    pub gaps: bool = false
 }
 
 /// Where 0 dB lies on the slider of a level.
@@ -47,7 +61,7 @@ pub const PAN_SLIDER: Slider = Slider { min: -1.0, max: 1.0, whole: false, log: 
 pub fn Param.slider(p: Param) -> Slider {
     let log = !p.whole && p.min >= 0.0 && p.unit != "bits"
         && (p.unit == "Hz" || p.unit == "ms" || p.unit == "s" || (p.min > 0.0 && p.max / p.min >= 20.0))
-    Slider { min: p.min, max: p.max, whole: p.whole, log, split: p.split }
+    Slider { min: p.min, max: p.max, whole: p.whole, log, split: p.split, gaps: p.gaps }
 }
 
 /// The part of the slider in which a motion moves this value: all of it, unless the choices have two parts.
@@ -67,6 +81,18 @@ pub fn Slider.travel(s: Slider, value: f64) -> f64 {
     zero + (1.0 - zero) * std.f64.log10(value / low) / std.f64.log10(s.max / low)
 }
 
+/// The value nearest to this one that a setting accepts.
+pub fn Slider.fitted(s: Slider, value: f64) -> f64 {
+    let x = std.f64.clamp(if s.whole { std.f64.round(value) } else { value }, s.min, s.max)
+    if s.gaps { nearest_drip(x) } else { x }
+}
+
+/// The value some whole steps up or down, or the next one there is beyond a gap. It stops at the ends.
+pub fn Slider.stepped(s: Slider, value: f64, steps: f64) -> f64 {
+    let to = std.f64.clamp(value + steps, s.min, s.max)
+    if s.gaps { beyond_gap(to, steps > 0.0) } else { to }
+}
+
 /// The value at a place on the slider, always in range. A switch or choice is rounded.
 pub fn Slider.at(s: Slider, travel: f64) -> f64 {
     let t = std.f64.clamp(travel, 0.0, 1.0)
@@ -79,7 +105,7 @@ pub fn Slider.at(s: Slider, travel: f64) -> f64 {
         let low = log_floor(s)
         low * std.f64.pow(s.max / low, (t - zero) / (1.0 - zero))
     } else { s.min + t * (s.max - s.min) }
-    std.f64.clamp(if s.whole { std.f64.round(x) } else { x }, s.min, s.max)
+    s.fitted(x)
 }
 
 /// A value moved by a share of the slider's length. It stops at the ends.
@@ -92,11 +118,11 @@ pub fn Slider.moved(s: Slider, value: f64, by: f64) -> f64 {
 }
 
 /// Whether these can describe a motion: a shape, the beats of a round, a depth from 0 to 1, or from -1 for one that
-/// follows a sound, and the values of that shape. Steps go from -1 to 1, and points
+/// follows a sound or the hands, and the values of that shape. Steps go from -1 to 1, and points
 /// come one after the other.
 pub fn is_motion(shape: u32, beats: f64, depth: f64, values: [f64]) -> bool {
     if shape >= MOTION_SHAPES || !(beats >= MIN_ROUND && beats <= MAX_ROUND && depth <= 1.0) { return false }
-    if !(depth >= if shape == FOLLOW { -1.0 } else { 0.0 }) { return false }
+    if !(depth >= if has_direction(shape) { -1.0 } else { 0.0 }) { return false }
     if shape == FOLLOW {
         return values.len() == 2 && values[0] >= 0.0 && values[0] <= MAX_ATTACK && values[1] >= 0.0 && values[1] <= MAX_RELEASE
     }
@@ -109,6 +135,25 @@ pub fn is_motion(shape: u32, beats: f64, depth: f64, values: [f64]) -> bool {
         return true
     }
     values.len() <= MAX_STEPS && (shape != STEPS || values.len() > 0) && values.all({ x => x >= -1.0 && x <= 1.0 })
+}
+
+/// Whether what is played moves the setting, and not the time of the song.
+pub fn is_played(shape: u32) -> bool { shape >= BY_WHEEL && shape < MOTION_SHAPES }
+
+/// Whether each note has a value of its own.
+pub fn is_by_note(shape: u32) -> bool { shape >= BY_STRENGTH && shape < MOTION_SHAPES }
+
+/// Whether the depth can also be below 0, which turns the movement around.
+pub fn has_direction(shape: u32) -> bool { shape == FOLLOW || is_played(shape) }
+
+/// The value of a note for a shape that `is_by_note`. `luck` is another number for each note.
+pub fn note_value(shape: u32, seed: u32, key: u32, velocity: f64, luck: u64) -> f64 {
+    match shape {
+        BY_STRENGTH => std.f64.clamp(velocity, 0.0, 1.0)
+        BY_KEY => std.f64.clamp((key.to_f64() - MIDDLE_KEY) / KEY_REACH, -1.0, 1.0)
+        BY_CHANCE => chance(seed.wrapping_add(key.wrapping_mul(65537)), luck)
+        _ => 0.0
+    }
 }
 
 /// How far a level moves what follows it, from 0 for silence to 1 for full scale: a quarter, or -12 dB, is half way.
@@ -151,7 +196,8 @@ priv fn shape_at(shape: u32, seed: u32, steps: [f64], round: f64, part: u64, t: 
         STEPS => if part < steps.len() { steps[part] } else { 0.0 }
         FOLLOW => 0.0
         DRAWN => drawn_at(steps, t)
-        _ => chance(seed, std.f64.min(round, 1e15).to_u64())
+        RANDOM => chance(seed, std.f64.min(round, 1e15).to_u64())
+        _ => 0.0
     }
 }
 
@@ -166,7 +212,7 @@ priv fn drawn_at(points: [f64], t: f64) -> f64 {
 
 /// A value from -1 to 1 that looks random but is always the same for these numbers (SplitMix64).
 pub fn chance(seed: u32, index: u64) -> f64 {
-    let z = seed.to_u64().wrapping_mul(0xd1342543de82ef95).wrapping_add((index + 1).wrapping_mul(0x9e3779b97f4a7c15))
+    let z = seed.to_u64().wrapping_mul(0xd1342543de82ef95).wrapping_add(index.wrapping_add(1).wrapping_mul(0x9e3779b97f4a7c15))
     z = (z ^ (z >> 30)).wrapping_mul(0xbf58476d1ce4e5b9)
     z = (z ^ (z >> 27)).wrapping_mul(0x94d049bb133111eb)
     z = z ^ (z >> 31)
@@ -182,12 +228,14 @@ pub fn moves_with_notes(kind: u32, param: u32) -> bool {
             || param == SAMPLER_FILTER_AMOUNT || param == SAMPLER_PITCH_AMOUNT
         ADDITIVE => param <= ADDITIVE_DAMP || param == ADDITIVE_LEVEL
         DRONE => param <= DRONE_SPARKS || param == DRONE_WIDTH || param == DRONE_LEVEL
+        KICK => param == KICK_LEVEL
         SAMPLED => param == SAMPLED_TUNE
         // The ratio and the level of each operator.
         FM => param == FM_LEVEL || (param >= FM_OP && param < FM_UNISON && (param - FM_OP) % 6 < 2)
         WAVETABLE => param <= WT_LEVEL && param != WT_TABLE_A && param != WT_TABLE_B && param != WT_UNISON && param != WT_VELOCITY
         PHASEBEND => (param >= PHASE_BEND_A && param <= PHASE_RATE) || param == PHASE_LEVEL
         REEDBOX => (param >= REEDBOX_BEATING && param <= REEDBOX_SHAKE) || param == REEDBOX_HANDS || param == REEDBOX_DIP || param == REEDBOX_LEVEL
+        VECTOR => param <= VECTOR_UP || (param >= VECTOR_CUTOFF && param <= VECTOR_AMOUNT) || (param >= VECTOR_CORNER && param < VECTOR_VELOCITY) || param == VECTOR_LEVEL
         WINDS => (param >= WINDS_BREATH && param <= WINDS_VIBRATO) || param == WINDS_LEVEL
         CHIP => param == CHIP_LEVEL || param == CHIP_VIBRATO || param == CHIP_VIBRATO_SPEED
         _ => false

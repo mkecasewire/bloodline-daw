@@ -1,0 +1,44 @@
+/// Opens Ardour sessions. The reader gives the set of tracks that a REAPER project gives, so the preview, the recordings and the song
+/// are those of `reaper.blood`. The host opens the session once more when the user adds MIDI files to the preview.
+namespace app
+
+/// Asks the host for the folder of a session.
+pub const ARDOUR_FOLDER: u32 = 403
+
+/// Reads the text of an `.ardour` file and opens its preview. False after a notice that says why not; the song stays as it is.
+pub fn Model.open_ardour(mut m: Model, name: str, data: [u8], midi_files: ardour.MidiFiles) -> bool {
+    m.stale = true
+    if m.taking() { m.notice = stop_first("import a session"); return false }
+    let session = ardour.read(data, midi_files) catch { ardour.Refused { reason } => {
+        m.notice = "Cannot import $name. $reason."
+        return false
+    } }
+    let silent = !session.unread.is_empty()
+    if !m.preview_set(name, move session.set, move session.rights) { return false }
+    if std.mem.replace(mut m.reaper, .None) is .Some(x) { x.silent = silent; m.reaper = .Some(x) }
+    true
+}
+
+/// Opens a preview from the text of a session and its MIDI files: their names, each on a line, their sizes and all their bytes.
+@export("app_ardour_open")
+pub fn app_ardour_open(handle: u64, name: [u8], data: [u8], names: [u8], sizes: [u32], bytes: [u8]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let title = try { std.text.from_utf8_slice(name)? } catch { std.Malformed => return false }
+    let lines = try { std.text.from_utf8_slice(names)? } catch { std.Malformed => return false }
+    let paths = [x.clone() for x in lines.split("\n")]
+    let long = [x.to_u64() for x in sizes]
+    s.model.open_ardour(title, data, ardour.MidiFiles { paths, sizes: long, bytes })
+}
+
+/// Writes for each file of the open preview the one with its right channel, or an empty name, as JSON if `out` is long enough; returns
+/// the bytes it needs.
+@export("app_ardour_rights")
+pub fn app_ardour_rights(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let json = if s.model.reaper is .Some(x) { std.json.encode(x.rights) } else { "" }
+    let need = json.len()
+    if out.len() >= need { for i in 0..need { out[i] = json.byte(i) } }
+    need.to_u32()
+}

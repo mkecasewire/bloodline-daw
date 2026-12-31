@@ -76,6 +76,11 @@ export function loops(audio, progress, signal) {
   return run(4, audio, progress, signal)
 }
 
+/** One note as plain numbers for `app_note_tones`; a single number says why it cannot be taken apart. See resynth/tones.blood. */
+export function tones(audio, progress, signal) {
+  return run(5, audio, progress, signal)
+}
+
 /**
  * Returns { channels, rate } for each part, in order. 'hits' gives hits, tones,
  * remainder. 'centre' gives centre, sides. 'repeat' gives background, foreground.

@@ -1,7 +1,7 @@
 /// The panel "Space", with the test in the place of the host.
 namespace app;
 
-const SUMS: str = "{\"open\":1,\"writable\":true,\"note\":\"\",\"plugins\":3000000,\"shared\":7000000,\"other\":0,\"songs\":[{\"id\":1,\"name\":\"Night\",\"project\":1000000,\"recordings\":20000000,\"frozen\":2000000,\"unused\":4000000,\"stretched\":5000000,\"versions\":6000000,\"shared\":7000000,\"unnamed\":2},{\"id\":3,\"name\":\"Day\",\"project\":0,\"recordings\":1000000,\"frozen\":0,\"unused\":500000,\"stretched\":600000,\"versions\":0,\"shared\":0,\"unnamed\":0}]}"
+const SUMS: str = "{\"open\":1,\"writable\":true,\"note\":\"\",\"plugins\":3000000,\"videos\":9000000,\"library\":8000000,\"shared\":7000000,\"other\":0,\"songs\":[{\"id\":1,\"name\":\"Night\",\"project\":1000000,\"steps\":300000,\"recordings\":20000000,\"frozen\":2000000,\"unused\":4000000,\"stretched\":5000000,\"versions\":6000000,\"shared\":7000000,\"unnamed\":2},{\"id\":3,\"name\":\"Day\",\"project\":0,\"steps\":0,\"recordings\":1000000,\"frozen\":0,\"unused\":500000,\"stretched\":600000,\"versions\":0,\"shared\":0,\"unnamed\":0}]}"
 
 priv fn Rig.space(mut r: Rig) {
     r.m.on_space(.Open)
@@ -46,6 +46,24 @@ test "the preferences lead to the space of each song, and only what can be lost 
     assert asked(mut r) == ""
     r.press_button("Clear")
     assert asked(mut r) == "254:1"
+    assert r.m.show_space(std.bytes.of_str(SUMS))
+    r.redraw()
+    r.press_button("Delete…")
+    assert asked(mut r) == ""
+    r.press_button("Delete")
+    assert asked(mut r) == "254:5"
+}
+
+test "recordings of one length can be joined without a question, and without any there is no such button" {
+    let r = Rig.new()
+    r.space()
+    r.m.on_space(.Song { id: 1 })
+    r.redraw()
+    assert r.controls("Join").is_empty()
+    assert r.m.show_space(std.bytes.of_str(std.text.replace(SUMS, "\"unnamed\":2", "\"unnamed\":2,\"alike\":3")))
+    r.redraw()
+    r.press_button("Join")
+    assert asked(mut r) == "254:14"
 }
 
 test "a song that is not open keeps its unused files, and a tab that cannot save deletes nothing of its own" {
@@ -83,4 +101,16 @@ test "no file is removed while something is recorded" {
     assert !r.m.clear_unused()
     let _ = r.m.take([], 0.0, 0.0, 1, 0)
     assert !r.m.taking() && r.m.clear_unused() && r.m.song.sample(loose).is_none()
+}
+
+test "the temporary files of large exports can be removed after a question, and without any there is no button" {
+    let r = Rig.new()
+    r.space()
+    assert r.controls("Remove…").is_empty()
+    assert r.m.show_space(std.bytes.of_str(std.text.replace(SUMS, "\"shared\":7000000,\"other\"", "\"temporary\":600000000,\"shared\":7000000,\"other\"")))
+    r.redraw()
+    r.press_button("Remove…")
+    assert asked(mut r) == ""
+    r.press_button("Remove files")
+    assert asked(mut r) == "254:7"
 }

@@ -1,0 +1,65 @@
+/// Songs made from an invented Ardour session.
+namespace app
+
+priv const ARDOUR_SESSION: str = """
+    <Session version="7003" sample-rate="48000"><Sources><Source name="Low.wav" id="1"/><Source name="High.wav" id="2"/><Source name="Gone.wav" id="3"/></Sources>
+    <Routes><Route id="9" name="Master" flags="MasterOut"/>
+    <Route id="10" name="Choir"><Processor type="amp"><Controllable name="gaincontrol" value="0.5"/></Processor></Route>
+    <Route id="11" name="Voice" audio-playlist="20"><IO direction="Output"><Port><Connection other="Choir/audio_in 1"/></Port></IO><Processor type="lv2" name="Made-up Echo"/></Route>
+    <Route id="12" name="Lost" audio-playlist="21"/></Routes>
+    <Playlists><Playlist id="20" name="Voice.1"><Region name="Low" layering-index="0" start="a0" length="a1128960000@a0" source-0="1"/>
+    <Region name="High" layering-index="1" start="a0" length="a564480000@b1920" source-0="2"><FadeIn><AutomationList><events>a0 0 a28224000 1</events></AutomationList></FadeIn></Region></Playlist>
+    <Playlist id="21" name="Lost.1"><Region name="Gone" start="a0" length="a282240000@a0" source-0="3"/></Playlist></Playlists>
+    <TempoMap><Tempos><Tempo npm="60" note-type="4" sclock="0"/></Tempos></TempoMap></Session>
+"""
+
+test "an Ardour session is shown first and then becomes a song in one step" {
+    let r = Rig.empty()
+    r.press_button("Project menu")
+    r.press_button("Import Ardour session…")
+    assert r.m.effects[0] == (ARDOUR_FOLDER, 0.0)
+    let before = r.m.song.save()
+    assert r.m.open_ardour("Talk", std.bytes.of_str(ARDOUR_SESSION), ardour.MidiFiles { paths: [], sizes: [], bytes: [] }) && r.m.menu is .Reaper
+    assert r.m.reaper_needs() == "[\"audiofiles/High.wav\",\"audiofiles/Low.wav\",\"audiofiles/Gone.wav\"]" && r.m.song.save() == before
+    assert r.m.reaper_found([1, 1, 0])
+    r.redraw()
+    r.press_button("Import")
+    let ids = [sample(mut r.m, "High", 4.0), sample(mut r.m, "Low", 4.0), 0u32]
+    assert r.m.build_reaper(ids)
+    let p = r.m.song.project()
+    assert [t.name.clone() for t in p.tracks] == ["Choir", "Voice", "Lost"]
+    assert p.tracks[0].kind == session.GROUP && p.tracks[0].gain == 0.5 && p.tracks[1].group == p.tracks[0].id
+    // The lower region ends in a crossfade with the upper one, and is heard again after it.
+    assert [c.name.clone() for c in p.clips] == ["Low", "High", "Low"] && near_to(p.clips[0].cross_out, 0.1) && near_to(p.clips[1].cross_in, 0.1)
+    assert p.clips[1].start > 1.0 && p.clips[1].start < 1.1 && (p.clips[2].start, p.clips[2].offset) == (3.0, 3.0)
+    let said = r.m.import_text()
+    assert said.contains("Voice: Made-up Echo ") && said.contains("- The recording audiofiles/Gone.wav, which was missing.")
+    assert r.m.song.undo()
+    assert r.m.song.project().clips.is_empty()
+}
+
+test "a file that is no Ardour session leaves the song as it is" {
+    let r = Rig.empty()
+    assert !r.m.open_ardour("Talk", std.bytes.of_str("<song/>"), ardour.MidiFiles { paths: [], sizes: [], bytes: [] })
+    assert r.m.menu is .None && r.m.notice == "Cannot import Talk. It is not an Ardour session."
+}
+
+test "level lines and missing notes of an Ardour session" {
+    let r = Rig.empty()
+    let text = """
+    <Session version="6000" sample-rate="48000"><Sources><Source name="A.wav" id="1"/><Source name="K.mid" type="midi" id="2"/></Sources>
+    <Routes><Route id="11" name="Voice" audio-playlist="20"/><Route id="12" name="Keys" midi-playlist="21"/></Routes>
+    <Playlists><Playlist id="20"><Region name="A" start="0" position="0" length="96000" source-0="1"><Envelope><AutomationList><events>0 0.5 96000 1.5</events></AutomationList></Envelope></Region></Playlist>
+    <Playlist id="21"><Region name="K" start="0" position="0" length="48000" start-beats="0" length-beats="2" source-0="2"/></Playlist></Playlists></Session>
+"""
+    assert r.m.open_ardour("Talk", std.bytes.of_str(text), ardour.MidiFiles { paths: [], sizes: [], bytes: [] }) && r.m.reaper_found([1])
+    r.redraw()
+    r.press_button("Add MIDI files")
+    assert r.m.effects[r.m.effects.len() - 1] == (152, 0.0) && r.m.menu is .Reaper
+    r.redraw()
+    r.press_button("Import")
+    let ids = [sample(mut r.m, "A", 4.0)]
+    assert r.m.build_reaper(ids)
+    let c: view session.Clip = r.m.song.project().clips[0]
+    assert c.line.len() == 2 && near_to(c.gain * c.line[0].level, 0.5) && near_to(c.gain * c.line[1].level, 1.5)
+}

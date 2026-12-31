@@ -25,3 +25,29 @@ test "plugin presets keep long settings once, filter by class and name and name 
     r.m.check_dock()
     assert newer != device && r.m.preset_places(synth(r)).is_empty()
 }
+
+test "a plugin preset with a macro asks first and undo restores both state and mapping" {
+    let r = effects_rig()
+    let track = r.m.song.project().tracks[0].id
+    let device = r.m.song.add_plugin(track, "AB12", "Pro-Q 3", "FabFilter", 0) ?? 0
+    assert device != 0 && r.m.set_plugins(std.bytes.of_str(FOUND))
+    r.m.vst.status.insert(device, 2)
+    r.m.pick_device(device)
+    let setting = session.Control { track, target: device, param: 3 }
+    let other = session.Control { param: 4, ..setting }
+    let old = macro_control(track, 0)
+    assert r.m.song.set_plugin_state(device, "QUJD")
+    assert r.m.song.move_by(setting, .None, .Some(0.4)) == .Some(old)
+    r.m.save_sound("Tilt", false, 0)
+    let id = r.m.own.picked
+    assert id != 0 && r.m.song.set_plugin_state(device, "REVG")
+    assert r.m.song.move_by(other, .Some(0), .Some(0.2)) == .Some(old)
+    let before = r.m.song.save()
+    let cmds: ui.Cmds<Msg> = ui.Cmds.new()
+    r.m.on_my_sound(.Use { id, here: false }, mut cmds)
+    assert r.m.menu is .MySounds { view: .Macros { .. } } && r.m.song.save() == before
+    r.m.on_my_sound(.ReplaceMacros, mut cmds)
+    assert r.m.song.device(device) is .Some(d) && plugin_state(d) == "QUJD"
+    assert r.m.song.mover(setting) == .Some(macro_control(track, 1)) && r.m.song.mover(other) == .Some(old)
+    assert r.m.song.undo() && r.m.song.save() == before
+}

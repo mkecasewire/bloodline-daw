@@ -1,0 +1,126 @@
+namespace app
+
+priv fn mix_piece(sample: u32, move title: str, bpm: f64, bars: u32, kind: u32, join: u32) -> MixPiece {
+    MixPiece { sample, title, bpm: session.Tempo.steady(bpm), meter: session.Meter.steady(4), first: 0.0, bars, gain: 1.0, kind, join }
+}
+
+// A song of 32 bars at 120, one at 126 and one at 90, with these joins.
+priv fn song_set(mut m: Model, first: u32, second: u32) -> SongMix {
+    let a = sample(mut m, "One", 65.0)
+    let b = sample(mut m, "Two", 62.0)
+    let c = sample(mut m, "Three", 90.0)
+    SongMix { name: "Set", pieces: [mix_piece(a, "One", 120.0, 32, first, 8), mix_piece(b, "Two", 126.0, 32, second, 8), mix_piece(c, "Three", 90.0, 32, JOIN_BLEND, 0)] }
+}
+
+test "songs overlap in their joins, at the tempo of the first, and slide to their own afterwards" {
+    let r = Rig.new()
+    let set = song_set(mut r.m, JOIN_BLEND, JOIN_BASS)
+    assert r.m.mix_songs(set)
+    let p = r.m.song.project()
+    assert p.name == "Set" && p.tracks.len() == 2 && p.clips.len() == 5
+    // 24 bars, 24 bars.
+    let starts = [(c.name.clone(), c.start) for c in p.clips]
+    assert starts.contains(("One", 0.0)) && starts.contains(("Two", 96.0)) && starts.contains(("Three", 192.0))
+    assert [x.name.clone() for x in p.markers] == ["One", "Two", "Three"]
+    assert p.bpm.at(100.0) == 120.0 && p.bpm.at(127.9) == 120.0 && p.bpm.at(144.0) == 123.0 && p.bpm.at(160.0) == 126.0 && p.bpm.at(223.9) == 126.0 && p.bpm.at(256.0) == 90.0
+    // Never both basses.
+    for i in 0..60u64 {
+        let beat = 98.0 + i.to_f64() * 2.0
+        assert (p.tracks[0].lanes[0].value_at(beat) > -23.0) != (p.tracks[1].lanes[0].value_at(beat) > -23.0)
+    }
+    assert p.tracks[0].lanes[0].value_at(110.0) == 0.0 && p.tracks[1].lanes[0].value_at(113.0) == 0.0
+    // The last song rings to its end.
+    let three = [c.clone() for c in p.clips if c.name == "Three"]
+    assert (three[0].dur + three[1].dur - 90.0).abs() < 0.000001
+}
+
+test "a song is stretched only until its own tempo is reached, and blends there into itself" {
+    let r = Rig.new()
+    let set = song_set(mut r.m, JOIN_BLEND, JOIN_BASS)
+    assert r.m.mix_songs(set)
+    let p = r.m.song.project()
+    let two = [c.clone() for c in p.clips if c.name == "Two"]
+    assert two.len() == 2 && two[0].start == 96.0 && two[1].start == 160.0
+    assert two[0].bends(p.bpm) && !two[1].bends(p.bpm) && two[1].speed(p.bpm) == 1.0 && !r.m.song.clip_waits(two[1])
+    // The same place of the recording on both sides, with a blend of 20 ms.
+    assert (two[1].offset - 64.0 * 60.0 / 126.0).abs() < 0.000000001 && (two[0].offset + two[0].dur - two[1].offset).abs() < 0.000000001
+    assert [x for x in r.m.song.crossfades() if x.left == two[0].id && x.right == two[1].id && x.straight && (x.before + x.after - 0.02).abs() < 0.000001].len() == 1
+}
+
+priv fn tempo_at(beat: f64, bpm: f64, ramp: bool) -> session.TempoPoint { session.TempoPoint { beat, bpm, ramp } }
+
+test "a song may change its tempo and its time signature between its joins, and the set follows" {
+    let r = Rig.new()
+    let set = song_set(mut r.m, JOIN_BLEND, JOIN_BLEND)
+    // Two is at 126 for 20 bars and slides to 100 in the next. After 21 bars there are two of 3/4.
+    set.pieces[1].bpm = session.Tempo.new([tempo_at(0.0, 126.0, false), tempo_at(80.0, 126.0, false), tempo_at(84.0, 100.0, true)]).get()?
+    let meter = std.json.decode<session.Meter>("[{\"bar\":0,\"beats\":4},{\"bar\":21,\"beats\":3},{\"bar\":23,\"beats\":4}]") ?? session.Meter.steady(4)
+    set.pieces[1].meter = meter
+    let plain = set.clone()
+    assert r.m.mix_songs(set)
+    let p = r.m.song.project()
+    let two = [c.clone() for c in p.clips if c.name == "Two"]
+    // As it is from the end of the first slide on, whatever the tempo of the set does.
+    assert two.len() == 2 && two[1].start == 160.0 && two[1].tempo == 0.0
+    assert p.bpm.at(160.0) == 126.0 && p.bpm.at(176.0) == 126.0 && p.bpm.at(178.0) == 113.0 && p.bpm.at(180.0) == 100.0
+    // Three begins on the bar line eight bars before the end of Two, at the tempo that Two has there.
+    let three = [c.clone() for c in p.clips if c.name == "Three"]
+    assert three[0].start == 96.0 + 84.0 + 6.0 + 4.0 && p.bpm.at(three[0].start + 31.0) == 100.0
+    assert [(g.bar, g.beats) for g in p.beats_per_bar.signatures()] == [(0, 4), (45, 3), (47, 4)]
+    // In a join neither may change.
+    let bad = plain.clone()
+    bad.pieces[1].bpm = session.Tempo.new([tempo_at(0.0, 126.0, false), tempo_at(16.0, 100.0, false)]).get()?
+    assert !r.m.mix_songs(bad)
+    bad = plain.clone()
+    bad.pieces[1].bpm = session.Tempo.new([tempo_at(0.0, 126.0, false), tempo_at(110.0, 100.0, false)]).get()?
+    assert !r.m.mix_songs(bad)
+    bad = plain.clone()
+    bad.pieces[1].bars = 28
+    assert !r.m.mix_songs(bad)
+}
+
+test "after a cut the next song begins where the last one ends, with its bass" {
+    let r = Rig.new()
+    let set = song_set(mut r.m, JOIN_CUT, JOIN_BLEND)
+    assert r.m.mix_songs(set)
+    let p = r.m.song.project()
+    assert [(c.start, c.fade_in) for c in p.clips if c.name == "Two"] == [(128.0, 0.0), (192.0, 0.0)]
+    assert p.bpm.at(159.0) == 120.0 && p.bpm.at(192.0) == 126.0
+    assert p.tracks[1].lanes[0].value_at(128.0) == 0.0 && p.tracks[0].lanes[0].value_at(20.0) == 0.0
+}
+
+test "a song that is too short for its joins is refused, and the song stays" {
+    let r = Rig.new()
+    let set = song_set(mut r.m, JOIN_BLEND, JOIN_BLEND)
+    let before = r.m.song.save()
+    set.pieces[1].bars = 16
+    assert !r.m.mix_songs(set)
+    set.pieces[1].bars = 17
+    set.pieces[1].sample = 999
+    assert !r.m.mix_songs(set) && r.m.song.save() == before
+    let _ = run_command(mut r.m, "Mix songs into a set…", ui.Cmds.new())
+    assert r.m.effects.contains((360, 0.0))
+}
+
+test "a song that slides its tempo from its first bar begins after a cut where the one before ends" {
+    let r = Rig.new()
+    let (a, b) = (sample(mut r.m, "One", 50.0), sample(mut r.m, "Two", 50.0))
+    let set = SongMix { name: "Set", pieces: [mix_piece(a, "One", 120.0, 20, JOIN_CUT, 8), mix_piece(b, "Two", 120.0, 20, JOIN_BLEND, 0)] }
+    set.pieces[1].bpm = session.Tempo.new([tempo_at(0.0, 120.0, false), tempo_at(16.0, 140.0, true)]).get()?
+    // Not if the one before ends in the middle of a slide, or with another tempo, which Two would have to leave at once.
+    let bad = set.clone()
+    bad.pieces[0].bpm = session.Tempo.new([tempo_at(0.0, 100.0, false), tempo_at(64.0, 100.0, false), tempo_at(96.0, 140.0, true)]).get()?
+    assert !r.m.mix_songs(bad)
+    bad = set.clone()
+    bad.pieces[0].bpm = session.Tempo.steady(100.0)
+    assert !r.m.mix_songs(bad)
+    // A slide that ends with the song brings the set to the tempo of Two.
+    let slid = set.clone()
+    slid.pieces[0].bpm = session.Tempo.new([tempo_at(0.0, 100.0, false), tempo_at(64.0, 100.0, false), tempo_at(80.0, 120.0, true)]).get()?
+    assert r.m.mix_songs(slid)
+    assert r.m.song.project().bpm.points() == [tempo_at(0.0, 100.0, false), tempo_at(64.0, 100.0, false), tempo_at(80.0, 120.0, true), tempo_at(96.0, 140.0, true)]
+    assert r.m.mix_songs(set)
+    let p = r.m.song.project()
+    assert [(c.start, c.tempo) for c in p.clips if c.name == "Two"] == [(80.0, 0.0)]
+    assert p.bpm.between(0.0, 80.0) == 40.0 && p.bpm.at(88.0) == 130.0 && p.bpm.at(96.0) == 140.0
+}

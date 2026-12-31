@@ -40,10 +40,30 @@ microphone stands. Open the [recording panel](recording.md) first if you want it
 during a take, but words and times cannot be changed until you stop. Press **Esc** or **Close the large view** to go back.
 [Lyrics: Large view for singing](app)
 
+## Print the words with the chords
+
+Write the [chords of the song](chords.md), give the lines their times, and click **Sheet…** in the lyrics panel. Each chord stands
+above the syllable that is sung when it begins. [Lyrics: Sheet with words and chords…](app)
+
+- Within a line, Bloodline spreads the time evenly over the letters. If a chord stands a little off, drag it to its letter,
+  or click it and press **←** or **→**. The line then keeps its chords as they are, also when the chord track changes.
+  **Use the song’s chords again** puts them all back.
+- [Named parts](song-parts.md), and lines in brackets such as `[Chorus]`, become headings.
+- **Key** and **Capo** change the chords on paper only. The song keeps sounding as it does. With a capo on fret 2, the sheet shows the
+  shapes to play there.
+- **Fit one page** takes the largest letters that need one page. **2** columns help with long songs.
+- **Print…** opens the print window of the browser, where you can also save a PDF.
+
+## Share the sheet as ChordPro
+
+**Save ChordPro** writes the sheet as plain text that many songbook programs open, with the key and the capo you chose. **Import…**
+reads such files (`.cho`, `.chordpro`, `.crd`, `.pro`). Their words and chords come in without times, because the file has none.
+The chords stand on the sheet at once. They don't go to the chord track.
+
 ## Open and save files
 
-**Import…** opens an `.lrc` or `.srt` file, and you can drop one on the window too. It takes the place of the lyrics in
-the song, and **Undo** brings the old ones back. The buttons beside **Save as** make a file. They are also in the **Export…** window.
+**Import…** opens an `.lrc`, `.srt` or ChordPro file, and you can drop one on the window too. It takes the place of the lyrics in
+the song, and **Undo** brings the old ones back. Karaoke files come in with their notes, as told below. The buttons beside **Save as** make a file. They are also in the **Export…** window.
 
 | File | What it is for |
 | --- | --- |
@@ -51,8 +71,35 @@ the song, and **Undo** brings the old ones back. The buttons beside **Save as** 
 | **SRT** | Subtitles for a video. Only lines with a time are in it. If the song has a [video](files.md), times count from its first picture. |
 | **Text** | Reading and playing along. The [chords of the song](chords.md) stand above the words, about where they change. |
 
+## Notes to yourself
+
+“Breath too loud here”, “try a second voice”: write it down where it is to be done.
+
+1. Press **Shift+Enter**. The note belongs to the selected time or clip, or else to the start marker. While the song plays, it belongs
+   to the moment you hear. [To do: add a note here](app)
+2. Type the note and press **Enter**. It is now chosen in the list, and **Enter** once more plays from two bars before it.
+
+A small flag above the ruler marks each open note. Click it to open the list. Notes that are still open come first. Tick the
+box of one when it is done, and its flag goes away. Click a note to change its words in
+the field above, or press **Delete** to remove it. [To do: notes to yourself](app)
+
+Notes are saved with the song and stay at their place when you insert or remove time before them. When you repeat a part, a note
+stays in the first one. What your listeners write on [a page to listen](sharing.md) appears in the same list.
+A template that keeps no clips keeps no notes either.
+
+## Sing to a karaoke file
+
+A `.kar` file is a MIDI file with the words of the song. Drop it on the window or choose **Import › Import MIDI**. The notes become
+tracks, and the words become the lyrics, line by line, with their times. Ordinary `.mid` files with words work the same way.
+[Import MIDI](app)
+
+- If the song has lyrics already, a preview shows what is in the file. The song keeps its own words unless you tick **Replace the words**.
+- Some files have words but do not say where a line ends. Then lines end after about 40 letters or in a rest.
+- If a file has other words for a second singer, you get those of the part that has the most. The line at the bottom says so.
+- **Save and send › Export MIDI** puts the words into the file of the whole song. A line without a time stays out.
+
 ## Good to know
 
 - Times belong to whole lines. A file with a time for every single word opens, but those times stay in the text as they are.
-- Files must be in UTF-8, which nearly all programs write. Others are refused, and nothing changes.
+- `.lrc` and `.srt` files must be in UTF-8, which nearly all programs write. Others are refused, and nothing changes.
 - Lyrics are plain text. Bold or colours in a subtitle file show as the signs they are written with.

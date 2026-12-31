@@ -1,0 +1,129 @@
+/// The tools for notes in the menu of a launcher cell: the same result as in a clip, one step of Undo, and the cell plays on.
+namespace app
+
+priv struct CellTools { r: Rig, track: u32, clip: u32, cell: u32 }
+
+// The same notes in a clip at the beginning of the song and in a cell, whose menu is open. They are a little late.
+priv fn cell_tools(xs: Vec<notes.Note>, kind: u32) -> CellTools {
+    let r = Rig.new()
+    let track = r.m.song.project().tracks[1].id
+    assert r.m.song.set_instrument(track, kind).is_some()
+    let clip = r.m.song.add_note_clip(track, "Notes", 0.0, 8.0, xs) ?? 0
+    let row = r.m.song.add_row("One") ?? 0
+    let cell = r.m.song.set_cell_notes(row, track, "Notes", 8.0, xs) ?? 0
+    assert clip != 0 && cell != 0
+    r.redraw()
+    CellTools { r, track, clip, cell }
+}
+
+priv fn some_late_notes() -> Vec<notes.Note> { [notes.Note { start: s, length: 0.4, pitch, velocity: 0.7 } for (s, pitch) in [(0.03f64, 60i32), (0.03, 64), (1.05, 62), (2.0, 67), (3.55, 65)]] }
+
+priv fn cell_tool_notes(r: Rig, id: u32) -> Vec<notes.Note> { (r.m.song.clip_notes(id) ?? []).to_vec() }
+
+priv fn open_cell_menu(mut x: CellTools) {
+    x.r.m.show_launcher(true)
+    x.r.m.list_grid()
+    x.r.m.launch.grid.cursor = GridPos { row: 0, col: x.r.m.launch.grid.tracks.find_index({ t => t.id == x.track }) ?? 0 }
+    x.r.m.menu = .Cell
+    x.r.redraw()
+}
+
+priv fn cell_plays(mut x: CellTools) { assert x.r.m.set_playing([x.track.to_f64(), x.cell.to_f64(), 0.5, 0.0, 0.0, 0.0]) }
+
+test "each tool for the notes of a cell does what it does in a clip, in one step, while the cell plays" {
+    for (label, tool) in [("Vary a little", NoteTool.Vary), ("Strum", .Strum), ("Chord", .Effect { kind: .Chord }), ("Octave up", .OctaveUp), ("Octave down", .OctaveDown), ("Reverse", .Reverse), ("Twice as fast", .Faster), ("Twice as slow", .Slower)] {
+        let x = cell_tools(some_late_notes(), catalog.SYNTH)
+        x.r.m.open_notes(x.clip)
+        let ix = NOTE_TOOLS[..].find_index({ t => t == tool }) ?? 99
+        let _ = on(mut x.r.m, .Roll { msg: .Change { msg: .Pick { ix } } }, ui.Cmds.new())
+        x.r.redraw()
+        x.r.press_button("Apply")
+        let wanted = cell_tool_notes(x.r, x.clip)
+        assert wanted != some_late_notes() && cell_tool_notes(x.r, x.cell) == some_late_notes()
+        cell_plays(mut x)
+        open_cell_menu(mut x)
+        let before = x.r.m.song.save()
+        x.r.press_button(label)
+        // It shows, and is heard, before it is applied.
+        assert x.r.m.menu is .None && x.r.m.notes is .Some(n) && n.cell && n.clip == x.cell && n.roll.changing is .Some(c) && c.tool == tool
+        assert x.r.m.saved() == before
+        x.r.press_button("Apply")
+        assert cell_tool_notes(x.r, x.cell) == wanted && x.r.m.launch.requests.is_empty() && x.r.m.playing(x.track).now == x.cell.to_f64()
+        x.r.key(CTRL, 122.0)
+        assert x.r.m.song.save() == before
+    }
+}
+
+test "the notes of a cell go to the grid like those of a clip" {
+    let x = cell_tools(some_late_notes(), catalog.SYNTH)
+    x.r.m.open_notes(x.clip)
+    x.r.redraw()
+    x.r.press_button("Quantise")
+    x.r.press_button("Apply")
+    let wanted = cell_tool_notes(x.r, x.clip)
+    cell_plays(mut x)
+    // A note that is still selected in the editor does not keep the others out.
+    x.r.m.show_launcher(true)
+    x.r.m.open_cell_notes(x.cell)
+    x.r.m.with_notes { mut n => n.roll.picked[0] = true }
+    open_cell_menu(mut x)
+    let before = x.r.m.song.save()
+    x.r.press_button("Quantise")
+    x.r.press_button("Apply")
+    assert cell_tool_notes(x.r, x.cell) == wanted && wanted[0].start == 0.0 && x.r.m.launch.requests.is_empty()
+    x.r.key(CTRL, 122.0)
+    assert x.r.m.song.save() == before
+}
+
+test "a cell of drums gets the fill of a clip and plays on" {
+    let beat = [n for n in plain_beat() if n.start < 8.0]
+    let x = cell_tools(beat, catalog.DRUMS)
+    // A clip of the song that begins where the cell ends has nothing to do with it.
+    let next = x.r.m.song.add_note_clip(x.track, "Next", 8.0, 8.0, beat) ?? 0
+    x.r.m.picked = [x.clip]
+    x.r.run("Add a fill")
+    x.r.pick("Around the kit")
+    x.r.pick("Add fill")
+    let wanted = cell_tool_notes(x.r, x.clip)
+    let after = cell_tool_notes(x.r, next)
+    cell_plays(mut x)
+    open_cell_menu(mut x)
+    let before = x.r.m.song.save()
+    x.r.press_button("Add a fill…")
+    x.r.pick("Listen to Around the kit")
+    assert cell_tool_notes(x.r, x.cell) != beat && x.r.m.saved() == before && x.r.m.launch.requests.is_empty()
+    x.r.m.tick(9000000000)
+    assert x.r.m.trying_fill()
+    x.r.pick("Stop Around the kit")
+    assert cell_tool_notes(x.r, x.cell) == beat && x.r.m.playing(x.track).now == x.cell.to_f64()
+    x.r.pick("Add fill")
+    assert cell_tool_notes(x.r, x.cell) == wanted && cell_tool_notes(x.r, next) == after && x.r.m.launch.requests.is_empty()
+    x.r.key(CTRL, 122.0)
+    assert x.r.m.song.save() == before
+}
+
+test "listening to a fill launches a cell that does not play, once, and ends the song that it began" {
+    let x = cell_tools([n for n in plain_beat() if n.start < 8.0], catalog.DRUMS)
+    open_cell_menu(mut x)
+    x.r.press_button("Add a fill…")
+    x.r.pick("Listen to Around the kit")
+    assert x.r.m.launch.requests.len() == 1 && x.r.m.launch.requests[0][1] == x.cell.to_f64()
+    x.r.m.clock.playing = true
+    cell_plays(mut x)
+    x.r.pick("Listen to ${patterns.FILL_IDEAS[3]}")
+    assert x.r.m.launch.requests.len() == 1 && x.r.m.clock.playing && x.r.m.trying_fill()
+    x.r.pick("Stop ${patterns.FILL_IDEAS[3]}")
+    assert !x.r.m.clock.playing && !x.r.m.song.in_gesture()
+}
+
+test "the menu of a cell has only the tools for what is in it" {
+    let x = cell_tools(some_late_notes(), catalog.SYNTH)
+    open_cell_menu(mut x)
+    let tools = [e.label.clone() for e in entries(x.r.m) if e.group == "Notes"]
+    assert tools.len() == 11 && !tools.contains("Add a fill…")
+    let row = x.r.m.song.project().rows[0].id
+    let audio = sample(mut x.r.m, "loop", 2.0)
+    assert x.r.m.song.set_cell_sample(row, x.track, audio).is_some()
+    let left = entries(x.r.m)
+    assert !left.is_empty() && !left.any({ e => e.group == "Notes" })
+}

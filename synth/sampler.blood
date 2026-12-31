@@ -30,6 +30,35 @@ priv struct Span {
     seam: i64
     /// The recording is read from its last frame. The places here count from there too.
     backwards: bool
+    /// The crossfade keeps the power of sounds that are not alike, instead of the level of those that are.
+    even: bool = false
+}
+
+/// Places in a crossfade where the two sounds are compared, at most.
+priv const COMPARED: i64 = 512
+/// Below this likeness a straight crossfade gets quieter by more than one of even power gets louder: the root of 2, less 1.
+priv const ALIKE: f64 = 0.4142
+
+/// Whether what blends at the end of the loop has so little in common that a straight crossfade would dip.
+priv fn Span.differs(s: Span, left: [f32], right: [f32]) -> bool {
+    let count = s.end - s.seam
+    if s.cycle <= 0 || count <= 0 { return false }
+    let step = (count + COMPARED - 1) / COMPARED
+    let (both, first, second) = (0.0f64, 0.0f64, 0.0f64)
+    for side in [left, right] {
+        if side.is_empty() { continue }
+        let i = s.seam
+        while i < s.end {
+            let x = clamp_sample(frame_or_zero(side, i, s.backwards)).to_f64()
+            let y = clamp_sample(frame_or_zero(side, i - s.cycle, s.backwards)).to_f64()
+            both += x * y
+            first += x * x
+            second += y * y
+            i += step
+        }
+    }
+    // With silence on one side there is nothing to even out.
+    first > 0.0 && second > 0.0 && both < ALIKE * std.f64.sqrt(first * second)
 }
 
 priv fn Region.span(r: Region, frames: u64) -> Span {
@@ -59,6 +88,8 @@ priv struct Reader {
     opening: f64 = 0.0
     /// The loop has come round at least once.
     looped: bool = false
+    /// The ends of its loop are not alike, so they blend with even power.
+    even: bool = false
     /// Frames of the recording per frame of output.
     speed: f64 = 1.0
     filter: u64 = 0
@@ -206,7 +237,7 @@ fn Sampler.tick(mut s: Sampler, notes: Notes, mut v: Values) {
     s.fade_tone(v)
     for i in 0..s.readers.len() {
         if !notes.slots[i].used { continue }
-        v.enter(SAMPLER, notes.slots[i].pitch, notes.ages[i])
+        v.enter(SAMPLER, notes.slots[i].pitch, notes.slots[i].hit, notes.ages[i])
         let r = s.readers[i]
         if !notes.slots[i].held && !r.whole {
             r.sweep.release()
@@ -260,7 +291,11 @@ fn Sampler.render(
         let opening = s.readers[i].opening
         let last_fade = if s.readers[i].whole { std.num.max(cut, v.target(SAMPLER_RELEASE) * s.rate) } else { cut }
         let pos = span.start.to_f64()
-        if s.readers[i].at is .Some(p) { pos = p } else if span.start == 0 { opening = 1.0 }
+        if s.readers[i].at is .Some(p) { pos = p } else {
+            if span.start == 0 { opening = 1.0 }
+            s.readers[i].even = span.differs(sample_l, sample_r)
+        }
+        span.even = s.readers[i].even
         for k in 0..left.len() {
             if span.cycle > 0 && pos >= span.end.to_f64() && span.start < span.end {
                 let cycle = span.cycle.to_f64()
@@ -338,6 +373,7 @@ priv fn gather(sample: [f32], span: Span, looped: bool, first: i64, mut out: [f3
         if span.cycle > 0 && i >= span.seam {
             let part = (i - span.seam).to_f32() / (span.end - span.seam).to_f32()
             x += (frame_or_zero(sample, i - span.cycle, span.backwards) - x) * part
+            if span.even { x /= std.f32.sqrt(1.0 - 2.0 * part * (1.0 - part)) }
         }
         out[k] = x
         i += 1

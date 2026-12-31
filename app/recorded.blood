@@ -9,7 +9,7 @@ priv const PUT_PLACE_W: f64 = 206.0
 /// Where the text of the offer begins, after its buttons.
 const OFFER_X: f64 = 12.0 + PUT_PLACE_W + CLOSE_W + 8.0
 
-/// The times of the files, known until the page closes, and which files came in since the offer was last answered.
+/// The times of the files, which `web/store.js` keeps beside their audio, and which files came in since the offer was last answered.
 pub struct Recorded {
     pub at: Map<u32, f64> = Map.new()
     pub fresh: Vec<u32> = []
@@ -19,14 +19,14 @@ pub struct Recorded {
 @derive(Copy, Eq)
 pub enum RecordedAct { Picked, All, Fresh, Dismiss }
 
-/// Notes the time in seconds where a recording began, as its file says. False for an unknown sample or an impossible time.
+/// Notes the time in seconds where a recording began, as its file says, and offers to put it there if it is `new`. False for an unknown sample or an impossible time.
 @export("app_import_recorded")
-pub fn app_import_recorded(handle: u64, id: u32, at_s: f64) -> bool {
+pub fn app_import_recorded(handle: u64, id: u32, at_s: f64, new: bool) -> bool {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
     defer { std.hot.box_put<State>(handle, move s) }
     if !(at_s >= 0.0 && at_s < LATEST_S) || s.model.song.sample(id).is_none() { return false }
     s.model.recorded.at.insert(id, at_s)
-    s.model.recorded.fresh.push(id)
+    if new { s.model.recorded.fresh.push(id) }
     s.model.stale = true
     true
 }
@@ -61,7 +61,7 @@ pub fn Model.on_recorded(mut m: Model, act: RecordedAct) {
                 let used = [c.clone() for c in m.song.project().clips if c.sample == s.id]
                 if used.is_empty() { files.push(s.id) } else { clips.append_move(move used) }
             }
-            if clips.is_empty() && files.is_empty() { m.notice = "No file says when it was recorded. Files say so only until the page is closed."; return }
+            if clips.is_empty() && files.is_empty() { m.notice = "No file says when it was recorded."; return }
         }
     }
     m.finish_edit()
@@ -106,6 +106,7 @@ priv fn put_recorded(mut m: Model, clips: Vec<session.Clip>, files: Vec<u32>, of
             // Over another clip one of the two would be lost, so it gets a track of its own.
             let from = track_row(m, c.track)
             let .Some(track) = m.song.add_track(c.name) else { return false }
+            m.row_added(track)
             if !m.song.move_clips([c.id], 0.0, track_row(m, track) - from) { return false }
             there.track = track
         }
@@ -135,10 +136,15 @@ pub fn Model.recorded_text(m: Model) -> str {
 
 /// The buttons before the offer in the status bar.
 pub fn recorded_buttons(mut v: ui.View<Msg>, m: Model) {
-    let h = m.status_h()
     let one = m.recorded.fresh.len() == 1
-    v.row("recorded", ui.Box { w: px(OFFER_X), h: px(h), pad: ui.Insets { left: 12.0, top: ((h - 20.0) / 2.0).to_f32(), right: 0.0, bottom: 0.0 } }) { mut v =>
-        button(mut v, "put", if one { "Put it where it was recorded" } else { "Put them where they were recorded" }, .Plain, PUT_PLACE_W, 20.0, false, Msg.Recorded { act: .Fresh })
-        value_button(mut v, "close", "Leave the files where they are", "×", .Plain, CLOSE_W, 20.0, ui.Font.aligned(13.0, 0, .Center), Msg.Recorded { act: .Dismiss })
+    offer_buttons(mut v, m, if one { "Put it where it was recorded" } else { "Put them where they were recorded" }, "Leave the files where they are", Msg.Recorded { act: .Fresh }, Msg.Recorded { act: .Dismiss })
+}
+
+/// A button that takes an offer in the status bar, and one that closes it.
+pub fn offer_buttons(mut v: ui.View<Msg>, m: Model, take: str, leave: str, move yes: Msg, move no: Msg) {
+    let h = m.status_h()
+    v.row("offer", ui.Box { w: px(OFFER_X), h: px(h), pad: ui.Insets { left: 12.0, top: ((h - 20.0) / 2.0).to_f32(), right: 0.0, bottom: 0.0 } }) { mut v =>
+        button(mut v, "take", take, .Plain, PUT_PLACE_W, 20.0, false, move yes)
+        value_button(mut v, "close", leave, "×", .Plain, CLOSE_W, 20.0, ui.Font.aligned(13.0, 0, .Center), move no)
     }
 }

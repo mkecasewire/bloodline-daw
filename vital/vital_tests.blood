@@ -1,0 +1,72 @@
+/// Invented sounds, and files in strange forms.
+namespace vital
+
+priv fn cycle(harmonic: u64, size: f64) -> str {
+    let bytes: Vec<u8> = []
+    for i in 0..2048u64 {
+        let word = (size * std.f64.sin(std.f64.TAU * (i * harmonic).to_f64() / 2048.0)).to_f32().to_bits()
+        for shift in [0u32, 8, 16, 24] { bytes.push(((word >> shift) & 255).to_u8()) }
+    }
+    std.enc.base64_str(bytes, .Standard)
+}
+
+priv fn sound(settings: str, frames: str) -> str {
+    "{\"preset_name\":\"Two\\nwaves\",\"author\":\"Bloodline\",\"settings\":{$settings,\"wavetables\":[{\"name\":\"Pair\",\"groups\":[{\"components\":[{\"type\":\"Wave Source\",\"keyframes\":[$frames]}]}]}],\"modulations\":[{\"source\":\"lfo_1\",\"destination\":\"osc_1_wave_frame\"},{\"source\":\"\",\"destination\":\"\"}],\"lfos\":[{\"num_points\":3}]}}"
+}
+
+test "a table of two waves keeps them, and a wave between others is their blend" {
+    let ends = "{\"position\":256,\"wave_data\":\"${cycle(3, 5.0)}\"},{\"position\":0,\"wave_data\":\"${cycle(1, 0.25)}\"}"
+    let s = read(std.bytes.of_str(sound("\"osc_1_level\":0.5", ends)))?
+    assert s.name == "Twowaves" && s.author == "Bloodline" && s.value("osc_1_level", 0.0) == 0.5 && s.value("osc_2_level", 0.7) == 0.7
+    assert s.connections[0].from == "lfo_1" && s.connections[0].to == "osc_1_wave_frame" && s.connections[1].to.is_empty() && s.shapes == [3u64]
+    let t: view Table = s.tables[0]
+    assert t.name == "Pair" && !t.altered && !t.thinned && t.waves.len() == 2 * WAVE
+    // The loudest number of the table is 1, and the waves keep their balance.
+    for i in 0..WAVE {
+        let turn = std.f64.TAU * i.to_f64() / WAVE.to_f64()
+        assert (t.waves[i].to_f64() - 0.05 * std.f64.sin(turn)).abs() < 0.00001 && (t.waves[WAVE + i].to_f64() - std.f64.sin(3.0 * turn)).abs() < 0.00001
+    }
+    // A third cycle a quarter of the way makes five places. Halfway lies a third of the way from it to the last.
+    let three = read(std.bytes.of_str(sound("\"osc_1_level\":0.5", "$ends,{\"position\":64,\"wave_data\":\"${cycle(2, 5.0)}\"}")))?
+    let w: view Vec<f32> = three.tables[0].waves
+    assert w.len() == 5 * WAVE
+    for i in 0..WAVE { assert (w[2 * WAVE + i] - (2.0 * w[WAVE + i] + w[4 * WAVE + i]) / 3.0).abs() < 0.00001 }
+}
+
+test "one cycle is one wave, and a table with too many places is thinned" {
+    let one = read(std.bytes.of_str(sound("\"osc_1_level\":0.5", "{\"position\":7,\"wave_data\":\"${cycle(1, 1.0)}\"}")))?
+    assert one.tables[0].waves.len() == WAVE && !one.tables[0].thinned
+    let odd = read(std.bytes.of_str(sound("\"osc_1_level\":0.5", "{\"position\":0,\"wave_data\":\"${cycle(1, 1.0)}\"},{\"position\":7,\"wave_data\":\"${cycle(2, 1.0)}\"}")))?
+    assert odd.tables[0].waves.len() == MOST_WAVES * WAVE && odd.tables[0].thinned
+}
+
+test "numbers in strange forms are taken or left out, and nothing traps" {
+    let s = read(std.bytes.of_str(sound("\"osc_1_level\":5E-1,\"a\":-0,\"b\":1e999,\"c\":\"0.5\",\"d\":null,\"e\":123456789012345678901234567890,\"f\":1e-999,\"g\":[1],\"osc_1_level\":0.25", "{\"position\":\"1\"}")))?
+    assert s.value("osc_1_level", 9.0) == 0.5 && s.value("a", 9.0) == 0.0 && s.value("b", 9.0) == 9.0 && s.value("c", 9.0) == 9.0 && s.value("d", 9.0) == 9.0
+    assert s.value("e", 0.0) > 1e29 && s.value("f", 9.0) == 0.0 && s.value("g", 9.0) == 9.0
+    assert s.tables[0].waves.is_empty() && s.tables[0].altered
+}
+
+test "damaged files and damaged waves are refused" {
+    let whole = sound("\"osc_1_level\":0.5", "{\"wave_data\":\"AAAA\"}")
+    assert read(std.bytes.of_str(whole))?.tables[0].waves.is_empty()
+    for n in 0..whole.len() { assert is_refused(std.bytes.of_str(whole)[0..n]) }
+    for text in ["", "[]", "{}", "1", "{\"settings\":{}}", "{\"settings\":[]}", "{\"settings\":{\"osc_1_level\":1}} x"] { assert is_refused(std.bytes.of_str(text)) }
+    let not_a_number = std.enc.base64_str(Vec.filled<u8>(8192, 255), .Standard)
+    assert read(std.bytes.of_str(sound("\"osc_1_level\":0.5", "{\"wave_data\":\"$not_a_number\"}")))?.tables[0].waves.is_empty()
+}
+
+priv fn is_refused(data: [u8]) -> bool {
+    let _ = read(data) catch { Refused { reason } => return !reason.is_empty() }
+    false
+}
+
+test "the shape of an LFO and the recording beside the oscillators are read" {
+    let more = "{\"settings\":{\"osc_1_level\":0.5,\"lfos\":[{\"num_points\":3,\"points\":[0,1,0.25,0,1,1,9,9],\"powers\":[0,-2,0]},{\"num_points\":2,\"points\":[\"a\",null]}],\"sample\":{\"name\":\"Hiss\",\"length\":3,\"sample_rate\":48000,\"samples\":\"AAAAQACA\"}}}"
+    let s = read(std.bytes.of_str(more))?
+    assert s.shapes == [3u64, 2] && s.drawn[0].at(0.0) == 0.0 && s.drawn[0].at(0.125) == 0.5 && s.drawn[0].at(0.25) == 1.0 && s.drawn[0].at(1.0) == 0.0
+    // A bend below 0 is quick at first.
+    assert s.drawn[0].at(0.625) < 0.3 && s.drawn[1].at(0.5) == 1.0
+    assert s.recording.name == "Hiss" && s.recording.rate == 48000.0 && s.recording.samples == [0.0f32, 0.5, -1.0] && !s.recording.stereo
+    for text in ["\"AAA\"", "\"AA==\"", "7", "\"?\""] { assert read(std.bytes.of_str(more.replace("\"AAAAQACA\"", text)))?.recording.samples.is_empty() }
+}

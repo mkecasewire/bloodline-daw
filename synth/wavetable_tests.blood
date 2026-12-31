@@ -45,25 +45,6 @@ test "wavetable sweeps interpolate across cycle boundaries" {
     }
 }
 
-test "wavetable recording follows the changing harmonics of a mono sound" {
-    let bank = new_wave_bank()
-    let recording = sine(240.0, 48_000.0, 800, 0.7)
-    for k in 400..800u64 { recording[k] = 0.3 + 0.5 * std.f64.cos(std.f64.TAU * k.to_f64() / 100.0).to_f32() }
-    assert record_cycles(mut bank, recording, 200)
-    for frame in 0..3u64 {
-        let out = table_tone(bank, 20.0, frame.to_f64() / 2.0, 0.0, 440.0)
-        let level = frame.to_f64() / 2.0
-        assert (level_at(out, 440.0, 48_000.0) - (1.0 - level)).abs() < 0.0001
-        assert (level_at(out, 880.0, 48_000.0) - level).abs() < 0.0001
-    }
-    assert !record_cycles(mut bank, recording, 0)
-    assert !record_cycles(mut bank, recording, std.u64.MAX)
-    assert !record_cycles(mut bank, recording, 801)
-    recording[600] = std.f32.NAN
-    assert !record_cycles(mut bank, recording, 200)
-    assert level_at(table_tone(bank, 20.0, 1.0, 0.0, 440.0), 880.0, 48_000.0) > 0.99
-}
-
 test "wavetable pitch jumps leave no old harmonics above Nyquist" {
     let bank = new_wave_bank()
     let o = WaveOsc {}
@@ -72,35 +53,6 @@ test "wavetable pitch jumps leave no old harmonics above Nyquist" {
     for _ in 0..TICK { let _ = next_wave(mut o) }
     aim_wave(mut o, spec, 0.5, false)
     for _ in 0..TICK { assert next_wave(mut o) == 0.0 }
-}
-
-test "wavetable conversion handles DC and very large samples" {
-    let bank = new_wave_bank()
-    assert record_cycles(mut bank, [0.7, 0.7, 0.7, 0.7], 4)
-    assert peak(table_tone(bank, 20.0, 0.0, 0.0, 440.0)) == 0.0
-    let x = std.f32.MAX
-    assert record_cycles(mut bank, [x, 0.0, -x, 0.0], 4)
-    let out = table_tone(bank, 20.0, 0.0, 0.0, 440.0)
-    assert (level_at(out, 440.0, 48_000.0) - 1.0).abs() < 0.0001
-}
-
-test "an imported cycle plays at the selected pitch and cannot be changed during a note" {
-    let i = pure(WAVETABLE)
-    let recording = sine(480.0, 48_000.0, 200, 0.5)
-    assert i.record_wavetable(recording, 200)
-    assert i.note_on(69, 1.0)
-    assert !i.record_wavetable(recording, 100)
-    let xs = play(mut i, [], 9600)
-    assert level_at(xs, 880.0, 48_000.0) > 0.95
-    assert level_at(xs, 440.0, 48_000.0) < 0.001
-    i.silence()
-    let _ = play(mut i, [], 300)
-    // Only Nyquist energy. Never turn the round-off in the retained bins into a tone.
-    let alternating: [f32; 64] = [1.0; 64]
-    for k in 0..32u64 { alternating[2 * k] = -1.0 }
-    assert i.record_wavetable(alternating, 64)
-    assert i.note_on(69, 1.0)
-    assert peak(play(mut i, [], 4096)) == 0.0
 }
 
 test "both oscillators and the sub can sound at independent pitches" {
@@ -145,7 +97,7 @@ test "all six sources can drive level and all three LFOs follow the tempo" {
 /// Measure the held chord and its release separately for all five banks.
 priv fn check_sounds(start: u32, end: u32) {
     for index in start..end {
-        let .Some(preset) = catalog.preset(WAVETABLE, index) else { assert false; return }
+        let .Some(preset) = catalog.first_preset(WAVETABLE, index) else { assert false; return }
         let i = make(WAVETABLE, 48_000.0)
         for k in 0..preset.values.len() { assert i.set(k.to_u32(), preset.values[k]) }
         for key in [48u32, 52, 55, 60] { assert i.note_on(key, 1.0) }

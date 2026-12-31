@@ -1,0 +1,135 @@
+/// Adds fills and breaks to a drum clip through the panel.
+namespace app
+
+// Four bars of a plain beat on a drum machine from beat 16 on, selected.
+priv fn fill_rig() -> (Rig, u32) {
+    let r = Rig.new()
+    let a = r.m.song.project().tracks[0].id
+    r.m.song.set_instrument(a, catalog.DRUMS)
+    let id = r.m.song.add_note_clip(a, "Beat", 16.0, 16.0, plain_beat()) ?? 0
+    r.m.picked = [id]
+    r.redraw()
+    (r, id)
+}
+
+priv fn plain_beat() -> Vec<notes.Note> {
+    let out: Vec<notes.Note> = []
+    for b in 0..16u64 {
+        for (at, pitch) in [(0.0f64, 42i32), (0.5, 42), (0.0, if b % 2 == 0 { 36 } else { 38 })] { out.push(notes.Note { start: b.to_f64() + at, length: 0.2, pitch, velocity: 0.7 }) }
+    }
+    out.sort_by { a, b => if a.start == b.start { a.pitch.cmp(b.pitch) } else { a.start.cmp(b.start) } }
+    out
+}
+
+priv fn drum_notes(r: Rig, id: u32) -> Vec<notes.Note> { (r.m.song.clip_notes(id) ?? []).to_vec() }
+
+test "a fill changes only its place, in one step, and is heard before it is added" {
+    let (r, id) = fill_rig()
+    let before = drum_notes(r, id)
+    let file = r.m.song.save()
+    r.run("Add a fill")
+    r.pick("Listen to Around the kit")
+    assert r.m.clock.playing && drum_notes(r, id) != before && r.m.saved() == file
+    r.pick("Stop Around the kit")
+    assert !r.m.clock.playing && drum_notes(r, id) == before
+    r.pick("Listen to Around the kit")
+    r.key(0, 27.0)
+    assert !r.m.clock.playing && drum_notes(r, id) == before && r.m.song.save() == file
+    r.run("Add a fill")
+    r.pick("Add fill")
+    let after = drum_notes(r, id)
+    // The last half bar, beats 14 to 16 of the clip.
+    assert after != before && [n for n in after if n.start < 13.96] == [n for n in before if n.start < 13.96] && !(r.m.song.in_gesture())
+    r.key(CTRL, 122.0)
+    assert drum_notes(r, id) == before
+    // The same choices again.
+    r.m.picked = [id]
+    r.run("Add a fill")
+    r.pick("Add fill")
+    assert drum_notes(r, id) == after
+}
+
+priv fn hits_from(xs: [notes.Note], from: f64) -> Vec<(f64, i32)> { [(n.start - from, n.pitch) for n in xs if n.start >= from - 0.01 && n.start < from + 1.95] }
+
+test "fills on every fourth bar differ and lead to a crash" {
+    let (r, id) = fill_rig()
+    let track = r.m.song.project().tracks[0].id
+    let long = plain_beat()
+    for n in plain_beat() { long.push(notes.Note { start: n.start + 16.0, ..n }) }
+    let two = r.m.song.add_note_clip(track, "Long", 32.0, 32.0, long) ?? 0
+    let next = r.m.song.add_note_clip(track, "Next", 64.0, 16.0, plain_beat()) ?? 0
+    r.m.picked = [two]
+    r.run("Add a fill")
+    r.pick("4 bars")
+    r.pick("Add 2 fills")
+    let xs = drum_notes(r, two)
+    assert hits_from(xs, 14.0) != hits_from(xs, 30.0) && xs.view_of().any({ n => n.start == 16.0 && n.pitch == 49 })
+    // The second one leads into the next clip.
+    assert drum_notes(r, next).view_of().any({ n => n.start == 0.0 && n.pitch == 49 }) && drum_notes(r, next).len() == plain_beat().len() + 1
+    r.key(CTRL, 122.0)
+    assert drum_notes(r, two) == long && drum_notes(r, next) == plain_beat() && drum_notes(r, id) == plain_beat()
+}
+
+test "a break leaves the kick, and linked copies change only when asked" {
+    let (r, id) = fill_rig()
+    let copy = r.m.song.duplicate_linked([id])[0]
+    r.m.picked = [id]
+    r.run("Add a fill")
+    r.pick("Leave something out")
+    r.pick("A bar")
+    r.pick("Bar before")
+    r.pick("Only this clip")
+    let xs = drum_notes(r, id)
+    // Bar 3 of the clip has its two kicks left, and the next one begins with a crash.
+    assert [n.start for n in xs if n.start >= 8.0 && n.start < 12.0] == [8.0, 10.0] && xs.view_of().any({ n => n.start == 12.0 && n.pitch == 49 })
+    assert drum_notes(r, copy) == plain_beat() && !r.m.has_link([copy])
+    r.key(CTRL, 122.0)
+    r.m.picked = [id]
+    r.run("Add a fill")
+    r.pick("Change all copies")
+    assert drum_notes(r, id) == drum_notes(r, copy) && drum_notes(r, id) != plain_beat()
+}
+
+test "only drums get fills" {
+    let (r, id) = fill_rig()
+    r.m.song.set_instrument(r.m.song.project().tracks[0].id, catalog.SYNTH)
+    r.m.picked = [id]
+    r.run("Add a fill")
+    assert r.m.menu is .None && r.m.notice.starts_with("Fills are for drums")
+}
+
+test "a fader of a controller ends a fill that is being tried, and only the fader changes" {
+    let (r, id) = fill_rig()
+    let copy = r.m.song.duplicate_linked([id])[0]
+    let track = r.m.song.project().tracks[0].id
+    let before = r.m.song.save()
+    r.m.picked = [id]
+    r.run("Add a fill")
+    r.pick("Listen to Around the kit")
+    assert drum_notes(r, id) != plain_beat()
+    assert r.m.control_gesture(0, 1, track, 0.0) && r.m.control_gesture(1, 1, track, 0.3) && r.m.control_gesture(2, 1, track, 0.0)
+    assert drum_notes(r, id) == plain_beat() && drum_notes(r, copy) == plain_beat() && r.m.song.save() != before
+    assert r.m.song.undo() && r.m.song.save() == before
+    // Play on the controller stops it, as the space bar does.
+    r.redraw()
+    r.pick("Listen to Around the kit")
+    assert r.m.control_gesture(3, 4, 0, 1.0) && !r.m.clock.playing && r.m.song.save() == before
+}
+
+test "a clip too short for a fill keeps its notes, but can have a break" {
+    let (r, _) = fill_rig()
+    let track = r.m.song.project().tracks[0].id
+    let hits = [notes.Note { start: 0.0, length: 0.05, pitch: 38, velocity: 0.7 }]
+    let id = r.m.song.add_note_clip(track, "Short", 40.0, 0.0625, hits.to_vec()) ?? 0
+    let before = r.m.song.save()
+    r.m.picked = [id]
+    r.run("Add a fill")
+    r.m.on_fill(.Listen { idea: 0 })
+    assert !r.m.clock.playing && r.m.notice.starts_with("There is too little room")
+    r.m.on_fill(.Add { copies: true })
+    assert r.m.song.save() == before && r.m.menu is .DrumFill
+    r.redraw()
+    r.pick("Leave something out")
+    r.pick("Add break")
+    assert drum_notes(r, id).is_empty()
+}

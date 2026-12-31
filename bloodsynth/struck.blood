@@ -78,8 +78,11 @@ fn Contact.next(mut c: Contact) -> f64 {
 fn Contact.over(c: Contact) -> bool { c.level < 1.0e-6 }
 
 /// The gentle saturation after all tones of a note, `struck_pickup` in the original, one frame late.
+/// Its softening of the top depends on the time between frames, so at a fine rate it takes every second one, in turns.
 @derive(Copy)
-struct Pickup { previous: f32 = 0.0, now: f32 = 0.0 }
+struct Pickup { previous: f32 = 0.0, now: f32 = 0.0, fine: bool = false, previous_other: f32 = 0.0, now_other: f32 = 0.0 }
+
+fn Pickup.new(rate: f64) -> Pickup { Pickup { fine: fine(rate) } }
 
 @inline
 fn Pickup.next(mut p: Pickup, x: f32, drive: f32) -> f32 {
@@ -89,5 +92,12 @@ fn Pickup.next(mut p: Pickup, x: f32, drive: f32) -> f32 {
     let y = 0.5 * audio.tanh7(p.now * drive) + 0.25 * (a + b)
     p.previous = p.now
     p.now = x
+    if p.fine {
+        let mine = (p.previous, p.now)
+        p.previous = p.previous_other
+        p.now = p.now_other
+        p.previous_other = mine.0
+        p.now_other = mine.1
+    }
     y
 }

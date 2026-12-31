@@ -1,0 +1,395 @@
+/// "Versions…" in the export dialog: the complete song, the instrumental, the voices, all but the lead voice, one part, and a
+/// video with the words to sing along. Each is the song with other tracks muted, so all go through the same Main. The host makes
+/// them one after the other, and meanwhile the song has those mutes in an open gesture, which leaves no trace.
+/// See `web/song-versions.js`.
+namespace app;
+
+priv const VERSION_ROW_H: f64 = 24.0
+// What is above and below the list of tracks.
+priv const VERSIONS_TOP: f64 = 252.0
+priv const VERSIONS_FOOT: f64 = 104.0
+// How long the last words stay, in seconds.
+priv const LAST_WORDS_S: f64 = 5.0
+
+@derive(Copy, Eq)
+pub enum VersionKind { Complete, Instrumental, Voices, NoLead, Part, SingAlong }
+
+/// What a track is for the versions.
+@derive(Copy, Eq)
+pub enum VoiceRole { Music, Lead, Backing }
+
+@derive(Copy, Eq)
+pub enum VersionsMsg {
+    Open
+    /// Back to the choices of the export.
+    Close
+    /// Ticks a version, or takes the tick away.
+    Tick { kind: VersionKind }
+    Role { track: u32, role: VoiceRole }
+    /// Another part of the song.
+    NextPart
+    Start
+}
+
+priv const VERSION_KINDS: [VersionKind; 6] = [.Complete, .Instrumental, .Voices, .NoLead, .Part, .SingAlong]
+
+// Words in the names of tracks for voices behind the lead.
+priv const BACKING_WORDS: [str; 24] = ["back", "backs", "backing", "backings", "background", "bv", "bvs", "bgv", "bgvs", "bvox", "choir", "harmony", "harmonies", "harm", "double", "doubles", "dub", "dubs", "adlib", "adlibs", "ooh", "oohs", "aahs", "gang"]
+
+/// The panel. Its choices stay until the page is closed.
+pub struct SongVersions {
+    pub open: bool = false
+    on: [bool; 6] = [true, true, true, false, false, false]
+    // Tracks in order, as they were guessed or chosen.
+    roles: Vec<(u32, VoiceRole)> = []
+    part: u64 = 0
+    top: u64 = 0
+    /// The host makes the files, and the song may have the mutes of one of them.
+    pub running: bool = false
+    // Counts what the host was asked for.
+    turn: u32 = 0
+}
+
+/// Whether the song holds the mutes of a version.
+pub fn Model.making_versions(m: Model) -> bool { m.release.running && m.song.in_trial() }
+
+/// Comes before every message, as `end_mix`. Playing goes on, and anything that could change the song finds it as it was.
+pub fn Model.end_versions(mut m: Model, msg: Msg) -> bool {
+    if !m.release.running || msg is .ExportAct { .. } | .Hover { .. } | .PlayStop | .Continue | .Stop { return false }
+    // Escape leaves a running export alone.
+    if msg is .Escape { return true }
+    m.stop_versions()
+    m.ask(CANCEL_EXPORT, 0.0)
+    false
+}
+
+/// Gives the song its own mutes back.
+pub fn Model.stop_versions(mut m: Model) {
+    if !m.release.running { return }
+    m.release.running = false
+    if m.song.in_trial() { m.song.cancel() }
+    m.prune()
+    m.stale = true
+}
+
+/// Something else, such as an import, may have closed the gesture.
+pub fn Model.check_versions(mut m: Model) {
+    if m.release.running && !m.song.in_trial() { m.stop_versions(); m.ask(CANCEL_EXPORT, 0.0) }
+}
+
+/// Handles a message of the panel. A running export takes none.
+pub fn Model.on_versions(mut m: Model, msg: VersionsMsg) {
+    match msg {
+        .Open => {
+            m.open_export()
+            if !(m.menu is .Export) { return }
+            m.export_ui.ableton = false
+            m.guess_voices()
+            m.release.open = true
+            m.release.top = 0
+        }
+        .Close => { m.menu = .Export; m.release.open = false }
+        .Tick { kind } => {
+            m.menu = .Export
+            let at = VERSION_KINDS.find_index({ k => k == kind }) ?? 0
+            if m.has_version(kind) { m.release.on[at] = !m.release.on[at] }
+        }
+        .Role { track, role } => {
+            m.menu = .Export
+            for x in mut m.release.roles { if x.0 == track { x.1 = role } }
+        }
+        .NextPart => {
+            m.menu = .Export
+            m.release.part = (m.release.part + 1) % std.num.max(1, m.export_parts().len())
+        }
+        .Start => {
+            m.menu = .Export
+            m.start_versions()
+        }
+    }
+    m.stale = true
+}
+
+// Tracks that came since the last time are guessed, and the others stay as they were chosen.
+priv fn Model.guess_voices(mut m: Model) {
+    let out: Vec<(u32, VoiceRole)> = []
+    for t in m.song.project().tracks {
+        if t.kind != session.TRACK { continue }
+        let known = m.release.roles.find_index({ x => x.0 == t.id })
+        out.push((t.id, if known is .Some(i) { m.release.roles[i].1 } else { m.guess_role(t) }))
+    }
+    m.release.roles = move out
+}
+
+priv fn Model.guess_role(m: Model, t: session.Track) -> VoiceRole {
+    let name = std.text.lower(t.name)
+    for mark in ["-", "_", ".", "(", ")", "/"] { name = name.replace(mark, " ") }
+    let behind = name.split(" ").any({ w => BACKING_WORDS.any({ x => x == w }) })
+    if m.kind_of_track(t) is .Some(x) && x.0 == .Voice { return if behind { .Backing } else { .Lead } }
+    if name.split(" ").any({ w => w == "bv" || w == "bvs" || w == "bgv" || w == "bgvs" || w == "bvox" }) { .Backing } else { .Music }
+}
+
+priv fn SongVersions.any(x: SongVersions, role: VoiceRole) -> bool { x.roles.view_of().any({ r => r.1 == role }) }
+
+/// Whether the song has what a version needs.
+pub fn Model.has_version(m: Model, kind: VersionKind) -> bool {
+    let (lead, backing) = (m.release.any(.Lead), m.release.any(.Backing))
+    match kind {
+        .Complete => true
+        .Instrumental | .Voices => (lead || backing) && m.release.any(.Music)
+        .NoLead => lead && backing
+        .Part => !m.export_parts().is_empty()
+        .SingAlong => m.song.lyrics().any({ x => x.beat.is_some() && !x.text.trim().is_empty() })
+    }
+}
+
+/// The versions that are ticked and possible, in order.
+pub fn Model.chosen_versions(m: Model) -> Vec<VersionKind> {
+    [VERSION_KINDS[i] for i in 0..VERSION_KINDS.len() if m.release.on[i] && m.has_version(VERSION_KINDS[i])]
+}
+
+priv fn Model.version_part(m: Model) -> Option<(str, f64, f64)> {
+    let parts = m.export_parts()
+    if parts.is_empty() { .None } else { .Some(parts[std.num.min(m.release.part, parts.len() - 1)].clone()) }
+}
+
+/// What stands in brackets behind the title.
+pub fn Model.version_name(m: Model, kind: VersionKind) -> str {
+    match kind {
+        .Complete => "Complete"
+        .Instrumental => "Instrumental"
+        .Voices => "Voices only"
+        .NoLead => "Without lead voice"
+        .Part => if m.version_part() is .Some(p) { p.0.clone() } else { "Part" }
+        .SingAlong => "Sing-along"
+    }
+}
+
+/// The title of all versions.
+pub fn Model.versions_title(m: Model) -> str {
+    let title = m.export_ui.title.value.trim()
+    if title.is_empty() { m.song.project().name.clone() } else { title.clone() }
+}
+
+priv fn SongVersions.mutes(x: SongVersions, kind: VersionKind, role: VoiceRole) -> bool {
+    match kind {
+        .Complete | .Part => false
+        .Instrumental | .SingAlong => role != .Music
+        .Voices => role == .Music
+        .NoLead => role == .Lead
+    }
+}
+
+priv fn Model.start_versions(mut m: Model) {
+    clear_export_result(mut m.export_ui)
+    if m.taking() || m.cell_taking() { m.notice = stop_first("export the song"); return }
+    if m.chosen_versions().is_empty() { m.export_ui.note = "Tick at least one version."; return }
+    m.song.begin_trial()
+    m.release.running = true
+    m.release.turn = std.u32.wrapping_add(m.release.turn, 1)
+    m.export_ui.run = .Running
+    m.export_ui.progress = 0.0
+    m.export_ui.note = "Starting…"
+    m.ask(EXPORT_WAV, 3.0)
+}
+
+// Has the song play the version at a place, counted from 1.
+fn Model.show_version(mut m: Model, place: u64) -> bool {
+    let kinds = m.chosen_versions()
+    if !m.making_versions() || place == 0 || place > kinds.len() { return false }
+    let _ = m.song.restart()
+    for (id, role) in m.release.roles.clone() {
+        if m.release.mutes(kinds[place - 1], role) { let _ = m.song.set_track_mute(id, true) }
+    }
+    m.stale = true
+    true
+}
+
+@derive(std.Json)
+priv struct VersionWords { text: str, start_s: f64, end_s: f64 }
+
+// A version. Its length is 0 for the whole song. `film` is the format of the sound of a video, or empty.
+@derive(std.Json)
+priv struct VersionJob { name: str, start_s: f64, end_s: f64, film: str }
+
+@derive(std.Json)
+priv struct VersionsJob { turn: u32, title: str, versions: Vec<VersionJob>, words: Vec<VersionWords> }
+
+// The words with a time. Each stays until the next begins, and an empty line ends the one before.
+priv fn Model.timed_words(m: Model) -> Vec<VersionWords> {
+    let out: Vec<VersionWords> = []
+    let bpm = m.bpm()
+    let ended = true
+    for x in m.song.lyrics() {
+        let .Some(beat) = x.beat else { continue }
+        let at = session.beats_to_seconds(beat, bpm)
+        if !ended { let last = out.len() - 1; out[last].end_s = at }
+        ended = x.text.trim().is_empty()
+        if !ended { out.push(VersionWords { text: x.text.trim(), start_s: at, end_s: at + LAST_WORDS_S }) }
+    }
+    out
+}
+
+/// What the host has to do, empty for nothing.
+fn Model.versions_job(m: Model) -> str {
+    if !m.making_versions() { return "" }
+    let kinds = m.chosen_versions()
+    let versions: Vec<VersionJob> = []
+    for kind in kinds {
+        let (start_s, end_s) = if kind is .Part && m.version_part() is .Some(p) { (session.beats_to_seconds(p.1, m.bpm()), session.beats_to_seconds(p.2, m.bpm())) } else { (0.0f64, 0.0f64) }
+        let film = if kind != .SingAlong { "" } else if (m.export_ui.formats_mask & FORMAT_AAC) != 0 { "aac" } else { "wav" }
+        versions.push(VersionJob { name: m.version_name(kind), start_s, end_s, film })
+    }
+    std.json.encode(VersionsJob { turn: m.release.turn, title: m.versions_title(), versions, words: if kinds.contains(.SingAlong) { m.timed_words() } else { [] } })
+}
+
+/// Writes which versions the host has to make as JSON if `out` is long enough; returns the bytes it needs, 0 for none.
+@export("app_versions_job")
+pub fn app_versions_job(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let len = out.len()
+    copy_text(s.model.versions_job(), mut out[0..len])
+}
+
+/// Mutes the tracks that the version at a place leaves out, counted from 1. False once the export was stopped.
+@export("app_versions_show")
+pub fn app_versions_show(handle: u64, place: u32) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.show_version(place.to_u64())
+}
+
+/// Gives the song its own mutes back. False if it has them already.
+@export("app_versions_done")
+pub fn app_versions_done(handle: u64) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let was = s.model.release.running
+    s.model.stop_versions()
+    was
+}
+
+// The versions keep the solo of the song. Says so, or nothing.
+fn Model.solo_in_versions(m: Model) -> str {
+    let p = m.song.project()
+    let names = [t.name.clone() for t in p.tracks if t.solo]
+    for l in p.links { if l.solo { names.push(l.name.clone()) } }
+    if names.is_empty() { "" } else { short_names("Every version has only what is on solo: ", names) }
+}
+
+// Drawing
+
+priv fn versions_fit(m: Model) -> u64 { std.f64.clamp(std.f64.floor((m.h - 50.0 - VERSIONS_TOP - VERSIONS_FOOT) / VERSION_ROW_H), 3.0, 14.0).to_u64() }
+
+/// Scrolls the list of tracks.
+pub fn Model.scroll_versions(mut m: Model, rows: i64) {
+    m.release.top = std.num.min(scrolled(m.release.top, rows), std.u64.saturating_sub(m.release.roles.len(), versions_fit(m)))
+    m.stale = true
+}
+
+priv fn ask_version(msg: VersionsMsg) -> Msg { Msg.ExportAct { act: .Versions { msg } } }
+
+/// Draws the panel in place of the export dialog.
+pub fn draw_versions_export(mut v: ui.View<Msg>, m: Model) {
+    let x = m.release
+    let e = m.export_ui
+    let running = e.is_running()
+    let shown = std.num.min(x.roles.len(), versions_fit(m))
+    let top = std.num.min(x.top, x.roles.len() - shown)
+    let h = VERSIONS_TOP + VERSIONS_FOOT + VERSION_ROW_H * shown.to_f64()
+    let inner = EXPORT_W - 32.0
+    panel(mut v, m, (m.w - EXPORT_W) / 2.0, std.f64.max(20.0, (m.h - h) / 2.0), EXPORT_W, h) { mut v =>
+        v.col("versions", ui.Box { h: .Fill, gap: 6.0, pad: ui.Insets { left: 16.0, top: 14.0, right: 16.0, bottom: 14.0 } }) { mut v =>
+            whole_line(mut v, "title", "Versions of the song", 13.0, ui.FACE_SEMIBOLD, TEXT)
+            let solo = m.solo_in_versions()
+            if solo.is_empty() { whole_line(mut v, "about", "All go through the same Main, are equally long and as loud as in the song.", 11.0, 0, DIM_TEXT) }
+            else { whole_line(mut v, "solo", solo, 11.0, ui.FACE_SEMIBOLD, RED) }
+            v.col("kinds", ui.Box { h: px(VERSION_ROW_H * VERSION_KINDS.len().to_f64()) }) { mut v => for i in 0..VERSION_KINDS.len() { release_row(mut v, m, i, inner, running) } }
+            whole_line(mut v, "which", if x.any(.Lead) || x.any(.Backing) { "Which tracks are voices? Correct what was guessed wrong." } else { "No track looks like a voice. Choose those that are." }, 11.0, ui.FACE_SEMIBOLD, TEXT)
+            v.col("tracks", ui.Box { h: px(VERSION_ROW_H * shown.to_f64()) }) { mut v => for i in top..top + shown { voice_row(mut v, m, x.roles[i].0, x.roles[i].1, inner, running) } }
+            whole_line(mut v, "more", if x.roles.len() > shown { "Tracks ${top + 1} to ${top + shown} of ${x.roles.len()}. Scroll for the others." } else { "" }, 11.0, 0, DIM_TEXT)
+            v.col("summary", ui.Box { h: px(32.0), gap: 6.0 }) { mut v => versions_summary(mut v, m, inner) }
+            v.space()
+            v.row("buttons", ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>
+                v.space()
+                if running { button(mut v, "stop", "Stop", .Record, 88.0, 26.0, false, Msg.ExportAct { act: .Stop }) } else {
+                    button(mut v, "back", "Format and details…", .Plain, 136.0, 26.0, false, ask_version(.Close))
+                    button(mut v, "close", "Close", .Plain, 80.0, 26.0, false, Msg.ExportAct { act: .Close })
+                    let any = !m.chosen_versions().is_empty()
+                    button(mut v, "go", "Export versions", if any { .On } else { .Off }, 116.0, 26.0, false, ask_version(.Start))
+                    if !any { v.describe(ui.DISABLED, "") }
+                }
+            }
+        }
+    }
+}
+
+priv fn release_row(mut v: ui.View<Msg>, m: Model, i: u64, w: f64, running: bool) {
+    let kind = VERSION_KINDS[i]
+    let there = m.has_version(kind)
+    let on = there && m.release.on[i]
+    let label = match kind {
+        .Complete => "Complete"
+        .Instrumental => "Instrumental"
+        .Voices => "Voices only"
+        .NoLead => "Without the lead voice"
+        .Part => "One part of the song"
+        .SingAlong => "Sing-along video"
+    }
+    let note = if there { "${m.versions_title()} (${m.version_name(kind)})" } else {
+        match kind { .NoLead => "Needs a lead and a backing voice", .Part => "Needs a named part (Shift+M)", .SingAlong => "Needs lyrics with times", _ => "Needs a voice and music" }
+    }
+    v.row_at("kind", i, ui.Box { h: px(VERSION_ROW_H), align: .Center, gap: 6.0 }) { mut v =>
+        let choosing = kind == .Part && there && m.export_parts().len() > 1
+        let wide = w - if choosing { 96.0 } else { 0.0 }
+        v.stack("tick", ui.Box { w: px(wide), h: px(VERSION_ROW_H) }) { mut v =>
+            block(mut v, 0.0, 6.0, 12.0, 12.0, rgb(if on { ON } else { DIM_TEXT }))
+            if !on { block(mut v, 1.0, 7.0, 10.0, 10.0, rgb(if there { WHITE } else { PANEL })) }
+            write(mut v, label, 20.0, 5.0, 150.0, 14.0, if there { TEXT } else { DIM_TEXT }, ui.Font.sized(11.0, 0))
+            write(mut v, note, 176.0, 5.0, wide - 176.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
+            if on { placed(mut v, "mark", 0.0, 6.0) { mut v => icon_at(mut v, .Tick, 12.0, 12.0, WHITE) } }
+            let clear = invisible(mut v)
+            v.button_box("press", label, .Fill, .Fill, clear, ask_version(.Tick { kind }))
+            v.describe(ui.SELECTABLE | if on { ui.SELECTED } else { 0 } | if there && !running { 0 } else { ui.DISABLED }, note)
+        }
+        if choosing { button(mut v, "next", "Another part", if running { .Off } else { .Plain }, 90.0, 21.0, false, ask_version(.NextPart)) }
+    }
+}
+
+priv fn voice_row(mut v: ui.View<Msg>, m: Model, id: u32, role: VoiceRole, w: f64, running: bool) {
+    let name = if m.song.track(id) is .Some(t) { t.name.clone() } else { "" }
+    v.row_ix(id.to_u64(), ui.Box { h: px(VERSION_ROW_H), align: .Center, gap: 6.0 }) { mut v =>
+        v.stack("name", ui.Box { w: px(w - 232.0), h: px(16.0) }) { mut v => write(mut v, name, 0.0, 1.0, w - 232.0, 14.0, TEXT, ui.Font.sized(11.0, 0)) }
+        group(mut v, "roles") { mut v =>
+            for (key, label, to, wide) in [("music", "Music", VoiceRole.Music, 60.0f64), ("lead", "Lead voice", .Lead, 80.0), ("backing", "Backing", .Backing, 72.0)] {
+                value_button_with(mut v, key, "$label: $name", label, if role == to { .On } else if running { .Off } else { .Plain }, wide, 21.0, ui.Font.aligned(11.0, 0, .Center), ask_version(.Role { track: id, role: to })) { mut v =>
+                    v.describe(ui.SELECTABLE | if role == to { ui.SELECTED } else { 0 } | if running { ui.DISABLED } else { 0 }, "")
+                }
+            }
+        }
+    }
+}
+
+priv fn versions_summary(mut v: ui.View<Msg>, m: Model, w: f64) {
+    let e = m.export_ui
+    match e.run {
+        .Running => {
+            whole_line(mut v, "state", "${if e.note.is_empty() { "Exporting…" } else { e.note }} ${std.f64.round(e.progress * 100.0).to_u32()}%", 11.0, ui.FACE_SEMIBOLD, TEXT)
+            v.stack("progress", ui.Box { h: px(8.0) }) { mut v =>
+                block(mut v, 0.0, 0.0, w, 8.0, rgb(TROUGH))
+                block(mut v, 0.0, 0.0, w * e.progress, 8.0, rgb(ON))
+            }
+        }
+        .Done => {
+            whole_line(mut v, "state", "Exported ${format_bytes(e.bytes)}", 11.0, ui.FACE_SEMIBOLD, TEXT)
+            whole_line(mut v, "note", e.note, 11.0, 0, DIM_TEXT)
+        }
+        .Failed => whole_line(mut v, "state", if e.note.is_empty() { "Export failed." } else { e.note }, 11.0, ui.FACE_SEMIBOLD, RED)
+        .Idle => {
+            let n = m.chosen_versions().len()
+            whole_line(mut v, "state", if e.note.is_empty() { "$n ${if n == 1 { "version" } else { "versions" }} as ${format_label(m.export_effective_format())}. The mutes of the song stay as they are." } else { e.note }, 11.0, ui.FACE_SEMIBOLD, TEXT)
+            whole_line(mut v, "hint", "If the song plays meanwhile, you hear the versions in turn.", 11.0, 0, DIM_TEXT)
+        }
+    }
+}

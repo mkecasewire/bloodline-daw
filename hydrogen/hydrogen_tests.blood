@@ -1,0 +1,84 @@
+/// Files made up for these tests, in the forms that several versions of Hydrogen write.
+namespace hydrogen
+
+priv const TWO: str = "<instrumentList><instrument><id>0</id><name>Kick</name><drumkit>Mine</drumkit><volume>0.5</volume><gain>1.0</gain><pan_L>1</pan_L><pan_R>0.5</pan_R><muteGroup>-1</muteGroup><layer><filename>kick.wav</filename><min>0</min><max>1</max><gain>1</gain><pitch>0</pitch></layer></instrument><instrument><id>7</id><name>Hat &amp; co</name><isMuted>true</isMuted><pan>-0.5</pan><muteGroup>4</muteGroup><Attack>0</Attack><Decay>22050</Decay><Sustain>0</Sustain><instrumentComponent><layer><filename>loud.wav</filename><min>0.5</min><max>1</max><gain>0.8</gain><pitch>-2</pitch></layer><layer><filename>soft.wav</filename><min>0</min><max>0.5</max></layer></instrumentComponent></instrument></instrumentList>"
+
+priv fn pattern(name: str, size: u32, notes: str) -> str { "<pattern><name>$name</name><size>$size</size><noteList>$notes</noteList></pattern>" }
+
+priv fn note(at: u32, instrument: u32, more: str) -> str { "<note><position>$at</position><velocity>0.5</velocity><instrument>$instrument</instrument>$more</note>" }
+
+priv fn song(head: str, patterns: str, order: str) -> Song fails { Refused } {
+    read(std.bytes.of_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<song><bpm>98,5</bpm><volume>0.5</volume><name>Tune</name>$head$TWO<patternList>$patterns</patternList>$order</song>"))?
+}
+
+priv fn why(text: str) -> str { let _ = read(std.bytes.of_str(text)) catch { Refused { reason } => return reason }; "" }
+
+test "two patterns in the order A A B" {
+    let patterns = "${pattern("A", 192, "${note(0, 0, "")}${note(12, 7, "<key>D1</key><length>24</length><probability>0.5</probability>")}")}${pattern("B", 96, note(48, 0, "<key>Bf-1</key>"))}"
+    let order = "<patternSequence><group><patternID>A</patternID></group><group><patternID>A</patternID></group><group><patternID>B</patternID></group></patternSequence>"
+    let s = song("<swing_factor>0.5</swing_factor><humanize_time>0.25</humanize_time><license>CC0</license>", patterns, order)?
+    assert !s.is_kit && s.name == "Tune" && s.bpm == 98.5 && s.gain == 0.5 && s.late == 0.25 && s.licence == "CC0"
+    assert s.order == [0, 0, 1] && [(x.name.clone(), x.length) for x in s.sections] == [("A", 4.0), ("B", 2.0)]
+    let xs = s.sections[0].notes
+    // Swing by half puts the second sixteenth three ticks later.
+    assert [(n.instrument, n.start, n.length, n.pitch) for n in xs] == [(0, 0.0, 0.0, 0), (1, 0.3125, 0.5, 14)] && [(n.velocity, n.chance) for n in xs] == [(0.5, 1.0), (0.5, 0.5)]
+    assert s.sections[1].notes[0].pitch == -2
+}
+
+test "the sound, place, layers and mute groups of instruments" {
+    let s = song("", pattern("A", 192, ""), "")?
+    let (kick, hat) = (s.instruments[0].clone(), s.instruments[1].clone())
+    assert kick.kit == "Mine" && kick.gain == 0.5 && kick.pan == -0.5 && kick.choke == 0 && kick.decay == 0.0 && !kick.mute
+    assert hat.name == "Hat & co" && hat.pan == -0.5 && hat.choke == 1 && hat.decay == 0.5 && hat.mute
+    assert [(l.file.clone(), l.low, l.high) for l in hat.layers] == [("soft.wav", 0.0, 0.5), ("loud.wav", 0.5, 1.0)]
+    assert [(l.gain, l.pitch) for l in hat.layers] == [(1.0, 0.0), (0.8, -2.0)]
+}
+
+test "patterns that play together become one section, and virtual ones bring theirs" {
+    let patterns = "${pattern("A", 192, note(0, 0, ""))}${pattern("B", 96, note(0, 7, ""))}${pattern("C", 48, "")}"
+    let more = "<virtualPatternList><pattern><name>C</name><virtual>B</virtual><virtual>A</virtual></pattern><pattern><name>A</name><virtual>C</virtual></pattern></virtualPatternList>"
+    let order = "<patternSequence><group><patternID>B</patternID></group><group/><group><patternID>C</patternID></group><group><patternID>A</patternID><patternID>gone</patternID></group></patternSequence><BPMTimeLine><newBPM><BAR>2</BAR><BPM>140</BPM></newBPM><newBPM><BAR>9</BAR><BPM>90</BPM></newBPM></BPMTimeLine>"
+    let s = song("", "$patterns", "$more$order")?
+    assert s.order == [0, 1, 2, 2] && s.sections[2].name == "A + B + C" && s.sections[2].notes.len() == 2 && s.sections[2].length == 4.0
+    assert s.sections[1].length == 4.0 && s.sections[1].notes.is_empty() && s.tempos == [(6.0, 140.0)]
+}
+
+test "what a song loses is listed" {
+    let notes = "${note(0, 0, "<note_off>true</note_off>")}${note(0, 3, "")}"
+    let s = song("<ladspa><fx><name>Plate</name></fx><fx><name>no plugin</name></fx></ladspa>", "${pattern("A", 192, notes)}${pattern("B", 192, "")}", "")?
+    assert s.order == [0, 1] && s.left_out.contains("The effect Plate.") && s.left_out.contains("Notes that stop an instrument: 1.")
+    assert s.left_out.any({ x => x.contains("each of them plays once") }) && s.left_out.any({ x => x.contains("does not have: 1") })
+}
+
+test "a kit has a name, a licence and instruments" {
+    let s = read(std.bytes.of_str("<drumkit_info xmlns=\"http://www.hydrogen-music.org/drumkit\"><name>Mine</name><license>CC BY 4.0</license>$TWO</drumkit_info>"))?
+    assert s.is_kit && s.name == "Mine" && s.licence == "CC BY 4.0" && s.instruments.len() == 2 && s.order.is_empty()
+}
+
+test "what is damaged, foreign or too large is refused with a sentence" {
+    assert why("<score/>").contains("not a song") && why("") != "" && why("<song></song>").contains("no instruments")
+    assert why("<!DOCTYPE x [<!ENTITY a \"b\">]><song/>").contains("Hydrogen")
+    let many = "<song>$TWO<patternList>${pattern("A", 192, "")}</patternList><patternSequence>"
+    for _ in 0..10001 { many.push("<group><patternID>A</patternID></group>") }
+    assert why("$many</patternSequence></song>").contains("longer than")
+}
+
+test "version 0.9.3 keeps the notes of each instrument in a list of its own" {
+    let lists = "<sequenceList><sequence><noteList>${note(0, 0, "")}${note(96, 0, "")}</noteList></sequence><sequence><noteList>${note(24, 7, "")}</noteList></sequence></sequenceList>"
+    let s = song("", "<pattern><name>A</name><size>192</size>$lists</pattern>", "<patternSequence><group><patternID>A</patternID></group></patternSequence>")?
+    assert [(n.instrument, n.start) for n in s.sections[0].notes] == [(0, 0.0), (0, 2.0), (1, 0.5)]
+}
+
+priv fn layer(low: f64, high: f64) -> Layer { Layer { file: "x", low, high, gain: 1.0, pitch: 0.0 } }
+
+test "a pad gets the layers of an instrument with borders of their own" {
+    let x = Instrument { name: "Snare", kit: "", layers: [layer(0.0, 0.2), layer(0.2, 0.75), layer(0.75, 1.0)] }
+    assert x.pad_layers([true, true, true]) == [(0, 1), (1, 25), (2, 95)]
+    // A recording that is missing leaves its strengths to the one below.
+    assert x.pad_layers([true, false, true]) == [(0, 1), (2, 95)] && x.pad_layers([false, true, true]) == [(1, 1), (2, 95)]
+    x.layers = [layer(0.5, 0.6), layer(0.0, 1.0)]
+    assert x.pad_layers([true, true]) == [(1, 1)]
+    x.layers = [layer(i.to_f64() / 20.0, (i + 1).to_f64() / 20.0) for i in 0..20u32]
+    let many = x.pad_layers(Vec.filled(20, true))
+    assert many.len() == 8 && many[0] == (0, 1) && many[7] == (19, 121)
+}

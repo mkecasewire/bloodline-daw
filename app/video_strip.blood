@@ -17,7 +17,7 @@ pub struct VideoStrip {
 
 /// Actions on the strip and in command search.
 @derive(Copy)
-pub enum Picture { Earlier, Later, Mark, Fit, Rate }
+pub enum Picture { Earlier, Later, EarlierCut, LaterCut, Mark, Fit, Rate }
 
 /// Space for the strip only in the full arrangement.
 pub fn Model.strip_h(m: Model) -> f64 {
@@ -28,6 +28,7 @@ fn Model.picture_time(m: Model) -> f64 {
     if m.clock.playing || m.strip.paused_from == .Some(m.marker) { m.position() } else { session.beats_to_seconds(m.marker, m.bpm()) }
 }
 
+/// The first 8 numbers alone, without a rectangle, while the strip is hidden: the video still follows the marker.
 /// Surface rectangle, rate, marker in song seconds, x of the file start, then file seconds at each tile boundary.
 @export("app_video_strip")
 pub fn app_video_strip(handle: u64, mut out: [f64]) -> u32 {
@@ -36,7 +37,14 @@ pub fn app_video_strip(handle: u64, mut out: [f64]) -> u32 {
     let m: view Model = s.model
     let .Some(film) = m.song.project().video else { return 0 }
     let w = m.timeline_w()
-    if m.strip_h() == 0.0 || !(w > 0.0 && w <= 65536.0 && m.zoom > 0.0) { return 0 }
+    if m.strip_h() == 0.0 || !(w > 0.0 && w <= 65536.0 && m.zoom > 0.0) {
+        if out.len() >= 8 {
+            for i in 0..8 { out[i] = 0.0 }
+            out[4] = m.strip.fps
+            out[5] = m.picture_time()
+        }
+        return 8
+    }
     let n = std.f64.ceil(w / VIDEO_PICTURE_W).to_u64()
     if out.len() >= 8 + n {
         out[0] = m.timeline_x()
@@ -90,6 +98,13 @@ priv fn Model.cuts_between(m: Model, from: f64, to: f64) -> Vec<f64> {
         result.push(m.bpm().after(film.start, cuts[i]))
     }
     result
+}
+
+/// The beat where the video ends, 0 until the page has read it. Its last cut stands there.
+pub fn Model.video_end(m: Model) -> f64 {
+    let .Some(film) = m.song.project().video else { return 0.0 }
+    let cuts = m.cuts_between(film.start, session.MAX_BEATS)
+    if cuts.is_empty() { 0.0 } else { cuts[cuts.len() - 1] }
 }
 
 /// A cut within the same reach as a clip edge. Alt and the snap switch are handled by the caller.
@@ -168,9 +183,21 @@ pub fn Model.on_picture(mut m: Model, action: Picture) {
             let sec = start + std.f64.max(0.0, frame + step) / fps
             m.jump_to(session.seconds_to_beats(sec, m.bpm()))
         }
+        .EarlierCut | .LaterCut => {
+            let now = m.picture_time() - start
+            let near = 0.5 / fps
+            let found: Option<f64> = .None
+            for cut in m.strip.cuts {
+                if action is .LaterCut { if cut > now + near { found = .Some(cut); break } }
+                else if cut < now - near { found = .Some(cut) }
+            }
+            let of_film = m.strip.size == film.size && m.strip.file == film.name
+            if of_film && found is .Some(cut) { m.jump_to(session.seconds_to_beats(start + cut, m.bpm())) }
+            else { m.notice = "No other cut is known in this direction. Cuts are looked for only in the part that you see." }
+        }
         .Mark => {
             m.marker = std.f64.clamp(session.seconds_to_beats(m.picture_time(), m.bpm()), 0.0, session.MAX_BEATS)
-            m.on_part(.Add)
+            m.name_part_at(m.marker)
         }
         .Fit => m.fit_pictures(film.start)
     }
@@ -179,27 +206,64 @@ pub fn Model.on_picture(mut m: Model, action: Picture) {
 // Keep the video's start fixed. Fit the lead-in and the selection separately, keeping existing tempo maps safe.
 priv fn Model.fit_pictures(mut m: Model, start: f64) {
     let .Some(r) = m.range.clone() else { m.notice = "Select the time between two pictures first."; return }
-    if m.bpm().points().len() != 1 || r.from < start || r.to <= r.from {
-        m.notice = "Choose two moments in the video in a song with one steady tempo."
+    let old = m.bpm().points()
+    if old.len() > 1 {
+        // From where the last fit ended, the next moment can be fitted too: what comes before stays as it is.
+        let from = std.f64.round(r.from)
+        if (r.from - from).abs() > 0.001 || from < old[old.len() - 1].beat || old[old.len() - 1].ramp || r.from < start || r.to <= r.from {
+            m.notice = "This song has more than one tempo. Select from the end of the last moment that was fitted to the next one."
+            return
+        }
+        m.fit_from([p for p in old if p.beat < from], from, r)
+        return
+    }
+    if r.from < start || r.to <= r.from {
+        m.notice = "Choose two moments in the video."
         return
     }
     let before = m.bpm().start()
     let first = if r.from == start { start } else { std.f64.max(std.f64.floor(start) + 1.0, std.f64.round(r.from)) }
     if first != std.f64.floor(first) { m.notice = "Start the video on a whole beat first."; return }
-    let beats = std.f64.max(1.0, std.f64.round(r.to - r.from))
-    let bpm = 60.0 * beats / m.bpm().between(r.from, r.to)
     let points: Vec<session.TempoPoint> = []
     if start > 0.0 { points.push(session.TempoPoint { beat: 0.0, bpm: before }) }
     if first > start {
         let lead = 60.0 * (first - start) / m.bpm().between(start, r.from)
         points.push(session.TempoPoint { beat: start, bpm: lead })
     }
+    m.fit_from(move points, first, r)
+}
+
+// Puts whole beats on the selected time from `first` on, after the tempos before it.
+priv fn Model.fit_from(mut m: Model, move points: Vec<session.TempoPoint>, first: f64, r: Range) {
+    let beats = std.f64.max(1.0, std.f64.round(r.to - r.from))
+    let bpm = 60.0 * beats / m.bpm().between(r.from, r.to)
     points.push(session.TempoPoint { beat: first, bpm })
     let signs = [x for x in m.bars().signatures()]
     if first + beats > session.MAX_BEATS || !m.song.set_time(move points, move signs) {
         m.notice = "The moments already fit or the song cannot follow that tempo."
         return
     }
-    m.range = .Some(Range { from: first, to: first + beats, tracks: r.tracks })
+    m.range = .Some(Range { from: first, to: first + beats, tracks: r.tracks.clone() })
     m.notice = "Fitted ${short_number(beats, 0)} beats at ${short_number(bpm, 3)} BPM."
+}
+
+/// Whether somebody may have fitted the tempo to a video: the song has one, and no longer the tempo of a new song.
+pub fn Model.fitted_to_video(m: Model) -> bool { m.song.project().video.is_some() && m.bpm() != session.Tempo.steady(session.DEFAULT_BPM) }
+
+/// Asks before the tempo of a file takes the place of one that was fitted to the video.
+pub fn draw_use_tempo(mut v: ui.View<Msg>, m: Model, bpm: f64) {
+    let h = 104.0
+    // Above the button that asks. The window of the video covers what lies in the middle.
+    panel(mut v, m, 10.0, m.h - m.status_h() - DETAIL_H - h - 4.0, 380.0, h) { mut v =>
+        v.col("ask", ui.Box { h: .Fill, gap: 6.0, pad: ui.Insets.all(14.0) }) { mut v =>
+            line(mut v, "text", "Change the tempo to ${tempo_text(bpm)}?", 12.0, ui.FACE_SEMIBOLD, TEXT)
+            line(mut v, "more", "Beats that were fitted to pictures of the video would leave them.", 11.0, 0, DIM_TEXT)
+            v.space()
+            v.row("buttons", ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>
+                v.space()
+                button(mut v, "no", "Keep the tempo", .Plain, 110.0, 26.0, false, Msg.Escape)
+                button(mut v, "yes", "Change it", .On, 90.0, 26.0, false, Msg.UseTempoNow { bpm })
+            }
+        }
+    }
 }

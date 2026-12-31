@@ -1,0 +1,104 @@
+/// Made-up scores in the form of MuseScore 3 and 4, and the same music as MusicXML.
+namespace scoreread
+
+priv fn muse_score(parts: str, staves: [str]) -> str {
+    let out = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><museScore version=\"4.20\"><Score><Division>480</Division><metaTag name=\"composer\">x</metaTag><metaTag name=\"workTitle\">A &amp; B</metaTag>$parts"
+    for i in 0..staves.len() { out.push("<Staff id=\"${i + 1}\">${staves[i]}</Staff>") }
+    out.push("</Score></museScore>")
+    out
+}
+priv fn muse_part(name: str, more: str) -> str { "<Part id=\"1\"><Staff id=\"1\"/><trackName>$name</trackName><Instrument id=\"x\"><longName>$name</longName>$more</Instrument></Part>" }
+
+// Notes such as "60 quarter", with an `r` for a rest.
+priv fn muse_notes(xs: str) -> str {
+    let out = ""
+    for x in xs.split(", ") {
+        let words = x.split(" ")
+        if words[0] == "r" { out.push("<Rest><durationType>${words[1]}</durationType></Rest>") }
+        else { out.push("<Chord><durationType>${words[1]}</durationType><Note><pitch>${words[0]}</pitch></Note></Chord>") }
+    }
+    out
+}
+priv fn muse_measure(before: str, voices: [str]) -> str {
+    let out = "<Measure>$before"
+    for v in voices { out.push("<voice>$v</voice>") }
+    out.push("</Measure>")
+    out
+}
+priv fn muse_line(kind: str, inside: str, bars: u64) -> str { "<Spanner type=\"$kind\"><$kind>$inside</$kind><next><location><measures>$bars</measures></location></next></Spanner>" }
+priv fn muse_end(kind: str) -> str { "<Spanner type=\"$kind\"><prev><location><measures>-1</measures></location></prev></Spanner>" }
+priv fn muse_music(staff: str) -> Music fails { Refused } { music(muse_score(muse_part("Flute", "<Channel><program value=\"73\"/></Channel>"), [staff.clone()]))? }
+
+test "a tuplet, a tie, a repeat with two endings and two voices, the same as through MusicXML" {
+    let tie = "<Chord><durationType>half</durationType><Note><Spanner type=\"Tie\"><Tie/><next><location><measures>1</measures></location></next></Spanner><pitch>67</pitch><tpc>15</tpc></Note></Chord>"
+    let tied = "<Chord><dots>1</dots><durationType>half</durationType><Note><Spanner type=\"Tie\"><prev><location><measures>-1</measures></location></prev></Spanner><pitch>67</pitch><tpc>15</tpc></Note></Chord>"
+    let three = "<Tuplet><normalNotes>2</normalNotes><actualNotes>3</actualNotes></Tuplet>${muse_notes("60 eighth, 62 eighth, 64 eighth")}<endTuplet/>"
+    let staff = "${muse_measure("<startRepeat/>", ["<TimeSig><sigN>4</sigN><sigD>4</sigD></TimeSig><Tempo><tempo>1.5</tempo></Tempo>$three${muse_notes("65 quarter")}$tie", muse_notes("48 whole")])}${muse_measure("<endRepeat>2</endRepeat>", ["${muse_line("Volta", "<endings>1</endings>", 1)}$tied${muse_notes("72 quarter")}"])}${muse_measure("", ["${muse_line("Volta", "<endings>2</endings>", 1)}${muse_notes("74 whole")}"])}"
+    let m = muse_music(staff)?
+    let third = "<time-modification/>"
+    let first = "<measure><attributes><divisions>6</divisions><time><beats>4</beats><beat-type>4</beat-type></time></attributes>$BEGIN<sound tempo=\"90\"/>${note("C4 2", third)}${note("D4 2", third)}${note("E4 2", third)}${note("F4 6", "")}${note("G4 12", "<tie type=\"start\"/>")}<backup><duration>24</duration></backup>${note("C3 24", "")}</measure>"
+    let second = "<measure>${ending("start", "1", "")}${note("G4 18", "<tie type=\"stop\"/>")}${note("C5 6", "")}${ending("stop", "1", BACK)}</measure><measure>${ending("start", "2", "")}${note("D5 24", "")}${ending("stop", "2", "")}</measure>"
+    let same = music(score(FLUTE, ["$first$second"]))?
+    assert shown(m, 0) == shown(same, 0) && shown(m, 0).contains("2+5:67") && m.song.tempos == same.song.tempos && m.bpm == 90.0
+    assert m.title == "A & B" && m.written == 3 && m.played == 4 && m.parts == [Part { name: "Flute", program: .Some(73), notes: 14 }] && m.left_out.is_empty()
+}
+
+test "MuseScore: chord names, words of a song, jumps, loudness and graces" {
+    let sung = "<Lyrics><syllabic>begin</syllabic><text><b>Hal</b></text></Lyrics>"
+    let first = "<Harmony><root>12</root><name>m7</name><base>16</base></Harmony><Dynamic><subtype>p</subtype></Dynamic>${muse_line("HairPin", "<subtype>0</subtype>", 1)}<Chord><durationType>half</durationType>$sung<Note><pitch>60</pitch></Note></Chord><Harmony><root>14</root><name>7(b9)</name></Harmony>${muse_notes("62 half")}"
+    let second = "${muse_end("HairPin")}<Dynamic><subtype>f</subtype></Dynamic><Chord><acciaccatura/><durationType>eighth</durationType><Note><pitch>63</pitch></Note></Chord><Fermata><subtype>fermataAbove</subtype></Fermata>${muse_notes("64 whole")}"
+    let jump = "<Jump><text>D.C. al Coda</text><jumpTo>start</jumpTo><playUntil>coda</playUntil><continueAt>codab</continueAt></Jump>"
+    let staff = "${muse_measure("<Marker><label>coda</label></Marker>", [first])}${muse_measure(jump, [second])}${muse_measure("<Marker><label>codab</label></Marker>", [muse_notes("65 whole")])}"
+    let m = muse_music(staff)?
+    assert [n.pitch for n in m.song.tracks[0].notes] == [60, 62, 63, 64, 60, 62, 65] && m.words == "Hal" && loudness(m)[0..4] == [42, 67, 92, 92]
+    assert named(m) == "0+2:A#m7/D 2+6:C7 8+2:A#m7/D 10+6:C7" && m.left_out == ["1 chord symbol's added notes"]
+    assert [(t.beat, t.bpm) for t in m.song.tempos] == [(0.0, 120.0), (4.0, 60.0), (8.0, 120.0)]
+}
+
+test "MuseScore: from the Fine on to the coda" {
+    let jump = "<Jump><jumpTo>start</jumpTo><playUntil>fine</playUntil><continueAt>codab</continueAt></Jump>"
+    let m = muse_music("${muse_measure("<Marker><label>fine</label></Marker>", [muse_notes("60 whole")])}${muse_measure(jump, [muse_notes("62 whole")])}${muse_measure("<Marker><label>codab</label></Marker>", [muse_notes("64 whole")])}")?
+    assert [n.pitch for n in m.song.tracks[0].notes] == [60, 62, 60, 64] && m.left_out.is_empty()
+}
+
+test "MuseScore: drums, transposed parts, octave lines, bar repeats and a second staff" {
+    let kit = music(muse_score(muse_part("Kit", "<useDrumset>1</useDrumset>"), [muse_measure("", [muse_notes("36 quarter, 42 quarter, r half")])]))?
+    assert shown(kit, 0) == "0+1:36 1+1:42" && kit.parts[0].drums
+    // Pitches are stored as they sound; the key and chord names as they are written.
+    let clarinet = muse_part("Clarinet", "<transposeDiatonic>-1</transposeDiatonic><transposeChromatic>-2</transposeChromatic>")
+    let m = music(muse_score(clarinet, [muse_measure("", ["<KeySig><accidental>2</accidental></KeySig><Harmony><root>16</root></Harmony>${muse_notes("60 whole")}"])]))?
+    assert shown(m, 0) == "0+4:60" && m.song.keys[0].sharps == 0 && named(m) == "0+4:C"
+    let line = "${muse_measure("", ["${muse_line("Ottava", "<subtype>8va</subtype>", 0)}${muse_notes("60 half")}${muse_end("Ottava")}${muse_notes("62 half")}"])}${muse_measure("", ["<Tempo><tempo>1.5</tempo></Tempo><Harmony><root>15</root></Harmony><MeasureRepeat><subtype>1</subtype><durationType>measure</durationType><duration>4/4</duration></MeasureRepeat>"])}"
+    let again = muse_music(line)?
+    assert shown(again, 0) == "0+2:72 2+2:62 4+2:72 6+2:62" && again.song.tempos == [midi.Tempo { beat: 4.0, bpm: 90.0 }] && named(again) == "4+4:G"
+    let piano = "<Part><Staff/><Staff/><Staff><linkedTo>1</linkedTo></Staff><trackName>Piano</trackName><Instrument/></Part>"
+    let own = music(muse_score(piano, [muse_measure("", [muse_notes("72 whole")]), muse_measure("", ["<location><fractions>1/2</fractions></location>${muse_notes("48 half")}"]), muse_measure("", [muse_notes("72 whole")])]))?
+    assert shown(own, 0) == "0+4:72 2+2:48" && own.parts.len() == 1
+}
+
+test "MuseScore: notes that are set not to play stay silent and keep their time" {
+    let mixed = "<Chord><durationType>quarter</durationType><Note><pitch>60</pitch></Note><Note><play>0</play><pitch>64</pitch></Note></Chord>"
+    let silent = "<Chord><durationType>quarter</durationType><Note><play>0</play><pitch>65</pitch></Note></Chord>"
+    let m = muse_music(muse_measure("", ["$mixed$silent${muse_notes("67 half")}"]))?
+    assert shown(m, 0) == "0+1:60 2+2:67" && m.left_out == ["2 notes set not to play"]
+}
+
+test "MuseScore: tremolos, slides and the two kinds of grace notes" {
+    let chord = "<Chord><durationType>quarter</durationType><TremoloSingleChord><subtype>r16</subtype></TremoloSingleChord><Note><pitch>60</pitch></Note><Note><pitch>64</pitch></Note></Chord>"
+    let slide = "<Chord><durationType>quarter</durationType><Note><Spanner type=\"Glissando\"><Glissando/><next/></Spanner><pitch>60</pitch></Note></Chord><Chord><durationType>quarter</durationType><Note><Spanner type=\"Glissando\"><prev/></Spanner><pitch>63</pitch></Note></Chord>"
+    let after = "<Chord><grace16after/><durationType>16th</durationType><Note><pitch>69</pitch></Note></Chord>${muse_notes("67 quarter")}"
+    let m = muse_music(muse_measure("", ["<Tempo><tempo>1</tempo></Tempo>$chord$slide$after"]))?
+    assert shown(m, 0) == "0+0.25:60 0+0.25:64 0.25+0.25:60 0.25+0.25:64 0.5+0.25:60 0.5+0.25:64 0.75+0.25:60 0.75+0.25:64 1+0.9:60 1.9+0.05:61 1.95+0.05:62 2+1:63 3+0.93:67 3.93+0.07:69"
+    assert m.left_out.is_empty() && m.ornaments == 3
+}
+
+test "MuseScore: two chords that take turns fill their bar once" {
+    let turns = [ "<Chord><durationType>whole</durationType><duration>1/2</duration>$sign<Note><pitch>$key</pitch></Note></Chord>" for (key, sign) in [(60u8, "<Tremolo><subtype>c32</subtype></Tremolo>"), (67, "")]]
+    let m = muse_music("${muse_measure("", [std.text.join(turns, "")])}${muse_measure("", [muse_notes("72 whole")])}")?
+    assert shown(m, 0) == "0+2:60 2+2:67 4+4:72" && m.left_out == ["1 tremolo or other ornament"]
+}
+
+test "damaged files of MuseScore are refused" {
+    assert why("<museScore version=\"2.06\"><Score/></museScore>") == "it lists no parts"
+    assert why("<museScore version=\"3.01\"/>") == "it lists no parts" && why("<museScore version=\"3.01\"><Score>") == DAMAGED
+}

@@ -123,7 +123,7 @@ test "a control held round a loop writes its end and its beginning, and a jump w
     assert r.m.song.set_loop(4.0, 8.0) && r.m.song.set_loop_on(true)
     let (x, y, w, h) = r.control("A volume")
     r.write_from(7.0)
-    r.press(0, x + w * 0.4, y + h - 4.0)
+    r.pull(a, x, w, y + h - 4.0, 0.4)
     // Half a second to the end of the loop, then a second in the next round.
     r.wait(94)
     let beat = r.m.playhead()
@@ -133,7 +133,7 @@ test "a control held round a loop writes its end and its beginning, and a jump w
     assert value(r, of, 7.5) == v && value(r, of, 8.0) == v && value(r, of, 4.0) == v && value(r, of, beat - 0.1) == v
     assert value(r, of, beat + 0.45) == 1.0 && value(r, of, 3.9) == 1.0
     // The playhead is put elsewhere while the slider is held.
-    r.press(0, x + w * 0.2, y + h - 4.0)
+    r.pull(a, x, w, y + h - 4.0, 0.2)
     r.wait(10)
     let _ = r.m.song.set_loop_on(false)
     r.m.place(session.beats_to_seconds(20.0, r.m.bpm()), true)
@@ -233,6 +233,12 @@ test "a plugin's knob held round a loop writes both ends, and one held at the st
 }
 
 // Takes the fader of a track in the mixer by its handle and gives where that is.
+// Takes the volume slider of a track where it stands and brings it to a part of its width.
+priv fn Rig.pull(mut r: Rig, id: u32, x: f64, w: f64, y: f64, to: f64) {
+    r.press(0, x + w * slider_at(.Volume { id }, r.m.knob(.Volume { id })), y)
+    r.move_to(0, x + w * to, y)
+}
+
 priv fn Rig.take_fader(mut r: Rig, name: str, id: u32) -> (f64, f64) {
     let (x, y, w, h) = r.control(name)
     let at = y + FADER_PAD + (h - 2.0 * FADER_PAD) * (1.0 - fader_at(r.m.knob(.Volume { id })))
@@ -250,7 +256,7 @@ test "with Stay the last value goes on round a loop and over a jump until the so
     r.m.write_as(.Stay)
     let (x, y, w, h) = r.control("A volume")
     r.write_from(6.0)
-    r.press(0, x + w * 0.4, y + h - 4.0)
+    r.pull(a, x, w, y + h - 4.0, 0.4)
     r.wait(10)
     r.lift(0, x + w * 0.4, y + h - 4.0)
     let v = r.m.knob(.Volume { id: a })
@@ -263,7 +269,7 @@ test "with Stay the last value goes on round a loop and over a jump until the so
     r.wait(60)
     let to = r.m.playhead()
     // Taken again and given up with Escape, only the second move is forgotten.
-    r.press(0, x + w * 0.1, y + h - 4.0)
+    r.pull(a, x, w, y + h - 4.0, 0.1)
     r.wait(5)
     r.m.cancel_drag()
     r.wait(2)
@@ -385,7 +391,7 @@ test "moves are written while notes are recorded, also with a control in the han
     r.redraw()
     assert r.m.taking() && r.m.clock.playing && r.m.take_note(0.1, 60, 0.8, true) && r.m.take_note(0.6, 60, 0.0, false)
     let (x, y, w, h) = r.control("$name volume")
-    r.press(0, x + w * 0.4, y + h - 4.0)
+    r.pull(id, x, w, y + h - 4.0, 0.4)
     r.wait(60)
     let (v, to) = (r.m.knob(.Volume { id }), r.m.playhead())
     assert v < 0.9 && to > 1.5

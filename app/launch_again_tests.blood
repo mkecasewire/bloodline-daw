@@ -1,0 +1,101 @@
+/// Cells that wait after the song stopped, from made-up reports of the engine.
+namespace app
+
+priv const SPACE_KEY: f64 = 32.0
+
+// Three tracks with a cell each in row A, and one in row B on the first. All three of row A play from beat 0.
+priv fn three_cells() -> (Rig, Vec<u32>) {
+    let r = stage()
+    let id = r.m.song.samples()[0].id
+    assert r.m.song.add_track("C").is_some()
+    for col in 0..3u64 { assert r.m.song.set_cell_sample(row_id(r, 0), track_id(r, col), id).is_some() }
+    assert r.m.song.set_cell_sample(row_id(r, 1), track_id(r, 0), id).is_some()
+    r.redraw()
+    r.m.transport(1.0, true)
+    let ids = [cell_id(r, 0, col) for col in 0..3u64]
+    heard_cells(mut r, [ids[i].to_f64() for i in 0..3u64])
+    let _ = launches(mut r)
+    (move r, move ids)
+}
+
+// The engine reports what the tracks play.
+priv fn heard_cells(mut r: Rig, now: [f64]) {
+    let words: Vec<f64> = []
+    for i in 0..now.len() { for x in [track_id(r, i).to_f64(), now[i], 0.5, 0.0, 0.0, 0.0] { words.push(x) } }
+    assert r.m.set_playing(words)
+    r.redraw()
+}
+
+priv fn stopped_by_space(mut r: Rig) {
+    r.key(0, SPACE_KEY)
+    // The next report has nothing.
+    r.m.transport(1.2, false)
+    assert r.m.set_playing([])
+    r.redraw()
+    let _ = launches(mut r)
+}
+
+test "Space stops three cells, shows them waiting, and starts them together" {
+    let (r, ids) = three_cells()
+    stopped_by_space(mut r)
+    assert !r.m.clock.playing && r.m.cells_wait()
+    for col in 0..3u64 { assert r.m.launch.grid.cells[col].state is .Next && r.m.launch.grid.cells[col].target == "Space" }
+    assert r.m.launch.grid.cells[3].state is .Song && status_text(r.m).starts_with("3 cells wait")
+    r.key(0, SPACE_KEY)
+    // At once, whatever the button for the start says, and not twice.
+    r.key(0, SPACE_KEY)
+    assert launches(mut r) == "0 ${ids[0]} 0 0, 0 ${ids[1]} 0 0, 0 ${ids[2]} 0 0"
+    for _ in 0..3u64 { r.m.launch_answer(0) }
+    r.m.transport(0.0, true)
+    assert r.m.launch.waiting.is_empty()
+    // If the engine refuses them, they wait on.
+    heard_cells(mut r, [ids[0].to_f64(), 0.0, -1.0])
+    stopped_by_space(mut r)
+    r.key(0, SPACE_KEY)
+    assert launches(mut r) == "0 ${ids[0]} 0 0, 2 ${track_id(r, 2)} 0 0"
+    for _ in 0..2u64 { r.m.launch_answer(5) }
+    r.redraw()
+    assert r.m.cells_wait() && r.m.notice.contains("still loading")
+}
+
+test "Stop grid, another launch and taking back each cell end the waiting" {
+    let (r, ids) = three_cells()
+    stopped_by_space(mut r)
+    r.click(0, FILES_W + 108.0, BAR_H + 50.0)
+    assert !r.m.cells_wait() && launches(mut r) == ""
+    r.key(0, SPACE_KEY)
+    assert launches(mut r) == "" && r.m.clock.playing
+    heard_cells(mut r, [0.0, ids[1].to_f64(), ids[2].to_f64()])
+    stopped_by_space(mut r)
+    // Next takes back one cell, and then the last one.
+    let (x, y) = go(0.0, 1.0)
+    r.click(0, x, y)
+    assert r.m.launch.waiting.len() == 1 && launches(mut r) == ""
+    let (x, y) = go(0.0, 2.0)
+    r.click(0, x, y)
+    assert !r.m.cells_wait() && launches(mut r) == ""
+    r.m.transport(0.0, true)
+    heard_cells(mut r, [ids[0].to_f64()])
+    stopped_by_space(mut r)
+    let (x, y) = go(1.0, 0.0)
+    r.click(0, x, y)
+    assert !r.m.cells_wait() && launches(mut r) == "0 ${cell_id(r, 1, 0)} 2 0"
+}
+
+test "a row that brought its tempo starts as a whole, and what was changed since comes after it" {
+    let (r, ids) = three_cells()
+    let row = row_id(r, 0)
+    assert r.m.song.set_row_tempo(row, 100.0) && !r.m.launch_accepted(1, row, 0.0, 0.0, 0.0) && r.m.set_switches([100.0])
+    heard_cells(mut r, [cell_id(r, 1, 0).to_f64(), ids[1].to_f64(), -1.0])
+    stopped_by_space(mut r)
+    assert r.m.set_switches([0.0])
+    r.key(0, SPACE_KEY)
+    assert launches(mut r) == "1 $row 0 0, 0 ${cell_id(r, 1, 0)} 0 0, 0 ${ids[1]} 0 0, 2 ${track_id(r, 2)} 0 0"
+}
+
+test "a report with numbers that are no ids is refused, also when the song then stops" {
+    let (r, ids) = three_cells()
+    for bad in [[-1.0f64, 1.0, 0.0, 0.0, 0.0, 0.0], [1.0e12, 1.0, 0.0, 0.0, 0.0, 0.0], [1.0, 1.0e12, 0.0, 0.0, 0.0, 0.0]] { assert !r.m.set_playing(bad) }
+    r.key(0, SPACE_KEY)
+    assert r.m.launch.waiting.len() == ids.len()
+}

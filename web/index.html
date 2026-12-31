@@ -2,6 +2,9 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<!-- What this page may load and run, see "What the page may do" in docs/architecture.md. The build puts the hash of the script below in it. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval' 'inline-scripts'; worker-src 'self'; connect-src 'self' ws://127.0.0.1:47813; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src blob:; frame-src bloodline-companion:; base-uri 'none'; form-action 'none'">
+<!-- build -->
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,interactive-widget=overlays-content">
 <title>Bloodline</title>
 <link rel="icon" href="data:,">
@@ -17,8 +20,10 @@
   border: 1px solid var(--rule); background: repeating-linear-gradient(to right, var(--soft-rule) 0 1px, transparent 1px 48px) }
 </style>
 <link rel="stylesheet" href="help.css">
-<!-- The largest file. Without this the browser asks for it only after all scripts. -->
+<!-- The largest file. It is asked for first, and compiled while the scripts come. -->
 <link rel="preload" href="app.wasm" as="fetch" crossorigin>
+<!-- scripts -->
+<script type="module" async src="app-module.js"></script>
 <script id="startup" type="module" src="main.js"></script>
 <script>
   document.getElementById('startup').addEventListener('error', () => {
@@ -58,13 +63,14 @@
 <div id="loading" hidden>
   <div id="loading-wheel"></div>
   <p><strong role="status">Loading your track…</strong><span id="loading-detail"></span></p>
+  <button id="loading-cancel" type="button" hidden>Cancel</button>
 </div>
 <div id="notice">
   <p id="error" role="alert" hidden></p>
   <button id="dismiss" type="button">Dismiss</button>
 </div>
 <input id="files" type="file" accept="audio/*,video/*" multiple hidden>
-<input id="live-set" type="file" accept=".als" hidden>
+<input id="live-set" type="file" accept=".als,.alc" hidden>
 <input id="audio-folder" type="file" webkitdirectory hidden>
 <input id="import-folder" type="file" webkitdirectory hidden>
 </body>

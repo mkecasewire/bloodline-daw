@@ -97,3 +97,18 @@ test "a template waits for the end of a take" {
     let _ = on(mut r.m, .Template { msg: .Make { which: .Beat } }, ui.Cmds.new())
     assert track_names(r) == "Mine" && r.m.notice == "Stop recording before you open another project."
 }
+
+test "the tracks of a template come folded if all tracks were" {
+    let r = Rig.new()
+    r.m.fold(r.m.song.project().tracks[0].id, true)
+    r.m.use_template(.Beat)
+    // The host opens an empty song first.
+    r.m.reset_view()
+    r.m.make_template(.Beat)
+    assert r.m.all_folded([])
+    r.m.fold(r.m.song.project().tracks[0].id, false)
+    r.m.use_template(.Beat)
+    r.m.reset_view()
+    r.m.make_template(.Beat)
+    assert !r.m.is_folded(r.m.song.project().tracks[0].id)
+}

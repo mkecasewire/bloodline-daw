@@ -67,6 +67,9 @@ pub struct CellClip {
     /// Shapes the level of audio, as in `Clip`.
     @std.Json(omit_empty)
     pub line: Vec<LevelPoint> = []
+    /// As in `Clip`.
+    @std.Json(omit_empty)
+    pub mute: Option<bool> = .None
 }
 
 /// The length of a cycle in beats, at the tempo that the song begins with.
@@ -91,7 +94,7 @@ pub fn Session.has_notes(s: Session, x: CellClip) -> bool { list_index(s.lists, 
 priv fn clip_of(x: CellClip, track: u32, start: f64) -> Clip {
     Clip {
         id: 0, track, sample: x.sample, name: x.name.clone(), start, offset: x.offset, dur: x.dur, gain: x.gain
-        fade_in: x.fade_in, fade_out: x.fade_out, tempo: x.tempo, pitch: x.pitch, stretch_mode: x.stretch_mode, colour: x.colour, line: x.line.clone()
+        fade_in: x.fade_in, fade_out: x.fade_out, tempo: x.tempo, pitch: x.pitch, stretch_mode: x.stretch_mode, colour: x.colour, line: x.line.clone(), mute: x.mute
     }
 }
 
@@ -159,21 +162,61 @@ pub fn Session.rename_row(mut s: Session, id: u32, name: str) -> bool {
     finish(mut s, move before)
 }
 
-/// Moves a row with its cells to position `to` in the list, or to the last one.
+/// Moves a row with its cells to position `to` in the list, or to the last one. Rules that jump to a row still find it.
 pub fn Session.reorder_row(mut s: Session, id: u32, to: u64) -> bool {
     let .Some(i) = row_index(s.p, id) else { return false }
     let before = s.p.clone()
     let r = s.p.rows.remove(i) catch { NotFound { .. } => return false }
     s.p.rows.insert(std.num.min(to, s.p.rows.len()), move r) catch { NotFound { .. } => return false }
+    aim_jumps(mut s.p, before.rows)
     finish(mut s, move before)
 }
 
-/// Deletes a row with its cells.
+/// Copies a row with its cells, tempo and what follows it to the place below it. Rules that jump to a row still find it. `.None` for an unknown row, a blank name and in a full project.
+pub fn Session.copy_row(mut s: Session, id: u32, name: str) -> Option<u32> {
+    let .Some(i) = row_index(s.p, id) else { return .None }
+    let .Some(clean) = clean_name(name) else { return .None }
+    let before = s.p.clone()
+    let copy = new_id(mut s.p)
+    s.p.rows.insert(i + 1, Row { id: copy, name: clean, ..s.p.rows[i].clone() }) catch { NotFound { .. } => return .None }
+    let made = [Cell { row: copy, ..c.clone() } for c in s.p.cells if c.row == id]
+    for c in mut made { renew_cell(mut s.p, mut c) }
+    s.p.cells.append_move(move made)
+    aim_jumps(mut s.p, before.rows)
+    if finish(mut s, move before) { .Some(copy) } else { .None }
+}
+
+// Rules name a row by its place. After the rows have changed, this points them at the row they had in `old`. A jump to a row that
+// is gone becomes "play on".
+priv fn aim_jumps(mut p: Project, old: Vec<Row>) {
+    let goals = [if row_index(p, r.id) is .Some(k) { JUMP_ROW + k.to_u32() } else { STAY } for r in old]
+    for r in mut p.rows { r.then = aimed(r.then, goals) }
+    for i in 0..p.cells.len() {
+        let x = if p.cells[i].clip is .Some(c) && c.then.is_some() { c.clone() } else { continue }
+        p.cells[i].clip = .Some(CellClip { then: aimed(x.then, goals), ..x })
+    }
+}
+
+priv fn aimed(then: Option<Then>, goals: [u32]) -> Option<Then> {
+    let t = then ?? return .None
+    let new = Then { first: aimed_step(t.first, goals), second: aimed_step(t.second, goals), ..t }
+    // Nothing is left of a rule that only jumped to a deleted row.
+    if new != t && new.first == STAY && (new.second == STAY || new.chance == 0.0) { .None } else { .Some(new) }
+}
+
+priv fn aimed_step(x: u32, goals: [u32]) -> u32 {
+    if x < JUMP_ROW { return x }
+    let k = (x - JUMP_ROW).to_u64()
+    if k < goals.len() { goals[k] } else { x }
+}
+
+/// Deletes a row with its cells. What would have jumped to it plays on.
 pub fn Session.delete_row(mut s: Session, id: u32) -> bool {
     if row_index(s.p, id).is_none() { return false }
     let before = s.p.clone()
     s.p.rows.retain { r => r.id != id }
     s.p.cells.retain { c => c.row != id }
+    aim_jumps(mut s.p, before.rows)
     finish(mut s, move before)
 }
 
@@ -224,7 +267,7 @@ pub fn Session.set_cell_clip(mut s: Session, row: u32, track: u32, clip: u32) ->
     let lanes = lanes_for_cell(s.p, c, track)
     put_cell(mut s.p, Cell { row, track, clip: .Some(CellClip {
         id, lanes, sample: c.sample, name: c.name, offset: c.offset, dur: c.dur, gain: c.gain
-        fade_in: c.fade_in, fade_out: c.fade_out, once: false, tempo: c.tempo, pitch: c.pitch, stretch_mode: c.stretch_mode, colour: c.colour, line: c.line
+        fade_in: c.fade_in, fade_out: c.fade_out, once: false, tempo: c.tempo, pitch: c.pitch, stretch_mode: c.stretch_mode, colour: c.colour, line: c.line, mute: c.mute
     }) })
     if finish(mut s, move before) { .Some(id) } else { .None }
 }
@@ -285,16 +328,42 @@ pub fn Session.copy_cell(mut s: Session, row: u32, track: u32, to_row: u32, to_t
     finish(mut s, move before)
 }
 
+/// Fills several places in one step, in place of what is there: each with a copy of the cell whose clip has that id, or with a
+/// Stop for `.None`. All copies are of the cells as they were before. False, changing nothing, if one of them cannot be made.
+pub fn Session.fill_cells(mut s: Session, all: [(Option<u32>, u32, u32)]) -> bool {
+    let made: Vec<Cell> = []
+    for (from, row, track) in all {
+        if !is_place(s.p, row, track) { return false }
+        let clip: Option<CellClip> = .None
+        if from is .Some(id) {
+            let i = cell_of(s.p, id) ?? return false
+            clip = s.p.cells[i].clip.clone()
+        }
+        made.push(Cell { row, track, clip })
+    }
+    let before = s.p.clone()
+    for c in mut made {
+        renew_cell(mut s.p, mut c)
+        put_cell(mut s.p, c.clone())
+    }
+    finish(mut s, move before)
+}
+
 // Gives a copied cell an id of its own.
 priv fn renew_cell(mut p: Project, mut c: Cell) {
     if c.clip is .Some(x) { c.clip = .Some(CellClip { id: new_id(mut p), link: .None, ..x.clone() }) }
 }
 
-// Copies the columns of tracks to the tracks at the same places in `new`.
-priv fn copy_columns(mut p: Project, old: [u32], new: [u32]) {
+// Copies the columns of tracks to the tracks at the same places in `new`. `parts` has the old and new ids of their sends and devices.
+priv fn copy_columns(mut p: Project, old: [u32], new: [u32], parts: [(u32, u32)]) {
     let made: Vec<Cell> = []
     for c in p.cells {
-        if old.find_index({ x => x == c.track }) is .Some(k) { made.push(Cell { track: new[k], ..c.clone() }) }
+        if old.find_index({ x => x == c.track }) is .Some(k) {
+            let clip: Option<CellClip> = if c.clip is .Some(x) {
+                .Some(CellClip { lanes: [Lane { target: renamed(parts, l.target), ..l.clone() } for l in x.lanes], ..x.clone() })
+            } else { .None }
+            made.push(Cell { track: new[k], clip, ..c.clone() })
+        }
     }
     for c in mut made { renew_cell(mut p, mut c) }
     p.cells.append_move(move made)

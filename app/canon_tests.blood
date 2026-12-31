@@ -1,0 +1,46 @@
+/// Tests for the settings of the canon as the app shows them.
+namespace app
+
+test "what a voice of a canon makes of the line has a name in its menu" {
+    let r = Rig.new()
+    let track = r.m.song.project().tracks[0].id
+    r.m.song.set_instrument(track, catalog.SYNTH)
+    let id = r.m.song.add_effect(track, catalog.NOTE_CANON, 0) ?? 0
+    r.m.dock = .Some(Dock { track, device: id })
+    r.redraw()
+    r.m.menu = .Choice { index: catalog.CANON_WAY, x: 300.0, y: 300.0 }
+    r.redraw()
+    press_on(mut r, "Upside down", 0)
+    assert r.m.song.device(id) is .Some(d) && d.params[catalog.CANON_WAY.to_u64()] == 1.0
+}
+
+test "the panel of a canon says when a voice of half speed takes no more of a line" {
+    let r = Rig.new()
+    let track = r.m.song.project().tracks[0].id
+    r.m.song.set_instrument(track, catalog.SYNTH)
+    let id = r.m.song.add_effect(track, catalog.NOTE_CANON, 0) ?? 0
+    assert r.m.song.set_device_param(id, catalog.CANON_WAY, 2.0)
+    // 40 beats without a pause, then one of four beats, and four more.
+    let xs = [notes.Note { start: i.to_f64() + if i < 40 { 0.0 } else { 4.0 }, length: 0.5, pitch: 60, velocity: 0.5 } for i in 0..44u64]
+    assert r.m.song.add_note_clip(track, "Line", 100.0, 60.0, xs).is_some()
+    r.m.dock = .Some(Dock { track, device: id })
+    let d = (r.m.song.device(id) ?? return).to_owned()
+    for (beat, says) in [(131.0f64, false), (133.0, true), (140.0, true), (143.0, false), (146.0, false)] {
+        r.m.place(session.beats_to_seconds(beat, r.m.bpm()), true)
+        assert r.m.canon_hint(track, d).contains("Voice 1 is half as fast") == says
+    }
+    // The same by hand, while the song stands still at 120 beats a minute.
+    r.m.place(0.0, false)
+    r.m.track = .Some(track)
+    r.m.picked = []
+    r.m.live_play.held[60] = true
+    r.m.canon_key(true)
+    r.m.clock.now += 15_000_000_000
+    assert r.m.canon_hint(track, d).is_empty()
+    r.m.clock.now += 1_500_000_000
+    assert !r.m.canon_hint(track, d).is_empty()
+    r.m.live_play.held[60] = false
+    r.m.canon_key(false)
+    r.m.clock.now += 1_500_000_000
+    assert r.m.canon_hint(track, d).is_empty()
+}

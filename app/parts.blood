@@ -6,6 +6,8 @@ namespace app
 pub enum PartMsg {
     /// Names the part that begins at the start marker.
     Add
+    /// Names one where the sentence nearest to the start marker begins.
+    AddSentence
     /// Goes to the part before or after.
     Step { next: bool }
     /// Loops the part at a beat, or without one at the start marker.
@@ -21,6 +23,9 @@ priv const NAME_MAX_W: f64 = 160.0
 priv const EDIT_W: f64 = 130.0
 // During playback, going back this soon after a part began goes to the one before it.
 priv const PART_BACK_S: f64 = 1.0
+// A sentence begins after a pause this long, and a part goes to one that begins this near.
+priv const SENTENCE_PAUSE_S: f64 = 0.35
+priv const SENTENCE_REACH_S: f64 = 5.0
 
 /// The beat the last part begins on; 0 without parts.
 pub fn Model.last_part(m: Model) -> f64 {
@@ -95,7 +100,8 @@ pub fn Model.part_hint(m: Model, id: u32) -> str {
 /// Does what a key or a menu asks for.
 pub fn Model.on_part(mut m: Model, msg: PartMsg) {
     match msg {
-        .Add => name_part(mut m)
+        .Add => { let at = if m.parts_follow_talk() { m.near_sentence(m.marker) ?? m.marker } else { m.marker }; m.name_part_at(at) }
+        .AddSentence => if m.near_sentence(m.marker) is .Some(at) { m.name_part_at(at) } else { m.notice = "No sentence begins near the start marker." }
         .Step { next } => step_part(mut m, next)
         .Loop { beat } => { let at = beat ?? m.marker; if !m.loop_part(at) { m.notice = "There is no named part at the start marker." } }
         .Delete { id } => { let _ = m.song.delete_marker(id) }
@@ -104,8 +110,7 @@ pub fn Model.on_part(mut m: Model, msg: PartMsg) {
 }
 
 // The field opens at once, to type the name. Where a part begins already, it opens for that one.
-priv fn name_part(mut m: Model) {
-    let beat = m.marker
+fn Model.name_part_at(mut m: Model, beat: f64) {
     let found = m.song.project().markers.find_index({ x => std.f64.abs(x.beat - beat) < 0.001 })
     let id: Option<u32> = if found is .Some(i) { .Some(m.song.project().markers[i].id) } else {
         m.song.add_marker(beat, "Part ${m.song.project().markers.len() + 1}")
@@ -168,6 +173,43 @@ pub fn Model.loop_part(mut m: Model, beat: f64) -> bool {
     true
 }
 
+/// Whether the song goes by seconds and not by bars. Its parts then begin where sentences do.
+pub fn Model.parts_follow_talk(m: Model) -> bool { m.ruler is .Time }
+
+/// Where the sentence nearest to a beat begins: sound after a pause, in a recording that is not music under the voices. `.None` if none begins
+/// within a few seconds. What counts as sound is the threshold of "Cut out pauses…".
+pub fn Model.near_sentence(m: Model, beat: f64) -> Option<f64> {
+    let p = m.song.project()
+    let bpm = m.bpm()
+    let best: Option<f64> = .None
+    let gap = SENTENCE_REACH_S
+    for t in p.tracks {
+        if m.runs_on(t) { continue }
+        for c in p.clips {
+            if c.track != t.id || m.song.sample(c.sample).is_none() { continue }
+            // Seconds of the source around the place, with a pause before the earliest sentence.
+            let from = std.f64.max(0.0, c.inside(bpm.after(beat, -SENTENCE_REACH_S - SENTENCE_PAUSE_S), bpm))
+            let to = std.f64.min(c.dur, c.inside(bpm.after(beat, SENTENCE_REACH_S), bpm))
+            if to <= from { continue }
+            let part = session.Clip { offset: c.offset + from, dur: to - from, ..c.clone() }
+            for s in peaks_sound_spans(m, part, db_to_lin(m.cut_pauses.threshold_db), SENTENCE_PAUSE_S) {
+                // Sound at the left edge began before it, but for the beginning of the clip.
+                if s.start <= part.offset && from > 0.0 { continue }
+                let at = c.beat_at(s.start - c.offset, bpm)
+                let off = bpm.between(std.f64.min(at, beat), std.f64.max(at, beat))
+                if off < gap { gap = off; best = .Some(at) }
+            }
+        }
+    }
+    best
+}
+
+/// Where a dragged part begins: with Alt, or in a song that goes by seconds, at a sentence, otherwise on the grid.
+pub fn Model.part_place(m: Model, beat: f64, alt: bool) -> Option<f64> {
+    if !alt && (!m.parts_follow_talk() || m.near_cut(beat).is_some()) { return .None }
+    m.near_sentence(beat)
+}
+
 /// A beat on the grid like `snapped`, or where a part begins if that is closer.
 pub fn Model.snapped_to_part(m: Model, beat: f64, free: bool) -> f64 {
     let best = m.snapped(beat, free)
@@ -193,13 +235,15 @@ pub fn Model.part_context(mut m: Model, x: f64, y: f64) {
 pub fn ruler_menu(mut v: ui.View<Msg>, m: Model, x: f64) {
     let w = 200.0
     let part = part_around(m, m.marker)
-    let h = (if part.is_some() { 7.0 } else { 5.0 }) * ITEM_H
+    let h = (if part.is_some() { 9.0 } else { 7.0 }) * ITEM_H
     panel(mut v, m, x, m.lanes_y(), w, h) { mut v =>
         shortcut_item(mut v, "Name this part", m.key_or("Shift+M", ""), w, Msg.Part { msg: .Add })
         if part.is_some() {
             item(mut v, "loop", "Loop this part", w, false, Msg.Part { msg: .Loop { beat: .None } })
             item(mut v, "order", "Order of the parts…", w, false, Msg.PartOrder { msg: .Open })
         }
+        shortcut_item(mut v, "Add a note to yourself", m.key_or("Shift+Enter", ""), w, Msg.ToDo { msg: .Here })
+        item(mut v, "fit", "Fit to a length…", w, false, Msg.FitLength { msg: .Open })
         item(mut v, "time", "Tempo and time signature…", w, false, Msg.Time { msg: .Open })
         item(mut v, "ruler-bars", "Ruler: Bars", w, m.ruler is .Bars, Msg.SetRuler { mode: .Bars })
         item(mut v, "ruler-time", "Ruler: Time", w, m.ruler is .Time, Msg.SetRuler { mode: .Time })

@@ -1,0 +1,451 @@
+/// Saving the song as an AAF file for film and studio programs. The app says which recordings belong to it and what has to be
+/// rendered, and writes what lies around them; `web/aaf-export.js` makes the audio and the file.
+namespace app;
+
+/// Asks the page to save the song as an AAF file, or with an argument below 0 to stop.
+pub const EFF_AAF_SAVE: u32 = 335
+
+priv const AAF_SAVE_W: f64 = 452.0
+priv const AAF_ROWS: u64 = 6
+priv const AAF_LOW_RATE: f64 = 8000.0
+priv const AAF_HIGH_RATE: f64 = 384000.0
+// Most frames of a recording that the page may tell of.
+priv const MOST_AAF_FRAMES: f64 = 1000000000.0
+
+/// The choice of the panel, and how far the page has got.
+pub struct AafSave {
+    /// Whether tracks with effects become finished sound.
+    effects: bool = true
+    /// Whether tracks come along that a mute keeps from being heard.
+    muted: bool = true
+    run: ExportRun = .Idle
+    progress: f64 = 0.0
+    note: str = ""
+    // The song as it was when the page asked for it, and what the page renders for it.
+    song: Option<aaf.OutSong> = .None
+    renders: Vec<AafRender> = []
+    made: Option<aaf.Written> = .None
+    // Clips whose crossfade could not be kept.
+    apart: Vec<str> = []
+}
+
+/// What the panel and its command ask for.
+@derive(Copy)
+pub enum AafSaveMsg { Open, Effects, Muted, Start, Stop, Close }
+
+// Audio to render: some clips of a track by themselves, or without any the whole track with its devices.
+priv struct AafRender { track: u32, clips: Vec<session.Clip> }
+
+@derive(std.Json)
+priv struct AafFile { file: u64, sample: u32, name: str }
+// A part of what is rendered, from frame `first` on. All that follows if `frames` is 0.
+@derive(std.Json)
+priv struct AafPiece { file: u64, first: u64, frames: u64 }
+@derive(std.Json)
+priv struct AafJob { name: str, first: u64, end: f64, pieces: Vec<AafPiece> }
+@derive(std.Json)
+priv struct AafPlan { name: str, files: Vec<AafFile>, renders: Vec<AafJob> }
+
+/// Handles a click in the panel.
+pub fn Model.on_aaf_save(mut m: Model, msg: AafSaveMsg) {
+    let running = m.aaf_save.run is .Running
+    m.stale = true
+    // A click closes any menu first.
+    if !(msg is .Open | .Close) { m.menu = .AafSave }
+    match msg {
+        .Open => {
+            if m.song.project().clips.is_empty() { m.notice = "There is nothing to save as an AAF session yet."; return }
+            if !running { m.aaf_save.run = .Idle; m.aaf_save.note = ""; m.aaf_save.apart.clear() }
+            m.menu = .AafSave
+        }
+        .Effects => if !running { m.aaf_save.effects = !m.aaf_save.effects; m.aaf_save.run = .Idle }
+        .Muted => if !running { m.aaf_save.muted = !m.aaf_save.muted; m.aaf_save.run = .Idle }
+        .Start => {
+            if running { return }
+            if m.taking() { m.notice = stop_first("save an AAF session"); return }
+            if !m.song.project().clips.view_of().any({ c => m.song.track(c.track) is .Some(t) && !m.left_out_of_aaf(t) }) {
+                m.aaf_save.run = .Failed
+                m.aaf_save.note = "All tracks with clips are muted, so nothing would be in the file."
+                return
+            }
+            for t in m.song.project().tracks {
+                if t.kind == session.TRACK && !m.left_out_of_aaf(t) && !t.plays_outside() && m.song.stretches_first(.Track { id: t.id }) {
+                    m.aaf_save.run = .Failed
+                    m.aaf_save.note = "Audio on ${t.name} is still being stretched. Try again in a moment."
+                    return
+                }
+            }
+            m.aaf_save.run = .Running
+            m.aaf_save.progress = 0.0
+            m.aaf_save.note = "Preparing\u{2026}"
+            m.ask(EFF_AAF_SAVE, 0.0)
+        }
+        .Stop => if running { m.ask(EFF_AAF_SAVE, -1.0) }
+        .Close => m.menu = .None
+    }
+}
+
+/// How far the page is: 1 at work, 2 done, 3 failed and otherwise stopped. Without a note, a failure says what the app last said.
+pub fn Model.set_aaf_save(mut m: Model, state: u32, progress: f64, note: str) {
+    let run: ExportRun = match state { 1 => .Running, 2 => .Done, 3 => .Failed, _ => .Idle }
+    m.aaf_save.run = run
+    m.aaf_save.progress = if progress.is_finite() { std.f64.clamp(progress, 0.0, 1.0) } else { 0.0 }
+    m.aaf_save.note = if run is .Failed && note.is_empty() { m.notice.clone() } else { note.clone() }
+    if !(run is .Running) {
+        m.aaf_save.song = .None
+        m.aaf_save.made = .None
+        m.aaf_save.renders.clear()
+        // The panel may have been closed meanwhile.
+        if !(m.menu is .AafSave) { m.notice = m.aaf_save.note.clone() }
+    }
+    m.stale = true
+}
+
+// Whether a whole track becomes finished sound.
+priv fn Model.sounds_in_aaf(m: Model, t: session.Track) -> bool {
+    t.kind == session.TRACK && !t.plays_outside() && (plays_notes(t) || t.plays_frozen(m.bpm()) || m.aaf_save.effects && effects_on(t))
+        && m.song.part_end(.Track { id: t.id }) > 0.0
+}
+
+// Whether a track is muted, or a group that it is in.
+priv fn muted_in_aaf(p: session.Project, t: session.Track) -> bool {
+    let (muted, at) = (t.mute, t.group)
+    for _ in 0..p.tracks.len() {
+        let i = p.tracks.find_index({ x => x.id == at }) ?? break
+        muted = muted || p.tracks[i].mute
+        at = p.tracks[i].group
+    }
+    muted
+}
+
+// Whether a track or group stays out of the file because it is muted. The sound of a return is never in it.
+priv fn Model.left_out_of_aaf(m: Model, t: session.Track) -> bool { !m.aaf_save.muted && t.kind != session.RETURN && muted_in_aaf(m.song.project(), t) }
+
+priv fn changed_in_aaf(c: session.Clip, bpm: session.Tempo) -> bool { c.pitch != 0.0 || c.bends(bpm) || c.speed(bpm) != 1.0 }
+
+/// What becomes finished sound, and what the file cannot take along: one line for each track or kind of thing.
+pub fn Model.aaf_lists(m: Model) -> (Vec<str>, Vec<str>) {
+    let p = m.song.project()
+    let (sound, out): (Vec<str>, Vec<str>) = ([], [])
+    let moving = !p.main_motions.is_empty()
+    let macros = !p.main_macros.is_empty()
+    let (silent, alone, groups, sends): (Vec<str>, Vec<str>, Vec<str>, Vec<str>) = ([], [], [], [])
+    let gone: Vec<str> = []
+    let (curves, shifted): (u64, u64) = (0, 0)
+    for c in p.clips {
+        if m.song.track(c.track) is .Some(t) && (m.sounds_in_aaf(t) || m.left_out_of_aaf(t)) || m.song.holds_notes(c) { continue }
+        if changed_in_aaf(c, p.bpm) { shifted += 1 }
+        if c.curve_in.is_some() || c.curve_out.is_some() { curves += 1 }
+    }
+    for t in p.tracks {
+        if m.left_out_of_aaf(t) {
+            if t.kind == session.TRACK { gone.push(t.name.clone()) }
+            continue
+        }
+        moving = moving || !t.motions.is_empty() || !lane_of(t.lanes, 0, session.PAN).is_empty()
+        macros = macros || !t.macros.is_empty()
+        // A layer is silent for good: nobody would look for one instrument of a part that plays too much.
+        if t.mute && t.layer.is_some() { out.push("The level of ${t.name}, a muted instrument of a part. It is silent") }
+        else if t.mute { silent.push(t.name.clone()) }
+        if t.solo { alone.push(t.name.clone()) }
+        if !t.sends.is_empty() { sends.push(t.name.clone()) }
+        if t.kind != session.TRACK {
+            if t.kind == session.RETURN || t.gain != 1.0 || t.pan != 0.0 || effects_on(t) || !t.lanes.is_empty() { groups.push(t.name.clone()) }
+            continue
+        }
+        if m.sounds_in_aaf(t) { sound.push("All of ${t.name}"); continue }
+        if t.plays_outside() { out.push("${t.name}, which plays on an instrument outside") }
+        let notes = p.clips.view_of().any({ c => c.track == t.id && m.song.holds_notes(c) })
+        if notes && !t.plays_outside() { out.push("The notes on ${t.name}, which has no instrument") }
+        let names = [device_name(d) for d in t.effects if d.on]
+        if !names.is_empty() { out.push("${and_list(names)} on ${t.name}") }
+    }
+    for x in m.parts_apart() { sound.push(x.clone()) }
+    if shifted > 0 { sound.push("${counted(shifted, "clip")} at another tempo or pitch") }
+    if !groups.is_empty() { out.push("Level, pan and effects of ${and_list(groups)}") }
+    if !sends.is_empty() { out.push("Sends of ${and_list(sends)}") }
+    let main = [device_name(d) for d in p.main_effects if d.on]
+    if !main.is_empty() { out.push("${and_list(main)} on Main") }
+    if p.master_gain != 1.0 || !lane_of(p.main_lanes, 0, session.VOLUME).is_empty() { out.push("The level of Main") }
+    if !gone.is_empty() { out.push("${and_list(gone)}, which ${if gone.len() == 1 { "is" } else { "are" }} muted") }
+    if !silent.is_empty() { out.push("That ${and_list(silent)} ${if silent.len() == 1 { "is" } else { "are" }} muted") }
+    if !alone.is_empty() { out.push("The solo of ${and_list(alone)}") }
+    if moving { out.push("Pan and sends that move, and all that moves by itself") }
+    if macros { out.push("Macros") }
+    if curves > 0 { out.push("The curves of fades. They become straight") }
+    let cells = [c.track for c in p.cells if c.clip.is_some()].len()
+    if cells > 0 { out.push("${counted(cells, "clip")} in the launcher") }
+    if p.video.is_some() { out.push("The video") }
+    out.push("Tempo and bars. AAF has none")
+    for x in m.aaf_save.apart { out.push(x.clone()) }
+    (sound, out)
+}
+
+priv fn aaf_frames(seconds: f64, rate: f64) -> u64 { std.f64.round(std.f64.clamp(seconds, 0.0, 1.0e6) * rate).to_u64() }
+
+// The delay of a track with those of its groups, in seconds.
+priv fn delay_in_aaf(p: session.Project, id: u32) -> f64 {
+    let (sum, at) = (0.0f64, id)
+    for _ in 0..p.tracks.len() {
+        let i = p.tracks.find_index({ t => t.id == at }) ?? break
+        sum += p.tracks[i].delay
+        at = p.tracks[i].group
+    }
+    sum
+}
+
+/// Takes down the song as it is now, in frames at `rate`, and returns the audio that belongs to it as JSON. Empty if nobody is saving.
+pub fn Model.aaf_save_plan(mut m: Model, rate: f64) -> str {
+    if !(m.aaf_save.run is .Running) || !(rate >= AAF_LOW_RATE && rate <= AAF_HIGH_RATE) { return "" }
+    let p = m.song.project().unlinked()
+    let bpm: view session.Tempo = p.bpm
+    let name = if p.name.trim().is_empty() { "Untitled" } else { p.name.clone() }
+    let song = aaf.OutSong { name: name.clone(), rate: std.f64.round(rate).to_u32() }
+    let plan = AafPlan { name, files: [], renders: [] }
+    let renders: Vec<AafRender> = []
+    let apart: Vec<str> = []
+    for x in p.markers { song.labels.push(aaf.OutLabel { at: aaf_frames(bpm.between(0.0, x.beat), rate), name: x.name.clone() }) }
+
+    let ends = p.heard_ends()
+    let order = [i for i in 0..p.clips.len()]
+    order.sort_by { a, b => p.clips[a].start.cmp(p.clips[b].start) }
+    // How much earlier and later each clip is heard for its crossfades.
+    let (early, late) = (Vec.filled(p.clips.len(), 0.0f64), Vec.filled(p.clips.len(), 0.0f64))
+    let places: Map<u32, u64> = Map.new()
+    for i in 0..p.clips.len() { places.insert(p.clips[i].id, i) }
+    for x in m.song.crossfades() {
+        let (i, k) = (places.get(x.left) ?? continue, places.get(x.right) ?? continue)
+        if m.song.track(p.clips[i].track) is .Some(t) && m.left_out_of_aaf(t) { continue }
+        // Stretched audio may not reach beyond the edge.
+        if m.song.clip_waits(m.song.wider(p.clips[i], early[i], x.after)) || m.song.clip_waits(m.song.wider(p.clips[k], x.before, 0.0)) {
+            apart.push("The crossfade of ${p.clips[i].name} and ${p.clips[k].name}")
+            continue
+        }
+        late[i] = x.after
+        early[k] = x.before
+    }
+    for (row, _) in tree_order(p) {
+        let t: view session.Track = p.tracks[row]
+        if t.kind != session.TRACK || m.left_out_of_aaf(t) { continue }
+        let volume = [aaf.Point { at: x.at * rate, level: x.value } for x in reaper_curve(bpm, lane_of(t.lanes, 0, session.VOLUME))]
+        let strip = aaf.OutTrack { name: t.name.clone(), gain: t.gain, line: volume, pan: t.pan }
+        if t.mute && t.layer.is_some() { strip.gain = 0.0; strip.line.clear() }
+        let delay = delay_in_aaf(p, t.id)
+        if m.sounds_in_aaf(t) {
+            let file = song.files.len()
+            let first = aaf_frames(m.song.part_start(.Track { id: t.id }) ?? 0.0, rate)
+            let clip = aaf.OutClip { name: t.name.clone(), file, len: MOST_AAF_FRAMES.to_u64() }
+            if t.frozen is .Some(f) && t.plays_frozen(bpm) {
+                clip.offset = first
+                plan.files.push(AafFile { file, sample: f.sample, name: t.name.clone() })
+            } else {
+                plan.renders.push(AafJob { name: t.name.clone(), first, end: m.song.part_end(.Track { id: t.id }), pieces: [AafPiece { file, first, frames: 0 }] })
+                renders.push(AafRender { track: t.id, clips: [] })
+            }
+            song.files.push(aaf.OutFile { name: t.name.clone(), frames: 0, channels: 2 })
+            clip.start = first
+            shift_clip(mut clip, delay, rate)
+            strip.clips.push(clip)
+            song.tracks.push(move strip)
+            continue
+        }
+        // Up to two renders, as a clip may be heard together with the next one.
+        let lanes: Vec<(AafJob, Vec<session.Clip>, f64)> = []
+        for k in order {
+            if p.clips[k].track != t.id || m.song.holds_notes(p.clips[k]) { continue }
+            let c = p.clips[k].clone()
+            if ends[k] < c.end(bpm) { c.dur = std.f64.min(c.dur, c.inside(ends[k], bpm)) }
+            let wide = m.song.wider(c, early[k], late[k])
+            let from = bpm.between(0.0, wide.start)
+            let to = from + wide.heard_for(0.0, wide.dur, bpm)
+            let clip = aaf.OutClip { name: c.name.clone(), start: aaf_frames(from, rate), gain: c.loudness(), fade_in: aaf_frames(c.heard_for(0.0, c.fade_in, bpm), rate), fade_out: aaf_frames(c.heard_for(c.dur - c.fade_out, c.dur, bpm), rate) }
+            clip.len = std.num.max(aaf_frames(to, rate), clip.start) - clip.start
+            if clip.len == 0 { continue }
+            if !c.line.is_empty() {
+                clip.line.push(aaf.Point { at: 0.0, level: c.level_at(wide.offset) })
+                for x in c.line {
+                    if x.at > wide.offset && x.at < wide.offset + wide.dur { clip.line.push(aaf.Point { at: wide.heard_for(0.0, x.at - wide.offset, bpm) * rate, level: x.level }) }
+                }
+                clip.line.push(aaf.Point { at: clip.len.to_f64(), level: c.level_at(wide.offset + wide.dur) })
+            }
+            if changed_in_aaf(c, bpm) {
+                clip.file = song.files.len()
+                song.files.push(aaf.OutFile { name: c.name.clone(), frames: 0, channels: 2 })
+                let lane = lanes.find_index({ x => x.2 <= from }) ?? lanes.len()
+                if lane == lanes.len() { lanes.push((AafJob { name: t.name.clone(), first: 0, end: 0.0, pieces: [] }, [], 0.0)) }
+                lanes[lane].0.pieces.push(AafPiece { file: clip.file, first: clip.start, frames: clip.len })
+                lanes[lane].0.end = to
+                lanes[lane].1.push(wide)
+                lanes[lane].2 = to
+            } else {
+                let found = plan.files.find_index({ x => x.sample == c.sample })
+                clip.file = if found is .Some(i) { plan.files[i].file } else { song.files.len() }
+                clip.offset = aaf_frames(wide.offset, rate)
+                if found.is_none() {
+                    let title = if m.song.sample(c.sample) is .Some(s) { s.name.clone() } else { c.name.clone() }
+                    plan.files.push(AafFile { file: clip.file, sample: c.sample, name: title.clone() })
+                    song.files.push(aaf.OutFile { name: title, frames: 0, channels: 2 })
+                }
+            }
+            shift_clip(mut clip, delay, rate)
+            strip.clips.push(clip)
+        }
+        for x in lanes {
+            renders.push(AafRender { track: t.id, clips: x.1.clone() })
+            plan.renders.push(x.0.clone())
+        }
+        song.tracks.push(move strip)
+    }
+    m.aaf_save.song = .Some(move song)
+    m.aaf_save.renders = renders
+    m.aaf_save.apart = apart
+    std.json.encode(plan)
+}
+
+// Moves a clip by the delay of its track. What would lie before the song is left out.
+priv fn shift_clip(mut c: aaf.OutClip, delay: f64, rate: f64) {
+    let by = aaf_frames(delay.abs(), rate)
+    if delay >= 0.0 { c.start += by; return }
+    let cut = std.num.min(by - std.num.min(by, c.start), c.len)
+    c.start -= std.num.min(by, c.start)
+    c.offset += cut
+    c.len -= cut
+    for x in mut c.line { x.at -= cut.to_f64() }
+}
+
+/// The plan of one of the `renders`, counted from 0; 0 after a notice that says why it cannot be made.
+pub fn Model.aaf_save_input(mut m: Model, place: u64, mut out: [f64]) -> u64 {
+    if place >= m.aaf_save.renders.len() { return 0 }
+    let (track, clips) = (m.aaf_save.renders[place].track, m.aaf_save.renders[place].clips.clone())
+    if clips.is_empty() { m.part_plan(.Track { id: track }, mut out) } else { m.song.dry_input(clips, mut out) }
+}
+
+/// Takes the date and time, two numbers by chance, and of each file its frames, channels and how much louder it has to be played.
+/// 0 frames are a missing recording, whose clips stay out. Then the file is written; false after a notice.
+pub fn Model.aaf_save_made(mut m: Model, facts: [f64]) -> bool {
+    let .Some(song) = std.mem.replace(mut m.aaf_save.song, .None) else { return false }
+    if facts.len() != 8 + 3 * song.files.len() || facts.any({ x => !(x >= 0.0 && x < 1.0e15) }) { return false }
+    for i in 0..6u64 { song.date[i] = std.f64.min(facts[i], 9999.0).to_u32() }
+    song.seed = facts[6].to_u64()
+    song.seed_2 = facts[7].to_u64()
+    let files: Vec<aaf.OutFile> = []
+    // The places of the files that are there.
+    let kept: Vec<Option<u64>> = []
+    for i in 0..song.files.len() {
+        let frames = std.f64.min(facts[8 + 3 * i], MOST_AAF_FRAMES).to_u64()
+        kept.push(if frames == 0 { .None } else { .Some(files.len()) })
+        if frames > 0 { files.push(aaf.OutFile { name: song.files[i].name.clone(), frames, channels: std.f64.clamp(facts[9 + 3 * i], 1.0, 8.0).to_u32() }) }
+    }
+    song.files = files
+    for t in mut song.tracks {
+        let clips: Vec<aaf.OutClip> = []
+        for c in std.mem.replace(mut t.clips, []) {
+            let place = kept[c.file] ?? continue
+            clips.push(aaf.OutClip { gain: c.gain * facts[10 + 3 * c.file], file: place, ..c.clone() })
+        }
+        t.clips = clips
+    }
+    let made = aaf.write(song) catch { aaf.Refused { reason } => {
+        m.notice = reason
+        m.stale = true
+        return false
+    } }
+    m.aaf_save.made = .Some(move made)
+    true
+}
+
+/// The panel.
+pub fn draw_aaf_save(mut v: ui.View<Msg>, m: Model) {
+    let s: view AafSave = m.aaf_save
+    let running = s.run is .Running
+    let (sound, out) = m.aaf_lists()
+    let some_muted = m.song.project().tracks.view_of().any({ t => t.kind == session.TRACK && muted_in_aaf(m.song.project(), t) })
+    let h = 218.0 + 17.0 * (std.num.min(sound.len(), AAF_ROWS) + std.num.min(out.len(), AAF_ROWS)).to_f64() + (if sound.is_empty() { 0.0 } else { 22.0 }) + (if some_muted { 32.0 } else { 0.0 })
+    panel(mut v, m, (m.w - AAF_SAVE_W) / 2.0, std.f64.max(40.0, (m.h - h) / 2.0), AAF_SAVE_W, h) { mut v =>
+        v.col("save", ui.Box { h: .Fill, gap: 6.0, pad: ui.Insets.all(14.0) }) { mut v =>
+            line(mut v, "title", "Save as AAF session", 13.0, ui.FACE_SEMIBOLD, TEXT)
+            line(mut v, "what", "One file with the audio inside, for Pro Tools and others.", 11.0, 0, DIM_TEXT)
+            v.row("choices", ui.Box { h: px(26.0), align: .Center, gap: 8.0 }) { mut v =>
+                line(mut v, "label", "As finished sound", 11.0, 0, DIM_TEXT)
+                export_toggle(mut v, "effects", "Tracks with effects", s.effects, running, 126.0, Msg.AafSave { msg: .Effects })
+            }
+            if some_muted { v.row("silent", ui.Box { h: px(26.0), align: .Center, gap: 8.0 }) { mut v =>
+                line(mut v, "label", "Heard in the other program", 11.0, 0, DIM_TEXT)
+                export_toggle(mut v, "muted", "Muted tracks", s.muted, running, 100.0, Msg.AafSave { msg: .Muted })
+            } }
+            if !sound.is_empty() {
+                line(mut v, "sound", if s.run is .Done { "Became finished sound:" } else { "Becomes finished sound:" }, 11.0, ui.FACE_SEMIBOLD, TEXT)
+                aaf_rows(mut v, "sounds", sound)
+            }
+            line(mut v, "leaves", if s.run is .Done { "Is missing in the file:" } else { "Stays behind:" }, 11.0, ui.FACE_SEMIBOLD, TEXT)
+            aaf_rows(mut v, "left", out)
+            v.space()
+            if running {
+                line(mut v, "status", "${s.note} ${std.f64.round(s.progress * 100.0).to_u32()}%", 11.0, 0, TEXT)
+            } else if !s.note.is_empty() { whole_line(mut v, "note", s.note, 11.0, 0, if s.run is .Failed { RED } else { TEXT }) }
+            v.row("buttons", ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>
+                v.space()
+                if running { button(mut v, "stop", "Stop", .Record, 80.0, 26.0, false, Msg.AafSave { msg: .Stop }) } else {
+                    button(mut v, "close", "Close", .Plain, 80.0, 26.0, false, Msg.AafSave { msg: .Close })
+                    button(mut v, "go", "Save", .On, 90.0, 26.0, false, Msg.AafSave { msg: .Start })
+                }
+            }
+        }
+    }
+}
+
+priv fn aaf_rows(mut v: ui.View<Msg>, id: str, lines: Vec<str>) {
+    let shown = if lines.len() > AAF_ROWS { AAF_ROWS - 1 } else { lines.len() }
+    v.col(id, ui.Box { gap: 2.0 }) { mut v =>
+        for i in 0..shown { v.col_ix(i, ui.Box { h: px(15.0) }) { mut v => whole_line(mut v, "one", lines[i], 11.0, 0, DIM_TEXT) } }
+        if shown < lines.len() { line(mut v, "more", "and ${lines.len() - shown} more", 11.0, 0, DIM_TEXT) }
+    }
+}
+
+/// Writes what to save as JSON, `{ name, files: [{ file, sample, name }], renders: [{ name, first, end, pieces: [{ file, first,
+/// frames }] }] }`, and keeps the song as it is now, in frames at `rate`. Returns the bytes it needs, 0 if nobody is saving.
+@export("app_aaf_save_plan")
+pub fn app_aaf_save_plan(handle: u64, rate: f64, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let len = out.len()
+    copy_text(s.model.aaf_save_plan(rate), mut out[0..len])
+}
+
+/// Writes the engine plan of one of those `renders` if `out` is long enough; returns the words it needs, 0 if it cannot be made.
+@export("app_aaf_save_input")
+pub fn app_aaf_save_input(handle: u64, place: u32, mut out: [f64]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let len = out.len()
+    s.model.aaf_save_input(place.to_u64(), mut out[0..len]).to_u32()
+}
+
+/// Says when it is and what the files have become, and writes what lies around them; false after a notice. See
+/// `Model.aaf_save_made`.
+@export("app_aaf_save_made")
+pub fn app_aaf_save_made(handle: u64, facts: [f64]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.aaf_save_made(facts)
+}
+
+/// Copies what lies before the recordings, or with `tail` behind them, if `out` is long enough; returns the bytes it needs.
+@export("app_aaf_save_file")
+pub fn app_aaf_save_file(handle: u64, tail: bool, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let .Some(made) = s.model.aaf_save.made else { return 0 }
+    let data = if tail { made.tail.view_of() } else { made.head.view_of() }
+    if data.len() <= out.len() { for i in 0..data.len() { out[i] = data[i] } }
+    data.len().to_u32()
+}
+
+/// Reports how far the page is: 0 stopped, 1 at work, 2 done, 3 failed.
+@export("app_aaf_save_state")
+pub fn app_aaf_save_state(handle: u64, state: u32, progress: f64, note: [u8]) {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let text = try { std.text.from_utf8_slice(note)? } catch { std.Malformed => return }
+    s.model.set_aaf_save(state, progress, text)
+}

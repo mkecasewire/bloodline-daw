@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url'
 import { isMainThread, parentPort, Worker, workerData } from 'node:worker_threads'
 import { Random } from './fuzz/damage.mjs'
 import { Failure, open, OUT, TARGETS, uncovered } from './fuzz/targets.mjs'
+import { SOUNDS } from './fuzz/sounds.mjs'
 
 const HANG_MS = 2000
 const BATCH_MS = 200
@@ -213,7 +214,7 @@ async function main(args) {
       console.log(`  FAILURE ${failure}\n    ${bytes.length} bytes, repeat with: node tools/fuzz.mjs ${relative(process.cwd(), file)}`)
     }
   }
-  const missing = uncovered(open('app').modules)
+  const missing = uncovered(Object.assign({}, ...['app', 'spectro', ...Object.keys(SOUNDS)].map((name) => open(name).modules)))
   if (missing.length) console.log(`No target calls these exports yet: ${missing.join(', ')}`)
   return bad
 }

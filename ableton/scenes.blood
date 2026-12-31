@@ -19,6 +19,8 @@ pub struct Slot {
     pub follow: Option<Follow> = .None
     /// Share of this clip sent to the selected chain. Zero makes a stop on its track.
     pub share: f64 = 1.0
+    /// The clip chose this chain itself, whatever the arrangement does with the selector.
+    pub chosen: bool = false
     pub mode: u32 = 0
     pub timing: u32 = 0
     pub legato: bool = false
@@ -101,39 +103,37 @@ fn Reader.follow(mut r: Reader, node: u32, once: bool) -> Option<Follow> {
     .Some(Follow { after, rounds, first: steps[0], second: steps[1], chance: b / (a + b) })
 }
 
-fn Reader.slots(mut r: Reader, mut track: Track, node: u32) {
-    let targets = r.targets(node)
-    for slot in r.doc.all(r.doc.find(node, "DeviceChain/MainSequencer/ClipSlotList"), "ClipSlot") {
-        let held = r.doc.find(slot, "ClipSlot/Value")
-        let clip = if held == 0 { 0 } else { r.doc.first(held) }
-        let made: Held = if clip == 0 { .Nothing } else { r.held(clip, targets) }
-        let follow: Option<Follow> = if made is .Nothing { .None } else { r.follow(clip, !r.doc.on(clip, "Loop/LoopOn")) }
-        let mode = if clip != 0 { r.doc.num(clip, "LaunchMode") ?? 0.0 } else { 0.0 }
-        let q = if clip != 0 { r.doc.num(clip, "LaunchQuantisation") ?? 0.0 } else { 0.0 }
-        // Global, None, 8 to 1 bars, half, quarter, eighth and sixteenth. Triplets use the straight grid.
-        let timing: u32 = match if q >= 0.0 && q <= 14.0 { q.to_u32() } else { 0 } {
-            1 => 1, 2 => 9, 3 => 8, 4 => 7, 5 => 6, 6 | 7 => 5, 8 | 9 => 4, 10 | 11 => 3, 12 | 13 | 14 => 2, _ => 0
-        }
-        track.slots.push(Slot { stops: r.doc.text(slot, "HasStop") != "false", held: move made, follow, timing,
-            mode: if mode >= 0.0 && mode <= 3.0 { mode.to_u32() } else { 0 }, legato: clip != 0 && r.doc.on(clip, "Legato") })
+fn Reader.slot(mut r: Reader, mut track: Track, slot: u32, targets: Vec<Target>) {
+    let held = r.doc.find(slot, "ClipSlot/Value")
+    let clip = if held == 0 { 0 } else { r.doc.first(held) }
+    let made: Held = if clip == 0 { .Nothing } else { r.held(clip, targets) }
+    let follow: Option<Follow> = if made is .Nothing { .None } else { r.follow(clip, !r.doc.on(clip, "Loop/LoopOn")) }
+    let mode = if clip != 0 { r.doc.num(clip, "LaunchMode") ?? 0.0 } else { 0.0 }
+    let q = if clip != 0 { r.doc.num(clip, "LaunchQuantisation") ?? 0.0 } else { 0.0 }
+    // Global, None, 8 to 1 bars, half, quarter, eighth and sixteenth. Triplets use the straight grid.
+    let timing: u32 = match if q >= 0.0 && q <= 14.0 { q.to_u32() } else { 0 } {
+        1 => 1, 2 => 9, 3 => 8, 4 => 7, 5 => 6, 6 | 7 => 5, 8 | 9 => 4, 10 | 11 => 3, 12 | 13 | 14 => 2, _ => 0
     }
+    track.slots.push(Slot { stops: r.doc.text(slot, "HasStop") != "false", held: move made, follow, timing,
+        mode: if mode >= 0.0 && mode <= 3.0 { mode.to_u32() } else { 0 }, legato: clip != 0 && r.doc.on(clip, "Legato") })
+}
+
+// What a clip in a slot plays. None for one without length.
+fn Reader.held_place(r: Reader, clip: u32) -> Option<Place> {
+    let from = r.doc.num(clip, "Loop/LoopStart") ?? 0.0
+    let to = r.doc.num(clip, "Loop/LoopEnd") ?? 0.0
+    if !(to > from) || from.abs() > FAR || to > FAR { return .None }
+    .Some(Place { start: 0.0, length: to - from, offset: from, loop_on: r.doc.on(clip, "Loop/LoopOn"), loop_start: from, loop_end: to })
 }
 
 fn Reader.held(mut r: Reader, clip: u32, targets: Vec<Target>) -> Held {
     let audio = r.doc.is(clip, "AudioClip")
     if !audio && !r.doc.is(clip, "MidiClip") { return .Nothing }
-    if audio && r.doc.on(clip, "Disabled") {
-        r.muted += 1
-        return .Nothing
-    }
-    let from = r.doc.num(clip, "Loop/LoopStart") ?? 0.0
-    let to = r.doc.num(clip, "Loop/LoopEnd") ?? 0.0
-    if !(to > from) || from.abs() > FAR || to > FAR {
+    let .Some(place) = r.held_place(clip) else {
         r.broken += 1
         return .Nothing
     }
-    let once = !r.doc.on(clip, "Loop/LoopOn")
-    let place = Place { start: 0.0, length: to - from, offset: from, loop_on: !once, loop_start: from, loop_end: to }
+    let once = !place.loop_on
     let made: Held = if audio { r.held_audio(clip, place, targets) } else if r.note_clip(clip, place, targets) is .Some(c) {
         .Notes { clip: c.clone(), once }
     } else { .Nothing }
@@ -184,7 +184,7 @@ fn Reader.held_audio(mut r: Reader, clip: u32, place: Place, targets: Vec<Target
     r.clips += 1
     if early { r.early += 1 }
     .Audio {
-        clip: Clip { source: k, name: r.doc.text(clip, "Name"), start: 0.0, offset, dur, gain: r.doc.num(clip, "SampleVolume") ?? 1.0, fade_in: 0.0, fade_out: 0.0, tempo: h.tempo, pitch: h.pitch, warp_mode: r.warp_mode(clip), colour: r.clip_colour(clip) }
+        clip: Clip { source: k, name: r.doc.text(clip, "Name"), start: 0.0, offset, dur, gain: r.doc.num(clip, "SampleVolume") ?? 1.0, fade_in: 0.0, fade_out: 0.0, tempo: h.tempo, pitch: h.pitch, off: r.doc.on(clip, "Disabled"), warp_mode: r.warp_mode(clip), colour: r.clip_colour(clip) }
         once: !place.loop_on, moves: r.envelopes(clip, place, targets)
     }
 }

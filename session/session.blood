@@ -96,6 +96,12 @@ pub struct Track {
     /// A separate stereo output of an instrument, by device id and bus number (1 to 7).
     @std.Json(omit_empty)
     pub output: Option<OutputPair> = .None
+    /// Semitones that the pitch wheel bends its instrument either way; none for the usual two. A layer bends as far as its source.
+    @std.Json(omit_empty)
+    pub bend_range: Option<u32> = .None
+    /// The tracks it is edited together with; see `edit_together.blood`.
+    @std.Json(omit_empty)
+    pub joined: Option<Joined> = .None
 }
 
 /// A piece of a sample, or a window on a list of notes, on a track. `start` is in beats; `offset`, `dur` and the fades
@@ -140,12 +146,18 @@ pub struct Clip {
     /// Clips with the same number share their contents; see `linked.blood`.
     @std.Json(omit_empty)
     pub link: Option<u32> = .None
+    /// The clips it is taken together with; see `boxes.blood`.
+    @std.Json(omit_empty)
+    pub boxed: Option<ClipBox> = .None
     /// The curve of the fade or crossfade at its start, if it is not the usual one; see `Curve`.
     @std.Json(omit_empty)
     pub curve_in: Option<Curve> = .None
     /// The same at its end.
     @std.Json(omit_empty)
     pub curve_out: Option<Curve> = .None
+    /// `true` if it is silent, else nothing: a `false` would change the marks of renders in frozen songs.
+    @std.Json(omit_empty)
+    pub mute: Option<bool> = .None
 }
 
 /// Everything undo covers. Tracks are in display order; clips are in no particular order.
@@ -192,12 +204,21 @@ pub struct Project {
     /// See `crossfader.blood`; none as long as it stands where a new one does.
     @std.Json(omit_empty)
     pub crossfader: Option<Crossfader> = .None
+    /// See `fader_links.blood`.
+    @std.Json(omit_empty)
+    pub links: Vec<FaderLink> = []
     /// See `chords.blood`.
     @std.Json(omit_empty)
     pub chords: Vec<SongChord> = []
     /// See `lyrics.blood`.
     @std.Json(omit_empty)
     pub lyrics: Vec<LyricLine> = []
+    /// See `credits.blood`; none while they are empty.
+    @std.Json(omit_empty)
+    pub credits: Option<Credits> = .None
+    /// See `to_do.blood`.
+    @std.Json(omit_empty)
+    pub to_dos: Vec<ToDo> = []
     // See `mixes.blood`.
     @std.Json(omit_empty)
     priv mixes: Vec<Mix> = []
@@ -206,9 +227,15 @@ pub struct Project {
     priv mix_devices: Vec<Device> = []
     @std.Json(omit_empty)
     priv last_mix: Option<LastMix> = .None
+    /// See `sheet.blood`; none as long as nothing was chosen.
+    @std.Json(omit_empty)
+    pub sheet: Option<Sheet> = .None
     // See `take_marks.blood`.
     @std.Json(omit_empty)
     priv take_books: Vec<TakeBook> = []
+    // See `imported.blood`.
+    @std.Json(omit_empty)
+    priv imports: Vec<ImportList> = []
     // Tracks, clips, sends, devices, rows, markers and the clips of cells share one id sequence.
     priv next_id: u32
 }
@@ -235,9 +262,14 @@ pub struct Session {
     priv base: Option<Project>
     // First id reserved for temporary renders during practice, or zero outside practice.
     priv practice_from: u32 = 0
+    // Whether the open gesture is only tried.
+    priv trial: bool = false
     priv rev: u64
     priv material: u64 = 1
     priv take: Option<Take> = .None
+    // Whether another machine leads, and whether somebody chose the loop since; see `set_led`. Neither saved nor undone.
+    priv led: bool = false
+    priv loop_woken: bool = false
     // What the host has made from plugins. Neither saved nor undone.
     priv renders: Vec<Render> = []
     // An edit was refused for the sake of a frozen track; see `take_refusal`.
@@ -249,11 +281,15 @@ pub struct Session {
     // What the host is stretching at the moment.
     priv making: Vec<Wanted> = []
     // Notes that a clip plays for now; see `try_notes`. Neither saved nor undone.
-    priv tried: Option<(u32, Vec<notes.Note>)> = .None
+    priv tried: Vec<(u32, Vec<notes.Note>)> = []
+    // What a take has added so far; see `try_added`. Neither saved nor undone.
+    priv adding: Option<AddedNotes> = .None
     // See `hear_take`. Neither saved nor undone.
     priv heard_take: Option<(u32, u32)> = .None
     // The frozen tracks that play live, see `wake`.
     priv awake: Vec<u32> = []
+    /// Frozen layers that a hand can play.
+    priv at_hand: Vec<u32> = []
     // Controls held by hand while the song plays; see `hold`. Neither saved nor undone.
     priv held: Vec<(Control, f64)> = []
     // See `turn_down`.
@@ -267,8 +303,6 @@ pub struct Session {
     priv left_behind: bool = false
     // Plain-text song notepad; saved with the project, not part of song undo.
     priv notepad: str = ""
-    // See `keep_import`. Saved, but not undone.
-    priv imported: Option<ImportList> = .None
 }
 
 priv fn empty_project() -> Project {
@@ -309,18 +343,20 @@ priv fn replace_project(mut s: Session, move p: Project) {
     store_texts(mut s)
     s.base = .None
     s.practice_from = 0
+    s.trial = false
     s.renders.clear()
     s.named.clear()
     s.stretches.clear()
     s.making.clear()
-    s.tried = .None
+    s.tried = []
     s.heard_take = .None
     s.awake = []
+    s.at_hand = []
     s.held.clear()
     s.quieter = 1.0
+    s.loop_woken = false
     s.wrote = 0
     s.notepad = ""
-    s.imported = .None
     sweep(mut s)
 }
 
@@ -400,7 +436,7 @@ pub fn Project.heard_on(p: Project, track: u32, to: f64) -> Vec<(u64, f64)> {
 }
 
 /// Whether a track is heard: neither it nor a group around it is muted and, if anything is soloed, so is it, a group
-/// around it or something inside it. Returns are heard unless muted.
+/// around it or something inside it. Returns are heard unless muted. A linked fader mutes and solos its tracks.
 pub fn Project.audible(p: Project, t: Track) -> bool {
     let .Some(i) = track_index(p, t.id) else { return false }
     heard(p, targets(p))[i]
@@ -447,10 +483,11 @@ priv fn targets_with(p: Project, rows: TrackRows) -> Vec<u64> {
 // Whether each track is heard. Groups stand above their members, so one pass down and one up are enough.
 priv fn heard(p: Project, out: [u64]) -> Vec<bool> {
     let n = p.tracks.len()
-    let any = p.tracks.view_of().any { t => t.solo }
-    let muted = [t.mute for t in p.tracks]
-    let above = [t.solo for t in p.tracks]
-    let inside = [t.solo for t in p.tracks]
+    // A return cannot be soloed.
+    let above = [t.solo || (t.kind != RETURN && p.links.view_of().any({ l => l.solo && has(l.tracks, t.id) })) for t in p.tracks]
+    let any = above.view_of().any { on => on }
+    let muted = [t.mute || p.links.view_of().any({ l => l.mute && has(l.tracks, t.id) }) for t in p.tracks]
+    let inside = above.clone()
     for i in 0..n {
         if out[i] == n { continue }
         muted[i] = muted[i] || muted[out[i]]
@@ -532,14 +569,14 @@ priv fn project_material_changed(p: Project, other: Project) -> bool {
         if !same_cell_sound(p.cells[i], other.cells[i]) { break false }
     } else { true }
     !same_tracks || ((has_macro_motion(p) || has_macro_motion(other)) && p != other) || !same_bars || p.bpm != other.bpm || p.tuning != other.tuning || p.throws != other.throws || !same_clips || !same_cells || cell_bases_changed(p, other) || !same_rows(p.rows, other.rows) || !same_fades(p, other)
-        || ((p.key != other.key || p.chords != other.chords) && p.tracks.view_of().any({ t => follows_chords(t) }))
+        || ((p.key != other.key || p.chords != other.chords) && (chords_play(p.main_effects) || p.tracks.view_of().any({ t => follows_chords(t) })))
 }
 
 priv fn same_clip_sound(a: Clip, b: Clip) -> bool {
     a.id == b.id && a.track == b.track && a.sample == b.sample && a.start == b.start && a.offset == b.offset
         && a.dur == b.dur && a.gain == b.gain && a.fade_in == b.fade_in && a.fade_out == b.fade_out
         && a.tempo == b.tempo && a.pitch == b.pitch && a.stretch_mode == b.stretch_mode && a.cross_in == b.cross_in && a.cross_out == b.cross_out
-        && a.line == b.line && a.takes == b.takes && a.link == b.link && a.curve_in == b.curve_in && a.curve_out == b.curve_out
+        && a.line == b.line && a.takes == b.takes && a.link == b.link && a.mute == b.mute && a.curve_in == b.curve_in && a.curve_out == b.curve_out
 }
 
 priv fn same_cell_sound(a: Cell, b: Cell) -> bool {
@@ -547,7 +584,7 @@ priv fn same_cell_sound(a: Cell, b: Cell) -> bool {
     if a.clip is .Some(x) && b.clip is .Some(y) {
         return x.id == y.id && x.sample == y.sample && x.offset == y.offset && x.dur == y.dur
             && x.gain == y.gain && x.fade_in == y.fade_in && x.fade_out == y.fade_out && x.line == y.line
-            && x.once == y.once && x.tempo == y.tempo && x.pitch == y.pitch && x.stretch_mode == y.stretch_mode && x.then == y.then && x.link == y.link && x.launch == y.launch && x.lanes == y.lanes
+            && x.once == y.once && x.tempo == y.tempo && x.pitch == y.pitch && x.stretch_mode == y.stretch_mode && x.then == y.then && x.link == y.link && x.mute == y.mute && x.launch == y.launch && x.lanes == y.lanes
     }
     a.clip.is_none() && b.clip.is_none()
 }
@@ -558,7 +595,7 @@ priv fn new_material(mut s: Session) {
 }
 
 priv fn same_routes(a: Track, b: Track) -> bool {
-    if a.id != b.id || a.kind != b.kind || a.group != b.group || a.sends.len() != b.sends.len() || a.delay != b.delay || a.layer != b.layer || a.output != b.output { return false }
+    if a.id != b.id || a.kind != b.kind || a.group != b.group || a.sends.len() != b.sends.len() || a.delay != b.delay || a.layer != b.layer || a.bend_range != b.bend_range || a.output != b.output { return false }
     for i in 0..a.sends.len() {
         if a.sends[i].id != b.sends[i].id || a.sends[i].to != b.sends[i].to || a.sends[i].before != b.sends[i].before { return false }
     }
@@ -572,7 +609,9 @@ priv fn finish(mut s: Session, move before: Project) -> bool {
     store_texts(mut s)
     share_edits(mut s, before)
     carry_books(mut s.p, before)
+    settle_branches(mut s.p)
     prune_macros(mut s.p)
+    prune_links(mut s.p)
     prune_lanes(mut s.p)
     prune_others(mut s.p)
     obey_macros(mut s.p)
@@ -585,6 +624,9 @@ priv fn finish(mut s: Session, move before: Project) -> bool {
     prune_keys(mut s.p)
     prune_layers(mut s.p)
     prune_outputs(mut s.p)
+    prune_sheet(mut s.p)
+    prune_joined(mut s.p)
+    prune_boxes(mut s.p)
     check_keys(mut s.p)
     if locked || s.p.tracks.len() > MAX_TRACKS || s.p.clips.len() > MAX_CLIPS || send_count(s.p) > MAX_SENDS
         || device_count(s.p) > MAX_DEVICES || motion_count(s.p) > MAX_MOTIONS || plugin_text(s.texts, s.p) > MAX_PLUGIN_TEXT
@@ -649,7 +691,8 @@ priv fn record_with(mut s: Session, move before: Project, mat: bool) {
     trim_notes(mut s)
 }
 
-// What an undo step holds: one or more invertible deltas (normally 1; > 1 when `write_moves` merges a pass).
+// What an undo step holds. The page keeps the newest ones for the next day: see `kept_steps.blood`, which writes and reads the
+// types down to `ProjectDelta` as JSON. A step has one or more invertible deltas (normally 1; > 1 when `write_moves` merges a pass).
 priv struct UndoStep {
     deltas: Vec<ProjectDelta>
     material: bool
@@ -688,10 +731,28 @@ priv fn diff_opt<T: Eq + Clone>(before: T, after: T) -> Option<T> {
     if before != after { .Some(before.clone()) } else { .None }
 }
 
+// The same for a field that may have nothing: `.Clear` if it had nothing before.
+priv fn swap_patch<T: std.Storable>(mut field: Option<T>, mut saved: std.FieldPatch<T>) {
+    if saved is .Unchanged { return }
+    let old = std.FieldPatch.into_option(std.mem.replace(mut saved, .Unchanged))
+    if move old is .Some(v) { saved = was_patch(std.mem.replace(mut field, move v)) }
+}
+
+priv fn diff_patch<T: Eq + Clone>(before: Option<T>, after: Option<T>) -> std.FieldPatch<T> {
+    if before != after { was_patch(before.clone()) } else { .Unchanged }
+}
+
+priv fn was_patch<T>(move x: Option<T>) -> std.FieldPatch<T> { if move x is .Some(value) { .Set { value: move value } } else { .Clear } }
+
+// An element of a list and its place there.
+@derive(std.Json)
+priv struct PatchItem<T> { at: u64, x: T }
+
 // Invertible patch for a `Vec<T>`: swaps only changed elements or the minimal differing span.
+@derive(std.Json)
 priv enum VecPatch<T> {
     None
-    Replace { items: Vec<(u64, T)> }
+    Replace { items: Vec<PatchItem<T>> }
     Splice { start: u64, len: u64, items: Vec<T> }
 }
 
@@ -699,9 +760,9 @@ priv fn diff_vec<T: Eq + Clone>(before: [T], after: [T]) -> VecPatch<T> {
     let n = before.len()
     let m = after.len()
     if n == m {
-        let items: Vec<(u64, T)> = []
+        let items: Vec<PatchItem<T>> = []
         for i in 0..n {
-            if before[i] != after[i] { items.push((i, before[i].clone())) }
+            if before[i] != after[i] { items.push(PatchItem { at: i, x: before[i].clone() }) }
         }
         return if items.is_empty() { .None } else { .Replace { items: move items } }
     }
@@ -723,7 +784,7 @@ priv fn apply_vec_patch<T: std.Storable>(mut target: Vec<T>, mut patch: VecPatch
         .None => {}
         .Replace { items } => {
             for pair in mut items {
-                std.mem.swap(mut target[pair.0], mut pair.1)
+                std.mem.swap(mut target[pair.at], mut pair.x)
             }
             patch = .Replace { items: move items }
         }
@@ -759,30 +820,55 @@ priv fn apply_vec_patch<T: std.Storable>(mut target: Vec<T>, mut patch: VecPatch
     }
 }
 
+@derive(std.Json)
 priv struct TrackPatch {
     index: u64
+    @std.Json(omit_empty)
     id: Option<u32> = .None
+    @std.Json(omit_empty)
     name: Option<str> = .None
+    @std.Json(omit_empty)
     colour: Option<u32> = .None
+    @std.Json(omit_empty)
     gain: Option<f64> = .None
+    @std.Json(omit_empty)
     pan: Option<f64> = .None
+    @std.Json(omit_empty)
     mute: Option<bool> = .None
+    @std.Json(omit_empty)
     solo: Option<bool> = .None
+    @std.Json(omit_empty)
     kind: Option<u32> = .None
+    @std.Json(omit_empty)
     group: Option<u32> = .None
+    @std.Json(omit_empty)
     sends: Option<Vec<Send>> = .None
-    instrument: Option<Option<Device>> = .None
+    @std.Json(omit_empty)
+    instrument: std.FieldPatch<Device> = .Unchanged
+    @std.Json(omit_empty)
     effects: Option<Vec<Device>> = .None
     lanes: VecPatch<Lane> = .None
+    @std.Json(omit_empty)
     motions: Option<Vec<Motion>> = .None
+    @std.Json(omit_empty)
     macros: Option<Vec<Macro>> = .None
+    @std.Json(omit_empty)
     delay: Option<f64> = .None
-    frozen: Option<Option<Frozen>> = .None
-    layer: Option<Option<Layer>> = .None
-    side: Option<Option<Side>> = .None
-    output: Option<Option<OutputPair>> = .None
+    @std.Json(omit_empty)
+    frozen: std.FieldPatch<Frozen> = .Unchanged
+    @std.Json(omit_empty)
+    layer: std.FieldPatch<Layer> = .Unchanged
+    @std.Json(omit_empty)
+    bend_range: std.FieldPatch<u32> = .Unchanged
+    @std.Json(omit_empty)
+    side: std.FieldPatch<Side> = .Unchanged
+    @std.Json(omit_empty)
+    output: std.FieldPatch<OutputPair> = .Unchanged
+    @std.Json(omit_empty)
+    joined: std.FieldPatch<Joined> = .Unchanged
 }
 
+@derive(std.Json)
 priv enum TrackListPatch {
     None
     Replace { items: Vec<TrackPatch> }
@@ -803,16 +889,18 @@ priv fn diff_track(index: u64, a: Track, b: Track) -> Option<TrackPatch> {
         kind: diff_opt(a.kind, b.kind)
         group: diff_opt(a.group, b.group)
         sends: diff_opt(a.sends, b.sends)
-        instrument: diff_opt(a.instrument, b.instrument)
+        instrument: diff_patch(a.instrument, b.instrument)
         effects: diff_opt(a.effects, b.effects)
         lanes: diff_vec(a.lanes, b.lanes)
         motions: diff_opt(a.motions, b.motions)
         macros: diff_opt(a.macros, b.macros)
         delay: diff_opt(a.delay, b.delay)
-        frozen: diff_opt(a.frozen, b.frozen)
-        layer: diff_opt(a.layer, b.layer)
-        side: diff_opt(a.side, b.side)
-        output: diff_opt(a.output, b.output)
+        frozen: diff_patch(a.frozen, b.frozen)
+        layer: diff_patch(a.layer, b.layer)
+        bend_range: diff_patch(a.bend_range, b.bend_range)
+        side: diff_patch(a.side, b.side)
+        output: diff_patch(a.output, b.output)
+        joined: diff_patch(a.joined, b.joined)
     })
 }
 
@@ -827,16 +915,18 @@ priv fn apply_track_patch(mut t: Track, mut p: TrackPatch) {
     swap_opt(mut t.kind, mut p.kind)
     swap_opt(mut t.group, mut p.group)
     swap_opt(mut t.sends, mut p.sends)
-    swap_opt(mut t.instrument, mut p.instrument)
+    swap_patch(mut t.instrument, mut p.instrument)
     swap_opt(mut t.effects, mut p.effects)
     apply_vec_patch(mut t.lanes, mut p.lanes)
     swap_opt(mut t.motions, mut p.motions)
     swap_opt(mut t.macros, mut p.macros)
     swap_opt(mut t.delay, mut p.delay)
-    swap_opt(mut t.frozen, mut p.frozen)
-    swap_opt(mut t.layer, mut p.layer)
-    swap_opt(mut t.side, mut p.side)
-    swap_opt(mut t.output, mut p.output)
+    swap_patch(mut t.frozen, mut p.frozen)
+    swap_patch(mut t.layer, mut p.layer)
+    swap_patch(mut t.bend_range, mut p.bend_range)
+    swap_patch(mut t.side, mut p.side)
+    swap_patch(mut t.output, mut p.output)
+    swap_patch(mut t.joined, mut p.joined)
 }
 
 priv fn diff_tracks(before: [Track], after: [Track]) -> TrackListPatch {
@@ -882,36 +972,73 @@ priv fn apply_track_list_patch(mut tracks: Vec<Track>, mut patch: TrackListPatch
     }
 }
 
+// What can be nothing in the project is a `FieldPatch` here: as an `Option` in an `Option` it would not come back from JSON.
+@derive(std.Json)
 priv struct ProjectDelta {
+    @std.Json(omit_empty)
     name: Option<str> = .None
+    @std.Json(omit_empty)
     bpm: Option<Tempo> = .None
+    @std.Json(omit_empty)
     beats_per_bar: Option<Meter> = .None
+    @std.Json(omit_empty)
     loop_on: Option<bool> = .None
+    @std.Json(omit_empty)
     loop_start: Option<f64> = .None
+    @std.Json(omit_empty)
     loop_end: Option<f64> = .None
+    @std.Json(omit_empty)
     metronome: Option<bool> = .None
+    @std.Json(omit_empty)
     master_gain: Option<f64> = .None
     tracks: TrackListPatch = .None
     clips: VecPatch<Clip> = .None
+    @std.Json(omit_empty)
     main_effects: Option<Vec<Device>> = .None
     main_lanes: VecPatch<Lane> = .None
+    @std.Json(omit_empty)
     main_motions: Option<Vec<Motion>> = .None
+    @std.Json(omit_empty)
     main_macros: Option<Vec<Macro>> = .None
+    @std.Json(omit_empty)
     rows: Option<Vec<Row>> = .None
     cells: VecPatch<Cell> = .None
+    @std.Json(omit_empty)
     markers: Option<Vec<Marker>> = .None
-    tuning: Option<Option<Tuning>> = .None
+    @std.Json(omit_empty)
+    tuning: std.FieldPatch<Tuning> = .Unchanged
+    @std.Json(omit_empty)
     others: Option<Vec<Other>> = .None
+    @std.Json(omit_empty)
     throws: Option<u32> = .None
-    video: Option<Option<Video>> = .None
-    key: Option<Option<SongKey>> = .None
+    @std.Json(omit_empty)
+    video: std.FieldPatch<Video> = .Unchanged
+    @std.Json(omit_empty)
+    key: std.FieldPatch<SongKey> = .Unchanged
+    @std.Json(omit_empty)
     chords: Option<Vec<SongChord>> = .None
+    @std.Json(omit_empty)
     take_books: Option<Vec<TakeBook>> = .None
+    @std.Json(omit_empty)
+    imports: Option<Vec<ImportList>> = .None
+    @std.Json(omit_empty)
     lyrics: Option<Vec<LyricLine>> = .None
+    @std.Json(omit_empty)
+    credits: std.FieldPatch<Credits> = .Unchanged
+    @std.Json(omit_empty)
+    to_dos: Option<Vec<ToDo>> = .None
+    @std.Json(omit_empty)
     mixes: Option<Vec<Mix>> = .None
+    @std.Json(omit_empty)
     mix_devices: Option<Vec<Device>> = .None
-    last_mix: Option<Option<LastMix>> = .None
-    crossfader: Option<Option<Crossfader>> = .None
+    @std.Json(omit_empty)
+    last_mix: std.FieldPatch<LastMix> = .Unchanged
+    @std.Json(omit_empty)
+    crossfader: std.FieldPatch<Crossfader> = .Unchanged
+    @std.Json(omit_empty)
+    sheet: Option<Option<Sheet>> = .None
+    links: Option<Vec<FaderLink>> = .None
+    @std.Json(omit_empty)
     next_id: Option<u32> = .None
 }
 
@@ -934,18 +1061,23 @@ priv fn diff_projects(a: Project, b: Project) -> ProjectDelta {
         rows: diff_opt(a.rows, b.rows)
         cells: diff_vec(a.cells, b.cells)
         markers: diff_opt(a.markers, b.markers)
-        tuning: diff_opt(a.tuning, b.tuning)
+        tuning: diff_patch(a.tuning, b.tuning)
         others: diff_opt(a.others, b.others)
         throws: diff_opt(a.throws, b.throws)
-        video: diff_opt(a.video, b.video)
-        key: diff_opt(a.key, b.key)
+        video: diff_patch(a.video, b.video)
+        key: diff_patch(a.key, b.key)
         chords: diff_opt(a.chords, b.chords)
         take_books: diff_opt(a.take_books, b.take_books)
+        imports: diff_opt(a.imports, b.imports)
         lyrics: diff_opt(a.lyrics, b.lyrics)
+        credits: diff_patch(a.credits, b.credits)
+        to_dos: diff_opt(a.to_dos, b.to_dos)
         mixes: diff_opt(a.mixes, b.mixes)
         mix_devices: diff_opt(a.mix_devices, b.mix_devices)
-        last_mix: diff_opt(a.last_mix, b.last_mix)
-        crossfader: diff_opt(a.crossfader, b.crossfader)
+        last_mix: diff_patch(a.last_mix, b.last_mix)
+        crossfader: diff_patch(a.crossfader, b.crossfader)
+        sheet: diff_opt(a.sheet, b.sheet)
+        links: diff_opt(a.links, b.links)
         next_id: diff_opt(a.next_id, b.next_id)
     }
 }
@@ -968,18 +1100,23 @@ priv fn apply_delta(mut p: Project, mut d: ProjectDelta) {
     swap_opt(mut p.rows, mut d.rows)
     apply_vec_patch(mut p.cells, mut d.cells)
     swap_opt(mut p.markers, mut d.markers)
-    swap_opt(mut p.tuning, mut d.tuning)
+    swap_patch(mut p.tuning, mut d.tuning)
     swap_opt(mut p.others, mut d.others)
     swap_opt(mut p.throws, mut d.throws)
-    swap_opt(mut p.video, mut d.video)
-    swap_opt(mut p.key, mut d.key)
+    swap_patch(mut p.video, mut d.video)
+    swap_patch(mut p.key, mut d.key)
     swap_opt(mut p.chords, mut d.chords)
     swap_opt(mut p.take_books, mut d.take_books)
+    swap_opt(mut p.imports, mut d.imports)
     swap_opt(mut p.lyrics, mut d.lyrics)
+    swap_patch(mut p.credits, mut d.credits)
+    swap_opt(mut p.to_dos, mut d.to_dos)
     swap_opt(mut p.mixes, mut d.mixes)
     swap_opt(mut p.mix_devices, mut d.mix_devices)
-    swap_opt(mut p.last_mix, mut d.last_mix)
-    swap_opt(mut p.crossfader, mut d.crossfader)
+    swap_patch(mut p.last_mix, mut d.last_mix)
+    swap_patch(mut p.crossfader, mut d.crossfader)
+    swap_opt(mut p.sheet, mut d.sheet)
+    swap_opt(mut p.links, mut d.links)
     swap_opt(mut p.next_id, mut d.next_id)
 }
 
@@ -987,13 +1124,13 @@ priv fn lane_patch_points(lp: VecPatch<Lane>) -> u64 {
     let n: u64 = 0
     match lp {
         .None => {}
-        .Replace { items } => { for (_, l) in items { n += l.points.len() } }
+        .Replace { items } => { for y in items { n += y.x.points.len() } }
         .Splice { items, .. } => { for l in items { n += l.points.len() } }
     }
     n
 }
 
-priv fn device_settings_len(d: Device) -> u64 { d.params.len() + d.samples.len() }
+priv fn device_settings_len(d: Device) -> u64 { d.params.len() + d.samples.len() + d.pad_borders.len() }
 
 priv fn track_weight(t: Track) -> (u64, u64) {
     let settings: u64 = 0
@@ -1024,7 +1161,7 @@ priv fn delta_weight(d: ProjectDelta) -> u64 {
         .None => {}
         .Replace { items } => {
             for tp in items {
-                if tp.instrument is .Some(.Some(dev)) { settings += device_settings_len(dev) }
+                if tp.instrument is .Set { value: dev } { settings += device_settings_len(dev) }
                 if tp.effects is .Some(ds) { for dev in ds { settings += dev.params.len() } }
                 points += lane_patch_points(tp.lanes)
             }
@@ -1041,21 +1178,24 @@ priv fn delta_weight(d: ProjectDelta) -> u64 {
     if d.others is .Some(xs) { for x in xs { settings += x.kept.params.len() + x.kept.samples.len() } }
     if d.mix_devices is .Some(ds) { for dev in ds { settings += dev.params.len() } }
     if d.take_books is .Some(xs) { for b in xs { settings += b.marks.len() } }
+    if d.imports is .Some(xs) { for x in xs { settings += x.lines.len() + x.lost.len() } }
     let markers: u64 = if d.markers is .Some(xs) { xs.len() } else { 0 }
     let chords: u64 = if d.chords is .Some(xs) { xs.len() / 4 } else { 0 }
     let lyrics: u64 = if d.lyrics is .Some(xs) { xs.len() / 4 } else { 0 }
-    clips + cells + markers + chords + lyrics + (settings + points) / 8
+    let credits: u64 = if d.credits is .Set(c) { (c.people.len() + c.samples.len()) / 4 } else { 0 }
+    let to_dos: u64 = if d.to_dos is .Some(xs) { xs.len() } else { 0 }
+    clips + cells + markers + chords + lyrics + credits + to_dos + (settings + points) / 8
 }
 
 priv fn delta_uses(d: ProjectDelta, sample: u32) -> bool {
     match d.clips {
         .None => {}
-        .Replace { items } => { if items.view_of().any({ pair => pair.1.sample == sample }) { return true } }
+        .Replace { items } => { if items.view_of().any({ y => y.x.sample == sample }) { return true } }
         .Splice { items, .. } => { if items.view_of().any({ c => c.sample == sample }) { return true } }
     }
     match d.cells {
         .None => {}
-        .Replace { items } => { if items.view_of().any({ pair => pair.1.clip is .Some(x) && x.sample == sample }) { return true } }
+        .Replace { items } => { if items.view_of().any({ y => y.x.clip is .Some(x) && x.sample == sample }) { return true } }
         .Splice { items, .. } => { if items.view_of().any({ c => c.clip is .Some(x) && x.sample == sample }) { return true } }
     }
     if d.others is .Some(xs) && xs.view_of().any({ x => has(x.kept.samples, sample) }) { return true }
@@ -1065,9 +1205,9 @@ priv fn delta_uses(d: ProjectDelta, sample: u32) -> bool {
         .None => {}
         .Replace { items } => {
             for tp in items {
-                if tp.instrument is .Some(.Some(dev)) && has(dev.samples, sample) { return true }
+                if tp.instrument is .Set { value: dev } && has(dev.samples, sample) { return true }
                 if tp.effects is .Some(ds) && ds.view_of().any({ dev => has(dev.samples, sample) }) { return true }
-                if tp.frozen is .Some(.Some(f)) && f.sample == sample { return true }
+                if tp.frozen is .Set { value: f } && f.sample == sample { return true }
             }
         }
         .Splice { items, .. } => {
@@ -1084,12 +1224,12 @@ priv fn delta_uses(d: ProjectDelta, sample: u32) -> bool {
 priv fn mark_delta_lists(lists: Vec<NoteList>, d: ProjectDelta, mut used: Vec<bool>) {
     match d.clips {
         .None => {}
-        .Replace { items } => { for (_, c) in items { if list_index(lists, c.sample) is .Some(k) { used[k] = true } } }
+        .Replace { items } => { for y in items { if list_index(lists, y.x.sample) is .Some(k) { used[k] = true } } }
         .Splice { items, .. } => { for c in items { if list_index(lists, c.sample) is .Some(k) { used[k] = true } } }
     }
     match d.cells {
         .None => {}
-        .Replace { items } => { for (_, c) in items { if c.clip is .Some(x) && list_index(lists, x.sample) is .Some(k) { used[k] = true } } }
+        .Replace { items } => { for y in items { if y.x.clip is .Some(x) && list_index(lists, x.sample) is .Some(k) { used[k] = true } } }
         .Splice { items, .. } => { for c in items { if c.clip is .Some(x) && list_index(lists, x.sample) is .Some(k) { used[k] = true } } }
     }
 }
@@ -1109,7 +1249,7 @@ priv fn mark_delta_texts(texts: Vec<Text>, d: ProjectDelta, mut used: Vec<bool>)
         .None => {}
         .Replace { items } => {
             for tp in items {
-                if tp.instrument is .Some(.Some(dev)) { mark_device_texts(texts, dev, mut used) }
+                if tp.instrument is .Set { value: dev } { mark_device_texts(texts, dev, mut used) }
                 if tp.effects is .Some(ds) { for dev in ds { mark_device_texts(texts, dev, mut used) } }
             }
         }
@@ -1144,6 +1284,22 @@ pub fn Session.begin_practice(mut s: Session) {
     s.practice_from = s.next_sample
 }
 
+/// Opens a gesture for what is only tried: it is taken back, not kept, if another gesture takes over. `keep_trial` keeps it.
+pub fn Session.begin_trial(mut s: Session) {
+    s.begin()
+    s.trial = true
+}
+
+/// Whether the open gesture is one of `begin_trial`.
+pub fn Session.in_trial(s: Session) -> bool { s.trial }
+
+/// Closes what was tried as one undo step.
+pub fn Session.keep_trial(mut s: Session) {
+    if !s.trial { return }
+    s.trial = false
+    s.commit()
+}
+
 /// Whether the open gesture is for practice.
 pub fn Session.practising(s: Session) -> bool { s.practice_from != 0 }
 
@@ -1161,7 +1317,7 @@ pub fn Session.restart(mut s: Session) -> bool {
 
 /// Closes the gesture and records it as one undo step, if it changed anything.
 pub fn Session.commit(mut s: Session) {
-    if s.practising() { s.cancel(); return }
+    if s.practising() || s.trial { s.cancel(); return }
     let base = std.mem.replace(mut s.base, .None)
     if move base is .Some(b) {
         if s.p != b { record(mut s, move b) } else { sweep(mut s) }
@@ -1173,6 +1329,7 @@ pub fn Session.commit(mut s: Session) {
 pub fn Session.cancel(mut s: Session) {
     s.restart()
     s.base = .None
+    s.trial = false
     if s.practising() {
         let first = s.practice_from
         s.stretches.retain { x => x.id < first }
@@ -1195,16 +1352,21 @@ pub fn Session.can_undo(s: Session) -> bool {
 /// Whether `redo` would do something.
 pub fn Session.can_redo(s: Session) -> bool { s.take.is_none() && !s.redos.is_empty() }
 
-/// Takes back the last step, committing an open gesture first. False when there is none, and during a take.
+/// Takes back the last step, committing an open gesture first, or only what is tried. False when there is none, and during a take.
 pub fn Session.undo(mut s: Session) -> bool {
     if s.take.is_some() { return false }
+    if s.trial && s.base is .Some(b) && s.p != b { s.cancel(); return true }
     s.commit()
     let u = s.undos.pop() catch { NotFound { .. } => return false }
     s.history_weight = std.u64.saturating_sub(s.history_weight, u.weight)
     s.wrote = 0
     s.rev += 1
     if u.material { new_material(mut s) }
+    let looped = s.p.loop_on
+    let held = s.pressed()
     apply_step_undo(mut s.p, mut u)
+    s.keep_pressed(held)
+    if s.p.loop_on != looped { wake_loop(mut s) }
     s.redos.push(move u)
     sweep_stretches(mut s)
     true
@@ -1218,7 +1380,11 @@ pub fn Session.redo(mut s: Session) -> bool {
     s.wrote = 0
     s.rev += 1
     if u.material { new_material(mut s) }
+    let looped = s.p.loop_on
+    let held = s.pressed()
     apply_step_redo(mut s.p, mut u)
+    s.keep_pressed(held)
+    if s.p.loop_on != looped { wake_loop(mut s) }
     s.history_weight += u.weight
     s.undos.push(move u)
     sweep_stretches(mut s)
@@ -1271,6 +1437,7 @@ pub fn Session.set_loop(mut s: Session, a: f64, b: f64) -> bool {
     let before = s.p.clone()
     s.p.loop_start = start
     s.p.loop_end = end
+    wake_loop(mut s)
     finish(mut s, move before)
 }
 
@@ -1279,6 +1446,7 @@ pub fn Session.set_loop_on(mut s: Session, on: bool) -> bool {
     if s.take.is_some() { return false }
     let before = s.p.clone()
     s.p.loop_on = on
+    wake_loop(mut s)
     finish(mut s, move before)
 }
 
@@ -1300,15 +1468,22 @@ pub fn Session.set_master_gain(mut s: Session, gain: f64) -> bool {
 /// Writes a v2 plan if the buffer fits, omitting material already posted. Returns the length it needs.
 /// During a take it leaves out the clips and cells of the tracks being recorded.
 pub fn Session.plan(s: Session, posted: f64, mut out: [f64]) -> u64 {
+    let need = s.plan_as_saved(posted, mut out)
+    if s.loop_rests() && out.len() >= need { out[4] = 0.0 }
+    need
+}
+
+priv fn Session.plan_as_saved(s: Session, posted: f64, mut out: [f64]) -> u64 {
     let whole = posted != s.material.to_f64()
-    if s.held.is_empty() && s.tried.is_none() && s.heard_take.is_none() && s.awake.is_empty() && s.quieter == 1.0 && !s.marked() && (s.p.cells.is_empty() || !s.p.tracks.view_of().any({ t => t.layer.is_some() })) { return write_plan(s.p, s.samples, s.lists, s.curves, s.playable_stretches(), s.renders, s.material.to_f64(), whole, s.take.clone() ?? Take {}, s.pace, true, mut out) }
-    let (p, lists) = with_tried(turned_down(s, with_heard(s, with_awake(s, with_held(s.p, s.held)))), s.lists, s.tried)
-    write_plan(with_layer_cells(open_between(s, p), lists), s.samples, lists, s.curves, s.playable_stretches(), s.renders, s.material.to_f64(), whole, s.take.clone() ?? Take {}, s.pace, true, mut out)
+    if s.held.is_empty() && s.tried.is_empty() && s.adding.is_none() && s.heard_take.is_none() && s.awake.is_empty() && s.at_hand.is_empty() && s.quieter == 1.0 && !s.marked() && (s.p.cells.is_empty() || !s.p.tracks.view_of().any({ t => t.layer.is_some() })) { return write_plan(s.p, s.samples, s.lists, s.curves, s.playable_stretches(), s.renders, s.material.to_f64(), whole, s.take.clone() ?? Take {}, s.pace, true, s.at_hand, mut out) }
+    let (added, known) = with_added(s, turned_down(s, with_heard(s, with_awake(s, with_held(s.p, s.held)))))
+    let (p, lists) = with_tried(added, known, s.tried)
+    write_plan(with_layer_cells(open_between(s, p), lists), s.samples, lists, s.curves, s.playable_stretches(), s.renders, s.material.to_f64(), whole, s.take.clone() ?? Take {}, s.pace, true, s.at_hand, mut out)
 }
 
 // With `outer` the plan also says what groups, returns and the main track do before the sound that stands in for them, for while
-// something is played live.
-priv fn write_plan(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>, curves: Vec<KeptCurves>, stretches: Vec<Stretch>, ready: Vec<Render>, material: f64, whole: bool, take: Take, live: f64, outer: bool, mut out: [f64]) -> u64 {
+// something is played live. The frozen tracks `by_hand` keep their sound and have their built-in instrument beside it for the hand.
+priv fn write_plan(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>, curves: Vec<KeptCurves>, stretches: Vec<Stretch>, ready: Vec<Render>, material: f64, whole: bool, take: Take, live: f64, outer: bool, by_hand: [u32], mut out: [f64]) -> u64 {
     let tracks = p.tracks.len()
     let rows_of = track_rows(p)
     let has_lists = !lists.is_empty()
@@ -1333,7 +1508,7 @@ priv fn write_plan(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>, curve
             if renders[track].is_some() { continue }
             let rows = sounding_rows(samples, stretches, c, p.bpm, if blended.is_empty() { Heard {} } else { blended[i] }, ends[i], room)
             room -= std.num.min(room, rows.len() - 1)
-            for x in move rows { heard_as.push((track, c.gain, move x)) }
+            for x in move rows { heard_as.push((track, c.loudness(), move x)) }
         }
         clips = heard_as.len()
         if has_renders {
@@ -1344,7 +1519,7 @@ priv fn write_plan(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>, curve
     let rows = if whole {
         if has_lists { note_rows(lists, p, take, ends) } else { [[] for _ in p.tracks] }
     } else { [] }
-    if has_renders { for i in 0..rows.len() { if renders[i].is_some() { rows[i].clear() } } }
+    if has_renders { for i in 0..rows.len() { if renders[i].is_some() && !gives_notes(p, p.tracks[i].id) { rows[i].clear() } } }
     let placed: u64 = 0
     for r in rows { placed += r.len() }
     let grid = if whole && !p.cells.is_empty() { cell_rows(lists, p, take) } else { [] }
@@ -1358,8 +1533,8 @@ priv fn write_plan(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>, curve
             // A frozen track that plays its render needs none of its devices.
             if r is .Some(x) && track_row(rows_of, p, c.track) is .Some(i) && !p.tracks[i].plays_frozen(p.bpm) {
                 trims[i] = render_of(track_devices(p.tracks[i]), [Render { cell: 0, ..x }])
-                if whole { grid[heard_cells.len()].clear() }
             }
+            if whole && r.is_some() { grid[heard_cells.len()].clear() }
             heard_cells.push(r)
         }
     } else if whole && !grid.is_empty() {
@@ -1370,6 +1545,10 @@ priv fn write_plan(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>, curve
     for r in grid { looped += r.len() }
     let sends = send_count(p)
     let chains = [chain_devices(track_devices(p.tracks[i]), if has_renders { trims[i] } else { .None }, outer && p.tracks[i].kind != TRACK) for i in 0..tracks]
+    for i in 0..tracks {
+        let t: view Track = p.tracks[i]
+        if has(by_hand, t.id) && t.plays_frozen(p.bpm) && t.instrument is .Some(d) && d.on && d.kind != PLUGIN && d.kind != catalog.HARDWARE { chains[i].push(d.clone()) }
+    }
     chains.push(chain_devices(p.main_effects, main, outer))
     let device_count: u64 = 0
     let params: u64 = 0
@@ -1411,11 +1590,16 @@ priv fn write_plan(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>, curve
             }
         }
     }
+    // How far the pitch wheel bends a track, as another one.
+    let reaches = if whole { bend_reaches(p) } else { [] }
+    for (i, at) in reaches { if renders[i].is_none() { lanes.push(LaneRow { row: [0.0, i.to_f64(), 5.0], points: at.view_of() }) } }
     let fades = fades_of(p)
     if whole {
         let repeat = repeat_of(p, tracks, 0, CROSSFADER)
-        for (i, xs) in fades.lanes { lanes.push(LaneRow { row: [0.0, i.to_f64(), FADE], points: xs.view_of(), repeat }) }
+        for (i, xs, repeats) in fades.lanes { lanes.push(LaneRow { row: [0.0, i.to_f64(), FADE], points: xs.view_of(), repeat: if repeats { repeat.clone() } else { [] } }) }
     }
+    let harmony = if whole && (chords_play(p.main_effects) || p.tracks.view_of().any({ t => chords_play(t.effects) })) { chord_points(p) } else { [] }
+    if !harmony.is_empty() { lanes.push(LaneRow { row: [0.0, tracks.to_f64(), 4.0], points: harmony.view_of() }) }
     let points: u64 = 0
     for l in lanes { points += lane_pairs(l) }
     // What the launcher does by itself, and where the tempo and the time signature change; nothing at all if neither is so.
@@ -1467,7 +1651,7 @@ priv fn write_plan(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>, curve
     for i in 0..tracks + 1 {
         for d in chains[i] { put_device(mut out, mut at, d, sent_params(d, whole), i, role_of(p, rows_of, d)) }
     }
-    for chain in chains { for d in chain { put(mut out, mut at, d.params[0..sent_params(d, whole)]) } }
+    for chain in chains { for d in chain { put(mut out, mut at, d.params[0..sent_params(d, whole) - d.pad_borders.len()]); put(mut out, mut at, d.pad_borders) } }
     for chain in chains { for d in chain { for x in d.samples { put(mut out, mut at, [x.to_f64()]) } } }
     for i in 0..tracks {
         for x in p.tracks[i].sends {
@@ -1489,13 +1673,17 @@ priv fn write_plan(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>, curve
     }
     for r in rows { put(mut out, mut at, [r.len().to_f64()]) }
     for r in rows { for n in r { put(mut out, mut at, n[0..4]) } }
-    for l in lanes { put(mut out, mut at, [l.row[0], l.row[1], l.row[2] + if l.repeat.is_some() { REPEATS } else { 0.0 }, lane_pairs(l).to_f64()]) }
+    for l in lanes { put(mut out, mut at, [l.row[0], l.row[1], l.row[2] + REPEATS * l.repeat.len().to_f64(), lane_pairs(l).to_f64()]) }
     for i in lined { put(mut out, mut at, [5.0, i.to_f64(), 0.0, heard_as[i].2.line.len().to_f64()]) }
     for (place, param, xs) in bent { put(mut out, mut at, [6.0, place.to_f64(), param.to_f64(), xs.len().to_f64()]) }
     for (place, param, xs) in bent_cells { put(mut out, mut at, [7.0, place.to_f64(), param.to_f64(), xs.len().to_f64()]) }
     for (place, xs) in cell_lines { put(mut out, mut at, [8.0, place.to_f64(), 0.0, xs.len().to_f64()]) }
     for l in lanes {
-        if l.repeat is .Some((from, beats)) { put(mut out, mut at, [beats_to_seconds(from, p.bpm), p.bpm.between(from, from + beats)]) }
+        for i in 0..l.repeat.len() {
+            let c = l.repeat[(i + l.repeat.len() - 1) % l.repeat.len()]
+            put(mut out, mut at, [beats_to_seconds(c.from, p.bpm), p.bpm.between(c.from, c.from + c.beats)])
+            if i > 0 { put(mut out, mut at, [beats_to_seconds(c.until, p.bpm), 0.0]) }
+        }
         for x in l.points { put(mut out, mut at, [if l.row[0] >= 9.0 { x.beat } else { beats_to_seconds(x.beat, p.bpm) }, x.value]) }
     }
     for i in lined { for x in heard_as[i].2.line { put(mut out, mut at, [x.0, x.1]) } }
@@ -1514,7 +1702,7 @@ priv fn write_plan(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>, curve
         if c.clip is .Some(x) && made is .Some(r) {
             let in_beats = x.tempo != 0.0
             put(mut out, mut at, [
-                track, c.row.to_f64(), x.id.to_f64(), r.sample.to_f64(), 0.0, if in_beats { x.beats(p.bpm) } else { x.dur }, 1.0, 0.0, 0.0
+                track, c.row.to_f64(), x.id.to_f64(), r.sample.to_f64(), 0.0, if in_beats { x.beats(p.bpm) } else { x.dur }, flag(x.mute.is_none()), 0.0, 0.0
                 flag(x.once), 1.0, flag(in_beats), x.offset
             ])
         } else if c.clip is .Some(x) && has_lists && list_index(lists, x.sample).is_some() {
@@ -1525,7 +1713,7 @@ priv fn write_plan(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>, curve
             let seamless = is_seamless(stretches, x, sample)
             let pace = if in_beats { p.bpm.start() / x.tempo } else { 1.0 }
             put(mut out, mut at, [
-                track, c.row.to_f64(), x.id.to_f64(), sample.to_f64(), offset, if in_beats { x.beats(p.bpm) } else { x.dur }, x.gain
+                track, c.row.to_f64(), x.id.to_f64(), sample.to_f64(), offset, if in_beats { x.beats(p.bpm) } else { x.dur }, if x.mute.is_some() { 0.0 } else { x.gain }
                 x.fade_in / pace, x.fade_out / pace, if seamless { 2.0 } else { flag(x.once) }, speed, flag(in_beats), x.offset
             ])
         } else {
@@ -1550,7 +1738,7 @@ priv fn changes_of(p: Project) -> Vec<f64> {
 priv fn flag(on: bool) -> f64 { if on { 1.0 } else { 0.0 } }
 
 // Other zones of a sampled instrument make new material, so only a whole plan has them.
-priv fn sent_params(d: Device, whole: bool) -> u64 { if whole { d.params.len() } else { d.params.len() - d.zones().len() } }
+priv fn sent_params(d: Device, whole: bool) -> u64 { d.pad_borders.len() + if whole { d.params.len() } else { d.params.len() - d.zones().len() } }
 
 priv fn put_device(mut out: [f64], mut at: u64, d: Device, params: u64, owner: u64, role: f64) {
     put(mut out, mut at, [

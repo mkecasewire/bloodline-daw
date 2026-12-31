@@ -1,0 +1,99 @@
+/// Drives the surface to play on, and asks what lies where.
+namespace app;
+
+priv fn surface_rig() -> Rig {
+    let r = Rig.new()
+    let synth = r.m.song.add_track("Synth") ?? 0
+    let _ = r.m.song.set_instrument(synth, catalog.SYNTH)
+    choose_track(mut r.m, synth)
+    r.redraw()
+    r.click_on(0, "Keyboard: play an instrument")
+    r.click_on(0, "Surface")
+    r
+}
+
+test "each row is a fourth above the one below, with all notes or only those of the scale" {
+    let r = surface_rig()
+    assert r.m.song.set_song_key(.Some(session.SongKey { tonic: 9, scale: 1 }))
+    assert [r.m.surface_pitch(i, 0) for i in 0..4i64] == [57, 58, 59, 60]
+    assert [r.m.surface_pitch(0, i) for i in 0..4i64] == [57, 62, 67, 72]
+    r.press_button("Keys: only the scale")
+    assert [r.m.surface_pitch(i, 0) for i in 0..9i64] == [57, 59, 60, 62, 64, 65, 67, 69, 71]
+    assert [r.m.surface_pitch(0, i) for i in 0..4i64] == [57, 62, 67, 72] && r.m.surface_pitch(-1, 0) == 55
+    // The scales have five to seven notes, and each has a key.
+    for scale in 0..12u32 { for tonic in 0..12u32 {
+        let key = session.SongKey { tonic, scale }
+        assert r.m.song.set_song_key(.Some(key)) || r.m.song.song_key() == .Some(key)
+        let tones = session.SONG_SCALES[scale.to_u64()].intervals()
+        for row in 0..5i64 { for column in 0..16i64 {
+            let pitch = r.m.surface_pitch(column, row)
+            assert pitch > r.m.surface_pitch(column - 1, row) && tones.contains((pitch + 12 - tonic.to_i32()) % 12)
+        } }
+        let up = r.m.surface_pitch(0, 1) - r.m.surface_pitch(0, 0)
+        assert up >= 4 && up <= 6
+    } }
+}
+
+test "a place on the surface has a key and a pitch between two keys, and none beside it or while it is closed" {
+    let h = open_surface(1280.0, 720.0, false)
+    let out = [9.0f64; 5]
+    assert app_surface_keys(0) == 0.0 && app_surface_keys(h) == 0.0 && app_surface_at(h, 640.0, 500.0, 500.0, mut out) == 0
+    let .Some(s) = std.hot.try_box_take<State>(h) else { assert false; return }
+    s.model.on_live(.Surface { msg: .Toggle })
+    assert s.model.live_play.on
+    let k = s.model.surface_keys()
+    assert k.columns == 16 && k.rows == 5
+    std.hot.box_put<State>(h, move s)
+    let keys = app_surface_keys(h)
+    let low = k.y + 5.0 * SURFACE_KEY_H - 4.0
+    assert keys > 0.0 && app_surface_at(h, k.x + 2.5 * SURFACE_KEY_W, low, low, mut out) == 5
+    assert out == [50.0, 50.0, 0.8, 1.0, 0.0]
+    // The row in which the finger began counts.
+    assert app_surface_at(h, k.x + 3.0 * SURFACE_KEY_W, k.y + 1.0, low, mut out) == 5 && out[0] == 51.0 && (out[1] - 50.5).abs() < 0.001
+    assert app_surface_at(h, k.x, low, low, mut out) == 5 && (out[1] - 47.5).abs() < 0.001
+    for (x, y) in [(k.x - 1.0, low), (k.x + 16.0 * SURFACE_KEY_W, low), (k.x, k.y - 1.0), (k.x, low + 5.0), (std.f64.NAN, low), (k.x, std.f64.INFINITY), (1.0e300, -1.0e300)] {
+        assert app_surface_at(h, x, y, y, mut out) == 0 && app_surface_at(h, k.x, low, y + 1.0e9, mut out) == 0
+    }
+    // Other keys have another number, and so end the notes.
+    let .Some(s) = std.hot.try_box_take<State>(h) else { assert false; return }
+    s.model.on_live(.Surface { msg: .Octave { up: true } })
+    std.hot.box_put<State>(h, move s)
+    assert app_surface_keys(h) != keys
+    let .Some(s) = std.hot.try_box_take<State>(h) else { assert false; return }
+    s.model.on_live(.Surface { msg: .Octave { up: false } })
+    // A menu lies over it.
+    s.model.menu = .Project
+    std.hot.box_put<State>(h, move s)
+    assert app_surface_keys(h) == keys && app_surface_at(h, k.x, low, low, mut out) == 0
+    let _ = close_surface(h)
+}
+
+test "the panel changes between the piano and the surface, fits the window and leaves the song alone" {
+    let r = surface_rig()
+    let song = r.m.song.save()
+    assert r.m.shows_surface() && r.controls("Use a MIDI keyboard").is_empty()
+    r.press_button("Snap to the keys")
+    r.press_button("Up and down: modulation")
+    assert !r.m.play_surface.snap && r.m.play_surface.modulation
+    for _ in 0..12u32 { r.press_button("Octave up") }
+    assert r.m.play_surface.octave == 7
+    for _ in 0..12u32 { r.press_button("Octave down") }
+    assert r.m.play_surface.octave == 0
+    r.press_button("Show the piano")
+    assert !r.controls("Use a MIDI keyboard").is_empty() && !r.m.shows_surface()
+    r.press_button("Surface")
+    r.key(0, 27.0)
+    assert !r.m.live_play.on && r.m.song.save() == song
+    // The command opens the panel with the surface and closes it, also when the piano shows.
+    r.m.on_live(.Surface { msg: .Toggle })
+    assert r.m.shows_surface()
+    r.m.on_live(.Surface { msg: .Toggle })
+    assert !r.m.live_play.on
+    for (w, h) in [(1440.0f64, 900.0f64), (1024.0, 600.0), (800.0, 500.0), (390.0, 700.0)] {
+        let m = Model.new(w, h)
+        m.on_live(.Surface { msg: .Toggle })
+        let k = m.surface_keys()
+        assert k.x >= 0.0 && k.x + k.columns.to_f64() * SURFACE_KEY_W <= w && k.rows >= 1
+        assert k.y - SURFACE_Y >= BAR_H && k.y - SURFACE_Y + surface_h(k.rows.to_f64()) <= h - m.status_h()
+    }
+}

@@ -97,10 +97,13 @@ test "every setting of every effect reaches both ends" {
         }
         // The levels of the noise are shown once it is not followed.
         if kind == catalog.LIVE_CLEAN { let _ = r.m.song.set_device_param(id, catalog.CLEAN_FOLLOW, 0.0); r.redraw() }
+        // The speed counts once the sound turns freely.
+        if kind == catalog.AROUND { let _ = r.m.song.set_device_param(id, catalog.AROUND_TURN, 1.0); let _ = r.m.song.set_device_param(id, catalog.AROUND_SYNC, 0.0); r.redraw() }
         if kind == catalog.DISTORTION {
             press_on(mut r, "Bands", 0)
             press_on(mut r, "Three", 0)
         }
+        if kind == catalog.SPLIT { let _ = r.m.song.set_device_param(id, catalog.SPLIT_COUNT.to_u32(), 4.0); r.redraw() }
         for i in 0..catalog.param_count(kind) {
             let .Some(p) = catalog.param(kind, i) else { continue }
             assert value_at(p, 0.0) == p.min && value_at(p, 1.0) == p.max
@@ -108,6 +111,7 @@ test "every setting of every effect reaches both ends" {
             if p.whole { continue }
             // The steps have lanes instead of sliders; see `step_effect_tests`.
             if kind == catalog.STEP_FX && i >= catalog.STEP_LEVELS { continue }
+            if kind == catalog.TAPS && i >= catalog.TAPS_TIMES { continue }
             if kind == catalog.EQUALISER && i.to_u64() % catalog.BAND_PARAMS == 1 { continue }
             // A cut has no gain, and a steep one no width.
             if kind == catalog.LARGE_EQ && r.m.song.device(id) is .Some(d) && large_idle(d.params, i.to_u64()) { continue }
@@ -356,6 +360,10 @@ test "make room asks for the track that needs it, and shows how far it turns dow
     let bytes = Vec.filled(65536, 0u8)
     let n = r.s.copy_text(mut bytes).to_u64()
     assert std.text.from_utf8_slice(bytes[..n])?.contains("Choose the track that needs room")
+    assert r.m.song.set_device_param(id, catalog.MAKE_LISTEN.to_u32(), 1.0)
+    r.redraw()
+    let silent = r.s.copy_text(mut bytes).to_u64()
+    assert std.text.from_utf8_slice(bytes[..silent])?.contains("Listen is silent without a track")
     press_on(mut r, "Sidechain track", 0)
     press_on(mut r, "B", r.controls("B").len() - 1)
     assert r.m.song.device(id) is .Some(d) && d.kind == 40 && d.key == b
@@ -427,7 +435,7 @@ test "the tables of the wavetable synth are chosen by name, in a menu that fits 
     r.press_button("Osc A table")
     r.press_button("Plucked string")
     assert r.m.song.device(id) is .Some(d) && d.params[0] == 32.0
-    assert choice_text(catalog.WAVETABLE, catalog.WT_TABLE_B, 20.0) == "Recording"
+    assert choice_text(catalog.WAVETABLE, catalog.WT_TABLE_B, 20.0) == "Own table"
 }
 
 test "the picture of a motion of a table stays among the new tables, as in the engine" {

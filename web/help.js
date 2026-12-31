@@ -35,7 +35,7 @@ export function searchPages(pages, query) {
   return results
 }
 
-/** What the page What is new lists, by the bold words that begin each entry: the last day first, and each day the best first. */
+/** What the page What is new lists, by the bold words that begin each entry: in groups by purpose, the ten best first and the newest at the top of each group. */
 export function listNews(guide) {
   return [...guide.querySelectorAll('#guide-new li > strong:first-child')].map((title) => title.textContent.replace(/\.$/, ''))
 }
@@ -93,7 +93,8 @@ export function createGuide(guide, surface, run) {
     index.open = false
     // Keep the heading in view unless the search matched a later section.
     const block = current.querySelectorAll(searchable)[match]
-    block?.scrollIntoView({ block: 'nearest' })
+    // What belongs to a heading stands below it.
+    block?.scrollIntoView({ block: block.matches('h2') ? 'start' : 'nearest' })
     const target = block && scroll.scrollTop > 0 ? block : current.querySelector('h1')
     target.tabIndex = -1
     target.focus({ preventScroll: true })
@@ -126,10 +127,14 @@ export function createGuide(guide, surface, run) {
     close()
   })
 
-  /** Opens the guide where it was, or at the page with this name. */
-  return function openGuide(page) {
+  /** Opens the guide where it was, or at the page with this name and there at one of its headings, counted from 1. */
+  return function openGuide(page, heading) {
     guide.hidden = false
-    if (page) return read(articles.find(article => article.id === 'guide-' + page))
+    if (page) {
+      const article = articles.find(article => article.id === 'guide-' + page)
+      const blocks = [...article.querySelectorAll(searchable)]
+      return read(article, blocks.indexOf(article.querySelectorAll('h2')[heading - 1]))
+    }
     current.hidden = false
     search.value = ''
     list()

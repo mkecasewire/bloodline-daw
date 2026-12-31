@@ -28,6 +28,16 @@ priv fn effect_now(mut m: Model) -> Vec<(u32, f64)> {
     out
 }
 
+test "a song from before the sounds had one level keeps its settings and still names its sound" {
+    let r = synth_rig()
+    let written = catalog.first_preset(catalog.SYNTH, 2) ?? catalog.Preset { name: "", values: [] }
+    let now = catalog.preset(catalog.SYNTH, 2) ?? catalog.Preset { name: "", values: [] }
+    assert written.values != now.values
+    let id = synth(r).id
+    for i in 0..written.values.len() { r.m.song.set_device_param(id, i.to_u32(), written.values[i]) }
+    assert synth(r).params == written.values && r.m.sound_label(synth(r)) == now.name
+}
+
 test "a changed synth is saved and used in another song, as one undo step" {
     let r = synth_rig()
     let id = synth(r).id
@@ -334,4 +344,19 @@ test "sound library stays readable after saving a plugin whose settings move and
     r.m.save_sound("Moving plugin", false, 0)
     let other = synth_rig()
     assert r.m.own.book.sounds.len() == 1 && other.m.load_sounds(std.bytes.of_str(std.json.encode(r.m.own.book)))
+}
+
+test "a sound saved while the search is open is found at once, and the chosen line stays" {
+    let r = synth_rig()
+    save_as(mut r, "Night bass", false)
+    let kept = std.json.encode(r.m.own.book)
+    let other = synth_rig()
+    other.key(CTRL, 107.0)
+    other.m.find.field.set("bass")
+    other.m.look_up()
+    on(mut other.m, .Find { msg: .Step { by: 2 } }, ui.Cmds.new())
+    let chosen = other.m.find.found[2].target.clone()
+    assert other.m.load_sounds(std.bytes.of_str(kept))
+    assert other.m.find.found.view_of().any({ f => f.name == "Night bass" })
+    assert other.m.find.found[other.m.find.at].target == chosen
 }

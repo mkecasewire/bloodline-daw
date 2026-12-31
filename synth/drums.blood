@@ -9,6 +9,7 @@ pub const PAD_PARAMS: u32 = catalog.PAD_PARAMS
 pub const PAD_SAMPLE: u32 = catalog.PAD_SAMPLE
 
 priv const DRUM_VOICES: u64 = 32
+priv const NO_LAYER: u64 = std.u64.MAX
 
 /// A mono (empty right channel) or stereo recording at the engine rate, borrowed on each render.
 @derive(Copy)
@@ -21,11 +22,17 @@ priv struct Hit {
     source: u32 = 0
     group: u32 = 0
     layer: u64 = 0
+    /// Another layer that sounds along in a soft blend, or `NO_LAYER`, its place, and the gains of the two.
+    beside: u64 = NO_LAYER
+    beside_pos: f64 = 0.0
+    share: f64 = 1.0
+    beside_share: f64 = 0.0
     pos: f64 = 0.0
     end: f64 = 1.0
     phase: f64 = 0.0
     noise: u64 = 1
-    previous: f64 = 0.0
+    /// The noise of the last four frames.
+    previous: [f64; 4] = [0.0; 4]
     low_l: f64 = 0.0
     low_r: f64 = 0.0
     rates: Rates
@@ -35,6 +42,30 @@ priv struct Drums {
     rate: f64
     hits: Vec<Hit>
     next: [u32; 16] = [0; 16]
+    /// As in `catalog.valid_pad_borders`, all 0 without any.
+    borders: [f64; 128] = [0.0; 128]
+}
+
+/// The layer that a velocity plays, another that sounds along or `NO_LAYER`, and the gains of the two.
+priv fn layer_for(row: [f64], layers: u32, velocity: f64) -> (u32, u64, (f64, f64)) {
+    let blend = row[0] == 1.0
+    let alone: (f64, f64) = (1.0, 0.0)
+    if layers < 2 { return (0, NO_LAYER, alone) }
+    if !blend && row[1] == 0.0 { return (std.num.min(layers - 1, (velocity * layers.to_f64()).to_u32()), NO_LAYER, alone) }
+    let borders = catalog.borders_of(row, layers)
+    let at = velocity * 127.0 + 0.5
+    let layer = 0u32
+    for k in 1..layers { if at >= borders[k.to_u64()] { layer = k } }
+    if !blend { return (layer, NO_LAYER, alone) }
+    for k in 1..layers.to_u64() {
+        let reach = catalog.blend_reach(borders, layers, k)
+        let into = (at - borders[k]) / (2.0 * reach) + 0.5
+        if into > 0.0 && into < 1.0 {
+            let turn = into * std.f64.PI / 2.0
+            return ((k - 1).to_u32(), k, (std.f64.cos(turn), std.f64.sin(turn)))
+        }
+    }
+    (layer, NO_LAYER, alone)
 }
 
 priv fn new_drums(rate: f64) -> Drums {
@@ -61,18 +92,23 @@ priv fn drum_start(mut d: Drums, slot: u64, n: Note, v: Values) {
     let pad = n.pitch - DRUM_FIRST
     let base = pad * PAD_PARAMS
     let layers = v.target(base + 11).to_u32()
-    let layer = if v.target(base + 12) == 1.0 {
+    let first = (pad * catalog.PAD_LAYERS).to_u64()
+    let (layer, beside, shares): (u32, u64, (f64, f64)) = if v.target(base + 12) == 1.0 {
         let next = d.next[pad.to_u64()] % layers
         d.next[pad.to_u64()] = (next + 1) % layers
-        next
+        (next, NO_LAYER, (1.0, 0.0))
     } else {
-        std.num.min(layers - 1, (n.velocity * layers.to_f64()).to_u32())
+        layer_for(d.borders[first..first + 8], layers, n.velocity)
     }
     let start = v.target(base + 2)
     d.hits[slot] = Hit {
         source: v.target(base).to_u32()
         group: v.target(base + 9).to_u32()
-        layer: (pad * catalog.PAD_LAYERS + layer).to_u64()
+        layer: first + layer.to_u64()
+        beside: if beside == NO_LAYER { NO_LAYER } else { first + beside }
+        beside_pos: start
+        share: shares.0
+        beside_share: shares.1
         pos: start
         end: std.num.min(1.0, start + v.target(base + 3))
         noise: n.order
@@ -82,9 +118,9 @@ priv fn drum_start(mut d: Drums, slot: u64, n: Note, v: Values) {
 
 priv fn drum_sound(mut hit: Hit, speed: f64, rate: f64) -> f64 {
     let t = hit.pos
-    let noise = audio.rng_bipolar(mut hit.noise).to_f64()
-    let high = (noise - hit.previous) * 0.5
-    hit.previous = noise
+    let noise = (noise_lift(rate) * audio.rng_bipolar(mut hit.noise)).to_f64()
+    let high = (noise - hit.previous[rate_gap(rate) - 1]) * 0.5
+    hit.previous = [noise, hit.previous[0], hit.previous[1], hit.previous[2]]
     let hz = match hit.source {
         0 => 52.0 + 130.0 * std.f64.exp(-t * 90.0)
         1 => 188.0
@@ -139,12 +175,46 @@ priv fn drum_hit(mut hit: Hit, mut n: Note, v: Values, rate: f64, fade: f64, mut
     }
 }
 
+// Two recordings of a pad in a soft blend. Each goes at its own pace and ends where it ends.
+priv fn drum_blend(mut hit: Hit, mut n: Note, v: Values, rate: f64, fade: f64, mut left: [f32], mut right: [f32], soft: DrumSample, loud: DrumSample) {
+    let base = (n.pitch - DRUM_FIRST) * PAD_PARAMS
+    let speed = std.f64.exp2((v.now(base + 1) + n.bend(v)) / 12.0)
+    let pan = v.now(base + 5)
+    let gain = n.target_gain(v.now(base + 8), v.now(base + 6))
+    let alpha = 1.0 - std.f64.exp(-std.f64.TAU * v.now(base + 7) / rate)
+    for j in 0..left.len() {
+        let (l, r) = drum_part(soft, mut hit.pos, hit.end, hit.share, speed, rate)
+        let (l2, r2) = drum_part(loud, mut hit.beside_pos, hit.end, hit.beside_share, speed, rate)
+        if hit.pos >= hit.end && hit.beside_pos >= hit.end && l == 0.0 && l2 == 0.0 && r == 0.0 && r2 == 0.0 { n.used = false; break }
+        hit.low_l += alpha * (l + l2 - hit.low_l)
+        hit.low_r += alpha * (r + r2 - hit.low_r)
+        let level = gain * n.step(hit.rates, 0.0, fade)
+        left[j] += (hit.low_l * level * std.f64.min(1.0, 1.0 - pan)).to_f32()
+        right[j] += (hit.low_r * level * std.f64.min(1.0, 1.0 + pan)).to_f32()
+        if !n.used { break }
+    }
+}
+
+// One frame of a recording, which moves on. An empty one is over at once.
+priv fn drum_part(s: DrumSample, mut pos: f64, end: f64, share: f64, speed: f64, rate: f64) -> (f64, f64) {
+    let size = s.left.len.to_f64()
+    if size == 0.0 { pos = end }
+    if pos >= end { return (0.0, 0.0) }
+    let level = share * std.f64.min(1.0, (end - pos) * size / (speed * 0.002 * rate))
+    let l = level * drum_read(s.left, pos * size)
+    let r = if s.right.len > 0 { level * drum_read(s.right, pos * size) } else { l }
+    pos += speed / size
+    (l, r)
+}
+
 priv fn drums_render(mut d: Drums, mut notes: Notes, v: Values, mut left: [f32], mut right: [f32],
                      a: [f32], b: [f32], bank: [DrumSample]) {
     for k in 0..d.hits.len() {
         if !notes.slots[k].used { continue }
-        let layer = d.hits[k].layer
-        if layer < bank.len {
+        let (layer, beside) = (d.hits[k].layer, d.hits[k].beside)
+        if beside < bank.len && layer < bank.len && d.hits[k].source == PAD_SAMPLE {
+            drum_blend(mut d.hits[k], mut notes.slots[k], v, d.rate, notes.fade_step, mut left, mut right, bank[layer], bank[beside])
+        } else if layer < bank.len {
             drum_hit(mut d.hits[k], mut notes.slots[k], v, d.rate, notes.fade_step, mut left, mut right,
                      bank[layer].left, bank[layer].right)
         } else {

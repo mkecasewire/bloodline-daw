@@ -19,6 +19,7 @@ priv const WAVE_ROUTES: u32 = (catalog.WT_STEREO - catalog.WT_SOURCE) / 3
 priv const WAVE_START: f64 = 0.25
 priv const WAVE_PICTURE_W: f64 = 180.0
 priv const WAVE_KNOB_W: f64 = 64.0
+priv const WAVE_OWN_W: f64 = 72.0
 priv const WAVE_LINES: u64 = 9
 priv const WAVE_STEPS: u64 = 64
 priv const WAVE_PICTURE_MAX: f64 = 260.0
@@ -26,7 +27,7 @@ priv const SOURCES: [str; 6] = ["Env 1", "Env 2", "Env 3", "LFO 1", "LFO 2", "LF
 
 // What a place in a section holds.
 @derive(Copy, Eq)
-priv enum WaveControl { Knob, Table, Stack, Row, Curve, Menu, Switch, Rate, Envelope, Within }
+priv enum WaveControl { Knob, Table, Stack, Row, Curve, Menu, Switch, Rate, Envelope, Within, Own }
 
 // A control and its place inside its section.
 priv struct WaveSpot {
@@ -43,7 +44,7 @@ priv fn at_spot(index: u32, name: str, look: WaveControl, x: f64, y: f64, w: f64
 
 /// The sections of the panel, each a title and a width.
 priv fn wave_sections() -> [(str, f64); 9] {
-    let osc = section_w(WAVE_PICTURE_W + 8.0 + 2.0 * WAVE_KNOB_W)
+    let osc = section_w(WAVE_PICTURE_W + 8.0 + WAVE_KNOB_W + WAVE_OWN_W)
     let envelope = section_w(208.0)
     [("Oscillator A", osc), ("Oscillator B", osc), ("Mix", section_w(72.0)), ("Filter", section_w(466.0)), ("Voices and output", section_w(280.0))
         ("Envelope 1: level", envelope), ("Envelope 2", envelope), ("Envelope 3", envelope), ("LFOs", section_w(400.0))]
@@ -62,6 +63,7 @@ priv fn wave_spots(section: u64, room: f64) -> Vec<WaveSpot> {
                 at_spot(catalog.WT_POSITION_A + base, "Position", .Knob, left, 0.0, WAVE_KNOB_W, KNOB_H)
                 at_spot(catalog.WT_WARP_A + base, "Warp", .Knob, left + WAVE_KNOB_W, 0.0, WAVE_KNOB_W, KNOB_H)
                 at_spot(catalog.WT_TUNE_A + base, "Tune", .Knob, left, second, WAVE_KNOB_W, KNOB_H)
+                at_spot(catalog.WT_TABLE_A + base, "", .Own, left + WAVE_KNOB_W, second, WAVE_OWN_W, KNOB_H)
             ]
         }
         2 => [at_spot(catalog.WT_MIX, "Mix", .Knob, 0.0, 0.0, 72.0, KNOB_H), at_spot(catalog.WT_SUB, "Sub", .Knob, 0.0, second, 72.0, KNOB_H)]
@@ -212,7 +214,7 @@ priv fn Model.wave_target(m: Model, x: f64, y: f64) -> Option<u32> {
     if m.wave_spot(x, y) is .Some(index) && index < catalog.WT_SOURCE { .Some(index) } else { .None }
 }
 
-priv fn Model.wave_spot(m: Model, x: f64, y: f64) -> Option<u32> {
+fn Model.wave_spot(m: Model, x: f64, y: f64) -> Option<u32> {
     let .Some(d) = m.dock else { return .None }
     if !d.instrument || m.song.device(d.device).is_none() { return .None }
     let all = wave_sections()
@@ -342,7 +344,7 @@ priv fn wave_button(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u32
         v.button_box("press", p.name, .Fill, .Fill, style, move msg)
         v.describe(if p.max > 1.0 { 0 } else if look is .On { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, if p.max > 1.0 { text } else { "" })
         v.on_input(|move e| {
-            if e.kind is .Down { button: .Right, .. } || (moved && e.kind is .Move | .Leave) { pointer(m, e, .Handle { id, across: .None, up: .Some(index) }) } else { .Pass }
+            if moved && e.kind is .Move | .Leave { pointer(m, e, .Handle { id, across: .None, up: .Some(index) }) } else { heed(m, e, .Setting { id, index }) }
         })
         let ink = v.style(ui.Style { color: .Some(rgb(if look is .On { WHITE } else { wave_ink(m, x, index) })), font: ui.Font.aligned(11.0, 0, .Center), pad: ui.Insets.zero() })
         v.text_box("text", text, .Fill, .Fill, ink)
@@ -366,15 +368,15 @@ priv fn draw_wavetable(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device
             v.stack("marks", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                 v.decorative()
                 for s in all {
-                    if s.look is .Rate | .Envelope | .Curve { continue }
+                    if s.look is .Rate | .Envelope | .Curve | .Own { continue }
                     if !wave_moves(x.params, s.index).is_empty() {
                         // Beside the dial of a knob, or in the corner.
                         let (dx, dy): (f64, f64) = if s.look is .Knob { (s.w / 2.0 + 19.0, 16.0) } else { (s.w - 8.0, 2.0) }
-                        block(mut v, s.x + dx, s.y + dy, 6.0, 6.0, rgb(ON))
+                        block(mut v, s.x + dx, s.y + dy, 6.0, 6.0, rgb(LINK))
                     }
                     if over == .Some(s.index) {
                         for (bx, by, bw, bh) in [(0.0f64, 0.0f64, s.w, 2.0f64), (0.0, s.h - 2.0, s.w, 2.0), (0.0, 0.0, 2.0, s.h), (s.w - 2.0, 0.0, 2.0, s.h)] {
-                            block(mut v, s.x + bx, s.y + by, bw, bh, rgb(ON))
+                            block(mut v, s.x + bx, s.y + by, bw, bh, rgb(LINK))
                         }
                     }
                 }
@@ -400,13 +402,14 @@ priv fn draw_spot(mut v: ui.View<Msg>, m: Model, x: session.Device, s: WaveSpot)
         }
         .Envelope => envelope_box(mut v, m, x, Envelope { attack: .Some(s.index), decay: .Some(s.index + 1), sustain: .Some(s.index + 2), release: .Some(s.index + 3) }, s.w, s.h)
         .Within => ()
+        .Own => own_buttons(mut v, m, x, if s.index == catalog.WT_TABLE_A { 0 } else { 1 }, s.w, s.h)
     }
 }
 
 priv const WAVE_FILTER: Filter = Filter { kind: .Some(catalog.WT_FILTER), cutoff: catalog.WT_CUTOFF, resonance: catalog.WT_RESONANCE, steep: .Some(catalog.WT_STEEP) }
 
 // Where a control of the open page begins on the surface.
-priv fn Model.wave_left(m: Model, index: u32) -> f64 {
+fn Model.wave_left(m: Model, index: u32) -> f64 {
     let all = wave_sections()
     let pages = m.section_pages([w for (_, w) in all])
     let left = FILES_W + 12.0 + SECTION_PAD
@@ -438,11 +441,17 @@ priv fn wave_cycle(harmonics: [f64; 16], steps: u64) -> Vec<f64> {
     } for k in 0..steps + 1]
 }
 
+// One cycle of a table, or of a person's own by its points. None without a picture.
+priv fn stack_cycle(table: u32, own: [f32], at: f64, warp: f64) -> Vec<f64> {
+    if table == catalog.WT_RECORDING { return table_line(own, at, warp) }
+    if catalog.wave_harmonics(table, at, warp) is .Some(h) { wave_cycle(h, WAVE_STEPS) } else { [] }
+}
+
 // The highest point of a table, so that quiet ones fill their picture too.
-priv fn stack_height(table: u32, warp: f64) -> f64 {
+priv fn stack_height(table: u32, own: [f32], warp: f64) -> f64 {
     let top = 0.001f64
     for i in 0..WAVE_LINES {
-        if catalog.wave_harmonics(table, i.to_f64() / (WAVE_LINES - 1).to_f64(), warp) is .Some(h) { for x in wave_cycle(h, WAVE_STEPS) { top = std.f64.max(top, x.abs()) } }
+        for x in stack_cycle(table, own, i.to_f64() / (WAVE_LINES - 1).to_f64(), warp) { top = std.f64.max(top, x.abs()) }
     }
     top
 }
@@ -459,7 +468,9 @@ priv fn wave_stack(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u32,
     let set = wave_value(x, index)
     let position = if m.swing(m.setting_control(id, index), set) is .Some(s) { s.now ?? set } else { set }
     let (down, up) = wave_reach(x.params, index)
+    let own = if table == catalog.WT_RECORDING { table_points_of(m, x, if index == catalog.WT_POSITION_A { 0 } else { 1 }) } else { [] }
     let stamp = mix(mix(table.to_u64(), if x.on { 1 } else { 0 }), index.to_u64())
+    if table == catalog.WT_RECORDING { stamp = mix(mix(stamp, m.table.drawn), x.samples[if index == catalog.WT_POSITION_A { 0u64 } else { 1 }].to_u64()) }
     for n in [warp, position, down, up, w, h] { stamp = mix(stamp, n.to_bits()) }
     v.stack_at("stack", index.to_u64(), ui.Box { w: px(w), h: px(h) }) { mut v =>
         v.decorative()
@@ -467,16 +478,16 @@ priv fn wave_stack(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u32,
             v.stack("lines", ui.Box { w: px(w), h: px(h) }) { mut v =>
                 v.decorative()
                 paper(mut v, w, h)
-                if catalog.wave_table(table).is_none() { write(mut v, "No picture of this table", 0.0, h / 2.0 - 7.0, w, 14.0, DIM_TEXT, ui.Font.aligned(11.0, 0, .Center)) }
+                if stack_cycle(table, own, 0.0, warp).is_empty() { write(mut v, if table == catalog.WT_RECORDING && x.samples.view_of().all({ s => s == 0 }) { "Drop a WAV file here" } else { "No picture of this table" }, 0.0, h / 2.0 - 7.0, w, 14.0, DIM_TEXT, ui.Font.aligned(11.0, 0, .Center)) }
                 else {
-                    let height = stack_height(table, warp)
+                    let height = stack_height(table, own, warp)
                     // From the back to the front, a canvas for each because one holds 256 strokes.
                     for i in 0..WAVE_LINES {
                         let at = 1.0 - i.to_f64() / (WAVE_LINES - 1).to_f64()
                         let reached = down != up && at >= position + down - 0.001 && at <= position + up + 0.001
-                        stack_line(mut v, i, table, at, warp, height, w, h, 1.0, if reached { FILL } else { SOFT_RULE })
+                        stack_line(mut v, i, stack_cycle(table, own, at, warp), at, height, w, h, 1.0, if reached { FILL } else { SOFT_RULE })
                     }
-                    stack_line(mut v, WAVE_LINES, table, position, warp, height, w, h, 2.5, if x.on { ON } else { RULE })
+                    stack_line(mut v, WAVE_LINES, stack_cycle(table, own, position, warp), position, height, w, h, 2.5, if x.on { LINK } else { RULE })
                 }
             }
             v.end_memo(move memo)
@@ -489,14 +500,13 @@ priv fn wave_stack(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u32,
     })
 }
 
-priv fn stack_line(mut v: ui.View<Msg>, key: u64, table: u32, at: f64, warp: f64, height: f64, w: f64, h: f64, width: f32, ink: u32) {
-    let .Some(harmonics) = catalog.wave_harmonics(table, at, warp) else { return }
+priv fn stack_line(mut v: ui.View<Msg>, key: u64, ys: Vec<f64>, at: f64, height: f64, w: f64, h: f64, width: f32, ink: u32) {
+    if ys.is_empty() { return }
     let rise = wave_rise(h)
     let side = std.f64.round(w * 0.2)
     let half = (h - rise - 16.0) / 2.0
     let (left, middle) = (6.0 + side * at, h - 8.0 - half - rise * at)
     let wide = w - 12.0 - side
-    let ys = wave_cycle(harmonics, WAVE_STEPS)
     v.col_ix(key, ui.Box { w: px(w), h: px(h) }) { mut v =>
         v.decorative()
         v.canvas_static("line", ui.Size { w: w.to_f32(), h: h.to_f32() }, |mut c| {
@@ -531,6 +541,7 @@ priv fn wave_menu(mut v: ui.View<Msg>, m: Model, menu: WaveMenu) {
 priv fn table_menu(mut v: ui.View<Msg>, m: Model, index: u32) {
     let .Some(d) = m.dock else { return }
     let .Some((_, now)) = m.setting(d.device, index) else { return }
+    let own: Vec<f32> = if m.song.device(d.device) is .Some(x) { table_points_of(m, x.to_owned(), if index == catalog.WT_TABLE_A { 0 } else { 1 }) } else { [] }
     // The groups in the order of their first table. A long one goes on in the next column.
     let columns: Vec<(str, Vec<u32>)> = []
     let most = std.num.max(1, std.f64.floor((m.h - 40.0) / TABLE_CELL_H).to_u64())
@@ -547,7 +558,7 @@ priv fn table_menu(mut v: ui.View<Msg>, m: Model, index: u32) {
         v.row("groups", ui.Box { h: .Fill }) { mut v =>
             for c in 0..columns.len() { v.col_ix(c, ui.Box { w: px(TABLE_CELL_W) }) { mut v =>
                 v.stack("name", ui.Box { h: px(22.0) }) { mut v => write(mut v, columns[c].0, 8.0, 5.0, TABLE_CELL_W - 10.0, 14.0, TEXT, ui.Font.sized(11.0, ui.FACE_SEMIBOLD)) }
-                for i in columns[c].1 { table_cell(mut v, index, i, now == i.to_f64()) }
+                for i in columns[c].1 { table_cell(mut v, index, i, now == i.to_f64(), if i == catalog.WT_RECORDING { own.clone() } else { [] }) }
             } }
         }
     }
@@ -555,19 +566,20 @@ priv fn table_menu(mut v: ui.View<Msg>, m: Model, index: u32) {
 
 priv fn table_group(i: u32) -> str { if catalog.wave_table(i) is .Some(t) { t.group } else { "More" } }
 
-priv fn table_cell(mut v: ui.View<Msg>, index: u32, i: u32, on: bool) {
+// `own` are the points of the person's own table. Without one its cell asks for a file.
+priv fn table_cell(mut v: ui.View<Msg>, index: u32, i: u32, on: bool, own: Vec<f32>) {
     v.stack_at("table", i.to_u64(), ui.Box { w: px(TABLE_CELL_W), h: px(TABLE_CELL_H) }) { mut v =>
         let style = button_style(mut v, if on { .On } else { .Bare }, true, ui.Font.sized(0.0, 0))
-        v.button_box("press", table_name(i), .Fill, .Fill, style, Msg.Device { msg: .Set { index, value: i.to_f64() } })
+        v.button_box("press", table_name(i), .Fill, .Fill, style, if i == catalog.WT_RECORDING && own.is_empty() { Msg.OwnTable { msg: .Choose { side: if index == catalog.WT_TABLE_A { 0 } else { 1 } } } } else { Msg.Device { msg: .Set { index, value: i.to_f64() } } })
         v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
         v.stack("over", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             v.decorative()
             write(mut v, table_name(i), 2.0, 29.0, TABLE_CELL_W - 4.0, 14.0, if on { WHITE } else { TEXT }, ui.Font.aligned(11.0, 0, .Center))
-            if catalog.wave_harmonics(i, 0.5, 0.0) is .Some(harmonics) {
-                let ys = wave_cycle(harmonics, 40)
+            let ys = if i == catalog.WT_RECORDING { table_line(own, 0.5, 0.0) } else if catalog.wave_harmonics(i, 0.5, 0.0) is .Some(harmonics) { wave_cycle(harmonics, 40) } else { [] }
+            if !ys.is_empty() {
                 let top = 0.001f64
                 for y in ys { top = std.f64.max(top, y.abs()) }
-                wave_line(mut v, [y / top for y in ys], TABLE_CELL_W, 30.0, if on { CHALK } else { ON })
+                wave_line(mut v, [y / top for y in ys], TABLE_CELL_W, 30.0, if on { CHALK } else { LINK })
             }
         }
     }
