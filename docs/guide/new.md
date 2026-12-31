@@ -807,6 +807,8 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 - **Hear the ornaments of folk tunes and scores.** Grace notes, rolls, trills, mordents, turns, slides and tremolos are played when you
   import sheet music or a tune in ABC notation, and one click leaves them out. [Paste a tune in ABC notation…](app) Read more in
   [Open songs from other programs](import.md).
+- **Save crossfades and linked clips in a DAWproject.** They now go along to other programs, and are there again when you open the file.
+  Read more in [Export](export.md).
 - **Open a DAWproject as it was.** Clips lie right where the tempo changes, crossfades stay crossfades, and linked clips still change together.
   A file with too many clips brings the tracks that fit. Read more in
   [Open songs from other programs](import.md).
