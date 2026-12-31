@@ -1,7 +1,7 @@
 /// A small decoder, written from the description of the format, that the tests of the encoder check it with.
 namespace mp3
 
-priv struct Reading { bytes: Vec<u8>, at: u64 = 0 }
+pub struct Reading { bytes: Vec<u8>, at: u64 = 0 }
 
 priv fn Reading.bits(mut r: Reading, count: u64) -> u64 {
     let v: u64 = 0

@@ -11,7 +11,11 @@ priv fn hiss(n: u64, seed: u64, level: f32) -> Vec<f32> {
 }
 
 priv fn hum(n: u64, hz: f64, rate: u64, level: f64) -> Vec<f32> {
-    [(level * std.f64.sin(std.f64.TAU * hz * i.to_f64() / rate.to_f64())).to_f32() for i in 0..n]
+    // Its ends are soft, because a cut would be a click with all frequencies.
+    [
+        (level * std.f64.min(1.0, std.num.min(i, n - i).to_f64() / 1000.0) * std.f64.sin(std.f64.TAU * hz * i.to_f64() / rate.to_f64())).to_f32()
+        for i in 0..n
+    ]
 }
 
 /// Encodes and decodes, and cuts off what the first frame says.
@@ -22,7 +26,7 @@ priv fn through(left: [f32], right: [f32], rate: u64, kbps: u64) -> Heard {
     let bytes: Vec<u8> = []
     while at < left.len() {
         let n = std.num.min(1777, left.len() - at)
-        assert e.write(left[at..at + n], if right.is_empty() { [] } else { right[at..at + n] })
+        assert e.write(left[at..at + n], right[std.num.min(at, right.len())..std.num.min(at + n, right.len())])
         at += n
         take_all(mut e, mut bytes)
     }
@@ -32,15 +36,18 @@ priv fn through(left: [f32], right: [f32], rate: u64, kbps: u64) -> Heard {
     let .Some(head) = e.head() else { assert false; return h }
     let tag = if right.is_empty() { 21u64 } else { 36 }
     assert head[tag] == 73 && head[tag + 1] == 110
-    let number = { (at: u64) -> u64 => head[at].to_u64() * 16_777_216 + head[at + 1].to_u64() * 65536 + head[at + 2].to_u64() * 256 + head[at + 3].to_u64() }
-    assert number(tag + 8) == h.frames && number(tag + 12) == bytes.len() + head.len()
-    let cuts = number(tag + 140)
-    let before = cuts >> 20
-    let after = (cuts >> 8) & 4095
+    assert number_at(head, tag + 8) == h.frames && number_at(head, tag + 12) == bytes.len() + head.len()
+    let cuts = number_at(head, tag + 140)
+    let before = (cuts >> 12) & 4095
+    let after = cuts & 4095
     assert h.frames * 1152 == before + after + left.len()
     h.left = h.left[before + 529..before + 529 + left.len()].to_vec()
     if !right.is_empty() { h.right = h.right[before + 529..before + 529 + left.len()].to_vec() }
     h
+}
+
+priv fn number_at(bytes: [u8], at: u64) -> u64 {
+    [bytes[i].to_u64() for i in at..at + 4].fold(0u64, { sum, x => 256 * sum + x })
 }
 
 priv fn take_all(mut e: Encoder, mut bytes: Vec<u8>) {
@@ -76,7 +83,8 @@ test "one channel, and the same sound on both sides" {
     assert clear_by(a, through(a, [], 44100, 128).left) > 50.0
     let h = through(a, a, 44100, 128)
     assert clear_by(a, h.left) > 50.0 && clear_by(a, h.right) > 50.0
-    assert h.middle_side == 2 * h.frames
+    // All but the frame of silence at the start.
+    assert h.middle_side >= 2 * h.frames - 2
 }
 
 test "a hit after silence gets short blocks and no noise before it" {
@@ -86,7 +94,8 @@ test "a hit after silence gets short blocks and no noise before it" {
     let h = through(a, a, 44100, 128)
     assert h.short >= 1
     let early = 0.0f32
-    for i in 0..5700u64 { early = std.f32.max(early, h.left[i].abs()) }
+    // A short block has 384 samples, and the filters blur its ends by some 240 more.
+    for i in 0..5376u64 { early = std.f32.max(early, h.left[i].abs()) }
     assert early < 0.002
     assert clear_by(a, h.left) > 5.0
 }
