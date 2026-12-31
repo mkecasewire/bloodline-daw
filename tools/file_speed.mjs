@@ -83,9 +83,9 @@ function read(x, bytes) {
   const m = meter()
   const handle = lend(x, [bytes.subarray(0, 4096)], (p, n) => m.run(() => x.bl_wave_open(p, n, BigInt(bytes.length))))
   assert(handle, 'The file was refused')
-  const info = alloc(x, 64)
-  assert.equal(x.bl_wave_info(handle, info, 8), 8)
-  const [, , count, bits, offset] = new Float64Array(x.memory.buffer, info, 8)
+  const info = alloc(x, 72)
+  assert.equal(x.bl_wave_info(handle, info, 9), 9)
+  const [, , count, bits, offset] = new Float64Array(x.memory.buffer, info, 9)
   const stride = count * bits / 8
   const out = alloc(x, CHUNK * 4)
   const raw = alloc(x, CHUNK * stride)

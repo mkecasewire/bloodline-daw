@@ -1,0 +1,135 @@
+/// Built-in loops that stay editable. The preview and the drop use the same track and notes.
+namespace app;
+
+// Sound indices below this are reserved for SOUNDS and the person's files (at most MAX_FILES).
+priv const PLAYED_FIRST: u64 = 1000000
+priv const PLAYED_GROUP: u64 = 19
+
+priv fn played_index(index: u64) -> Option<u64> {
+    if index >= PLAYED_FIRST && index - PLAYED_FIRST < sounds.PLAYED_LOOPS.len() { .Some(index - PLAYED_FIRST) } else { .None }
+}
+
+fn Model.show_played(mut m: Model) {
+    m.mixer = false
+    m.show_builtin(true)
+    m.filter.set("")
+    m.builtin.opened[PLAYED_GROUP] = true
+    m.list_builtin()
+    let group = BuiltinRow.Group { index: PLAYED_GROUP }
+    m.builtin.at = .Some(group)
+    m.builtin.top = m.builtin.rows.find_index({ r => r == group }) ?? 0
+    m.scroll_builtin(0)
+}
+
+fn Model.list_played(m: Model, words: [str], mut rows: Vec<BuiltinRow>) {
+    let heading = false
+    for i in 0..sounds.PLAYED_LOOPS.len() {
+        let text = std.text.lower("Playable loops ${sounds.PLAYED_LOOPS[i].name}")
+        if words.any({ w => !text.contains(w) }) { continue }
+        if !heading { rows.push(.Group { index: PLAYED_GROUP }); heading = true }
+        if m.builtin.opened[PLAYED_GROUP] || !words.is_empty() { rows.push(.Sound { index: PLAYED_FIRST + i }) }
+    }
+}
+
+fn Model.played_key(m: Model) -> session.SongKey {
+    let key = m.song.song_key() ?? session.SongKey { tonic: 0, scale: 0 }
+    session.SongKey { tonic: m.builtin.tonic ?? key.tonic, ..key }
+}
+
+fn Model.played_beats(m: Model) -> f64 { 2.0 * m.bars().at(m.marker) }
+
+priv fn played_notes(line: sounds.PlayedLoop, key: session.SongKey, beats: f64) -> Vec<notes.Note> {
+    let tones = session.SONG_SCALES[key.scale.to_u64()].intervals()
+    let root: i32 = match line.part { .Bass => 36, .Chords => 48, _ => 60 }
+    let out: Vec<notes.Note> = []
+    for hit in sounds.played_hits(line) {
+        let pitch = if line.part is .Drums { hit.pitch.to_i32() } else {
+            root + key.tonic.to_i32() + 12 * (hit.pitch / tones.len()).to_i32() + tones[hit.pitch % tones.len()]
+        }
+        out.push(notes.Note { pitch, start: hit.start * beats / 32.0, length: hit.length * beats / 32.0, velocity: hit.velocity })
+    }
+    out
+}
+
+// There is no need to change the sound of a track that already has an instrument.
+priv fn Model.played_track(mut m: Model, i: u64, to: Option<u32>) -> Option<u32> {
+    if to is .Some(t) && m.song.track(t) is .Some(track) && track.instrument.is_some() { return .Some(t) }
+    let line = sounds.PLAYED_LOOPS[i].clone()
+    let kind = match line.voice { .Synth => catalog.SYNTH, .Fm => catalog.FM, .Kit => catalog.DRUM_SYNTH }
+    let colour: u32 = match line.part { .Bass => 4, .Chords => 6, .Drums => 1, .Melody => 7, .Arpeggio => 3 }
+    let track = add_part(mut m, line.name, colour, line.gain, kind, line.preset)
+    match line.part {
+        .Bass => add_device(mut m, track, catalog.COMPRESSOR, [(catalog.COMP_RATIO, 2.0), (catalog.COMP_THRESHOLD, -21.0)])
+        .Chords => add_device(mut m, track, catalog.CHORUS, [(catalog.CHORUS_MIX, 19.0)])
+        .Melody => add_device(mut m, track, catalog.REVERB, [(catalog.REVERB_MIX, 14.0)])
+        .Arpeggio => add_device(mut m, track, catalog.DELAY, [(catalog.DELAY_TIME, 0.24), (catalog.DELAY_MIX, 12.0), (catalog.DELAY_FEEDBACK, 21.0)])
+        .Drums => add_device(mut m, track, catalog.COMPRESSOR, [(catalog.COMP_ATTACK, 4.0), (catalog.COMP_MIX, 58.0)])
+    }
+    if m.song.track(track) is .Some(t) && t.instrument.is_some() && !t.effects.is_empty() { .Some(track) } else { .None }
+}
+
+fn Model.place_played(mut m: Model, i: u64, goal: BuiltinGoal) {
+    if m.taking() { m.notice = "Stop recording before adding a playable loop."; return }
+    let to = match goal {
+        .Lane { track, .. } | .Cell { track, .. } => track
+        _ => { m.notice = "Drop a playable loop on a track or an empty cell."; return }
+    }
+    let line = sounds.PLAYED_LOOPS[i].clone()
+    let beats = m.played_beats()
+    let xs = played_notes(line, m.played_key(), beats)
+    m.song.begin()
+    let .Some(track) = m.played_track(i, to) else { m.song.cancel(); m.notice = "There is no room for the instrument."; return }
+    if goal is .Lane { beat, .. } {
+        let .Some(id) = m.song.add_note_clip(track, line.name, beat, beats, xs) else {
+            m.song.cancel()
+            m.notice = "There is no room for this note clip."
+            return
+        }
+        m.song.commit()
+        pick_clip(mut m, id, false, false)
+        m.clamp_view()
+        m.reveal_picked()
+    } else if goal is .Cell { row, .. } {
+        let at = if row is .Some(r) { r } else { m.new_row() ?? 0 }
+        if m.song.cell(at, track).is_some() {
+            m.song.cancel()
+            m.notice = "Drop the loop on an empty cell."
+            return
+        }
+        if m.song.set_cell_notes(at, track, line.name, beats, xs).is_none() {
+            m.song.cancel()
+            m.notice = NO_CELL
+            return
+        }
+        m.song.commit()
+        m.select_cell(Place { row: at, track })
+    }
+    m.sound_used(PLAYED_FIRST + i)
+    m.stale = true
+}
+
+@derive(std.Json)
+priv struct PlayedRequest { name: str, bpm: f64, beats: f64, repeats: bool, plan: Vec<f64> }
+
+// Only make the plan on a request from the worker. A frame needs just enough to tell whether to ask again.
+fn Model.builtin_signature(m: Model) -> str {
+    if m.preview.sound is .Some(index) && played_index(index).is_some() {
+        return "$index ${key_words(m.played_key())} ${m.tempo_here().bpm} ${m.played_beats()}"
+    }
+    m.builtin_request(0)
+}
+
+fn Model.played_request(m: Model, i: u64) -> str {
+    let line = sounds.PLAYED_LOOPS[i].clone()
+    let bpm = m.tempo_here().bpm
+    let beats = m.played_beats()
+    let t = Model.new(1440.0, 900.0)
+    t.song.set_bpm(bpm)
+    let .Some(track) = t.played_track(i, .None) else { return "" }
+    if t.song.add_note_clip(track, line.name, 0.0, beats, played_notes(line, m.played_key(), beats)).is_none() { return "" }
+    let none: Vec<f64> = []
+    let plan = Vec.filled(t.song.plan(-1.0, mut none[0..0]), 0.0f64)
+    let len = plan.len()
+    let _ = t.song.plan(-1.0, mut plan[0..len])
+    std.json.encode(PlayedRequest { name: line.name, bpm, beats, repeats: true, plan })
+}

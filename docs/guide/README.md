@@ -32,7 +32,7 @@ Open a panel with a button below, then use the controls in the song.
 - **Come back tomorrow.** Return to the same address in the same browser profile. Find other projects in
   [Songs…](app). Clearing site data can erase them, so keep a [backup](storage.md) too.
 - **Send it to a friend.** To listen, share the mix from your downloads. To edit together,
-  choose [Save a copy](app) and send the resulting `.bloodline` file. Your friend opens it with **Open file**.
+  choose **Save and send**, then [Save a copy](app), and send the resulting `.bloodline` file. Your friend opens it with **Open file**.
 
 ## 1. Start with an empty project
 
@@ -87,7 +87,7 @@ Press **Space** again to pause. Your notes may look different from the pictures.
 ## 9. Keep an editable copy
 
 Click the project name, choose **Project › Rename**, type a name and press **Enter**.
-Open the same menu and choose **Save a copy**. Keep the `.bloodline` download
+Open the same menu and choose **Save and send › Save a copy**. Keep the `.bloodline` download
 so you can change the individual parts later.
 
 ## 10. Make a file to share
@@ -110,6 +110,10 @@ A line with **›** in a menu opens more entries beside it, by pointing at it, c
 that as **Time › Groove…**. Up and Down go through a menu and **Left** goes back. A grey entry cannot be used now. Point at it,
 and the line at the bottom left says what it needs.
 
+Don't know what a control does? Open the effects or the instrument of a track, the mixer or a clip, and point at a
+control or go to it with **Tab**. The line at the bottom says what you hear when you turn it up, and where to start.
+Click **Explain** at the bottom right to turn that off, and click it again to bring it back.
+
 If the window is too bright or too small, click the gear at the top right and open **Appearance**.
 It has **Light**, **Dark**, **High contrast** and **The same as this computer**, four ready palettes
 (**Warm dark**, **Cool light**, **Soft evening** and **Stage black**), and sizes from 80% to 150%.
@@ -122,7 +126,7 @@ setting takes precedence while it is on.
 | --- | --- |
 | See what the last updates added | [What is new](new.md) |
 | Start with drums, bass or a voice track in place | [Start from a template](templates.md) |
-| Try a pattern or build a beat | [Ideas and drum steps](ideas.md) |
+| Try a pattern or build a beat | [Ideas, drummer and drum steps](ideas.md) |
 | Import audio, MIDI or a REAPER project, or use the built-in sounds | [Files and formats](files.md) |
 | Learn the words, keys and differences from Ableton Live | [Coming from Ableton Live](from-ableton.md) |
 | Open a song from Ableton Live | [From Ableton Live](ableton.md) |
@@ -132,6 +136,7 @@ setting takes precedence while it is on.
 | Try loops against the song | [Launching loops](launcher.md) |
 | Write a melody or a beat | [Writing notes](notes.md) |
 | Find the chords of a song, or write some without knowing theory | [Chords of the song](chords.md) |
+| Write the words of a song and sing them from the screen | [Lyrics](lyrics.md) |
 | Play with a computer keyboard or MIDI controller | [Play an instrument](playing.md) |
 | Pick a sound or load a sample | [Instruments](instruments.md) |
 | Play an SF2 or SFZ instrument | [SF2 and SFZ instruments](soundfonts.md) |
@@ -141,6 +146,7 @@ setting takes precedence while it is on.
 | Use plugins from my Windows computer | [VST3 plugins](plugins.md) |
 | Export a mix, every track or a MIDI file | [Export](export.md) |
 | Adjust the loudness of a finished mix | [Finish for release](finish.md) |
+| Order songs and export them together | [Put together an album](album.md) |
 | Keep a song safe or go back to an earlier version | [Saving and backups](storage.md) |
 | Share editable parts of a song | [Swap tracks](sharing.md) |
 | Find out why a part is silent | [Sound problems](sound.md) |

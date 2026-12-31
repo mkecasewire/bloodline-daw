@@ -16,8 +16,14 @@ async function dropped(list, point = [10, 20], cards = []) {
   let work
   const folders = connectFolders({
     picker: new EventTarget(), enqueue: (run) => (work = run()), status() {}, loading: createLoading(card, {}), show: (text) => did.shown.push(text),
+    openPresets: (presets, at) => did.opened.push([presets.map((p) => p.path), at]),
     openLiveSet: async (file, search) => did.opened.push([file.name, (await search([{ path: 'D:/Old/Song Project/Samples/kick.wav', size: WAV.length }], { set: file })).map((x) => x?.name)]),
     decode: async () => ({ rate: 48000, channels: [new Float32Array(4)] }),
+    importMidi: async (file) => did.imported.push(`MIDI ${file.name}`),
+    importLyrics: async (file) => {
+      if (!file.size) throw Error('it is empty')
+      did.imported.push(`lyrics ${file.name}`)
+    },
     importFile: async ({ path }) => did.imported.push(path),
   })
   const files = list.map(([path, content, lastModified = 0]) => Object.defineProperty(new File([content], path.split('/').at(-1), { lastModified }), 'webkitRelativePath', { value: path }))
@@ -42,6 +48,16 @@ test('a folder of sounds is imported, also with a set somewhere in it or when it
   assert.deepEqual([chosen.opened, chosen.imported], [[], ['Song Project/Samples/kick.wav']])
 })
 
+test('a dropped lyrics file goes to the app, and one in a folder of sounds is named', async () => {
+  const one = await dropped([['song.lrc', '[00:01.00]La la']])
+  assert.deepEqual([one.imported, one.shown], [['lyrics song.lrc'], []])
+  const empty = await dropped([['song.srt', '']])
+  assert.match(empty.shown[0], /song\.srt was not imported: it is empty\./)
+  const pack = await dropped([['Pack/kick.wav', WAV], ['Pack/song.lrc', '[00:01.00]La la']])
+  assert.deepEqual(pack.imported, ['Pack/kick.wav'])
+  assert.match(pack.shown[0], /Pack\/song\.lrc was skipped: a lyrics file\./)
+})
+
 test('a dropped project folder shows at once that a track is loading, and a folder of sounds does not', async () => {
   const project = []
   await dropped([['Song Project/Song.als', SET], ['Song Project/Samples/kick.wav', WAV]], [10, 20], project)
@@ -50,4 +66,22 @@ test('a dropped project folder shows at once that a track is loading, and a fold
   const sounds = []
   await dropped([['Sounds/kick.wav', WAV], ['Sounds/Old/Song Project/Song.als', SET]], [10, 20], sounds)
   assert.deepEqual(sounds, [])
+})
+
+test('a drop keeps the target and all 500 Live preset paths together', async () => {
+  const sound = gzipSync('<Ableton><Operator/></Ableton>')
+  const files = Array.from({ length: 500 }, (_, i) => [`Sounds/Keys/Pad ${i}.adv`, sound])
+  const result = await dropped(files)
+  assert.deepEqual(result.opened, [[files.map(([name]) => name), [10, 20]]])
+  assert.deepEqual(result.imported, [])
+})
+
+test('sounds that lie beside a Live preset are imported, and the preset is named as skipped', async () => {
+  const preset = gzipSync('<Ableton><Operator/></Ableton>')
+  const pack = await dropped([['Pack/kick.wav', WAV], ['Pack/snare.wav', Buffer.concat([WAV, WAV])], ['Pack/Kit.adg', preset]])
+  assert.deepEqual([pack.opened, pack.imported], [[], ['Pack/kick.wav', 'Pack/snare.wav']])
+  assert.match(pack.shown[0], /Pack\/Kit\.adg was skipped: a Live preset\./)
+  // Something that cannot be imported does not keep the preset out.
+  const alone = await dropped([['Pack/Kit.adg', preset], ['Pack/Read me.txt', 'Hello']])
+  assert.deepEqual(alone.opened, [[['Pack/Kit.adg'], [10, 20]]])
 })

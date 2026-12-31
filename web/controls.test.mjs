@@ -394,8 +394,9 @@ test('a box is filled from its two corners, launches on the press alone, and sho
   // The third row from the top, the fourth pad. It is asked for within the message itself, before anything else.
   pads.send([0x90, 64, 90])
   assert.deepEqual(asked, [[4, 0, 2, 3]])
+  // Letting go is told too, for cells that play only while held.
   pads.send([0x80, 64, 0])
-  assert.equal(asked.length, 1)
+  assert.deepEqual(asked.slice(1), [[4, 10, 2, 3]])
   // Notes of other keys still play.
   assert.ok(controls.takes('lp', [0x90, 64, 90]))
   assert.ok(!controls.takes('lp', [0x90, 19, 90]))
@@ -411,6 +412,19 @@ test('a box is filled from its two corners, launches on the press alone, and sho
   assert.equal(settings.get('controllers').assignments.length, 64)
   await controls.remove(0)
   assert.equal(settings.get('controllers').assignments.length, 0)
+})
+
+test('pads switch the repeating of held keys on and off and change its rate', async () => {
+  const { midi, asked, controls } = launcher()
+  const pads = midi.addInput('p', 'Pads')
+  for (const [name, number] of [['repeat', 20], ['slower', 21], ['faster', 22]]) {
+    await controls.learn(`pad.${name}`)
+    pads.send([0x90, number, 100])
+    pads.send([0x90, number, 0])
+  }
+  asked.length = 0
+  for (const number of [20, 21, 22]) pads.send([0x90, number, 100])
+  assert.deepEqual(asked, [[4, 11, 0, 0], [4, 12, 0, 0], [4, 13, 0, 0]])
 })
 
 test('two boxes keep their own pads, also after one was unplugged', async () => {

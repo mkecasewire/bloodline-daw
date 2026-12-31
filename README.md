@@ -312,10 +312,10 @@ Click **FX** on a track, a group, a return or **Main**, then **+ Add**. Sound ru
 | In the menu | Effects |
 | --- | --- |
 | At the top | Equaliser, Compressor, Delay, Reverb, Limiter, and **VST3 plugin…** |
-| **Loudness** | Gate, Transient shaper, Dynamic EQ, Multiband compressor, Duck to the beat, Drum bus, Glue, Harshness |
+| **Loudness** | Gate, Transient shaper, Dynamic EQ, Multiband compressor, Duck to the beat, Drum bus, Glue, Harshness, Make room |
 | **Colour** | Saturator, Distortion, Bitcrusher, Glitch, Amp, Resonators, Shifter, Worn tape and vinyl, Bass and air |
-| **Movement** | Chorus, Flanger, Phaser, Step effect, Volume shape |
-| **Space and voice** | Grain cloud, De-esser, Stereo tool, Room, Vocoder, Space, Freeze and blur, Pitch and harmony, Width, Live tuning |
+| **Movement** | Chorus, Flanger, Phaser, Step effect, Volume shape, Doubler |
+| **Space and voice** | Grain cloud, De-esser, Stereo tool, Room, Vocoder, Space, Freeze and blur, Pitch and harmony, Width, Live tuning, Noise remover |
 | **Notes** | Arpeggiator, Chord, Scale, Note echo, Step pattern, Human touch, Which notes, Rhythm, Follow the chords. **Single notes** has Velocity, Note length, Pitch, Random. These change notes before the instrument plays them. |
 
 - **On** switches an effect off for a moment, so you can compare. **A** and **B** hold two versions of its settings.

@@ -1,8 +1,8 @@
 // Brings the samples of a song to the audio thread, what is heard next first.
 import { CHUNK } from './wasm.js'
 
-// Chunks on their way at once: enough to load quickly, few enough not to disturb playback.
-const IN_FLIGHT = 8
+// Chunks on their way to the audio thread at once: few enough not to stall playback during large imports.
+const IN_FLIGHT = 2
 // Samples are read ahead until this many bytes of them wait for their turn, so that a song is not in memory twice.
 const MOST_WAITING = 128 * 1024 * 1024
 // The playhead may move this many seconds before the order is worked out again.

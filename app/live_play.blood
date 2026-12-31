@@ -3,12 +3,15 @@ namespace app;
 
 priv const USE_KEYS: u32 = 169
 priv const USE_MIDI: u32 = 170
+/// How many beats apart held keys repeat, 0 for not at all.
+priv const REPEAT: u32 = 253
 
 pub const PLAY_W: f64 = 420.0
-priv const PLAY_H: f64 = 176.0
+priv const PLAY_H: f64 = 246.0
 priv const KEY_W: f64 = 34.0
 priv const KEY_H: f64 = 72.0
 priv const PIANO_Y: f64 = 40.0
+const REPEAT_Y: f64 = 178.0
 // The computer keys as in `KEYBOARD_KEYS` of web/note-input.js: semitones above the C of the octave.
 priv const WHITE_KEYS: [(u32, str); 11] = [(0, "A"), (2, "S"), (4, "D"), (5, "F"), (7, "G"), (9, "H"), (11, "J"), (12, "K"), (14, "L"), (16, ";"), (17, "'")]
 // With the number of white keys to the left.
@@ -22,6 +25,7 @@ pub enum LiveMsg {
     AddSynth
     /// New recordings start their notes on the grid.
     ToggleGrid
+    Repeat { msg: RepeatMsg }
     /// Tells the fingers of a MIDI keyboard apart (MPE): 0 where they are found by themselves, 1 always, 2 never.
     Fingers { mode: u32 }
 }
@@ -38,6 +42,7 @@ pub struct LivePlay {
     /// How the fingers of a MIDI keyboard are told apart; see `LiveMsg.Fingers`.
     pub fingers: u32 = 0
     pub held: [bool; 128] = [false; 128]
+    pub repeat: Repeat = Repeat {}
 }
 
 // The track that was chosen last, by itself or by one of its clips.
@@ -59,6 +64,7 @@ pub fn Model.on_live(mut m: Model, msg: LiveMsg) {
     match msg {
         .Toggle => m.use_keys(!m.live_play.on)
         .ToggleGrid => m.rec.on_grid = !m.rec.on_grid
+        .Repeat { msg: asked } => m.on_repeat(asked)
         .UseMidi => m.ask(USE_MIDI, 0.0)
         .Fingers { mode } => m.choose_fingers(mode)
         .AddSynth => {
@@ -135,13 +141,14 @@ priv fn draw_play(mut v: ui.View<Msg>, m: Model, x: LivePlay, h: f64, late: Vec<
     let text = m.live_words()
     write(mut v, text, 16.0, 13.0, if sounds == 0 { 230.0 } else { 270.0 }, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
     draw_piano(mut v, x)
+    draw_played_chord(mut v, m, sounds, PIANO_Y + KEY_H + 6.0, PLAY_W)
     let small = ui.Font.sized(11.0, 0)
     if sounds != 0 { write(mut v, "C${x.octave}, loudness ${(x.velocity * 100.0 + 0.5).to_u32()}%", PLAY_W - 126.0, 14.0, 110.0, 14.0, DIM_TEXT, ui.Font.aligned(11.0, 0, .Right)) }
-    write(mut v, "Z and X change the octave, C and V the loudness. Esc ends playing.", 16.0, PIANO_Y + KEY_H + 6.0, PLAY_W - 32.0, 14.0, DIM_TEXT, small)
+    write(mut v, "Z and X change the octave, C and V the loudness. Esc ends playing.", 16.0, PIANO_Y + KEY_H + 44.0, PLAY_W - 32.0, 14.0, DIM_TEXT, small)
     if x.midi {
         let names = if x.names.is_empty() { "No MIDI keyboard is connected." } else { "MIDI: ${std.text.join(x.names, ", ")}" }
         write(mut v, names, 16.0, h - 30.0, PLAY_W - 248.0, 14.0, TEXT, small)
-        draw_fingers(mut v, m, PIANO_Y + KEY_H + 26.0)
+        draw_fingers(mut v, m, REPEAT_Y + 30.0)
     }
     if !late.is_empty() {
         let y = h - 64.0
@@ -154,6 +161,8 @@ priv fn draw_play(mut v: ui.View<Msg>, m: Model, x: LivePlay, h: f64, late: Vec<
             v.describe(if enabled { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Skip effects that add delay across the song while playing by hand. $names.")
         }
     }
+    // Text that is painted after a row of buttons does not show.
+    draw_repeat(mut v, x.repeat)
     draw_sound_button(mut v, m, PLAY_W)
     let pad = ui.Insets { left: 16.0, top: (h - 36.0).to_f32(), right: 16.0, bottom: 0.0 }
     v.row("buttons", ui.Box { w: .Fill, h: .Fill, gap: 8.0, pad }) { mut v =>

@@ -10,7 +10,8 @@ where you left off.
 
 Open the project menu and choose **Project › Songs…** to see every song with its length and size.
 **Open** switches to one, and Bloodline saves the song you leave. **Copy** makes a second one to
-try things on. **Delete…** asks first, and you can't undo it. The song you used last opens by itself.
+try things on, with all its earlier versions. Both songs share their recordings, so a copy takes little
+space, and deleting one never takes a recording that the other still needs. **Delete…** asks first, and you can't undo it. The song you used last opens by itself.
 
 ![Open Project and choose Songs, just below Rename.](storage.png)
 
@@ -51,18 +52,21 @@ See [Swapping tracks](sharing.md) for the tempo and plugin choices.
 ## Back up all songs
 
 Open the project menu and choose **Project › Back up all songs…**, then **Back up**. You get one
-`.bloodbackup` file with all songs, their recordings, your own sounds, and your theme and size.
+`.bloodbackup` file with all songs, their recordings, your own templates and sounds, and your theme and size.
 Put it on another disk or online. Chrome and Edge ask where to save it. Firefox and Safari
 download it, and more than 1 GB comes as several files. Keep all of them.
 
-Earlier versions of songs are not in the backup. Neither is sound that VST3 plugins have
-processed, because the Bloodline Companion makes it again. On a computer without it, those
-tracks play without their plugins.
+Tick **Earlier versions of the songs** to take those along too. The line below says how many there
+are and how much they add. The tick is already set if they make the backup less than a tenth larger.
+
+Sound that VST3 plugins have processed is not in the backup, because the Bloodline Companion makes
+it again. On a computer without it, those tracks play without their plugins.
 
 To get songs back, choose **Bring songs back…** in the same window, or drop the file into
 Bloodline. Choose the songs you want. They are added to the ones you have. If a song of the
 same name is there, pick **Keep both** or **Replace the one here**. Replacing asks once more,
-because it deletes the old song with its earlier versions.
+because it deletes the old song with its earlier versions. If some versions in the backup cannot be
+brought back, for example because the disk is full, the old song stays. Older backups still open.
 
 An empty song and the **Songs…** list say when you last made a backup. After two weeks with
 changes, Bloodline reminds you when it starts. You can switch that off in the backup window.
@@ -71,7 +75,7 @@ changes, Bloodline reminds you when it starts. You can switch that off in the ba
 
 1. Open the project menu at the top left. Choose **Project › Rename** to give the song a name.
    Press **Enter**. Renaming alone does not make a copy.
-2. Choose **Save a copy** or press **Ctrl+S**. Wait for the `.bloodline` download.
+2. Choose **Save and send › Save a copy** or press **Ctrl+S**. Wait for the `.bloodline` download.
    Keep it somewhere safe. Each download captures the song as it was when you saved it.
 3. To work on that copy, choose **Open file** or press **Ctrl+O**. Pick the file.
 
@@ -102,8 +106,14 @@ while you make changes. Each song has its own.
 1. Open the project menu and choose **Project › Earlier versions…**.
 2. Pick one by its time and size. **Restore** opens it. The song you have open is kept in the
    list too, so you can go back.
-3. To keep a version for longer, type a **Version name** and click **Keep this version**.
-   Versions without a name are thinned out as they get older.
+3. Click **Compare** to read what is different in the song now: which tracks, clips and settings.
+   It says how each one was and how it is. Nothing changes until you click **Restore this version**.
+4. To keep the song as it is now, type a **Version name** and click **Keep this version**. To keep one
+   from the list, click **Name…** beside it.
+
+A version with a name is pinned: it stays until you delete it yourself. The others are thinned out as they
+get older, and the oldest go first when the browser runs out of space. To let go of a pinned
+version, click **Rename…** and clear its name. Versions from a backup begin to age on the day you bring them back.
 
 Clearing site data erases these versions as well. They do not replace a saved copy.
 

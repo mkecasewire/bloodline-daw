@@ -55,11 +55,12 @@ project first, so that one folder is enough.
 | More than 16 pads that are played | A second kit in the same group |
 | A Simpler that plays slices | Drum machine with a pad for each slice that is played |
 | A warped Simpler | Keeps the tempo of the set. With notes on several keys, the others also play faster or slower |
-| Operator | The Synth when it plays one wave, FM when its operators change each other. Pitch, level, envelopes, the pitch envelope, filter, glide, one voice and Spread come along. Its LFO does not |
-| Analog | The Synth, with both oscillators, sub, one filter, the envelopes, one LFO, vibrato, unison and one voice |
-| Wavetable | Our wavetable synth with its pitch, level, envelope, filter, glide, unison and one voice, but with one of our tables, so it sounds different |
+| Operator | The Synth when it plays one wave, FM when its operators change each other. Pitch, level, envelopes, the pitch envelope, filter, glide, one voice and Spread come along. Its LFO can move pitch, filter, level, pan and FM depth. A drawn wave becomes the closest of four shapes on the Synth. FM uses sines |
+| Analog | The Synth, with both oscillators, sub, one filter, the envelopes, one LFO, vibrato, unison and one voice. Both oscillators share one pitch envelope |
+| Wavetable | Our wavetable synth with its pitch, level, envelope, filter, glide, unison and one voice, and up to six connections from the envelopes and LFOs. It uses our tables, so it sounds different |
 | Other instruments of Live | The Synth, with a sound that fits the name of the track |
 | Racks | One chain: its devices, in place. Several chains: see below |
+| A chain selector that moves, directly or by a macro | Volume automation on the tracks of the rack, with slopes where chains blend. A launcher clip chooses its chains at the start. On a group, a return or Main, and in a pad of a drum rack, the chains stay as they were when the set was saved. |
 | Macros | A macro, if all that it moves came across, up to eight for a track. Otherwise what it sets and automates, on the devices themselves |
 | The MIDI effects Scale, Arpeggiator, Chord, Pitch, Random, Velocity and Note Length | The same, in front of the instrument, with their automation |
 | Common effects, such as EQ Eight, Compressor, Glue Compressor, Multiband Dynamics, Reverb, Delay and Echo | The closest effect, with its settings. Echo uses Delay |
@@ -91,6 +92,17 @@ closest to **Complex** in Live. Clips in **Beats**, **Tones** or **Texture** can
 different. After the import, clips with dashes under their name are still being stretched.
 What plays next comes first, then the rest of what you can hear, then muted tracks. You can play
 the set meanwhile.
+
+## Drop a Live preset
+
+Drop one `.adv` or `.adg` file on a track in the arrangement. An instrument replaces the one on that track. Effects go
+after those already there. Drop on empty space for a new track. Choose a folder for missing recordings as you would for a
+set, then click **Import**. The list shows what changed and what was left out. **Undo** takes back the whole edit.
+
+Drop several presets together to choose which to keep in **My sounds**. The name includes the folder when you drop a folder.
+If sounds, MIDI files or sheet music lie beside a preset, Bloodline imports those and names the preset as skipped. Then drop the preset alone.
+For presets with recordings or a mix of instruments and effects, drop one at a time on the arrangement. Third-party plugins
+in presets are left out.
 
 ## Look through all your sets
 

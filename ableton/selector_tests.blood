@@ -1,0 +1,101 @@
+/// Hand-written racks. The same selector can be driven from the arrangement,
+/// a macro of the rack, or a clip in a launcher slot.
+namespace ableton
+
+priv fn selector_zone(low: str, high: str, fades: str) -> str {
+    "<BranchSelectorRange>${v("Min", low)}${v("Max", high)}$fades</BranchSelectorRange>"
+}
+
+priv fn selector_rack(control: str, a: str, b: str) -> str {
+    let pair = "${chain("InstrumentBranch", "A", "0.5", a, "<Operator />")}${chain("InstrumentBranch", "B", "1", b, "<Drift />")}"
+    rack("InstrumentGroupDevice", pair).replace("<Branches>", "$control<Branches>")
+}
+
+priv fn selector_knob() -> str { "<ChainSelector>${v("Manual", "0")}<AutomationTarget Id=\"90\" /></ChainSelector>" }
+
+priv fn selector_lane(events: str) -> str {
+    "<AutomationEnvelopes><Envelopes>${envelope("AutomationEnvelope", "90", events)}</Envelopes></AutomationEnvelopes>"
+}
+
+test "moving selector jumps on the beat and keeps ringing notes whole" {
+    let rack = selector_rack(selector_knob(), selector_zone("0", "63", ""), selector_zone("64", "127", ""))
+    let lane = selector_lane("${float("0", "0")}${float("12", "0")}${float("12", "127")}")
+    // The clip begins on beat 8 at offset 1. Only the middle note crosses beat 12.
+    let notes = "<MidiNoteEvent Time=\"1\" Duration=\"1\" Velocity=\"110\" /><MidiNoteEvent Time=\"3\" Duration=\"4\" Velocity=\"90\" /><MidiNoteEvent Time=\"7\" Duration=\"1\" Velocity=\"105\" />"
+    let clip = note_clip(notes, "").replace(v("LoopOn", "true"), v("LoopOn", "false"))
+    let s = unpacked(midi(clip, lane, rack), 256)
+    assert s.tracks.len() == 2 && s.groups.len() == 1
+    let (a, b) = (s.tracks[0].clone(), s.tracks[1].clone())
+    assert a.strip.gain == 0.5 && [p.time for p in a.strip.selection] == [0.0, 12.0, 12.0]
+    assert [p.value for p in a.strip.selection] == [1.0, 1.0, 0.0]
+    assert [p.value for p in b.strip.selection] == [0.0, 0.0, 1.0]
+    assert [(n.start, n.length) for n in a.note_clips[0].notes] == [(1.0, 1.0), (3.0, 4.0)]
+    assert [(n.start, n.length) for n in b.note_clips[0].notes] == [(3.0, 4.0), (7.0, 1.0)]
+}
+
+test "moving selector follows a reversed macro and inserts both ends of a blend" {
+    let knob = "<MacroControls.0>${v("Manual", "0")}<AutomationTarget Id=\"90\" /></MacroControls.0>"
+    let control = moved_by("ChainSelector", "0", 0, "MidiControllerRange", "100", "20")
+    let a = selector_zone("0", "80", v("CrossfadeMax", "40"))
+    let b = selector_zone("40", "127", v("CrossfadeMin", "80"))
+    let lane = selector_lane("${float("0", "0")}${float("8", "127")}")
+    let s = unpacked(midi("", lane, selector_rack("$knob$control", a, b)), 256)
+    assert s.tracks.len() == 2
+    assert [(p.time, p.value) for p in s.tracks[0].strip.selection] == [(0.0, 0.0), (2.0, 0.0), (6.0, 1.0), (8.0, 1.0)]
+    assert [(p.time, p.value) for p in s.tracks[1].strip.selection] == [(0.0, 1.0), (2.0, 1.0), (6.0, 0.0), (8.0, 0.0)]
+}
+
+test "moving selector hears a narrow zone between two silent ends of a sweep" {
+    let z = Fade { low: 64.0, full_low: 64.0, full_high: 95.0, high: 95.0 }
+    let path = [Point { time: 0.0, value: 0.0 }, Point { time: 100.0, value: 100.0 }]
+    let .Some(moves) = selector_course(z, path, 256) else { assert false; return }
+    assert [(p.time, p.value) for p in moves] == [(0.0, 0.0), (64.0, 0.0), (64.0, 1.0), (96.0, 1.0), (96.0, 0.0), (100.0, 0.0)]
+    assert selector_course(z, path, 5).is_none()
+}
+
+test "moving selector routes each launcher slot to its own chain" {
+    let rack = selector_rack(selector_knob(), selector_zone("0", "63", ""), selector_zone("64", "127", ""))
+    let notes = "<MidiNoteEvent Time=\"0\" Duration=\"1\" Velocity=\"110\" />"
+    let left = slot("false", note_clip(notes, envelope("ClipEnvelope", "90", float("0", "0"))))
+    let right = slot("false", note_clip(notes, envelope("ClipEnvelope", "90", float("0", "127"))))
+    let track = midi("", "", rack).replace("<MainSequencer>", "<MainSequencer><ClipSlotList>$left$right</ClipSlotList>")
+    let s = unpacked(track, 256)
+    assert s.tracks.len() == 2
+    for i in 0..2u64 {
+        let t: view Track = s.tracks[i]
+        assert t.strip.selection.is_empty() && t.slots[i].held is .Notes { .. }
+        assert t.slots[1 - i].held is .Nothing && t.slots[1 - i].stops
+    }
+}
+
+test "a moving selector on a group, a return or Main keeps the chain that was chosen when the set was saved" {
+    let pair = "${chain("AudioEffectBranch", "A", "1", selector_zone("0", "63", ""), "<Reverb />")}${chain("AudioEffectBranch", "B", "1", selector_zone("64", "127", ""), "<Eq8 />")}"
+    let knob = selector_knob().replace("\"0\"", "\"100\"")
+    let lane = selector_lane("${float("0", "0")}${float("8", "127")}")
+    let moving = rack("AudioEffectGroupDevice", pair).replace("<Branches>", "$knob<Branches>")
+    let set = unpacked("${bus_xml("GroupTrack", moving)}${bus_xml("ReturnTrack", moving)}".replace("<DeviceChain><Mixer>", "$lane<DeviceChain><Mixer>"), 256)
+    let main = read(std.bytes.of_str(live("", lane, "").replace("</DeviceChain></MasterTrack>", "<DeviceChain><Devices>$moving</Devices></DeviceChain></DeviceChain></MasterTrack>"))) catch { Refused { .. } => Set {} }
+    main.unpack_racks(256)
+    assert set.groups.len() == 1 && set.returns.len() == 1 && set.left_out.view_of().any({ x => x.contains("“A” on") })
+    for x in [set.groups[0].clone(), set.returns[0].clone(), main.main.clone()] {
+        assert x.devices.len() == 1 && [c.name.clone() for c in x.devices[0].chains] == ["B"]
+    }
+}
+
+test "a moving selector in the pad of a drum rack keeps the chain that was chosen when the set was saved" {
+    let inner = selector_rack(selector_knob(), selector_zone("0", "63", ""), selector_zone("64", "127", ""))
+    let lane = selector_lane("${float("0", "0")}${float("8", "127")}")
+    let kit = rack("DrumGroupDevice", chain("DrumBranch", "Kick", "1", pad("92", "0"), inner))
+    let s = unpacked(midi("", lane, kit), 256)
+    let chains = s.tracks[0].strip.devices[0].chains[0].devices[0].chains.clone()
+    assert s.tracks.len() == 1 && [c.name.clone() for c in chains if !c.mute] == ["A"]
+}
+
+test "a moving selector in a song without room for its chains keeps the chosen one and its samples" {
+    let rack = selector_rack(selector_knob(), selector_zone("0", "63", ""), selector_zone("64", "127", ""))
+    let sampled = rack.replace("<Operator />", sampler("OriginalSimpler", part("a.wav", ("0", "127"), ""), "")).replace("<Drift />", sampler("OriginalSimpler", part("b.wav", ("0", "127"), ""), ""))
+    let lane = selector_lane("${float("0", "0")}${float("8", "127")}")
+    let s = unpacked(midi("", lane, sampled), 1)
+    assert s.tracks.len() == 1 && [c.name.clone() for c in s.tracks[0].strip.devices[0].chains] == ["A"]
+    assert s.tracks[0].strip.zones.len() == 1 && s.tracks[0].strip.zones[0].gain == 0.5
+}

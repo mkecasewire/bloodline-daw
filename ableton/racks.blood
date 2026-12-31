@@ -50,6 +50,7 @@ pub fn Set.unpack_racks(mut s: Set, most: u64) {
             while splits.len() < s.tracks.len() { splits.push(splits[i]) }
         } else { i += 1 }
     }
+    for t in mut s.tracks { t.strip.hold_selectors() }
     // Do this after the track splits so their new returns also pass through the rack on Main.
     for t in s.tracks { b.bus_sends += connections(t.strip) }
     for x in s.groups { b.bus_sends += connections(x) }
@@ -93,7 +94,38 @@ priv fn rack_name(d: Device) -> str {
     if d.kind == "DrumGroupDevice" { "a drum rack" } else if d.kind == "InstrumentGroupDevice" { "an instrument rack" } else { "an effect rack" }
 }
 
-priv fn is_splittable(d: Device) -> bool { is_parted(d) || d.on && d.chains.len() > 1 && (d.kind == "InstrumentGroupDevice" || d.kind == "AudioEffectGroupDevice") }
+priv fn is_splittable(d: Device) -> bool { is_parted(d) || d.on && (d.chains.len() > 1 || d.selector != 0 && !d.chains.is_empty()) && (d.kind == "InstrumentGroupDevice" || d.kind == "AudioEffectGroupDevice") }
+
+// A rack that is still whole, because the song is full, keeps the chains that were chosen when the set was saved.
+fn Strip.hold_selectors(mut s: Strip) {
+    let heard: Option<Vec<Zone>> = .None
+    for d in mut s.devices {
+        if hold_selector(mut d) && d.kind == "InstrumentGroupDevice" { heard = .Some(chain_zones(d)) }
+    }
+    if heard is .Some(zones) && !s.zones.is_empty() { s.zones = zones }
+}
+
+// The zones of the chains of a rack with the level of each.
+priv fn chain_zones(d: Device) -> Vec<Zone> {
+    let all: Vec<Zone> = []
+    for c in d.chains {
+        for z in c.zones { all.push(Zone { gain: z.gain * c.gain, pan: std.f64.clamp(z.pan + c.pan, -1.0, 1.0), mute: z.mute || c.mute, ..z.clone() }) }
+    }
+    all
+}
+
+// The same for the racks inside. True if the rack itself had a selector that moves.
+priv fn hold_selector(mut d: Device) -> bool {
+    let choice = d.params.find_index({ p => d.selector != 0 && p.name == "ChainSelector" })
+    if choice is .Some(i) {
+        d.selector = 0
+        let x = std.f64.floor(d.params[i].value)
+        for c in mut d.chains { c.mute = c.mute || x < c.select_range.low || x > c.select_range.high }
+        if d.chains.view_of().any({ c => !c.mute }) { d.chains.retain { c => !c.mute } }
+    }
+    for c in mut d.chains { for inner in mut c.devices { let _ = hold_selector(mut inner) } }
+    choice.is_some()
+}
 
 fn Rebuild.tidy_strip(mut b: Rebuild, mut s: Strip) {
     b.tidy(mut s.devices, s.name, 0)
@@ -168,7 +200,7 @@ priv fn is_dry(c: Chain) -> bool { c.devices.is_empty() && c.gain > 0.0 && c.pan
 // know nothing of its pan and of its other sends.
 priv fn is_light(s: Strip, at: u64) -> bool {
     let d: view Device = s.devices[at]
-    if d.kind != "AudioEffectGroupDevice" || at + 1 != s.devices.len() || s.group.is_some() { return false }
+    if d.selector != 0 || d.kind != "AudioEffectGroupDevice" || at + 1 != s.devices.len() || s.group.is_some() { return false }
     if s.pan != 0.0 || s.position.len() > 1 || s.volume.len() > 1 || s.sends.view_of().any({ x => x > 0.0 }) { return false }
     if s.send_moves.view_of().any({ x => x.len() > 1 }) { return false }
     let dry = d.chains.find_index({ c => is_dry(c) }) ?? return false
@@ -368,7 +400,7 @@ priv fn point_count(devices: [Device]) -> u64 {
 
 // About how much a copy of a track takes.
 priv fn weight(t: Track) -> u64 {
-    let n = note_count(t) + t.clips.len() + t.slots.len() + t.strip.zones.len() + point_count(t.strip.devices) + 1
+    let n = note_count(t) + t.clips.len() + t.slots.len() + t.strip.zones.len() + point_count(t.strip.devices) + t.strip.selection.len() + 1
     for m in t.clip_moves { for e in m.envelopes { n += e.points.len() } }
     for c in t.note_clips { for e in c.envelopes { n += e.points.len() } }
     n
@@ -384,6 +416,176 @@ priv fn narrow_notes(mut t: Track, c: Chain) {
             let kept = clip.clone()
             kept.notes.retain { n => n.key >= low && n.key <= high && n.velocity >= soft && n.velocity <= loud }
             x.held = .Notes { clip: kept, once }
+        }
+    }
+}
+
+// Only a selector actually named by a launcher clip should keep a static rack open.
+// A rack may have an automation target even if no clip ever uses it.
+fn Reader.find_slot_controls(mut r: Reader, track: u32) {
+    r.slot_controls.clear()
+    r.changing_racks.clear()
+    for slot in r.doc.all(r.doc.find(track, "DeviceChain/MainSequencer/ClipSlotList"), "ClipSlot") {
+        let held = r.doc.find(slot, "ClipSlot/Value")
+        if held == 0 { continue }
+        let clip = r.doc.first(held)
+        if clip == 0 { continue }
+        for e in r.doc.all(r.doc.find(clip, "Envelopes/Envelopes"), "ClipEnvelope") {
+            let id = r.doc.text(e, "EnvelopeTarget/PointeeId")
+            if !id.is_empty() { r.slot_controls.insert(id, Target { id: "", name: "", relative: false }) }
+            if r.slot_controls.len() == MAX_TARGETS { return }
+        }
+    }
+}
+
+// The macros were resolved before this call. Their curves are already in the
+// units of the selector, including a range that goes from high to low.
+fn Reader.moving_selector(mut r: Reader, rack: u32) -> bool {
+    if !r.doc.is(rack, "InstrumentGroupDevice") && !r.doc.is(rack, "AudioEffectGroupDevice") { return false }
+    let node = r.doc.child(rack, "ChainSelector")
+    if node == 0 { return false }
+    let changing = r.driven.contains(node) || r.curve(node).is_some()
+    if !r.slot_controls.is_empty() {
+        let targets: Vec<Target> = []
+        r.target(mut targets, node, "selector $node")
+        if r.turned.get_cloned(node) is .Some(by) {
+            let knob = r.doc.child((by.key / MACROS).to_u32(), "MacroControls.${by.key % MACROS}")
+            r.target(mut targets, knob, "macro ${by.key}")
+        }
+        for t in targets {
+            if !r.slot_controls.contains(t.id) { continue }
+            r.slot_controls.insert(t.id.clone(), t.clone())
+            changing = true
+        }
+    }
+    if changing { r.changing_racks.insert(rack, node) }
+    changing
+}
+
+// Every integer from Min to Max belongs to the chain. A hard edge therefore
+// jumps at Min or Max + 1. A blend reaches silence at the end of the fade.
+priv fn selector_level(z: Fade, x: f64, before: bool) -> f64 {
+    if x < z.low || (x == z.low && before) || x > z.high + 1.0 || (x == z.high + 1.0 && !before) { return 0.0 }
+    if x < z.full_low { return (x - z.low) / (z.full_low - z.low) }
+    if x > z.full_high && z.high > z.full_high { return std.f64.max(0.0, (z.high - x) / (z.high - z.full_high)) }
+    1.0
+}
+
+// Keep both sides of a jump and only the ends of an unchanging stretch.
+priv fn selector_point(mut xs: Vec<Point>, time: f64, value: f64) {
+    let n = xs.len()
+    if n > 0 && xs[n - 1].time == time {
+        if xs[n - 1].value == value { return }
+        if n > 1 && xs[n - 2].time == time {
+            xs[n - 1].value = value
+            return
+        }
+    }
+    if n > 1 && xs[n - 1].value == value && xs[n - 2].value == value {
+        xs[n - 1].time = time
+    } else { xs.push(Point { time, value }) }
+}
+
+// Convert the selector into a volume factor. Insert every crossing even when
+// neither endpoint of a sweep lies inside this chain.
+priv fn selector_course(z: Fade, moves: [Point], room: u64) -> Option<Vec<Point>> {
+    let points: Vec<Point> = []
+    let end = if z.high == z.full_high { z.high + 1.0 } else { z.high }
+    let edges = [z.low, z.full_low, z.full_high, end]
+    for i in 0..moves.len() {
+        let b = moves[i]
+        let y = std.f64.clamp(b.value, 0.0, 127.0)
+        if i > 0 {
+            let a = moves[i - 1]
+            let x = std.f64.clamp(a.value, 0.0, 127.0)
+            if a.time < b.time && x != y {
+                for k in 0..edges.len() {
+                    let j = if y > x { k } else { edges.len() - k - 1 }
+                    if j > 0 && edges[j] == edges[j - 1] { continue }
+                    let edge = edges[j]
+                    let f = (edge - x) / (y - x)
+                    if f < 0.0 || f > 1.0 { continue }
+                    let time = if f == 1.0 { b.time } else { a.time + f * (b.time - a.time) }
+                    if f > 0.0 { selector_point(mut points, time, selector_level(z, edge, y > x)) }
+                    if f < 1.0 { selector_point(mut points, time, selector_level(z, edge, y < x)) }
+                }
+            }
+        }
+        selector_point(mut points, b.time, selector_level(z, y, false))
+        if points.len() > room { return .None }
+    }
+    .Some(move points)
+}
+
+// Whether any part of a note could sound. The curve has no redundant points
+// inside a silent stretch, so only the adjacent pair has to be checked.
+priv fn selector_heard(xs: [Point], start: f64, end: f64) -> bool {
+    if xs.is_empty() { return true }
+    let lo = 0u64
+    let hi = xs.len()
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2
+        if xs[mid].time <= start { lo = mid + 1 } else { hi = mid }
+    }
+    if lo == 0 { return xs[0].value > 0.0 || xs[0].time < end }
+    if xs[lo - 1].value > 0.0 { return true }
+    if lo == xs.len() { return false }
+    xs[lo].value > 0.0 || xs[lo].time < end
+}
+
+// Read a clip's choice at its start. A clip can move a macro instead of the
+// selector itself. Other envelopes remain available to the ordinary importer.
+priv fn selector_clip(es: [Envelope], node: u32, p: Param) -> Option<f64> {
+    for e in es {
+        if e.points.is_empty() { continue }
+        let x = e.points[0].value
+        if e.target == "selector $node" { return .Some(if e.relative { p.value + 127.0 * x } else { x }) }
+        if p.by is .Some(by) && e.target == "macro ${by.key}" {
+            let share = std.f64.clamp(if e.relative { by.value + x } else { x / 127.0 }, 0.0, 1.0)
+            return .Some(by.low * (1.0 - share) + by.high * share)
+        }
+    }
+    .None
+}
+
+priv fn selector_slot(held: Held, node: u32, p: Param) -> Option<f64> {
+    match held {
+        .Nothing => .None
+        .Notes { clip, .. } => selector_clip(clip.envelopes, node, p)
+        .Audio { moves, .. } => selector_clip(moves, node, p)
+    }
+}
+
+priv fn selector_route(mut t: Track, node: u32, p: Param, z: Fade, moves: [Point], layered: bool) {
+    for slot in mut t.slots {
+        if slot.held is .Nothing { continue }
+        let chosen = selector_slot(slot.held, node, p)
+        if !moves.is_empty() && chosen.is_none() { continue }
+        slot.share *= selector_level(z, std.f64.clamp(chosen ?? p.value, 0.0, 127.0), false)
+        if slot.share == 0.0 {
+            slot.held = .Nothing
+            slot.stops = true
+        }
+    }
+    if moves.is_empty() {
+        // A choice made only in the launcher must not mute the chosen cell
+        // with a zero track fader. Omit the arrangement on the other chains.
+        if selector_level(z, std.f64.clamp(p.value, 0.0, 127.0), false) == 0.0 {
+            t.note_clips.clear()
+            t.clips.clear()
+            t.clip_moves.clear()
+        }
+        return
+    }
+    if !layered { return }
+    for c in mut t.note_clips {
+        let place = c.place
+        // A repeated clip shares one list. Skip it only if every repeat is silent.
+        if place.loop_on {
+            if !selector_heard(moves, place.start, place.start + place.length) { c.notes.clear() }
+        } else {
+            let base = place.start - place.offset
+            c.notes.retain { n => selector_heard(moves, base + n.start, base + n.start + n.length) }
         }
     }
 }
@@ -405,6 +607,7 @@ fn Rebuild.split(mut b: Rebuild, mut s: Set, i: u64) -> bool {
     let whole = s.tracks[i].clone()
     let rack = whole.strip.devices[at].clone()
     let layered = rack.kind == "InstrumentGroupDevice"
+    let selector = rack.params.find_index({ p => rack.selector != 0 && p.name == "ChainSelector" })
     whole.strip.devices[at].chains = []
     let (heavy, state) = (weight(whole), state_size(whole.strip.devices[0..at]))
     let played = note_count(whole) > 0
@@ -417,6 +620,17 @@ fn Rebuild.split(mut b: Rebuild, mut s: Set, i: u64) -> bool {
             continue
         }
         let t = whole.clone()
+        let selection: Vec<Point> = []
+        if selector is .Some(index) {
+            let p: view Param = rack.params[index]
+            let room = std.num.min(MAX_POINTS, MAX_COPIED - b.copied - heavy)
+            let .Some(course) = selector_course(c.select_range, p.moves, room) else {
+                b.full.push(gone)
+                continue
+            }
+            selection = move course
+            selector_route(mut t, rack.selector, p, c.select_range, selection, layered)
+        }
         if layered {
             narrow_notes(mut t, c)
             if played && note_count(t) == 0 {
@@ -428,6 +642,7 @@ fn Rebuild.split(mut b: Rebuild, mut s: Set, i: u64) -> bool {
             b.copied += heavy
             b.state += state
         }
+        b.copied += selection.len()
         let devices = whole.strip.devices.slice(0, at)
         for d in c.devices { devices.push(d.clone()) }
         let zones = if layered { c.zones.clone() } else { whole.strip.zones.clone() }
@@ -438,7 +653,7 @@ fn Rebuild.split(mut b: Rebuild, mut s: Set, i: u64) -> bool {
         t.solo = false
         t.strip = Strip {
             name, colour: whole.strip.colour, group: .Some(s.groups.len()), gain: c.gain, pan: c.pan
-            devices, zones, volume: c.volume.clone(), position: c.position.clone(), macros: whole.strip.macros.clone()
+            devices, zones, selection: move selection, volume: c.volume.clone(), position: c.position.clone(), macros: whole.strip.macros.clone()
         }
         leave_mixers(mut t)
         members.push(move t)

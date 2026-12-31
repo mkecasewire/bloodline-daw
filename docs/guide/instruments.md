@@ -32,6 +32,27 @@ preset change or drag.
 **Remove instrument** leaves the notes and effects in place. The notes stay
 silent until you choose an instrument again.
 
+## Use an instrument on another track
+
+Open the instrument. The name of the track at the top left of the panel is its handle:
+
+- Click it for **Cut**, **Copy**, **Paste** and **Duplicate**, or use **Ctrl+X**, **Ctrl+C**, **Ctrl+V** and **Ctrl+D**.
+  **Duplicate** makes a new track with the same instrument and no clips.
+- Drag it onto another track, a strip of the mixer or a column of the clip launcher to move the instrument there. Hold **Ctrl** when
+  you let go to copy it.
+
+For everything that shapes the sound of a track, click the header of the track and press **Ctrl+C**, or choose **Sound and layers › Copy the
+sound** in its menu. This takes its effects on notes, its instrument and its effects, but no clips and no volume, pan or sends. Then select one
+track or several, press **Ctrl+V**, and all of them get it in one step that **Undo** takes back. It takes the place of the instrument and the
+effects that are there. If the copied track had no instrument, the one that is there stays. **Sound and layers › Duplicate without
+clips** makes a new track with the same sound.
+
+Settings **A** and **B**, movement and the macros that belong to it come along, and automation while **Move automation with clips** is on.
+To leave all of that behind, choose **Paste settings only**. Recordings are shared, so a copy takes no more space.
+
+You can also open another song and paste there. Its recordings come along. What followed the sound of another track no longer does. Copies
+last until you copy something else or close the page.
+
 ## Synths and keyboards
 
 - **Synth** mixes two oscillators and noise. The first picture shows the wave that they make together with the sub, and it
@@ -296,6 +317,8 @@ a long list. Choose a recording to assign it.
   type, and a double-click resets.
 - Turn the wheel over the picture to look closer, and hold **Shift** to move along. **All** shows the whole recording.
   A line shows where each note plays.
+- **Find loop** over the picture listens for a part between **Start** and **End** that can repeat unheard, so that a key can be held.
+  It turns **Loop** on and sets its start, its end and the **Crossfade**. Press it again for up to five different ones. Drums have none.
 - The curve on the right is how loud each note is as it begins and ends: see **Shape how a note begins and ends** above.
 - The filter with its own envelope and the envelope for the pitch are below the picture. In a low window, click **More**, or drag
   the strip above the instrument up.
@@ -387,7 +410,7 @@ and the tuning of the song leave them alone.
 ## Give a drum its own track
 
 To put an effect on one drum, choose its pad and press **Own track**. To do this for every
-drum that is played, open the menu of the track and choose **Layers and drums**, **Split all drums**. The song sounds as before:
+drum that is played, open the menu of the track and choose **Sound and layers**, **Split all drums**. The song sounds as before:
 the effects, volume and automation of the track are now on a group around the new tracks. Pads with the
 same **Choke group** stay together on one track. Remove effects on notes, such as Scale, first.
 
@@ -397,7 +420,7 @@ Press **Add a layer** in the instrument panel, choose a second instrument, and b
 stands in a group with the first one, so one fader moves the whole sound. A track can have any number of layers.
 
 A layer is an ordinary track that takes notes from another one. To set this yourself, or to change it, right-click a track and
-choose **Layers and drums**, **Notes from…**. Notes that you draw on a layer play besides those it takes.
+choose **Sound and layers**, **Notes from…**. Notes that you draw on a layer play besides those it takes.
 
 - **Lowest key** and **Highest key** choose a part of the keyboard. Give the bass the keys up to B3 and the piano those from C4 to
   split the keyboard between two sounds.
@@ -433,8 +456,8 @@ Choose **Hardware synth** in the list of kinds to play a device that is connecte
 whether Bloodline may use MIDI; choose **Allow MIDI** in the panel if you said no before. Then:
 
 1. Choose the device under **Choose an output** and its **Channel**.
-2. Draw or record notes as for any other instrument. Clips, launcher clips, bends, modulation and
-   the notes you play live all go to the device.
+2. Draw or record notes as for any other instrument. Clips, launcher clips, bends, modulation,
+   pressure and the notes you play live all go to the device.
 3. To pick a sound, set **Program** from 1 to 128. Some devices also need **Bank** (controller 0) and
    **Fine bank** (controller 32). At **None**, Bloodline sends nothing and the device keeps the sound you chose on it.
 
@@ -465,8 +488,12 @@ notes or device settings, then record again. The recording is the raw input, so 
 To keep a longer release or combine other audio on the same track, record the return by hand on an audio track.
 
 The song keeps the name of the output. On a computer without it, the panel says so and the rest of the song plays.
-Bends reach as far as the device is set to, often two semitones. Settings of a hardware synth cannot move by themselves,
-and keys you play live skip the effects on notes.
+Bends reach as far as the device is set to, often two semitones. Try an arpeggiator
+before **Hardware synth** and hold a chord. The outgoing notes follow the effect.
+
+The sustain pedal sends controller 64. Recorded notes keep their held lengths. To draw a pedal
+change, set a controller to 64 and use values of 64 or more for down, less for up. Two tracks
+on one channel share the pedal and wheels. Use separate channels for independent control.
 
 ## Make a sampled copy
 

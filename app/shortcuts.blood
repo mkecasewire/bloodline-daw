@@ -57,7 +57,7 @@ priv const KEY_NAMES: [(str, ui.KeyIn, u32); 15] = [
     ("Up", .Up, 63232), ("Down", .Down, 63233), ("Left", .Left, 63234), ("Right", .Right, 63235), ("Menu", .Char { ch: 63285 }, 63285)
 ]
 // In the mixer the clips are out of sight, and these act on the chosen track.
-priv const MIXER_TOO: [str; 6] = ["Delete the selection", "Duplicate the selection", "Rename clip", "Open the right-click menu", "Go to the previous clip", "Go to the next clip"]
+priv const MIXER_TOO: [str; 7] = ["Copy", "Delete the selection", "Duplicate the selection", "Rename clip", "Open the right-click menu", "Go to the previous clip", "Go to the next clip"]
 
 /// The key that a text such as "Ctrl+Shift+Z" names. `.None` for anything else.
 pub fn parse_keys(text: str) -> Option<(ui.KeyIn, ui.Mods)> {
@@ -144,7 +144,7 @@ pub fn Model.bind_keys(mut m: Model) {
     m.shortcuts.now = [(c.keys.clone(), m.keys_of(c)) for c in all if !c.keys.is_empty()]
 }
 
-// Whether a number key still launches a row, because the person gave it to no command. Keys of a line count only there.
+// Whether a number key still launches a row or sets how keys repeat, because the person gave it to no command. Keys of a line count only there.
 priv fn row_key_free(m: Model, n: u32) -> bool {
     !m.shortcuts.bound.view_of().any({ b => !(b.reach is .Line) && b.key == .Char { ch: 48 + n } && b.mods == ui.Mods {} })
 }
@@ -162,7 +162,12 @@ pub fn hear_keys(mut v: ui.View<Msg>, m: Model) {
         if b.key is .Enter && !noted { continue }
         v.key(b.key, b.mods, Msg.Shortcut { at })
     }
-    if !m.launch.open || m.edit.is_some() { return }
+    if m.edit.is_some() { return }
+    if m.live_play.on {
+        for n in 0..10u32 { if row_key_free(m, n) && repeat_key(n) is .Some(msg) { v.key(.Char { ch: 48 + n }, ui.Mods {}, Msg.Live { msg: .Repeat { msg } }) } }
+        return
+    }
+    if !m.launch.open { return }
     for n in 0..10u32 { if row_key_free(m, n) { v.key(.Char { ch: 48 + n }, ui.Mods {}, Msg.Launcher { act: .RowKey { n } }) } }
 }
 
@@ -174,6 +179,7 @@ pub fn Model.shortcut(mut m: Model, at: u64) -> Option<Msg> {
         match name {
             "Delete the selection" => return .Some(.DeleteTrack { id })
             "Duplicate the selection" => return .Some(.DuplicateTrack { id })
+            "Copy" => return .Some(.Chain { msg: .Take { track: id, what: .Sound, cut: false } })
             "Rename clip" => return .Some(.Edit { what: .Track { id } })
             "Open the right-click menu" => return .Some(.Open { menu: .Track { id } })
             "Go to the previous clip" => return .Some(.StepStrip { right: false })
