@@ -128,6 +128,14 @@ test "Drip Synth falls asleep after the last echo, also with a key still down" {
     let _ = i.press(36, 36.0, 0.8, false)
     let _ = steady_run(mut i, 96000, 4096)
     assert !i.active()
+    // Stop also forgets a key that was held while it slept, so an arpeggio does not bring it back.
+    i.silence()
+    i.note_off(36)
+    let _ = i.set(catalog.DRIP_ARPEGGIO, 2.0) && i.press(38, 38.0, 0.8, false)
+    let _ = steady_run(mut i, 4800, 4096)
+    i.note_off(38)
+    let _ = steady_run(mut i, 96000, 4096)
+    assert !i.active()
 }
 
 test "Drip Synth calculates only the wave tables that are played" {

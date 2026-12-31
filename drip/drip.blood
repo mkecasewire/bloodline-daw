@@ -173,7 +173,7 @@ pub fn Instrument.release_all(mut i: Instrument) {
 /// Fade everything to silence in five milliseconds, with the effects.
 pub fn Instrument.silence(mut i: Instrument) {
     i.keys = [-1; 128]
-    if i.active() && i.fade == 1.0 { i.fade = 1.0 - i.fade_step }
+    if !i.active() { i.clear() } else if i.fade == 1.0 { i.fade = 1.0 - i.fade_step }
 }
 
 // Leaves nothing of what was played.
