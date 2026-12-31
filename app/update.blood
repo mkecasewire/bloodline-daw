@@ -216,6 +216,13 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             m.on_bloodsynth(asked, mut cmds)
             m.prune()
         }
+        .Drip { msg: asked } => if m.drag.is_none() {
+            m.finish_edit()
+            m.notice = ""
+            m.menu = .None
+            m.on_drip(move asked, mut cmds)
+            m.prune()
+        }
         .Strips { msg: asked } => if m.drag.is_none() { m.on_strips(asked, mut cmds) }
         .Chain { msg: asked } => if m.drag.is_none() {
             m.finish_edit()
@@ -835,6 +842,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         }
         .FolderCopies { action } => m.use_folder_copies(action)
         .SettingsFile { bring } => m.settings_file(bring)
+        .SettingsBack => m.settings_back()
         .StartCompanion => {
             m.menu = .Preferences { page: .Plugins }
             m.ask(PREFERENCES, 0.0)

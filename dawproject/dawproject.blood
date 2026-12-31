@@ -76,9 +76,12 @@ pub struct AudioClip {
     pub sample_rate: u32 = 48000
     pub channels: u32 = 2
     pub file_dur: f64 = 0.0
-    /// Seconds of the song that a crossfade with the clip that touches it there lasts, half of it on each side. `write_project` leaves it out.
+    /// Seconds of the song that a crossfade with the clip that touches it there lasts, on both sides of the edge.
     pub cross_in: f64 = 0.0
     pub cross_out: f64 = 0.0
+    /// How much of it lies outside the clip: seconds of the song it is heard before its start and after its end. The file has these.
+    pub early: f64 = 0.0
+    pub late: f64 = 0.0
     /// Clips with the same number showed one and the same content in the file. 0 for a clip on its own.
     pub link: u32 = 0
     pub mute: bool = false
@@ -815,6 +818,48 @@ priv fn write_track_xml(mut out: str, p: Project, idx: u64, master_id: str, inde
     out.push("${indent}</Track>\n")
 }
 
+// The first clip with a link: its track, its place there, whether it has notes, and how many clips show the same.
+@derive(Copy)
+priv struct Shared { track: u64, place: u64, notes: bool, clips: u64 = 1 }
+
+// Links that two or more clips with one content have.
+priv fn shared_contents(p: Project) -> Map<u32, Shared> {
+    let out: Map<u32, Shared> = Map.new()
+    for t in 0..p.tracks.len() {
+        if p.tracks[t].kind != TRACK { continue }
+        for i in 0..p.tracks[t].audio_clips.len() {
+            let c: view AudioClip = p.tracks[t].audio_clips[i]
+            if c.link == 0 { continue }
+            let .Some(x) = out.get_cloned(c.link) else { let _ = out.insert(c.link, Shared { track: t, place: i, notes: false }); continue }
+            if shows(p, x, t, i, false) { let _ = out.insert(c.link, Shared { clips: x.clips + 1, ..x }) }
+        }
+        for i in 0..p.tracks[t].note_clips.len() {
+            let c: view NoteClip = p.tracks[t].note_clips[i]
+            if c.link == 0 { continue }
+            let .Some(x) = out.get_cloned(c.link) else { let _ = out.insert(c.link, Shared { track: t, place: i, notes: true }); continue }
+            if shows(p, x, t, i, true) { let _ = out.insert(c.link, Shared { clips: x.clips + 1, ..x }) }
+        }
+    }
+    out
+}
+
+// The attribute that names the content of a clip for others. Empty if the clip refers to such a content, and `.None` if it shares none.
+priv fn content_id(shared: Map<u32, Shared>, p: Project, link: u32, track: u64, place: u64, notes: bool) -> Option<str> {
+    let .Some(x) = shared.get_cloned(link) else { return .None }
+    if x.clips < 2 { return .None }
+    if x.track == track && x.place == place && x.notes == notes { return .Some(" id=\"content_$link\"") }
+    if shows(p, x, track, place, notes) { .Some("") } else { .None }
+}
+
+// Whether a clip has the content that others with its link share.
+priv fn shows(p: Project, x: Shared, track: u64, place: u64, notes: bool) -> bool {
+    if x.notes != notes { return false }
+    if notes { return p.tracks[x.track].note_clips[x.place].notes == p.tracks[track].note_clips[place].notes }
+    let a: view AudioClip = p.tracks[x.track].audio_clips[x.place]
+    let b: view AudioClip = p.tracks[track].audio_clips[place]
+    a.file == b.file && a.gain == b.gain && a.sample_rate == b.sample_rate && a.channels == b.channels && a.file_dur == b.file_dur
+}
+
 /// Serializes a `Project` into DAWproject 1.0 `project.xml` valid against `Project.xsd`.
 pub fn write_project(p: Project) -> str {
     let out = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
@@ -851,19 +896,25 @@ pub fn write_project(p: Project) -> str {
     out.push("  </Structure>\n")
 
     let tempo = p.tempo()
+    let shared = shared_contents(p)
     out.push("  <Arrangement id=\"arr_1\">\n")
     out.push("    <Lanes timeUnit=\"beats\">\n")
     for idx in 0..p.tracks.len() {
         let t = p.tracks[idx]
         if t.kind != TRACK || (t.audio_clips.is_empty() && t.note_clips.is_empty()) { continue }
         out.push("      <Clips track=\"tr_${idx}\" timeUnit=\"beats\">\n")
-        for c in t.audio_clips {
+        for i in 0..t.audio_clips.len() {
+            let c = t.audio_clips[i]
             let dur_beats = tempo.after(c.start, c.dur) - c.start
             let play_stop = c.offset + c.dur
             let file_dur = if c.file_dur > 0.0 { c.file_dur } else { play_stop }
-            out.push("        <Clip name=\"${escape_xml(c.name)}\" time=\"${c.start}\" duration=\"${dur_beats}\" contentTimeUnit=\"seconds\" playStart=\"${c.offset}\" playStop=\"${play_stop}\" fadeTimeUnit=\"seconds\" fadeInTime=\"${c.fade_in}\" fadeOutTime=\"${c.fade_out}\" enable=\"${!c.mute}\">\n")
+            out.push("        <Clip name=\"${escape_xml(c.name)}\" time=\"${c.start}\" duration=\"${dur_beats}\" contentTimeUnit=\"seconds\" playStart=\"${c.offset}\" playStop=\"${play_stop}\" fadeTimeUnit=\"seconds\" fadeInTime=\"${if c.early > 0.0 { -c.early } else { c.fade_in }}\" fadeOutTime=\"${if c.late > 0.0 { -c.late } else { c.fade_out }}\" enable=\"${!c.mute}\"")
+            let id = content_id(shared, p, c.link, idx, i, false)
+            if id is .Some(x) && x.is_empty() { out.push(" reference=\"content_${c.link}\"/>\n"); continue }
+            out.push(">\n")
+            let own = id ?? ""
             if std.f64.abs(c.gain - 1.0) > 0.000001 {
-                out.push("          <Lanes timeUnit=\"seconds\">\n")
+                out.push("          <Lanes${own} timeUnit=\"seconds\">\n")
                 out.push("            <Audio channels=\"${c.channels}\" sampleRate=\"${c.sample_rate}\" duration=\"${file_dur}\">\n")
                 out.push("              <File path=\"${escape_xml(c.file)}\" external=\"false\"/>\n")
                 out.push("            </Audio>\n")
@@ -873,15 +924,18 @@ pub fn write_project(p: Project) -> str {
                 out.push("            </Points>\n")
                 out.push("          </Lanes>\n")
             } else {
-                out.push("          <Audio channels=\"${c.channels}\" sampleRate=\"${c.sample_rate}\" duration=\"${file_dur}\">\n")
+                out.push("          <Audio${own} channels=\"${c.channels}\" sampleRate=\"${c.sample_rate}\" duration=\"${file_dur}\">\n")
                 out.push("            <File path=\"${escape_xml(c.file)}\" external=\"false\"/>\n")
                 out.push("          </Audio>\n")
             }
             out.push("        </Clip>\n")
         }
-        for nc in t.note_clips {
-            out.push("        <Clip name=\"${escape_xml(nc.name)}\" time=\"${nc.start}\" duration=\"${nc.dur}\" contentTimeUnit=\"beats\" playStart=\"${nc.offset}\" playStop=\"${nc.offset + nc.dur}\" enable=\"${!nc.mute}\">\n")
-            out.push("          <Notes timeUnit=\"beats\">\n")
+        for i in 0..t.note_clips.len() {
+            let nc = t.note_clips[i]
+            out.push("        <Clip name=\"${escape_xml(nc.name)}\" time=\"${nc.start}\" duration=\"${nc.dur}\" contentTimeUnit=\"beats\" playStart=\"${nc.offset}\" playStop=\"${nc.offset + nc.dur}\" enable=\"${!nc.mute}\"")
+            let id = content_id(shared, p, nc.link, idx, i, true)
+            if id is .Some(x) && x.is_empty() { out.push(" reference=\"content_${nc.link}\"/>\n"); continue }
+            out.push(">\n          <Notes${id ?? ""} timeUnit=\"beats\">\n")
             for n in nc.notes {
                 out.push("            <Note time=\"${n.time}\" duration=\"${n.duration}\" channel=\"${n.channel}\" key=\"${n.key}\" vel=\"${n.vel}\"/>\n")
             }
