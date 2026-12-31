@@ -24,7 +24,18 @@ Notes:
 - `blood test app/ -k "zoom"` cold spent **33.63 s** in `check` (`48,564` producers, `14,843` retries), **24.70 s** in `emit` (`17` hits, `277` misses), **10.14 s** in `dispatch`, **6.74 s** in `lib_llvm` (`277` misses), **6.51 s** in `receipt_write`, and **1.28 s** in `link` (`295` object shards). Warm (`BLOOD_JOBS=1`) hit **259/294** emit shards (`4.51 s` emit, `0.54 s` link) but still needed **2,904 MiB** RSS.
 - `blood build app --cdylib --target wasm32-unknown-unknown --release --opt 2` warm hit **1,013/1,013** emit shards (**5.97 s** emit, **57.1 ms** check), yet **`link` alone took 96.29 s (92.6% of wall time) and 4,455 MiB peak tree RSS**.
 - `blood test app/` prints `note: test verdict cache disabled for app: native link inputs could not be proved` on every run.
-- `blood test app/ -k "zoom"` with `BLOOD_JOBS=1` was only run warm (`7.98 s`, `2,904 MiB`); cold `BLOOD_JOBS=1` was not re-measured in this pass.
+- Earlier warm (`BLOOD_JOBS=1`) `blood test app/ -k "zoom"` hit **259/294** emit shards (`7.98 s`, `2,904 MiB` RSS); that lower peak came from cache hits, not from `BLOOD_JOBS=1`.
+
+### Matched `BLOOD_JOBS=1` comparison (`blood test app/ -k "zoom"`, 16 tests)
+
+Run back-to-back with the same command and cache state using `--self-profile` and 100 ms process-tree RSS sampling (after one warm-up run of the same command on Blood `0.0.28`, commit `8d06d0ba0`):
+
+| Setting | Wall time | Peak RSS | Result |
+| --- | --- | --- | --- |
+| Default workers | **137.34 s** | **10,513.6 MiB** (`11,024,384,000 B`) | `16/16` passed |
+| `BLOOD_JOBS=1` | **448.57 s** (**3.27× slower**) | **10,273.9 MiB** (`10,772,979,712 B`, **−2.3%**) | `16/16` passed |
+
+Neither run showed a meaningful RSS reduction from `BLOOD_JOBS=1` (only **239.7 MiB** saved). The memory peak is dominated by the single shared check/instance/unit graph of `app/`, not worker parallelism. Neither `node tools/build.mjs app` run above was measured with `BLOOD_JOBS=1`.
 
 ## Five largest causes
 
@@ -33,7 +44,7 @@ Notes:
    - `blood check`: `access` **134.5 s** CPU (`14,379` passes, `4,555` unfinished = `7.2 s` wasted), `check` **61.5 s** CPU (`14,375` passes, `4,538` unfinished = `10.3 s` wasted), **252.2 GiB** total alloc.
    - `blood test app/ -k "zoom"`: `instance` **47.9 s** CPU (`33,143` passes, `9,314` unfinished = `4.6 s` wasted), `unit` **42.0 s** CPU (`30,254` passes, `5,520` unfinished = `2.5 s` wasted), **232.0 GiB** total alloc.
 3. **1,013 emit shards and link-time cost in `build app`.** Cold `build.mjs app` peaks at **11,328 MiB** RSS (`274.17 s`). Even when every emit shard is cached, linking those shards into `dist/app.wasm` takes **96.29 s** and **4,455 MiB** RSS.
-4. **338 test files inside `app/` plus disabled verdict cache.** Tests are **30.1%** of `app/` (**51,396 lines**). Because `app/package.blood` declares `ffi: Ffi { symbols: [...] }`, Blood disables the test verdict cache for `app/`. Linking **295** shards for 16 tests still costs **2,904 MiB** RSS warm.
+4. **338 test files inside `app/` plus disabled verdict cache.** Tests are **30.1%** of `app/` (**51,396 lines**). Because `app/package.blood` declares `ffi: Ffi { symbols: [...] }`, Blood disables the test verdict cache for `app/`. Linking **295** shards for 16 tests still costs **2,904 MiB** RSS even when 259/294 emit shards hit cache.
 5. **Large standalone `Model`-free code and const tables kept inside `app/`.** **40** non-test files never mention `Model`, led by:
    - `app/roll.blood` (**1,579 lines**)
    - `app/automation.blood` (**1,486 lines**)
@@ -45,14 +56,15 @@ Notes:
    - `app/fm_voices.blood` (**427 lines**)
    - Largest const tables: `app/midi_sounds.blood :: GENERAL` (146 lines, `[GeneralSound; 128]`), `app/questions.blood :: QUESTIONS` (32 lines), `app/missing_plugins.blood :: OWN_SIGNS` (29 lines), `app/themes.blood :: SHADES` (18 lines, 55 entries), `app/track_kinds.blood :: KIND_WORDS` (13 lines, 74 entries).
 
-## Compiler flags that help today
+## Compiler flags and caches
 
 From `blood test --help`, `blood build --help`, and `blood guide perf`:
 
-- **`BLOOD_JOBS=N`**: limits parallel compiler workers (default uses a RAM/cgroup heuristic). Setting `BLOOD_JOBS=1` keeps peak RSS lower on 16 GiB or smaller machines, especially when running `blood test app/ -k ...` or `node tools/build.mjs app`.
-- **Keep Blood's object and verdict caches on.** Never set `BLOOD_OBJ_CACHE=0` or `BLOOD_NO_VERDICT_CACHE=1`.
+- **Keep Blood's object and verdict caches on.** Never set `BLOOD_OBJ_CACHE=0` or `BLOOD_NO_VERDICT_CACHE=1`. When Blood's object cache hits all `1,013/1,013` emit shards, `blood build app` skips checking/emitting most shards but **still runs `link`** (`96.29 s`, `4,455 MiB` RSS).
+- **Use `BLOODLINE_BUILDS` for full saved-Wasm hits.** In `tools/build.mjs:261–267`, `takeBuild` copies a previously built `dist/<name>.wasm` of the exact same code and skips invoking `blood` and **linking altogether**. This is separate from Blood's own object cache.
+- **`BLOOD_JOBS=1` is not a general memory fix for `app/`.** In the matched warm comparison above, it reduced peak RSS by only **239.7 MiB** (**−2.3%**) while taking **3.27× longer**.
 - **Use `--self-profile` / `--self-profile-json`** to inspect stage timings, hit rates, `peak_rss_bytes`, and total allocations on any slow run.
-- **Pass specific test files or `-k` patterns** when running `app/` tests, and keep `BLOODLINE_BUILDS` set when sharing a checkout cache between worktrees.
+- **Pass specific test files or `-k` patterns** when running `app/` tests.
 
 ## What to do next
 

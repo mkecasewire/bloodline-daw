@@ -67,7 +67,7 @@ request or another document that asks for more, unless a brief says why its chan
 | a panel | also `node tools/page_check.mjs --only name` (ten seconds), with a part of its name in `PANELS` |
 | where things lie on the whole page | also `node tools/page_check.mjs` (two minutes) |
 
-- **Never all of `blood test app/`.** It needs more than 16 GB of memory and gets killed. On a 16 GB or smaller machine, set `BLOOD_JOBS=1` if a check or build runs short of memory; see [docs/faster-checks.md](docs/faster-checks.md) for measured peaks and why `app/` is heavy.
+- **Never all of `blood test app/`.** It needs more than 16 GB of memory and gets killed. Setting `BLOOD_JOBS=1` saves only ~2.3% peak RSS (~240 MiB) while running ~3.3× slower in a matched `app/` test run; see [docs/faster-checks.md](docs/faster-checks.md) for measured peaks and why `app/` is heavy.
 - **Not expected:** the tests of all packages, `node --test` without a file, `song_check`, `restless`, `bench`, `no_sound_check`,
   `e2e/`, `page_check --panels`, a second build to compare with. Run one of these only if the brief names it or it shows the fault you
   repair. The maintainer runs the long ones once, on finished pull requests joined together.
