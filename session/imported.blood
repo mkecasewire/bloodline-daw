@@ -51,6 +51,18 @@ pub fn Session.keep_import(mut s: Session, name: str, move lines: Vec<ImportLine
     s.rev += 1
 }
 
+/// Adds what came into an imported song later to the end of its list. Without a list, this one is kept under `name`.
+pub fn Session.extend_import(mut s: Session, name: str, move lines: Vec<ImportLine>) {
+    let .Some(old) = s.imported.clone() else { s.keep_import(name, move lines); return }
+    let all = old.lines.clone()
+    all.append_move(lines)
+    s.keep_import(old.name, move all)
+    if s.imported.clone() is .Some(list) {
+        list.cut += old.cut
+        s.imported = .Some(list)
+    }
+}
+
 priv fn check_imported(list: Option<ImportList>) fails { LoadError } {
     let .Some(x) = list else { return }
     let size: u64 = 0

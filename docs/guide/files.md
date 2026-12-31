@@ -219,7 +219,8 @@ matching pad can be silent. A part without an instrument in the file starts with
 instrument changes within a track, the notes from there get a track of their own.
 
 Volume and pan set the mixer, and become [automation](automation.md) where they move. The sustain
-pedal, modulation, pressure (aftertouch) and pitch bends of up to two semitones carry over. Markers become named parts of
+pedal, modulation, pressure (aftertouch) and pitch bends carry over. A file can say how far the pitch wheel bends, up to 24 semitones;
+the track then [bends as far](playing.md), and an exported file says it too. Markers become named parts of
 the song, and words become its [lyrics](lyrics.md) with their times. Other controllers do not
 carry over. Files in the MPE form, where each note bends on its own, come in as one part with the bends on their notes, and
 tracks with such notes are exported that way. A song holds up to 200,000 notes.
@@ -276,7 +277,7 @@ notes gets its own track, with the nearest of our instruments. Drums play the dr
 written out, and jumps such as Da Capo, Dal Segno, Coda and Fine are followed. Tempo and time signature come
 along as from a MIDI file, and section names become named parts of the song.
 
-Bends, slides and vibrato become [pitch bend](notes.md) of up to two semitones. It moves all strings of a track at once, also when only
+Bends, slides and vibrato become [pitch bend](notes.md), on a track whose wheel bends as far as they need. It moves all strings of a track at once, also when only
 one string of a chord bends. Palm mutes and dead notes are short, ghost notes are soft, and hammer-ons overlap a little.
 
 Trills and fast picking become single notes, and swing moves the notes to where it puts them. After a jump, what is played again
@@ -352,15 +353,19 @@ session…** in the project menu, or drop the file on the window. Import makes a
 3. Click **Import**.
 
 Clips keep their names, places, hidden ends, fades, crossfades and gain. Volume that moves becomes a [level line](arrangement.md) on
-each clip, with up to 32 points. Constant pan of a whole track comes along. Two mono recordings that are the sides of a stereo track
+each clip. A line of more than 32 points is spread over several clips that touch. Pan comes along, and as [automation](automation.md)
+if it moves. Mute and solo of tracks come along from Media Composer. Two mono recordings that are the sides of a stereo track
 become one stereo recording, and markers become named parts of the song.
+
+Recordings with three to eight channels are mixed to stereo. Click **Use single tracks** in the preview to get a track for each channel
+instead.
 
 An AAF file has no tempo, so the song gets 120 beats a minute, and clips lie where they were in time. The song begins at 0:
 the time of day stays in **What the import changed…** in the project menu.
 
-Not read: pictures, plugin effects, sends, mute and solo, pan that moves, clips that play at another speed, and audio in MXF files.
-The curves of fades are not kept, and recordings with more than two channels are mixed to stereo. A clip that uses only the third or a
-later channel of a recording stays out, and the list says so. Old OMF files cannot be opened.
+Not read: pictures, plugin effects, sends, clips that play at another speed, and audio in MXF files.
+The curves of fades are not kept, and recordings with more than eight channels are mixed to stereo. Single channels
+of such a recording come only from WAV files and audio in the session. Old OMF files cannot be opened.
 
 ## Import an Ardour session
 
@@ -372,12 +377,17 @@ The preview lists the recordings, which of them are missing, and what stays behi
 
 - Tracks and buses with their names, colours, volume, pan, mute and solo. A bus becomes a group of the tracks that only play through it,
   or a return if sends reach it.
-- Regions with their place, their start inside the file, level and fades. Where regions lie in layers, you hear the top one, and the lower
-  ones are cut where it covers them. A fade at its ends becomes a crossfade.
+- Automation of volume and pan that is switched on.
+- Regions with their place, their start inside the file, level, level line and fades. Muted ones come in silent. Where regions lie in
+  layers, you hear the top one, and the lower ones are cut where it covers them. A fade at its ends becomes a crossfade.
+- A region that lets lower ones through (not opaque) goes on a second track beside the first, so you hear both. So does a muted region
+  with others over or under it.
 - MIDI regions with their notes and controllers, markers and ranges, the loop, tempo and meter with their changes.
 - Plugins as missing plugins with their names, but without their settings. [Plugins](plugins.md) explains how to replace them.
 
-Muted regions, automation, level lines of regions, VCA faders and more than two channels stay behind. Export those parts from Ardour as
+If recordings or MIDI files are missing, add them with the buttons in the preview.
+
+Automation of plugins and sends, VCA faders and more than two channels stay behind. Export those parts from Ardour as
 audio first if you need them.
 
 ## Import an LMMS project

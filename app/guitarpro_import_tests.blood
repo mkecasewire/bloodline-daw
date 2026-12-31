@@ -36,3 +36,9 @@ test "a Guitar Pro file that cannot be read changes nothing and says why" {
     assert !r.m.import_guitarpro("old", std.bytes.of_str("BCFS and then whatever else is in a .gpx file"), -1.0, -1.0)
     assert r.m.notice.starts_with("old was not imported. There is no song in this file.") && r.m.song.project().tracks.is_empty()
 }
+
+test "a file dropped in the middle of an empty song begins at bar 1 with its tempo" {
+    let r = Rig.empty()
+    assert r.m.import_guitarpro("riff", std.bytes.of_str(RIFF_SONG), at(16.0), 400.0)
+    assert r.m.song.project().clips[0].start == 0.0
+}

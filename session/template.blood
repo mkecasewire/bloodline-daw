@@ -3,7 +3,7 @@ namespace session
 
 /// Makes the song a template with this name and forgets the undo history. Without `clips`, only what is set up stays: tracks,
 /// devices, routes, groups, mixes, tempo, time signatures, key, tuning, named parts and empty rows of the launcher. Clips,
-/// cells, chords, automation, frozen audio, the notepad, the video and the list of an import go. So does audio that nothing uses, and the credits in any case. False during
+/// cells, chords, automation, frozen audio, the notepad, the notes to oneself, the video and the list of an import go. So does audio that nothing uses, and the credits in any case. False during
 /// a take and for a blank name.
 pub fn Session.make_template(mut s: Session, name: str, clips: bool) -> bool {
     let whole = Session.new()
@@ -21,6 +21,7 @@ pub fn Session.make_template(mut s: Session, name: str, clips: bool) -> bool {
         }
         whole.p.video = .None
         whole.notepad = ""
+        whole.p.to_dos.clear()
         whole.imported = .None
     }
     // Opened again, it has no history that needs the audio.

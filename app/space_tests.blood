@@ -54,6 +54,18 @@ test "the preferences lead to the space of each song, and only what can be lost 
     assert asked(mut r) == "254:5"
 }
 
+test "recordings of one length can be joined without a question, and without any there is no such button" {
+    let r = Rig.new()
+    r.space()
+    r.m.on_space(.Song { id: 1 })
+    r.redraw()
+    assert r.controls("Join").is_empty()
+    assert r.m.show_space(std.bytes.of_str(std.text.replace(SUMS, "\"unnamed\":2", "\"unnamed\":2,\"alike\":3")))
+    r.redraw()
+    r.press_button("Join")
+    assert asked(mut r) == "254:14"
+}
+
 test "a song that is not open keeps its unused files, and a tab that cannot save deletes nothing of its own" {
     let r = Rig.new()
     r.space()

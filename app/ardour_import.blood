@@ -1,5 +1,5 @@
 /// Opens Ardour sessions. The reader gives the set of tracks that a REAPER project gives, so the preview, the recordings and the song
-/// are those of `reaper.blood`.
+/// are those of `reaper.blood`. The host opens the session once more when the user adds MIDI files to the preview.
 namespace app
 
 /// Asks the host for the folder of a session.
@@ -13,7 +13,10 @@ pub fn Model.open_ardour(mut m: Model, name: str, data: [u8], midi_files: ardour
         m.notice = "Cannot import $name. $reason."
         return false
     } }
-    m.preview_set(name, move session.set, move session.rights)
+    let silent = !session.unread.is_empty()
+    if !m.preview_set(name, move session.set, move session.rights) { return false }
+    if std.mem.replace(mut m.reaper, .None) is .Some(x) { x.silent = silent; m.reaper = .Some(x) }
+    true
 }
 
 /// Opens a preview from the text of a session and its MIDI files: their names, each on a line, their sizes and all their bytes.

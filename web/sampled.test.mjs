@@ -67,13 +67,13 @@ function ogg(samples, rate) {
 }
 
 /** An SF2 file with two sounds. The first plays the four tones at 24 kHz, the second one that must not be loaded. */
-function sf2({ frames = LOW, packed = false, own = 24000, late = 0 } = {}) {
+function sf2({ frames = LOW, packed = false, own = 24000, late = 0, bank = 0 } = {}) {
   const gap = packed ? 0 : 46
   const sounds = [...TONES, 1500].map((hz) => tone(hz, 0.5, 24000, frames))
   const pages = packed ? sounds.map((data) => ogg(data, own)) : []
   const smpl = packed ? join(...pages) : join(...sounds.flatMap((data) => [data, new Int16Array(gap)]))
   const presets = ['Test Keys', 'Other']
-  const phdr = join(...[...presets, 'EOP'].map((name, i) => join(label(name), u16(i, 0, i), new Uint8Array(12))))
+  const phdr = join(...[...presets, 'EOP'].map((name, i) => join(label(name), u16(i, bank, i), new Uint8Array(12))))
   const pbag = u16(0, 0, 1, 0, 2, 0)
   const pgen = u16(41, 0, 41, 1, 0, 0)
   const inst = join(...['Keys', 'Other', 'EOI'].map((name, i) => join(label(name), u16([0, 4, 5][i]))))
@@ -237,6 +237,20 @@ test('an SF2 file plays by key and loudness, and only its recordings for that so
   assert(lend(other.x, [app.json()], (...slice) => other.x.app_load(other.handle, ...slice)))
   assert.deepEqual(planSamples(other.plan()), planSamples(app.plan()))
   assert.deepEqual(app.plan().subarray(20), other.plan().subarray(20))
+})
+
+test('a drum kit of a SoundFont names its keys as General MIDI has them, and another sound does not', async () => {
+  for (const [bank, count] of [[128, 47], [0, 0]]) {
+    const app = await openApp()
+    const found = await readInstrument([named('test.sf2', sf2({ bank }))])
+    assert(app.open(found))
+    const step = steps(app)
+    step.click(720, step.top + 74 + 12)
+    await loadSampled(found.source, app.song)
+    const names = JSON.parse(new TextDecoder().decode(app.json())).project.tracks[0].instrument.key_names ?? []
+    assert.equal(names.length, count)
+    if (count) assert.equal(names[1].name, 'Bass drum')
+  }
 })
 
 /** Sends pointer events to the app's surface. */
