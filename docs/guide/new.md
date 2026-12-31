@@ -8,6 +8,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 
 ## 31 December 2026
 
+- **Give a macro a swing.** Right-click it and choose **Move by itself**. Click its name to make individual settings
+  start slowly or quickly. See [Mixing](mixing.md).
 - **Keep rack changes from Live.** Import a set with an automated chain selector to hear the same switches and blends.
 - **Print a score.** View the song or one part on A4 or Letter paper. [Show as sheet music](app) Read more in [Notes](notes.md).
 - **See when the audio engine is struggling.** Compare effects on your computer and freeze a track or turn off an effect.
@@ -49,6 +51,12 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 - **Take away noise and hum while it plays.** The new effect **Noise remover** cleans a microphone or a guitar at once, also while you
   record. It follows the noise by itself or learns it from one second. Find it under **Space and voice** in **Effects**. Read more in
   [Mixing](mixing.md).
+- **Record a loop from a pad.** Press an empty cell on an armed track, play, then press again. See the notes as you play and keep your pedal, wheels and pressure. Read more in [Clip launcher](launcher.md).
+- **Put a better kick under a recorded one.** **Support with a sound…** finds the hits of a recorded drum, to a fraction of a millisecond, and
+  puts a second sound under each, as loud as the hit. It comes as a drum track that you can edit. **Replace it** also silences the
+  original. Select the clips of the drum first. [Support with a sound…](app) Read more in [Mixing](mixing.md).
+- **Find a sound by group, search or favourites.** Click the name of an instrument's sound: every click plays the sound, **Enter** keeps
+  it and **Escape** brings back the one before. [Find a sound…](app) Read more in [Choose an instrument](instruments.md).
 - **Play hand percussion.** Choose from eight drum kits and 40 strokes, each in three strengths. [Percussion beats](app) adds a rhythm as notes you can edit. See [Sound](sound.md).
 - **See and shape how clips blend.** The waves of a crossfade are as loud as they sound. Below the tracks you see how long it is, can
   type another length and choose its curve: equal loudness, straight or quick. Drag the line of any fade up or down to bend it.

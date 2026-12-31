@@ -103,7 +103,7 @@ pub fn Session.hardware(s: Session) -> str {
     p.throws = s.p.throws
     p.key = s.p.key
     p.chords = s.p.chords.clone()
-    p.tracks = [Track { lanes: track_heard_lanes(t), ..t.clone() } for t in s.p.tracks if has(heard_on, t.id)]
+    p.tracks = [Track { lanes: track_lanes_until(t, live_end(s.p)), ..t.clone() } for t in s.p.tracks if has(heard_on, t.id)]
     p.clips = [c.clone() for c in s.p.clips if has(heard_on, c.track)]
     if s.marked() { p = open_between(s, p) }
     p.cells = [c.clone() for c in s.p.cells if has(heard_on, c.track)]
