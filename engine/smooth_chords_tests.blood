@@ -1,0 +1,22 @@
+/// Tests for Smooth chords under a hand.
+namespace engine
+
+test "smooth chords under a hand end with Stop and begin afresh with the song" {
+    let e = open()
+    let out = Vec.filled<f64>(HAND_WORDS, 0.0)
+    assert e.set_plan(organ([])) == PLAN_OK
+    let words: [f64; 8] = [catalog.NOTE_SMOOTH.to_f64(), 5.0, 36.0, 84.0, 0.0, 0.0, 0.0, 0.0]
+    assert e.set_note_effects(words, mut out) == .Some(0)
+    assert e.give_key(60, 0.5, true) && taken(mut e) == [60.0, 0.5] && e.give_key(60, 0.0, false) && taken(mut e) == [60.0, 0.0]
+    for _ in 0..40u64 { let _ = taken(mut e) }
+    // An octave up is the same note while the song stands.
+    assert e.give_key(72, 0.5, true) && taken(mut e) == [60.0, 0.5] && e.give_key(72, 0.0, false) && taken(mut e) == [60.0, 0.0]
+    e.play(0.0)
+    assert e.give_key(72, 0.5, true) && taken(mut e) == [72.0, 0.5]
+    let _ = render(mut e, 128, 128)
+    assert taken(mut e).is_empty()
+    e.stop()
+    let ended: Vec<f64> = []
+    for _ in 0..20u64 { let _ = render(mut e, 128, 128); for x in taken(mut e) { ended.push(x) } }
+    assert ended == [72.0, 0.0]
+}

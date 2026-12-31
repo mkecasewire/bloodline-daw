@@ -105,7 +105,10 @@ priv fn pure(kind: u32) -> Instrument {
     if kind == CHOIR { return one_singer(48_000.0) }
     if kind == SIX { return make(SIX, 48_000.0) }
     if kind == VECTOR { return vector_still(48_000.0, []) }
+    if kind == EKEYS { return make(EKEYS, 48_000.0) }
+    if kind == PATCHWORK { return patch_still(48_000.0) }
     if kind == PIANOFORTE { return piano_still(48_000.0) }
+    if kind == STRINGS_SECTION { return still_section(48_000.0, []) }
     if kind == CHIP { return chip(48_000.0, [(catalog.CHIP_WAVE, 1.0), (catalog.CHIP_SMOOTH, 1.0), (catalog.CHIP_LEVEL, 0.1), (catalog.CHIP_SUSTAIN, 1.0)]) }
     if kind == REEDBOX {
         let i = make(REEDBOX, 48_000.0)
@@ -146,12 +149,15 @@ priv fn level_of(kind: u32) -> u32 {
     if kind == TRANSITIONS { return catalog.TRANSITION_LEVEL }
     if kind == WINDS { return catalog.WINDS_LEVEL }
     if kind == REEDBOX { return catalog.REEDBOX_LEVEL }
+    if kind == STRINGS_SECTION { return catalog.SECTION_LEVEL }
     if kind == ACID { return catalog.ACID_LEVEL }
     if kind == DRUM_SYNTH { return catalog.PAD_LEVEL }
     if kind == ACOUSTIC_KIT { return catalog.AK_LEVEL }
     if kind == CHIP { return catalog.CHIP_LEVEL }
     if kind == DRIP { return catalog.DRIP_LEVEL }
     if kind == VECTOR { return catalog.VECTOR_LEVEL }
+    if kind == EKEYS { return catalog.EK_LEVEL }
+    if kind == PATCHWORK { return catalog.PATCH_LEVEL }
     if kind == PIANOFORTE { return catalog.PF_LEVEL }
     if kind == DRUMS { 6 } else if kind == FM { FM_LEVEL } else if kind == SYNTH { SYNTH_LEVEL } else { SAMPLER_LEVEL }
 }

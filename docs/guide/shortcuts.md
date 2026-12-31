@@ -18,8 +18,8 @@ Choose **Preferences** and then **Keyboard**, or find "Preferences: Keyboard" wi
 
 **Reset** gives a command the keys of your set back, or Bloodline's own. Some keys belong to the browser, such as **Ctrl+T**, **Ctrl+W** and
 **Ctrl+1**. The page says so when you press one. Your changes stay in this browser and belong to no song. Keys of
-points work only in an automation lane or level line, so they may do something else elsewhere. Keys inside the note editor and the
-clip launcher stay as they are.
+points work only in an [automation](words.md#automation) lane or level line, so they may do something else elsewhere. Keys inside the note editor and the
+[clip](words.md#clip) [launcher](words.md#launcher) stay as they are.
 
 ## Start from the keys of another program
 
@@ -32,7 +32,7 @@ column, and **Then** shows what to press instead. Click **Use these keys** to ta
 - A set has only the commands that Bloodline has too. Some keys inside panels, such as those
   for writing notes, stay as they are.
 - Logic is made for a Mac. On another computer, press Ctrl for its Command and Alt for its Option.
-- Record and Loop of Cubase are the star and the slash of the number pad, as they are there.
+- Record and [Loop](words.md#loop) of Cubase are the star and the slash of the number pad, as they are there.
 
 **Back to Bloodline's keys** takes back the set and all your changes.
 
@@ -42,7 +42,7 @@ column, and **Then** shows what to press instead. Click **Use these keys** to ta
 
 | Keys | What happens |
 | --- | --- |
-| Ctrl+K | Find any command, track, clip or audio file by typing parts of its name. Also works while you type elsewhere. |
+| Ctrl+K | Find any command, [track](words.md#track), clip or audio file by typing parts of its name. Also works while you type elsewhere. |
 | Ctrl+S | Save a copy of the project as a file. |
 | Ctrl+O | Choose a project file to open. |
 | Ctrl+Z | Undo. [Undo steps…](storage.md) in the command search goes back several steps at once. |
@@ -52,21 +52,21 @@ column, and **Then** shows what to press instead. Click **Use these keys** to ta
 | Home | Move the start marker to the beginning. During playback, jump there too. |
 | End | Move the start marker to the end of the song. |
 | Shift+Home | Move the start marker to the selected clip or time. |
-| `,` or `.` | Move the start marker one grid step earlier or later. |
+| `,` or `.` | Move the start marker one [grid](words.md#grid) step earlier or later. |
 | Shift+`.` or Shift+`,` | Select time from the start marker on, or make the selected time shorter. |
 | Ctrl+L | Loop the selected clips or time range. With neither selected, switch looping on or off. |
 | R | Start or stop a take on the armed tracks. If none is armed, open the [recording panel](recording.md). |
 | Shift+R | [Keep what you just played](recording.md), though nothing was recording. |
-| T | Begin the next line of the [lyrics](lyrics.md) at the playhead, or at the start marker while nothing plays. |
+| T | Begin the next line of the [lyrics](lyrics.md) at the playhead, or at the start marker while nothing plays. While the times of the words show, the next word. |
 | Shift+Q | Hear the mix [as on a phone](check-mix.md), then a laptop, in a car and so on, and at the end as it is. |
-| M | Switch between the arrangement and the mixer. |
+| M | Switch between the [arrangement](words.md#arrangement) and the [mixer](words.md#mixer). |
 | G | Open the clip launcher or go back to the arrangement. |
 | 1 to 9, and 0 | With the launcher open, launch the first ten rows, or [ten others](launcher.md). If [pads](launcher.md) were moved down, count from their first row. |
 | Alt+T or Alt+Shift+T | Add an audio track or an instrument track. |
 | Alt+1 to Alt+8 | Show a [kept view](arrangement.md) of the tracks. |
 | Alt+`,` or Alt+`.` | Go one picture back or forward in the [video](files.md). |
 | Alt+Shift+`,` or Alt+Shift+`.` | Go to the previous or next cut in the video. |
-| Esc | Cancel a drag, typed edit or count-in. Close a menu or panel, and go back to the button that opened it. |
+| Esc | Cancel a drag, typed edit or [count-in](words.md#count-in). Close a menu or panel, and go back to the button that opened it. |
 
 ## Edit the arrangement
 
@@ -79,15 +79,15 @@ For a whole track, click its name on the right.
 | Ctrl+C or Ctrl+X | Copy or cut the selected clips or time range. With only tracks selected, Ctrl+C copies the sound of the track. |
 | Ctrl+V | Paste at the start marker on the selected track. The marker moves to the end of the copy. |
 | Ctrl+D | Duplicate the selected clips, time range or track. |
-| Alt+M | Mute the selected clips, or let them sound again. |
+| Alt+M | [Mute](words.md#mute) the selected clips, or let them sound again. |
 | Ctrl+Shift+D | Duplicate the selected clips or time range as linked copies, which change together. |
 | Ctrl+E | Split selected clips at the start marker. For selected time, cut at both ends. |
-| Ctrl+J | Join two continuous pieces of the same clip on one track. Match their gain and remove fades at the join. |
+| Ctrl+J | Join two continuous pieces of the same clip on one track. Match their [gain](words.md#gain) and remove fades at the join. |
 | Left or Right | Go to the previous or next clip on the track. Hold Shift to select it too. |
 | Up or Down | Go to the nearest clip on the track above or below, or to the track itself if it is empty. Hold Shift to select it too. |
 | Ctrl+Left or Ctrl+Right | Move selected clips by one grid step, or a sixteenth with the grid off. Add Shift for a tenth of that distance. |
 | Ctrl+Up or Ctrl+Down | Move selected clips to the track above or below. With only a track selected, move the track. With its [takes](recording.md) shown, change the take of the selected part. |
-| Y or N | Mark the bar that plays, or the selected part, of a take as good or bad. |
+| Y or N | Mark the [bar](words.md#bar) that plays, or the selected part, of a take as good or bad. |
 | Alt+Left or Alt+Right | Trim the end of the selected clips by a grid step. Add Shift for the start. |
 | Alt+Up or Alt+Down | Make the fade at the end longer or shorter. Add Shift for the fade at the start. |
 | A | Go to the automation of the selected track. |
@@ -131,7 +131,7 @@ again. This browser remembers your view when you reload the page.
 | --- | --- |
 | Shift+click or Ctrl+click a clip's name strip | Add all clips up to that one, on its track and those between, or only that one. Again removes it. |
 | Ctrl+drag a name strip | Copy the selected clips. |
-| Ctrl+Alt+drag a waveform | Slide the sound inside its clip. Add Shift to move by whole grid steps. |
+| Ctrl+Alt+drag a [waveform](words.md#waveform) | Slide the sound inside its clip. Add Shift to move by whole grid steps. |
 | Alt+drag | Ignore snapping while moving or trimming clips, adjusting the loop or selecting time. |
 | Alt+click the ruler | Place the start marker between grid lines. |
 | Drag over the lane of a take | Play this take there. Drag the edge between two parts to move it. |
@@ -141,23 +141,23 @@ again. This browser remembers your view when you reload the page.
 | Double-click a note clip | Edit its notes. |
 | Shift+click or Ctrl+click a track name | Select all tracks from one to the other, or add or remove one. |
 | Click or Ctrl+click **R** on a track | [Record](recording.md) only on this track, or on this one too. Again lets go of it. |
-| Double-click a track name in the arrangement | Open its effects. |
+| Double-click a track name in the arrangement | Open its [effects](words.md#effect). |
 | Drag the bottom of a track header | Resize that track. |
 | Alt+wheel over the track headers | Make all tracks taller or shorter. |
 | Alt+click a fold triangle | Fold or open all tracks. |
 
 ## Write notes
 
-Click in the note grid or **Velocity** strip first. Close the piano panel if it is
+Click in the note grid or [**Velocity**](words.md#velocity) strip first. Close the piano panel if it is
 using the letter keys. See [Writing notes](notes.md).
 
 | Keys | What happens |
 | --- | --- |
 | D or V | Switch to Draw or Select. |
-| P | Draw the pitch of single notes, or stop that. |
+| P | Draw the [pitch](words.md#pitch) of single notes, or stop that. |
 | Shift+W | Show the whole clip. |
 | Left or Right | Move notes one grid step earlier or later. With the grid off, move a sixteenth. |
-| Up or Down | Move one semitone, or one scale step with Scale on. With Fold on, one row. |
+| Up or Down | Move one [semitone](words.md#semitone), or one [scale](words.md#scale) step with Scale on. With Fold on, one row. |
 | Shift+Left or Shift+Right | Shorten or lengthen notes by a grid step. |
 | N | Add a note after the selected one, like it. With none selected, it goes to the start marker. |
 | Ctrl+Left or Ctrl+Right | Select the previous or next note. |
@@ -184,7 +184,7 @@ With the piano panel open, these keys use their physical positions. See
 | --- | --- |
 | A S D F G H J K L semicolon apostrophe | Play white keys, starting at C. |
 | W E T Y U O P | Play black keys. |
-| Z or X | Move down or up an octave. |
+| Z or X | Move down or up an [octave](words.md#octave). |
 | C or V | Play softer or louder. |
 | 1 to 5 | Repeat held keys, from 1/4 to 1/64. |
 | 6 or 7 | Repeat in triplets or dotted. Press again for straight notes. |
@@ -205,7 +205,7 @@ Click in an [automation lane](automation.md) first, or press **A**. All but D, V
 | Up or Down | Raise or lower the selected points. Hold Shift for a finer step. |
 | Ctrl+Up or Ctrl+Down | Bend the line after the selected point up or down. |
 | P or T | Type the place or the value of the point. |
-| J | Add a jump: a second point on the same beat. |
+| J | Add a jump: a second point on the same [beat](words.md#beat). |
 | Ctrl+A | Select all points of the lane. |
 | Delete or Backspace | Remove the selected points or stretch of time. |
 | Shift+Left or Shift+Right | Select time, from the playhead or the selected point on. |
@@ -231,6 +231,7 @@ These work in the [clip launcher](launcher.md).
 | Arrows, Home, End | Choose a cell. |
 | Ctrl+Shift+arrows, or Shift+Left and Shift+Right | Choose [several cells](launcher.md). |
 | Shift+click or Ctrl+click a cell's name | Choose all cells up to that one, or add only that one. Again removes it. |
+| Drag a cell's name, with Ctrl | Move the cell or all chosen cells, or copy them. |
 | L, Shift+L | Launch the cell, or its whole row. |
 | Shift+Up or Shift+Down | Launch the row above or below. |
 | 1 to 9, and 0 | Launch the rows with these numbers. |
@@ -260,11 +261,11 @@ button or accepts a typed value. **Esc** cancels a typed change.
 | Sounds | Up and Down select sounds. Enter or double-click adds a sound at the start marker. |
 | Track name in the arrangement | Enter renames it. |
 | Song map | Enter fits the whole song. |
-| Tempo | Space or Enter opens the value for typing. |
-| Volume or pan | Up or Right raises the level or pans right. Down or Left does the reverse. Enter or double-click resets the slider. |
+| [Tempo](words.md#tempo) | Space or Enter opens the value for typing. |
+| Volume or [pan](words.md#pan) | Up or Right raises the level or pans right. Down or Left does the reverse. Enter or double-click resets the slider. |
 | Effect name in the chain | Up and Down select effects. Ctrl+C, Ctrl+X, Ctrl+V and Ctrl+D copy, cut, paste and duplicate them. Ctrl-click and Shift-click select several. Delete or Backspace removes them. Shift+F10 opens the menu. |
 | Name of the track in the instrument tab | Ctrl+C, Ctrl+X, Ctrl+V and Ctrl+D copy, cut, paste and duplicate the instrument. Enter or Shift+F10 opens the menu. |
 | Instrument or effect slider | Use arrows to change it. Hold Shift while dragging or using arrows for finer steps. Enter or double-click lets you type. Home sets the minimum. |
-| Sampler handle | Left or Right moves one frame. Hold Shift for ten frames. Enter lets you type. Hold Alt while dragging to place it without snapping. |
+| [Sampler](words.md#sampler) handle | Left or Right moves one frame. Hold Shift for ten frames. Enter lets you type. Hold Alt while dragging to place it without snapping. |
 | Picture of a recording in an instrument | The wheel zooms. Shift and the wheel move along. |
 | Guide search | Enter opens the first match. Esc closes the guide. |

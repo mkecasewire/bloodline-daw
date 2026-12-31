@@ -63,7 +63,7 @@ pub fn Model.finish_sounds(mut m: Model, json: [u8]) -> u32 {
         count += 1
     }
     m.builtin.tonic = tonic
-    if !gone.is_empty() { m.notice = "The page closed before ${some_names(gone)} came into the song. Please add ${if gone.len() == 1 { "it" } else { "them" }} again." }
+    if !gone.is_empty() { m.notice = "Bloodline closed before ${some_names(gone)} came into the song. Please add ${if gone.len() == 1 { "it" } else { "them" }} again." }
     m.stale = true
     count
 }

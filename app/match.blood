@@ -47,6 +47,8 @@ pub struct MatchSong {
     pub heard: u32 = 0
     /// Revision of the project when the match was made.
     pub revision: u64 = 0
+    /// Where the fader of Main stood when the match was made, in dB; 0 if it moves by itself. The mix is measured in front of it.
+    pub main_db: f64 = 0.0
     /// Device IDs of the last [equaliser, compressor, limiter] added by Match on Main.
     pub added: [u32; 3] = [0; 3]
     /// Plain-English reason why the last run failed or was refused.
@@ -94,6 +96,8 @@ pub fn Model.on_match(mut m: Model, action: MatchAction) {
             m.match_song.heard = 0
             m.match_song.revision = m.song.revision()
             m.match_song.problem = ""
+            let main = m.song.project().master_gain
+            m.match_song.main_db = if m.main_free() && main > 0.0 { 20.0 * std.f64.log10(main) } else { 0.0 }
             m.ask(START_MATCH, (m.match_song.goal * 1000 + m.match_song.percent).to_f64())
         }
         .Stop if stage is .Mixing | .Working => m.drop_match()
@@ -132,21 +136,36 @@ pub fn Model.hush_match(mut m: Model) {
     m.ask(LISTEN_MATCH, 0.0)
 }
 
+// Our own effects that are still on Main with the expected kind.
+priv fn Model.matched_before(m: Model) -> Vec<u32> {
+    let kinds = [catalog.EQUALISER, catalog.COMPRESSOR, catalog.LIMITER]
+    [m.match_song.added[i] for i in 0..3u64 if m.song.project().main_effects.view_of().any({ d => d.id == m.match_song.added[i] && d.kind == kinds[i] })]
+}
+
+/// The plan of what the new effects will hear: Main in front of its fader, without the effects that they replace.
+pub fn Model.match_plan(mut m: Model, posted: f64, mut out: [f64]) -> u64 {
+    m.song.plan_without(m.matched_before(), m.main_free(), posted, mut out)
+}
+
+// The volume in dB that Main must get for the suggested level, if it is not there yet and no automation moves it.
+fn Model.match_main(m: Model) -> Option<f64> {
+    let r = m.match_song.report
+    if r[M_ENABLED] == 0.0 || !m.main_free() { return .None }
+    let to = if r[M_TRIM] < -0.05 { r[M_TRIM] } else { 0.0 }
+    let now = m.song.project().master_gain
+    // A fader all the way down has no level in dB, and is never there yet.
+    if now > 0.0 && (20.0 * std.f64.log10(now) - to).abs() <= 0.05 { .None } else { .Some(to) }
+}
+
 /// Adds or replaces the three matched effects (EQ, compressor, limiter) at the end of Main as one undo step.
 /// Only replaces device IDs previously added by this panel, leaving all other effects on Main untouched.
 pub fn Model.apply_match(mut m: Model) {
     if !(m.match_song.stage is .Ready) || m.match_song.report.len() != MATCH_REPORT { return }
     let r = m.match_song.report
     let enabled = r[M_ENABLED] != 0.0
-    let kinds = [catalog.EQUALISER, catalog.COMPRESSOR, catalog.LIMITER]
+    let main = m.match_main()
     m.song.begin()
-    // Remove only our own previously added effects that are still on Main with the expected kind.
-    for i in 0..3u64 {
-        let id = m.match_song.added[i]
-        if id == 0 { continue }
-        let ours = m.song.project().main_effects.view_of().any({ d => d.id == id && d.kind == kinds[i] })
-        if ours { let _ = m.song.remove_device(id) }
-    }
+    for id in m.matched_before() { let _ = m.song.remove_device(id) }
     let at = m.song.project().main_effects.len()
     let .Some(eq_id) = m.song.add_effect(0, catalog.EQUALISER, at) else { m.song.commit(); return }
     let .Some(comp_id) = m.song.add_effect(0, catalog.COMPRESSOR, at + 1) else { m.song.commit(); return }
@@ -163,13 +182,16 @@ pub fn Model.apply_match(mut m: Model) {
         let _ = m.song.set_device_on(comp_id, false)
         let _ = m.song.set_device_on(limit_id, false)
     }
+    let trim = r[M_TRIM]
+    if main is .Some(db) { let _ = m.song.set_master_gain(std.f64.pow(10.0, db / 20.0)) }
     m.song.commit()
     m.match_song.added = [eq_id, comp_id, limit_id]
     m.match_song.revision = m.song.revision()
-    let trim = r[M_TRIM]
     m.notice = if !enabled {
         "Added three bypassed effects to Main (no change was needed)."
-    } else if trim < -0.05 {
+    } else if main is .Some(db) {
+        "Added equaliser, compressor and limiter to Main, and set the volume of Main to ${signed(db)} dB to reach the level."
+    } else if trim < -0.05 && !m.main_free() {
         "Added to Main. Lower Main by ${signed(trim.abs())} dB to reach the suggested level."
     } else {
         "Added equaliser, compressor and limiter to Main."
@@ -209,12 +231,22 @@ pub fn Model.match_report(mut m: Model, state: u32, values: [f64], text: str) ->
             if values.len() != MATCH_REPORT { return false }
             m.match_song.stage = .Ready
             m.match_song.report = [x for x in values]
+            // The words speak of the mix as it is heard.
+            m.match_song.report[M_MIX_LUFS] += m.match_song.main_db
             if !text.is_empty() { m.match_song.file_name = text.clone() }
         }
         _ => return false
     }
     m.stale = true
     true
+}
+
+/// Writes the plan that "Match a song" measures, as `app_plan` does; returns the words it needs.
+@export("app_match_plan")
+pub fn app_match_plan(handle: u64, material: f64, mut out: [f64]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.match_plan(material, mut out).to_u32()
 }
 
 /// Reports on matching a song. State 0 ended without a result (`text` says why); 1 mixing, 2 measuring/fitting (progress 0..1);
@@ -256,8 +288,9 @@ pub fn match_diff_words(report: [f64], goal: u32) -> str {
     "${out}."
 }
 
-/// Plain-English list of suggested settings and the reason for each.
-pub fn match_control_lines(report: [f64]) -> Vec<str> {
+/// Plain-English list of suggested settings and the reason for each. `main` is the volume that Main will get, and `by_hand`
+/// says that automation moves Main, so that the person must lower it.
+pub fn match_control_lines(report: [f64], main: Option<f64>, by_hand: bool) -> Vec<str> {
     let lines: Vec<str> = []
     if report.len() != MATCH_REPORT { return lines }
     if report[M_ENABLED] == 0.0 {
@@ -286,7 +319,9 @@ pub fn match_control_lines(report: [f64]) -> Vec<str> {
     }
     lines.push("Limiter: ceiling at ${signed(ceiling)} dB to keep peaks safe.")
     let trim = report[M_TRIM]
-    if trim < -0.05 {
+    if main is .Some(db) {
+        lines.push("Trim: Main goes to ${signed(db)} dB after the limiter.")
+    } else if by_hand && trim < -0.05 {
         lines.push("Trim: turn Main down by ${signed(trim.abs())} dB after the limiter.")
     }
     lines
@@ -383,7 +418,7 @@ priv fn match_result(mut v: ui.View<Msg>, m: Model) {
     let small = ui.Font.sized(11.0, 0)
     let diff = match_diff_words(ms.report, ms.goal)
     write(mut v, diff, 16.0, 64.0, MATCH_INNER, 15.0, TEXT, small)
-    let lines = match_control_lines(ms.report)
+    let lines = match_control_lines(ms.report, m.match_main(), !m.main_free())
     let shown = std.num.min(8, lines.len())
     for i in 0..shown {
         write(mut v, lines[i], 16.0, 88.0 + i.to_f64() * 17.0, MATCH_INNER, 15.0, DIM_TEXT, small)

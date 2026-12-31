@@ -1,4 +1,5 @@
 // Connects web/midi-sync.js to the app's Preferences > Sync page and the audio transport.
+import { wording } from './desktop.js'
 import { createMidiFollower, createMidiSender } from './midi-sync.js'
 import { outputDelay } from './output-time.js'
 import { DEFAULT_START, RATE_NAMES, createTimecodeFollower, createTimecodeSender, parseTime } from './timecode.js'
@@ -8,7 +9,7 @@ export const SYNC_KEY = 'midi-sync'
 // The numbers of `app_sync`.
 export const SYNC_STATE = { off: 0, unavailable: 1, on: 2 }
 const NO_FULL = 'Some MIDI is not allowed. Timecode is sent only during playback.'
-const STILL_NO = 'Still refused. Allow MIDI for this page in the browser settings.'
+const STILL_NO = wording('Still refused. Allow MIDI for this page in the browser settings.', 'MIDI access is still blocked. Check device permissions.')
 // ms that a follower which was made anew has to find its leader again.
 const REJOIN = 1500
 const MIN_OFFSET = -100
@@ -169,7 +170,7 @@ export function createSyncPanel({
 
   // In seconds as they are heard. MIDI timecode counts time, whatever the tempo does.
   const timePlayer = {
-    delay: () => outputDelay(audio.context()),
+    delay: () => outputDelay(audio.clock()),
     playing: () => !!audio.playhead().playing,
     position: () => audio.playhead().position - timePlayer.delay(),
     rest() {
@@ -310,7 +311,7 @@ export function createSyncPanel({
     activeOutputs = wanted
     sender = saved.timecode
       ? createTimecodeSender({ player: timePlayer, outputs: activeOutputs, rate: saved.rate, start: saved.start, full: midi.sysexEnabled !== false, now })
-      : createMidiSender({ context: audio.context(), player, outputs: activeOutputs })
+      : createMidiSender({ context: audio.clock, player, outputs: activeOutputs })
   }
 
   /** Links the chosen devices. What goes on as it was is left alone unless `anew`, for a new link stops and starts. */
@@ -378,7 +379,7 @@ export function createSyncPanel({
     if (!requestMidi) {
       state = SYNC_STATE.unavailable
       on = false
-      problem = 'Web MIDI is unavailable in this browser.'
+      problem = 'Web MIDI is unavailable here.'
       pushState()
       return false
     }
@@ -392,7 +393,7 @@ export function createSyncPanel({
         if (!access) {
           state = SYNC_STATE.unavailable
           on = false
-          problem = 'Web MIDI is unavailable in this browser.'
+          problem = 'Web MIDI is unavailable here.'
           pushState()
           return false
         }

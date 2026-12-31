@@ -51,8 +51,10 @@ FILE* open_file (const std::string& path, const char* mode);
 void remove_file (const std::string& path);
 /** What a path ends with. */
 std::string last_name (const std::string& path);
-/** All plugins on this computer: VST3, and CLAP where the companion is built with it. */
+/** All VST3 plugins on this computer. */
 std::vector<std::string> plugin_paths ();
+/** The folders for CLAP plugins, and those that `CLAP_PATH` names, as CLAP asks hosts to look at. Some may not be there. */
+std::vector<std::string> clap_folders ();
 /** A number that is another one when the plugin has changed. */
 uint64_t changed_at (const std::string& plugin);
 
@@ -60,8 +62,8 @@ uint64_t changed_at (const std::string& plugin);
 
 using Socket = intptr_t;
 constexpr Socket NO_SOCKET = -1;
-/** Listens on 127.0.0.1 only. `NO_SOCKET` if the port is taken. */
-Socket listen_at (int port);
+/** Listens on 127.0.0.1 only. Replaces port zero with the assigned port. `NO_SOCKET` if the port is taken. */
+Socket listen_at (int& port);
 /** Waits for the next connection. It sends small messages at once. `NO_SOCKET` if that failed. */
 Socket accept_from (Socket door);
 /** False once the other side is gone, which must not end this program. */
@@ -87,6 +89,15 @@ void do_on_main (const std::function<void ()>& work);
 void run_main ();
 /** Any thread. */
 void stop_main ();
+
+/** Wakes one other thread without locking anything, as the thread of a sound driver has to. A ring before `wait` is not lost. */
+struct Bell {
+	static std::unique_ptr<Bell> make ();
+	virtual ~Bell () = default;
+	virtual void ring () = 0;
+	/** Until it rings, or for this time. */
+	virtual void wait (int milliseconds) = 0;
+};
 
 /** Gives this thread some priority, and has it take very small numbers as 0. */
 void prepare_sound_thread ();
@@ -134,6 +145,8 @@ struct Shown {
 	std::string code;
 	/** Whether pages may find Live sets, and whether there are folders of sounds to forget. */
 	bool sets, folders;
+	/** Whether pages may hear the inputs of sound drivers. The box for it is only there where there are drivers. */
+	bool inputs;
 };
 void show_status (const Shown& shown);
 /** Asks above all other windows. No is the default. */

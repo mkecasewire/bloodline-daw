@@ -75,3 +75,12 @@ test('every check tells whether the clock moves and how long it has not', () => 
   r.run(500, 0)
   assert.deepEqual(r.last, { moves: false, silent: 0 })
 })
+
+test('a driver clock takes over from a resting browser without waking its speakers', () => {
+  const r = rig()
+  r.output.state = 'suspended'
+  r.run(750, 0)
+  r.output = { state: 'running', currentTime: 1 }
+  assert.deepEqual(r.run(2000), [])
+  assert.deepEqual(r.run(7000, 0), ['quiet', 'stuck'])
+})

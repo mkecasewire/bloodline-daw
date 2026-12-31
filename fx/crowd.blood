@@ -1,0 +1,438 @@
+/// Turns one voice, a clap or a stamp into up to 32 people.
+///
+/// The people share the costly part of the work. A Fourier transform of the sound is made once. From it come eight throats: in each,
+/// the envelope of the spectrum is stretched or squeezed, as a longer or shorter throat does, while the tones stay where they are.
+/// One inverse transform makes two throats. Each person then only reads the memory of one throat, at a place of their own: late,
+/// further away and so duller, to a side, and moving a little all the time. The movement bends the pitch by the Doppler effect. So
+/// one more person costs only one more reading, and from the eighth on no transform is added.
+///
+/// All chance comes from the number of a person and from the place in the song, so an export repeats what was heard.
+namespace fx
+
+priv const CROWD_THROATS: u64 = 8
+/// Frames between two looks at where the people should be. In between everything moves in straight lines.
+priv const CROWD_STEP: u64 = 32
+/// Windows that overlap.
+priv const CROWD_OVERLAP: u64 = 2
+/// The envelope is the average over this width on either side, wider than the tones of a high voice lie apart.
+priv const CROWD_SMOOTH_HZ: f64 = 450.0
+/// How much longer or shorter each throat is, before what `Men or women` adds, and the longest and shortest change of a level by it.
+priv const CROWD_THROAT: [f64; 8] = [0.96, 1.05, 1.02, 0.93, 1.08, 0.98, 0.9, 1.01]
+priv const CROWD_LEAST: f32 = 0.2
+priv const CROWD_MOST_GAIN: f32 = 4.0
+/// The delay between the first and the last person at best, and how much is added at worst, in seconds.
+priv const CROWD_CLOSE_S: f64 = 0.014
+priv const CROWD_LOOSE_S: f64 = 0.13
+/// The most that a person wanders to either side, at best and more at worst, in seconds, and in rounds per second.
+priv const CROWD_WANDER_S: f64 = 0.0012
+priv const CROWD_WANDER_LOOSE_S: f64 = 0.012
+priv const CROWD_PACE: f64 = 0.23
+/// Seconds for a metre, and how much nearer or further than the middle a person stands.
+priv const CROWD_METRE_S: f64 = 0.0029155
+priv const CROWD_DEEP: f64 = 0.45
+/// The longest delay, with room for the window.
+priv const CROWD_LINE_S: f64 = 0.36
+/// A beat that is off by less than this belongs to a tempo that moves, not to a jump in the song.
+priv const CROWD_JUMP_S: f64 = 0.01
+priv const CROWD_SEED: u32 = 0xc20d
+
+/// What makes a person: everything from 0 to 1, but the side from -1 to 1.
+@derive(Copy)
+priv struct CrowdFace { late: f64 = 0.0, deep: f64 = 0.0, side: f64 = 0.0, loud: f64 = 0.0, phase: f64 = 0.0, pace: f64 = 1.0 }
+
+/// One person on the way through a step: two places in the memory, of which the second is heard while it takes over.
+priv struct CrowdOne {
+    place: Double = Double {}
+    /// How loud it is on the left and on the right, before and after this step.
+    left: f32 = 0.0
+    left_end: f32 = 0.0
+    right: f32 = 0.0
+    right_end: f32 = 0.0
+    /// How much of the highs gets through the air, and what it holds.
+    air: f32 = 1.0
+    held: f32 = 0.0
+}
+
+priv struct Crowd {
+    rate: f64
+    faces: [CrowdFace; 32] = [CrowdFace {}; 32]
+    ones: Vec<CrowdOne>
+    on: [Glide; 32] = [Glide {}; 32]
+    together: Glide = Glide {}
+    far: Glide = Glide {}
+    alive: Glide = Glide {}
+    width: Glide = Glide {}
+    low_cut: Glide = Glide {}
+    mix: Glide = Glide {}
+    who: u64 = 2
+    /// The length of each throat as it is, on its way to what `who` asks for.
+    throats: [f64; 8] = [1.0; 8]
+    cut: Svf64 = Svf64 {}
+    // The transform. `frames` counts all frames taken in, `ring` has the last window of them.
+    n: u64
+    hop: u64
+    window: Vec<f32>
+    ring: Vec<f32>
+    frames: u64
+    fft: stretch.Fft
+    re: Vec<f32>
+    im: Vec<f32>
+    envelope: Vec<f32>
+    spare: Vec<f32>
+    smooth: u64
+    /// The memory of each throat, one after another. A frame lies where it came in, and is complete a window later.
+    lines: Vec<f32>
+    size: u64
+    done: u64 = 0
+    clock: f64 = 0.0
+    next: f64 = 0.0
+    bpm: f64 = DEFAULT_BPM
+}
+
+priv fn new_crowd(rate: f64) -> Crowd {
+    // About 11 ms at every rate.
+    let n = pow2_ring_cap((rate * 0.0075).to_u64())
+    let size = pow2_ring_cap(frames_in(CROWD_LINE_S, rate) + 2 * n)
+    let ones: Vec<CrowdOne> = Vec.with_capacity(catalog.CROWD_MOST)
+    for _ in 0..catalog.CROWD_MOST { ones.push(CrowdOne {}) }
+    let u = Crowd {
+        rate, ones: move ones, n, hop: n / CROWD_OVERLAP, size, frames: size
+        window: Vec.from_fn(n) { i => std.f64.sin(PI_F64 * (i.to_f64() + 0.5) / n.to_f64()).to_f32() }
+        ring: Vec.filled(n, 0.0), fft: stretch.Fft.new(n)
+        re: Vec.filled(n / 2 + 1, 0.0), im: Vec.filled(n / 2 + 1, 0.0), envelope: Vec.filled(n / 2 + 1, 0.0), spare: Vec.filled(n / 2 + 1, 0.0)
+        smooth: std.num.max(1, std.f64.round(0.5 * CROWD_SMOOTH_HZ * n.to_f64() / rate).to_u64())
+        lines: Vec.filled(CROWD_THROATS * size, 0.0)
+    }
+    for p in 0..catalog.CROWD_MOST {
+        // Even steps of the golden section, so that any number of people is spread well.
+        let at = (p.to_f64() + 0.5) * 0.6180339887498949
+        let side = (p.to_f64() + 0.5) * 0.7548776662466927
+        u.faces[p] = CrowdFace {
+            late: if p == 0 { 0.0 } else { at - std.f64.floor(at) }
+            side: 2.0 * (side - std.f64.floor(side)) - 1.0
+            deep: catalog.chance(CROWD_SEED, p), loud: 0.5 + 0.5 * catalog.chance(CROWD_SEED + 1, p)
+            phase: 100.0 * catalog.chance(CROWD_SEED + 2, p), pace: 1.0 + 0.4 * catalog.chance(CROWD_SEED + 3, p)
+        }
+    }
+    u
+}
+
+priv fn crowd_steps(seconds: f64, rate: f64) -> u64 { std.num.max(1, frames_in(seconds / CROWD_STEP.to_f64(), rate)) }
+
+@budget(max_heap_allocs: 0)
+priv fn crowd_set(mut u: Crowd, index: u32, value: f64, snap: bool) {
+    let n = if snap { 0u64 } else { crowd_steps(GLIDE_S, u.rate) }
+    match index {
+        catalog.CROWD_PEOPLE => { for p in 0..catalog.CROWD_MOST { glide_to(mut u.on[p], if p < value.to_u64() { 1.0 } else { 0.0 }, n) } }
+        catalog.CROWD_TOGETHER => glide_to(mut u.together, value / 100.0, n)
+        catalog.CROWD_WHO => { u.who = value.to_u64(); if snap { crowd_throats(mut u, 1.0) } }
+        catalog.CROWD_FAR => glide_to(mut u.far, value, n)
+        catalog.CROWD_ALIVE => glide_to(mut u.alive, value / 100.0, n)
+        catalog.CROWD_WIDTH => glide_to(mut u.width, value / 100.0, n)
+        catalog.CROWD_LOW_CUT => {
+            exp_glide_to(mut u.low_cut, value, n)
+            if snap { svf64_tune(mut u.cut, u.rate, value, DBL_CUT_Q) }
+        }
+        _ => glide_to(mut u.mix, value / 100.0, if snap { 0 } else { frames_in(GLIDE_S, u.rate) })
+    }
+}
+
+/// Moves each throat a share of the way to its length. Men have longer ones, which put the peaks of a voice lower.
+priv fn crowd_throats(mut u: Crowd, share: f64) {
+    for g in 0..CROWD_THROATS {
+        let kind = match u.who { 0 => 0.86, 1 => 1.14, _ => if g % 2 == 0 { 0.88 } else { 1.12 } }
+        u.throats[g] += (kind * CROWD_THROAT[g] - u.throats[g]) * share
+    }
+}
+
+/// The beat of the next frame, and the tempo.
+priv fn crowd_place(u: Crowd) -> (f64, f64) { (u.next, u.bpm) }
+
+@budget(max_heap_allocs: 0)
+priv fn crowd_reset(mut u: Crowd) {
+    std.slice.fill(mut u.ring, 0.0)
+    std.slice.fill(mut u.lines, 0.0)
+    for one in mut u.ones { one = CrowdOne {} }
+    for g in mut u.on { glide_to(mut g, g.target, 0) }
+    glide_to(mut u.together, u.together.target, 0)
+    glide_to(mut u.far, u.far.target, 0)
+    glide_to(mut u.alive, u.alive.target, 0)
+    glide_to(mut u.width, u.width.target, 0)
+    glide_to(mut u.mix, u.mix.target, 0)
+    exp_glide_to(mut u.low_cut, u.low_cut.target, 0)
+    svf64_reset(mut u.cut)
+    svf64_tune(mut u.cut, u.rate, u.low_cut.now, DBL_CUT_Q)
+    crowd_throats(mut u, 1.0)
+    u.frames = u.size
+    u.done = 0
+    u.clock = 0.0
+    u.next = 0.0
+}
+
+/// Makes the throats of the last window of the sound.
+priv fn crowd_transform(mut u: Crowd) {
+    let (n, half) = (u.n, u.n / 2)
+    let mask = u.size - 1
+    crowd_throats(mut u, 0.12)
+    let loudest: f32 = 0.0
+    for i in 0..n {
+        let x = u.ring[(u.frames + i) & (n - 1)] * u.window[i]
+        loudest = std.num.max(loudest, x.abs())
+        u.fft.re[i] = x
+        u.fft.im[i] = 0.0
+    }
+    let quiet = loudest < 1.0e-9
+    if !quiet {
+        u.fft.transform()
+        for k in 0..half + 1 {
+            u.re[k] = u.fft.re[k]
+            u.im[k] = u.fft.im[k]
+            u.spare[k] = u.re[k] * u.re[k] + u.im[k] * u.im[k]
+        }
+        // Twice the average of its neighbours has a wide and even foot.
+        crowd_average(u.spare, mut u.envelope, u.smooth)
+        crowd_average(u.envelope, mut u.spare, u.smooth)
+        for k in 0..half + 1 { u.envelope[k] = std.f32.sqrt(u.spare[k]) + 1.0e-12; u.spare[k] = 1.0 / u.envelope[k] }
+    }
+    // Two halves of a sine squared add up to one.
+    let scale = 1.0f32 / n.to_f32()
+    for pair in 0..CROWD_THROATS / 2 {
+        let g = 2 * pair
+        let needed = false
+        for p in 0..catalog.CROWD_MOST { if p % CROWD_THROATS / 2 == pair && (u.on[p].now > 0.0 || u.on[p].left > 0) { needed = true } }
+        let sound = needed && !quiet
+        if sound {
+            let (step_a, step_b) = ((1.0 / u.throats[g]).to_f32(), (1.0 / u.throats[g + 1]).to_f32())
+            for k in 0..half + 1 {
+                let a = crowd_gain(u.envelope, u.spare, k, step_a)
+                let b = crowd_gain(u.envelope, u.spare, k, step_b)
+                let (re, im) = (u.re[k], u.im[k])
+                // The inverse is a forward transform with both parts swapped; the first throat is real, the second imaginary.
+                u.fft.re[k] = im * a + re * b
+                u.fft.im[k] = re * a - im * b
+                if k > 0 && k < half {
+                    u.fft.re[n - k] = re * b - im * a
+                    u.fft.im[n - k] = re * a + im * b
+                }
+            }
+            u.fft.transform()
+        }
+        // The window begins `n` frames ago. Its last half is new. A half never runs over the end of the memory.
+        for part in 0..CROWD_OVERLAP {
+            let from = part * u.hop
+            let at = (u.frames - n + from) & mask
+            let added = part + 1 < CROWD_OVERLAP
+            for side in 0..2u64 {
+                let start = (g + side) * u.size + at
+                let end = start + u.hop
+                if !sound {
+                    if !added { std.slice.fill(mut u.lines[start..end], 0.0) }
+                } else if side == 0 {
+                    crowd_lay(u.fft.im[from..from + u.hop], u.window[from..from + u.hop], scale, added, mut u.lines[start..end])
+                } else {
+                    crowd_lay(u.fft.re[from..from + u.hop], u.window[from..from + u.hop], scale, added, mut u.lines[start..end])
+                }
+            }
+        }
+    }
+}
+
+/// Lays a part of a window into a memory, on top of what is there or in its place. Its length can be divided by four.
+priv fn crowd_lay(made: [f32], window: [f32], scale: f32, added: bool, mut out: [f32]) {
+    let by = std.simd.f32x4.splat(scale)
+    let i = 0u64
+    while i + 4 <= out.len() {
+        let x = std.simd.f32x4.load_slice(made, i) * std.simd.f32x4.load_slice(window, i) * by
+        std.simd.f32x4.store_slice(if added { std.simd.f32x4.load_slice(out, i) + x } else { x }, mut out, i)
+        i += 4
+    }
+}
+
+/// The average of each value and `wide` neighbours on both sides.
+priv fn crowd_average(from: [f32], mut to: [f32], wide: u64) {
+    let sum: f64 = 0.0
+    let n = from.len()
+    for i in 0..std.num.min(wide, n) { sum += from[i].to_f64() }
+    for i in 0..n {
+        if i + wide < n { sum += from[i + wide].to_f64() }
+        if i > wide { sum -= from[i - wide - 1].to_f64() }
+        let count = std.num.min(i + wide, n - 1) + 1 - (if i > wide { i - wide } else { 0 })
+        to[i] = std.f64.max(0.0, sum / count.to_f64()).to_f32()
+    }
+}
+
+/// How much louder a throat makes a place in the spectrum: the envelope from where it was, against the one here. `under` is one over it.
+@inline
+priv fn crowd_gain(envelope: [f32], under: [f32], k: u64, step: f32) -> f32 {
+    let last = envelope.len() - 1
+    let from = std.num.min(k.to_f32() * step, last.to_f32() - 1.0)
+    let at = from.to_u64()
+    let there = mixed(envelope[at], envelope[at + 1], from - at.to_f32())
+    std.num.clamp(there * under[k], CROWD_LEAST, CROWD_MOST_GAIN)
+}
+
+/// Slow and never the same: two sines with speeds that do not fit together, made of parabolas, which cost far less than true ones.
+priv fn crowd_wave(at: f64) -> f64 { 0.6 * crowd_sine(at) + 0.4 * crowd_sine(at * 1.6180339887498949 + 0.3) }
+
+@inline
+priv fn crowd_sine(at: f64) -> f64 {
+    let x = 2.0 * (at - std.f64.floor(at + 0.5))
+    let y = 4.0 * x * (1.0 - std.f64.abs(x))
+    y * (0.775 + 0.225 * std.f64.abs(y))
+}
+
+/// How many frames late a person should be at a frame of the song.
+priv fn crowd_late(u: Crowd, p: u64, clock: f64, loose: f64, far: f64, alive: f64) -> f64 {
+    let face = u.faces[p]
+    // Nearer people are heard first. Only the difference counts, or a crowd far away would come after the beat.
+    let spread = CROWD_CLOSE_S + CROWD_LOOSE_S * loose * loose
+    let way = far * CROWD_DEEP * (1.0 + face.deep) * CROWD_METRE_S
+    let wander = alive * (CROWD_WANDER_S + CROWD_WANDER_LOOSE_S * loose)
+    let turn = clock / u.rate * CROWD_PACE * face.pace + face.phase
+    (u.n + u.hop + 4).to_f64() + u.rate * (spread * face.late + way + wander * (1.0 + crowd_wave(turn)))
+}
+
+/// Plans the next `CROWD_STEP` frames of every person.
+priv fn crowd_step(mut u: Crowd, fresh: bool) {
+    let fades = crowd_steps(TAP_FADE_S, u.rate)
+    let loose = 1.0 - glide_next(mut u.together)
+    let far = glide_next(mut u.far)
+    let alive = glide_next(mut u.alive)
+    // From far away all of them stand in one direction.
+    let width = glide_next(mut u.width) / (1.0 + far / 60.0)
+    if u.low_cut.left > 0 { svf64_tune(mut u.cut, u.rate, exp_glide_next(mut u.low_cut), DBL_CUT_Q) }
+    let farthest = (u.size - u.n - CROWD_STEP - 8).to_f64()
+    let end = u.clock + CROWD_STEP.to_f64()
+    let gains = [0.0f64; 32]
+    let sum: f64 = 1.0e-9
+    for p in 0..catalog.CROWD_MOST {
+        if u.on[p].left == 0 && u.on[p].now == 0.0 { continue }
+        let face = u.faces[p]
+        let turn = end / u.rate * CROWD_PACE * 0.7 * face.pace + face.phase + 7.0
+        gains[p] = glide_next(mut u.on[p]) * db_to_gain(-4.0 * face.loud - 2.5 * alive * (1.0 + crowd_wave(turn)) - 0.06 * far * face.deep)
+        sum += gains[p] * gains[p]
+    }
+    // Their powers add up, so that the loudness does not depend on their number.
+    let level = 1.0 / std.f64.sqrt(sum)
+    for p in 0..catalog.CROWD_MOST {
+        if gains[p] == 0.0 && u.ones[p].place.old_gain_end == 0.0 && u.ones[p].place.new_gain_end == 0.0 { u.ones[p] = CrowdOne {}; continue }
+        let face = u.faces[p]
+        let want = crowd_late(u, p, end, loose, far, alive)
+        // Somebody who joins begins at their place.
+        let now: Option<f64> = if fresh || u.ones[p].place.old_end == 0.0 { .Some(crowd_late(u, p, u.clock, loose, far, alive)) } else { .None }
+        let gain = gains[p] * level
+        let joins = !fresh && u.ones[p].place.old_end == 0.0
+        double_step(mut u.ones[p].place, now, want, gain, width * face.side, farthest, fades)
+        if joins { u.ones[p].place.old_gain = 0.0 }
+        // Equal power from side to side. Most of the time nobody walks.
+        u.ones[p].left = u.ones[p].left_end
+        u.ones[p].right = u.ones[p].right_end
+        if now.is_some() || u.ones[p].place.side != u.ones[p].place.side_end {
+            let (r, l) = std.f64.sin_cos(0.25 * PI_F64 * (1.0 + u.ones[p].place.side_end))
+            u.ones[p].left_end = l.to_f32()
+            u.ones[p].right_end = r.to_f32()
+            if now.is_some() { u.ones[p].left = l.to_f32(); u.ones[p].right = r.to_f32() }
+        }
+        // Air and heads in between take the highs, the more the further away.
+        let hz = 16_000.0 / (1.0 + far * (1.0 + CROWD_DEEP * face.deep) / 14.0)
+        u.ones[p].air = (1.0 - std.f64.exp(-TAU_F64 * std.f64.min(hz, 0.4 * u.rate) / u.rate)).to_f32()
+        if u.ones[p].held.abs() < 1.0e-15 { u.ones[p].held = 0.0 }
+    }
+}
+
+/// Adds a place of a person to the next frames of this step.
+priv fn crowd_read(line: [f32], base: u64, done: u64, c: Double, new: bool, mut out: [f32]) {
+    let (late, late_end) = if new { (c.new, c.new_end) } else { (c.old, c.old_end) }
+    let (gain, gain_end) = if new { (c.new_gain, c.new_gain_end) } else { (c.old_gain, c.old_gain_end) }
+    if gain == 0.0 && gain_end == 0.0 { return }
+    let per = 1.0 / CROWD_STEP.to_f64()
+    let (late_by, gain_by) = ((late_end - late) * per, ((gain_end - gain) * per).to_f32())
+    let mask = line.len() - 1
+    let i = 0u64
+    while i < out.len() {
+        let t = (done + i).to_f64()
+        let back = late + late_by * t
+        let whole = back.to_u64()
+        let from = whole.to_f64()
+        let at = (base + i - whole) & mask
+        let last = back + late_by * 3.0
+        // Four frames at once, where they are whole neighbours. The result is the same to the last bit.
+        if i + 4 <= out.len() && at >= 2 && at + 5 <= line.len() && last >= from && last < from + 1.0 {
+            let share = std.simd.f32x4.from_array([(back - from).to_f32(), (late + late_by * (t + 1.0) - from).to_f32(), (late + late_by * (t + 2.0) - from).to_f32(), (late + late_by * (t + 3.0) - from).to_f32()])
+            let g = std.simd.f32x4.splat(gain.to_f32()) + std.simd.f32x4.splat(gain_by) * (std.simd.f32x4.splat(t.to_f32()) + std.simd.f32x4.from_array([0.0f32, 1.0, 2.0, 3.0]))
+            let y0 = std.simd.f32x4.load_slice(line, at + 1)
+            let y1 = std.simd.f32x4.load_slice(line, at)
+            let y2 = std.simd.f32x4.load_slice(line, at - 1)
+            let y3 = std.simd.f32x4.load_slice(line, at - 2)
+            let half = std.simd.f32x4.splat(0.5)
+            // As in `doubler_read`.
+            let c1 = half * (y2 - y0)
+            let c2 = y0 - std.simd.f32x4.splat(2.5) * y1 + std.simd.f32x4.splat(2.0) * y2 - half * y3
+            let c3 = half * (y3 - y0) + std.simd.f32x4.splat(1.5) * (y1 - y2)
+            std.simd.f32x4.store_slice(std.simd.f32x4.load_slice(out, i) + g * (((c3 * share + c2) * share + c1) * share + y1), mut out, i)
+            i += 4
+            continue
+        }
+        out[i] += (gain.to_f32() + gain_by * t.to_f32()) * doubler_read(line, mask, base + i - whole, (back - from).to_f32())
+        i += 1
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn crowd_process(mut u: Crowd, mut left: [f32], mut right: [f32], beat: f64, bpm: f64, fresh: bool) {
+    if !(bpm > 0.0 && std.f64.is_finite(bpm) && std.f64.abs(beat) < 1.0e12) { return }
+    let beats = bpm / (60.0 * u.rate)
+    // After a jump in the song everybody goes to where they are at that place.
+    if fresh || std.f64.abs(beat - u.next) > CROWD_JUMP_S * u.rate * beats { u.clock = std.f64.round(beat / beats) }
+    let n = left.len()
+    u.next = beat + n.to_f64() * beats
+    u.bpm = bpm
+    let limit = LARGEST_F32.to_f64()
+    let at = 0u64
+    while at < n {
+        if u.frames % u.hop == 0 { crowd_transform(mut u) }
+        if u.done == 0 { crowd_step(mut u, fresh && at == 0) }
+        let run = std.num.min(std.num.min(CROWD_STEP - u.done, n - at), u.hop - u.frames % u.hop)
+        for i in 0..run {
+            let middle = 0.5 * (within(finite(left[at + i]), LOUDEST).to_f64() + within(finite(right[at + i]), LOUDEST).to_f64())
+            let high = svf64_step(mut u.cut, middle).2
+            u.ring[(u.frames + i) & (u.n - 1)] = if std.f64.abs(high) < 1.0e-20 { 0.0 } else { high.to_f32() }
+        }
+        let wet_l = [0.0f32; 32]
+        let wet_r = [0.0f32; 32]
+        for p in 0..catalog.CROWD_MOST {
+            let c = u.ones[p].place.clone()
+            if c.old_gain == 0.0 && c.old_gain_end == 0.0 && c.new_gain == 0.0 && c.new_gain_end == 0.0 { continue }
+            let own = [0.0f32; 32]
+            let g = p % CROWD_THROATS
+            let line = u.lines[g * u.size..(g + 1) * u.size]
+            crowd_read(line, u.frames, u.done, c, false, mut own[..run])
+            crowd_read(line, u.frames, u.done, c, true, mut own[..run])
+            let per = 1.0 / CROWD_STEP.to_f32()
+            let (l, r) = (u.ones[p].left, u.ones[p].right)
+            let (l_by, r_by) = ((u.ones[p].left_end - l) * per, (u.ones[p].right_end - r) * per)
+            let (air, held) = (u.ones[p].air, u.ones[p].held)
+            for i in 0..run {
+                let t = (u.done + i).to_f32()
+                held += air * (own[i] - held)
+                wet_l[i] += held * (l + l_by * t)
+                wet_r[i] += held * (r + r_by * t)
+            }
+            u.ones[p].held = held
+        }
+        for i in 0..run {
+            let mix = glide_next(mut u.mix)
+            if mix == 0.0 { continue }
+            let l = within(finite(left[at + i]), LOUDEST).to_f64()
+            let r = within(finite(right[at + i]), LOUDEST).to_f64()
+            // One voice in the middle has the power of a side and a half, as all of them together.
+            left[at + i] = std.f64.clamp(l + (1.4142135623730951 * wet_l[i].to_f64() - l) * mix, -limit, limit).to_f32()
+            right[at + i] = std.f64.clamp(r + (1.4142135623730951 * wet_r[i].to_f64() - r) * mix, -limit, limit).to_f32()
+        }
+        u.frames += run
+        u.clock += run.to_f64()
+        u.done = (u.done + run) % CROWD_STEP
+        at += run
+        svf64_flush(mut u.cut)
+    }
+}

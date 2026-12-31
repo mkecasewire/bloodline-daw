@@ -407,6 +407,7 @@ async function comments(read, at, end, out) {
     const eq = bytes.indexOf(61)
     if (eq > 0) {
       const name = ascii(bytes, 0, eq)
+      if (out.all && /^cuesheet$/i.test(name)) out.cueSheet = true
       if (out.all && /^chapter\d+$/i.test(name)) out.chapters = true
       if (out.all && /^(metadata_block_picture|coverart)$/i.test(name)) seen(out)
       if (/^(title|artist|bpm|tempo|key|initial ?key|album|date|year|tracknumber|tracktotal|totaltracks)$/i.test(name)) {
@@ -434,6 +435,7 @@ async function flac(read, size, out) {
       if (out.all) Object.assign(out, { rate: u24(b, 0) >> 4, sides: ((b[2] >> 1) & 7) + 1, bits: ((b[2] & 1) << 4) + (b[3] >> 4) + 1 })
     }
     if (type === 4) await comments(read, at, at + n, out)
+    if (type === 5 && out.all) out.cueSheet = true
     if (type === 6 && out.all) seen(out)
     if (type === 6 && out.all && !out.picture) {
       const b = await read(at, n)
@@ -523,6 +525,68 @@ function info(name, data, out) {
   if (field && !out[field]) put(out, field, utf8.decode(data))
 }
 
+// ACID and Apple Loops describe a file, unlike smpl and INST which mark a region of it.
+// AIFF Anatomy (hed0rah) documents basc and the beat-count calculation. CAF uses
+// big-endian sizes without padding (Apple CAF specification). The Apple Loops UUID
+// contains a CAF string table documented by jhorology/apple-loops-meta-reader.
+function acid(b) {
+  const view = new DataView(b.buffer, b.byteOffset, b.length)
+  const flags = le32(b)
+  const beats = le32(b, 12)
+  const bpm = view.getFloat32(20, true)
+  if (flags & 1) return { oneShot: true }
+  if (bpm !== 0 && !(bpm >= 20 && bpm <= 400)) return
+  if (!bpm && !beats) return
+  const note = view.getUint16(4, true)
+  return { bpm, beats, tonic: flags & 2 && note < 128 ? note % 12 : undefined }
+}
+
+function basic(b) {
+  const view = new DataView(b.buffer, b.byteOffset, b.length)
+  const beats = u32(b, 4)
+  const root = view.getUint16(8)
+  const scale = view.getUint16(10)
+  const type = view.getUint16(16)
+  if (type === 1) return { oneShot: true }
+  if (!beats || type !== 0) return
+  const label = ascii(b, 8, 2).replaceAll('\0', '').trim()
+  const named = root > 127 ? key(label, 'TKEY') : undefined
+  const tonic = named?.tonic ?? (root > 0 && root < 128 ? root % 12 : undefined)
+  return { beats, tonic, minor: scale === 1 || scale === 2 ? scale === 1 : undefined }
+}
+
+function appleStrings(b) {
+  const count = u32(b)
+  if (count > 256 || b.at(-1) !== 0) return
+  const words = utf8.decode(b.subarray(4)).split('\0')
+  if (words.length < count * 2 + 1) return
+  const fields = new Map()
+  for (let i = 0; i < count; i++) fields.set(words[2 * i].replaceAll(' ', '').toLowerCase(), words[2 * i + 1])
+  const beats = Number(fields.get('beatcount'))
+  const mode = fields.get('keytype')?.toLowerCase()
+  const tonic = key(fields.get('keysignature') ?? '', 'TKEY')?.tonic
+  if (fields.get('looptype')?.toLowerCase().replace(/[- ]/g, '') === 'oneshot') return { oneShot: true }
+  if (Number.isSafeInteger(beats) && beats > 0) return { beats, tonic, minor: ['major', 'minor'].includes(mode) ? mode === 'minor' : undefined }
+}
+
+async function caf(read, blob, out) {
+  for (let at = 8; at + 12 <= blob.size;) {
+    const h = await read(at, 12)
+    const size = u64(h, 4)
+    const name = ascii(h, 0, 4)
+    at += 12
+    if (!Number.isSafeInteger(size) || size > blob.size - at) return
+    if (name === 'basc' && size >= 18) out.loopInfo = basic(await read(at, 18))
+    if (name === 'uuid' && size >= 20 && size <= 65536) {
+      const uuid = await read(at, 16)
+      if ([0x29819273, 0xb5bf4aef, 0xb78d62d1, 0xef90bb2c].every((x, i) => u32(uuid, 4 * i) === x)) {
+        out.loopInfo = appleStrings(await read(at + 16, size - 16))
+      }
+    }
+    at += size
+  }
+}
+
 // The ID3 tag that a WAV or AIFF file can hold in a chunk of its own. With everything, also what other chunks say.
 async function riff(read, blob, out, sizeOf) {
   let marks = new Map(), points = [], root
@@ -537,12 +601,16 @@ async function riff(read, blob, out, sizeOf) {
       const inner = reader(tag, out.all)
       const h = await inner(0, 10)
       if (ascii(h, 0, 3) === 'ID3') await id3(inner, h, Math.min(10 + syncSize(h, 6), tag.size), out)
-      if (!out.all) return
-    } else if (out.all && /^(fmt |smpl|acid|cue |LIST|MARK|INST|NAME|AUTH)$/.test(name)) {
+    } else if (name === 'acid' && sizeOf === le32 && size === 24) {
+      const b = await read(start, size)
+      if (out.all) out.acid = b
+      out.loopInfo = acid(b)
+    } else if (name === 'basc' && sizeOf === u32 && size >= 18 && size <= blob.size - start) {
+      out.loopInfo = basic(await read(start, 18))
+    } else if (out.all && /^(fmt |smpl|cue |LIST|MARK|INST|NAME|AUTH)$/.test(name)) {
       const b = await read(start, size)
       if (name === 'fmt ' && size >= 16) Object.assign(out, { sides: b[2], rate: le32(b, 4), bits: b[14] })
       if (name === 'smpl') sampler(b, out)
-      if (name === 'acid' && size === 24) out.acid = b
       if (name === 'cue ') points = cues(b)
       if (name === 'LIST' && ascii(b, 0, 4) === 'adtl') labels(b, names, regions)
       if (name === 'LIST' && ascii(b, 0, 4) === 'INFO') {
@@ -645,8 +713,9 @@ async function ogg(read, size, out) {
  * `year`, `track` of so many `tracks`, the `picture` as a Blob, `rate`, `sides` and `bits` of the sound, and of a WAV or AIFF file the
  * `loop` { start, end }, the other `loops`, the `markers` { name, frame }, how many of them are `regions` with an end, the root as `note`
  * and the `acid` chunk. `pictures` counts all of them, also those that cannot be read, and `chapters` says that there are some.
+ * `cueSheet` says that a FLAC or Ogg file has one.
  */
-export async function readTags(blob, { all = false } = {}) {
+export async function readTags(blob, { all = false, seconds = 0 } = {}) {
   const out = { all }
   try {
     const size = blob.size
@@ -655,6 +724,7 @@ export async function readTags(blob, { all = false } = {}) {
     if (ascii(h, 0, 4) === 'fLaC') await flac(read, size, out)
     else if (ascii(h, 0, 4) === 'RIFF') await riff(read, blob, out, le32)
     else if (ascii(h, 0, 4) === 'FORM') await riff(read, blob, out, u32)
+    else if (ascii(h, 0, 4) === 'caff' && h[4] === 0 && h[5] === 1) await caf(read, blob, out)
     else if (ascii(h, 0, 4) === 'OggS') await ogg(read, size, out)
     else if (['ftyp', 'moov', 'free', 'mdat'].includes(ascii(h, 4, 4))) await movie(read, size, out)
     else {
@@ -676,6 +746,16 @@ export async function readTags(blob, { all = false } = {}) {
   } catch {
     // Keep independently validated fields when the rest is truncated.
   }
-  const { all: _, ...found } = out
-  return { ...factsFromName(blob?.name || ''), ...found }
+  const { all: _, loopInfo, ...found } = out
+  const tags = { ...factsFromName(blob?.name || ''), ...found }
+  if (loopInfo?.oneShot) tags.oneShot = true
+  else if (loopInfo) {
+    const { beats, tonic, minor } = loopInfo
+    const bpm = loopInfo.bpm || (seconds > 0 ? beats * 60 / seconds : 0)
+    if (bpm >= 20 && bpm <= 400) {
+      tags.loopBpm = tags.bpm = bpm
+      if (tonic !== undefined && (minor !== undefined || tags.key?.tonic !== tonic)) tags.key = { tonic, minor }
+    }
+  }
+  return tags
 }

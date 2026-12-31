@@ -1,10 +1,11 @@
 // The sounds a person keeps for all songs. The app holds the list and checks it; this stores it with its recordings in this
 // browser, apart from the songs, and moves it to and from files. See "Own sounds" in docs/architecture.md.
+import { wording } from './desktop.js'
 import { needsConversion } from './audio.js'
 import { addTracks, sameAudio } from './exchange.js'
 import { packSounds, readSounds } from './sound-file.js'
 import { planSamples, planSeconds } from './wasm.js'
-import { resampleChannels } from './wav.js'
+import { convertChannels } from './wav.js'
 
 // The ids of sounds in the preview player go down from here, below those of the built-in ones and never in the project.
 const FIRST_ID = -(2 ** 31)
@@ -67,7 +68,7 @@ export function openSoundStore() {
   }
 }
 
-const explain = (error) => (error?.name === 'QuotaExceededError' ? 'the browser has no storage space left for this site' : error?.message)
+const explain = (error) => (error?.name === 'QuotaExceededError' ? wording('the browser has no storage space left for this site', 'Bloodline has no storage space left') : error?.message)
 
 /** The list with other recordings in place of some, by id. A recording that this leaves twice is listed once. */
 function rename(json, known) {
@@ -86,10 +87,10 @@ const sameItem = (a, b) => ['name', 'rate', 'channels', 'frames'].every((key) =>
  * Connects the sounds of the app to storage and files. `app` has `json()`, `fresh()`, `load(json)`, `chosen()`, `open(json)`,
  * `plan()`, `heard()` and `same(id, known)` for the `app_sounds` functions; `recording(id)` resolves to audio of the song;
  * `song(id)` gives what `addTracks` needs to bring the recordings of a sound into the song and place it. `make` runs
- * `render-worker.js`, `rate()` is that of the audio output, `preview()` the preview player, and `select()` lets it go back to
+ * `render-worker.js`, `rate()` is that of the audio output, `engine()` resolves to the exports of an engine, `preview()` the preview player, and `select()` lets it go back to
  * the chosen file.
  */
-export function createMySounds({ app, recording, song, enqueue, status, report, download, make, rate, preview, select, storage = openSoundStore() }) {
+export function createMySounds({ app, recording, song, enqueue, status, report, download, make, rate, engine, preview, select, storage = openSoundStore() }) {
   // The list in storage, and the one the app goes back to when a change cannot be stored.
   let stored
   let good
@@ -144,7 +145,7 @@ export function createMySounds({ app, recording, song, enqueue, status, report, 
     for (let i = 0; i < fresh.length; i += 2) reads.push([fresh[i], Promise.resolve(read(fresh[i + 1])).catch(() => null)])
     return next(async () => {
       if (mine !== generation) return
-      if (!readable) return goBack('The sound was not kept, because the sounds of this browser cannot be read.')
+      if (!readable) return goBack('The sound was not kept, because your saved sounds cannot be read.')
       try {
         const samples = new Map()
         for (const [id, reading] of reads) {
@@ -159,7 +160,7 @@ export function createMySounds({ app, recording, song, enqueue, status, report, 
         if (!(await storage.write(stored, json, samples))) {
           stored = await storage.list()
           good = stored
-          return goBack('Your sounds were changed in another tab. They are up to date now, so try that again.')
+          return goBack(wording('Your sounds were changed in another tab. They are up to date now, so try that again.', 'Your sounds changed elsewhere. Try again.'))
         }
         stored = json
         good = json
@@ -358,7 +359,7 @@ export function createMySounds({ app, recording, song, enqueue, status, report, 
           const sample = offer?.get(id)
           // The worker takes the audio with it, and the file still needs it.
           const channels = !sample ? [new Float32Array(1)]
-            : needsConversion(sample, at) ? resampleChannels(sample.channels, sample.rate, at) : sample.channels.map((data) => data.slice())
+            : needsConversion(sample, at) ? await convertChannels(await engine(), sample.channels, sample.rate, at) : sample.channels.map((data) => data.slice())
           samples.push([id, channels])
         }
         const job = { rate: at, plan, samples, first: 0, end: planSeconds(plan) }

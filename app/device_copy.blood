@@ -331,7 +331,8 @@ priv fn focus_devices(m: Model, mut cmds: ui.Cmds<Msg>) {
 // Dragging
 
 // The track under the pointer, 0 for the main track. Not inside the effects panel.
-priv fn Model.goal_at(m: Model, x: f64, y: f64) -> Option<u32> {
+/// Also used by plugin preset files dropped on the same tracks.
+pub fn Model.goal_at(m: Model, x: f64, y: f64) -> Option<u32> {
     if y >= m.dock_top() { return .None }
     if m.launch.open { return m.grid_track_at(x, y) }
     if m.mixer {
@@ -463,14 +464,14 @@ pub fn effect_menu(mut v: ui.View<Msg>, m: Model, x: f64, y: f64) {
     let .Some(d) = m.dock else { return }
     let branches = branch_choices(m)
     panel(mut v, m, x, y, w, (if held { 8.0 } else { 6.0 } + branches.len().to_f64()) * ITEM_H) { mut v =>
-        shortcut_item(mut v, "Cut", "Ctrl+X", w, Msg.Chain { msg: .Copy { cut: true } })
-        shortcut_item(mut v, "Copy", "Ctrl+C", w, Msg.Chain { msg: .Copy { cut: false } })
+        shortcut_item(mut v, "Cut", m.with_own_keys("Ctrl+X"), w, Msg.Chain { msg: .Copy { cut: true } })
+        shortcut_item(mut v, "Copy", m.with_own_keys("Ctrl+C"), w, Msg.Chain { msg: .Copy { cut: false } })
         if held {
-            shortcut_item(mut v, "Paste", "Ctrl+V", w, Msg.Chain { msg: .Paste { bare: false } })
+            shortcut_item(mut v, "Paste", m.with_own_keys("Ctrl+V"), w, Msg.Chain { msg: .Paste { bare: false } })
             item(mut v, "bare", "Paste settings only", w, false, Msg.Chain { msg: .Paste { bare: true } })
         }
         item(mut v, "sound", "Copy all of the track", w, false, Msg.Chain { msg: .Take { track: d.track, what: .Sound, cut: false } })
-        shortcut_item(mut v, "Duplicate", "Ctrl+D", w, Msg.Chain { msg: .Duplicate })
+        shortcut_item(mut v, "Duplicate", m.with_own_keys("Ctrl+D"), w, Msg.Chain { msg: .Duplicate })
         item(mut v, "reset", "Reset settings", w, false, Msg.Chain { msg: .Reset })
         draw_branch_choices(mut v, branches, w)
         shortcut_item(mut v, "Remove", "Delete", w, Msg.Device { msg: .Remove })

@@ -1,0 +1,274 @@
+/// How well a part was played in a round of Practise…: which notes were missed, early or late. Nothing of it is in the song.
+namespace app
+
+/// Asks the host to count in and play from a second. The beats of the count (86) and where to stop (172) go before it.
+priv const PRACTICE_COUNT: u32 = 1045
+/// A key this many seconds from a note, or closer, was meant for it.
+priv const PRACTICE_NEAR_S: f64 = 0.2
+/// Closer than this, a key is on time.
+priv const PRACTICE_ON_TIME_S: f64 = 0.025
+/// No hand plays more in a round.
+priv const PRACTICE_MOST_KEYS: u64 = 10000
+/// A round of a song that stops for a count ends this close to the end of the loop, in seconds: effects can delay the sound.
+priv const PRACTICE_END_S: f64 = 1.0
+/// So long after a count began, no key belongs to the round before, in nanoseconds. `web/practised.js` waits a little less.
+priv const PRACTICE_OVER_NS: u64 = 350000000
+/// Room for how a round went: four lines, so that the panel stays where it is.
+pub const PRACTICE_REPORT_H: f64 = 92.0
+
+/// A note of the song, or a key: its beat and its pitch.
+@derive(Copy, Eq)
+pub struct PracticeNote { pub beat: f64, pub pitch: i32 }
+
+/// What one round was like.
+pub struct PracticeRound {
+    /// Notes that the round has, and those that were hit within a moment of their beat.
+    pub notes: u64 = 0
+    pub on_time: u64 = 0
+    pub missed: Vec<PracticeNote> = []
+    /// With the milliseconds by which each was off.
+    pub early: Vec<(PracticeNote, f64)> = []
+    pub late: Vec<(PracticeNote, f64)> = []
+    /// Keys that belong to no note.
+    pub extra: u64 = 0
+}
+
+/// What is played while practising.
+pub struct PracticeEar {
+    /// Bars to count before the first round, and whether before each other one too.
+    pub count: PracticeCount = .Off
+    /// The song waits for a count that goes on.
+    pub counting: bool = false
+    counted: u64 = 0
+    track: u32 = 0
+    /// Keys, in beats of the round that runs. Those before the loop belong to the round before.
+    keys: Vec<PracticeNote> = []
+    /// Where the round that runs began, and what it still waits for: the round before, with where that began and its tempo.
+    from: f64 = 0.0
+    ended: Option<(f64, f64)> = .None
+    pub last: Option<PracticeRound> = .None
+    /// The number of the round that `last` is about.
+    pub of: u32 = 0
+}
+
+/// When a bar is counted.
+@derive(Copy, Eq)
+pub enum PracticeCount { Off, First, Every }
+
+/// Compares the keys of a round with its notes. Notes from `end` on belong to the next round: keys that fit them better do not count
+/// here. The second result keeps the keys of that next round in playing order.
+/// `beat_s` is the length of a beat in seconds and `near` how far off, in beats, a key may be.
+pub fn compare_practice(wanted: [PracticeNote], keys: [PracticeNote], end: f64, beat_s: f64, near: f64) -> (PracticeRound, Vec<PracticeNote>) {
+    let out = PracticeRound {}
+    // The closest pairs find each other first.
+    let pairs: Vec<(f64, u64, u64)> = []
+    for i in 0..wanted.len() {
+        for k in 0..keys.len() {
+            let off = (keys[k].beat - wanted[i].beat).abs()
+            if keys[k].pitch == wanted[i].pitch && off <= near { pairs.push((off, i, k)) }
+        }
+    }
+    pairs.sort_by { a, b => a.0.cmp(b.0) }
+    let hit: Vec<Option<f64>> = Vec.filled(wanted.len(), .None)
+    let matched: Vec<Option<u64>> = Vec.filled(keys.len(), .None)
+    for (_, i, k) in pairs {
+        if hit[i].is_some() || matched[k].is_some() { continue }
+        hit[i] = .Some((keys[k].beat - wanted[i].beat) * beat_s)
+        matched[k] = .Some(i)
+    }
+    for i in 0..wanted.len() {
+        let n = wanted[i]
+        if n.beat >= end { continue }
+        out.notes += 1
+        match hit[i] {
+            .None => out.missed.push(n)
+            .Some(off) if off < -PRACTICE_ON_TIME_S => out.early.push((n, -off * 1000.0))
+            .Some(off) if off > PRACTICE_ON_TIME_S => out.late.push((n, off * 1000.0))
+            .Some(_) => out.on_time += 1
+        }
+    }
+    // A matched key follows its note across the wrap. Only unassigned keys go by their own beat.
+    let kept: Vec<PracticeNote> = []
+    for k in 0..keys.len() {
+        if matched[k] is .Some(i) {
+            if wanted[i].beat >= end { kept.push(keys[k]) }
+        } else if keys[k].beat >= end { kept.push(keys[k]) }
+        else { out.extra += 1 }
+    }
+    (move out, move kept)
+}
+
+priv fn practice_near(m: Model) -> f64 {
+    let p = m.song.project()
+    std.f64.min(PRACTICE_NEAR_S * p.bpm.at(p.loop_start) / 60.0, (p.loop_end - p.loop_start) / 4.0)
+}
+
+/// A key went down on a track, `ahead` seconds after the song was at second `at`. Before the end of a count it is negative.
+/// False if nobody practises.
+pub fn Model.practice_key(mut m: Model, track: u32, at: f64, ahead: f64, pitch: u32) -> bool {
+    if !m.practice.open || !m.clock.playing || !m.song.loops() || pitch > 127 || !(at >= 0.0 && at <= LONGEST_TAKE) || !(ahead.abs() <= 60.0) { return false }
+    if m.practice.ear.track != track { m.practice.ear.keys.clear() }
+    m.practice.ear.track = track
+    let p = m.song.project()
+    let (start, long) = (p.loop_start, p.loop_end - p.loop_start)
+    let here = session.seconds_to_beats(at, p.bpm)
+    let beat = here + ahead * p.bpm.at(here) / 60.0
+    // The song can have gone round since the page or the app last heard of it.
+    let last = if m.practice.ear.counting { start } else { m.practice.last_beat }
+    if last >= 0.0 && beat < last - long / 2.0 && beat >= start - long / 2.0 { beat += long }
+    if last >= 0.0 && beat > last + long / 2.0 { beat -= long }
+    if m.practice.ear.keys.len() >= PRACTICE_MOST_KEYS { return false }
+    m.practice.ear.keys.push(PracticeNote { beat, pitch: pitch.to_i32() })
+    true
+}
+
+/// Begins to listen anew: the song was started, or goes on elsewhere.
+pub fn Model.practice_from(mut m: Model, beat: f64) {
+    m.practice.ear.keys.clear()
+    m.practice.ear.ended = .None
+    m.practice.ear.from = beat
+    m.practice.ear.counting = false
+}
+
+/// A round is over. It is judged a moment later, for keys that come late.
+fn Model.practice_turned(mut m: Model) {
+    let p = m.song.project()
+    let long = p.loop_end - p.loop_start
+    let (start, bpm) = (p.loop_start, p.bpm.at(p.loop_start))
+    for k in mut m.practice.ear.keys { k.beat -= long }
+    m.practice.ear.ended = .Some((m.practice.ear.from - long, bpm))
+    m.practice.ear.from = start
+}
+
+/// Judges the round that is over, once nothing can belong to it any more. With a count behind it, it is `apart` from the next one,
+/// and has all keys so far.
+fn Model.judge_practice(mut m: Model, apart: bool) {
+    let .Some((from, bpm)) = m.practice.ear.ended else { return }
+    let p = m.song.project()
+    let (start, long, near) = (p.loop_start, p.loop_end - p.loop_start, practice_near(m))
+    m.practice.ear.ended = .None
+    let wanted: Vec<PracticeNote> = []
+    for n in m.song.track_notes(m.practice.ear.track) {
+        if n.start < start || n.start >= p.loop_end { continue }
+        if n.start - long >= from - 0.001 { wanted.push(PracticeNote { beat: n.start - long, pitch: n.pitch }) }
+        if !apart && n.start < start + near { wanted.push(PracticeNote { beat: n.start, pitch: n.pitch }) }
+    }
+    let (made, kept) = compare_practice(wanted, m.practice.ear.keys, if apart { p.loop_end } else { start }, 60.0 / bpm, near)
+    if apart { kept.clear() }
+    let some = kept.len() < m.practice.ear.keys.len()
+    m.practice.ear.keys = move kept
+    m.practice.ear.last = if some && made.notes > 0 { .Some(move made) } else { .None }
+    m.practice.ear.of = m.practice.completed_rounds
+    m.stale = true
+}
+
+/// Judges the last round when the time for late keys is over.
+fn Model.tick_practice_ear(mut m: Model) {
+    if m.practice.ear.ended.is_none() { return }
+    // During a count the song stands still.
+    if m.practice.ear.counting {
+        if m.clock.now - m.practice.ear.counted > PRACTICE_OVER_NS { m.judge_practice(true) }
+    } else if m.playhead() >= m.song.project().loop_start + practice_near(m) + 0.05 { m.judge_practice(false) }
+}
+
+/// Plays from the loop or the marker, after a bar if that is wanted.
+fn Model.play_practice(mut m: Model, first: bool) {
+    let p = m.song.project()
+    let start = if m.song.loops() { p.loop_start } else { m.marker }
+    let counts = match m.practice.ear.count { .Off => false, .First => first, .Every => true }
+    if first { m.practice_from(start) }
+    let at = session.beats_to_seconds(start, p.bpm)
+    m.practice.last_beat = start
+    play(mut m, at)
+    if !counts { return }
+    // Not both: the count begins the song itself.
+    m.effects.retain { e => e.0 != PLAY }
+    m.practice.ear.counting = true
+    m.practice.ear.counted = m.clock.now
+    m.ask(COUNT_IN, m.bars().at(start))
+    if m.practice.ear.count is .Every && m.song.loops() { m.ask(TAKE_LOOP, session.beats_to_seconds(m.song.project().loop_end, m.bpm())) }
+    m.ask(PRACTICE_COUNT, at)
+}
+
+/// What a report of the engine means while practising. True if there is nothing more to do.
+pub fn Model.follow_practice(mut m: Model, at: f64, playing: bool) -> bool {
+    if !m.practice.open || !m.clock.playing { return false }
+    if m.practice.ear.counting {
+        if !playing { m.practice.ear.counting = false; return false }
+        let start = m.practice.last_beat
+        if at <= session.beats_to_seconds(start, m.bpm()) + 0.000001 { return true }
+        m.practice.ear.counting = false
+        m.judge_practice(true)
+        return false
+    }
+    if playing || !(m.practice.ear.count is .Every) || !m.song.loops() { return false }
+    let p = m.song.project()
+    let (a, b) = (session.beats_to_seconds(p.loop_start, p.bpm), session.beats_to_seconds(p.loop_end, p.bpm))
+    if at < b - std.f64.min(PRACTICE_END_S, (b - a) / 2.0) || at > b + 0.1 { return false }
+    m.end_round()
+    true
+}
+
+/// Counts a round, makes the song faster if it is time to, and goes on.
+pub fn Model.end_round(mut m: Model) {
+    m.practice_turned()
+    m.practice.completed_rounds += 1
+    let pr: view Practice = m.practice
+    let next = next_practice_speed(pr.from_speed, pr.to_speed, pr.step_pct, pr.rounds_per_step, pr.completed_rounds, pr.ramp)
+    let faster = next != pr.current_speed
+    let every = pr.ear.count is .Every
+    // The song begins again anyway.
+    if every { m.clock.playing = false }
+    if faster {
+        m.practice.current_speed = next
+        apply_practice_speed(mut m)
+    }
+    if every { m.play_practice(false) }
+    m.stale = true
+}
+
+priv fn mean_of(xs: [(PracticeNote, f64)]) -> str {
+    let sum = 0.0
+    for (_, ms) in xs { sum += ms }
+    short_number(sum / xs.len().to_f64(), 0)
+}
+
+// "C3 at 1.2.1", for the first few.
+priv fn named_notes(m: Model, xs: [PracticeNote]) -> str {
+    let names = m.names_on_keys(m.practice.ear.track)
+    let shown = std.num.min(xs.len(), 4)
+    let out = ["${if names[n.pitch.to_u64()].is_empty() { m.pitch_text(n.pitch) } else { names[n.pitch.to_u64()].clone() }} at ${session.position_text(n.beat + (m.song.project().loop_end - m.song.project().loop_start), m.bars())}" for n in xs[0..shown]]
+    if xs.len() > shown { out.push("${xs.len() - shown} more") }
+    std.text.join(out, ", ")
+}
+
+/// The count-in, and how the last round went.
+pub fn practice_report(mut v: ui.View<Msg>, m: Model) {
+    v.row("count", ui.Box { h: px(26.0), gap: 6.0, align: .Center }) { mut v =>
+        practice_label(mut v, "lbl_count", "Count a bar", 74.0, 0, DIM_TEXT)
+        for (key, name, count, w) in [("count_off", "Off", PracticeCount.Off, 44.0f64), ("count_first", "Before the first round", .First, 148.0), ("count_every", "Before each round", .Every, 124.0)] {
+            button(mut v, key, name, if m.practice.ear.count == count { .On } else { .Plain }, w, 24.0, false, Msg.Practice { action: .Count { when: count } })
+        }
+    }
+    let .Some(r) = m.practice.ear.last else {
+        let live = m.live_track()
+        let hint = if live != 0 && m.song.track(live) is .Some(t) { "Play along on ${t.name} with the loop on: after each round you see how well you hit its notes." }
+            else { "To see how well you play, choose a track with an instrument first and play along with the loop on." }
+        whole_line(mut v, "hint", hint, 11.0, 0, DIM_TEXT)
+        return
+    }
+    let hits = r.notes - r.missed.len()
+    let extra = if r.extra == 0 { "" } else if r.extra == 1 { ", and 1 key too many" } else { ", and ${r.extra} keys too many" }
+    whole_line(mut v, "played", "Round ${m.practice.ear.of}: $hits of ${r.notes} notes played, ${r.on_time} of them on time$extra.", 11.0, ui.FACE_SEMIBOLD, TEXT)
+    if !r.missed.is_empty() { whole_line(mut v, "missed", "Missed ${r.missed.len()}: ${named_notes(m, r.missed)}", 11.0, 0, TEXT) }
+    if !r.early.is_empty() { whole_line(mut v, "early", "Early ${r.early.len()}, by ${mean_of(r.early)} ms on average: ${named_notes(m, [x.0 for x in r.early])}", 11.0, 0, TEXT) }
+    if !r.late.is_empty() { whole_line(mut v, "late", "Late ${r.late.len()}, by ${mean_of(r.late)} ms on average: ${named_notes(m, [x.0 for x in r.late])}", 11.0, 0, TEXT) }
+}
+
+/// Reports a key that a hand played while practising; see `Model.practice_key`.
+@export("app_practice_key")
+pub fn app_practice_key(handle: u64, track: u32, at: f64, ahead: f64, pitch: u32) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.practice_key(track, at, ahead, pitch)
+}

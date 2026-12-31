@@ -163,15 +163,15 @@ priv fn links_of(p: Project) -> Option<Links> {
 
 // The rows of a source, as `note_rows` makes them, that a layer plays, at most `most`. The word of the pitch keeps the odds, so
 // that a note by chance plays in both or in neither.
-priv fn layer_rows(l: Layer, rows: [[f64; 6]], most: u64) -> Vec<[f64; 6]> {
-    let out: Vec<[f64; 6]> = []
+priv fn layer_rows(l: Layer, rows: [[f64; 7]], most: u64) -> Vec<[f64; 7]> {
+    let out: Vec<[f64; 7]> = []
     for r in rows {
         if out.len() >= most { break }
         let key = notes.odds_key(r[2].to_u64())
         let to = key.to_i32() + l.transpose
         let strength = std.num.max(1, std.f64.round(r[3] * 127.0).to_u32())
         if key < l.low || key > l.high || to < 0 || to > 127 || strength < l.soft || strength > l.loud { continue }
-        out.push([r[0], r[1], r[2] + l.transpose.to_f64(), r[3], r[4], r[5]])
+        out.push([r[0], r[1], r[2] + l.transpose.to_f64(), r[3], r[4], r[5], r[6]])
     }
     out
 }
@@ -302,7 +302,11 @@ priv fn cell_sources(p: Project, c: Cell) -> (Vec<Track>, u32) {
 /// The notes that a layer plays in the song, its own and those it takes, in beats and in order. Of notes by chance it has those
 /// of `notes.likely`. Empty for a track that takes no notes from another one.
 pub fn Session.layer_notes(s: Session, track: u32) -> Vec<notes.Note> {
-    if !(s.track(track) is .Some(t) && t.layer.is_some()) { return [] }
+    if s.track(track) is .Some(t) && t.layer.is_some() { s.track_notes(track) } else { [] }
+}
+
+/// The notes that any track plays in the song, as `layer_notes` gives those of a layer.
+pub fn Session.track_notes(s: Session, track: u32) -> Vec<notes.Note> {
     let ids = note_sources(s.p, track)
     ids.push(track)
     let p = Project {
@@ -316,7 +320,7 @@ pub fn Session.layer_notes(s: Session, track: u32) -> Vec<notes.Note> {
     let out: Vec<notes.Note> = []
     for r in note_rows(lists, p, Take {}, p.heard_ends())[i] {
         let (start, end) = (whole_beats(r[0], p.bpm), whole_beats(r[1], p.bpm))
-        if end > start { out.push(notes.Note { start, length: end - start, pitch: r[2].to_i32(), velocity: r[3], curve: r[4].to_u32() }) }
+        if end > start { out.push(notes.Note { start, length: end - start, pitch: r[2].to_i32(), velocity: r[3], curve: r[4].to_u32(), style: r[6].to_u32() }) }
     }
     out
 }
@@ -365,7 +369,7 @@ pub fn Session.save_layers(s: Session) -> str {
         for n in xs { for x in [n.start - start, n.length, n.pitch.to_f64(), n.velocity, 0.0] { words.push(x) } }
         let (clip, name) = (new_id(mut p), p.tracks[i].name.clone())
         p.clips.push(Clip { id: clip, track: id, sample, name, start, offset: 0.0, dur, gain: 1.0, fade_in: 0.0, fade_out: 0.0, tempo: NOTE_TEMPO })
-        made.push(SavedList { id: sample, notes: words, curves: save_curves(s.curves, xs) })
+        made.push(SavedList { id: sample, notes: words, curves: save_curves(s.curves, xs), styles: style_words(xs) })
         sample += 1
     }
     let lists = save_lists(s, p)
