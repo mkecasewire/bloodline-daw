@@ -274,7 +274,7 @@ Songs from before have 4 settings, or 13 with eight sliders; the count is what t
   clip can show after `keep_takes`; kept notes get a list of their own instead.
 - Deleting takes: `take_cut` says which parts of the recording stay, `web/takes-worker.js` writes them one after the other through the clip tools, and
   `drop_takes` moves the clips there. The old recording stays while the history uses it.
-- Saved files have version 97, and versions 1 to 96 still open. The number must rise with every new stored field, because
+- Saved files have version 101, and versions 1 to 97 still open. The number must rise with every new stored field, because
   unknown fields are skipped without an error. A file may have 112 MiB, and an import whose waveform would not fit is refused.
 - Version 50 has more settings for Synth, FM and Wavetable, at the end and at rest. `fill_instrument` adds them to older songs and saved sounds.
 - Since version 83 a cell can have `launch` settings for mode, timing and legato. Follow action 8 plays again and 9 through 72 jump to rows 1 through 64.
@@ -285,7 +285,11 @@ Songs from before have 4 settings, or 13 with eight sliders; the count is what t
   number there, so whatever copies a note takes them along. The numbers belong to one session: notes for another go through `own_curves`.
 - Since version 83 a point of a level line may have a `bend`, and a list of notes `bows`: for each line of its wheels that bends the
   number of the curve, the place of the point where the line begins, and the bend.
-- Version 82 has more tables for Wavetable, from 21 on; 20 stays the recording. A macro keeps shares of a slider, so those of older
+- Since version 101 a Wavetable has two `samples`, the own table of oscillator A and that of B, 0 for none; the table setting 20 plays it. A table is
+  a mono recording of 1 to 256 waves of 2,048 frames whose rate is `catalog.OWN_TABLE_RATE`, 65,535. The rate is only a mark: `needsConversion` and
+  `resampleChannels` leave such a recording as it is. `synth.cut_table` makes one, `app/own_table.blood` is the panel, and `Engine.room_step` prepares it for
+  playing, one wave with each call: ten copies of each wave with fewer and fewer overtones, of which a note takes the richest that fits.
+- Version 82 has more tables for Wavetable, from 21 on; 20 stays the person's own. A macro keeps shares of a slider, so those of older
   songs, those of kept mixes too, are fitted to the longer list. A motion or a connection of a table never leaves its part of the list (`Param.split`).
 - Since version 35 `Project.tuning` holds the name, the root and the 128 places of the plan, not the Scala text. `set_tuning` is
   one undo step and checks the table. A song without it is saved as before.
@@ -477,6 +481,10 @@ Its count begins with the song and, for a hand, again after each jump. What it h
 chord or `Effect.let_go`, which `Engine.stop` calls also while nothing plays. In a plan, held notes end with the last clip of the track
 or with the cell, so that what a track plays, and its frozen sound, depend on that track alone.
 
+Hold (215, `notefx/hold.blood`) keeps notes by the same rules, but takes keys one by one. A held note also ends when its key or the choice
+of `HOLD_WAY` no longer fits the settings, at the exact beat when a lane changes them (`Effect.hold_ends`). The bass note sounds as long as
+a key does with which it started, so no key that goes up can leave it behind.
+
 Human touch (210, `notefx/human.blood`) spreads chords and makes small differences. Notes that start on one frame are a chord, and so are
 keys within 30 ms of its first. When the next chord begins, notes that still wait start at once. What chance decides comes from
 the seed, the beat and the key, so it is the same each time; while the song stands still the notes are counted instead.
@@ -497,6 +505,11 @@ Follow the chords (213, `notefx/follow_chords.blood`) gets the key and the chord
 number `notefx.SONG_HARMONY`. Its points hold a `Harmony` each, which lasts until the next. They reach a hand with the other words of
 `app_note_effects`, and a plan through `through_effects`. A cell has no place in the song, so it gets the key only. A change of the chords or
 the key makes a new plan where a track has this effect, and has such a track that is frozen play live again (`key_mark`).
+
+Canon (214, `notefx/canon.blood`) starts up to three voices for each key, which lag behind it as the repeats of an echo do. Where each goes is
+settled when the key goes down, from the key of the song and, for `CANON_FIT`, the chord at the time the voice will play. It gets both as
+Follow the chords does (`catalog.hears_song`). A line begins with the first key and after two beats without any; the mirror and the half
+tempo count from there. `Engine.stop` ends the voices also while nothing plays, through `Effect.let_go`.
 
 ## Crossfades in `session`
 
@@ -1279,6 +1292,11 @@ app_support_clips(h, mut out: [f64]) -> u32      ids of the clips that "Support 
 app_support_hits(h, clip: u32, rows: [f64]) -> bool     rows of seconds in the clip, kind and peak, for the next of them
 app_support_fit(h, sample: u32, words: [f64]) -> bool   what support_fit said about the chosen sound for the hits of all clips; none if it is unusable
 app_support_failed(h)                            closes the panel, the clips could not be listened to
+app_table_sound(h, name: [u8], rate: f64, wave: u32, sound: [f32]) -> bool    opens "Own table…" with a mono recording; `wave` is the length of its waves if it is a table, else 0
+app_table_over(h, x: f64, y: f64) -> bool       whether a file dropped here becomes a table, of which app_table_sound then has the audio
+app_table_made(h, id: u32, mut out: [f32]) -> u32    audio of the table that was just made as this sample; forgotten once it is written
+app_table_picture(h, id: u32, waves: [f32]) -> bool    audio of a table of the song, for its picture
+app_table_name(h, id: u32, mut out: [u8]) -> u32    name of a recording of the song
 app_hits(h, clip: u32, rows: [f64]) -> bool      rows of seconds in the clip, least sensitivity and fade seconds; see “Cutting at hits”
 app_harmony_request(h, mut out: [u8]) -> u32      JSON bytes needed, 0 while the panel for backing voices is closed
 app_harmony(h, clip: u32, progress: f64, samples: [u32]) -> bool   progress of the voices; see “Backing voices”
@@ -1354,6 +1372,7 @@ app_carry(h, set: u32) -> bool                   whether automation goes along w
 app_explain(h, set: u32) -> bool                 whether controls are explained in the status bar; 1 and 0 set it, others only ask
 app_notes_height(h, set: f64) -> f64             the height given to the note editor, 0 for the window's; a negative `set` only asks
 app_instrument_height(h, set: f64) -> f64        the same for the panel of an instrument
+app_panel_keys(h, set: u32) -> bool              whether the keys below an instrument are switched on; 1 and 0 set it, others only ask
 app_sounds(h, mut out: [u8]) -> u32              JSON of the person's own sounds; bytes needed, writes only if `out` is large enough
 app_sounds_audio(h, mut out: [u32]) -> u32       recordings that the latest change brought, as pairs of the id there and in the song or file; numbers needed
 app_sounds_load(h, json: [u8]) -> bool           takes the stored sounds in place of those here; false changes nothing
@@ -1494,7 +1513,7 @@ choose the folder with its audio (arg 0) or take the files that have only the ri
 `14` measure the main track (arg 1 start or start again, 0 stop), `15` measure the file an export would write, `16` stop the running export, `225` hide and check the song’s video on opening Export (0, answered with `app_export_film`) or restore its window on closing (−1), `226` choose the picture for exports (0) or remove it (1), `24` save a copy to a project file, `25`
 choose a project file, `26` open the chosen project file, `40` the preferences were opened, `41` ask to see the output
 devices, `42` play through device arg (0 is the default), `43` ask the browser to keep
-storage, `44` find the companion app (0), start it (1) or open the page to download it from (2), `45` ask it to show a code, `46` pair with the code arg, `47` look for new plugins, `48` show the window of the plugin with device id arg, `88` use theme arg (the numbers of `app_appearance`), `89` make the interface arg percent large, `231` use language arg (the codes of `app_language`), `91` use motion arg (0 system, 1 less, 2 full), `280` lend the piece of the recording with id arg that `app_sample_wanted` names, `195` list the settings of the plugin with device id arg, `196` get the texts of one, with arg the device id plus 2^31 times its place in that list, `260` tell the fingers of a MIDI keyboard apart in the way arg says (see `app_finger_mode`), `90` open the tuner,
+storage, `44` find the companion app (0), start it (1) or open the page to download it from (2), `45` ask it to show a code, `46` pair with the code arg, `47` look for new plugins, `48` show the window of the plugin with device id arg, `88` use theme arg (the numbers of `app_appearance`), `89` make the interface arg percent large, `231` use language arg (the codes of `app_language`), `91` use motion arg (0 system, 1 less, 2 full), `280` lend the piece of the recording with id arg that `app_sample_wanted` names, `234` play the key below an instrument (see [Keys below an instrument](#keys-below-an-instrument)), `195` list the settings of the plugin with device id arg, `196` get the texts of one, with arg the device id plus 2^31 times its place in that list, `260` tell the fingers of a MIDI keyboard apart in the way arg says (see `app_finger_mode`), `90` open the tuner,
 `95` turn MIDI sync off, `96` turn MIDI sync on (asks the browser for MIDI devices), `97` apply the MIDI sync choices from `app_sync_config`,
 `138` choose MIDI files (0) or sheet music (1) (arg 0) or Guitar Pro files (1), `139` save the MIDI file of `app_midi_file` (arg 0 the song, 1 a track, 2 clips), `144` put tracks into a file (0) or choose one (1), `145` the plan now holds a friend's tracks (1) or only the song (0), `146` add tracks, `252` display the pages from `app_sheet_file`, `168` save the MusicXML file of `app_sheet_file` (arg 0 the song, 1 a track, 2 clips), `288` choose a lyrics file, `289` save the lyrics file of `app_lyrics_file` (arg 0 LRC, 1 SubRip, 2 text), `169` turn the computer keys into notes (1) or shortcuts (0), `253` have held keys repeat every arg beats (0 for not at all), `170` ask for MIDI keyboards, `171` the next take has notes beside audio (1) or only notes (2), `172` the next take goes round the loop, which ends at arg seconds, `246` and `247` the next take is only what lies between arg of the first and arg of the second, in seconds, `175` store the own sounds (0) or bring the recordings of the sound with id arg, or with -1 those of the copied devices, into the song, `176` save the marked own sounds to a file (0), choose a file of them (1), store those just added from it (2), play the one to listen to (3), stop it (4) or let go of the file (5). `200` look for Live sets in a folder (arg 0) or on the computer (1), or connect to a known companion (2), `201` stop that (1) or go on (0), `202` open the set at place arg of the list, `203` read the backups too. `181` make the audio that `app_render_request` names. `268` record the instrument that `app_copy_request` describes (1) or stop that (0). `10` is kept for the
 [design of stretched clips](design/devices-and-notes.md#6-new-exports-and-effects).
@@ -1583,6 +1602,9 @@ while its panel is open, as "First balance…" does, on a copy of the good clip'
 
 Support with a sound: `291` listens to the clips of the panel (1) or stops (0); `292` compares the sample in its argument with their hits.
 See “Supporting a recorded drum”.
+
+Own tables: `297` with 0 chooses a file, with a sample id stores the table that `app_table_made` gives, and with a negative id wants the audio of
+that sample for `app_table_picture`. `298` saves the sample in its argument as a WAV file with a `clm ` note. `web/own-table.js` does both.
 
 Clip tool effects use **67** with argument **0** to start a job or **1** to apply its prepared result.
 **100** trims the clip to the range of the prepared result.
@@ -1789,7 +1811,8 @@ What is deleted, and what never is:
   `songs/N.versions/K.bloodline`, `K` counted from 1 without a gap. That file has only the recordings that neither the song nor a
   version before it has. `shared` lists the others as `[sample, place, other]`: what `other` is in version `place`, or in the song
   for 0. The format is still 1: a Bloodline from before them passes over these entries.
-- `store.versionsOf` lists the versions of a song with the bytes that each adds, and `store.audio` reads their recordings, one
+- `store.versionsOf` lists the versions of a song with the bytes that each adds (one that cannot be read comes without `json`, and the
+  summary of the backup counts it), and `store.audio` reads their recordings, one
   version at a time. `store.addVersion` stores one in a transaction of its own and never deletes anything to make room. Its `since` is the time
   it came back, from which its age counts. If one is missing at the end, the song that was to be replaced stays.
 - `personal` names the settings that may go in and out. Never add `companionKey` or a device: they belong to one computer.
@@ -1839,6 +1862,8 @@ the right recordings again, including any whose sample ids were reused.
 - `Roll.changing` is a change of notes that shows but is not applied, from `app/note_tools.blood`: `NoteTool.run` turns one
   list into another with `notes/` or, block by block, with an effect of `notefx/`. `sync_notes` hands the shown list to
   `Session.try_notes`, which puts it in the engine's plan and leaves the project, its file and its undo history alone.
+- `.Second` (`app/second_voice.blood`) adds notes instead of changing them. `notes.second_voice` takes the cheapest way through the pitches
+  that the chords and the key allow; the same `seed` gives the same notes. `voice_to_track` applies them on a new track.
 - `app/note_check.blood` is "Check the notes…". `notes.find_flaws` finds, `notes.repair_flaws` repairs, and `Roll.go_to` shows a
   note. It looks only at notes inside the window of a clip. The session cuts overlaps on a key as it stores a list, so
   a double there is a very short note right before a whole one.
@@ -3007,6 +3032,17 @@ notes already on their way still sound for up to 90 ms.
 
 Host requests: 213 finds the outputs, which may ask the user, and 214 ends all notes. `app_midi_outputs` tells the app the names.
 
+## Keys below an instrument
+
+`app/panel_keys.blood` draws two octaves below every instrument. They take `panel_keys_h`: 56 pixels, or 0 while they are switched
+off or the window is too low for them and a panel of the usual height. That is part of `dock_h` like the macros, never of
+`editor_h`, so `section_room` does not depend on them. A new `Model` has them off; the page switches them on, unless the person switched them off.
+
+The key that the pointer holds comes from the press itself (`panel_key`), so it is gone once the press has ended, the pointer has left
+the keys or the panel is closed. Host request 234 tells each change: arg is the pitch times 128 plus the velocity, or −1 for none.
+`web/live-play.js` plays it as a note played by hand, from the source `panel`, so it is recorded and goes through effects on notes. It also
+ends the key when the window loses the focus or is hidden, and then waits for a new press.
+
 ## Parts of an instrument's panel
 
 `app/instrument_parts.blood` has what the panels of the instruments share; `draw_strings` there is the example, and `app/breath_views.blood` has two more. Pass each part `m.heard(x)`.
@@ -3267,6 +3303,31 @@ Bloodline tabs block that switch and the notice asks the user to close them and 
 The host checks song playback, file preview, recording and pending or failed saves both at the click
 and when the new controller takes over. If the app becomes busy during activation, the page stays put
 until another click. A take blocks the switch until its audio is stored.
+
+### What the page may do
+
+Bloodline opens files from strangers. Texts from them are set as text, never as HTML; `web/sheet-view.js`, which writes the notes as
+SVG, escapes them. If a script got into the page all the same, the content security policy in `web/index.html` stops it:
+
+| For | Allowed |
+|---|---|
+| scripts, WebAssembly, workers | the files of the app, and the script written in the page, whose hash `tools/build.mjs` puts in |
+| connections | the files of the app and the companion on this computer (`COMPANION_URL`) |
+| styles | the files of the app and those written in the page, which every panel has |
+| pictures, video | also `data:` and `blob:` addresses, as in the guide and for a video from disk |
+| frames | only the address that starts the companion |
+
+Something new that the page loads from elsewhere needs a word in that policy. `node tools/offline_visit.mjs` fails if anything was
+refused. `player/index.html` and the page that `web/listening-page.js` saves have stricter policies of their own.
+
+GitHub Pages sends no headers of ours, so the policy is an element of the page. It cannot cover:
+
+- **Workers.** They follow the headers of their own file, so one may connect anywhere. They run only code of the app and the
+  WebAssembly effects, which are checked against the collection and get no imports but mathematics.
+- **Other pages that show Bloodline in a frame.** `frame-ancestors` works only as a header.
+- **Leaving the page.** A script that did run could take data along in the address of another page.
+- **Other sites at the same address**, such as another project under the same `github.io` name. They share the storage and count as
+  files of the app.
 
 ## Listening without the editor
 

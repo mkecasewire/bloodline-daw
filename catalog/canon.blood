@@ -1,0 +1,35 @@
+/// Canon: the effect that has up to three more voices play what is played, later and as they do it. `notefx/canon.blood` plays it.
+namespace catalog
+
+/// Has other voices come after each note, as in a round.
+pub const NOTE_CANON: u32 = 214
+
+/// How many voices follow, and how many settings each has.
+pub const CANON_VOICES: u32 = 3
+/// Each voice begins with the settings below, one voice after the other.
+pub const CANON_PARTS: u32 = 4
+/// How many beats the voice comes after the line.
+pub const CANON_DELAY: u32 = 0
+/// How far it is from the line, in steps of the key of the song.
+pub const CANON_STEPS: u32 = 1
+/// How hard it plays, in percent of the line. 0 leaves the voice out.
+pub const CANON_LEVEL: u32 = 2
+/// What it makes of the line: 0 plays it as it is, 1 upside down around its first note, 2 half as fast.
+pub const CANON_WAY: u32 = 3
+/// 1 bends notes that clash with a chord of the song to the nearest of the chord.
+pub const CANON_FIT: u32 = 12
+
+/// Whether an effect on notes hears the key and the chords of the song.
+pub fn hears_song(kind: u32) -> bool { kind == NOTE_FOLLOW_CHORDS || kind == NOTE_CANON }
+
+priv fn canon_param(index: u32) -> Option<Param> {
+    if index == CANON_FIT { return .Some(choice("Fit the chords", 1.0, 1.0)) }
+    if index > CANON_FIT { return .None }
+    let voice = index / CANON_PARTS + 1
+    .Some(match index % CANON_PARTS {
+        CANON_DELAY => Param { name: "Delay $voice", unit: "beats", min: 1.0, max: 32.0, default: 2.0 * voice.to_f64(), whole: true }
+        CANON_STEPS => Param { name: "Steps $voice", unit: "steps", min: -14.0, max: 14.0, default: [2.0f64, 4.0, 7.0][(voice - 1).to_u64()], whole: true }
+        CANON_LEVEL => Param { name: "Level $voice", unit: "%", min: 0.0, max: 100.0, default: if voice == 1 { 80.0 } else { 0.0 } }
+        _ => choice("Line $voice", 2.0, 0.0)
+    })
+}

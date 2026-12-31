@@ -1,0 +1,141 @@
+/// Tests for "Own table…" of the wavetable, driven through its panel, with the test in the place of the host.
+namespace app
+
+// `count` waves of a table: a sine that turns into its second overtone.
+priv fn table_waves(count: u64) -> Vec<f32> {
+    [{
+        let u = (i / 2048).to_f64() / std.f64.max(1.0, (count - 1).to_f64())
+        let x = std.f64.TAU * (i % 2048).to_f64() / 2048.0
+        (0.8 * ((1.0 - u) * std.f64.sin(x) + u * std.f64.sin(2.0 * x))).to_f32()
+    } for i in 0..count * 2048]
+}
+
+priv fn device_now(r: Rig) -> session.Device {
+    for t in r.m.song.project().tracks { if t.instrument is .Some(d) && d.id == edited(r) { return d.clone() } }
+    session.Device { id: 0, kind: 0, on: false, params: [] }
+}
+
+priv fn slide_to(mut r: Rig, name: str, at: f64) {
+    let (x, y, w, h) = r.control(name)
+    r.click(0, x + w * at, y + h / 2.0)
+}
+
+test "a table goes to its oscillator as one undo step, and the host keeps its audio" {
+    let r = instrument_rig(catalog.WAVETABLE)
+    r.press_button("Own table…")
+    assert asked(mut r) == "297:0" && r.m.menu is .None
+    let waves = table_waves(8)
+    assert r.m.table_sound("Soft", 44_100.0, 2048, waves)
+    r.redraw()
+    assert r.m.menu is .OwnTable && table_words(r.m.table) == "8 waves, as they are in the file."
+    let before = r.m.song.project().to_owned()
+    r.press_button("Use")
+    let d = device_now(r)
+    assert d.samples[0] != 0 && d.samples[1] == 0 && d.params[catalog.WT_TABLE_A.to_u64()] == 20.0
+    assert r.m.song.sample(d.samples[0]) is .Some(s) && s.complete() && s.frames == 8 * 2048 && s.rate == 65_535.0 && s.name == "Soft"
+    assert asked(mut r) == "297:${d.samples[0]}" && r.m.menu is .None
+    let made = if r.m.table.made is .Some(x) { x.1.clone() } else { [] }
+    assert made == waves
+    // It is not in the list of recordings, and saving it as a file asks for the same one.
+    r.m.list_files()
+    assert !r.m.files.contains(d.samples[0])
+    r.press_button("Save as WAV")
+    assert asked(mut r) == "298:${d.samples[0]}"
+    r.key(CTRL, 122.0)
+    assert device_now(r).samples[0] == 0 && r.m.song.project().tracks == before.tracks
+}
+
+test "the first and the last place choose the part of the recording" {
+    let r = instrument_rig(catalog.WAVETABLE)
+    assert aim_table(mut r.m, edited(r), 1) && r.m.table_sound("Long", 44_100.0, 2048, table_waves(10))
+    r.redraw()
+    slide_to(mut r, "Last place", 0.3)
+    slide_to(mut r, "First place", 0.1)
+    assert table_words(r.m.table) == "2 waves, as they are in the file."
+    // They cannot pass each other.
+    slide_to(mut r, "First place", 0.9)
+    assert r.m.table.first < r.m.table.last && r.m.table.cut.is_some()
+    r.press_button("Use")
+    assert device_now(r).samples[1] != 0 && device_now(r).params[catalog.WT_TABLE_B.to_u64()] == 20.0
+}
+
+test "a file without sound opens nothing, and Escape leaves no trace" {
+    let r = instrument_rig(catalog.WAVETABLE)
+    assert aim_table(mut r.m, edited(r), 0)
+    assert !r.m.table_sound("Nothing", 44_100.0, 0, Vec.filled(30_000, 0.0f32)) && r.m.menu is .None && !r.m.notice.is_empty()
+    let count = r.m.song.samples().len()
+    assert r.m.table_sound("Soft", 44_100.0, 2048, table_waves(2))
+    r.redraw()
+    r.key(0, 27.0)
+    assert r.m.menu is .None && r.m.table.sound.is_empty() && r.m.song.samples().len() == count
+    // Nothing is taken for a device that is gone.
+    r.m.table.device = 9999
+    assert !r.m.table_sound("Soft", 44_100.0, 2048, table_waves(2))
+}
+
+test "a song that is opened again has its table, and its picture comes from the host" {
+    let r = instrument_rig(catalog.WAVETABLE)
+    assert aim_table(mut r.m, edited(r), 0) && r.m.table_sound("Soft", 44_100.0, 2048, table_waves(3))
+    r.redraw()
+    r.press_button("Use")
+    let saved = device_now(r)
+    let shape = table_points_of(r.m, saved, 0)
+    let s = session.Session.new()
+    let json = r.m.saved()
+    let opened = try { s.load(std.bytes.of_str(json))?; true } catch { session.LoadError { .. } => false }
+    assert opened && s.device(saved.id) is .Some(d) && d.samples == saved.samples && d.params == saved.params
+    // Another song is shown and this one comes back.
+    reset_own_tables(mut r.m)
+    let _ = asked(mut r)
+    r.press_button("Env 1")
+    assert asked(mut r).contains("297:-${saved.samples[0]}") && table_points_of(r.m, saved, 0).is_empty()
+    assert r.m.table_picture(saved.samples[0], table_waves(3)) && !r.m.table_picture(saved.samples[0], table_waves(3))
+    assert table_points_of(r.m, saved, 0) == shape && shape.len() == 3 * 64
+}
+
+test "a file dropped over the wavetable goes to the oscillator under the pointer" {
+    let r = instrument_rig(catalog.WAVETABLE)
+    let y = r.m.dock_top() + 100.0
+    let to_b = r.m.wave_left(catalog.WT_TABLE_B) + 40.0
+    assert r.m.table_over(to_b, y) && r.m.table.side == 1
+    assert r.m.table_over(r.m.wave_left(catalog.WT_TABLE_A) + 40.0, y) && r.m.table.side == 0
+    assert !r.m.table_over(to_b, 200.0)
+    let other = instrument_rig(catalog.FM)
+    assert !other.m.table_over(400.0, other.m.dock_top() + 100.0)
+}
+
+test "a table of one's own goes along in My sounds and with a sent track" {
+    let r = instrument_rig(catalog.WAVETABLE)
+    assert aim_table(mut r.m, edited(r), 1) && r.m.table_sound("Soft", 44_100.0, 2048, table_waves(3))
+    r.redraw()
+    r.press_button("Use")
+    let old = device_now(r).samples[1]
+    save_as(mut r, "My voice", false)
+    let audio = r.m.own.book.samples[0].clone()
+    assert audio.rate == 65_535.0 && audio.frames == 3 * 2048 && r.m.own.fresh == [(audio.id, old)]
+    let s = r.m.own.book.sounds[0].clone()
+    let other = synth_rig()
+    assert other.m.load_sounds(std.bytes.of_str(std.json.encode(r.m.own.book)))
+    let cmds: ui.Cmds<Msg> = ui.Cmds.new()
+    other.m.on_my_sound(.Use { id: s.id, here: false }, mut cmds)
+    let mine = own_table_arrives(mut other.m)
+    let .Some(goal) = other.m.own.goal else { assert false; return }
+    assert other.m.place_sound(s, goal, [(audio.id, mine)])
+    let placed = synth(other)
+    assert placed.kind == catalog.WAVETABLE && placed.samples == [0, mine] && placed.params[catalog.WT_TABLE_B.to_u64()] == 20.0
+    // The same track sent to another song.
+    let track = [t.id for t in r.m.song.project().tracks if t.instrument is .Some(d) && d.id == edited(r)][0]
+    let file = r.m.song.export_tracks([track]) ?? ""
+    let third = synth_rig()
+    let there = own_table_arrives(mut third.m)
+    let ids = try { third.m.song.add_tracks(std.bytes.of_str(file), [(old, there)])? } catch { session.LoadError { .. } => [] }
+    assert ids.len() == 1 && third.m.song.track(ids[0]) is .Some(t) && t.instrument is .Some(d) && d.samples == [0, there]
+}
+
+// The audio of that table as the host brings it into another song.
+priv fn own_table_arrives(mut m: Model) -> u32 {
+    let waves = table_waves(3)
+    let id = m.song.begin_sample("Soft", 65_535.0, 1, waves.len()) ?? 0
+    let _ = m.song.feed_sample(id, waves, waves)
+    id
+}
