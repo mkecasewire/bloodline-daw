@@ -1,0 +1,533 @@
+/// The song made from a REAPER project, by way of the set that an import from Ableton Live makes its song from, and in words what
+/// became of the project.
+namespace app
+
+// Fades shorter than this are straight. Nobody hears their shape.
+priv const SHAPED_FADE_S: f64 = 0.03
+// Straight pieces that a curved fade gets.
+priv const FADE_PIECES: u64 = 12
+// Rounds of an audio item that loops, and notes and controllers of all items together, as many as an import takes.
+priv const MAX_ROUNDS: u64 = 1000
+priv const MAX_EVENTS: u64 = 2000000
+priv const DRUM_PART: u8 = 9
+priv const CONTAINED_S: f64 = 0.0005
+
+// Two items that lay over each other and now meet at a beat, on the track with this id, in a crossfade of so many seconds.
+@derive(Copy)
+priv struct Meeting { track: u32, beat: f64, seconds: f64 }
+
+// Where a track of the project went: the place of its strip, and of the one with its own sound, which differs for a folder.
+@derive(Copy)
+priv struct Landing { strip: u64, own: u64, back: bool }
+
+struct Conversion {
+    set: ableton.Set
+    ready: Vec<LiveDevices> = []
+    spots: Vec<Landing> = []
+    tempo: session.Tempo
+    meetings: Vec<Meeting> = []
+    // The seconds of each file, 0 where they are not known.
+    lengths: Vec<f64>
+    backwards: Vec<bool>
+    // Whether items came with these, and how many did not fit our limits.
+    stretched: bool = false
+    unpitched: bool = false
+    far_pitch: u64 = 0
+    far_rate: u64 = 0
+    rounds: u64 = 0
+    mono: u64 = 0
+    muted: u64 = 0
+    controls: u64 = 0
+    events: u64 = 0
+    full: u64 = 0
+    no_pad: u64 = 0
+    plugins: u32 = 0
+    changed: Vec<str> = []
+    left_out: Vec<str> = []
+}
+
+/// The song for `Session.arrange`. `ids` and `lengths` have the sample of each file of the project and its seconds, 0 for one that is
+/// not there or not known.
+pub fn reaper_song(name: str, project: reaper.Set, ids: [u32], lengths: [f64], vst: Vst) -> (session.Arrangement, LiveReport) {
+    let tempos: Vec<ableton.Point> = [ableton.Point { time: p.time, value: p.value } for p in project.tempos]
+    // Stretched audio needs an even tempo, so the slides under it become steps before anything is measured.
+    let first = tempo_of(project, tempo_course(tempos))
+    let stays: Vec<(f64, f64)> = []
+    for t in project.tracks { for c in t.clips { if is_stretched(c) { stays.push((c.start, first.after(c.start, c.dur))) } } }
+    let made = if tempos.is_empty() { ImportedTempo { points: [] } } else { import_tempo(tempos, stays) }
+    let c = Conversion { tempo: tempo_of(project, made.points), lengths: lengths.to_vec(), backwards: [f.backwards for f in project.files], set: ableton.Set {
+        bpm: project.bpm, numerator: project.numerator, denominator: project.denominator, signatures: project.meters.clone(), loop_on: project.loop_on
+        loop_start: project.loop_start, loop_end: project.loop_end, master_gain: project.master_gain
+    } }
+    if made.stepped {
+        c.changed.push("The tempo slides in small steps where stretched clips play, with every beat within ${std.f64.ceil(made.off * 1000.0).to_u64()} ms of its place.")
+    }
+    for i in 0..made.points.len() {
+        let p = made.points[i]
+        if i > 0 && !p.ramp { c.set.tempos.push(ableton.Point { time: p.beat, value: made.points[i - 1].bpm }) }
+        c.set.tempos.push(ableton.Point { time: p.beat, value: p.bpm })
+    }
+    c.markers(project)
+    c.strips(project)
+    for i in 0..project.tracks.len() { c.track(project, i, vst) }
+    c.tell(project)
+    let conversion = move c
+    let set = move conversion.set
+    let (song, report) = song_of(name, set, ids, vst, [], .Some(move conversion.ready))
+    let places = [t.id for t in song.tracks]
+    // A set of Live has one switch for all sends to a return, and no crossfades between warped clips.
+    for i in 0..project.tracks.len() {
+        let .Some(row) = places.find_index({ id => id == conversion.spots[i].strip.to_u32() + 1 }) else { continue }
+        for x in project.tracks[i].sends {
+            let to = conversion.spots[x.to].strip.to_u32() + 1
+            for y in mut song.tracks[row].sends { if y.to == to { y.before = x.before || !project.tracks[i].to_main } }
+        }
+    }
+    meet(mut song.clips, conversion.meetings, conversion.tempo)
+    let lost = conversion.left_out.clone()
+    for text in project.left_out { lost.push(text.clone()) }
+    lost.append_move(std.mem.replace(mut report.left_out, []))
+    report.left_out = lost
+    let changed = conversion.changed.clone()
+    changed.append_move(std.mem.replace(mut report.changed, []))
+    report.changed = changed
+    (move song, move report)
+}
+
+priv fn tempo_of(project: reaper.Set, points: Vec<session.TempoPoint>) -> session.Tempo {
+    session.Tempo.new(points.clone()) ?? session.Tempo.steady(std.f64.clamp(project.bpm, session.MIN_BPM, session.MAX_BPM))
+}
+
+// Whether an item plays at another speed or pitch than its recording.
+priv fn is_stretched(c: reaper.Clip) -> bool { (c.rate - 1.0).abs() > 0.000001 || c.semitones != 0.0 }
+
+priv fn point_of(p: reaper.Point) -> ableton.Point { ableton.Point { time: p.time, value: p.value, bend: p.bend } }
+
+// Regions become parts of the song that begin where they do.
+fn Conversion.markers(mut c: Conversion, project: reaper.Set) {
+    let open: Vec<u32> = []
+    let regions: u64 = 0
+    for m in project.markers {
+        if m.of_region() {
+            // The second row of a region is its end.
+            if open.find_index({ id => id == m.id }) is .Some(k) { let _ = open.swap_remove(k) ?? 0; continue }
+            open.push(m.id)
+            regions += 1
+        }
+        let what = if m.of_region() { "Region" } else { "Marker" }
+        c.set.locators.push((m.start, if m.name.trim().is_empty() { "$what ${m.id}" } else { m.name.clone() }))
+    }
+    if regions > 0 { c.changed.push("${ableton.count(regions, "region")}: now parts of the song, each until the next one begins.") }
+    if c.set.locators.len() > session.MAX_MARKERS { c.left_out.push("Markers and regions after the first ${session.MAX_MARKERS}.") }
+}
+
+// Whether nothing happens to the sound in the folders around a track, so that it can stand outside of them.
+priv fn in_plain_folders(project: reaper.Set, i: u64) -> bool {
+    let t: view reaper.Track = project.tracks[i]
+    let .Some(p) = t.parent else { return true }
+    let f: view reaper.Track = project.tracks[p]
+    f.gain == 1.0 && f.pan == 0.0 && !f.mute && !f.solo && f.to_main && f.effects.is_empty() && f.moves.volume.is_empty() && f.moves.pan.is_empty()
+        && f.moves.mute.is_empty() && in_plain_folders(project, p)
+}
+
+// Gives each track of the project its place, and makes the mixer.
+fn Conversion.strips(mut c: Conversion, project: reaper.Set) {
+    let all: view Vec<reaper.Track> = project.tracks
+    let fed = [false for _ in all]
+    for t in all { for x in t.sends { fed[x.to] = true } }
+    let place: u64 = 0
+    for i in 0..all.len() {
+        let t: view reaper.Track = all[i]
+        let empty = t.clips.is_empty() && t.parts.is_empty()
+        let back = fed[i] && empty && !t.folder && t.to_main && in_plain_folders(project, i)
+        c.spots.push(Landing { strip: 0, own: 0, back })
+        if back { continue }
+        c.spots[i] = Landing { strip: place, own: place, back }
+        place += 1
+        if t.folder && !empty {
+            c.spots[i].own = place
+            place += 1
+        }
+    }
+    // The returns come after all others.
+    let returns: Vec<u64> = []
+    for i in 0..all.len() {
+        if !c.spots[i].back { continue }
+        c.spots[i] = Landing { strip: place, own: place, back: true }
+        returns.push(i)
+        place += 1
+    }
+    let (unpanned, lost, both, silent): (u64, Vec<str>, u64, Vec<str>) = (0, [], 0, [])
+    for _ in 0..place + 1 { c.ready.push(LiveDevices {}) }
+    let folders: Vec<(u64, u64)> = []
+    for i in 0..all.len() {
+        let t: view reaper.Track = all[i]
+        let name = if t.name.trim().is_empty() { if t.folder { "Group" } else { "Track ${i + 1}" } } else { t.name.clone() }
+        let s = ableton.Strip {
+            place: c.spots[i].strip, name: name.clone(), colour: native_colour(t.colour, i), gain: t.gain, pan: t.pan, mute: t.mute, solo: t.solo, delay: t.delay
+            group: if c.spots[i].back { .None } else if t.parent is .Some(p) { folder_group(folders, p) } else { .None }
+            volume: [point_of(p) for p in t.moves.volume], position: [point_of(p) for p in t.moves.pan]
+            switches: if t.mute { [] } else { [ableton.Point { time: p.time, value: 1.0 - p.value } for p in t.moves.mute] }
+            sends: [0.0 for _ in returns], send_moves: [[] for _ in returns]
+        }
+        // Volume lanes lose their bends where something else works on the same level.
+        if !s.switches.is_empty() { s.volume = unbent(s.volume) }
+        for x in t.sends {
+            if x.pan != 0.0 || !x.moves.pan.is_empty() { unpanned += 1 }
+            let .Some(k) = returns.find_index({ r => r == x.to }) else { lost.push(short_name(name)); continue }
+            if s.sends[k] != 0.0 || !s.send_moves[k].is_empty() { both += 1; continue }
+            s.sends[k] = x.gain
+            s.send_moves[k] = [point_of(p) for p in x.moves.volume]
+            // A send that is muted for a while moves to nothing.
+            if !x.moves.mute.is_empty() {
+                let base: Vec<ableton.Point> = if s.send_moves[k].is_empty() { [ableton.Point { time: 0.0, value: x.gain }] } else { unbent(s.send_moves[k]) }
+                s.send_moves[k] = joined(base, as_steps([ableton.Point { time: p.time, value: 1.0 - p.value } for p in x.moves.mute]), false) ?? base
+            }
+        }
+        if !t.to_main {
+            // Heard through its sends alone: they leave before the fader, which is closed, and do its work themselves.
+            let heard = false
+            for k in 0..returns.len() {
+                if s.sends[k] == 0.0 && s.send_moves[k].is_empty() { continue }
+                heard = true
+                if t.sends.view_of().any({ x => x.to == returns[k] && x.before }) { continue }
+                if s.send_moves[k].is_empty() && !s.volume.is_empty() { s.send_moves[k] = [ableton.Point { value: p.value * s.sends[k], ..p } for p in s.volume] }
+                else { for p in mut s.send_moves[k] { p.value *= t.gain } }
+                s.sends[k] *= t.gain
+            }
+            if heard {
+                s.gain = 0.0
+                s.volume = []
+                if t.pan != 0.0 || !t.moves.pan.is_empty() { unpanned += 1 }
+            } else {
+                s.mute = true
+                s.switches = []
+                silent.push(short_name(name))
+            }
+        }
+        if t.folder {
+            folders.push((i, c.set.groups.len()))
+            let own = c.spots[i].own
+            if own != c.spots[i].strip {
+                c.set.tracks.push(new_track(ableton.Strip { place: own, name: "$name audio", colour: s.colour, group: .Some(c.set.groups.len()), sends: s.sends.clone() }))
+                for x in mut c.set.tracks[c.set.tracks.len() - 1].strip.sends { x = 0.0 }
+            }
+            c.set.groups.push(move s)
+        } else if !c.spots[i].back { c.set.tracks.push(new_track(move s)) }
+        else { c.set.returns.push(move s); c.set.sends_before.push(false) }
+    }
+    c.set.main = ableton.Strip {
+        place, name: "Main", pan: project.master_pan, volume: [point_of(p) for p in project.master.moves.volume], position: [point_of(p) for p in project.master.moves.pan]
+    }
+    if project.master_mute { c.left_out.push("The mute of the master.") }
+    if !project.master.moves.mute.is_empty() { c.left_out.push("Mute automation of the master.") }
+    if unpanned > 0 { c.left_out.push("The pan of ${ableton.count(unpanned, "send")}.") }
+    if both > 0 { c.left_out.push("${ableton.count(both, "second send")} from a track to one place.") }
+    if !lost.is_empty() { c.left_out.push("${ableton.count(lost.len(), "send")} to tracks that hold items, are folders or lie in folders that change the sound, from ${some_names(lost)}. Only returns can receive here.") }
+    if !silent.is_empty() { c.changed.push("${some_names(silent)}: muted, because the project does not send ${if silent.len() == 1 { "it" } else { "them" }} to the master.") }
+    if project.tracks.view_of().any({ t => t.folder && !(t.clips.is_empty() && t.parts.is_empty()) }) { c.changed.push("Items on a folder: now on a track of their own inside it.") }
+}
+
+priv fn new_track(move s: ableton.Strip) -> ableton.Track {
+    ableton.Track { name: s.name.clone(), colour: s.colour, gain: s.gain, pan: s.pan, mute: s.mute, solo: s.solo, clips: [], strip: s }
+}
+
+priv fn folder_group(folders: Vec<(u64, u64)>, i: u64) -> Option<u64> {
+    for (row, group) in folders { if row == i { return .Some(group) } }
+    .None
+}
+
+// A colour that nobody chose has no mark in front of its bytes.
+priv fn native_colour(raw: u32, row: u64) -> u32 { reaper_colour(if raw < 0x1000000 { 0 } else { raw }, row) }
+
+// The curve in straight pieces.
+priv fn unbent(xs: Vec<ableton.Point>) -> Vec<ableton.Point> {
+    let made: Vec<ableton.Point> = []
+    for i in 0..xs.len() {
+        let a = xs[i]
+        made.push(ableton.Point { time: a.time, value: a.value })
+        if a.bend == 0.0 || i + 1 == xs.len() { continue }
+        let b = xs[i + 1]
+        for k in 1..8 {
+            let x = k.to_f64() / 8.0
+            made.push(ableton.Point { time: a.time + (b.time - a.time) * x, value: a.value + (b.value - a.value) * session.bend_course(a.bend, x) })
+        }
+    }
+    made
+}
+
+// What lies on a track, and its devices.
+fn Conversion.track(mut c: Conversion, project: reaper.Set, i: u64, vst: Vst) {
+    let t: view reaper.Track = project.tracks[i]
+    let spot = c.spots[i]
+    let split = t.folder && spot.own != spot.strip
+    let made = c.devices(t.effects)
+    let player: Vec<LivePlugin> = []
+    if split {
+        // Notes on a folder need their instrument beside them.
+        let kept: Vec<LivePlugin> = []
+        for x in std.mem.replace(mut made.plugins, []) { if x.plugin is .Some(p) && p.instrument && !t.parts.is_empty() { player.push(x.clone()) } else { kept.push(x.clone()) } }
+        made.plugins = kept
+    }
+    let own = if split { LiveDevices { plugins: player } } else { std.mem.replace(mut made, LiveDevices {}) }
+    if track_at(c.set.tracks, spot.own) is .Some(row) {
+        let clips = c.audio(t.clips, spot.own.to_u32() + 1)
+        let parts: Vec<ableton.NoteClip> = []
+        for p in t.parts { if c.part(project.scores[p.score], p) is .Some(x) { parts.push(move x) } }
+        if !parts.is_empty() { c.instrument(mut own, t, project.scores, vst) }
+        // Bends of a lane end where the pan of items works on it too.
+        if !clips.1.is_empty() { c.set.tracks[row].strip.position = unbent(c.set.tracks[row].strip.position) }
+        let (items, moves) = move clips
+        c.set.tracks[row].clips = items
+        c.set.tracks[row].clip_moves = moves
+        c.set.tracks[row].note_clips = parts
+    }
+    c.ready[spot.own] = own
+    if split { c.ready[spot.strip] = made }
+}
+
+priv fn track_at(tracks: Vec<ableton.Track>, place: u64) -> Option<u64> { tracks.find_index({ t => t.strip.place == place }) }
+
+// Two items that overlap at their ends meet in the middle, as our crossfades have it.
+fn Conversion.joined_items(mut c: Conversion, items: Vec<reaper.Clip>, track: u32) -> Vec<reaper.Clip> {
+    let all = items.clone()
+    all.sort_by { a, b => if a.start < b.start { .Less } else if a.start > b.start { .Greater } else { .Equal } }
+    for i in 1..all.len() {
+        let (a, b) = (all[i - 1].clone(), all[i].clone())
+        let end = c.tempo.after(a.start, a.dur)
+        let over = c.tempo.between(b.start, end)
+        // One inside another, or one that begins with it, is no crossfade.
+        if !(over > session.MIN_CROSSFADE_S && over < a.dur - CONTAINED_S && over < b.dur - CONTAINED_S) || a.mute || b.mute { continue }
+        let half = over / 2.0
+        let beat = c.tempo.after(b.start, half)
+        all[i - 1].dur -= half
+        all[i - 1].fade_out = 0.0
+        all[i].start = beat
+        all[i].dur -= half
+        all[i].offset += half * b.rate
+        all[i].fade_in = 0.0
+        c.meetings.push(Meeting { track, beat, seconds: over })
+    }
+    all
+}
+
+// The items of a track as clips, and what their pan and curved fades do.
+fn Conversion.audio(mut c: Conversion, items: Vec<reaper.Clip>, track: u32) -> (Vec<ableton.Clip>, Vec<ableton.ClipMoves>) {
+    let clips: Vec<ableton.Clip> = []
+    let moves: Vec<ableton.ClipMoves> = []
+    for x in c.joined_items(items, track) {
+        let from = clips.len()
+        let (fade_in, fade_out) = c.pieces(x, mut clips)
+        if clips.len() == from { continue }
+        if x.mute { c.muted += 1 }
+        if x.channels != 0 { c.mono += 1 }
+        let envelopes: Vec<ableton.Envelope> = []
+        if x.pan != 0.0 { envelopes.push(ableton.Envelope { target: "pan", relative: true, points: [ableton.Point { time: 0.0, value: x.pan }] }) }
+        let end = c.tempo.after(x.start, x.dur)
+        let length = end - x.start
+        let line = fade_line(x, if fade_in { x.fade_in } else { 0.0 }, if fade_out { x.fade_out } else { 0.0 })
+        if !line.is_empty() {
+            // From seconds to beats, and from levels to how Live stores them.
+            let points = [ableton.Point { time: c.tempo.after(x.start, at) - x.start, value: 2.0 * level - 1.0 } for (at, level) in line]
+            envelopes.push(ableton.Envelope { target: "clip volume", relative: true, points })
+        }
+        if !envelopes.is_empty() && length > 0.0 {
+            moves.push(ableton.ClipMoves { name: x.name.clone(), envelopes, place: ableton.Place { start: x.start, length, offset: 0.0, loop_on: false, loop_start: 0.0, loop_end: 0.0 } })
+        }
+    }
+    (clips, moves)
+}
+
+// Adds an item, as often as it goes round, in pieces where the tempo changes under a stretched one. Says whether its fades are
+// curved, so that they have to be drawn.
+fn Conversion.pieces(mut c: Conversion, x: reaper.Clip, mut clips: Vec<ableton.Clip>) -> (bool, bool) {
+    let stretched = is_stretched(x)
+    let pitch = x.semitones + if x.preserve_pitch { 0.0 } else { 12.0 * std.f64.ln(x.rate) / std.f64.ln(2.0) }
+    if stretched && (x.rate < session.MIN_SPEED || x.rate > session.MAX_SPEED) { c.far_rate += 1; return (false, false) }
+    if pitch.abs() > session.MAX_PITCH { c.far_pitch += 1 }
+    if stretched {
+        c.stretched = true
+        if !x.preserve_pitch && x.rate != 1.0 { c.unpitched = true }
+    }
+    let whole = if x.file < c.lengths.len() { c.lengths[x.file] } else { 0.0 }
+    let (low, high) = (0.0f64, whole)
+    if x.section is .Some(s) && whole > 0.0 {
+        // The reversed file holds the section from its other end.
+        let end = std.f64.min(s.start + s.length, whole)
+        if s.start < end { if c.backwards[x.file] { low = whole - end; high = whole - s.start } else { low = s.start; high = end } }
+    } else if x.section is .Some(s) { low = s.start }
+    let round = high - low
+    let loops = x.loops && round > 0.01
+    let at = x.offset
+    if loops { at -= std.f64.floor(at / round) * round }
+    let (curved_in, curved_out) = (is_curved(x.shape_in, x.fade_in), is_curved(x.shape_out, x.fade_out))
+    let from = clips.len()
+    // Seconds of the item that are done.
+    let done: f64 = 0.0
+    let rounds: u64 = 0
+    while x.dur - done > 0.0000001 {
+        let left = (x.dur - done) * x.rate
+        let part = if whole > 0.0 { std.f64.min(left, round - at) } else { left }
+        if !(part > 0.0) { break }
+        rounds += 1
+        if rounds > MAX_ROUNDS || clips.len() >= session.MAX_CLIPS { c.rounds += 1; break }
+        c.stretch_piece(x, c.tempo.after(x.start, done), low + at, part, if stretched { std.f64.clamp(pitch, -session.MAX_PITCH, session.MAX_PITCH) } else { 0.0 }, stretched, mut clips)
+        done += part / x.rate
+        if !loops { break }
+        at = 0.0
+    }
+    let n = clips.len()
+    if n > from {
+        // Fades count in seconds of the recording.
+        if !curved_in { clips[from].fade_in = x.fade_in * x.rate }
+        if !curved_out && x.dur - done < 0.0001 { clips[n - 1].fade_out = x.fade_out * x.rate }
+    }
+    (curved_in, curved_out)
+}
+
+fn Conversion.stretch_piece(c: Conversion, x: reaper.Clip, start: f64, offset: f64, dur: f64, pitch: f64, stretched: bool, mut clips: Vec<ableton.Clip>) {
+    let clip = ableton.Clip {
+        source: x.file, name: x.name.clone(), start, offset, dur, gain: if x.mute { 0.0 } else { x.gain }, fade_in: 0.0, fade_out: 0.0, pitch
+        colour: if x.colour >= 0x1000000 { .Some(reaper_colour(x.colour, 0)) } else { .None }
+    }
+    if !stretched { clips.push(move clip); return }
+    let end = c.tempo.after(start, dur / x.rate)
+    let cuts: Vec<f64> = [start]
+    for p in c.tempo.points() { if p.beat > start + NEAR && p.beat < end - NEAR { cuts.push(p.beat) } }
+    cuts.push(end)
+    let used: f64 = 0.0
+    for i in 0..cuts.len() - 1 {
+        let part = if i + 2 == cuts.len() { dur - used } else { c.tempo.between(cuts[i], cuts[i + 1]) * x.rate }
+        if part > 0.0 { clips.push(ableton.Clip { start: cuts[i], offset: offset + used, dur: part, tempo: c.tempo.change(cuts[i]).bpm / x.rate, ..clip.clone() }) }
+        used += part
+    }
+}
+
+// Whether a fade is long enough and curved, so that a straight one would be another.
+priv fn is_curved(f: reaper.FadeShape, seconds: f64) -> bool { seconds >= SHAPED_FADE_S && !(f.shape == 0 && f.curve == 0.0) && !(f.shape >= 2 && f.shape <= 4 && f.curve == 0.0) }
+
+// The level of a fade in after a part of its time, from 0 to 1. See the README of `reaper` for where the shapes come from.
+priv fn fade_course(f: reaper.FadeShape, x: f64, out: bool) -> f64 {
+    let c = if out { 0.0 - f.curve } else { f.curve }
+    let y = 1.0 - x
+    let (quick, slow) = (1.0 - y * y * y * y, x * x * x * x)
+    let level = match f.shape {
+        1 => if c < 0.0 { (1.0 + c) * x * (2.0 - x) - c * std.f64.sqrt(1.0 - y * y * y * y * y * y * y * y) } else { (1.0 - c) * x * (2.0 - x) + c * slow }
+        2 => if c < 0.0 { (1.0 + c) * x - c * (1.0 - y * y) } else { (1.0 - c) * x + c * x * x }
+        5 => {
+            let z = eased(x, 0.25 * (c + 2.0))
+            (3.0 - 2.0 * z) * z * z
+        }
+        6 => {
+            let z = eased(x, (5.0 * c + 8.0) / 16.0)
+            let w = 1.0 - z
+            if z <= 0.5 { 8.0 * z * z * z * z } else { 1.0 - 8.0 * w * w * w * w }
+        }
+        _ => if c < 0.0 { (1.0 + c) * x - c * quick } else { (1.0 - c) * x + c * slow }
+    }
+    std.f64.clamp(level, 0.0, 1.0)
+}
+
+// Moves the middle of a fade to one side.
+priv fn eased(x: f64, t: f64) -> f64 {
+    let g = if (t - 0.5).abs() < 0.000001 { x } else { (std.f64.sqrt(std.f64.max(0.0, x * (1.0 - 2.0 * t) + t * t)) - t) / (1.0 - 2.0 * t) }
+    (2.0 * t - 1.0) * g * g + (2.0 - 2.0 * t) * g
+}
+
+// The levels over the seconds of an item whose fades are curved. Empty if none is.
+priv fn fade_line(x: reaper.Clip, fade_in: f64, fade_out: f64) -> Vec<(f64, f64)> {
+    let line: Vec<(f64, f64)> = []
+    let (into, away) = (std.f64.min(fade_in, x.dur), std.f64.min(fade_out, std.f64.max(0.0, x.dur - fade_in)))
+    if into > 0.0 {
+        for k in 0..=FADE_PIECES {
+            let part = k.to_f64() / FADE_PIECES.to_f64()
+            line.push((into * part, fade_course(x.shape_in, part, false)))
+        }
+    }
+    if away > 0.0 {
+        for k in 0..=FADE_PIECES {
+            let part = k.to_f64() / FADE_PIECES.to_f64()
+            line.push((x.dur - away * (1.0 - part), fade_course(x.shape_out, 1.0 - part, true)))
+        }
+    }
+    line
+}
+
+// A MIDI item as a clip of notes. `.None` if it is too short or there is no more room.
+fn Conversion.part(mut c: Conversion, s: reaper.Score, p: reaper.Part) -> Option<ableton.NoteClip> {
+    if !(p.length > 0.0 && p.rate > 0.0) { return .None }
+    let own = p.length * p.rate
+    let loops = p.loops && s.length > 0.01
+    let offset = p.offset
+    if loops { offset -= std.f64.floor(offset / s.length) * s.length }
+    // Silence before the notes begin.
+    let early = if !loops && offset < 0.0 { 0.0 - offset / p.rate } else { 0.0 }
+    if early >= p.length { return .None }
+    offset = std.f64.max(offset, 0.0)
+    let around = loops && offset + own > s.length + NEAR
+    let (first, last) = if around { (0.0f64, s.length) } else { (offset, offset + own) }
+    let list: Vec<ableton.NoteEvent> = []
+    for n in s.notes {
+        if n.start < first - NEAR || n.start >= last - NEAR { continue }
+        c.events += 1
+        if c.events > MAX_EVENTS { break }
+        // A note never sounds beyond its item.
+        list.push(ableton.NoteEvent {
+            start: n.start / p.rate, length: std.f64.min(n.length, last - n.start) / p.rate, key: n.key.to_f64(), velocity: n.velocity.to_f64(), release: 64.0, chance: 1.0, off: n.off
+        })
+    }
+    if c.events > MAX_EVENTS { c.full += 1; return .None }
+    let envelopes: Vec<ableton.Envelope> = []
+    let others = false
+    for x in s.controls {
+        // The numbers that the import from Live has for these: two more than those of MIDI, after the wheel and the pressure.
+        let target = if x.number == reaper.BEND { BEND_WHEEL } else if x.number == reaper.PRESSURE { KEY_PRESSURE } else if x.number == 1 { MODULATION_WHEEL } else if x.number == 64 { SUSTAIN_PEDAL } else {
+            if x.number != reaper.PROGRAM { others = true }
+            continue
+        }
+        if x.at >= last { continue }
+        c.events += 1
+        if c.events > MAX_EVENTS { break }
+        let k = envelopes.find_index({ e => e.target == target }) ?? envelopes.len()
+        if k == envelopes.len() { envelopes.push(ableton.Envelope { target: target.clone(), relative: true, points: [ableton.Point { time: 0.0, value: 0.0 }] }) }
+        let n = envelopes[k].points.len()
+        // It holds until it changes.
+        envelopes[k].points.push(ableton.Point { time: x.at / p.rate, value: envelopes[k].points[n - 1].value })
+        envelopes[k].points.push(ableton.Point { time: x.at / p.rate, value: x.value })
+    }
+    if others { c.controls += 1 }
+    .Some(ableton.NoteClip {
+        name: p.name.clone(), colour: if p.colour >= 0x1000000 { .Some(reaper_colour(p.colour, 0)) } else { .None }, off: p.mute, notes: list, envelopes
+        place: ableton.Place { start: p.start + early, length: p.length - early, offset: offset / p.rate, loop_on: around, loop_start: 0.0, loop_end: s.length / p.rate }
+    })
+}
+
+// Says what the project loses or changes that is not in the words of `Builder.tell`.
+fn Conversion.tell(mut c: Conversion, project: reaper.Set) {
+    if c.stretched { c.changed.push("The playback rate and pitch of items: stretched by Bloodline, so they may sound a little different.") }
+    if c.unpitched { c.changed.push("Items whose pitch follows their playback rate: the change of pitch is written into them.") }
+    if c.far_rate > 0 { c.left_out.push("${ableton.count(c.far_rate, "item")} with a playback rate below ${session.MIN_SPEED} or above ${session.MAX_SPEED}.") }
+    if c.far_pitch > 0 { c.left_out.push("Pitch of more than ${session.MAX_PITCH.to_u64()} semitones, of ${ableton.count(c.far_pitch, "item")}.") }
+    if c.rounds > 0 { c.left_out.push("The rounds after the first $MAX_ROUNDS of ${ableton.count(c.rounds, "looped item")}.") }
+    if c.mono > 0 { c.left_out.push("The choice of channels of ${ableton.count(c.mono, "item")}. All channels play.") }
+    if c.muted > 0 { c.changed.push("${ableton.count(c.muted, "muted item")}: imported with zero gain.") }
+    if c.controls > 0 { c.left_out.push("Controllers in ${ableton.count(c.controls, "MIDI item")} other than bend, modulation, pressure and the pedal.") }
+    if c.full > 0 { c.left_out.push("${ableton.count(c.full, "MIDI item")}, because the project has too many notes.") }
+    if c.no_pad > 0 { c.left_out.push("${ableton.count(c.no_pad, "note")} on keys that our drum machine has no drum for.") }
+    let moves = project.tracks.view_of().any({ t => !t.moves.volume.is_empty() || t.sends.view_of().any({ x => !x.moves.volume.is_empty() }) })
+    if moves { c.changed.push("Volume automation: the lines between its points are straight in level here, and not along REAPER's fader.") }
+    c.ready[c.ready.len() - 1] = c.devices(project.master.effects)
+}
+
+// Gives the clips that meet their crossfades.
+priv fn meet(mut clips: Vec<session.Clip>, meetings: Vec<Meeting>, tempo: session.Tempo) {
+    if meetings.is_empty() { return }
+    for m in meetings {
+        let left = clips.find_index({ c => c.track == m.track && c.gain > 0.0 && (c.end(tempo) - m.beat).abs() < 0.0001 })
+        let right = clips.find_index({ c => c.track == m.track && c.gain > 0.0 && (c.start - m.beat).abs() < 0.0001 })
+        if left is .Some(i) && right is .Some(k) && i != k {
+            clips[i].cross_out = m.seconds
+            clips[k].cross_in = m.seconds
+        }
+    }
+}

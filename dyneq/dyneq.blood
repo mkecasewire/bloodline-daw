@@ -21,6 +21,9 @@ priv struct Filter {
 @inline
 priv fn flush(x: f64) -> f64 { if x.abs() < 1.0e-30 { 0.0 } else { x } }
 
+@inline
+priv fn Filter.is_zero(s: Filter) -> bool { s.one == 0.0 && s.two == 0.0 }
+
 /// Simper's trapezoidal SVF, shared by the detector and audio path. Return band-pass and low-pass.
 @inline
 priv fn Filter.run(mut s: Filter, x: f64, g: f64, inv: f64) -> (f64, f64) {
@@ -36,11 +39,30 @@ priv const LOW: u64 = SHAPE
 priv const HIGH: u64 = 9
 priv const HOLD: u64 = 10
 
+priv const MODE_MIX: u32 = 0
+priv const MODE_LOW: u32 = 1
+priv const MODE_BELL: u32 = 2
+priv const MODE_HIGH: u32 = 3
+
+priv const LN10_OVER_40: f64 = 0.05756462732485114
+priv const CHUNK: u64 = 128
+
 priv struct Band {
     now: [f64; 11] = [0.0; 11]
     target: [f64; 11] = [0.0; 11]
     left: u64 = 0
     ratio_g: f64 = 1.0
+    det_inv: f64 = 1.0
+    det_bell: f64 = 1.0
+    hold_frames: u64 = 0
+    shape_mode: u32 = MODE_BELL
+    eq_valid: bool = false
+    eq_db: f64 = 0.0
+    eq_g: f64 = 0.0
+    eq_inv: f64 = 1.0
+    eq_direct: f64 = 1.0
+    eq_band: f64 = 0.0
+    eq_bass: f64 = 0.0
     sense_l: Filter = Filter {}
     sense_r: Filter = Filter {}
     eq_l: Filter = Filter {}
@@ -49,6 +71,22 @@ priv struct Band {
     hold: u64 = 0
     change: f64 = 0.0
     reading: Reading = Reading {}
+}
+
+@inline
+priv fn Band.refresh(mut b: Band) {
+    let g = b.now[FREQ]
+    let k = b.now[Q]
+    let low = b.now[LOW]
+    let high = b.now[HIGH]
+    b.det_inv = 1.0 / (1.0 + g * (g + k))
+    b.det_bell = 1.0 - low - high
+    b.hold_frames = b.now[HOLD].to_u64()
+    b.shape_mode = if low == 0.0 && high == 0.0 { MODE_BELL }
+        else if low == 1.0 && high == 0.0 { MODE_LOW }
+        else if low == 0.0 && high == 1.0 { MODE_HIGH }
+        else { MODE_MIX }
+    b.eq_valid = false
 }
 
 priv fn Band.set(mut b: Band, i: u64, value: f64, rate: f64, fresh: bool) {
@@ -71,6 +109,7 @@ priv fn Band.set(mut b: Band, i: u64, value: f64, rate: f64, fresh: bool) {
     }
     if fresh {
         b.now = b.target
+        b.refresh()
     } else if before != b.target {
         b.left = std.f64.round(rate * 0.01).to_u64()
         b.ratio_g = std.f64.pow(b.target[FREQ] / b.now[FREQ], 1.0 / b.left.to_f64())
@@ -84,6 +123,7 @@ priv fn Band.advance(mut b: Band) {
     if b.left == 0 {
         b.now = b.target
         if b.now[ON] == 0.0 { b.clear() }
+        else { b.refresh() }
         return
     }
     let step = 1.0 / (b.left + 1).to_f64()
@@ -91,19 +131,81 @@ priv fn Band.advance(mut b: Band) {
         if i == FREQ { b.now[i] *= b.ratio_g }
         else { b.now[i] += step * (b.target[i] - b.now[i]) }
     }
+    b.refresh()
 }
 
 priv fn Band.clear(mut b: Band) {
     b = Band { now: b.target, target: b.target }
+    b.refresh()
 }
 
 /// The three detector outputs are unity at DC, the centre and Nyquist respectively.
 @inline
-priv fn sense(mut f: Filter, x: f64, g: f64, k: f64, inv: f64, low: f64, high: f64) -> f64 {
+priv fn sense_mode(mut f: Filter, x: f64, g: f64, k: f64, inv: f64, mode: u32, low: f64, high: f64, bell: f64) -> f64 {
     let (bp, lp) = f.run(x, g, inv)
-    let band = k * bp
-    let hp = x - lp - band
-    (low * lp + high * hp + (1.0 - low - high) * band).abs()
+    match mode {
+        MODE_BELL => (k * bp).abs(),
+        MODE_LOW => lp.abs(),
+        MODE_HIGH => (x - lp - k * bp).abs(),
+        _ => {
+            let band = k * bp
+            let hp = x - lp - band
+            (low * lp + high * hp + bell * band).abs()
+        }
+    }
+}
+
+@inline
+priv fn Band.update_eq(mut b: Band, db: f64, g0: f64, k0: f64, mode: u32) {
+    let a = std.f64.exp(db * LN10_OVER_40)
+    match mode {
+        MODE_BELL => {
+            let inv_a = 1.0 / a
+            let k = k0 * inv_a
+            b.eq_g = g0
+            b.eq_inv = 1.0 / (1.0 + g0 * (g0 + k))
+            b.eq_direct = 1.0
+            b.eq_band = k0 * (a - inv_a)
+            b.eq_bass = 0.0
+        }
+        MODE_LOW => {
+            let root = std.f64.sqrt(a)
+            let g = g0 / root
+            let delta = a * a - 1.0
+            b.eq_g = g
+            b.eq_inv = 1.0 / (1.0 + g * (g + k0))
+            b.eq_direct = 1.0
+            b.eq_band = k0 * (a - 1.0)
+            b.eq_bass = delta
+        }
+        MODE_HIGH => {
+            let root = std.f64.sqrt(a)
+            let g = g0 * root
+            let a2 = a * a
+            let delta = a2 - 1.0
+            b.eq_g = g
+            b.eq_inv = 1.0 / (1.0 + g * (g + k0))
+            b.eq_direct = 1.0 + delta
+            b.eq_band = k0 * (1.0 - a) * a
+            b.eq_bass = -delta
+        }
+        _ => {
+            let low = b.now[LOW]
+            let high = b.now[HIGH]
+            let bell = b.det_bell
+            let root = std.f64.sqrt(a)
+            let g = g0 * (bell + low / root + high * root)
+            let k = k0 * (low + high + bell / a)
+            let delta = a * a - 1.0
+            b.eq_g = g
+            b.eq_inv = 1.0 / (1.0 + g * (g + k))
+            b.eq_direct = 1.0 + high * delta
+            b.eq_band = k0 * (bell * delta / a + low * (a - 1.0) + high * (1.0 - a) * a)
+            b.eq_bass = (low - high) * delta
+        }
+    }
+    b.eq_db = db
+    b.eq_valid = true
 }
 
 /// Hold a peak for half a cycle to bridge zero crossings, then smooth the requested dB change.
@@ -111,22 +213,34 @@ priv fn sense(mut f: Filter, x: f64, g: f64, k: f64, inv: f64, low: f64, high: f
 priv fn Band.detect(mut b: Band, l: f64, r: f64) {
     let g = b.now[FREQ]
     let k = b.now[Q]
-    let inv = 1.0 / (1.0 + g * (g + k))
-    let a = sense(mut b.sense_l, l, g, k, inv, b.now[LOW], b.now[HIGH])
-    let c = sense(mut b.sense_r, r, g, k, inv, b.now[LOW], b.now[HIGH])
-    let level = std.f64.max(a, c)
+    let inv = b.det_inv
+    let mode = b.shape_mode
+    let low = b.now[LOW]
+    let high = b.now[HIGH]
+    let bell = b.det_bell
+    let level = if l == 0.0 && r == 0.0 && b.sense_l.is_zero() && b.sense_r.is_zero() {
+        0.0
+    } else {
+        let a = sense_mode(mut b.sense_l, l, g, k, inv, mode, low, high, bell)
+        let c = sense_mode(mut b.sense_r, r, g, k, inv, mode, low, high, bell)
+        std.f64.max(a, c)
+    }
     if level >= b.peak || b.hold == 0 {
-        b.peak = level
-        b.hold = b.now[HOLD].to_u64()
-        b.reading.level_db = 20.0 * std.f64.log10(std.f64.max(1.0e-12, level))
+        if level != b.peak {
+            b.peak = level
+            b.reading.level_db = if level <= 1.0e-12 { -240.0 } else { 20.0 * std.f64.log10(level) }
+        }
+        b.hold = b.hold_frames
     } else { b.hold -= 1 }
     let above = std.f64.max(0.0, b.reading.level_db - b.now[THRESHOLD])
     let limit = b.now[GAIN]
     let amount = std.f64.min(limit.abs(), above * b.now[RATIO])
     let target = if limit < 0.0 { -amount } else { amount }
-    let decay = if amount > b.change.abs() { b.now[ATTACK] } else { b.now[RELEASE] }
-    b.change = target + decay * (b.change - target)
-    if b.change.abs() < 1.0e-8 { b.change = 0.0 }
+    if b.change != 0.0 || target != 0.0 {
+        let decay = if amount > b.change.abs() { b.now[ATTACK] } else { b.now[RELEASE] }
+        b.change = target + decay * (b.change - target)
+        if b.change.abs() < 1.0e-8 { b.change = 0.0 }
+    }
     b.reading.gain_db = b.now[ON] * b.change
 }
 
@@ -134,23 +248,141 @@ priv fn Band.detect(mut b: Band, l: f64, r: f64) {
 /// Continue running the integrators at rest so an attack never starts from an empty filter.
 @inline
 priv fn Band.apply(mut b: Band, l: f64, r: f64) -> (f64, f64) {
+    if l == 0.0 && r == 0.0 && b.eq_l.is_zero() && b.eq_r.is_zero() { return (0.0, 0.0) }
+    let db = b.reading.gain_db
+    if db == 0.0 {
+        let g = b.now[FREQ]
+        let inv = b.det_inv
+        let _ = b.eq_l.run(l, g, inv)
+        let _ = b.eq_r.run(r, g, inv)
+        return (l, r)
+    }
+    let mode = b.shape_mode
+    if !b.eq_valid || b.eq_db != db {
+        b.update_eq(db, b.now[FREQ], b.now[Q], mode)
+    }
+    let (bl, ll) = b.eq_l.run(l, b.eq_g, b.eq_inv)
+    let (br, lr) = b.eq_r.run(r, b.eq_g, b.eq_inv)
+    match mode {
+        MODE_BELL => (l + b.eq_band * bl, r + b.eq_band * br),
+        MODE_LOW => (l + b.eq_band * bl + b.eq_bass * ll, r + b.eq_band * br + b.eq_bass * lr),
+        _ => (b.eq_direct * l + b.eq_band * bl + b.eq_bass * ll, b.eq_direct * r + b.eq_band * br + b.eq_bass * lr),
+    }
+}
+
+priv fn Band.process_steady(mut b: Band, in_l: [f64], in_r: [f64], mut buf_l: [f64], mut buf_r: [f64]) {
+    let g0 = b.now[FREQ]
+    let k0 = b.now[Q]
+    let det_inv = b.det_inv
     let low = b.now[LOW]
     let high = b.now[HIGH]
-    let bell = 1.0 - low - high
-    let db = b.reading.gain_db
-    let a = if db == 0.0 { 1.0 } else { std.f64.exp(db * 0.05756462732485114) }
-    let root = std.f64.sqrt(a)
-    let g = b.now[FREQ] * (bell + low / root + high * root)
-    let k = b.now[Q] * (low + high + bell / a)
-    let inv = 1.0 / (1.0 + g * (g + k))
-    let (bl, ll) = b.eq_l.run(l, g, inv)
-    let (br, lr) = b.eq_r.run(r, g, inv)
-    if db == 0.0 { return (l, r) }
-    let delta = a * a - 1.0
-    let direct = 1.0 + high * delta
-    let band = b.now[Q] * (bell * delta / a + low * (a - 1.0) + high * (1.0 - a) * a)
-    let bass = (low - high) * delta
-    (direct * l + band * bl + bass * ll, direct * r + band * br + bass * lr)
+    let bell = b.det_bell
+    let hold_frames = b.hold_frames
+    let threshold = b.now[THRESHOLD]
+    let limit = b.now[GAIN]
+    let limit_abs = limit.abs()
+    let cut = limit < 0.0
+    let ratio = b.now[RATIO]
+    let attack = b.now[ATTACK]
+    let release = b.now[RELEASE]
+    let mode = b.shape_mode
+    let sense_l = b.sense_l
+    let sense_r = b.sense_r
+    let eq_l = b.eq_l
+    let eq_r = b.eq_r
+    let peak = b.peak
+    let hold = b.hold
+    let level_db = b.reading.level_db
+    let change = b.change
+    let eq_valid = b.eq_valid
+    let eq_db = b.eq_db
+    let eq_g = b.eq_g
+    let eq_inv = b.eq_inv
+    let eq_direct = b.eq_direct
+    let eq_band = b.eq_band
+    let eq_bass = b.eq_bass
+    let on = b.now[ON]
+    let gain_db = b.reading.gain_db
+
+    for j in 0..in_l.len() {
+        let dl = in_l[j]
+        let dr = in_r[j]
+        let level = if dl == 0.0 && dr == 0.0 && sense_l.is_zero() && sense_r.is_zero() {
+            0.0
+        } else {
+            let a = sense_mode(mut sense_l, dl, g0, k0, det_inv, mode, low, high, bell)
+            let c = sense_mode(mut sense_r, dr, g0, k0, det_inv, mode, low, high, bell)
+            std.f64.max(a, c)
+        }
+        if level >= peak || hold == 0 {
+            if level != peak {
+                peak = level
+                level_db = if level <= 1.0e-12 { -240.0 } else { 20.0 * std.f64.log10(level) }
+            }
+            hold = hold_frames
+        } else { hold -= 1 }
+        let above = std.f64.max(0.0, level_db - threshold)
+        let amount = std.f64.min(limit_abs, above * ratio)
+        let target = if cut { -amount } else { amount }
+        if change != 0.0 || target != 0.0 {
+            let decay = if amount > change.abs() { attack } else { release }
+            change = target + decay * (change - target)
+            if change.abs() < 1.0e-8 { change = 0.0 }
+        }
+        gain_db = on * change
+
+        let xl = buf_l[j]
+        let xr = buf_r[j]
+        if xl == 0.0 && xr == 0.0 && eq_l.is_zero() && eq_r.is_zero() { continue }
+        if gain_db == 0.0 {
+            let _ = eq_l.run(xl, g0, det_inv)
+            let _ = eq_r.run(xr, g0, det_inv)
+            continue
+        }
+        if !eq_valid || eq_db != gain_db {
+            b.update_eq(gain_db, g0, k0, mode)
+            eq_valid = true
+            eq_db = gain_db
+            eq_g = b.eq_g
+            eq_inv = b.eq_inv
+            eq_direct = b.eq_direct
+            eq_band = b.eq_band
+            eq_bass = b.eq_bass
+        }
+        let (bl, ll) = eq_l.run(xl, eq_g, eq_inv)
+        let (br, lr) = eq_r.run(xr, eq_g, eq_inv)
+        match mode {
+            MODE_BELL => {
+                buf_l[j] = xl + eq_band * bl
+                buf_r[j] = xr + eq_band * br
+            }
+            MODE_LOW => {
+                buf_l[j] = xl + eq_band * bl + eq_bass * ll
+                buf_r[j] = xr + eq_band * br + eq_bass * lr
+            }
+            _ => {
+                buf_l[j] = eq_direct * xl + eq_band * bl + eq_bass * ll
+                buf_r[j] = eq_direct * xr + eq_band * br + eq_bass * lr
+            }
+        }
+    }
+
+    b.sense_l = sense_l
+    b.sense_r = sense_r
+    b.eq_l = eq_l
+    b.eq_r = eq_r
+    b.peak = peak
+    b.hold = hold
+    b.change = change
+    b.reading.level_db = level_db
+    b.reading.gain_db = gain_db
+    b.eq_valid = eq_valid
+    b.eq_db = eq_db
+    b.eq_g = eq_g
+    b.eq_inv = eq_inv
+    b.eq_direct = eq_direct
+    b.eq_band = eq_band
+    b.eq_bass = eq_bass
 }
 
 /// One zero-latency stereo equaliser and its detector and filter history.
@@ -213,20 +445,50 @@ priv fn output(x: f64) -> f32 {
 pub fn Device.process(mut d: Device, mut left: [f32], mut right: [f32]) {
     if left.len() != right.len() || left.is_empty() || left.len() > MAX_BLOCK { return }
     d.fresh = false
-    for i in 0..left.len() {
-        let l = if left[i].is_finite() { left[i].to_f64() } else { 0.0 }
-        let r = if right[i].is_finite() { right[i].to_f64() } else { 0.0 }
-        let x = l
-        let y = r
-        for b in mut d.bands {
-            b.advance()
-            if b.now[ON] == 0.0 { continue }
-            b.detect(l, r)
-            let pair = b.apply(x, y)
-            x = pair.0
-            y = pair.1
+    let any_active = for b in d.bands {
+        if b.now[ON] != 0.0 || b.left != 0 { break true }
+    } else { false }
+    if !any_active {
+        for i in 0..left.len() {
+            if !left[i].is_finite() { left[i] = 0.0 }
+            if !right[i].is_finite() { right[i] = 0.0 }
         }
-        left[i] = output(x)
-        right[i] = output(y)
+        return
+    }
+    let in_l: [f64; 128] = [0.0; 128]
+    let in_r: [f64; 128] = [0.0; 128]
+    let buf_l: [f64; 128] = [0.0; 128]
+    let buf_r: [f64; 128] = [0.0; 128]
+    let off: u64 = 0
+    while off < left.len() {
+        let n = std.num.min(CHUNK, left.len() - off)
+        for j in 0..n {
+            let l = if left[off + j].is_finite() { left[off + j].to_f64() } else { 0.0 }
+            let r = if right[off + j].is_finite() { right[off + j].to_f64() } else { 0.0 }
+            in_l[j] = l
+            in_r[j] = r
+            buf_l[j] = l
+            buf_r[j] = r
+        }
+        for b in mut d.bands {
+            if b.now[ON] == 0.0 && b.left == 0 { continue }
+            if b.left == 0 {
+                b.process_steady(in_l[..n], in_r[..n], mut buf_l[..n], mut buf_r[..n])
+            } else {
+                for j in 0..n {
+                    b.advance()
+                    if b.now[ON] == 0.0 { continue }
+                    b.detect(in_l[j], in_r[j])
+                    let pair = b.apply(buf_l[j], buf_r[j])
+                    buf_l[j] = pair.0
+                    buf_r[j] = pair.1
+                }
+            }
+        }
+        for j in 0..n {
+            left[off + j] = output(buf_l[j])
+            right[off + j] = output(buf_r[j])
+        }
+        off += n
     }
 }
