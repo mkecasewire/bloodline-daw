@@ -58,6 +58,67 @@ test "a finger reaches 22 pixels to both sides of the end of a clip, and the mou
     assert r.m.grab_lane(end - 20.0, y) is .Header { .. } && r.m.grab_lane(end - 3.0, y) is .Edge { right: true, .. } && r.m.grab_lane(end + 1.0, y) is .Lane
 }
 
+test "a finger 15 pixels beside a short clip takes hold of its nearest end down to 40 pixels, and the mouse does not" {
+    let r = Rig.new()
+    r.finger(1440.0, 900.0)
+    // The first clip is 32 pixels wide, and the next one begins 32 pixels behind it.
+    r.m.zoom = 8.0
+    let (from, end) = (r.m.timeline_x(), r.m.timeline_x() + 32.0)
+    for y in [LANES_Y + 7.0, LANES_Y + 38.0] {
+        assert r.m.grab_lane(end + 15.0, y) is .Edge { right: true, .. } && r.m.on_handle(end + 15.0, y)
+        assert r.m.grab_lane(end - 6.0, y) is .Edge { right: true, .. } && r.m.grab_lane(from + 6.0, y) is .Edge { right: false, .. }
+    }
+    assert r.m.grab_lane(end + 20.0, LANES_Y + 7.0) is .Edge { right: false, .. }
+    // Its middle still moves it, and below the ends a finger scrolls.
+    assert r.m.grab_lane(from + 16.0, LANES_Y + 7.0) is .Header { .. } && !r.m.on_handle(end + 15.0, LANES_Y + 42.0)
+    r.m.fingers.now = false
+    assert r.m.grab_lane(end + 15.0, LANES_Y + 7.0) is .Lane && r.m.grab_lane(end - 6.0, LANES_Y + 7.0) is .Header { .. }
+}
+
+test "of two fades that a finger reaches it takes the nearer one" {
+    let r = Rig.new()
+    r.finger(1440.0, 900.0)
+    let id = r.m.song.project().clips[0].id
+    r.m.zoom = 40.0
+    // The handles lie 20 pixels apart in the middle of the clip.
+    let bpm = r.m.bpm()
+    let long = bpm.between(0.0, 1.75)
+    assert r.m.song.set_fade_in(id, long) && r.m.song.set_fade_out(id, long)
+    let middle = r.m.timeline_x() + 80.0
+    let y = LANES_Y + CLIP_HEAD_H + 20.0
+    assert r.m.grab_lane(middle - 8.0, y) is .Fade { right: false, .. } && r.m.grab_lane(middle + 8.0, y) is .Fade { right: true, .. }
+    r.m.fingers.now = false
+    assert !(r.m.grab_lane(middle + 8.0, y) is .Fade { .. })
+}
+
+test "of two neighbouring points a finger 15 pixels beside takes the nearer one, and the mouse none" {
+    let r = LaneRig.with(.Pan, [lane_point(8.0, 0.0), lane_point(9.0, 0.0)])
+    let l = r.d.lane.clone()
+    let y = l.y_of(l.knob.param(), 0.0)
+    let xs = [8.0 * LANE_BEAT, 9.0 * LANE_BEAT]
+    l.finger = true
+    for (x, want) in [(xs[0] - 15.0, 0u64), (xs[0] + 8.0, 0), (xs[0] + 15.0, 1), (xs[1] + 15.0, 1)] {
+        for down in [-15.0f64, 0.0, 15.0] { assert lane_hit(l, x, y + down) is .Point { ix } && ix == want }
+    }
+    l.finger = false
+    for x in [xs[0] - 15.0, xs[1] + 15.0] { assert !(lane_hit(l, x, y) is .Point { .. }) }
+}
+
+test "a finger takes hold of the ends of the loop over the whole ruler, where a tap still sets the start marker" {
+    let r = Rig.new()
+    r.finger(1440.0, 900.0)
+    r.m.song.set_loop(8.0, 16.0)
+    let end = r.m.timeline_x() + 16.0 * r.m.zoom
+    for y in [RULER_Y + 3.0, LANES_Y - 3.0] {
+        assert r.m.grab_ruler(end + 15.0, y) is .LoopEnd { right: true } && r.m.grab_ruler(end - 15.0, y) is .LoopEnd { right: true }
+    }
+    assert r.m.grab_ruler(end + 30.0, LANES_Y - 3.0) is .Ruler && r.m.grab_ruler(end - 60.0, LANES_Y - 3.0) is .Ruler
+    r.click(0, end - 4.0, LANES_Y - 3.0)
+    assert r.m.marker == 16.0 && r.m.song.project().loop_end == 16.0
+    r.m.fingers.now = false
+    assert r.m.grab_ruler(end - 3.0, LANES_Y - 3.0) is .Ruler && r.m.grab_ruler(end + 15.0, RULER_Y + 3.0) is .Ruler
+}
+
 test "a finger behind a note takes hold of its end, and draws there while Draw is on" {
     let r = Rig.new()
     r.finger(1440.0, 900.0)

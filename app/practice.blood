@@ -171,7 +171,10 @@ pub fn close_practice(mut m: Model) {
         if m.menu == .Practice { m.menu = .None }
         return
     }
+    let (was, beat) = (m.bpm().start(), m.playhead())
     if m.song.practising() { m.song.cancel() }
+    // The engine counts in seconds, so at another tempo the song would go on from another beat.
+    if m.clock.playing && m.bpm().start() != was { play(mut m, session.beats_to_seconds(beat, m.bpm())) }
     m.practice.open = false
     m.practice.completed_rounds = 0
     m.practice.last_beat = -1.0
