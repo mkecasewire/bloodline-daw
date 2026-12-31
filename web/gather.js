@@ -16,13 +16,20 @@ const NAMES = [
   ['midi', /\.(midi?|rmi)$/i],
   ['lyrics', /\.(lrc|srt)$/i],
   ['score', /\.(musicxml|mxl)$/i],
+  // Files of the older `.mod` are known by a mark inside, since cameras use the same name.
+  ['tracker', /\.(xm|it|s3m)$/i],
   ['live', /\.als$/i],
+  ['renoise', /\.xrns$/i],
   ['dawproject', /\.dawproject$/i],
+  ['lmms', /\.mmpz?$/i],
   ['project', /\.bloodline$/i],
 ]
 
 // Files that systems add by themselves. `Icon\r` is a Mac folder's own picture.
 export const SYSTEM = /^(\..*|thumbs\.db|ehthumbs\.db|desktop\.ini|icon\r|__MACOSX|\$RECYCLE\.BIN|System Volume Information)$/i
+
+// What stands behind the orders of a MOD file, by its number of channels.
+const MOD_MARK = /^(M\.K\.|M!K!|N\.T\.|FLT[48]|OCTA|CD81|[1-9]CHN|[0-9][0-9]C[HN])$/
 
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })
 
@@ -136,7 +143,7 @@ async function holdsLiveSet(file) {
   }
 }
 
-/** 'audio', 'video', 'midi', 'score', 'live', 'project' or 'other'. The name counts only where the first bytes do not tell. */
+/** 'audio', 'video', 'midi', 'score', 'tracker', 'live', 'project' or 'other'. The name counts only where the first bytes do not tell. */
 export async function kindOf(file) {
   const b = new Uint8Array(await file.slice(0, HEAD_BYTES).arrayBuffer())
   const text = new TextDecoder('latin1').decode(b)
@@ -154,6 +161,7 @@ export async function kindOf(file) {
   if (word(0) === 'MThd') return 'midi'
   // Some files have two bytes for each letter.
   if (isScore(text.replaceAll('\0', ''))) return 'score'
+  if (text.startsWith('Extended Module: ') || word(0) === 'IMPM' || word(44) === 'SCRM' || MOD_MARK.test(word(1080))) return 'tracker'
   if (word(0) === 'PK\x03\x04' && text.startsWith('bloodline.json', 30)) return 'project'
   if (b[0] === 0x1f && b[1] === 0x8b && (await holdsLiveSet(file))) return 'live'
   if (word(4) === 'ftyp') return ['M4A ', 'M4B '].includes(word(8)) ? 'audio' : soundOr('video')

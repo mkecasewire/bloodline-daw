@@ -21,10 +21,10 @@ pub fn Session.next_step(s: Session, back: bool) -> Option<Step> {
     if back {
         if s.base is .Some(b) && s.p != b { return .Some(compare_songs(s.lists, b, s.p)) }
         let n = s.undos.len()
-        if n == 0 { .None } else { .Some(compare_songs(s.lists, s.undos[n - 1], s.p)) }
+        if n == 0 { .None } else { .Some(s.undos[n - 1].step.clone()) }
     } else {
         let n = s.redos.len()
-        if n == 0 { .None } else { .Some(compare_songs(s.lists, s.p, s.redos[n - 1])) }
+        if n == 0 { .None } else { .Some(s.redos[n - 1].step.clone()) }
     }
 }
 
@@ -32,13 +32,9 @@ pub fn Session.next_step(s: Session, back: bool) -> Option<Step> {
 pub fn Session.steps(mut s: Session) -> Vec<Step> {
     if s.take.is_none() { s.commit() }
     let out: Vec<Step> = []
-    let n = s.undos.len()
-    for i in 0..n { out.push(if i + 1 < n { compare_songs(s.lists, s.undos[i], s.undos[i + 1]) } else { compare_songs(s.lists, s.undos[i], s.p) }) }
+    for u in s.undos { out.push(u.step.clone()) }
     let m = s.redos.len()
-    for i in 0..m {
-        let k = m - 1 - i
-        out.push(if i == 0 { compare_songs(s.lists, s.p, s.redos[k]) } else { compare_songs(s.lists, s.redos[k + 1], s.redos[k]) })
-    }
+    for i in 0..m { out.push(s.redos[m - 1 - i].step.clone()) }
     out
 }
 
@@ -49,17 +45,24 @@ pub fn Session.go_to_step(mut s: Session, done: u64) -> bool {
     s.commit()
     if done > s.undos.len() + s.redos.len() { return false }
     if done == s.undos.len() { return true }
-    let from = s.p.clone()
+    let any_mat = false
     while s.undos.len() > done {
-        let p = s.undos.pop() catch { NotFound { .. } => break }
-        s.redos.push(std.mem.replace(mut s.p, move p))
+        let u = s.undos.pop() catch { NotFound { .. } => break }
+        s.history_weight = std.u64.saturating_sub(s.history_weight, u.weight)
+        any_mat = any_mat || u.material
+        apply_step_undo(mut s.p, mut u)
+        s.redos.push(move u)
     }
     while s.undos.len() < done {
-        let p = s.redos.pop() catch { NotFound { .. } => break }
-        s.undos.push(std.mem.replace(mut s.p, move p))
+        let u = s.redos.pop() catch { NotFound { .. } => break }
+        any_mat = any_mat || u.material
+        apply_step_redo(mut s.p, mut u)
+        s.history_weight += u.weight
+        s.undos.push(move u)
     }
     s.wrote = 0
-    changed(mut s, from)
+    s.rev += 1
+    if any_mat { new_material(mut s) }
     sweep_stretches(mut s)
     true
 }

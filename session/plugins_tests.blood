@@ -518,6 +518,15 @@ priv fn rows_of(s: Session) -> Vec<PluginRow> {
     std.json.decode<Vec<PluginRow>>(s.plugin_list()) catch { std.json.Bad { .. } => [] }
 }
 
+test "opening order follows mute and solo without changing the plugin input" {
+    let (s, a, _) = plugged()
+    let original = input_of(s, a)
+    assert !rows_of(s)[0].muted
+    assert s.set_track_mute(1, true) && rows_of(s)[0].muted
+    assert s.set_track_mute(1, false) && s.set_track_solo(2, true)
+    assert rows_of(s)[0].muted && input_of(s, a) == original
+}
+
 test "a plugin listens to another track, which is worked out alone, at full level and up to where it listens" {
     let (s, a, b) = plugged()
     let ducked = s.add_plugin(2, ID, "Pro-C 2", "FabFilter", 99) ?? 0
