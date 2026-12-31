@@ -93,3 +93,31 @@ test "a chain for a job leaves the usual sound of its kind as loud as it was, to
     }
     assert std.text.join(off, "; ") == ""
 }
+
+// A plucked A4 of twelve partials that fade the sooner the higher they are: a hard start that sinks fast, as on a guitar or a piano.
+priv fn chain_plucked_note() -> Vec<f32> {
+    [{
+        let t = i.to_f64() / 48_000.0
+        let sum = 0.0f64
+        for n in 1..13 {
+            let k = n.to_f64()
+            sum += std.f64.sin(2.0 * std.f64.PI * 440.0 * k * t) / k * std.f64.exp(-(3.0 + 2.0 * k) * t)
+        }
+        (0.2 * sum).to_f32()
+    } for i in 0..(CHAIN_S * 48_000.0).to_u64()]
+}
+
+test "the chains for guitars and keys leave a plucked note as loud as it was, to 3 dB" {
+    let note = chain_plucked_note()
+    let gain = std.f64.pow(10.0, (-18.0 - loudness_of(note, note)) / 20.0).to_f32()
+    let side = [x * gain for x in note]
+    let off: Vec<str> = []
+    for index in 0..catalog.FIRST_JOB {
+        let .Some(c) = catalog.chain(index) else { assert false; return }
+        if c.group != "Guitar" && c.group != "Keys" { continue }
+        let (a, b) = through(c, side, side)
+        let by = loudness_of(a, b) + 18.0
+        if std.f64.abs(by) > 3.0 { off.push("${c.name}: $by") }
+    }
+    assert std.text.join(off, "; ") == ""
+}

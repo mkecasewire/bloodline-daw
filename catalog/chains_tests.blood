@@ -43,8 +43,7 @@ test "the jobs stand in their groups, at most eight in each" {
     }
 }
 
-// Guitar and piano chains stay serial so dry signal never buries the amp or effects;
-// amp gates stay off so fading notes are not cut off, and Floating pad keeps its phaser.
+// No dry copy may bury the amp or the effects, and no gate may cut a fading note. Their levels are tested in engine/chains_tests.blood.
 test "guitar and piano chains stay serial with amp gates off and Floating pad keeps its phaser" {
     for i in 21u32..26u32 {
         let .Some(c) = chain(i) else { fail NotFound {} }
