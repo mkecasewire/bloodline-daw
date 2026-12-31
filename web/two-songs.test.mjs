@@ -23,10 +23,10 @@ test('a song whose clip or file says its tempo has just that tempo', async () =>
   const asked = []
   const { heard } = await takeApart(sound, [2], {
     tempo: 112, key: async () => ({ key: null }), split: async () => [sound, sound, sound, sound],
-    // Eight beats that were heard half as fast as they are, and not quite evenly.
-    beats: async (_, __, tempo) => { asked.push(tempo); return [4, 8, ...Array.from({ length: 8 }, (_, i) => i * 1.08), ...Array.from({ length: 8 }, (_, i) => i % 4)] },
+    // None is found at that tempo, and else eight that are half as fast and not quite even.
+    beats: async (_, __, tempo) => { asked.push(tempo); return tempo ? [4, 0] : [4, 8, ...Array.from({ length: 8 }, (_, i) => i * 1.08), ...Array.from({ length: 8 }, (_, i) => i % 4)] },
   })
-  assert.deepEqual([heard.bpm, asked], [112, [112]])
+  assert.deepEqual([heard.bpm, asked], [112, [112, undefined]])
 })
 
 test('a song is told with its beats, its key and the parts that are wanted', async () => {

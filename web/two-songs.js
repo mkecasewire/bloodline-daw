@@ -28,13 +28,16 @@ export function beatLevels({ rate, channels }, { bpm, first }, before = false) {
  * `tempo` is what its clip or file says, 0 to find out.
  */
 export async function takeApart(sound, wanted, { tempo = 0, signal, progress = () => {}, split = separate, key = harmony, beats = findBeats }) {
-  const grid = gridOf(await beats(sound, signal, tempo), sound, tempo)
+  let found = await beats(sound, signal, tempo)
+  // Long chords can have too few clear beats at their tempo, and enough at half of it.
+  if (tempo && found[1] < 8) found = await beats(sound, signal)
+  const grid = gridOf(found, sound, tempo)
   progress(0.1)
-  const found = (await key(sound, (p) => progress(0.1 + 0.1 * p), signal)).key
+  const heard = (await key(sound, (p) => progress(0.1 + 0.1 * p), signal)).key
   const all = await split(sound, 'four', (p) => progress(0.2 + 0.8 * p), signal)
   const parts = wanted.map((i) => all[i])
   const { bpm, beats: count, first, loose } = grid
-  return { parts, heard: { bpm, beats: count, first, loose, tonic: found ? found[0] : -1, minor: found?.[1] === 1, before: beatLevels(parts[0], grid, true), levels: parts.map((part) => beatLevels(part, grid)) } }
+  return { parts, heard: { bpm, beats: count, first, loose, tonic: heard ? heard[0] : -1, minor: heard?.[1] === 1, before: beatLevels(parts[0], grid, true), levels: parts.map((part) => beatLevels(part, grid)) } }
 }
 
 /**
