@@ -57,6 +57,7 @@ import { createMySounds, openSoundStore } from './my-sounds.js'
 import { createOwnTemplates, openTemplateStore, TEMPLATE_FILE } from './own-templates.js'
 import { createCellTake } from './cell-take.js'
 import { createLastPlayed, createPlayedTrack } from './last-played.js'
+import { createPractised } from './practised.js'
 import { createStrays } from './strays.js'
 import { createSoundWait, stackTakes } from './wait-sound.js'
 import { createLiveTake, REPEATED } from './live-take.js'
@@ -366,6 +367,7 @@ const EFFECT = {
   takeNotes: 171,
   lastPlayed: 215,
   takeLoop: 172,
+  practiceCount: 1045,
   takeFrom: 246,
   takeTo: 247,
   useKeys: 169,
@@ -1157,6 +1159,7 @@ clipJobs.register('Correct pitch', new URL('./tune-worker.js', import.meta.url),
 let songPosition = 0
 // When it was there, on the audio clock.
 let songSeen = 0
+const practised = createPractised()
 const finish = tool(show, async () => (await import('./master.js')).createFinish({
   context: audio.context,
   sample: async (id) => pluginTracks.sample(id) ?? store.sample(id),
@@ -1431,6 +1434,8 @@ function heard(note) {
   liveTake.note(note)
   lastPlayed.note(note, liveTake.active())
   playedTrack.note(tab.song, note)
+  const place = note.type === 'on' && practised.place(note.time)
+  if (place) ui.exports.app_practice_key(ui.handle, note.track, place.at, place.ahead, note.pitch)
   if (songPlaying) ui.exports.app_capture_key(ui.handle, note.track, songPosition, note.time - songSeen, note.pitch + (note.repeats ? REPEATED : 0), note.velocity ?? 0, note.type === 'on')
 }
 
@@ -2038,6 +2043,7 @@ function perform(effect, argument) {
       releaseHardware()
       problems.step('stop')
       problems.playing(false)
+      songAsked++
       audio.stop()
       // While the sound stands still, the engine does not say so.
       songPlaying = false
@@ -2059,6 +2065,8 @@ function perform(effect, argument) {
       return keepPlayed(argument)
     case EFFECT.takeNotes:
       return void (takeNotes = argument)
+    case EFFECT.practiceCount:
+      return practiceCount(argument)
     case EFFECT.takeLoop:
       return void (loopEnd = argument)
     case EFFECT.takeFrom:
@@ -2701,10 +2709,26 @@ function renewed(switching) {
   songSources()
 }
 
+// The number of the last request to play or stop the song.
+let songAsked = 0
+
 function playSong(at) {
+  songAsked++
   songPlaying = true
   refreshReload()
   audio.play(at)
+}
+
+/** Counts in and plays from `at` seconds, up to the end of the loop if one was named. */
+function practiceCount(at) {
+  const until = loopEnd ?? undefined
+  loopEnd = null
+  songPlaying = true
+  refreshReload()
+  const mine = ++songAsked
+  audio.count(at, countIn, until).then(({ frame }) => {
+    if (frame < 0 && mine === songAsked && ui && !appFailed) ui.exports.app_transport(ui.handle, at, false)
+  }, (error) => show(error.message))
 }
 
 function sendOutputs({ state, chosen, names }) {
@@ -3343,6 +3367,7 @@ function onState(state) {
   // The sound is heard a little after it is made.
   if (playing || heardPlaying || !film.file()) film.follow({ position, playing, at: performance.now() }, () => (audio.opened() ? outputDelay(audio.clock()) : 0))
   lastPlayed.song({ time, position, playing })
+  practised.song(state)
   const { exports, handle } = ui
   // Wait for real playback. Starting the worklet and loading samples can take seconds.
   problems.playing(playing && audio.running() && !document.hidden && !activeExport)
