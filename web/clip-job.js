@@ -138,8 +138,8 @@ export function createClipJobs({ read, sample, importSample, replace, progress, 
     try {
       const { rate, channels, offset, dur } = result
       const sample = { rate, channels }
-      const name = result.nothing ? { id: result.sample } : result.settings?.name ?? (job.tool === 'invert' ? 'Turn upside down' : job.tool)
-      imported = await importSample(job.track ? `${job.track} - ${name}` : name, sample)
+      const name = result.settings?.name ?? (job.tool === 'invert' ? 'Turn upside down' : job.tool)
+      imported = result.nothing ? { id: result.sample } : await importSample(job.track ? `${job.track} - ${name}` : name, sample)
       if (job !== current || !imported?.id || !replace(job.clip, imported.id, offset, dur, result.nothing ? null : sample)) {
         throw Error('The clip could not be replaced')
       }
