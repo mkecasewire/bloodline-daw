@@ -228,8 +228,7 @@ export function removed(before, after) {
 export function connectClipJobs({ ui, store, importSample, enqueue, report }) {
   // Negative IDs are private to the preview player and never enter the project.
   let listening = 0
-  function source(clip) {
-    const { exports: x, handle } = ui()
+  function source(x, handle, clip) {
     return pull(x, Float64Array, (ptr, n) => x.app_clip_source(handle, clip, ptr, n))
   }
 
@@ -237,9 +236,10 @@ export function connectClipJobs({ ui, store, importSample, enqueue, report }) {
     report,
     sample: (id) => store.sample(id),
     async read(clip) {
-      const [sample, offset, dur, fadeIn, fadeOut, gain, ...line] = source(clip)
+      const { exports: x, handle } = ui()
+      const [sample, offset, dur, fadeIn, fadeOut, gain, ...line] = source(x, handle, clip)
+      const gaps = sample && pull(x, Float64Array, (ptr, n) => x.app_sample_gaps(handle, sample, ptr, n))
       const audio = sample && await store.sample(sample)
-      const gaps = audio && pull(x, Float64Array, (ptr, n) => x.app_sample_gaps(handle, sample, ptr, n))
       return audio && { ...audio, sample, offset, dur, fadeIn, fadeOut, gain, line, gaps }
     },
     async importSample(name, sample) {
@@ -248,7 +248,7 @@ export function connectClipJobs({ ui, store, importSample, enqueue, report }) {
     },
     replace(clip, id, offset, dur, sample) {
       const { exports: x, handle } = ui()
-      const [original, from, length] = source(clip)
+      const [original, from, length] = source(x, handle, clip)
       const before = jobs.before
       if (original !== before.sample || from !== before.offset || length !== before.dur) return false
       if (!x.app_job_request(handle, 0, 0) || !x.app_clip_replace(handle, clip, id, offset, dur)) return false
