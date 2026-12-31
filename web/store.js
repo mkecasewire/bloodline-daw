@@ -43,6 +43,8 @@ const INTERVAL = 10 * 60 * 1000
 const FRESH_MS = 5000
 // Longer samples are stored in pieces of this many frames. Chromium refuses values over 127 MB.
 const PIECE = 1 << 19
+/** Pieces on their way to storage at the same time. */
+const AT_ONCE = 3
 // Compressed samples larger than this are stored in pieces too, under `[key, 'flac', byteOffset]`.
 const FLAC_PIECE = 32 * 1024 * 1024
 const PIECE_KEPT_MS = 20_000
@@ -224,13 +226,20 @@ function putSample(samples, key, sample, done) {
     return
   }
   samples.put({ rate, frames, count: channels.length }, key)
-  // Queue one sample's pieces in order so IndexedDB pipelines writes instead of stalling between each piece.
-  let lastReq = null
-  for (let at = 0; at < frames; at += PIECE) {
-    lastReq = samples.put(channels.map((data) => data.subarray(at, at + PIECE)), [key, at])
+  let at = 0
+  let waiting = 0
+  // Few at once, so that only few copies are in memory. A view would not do: the browser stores the whole recording behind it with each piece.
+  const next = () => {
+    if (at < frames) {
+      waiting++
+      samples.put(channels.map((data) => data.slice(at, at + PIECE)), [key, at]).onsuccess = () => {
+        waiting--
+        next()
+      }
+      at += PIECE
+    } else if (!waiting) done?.()
   }
-  if (lastReq) lastReq.onsuccess = done
-  else done?.()
+  for (let i = 0; i < AT_ONCE; i++) next()
 }
 
 /** Atomically replaces a raw entry (and any raw pieces) with a verified FLAC entry inside a readwrite transaction. */

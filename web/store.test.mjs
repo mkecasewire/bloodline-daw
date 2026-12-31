@@ -544,6 +544,17 @@ test('the player gets the part of a long recording that it needs first, from the
   assert.equal(await s.samplePart(9, 0, 1, block), undefined)
 })
 
+test('each stored piece of a long recording holds only its own sound', async () => {
+  const env = browser()
+  const s = await env.open()
+  const long = { rate: 48000, channels: [1, -1].map((sign) => Float32Array.from({ length: 5 * 2 ** 19 + 7 }, (_, i) => sign * i)) }
+  await s.putSample(42, long)
+  assert.deepEqual(await s.sample(42), long)
+  const pieces = [...env.stored().samples.values()].filter(Array.isArray)
+  assert.deepEqual(pieces.map(([left]) => left.length).sort((a, b) => a - b), [7, ...Array(5).fill(2 ** 19)])
+  for (const side of pieces.flat()) assert.equal(side.buffer.byteLength, side.byteLength)
+})
+
 test('what is changed while a project file is being stored stays in the song before', async () => {
   const env = browser()
   let s = await env.open()
