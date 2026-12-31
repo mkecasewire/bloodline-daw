@@ -51,8 +51,6 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   half as fast. Read more in [Notes](notes.md).
 - **Ask what is wrong.** Press **Ctrl+K** and type what you see or hear, such as "silent", "crackle", "late" or "gone". Thirty short
   answers say how to find the cause and what to press. Read more in [Questions and answers](questions.md).
-- **Play the 90 instruments of Bloodsynth.** Choose **Bloodsynth** on an instrument track and pick one under **Sound**. The sounds
-  are calculated, and come from Bloodsynth by The Emonad Foundation. Read more in [Choose an instrument](instruments.md).
 - **Start from forty more rhythms and melodies.** The effect on notes **Step pattern** now has 52 bass lines, arpeggios, chord rhythms
   and melodies, each with a **Listen** button. They follow the chord you hold. [Effects of the track](app) Read more in
   [Play and record](playing.md).
