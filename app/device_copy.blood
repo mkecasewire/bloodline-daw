@@ -477,12 +477,27 @@ pub fn effect_menu(mut v: ui.View<Msg>, m: Model, x: f64, y: f64) {
     }
 }
 
+// What the views, A and B, "Copy A to B" and Close leave of the row above the settings of an instrument.
+priv fn Model.row_left(m: Model, d: Dock) -> f64 {
+    m.w - m.column_w() - 516.0 - (if m.song.compared(d.device).0 { 90.0 } else { 0.0 })
+}
+
+/// Whether that row has room for "Add a layer". The menu of the track always has it.
+pub fn Model.layer_button_fits(m: Model, d: Dock) -> bool { m.row_left(d) >= 104.0 }
+
+// The same with "Reset settings" beside it. The command search always has that.
+priv fn Model.reset_button_fits(m: Model, d: Dock) -> bool { !d.instrument || m.row_left(d) >= 194.0 }
+
+/// The same with the switch for the keys and "Sampled copy…" as well. The command search always has them.
+pub fn Model.copy_button_fits(m: Model, d: Dock) -> bool { m.row_left(d) >= if m.keys_button_fits(d) { 394.0 } else { 308.0 } }
+
 /// A and B of the open device, beside the tabs.
 pub fn draw_compare(mut v: ui.View<Msg>, m: Model, d: Dock) {
     if m.song.device(d.device).is_none() { return }
     let (has_b, b) = m.song.compared(d.device)
     v.row("compare", ui.Box { w: .Hug, h: .Fill, align: .Center, gap: 8.0 }) { mut v =>
-        if has_b && m.w - m.column_w() >= 892.0 { line(mut v, "note", "${if b { "A" } else { "B" }} is not saved with the song", 11.0, 0, DIM_TEXT) }
+        let noted = if d.instrument { m.copy_button_fits(d) && m.row_left(d) >= 582.0 } else { m.w - m.column_w() >= 892.0 }
+        if has_b && noted { line(mut v, "note", "${if b { "A" } else { "B" }} is not saved with the song", 11.0, 0, DIM_TEXT) }
         group(mut v, "sides") { mut v =>
             for side in [false, true] {
                 let name = if side { "B" } else { "A" }
@@ -490,7 +505,7 @@ pub fn draw_compare(mut v: ui.View<Msg>, m: Model, d: Dock) {
             }
         }
         if has_b { button(mut v, "match", if b { "Copy B to A" } else { "Copy A to B" }, .Plain, 82.0, 21.0, false, Msg.Chain { msg: .Match }) }
-        button(mut v, "reset-all", "Reset settings", .Plain, 90.0, 21.0, false, Msg.Chain { msg: .Reset })
+        if m.reset_button_fits(d) { button(mut v, "reset-all", "Reset settings", .Plain, 90.0, 21.0, false, Msg.Chain { msg: .Reset }) }
     }
 }
 

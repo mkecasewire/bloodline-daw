@@ -216,7 +216,9 @@ export async function unzip(blob) {
       // Streaming writers put the CRC and sizes after the compressed data, with an optional signature.
       const descriptor = await read(blob, previous, 16)
       const at = number(descriptor, 0) === 0x08074b50 ? 4 : 0
-      check(number(descriptor, at) === crc && number(descriptor, at + 4) === packed && number(descriptor, at + 8) === size)
+      const sizes = [number(descriptor, at + 4), number(descriptor, at + 8)]
+      // Guitar Pro writes the two sizes the other way round.
+      check(number(descriptor, at) === crc && (sizes[0] === packed && sizes[1] === size || sizes[0] === size && sizes[1] === packed))
       previous += at + 12
     } else {
       check(number(head, 14) === crc && number(head, 18) === packed && number(head, 22) === size)

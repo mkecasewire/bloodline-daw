@@ -212,6 +212,13 @@ priv fn Model.keep_alike(mut m: Model) {
     m.notice = if done { "The clips are on a new track with an equaliser. Undo puts them back." } else { "There is no room for another track with these clips. Nothing was changed." }
 }
 
+// Whether a clip or cell with this link is not among those that change.
+priv fn alike_copy_stays(m: Model, ids: Vec<u32>, link: Option<u32>) -> bool {
+    if link.is_none() { return false }
+    m.song.project().clips.any({ c => c.link == link && !ids.contains(c.id) })
+        || m.song.project().cells.any({ c => c.clip is .Some(x) && x.link == link })
+}
+
 // False if something did not fit; the gesture is then taken back.
 priv fn Model.put_alike(mut m: Model) -> bool {
     let .Some(good) = m.alike.good.clone() else { return false }
@@ -240,6 +247,9 @@ priv fn Model.put_alike(mut m: Model) -> bool {
     let ids = [c.id for c in of]
     let down = track_row(m, track) - track_row(m, of[0].track)
     if !m.song.move_clips(ids, 0.0, down) { return false }
+    // The level would change linked copies that stay where they are, without the equaliser.
+    let apart = [c.id for c in of if alike_copy_stays(m, ids, c.link)]
+    if !apart.is_empty() && !m.song.unlink_clips(apart) { return false }
     let gain = std.f64.pow(10.0, share * r[25] / 20.0)
     for c in of {
         if !(m.song.clip(c.id) is .Some(now) && now.track == track) { return false }

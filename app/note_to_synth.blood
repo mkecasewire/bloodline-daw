@@ -216,7 +216,7 @@ priv fn draw_note_tones(mut v: ui.View<Msg>, m: Model) {
                     let left = 4.0 + k.to_f64() * step
                     let wide = std.f64.min(24.0, std.f64.max(1.0, step - 1.0))
                     block(mut v, left, h - 2.0 - (h - 8.0) * heard, wide, (h - 8.0) * heard, rgb(FILL))
-                    if plays > 0.0 { block(mut v, left, h - 3.0 - (h - 8.0) * plays, wide, 2.0, rgb(ON)) }
+                    if plays > 0.0 { block(mut v, left, h - 3.0 - (h - 8.0) * plays, wide, 2.0, rgb(LINK)) }
                 }
             }
             whole_line(mut v, "key", "Bars: the recording as it begins. Lines: Harmonics.", 10.0, 0, DIM_TEXT)

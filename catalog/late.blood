@@ -24,6 +24,7 @@ pub fn delay_frames(kind: u32, settings: [f64], rate: f64) -> u64 {
     match kind {
         SATURATOR | DISTORTION => 19
         CLIPPER => 27
+        AMPCAP => amp_capture_delay(rate)
         LIMITER => std.f64.round(0.002 * rate).to_u64()
         // From 72,000 Hz on, two devices at half the rate take turns, and each of them does so again from 144,000 Hz on.
         SPECTRAL => if rate >= 144_000.0 { 40_960 } else if rate >= 72_000.0 { 20_480 } else { 10_240 }

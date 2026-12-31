@@ -240,9 +240,9 @@ priv fn likeness(x: Lost, k: Known) -> u64 {
     if maker { 1 } else { 0 }
 }
 
-priv const OWN_SIGNS: [(str, u32); 96] = [
+priv const OWN_SIGNS: [(str, u32); 97] = [
     ("guitarbody", catalog.BODY), ("acousticbody", catalog.BODY)
-    ("channelstrip", catalog.STRIP)
+    ("channelstrip", catalog.STRIP), ("neuralamp", catalog.AMPCAP)
     ("denois", catalog.LIVE_CLEAN), ("noisereduc", catalog.LIVE_CLEAN), ("noiseremov", catalog.LIVE_CLEAN), ("dehum", catalog.LIVE_CLEAN)
     ("autotune", catalog.LIVE_TUNE), ("pitchcorrect", catalog.LIVE_TUNE)
     ("multitap", catalog.TAPS), ("equaliser8", catalog.LARGE_EQ), ("eq8", catalog.LARGE_EQ)
