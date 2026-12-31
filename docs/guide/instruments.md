@@ -117,6 +117,8 @@ and [Drums](drums.md) about the drum machine, the drum [synth](words.md#synthesi
   Move it up or down to change the octave you hear above the note. Drag the hammer
   up for a harder strike. **Tremolo** swings the sound from side to side. Switch on
   **Drive** and **Speaker** for a small, warm amplifier sound.
+- **Strummed guitar** finds the grip of the chord you hold and strums it, by itself if you like. See
+  [Each instrument in detail](each-instrument.md).
 - **Electric piano** responds to how hard you play. Raise **Hammer hardness** for
   a brighter strike or **Pickup colour** for more bite. The pictures show the hammer, the pickup and the wave
   they make. **Tremolo depth** adds a pulse. Compare **Felt hammers** and **Bell attack**, or

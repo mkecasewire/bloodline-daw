@@ -9,9 +9,9 @@ priv const CHORDS: u64 = NO_UNIT - 1
 /// Added to the role of an effect that keeps the last notes.
 priv const KEEPS: u64 = 1024
 /// `Lane.param` of the chords of the song, on the main track, and the values that such a lane has: a bit for each pitch class,
-/// then the bass and 1. 0 stands for no chord.
+/// then the bass, 1 and the root. 0 stands for no chord.
 priv const HARMONY: u64 = 4
-priv const HARMONIES: f64 = 131_072.0
+priv const HARMONIES: f64 = 2_097_152.0
 /// Most changes on their way. Any more come early.
 priv const MAX_LEAD_NOTES: u64 = 512
 /// Most notes that an effect gets.

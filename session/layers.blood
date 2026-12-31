@@ -198,7 +198,7 @@ priv fn add_note_sources(p: Project, mut made: Project) {
     }
 }
 
-// The clips of a part, and for a whole track also those whose notes it plays.
+// The clips of a part, and for a whole track also those whose notes it plays and one for the chords that it strums.
 priv fn heard_part(s: Session, part: Part) -> Vec<Clip> {
     let clips = part_clips(s.p, part)
     if part is .Track { id } {
@@ -207,6 +207,10 @@ priv fn heard_part(s: Session, part: Part) -> Vec<Clip> {
             from.push(track)
         }
         if !from.is_empty() { for c in s.p.clips { if has(from, c.track) && c.mute.is_none() && is_notes(s, c) { clips.push(c.clone()) } } }
+        // A guitar that strums the chords of the song sounds from the first to the last of them.
+        if track_index(s.p, id) is .Some(i) && strummed_beats(s.p, s.p.tracks[i..i + 1]) is .Some((start, end)) {
+            clips.push(Clip { id: 0, track: id, sample: 0, name: "", start, offset: 0.0, dur: end - start, gain: 1.0, fade_in: 0.0, fade_out: 0.0, tempo: NOTE_TEMPO })
+        }
     }
     clips
 }
