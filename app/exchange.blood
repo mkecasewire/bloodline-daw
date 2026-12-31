@@ -106,7 +106,7 @@ priv fn Offer.asks_time(x: Offer, m: Model) -> bool {
 priv fn time_text(bpm: session.Tempo, bars: session.Meter) -> str {
     let changes = bpm.points().len() + bars.signatures().len() - 2
     let more = if changes == 0 { "" } else { ", ${counted(changes, "change")}" }
-    "${short_number(bpm.start(), 2)} bpm, ${counted(bars.at(0.0).to_u64(), "beat")} in a bar$more"
+    "${short_number(bpm.start(), 2)} bpm, ${bars.change(0.0).text()}$more"
 }
 
 // The clips that stop the tracks from being added, at the tempo the song would have.
@@ -153,7 +153,7 @@ fn Offer.warnings(x: Offer, m: Model) -> Vec<str> {
     if !x.their_time && a.other_bpm is .Some(bpm) {
         out.push("Made at ${short_number(bpm, 2)} bpm, not this song's tempo. Notes and clips set to follow go with the song, other recordings keep their speed.")
     }
-    if !x.their_time && a.other_beats_per_bar is .Some(n) { out.push("Made with $n beats in a bar, unlike this song. Clips keep their beats.") }
+    if !x.their_time && a.other_signature is .Some(x) { out.push("Made in ${x.text()}, unlike this song. Clips keep their beats.") }
     if !a.missing.is_empty() {
         let n = a.missing.len()
         out.push("${if n == 1 { "1 recording is" } else { "$n recordings are" }} not in the file and will be silent: ${std.text.join(a.missing, ", ")}")

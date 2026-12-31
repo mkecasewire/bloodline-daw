@@ -1,0 +1,67 @@
+/// Tests for the drum synth in the app, with real events.
+namespace app;
+
+test "the drum synth shows one pad at a time with its model first, and changes nothing else" {
+    let r = instrument_rig(catalog.DRUM_SYNTH)
+    let id = edited(r)
+    let first = r.m.song.save()
+    assert r.controls("Model").len() == 1 && r.controls("Layer 1").is_empty() && r.controls("Choose file").is_empty()
+    let names = ["Model", "Pitch", "Fall", "Decay", "Tone", "Noise", "Snap", "Drive", "Character", "Level", "Pan", "Choke group"]
+    for name in names {
+        let (x, y, w, h) = r.control(name)
+        assert x >= 0.0 && x + w <= 1280.0 && y + h <= 720.0 - STATUS_H
+    }
+    r.press_button("Pad 3")
+    let (x, y, w, _) = r.control("Decay")
+    r.drag(0, (x + w / 2.0, y + 23.0), (x + w + 200.0, y + 23.0))
+    let .Some(kit) = catalog.preset(catalog.DRUM_SYNTH, 0) else { assert false; return }
+    let at = 2 * catalog.SYNTH_PAD_PARAMS.to_u64() + catalog.PAD_DECAY.to_u64()
+    kit.values[at] = 8.0
+    assert r.m.song.device(id) is .Some(d) && d.params == kit.values
+    r.press_button("Model")
+    r.press_button("Cowbell")
+    assert r.m.song.device(id) is .Some(d) && d.params[2 * catalog.SYNTH_PAD_PARAMS.to_u64()] == 8.0 && r.m.pad_names(d)[2] == "Bell"
+    r.key(CTRL, 122.0)
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == first
+    // Sixteen kits in place of sounds.
+    r.press_button("Next")
+    assert r.m.song.device(id) is .Some(d) && catalog.preset(catalog.DRUM_SYNTH, 1) is .Some(p) && d.params == p.values
+}
+
+test "the pads are named after their models and how long the metal rings" {
+    let r = instrument_rig(catalog.DRUM_SYNTH)
+    let id = edited(r)
+    let .Some(d) = r.m.song.device(id) else { assert false; return }
+    let names = r.m.pad_names(d)
+    assert names == ["Kick", "Block", "Snare", "Clap", "Snare 2", "Tom", "Hat", "Tom 2", "Hat 2", "Tom 3", "Open", "Tom 4", "Tom 5", "Cym", "Tom 6", "Cym 2"]
+    assert r.m.song.set_device_param(id, 12 + catalog.PAD_LEVEL, 0.0)
+    assert r.m.song.device(id) is .Some(x) && r.m.pad_names(x)[1] == "Silent"
+}
+
+test "drum steps go to a selected drum synth with room, and it is split from the menu of its track" {
+    let r = Rig.new()
+    let t = r.m.song.project().tracks[0].id
+    r.m.song.set_instrument(t, catalog.DRUM_SYNTH)
+    r.m.track = .Some(t)
+    r.m.marker = 32.0
+    let grid = Vec.filled(128, 0.0f64)
+    grid[0] = 0.8
+    grid[17] = 0.5
+    let count = r.m.song.project().tracks.len()
+    assert add_steps(mut r.m, 16, 1, 4.0, 0.0, grid)
+    assert r.m.song.project().tracks.len() == count && r.m.song.project().clips.view_of().any({ c => c.track == t && c.start == 32.0 })
+    r.redraw()
+    r.click_on(0, "A menu")
+    r.click_on(0, "Split all drums")
+    assert r.m.notice.starts_with("2 drums have tracks of their own.")
+}
+
+test "a drum part of a MIDI file plays on the drum synth and goes back to the channel of drums" {
+    let r = Rig.new()
+    let t = r.m.song.project().tracks[0].id
+    r.m.song.set_instrument(t, catalog.DRUM_SYNTH)
+    let _ = r.m.song.add_note_clip(t, "Beat", 32.0, 4.0, [notes.Note { start: 0.0, length: 0.5, pitch: 36 }, notes.Note { start: 1.0, length: 0.5, pitch: 38 }])
+    let song = r.m.midi_song(.Song, false)
+    assert song.tracks[0].channel == DRUM_CHANNEL && song.tracks[0].notes.len() == 2
+}

@@ -8,7 +8,7 @@ priv struct PaintAsked { name: str, hear: Vec<f64>, steps: Vec<PaintStepAsked> }
 @derive(std.Json)
 priv struct PaintRequest { tool: str, clip: u32, settings: PaintAsked }
 
-priv fn paint_steps(r: Rig) -> Vec<PaintStepAsked> {
+priv fn paint_out_steps(r: Rig) -> Vec<PaintStepAsked> {
     let none = PaintRequest { tool: "", clip: 0, settings: PaintAsked { name: "", hear: [], steps: [] } }
     let q = try { std.json.decode_bytes<PaintRequest>(std.bytes.of_str(job_request(r.m)))? } catch { std.json.Bad { .. } => none }
     assert q.tool == "paint" && q.settings.hear.len() == 2 && q.settings.hear[0] >= 0.0 && q.settings.hear[1] <= r.m.tool.dur
@@ -37,7 +37,7 @@ test "a box asks for its place in time and pitch, and one undo takes one shape b
     r.m.effects.clear()
     draw_over(mut r, (0.25, 0.5), (0.5, 0.25))
     assert r.m.effects.view_of().any({ e => e == (67, 0.0) })
-    let steps = paint_steps(r)
+    let steps = paint_out_steps(r)
     assert steps.len() == 1 && steps[0].partials == 0.0 && steps[0].gain == -1.0 && steps[0].points.len() == 8
     let top = r.m.paint.high
     let (from, to, low, high) = (steps[0].points[0], steps[0].points[2], steps[0].points[1], steps[0].points[5])
@@ -46,13 +46,13 @@ test "a box asks for its place in time and pitch, and one undo takes one shape b
 
     // Turning down counts for the last shape and the next.
     press_on(mut r, "Turn down", 0)
-    assert std.f64.abs(paint_steps(r)[0].gain - 0.0631) < 0.001
+    assert std.f64.abs(paint_out_steps(r)[0].gain - 0.0631) < 0.001
     draw_over(mut r, (0.6, 0.9), (0.7, 1.0))
-    assert paint_steps(r).len() == 2 && paint_steps(r)[1].points[1] == 0.0
+    assert paint_out_steps(r).len() == 2 && paint_out_steps(r)[1].points[1] == 0.0
     press_on(mut r, "Undo shape", 0)
-    assert paint_steps(r).len() == 1
+    assert paint_out_steps(r).len() == 1
     press_on(mut r, "Redo shape", 0)
-    assert paint_steps(r).len() == 2
+    assert paint_out_steps(r).len() == 2
     press_on(mut r, "Undo shape", 0)
     press_on(mut r, "Undo shape", 0)
     // Without a shape there is nothing to apply, and the panel stays.
@@ -90,7 +90,7 @@ test "a click on a tone takes the way that was found, and forgets a place withou
     press_on(mut r, "Tone", 0)
     let (x, y, w, h) = r.control("Spectrum of the clip")
     r.click(0, x + w / 2.0, y + h / 2.0)
-    assert paint_steps(r)[0].partials == -1.0 && paint_steps(r)[0].points.len() == 2
+    assert paint_out_steps(r)[0].partials == -1.0 && paint_out_steps(r)[0].points.len() == 2
     let clip = r.m.tool.clip
     let nan = std.f64.NAN
     for bad in [[5.0f64, 0.1, 440.0, nan, 440.0], [0.0, 0.1, 440.0, 0.2, 440.0], [5.0, 0.1, 440.0, 0.2, -1.0], [1.5, 0.1, 440.0, 0.2, 440.0]] { assert !take_paint_found(mut r.m, clip, bad) }

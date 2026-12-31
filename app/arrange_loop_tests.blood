@@ -111,6 +111,16 @@ test "tracks are recognised, and what they do can be corrected" {
     assert r.m.loop_song.plan == 1 && r.m.loop_song.tracks[1].role == .Chords
 }
 
+test "a track with electronic drums is a drum track whatever its name" {
+    let r = loop_rig(2)
+    let id = r.m.song.project().tracks[0].id
+    r.m.song.set_instrument(id, catalog.DRUM_SYNTH)
+    assert r.m.song.rename_track(id, "Bass")
+    pick_loop(mut r)
+    open_song(mut r)
+    assert r.m.loop_song.tracks[0].role == .Drums
+}
+
 test "fills, sounds and the filter each have a switch" {
     let r = loop_rig(5)
     open_song(mut r)
@@ -168,7 +178,7 @@ test "behind changes of tempo and bars the song goes at the speed of the loop, a
     let at = song_place(r.m)
     assert at == 38.0
     write_it(mut r)
-    assert r.m.bpm().at(at) == 120.0 && r.m.bars().at(at) == 4 && r.m.bpm().at(33.0) == 90.0
+    assert r.m.bpm().at(at) == 120.0 && r.m.bars().at(at) == 4.0 && r.m.bpm().at(33.0) == 90.0
     check_song(r.m, at)
     r.key(CTRL, 122.0)
     // At the start marker, with a clip far behind it.

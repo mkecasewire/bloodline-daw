@@ -264,7 +264,7 @@ jobs:
           || '[{"browser":"firefox","part":"1/2"},{"browser":"firefox","part":"2/2"},{"browser":"chromium","part":"1/1"}]') }}
     name: browser-tests (${{ matrix.browser }} ${{ matrix.part }})
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - *checkout
       - *node

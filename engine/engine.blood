@@ -61,6 +61,82 @@ priv fn held_ramp(mut hold: u64, mut r: Ramp) -> f32 {
     r.now
 }
 
+/// Moves a ramp ahead by `n` frames without stepping one frame at a time.
+priv fn advance_ramp(mut r: Ramp, n: u64) {
+    if r.left == 0 { return }
+    if n >= r.left.to_u64() {
+        r.now = r.target
+        r.left = 0
+    } else {
+        r.left -= n.to_u32()
+        r.now += r.step * n.to_f32()
+    }
+}
+
+/// Moves a held ramp ahead by `n` frames without stepping one frame at a time.
+priv fn advance_held_ramp(mut hold: u64, mut r: Ramp, n: u64) {
+    if hold >= n {
+        hold -= n
+        return
+    }
+    let run = n - hold
+    hold = 0
+    advance_ramp(mut r, run)
+}
+
+/// Advances all ramps of a strip whose input and effect chain are silent for `n` frames.
+priv fn advance_strip_silent(mut s: Strip, mut taps: [Tap], n: u64) {
+    if s.is_split { advance_ramp(mut s.open, n) }
+    advance_ramp(mut s.gate, n)
+    advance_held_ramp(mut s.hold, mut s.dip, n)
+    advance_ramp(mut s.left, n)
+    advance_ramp(mut s.right, n)
+    for j in s.send_start..s.send_end {
+        advance_ramp(mut taps[j].gain, n)
+    }
+}
+
+priv fn chain_has_key(keys: [Key], key_of: [u64], c: Chain) -> bool {
+    if keys.is_empty() { return false }
+    for k in c.first..c.limit {
+        if key_of[k] != NO_UNIT { return true }
+    }
+    false
+}
+
+priv fn is_silent(left: [f32], right: [f32]) -> bool {
+    if left.is_empty() { return true }
+    if left[0] != 0.0 || right[0] != 0.0 { return false }
+    let i = 0u64
+    while i + 4 <= left.len() {
+        let l = std.simd.f32x4.load_slice(left, i)
+        let r = std.simd.f32x4.load_slice(right, i)
+        if !(std.simd.f32x4.reduce_add(std.simd.f32x4.abs(l) + std.simd.f32x4.abs(r)) == 0.0) { return false }
+        i += 4
+    }
+    for j in i..left.len() {
+        if left[j] != 0.0 || right[j] != 0.0 { return false }
+    }
+    true
+}
+
+priv fn has_active_voice(voices: [Voice], pos: u64, n: u64) -> bool {
+    let end = pos + n
+    for v in voices {
+        if v.start >= end { return false }
+        if v.stop > pos { return true }
+    }
+    false
+}
+
+priv fn Engine.has_input_for(e: Engine, id: u64) -> bool {
+    if e.played.frames > 0 && e.played.track == id { return true }
+    for x in e.inputs {
+        if x.frames > 0 && x.track == id { return true }
+    }
+    false
+}
+
 /// The running state of one track; it follows the track's id from plan to plan.
 priv struct Strip {
     id: u64
@@ -246,8 +322,8 @@ pub struct Engine {
     priv count_left: u64 = 0
     priv count_pos: u64 = 0
     priv count_period: f64 = 0.0
-    /// Beats in a bar of the count-in.
-    priv count_bar: u64 = 4
+    /// The bars of the count-in.
+    priv count_bar: [Bars; 1] = [Bars { beat: 0.0 }]
     priv click_left: u64 = 0
     /// The click that sounds, and how the next ones do.
     priv tick: Tick = Tick {}
@@ -338,8 +414,13 @@ pub fn Engine.set_plan(mut e: Engine, all: [f64]) -> u32 {
     let strips: Vec<Strip> = Vec.with_capacity(plan.tracks.len())
     let changed = previous.len() != plan.tracks.len()
     for t in plan.tracks {
-        let index = previous.find_index({ s => s.id == t.id })
-        if index != .Some(strips.len()) { changed = true }
+        let pos = strips.len()
+        let index: Option<u64> = if pos < previous.len() && previous[pos].id == t.id {
+            .Some(pos)
+        } else {
+            previous.find_index({ s => s.id == t.id })
+        }
+        if index != .Some(pos) { changed = true }
         strips.push(Strip { id: t.id, left: ramp_at(t.left), right: ramp_at(t.right), open: ramp_at(opening(t)), previous: index })
     }
     e.crossfade = replace || changed || plan.clips != e.current.plan.clips
@@ -399,6 +480,8 @@ priv fn swap_material(mut a: Plan, mut b: Plan) {
     std.mem.swap(mut a.note_rows, mut b.note_rows)
     std.mem.swap(mut a.lanes, mut b.lanes)
     std.mem.swap(mut a.points, mut b.points)
+    std.mem.swap(mut a.curves, mut b.curves)
+    std.mem.swap(mut a.bends, mut b.bends)
     std.mem.swap(mut a.paces, mut b.paces)
     std.mem.swap(mut a.spare, mut b.spare)
     std.mem.swap(mut a.paced, mut b.paced)
@@ -644,25 +727,28 @@ pub fn Engine.play(mut e: Engine, at: f64) -> bool {
     true
 }
 
-/// Click for the requested beats, then play from `at`. Returns frames to wait or zero on failure. With 0 beats there is no
+/// Click for the requested beats, which may end in half of one, then play from `at`. Returns frames to wait or zero on
+/// failure. With 0 beats there is no
 /// click and one frame to wait.
-pub fn Engine.count_in(mut e: Engine, at: f64, beats: u32) -> u32 {
-    if !in_range(at, 0.0, MAX_SECONDS) { return 0 }
+pub fn Engine.count_in(mut e: Engine, at: f64, beats: f64) -> u32 {
+    if !in_range(at, 0.0, MAX_SECONDS) || !in_range(beats, 0.0, std.u32.MAX.to_f64()) { return 0 }
     // Use the newest accepted plan. Edits during the count cannot move the promised start.
     let (bpm, bar) = if e.pending { pulse(e.next.plan, at) } else { pulse(e.current.plan, at) }
     let period = 60.0 * e.rate / bpm
-    let frames = if beats == 0 { 1 } else { beat_frame(beats.to_u64(), period) }
+    let frames = if beats == 0.0 { 1 } else { std.num.max(1, beat_frame(beats, period)) }
     if frames > std.u32.MAX.to_u64() { return 0 }
     e.land(Jump { frame: to_frame(at, e.rate), play: false })
     e.count_left = frames
     e.count_pos = 0
     e.count_period = period
-    e.count_bar = bar
+    e.count_bar = [bar]
     frames.to_u32()
 }
 
 /// Stops where playback is now: clips fade out, notes are released and effects ring on. A second stop silences those as well.
 pub fn Engine.stop(mut e: Engine) {
+    // Also while nothing plays, when the effects see no difference.
+    for x in mut e.hand.chain { x.let_go() }
     let stopping = if e.jump is .Some(j) { !j.play } else { e.tailing && e.count_left == 0 }
     if stopping {
         e.fade = ramp_at(e.fade.now)
@@ -954,9 +1040,21 @@ priv fn Engine.render_run(mut e: Engine, mut left: [f32], mut right: [f32]) {
     if e.landed || (e.tailing && e.tail == 0) {
         for u in mut e.units {
             if u.kind == catalog.GLITCH { u.stale = true }
+            // A frozen cloud is not heard after a stop, and keeps its moment for the next start.
+            if u.kind == catalog.GRAINS && u.values[catalog.GRAINS_FREEZE] == 1.0 {
+                let _ = u.device.set(catalog.GRAINS_MIX.to_u32(), if e.tailing { 0.0 } else { u.values[catalog.GRAINS_MIX] })
+            }
             // A held vowel fades after a stop instead of droning on.
             if u.kind == catalog.VOCODER {
                 let _ = u.device.set(catalog.VOC_HOLD, if e.tailing { 0.0 } else { u.values[catalog.VOC_HOLD.to_u64()] })
+            }
+            // So does noise that would go on in silence.
+            if u.kind == catalog.WORN {
+                let _ = u.device.set(catalog.WORN_FOLLOW.to_u32(), if e.tailing { 1.0 } else { u.values[catalog.WORN_FOLLOW] })
+            }
+            // So does a frozen moment.
+            if u.kind == catalog.SPECTRAL {
+                let _ = u.device.set(catalog.SPEC_FREEZE.to_u32(), if e.tailing { 0.0 } else { u.values[catalog.SPEC_FREEZE] })
             }
         }
     }
@@ -976,7 +1074,29 @@ priv fn Engine.render_run(mut e: Engine, mut left: [f32], mut right: [f32]) {
             continue
         }
         let slot = e.current.strips[i].bus
+        let silent_in = false
         if slot == 0 {
+            let s = e.current.strips[i]
+            let deck_quiet = s.deck == NO_UNIT || (e.grid.decks[s.deck].left == 0 && e.grid.decks[s.deck].now is .Song)
+            let can_skip_chain = s.chain.asleep && !s.is_key && !s.is_followed && !s.line.is_used() &&
+                !chain_has_key(e.current.keys, e.current.key_of, s.chain)
+            if can_skip_chain && s.start == 0 && e.current.players[i] == NO_UNIT && deck_quiet && !e.has_input_for(s.id) {
+                let has_song = e.playing && e.hears_song(i) && (
+                    has_active_voice(e.current.voices[s.first..s.limit], coming.pos, n) ||
+                    (e.swap_left > 0 && match s.previous {
+                        .Some(j) => has_active_voice(e.old.voices[e.old.strips[j].first..e.old.strips[j].limit], leaving.pos, n)
+                        .None => false
+                    })
+                )
+                if !has_song {
+                    e.current.strips[i].resting = false
+                    if !e.current.strips[i].is_steady() {
+                        advance_strip_silent(mut e.current.strips[i], mut e.current.taps, n)
+                    }
+                    let _ = e.skip(i)
+                    continue
+                }
+            }
             std.slice.fill(mut e.mix_l[0..n], 0.0)
             std.slice.fill(mut e.mix_r[0..n], 0.0)
             // After a stop the clips are silent; only effects and released notes sound.
@@ -995,14 +1115,15 @@ priv fn Engine.render_run(mut e: Engine, mut left: [f32], mut right: [f32]) {
             if start == 0 || !e.current.strips[i].hurries { e.mix_input(i, n) }
             if start > 0 { e.current.strips[i].intake.pass(start, mut e.mix_l[0..n], mut e.mix_r[0..n]) }
             if start > 0 && e.current.strips[i].hurries { e.mix_input(i, n) }
+            if can_skip_chain && !no_effects(e.current.strips[i].chain) && is_silent(e.mix_l[0..n], e.mix_r[0..n]) {
+                silent_in = true
+            }
         } else {
             let front = e.current.strips[i].front
             e.run_front(slot, front, e.current.strips[i].first < e.current.strips[i].limit, clock, n)
             let bus = e.current.buses[slot]
-            for k in 0..n {
-                e.mix_l[k] = bus.left[k]
-                e.mix_r[k] = bus.right[k]
-            }
+            std.slice.copy_from(mut e.mix_l[0..n], bus.left[0..n])
+            std.slice.copy_from(mut e.mix_r[0..n], bus.right[0..n])
             let s = e.current.strips[i]
             let now = Stand { first: s.first, limit: s.limit, wait: bus.wait }
             let was = Stand {}
@@ -1012,6 +1133,13 @@ priv fn Engine.render_run(mut e: Engine, mut left: [f32], mut right: [f32]) {
             }
             e.stand_in(slot, now, was, coming, leaving, n)
         }
+        if silent_in {
+            if !e.current.strips[i].is_steady() {
+                advance_strip_silent(mut e.current.strips[i], mut e.current.taps, n)
+            }
+            let _ = e.skip(i)
+            continue
+        }
         feed_keys(mut e.current.keys, i, false, e.mix_l[0..n], e.mix_r[0..n])
         hear_track(mut e.current.plan.followers, i, false, e.mix_l[0..n], e.mix_r[0..n])
         read_keys(mut e.current.keys, e.current.key_of, e.current.strips[i].chain, n)
@@ -1019,7 +1147,13 @@ priv fn Engine.render_run(mut e: Engine, mut left: [f32], mut right: [f32]) {
                               e.current.keys, e.current.key_of, e.current.late, mut e.mix_l[0..n], mut e.mix_r[0..n])
         feed_keys(mut e.current.keys, i, true, e.mix_l[0..n], e.mix_r[0..n])
         hear_track(mut e.current.plan.followers, i, true, e.mix_l[0..n], e.mix_r[0..n])
-        if !heard && e.current.strips[i].is_steady() { continue }
+        if !heard && !e.current.strips[i].line.is_used() {
+            if !e.current.strips[i].is_steady() {
+                advance_strip_silent(mut e.current.strips[i], mut e.current.taps, n)
+            }
+            let _ = e.skip(i)
+            continue
+        }
         e.fill_outlets(i, n)
         route(mut e.current.strips[i], mut e.current.taps, mut e.current.buses,
               mut e.mix_l[0..n], mut e.mix_r[0..n])
@@ -1034,20 +1168,16 @@ priv fn Engine.render_run(mut e: Engine, mut left: [f32], mut right: [f32]) {
     let front = e.current.main_front
     e.run_front(0, front, e.current.main_first < e.current.voices.len(), clock, n)
     if e.current.main_first < e.current.voices.len() || (e.swap_left > 0 && e.old.main_first < e.old.voices.len()) {
-        for k in 0..n {
-            e.mix_l[k] = e.current.buses[0].left[k]
-            e.mix_r[k] = e.current.buses[0].right[k]
-        }
+        std.slice.copy_from(mut e.mix_l[0..n], e.current.buses[0].left[0..n])
+        std.slice.copy_from(mut e.mix_r[0..n], e.current.buses[0].right[0..n])
         let now = Stand { first: e.current.main_first, limit: e.current.voices.len(), wait: e.current.buses[0].wait }
         let was = Stand { first: e.old.main_first, limit: e.old.voices.len(), wait: e.old.buses[0].wait }
         e.stand_in(0, now, was, coming, leaving, n)
-        for k in 0..n {
-            e.current.buses[0].left[k] = e.mix_l[k]
-            e.current.buses[0].right[k] = e.mix_r[k]
-        }
+        std.slice.copy_from(mut e.current.buses[0].left[0..n], e.mix_l[0..n])
+        std.slice.copy_from(mut e.current.buses[0].right[0..n], e.mix_r[0..n])
     }
     for b in mut e.current.buses {
-        if b.stand.left > 0 { for _ in 0..n { let _ = held_ramp(mut b.hold, mut b.stand) } }
+        if b.stand.left > 0 { advance_held_ramp(mut b.hold, mut b.stand, n) }
     }
     read_keys(mut e.current.keys, e.current.key_of, e.current.main, n)
     let _ = run_chain(mut e.current.main, e.current.slots, mut e.units, mut e.watch, rest, clock, e.current.plan.paces,
@@ -1057,11 +1187,30 @@ priv fn Engine.render_run(mut e: Engine, mut left: [f32], mut right: [f32]) {
         let bus = e.current.buses[0]
         e.fill_main_outlets(BEFORE_LEVEL, bus.left[0..n], bus.right[0..n])
     }
-    for i in 0..n {
-        let dip = held_ramp(mut e.current.main_hold, mut e.current.main_dip)
-        let g = ramp_next(mut e.gain) * dip * ramp_next(mut e.fade)
-        left[i] = finite_level(e.current.buses[0].left[i] * g)
-        right[i] = finite_level(e.current.buses[0].right[i] * g)
+    if e.current.main_dip.left == 0 && e.gain.left == 0 && e.fade.left == 0 {
+        let g = e.gain.now * e.current.main_dip.now * e.fade.now
+        let gv = std.simd.f32x4.splat(g)
+        let zero = std.simd.f32x4.splat(0.0)
+        let max = std.simd.f32x4.splat(std.f32.MAX)
+        let i = 0u64
+        while i + 4 <= n {
+            let l = std.simd.f32x4.load_slice(e.current.buses[0].left, i) * gv
+            let r = std.simd.f32x4.load_slice(e.current.buses[0].right, i) * gv
+            std.simd.f32x4.store_slice(std.simd.f32x4.select(std.simd.f32x4.abs(l) <= max, l, zero), mut left, i)
+            std.simd.f32x4.store_slice(std.simd.f32x4.select(std.simd.f32x4.abs(r) <= max, r, zero), mut right, i)
+            i += 4
+        }
+        for j in i..n {
+            left[j] = finite_level(e.current.buses[0].left[j] * g)
+            right[j] = finite_level(e.current.buses[0].right[j] * g)
+        }
+    } else {
+        for i in 0..n {
+            let dip = held_ramp(mut e.current.main_hold, mut e.current.main_dip)
+            let g = ramp_next(mut e.gain) * dip * ramp_next(mut e.fade)
+            left[i] = finite_level(e.current.buses[0].left[i] * g)
+            right[i] = finite_level(e.current.buses[0].right[i] * g)
+        }
     }
     e.fill_main_outlets(AFTER_LEVEL, left, right)
 }
@@ -1108,10 +1257,23 @@ priv fn Engine.fade_sources(mut e: Engine, n: u64) {
 }
 
 priv fn Engine.measure(mut e: Engine, left: [f32], right: [f32]) {
-    for i in 0..left.len() {
-        e.peak_l = std.num.max(e.peak_l, left[i].abs())
-        e.peak_r = std.num.max(e.peak_r, right[i].abs())
+    let n = left.len()
+    let i = 0u64
+    let pl = std.simd.f32x4.splat(e.peak_l)
+    let pr = std.simd.f32x4.splat(e.peak_r)
+    while i + 4 <= n {
+        pl = std.simd.f32x4.max(pl, std.simd.f32x4.abs(std.simd.f32x4.load_slice(left, i)))
+        pr = std.simd.f32x4.max(pr, std.simd.f32x4.abs(std.simd.f32x4.load_slice(right, i)))
+        i += 4
     }
+    let peak_l = std.simd.f32x4.reduce_max(pl)
+    let peak_r = std.simd.f32x4.reduce_max(pr)
+    for j in i..n {
+        peak_l = std.num.max(peak_l, left[j].abs())
+        peak_r = std.num.max(peak_r, right[j].abs())
+    }
+    e.peak_l = peak_l
+    e.peak_r = peak_r
 }
 
 /// Fade removed direct tracks. Routed tracks and those with effects already faded through their own buses.
@@ -1257,31 +1419,37 @@ priv fn mix_voices(voices: [Voice], points: [Point], samples: [Sample], edge: Ed
 /// The gain at `x` of a fade from 0 to 1.
 priv fn fade_level(x: f32, curved: bool) -> f32 { if curved { audio.fast_sin01(0.25 * x) } else { x } }
 
-/// Adds the part of a clip that lies in `out`, whose first frame is `edge.pos`.
-priv fn mix_channel(v: Voice, points: [Point], source: [f32], edge: Edge, mut out: [f32]) {
-    if v.offset >= source.len() { return }
-    let from = std.num.max(edge.pos, v.start)
-    let stop = if v.speed == 1.0 { std.num.min(v.stop, v.start + (source.len() - v.offset)) } else { v.stop }
-    let to = std.num.min(edge.pos + out.len(), stop)
-    if from >= to { return }
+/// Adds `src * gain` into `out` using SIMD.
+priv fn mix_steady(src: [f32], gain: f32, mut out: [f32]) {
+    let n = src.len()
+    let i = 0u64
+    if gain == 1.0 {
+        while i + 4 <= n {
+            let sum = std.simd.f32x4.load_slice(out, i) + std.simd.f32x4.load_slice(src, i)
+            std.simd.f32x4.store_slice(sum, mut out, i)
+            i += 4
+        }
+        for j in i..n { out[j] += src[j] }
+    } else {
+        let g = std.simd.f32x4.splat(gain)
+        while i + 4 <= n {
+            let sum = std.simd.f32x4.load_slice(out, i) + std.simd.f32x4.load_slice(src, i) * g
+            std.simd.f32x4.store_slice(sum, mut out, i)
+            i += 4
+        }
+        for j in i..n { out[j] += src[j] * gain }
+    }
+}
+
+/// Adds `src` into `out[at..at+n]` applying clip and transport fades.
+priv fn mix_channel_src(v: Voice, src: [f32], edge: Edge, from: u64, to: u64, stop: u64, at: u64, mut out: [f32]) {
     let n = to - from
-    let at = from - edge.pos
-    // As long as `STEP`.
-    let bent = [0.0f32; 64]
-    if v.speed != 1.0 {
-        for i in 0..n { bent[i] = between(source, v.offset.to_f64() + (from - v.start + i).to_f64() * v.speed) }
-    }
-    if v.count > 0 {
-        if v.speed == 1.0 { std.slice.copy_from(mut bent[0..n], source[v.offset + (from - v.start)..][0..n]) }
-        shape(points[v.first..v.first + v.count], from, mut bent[0..n])
-    }
-    let src = if v.speed == 1.0 && v.count == 0 { source[v.offset + (from - v.start)..][0..n] } else { bent[0..n] }
     let late = v.start < edge.origin && edge.since < edge.jump
     let wrap_in = v.start < edge.loop_start && from >= edge.loop_start && from < edge.loop_start + edge.fade
     let wrap_out = to <= edge.loop_end && stop > edge.loop_end && to + edge.fade > edge.loop_end
     if from >= v.start + v.fade_in && to + v.fade_out <= v.end && !late && !wrap_in && !wrap_out {
         if edge.swap_left == 0 {
-            for i in 0..n { out[at + i] += src[i] * v.gain }
+            mix_steady(src, v.gain, mut out[at..at + n])
         } else {
             let remaining = edge.swap_left - at
             for i in 0..n {
@@ -1306,6 +1474,32 @@ priv fn mix_channel(v: Voice, points: [Point], source: [f32], edge: Edge, mut ou
         }
         out[at + i] += src[i] * g
     }
+}
+
+/// Adds the part of a clip that lies in `out`, whose first frame is `edge.pos`.
+priv fn mix_channel(v: Voice, points: [Point], source: [f32], edge: Edge, mut out: [f32]) {
+    if v.offset >= source.len() { return }
+    let from = std.num.max(edge.pos, v.start)
+    let stop = if v.speed == 1.0 { std.num.min(v.stop, v.start + (source.len() - v.offset)) } else { v.stop }
+    let to = std.num.min(edge.pos + out.len(), stop)
+    if from >= to { return }
+    let n = to - from
+    let at = from - edge.pos
+    if v.speed == 1.0 && v.count == 0 {
+        mix_channel_src(v, source[v.offset + (from - v.start)..][0..n], edge, from, to, stop, at, mut out)
+        return
+    }
+    // As long as `STEP`.
+    let bent = [0.0f32; 64]
+    if v.speed != 1.0 {
+        for i in 0..n { bent[i] = between(source, v.offset.to_f64() + (from - v.start + i).to_f64() * v.speed) }
+    } else {
+        std.slice.copy_from(mut bent[0..n], source[v.offset + (from - v.start)..][0..n])
+    }
+    if v.count > 0 {
+        shape(points[v.first..v.first + v.count], from, mut bent[0..n])
+    }
+    mix_channel_src(v, bent[0..n], edge, from, to, stop, at, mut out)
 }
 
 /// The value at a place between two frames, on a smooth curve through the two on either side of it (Catmull and Rom).
@@ -1335,7 +1529,8 @@ priv fn Engine.delay_clicks(mut e: Engine, clicking: bool, mut left: [f32], mut 
     }
 }
 
-/// Starts a click on each beat of this run, and between them if asked, and adds whatever is still ringing.
+/// Starts a click on each note of this run that the signature counts, and between them if asked, and adds whatever is still
+/// ringing.
 priv fn Engine.render_clicks(mut e: Engine, mut left: [f32], mut right: [f32]) {
     let counting = e.count_left > 0
     let pos = if counting { e.count_pos } else { e.pos }
@@ -1343,18 +1538,16 @@ priv fn Engine.render_clicks(mut e: Engine, mut left: [f32], mut right: [f32]) {
     // Rounding can put the beat before this one on or after `pos`, never two.
     let beats = if counting { pos.to_f64() / e.count_period } else { beat_at(e.current.plan.paces, pos.to_f64(), e.rate).0 }
     let parts = e.ticking.parts
-    let part = (beats * parts.to_f64()).to_u64()
-    if e.click_frame(part) < pos { part += 1 }
-    let next = e.click_frame(part)
+    let click = click_before(e.click_bars(), beats, parts)
+    if e.click_frame(click) < pos { click = click.next(e.click_bars(), parts) }
+    let next = e.click_frame(click)
     for i in 0..left.len() {
         if (counting || (e.current.plan.metronome && e.ticking.song)) && pos + i == next {
-            let beat = part / parts
-            let between = part % parts != 0
-            let first = !between && if counting { beat % e.count_bar == 0 } else { is_first(e.current.plan.bars, beat) }
-            e.tick = tick_of(e.ticking, first, between)
+            let (first, soft) = click.kind(e.click_bars(), parts)
+            e.tick = tick_of(e.ticking, first, soft)
             e.click_left = length
-            part += 1
-            next = e.click_frame(part)
+            click = click.next(e.click_bars(), parts)
+            next = e.click_frame(click)
         }
         if e.click_left > 0 {
             let t = (length - e.click_left).to_f32() / e.rate.to_f32()
@@ -1368,10 +1561,13 @@ priv fn Engine.render_clicks(mut e: Engine, mut left: [f32], mut right: [f32]) {
     }
 }
 
-/// The frame of a click of the count-in or of the song, counted in parts of a beat.
-priv fn Engine.click_frame(e: Engine, part: u64) -> u64 {
-    let beat = part.to_f64() / e.ticking.parts.to_f64()
+/// The bars of the count-in or of the song.
+priv fn Engine.click_bars(e: Engine) -> [Bars] { if e.count_left > 0 { e.count_bar[..] } else { e.current.plan.bars.view_of() } }
+
+/// The frame of a click of the count-in or of the song.
+priv fn Engine.click_frame(e: Engine, click: ClickPlace) -> u64 {
+    let beat = click.beat(e.click_bars(), e.ticking.parts)
     if e.count_left > 0 { (beat * e.count_period + 0.5).to_u64() } else { song_beat_frame(e.current.plan.paces, beat, e.rate) }
 }
 
-priv fn beat_frame(beat: u64, per_beat: f64) -> u64 { (beat.to_f64() * per_beat + 0.5).to_u64() }
+priv fn beat_frame(beat: f64, per_beat: f64) -> u64 { (beat * per_beat + 0.5).to_u64() }
