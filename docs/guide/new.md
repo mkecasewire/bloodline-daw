@@ -8,6 +8,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 
 ## 31 December 2026
 
+- **Choose how hard to hit for each recording of a drum.** Drag the borders between the layers of a pad, let **From loudness** set them, or
+  blend softly from one to the next. Kits from Hydrogen and the MPC bring their own. Read more in [Instruments](instruments.md).
 - **Hear past the faults of your room.** A microphone finds the bass notes that boom at your desk, and Bloodline turns them down for your
   ears only. [Check your room…](app) Read more in [Mixing](mixing.md).
 - **Hum a note and play it on every key.** Right-click a clip of one note and choose **Edit audio › Instrument of its tones…**. High keys are as slow

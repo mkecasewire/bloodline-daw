@@ -8,6 +8,7 @@ priv struct Settings {
     params: Vec<f64>
     samples: Vec<u32>
     plugin: Option<Plugin>
+    pad_borders: Vec<f64> = []
 }
 
 // The settings that wait behind a device.
@@ -19,7 +20,7 @@ priv struct Other {
     kept: Settings
 }
 
-priv fn settings_of(d: Device) -> Settings { Settings { params: d.params.clone(), samples: d.samples.clone(), plugin: d.plugin.clone() } }
+priv fn settings_of(d: Device) -> Settings { Settings { params: d.params.clone(), samples: d.samples.clone(), plugin: d.plugin.clone(), pad_borders: d.pad_borders.clone() } }
 
 priv fn other_of(p: Project, id: u32) -> Option<Other> {
     if p.others.find_index({ x => x.device == id }) is .Some(i) { .Some(p.others[i].clone()) } else { .None }
@@ -130,6 +131,7 @@ priv fn exchange(mut p: Project, to: Settings, made: Other) {
         d.params = to.params.clone()
         d.samples = to.samples.clone()
         d.plugin = to.plugin.clone()
+        d.pad_borders = to.pad_borders.clone()
     }
     p.others.retain { x => x.device != made.device }
     p.others.push(made.clone())

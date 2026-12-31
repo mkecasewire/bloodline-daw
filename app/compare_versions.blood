@@ -164,6 +164,7 @@ priv fn tell_device(mut out: Telling, a: session.Device, b: session.Device, of: 
     else if count > 0 { out.push("$what: ${std.text.join(moved, "; ")}.") }
     if a.branch != b.branch { out.push(if b.branch == 0 { "$what is no longer in a branch of a Split." } else { "$what is now in branch ${b.branch} of a Split." }) }
     if a.plugin != b.plugin { out.push("$what has other settings.") }
+    if a.pad_borders != b.pad_borders { out.push("$what plays the layers of its pads at other strengths.") }
     if a.samples != b.samples { out.push("$what plays other sounds.") }
     if a.key != b.key || a.key_before != b.key_before { out.push("$what follows another track.") }
     if a.motions != b.motions { out.push("$what moves by itself in another way.") }
