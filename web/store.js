@@ -1391,14 +1391,17 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
     }
   }
 
-  function dropRescue() {
-    keeping = false
+  /** Forgets the recording, or only its sound before the frame `before`. */
+  function dropRescue(before) {
+    if (before === undefined) keeping = false
     if (!writable) return
     const mine = rescueKey()
     return transaction(db, 'readwrite', (_, samples) => {
       const keys = samples.getAllKeys()
       keys.onsuccess = () => {
-        for (const key of keys.result) if (key === mine || key[0] === mine) samples.delete(key)
+        for (const key of keys.result) {
+          if (before === undefined ? key === mine || key[0] === mine : key[0] === mine && key[1] < before) samples.delete(key)
+        }
       }
     }).catch((error) => console.warn('An old recording was not cleared.', error))
   }
@@ -1457,7 +1460,7 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
     /**
      * Keeps a recording while it is made, so that a crash or a reload does not lose it. `begin(info)` replaces the one
      * before, `piece(frame, channels)` adds sound, `notes(number, part)` what was played, and `end()` forgets it all, once
-     * the project has the recording. `read()` gives what an earlier page left, as `{ ...info, from, end, channels, notes }`,
+     * the project has the recording, or `end(frame)` only the sound before a frame. `read()` gives what an earlier page left, as `{ ...info, from, end, channels, notes }`,
      * or undefined. The frames `from` and `end` and the number of channels are there only with sound, which
      * `sound(channel)` reads, one at a time to save memory.
      */
@@ -1469,7 +1472,7 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
       }),
       piece: (frame, channels) => enqueue(() => keepPieces(channels.map((data, i) => [data, [rescueKey(), frame, i]]))),
       notes: (number, part) => enqueue(() => keepPieces([[part, [rescueKey(), 'notes', number]]])),
-      end: () => enqueue(dropRescue),
+      end: (before) => enqueue(() => dropRescue(before)),
       read: () => enqueue(readRescue),
       sound: (channel) => enqueue(() => readSound(channel)),
     },

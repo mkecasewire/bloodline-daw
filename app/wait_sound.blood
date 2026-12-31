@@ -1,0 +1,350 @@
+/// "Wait for sound": the input is listened to, and each piece that is louder than a mark is recorded by itself, from half a second
+/// before it on. `web/wait-sound.js` is the side of the host. Also the menu of the Record button, which opens it.
+namespace app;
+
+// Requests to the host; see docs/architecture.md.
+/// How loud the input must be, linear.
+priv const WAIT_MARK: u32 = 450
+/// The next take waits for sound, and each piece ends after so many seconds of quiet, 0 for never.
+priv const WAIT_QUIET: u32 = 451
+/// The pieces are to become takes.
+priv const STACK_PIECES: u32 = 452
+/// The same as in recording.blood.
+priv const RECORD_PIECES: u32 = 9
+
+/// The seconds of quiet to choose from.
+priv const WAIT_ENDS: [u32; 5] = [0, 2, 3, 5, 10]
+/// Where the mark can be, linear: from -50 dB up to the loudest.
+const LOWEST_MARK: f64 = 0.00316
+priv const WAIT_W: f64 = 700.0
+priv const WAIT_H: f64 = 372.0
+priv const WAIT_WORD_H: f64 = 136.0
+priv const RECORD_MENU_W: f64 = 210.0
+
+@derive(Copy)
+pub enum WaitMsg {
+    Open
+    /// A click inside the window.
+    Ignore
+    /// Begins to listen, or ends that.
+    Toggle
+    Quiet { seconds: u32 }
+    Takes { on: bool }
+    /// The place on the meter from 0 to 1.
+    Mark { at: f64, phase: Phase }
+    Step { up: bool }
+}
+
+/// The choices, which stay for the next time, and the pieces of the take under way. None of it is saved.
+pub struct WaitSound {
+    mark: f64 = 0.05
+    quiet: u32 = 3
+    /// The pieces become takes of one place, not clips one after the other.
+    takes: bool = false
+    sliding: bool = false
+    /// The take under way waits for sound.
+    pub on: bool = false
+    /// Something is loud enough now, and since when on the UI clock.
+    heard: bool = false
+    since: u64 = 0
+    /// Where the first piece lies, the tracks and the clips of each piece on them.
+    from: f64 = 0.0
+    tracks: Vec<u32> = []
+    pieces: Vec<Vec<u32>> = []
+}
+
+/// Handles a message of the window.
+fn Model.on_wait(mut m: Model, msg: WaitMsg) {
+    // Every message closes the menu, so it opens again here.
+    m.menu = .WaitSound
+    m.stale = true
+    match msg {
+        .Ignore => ()
+        .Open => if !m.taking() && m.rec.armed.is_empty() && m.track is .Some(id) && m.song.track(id) is .Some(t) && t.kind == session.TRACK && t.instrument.is_none() { m.arm(id) }
+        .Quiet { seconds } => if !m.taking() { m.wait.quiet = seconds }
+        .Takes { on } => if !m.taking() { m.wait.takes = on }
+        .Mark { at, phase } => {
+            m.wait.sliding = !(phase is .Up)
+            m.set_mark(at)
+        }
+        .Step { up } => m.set_mark(level_at(m.wait.mark) + if up { 0.02 } else { -0.02 })
+        .Toggle => if m.taking() { m.finish_take() } else { m.wait_for_sound() }
+    }
+}
+
+// The meter shows the square root of the level.
+fn Model.set_mark(mut m: Model, at: f64) {
+    if !at.is_finite() { return }
+    let root = at / level_at(1.0)
+    m.wait.mark = std.f64.clamp(root * root * (if root < 0.0 { 0.0 } else { 1.0 }), LOWEST_MARK, 1.0)
+    if m.wait.on { m.ask(WAIT_MARK, m.wait.mark) }
+}
+
+priv fn Model.wait_for_sound(mut m: Model) {
+    if m.cell_taking() { m.notice = stop_first("wait for sound"); return }
+    if !m.records_input() { m.notice = "Press R on an audio track to choose an input first."; return }
+    if !m.ready_to_record() { return }
+    let tracks = [a.track for a in m.rec.armed]
+    if !m.song.begin_takes(tracks, 0, m.marker) { return }
+    if m.preview.playing { m.preview_play(false) }
+    quiet_idea(mut m)
+    if m.clock.playing { m.place(m.position(), false); m.ask(STOP, 0.0) }
+    m.rec.stage = .Running
+    m.rec.still = true
+    m.rec.loops = false
+    m.rec.from = m.marker
+    m.wait.on = true
+    m.wait.heard = false
+    m.wait.from = m.marker
+    m.wait.tracks = move tracks
+    m.wait.pieces = []
+    for a in mut m.rec.armed { a.peak = 0.0; a.wave.clear() }
+    m.ask(WAIT_MARK, m.wait.mark)
+    m.ask(WAIT_QUIET, m.wait.quiet.to_f64())
+    m.ask(RECORD_PIECES, session.beats_to_seconds(m.marker, m.bpm()))
+}
+
+/// Places a piece, a sample for each armed track, and makes room for the next one from the bar line after it on.
+fn Model.place_piece(mut m: Model, samples: [u32]) -> bool {
+    if !m.wait.on || !m.taking() || samples.len() != m.wait.tracks.len() { return false }
+    m.cancel_drag()
+    m.stale = true
+    let made = m.song.end_takes(samples, 0.0, session.PlayedNotes { start: 0.0, dur: 0.0, notes: [] })
+    let next = m.keep_piece(made)
+    m.rec.from = next
+    // Without room for the next one it only gets no clip: its sound stays with the project audio.
+    let _ = m.song.begin_takes(m.wait.tracks, 0, next)
+    made.len() == samples.len()
+}
+
+// Notes the clips of a piece and selects them. Returns the first bar line after them.
+priv fn Model.keep_piece(mut m: Model, made: [u32]) -> f64 {
+    let end = m.rec.from
+    for id in made { if m.song.clip(id) is .Some(c) { end = std.f64.max(end, c.end(m.bpm())) } }
+    if made.len() == m.wait.tracks.len() { m.wait.pieces.push(made.to_vec()) }
+    if !made.is_empty() {
+        m.picked = made.to_vec()
+        m.range = .None
+        m.on_track = false
+    }
+    let bars = m.bars()
+    bars.beat_of(std.f64.ceil(bars.bars(end) - 0.000001))
+}
+
+/// After the last piece was placed: has the host make takes of all of them, if they are to be that.
+fn Model.end_wait(mut m: Model, kept: bool) {
+    if !m.wait.on || m.taking() { return }
+    m.wait.on = false
+    m.wait.heard = false
+    m.rec.still = false
+    m.stale = true
+    if kept { let made = m.picked.clone(); let _ = m.keep_piece(made) }
+    if m.wait.takes && m.wait.pieces.len() > 1 { m.ask(STACK_PIECES, 0.0) }
+    else if m.wait.pieces.len() > 1 { m.notice = "${m.wait.pieces.len()} pieces were recorded, one after the other." }
+}
+
+// The pieces that are still as they were placed.
+fn Model.whole_pieces(m: Model) -> Vec<Vec<u32>> {
+    [p.clone() for p in m.wait.pieces if p.len() == m.wait.tracks.len() && p.view_of().all({ id => m.song.clip(id) is .Some(c) && m.wait.tracks.contains(c.track) && c.offset == 0.0 })]
+}
+
+fn Model.stack_pieces(mut m: Model, samples: [u32], pass: f64) -> bool {
+    let whole = m.whole_pieces()
+    if m.taking() || whole.len() < 2 || !pass.is_finite() { return false }
+    m.cancel_drag()
+    let clips: Vec<u32> = []
+    for p in whole { clips.append_copy(p) }
+    let made = m.song.stack_takes(clips, m.wait.tracks, samples, m.wait.from, pass, whole.len().to_u32())
+    if made.is_empty() { return false }
+    m.wait.pieces = []
+    m.notice = "The ${whole.len()} pieces are takes to choose from. The last one plays."
+    m.picked = made
+    m.range = .None
+    m.on_track = false
+    m.track = .Some(m.wait.tracks[0])
+    m.prune()
+    m.reveal_picked()
+    m.stale = true
+    true
+}
+
+/// What the status bar says meanwhile.
+fn Model.wait_text(m: Model, name: str) -> str {
+    if m.wait.heard { "Recording to $name. ${m.wait_end_text()}" } else { "Waiting for sound on $name. Press Stop to end." }
+}
+
+priv fn Model.wait_end_text(m: Model) -> str {
+    if m.wait.quiet == 0 { "It goes on until you press Stop." } else { "It ends after ${m.wait.quiet} seconds of quiet." }
+}
+
+/// Says that a piece begins or ends. False if the app does not wait for sound.
+@export("app_wait_heard")
+pub fn app_wait_heard(handle: u64, on: bool) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.hear_piece(on)
+}
+
+fn Model.hear_piece(mut m: Model, on: bool) -> bool {
+    if !m.wait.on || !m.taking() { return false }
+    m.wait.heard = on
+    m.wait.since = m.clock.now
+    if on { for a in mut m.rec.armed { a.wave.clear() } }
+    m.stale = true
+    true
+}
+
+/// Places a piece, a complete sample for each of `app_input_routes`, and goes on waiting. False if not every one has a place.
+@export("app_wait_piece")
+pub fn app_wait_piece(handle: u64, ids: [u32]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.place_piece(ids)
+}
+
+/// Writes how many tracks the pieces have and then the samples of each piece, for request 452; returns the words needed, 0 if there
+/// is nothing to make takes of.
+@export("app_wait_pieces")
+pub fn app_wait_pieces(handle: u64, mut out: [u32]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let whole = s.model.whole_pieces()
+    if whole.len() < 2 { return 0 }
+    let words: Vec<u32> = [s.model.wait.tracks.len().to_u32()]
+    for p in whole { for id in p { words.push(if s.model.song.clip(id) is .Some(c) { c.sample } else { 0 }) } }
+    if out.len() >= words.len() { for i in 0..words.len() { out[i] = words[i] } }
+    words.len().to_u32()
+}
+
+/// Puts one sample for each track in the place of the pieces, which it holds as rounds of `pass_s` seconds. False if they stay.
+@export("app_wait_stack")
+pub fn app_wait_stack(handle: u64, ids: [u32], pass_s: f64) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.stack_pieces(ids, pass_s)
+}
+
+/// The Record button of the bar, with a menu on a right click.
+fn record_button(mut v: ui.View<Msg>, label: str, on: bool) {
+    let look: Look = if on { .Record } else { .Plain }
+    v.stack("record", ui.Box { w: px(29.0), h: px(24.0) }) { mut v =>
+        let style = button_style(mut v, look, true, ui.Font.sized(0.0, 0))
+        v.button_box("press", label, .Fill, .Fill, style, Msg.Record)
+        v.describe(0, "Right-click for more ways to record")
+        v.on_input(|move e| { if e.kind is .Down { button: .Right, .. } { .Send(.Open { menu: .Record }) } else { .Pass } })
+        icon_at(mut v, .Record, 29.0, 24.0, colours(look).2)
+    }
+}
+
+fn record_menu(mut v: ui.View<Msg>, m: Model) {
+    // Record is 179 pixels after the signature.
+    panel(mut v, m, signature_x(mut v, m) + 178.0, BAR_H, RECORD_MENU_W, 4.0 * ITEM_H) { mut v =>
+        item(mut v, "wait", "Wait for sound…", RECORD_MENU_W, m.wait.on, Msg.WaitSound { msg: .Open })
+        item(mut v, "between", "Only the selection", RECORD_MENU_W, m.rec.between.on, Msg.Between { msg: .Toggle })
+        item(mut v, "keep", "Keep what I just played", RECORD_MENU_W, false, Msg.KeepPlayed { act: .Ask })
+        item(mut v, "assign", "Assign to a controller…", RECORD_MENU_W, false, Msg.Controllers { msg: .Pads })
+    }
+}
+
+priv fn wait_ask(move msg: WaitMsg) -> Msg { Msg.WaitSound { msg } }
+
+fn wait_panel(mut v: ui.View<Msg>, m: Model) {
+    let w = std.f64.min(WAIT_W, m.w - 16.0)
+    let x = m.wait
+    let busy = m.taking()
+    let inner = w - 32.0
+    panel(mut v, m, std.f64.floor((m.w - w) / 2.0), std.f64.floor((m.h - WAIT_H) / 2.0), w, WAIT_H) { mut v =>
+        v.stack("dialog", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.rect("inside", ui.Box { w: .Fill, h: .Fill })
+            v.on_click(wait_ask(.Ignore))
+            v.decorative()
+            // No button has to be found to end it.
+            v.key(.Space, ui.Mods {}, wait_ask(.Toggle))
+            v.col("wait", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(16.0), gap: 8.0 }) { mut v =>
+                line(mut v, "title", "Wait for sound", 14.0, ui.FACE_SEMIBOLD, TEXT)
+                wait_word(mut v, m, inner)
+                wait_meter(mut v, m, inner)
+                wait_choice(mut v, "quiet", "End after quiet") { mut v =>
+                    for seconds in WAIT_ENDS {
+                        let label = if seconds == 0 { "Never" } else { "$seconds seconds" }
+                        wait_option(mut v, label, x.quiet == seconds, busy, if seconds == 0 { 60.0 } else { 78.0 }, .Quiet { seconds })
+                    }
+                }
+                wait_choice(mut v, "become", "Several pieces") { mut v =>
+                    wait_option(mut v, "Clips one after the other", !x.takes, busy, 160.0, .Takes { on: false })
+                    wait_option(mut v, "Takes of one place", x.takes, busy, 130.0, .Takes { on: true })
+                }
+                whole_line(mut v, "about", "Recording begins half a second before the sound. A click alone does not start it. The song stays silent.", 11.0, 0, DIM_TEXT)
+                v.space()
+                v.row("bottom", ui.Box { h: px(28.0), gap: 8.0, align: .Center }) { mut v =>
+                    let tracks = [track_name(m, a.track) for a in m.rec.armed if a.pick.song.is_none()]
+                    let to = if tracks.is_empty() { "Press R on an audio track first." } else if tracks.len() > 2 { "To ${tracks.len()} tracks" } else { "To ${std.text.join(tracks, " and ")}" }
+                    line(mut v, "to", to, 11.0, 0, DIM_TEXT)
+                    v.space()
+                    button(mut v, "close", "Close", .Plain, 80.0, 28.0, false, Msg.Escape)
+                    button(mut v, "go", if busy { "Stop" } else { "Start waiting" }, if busy { .Record } else { .On }, 120.0, 28.0, false, wait_ask(.Toggle))
+                }
+            }
+        }
+    }
+}
+
+// What happens now, as large as the window allows.
+priv fn wait_word(mut v: ui.View<Msg>, m: Model, w: f64) {
+    let x = m.wait
+    let (word, bg, ink): (str, u32, u32) = if m.rec.stage is .Saving { ("SAVING", FIELD, TEXT) } else if x.heard { ("RECORDING", RED, WHITE) } else if x.on { ("WAITING", TEXT, FIELD) } else { ("READY", FIELD, DIM_TEXT) }
+    let size = std.f64.floor(std.f64.min(96.0, w / 6.8))
+    v.stack("now", ui.Box { w: px(w), h: px(WAIT_WORD_H) }) { mut v =>
+        block(mut v, 0.0, 0.0, w, WAIT_WORD_H, rgb(bg))
+        write(mut v, word, 0.0, 4.0 + (100.0 - size) / 2.0, w, size * 1.15, ink, ui.Font.aligned(size.to_f32(), ui.FACE_BOLD, .Center))
+        let count = x.pieces.len()
+        let done = if count == 1 { "1 piece recorded" } else { "$count pieces recorded" }
+        let more = if x.heard { "${(m.clock.now - std.num.min(m.clock.now, x.since)) / 1000000000} seconds" } else if !x.on { "Play or sing, and set the mark between the quiet and your sound" } else { done }
+        write(mut v, more, 0.0, 112.0, w, 18.0, ink, ui.Font.aligned(13.0, ui.FACE_SEMIBOLD, .Center))
+    }
+}
+
+priv fn wait_meter(mut v: ui.View<Msg>, m: Model, room: f64) {
+    let w = room - 88.0
+    let most = level_at(1.0)
+    let at = std.f64.min(1.0, level_at(m.wait.mark) / most)
+    let level: f64 = 0.0
+    for a in m.rec.armed { level = std.f64.max(level, a.level) }
+    let shown = std.f64.min(1.0, level_at(level) / most)
+    let text = gain_text(m.wait.mark)
+    let sliding = m.wait.sliding
+    v.row("meter", ui.Box { h: px(34.0), align: .Center }) { mut v =>
+        v.stack("mark", ui.Box { w: px(w), h: px(34.0) }) { mut v =>
+            block(mut v, 0.0, 8.0, w, 18.0, rgb(METER))
+            block(mut v, 0.0, 8.0, std.f64.round(w * shown), 18.0, rgb(if level >= m.wait.mark { SIGNAL } else { METER_LEVEL }))
+            block(mut v, std.f64.round((w - 4.0) * at), 1.0, 4.0, 32.0, rgb(TEXT))
+            let clear = invisible(mut v)
+            v.button_box("press", "How loud the sound must be", .Fill, .Fill, clear, wait_ask(.Ignore))
+            describe_slider(mut v, at, text)
+            for (key, up) in [(ui.KeyIn.Right, true), (.Up, true), (.Left, false), (.Down, false)] { v.on_key(key, ui.Mods {}, wait_ask(.Step { up })) }
+            v.on_input(|move e| {
+                let to = (e.x / std.f32.max(1.0, e.rect.w)).to_f64() * most
+                match e.kind {
+                    .Down { button: .Left, .. } => .Send(wait_ask(.Mark { at: to, phase: .Down }))
+                    .Move if sliding => .Send(wait_ask(.Mark { at: to, phase: .Move }))
+                    .Up { .. } | .Cancel if sliding => .Send(wait_ask(.Mark { at: to, phase: .Up }))
+                    _ => .Pass
+                }
+            })
+        }
+        v.text_box("value", "  $text", px(88.0), px(18.0), v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_SEMIBOLD), color: .Some(rgb(TEXT)) }))
+    }
+}
+
+priv fn wait_choice(mut v: ui.View<Msg>, key: str, name: str, body: |mut ui.View<Msg>| -> ()) {
+    v.row(key, ui.Box { h: px(26.0), align: .Center }) { mut v =>
+        v.text_box("name", name, px(110.0), px(16.0), v.style(ui.Style { font: ui.Font.sized(11.0, 0), color: .Some(rgb(DIM_TEXT)) }))
+        group(mut v, "choices", body)
+    }
+}
+
+// They stay as they are while the input is listened to.
+priv fn wait_option(mut v: ui.View<Msg>, name: str, on: bool, busy: bool, w: f64, move msg: WaitMsg) {
+    button(mut v, name, name, if on { .On } else if busy { .Off } else { .Plain }, w, 24.0, true, wait_ask(move msg))
+    v.describe(if on { ui.SELECTABLE | ui.SELECTED } else if busy { ui.DISABLED } else { ui.SELECTABLE }, "")
+}

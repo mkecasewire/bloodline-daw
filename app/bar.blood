@@ -156,7 +156,7 @@ priv fn bar_transport(mut v: ui.View<Msg>, m: Model) {
             }
             transport_button(mut v, "stop", tr(lang, "bar.stop_label"), .Stop, .Plain, 29.0, 24.0, Msg.Stop)
             transport_button(mut v, "loop", m.with_key(tr(lang, "bar.loop"), "Ctrl+L"), .Loop, if p.loop_on { .On } else { .Plain }, 29.0, 24.0, Msg.ToggleLoop)
-            transport_button(mut v, "record", if (m.taking() || m.cell_taking()) { tr(lang, "bar.stop_recording") } else { tr(lang, "bar.record") }, .Record, if (m.taking() || m.cell_taking()) { .Record } else { .Plain }, 29.0, 24.0, Msg.Record)
+            record_button(mut v, if (m.taking() || m.cell_taking()) { tr(lang, "bar.stop_recording") } else { tr(lang, "bar.record") }, m.taking() || m.cell_taking())
         }
         if m.edit is .Some(e) && e.what is .Position {
             edit_field(mut v, e, "Go to time or bar", position_w(m), 26.0)

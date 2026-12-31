@@ -484,6 +484,7 @@ pub fn Model.take_text(m: Model) -> str {
             "Recording to $name in $left ${if left == 1 { "beat" } else { "beats" }}. Escape cancels."
         }
         .Running => {
+            if m.wait.on { return m.wait_text(name) }
             if m.rec.still { return "Recording to $name from the first sound on. Press Space or Stop to end the take." }
             if m.between_text(name) is .Some(text) { return text }
             if m.song.adds_notes() { return m.adding_text(name) }
@@ -629,7 +630,8 @@ priv fn draw_commands(mut v: ui.View<Msg>, m: Model) {
                 let label = if m.shows_takes(track) { "Hide takes" } else { "Show ${m.take_count(track)} takes" }
                 button(mut v, "takes", label, .Plain, w - 135.0, 24.0, false, Msg.Takes { msg: .Show { track } })
             }
-            button(mut v, "close", "Close panel", .Plain, if takes.is_some() { 130.0 } else { w }, 24.0, false, Msg.CloseRecorder)
+            else { button(mut v, "wait", "Wait for sound…", .Plain, w - 135.0, 24.0, false, Msg.WaitSound { msg: .Open }) }
+            button(mut v, "close", "Close panel", .Plain, 130.0, 24.0, false, Msg.CloseRecorder)
         }
     }
 }
@@ -642,6 +644,7 @@ priv fn draw_level(mut v: ui.View<Msg>, m: Model) {
             .Idle if m.launch.open => (if m.cell_taking() { "Recording into the launcher" } else { "Ready to record into the launcher" }, if m.cell_taking() { RED } else { TEXT })
             .Idle => (m.ready_text(), TEXT)
             .CountIn => ("Count-in", RED)
+            .Running if m.wait.on => (if m.wait.heard { "Recording" } else { "Waiting for sound" }, RED)
             .Running => ("Recording", RED)
             .Saving => ("Saving", RED)
         }

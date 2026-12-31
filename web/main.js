@@ -86,6 +86,7 @@ import { createOwnTemplates, TEMPLATE_FILE } from './own-templates.js'
 import { createCellTake } from './cell-take.js'
 import { createLastPlayed, createPlayedTrack } from './last-played.js'
 import { createStrays } from './strays.js'
+import { createSoundWait, stackTakes } from './wait-sound.js'
 import { createWhatChanged } from './what-changed.js'
 import { createLiveTake } from './live-take.js'
 import { showSheet, markSheet } from './sheet-view.js'
@@ -318,6 +319,9 @@ const EFFECT = {
   credits: 383,
   songMix: 360,
   micCheck: 271,
+  waitMark: 450,
+  waitQuiet: 451,
+  stackTakes: 452,
   room: 378,
   catchIdea: 309,
   video: 80,
@@ -1551,6 +1555,15 @@ const cellTake = createCellTake({
   store: keepRecordings,
   report: show,
 })
+const soundWait = createSoundWait({
+  recorder: () => recorder,
+  heard(on) {
+    ui.exports.app_wait_heard(ui.handle, on)
+    ui.wake()
+  },
+  keep: store.rescue,
+  place: placePiece,
+})
 const output = createOutput({
   media: navigator.mediaDevices,
   context: audio.context,
@@ -1936,6 +1949,13 @@ function perform(effect, argument) {
       return void (takeMarks = { start: argument, end: argument })
     case EFFECT.takeTo:
       return void (takeMarks.end = argument)
+    case EFFECT.waitMark:
+      waitMark = argument
+      return soundWait.mark(argument)
+    case EFFECT.waitQuiet:
+      return void (waitQuiet = argument)
+    case EFFECT.stackTakes:
+      return enqueue(stackPieces, 0)
     case EFFECT.takeSound:
       return void (takeSound = true)
     case EFFECT.songSources:
@@ -3127,6 +3147,10 @@ let takeNotes = 0
 let loopEnd = null
 // Whether the next take leaves the song alone and starts with its first sound.
 let takeSound = false
+// How loud the input must be for a take that waits for sound, and after how many seconds of quiet the next one ends, 0 for
+// never; null if it does not wait.
+let waitMark = 1
+let waitQuiet = null
 // The two marks, in seconds of the song, if the next take is only what lies between them.
 let takeMarks = null
 
@@ -3312,6 +3336,8 @@ function record(at) {
   loopEnd = null
   takeSound = false
   takeMarks = null
+  const quiet = waitQuiet
+  waitQuiet = null
   const count = () => audio.count(at, countIn)
   const track = notes ? ui.exports.app_live_track(ui.handle) : 0
   if (notes === 2) {
@@ -3346,6 +3372,12 @@ function record(at) {
       audio.outlets(songs, later)
       delay = () => later / rate
     }
+    const names = routes.map(({ channels, song }) => (routes.length === 1 ? '' : song ? `, ${song.track ? 'a track' : 'Main'}` : `, ${channels.length === 1 ? 'input' : 'inputs'} ${channels.map((channel) => channel + 1).join(' + ')}`))
+    if (quiet !== null) {
+      soundWait.begin({ use, mark: waitMark, quiet, rate, info: { at, track: 0, parts } })
+      take = { waits: true, parts, names, heard: false }
+      return refreshReload()
+    }
     take = startTake(recorder, rate, both, delay, {
       loop,
       marks,
@@ -3355,7 +3387,7 @@ function record(at) {
     })
     take.parts = parts
     take.sound = sound
-    take.names = routes.map(({ channels, song }) => (routes.length === 1 ? '' : song ? `, ${song.track ? 'a track' : 'Main'}` : `, ${channels.length === 1 ? 'input' : 'inputs'} ${channels.map((channel) => channel + 1).join(' + ')}`))
+    take.names = names
     refreshReload()
   } catch (error) {
     show(error.message)
@@ -3381,6 +3413,7 @@ function endTake(ids, { offset, pass, takes, take: chosen } = { offset: 0, pass:
 
 /** Hands the recording to the app. Does nothing if there is none, or if it is already on its way. */
 async function keepTake() {
+  if (take?.waits) return soundWait.stop()
   if (!take || take.keeping) return
   const mine = take
   mine.keeping = true
@@ -3404,11 +3437,7 @@ async function keepTake() {
   }
   const made = []
   try {
-    const name = `Recording ${new Date().toLocaleTimeString()}`
-    for (const [i, part] of mine.parts.entries()) {
-      const sample = { rate, channels: part.map((k) => channels[k]) }
-      made.push([await importSample(`${name}${mine.names[i]}`, sample), sample])
-    }
+    await importTake(mine, rate, channels, made)
     if (!endTake(made.map(([id]) => id), recording)) show('Not every recording fitted on its track. You find them under Project audio.')
     await keepRecordings(made)
   } catch (error) {
@@ -3421,8 +3450,73 @@ async function keepTake() {
   }
 }
 
-/** Stores recordings, `[id, sample]` each, with their project. Only then is the copy for a crash no longer needed. */
-async function keepRecordings(made) {
+/** Imports the sound of each track of a take, and adds `[id, sample]` of it to `made`. */
+async function importTake({ parts, names }, rate, channels, made) {
+  const name = `Recording ${new Date().toLocaleTimeString()}`
+  for (const [i, part] of parts.entries()) {
+    const sample = { rate, channels: part.map((k) => channels[k]) }
+    made.push([await importSample(`${name}${names[i]}`, sample), sample])
+  }
+}
+
+/** Hands a piece to the app that waited for sound, and stores it with the song. After the `last` one the app waits no longer. */
+async function placePiece({ rate, channels, error }, last) {
+  const mine = take
+  const made = []
+  let handed = false
+  try {
+    if (error) throw error
+    if (channels[0].length) {
+      mine.heard = true
+      await importTake(mine, rate, channels, made)
+      const ids = Uint32Array.from(made, ([id]) => id)
+      handed = true
+      const placed = last ? endTake(ids) : lend(ui.exports, [ids], (ptr, length) => ui.exports.app_wait_piece(ui.handle, ptr, length))
+      if (!placed) show('Not every recording fitted on its track. You find them under Project audio.')
+    } else if (last) {
+      endTake([])
+      if (!mine.heard) status('Nothing was louder than the mark. Drag the mark on the meter to the left, then try again.')
+    }
+    ui.wake()
+    return await keepRecordings(made, false)
+  } catch (problem) {
+    if (problem instanceof WebAssembly.RuntimeError) onAppError(problem)
+    else {
+      if (!handed) for (const [id] of made) ui.exports.app_import_cancel(ui.handle, id)
+      if (last && take === mine) endTake([])
+      show(`The recording was not kept: ${problem.message}.${store.writable() ? ' Reload the page to try once more.' : ''}`)
+    }
+    throw problem
+  }
+}
+
+/** Makes takes of one place out of the pieces that were recorded one after the other. If that fails, they stay as they are. */
+async function stackPieces() {
+  const [tracks, ...ids] = pull(ui.exports, Uint32Array, (ptr, length) => ui.exports.app_wait_pieces(ui.handle, ptr, length))
+  if (!tracks) return
+  const made = []
+  try {
+    const all = []
+    for (const id of ids) all.push(await store.sample(id))
+    const { rate } = all[0]
+    let pass = 0
+    for (let i = 0; i < tracks; i++) {
+      const { channels, frames } = stackTakes(all.filter((_, k) => k % tracks === i).map((one) => one.channels))
+      pass = frames / rate
+      made.push([await importSample(`Takes ${new Date().toLocaleTimeString()}`, { rate, channels }), { rate, channels }])
+    }
+    if (!lend(ui.exports, [Uint32Array.from(made, ([id]) => id)], (ptr, length) => ui.exports.app_wait_stack(ui.handle, ptr, length, pass))) throw Error('there is no room for them')
+    ui.wake()
+  } catch (error) {
+    if (error instanceof WebAssembly.RuntimeError) return onAppError(error)
+    for (const [id] of made) ui.exports.app_import_cancel(ui.handle, id)
+    return show(`The pieces stay clips one after the other, because they could not become takes: ${error.message}.`)
+  }
+  await keepRecordings(made, false)
+}
+
+/** Stores recordings, `[id, sample]` each, with their project. Only then is the copy for a crash no longer needed, which `ends` forgets. Resolves to whether the song was saved. */
+async function keepRecordings(made, ends = true) {
   storing++
   try {
     // Asked for all at once, so that the engine and the preview, which read them now, find every one. They are written in turn.
@@ -3431,7 +3525,9 @@ async function keepRecordings(made) {
     storing--
   }
   refreshReload()
-  if (await saveNow(true)) store.rescue.end()
+  const saved = await saveNow(true)
+  if (saved && ends) store.rescue.end()
+  return saved
 }
 
 /** The list of audio in a saved song, empty for a damaged one. */
@@ -3458,7 +3554,9 @@ function tellCutOff() {
 /** Brings back what a crash or a reload cut off: sound on a track of its own, and notes on theirs. Or says how old the song is. */
 async function recover(starting = false) {
   if (starting) tellCutOff()
-  const { rate, played, loop, at, from, end, channels, parts, track, adds, idea = 0, notes = [] } = (await store.rescue.read()) ?? {}
+  const { rate, waits, played: began, loop, at, from, end, channels, parts, track, adds, idea = 0, notes = [] } = (await store.rescue.read()) ?? {}
+  // Pieces that waited for sound begin with the first one that is not stored.
+  const played = waits ? from : began
   const last = channels ? end : 0
   const sounds = channels && played < last
   if (!sounds && !notes.length) {

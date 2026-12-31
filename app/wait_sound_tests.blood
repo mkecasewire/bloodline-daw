@@ -1,0 +1,97 @@
+/// Waiting for sound, with the test in the place of the host.
+namespace app;
+
+// Two armed tracks and the window, from beat 4 on at 120 bpm.
+priv fn waiting(takes: bool) -> (Rig, u32, u32) {
+    let r = Rig.empty()
+    let (a, b) = (r.m.song.add_track("Voice") ?? 0, r.m.song.add_track("Room") ?? 0)
+    r.m.arm(a)
+    r.m.arm(b)
+    r.m.input_state(INPUT_OPEN, 2)
+    r.m.marker = 4.0
+    r.redraw()
+    r.click_on(0, "Wait for sound…")
+    if takes { r.click_on(0, "Takes of one place") }
+    r.click_on(0, "2 seconds")
+    let _ = asked(mut r)
+    r.click_on(0, "Start waiting")
+    assert asked(mut r) == "450:0.05 451:2 9:2"
+    (r, a, b)
+}
+
+priv fn pair(mut r: Rig, seconds: f64) -> [u32; 2] { [sample(mut r.m, "one", seconds), sample(mut r.m, "two", seconds)] }
+
+priv fn piece_starts(r: Rig, track: u32) -> str { std.text.join(["${short_number(c.start, 2)}" for c in r.m.song.project().clips if c.track == track], " ") }
+
+test "three pieces become three clips one after the other on each armed track, each from a bar line" {
+    let (r, a, b) = waiting(false)
+    assert r.m.menu is .WaitSound && status_text(r.m).starts_with("Waiting for sound on Voice and Room")
+    assert r.m.hear_piece(true) && status_text(r.m).starts_with("Recording to Voice and Room. It ends after 2 seconds")
+    let _ = r.m.hear_piece(false)
+    // 3 seconds are 6 beats, so the next bar begins at beat 12.
+    let one = pair(mut r, 3.0)
+    assert r.m.place_piece(one) && r.m.taking()
+    let two = pair(mut r, 2.0)
+    assert r.m.place_piece(two)
+    // The engine is at rest, and that ends nothing.
+    r.m.transport(0.0, false)
+    r.click_on(0, "Stop")
+    assert asked(mut r) == "2:0"
+    let three = pair(mut r, 1.0)
+    let kept = r.m.take(three, 0.0, 0.0, 1, 0)
+    r.m.end_wait(kept)
+    assert kept && !r.m.taking() && !r.m.wait.on && asked(mut r) == ""
+    assert piece_starts(r, a) == "4 12 16" && piece_starts(r, b) == "4 12 16"
+    assert !r.m.place_piece(three) && !r.m.hear_piece(true)
+}
+
+test "pieces become takes of one place in one undo step" {
+    let (r, a, _) = waiting(true)
+    let one = pair(mut r, 1.0)
+    assert r.m.place_piece(one)
+    // Stopped while nothing was heard: the last one is empty.
+    r.m.finish_take()
+    let kept = r.m.take([], 0.0, 0.0, 1, 0)
+    r.m.end_wait(kept)
+    // A single piece has no takes.
+    assert asked(mut r) == "2:0" && piece_starts(r, a) == "4"
+
+    let (r, a, b) = waiting(true)
+    let one = pair(mut r, 1.0)
+    let two = pair(mut r, 2.0)
+    assert r.m.place_piece(one) && r.m.place_piece(two)
+    r.m.finish_take()
+    let kept = r.m.take([], 0.0, 0.0, 1, 0)
+    r.m.end_wait(kept)
+    assert asked(mut r) == "2:0 452:0" && r.m.whole_pieces().len() == 2
+    let all = pair(mut r, 4.0)
+    // A recording that is too short changes nothing.
+    assert !r.m.stack_pieces(one, 2.0) && piece_starts(r, a) == "4 8"
+    assert r.m.stack_pieces(all, 2.0) && piece_starts(r, a) == "4" && piece_starts(r, b) == "4"
+    assert r.m.song.clip(r.m.picked[1]) is .Some(c) && c.takes is .Some(x) && (x.count, x.take, c.dur) == (2, 1, 2.0)
+    assert r.m.song.undo() && piece_starts(r, a) == "4 8"
+}
+
+test "the mark moves on the meter, also while it waits, and stays in its range" {
+    let (r, _, _) = waiting(false)
+    let (x, y, w, _) = r.control("How loud the sound must be")
+    r.click(0, x + w / 2.0, y + 10.0)
+    assert (r.m.wait.mark - 0.25).abs() < 0.01 && asked(mut r).starts_with("450:0.2")
+    r.m.set_mark(-3.0)
+    assert r.m.wait.mark == LOWEST_MARK
+    r.m.set_mark(9.0)
+    assert r.m.wait.mark == 1.0
+}
+
+test "a right click on Record opens its menu, and without an armed track nothing begins" {
+    let r = Rig.empty()
+    let (x, y, _, h) = r.control("Record")
+    r.click(1 << 16, x + 5.0, y + 5.0)
+    assert r.m.menu is .Record
+    r.redraw()
+    let (left, _, _, _) = r.control("Wait for sound…")
+    assert (left - x).abs() < 3.0 && h > 0.0
+    r.click_on(0, "Wait for sound…")
+    r.click_on(0, "Start waiting")
+    assert !r.m.taking() && r.m.notice.contains("Press R on an audio track")
+}
