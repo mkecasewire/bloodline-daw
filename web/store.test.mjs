@@ -966,6 +966,13 @@ test('an import that is stopped leaves nothing, except what the open song uses',
   assert.deepEqual([env.audioCount(), env.songCount(), s.cutOff()], [2, 1, { name: undefined, lost: [] }])
 })
 
+test('audio that is only held can be read in ranges, as for stretching a clip that is tried', async () => {
+  const s = await browser().open()
+  s.hold(1, { rate: 48000, channels: [Float32Array.of(1, 2, 3, 4)] })
+  assert.deepEqual(await s.sampleInfo(1), { rate: 48000, channels: 1, frames: 4 })
+  assert.deepEqual(await s.sampleRange(1, 1, 2), { rate: 48000, channels: [Float32Array.of(2, 3)] })
+})
+
 test('audio of an import that the song uses again after an undo is stored again', async () => {
   const env = browser()
   const s = await env.open()

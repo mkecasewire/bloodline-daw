@@ -145,6 +145,7 @@ priv fn lively(kind: u32) -> Vec<(u64, f64)> {
         catalog.WARMTH => [(WARM_BASS, 70.0), (WARM_OCTAVE, 40.0), (WARM_AIR, 60.0), (WARM_EDGE, 60.0), (WARM_MIX, 80.0)]
         catalog.SPECTRAL => [(catalog.SPEC_BLUR, 0.1), (catalog.SPEC_SMEAR, 5.0), (catalog.SPEC_SHIFT, 30.0), (catalog.SPEC_STRETCH, 110.0), (catalog.SPEC_WINDOW, 0.0), (catalog.SPEC_MIX, 80.0)]
         catalog.SURROUND_WIDTH => [(catalog.WIDE_PITCH, 60.0), (catalog.WIDE_TIME, 40.0), (catalog.WIDE_TONE, 50.0), (catalog.WIDE_PHASE, 80.0), (catalog.WIDE_NARROW, 50.0), (catalog.WIDE_MIX, 80.0)]
+        catalog.SPLIT => [(catalog.SPLIT_COUNT, 3.0), (catalog.split_param_of(1, catalog.SPLIT_VOLUME), 3.0), (catalog.split_param_of(2, catalog.SPLIT_PAN), 40.0)]
         catalog.AROUND => [(catalog.AROUND_DIRECTION.to_u64(), 100.0), (catalog.AROUND_HEIGHT.to_u64(), 20.0), (catalog.AROUND_DISTANCE.to_u64(), 3.0), (catalog.AROUND_ROOM.to_u64(), 80.0), (catalog.AROUND_TURN.to_u64(), 1.0), (catalog.AROUND_EVERY.to_u64(), 1.0), (catalog.AROUND_MIX.to_u64(), 80.0)]
         catalog.SOFTEN => [(catalog.SOFT_STRENGTH, 20.0), (catalog.SOFT_FROM_HZ, 50.0), (catalog.SOFT_WIDTH, 0.1), (catalog.SOFT_OVER, 2.0), (catalog.SOFT_MIX, 80.0)]
         catalog.LEVELLER => [(catalog.LVL_GOAL, -30.0), (catalog.LVL_SPEED, 2.0), (catalog.LVL_MIX, 80.0)]
@@ -170,6 +171,8 @@ test "the kinds and their parameters keep their numbers" {
     for field in ["slope", "channel"] { for b in 1..=8 { eight.push("Band $b $field") } }
     let steps: Vec<str> = []
     for what in ["level %", "move %", "tied"] { for i in 1..=32 { steps.push("Step $i $what") } }
+    let branches: Vec<str> = []
+    for i in 1..=4 { for what in ["volume dB", "pan %", "mute", "solo"] { branches.push("Branch $i $what") } }
     let echoes: Vec<str> = []
     for what in ["time %", "level %", "place %", "brightness %"] { for i in 1..=16 { echoes.push("Echo $i $what") } }
     let want = [
@@ -226,6 +229,7 @@ test "the kinds and their parameters keep their numbers" {
         "51 Around the head: Direction °, Height °, Distance m, Room %, Turn, In time, Every, Speed Hz, For speakers, Mix %",
         "52 Drawn echoes: Pattern, Grid, Round again %, Mix %, ${std.text.join(echoes, ", ")}",
         "53 Phase fit: Upside down, Delay ms, Turn, Turn at Hz, Sharpness, Mix %",
+        "55 Split: Split by, Branches, Border 1 Hz, Border 2 Hz, Border 3 Hz, ${std.text.join(branches, ", ")}",
     ]
     assert KINDS.len() == want.len()
     for i in 0..KINDS.len() {
@@ -242,7 +246,7 @@ test "the kinds and their parameters keep their numbers" {
         assert param(kind, parts.len().to_u32()) is .None
         assert device(kind, RATE, []).kind() == kind
     }
-    for unknown in [0u32, 53, std.u32.MAX] {
+    for unknown in [0u32, 99, std.u32.MAX] {
         assert kind_name(unknown) is .None
         assert param(unknown, 0) is .None
         assert params(unknown).is_empty()
@@ -607,6 +611,8 @@ priv fn bound(kind: u32) -> f32 {
         catalog.STRIP => 6000.0
         // Four ways at once, and all-pass filters that gather noise into peaks.
         catalog.SURROUND_WIDTH => 14.0
+        // Four copies at +12 dB, panned to one side.
+        catalog.SPLIT => 24.0
         // +18 dB maximum attack/sustain boost.
         _ => 8.0
     }
@@ -659,6 +665,8 @@ priv fn rest_seconds(kind: u32, values: [f64]) -> f64 {
         catalog.STEP_FX => 0.5 + 2.0 * (2.0 - 6.0 / std.f64.log10(std.num.max(1.0e-6, values[catalog.STEP_ECHO_REPEATS.to_u64()] / 100.0)))
         // The cut at 20 Hz and the first all-pass filters.
         catalog.SURROUND_WIDTH => 1.0
+        // The borders at 40 Hz.
+        catalog.SPLIT => 0.4
         // The longest echo.
         catalog.AROUND => 0.4
         // The low cut at 20 Hz.
@@ -769,6 +777,7 @@ test "long random movement stays bounded: channel strip" (seed: u64) { wander(ST
 test "long random movement stays bounded: drawn echoes" (seed: u64) { wander(TAPS, seed) }
 test "long random movement stays bounded: phase fit" (seed: u64) { wander(PHASEFIT, seed) }
 test "long random movement stays bounded: width" (seed: u64) { wander(SURROUND_WIDTH, seed) }
+test "long random movement stays bounded: split" (seed: u64) { wander(SPLIT, seed) }
 
 /// The sharpest corner: the largest second difference. A smooth low tone has almost none; a jump has its own height.
 priv fn sharpest(xs: [f32]) -> f32 {

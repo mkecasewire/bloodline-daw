@@ -377,7 +377,8 @@ const LIST_KEYS = new Set([63232, 63233, 63276, 63277])
 const REPEATS = new Set([63232, 63233, 63234, 63235, 63276, 63277, 63272, 127, 43, 61, 45, 44, 46, 122, 121])
 export const worksWhileTyping = (code, mods, inMenu, shortcuts) => !!shortcuts.get(`${mods}:${code}`) || (inMenu && mods === 0 && LIST_KEYS.has(code))
 // Bloodline: Blood UI has buttons, switches and fields only. The app puts what else a control is in front of its value,
-// after U+0001 (app/access.blood): `slider`, percent, text and what it does, or `clip`.
+// after U+0001 (app/access.blood): `slider`, percent, text and what it does, `clip`,
+// or `drawn`, a picture to draw on.
 export function controlRole(value) {
   if (!value?.startsWith('\u0001')) return { value }
   const [, kind, now, text, about] = value.split('\u0001')
@@ -1394,14 +1395,18 @@ export async function start(opts = {}) {
       return pt && { x: pt[0] / 16, y: pt[1] / 16 }
     }
     const tell = (type, x, y) => {
-      using = type === 'lifted' ? 'touch' : type
-      return ui.exports.app_pointer(ui.handle, ['mouse', 'touch', 'pen', 'lifted'].indexOf(type), x, y)
+      using = type === 'lifted' || type === 'rested' ? 'touch' : type
+      return ui.exports.app_pointer(ui.handle, ['mouse', 'touch', 'pen', 'lifted', 'rested'].indexOf(type), x, y)
     }
     const zoneAt = (x, y) => {
       const zone = tell('touch', x, y)
-      if (zone === ZONE.press) return zone
-      const slider = controlsAt({ x, y }).find(c => c.value?.startsWith('\u0001slider'))
-      return !slider ? zone : slider.rect[2] >= slider.rect[3] ? ZONE.sideways : ZONE.upright
+      if (zone === ZONE.press || zone === ZONE.pad) return zone
+      const controls = controlsAt({ x, y })
+      const slider = controls.find(c => c.value?.startsWith('\u0001slider'))
+      if (!slider) return controls.some(c => c.value?.startsWith('\u0001drawn')) ? ZONE.hold : zone
+      const [, , wide, high] = slider.rect
+      // A knob with its name may be wider than high, and turns up and down all the same.
+      return wide < high ? ZONE.upright : wide < 2 * high ? ZONE.hold : ZONE.sideways
     }
     // As the wheel of a mouse, which the page and the app know already. A factor zooms.
     const turn = (x, y, dx, dy, factor) => {
@@ -1442,6 +1447,11 @@ export async function start(opts = {}) {
         } else if (name === 'up') send(ev.up, mods | (e.button === 2 ? 1 << 16 : 0), px, py)
         else if (name === 'cancel') send(ev.cancel)
         else if (name === 'menu') {
+          if (e.pointerType === 'touch') {
+            // The app keeps the hint that the mouse would see here until the next touch.
+            send(ev.move, mods, px, py)
+            tell('rested', x, y)
+          }
           send(ev.down, mods | 1 << 16, px, py)
           send(ev.up, mods | 1 << 16, px, py)
         } else if (name === 'scroll') turn(x, y, a, b)
@@ -1561,9 +1571,11 @@ export async function start(opts = {}) {
       if ((dx === 0 && dy === 0) || (sx === 0 && sy === 0)) return
       if (dispatchScroll(readPoint(e), sx, sy)) e.preventDefault()
     }, { passive: false })
-    const isRootTarget = node => !node || node === window || node === document
+    // Bloodline: while a panel of the page blocks the app, keys without a target belong to the panel.
+    const isRootTarget = node => (!node || node === window || node === document
       || (document.body != null && node === document.body)
-      || (document.documentElement != null && node === document.documentElement)
+      || (document.documentElement != null && node === document.documentElement))
+      && !document.querySelector('dialog:modal')
     const inSurface = node => !!node && (surface.contains(node) || access.contains(node) || accessOverlay.contains(node))
     // Bloodline: runs before the stock handlers and takes only the app's own shortcuts.
     let shortcuts = new Map()
