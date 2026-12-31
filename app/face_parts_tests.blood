@@ -178,7 +178,7 @@ priv fn FacePartsRig.pictures(r: FacePartsRig, places: bool) -> Vec<str> {
     for run in r.s.shell.core.fb.runs {
         let from = run.byte_off.to_u64()
         if run.byte_len == 0 || bytes[from] != 3 { continue }
-        let name = std.text.from_utf8_slice(bytes[from + 1..from + run.byte_len.to_u64()]) catch { _ => "" }
+        let name = std.text.from_utf8_slice(bytes[from + 1..from + run.byte_len.to_u64()]) catch { std.Malformed => "not a name" }
         all.push(if places { "$name at ${std.simd.f32x4.lane(run.rect, 0)} ${std.simd.f32x4.lane(run.rect, 1)}" } else { name.clone() })
     }
     all

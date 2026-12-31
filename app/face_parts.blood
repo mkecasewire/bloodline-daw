@@ -49,9 +49,9 @@ pub fn picture_fader(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u3
         fp_plate(mut v, cx - rail_w / 2.0, slot_y, rail_w, slot_h, track, 2.0, 0.0, track)
         if !idle {
             let at = std.f64.clamp(travel_of(p, now), 0.0, 1.0)
-            let zero = if p.min < 0.0 && p.max > 0.0 { std.f64.clamp(travel_of(p, 0.0), 0.0, 1.0) } else { 0.0 }
             let y_at = slot_y + (1.0 - at) * (slot_h - cap_h) + cap_h / 2.0
-            let y_zero = slot_y + (1.0 - zero) * (slot_h - cap_h) + cap_h / 2.0
+            // From the bottom of the groove, or from zero where a setting has two sides.
+            let y_zero = if p.min < 0.0 && p.max > 0.0 { slot_y + (1.0 - std.f64.clamp(travel_of(p, 0.0), 0.0, 1.0)) * (slot_h - cap_h) + cap_h / 2.0 } else { slot_y + slot_h }
             let fill_top = std.f64.min(y_at, y_zero)
             let fill_h = std.f64.max(1.0, std.f64.abs(y_at - y_zero))
             fp_plate(mut v, cx - rail_w / 2.0, fill_top, rail_w, fill_h, ink, 1.0, 0.0, ink)
@@ -123,6 +123,7 @@ pub fn picture_choice(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u
 }
 
 /// The colours of a lit `lamp`, as the pictures of "lamp-4" and "jewel-4" have them after the dark one.
+@derive(Copy)
 pub enum LampColor { Red, Amber, Green }
 
 /// A lamp from the pictures "lamp-4" or "jewel-4", `size` wide and high with its ring, dark or lit.
