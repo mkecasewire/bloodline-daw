@@ -333,6 +333,7 @@ pub fn Model.sync_autos(mut m: Model) {
     let lines = m.lines()
     if !m.snapping { lines.grid = .Off }
     for o in mut open {
+        o.auto.names = m.prefs.notes
         if changed {
             o.known = m.song.control_range(o.of).is_some()
             if !o.known { continue }

@@ -103,6 +103,8 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Write and change notes
 
+- **Call the notes as you learned them.** Choose C D E, the same with H and B, or do re mi, and whether middle C is C3, C4 or
+  C5. Chords, keys, sheets and the tuner follow, and you can type names that way. See [Writing notes](notes.md).
 - **Read the names of the drums in every kit.** Drum kits of SoundFonts, kits of your own recordings and named drum plugins show their drums
   in the note editor, in the steps and in exported sheet music. **Fold** leaves only the drums of the kit. Read more in [Notes](notes.md).
 - **Change the notes of several clips in one go.** Select a chord part and its bass line and open them together.
@@ -245,6 +247,9 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Find and make sounds
 
+- **Play a piano that you can change.** Choose **Piano** on an instrument track. Eighteen sounds go from a concert grand to an old upright with felt,
+  and the pedal lets the other strings ring along. Open the lid, sit further away or let it go out of tune. Read more in
+  [Each instrument in detail](each-instrument.md).
 - **Say what is wrong and get a chain for it.** Forty ready chains are named after what they repair or do, such as **Voice sounds
   thin**, **Room is too large** and **Drums further back**. Press Ctrl+K and type `thin` or `muddy`, then turn the two or three macros that
   come along. [Ready chains of effects…](app) Read more in [Effects](effects.md).
@@ -904,6 +909,8 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Export and share
 
+- **Send a song to shops with all they ask for.** Click **Details…** in the export for the composer, year, genre, ISRC and more. They stay with
+  the song, go into the files, and can be copied as text for a form. [Export song or tracks as WAV…](app) Read more in [Export](export.md).
 - **Give a song away without its secrets.** A copy for somebody else can leave out the original of covered words, other
   takes, sound beyond the clips, notes to yourself and the names of your files. [Save a copy for somebody else…](app)
   See [Swap tracks with a friend](sharing.md).
@@ -954,6 +961,9 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
   [Finish for release](finish.md).
 - **Take an arrangement to Ableton Live 12.** Save a set with its recordings and optional sound beside the notes.
   [Export for Ableton Live…](app) See [Export](export.md).
+- **Keep every move of your fingers between Live and Bloodline.** The slide and pressure of single notes now come in from a
+  Live set, like their bends, and go out again with the modulation and pressure of the wheels. [Export for Ableton
+  Live…](app) See [From Ableton Live](ableton.md).
 - **Hand a song to a film or studio program.** Save it as an AAF file with tracks, clips, fades, levels and markers, and
   all audio inside. Instruments and stretched clips become finished sound, and a list says what stays behind. [Save as
   AAF session…](app) See [Export](export.md).

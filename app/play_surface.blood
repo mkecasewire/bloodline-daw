@@ -128,7 +128,7 @@ priv fn draw_surface_words(mut v: ui.View<Msg>, m: Model, left: f64, w: f64, h: 
     let small = ui.Font.sized(11.0, 0)
     let sounds = m.live_track()
     write(mut v, m.live_words(), left, 13.0, std.f64.min(300.0, w - left - 100.0), 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
-    if sounds != 0 && w > 560.0 { write(mut v, "Scale: ${key_words(m.surface_key())}", w - left - 200.0, 14.0, 200.0, 14.0, DIM_TEXT, ui.Font.aligned(11.0, 0, .Right)) }
+    if sounds != 0 && w > 560.0 { write(mut v, "Scale: ${m.key_words(m.surface_key())}", w - left - 200.0, 14.0, 200.0, 14.0, DIM_TEXT, ui.Font.aligned(11.0, 0, .Right)) }
     let what = if m.play_surface.modulation { "modulation" } else { "pressure" }
     let hint = if sounds != 0 && !m.follows_fingers(sounds) { COMMON_NOTE }
         else { "Slide sideways to bend a note, and up or down for more $what." }
@@ -151,7 +151,7 @@ priv fn draw_surface_keys(mut v: ui.View<Msg>, m: Model, k: SurfaceKeys, left: f
             let home = tone == 0
             block(mut v, x + 1.0, y + 1.0, SURFACE_KEY_W - 1.0, SURFACE_KEY_H - 1.0, rgb(if held { LINK } else if tones.contains(tone) { IVORY } else { BASE }))
             if home && !held { block(mut v, x + 1.0, y + SURFACE_KEY_H - 4.0, SURFACE_KEY_W - 1.0, 4.0, rgb(LINK)) }
-            let name = PITCH_NAMES[(pitch % 12).to_u64()]
+            let name = m.tone(pitch)
             let text = if home { "$name${pitch / 12 - 1}" } else { name.clone() }
             write(mut v, text, x, y + 14.0, SURFACE_KEY_W, 14.0, if held { ON_LINK } else { TEXT }, if home { bold } else { small })
         }
