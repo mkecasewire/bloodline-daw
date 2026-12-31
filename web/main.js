@@ -460,7 +460,10 @@ async function loadGuide() {
 const overlay = document.getElementById('drop')
 const notice = document.getElementById('error')
 // Whatever ends in another song goes through it.
-const hold = createHold({ enqueue })
+const hold = createHold({
+  enqueue,
+  leave: () => appFailed || !ui?.exports.app_loop_at_risk(ui.handle) || confirm('The loop of the Looper is not in the song and will be lost. Go on without it?'),
+})
 const trackCard = createLoading(document.getElementById('loading'), document.getElementById('loading-detail'), document.getElementById('loading-cancel'))
 const picker = document.getElementById('files')
 const setPicker = document.getElementById('live-set')
