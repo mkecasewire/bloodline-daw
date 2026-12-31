@@ -36,7 +36,7 @@ Click the name of the sound, or press **Ctrl+K** and type **Find a sound**. The 
 - Click a sound to hear it. It plays a short phrase that suits its group, or the first seconds of the note clip
   you selected on the track. While the song plays, the track changes to the sound at once.
 - **Up** and **Down** go to the next sound and play it.
-- **Enter** or **Use sound** keeps the sound. All tries together are one step for **Undo**. **Escape**, or a click beside
+- **Enter**, a double-click or **Use sound** keeps the sound. A track that you have not named takes its name. All tries together are one step for **Undo**. **Escape**, or a click beside
   the panel, brings back the sound from before.
 - **All instruments** shows the sounds of the others too. Such a sound changes the instrument of the track. You are asked
   first if settings you changed or files you put in would be lost.
@@ -99,6 +99,7 @@ last until you copy something else or close the page.
   voice** talk, **Growl** and **Snarl** growl, **Church bell** rings, and **Broken code** and **Pitched noise** are rough.
   Listen to the presets **Slow vowels**, **Growling bass** and **Church bell**, or **Vowels on the beat**, which follows the
   tempo of the song.
+  With **Own table…** you can bring your own waves; see **Make a table from your own recording** below.
 - **Harmonics** builds each note from up to 128 tones. Hold a low note and move **A to B**
   to blend the two colours. Raise **Movement** to travel towards B and back, and set the pace
   with **Speed**. Try **Glass tide** for a slow change.
@@ -106,13 +107,16 @@ last until you copy something else or close the page.
   left for a hollow reed or right for a stronger octave. **Comb** cuts repeating gaps,
   **Spread** pulls octaves apart for a bell sound and **Noise** adds air.
   Raise **Damping** to make the highest tones fade first.
-- **Organ** mixes nine drawbars. Raise the shorter stops for brightness.
-  **Rotor depth** adds a rotating speaker. Under **Rotor speed**, **Off**
-  means slow and **On** means fast. **Spin time** sets how long the change
-  takes. Try **Soft reed** and **Spinning brass**, then **Gospel shout**, **Reggae bubble** and **Great church organ**.
+- **Organ** mixes nine drawbars. Pull one down for more of it: the ones on the left are low, the ones on
+  the right are high and bright. Hold Shift for steps between the numbers. Under **Registration**, click
+  the numbers to type all nine at once, such as 88 8000 000. **Rotor depth** adds a rotating speaker, and
+  **Fast** and **Slow** switch it. **Spin time** sets how long the change takes, and the picture turns
+  at the speed it has reached. Try **Soft reed** and **Spinning brass**, then **Gospel shout**,
+  **Reggae bubble** and **Great church organ**.
 - **Electric piano** responds to how hard you play. Raise **Hammer hardness** for
-  a brighter strike or **Pickup colour** for more bite. **Tremolo depth** adds
-  a pulse. Compare **Felt hammers** and **Bell attack**, or **Round mellow keys** and **Chopped keys**.
+  a brighter strike or **Pickup colour** for more bite. The pictures show the hammer, the pickup and the wave
+  they make. **Tremolo depth** adds a pulse. Compare **Felt hammers** and **Bell attack**, or
+  **Round mellow keys** and **Chopped keys**.
 - **Strings** plays plucked strings, struck bars or an electric piano. Choose under **Model**.
   Its presets range from guitars, basses and a harp to a kalimba, a marimba, a music box and a singing bowl.
   Drag a knob up or down, or turn the wheel over it. Hold Shift for fine changes, double-click to
@@ -316,6 +320,20 @@ Three envelopes and three LFOs can move almost every control of the Wavetable. T
   is set, with its automation. It does not follow single notes.
 - Envelope 1 is also the level of each note. An LFO says below its knob how often it goes round.
 
+## Make a table from your own recording
+
+1. Open the panel of the Wavetable and drop an audio file on an oscillator, or press **Own table…** beside its picture. A sung or
+   played note that changes slowly works best.
+2. The picture shows the waves that were cut, the first in front. Drag **First place** and **Last place** to use only a part.
+3. Press **Use**. The table takes the place of the old one, and **Position** moves through it. Undo brings the old one back.
+
+A recording is cut at its pitch into up to 64 waves, spread over its length, so notes are in tune whatever was sung. Without a clear
+pitch it is cut into equal pieces, which sound rough. Of a long file only the first minute is used.
+WAV files of tables made for other synths, with 2,048 samples for each wave, come in as they are, up to 256 waves.
+
+The table is kept in the song, in **My sounds** and in backups. **Save as WAV** writes it as a file that other synths can read too.
+The list of tables shows it as **Own table**, so you can go back to it after trying others. A new sound for the Wavetable removes it.
+
 ## Let voices sing
 
 Choose **Voices** in the list of kinds. It sings vowels, not words, and needs no recording.
@@ -490,6 +508,15 @@ drum that is played, open the menu of the track and choose **Sound and layers**,
 the effects, volume and automation of the track are now on a group around the new tracks. Pads with the
 same **Choke group** stay together on one track. Remove effects on notes, such as Scale, first.
 
+## Try the sound with the keys below
+
+Two octaves of keys are below every instrument. Press one to hear the instrument, or drag along them. They
+show the notes that sound, also those of the song. **Lower** and **Higher** move them by an octave. On drums and
+on SF2 or SFZ instruments the keys without a sound are grey.
+
+**Hide** beside them takes them away, and **Keyboard** at the top of the panel brings them back. In a narrow window without that button, press
+**Ctrl+K** and search for **Keys below the instrument on or off**. They hide by themselves where the window is too low.
+
 ## Layer instruments on the same notes
 
 Press **Add a layer** in the instrument panel, choose a second instrument, and both play the same notes. The new track
@@ -519,7 +546,7 @@ If you delete the source, the line at the bottom names the tracks that lose its 
 ## Load an SF2 or SFZ instrument
 
 Drop an `.sf2` or `.sf3` file or the folder of an `.sfz` instrument on Bloodline to play a recorded
-piano, strings or a drum kit. See [SF2 and SFZ instruments](soundfonts.md).
+piano, strings or a drum kit. The panel shows which keys play which recordings. See [SF2 and SFZ instruments](soundfonts.md).
 
 ## Use a VST3 instrument
 
