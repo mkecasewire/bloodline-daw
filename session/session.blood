@@ -111,6 +111,8 @@ pub struct Clip {
     pub tempo: f64 = 0.0
     /// How many semitones higher than its source audio sounds.
     pub pitch: f64 = 0.0
+    /// How to change its tempo and pitch, see STRETCH_FULL.
+    pub stretch_mode: u32 = 0
     /// Length of the crossfade with the audio clip that touches it before its start, in seconds of the song. That clip has
     /// the same `cross_out`. 0 without one.
     pub cross_in: f64 = 0.0

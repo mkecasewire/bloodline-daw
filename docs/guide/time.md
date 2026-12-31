@@ -43,7 +43,19 @@ between copies, and speeding it up can make them overlap.
 ## Make a recording follow the tempo
 
 Select an audio clip and click **Follow tempo** at the bottom. The clip now keeps its length in
-bars when you change the tempo of the song, and its pitch stays the same.
+bars when you change the tempo of the song. To choose how it sounds, right-click one or more selected
+audio clips and open **Stretch**. In the launcher, open **Details…** on the cell.
+
+- **Full** suits mixes and chords. Older songs keep this setting.
+- **Drums** cuts and joins the sound between hits to keep the attacks sharp.
+- **Voice** moves the pitch of a single sung line while keeping the resonances of the singer's voice.
+- **Tape** makes the pitch follow the speed. Double the speed to hear it an octave higher.
+  Your separate **Pitch** setting takes effect again when you switch away from **Tape**.
+
+Bloodline suggests a setting for new recordings from the file name and the shape of the waveform.
+You can change it at any time. **Tempo and pitch…** and **Fit to the song** use that choice too.
+
+The fields under an audio clip work as follows.
 
 - **Clip tempo** is the tempo of the recording. Correct it if the clip drifts.
 - **Pitch** moves the clip up or down in semitones.

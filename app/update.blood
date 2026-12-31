@@ -210,7 +210,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             // The list of sends stays open while they change.
             let stays = m.menu is .Sends { .. } && other is .Nudge { .. } | .ResetKnob { .. } | .RemoveSend { .. } | .Routes { .. }
                 || m.menu is .Delay { .. } && other is .Routes { .. } | .Edit { what: .Delay { .. } }
-                || m.menu is .CellDetails && other is .Nudge { .. } | .Follow { .. } | .Edit { what: .Clip { .. } | .ClipName { .. } } | .ResetKnob { .. } | .Launcher { .. }
+                || m.menu is .CellDetails && other is .StretchMode { .. } | .Nudge { .. } | .Follow { .. } | .Edit { what: .Clip { .. } | .ClipName { .. } } | .ResetKnob { .. } | .Launcher { .. }
                 || m.menu is .Following && other is .Launcher { .. } | .Edit { what: .RowTempo { .. } }
                 || m.menu is .Signature | .Time { .. } && other is .Edit { what: .Signature { .. } }
                 || m.menu is .Motion { .. } && other is .SetMotion { .. }
@@ -393,6 +393,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .ClearLane { of } => { let _ = m.song.set_lane_points(of, []) }
         .UseTempo { bpm } => m.use_tempo(bpm)
         .Follow { clip } => m.toggle_follow(clip)
+        .StretchMode { mode } => choose_stretch(mut m, mode)
         .ChooseTake { clip, take } => { let _ = m.song.choose_take(clip, take) }
         .Takes { msg: asked } => m.on_takes(asked)
         .ScaleTempo { sample, by } => m.scale_tempo(sample, by)

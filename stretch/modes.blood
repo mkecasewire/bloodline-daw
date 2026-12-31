@@ -1,0 +1,27 @@
+/// Extra ways to play a clip, using the same splicer and voice correction as the other tools.
+namespace stretch
+
+/// Start the drum splicer with the same feed and read contract as stretch_open.
+@export("stretch_drums")
+pub fn stretch_drums(rate: f32, speed: f64, semitones: f64, frames: u32) -> u64 {
+    if !(speed >= 0.25 && speed <= 4.0) { return 0 }
+    let .Some(s) = Stretcher.new(Settings {
+        rate: rate.to_f64(), frames: frames.to_u64(), ratio: 1.0 / speed, semitones, mode: .Rhythm
+    }) else { return 0 }
+    if s.out_frames() == 0 || s.out_frames() > std.u32.MAX.to_u64() { return 0 }
+    std.hot.box_new<Stretcher>(move s)
+}
+
+/// Shift a sung line without resampling the throat resonances. Consonants and breaths keep their pitch.
+/// The host overlaps windows and stretches the retuned sound to the requested length afterwards.
+@export("stretch_voice")
+pub fn stretch_voice(rate: f32, semitones: f64, mut left: [f32], mut right: [f32]) -> bool {
+    if left.is_empty() || !in_range(semitones, -FARTHEST_CHANGE, FARTHEST_CHANGE) { return false }
+    let .Some(ear) = Listener.new(rate.to_f64()) else { return false }
+    if !ear.feed(left, right) { return false }
+    let voice = Listener.finish(move ear)
+    let change = Vec.filled(voice.readings().len(), semitones)
+    let .Some(t) = Tuner.with_changes(voice, move change, 0.0) else { return false }
+    let n = left.len()
+    t.feed(left, right) == n && t.read(mut left, mut right) == n
+}

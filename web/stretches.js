@@ -38,9 +38,9 @@ export function workersFor(playing, cores = globalThis.navigator?.hardwareConcur
 
 /** The numbers of `app_stretch_next`, as `createStretches` takes them. */
 export function stretchRows(words) {
-  return Array.from({ length: words.length / 12 }, (_, i) => {
-    const [id, sample, speed, semitones, from, dur, part, at, wait, covered, heard, silent] = words.subarray(12 * i)
-    return { id, sample, speed, semitones, from, dur, part: !!part, at, wait, covered: !!covered, heard, silent }
+  return Array.from({ length: words.length / 13 }, (_, i) => {
+    const [id, sample, speed, semitones, from, dur, part, at, wait, covered, heard, silent, mode] = words.subarray(13 * i)
+    return { id, sample, speed, semitones, from, dur, part: !!part, at, wait, covered: !!covered, heard, silent, mode }
   })
 }
 
@@ -49,7 +49,7 @@ const KEEP_MS = 30000
 
 /**
  * `app` has `ready()`, the ids of the stretched audio in the project, and `next()`, what to make as
- * `{ id, sample, speed, semitones, from, dur, part, at, wait, covered, heard, silent }`: `dur` seconds from `from` as a `part` or as
+ * `{ id, sample, speed, semitones, from, dur, part, at, wait, covered, heard, silent, mode }`: `dur` seconds from `from` as a `part` or as
  * a loop without a seam, or the whole recording if `dur` is 0. It is needed in `wait` seconds, first from second `at` of the
  * recording on, `covered` tells that something else plays meanwhile, and `heard` and `silent` clips wait altogether.
  * `started(id, frames)` says that a part can be played, `done(id, frames)` that it is complete, and `drop(id)` that it is lost.
@@ -332,8 +332,8 @@ export function createStretches({ app, store, audio, wasm, report, room = () => 
     left = { heard: rows[0]?.heard ?? 0, silent: rows[0]?.silent ?? 0, any: rows.length }
     const ids = new Set(rows.map((row) => row.id))
     for (const job of [...jobs.values()]) if (!ids.has(job.id)) discard(job)
-    for (const { id, sample, speed, semitones, from, dur, part, at, wait, covered } of rows) {
-      if (!jobs.has(id)) jobs.set(id, { id, source: sample, change: { speed, semitones, from, dur, loop: !!dur && !part }, done: [], tails: new Map(), blended: new Set(), frames: 0, run: null })
+    for (const { id, sample, speed, semitones, from, dur, part, at, wait, covered, mode } of rows) {
+      if (!jobs.has(id)) jobs.set(id, { id, source: sample, change: { speed, semitones, mode, from, dur, loop: !!dur && !part }, done: [], tails: new Map(), blended: new Set(), frames: 0, run: null })
       Object.assign(jobs.get(id), { at, wait, covered })
     }
     pump()

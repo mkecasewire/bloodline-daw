@@ -532,7 +532,7 @@ pub fn Session.join_clips(mut s: Session, a: u32, b: u32) -> Option<u32> {
     let left = s.p.clips[first]
     let right = s.p.clips[last]
     if left.track != right.track || left.sample != right.sample || left.gain != right.gain
-        || left.takes != right.takes || left.line != right.line || left.tempo != right.tempo || left.pitch != right.pitch
+        || left.takes != right.takes || left.line != right.line || left.tempo != right.tempo || left.pitch != right.pitch || left.stretch_mode != right.stretch_mode
         || left.cross_out != 0.0 || left.fade_out != 0.0 || right.fade_in != 0.0
         || (left.end(s.p.bpm) - right.start).abs() > TOUCH
         || (left.offset + left.dur - right.offset).abs() > TOUCH { return .None }
