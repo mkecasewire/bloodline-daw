@@ -223,6 +223,10 @@ export function createFolderCopies({ host, pick, tell, warn, ask, storage = open
     return lost
   }
 
+  const isEmpty = (json) => {
+    const { project, samples } = JSON.parse(new TextDecoder().decode(json))
+    return !project.tracks?.length && !samples.length
+  }
   const naming = (json) => JSON.parse(new TextDecoder().decode(json)).project.name
   const taken = () => {
     const time = now()
@@ -273,6 +277,8 @@ export function createFolderCopies({ host, pick, tell, warn, ask, storage = open
         }
         song = left ?? taken()
         if (!left) due = undefined
+        // An empty one would only push out what is worth more.
+        if (isEmpty(song.json)) return
         let made
         let lost = new Set()
         try {
@@ -386,10 +392,10 @@ export function createFolderCopies({ host, pick, tell, warn, ask, storage = open
       wait(Math.min(REST_MS, due.since + LONGEST_WAIT_MS - now()))
     },
 
-    /** Call it before another song opens. What was not copied yet is written while people work on. */
+    /** Call it when the open song is saved and another one is about to open. What was not copied yet is written while people work on. */
     leave() {
       cancel(timer)
-      const last = on && due?.sure && host.ready() && !host.recording() && taken()
+      const last = on && due?.sure && !host.recording() && taken()
       due = undefined
       if (last) enqueue(() => copy(last))
     },

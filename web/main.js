@@ -4812,8 +4812,10 @@ async function switchSong(enter) {
   if (take || cellTake.active()) throw Error('Stop recording before you open another project.')
   restoring = true
   try {
-    if (store.writable()) await saveCurrent()
-    folderCopies?.leave()
+    if (store.writable()) {
+      await saveCurrent()
+      folderCopies?.leave()
+    }
     copied.leave()
     if (store.writable()) session.close()
     releaseHardware()

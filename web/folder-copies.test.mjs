@@ -273,8 +273,10 @@ test('a song that is left at once is copied too, and lost audio never pushes com
   const it = page()
   await it.copies.choose()
   it.edit()
+  it.ready = false
   it.copies.leave()
   it.song = madeSong('Day', 2)
+  it.ready = true
   it.copies.opened()
   await it.settle()
   assert.deepEqual((await Promise.all(it.folder.names().map((x) => edits(it.folder, x)))).sort(), [0, 1])
@@ -294,6 +296,18 @@ test('a song that is left at once is copied too, and lost audio never pushes com
   assert.ok(whole.every((x) => names.includes(x)))
   assert.equal(names.length, 6)
   assert.match(it.warnings.at(-1), /without 1 audio file that this browser has lost/)
+})
+
+test('a song that was emptied pushes nothing out', async () => {
+  const it = page()
+  await it.copies.choose()
+  const before = it.folder.names()
+  it.song.audio = new Map()
+  for (let i = 0; i < 4; i++) {
+    it.edit()
+    await it.pass(2 * MINUTE)
+  }
+  assert.deepEqual(it.folder.names(), before)
 })
 
 test('a large song is written every ten minutes at most', async () => {

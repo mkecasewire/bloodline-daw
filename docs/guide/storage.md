@@ -86,7 +86,7 @@ ever cleared, those files are still there. A folder that also goes to another di
    names the last copy.
 3. To get a song back, choose **Open file** and pick the copy with the date you want. It opens as a new song.
 
-The last three copies of each song stay. Older ones are deleted, but never a file that you changed or put there yourself.
+The last three copies of each song stay, and an empty song is not copied. Older ones are deleted, but never a file that you changed or put there yourself.
 Copies are not made while you record. Songs over 200 MB are written every ten minutes at most, and after you rename a song,
 the copies with the old name stay. Songs that you do not open are not copied: **Back up all songs…** has them all. The copies leave
 out the videos and the finished sound of plugins.
