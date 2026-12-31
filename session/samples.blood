@@ -107,6 +107,18 @@ pub fn Session.begin_sample(mut s: Session, name: str, rate: f64, channels: u32,
     .Some(id)
 }
 
+/// Changes the expected length of an unfinished recording. At least one frame must still be due.
+pub fn Session.resize_recording(mut s: Session, id: u32, frames: u64) -> bool {
+    let .Some(k) = sample_index(s.samples, id) else { return false }
+    let x = s.samples[k]
+    if x.complete() || frames <= x.fed || !valid_format(x.channels, frames, x.rate) { return false }
+    let size = peak_text(frames)
+    for other in s.samples { if other.id != id { size += peak_text(other.frames) } }
+    if size > MAX_PEAK_TEXT { return false }
+    s.samples[k].frames = frames
+    true
+}
+
 /// Adds the next frames of a sample, in order. A mono sample ignores `right`. The revision changes when the last
 /// frame arrives. False, changing nothing, for an unknown sample, too many frames or channels of unequal length.
 pub fn Session.feed_sample(mut s: Session, id: u32, left: [f32], right: [f32]) -> bool {

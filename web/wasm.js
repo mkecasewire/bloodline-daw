@@ -13,6 +13,7 @@ const POINT_WORDS = 2
 // What a lane moves, by its first word: those of the launcher's cells, and those whose times count from the start of a note.
 const CELL_LANES = [4, 7]
 const NOTE_LANES = 6
+const REPEATS = 2 ** 32
 const CELL_WORDS = 13
 const HEADER_WORDS = 20
 const TUNING_WORDS = 128
@@ -220,7 +221,9 @@ export function planLanesEnd(plan) {
   let at = lanes + plan[17] * LANE_WORDS
   for (let i = lanes; i < lanes + plan[17] * LANE_WORDS; i += LANE_WORDS) {
     const next = at + plan[i + 3] * POINT_WORDS
-    if (plan[i] < NOTE_LANES) for (; at < next; at += POINT_WORDS) end = Math.max(end, plan[at])
+    // Where a lane repeats, only what comes before counts: the movement itself has no end.
+    if (plan[i + 2] >= REPEATS) end = Math.max(end, plan[at])
+    else if (plan[i] < NOTE_LANES) for (; at < next; at += POINT_WORDS) end = Math.max(end, plan[at])
     at = next
   }
   return end

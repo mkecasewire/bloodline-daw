@@ -56,6 +56,8 @@ priv fn chosen_track(m: Model) -> Option<u32> {
 /// The track whose instrument is played by hand, 0 for none.
 pub fn Model.live_track(m: Model) -> u32 {
     if (m.taking() || m.cell_taking()) && m.rec.keys is .Some(id) { return id }
+    // The track whose sound is chosen, with its plugins and effects on notes.
+    if m.trying_sound() { return m.browse.dock.track }
     if chosen_track(m) is .Some(id) && m.song.track(id) is .Some(t) && t.instrument.is_some() && t.frozen.is_none() { id } else { 0 }
 }
 

@@ -40,6 +40,7 @@ pub struct Job {
     priv hop: u64
     priv piece: u64
     priv window: Vec<f32>
+    priv fft: stretch.Fft
     priv done: u64 = 0
     priv cancelled: bool = false
     priv tail: Audio = Audio {}
@@ -62,7 +63,7 @@ pub fn Job.new(method: Method, rate: u32, stereo: bool, frames: u64, amount: f32
     let hops = frames / hop + if frames % hop == 0 { 0u64 } else { 1u64 }
     let pieces = std.num.max(1u64, (hops + limit - 1) / limit)
     let piece = ((hops + pieces - 1) / pieces) * hop
-    .Ok(Job { method, rate, stereo, total: frames, amount, hop, piece, window: move window })
+    .Ok(Job { method, rate, stereo, total: frames, amount, hop, piece, window: move window, fft: stretch.Fft.new(n) })
 }
 
 /// Fraction of output frames already delivered.

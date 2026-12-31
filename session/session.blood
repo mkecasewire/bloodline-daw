@@ -528,7 +528,7 @@ priv fn project_material_changed(p: Project, other: Project) -> bool {
     let same_cells = p.cells.len() == other.cells.len() && for i in 0..p.cells.len() {
         if !same_cell_sound(p.cells[i], other.cells[i]) { break false }
     } else { true }
-    !same_tracks || !same_bars || p.bpm != other.bpm || p.tuning != other.tuning || p.throws != other.throws || !same_clips || !same_cells || !same_rows(p.rows, other.rows) || !same_fades(p, other)
+    !same_tracks || ((has_macro_motion(p) || has_macro_motion(other)) && p != other) || !same_bars || p.bpm != other.bpm || p.tuning != other.tuning || p.throws != other.throws || !same_clips || !same_cells || !same_rows(p.rows, other.rows) || !same_fades(p, other)
         || ((p.key != other.key || p.chords != other.chords) && p.tracks.view_of().any({ t => follows_chords(t) }))
 }
 
@@ -1375,19 +1375,19 @@ priv fn write_plan(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>, curve
         }
     }
     // Copied only if there are macros or bends.
-    let has_lanes = whole && (!p.main_lanes.is_empty() || p.tracks.view_of().any({ t => !t.lanes.is_empty() }))
+    let has_lanes = whole && (has_macro_motion(p) || !p.main_lanes.is_empty() || p.tracks.view_of().any({ t => !t.lanes.is_empty() }))
     let led = has_lanes && needs_heard_lanes(p)
     let copy = if led { without_macros(p) } else { empty_project() }
     let plain: view Project = if led { copy } else { p }
     let lanes = if has_lanes {
         let dev_ids: Vec<(u32, u32)> = Vec.with_capacity(device_count)
         for chain in chains { for d in chain { dev_ids.push((d.id, d.kind)) } }
-        lane_rows(plain, dev_ids)
+        lane_rows(plain, p, dev_ids)
     } else { [] }
     let wheels = if whole && has_lists { wheel_rows(lists, p, take) } else { [] }
-    for w in wheels { if renders[w.track].is_none() { lanes.push(([3.0, w.track.to_f64(), w.param.to_f64()], w.points.view_of())) } }
+    for w in wheels { if renders[w.track].is_none() { lanes.push(LaneRow { row: [3.0, w.track.to_f64(), w.param.to_f64()], points: w.points.view_of() }) } }
     let turned = if whole && has_lists { cell_wheel_rows(lists, p, take) } else { [] }
-    for (place, param, xs) in turned { lanes.push(([4.0, place.to_f64(), param.to_f64()], xs.view_of())) }
+    for (place, param, xs) in turned { lanes.push(LaneRow { row: [4.0, place.to_f64(), param.to_f64()], points: xs.view_of() }) }
     // The delay of a track, as a third setting beside volume and pan, with one point.
     let waits: Vec<Vec<Point>> = []
     if whole {
@@ -1399,15 +1399,18 @@ priv fn write_plan(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>, curve
         let w: u64 = 0
         for i in 0..tracks {
             if p.tracks[i].delay != 0.0 {
-                lanes.push(([0.0, i.to_f64(), 2.0], waits[w].view_of()))
+                lanes.push(LaneRow { row: [0.0, i.to_f64(), 2.0], points: waits[w].view_of() })
                 w += 1
             }
         }
     }
     let fades = fades_of(p)
-    if whole { for (i, xs) in fades.lanes { lanes.push(([0.0, i.to_f64(), FADE], xs.view_of())) } }
+    if whole {
+        let repeat = repeat_of(p, tracks, 0, CROSSFADER)
+        for (i, xs) in fades.lanes { lanes.push(LaneRow { row: [0.0, i.to_f64(), FADE], points: xs.view_of(), repeat }) }
+    }
     let points: u64 = 0
-    for (_, xs) in lanes { points += xs.len() }
+    for l in lanes { points += lane_pairs(l) }
     // What the launcher does by itself, and where the tempo and the time signature change; nothing at all if neither is so.
     let changes: Vec<f64> = if whole && cells > 0 { rule_words(p, samples, lists, stretches, heard_cells, ready, take, live) } else { [] }
     if whole { changes.append_move(changes_of(p)) }
@@ -1467,11 +1470,14 @@ priv fn write_plan(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>, curve
     }
     for r in rows { put(mut out, mut at, [r.len().to_f64()]) }
     for r in rows { for n in r { put(mut out, mut at, n[0..4]) } }
-    for (row, xs) in lanes { put(mut out, mut at, [row[0], row[1], row[2], xs.len().to_f64()]) }
+    for l in lanes { put(mut out, mut at, [l.row[0], l.row[1], l.row[2] + if l.repeat.is_some() { REPEATS } else { 0.0 }, lane_pairs(l).to_f64()]) }
     for i in lined { put(mut out, mut at, [5.0, i.to_f64(), 0.0, heard_as[i].2.line.len().to_f64()]) }
     for (place, param, xs) in bent { put(mut out, mut at, [6.0, place.to_f64(), param.to_f64(), xs.len().to_f64()]) }
     for (place, param, xs) in bent_cells { put(mut out, mut at, [7.0, place.to_f64(), param.to_f64(), xs.len().to_f64()]) }
-    for (_, xs) in lanes { for x in xs { put(mut out, mut at, [beats_to_seconds(x.beat, p.bpm), x.value]) } }
+    for l in lanes {
+        if l.repeat is .Some((from, beats)) { put(mut out, mut at, [beats_to_seconds(from, p.bpm), p.bpm.between(from, from + beats)]) }
+        for x in l.points { put(mut out, mut at, [beats_to_seconds(x.beat, p.bpm), x.value]) }
+    }
     for i in lined { for x in heard_as[i].2.line { put(mut out, mut at, [x.0, x.1]) } }
     for (_, _, xs) in bent { for x in xs { put(mut out, mut at, [x.0, x.1]) } }
     for (_, _, xs) in bent_cells { for x in xs { put(mut out, mut at, [x.0, x.1]) } }

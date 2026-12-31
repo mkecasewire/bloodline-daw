@@ -66,6 +66,20 @@ test "the names of a hardware synth are saved, and damaged ones are refused" {
     assert !s.set_outlet(1, Outlet {})
 }
 
+test "a macro that moves by itself goes on for a controller through a long song, and longer with the launcher" {
+    let (s, id) = outside_song()
+    let of = s.move_by(Control { track: 1, target: id, param: catalog.HARDWARE_VALUES }, .None, .None) ?? Control { track: 1, target: id, param: 0 }
+    assert s.set_motion(of, Motion { param: 0, shape: 0, beats: 4.0, depth: 0.5 })
+    assert s.add_note_clip(1, "Late", 400.0, 4.0, [notes.Note { start: 0.0, length: 1.0, pitch: 60 }]).is_some()
+    let beat = 60.0 / s.project().bpm.start()
+    let points = told(s).moves[0].points.clone()
+    assert points[points.len() - 2] >= 404.0 * beat - 0.001
+    let row = s.add_row("Verse") ?? 0
+    assert s.set_cell_notes(row, 1, "Riff", 4.0, [notes.Note { start: 0.0, length: 1.0, pitch: 60 }]).is_some()
+    let more = told(s).moves[0].points.clone()
+    assert more[more.len() - 2] >= 2044.0 * beat
+}
+
 test "a recorded synth plays the return until the tempo changes, and unfreezes for edits" {
     let (s, id) = outside_song()
     let audio = add_sample(mut s, 200000)

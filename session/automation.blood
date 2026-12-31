@@ -280,11 +280,11 @@ pub fn Session.hold(mut s: Session, id: Control, value: f64) -> Option<f64> {
     if s.held.find_index({ h => h.0 == id }) is .Some(i) {
         if s.held[i].1 == v { return .Some(v) }
         s.held[i] = (id, v)
-        if on_notes(s.p, id) || held_fades(s) != was { new_material(mut s) }
+        if on_notes(s.p, id) || held_fades(s) != was || (id.is_macro() && s.motion(id).is_some()) { new_material(mut s) }
     } else {
         s.held.push((id, v))
         // The engine hears the hand only without the lane.
-        if s.lane(id).is_some() || on_notes(s.p, id) || held_fades(s) != was { new_material(mut s) }
+        if s.lane(id).is_some() || on_notes(s.p, id) || held_fades(s) != was || (id.is_macro() && s.motion(id).is_some()) { new_material(mut s) }
     }
     s.rev += 1
     .Some(v)
@@ -305,7 +305,7 @@ pub fn Session.let_go(mut s: Session, id: Control) {
     if !s.held.view_of().any({ h => h.0 == id }) { return }
     let was = held_fades(s)
     s.held.retain { h => h.0 != id }
-    if s.lane(id).is_some() || on_notes(s.p, id) || held_fades(s) != was { new_material(mut s) }
+    if s.lane(id).is_some() || on_notes(s.p, id) || held_fades(s) != was || (id.is_macro() && s.motion(id).is_some()) { new_material(mut s) }
     s.rev += 1
 }
 
@@ -694,10 +694,24 @@ priv fn check_lanes(p: Project, track: u32, lanes: Vec<Lane>) fails { LoadError 
     }
 }
 
+// Added to the parameter of a lane in a plan whose end repeats.
+priv const REPEATS: f64 = 4294967296.0
+
+// A lane of a plan: what it moves, its points, and from which beat how many beats of it repeat.
+@derive(Copy)
+priv struct LaneRow {
+    row: [f64; 3]
+    points: [Point]
+    repeat: Option<(f64, f64)> = .None
+}
+
+// How many pairs of numbers it takes: when a part repeats comes before the points.
+priv fn lane_pairs(l: LaneRow) -> u64 { l.points.len + if l.repeat.is_some() { 1 } else { 0 } }
+
 // The rows of the plan's lane table, each with its points. `devices` are the ids and kinds of the device table; a device that is
 // not there has no automation.
-priv fn lane_rows(p: Project, devices: [(u32, u32)]) -> Vec<([f64; 3], [Point])> {
-    let rows: Vec<([f64; 3], [Point])> = []
+priv fn lane_rows(p: Project, stored: Project, devices: [(u32, u32)]) -> Vec<LaneRow> {
+    let rows: Vec<LaneRow> = []
     let dev_count = devices.len()
     let max_id: u64 = 0
     for d in devices {
@@ -733,7 +747,7 @@ priv fn lane_rows(p: Project, devices: [(u32, u32)]) -> Vec<([f64; 3], [Point])>
             } else if !main && p.tracks[i].sends.find_index({ x => x.id == l.target }) is .Some(k) {
                 (2.0, sends + k)
             } else { continue }
-            rows.push(([what, index.to_f64(), l.param.to_f64()], l.points.view_of()))
+            rows.push(LaneRow { row: [what, index.to_f64(), l.param.to_f64()], points: l.points.view_of(), repeat: repeat_of(stored, i, l.target, l.param) })
         }
         if !main { sends += p.tracks[i].sends.len() }
     }
