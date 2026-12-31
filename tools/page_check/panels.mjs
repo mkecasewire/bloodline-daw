@@ -128,6 +128,7 @@ export const PANELS = [
   panel('note editor', notes, 'Edit notes'),
   { name: 'steps of a drum clip', open: [notes, 'Use instrument: Drum machine', 'Edit notes', 'Notes or steps of a drum clip'], after: ['Notes or steps of a drum clip', undo] },
   panel('change notes', notes, 'Edit notes', 'Change notes…'),
+  panel('stretch notes', notes, 'Edit notes', 'Stretch notes…'),
   panel('draw pitch', notes, 'Edit notes', 'Draw the pitch of single notes, on or off'),
   ...['velocity', 'how often notes play', 'the range of the velocities', 'pitch bend', 'modulation'].map((lane) =>
     ({ name: 'notes ' + lane, open: [notes, 'Edit notes', `Show ${lane} under the notes`], after: ['Show velocity under the notes'] })),
@@ -163,6 +164,13 @@ export const LEFT_OUT = {
   'Launcher: Make a song from the row…': 'the panel of "Make a song from this…"',
   'Key of the built-in loops…': 'a menu',
   'Add effect: VST3 plugin…': 'needs the companion app',
+  'Put velocities on a line…': 'the panel of "Stretch notes…" with other settings',
+  'Put velocities on a curve…': 'the panel of "Stretch notes…" with other settings',
+  'Put velocities on a wave…': 'the panel of "Stretch notes…" with other settings',
+  'Push velocities apart or together…': 'the panel of "Stretch notes…" with other settings',
+  'Split notes…': 'the panel of "Stretch notes…" with other settings',
+  'Make the ends of notes meet…': 'the panel of "Stretch notes…" with other settings',
+  'Join notes of one pitch…': 'the panel of "Stretch notes…" with other settings',
   'Zones of the instrument…': 'the panel that a new instrument opens',
 }
 

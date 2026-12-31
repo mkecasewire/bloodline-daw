@@ -75,6 +75,9 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 - **Give your song chords.** A thin line under the ruler names the chord of each bar. Double-click it for suggestions that suit the
   key, or let Bloodline find the chords of your notes or of a recording. The note editor marks what suits them, and Ideas
   can follow them. [Show or hide the chord track](app) Read more in [Chords of the song](chords.md).
+- **Stretch and shape notes by hand.** Select some notes, and drag the right edge of their frame to play them in half or twice the
+  time. The buttons above draw a crescendo, a swell or a wave, split and join notes, and let them last until the next.
+  [Stretch notes…](app) Read more in [Writing notes](notes.md).
 - **Write in 6/8, 7/8 or 12/8.** Click **4/4** at the top to choose a time signature, or type your own, such as 11/8. Type
   3+2+2/8 to choose where the metronome is louder. Imports keep these bars too.
   [Time signature: another, or its accents…](app) Read more in [Time and tempo](time.md).
