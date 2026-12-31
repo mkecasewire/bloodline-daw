@@ -68,10 +68,10 @@ test('after opening a song again, undo and redo lead through the same songs, and
 })
 
 test('the seal fits one song and its steps, and a page that broke over steps says so once', async () => {
-  const seal = await sealOf(encode('song'), encode('steps'))
-  assert.match(seal, /^[0-9a-f]{64}$/)
-  assert.equal(await sealOf(encode('song'), encode('steps')), seal)
-  for (const pair of [['song', 'step'], ['son', 'gsteps'], ['steps', 'song']]) assert.notEqual(await sealOf(...pair.map(encode)), seal)
+  const seal = sealOf(encode('song'), encode('steps'))
+  assert.match(seal, /^[0-9a-f]{16}$/)
+  assert.equal(sealOf(encode('song'), encode('steps')), seal)
+  for (const pair of [['song', 'step'], ['son', 'gsteps'], ['steps', 'song']]) assert.notEqual(sealOf(...pair.map(encode)), seal)
 
   const stored = new Map()
   const localStorage = { getItem: (key) => stored.get(key) ?? null, setItem: (key, value) => stored.set(key, String(value)), removeItem: (key) => stored.delete(key) }

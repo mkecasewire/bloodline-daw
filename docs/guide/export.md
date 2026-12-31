@@ -280,7 +280,7 @@ names it: bounce the clip first to take it along.
 
 Turn a pile of sound files into another format without opening them in a song.
 
-1. Open the project menu and choose **Save and send › Convert files…**.
+1. Open the project menu and choose **Import › Convert files…**.
 2. Click **Choose files…** or drop files or a folder on the window. The list shows length, rate, bits, channels and loudness.
 3. Choose the format and what else should change. **Keep** and **As it is** leave the rate and the channels alone.
    MP3 and AAC files have 44.1 or 48 kHz: with **Keep** every other rate becomes 48 kHz. Opus files always have 48 kHz. The other formats
@@ -309,7 +309,8 @@ Choose **Export MIDI** in the group for what you want to keep.
 
 For printed notes, [save them as sheet music](notes.md) instead.
 
-MIDI carries notes, their timing and how hard they play. It includes the tempo and meter.
+MIDI carries notes, their timing and how hard they play. It includes the tempo and meter, and
+the file of the whole song has the [lyrics](lyrics.md) that have a time.
 It does not contain recordings, instrument sounds or effects. Muting a track does not
 remove its notes from a MIDI export. Drum tracks use channel 10. With many parts,
 tracks can share a channel and overlapping notes of the same pitch may be shortened.
