@@ -274,7 +274,7 @@ pub fn draw_note_pattern(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Devi
             draw_pattern_cell(mut v, std.num.min(d.cell.step.to_u64(), n - 1), d.cell.row.to_u64(), each)
             let clear = invisible(mut v)
             v.button_box("press", "Steps of the pattern", .Fill, .Fill, clear, ask_pattern(.Press))
-            v.describe(0, "${cell_text(steps, d.cell)}. Arrows move, Enter sets, Shift with up or down changes, Delete makes a rest.")
+            v.describe(0, m.taught(.NoteSteps, "${cell_text(steps, d.cell)}. Arrows move, Enter sets, Shift with up or down changes, Delete makes a rest."))
             for (key, over, down) in [(ui.KeyIn.Left, -1i64, 0i64), (.Right, 1, 0), (.Up, 0, -1), (.Down, 0, 1), (.Home, -32, 0), (.End, 32, 0)] {
                 v.on_key(key, ui.Mods {}, ask_pattern(.Move { over, down }))
             }
