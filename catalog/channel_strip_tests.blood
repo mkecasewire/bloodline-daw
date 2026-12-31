@@ -1,0 +1,12 @@
+namespace catalog
+
+test "the channel strip keeps its number, begins without a change and has eight sounds" {
+    assert STRIP == 50 && kind_name(STRIP) == .Some("Channel strip") && is_effect(STRIP) && turns_down(STRIP) && !looks_ahead(STRIP) && !takes_key(STRIP)
+    assert param_count(STRIP).to_u64() == STRIP_PARAMS && preset_count(STRIP) == 8
+    let list = params(STRIP)
+    assert list[STRIP_CUT].default == LOW_CUT_OFF && list[STRIP_GATE].default == STRIP_GATE_OFF && list[STRIP_SQUEEZE].default == 0.0
+    for i in STRIP_GAINS..STRIP_LEVEL + 1 { assert list[i].default == 0.0 }
+    for i in STRIP_CUT_ON..STRIP_TONE_FIRST { assert list[i].default == 1.0 }
+    assert STRIP_SPEEDS.len().to_f64() == list[STRIP_SPEED].max + 1.0
+    check_patches(STRIP)
+}

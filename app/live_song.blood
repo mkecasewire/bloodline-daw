@@ -613,6 +613,11 @@ fn Builder.launcher(mut b: Builder, set: ableton.Set, placed: [(u64, LiveDevices
                 b.cells += 1
                 clip.then = then_of(t.slots[k].follow)
                 clip.gain *= t.slots[k].share
+                // The arrangement can hold this chain at silence. The cell keeps it at its level until the track goes back.
+                let moved = clip.lanes.view_of().any({ l => l.target == 0 && l.param == session.VOLUME })
+                if t.slots[k].chosen && !t.strip.selection.is_empty() && !moved && room_for_cell(mut b, 1) {
+                    clip.lanes.push(session.Lane { target: 0, param: session.VOLUME, points: [session.Point { beat: 0.0, value: std.f64.clamp(t.strip.gain, 0.0, session.MAX_GAIN) }] })
+                }
                 let slot = t.slots[k]
                 if slot.mode != 0 || slot.timing != 0 || slot.legato { clip.launch = .Some(session.CellLaunch { mode: slot.mode, timing: slot.timing, legato: slot.legato }) }
                 let made = session.Cell { row: k.to_u32() + 1, track, clip: .Some(clip.clone()) }
