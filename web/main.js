@@ -143,6 +143,7 @@ const EFFECT = {
   addReaperAudio: 152,
   buildReaper: 153,
   saveReaper: 287,
+  saveAaf: 335,
   audacity: 290,
   aaf: 331,
   bloodsynthPage: 300,
@@ -1881,6 +1882,8 @@ function perform(effect, argument) {
     }
     case EFFECT.saveReaper:
       return argument < 0 ? reaperSave?.abort() : saveReaperProject()
+    case EFFECT.saveAaf:
+      return argument < 0 ? aafSave?.abort() : saveAafSession()
     case EFFECT.chooseDawproject:
       if (argument < 0) {
         dawprojectSet?.abort?.abort()
@@ -3786,6 +3789,47 @@ async function saveReaperProject() {
     else say(3, 0, error.message && `The REAPER project was not saved: ${error.message.replace(/\.$/, '')}.`)
   } finally {
     reaperSave = null
+  }
+}
+
+// The controller of the AAF session that is being saved.
+let aafSave = null
+
+async function saveAafSession() {
+  const { exports, handle } = ui
+  const abort = new AbortController()
+  aafSave = abort
+  const read = (name, Type, ...args) => pull(exports, Type, (ptr, length) => exports[name](handle, ...args, ptr, length))
+  const say = (state, progress, note) => {
+    if (appFailed) return
+    lend(exports, [new TextEncoder().encode(note)], (ptr, length) => exports.app_aaf_save_state(handle, state, progress, ptr, length))
+    ui.wake()
+  }
+  // A render that has begun cannot be stopped, but nobody waits for it.
+  const stopped = new Promise((_, reject) => abort.signal.addEventListener('abort', () => reject(abort.signal.reason), { once: true }))
+  stopped.catch(() => {})
+  try {
+    const [{ saveAaf }, { savedNote }] = await Promise.all([import('./aaf-export.js'), import('./reaper-export.js')])
+    syncPlugins()
+    await Promise.race([stopped, pluginTracks.settled()])
+    const { file, name, missing } = await Promise.race([stopped, saveAaf({
+      app: {
+        plan: (rate) => JSON.parse(new TextDecoder().decode(read('app_aaf_save_plan', Uint8Array, rate)) || 'null'),
+        input: (place) => read('app_aaf_save_input', Float64Array, place),
+        made: (facts) => lend(exports, [Float64Array.from(facts)], (ptr, length) => exports.app_aaf_save_made(handle, ptr, length)),
+        file: (tail) => read('app_aaf_save_file', Uint8Array, tail),
+      },
+      rate: audio.sampleRate(),
+      load: (id) => audio.load(id),
+      make: renderPart,
+    }, (part, words) => abort.signal.aborted || say(1, part, words), abort.signal)])
+    download(file, name)
+    say(2, 1, savedNote(name, missing))
+  } catch (error) {
+    if (abort.signal.aborted) say(0, 0, 'Stopped. Nothing was saved.')
+    else say(3, 0, error.message && `The AAF session was not saved: ${error.message.replace(/\.$/, '')}.`)
+  } finally {
+    aafSave = null
   }
 }
 
