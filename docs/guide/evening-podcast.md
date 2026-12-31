@@ -16,7 +16,8 @@ You should hear the music alone, and then how it goes down as soon as somebody s
 
 ## Cut it
 
-1. Click the name strip of the first clip, then the other one with **Shift**. Open [Cut out pauses…](app).
+1. Click the name strip of the first clip, then the other one with **Shift**. Now open
+   [Cut out pauses…](app)
 2. Click **Close the gaps**. Leave **Cut at the same places** on, so that the two stay in step. Click **+** beside **Before** and
    **After** a few times to keep some air between the sentences.
 3. Click **Cut out pauses**.
@@ -37,12 +38,10 @@ You should hear the jingle after the last sentence.
 
 ## Save the episode
 
-1. Click **Export…** at the top and choose **MP3**.
+1. Open [Export song or tracks as WAV…](app) and choose **MP3**.
 2. Click **For speech…**. Enter **Title** and **Artist**, click **Podcast −16**, and choose a picture with **Choose picture…**.
    Click **Done**.
 3. Click **Export**. Below the settings you should read **Podcast goal met.**
 4. Keep the project with [Save a copy](app), so that you can change the episode later.
-
-![Details of the files, with Podcast −16 for the level that podcasts want.](podcast-export.png)
 
 You should hear the episode at about the level of other podcasts. Players that know chapters show the names from the ruler.

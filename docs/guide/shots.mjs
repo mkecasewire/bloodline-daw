@@ -85,7 +85,7 @@ try {
   await page.goto('http://127.0.0.1:' + server.address().port)
   await button('Load the demo song').waitFor({ state: 'attached' })
   await page.evaluate(() => document.fonts.ready)
-  await shot('time', 'Tap', { x: 315, y: 0, width: 190, height: 42 })
+  await shot('time', 'Tap', { x: 225, y: 0, width: 190, height: 42 })
   const tools = { x: 1120, y: 0, width: 320, height: 42 }
   await shot('launcher', 'Launch', tools)
   await shot('playing', 'Keyboard: play an instrument', tools)
@@ -224,7 +224,7 @@ try {
 
   await fresh()
   const choose = page.waitForEvent('filechooser')
-  await page.mouse.click(1076, 20, { delay: 50 }) // Import audio, at the top
+  await click('Import audio')
   // A band at 100 BPM: a hit on some beats of each bar, 24 bars long.
   const hit = (beats, pitch, length, level) => second => {
     const beat = second / 0.6 % 4
@@ -243,14 +243,6 @@ try {
   await click('Kind of Overheads: No kind')
   const open = await boxOf('Open as a song')
   await shot('band-tracks', open, around(open, 480, 370, 30, 24))
-  await click('Open as a song')
-  await button('Voice menu').waitFor()
-  await click('Project menu')
-  await click('Finish and share')
-  await click('First balance…')
-  await button('Leave Voice as it is').waitFor({ timeout: 60000 })
-  const apply = await boxOf('Apply')
-  await shot('band-balance', apply, around(apply, 550, 390, 30, 24))
 
   await fresh()
   await click('Loops')
@@ -276,31 +268,9 @@ try {
     await page.mouse.up()
     await page.waitForTimeout(1500) // The loop is made before it lies in its cell.
   }
-  const go = y => page.mouse.click(330, y, { delay: 50 })
   await page.mouse.move(700, 600)
   await frame()
   await shot('launcher-rows', { x: 312, y: verse - 12, width: 36, height: 24 }, { x: 208, y: 40, width: 824, height: 312 })
-  await page.mouse.click(377, 848, { delay: 50 })
-  await button('Middle').waitFor()
-  await page.mouse.click(513, 806, { delay: 50 })
-  await click('8')
-  await click('Capture')
-  // Two seconds are one bar.
-  await go(intro)
-  await page.waitForTimeout(7000)
-  await go(verse)
-  await page.waitForTimeout(8000)
-  await go(chorus)
-  await page.waitForTimeout(8000)
-  await click('B')
-  await page.waitForTimeout(5000)
-  await page.mouse.click(315, 90, { delay: 50 }) // Stop grid
-  await page.waitForTimeout(2500)
-  await click('Capture')
-  await click('Launch')
-  await press('w')
-  const fade = { x: 209, y: 556, width: 982, height: 102 }
-  await shot('launcher-song', fade, { x: 200, y: 66, width: 1000, height: 600 })
 
   await fresh()
   await click('More styles…')
@@ -336,15 +306,6 @@ try {
   await page.waitForTimeout(1500) // The recordings are read.
   const gaps = await boxOf('Close the gaps')
   await shot('podcast-pauses', gaps, around(gaps, 16, 270, 770, 74))
-  await press('Escape')
-  await click('Export…')
-  await click('MP3')
-  await click('For speech…')
-  await click('Podcast −16')
-  await page.mouse.move(350, 42)
-  await frame()
-  const goal = await boxOf('Podcast −16')
-  await shot('podcast-export', goal, around(goal, 262, 254, 194, 146))
   for (const file of await readdir(new URL('.', import.meta.url))) {
     if (!file.endsWith('.md')) continue
     const text = await readFile(new URL(file, import.meta.url), 'utf8')
