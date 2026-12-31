@@ -69,10 +69,9 @@ pub fn Job.latency(j: Job) -> u32 {
 pub fn Job.run(mut j: Job, mut left: [f32], mut right: [f32]) -> bool {
     let n = left.len()
     if n == 0 || n > MAX_BLOCK || right.len() != n { return false }
-    // Both kinds of effect take what is not a number as silence.
     for i in 0..n {
-        left[i] = std.f32.clamp(left[i], -LOUDEST, LOUDEST)
-        right[i] = std.f32.clamp(right[i], -LOUDEST, LOUDEST)
+        left[i] = tame(left[i])
+        right[i] = tame(right[i])
     }
     let first = !j.started
     j.started = true
@@ -91,6 +90,8 @@ pub fn Job.run(mut j: Job, mut left: [f32], mut right: [f32]) -> bool {
     }
     true
 }
+
+priv fn tame(x: f32) -> f32 { if x.is_finite() { std.f32.clamp(x, -LOUDEST, LOUDEST) } else { 0.0 } }
 
 priv fn install(mut d: convolve.Device, response: u32, rate: f32) -> bool {
     let .Some(paths) = move convolve.preset(response, rate) else { return false }
