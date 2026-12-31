@@ -35,13 +35,15 @@ function setup(t, { mono = false, frames = 8000, refuse = false } = {}) {
       return p !== 1 || !refuse
     },
   }
+  const played = []
   const dispatch = connectListening({
+    preview: () => ({ select(id) { if (id) played.push(dispatch.sample(id)) }, play() {} }),
     ui: () => ({ exports: x, handle: 1n, wake() {} }),
     store: { sample: async () => audio, putSample: (id) => saved.push(id) },
     enqueue(job) { finished = job() },
     report(error) { errors.push(error) },
   })
-  return { audio, replies, saved, errors, feeds, cancelled, firstBlock,
+  return { dispatch, played, audio, replies, saved, errors, feeds, cancelled, firstBlock,
     async start(effect) { dispatch(effect, 7); await Promise.resolve(); return worker },
     stop() { dispatch(64, 0) },
     done() { return finished },
@@ -108,4 +110,30 @@ test('centre separation explains a mono source', async (t) => {
   await s.done()
   assert.match(s.errors[0], /stereo/)
   assert.deepEqual(s.saved, [])
+})
+
+test('four estimates preview only the trimmed region and wait for acceptance before importing', async (t) => {
+  const s = setup(t)
+  for (const accept of [false, true]) {
+    const worker = await s.start(64)
+    assert.equal(worker.input.method, 3)
+    worker.send({ result: Array.from({ length: 4 }, (_, i) => ({
+      rate: 8000, channels: [Float32Array.from({ length: 8000 }, (_, j) => i + j / 8000)],
+    })) })
+    await s.done()
+    assert.deepEqual(s.replies.at(-1), [7, 0.9, 4])
+    for (let part = 1; part <= 4; part++) {
+      s.dispatch(64, -part)
+      const heard = s.played.at(-1).channels[0]
+      assert.equal(heard[0], part - 1 + 0.25)
+      assert.equal(heard.length, 4000)
+    }
+    s.dispatch(64, -5)
+    assert.deepEqual(s.saved, [])
+    if (!accept) s.stop()
+    s.dispatch(64, -6)
+    await s.done()
+    assert.deepEqual(s.saved, accept ? [10, 11, 12, 13] : [])
+  }
+  assert.deepEqual(s.errors, [])
 })

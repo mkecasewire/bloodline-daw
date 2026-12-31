@@ -74,6 +74,24 @@ test('notes a tool heard arrive before its result', async (t) => {
   assert.deepEqual(order, [0, [3, 0, 1, 60, 61], 1])
 })
 
+test('a clip up to the end of its recording works when rounding puts its end a hair behind', async (t) => {
+  const rate = 44100
+  const channels = [new Float32Array(14991).fill(0.5)]
+  const offset = 3040 / rate
+  const dur = channels[0].length / rate - offset
+  assert.ok(offset + dur > channels[0].length / rate)
+  const { jobs, workers, stored, errors } = setup(t, { read: async () => ({ channels, rate, offset, dur }) })
+  const started = jobs.start(request)
+  await new Promise(setImmediate)
+  // As “Remove silence” answers.
+  workers[0].send({ channels, offset, dur })
+  assert.equal(await started, true)
+  assert.equal(await jobs.apply(), true)
+  assert.deepEqual(errors, [])
+  const made = stored.get(8)
+  assert.ok(made.offset + made.dur <= channels[0].length / rate && dur - made.dur < 1e-8)
+})
+
 test('invert leaves both clips untouched until Apply and stores only the new recording', async (t) => {
   const { jobs, source, clips, stored, imported, progress, errors } = setup(t)
   globalThis.Worker = WebWorker

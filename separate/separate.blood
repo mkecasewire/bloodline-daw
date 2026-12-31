@@ -1,9 +1,9 @@
 /// Splits a recording into parts.
 namespace separate
 
-/// Output order is hits/tones/remainder, centre/sides or background/foreground.
+/// Output order is hits/tones/remainder, centre/sides background/foreground, or drums/bass/voice/rest.
 @derive(Copy, Eq, Show)
-pub enum Method { Hits, Centre, Repeat }
+pub enum Method { Hits, Centre, Repeat, Four }
 
 /// Reasons why a job or a piece cannot be processed.
 @derive(Copy, Eq, Show)
@@ -16,17 +16,18 @@ pub struct Request { pub start: u64, pub length: u64 }
 /// One part, with an empty right channel for mono.
 pub struct Audio { pub left: Vec<f32> = [], pub right: Vec<f32> = [] }
 
-/// Consecutive output frames starting at start. Only Hits has a nonempty remainder.
+/// Consecutive output frames starting at start. Four also fills voice, before the remainder.
 pub struct Chunk {
     pub start: u64
     pub first: Audio = Audio {}
     pub second: Audio = Audio {}
+    pub voice: Audio = Audio {}
     pub remainder: Audio = Audio {}
 }
 
 /// Separation strength chosen on the mixtures in the package tests.
 pub fn default_amount(method: Method) -> f32 {
-    match method { .Hits => HPSS_DEFAULT, .Centre => CENTRE_DEFAULT, .Repeat => REPET_DEFAULT }
+    match method { .Hits | .Four => HPSS_DEFAULT, .Centre => CENTRE_DEFAULT, .Repeat => REPET_DEFAULT }
 }
 
 /// A bounded offline job. The caller supplies just the requested samples on each step.
@@ -43,6 +44,8 @@ pub struct Job {
     priv done: u64 = 0
     priv cancelled: bool = false
     priv tail: Audio = Audio {}
+    priv low: f32 = 0.0
+    priv voice_tail: Audio = Audio {}
     priv tone_tail: Audio = Audio {}
 }
 
@@ -73,12 +76,13 @@ pub fn Job.cancel(mut job: Job) {
     job.cancelled = true
     job.tail = Audio {}
     job.tone_tail = Audio {}
+    job.voice_tail = Audio {}
 }
 
 /// Next input range, or None after completion or cancellation.
 pub fn Job.request(job: Job) -> Option<Request> {
     if job.cancelled || job.done == job.total { return .None }
-    let context = if job.method is .Hits { 8 * job.hop } else { 0u64 }
+    let context = if job.method is .Hits || job.method is .Four { 8 * job.hop } else { 0u64 }
     let before = std.num.min(job.done, context)
     let length = before + std.num.min(job.total - job.done, job.piece + context + 3 * job.hop)
     .Some(Request { start: job.done - before, length })

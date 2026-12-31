@@ -64,6 +64,17 @@ test "a clip plays through a slide in one piece, with every beat in its place" {
     for beat in 2..18u64 { assert same(through(map, rows[0][2] + beats_to_seconds(beat.to_f64(), bpm) - 1.5), (beat - 2).to_f64() * 0.5) }
 }
 
+test "a slide keeps the way a clip is stretched, and Tape plays it in pieces at their own speeds" {
+    let s = sliding_song()
+    assert s.set_clip_mode(4, STRETCH_DRUMS)
+    let needs = s.missing_stretches(0.0)
+    assert needs.len() == 1 && needs[0].stretch_mode == STRETCH_DRUMS && needs[0].course.is_some()
+    assert make(mut s) == 1 && table(s).len() == 1
+    assert s.set_clip_mode(4, STRETCH_TAPE) && s.missing_stretches(0.0).is_empty()
+    let pieces = table(s)
+    assert pieces.len() > 5 && pieces.view_of().all({ r => r[0] == 2.0 }) && pieces.view_of().any({ r => r[6] != pieces[0][6] })
+}
+
 test "trims, splits and moves away from the slide use the audio that is there" {
     let s = sliding_song()
     s.set_fade_in(4, 1.0)
