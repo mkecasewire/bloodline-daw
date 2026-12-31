@@ -1,0 +1,321 @@
+/// Settings to start from for the effects, those on notes too. Each names what it is for and only what differs from the
+/// defaults, which are the first of every list.
+namespace catalog
+
+/// The name of the first settings of every list.
+priv const START_DEFAULT: str = "Default"
+
+priv struct Start {
+    name: str
+    set: Vec<(u64, f64)>
+    /// The time of a delay as a note length in beats, 0 if it does not follow the song.
+    beats: f64 = 0.0
+}
+
+priv fn start(name: str, set: [(u64, f64)]) -> Start { Start { name: name.clone(), set: set.to_vec() } }
+
+priv fn in_time(name: str, beats: f64, set: [(u64, f64)]) -> Start { Start { name: name.clone(), set: set.to_vec(), beats } }
+
+// Bands of an equaliser from the first on: shape, frequency, gain and Q. The others are off.
+priv fn tone(name: str, bands: [(u32, f64, f64, f64)]) -> Start {
+    let set: Vec<(u64, f64)> = []
+    for b in 0..BANDS {
+        let first = b * BAND_PARAMS
+        if b >= bands.len() { set.push((first + BAND_ON, 0.0)); continue }
+        let (shape, hz, gain, q) = bands[b]
+        for (k, value) in [(BAND_SHAPE, shape.to_f64()), (BAND_FREQ, hz), (BAND_GAIN, gain), (BAND_Q, q)] { set.push((first + k, value)) }
+    }
+    Start { name: name.clone(), set }
+}
+
+// Bands of a dynamic equaliser from the first on: shape, frequency, most change, Q, threshold, ratio, attack and release.
+priv fn dynamic(name: str, bands: [[f64; 8]]) -> Start {
+    let set: Vec<(u64, f64)> = []
+    for b in 0..bands.len() {
+        let first = b * DYNEQ_BAND_PARAMS
+        set.push((first + BAND_ON, 1.0))
+        for k in 0..8u64 { set.push((first + BAND_SHAPE + k, bands[b][k])) }
+    }
+    Start { name: name.clone(), set }
+}
+
+priv fn glitch_gate(name: str, pattern: f64) -> Start {
+    start(name, [(GLITCH_MODE.to_u64(), 4.0), (GLITCH_PATTERN.to_u64(), pattern)])
+}
+
+priv fn glitch_sweep(name: str, mode: f64, beats: f64, from: f64, to: f64) -> Start {
+    start(name, [(GLITCH_MODE.to_u64(), mode), (GLITCH_PERIOD.to_u64(), beats), (GLITCH_START_HZ.to_u64(), from), (GLITCH_END_HZ.to_u64(), to)])
+}
+
+priv fn starts(kind: u32) -> Vec<Start> {
+    match kind {
+        EQUALISER => [
+            tone("Voice: clear and close", [(LOW_CUT, 90.0, 0.0, 0.71), (BELL, 280.0, -3.0, 1.0), (BELL, 3500.0, 3.0, 0.9), (HIGH_SHELF, 10_000.0, 3.0, 0.71)])
+            tone("Kick: weight and click", [(BELL, 60.0, 3.0, 1.0), (BELL, 350.0, -5.0, 1.2), (BELL, 4000.0, 4.0, 1.0)])
+            tone("Snare: body and snap", [(LOW_CUT, 100.0, 0.0, 0.71), (BELL, 200.0, 3.0, 1.2), (BELL, 700.0, -3.0, 1.4), (BELL, 5000.0, 4.0, 0.8)])
+            tone("Bass: firm and clear", [(LOW_CUT, 35.0, 0.0, 0.71), (BELL, 90.0, 2.0, 0.9), (BELL, 280.0, -4.0, 1.1), (BELL, 1200.0, 3.0, 0.9)])
+            tone("Guitar: out of the way", [(LOW_CUT, 110.0, 0.0, 0.71), (BELL, 300.0, -3.0, 1.0), (BELL, 3000.0, -2.0, 1.0)])
+            tone("Keys: less mud", [(LOW_CUT, 70.0, 0.0, 0.71), (BELL, 250.0, -4.0, 0.9), (HIGH_SHELF, 7000.0, 2.0, 0.71)])
+            tone("Mix: bass and air", [(LOW_SHELF, 90.0, 1.5, 0.71), (BELL, 350.0, -1.0, 0.7), (HIGH_SHELF, 10_000.0, 2.0, 0.71)])
+            tone("Telephone", [(LOW_CUT, 450.0, 0.0, 0.9), (BELL, 1500.0, 5.0, 1.0), (HIGH_CUT, 3000.0, 0.0, 0.9)])
+            tone("Behind a wall", [(HIGH_CUT, 500.0, 0.0, 0.71), (HIGH_CUT, 900.0, 0.0, 0.71)])
+        ]
+        COMPRESSOR => [
+            start("Even out a voice", [(COMP_THRESHOLD, -24.0), (COMP_RATIO, 3.0), (COMP_ATTACK, 8.0), (COMP_RELEASE, 120.0), (COMP_KNEE, 8.0), (COMP_MAKEUP, 4.0)])
+            start("Drums: hit harder", [(COMP_THRESHOLD, -20.0), (COMP_ATTACK, 30.0), (COMP_RELEASE, 90.0), (COMP_KNEE, 3.0), (COMP_MAKEUP, 3.0)])
+            start("Drums: one sound", [(COMP_RATIO, 2.0), (COMP_ATTACK, 20.0), (COMP_RELEASE, 200.0), (COMP_KNEE, 8.0), (COMP_MAKEUP, 2.0)])
+            start("Bass: every note even", [(COMP_THRESHOLD, -24.0), (COMP_RATIO, 5.0), (COMP_ATTACK, 15.0), (COMP_RELEASE, 160.0), (COMP_MAKEUP, 5.0)])
+            start("Guitar: longer notes", [(COMP_THRESHOLD, -28.0), (COMP_RATIO, 6.0), (COMP_ATTACK, 12.0), (COMP_RELEASE, 300.0), (COMP_MAKEUP, 6.0)])
+            start("Mix: gently together", [(COMP_THRESHOLD, -16.0), (COMP_RATIO, 1.5), (COMP_ATTACK, 30.0), (COMP_RELEASE, 250.0), (COMP_KNEE, 10.0), (COMP_MAKEUP, 1.0)])
+            start("Only the loudest", [(COMP_THRESHOLD, -10.0), (COMP_RATIO, 8.0), (COMP_ATTACK, 2.0), (COMP_RELEASE, 80.0), (COMP_KNEE, 2.0)])
+            start("Dense underneath", [(COMP_THRESHOLD, -36.0), (COMP_RATIO, 12.0), (COMP_ATTACK, 1.0), (COMP_RELEASE, 80.0), (COMP_MAKEUP, 12.0), (COMP_MIX, 35.0)])
+            start("Make room for a track", [(COMP_THRESHOLD, -30.0), (COMP_RATIO, 6.0), (COMP_ATTACK, 2.0), (COMP_RELEASE, 180.0)])
+        ]
+        DELAY => [
+            start("Slapback", [(DELAY_TIME, 0.11), (DELAY_FEEDBACK, 8.0), (DELAY_LOW_CUT, 150.0), (DELAY_HIGH_CUT, 6000.0), (DELAY_MIX, 25.0)])
+            start("Doubled voice", [(DELAY_TIME, 0.028), (DELAY_FEEDBACK, 0.0), (DELAY_LOW_CUT, 200.0), (DELAY_MIX, 30.0)])
+            in_time("Eighths", 0.5, [(DELAY_MIX, 28.0)])
+            in_time("Dotted eighth", 0.75, [(DELAY_FEEDBACK, 40.0), (DELAY_HIGH_CUT, 6500.0), (DELAY_MIX, 28.0)])
+            in_time("Quarters", 1.0, [(DELAY_FEEDBACK, 30.0), (DELAY_HIGH_CUT, 5000.0), (DELAY_MIX, 25.0)])
+            in_time("Side to side", 0.5, [(DELAY_FEEDBACK, 50.0), (DELAY_LOW_CUT, 200.0), (DELAY_PING_PONG, 1.0)])
+            in_time("Dark and long", 1.5, [(DELAY_FEEDBACK, 65.0), (DELAY_LOW_CUT, 200.0), (DELAY_HIGH_CUT, 1800.0)])
+            in_time("Telephone echo", 0.75, [(DELAY_FEEDBACK, 45.0), (DELAY_LOW_CUT, 600.0), (DELAY_HIGH_CUT, 2500.0), (DELAY_MIX, 35.0)])
+        ]
+        REVERB => [
+            start("Small room", [(REVERB_SIZE, 40.0), (REVERB_DECAY, 0.4), (REVERB_PRE_DELAY, 0.0), (REVERB_DAMPING, 60.0), (REVERB_LOW_CUT, 150.0), (REVERB_MIX, 20.0)])
+            start("Drums: live room", [(REVERB_SIZE, 60.0), (REVERB_DECAY, 0.7), (REVERB_PRE_DELAY, 2.0), (REVERB_DAMPING, 45.0), (REVERB_LOW_CUT, 200.0), (REVERB_MIX, 18.0)])
+            start("Voice: bright and short", [(REVERB_SIZE, 70.0), (REVERB_DECAY, 1.2), (REVERB_PRE_DELAY, 25.0), (REVERB_DAMPING, 20.0), (REVERB_LOW_CUT, 300.0), (REVERB_MIX, 18.0)])
+            start("Voice: space behind", [(REVERB_SIZE, 100.0), (REVERB_DECAY, 1.8), (REVERB_PRE_DELAY, 70.0), (REVERB_DAMPING, 60.0), (REVERB_LOW_CUT, 300.0), (REVERB_MIX, 16.0)])
+            start("Warm hall", [(REVERB_SIZE, 130.0), (REVERB_DECAY, 2.4), (REVERB_PRE_DELAY, 25.0), (REVERB_DAMPING, 70.0), (REVERB_LOW_CUT, 150.0)])
+            start("Long hall", [(REVERB_SIZE, 170.0), (REVERB_DECAY, 4.5), (REVERB_PRE_DELAY, 35.0), (REVERB_LOW_CUT, 200.0), (REVERB_MIX, 28.0)])
+            start("Endless cloud", [(REVERB_SIZE, 200.0), (REVERB_DECAY, 15.0), (REVERB_PRE_DELAY, 40.0), (REVERB_DAMPING, 40.0), (REVERB_LOW_CUT, 300.0), (REVERB_MIX, 40.0)])
+            start("For a return", [(REVERB_DECAY, 2.0), (REVERB_PRE_DELAY, 20.0), (REVERB_LOW_CUT, 200.0), (REVERB_MIX, 100.0)])
+        ]
+        LIMITER => [
+            start("Song for streaming", [(LIMIT_CEILING, -1.0)])
+            start("Leave room to master", [(LIMIT_CEILING, -6.0), (LIMIT_RELEASE, 200.0)])
+            start("Drums: catch peaks", [(LIMIT_CEILING, -3.0), (LIMIT_RELEASE, 30.0)])
+            start("Voice: catch peaks", [(LIMIT_CEILING, -4.0), (LIMIT_RELEASE, 150.0)])
+            start("Bass: hold the level", [(LIMIT_CEILING, -9.0), (LIMIT_RELEASE, 250.0)])
+            start("Flat and dense", [(LIMIT_CEILING, -14.0), (LIMIT_RELEASE, 15.0)])
+            start("Breathing", [(LIMIT_CEILING, -14.0), (LIMIT_RELEASE, 400.0)])
+        ]
+        SATURATOR => [
+            start("Voice: a little warmth", [(SAT_CURVE, SAT_TUBE.to_f64()), (SAT_DRIVE, 6.0), (SAT_TONE, 12_000.0), (SAT_OUTPUT, -3.0), (SAT_MIX, 60.0)])
+            start("Bass: heard on phones", [(SAT_CURVE, SAT_TUBE.to_f64()), (SAT_DRIVE, 15.0), (SAT_TONE, 5000.0), (SAT_OUTPUT, -11.0), (SAT_MIX, 50.0)])
+            start("Drums: thick", [(SAT_DRIVE, 10.0), (SAT_OUTPUT, -8.0)])
+            start("Drums: some dirt", [(SAT_CURVE, SAT_HARD.to_f64()), (SAT_DRIVE, 24.0), (SAT_TONE, 7000.0), (SAT_OUTPUT, -18.0), (SAT_MIX, 40.0)])
+            start("Synth: more edge", [(SAT_DRIVE, 16.0), (SAT_TONE, 9000.0), (SAT_OUTPUT, -13.0)])
+            start("Mix: soft tape", [(SAT_DRIVE, 4.0), (SAT_TONE, 15_000.0), (SAT_OUTPUT, -2.0), (SAT_MIX, 70.0)])
+            start("Fuzz", [(SAT_CURVE, SAT_HARD.to_f64()), (SAT_DRIVE, 28.0), (SAT_TONE, 5000.0), (SAT_OUTPUT, -23.0)])
+            start("Folded metal", [(SAT_CURVE, SAT_FOLD.to_f64()), (SAT_DRIVE, 18.0), (SAT_TONE, 8000.0), (SAT_OUTPUT, -18.0), (SAT_MIX, 70.0)])
+        ]
+        CHORUS => [
+            start("Guitar: soft shimmer", [(CHORUS_RATE, 0.6), (CHORUS_DEPTH, 30.0), (CHORUS_FEEDBACK, 0.0), (CHORUS_SPREAD, 60.0), (CHORUS_MIX, 35.0)])
+            start("Pad: wide and slow", [(CHORUS_RATE, 0.2), (CHORUS_DEPTH, 70.0), (CHORUS_FEEDBACK, 10.0), (CHORUS_SPREAD, 100.0)])
+            start("Bass: a little thicker", [(CHORUS_RATE, 0.5), (CHORUS_DEPTH, 20.0), (CHORUS_FEEDBACK, 0.0), (CHORUS_SPREAD, 30.0), (CHORUS_MIX, 25.0)])
+            start("Voice: doubled", [(CHORUS_RATE, 0.9), (CHORUS_DEPTH, 18.0), (CHORUS_FEEDBACK, 0.0), (CHORUS_SPREAD, 100.0), (CHORUS_MIX, 30.0)])
+            start("Keys: eighties", [(CHORUS_RATE, 1.2), (CHORUS_DEPTH, 45.0), (CHORUS_FEEDBACK, 10.0), (CHORUS_SPREAD, 100.0)])
+            start("Organ: fast turning", [(CHORUS_RATE, 5.5), (CHORUS_DEPTH, 22.0), (CHORUS_FEEDBACK, 0.0), (CHORUS_SPREAD, 80.0)])
+            start("One round per bar", [(CHORUS_SYNC, 1.0), (CHORUS_BEATS, 4.0), (CHORUS_DEPTH, 60.0), (CHORUS_SPREAD, 90.0)])
+            start("Old wobbly tape", [(CHORUS_RATE, 1.6), (CHORUS_DEPTH, 40.0), (CHORUS_FEEDBACK, 0.0), (CHORUS_SPREAD, 0.0), (CHORUS_MIX, 100.0)])
+        ]
+        FLANGER => [
+            start("Slow jet", [(FLANGER_RATE, 0.1), (FLANGER_DEPTH, 90.0), (FLANGER_FEEDBACK, 70.0), (FLANGER_SPREAD, 60.0)])
+            start("Jet over four bars", [(FLANGER_SYNC, 1.0), (FLANGER_BEATS, 16.0), (FLANGER_DEPTH, 95.0), (FLANGER_FEEDBACK, 65.0)])
+            start("Guitar: gentle", [(FLANGER_RATE, 0.3), (FLANGER_DEPTH, 40.0), (FLANGER_FEEDBACK, 20.0), (FLANGER_MIX, 35.0)])
+            start("Drums: metal pipe", [(FLANGER_RATE, 0.15), (FLANGER_DEPTH, 35.0), (FLANGER_FEEDBACK, 82.0), (FLANGER_SPREAD, 30.0), (FLANGER_MIX, 40.0)])
+            start("Hi-hats: moving", [(FLANGER_SYNC, 1.0), (FLANGER_DEPTH, 60.0), (FLANGER_FEEDBACK, 30.0), (FLANGER_SPREAD, 100.0), (FLANGER_MIX, 40.0)])
+            start("Voice: hollow", [(FLANGER_RATE, 0.25), (FLANGER_DEPTH, 50.0), (FLANGER_FEEDBACK, -60.0), (FLANGER_SPREAD, 40.0), (FLANGER_MIX, 45.0)])
+            start("Fast warble", [(FLANGER_RATE, 5.0), (FLANGER_DEPTH, 30.0), (FLANGER_FEEDBACK, 25.0)])
+        ]
+        PHASER => [
+            start("Keys: soft swirl", [(PHASER_RATE, 0.6), (PHASER_DEPTH, 50.0), (PHASER_FEEDBACK, 20.0), (PHASER_STAGES, PHASER_4.to_f64()), (PHASER_MIX, 45.0)])
+            start("Guitar: slow sweep", [(PHASER_RATE, 0.2), (PHASER_DEPTH, 85.0), (PHASER_FEEDBACK, 45.0), (PHASER_SPREAD, 30.0)])
+            start("Guitar: quick chop", [(PHASER_SYNC, 1.0), (PHASER_BEATS, 0.5), (PHASER_FEEDBACK, 30.0), (PHASER_SPREAD, 20.0), (PHASER_STAGES, PHASER_4.to_f64())])
+            start("Pad: deep and wide", [(PHASER_RATE, 0.1), (PHASER_DEPTH, 90.0), (PHASER_FEEDBACK, 50.0), (PHASER_SPREAD, 100.0), (PHASER_STAGES, PHASER_12.to_f64())])
+            start("Bass: only the top", [(PHASER_RATE, 0.3), (PHASER_DEPTH, 50.0), (PHASER_FEEDBACK, 30.0), (PHASER_SPREAD, 0.0), (PHASER_CENTER, 1800.0), (PHASER_STAGES, PHASER_4.to_f64()), (PHASER_MIX, 40.0)])
+            start("Drums: over two bars", [(PHASER_SYNC, 1.0), (PHASER_BEATS, 8.0), (PHASER_DEPTH, 85.0), (PHASER_CENTER, 1200.0), (PHASER_STAGES, PHASER_8.to_f64())])
+            start("Voice from space", [(PHASER_RATE, 1.5), (PHASER_FEEDBACK, 70.0), (PHASER_SPREAD, 100.0), (PHASER_CENTER, 1000.0), (PHASER_STAGES, PHASER_8.to_f64())])
+        ]
+        BITCRUSHER => [
+            start("Old sampler", [(CRUSH_RATE, 26_000.0)])
+            start("Lo-fi drums", [(CRUSH_BITS, 10.0), (CRUSH_RATE, 16_000.0), (CRUSH_MIX, 75.0)])
+            start("Eight-bit game", [(CRUSH_BITS, 6.0), (CRUSH_RATE, 11_025.0)])
+            start("Toy keyboard", [(CRUSH_BITS, 8.0), (CRUSH_RATE, 6000.0)])
+            start("Rough underneath", [(CRUSH_BITS, 5.0), (CRUSH_RATE, 8000.0), (CRUSH_MIX, 25.0)])
+            start("Broken radio", [(CRUSH_BITS, 5.0), (CRUSH_RATE, 4000.0), (CRUSH_MIX, 80.0)])
+            start("Falling apart", [(CRUSH_BITS, 4.0), (CRUSH_RATE, 2500.0)])
+        ]
+        GATE => [
+            start("Voice: quieter breaths", [(GATE_THRESHOLD, -42.0), (GATE_RATIO, 3.0), (GATE_FLOOR, -14.0), (GATE_ATTACK, 2.0), (GATE_HOLD, 120.0), (GATE_RELEASE, 250.0), (GATE_HYSTERESIS, 4.0)])
+            start("Microphone: less noise", [(GATE_THRESHOLD, -52.0), (GATE_FLOOR, -40.0), (GATE_ATTACK, 2.0), (GATE_HOLD, 150.0), (GATE_RELEASE, 300.0)])
+            start("Kick: only the hit", [(GATE_THRESHOLD, -24.0), (GATE_FLOOR, -40.0), (GATE_ATTACK, 0.1), (GATE_HOLD, 60.0), (GATE_RELEASE, 80.0)])
+            start("Snare: less hi-hat", [(GATE_THRESHOLD, -26.0), (GATE_FLOOR, -24.0), (GATE_ATTACK, 0.2), (GATE_HOLD, 60.0), (GATE_RELEASE, 120.0)])
+            start("Toms: let them ring", [(GATE_THRESHOLD, -32.0), (GATE_FLOOR, -40.0), (GATE_ATTACK, 0.3), (GATE_HOLD, 150.0), (GATE_RELEASE, 450.0)])
+            start("Guitar: no amp hiss", [(GATE_THRESHOLD, -55.0), (GATE_FLOOR, -60.0), (GATE_HOLD, 100.0), (GATE_RELEASE, 200.0), (GATE_HYSTERESIS, 6.0)])
+            start("Drums: short and dry", [(GATE_THRESHOLD, -22.0), (GATE_RATIO, 20.0), (GATE_FLOOR, -60.0), (GATE_ATTACK, 0.1), (GATE_HOLD, 15.0), (GATE_RELEASE, 50.0)])
+        ]
+        DE_ESSER => [
+            start("Low voice", [(DE_ESS_FREQ, 5200.0), (DE_ESS_THRESHOLD, -34.0), (DE_ESS_RANGE, 8.0)])
+            start("High voice", [(DE_ESS_FREQ, 7500.0), (DE_ESS_THRESHOLD, -34.0), (DE_ESS_RANGE, 8.0)])
+            start("Only the sharpest", [(DE_ESS_THRESHOLD, -27.0), (DE_ESS_RANGE, 6.0)])
+            start("Very sharp voice", [(DE_ESS_FREQ, 6000.0), (DE_ESS_THRESHOLD, -42.0), (DE_ESS_RANGE, 18.0)])
+            start("Whisper close up", [(DE_ESS_FREQ, 8500.0), (DE_ESS_THRESHOLD, -44.0), (DE_ESS_RANGE, 10.0)])
+            start("Cymbals: softer", [(DE_ESS_FREQ, 9000.0), (DE_ESS_THRESHOLD, -36.0), (DE_ESS_RANGE, 8.0)])
+            start("Guitar: less squeak", [(DE_ESS_FREQ, 3500.0), (DE_ESS_THRESHOLD, -38.0), (DE_ESS_RANGE, 8.0)])
+        ]
+        STEREO_TOOL => [
+            start("A little wider", [(ST_WIDTH, 130.0), (ST_MONO_BELOW, 120.0)])
+            start("Very wide", [(ST_WIDTH, 180.0), (ST_MONO_BELOW, 200.0)])
+            start("Bass in the middle", [(ST_MONO_BELOW, 150.0)])
+            start("Drums: firm middle", [(ST_WIDTH, 80.0), (ST_MONO_BELOW, 250.0)])
+            start("Narrow", [(ST_WIDTH, 50.0)])
+            start("Mono", [(ST_WIDTH, 0.0)])
+            start("A little to the left", [(ST_BALANCE, -25.0)])
+            start("A little to the right", [(ST_BALANCE, 25.0)])
+        ]
+        TRANSIENT_SHAPER => [
+            start("Drums: more attack", [(TS_ATTACK, 45.0)])
+            start("Drums: short and dry", [(TS_ATTACK, 20.0), (TS_SUSTAIN, -60.0)])
+            start("Drums: more room", [(TS_SUSTAIN, 35.0)])
+            start("Kick: only the click", [(TS_ATTACK, 60.0), (TS_SUSTAIN, -85.0)])
+            start("Guitar: softer pick", [(TS_ATTACK, -45.0), (TS_SUSTAIN, 10.0)])
+            start("Bass: more pluck", [(TS_ATTACK, 40.0), (TS_SUSTAIN, -30.0)])
+            start("Further back", [(TS_ATTACK, -60.0), (TS_SUSTAIN, 20.0)])
+        ]
+        GLITCH => [
+            // Sixteenths of a bar, the first in bit 0.
+            glitch_gate("Chop: eighths", 21_845.0)
+            glitch_gate("Chop: on every beat", 13_107.0)
+            glitch_gate("Chop: off the beat", 52_428.0)
+            glitch_gate("Chop: gallop", 56_797.0)
+            glitch_gate("Chop: trance", 27_501.0)
+            glitch_sweep("Open in two bars", 5.0, 16.0, 200.0, 16_000.0)
+            glitch_sweep("Wah on every beat", 5.0, 1.0, 400.0, 5000.0)
+            glitch_sweep("Lose the bass", 6.0, 16.0, 20.0, 1500.0)
+        ]
+        DYNAMIC_EQ => [
+            dynamic("Voice: less boom", [[LOW_SHELF.to_f64(), 145.0, -8.0, 0.71, -23.0, 3.0, 14.0, 160.0]])
+            dynamic("Voice: softer S", [[HIGH_SHELF.to_f64(), 6200.0, -9.0, 0.71, -31.0, 5.0, 0.7, 55.0]])
+            dynamic("Less harsh", [[BELL.to_f64(), 3200.0, -5.0, 1.8, -28.0, 2.5, 4.0, 90.0]])
+            dynamic("Guitar: less mud", [[BELL.to_f64(), 300.0, -5.0, 1.3, -24.0, 3.0, 18.0, 180.0]])
+            dynamic("Bass: every note even", [[BELL.to_f64(), 70.0, -6.0, 1.0, -22.0, 4.0, 15.0, 180.0], [BELL.to_f64(), 160.0, -6.0, 1.2, -24.0, 4.0, 12.0, 150.0]])
+            dynamic("Cymbals: less sharp", [[BELL.to_f64(), 4500.0, -4.0, 1.4, -32.0, 3.0, 1.0, 70.0], [HIGH_SHELF.to_f64(), 9000.0, -6.0, 0.71, -34.0, 3.0, 1.0, 80.0]])
+            dynamic("Drums: brighter hits", [[HIGH_SHELF.to_f64(), 5000.0, 4.0, 0.71, -34.0, 3.0, 1.0, 90.0]])
+        ]
+        DUCKER => [
+            start("House: strong pump", [(DUCK_DEPTH, 90.0), (DUCK_RECOVER, 70.0), (DUCK_SHAPE, 20.0)])
+            start("Gentle movement", [(DUCK_DEPTH, 35.0), (DUCK_HOLD, 5.0), (DUCK_RECOVER, 70.0)])
+            start("Bass: room for a kick", [(DUCK_DEPTH, 95.0), (DUCK_HOLD, 15.0), (DUCK_RECOVER, 15.0), (DUCK_SHAPE, -20.0)])
+            start("On eighths", [(DUCK_EVERY, 1.0), (DUCK_DEPTH, 70.0), (DUCK_RECOVER, 60.0)])
+            start("Nervous sixteenths", [(DUCK_EVERY, 0.0), (DUCK_HOLD, 20.0)])
+            start("Every second beat", [(DUCK_EVERY, 3.0), (DUCK_DEPTH, 65.0), (DUCK_HOLD, 5.0), (DUCK_RECOVER, 60.0)])
+            start("Swell through the bar", [(DUCK_EVERY, 4.0), (DUCK_DEPTH, 95.0), (DUCK_HOLD, 0.0), (DUCK_RECOVER, 95.0), (DUCK_SHAPE, 40.0)])
+        ]
+        _ => note_starts(kind)
+    }
+}
+
+// The numbers of these settings have names in `notefx/`.
+priv fn note_starts(kind: u32) -> Vec<Start> {
+    match kind {
+        NOTE_ARPEGGIATOR => [
+            start("Slow eighths", [(2, 3.0), (4, 0.8)])
+            start("Up over three octaves", [(1, 3.0), (4, 0.4)])
+            start("Up and down", [(0, 2.0), (1, 2.0)])
+            start("Triplets, down", [(0, 1.0), (2, 3.0), (3, 1.0)])
+            start("Random sparkle", [(0, 4.0), (1, 3.0), (4, 0.3)])
+            start("Chord on eighths", [(0, 8.0), (2, 3.0)])
+            start("Swinging sixteenths", [(13, 2.0), (4, 0.6)])
+            start("Goes on by itself", [(0, 2.0), (6, 1.0)])
+        ]
+        NOTE_CHORD => [
+            start("Minor", [(0, 3.0)])
+            start("Major seventh", [(2, 11.0)])
+            start("Minor seventh", [(0, 3.0), (2, 10.0)])
+            start("Fifth and octave", [(0, 7.0), (1, 12.0)])
+            start("Octave below", [(0, -12.0), (1, 0.0)])
+            start("Suspended", [(0, 5.0)])
+            start("Chords of C major", [(0, 2.0), (1, 4.0), (6, 1.0)])
+            start("Sevenths of C major", [(0, 2.0), (1, 4.0), (2, 6.0), (6, 1.0)])
+        ]
+        NOTE_SCALE => [
+            start("A minor", [(0, 9.0), (1, 1.0)])
+            start("G major", [(0, 7.0)])
+            start("E minor", [(0, 4.0), (1, 1.0)])
+            start("C major pentatonic", [(1, 9.0)])
+            start("A minor pentatonic", [(0, 9.0), (1, 10.0)])
+            start("A blues", [(0, 9.0), (1, 11.0)])
+            start("Drop black keys", [(2, 1.0)])
+        ]
+        NOTE_ECHO => [
+            start("One soft echo", [(2, 1.0), (3, 0.4)])
+            start("Fast repeats", [(0, 4.0), (2, 4.0), (3, 0.7)])
+            start("Dotted eighths", [(1, 2.0)])
+            start("Triplets", [(1, 1.0), (2, 4.0), (3, 0.7)])
+            start("Long trail", [(0, 2.0), (2, 8.0), (3, 0.8)])
+            start("Drum roll", [(0, 5.0), (2, 6.0), (3, 0.9)])
+        ]
+        NOTE_VELOCITY => [
+            start("All the same", [(1, 1.0)])
+            start("Loud with less force", [(0, 0.5)])
+            start("More room for soft", [(0, -0.5)])
+            start("A little human", [(3, 0.1)])
+            start("Never too soft", [(8, 0.4)])
+            start("Never too loud", [(9, 0.75)])
+            start("Less contrast", [(10, -0.5)])
+        ]
+        NOTE_LENGTH => [
+            start("Very short", [(0, 0.0625)])
+            start("Thirty-second", [(0, 0.125)])
+            start("Sixteenth", [(0, 0.25)])
+            start("Quarter", [(0, 1.0)])
+            start("Two beats", [(0, 2.0)])
+            start("Four beats", [(0, 4.0)])
+        ]
+        NOTE_PITCH => [
+            start("Octave up", [(0, 12.0)])
+            start("Octave down", [(0, -12.0)])
+            start("Two octaves down", [(0, -24.0)])
+            start("Fifth up", [(0, 7.0)])
+            start("Only below middle C", [(2, 59.0)])
+            start("Only from middle C up", [(1, 60.0)])
+        ]
+        NOTE_RANDOM => [
+            start("Now and then higher", [(0, 20.0)])
+            start("Now and then lower", [(0, 20.0), (3, 1.0)])
+            start("Octaves both ways", [(3, 2.0)])
+            start("Up and down in turn", [(0, 100.0), (3, 2.0), (4, 1.0)])
+            start("Small slips", [(0, 10.0), (2, 1.0), (3, 2.0)])
+            start("Anything goes", [(0, 100.0), (1, 12.0), (2, 1.0), (3, 2.0)])
+        ]
+        _ => []
+    }
+}
+
+/// How many settings a kind has in this file, 0 for one with a list of its own or none.
+pub fn effect_preset_count(kind: u32) -> u32 {
+    let n = starts(kind).len().to_u32()
+    if n == 0 { 0 } else { n + 1 }
+}
+
+/// The time of a delay that repeats every so many beats, in seconds. Where it cannot be that long, it is half as long, and so on.
+priv fn echo_time(beats: f64, bpm: f64) -> f64 {
+    let time = beats * 60.0 / bpm
+    while time > DELAY_MAX_S { time /= 2.0 }
+    time
+}
+
+/// As `preset`, with the time of an echo that is named after a note length made for this tempo, from 20 to 400.
+pub fn preset_at(kind: u32, index: u32, bpm: f64) -> Option<Preset> {
+    let list = starts(kind)
+    if list.is_empty() { return preset(kind, index) }
+    if index.to_u64() > list.len() { return .None }
+    let values = [p.default for p in params(kind)]
+    if index == 0 { return .Some(Preset { name: START_DEFAULT.clone(), values }) }
+    let s = list[index.to_u64() - 1]
+    for (at, value) in s.set { values[at] = value }
+    if s.beats > 0.0 { values[DELAY_TIME] = echo_time(s.beats, bpm) }
+    .Some(Preset { name: s.name.clone(), values })
+}

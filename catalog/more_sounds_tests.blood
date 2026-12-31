@@ -1,0 +1,39 @@
+namespace catalog
+
+priv const GROUPS: [str; 12] = ["Bass", "Lead", "Keys", "Pluck", "Pad", "Strings", "Brass", "Bells", "Voice", "Moving", "Effect", "Drums"]
+
+priv fn group(kind: u32, index: u32) -> str {
+    match kind {
+        ORGAN => organ_group(index)
+        PIANO => piano_group(index)
+        STRINGS => strings_group(index)
+        _ => granular_group(index)
+    }
+}
+
+test "every keyboard, Strings and Granular sound has a name of its own and a group" {
+    for (kind, old) in [(ORGAN, 4u32), (PIANO, 4), (STRINGS, 10), (GRANULAR, 8)] {
+        let names: Set<str> = Set.new()
+        let last = 0u64
+        for i in 0..preset_count(kind) {
+            let .Some(p) = preset(kind, i) else { assert false; return }
+            assert names.insert(p.name.clone())
+            let place = GROUPS.len()
+            for k in 0..GROUPS.len() { if GROUPS[k] == group(kind, i) { place = k } }
+            assert place < GROUPS.len()
+            assert p.name.contains("bass") == (place == 0)
+            // The new ones are sorted by group.
+            if i > old { assert place >= last }
+            last = place
+        }
+        assert group(kind, preset_count(kind)).is_empty() && group(kind, std.u32.MAX).is_empty()
+    }
+}
+
+test "the old sounds keep their places" {
+    for (kind, index, name) in [(ORGAN, 0u32, "Soft reed"), (ORGAN, 3, "Open pipes"), (PIANO, 0, "Felt hammers"), (PIANO, 3, "Copper bite")
+        (STRINGS, 0, "Nylon guitar"), (STRINGS, 9, "Bright electric piano"), (GRANULAR, 0, "Held air"), (GRANULAR, 7, "Silver swarm")] {
+        let .Some(p) = preset(kind, index) else { assert false; return }
+        assert p.name == name
+    }
+}
