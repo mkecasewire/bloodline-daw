@@ -165,10 +165,6 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   [Sheet music settings…](app). Read more in [Writing notes](notes.md).
 - **Make your own colours.** Open **Preferences › Appearance** for four ready themes (**Warm dark**, **Cool light**, **Soft evening**, **Stage black**) and custom palettes kept in your browser, with automatic readability adjustment and system high contrast winning. Read more in [First song](README.md).
 - **Practise along with a song.** Open **Practise…** from **Ctrl+K** to loop a stretch at 50–100% speed, step faster each round, quiet/mute/solo tracks, or lower a centred vocal—closing restores the song unchanged. Read more in [Practise](practice.md).
-- **Hand over files that know their place in the song.** Exported WAV files carry their time, the tempo, the named parts and the ends of
-  a loop, and AIFF is a new format. Read more in [Export](export.md).
-- **Put recordings where they were recorded.** If WAV files say when they were made, one click places them all at their time.
-  [Put all files where they were recorded](app) Read more in [Files](files.md).
 - **Change the notes of a loop.** Choose [Playable loops](app) in **Sounds**. Drag one below the tracks to keep its
   instrument and effects, or onto an instrument track to use just its notes. Read more in [Sound](sound.md).
 - **Take a song to REAPER.** Tracks, groups, clips, notes, tempo, sends and automation of volume and pan go into one ZIP with all
