@@ -1330,7 +1330,11 @@ nothing, and the page reads `app_view_sources`. Request 233 says how the person 
 and `web/speakers.js`, which has the filters, room and gain of each place from phone to one ear, change only what the worklet gives to the speakers, after the outlets were read, so no export, recording or plan knows of it.
 `web/room.js` comes right after it and evens out the room below 500 Hz, with at most six bands for each speaker that only turn
 down. `web/room-check.js` measures the room with a tone that goes straight to the speakers, past the engine. Request 378 opens
-that panel with 0 and switches with 1 for off and 2 for on. The result is the setting `room`; `app_room` tells the app.
+that panel with 0 and switches with 1 for off and 2 for on. `app_room` tells the app.
+`web/rooms.js` keeps the results in the setting `rooms`, each with the output it was measured with (`onOutput` of `web/output.js`),
+found by its id or else by its name; with another output it is off until the person says that these are the speakers. The older
+setting `room` is one without an output. `web/to-ears.js` does the same as `web/room.js` for what is heard without the engine:
+connect previews to `toEars(context)`, never to the destination. An `OfflineAudioContext` gets its own destination back.
 
 `bl_cuts` lists every compressor, limiter, gate and other effect that turns down, for the bars in the mixer. It only reads what
 the effects have already worked out, allocates nothing and goes with the same reports.
@@ -1568,7 +1572,7 @@ app_plugin_turned(h, device: u32, setting: u32, phase: u32, value: f64) -> bool 
 app_clicks(h, mut out: [f64]) -> u32             the metronome: level in dB, sound, clicks in a beat, when, whether the song has them now; 5
 app_use_clicks(h, level: f64, sound: u32, parts: u32, time: u32) -> bool   restores the first four; false for bad values
 app_carry(h, set: u32) -> bool                   whether automation goes along with clips; 1 and 0 set it, others only ask
-app_room(h, state: u32) -> bool                  the room: 0 never measured, 1 measured, 2 evened out while listening
+app_room(h, state: u32) -> bool                  the room: 0 never measured, 1 measured, 2 evened out while listening, 3 measured with another output
 app_explain(h, set: u32) -> bool                 whether controls are explained in the status bar; 1 and 0 set it, others only ask
 app_notes_height(h, set: f64) -> f64             the height given to the note editor, 0 for the window's; a negative `set` only asks
 app_instrument_height(h, set: f64) -> f64        the same for the panel of an instrument

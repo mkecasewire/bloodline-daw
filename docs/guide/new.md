@@ -8,6 +8,9 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 
 ## 31 December 2026
 
+- **Keep a room for each sound output.** What was measured of your room is off when you plug in headphones, and on again at the speakers.
+  Name several rooms, and hear previews, the album and the set list evened out too. [Check your room…](app) Read more in
+  [Mixing](mixing.md).
 - **Hear past the faults of your room.** A microphone finds the bass notes that boom at your desk, and Bloodline turns them down for your
   ears only. [Check your room…](app) Read more in [Mixing](mixing.md).
 - **Hum a note and play it on every key.** Right-click a clip of one note and choose **Edit audio › Instrument of its tones…**. High keys are as slow

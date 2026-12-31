@@ -3,6 +3,7 @@
 import { needsConversion } from './audio.js'
 import { createReferences } from './references.js'
 import { longest } from './master.js'
+import { toEars } from './to-ears.js'
 import { chunks, instantiate, lend, planSamples, planSeconds, pull } from './wasm.js'
 
 const FADE_S = 0.01
@@ -147,7 +148,7 @@ function createComparison(context, { before, after, report, rate }) {
       playing ??= buffers.map((buffer) => {
         const source = new AudioBufferSourceNode(context, { buffer, loop: true })
         const gain = new GainNode(context, { gain: 0 })
-        source.connect(gain).connect(context.destination)
+        source.connect(gain).connect(toEars(context))
         source.onended = () => gain.disconnect()
         source.start(0, at < buffer.duration ? at : 0)
         return { source, gain }

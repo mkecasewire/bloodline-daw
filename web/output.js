@@ -9,9 +9,10 @@ const ALIASES = ['', 'default', 'communications']
 /**
  * `context()` gives the AudioContext and `onChange({ state, chosen, names })` hears about the list: `chosen` is 0 for the
  * computer's own choice, otherwise a place in `names` counted from 1. `report(text)` tells the user about problems, and `missing(text)` that the
- * chosen device is not there, until it gets an empty text.
+ * chosen device is not there, until it gets an empty text. `onOutput(output)` hears after every look where the sound goes: `{ id, name, twins }`,
+ * where `twins` says that another device has the same name, null if the browser does not tell, and undefined without any output.
  */
-export function createOutput({ media, context, settings, onChange, report, missing = report }) {
+export function createOutput({ media, context, settings, onChange, report, missing = report, onOutput = () => {} }) {
   let devices = []
   let warned = false
   let outputs = null
@@ -21,9 +22,29 @@ export function createOutput({ media, context, settings, onChange, report, missi
     if ((context().sinkId || '') !== id) await context().setSinkId(id)
   }
 
+  // Where the sound goes now. For the computer's own choice Chrome has an entry with the name of that device at its end.
+  function heard(all) {
+    if (!all.length) return undefined
+    const named = all.filter((device) => device.label && !ALIASES.includes(device.deviceId))
+    const id = context().sinkId || ''
+    const usual = all.find((device) => device.deviceId === 'default' && device.label)
+    let found = named.filter((device) => (id ? device.deviceId === id : !usual || usual.label.endsWith(device.label)))
+    if (!id && usual) {
+      const longest = Math.max(...found.map((device) => device.label.length))
+      found = found.filter((device) => device.label.length === longest)
+      if (found.length > 1) found = [found.find((device) => device.groupId && device.groupId === usual.groupId) ?? { deviceId: '', label: found[0].label }]
+    }
+    if (found.length !== 1) return null
+    const [{ deviceId, label }] = found
+    return { id: deviceId, name: label, twins: named.filter((device) => device.label === label).length > 1 }
+  }
+
   /** Reads the devices, sends the sound to the chosen one if it is there, and passes the list on. */
   async function refresh() {
-    if (!possible()) return onChange({ state: OUTPUTS.fixed, chosen: 0, names: [] })
+    if (!possible()) {
+      onOutput(null)
+      return onChange({ state: OUTPUTS.fixed, chosen: 0, names: [] })
+    }
     const all = (await media.enumerateDevices()).filter((device) => device.kind === 'audiooutput')
     outputs = all.length
     // Without permission the browser gives no names, or only one nameless entry.
@@ -39,6 +60,7 @@ export function createOutput({ media, context, settings, onChange, report, missi
       console.warn('The output was not changed.', error)
       at = -1
     }
+    onOutput(heard(all))
     // Without any output, web/no-sound.js says so.
     const gone = !!wanted && at < 0 && outputs > 0
     if (gone && !warned) {

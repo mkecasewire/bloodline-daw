@@ -3,6 +3,7 @@ import { sniffFormat } from './decode.js'
 import { Engine } from './engine.js'
 import { TABLE_RATE } from './own-table.js'
 import { createPreview } from './preview.js'
+import { evenPreviews } from './to-ears.js'
 import { createUploads } from './uploads.js'
 import { breathe, chunks, mixPlan, planMaterial, planPlaces, planSamples, samplesSoon, wholePlan } from './wasm.js'
 import { encodeWav, monoFiles, renderMix } from './wav.js'
@@ -736,9 +737,10 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
       port?.postMessage({ type: 'ears', way })
     },
 
-    /** Evens out the room for the ears, with the bands of `roomBands`, or not at all for null. As `listenAs`, it changes no export or recording. */
+    /** Evens out the room for the ears, in the song and in previews, with the bands of `roomBands`, or not at all for null. As `listenAs`, it changes no export or recording. */
     evenOut(sides) {
       room = sides
+      evenPreviews(sides)
       port?.postMessage({ type: 'evenOut', sides })
     },
 

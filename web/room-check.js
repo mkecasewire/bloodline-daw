@@ -2,7 +2,8 @@
 // head, and chooses the bands of web/room.js that turn its peaks down. The tone goes straight to the speakers: not through the
 // engine, so no song, recording or meter has it. The recordings stay in memory until they are measured.
 import { createRecorder, fourier } from './recorder.js'
-import { LOWEST_DB, MOST_BANDS, roomState, safeBands } from './room.js'
+import { LOWEST_DB, MOST_BANDS, safeBands } from './room.js'
+import { MOST_NAME } from './rooms.js'
 import { levelAt } from './speakers.js'
 
 const SWEEP_SECONDS = 4
@@ -261,14 +262,22 @@ function picture(room, on) {
   return `<svg viewBox="0 0 ${w} ${h}" role="img" aria-label="Loudness in dB from ${Math.round(POINTS[0])} to 500 Hz">${rows.join('')}${marks.join('')}${sides.join('')}</svg>`
 }
 
+/** What to read about the output that a room belongs to. `output` is where the sound goes, null if that is not known. */
+export function whereWords(room, output, here) {
+  if (here) return output ? `Measured with ${output.name}. With another output it is off.`
+    : 'The browser does not say which output you hear, so switch this off yourself for headphones. “Show my devices” in Preferences: Audio can change that.'
+  return (room.output ? `Measured with ${room.output.name}.` : 'It is not known with which output this was measured.') +
+    (output ? ` The sound goes to ${output.name} now.` : ' The browser does not say where the sound goes now.')
+}
+
 const goodCurves = (curves) => Array.isArray(curves) && curves.length === 2 &&
   curves.every((curve) => Array.isArray(curve) && curve.length === POINTS.length && curve.every((db) => db === null || Number.isFinite(db)))
 
 /**
- * Shows the panel. `room` is the setting, `{ on, left, right, curves }`, or undefined; `onChange(room)` hears of a new one.
- * `inputId` is the microphone to use, empty for the computer's own choice.
+ * Shows the panel. `rooms` keeps what was measured, see `web/rooms.js`. `findOutput()` asks the browser again where the sound
+ * goes. `inputId` is the microphone to use, empty for the computer's own choice.
  */
-export function openRoomCheck({ context, room, inputId = '', onChange }) {
+export function openRoomCheck({ context, rooms, findOutput = async () => {}, inputId = '' }) {
   if (document.getElementById('room-check')) return
   const panel = document.createElement('dialog')
   panel.id = 'room-check'
@@ -287,7 +296,9 @@ export function openRoomCheck({ context, room, inputId = '', onChange }) {
       #room-check button:hover { background: var(--button-hover) }
       #room-check :focus-visible { outline: 2px solid var(--on-ink); outline-offset: 2px }
       #room-check button.primary { background: var(--on); color: var(--white-ink) }
-      #room-check .result label { display: flex; gap: 6px; align-items: center; margin: 10px 0 }
+      #room-check .which { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin: 10px 0 }
+      #room-check select, #room-check .name { color: inherit; background: var(--button); font: inherit; border: 1px solid var(--button-edge); padding: 4px 6px; max-width: 200px }
+      #room-check .result > label { display: flex; gap: 6px; align-items: center; margin: 10px 0 }
       #room-check .curve { background: #242b31; color: #fff }
       #room-check svg { display: block; width: 100% }
       #room-check svg line { stroke: #46515b } #room-check svg line.zero { stroke: #9aa5af }
@@ -301,9 +312,12 @@ export function openRoomCheck({ context, room, inputId = '', onChange }) {
     <p class="intro"></p>
     <div role="status"></div>
     <div class="result" hidden>
+      <div class="which"><label>Room <select></select></label> <label>Name <input class="name" maxlength="${MOST_NAME}"></label> <button type="button" class="remove">Remove</button></div>
+      <p class="where"></p>
+      <button type="button" class="use">These are its speakers: use it here</button>
       <div class="curve"><div class="picture"></div><div class="key"><b style="color:#ffc177">— Left speaker</b><b style="color:#7cc7ff">- - Right speaker</b><span></span></div></div>
       <ul></ul>
-      <label><input type="checkbox"> Even it out while listening</label>
+      <label class="even"><input type="checkbox"> Even it out while listening</label>
     </div>
     <footer></footer>
     <p><small>A cheap microphone is good enough below 500 Hz. This turns peaks down but does not replace a treated room.
@@ -311,17 +325,36 @@ export function openRoomCheck({ context, room, inputId = '', onChange }) {
   `
   const get = (what) => panel.querySelector(what)
   const status = get('[role=status]')
-  const box = get('input')
+  const box = get('.even input')
+  const list = get('select')
+  const name = get('.name')
+  const remove = get('.remove')
   const buttons = get('footer')
   let measuring = null
+  // The room shown, and whether Remove was pressed once.
+  let room = rooms.here() ?? rooms.list()[0]
+  let sure = false
 
   function show() {
-    const known = roomState(room) > 0 && goodCurves(room.curves)
-    get('.result').hidden = !known
-    if (!known) return
+    const all = rooms.list()
+    if (!all.includes(room)) room = rooms.here() ?? all[0]
+    get('.result').hidden = !room
+    if (!room) return
+    const known = goodCurves(room.curves)
+    const here = room === rooms.here()
+    list.replaceChildren(...all.map((one, i) => Object.assign(document.createElement('option'), { value: i, textContent: one.name })))
+    list.value = all.indexOf(room)
+    name.value = room.name
+    remove.textContent = sure ? 'Remove for good' : 'Remove'
+    get('.where').textContent = whereWords(room, rooms.output(), here)
+    get('.use').hidden = here
+    get('.even').hidden = !here
+    get('.curve').hidden = !known
     box.checked = room.on === true
-    get('.picture').innerHTML = picture(room, box.checked)
-    get('.key span').textContent = box.checked ? 'Thin: without evening out' : ''
+    if (!known) return get('ul').replaceChildren()
+    const on = here && box.checked
+    get('.picture').innerHTML = picture(room, on)
+    get('.key span').textContent = on ? 'Thin: without evening out' : ''
     get('ul').replaceChildren(...roomWords(...room.curves).map((text) => Object.assign(document.createElement('li'), { textContent: text })))
   }
 
@@ -332,9 +365,18 @@ export function openRoomCheck({ context, room, inputId = '', onChange }) {
     return button
   }
 
-  function ready() {
+  function ready(focus = true) {
     buttons.replaceChildren()
-    action(roomState(room) ? 'Measure again' : 'Start', measure, !roomState(room)).focus()
+    const here = rooms.here()
+    if (here) action('Measure again', () => measure(here))
+    action(here ? 'Measure another room' : room ? 'Measure here' : 'Start', () => measure(), !room)
+    if (focus) buttons.children[0].focus()
+  }
+
+  // Something about the rooms or the output changed. The keyboard stays where it is.
+  function refresh() {
+    show()
+    ready(buttons.contains(document.activeElement))
   }
 
   // Waits until the person has moved the microphone.
@@ -344,10 +386,12 @@ export function openRoomCheck({ context, room, inputId = '', onChange }) {
     signal.addEventListener('abort', () => reject(signal.reason), { once: true })
   })
 
-  async function measure() {
+  /** Measures `again`, or else a new room. */
+  async function measure(again) {
     const mine = (measuring = new AbortController())
     const { signal } = mine
     let recorder
+    sure = false
     get('.result').hidden = true
     buttons.replaceChildren()
     action('Stop', () => mine.abort(Error('Stopped.')))
@@ -372,6 +416,12 @@ export function openRoomCheck({ context, room, inputId = '', onChange }) {
         return recorder.open('')
       })
       signal.throwIfAborted()
+      // Many browsers only name the outputs while a microphone is allowed.
+      const unseen = !rooms.output()
+      await findOutput()
+      signal.throwIfAborted()
+      const from = JSON.stringify(rooms.output())
+      rooms.watch(() => { if (JSON.stringify(rooms.output()) !== from) mine.abort(Error('The sound goes to another output now, so the measurement stopped.')) })
       const state = { level: 0 }
       const places = [[], []]
       for (const [i, where] of WHERE.entries()) {
@@ -385,8 +435,7 @@ export function openRoomCheck({ context, room, inputId = '', onChange }) {
         }
       }
       const curves = places.map((list) => averageCurve(list).map((db) => db === null ? null : Math.round(db * 10) / 10))
-      room = { on: room?.on === true, left: chooseBands(curves[0]), right: chooseBands(curves[1]), curves }
-      onChange(room)
+      room = rooms.measured({ left: chooseBands(curves[0]), right: chooseBands(curves[1]), curves }, again, unseen)
       status.textContent = 'This is what your room does at your place.'
     } catch (error) {
       status.textContent = (signal.aborted ? signal.reason : error).message
@@ -396,6 +445,7 @@ export function openRoomCheck({ context, room, inputId = '', onChange }) {
       context.removeEventListener('statechange', halt)
       if (measuring === mine) {
         measuring = null
+        rooms.watch(refresh)
         show()
         ready()
       }
@@ -405,19 +455,29 @@ export function openRoomCheck({ context, room, inputId = '', onChange }) {
   function close() {
     const mine = measuring
     measuring = null
+    rooms.watch(null)
     mine?.abort(Error('Closed.'))
     panel.close()
     panel.remove()
     removeEventListener('pagehide', close)
   }
 
-  box.onchange = () => {
-    room = { ...room, on: box.checked }
-    onChange(room)
+  box.onchange = () => rooms.change(room, { on: box.checked })
+  name.onchange = () => rooms.change(room, { name: name.value })
+  list.onchange = () => {
+    room = rooms.list()[list.value]
+    sure = false
+    show()
+  }
+  get('.use').onclick = () => rooms.use(room)
+  remove.onclick = () => {
+    if (sure) rooms.remove(room)
+    sure = !sure
     show()
   }
   get('.intro').textContent = `Hold a microphone ${WHERE[0]}. Set the speakers as loud as you usually do, and take off headphones. ` +
     'A rising tone comes from each speaker, first very softly, at three places. It takes about a minute.'
+  rooms.watch(refresh)
   show()
   get('header button').onclick = close
   panel.oncancel = close
