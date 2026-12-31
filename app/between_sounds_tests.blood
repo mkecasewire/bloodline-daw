@@ -114,3 +114,16 @@ test "a silent sound says so, and an instrument of recordings has nothing betwee
     send(mut drums, .Blend { msg: .Open { track } })
     assert drums.m.menu is .None && !drums.m.trying_blend() && !drums.m.notice.is_empty()
 }
+
+test "surprise keeps patchwork box kinds fixed so a fifth delay is never created" {
+    let values = [p.default for p in catalog.params(catalog.PATCHWORK)]
+    for b in 2..6u32 { values[catalog.box_setting(b, 0).to_u64()] = catalog.BOX_DELAY.to_f64() }
+    assert catalog.is_patch(values)
+    let made = blend_relative(catalog.PATCHWORK, values, true, 3)
+    assert catalog.is_patch(made)
+    for b in 0..catalog.PATCH_COUNT {
+        let i = catalog.box_setting(b, 0).to_u64()
+        assert made[i] == values[i]
+    }
+}
+

@@ -46,6 +46,7 @@ void DriverRing::turn (const float* const* in, float* const* out) {
 }
 
 bool DriverRing::take (Bytes& message) {
+	auto expected = sent;
 	for (;;) {
 		auto ready = now.load (std::memory_order_acquire);
 		if (ready - sent < step) return false;
@@ -63,6 +64,7 @@ bool DriverRing::take (Bytes& message) {
 		std::atomic_thread_fence (std::memory_order_acquire);
 		// The driver may have written over them meanwhile, with the buffer that it fills now at the furthest.
 		if (now.load (std::memory_order_relaxed) + buffer - sent > ROOM) continue;
+		missing = sent - expected;
 		sent += step;
 		return true;
 	}
@@ -216,7 +218,7 @@ std::string Held::start (const std::string& re, std::istringstream& words) {
 	stopping = false;
 	sender = std::thread ([this, made] { run (*made); });
 	return "{\"re\":" + re + ",\"rate\":" + std::to_string (wanted.rate) + ",\"buffer\":" + std::to_string (wanted.buffer) + ",\"in\":" + std::to_string (in) +
-		",\"out\":" + std::to_string (out) + "}";
+		",\"out\":" + std::to_string (out) + ",\"gaps\":true}";
 }
 
 void Held::stop () {
@@ -235,7 +237,13 @@ void Held::run (DriverRing& from) {
 	auto told = Clock::now () - std::chrono::seconds (1);
 	while (!stopping) {
 		from.bell->wait (100);
-		while (!stopping && from.take (message)) if (!pipe.send (Pipe::BINARY, message.data (), message.size ())) return;
+		while (!stopping && from.take (message)) {
+			Head head;
+			memcpy (&head, message.data (), sizeof head);
+			// Before the sound that follows the gap, so that the page expects it.
+			if (from.missing) pipe.send ("{\"event\":\"driver\",\"at\":" + std::to_string (static_cast<int64_t> (head.at) - from.missing) + ",\"lost\":" + std::to_string (from.missing) + "}");
+			if (!pipe.send (Pipe::BINARY, message.data (), message.size ())) return;
+		}
 		late += from.late ();
 		if (!late || Clock::now () - told < std::chrono::seconds (1)) continue;
 		pipe.send ("{\"event\":\"driver\",\"late\":" + std::to_string (late) + "}");

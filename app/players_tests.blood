@@ -150,3 +150,50 @@ test "the list gives a keyboard a track, which in another song is found by its n
     let synth = if r.m.song.track(bass) is .Some(t) && t.instrument is .Some(d) { d.id } else { 0 }
     assert r.m.song.remove_device(synth) && r.m.player_track(0) == .Some(0)
 }
+
+test "two players fill two cells of one length in one row, and one undo takes both back" {
+    let (r, lead, bass) = two_players()
+    let row = r.m.song.add_row("Row 1") ?? 0
+    r.m.press_arm(lead)
+    r.m.press_arm(bass, true)
+    let before = r.m.song.save()
+    r.m.record_cell(0)
+    let w = r.m.cell_request()
+    assert w.len() == 14 && w[7] == lead.to_f64() && w[11] == bass.to_f64() && w[12] == 0.0
+    assert r.m.cell_mark(row, lead, true) is .Waiting && r.m.cell_mark(row, bass, true) is .Waiting && r.m.note_tracks() == [lead, bass]
+    assert r.m.cell_began(false)
+    assert r.m.take_note(0.0, 60, 0.5, true, false, lead) && r.m.take_note(0.5, 40, 0.5, true, false, bass)
+    assert r.m.take_note(1.0, 60, 0.0, false, false, lead) && r.m.take_note(1.0, 40, 0.0, false, false, bass) && !r.m.take_note(1.0, 41, 0.5, true, false, 999)
+    assert r.m.cell_loop([], 2.0).len() == 2 && r.m.cell_done()
+    let pitches: Vec<i32> = []
+    for id in [lead, bass] {
+        let clip = r.m.clip_at(.Some(Place { row, track: id })) ?? 0
+        assert r.m.song.cell(row, id) is .Some(c) && c.clip is .Some(x) && x.dur == 4.0
+        assert r.m.song.clip_notes(clip) is .Some(xs) && xs.len() == 1
+        if r.m.song.clip_notes(clip) is .Some(xs) { pitches.push(xs[0].pitch) }
+    }
+    assert pitches == [60, 40]
+    let both = r.m.song.save()
+    // More notes for both, taken back while they play.
+    r.m.record_cell(0)
+    assert r.m.cell_began(false) && r.m.take_note(0.0, 70, 0.5, true, false, bass) && r.m.take_note(0.1, 72, 0.5, true, false, lead) && r.m.added_notes().len() == 2
+    assert r.m.undo_cell_take() && r.m.added_notes().is_empty() && r.m.cell_done() && r.m.song.save() == both
+    assert r.m.song.undo() && r.m.song.save() == before
+}
+
+test "a key held with Delete erases only on the track that its keyboard plays" {
+    let (r, lead, bass) = two_players()
+    for id in [lead, bass] { assert r.m.song.add_note_clip(id, "Old", 0.0, 4.0, [notes.Note { start: 1.0, length: 1.0, pitch: 40, velocity: 0.5 }]).is_some() }
+    r.m.press_arm(lead)
+    r.m.press_arm(bass, true)
+    r.m.add_to_clips(true)
+    run_from(mut r, 0.0)
+    begin_song(mut r)
+    assert r.m.take_note(0.1, 40, 0.5, true, false, bass) && r.m.hold_erase(true)
+    pass(mut r, 1.0)
+    assert r.m.take_note(1.0, 40, 0.0, false, false, bass) && r.m.hold_erase(false)
+    pass(mut r, 0.2)
+    r.m.record()
+    assert sheet(r, lead) == "0+4 1:1:40" && !sheet(r, bass).contains(":40")
+    assert r.m.song.undo() && sheet(r, bass) == "0+4 1:1:40"
+}

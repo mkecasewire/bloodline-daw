@@ -1,7 +1,157 @@
-/// The face of the Piano in its window. See `face.blood`.
+/// The face of the Piano in its window: the open grand from above, whose lid opens and whose strings swing over a keyboard that
+/// plays along, and brass knobs. `art/piano.blood` models the pictures; the places of its strings, keys and lid are repeated here.
+/// See `face.blood`.
 namespace app;
 
 /// The width and height that it is drawn for.
 pub const PIANO_FACE: (f64, f64) = (900.0, 520.0)
 
-pub fn draw_piano_face(mut v: ui.View<Msg>, m: Model, x: session.Device) { draw_plain_face(mut v, m, x) }
+priv const GRAND_CASE: u32 = 0x17120f
+priv const GRAND_EDGE: u32 = 0x4a3a26
+priv const GRAND_INK: u32 = 0xeadfcb
+priv const GRAND_BRASS: u32 = 0xc9a767
+priv const GRAND_GLOW: u32 = 0xffc46b
+priv const GRAND_OFF: u32 = 0x3b322a
+
+// The picture of the grand and the keyboard below it.
+priv const GRAND_X: f64 = 20.0
+priv const GRAND_Y: f64 = 12.0
+priv const GRAND_WIDE: f64 = 860.0
+priv const GRAND_DEEP: f64 = 250.0
+priv const GRAND_KEYS_Y: f64 = GRAND_Y + GRAND_DEEP
+priv const GRAND_KEYS_H: f64 = 70.0
+// The left edge of the lowest key in the pictures, and the width of all.
+priv const GRAND_KEYS_X: f64 = 22.0
+priv const GRAND_KEYS_W: f64 = 816.0
+priv const GRAND_WHITE_W: f64 = GRAND_KEYS_W / 52.0
+priv const GRAND_LOWEST: u64 = 21
+priv const GRAND_KEYS: u64 = 88
+priv const GRAND_LID_STEPS: f64 = 4.0
+// How often a string that sounds swings in a second. A real one is too fast to see.
+priv const GRAND_SWINGS: f64 = 9.0
+
+pub fn draw_piano_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
+    let (w, h) = PIANO_FACE
+    block(mut v, 0.0, 0.0, w, h, rgb(GRAND_CASE))
+    block(mut v, GRAND_X, GRAND_KEYS_Y + GRAND_KEYS_H + 3.0, GRAND_WIDE, 1.0, rgb(GRAND_EDGE))
+    let lit = m.grand_keys_down(x)
+    let lid = std.f64.round(GRAND_LID_STEPS * m.travel_now(x, catalog.PF_LID))
+    at_place(mut v, 1, GRAND_X, GRAND_Y) { mut v => v.stack("grand", ui.Box { w: px(GRAND_WIDE), h: px(GRAND_DEEP + GRAND_KEYS_H) }) { mut v =>
+        picture(mut v, "piano-grand-5", lid.to_u32(), 0.0, 0.0, GRAND_WIDE, GRAND_DEEP)
+        draw_grand_keys(mut v, lit)
+    } }
+    // On the overlay, because pictures lie above the shapes of their layer.
+    let over = v.style(ui.Style { overlay: true, blocks_input: false })
+    v.stack("strings", ui.Box { style: over, w: .Fill, h: .Fill }) { mut v => draw_grand_strings(mut v, m, x, lit, lid) }
+    draw_grand_lid(mut v, m, x)
+    for (i, index, name) in [(0u64, catalog.PF_SIZE, "Size"), (1, catalog.PF_HAMMER, "Hammer"), (2, catalog.PF_LID, "Lid"), (3, catalog.PF_PEDAL, "Pedal"), (4, catalog.PF_LEVEL, "Level")] {
+        at_place(mut v, 10 + i, 20.0 + 84.0 * i.to_f64(), 374.0) { mut v => picture_knob(mut v, m, x, index, name, "knob-brass-64", 76.0, 84.0, GRAND_INK) }
+    }
+    grand_group(mut v, m, x, 20, 341.0, "Strings", [
+        (catalog.PF_RING, "Ring"), (catalog.PF_ALONG, "Ring along"), (catalog.PF_DAMPER, "Dampers"), (catalog.PF_BOARD, "Soundboard")
+        (catalog.PF_STRIKE, "Strike at"), (catalog.PF_STRETCH, "Stretch"), (catalog.PF_WEAR, "Out of tune")
+    ])
+    grand_group(mut v, m, x, 30, 431.0, "Touch and room", [
+        (catalog.PF_FELT, "Felt"), (catalog.PF_SOFT, "Soft pedal"), (catalog.PF_NOISE, "Key noise"), (catalog.PF_VELOCITY, "Velocity")
+        (catalog.PF_DISTANCE, "Distance"), (catalog.PF_WIDTH, "Width")
+    ])
+}
+
+// The keys that are down: held by the player, or by a note of the song. A cell lights them only as it strikes.
+fn Model.grand_keys_down(m: Model, x: session.Device) -> [bool; 128] {
+    if !x.on { return [false; 128] }
+    let down = m.sounding_keys()
+    let .Some(t) = m.panel_track() else { return down }
+    if !m.song.project().audible(t) { return down }
+    // Held and arranged notes are already in down. Only add cell and layer strikes.
+    if m.playing(t.id).now > 0.0 { m.light_from(session.Layer { of: t.id }, mut down) }
+    if t.layer is .Some(layer) { m.light_from(layer, mut down) }
+    down
+}
+
+// Smaller knobs in a row below their title.
+priv fn grand_group(mut v: ui.View<Msg>, m: Model, x: session.Device, key: u64, y: f64, title: str, all: [(u32, str)]) {
+    at_place(mut v, key + 9, 452.0, y - 2.0) { mut v => v.stack("title", ui.Box { w: px(200.0), h: px(15.0) }) { mut v =>
+        write(mut v, title, 0.0, 0.0, 200.0, 15.0, GRAND_BRASS, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
+    } }
+    for i in 0..all.len() {
+        let (index, name) = all[i]
+        at_place(mut v, key + i, 446.0 + 63.0 * i.to_f64(), y + 16.0) { mut v => picture_knob(mut v, m, x, index, name, "knob-brass-64", 34.0, 63.0, GRAND_INK) }
+    }
+}
+
+// Three places of the lid. The knob has all between them.
+priv fn draw_grand_lid(mut v: ui.View<Msg>, m: Model, x: session.Device) {
+    let now = m.value_now(x, catalog.PF_LID)
+    let over = v.style(ui.Style { overlay: true, blocks_input: false })
+    v.stack("lid", ui.Box { style: over, w: .Fill, h: .Fill }) { mut v =>
+        write(mut v, "Lid", 632.0, 21.0, 40.0, 15.0, GRAND_INK, ui.Font.aligned(11.0, 0, .Right))
+        for (i, name, value) in [(0u64, "Closed", 0.0f64), (1, "Half", 0.5), (2, "Open", 1.0)] {
+            let on = std.f64.abs(now - value) < 0.005
+            let style = v.style(ui.Style {
+                bg: .Some(rgb(if on { GRAND_BRASS } else { GRAND_OFF })), border_w: 1.0, border: .Some(rgb(GRAND_BRASS)), corners: .Sharp, pad: ui.Insets.zero()
+                color: .Some(rgb(if on { GRAND_CASE } else { GRAND_INK })), font: ui.Font.aligned(11.0, if on { ui.FACE_SEMIBOLD } else { 0 }, .Center)
+            })
+            at_place(mut v, i, 680.0 + 63.0 * i.to_f64(), 18.0) { mut v =>
+                v.button_box("press", name, px(62.0), px(22.0), style, Msg.Device { msg: .Set { index: catalog.PF_LID, value } })
+                v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Lid")
+            }
+        }
+    }
+}
+
+// Whether a key counted from the lowest is black, and how many white ones lie below it.
+priv fn grand_key(k: u64) -> (bool, f64) {
+    let note = (k + 9) % 12
+    let whites: [u64; 12] = [0, 1, 1, 2, 2, 3, 4, 4, 5, 5, 6, 6]
+    (note is 1 | 3 | 6 | 8 | 10, ((k + 9) / 12 * 7 + whites[note] - 5).to_f64())
+}
+
+// The keyboard is one picture. Only keys that are down lie over it, and the black ones beside them.
+priv fn draw_grand_keys(mut v: ui.View<Msg>, lit: [bool; 128]) {
+    picture(mut v, "piano-keys-1", 0, 0.0, GRAND_DEEP, GRAND_WIDE, GRAND_KEYS_H)
+    for k in 0..GRAND_KEYS {
+        let (black, below) = grand_key(k)
+        if lit[GRAND_LOWEST + k] && !black { picture(mut v, "piano-white-1", 0, GRAND_KEYS_X + GRAND_WHITE_W * below, GRAND_DEEP, GRAND_WHITE_W, GRAND_KEYS_H) }
+    }
+    for k in 1..GRAND_KEYS - 1 {
+        let (black, below) = grand_key(k)
+        let at = GRAND_LOWEST + k
+        if black && (lit[at - 1] || lit[at] || lit[at + 1]) {
+            picture(mut v, if lit[at] { "piano-black-1" } else { "piano-ebony-1" }, 0, GRAND_KEYS_X + GRAND_WHITE_W * below - 4.8, GRAND_DEEP, 9.6, 45.0)
+        }
+    }
+}
+
+// Where a string is from left to right in the picture, and where it ends below the curved side.
+priv fn grand_string(k: u64) -> (f64, f64) {
+    let at = GRAND_KEYS_X + GRAND_KEYS_W * (k.to_f64() + 0.5) / GRAND_KEYS.to_f64()
+    let t = std.f64.clamp((at - 240.0) / 540.0, 0.0, 1.0)
+    (at, 34.0 + 122.0 * t * t * (3.0 - 2.0 * t))
+}
+
+// How far the lid covers the picture from the left, at one of its steps. The edge of a raised lid is nearer to the eye.
+priv fn grand_lid_edge(step: f64) -> f64 {
+    let across = 1.0 - step / GRAND_LID_STEPS
+    let high = 0.42 + 8.5 * std.f64.sqrt(1.0 - across * across)
+    430.0 + 100.0 * (0.05 + 8.5 * across - 4.3) * 60.0 / (60.0 - high)
+}
+
+// The strings that sound, with their hammers. They light up, and swing with the song unless the person wants less movement.
+priv fn draw_grand_strings(mut v: ui.View<Msg>, m: Model, x: session.Device, lit: [bool; 128], lid: f64) {
+    v.decorative()
+    let covered = grand_lid_edge(lid)
+    let swing = if m.rotor.still || !m.clock.playing { 0.0 } else { std.f64.sin(std.f64.TAU * GRAND_SWINGS * m.position()) }
+    v.canvas_static("strings", ui.Size { w: PIANO_FACE.0.to_f32(), h: GRAND_KEYS_Y.to_f32() }, |mut c| {
+        for k in 0..GRAND_KEYS {
+            let (at, end) = grand_string(k)
+            if !lit[GRAND_LOWEST + k] || at < covered { continue }
+            let left = GRAND_X + at
+            c.line(ui.canvas.Pt.new(left.to_f32(), (GRAND_Y + 176.0).to_f32()), ui.canvas.Pt.new(left.to_f32(), (GRAND_Y + 191.0).to_f32()), ui.canvas.StrokeStyle { width: 6.0, ink: rgb(GRAND_GLOW) })
+            // Low strings are long, and swing further.
+            let bend = 2.0 * swing * (3.0 + (150.0 - end) / 24.0)
+            c.quad_bezier(ui.canvas.Pt.new(left.to_f32(), (GRAND_Y + end).to_f32()), ui.canvas.Pt.new((left + bend).to_f32(), (GRAND_Y + (end + 194.0) / 2.0).to_f32()),
+                ui.canvas.Pt.new(left.to_f32(), (GRAND_Y + 194.0).to_f32()), ui.canvas.StrokeStyle { width: if k < 30 { 3.0 } else { 2.0 }, ink: rgb(GRAND_GLOW) })
+        }
+    })
+}
