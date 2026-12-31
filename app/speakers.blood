@@ -142,14 +142,23 @@ priv fn is_speech_clip(levels: [f32], speech: [f32]) -> bool {
 
 // Integrated K-weighted loudness of the active speech blocks in a list of clips, pauses excluded.
 // Uses a -10 dB relative gate below the ungated speech mean (BS.1770 style).
-priv fn speech_lufs_for_track(data: [SpeakerClipData], clip_speech: [bool], track_id: u32) -> f64 {
+priv fn speech_lufs_for_track(data: [SpeakerClipData], clip_speech: [bool], track_id: u32, plans: [SpeakerClipPlan]) -> f64 {
     let powers: Vec<f64> = []
     for k in 0..data.len() {
         if data[k].clip.track != track_id || !clip_speech[k] { continue }
-        let gain_db = spk_lin_to_db(data[k].clip.gain)
+        let c = data[k].clip.clone()
+        if !plans.is_empty() {
+            c.gain = plans[k].gain
+            c.line = plans[k].line.clone()
+        }
+        let gain_db = spk_lin_to_db(c.gain)
         let n = std.num.min(data[k].levels.len(), data[k].speech.len())
         for i in 0..n {
             let lv = data[k].levels[i].to_f64() + gain_db
+            if !c.line.is_empty() {
+                let at = c.offset + (i.to_f64() + 0.5) * SPK_BLOCK_S
+                lv += spk_lin_to_db(c.level_at(at))
+            }
             if lv <= SPK_PAUSE_DB || data[k].speech[i].to_f64() < SPK_SPEECH_AT { continue }
             powers.push(spk_db_to_power(lv))
         }
@@ -173,21 +182,21 @@ priv fn speech_lufs_for_track(data: [SpeakerClipData], clip_speech: [bool], trac
 priv fn compress_line(offset: f64, dur: f64, values: [f64], max_pts: u64) -> Vec<session.LevelPoint> {
     let n = values.len()
     if n == 0 || dur <= 0.0 { return [] }
-    // Collect runs of nearly-equal levels (within 0.02 linear).
+    // Each block uses exactly one of two values, the baseline or the dipped level.
     let raw: Vec<(f64, f64)> = []
     let run_start: u64 = 0
     for i in 1..=n {
-        let end_run = i == n || (values[i] - values[run_start]).abs() > 0.02
+        let end_run = i == n || values[i] != values[run_start]
         if end_run {
             let t0 = run_start.to_f64() * SPK_BLOCK_S
             let t1 = std.f64.min(dur, i.to_f64() * SPK_BLOCK_S)
-            let lv = std.f64.clamp(values[run_start], SPK_BLEED_FLOOR, SPK_LINE_MAX)
+            let lv = values[run_start]
             if raw.is_empty() {
                 raw.push((t0, lv))
             } else {
                 let prev = raw[raw.len() - 1]
                 let ramp_start = std.f64.max(prev.0 + SPK_APART_S, t0 - SPK_RAMP_S * 0.5)
-                if ramp_start > prev.0 + SPK_APART_S && (lv - prev.1).abs() > 0.02 {
+                if ramp_start > prev.0 + SPK_APART_S {
                     raw.push((ramp_start, prev.1))
                 }
                 let at = std.f64.max(raw[raw.len() - 1].0 + SPK_APART_S, t0 + SPK_RAMP_S * 0.5)
@@ -200,7 +209,7 @@ priv fn compress_line(offset: f64, dur: f64, values: [f64], max_pts: u64) -> Vec
         }
     }
     // If all points share the same level, just write two endpoints (clean flat visible line).
-    let flat = raw.len() >= 2 && raw.view_of().all({ p => (p.1 - raw[0].1).abs() <= 0.005 })
+    let flat = raw.len() >= 2 && raw.view_of().all({ p => p.1 == raw[0].1 })
     if flat {
         let lv = raw[0].1
         let t_end = std.f64.max(SPK_APART_S, dur)
@@ -240,7 +249,7 @@ pub fn compute_speaker_plan(
     reduce_bleed: bool,
 ) -> SpeakerPlan {
     if data.is_empty() { return SpeakerPlan {} }
-    let clip_speech: Vec<bool> = [is_speech_clip(d.levels, d.speech) for d in data]
+    let clip_speech: Vec<bool> = [d.clip.line.is_empty() && is_speech_clip(d.levels, d.speech) for d in data]
 
     // Unique tracks in appearance order.
     let track_ids: Vec<u32> = []
@@ -261,7 +270,7 @@ pub fn compute_speaker_plan(
         }
         track_is_speech.push(has_speech)
         if has_speech {
-            let before = speech_lufs_for_track(data, clip_speech, tid)
+            let before = speech_lufs_for_track(data, clip_speech, tid, [])
             let delta = if before > -90.0 { goal_lufs - before } else { 0.0 }
             track_before.push(before)
             track_delta_db.push(delta)
@@ -298,7 +307,7 @@ pub fn compute_speaker_plan(
             clip_base_line.push(std.f64.clamp(remaining, 0.1, SPK_LINE_MAX))
         } else {
             clip_new_gain.push(c.gain)
-            clip_base_line.push(std.f64.clamp(desired_lin, SPK_BLEED_FLOOR, SPK_LINE_MAX))
+            clip_base_line.push(desired_lin)
         }
     }
 
@@ -360,7 +369,7 @@ pub fn compute_speaker_plan(
         let bleed_count: u64 = 0
         if has_timeline {
             let cut_lin = spk_db_to_lin(-SPK_BLEED_CUT_DB)
-            let ducked_lin = std.f64.max(SPK_BLEED_FLOOR, base_lin * cut_lin)
+            let ducked_lin = base_lin * std.f64.max(SPK_BLEED_FLOOR, cut_lin)
             for i in 0..n {
                 let song_s = start_s + (i.to_f64() * SPK_BLOCK_S) / pace
                 let g = std.f64.floor((song_s - t_min) / SPK_BLOCK_S).to_u64()
@@ -393,17 +402,8 @@ pub fn compute_speaker_plan(
         let tid = track_ids[ti]
         let name = if track_names.find_index({ p => p.0 == tid }) is .Some(ni) { track_names[ni].1.clone() } else { "Track" }
         let before = track_before[ti]
-        let after = before
-        if track_is_speech[ti] && before > -90.0 {
-            let total_lin: f64 = 1.0
-            for k in 0..data.len() {
-                if data[k].clip.track == tid && clip_speech[k] && data[k].clip.gain > 1.0e-6 {
-                    total_lin = (clip_new_gain[k] / data[k].clip.gain) * clip_base_line[k]
-                    break
-                }
-            }
-            after = before + spk_lin_to_db(total_lin)
-        }
+        // Measure the actual lines after ramps and point reduction, including later clips.
+        let after = if track_is_speech[ti] { speech_lufs_for_track(data, clip_speech, tid, clip_plans) } else { before }
         rows.push(SpeakerRow {
             track_id: tid,
             name,
@@ -555,7 +555,8 @@ priv fn speakers_panel(mut v: ui.View<Msg>, m: Model) {
     if x.of.is_empty() { return }
     let goals = speaker_goals()
     let row_count = if x.plan is .Some(p) { p.rows.len() } else { 0 }
-    let h = 212.0 + (std.num.min(row_count, 8)).to_f64() * 20.0
+    let edited = x.of.view_of().any({ c => !c.line.is_empty() })
+    let h = (if edited { 234.0 } else { 212.0 }) + (std.num.min(row_count, 8)).to_f64() * 20.0
     let y = std.f64.max(BAR_H + 6.0, (m.h - h) / 2.0)
     panel(mut v, m, (m.w - SPEAKERS_W) / 2.0, y, SPEAKERS_W, h) { mut v =>
         v.col("speakers", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(14.0), gap: 6.0 }) { mut v =>
@@ -573,6 +574,9 @@ priv fn speakers_panel(mut v: ui.View<Msg>, m: Model) {
             v.row("bleed_row", ui.Box { h: px(26.0), gap: 6.0, align: .Center }) { mut v =>
                 button(mut v, "bleed_on", "Turn down mic bleed", if x.bleed { .On } else { .Plain }, 148.0, 24.0, false, Msg.Speakers { msg: .Bleed { on: true } })
                 button(mut v, "bleed_off", "Keep bleed as is", if !x.bleed { .On } else { .Plain }, 132.0, 24.0, false, Msg.Speakers { msg: .Bleed { on: false } })
+            }
+            if edited {
+                whole_line(mut v, "skipped", "Clips with level lines are left out of the numbers and edits.", 11.0, 0, DIM_TEXT)
             }
             if x.listens {
                 whole_line(mut v, "listening", "Listening to the clips… ${(x.progress * 100.0).to_u32()}%", 11.0, 0, TEXT)

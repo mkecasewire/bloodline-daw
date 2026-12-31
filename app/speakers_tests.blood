@@ -64,35 +64,48 @@ test "speakers 12 dB apart end within 1 LU of each other and pauses are ignored"
     }
 }
 
+priv fn speaker_test_clip(id: u32, track: u32, start: f64, dur: f64) -> session.Clip {
+    session.Clip {
+        id, track, start, dur, sample: 1, name: "Voice", offset: 0.0, gain: 1.0, fade_in: 0.0, fade_out: 0.0,
+    }
+}
+
 test "mic bleed falls by at least 6 dB and is never silenced" {
-    let r = Rig.empty()
-    let audio = sample(mut r.m, "Bleed", 4.0)
-    let t1 = r.m.song.add_track("Speaker A") ?? 0
-    let t2 = r.m.song.add_track("Speaker B") ?? 0
-    let c1 = r.m.song.add_clip(t1, audio, 0.0) ?? 0
-    let c2 = r.m.song.add_clip(t2, audio, 0.0) ?? 0
-    assert r.m.song.trim_end(c1, 8.0) && r.m.song.trim_end(c2, 8.0)
-
-    // First 2 s (100 blocks): A speaks at -16 dB while B leaks A at -28 dB (12 dB quieter).
-    // Next 2 s (100 blocks): B speaks at -16 dB while A leaks B at -28 dB.
-    let (l1, s1) = speakers_blocks([(100, -16.0, 0.9), (100, -28.0, 0.8)])
-    let (l2, s2) = speakers_blocks([(100, -28.0, 0.8), (100, -16.0, 0.9)])
-
-    speakers_ask(mut r, .Open)
-    assert take_speakers_levels(mut r.m, c1, l1, s1)
-    assert take_speakers_levels(mut r.m, c2, l2, s2)
-
-    let .Some(plan) = r.m.speakers.plan.clone() else { fail NotFound {} }
-    let .Some(pb) = plan.clips.find_index({ p => p.clip_id == c2 }) else { fail NotFound {} }
-    let cp = plan.clips[pb].clone()
+    // B needs a 12 dB cut before the bleed reduction starts.
+    let (l1, s1) = speakers_blocks([(100, -16.0, 0.9), (100, -36.0, 0.8)])
+    let (l2, s2) = speakers_blocks([(100, -24.0, 0.8), (100, -4.0, 0.9)])
+    let plan = compute_speaker_plan([
+        SpeakerClipData { clip: speaker_test_clip(1, 1, 0.0, 4.0), levels: l1, speech: s1 },
+        SpeakerClipData { clip: speaker_test_clip(2, 2, 0.0, 4.0), levels: l2, speech: s2 },
+    ], [], session.Tempo.steady(120.0), -16.0, true)
+    let cp = plan.clips[1].clone()
     assert cp.bleed_blocks >= 80
     assert cp.line.len() >= 2
     // Bleed start (t = 0.0) must be at least 6 dB below speaking section (t = 3.5), and never 0.
     let bleed_lin = cp.line[0].level
     let speak_lin = cp.line[cp.line.len() - 1].level
+    assert (speak_lin - 0.251).abs() < 0.001
     assert bleed_lin > 0.05
     let drop_db = 20.0 * std.f64.log10(speak_lin / bleed_lin)
     assert drop_db >= 6.0
+}
+
+test "speaker preview counts the dipped second clip and skips a clip with a muted word" {
+    let (l1, s1) = speakers_blocks([(100, -16.0, 0.9)])
+    let (l2, s2) = speakers_blocks([(100, -25.0, 0.9)])
+    let edited = speaker_test_clip(4, 1, 8.0, 2.0)
+    edited.line = [session.LevelPoint { at: 0.5, level: 1.0 }, session.LevelPoint { at: 0.6, level: 0.0 }]
+    let plan = compute_speaker_plan([
+        SpeakerClipData { clip: speaker_test_clip(1, 1, 0.0, 2.0), levels: l1.clone(), speech: s1.clone() },
+        SpeakerClipData { clip: speaker_test_clip(2, 1, 4.0, 2.0), levels: l2, speech: s2 },
+        SpeakerClipData { clip: speaker_test_clip(3, 2, 4.0, 2.0), levels: l1.clone(), speech: s1.clone() },
+        SpeakerClipData { clip: edited, levels: l1, speech: s1 },
+    ], [], session.Tempo.steady(120.0), -16.0, true)
+    assert !plan.clips[3].is_speech && plan.clips[3].line.is_empty()
+    assert plan.clips[1].bleed_blocks >= 90
+    // The dip moves the second clip below the relative gate, leaving the boosted first clip.
+    assert (plan.rows[0].before_lufs - -18.5).abs() < 0.1
+    assert (plan.rows[0].after_lufs - -13.5).abs() < 0.2
 }
 
 test "jingle stays unchanged and one undo takes all level lines back" {
