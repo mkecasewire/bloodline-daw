@@ -242,3 +242,15 @@ test "grid steps" {
         assert snap(c.0, c.1) == c.2
     }
 }
+
+test "input gaps stay with the recording after saving" {
+    let s = Session.new()
+    let id = s.begin_sample("Live", 8000.0, 1, 8000) ?? 0
+    assert s.feed_sample(id, Vec.filled<f32>(8000, 0.1f32), [])
+    let mark = InputGap { at: 0.1, long: 0.01 }
+    assert s.mark_gap(id, mark) && !s.mark_gap(id, mark)
+    assert !s.mark_gap(id, InputGap { at: 1.5, long: 0.1 })
+    let other = Session.new()
+    other.load(std.bytes.of_str(s.save()))?
+    assert other.sample(id) is .Some(x) && x.gaps == [mark] && other.save() == s.save()
+}
