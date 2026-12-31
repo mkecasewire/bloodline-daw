@@ -3,7 +3,7 @@
 /// What chance decides about a grain comes from the place in the song where it starts, so the same song always gives the
 /// same cloud. Overlapping grains are averaged, and what scattered ones lose by cancelling each other is made up from the
 /// power of the last 30 ms, as in `granular/`. Only the average goes into the memory again, so feedback cannot grow.
-/// Grains read between samples with `audio.hermite4`.
+/// Fast grains use a low pass. Other grains read between samples with `audio.hermite4`.
 namespace fx
 
 /// Time for the recording to fade out before a freeze and in after it.
@@ -142,8 +142,15 @@ priv fn GrainCloud.sound(mut u: GrainCloud, ease: f32) -> (f32, f32, f32) {
         let (a, b, c, d) = ((at - 1) & mask, at & mask, (at + 1) & mask, (at + 2) & mask)
         let half = std.num.min(g.age, g.frames - 1 - g.age).to_f32() * 2.0 / g.frames.to_f32()
         let w = half * half * (3.0 - 2.0 * half)
-        let x = g.left * audio.hermite4(u.left[a], u.left[b], u.left[c], u.left[d], t)
-        let y = g.right * audio.hermite4(u.right[a], u.right[b], u.right[c], u.right[d], t)
+        let speed = std.f64.abs(g.step)
+        let (src_l, src_r) = if speed > 1.0 && pos >= oldest + 16.0 && pos <= newest - 15.0 {
+            let (one, two) = fast_pair(u.left, u.right, 1, at + 1, 1.0 - t.to_f64(), speed)
+            (one.to_f32(), two.to_f32())
+        } else {
+            (audio.hermite4(u.left[a], u.left[b], u.left[c], u.left[d], t), audio.hermite4(u.right[a], u.right[b], u.right[c], u.right[d], t))
+        }
+        let x = g.left * src_l
+        let y = g.right * src_r
         weight += w
         l += w * x
         r += w * y

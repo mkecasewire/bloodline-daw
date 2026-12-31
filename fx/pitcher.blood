@@ -555,6 +555,16 @@ priv fn rest_copy(mut c: PitchCopy, centre: f64, behind: f64, hits: u64) {
     for i in 0..PV_GRAINS { c.grains[i].phase = 1.0 }
 }
 
+/// Only the copies that move through the history faster than it was recorded need a low pass.
+priv fn pitch_pair(u: Pitcher, late: f64, speed: f64) -> (f32, f32) {
+    if speed <= 1.0 || late < 15.0 || late + 16.0 >= u.left.len().to_f64() {
+        return (read_late(u.left, u.time, late), read_late(u.right, u.time, late))
+    }
+    let whole = late.to_u64()
+    let (l, r) = fast_pair(u.left, u.right, 1, u.time.wrapping_sub(whole), late - whole.to_f64(), speed)
+    (l.to_f32(), r.to_f32())
+}
+
 /// One frame of a copy at its place in time.
 priv fn read_copy(u: Pitcher, mut c: PitchCopy, behind: f64, natural: bool, turn: f32) -> (f32, f32) {
     let pieces = natural && u.period > 0.0 && std.f64.abs(c.semitones) > 0.01
@@ -563,12 +573,14 @@ priv fn read_copy(u: Pitcher, mut c: PitchCopy, behind: f64, natural: bool, turn
     let r: f32 = 0.0
     if c.natural < 1.0 {
         steer(u, mut c, behind)
-        l = read_late(u.left, u.time, c.late)
-        r = read_late(u.right, u.time, c.late)
+        let (here_l, here_r) = pitch_pair(u, c.late, c.ratio)
+        l = here_l
+        r = here_r
         if c.fade > 0 {
             let old = c.fade.to_f32() / c.fade_len.to_f32()
-            l = mixed(l, read_late(u.left, u.time, std.f64.max(2.0, c.from)), old)
-            r = mixed(r, read_late(u.right, u.time, std.f64.max(2.0, c.from)), old)
+            let (from_l, from_r) = pitch_pair(u, std.f64.max(2.0, c.from), c.ratio)
+            l = mixed(l, from_l, old)
+            r = mixed(r, from_r, old)
             c.fade -= 1
             c.from += 1.0 - c.ratio
         }
