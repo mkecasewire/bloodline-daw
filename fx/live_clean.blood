@@ -28,6 +28,8 @@ priv const CLEAN_BIAS: f64 = 0.4
 priv const CLEAN_BIAS_BINS: f64 = 3.8
 /// How fast the followed noise may rise afterwards, in dB per second.
 priv const CLEAN_RISE: f64 = 4.0
+/// The longest window, in frames, whose sound is made in one go. Without its first frame it would be only 87 dB right.
+priv const CLEAN_SHORT: u64 = 256
 /// Zeros in a row that are a gap in the recording, not part of the noise.
 priv const CLEAN_GAP: u64 = 16
 /// What the least gain is, whatever the settings: the filter of the quick way cannot fall any further.
@@ -228,7 +230,8 @@ priv fn new_live_clean(rate: f64) -> LiveClean {
             // Together a Hann window. Three of them overlap and add up to 1.5; the transform adds `n`.
             let s = std.f64.sin(PI_F64 * ((i + span - n).to_f64() + 0.5) / span.to_f64())
             // The first frame, 111 dB below the sound at 48 kHz, is left out: it is due before the second half of the work.
-            play.push(if play.is_empty() { 0.0 } else { (s * s / w / (1.5 * n.to_f64())).to_f32() })
+            // In a short window it would be missed, so there `live_clean_process` does all the work at once.
+            play.push(if play.is_empty() && n > CLEAN_SHORT { 0.0 } else { (s * s / w / (1.5 * n.to_f64())).to_f32() })
         }
     }
     let bins_filled = half + 4
@@ -373,7 +376,10 @@ priv fn live_clean_process(mut u: LiveClean, mut left: [f32], mut right: [f32]) 
         u.dry_l[now] = l
         u.dry_r[now] = r
         u.frame += 1
-        if u.frame % u.hop == 0 { clean_hop(mut u) }
+        if u.frame % u.hop == 0 {
+            clean_hop(mut u)
+            if u.owes_sound && u.n <= CLEAN_SHORT { clean_make_sound(mut u) }
+        }
 
         let old = u.frame % u.span
         let wet_l = u.out_l[old]

@@ -312,6 +312,16 @@ test "noise remover: both channels are turned down alike, so the voice stays whe
     }
 }
 
+test "noise remover: at 8 kHz a loud sound that nothing is taken from stays within -90 dB" {
+    let input = [if i / 50 % 2 == 0 { 0.9f32 } else { -0.9 } for i in 0..8000u64]
+    let d = device(LIVE_CLEAN, 8000.0, [(CLEAN_AMOUNT, 0.0), (CLEAN_MIX, 100.0), (CLEAN_QUICK, 0.0), (CLEAN_HUM, 0.0)])
+    let late = d.latency().to_u64()
+    let (l, r) = both(mut d, input)
+    let worst: f32 = 0.0
+    for i in 1000..8000u64 { worst = std.f32.max(worst, std.f32.max((l[i] - input[i - late]).abs(), (r[i] - input[i - late]).abs())) }
+    assert worst < 0.9 * 3.16e-5
+}
+
 test "noise remover: the frame that ends a hop leaves half of the work to the next one" {
     for quick in [0.0f64, 1.0] {
         let u = new_live_clean(48_000.0)
