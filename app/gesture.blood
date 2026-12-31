@@ -687,6 +687,7 @@ priv fn click(mut m: Model, d: Drag, t: Touch) {
             choose_track(mut m, id)
             if m.dock is .Some(x) && x.track != id { m.target_effects(id) }
         }
+        .Device { .. } if m.dock is .Some(x) && x.instrument => m.access.focus = .Some(handle_id())
         .Device { id } => if d.shift || d.copy { m.choose_effect(id, d.shift) } else { m.pick_device(id) }
         .StripEffect { track, id } => { m.target_effects(track); m.pick_device(id) }
         .Tempo => m.start_edit(.Tempo)

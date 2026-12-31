@@ -14,6 +14,8 @@ const fromKey = (key) => (String(key).startsWith('[') ? JSON.parse(key) : key)
 function browser(stores = {}) {
   const env = {
     now: 1700000000000, messages: [], owner: true, quota: 0, crash: Infinity,
+    // How many more values the disk takes before `quota` counts.
+    room: 0,
     open: (wanted) => openStore((message) => env.messages.push(message), () => env.now, wanted),
     audioCount: () => stores.samples.size,
     songCount: () => stores.project.get('songs')?.songs.length ?? 0,
@@ -44,7 +46,7 @@ function browser(stores = {}) {
             getAllKeys: () => request(() => [...draft[name].keys()].map(fromKey)),
             delete: (key) => request(() => draft[name].delete(asKey(key))),
             put: (value, key) => request(() => {
-              if (env.quota > 0) {
+              if (env.quota > 0 && env.room-- <= 0) {
                 env.quota--
                 tx.error = new DOMException('Full', 'QuotaExceededError')
               }
@@ -197,7 +199,9 @@ test('random saves, restores and deletions retain exactly the recordings still i
     } else if (action === 8) {
       await s.copySong(s.song())
       const copy = (await s.songs()).find((x) => x.changed === env.now && x.id !== s.song())
-      needs.set(copy.id, new Set(files(await s.readSong(copy.id)).map(({ name }) => name)))
+      const all = [await s.readSong(copy.id), ...(await s.versionsOf(copy.id)).map(({ json }) => json)]
+      assert.equal(all.length, 1 + (await s.versions()).length)
+      needs.set(copy.id, new Set(all.flatMap(files).map(({ name }) => name)))
     } else {
       if (action === 3) {
         await s.newSong()
@@ -1308,4 +1312,145 @@ test('variants stop at four and a failed switch leaves every variant intact', as
   assert.equal(await s.switchVariant(before.others[0].id), false)
   assert.deepEqual(await s.variants(), before)
   assert.deepEqual(await s.project(), song('last'))
+})
+
+test('audio of a song can be read after another one was opened, until no song has it', async () => {
+  const env = browser()
+  const s = await env.open()
+  await s.putSample(1, audio(1))
+  await s.saveProject(song('first', [{ id: 1 }]))
+  const first = s.song()
+  const later = s.later([1, 9])
+  assert.deepEqual([...later.keys()], [1])
+  await s.newSong()
+  // The same number stands for something else here.
+  await s.putSample(1, audio(2))
+  await s.saveProject(song('second', [{ id: 1 }]))
+  assert.deepEqual(await later.get(1)(), audio(1))
+  assert.equal(await s.deleteSong(first), true)
+  assert.equal(await later.get(1)(), undefined)
+})
+
+test('a copy has all versions with their sound, and either song can be deleted', async () => {
+  for (const [gone, stays] of [[1, 2], [2, 1]]) {
+    const env = browser()
+    let s = await env.open()
+    await s.putSample(1, audio(1))
+    await s.saveProject(song('first', [{ id: 1 }]))
+    const first = await s.keepVersion('first take')
+    // The same id with other audio, and audio that only an unnamed version has.
+    env.now += 1000
+    await s.putSample(1, audio(2))
+    await s.saveProject(song('second', [{ id: 1 }]))
+    const second = await s.keepVersion()
+    env.now += 1000
+    await s.putSample(2, audio(3))
+    await s.saveProject(song('third', [{ id: 2 }]))
+    const versions = await s.versions()
+    const stored = env.audioCount()
+    await s.copySong(1)
+    assert.equal(env.audioCount(), stored)
+
+    await s.openSong(stays)
+    assert.equal(await s.deleteSong(gone), true)
+    s = await env.open()
+    assert.equal(s.song(), stays)
+    assert.deepEqual(await s.sample(2), audio(3))
+    // Opening the copy keeps it as it is now, too.
+    assert.deepEqual((await s.versions()).filter(({ time }) => time < env.now), versions.filter(({ time }) => time < env.now))
+    assert.deepEqual([await s.sample(1, first), await s.sample(1, second)], [audio(1), audio(2)])
+
+    // New work must not write over what came along.
+    env.now += 1000
+    await s.putSample(1, audio(9))
+    await s.saveProject(song('new', [{ id: 1 }]))
+    await s.keepVersion('new')
+    assert.equal(await s.restoreVersion(first), true)
+    assert.deepEqual([await s.project(), await s.sample(1)], [song('first', [{ id: 1 }]), audio(1)])
+    assert.deepEqual(await s.sample(1, second), audio(2))
+    // The audio of a version goes with the last version that has it.
+    await s.saveProject(song('empty'))
+    for (const { id } of await s.versions()) assert.equal(await s.deleteVersion(id), true)
+    assert.equal(env.audioCount(), 0)
+    assert.deepEqual(env.messages, [])
+  }
+})
+
+test('a page that closes or a disk that is full while copying leaves the songs as they were', async () => {
+  for (const cause of ['crash', 'quota']) {
+    let outcomes = ''
+    for (let step = 1; step < 40 && !outcomes.endsWith('copied'); step++) {
+      const env = browser()
+      let s = await env.open()
+      await s.putSample(1, audio(1))
+      await s.saveProject(song('one', [{ id: 1 }]))
+      const id = await s.keepVersion('kept')
+      const before = await s.songs()
+      if (cause === 'crash') env.crash = step
+      else [env.quota, env.room] = [1, step - 1]
+      await s.copySong(1).catch((error) => assert.match(error.message, cause === 'crash' ? /was not copied/ : /was not copied: the browser has no storage space left/))
+      env.crash = Infinity
+      env.quota = 0
+      s = await env.open()
+      const songs = await s.songs()
+      const copied = songs.length === 2
+      if (copied) assert.equal((await s.versionsOf(2)).length, 1)
+      else {
+        assert.deepEqual(songs, before)
+        assert.deepEqual(await s.versionsOf(2), [])
+      }
+      assert.deepEqual([await s.project(), await s.sample(1), await s.sample(1, id)], [song('one', [{ id: 1 }]), audio(1), audio(1)])
+      assert.equal(env.audioCount(), 1)
+      outcomes += copied ? 'copied' : 'old '
+    }
+    assert.match(outcomes, /^(old )+copied$/)
+  }
+})
+
+test('a name pins a version that was kept by itself, and without it making room takes it again', async () => {
+  const env = browser()
+  let s = await env.open()
+  for (const name of ['one', 'two', 'three']) {
+    env.now++
+    await s.saveProject(song(name))
+    await s.keepVersion()
+  }
+  const oldest = (await s.versions()).at(-1).id
+  assert.equal(await s.nameVersion(oldest, '  before the bridge '), true)
+  assert.equal(await s.nameVersion(99, 'none'), false)
+  env.quota = 1
+  await s.saveProject(song('latest'))
+  assert.deepEqual((await s.versions()).map(({ name }) => name), ['', 'before the bridge'])
+  env.now += 40 * 24 * 60 * 60 * 1000
+  s = await env.open()
+  assert.deepEqual((await s.versions()).filter(({ time }) => time < env.now - 1e9).map(({ id }) => id), [oldest])
+  assert.equal(await s.nameVersion(oldest, ''), true)
+  env.quota = 1
+  await s.saveProject(song('later'))
+  assert.equal((await s.versions()).some(({ id }) => id === oldest), false)
+})
+
+test('versions of a backup come in one by one, share their audio, and one without room leaves the others', async () => {
+  const env = browser()
+  let s = await env.open()
+  assert.equal(await s.openProject(song('back', [{ id: 1 }]), new Map([[1, audio(1)]])), true)
+  const old = env.now - 60 * 24 * 60 * 60 * 1000
+  const add = (time, name, samples, shared) => s.addVersion({ time, name, json: song(`at ${time}`, [{ id: 1 }, { id: 2 }]), samples, shared })
+  const newer = await add(old, '', new Map([[2, audio(2)]]), [[1, 0, 1]])
+  // Its sample 1 is what 2 is in the version before.
+  const older = await add(old - 1000 * 60 * 60 * 24, 'named', new Map([[2, audio(3)]]), [[1, newer, 2]])
+  assert.equal(env.audioCount(), 3)
+  env.quota = Infinity
+  await assert.rejects(add(old - 2, '', new Map([[1, audio(7)], [2, audio(8)]]), []), /no storage space left/)
+  env.quota = 0
+  assert.equal(env.audioCount(), 3)
+  // Two months old, but not thinned out as soon as the song opens.
+  s = await env.open()
+  env.now += 60 * 60 * 1000 * 2
+  await s.keepVersion('today')
+  assert.deepEqual((await s.versions()).slice(-2).map(({ id, time, name }) => [id, time, name]), [[newer, old, ''], [older, old - 86400000, 'named']])
+  assert.deepEqual([await s.sample(1, newer), await s.sample(2, newer), await s.sample(1, older), await s.sample(2, older)], [audio(1), audio(2), audio(2), audio(3)])
+  env.now += 31 * 24 * 60 * 60 * 1000
+  await s.saveProject(song('changed', [{ id: 1 }]))
+  assert.deepEqual((await s.versions()).filter(({ time }) => time <= old).map(({ id }) => id), [older])
 })

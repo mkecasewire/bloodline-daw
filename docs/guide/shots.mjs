@@ -141,6 +141,7 @@ try {
   await click('Project menu')
   await click('Finish and share')
   await shot('finish', 'Finish for release…', { ...menu, height: 386 })
+  await click('Save and send')
   await shot('sharing', 'Send tracks…', { ...menu, height: 386 })
   await press('Escape')
   await press('Home')
@@ -155,6 +156,7 @@ try {
   await press('Enter')
   await click('Project menu')
   const copy = page.waitForEvent('download')
+  await click('Save and send')
   await click('Save a copy')
   assert.equal((await copy).suggestedFilename(), 'First song.bloodline')
 

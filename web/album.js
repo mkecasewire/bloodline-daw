@@ -1,0 +1,467 @@
+// The album refers to saved songs. It never loads one into the open editor.
+import { readCover } from './cover.js'
+import { Engine } from './engine.js'
+import { zipFiles } from './export-zip.js'
+import { flacTags, wavTags } from './file-tags.js'
+import { fileName } from './stems.js'
+import { breathe, chunks, lend, planSamples, pull } from './wasm.js'
+import { encodeFlac, encodeWav, renderMix, resampleChannels } from './wav.js'
+
+const RATE = 48000
+const LIMIT = -1.1 // leave room for rounding to 24 bits
+const BLOCK = 4096
+const pad = n => String(n).padStart(2, '0')
+const stereo = n => [new Float32Array(n), new Float32Array(n)]
+
+function blocksOf(channels) {
+  const blocks = []
+  for (let i = 0; i < channels[0].length; i += BLOCK) blocks.push(channels.map(side => side.subarray(i, i + BLOCK)))
+  return blocks
+}
+
+export async function readTrack(track, host, engine, signal) {
+  if (track.file) {
+    const decoder = new OfflineAudioContext(2, 1, RATE)
+    const sound = await decoder.decodeAudioData(await track.file.arrayBuffer())
+    if (sound.numberOfChannels > 2) throw Error('Choose a mono or stereo WAV.')
+    const channels = [sound.getChannelData(0), sound.numberOfChannels === 1 ? sound.getChannelData(0).slice() : sound.getChannelData(1)]
+    return { blocks: blocksOf(channels), frames: sound.length }
+  }
+  const song = await host.store.wholeSong(track.id)
+  signal.throwIfAborted()
+  if (!song) throw Error('This song is no longer in the browser.')
+  if (song.missing) throw Error('A recording is missing from this song.')
+  const { x } = host
+  const plan = host.withHiddenApp(app => {
+    if (!host.loadInto(app, song.json)) throw Error('Could not open this song.')
+    const read = (name, Type, ...args) => pull(x, Type, (ptr, len) => x[name](app, ...args, ptr, len))
+    const plugins = JSON.parse(new TextDecoder().decode(read('app_plugin_list', Uint8Array)) || '[]')
+    if (plugins.some(p => !p.frozen) || read('app_stretch_next', Float64Array).length) {
+      throw Error('Export this song with its plugins and stretched clips as a WAV first.')
+    }
+    return read('app_plan', Float64Array, 0)
+  })
+  for (const id of planSamples(plan)) {
+    const sample = song.samples.get(id)
+    if (!sample) throw Error('A recording is missing. Try exporting the song as a WAV first.')
+    const channels = resampleChannels(sample.channels, sample.rate, RATE)
+    if (!engine.begin(id, channels.length, channels[0].length)) throw Error('There is too much audio in this song.')
+    for (const { at, parts } of chunks(channels)) {
+      signal.throwIfAborted()
+      engine.write(id, at, parts)
+      await breathe()
+    }
+  }
+  return renderMix(engine, plan, RATE, { signal })
+}
+
+// The same integrated loudness and oversampled peak as Finish for release.
+async function measure({ x, handle }, blocks, signal) {
+  x.bl_measure(handle, 1)
+  const feed = sides => {
+    if (!lend(x, sides, (...slices) => x.bl_measure_audio(handle, ...slices))) throw Error('Could not measure the song.')
+  }
+  for (const [i, sides] of blocks.entries()) {
+    signal.throwIfAborted()
+    feed(sides)
+    if (i % 32 === 31) await breathe()
+  }
+  feed(stereo(32)) // flush the peak meter at a cut
+  const values = pull(x, Float32Array, (ptr, n) => x.bl_measured(handle, ptr, n))
+  return { loudness: values[4], peak: values[8] }
+}
+
+// Copy only the overlap or a few seconds to audition. Views would keep the entire WAV alive.
+function excerpt(blocks, start, end) {
+  const copy = stereo(end - start)
+  let at = 0
+  for (const block of blocks) {
+    const next = at + block[0].length
+    if (next > start) block.forEach((side, i) => copy[i].set(side.subarray(Math.max(0, start - at), end - at), Math.max(0, at - start)))
+    at = next
+    if (at >= end) break
+  }
+  return copy
+}
+
+function adjust(blocks, db, previous = null) {
+  const gain = 10 ** (db / 20)
+  const blend = previous?.[0].length ?? 0
+  let at = 0
+  for (const block of blocks) {
+    block.forEach((side, channel) => {
+      for (let i = 0; i < side.length; i++) {
+        const pos = at + i
+        const value = side[i] * gain
+        if (pos < blend) {
+          const weight = blend === 1 ? 0.5 : pos / (blend - 1)
+          side[i] = previous[channel][pos] * (1 - weight) + weight * value
+        } else side[i] = value
+      }
+    })
+    at += block[0].length
+  }
+}
+
+// Pauses belong to the preceding file. A blend begins on the first sample of the following file.
+// Wait for the encoder before asking for another song. Only an independent, short overlap crosses the boundary.
+export async function assemble(album, module, signal, read, consume) {
+  let previous = null
+  let start = 0
+  for (const [index, track] of album.tracks.entries()) {
+    signal.throwIfAborted()
+    const engine = new Engine(module, RATE)
+    try {
+      const { blocks, frames } = await read(track, engine)
+      signal.throwIfAborted()
+      const join = index + 1 === album.tracks.length ? 0 : Math.round(track.seconds * RATE)
+      const overlap = Math.max(0, -join)
+      const pause = Math.max(0, join)
+      if (overlap >= frames || (previous?.[0].length ?? 0) + overlap > frames) throw Error('Shorten the blend for this song.')
+      const before = await measure(engine, blocks, signal)
+      const even = album.even && before.loudness > -70 ? Math.min(6, -16 - before.loudness) : 0
+      const gain = Math.min(even + track.trim, LIMIT - before.peak)
+      adjust(blocks, gain, previous)
+      const tail = overlap ? excerpt(blocks, frames - overlap, frames) : null
+      let cut = overlap
+      while (cut) {
+        const last = blocks.pop()
+        const n = last[0].length
+        if (cut < n) blocks.push(last.map(side => side.subarray(0, n - cut)))
+        cut -= Math.min(n, cut)
+      }
+      if (pause) blocks.push(...blocksOf(stereo(pause)))
+      const after = await measure(engine, blocks, signal)
+      const correction = Math.min(0, LIMIT - after.peak)
+      if (correction < 0) adjust(blocks, correction)
+      const mix = { blocks, frames: frames + join, peak: 1 }
+      const stats = { before: before.loudness, after: after.loudness + correction, peak: after.peak + correction }
+      signal.throwIfAborted()
+      await consume({ track, index, mix, start, stats, engine, pause, blend: previous?.[0].length ?? 0 })
+      start += mix.frames
+      previous = tail
+    } catch (error) {
+      signal.throwIfAborted()
+      throw Error(track.title + ' — ' + error.message)
+    } finally {
+      engine.x.bl_close(engine.handle)
+    }
+  }
+}
+
+function stamp(frames) {
+  const ticks = Math.round(frames * 75 / RATE)
+  return [Math.floor(ticks / 4500), Math.floor(ticks / 75) % 60, ticks % 75].map(pad).join(':')
+}
+
+const quoted = text => '"' + text.replace(/["\r\n]/g, ' ') + '"'
+
+function wave(header, pcm, tags) {
+  if (pcm.size + 36 + tags.length >= 2 ** 32) throw Error('The album is too large for one WAV.')
+  const head = header.slice()
+  const view = new DataView(head.buffer)
+  view.setUint32(4, pcm.size + 36 + tags.length, true)
+  view.setUint32(40, pcm.size, true)
+  return new Blob([head, pcm, tags], { type: 'audio/wav' })
+}
+
+// Encoded files are Blobs so the browser can keep them on disk. The long WAV reuses the numbered WAV audio.
+export function albumFiles(album, signal) {
+  const files = []
+  const long = []
+  const common = { artist: album.artist, album: album.name, year: album.year, picture: album.picture }
+  const name = fileName(album.name || 'Album') + '.wav'
+  const cue = ['PERFORMER ' + quoted(album.artist), 'TITLE ' + quoted(album.name), 'FILE ' + quoted(name) + ' WAVE']
+  let header
+  return {
+    async add({ engine, mix, start, track, index }) {
+      const tags = { ...common, title: track.title, track: index + 1, tracks: album.tracks.length }
+      const prefix = pad(tags.track) + ' ' + fileName(tags.title)
+      if (album.format === 'flac') {
+        const parts = await encodeFlac(engine.x, mix, RATE, { signal })
+        parts[0][4] &= 0x7f
+        parts.splice(1, 0, flacTags(tags))
+        files.push({ name: prefix + '.flac', blob: new Blob(parts, { type: 'audio/flac' }) })
+      }
+      if (album.format === 'wav' || album.long) {
+        const parts = await encodeWav(mix, RATE, { signal })
+        header = parts.shift()
+        const pcm = new Blob(parts)
+        if (album.format === 'wav') files.push({ name: prefix + '.wav', blob: wave(header, pcm, wavTags(tags)) })
+        if (album.long) {
+          long.push(pcm)
+          cue.push('  TRACK ' + pad(tags.track) + ' AUDIO', '    TITLE ' + quoted(tags.title), '    INDEX 01 ' + stamp(start))
+        }
+      }
+    },
+    finish() {
+      if (album.long) {
+        files.push({ name, blob: wave(header, new Blob(long), wavTags({ ...common, title: album.name })) })
+        files.push({ name: name.slice(0, -4) + '.cue', blob: new Blob([cue.join('\r\n') + '\r\n']) })
+      }
+      return files
+    },
+  }
+}
+
+function savedAlbum() {
+  return new Promise((resolve, reject) => {
+    const open = indexedDB.open('bloodline-album', 1)
+    open.onupgradeneeded = () => open.result.createObjectStore('lists')
+    open.onerror = () => reject(open.error)
+    open.onsuccess = () => {
+      const db = open.result
+      const read = db.transaction('lists').objectStore('lists').get('album')
+      read.onerror = () => { db.close(); reject(read.error) }
+      read.onsuccess = () => resolve({
+        album: read.result,
+        save(album, fail) {
+          const tx = db.transaction('lists', 'readwrite')
+          tx.onabort = fail
+          tx.objectStore('lists').put(album, 'album')
+        },
+        close: () => db.close(),
+      })
+    }
+  })
+}
+
+function play(context, pieces, signal) {
+  signal.throwIfAborted()
+  const n = pieces.reduce((count, pair) => count + pair[0].length, 0)
+  const buffer = context.createBuffer(2, n, RATE)
+  let at = 0
+  for (const pair of pieces) {
+    pair.forEach((side, i) => buffer.copyToChannel(side, i, at))
+    at += pair[0].length
+  }
+  const source = context.createBufferSource()
+  source.buffer = buffer
+  source.connect(context.destination)
+  return new Promise(resolve => {
+    const stop = () => source.stop()
+    signal.addEventListener('abort', stop)
+    source.onended = () => {
+      source.disconnect()
+      signal.removeEventListener('abort', stop)
+      resolve()
+    }
+    source.start()
+  })
+}
+
+export async function openAlbum(host) {
+  if (document.getElementById('album-panel')) return
+  const panel = document.createElement('dialog')
+  panel.id = 'album-panel'
+  panel.setAttribute('aria-labelledby', 'album-title')
+  panel.innerHTML = `
+    <style>
+      #album-panel { zoom:var(--size,1); width:min(930px,94vw); color:var(--text); background:var(--field);
+        border:1px solid var(--detail-rule); font:13px/1.5 system-ui,sans-serif; padding:16px }
+      #album-panel::backdrop { background:#16161650 }
+      #album-panel h2 { margin:0 auto 0 0; font-size:17px }
+      #album-panel :is(input,select,button) { color:inherit; background:var(--white); font:inherit;
+        padding:4px 7px; border:1px solid var(--button-edge); max-width:100%; box-sizing:border-box }
+      #album-panel button { background:var(--button); cursor:pointer }
+      #album-panel button:hover { background:var(--button-hover) }
+      #album-panel button:disabled { opacity:.5; cursor:default }
+      #album-panel :focus-visible { outline:2px solid var(--on-ink); outline-offset:1px }
+      #album-panel .row { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin:8px 0 }
+      #album-panel fieldset { border:0; padding:0; margin:0; min-width:0 }
+      #album-panel table { width:100%; font-variant-numeric:tabular-nums; white-space:nowrap; text-align:left }
+      #album-panel td { padding:5px 2px; border-top:1px solid var(--detail-rule) }
+      #album-panel input[type=number] { width:76px }
+      #album-panel input[type=file] { width:215px }
+      #album-panel #album-save:not(:disabled) { background:var(--on); color:var(--white-ink) }
+      #album-panel input[type=checkbox] { width:24px; height:24px; margin:0; vertical-align:middle }
+      #album-panel output { flex:1 }
+    </style>
+    <header class="row"><h2 id="album-title">Put together an album</h2><button id="close">Close</button></header>
+    <fieldset disabled>
+      <div class="row">
+        <label>Album <input id="name" size="18"></label><label>Artist <input id="artist" size="16"></label>
+        <label>Year <input id="year" size="4" maxlength="4" inputmode="numeric"></label>
+        <label>Cover <input type="file" id="picture" accept="image/*"></label>
+        <span id="cover"></span><button id="remove-cover">Remove cover</button>
+      </div>
+      <div class="row">
+        <select id="songs" aria-label="Saved song"></select><button id="add">Add song</button>
+        <label>Add WAVs <input type="file" id="wavs" multiple accept=".wav,audio/wav"></label>
+      </div>
+      <div style="overflow:auto;max-height:46vh">
+        <table><thead><tr><th>Order</th><th>Title</th><th>Trim (dB)</th><th>Then</th><th>Seconds</th>
+          <th>Before → after (LUFS)</th><th>Peak (dBTP)</th><th>Join</th><th></th></tr></thead><tbody></tbody></table>
+      </div>
+      <div class="row">
+        <label><input type="checkbox" id="even"> Even out</label><button id="measure">Measure</button>
+        <select id="format" aria-label="File format"><option value="wav">WAV</option><option value="flac">FLAC</option></select>
+        <label><input type="checkbox" id="long"> Include one long WAV and cue sheet</label>
+        <button id="album-save">Download ZIP</button>
+      </div>
+    </fieldset>
+    <footer class="row"><output role="status">Opening list…</output><button disabled id="stop">Stop</button></footer>
+    <div id="warning" role="alert"></div>`
+  const find = id => panel.querySelector('#' + id)
+  const status = text => { panel.querySelector('output').textContent = text }
+  const controls = panel.querySelector('fieldset')
+  let saved, job
+  find('close').onclick = () => panel.close()
+  find('stop').onclick = () => job?.abort()
+  panel.onclose = () => {
+    job?.abort()
+    saved?.close()
+    panel.remove()
+  }
+  document.body.append(panel)
+  panel.showModal()
+  const warn = () => { find('warning').textContent = 'The list could not be kept. Check storage space before closing.' }
+  try { saved = await savedAlbum() } catch { warn() }
+  if (!panel.open) return saved?.close()
+  const album = saved?.album ?? { tracks: [], name: '', artist: '', year: '', format: 'wav', long: false, even: true }
+  const tracks = album.tracks
+  const body = panel.querySelector('tbody')
+  const songs = find('songs')
+  try {
+    for (const song of await host.store.songs()) songs.add(new Option(song.name, song.id))
+  } catch { status('Could not read saved songs.') }
+  find('add').disabled = !songs.length
+  const results = new Map()
+  const persist = () => { try { saved?.save(album, warn) } catch { warn() } }
+  function change() {
+    persist()
+    results.clear()
+    draw()
+  }
+  for (const key of ['name', 'artist', 'year', 'format', 'long', 'even']) {
+    const input = find(key)
+    const prop = input.type === 'checkbox' ? 'checked' : 'value'
+    input[prop] = album[key]
+    input.onchange = () => { album[key] = input[prop]; key === 'even' ? change() : persist() }
+  }
+  find('picture').onchange = async event => {
+    const [file] = event.target.files
+    if (!file) return
+    controls.disabled = true
+    try {
+      album.picture = await readCover(file)
+      album.cover = file.name
+      persist()
+      draw()
+    } catch (error) { status(error.message) }
+    finally { controls.disabled = false; event.target.value = '' }
+  }
+  find('remove-cover').onclick = () => { delete album.picture; delete album.cover; persist(); draw() }
+  find('add').onclick = () => {
+    tracks.push({ id: Number(songs.value), title: songs.selectedOptions[0].text, trim: 0, seconds: 0 })
+    change()
+  }
+  find('wavs').onchange = event => {
+    for (const file of event.target.files) tracks.push({ file, title: file.name.replace(/\.wav$/i, ''), trim: 0, seconds: 0 })
+    event.target.value = ''
+    change()
+  }
+
+  function showResult(track, stats) {
+    const row = body.rows[tracks.indexOf(track)]
+    row.cells[5].textContent = stats.before.toFixed(1) + ' → ' + stats.after.toFixed(1)
+    row.cells[6].textContent = stats.peak.toFixed(1)
+  }
+
+  function draw() {
+    find('cover').textContent = album.cover || ''
+    find('remove-cover').hidden = !album.picture
+    find('measure').disabled = find('album-save').disabled = !tracks.length
+    body.replaceChildren()
+    tracks.forEach((track, i) => {
+      const last = i + 1 === tracks.length
+      const row = body.insertRow()
+      row.innerHTML = `<td><span></span> <button>↑</button><button>↓</button></td>
+        <td><input size="15"></td><td><input type="number" min="-24" max="12" step="0.5"></td>
+        <td><select><option>Pause</option><option>Blend</option></select></td>
+        <td><input type="number" min="0" max="30" step="any"></td>
+        <td>—</td><td>—</td><td><button>Listen</button></td><td><button>Remove</button></td>`
+      row.querySelector('span').textContent = pad(i + 1)
+      const [up, down, listen, remove] = row.querySelectorAll('button')
+      const [title, trim, seconds] = row.querySelectorAll('input')
+      const kind = row.querySelector('select')
+      for (const [element, name] of [[up, 'Move up'], [down, 'Move down'], [title, 'Title'], [trim, 'Trim in dB'],
+        [kind, 'Transition'], [seconds, 'Seconds'], [listen, 'Listen after'], [remove, 'Remove']]) {
+        element.setAttribute('aria-label', name + ' · ' + (i + 1))
+      }
+      up.disabled = i === 0
+      down.disabled = listen.disabled = kind.disabled = seconds.disabled = last
+      function move(to) {
+        tracks.splice(to, 0, ...tracks.splice(i, 1))
+        change()
+      }
+      up.onclick = () => move(i - 1)
+      down.onclick = () => move(i + 1)
+      remove.onclick = () => { tracks.splice(i, 1); change() }
+      listen.onclick = () => run('listen', i)
+      title.value = track.title
+      title.onchange = () => { track.title = title.value; persist() }
+      trim.value = track.trim
+      trim.onchange = () => { track.trim = Math.max(-24, Math.min(12, Number(trim.value))); change() }
+      kind.selectedIndex = track.seconds < 0 ? 1 : 0
+      seconds.value = Math.abs(track.seconds)
+      kind.onchange = seconds.onchange = () => {
+        const value = Math.max(0, Math.min(30, Number(seconds.value)))
+        track.seconds = kind.selectedIndex ? -(value || 1) : value
+        change()
+      }
+      if (results.has(track)) showResult(track, results.get(track))
+    })
+    status(tracks.length ? '24-bit stereo · 48 kHz · Even out aims for −16 LUFS and raises a song by at most 6 dB.' : 'Add a saved song or a finished WAV.')
+  }
+
+  async function run(action, index) {
+    job = new AbortController()
+    const { signal } = job
+    controls.disabled = true
+    find('stop').disabled = false
+    try {
+      if (action === 'listen') await host.context.resume()
+      const module = await WebAssembly.compile(await host.loadEngine())
+      const files = action === 'export' && albumFiles(album, signal)
+      const selected = action === 'listen' ? { ...album, tracks: tracks.slice(index, index + 2) } : album
+      const pieces = []
+      await assemble(selected, module, signal, async (track, engine) => {
+        status('Preparing ' + (tracks.indexOf(track) + 1) + ' of ' + tracks.length + ' · ' + track.title)
+        return readTrack(track, host, engine, signal)
+      }, async row => {
+        const { mix, track, stats, pause, blend } = row
+        if (action === 'listen') {
+          const seconds = 4 * RATE
+          pieces.push(row.index === 0 ? excerpt(mix.blocks, Math.max(0, mix.frames - seconds - pause), mix.frames)
+            : excerpt(mix.blocks, 0, Math.min(mix.frames, seconds + blend)))
+        } else {
+          results.set(track, stats)
+          showResult(track, stats)
+          if (files) await files.add(row)
+        }
+      })
+      signal.throwIfAborted()
+      if (files) {
+        status('Putting the files into a ZIP…')
+        const zip = await zipFiles(files.finish(), undefined, signal)
+        host.download(zip, fileName(album.name || 'Album') + '.zip')
+      } else if (action === 'listen') {
+        status('Listening to the change…')
+        await play(host.context, pieces, signal)
+      }
+      signal.throwIfAborted()
+      status(files ? 'ZIP ready.' : 'Done.')
+    } catch (error) {
+      status(signal.aborted ? 'Stopped.' : error.message)
+    } finally {
+      job = null
+      controls.disabled = false
+      find('stop').disabled = true
+    }
+  }
+  find('measure').onclick = () => run('measure')
+  find('album-save').onclick = () => run('export')
+  controls.disabled = false
+  draw()
+}

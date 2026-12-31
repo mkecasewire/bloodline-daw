@@ -538,7 +538,7 @@ priv fn same_cell_sound(a: Cell, b: Cell) -> bool {
     if a.clip is .Some(x) && b.clip is .Some(y) {
         return x.id == y.id && x.sample == y.sample && x.offset == y.offset && x.dur == y.dur
             && x.gain == y.gain && x.fade_in == y.fade_in && x.fade_out == y.fade_out
-            && x.once == y.once && x.tempo == y.tempo && x.pitch == y.pitch && x.stretch_mode == y.stretch_mode && x.then == y.then && x.link == y.link
+            && x.once == y.once && x.tempo == y.tempo && x.pitch == y.pitch && x.stretch_mode == y.stretch_mode && x.then == y.then && x.link == y.link && x.launch == y.launch
     }
     a.clip.is_none() && b.clip.is_none()
 }

@@ -1,0 +1,271 @@
+/// The search for loops. A small copy of the sound is compared with itself at a few beginnings and all ends that are
+/// possible for each. The best pairs are then placed to the frame in the recording itself.
+namespace loops
+
+// Frames per second of the small copy, about.
+priv const SMALL_RATE: f64 = 8000.0
+// The sound on each side of an end that is compared, and the shortest loop, in seconds.
+priv const HALF_S: f64 = 0.04
+priv const SHORTEST_S: f64 = 0.1
+priv const BEGINNINGS: u64 = 16
+// Pairs of ends per beginning that are placed to the frame.
+priv const PAIRS: u64 = 3
+priv const FFT_SIZE: u64 = 4096
+// Differences of level and colour that no loop may have, in dB.
+priv const MOST_LEVEL: f64 = 3.0
+priv const MOST_COLOUR: f64 = 9.0
+// A loop that scores less than this is heard.
+priv const LEAST_SCORE: f64 = 0.35
+// Ends fit without a blend if they differ by less than this part of the level and of the steepest step nearby. The shortest and the longest blend, in seconds.
+priv const SAME_LEVEL: f64 = 0.015
+priv const SAME_STEP: f64 = 0.5
+priv const SHORT_BLEND_S: f64 = 0.01
+priv const LONG_BLEND_S: f64 = 0.15
+
+// One recording and the part of it that may repeat, in frames.
+@derive(Copy)
+struct Take {
+    rate: f64
+    left: view [f32]
+    right: view [f32]
+    from: u64
+    to: u64
+}
+
+priv fn search(rate: f64, left: [f32], right: [f32], start: u64) -> Vec<Loop> {
+    let shades = Shades.new(rate, left, right, start, std.num.min(left.len(), start + (SEARCH_S * rate).to_u64()))
+    let take = Take { rate, left, right, from: start, to: std.num.min(left.len(), start + shades.audible() * shades.hop) }
+    let small = Small.new(take)
+    let half = (HALF_S * small.rate).to_u64()
+    let shortest = std.f64.ceil(SHORTEST_S * small.rate).to_u64()
+    let n = small.data.len()
+    if n < 4 * half + shortest { return [] }
+    let room = n - 2 * half - shortest
+    let found: Vec<Loop> = []
+    let matcher = Matcher.new(small, 2 * half)
+    for pair in 0..BEGINNINGS / 2 {
+        // Two beginnings cost as much as one.
+        let a = half + room * (2 * pair) / BEGINNINGS
+        let b = half + room * (2 * pair + 1) / BEGINNINGS
+        matcher.compare(small, a - half, b - half)
+        for (begin, alike) in [(a, matcher.first.view_of()), (b, matcher.second.view_of())] {
+            for end in best_ends(small, shades, alike, begin, half, shortest) {
+                if place(take, shades, small.every, begin, end) is .Some(x) { found.push(x) }
+            }
+        }
+    }
+    found.sort_by { x, y => y.score.cmp(x.score) }
+    let out: Vec<Loop> = []
+    let near = (0.05 * rate).to_u64()
+    for x in found {
+        if out.len() == MOST { break }
+        if out.view_of().any({ o => apart(o.start, x.start) < near && apart(o.end, x.end) < near }) { continue }
+        out.push(x)
+    }
+    out
+}
+
+// The sound as one channel with fewer frames, from `Take.from` on, and its power before each frame.
+priv struct Small {
+    every: u64
+    rate: f64
+    data: Vec<f32>
+    power: Vec<f64>
+}
+
+priv fn Small.new(t: Take) -> Small {
+    let every = std.num.max(1, std.f64.round(t.rate / SMALL_RATE).to_u64())
+    let (middle, side) = (0.0f64, 0.0f64)
+    if !t.right.is_empty() {
+        for i in t.from..t.to {
+            let (l, r) = (t.left[i].to_f64(), t.right[i].to_f64())
+            middle += (l + r) * (l + r)
+            side += (l - r) * (l - r)
+        }
+    }
+    // Opposite channels would cancel out.
+    let turn: f32 = if side > middle { -0.5 } else { 0.5 }
+    let count = (t.to - t.from) / every
+    let data: Vec<f32> = Vec.with_capacity(count)
+    let power: Vec<f64> = Vec.with_capacity(count + 1)
+    let all: f64 = 0.0
+    power.push(0.0)
+    for i in 0..count {
+        let sum: f32 = 0.0
+        for k in t.from + i * every..t.from + (i + 1) * every {
+            sum += if t.right.is_empty() { t.left[k] } else { 0.5 * t.left[k] + turn * t.right[k] }
+        }
+        let x = sum / every.to_f32()
+        data.push(x)
+        all += x.to_f64() * x.to_f64()
+        power.push(all)
+    }
+    Small { every, rate: t.rate / every.to_f64(), data, power }
+}
+
+// Correlates a stretch of the small copy with every place in it, by blocks of its spectrum.
+priv struct Matcher {
+    width: u64
+    re: Vec<Vec<f32>>
+    im: Vec<Vec<f32>>
+    /// How alike the two stretches given to `compare` are to that at each place, from -1 to 1.
+    first: Vec<f32>
+    second: Vec<f32>
+}
+
+priv fn Matcher.new(s: Small, width: u64) -> Matcher {
+    let places = s.data.len() - width + 1
+    let step = FFT_SIZE - width
+    let m = Matcher { width, re: [], im: [], first: Vec.filled(places, 0.0), second: Vec.filled(places, 0.0) }
+    let at: u64 = 0
+    while at < places {
+        let re: Vec<f32> = Vec.filled(FFT_SIZE, 0.0)
+        let im: Vec<f32> = Vec.filled(FFT_SIZE, 0.0)
+        for i in 0..std.num.min(FFT_SIZE, s.data.len() - at) { re[i] = s.data[at + i] }
+        audio.fft_radix2_inplace(mut re, mut im, FFT_SIZE)
+        m.re.push(re)
+        m.im.push(im)
+        at += step
+    }
+    m
+}
+
+priv fn Matcher.compare(mut m: Matcher, s: Small, a: u64, b: u64) {
+    let tr: Vec<f32> = Vec.filled(FFT_SIZE, 0.0)
+    let ti: Vec<f32> = Vec.filled(FFT_SIZE, 0.0)
+    for i in 0..m.width {
+        tr[i] = s.data[a + i]
+        ti[i] = s.data[b + i]
+    }
+    audio.fft_radix2_inplace(mut tr, mut ti, FFT_SIZE)
+    let re: Vec<f32> = Vec.filled(FFT_SIZE, 0.0)
+    let im: Vec<f32> = Vec.filled(FFT_SIZE, 0.0)
+    let step = FFT_SIZE - m.width
+    let pa = s.power[a + m.width] - s.power[a]
+    let pb = s.power[b + m.width] - s.power[b]
+    for block in 0..m.re.len() {
+        for k in 0..FFT_SIZE {
+            let (xr, xi) = (m.re[block][k], m.im[block][k])
+            re[k] = xr * tr[k] + xi * ti[k]
+            im[k] = xi * tr[k] - xr * ti[k]
+        }
+        audio.ifft_radix2_inplace(mut re, mut im, FFT_SIZE)
+        let at = block * step
+        for i in 0..std.num.min(step, m.first.len() - at) {
+            let here = s.power[at + i + m.width] - s.power[at + i]
+            m.first[at + i] = likeness(re[i], pa * here)
+            m.second[at + i] = likeness(-im[i], pb * here)
+        }
+    }
+}
+
+priv fn likeness(product: f32, powers: f64) -> f32 {
+    if powers <= 1.0e-20 { 0.0 } else { std.num.clamp(product.to_f64() / std.f64.sqrt(powers), -1.0, 1.0).to_f32() }
+}
+
+// The ends that fit one beginning best, not next to each other. All places are frames of the small copy.
+priv fn best_ends(s: Small, shades: Shades, alike: [f32], begin: u64, half: u64, shortest: u64) -> Vec<u64> {
+    let hop = (shades.hop.to_f64() / s.every.to_f64())
+    let here = shades.at((begin.to_f64() / hop).to_u64())
+    // The best end in each hop of the colours.
+    let best: Vec<(f64, u64)> = []
+    let end = begin + shortest
+    while end + half < s.data.len() {
+        let place = (end.to_f64() / hop).to_u64()
+        let next = std.num.min(std.f64.ceil((place + 1).to_f64() * hop).to_u64(), s.data.len() - half)
+        let same = shades.closeness(here, place)
+        if same > 0.0 {
+            let top = (0.0f64, end)
+            for i in end..next {
+                let x = same * worth(alike[i - half].to_f64(), (i - begin).to_f64() / s.rate)
+                if x > top.0 { top = (x, i) }
+            }
+            if top.0 > 0.5 * LEAST_SCORE { best.push(top) }
+        }
+        end = std.num.max(next, end + 1)
+    }
+    best.sort_by { x, y => y.0.cmp(x.0) }
+    let out: Vec<u64> = []
+    for (_, i) in best {
+        if out.len() == PAIRS { break }
+        if !out.view_of().any({ o => apart(o, i) < half }) { out.push(i) }
+    }
+    out
+}
+
+// How little a loop of so many seconds is heard whose ends are this alike. Waves that differ dip when they are blended, and
+// need a longer loop, or the ear hears them come back.
+priv fn worth(alike: f64, seconds: f64) -> f64 {
+    let odd = 1.0 - alike
+    std.num.max(0.0, 1.0 - 0.4 * odd) * seconds / (seconds + 0.1 + odd)
+}
+
+// Moves the ends of a loop to the frames of the recording that fit best and decides about the blend.
+priv fn place(t: Take, shades: Shades, every: u64, begin: u64, finish: u64) -> Option<Loop> {
+    let half = (HALF_S * t.rate).to_u64()
+    let (start, near) = (t.from + begin * every, t.from + finish * every)
+    if start < t.from + half || near + half + 2 * every > t.to { return .None }
+    let end = near
+    let alike = -1.0f64
+    for i in near - 2 * every..=near + 2 * every {
+        let x = alikeness(t, start - half, i - half, 2 * half)
+        if x > alike { alike = x; end = i }
+    }
+    // Both ends move together to where the step between them is smallest.
+    let (power, steepest) = (1.0e-20f64, 0.0f64)
+    for i in start - half..start + half {
+        power += power_at(t.left, t.right, i)
+        let rise = (t.left[i + 1] - t.left[i]).abs()
+        if !t.right.is_empty() { rise = std.num.max(rise, (t.right[i + 1] - t.right[i]).abs()) }
+        steepest = std.num.max(steepest, rise.to_f64())
+    }
+    let level = std.f64.sqrt(power / (2 * half).to_f64())
+    let step = std.f64.INFINITY
+    let by: u64 = 0
+    let reach = half / 8
+    for k in 0..=2 * reach {
+        let x = gap(t, start + k - reach, end + k - reach)
+        if x < step { step = x; by = k }
+    }
+    start = start + by - reach
+    end = end + by - reach
+    let blend: u64 = 0
+    if step > std.num.min(SAME_LEVEL * level, SAME_STEP * steepest) || alike < 0.998 {
+        let part = std.num.clamp((1.0 - alike) * 2.0, 0.0, 1.0)
+        let wish = (SHORT_BLEND_S + part * (LONG_BLEND_S - SHORT_BLEND_S)) * t.rate
+        blend = std.num.min(wish.to_u64(), std.num.min(start - t.from, (end - start) / 2))
+        alike = std.num.min(alike, alikeness(t, start - blend, end - blend, blend))
+    }
+    let same = shades.closeness(shades.at((start - t.from) / shades.hop), (end - t.from) / shades.hop)
+    let score = same * worth(alike, (end - start).to_f64() / t.rate)
+    if score >= LEAST_SCORE { .Some(Loop { start, end, blend, score }) } else { .None }
+}
+
+// 1 for the same wave in both places, 0 for none in common. Counts both channels.
+priv fn alikeness(t: Take, a: u64, b: u64, count: u64) -> f64 {
+    let (both, pa, pb) = (0.0f64, 0.0f64, 0.0f64)
+    for side in 0..(if t.right.is_empty() { 1u64 } else { 2 }) {
+        let data = if side == 0 { t.left } else { t.right }
+        let x = data[a..a + count]
+        let y = data[b..b + count]
+        for i in 0..count {
+            let (p, q) = (x[i].to_f64(), y[i].to_f64())
+            both += p * q
+            pa += p * p
+            pb += q * q
+        }
+    }
+    if pa * pb <= 1.0e-30 { 0.0 } else { both / std.f64.sqrt(pa * pb) }
+}
+
+// The largest difference in the frames right around two places.
+priv fn gap(t: Take, a: u64, b: u64) -> f64 {
+    let most: f32 = 0.0
+    for k in 0..4u64 {
+        most = std.num.max(most, (t.left[a + k - 2] - t.left[b + k - 2]).abs())
+        if !t.right.is_empty() { most = std.num.max(most, (t.right[a + k - 2] - t.right[b + k - 2]).abs()) }
+    }
+    most.to_f64()
+}
+
+priv fn apart(a: u64, b: u64) -> u64 { std.num.max(a, b) - std.num.min(a, b) }

@@ -1,0 +1,115 @@
+/// Reduce late reflections offline. Ten millisecond blocks keep the estimate and both channels
+/// on the same clock, whatever sizes the host asks for.
+namespace repair
+
+@derive(Copy)
+priv struct Decay {
+    previous: f64 = 0.0
+    peak: f64 = 0.0
+    // Fraction of the band's energy left ten milliseconds later.
+    carry: f64 = 0.78
+    quiet: u64 = 0
+    cut: f64 = 0.0
+}
+
+priv struct RoomChannel {
+    low: [f64; 3] = [0.0; 3]
+    split: Vec<[f64; 4]>
+}
+
+priv struct Room {
+    at: u64 = 0
+    poles: [f64; 3]
+    bands: [Decay; 4] = [Decay {}; 4]
+    left: RoomChannel
+    right: RoomChannel
+}
+
+priv fn room_filter(rate: u64) -> Room {
+    let n = rate / 100
+    let step = std.f64.TAU / rate.to_f64()
+    Room {
+        poles: [1.0 - std.f64.exp(-step * 250.0), 1.0 - std.f64.exp(-step * 1000.0), 1.0 - std.f64.exp(-step * 3200.0)]
+        left: RoomChannel { split: Vec.filled(n, [0.0; 4]) }
+        right: RoomChannel { split: Vec.filled(n, [0.0; 4]) }
+    }
+}
+
+// Differences between neighbouring low passes sum back to the original, without a delay.
+priv fn split_room(mut channel: RoomChannel, data: [f32], poles: [f64], mut energy: [f64]) {
+    for i in 0..data.len() {
+        let x = data[i].to_f64()
+        let lower = 0.0
+        for k in 0..4u64 {
+            let upper = x
+            if k < 3 {
+                channel.low[k] += poles[k] * (x - channel.low[k])
+                upper = channel.low[k]
+            }
+            let band = upper - lower
+            lower = upper
+            channel.split[i][k] = band
+            energy[k] += band * band
+        }
+    }
+}
+
+// Learn only on falling energy away from a peak. A sudden stop is not a measurement
+// of the room. A new attack clears the estimate of how much of this block is a tail.
+priv fn tail_cut(mut band: Decay, energy: f64) -> f64 {
+    let prior = band.previous
+    band.previous = energy
+    band.peak = std.f64.max(energy, band.peak * 0.91)
+    if energy < 1.0e-14 || energy >= band.peak * 0.32 || energy > prior * 1.6 {
+        band.quiet = 0
+        return 0.0
+    }
+    let ratio = energy / prior
+    if ratio > 0.32 && ratio < 0.98 { band.carry += 0.12 * (ratio - band.carry) }
+    band.quiet += 1
+    // Leave the first 20 ms of a word ending alone. Compare the predicted late
+    // energy with the level that actually arrived, leaving at least a quarter.
+    if band.quiet <= 2 { return 0.0 }
+    let depth = std.f64.clamp((0.32 - energy / band.peak) / 0.25, 0.0, 1.0)
+    0.75 * depth * std.f64.min(1.0, band.carry / ratio)
+}
+
+priv fn mix_room(channel: RoomChannel, mut data: [f32], old: [f64], next: [f64]) {
+    let speed = 1.0 / data.len().to_f64()
+    for i in 0..data.len() {
+        let t = (i + 1).to_f64() * speed
+        let removed = 0.0
+        for k in 0..4u64 {
+            // Open quickly for a consonant. Close over a whole block.
+            let blend = if next[k] < old[k] { std.f64.min(1.0, 5.0 * t) } else { t }
+            removed += channel.split[i][k] * (old[k] + blend * (next[k] - old[k]))
+        }
+        data[i] = clean((data[i].to_f64() - removed).to_f32())
+    }
+}
+
+priv fn run_room(mut r: Room, mut out: Sample, stop: u64, amount: f32) {
+    while r.at < stop {
+        let end = std.num.min(r.at + r.left.split.len(), out.left.len())
+        let energy: [f64; 4] = [0.0; 4]
+        split_room(mut r.left, out.left[r.at..end], r.poles, mut energy)
+        if !out.right.is_empty() { split_room(mut r.right, out.right[r.at..end], r.poles, mut energy) }
+        let old: [f64; 4] = [0.0; 4]
+        let raw: [f64; 4] = [0.0; 4]
+        let next: [f64; 4] = [0.0; 4]
+        for k in 0..4u64 {
+            old[k] = r.bands[k].cut
+            raw[k] = amount.to_f64() * tail_cut(mut r.bands[k], energy[k] / (end - r.at).to_f64())
+        }
+        for k in 0..4u64 {
+            let left = raw[std.u64.saturating_sub(k, 1)]
+            let right = raw[std.num.min(k + 1, 3)]
+            let target = 0.6 * raw[k] + 0.2 * (left + right)
+            next[k] = if target < old[k] { target } else { 0.55 * old[k] + 0.45 * target }
+            r.bands[k].cut = next[k]
+        }
+        mix_room(r.left, mut out.left[r.at..end], old, next)
+        if !out.right.is_empty() { mix_room(r.right, mut out.right[r.at..end], old, next) }
+        r.at = end
+    }
+}

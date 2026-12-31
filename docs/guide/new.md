@@ -8,6 +8,7 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 
 ## 31 December 2026
 
+- **Print a score.** View the song or one part on A4 or Letter paper. [Show as sheet music](app) Read more in [Notes](notes.md).
 - **See when the audio engine is struggling.** Compare effects on your computer and freeze a track or turn off an effect.
   [What is heavy?](app) Read more in [Sound problems](sound.md).
 - **Choose how audio follows the tempo.** Right-click one or more clips and open **Stretch** to choose Full, Drums, Voice or Tape.
@@ -104,6 +105,20 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   right order. [Ready chains of effects…](app) Read more in [Mixing](mixing.md).
 - **Try 150 new sounds.** Open **Sounds** for kicks, snares, claps, cymbals, hand drums,
   impacts, swells and small noises. See [Files and formats](files.md).
+- **Soften room reflections after words.** Select the recording and choose [Less room…](app).
+  Compare the result with the original in **Clean up**. Read more in [The arrangement](arrangement.md).
+- **Hear your mix on a phone or in a car.** **As on** in **Meters** plays it as on a phone, a laptop or a kitchen radio, in a car or a
+  large room, or with one ear. It is only for listening and never in an export. [Meters](app) Read more in [Mixing](mixing.md).
+- **See what you are playing.** Hold some keys and the panel to play names the chord, spelled for the key of the song. The note editor
+  names selected notes too, and keeps the chords of a clip as a line of text. [Play an instrument](app) Read more in
+  [Play an instrument](playing.md).
+- **Hold a note of your own recording.** **Find loop** in the **Sampler** finds a part that can repeat unheard, and sets the loop
+  and its crossfade. Press it again to try another one. Read more in [Instruments](instruments.md).
+- **Put together an album.** Listen to the joins, even out the loudness and download numbered files together.
+  [Put together an album…](app) Read more in [Put together an album](album.md).
+- **Hold a pad for a fill.** Give a cell its own start time, toggle it or repeat it while held, and jump to a chosen row. Read more in [Clip launcher](launcher.md).
+- **Hear the sustain pedal on a VST3 piano.** Play with a MIDI keyboard and a plugin that responds to the pedal.
+  Read more in [VST3 plugins](plugins.md).
 - **Keep the pitch of VST3 loops.** The launcher prepares cells at the tempo of the row or song. Read more in [Launching loops](launcher.md).
 - **Try thirty more grooves.** Hear one on a hi-hat, keep the feel of a clip for another song or share it as a file.
   [Groove…](app) Read more in [Notes](notes.md).
@@ -214,6 +229,9 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   record or drop a sound, write a melody, mix and export. [First steps…](app) Read more in [Your first song](README.md).
 - **Find wrong notes.** Doubles, tiny notes, notes that make no sound, and notes off the beat or outside the key are listed by kind.
   Click one to see and hear it, or repair the clear ones at once. [Check the notes…](app) Read more in [Writing notes](notes.md).
+- **Start from your own template.** Keep the tracks, effects and routes of a song under a name, with or without its clips, and start new
+  songs from it. One of them can open for every new song. [Keep as a template…](app) Read more in
+  [Start from a template](templates.md).
 - **Drag chords, bass lines and melodies into a song.** The Sounds list has 127 phrases as notes, by kind and mood. Hear one with
   the sound of your track, then drag it to a track or the launcher. It fits the key of the song.
   [Phrases: chords, bass lines, melodies and drums](app) Read more in [Ideas and drum steps](ideas.md).
@@ -225,6 +243,10 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   them down only while they are there. Find it under **Loudness** in **Effects**. Read more in [Mixing](mixing.md).
 - **Make a synth or a drum speak.** The new effect **Vowels** says "ah" or "yoy", moved by hand, in time with the song or by the
   loudness of the track. Find it under **Colour** in **Effects**. Read more in [Mixing](mixing.md).
+- **Copy an instrument, or the whole sound of a track.** Select a track, press Ctrl+C, and paste onto one track or several, in another
+  song too. Clips stay where they are. [Copy the sound of the track](app) Read more in [Choose an instrument](instruments.md).
+- **Take earlier versions along.** A copied song now has them, and a backup can. Give one a name to pin it, or click **Compare** to
+  read what has changed since. [Earlier versions…](app) Read more in [Saving and backups](storage.md).
 - **Hold a group or the whole mix together.** The new effect **Glue** is a slow and gentle compressor with few choices and a release that
   adapts to the music. Find it under **Loudness** in **Effects**. Read more in [Mixing](mixing.md).
 - **Correct a voice while singing.** The new effect **Live tuning** brings each note to the key of the song, from hidden help to hard
