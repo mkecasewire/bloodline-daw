@@ -47,7 +47,7 @@ pub fn Model.song_video_info(m: Model) -> str {
     let p = m.song.project()
     std.json.encode(SongVideoInfo {
         name: if p.name == "Untitled" { "" } else { p.name.clone() }
-        artist: m.known_artist()
+        artist: typed_or(m.export_ui.artist.value, m.known_artist())
         seconds: session.beats_to_seconds(p.length(), p.bpm)
         at: session.beats_to_seconds(m.marker, p.bpm)
         lines: m.video_lines()

@@ -531,6 +531,7 @@ priv fn key_mark(p: Project, track: u32) -> u64 {
     for c in mut song.clips { c.id = 0; c.track = renamed(rows, c.track); c.name = ""; c.takes = .None; c.only = .None; c.colour = .None; c.link = .None; c.boxed = .None }
     song.video = .None
     song.lyrics.clear()
+    song.details = .None
     song.credits = .None
     song.imports.clear()
     song.to_dos.clear()
