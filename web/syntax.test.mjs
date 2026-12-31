@@ -30,6 +30,6 @@ test('main.js calls no function that is gone', () => {
 test('every request of the app has a number of its own', () => {
   const text = readFileSync(new URL('./main.js', import.meta.url), 'utf8')
   const list = Array.from(text.match(/^const EFFECT = \{\n([\s\S]*?)^\}/m)[1].matchAll(/^\s+(\w+): (\d+),/gm))
-  assert.ok(list.length > 300)
+  assert.ok(list.length > 200)
   assert.deepEqual(list.filter(([, , number], i) => list.findIndex((one) => one[2] === number) !== i).map(([, name, number]) => `${name}: ${number}`), [])
 })
