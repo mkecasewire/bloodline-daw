@@ -23,7 +23,7 @@ export async function runMixJob(host) {
       const plan = await host.plan()
       // Without this the plan could be that of the song after the job was stopped.
       if (!goesOn()) return
-      const { wav, peak } = await host.bounce(plan, exporting ? undefined : { startSec, endSec })
+      const { wav, peak } = await host.bounce(plan, exporting ? host.span() : { startSec, endSec })
       if (exporting) files.push({ name: `${String(place).padStart(2, '0')} ${fileName(names[place - 1])}.wav`, blob: wav })
       // The file was turned down as far as it would clip, but what plays is not.
       else loud.push((await host.loudness(wav)) + 20 * Math.log10(Math.max(1, peak)))
